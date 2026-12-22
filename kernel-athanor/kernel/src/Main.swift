@@ -13,6 +13,7 @@ public func kernelMain(_ core: UInt64) {
     if core == 0 {
         if hasLoader() { uartBase = loaderWord(1) }
         zeroKernelMemory()
+        FrameTable.mapRanges()                                  // this core alone has the tables until it starts the others
         gicDistributorInit()
     }
     console {

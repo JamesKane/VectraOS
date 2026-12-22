@@ -17,69 +17,18 @@ enum Crucible: CrucibleSurface, CrucibleTranslation, CrucibleCpu, CrucibleContex
     }
     static func zeroPage(_ address: UInt64) { arch_zero_page(address) }
 
-    // The direct map: start.S maps GiB 0 to 6; every other RAM the loader left is mapped here from the range table, in 1 GiB pages where a
-    // GiB is whole and in 2 MiB pages elsewhere (design 07 §4), never executable. Page-directory tables come from a pool in .bss.
-    nonisolated(unsafe) private static var poolUsed: UInt64 = 0
-    private static let gib: UInt64 = 1 << 30, mib2: UInt64 = 2 << 20
+    // The direct map (core/DirectMap.swift): start.S maps GiB 0 to 6; every other RAM the loader left, and RAM in the uncached GiB 2 and 3, is
+    // mapped here from the range table, never executable. Tables below the 1 GiB level come from a pool in .bss.
+    nonisolated(unsafe) private static var tables = DirectMap.Tables(root: 0, pool: 0, poolPages: 64, format: .x86)
+    private static let gib: UInt64 = 1 << 30
     private static let present: UInt64 = 1, writableBit: UInt64 = 2, userBit: UInt64 = 4, large: UInt64 = 0x80, nx: UInt64 = 1 << 63
     private static let addressMask: UInt64 = 0x000f_ffff_ffff_f000
 
-    static func mapDirect(_ base: UInt64, _ size: UInt64, writable: Bool) -> (base: UInt64, size: UInt64)? {
-        guard size > 0, base + size > base, base + size <= 512 * gib else { return nil }
-        let pdpt = arch_boot_pdpt()
-        let attrs = present | large | nx | (writable ? writableBit : 0)
-        var lo = base, hi = base + size
-        var g = base >> 30
-        while g <= (base + size - 1) >> 30 {
-            let gStart = g << 30
-            let from = max(base, gStart), to = min(base + size, gStart + gib)
-            let slot = pdpt + g * 8
-            var entry = readWord(slot)
-            if entry & present != 0, entry & large != 0 {                // a 1 GiB page already: ours only if identity
-                guard entry & addressMask == gStart else { return nil }
-                if !writable || entry & writableBit != 0 { g += 1; continue }   // as it is is enough
-                guard poolUsed < 16 else { return nil }                   // read-only (bootfs's GiB) and wanted writable: 512 leaves with its attributes
-                let table = arch_dmap_pool() + poolUsed * 4096
-                poolUsed += 1
-                var i: UInt64 = 0
-                while i < 512 { writeWord(table + i * 8, (gStart + i * mib2) | (entry & ~addressMask) | writableBit); i += 1 }
-                writeWord(slot, table | present | writableBit); arch_tlb_flush_all()
-                g += 1; continue
-            }
-            if entry == 0, from == gStart, to == gStart + gib {
-                writeWord(slot, gStart | attrs)
-            } else {
-                if entry != 0 && entry & large != 0 { return nil }
-                var table = entry & addressMask
-                let a = (from + mib2 - 1) & ~(mib2 - 1), b = to & ~(mib2 - 1)
-                if g == base >> 30 { lo = a }
-                if g == (base + size - 1) >> 30 { hi = b }
-                guard b > a else { return nil }
-                if entry != 0, !writable, covered(table, gStart, from, to) { g += 1; continue }
-                if entry == 0 {
-                    guard poolUsed < 16 else { return nil }
-                    table = arch_dmap_pool() + poolUsed * 4096
-                    poolUsed += 1
-                    writeWord(slot, table | present | writableBit)
-                }
-                var m = a
-                while m < b { writeWord(table + ((m - gStart) >> 21) * 8, m | attrs); m += mib2 }
-            }
-            g += 1
-        }
-        arch_tlb_flush_all()
-        return hi > lo ? (lo, hi - lo) : nil
+    static func mapDirect(_ base: UInt64, _ size: UInt64, writable: Bool) -> Bool {
+        if unsafe tables.root == 0 { unsafe tables = DirectMap.Tables(root: arch_boot_pdpt(), pool: arch_dmap_pool(), poolPages: 64, format: .x86) }
+        return unsafe DirectMap.map(&tables, base, size, .ram(writable: writable))
     }
-
-    private static func covered(_ table: UInt64, _ gStart: UInt64, _ from: UInt64, _ to: UInt64) -> Bool {
-        var m = from & ~(mib2 - 1)
-        while m < to {
-            let e = readWord(table + ((m - gStart) >> 21) * 8)
-            if e & present == 0 || e & large == 0 || e & addressMask != m { return false }
-            m += mib2
-        }
-        return true
-    }
+    static func dropTranslations() { arch_tlb_flush_all() }
 }
 
 // MARK: translation, 4 KiB pages, 39-bit user addresses: PML4[0] -> PDPT[128...] -> PD -> PT.
@@ -381,7 +330,9 @@ extension Crucible {
     static var fpWords: Int { 64 }
     static func saveFP(_ area: UInt64) { arch_fp_save(area) }
     static func restoreFP(_ area: UInt64) { arch_fp_restore(area) }
-    static func initFP(_ area: UInt64) { Crucible.writeWord(area + 24, 0x1f80) }              // MXCSR: every exception masked
+    /// The state the System V ABI starts a thread with, in an area of zeros: x87's control word 0x37f (every exception masked, 64 bits of precision;
+    /// the tag byte's 0 is an empty stack) and MXCSR 0x1f80 (every exception masked).
+    static func initFP(_ area: UInt64) { writeWord(area, 0x37f); writeWord(area + 24, 0x1f80) }
     static var frameWords: Int { 22 }
     private static let wRax = 0, wRdx = 3, wRsi = 4, wRdi = 5, wR8 = 7, wR9 = 8, wR10 = 9, wRip = 17, wCs = 18, wFlags = 19, wRsp = 20, wSs = 21
     /// A thread starts as if its entry had been called: rsp + 8 is 16-aligned at the first instruction (the SysV ABI, which SSE spills rely on).

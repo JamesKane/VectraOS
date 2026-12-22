@@ -16,7 +16,7 @@ void arch_warm_park_install(void);
 void arch_warm_park(uint64_t halted_word) __attribute__((noreturn));
 uint64_t arch_boot_pdpt(void);                  // the boot PDPT (1 GiB pages), the direct map's
 uint64_t arch_boot_pml4(void);
-uint64_t arch_dmap_pool(void);                  // 16 zeroed pages for page directories
+uint64_t arch_dmap_pool(void);                  // 64 zeroed pages for the direct map's tables
 void arch_tlb_flush_all(void);
 void arch_invlpg(uint64_t address);
 void arch_set_cr3(uint64_t root);

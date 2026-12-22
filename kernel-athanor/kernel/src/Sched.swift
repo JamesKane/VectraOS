@@ -266,14 +266,10 @@ func buildTable(_ d: UInt64) {
     let base = tablesBase + d * tableStride
     let l1 = unsafe w(base), l2 = unsafe w(base + 4096), l2b = unsafe w(base + 8192), l3t = unsafe w(base + 12288)
     var i = 0
-    while i < 512 { unsafe l1[i] = 0; unsafe l2[i] = 0; unsafe l2b[i] = 0; unsafe l3t[i] = 0; i += 1 }
+    let boot = unsafe w(arch_l1_table())
+    while i < 512 { unsafe l1[i] = i < 128 ? boot[i] : 0; unsafe l2[i] = 0; unsafe l2b[i] = 0; unsafe l3t[i] = 0; i += 1 }
     unsafe l1[3] = (base + 8192) | 3                                                                      // [3,4) GiB: the fault window
     unsafe l2b[0] = (base + 12288) | 3
-    unsafe l1[0] = 0x0000_0000 | 1 | (0 << 2) | (1 << 10) | (2 << 8) | (1 << 53) | (1 << 54)             // device
-    #if BOARD
-    unsafe l1[1] = 0x4000_0000 | 1 | (0 << 2) | (1 << 10) | (2 << 8) | (1 << 53) | (1 << 54)              // [1,2) GiB: device (the PCIe windows)
-    #endif
-    unsafe l1[Int(ramBase >> 30)] = (ramBase & ~0x3fff_ffff) | 1 | (1 << 2) | (1 << 10) | (3 << 8)         // kernel RAM
     unsafe l1[2] = (base + 4096) | 3                                                     // [2,3) GiB: a table
     // its first 2 MiB: this domain's memory, EL0 read/write/execute, ASID-tagged, never executed by the kernel
     unsafe l2[0] = (poolBase + d * 0x20_0000) | 1 | (1 << 2) | (1 << 6) | (1 << 10) | (1 << 11) | (3 << 8) | (1 << 53)
@@ -290,6 +286,9 @@ func load(_ start: UInt64, _ end: UInt64, domain d: UInt64) {
 }
 
 func setupKernelObjects() {
+    #if BOARD
+    s6MapControllers()                                 // before the domains' tables are copied from the boot table
+    #endif
     var d: UInt64 = 0
     while d < 33 { buildTable(d); d += 1 }
     buildTable(idleDomain)

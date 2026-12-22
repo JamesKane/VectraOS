@@ -1,8 +1,8 @@
-// The ABI's first user: an EL0 program (position independent, copied to 0x80000000) that calls the four cap_* calls through svc
+// The ABI's first user: an EL0 program (position independent, copied to 0x2000000000) that calls the four cap_* calls through svc
 // with the numbers of include/athanor/abi.h, and checks what comes back. x0 is the status and x1..x3 the results. It finds its
 // two handles at DATA (a live endpoint capability with GRANT and INSPECT, and one whose object was destroyed), counts the checks
 // that hold in x20 and all of them in x21, and reports with call 0xff, which exists only for this test.
-#define DATA 0x80100000
+#define DATA 0x2000100000
 .section .rodata.user, "a", %progbits
 .globl abi_blob_start
 .globl abi_blob_end

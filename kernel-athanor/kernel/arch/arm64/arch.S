@@ -280,7 +280,7 @@ arch_dmap_pool:
 .section .bss.dmap_pool, "aw", %nobits
 .balign 4096
 dmap_pool:
-    .space  4096 * 16
+    .space  4096 * 64
 .text
 
 // ---- slice 3b: calls from EL0 ----

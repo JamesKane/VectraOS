@@ -6,11 +6,7 @@ import KernelC
 nonisolated(unsafe) var abiMode: UInt64 = 0
 nonisolated(unsafe) var abiTable: UInt64 = 0
 nonisolated(unsafe) var abiArena: UInt64 = 0
-#if arch(x86_64)
 let abiUserBase: UInt64 = 0x20_0000_0000, abiUserData: UInt64 = 0x20_0010_0000      // the user window's first GiB, which start.S maps onto the user block
-#else
-let abiUserBase: UInt64 = 0x8000_0000, abiUserData: UInt64 = 0x8010_0000
-#endif
 
 /// Boot core, once, after the frame table. Does nothing without one (QEMU's -kernel has no handoff, so no frames from it).
 func abiSelfTest() {

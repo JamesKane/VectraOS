@@ -30,6 +30,13 @@ if(_builtins)
   list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/floortest)
   list(APPEND ATHANOR_PROGRAM_ENTRIES bin/floortest=${_programs}/floortest athanor/manifests/floortest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/floortest)
 endif()
+# A thread's floating-point registers, amd64's.
+if(CROI_ARCH STREQUAL "amd64")
+  set(_suites ${PROJECT_SOURCE_DIR}/user/test/swift)
+  croi_user_program(${_programs}/fptest PIE SOURCES ${_suites}/FpSuite.c SWIFT ${_suites}/FpTest.swift ${_suites}/Check.swift ${_suites}/FpSuite.swift)
+  list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/fptest)
+  list(APPEND ATHANOR_PROGRAM_ENTRIES bin/fptest=${_programs}/fptest athanor/manifests/fptest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/fptest)
+endif()
 # Two programs and the two libraries they are linked with (D124); linkedshare runs as two services, which share their code.
 set(_linked ${PROJECT_SOURCE_DIR}/user/test/linked)
 croi_user_library(${_programs}/libsecond.so SOURCES ${_linked}/second.c)
@@ -50,16 +57,30 @@ list(APPEND ATHANOR_FLOOR_ENTRIES ${ATHANOR_PROGRAM_ENTRIES})
 file(GLOB _floor_manifests CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/manifests-test/*)
 athanor_variant(floor ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_FLOOR_ENTRIES}" ${ATHANOR_PROGRAM_FILES} ${_floor_manifests})
 if(ATHANOR_QEMU)
-  # The programs without the builtins: three, of two programs and two libraries. Each object's code is made once, however many run it.
-  set(_shared "4 objects \\([0-9]+ pages\\) mapped 9 times into 3 programs")
+  # What the launcher shares: linked-test's and linkedshare's (which runs twice) code and the two libraries', each object's made once however
+  # many run it; then one object, mapped once, for each other program: floor-hello and floortest with the builtins, fptest on amd64.
+  set(_objects 4)
+  set(_mapped 9)
+  set(_loaded 3)
+  set(_others 0)
   if(_builtins)
-    set(_shared "6 objects \\([0-9]+ pages\\) mapped 11 times into 5 programs")
+    math(EXPR _others "${_others} + 2")
   endif()
+  if(CROI_ARCH STREQUAL "amd64")
+    math(EXPR _others "${_others} + 1")
+  endif()
+  foreach(_n _objects _mapped _loaded)
+    math(EXPR ${_n} "${${_n}} + ${_others}")
+  endforeach()
+  set(_shared "${_objects} objects \\([0-9]+ pages\\) mapped ${_mapped} times into ${_loaded} programs")
   set(_floor_lines "^linked-test: passed$" "^athanor: launcher: linked-test ended with 0$"
       "^linkedshare: first passed$" "^athanor: launcher: linked-first ended with 0$"
       "^linkedshare: second passed$" "^athanor: launcher: linked-second ended with 0$"
       "^athanor: launcher: shared: the code of ${_shared}, [1-9][0-9]* read-only pages from the image, [1-9][0-9]* frames spared; sealed$"
       "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
+  if(CROI_ARCH STREQUAL "amd64")
+    list(APPEND _floor_lines "^swift: fp passed$" "^athanor: launcher: fptest ended with 0$")
+  endif()
   if(_builtins)
     list(APPEND _floor_lines "^floor-hello: passed$" "^floor-hello: exit handler$" "^athanor: launcher: floor-hello ended with 0$"
          "^swift: floor passed$" "^swift: floorreview passed$" "^swift: futex passed$" "^swift: time passed$" "^swift: libc passed$"

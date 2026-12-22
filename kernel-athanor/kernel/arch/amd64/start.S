@@ -92,7 +92,7 @@ boot_pdpt:
     .skip   4096
 .globl dmap_pool
 dmap_pool:
-    .skip   4096 * 16
+    .skip   4096 * 64
 .balign 16
 boot_stack:
     .skip   STACK_SIZE
