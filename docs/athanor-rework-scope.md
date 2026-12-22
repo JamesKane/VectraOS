@@ -690,6 +690,15 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   Open: each process gets its own copy of a library's text; AVX is off on amd64, below D52's baseline; tier 1 Swift's executor needs a
   replacement for the ports it used; the floor's stdio still speaks Croi's rings and is out of the build.
 
+- 2026-12-21, later: **contiguous Memory is merged, and an arm64 program's trap no longer turns the machine off.** `mem_create` flag bit 4, with
+  the Stream it is for and an alignment, from a buddy pool set aside at boot (1/32 of RAM, at most 32 MiB); `PinnedMemory` uses it and its
+  search for a run is gone. On arm64 any exception of a program that isn't a call or an abort is its thread's fault, as on amd64.
+  At cb2b463e: 11 boots an arch, AthanorCoreTests 222, and the board (pool of 8192 frames, both NICs, both disks read only,
+  conformance 131, smpstress 67).
+  Open: on arm64 the RAM below 4 GiB isn't in the frame table (the board: 26,608 of 30,470 MiB), so the pool lies above 4 GiB, out of reach
+  of a device with 32-bit addresses; a new amd64 thread's x87 control word is 0, not 0x37f (by reading, not yet reproduced). Both being fixed.
+  Asked of the owner: one executable Memory a library, shared by the loader among the processes it starts; xsave with AVX on amd64.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
