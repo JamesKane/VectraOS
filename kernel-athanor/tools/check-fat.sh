@@ -18,7 +18,7 @@ CMD
 export ATHANOR_LINK_CMD
 export ATHANOR_LINK_EXPECT='shim'
 export ATHANOR_LINK_ALSO='copy.efi' ATHANOR_LINK_ALSO2='made-after-it'
-"$here/check-boot-uefi.sh" "$esp" "$edk2" "$cores" '^athanor: fatfs: /dev/sdF2/esp: read-write$' '2x:^devmgr: virtio-blk-[0-9a-f:.]+ exited [0-9]+, restarted$' '^athanor: linkd: session ended$' || exit 1
+"$here/check-boot-uefi.sh" "$esp" "$edk2" "$cores" '^athanor: fatfs: /dev/sdF2/esp: read-write$' '2x:^devmgr: virtio-blk-[0-9a-f:.]+ exited [0-9]+, restarted$' '^cpu: session ended' || exit 1
 same() { # SEED SIZE PATH
   "$vx" fat "$img@esp" cat "$3" >"$work/got" 2>/dev/null
   "$vx" fat pattern "$work/want" "$1" "$2"

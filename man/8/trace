@@ -56,4 +56,4 @@ Given fewer than two arguments it prints its usage; it ends with the status `sta
 Only a thread running user code is sampled: an idle CPU has no timer running and the kernel runs with interrupts masked, so there are no kernel or idle samples and no categories besides the samples.
 A CPU's ring keeps its first records and drops the rest once full, so a long or busy recording needs more pages; `vx trace profile` says when it is short.
 A tick that finds other threads waiting ends the running thread's slice early, so rates above 1 kHz change how the machine schedules.
-A program the launcher didn't start (those rc and linkd start) is named only by its task number.
+A program the launcher didn't start (those rc and the cpu server start) is named only by its task number.

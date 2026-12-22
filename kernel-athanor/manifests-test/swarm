@@ -1,0 +1,14 @@
+# The swarm file and this node's roles in it (services/swarm).
+service swarm
+program swarm
+use net
+use cs
+use 9gate
+use factotum
+grant factotum proto=noise-ik
+grant factotum proto=mcr
+mount /net net/net
+mount /net cs/net after
+mount /data t-tree/box create
+export
+restart on-failure

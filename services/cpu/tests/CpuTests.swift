@@ -465,3 +465,60 @@ func swarmNamespace(_ d: IPCDispatcher, _ swarm: String) throws -> (Namespace, C
   #expect(s.log.withLock { $0 }.last == "refused test: caller refused")
   withExtendedLifetime(cs) {}
 }
+
+/// Two sessions of a serial link (CpuLink), which has no end between them:
+/// the first leaves a read of the terminal's dev/cpunote waiting, which is
+/// flushed, and its exit string is the terminal's; the second starts with
+/// what came after it.
+@Test func linkSessions() throws {
+  let root = NSTemporaryDirectory() + "cpu-link-\(UUID().uuidString)"
+  try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(atPath: root) }
+  try Data("from the dev machine\n".utf8).write(to: URL(fileURLWithPath: root + "/motd"))
+  let ends = try Channel.create()
+  let node = ByteStream.channel(ends.b), terminal = ByteStream.channel(ends.a)
+  let imports = try IPCDispatcher()
+  _ = try Thread.spawn { try? imports.run() }.release()
+  defer { imports.stop() }
+  let log = Locked<[String]>([]), left = Queue<String>(), waiting = Queue<String>()
+  let server = CpuLink(namespace: Namespace(), link: node, imports: imports, log: { line in
+    log.withLock { $0.append(line) }
+    if line == "a read of dev/cpunote waits" { waiting.put(line) }
+  }) { ns, command in
+    guard command == "first" else {
+      return CpuProgram(wait: {
+        say(ns, text(ns, "/mnt/term/root/motd"))
+        return ""
+      })
+    }
+    Thread.detachNewThread {
+      guard var f = try? ns.open("/mnt/term/dev/cpunote") else { return left.put("no cpunote") }
+      left.put((try? f.read(offset: 0, max: 64)) == nil ? "failed" : "read")
+    }
+    return CpuProgram(wait: {
+      _ = waiting.take()
+      say(ns, "first ends\n")
+      return "boom"
+    })
+  }
+  let served = Queue<String>()
+  Thread.detachNewThread {
+    server.serve(2)
+    served.put("ended")
+  }
+  let notes = Queue<String>(), shown = Locked<[UInt8]>([])
+  let console = Console(read: { _ in [] }, write: { b in shown.withLock { $0 += b } }, note: { notes.take() })
+  // The link goes on after a session.
+  let whole = link(terminal), wire = Link(read: whole.read, write: whole.write, close: {})
+  let first = try CpuTerminal.runClear(wire, command: "first", tree: TerminalTree(root: root, console: console))
+  let second = try CpuTerminal.runClear(wire, command: "second", tree: TerminalTree(root: root, console: console))
+  #expect(first == "boom")
+  #expect(second == "")
+  #expect(left.take() == "failed")
+  #expect(served.take() == "ended")
+  notes.close()
+  #expect(String(decoding: shown.withLock { $0 }, as: UTF8.self) == "first ends\nfrom the dev machine\n")
+  let lines = log.withLock { $0 }
+  #expect(lines.contains("session ended: boom"))
+  #expect(lines.last == "session ended")
+}

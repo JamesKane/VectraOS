@@ -8,7 +8,6 @@ croi_user_program(${_programs}/chords PIE SYS IPC SWIFT ${_repo}/shell/chords/Ma
 croi_user_program(${_programs}/master-stack PIE SYS IPC SWIFT ${_repo}/shell/layouts/master-stack/Main.swift
   ${_repo}/shell/layouts/master-stack/lib/MasterStack.swift)
 croi_user_program(${_programs}/minimal PIE SYS IPC SWIFT ${_repo}/sdk/examples/minimal/Main.swift)
-croi_user_program(${_programs}/factotum PIE SYS IPC SWIFT ${_repo}/services/factotum/Main.swift)
 # The base image's services, without its own tests and the programs they start.
 set(_desktop_base ${ATHANOR_BOOTFS_ENTRIES})
 list(FILTER _desktop_base EXCLUDE REGEX "^etc/manifests/(desktop-test|base-test|log-test|plumb-test|crasher|flaky)\\.manifest=")

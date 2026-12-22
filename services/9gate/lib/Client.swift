@@ -11,8 +11,17 @@ import Sys
 public final class NinePClient: @unchecked Sendable {
   let stream: MessageStream
   let lock = Lock()
-  /// Calls waiting, by tag.
-  var waiting: [(tag: UInt16, call: Call)] = []
+  /// Held from a call's tag being taken to its message being sent, so
+  /// `finish` finds every call either sent or refused.
+  let sending = Lock()
+  /// Calls waiting, by tag, and the most reads there were among them.
+  var waiting: [(tag: UInt16, call: Call, read: Bool)] = []
+  var mostReads = 0
+  /// `finish` has begun: no call but its own is sent; and its last call's
+  /// tag, after whose reply nothing more is read, with what had come.
+  var finishing = false
+  var lastTag: UInt16?
+  var left: [UInt8] = []
   var nextTag: UInt16 = 0
   var freeFids: [UInt32] = []
   var nextFid: UInt32 = 0
@@ -25,7 +34,7 @@ public final class NinePClient: @unchecked Sendable {
   /// `9P2000`) and the msize, at most `msize`, then starts the reader.
   public init(_ stream: ByteStream, msize: UInt32 = 65536 + NineP.ioHeader) throws(GateError) {
     let messages = MessageStream(stream, msize: msize)
-    try messages.send(Message(tag: NineP.noTag, .tversion(msize: msize, version: NineP.extendedVersion)))
+    try messages.send(NineMessage(tag: NineP.noTag, .tversion(msize: msize, version: NineP.extendedVersion)))
     guard case .rversion(let agreed, let version) = try messages.receive().fcall,
           agreed >= NineP.minMessage, agreed <= msize, let dialect = Version.dialect(version)
     else { throw .protocolError("version refused") }
@@ -49,7 +58,9 @@ public final class NinePClient: @unchecked Sendable {
     }
   }
 
-  public func release(_ fid: UInt32) { lock.withLock { freeFids.append(fid) } }
+  /// Once `finish` has begun, no fid is given out again: a clunk may have
+  /// been refused, so the server may hold it still.
+  public func release(_ fid: UInt32) { lock.withLock { if !finishing { freeFids.append(fid) } } }
 
   /// Sends `request` and waits for its reply: Rerror is `.error`, with
   /// the server's text.
@@ -59,17 +70,26 @@ public final class NinePClient: @unchecked Sendable {
 
   /// Sends `request`: its reply comes to the call returned, to `wait` for
   /// (or to drop).
-  func start(_ request: Fcall) throws(GateError) -> Call {
+  func start(_ request: Fcall) throws(GateError) -> Call { try start(request, last: nil) }
+
+  /// `start`; `last` for `finish`'s own calls, true for its last.
+  func start(_ request: Fcall, last: Bool?) throws(GateError) -> Call {
     let call = Call()
+    let read = if case .tread = request { true } else { false }
+    sending.lock()
+    defer { sending.unlock() }
     let tag: UInt16 = try lock.withLock { () throws(GateError) -> UInt16 in
       if let ended { throw ended }
+      if finishing, last == nil { throw .closed }
       // A tag no call holds; NOTAG is Tversion's.
       repeat { nextTag = nextTag == NineP.noTag - 1 ? 0 : nextTag + 1 } while waiting.contains { $0.tag == nextTag }
-      waiting.append((nextTag, call))
+      waiting.append((nextTag, call, read))
+      if read { mostReads = max(mostReads, waiting.reduce(0) { $0 + ($1.read ? 1 : 0) }) }
+      if last == true { lastTag = nextTag }
       return nextTag
     }
     do throws(GateError) {
-      try stream.send(Message(tag: tag, request))
+      try stream.send(NineMessage(tag: tag, request))
     } catch {
       lock.withLock { waiting.removeAll { $0.tag == tag } }
       end(error)
@@ -86,7 +106,7 @@ public final class NinePClient: @unchecked Sendable {
 
   func readReplies() {
     while true {
-      let m: Message
+      let m: NineMessage
       do throws(GateError) { m = try stream.receive() } catch {
         end(error)
         return
@@ -94,6 +114,13 @@ public final class NinePClient: @unchecked Sendable {
       let call = lock.withLock { () -> Call? in
         guard let i = waiting.firstIndex(where: { $0.tag == m.tag }) else { return nil }
         return waiting.remove(at: i).call
+      }
+      if let call, lock.withLock({ lastTag == m.tag }) {
+        // What comes next on the stream isn't this connection's.
+        left = stream.rest()
+        end(.closed)
+        call.deliver(.success(m.fcall))
+        return
       }
       // A reply to no call is the server's mistake; it's dropped.
       call?.deliver(.success(m.fcall))
@@ -108,6 +135,38 @@ public final class NinePClient: @unchecked Sendable {
       return waiting.map { $0.call }
     }
     for c in calls { c.deliver(.failure(why)) }
+  }
+
+  /// The most reads that waited for the server at once.
+  public var peakReads: Int { lock.withLock { mostReads } }
+
+  /// Ends the connection on a stream that goes on after it (a serial
+  /// link's): the calls waiting are flushed and fail, later ones are
+  /// refused, and `data` is written to the server's file `path`, the last
+  /// message of the connection. Returns what had come after its reply.
+  public func finish(writing data: [UInt8], to path: [String]) throws(GateError) -> [UInt8] {
+    sending.lock()
+    let old = lock.withLock { () -> [UInt16] in
+      finishing = true
+      return waiting.map { $0.tag }
+    }
+    sending.unlock()
+    for tag in old {
+      _ = try start(.tflush(oldtag: tag), last: false).wait()
+      // Its reply, if it had one, came before the flush's.
+      lock.withLock { () -> Call? in
+        guard let i = waiting.firstIndex(where: { $0.tag == tag }) else { return nil }
+        return waiting.remove(at: i).call
+      }?.deliver(.failure(.closed))
+    }
+    let root = fid(), file = fid()
+    _ = try Self.checked(try start(.tattach(fid: root, afid: NineP.noFid, uname: "none", aname: ""), last: false).wait())
+    guard case .rwalk(let qids) = try Self.checked(try start(.twalk(fid: root, newfid: file, names: path), last: false).wait()),
+          qids.count == path.count
+    else { throw .protocolError("Twalk") }
+    _ = try Self.checked(try start(.topen(fid: file, mode: OpenMode.write), last: false).wait())
+    _ = try Self.checked(try start(.twrite(fid: file, offset: 0, data: data), last: true).wait())
+    return left
   }
 
   // MARK: The calls, by name

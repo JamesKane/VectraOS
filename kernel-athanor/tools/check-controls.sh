@@ -36,7 +36,7 @@ if [ -n "${ATHANOR_CALL_STATUSES:-}" ]; then
 fi
 # athanor.cores=1: the same system booted with its threads kept to one core must say so (the line is there, with any numbers), and the check that
 # every core ran threads (`all:`, every number the cores QEMU was given) must say no to that boot's log. This control boots once more, with the boot
-# test's cpu link sessions (the system ends when linkd's does).
+# test's cpu link sessions (the system ends when the cpu server does).
 one="$(mktemp -d)"; onelog="$one.console.log"
 cp -R "$esp/." "$one/"
 printf '%s athanor.cores=1\n' "$(tr -d '\n' <"$esp/croi/cmdline")" >"$one/croi/cmdline"
