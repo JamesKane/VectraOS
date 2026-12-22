@@ -118,6 +118,7 @@ void arch_copy_page(uint64_t to, uint64_t from);
 uint64_t arch_far(void);
 void arch_dsb_ishst(void);
 void arch_tlb_flush_asid(uint64_t asid);
+uint64_t arch_wide_asids(void);
 uint64_t arch_fault_client_start(void);
 uint64_t arch_fault_client_end(void);
 

@@ -40,19 +40,22 @@ enum Crucible: CrucibleSurface, CrucibleTranslation, CrucibleCpu, CrucibleContex
 // Until the kernel moves to the higher half (slice 2b) it runs identity-mapped under TTBR0, so a domain's level-1 table starts as a
 // copy of the boot table's first 128 entries (the device blocks, the kernel's RAM, the direct map) and user mappings live in
 // entries 128 to 511: user space is [128 GiB, 512 GiB) for now. A root is the table's physical address with its ASID in bits 48
-// to 63 (8-bit ASIDs, so at most 255 domains until the allocator learns to recycle); that is what TTBR0 takes.
+// to 63; that is what TTBR0 takes. core/AddressSpaceIds.swift gives the ASIDs out and says why one can be used again.
 extension Crucible {
     static var userBase: UInt64 { 128 * gib }
     static var userLimit: UInt64 { 512 * gib }
-    nonisolated(unsafe) private static var nextAsid: UInt64 = 1
+    nonisolated(unsafe) private static var ids = AddressSpaceIds()
+    private static var idRecord: UnsafeMutableRawPointer { unsafe withUnsafeMutablePointer(to: &ids) { unsafe UnsafeMutableRawPointer($0) } }
+    /// Set by a core whose ASIDs are 8 bits wide, before it is counted as online (`kernelMain`): then every core uses only those.
+    nonisolated(unsafe) static var narrowIds = false
+    static func takeId() -> UInt64? { unsafe AddressSpaceIds.take(idRecord, limit: narrowIds ? 256 : AddressSpaceIds.capacity) }
 
     private static let addressMask: UInt64 = 0x0000_ffff_ffff_f000
     private static func table(_ root: UInt64) -> UInt64 { root & addressMask }
 
-    /// Domains are made on every core: the ASID is taken with one atomic add, before the table's frame (one taken past 255 stays used up).
     static func newRoot(tableFrame: () -> UInt64?) -> UInt64? {
-        let asid = unsafe withUnsafeMutablePointer(to: &nextAsid) { unsafe NativeWorld.fetchAdd(UnsafeMutableRawPointer($0), 1, .relaxed) }
-        guard asid < 256, let frame = tableFrame() else { return nil }
+        guard let asid = takeId() else { return nil }
+        guard let frame = tableFrame() else { unsafe AddressSpaceIds.giveBack(idRecord, asid); return nil }
         let boot = arch_l1_table()
         var i: UInt64 = 0
         while i < 128 { writeWord(frame + i * 8, readWord(boot + i * 8)); i += 1 }    // the kernel's own mappings
@@ -116,25 +119,27 @@ extension Crucible {
         return ((e & addressMask) + (va & 4095), Access(bits: bits))
     }
 
+    /// The tables go after the flush too: a core's cached walk may still name them until then.
     static func destroyRoot(_ root: UInt64, release: (UInt64) -> Void) {
-        let l1 = table(root)
-        var i: UInt64 = 128
-        while i < 512 {
-            let e1 = readWord(l1 + i * 8)
-            if e1 & 3 == 3 {
-                let l2 = e1 & addressMask
-                var j: UInt64 = 0
-                while j < 512 {
-                    let e2 = readWord(l2 + j * 8)
-                    if e2 & 3 == 3 { release(e2 & addressMask) }
-                    j += 1
+        let l1 = table(root), asid = root >> 48
+        unsafe AddressSpaceIds.retire(idRecord, asid, flush: { arch_tlb_flush_asid(asid) }, release: {
+            var i: UInt64 = 128
+            while i < 512 {
+                let e1 = readWord(l1 + i * 8)
+                if e1 & 3 == 3 {
+                    let l2 = e1 & addressMask
+                    var j: UInt64 = 0
+                    while j < 512 {
+                        let e2 = readWord(l2 + j * 8)
+                        if e2 & 3 == 3 { release(e2 & addressMask) }
+                        j += 1
+                    }
+                    release(l2)
                 }
-                release(l2)
+                i += 1
             }
-            i += 1
-        }
-        release(l1)
-        arch_tlb_flush_all()
+            release(l1)
+        })
     }
 
     /// Makes `root` the user address space of this core (TTBR0, with its ASID).

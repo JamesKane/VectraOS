@@ -40,7 +40,7 @@ extension Crucible {
 
     static func newRoot(tableFrame: () -> UInt64?) -> UInt64? {
         guard let pml4 = tableFrame() else { return nil }
-        guard let top = tableFrame() else { return nil }
+        guard let top = tableFrame() else { FrameTable.free(pml4); return nil }
         let boot = arch_boot_pdpt()
         var i: UInt64 = 0
         while i < 128 { writeWord(top + i * 8, readWord(boot + i * 8)); i += 1 }      // the kernel's own mappings

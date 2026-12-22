@@ -46,7 +46,7 @@ protocol CrucibleTranslation {
     /// The lowest and the highest-plus-one virtual address the machine lets user mappings take (the first granule stays unmapped).
     static var userBase: UInt64 { get }
     static var userLimit: UInt64 { get }
-    /// A new, empty address space.
+    /// A new, empty address space. `nil`: no table frame, or as many address spaces as the machine can tell apart exist.
     static func newRoot(tableFrame: () -> UInt64?) -> UInt64?
     /// Maps one page. `false` when a table frame is needed and none is left, or the page is already mapped.
     static func map(_ root: UInt64, _ va: UInt64, _ pa: UInt64, _ access: Access, tableFrame: () -> UInt64?) -> Bool
@@ -56,6 +56,7 @@ protocol CrucibleTranslation {
     static func protect(_ root: UInt64, _ va: UInt64, _ access: Access) -> Bool
     static func translate(_ root: UInt64, _ va: UInt64) -> (pa: UInt64, access: Access)?
     /// Frees the root and every table frame it holds, through `release`. Mappings must be gone, or are dropped without ceremony.
+    /// No core is on it. Every core has dropped its translations before a frame is released or another root can be told from it by the same tag.
     static func destroyRoot(_ root: UInt64, release: (UInt64) -> Void)
 }
 
