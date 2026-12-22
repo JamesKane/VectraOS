@@ -132,6 +132,9 @@ list(APPEND ATHANOR_SLOTS_ENTRIES athanor/manifests/linkd=${CMAKE_CURRENT_SOURCE
 athanor_variant(slots ${ATHANOR_ELF} "${ATHANOR_SLOTS_ENTRIES}" ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/slots-base ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/linkd-slots ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/fatfs-boot ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/autocommit ${CMAKE_BINARY_DIR}/athanor-cmdline)
 
 find_program(ATHANOR_QEMU qemu-system-x86_64)
+# Programs in the form the system's have (cmake/CroiUser.cmake), and the floor variant that runs them.
+set(ATHANOR_KERNEL_IMAGE ${ATHANOR_ELF})
+include(${CMAKE_CURRENT_LIST_DIR}/programs.cmake)
 if(ATHANOR_QEMU)
   set(_boot ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh)
   set(_env ATHANOR_ARCH=amd64)

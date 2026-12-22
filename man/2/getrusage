@@ -25,16 +25,13 @@ int getrusage(int who, struct rusage *usage);
 
 # DESCRIPTION
 
-`getrusage` fills <usage> for the calling process (`RUSAGE_SELF`) or thread (`RUSAGE_THREAD`, Linux's).
-`ru_utime` is the CPU time it has run, as the kernel counts it (object_get_info's `CROI_INFO_TASK_RUNTIME`, object(2)); every other field is 0.
-`RUSAGE_CHILDREN` gives zeros.
-It returns 0, or -1 with `errno` set to `EINVAL` for another <who>.
+`getrusage` with `RUSAGE_CHILDREN` fills <usage> with zeros and returns 0.
+For the calling process (`RUSAGE_SELF`) and thread (`RUSAGE_THREAD`, Linux's) it returns -1 with `errno` `ENOSYS`, since the kernel doesn't say what CPU time they have had; for another <who>, -1 with `EINVAL`.
 
 # SEE ALSO
 
-time(2), task(2)
+time(2)
 
 # BUGS
 
-croi doesn't split a task's time into user and system time, so all of it is `ru_utime` and `ru_stime` is 0.
-No child's time is kept once it has gone, and nothing counts faults, context switches or memory.
+No program can read its own CPU time, and nothing counts faults, context switches or memory.
