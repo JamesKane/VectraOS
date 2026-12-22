@@ -139,7 +139,16 @@ class Machine: RcSystem {
     return notes
   }
 
-  static let programs = ["cat", "upper", "wc", "false", "env", "notify", "one", "yes"]
+  /// Each program started and the directory it was given, its forks' too.
+  final class Starts: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [String] = []
+    func add(_ s: String) { lock.withLock { list.append(s) } }
+    var sorted: [String] { lock.withLock { list.sorted() } }
+  }
+  var starts = Starts()
+
+  static let programs = ["cat", "upper", "wc", "false", "env", "notify", "one", "yes", "rc"]
   /// Its programs are /bin's.
   func executable(_ path: String) -> Bool { path.hasPrefix("/bin/") && Machine.programs.contains(String(path.dropFirst(5))) }
 
@@ -149,7 +158,8 @@ class Machine: RcSystem {
   func start(_ path: String, _ argv: [String], fds: [Int32: RcStream], environment: [String]) -> RcJob? {
     guard executable(path) else { return nil }
     given = Rc.given(fds, below: 64, most: 16)
-    let program = String(path.dropFirst(5))
+    let program = String(path.dropFirst(5)), at = cwd
+    starts.add(program + " " + at)
     return Job { [self] in
       func input() -> [UInt8] {
         if argv.count > 1 {
@@ -174,6 +184,11 @@ class Machine: RcSystem {
         // No end but its reader's.
         while fds[1]?.relay(Array("y\n".utf8)) == true {}
         return "no reader"
+      case "rc":
+        // rc -c, in the directory it was started in.
+        let child = Threaded()
+        (child.files, child.cwd, child.starts) = (files, at, starts)
+        Rc(system: child, arguments: []).run(argv[2], fds: fds)
       case "notify": notes += argv.dropFirst()
       default: break
       }
@@ -581,7 +596,7 @@ final class Threaded: Machine, @unchecked Sendable {
   /// A fork's directory is its own.
   override func fork() -> RcSystem {
     let copy = Threaded()
-    (copy.files, copy.cwd, copy.threads) = (files, cwd, threads)
+    (copy.files, copy.cwd, copy.threads, copy.starts) = (files, cwd, threads, starts)
     return copy
   }
 }
@@ -650,4 +665,26 @@ let much = "s=0123456789abcde; for(i in 1 2 3 4 5 6) s=$s^x^$s; "
   #expect(r.out == "same\nno match\n")
   let background = rc("{{~ a b} | {~ a a}} & wait $apid; echo $status", Threaded())
   #expect(background.out == "no match|\n")
+}
+
+/// A program starts in the directory of the copy of rc that starts it, and
+/// no variable says which.
+@Test(.timeLimit(.minutes(1))) func aProgramStartsInItsRcsDirectory() {
+  func started(_ script: String) -> (out: String, starts: [String], machine: Machine) {
+    let m = Threaded()
+    m.files["/home/src/f"] = Array("f\n".utf8)
+    m.envGroup = "/env"
+    let shell = Rc(system: m, arguments: []), out = MemoryStream()
+    _ = shell.takeEnvironmentFiles()
+    shell.run(script, fds: [0: MemoryStream(), 1: out, 2: MemoryStream()])
+    return (out.text, m.starts.sorted, m)
+  }
+  let one = started("x=1; cd src; cat f; echo $#PWD")
+  #expect(one.out == "f\n0\n" && one.starts == ["cat /home/src"])
+  #expect(one.machine.files["/env/x"] != nil && one.machine.files["/env/PWD"] == nil)
+  #expect(started("{cd src; cat f} | upper").starts == ["cat /home/src", "upper /home"])
+  #expect(started("cat src/f | {cd src; upper}").starts == ["cat /home", "upper /home/src"])
+  #expect(started("@{cd src; cat f}; cat src/f").starts == ["cat /home", "cat /home/src"])
+  #expect(started("cd src; rc -c pwd").out == "/home/src\n")
+  #expect(started("cd src; rc -c 'cd /home; cat src/f'").starts == ["cat /home", "rc /home/src"])
 }

@@ -18,6 +18,7 @@ enum ChildSuite {
             try hangup(programs)
             try descriptors(programs)
             try none(programs)
+            try directory(programs)
             try killed(programs)
             try drained(programs)
             try closedPipe(programs)
@@ -47,11 +48,13 @@ enum ChildSuite {
         let stdio: ChildStdio
         let said: ExitString
 
-        init(_ programs: Programs, _ what: String, _ descriptors: [(fd: Int32, childReads: Bool)] = [(0, true), (1, false)]) throws(Status) {
+        init(_ programs: Programs, _ what: String, _ descriptors: [(fd: Int32, childReads: Bool)] = [(0, true), (1, false)],
+             directory: String? = nil) throws(Status) {
             guard let program = programs.load() else { throw .invalid }
             self.program = program
             var block = StartupBuilder()
             block.args = ["systest", "child", what]
+            if let directory { block.directory = directory }
             stdio = try ChildStdio(for: program, in: &block, descriptors: descriptors)
             said = try ExitString(for: program, in: &block)
             try program.start(block)
@@ -108,6 +111,31 @@ enum ChildSuite {
     /// Given none, it is as a service is.
     static func none(_ programs: Programs) throws(Status) {
         check(try Child(programs, "none", []).end(), is: 9, "a child given no descriptors has none")
+    }
+
+    /// It starts in its parent's directory, or the one its parent says.
+    static func directory(_ programs: Programs) throws(Status) {
+        // The block's word 44: 0 for `/`, or the place of one more name.
+        var block = StartupBuilder()
+        block.names = ["/one"]
+        func word(_ bytes: [UInt8]) -> Int { Int(bytes[44]) | Int(bytes[45]) << 8 | Int(bytes[46]) << 16 | Int(bytes[47]) << 24 }
+        check(block.directory == "/" && word(block.bytes()) == 0 && block.bytes()[36] == 1, "a block for / has no name for it")
+        block.directory = "/two"
+        check(word(block.bytes()) == 2 && block.bytes()[36] == 2 && block.names == ["/one"], "and one for another has, last")
+        block.directory = "relative"
+        check(word(block.bytes()) == 0, "a name that is no absolute path is /")
+
+        func says(_ child: Child) throws(Status) -> String {
+            let out = String(decoding: try child.stdio.readAll(), as: UTF8.self)
+            check(child.end(), is: 12, "a child that says its directory")
+            return out
+        }
+        check(try says(Child(programs, "directory")) == "/ /\n", "in / as its parent")
+        check(try says(Child(programs, "directory", directory: "/a b/\u{E9}")) == "/a b/\u{E9} /a b/\u{E9}\n", "where its parent says")
+        Process.directory = "/moved"
+        defer { Process.directory = "/" }
+        check(Startup.current.directory == "/" && Process.directory == "/moved", "where it started, and where it is")
+        check(try says(Child(programs, "directory")) == "/moved /moved\n", "and where its parent has gone")
     }
 
     /// A child killed ends its descriptors, after what it wrote.
@@ -229,6 +257,10 @@ enum ChildProgram {
         case "none":
             for fd in 0..<Int32(TD_STDIO_FD_LIMIT) where td_stdio_has(fd, nil) { td_exit(1) }
             td_exit(readAll().isEmpty ? 9 : 1)
+        case "directory":
+            // Sys's, and the floor's.
+            print(unsafe Process.directory + " " + String(cString: td_startup_directory()))
+            td_exit(12)
         case "waits":
             print("here")
             _ = readAll()

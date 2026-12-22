@@ -44,6 +44,7 @@ import Sys
         }
         let process = try Process.create(job: owned.job, name: argv[0])
         let startup = Startup(args: argv)
+        startup.directory = wdir
         let ends = try Channel.create()
         try tree.serve(ends.b)
         startup.mount(ends.a, at: "/mnt/plumb")

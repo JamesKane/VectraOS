@@ -71,6 +71,9 @@ char **td_argv(int *argc);
 // The names table (processargs's names: each namespace handle's path,
 // by its argument), kept for the process's life.
 char **td_startup_names(int *count);
+// The directory the program was started in, an absolute path, kept for the
+// process's life.
+const char *td_startup_directory(void);
 
 // Starts entry(arg) on a new thread with a stack of its own, its block and
 // TLS on it, which it unmaps as it exits: 0 and the thread's handle (the

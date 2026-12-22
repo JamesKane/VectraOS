@@ -6,9 +6,10 @@
 // Little-endian; offsets from the block's start.
 //     0 u32 magic "ATHS"   4 u32 version (1)   8 u32 total bytes   12 u32 handle count   16 u32 handles offset (48)
 //     20 u32 args count    24 u32 args offset   28 u32 env count    32 u32 env offset
-//     36 u32 names count   40 u32 names offset  44 u32 0
+//     36 u32 names count   40 u32 names offset  44 u32 directory
 // A handle entry is 16 bytes: u32 info (type in the low 16 bits, an argument in the high 16), u32 0, u64 the handle's value in the new
 // domain's table. Args, env and names are NUL-terminated UTF-8 strings back to back; args[0] is the program's name.
+// The directory is the program's current directory at its start, an absolute path: 1 + its index in the names, or 0 for `/`.
 
 public enum HandleType {
     public static let fd: UInt32 = 1, nsDir: UInt32 = 2, bootfs: UInt32 = 3, status: UInt32 = 4, user0: UInt32 = 5
@@ -28,10 +29,13 @@ public struct StartupBuilder {
     public var args: [String] = []
     public var environment: [String] = []
     public var names: [String] = []
+    /// The directory the program starts in, an absolute path: this program's own unless set; `/` for anything else. Only a
+    /// name: nothing checks that it is there.
+    public var directory: String
     var infos: [UInt32] = []
     var raws: [UInt64] = []
 
-    public init() {}
+    public init() { directory = Process.directory }
 
     /// Adds a handle that is already in the new domain's table (`cap_copy(..., domain)` returned `raw`).
     public mutating func add(_ type: UInt32, argument: UInt32 = 0, raw: UInt64) {
@@ -57,10 +61,14 @@ public struct StartupBuilder {
             for s in list { out.append(contentsOf: s.utf8); out.append(0) }
             return start
         }
-        let a = strings(args), e = strings(environment), n = strings(names)
+        // Last of the names, whose indices handles' arguments hold already.
+        var listed = names
+        let away = directory.utf8.count > 1 && directory.utf8.first == UInt8(ascii: "/")
+        if away { listed.append(directory) }
+        let a = strings(args), e = strings(environment), n = strings(listed)
         put32(0, 0x5348_5441); put32(4, 1); put32(8, UInt32(out.count)); put32(12, UInt32(infos.count)); put32(16, 48)
         put32(20, UInt32(args.count)); put32(24, UInt32(a)); put32(28, UInt32(environment.count)); put32(32, UInt32(e))
-        put32(36, UInt32(names.count)); put32(40, UInt32(n))
+        put32(36, UInt32(listed.count)); put32(40, UInt32(n)); put32(44, away ? UInt32(listed.count) : 0)
         return out
     }
 
@@ -122,7 +130,10 @@ public struct ExitString: ~Copyable {
 public final class Startup: @unchecked Sendable {
     public var args: [String] = []
     public var environment: [String] = []
+    /// The names table, its directory among them if that isn't `/`.
     public var names: [String] = []
+    /// The directory it was started in (`Process.directory` is where it is now).
+    public var directory = "/"
     var entries: [UInt32] = []
     var raws: [UInt64] = []
     /// The floor's table of handles is this one's too.

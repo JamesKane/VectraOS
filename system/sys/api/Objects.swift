@@ -15,6 +15,27 @@ public enum Process {
     /// The scheduling context its threads run under, borrowed.
     public static var sched: UInt64 { ownSched }
 
+    nonisolated(unsafe) static var movedTo: String? = nil
+    nonisolated(unsafe) static var movedLock: UInt32 = 0
+    /// The program's current directory, an absolute path: the one it was started in until it is set (chdir). A program started from now on
+    /// gets it, unless its `StartupBuilder` says otherwise.
+    public static var directory: String {
+        get {
+            let word = address(of: &movedLock)
+            lock(word)
+            let moved = movedTo
+            unlock(word)
+            if let moved { return moved }
+            return Startup.current.directory
+        }
+        set {
+            let word = address(of: &movedLock)
+            lock(word)
+            defer { unlock(word) }
+            movedTo = newValue
+        }
+    }
+
     /// Ends this program's domain with `code`; on the floor, once its exit handlers have run and stdout is written out.
     public static func exit(code: UInt64) -> Never { endProgram(code) }
 

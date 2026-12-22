@@ -7,6 +7,7 @@
 
 import FDIO
 import IPC
+import Loader
 import Node
 import Sys
 import TDFloor
@@ -87,8 +88,28 @@ func ftsWalk(_ root: String, skip: Bool) -> (entries: [String], sameEntry: Bool,
   return (entries, sameEntry, filesStated)
 }
 
+/// What the program `file` of the boot image writes, started by this one with `args`, or nil.
+func said(by file: String, _ args: [String], _ bootfs: Bootfs, _ code: SharedCode) -> String? {
+  do {
+    let child = try Program.load(bootfs, file, shared: code, me: Process.own, sched: Process.sched, authority: 1, stackPages: 4)
+    var block = StartupBuilder()
+    block.args = args
+    let stdio = try ChildStdio(for: child, in: &block)
+    try child.start(block)
+    let out = try stdio.readAll()
+    return child.exitCode() == 0 ? String(decoding: out, as: UTF8.self) : nil
+  } catch { return nil }
+}
+
 @main struct FDIOTest {
   static func main() {
+    // Started by itself: its current directory, before any call of its own.
+    if Startup.current.args.count > 1 {
+      var cwd = [CChar](repeating: 0, count: 256)
+      guard getcwd(&cwd, 256) != nil else { exit(1) }
+      print(String(cString: cwd))
+      exit(0)
+    }
     // The tree, served from a dispatcher thread, at /svc/t.
     let dispatcher: IPCDispatcher
     do {
@@ -177,6 +198,14 @@ func ftsWalk(_ root: String, skip: Bool) -> (entries: [String], sameEntry: Bool,
     check(chdir("/svc/t/box") == 0, "chdir")
     var cwd = [CChar](repeating: 0, count: 256)
     check(getcwd(&cwd, 256) != nil && String(cString: cwd) == "/svc/t/box", "getcwd")
+    // A program started from here starts here, though it hasn't the tree.
+    if let image = Startup.current.take(HandleType.bootfs), let bootfs = try? Bootfs.map(image.raw, me: Process.own),
+      let code = try? SharedCode(image: image.raw)
+    {
+      check(said(by: "bin/fdio-test", ["fdio-test", "child"], bootfs, code) == "/svc/t/box\n", "a child's getcwd is its parent's chdir")
+      check(said(by: "bin/t-cwd", ["t-cwd"], bootfs, code) == "/svc/t/box\n", "and a C program's, without fdio")
+      _ = consume image
+    } else { check(false, "the boot image") }
     var names: [String] = []
     if let dir = opendir(".") {
       while let e = readdir(dir) {

@@ -120,8 +120,6 @@ final class Standard: RcStream {
     let terminal = shell.variables["TERM"] != nil
     let interactive = a.flags.contains("i") || ((terminal || Terminal.current != nil) && !a.flags.contains("I"))
     shell.interactive = interactive
-    // A starting directory (M6l: Terminal opened here by Tracker's add-on).
-    if let d = shell.variables["PWD"]?.first, !d.isEmpty { _ = system.changeDirectory(d) }
     shell.variables["prompt"] = ["% ", "\t"]
     var pending: [UInt8] = []
     var text = ""

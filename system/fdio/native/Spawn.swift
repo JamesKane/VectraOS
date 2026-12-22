@@ -5,7 +5,7 @@
 // it, over Process.start (no fork). The program is its file's memory in
 // the namespace FDIO uses, as rc starts one (shell/rc's start); the child
 // is given that namespace whole, so its /env (D81) and files are the
-// caller's, and starts in a job of its own under the caller's. It is
+// caller's, starts in the caller's current directory, and in a job of its own under the caller's. It is
 // given no descriptors: its stdin is empty and its stdout and stderr go to
 // the debuglog, as for any process given none (td_stdio.h). A child's pid
 // is its process's koid, and its handle waits here until waitpid.
@@ -46,6 +46,7 @@ func spawn(_ path: String, _ args: [String]) -> Result<Int32, Errno> {
   var entry = ProgramEntry(image: memory.vmo.raw, offset: 0, length: Int(memory.size), name: name)
   entry.libraries = ns.libraries
   let startup = Startup(args: args.isEmpty ? [name] : args)
+  startup.directory = FDIO.currentDirectory
   // The caller's own job, left where it is: the child's goes under it.
   let job = td_startup_peek(HandleType.info(HandleType.jobDefault))
   guard job != 0 else { return .failure(Errno(1)) }  // EPERM: no job to start it in
