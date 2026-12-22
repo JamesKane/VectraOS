@@ -717,6 +717,15 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   Open: 2 GiB of the board's RAM is at 512 GiB, past the direct map's reach; arm64 has 255 address space ids and doesn't reuse them, so a boot
   can start at most 255 programs; audio DMA from the low pool isn't tried (the notebook has HDA failing at 0x95xxxxxx).
 
+- 2026-12-21, 22:00: **slice 3 is merged (722f3c6a), and the full suite is green on it: arm64 27 of 27, amd64 25 of 25; the board passes.**
+  `system/node` and `system/fdio` run on Athanor's IPC in place, and `kernel-athanor/user/{node,fdio}` are gone (118 files, +2692 -4650).
+  A client attaches at its first call; a dispatcher's connections are badges on one endpoint; mounts keep a copy of their capability and
+  reconnect after a restart; Node's bulk rings are one Memory with two bells. Eight one-way methods were read for reliance on queueing: one
+  needed a change (Radharc tells the chooser from a thread of its own).
+  Slice 4 is started: 4a, the launcher, and 4c, the network; 4b, block drivers, and 4d, devmgr, follow 4a.
+  Stdio (Fable): D46's rings, a Signal a process and a Doorbell a descriptor, passed at startup, with no kernel change; asked of the
+  owner: whether writing to a pipe whose reader has gone ends the program.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
