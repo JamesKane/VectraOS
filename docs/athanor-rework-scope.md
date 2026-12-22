@@ -869,6 +869,14 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
     call lock about 124 (one run), the domain lock around each copy 16 to 64. The timer's part is waste and will go; both locks close races and stay.
   - After 17 runs the board went back to FreeBSD at 09:40 and was off the network until a new boot at about 10:05.
 
+- 2026-12-22, 10:31: **the kernel branch is merged** (`athanor` = b65d3dd4): "dying until reaped", the instruction cache sync a hold at a time, arm64's timers
+  over 2.1 s, a timer set straight to its deadline's count (never early; amd64 rounded down), and lockup detection that sees a reap with no new step for
+  5 s. 32 of 32, 30 of 30, and the normal run on the Orange Pi (conformance 131 of 131, smpstress 90 of 90).
+  - A same-core call is 2883 ns on the board (one run; 3082 before, 2799 at 722f3c6a).
+  - LSE atomics: Croi's kernel had none either. It was built for plain Armv8.0 (LL/SC), its programs for D53's baseline, and its loader refuses a CPU
+    without LSE. Athanor's kernel is the same today. A pair of images will say what LSE gains.
+  - Not covered: core 0 refreshes no watchdog while it reaps, so a reap of about 30 s there resets the board, without a report.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
