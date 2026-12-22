@@ -241,12 +241,12 @@ while in_time; do
   sleep 0.1
 done
 [ -f "$work/link.err" ] && { echo "link out: $(head -c 30000 "$work/link.out" 2>/dev/null | tr "\n" "|")"; echo "link err: $(head -c 30000 "$work/link.err" | tr "\n" "|")"; }
-echo "FAIL: not every pattern appeared in ${limit}s; missing:"
+echo "FAIL: not every pattern appeared in ${limit}s; missing (none listed: they came as the limit passed):"
 for p in "$@"; do
   case "$p" in
     all:*) tr -d '\r' <"$log" | grep -E -- "${p#all:}" | every_number_is_cores || echo "  $p (every number $cores): $(tr -d '\r' <"$log" | grep -E -- "${p#all:}" | head -1)" ;;
     2x:*) c=$(tr -d '\r' <"$log" | grep -Ec -- "${p#2x:}"); [ "$c" -ge 2 ] || echo "  $p (seen $c times)" ;;
-    *) tr -d '\r' <"$log" | grep -Eq -- "$p" || echo "  $p" ;;
+    *) [ "$(tr -d '\r' <"$log" | grep -Ec -- "$p")" -ge 1 ] || echo "  $p" ;;        # counted: `grep -q` ends the pipe early, a failure under pipefail
   esac
 done
 [ -z "$qpid" ] || kill -0 "$qpid" 2>/dev/null || echo "  (QEMU had exited)"
