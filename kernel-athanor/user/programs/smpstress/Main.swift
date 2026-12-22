@@ -1,6 +1,6 @@
 // [BM] smpstress: the calls that cross between threads, run by several threads at once, so that on a machine with more than one core they run on
 // different cores at the same moment. Every result is a count held against what it must be, and every wait is unbounded (the boot's limit is the
-// only bound): nothing here is timed. The same checks hold on one core, where they test the same rules without the parallelism.
+// only bound) but the code check's, which gives up on a thread that never comes back: nothing here is timed. The same checks hold on one core, where they test the same rules without the parallelism.
 //   ipc     two servers and four clients on one endpoint: every reply is the one its call asked for
 //   signal  two threads hand a bit back and forth through two Signals
 //   addr    two threads hand a turn back and forth through addr_wait and addr_wake; a plain count kept by the turn's holder is never lost
@@ -582,10 +582,28 @@ func writeCode(_ to: UInt64, _ stamp: UInt64) {
     }
 }
 
-/// Spins, so that the thread keeps its core, until the count is at least `n`. With fewer cores than threads each gives way after a while.
+/// How long a thread spins for the others before the check is given up (nanoseconds): a round takes far less anywhere it works at all.
+let codePatience: UInt64 = 60_000_000_000
+nonisolated(unsafe) var codeLost: UInt32 = 0
+
+/// Spins, so that the thread keeps its core, until the count is at least `n`. With fewer cores than threads each gives way after a while. Old
+/// instructions may send a thread anywhere, and one that never comes back must not leave the rest spinning: past `codePatience` the first to
+/// give up says so and ends the program.
 func spinAtLeast(_ word: UInt64, _ n: UInt32) {
-    var tries = 0
-    while ath_load32(word) < n { tries += 1; if tries & 0x3fff == 0 { yieldSlice() } }
+    var tries = 0, until: UInt64 = 0
+    while ath_load32(word) < n {
+        tries += 1
+        guard tries & 0x3fff == 0 else { continue }
+        yieldSlice()
+        let now = UInt64(Clock.monotonic())
+        if until == 0 { until = now + codePatience }
+        if now < until { continue }
+        if ath_xchg32(address(of: &codeLost), 1) == 0 {
+            check(false, "every thread comes back from the code it ran", got: codeStamp)
+            Log.write("athanor: smpstress: " + String(passed) + " of " + String(total) + " checks FAILED\n")
+            Process.exit(code: 0xb005)
+        }
+    }
 }
 
 /// Runs the round's functions once every thread has come to it, and counts the answers that are not what was written last.

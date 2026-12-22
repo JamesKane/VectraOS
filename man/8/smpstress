@@ -13,7 +13,7 @@ smpstress
 
 smpstress runs the calls that one thread makes and another answers or sees, from several threads at once, so that on a machine with more than one core they run on different cores at the same moment.
 userboot starts it in the main boot test, after the conformance suite, with the bootfs image and the LOG and MINT_EXEC authorities.
-Every result is a count held against what it must be, and every wait lasts as long as it takes: nothing is timed, and the boot's limit is the only bound.
+Every result is a count held against what it must be, and every wait but the code check's lasts as long as it takes: nothing is timed, and the boot's limit is the only bound.
 The checks hold on one core too, where they test the same rules without the parallelism.
 
 smpstress checks:
@@ -49,6 +49,7 @@ smpstress checks:
   For 200 they are written through a second mapping that stays writable, and `vm_protect` then gives the executable one the access it has already (ath-vm(2)).
   For 200 each round's functions are in new memory, made when the last round's has been unmapped and closed, so that its frames held the older functions.
   Every function must return the number written last.
+  A thread that faults there ends smpstress as any unexpected fault does; if one doesn't come back at all, the others give up after 60 seconds, the check fails, and smpstress ends its domain with 0xb005.
   A line gives the threads, the cores, and in how many rounds every core was running a thread as the round began.
 
 A fault anywhere else ends smpstress's domain with 0xfa00 and the fault's kind.
