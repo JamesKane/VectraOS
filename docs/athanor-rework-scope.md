@@ -776,6 +776,22 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
     code could run what was there before. The kernel now syncs just before a page becomes executable. User mode can't do it itself.
   - Open: no test shows the old fault on hardware yet (QEMU can't); the sync drops the whole instruction cache on every core for each page.
 
+- 2026-12-22, 03:10: **slice 4d, the device manager, is merged and accepted (897c5209).** devmgr runs in place on Athanor. It holds the root
+  lease, which userboot gives the launcher and the launcher gives it, and starts one driver process a device by `driver.manifest`: virtio-input,
+  virtio-console (new), virtio-blk, nvme, virtio-net, rge. kbdfs and mouse are ported and Radharc reads its keys and pointer from them. The
+  launcher keeps four Traps (reset, power off, warm boot, sampler) and no lease. `rgeprobe` and rge's place argument are gone.
+  - amd64 passes 27 of 27. arm64 passed 28 of 29: `athanor-uefi-boot-apps` failed one check once ("About VectraOS: raised to the top"), then
+    passed 12 of 12 beside 12 of 12 on 51a38625. Noted as rare, not chased.
+  - **On the Orange Pi**: four devices bound, `net/ether0` the cabled port (61:0.0) with its address by DHCP, the 1 TB NVMe disk `sdN1`, both
+    disks read only, a quiesce and a reboot.
+  - Found in review: PCI functions were sorted by bus, which swapped both pairs' names on the board. They now come in the MCFG's order, as under
+    Croi.
+  - `system/node`: a request at a mount's own root reached an empty node, and each forwarded batch leaked a thread handle. Both fixed.
+  - Gaps: an ACPI device a driver claims is refused (no lease on platform DMA); no IOMMU object, so if devmgr dies its devices can still write
+    memory; a reboot with devmgr dead is by design possible but untested. `taisced` still ends with 0xf000 on the board until 4b.
+  - 4b is done as separate drivers on its branch (7486e194) and is next: one process a disk, merged over 4d. No image but a QEMU test's has an
+    NVMe driver that writes, so a system on an NVMe disk has no `/data` on Athanor yet.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
