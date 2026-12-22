@@ -814,6 +814,13 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
     runs that look alike, the instruction cache sync is what costs: `vm_protect` of 16 executable pages went from about 6.8 to 25.7 us, and
     mapping and first running 16 pages from about 35 to 90 us. It drops the whole cache on every core once a page. Being fixed.
 
+- 2026-12-22, 05:40: **the owner decided the three open points**, and `accept` is merged (ddf9d231: 31 of 31, 29 of 29, the Orange Pi).
+  - `accept` (dial(2)) returns the connection's own `ctl`, so a server can end what it sends and read on.
+  - `domain_info` says dying until a domain's reap is done (the kernel agent, next).
+  - A write to a pipe whose reader has gone does what Plan 9 does: the note `sys: write on closed pipe`, which ends a program that has no note
+    handler, with that text as its status. A handler that takes the note is the only opt-out, and the write then fails. Part of stdio, which is
+    started on branch `athanor-stdio`: the floor and Sys steps are committed (1b61d450), FDIO and rc are next.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
