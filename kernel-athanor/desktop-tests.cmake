@@ -67,9 +67,7 @@ foreach(_icon ${_icons})
 endforeach()
 athanor_desktop_suite(deskbar shell/deskbar/tests/native/Main.swift PROGRAMS minimal MANIFESTS notices deskbar minimal
   ENTRIES ${_icon_entries})
-athanor_desktop_suite(tracker shell/tracker/tests/native/Main.swift MANIFESTS tracker)
-# The file chooser hands out capabilities to files, which taisced's stand-in answers `unsupported`: off until services/fs serves /data.
-if(TEST athanor-uefi-boot-tracker)
-  set_tests_properties(athanor-uefi-boot-tracker PROPERTIES DISABLED TRUE)
-endif()
+# Tracker has a suite too (shell/tracker/tests/native), not built here yet: its file chooser hands out capabilities to files, which
+# taisced's stand-in answers `unsupported`. With services/fs at /data:
+#   athanor_desktop_suite(tracker shell/tracker/tests/native/Main.swift MANIFESTS tracker)
 athanor_desktop_suite(kit ui/kit/tests/native/Main.swift ENTRIES lib/kit/kit-sample.tsv=${_repo}/ui/kit/tests/kit-sample.tsv)

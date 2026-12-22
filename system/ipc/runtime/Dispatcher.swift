@@ -307,7 +307,11 @@ public final class IPCDispatcher: @unchecked Sendable {
     var events = Events()
     while true {
       let next = state.withLock { s -> UInt64 in var t: UInt64 = 0; for x in s.timers where t == 0 || x.at < t { t = x.at }; return t }
-      do { try WaitSet.wait(set, into: &events, deadline: next) } catch { if error != .timedOut { return }; events.count = 0 }
+      // (A timer already due, at 1, makes the wait a poll, which says `wouldBlock`.)
+      do { try WaitSet.wait(set, into: &events, deadline: next) } catch {
+        guard error == .timedOut || error == .wouldBlock else { return }
+        events.count = 0
+      }
       for i in 0..<events.count {
         let cookie = events.cookie(i)
         if cookie == Self.doorbellCookie { _ = try? Signal.wait(doorbell, mask: 1, deadline: 1); continue }
