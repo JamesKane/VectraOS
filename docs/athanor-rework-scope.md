@@ -863,6 +863,12 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
 - 2026-12-22, 08:37: the Orange Pi hung a second time, but in FreeBSD's restart: the console has no byte after it, not even the firmware's first
   line, so no kernel of ours ran. The call-cost images wait for a power cycle.
 
+- 2026-12-22, 10:00: the Orange Pi ran 7a8d6251 six times and 0c50b971 three times to smpstress's end, with a kernel that reports a hang and resets: none
+  hung. The hang of 08:11 is unexplained and noted as rare. Lockup detection doesn't see a core that is reaping a domain; to be fixed.
+  - The same-core call's loss is explained: 2799 ns at 722f3c6a, 3082 now, 2783 with three additions taken out. The timer's arm costs about 140, the
+    call lock about 124 (one run), the domain lock around each copy 16 to 64. The timer's part is waste and will go; both locks close races and stay.
+  - The board then hung starting FreeBSD (09:40), after 17 runs; it is known to hang between boots (the owner).
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
