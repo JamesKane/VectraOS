@@ -55,7 +55,8 @@ public struct EcamFunction: Equatable {
 }
 
 public enum EcamWalk {
-    /// Every function each allocation reaches from its start bus, in segment, bus, device and function order. A bridge's secondary bus is
+    /// Every function each allocation reaches from its start bus, the allocations in the table's order and each one's in
+    /// bus, device and function order: devices are numbered in it (`ether0`, `sdN0`), so it is the firmware's, not the bus numbers'. A bridge's secondary bus is
     /// followed when its allocation decodes it and it is above the bridge's own bus, each bus once (a firmware loop cannot hang it). Below a PCI
     /// Express root port or switch downstream port the link has one device, number 0 (PCI Express Base §7.3.1), so only it is read there.
     /// `read(range, bus, slot, function, offset)` reads the 32-bit register at `offset` of a function on a bus that `ranges[range]` covers;
@@ -96,7 +97,7 @@ public enum EcamWalk {
             r += 1
         }
         found.sort { a, b in
-            if a.segment != b.segment { return a.segment < b.segment }
+            if a.range != b.range { return a.range < b.range }
             if a.bus != b.bus { return a.bus < b.bus }
             if a.slot != b.slot { return a.slot < b.slot }
             return a.function < b.function

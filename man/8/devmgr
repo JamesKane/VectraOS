@@ -29,7 +29,7 @@ The interrupt pin of a function on the first root bus is routed by `_PRT`.
 When the driver ends, however it ends, the function's bus mastering and interrupts are turned off and its lease is severed, before the driver is started again.
 A driver of the `input` class gets kbdfs(4)'s `kbin` at `/dev/kbin` and mouse(4)'s `mousein` at `/dev/mousein`.
 
-A driver's device takes a name by its driver's record, numbered from 0 in the order the functions were found, whichever driver answers first.
+A driver's device takes a name by its driver's record, numbered from 0 in the order the functions were found, whichever driver answers first: the buses in the order the firmware's MCFG table lists them, then by bus, device and function.
 
 : `dev/sd<letter><n>`
   A disk (sd(3)): the driver's `sd` directory, the letter from its record's `sd` (`dev/sdF0` for virtio, `dev/sdN0` for NVMe).

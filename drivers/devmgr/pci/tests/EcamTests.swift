@@ -49,8 +49,8 @@ import Testing
         }
         let found = EcamWalk.walk(ranges, read: m.read)
         #expect(found.count == 8)
-        #expect(found.map { $0.bus } == [48, 49, 96, 97, 144, 145, 192, 193])
-        #expect(found[1].requester == 49 << 8 && found[0].header == 1 && found[1].header == 0)
+        #expect(found.map { $0.bus } == [192, 193, 144, 145, 96, 97, 48, 49])   // the table's order, which numbers the devices
+        #expect(found[1].requester == 193 << 8 && found[0].header == 1 && found[1].header == 0)
         for read in m.reads { #expect(ranges[read.range].covers(read.bus)) }
         #expect(!m.reads.contains { $0.bus == 0 })
         // below a root port only device 0 is read
