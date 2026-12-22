@@ -83,7 +83,7 @@ Unattended, over the cpu link, a new ESP and a Taisce volume of the rest, the ot
 ```text
 % install --disk /dev/sdF1 --esp new --place last --yes
 install: the image carries 4 files, 116M, for \EFI\vectra\BOOTAA64.EFI
-install: disk /dev/sdF0 1048576 sectors of 512 bytes (the stick this booted from)
+install: disk /dev/sdF0 524288 sectors of 512 bytes (the stick this booted from)
 ...
 install: disk /dev/sdF1 1953525168 sectors of 512 bytes
 install: part 1 esp 2048 1050623 512M EFI System Partition
