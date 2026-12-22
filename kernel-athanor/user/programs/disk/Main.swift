@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // disk SD [create NAME TYPE SIZE | delete NAME | name NAME NEWNAME] (disk(1)): a disk's partitions and free space, listed and changed, through the
-// sd(3) directory SD that blkd serves. The work is DiskTool's (user/disktool).
+// sd(3) directory SD that a disk's driver serves. The work is DiskTool's (user/disktool).
 import DiskTool
 import FDIO
 import Node

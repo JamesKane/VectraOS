@@ -111,6 +111,7 @@ extension DriverManifest {
     if same(deviceClass, "accel") { out.append(NumberFamily(prefix: "dev/accel/")) }
     if same(deviceClass, "display") { out.append(NumberFamily(prefix: "dev/display")) }
     if same(deviceClass, "gpu") { out.append(NumberFamily(prefix: "dev/gpu")) }
+    if same(deviceClass, "serial") { out.append(NumberFamily(prefix: "dev/serial", subpath: "data", probe: "data")) }
     if same(deviceClass, "link") { out.append(NumberFamily(prefix: "dev/link")) }
     if rtc { out.append(NumberFamily(prefix: "dev/rtc", probe: "rtc")) }
     if !sdLetter.isEmpty { out.append(NumberFamily(prefix: "dev/sd" + sdLetter, subpath: "sd", probe: "sd")) }

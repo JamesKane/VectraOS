@@ -29,6 +29,8 @@ public final class PCIBus {
     /// The lease the bus is read through: the root lease.
     let lease: UInt64
     let ownsLease: Bool
+    /// Where the firmware's tables are.
+    let rsdp: UInt64
     /// The firmware's ECAM allocations (MCFG), in table order.
     public private(set) var ranges: [EcamRange] = []
     public private(set) var functions: [PCIFunction] = []
@@ -37,12 +39,11 @@ public final class PCIBus {
     /// Why the kernel made no message line at the last `messageLine` that fell back to INTx for that (nil: it was not asked, or it made one).
     public internal(set) var messageRefusal: Status? = nil
 
-    public convenience init(lease: consuming Handle) throws(Status) { try self.init(leaseRaw: lease.release(), owns: true) }
+    public convenience init(lease: consuming Handle) throws(Status) { try self.init(leaseRaw: lease.release(), owns: true, rsdp: try Lease.rsdp()) }
 
-    /// The bus read through the lease `leaseRaw` (which the caller keeps unless `owns`).
-    public init(leaseRaw: UInt64, owns: Bool) throws(Status) {
-        lease = leaseRaw; ownsLease = owns
-        let rsdp = try Lease.rsdp()
+    /// The bus read through the lease `leaseRaw` (which the caller keeps unless `owns`), its firmware's tables found from `rsdp`.
+    public init(leaseRaw: UInt64, owns: Bool, rsdp: UInt64) throws(Status) {
+        lease = leaseRaw; ownsLease = owns; self.rsdp = rsdp
         ranges = EcamRange.parse(try Self.table(raw: lease, rsdp: rsdp, 0x4746_434d))
         guard !ranges.isEmpty else { throw .invalid }
         // Each bus's 1 MiB is mapped the first time the walk reads it; the walk reads only buses an allocation decodes.
@@ -89,7 +90,7 @@ public final class PCIBus {
     /// The bytes (at most 4 KiB) of the firmware's ACPI table whose signature, read as a little-endian word, is `signature` ("IORT" is
     /// 0x5452_4f49); `invalid` if the XSDT lists none.
     public func acpiTable(_ signature: UInt64) throws(Status) -> [UInt8] {
-        return try Self.table(raw: lease, rsdp: try Lease.rsdp(), signature)
+        return try Self.table(raw: lease, rsdp: rsdp, signature)
     }
 
     /// `[physical, physical + length)` mapped here through a window of the root lease (Device memory): the address of `physical`.

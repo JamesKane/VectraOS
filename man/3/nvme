@@ -1,7 +1,7 @@
 page nvme 3
 summary the NVMe block driver
-src drivers/block/nvme/Main.swift drivers/block/nvme/lib/Controller.swift drivers/block/nvme/driver.manifest
-keys disk block storage nvme ssd sd flush
+src drivers/block/nvme/Main.swift drivers/block/lib/Program.swift drivers/block/nvme/lib/Writable.swift drivers/block/nvme/lib/Controller.swift drivers/block/nvme/driver.manifest
+keys readonly read-only writable scratch serial disk block storage nvme ssd sd flush
 
 # DESCRIPTION
 
@@ -24,17 +24,23 @@ A request past its deadline (sd(3)) resets the controller: what it has completed
 A controller that won't come back fails every later request.
 It is also turned off before the driver lets go of the memory it was given, as when its setup fails.
 The controller's interrupt is MSI-X where devmgr gave the driver an MSI vector, else INTx, and with INTx the driver also polls the queue every 50 ms against a lost interrupt.
+Every disk is read-only but one: in the build of the driver made for one test's image, the disk of a controller whose PCI vendor, on the function and in Identify, is QEMU's (1b36) and whose serial number is `athanor-scratch`.
+The driver of every other image, a board's among them, writes no disk, whatever it is, and the image's build fails if it holds the other.
+A read-only controller is sent only what reads or makes queues: Identify, the commands that make the two queues, and Read.
+A write is refused with `permission denied` in the driver, by message or on a ring, before a command is made; a flush is answered at once and not sent; and no feature is set, on a reset too.
+The driver has no format, trim or other command that would change a disk or a controller.
 It turns the function's relaxed ordering off, as FreeBSD does on the CIX Sky1 behind its IOMMU's translation.
 
 # FILES
 
-The driver's tree is served in devmgr(8)'s, at `drivers/nvme-<address>`.
+devmgr(8) starts one process for each controller and serves its tree in its own, at `drivers/nvme-<address>`; the process logs a line, `nvme: <place>, ...`, with the disk's size and whether it is read-only, or `nvme: FAILED: status <n>`.
+A disk that would not start has no `sd`, and devmgr gives it no name.
 
 : `sd`
   The disk's sd(3) directory, which devmgr binds at `/dev/sdN`<n>; `ctl`'s `inquiry` is `nvme`.
 : `status`
   Read only.
-  `model`, `serial`, `namespace`, `sectors`, `sector` (its size), `write-cache` (`true` or `false`), `transfer` (a slot's bytes) and `interrupt` (`MSI-X` or `INTx`), a line each; then the counts: `requests <n> failures <n>`, a request being a slot's part, and `interrupts <n> polls <n>`.
+  `place` (bus:device.function), `model`, `serial`, `namespace`, `sectors`, `sector` (its size), `read-only` (`true` or `false`), `write-cache` (`true` or `false`), `transfer` (a slot's bytes) and `interrupt` (`MSI-X` or `INTx`), a line each; then the counts: `requests <n> failures <n>`, a request being a slot's part, and `interrupts <n> polls <n>`.
   If setup failed, `FAILED: status <n>`.
 
 # SEE ALSO
@@ -44,5 +50,6 @@ sd(3), virtio-blk(3), devmgr(8), driver(6), intro(3)
 # BUGS
 
 Only the first active namespace is served, through one I/O queue.
+A machine's own disks can't be written: the rule has no way to name one.
 The data is copied between the client's ring and the slots' memory: the controller doesn't reach the client's memory itself.
 A controller that asks for a host memory buffer, as DRAM-less drives do, isn't given one, and runs slower without it.

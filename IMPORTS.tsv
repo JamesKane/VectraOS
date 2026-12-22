@@ -524,7 +524,7 @@ drivers/host/croi/Device.swift	todhchai	527ff94	drivers/host/Device.swift
 drivers/host/Registers.swift	todhchai	527ff94	drivers/host/Registers.swift
 drivers/devmgr/lib/Devices.swift	todhchai	527ff94	drivers/devmgr/lib/Devices.swift
 drivers/devmgr/lib/Firmware.swift	todhchai	527ff94	drivers/devmgr/lib/Firmware.swift
-drivers/devmgr/lib/Grants.swift	todhchai	527ff94	drivers/devmgr/lib/Grants.swift
+drivers/devmgr/host/Grants.swift	todhchai	527ff94	drivers/devmgr/lib/Grants.swift
 drivers/devmgr/lib/Index.swift	todhchai	527ff94	drivers/devmgr/lib/Index.swift
 drivers/devmgr/lib/Routing.swift	todhchai	527ff94	drivers/devmgr/lib/Routing.swift
 drivers/devmgr/tests/DevMgrTests.swift	todhchai	527ff94	drivers/devmgr/tests/DevMgrTests.swift

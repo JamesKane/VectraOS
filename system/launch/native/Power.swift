@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // The machine tree over Athanor (reboot(8)): `reboot` and `poweroff` end
-// every service, then ask firmware through a Trap minted from the root lease
-// for that one function; `warmboot [COMMAND LINE]` starts a kernel and boot
-// image in place of the running ones, the boot image's own or those written
-// to `warm/kernel` and `warm/bootfs` first.
+// every service, then ask firmware through the launcher's Trap for that one
+// function; `warmboot [COMMAND LINE]` starts a kernel and boot image in place
+// of the running ones, the boot image's own or those written to `warm/kernel`
+// and `warm/bootfs` first. A device that still writes memory would write into
+// the next kernel, so a warm boot is refused unless the service that holds
+// the devices has quieted them.
 
 import Node
 import Sys
@@ -58,14 +60,14 @@ final class WarmImages: @unchecked Sendable {
 /// What restarts and powers off the machine: firmware, asked through a Trap.
 final class PowerSwitch {
   let launcher: Launcher
-  let trapped: Handle
+  let trapped: UInt64
 
-  static func present(_ launcher: Launcher) -> Bool { launcher.backing.devices != nil }
+  static func present(_ launcher: Launcher) -> Bool { launcher.backing.traps != nil }
 
-  /// Refused where this program can't take the root lease.
+  /// Refused where the kernel made no Trap for it.
   init(_ launcher: Launcher, _ command: String) throws(LaunchError) {
     self.launcher = launcher
-    do throws(Status) { trapped = try trap(NodeIPC.same(command, "poweroff") ? 4 : 2) } catch {
+    do throws(Status) { trapped = try launcher.backing.trap(NodeIPC.same(command, "poweroff") ? Traps.off : Traps.reset) } catch {
       throw LaunchError("no trap (status \(error.rawValue))")
     }
   }
@@ -75,7 +77,7 @@ final class PowerSwitch {
     let off = NodeIPC.same(command, "poweroff")
     note(off ? "powering off" : "rebooting")
     launcher.killAll()
-    let r = sys(Call.lease, 13, trapped.raw, off ? 2 : 1)
+    let r = sys(Call.lease, 13, trapped, off ? 2 : 1)
     throw LaunchError("firmware refused (status \(r.status))")
   }
 }
@@ -114,8 +116,8 @@ extension Launcher {
   /// works does not return.
   func warmBoot(_ cmdline: [UInt8]) throws(LaunchError) {
     guard cmdline.count <= 3000 else { throw LaunchError("command line too long") }
-    let trapped: Handle
-    do throws(Status) { trapped = try trap(8) } catch { throw LaunchError("no trap (status \(error.rawValue))") }
+    let trapped: UInt64
+    do throws(Status) { trapped = try backing.trap(Traps.warm) } catch { throw LaunchError("no trap (status \(error.rawValue))") }
     let given = backing.uploads.take()
     let bootfs = backing.bootfs
     let own = bootfs.find("athanor/kernel.elf")
@@ -148,10 +150,16 @@ extension Launcher {
     store64(at + 32, cmdAt)
     store64(at + 40, UInt64(cmdline.count))
     note("warm boot")
-    announceShutdown()
+    let holder = locked { () -> (name: String, running: Bool)? in
+      for s in services where s.place.hadRoot { return (s.manifest.service, s.instance != nil) }
+      return nil
+    }
+    let untaken = announceShutdown()
+    if let holder, !holder.running || untaken.contains(where: { NodeIPC.same($0, holder.name) }) {
+      throw LaunchError("\(holder.name) hasn't quieted the devices: they may still write memory; reboot instead")
+    }
     killAll()
-    backing.lock.withLock { backing.devices?.quiesce() }
-    let r = sys(Call.lease, 13, trapped.raw, 3, at)
+    let r = sys(Call.lease, 13, trapped, 3, at)
     throw LaunchError("refused (status \(r.status))")
   }
 }

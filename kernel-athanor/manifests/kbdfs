@@ -1,0 +1,7 @@
+# The keyboard and the console files (kbdfs(4)): keyboard drivers push their keys to its kbin, and Radharc reads its kbd. What is written to
+# its cons goes to the system's console: the console service draws in Radharc's windows, so it can't be this one's.
+service kbdfs
+describe Keyboard and console files: turns key presses into text for programs
+program kbdfs
+export
+restart on-failure

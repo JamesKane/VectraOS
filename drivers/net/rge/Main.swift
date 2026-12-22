@@ -26,17 +26,7 @@ final class Counts: @unchecked Sendable {
 @main struct RgeDriver {
   static func main() {
     let start = Startup.current
-    // The one device this program drives. A grant that names it by its ids
-    // hands over every chip that has them: until a program is started for
-    // each device, the argument says which, by its place on the bus
-    // (`61:0.0`), and the others aren't touched.
-    var found: GrantedFunction?
-    for f in DeviceResources.functions where found == nil {
-      if start.args.count < 2 || f.place.utf8.elementsEqual(start.args[1].utf8) { found = f }
-    }
-    let present = found != nil
-    var resources = DeviceResources(found ?? GrantedFunction(requester: 0, vendor: 0xFFFF, device: 0xFFFF, classCode: 0),
-                                    take: { start.take($0)?.release() })
+    var resources = DeviceResources(take: { start.take($0)?.release() })
     let dispatcher: IPCDispatcher
     do throws(Status) {
       dispatcher = try IPCDispatcher()
@@ -112,7 +102,7 @@ final class Counts: @unchecked Sendable {
         } while fired != 0
       }
     } catch {
-      lines.append(present ? "FAILED: status \(error.rawValue)" : "no device")
+      lines.append("FAILED: status \(error.rawValue)")
       let failed = lines.joined(separator: "\n") + "\n"
       status = { failed }
     }

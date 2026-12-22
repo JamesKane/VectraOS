@@ -23,7 +23,7 @@ final class RecordedDisk: Disk, @unchecked Sendable {
   let name = "test0"
   let sectors: UInt64
   let sectorSize = 512
-  let readOnly = false
+  let readOnly: Bool
   let storage: Locked<[UInt8]>
   let log = Locked<[String]>([])
   let held = Locked<[() -> Void]>([])
@@ -32,7 +32,8 @@ final class RecordedDisk: Disk, @unchecked Sendable {
   let stopped = Locked(false)
   let later: Bool
 
-  init(sectors: UInt64, later: Bool = false) {
+  init(sectors: UInt64, later: Bool = false, readOnly: Bool = false) {
+    self.readOnly = readOnly
     self.sectors = sectors
     self.later = later
     storage = Locked([UInt8](repeating: 0, count: Int(sectors) * 512))
@@ -87,12 +88,41 @@ final class RecordedDisk: Disk, @unchecked Sendable {
 final class Served: @unchecked Sendable {
   let unit: SdUnit
   let dispatcher: IPCDispatcher
+  let running: Bool
+  let over = DispatchSemaphore(value: 0)
+  let wedged = Locked(false)
 
-  init(_ disk: Disk) throws {
+  /// Not `running`: it takes requests and never serves one.
+  init(_ disk: Disk, running: Bool = true) throws {
+    self.running = running
     dispatcher = try IPCDispatcher()
     unit = SdUnit(disk, dispatcher: dispatcher)
     let d = dispatcher
-    _ = try Sys.Thread.spawn { try? d.run() }.release()
+    guard running else { return }
+    let over = self.over, wedged = self.wedged
+    _ = try Sys.Thread.spawn {
+      try? d.run()
+      if !wedged.withLock({ $0 }) { d.removeAll() }
+      over.signal()
+    }.release()
+  }
+
+  /// Ends it as its program's end does: every channel it served is closed.
+  func end() {
+    if running {
+      dispatcher.stop()
+      over.wait()
+      over.signal()
+    }
+    dispatcher.removeAll()
+  }
+
+  /// It takes nothing more, and its channels stay open.
+  func wedge() {
+    wedged.withLock { $0 = true }
+    dispatcher.stop()
+    over.wait()
+    over.signal()
   }
 
   func open(_ name: String) throws -> NodeIPC.NodeClient {
@@ -142,7 +172,7 @@ func writeGPT(_ disk: RecordedDisk, _ parts: [(String, UInt64, UInt64)]) {
   let s = try Served(RecordedDisk(sectors: 2048))
   #expect(try s.names() == ["ctl", "data"])
   var ctl = try s.open("ctl")
-  #expect(try ctl.readText() == "inquiry test0\ngeometry 2048 512\nalignment 512 0\npart data 0 2048\n")
+  #expect(try ctl.readText() == "inquiry test0\ngeometry 2048 512\nalignment 512 0\npart data 0 2048\nreadonly 0\n")
   var data = try s.open("data")
   #expect(try data.stat(fields: NodeIPC.Fields.size).size == 2048 * 512)
 }
@@ -162,6 +192,7 @@ func writeGPT(_ disk: RecordedDisk, _ parts: [(String, UInt64, UInt64)]) {
     part taisce 100 1100
     part data3 1100 1200
     part part4 1200 1300
+    readonly 0
 
     """)
   var taisce = try s.open("taisce")

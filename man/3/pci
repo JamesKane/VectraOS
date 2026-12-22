@@ -6,10 +6,11 @@ keys pci ecam mcfg bar msi msi-x line stream window lease root grant dma device 
 # DESCRIPTION
 
 On Athanor one program at a time walks the PCI bus: the bus manager, the holder of the root lease (ath-lease(2)).
-Before the launcher it is userboot, for the probes it starts; after, the launcher(4), for the services.
+Before the launcher it is userboot, for the probes it starts; after, devmgr(8), for its drivers.
+The root lease reaches devmgr through the launcher, which keeps none.
 It reads every allocation of the firmware's MCFG table, follows bridges to the buses behind them, and never reads a bus no allocation decodes.
 
-A driver holds no lease. When it starts, the manager hands it, in its startup block, each PCI function its manifest's `device` lines name (launcher(4)), and nothing else:
+A driver holds no lease. When it starts, the manager hands it, in its startup block, its PCI function (a probe, each one it asks for), and nothing else:
 
 : a lease of its own
   Kept by the manager: derived from the root lease with one line vector a function (`DERIVE`), so a driver spends only its own budget.
@@ -60,7 +61,7 @@ userboot says `athanor: userboot: hardware: <n> probes handed their devices alon
 
 # SEE ALSO
 
-ath-lease(2), launcher(4), manifest(6), blkd(4), radharc(4), nvmeprobe(8), rgeprobe(8)
+ath-lease(2), launcher(4), virtio-blk(3), nvme(3), radharc(4), devmgr(8)
 
 # BUGS
 

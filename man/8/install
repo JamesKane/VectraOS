@@ -14,16 +14,17 @@ install [--disk SD] [--esp new|NAME|#N] [--esp-size SIZE]
 # DESCRIPTION
 
 The installer is a program of an installer image, a stick the firmware boots by its removable path (`\EFI\BOOT\BOOTAA64.EFI` on arm64, `\EFI\BOOT\BOOTX64.EFI` on amd64).
-The image holds blkd(4), which serves its disks (sd(3)), the cpu link (cpu(8)) the install is run over, and the system to install as files in bootfs's `lib/install`: the loader (`loader.efi`), the kernel, the system's bootfs and its command line, and `files`, a line for each, its name in `lib/install` and where it goes in the ESP.
+The image holds the drivers of its disks (sd(3): virtio-blk(3) and nvme(3)), the cpu link (cpu(8)) the install is run over, and the system to install as files in bootfs's `lib/install`: the loader (`loader.efi`), the kernel, the system's bootfs and its command line, and `files`, a line for each, its name in `lib/install` and where it goes in the ESP.
 The loader loads that bootfs through UEFI, so reading the system needs no USB storage.
-The disks it sees are blkd's, which are virtio block devices: the stick and the target are disks of a virtual machine.
+The disks it can install on are virtio block devices: the stick and the target are disks of a virtual machine. An NVMe disk is listed, `(read-only)`, and never written.
 
 It waits up to 30 s for the stick to appear (and for the disk `--disk` names), then lists each disk as disk(1) does: its partitions and its free space.
 It works in free space, never moves, resizes or reads another system's partition, and never gives a disk a table.
 The stick it booted from is the first disk (`/dev/sd`<n>, sd(3)) with an EFI system partition that holds a `\croi\bootfs.img`, or the one `--stick` names; it is never a target.
+Nor is a read-only disk (sd(3)), which isn't offered, and is refused if `--disk` names it, before anything is written; so is an install whose stick is read-only, since the request couldn't be left on it.
 
 : `--disk` <sd>
-  The disk to install on, `/dev/sd1`.
+  The disk to install on, `/dev/sdF1`.
   Without it the installer would ask (below), naming the disks with free space.
 : `--esp` `new`, <name> or `#`<n>
   Where the system's files go.
@@ -52,7 +53,7 @@ The stick's ESP may hold `\croi\install`, a file of the same words (spaces, tabs
 It is how a stick installs without a person at it, and how a stick that was made for one disk says which.
 
 What the line and the file leave open is asked on `/dev/cons` of the installer's namespace, where it has one.
-None of the system's images gives it one (its `/dev` is blkd's), so nothing is asked: without a disk it ends with `no disk chosen`, the ESP and the place take their defaults, and without `--yes` the plan is refused as `not confirmed`.
+None of the system's images gives it one (its `/dev` has the disks alone), so nothing is asked: without a disk it ends with `no disk chosen`, the ESP and the place take their defaults, and without `--yes` the plan is refused as `not confirmed`.
 So the line, or the stick's file, names the disk and ends in `--yes`.
 The plan is shown before anything is written: `plan:` and a line for each partition it will make or use, and one for the boot entry.
 
@@ -61,7 +62,7 @@ The plan is shown before anything is written: `plan:` and a line for each partit
 In this order, so that a failure leaves nothing that matters half done:
 
 - An existing ESP is mounted and its room checked (its free space and the files it would replace), before any table is written; a volume that isn't FAT32 is refused.
-- The table is edited as disk(1) edits it: the partitions are made in free space, other systems' entries keep every byte, the backup copy is written and flushed first, the table is read back, and blkd reads it again.
+- The table is edited as disk(1) edits it: the partitions are made in free space, other systems' entries keep every byte, the backup copy is written and flushed first, the table is read back, and the disk's driver reads it again.
 - `taisce`'s first and last MiB are zeroed.
 - A new ESP is formatted.
   The files `files` names are written: `\EFI\vectra\BOOTAA64.EFI` (`BOOTX64.EFI` on amd64), `\croi\kernel.elf`, `\croi\bootfs.img` and `\croi\cmdline`, a file there replaced, and each is read back against the image: `install: croi/kernel.elf: <n> bytes, read back whole`.
@@ -80,11 +81,11 @@ Where no stick was found and `--stick none` wasn't said, the system is installed
 Unattended, over the cpu link, a new ESP and a Taisce volume of the rest, the other system staying first:
 
 ```text
-% install --disk /dev/sd1 --esp new --place last --yes
+% install --disk /dev/sdF1 --esp new --place last --yes
 install: the image carries 4 files, 116M, for \EFI\vectra\BOOTAA64.EFI
-install: disk /dev/sd0 1048576 sectors of 512 bytes (the stick this booted from)
+install: disk /dev/sdF0 524288 sectors of 512 bytes (the stick this booted from)
 ...
-install: disk /dev/sd1 1953525168 sectors of 512 bytes
+install: disk /dev/sdF1 1953525168 sectors of 512 bytes
 install: part 1 esp 2048 1050623 512M EFI System Partition
 install: part 2 516e7cb6-6ecf-11d6-8ff8-00022d09712b 1050624 1200621567 572G ufs
 install: free 1200621568 1953523711 ...
@@ -98,7 +99,7 @@ install: passed
 The same, said by the stick: a `\croi\install` holding
 
 ```text
---disk /dev/sd1 --place last --yes
+--disk /dev/sdF1 --place last --yes
 ```
 
 # FILES
@@ -112,7 +113,7 @@ The same, said by the stick: a `\croi\install` holding
 
 # SEE ALSO
 
-intro(8), disk(1), sd(3), blkd(4), taisced(4), fatfs(4), fat32(6), taisce(4), cpu(8), launcher(8), update(8)
+intro(8), disk(1), sd(3), virtio-blk(3), nvme(3), taisced(4), fatfs(4), fat32(6), taisce(4), cpu(8), launcher(8), update(8)
 
 # DIAGNOSTICS
 
@@ -120,7 +121,7 @@ intro(8), disk(1), sd(3), blkd(4), taisced(4), fatfs(4), fat32(6), taisce(4), cp
 `unknown argument '<arg>'`, `<flag> needs a value`, `'<v>' is not a size`, `'<v>' is not a size, rest or keep`, `--place is first or last, not '<v>'`;
 `no /bootfs/lib/install/files: this image carries nothing to install`, `/bootfs/lib/install/files names no loader.efi to install`, `can't open <path>`;
 `--yes needs --disk SD: the disks with free space are <list>`, `no disk <name>`, `no disk has free space: nothing is installed`, `no disk chosen: --disk SD says it without asking`;
-`<sd> is the stick this booted from`, `<sd> has no GUID partition table, or its checksums are wrong: it won't be given one`;
+`<sd> is the stick this booted from`, `<sd> is read-only: nothing was changed`, `the stick <sd> is read-only, so the boot entry's request couldn't be left on it: nothing was changed`, `<sd> has no GUID partition table, or its checksums are wrong: it won't be given one`;
 `<sd> has no free space: ...`, `a Taisce volume of <size> is under the 64M it needs`, `<sd>: no free space of <n> sectors`, `<sd>: the largest free run left is <size> for a Taisce volume, which needs 64M at least`;
 `<sd> has a partition named 'taisce' already (part <n>): --taisce keep uses it; ...`;
 `<sd> has no 'taisce' partition of Taisce's type to keep`;
@@ -134,10 +135,10 @@ intro(8), disk(1), sd(3), blkd(4), taisced(4), fatfs(4), fat32(6), taisce(4), cp
 
 # BUGS
 
-The installer sees only blkd's virtio disks: a machine's own drives, NVMe or USB, are not seen, so it installs only between disks of a virtual machine.
+A machine's own drives can't be installed on: NVMe disks are read-only and USB ones are not seen, so it installs only between disks of a virtual machine.
 It never asks: its questions are on a `/dev/cons` that no image gives its namespace, and the cpu link's terminal is not asked; the disk and `--yes` must be said.
 The installer finds the stick by its ESP having a `\croi\bootfs.img`, taking the first disk that has one; a disk that already holds an installed system looks the same, and is taken for the stick if it comes first, which `--stick` puts right.
-blkd serves one request at a time on all its disks together, and the installer formats and writes the ESP one file at a time, syncing after each, so a 100 MiB system is written in minutes, not seconds.
+The installer formats and writes the ESP one file at a time, syncing after each, so a 100 MiB system is written in minutes, not seconds.
 Only a disk with a GUID partition table of 512-byte sectors is installed on, in free space on 1 MiB boundaries that disk(1) lists; a disk of MBR partitions is refused, and free space inside an extended partition is not seen.
 There is no uninstall: delete the partitions with disk(1), and the entry with the firmware's own tool.
 The boot entry's second boot of the stick is a person's: the installer can't start it.

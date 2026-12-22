@@ -4,6 +4,6 @@ service base-test
 program nettest
 arg lease
 mount / net
-mount /card rge
+mount /drivers devmgr/drivers after
 machine
 until

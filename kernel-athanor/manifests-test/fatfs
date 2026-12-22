@@ -1,7 +1,7 @@
-# fatfs on the test disk's `esp` partition (sd2, made by vx disk), served for the cpu link at /mnt/esp.
+# fatfs on the test disk's `esp` partition (sdF2, made by vx disk), served for the cpu link at /mnt/esp.
 service fatfs
 program athanor/fatfs
-arg /dev/sd2/esp
+arg /dev/sdF2/esp
 export
 stack 64
-mount /dev blkd
+mount /dev devmgr/dev

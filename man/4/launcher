@@ -9,10 +9,9 @@ keys service manifest restart supervise epoch status ctl reboot off power until 
 The launcher is the first program the boot's userboot starts after its own checks.
 It reads every manifest in the boot image's `etc/manifests/` (manifest(6)), orders the services by the trees they use, and starts each in a domain of its own with only what its manifest gives it.
 The endpoint a service serves its tree on is made once and kept, so what others hold stays valid across the service's restarts.
-No service is given the hardware authority: the launcher holds the root lease and hands each service only its own devices.
+No service is given the hardware authority. The launcher is started with the root lease (ath-lease(2)), which it gives to the one service whose manifest says `resource mmio`, devmgr(8), and has no longer; a second service that asks is refused. It keeps the traps that `reboot`, `poweroff`, `warmboot` and the sampler need, and can make nothing else of the hardware.
 
-What a service was handed of the hardware comes back when its domain ends, before it is restarted: each function's bus mastering and message interrupts are turned off, and the lease its handles were made from is severed, which destroys them and unmaps them (ath-lease(2)).
-Once the services have started the launcher says `athanor: launcher: hardware: <n> services handed <m> functions and <k> framebuffers; 0 services hold the root lease`.
+Once the services have started the launcher says `athanor: launcher: hardware: the root lease is devmgr's; the launcher holds <n> traps and no lease`.
 
 A service that exports waits to be answered on its tree before anything that mounts it starts.
 A service that ends again after five restarts within 30 seconds is left failed; calls to the endpoint of a service that ended or failed are answered as a session that has ended, so a client's mount tries once more and then reports it, rather than waiting.
@@ -40,11 +39,11 @@ The machine's tree, at `/svc/machine` in a service whose manifest says `machine`
 - `warm/kernel` and `warm/bootfs` take a kernel and a boot image written to them, for `warmboot` (below).
 - `ctl` takes one command a write.
   `warmboot [COMMAND LINE]` replaces the running kernel and boot image with the ones uploaded to `warm/` (else this boot image's own) and boots them with the command line given; the kernel checks them first, so a refusal leaves the system as it was, and a start that works does not return.
-  `reboot` and `poweroff` end every service (none restarts) and ask firmware to reset or power the machine off, through a Trap minted for that one function; they do not return when firmware does it.
+  `reboot` and `poweroff` end every service (none restarts) and ask firmware to reset or power the machine off, through a Trap for that one function, made when the launcher started; they do not return when firmware does it.
 
 `ps` prints `status`, `kill` writes `kill SERVICE`, `start` writes `start APP`, and `reboot`, `poweroff` and `warmboot` write the machine's.
 
-The cpu link, `linkd`, is a service of the launcher like the rest (its manifest is `linkd`): it owns the virtio console, reads a session's command record from the host, and starts `rc` with its own mounts and the host's tree at `/mnt/term` (vx-cpu(1), `--socket`).
+The cpu link, `linkd`, is a service of the launcher like the rest (its manifest is `linkd`): it takes the first serial device (`/dev/serial0`, devmgr(8)), reads a session's command record from the host, and starts `rc` with its own mounts and the host's tree at `/mnt/term` (vx-cpu(1), `--socket`).
 
 # BUGS
 

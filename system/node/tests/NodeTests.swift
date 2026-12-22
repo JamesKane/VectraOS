@@ -250,6 +250,24 @@ func remoteError<R>(_ body: () throws(Client.Failure) -> R) -> NodeError? {
   _ = consume root
 }
 
+/// A session whose own node is the mount (what a grant of a directory of a
+/// service opens): a batch that walks nowhere is the other service's too.
+@Test func aSessionAtAMountIsTheOtherServices() throws {
+  let outer = try standard()
+  let inner = try standard()
+  let mounted = outer.tree.mount("mnt", try inner.channel(), removeWhenGone: false)
+  let ends = try Channel.create()
+  try outer.tree.serve(ends.b, at: mounted)
+  var at = Client(channel: ends.a)
+  defer {
+    outer.stop()
+    inner.stop()
+  }
+  #expect(try at.list().contains { $0.name == "data" })
+  #expect(try at.readText("status") == "count 0\n")
+  _ = consume at
+}
+
 /// D135: a batch forwarded to a service that doesn't answer holds up only
 /// itself; the tree's own nodes answer meanwhile.
 @Test func aMountThatDoesntAnswerHoldsUpOnlyItsOwnBatches() throws {

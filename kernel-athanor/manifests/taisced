@@ -1,7 +1,7 @@
-# The data volume: Taisce on the first disk blkd serves that holds one, served at /data.
+# The data volume: Taisce on the last disk that holds one and may be written, served at /data.
 service taisced
 program athanor/taisced
 arg serve
 export
 stack 64
-mount /dev blkd
+mount /dev devmgr/dev

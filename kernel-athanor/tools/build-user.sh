@@ -14,11 +14,10 @@ case "$arch" in
 esac
 ipc=0; echo=0; node=0; fdio=0; rcmod=0; devices=""
 # devices: the PCI devices' side of a program: `manager` (it holds the root lease, and hands functions out) or `driver` (it is handed them).
-case "$prog" in userboot|hwprobe|launcher) devices=manager ;; blkprobe|nvmeprobe|rgeprobe|blkd|inputprobe|radharc|linkd) devices=driver ;; esac
-case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1; echo=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher|blkprobe|nvmeprobe) ipc=1; node=1 ;; cat|commands|ringtest|disk|disk-test|install|update|plumbprobe|logprobe|bootfsd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
-case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; launcher) mains=("$here"/../system/launch/launcher/{Main,Bus}.swift) ;; radharc|desktop-test|taisced|linkd|fatfs|install|update|deskbar) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
+case "$prog" in userboot|hwprobe|launcher) devices=manager ;; inputprobe) devices=driver ;; esac
+case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1; echo=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; cat|commands|ringtest|disk|disk-test|install|update|plumbprobe|logprobe|bootfsd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
+case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; launcher) mains=("$here"/../system/launch/launcher/{Main,Root}.swift) ;; inputprobe|radharc|desktop-test|taisced|linkd|fatfs|install|update|deskbar) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
 # A driver's parts that are a program's own files where it is built for Croi (drivers/net/rge), and the input devices' hub, radharc's.
-case "$prog" in rgeprobe) mains=("$here/user/programs/rgeprobe"/*.swift "$here"/../drivers/net/rge/lib/*.swift) ;; inputprobe) mains+=("$here/user/programs/radharc/Hub.swift") ;; esac
 sys="$here/../system/sys"
 lib="$sys/backend/native"; bare="$sys/backend/bare"
 "$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -c "$lib/call_$arch.S" -o "$tmp/call.o"
@@ -39,14 +38,14 @@ if [ "$prog" = taisced ]; then
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name TDUnicode -emit-module -emit-module-path "$tmp/TDUnicode.swiftmodule" -c $(find "$here/../text/unicode/lib" -name "*.swift") -o "$tmp/tdunicode.o"
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -I "$here/../crypto/accel/include" -module-name TDCrypto -emit-module -emit-module-path "$tmp/TDCrypto.swiftmodule" -c "$here"/../crypto/lib/*.swift -o "$tmp/tdcrypto.o"
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -I "$here/../crypto/accel/include" -module-name Taisce -emit-module -emit-module-path "$tmp/Taisce.swiftmodule" -c "$here"/../fs/taisce/lib/*.swift -o "$tmp/taisce.o"
-  "$tc/swiftc" "${flags[@]}" -I "$tmp" -I "$here/../crypto/accel/include" -module-name TaisceDisk -emit-module -emit-module-path "$tmp/TaisceDisk.swiftmodule" -c "$here"/user/taisce/DiskDevice.swift -o "$tmp/taiscedisk.o"
+  "$tc/swiftc" "${flags[@]}" -I "$tmp" -I "$here/../crypto/accel/include" -module-name TaisceDisk -emit-module -emit-module-path "$tmp/TaisceDisk.swiftmodule" -c "$here"/user/taisce/{DiskDevice,Choice}.swift -o "$tmp/taiscedisk.o"
   objs+=("$tmp/td_aes_stub.o" "$tmp/tdunicode.o" "$tmp/tdcrypto.o" "$tmp/taisce.o" "$tmp/taiscedisk.o")
 fi
 # @IPCLibrary's plugin (system/ipc/macros), which CMake's vx target builds first.
 plugin="$here/../.build/debug/IPCMacros"
 plugargs=(-load-plugin-executable "$plugin#IPCMacros")
 gfx=0; case "$prog" in gfxprobe|radharc|desktop-test|console|about|inspector|preferences|guide|tracker|deskbar|vt|notices) gfx=1 ;; esac
-case "$prog" in radharc|desktop-test|taisced|blkd|fatfs|install|update|console|plumber|bootfsd|linkd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1 ;; esac
+case "$prog" in radharc|desktop-test|taisced|fatfs|install|update|console|plumber|bootfsd|linkd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1 ;; esac
 # mod NAME PATH...: a module of the Swift files under each path. A file in a later path replaces one of the same name in an earlier path:
 # the original's directory comes first, then Athanor's own version of the files that reach the kernel.
 mod() {
@@ -67,9 +66,9 @@ if [ -n "$devices" ]; then
   # The driver host (drivers/host; croi/ is its half for Croi's objects), with the registers' accessors as Croi's C module (user/include).
   flags+=(-I "$here/../user/include")
   mod DriverHost drivers/host/{Device,DMA,DMAMemory,Granted,PCI,Registers}.swift
-  if [ "$devices" = manager ]; then mod DevMgrPCI drivers/devmgr/pci/{PCI,Ecam,BusManager}.swift; fi
-  case "$prog" in blkprobe|blkd|inputprobe|radharc|linkd) mod Virtio drivers/virtio/lib ;; esac
-  case "$prog" in inputprobe|radharc) mod VirtioInput drivers/input/virtio-input/lib ;; linkd) mod VirtioConsole drivers/serial/virtio-console/lib ;; esac
+  if [ "$devices" = manager ]; then mod DevMgrPCI drivers/devmgr/pci/{PCI,Ecam,BusManager,RootLease}.swift; fi
+  case "$prog" in inputprobe) mod Virtio drivers/virtio/lib ;; esac
+  case "$prog" in inputprobe) mod VirtioInput drivers/input/virtio-input/lib ;; esac
 fi
 if [ "$gfx" = 1 ]; then
   # The text and UI stack, as the same sources the Croi build compiles (tier 0): pure code over arrays, no Sys; order is the dependency order.
@@ -104,11 +103,8 @@ if [ "$ipc" = 1 ]; then
     if [ "$prog" = deskbar ]; then mod Kit ui/kit/lib; mod DeskbarApp shell/deskbar/app; fi
     if [ "$prog" = vt ]; then mod Kit ui/kit/lib; mod TerminalCore shell/vt/core; mod TerminalApp shell/vt/app; fi
     if [ "$prog" = notices ]; then mod Kit ui/kit/lib; mod Notices shell/notices/lib; mod NoticesApp shell/notices/app; fi
-    if [ "$prog" = taisced ]; then mod Fs services/fs/lib; fi
-    if [ "$prog" = disk ] || [ "$prog" = disk-test ] || [ "$prog" = install ]; then mod Sd drivers/block/lib/GPT.swift; fi
-    case "$prog" in blkd|blkprobe|nvmeprobe) mod Sd drivers/block/lib/{GPT,Disk,Deadline}.swift ;; esac
-    case "$prog" in blkd|blkprobe) mod VirtioBlk drivers/block/virtio-blk/lib ;; esac
-    case "$prog" in blkd|nvmeprobe) mod NvmeController drivers/block/nvme/lib ;; esac
+    if [ "$prog" = taisced ]; then mod Fs services/fs/lib; mod Sd drivers/block/lib; fi
+    case "$prog" in disk|disk-test|install|fatfs) mod Sd drivers/block/lib ;; esac
     if [ "$prog" = disk ] || [ "$prog" = disk-test ] || [ "$prog" = install ]; then mod DiskTool drivers/block/disk/lib; fi
     if [ "$prog" = fatfs ] || [ "$prog" = install ]; then mod Fat32 fs/fat32/lib; mod Fat32Disk kernel-athanor/user/fat32disk; fi
     if [ "$prog" = install ]; then mod InstallPlan system/install/lib; fi

@@ -16,6 +16,7 @@ disk sd name name newname
 # DESCRIPTION
 
 disk edits a disk's GUID partition table through the sd(3) directory <sd> that serves it (`/dev/sdN`): it reads the table from `data`, changes it, writes it back through `data`, one copy and then the other, has `ctl` flush after each, reads it again to see that the disk holds what was meant, and tells `ctl` to `reread`, so that sd(3) serves the partitions as they now are.
+A read-only disk (`readonly 1` in its `ctl`, or no `readonly` line) is listed, and an edit of it is refused before anything is written.
 It makes no table; a disk with none, or whose checksums are wrong, is refused, as is one whose primary copy fails its checks and is readable only from the backup.
 It never moves or resizes a partition and writes no sector but the table's (the protective MBR, the primary header and entries, the backup entries and the backup header at the disk's last sector), so another system's partitions, and the entries it doesn't change, keep every byte: their types, unique GUIDs and attributes too.
 It won't edit a table whose backup header isn't at the disk's last sector, as after a disk was cloned onto a larger one.
@@ -86,7 +87,7 @@ sd(3), taisce(4), vx-disk(1), disk-test(8), install(8)
 `there is a partition named '<name>' already`;
 `no partition '<name>'`, `more than one partition is named '<name>': use #N`;
 `a size is a number of bytes, a whole number of <n>-byte sectors`;
-`permission denied` from a disk that is read-only.
+`<sd> is read-only: nothing was written`.
 `table written, but <sd> can't read it while a partition is open` means that the table is changed on the disk and sd(3) still serves the partitions as they were; close the partitions and write `reread` to `ctl`.
 `the table may be half written` after a write failed: the copy not being written is whole, and the other is checked by the next reader.
 

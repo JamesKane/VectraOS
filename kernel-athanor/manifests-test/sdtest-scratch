@@ -1,0 +1,7 @@
+# The disks as their clients use them (user/test/swift/SdSuite.swift), over check-block.sh's disks; it ends the drivers through devmgr.
+service sdtest
+program sdtest
+arg scratch
+mount /devmgr devmgr
+mount /dev devmgr/dev
+until

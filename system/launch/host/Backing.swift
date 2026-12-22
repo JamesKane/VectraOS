@@ -389,8 +389,6 @@ extension Launcher {
   }
   /// Whether what `m` asks to be granted is there to grant.
   func checkGrantable(_ m: Manifest) throws(LaunchError) {
-    if let d = m.devices.first { throw m.error(d.line, "no devices to grant") }
-    if m.framebufferLine != 0 { throw m.error(m.framebufferLine, "no framebuffer to grant") }
     for r in m.resources where !locked({ backing.grantableResources.contains { $0.kind == r.kind } }) {
       throw m.error(r.line, "no '\(r.kind.name)' resource to grant")
     }

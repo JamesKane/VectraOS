@@ -17,12 +17,12 @@ final class Sampler: @unchecked Sendable {
     var hz: UInt64 = 0
 }
 
-/// Mints a Trap for the firmware and kernel functions in `mask` from the root lease, which this program must be able to take.
-func trap(_ mask: UInt64) throws(Status) -> Handle {
-    let root = try Lease.root()
-    let made = sys(Call.lease, 12, root.raw, mask)
-    try made.check()
-    return Handle(raw: made.r1)
+extension Backing {
+    /// The launcher's Trap for `mask`; `unsupported` in a launcher that has none.
+    func trap(_ mask: UInt64) throws(Status) -> UInt64 {
+        guard let traps else { throw .unsupported }
+        return try traps.raw(mask)
+    }
 }
 
 func hexText(_ v: UInt64) -> String {
@@ -56,13 +56,12 @@ extension Launcher {
         let trace = backing.sampler
         let words = Directives.words(Array(text.utf8))
         guard let first = words.first else { throw NodeError.invalid }
-        let sampler: Handle
+        let sampler: UInt64
         if `is`(first, "stop") {
             guard words.count == 1 else { throw NodeError.invalid }
-            do throws(Status) { sampler = try trap(16) } catch { throw NodeError.io }
+            do throws(Status) { sampler = try backing.trap(Traps.sampler) } catch { throw NodeError.io }
             trace.lock.withLock { trace.hz = 0 }
-            _ = sys(Call.lease, 13, sampler.raw, 4, 0, 0)
-            _ = consume sampler
+            _ = sys(Call.lease, 13, sampler, 4, 0, 0)
             return
         }
         guard `is`(first, "start") else { throw NodeError.invalid }
@@ -74,8 +73,8 @@ extension Launcher {
             i += 2
         }
         guard hz > 0, hz <= 20_000 else { throw NodeError.invalid }
-        do throws(Status) { sampler = try trap(16) } catch { throw NodeError.io }
-        let cores = sys(Call.lease, 13, sampler.raw, 4, 0, 0)                             // stops a recording, and says how many cores
+        do throws(Status) { sampler = try backing.trap(Traps.sampler) } catch { throw NodeError.io }
+        let cores = sys(Call.lease, 13, sampler, 4, 0, 0)                             // stops a recording, and says how many cores
         guard cores.status == 0, cores.r1 > 0 else { throw NodeError.io }
         if perCore == 0 { perCore = min(127, 511 / cores.r1) }
         guard perCore >= 1, perCore * cores.r1 + 1 <= 512 else { throw NodeError.invalid }
@@ -86,8 +85,7 @@ extension Launcher {
         }
         guard let memory = try? Memory.create(pages: pages, eager: true), let at = try? Memory.map(memory, length: pages << 12, Prot.read) else { throw NodeError.io }
         let raw = memory.release()
-        let started = sys(Call.lease, 13, sampler.raw, 4, raw, hz)
-        _ = consume sampler
+        let started = sys(Call.lease, 13, sampler, 4, raw, hz)
         guard started.status == 0 else { try? Memory.unmap(at, length: pages << 12); _ = sys(Call.capClose, raw); throw NodeError.invalid }
         trace.lock.withLock { trace.memory = raw; trace.at = at; trace.size = pages << 12; trace.hz = hz }
     }

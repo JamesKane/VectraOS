@@ -236,6 +236,16 @@ public final class Mouse: @unchecked Sendable {
       swapped = false
       scrollSwap = false
       acceleration = 0
+    } else if named("screen") {
+      guard f.count == 3, let w = Self.number(f[1]), let h = Self.number(f[2]), w > 0, h > 0, w <= 32768, h <= 32768 else { return false }
+      width = w
+      height = h
+      // Nothing has moved it yet: the new screen's middle, where it starts.
+      if state.counter == 0 {
+        (state.x, state.y) = (w / 2, h / 2)
+      } else {
+        (state.x, state.y) = (min(state.x, w - 1), min(state.y, h - 1))
+      }
     } else {
       return false
     }

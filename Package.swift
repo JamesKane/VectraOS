@@ -202,8 +202,8 @@ let ipc: [Target] = [
   .target(name: "DeviceTreeBus", dependencies: ["Fdt"], path: "drivers/bus/dt/lib", swiftSettings: tier0),
   .testTarget(name: "DeviceTreeTests", dependencies: ["DeviceTreeBus", "Dtc", "Fdt"], path: "drivers/bus/dt/tests",
               exclude: ["native"]),
-  .target(name: "DevMgr", dependencies: ["CroiMMIO", "DeviceTreeBus", "Directives", "DriverHost", "PCI", "Sys", "TDACPI"], path: "drivers/devmgr/lib",
-          swiftSettings: tier0),
+  .target(name: "DevMgr", dependencies: ["CroiMMIO", "DeviceTreeBus", "Directives", "DriverHost", "PCI", "Sys", "TDACPI"], path: "drivers/devmgr",
+          exclude: ["Main.swift", "devmgr.manifest.in", "native", "pci", "tests"], sources: ["lib", "host"], swiftSettings: tier0),
   .testTarget(name: "DevMgrTests", dependencies: ["DevMgr", "DeviceTreeBus", "PCI", "Launch", "TDACPI"], path: "drivers/devmgr/tests"),
   // virtio over PCI (V2 item 7d, D74): the modern transport and split
   // queues, todhchai's; virtio-blk's request format, which its tests'
@@ -341,6 +341,9 @@ let ipc: [Target] = [
   .testTarget(name: "MaliCoreTests", dependencies: ["MaliCore", "Mali", "ValhallISA"], path: "graphics/mali/tests"),
   // The block class (D82, D106): a disk as Plan 9's sd(3) directory.
   .target(name: "Sd", dependencies: ["Node", "IPC", "Sys"], path: "drivers/block/lib", swiftSettings: tier0),
+  // Which disk Athanor's data volume is on (taisced(4)): a read-only one is never it.
+  .target(name: "VolumeChoice", path: "kernel-athanor/user/taisce", exclude: ["tests"], sources: ["Choice.swift"], swiftSettings: tier0),
+  .testTarget(name: "VolumeChoiceTests", dependencies: ["VolumeChoice"], path: "kernel-athanor/user/taisce/tests"),
   .testTarget(name: "BlockTests", dependencies: ["Sd", "FsServer", "Taisce", "Node", "IPC", "Sys"],
               path: "drivers/block/tests"),
   // The installer's plan (install(8), D192): what it asks and does to a disk's table, decided from the table alone.

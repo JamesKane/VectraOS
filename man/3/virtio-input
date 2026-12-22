@@ -13,10 +13,11 @@ devmgr(8) starts one for each device that matches its record (driver(6)):
 driver virtio-input
 class input
 match pci 1af4:1052
+match pci 1af4:1012
 ```
 
 The driver asks the device for its name, ids and the types of events it sends, and names it a keyboard if it sends key events, a mouse if relative motion, a tablet if absolute motion, the last of those it finds.
-It reads the device's events from a queue of up to 64 eight-byte buffers, which the device writes through the device's own DMA: the driver refuses a device that does not let the IOMMU translate its addresses (a virtio device must offer `ACCESS_PLATFORM`; QEMU's does with `iommu_platform=on`).
+It reads the device's events from a queue of up to 64 eight-byte buffers, which the device writes by DMA.
 The device's interrupt is MSI-X where devmgr gave the driver an MSI vector, else INTx, and with INTx the driver also polls the queue every 50 ms against a lost interrupt.
 
 An event is a type, a code and a value, as Linux's evdev has them.
@@ -34,7 +35,7 @@ The driver's tree is served in devmgr(8)'s, at `drivers/virtio-input-<address>`.
 : `status`
   Read only.
   Lines as the driver set itself up: `interrupt MSI-X` or `interrupt INTx`; `capabilities` and the virtio capabilities found; `name`, `kind` (`keyboard`, `mouse`, `tablet` or `other`) and `events` (the event types, as numbers); `keys to /dev/kbin`, or `no /dev/kbin: keys go nowhere`; for a mouse or tablet, `pointer to /dev/mousein`, or `no /dev/mousein: the pointer goes nowhere`; `event queue <n> buffers`.
-  If setup failed, `FAILED: status <n>`, with a line before it saying why when the device bypasses the IOMMU.
+  If setup failed, `FAILED: status <n>`.
   Then the counts: `events read <n>, keys to kbdfs <n> in <n> batches, refused <n>`, `pointer reports to mouse <n>, refused <n>` and `interrupts <n> polls <n>`; refused counts the keys kbdfs's `kbin` and the reports mouse's `mousein` did not take.
 
 # SEE ALSO
