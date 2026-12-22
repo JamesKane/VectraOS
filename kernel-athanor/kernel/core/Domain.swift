@@ -516,7 +516,7 @@ enum Domain {
         guard flags != 0 else { return .none }
         let p = m.offset + ((va & ~(pageBytes - 1)) - m.va) / pageBytes
         if p >= MemoryObject.size(m.header) { return .bus }
-        guard flags & MemoryObject.flagPaged != 0, CorePages.lookup(m.header, p) == 0, let pager = MemoryObject.pager(m.header) else { return .none }
+        guard flags & MemoryObject.flagPaged != 0, MemoryObject.present(m.header, p) == 0, let pager = MemoryObject.pager(m.header) else { return .none }
         return .page(index: pager.index, generation: pager.generation, badge: pager.badge, page: p)
     }
 
@@ -538,9 +538,9 @@ enum Domain {
         if flags != 0 {                                                                           // resizable or paged: past the size, or a hole the pager fills, is not ours to fill
             let p = m.offset + (page - m.va) / pageBytes
             if p >= MemoryObject.size(m.header) { return false }
-            if flags & MemoryObject.flagPaged != 0, CorePages.lookup(m.header, p) == 0 { return false }
+            if flags & MemoryObject.flagPaged != 0, MemoryObject.present(m.header, p) == 0 { return false }
         }
-        let frame = CorePages.writable(m.header, m.offset + (page - m.va) / pageBytes)      // a hole is filled with a zeroed page
+        let frame = MemoryObject.fill(m.header, m.offset + (page - m.va) / pageBytes)      // a hole is filled with a zeroed page
         guard frame != 0 else { return false }
         if Crucible.translate(root(rec), page) != nil { return true }                        // another core filled it first: the access was checked above, retry
         guard Crucible.map(root(rec), page, UInt64(frame) << 12, m.access, tableFrame: { FrameTable.alloc() }) else { return false }

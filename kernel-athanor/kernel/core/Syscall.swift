@@ -242,11 +242,8 @@ extension Syscall {
                   a4 <= srcPages, a5 <= srcPages - a4 else { return SyscallResult(status: .invalid) }
             var filled: UInt64 = 0, k: UInt64 = 0
             while k < a5 {
-                if CorePages.lookup(dst, a2 + k) == 0 {
-                    let df = CorePages.writable(dst, a2 + k)
-                    guard df != 0 else { return SyscallResult(status: .noMemory, r1: filled) }
-                    let sf = CorePages.lookup(src, a4 + k)
-                    if sf != 0 { CoreFrames.copy(df, sf) }
+                if let took = MemoryObject.supply(dst, a2 + k, copyOf: MemoryObject.present(src, a4 + k)) {
+                    guard took else { return SyscallResult(status: .noMemory, r1: filled) }
                     filled += 1
                 }
                 k += 1
@@ -283,7 +280,7 @@ extension Syscall {
         if st == .ok, want.canExec {                                                          // code a program wrote must be fetchable
             var p: UInt64 = 0
             while p < length / page {
-                let f = CorePages.lookup(MemoryObject.header(data), offset / page + p)
+                let f = MemoryObject.present(MemoryObject.header(data), offset / page + p)
                 if f != 0 { Crucible.syncCode(UInt64(f) << 12) }
                 p += 1
             }

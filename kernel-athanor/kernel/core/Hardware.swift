@@ -598,7 +598,7 @@ enum Streams {
         return s
     }
     /// The device address of page `index` of `header`: a physical address (no IOMMU).
-    static func deviceAddress(_ header: UInt32, _ index: UInt64) -> UInt64 { UInt64(CorePages.lookup(header, index)) << 12 }
+    static func deviceAddress(_ header: UInt32, _ index: UInt64) -> UInt64 { UInt64(MemoryObject.present(header, index)) << 12 }
 
     /// Pins and lists `pages` pages from `first`; false if the stream is full.
     static func attach(_ s: UInt64, header: UInt32, first: UInt64, pages: UInt64) -> Bool {
@@ -689,7 +689,7 @@ extension Hardware {
         defer { if resizable, !attached { MemoryObject.countAttach(header, 0 &- 1) } }
         var i: UInt64 = 0
         while i < count {                                                                          // every page present and private to the object
-            guard CorePages.writable(header, first + i) != 0 else { return SyscallResult(status: .noMemory) }
+            guard MemoryObject.fill(header, first + i) != 0 else { return SyscallResult(status: .noMemory) }
             Crucible.writeWord(list + i * 8, Streams.deviceAddress(header, first + i))
             i += 1
         }
@@ -837,7 +837,7 @@ extension Hardware {
         var frames = InlineArray<512, UInt64>(repeating: 0)
         var p: UInt64 = 0
         while p < pages {
-            guard CorePages.writable(header, p) != 0 else { return SyscallResult(status: .noMemory) }
+            guard MemoryObject.fill(header, p) != 0 else { return SyscallResult(status: .noMemory) }
             frames[Int(p)] = Streams.deviceAddress(header, p)
             p += 1
         }
