@@ -821,6 +821,20 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
     handler, with that text as its status. A handler that takes the note is the only opt-out, and the write then fails. Part of stdio, which is
     started on branch `athanor-stdio`: the floor and Sys steps are committed (1b61d450), FDIO and rc are next.
 
+- 2026-12-22, 06:30: **the cheaper instruction cache sync, judged on the Orange Pi** (0c50b971 on `athanor-contig`; it merges after a clean run
+  of both suites). A hold of `vm_protect` cleans its pages, invalidates once and only then makes the first executable; one page is invalidated by
+  address where every core's cache is PIPT. The board: smpstress 88 of 88; the control kernel, with no sync, fails its three `code` checks.
+  - Timings, two runs each, 722f3c6a (which did not sync, so ran stale code) against 0c50b971, all on an A720: first run of an executable page
+    0.36 to 1.92 us; `vm_protect` of 16 executable pages 5.7 to 6.4 and 6.6 us (it was 25.7 with a sync a page); mapping 16 executable pages
+    7.0 to 1.4 us.
+  - **A call and reply on one core costs more than at 722f3c6a: 2.80 to 3.04 and 3.08 us** (9%); a thread switch 0.98 to 1.01 us. That covers
+    everything merged since, and isn't explained yet.
+  - callbench's figures now each come from one kind of core, and its runs agree.
+  - The arm64 timer is set by absolute count: by CNTV_TVAL (32 bits signed) any time more than 2.1 s away was already past on the board's 1 GHz
+    counter, and the core took the interrupt over and over.
+- 2026-12-22, 06:15: Homebrew's QEMU 11.2 ships no `edk2-i386-vars.fd`, so no amd64 boot started; configuring makes an empty store (4bf001c1 on
+  `athanor`). Main has the same fault.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
