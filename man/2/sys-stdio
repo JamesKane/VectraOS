@@ -94,4 +94,5 @@ sys-domain(2), sys-startup(2), note(2), stdio(2), rc(1)
 
 Every `write` asks the kernel once whether the child has gone, even when the ring has room.
 A parent that writes to a child and reads from it on one thread can sleep on a full ring while the child sleeps on another.
+Each descriptor has a ring of its own, so what a child writes to two of them is in no set order between them, even where the parent (rc's `>[2=1]` into a pipe) puts both in one place.
 Only a program on the floor has these: one built without it has neither descriptors nor a `ChildStdio`.

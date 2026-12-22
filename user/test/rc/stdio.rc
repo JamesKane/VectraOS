@@ -6,7 +6,7 @@ failed=()
 fn want {
 	if(~ $status '') echo rc-test: ok: $1
 	if not {
-		echo rc-test: FAILED: $1
+		echo rc-test: FAILED: $1, with $"x read last
 		failed=($failed $1)
 	}
 }
@@ -45,7 +45,8 @@ x=`{t-cat </tmp/out}
 x=`{t-cat </tmp/err}
 ~ $"x err; want 'its error output'
 x=`{t-err >[2=1] | t-upper}
-~ $"x 'OUT ERR'; want 'both in one pipe'
+# Each descriptor has its own ring, so either may come first.
+~ $"x 'OUT ERR' 'ERR OUT'; want 'both in one pipe'
 t-three >[3]/tmp/three
 x=`{t-cat </tmp/three}
 ~ $"x three; want 'a third descriptor'
