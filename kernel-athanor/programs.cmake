@@ -193,7 +193,7 @@ set(ATHANOR_STDIO_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
 list(FILTER ATHANOR_STDIO_ENTRIES EXCLUDE REGEX "^etc/manifests/|^etc/rc/|^lib/(fonts|theme)/")
 list(APPEND ATHANOR_STDIO_ENTRIES bin/rc=${_programs}/rc bin/fdio-test=${_programs}/fdio-test etc/rc/stdio=${_repo}/user/test/rc/stdio.rc
      etc/manifests/bootfsd.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/bootfsd)
-foreach(_t cat upper count one yes three err code says tree)
+foreach(_t cat upper count one yes three turns err code says tree)
   list(APPEND ATHANOR_STDIO_ENTRIES bin/t-${_t}=${_programs}/rctools)
 endforeach()
 set(_stdio_files ${_programs}/rc ${_programs}/rctools ${_programs}/fdio-test ${_repo}/user/test/rc/stdio.rc)

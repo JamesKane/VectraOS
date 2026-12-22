@@ -4,7 +4,8 @@
 // names), each started in a domain of its own with its descriptors (Sys's
 // ChildStdio: a ring per descriptor, one way, D46) and rc's namespace in
 // its startup (D65). A child gets each descriptor rc's table has for it,
-// fd 2 and any above it too (up to td_stdio.h's limits); one writer per
+// fd 2 (unless it is 1's stream: Rc.given) and any above it too (up to
+// td_stdio.h's limits); one writer per
 // ring: rc relays, a thread a descriptor, between a child's ring and the
 // stream rc's descriptor names (a pipe, a file, a backquote's capture,
 // rc's own). Both ends of a pipe are therefore rc's: it is a queue here,
@@ -447,10 +448,7 @@ final class AthanorSystem: RcSystem {
     // (M6m: the file commands' paths are rc's), written each time, since
     // rc's forks share the group with their own directories.
     try? namespace?.setEnvironment("PWD", Array(cwd.utf8) + [0])
-    var given: [(fd: Int32, stream: RcStream)] = []
-    for fd in 0..<Int32(TD_STDIO_FD_LIMIT) where given.count < Int(TD_STDIO_FDS) {
-      if let stream = fds[fd] { given.append((fd, stream)) }
-    }
+    let given = Rc.given(fds, below: Int32(TD_STDIO_FD_LIMIT), most: Int(TD_STDIO_FDS))
     guard let child = load(file, starts: starts) else { return nil }
     do throws(Status) {
       var block = StartupBuilder()

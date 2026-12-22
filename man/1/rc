@@ -256,6 +256,7 @@ A number in square brackets names the descriptor; each form has a default.
 : `>[n=m]`
   Make descriptor `n` a copy of `m`.
   It is read in order, so `>file >[2=1]` sends both to the file and `>[2=1] >file` sends only descriptor 1.
+  What a program writes to 1 and 2 when they are one stream stays in the order it was written.
 : `>[n=]`
   Close descriptor `n`.
 : `<<tag`
@@ -509,6 +510,8 @@ Where it is not 9front's:
 - `rfork F` leaves the streams open until their owners close them, and a sealed namespace with nothing mounted in it reaches a program unsealed.
 - A foreground program that does not have the terminal is not killed by ^C, and a hangup races the end of `rc`'s input, so `sighup` may not run.
 - Input at the terminal has no line editing or history of `rc`'s own, and `$prompt` is not taken from the environment.
+- A program's descriptors above 2 that are copies of another (`>[3=1]`) keep no order with it, and a program whose descriptor 2 is a copy of 1 loses both when it closes 1.
+- `>[2=]` does not close a program's descriptor 2: what it writes there goes to its descriptor 1.
 - A program that is given `rc`'s own standard input when that is not a terminal reads nothing.
 - Few commands exist: `test`, `read`, `grep`, `sed`, `wc`, `sort`, `tail`, `tr`, `ns` and `mount` are not on the device.
 - A redirection to a file keeps what is written and puts it in the file when the stream closes (after the command), so a program that reads the file while the command runs sees only what was there before. `>` empties the file when it opens and `>>` adds to the end; a file is made if it is not there. A service without fids (the data volume) is read by walking to the file on each read.

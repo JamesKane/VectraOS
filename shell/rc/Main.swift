@@ -28,8 +28,12 @@ import SwiftVectraOSLibc
 /// debuglog): 0 to 2, or one above it was started with (D46).
 final class Standard: RcStream {
   let fd: Int32
-  init(_ fd: Int32) { self.fd = fd }
-  var standard: Int32? { fd }
+  /// 1 for the stderr of an rc given no 2 (td_stderr_write's rule).
+  let standard: Int32?
+  init(_ fd: Int32) {
+    self.fd = fd
+    standard = fd == 2 && !td_stdio_has(2, nil) ? 1 : fd
+  }
   /// fd 0, or one above 2 it was given to read.
   var source: Bool? {
     var reads = false
@@ -46,8 +50,7 @@ final class Standard: RcStream {
   /// A program's output: a reader that has gone is the program's to hear
   /// of, so no note is raised here on rc.
   func relay(_ bytes: [UInt8]) -> Bool {
-    let to: Int32 = fd == 2 && !td_stdio_has(2, nil) ? 1 : fd
-    let result = bytes.withUnsafeBytes { b in b.isEmpty ? TD_STDIO_OK : td_stdio_put_fd(to, b.baseAddress!, UInt64(b.count)) }
+    let result = bytes.withUnsafeBytes { b in b.isEmpty ? TD_STDIO_OK : td_stdio_put_fd(standard!, b.baseAddress!, UInt64(b.count)) }
     if result == TD_STDIO_NONE { write(bytes) }  // the log's
     return result != TD_STDIO_CLOSED
   }
@@ -90,8 +93,8 @@ final class Standard: RcStream {
       // No stdio, and a /dev/cons: its terminal for 0 to 2, as Plan 9's
       // init opens #c/cons (Terminal.swift).
       Terminal.current = Terminal(cons: input)
-      fds[1] = FileStream(output, reads: false)
-      fds[2] = FileStream(output, reads: false)
+      let screen = FileStream(output, reads: false)
+      (fds[1], fds[2]) = (screen, screen)
     }
     let shell = Rc(system: system, arguments: a.rest)
     shell.take(a, name: argv.first ?? "rc")

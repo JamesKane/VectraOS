@@ -137,8 +137,12 @@ final class Machine: RcSystem {
   /// Its programs are /bin's.
   func executable(_ path: String) -> Bool { path.hasPrefix("/bin/") && Machine.programs.contains(String(path.dropFirst(5))) }
 
+  /// The descriptors the last program would be given where each is a ring.
+  var given: [(fd: Int32, stream: RcStream)] = []
+
   func start(_ path: String, _ argv: [String], fds: [Int32: RcStream], environment: [String]) -> RcJob? {
     guard executable(path) else { return nil }
+    given = Rc.given(fds, below: 64, most: 16)
     let program = String(path.dropFirst(5))
     return Job { [self] in
       func input() -> [UInt8] {
@@ -467,4 +471,52 @@ final class ClosedPipe: RcStream {
   #expect(!shell.run("while(~ a a) echo y >[1=3]", fds: fds))
   #expect(shell.status == "sys: write on closed pipe" && out.writes == 2)
   #expect(err.text.isEmpty)
+}
+
+/// One of rc's own descriptors, as the process has it: `standard` its number.
+final class Own: RcStream {
+  let standard: Int32?
+  init(_ fd: Int32) { standard = fd }
+  func write(_ bytes: [UInt8]) {}
+  func read() -> [UInt8]? { nil }
+  func close() {}
+}
+
+/// Which of rc's descriptors a program is given a ring for: no 2 where it
+/// names 1's stream, and its stderr then follows its stdout.
+@Test func aProgramsStderrSharesItsStdoutsRing() {
+  /// The numbers `script`'s last program is given, and where its 1 goes.
+  func given(_ script: String, _ fds: [Int32: RcStream]? = nil) -> (fds: [Int32], out: RcStream?) {
+    let m = Machine()
+    Rc(system: m).run(script, fds: fds ?? [0: MemoryStream(), 1: MemoryStream(), 2: MemoryStream()])
+    return (m.given.map(\.fd), m.given.first { $0.fd == 1 }?.stream)
+  }
+  #expect(given("false").fds == [0, 1, 2])
+  #expect(given("false >[2=1]").fds == [0, 1])
+  #expect(given("false >[1=2]").fds == [0, 1])
+  // Left to right: both to the file, or only 1.
+  #expect(given("false >f >[2=1]").fds == [0, 1])
+  #expect(given("false >[2=1] >f").fds == [0, 1, 2])
+  // Two openings of one file are two streams.
+  #expect(given("false >f >[2]f").fds == [0, 1, 2])
+  // Into a pipe, by the stage's redirection or a brace's around it.
+  #expect(given("false >[2=1] | ~ a a").fds == [0, 1])
+  #expect(given("false | ~ a a").fds == [0, 1, 2])
+  #expect(given("{ false } >[2=1] | ~ a a").fds == [0, 1])
+  // Into a backquote's capture.
+  #expect(given("x=`{false >[2=1]}").fds == [0, 1])
+  // rc's own: distinct, or 2 going by 1 where rc was given no 2.
+  let own: [Int32: RcStream] = [0: Own(0), 1: Own(1), 2: Own(2)]
+  #expect(given("false", own).fds == [0, 1, 2])
+  #expect(given("false >[2=1]", own).fds == [0, 1])
+  #expect(given("false", [0: Own(0), 1: Own(1), 2: Own(1)]).fds == [0, 1])
+  #expect(given("false >f", [0: Own(0), 1: Own(1), 2: Own(1)]).fds == [0, 1, 2])
+  // A 1 closed, or one that is read, leaves 2 its own; above 2 all have theirs.
+  #expect(given("false >[1=]").fds == [0, 2])
+  #expect(given("false >[2=1] >[3=1]").fds == [0, 1, 3])
+  let source = MemoryStream(source: true)
+  #expect(Rc.given([1: source, 2: source], below: 64, most: 16).map(\.fd) == [1, 2])
+  // The limits.
+  let many = Dictionary(uniqueKeysWithValues: (0..<70).map { (Int32($0), Own(Int32($0)) as RcStream) })
+  #expect(Rc.given(many, below: 64, most: 16).map(\.fd) == Array(0..<16))
 }

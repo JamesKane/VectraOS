@@ -62,3 +62,13 @@ write path, so C, Swift and FDIO programs behave alike, and the text
 reaches the parent on the status page. Finding out takes a poll of the
 Signal at each write, a kernel entry even when the ring has room: without
 it a small write would succeed into a ring nobody reads.
+
+**One stream, one ring for 1 and 2 (2026-12-22, owner).** A ring each
+loses the order between a program's stdout and stderr where `>[2=1]` sends
+both to one place, which Plan 9, with one open file behind both, keeps. So
+where a child's 1 and 2 name the same stream, rc gives it no 2, and the
+floor puts its stderr into its stdout's ring, as for any child given none:
+one ring, one producer, one relay. Two of rc's own descriptors are the same
+stream when they go by the same ring, so 2 is 1 in an rc given no 2 itself,
+and the order holds through an rc started by rc. The same stream on
+descriptors above 2 still has a ring for each, in no order between them.

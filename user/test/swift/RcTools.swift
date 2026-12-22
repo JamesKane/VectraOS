@@ -48,6 +48,12 @@ import TDNative
         case "t-err":
             print("out")
             write(2, Array("err\n".utf8))
+        case "t-turns":
+            // "a" to 1 and "b" to 2, in turn, 1000 times.
+            for _ in 0..<1000 {
+                write(1, [97])
+                write(2, [98])
+            }
         case "t-code": td_exit(3)
         case "t-says": "it says why".withCString { unsafe td_exits($0) }
         case "t-tree": serve()

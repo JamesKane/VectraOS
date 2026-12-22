@@ -14,6 +14,8 @@
 // its builtins and functions in order, so a builtin never waits on a
 // reader that hasn't started.
 
+import Sys
+
 /// A descriptor's stream.
 public protocol RcStream: AnyObject {
   func write(_ bytes: [UInt8])
@@ -32,7 +34,8 @@ public protocol RcStream: AnyObject {
   /// pipe's writing end): rc ends the command that wrote it, as Plan 9 ends
   /// a program.
   var broken: Bool { get }
-  /// The process's own descriptor it is, if it is one.
+  /// The process's own descriptor it is, if it is one: the one its bytes
+  /// go by, so 1 for the stderr of a process given no 2.
   var standard: Int32? { get }
   /// For a system that copies a program's output into it: writes `bytes`,
   /// and says whether anyone may still read them.
@@ -199,21 +202,26 @@ public enum AttributeText: Equatable, Sendable {
   }
 }
 
-/// A stream into memory: backquote's output, a builtin's in tests.
-public final class MemoryStream: RcStream {
-  public var bytes: [UInt8] = []
+/// A stream into memory: backquote's output, a builtin's in tests. Several
+/// threads may write one (a program's descriptors, each relayed by its own).
+public final class MemoryStream: RcStream, @unchecked Sendable {
+  let lock = Lock()
+  var held: [UInt8] = []
   var at = 0
+  public var bytes: [UInt8] { lock.withLock { held } }
   public var closed = false
   public let source: Bool?
   public init(_ bytes: [UInt8] = [], source: Bool? = nil) {
-    self.bytes = bytes
+    held = bytes
     self.source = source
   }
-  public func write(_ b: [UInt8]) { bytes += b }
+  public func write(_ b: [UInt8]) { lock.withLock { held += b } }
   public func read() -> [UInt8]? {
-    guard at < bytes.count else { return nil }
-    defer { at = bytes.count }
-    return Array(bytes[at...])
+    lock.withLock {
+      guard at < held.count else { return nil }
+      defer { at = held.count }
+      return Array(held[at...])
+    }
   }
   public func close() { closed = true }
   public var text: String { String(decoding: bytes, as: UTF8.self) }

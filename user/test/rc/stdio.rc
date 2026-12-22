@@ -45,8 +45,18 @@ x=`{t-cat </tmp/out}
 x=`{t-cat </tmp/err}
 ~ $"x err; want 'its error output'
 x=`{t-err >[2=1] | t-upper}
-# Each descriptor has its own ring, so either may come first.
-~ $"x 'OUT ERR' 'ERR OUT'; want 'both in one pipe'
+~ $"x 'OUT ERR'; want 'both in one pipe'
+# 1 and 2 in one place keep the order they were written in: 1000 turns.
+ab=ab
+for(i in 1 2 3) ab=$ab$ab$ab$ab$ab$ab$ab$ab$ab$ab
+t-turns >/tmp/turns >[2=1]
+x=`{t-cat </tmp/turns}
+~ $"x $ab; want 'both in one file, in order'
+x=`{t-turns >[2=1]}
+~ $"x $ab; want 'both in a backquote, in order'
+rc -c t-turns >/tmp/turns >[2=1]
+x=`{t-cat </tmp/turns}
+~ $"x $ab; want 'both of a program of another rc, in order'
 t-three >[3]/tmp/three
 x=`{t-cat </tmp/three}
 ~ $"x three; want 'a third descriptor'
