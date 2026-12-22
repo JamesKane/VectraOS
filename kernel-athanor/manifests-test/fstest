@@ -1,0 +1,5 @@
+# Files mapped from the volume (user/test/swift/FsSuite.swift), over the disk check-files.sh boots twice.
+service fstest
+program fstest
+mount /data fs/volume create
+until

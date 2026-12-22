@@ -5,7 +5,7 @@ arg /bootfs/etc/rc/say athanor-vt-ok
 stack 256
 programs
 mount /svc/windows radharc
-mount /data taisced create
+mount /data fs/volume create
 mount /bootfs bootfsd
 launcher
 machine

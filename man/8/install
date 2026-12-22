@@ -37,8 +37,8 @@ Nor is a read-only disk (sd(3)), which isn't offered, and is refused if `--disk`
 : `--taisce` <size>, `rest` or `keep`
   The `taisce` partition's size, which `rest` (the default; `*` says the same) makes the largest free run left once the ESP is made.
   Taisce needs 64 MiB at least.
-  The partition has Taisce's type and the name taisced(4) looks for; its first and last MiB are zeroed, and taisced makes the volume when the installed system first boots.
-  A disk that has a partition named `taisce` already is refused, since taisced would find one of the two; `keep` says to use the one there, which must have Taisce's type: none is made, nothing of it is read or written, and the table is written only if a new ESP needs it.
+  The partition has Taisce's type and the name fs(4) looks for; its first and last MiB are zeroed, and fs makes the volume when the installed system first boots.
+  A disk that has a partition named `taisce` already is refused, since fs would find one of the two; `keep` says to use the one there, which must have Taisce's type: none is made, nothing of it is read or written, and the table is written only if a new ESP needs it.
 : `--place` `first` or `last`
   Where the boot entry goes in the firmware's order (below).
   `first` is the default: the installed system becomes the machine's.
@@ -113,7 +113,7 @@ The same, said by the stick: a `\croi\install` holding
 
 # SEE ALSO
 
-intro(8), disk(1), sd(3), virtio-blk(3), nvme(3), taisced(4), fatfs(4), fat32(6), taisce(4), cpu(8), launcher(8), update(8)
+intro(8), disk(1), sd(3), virtio-blk(3), nvme(3), fs(4), fatfs(4), fat32(6), taisce(4), cpu(8), launcher(8), update(8)
 
 # DIAGNOSTICS
 

@@ -165,14 +165,14 @@ let ipc: [Target] = [
   .testTarget(name: "Fat32Tests", dependencies: ["Fat32", "Fat32Host"], path: "fs/fat32/tests",
               exclude: ["fixtures"]),
   // The fatfs service's volume (services/fatfs, fatfs(4)): Fat32 on a disk's partition, served as Node.
-  .target(name: "FatFsServer", dependencies: ["Fat32", "IPC", "Node", "Sys"], path: "services/fatfs/server",
+  .target(name: "FatFsServer", dependencies: ["Fat32", "IPC", "Node", "Sd", "Sys"], path: "services/fatfs/server",
           swiftSettings: tier0),
   .testTarget(name: "FatFsTests", dependencies: ["FatFsServer", "Fat32", "Sd", "Node", "IPC", "Sys"],
               path: "services/fatfs/tests/host"),
   // The fs service's volume (services/fs/server, fs(4)): Taisce on a
   // disk's partition over Node, served as the fs protocol's Directory and
   // File.
-  .target(name: "FsServer", dependencies: ["Fs", "IPC", "Node", "Sys", "Taisce"], path: "services/fs/server",
+  .target(name: "FsServer", dependencies: ["Fs", "IPC", "Node", "Sd", "Sys", "Taisce"], path: "services/fs/server",
           swiftSettings: tier0),
   .testTarget(name: "FsTests",
               dependencies: ["FDIO", "Fs", "FsServer", "IPC", "Node", "Sd", "Sys", "Taisce", "TDCrypto"],
@@ -341,9 +341,6 @@ let ipc: [Target] = [
   .testTarget(name: "MaliCoreTests", dependencies: ["MaliCore", "Mali", "ValhallISA"], path: "graphics/mali/tests"),
   // The block class (D82, D106): a disk as Plan 9's sd(3) directory.
   .target(name: "Sd", dependencies: ["Node", "IPC", "Sys"], path: "drivers/block/lib", swiftSettings: tier0),
-  // Which disk Athanor's data volume is on (taisced(4)): a read-only one is never it.
-  .target(name: "VolumeChoice", path: "kernel-athanor/user/taisce", exclude: ["tests"], sources: ["Choice.swift"], swiftSettings: tier0),
-  .testTarget(name: "VolumeChoiceTests", dependencies: ["VolumeChoice"], path: "kernel-athanor/user/taisce/tests"),
   .testTarget(name: "BlockTests", dependencies: ["Sd", "FsServer", "Taisce", "Node", "IPC", "Sys"],
               path: "drivers/block/tests"),
   // The installer's plan (install(8), D192): what it asks and does to a disk's table, decided from the table alone.

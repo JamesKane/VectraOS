@@ -4,7 +4,7 @@ program athanor/desktop-test
 stack 64
 until
 mount /svc/windows radharc
-mount /data taisced create
+mount /data fs/volume create
 mount /mnt/console console
 mount /mnt/flaky flaky
 launcher

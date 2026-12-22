@@ -177,7 +177,7 @@ mount /dev kbdfs
 mount /dev mouse after
 stack 64
 bootfs
-mount /data taisced
+mount /data fs/volume
 ```
 
 # FILES

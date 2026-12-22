@@ -211,3 +211,6 @@ if(ATHANOR_QEMU)
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
   set_tests_properties(athanor-uefi-boot-stdio PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")
 endif()
+
+# fs(4)'s files, mapped by a client.
+include(${CMAKE_CURRENT_LIST_DIR}/files-test.cmake)

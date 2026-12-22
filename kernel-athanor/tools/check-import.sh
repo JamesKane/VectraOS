@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A long file of the terminal's tree comes across the cpu link over a ring (D103), and goes back over one: a file of about 1.6 MiB is made for
 # /mnt/term, and the guest sums it where it is (`cksum`, which reads it whole: a first read by messages, then a ring that linkd serves as 9P reads
-# in flight together), copies it to /data and sums the copy (a ring on taisced's file too, for the reads and the writes), then copies that back
+# in flight together), copies it to /data and sums the copy (a ring on fs's file too, for the reads and the writes), then copies that back
 # to /mnt/term (its writes behind on a ring that linkd serves as 9P writes in order) and sums what arrived. Every sum must be the host's `cksum`
 # of the original, the file that came back must be the original byte for byte on the host, and linkd must say that reads were in flight
 # together and that its rings answered writes. Nothing here is timed.

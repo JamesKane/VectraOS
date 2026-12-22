@@ -7,5 +7,5 @@ mount /svc/windows radharc
 launcher
 machine
 mount /svc/notices notices
-mount /data taisced create
+mount /data fs/volume create
 mount /svc/plumber plumber

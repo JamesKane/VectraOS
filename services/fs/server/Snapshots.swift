@@ -28,14 +28,12 @@ extension FsService {
   /// The snapshots' top directory served on `channel`, one made before
   /// the volume was mounted.
   public func serveSnapshots(_ channel: consuming Handle) throws(Status) {
-    try dispatcher.add(NodeIPC.NodeServer(channel: channel, impl: SnapshotSession(service: self, place: .top)))
+    try serve(channel) { [self] in SnapshotSession(service: self, place: .top) }
   }
 
   func snapshotChannel(_ place: SnapshotPlace) throws(NodeError) -> Handle {
     do throws(Status) {
-      let ends = try Channel.create()
-      try dispatcher.add(NodeIPC.NodeServer(channel: ends.b, impl: SnapshotSession(service: self, place: place)))
-      return ends.a
+      return try capability { [self] in SnapshotSession(service: self, place: place) }
     } catch {
       throw .io
     }
@@ -145,7 +143,7 @@ struct SnapshotSession: NodeIPC.NodeHandler {
   func wstat(_ change: NodeIPC.Wstat) throws(NodeError) { throw .denied }
 
   func clone(_ channel: consuming Handle) {
-    _ = try? service.dispatcher.add(NodeIPC.NodeServer(channel: channel, impl: SnapshotSession(service: service, place: place)))
+    _ = try? service.serve(channel) { [self] in self }
   }
 
   /// One name walked from `at`.

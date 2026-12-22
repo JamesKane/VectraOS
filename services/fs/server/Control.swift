@@ -25,9 +25,9 @@ enum ControlRequest {
 
 /// One `sync`'s answer: whether its commit failed, set before `done` rings.
 final class SyncTicket: @unchecked Sendable {
-  let done: Handle
+  let done: NodeBell
   var failed = false
-  init(_ done: consuming Handle) { self.done = done }
+  init() throws(Status) { done = try NodeBell.create() }
 }
 
 extension FsService {
@@ -39,11 +39,11 @@ extension FsService {
       // Waits for the commit, so a write that returns says it is on the disk;
       // one that failed is the write's error.
       let ticket: SyncTicket
-      do throws(Status) { ticket = SyncTicket(try Counter.create()) } catch { throw .io }
+      do throws(Status) { ticket = try SyncTicket() } catch { throw .io }
       lock.withLock { requests.append(.sync(ticket)) }
-      try? Counter.add(requestBell, 1)
+      requestBell.ring()
       do throws(Status) {
-        try Counter.wait(ticket.done, until: 1, deadline: Clock.monotonic() + Self.syncPatience)
+        try ticket.done.wait(deadline: Clock.monotonic() + Self.syncPatience)
       } catch {
         throw .io
       }
@@ -76,7 +76,7 @@ extension FsService {
       throw .invalid
     }
     lock.withLock { requests.append(request) }
-    try? Counter.add(requestBell, 1)
+    requestBell.ring()
   }
 
   static func words(_ line: String) -> [[UInt8]] {
@@ -127,7 +127,7 @@ extension FsService {
         let failed: TaisceError? = { do throws(TaisceError) { try commit(); return nil } catch { return error } }()
         noteRequest(failed == nil ? "sync done" : "sync failed: " + Self.words(failed!))
         lock.withLock { ticket.failed = failed != nil }
-        try? Counter.add(ticket.done, 1)
+        ticket.done.ring()
       case .snap:
         // Writes behind first: a snapshot is what's committed.
         let failed = writeBackAll()

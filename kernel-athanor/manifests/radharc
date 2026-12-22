@@ -9,5 +9,5 @@ mount /dev kbdfs
 mount /dev mouse after
 stack 64
 bootfs
-mount /data taisced create
+mount /data fs/volume create
 priority 8

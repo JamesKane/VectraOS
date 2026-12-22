@@ -50,7 +50,7 @@ add_custom_command(OUTPUT ${ATHANOR_BOARD_ELF}
   DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh
   COMMENT "Building the Athanor kernel for the board's layout")
 include(${CMAKE_CURRENT_LIST_DIR}/user-sources.cmake)
-set(ATHANOR_USER_PROGRAMS userboot hello crash floor status nodecat echod echocall echocount nodesrv nodeget cat rc commands hwprobe conformance smpstress callbench taisced fbprobe pageuser gfxprobe dispatchtest inputprobe radharc console desktop-test launcher flaky linkd plumber plumbprobe logprobe bootfsd about inspector preferences guide tracker deskbar vt notices disk fatfs install update ringtest)
+set(ATHANOR_USER_PROGRAMS userboot hello crash floor status nodecat echod echocall echocount nodesrv nodeget cat rc commands hwprobe conformance smpstress callbench fbprobe pageuser gfxprobe dispatchtest inputprobe radharc console desktop-test launcher flaky linkd plumber plumbprobe logprobe bootfsd about inspector preferences guide tracker deskbar vt notices disk fatfs install update ringtest)
 set(ATHANOR_USER_ELFS)
 foreach(_p ${ATHANOR_USER_PROGRAMS})
   set(_elf ${CMAKE_BINARY_DIR}/athanor-${_p}.elf)
@@ -64,6 +64,7 @@ endforeach()
 set(ATHANOR_USERBOOT ${CMAKE_BINARY_DIR}/athanor-userboot.elf)
 # A bootfs image (vx mkbootfs) of one real file, the kernel's own ELF: big enough to span pages, and a file the test can read back.
 include(${CMAKE_CURRENT_LIST_DIR}/devices.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/files.cmake)
 list(APPEND ATHANOR_USER_ELFS ${ATHANOR_DEVICE_FILES})
 # The faces Radharc draws frames with: the base theme names IBM Plex Sans and Mono.
 set(ATHANOR_FONT_ARGS "")
@@ -78,7 +79,7 @@ foreach(theme platinum-indigo neon-tab)
   list(APPEND ATHANOR_FONT_ARGS lib/theme/${theme}=${CMAKE_CURRENT_LIST_DIR}/../ui/theme/themes/${theme})
 endforeach()
 set(ATHANOR_BOOTFS ${CMAKE_BINARY_DIR}/athanor-bootfs.img)
-set(ATHANOR_BOOTFS_ENTRIES athanor/kernel.elf=${ATHANOR_BOARD_ELF} athanor/userboot=${CMAKE_BINARY_DIR}/athanor-userboot.elf athanor/hello=${CMAKE_BINARY_DIR}/athanor-hello.elf athanor/crash=${CMAKE_BINARY_DIR}/athanor-crash.elf athanor/floor=${CMAKE_BINARY_DIR}/athanor-floor.elf athanor/status=${CMAKE_BINARY_DIR}/athanor-status.elf athanor/nodecat=${CMAKE_BINARY_DIR}/athanor-nodecat.elf athanor/echod=${CMAKE_BINARY_DIR}/athanor-echod.elf athanor/echocall=${CMAKE_BINARY_DIR}/athanor-echocall.elf athanor/echocount=${CMAKE_BINARY_DIR}/athanor-echocount.elf athanor/nodesrv=${CMAKE_BINARY_DIR}/athanor-nodesrv.elf athanor/nodeget=${CMAKE_BINARY_DIR}/athanor-nodeget.elf athanor/cat=${CMAKE_BINARY_DIR}/athanor-cat.elf athanor/rc=${CMAKE_BINARY_DIR}/athanor-rc.elf athanor/hwprobe=${CMAKE_BINARY_DIR}/athanor-hwprobe.elf athanor/ls=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/mkdir=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/rm=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/cp=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/mv=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/touch=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/sleep=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/date=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/ps=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/kill=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/start=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/reboot=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/poweroff=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/warmboot=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/trace=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/plumb=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/log=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/cksum=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/conformance=${CMAKE_BINARY_DIR}/athanor-conformance.elf athanor/smpstress=${CMAKE_BINARY_DIR}/athanor-smpstress.elf athanor/taisced=${CMAKE_BINARY_DIR}/athanor-taisced.elf athanor/install=${CMAKE_BINARY_DIR}/athanor-install.elf athanor/update=${CMAKE_BINARY_DIR}/athanor-update.elf athanor/fatfs=${CMAKE_BINARY_DIR}/athanor-fatfs.elf athanor/disk=${CMAKE_BINARY_DIR}/athanor-disk.elf athanor/fbprobe=${CMAKE_BINARY_DIR}/athanor-fbprobe.elf athanor/pageuser=${CMAKE_BINARY_DIR}/athanor-pageuser.elf athanor/gfxprobe=${CMAKE_BINARY_DIR}/athanor-gfxprobe.elf athanor/dispatchtest=${CMAKE_BINARY_DIR}/athanor-dispatchtest.elf athanor/inputprobe=${CMAKE_BINARY_DIR}/athanor-inputprobe.elf athanor/radharc=${CMAKE_BINARY_DIR}/athanor-radharc.elf athanor/console=${CMAKE_BINARY_DIR}/athanor-console.elf athanor/desktop-test=${CMAKE_BINARY_DIR}/athanor-desktop-test.elf athanor/launcher=${CMAKE_BINARY_DIR}/athanor-launcher.elf athanor/flaky=${CMAKE_BINARY_DIR}/athanor-flaky.elf athanor/linkd=${CMAKE_BINARY_DIR}/athanor-linkd.elf athanor/ringtest=${CMAKE_BINARY_DIR}/athanor-ringtest.elf etc/manifests/flaky.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/flaky etc/manifests/crasher.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/crasher etc/manifests/taisced.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/taisced etc/manifests/radharc.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/radharc etc/manifests/console.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/console etc/manifests/desktop-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/desktop-test etc/manifests/base-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/base-test etc/rc/base-test=${CMAKE_CURRENT_SOURCE_DIR}/scripts/base-test etc/rc/say=${CMAKE_CURRENT_SOURCE_DIR}/scripts/say athanor/plumber=${CMAKE_BINARY_DIR}/athanor-plumber.elf athanor/plumbprobe=${CMAKE_BINARY_DIR}/athanor-plumbprobe.elf etc/manifests/plumber.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/plumber etc/manifests/plumb-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/plumb-test athanor/logprobe=${CMAKE_BINARY_DIR}/athanor-logprobe.elf etc/manifests/log-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/log-test athanor/bootfsd=${CMAKE_BINARY_DIR}/athanor-bootfsd.elf athanor/about=${CMAKE_BINARY_DIR}/athanor-about.elf athanor/notices=${CMAKE_BINARY_DIR}/athanor-notices.elf athanor/vt=${CMAKE_BINARY_DIR}/athanor-vt.elf athanor/deskbar=${CMAKE_BINARY_DIR}/athanor-deskbar.elf athanor/tracker=${CMAKE_BINARY_DIR}/athanor-tracker.elf athanor/guide=${CMAKE_BINARY_DIR}/athanor-guide.elf athanor/preferences=${CMAKE_BINARY_DIR}/athanor-preferences.elf athanor/inspector=${CMAKE_BINARY_DIR}/athanor-inspector.elf etc/manifests/bootfsd.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/bootfsd etc/manifests/linkd.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/linkd ${ATHANOR_DEVICE_ENTRIES} ${ATHANOR_FONT_ARGS})
+set(ATHANOR_BOOTFS_ENTRIES athanor/kernel.elf=${ATHANOR_BOARD_ELF} athanor/userboot=${CMAKE_BINARY_DIR}/athanor-userboot.elf athanor/hello=${CMAKE_BINARY_DIR}/athanor-hello.elf athanor/crash=${CMAKE_BINARY_DIR}/athanor-crash.elf athanor/floor=${CMAKE_BINARY_DIR}/athanor-floor.elf athanor/status=${CMAKE_BINARY_DIR}/athanor-status.elf athanor/nodecat=${CMAKE_BINARY_DIR}/athanor-nodecat.elf athanor/echod=${CMAKE_BINARY_DIR}/athanor-echod.elf athanor/echocall=${CMAKE_BINARY_DIR}/athanor-echocall.elf athanor/echocount=${CMAKE_BINARY_DIR}/athanor-echocount.elf athanor/nodesrv=${CMAKE_BINARY_DIR}/athanor-nodesrv.elf athanor/nodeget=${CMAKE_BINARY_DIR}/athanor-nodeget.elf athanor/cat=${CMAKE_BINARY_DIR}/athanor-cat.elf athanor/rc=${CMAKE_BINARY_DIR}/athanor-rc.elf athanor/hwprobe=${CMAKE_BINARY_DIR}/athanor-hwprobe.elf athanor/ls=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/mkdir=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/rm=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/cp=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/mv=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/touch=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/sleep=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/date=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/ps=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/kill=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/start=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/reboot=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/poweroff=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/warmboot=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/trace=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/plumb=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/log=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/cksum=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/conformance=${CMAKE_BINARY_DIR}/athanor-conformance.elf athanor/smpstress=${CMAKE_BINARY_DIR}/athanor-smpstress.elf athanor/install=${CMAKE_BINARY_DIR}/athanor-install.elf athanor/update=${CMAKE_BINARY_DIR}/athanor-update.elf athanor/fatfs=${CMAKE_BINARY_DIR}/athanor-fatfs.elf athanor/disk=${CMAKE_BINARY_DIR}/athanor-disk.elf athanor/fbprobe=${CMAKE_BINARY_DIR}/athanor-fbprobe.elf athanor/pageuser=${CMAKE_BINARY_DIR}/athanor-pageuser.elf athanor/gfxprobe=${CMAKE_BINARY_DIR}/athanor-gfxprobe.elf athanor/dispatchtest=${CMAKE_BINARY_DIR}/athanor-dispatchtest.elf athanor/inputprobe=${CMAKE_BINARY_DIR}/athanor-inputprobe.elf athanor/radharc=${CMAKE_BINARY_DIR}/athanor-radharc.elf athanor/console=${CMAKE_BINARY_DIR}/athanor-console.elf athanor/desktop-test=${CMAKE_BINARY_DIR}/athanor-desktop-test.elf athanor/launcher=${CMAKE_BINARY_DIR}/athanor-launcher.elf athanor/flaky=${CMAKE_BINARY_DIR}/athanor-flaky.elf athanor/linkd=${CMAKE_BINARY_DIR}/athanor-linkd.elf athanor/ringtest=${CMAKE_BINARY_DIR}/athanor-ringtest.elf etc/manifests/flaky.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/flaky etc/manifests/crasher.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/crasher etc/manifests/fs.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/fs etc/manifests/radharc.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/radharc etc/manifests/console.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/console etc/manifests/desktop-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/desktop-test etc/manifests/base-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/base-test etc/rc/base-test=${CMAKE_CURRENT_SOURCE_DIR}/scripts/base-test etc/rc/say=${CMAKE_CURRENT_SOURCE_DIR}/scripts/say athanor/plumber=${CMAKE_BINARY_DIR}/athanor-plumber.elf athanor/plumbprobe=${CMAKE_BINARY_DIR}/athanor-plumbprobe.elf etc/manifests/plumber.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/plumber etc/manifests/plumb-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/plumb-test athanor/logprobe=${CMAKE_BINARY_DIR}/athanor-logprobe.elf etc/manifests/log-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/log-test athanor/bootfsd=${CMAKE_BINARY_DIR}/athanor-bootfsd.elf athanor/about=${CMAKE_BINARY_DIR}/athanor-about.elf athanor/notices=${CMAKE_BINARY_DIR}/athanor-notices.elf athanor/vt=${CMAKE_BINARY_DIR}/athanor-vt.elf athanor/deskbar=${CMAKE_BINARY_DIR}/athanor-deskbar.elf athanor/tracker=${CMAKE_BINARY_DIR}/athanor-tracker.elf athanor/guide=${CMAKE_BINARY_DIR}/athanor-guide.elf athanor/preferences=${CMAKE_BINARY_DIR}/athanor-preferences.elf athanor/inspector=${CMAKE_BINARY_DIR}/athanor-inspector.elf etc/manifests/bootfsd.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/bootfsd etc/manifests/linkd.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/linkd ${ATHANOR_DEVICE_ENTRIES} ${ATHANOR_FONT_ARGS})
 file(GLOB _athanor_manifests CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/manifests/* ${CMAKE_CURRENT_SOURCE_DIR}/scripts/*)
 add_custom_command(OUTPUT ${ATHANOR_BOOTFS}
   COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} ${ATHANOR_BOOTFS_ENTRIES}
@@ -133,7 +134,7 @@ athanor_variant(fat ${ATHANOR_BOARD_ELF} "${ATHANOR_FAT_ENTRIES}" ${CMAKE_CURREN
 file(WRITE ${CMAKE_BINARY_DIR}/athanor-install-files "loader.efi EFI/vectra/${CROI_EFI_BOOT_NAME}\nkernel.elf croi/kernel.elf\nbootfs.img croi/bootfs.img\ncmdline croi/cmdline\n")
 string(REPLACE "etc/manifests/base-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/base-test" "etc/manifests/base-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/install-base" ATHANOR_INSTALL_ENTRIES "${ATHANOR_BOOTFS_ENTRIES}")
 # No desktop and no volume: their devices would hold interrupt lines the disks need (a line has one owner), and linkd serves without them.
-list(FILTER ATHANOR_INSTALL_ENTRIES EXCLUDE REGEX "^etc/manifests/(radharc|console|desktop-test|log-test|taisced|linkd)[.]manifest=")
+list(FILTER ATHANOR_INSTALL_ENTRIES EXCLUDE REGEX "^etc/manifests/(radharc|console|desktop-test|log-test|fs|linkd)[.]manifest=")
 list(APPEND ATHANOR_INSTALL_ENTRIES etc/manifests/linkd.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/linkd-install)
 list(APPEND ATHANOR_INSTALL_ENTRIES lib/install/files=${CMAKE_BINARY_DIR}/athanor-install-files lib/install/loader.efi=$<TARGET_PROPERTY:loader-efi,CROI_EFI_FILE>
      lib/install/kernel.elf=${ATHANOR_BOARD_ELF} lib/install/bootfs.img=${ATHANOR_BOOTFS} lib/install/cmdline=${CMAKE_BINARY_DIR}/athanor-cmdline)
@@ -142,7 +143,7 @@ athanor_variant(install ${ATHANOR_BOARD_ELF} "${ATHANOR_INSTALL_ENTRIES}" ${CMAK
 # The slots variant: an installed system (its ESP is the disk's, which the test makes with install-stick.sh) with fatfs on that ESP, update, and the
 # launcher's commit; no desktop and no volume, as the install variant.
 string(REPLACE "etc/manifests/base-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/base-test" "etc/manifests/base-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/slots-base" ATHANOR_SLOTS_ENTRIES "${ATHANOR_BOOTFS_ENTRIES}")
-list(FILTER ATHANOR_SLOTS_ENTRIES EXCLUDE REGEX "^etc/manifests/(radharc|console|desktop-test|log-test|taisced|linkd)[.]manifest=|^lib/(fonts|theme)/")
+list(FILTER ATHANOR_SLOTS_ENTRIES EXCLUDE REGEX "^etc/manifests/(radharc|console|desktop-test|log-test|fs|linkd)[.]manifest=|^lib/(fonts|theme)/")
 list(APPEND ATHANOR_SLOTS_ENTRIES etc/manifests/linkd.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/linkd-slots etc/manifests/fatfs.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/fatfs-boot
      etc/manifests/autocommit.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/autocommit)
 athanor_variant(slots ${ATHANOR_BOARD_ELF} "${ATHANOR_SLOTS_ENTRIES}" ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/slots-base ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/linkd-slots ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/fatfs-boot ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/autocommit ${CMAKE_BINARY_DIR}/athanor-cmdline)
@@ -206,7 +207,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: userboot: hardware: [0-9]+ probes handed their devices alone, each grant severed at its end; 1 probe held the root lease \\(hwprobe\\)$"
                    "^athanor: launcher: hardware: the root lease is devmgr's; the launcher holds [1-9] traps and no lease$"
                    "^devmgr: bound [1-9][0-9]* unanswered 0$" "^devmgr: virtio-console-[0-9a-f:.]+ is dev/serial0$" "^devmgr: virtio-blk-[0-9a-f:.]+ is dev/sdF0$"
-                   "^athanor: taisced: (formatted a blank disk|mounted the volume), boot [0-9]+$"
+                   "^fs: /dev/sdF1/data: (made a volume|mounted the volume)$"
                    "^athanor: fbprobe: [0-9]+x[0-9]+, stride [0-9]+, (RGBX|BGRX)$"
                    "^athanor: fbprobe: the framebuffer took and kept four bands$"
                    "^athanor: pageuser: paged memory read back what its pager supplied$"
@@ -229,7 +230,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: linkd: session ended$"
                    "^athanor: linkd: command $"
                    "^athanor: radharc: painted [0-9a-f]+ on [0-9]+x[0-9]+$"
-                   "^athanor: launcher: taisced answers$"
+                   "^athanor: launcher: fs answers$"
                    "^athanor: launcher: radharc answers$"
                    "^athanor-base-test-one$"
                    "^athanor-base-test-two$"
@@ -238,7 +239,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^volume-app-ran$"
                    "^btcopy.txt$"
                    "^btmoved.txt$"
-                   "^taisced running restarts [0-9]+$"
+                   "^fs running restarts [0-9]+$"
                    "^athanor: launcher: crasher exited [0-9]+, restarted$"
                    "^athanor: launcher: crasher left failed: exited [0-9]+, 5 restarts within 30 seconds$"
                    "^athanor: desktop-test: ([0-9]+) of ([0-9]+) checks passed$"
@@ -250,13 +251,17 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor:   exits 10, every core ran a thread: yes, timers armed at idle: 0$"
                    "^athanor: cmdline ${ATHANOR_CMDLINE_BYTES} bytes: \"${ATHANOR_CMDLINE}\"$"
                    "^athanor: call statuses: [0-9]+ calls returned$"
-                   "^athanor: launcher: crash records go to /data/crash, [0-9]+ from earlier boots$"
+                   "^athanor: launcher: boot [0-9]+ of the volume: crash records go to /data/crash, [0-9]+ from earlier boots$"
                    "^athanor: launcher: the first crash record of this boot is on /data$")
   # EN-12: the checks can fail. Without a handoff the kernel says so; this expects that line and must not get it.
   add_test(NAME athanor-uefi-boot-persist
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-persist.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
   set_tests_properties(athanor-uefi-boot-persist PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=60)
   # disk(1): partitions made, named and deleted beside another system's, over the link, on a disk the host made (vx disk).
+  # fs passes over a disk that holds something it doesn't know, and doesn't write it.
+  add_test(NAME athanor-uefi-boot-foreign
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-foreign.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX})
+  set_tests_properties(athanor-uefi-boot-foreign PROPERTIES ENVIRONMENT "ATHANOR_BOOT_SECONDS=60")
   add_test(NAME athanor-uefi-boot-disk
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-disk.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX})
   set_tests_properties(athanor-uefi-boot-disk PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=60)
@@ -314,7 +319,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
   set_tests_properties(athanor-uefi-boot PROPERTIES COST 90)
   # The baseline (D51-D53): a CPU at it boots to the launcher, and the loader refuses one below it, naming what is missing.
   add_test(NAME athanor-uefi-boot-baseline
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "^athanor: launcher: taisced answers$")
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "^athanor: launcher: fs answers$")
   add_test(NAME athanor-uefi-boot-below-baseline
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "baseline: no ")
   set_tests_properties(athanor-uefi-boot-baseline PROPERTIES ENVIRONMENT "ATHANOR_CPU=cortex-a76;ATHANOR_BOOT_SECONDS=60")

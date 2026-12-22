@@ -34,7 +34,7 @@ Each disk is a directory, as Plan 9's sd(3) has it: a disk service, or a driver 
 
 devmgr(8) names each disk's directory in its `dev`, which a manifest mounts at `/dev` (`mount /dev devmgr/dev`, manifest(6)); the name leads to the driver that serves the disk now, and gives an I/O error while there is none.
 
-A program that holds a disk's or a partition's file through the block class's client (`SdFile`: taisced(4), fatfs(4), install(8)) keeps it when the driver ends and is started again: the file is opened on the new driver, waited for up to 30 s, and what had no answer is asked again, if the disk's size, its `readonly` and the partition's place are what they were.
+A program that holds a disk's or a partition's file through the block class's client (`SdFile`: fs(4), fatfs(4), install(8)) keeps it when the driver ends and is started again: the file is opened on the new driver, waited for up to 30 s, and what had no answer is asked again, if the disk's size, its `readonly` and the partition's place are what they were.
 A request no driver takes within 30 s fails with an I/O error, whether none is there, one was started and never serves, or one takes nothing more; each request after it waits a second at most, until one is answered.
 A file or a `ctl` that no driver opens within 30 s isn't opened.
 A request a driver has taken waits for its answer, for as long as the disk's deadline allows (below), or until the driver ends.

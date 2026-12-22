@@ -6,7 +6,7 @@ stack 128
 arg 2
 until
 programs
-mount /data taisced create
+mount /data fs/volume create
 mount /mnt/esp fatfs create
 mount /dev devmgr/dev
 mount /devmgr devmgr

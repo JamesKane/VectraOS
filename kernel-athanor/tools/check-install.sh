@@ -6,7 +6,7 @@
 #      command line, reads each back, and leaves a request for the boot entry on the stick. The host then checks the other system's files, partition
 #      and table entries byte for byte, and the installed files against the build.
 #   B. the stick boots again: its loader makes the entry, sets BootNext and resets (QEMU, -no-reboot, ends).
-#   C. the target alone, no stick: the firmware starts the installed system from its entry, and its taisced formats the new taisce partition.
+#   C. the target alone, no stick: the firmware starts the installed system from its entry, and its fs makes a volume in the new taisce partition.
 # Written for this tree. Correctness only.
 #   check-install.sh INSTALL-ESP-DIR BASE-ESP-DIR EDK2-DIR CORES VX LOADER-NAME
 set -uo pipefail
@@ -56,5 +56,5 @@ ATHANOR_BOOT_IMAGE="$stick" ATHANOR_DISK="$target" ATHANOR_EXPECT_EXIT=1 ATHANOR
 
 # C
 ATHANOR_BOOT_IMAGE="$target" ATHANOR_BOOT_ADDR=0x11 ATHANOR_NO_DATA=1 ATHANOR_BOOT_SECONDS=90 \
-  "$here/check-boot-uefi.sh" "$base" "$edk2" "$cores" '^athanor: taisced: formatted a blank disk, boot 1$' || fail "C: the installed system did not start from its entry"
+  "$here/check-boot-uefi.sh" "$base" "$edk2" "$cores" '^fs: /dev/sdF0/taisce: made a volume$' || fail "C: the installed system did not start from its entry"
 echo "ok: installed beside another system, the entry made, the installed system started from it"

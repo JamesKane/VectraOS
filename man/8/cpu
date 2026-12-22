@@ -31,7 +31,7 @@ Each step is a line of the log, `athanor: linkd:` and the command, `the terminal
 
 # FILES
 
-`linkd`'s manifest mounts `/data` (taisced(4)), `/dev` (devmgr(8)), `/bootfs` (bootfsd(4)), `/mnt/console` (console(4)), `/svc/launcher` and `/svc/machine` (launcher(4)), and rc has the same.
+`linkd`'s manifest mounts `/data` (fs(4)), `/dev` (devmgr(8)), `/bootfs` (bootfsd(4)), `/mnt/console` (console(4)), `/svc/launcher` and `/svc/machine` (launcher(4)), and rc has the same.
 
 # SEE ALSO
 

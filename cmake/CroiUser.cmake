@@ -633,7 +633,7 @@ function(croi_user_sys)
   # Unicode, Taisce (the one file system, D8) and its server; text, themes and the UI kit's core; settings.
   croi_user_module(TDUnicode RECURSE SWIFT text/unicode/lib)
   croi_user_module(Taisce SWIFT fs/taisce/lib)
-  croi_user_module(FsServer UNPORTED IPC SWIFT services/fs/server)
+  croi_user_module(FsServer IPC SWIFT services/fs/server)
   croi_user_module(OpenType SWIFT text/opentype/lib)
   croi_user_module(Shape SWIFT text/shape/lib)
   croi_user_module(Raster SWIFT text/raster/lib)

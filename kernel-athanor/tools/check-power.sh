@@ -12,9 +12,9 @@ disk="$work/data.img"
 export ATHANOR_DISK="$disk" ATHANOR_VX="$vx" ATHANOR_LINK_ROOT="$here/../tests/link-fixture" ATHANOR_EXPECT_EXIT=1
 ATHANOR_LINK_CMD='echo athanor-power-one > /data/power.txt; mkdir /data/power; cp /mnt/term/root/hello.txt /data/power/hello.txt; reboot' \
 ATHANOR_LINK_EXPECT='' \
-  "$here/check-boot-uefi.sh" "$esp" "$edk2" "$cores" '^athanor: taisced: mounted the volume, boot 1$' '^athanor: launcher: rebooting$' || exit 1
+  "$here/check-boot-uefi.sh" "$esp" "$edk2" "$cores" '^fs: /dev/sdF1/taisce: mounted the volume$' '^athanor: launcher: boot 1 of the volume: ' '^athanor: launcher: rebooting$' || exit 1
 ATHANOR_LINK_CMD='cat /data/power.txt; cat /data/power/hello.txt; poweroff' ATHANOR_LINK_ENDS=1 ATHANOR_LINK_EXPECT='athanor-power-one' ATHANOR_LINK_ALSO='from-the-terminal' \
-  "$here/check-boot-uefi.sh" "$esp" "$edk2" "$cores" '^athanor: taisced: mounted the volume, boot 2$' '^athanor: launcher: powering off$' || exit 1
+  "$here/check-boot-uefi.sh" "$esp" "$edk2" "$cores" '^fs: /dev/sdF1/taisce: mounted the volume$' '^athanor: launcher: boot 2 of the volume: ' '^athanor: launcher: powering off$' || exit 1
 "$vx" fsck "$disk" >"$work/fsck.log" 2>&1 || { echo "FAIL: vx fsck: $(tail -3 "$work/fsck.log")"; exit 1; }
 cat "$work/fsck.log"
 echo "ok: a file written before a reboot was there after it, and the volume is clean after the power-off"

@@ -5,6 +5,6 @@ arg /bootfs/etc/rc/base-test
 stack 64
 until
 programs
-mount /data taisced create
+mount /data fs/volume create
 launcher
 mount /bootfs bootfsd
