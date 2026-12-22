@@ -54,4 +54,4 @@ cpu exits with `cpu:` <node>`:` and why it couldn't start: the dial's error, `co
 A node not in the swarm file needs its key given.
 rc's exit string isn't returned: cpu ends without it.
 
-There is no cpu client on Athanor: the node's end is linkd (cpu(8)), reached from the dev machine with vx-cpu(1)'s `--socket`, and it calls no other node.
+No image of Athanor carries the client yet: its node is reached from the dev machine with vx-cpu(1)'s `--socket`.

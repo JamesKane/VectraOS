@@ -1,0 +1,9 @@
+# Names, keys, 9P between nodes and the swarm as their clients use them (user/test/swift/NamesSuite.swift), with check-names.sh on the host.
+service namestest
+program namestest
+use 9gate
+use swarm
+mount /net net/net
+mount /net cs/net after
+mount /net dns/net after
+until

@@ -43,7 +43,7 @@ The machine's tree, at `/svc/machine` in a service whose manifest says `machine`
 
 `ps` prints `status`, `kill` writes `kill SERVICE`, `start` writes `start APP`, and `reboot`, `poweroff` and `warmboot` write the machine's.
 
-The cpu link, `linkd`, is a service of the launcher like the rest (its manifest is `linkd`): it takes the first serial device (`/dev/serial0`, devmgr(8)), reads a session's command record from the host, and starts `rc` with its own mounts and the host's tree at `/mnt/term` (vx-cpu(1), `--socket`).
+The cpu link is a service of the launcher like the rest, `cpu -L` (cpu(8), its manifest is `cpu`): it takes the first serial device (`/dev/serial0`, devmgr(8)), reads a session's command record from the host, and starts `rc` with its own mounts and the host's tree at `/mnt/term` (vx-cpu(1), `--socket`).
 
 # BUGS
 

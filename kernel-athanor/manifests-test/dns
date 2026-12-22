@@ -1,0 +1,8 @@
+# The resolver, /net/dns, over the stack (services/ndb/dns).
+service dns
+program dns
+use net
+mount /net net/net
+mount /lib/ndb bootfs/lib/ndb
+export
+restart on-failure

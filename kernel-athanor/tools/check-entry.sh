@@ -10,8 +10,8 @@ work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 cp -R "$esp" "$work/esp"
 printf 'place=first\n' >"$work/esp/croi/bootentry"
 export ATHANOR_VARS="$work/vars.raw"
-"$here/check-boot-uefi.sh" "$work/esp" "$edk2" "$cores" '^boot entry: Boot[0-9A-F]+ added, first$' '^athanor: linkd: ready$' || exit 1
-"$here/check-boot-uefi.sh" "$work/esp" "$edk2" "$cores" '^boot entry: Boot[0-9A-F]+ reused, first$' '^athanor: linkd: ready$' || exit 1
+"$here/check-boot-uefi.sh" "$work/esp" "$edk2" "$cores" '^boot entry: Boot[0-9A-F]+ added, first$' '^cpu: ready on /dev/serial0$' || exit 1
+"$here/check-boot-uefi.sh" "$work/esp" "$edk2" "$cores" '^boot entry: Boot[0-9A-F]+ reused, first$' '^cpu: ready on /dev/serial0$' || exit 1
 rm -f "$ATHANOR_VARS"
 if ATHANOR_BOOT_SECONDS=15 "$here/check-boot-uefi.sh" "$work/esp" "$edk2" "$cores" '^boot entry: Boot[0-9A-F]+ reused' >/dev/null 2>&1; then echo "FAIL: a fresh store reused an entry"; exit 1; fi
 echo "ok: the boot entry was added, then reused"

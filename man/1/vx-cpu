@@ -21,7 +21,7 @@ vx keeps a key given with `-k` for that host, as ssh's known_hosts does, so `-k`
 The node answers only the terminal whose key its image carries, which `vx boot --cpu` (vx-build(1)) puts there.
 
 With `--socket` the node is reached over its virtio console, whose host end is the unix socket at <path> (a QEMU chardev), in the clear: no Noise, no key, nothing to learn.
-The node's link service (linkd) runs `rc -c` there with <command> (without `-c`, rc is interactive: it prompts and reads lines from this terminal), with this machine's files from <root> at `/mnt/term`, and the output of the commands is the terminal's `dev/cons`.
+The node's cpu server (`cpu -L`, cpu(8)) runs `rc -c` there with <command> (without `-c`, rc is interactive: it prompts and reads lines from this terminal), with this machine's files from <root> at `/mnt/term`, and the output of the commands is the terminal's `dev/cons`.
 The node ends the session by writing how rc ended to `dev/exit`, a write-only file of this tree: the console link has no end of file.
 `vx cpu` then ends, with an error if rc did.
 

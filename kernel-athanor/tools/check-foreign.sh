@@ -23,7 +23,7 @@ for d in part whole damaged; do
   ATHANOR_DISK="$work/$d.img" ATHANOR_VX="$vx" ATHANOR_LINK_CMD='ls /data || echo no files; touch /data/new || echo not made; echo asked' ATHANOR_LINK_EXPECT="no files" \
     ATHANOR_LINK_ALSO="not made" "$here/check-boot-uefi.sh" "$esp" "$edk2" "$cores" \
     "${says[@]}" \
-    "^athanor: linkd: ready$" "^athanor: launcher: radharc answers$" || exit 1
+    "^cpu: ready on /dev/serial0$" "^athanor: launcher: radharc answers$" || exit 1
   cmp "$work/$d.img" "$work/$d.before" || { echo "FAIL: the $d disk was written"; exit 1; }
 done
 echo "ok: a disk that holds something else, or a damaged volume, was neither served nor written, and /data said so"

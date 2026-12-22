@@ -1,16 +1,20 @@
 # The cpu link: a session from the host over the virtio console (vx cpu --socket), rc in the namespace below plus the host's tree at /mnt/term.
-service linkd
-program athanor/linkd
-# The link runs over the first serial device, devmgr's /dev/serial0.
+service cpu
+program cpu
+# The link runs over the first serial device, devmgr's; two sessions.
 stack 128
+arg -L
+arg /dev/serial0
 arg 2
 until
 programs
 use env
+mount /data fs/volume create
+mount /mnt/esp fatfs/volume create
 mount /dev devmgr/dev
+mount /devmgr devmgr
 mount /bootfs bootfs
 mount /bin bootfs/bin
+mount /dev/kprint console/kprint
 launcher
 machine
-mount /mnt/esp esp/volume create
-mount /svc/esp esp

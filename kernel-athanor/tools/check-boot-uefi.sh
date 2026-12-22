@@ -84,13 +84,13 @@ inject() {
     sleep 2
   } | nc -U "$work/qmp.sock" >/dev/null 2>&1
 }
-# The cpu link (linkd): once the guest says it is ready, a cpu session runs from the host over the console's socket: `vx cpu --socket` with a command
+# The cpu link (cpu(8)): once the guest says it is ready, a cpu session runs from the host over the console's socket: `vx cpu --socket` with a command
 # (ATHANOR_LINK_CMD) and a directory for /mnt/term (ATHANOR_LINK_ROOT); its output is kept in link.out and must hold ATHANOR_LINK_EXPECT (and
 # ATHANOR_LINK_ALSO and ATHANOR_LINK_ALSO2, if set).
 # ATHANOR_LINK_HOLDIN=1: the first session's input is a pipe that stays open and says nothing (a read of dev/cons waits).
 # ATHANOR_LINK_ENDS=1: the command ends the guest (reboot, poweroff), so the session's exit status is not judged. The session ends when the guest says how rc ended, so nothing here is timed.
 linkpump() {
-  while in_time && ! { tr -d '\r' <"$log" | grep -q "^athanor: linkd: ready$"; }; do sleep 0.1; done
+  while in_time && ! { tr -d '\r' <"$log" | grep -q "^cpu: ready on /dev/serial0$"; }; do sleep 0.1; done
   [ -S "$work/link.sock" ] || return
   [ -n "${ATHANOR_LINK_CMD:-}" ] || [ -n "${ATHANOR_LINK_VXUPDATE:-}" ] || return
   if [ -n "${ATHANOR_LINK_VXUPDATE:-}" ]; then
@@ -217,7 +217,7 @@ while in_time; do
     fi
     if [ -n "${ATHANOR_LINK_EXPECT:-}" ]; then
       while [ ! -f "$work/link.done" ] && in_time; do sleep 0.1; done
-      { [ "$(cat "$work/link.first" 2>/dev/null)" = 0 ] || [ -n "${ATHANOR_LINK_ENDS:-}" ]; } && grep -qF "$ATHANOR_LINK_EXPECT" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session over the console link did not run: $(cat "$work/link.err" 2>/dev/null | head -2) out: $(head -c 3000 "$work/link.out" 2>/dev/null)"; tr -d "\r" <"$log" | grep -E "^(fs|fatfs|athanor: (virtio-blk|nvme|launcher|update|linkd)):" | tail -20; exit 1; }
+      { [ "$(cat "$work/link.first" 2>/dev/null)" = 0 ] || [ -n "${ATHANOR_LINK_ENDS:-}" ]; } && grep -qF "$ATHANOR_LINK_EXPECT" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session over the console link did not run: $(cat "$work/link.err" 2>/dev/null | head -2) out: $(head -c 3000 "$work/link.out" 2>/dev/null)"; tr -d "\r" <"$log" | grep -E "^(cpu|(virtio-blk|nvme|fs|fatfs|update|athanor: launcher)):" | tail -20; exit 1; }
       [ -z "${ATHANOR_LINK_ALSO:-}" ] || grep -qF "$ATHANOR_LINK_ALSO" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session's output lacks '$ATHANOR_LINK_ALSO': $(head -c 1500 "$work/link.out" | tr '\n' '|')"; exit 1; }
       [ -z "${ATHANOR_LINK_ALSO2:-}" ] || grep -qF "$ATHANOR_LINK_ALSO2" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session's output lacks '$ATHANOR_LINK_ALSO2': $(head -c 1500 "$work/link.out" | tr '\n' '|')"; exit 1; }
       if [ -n "${ATHANOR_LINK_INPUT:-}" ]; then

@@ -33,7 +33,7 @@ export ATHANOR_VX="$vx" ATHANOR_LINK_ROOT="$here/../tests/link-fixture" ATHANOR_
 # A
 ATHANOR_BOOT_IMAGE="$stick" ATHANOR_DISK="$target" ATHANOR_LINK_CMD='install --disk /dev/sdF1 --stick /dev/sdF0 --esp new --taisce rest --place last --yes' \
 ATHANOR_LINK_EXPECT='install: passed' \
-  "$here/check-boot-uefi.sh" "$iesp" "$edk2" "$cores" '^athanor: linkd: session ended$' || fail "A: the installer did not pass"
+  "$here/check-boot-uefi.sh" "$iesp" "$edk2" "$cores" '^cpu: session ended' || fail "A: the installer did not pass"
 same() { "$vx" fat "$target@$1" cat "$2" | cmp -s - "$3" || fail "$4"; }
 for spec in "1 150000 EFI/BOOT/BOOTAA64.EFI" "2 70000 EFI/FreeBSD/loader.efi" "3 40000 croi/croi.20261031"; do
   set -- $spec; "$vx" fat "$target@esp" cat "$3" >"$work/got"; "$vx" fat pattern "$work/want" "$1" "$2"

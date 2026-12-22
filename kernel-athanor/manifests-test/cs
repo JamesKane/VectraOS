@@ -1,0 +1,11 @@
+# The connection server, /net/cs, over the stack (services/ndb/cs). It reads the database at /lib/ndb and the swarm's members on the volume.
+service cs
+program cs
+use net
+use dns
+mount /net net/net
+mount /net dns/net after
+mount /lib/ndb bootfs/lib/ndb
+mount /var/data t-tree/box optional
+export
+restart on-failure

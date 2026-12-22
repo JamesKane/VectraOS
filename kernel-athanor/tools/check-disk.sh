@@ -13,5 +13,5 @@ export ATHANOR_DISK2="$work/other.img" ATHANOR_VX="$vx" ATHANOR_LINK_ROOT="$here
 export ATHANOR_LINK_CMD='disk /dev/sdF2; disk /dev/sdF2 create taisce taisce rest; disk /dev/sdF2 name taisce volume; ls /dev/sdF2; disk /dev/sdF2 delete volume; ls /dev/sdF2'
 export ATHANOR_LINK_EXPECT='part 4 taisce 296960 524254 '
 export ATHANOR_LINK_ALSO='deleted part 4 taisce'
-"$here/check-boot-uefi.sh" "$esp" "$edk2" "$cores" '^athanor: linkd: session ended$' || exit 1
+"$here/check-boot-uefi.sh" "$esp" "$edk2" "$cores" '^cpu: session ended' || exit 1
 echo "ok: disk made, named and deleted a partition beside another system's three"
