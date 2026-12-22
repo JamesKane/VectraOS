@@ -16,7 +16,7 @@ ipc=0; echo=0; node=0; fdio=0; rcmod=0; devices=""
 # devices: the PCI devices' side of a program: `manager` (it holds the root lease, and hands functions out) or `driver` (it is handed them).
 case "$prog" in userboot|hwprobe|launcher) devices=manager ;; blkprobe|nvmeprobe|rgeprobe|blkd|inputprobe|radharc|linkd) devices=driver ;; esac
 case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1; echo=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher|blkprobe|nvmeprobe) ipc=1; node=1 ;; cat|commands|ringtest|disk|disk-test|install|update|plumbprobe|logprobe|bootfsd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
-case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; radharc|desktop-test|taisced|linkd|fatfs|install|update|launcher|deskbar) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
+case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; launcher) mains=("$here"/../system/launch/launcher/{Main,Bus}.swift) ;; radharc|desktop-test|taisced|linkd|fatfs|install|update|deskbar) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
 # A driver's parts that are a program's own files where it is built for Croi (drivers/net/rge), and the input devices' hub, radharc's.
 case "$prog" in rgeprobe) mains=("$here/user/programs/rgeprobe"/*.swift "$here"/../drivers/net/rge/lib/*.swift) ;; inputprobe) mains+=("$here/user/programs/radharc/Hub.swift") ;; esac
 sys="$here/../system/sys"
@@ -89,6 +89,7 @@ if [ "$ipc" = 1 ]; then
     mod Ring lib/ring/Ring
     mod Node system/node/lib
     if [ "$prog" = radharc ] || [ "$prog" = desktop-test ] || [ "$prog" = console ] || [ "$prog" = about ] || [ "$prog" = inspector ] || [ "$prog" = preferences ] || [ "$prog" = guide ] || [ "$prog" = tracker ] || [ "$prog" = deskbar ] || [ "$prog" = vt ] || [ "$prog" = notices ]; then mod Kbdfs services/kbdfs/lib; mod InputDevice drivers/input/lib; mod Console services/console/lib; mod Fs services/fs/lib; mod Settings system/settings/lib; mod Radharc services/radharc/lib kernel-athanor/user/radharc/lib; fi
+    if [ "$prog" = launcher ]; then mod Launch system/launch/lib system/launch/native; fi
     if [ "$prog" = about ]; then mod Kit ui/kit/lib; mod AboutApp shell/about/app; fi
     if [ "$prog" = inspector ]; then mod Kit ui/kit/lib; mod InspectorApp shell/inspector/app; fi
     if [ "$prog" = preferences ]; then mod Kit ui/kit/lib; mod PreferencesApp shell/preferences/app; fi

@@ -1,13 +1,12 @@
 # vt: a terminal window running rc, here with one command so its output can be checked, and the reader of the plumber's `edit` port.
 service vt
 program athanor/vt
-arg -c
-arg echo athanor-vt-ok
-authority 3
+arg /bootfs/etc/rc/say athanor-vt-ok
 stack 256
-bootfs
+programs
 mount /svc/windows radharc
 mount /data taisced create
 mount /bootfs bootfsd
-mount /svc/launcher launcher
+launcher
+machine
 mount /svc/plumber plumber

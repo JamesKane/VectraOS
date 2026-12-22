@@ -1,6 +1,6 @@
 page crash 6
 summary crash records: the launcher's `crash` node, a program's fault
-src kernel-athanor/user/programs/launcher/Main.swift kernel-athanor/user/programs/launcher/Crash.swift
+src system/launch/native/Backing.swift system/launch/native/Crash.swift
 keys crash record fault address pc sp syndrome kind launcher registers data volume
 
 # SYNOPSIS

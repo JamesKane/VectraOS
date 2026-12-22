@@ -1,7 +1,7 @@
 page launcher 8
 summary the launcher as a program: what it does at boot, on a fault and at the machine's end
 names launcher
-src kernel-athanor/user/programs/launcher/Main.swift kernel-athanor/user/programs/launcher/Trace.swift
+src system/launch/launcher/Main.swift system/launch/launcher/Bus.swift system/launch/native/Backing.swift system/launch/native/Trace.swift
 keys boot launch until faults crash warmboot reboot poweroff shutdown supervise
 
 # DESCRIPTION
@@ -9,12 +9,12 @@ keys boot launch until faults crash warmboot reboot poweroff shutdown supervise
 launcher(4) says what a manifest holds and what the launcher's tree is; this page says what the program does.
 
 The launcher is the first program the boot starts after its own checks.
-It reads every manifest under `athanor/manifests/` in the boot image and checks them against each other: a manifest with a line it does not know, a service named twice, or a `mount` of a service that exports no tree stops the launch, with the file and line in the log.
+It reads every manifest in the boot image's `etc/manifests/` and checks them against each other: a manifest with a line it does not know, a service named twice, or a `use` or `mount` of a service that exports no tree stops the launch, with the file and line in the log.
 It then starts each service in a domain of its own, a service after the services it mounts have answered on their trees.
 An app (a manifest's `app`) is not started with the others: `ctl`'s `start` starts it.
 
-A service that ends before it answers (as one whose device the machine lacks does) is said so in the log; if its manifest does not restart it, it is `ended` at once and a call on its tree answers `stale`, so a service that mounts it starts without waiting for it.
-A service that ends is restarted as its manifest's `restart` says; one that ends more than five times within 30 seconds is left `failed`.
+A service that ends before it answers (as one whose device the machine lacks does) doesn't stop the launch: the log says so, its restart policy applies, and a service that uses it starts without waiting for it, its calls on that tree answered `stale`.
+A service that ends is restarted as its manifest's `restart` says; one that ends again after five restarts within 30 seconds is left `failed`.
 The launcher says each start, end and refusal in the log, a line starting with the service's name.
 Once they have started, it also says what its position-independent programs and their libraries share (linkmap(6)): `shared: the code of N objects (P pages) mapped M times into K programs, R read-only pages from the image, F frames spared; sealed`, where F is the frames that copies in each process would take besides, and `NOT SEALED` would mean that the kernel lets the launcher write code that programs run.
 
@@ -24,7 +24,7 @@ It writes the fault down with the thread's registers (the `crash` node, launcher
 A service whose manifest says `until` counts toward the end of the launch: when every such service has ended, the launcher ends, and its exit code is the first nonzero one of them.
 A boot test runs a client as an `until` service and takes its end as the test's.
 
-`reboot` and `off` written to `ctl` end every service, none restarting, and ask firmware to reset or power off through a Trap minted for that one function; `warmboot` replaces the running kernel (launcher(4)).
+`reboot` and `poweroff` written to the machine's `ctl` end every service, none restarting, and ask firmware to reset or power off through a Trap minted for that one function; `warmboot` replaces the running kernel (launcher(4)).
 No service is told first: what a program holds unsaved is lost.
 
 # SEE ALSO
@@ -33,6 +33,6 @@ launcher(4), linkmap(6), manifest(6), crash(6), trace(8), reboot(8)
 
 # BUGS
 
-An ended service is not given time to finish: `kill` ends its domain at once, and `reboot` and `off` do not wait for a service to commit what it holds.
+An ended service is not given time to finish: `kill` ends its domain at once, and `reboot` and `poweroff` do not wait for a service to commit what it holds.
 Manifests are read only from the boot image: an application on the data volume is not started.
-A service's threads are not listed; only its state and start count are.
+A service's threads are not listed; only its state and restart count are.
