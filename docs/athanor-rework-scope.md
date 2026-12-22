@@ -877,6 +877,10 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
     without LSE. Athanor's kernel is the same today. A pair of images will say what LSE gains.
   - Not covered: core 0 refreshes no watchdog while it reaps, so a reap of about 30 s there resets the board, without a report.
 
+- 2026-12-22, 10:37: **the hang of 08:11 came back**, at the same place (after hwprobe, before conformance's line), on b65d3dd4 built with LSE; the board reset
+  itself at the 120 s limit. The new lockup detection reported nothing, so a stuck reap on cores 1 to 11 is unlikely. It is being chased. `athanor` must
+  be taken to have it: the first hang was on 7a8d6251, which is merged.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
