@@ -20,7 +20,7 @@ extension Core {
         }
         static func call(_ d: Dom, _ n: Call, _ a: UInt64...) -> SyscallResult {
             Syscall.dispatch(table: d.table, arena: { Kernel.arena($0) }, number: UInt64(n.rawValue), a.count > 0 ? a[0] : 0, a.count > 1 ? a[1] : 0,
-                             a.count > 2 ? a[2] : 0, a.count > 3 ? a[3] : 0, a.count > 4 ? a[4] : 0, 0, domain: d.rec)
+                             a.count > 2 ? a[2] : 0, a.count > 3 ? a[3] : 0, a.count > 4 ? a[4] : 0, a.count > 5 ? a[5] : 0, domain: d.rec)
         }
         /// A copy of `h` in `to`'s table, with `rights` (those of them it has).
         static func give(_ from: Dom, _ h: UInt64, _ rights: UInt32, to: Dom) -> UInt64 {

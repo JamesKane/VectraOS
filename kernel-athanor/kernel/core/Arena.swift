@@ -134,6 +134,13 @@ enum Arena {
         return SoundPins.generation(st)
     }
 
+    /// The generation of the object in slot `index`, whether or not the slot was destroyed since, which moved the generation on. For a caller
+    /// that knows the object still has the slot: a domain, about its own, which its life holds (`hold`).
+    static func incarnation(_ base: UInt64, _ index: UInt64) -> UInt64 {
+        let st = unsafe NativeWorld.load(ptr(base, index) + SlotWord.state, .acquire)
+        return SoundPins.generation(st) &- (st & SoundPins.dead != 0 ? 1 : 0)
+    }
+
     static func pin(_ base: UInt64, _ index: UInt64, generation: UInt64) -> PinResult {
         guard index < capacity(base) else { return .gone }
         return unsafe Pins.tryPinResult(ptr(base, index), gen: generation)

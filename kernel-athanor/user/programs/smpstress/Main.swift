@@ -410,11 +410,15 @@ func oneAfterAnother() {
     let before = room()
     check(before.domains >= 240, "at least 240 domains at once", got: before.domains)       // 255 with 8-bit ids, 511 the arena's all, less those there
     manyInTurn()
-    let after = room()
+    // An ended domain says so before its reap is done, and holds its slot until then: one that another core is still finishing (this program's last
+    // child, or one from before it) is counted again. One that never goes is still missing at the last look.
+    var after = room(), looks = 1
+    func enough() -> Bool { after.domains >= before.domains && after.threads >= before.threads && after.memories >= before.memories }
+    while !enough(), looks < 5 { after = room(); looks += 1 }
     func text(_ r: (domains: UInt64, threads: UInt64, memories: UInt64)) -> String {
         String(r.domains) + " domains, " + String(r.threads) + " threads, " + String(r.memories) + " memories"
     }
-    check(before == after, "the kernel has room for as much as before")
+    check(enough(), "the kernel has room for as much as before")
     Log.write("athanor: smpstress: room for " + text(before) + "; after " + String(manyDomains) + " domains and threads, " + text(after) + "\n")
 }
 

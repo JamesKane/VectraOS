@@ -28,6 +28,17 @@ enum Ipc {
     // kernel message: token 0, tag `badgeGoneTag`, words with `kernelOrigin` set, and the value as the badge.
     private static let wBadgeFrame: UInt64 = 8, wNoticeCount: UInt64 = 112
     static let badgeGoneTag: UInt64 = 1
+    /// Word 9: which life of the maker's index made the endpoint (`Domain.life`). An endpoint can outlive its maker, whose index, all that the
+    /// arena slot says of it, is then used again.
+    private static let wMaker: UInt64 = 9
+    static func setMaker(_ ep: UInt64, owner: UInt64) { put(ep, wMaker, Domain.life(owner: owner)) }
+    /// Whether the running domain `rec` made the endpoint itself (`false` if that has ended).
+    static func made(by rec: UInt64, index: UInt64, generation: UInt64) -> Bool {
+        let base = Kernel.arena(.endpoint), me = CapTable.owner(Domain.capTable(rec))
+        guard case .pinned = Arena.pin(base, index, generation: generation) else { return false }
+        defer { Arena.unpin(base, index) }
+        return Arena.owner(base, index) == me && get(Arena.data(base, index), wMaker) == Domain.life(owner: me)
+    }
     /// Live badge values an endpoint holds at most (live or pending): `Badges.limit`.
     static var badgeLimit: UInt64 { Badges.limit }
 

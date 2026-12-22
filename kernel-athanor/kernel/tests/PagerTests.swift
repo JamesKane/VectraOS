@@ -93,6 +93,27 @@ extension Core {
             #expect(f != 0 && Crucible.readWord(UInt64(f) << 12) == 0xfeed)
         }
 
+        /// An endpoint outlives the domain that made it, whose index the next domain made gets. That one did not make the endpoint: its page
+        /// faults are its pager's to answer, not bus errors.
+        @Test func aDomainWithThePagersMakersIndexStillReachesThePager() {
+            let w = IpcTests.world()
+            CapTable.setCounting(Domain.capTable(w.dom), true)
+            let maker = LastReferenceTests.domain(), index = Domain.selfIndex(maker.rec) - 1
+            let ep = LastReferenceTests.call(maker, .endpointCreate).r1
+            let here = LastReferenceTests.give(maker, ep, ~0, to: .init(rec: w.dom, table: Domain.capTable(w.dom)))
+            Domain.kill(maker.rec, code: 1)
+            let domains = Kernel.arena(.domain)
+            #expect(Arena.isFree(domains, index))
+            Crucible.writeWord(domains + 2 * 8, index)                                           // the arena's hint: the next one made takes this slot
+            #expect(KillTests.s(w, .memCreate, 2, 8, 0, here) == 0); let mem = KillTests.r1(w)
+            let k = KillTests.child(w)
+            #expect(k.domain == index)
+            #expect(KillTests.s(w, .vmMap, k.handle, mem, 0, 2 * 4096, 0, 3) == 0); let va = KillTests.r1(w)
+            #expect(Self.touch(k, va + 4096) == .idle)
+            #expect(KillTests.s(w, .ipcRecv, here, w.base + 0x400, 8) == 0)
+            #expect(Crucible.readWord(w.fs + 16) == Ipc.pageTag)
+        }
+
         @Test func supplyNeedsAPagedMemoryAndAnInsideRange() {
             let (w, mem, _, _, _) = Self.world(flags: 8, pages: 2, max: 2)
             #expect(KillTests.s(w, .memCreate, 1, 1) == 0); let src = KillTests.r1(w)

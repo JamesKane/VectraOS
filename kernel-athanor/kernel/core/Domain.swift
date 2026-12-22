@@ -24,14 +24,17 @@ enum Domain {
     static func authority(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wAuthority * 8) }
     static func setAuthority(_ rec: UInt64, _ v: UInt64) { Crucible.writeWord(rec + wAuthority * 8, v) }
     /// The fault binding (words 490 to 492; index+1 so zero is none): the endpoint index, its generation, the badge the server sees. Weak: no reference.
+    /// Three words, so read and written under the domain's lock: another domain may bind anew while a thread of this one faults.
     static func faultBinding(_ rec: UInt64) -> (index: UInt64, generation: UInt64, badge: UInt64)? {
+        lock(rec); defer { unlock(rec) }
         let i = Crucible.readWord(rec + 490 * 8)
         return i == 0 ? nil : (i - 1, Crucible.readWord(rec + 491 * 8), Crucible.readWord(rec + 492 * 8))
     }
     static func setFaultBinding(_ rec: UInt64, index: UInt64, generation: UInt64, badge: UInt64) {
+        lock(rec); defer { unlock(rec) }
         Crucible.writeWord(rec + 491 * 8, generation); Crucible.writeWord(rec + 492 * 8, badge); Crucible.writeWord(rec + 490 * 8, index + 1)
     }
-    static func clearFaultBinding(_ rec: UInt64) { Crucible.writeWord(rec + 490 * 8, 0) }
+    static func clearFaultBinding(_ rec: UInt64) { lock(rec); defer { unlock(rec) }; Crucible.writeWord(rec + 490 * 8, 0) }
     /// The lock of the Domain's watcher entries (word 493; the entries are words 496 to 511): held while a watcher is added, dropped or told.
     static func lockWatchers(_ rec: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(rec + 493 * 8)) }
     static func unlockWatchers(_ rec: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(rec + 493 * 8)) }
@@ -51,6 +54,10 @@ enum Domain {
         Crucible.writeWord(rec + wSelf * 8, index + 1); Crucible.writeWord(rec + wParent * 8, parent)
         CapTable.setOwner(capTable(rec), index + 1)
     }
+    /// Which life of its slot a running domain is, and never 0: `owner` is its arena index + 1, which a later domain can have too (0, a domain with no
+    /// identity, answers 0). With the index it names one domain for good.
+    static func life(owner: UInt64) -> UInt64 { owner == 0 ? 0 : Arena.incarnation(Kernel.arena(.domain), owner - 1) + 1 }
+
     /// Counted sequentially consistent, against the state: thread_create counts the thread in and then reads the state, domain_kill marks
     /// the state and then reads the count, so a thread made while the domain is being killed is seen by one of them (Syscall.threadCreate).
     static func threadAdded(_ rec: UInt64) { _ = unsafe NativeWorld.fetchAdd(Crucible.pointer(rec + wLive * 8), 1, .seqCst) }
@@ -136,10 +143,11 @@ enum Domain {
         Crucible.activateBoot()
         lock(rec)                                                            // under its lock: a window's end on another core severs its mappings
         while mappingCount(rec) > 0 { _ = unmapLocked(rec, va: mapping(rec, 0).va, pages: mapping(rec, 0).pages) }
+        let old = root(rec)
+        Crucible.writeWord(rec + wRoot * 8, 0)                               // no `withPage` on another core walks the tables from here
         unlock(rec)
         IoPorts.endDomain(rec)
-        Crucible.destroyRoot(root(rec), release: { FrameTable.free($0) })
-        Crucible.writeWord(rec + wRoot * 8, 0)
+        Crucible.destroyRoot(old, release: { FrameTable.free($0) })
         let table = capTable(rec)
         var s: UInt64 = 0
         while s < CapTable.bumped(table) {
@@ -504,47 +512,59 @@ enum Domain {
         }
     }
 
-    enum Missing { case none, bus, page(index: UInt64, generation: UInt64, badge: UInt64, page: UInt64) }
-
-    /// After a fault that `fault` did not fill: past the end of a resizable object it is a bus error; a hole in a Paged object is a request to its pager.
-    static func classify(_ rec: UInt64, _ va: UInt64, want: Access) -> Missing {
-        lock(rec); defer { unlock(rec) }
-        guard let f = find(rec, va) else { return .none }
-        let m = f.mapping
-        guard m.access.bits & want.bits == want.bits, !m.access.isDevice else { return .none }
-        let flags = MemoryObject.flags(m.header)
-        guard flags != 0 else { return .none }
-        let p = m.offset + ((va & ~(pageBytes - 1)) - m.va) / pageBytes
-        if p >= MemoryObject.size(m.header) { return .bus }
-        guard flags & MemoryObject.flagPaged != 0, MemoryObject.present(m.header, p) == 0, let pager = MemoryObject.pager(m.header) else { return .none }
-        return .page(index: pager.index, generation: pager.generation, badge: pager.badge, page: p)
-    }
-
     // MARK: faults
 
+    /// What a touch came to: the page is there now (`filled`); nothing the domain may use so is mapped there, or no frame is free (`none`); it is
+    /// past the end of a resizable object, a bus error (`bus`); or it is a hole in a paged one, a request to its pager (`page`). One answer,
+    /// found at one moment: a hole looked at again would be another question, which a supply or a resize meanwhile answers differently.
+    enum Touch { case filled, none, bus, page(index: UInt64, generation: UInt64, badge: UInt64, page: UInt64) }
+
     /// A touch of `va` that found no page mapped (or, for a write, a page without write access): makes the page present.
-    /// `want` is what the touch needs (`Access(bits: 0)`: nothing, an Eager object being mapped). `false`: nothing is mapped there,
-    /// the mapping does not allow it, or the frames ran out.
+    /// `want` is what the touch needs (`Access(bits: 0)`: nothing, an Eager object being mapped).
+    static func touch(_ rec: UInt64, _ va: UInt64, want: Access) -> Touch { lock(rec); defer { unlock(rec) }; return touchLocked(rec, va, want: want) }
+
+    /// Runs `body` with the physical address of `va`, its page made present first if a touch would. `false`: nothing there allows `want`. Under the
+    /// domain's lock, which an unmap and a shrink take before a page's frame can be freed: what `body` reads or writes is the domain's page, not
+    /// one somebody else was given meanwhile. `body` stays inside the page and takes no lock.
+    static func withPage(_ rec: UInt64, _ va: UInt64, want: Access, _ body: (UInt64) -> Void) -> Bool {
+        lock(rec); defer { unlock(rec) }
+        guard root(rec) != 0 else { return false }                                              // reaped
+        var t = Crucible.translate(root(rec), va)
+        if t == nil || t!.access.bits & want.bits != want.bits {
+            guard faultLocked(rec, va & ~(pageBytes - 1), want: want) else { return false }
+            t = Crucible.translate(root(rec), va)
+        }
+        guard let t, t.access.bits & want.bits == want.bits else { return false }
+        body(t.pa)
+        return true
+    }
+
     static func faultLocked(_ rec: UInt64, _ va: UInt64, want: Access) -> Bool {
-        guard let f = find(rec, va) else { return false }
+        if case .filled = touchLocked(rec, va, want: want) { return true }
+        return false
+    }
+
+    private static func touchLocked(_ rec: UInt64, _ va: UInt64, want: Access) -> Touch {
+        guard let f = find(rec, va) else { return .none }
         let m = f.mapping
-        guard m.access.bits & want.bits == want.bits else { return false }
+        guard m.access.bits & want.bits == want.bits else { return .none }
         let page = va & ~(pageBytes - 1)
         if m.access.isDevice {                                                                  // a window: the device's own page, no frame of ours
-            if Crucible.translate(root(rec), page) != nil { return true }
-            return Crucible.map(root(rec), page, (m.offset + (page - m.va) / pageBytes) << 12, m.access, tableFrame: { FrameTable.alloc() })
+            if Crucible.translate(root(rec), page) != nil { return .filled }
+            return Crucible.map(root(rec), page, (m.offset + (page - m.va) / pageBytes) << 12, m.access, tableFrame: { FrameTable.alloc() }) ? .filled : .none
         }
-        let flags = MemoryObject.flags(m.header)
-        if flags != 0 {                                                                           // resizable or paged: past the size, or a hole the pager fills, is not ours to fill
-            let p = m.offset + (page - m.va) / pageBytes
-            if p >= MemoryObject.size(m.header) { return false }
-            if flags & MemoryObject.flagPaged != 0, MemoryObject.present(m.header, p) == 0 { return false }
+        let p = m.offset + (page - m.va) / pageBytes
+        switch MemoryObject.touch(m.header, p) {
+        case .past: return .bus
+        case .hole:
+            guard let pager = MemoryObject.pager(m.header) else { return .none }
+            return .page(index: pager.index, generation: pager.generation, badge: pager.badge, page: p)
+        case .noFrame: return .none
+        case .frame(let frame):
+            if Crucible.translate(root(rec), page) != nil { return .filled }                     // another core filled it first: the access was checked above, retry
+            guard Crucible.map(root(rec), page, UInt64(frame) << 12, m.access, tableFrame: { FrameTable.alloc() }) else { return .none }
+            CoreFrames.addMapRef(frame)
+            return .filled
         }
-        let frame = MemoryObject.fill(m.header, m.offset + (page - m.va) / pageBytes)      // a hole is filled with a zeroed page
-        guard frame != 0 else { return false }
-        if Crucible.translate(root(rec), page) != nil { return true }                        // another core filled it first: the access was checked above, retry
-        guard Crucible.map(root(rec), page, UInt64(frame) << 12, m.access, tableFrame: { FrameTable.alloc() }) else { return false }
-        CoreFrames.addMapRef(frame)
-        return true
     }
 }

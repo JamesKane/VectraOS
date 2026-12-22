@@ -631,7 +631,7 @@ enum Streams {
         return false
     }
     private static func uncount(_ header: UInt32) {
-        if MemoryObject.flags(header) & MemoryObject.flagResizable != 0 { MemoryObject.countAttach(header, 0 &- 1) }
+        MemoryObject.letGo(header)
     }
     static func close(_ s: UInt64) {
         var i: UInt64 = 0
@@ -676,17 +676,13 @@ extension Hardware {
         let data = Arena.data(arena(.memory), me.index)
         let header = MemoryObject.header(data), first = a3 >> 12, count = a4 >> 12
         guard first + count <= MemoryObject.pages(data) else { return SyscallResult(status: .invalid) }
-        let resizable = MemoryObject.flags(header) & MemoryObject.flagResizable != 0
         let rec = Arena.data(arena(.stream), se.index)
         if op == 7 { return SyscallResult(status: Streams.detach(rec, header: header, first: first, pages: count) ? .ok : .invalid) }
         guard op == 6, let list = FrameTable.alloc() else { return SyscallResult(status: op == 6 ? .noMemory : .invalid) }
         defer { FrameTable.free(list) }
-        if resizable {                                                   // counted before the size is read: a shrink that raced sees it
-            MemoryObject.countAttach(header, 1)
-            guard first + count <= MemoryObject.currentSize(header) else { MemoryObject.countAttach(header, 0 &- 1); return SyscallResult(status: .invalid) }
-        }
+        guard MemoryObject.keep(header, upTo: first + count) else { return SyscallResult(status: .invalid) }      // no shrink from here to the detach
         var attached = false
-        defer { if resizable, !attached { MemoryObject.countAttach(header, 0 &- 1) } }
+        defer { if !attached { MemoryObject.letGo(header) } }
         var i: UInt64 = 0
         while i < count {                                                                          // every page present and private to the object
             guard MemoryObject.fill(header, first + i) != 0 else { return SyscallResult(status: .noMemory) }
@@ -833,6 +829,7 @@ extension Hardware {
         defer { Arena.unpin(arena(.memory), me.index) }
         let data = Arena.data(arena(.memory), me.index)
         let header = MemoryObject.header(data), pages = MemoryObject.pages(data)
+        guard MemoryObject.flags(header) & (MemoryObject.flagResizable | MemoryObject.flagPaged) == 0 else { return SyscallResult(status: .invalid) }   // its frames are kept by address: they must stay
         guard pages <= Sample.maxPages, !Sample.on else { return SyscallResult(status: .invalid) }
         var frames = InlineArray<512, UInt64>(repeating: 0)
         var p: UInt64 = 0
