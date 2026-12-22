@@ -126,7 +126,7 @@ public func posix_memalign(_ out: UnsafeMutablePointer<UnsafeMutableRawPointer?>
 /// Starts `entry(arg)` on a new thread of this domain, with a stack of `pages` pages, under the SchedContext `sched` (0: the domain's
 /// own); returns the thread handle, or 0.
 public func startThread(_ entry: @convention(c) (UInt64) -> Void, _ arg: UInt64, pages: UInt64 = 8, sched: UInt64 = 0) -> UInt64 {
-    guard let rec = malloc(16) else { return 0 }
+    guard let rec = malloc(32) else { return 0 }
     let r = UInt64(UInt(bitPattern: rec))
     store64(r, UInt64(unsafe unsafeBitCast(entry, to: UInt.self))); store64(r + 8, arg)
     let mem = sys(Call.memCreate, pages, 0)
@@ -134,6 +134,7 @@ public func startThread(_ entry: @convention(c) (UInt64) -> Void, _ arg: UInt64,
     let map = sys(Call.vmMap, floorDomain, mem.r1, 0, pages << 12, 0, Prot.read | Prot.write)
     _ = sys(Call.capClose, mem.r1)
     if map.status != 0 { return 0 }
+    store64(r + 16, map.r1); store64(r + 24, pages << 12)
     let tramp = UInt64(unsafe unsafeBitCast(floorThreadEntry as @convention(c) (UInt64) -> Void, to: UInt.self))
     let t = sys(Call.threadCreate, floorDomain, sched == 0 ? floorSched : sched, tramp, map.r1 + (pages << 12), r, 0)
     if t.status != 0 { return 0 }
@@ -144,10 +145,10 @@ public func startThread(_ entry: @convention(c) (UInt64) -> Void, _ arg: UInt64,
 @_cdecl("floor_thread_entry")
 public func floorThreadEntry(_ rec: UInt64) {
     let fn = unsafe unsafeBitCast(UInt(load64(rec)), to: (@convention(c) (UInt64) -> Void).self)
-    let arg = load64(rec + 8)
+    let arg = load64(rec + 8), stack = load64(rec + 16), length = load64(rec + 24)
     free(UnsafeMutableRawPointer(bitPattern: UInt(rec)))
     fn(arg)
-    _ = sys(Call.threadExit, 0)
+    ath_thread_leave(floorDomain, stack, length)                         // the stack goes with the thread: a domain has room for 248 mappings
     while true {}
 }
 

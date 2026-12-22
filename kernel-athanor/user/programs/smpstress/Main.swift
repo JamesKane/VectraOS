@@ -6,6 +6,9 @@
 //   addr    two threads hand a turn back and forth through addr_wait and addr_wake; a plain count kept by the turn's holder is never lost
 //   lock    four threads add to a plain count under the floor's futex lock
 //   kill    a child domain whose threads spin, and whose first thread makes and ends threads, is killed: it ends with the code, no thread left
+//   domains, threads
+//           more domains, and more threads of this program, than the kernel has slots or address-space ids for, one after another: each domain
+//           checks what its own memory holds (Child.S). Then as many domains at once as the kernel takes, and after those one more
 //   unmap, protect, shrink
 //           four threads touch eight pages while another unmaps them, makes them read only, or shrinks their Memory to two pages: each thread
 //           faults once, on this program's own fault endpoint, and is resumed elsewhere (unmap: it ends; protect: it reads the pages on, and
@@ -302,6 +305,96 @@ func childSpin(_ s: Startup) -> Never {
     while true { mmioWrite64(own, mmioRead64(own) &+ 1) }
 }
 
+// MARK: domains and threads, one after another
+
+@_extern(c, "smp_child_copy") func smpChildCopy(_ to: UInt64) -> UInt64
+
+/// Past the domain arena's 511 slots, the thread arena's, and the 1023 address-space ids the kernel gives out.
+let manyDomains: UInt64 = 1100
+/// How many are there at a time, started and not yet looked at: they run on other cores, and end while the next are made.
+let domainsAtOnce = 4
+let childCode: UInt64 = 0x20_0001_0000, childData: UInt64 = 0x21_0000_0000
+
+struct Numbered { var domain: UInt64, number: UInt64, pages: UInt64, memory: UInt64, view: UInt64 }
+
+/// Starts domain `n`: the code page mapped, memory of its own that says whose it is, one thread. The frames of ended ones come back in another
+/// order than they went, and the page count varies, so a translation left over from an earlier domain shows another page than it should.
+func startNumbered(_ n: UInt64, code: UInt64) -> Numbered? {
+    let pages = 5 + n % 4, d = sys(Call.domainCreate, 0), m = sys(Call.memCreate, pages, 1)
+    guard d.status == 0, m.status == 0 else { check(false, "a domain and its memory are made", got: n); return nil }
+    let view = sys(Call.vmMap, Process.own, m.r1, 0, pages * pageBytes, 0, rw)
+    let own = sys(Call.capCopy, d.r1, Rights.kill.bits, d.r1)
+    guard view.status == 0, own.status == 0 else { check(false, "its memory and its handle are given", got: n); return nil }
+    var p: UInt64 = 0
+    while p < pages { store64(view.r1 + p * pageBytes, n * 256 + p); p += 1 }
+    store64(view.r1 + 8, own.r1)
+    guard sys(Call.vmMap, d.r1, code, 0, pageBytes, childCode, Prot.read | Prot.exec).status == 0,
+          sys(Call.vmMap, d.r1, m.r1, 0, pages * pageBytes, childData, rw).status == 0 else { check(false, "its memory is mapped", got: n); return nil }
+    let t = sys(Call.threadCreate, d.r1, Process.sched, childCode, childData, n | pages << 32, 0)
+    guard t.status == 0, sys(Call.threadStart, t.r1).status == 0 else { check(false, "its thread starts", got: n); return nil }
+    _ = sys(Call.capClose, t.r1)
+    return Numbered(domain: d.r1, number: n, pages: pages, memory: m.r1, view: view.r1)
+}
+
+/// Waits for a domain's end, looks at what it said and left, and closes everything of it. Whether all was right.
+func endNumbered(_ c: Numbered) -> Bool {
+    let code = Spawned(domain: c.domain, entry: 0, me: 0, sched: 0, stackTop: 0).exitCode()
+    var right = code == 0x5a00_0000 + c.number, p: UInt64 = 0
+    while p < c.pages {
+        let at = c.view + p * pageBytes, is0 = c.number * 256 + p
+        if mmioRead64(at) != is0 || mmioRead64(at + 16) != ~is0 { right = false }
+        p += 1
+    }
+    if !right { Log.write("athanor: smpstress: domain " + String(c.number) + " ended with " + String(code) + "\n") }
+    _ = sys(Call.vmUnmap, Process.own, c.view, c.pages * pageBytes)
+    _ = sys(Call.capClose, c.memory)
+    _ = sys(Call.capClose, c.domain)
+    return right
+}
+
+func manyInTurn() {
+    let code = sys(Call.memCreate, 1, 3)
+    let at = sys(Call.vmMap, Process.own, code.r1, 0, pageBytes, 0, rw)
+    check(code.status == 0 && at.status == 0, "a page for the domains' code")
+    guard code.status == 0, at.status == 0 else { return }
+    _ = smpChildCopy(at.r1)
+    _ = sys(Call.vmUnmap, Process.own, at.r1, pageBytes)
+    var live: [Numbered] = [], right: UInt64 = 0, n: UInt64 = 0
+    while n < manyDomains {
+        guard let c = startNumbered(n, code: code.r1) else { break }
+        live.append(c)
+        if live.count == domainsAtOnce { if endNumbered(live.removeFirst()) { right += 1 } }
+        n += 1
+    }
+    for c in live { if endNumbered(c) { right += 1 } }
+    check(right == manyDomains, "each of many domains found its own memory", got: right)
+    _ = sys(Call.capClose, code.r1)
+    var made: UInt64 = 0
+    while made < manyDomains {
+        let t = startThread(childBrief, 0, pages: 2)
+        if t == 0 { break }
+        join(t)
+        made += 1
+    }
+    check(made == manyDomains, "many threads started and ended", got: made)
+}
+
+/// Domains made until the kernel refuses one, and again once they have ended. 255 are there on any CPU (8-bit ids), 511 are the arena's all.
+func manyAtOnce() {
+    var made: [UInt64] = [], last: UInt64 = 0
+    while made.count < 1024 {
+        let d = sys(Call.domainCreate, 0)
+        if d.status != 0 { last = d.status; break }
+        made.append(d.r1)
+    }
+    check(last == UInt64(Status.noMemory.rawValue), "a domain too many is refused with no memory", got: last)
+    check(made.count >= 240, "at least 240 domains at once", got: UInt64(made.count))
+    for d in made { _ = sys(Call.domainKill, d, 0); _ = sys(Call.capClose, d) }
+    let again = sys(Call.domainCreate, 0)
+    check(again.status == 0, "a domain is made after they ended", got: again.status)
+    if again.status == 0 { _ = sys(Call.domainKill, again.r1, 0); _ = sys(Call.capClose, again.r1) }
+}
+
 // MARK: memory taken from under threads that touch it
 
 let regionPages: UInt64 = 8
@@ -444,6 +537,7 @@ func run(_ s: Startup) -> UInt64 {
     } else {
         check(false, "the bootfs image is mapped")
     }
+    manyInTurn(); manyAtOnce()
     takenFromUnder(Scenario.unmap); takenFromUnder(Scenario.protect); takenFromUnder(Scenario.shrink)
     let buf = callBuffer()
     defer { freeBuffer(buf) }

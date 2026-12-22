@@ -69,6 +69,23 @@ enum Arena {
         if old >> 32 == 1 { destroy(base, index, generation: generation) }
         unpin(base, index)
     }
+    /// The closing of a handle to an object that lives by itself, a Domain or a Thread: its last handle does not end it, but if its life is
+    /// `over` already the slot goes now. Otherwise the end of its life finds no handle left (`endUnheld`). Each side stores and then reads what
+    /// the other stores, sequentially consistent, so one of the two sees both; if both do, the second destroy does nothing.
+    static func releaseLiving(_ base: UInt64, _ index: UInt64, generation: UInt64, over: (UInt64) -> Bool) {
+        guard case .pinned = pin(base, index, generation: generation) else { return }
+        let old = unsafe NativeWorld.fetchAdd(ptr(base, index) + Int(ownerOffset), 0 &- one, .seqCst)
+        if old >> 32 == 1, over(data(base, index)) { destroy(base, index, generation: generation) }
+        unpin(base, index)
+    }
+    /// The life of a Domain or a Thread is over (its state says so): with no handle left nothing can name it again, so its slot goes. The caller
+    /// still has the life's hold, which keeps the record until it gives that up.
+    /// `d` is its record: a slot that holds another's is left (the record of a thread that ends before `setSelf` does not know its slot yet).
+    static func endUnheld(_ base: UInt64, _ index: UInt64, data d: UInt64) {
+        guard let g = liveGeneration(base, index), data(base, index) == d, unsafe NativeWorld.load(ptr(base, index) + Int(ownerOffset), .seqCst) >> 32 == 0 else { return }
+        destroy(base, index, generation: g)
+    }
+
     /// The handles counted on the object (0 for a kind that does not count, or an object no counted table holds).
     static func handles(_ base: UInt64, _ index: UInt64) -> UInt64 {
         unsafe NativeWorld.load(ptr(base, index) + Int(ownerOffset), .acquire) >> 32

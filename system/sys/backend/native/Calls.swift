@@ -7,6 +7,7 @@
 
 @_extern(c, "ath_call") public func ath_call(_ block: UnsafeMutablePointer<UInt64>)
 @_extern(c, "ath_thread_word") public func ath_thread_word() -> UInt64
+@_extern(c, "ath_thread_leave") func ath_thread_leave(_ domain: UInt64, _ stack: UInt64, _ length: UInt64)
 @_extern(c, "ath_touch") public func ath_touch(_ address: UInt64)
 
 /// A call's status and four results.

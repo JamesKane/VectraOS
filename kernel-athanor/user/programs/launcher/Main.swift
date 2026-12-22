@@ -50,6 +50,7 @@ struct Running {
     var state = 0                     // 0 running, 1 ended for good, 2 left failed, 3 an until service that ended, 4 an app not started
     var times: [UInt64] = []          // when it ended, within the restart window
     var sched: UInt64 = 0             // the context of its `priority`, made the first time and kept across restarts (0: the launcher's)
+    var faultBadge: UInt64 = 0        // the badge its faults come with, made the first time and kept across restarts
     var grant: DeviceGrant? = nil     // what it was handed of the hardware, ended when its domain ends
 }
 
@@ -180,10 +181,14 @@ final class Launch {
             do throws(Status) { child = try Spawn.load(bootfs, m.program, me: Process.own, sched: sched, authority: m.authority, stackPages: m.stack) }
             catch { say("\(m.service): can't load: \(m.program) (status \(error.rawValue))"); return 0xe020 }
         }
+        if running[at].domain != 0 {                                                          // the one that ended: its slot in the kernel goes with this
+            if watchSet != 0 { _ = sys(Call.waitsetWatch, watchSet, running[at].domain, 0, 0) }
+            _ = sys(Call.capClose, running[at].domain)
+        }
         running[at].domain = child.domain
         if faults != 0 {
-            let badge = sys(Call.badgeMint, faults, UInt64(at + 1))
-            if badge.status == 0 { _ = sys(Call.faultBind, child.domain, badge.r1) }
+            if running[at].faultBadge == 0 { let badge = sys(Call.badgeMint, faults, UInt64(at + 1)); if badge.status == 0 { running[at].faultBadge = badge.r1 } }
+            if running[at].faultBadge != 0 { _ = sys(Call.faultBind, child.domain, running[at].faultBadge) }
         }
         var block = StartupBuilder()
         block.args = [m.service] + m.args

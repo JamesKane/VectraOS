@@ -46,5 +46,57 @@ extension Core {
             #expect(Self.s(w, .capClose, counted) == 0)
             #expect(Self.live(.memory) == before + 1)
         }
+
+        /// A program that starts others for as long as it runs: an ended domain's slot goes with the last handle to it, and one whose handles
+        /// were closed while it ran goes as it ends. While a handle is left the end can still be read.
+        @Test func anEndedDomainsSlotGoesWithItsLastHandle() throws {
+            _ = KernelTests.boot()
+            Crucible.hostCore = 0
+            let maker = LastReferenceTests.domain(), before = Self.live(.domain), threads = Self.live(.thread)
+            for closedFirst in [false, true] {
+                let c = try ReapTests.child(of: maker)
+                if closedFirst { #expect(CapTable.close(maker.table, Handle(raw: c.handle)) == .ok) }
+                #expect(Self.live(.domain) == before + 1 && Domain.state(c.rec) == 0)                        // no closing ends one that lives
+                Domain.kill(c.rec, code: 5)
+                #expect(Scheduler.pickNext(0) == nil)
+                if !closedFirst {
+                    #expect(Self.live(.domain) == before + 1)
+                    let info = LastReferenceTests.call(maker, .domainInfo, c.handle)
+                    #expect(info.status == .ok && info.r1 == 2 && info.r2 == 5)
+                    #expect(CapTable.close(maker.table, Handle(raw: c.handle)) == .ok)
+                }
+                #expect(Self.live(.domain) == before && Self.live(.thread) == threads)
+            }
+            // More than the arena holds, one after another.
+            for _ in 0..<600 {
+                let d = LastReferenceTests.call(maker, .domainCreate)
+                guard d.status == .ok else { Issue.record("refused with \(d.status)"); break }
+                _ = LastReferenceTests.call(maker, .domainKill, d.r1, 1)
+                #expect(CapTable.close(maker.table, Handle(raw: d.r1)) == .ok)
+            }
+            #expect(Self.live(.domain) == before)
+        }
+
+        /// The same for a thread, its end and the last closing on two cores at once: the slot goes once, whichever is last.
+        @Test func aThreadsEndAndItsLastClosingOnTwoCoresFreeItsSlotOnce() throws {
+            _ = KernelTests.boot()
+            Crucible.hostCore = 0
+            let d = LastReferenceTests.domain()
+            Domain.threadAdded(d.rec)                                                           // one of its own, so it is never without
+            let ctx = SchedContext.create(kind: .fixed, priority: 5, quantum: 2, budget: 0, period: 0)!
+            let before = Self.live(.thread)
+            Cores.touchFreeFrames()
+            var bad = 0
+            for _ in 0..<600 {
+                guard let t = Thread.create(domain: d.rec, sched: ctx, entry: 0x10000, sp: 0, arg: 0, core: 0) else { bad += 1; break }
+                let made = Syscall.admit(d.table, { Kernel.arena($0) }, t, into: d.rec)
+                guard made.status == .ok else { bad += 1; break }
+                Cores.two { k in
+                    if k == 0 { _ = CapTable.close(d.table, Handle(raw: made.r1)) } else { Thread.setState(t, .exited); Threads.ended(t) }
+                }
+                if Self.live(.thread) != before || FrameTable.state(of: t) != .free { bad += 1 }
+            }
+            #expect(bad == 0)
+        }
     }
 }

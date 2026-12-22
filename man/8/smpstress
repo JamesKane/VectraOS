@@ -30,6 +30,11 @@ smpstress checks:
   A child domain (smpstress again, as `smpstress spin`) runs three threads that count in a page it shares, while its first thread makes threads that end at once.
   Once every counter has moved, `domain_kill` ends it: it ends with the code it was given, with no thread left, and none of its counters moves after.
   This is done three times.
+: domains, threads
+  1100 domains are started one after another, four there at a time: more than the kernel holds at once, and more than it has address-space ids for.
+  Each has five to eight pages that say whose they are; it checks them, writes to each, checks that, and ends itself with a code that says so, and smpstress looks at what it wrote.
+  Then 1100 threads of smpstress start and end, one after another.
+  Last, empty domains are made until `domain_create` answers `ATH_NO_MEMORY`, at least 240 of them, and once they are ended another is made.
 : unmap, protect, shrink
   Four threads write their mark into their word of each of eight pages, over and over.
   Once each has written every page, smpstress unmaps the pages, makes them read only, or shrinks their resizable Memory to two pages.

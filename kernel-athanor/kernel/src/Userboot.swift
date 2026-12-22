@@ -54,6 +54,7 @@ func userbootSelfTest() {
     guard let dom = Domain.create(), let dobj = Arena.allocate(Kernel.arena(.domain), data: dom) else { fail("domain"); return }
     CapTable.setCounting(Domain.capTable(dom), true)                                              // its handles end their objects at the last one
     Domain.setIdentity(dom, index: dobj.index, parent: 0)
+    _ = Arena.retain(Kernel.arena(.domain), dobj.index, generation: dobj.generation)             // the kernel's own handle: it reads the record after the domain's end
     Domain.setAuthority(dom, Domain.authorityLog | Domain.authorityMintExec | Domain.authorityHardware)
     var segments: UInt64 = 0, p: UInt64 = 0
     while p < phnum {

@@ -20,6 +20,7 @@ A Domain is an address space and a table of handles.
 `domain_create` makes one; its flags are authorities: bit 0 LOG, bit 1 MINT_EXEC, bit 2 HARDWARE.
 Authorities the caller does not hold are dropped.
 The handle has GRANT, DESTROY, INSPECT, MANAGE and KILL.
+At most 511 domains exist at once, or 255 on an arm64 CPU whose address-space ids are 8 bits wide; one more is refused with `ATH_NO_MEMORY`.
 `domain_kill` ends a domain with an exit code; it needs KILL.
 
 `fault_bind` names an Endpoint or a Badge with CALL to which the domain's unfillable faults become calls (a missing page, a permission fault, a bus error); 0 unbinds.
@@ -32,6 +33,8 @@ While the call waits for its verdict the faulting thread's registers can be read
 
 `domain_info` returns the state (0 live, 1 dying, 2 dead), the exit code and the live threads.
 A domain is dead once its last thread has ended; its mappings and handles are then being released, which may still be under way when the call returns.
+Closing the last handle to a domain does not end it.
+A dead domain counts against the limit until the last handle to it is closed, so a program that starts others closes each one's handle once it has read how it ended.
 
 # SEE ALSO
 

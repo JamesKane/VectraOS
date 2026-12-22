@@ -56,6 +56,7 @@ The kernel keeps each thread's floating-point and vector registers over every sw
 A thread ends by itself, or with the domain it runs in.
 When the domain that made it ends first, every handle to the thread and to a scheduling context that domain made answers `ATH_REVOKED`, and the thread runs on under that context.
 `thread_info` returns the thread's state and exit code.
+At most 511 threads exist at once; one that has ended counts until the last handle to it is closed.
 
 # SEE ALSO
 

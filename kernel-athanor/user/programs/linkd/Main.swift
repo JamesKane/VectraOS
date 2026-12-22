@@ -70,6 +70,7 @@ func run(_ started: Startup) throws(Status) -> UInt64 {
         block.add(HandleType.nsDir, argument: k, raw: try child.give(term.raw, rights: Rights.call.bits | Rights.grant.bits))
         try child.start(block)
         let code = child.exitCode()
+        _ = sys(Call.capClose, child.domain)                                 // an ended program's slot in the kernel goes with its last handle
         say("rc ended with \(code)")
         // Tell the terminal how it ended, and that the session is over.
         link.lock.lock()

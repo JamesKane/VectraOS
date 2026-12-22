@@ -375,7 +375,9 @@ extension Syscall {
     /// domain began dying meanwhile.
     static func admit(_ table: UInt64, _ arena: (Kind) -> UInt64, _ t: UInt64, into target: UInt64) -> SyscallResult {
         Domain.threadAdded(target)                                        // counted in before the arena shows it: a kill's scan that finds it finds it counted
-        guard let made = Arena.allocate(arena(.thread), data: t, owner: CapTable.owner(table)) else {
+        // Made with one handle counted, this call's own, given back below: a kill meanwhile must not end the slot, and free the record, under it.
+        let counting = CapTable.counting(table)
+        guard let made = Arena.allocate(arena(.thread), data: t, owner: CapTable.owner(table) | (counting ? 1 << 32 : 0)) else {
             if Domain.threadEnded(target) { Domain.reap(target); Domain.reactivateRunning() }
             Thread.release(t); return SyscallResult(status: .noMemory)
         }
@@ -391,6 +393,7 @@ extension Syscall {
             Arena.destroy(arena(.thread), made.index, generation: made.generation)
             return SyscallResult(status: dying ? .revoked : .noMemory)
         }
+        if counting { Arena.releaseLiving(arena(.thread), made.index, generation: made.generation, over: { Thread.state($0) == .exited }) }
         return SyscallResult(status: .ok, r1: h.raw)
     }
 }
