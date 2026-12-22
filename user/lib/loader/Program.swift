@@ -20,6 +20,10 @@ import Sys
 /// library's GNU build ID (vx library-note, a note of owner "croi"), and a
 /// library whose build ID differs is refused before anything is bound.
 ///
+/// The program itself may instead be a file this process holds in a Memory
+/// of its own (`load(copy:)`): one of a volume. Its libraries are still
+/// bootfs's.
+///
 /// A fixed-address program (ET_EXEC) is Sys's `Spawn.load`'s.
 public enum Program {
     static var pageSize: UInt64 { ElfImage.pageSize }
@@ -35,6 +39,33 @@ public enum Program {
     /// `Spawned`.
     public static func load(_ bootfs: Bootfs, _ name: String, shared: SharedCode, me: UInt64, sched: UInt64, authority: UInt64,
                             stackPages: UInt64) throws(LoadFailure) -> Spawned {
+        guard let found = bootfs.find(name) else { throw LoadFailure("\(name): not in bootfs") }
+        return try load(name, at: bootfs.base + found.offset, length: found.length, offset: found.offset, code: shared,
+                        bootfs, shared: shared, me: me, sched: sched, authority: authority, stackPages: stackPages)
+    }
+
+    /// The same for a program whose file is the first `length` bytes of
+    /// `copy`, a Memory this process made and filled and which nothing
+    /// writes from now on (its handle stays the caller's, and may be closed
+    /// after). Its code is this process's alone.
+    public static func load(copy: borrowing Handle, length: UInt64, _ name: String, _ bootfs: Bootfs, shared: SharedCode, me: UInt64,
+                            sched: UInt64, authority: UInt64, stackPages: UInt64) throws(LoadFailure) -> Spawned {
+        let own: SharedCode, mapping: Mapping
+        do throws(Status) {
+            own = try SharedCode(image: copy.raw)
+            mapping = try Mapping(copy, length: length, writable: false)
+        } catch { throw LoadFailure("\(name): can't map its file", error) }
+        let made = try load(name, at: mapping.base, length: length, offset: 0, code: own,
+                        bootfs, shared: shared, me: me, sched: sched, authority: authority, stackPages: stackPages)
+        _ = consume mapping
+        return made
+    }
+
+    /// The program `name`, its file `length` bytes mapped at `base` and
+    /// `offset` bytes into the image of `code`, and its libraries, `bootfs`'s,
+    /// whose code `shared` has.
+    static func load(_ name: String, at base: UInt64, length: UInt64, offset: UInt64, code: SharedCode, _ bootfs: Bootfs, shared: SharedCode,
+                     me: UInt64, sched: UInt64, authority: UInt64, stackPages: UInt64) throws(LoadFailure) -> Spawned {
         var place = try firstPlace()
         var set = LinkSet(machine: ElfImage.machine)
         var images: [Image] = []
@@ -42,18 +73,20 @@ public enum Program {
         defer { for i in images { i.done() } }
         var next: String? = name
         while let who = next {
-            let path = images.isEmpty ? who : "lib/" + who
-            guard let found = bootfs.find(path) else {
-                throw LoadFailure(images.isEmpty ? "\(who): not in bootfs" : "\(name): needs \(who), which bootfs's lib/ doesn't have")
+            var at = base, size = length, start = offset
+            if !images.isEmpty {
+                guard let found = bootfs.find("lib/" + who) else {
+                    throw LoadFailure("\(name): needs \(who), which bootfs's lib/ doesn't have")
+                }
+                (at, size, start) = (bootfs.base + found.offset, found.length, found.offset)
             }
-            let file = unsafe RawSpan(_unsafeStart: UnsafeRawPointer(bitPattern: UInt(bootfs.base + found.offset))!,
-                                      byteCount: Int(found.length))
+            let file = unsafe RawSpan(_unsafeStart: UnsafeRawPointer(bitPattern: UInt(at))!, byteCount: Int(size))
             let elf: ElfImage
             do throws(ElfImage.Error) { elf = try ElfImage(parsing: file) } catch { throw LoadFailure("\(who): \(error.reason)") }
             guard elf.kind == .pie, let dynamic = elf.dynamic else { throw LoadFailure("\(who): not position independent") }
             builds.append(notes(file))
-            let image = try Image(who, elf, bytes: file, file: found.offset, build: builds[builds.count - 1].buildID, runs: place,
-                                  shared: shared)
+            let image = try Image(who, elf, bytes: file, file: start, build: builds[builds.count - 1].buildID, runs: place,
+                                  shared: images.isEmpty ? code : shared)
             images.append(image)
             place = try nextPlace(after: place + elf.size)
             let bias = UInt(image.delta)
@@ -83,7 +116,7 @@ public enum Program {
         guard made.status == 0 else { throw LoadFailure("\(name): can't make its domain", Status(raw: made.status)) }
         let domain = made.r1
         do throws(LoadFailure) {
-            for i in images { try i.map(into: domain, shared) }
+            for i in images { try i.map(into: domain) }
             shared.counts.processes += 1
             let record = images.count > 1 ? handover(set, images) : []
             let pages = max(stackPages, ((images[0].elf.stackSize ?? 0) + pageSize - 1) / pageSize)

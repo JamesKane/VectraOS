@@ -1,7 +1,7 @@
 page reboot 8
 summary restart, turn off, or warm-boot the machine
 names reboot poweroff warmboot
-src kernel-athanor/user/programs/commands/Main.swift system/launch/native/Power.swift kernel-athanor/kernel/core/WarmBoot.swift kernel-athanor/kernel/core/Hardware.swift kernel-athanor/kernel/src/WarmStop.swift kernel-athanor/kernel/src-amd64/WarmStop.swift
+src shell/scripts/reboot shell/scripts/poweroff shell/scripts/warmboot system/launch/native/Power.swift kernel-athanor/kernel/core/WarmBoot.swift kernel-athanor/kernel/core/Hardware.swift kernel-athanor/kernel/src/WarmStop.swift kernel-athanor/kernel/src-amd64/WarmStop.swift
 keys reboot poweroff shutdown power acpi s5 warmboot warm boot kexec kernel
 
 # SYNOPSIS
@@ -69,6 +69,7 @@ The launcher's lines in the log (`athanor: launcher: ...`):
 The services are ended, not told: nothing commits a volume first, and an app's unsaved state is lost.
 Only PCI devices are stopped; a platform device that writes memory goes on doing so.
 Through a cpu(8) session the images cross the link at a rate that makes a 30 MiB bootfs take minutes under emulation.
+An image whose copy failed partway can't be copied again until a `warmboot` or a restart: `cp` cannot cut `warm/kernel` or `warm/bootfs` to nothing, and says permission denied.
 The command line is limited to 3000 bytes, and replaces the last one whole.
 The new kernel does not know the old one's state, and the old one's services' sessions end: a cpu(8) session through a warm boot ends.
 A core that never looks at the request (one held in the kernel by a fault of its own) leaves the warm boot waiting for good, where a reset is the way out.

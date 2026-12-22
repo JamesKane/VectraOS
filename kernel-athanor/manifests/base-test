@@ -1,10 +1,13 @@
 # The base services' done-test (an `until` beside the desktop's): rc writes, appends and reads a file on /data through redirections.
 service base-test
-program athanor/rc
+program rc
 arg /bootfs/etc/rc/base-test
-stack 64
 until
 programs
 mount /data taisced create
 launcher
 mount /bootfs bootfsd
+mount /bin bootfsd/bin
+# Two trees with a status each, beside the launcher's, for a glob over mounts.
+mount /svc/alpha bootfsd/etc/test/alpha
+mount /svc/beta bootfsd/etc/test/beta

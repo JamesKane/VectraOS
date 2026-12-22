@@ -6,7 +6,9 @@ stack 128
 arg 2
 until
 programs
+use env
 mount /dev devmgr/dev
 mount /bootfs bootfsd
+mount /bin bootfsd/bin
 launcher
 machine

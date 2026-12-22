@@ -1,6 +1,6 @@
 page trace 8
 summary profile the machine: the kernel's samples of what runs
-src kernel-athanor/user/programs/commands/Main.swift system/launch/native/Trace.swift kernel-athanor/kernel/core/Sample.swift
+src shell/scripts/trace system/launch/native/Trace.swift kernel-athanor/kernel/core/Sample.swift
 keys trace profile sample samples cpu time where flame
 
 # SYNOPSIS
@@ -49,7 +49,7 @@ launcher(4), vx-trace(1), vx-remote(1), sleep(1), trace(6)
 
 # DIAGNOSTICS
 
-Given fewer than two arguments it prints its usage; it fails with `trace: start` when the launcher refuses the start command (a word it doesn't know, a rate or size out of range, or no memory), and with the name of the file it could not read or write.
+Given fewer than two arguments it prints its usage; it ends with the status `start` when the launcher refuses the start command (a word it doesn't know, a rate or size out of range, or no memory), and with `copy` when a file could not be copied, which cp(1) says.
 
 # BUGS
 

@@ -12,11 +12,11 @@ case "$arch" in
   amd64) triple=x86_64-unknown-none-elf; extra=(-Xcc -mno-red-zone); cextra=(-mno-red-zone) ;;
   *) echo "unknown arch $arch" >&2; exit 2 ;;
 esac
-ipc=0; echo=0; node=0; fdio=0; rcmod=0; devices=""
+ipc=0; echo=0; node=0; fdio=0; devices=""
 # devices: the PCI devices' side of a program: `manager` (it holds the root lease, and hands functions out) or `driver` (it is handed them).
 case "$prog" in userboot|hwprobe|launcher) devices=manager ;; inputprobe) devices=driver ;; esac
-case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1; echo=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; cat|commands|ringtest|disk|disk-test|install|update|plumbprobe|logprobe|bootfsd|vt) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
-case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; launcher) mains=("$here"/../system/launch/launcher/{Main,Root}.swift) ;; inputprobe|taisced|linkd|fatfs|install|update) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
+case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1; echo=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; plumbprobe|logprobe|bootfsd|vt) ipc=1; node=1; fdio=1 ;; esac
+case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; launcher) mains=("$here"/../system/launch/launcher/{Main,Root}.swift) ;; inputprobe|taisced|linkd|fatfs) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
 # A driver's parts that are a program's own files where it is built for Croi (drivers/net/rge), and the input devices' hub, radharc's.
 sys="$here/../system/sys"
 lib="$sys/backend/native"; bare="$sys/backend/bare"
@@ -45,7 +45,7 @@ fi
 plugin="$here/../.build/debug/IPCMacros"
 plugargs=(-load-plugin-executable "$plugin#IPCMacros")
 gfx=0; case "$prog" in gfxprobe|console|vt) gfx=1 ;; esac
-case "$prog" in taisced|fatfs|install|update|console|plumber|bootfsd|linkd|vt) ipc=1; node=1 ;; esac
+case "$prog" in taisced|fatfs|console|plumber|bootfsd|linkd|vt) ipc=1; node=1 ;; esac
 # mod NAME PATH...: a module of the Swift files under each path. A file in a later path replaces one of the same name in an earlier path:
 # the original's directory comes first, then Athanor's own version of the files that reach the kernel.
 mod() {
@@ -78,7 +78,7 @@ if [ "$gfx" = 1 ]; then
 fi
 if [ "$prog" = launcher ] || [ "$prog" = plumber ]; then mod Directives system/directives/lib; fi
 # The loader of PIEs and their libraries (user/lib/loader), with system/ld's linker; CroiAbi (kernel/include) has linkmap(6)'s record.
-if [ "$prog" = launcher ]; then flags+=(-Xcc -I"$here/../kernel/include"); mod Loader lib/elf/Elf system/ld/lib user/lib/loader; fi
+if [ "$prog" = launcher ] || [ "$prog" = linkd ] || [ "$prog" = vt ]; then flags+=(-Xcc -I"$here/../kernel/include"); mod Loader lib/elf/Elf system/ld/lib user/lib/loader; fi
 if [ "$prog" = plumber ]; then mod Plumber services/plumber/lib; fi
 if [ "$prog" = linkd ]; then mod NineP services/9gate/p9; mod CpuProtocol services/cpu/protocol; fi
 if [ "$ipc" = 1 ]; then
@@ -97,20 +97,12 @@ if [ "$ipc" = 1 ]; then
     if [ "$prog" = launcher ]; then mod Launch system/launch/lib system/launch/native; fi
     if [ "$prog" = vt ]; then mod Kit ui/kit/lib; mod TerminalCore shell/vt/core; mod TerminalApp shell/vt/app; fi
     if [ "$prog" = taisced ]; then mod Fs services/fs/lib; mod Sd drivers/block/lib; fi
-    case "$prog" in disk|disk-test|install|fatfs) mod Sd drivers/block/lib ;; esac
-    if [ "$prog" = disk ] || [ "$prog" = disk-test ] || [ "$prog" = install ]; then mod DiskTool drivers/block/disk/lib; fi
-    if [ "$prog" = fatfs ] || [ "$prog" = install ]; then mod Fat32 fs/fat32/lib; mod Fat32Disk kernel-athanor/user/fat32disk; fi
-    if [ "$prog" = install ]; then mod InstallPlan system/install/lib; fi
-    if [ "$prog" = update ]; then mod BootSlot lib/bootslot/BootSlot; mod UpdatePlan system/update/lib; fi
+    if [ "$prog" = fatfs ]; then mod Sd drivers/block/lib; mod Fat32 fs/fat32/lib; mod Fat32Disk kernel-athanor/user/fat32disk; fi
     if [ "$fdio" = 1 ]; then
       [ -f "$tmp/Fs.swiftmodule" ] || mod Fs services/fs/lib
-      mod FDIO system/fdio/lib system/fdio/native/Startup.swift system/fdio/native/Console.swift
+      mod FDIO system/fdio/lib system/fdio/native/Startup.swift
     fi
     if [ "$prog" = vt ]; then mod KitPlatform kernel-athanor/user/kitplatform/lib; fi
-    if [ "$rcmod" = 1 ]; then
-      "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name Rc -emit-module -emit-module-path "$tmp/Rc.swiftmodule" -c "$here"/../shell/rc/lib/*.swift -o "$tmp/rc.o"
-      objs+=("$tmp/rc.o")
-    fi
   fi
 fi
 "$tc/swiftc" "${flags[@]}" -module-name "User_${prog//-/_}" -I "$tmp" -I "$here/../crypto/accel/include" -c "${mains[@]}" -o "$tmp/main.o"

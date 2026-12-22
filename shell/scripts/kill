@@ -1,0 +1,9 @@
+#!/bin/rc
+# kill SERVICE ... (kill(1)): each ended, by the launcher's ctl; its restart policy then applies.
+if (~ $#* 0) {
+	echo 'usage: kill service ...' >[1=2]
+	exit usage
+}
+failed=()
+for (s) echo kill $s >/svc/launcher/ctl || failed=$s
+if (! ~ $#failed 0) exit $failed

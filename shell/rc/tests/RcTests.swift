@@ -138,6 +138,14 @@ class Machine: RcSystem {
     defer { notes = [] }
     return notes
   }
+  /// Whether a note has come to its forks' note group (`notify fork`), and
+  /// how many times one left it.
+  var noteCame = false
+  var left = 0
+  func forkNoteGroup() -> Bool {
+    left += 1
+    return true
+  }
 
   /// Each program started and the directory it was given, its forks' too.
   final class Starts: @unchecked Sendable {
@@ -189,7 +197,7 @@ class Machine: RcSystem {
         let child = Threaded()
         (child.files, child.cwd, child.starts) = (files, at, starts)
         Rc(system: child, arguments: []).run(argv[2], fds: fds)
-      case "notify": notes += argv.dropFirst()
+      case "notify": if argv.last == "fork" { noteCame = true } else { notes += argv.dropFirst() }
       default: break
       }
       return ""
@@ -422,6 +430,13 @@ func files(_ paths: [String]) -> Machine {
   // the function's status stands.
   let forked = rc("fn sigint { echo caught; status=handler }; @{ notify sigint; echo in; exit 3 }; echo $status", m)
   #expect(forked.out == "in\ncaught\nhandler\n")
+  // One that comes to a fork's note group ends the fork at its next command.
+  let ended = rc("@{ echo in; notify fork; echo never }; echo $status", m)
+  #expect(ended.out == "in\ninterrupted\n")
+  m.noteCame = false
+  // What `&` starts, a program or anything else, is out of rc's group.
+  _ = rc("cat & {cat; cat} &", m)
+  #expect(m.left == 2)
 }
 
 /// sigexit as rc's input ends (a main calls `end`), once.

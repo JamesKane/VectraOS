@@ -162,7 +162,9 @@ extension Crucible {
         return (UInt64(core) * 256 + 64, UInt64(core) * 256 + 240)
     }
     static func lineConfigure(_ number: UInt64, key: UInt64, core: Int, level: Bool, activeLow: Bool) -> Bool { number < 1024 }
-    static func lineMask(_ number: UInt64, key: UInt64, masked: Bool) {}
+    /// Each masking and unmasking of a wired line.
+    nonisolated(unsafe) static var lineMasks: [(number: UInt64, masked: Bool)] = []
+    static func lineMask(_ number: UInt64, key: UInt64, masked: Bool) { unsafe lineMasks.append((number, masked)) }
     nonisolated(unsafe) static var messages = true
     nonisolated(unsafe) static var released: [UInt64] = []
     static var messageReady: Bool { unsafe messages }

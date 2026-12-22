@@ -131,6 +131,7 @@ uint64_t arch_fault_client_end(void);
 void arch_wfi(void);
 void arch_gic_cpu_enable(void);
 uint64_t arch_gic_ack(void);
+void arch_gic_end(uint64_t id);
 void arch_sgi(uint64_t mpidr);
 
 // S6's board leg: cache maintenance by address range, and a full barrier before a doorbell.

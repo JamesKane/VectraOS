@@ -7,11 +7,11 @@ keys boot image programs bin manifests copy volume
 # DESCRIPTION
 
 `bootfsd` serves the boot image, which the loader put in memory beside the kernel, as a tree of read only files.
-Each file of the image is there at its name in the image, with a directory for each slash: the programs in `athanor/`, the services' manifests in `etc/manifests/`, the fonts and themes the desktop reads.
+Each file of the image is there at its name in the image, with a directory for each slash: the programs in `bin/` and `athanor/`, the services' manifests in `etc/manifests/`, the fonts and themes the desktop reads.
 A read copies the bytes out of the image; the last file read is kept, so reading one file through copies it once.
 A file of no length is an empty file.
 
-A manifest mounts the tree where a program wants it; the base test mounts it at `/bootfs`, so `cp /bootfs/athanor/cat /data/bin/cat2` puts a program on the data volume, where `rc` finds it (rc(1)).
+A manifest mounts the tree where a program wants it; the base test mounts it at `/bootfs`, so `cp /bootfs/bin/cat /data/bin/cat` puts a program on the data volume, where `rc` runs it by its path (rc(1)); and `/bin` is its `bin/`, mounted there for rc's scripts.
 Its own manifest is
 
 ```text

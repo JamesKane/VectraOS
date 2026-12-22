@@ -118,6 +118,21 @@ import TDNative
     }
   }
 
+  /// What was written to it and the child never read (a descriptor the
+  /// child reads), and whether its end was among it, once: for a child that has ended, or has closed it. A
+  /// slot it read only part of comes back whole; nothing is to be written
+  /// after this.
+  public func takeBack() -> (bytes: [UInt8], ended: Bool) {
+    let size = Int(TD_STDIO_RING_SIZE)
+    guard childReads, !ring.broken,
+      var its = unsafe NativeRing(attaching: mapping.address, size: size, producer: false, slotSize: Int(TD_STDIO_SLOT_SIZE),
+                                  format: TD_STDIO_FORMAT, flags: RingLayout.byteStream)
+    else { return ([], false) }
+    var buffer = [UInt8](repeating: 0, count: size)
+    let (got, ended, _) = unsafe buffer.withUnsafeMutableBytes { unsafe its.read(bytes: $0.baseAddress!, max: size) }
+    return (Array(buffer[..<got]), ended)
+  }
+
   /// What the child wrote next (a descriptor it writes), up to `max`
   /// bytes, waiting until some come (`timedOut` at `deadline`): empty at
   /// its end, or once the child has gone and what it wrote has been read.

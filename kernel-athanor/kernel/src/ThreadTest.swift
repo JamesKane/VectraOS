@@ -72,13 +72,10 @@ func threadSelfTest() {
 /// The interrupt taken at EL0: the timer ends the slice; anything else is acknowledged and ignored.
 @_cdecl("kernel_irq_lower")
 public func kernelIrqLower(_ frame: UnsafeMutablePointer<UInt64>, _ esr: UInt64, _ disr: UInt64) {
-    let id = arch_gic_ack()
+    let id = takeInterrupt()                                                       // a wired interrupt or a message has fired its Line by now
     warmCheck()                                                                    // a warm boot asked for: this core goes off, or (core 0) becomes the new kernel
     let line = id >= 32 && (id < 1020 || id >= itsFirstLpi)
-    if line {                                                                      // a wired interrupt or a message: a Line's event
-        lineInterrupt(id)
-        guard abiMode == 3 else { return }                                         // in a thread: a waiter it woke here may outrank it, as a kick
-    }
+    if line { guard abiMode == 3 else { return } }                                 // in a thread: a waiter it woke here may outrank it, as a kick
     if abiMode == 3, disr >> 31 & 1 != 0 { unsafe serrorTrap(frame, syndrome: deferredSError(disr)) }   // an SError deferred at entry: the interrupted thread's fault first
     let core = Int(arch_core_index())
     if line || id < 16, abiMode == 3 {                                             // another core's kick (an SGI), or a Line's wake here: the kernel looks again at what runs here
