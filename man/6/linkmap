@@ -1,6 +1,6 @@
 page linkmap 6
 summary a linked program's record of its libraries, and how it is loaded
-src kernel/include/processargs.h user/lib/loader/Program.swift user/lib/loader/Linked.swift system/ld/lib/Link.swift system/ld/lib/Dynamic.swift system/sys/api/Startup.swift system/sys/floor/Start.swift system/sys/floor/Thread.swift
+src kernel/include/processargs.h user/lib/loader/Program.swift user/lib/loader/Segments.swift user/lib/loader/SharedCode.swift user/lib/loader/Linked.swift system/ld/lib/Link.swift system/ld/lib/Dynamic.swift system/sys/api/Startup.swift system/sys/floor/Start.swift system/sys/floor/Thread.swift
 keys shared library dynamic linking DT_NEEDED link map TLS initial-exec handover loader
 lang c
 
@@ -50,7 +50,18 @@ The program comes first, then each name it or a library needs, breadth first, ea
 A name `NAME` is the file `/lib/NAME` in the starter's namespace (for an app the launcher starts from the volume, bootfs's `lib/NAME`), which the starter gives as the program's entry's `libraries` (Node's `Namespace.libraries`, sys-process(2)); without it, `lib/NAME` in the bootfs image the program came from, as for the launcher's services.
 There is no search path.
 A namespace keeps each library it has opened, as bootfs's don't change, so a shell starting program after program opens each once.
-Each object is copied into a Memory of its own (mem_create, ath-mem(2)) and its segments mapped at a random place in the new process, each with the access its program header gives: none is both writable and executable.
+Each object goes to a random place in the new process, each segment with the access its program header gives: none is both writable and executable.
+The processes one starter loads from the boot image share what they never write:
+
+- An object's code, a program's or a library's, is one Memory (mem_create, ath-mem(2)), filled the first time the object is loaded and mapped read and execute into every process that runs it.
+  Before any process runs it, the starter unmaps the view it filled it through and closes the handle that could write it; it keeps one that maps the code read and execute only, and gives the process none.
+  No process, the starter among them, can make the code writable again: `vm_protect` and `vm_map` refuse it with `ATH_NO_RIGHTS` (ath-vm(2)).
+  The starter keeps the code for as long as it runs, by the file's place in the image and its build ID.
+- An object's other read-only segments are the boot image's own pages, mapped read only.
+- From an object's first writable segment on, each process has a copy of its own, which cannot be mapped executable: its data, and what relocation writes.
+
+An object is refused if its code lies after its data, if a read-only segment is longer than its bytes in the file, or if a relocation would write outside the pages that are the process's own.
+Once its services have started the launcher logs how much is shared (launcher(8)).
 A program with a thread pointer has it set when its first thread is made.
 
 The libraries make no promise of a stable interface from one build to the next, so each object linked against libraries carries a note of each one's GNU build ID (vx-steps(1)'s `library-note`), and a library whose build ID differs from the one noted is refused before anything is bound.
@@ -95,5 +106,7 @@ When a program can't be linked, `Process.start` throws, and the starter prints `
 An object linked without the note is not checked.
 A program pushed to the launcher (vx-reload(1)) can't need libraries: it is in neither a bootfs image nor a namespace.
 An app installed on the volume (launcher(8)) finds bootfs's `lib/` only, and its builds' IDs must match, so a system update that changes the libraries leaves it refused: the launcher marks it `rebuild needed: libraries changed` and it is built again against the new system and installed again (vx-install(1)). It carries no libraries of its own, and nothing rebuilds it for the user.
-Every library is loaded and relocated again at each start, its writable pages copied: starting a Kit app takes milliseconds, a static program's tens of microseconds.
-The text of a library isn't shared: every process that uses one has its own copy.
+Every library is relocated again at each start, its writable pages copied: starting a Kit app takes milliseconds, a static program's tens of microseconds.
+Only processes with the same starter share code: two starters each have a copy.
+A program at fixed addresses (launcher(4)) shares nothing: each process has a copy of all of it.
+A process has at most 127 mappings, and an object takes about four, so a program with more than about 30 libraries can't be loaded.

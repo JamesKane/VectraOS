@@ -1,0 +1,6 @@
+# Two processes of one program, which share their code and libraries (user/test/linked/Shared.swift): this one, and linked-second.
+service linked-first
+program bin/linkedshare
+arg first
+log
+until

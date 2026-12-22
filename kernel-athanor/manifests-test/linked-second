@@ -1,0 +1,6 @@
+# The second process of linked-first's program: started after it, and ends after it.
+service linked-second
+program bin/linkedshare
+arg second
+log
+until

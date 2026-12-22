@@ -4,9 +4,10 @@ import Sys
 
 /// A PIE loaded into a new domain by the process that starts it (D124):
 /// the program and each DT_NEEDED name, breadth first, `lib/NAME` of the
-/// bootfs image it is in, each copied from its file once, linked in this
-/// process (system/ld's LinkSet) and mapped at a random place in the new
-/// domain (`Image`). Every symbol is bound before the program runs. A
+/// bootfs image it is in, each linked in this process (system/ld's LinkSet) and
+/// mapped at a random place in the new domain (`Image`): its code and its
+/// read-only data are every process's (`SharedCode`), the rest its own copy.
+/// Every symbol is bound before the program runs. A
 /// program that needs no library is a set of one, its relocations its own
 /// addresses. Then a stack as its PT_GNU_STACK asks, with the first
 /// thread's block and TLS at its top, and, for a program with libraries, a
@@ -28,11 +29,11 @@ public enum Program {
         (try? file.elfRead(UInt16.self, at: 16, else: ElfImage.Error("type"))) == ElfImage.Kind.pie.rawValue
     }
 
-    /// Loads the program `name` of `bootfs` into a new domain that holds
-    /// `authority`; its stack is `stackPages`, or what the program asks for
+    /// Loads the program `name` of `bootfs`, the image `shared` is of, into a
+    /// new domain that holds `authority`; its stack is `stackPages`, or what the program asks for
     /// if that is more. It can be told (`give`) and started like any other
     /// `Spawned`.
-    public static func load(_ bootfs: Bootfs, _ name: String, me: UInt64, sched: UInt64, authority: UInt64,
+    public static func load(_ bootfs: Bootfs, _ name: String, shared: SharedCode, me: UInt64, sched: UInt64, authority: UInt64,
                             stackPages: UInt64) throws(LoadFailure) -> Spawned {
         var place = try firstPlace()
         var set = LinkSet(machine: ElfImage.machine)
@@ -50,15 +51,17 @@ public enum Program {
             let elf: ElfImage
             do throws(ElfImage.Error) { elf = try ElfImage(parsing: file) } catch { throw LoadFailure("\(who): \(error.reason)") }
             guard elf.kind == .pie, let dynamic = elf.dynamic else { throw LoadFailure("\(who): not position independent") }
-            let image = try Image(who, elf, file: file, runs: place)
-            images.append(image)
             builds.append(notes(file))
+            let image = try Image(who, elf, bytes: file, file: found.offset, build: builds[builds.count - 1].buildID, runs: place,
+                                  shared: shared)
+            images.append(image)
             place = try nextPlace(after: place + elf.size)
             let bias = UInt(image.delta)
-            let object: DynamicObject
+            var object: DynamicObject
             do throws(LinkError) {
                 object = try DynamicObject(bias: bias, view: UInt(image.viewDelta), dynamicAt: UInt(dynamic), machine: ElfImage.machine)
             } catch { throw LoadFailure("\(who): \(describe(error))") }
+            object.writable = image.writableView
             var tls: LinkSet.TLS? = nil
             if let t = elf.tlsSegment {
                 tls = LinkSet.TLS(image: bias &+ UInt(t.vaddr), fileSize: Int(t.fileSize), size: Int(t.size), align: Int(t.align))
@@ -80,7 +83,8 @@ public enum Program {
         guard made.status == 0 else { throw LoadFailure("\(name): can't make its domain", Status(raw: made.status)) }
         let domain = made.r1
         do throws(LoadFailure) {
-            for i in images { try i.map(into: domain) }
+            for i in images { try i.map(into: domain, shared) }
+            shared.counts.processes += 1
             let record = images.count > 1 ? handover(set, images) : []
             let pages = max(stackPages, ((images[0].elf.stackSize ?? 0) + pageSize - 1) / pageSize)
             let stack = try makeStack(name, in: domain, pages: pages, record: record, threadArea: set.threadArea)
