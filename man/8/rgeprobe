@@ -1,6 +1,6 @@
 page rgeprobe 8
 summary bring up each Realtek RTL8126 and send a frame to itself through its loopback
-src kernel-athanor/user/programs/rgeprobe/Main.swift kernel-athanor/user/rge/Nic.swift kernel-athanor/user/rge/driverhost/Registers.swift drivers/net/rge/lib/Chip.swift drivers/net/rge/lib/RTL8126Code.swift
+src kernel-athanor/user/programs/rgeprobe/Main.swift kernel-athanor/user/programs/rgeprobe/Loopback.swift drivers/net/rge/lib/Chip.swift drivers/net/rge/lib/Rings.swift drivers/net/rge/lib/RTL8126Code.swift
 keys rge rtl8126 realtek ethernet nic loopback link mac probe test athanor
 
 # SYNOPSIS
@@ -12,7 +12,7 @@ rgeprobe
 # DESCRIPTION
 
 userboot starts rgeprobe after nvmeprobe(8) on every Athanor boot, and hands it each Realtek RTL8126 on the PCI bus (10ec:8126) and nothing else (pci(3)).
-It finds each one and brings it up with rge(3)'s chip code: out of out-of-band mode, the PHY powered, Realtek's code for the RTL8126_2 loaded where the chip does not hold it, the MAC configured over receive and transmit rings of 16 descriptors in memory the chip reaches through a Stream, and autonegotiation started.
+It finds each one and brings it up with rge(3)'s chip code and rings: out of out-of-band mode, the PHY powered, Realtek's code for the RTL8126_2 loaded where the chip does not hold it, the MAC configured over receive and transmit rings of 256 descriptors in memory the chip reaches through a Stream, and autonegotiation started.
 The chip's interrupts stay masked: rgeprobe polls its rings.
 For each chip it says:
 

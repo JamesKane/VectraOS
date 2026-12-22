@@ -12,6 +12,10 @@
 // its slot. A request larger than a chunk takes several slots and ends
 // when the last does; one that finds no slot free waits, in order.
 //
+// Whether the disk may be written is its caller's to say, once Identify has
+// named the controller. Until then, and for good where it says no, the
+// controller is sent only what reads or makes queues.
+//
 // A request past its deadline resets the controller (CC.EN off, its
 // queues made again) and fails everything outstanding. The queues' memory
 // is let go only once the controller is off.
@@ -26,6 +30,16 @@ import Node
 import Sd
 import Sys
 
+/// What a controller says it is (Identify, §5.15.2.2; VS, §3.1.2).
+public struct NvmeIdentity: Sendable {
+  /// Its PCI vendor. One that isn't the function's own means that its DMA
+  /// did not reach memory.
+  public var vendor: UInt16 = 0
+  public var model = "", serial = "", firmware = ""
+  /// Major << 16 | minor << 8 | tertiary.
+  public var version: UInt32 = 0
+}
+
 enum Nvme {
   static let pageSize = 4096
   static let slotBytes = 131072
@@ -33,13 +47,16 @@ enum Nvme {
   static let queueSize = 64
 
   enum Reg {
-    static let cap = 0x00, intMaskSet = 0x0C, intMaskClear = 0x10, cc = 0x14, csts = 0x1C
+    static let cap = 0x00, version = 0x08, intMaskSet = 0x0C, intMaskClear = 0x10, cc = 0x14, csts = 0x1C
     static let aqa = 0x24, asq = 0x28, acq = 0x30
   }
 
   enum Opcode {
     static let flush: UInt8 = 0x00, write: UInt8 = 0x01, read: UInt8 = 0x02
     static let createSQ: UInt8 = 0x01, createCQ: UInt8 = 0x05, identify: UInt8 = 0x06, setFeatures: UInt8 = 0x09
+    /// The admin commands a read-only controller is sent: none changes data
+    /// or what it keeps.
+    static func onlyReads(admin: UInt8) -> Bool { admin == identify || admin == createCQ || admin == createSQ }
   }
 
   /// A submission queue and its completion queue: their memory here and
@@ -120,7 +137,8 @@ enum Nvme {
     var admin: Queues
     var io: Queues
     var stride: Int
-    var model = "", serial = ""
+    var identity = NvmeIdentity()
+    var readOnly = true
     var namespace: UInt32 = 0
     var sectors: UInt64 = 0
     var sectorSize = 512
@@ -131,6 +149,7 @@ enum Nvme {
   /// An admin command, polled to its end (5 s at most).
   static func admin<R: RegisterFile>(_ regs: R, _ s: inout Setup, _ opcode: UInt8, nsid: UInt32 = 0,
                                      prp: UInt64 = 0, cdw10: UInt32 = 0, cdw11: UInt32 = 0) throws(Status) {
+    guard !s.readOnly || Opcode.onlyReads(admin: opcode) else { throw .notSupported }
     s.admin.submit(regs, stride: s.stride, opcode: opcode, id: 0, nsid: nsid, prp1: prp, cdw10: cdw10, cdw11: cdw11)
     var result: (id: UInt16, status: UInt16)?
     let answered = wait(5_000_000_000) {
@@ -170,7 +189,7 @@ enum Nvme {
   /// One I/O queue pair, its completions interrupting on vector 0.
   static func makeQueues<R: RegisterFile>(_ regs: R, _ s: inout Setup) throws(Status) {
     let entries = s.io.entries
-    try admin(regs, &s, Opcode.setFeatures, cdw10: 0x07, cdw11: 0)  // Number of Queues: one each
+    if !s.readOnly { try admin(regs, &s, Opcode.setFeatures, cdw10: 0x07, cdw11: 0) }  // Number of Queues: one each
     try admin(regs, &s, Opcode.createCQ, prp: s.io.completionsBus, cdw10: UInt32(entries - 1) << 16 | 1, cdw11: 2 | 1)
     try admin(regs, &s, Opcode.createSQ, prp: s.io.submissionsBus, cdw10: UInt32(entries - 1) << 16 | 1,
               cdw11: 1 << 16 | 1)
@@ -182,7 +201,7 @@ enum Nvme {
   /// `identify`, a page it reaches at `identifyBus`), and makes the I/O
   /// queue pair.
   static func setUp<R: RegisterFile>(_ regs: R, memory: DMAMemory, identify: UnsafeRawPointer,
-                                     identifyBus: UInt64) throws(Status) -> Setup {
+                                     identifyBus: UInt64, writable: (NvmeIdentity) -> Bool) throws(Status) -> Setup {
     let cap = regs.load64(Reg.cap)
     guard (cap >> 37) & 1 != 0 else { throw .notSupported }  // the NVM command set
     guard (cap >> 48) & 0xF == 0 else { throw .notSupported }  // 4 KiB pages allowed
@@ -200,12 +219,14 @@ enum Nvme {
     func text(_ at: Int, _ n: Int) -> String {
       var bytes = (0..<n).map { byte(at + $0) }
       while let last = bytes.last, last == 0x20 || last == 0 { bytes.removeLast() }
+      for i in bytes.indices where bytes[i] < 0x20 || bytes[i] > 0x7E { bytes[i] = 0x3F }
       return String(decoding: bytes, as: UTF8.self)
     }
     // Identify Controller: its model, serial, transfer limit and cache.
     try admin(regs, &s, Opcode.identify, prp: identifyBus, cdw10: 1)
-    s.serial = text(4, 20)
-    s.model = text(24, 40)
+    s.identity = NvmeIdentity(vendor: UInt16(byte(0)) | UInt16(byte(1)) << 8, model: text(24, 40), serial: text(4, 20),
+                              firmware: text(64, 8), version: regs.load32(Reg.version))
+    s.readOnly = !writable(s.identity)
     // MDTS is a power of two of pages, 0 for no limit; only one smaller
     // than a slot shortens it.
     let mdts = Int(byte(77))
@@ -233,9 +254,12 @@ enum Nvme {
   public let name = "nvme"
   public let sectors: UInt64
   public let sectorSize: Int
-  public let readOnly = false
-  public let model: String
-  public let serial: String
+  /// Its caller's `writable` said no: a write is `denied`, and a flush has
+  /// nothing to do.
+  public let readOnly: Bool
+  public let identity: NvmeIdentity
+  public var model: String { identity.model }
+  public var serial: String { identity.serial }
   public let namespace: UInt32
   /// The controller keeps a volatile write cache, which a flush empties.
   public let writeCache: Bool
@@ -253,7 +277,8 @@ enum Nvme {
   let memory: DMAMemory
   let lock = Lock()
   var io: Nvme.Queues
-  let slotsAddress: UInt, slotsBus: UInt64
+  /// Each slot's memory, an allocation of its own.
+  let slots: [(address: UInt, bus: UInt64)]
   let listsAddress: UInt, listsBus: UInt64
   var freeSlots: [Int]
   var under: [Piece?]
@@ -277,27 +302,32 @@ enum Nvme {
   }
 
   /// Takes the controller over BAR 0's registers (Nvme.setUp). A setup
-  /// that fails turns it off again before its memory is let go.
-  public init(_ regs: R, memory: DMAMemory) throws(Status) {
-    let slots = try unsafe memory.allocate(bytes: Nvme.slotCount * Nvme.slotBytes)
+  /// that fails turns it off again before its memory is let go. `writable`
+  /// says, from what the controller is, whether its disk may be written.
+  public init(_ regs: R, memory: DMAMemory, writable: (NvmeIdentity) -> Bool) throws(Status) {
+    var slots: [(address: UInt, bus: UInt64)] = []
+    for _ in 0..<Nvme.slotCount {
+      let region = try unsafe memory.allocate(bytes: Nvme.slotBytes)
+      slots.append(unsafe (UInt(bitPattern: region.pointer), region.bus))
+    }
     // A PRP list page a slot, and one more for Identify's data.
     let lists = try unsafe memory.allocate(bytes: (Nvme.slotCount + 1) * Nvme.pageSize)
     let identifyAt = Nvme.slotCount * Nvme.pageSize
     let s: Nvme.Setup
     do throws(Status) {
       s = try unsafe Nvme.setUp(regs, memory: memory, identify: unsafe UnsafeRawPointer(lists.pointer + identifyAt),
-                                identifyBus: unsafe lists.bus + UInt64(identifyAt))
+                                identifyBus: unsafe lists.bus + UInt64(identifyAt), writable: writable)
     } catch {
       if !Nvme.disable(regs) { unsafe Nvme.kept.append(memory) }
       throw error
     }
-    (slotsAddress, slotsBus) = unsafe (UInt(bitPattern: slots.pointer), slots.bus)
+    self.slots = slots
     (listsAddress, listsBus) = unsafe (UInt(bitPattern: lists.pointer), lists.bus)
     admin = s
     io = s.io
     stride = s.stride
-    model = s.model
-    serial = s.serial
+    identity = s.identity
+    readOnly = s.readOnly
     namespace = s.namespace
     sectors = s.sectors
     sectorSize = s.sectorSize
@@ -316,7 +346,7 @@ enum Nvme {
   }
 
   func slot(_ i: Int) -> UnsafeMutableRawPointer {
-    unsafe UnsafeMutableRawPointer(bitPattern: slotsAddress + UInt(i * Nvme.slotBytes))!
+    unsafe UnsafeMutableRawPointer(bitPattern: slots[i].address)!
   }
 
   // MARK: Disk
@@ -327,6 +357,7 @@ enum Nvme {
     guard data.count % sectorSize == 0, sector <= sectors, count <= sectors - sector, count > 0 else {
       return done(data.count == 0 ? nil : .invalid)
     }
+    if op == .write && readOnly { return done(.denied) }
     let pieces = (data.count + chunk - 1) / chunk
     let request = Request(pieces, done)
     var all: [Piece] = []
@@ -346,9 +377,9 @@ enum Nvme {
   }
 
   /// FLUSH where the controller keeps a volatile write cache; without one,
-  /// a write is durable when done.
+  /// a write is durable when done, and a read-only disk has none.
   public func flush(done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) {
-    guard writeCache else { return done(nil) }
+    guard writeCache, !readOnly else { return done(nil) }
     let request = Request(1, done)
     let gone = lock.withLock { () -> Bool in
       if dead { return true }
@@ -367,7 +398,8 @@ enum Nvme {
   /// (the slot's first page, then its second or a list of the rest), and
   /// the command, whose id is the slot.
   func send(_ piece: Piece, in i: Int) {
-    let bus = slotsBus + UInt64(i * Nvme.slotBytes)
+    precondition(!readOnly || piece.opcode == Nvme.Opcode.read)
+    let bus = slots[i].bus
     var prp1: UInt64 = 0, prp2: UInt64 = 0, cdw10: UInt32 = 0, cdw11: UInt32 = 0, cdw12: UInt32 = 0
     if let data = piece.data {
       if piece.opcode == Nvme.Opcode.write {
@@ -446,6 +478,33 @@ enum Nvme {
       }
       dead = !off || !restart()
       Log.warning("nvme: \(model): reset\(dead ? " failed: the disk is gone" : "")")
+    }
+    for r in ended { r.done(r.failure) }
+  }
+
+  /// A normal shutdown (§7.6.2: CC.SHN, CSTS.SHST waited for), then the
+  /// controller off, reaching no memory. What was outstanding fails, and
+  /// so does every request after.
+  public func shutDown() {
+    var ended: [Request] = []
+    lock.withLock {
+      guard !dead else { return }
+      dead = true
+      regs.store32(Nvme.Reg.cc, regs.load32(Nvme.Reg.cc) & ~(3 << 14) | 1 << 14)
+      _ = Nvme.wait(Nvme.timeout(regs.load64(Nvme.Reg.cap))) { regs.load32(Nvme.Reg.csts) >> 2 & 3 == 2 }
+      _ = Nvme.disable(regs)
+      var all = waiting
+      waiting = []
+      for i in under.indices {
+        guard let piece = under[i] else { continue }
+        under[i] = nil
+        all.append(piece)
+      }
+      for piece in all {
+        piece.request.failure = .io
+        piece.request.left -= 1
+        if piece.request.left == 0 { ended.append(piece.request) }
+      }
     }
     for r in ended { r.done(r.failure) }
   }

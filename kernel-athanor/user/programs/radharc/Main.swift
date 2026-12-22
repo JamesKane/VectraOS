@@ -2,7 +2,6 @@
 import IPC
 import Node
 import Radharc
-import PCI
 import Sys
 
 /// The latch thread: at the vblank after each change.
@@ -44,7 +43,6 @@ func radharcMain(_ started: Startup) throws(Status) {
   guard let granted = Framebuffer.granted(started) else { throw Status.invalid }
   let fb = granted.framebuffer
   let at = try Framebuffer.map(fb, granted.window)
-  let inputBus = try? PCIBus(granted: started)
   let out = unsafe FramebufferOut(UnsafeMutableRawPointer(bitPattern: UInt(at))!, stride: Int(fb.stride), swap: fb.bgr)
   let state = State(width: Int(fb.width), height: Int(fb.height), framebuffer: out, work: try Counter.create())
   state.lock.withLock {
@@ -81,7 +79,7 @@ func radharcMain(_ started: Startup) throws(Status) {
   let grants = ["prompt", "chooser", "layout", "shortcuts", "capture", "clipboard", "lock", "shell", "manage"]
   guard let kit = try? KeyboardKit() else { throw Status.noMemory }
   state.kit = kit
-  let inputs = startInput(state, kit, inputBus)
+  let inputs = startInput(state, kit)
   _ = try Thread.spawn { runRepeat(state, kit) }
   // Settings: workspaces, the lock and the scale as kept, the theme Settings hold, the desk worker, the keyboard's repeat and layout, the grants followed.
   state.desk.ns = ns

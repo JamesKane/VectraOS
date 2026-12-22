@@ -1,44 +1,71 @@
-// [BM] blkprobe: finds the data disk (the last virtio block function), writes a pattern across sectors and reads it back through a virtqueue,
-// device addresses from a Stream and completions from the device's interrupt as a Line event. A machine with no virtio disk skips it, saying so.
-// It holds only what userboot, its bus manager, handed it (pci(3)), and checks that it can reach nothing else.
-import PCI
+// [BM] blkprobe: finds the data disk (the last virtio block function), writes a pattern across sectors and reads it back through a virtqueue
+// (drivers/block/virtio-blk/lib), device addresses from a Stream and completions from the device's interrupt as a Line event. A machine with no
+// virtio disk skips it, saying so. It holds only what userboot, its bus manager, handed it (pci(3)), and checks that it can reach nothing else.
+import DriverHost
+import Node
+import Sd
 import Sys
+import Virtio
 import VirtioBlk
 
+/// How a request ended.
+final class Answer: @unchecked Sendable {
+    var ended = false
+    var failure: NodeIPC.NodeError? = nil
+}
+
 func run(_ started: Startup) throws(Status) -> UInt64 {
-    let pci = try PCIBus(granted: started)
-    var chosen: PCIFunction? = nil
-    for f in pci.functions where VirtioBlk.isBlock(f) { chosen = f }
+    let handed = DeviceResources.functions
+    var chosen: GrantedFunction? = nil
+    for f in handed where f.vendor == 0x1af4 && (f.device == 0x1042 || f.device == 0x1001) { chosen = f }
     guard let f = chosen else { Log.write("athanor: blkprobe: skipped, no virtio-blk\n"); return 0 }
-    guard pci.confined(f) else { return 10 }
-    Log.write("athanor: blkprobe: handed " + String(pci.functions.count) + " functions: the root lease refused, its windows mint nothing, map nothing past its own pages\n")
-    let disk = try VirtioBlk(bus: pci, function: f)
+    var resources = DeviceResources(f)
+    guard resources.confined() else { return 10 }
+    Log.write("athanor: blkprobe: handed " + String(handed.count) + " functions: the root lease refused, its windows mint nothing, map nothing past its own pages\n")
+    guard let stream = resources.takeBTI() else { return 11 }
+    let pci = try PCIDevice(resources)
+    let irq = try pci.interrupt(resources)
+    guard let notify = pci.notify, let isr = pci.isr else { return 12 }
+    let disk = try VirtioDisk(device: pci.device, notify: notify, multiplier: pci.notifyMultiplier, memory: PinnedMemory(bti: stream), vector: irq.vector)
     Log.write("athanor: blkprobe: virtio-blk at " + f.place + ", " + String(disk.sectors) + " sectors\n")
     guard !disk.readOnly, disk.sectors >= 64 else { return 2 }
-    let page = try Memory.create(pages: 1, eager: true)
-    let at = try Memory.map(page, length: 4096, Prot.read | Prot.write)
-    guard let p = unsafe UnsafeMutableRawPointer(bitPattern: UInt(at)) else { return 3 }
-    var round: UInt64 = 0
-    while round < 3 {
-        let sector: UInt64 = disk.sectors / 2 + round * 17            // the middle of the disk: the volume on it is taisced's
-        var k: UInt64 = 0
-        while k < 4096 { store8(at + k, (k &* 7 &+ round &* 31 &+ 1) & 0xff); k += 1 }
-        try disk.write(sector: sector, count: 8, from: p)
-        k = 0
-        while k < 4096 { store8(at + k, 0); k += 1 }
-        try disk.read(sector: sector, count: 8, into: p)
-        k = 0
-        while k < 4096 { if load8(at + k) != (k &* 7 &+ round &* 31 &+ 1) & 0xff { return 4 + round }; k += 1 }
-        round += 1
+    let port = try InterruptPort(try irq.handle.duplicate(.inspect | .wait))
+    var interrupts = 0
+    // A request, its interrupts taken here until it has ended.
+    func wait(_ body: (Answer) -> Void) throws(Status) -> Bool {
+        let answer = Answer()
+        body(answer)
+        while !answer.ended {
+            _ = try port.wait(deadline: Clock.monotonic() + 30_000_000_000)
+            interrupts += 1
+            if !irq.msix { _ = isr.read(0, width: 1) }
+            try port.ack()
+            disk.serviceInterrupt()
+        }
+        return answer.failure == nil
     }
-    try disk.flush()
-    guard disk.interrupts >= 7 else { return 8 }
+    let size = 4096
+    guard let p = unsafe malloc(size) else { return 3 }
+    let buffer = unsafe UnsafeMutableRawBufferPointer(start: p, count: size)
+    func transfer(_ op: SdOp, _ sector: UInt64) throws(Status) -> Bool {
+        try wait { a in disk.start(op, sector: sector, unsafe SectorBuffer(buffer)) { a.failure = $0; a.ended = true } }
+    }
+    for round in 0..<3 {
+        let sector = disk.sectors / 2 + UInt64(round * 17)            // the middle of the disk: the volume on it is taisced's
+        for k in 0..<size { unsafe buffer[k] = UInt8(truncatingIfNeeded: k &* 7 &+ round &* 31 &+ 1) }
+        guard try transfer(.write, sector) else { return 13 }
+        for k in 0..<size { unsafe buffer[k] = 0 }
+        guard try transfer(.read, sector) else { return 14 }
+        for k in 0..<size { if unsafe buffer[k] != UInt8(truncatingIfNeeded: k &* 7 &+ round &* 31 &+ 1) { return 4 + UInt64(round) } }
+    }
+    guard try wait({ a in disk.flush { a.failure = $0; a.ended = true } }) else { return 15 }
+    guard interrupts >= 7 else { return 8 }
     var how = " by INTx"
-    if disk.message {                                                                        // MSI-X: taken on the core the kernel steered it to
-        guard disk.lastCore == disk.steeredCore else { return 9 }
-        how = " by MSI-X on core " + String(disk.steeredCore) + ", as steered"
+    if case .message(let msix, _, let core) = f.interrupt {                                  // taken on the core the kernel steered it to
+        guard try Line.detail(irq.handle).core == core else { return 9 }
+        how = (msix ? " by MSI-X on core " : " by MSI on core ") + String(core) + ", as steered"
     }
-    Log.write("athanor: blkprobe: wrote and read back 3 runs of 4 KiB through the virtqueue, " + String(disk.interrupts) + " interrupts" + how + "\n")
+    Log.write("athanor: blkprobe: wrote and read back 3 runs of 4 KiB through the virtqueue, " + String(interrupts) + " interrupts" + how + "\n")
     return 0
 }
 
