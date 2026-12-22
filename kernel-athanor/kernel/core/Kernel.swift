@@ -105,12 +105,13 @@ enum Kernel {
             Scheduler.leave(core, requeue: true, ticks: Thread.slice(cur))
             return switchTo(core, frame: frame)
         case .fault(let address, let write, let translation, let syndrome):
-            if translation, Domain.fault(Thread.domain(cur), address & ~4095, want: write ? .write : .read) { return .resume }
+            let dom = Thread.domain(cur)
+            let found: Domain.Touch = translation ? Domain.touch(dom, address & ~4095, want: write ? .write : .read) : .none
+            if case .filled = found { return .resume }
             count(34)
             copy(from: frame, to: Thread.registers(cur))                                          // the registers a handler reads and changes
             var delivered = false
-            let dom = Thread.domain(cur)
-            switch translation ? Domain.classify(dom, address & ~4095, want: write ? .write : .read) : .none {
+            switch found {
             case .bus:
                 delivered = Ipc.fault(me: cur, core: core, translation: true, write: write, address: address, syndrome: syndrome, kind: 3)
             case .page(let index, let generation, let badge, let page):
@@ -119,7 +120,7 @@ enum Kernel {
                                           pager: (index, generation, badge, page))
                 }
                 if !delivered { delivered = Ipc.fault(me: cur, core: core, translation: true, write: write, address: address, syndrome: syndrome, kind: 3) }
-            case .none:
+            case .none, .filled:
                 delivered = Ipc.fault(me: cur, core: core, translation: translation, write: write, address: address, syndrome: syndrome)
             }
             if delivered {

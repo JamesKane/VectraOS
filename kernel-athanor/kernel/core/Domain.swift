@@ -504,47 +504,43 @@ enum Domain {
         }
     }
 
-    enum Missing { case none, bus, page(index: UInt64, generation: UInt64, badge: UInt64, page: UInt64) }
-
-    /// After a fault that `fault` did not fill: past the end of a resizable object it is a bus error; a hole in a Paged object is a request to its pager.
-    static func classify(_ rec: UInt64, _ va: UInt64, want: Access) -> Missing {
-        lock(rec); defer { unlock(rec) }
-        guard let f = find(rec, va) else { return .none }
-        let m = f.mapping
-        guard m.access.bits & want.bits == want.bits, !m.access.isDevice else { return .none }
-        let flags = MemoryObject.flags(m.header)
-        guard flags != 0 else { return .none }
-        let p = m.offset + ((va & ~(pageBytes - 1)) - m.va) / pageBytes
-        if p >= MemoryObject.size(m.header) { return .bus }
-        guard flags & MemoryObject.flagPaged != 0, MemoryObject.present(m.header, p) == 0, let pager = MemoryObject.pager(m.header) else { return .none }
-        return .page(index: pager.index, generation: pager.generation, badge: pager.badge, page: p)
-    }
-
     // MARK: faults
 
+    /// What a touch came to: the page is there now (`filled`); nothing the domain may use so is mapped there, or no frame is free (`none`); it is
+    /// past the end of a resizable object, a bus error (`bus`); or it is a hole in a paged one, a request to its pager (`page`). One answer,
+    /// found at one moment: a hole looked at again would be another question, which a supply or a resize meanwhile answers differently.
+    enum Touch { case filled, none, bus, page(index: UInt64, generation: UInt64, badge: UInt64, page: UInt64) }
+
     /// A touch of `va` that found no page mapped (or, for a write, a page without write access): makes the page present.
-    /// `want` is what the touch needs (`Access(bits: 0)`: nothing, an Eager object being mapped). `false`: nothing is mapped there,
-    /// the mapping does not allow it, or the frames ran out.
+    /// `want` is what the touch needs (`Access(bits: 0)`: nothing, an Eager object being mapped).
+    static func touch(_ rec: UInt64, _ va: UInt64, want: Access) -> Touch { lock(rec); defer { unlock(rec) }; return touchLocked(rec, va, want: want) }
+
     static func faultLocked(_ rec: UInt64, _ va: UInt64, want: Access) -> Bool {
-        guard let f = find(rec, va) else { return false }
+        if case .filled = touchLocked(rec, va, want: want) { return true }
+        return false
+    }
+
+    private static func touchLocked(_ rec: UInt64, _ va: UInt64, want: Access) -> Touch {
+        guard let f = find(rec, va) else { return .none }
         let m = f.mapping
-        guard m.access.bits & want.bits == want.bits else { return false }
+        guard m.access.bits & want.bits == want.bits else { return .none }
         let page = va & ~(pageBytes - 1)
         if m.access.isDevice {                                                                  // a window: the device's own page, no frame of ours
-            if Crucible.translate(root(rec), page) != nil { return true }
-            return Crucible.map(root(rec), page, (m.offset + (page - m.va) / pageBytes) << 12, m.access, tableFrame: { FrameTable.alloc() })
+            if Crucible.translate(root(rec), page) != nil { return .filled }
+            return Crucible.map(root(rec), page, (m.offset + (page - m.va) / pageBytes) << 12, m.access, tableFrame: { FrameTable.alloc() }) ? .filled : .none
         }
-        let flags = MemoryObject.flags(m.header)
-        if flags != 0 {                                                                           // resizable or paged: past the size, or a hole the pager fills, is not ours to fill
-            let p = m.offset + (page - m.va) / pageBytes
-            if p >= MemoryObject.size(m.header) { return false }
-            if flags & MemoryObject.flagPaged != 0, MemoryObject.present(m.header, p) == 0 { return false }
+        let p = m.offset + (page - m.va) / pageBytes
+        switch MemoryObject.touch(m.header, p) {
+        case .past: return .bus
+        case .hole:
+            guard let pager = MemoryObject.pager(m.header) else { return .none }
+            return .page(index: pager.index, generation: pager.generation, badge: pager.badge, page: p)
+        case .noFrame: return .none
+        case .frame(let frame):
+            if Crucible.translate(root(rec), page) != nil { return .filled }                     // another core filled it first: the access was checked above, retry
+            guard Crucible.map(root(rec), page, UInt64(frame) << 12, m.access, tableFrame: { FrameTable.alloc() }) else { return .none }
+            CoreFrames.addMapRef(frame)
+            return .filled
         }
-        let frame = MemoryObject.fill(m.header, m.offset + (page - m.va) / pageBytes)      // a hole is filled with a zeroed page
-        guard frame != 0 else { return false }
-        if Crucible.translate(root(rec), page) != nil { return true }                        // another core filled it first: the access was checked above, retry
-        guard Crucible.map(root(rec), page, UInt64(frame) << 12, m.access, tableFrame: { FrameTable.alloc() }) else { return false }
-        CoreFrames.addMapRef(frame)
-        return true
     }
 }
