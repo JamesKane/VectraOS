@@ -245,6 +245,8 @@ while in_time; do
   sleep 0.1
 done
 [ -f "$work/link.err" ] && { echo "link out: $(head -c 30000 "$work/link.out" 2>/dev/null | tr "\n" "|")"; echo "link err: $(head -c 30000 "$work/link.err" | tr "\n" "|")"; }
+# A check that failed is said first: its program ends without the line waited for, which alone reads as a boot that ran out of time.
+tr -d '\r' <"$log" | grep -aE '(^|: )FAILED: |checks? passed, [0-9]+ FAILED' | head -20 | sed 's/^/FAILED CHECK: /'
 echo "FAIL: not every pattern appeared in ${limit}s; missing (none listed: they came as the limit passed):"
 for p in "$@"; do
   case "$p" in
