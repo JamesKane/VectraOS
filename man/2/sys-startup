@@ -64,6 +64,7 @@ A program built without the floor calls `Startup.run` first, which reads the blo
 `take` returns the handle given with an info word, the caller's from then on, or nil if there was none or it was taken; a type alone names argument 0.
 `infos` lists the info words of the handles not yet taken.
 An `nsDir` handle is a service that serves Node, mounted at the path its argument indexes in `names`: the program's namespace, which `Namespace.process` is.
+An `fd` is part of a descriptor and `status` the page the program says why it ended on; the parent adds both with `ChildStdio` and `ExitString` (sys-stdio(2)), and the floor takes them.
 An `export` is the end the program serves its own tree on, a `srvBoard` its session's board, and an `nsReconnect` where a mount is opened again once its service has restarted.
 `Startup()` is an empty one, which `add` puts handles in.
 The `pci` handle types and `framebuffer` are what the bus manager hands a driver (pci(3), sys-hardware(2)).
@@ -77,4 +78,4 @@ The block is little-endian: a header of twelve 32-bit words (the magic `ATHS`, v
 
 # SEE ALSO
 
-sys-process(2), sys-domain(2), sys-hardware(2), pci(3)
+sys-process(2), sys-domain(2), sys-stdio(2), sys-hardware(2), pci(3)

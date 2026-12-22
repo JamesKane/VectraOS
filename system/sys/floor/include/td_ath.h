@@ -63,6 +63,29 @@ static inline uint64_t td_ath_vm_protect(uint64_t domain, uint64_t address, uint
   return td_ath(ATH_CALL_VM_PROTECT, domain, address, length, prot, 0, 0).status;
 }
 
+// signal_create, signal_raise, signal_wait: a deadline of 0 is none, and
+// TD_POLL doesn't wait (ATH_WOULD_BLOCK if no bit of the mask is set). A
+// wait takes the bits it returns.
+enum : uint64_t { TD_POLL = 1 };
+static inline td_ath_result_t td_ath_signal_create(void) { return td_ath(ATH_CALL_SIGNAL_CREATE, 0, 0, 0, 0, 0, 0); }
+static inline uint64_t td_ath_signal_raise(uint64_t signal, uint64_t bits) {
+  return td_ath(ATH_CALL_SIGNAL_RAISE, signal, bits, 0, 0, 0, 0).status;
+}
+static inline td_ath_result_t td_ath_signal_wait(uint64_t signal, uint64_t mask, uint64_t deadline) {
+  return td_ath(ATH_CALL_SIGNAL_WAIT, signal, mask, deadline, 0, 0, 0);
+}
+// doorbell's RING: raises the bits the doorbell was made with.
+static inline uint64_t td_ath_doorbell_ring(uint64_t doorbell) {
+  return td_ath(ATH_CALL_DOORBELL, 1, doorbell, 0, 0, 0, 0).status;
+}
+
+// Whether `memory` is a Memory of at least `pages` pages that whoever gave
+// it can't take away (resizable) or never fill (paged): one to map.
+static inline bool td_ath_mem_whole(uint64_t memory, uint64_t pages) {
+  td_ath_result_t r = td_ath(ATH_CALL_CAP_INFO, memory, 0, 0, 0, 0, 0);
+  return r.status == ATH_OK && r.r1 == ATH_KIND_MEMORY && (r.r3 >> 60 & 3) == 0 && (r.r3 << 4 >> 4) >= pages;
+}
+
 // addr_wait: a deadline of 0 is none.
 static inline uint64_t td_ath_addr_wait(const uint32_t *word, uint32_t expected, uint64_t deadline) {
   return td_ath(ATH_CALL_ADDR_WAIT, (uint64_t)(uintptr_t)word, expected, deadline, 0, 0, 0).status;

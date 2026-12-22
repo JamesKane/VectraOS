@@ -14,6 +14,7 @@
 /// The numbers the conversions set (errno.h's, Linux's values, which Darwin's EINVAL and ERANGE share).
 enum Errno {
   static let invalid: Int32 = 22  // EINVAL
+  static let brokenPipe: Int32 = 32  // EPIPE
   static let range: Int32 = 34  // ERANGE
   static let overflow: Int32 = 75  // EOVERFLOW
 

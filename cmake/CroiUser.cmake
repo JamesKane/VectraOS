@@ -79,6 +79,7 @@ function(croi_user_floor)
   set(_libc ${PROJECT_SOURCE_DIR}/system/libc)
   set(_c_sources
     ${CROI_FLOOR_DIR}/runtime.c
+    ${CROI_FLOOR_DIR}/stdio.c
     ${PROJECT_SOURCE_DIR}/lib/rt/int128.c
     ${PROJECT_SOURCE_DIR}/lib/rt/stack_protector.c)
   set(_entry ${CROI_FLOOR_DIR}/entry/${CROI_ARCH}.S)
@@ -562,17 +563,17 @@ function(croi_user_module_flags flags archives modules)
   set(${archives} "${_archives}" PARENT_SCOPE)
 endfunction()
 
-# croi_user_sys(): declares the modules programs built with SYS may import, once per tree, each after what it needs: Sys (system/sys: the
+# croi_user_sys(): declares the modules programs built with SYS may import, once per tree, each after what it needs: the one ring, Sys (system/sys: the
 # typed API over Athanor's calls, on the floor), IPC and Node over it, and the libraries of drivers, services and apps.
 function(croi_user_sys)
   # Sys: the ABI's values, and the API on the floor (backend/floor; backend/bare is for programs without it).
   croi_user_module(SysABI SWIFT system/sys/abi INCLUDES system/sys/abi/include)
+  croi_user_module(Ring UNMARKED SWIFT lib/ring/Ring)
   croi_user_module(Sys UNMARKED SWIFT system/sys/api system/sys/backend/native system/sys/backend/floor
                    SOURCES system/sys/backend/native/words.c system/sys/backend/native/call_${CROI_ARCH}.S)
-  # The trace's calls, which do nothing until Athanor has one to write to (system/trace is Croi's: its format and session); the one
-  # ring; IPC (system/ipc: the wire, and the runtime @IPCLibrary's code calls), and Node (the protocol, NodeTree, namespaces and /srv).
+  # The trace's calls, which do nothing until Athanor has one to write to (system/trace is Croi's: its format and
+  # session); IPC (system/ipc: the wire, and the runtime @IPCLibrary's code calls), and Node (the protocol, NodeTree, namespaces and /srv).
   croi_user_module(Trace SWIFT kernel-athanor/user/trace)
-  croi_user_module(Ring UNMARKED SWIFT lib/ring/Ring)
   croi_user_module(TraceFormat SWIFT system/trace/format)
   croi_user_module(TraceSession UNPORTED SWIFT system/trace/session)
   croi_user_module(IPCWire UNMARKED SWIFT system/ipc/wire)

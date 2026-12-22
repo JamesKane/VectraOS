@@ -94,11 +94,39 @@ public enum ProcessStart {
 }
 
 /// Ends the process with `code`: the handlers atexit and __cxa_atexit
-/// registered, last first, then stdout written out.
-public func exit(_ code: Int64) -> Never {
+/// registered, last first, then stdout written out, and each descriptor's
+/// end. A stdout whose reader has gone raises its note here too, so the
+/// process may end by that instead.
+public func exit(_ code: Int64) -> Never { unsafe finish(code, saying: nil, 0) }
+
+/// exit, with `length` bytes of `message` said last, to the status page.
+@unsafe func finish(_ code: Int64, saying message: UnsafePointer<CChar>?, _ length: Int) -> Never {
   td_run_exit_handlers()
-  Stdout.flush()
+  _ = Stdout.flush()
+  td_stdio_end()
+  if let message = unsafe message { unsafe say(message, length) }
   td_ath_domain_exit(td_runtime_domain, UInt64(bitPattern: code))
+}
+
+/// `length` bytes of `message` and a NUL to the status page the parent
+/// gave, if it did (TD_START_STATUS).
+@unsafe func say(_ message: UnsafePointer<CChar>, _ length: Int) {
+  guard let page = ProcessStart.take(TD_START_STATUS) else { return }
+  let mapped = td_ath_vm_map(td_runtime_domain, page, 0, 4096, 0, TD_PROT_READ | TD_PROT_WRITE)
+  if mapped.status == 0, let to = unsafe UnsafeMutablePointer<CChar>(bitPattern: UInt(mapped.r1)) {
+    for i in 0..<length { unsafe to[i] = message[i] }
+    unsafe to[length] = 0
+  }
+  _ = td_ath_close(page)
+}
+
+/// A process ended by a note it raised on itself (runtime.c's td_note): the
+/// note is its exit string, and nothing else is done.
+@c public func td_note_end(_ text: UnsafePointer<CChar>) -> Never {
+  var length = 0
+  while length < 127, unsafe text[length] != 0 { length += 1 }
+  unsafe say(text, length)
+  td_ath_domain_exit(td_runtime_domain, 1)
 }
 
 /// The startup block's words, bounds checked against its own length.
@@ -182,7 +210,7 @@ func needed(_ size: Int) -> UnsafeMutableRawPointer {
     let map = unsafe UnsafeRawPointer(bitPattern: UInt(link))!.load(as: croi_link_map_t.self)
     guard map.magic == UInt64(CROI_LINK_MAP_MAGIC), map.version == UInt64(CROI_LINK_MAP_VERSION) else {
       Stdout.write("floor: the program's record of its libraries is a version this floor doesn't know\n")
-      Stdout.flush()
+      _ = Stdout.flush()
       td_ath_domain_exit(td_runtime_domain, 127)
     }
     td_runtime_link_map = link
@@ -219,6 +247,8 @@ func needed(_ size: Int) -> UnsafeMutableRawPointer {
   unsafe ProcessStart.names = names
   ProcessStart.nameCount = nameCount
   unsafe LogLevel.read(environment: envp)
+  // Its descriptors, if the parent gave it any (D46): stdout and stdin on rings.
+  td_stdio_start()
 
   // The program's initializers (a full Swift runtime registers its metadata
   // from them), then its main.
@@ -271,15 +301,7 @@ func needed(_ size: Int) -> UnsafeMutableRawPointer {
   // "0" says success, whatever its digits: no page, so the parent reads "" as it
   // would of an exit 0, not a failure with a reason.
   if code == 0 { exit(0) }
-  if let page = ProcessStart.take(TD_START_STATUS) {
-    let mapped = td_ath_vm_map(td_runtime_domain, page, 0, 4096, 0, TD_PROT_READ | TD_PROT_WRITE)
-    if mapped.status == 0, let to = unsafe UnsafeMutablePointer<CChar>(bitPattern: UInt(mapped.r1)) {
-      for i in 0..<length { unsafe to[i] = m[i] }
-      unsafe to[length] = 0
-    }
-    _ = td_ath_close(page)
-  }
-  exit(code < 256 ? code : 1)
+  unsafe finish(code < 256 ? code : 1, saying: m, length)
 }
 @c public func td_startup_take(_ info: UInt32) -> UInt64 { ProcessStart.take(info) ?? 0 }
 @c public func td_startup_peek(_ info: UInt32) -> UInt64 { ProcessStart.peek(info) ?? 0 }

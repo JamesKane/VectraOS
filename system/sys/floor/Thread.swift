@@ -24,7 +24,7 @@
 //   0   self (amd64 reads %fs:0)
 //   8   the thread's trace ring (system/trace), 0 until it claims one
 //   16  Sys.ThreadSlot's word (libc's pthread record)
-//   24  reserved
+//   24  1 while the thread is in the note handler (runtime.c)
 //   40  the stack a floor thread unmaps as it exits (FloorThreads), or 0
 //   48  the word that is 1 once a floor thread runs no more (FloorThreads)
 //   56  reserved, to 64

@@ -66,7 +66,7 @@ A loader of its own makes a `Spawned` with `init`, from a domain it has filled: 
 
 # SEE ALSO
 
-ath-domain(2), sys-process(2), sys-startup(2), bootfs(6)
+ath-domain(2), sys-process(2), sys-startup(2), sys-stdio(2), bootfs(6)
 
 # BUGS
 

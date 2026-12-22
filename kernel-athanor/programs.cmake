@@ -20,7 +20,7 @@ if(_builtins)
   set(_suites ${PROJECT_SOURCE_DIR}/user/test/swift)
   croi_user_program(${_programs}/floortest PIE SOURCES ${_suites}/LibcSuite.c ${_suites}/LibcSuiteText.c ${_suites}/LibcReviewSuite.c
     SWIFT ${_suites}/FloorTest.swift ${_suites}/Check.swift ${_suites}/FloorSuite.swift ${_suites}/FloorReviewSuite.swift
-          ${_suites}/FutexSuite.swift ${_suites}/TimeSuite.swift ${_suites}/LibcSuite.swift ${_suites}/LibcReviewSuite.swift
+          ${_suites}/FutexSuite.swift ${_suites}/StdioSuite.swift ${_suites}/TimeSuite.swift ${_suites}/LibcSuite.swift ${_suites}/LibcReviewSuite.swift
     LIBS ${_builtins})
   list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/floortest)
   list(APPEND ATHANOR_PROGRAM_ENTRIES bin/floortest=${_programs}/floortest etc/manifests/floortest.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/floortest)
@@ -47,7 +47,7 @@ list(APPEND ATHANOR_PROGRAM_ENTRIES bin/linked-test=${_programs}/linked-test lib
 
 # Sys, IPC and Node on the floor, the whole suite in one program that runs as two services.
 set(_suites ${PROJECT_SOURCE_DIR}/user/test/swift)
-croi_user_program(${_programs}/systest PIE SYS IPC SWIFT ${_suites}/SysTest.swift ${_suites}/Check.swift ${_suites}/SysSuite.swift)
+croi_user_program(${_programs}/systest PIE SYS IPC SWIFT ${_suites}/SysTest.swift ${_suites}/Check.swift ${_suites}/SysSuite.swift ${_suites}/ChildSuite.swift)
 list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/systest)
 list(APPEND ATHANOR_PROGRAM_ENTRIES bin/systest=${_programs}/systest etc/manifests/sys-serve.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/sys-serve
      etc/manifests/sys-suite.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/sys-suite)
@@ -78,7 +78,7 @@ if(ATHANOR_QEMU)
   set(_shared "${_objects} objects \\([0-9]+ pages\\) mapped ${_mapped} times into ${_loaded} programs")
   set(_floor_lines "^linked-test: passed$" "^athanor: launcher: linked-test ended with 0$"
       "^linkedshare: first passed$" "^athanor: launcher: linked-first ended with 0$"
-      "^swift: sys passed$" "^athanor: launcher: sys-suite ended with 0$"
+      "^swift: sys passed$" "^swift: child passed$" "^athanor: launcher: sys-suite ended with 0$"
       "^linkedshare: second passed$" "^athanor: launcher: linked-second ended with 0$"
       "^athanor: launcher: shared: the code of ${_shared}, [1-9][0-9]* read-only pages from the image, [1-9][0-9]* frames spared; sealed$"
       "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
@@ -87,7 +87,7 @@ if(ATHANOR_QEMU)
   endif()
   if(_builtins)
     list(APPEND _floor_lines "^floor-hello: passed$" "^floor-hello: exit handler$" "^athanor: launcher: floor-hello ended with 0$"
-         "^swift: floor passed$" "^swift: floorreview passed$" "^swift: futex passed$" "^swift: time passed$" "^swift: libc passed$"
+         "^swift: floor passed$" "^swift: floorreview passed$" "^swift: futex passed$" "^swift: stdio passed$" "^swift: time passed$" "^swift: libc passed$"
          "^athanor: launcher: floortest ended with 0$")
   endif()
   add_test(NAME athanor-uefi-boot-floor

@@ -42,7 +42,7 @@ The thread ends when `body` returns (`thread_exit`).
 
 # SEE ALSO
 
-sys-startup(2), sys-domain(2), ath-thread(2), ath-domain(2)
+sys-startup(2), sys-domain(2), sys-stdio(2), ath-thread(2), ath-domain(2)
 
 # BUGS
 

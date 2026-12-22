@@ -86,7 +86,7 @@ There are the three standard streams, `stdin`, `stdout` and `stderr`, with file 
 
 The library keeps no buffer for output to the standard streams: writes to `stdout` and `stderr` go straight to the runtime, which gathers `stdout` by line.
 A process started with standard output and error rings writes to them.
-Any other writes `stdout` as the process's debuglog, one record for each line; a line of more than 216 bytes is split into records of that size, and a partial line stays in the library until its newline or until `fflush`, a write to `stderr`, a read of `stdin`, or `exit`.
+Any other writes `stdout` to the system log, one record for each line; a line of more than 216 bytes is split into records of that size, and a partial line stays in the library until its newline or until `fflush`, a write to `stderr`, a read of `stdin`, or `exit`.
 `stderr` is its own ring when the process has one for descriptor 2, and `stdout`'s output flushed at once otherwise.
 Writing to `stdin` fails with `EBADF`.
 
@@ -187,10 +187,15 @@ unistd(2), stdlib(2), string(2), fcntl(2), stat(2), locale(2)
 
 # DIAGNOSTICS
 
-`fclose` of a standard stream flushes it and returns 0; the stream stays open.
+`fclose` of a standard stream flushes it and returns what `fflush` does; the stream stays open.
+A write to `stdout` or `stderr` whose reader has gone (a pipeline's next program has ended, say) sends the process the note `sys: write on closed pipe` (note(2)), which ends it, silently, with that text as its exit string.
+In a program whose note handler takes the note, the write fails with `EPIPE` and sets the error indicator.
+The output `exit` writes out is a write like any other.
 `fclose`, `fflush` and the writes return `EOF` (or a short count) and set the error indicator when the descriptor's write fails.
 
 # BUGS
+
+There are no signals, so there is no `SIGPIPE` to ignore: a C program that wants `EPIPE` for a write whose reader has gone sets a note handler, `td_notify` of `td_floor.h`.
 
 `fprintf` and `vfprintf` on `stderr` write through `stdout`'s path, not `stderr`'s: the text appears with standard output, buffered to the end of the line, and does not go to the stderr ring.
 `fputs`, `fwrite` and `fputc` on `stderr` do go to it.

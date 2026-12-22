@@ -83,6 +83,36 @@ public struct StartupBuilder {
     }
 }
 
+/// A child's exit string, Plan 9's exits (D72): a page given in its startup
+/// (`HandleType.status`), which the child's td_exits writes as it ends,
+/// NUL-terminated, and a note it dies of too; the parent reads it once the
+/// child has ended.
+public struct ExitString: ~Copyable {
+    /// Its longest, with its NUL (Plan 9's ERRMAX).
+    public static var max: Int { 128 }
+    let page: Handle
+
+    /// A page for `child`, which `block` starts.
+    public init(for child: Spawned, in block: inout StartupBuilder) throws(Status) {
+        let page = try Memory.create(pages: 1)
+        block.add(HandleType.status, raw: try child.give(page.raw, rights: (Rights.mapRead | Rights.mapWrite).bits))
+        self.page = page
+    }
+
+    /// What the child said: "" if it said nothing (or isn't done).
+    public func read() -> String {
+        guard let at = try? Memory.map(page, length: 4096, Prot.read) else { return "" }
+        defer { try? Memory.unmap(at, length: 4096) }
+        var bytes: [UInt8] = []
+        while bytes.count < Self.max {
+            let b = UInt8(truncatingIfNeeded: load8(at + UInt64(bytes.count)))
+            if b == 0 { break }
+            bytes.append(b)
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+}
+
 /// What this program was started with: its arguments, environment and
 /// names, and the handles its parent gave it: `Startup.current`. On the
 /// floor (system/sys/floor) that is the floor's, which read the block

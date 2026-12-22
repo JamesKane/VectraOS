@@ -5,7 +5,7 @@
 // `_start` reads the bootstrap message, keeps its handles
 // (td_startup_take), and calls `main(argc, argv)`; returning from main
 // exits the process. stdout (putchar, td_stdout_write) goes to
-// the debuglog handed over as fd 1, if there is one.
+// fd 1's ring (td_stdio.h), or to the console.
 
 #pragma once
 

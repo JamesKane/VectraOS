@@ -60,6 +60,7 @@ int64_t td_utc_now(void);
 // HandleType, system/sys/api/Startup.swift, has them all). TD_START_LINK_MAP's
 // value is the record's address, not a handle.
 enum : uint32_t {
+  TD_START_FD = 1,  // stdio.c's, whose argument is td_stdio_arg's
   TD_START_STATUS = 4,
   TD_START_DOMAIN = 6,
   TD_START_SCHED = 7,
@@ -74,6 +75,19 @@ enum : uint8_t {
   TD_LOG_WARNING = 0x40,
   TD_LOG_ERROR = 0x50,
 };
+
+// Raises the note `text` on the calling thread, as the kernel does in Plan 9
+// for what a program did itself: its handler (td_floor.h's td_notify) is
+// called, and td_note returns if it takes the note. Without a handler, or
+// if it doesn't, the process ends there, with the note as its exit string:
+// no exit handler runs, nothing buffered is written and nothing is said.
+// In a handler, on that thread, a further note is dropped: what raised it
+// has only failed.
+void td_note(const char *text);
+// The note of a write whose reader has gone.
+void td_closed_pipe(void);
+// The end of a process by a note (Start.swift).
+[[noreturn]] void td_note_end(const char *text);
 
 // What td_futex_wait returns besides 0 (td_floor.h).
 enum : int32_t { TD_BAD_STATE = -20, TD_TIMED_OUT = -21, TD_BAD_ADDRESS = -10, TD_NO_MEMORY = -4 };

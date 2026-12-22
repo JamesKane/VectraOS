@@ -95,8 +95,9 @@ import TDStdioShim
   }
 }
 
-/// A stream's sink: gathered a little, then written to stdout.
+/// A stream's sink: gathered a little, then written to stdout, until that fails.
 struct StreamSink: FormatSink {
+  var failed = false
   var chunk = InlineArray<128, UInt8>(repeating: 0)
   var n = 0
   mutating func put(_ byte: UInt8) {
@@ -106,7 +107,7 @@ struct StreamSink: FormatSink {
   }
   mutating func flush() {
     guard n > 0 else { return }
-    withUnsafePointer(to: &chunk) { p in unsafe td_stdout_write(UnsafeRawPointer(p), n) }
+    if !failed { failed = unsafe withUnsafePointer(to: &chunk) { p in unsafe !td_stdout_write(UnsafeRawPointer(p), n) } }
     n = 0
   }
 }
@@ -129,6 +130,10 @@ struct StreamSink: FormatSink {
   var sink = StreamSink()
   let n = unsafe format(UnsafeRawPointer(fmt).assumingMemoryBound(to: UInt8.self), &args, &sink)
   sink.flush()
+  guard !sink.failed else {
+    Errno.set(Errno.brokenPipe)
+    return -1
+  }
   return printfResult(n)
 }
 

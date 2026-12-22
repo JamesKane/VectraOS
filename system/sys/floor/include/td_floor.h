@@ -27,6 +27,12 @@ __attribute__((__noreturn__)) void td_exit(int64_t code);
 enum : uint64_t { TD_EXITS_MAX = 128 };  // Plan 9's ERRMAX
 __attribute__((__noreturn__)) void td_exits(const char *message);
 
+// The process's one note handler, for the notes it raises on itself
+// (`sys: write on closed pipe`): called with the note's text on the thread
+// that did what raised it, true if it takes the note and the process goes
+// on. False if there is one already.
+bool td_notify(bool (*handler)(const char *note));
+
 // The handle the process was started with whose info in the startup block
 // is `info` (its type, and its argument << 16), the caller's from then on;
 // 0 if there was none or it was taken.
@@ -39,11 +45,14 @@ uint64_t td_startup_peek(uint32_t info);
 size_t td_startup_count(void);
 uint32_t td_startup_info(size_t i);
 
-// stdout's bytes, written as lines to the console (which takes them from a
-// process with the LOG authority alone), and what's buffered
-// written out (the floor's Stdout; stderr's writes flush).
-void td_stdout_write(const void *bytes, size_t n);
-void td_stdout_flush(void);
+// stdout's bytes, gathered into lines and written to fd 1's ring if the
+// process was given one (td_stdio.h), or else to the console (which takes
+// them from a process with the LOG authority alone), and what's buffered
+// written out (the floor's Stdout; stderr's writes flush). False if some
+// weren't written because their reader has gone, and a note handler took
+// the note.
+bool td_stdout_write(const void *bytes, size_t n);
+bool td_stdout_flush(void);
 // A line with a severity (0x10 trace, 0x20 debug, 0x30 info, 0x40 warning,
 // 0x50 error; Sys's Log, D209): the process's
 // level (LOG, from the launcher; INFO without one), whether a severity is
@@ -52,9 +61,9 @@ uint8_t td_log_level(void);
 void td_log_set_level(uint8_t severity);
 bool td_log_enabled(uint8_t severity);
 void td_log_write(uint8_t severity, const void *text, size_t n);
-// stderr's bytes (stdout's, flushed), and stdin's: none, so 0, its
-// end.
-void td_stderr_write(const void *bytes, size_t n);
+// stderr's bytes (to fd 2's ring if the process was given one, else
+// stdout's, flushed), and stdin's: fd 0's, or none, so 0, its end.
+bool td_stderr_write(const void *bytes, size_t n);
 ptrdiff_t td_stdin_read(void *buffer, size_t n);
 
 // The program's arguments, kept for the process's life.
