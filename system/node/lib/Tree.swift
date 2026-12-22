@@ -196,6 +196,8 @@ final class Remote: @unchecked Sendable {
   let mappedBase: UnsafeMutableRawPointer?
   let writable: Bool
   let growable: Bool
+  /// A device's pages (`init(window:)`), given to read and write.
+  var isWindow = false
   let lock = Lock()
   /// A growable file's length.
   var length: UInt64
@@ -217,6 +219,21 @@ final class Remote: @unchecked Sendable {
     writable = false
     growable = false
   }
+
+#if hasFeature(Embedded)
+  /// A window over a device's pages: mapped by its clients only.
+  init(window: consuming Handle, size: UInt64) {
+    vmo = window
+    capacity = size
+    length = size
+    executable = false
+    mapped = nil
+    unsafe mappedBase = nil
+    writable = false
+    growable = false
+    isWindow = true
+  }
+#endif
 
   /// A writable one, which can't run: `size` bytes, or with `growable`,
   /// none yet and up to `size`.
@@ -268,6 +285,7 @@ final class Remote: @unchecked Sendable {
 
   /// Where its bytes are mapped: a writable file's mapping, or the view.
   func address() throws(NodeError) -> UnsafeMutableRawPointer {
+    if isWindow { throw .unsupported }
     if let m = unsafe mappedBase { return unsafe m }
     return unsafe try lock.withLock { () throws(NodeError) -> UnsafeMutableRawPointer in
       if let v = unsafe viewBase { return unsafe v }
@@ -322,6 +340,9 @@ final class Remote: @unchecked Sendable {
   func share(executable: Bool) throws(NodeError) -> NodeIPC.Memory {
     guard !executable || self.executable else { throw .denied }
     do throws(Status) {
+#if hasFeature(Embedded)
+      if isWindow { return NodeIPC.Memory(vmo: try vmo.duplicate(Rights.mapRead | Rights.mapWrite | Rights.inspect | Rights.grant), size: size) }
+#endif
       return NodeIPC.Memory(vmo: try NodeMemory.share(vmo, executable: executable), size: size)
     } catch {
       throw executable ? .denied : .io
@@ -511,6 +532,15 @@ public final class NodeTree: @unchecked Sendable {
   public func memory(_ path: String, _ vmo: consuming Handle, size: UInt64, executable: Bool) -> TreeNode {
     place(path, .memory(Backing(vmo, size: size, executable: executable)))
   }
+
+#if hasFeature(Embedded)
+  /// A device's pages, `window` over them, as memory its clients map to read
+  /// and write (the boot framebuffer). It has no bytes to read or write here.
+  @discardableResult
+  public func memory(_ path: String, window: consuming Handle, size: UInt64) -> TreeNode {
+    place(path, .memory(Backing(window: window, size: size)))
+  }
+#endif
 
   /// A file of `vmo`'s first `size` bytes that clients may write in place
   /// but not grow, nor run: a disk's (ramdisk(4)). Its memory is given
@@ -853,6 +883,11 @@ struct Session: NodeIPC.NodeHandler {
   mutating func run(_ ops: [NodeIPC.Op], open: Bool, ahead: Bool) -> NodeIPC.Reply {
     var results: [NodeIPC.Outcome] = []
     guard ops.count <= NodeIPC.maxOps else { return failed(results, 0, .tooManyOps) }
+    // This session's own node is another service's (a mount opened with no
+    // name past it): so is the batch, whether or not it walks.
+    if case .remote(let remote) = tree.locked({ node.detached ? nil : node.content }) {
+      return forward(ops, open: open, ahead: ahead, to: remote, at: node, after: results, qids: [], index: 0)
+    }
     var at = node
     for i in ops.indices {
       do throws(NodeError) {
