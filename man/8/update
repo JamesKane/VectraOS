@@ -1,6 +1,6 @@
 page update 8
 summary replace the installed system's loader, kernel, bootfs and command line on its ESP
-src kernel-athanor/user/programs/update/Main.swift kernel-athanor/user/programs/update/Update.swift system/update/lib/UpdatePlan.swift services/fatfs/esp.manifest lib/bootslot/BootSlot/BootSlot.swift kernel-athanor/manifests-test/linkd-slots kernel-athanor/manifests-test/autocommit boot/Loader/Slots.swift
+src system/update/Main.swift system/update/lib/UpdatePlan.swift lib/bootslot/BootSlot/BootSlot.swift services/fatfs/esp.manifest kernel-athanor/manifests-test/linkd-slots kernel-athanor/manifests-test/autocommit boot/Loader/Slots.swift
 keys update upgrade esp efi system partition installed loader kernel bootfs cmdline beside rename in place read back cpu vx update slot slots trial commit rollback a b boot good fallback tries
 
 # SYNOPSIS
@@ -18,7 +18,6 @@ update --slots
 `update` puts a new build of the installed system's files on the ESP it booted from.
 It runs in a cpu session (cpu(8)), where the ESP is at `/mnt/esp`, and the new files are the terminal's, at `/mnt/term/root`: `vx update` (vx-update(1)) is how a dev machine serves them and runs this.
 The ESP is there only in an image whose manifests start the `esp` service (fatfs(4)) and mount its volume at `/mnt/esp` and its tree at `/svc/esp` in the cpu link's namespace; the system install(8) installs does neither (BUGS).
-What `update` says goes to the terminal's `dev/cons`, or, without a terminal, to the system log.
 
 Each argument is <label>`=`<source>: <label> is one file of the installer's layout (install(8)), and <source> a file to read it from (rc(1) needs the argument in quotes, its `=` being an assignment):
 

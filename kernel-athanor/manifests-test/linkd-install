@@ -12,3 +12,5 @@ mount /bootfs bootfs
 mount /bin bootfs/bin
 launcher
 machine
+mount /lib bootfs/lib
+mount /mnt/devmgr devmgr

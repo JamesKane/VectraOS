@@ -5,15 +5,13 @@ set(_repo ${PROJECT_SOURCE_DIR})
 set(_programs ${CMAKE_BINARY_DIR}/programs)
 set(_athanor ${CMAKE_CURRENT_LIST_DIR}/user)
 croi_user_module(Commands SWIFT shell/commands/lib)
-# The stand-in installer's volume over a disk file.
-croi_user_module(Fat32Disk UNMARKED SWIFT kernel-athanor/user/fat32disk)
 
 set(_rc ${_repo}/shell/rc)
 croi_user_program(${_programs}/rc PIE SYS IPC UNMARKED STACK 1048576 SWIFT ${_rc}/Main.swift ${_rc}/native/System.swift ${_rc}/native/Terminal.swift)
 croi_user_program(${_programs}/commands PIE SYS IPC SWIFT ${_repo}/shell/commands/Main.swift)
 croi_user_program(${_programs}/disk PIE SYS IPC SWIFT ${_repo}/drivers/block/disk/Main.swift)
-croi_user_program(${_programs}/install PIE SYS IPC UNMARKED SWIFT ${_athanor}/programs/install/Main.swift ${_athanor}/programs/install/Installer.swift)
-croi_user_program(${_programs}/update PIE SYS IPC UNMARKED SWIFT ${_athanor}/programs/update/Main.swift ${_athanor}/programs/update/Update.swift)
+croi_user_program(${_programs}/install PIE SYS IPC SWIFT ${_repo}/system/install/Main.swift ${_repo}/system/install/Installer.swift)
+croi_user_program(${_programs}/update PIE SYS IPC SWIFT ${_repo}/system/update/Main.swift)
 croi_user_program(${_programs}/ringtest PIE SYS IPC UNMARKED SWIFT ${_athanor}/programs/ringtest/Main.swift)
 
 set(ATHANOR_SHELL_ENTRIES)

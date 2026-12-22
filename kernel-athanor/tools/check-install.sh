@@ -31,7 +31,7 @@ e1="$(entry_hex "$target" 1 0 128)"; e2="$(entry_hex "$target" 2 0 128)"
 export ATHANOR_VX="$vx" ATHANOR_LINK_ROOT="$here/../tests/link-fixture" ATHANOR_VARS="$work/vars.raw" ATHANOR_BOOT_ADDR=0x10 ATHANOR_DISK_ADDR=0x11 ATHANOR_BOOT_SECONDS=240
 
 # A
-ATHANOR_BOOT_IMAGE="$stick" ATHANOR_DISK="$target" ATHANOR_LINK_CMD='install --disk /dev/sdF1 --esp new --taisce rest --place last --yes' \
+ATHANOR_BOOT_IMAGE="$stick" ATHANOR_DISK="$target" ATHANOR_LINK_CMD='install --disk /dev/sdF1 --stick /dev/sdF0 --esp new --taisce rest --place last --yes' \
 ATHANOR_LINK_EXPECT='install: passed' \
   "$here/check-boot-uefi.sh" "$iesp" "$edk2" "$cores" '^athanor: linkd: session ended$' || fail "A: the installer did not pass"
 same() { "$vx" fat "$target@$1" cat "$2" | cmp -s - "$3" || fail "$4"; }

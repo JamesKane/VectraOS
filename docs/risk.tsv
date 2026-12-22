@@ -22,7 +22,7 @@ boot/Loader/BootEntryRequest.swift	all	-	athanor-uefi-boot	man
 boot/tests/	all	-	athanor-uefi-boot	-
 lib/bootentry/	all	BootEntryTests	athanor-uefi-boot	man
 boot/Loader/Slots.swift	all	-	athanor-uefi-boot	man
-lib/bootslot/	all	BootSlotTests	athanor-uefi-boot	man,loc
+lib/bootslot/	all	BootSlotTests	athanor-uefi-boot,athanor-uefi-boot-install-slots	man,loc
 boot/Loader/Devicetree.swift	-	-	-	-
 tools/qemu.sh	all	-	athanor-uefi-boot	-
 tools/peer-bench/	all	-	-	-
@@ -230,15 +230,15 @@ services/fs/crash-test/	all	CrashPlanTests	-	man
 services/ramdisk/	all	BlockTests	athanor-uefi-boot	man
 fs/fat32/	all	Fat32Tests,FatFsTests	athanor-uefi-boot	man
 fs/fat32/tests/	-	Fat32Tests	-	-
-services/fatfs/	all	Fat32Tests,FatFsTests	athanor-uefi-boot	man
+services/fatfs/	all	Fat32Tests,FatFsTests	athanor-uefi-boot,athanor-uefi-boot-fat,athanor-uefi-boot-install,athanor-uefi-boot-install-slots	man
 services/fatfs/tests/host/	-	FatFsTests	-	-
 services/fatfs/tests/	all	-	athanor-uefi-boot	-
 tools/vx/FatCommand.swift	all	Fat32Tests	athanor-uefi-boot	man
 tools/vx/ImageCommands.swift	all	Fat32Tests	athanor-uefi-boot	man
-system/install/	all	InstallPlanTests	athanor-uefi-boot	man,loc
+system/install/	all	InstallPlanTests	athanor-uefi-boot,athanor-uefi-boot-install	man,loc
 tools/install-stick.sh	all	-	athanor-uefi-boot	-
 system/install/tests/	all	InstallPlanTests	athanor-uefi-boot	man
-system/update/	all	UpdatePlanTests	athanor-uefi-boot	man,loc
+system/update/	all	UpdatePlanTests	athanor-uefi-boot,athanor-uefi-boot-install-slots	man,loc
 system/update/tests/	all	UpdatePlanTests	-	man
 tools/vx/UpdateCommand.swift	all	-	athanor-uefi-boot	man
 services/cpu/	all	CpuTests	athanor-uefi-boot	man
@@ -407,5 +407,4 @@ kernel-athanor/user/programs/linkd/	all	-	athanor-uefi-boot,athanor-uefi-boot-ro
 kernel-athanor/user/programs/ringtest/	all	-	athanor-uefi-boot-ring	man
 kernel-athanor/user/programs/callbench/	all	-	-	man
 kernel-athanor/user/programs/smpstress/	all	-	athanor-uefi-boot	man
-kernel-athanor/user/fat32disk/	all	-	athanor-uefi-boot-fat,athanor-uefi-boot-install,athanor-uefi-boot-install-slots	man
 drivers/net/rge/lib/	all	-	athanor-uefi-boot,athanor-uefi-boot-novirtio	man
