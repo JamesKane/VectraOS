@@ -130,6 +130,10 @@ foreach(_p rge net nettest)
 endforeach()
 athanor_variant(reboot ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_REBOOT_ENTRIES}" ${_reboot_files})
 
+# The bench variant (callbench(8)): that program alone in userboot's place, which prints what the kernel's calls cost and resets the machine. No
+# test boots it: its figures are read on a board. A tree without CROI_DEBUG has the kernel as it ships.
+athanor_variant(bench ${ATHANOR_KERNEL_IMAGE} "athanor/userboot=${CMAKE_BINARY_DIR}/athanor-callbench.elf")
+
 if(ATHANOR_QEMU)
   add_test(NAME athanor-uefi-boot-net
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-net.sh ${ATHANOR_NET_ESP} ${CROI_EDK2_DIR} 4

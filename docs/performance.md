@@ -39,6 +39,9 @@ board image (board-test's tests need test hooks, so a release image can't pass i
 virtio disk, Tracker's warm listing) are dropped: each returns as a row with the board image that measures it
 on the board's own devices. `bench/history/brimstone.tsv` stays as the record of what KVM gave.
 
+On Athanor, what the kernel's calls cost (IPC, a thread switch, signals, mapping and first touches) is measured by callbench(8), alone in a boot
+image of its own (`athanor-bench-esp`). Its lines have no limits yet, so nothing judges them: two kernels are compared by running both images on the board.
+
 ## 3. Budgets
 
 The milestones are those in roadmap.md. Numbers marked *new* are proposals
