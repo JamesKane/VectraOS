@@ -913,6 +913,15 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   of 30 with the Mac overloaded, the other four (warm, install, install-slots, import) passing alone; passed on the Orange Pi. Nothing provokes the
   erratum itself, in QEMU or in this run.
 
+- 2026-12-22, 13:35: **decided (the owner, taking Fable's and the porting agent's recommendation): the launcher keeps crash records, serves `/proc` and
+  does the tracing**, with crashd's and proc's own libraries inside it and the same files, since it holds the handles these need already; crashd and
+  proc go as programs.
+  - A program another program starts gives the launcher its faults and a handle to its domain. Until now only services had crash records.
+  - Not there for now: a crashed program held for a debugger, repeated crashes merged, notices of crashes, CPU and memory a program, the kernel's
+    trace categories. Each can come back later.
+  - Slice 5 so far, on its branches and not merged: services/cpu in linkd's place, with cs, dns, factotum, 9gate and swarm; the real rc and commands;
+    services/fs in taisced's place.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
