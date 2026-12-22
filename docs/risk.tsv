@@ -406,6 +406,5 @@ kernel-athanor/user/programs/linkd/	all	-	athanor-uefi-boot,athanor-uefi-boot-ro
 kernel-athanor/user/programs/ringtest/	all	-	athanor-uefi-boot-ring	man
 kernel-athanor/user/programs/callbench/	all	-	-	man
 kernel-athanor/user/programs/smpstress/	all	-	athanor-uefi-boot	man
-kernel-athanor/user/programs/fatfs/	all	-	athanor-uefi-boot-fat,athanor-uefi-boot-install-slots	man
 kernel-athanor/user/fat32disk/	all	-	athanor-uefi-boot-fat,athanor-uefi-boot-install,athanor-uefi-boot-install-slots	man
 drivers/net/rge/lib/	all	-	athanor-uefi-boot,athanor-uefi-boot-novirtio	man

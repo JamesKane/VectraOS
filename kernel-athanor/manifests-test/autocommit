@@ -4,4 +4,5 @@ program athanor/update
 arg --commit
 arg --if-trial
 stack 128
-mount /mnt/esp fatfs create
+mount /mnt/esp esp/volume create
+mount /svc/esp esp

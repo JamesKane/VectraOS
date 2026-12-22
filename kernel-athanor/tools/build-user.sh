@@ -16,7 +16,7 @@ ipc=0; echo=0; node=0; fdio=0; rcmod=0; devices=""
 # devices: the PCI devices' side of a program: `manager` (it holds the root lease, and hands functions out) or `driver` (it is handed them).
 case "$prog" in userboot|hwprobe|launcher) devices=manager ;; inputprobe) devices=driver ;; esac
 case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1; echo=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; cat|commands|ringtest|disk|disk-test|install|update|plumbprobe|logprobe|bootfsd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
-case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; launcher) mains=("$here"/../system/launch/launcher/{Main,Root}.swift) ;; inputprobe|radharc|desktop-test|linkd|fatfs|install|update|deskbar) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
+case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; launcher) mains=("$here"/../system/launch/launcher/{Main,Root}.swift) ;; inputprobe|radharc|desktop-test|linkd|install|update|deskbar) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
 # A driver's parts that are a program's own files where it is built for Croi (drivers/net/rge), and the input devices' hub, radharc's.
 sys="$here/../system/sys"
 lib="$sys/backend/native"; bare="$sys/backend/bare"
@@ -37,7 +37,7 @@ fi
 plugin="$here/../.build/debug/IPCMacros"
 plugargs=(-load-plugin-executable "$plugin#IPCMacros")
 gfx=0; case "$prog" in gfxprobe|radharc|desktop-test|console|about|inspector|preferences|guide|tracker|deskbar|vt|notices) gfx=1 ;; esac
-case "$prog" in radharc|desktop-test|fatfs|install|update|console|plumber|bootfsd|linkd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1 ;; esac
+case "$prog" in radharc|desktop-test|install|update|console|plumber|bootfsd|linkd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1 ;; esac
 # mod NAME PATH...: a module of the Swift files under each path. A file in a later path replaces one of the same name in an earlier path:
 # the original's directory comes first, then Athanor's own version of the files that reach the kernel.
 mod() {
@@ -95,9 +95,9 @@ if [ "$ipc" = 1 ]; then
     if [ "$prog" = deskbar ]; then mod Kit ui/kit/lib; mod DeskbarApp shell/deskbar/app; fi
     if [ "$prog" = vt ]; then mod Kit ui/kit/lib; mod TerminalCore shell/vt/core; mod TerminalApp shell/vt/app; fi
     if [ "$prog" = notices ]; then mod Kit ui/kit/lib; mod Notices shell/notices/lib; mod NoticesApp shell/notices/app; fi
-    case "$prog" in disk|disk-test|install|fatfs) mod Sd drivers/block/lib ;; esac
+    case "$prog" in disk|disk-test|install) mod Sd drivers/block/lib ;; esac
     if [ "$prog" = disk ] || [ "$prog" = disk-test ] || [ "$prog" = install ]; then mod DiskTool drivers/block/disk/lib; fi
-    if [ "$prog" = fatfs ] || [ "$prog" = install ]; then mod Fat32 fs/fat32/lib; mod Fat32Disk kernel-athanor/user/fat32disk; fi
+    if [ "$prog" = install ]; then mod Fat32 fs/fat32/lib; mod Fat32Disk kernel-athanor/user/fat32disk; fi
     if [ "$prog" = install ]; then mod InstallPlan system/install/lib; fi
     if [ "$prog" = update ]; then mod BootSlot lib/bootslot/BootSlot; mod UpdatePlan system/update/lib; fi
     if [ "$fdio" = 1 ]; then

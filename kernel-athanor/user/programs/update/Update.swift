@@ -225,7 +225,7 @@ enum Update {
       i += 1
     }
     guard actions <= 1, o.action == .update || o.wanted.isEmpty else { throw Failure(usage) }
-    if o.statusFile.isEmpty { o.statusFile = o.esp + "/status" }
+    if o.statusFile.isEmpty { o.statusFile = "/svc/esp/status" }
     return o
   }
 

@@ -10,4 +10,5 @@ mount /dev devmgr/dev
 mount /bootfs bootfsd
 launcher
 machine
-mount /mnt/esp fatfs create
+mount /mnt/esp esp/volume create
+mount /svc/esp esp
