@@ -147,9 +147,13 @@ final class Launch {
     var crashSignal: UInt64 = 0         // raised for the crash keeper when a record is added (bit 0)
     var bootfs: Bootfs
     var imageRaw: UInt64
+    var code: SharedCode                // the code of the PIEs and libraries started from the boot image, one copy of each
     var logRaw: UInt64
     var bus: BusManager? = nil          // the launcher is the bus manager: the root lease's one holder in the launch
-    init(bootfs: Bootfs, imageRaw: UInt64, logRaw: UInt64) { self.bootfs = bootfs; self.imageRaw = imageRaw; self.logRaw = logRaw }
+    init(bootfs: Bootfs, imageRaw: UInt64, logRaw: UInt64) throws(Status) {
+        self.bootfs = bootfs; self.imageRaw = imageRaw; self.logRaw = logRaw
+        code = try SharedCode(image: imageRaw)
+    }
 
     func slot(_ service: String) -> Int? {
         var j = 0
@@ -170,7 +174,7 @@ final class Launch {
         let child: Spawned
         // A PIE goes through the loader (user/lib/loader), with the libraries it needs from lib/; a fixed-address program through Sys.
         if let file = bootfs.find(m.program), unsafe Program.isPIE(RawSpan(_unsafeStart: UnsafeRawPointer(bitPattern: UInt(bootfs.base + file.offset))!, byteCount: Int(file.length))) {
-            do throws(LoadFailure) { child = try Program.load(bootfs, m.program, me: Process.own, sched: sched, authority: m.authority, stackPages: m.stack) }
+            do throws(LoadFailure) { child = try Program.load(bootfs, m.program, shared: code, me: Process.own, sched: sched, authority: m.authority, stackPages: m.stack) }
             catch { say("\(m.service): can't load: \(error.message) (status \(error.status.rawValue))"); return 0xe020 }
         } else {
             do throws(Status) { child = try Spawn.load(bootfs, m.program, me: Process.own, sched: sched, authority: m.authority, stackPages: m.stack) }
@@ -273,6 +277,13 @@ extension Launch {
             services += 1; functions += g.functions.count; framebuffers += g.framebuffer ? 1 : 0
         }
         return "hardware: \(services) services handed \(functions) functions and \(framebuffers) framebuffers; \(rooted) services hold the root lease"
+    }
+
+    /// What the programs loaded so far share: the objects whose code was made, how often it was mapped, and whether it is sealed.
+    func sharedText() -> String {
+        let c = code.counts
+        return "shared: the code of \(c.objects) objects (\(c.codePages) pages) mapped \(c.mappings) times into \(c.processes) programs, "
+            + "\(c.filePages) read-only pages from the image, \(c.framesSpared) frames spared; " + (code.isSealed() ? "sealed" : "NOT SEALED")
     }
 
     /// `status`: a line a service: its name, its state, how many times it has started.
@@ -472,7 +483,7 @@ func run(_ started: Startup) throws -> UInt64 {
     let imageRaw = image.release()
     let bootfs = try Bootfs.map(imageRaw, me: Process.own)
     let logRaw = started.take(HandleType.log)?.release() ?? 0
-    let l = Launch(bootfs: bootfs, imageRaw: imageRaw, logRaw: logRaw)
+    let l = try Launch(bootfs: bootfs, imageRaw: imageRaw, logRaw: logRaw)
     if let root = try? Lease.root() { l.bus = BusManager(root: root) }
     for f in bootfs.files(prefix: "athanor/manifests/") {
         do throws(DirectiveError) { l.all.append(try parse(bootfs.bytes(offset: f.offset, length: f.length), file: f.name)) }
@@ -514,7 +525,7 @@ func run(_ started: Startup) throws -> UInt64 {
         if l.all[i].until { untilAt = at; pending += 1 }
     }
     if untilAt < 0 { say("no service is marked until"); return 0xe013 }
-    l.lock.withLock { say(l.hardwareText()) }
+    l.lock.withLock { say(l.hardwareText()); if l.code.counts.processes > 0 { say(l.sharedText()) } }
     // Supervision: wait on every domain; an end is restarted as the manifest says (5 within 30 seconds, then left failed).
     let set = sys(Call.waitsetCreate)
     if set.status != 0 { return 0xe030 }

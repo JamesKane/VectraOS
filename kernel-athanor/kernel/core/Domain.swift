@@ -4,7 +4,7 @@
 // are touched (`fault`), or at once for an Eager object. No mapping is writable and executable.
 //
 // The record (one frame): word 0 root, 1 mapping count, 2 lock (slice 4's per-domain lock: held for one call), 4.. the mappings,
-// four words each: va, pages | access << 56 | ceiling << 48, header | offset << 32, reserved. A domain holds at most 127.
+// four words each: va, pages | access << 56 | ceiling << 48, header | offset << 32, lease. A domain holds at most `capacity`.
 // Every mapping holds one reference on its object's index header.
 
 enum Domain {

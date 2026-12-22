@@ -398,6 +398,57 @@ public struct ElfImage {
     }
 }
 
+/// Which of an object's pages the processes that run it can share: a
+/// loader that starts programs keeps one copy of an object's code, and
+/// maps its other read-only segments from the file (user/lib/loader).
+extension ElfImage {
+    /// Where a segment's pages come from in a process.
+    public enum Pages: Equatable {
+        /// The file's own pages: read only, and nothing writes them.
+        case file
+        /// The one copy of the object's code, from this byte of it.
+        case code(UInt64)
+        /// The process's own copy: writable, or past what is (RELRO lies in
+        /// a writable segment, so what relocation writes is here).
+        case own
+    }
+
+    /// The link-time address from which each process has its own pages, to
+    /// the image's end: the first writable segment's; the end if none is.
+    public var ownStart: UInt64 {
+        for i in 0..<segmentCount where segments[i].writable && segments[i].memsz > 0 { return segments[i].vaddr }
+        return base + size
+    }
+
+    /// The bytes of the object's code, its executable segments' pages one
+    /// after another.
+    public var codeSize: UInt64 {
+        var bytes: UInt64 = 0
+        for i in 0..<segmentCount where segments[i].executable { bytes += Self.wholePages(segments[i].memsz) }
+        return bytes
+    }
+
+    /// Where segment `i`'s pages come from. The processes' own pages are one
+    /// run at the image's end, as every linker lays an object out; code
+    /// after data is refused, and so is a read-only segment longer than its
+    /// bytes in the file, which has no zeros to give it.
+    public func pages(of i: Int) throws(Error) -> Pages {
+        let s = segments[i]
+        if s.executable {
+            guard s.vaddr < ownStart else { throw Error("code after its data") }
+            var at: UInt64 = 0
+            for j in 0..<i where segments[j].executable { at += Self.wholePages(segments[j].memsz) }
+            return .code(at)
+        }
+        if s.vaddr >= ownStart { return .own }
+        guard s.filesz == s.memsz else { throw Error("a read-only segment with zeros past its file's bytes") }
+        return .file
+    }
+
+    /// `bytes` rounded up to whole pages.
+    public static func wholePages(_ bytes: UInt64) -> UInt64 { (bytes + pageSize - 1) & ~(pageSize - 1) }
+}
+
 extension RawSpan {
     /// Bounds-checked little-endian load that reports failure instead of trapping.
     public func elfRead<T: FixedWidthInteger & ConvertibleFromBytes>(

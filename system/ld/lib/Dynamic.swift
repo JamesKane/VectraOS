@@ -158,6 +158,9 @@ public struct DynamicObject: Sendable {
   /// object runs in another process.
   public let view: UInt
   public let machine: UInt16
+  /// The addresses here that relocations may write, if the rest of the view
+  /// can't be: one that would write elsewhere is refused. nil: anywhere.
+  public var writable: (start: UInt, end: UInt)?
   // Tables' addresses here (in the view).
   var strtab: UInt = 0, strsz = 0
   var symtab: UInt = 0
@@ -422,6 +425,12 @@ public struct DynamicObject: Sendable {
         let type = UInt32(truncatingIfNeeded: info), index = Int(info >> 32)
         guard let k = kind(type) else { throw .unsupportedRelocation(type) }
         let target = view &+ UInt(offset)
+        if let w = writable, k != Self.none {
+          let length = k == Self.copy ? UInt(symbol(index).size) : 8
+          guard target >= w.start, target <= w.end, w.end - target >= length else {
+            throw .badDynamic("a relocation outside its writable segments")
+          }
+        }
         switch k {
         case Self.relative: unsafe Memory.store(target, UInt64(bias) &+ addend)
         case Self.absolute: unsafe Memory.store(target, UInt64(try definition(index).address) &+ addend)

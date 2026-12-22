@@ -331,3 +331,82 @@ func generalDynamicTLSIsRefusedByName(machine: Machine) throws {
     #expect(what.contains("initial-exec"), "\(error.object): \(what)")
   }
 }
+
+// Which of an object's pages processes share (ElfImage.pages(of:)): what
+// user/lib/loader maps from the file, keeps one copy of, or copies.
+
+@Test(.enabled(if: Tools.present), arguments: machines)
+func onlyPagesThatNothingWritesAreShared(machine: Machine) throws {
+  let (b, set) = try linked(machine)
+  defer { withExtendedLifetime(b) {} }  // its buffers are what the set points into
+  for m in set.members {
+    let elf = b.objects[m.name]!.elf
+    var code: UInt64 = 0, kinds = 0
+    for i in 0..<elf.segmentCount {
+      let s = elf.segments[i]
+      switch try elf.pages(of: i) {
+      case .file:
+        #expect(!s.writable && !s.executable && s.vaddr < elf.ownStart)
+        kinds |= 1
+      case .code(let at):
+        #expect(s.executable && !s.writable && at == code)
+        code += ElfImage.wholePages(s.memsz)
+        kinds |= 2
+      case .own:
+        #expect(!s.executable && s.vaddr >= elf.ownStart)
+        kinds |= 4
+      }
+    }
+    #expect(kinds == 7 && code == elf.codeSize)
+    // What is written once the object is mapped is the process's own: every
+    // relocation's word, and what is read only after it.
+    let relro = try #require(elf.relro)
+    #expect(relro.start >= elf.ownStart)
+    let relocations = b.relocations(set, m.name)
+    #expect(!relocations.isEmpty)
+    for r in relocations {
+      let at = UInt64(r.at &- b.objects[m.name]!.bias)
+      #expect(at >= elf.ownStart && at + 8 <= elf.base + elf.size)
+    }
+  }
+}
+
+@Test(.enabled(if: Tools.present), arguments: machines)
+func aRelocationOutsideTheWritablePagesIsRefused(machine: Machine) throws {
+  let (b, set) = try linked(machine)
+  defer { withExtendedLifetime(b) {} }  // its buffers are what the set points into
+  let o = b.objects["liba.so"]!
+  var object = set.member("liba.so").object
+  let start = o.view &+ UInt(o.elf.ownStart), end = o.view &+ UInt(o.elf.base + o.elf.size)
+  let anywhere: (SymbolName, Bool) -> Definition? = { _, _ in Definition(address: 0x1000, threadOffset: nil) }
+  func refusal(_ range: (start: UInt, end: UInt)) -> LinkError? {
+    object.writable = range
+    do { try object.relocate(threadOffset: 0) { name, copy in set.lookup(name) ?? anywhere(name, copy) } } catch { return error }
+    return nil
+  }
+  #expect(refusal((start, end)) == nil)
+  #expect(refusal((end, end)) == .badDynamic("a relocation outside its writable segments"))
+  #expect(refusal((start, start + 4)) == .badDynamic("a relocation outside its writable segments"))
+}
+
+@Test(.enabled(if: Tools.present), arguments: machines)
+func anObjectThatCannotBeSplitIsRefused(machine: Machine) throws {
+  let b = try Built(machine)
+  let file = [UInt8](try Data(contentsOf: URL(fileURLWithPath: b.path("liba.so"))))
+  /// liba with a field of its first PT_LOAD's header changed.
+  func changed(_ field: Int, _ change: (UInt64) -> UInt64) throws -> ElfImage {
+    var bytes = file
+    func word(_ at: Int, _ n: Int) -> UInt64 { (0..<n).reduce(0) { $0 | UInt64(bytes[at + $1]) << UInt64(8 * $1) } }
+    var ph = Int(word(32, 8))
+    while word(ph, 4) != 1 { ph += 56 }
+    let size = field == 4 ? 4 : 8, value = change(word(ph + field, size))
+    for i in 0..<size { bytes[ph + field + i] = UInt8(truncatingIfNeeded: value >> UInt64(8 * i)) }
+    return try ElfImage(parsing: bytes.span.bytes, machine: machine.number)
+  }
+  func refusals(_ elf: ElfImage) -> Int {
+    (0..<elf.segmentCount).filter { i in (try? elf.pages(of: i)) == nil }.count
+  }
+  #expect(refusals(try changed(4) { $0 }) == 0)
+  #expect(refusals(try changed(4) { $0 | 2 }) == 1)   // its first segment writable: the code lies after data
+  #expect(refusals(try changed(40) { $0 + 1 }) == 1)  // a read-only segment a byte longer than its file's
+}

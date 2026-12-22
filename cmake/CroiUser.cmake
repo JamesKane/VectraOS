@@ -444,7 +444,8 @@ function(croi_user_sys)
       -wmo -Osize -Xfrontend -function-sections ${CROI_DEBUG_SWIFT} -I ${_dir} ${_xcc})
   set(_abi ${_sys}/abi/Values.swift)
   set(_loader ${PROJECT_SOURCE_DIR}/lib/elf/Elf/ElfImage.swift
-      ${PROJECT_SOURCE_DIR}/user/lib/loader/Segments.swift ${PROJECT_SOURCE_DIR}/user/lib/loader/Program.swift
+      ${PROJECT_SOURCE_DIR}/user/lib/loader/Segments.swift ${PROJECT_SOURCE_DIR}/user/lib/loader/SharedCode.swift
+      ${PROJECT_SOURCE_DIR}/user/lib/loader/Program.swift
       ${PROJECT_SOURCE_DIR}/system/ld/lib/Dynamic.swift ${PROJECT_SOURCE_DIR}/system/ld/lib/Link.swift
       ${PROJECT_SOURCE_DIR}/user/lib/loader/Linked.swift)
   set(_api ${_sys}/api/Handles.swift ${_sys}/api/Lock.swift ${_sys}/api/Log.swift ${_sys}/api/Objects.swift ${_sys}/api/Startup.swift
