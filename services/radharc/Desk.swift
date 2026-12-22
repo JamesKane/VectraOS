@@ -50,13 +50,17 @@ final class GatedAsk: @unchecked Sendable {
   let service: String
   var raw: UInt64
   let serve: (UInt64, Bool) -> Void
+  /// Closes the channel, and tells a client that waits on it.
+  let refuse: () -> Void
   var recorded = false
-  init(id: UInt64, client: String, service: String, raw: UInt64, serve: @escaping (UInt64, Bool) -> Void) {
+  init(id: UInt64, client: String, service: String, raw: UInt64, serve: @escaping (UInt64, Bool) -> Void,
+       refuse: @escaping () -> Void) {
     self.id = id
     self.client = client
     self.service = service
     self.raw = raw
     self.serve = serve
+    self.refuse = refuse
   }
 }
 
@@ -166,7 +170,7 @@ final class Desk: @unchecked Sendable {
       session.append(a.client + "." + a.service)
       ask(.serve(a))
     } else {
-      _ = Handle(raw: a.raw)  // closed: refused
+      a.refuse()
       print("radharc: \(a.client) was refused \(a.service)")
     }
     return true
@@ -698,7 +702,8 @@ func gated(_ tree: NodeTree, _ service: String, client: String, _ ns: Namespace,
         _ = Handle(raw: raw)
         return false
       }
-      state.desk.asking.append(GatedAsk(id: q.id, client: client, service: service, raw: raw, serve: serve))
+      state.desk.asking.append(GatedAsk(id: q.id, client: client, service: service, raw: raw, serve: serve,
+                                        refuse: { state.dispatcher.refuse(Handle(raw: raw)) }))
       state.asked += 1
       state.scene.ask(q, now: Clock.monotonic())
       return false

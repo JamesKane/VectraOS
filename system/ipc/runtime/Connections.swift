@@ -64,6 +64,15 @@ final class IPCGrant {
   /// always counts as one).
   var held = true
   var sessions = 0
+  /// A `pair`'s serving end, until something serves it or it is refused. Who attaches meanwhile waits, as on a channel nothing reads yet.
+  var unserved: RawHandle?
+  var waiting: [Waiting] = []
+
+  final class Waiting {
+    var token: ReplyToken?
+    var m: Message
+    init(_ token: consuming ReplyToken, _ m: Message) { self.token = consume token; self.m = m }
+  }
 
   init(ready: IPCServed?, more: (() -> IPCServed?)?) { self.ready = ready; self.more = more }
 
@@ -164,7 +173,14 @@ final class IPCConnections: @unchecked Sendable {
   }
 
   func attach(_ grant: IPCGrant, _ token: consuming ReplyToken, _ m: inout Message) {
-    guard let served = grant.next() else { IPCAttach.refuse(token, IPCTag.busy, &m); return }
+    guard let served = grant.next() else {
+      if let end = grant.unserved, Handle.isOpen(raw: end) {
+        grant.waiting.append(IPCGrant.Waiting(token, m))
+      } else {
+        IPCAttach.refuse(token, IPCTag.busy, &m)
+      }
+      return
+    }
     guard var opened = IPCAttach.open(&m) else {
       if grant.more == nil { grant.ready = served } else { over(served) }
       IPCAttach.refuse(token, IPCTag.malformed, &m)
@@ -182,6 +198,14 @@ final class IPCConnections: @unchecked Sendable {
     served.sink.open(doorbell: opened.doorbell.take()!, ring: opened.region.base + opened.region.size)
     m[0] = badge.raw; m.count = 1; m.handleCount = 1
     try? Endpoint.reply(token, tag: 0, &m)                     // the client holds the badge; ours closes here
+  }
+
+  /// A pair's serving end is served, or refused: those who waited attach now, or hear it.
+  func settled(_ grant: IPCGrant) {
+    grant.unserved = nil
+    let waiting = grant.waiting
+    grant.waiting = []
+    for w in waiting { if let token = w.token.take() { attach(grant, token, &w.m) } }
   }
 
   /// A server is over before its session: its requests are refused from now on.
