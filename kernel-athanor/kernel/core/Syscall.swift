@@ -395,6 +395,7 @@ extension Syscall {
     /// endpoint_create(): a new Endpoint; the handle may call, receive and reply, manage (mint badges) and grant.
     static func endpointCreate(_ table: UInt64, _ arena: (Kind) -> UInt64) -> SyscallResult {
         guard let rec = Ipc.create() else { return SyscallResult(status: .noMemory) }
+        Ipc.setMaker(rec, owner: CapTable.owner(table))
         guard let made = Arena.allocate(arena(.endpoint), data: rec, owner: CapTable.owner(table)) else { FrameTable.free(rec); return SyscallResult(status: .noMemory) }
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | Rights.call.bits | Rights.reply.bits)
         guard let h = CapTable.install(table, kind: .endpoint, index: made.index, objectGeneration: made.generation, rights: rights) else {

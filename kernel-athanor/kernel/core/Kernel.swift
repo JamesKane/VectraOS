@@ -115,7 +115,7 @@ enum Kernel {
             case .bus:
                 delivered = Ipc.fault(me: cur, core: core, translation: true, write: write, address: address, syndrome: syndrome, kind: 3)
             case .page(let index, let generation, let badge, let page):
-                if Arena.owner(arena(.endpoint), index) != CapTable.owner(Domain.capTable(dom)) {          // a domain does not page its own memory
+                if !Ipc.made(by: dom, index: index, generation: generation) {                              // a domain does not page its own memory
                     delivered = Ipc.fault(me: cur, core: core, translation: true, write: write, address: address, syndrome: syndrome,
                                           pager: (index, generation, badge, page))
                 }

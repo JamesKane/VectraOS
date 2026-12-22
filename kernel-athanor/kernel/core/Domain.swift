@@ -51,6 +51,10 @@ enum Domain {
         Crucible.writeWord(rec + wSelf * 8, index + 1); Crucible.writeWord(rec + wParent * 8, parent)
         CapTable.setOwner(capTable(rec), index + 1)
     }
+    /// Which life of its slot a running domain is, and never 0: `owner` is its arena index + 1, which a later domain can have too (0, a domain with no
+    /// identity, answers 0). With the index it names one domain for good.
+    static func life(owner: UInt64) -> UInt64 { owner == 0 ? 0 : Arena.incarnation(Kernel.arena(.domain), owner - 1) + 1 }
+
     /// Counted sequentially consistent, against the state: thread_create counts the thread in and then reads the state, domain_kill marks
     /// the state and then reads the count, so a thread made while the domain is being killed is seen by one of them (Syscall.threadCreate).
     static func threadAdded(_ rec: UInt64) { _ = unsafe NativeWorld.fetchAdd(Crucible.pointer(rec + wLive * 8), 1, .seqCst) }
