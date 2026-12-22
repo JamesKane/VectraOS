@@ -1,8 +1,8 @@
-// The milestone-2 user program (EL0). Position independent; the kernel copies it to 0x80000000.
+// The milestone-2 user program (EL0). Position independent; the kernel copies it to 0x2000000000.
 // Phase A times `svc #0` (the kernel's null call); phase B times `svc #2` (the same, plus a spin of
 // 24 counter ticks = 1 us at 24 MHz: the positive control). Each phase: BATCHES batches of CALLS
 // calls, one counter delta per batch stored at DATA (phase B 32 words on). Then `svc #1` reports.
-#define DATA     0x80100000
+#define DATA     0x2000100000
 #define BATCHES  21
 #define CALLS    100000
 .section .rodata.user, "a", %progbits

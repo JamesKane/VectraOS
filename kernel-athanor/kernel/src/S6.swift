@@ -9,6 +9,9 @@ let nvmeCandidates: UInt64 = 2                          // [0] the Samsung 990 P
 func nvmeCandidateBase(_ i: UInt64) -> UInt64 { i == 0 ? 0x5000_0000 : 0x6000_0000 }
 func nvmeCandidateRid(_ i: UInt64) -> UInt64 { i == 0 ? 0x9100 : 0xC100 }       // requester id: bus << 8 | dev << 3 | fn
 let smmuPCIe: UInt64 = 0x0b01_0000
+nonisolated(unsafe) var s6Mapped = false
+/// The controllers' registers. Not mapped where RAM is (this image under QEMU): the leg does not run there.
+func s6MapControllers() { unsafe s6Mapped = Crucible.mapRegisters(nvmeCandidateBase(0), 0x4000) && Crucible.mapRegisters(nvmeCandidateBase(1), 0x4000) }
 #else
 let nvmeCandidates: UInt64 = 1
 func nvmeCandidateBase(_ i: UInt64) -> UInt64 { 0x1001_0000 }                  // QEMU virt: assigned by `s6QemuAssign` into the PCIe window
@@ -361,6 +364,9 @@ func s6Scenario(_ base: UInt64, _ kind: UInt64, _ us: UInt64, _ salt: UInt64) ->
 }
 
 func s6Run(_ r: Run) {
+    #if BOARD
+    guard unsafe s6Mapped else { s6Fail("no controllers at the board's addresses"); return }
+    #endif
     s6Probe()
     #if BOARD
     let which: UInt64 = 0                                           // the Samsung: candidate 0 (the Crucial holds the root file system)

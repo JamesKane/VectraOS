@@ -54,6 +54,18 @@ func bootFrameTable() {
 #endif
         putsRaw("athanor: contiguous pool: "); putDecRaw(ContiguousPool.frames); putsRaw(" frames at "); putHexRaw(ContiguousPool.base); putsRaw("\n")
     }
+    var i: UInt64 = 0, missing: UInt64 = 0
+    while i < Handoff.rangeCount {
+        let pages = FrameTable.leftOut(i), r = Handoff.range(i)
+        i += 1
+        guard pages > 0 else { continue }
+        missing += pages
+        console {
+            putsRaw("athanor: RAM LEFT OUT: "); putDecRaw(pages); putsRaw(" of the "); putDecRaw(r.size / FrameTable.pageBytes)
+            putsRaw(" pages at "); putHexRaw(r.base); putsRaw("\n")
+        }
+    }
+    if missing == 0 { console { putsRaw("athanor: frame table: holds every free range of the handoff\n") } }
     SupportPage.install()                       // after the exercise, before any test counts frames
 }
 

@@ -41,11 +41,39 @@ enum FrameTable {
         var free: UInt64             // the contiguous pool's frames among them
     }
 
-    /// The part of a range the kernel can use: page aligned, and mapped by the Crucible (which may round it in).
+    /// The part of a range the kernel can use: its whole pages, once the Crucible has mapped them.
     private static func usable(_ base: UInt64, _ size: UInt64, isBootfs: Bool) -> (UInt64, UInt64)? {
         let start = up(max(base, pageBytes)), end = (base + size) & ~(pageBytes - 1)      // page 0 is never offered: frame 0 means "none" in the free list
-        guard end > start, let m = Crucible.mapDirect(start, end - start, writable: !isBootfs) else { return nil }
-        return (m.base, m.base + m.size)
+        guard end > start, Crucible.mapDirect(start, end - start, writable: !isBootfs) else { return nil }
+        return (start, end)
+    }
+
+    /// Maps every range that gets records. The boot core, before any other core runs: a mapping that changes is changed while nothing else
+    /// has it (DirectMap.swift). `boot` asks for the same ranges again and finds them mapped.
+    static func mapRanges() {
+        guard Handoff.isPresent else { return }
+        var i: UInt64 = 0
+        while i < Handoff.rangeCount {
+            let r = Handoff.range(i)
+            if r.type == Handoff.rangeFree || r.type == Handoff.rangeBootfs { _ = usable(r.base, r.size, isBootfs: r.type == Handoff.rangeBootfs) }
+            i += 1
+        }
+    }
+
+    /// The pages of handoff range `i` that should have records and have none: 0 for a range that is neither free nor bootfs's. Page 0 is not
+    /// one of them. After `boot`; the boot reports each (HandoffReport.swift), so RAM the kernel does not use is not left out in silence.
+    static func leftOut(_ i: UInt64) -> UInt64 {
+        let r = Handoff.range(i)
+        guard r.type == Handoff.rangeFree || r.type == Handoff.rangeBootfs else { return 0 }
+        let start = up(max(r.base, pageBytes)), end = (r.base + r.size) & ~(pageBytes - 1)
+        guard end > start else { return 0 }
+        var held: UInt64 = 0, n: UInt64 = 0
+        while unsafe header != 0, n < hword(wRanges) {
+            let w = firstRange + n * 3, a = max(start, hword(w)), b = min(end, hword(w) + hword(w + 1) * pageBytes)
+            if b > a { held += (b - a) / pageBytes }
+            n += 1
+        }
+        return (end - start) / pageBytes - held
     }
 
     // MARK: boot

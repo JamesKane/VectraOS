@@ -2,9 +2,9 @@
 // (it times its own batches with the counter); the kernel only answers the calls and reports.
 import KernelC
 
-let userBase: UInt64 = 0x8000_0000
-let userData: UInt64 = 0x8010_0000
-let userStackTop: UInt64 = 0x8020_0000
+let userBase: UInt64 = 0x20_0000_0000      // the user window's first GiB, which start.S maps onto the user block
+let userData: UInt64 = 0x20_0010_0000
+let userStackTop: UInt64 = 0x20_0020_0000
 
 func startUser() -> Never {
     let start = arch_user_blob_start(), end = arch_user_blob_end()

@@ -7,7 +7,7 @@
 // manager, Time and Interrupts with the scheduler); each addition lands with its use, in every Crucible.
 
 protocol CrucibleSurface {
-    /// Where RAM starts: the build's (the board's RAM below 4 GiB is firmware's).
+    /// Where RAM starts: the build's: the kernel's own, not the machine's lowest.
     static var ramBase: UInt64 { get }
     /// One aligned 64-bit word of memory the kernel can read: the loader's handoff, a range table, bootfs.
     static func readWord(_ address: UInt64) -> UInt64
@@ -17,11 +17,12 @@ protocol CrucibleSurface {
     static func zeroPage(_ address: UInt64)
     /// The memory at `address` as a pointer, for the atomics of lib/object (kernel memory is mapped at its own address; the host backs each page with real memory).
     static func pointer(_ address: UInt64) -> UnsafeMutableRawPointer
-    /// Translation: make RAM `[base, base + size)` readable (and, when `writable`, writable) by the kernel at its own address,
-    /// never executable.
-    /// Returns the part the kernel can now use (the machine may map in coarser units than 4 KiB, and drops what it cannot
-    /// map), or `nil` when none of it. Mapping what is already mapped is not an error: the same call twice returns the same.
-    static func mapDirect(_ base: UInt64, _ size: UInt64, writable: Bool) -> (base: UInt64, size: UInt64)?
+    /// Translation: make RAM `[base, base + size)`, page aligned, readable (and, when `writable`, writable) by the kernel at its own address,
+    /// never executable, and mapped as nothing but RAM. False when the machine cannot map all of it. Mapping what is already mapped is not
+    /// an error: the same call twice answers the same, and the second changes nothing.
+    static func mapDirect(_ base: UInt64, _ size: UInt64, writable: Bool) -> Bool
+    /// This core forgets every translation, and what was written to the tables before is what it reads from then on.
+    static func dropTranslations()
 }
 
 /// What a mapping allows. Never write and execute together (W^X, 04 §3); the core refuses it before it asks the machine.

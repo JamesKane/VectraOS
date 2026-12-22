@@ -5,8 +5,8 @@
 //
 // Every core enters at _start (the boot core from QEMU, the others from PSCI CPU_ON with the same
 // entry). Atomics need Normal cacheable memory (exclusives are not defined on Device memory), so
-// the MMU is turned on before any Swift runs: one identity map of the first 3 GiB with 1 GiB
-// blocks (see l1_table).
+// the MMU is turned on before any Swift runs: one identity map with 1 GiB blocks
+// (see l1_table).
 
 #define MAX_CORES 16
 #define STACK_SIZE 0x4000
@@ -192,30 +192,24 @@ park:
     b       3b
 .size _start, . - _start
 
-// Blocks: [0, 1 GiB) device; the kernel's RAM block (RAM_BASE's GiB), identity, normal; the user block VA [2, 3) GiB: EL0
-// read/write/execute (AP=01), never executed by the kernel (PXN), backed by USER_PA (milestone 2's shared address space;
-// domains replace it from milestone 3); QEMU only: [3, 4) GiB kernel-only RAM. AF, inner-shareable for normal.
+// Blocks: [0, 1 GiB) device (the UART, the GIC, the watchdog, before the handoff is read); the kernel's RAM block (RAM_BASE's GiB), identity,
+// normal; the user window's first GiB (VA 128 GiB, entry 128, as amd64's): EL0 read/write/execute (AP=01), never executed by the kernel
+// (PXN), backed by USER_PA, for the start-up tests that run without a domain. A domain's table takes entries 0 to 127 only, so no program sees it.
+// Everything else, RAM below the kernel's among it, is empty here and mapped from the range table (core/DirectMap.swift). QEMU's -kernel, which has
+// no range table: all of its 3 GiB of RAM. AF, inner-shareable for normal.
 .section .data.l1_table, "aw", %progbits
 .globl l1_table
 .balign 4096
 l1_table:
     .quad   0x0000000000000000 | (1 << 0) | (0 << 2) | (1 << 10) | (2 << 8) | (1 << 53) | (1 << 54)
-#define RAM_BLOCK .quad (RAM_BASE & ~0x3fffffff) | (1 << 0) | (1 << 2) | (1 << 10) | (3 << 8)
-#define USER_BLOCK .quad USER_PA | (1 << 0) | (1 << 2) | (1 << 6) | (1 << 10) | (3 << 8) | (1 << 53)
-#ifdef BOARD
-    .org    l1_table + 8 * 1                 // [1, 2) GiB: device too (the board's PCIe windows: both NVMe controllers' registers are at 0x50000000 and 0x60000000)
-    .quad   0x0000000040000000 | (1 << 0) | (0 << 2) | (1 << 10) | (2 << 8) | (1 << 53) | (1 << 54)
-    .org    l1_table + 8 * 2
-    USER_BLOCK
     .org    l1_table + 8 * (RAM_BASE >> 30)
-    RAM_BLOCK
-    .org    l1_table + 8 * ((RAM_BASE >> 30) + 2)    // the third GiB: the loader's bootfs (handoff word 10), read-only for the kernel and never executed
-    .quad   (RAM_BASE + 0x80000000) | (1 << 0) | (1 << 2) | (1 << 7) | (1 << 10) | (3 << 8) | (1 << 53) | (1 << 54)
-#else
-    RAM_BLOCK                                // index 1
-    USER_BLOCK                               // index 2
+    .quad   (RAM_BASE & ~0x3fffffff) | (1 << 0) | (1 << 2) | (1 << 10) | (3 << 8)
+#ifndef BOARD
+    .quad   0x0000000080000000 | (1 << 0) | (1 << 2) | (1 << 10) | (3 << 8) | (1 << 53) | (1 << 54)
     .quad   0x00000000C0000000 | (1 << 0) | (1 << 2) | (1 << 10) | (3 << 8)
 #endif
+    .org    l1_table + 8 * 128
+    .quad   USER_PA | (1 << 0) | (1 << 2) | (1 << 6) | (1 << 10) | (3 << 8) | (1 << 53)
     .org    l1_table + 4096
 
 .section .bss.boot_stacks, "aw", %nobits

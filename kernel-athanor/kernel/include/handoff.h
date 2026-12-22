@@ -4,7 +4,7 @@
 //   0xff00ffffff (the dense index, boot core 0, is the position in this list).
 //   10 bootfs physical address (0: none; always RAM_BASE + 2 GiB, the third GiB, which the kernel maps read-only), 11 its size in bytes,
 //   12 the range table's physical address, 13 its entry count. The table is sorted, non-overlapping 24-byte entries
-//   { u64 base, u64 size, u32 type, u32 0 } covering the machine's memory as the firmware map left it: type 1 is free RAM, 9 the
+//   { u64 base, u64 size, u32 type, u32 0 } covering the machine's memory as the firmware map left it: type 1 is free RAM (the kernel uses all of it, wherever it is, and says at boot what it could not), 9 the
 //   kernel's own (the two GiB of its layout, RAM_BASE and the next), 11 bootfs, any other the loader's reserved or device memory.
 //   14 the ACPI RSDP's physical address (0: none; the tables are firmware's memory, which the kernel does not map yet: devmgr reads them),
 //   15 the kernel command line's physical address (0: none): a NUL-terminated string at RAM_BASE + 0x10200, at most 3839 bytes, its

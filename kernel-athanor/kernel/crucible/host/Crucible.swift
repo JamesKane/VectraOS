@@ -40,11 +40,13 @@ enum Crucible: CrucibleSurface, CrucibleTranslation, CrucibleCpu, CrucibleContex
         unsafe page(address, create: true)!.initializeMemory(as: UInt8.self, repeating: 0, count: 4096)
     }
 
-    static func mapDirect(_ base: UInt64, _ size: UInt64, writable: Bool) -> (base: UInt64, size: UInt64)? {
-        for (a, b) in unsafe unmappable where base < b && base + size > a { return nil }
+    static func mapDirect(_ base: UInt64, _ size: UInt64, writable: Bool) -> Bool {
+        for (a, b) in unsafe unmappable where base < b && base + size > a { return false }
         unsafe mapped.append((base, base + size))
-        return (base, size)
+        return true
     }
+    nonisolated(unsafe) static var translationDrops = 0
+    static func dropTranslations() { unsafe translationDrops += 1 }
 
     static func readWord(_ address: UInt64) -> UInt64 {
         unsafe reads += 1
