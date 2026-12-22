@@ -26,8 +26,9 @@ struct Image {
     let elf: ElfImage
     /// Where its lowest segment goes in the new domain.
     let runs: UInt64
-    /// Where its file is in the boot image.
+    /// Where its file is in the image that `shared` maps from.
     let file: UInt64
+    let shared: SharedCode
     /// The code's Memory, which is SharedCode's, and this process's own (0
     /// for none).
     let code: UInt64
@@ -43,7 +44,7 @@ struct Image {
     /// The process's own pages here, which relocation may write.
     var writableView: (start: UInt, end: UInt) { (UInt(elf.ownStart &+ viewDelta), UInt(view + elf.size)) }
 
-    /// The image of `elf`, whose file is `bytes`, at `file` in the boot
+    /// The image of `elf`, whose file is `bytes`, at `file` in `shared`'s
     /// image, with the build ID `build`, to run at `runs`.
     init(_ name: String, _ elf: ElfImage, bytes: RawSpan, file: UInt64, build: [UInt8], runs: UInt64,
          shared: SharedCode) throws(LoadFailure) {
@@ -52,6 +53,7 @@ struct Image {
         self.elf = elf
         self.runs = runs
         self.file = file
+        self.shared = shared
         let ownSize = elf.base + elf.size - elf.ownStart
         var memory: UInt64 = 0
         if ownSize > 0 {
@@ -136,7 +138,7 @@ struct Image {
     /// access and through a handle that allows no more, so the program can
     /// never make its data executable or its code writable; its RELRO then
     /// read only.
-    func map(into domain: UInt64, _ shared: SharedCode) throws(LoadFailure) {
+    func map(into domain: UInt64) throws(LoadFailure) {
         for i in 0..<elf.segmentCount {
             let s = elf.segments[i], length = ElfImage.wholePages(s.memsz), at = s.vaddr &+ delta
             guard length > 0 else { continue }
