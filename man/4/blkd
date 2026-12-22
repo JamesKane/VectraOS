@@ -18,9 +18,9 @@ blkd
 `blkd` is the program of the drivers `virtio-blk` and `nvme`: devmgr(8) starts one for each virtio block device and each NVMe controller, hands it that device alone (pci(3)), and binds the `sd` directory it serves (sd(3)) at `/dev/sdF<n>` or `/dev/sdN<n>`.
 An NVMe disk is its controller's first active namespace, driven as nvmeprobe(8) describes: one I/O queue pair, its completions on an MSI-X vector where the kernel gives one, else on its pin.
 An NVMe disk is read only unless its controller is QEMU's (vendor 1b36) and its serial is `athanor-scratch`: the disks of a board hold other systems, so nothing is ever written to them, and no admin command but those that identify the controller and make its queues is sent.
-A device is started when something first asks about it (reads its `ctl` or `data`), so a disk nobody names is never touched.
+The device is started, and its partition table read, when devmgr binds it; nothing is written to it then.
 Requests longer than 128 KiB are split. One a disk does not answer in 30 seconds (and a second more for each MiB outstanding) has an NVMe controller reset, and everything outstanding on it fails; a virtio disk is not reset, and the request waits.
-A program that needs a disk (taisced(4)) mounts the tree at `/dev` and holds no hardware of its own.
+A program that needs a disk (taisced(4)) mounts devmgr's `dev` at `/dev` and holds no hardware of its own.
 
 : `data`
   The whole device as a file, its size the device's.

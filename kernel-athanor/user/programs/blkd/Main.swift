@@ -11,7 +11,7 @@ import Sys
 import Virtio
 import VirtioBlk
 
-/// One disk, started when something first asks about it: an unasked-for disk is never touched.
+/// The disk, started when something first asks about it: devmgr, as it binds it.
 final class Unit: @unchecked Sendable {
     let lock = Lock()
     let function: GrantedFunction

@@ -50,7 +50,7 @@ func isBlank(_ link: BlockLink) -> Bool {
 func run(_ started: Startup) throws(Status) -> UInt64 {
     let ns = Namespace.process ?? Namespace()
     // The volume is on the last disk that holds one, and a disk that has nothing on it is formatted: one that holds something else is left alone.
-    // (Disks are asked for in turn and only as far as needed, so a disk before the data disk is never started.)
+    // (Disks are asked for in turn and only as far as needed, so a disk before the data disk is not read here.)
     var chosen: BlockLink? = nil
     // A disk with a partition table keeps the volume in a partition (one that mounts, or an empty one named `taisce`); one without, on the disk.
     for name in diskNames(ns) {
