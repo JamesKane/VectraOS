@@ -171,10 +171,10 @@ final class Launch {
         // A PIE goes through the loader (user/lib/loader), with the libraries it needs from lib/; a fixed-address program through Sys.
         if let file = bootfs.find(m.program), unsafe Program.isPIE(RawSpan(_unsafeStart: UnsafeRawPointer(bitPattern: UInt(bootfs.base + file.offset))!, byteCount: Int(file.length))) {
             do throws(LoadFailure) { child = try Program.load(bootfs, m.program, me: Process.own, sched: sched, authority: m.authority, stackPages: m.stack) }
-            catch { say("\(m.service): can't load \(error.message) (status \(error.status.rawValue))"); return 0xe020 }
+            catch { say("\(m.service): can't load: \(error.message) (status \(error.status.rawValue))"); return 0xe020 }
         } else {
             do throws(Status) { child = try Spawn.load(bootfs, m.program, me: Process.own, sched: sched, authority: m.authority, stackPages: m.stack) }
-            catch { say("\(m.service): can't load \(m.program) (status \(error.rawValue))"); return 0xe020 }
+            catch { say("\(m.service): can't load: \(m.program) (status \(error.rawValue))"); return 0xe020 }
         }
         running[at].domain = child.domain
         if faults != 0 {
