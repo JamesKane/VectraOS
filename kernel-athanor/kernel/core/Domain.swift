@@ -149,6 +149,7 @@ enum Domain {
         IoPorts.endDomain(rec)
         Crucible.destroyRoot(old, release: { FrameTable.free($0) })
         let table = capTable(rec)
+        CapTable.shut(table)
         var s: UInt64 = 0
         while s < CapTable.bumped(table) {
             if let (h, e) = CapTable.entryAt(table, s) {

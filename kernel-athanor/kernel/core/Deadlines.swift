@@ -141,7 +141,7 @@ enum Deadlines {
             guard case .pinned = Arena.pin(base, index, generation: generation) else { return false }
             defer { Arena.unpin(base, index) }
             return WaitSets.cancel(Arena.data(base, index), t, serial: serial)
-        case .throttle: return true                                        // waits on no object: only the deadline holds it
+        case .throttle: return take(t)                                     // waits on no object: whoever takes the deadline has it
         case .none: return false
         }
     }

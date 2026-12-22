@@ -20,21 +20,24 @@ enum Syscall {
         let h = Handle(raw: a0)
         switch call {
         case .capClose:
-            if case .entry(let e) = CapTable.find(table, h, kind: nil, need: Rights(bits: 0)), e.kind == .replyToken { Ipc.abandon(e) }     // a token dropped unanswered tells its caller
-            return SyscallResult(status: CapTable.close(table, h))
+            guard case .entry(let e) = CapTable.find(table, h, kind: nil, need: Rights(bits: 0)), e.kind == .replyToken else { return SyscallResult(status: CapTable.close(table, h)) }
+            let closed = CapTable.close(table, h)
+            if closed == .ok { Ipc.abandon(e) }                                                // dropped unanswered: its caller is told. Closed first (`Ipc.reply`)
+            return SyscallResult(status: closed)
         case .capAttenuate:
             guard a1 >> 32 == 0 else { return SyscallResult(status: .invalid) }
             return SyscallResult(status: CapTable.attenuate(table, h, keep: Rights(bits: UInt32(truncatingIfNeeded: a1))))
         case .capCopy:
             guard a1 >> 32 == 0 else { return SyscallResult(status: .invalid) }
-            var dest: UInt64? = nil
             if a2 != 0 {                                                                          // into another domain's table: that domain needs MANAGE
                 let (ds, d) = CapTable.resolve(table, Handle(raw: a2), kind: .domain, need: .manage, arena: arena)
                 guard ds == .ok, let d else { return SyscallResult(status: ds) }
-                dest = Domain.capTable(Arena.data(arena(.domain), d.index))
-                Arena.unpin(arena(.domain), d.index)
+                let rec = Arena.data(arena(.domain), d.index)
+                defer { Arena.unpin(arena(.domain), d.index) }                                   // the record and its table stay for the whole copy
+                let (s, n) = CapTable.copy(table, h, rights: Rights(bits: UInt32(truncatingIfNeeded: a1)), into: Domain.capTable(rec), arena: arena)
+                return SyscallResult(status: s == .noMemory && Domain.state(rec) == 2 ? .revoked : s, r1: n?.raw ?? 0)      // its table is shut (`takeDown`)
             }
-            let (s, n) = CapTable.copy(table, h, rights: Rights(bits: UInt32(truncatingIfNeeded: a1)), into: dest, arena: arena)
+            let (s, n) = CapTable.copy(table, h, rights: Rights(bits: UInt32(truncatingIfNeeded: a1)), arena: arena)
             return SyscallResult(status: s, r1: n?.raw ?? 0)
         case .capInfo:
             let (s, kind, rights) = CapTable.info(table, h)

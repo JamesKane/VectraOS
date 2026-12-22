@@ -124,7 +124,6 @@ enum Kernel {
                 delivered = Ipc.fault(me: cur, core: core, translation: translation, write: write, address: address, syndrome: syndrome)
             }
             if delivered {
-                if Thread.killed(cur) { Threads.unblock(cur) }
                 return switchTo(core, frame: frame)
             }
             Domain.kill(Thread.domain(cur), code: faultExit | address)                               // nobody to tell: the domain ends (design 01 section 6)
@@ -148,8 +147,7 @@ enum Kernel {
                 Crucible.setResult(Thread.registers(cur), 0, 0)
                 Thread.setPendingCall(cur, number + 1)                                           // before it can be woken: another core may pick it at once
                 switch Wait.wait(domain: Thread.domain(cur), address: w.address, expected: w.expected, deadline: w.deadline, thread: cur, core: core) {
-                case .blocked:
-                    if Thread.killed(cur) { Threads.unblock(cur) }
+                case .blocked:                                                                    // `cur` is anyone's now: not a word of it is read
                     return switchTo(core, frame: frame)
                 case .changed: Crucible.setResult(frame, 0, UInt64(Status.wouldBlock.rawValue))
                 case .invalid: Crucible.setResult(frame, 0, UInt64(Status.invalid.rawValue))
@@ -273,7 +271,6 @@ extension Kernel {
         }
         switch outcome {
         case .blocked:
-            if Thread.killed(cur) { Threads.unblock(cur) }                                         // a kill that came while it went to sleep
             return switchTo(core, frame: frame)
         case .result(let s, let r1, let r2, let r3, let r4):
             Thread.setPendingCall(cur, 0)

@@ -144,7 +144,8 @@ enum Ipc {
         return (.ok, token.raw, Thread.callTag(client), words | nCaps << 32 | (Thread.faultCall(client) ? Ipc.kernelOrigin : 0), Thread.badge(client))
     }
 
-    /// Ends `client`'s call with `status` (nobody served it): its registers get the status and it runs again.
+    /// Ends `client`'s call with `status` (nobody served it): its registers get the status and it runs again. The caller has `client` in hand
+    /// (out of the queue, delivering, or claimed) and gives it up here.
     private static func fail(_ client: UInt64, _ status: Status) {
         if Thread.faultCall(client) { endFault(client); return }
         Thread.setCallState(client, 0)
@@ -163,14 +164,16 @@ enum Ipc {
                 Deadlines.add(core, me, deadline: deadline, kind: .call, index: index, generation: generation) }
             push(ep, wFirstCall, wLastCall, me); put(ep, wCalls, get(ep, wCalls) + 1)
             let told = WaitSets.post(ep, bits: 1)
-            Thread.setCallState(me, 1)
+            Thread.setCallState(me, Thread.callQueued)
             Thread.setWaitObject(me, kind: .call, index: index, generation: generation)
             Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)
+            let ends = Thread.killed(me) && takeOut(ep, me, receiving: false)                      // killed as it went to sleep: out again
             unlock(ep)
             WaitSets.told(told)
+            if ends { _ = Scheduler.wake(me) }
             return .blocked
         }
-        Thread.setCallState(me, 2)
+        Thread.setCallState(me, Thread.callDelivering)                                               // `me` and `server` are this step's: it wakes them
         Thread.setWaitObject(me, kind: .call, index: index, generation: generation)
         Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)
         unlock(ep)
@@ -178,6 +181,7 @@ enum Ipc {
         if d.status == .ok {
             let r = Thread.registers(server)
             Crucible.setResult(r, 0, 0); Crucible.setResult(r, 1, d.token); Crucible.setResult(r, 2, d.tag); Crucible.setResult(r, 3, d.words); Crucible.setResult(r, 4, d.badge)
+            if !Threads.delivered(me) { fail(me, .canceled) }                                         // from here a reply, or a kill, can end `me`
         } else {
             Crucible.setResult(Thread.registers(server), 0, UInt64(d.status.rawValue))                // the server's recv fails; the client's call with it
             fail(me, d.status)
@@ -227,15 +231,18 @@ enum Ipc {
             push(ep, wFirstRecv, wLastRecv, me)
             Thread.setWaitObject(me, kind: .receive, index: index, generation: generation)
             Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)
+            let ends = Thread.killed(me) && takeOut(ep, me, receiving: true)
             unlock(ep)
+            if ends { _ = Scheduler.wake(me) }
             return .blocked
         }
         put(ep, wCalls, get(ep, wCalls) - 1)
-        Thread.setCallState(client, 2)
+        Thread.setCallState(client, Thread.callDelivering)                                          // `client` is this step's until `delivered`
         Deadlines.drop(client)                                                                         // taken: its deadline is over
         unlock(ep)
         let d = deliver(client, toServer: me)
         if d.status != .ok { fail(client, d.status); return .result(status: d.status, r1: 0, r2: 0, r3: 0, r4: 0) }
+        if !Threads.delivered(client) { fail(client, .canceled) }
         return .result(status: .ok, r1: d.token, r2: d.tag, r3: d.words, r4: d.badge)
     }
 
@@ -302,8 +309,22 @@ enum Ipc {
         }
         defer { Arena.unpin(Kernel.arena(.thread), e.index) }
         let client = Arena.data(Kernel.arena(.thread), e.index)
-        guard Thread.callState(client) == 2, Thread.callSerial(client) == e.extra else { _ = CapTable.close(table, Handle(raw: token)); return .revoked }
-        if Thread.faultCall(client) { return faultReply(me, client, table: table, token: token, buffer: buffer, words: words, caps: caps, tag: tag) }
+        switch Threads.claimCall(client, serial: e.extra) {
+        case .mine: break                                                                                 // from here `client` is this step's, and its domain stays
+        case .taken: return .revoked                                                                      // another thread is answering it
+        case .over: _ = CapTable.close(table, Handle(raw: token)); return .revoked
+        }
+        let s = Thread.faultCall(client) ? faultReply(me, client, table: table, token: token, buffer: buffer, words: words, caps: caps, tag: tag)
+                                         : answer(me, client, table: table, token: token, buffer: buffer, words: words, caps: caps, tag: tag)
+        if s != .ok {                                                                                       // refused: the token is kept
+            Threads.unclaimCall(client)
+            if case .status = CapTable.find(table, Handle(raw: token), kind: .replyToken, need: Rights(bits: 0)) { abandon(e) }    // closed meanwhile: nobody else will
+        }
+        return s
+    }
+
+    /// A claimed call's answer: into the client's domain, then the client runs. Any status but `ok` leaves the call claimed and the token there.
+    private static func answer(_ me: UInt64, _ client: UInt64, table: UInt64, token: UInt64, buffer: UInt64, words: UInt64, caps: UInt64, tag: UInt64) -> Status {
         guard words <= Thread.replyCapacity(client) else { return .invalid }                               // too big for its buffer: the token is kept
         guard UserMemory.read(Thread.domain(me), buffer, words: words, to: Thread.messageAddress(me)) else { return .invalid }
         let st = stage(me, table: table, words: words, caps: caps)
@@ -312,33 +333,37 @@ enum Ipc {
         guard cu == .ok else { return cu }
         guard UserMemory.write(Thread.domain(client), Thread.replyBuffer(client), words: words, from: Thread.messageAddress(me)) else { return .invalid }
         _ = CapTable.close(table, Handle(raw: token))
-        Thread.setCallState(client, 0)
+        Thread.setCallState(client, Thread.callNone)
         let r = Thread.registers(client)
         Crucible.setResult(r, 0, 0); Crucible.setResult(r, 1, tag); Crucible.setResult(r, 2, words | caps << 32)
         _ = Scheduler.wake(client)
         return .ok
     }
 
-    /// A reply token was closed unanswered (its holder ended): the caller it names is told `Canceled`.
+    /// A reply token was closed unanswered (its holder ended, or closed it): the caller it names is told `Canceled`. If the call is still being
+    /// delivered, the delivery tells it; if it is being answered, the answer does, should it be refused.
     static func abandon(_ token: CapTable.Entry) {
         let base = Kernel.arena(.thread)
         guard case .pinned = Arena.pin(base, token.index, generation: token.objectGeneration) else { return }
         let client = Arena.data(base, token.index)
-        if Thread.callState(client) == 2, Thread.callSerial(client) == token.extra {
-            if Thread.faultCall(client) { endFault(client); Arena.unpin(base, token.index); return }
-            Thread.setCallState(client, 0)
-            Crucible.setResult(Thread.registers(client), 0, UInt64(Status.canceled.rawValue))
-            _ = Scheduler.wake(client)
-        }
+        Thread.lockCall(client)
+        let mine = Thread.callSerial(client) == token.extra, s = Thread.callState(client)
+        if mine, s == Thread.callTaken { Thread.setCallState(client, Thread.callAnswering) }
+        if mine, s == Thread.callDelivering { Thread.setCallState(client, Thread.callDropped) }
+        Thread.unlockCall(client)
+        if mine, s == Thread.callTaken { fail(client, .canceled) }
         Arena.unpin(base, token.index)
     }
 
     /// Takes `t` out of the call queue or the receivers. `true` if it was there (and, for a call, not yet taken by a server; given `serial`,
     /// still in that wait: Thread.waitSerial).
     static func cancel(_ ep: UInt64, _ t: UInt64, receiving: Bool, serial: UInt64? = nil) -> Bool {
+        lock(ep); defer { unlock(ep) }
+        if let serial, Thread.waitSerial(t) != serial { return false }
+        return takeOut(ep, t, receiving: receiving)
+    }
+    private static func takeOut(_ ep: UInt64, _ t: UInt64, receiving: Bool) -> Bool {
         let first = receiving ? wFirstRecv : wFirstCall, last = receiving ? wLastRecv : wLastCall
-        lock(ep)
-        if let serial, Thread.waitSerial(t) != serial { unlock(ep); return false }
         var prev: UInt64 = 0, w = get(ep, first)
         while w != 0 {
             let next = Thread.callNext(w)
@@ -347,11 +372,11 @@ enum Ipc {
                 if next == 0 { put(ep, last, prev) }
                 if !receiving { put(ep, wCalls, get(ep, wCalls) - 1); Thread.setCallState(t, 0) }
                 Thread.setCallNext(t, 0)
-                unlock(ep); return true
+                return true
             }
             prev = w; w = next
         }
-        unlock(ep); return false
+        return false
     }
 
     /// The endpoint ends (part 2 of its destroy): every queued caller fails `Revoked`, every waiting receiver too.
@@ -420,8 +445,16 @@ extension Ipc {
 
     /// A fault call that cannot be answered (its endpoint ended, its server ended, its buffer is too small): the faulting domain ends.
     static func endFault(_ client: UInt64) {
-        Thread.setCallState(client, 0); Thread.setFaultCall(client, false)
-        Domain.kill(Thread.domain(client), code: Kernel.faultExit | Crucible.readWord(Thread.messageAddress(client) + 16))
+        endDomain(client, code: Kernel.faultExit | Crucible.readWord(Thread.messageAddress(client) + 16))
+    }
+
+    /// Ends the domain of a client this step has in hand, then the client: its wake comes last, since the domain may be gone after it. The kill
+    /// itself never reaps the domain, in which the client still counts.
+    private static func endDomain(_ client: UInt64, code: UInt64) {
+        Thread.setCallState(client, Thread.callNone); Thread.setFaultCall(client, false)
+        Thread.setKilled(client)
+        Domain.kill(Thread.domain(client), code: code)
+        _ = Scheduler.wake(client)
     }
 
     /// The server's reply to a fault call: the tag is the verdict; an unknown verdict, capabilities or too few words are `Invalid` and keep the token.
@@ -430,7 +463,8 @@ extension Ipc {
         guard UserMemory.read(Thread.domain(me), buffer, words: words, to: Thread.messageAddress(me)) else { return .invalid }
         let m = Thread.messageAddress(me), r = Thread.registers(client)
         _ = CapTable.close(table, Handle(raw: token))
-        Thread.setCallState(client, 0); Thread.setFaultCall(client, false)
+        if verdict == .killDomain { endDomain(client, code: words >= 1 ? Crucible.readWord(m) : 0); return .ok }
+        Thread.setCallState(client, Thread.callNone); Thread.setFaultCall(client, false)
         switch verdict {
         case .resume: _ = Scheduler.wake(client)
         case .resumeAt:
@@ -441,8 +475,9 @@ extension Ipc {
             _ = Scheduler.wake(client)
         case .killThread:
             Thread.setExit(client, Kernel.faultExit | Crucible.readWord(Thread.messageAddress(client) + 16))             // the fault's code: a handler that ends the thread says why
-            Threads.kill(client)
-        case .killDomain: Domain.kill(Thread.domain(client), code: words >= 1 ? Crucible.readWord(m) : 0)
+            Thread.setKilled(client)
+            _ = Scheduler.wake(client)                                                 // discarded by the core that picks it
+        case .killDomain: break                                                        // above
         }
         return .ok
     }

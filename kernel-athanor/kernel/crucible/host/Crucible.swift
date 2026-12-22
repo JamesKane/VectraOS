@@ -203,7 +203,12 @@ extension Crucible {
         writeWord(frame, arg); writeWord(frame + 31 * 8, sp); writeWord(frame + 32 * 8, entry)
     }
     static func confineToUser(_ frame: UInt64) {}
-    static func setResult(_ frame: UInt64, _ index: Int, _ value: UInt64) { writeWord(frame + UInt64(index) * 8, value) }
+    /// What a test makes happen as the kernel writes a call's first result: what another core does while a delivery or a reply has the thread in hand. Runs once.
+    nonisolated(unsafe) static var duringResult: (() -> Void)? = nil
+    static func setResult(_ frame: UInt64, _ index: Int, _ value: UInt64) {
+        if let f = unsafe duringResult { unsafe duringResult = nil; f() }
+        writeWord(frame + UInt64(index) * 8, value)
+    }
     static func result(_ frame: UInt64, _ index: Int) -> UInt64 { readWord(frame + UInt64(index) * 8) }
     static func callNumber(_ frame: UInt64) -> UInt64 { readWord(frame + 8 * 8) }
     static func argument(_ frame: UInt64, _ index: Int) -> UInt64 { readWord(frame + UInt64(index) * 8) }

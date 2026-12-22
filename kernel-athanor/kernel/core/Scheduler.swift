@@ -162,7 +162,9 @@ enum Scheduler {
                 Thread.lockStop(t)                                                        // against a resume ending the last stop now (Debug)
                 let held = Thread.stopCount(t) > 0
                 if held { Thread.unclaim(t); Thread.setBlockedOn(t, parked); Thread.setState(t, .blocked) }
+                let ends = held && Thread.killed(t) && Thread.claim(t)                    // killed since the look above: nobody would wake it
                 Thread.unlockStop(t)
+                if ends { Thread.setState(t, .exited); unlock(r); Threads.ended(t); lock(r) }
                 if held { continue }
             }
             let now = Crucible.nanoseconds(), s = Thread.sched(t)
