@@ -239,7 +239,7 @@ file(GLOB _gate_sources CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/services/9gate/p
 file(GLOB _pixel_kernel_sources CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/ui/kernels/lib/*.swift
      ${PROJECT_SOURCE_DIR}/ui/light/lib/*.swift)
 # Its suites (Suite.swift): one file each, run with swift.suite=<name>.
-set(_swift_test_sources ${_user_dir}/test/swift/Main.swift ${_user_dir}/test/swift/Suite.swift
+set(_swift_test_sources ${_user_dir}/test/swift/Main.swift ${_user_dir}/test/swift/Suite.swift ${_user_dir}/test/swift/Check.swift
     ${_user_dir}/test/swift/BindSuite.swift ${_user_dir}/test/swift/VmoSuite.swift ${_user_dir}/test/swift/DebugEntrySuite.swift
     ${_user_dir}/test/swift/FutexSuite.swift ${_user_dir}/test/swift/ChannelSuite.swift
     ${_user_dir}/test/swift/ObjectSuite.swift

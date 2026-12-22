@@ -1,0 +1,4 @@
+# A program and two shared libraries, bound by the launcher (user/test/linked).
+service linked-test
+program bin/linked-test
+until

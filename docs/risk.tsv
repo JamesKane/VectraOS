@@ -13,7 +13,7 @@
 path	arches	host	boots	checks
 CMakeLists.txt	all	-	athanor-uefi-boot	release
 CMakePresets.json	all	-	athanor-uefi-boot	release
-cmake/	all	-	athanor-uefi-boot	release
+cmake/	all	-	athanor-uefi-boot,athanor-uefi-boot-floor	release
 cmake/arch/	all	-	athanor-uefi-boot	-
 ld/	all	-	athanor-uefi-boot	-
 boot/	all	-	athanor-uefi-boot	-
@@ -34,6 +34,7 @@ user/include/	all	AbiTests	athanor-uefi-boot	-
 user/userboot/	all	-	athanor-uefi-boot	-
 user/vdso/	all	-	athanor-uefi-boot	-
 user/lib/	all	LdTests	athanor-uefi-boot	-
+user/lib/loader/	all	LdTests	athanor-uefi-boot-floor,athanor-uefi-boot	man
 Package.swift	-	all	-	-
 kernel/	all	AbiTests	athanor-uefi-boot	-
 kernel/Kernel/Main.swift	all	AbiTests	athanor-uefi-boot	release
@@ -61,7 +62,7 @@ kernel/Kernel/Time/	all	-	athanor-uefi-boot	-
 kernel/Kernel/Sched/	all	-	athanor-uefi-boot	-
 kernel/Kernel/Trace/	all	AbiTests	athanor-uefi-boot	-
 kernel/Kernel/Vm/	all	-	athanor-uefi-boot	-
-lib/elf/	all	LdTests	athanor-uefi-boot	-
+lib/elf/	all	LdTests	athanor-uefi-boot,athanor-uefi-boot-floor	-
 lib/fdt/	all	DtAcpiTests,DtcTests,DeviceTreeTests,K1SysconTests,K1EmacTests,K1PinctrlTests	athanor-uefi-boot	-
 lib/dtacpi/	all	DtAcpiTests	athanor-uefi-boot	-
 lib/fmt/	all	-	athanor-uefi-boot	-
@@ -98,7 +99,10 @@ user/m2/	all	-	athanor-uefi-boot	-
 user/test/native/	all	TestReportTests	athanor-uefi-boot	man
 user/test/report/	all	TestReportTests	athanor-uefi-boot	man
 user/test/	all	-	athanor-uefi-boot	-
+user/test/swift/	all	-	athanor-uefi-boot-floor	-
+user/test/linked/	all	-	athanor-uefi-boot-floor	-
 user/tier1/	all	-	athanor-uefi-boot	-
+user/tier1/floor-hello.c	all	-	athanor-uefi-boot-floor	-
 ports/glmark2/	amd64,arm64	-	-	man
 cmake/Glmark2.cmake	all	-	-	man
 ports/vkmark/	amd64,arm64	-	-	man
@@ -118,12 +122,12 @@ user/tier1/gl-test.manifest	all	-	athanor-uefi-boot	man
 user/tier1/gl-test-board.manifest	all	-	athanor-uefi-boot	man
 user/tier1/gl-shaders/	all	GLESTests	athanor-uefi-boot	man
 tools/toolchain/	all	-	athanor-uefi-boot	-
-system/sys/	all	-	athanor-boot,athanor-boot-control,athanor-uefi-boot,athanor-uefi-boot-baseline,athanor-uefi-boot-apps,athanor-uefi-boot-below-baseline,athanor-uefi-boot-disk,athanor-uefi-boot-entry,athanor-uefi-boot-install,athanor-uefi-boot-install-slots,athanor-uefi-boot-panic,athanor-uefi-boot-panic-record,athanor-uefi-boot-stuck,athanor-uefi-boot-trace,athanor-uefi-boot-warm,athanor-uefi-boot-warm-link,athanor-uefi-boot-fat,athanor-uefi-boot-persist,athanor-uefi-boot-power,athanor-uefi-boot-reboot,athanor-uefi-boot-novirtio,athanor-uefi-boot-time,athanor-uefi-boot-ring,athanor-uefi-boot-import,athanor-uefi-boot-router,athanor-uefi-boot-notes	man,release
+system/sys/	all	-	athanor-boot,athanor-boot-control,athanor-uefi-boot,athanor-uefi-boot-baseline,athanor-uefi-boot-apps,athanor-uefi-boot-below-baseline,athanor-uefi-boot-disk,athanor-uefi-boot-entry,athanor-uefi-boot-install,athanor-uefi-boot-install-slots,athanor-uefi-boot-panic,athanor-uefi-boot-panic-record,athanor-uefi-boot-stuck,athanor-uefi-boot-trace,athanor-uefi-boot-warm,athanor-uefi-boot-warm-link,athanor-uefi-boot-fat,athanor-uefi-boot-persist,athanor-uefi-boot-power,athanor-uefi-boot-reboot,athanor-uefi-boot-novirtio,athanor-uefi-boot-time,athanor-uefi-boot-ring,athanor-uefi-boot-import,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-floor	man,release
 system/sys/host/	all	SysTests,AbiTests	-	man
 system/sys/tests/	all	SysTests	-	-
-system/sys/floor/	all	-	-	man
-system/libc/	all	LibCTests,PThreadTests	athanor-uefi-boot	man
-system/ld/	all	LdTests	athanor-uefi-boot	man
+system/sys/floor/	all	PThreadTests,LibCTests	athanor-uefi-boot-floor	man
+system/libc/	all	LibCTests,PThreadTests	athanor-uefi-boot,athanor-uefi-boot-floor	man
+system/ld/	all	LdTests	athanor-uefi-boot,athanor-uefi-boot-floor	man
 system/trace/	all	TraceTests	athanor-uefi-boot	man
 system/ipc/	all	IPCWireTests,IPCMacrosTests,IDLTests,IPCTests,RadharcTests	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-ring,athanor-uefi-boot-notes,athanor-uefi-boot-import,athanor-uefi-boot-persist,athanor-uefi-boot-apps	man
 system/ipc/host/	all	IPCTests,NodeTests,FsTests,SettingsTests,FDIOTests,GateTests,RadharcTests	-	man
@@ -352,7 +356,9 @@ crypto/lib/Field256.swift	all	CryptoTests,TLSTests	athanor-uefi-boot	-
 crypto/lib/RSA.swift	all	CryptoTests,TLSTests	athanor-uefi-boot	-
 kernel/Kernel/WarmBoot.swift	amd64,arm64	-	athanor-uefi-boot	man
 tools/host/	-	ACPITests,CommandsTests,CpuTests,FDIOTests,Fat32Tests,IPTests,LibCTests,ManualTests,MutateTests,NdbTests,NetClassTests,NodeTests,PThreadTests,ProcTests,SysTests,TLSTests,TaisceTests,TraceTests,UICoreTests,VulkanTests	-	risk
-kernel-athanor/	all	-	athanor-boot,athanor-boot-control,athanor-uefi-boot,athanor-uefi-boot-baseline,athanor-uefi-boot-apps,athanor-uefi-boot-below-baseline,athanor-uefi-boot-disk,athanor-uefi-boot-entry,athanor-uefi-boot-install,athanor-uefi-boot-install-slots,athanor-uefi-boot-panic,athanor-uefi-boot-panic-record,athanor-uefi-boot-stuck,athanor-uefi-boot-trace,athanor-uefi-boot-warm,athanor-uefi-boot-warm-link,athanor-uefi-boot-fat,athanor-uefi-boot-persist,athanor-uefi-boot-power,athanor-uefi-boot-reboot,athanor-uefi-boot-novirtio,athanor-uefi-boot-time,athanor-uefi-boot-ring,athanor-uefi-boot-import,athanor-uefi-boot-router,athanor-uefi-boot-notes	-
+kernel-athanor/	all	-	athanor-boot,athanor-boot-control,athanor-uefi-boot,athanor-uefi-boot-baseline,athanor-uefi-boot-apps,athanor-uefi-boot-below-baseline,athanor-uefi-boot-disk,athanor-uefi-boot-entry,athanor-uefi-boot-install,athanor-uefi-boot-install-slots,athanor-uefi-boot-panic,athanor-uefi-boot-panic-record,athanor-uefi-boot-stuck,athanor-uefi-boot-trace,athanor-uefi-boot-warm,athanor-uefi-boot-warm-link,athanor-uefi-boot-fat,athanor-uefi-boot-persist,athanor-uefi-boot-power,athanor-uefi-boot-reboot,athanor-uefi-boot-novirtio,athanor-uefi-boot-time,athanor-uefi-boot-ring,athanor-uefi-boot-import,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-floor	-
+kernel-athanor/programs.cmake	all	-	athanor-uefi-boot-floor	-
+kernel-athanor/manifests-test/	all	-	athanor-uefi-boot-floor	-
 kernel-athanor/tools/check-warm.sh	all	-	athanor-uefi-boot-warm,athanor-uefi-boot-warm-link	-
 kernel-athanor/tools/check-slots.sh	all	-	athanor-uefi-boot-install-slots	-
 kernel-athanor/tools/check-entry.sh	all	-	athanor-uefi-boot-entry	-

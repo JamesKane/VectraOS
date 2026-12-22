@@ -1,9 +1,7 @@
 import CroiRuntime
 
-/// Time: the vDSO's monotonic clock, the one way to read it once V1 cut
-/// the clock syscall (D26). Moved here from usertest.c's mode 2, which
-/// compared it with the syscall's; the kernel's own reading now comes
-/// from a packet's timestamp.
+/// Time: the monotonic clock, which a program reads from the CPU's counter
+/// with no call.
 enum TimeSuite {
     static func run() {
         rising()
@@ -13,28 +11,26 @@ enum TimeSuite {
 
     /// It never goes back.
     static func rising() {
-        var last = Sys.now()
+        var last = td_monotonic()
         var back = false
         for _ in 0..<1000 {
-            let now = Sys.now()
+            let now = td_monotonic()
             if now < last { back = true }
             last = now
         }
-        check(!back, "the vDSO clock never goes back")
+        check(!back, "the clock never goes back")
     }
 
-    /// It agrees with the kernel's: the time a counter's CHANGE packet
-    /// carries, taken in the kernel at the add, falls between a reading
-    /// before the add and one after it.
+    /// It is the kernel's, which judges a wait's deadline: one the kernel
+    /// says has passed has passed here too.
     static func agreeing() {
-        let port = Port()
-        let counter = Handle(creating: CROI_SYS_COUNTER_CREATE)
-        check(port.bind(counter, UInt32(CROI_BIND_CHANGE) | UInt32(CROI_BIND_PERSISTENT), key: 1) == 0,
-              "a doorbell to stamp the time")
-        let before = Sys.now()
-        check(croi_counter_add(counter.raw, 1) == 0, "counter_add")
-        let after = Sys.now()
-        guard let rung = port.next() else { return check(false, "the doorbell rings") }
-        check(rung.payload.3 >= before && rung.payload.3 <= after, "the kernel's time is between the vDSO's readings")
+        var word: UInt32 = 0
+        for _ in 0..<20 {
+            let deadline = td_monotonic() + 100_000
+            var status: Int32 = 0
+            while status == 0 { status = unsafe td_futex_wait(&word, 0, deadline) }
+            check(Int64(status), is: -21, "a wait ends at its deadline")
+            check(td_monotonic() >= deadline, "which has passed on this clock")
+        }
     }
 }

@@ -1,0 +1,5 @@
+# The suites of the floor and the libc (user/test/swift/FloorTest.swift).
+service floortest
+program bin/floortest
+arg suites
+until
