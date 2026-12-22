@@ -188,9 +188,11 @@ let ipc: [Target] = [
   .systemLibrary(name: "CroiMMIO", path: "user/include"),
   .target(name: "PCI", dependencies: ["CroiMMIO"], path: "drivers/bus/pci/lib", swiftSettings: tier0),
   .testTarget(name: "PCITests", dependencies: ["PCI", "TDACPI"], path: "drivers/bus/pci/tests", exclude: ["native"]),
-  // devmgr and the driver host (V2 item 7c, D74): todhchai's, its BTIs on
-  // the machine's IOMMUs and its registers through CroiMMIO.
-  .target(name: "DriverHost", dependencies: ["CroiMMIO", "Sys"], path: "drivers/host", exclude: ["tests"],
+  // devmgr and the driver host (V2 item 7c, D74): its registers through CroiMMIO, and its device, DMA and
+  // interrupts over Croi's objects (drivers/host/croi), as the hosted Sys has them; Device.swift and DMA.swift are
+  // the same API over Athanor's, which kernel-athanor/tools/build-user.sh builds.
+  .target(name: "DriverHost", dependencies: ["CroiMMIO", "Sys"], path: "drivers/host",
+          exclude: ["tests", "Device.swift", "DMA.swift"],
           swiftSettings: tier0),
   .testTarget(name: "DriverHostTests", dependencies: ["DriverHost", "Sys"], path: "drivers/host/tests"),
   // The devicetree as a bus (drivers/bus/dt, D154): devmgr's devices on a
@@ -208,7 +210,10 @@ let ipc: [Target] = [
           swiftSettings: tier0),
   .target(name: "VirtioBlk", dependencies: ["Virtio", "DriverHost", "Node", "Sd", "Sys"],
           path: "drivers/block/virtio-blk/lib", swiftSettings: tier0),
-  .testTarget(name: "VirtioTests", dependencies: ["Virtio", "VirtioBlk", "Node", "Sd"], path: "drivers/virtio/tests"),
+  .target(name: "VirtioInput", dependencies: ["Virtio", "DriverHost", "Sys"], path: "drivers/input/virtio-input/lib", swiftSettings: tier0),
+  .target(name: "VirtioConsole", dependencies: ["Virtio", "DriverHost", "Sys"], path: "drivers/serial/virtio-console/lib",
+          swiftSettings: tier0),
+  .testTarget(name: "VirtioTests", dependencies: ["Virtio", "VirtioBlk", "VirtioConsole", "VirtioInput", "Node", "Sd"], path: "drivers/virtio/tests"),
   // The input class (V2 item 7d, D83): the usages keyboards push to kbdfs, the
   // records pointers write to the mouse service.
   .target(name: "InputDevice", path: "drivers/input/lib", swiftSettings: tier0),
@@ -318,8 +323,8 @@ let ipc: [Target] = [
   // compiles the same core files with the arm64 Crucible; a core file that reaches for C or an architecture fails here.
   .target(name: "AthanorCore", path: "kernel-athanor", sources: ["kernel/core", "kernel/crucible/host", "lib/memory/src", "lib/object/src", "lib/ring/src/Memory.swift"], swiftSettings: tier0),
   .testTarget(name: "AthanorCoreTests", dependencies: ["AthanorCore"], path: "kernel-athanor/kernel/tests"),
-  // Athanor's MCFG reader and PCI walk (kernel-athanor/user/pci/Ecam.swift, pure code the PCI library builds with), compiled into its tests.
-  .testTarget(name: "AthanorPCITests", path: "kernel-athanor/user/pci", sources: ["Ecam.swift", "tests"]),
+  // The bus manager's MCFG reader and PCI walk (drivers/devmgr/pci/Ecam.swift, pure code), compiled into its tests.
+  .testTarget(name: "AthanorPCITests", path: "drivers/devmgr/pci", sources: ["Ecam.swift", "tests"]),
   // The `csf` capset's server (D173 section 7), over a backend; the driver host compiles Service.swift with its
   // Main.swift, and ServiceIPC.swift (the protocol's side, which needs the IPC macro's module) only there.
   .target(name: "MaliService", dependencies: ["Mali", "PageTables"], path: "drivers/gpu/mali", sources: ["Service.swift", "Blocks.swift"],

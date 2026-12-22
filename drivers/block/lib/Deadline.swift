@@ -44,6 +44,9 @@ public final class SdDeadline: @unchecked Sendable {
     self.watches = watches
   }
 
+  /// `disk`, its requests held to the deadline.
+  public func watched(_ disk: Disk) -> Disk { Watched(disk, self) }
+
   /// A request of `size` bytes on `disk` starts: its number.
   func began(_ disk: Disk, _ size: Int) -> UInt64 {
     let at = now()
@@ -102,7 +105,7 @@ public final class SdDeadline: @unchecked Sendable {
         check()
         continue
       }
-      word.sleep(seen, deadline: due == .max ? infiniteDeadline : due)
+      word.sleep(seen, deadline: due == .max ? nil : due)
     }
   }
 }

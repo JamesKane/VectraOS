@@ -2,10 +2,10 @@
 // (CpuProtocol); the node is then the 9P2000 client of the host's tree, which it serves as Node to what it starts: rc, with the host's tree at
 // /mnt/term and this program's own mounts, running the command. When rc has ended the node writes how it ended to the terminal's dev/exit.
 // One session at a time; the link has no end of file, so dev/exit is the end.
+import DriverHost
 import IPC
 import Node
 import NineP
-import PCI
 import Sys
 import VirtioConsole
 
@@ -22,9 +22,13 @@ func run(_ started: Startup) throws(Status) -> UInt64 {
         if Int(i) < started.names.count { mounts.append((started.names[Int(i)], h.release())) }
         i += 1
     }
-    let pci = try PCIBus(granted: started)                                                 // the console the launcher handed it (pci(3))
+    // The console the launcher handed it (pci(3)).
     var console: VirtioConsole? = nil
-    for f in pci.functions where VirtioConsole.isConsole(f) { console = try VirtioConsole(bus: pci, function: f); break }
+    for f in DeviceResources.functions where f.vendor == 0x1af4 && (f.device == 0x1043 || f.device == 0x1003) {
+        var resources = DeviceResources(f)
+        console = try VirtioConsole(&resources)
+        break
+    }
     guard let console else { say("no virtio console, no link"); return 0 }
     let link = NineLink(console)
     nineLink = link
