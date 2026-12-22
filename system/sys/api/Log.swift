@@ -27,14 +27,20 @@ public enum Log {
     public static func enabled(_ severity: UInt8) -> Bool { severity >= level }
 
     public static func write(_ text: StaticString) { log(text) }
-    /// Writes a String's bytes (the caller ends a line with its newline), 256 bytes a call.
+    /// Writes a String's bytes (the caller ends a line with its newline), at most 256 bytes a call. A longer text is cut after its last line end
+    /// that fits, so another core's line comes between two lines and not inside one; only a line over 256 bytes is cut inside.
     public static func write(_ text: String) {
         var t = text
         t.withUTF8 { b in
             guard let base = b.baseAddress else { return }
             var at = 0
             while at < b.count {
-                let n = min(256, b.count - at)
+                var n = min(256, b.count - at)
+                if at + n < b.count {
+                    var end = n
+                    while end > 0, b[at + end - 1] != 0x0a { end -= 1 }
+                    if end > 0 { n = end }
+                }
                 _ = sys(Call.logWrite, UInt64(UInt(bitPattern: base + at)), UInt64(n))
                 at += n
             }

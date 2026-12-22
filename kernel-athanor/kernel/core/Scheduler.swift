@@ -47,7 +47,9 @@ enum Scheduler {
     static func switches(_ core: Int) -> UInt64 { Crucible.readWord(rec(core) + wSwitches * 8) }
     static func isIdle(_ core: Int) -> Bool { Crucible.readWord(rec(core) + wIdle * 8) != 0 }
 
-    private static func level(_ t: UInt64) -> UInt64 { SchedContext.priority(Thread.sched(t)) }
+    /// Below `levels` even if a BIND on another core has just taken the thread off the context read here, whose record may be gone (`bind` puts
+    /// a queued thread on its new context's level).
+    private static func level(_ t: UInt64) -> UInt64 { SchedContext.priority(Thread.sched(t)) & (SchedContext.levels - 1) }
 
     /// Appends `t` to its level's list (under the core's lock); the level is kept in the thread, so a context reconfigured meanwhile
     /// cannot lose it.
@@ -153,7 +155,7 @@ enum Scheduler {
             Thread.setState(t, .running)                                                  // stored before the mark is read: a kill after this kicks the core
             if Thread.killed(t) {                                                         // ended by a kill while it waited its turn: never runs
                 Thread.setState(t, .exited); unlock(r)
-                Crucible.activateBoot(); Threads.ended(t)
+                Threads.ended(t)
                 lock(r); continue
             }
             if Thread.stopCount(t) > 0 {                                                  // a debugger holds it: parked until the last resume
@@ -170,7 +172,7 @@ enum Scheduler {
                 Thread.setState(t, .blocked)
                 continue
             }
-            Thread.setSlice(t, slice); Thread.setSliceSched(t, s)
+            Thread.setSlice(t, slice); Thread.setSliceSched(t, s); SchedContext.retain(s)     // given back in `leave`
             Crucible.writeWord(r + wCurrent * 8, t); Crucible.writeWord(r + wIdle * 8, 0)
             Crucible.writeWord(r + wSwitches * 8, Crucible.readWord(r + wSwitches * 8) + 1)
             unlock(r)
@@ -220,10 +222,20 @@ enum Scheduler {
     static let parked: UInt64 = 1 << 62                          // blockedOn: held by a debugger's stop (core/Debug.swift)
 
     /// The running thread leaves the core: `ticks` of its slice were used. It goes back on the queue (`requeue`), blocks, or exits.
+    /// Once its state or the queue shows that, it is anyone's: another core may run it, or kill it, discard it as its domain's last and reap the
+    /// domain, before this core takes its next step. So the core is done with everything of the thread's first: its FP registers are saved, what
+    /// it did not use of its slice is given back to the context the slice came from (a BIND may have moved the thread), and the core is on the
+    /// boot address space, since the reap frees the domain's root and the kernel itself is mapped through the active one.
     static func leave(_ core: Int, requeue: Bool, as end: ThreadState = .blocked, ticks: UInt64) {
         let r = rec(core)
+        let t = Crucible.readWord(r + wCurrent * 8)                                       // only this core changes it
+        if t != 0 {
+            Crucible.activateBoot()
+            if end != .exited { Crucible.saveFP(Thread.fpArea(t)) }                       // the registers are still the thread's: the kernel uses none
+            let from = Thread.sliceSched(t)
+            if from != 0 { SchedContext.endRun(from, slice: Thread.slice(t), used: ticks); Thread.setSliceSched(t, 0); SchedContext.release(from) }
+        }
         lock(r)
-        let t = Crucible.readWord(r + wCurrent * 8)
         Crucible.writeWord(r + wCurrent * 8, 0)
         Crucible.writeWord(r + wTicks * 8, Crucible.readWord(r + wTicks * 8) + ticks)
         if t != 0, !requeue {                                     // under the lock, so a wake that follows sees it
@@ -231,11 +243,7 @@ enum Scheduler {
             Thread.setState(t, end)
         }
         unlock(r)
-        guard t != 0 else { return }
-        if end != .exited { Crucible.saveFP(Thread.fpArea(t)) }                           // the registers are still the thread's: the kernel uses none
-        let from = Thread.sliceSched(t)                                                   // the context the slice came from (a BIND may have moved it)
-        SchedContext.endRun(from != 0 ? from : Thread.sched(t), slice: Thread.slice(t), used: ticks)
-        if requeue { enqueue(t, on: core) }
+        if t != 0, requeue { enqueue(t, on: core) }
     }
 
     /// Wakes a blocked thread: it queues where `place` says. Anything else is refused (`false`): a wake never makes a thread run twice.
@@ -287,9 +295,12 @@ extension Scheduler {
 
     /// sched BIND: `t` is scheduled by `ctx` from now on. A queued thread moves to `ctx`'s level under its core's lock; a running one keeps
     /// the slice it has (given back to the context it came from) and takes its next from `ctx`; a thread throttled under its old context is
-    /// released, for `ctx`'s budget to decide.
+    /// released, for `ctx`'s budget to decide. The old context's reference goes at the end: a core that was picking `t` as this began may have
+    /// read the old one, and it is done with it (or counts its slice) once this has had that core's lock.
     static func bind(_ t: UInt64, to ctx: UInt64) {
-        Thread.setSched(t, ctx)
+        SchedContext.retain(ctx)
+        let old = Thread.exchangeSched(t, ctx)
+        defer { SchedContext.release(old) }
         while true {
             let c = Thread.lastCore(t)
             if c == inTransit { Crucible.relax(); continue }                                     // being stolen: it lands on a queue in a few steps
@@ -297,7 +308,7 @@ extension Scheduler {
             let r = rec(c)
             lock(r)
             let s = Thread.state(t)
-            if s == .ready, Thread.lastCore(t) != c { unlock(r); continue }                   // being queued on another core: look there
+            if Thread.lastCore(t) != c { unlock(r); continue }                                // queued on another core meanwhile: look there
             if s == .ready, Thread.queuedLevel(t) != level(t) { unlink(r, t); link(r, t) }
             let release = s == .blocked && Thread.blockedOn(t) == throttled && Deadlines.take(t)   // the throttle's deadline is ours to end
             unlock(r)

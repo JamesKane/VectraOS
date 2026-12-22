@@ -102,7 +102,7 @@ enum IoPorts {
         guard Crucible.hasPorts else { return }
         var any = false, i: UInt64 = 0
         while i < Arena.capacity(base) {
-            if Domain.pinLive(base, i) {
+            if Arena.pinPresent(base, i) {
                 let f = frame(Arena.data(base, i))
                 if f != 0, write(f, { remove(f, where: { $0 == lease }) }) { any = true }
                 Arena.unpin(base, i)

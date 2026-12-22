@@ -42,8 +42,12 @@ enum Domain {
     static func liveThreads(_ rec: UInt64) -> UInt64 { unsafe NativeWorld.load(Crucible.pointer(rec + wLive * 8), .seqCst) }
     static func selfIndex(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wSelf * 8) }
     static func parent(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wParent * 8) }
-    /// Says which arena slot holds the record (what the domain makes is owned by it) and which domain made it.
+    /// Says which arena slot holds the record (what the domain makes is owned by it) and which domain made it. From here the domain's life
+    /// holds that slot (`Arena.hold`), which its reap gives up as its last step: the slot can end earlier (its maker's sweep destroys it while a thread
+    /// of it still runs, or while another core is in the middle of its reap), but its record is freed, and its index used again, only after.
     static func setIdentity(_ rec: UInt64, index: UInt64, parent: UInt64) {
+        let base = Kernel.arena(.domain)
+        guard let g = Arena.liveGeneration(base, index), Arena.hold(base, index, generation: g) else { return }     // just allocated: it is alive
         Crucible.writeWord(rec + wSelf * 8, index + 1); Crucible.writeWord(rec + wParent * 8, parent)
         CapTable.setOwner(capTable(rec), index + 1)
     }
@@ -80,23 +84,30 @@ enum Domain {
     static func mappingCount(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wCount * 8) }
 
     /// domain_kill: marks the domain dying, ends its threads (each ends at its next entry to the kernel, or is discarded when picked) and,
-    /// when the last one has ended, reaps it. `depth` bounds the recursion into the domains it made.
+    /// when the last one has ended, reaps it. `depth` bounds the recursion into the domains it made. The killer counts itself in as a thread of
+    /// the domain while it works, so no other core reaps the domain under it (nor before a second killer's mark, which would undo the reap's).
     static func kill(_ rec: UInt64, code: UInt64, depth: UInt64 = 0) {
-        guard state(rec) == 0, unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 1, .seqCst) == 0 else { return }          // one killer; a domain already dying or reaped stays so
-        setExitCode(rec, code)
+        threadAdded(rec)
+        if state(rec) == 0, unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 1, .seqCst) == 0 {          // one killer; a domain already dying or reaped stays so
+            setExitCode(rec, code)
+            endThreads(rec)
+        }
+        if threadEnded(rec) {                                                // none was left, or the last ended meanwhile: the reap is ours
+            reap(rec, depth: depth)
+            reactivateRunning()
+        }
+    }
+
+    private static func endThreads(_ rec: UInt64) {
         let base = Kernel.arena(.thread)
         var i: UInt64 = 0
         while i < Arena.capacity(base) {                                     // each thread pinned while it is looked at: another core may end it meanwhile
-            if pinLive(base, i) {
+            if Arena.pinPresent(base, i) {
                 let t = Arena.data(base, i)
                 if Thread.domain(t) == rec { Threads.kill(t) }
                 Arena.unpin(base, i)
             }
             i += 1
-        }
-        if liveThreads(rec) == 0 {
-            reap(rec, depth: depth)
-            reactivateRunning()
         }
     }
 
@@ -106,20 +117,19 @@ enum Domain {
         if running != 0, state(Thread.domain(running)) != 2 { Crucible.activate(Domain.root(Thread.domain(running))); Crucible.loadPorts(IoPorts.slot(Thread.domain(running))) }
     }
 
-    /// Pins slot `i` of an arena at whatever generation it holds, if its object is alive: a walk over an arena reads an object's record
-    /// only under a pin, since another core may end the object and free its record meanwhile. The caller unpins.
-    static func pinLive(_ base: UInt64, _ i: UInt64) -> Bool {
-        guard !Arena.isFree(base, i) else { return false }
-        let st = unsafe NativeWorld.load(Crucible.pointer(Arena.slot(base, i) + UInt64(SlotWord.state)), .acquire)
-        guard case .pinned = Arena.pin(base, i, generation: SoundPins.generation(st)) else { return false }
-        return true
-    }
-
     /// The domain has no thread left (or a test ends it): its address space goes, its capabilities close, what it made is destroyed. The record
-    /// and the table stay until the arena object ends (`release`), for the handles that still name them.
+    /// and the table stay until the arena object ends (`release`), for the handles that still name them, and until this is done: the state says
+    /// dead from the first step (nothing maps into it any more), so the life's hold, not the state, is what keeps the record. The caller does
+    /// not touch `rec` afterwards unless it holds a pin of its own.
     static func reap(_ rec: UInt64, depth: UInt64 = 0) {
         guard unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 2, .acqRel) != 2 else { return }
-        defer { lockWatchers(rec); var e: UInt64 = 0; while e < WaitSets.maxWatchers { WaitSets.post(Crucible.readWord(rec + (496 + e * 2) * 8), Crucible.readWord(rec + (497 + e * 2) * 8), bits: 1); e += 1 }; unlockWatchers(rec) }
+        let me = selfIndex(rec)
+        takeDown(rec, me, depth: depth)
+        if me != 0 { Arena.endHold(Kernel.arena(.domain), me - 1, data: rec) }                // the life's (`setIdentity`): the record may go here
+    }
+
+    private static func takeDown(_ rec: UInt64, _ me: UInt64, depth: UInt64) {
+        defer { lockWatchers(rec); let told = WaitSets.post(rec, from: 496, bits: 1); unlockWatchers(rec); WaitSets.told(told) }
         Crucible.activateBoot()
         lock(rec)                                                            // under its lock: a window's end on another core severs its mappings
         while mappingCount(rec) > 0 { _ = unmapLocked(rec, va: mapping(rec, 0).va, pages: mapping(rec, 0).pages) }
@@ -136,7 +146,6 @@ enum Domain {
             }
             s += 1
         }
-        let me = selfIndex(rec)
         if me != 0, depth < 8 { destroyOwned(me, depth: depth) }
     }
 
@@ -165,9 +174,10 @@ enum Domain {
         Arena.unpin(base, i)
     }
 
-    /// Part 2 of the domain object's destroy: the record and the table go once the domain has been reaped (one that still runs is left, as a thread is).
+    /// Part 2 of the domain object's destroy: the record and the table go. It comes after the reap, whose end drops the life's hold; a domain
+    /// that has no such hold (a test's, never given its identity) and was not reaped is left.
     static func release(_ rec: UInt64) {
-        lockWatchers(rec); WaitSets.sourceEnds(rec, from: 496); unlockWatchers(rec)
+        lockWatchers(rec); let told = WaitSets.sourceEnds(rec, from: 496); unlockWatchers(rec); WaitSets.told(told)
         guard state(rec) == 2 else { return }
         freeRecord(rec)
     }
@@ -271,6 +281,12 @@ enum Domain {
         return nil
     }
 
+    /// Whether `pages` pages (at least one) from `va` are whole pages of user space. The caller's numbers can be anything, so nothing is added or
+    /// multiplied before it is known to fit.
+    private static func inUserSpace(_ va: UInt64, _ pages: UInt64) -> Bool {
+        va & (pageBytes - 1) == 0 && pages > 0 && va >= firstMappable && va < Crucible.userLimit && pages <= (Crucible.userLimit - va) / pageBytes
+    }
+
     // MARK: vm_map, vm_unmap, vm_protect
 
     // Each call takes the domain's lock (word 2, 07 section 5.3 step 1) for the one step and gives it back. The lock is a leaf over the
@@ -281,6 +297,7 @@ enum Domain {
     static func map(_ rec: UInt64, header: UInt32, objectPages: UInt64, offset: UInt64, pages: UInt64, hint: UInt64,
                     access: Access, ceiling: Access, eager: Bool) -> (Status, UInt64) {
         lock(rec); defer { unlock(rec) }
+        guard state(rec) != 2 else { return (.revoked, 0) }                  // reaped, or being reaped: its mappings go once and its root with them
         return mapLocked(rec, header: header, objectPages: objectPages, offset: offset, pages: pages, hint: hint, access: access, ceiling: ceiling, eager: eager)
     }
     static func unmap(_ rec: UInt64, va: UInt64, pages: UInt64) -> Status { lock(rec); defer { unlock(rec) }; return unmapLocked(rec, va: va, pages: pages) }
@@ -303,7 +320,7 @@ enum Domain {
         let bytes = pages * pageBytes
         let at: UInt64
         if hint != 0 {
-            guard hint >= firstMappable, hint + bytes <= Crucible.userLimit, !overlaps(rec, hint, hint + bytes) else { return (.invalid, 0) }
+            guard inUserSpace(hint, pages), !overlaps(rec, hint, hint + bytes) else { return (.invalid, 0) }
             at = hint
         } else {
             guard let g = gap(rec, bytes: bytes) else { return (.noMemory, 0) }
@@ -327,12 +344,13 @@ enum Domain {
     static func mapDevice(_ rec: UInt64, firstPage: UInt64, objectPages: UInt64, offset: UInt64, pages: UInt64, hint: UInt64,
                           access: Access, ceiling: Access, lease: UInt64 = 0, window: UInt64 = 0) -> (Status, UInt64) {
         lock(rec); defer { unlock(rec) }
+        guard state(rec) != 2 else { return (.revoked, 0) }                  // as `map`
         guard pages > 0, offset <= objectPages, pages <= objectPages - offset, access.bits & ~ceiling.bits == 0, access.bits != 0, !access.isWX else { return (.invalid, 0) }
         guard pages <= (Crucible.userLimit - firstMappable) / pageBytes, hint & (pageBytes - 1) == 0, room(rec) else { return (.invalid, 0) }
         let bytes = pages * pageBytes
         let at: UInt64
         if hint != 0 {
-            guard hint >= firstMappable, hint + bytes <= Crucible.userLimit, !overlaps(rec, hint, hint + bytes) else { return (.invalid, 0) }
+            guard inUserSpace(hint, pages), !overlaps(rec, hint, hint + bytes) else { return (.invalid, 0) }
             at = hint
         } else {
             guard let g = gap(rec, bytes: bytes) else { return (.noMemory, 0) }
@@ -363,7 +381,7 @@ enum Domain {
     }
 
     static func unmapLocked(_ rec: UInt64, va: UInt64, pages: UInt64) -> Status {
-        guard va & (pageBytes - 1) == 0, pages > 0, va >= firstMappable, va + pages * pageBytes <= Crucible.userLimit else { return .invalid }
+        guard inUserSpace(va, pages) else { return .invalid }
         let a = va, b = va + pages * pageBytes
         // A mapping that strictly contains the range splits in two: that needs a slot, checked before anything changes.
         if let f = find(rec, a), f.mapping.va < a, b < f.mapping.end, find(rec, b - 1)?.index == f.index, !room(rec) { return .noMemory }
@@ -394,7 +412,7 @@ enum Domain {
     /// vm_protect: `[va, va + pages)` must be mapped throughout; its access becomes `access`, inside each mapping's ceiling and never
     /// write and execute together. The pages already mapped change at once; the rest take it when touched.
     static func protectLocked(_ rec: UInt64, va: UInt64, pages: UInt64, access: Access) -> Status {
-        guard va & (pageBytes - 1) == 0, pages > 0, va >= firstMappable, va + pages * pageBytes <= Crucible.userLimit else { return .invalid }
+        guard inUserSpace(va, pages) else { return .invalid }
         guard !access.isWX else { return .noRights }
         guard access.bits != 0 else { return .invalid }
         let a = va, b = va + pages * pageBytes
@@ -435,12 +453,13 @@ enum Domain {
     }
 
     /// A shrink: every mapping of the object (in every domain) gives up its pages from object page `from` on. The mapping records stay, so a
-    /// touch there finds a mapping and the object's size and faults as a bus error.
+    /// touch there finds a mapping and the object's size and faults as a bus error. A domain whose slot is destroyed is walked too while a thread
+    /// of it still runs (`Arena.pinPresent`).
     static func sever(header: UInt32, from: UInt64) {
         let base = Kernel.arena(.domain)
         var i: UInt64 = 0
         while i < Arena.capacity(base) {
-            if pinLive(base, i) {                                             // pinned: another core may end the domain and free its record meanwhile
+            if Arena.pinPresent(base, i) {                                             // pinned: another core may end the domain and free its record meanwhile
                 let rec = Arena.data(base, i)
                 lock(rec)
                 var k: UInt64 = 0
@@ -466,7 +485,7 @@ enum Domain {
     static func severDevice(lease: UInt64 = 0, window: UInt64 = 0, domains base: UInt64) {
         var i: UInt64 = 0
         while i < Arena.capacity(base) {
-            if pinLive(base, i) {                                             // pinned, as in `sever`
+            if Arena.pinPresent(base, i) {                                             // pinned, as in `sever`
                 let rec = Arena.data(base, i)
                 lock(rec)
                 var k: UInt64 = 0

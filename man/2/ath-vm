@@ -22,6 +22,8 @@ Mapping a Window maps its pages as device memory: never cached and never executa
 
 `vm_unmap` removes mappings in a range, and `vm_protect` changes their protection to one the memory's rights allow.
 Both name the domain whose space they change; the caller's own domain handle is the usual one.
+A domain that has ended maps nothing: `vm_map` into it is `ATH_REVOKED`.
+A range that does not lie wholly in user space is `ATH_INVALID`.
 
 # SEE ALSO
 
