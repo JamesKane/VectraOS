@@ -689,7 +689,11 @@ extension Hardware {
         defer { if !attached { MemoryObject.letGo(header) } }
         var i: UInt64 = 0
         while i < count {                                                                          // every page present and private to the object
-            guard MemoryObject.fill(header, first + i) != 0 else { return SyscallResult(status: .noMemory) }
+            switch MemoryObject.touch(header, first + i) {
+            case .frame: break
+            case .hole, .past: return SyscallResult(status: .invalid)                              // a hole of a paged object is its pager's to fill, not ours
+            case .noFrame: return SyscallResult(status: .noMemory)
+            }
             Crucible.writeWord(list + i * 8, Streams.deviceAddress(header, first + i))
             i += 1
         }

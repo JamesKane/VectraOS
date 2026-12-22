@@ -292,6 +292,22 @@ extension Core {
             #expect(Self.call(.lease, 6, stream.r1, ro, 0, 4096, out).status == .noRights)          // a device writes: it needs write
         }
 
+        /// A paged memory's hole is its pager's to fill: a stream is refused it, and the hole stays one; a page the pager has supplied attaches.
+        @Test func aStreamIsRefusedAHoleOfAPagedMemory() throws {
+            let d = Self.setup(authority: Domain.authorityHardware)
+            let lease = Self.call(.lease, 0).r1
+            let stream = Self.call(.lease, 5, lease, 0x18).r1
+            let made = try #require(MemoryObject.createFlagged(Self.arena(.memory), pages: 2, maxPages: 2, flags: MemoryObject.flagPaged, pager: (0, 1, 0), owner: 0))
+            let paged = try #require(CapTable.install(Self.table, kind: .memory, index: made.index, objectGeneration: made.generation, rights: Rights(bits: Rights.mapRead.bits | Rights.mapWrite.bits))).raw
+            let plain = Self.call(.memCreate, 1, 1).r1
+            let out = Self.call(.vmMap, d, plain, 0, 4096, 0, 3).r1
+            let header = MemoryObject.header(Arena.data(Self.arena(.memory), made.index))
+            #expect(MemoryObject.supply(header, 0, copyOf: 0) == .filled)
+            #expect(Self.call(.lease, 6, stream, paged, 0, 2 * 4096, out).status == .invalid)
+            #expect(MemoryObject.present(header, 1) == 0)                                              // still a hole
+            #expect(Self.call(.lease, 6, stream, paged, 0, 4096, out).status == .ok)
+        }
+
         @Test func theEndOfALeaseQuiescesThenSeversWhatItMade() throws {
             let d = Self.setup(authority: Domain.authorityHardware)
             let lease = Self.call(.lease, 0).r1
