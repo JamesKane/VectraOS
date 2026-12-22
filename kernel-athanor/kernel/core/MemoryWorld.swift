@@ -22,7 +22,7 @@ enum CoreFrames: MemWorld {
     static func sharers(_ f: UInt32) -> UInt64 { unsafe NativeWorld.load(word(f), .acquire) >> 32 }
     static func addSharer(_ f: UInt32) { _ = unsafe NativeWorld.fetchAdd(word(f), one, .relaxed) }
     static func dropSharer(_ f: UInt32) -> Bool { unsafe NativeWorld.fetchAdd(word(f), 0 &- one, .acqRel) >> 32 == 1 }
-    static func free(_ f: UInt32) { FrameTable.free(pa(f)) }
+    static func free(_ f: UInt32) { FrameTable.free(pa(f)); Watchdog.step() }       // an object may hold very many
     static func load(_ f: UInt32, _ word: Int) -> UInt64 { Crucible.readWord(pa(f) + UInt64(word) * 8) }
     static func store(_ f: UInt32, _ word: Int, _ value: UInt64) { Crucible.writeWord(pa(f) + UInt64(word) * 8, value) }
     static func copy(_ to: UInt32, _ from: UInt32) {

@@ -5,7 +5,7 @@ func watchdogStart() {
 #if arch(arm64)
     if watchdogArmed() { Watchdog.refreshing { kickWatchdog() } }                              // a machine with no SBSA watchdog wakes for nothing
 #endif
-    Watchdog.watchLockups { core, thread, late in lockupReport(core: core, thread: thread, late: late) }
+    Watchdog.watchLockups { core, thread, ending, late in lockupReport(core: core, thread: thread, ending: ending, late: late) }
     guard let seconds = commandLineNumber("athanor.watchdog=") else { return }
     Watchdog.arm(after: seconds) { watchdogReport() }
 }
@@ -78,14 +78,23 @@ func watchdogReport() {
     }
 }
 
-/// A core has stopped (core/Watchdog.swift): what it runs, the domain, and the device memory that domain maps, the likeliest cause (a device read
-/// that never completes), on the console and in the panic record, before the SBSA watchdog resets the machine. Read without the domain's lock:
-/// the stopped core may hold it. The thread's own registers are on the stopped core, so its pc is not known.
-func lockupReport(core: Int, thread t: UInt64, late: UInt64) {
-    let d = Thread.domain(t)
+/// A core has stopped (core/Watchdog.swift): what it runs, the domain it is ending if it is at that (then it mostly runs no thread, `t` 0), and the
+/// device memory that domain, or else the thread's, maps: the likeliest cause (a device read that never completes). On the console and in the panic
+/// record, before the SBSA watchdog resets the machine. Read without the domain's lock: the stopped core may hold it. The thread's own registers
+/// are on the stopped core, so its pc is not known.
+func lockupReport(core: Int, thread t: UInt64, ending: UInt64, late: UInt64) {
+    guard t != 0 || ending != 0 else { return }                                                  // it went on between the look and the report
+    let d = ending != 0 ? ending : Thread.domain(t)
     console {
-        putsRaw("athanor: lockup: core "); putDecRaw(UInt64(core)); putsRaw(" has taken no tick for "); putDecRaw(late / 1_000_000)
-        putsRaw(" ms past its slice; it runs thread "); putDecRaw(Thread.selfIndex(t)); putsRaw(" of domain "); putDecRaw(Domain.selfIndex(d)); putsRaw("\n")
+        putsRaw("athanor: lockup: core "); putDecRaw(UInt64(core))
+        if ending != 0 {
+            putsRaw(" ends domain "); putDecRaw(Domain.selfIndex(d)); putsRaw(" and has got no further for "); putDecRaw(late / 1_000_000)
+            putsRaw(" ms; it runs ")
+        } else {
+            putsRaw(" has taken no tick for "); putDecRaw(late / 1_000_000); putsRaw(" ms past its slice; it runs ")
+        }
+        if t == 0 { putsRaw("no thread\n") }
+        else { putsRaw("thread "); putDecRaw(Thread.selfIndex(t)); putsRaw(" of domain "); putDecRaw(Domain.selfIndex(Thread.domain(t))); putsRaw("\n") }
     }
     let n = min(Domain.mappingCount(d), Domain.capacity)
     var k = n, shown: UInt64 = 0, device: UInt64 = 0

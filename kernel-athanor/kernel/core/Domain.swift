@@ -144,16 +144,19 @@ enum Domain {
     static func reap(_ rec: UInt64) {
         guard claimReap(rec) else { return }
         Crucible.activateBoot()
+        let outer = Watchdog.reaping(rec)                                                       // a core that ends a domain takes no tick: it says it goes on
         var line = Line(first: rec, last: rec), done: UInt64 = 0
         setNextReaped(rec, 0)
         while line.first != 0 {
             let d = line.first
             line.first = nextReaped(d)
             if line.first == 0 { line.last = 0 }
+            Watchdog.reaping(d)
             takeDown(d, &line)
             setNextReaped(d, done); done = d
         }
-        while done != 0 { let d = done; done = nextReaped(d); finish(d) }                      // `d` may be gone after it
+        while done != 0 { let d = done; done = nextReaped(d); Watchdog.reaping(d); finish(d) } // `d` may be gone after it
+        Watchdog.reaping(outer)
     }
 
     /// The domains one reap still has to take down, first to last.
@@ -196,7 +199,7 @@ enum Domain {
         Crucible.writeWord(rec + wRoot * 8, 0)                               // no `withPage` on another core walks the tables from here
         unlock(rec)
         IoPorts.endDomain(rec)
-        Crucible.destroyRoot(old, release: { FrameTable.free($0) })
+        Crucible.destroyRoot(old, release: { FrameTable.free($0); Watchdog.step() })
         let table = capTable(rec)
         CapTable.shut(table)
         var s: UInt64 = 0
@@ -204,6 +207,7 @@ enum Domain {
             if let (h, e) = CapTable.entryAt(table, s) {
                 if e.kind == .replyToken { Ipc.abandon(e) }                                  // the client of an unanswered call is told
                 _ = CapTable.close(table, h)
+                Watchdog.step()
             }
             s += 1
         }
@@ -216,6 +220,7 @@ enum Domain {
             let base = Kernel.arena(k)
             var i: UInt64 = 0
             while i < Arena.capacity(base) { destroyIfOwned(k, base, i, by: me, &line); i += 1 }
+            Watchdog.step()
         }
     }
 
@@ -228,6 +233,7 @@ enum Domain {
     static func destroyIfOwned(_ k: Kind, _ base: UInt64, _ i: UInt64, by me: UInt64, _ line: inout Line) {
         guard let g = Arena.liveGeneration(base, i), Arena.owner(base, i) == me else { return }
         if CapTable.countedKind(k), Arena.handles(base, i) != 0 { return }
+        Watchdog.step()
         if k == .window || k == .lease { Hardware.endHeld(k, Kernel.arena, i, generation: g); return }        // their device mappings go too
         guard k == .domain else { Arena.destroy(base, i, generation: g); return }
         guard case .pinned = Arena.pin(base, i, generation: g) else { return }
@@ -529,6 +535,7 @@ enum Domain {
             lock(rec)
             let gone = unmapSome(rec, &c)
             unlock(rec)
+            Watchdog.step()
             if let gone { MemoryObject.release(gone) }
         }
     }
