@@ -326,7 +326,15 @@ public final class Launcher: @unchecked Sendable {
         locked { service.state = "stopped" }
         continue
       }
-      let begun = try begin(service)
+      let begun: (instance: Int, export: Export?)
+      do throws(LaunchError) { begun = try begin(service) } catch {
+        // One that can't have what it was granted (a volume that couldn't be
+        // mounted) is that service's failure.
+        guard tolerant else { throw error }
+        log?(error.description)
+        locked { service.state = "failed" }
+        continue
+      }
       let outcome = Readiness()
       let thread = waiter(service, begun) { error in outcome.lock.withLock { outcome.error = error } }
       pending.append((m.service, thread, outcome))

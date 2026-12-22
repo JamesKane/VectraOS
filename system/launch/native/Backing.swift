@@ -253,6 +253,9 @@ final class Export: @unchecked Sendable {
     }
     mutex.lock()
     defer { mutex.unlock() }
+    // An instance that ended: its capability, whose calls are refused, until
+    // the next one's takes its place.
+    if over { do throws(Status) { return try place.client() } catch { throw .transport(error) } }
     var path = ""
     for n in names { path += path.utf8.isEmpty ? n : "/" + n }
     return try client.open(path).takeChannel()

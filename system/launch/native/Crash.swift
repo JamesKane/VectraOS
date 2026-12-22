@@ -2,7 +2,7 @@
 
 // The launcher's crash records (crash(6)): each fault no thread handled, with the faulting thread's registers, which `debug` REGS_GET reads while
 // the thread waits for the verdict. Once the service that keeps them answers (`keepCrashes`), the records go to its volume as `crash/BOOT-N` (the
-// volume's boot count, the fault's number this boot), the last 32 kept; the ones earlier boots left there are read back first, so the `crash` node
+// volume's boot count, which the launcher keeps in `boot-count`, the fault's number this boot), the last 32 kept; the ones earlier boots left there are read back first, so the `crash` node
 // lists them too. The writes are a thread's own (the crash keeper), so the fault thread never waits on the volume.
 
 import IPC
@@ -46,12 +46,26 @@ func leadingNumber(_ text: String) -> UInt64 {
 
 func older(_ a: CrashRecord, _ b: CrashRecord) -> Bool { a.boot != b.boot ? a.boot < b.boot : a.n < b.n }
 
-/// The volume's side of the records: a session on taisced's tree, used by the keeper's thread alone after `load`.
+/// The volume's side of the records: sessions on its directory and on its service's `ctl`, used by the keeper's thread alone after `load`.
 final class CrashKeeper {
     var client: NodeIPC.NodeClient
-    let boot: UInt64
+    var ctl: NodeIPC.NodeClient?
+    var boot: UInt64 = 0
     var toldFirst = false
-    init(client: consuming NodeIPC.NodeClient, boot: UInt64) { self.client = client; self.boot = boot }
+    init(client: consuming NodeIPC.NodeClient, ctl: consuming NodeIPC.NodeClient?) { self.client = client; self.ctl = ctl }
+
+    /// What was written is on the disk: a machine that stops now keeps it.
+    func sync() -> Bool { (try? ctl?.writeText("sync")) != nil }
+
+    /// Counts this boot in the volume's `boot-count`; false if the volume takes no changes.
+    func countBoot() -> Bool {
+        let n = leadingNumber((try? client.readText("boot-count")) ?? "") + 1
+        if (try? client.stat("boot-count", fields: 0)) == nil, (try? client.create("boot-count", kind: .file)) == nil { return false }
+        // Counts only grow, so a longer one leaves nothing of the last.
+        guard (try? client.write("boot-count", offset: 0, Array((String(n) + "\n").utf8))) != nil, sync() else { return false }
+        boot = n
+        return true
+    }
 
     /// The records earlier boots left, oldest first (the last 32).
     func load() -> [CrashRecord] {
@@ -71,7 +85,7 @@ final class CrashKeeper {
     func write(_ n: UInt64, _ body: String) -> Bool {
         let name = String(boot) + "-" + String(n)
         guard (try? client.create(name, kind: .file, in: "crash")) != nil else { return false }
-        guard (try? client.write("crash/" + name, offset: 0, Array(body.utf8))) != nil else { return false }
+        guard (try? client.write("crash/" + name, offset: 0, Array(body.utf8))) != nil, sync() else { return false }
         if !toldFirst { toldFirst = true; note("the first crash record of this boot is on /data") }
         return true
     }
@@ -127,20 +141,22 @@ final class CrashLog: @unchecked Sendable {
         }
     }
 
-    /// Reads the volume's boot count and the records earlier boots left, then starts the keeper's thread. Once a boot.
-    func keep(on channel: consuming Handle) {
-        guard bell != nil, state.withLock({ s in defer { s.keeping = true }; return !s.keeping }) else { return }
-        var client = NodeIPC.NodeClient(channel: channel)
-        guard (try? client.stat(fields: 0)) != nil else { return }
-        let boot = leadingNumber((try? client.readText("boot-count")) ?? "")
-        let keeper = CrashKeeper(client: client, boot: boot)
-        let earlier = keeper.load()
+    /// Counts the boot on the volume `path` of the service `channel` is, reads the records earlier boots left there, then starts the keeper's
+    /// thread. Once a boot, and only on a volume that is there.
+    func keep(on channel: consuming Handle, at path: String) {
+        guard bell != nil, state.withLock({ s in !s.keeping }) else { return }
+        var service = NodeIPC.NodeClient(channel: channel)
+        guard let client = try? service.open(path) else { return note("no volume to keep crash records on") }
+        let keeper = CrashKeeper(client: client, ctl: try? service.open("ctl"))
+        guard keeper.countBoot() else { return note("the volume takes no crash records") }
+        let boot = keeper.boot, earlier = keeper.load()
+        state.withLock { s in s.keeping = true }
         state.withLock { s in
             s.boot = boot
             s.records = earlier + s.records
             if s.records.count > 32 { s.records.removeFirst(s.records.count - 32) }
         }
-        note("crash records go to /data/crash, \(earlier.count) from earlier boots")
+        note("boot \(boot) of the volume: crash records go to /data/crash, \(earlier.count) from earlier boots")
         _ = try? Worker { [self] in run(keeper) }
     }
 
@@ -167,11 +183,11 @@ final class CrashLog: @unchecked Sendable {
 }
 
 extension Launcher {
-    /// Keeps the crash records on `service`'s volume from now on: called once it answers, before what mounts the volume starts, so a reader
+    /// Keeps the crash records on `service`'s volume, the directory `path` of its tree, from now on: called once it answers, before what mounts the volume starts, so a reader
     /// of `crash` sees the earlier boots' too.
-    public func keepCrashes(on service: String) {
+    public func keepCrashes(on service: String, at path: String) {
         guard let s = self.service(service), let channel = try? s.place.client() else { return }
-        backing.crashes.keep(on: channel)
+        backing.crashes.keep(on: channel, at: path)
     }
 
     /// The faults no thread handled, as calls: each is written down (service, kind, address, pc, sp, syndromes, flags, registers) and its domain
