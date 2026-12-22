@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// The heap: memory from VMOs mapped into the root VMAR. Requests of up to
+// The heap: Memory objects mapped into the process's own Domain. Requests of up to
 // 128 KiB (with their 16-byte header) at alignments up to 64 come from size
 // classes (32 B to 128 KiB, powers of two) carved from 1 MiB chunks and
 // kept on per-class free lists; anything else gets a mapping of its own,
 // unmapped when freed. The classes reach that far because a mapping costs
-// system calls, page faults and, unmapped, a TLB shootdown: a 4 KiB block
-// with its header, or a channel's largest message, must not (M3e measured
-// a channel read at 137 us when its 64 KiB buffer was a mapping). Embedded Swift allocates through posix_memalign and
+// system calls, page faults and, unmapped, a TLB shootdown, and because a
+// Domain holds a bounded number of mappings (ath-vm(2)). Embedded Swift allocates through posix_memalign and
 // free. Correct first, then measured (principle 9).
 
-import CroiSyscall
 import TDNative
 
 enum Heap {
@@ -22,7 +20,6 @@ enum Heap {
   /// was moved up for its alignment (the next byte), or this bit and a mapping's length.
   static let largeBit: UInt64 = 1 << 63
 
-  nonisolated(unsafe) static var vmar: UInt32 = 0
   nonisolated(unsafe) static var free = InlineArray<13, UInt>(repeating: 0)
   nonisolated(unsafe) static var chunk: UInt = 0
   nonisolated(unsafe) static var chunkLeft = 0
@@ -30,19 +27,15 @@ enum Heap {
 
   /// A fresh read-write mapping of `length` bytes (a page multiple), or 0.
   static func map(_ length: Int) -> UInt {
-    var vmo: UInt32 = 0
-    let made = unsafe withUnsafeMutablePointer(to: &vmo) { p in
-      unsafe croi_syscall(CROI_SYS_VMO_CREATE, UInt64(length), 0, UInt64(UInt(bitPattern: p)), 0, 0)
-    }
-    guard made == 0 else { return 0 }
-    defer { _ = croi_handle_close(vmo) }
-    var address: UInt64 = 0
-    let mapped = unsafe croi_vmar_map(vmar, CROI_VM_PERM_READ | CROI_VM_PERM_WRITE, 0, vmo, 0, UInt64(length), &address)
-    return mapped == 0 ? UInt(address) : 0
+    let memory = td_ath_mem_create(UInt64(length) / 4096)
+    guard memory.status == 0 else { return 0 }
+    let mapped = td_ath_vm_map(td_runtime_domain, memory.r1, 0, UInt64(length), 0, TD_PROT_READ | TD_PROT_WRITE)
+    _ = td_ath_close(memory.r1)  // the mapping keeps it
+    return mapped.status == 0 ? UInt(mapped.r1) : 0
   }
 
   static func unmap(_ address: UInt, _ length: Int) {
-    _ = croi_vmar_unmap(vmar, UInt64(address), UInt64(length))
+    _ = td_ath_vm_unmap(td_runtime_domain, UInt64(address), UInt64(length))
   }
 
   static func classIndex(_ size: Int) -> Int? {
