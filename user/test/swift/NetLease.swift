@@ -32,6 +32,7 @@ enum NetLease {
             var ctl = try ns.open("/svc/machine/ctl")
             check((try? ctl.writeText("reboot")) != nil, "the reboot asked for")
         } catch {
+            print("nettest: /svc/machine/ctl: " + error.text)
             check(false, "the machine's ctl")
         }
     }
