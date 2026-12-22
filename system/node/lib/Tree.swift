@@ -165,7 +165,8 @@ final class Remote: @unchecked Sendable {
       return true
     }
     guard start else { return }
-    if (try? Thread.spawn { [self] in runJobs() })?.release() == nil { runJobs() }
+    // Its handle is closed here: one kept for each batch fills this program's table.
+    do throws(Status) { _ = try Thread.spawn { [self] in runJobs() } } catch { runJobs() }
   }
 
   /// Runs the waiting jobs in order until none is left.

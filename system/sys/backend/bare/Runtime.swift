@@ -126,15 +126,19 @@ public func startThread(_ entry: @convention(c) (UInt64) -> Void, _ arg: UInt64,
     let r = UInt64(UInt(bitPattern: rec))
     store64(r, UInt64(unsafe unsafeBitCast(entry, to: UInt.self))); store64(r + 8, arg)
     let mem = sys(Call.memCreate, pages, 0)
-    if mem.status != 0 { return 0 }
+    if mem.status != 0 { free(rec); return 0 }
     let map = sys(Call.vmMap, floorDomain, mem.r1, 0, pages << 12, 0, Prot.read | Prot.write)
     _ = sys(Call.capClose, mem.r1)
-    if map.status != 0 { return 0 }
+    if map.status != 0 { free(rec); return 0 }
     store64(r + 16, map.r1); store64(r + 24, pages << 12)
     let tramp = UInt64(unsafe unsafeBitCast(floorThreadEntry as @convention(c) (UInt64) -> Void, to: UInt.self))
     let t = sys(Call.threadCreate, floorDomain, sched == 0 ? floorSched : sched, tramp, map.r1 + (pages << 12), r, 0)
-    if t.status != 0 { return 0 }
-    if sys(Call.threadStart, t.r1).status != 0 { return 0 }
+    if t.status != 0 || sys(Call.threadStart, t.r1).status != 0 {                     // no thread to take its stack and record with it
+        if t.status == 0 { _ = sys(Call.capClose, t.r1) }
+        _ = sys(Call.vmUnmap, floorDomain, map.r1, pages << 12)
+        free(rec)
+        return 0
+    }
     return t.r1
 }
 
