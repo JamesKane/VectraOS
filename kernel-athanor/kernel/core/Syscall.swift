@@ -275,14 +275,6 @@ extension Syscall {
         let data = Arena.data(arena(.memory), m.index)
         let (st, va) = Domain.map(Arena.data(arena(.domain), d.index), header: MemoryObject.header(data), objectPages: MemoryObject.pages(data),
                                   offset: offset / page, pages: length / page, hint: hint, access: want, ceiling: ceiling(m.rights), eager: false)
-        if st == .ok, want.canExec {                                                          // code a program wrote must be fetchable
-            var p: UInt64 = 0
-            while p < length / page {
-                let f = MemoryObject.present(MemoryObject.header(data), offset / page + p)
-                if f != 0 { Crucible.syncCode(UInt64(f) << 12) }
-                p += 1
-            }
-        }
         return SyscallResult(status: st, r1: va)
     }
 }

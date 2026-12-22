@@ -92,6 +92,35 @@ extension Core {
             }
         }
 
+        /// Whatever way a page becomes executable, what was written to it before is made visible to instruction fetch first: touched through an
+        /// executable mapping made before or after the write, turned from writable to executable, or asked for again.
+        @Test func aPageIsSyncedBeforeItBecomesExecutable() throws {
+            let (arena, _) = D.world()
+            let d = try #require(Domain.create()), n: UInt64 = 200, all = Access(bits: 7), buf = FrameTable.alloc()!
+            let o = D.object(arena, pages: n)
+            func fresh() { Crucible.synced = []; Crucible.unsynced = 0 }
+            func pages(_ r: Range<UInt64>) -> Set<UInt64> { Set(r.map { UInt64(MemoryObject.present(o.header, $0)) << 12 }) }
+            // Written through one mapping after the executable one was made, and touched there only then.
+            let w = D.map(d, o).1, x = D.map(d, o, access: D.rx, ceiling: all).1
+            fresh()
+            for p in 0..<n { #expect(UserMemory.write(d, w + p * Self.page, words: 1, from: buf)) }
+            #expect(Crucible.synced.isEmpty)
+            Self.touchAll(d, x, n)
+            #expect(Crucible.unsynced == 0 && Crucible.synced == pages(0..<n))
+            // Written again there: the program asks by a vm_protect that changes nothing else.
+            fresh()
+            #expect(Domain.protect(d, va: x + 10 * Self.page, pages: 100, access: D.rx) == .ok)
+            #expect(Crucible.unsynced == 0 && Crucible.synced == pages(10..<110))
+            // One mapping, writable and then executable, over more pages than one hold does.
+            let j = D.map(d, o, access: D.rw, ceiling: all).1
+            for p in 0..<n { #expect(UserMemory.write(d, j + p * Self.page, words: 1, from: buf)) }
+            fresh()
+            #expect(Domain.protect(d, va: j, pages: n, access: D.rx) == .ok)
+            #expect(Crucible.unsynced == 0 && Crucible.synced == pages(0..<n))
+            fresh()                                                                                    // nothing executable: nothing to do
+            #expect(Domain.protect(d, va: j, pages: n, access: D.rw) == .ok && Crucible.synced.isEmpty)
+        }
+
         /// Two unmaps, maps and touches in any order, one hold of the lock at a time, against a list of what each page should be.
         @Test(arguments: 1...6 as ClosedRange<UInt64>) func anyOrderOfHoldsLeavesListAndTablesTogether(seed: UInt64) throws {
             let (arena, _) = D.world()

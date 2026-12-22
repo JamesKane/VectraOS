@@ -95,7 +95,8 @@ protocol CrucibleCpu {
     /// from now on (arm64: unchanged, the ITS moves the event; amd64: the new core's address and vector). `invalid` for a core it cannot reach.
     static func lineMove(_ number: UInt64, message: Bool, key: UInt64, to newKey: UInt64, from: Int, core: Int) -> (status: Status, address: UInt64, data: UInt64)
     static func relax()
-    /// Makes the instructions written to the physical page visible to instruction fetch (a mapping with execute is made over memory a program wrote).
+    /// Makes the instructions written to the physical page visible to instruction fetch, on every core. Before each time a page
+    /// becomes executable somewhere: `Domain`'s touch, and vm_protect.
     static func syncCode(_ physical: UInt64)
     /// The user-readable clock (support page): ticks a second and which counter it is (abi.h ATH_COUNTER_*).
     static var counterHz: UInt64 { get }

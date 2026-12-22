@@ -91,6 +91,7 @@ extension Crucible {
             guard let t = tableFrame() else { return false }
             unsafe tableFrames[root]!.append(t); unsafe regions[root]!.insert(region)
         }
+        fetchable(pa, access)
         unsafe spaces[root]![va] = (pa, access.bits)
         return true
     } }
@@ -108,6 +109,7 @@ extension Crucible {
 
     static func protect(_ root: UInt64, _ va: UInt64, _ access: Access) -> Bool { gated {
         guard let e = unsafe spaces[root]?[va] else { return false }
+        fetchable(e.0, access)
         unsafe spaces[root]![va] = (e.0, access.bits)
         return true
     } }
@@ -186,7 +188,11 @@ extension Crucible {
         unsafe relaxLimit -= 1
         if unsafe relaxLimit == 0 { fatalError("a lock nobody will give up") }
     }
-    static func syncCode(_ physical: UInt64) {}
+    /// The pages synced since a test last emptied the set, and how often one was made executable without being in it.
+    nonisolated(unsafe) static var synced: Set<UInt64> = []
+    nonisolated(unsafe) static var unsynced = 0
+    static func syncCode(_ physical: UInt64) { gated { _ = unsafe synced.insert(physical & ~4095) } }
+    private static func fetchable(_ pa: UInt64, _ access: Access) { if access.canExec, unsafe !synced.contains(pa) { unsafe unsynced += 1 } }
     static var counterHz: UInt64 { 1_000_000_000 }
     static var counterKind: UInt64 { 1 }
     // The random source: the generator's 64 bytes at a page no test uses, and a hardware source a test turns on (`hostRandomKind`), xorshift.

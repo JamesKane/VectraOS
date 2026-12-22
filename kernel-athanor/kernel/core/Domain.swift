@@ -585,8 +585,16 @@ enum Domain {
         return .ok
     }
 
+    /// A page that is there takes `access`. If that is to execute, what was written to the page before, through this mapping or another, is made
+    /// visible to instruction fetch first: no program can do that itself (arm64: cache maintenance traps in user mode), and a program that wrote
+    /// code through a mapping it keeps asks for it by a vm_protect of the executable one, whose access it may leave as it is.
+    private static func give(_ rec: UInt64, _ page: UInt64, _ access: Access) {
+        if access.canExec, let t = Crucible.translate(root(rec), page) { Crucible.syncCode(t.pa) }
+        _ = Crucible.protect(root(rec), page, access)
+    }
+
     /// The pages there in `[a, b)` take the access of the mapping each is in NOW (another call may have changed it since): one hold's worth. Where
-    /// it stopped. A page not come to yet has its old access, until the call returns; a touch that the new one allows gives it that at once.
+    /// it stopped. A page not come to yet has its old access, until the call returns; a kernel copy that the new one allows gives it that at once.
     static func refresh(_ rec: UInt64, from a: UInt64, to b: UInt64) -> UInt64 {
         var at = a, h = Hold()
         while at < b, h.left {
@@ -595,7 +603,7 @@ enum Domain {
             while at < min(b, m.end), h.left {
                 let gap = Crucible.hole(root(rec), at)
                 h.looks -= 1
-                if gap == 0 { _ = Crucible.protect(root(rec), at, m.access); h.pages -= 1 }
+                if gap == 0 { give(rec, at, m.access); h.pages -= 1 }
                 let step = max(gap, pageBytes)
                 at = (at & ~(step - 1)) + step
             }
@@ -693,7 +701,7 @@ enum Domain {
     /// not come to the page yet.
     private static func there(_ rec: UInt64, _ page: UInt64, _ m: Mapping, _ want: Access) -> Bool {
         guard let t = Crucible.translate(root(rec), page) else { return false }
-        if t.access.bits & want.bits != want.bits { _ = Crucible.protect(root(rec), page, m.access) }
+        if t.access.bits & want.bits != want.bits { give(rec, page, m.access) }
         return true
     }
 
@@ -715,6 +723,7 @@ enum Domain {
         case .noFrame: return .none
         case .frame(let frame):
             if there(rec, page, m, want) { return .filled }                                       // another core filled it first
+            if m.access.canExec { Crucible.syncCode(UInt64(frame) << 12) }                        // what was written until now, or the zeroes it is filled with, not what the frame held before
             guard Crucible.map(root(rec), page, UInt64(frame) << 12, m.access, tableFrame: { FrameTable.alloc() }) else { return .none }
             CoreFrames.addMapRef(frame)
             return .filled
