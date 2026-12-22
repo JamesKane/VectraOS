@@ -68,5 +68,5 @@ A driver writes its own function's configuration space, so it can still move its
 A BAR smaller than a page is handed as the whole page, with whatever else the firmware placed in it.
 A function is given one message vector.
 Two programs cannot share a wired interrupt: the second is handed none.
-The kernel makes no Memory of consecutive pages: `PinnedMemory` makes one, looks at its device addresses, and makes another if they aren't a run, ten times at most, so a large allocation can fail with `noMemory` while memory is free. The kernel puts a page of its own after every 512 of a Memory, so one of more than 512 pages always fails.
+`PinnedMemory` allocates from the kernel's pool of contiguous memory (ath-mem(2)), which all drivers share: `allocate` throws `noMemory` when it has no run that long, though other memory is free.
 Memory a device reaches is mapped cached only: a device whose DMA is not coherent can be given none.
