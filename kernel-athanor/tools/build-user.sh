@@ -45,7 +45,7 @@ fi
 plugin="$here/../.build/debug/IPCMacros"
 plugargs=(-load-plugin-executable "$plugin#IPCMacros")
 gfx=0; case "$prog" in gfxprobe|radharc|desktop-test|console|about|inspector|preferences|guide|tracker|deskbar|vt|notices) gfx=1 ;; esac
-case "$prog" in radharc|desktop-test|taisced|fatfs|console|plumber|bootfsd|linkd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1 ;; esac
+case "$prog" in radharc|desktop-test|taisced|fatfs|console|bootfsd|linkd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1 ;; esac
 # mod NAME PATH...: a module of the Swift files under each path. A file in a later path replaces one of the same name in an earlier path:
 # the original's directory comes first, then Athanor's own version of the files that reach the kernel.
 mod() {
@@ -76,10 +76,9 @@ if [ "$gfx" = 1 ]; then
   mod GlyphAtlas text/atlas/lib; mod Light ui/light/lib; mod PixelKernels ui/kernels/lib; mod TextLayout text/layout/lib; mod NdbFile system/ndb/lib
   mod Themes ui/theme/lib; mod AccessTree ui/access/lib; mod UICore ui/core/lib
 fi
-if [ "$prog" = launcher ] || [ "$prog" = plumber ]; then mod Directives system/directives/lib; fi
+if [ "$prog" = launcher ]; then mod Directives system/directives/lib; fi
 # The loader of PIEs and their libraries (user/lib/loader), with system/ld's linker; CroiAbi (kernel/include) has linkmap(6)'s record.
 if [ "$prog" = launcher ] || [ "$prog" = linkd ] || [ "$prog" = vt ]; then flags+=(-Xcc -I"$here/../kernel/include"); mod Loader lib/elf/Elf system/ld/lib user/lib/loader; fi
-if [ "$prog" = plumber ]; then mod Plumber services/plumber/lib; fi
 if [ "$prog" = linkd ]; then mod NineP services/9gate/p9; mod CpuProtocol services/cpu/protocol; fi
 if [ "$ipc" = 1 ]; then
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name Trace -emit-module -emit-module-path "$tmp/Trace.swiftmodule" -c "$here"/user/trace/*.swift -o "$tmp/trace.o"

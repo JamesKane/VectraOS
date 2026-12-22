@@ -66,6 +66,23 @@ public func userMain(_ startup: UInt64, _ unused: UInt64) {
         do throws(Errno) { try FDIO.tell("/mnt/plumb/rules", Array("plumb to\n".utf8)) } catch { bad = true }
         check("a bad rule is refused", bad)
 
+        // A rule that starts a program: `client`'s message waits for the program to open the port, and dd shows it on the console (its attribute
+        // line is a line of its own); `start`'s is dropped; and one that isn't there is refused.
+        let held = Array("probe\nzclient\n/\ntext\nnote=zclient-held\n7\nzclient".utf8)
+        let rule = "type is text\ndata matches 'zclient'\nplumb to zclient\nplumb client dd -if /mnt/plumb/zclient -ibs \(held.count) -count 1 -quiet 1\n"
+            + "\ntype is text\ndata matches 'zstart'\nplumb to zstart\nplumb start date\n"
+            + "\ntype is text\ndata matches 'znone'\nplumb to znone\nplumb client no-such-program\n"
+        do throws(Errno) {
+            try FDIO.tell("/mnt/plumb/rules", Array(rule.utf8))
+            try FDIO.tell("/mnt/plumb/send", held)
+            check("a client rule starts its program", true)
+            try FDIO.tell("/mnt/plumb/send", message("zstart", "zstart"))
+            check("a start rule starts its program", true)
+        } catch { check("rules that start programs", false) }
+        var none = false
+        do throws(Errno) { try FDIO.tell("/mnt/plumb/send", message("znone", "znone")) } catch { none = true }
+        check("a program that is not there is refused", none)
+
         Log.write("athanor: plumbprobe: \(passed) of \(passed + failedChecks) checks passed\n")
         Process.exit(code: failedChecks == 0 ? 0 : 1)
     } catch { Process.exit(code: 0xe000 | UInt64(error.rawValue)) }

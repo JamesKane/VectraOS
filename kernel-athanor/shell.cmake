@@ -1,4 +1,4 @@
-# The shell in the system's form (cmake/CroiUser.cmake): rc, and what it runs, which are its programs (bin/NAME) and scripts. Included by both
+# The shell in the system's form (cmake/CroiUser.cmake): rc, and what it runs, which are its programs (bin/NAME) and scripts, and the plumber. Included by both
 # arches' files after devices.cmake and before the base bootfs, whose entries it adds to: ATHANOR_SHELL_ENTRIES in every image that runs rc,
 # ATHANOR_SHELL_FILES for its DEPENDS.
 set(_repo ${PROJECT_SOURCE_DIR})
@@ -19,14 +19,15 @@ croi_user_program(${_programs}/commands PIE SYS IPC SWIFT ${_repo}/shell/command
 croi_user_program(${_programs}/disk PIE SYS IPC SWIFT ${_repo}/drivers/block/disk/Main.swift)
 croi_user_program(${_programs}/install PIE SYS IPC UNMARKED SWIFT ${_athanor}/programs/install/Main.swift ${_athanor}/programs/install/Installer.swift)
 croi_user_program(${_programs}/update PIE SYS IPC UNMARKED SWIFT ${_athanor}/programs/update/Main.swift ${_athanor}/programs/update/Update.swift)
+croi_user_program(${_programs}/plumber PIE SYS IPC SWIFT ${_repo}/services/plumber/Main.swift)
 croi_user_program(${_programs}/ringtest PIE SYS IPC UNMARKED SWIFT ${_athanor}/programs/ringtest/Main.swift)
 
 set(ATHANOR_SHELL_ENTRIES)
 set(ATHANOR_SHELL_FILES)
-foreach(_p rc commands disk install update ringtest)
+foreach(_p rc commands disk install update plumber ringtest)
   list(APPEND ATHANOR_SHELL_FILES ${_programs}/${_p})
 endforeach()
-foreach(_p rc disk install update ringtest)
+foreach(_p rc disk install update plumber ringtest)
   list(APPEND ATHANOR_SHELL_ENTRIES bin/${_p}=${_programs}/${_p})
 endforeach()
 # One program under each command's name. (Its ps and kill are proc(4)'s, which no image has yet: the scripts' are the launcher's. Its man, lookman and

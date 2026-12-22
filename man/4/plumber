@@ -1,6 +1,6 @@
 page plumber 4
 summary the plumber, which routes messages to ports by rules
-src kernel-athanor/user/programs/plumber/Main.swift services/plumber/Main.swift services/plumber/lib/Plumber.swift services/plumber/lib/Rules.swift services/plumber/lib/Message.swift services/plumber/lib/Defaults.swift
+src services/plumber/Main.swift services/plumber/lib/Plumber.swift services/plumber/lib/Rules.swift services/plumber/lib/Message.swift services/plumber/lib/Defaults.swift
 keys plumb message rules port send route
 
 # DESCRIPTION
@@ -60,10 +60,10 @@ The actions:
   The message goes to the port.
   A ruleset needs one.
 : `plumb client APP ARG ...`
-  Meant to start APP with the arguments if no one reads the port, and hold the message until the port is opened.
-  The plumber has nothing to start a program with, so a message for a port with no reader is refused (see BUGS).
+  If no one reads the port, starts APP with the arguments, and holds the message until the port is opened.
+  APP is a program of the boot image, by its name in `/bin`.
 : `plumb start APP ARG ...`
-  Meant to start APP if no one reads the port, and drop the message; refused in the same way.
+  If no one reads the port, starts APP in the same way, and drops the message.
 
 The rules in force when the plumber starts send a compiler's `file:line`, a text file's name, and a `text/` type whose data is a file (a document tracker(4) opens, as `text/markdown`), to `edit` as the file's whole path (the first adds an `addr` attribute), a page of the manual, `name(N)`, to `man`, a URL to `web`, a `mailto:` address to `mail`, and an `image/` type to `image`.
 Programs add their own by writing `rules`: tracker(4) adds rules that send a folder (type `folder`, or text that is a path under `/data` without a dot) to `folder` and type `tracker/find` to `find`, and reads both ports; vt(1) reads `edit` and shows the file.
@@ -74,8 +74,11 @@ A port is a file for each `plumb to` in the rules, made when the rules are read 
 Each open file on a port gets its own copy of every message sent to it after the open.
 A read returns one message, or as much of it as the read asks for, the rest on the next read, and waits if there is none.
 
-When a message is sent to a port nobody has open, the write to `send` fails, whatever the ruleset's `plumb client` or `plumb start` says: the plumber has no way to start a program.
+When a message is sent to a port nobody has open, and its ruleset starts no program or the program can't be started, the write to `send` fails.
 The plumber logs each message it routes or refuses.
+
+A program the plumber starts has the message's `wdir` as its directory, the plumber's tree at `/mnt/plumb` and the boot image's programs at `/bin`, and nothing else in its namespace.
+What it prints goes to the system's log, and the plumber logs its start and its end, with its exit string if it had one.
 
 # EXAMPLES
 
@@ -91,7 +94,7 @@ plumb to greet
 
 : `/mnt/plumb/send`
   Write a message here to have it routed.
-  The write is refused with `invalid` if the bytes are not a message, `notFound` if no ruleset takes it, and `io` if the port has no reader.
+  The write is refused with `invalid` if the bytes are not a message, `notFound` if no ruleset takes it, and `io` if the port has no reader and nothing was started.
   Reads give nothing.
 : `/mnt/plumb/rules`
   Reads give the rules in force.
@@ -116,7 +119,8 @@ A rule that is wrong is refused, and the plumber's log says why with the line, s
 
 # BUGS
 
-The plumber starts no programs, so `plumb client` and `plumb start` rules only refuse; a program that wants messages keeps its port open.
+A program the plumber starts sees no volume, so it can't open a file under `/data` that a message names, and it can start no programs itself; a script can't be started.
+The programs the plumber started end when it does, so a restart of the plumber ends them.
 A document reaches a program only if one is running with the port open: where no `vt` runs, a document opened in Tracker is refused.
 `isfile` and `isdir` see only what the plumber's manifest mounts: in the images whose plumber mounts no `/data`, they never hold.
 
