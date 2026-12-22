@@ -8,10 +8,9 @@
 // followed as it changes (the SDK's `followTheme`), unless the program
 // names one; the fonts are the faces its typefaces name, from /lib/fonts.
 //
-// An idle app waits in the SDK's loop: no wakeups. While an action's
-// async handler runs (on the main actor, as the app's model is), the loop
-// waits at most 4 ms at a time and yields, so the handler's tasks run;
-// a handler that ends asks for a frame.
+// An idle app waits in the SDK's loop: no wakeups. An action's handler
+// runs on the loop's thread, within the frame that took it, and asks for
+// a frame as it ends.
 
 import GlyphAtlas
 import Kbdfs
@@ -87,7 +86,7 @@ public enum GPUFrame: Sendable {
 
 /// A GPU that draws a window's frames in place of the CPU (UIGPU, in KitGPU: D193; a program links it and asks with
 /// `Session.drawOnGPU`). It takes the painter as `UI.end` left it, whole, and presents the frame itself.
-@MainActor public protocol WindowGPU: AnyObject {
+public protocol WindowGPU: AnyObject {
   /// Draws `painter`'s display list into the window's next frame, `size` pixels, over `background` (0x00RRGGBB), and
   /// presents it.
   func draw(_ painter: Painter, size: (width: Int, height: Int), background: UInt32, config: Configure,
@@ -96,7 +95,7 @@ public enum GPUFrame: Sendable {
 
 /// One window of a session: its app, the runner building its frames, and
 /// what its next frame takes.
-@MainActor public final class KitWindow {
+public final class KitWindow {
   public let id: WindowID
   public let app: any App
   public let runner: Runner
@@ -191,7 +190,7 @@ public enum GPUFrame: Sendable {
   }
 
   /// What counts allocations (none yet).
-  public static var allocationCount: (@Sendable () -> UInt64)?
+  nonisolated(unsafe) public static var allocationCount: (@Sendable () -> UInt64)?
   init(id: WindowID, app: any App, runner: Runner) {
     self.id = id
     self.app = app
@@ -205,7 +204,7 @@ public enum GPUFrame: Sendable {
 /// (`at`: then `onMoved` says where the user moves it) or as the desktop;
 /// apps open and close windows from their handlers too. `run` returns when
 /// the last window closes, or `stop` is called.
-@MainActor public final class Session {
+public final class Session {
   public private(set) var fonts: Fonts
   public private(set) var theme: Theme
   /// The theme is Radharc's, followed (none was named); the fonts are
@@ -282,7 +281,7 @@ public enum GPUFrame: Sendable {
     if installed == nil { installed = installedFonts() }
     return Fonts(theme: theme, from: installed ?? [])
   }
-  static var installed: [Font]?
+  nonisolated(unsafe) static var installed: [Font]?
 
   /// The loop's waits that blocked (the SDK's `wakeups`).
   public var wakeups: UInt64 { loop.wakeups }
@@ -377,7 +376,8 @@ public enum GPUFrame: Sendable {
     // Cut, Copy and Paste: the clipboard's text (sdk(2)'s Snarf).
     runner.ui.clipboard = Clipboard(read: { Snarf.read() }, write: { Snarf.write($0) })
     runner.wake = { remote.wake() }
-    runner.router = { [weak self] r in _ = try? self?.route(r) }
+    // (Held until the window closes, as the session holds the window.)
+    runner.router = { r in _ = try? self.route(r) }
     let w = KitWindow(id: wid, app: app, runner: runner)
     if let makeGPU = gpu { w.gpu = makeGPU(wid, &loop) }
     windows.append(w)
@@ -389,6 +389,7 @@ public enum GPUFrame: Sendable {
   public func close(_ w: KitWindow) {
     guard let i = windows.firstIndex(where: { $0 === w }) else { return }
     windows.remove(at: i)
+    w.runner.router = nil
     for p in w.popups { loop.closeWindow(p.id) }
     loop.closeWindow(w.id)
   }
@@ -494,7 +495,7 @@ public enum GPUFrame: Sendable {
       trace?("routed \(r.data)")
       onRouteResult?(r, nil)
     } catch {
-      trace?("route \(r.data): \(error)")
+      trace?("route \(r.data): \(error.description)")
       onRouteResult?(r, error)
       throw error
     }
@@ -540,15 +541,39 @@ public enum GPUFrame: Sendable {
     }
   }
 
-  public func run() async {
+  /// An event's name, for `trace`.
+  static func name(_ p: Event.Payload) -> String {
+    switch p {
+    case .timer: "timer"
+    case .message: "message"
+    case .wake: "wake"
+    case .configure: "configure"
+    case .close: "close"
+    case .frame: "frame"
+    case .keyDown: "keyDown"
+    case .keyUp: "keyUp"
+    case .pointer(let p):
+      switch p.action {
+      case .down(let b): b == .left ? "press" : b == .right ? "secondary press" : "other press"
+      case .up: "release"
+      default: "pointer"
+      }
+    case .wheel: "wheel"
+    case .moved: "moved"
+    case .viewGone: "viewGone"
+    case .routed: "routed"
+    case .themeChanged: "themeChanged"
+    default: "drag or chosen"
+    }
+  }
+
+  public func run() {
     main: while !stopped && (stayOpen || !windows.isEmpty) {
-      let busy = windows.contains { !$0.runner.running.isEmpty }
       // (Tracing wakes once a second, to show the loop is alive.)
-      let events = busy ? loop.wait(until: .now + .milliseconds(4))
-        : trace != nil ? loop.wait(until: .now + .seconds(1)) : loop.wait()
+      let events = trace != nil ? loop.wait(until: .now + .seconds(1)) : loop.wait()
       if events.isEmpty { trace?("idle") }
       for e in events {
-        trace?("event \(e.payload)")
+        trace?("event " + Session.name(e.payload))
         switch e.payload {
         case .themeChanged:
           if following, let t = loop.theme() { retheme(t) }
@@ -577,13 +602,10 @@ public enum GPUFrame: Sendable {
         handle(e.payload, w)
         if stopped { break main }
       }
-      // Input asks for the next frame; a running handler gets its turn.
+      // Input asks for the next frame.
       for w in windows where w.due { loop.requestFrame(w.id) }
-      if busy { await Task.yield() }
     }
-    for w in windows { await w.runner.settle() }
-    for w in windows { loop.closeWindow(w.id) }
-    windows.removeAll()
+    while let w = windows.last { close(w) }
   }
 
   func handle(_ payload: Event.Payload, _ w: KitWindow) {

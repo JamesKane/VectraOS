@@ -1,11 +1,21 @@
 # The desktop's done-test: its exit ends the launch.
 service desktop-test
-program athanor/desktop-test
+program desktop-test
 stack 64
 until
-mount /svc/windows radharc
+use windows
+grant windows manage
+grant windows shell
+grant windows prompt
+grant windows capture
+grant windows clipboard
+grant windows lock
+grant windows chooser
+grant windows layout
+grant windows shortcuts
 mount /data taisced create
 mount /mnt/console console
 mount /mnt/flaky flaky
 launcher
 mount /bootfs bootfsd
+mount /lib/fonts bootfsd/lib/fonts

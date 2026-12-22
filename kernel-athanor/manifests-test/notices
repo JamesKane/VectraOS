@@ -1,8 +1,13 @@
-# Notices: slips for what apps post and the drawer; here it posts one notice of its own and opens the drawer.
+# notices (notices(4)): the slips apps post to /svc/notices, each client its own tree, and the drawer.
 service notices
-program athanor/notices
-arg test
-export
+describe Notices: shows messages from programs and keeps the clipboard
+group desktop
+program notices
+export per-client
 stack 256
-mount /svc/windows radharc
+use windows
+grant windows shell
+grant windows clipboard
 mount /data taisced create
+mount /lib/fonts bootfsd/lib/fonts
+restart on-failure

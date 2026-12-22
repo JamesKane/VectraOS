@@ -14,8 +14,8 @@ call addImage(
     width: UInt32,
     height: UInt32,
     stride: UInt32,
-    acquire: Handle,
-    release: Handle
+    fence: Handle,
+    signal: Handle
 ) throws(WindowError)
 call removeImage(id: UInt32)
 call tagImage(id: UInt32, tag: PixelTag) throws(WindowError)
@@ -109,7 +109,9 @@ Protocol `todhchai.radharc.Window`, version 17, of library `RadharcIPC`, its mes
 | `heard` | one-way | 17 | `0x4a4f9053ce1b6010` |
 
 : `addImage`
-  Image `id`: `width` by `height` 32-bit 0x00RRGGBB pixels in `vmo`,
+  Image `id`: `width` by `height` 32-bit 0x00RRGGBB pixels in `vmo` (a Memory), its fence one page of Memory (word 0 the acquire
+  counter the client raises once it has drawn, word 1 the release counter the compositor raises) and the Signal (bits 0 and 1) that wakes
+  whoever waits on either,
   `stride` pixels a row, sRGB, opaque until tagged (`tagImage`). A `vmo` that is resizable, discardable or
   pager-backed is refused, as `invalid`: the compositor reads the pixels where they lie and must not fault.
 : `tagImage`
@@ -268,8 +270,8 @@ Request body, 32 bytes inline:
 | 8 | 4 | `width` | UInt32 |
 | 12 | 4 | `height` | UInt32 |
 | 16 | 4 | `stride` | UInt32 |
-| 20 | 4 | `acquire` | Handle (in the handle array) |
-| 24 | 4 | `release` | Handle (in the handle array) |
+| 20 | 4 | `fence` | Handle (in the handle array) |
+| 24 | 4 | `signal` | Handle (in the handle array) |
 
 Reply body: empty.
 

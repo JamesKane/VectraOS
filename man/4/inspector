@@ -1,7 +1,7 @@
 page inspector 4
-summary every service the launcher runs, its state, kept current
+summary every process or service, its state, CPU and memory, kept current
 names inspector Inspector InspectorApp ProcLine InspectorTable ProcessGroup AboutEntry
-src kernel-athanor/user/programs/inspector/Main.swift shell/inspector/Main.swift shell/inspector/app/Inspector.swift shell/inspector/app/Groups.swift shell/inspector/inspector.manifest
+src shell/inspector/Main.swift shell/inspector/app/Inspector.swift shell/inspector/app/Groups.swift shell/inspector/inspector.manifest kernel-athanor/manifests-test/inspector
 keys inspector processes cpu memory proc ps monitor idle group groups describe description
 
 # SYNOPSIS
@@ -12,14 +12,15 @@ inspector
 
 # DESCRIPTION
 
-`inspector` shows every service the launcher lists (launcher(4)'s `status`), as a table that sorts and searches: its name, its state, and a number the program gives each in the order listed, in the place of a pid.
+`inspector` shows every process proc(4) serves, which is every service and what each started, as a table that sorts and searches: its name, its state, its share of the CPUs over the last second, its memory and its pid.
 It is what ps(1) lists, kept current.
-The table has columns for a share of the CPUs and for memory, which Athanor gives no reading for: they show nothing.
+Where nothing serves /proc, as on Athanor, it lists the launcher's services from `/svc/launcher/status` instead: each one's name and state, and its place in that list for a pid, with no CPU share or memory.
 A click selects a row, and the selection stays with the process through the updates, a sort and a search that hides it.
 A click on a column's header sorts by it, ascending (CPU and Memory begin with the biggest), and a second click on the sorted column reverses it; an arrow in the header shows which.
 Equal rows go by pid.
 It begins sorted by pid.
-The list is grouped under headings, each with its count, and a click on a heading folds it away; on Athanor the manifests give no groups, so a service is listed under Other.
+The list is grouped under headings, each with its count, its CPU share and its memory, and a click on a heading folds it away: Apps (what was started from Deskbar's menu), Desktop (the window system, Deskbar, the console and the like), Drivers (a row for each device a driver runs for), System services (every other service) and Other (a process no manifest names).
+What a process is comes from the manifests: launcher(8)'s and devmgr(8)'s `about` give each service's job, its group and its `describe` sentence (manifest(6), driver(6)), and proc(4)'s `jobs` says which job a process is under; the deepest one that is named decides.
 The sort works within a group, the search across them, and a group with none that match is hidden.
 The button beside the Search field, Plain list or Groups, and the program's Group or list processes menu entry, switch between the grouped view and one plain list.
 Selecting a process shows below the list what it is: its name and sentence, the group it is listed under, the services it uses and those that use it.
@@ -27,27 +28,56 @@ The Search field above the list narrows it to the processes whose name or pid ho
 Its one menu holds Deselect process (dimmed while none is selected) and, below a rule, Quit Inspector.
 Its manifest makes it an `app` (manifest(6)), started from deskbar(4)'s menu.
 
-A thread reads the launcher's status once a second and wakes the loop.
+A thread reads each `/proc/<pid>/status` once a second while someone is at the desktop, radharc(4)'s `idle` reading `active`.
+Its status line says Updates every second, or Paused while no one is at the desktop.
+While nobody is, it reads nothing and waits until someone is, and the window says it is paused.
+A CPU share is the process's CPU time between two readings over the time between them, all the CPUs' time counting as one, so one process can show at most 100%; a process's first reading shows none.
 Control-Q quits it.
 
-Its manifest (`kernel-athanor/manifests-test/inspector`) mounts Radharc's tree at `/svc/windows` and the launcher's at `/svc/launcher`.
+Its manifest:
+
+```text
+service inspector
+describe Inspector: lists every running program
+program inspector
+app Inspector
+export
+use windows
+launcher
+mount /lib/fonts bootfsd/lib/fonts
+```
+
+Where the image has them, it says `use devmgr optional` and `mount /proc proc` too.
 
 # FILES
 
+: `/svc/inspector/status`
+  Read only, a line each: `ready` once drawn; `processes <n>`; `desktop idle` or `desktop active`; `reads <n>`, how many times it has read /proc; `process <pid> <name>` for each process, and `group <pid> <group>` for each, the group it is listed in (`apps`, `desktop`, `drivers`, `system` or `other`); `wakeups <n>`, how many times its loop has woken; `wake pending` or `wake none`, as for notices(4); and `reader parked <n>` or `reader reading <n>`, the thread that reads /proc, parked (waiting with no deadline, while nobody is at the desktop) or reading, and the reads it has made.
+: `/svc/launcher/about`, `/svc/devmgr/about`
+  What each service's and each driver host's job is: its group, name, sentence and the services it uses.
+  The program's manifest asks for `launcher` and `use devmgr optional`, so with no devmgr, as in an image without drivers, no driver is named.
 : `/svc/launcher/status`
-  A line for each service: its name and its state.
+  The services and their states, read where there is no /proc.
+: `/proc/<pid>/jobs`
+  The jobs above each process, which the lines of `about` are matched to.
+: `/proc/<pid>/status`
+  Each process's status line (proc(4)).
+
+# ENVIRONMENT
+
+: `INSPECTOR_TEST`
+  Set, it logs `processes` and `desktop` as they change.
 
 # SEE ALSO
 
-ps(1), kill(1), preferences(4), deskbar(4), radharc(4), launcher(4)
+proc(4), ps(1), preferences(4), deskbar(4), radharc(4), launcher(8)
 
 # DIAGNOSTICS
 
-It exits with 1, logging `inspector: FAILED:` and why, when it can't reach Radharc.
+It exits with 1, logging `inspector: FAILED:` and why, with neither /proc nor the launcher's status, or when it can't reach Radharc.
 
 # BUGS
 
-Its list is the launcher's services, not processes: no CPU time, memory or groups are shown for them, and it reads once a second whether or not someone is at the desktop.
-It serves no `/svc/inspector/status`.
-It shows no threads or capabilities between processes, and doesn't trace.
-A service can't be ended from it; `kill` it (kill(1)), which writes `kill <service>` to the launcher's `ctl`.
+It shows no jobs, threads, handles or channels between processes, and doesn't trace: proc(4) serves none of them.
+The CPU share is user time alone, as proc(4) gives it.
+A process can't be ended from it; write `kill` to its `/proc/<pid>/ctl`.

@@ -1,11 +1,17 @@
-# Deskbar: the panel at the screen's corner, its apps from the launcher and its windows from Radharc.
+# Deskbar (deskbar(4)): the menu, the running apps, the gauges and the clock's place, which Radharc draws in.
 service deskbar
-program athanor/deskbar
+describe Deskbar: the menu, running programs and gauges at the edge of the screen
+group desktop
+program deskbar
 export
 stack 256
-mount /svc/windows radharc
 launcher
+use windows
+grant windows manage
+grant windows shell
+use notices
 machine
-mount /svc/notices notices
 mount /data taisced create
-mount /svc/plumber plumber
+mount /mnt/plumb plumber
+mount /lib/fonts bootfsd/lib/fonts
+restart on-failure

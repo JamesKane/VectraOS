@@ -24,7 +24,7 @@ The areas are:
   radharc(4) puts them in force as they change.
 : Keyboard
   `Keyboard:RepeatDelay`, in milliseconds, `Keyboard:RepeatRate`, repeats a second, and `Keyboard:Layout`, a radio button each for US English, UK English and German (`us`, `uk`, `de`).
-  radharc(4) puts them in force as they change: a held key repeats at that delay and rate, and Radharc takes the layout.
+  radharc(4) puts them in force as they change: a held key repeats at that delay and rate, and kbdfs(4) takes the layout.
 : Mouse
   `Mouse:Speed`, from 1 to 10.
 : Deskbar
@@ -51,8 +51,8 @@ app Keyboard
 preferences
 export
 use windows
-mount /data fs/volume
-mount /lib/fonts bootfs/lib/fonts
+mount /data taisced create
+mount /lib/fonts bootfsd/lib/fonts
 ```
 
 # EXAMPLES
@@ -87,7 +87,6 @@ It exits with 1, logging `preferences: FAILED:` and why, for an unknown area, or
 
 # BUGS
 
-It is started with the area as its argument, not in its environment, and there is no test mode that starts from the defaults.
 Nothing yet reads Mouse's setting: Radharc moves the pointer at one speed.
 The layouts are `us`, `uk` and `de`, with no dead keys, and a layout is named by its code, not its country.
 Appearance has no Edit and no Save as theme: roles are set over the theme only through radharc(4)'s `theme/ctl`.

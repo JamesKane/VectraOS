@@ -4,4 +4,4 @@ program athanor/console
 export
 stack 64
 debuglog
-mount /svc/windows radharc
+use windows

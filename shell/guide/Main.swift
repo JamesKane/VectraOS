@@ -17,10 +17,8 @@ import Kit
 import KitPlatform
 import Radharc
 import Node
-import Synchronization
 import Sys
 import VX
-import VectraOSLibc
 
 func fail(_ what: String) -> Never {
   print("guide: FAILED: \(what)")
@@ -29,11 +27,11 @@ func fail(_ what: String) -> Never {
 
 /// What the tree's thread brings the main one, and what it reads back.
 final class Inbox: Sendable {
-  let commands = Mutex<[String]>([])
-  let status = Mutex("")
+  let commands = Locked<[String]>([])
+  let status = Locked("")
 }
 
-@MainActor final class NativeHost: GuideHost {
+final class NativeHost: GuideHost {
   let ns: Namespace
   init(ns: Namespace) { self.ns = ns }
   func read(_ entry: ManualEntry) -> [UInt8]? {
@@ -54,11 +52,10 @@ final class Inbox: Sendable {
 }
 
 @main struct GuideMain {
-  @MainActor static func main() async {
+  static func main() {
     let start = Startup.current
     guard let ns = processNamespace() else { fail("no namespace") }
-    let session: Session
-    do { session = try Session() } catch { fail("no session: \(error)") }
+    guard let session = try? Session() else { fail("no session") }
     session.appName = "Guide"
     let host = NativeHost(ns: ns)
     let app = GuideApp(library: ManualLibrary(pages: host.pages()), host: host)
@@ -95,7 +92,7 @@ final class Inbox: Sendable {
         inbox.commands.withLock { $0.append(text) }
         wake()
       })
-      if (try? tree.serve(export)) != nil { _ = try? Thread.spawn { try? dispatcher.run() }.release() }
+      if (try? tree.serve(export)) != nil { _ = try? Thread.spawn { dispatcher.run() }.release() }
     }
     // `name(N)` plumbed: that page.
     let listening = (try? session.listen(port: "man")) != nil
@@ -116,9 +113,9 @@ final class Inbox: Sendable {
         size = (min(size.width, Int32(screen.width) - 40), min(size.height, Int32(screen.height) - 80))
       }
     }
-    do { try session.open(app, width: size.width, height: size.height) } catch { fail("no window: \(error)") }
+    guard (try? session.open(app, width: size.width, height: size.height)) != nil else { fail("no window") }
     report()
-    await session.run()
+    session.run()
     Process.exit(code: 0)
   }
 }

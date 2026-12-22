@@ -1001,7 +1001,7 @@ func restartChecks(_ ns: Namespace) {
   check(second != nil && second! == first! + 1, "the same mount reaches the restarted service: the next epoch")
   // The launcher's own tree: its status names the service and how often it restarted, and `ctl kill` ends one, to be restarted again.
   let status = ns.readText("/svc/launcher/status") ?? ""
-  check(holds(status, "flaky running restarts \((second ?? 1) - 1)\n") && holds(status, "radharc running restarts 0\n"),
+  check(holds(status, "flaky running restarts \((second ?? 1) - 1)\n") && holds(status, "windows running restarts 0\n"),
         "the launcher's status lists each service, its state and its restarts")
   check(ns.writeText("/svc/launcher/ctl", "kill flaky"), "ctl kills a service")
   var third: Int? = nil

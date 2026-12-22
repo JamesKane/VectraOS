@@ -1,11 +1,20 @@
-# The apps' screen and input checks: the desktop-test program in its apps mode, beside the shell apps. Its end ends the launch.
+# The apps' screen and input checks: the desktop-test program in its apps mode, beside the shell's apps. Its end ends the launch.
 service desktop-test
-program athanor/desktop-test
+program desktop-test
 arg apps
 stack 64
 until
-mount /svc/windows radharc
+use windows
+grant windows manage
+grant windows shell
+grant windows capture
+use notices
 mount /data taisced create
+mount /mnt/plumb plumber
 launcher
 mount /svc/deskbar deskbar
-mount /svc/notices notices
+mount /svc/inspector inspector
+mount /svc/preferences preferences
+mount /svc/guide guide
+mount /svc/tracker tracker
+mount /lib/fonts bootfsd/lib/fonts

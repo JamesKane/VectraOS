@@ -31,7 +31,7 @@ import Sys
 
 /// The work the worker does, in order.
 enum DeskJob {
-  case register(UInt32)
+  case register(UInt64)
   /// The app's last frame (spatial memory), read off the lock, for a window that named its app.
   case place(window: UInt32, app: String)
   case arrange(Int)
@@ -48,10 +48,10 @@ final class GatedAsk: @unchecked Sendable {
   let id: UInt64
   let client: String
   let service: String
-  var raw: UInt32
-  let serve: (UInt32, Bool) -> Void
+  var raw: UInt64
+  let serve: (UInt64, Bool) -> Void
   var recorded = false
-  init(id: UInt64, client: String, service: String, raw: UInt32, serve: @escaping (UInt32, Bool) -> Void) {
+  init(id: UInt64, client: String, service: String, raw: UInt64, serve: @escaping (UInt64, Bool) -> Void) {
     self.id = id
     self.client = client
     self.service = service
@@ -82,9 +82,9 @@ final class Desk: @unchecked Sendable {
   /// The theme tree (D119), and the workspace whose theme was settled.
   var themes: ThemeTree?
   var themedSpace = 0
-  /// Rung when there's work (no handle if it couldn't be made: then
-  /// nothing is arranged or kept).
-  let bell: Handle = (try? Counter.create()) ?? Handle(raw: 0)
+  /// Rung when there's work.
+  let bell: Counter
+  init(bell: consuming Counter) { self.bell = bell }
   var jobs: [DeskJob] = []
   /// The Settings writes asked and not yet stored (`.store` jobs, queued or running).
   var writes = PendingWrites()
@@ -140,7 +140,7 @@ final class Desk: @unchecked Sendable {
     if case .arrange(let n) = job, jobs.contains(where: { if case .arrange(n) = $0 { true } else { false } }) { return }
     if case .store(let area, _, _) = job { writes.asked(area) }
     jobs.append(job)
-    try? Counter.add(bell, 1)
+    try? bell.add(1)
   }
 
   func next() -> DeskJob? { jobs.isEmpty ? nil : jobs.removeFirst() }
@@ -185,8 +185,11 @@ func runDesk(_ state: State, _ ns: Namespace) {
   var conns: [LayoutConn] = []
   var seen: Int64 = 0
   while true {
-    guard (try? Counter.wait(state.desk.bell, until: seen + 1, deadline: infiniteDeadline)) != nil else { return }
-    seen = (try? Counter.read(state.desk.bell)) ?? seen
+    guard (try? state.desk.bell.wait(until: seen + 1)) != nil else {
+      print("radharc: the desk's worker stopped: its bell can't be waited on")
+      return
+    }
+    seen = state.desk.bell.read()
     while let job = state.lock.withLock({ state.desk.next() }) {
       switch job {
       case .register(let raw):
@@ -604,7 +607,7 @@ struct ShortcutsSession: RadharcIPC.ShortcutsHandler {
 }
 
 /// Serves `shortcuts` on channel `raw` for `client` (off the lock).
-func serveShortcuts(_ raw: UInt32, _ client: String, recorded: Bool, _ state: State) {
+func serveShortcuts(_ raw: UInt64, _ client: String, recorded: Bool, _ state: State) {
   let key = state.lock.withLock { () -> UInt64 in
     state.nextSubscriber += 1
     return state.nextSubscriber
@@ -621,10 +624,9 @@ func serveShortcuts(_ raw: UInt32, _ client: String, recorded: Bool, _ state: St
   state.lock.withLock { state.desk.holders.append((key, 0, client, recorded, [], EventFlow())) }
   guard let id = try? state.dispatcher.add(server, wake: {
     (s: inout RadharcIPC.ShortcutsServer<ShortcutsSession>) throws(IPCError<Never>) in
-    // The kernel's count of presses the holder hasn't taken is the truth, asked when it said it read or we stopped.
-    if state.lock.withLock({ state.desk.holders.first(where: { $0.key == key })?.flow.needsCount }) == true,
-      let n = try? Channel.pending(s.connection.channel)
-    {
+    // The ring's count of presses the holder hasn't taken is the truth, asked when it said it read or we stopped.
+    if state.lock.withLock({ state.desk.holders.first(where: { $0.key == key })?.flow.needsCount }) == true {
+      let n = s.connection.unread
       state.lock.withLock {
         if let i = state.desk.holders.firstIndex(where: { $0.key == key }) { state.desk.holders[i].flow.counted(n) }
       }
@@ -678,7 +680,7 @@ func chordTaken(_ e: InputEvent, _ state: State) -> Bool {
 /// allowed it (recorded, or this session), refused if they recorded no,
 /// else asked on the prompt with the channel held.
 func gated(_ tree: NodeTree, _ service: String, client: String, _ ns: Namespace, _ state: State,
-           _ serve: @escaping (UInt32, Bool) -> Void)
+           _ serve: @escaping (UInt64, Bool) -> Void)
 {
   tree.service(service) { (channel: consuming Handle) throws(Status) in
     let raw = channel.release()
@@ -751,7 +753,7 @@ final class KeyboardKit: @unchecked Sendable {
   /// The repeats made since it started.
   var sent = 0
   /// Rung when the repeat's deadline changes: a key went down or came up.
-  let bell: Handle
+  let bell: Counter
   /// /dev/kbd's decoder, which a new layout's keymap moves.
   let decoder = Locked(KeyboardDecoder())
 
@@ -768,7 +770,7 @@ final class KeyboardKit: @unchecked Sendable {
       changed = repeating.note(e, now: Clock.monotonic())
       if e.kind == .keyDown, repeating.deadline != nil { repeating.window = window }
     }
-    if changed { try? Counter.add(bell, 1) }
+    if changed { try? bell.add(1) }
   }
 
   /// Whether a repeat due now may go on: the key's window still has the focus, and no prompt or lock has the
@@ -810,10 +812,10 @@ final class KeyboardKit: @unchecked Sendable {
 /// no wakeup from it; with one held, awake at each repeat due.
 func runRepeat(_ state: State, _ kit: KeyboardKit) {
   while true {
-    let seen = (try? Counter.read(kit.bell)) ?? 0
+    let seen = kit.bell.read()
     let due = state.lock.withLock { kit.repeating.deadline }
     do throws(Status) {
-      try Counter.wait(kit.bell, until: seen + 1, deadline: due ?? infiniteDeadline)
+      try kit.bell.wait(until: seen + 1, deadline: due ?? 0)
       continue  // a key went down or came up: its deadline again
     } catch {
       guard error == .timedOut else {

@@ -3,9 +3,9 @@
 // Routing (D85): a message is one write to the plumber's `send`, and a
 // port is a file of the plumber's whose read waits for the next message
 // (D84). The loop reads each port it listens on in a thread of its own,
-// which hands each message to the loop as a packet on its port: no IPC
-// call can be left waiting on the loop's own thread, and an idle port
-// costs the loop no wakeups.
+// which hands each message to the loop and raises its Signal: no IPC call
+// can be left waiting on the loop's own thread, and an idle port costs the
+// loop no wakeups.
 
 import IPC
 import Node

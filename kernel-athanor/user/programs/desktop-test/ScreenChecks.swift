@@ -153,7 +153,7 @@ func screenChecks(_ ns: Namespace, _ windows: inout RadharcIPC.WindowsClient, ti
   for t in titles {
     guard let e = entry(&windows, t) else { continue }
     try? windows.top(id: e.id)
-    let raised = until { entry(&windows, t)?.focused == true || e.panel }
+    let raised = until { entry(&windows, t)?.focused == true || e.panel || e.desktop }
     appsCheck(raised, "\(t): raised to the top")
     let seen = framesNow(ns)
     guard let now = entry(&windows, t), let grid = contentGrid(ns, now.area, cols: 64, rows: 40, after: seen) else {

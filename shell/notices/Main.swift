@@ -28,7 +28,6 @@ import Settings
 import Sys
 import UICore
 import VX
-import VectraOSLibc
 
 func fail(_ what: String) -> Never {
   print("notices: FAILED: \(what)")
@@ -199,7 +198,7 @@ func followClipboard(_ model: Model) {
     print("notices: no clipboard (Radharc's, granted `windows clipboard`)")
     return
   }
-  let raw = f.takeChannel().release()
+  let raw = f.takeConnection().takeChannel().release()
   model.lock.withLock { model.feedOpen = true }
   _ = (try? Thread.spawn {
     var file = NodeIPC.NodeClient(channel: Handle(raw: raw))
@@ -244,7 +243,7 @@ struct NoticesClients: LaunchIPC.ClientsHandler {
   }
 }
 
-@MainActor final class NativeHost: NoticesHost {
+final class NativeHost: NoticesHost {
   let model: Model
   let session: Session
   let testing: Bool
@@ -366,7 +365,7 @@ struct NoticesClients: LaunchIPC.ClientsHandler {
 
   func run() throws {
     guard let cch = try? ns().connect("/svc/windows/compositor"), let wch = try? ns().connect("/svc/windows/windows")
-    else { throw Status.notFound }
+    else { throw Status.badHandle }
     var compositor = RadharcIPC.CompositorClient(channel: cch)
     screenWidth = (try? compositor.screen()).map { Int32($0.width) } ?? 1280
     windows = RadharcIPC.WindowsClient(channel: wch)
@@ -380,11 +379,10 @@ struct NoticesClients: LaunchIPC.ClientsHandler {
 }
 
 @main struct NoticesMain {
-  @MainActor static func main() async {
+  static func main() {
     let start = Startup.current
     guard let ns = processNamespace() else { fail("no namespace") }
-    let session: Session
-    do { session = try Session() } catch { fail("no session: \(error)") }
+    guard let session = try? Session() else { fail("no session") }
     session.appName = "Notices"
     session.stayOpen = true
     let model = Model(ns: ns)
@@ -399,15 +397,15 @@ struct NoticesClients: LaunchIPC.ClientsHandler {
       try dispatcher.add(LaunchIPC.ClientsServer(channel: channel, impl: NoticesClients(dispatcher: dispatcher, model: model)))
     }
     do throws(Status) { try root.serve(export) } catch { fail("can't serve: \(error.rawValue)") }
-    _ = try? Thread.spawn { try? dispatcher.run() }.release()
+    _ = try? Thread.spawn { dispatcher.run() }.release()
     session.beforeFrame = { _ in host.update() }
     session.onWake = { host.refresh() }
     session.afterFrame = { w in
       host.fit(w)
       return false
     }
-    do { try host.run() } catch { fail("can't start: \(error)") }
-    await session.run()
+    guard (try? host.run()) != nil else { fail("can't start") }
+    session.run()
     print("notices: ended")
     Process.exit(code: 0)
   }

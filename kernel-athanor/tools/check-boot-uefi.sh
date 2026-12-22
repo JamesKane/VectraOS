@@ -142,7 +142,7 @@ lpid=$!
 # turned into QMP events as it appears. Nothing here is timed: a command is sent when its line has been read, in order.
 pump() {
   local sock="$work/qmp.sock"
-  while in_time && ! { tr -d '\r' <"$log" | grep -q "^athanor: radharc: serving$"; }; do sleep 0.1; done
+  while in_time && ! { tr -d '\r' <"$log" | grep -q "^radharc: [0-9]*x[0-9]* on "; }; do sleep 0.1; done
   [ -S "$sock" ] || return
   mkfifo "$work/q"
   nc -U "$sock" <"$work/q" >/dev/null 2>&1 &

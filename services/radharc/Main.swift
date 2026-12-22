@@ -56,7 +56,6 @@ import Kbdfs
 import Node
 import OpenType
 import Radharc
-import RadharcGPU
 import Settings
 import Sys
 import Themes
@@ -64,7 +63,7 @@ import UICore
 
 /// An image a client shares: its pixels mapped, its VMO (kept for a renderer that imports it, `GPUDevice.importHandle`: the
 /// GPU renderer samples a client's GPU image in place where its device can, and uploads the mapped pixels where it can't), and
-/// its counters.
+/// its fence.
 final class ImageState: @unchecked Sendable {
   /// The images added so far (`Pixels.source`), counted under the state's lock.
   nonisolated(unsafe) static var sources: UInt64 = 0
@@ -73,15 +72,14 @@ final class ImageState: @unchecked Sendable {
   let bytes: Int
   let vmo: Handle
   let mapping: Mapping
-  let acquire: Handle
-  let release: Handle
-  init(id: UInt32, bytes: Int, vmo: consuming Handle, mapping: consuming Mapping, acquire: consuming Handle, release: consuming Handle) {
+  /// Word 0 the acquire counter (the client advances it), word 1 the release counter (Radharc does).
+  let fence: Counter
+  init(id: UInt32, bytes: Int, vmo: consuming Handle, mapping: consuming Mapping, fence: consuming Counter) {
     self.id = id
     self.bytes = bytes
     self.vmo = vmo
     self.mapping = mapping
-    self.acquire = acquire
-    self.release = release
+    self.fence = fence
   }
 }
 
@@ -90,17 +88,29 @@ final class InputOut: @unchecked Sendable {
   let mapping: Mapping
   var ring: InputProducer
   let doorbell: Handle
+  /// The doorbell's word, and the marker's, which tells a view's token from others (`WindowSession.embed`): in the input
+  /// Memory after the ring.
+  let word: UInt64
+  let marker: UInt64
   init?(mapping: consuming Mapping, doorbell: consuming Handle) {
     guard unsafe WindowInput.create(mapping.address), let ring = unsafe InputProducer(attaching: mapping.address) else {
       return nil
     }
+    word = mapping.base + UInt64(WindowInput.doorbellOffset)
+    marker = mapping.base + UInt64(WindowInput.markerOffset)
     self.ring = ring
     self.mapping = mapping
     self.doorbell = doorbell
   }
+
+  /// Rings the client: adds to the doorbell's word and raises its Signal.
+  func bell() {
+    _ = ath_add64(word, 1)
+    try? Signal.raise(doorbell, 1)
+  }
 }
 
-/// The output on the boot framebuffer: write-combining, written in runs.
+/// The output on the boot framebuffer.
 @safe final class FramebufferOut: @unchecked Sendable {
   let address: UInt
   let stride: Int
@@ -118,7 +128,7 @@ final class InputOut: @unchecked Sendable {
   /// copies went to (the boot framebuffer, or the display driver's shown image), nil where nothing was shown yet.
   func shown(x: Int, y: Int) -> UInt32? {
     if let display { return display.shown(x: x, y: y) }
-    let p = unsafe UnsafePointer<UInt32>(bitPattern: address + UInt((y * stride + x) * 4))!.pointee
+    let p = mmioRead32(UInt64(address) + UInt64((y * stride + x) * 4))
     return swap ? (p >> 16 & 0xFF) | (p & 0xFF00) | (p & 0xFF) << 16 : p
   }
 
@@ -128,15 +138,12 @@ final class InputOut: @unchecked Sendable {
       return
     }
     for y in d.y..<d.maxY {
-      let dst = unsafe UnsafeMutablePointer<UInt32>(bitPattern: address + UInt(y * stride * 4))! + d.x
+      // A window of a lease is Device memory: one aligned word at a time.
+      let dst = UInt64(address) + UInt64((y * stride + d.x) * 4)
       let src = unsafe shadow + y * width + d.x
-      if swap {
-        for x in 0..<d.width {
-          let p = unsafe src[x]
-          unsafe dst[x] = (p >> 16 & 0xFF) | (p & 0xFF00) | (p & 0xFF) << 16
-        }
-      } else {
-        unsafe dst.update(from: src, count: d.width)
+      for x in 0..<d.width {
+        let p = unsafe src[x]
+        mmioWrite32(dst + UInt64(x * 4), swap ? (p >> 16 & 0xFF) | (p & 0xFF00) | (p & 0xFF) << 16 : p)
       }
     }
   }
@@ -180,8 +187,7 @@ final class WindowState: @unchecked Sendable {
   var last = RadharcIPC.Configure(seq: 0, width: 0, height: 0, focused: false)
   /// Where it moved, to tell it (a window that placed itself).
   var moves: [(x: Int32, y: Int32)] = []
-  /// A view's token's peer (raw; 0 for a window), kept while it lives.
-  var token: UInt32 = 0
+
   /// The user asked to close it (M6l), to tell it.
   var closeAsked = false
   /// Its embeddings whose views are gone, to tell it.
@@ -191,7 +197,7 @@ final class WindowState: @unchecked Sendable {
   /// File chooser results (`true` chosen, `false` cancelled) to tell it,
   /// and the chosen file's channel (raw; 0: none) until `takeChosen`.
   var chosen: [Bool] = []
-  var chosenFile: UInt32 = 0
+  var chosenFile: UInt64 = 0
   /// Its frame as drawn for its title, focused and not (Frames.swift),
   /// and those asked of the drawer and not yet drawn.
   var templates: [FrameTemplate] = []
@@ -205,11 +211,11 @@ final class WindowState: @unchecked Sendable {
     self.io = io
   }
   func deliver(_ e: InputEvent) {
-    if io.ring.push(e) { try? Counter.add(io.doorbell, 1) }
+    if io.ring.push(e) { io.bell() }
   }
   /// The prompt or the lock took the input: nothing this window had held is held.
   func takeAway() {
-    if io.ring.takeAway(time: Clock.monotonic()) { try? Counter.add(io.doorbell, 1) }
+    if io.ring.takeAway(time: Clock.monotonic()) { io.bell() }
   }
 }
 
@@ -221,10 +227,15 @@ final class WindowState: @unchecked Sendable {
   var shadow: UnsafeMutablePointer<UInt32> { unsafe UnsafeMutablePointer(bitPattern: shadowAddress)! }
   let framebuffer: FramebufferOut
   var frames = 0
-  var probe = (x: 0, y: 0)
+  /// What `pixel` reads: a pixel, or (`cols` not 0) an area's samples.
+  var probe = (x: 0, y: 0, width: 0, height: 0, cols: 0, rows: 0)
+  /// The last frames' damage, oldest first (at most `damageKept`): `pixel` says from which frame on an area is unchanged.
+  var damaged: [(frame: Int, rect: Radharc.Rect)] = []
+  /// The values written to views' marker words (`WindowSession.embed`).
+  var markers: UInt64 = 0
   let dispatcher: IPCDispatcher
   /// Added to when there's something for the next vblank.
-  let work: Handle
+  let work: Counter
   /// The latch thread's vblanks, the display's where it says (D214).
   var clock = VblankClock(origin: Clock.monotonic())
   var period: Int64 { clock.period }
@@ -264,7 +275,7 @@ final class WindowState: @unchecked Sendable {
   var inputTaken = false
   /// The keyboard's repeat and layout (Desk.swift), once it is made.
   var kit: KeyboardKit? = nil
-  var pointer = 0
+  var pointer = 0, buttons = 0
   /// The `windows` service's subscribers (a server each), the list they
   /// were last told of, and its generation.
   var subscribers: [(key: UInt64, server: UInt64, sent: UInt64, asked: Bool)] = []
@@ -364,10 +375,11 @@ final class WindowState: @unchecked Sendable {
   var drags = 0, drops = 0
   /// D116: the workspaces' work off the lock (layouts, Settings), the
   /// chords held, and the gated services' questions (Desk.swift).
-  let desk = Desk()
+  let desk: Desk
 
-  init(width: Int, height: Int, framebuffer: FramebufferOut, dispatcher: IPCDispatcher, work: consuming Handle) {
+  init(width: Int, height: Int, framebuffer: FramebufferOut, dispatcher: IPCDispatcher, work: consuming Counter, bell: consuming Counter) {
     self.work = work
+    desk = Desk(bell: bell)
     scene = Scene(width: width, height: height)
     unsafe Scene.glyphRows = { c in
       let font = Font.spleen8x16
@@ -540,7 +552,7 @@ final class WindowState: @unchecked Sendable {
   func window(_ id: UInt32) -> WindowState? { windows.first { $0.id == id } }
 
   /// Something for the next vblank.
-  func wake() { try? Counter.add(work, 1) }
+  func wake() { try? work.add(1) }
 
   /// The vblank's work: each window's oldest drawn present (a hidden
   /// window's at most once a second), composed with the rest of the
@@ -604,7 +616,7 @@ final class WindowState: @unchecked Sendable {
 
   /// Whether every image a present reads is drawn: its acquire counter at the present's value.
   func isDrawn(_ q: QueuedPresent, _ ws: WindowState) -> Bool {
-    ws.images.allSatisfy { i in !q.used.contains(i.id) || ((try? Counter.read(i.acquire)) ?? 0) >= q.acquire }
+    ws.images.allSatisfy { i in !q.used.contains(i.id) || i.fence.read(0) >= q.acquire }
   }
 
   /// Raises the release counters of a window's images that nothing reads now.
@@ -632,8 +644,8 @@ final class WindowState: @unchecked Sendable {
 
   /// Raises an image's release counter to `value` (counters only add, D25).
   func release(_ i: ImageState, to value: Int64) {
-    let now = (try? Counter.read(i.release)) ?? value
-    if value > now { try? Counter.add(i.release, value - now) }
+    let now = i.fence.read(1)
+    if value > now { try? i.fence.add(value - now, index: 1) }
   }
 
   /// Whether the next vblank has work: damage, or a present to take now.
@@ -782,6 +794,8 @@ final class WindowState: @unchecked Sendable {
     }
     unsafe framebuffer.copy(d, from: shadow, width: scene.width, secure: trusted)
     frames += 1
+    if damaged.count == damageKept { damaged.removeFirst() }
+    damaged.append((frames, d))
   }
 
   /// Acts on what the scene asked: configures and focus, as events.
@@ -1087,14 +1101,14 @@ final class WindowState: @unchecked Sendable {
   }
 
   func confirmChooser(_ c: ChooserAsk) {
-    let answer = confirmLock.withLock { () -> Result<UInt32, IPCError<RadharcIPC.WindowError>> in
+    let answer = confirmLock.withLock { () -> Result<UInt64, IPCError<RadharcIPC.WindowError>> in
       // (lock and unlock: withLock returns only a copyable value.)
       chooserLock.lock()
       var client = chooser.take()
       chooserOut = client != nil
       chooserLock.unlock()
       guard client != nil else { return .failure(.remote(.unavailable)) }
-      let result: Result<UInt32, IPCError<RadharcIPC.WindowError>>
+      let result: Result<UInt64, IPCError<RadharcIPC.WindowError>>
       do throws(IPCError<RadharcIPC.WindowError>) {
         result = .success(try client!.confirm(id: c.id).release())
       } catch {
@@ -1191,7 +1205,7 @@ final class WindowState: @unchecked Sendable {
     }
   }
 
-  func finishChooser(_ c: ChooserAsk, file: UInt32?) {
+  func finishChooser(_ c: ChooserAsk, file: UInt64?) {
     if file == nil { tellChooser(ChooserJob(id: c.id)) }
     apply(scene.close(c.view))
     if let ws = window(c.window) {
@@ -1531,7 +1545,7 @@ struct WindowSession: RadharcIPC.WindowHandler {
   }
 
   func addImage(id: UInt32, vmo: consuming Handle, width: UInt32, height: UInt32, stride: UInt32,
-                acquire: consuming Handle, release: consuming Handle) throws(RadharcIPC.WindowError)
+                fence: consuming Handle, signal: consuming Handle) throws(RadharcIPC.WindowError)
   {
     let widest = state.lock.withLock { ImageExtent.limit(renderer: state.gpu?.maxImageDimension) }
     guard id != 0, id != Scene.clockImage, width > 0, height > 0, stride >= width, Int(width) <= widest, Int(height) <= widest else {
@@ -1543,19 +1557,19 @@ struct WindowSession: RadharcIPC.WindowHandler {
     guard state.lock.withLock({ ws.images.count < Self.maxImages || ws.images.contains { $0.id == id } }) else {
       throw .unavailable
     }
-    guard let size = try? VMO.size(vmo), size >= bytes,
-      let mapping = try? VMO.map(vmo, length: (bytes + 4095) & ~4095, writable: false)
+    guard let mapping = try? Mapping(shared: vmo, length: UInt64(bytes), writable: false),
+      let counter = try? Counter(memory: fence, signal: signal)
     else {
       throw .invalid
     }
     var pixels = unsafe Pixels(unsafe: mapping.address, width: Int(width), height: Int(height), stride: Int(stride))
     // The VMO too, which the ImageState keeps, for a GPU renderer that samples the image where it lies.
-    pixels.vmo = vmo.raw
+    pixels.vmo = UInt32(truncatingIfNeeded: vmo.raw)
     pixels.source = state.lock.withLock { () -> UInt64 in
       ImageState.sources += 1
       return ImageState.sources
     }
-    let image = ImageState(id: id, bytes: bytes, vmo: vmo, mapping: mapping, acquire: acquire, release: release)
+    let image = ImageState(id: id, bytes: bytes, vmo: vmo, mapping: mapping, fence: counter)
     let admitted = state.lock.withLock { () -> Bool in
       var count = 0, held = 0
       for other in state.windows where state.scene.window(other.id).map({ same($0.owner, client) }) ?? false {
@@ -1640,7 +1654,7 @@ struct WindowSession: RadharcIPC.WindowHandler {
       throw .invalid
     }
     return try startWindow(state: state, client: client, title: title, width: width, height: height,
-                           kind: .popup(owner: ws.id, x: Int(x), y: Int(y)), token: 0, shell: shell)
+                           kind: .popup(owner: ws.id, x: Int(x), y: Int(y)), shell: shell)
   }
 
   func setPopupArea(x: Int32, y: Int32, width: UInt32, height: UInt32) throws(RadharcIPC.WindowError) {
@@ -1658,7 +1672,14 @@ struct WindowSession: RadharcIPC.WindowHandler {
     if already { throw .invalid }
     let hasChooser = state.chooserLock.withLock {
       guard state.chooser != nil else { return state.chooserOut }
-      return (try? state.chooser!.connection.channel.wait(for: Signals.peerClosed, deadline: 0)) == nil
+      // Gone, its session has ended.
+      guard (try? state.chooser!.connection.attach()) != nil,
+        (try? Signal.wait(state.chooser!.connection.signal, mask: IPCSession.ended, deadline: 1)) == nil
+      else {
+        state.chooser = nil
+        return false
+      }
+      return true
     }
     guard hasChooser else { throw .unavailable }
     let (w, h, app, qid) = state.lock.withLock {
@@ -1671,7 +1692,7 @@ struct WindowSession: RadharcIPC.WindowHandler {
     var viewID: UInt32 = 0
     var opened: RadharcIPC.Opened? = try startWindow(state: state, client: "tracker",
                                                      title: mode == .save ? "Save File" : "Open File",
-                                                     width: w, height: h, kind: .view, token: 0, onID: { viewID = $0 })
+                                                     width: w, height: h, kind: .view, onID: { viewID = $0 })
     guard let view = opened.take() else { throw .unavailable }
     state.lock.withLock {
       let q = PromptQuestion(choosing: mode == .save, id: qid, asker: client, app: app, types: types, view: viewID)
@@ -1684,7 +1705,7 @@ struct WindowSession: RadharcIPC.WindowHandler {
   }
 
   func takeChosen() throws(RadharcIPC.WindowError) -> Handle {
-    let raw = state.lock.withLock { () -> UInt32 in
+    let raw = state.lock.withLock { () -> UInt64 in
       let r = ws.chosenFile
       ws.chosenFile = 0
       return r
@@ -1730,19 +1751,24 @@ struct WindowSession: RadharcIPC.WindowHandler {
     }
   }
 
-  /// Shows the view whose token this is (a channel end whose peer is the
-  /// end Radharc kept) at `area` of this window's content.
+  /// Shows the view whose token this is (a read-only copy of its input
+  /// Memory) at `area` of this window's content.
   func embed(_ token: consuming Handle, id: UInt32, area: RadharcIPC.Area) throws(RadharcIPC.WindowError) {
     guard area.width > 0, area.height > 0, area.width <= 8192, area.height <= 8192,
-      let peer = try? token.info().relatedKoid
+      let mapping = try? Mapping(shared: token, length: UInt64(WindowInput.memoryBytes), writable: false)
     else { throw .invalid }
-    let views = state.lock.withLock { state.windows.filter { $0.token != 0 }.map { ($0.id, $0.token) } }
-    var found: UInt32? = nil
-    for (vid, raw) in views {
-      let kept = Handle(raw: raw)
-      if (try? kept.info().koid) == peer { found = vid }
-      _ = kept.release()
+    // A fresh value written to each view's marker word shows through the token only on the view it is of.
+    let probe = mapping.base + UInt64(WindowInput.markerOffset)
+    let found = state.lock.withLock { () -> UInt32? in
+      for v in state.windows where state.scene.window(v.id)?.isView == true {
+        state.markers &+= 1
+        let mark = UInt64(bitPattern: Clock.monotonic()) ^ (state.markers << 48) ^ 0x9e37_79b9_7f4a_7c15
+        store64(v.io.marker, mark)
+        if ath_load64(probe) == mark { return v.id }
+      }
+      return nil
     }
+    _ = consume mapping
     guard let view = found else { throw .invalid }
     try change { state.scene.embed(host: ws.id, view: view, id: id, area: rect(area)) }
   }
@@ -1817,11 +1843,8 @@ final class WindowEnd: @unchecked Sendable {
     state.lock.withLock {
       if let w = state.scene.window(id) { keepFrame(w, state) }
       state.apply(state.scene.close(id))
-      // A view's token's peer and any unclaimed chosen file go with it.
-      if let ws = state.windows.first(where: { $0.id == id }) {
-        if ws.token != 0 { _ = Handle(raw: ws.token) }
-        if ws.chosenFile != 0 { _ = Handle(raw: ws.chosenFile) }
-      }
+      // Any unclaimed chosen file goes with it.
+      if let ws = state.windows.first(where: { $0.id == id }), ws.chosenFile != 0 { _ = Handle(raw: ws.chosenFile) }
       for c in state.choosers where c.window == id || (c.view == id && !c.confirming) {
         state.scene.withdraw(c.id, now: Clock.monotonic())
         state.finishChooser(c, file: nil)
@@ -1869,18 +1892,14 @@ struct CompositorSession: RadharcIPC.CompositorHandler {
     guard width >= 16, height >= 16, Int(width) <= state.scene.width, Int(height) <= state.scene.height else {
       throw .invalid
     }
-    return try startWindow(state: state, client: client, title: title, width: width, height: height, kind: .normal,
-                           token: 0, shell: shell)
+    return try startWindow(state: state, client: client, title: title, width: width, height: height, kind: .normal, shell: shell)
   }
 
   /// A view (M6j): a window shown only where another embeds its token, a
-  /// channel's end; Radharc keeps the other, and knows the view by it.
-  func openView(title: String, width: UInt32, height: UInt32) throws(RadharcIPC.WindowError) -> RadharcIPC.OpenedView {
+  /// read-only copy of its input Memory.
+  func openView(title: String, width: UInt32, height: UInt32) throws(RadharcIPC.WindowError) -> RadharcIPC.Opened {
     guard width >= 1, height >= 1, width <= 8192, height <= 8192 else { throw .invalid }
-    guard let pair = try? Channel.create() else { throw .unavailable }
-    let opened = try startWindow(state: state, client: client, title: title, width: width, height: height, kind: .view,
-                                 token: pair.b.release(), shell: shell)
-    return RadharcIPC.OpenedView(opened: opened, token: pair.a)
+    return try startWindow(state: state, client: client, title: title, width: width, height: height, kind: .view, shell: shell)
   }
 }
 
@@ -1895,19 +1914,18 @@ enum WindowKind {
 /// Opens a window of `kind` for `client`: its scene window, its input
 /// ring, and its server; the first configure goes back in the reply.
 func startWindow(state: State, client: String, title: String, width: UInt32, height: UInt32, kind: WindowKind,
-                 token: UInt32, shell: Bool = false, onID: ((UInt32) -> Void)? = nil) throws(RadharcIPC.WindowError)
+                 shell: Bool = false, onID: ((UInt32) -> Void)? = nil) throws(RadharcIPC.WindowError)
   -> RadharcIPC.Opened
 {
   var refused = false
   do throws(Status) {
-    let size = (WindowInput.size + 4095) & ~4095
-    let vmo = try VMO.create(size: size)
-    let mapping = try VMO.map(vmo, length: size)
-    let shared = try vmo.duplicate([.transfer, .duplicate, .wait, .inspect, .read, .write, .map, .getProperty])
-    let doorbell = try Counter.create()
-    let theirs = try doorbell.duplicate([.transfer, .duplicate, .wait, .inspect, .read])
-    let channel = try Channel.create()
-    guard let io = InputOut(mapping: mapping, doorbell: doorbell) else { throw Status.internal }
+    let memory = try Memory.create(pages: UInt64(WindowInput.memoryBytes / 4096))
+    let mapping = try Mapping(memory, length: UInt64(WindowInput.memoryBytes))
+    let shared = try memory.duplicate(Rights.mapRead | Rights.mapWrite | Rights.grant)
+    let doorbell = try Signal.create()
+    let theirs = try doorbell.duplicate(Rights.wait | Rights.grant)
+    guard let io = InputOut(mapping: mapping, doorbell: doorbell) else { throw Status.invalid }
+    let channel = try state.dispatcher.pair()
     let opened = state.lock.withLock { () -> (WindowState, RadharcIPC.Configure)? in
       // A client may hold only so many windows (views and popups too).
       guard state.scene.windows.filter({ same($0.owner, client) }).count < WindowSession.maxWindows else { return nil }
@@ -1921,7 +1939,6 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
       guard let (w, effects) = made else { return nil }
       w.owner = client
       let ws = WindowState(id: w.id, io: io)
-      ws.token = token
       state.windows.append(ws)
       state.apply(effects)
       let first = ws.pending.removeFirst()  // the first configure goes back in the reply
@@ -1932,8 +1949,7 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
     }
     guard let (ws, first) = opened else {
       refused = true
-      if token != 0 { _ = Handle(raw: token) }  // a view's kept end, which no window holds
-      throw Status.notSupported
+      throw Status.unsupported
     }
     onID?(ws.id)
     let server = RadharcIPC.WindowServer(channel: channel.b,
@@ -1943,9 +1959,10 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
       var scaling: (aware: Bool, scalings: [RadharcIPC.Scaling], last: RadharcIPC.Scaling, sendLast: Bool) = (false, [], ws.lastScaling, false)
       // Each event is counted before it is written, so that its report can't come first.
       func counted() { state.lock.withLock { ws.flow.sent() } }
-      // The kernel's count of the events the client hasn't taken is the truth, asked when the client says it read
+      // The ring's count of the events the client hasn't taken is the truth, asked when the client says it read
       // (`heard`, only a wake-up) and when this end has stopped.
-      if state.lock.withLock({ ws.flow.needsCount }), let n = try? Channel.pending(s.connection.channel) {
+      if state.lock.withLock({ ws.flow.needsCount }) {
+        let n = s.connection.unread
         state.lock.withLock { ws.flow.counted(n) }
       }
       let (pending, frames, moves, gone, closeAsked, drags, chosen) = state.lock.withLock {
@@ -2196,6 +2213,7 @@ func route(_ e: InputEvent, _ state: State) {
       }
     case .buttonDown, .buttonUp:
       state.pointer += 1
+      state.buttons += 1
       if let view, let c = chooser, c.contains(scene.pointer.x, scene.pointer.y) || e.kind == .buttonUp {
         var out = e
         out.x = Int32(scene.pointer.x - c.x)
@@ -2244,6 +2262,7 @@ func route(_ e: InputEvent, _ state: State) {
     pointerToWindow(e, state)
   case .buttonDown, .buttonUp:
     state.pointer += 1
+    state.buttons += 1
     if e.code == 1 {
       state.apply(scene.button(down: e.kind == .buttonDown, at: e.time != 0 ? e.time : Clock.monotonic()))
     } else if e.kind == .buttonDown {
@@ -2307,6 +2326,36 @@ func timing(_ state: State, _ admission: String) -> String {
     + "late \(stat(state.lateness))\nshown \(stat(state.shownAfter))\n"
 }
 
+/// The most samples one read of `pixel`'s area gives (seven bytes each, so a read fits one of Node's).
+let pixelSamples = 4096
+/// The frames whose damage `pixel` keeps, to say since when an area is unchanged.
+let damageKept = 64
+
+/// `pixel`'s area, under the lock: `frame N settled` or `frame N pending` (a change or a present not yet on the screen), then a line for
+/// each row of samples, six hex digits each. All from the frame shown now, the one `status` counts as `frames N`; black where the
+/// shadow's rules hide a pixel.
+func areaText(_ state: State, _ p: (x: Int, y: Int, width: Int, height: Int, cols: Int, rows: Int)) -> String {
+  let pending = !state.scene.damage.isEmpty || state.windows.contains { !$0.presents.queue.isEmpty }
+  let digits = Array("0123456789abcdef".utf8)
+  // The frame from which the area has been as it is now: the last whose damage touched it, or, past the damage kept, the oldest kept.
+  let area = Radharc.Rect(x: p.x, y: p.y, width: p.width, height: p.height)
+  var since = state.damaged.count == damageKept ? state.damaged[0].frame : 0
+  for d in state.damaged where !d.rect.intersection(area).isEmpty { since = d.frame }
+  var out = Array("frame \(state.frames) \(pending ? "pending" : "settled") since \(since)\n".utf8)
+  out.reserveCapacity(out.count + p.cols * p.rows * 6 + p.rows)
+  for r in 0..<p.rows {
+    let y = p.y + (p.height - 1) * r / max(p.rows - 1, 1)
+    for c in 0..<p.cols {
+      let x = p.x + (p.width - 1) * c / max(p.cols - 1, 1)
+      let hidden = state.shadowSecurity.hidesPixel(x, y, locked: state.scene.locked, panel: state.scene.promptLayout?.panel)
+      let v = hidden ? 0 : state.framebuffer.shown(x: x, y: y) ?? 0
+      for shift in stride(from: 20, through: 0, by: -4) { out.append(digits[Int((v >> UInt32(shift)) & 0xF)]) }
+    }
+    out.append(0x0A)
+  }
+  return String(decoding: out, as: UTF8.self)
+}
+
 func hexColor(_ p: UInt32) -> String {
   let digits = Array("0123456789abcdef".utf8)
   var out: [UInt8] = []
@@ -2365,6 +2414,8 @@ final class ThemeReader: @unchecked Sendable {
   let tree: NodeTree
   /// The tree of every other client: all but `ctl`, which changes the theme for the whole desk.
   let readOnly: NodeTree
+  /// Serves both trees, and makes a connection for a client to one of them.
+  let dispatcher: IPCDispatcher
   let state: State
   var readers: [ThemeReader] = []
   var events: TreeNode? = nil
@@ -2377,6 +2428,7 @@ final class ThemeReader: @unchecked Sendable {
 
   init(state: State, dispatcher: IPCDispatcher, control: ThemeControl) {
     self.state = state
+    self.dispatcher = dispatcher
     self.control = control
     names = control.names
     tree = NodeTree(dispatcher: dispatcher)
@@ -2477,13 +2529,13 @@ final class ThemeReader: @unchecked Sendable {
     if let wire {
       do throws(Status) {
         for (t, isFull) in [(tree, true), (readOnly, false)] {
-          let vmo = try VMO.create(size: wire.count)
-          let m = try VMO.map(vmo, length: (wire.count + 4095) & ~4095)
+          let memory = try Memory.create(pages: UInt64((wire.count + 4095) / 4096))
+          let m = try Mapping(memory, length: UInt64(wire.count))
           m.write(wire, at: 0)
           if let node = isFull ? resolved : readOnlyResolved {
-            t.setMemory(node, vmo, size: UInt64(wire.count))
+            t.setMemory(node, memory, size: UInt64(wire.count))
           } else {
-            let node = t.memory("resolved", vmo, size: UInt64(wire.count), executable: false)
+            let node = t.memory("resolved", memory, size: UInt64(wire.count), executable: false)
             if isFull { resolved = node } else { readOnlyResolved = node }
           }
         }
@@ -2514,13 +2566,12 @@ final class FrameDrawer: @unchecked Sendable {
   var painter: Painter?
   var generation = 0
   var jobs: [Job] = []
-  let bell: UInt32
+  let bell: Counter
   var rung: Int64 = 0
 
   init?(_ state: State) {
     guard let c = try? Counter.create() else { return nil }
-    bell = c.release()
-    let bell = bell
+    bell = c
     _ = try? Thread.spawn { [self] in
       var seen: Int64 = 0
       while true {
@@ -2529,10 +2580,8 @@ final class FrameDrawer: @unchecked Sendable {
           return (generation, jobs.removeFirst(), p)
         }
         guard let (g, job, p) = next else {
-          let counter = Handle(raw: bell)
-          _ = try? Counter.wait(counter, until: seen + 1)
-          seen = (try? Counter.read(counter)) ?? seen + 1
-          _ = counter.release()
+          _ = try? bell.wait(until: seen + 1)
+          seen = bell.read()
           continue
         }
         var painter = p
@@ -2579,9 +2628,7 @@ final class FrameDrawer: @unchecked Sendable {
   }
 
   func ring() {
-    let counter = Handle(raw: bell)
-    try? Counter.add(counter, 1)
-    _ = counter.release()
+    try? bell.add(1)
   }
 }
 
@@ -2618,45 +2665,20 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     let ns: Namespace
     do throws(NamespaceError) { ns = try Namespace(start) } catch { Process.fail("no namespace") }
     let dispatcher: IPCDispatcher
-    let work: Handle
+    let work: Counter, bell: Counter
     do throws(Status) {
       dispatcher = try IPCDispatcher()
       work = try Counter.create()
+      bell = try Counter.create()
     } catch { Process.fail("can't make a dispatcher") }
-    let workRaw = work.raw
 
-    // The profile range of the system resource (its manifest's `profile`), which the latch thread's deadline uses below; and
-    // the GPU priority range (its manifest's `gpupriority`), the right to the compositor's priority on the GPU (D198,
-    // mali(3)), offered to the GPU driver for each context the renderer opens, before it opens one. No other program's
-    // manifest names it.
-    var profileResource: PriorityRightHolder?
-    if let made = start.take(HandleType.info(HandleType.resource(.system), 4)) {
-      profileResource = PriorityRightHolder(made)
-    }
-    if let gpu = start.take(HandleType.info(HandleType.resource(.system), 5)) {
-      GPURenderer.offerPriorityRight(PriorityRightHolder(gpu))
-    }
-
-    // The boot framebuffer, as the console maps it.
-    guard let mmio = start.take(HandleType.info(HandleType.resource(.mmio))) else {
-      Process.fail("no MMIO resource (its manifest's `resource mmio`)")
-    }
-    guard let bootData = start.take(HandleType.info(HandleType.vmoBootData)) else {
-      Process.fail("no boot data (its manifest's `bootdata`)")
-    }
-    guard let fb = BootFramebuffer(bootData: bootData), let format = PixelFormat(zbi: fb.format) else {
-      Process.fail("no linear framebuffer in the boot data")
-    }
-    let pageBase = fb.base & ~4095
-    let size = Int((fb.base - pageBase + UInt64(fb.stride * fb.height * 4) + 4095) & ~4095)
-    let mapping: Mapping
-    do throws(Status) {
-      let resource = try Sys.Resource.create(parent: mmio, kind: .mmio, base: pageBase, size: UInt64(size),
-                                             name: "framebuffer")
-      let vmo = try VMO.physical(resource: resource, address: pageBase, size: size)
-      try VMO.setCachePolicy(vmo, .writeCombining)
-      mapping = try VMO.map(vmo, length: size)
-    } catch {
+    // The boot framebuffer, devmgr's (devmgr(8)): what it is, and a window over its pages.
+    guard let info = ns.readText("/dev/framebuffer/info"), let boot = Framebuffer(described: info),
+      let pages = try? ns.memory("/dev/framebuffer/window", executable: false)
+    else { Process.fail("no boot framebuffer at /dev/framebuffer") }
+    let fb = (width: Int(boot.width), height: Int(boot.height), stride: Int(boot.stride))
+    let first: UInt64
+    do throws(Status) { first = try Framebuffer.map(boot, pages.vmo) } catch {
       Process.fail("can't map the framebuffer: \(error.rawValue)")
     }
     // A display driver's outputs (D120), once devmgr has bound one: it
@@ -2676,10 +2698,10 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
         }
       }
     }
-    let out = unsafe FramebufferOut(mapping.address + Int(fb.base - pageBase), stride: fb.stride,
-                                    swap: format == .bgr888x, display: sink)
+    let out = unsafe FramebufferOut(UnsafeMutableRawPointer(bitPattern: UInt(first))!, stride: fb.stride, swap: boot.bgr,
+                                    display: sink)
     let state = State(width: sink?.width ?? fb.width, height: sink?.height ?? fb.height, framebuffer: out,
-                      dispatcher: dispatcher, work: work)
+                      dispatcher: dispatcher, work: work, bell: bell)
     if let sink {
       state.pointerSpace = (fb.width, fb.height)
       // A GPU composes (D121; Venus's or a native driver's); else the CPU.
@@ -2695,7 +2717,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     state.faces = faces(ns)
     print("radharc: \(state.faces.count) faces for the windows' frames")
     let display = sink.map { "\(displayName) outputs \($0.summary)" }
-      ?? "framebuffer \(fb.width)x\(fb.height) stride \(fb.stride) \(format == .rgbx888 ? "rgbx888" : "bgr888x")"
+      ?? "framebuffer \(fb.width)x\(fb.height) stride \(fb.stride) \(boot.bgr ? "bgr888x" : "rgbx888")"
 
     // Only now, with the renderer made for the desk's size and the faces
     // loaded: a change of the outputs resizes the desk, and following them
@@ -2706,7 +2728,6 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     let latchThread: Handle
     do throws(Status) {
       latchThread = try Thread.spawn {
-        let work = Handle(raw: workRaw)  // borrowed: the state keeps it
         var seen: Int64 = 0  // the work counter's value last looked at
         var latched: Int64 = 0  // the last vblank latched
         while true {
@@ -2717,8 +2738,8 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
             return state.due(at: state.clock.at(state.clock.after(now) + 1))
           }
           if due != 0 {
-            _ = try? Counter.wait(work, until: seen + 1, deadline: due ?? infiniteDeadline)
-            seen = (try? Counter.read(work)) ?? seen
+            _ = try? state.work.wait(until: seen + 1, deadline: due ?? 0)
+            seen = state.work.read()
             let again = state.lock.withLock { () -> Int64? in
               let woke = Clock.monotonic()
               state.tick(woke)
@@ -2726,7 +2747,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
             }
             if again != 0 { continue }
           } else {
-            seen = (try? Counter.read(work)) ?? seen
+            seen = state.work.read()
           }
           // The next vblank that can still be made and isn't latched yet,
           // latched its lead before.
@@ -2746,16 +2767,10 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     } catch {
       Process.fail("can't start the latch thread")
     }
-    // A deadline profile on its periods: 4 ms of each frame.
-    var admission = "none (no system resource)"
-    if let r = profileResource {
-      if let profile = try? Profile.deadline(resource: r.handle, capacity: 4_000_000, deadline: state.period, period: state.period) {
-        let refusal = (try? Profile.apply(profile, to: latchThread)) ?? 0xFFFF
-        admission = refusal == 0 ? "deadline 4 ms of each 16.7 ms, admitted" : "refused (\(refusal))"
-      } else {
-        admission = "none (no profile)"
-      }
-    }
+    // It runs at the program's priority (its manifest's `priority`): no deadline is asked for it.
+    let admitted = "no deadline"
+    // The mouse service keeps the pointer inside this screen; its positions come back in the same pixels.
+    _ = ns.writeText("/dev/mousectl", "screen \(fb.width) \(fb.height)")
 
     // Input: kbdfs's keys and the mouse's pointer, routed.
     guard let kit = try? KeyboardKit() else { Process.fail("can't make the keyboard's repeat") }
@@ -2799,13 +2814,14 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
       let own = try IPCDispatcher()
       themes = ThemeTree(state: state, dispatcher: own, control: control)
       _ = try Thread.spawn {
-        do throws(Status) { try own.run() } catch { print("radharc: the theme tree stopped: \(error.rawValue)") }
+        own.run()
+        print("radharc: the theme tree stopped")
       }.release()
     } catch {
       Process.fail("can't serve the theme tree: \(error.rawValue)")
     }
 
-    let admitted = admission
+
     // Workspaces as kept (D116), and the worker that calls layouts and
     // writes Settings; the Grants that let `shortcuts` in, followed.
     state.desk.ns = ns
@@ -2889,7 +2905,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
             + timing(state, admitted)
             + "windows \(state.windows.count)\n" + popupsText(state.scene)
             + "focused \(state.scene.focused)\nframes \(state.frames)\n"
-            + "pointer \(state.scene.pointer.x) \(state.scene.pointer.y)\nkeys \(state.keys) pointer events \(state.pointer)\n"
+            + "pointer \(state.scene.pointer.x) \(state.scene.pointer.y)\nkeys \(state.keys) pointer events \(state.pointer) buttons \(state.buttons)\n"
             + (state.kit?.summary ?? "")
             + state.inputLosses
             + "prompts \(state.scene.prompts.queue.count) asked \(state.asked) ignored \(state.scene.prompts.ignored)\n"
@@ -3012,10 +3028,13 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
           }.joined()
         }
       })
-      // `pixel` is the screen's contents, a capture's: only where the manifest grants `capture`.
+      // `pixel` is the screen's contents, a capture's: only where the manifest grants `capture`. One pixel, or an area's
+      // samples read under one hold of the lock, so all of them come from one frame, the one numbered in the first line.
       if capture { tree.text("pixel", read: {
         state.lock.withLock {
-          let (x, y) = state.probe
+          let p = state.probe
+          if p.cols > 0 { return areaText(state, p) }
+          let (x, y) = (p.x, p.y)
           guard x >= 0, y >= 0, x < state.scene.width, y < state.scene.height else { return "outside\n" }
           if state.shadowSecurity.hidesPixel(x, y, locked: state.scene.locked, panel: state.scene.promptLayout?.panel) {
             return "000000\n"
@@ -3035,10 +3054,19 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
           guard w.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }), w.count <= 6 else { throw .invalid }
           words.append(w.reduce(0) { $0 * 10 + Int($1 - 0x30) })
         }
-        guard words.count == 2 else { throw .invalid }
-        state.lock.withLock { state.probe = (words[0], words[1]) }
+        if words.count == 2 {
+          state.lock.withLock { state.probe = (words[0], words[1], 0, 0, 0, 0) }
+          return
+        }
+        // An area and how many samples across and down: at most `pixelSamples`, inside the screen.
+        guard words.count == 6, words[2] > 0, words[3] > 0, words[4] > 0, words[5] > 0, words[4] <= words[2], words[5] <= words[3],
+          words[4] * words[5] <= pixelSamples
+        else { throw .invalid }
+        let fits = state.lock.withLock { words[0] + words[2] <= state.scene.width && words[1] + words[3] <= state.scene.height }
+        guard fits else { throw .invalid }
+        state.lock.withLock { state.probe = (words[0], words[1], words[2], words[3], words[4], words[5]) }
       }) }
-      if let ends = try? Channel.create(), (try? (manage ? themes.tree : themes.readOnly).serve(ends.b)) != nil {
+      if let ends = try? themes.dispatcher.pair(), (try? (manage ? themes.tree : themes.readOnly).serve(ends.b)) != nil {
         tree.mount("theme", ends.a)
       }
       // The client's tree ends with its last channel: what the state keeps to tell it of changes goes too. (By identity:
@@ -3087,7 +3115,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
 
     // The console moves into a window (decided: Radharc's first client).
     var handedOver = false
-    if let handoff = try? ns.connect("/svc/console/handoff"), let ends = try? Channel.create() {
+    if let handoff = try? ns.connect("/svc/console/handoff"), let ends = try? dispatcher.pair() {
       if (try? dispatcher.add(RadharcIPC.CompositorServer(channel: ends.b, impl: CompositorSession(state: state, client: "console")))) != nil {
         var client = RadharcIPC.HandoffClient(channel: handoff)
         handedOver = (try? client.take(compositor: ends.a)) != nil
@@ -3099,8 +3127,9 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     // Everything, from the first frame on.
     state.lock.withLock { state.scene.damageAll() }
     state.wake()
-    do throws(Status) { try dispatcher.run() } catch { Process.fail("can't serve: \(error.rawValue)") }
-    _ = consume mapping
+    dispatcher.run()
+    _ = consume pages
     _ = consume latchThread
+    Process.fail("stopped serving")
   }
 }

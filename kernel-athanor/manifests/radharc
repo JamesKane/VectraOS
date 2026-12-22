@@ -1,13 +1,17 @@
-# The desktop: Radharc draws, serves the windows, themes and capture trees, and reads its settings from /data. It reads the input devices
-# too, so it runs above the background services (5): what the user does is drawn first.
-service radharc
-program athanor/radharc
-export
-# The boot framebuffer (devmgr(8)), the keyboard's keys (kbdfs(4)) and the pointer (mouse(4)).
+# Radharc (radharc(4)): the compositor, on the boot framebuffer (devmgr(8)). It reads kbdfs's /dev/kbd and the mouse's /dev/mouse, and
+# serves each client a tree of its own at /svc/windows. Its workspaces, apps' frames and recorded grants are kept in /data/Settings. It
+# reads the input devices, so it runs above the background services (5): what the user does is drawn first.
+service windows
+describe Window system: draws the desktop, windows and mouse pointer
+group desktop
+program radharc
+export per-client
 mount /dev/framebuffer devmgr/framebuffer
 mount /dev kbdfs
 mount /dev mouse after
-stack 64
-bootfs
+mount /lib/theme bootfsd/lib/theme
+mount /lib/fonts bootfsd/lib/fonts
 mount /data taisced create
+stack 128
 priority 8
+restart on-failure

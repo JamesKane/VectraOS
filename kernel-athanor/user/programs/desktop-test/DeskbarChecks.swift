@@ -8,6 +8,7 @@ import Radharc
 import Settings
 import Sys
 import Themes
+import VX
 
 /// A line of Deskbar's status that starts with `word` and a space: its first four numbers (a place on the screen) and what follows
 /// them (an item's label), as bytes.
@@ -142,7 +143,10 @@ func deskbarChecks(_ ns: Namespace, _ windows: inout RadharcIPC.WindowsClient) {
 /// The capture lamp: this program holds `capture` (its grant recorded first, so no prompt asks), and the panel shows the lamp, in the
 /// theme's alert colour, until it lets go.
 func lampChecks(_ ns: Namespace, _ windows: inout RadharcIPC.WindowsClient) {
-  let alert = Theme.base.color("alert") & 0xFF_FFFF
+  // Of the theme in force, which the panel is drawn in.
+  let theme = (try? Loop())?.theme()
+  appsCheck(theme != nil, "the theme in force is read from Radharc")
+  let alert = (theme ?? .base).color("alert") & 0xFF_FFFF
   // The panel, every other pixel, from complete frames: the first that `judge` accepts (the panel's client draws after its window
   // grows or shrinks, so the frame that shows the change may come later).
   func panelPixels(_ judge: ([UInt32]) -> Bool) -> [UInt32]? {
@@ -151,7 +155,7 @@ func lampChecks(_ ns: Namespace, _ windows: inout RadharcIPC.WindowsClient) {
   }
   let dark = panelPixels { _ in true }
   let height = entry(&windows, "Deskbar").map { Int($0.area.height) } ?? 0
-  appsCheck(statusNumbers(ns, "capture").first == 0 && holds(ns.readText("/svc/deskbar/status") ?? "", "\nlamp dark\n"),
+  appsCheck(statusNumbers(ns, "capture").first == 0 && !holds(ns.readText("/svc/deskbar/status") ?? "", "\ncapturing "),
             "no program holds capture before the lamp's checks, and the lamp is dark")
   appsCheck(Grants.record("desktop-test", "capture", true, ns), "the capture grant is recorded for the test")
   guard let cap = try? ns.connect("/svc/windows/capture") else {
@@ -160,7 +164,7 @@ func lampChecks(_ ns: Namespace, _ windows: inout RadharcIPC.WindowsClient) {
   }
   var holder = RadharcIPC.CaptureClient(channel: cap)
   appsCheck(until { statusNumbers(ns, "capture").first == 1 }, "Radharc counts this program as capture's one holder")
-  appsCheck(until { holds(ns.readText("/svc/deskbar/status") ?? "", "\nlamp desktop-test\n") }, "Deskbar: the lamp names the holder")
+  appsCheck(until { holds(ns.readText("/svc/deskbar/status") ?? "", "\ncapturing desktop-test\n") }, "Deskbar: the lamp names the holder")
   appsCheck(until { (entry(&windows, "Deskbar").map { Int($0.area.height) } ?? 0) > height }, "Deskbar: the panel grows a row for the lamp")
   let before = dark.map { count($0, alert) } ?? -1
   let lit = panelPixels { count($0, alert) > before }
@@ -169,7 +173,7 @@ func lampChecks(_ ns: Namespace, _ windows: inout RadharcIPC.WindowsClient) {
   _ = (try? holder.outputs())
   _ = consume holder
   appsCheck(until { statusNumbers(ns, "capture").first == 0 }, "Radharc has no capture holder once the session ends")
-  appsCheck(until { holds(ns.readText("/svc/deskbar/status") ?? "", "\nlamp dark\n") }, "Deskbar: the lamp goes dark")
+  appsCheck(until { !holds(ns.readText("/svc/deskbar/status") ?? "", "\ncapturing ") }, "Deskbar: the lamp goes dark")
   appsCheck(until { (entry(&windows, "Deskbar").map { Int($0.area.height) } ?? 0) == height }, "Deskbar: the panel loses the lamp's row")
   let after = panelPixels { count($0, alert) < during }.map { count($0, alert) } ?? -1
   appsCheck(after >= 0 && after < during, "Deskbar: the lamp's colour is gone from the panel (\(after) samples)")
