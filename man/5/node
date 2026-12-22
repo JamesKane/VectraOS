@@ -318,8 +318,8 @@ A ring pair for bulk reads and writes of a node (D67), made by the
 client: in `memory`, an SQ ring at 0 (`sqSlots` entries of
 `NodeBulk.sqEntry` bytes), a CQ ring at `cqOffset` (`cqSlots` of
 `NodeBulk.cqEntry`) and `dataSize` bytes of data at `dataOffset`. The
-client rings `serverBell` (a counter) when the server sleeps, and the
-server rings `clientBell`.
+client rings `serverBell` when the server sleeps, and the server rings
+`clientBell`.
 
 On Athanor the memory is one that can't be resized and isn't paged,
 `serverBell` is a Signal whose bit 0 the client raises, and

@@ -14,7 +14,8 @@ enum Domain {
     /// A second frame (word 494 of the record) holds 128 more entries once a domain maps more than the first frame's 120.
     static let capacity: UInt64 = 248
     private static let wOverflow: UInt64 = 494
-    // Lifecycle words, after the mappings: state (0 live, 1 dying, 2 dead), exit code, live threads, own arena index + 1, parent index + 1.
+    // Lifecycle words, after the mappings: state (0 live, 1 dying, 2 dead), exit code, live threads, own arena index + 1, parent index + 1 (from
+    // the domain's reap on, the next domain in the same reap's line instead).
     private static let wState: UInt64 = 484, wExitCode: UInt64 = 485, wLive: UInt64 = 486, wSelf: UInt64 = 487, wParent: UInt64 = 488
     /// What the domain may do beyond its capabilities (bits a parent can only pass on if it has them): 1 LOG.
     static let authorityLog: UInt64 = 1
@@ -24,14 +25,17 @@ enum Domain {
     static func authority(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wAuthority * 8) }
     static func setAuthority(_ rec: UInt64, _ v: UInt64) { Crucible.writeWord(rec + wAuthority * 8, v) }
     /// The fault binding (words 490 to 492; index+1 so zero is none): the endpoint index, its generation, the badge the server sees. Weak: no reference.
+    /// Three words, so read and written under the domain's lock: another domain may bind anew while a thread of this one faults.
     static func faultBinding(_ rec: UInt64) -> (index: UInt64, generation: UInt64, badge: UInt64)? {
+        lock(rec); defer { unlock(rec) }
         let i = Crucible.readWord(rec + 490 * 8)
         return i == 0 ? nil : (i - 1, Crucible.readWord(rec + 491 * 8), Crucible.readWord(rec + 492 * 8))
     }
     static func setFaultBinding(_ rec: UInt64, index: UInt64, generation: UInt64, badge: UInt64) {
+        lock(rec); defer { unlock(rec) }
         Crucible.writeWord(rec + 491 * 8, generation); Crucible.writeWord(rec + 492 * 8, badge); Crucible.writeWord(rec + 490 * 8, index + 1)
     }
-    static func clearFaultBinding(_ rec: UInt64) { Crucible.writeWord(rec + 490 * 8, 0) }
+    static func clearFaultBinding(_ rec: UInt64) { lock(rec); defer { unlock(rec) }; Crucible.writeWord(rec + 490 * 8, 0) }
     /// The lock of the Domain's watcher entries (word 493; the entries are words 496 to 511): held while a watcher is added, dropped or told.
     static func lockWatchers(_ rec: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(rec + 493 * 8)) }
     static func unlockWatchers(_ rec: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(rec + 493 * 8)) }
@@ -51,6 +55,10 @@ enum Domain {
         Crucible.writeWord(rec + wSelf * 8, index + 1); Crucible.writeWord(rec + wParent * 8, parent)
         CapTable.setOwner(capTable(rec), index + 1)
     }
+    /// Which life of its slot a running domain is, and never 0: `owner` is its arena index + 1, which a later domain can have too (0, a domain with no
+    /// identity, answers 0). With the index it names one domain for good.
+    static func life(owner: UInt64) -> UInt64 { owner == 0 ? 0 : Arena.incarnation(Kernel.arena(.domain), owner - 1) + 1 }
+
     /// Counted sequentially consistent, against the state: thread_create counts the thread in and then reads the state, domain_kill marks
     /// the state and then reads the count, so a thread made while the domain is being killed is seen by one of them (Syscall.threadCreate).
     static func threadAdded(_ rec: UInt64) { _ = unsafe NativeWorld.fetchAdd(Crucible.pointer(rec + wLive * 8), 1, .seqCst) }
@@ -84,18 +92,23 @@ enum Domain {
     static func mappingCount(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wCount * 8) }
 
     /// domain_kill: marks the domain dying, ends its threads (each ends at its next entry to the kernel, or is discarded when picked) and,
-    /// when the last one has ended, reaps it. `depth` bounds the recursion into the domains it made. The killer counts itself in as a thread of
+    /// when the last one has ended, reaps it.
+    static func kill(_ rec: UInt64, code: UInt64) {
+        if mark(rec, code: code) {
+            reap(rec)
+            reactivateRunning()
+        }
+    }
+
+    /// The kill without the reap: `true` if that is now the caller's to do, no thread being left. The killer counts itself in as a thread of
     /// the domain while it works, so no other core reaps the domain under it (nor before a second killer's mark, which would undo the reap's).
-    static func kill(_ rec: UInt64, code: UInt64, depth: UInt64 = 0) {
+    private static func mark(_ rec: UInt64, code: UInt64) -> Bool {
         threadAdded(rec)
         if state(rec) == 0, unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 1, .seqCst) == 0 {          // one killer; a domain already dying or reaped stays so
             setExitCode(rec, code)
             endThreads(rec)
         }
-        if threadEnded(rec) {                                                // none was left, or the last ended meanwhile: the reap is ours
-            reap(rec, depth: depth)
-            reactivateRunning()
-        }
+        return threadEnded(rec)                                              // none was left, or the last ended meanwhile: the reap is ours
     }
 
     private static func endThreads(_ rec: UInt64) {
@@ -121,26 +134,64 @@ enum Domain {
     /// and the table stay until the arena object ends (`release`), for the handles that still name them, and until this is done: the state says
     /// dead from the first step (nothing maps into it any more), so the life's hold, not the state, is what keeps the record. The caller does
     /// not touch `rec` afterwards unless it holds a pin of its own.
-    static func reap(_ rec: UInt64, depth: UInt64 = 0) {
+    ///
+    /// The domains it made end with it, and theirs with them, however deep: those that have no thread left join a line, linked through their own
+    /// records (each kept by its life's hold), which is worked off here one after another, so depth costs no stack. A domain is over, for those
+    /// who watch it, after every domain it made that went with it: the ends come in the reverse order.
+    static func reap(_ rec: UInt64) {
+        guard claimReap(rec) else { return }
+        Crucible.activateBoot()
+        var line = Line(first: rec, last: rec), done: UInt64 = 0
+        setNextReaped(rec, 0)
+        while line.first != 0 {
+            let d = line.first
+            line.first = nextReaped(d)
+            if line.first == 0 { line.last = 0 }
+            takeDown(d, &line)
+            setNextReaped(d, done); done = d
+        }
+        while done != 0 { let d = done; done = nextReaped(d); finish(d) }                      // `d` may be gone after it
+    }
+
+    /// The domains one reap still has to take down, first to last.
+    struct Line { var first: UInt64 = 0, last: UInt64 = 0 }
+    private static func nextReaped(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wParent * 8) }
+    private static func setNextReaped(_ rec: UInt64, _ v: UInt64) { Crucible.writeWord(rec + wParent * 8, v) }
+    private static func join(_ line: inout Line, _ rec: UInt64) {
+        setNextReaped(rec, 0)
+        if line.last == 0 { line.first = rec } else { setNextReaped(line.last, rec) }
+        line.last = rec
+    }
+
+    /// One reap a domain.
+    private static func claimReap(_ rec: UInt64) -> Bool {
         // Sequentially consistent, a store before a load: `endUnheld` below reads the handle count after it, while the closing of the last handle
         // takes the count down and then reads the state (`Arena.releaseLiving`). Either could otherwise miss the other, and the slot stay for good.
-        guard unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 2, .seqCst) != 2 else { return }
+        unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 2, .seqCst) != 2
+    }
+
+    private static func finish(_ rec: UInt64) {
         let me = selfIndex(rec)
-        takeDown(rec, me, depth: depth)
+        lockWatchers(rec); let told = WaitSets.post(rec, from: 496, bits: 1); unlockWatchers(rec); WaitSets.told(told)
         if me != 0, CapTable.counting(capTable(rec)) { Arena.endUnheld(Kernel.arena(.domain), me - 1, data: rec) }    // if nobody can name it, its slot goes too
         if me != 0 { Arena.endHold(Kernel.arena(.domain), me - 1, data: rec) }                // the life's (`setIdentity`): the record may go here
     }
 
-    private static func takeDown(_ rec: UInt64, _ me: UInt64, depth: UInt64) {
-        defer { lockWatchers(rec); let told = WaitSets.post(rec, from: 496, bits: 1); unlockWatchers(rec); WaitSets.told(told) }
-        Crucible.activateBoot()
+    private static func takeDown(_ rec: UInt64, _ line: inout Line) {
         lock(rec)                                                            // under its lock: a window's end on another core severs its mappings
-        while mappingCount(rec) > 0 { _ = unmapLocked(rec, va: mapping(rec, 0).va, pages: mapping(rec, 0).pages) }
+        while mappingCount(rec) > 0 {                                        // nothing is mapped any more (`map` reads the state), so what goes stays gone
+            unlock(rec)
+            var all = Cut(low: 0, top: 0, at: firstMappable, end: Crucible.userLimit)
+            unmapAll(rec, &all)
+            lock(rec)
+        }
+        let old = root(rec)
+        Crucible.writeWord(rec + wRoot * 8, 0)                               // no `withPage` on another core walks the tables from here
         unlock(rec)
         IoPorts.endDomain(rec)
-        Crucible.destroyRoot(root(rec), release: { FrameTable.free($0) })
-        Crucible.writeWord(rec + wRoot * 8, 0)
+        Crucible.destroyRoot(old, release: { FrameTable.free($0) })
         let table = capTable(rec)
+        CapTable.shut(table)
         var s: UInt64 = 0
         while s < CapTable.bumped(table) {
             if let (h, e) = CapTable.entryAt(table, s) {
@@ -149,14 +200,15 @@ enum Domain {
             }
             s += 1
         }
-        if me != 0, depth < 8 { destroyOwned(me, depth: depth) }
+        let me = selfIndex(rec)
+        if me != 0 { destroyOwned(me, &line) }
     }
 
-    private static func destroyOwned(_ me: UInt64, depth: UInt64) {
+    private static func destroyOwned(_ me: UInt64, _ line: inout Line) {
         for k in [Kind.domain, .thread, .waitSet, .line, .stream, .trap, .window, .lease, .doorbell, .signal, .endpoint, .schedContext, .memory] {
             let base = Kernel.arena(k)
             var i: UInt64 = 0
-            while i < Arena.capacity(base) { destroyIfOwned(k, base, i, by: me, depth: depth); i += 1 }
+            while i < Arena.capacity(base) { destroyIfOwned(k, base, i, by: me, &line); i += 1 }
         }
     }
 
@@ -165,14 +217,15 @@ enum Domain {
     /// is someone else's, and that object ends at their last close instead (design 01 section 5). One nobody counts (made by the kernel for the
     /// domain, or in a table that does not count) ends here. By the generation seen alive: another core may end the object meanwhile (its last
     /// handle closed in another domain), and a second part 1 of one death would run part 2 again on the freed slot (`Arena.destroy`). A
-    /// domain's record is read under a pin.
-    static func destroyIfOwned(_ k: Kind, _ base: UInt64, _ i: UInt64, by me: UInt64, depth: UInt64) {
+    /// domain's record is read under a pin; its own reap, if that falls to us, waits its turn in `line`.
+    static func destroyIfOwned(_ k: Kind, _ base: UInt64, _ i: UInt64, by me: UInt64, _ line: inout Line) {
         guard let g = Arena.liveGeneration(base, i), Arena.owner(base, i) == me else { return }
         if CapTable.countedKind(k), Arena.handles(base, i) != 0 { return }
         if k == .window || k == .lease { Hardware.endHeld(k, Kernel.arena, i, generation: g); return }        // their device mappings go too
         guard k == .domain else { Arena.destroy(base, i, generation: g); return }
         guard case .pinned = Arena.pin(base, i, generation: g) else { return }
-        kill(Arena.data(base, i), code: Kernel.killedExit, depth: depth + 1)
+        let rec = Arena.data(base, i)
+        if mark(rec, code: Kernel.killedExit), claimReap(rec) { join(&line, rec) }
         Arena.destroy(base, i, generation: g)
         Arena.unpin(base, i)
     }
@@ -292,7 +345,7 @@ enum Domain {
 
     // MARK: vm_map, vm_unmap, vm_protect
 
-    // Each call takes the domain's lock (word 2, 07 section 5.3 step 1) for the one step and gives it back. The lock is a leaf over the
+    // Each call takes the domain's lock (word 2, 07 section 5.3 step 1) for a step and gives it back; one over a range takes it again for each piece ("walks", below). The lock is a leaf over the
     // frame table's and the page index's: nothing here waits on another object.
     private static func lock(_ rec: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(rec + wLock * 8)) }
     private static func unlock(_ rec: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(rec + wLock * 8)) }
@@ -303,10 +356,24 @@ enum Domain {
         guard state(rec) != 2 else { return (.revoked, 0) }                  // reaped, or being reaped: its mappings go once and its root with them
         return mapLocked(rec, header: header, objectPages: objectPages, offset: offset, pages: pages, hint: hint, access: access, ceiling: ceiling, eager: eager)
     }
-    static func unmap(_ rec: UInt64, va: UInt64, pages: UInt64) -> Status { lock(rec); defer { unlock(rec) }; return unmapLocked(rec, va: va, pages: pages) }
+    static func unmap(_ rec: UInt64, va: UInt64, pages: UInt64) -> Status {
+        guard inUserSpace(va, pages) else { return .invalid }
+        lock(rec)
+        guard var c = cut(rec, va, va + pages * pageBytes) else { unlock(rec); return .noMemory }      // refused before anything changes
+        let gone = unmapSome(rec, &c)
+        unlock(rec)
+        if let gone { MemoryObject.release(gone) }
+        unmapAll(rec, &c)
+        return .ok
+    }
     static func protect(_ rec: UInt64, va: UInt64, pages: UInt64, access: Access) -> Status {
-        lock(rec); defer { unlock(rec) }
-        return protectLocked(rec, va: va, pages: pages, access: access)
+        lock(rec)
+        let st = protectLocked(rec, va: va, pages: pages, access: access)
+        unlock(rec)
+        guard st == .ok else { return st }
+        var at = va
+        while at < va + pages * pageBytes { lock(rec); at = refresh(rec, from: at, to: va + pages * pageBytes); unlock(rec) }
+        return .ok
     }
     static func fault(_ rec: UInt64, _ va: UInt64, want: Access) -> Bool { lock(rec); defer { unlock(rec) }; return faultLocked(rec, va, want: want) }
 
@@ -364,12 +431,98 @@ enum Domain {
         return (.ok, at)
     }
 
-    /// Takes the pages of `[va, va + pages)` out of the address space: the machine unmaps them, the frames' mapping counts drop.
-    private static func unmapPages(_ rec: UInt64, _ m: Mapping, from a: UInt64, to b: UInt64) {
-        var v = a
-        while v < b {
-            if let pa = Crucible.unmap(root(rec), v), !m.access.isDevice { CoreFrames.dropMapRef(UInt32(truncatingIfNeeded: pa >> 12)) }
-            v += pageBytes
+    // MARK: walks of a range
+    // A caller chooses how long a range is and what lies in it, so a walk of one looks only at what the machine's tables have (`Crucible.hole`), and
+    // gives the domain's lock back after so much work (`Hold`), to find its place again by ADDRESS: the list of mappings may be another one by then.
+    // Whenever the lock is free the list and the tables agree: a piece whose pages are gone is out of its mapping's record in the same hold. So in
+    // a gap a touch, a copy or a map meets each address either as it was before the call or as it is after it: in the part done nothing is
+    // mapped, and it can be mapped anew, which the walk, past it, leaves alone; the part to come is still the old mapping, whose pages come
+    // when touched and go when the walk gets there. (docs/kernel/rules.md: work under a spin lock.)
+
+    /// What one hold of the lock may do: `pages` changed (each shot down on every core), and so many `looks` at the tables or the list.
+    struct Hold { var pages = 64, looks = 2048; var left: Bool { pages > 0 && looks > 0 } }
+
+    /// Takes `m`'s pages in `[lo, hi)` out, from the bottom (from the top if `down`), while the hold lasts: the machine unmaps each, its frame's
+    /// mapping count drops. Where it stopped: everything passed has no page.
+    private static func clear(_ rec: UInt64, _ m: Mapping, from lo: UInt64, to hi: UInt64, down: Bool, _ h: inout Hold) -> UInt64 {
+        var v = down ? hi : lo
+        while down ? v > lo : v < hi, h.left {
+            let at = down ? v - pageBytes : v, gap = Crucible.hole(root(rec), at)
+            h.looks -= 1
+            if gap == 0 {
+                if let pa = Crucible.unmap(root(rec), at), !m.access.isDevice { CoreFrames.dropMapRef(UInt32(truncatingIfNeeded: pa >> 12)) }
+                h.pages -= 1
+            }
+            let step = max(gap, pageBytes), start = at & ~(step - 1)
+            v = down ? start : start + step
+        }
+        return down ? max(v, lo) : min(v, hi)
+    }
+
+    /// The mapping lowest in `[a, b)` (the highest if `last`) of those `wanted`, looked for once through the list.
+    private static func nearest(_ rec: UInt64, _ a: UInt64, _ b: UInt64, last: Bool = false, _ h: inout Hold, where wanted: (Mapping) -> Bool = { _ in true }) -> (index: UInt64, mapping: Mapping)? {
+        var best: (index: UInt64, mapping: Mapping)? = nil
+        var i: UInt64 = 0
+        let n = mappingCount(rec)
+        while i < n {
+            let m = mapping(rec, i)
+            if a < m.end, b > m.va, best == nil || (last ? m.va > best!.mapping.va : m.va < best!.mapping.va), wanted(m) { best = (i, m) }
+            i += 1
+        }
+        h.looks -= Int(n)
+        return best
+    }
+
+    /// Cuts `[lo, hi)`, whose pages are gone, out of mapping `i` (which is `m`). The caller made room if both ends stay. An object whose
+    /// last piece this was is returned: its reference goes once the lock is free (its end may free many pages).
+    private static func carve(_ rec: UInt64, _ i: UInt64, _ m: Mapping, _ lo: UInt64, _ hi: UInt64) -> UInt32? {
+        guard lo < hi else { return nil }
+        var r = m; r.va = hi; r.pages = (m.end - hi) / pageBytes; r.offset = m.offset + (hi - m.va) / pageBytes
+        if lo > m.va {
+            var l = m; l.pages = (lo - m.va) / pageBytes
+            store(rec, i, l)
+            if hi < m.end { if !m.access.isDevice { MemoryObject.hold(m.header) }; append(rec, r) }
+        } else if hi < m.end { store(rec, i, r) } else { remove(rec, i); return m.access.isDevice ? nil : m.header }
+        return nil
+    }
+
+    /// What is left of an unmap. `[at, end)` goes from the bottom up. `[low, top)` is there when the range began inside a mapping and reached
+    /// past its end: that mapping's tail goes first, from the top down. Either way one end of a mapping moves, and no slot is needed for a while.
+    struct Cut { var low: UInt64, top: UInt64, at: UInt64, end: UInt64; var done: Bool { low >= top && at >= end } }
+
+    /// The unmap of `[a, b)`, and why it cannot be: a mapping that strictly contains the range splits in two, and that needs a slot.
+    static func cut(_ rec: UInt64, _ a: UInt64, _ b: UInt64) -> Cut? {
+        guard let f = find(rec, a), f.mapping.va < a else { return Cut(low: a, top: a, at: a, end: b) }
+        if b < f.mapping.end { return room(rec) ? Cut(low: a, top: a, at: a, end: b) : nil }
+        return Cut(low: a, top: f.mapping.end, at: f.mapping.end, end: b)
+    }
+
+    /// One hold's worth of an unmap (the lock held): an object to release once it is free, if one lost its last piece. A mapping that holds both
+    /// ends of what is left can only have come during the call (`cut` saw to the one there was): with no slot to split it, it stays, as one
+    /// made after the unmap.
+    static func unmapSome(_ rec: UInt64, _ c: inout Cut) -> UInt32? {
+        var h = Hold()
+        while !c.done, h.left {
+            let down = c.low < c.top
+            let a = down ? c.low : c.at, b = down ? c.top : c.end
+            guard let f = nearest(rec, a, b, last: down, &h) else { if down { c.top = c.low } else { c.at = c.end }; continue }
+            let m = f.mapping, lo = max(a, m.va), hi = min(b, m.end)
+            if (down ? hi < m.end : lo > m.va), !room(rec) { if down { c.top = lo } else { c.at = hi }; continue }
+            let v = clear(rec, m, from: lo, to: hi, down: down, &h)
+            let gone = down ? carve(rec, f.index, m, v, hi) : carve(rec, f.index, m, lo, v)
+            if down { c.top = v } else { c.at = v }
+            if let gone { return gone }
+        }
+        return nil
+    }
+
+    /// Unmaps the range, the lock free on entry and between the holds.
+    private static func unmapAll(_ rec: UInt64, _ c: inout Cut) {
+        while !c.done {
+            lock(rec)
+            let gone = unmapSome(rec, &c)
+            unlock(rec)
+            if let gone { MemoryObject.release(gone) }
         }
     }
 
@@ -383,37 +536,16 @@ enum Domain {
         return protect(rec, va: va, pages: length / pageBytes, access: a)
     }
 
+    /// The same in one hold of the lock the caller has: for a map that takes back what it just made, and a domain nobody else can see.
     static func unmapLocked(_ rec: UInt64, va: UInt64, pages: UInt64) -> Status {
         guard inUserSpace(va, pages) else { return .invalid }
-        let a = va, b = va + pages * pageBytes
-        // A mapping that strictly contains the range splits in two: that needs a slot, checked before anything changes.
-        if let f = find(rec, a), f.mapping.va < a, b < f.mapping.end, find(rec, b - 1)?.index == f.index, !room(rec) { return .noMemory }
-        var i: UInt64 = 0
-        while i < mappingCount(rec) {
-            let m = mapping(rec, i)
-            guard a < m.end && b > m.va else { i += 1; continue }
-            let lo = max(a, m.va), hi = min(b, m.end)
-            unmapPages(rec, m, from: lo, to: hi)
-            let left = lo > m.va, right = hi < m.end
-            if !left && !right { if !m.access.isDevice { MemoryObject.release(m.header) }; remove(rec, i); continue }       // all of it: the slot now holds another one
-            if left {
-                var l = m; l.pages = (lo - m.va) / pageBytes
-                store(rec, i, l)
-                if right {
-                    var r = m; r.va = hi; r.pages = (m.end - hi) / pageBytes; r.offset = m.offset + (hi - m.va) / pageBytes
-                    if !m.access.isDevice { MemoryObject.hold(m.header) }; append(rec, r)
-                }
-            } else {
-                var r = m; r.va = hi; r.pages = (m.end - hi) / pageBytes; r.offset = m.offset + (hi - m.va) / pageBytes
-                store(rec, i, r)
-            }
-            i += 1
-        }
+        guard var c = cut(rec, va, va + pages * pageBytes) else { return .noMemory }
+        while !c.done { if let gone = unmapSome(rec, &c) { MemoryObject.release(gone) } }
         return .ok
     }
 
     /// vm_protect: `[va, va + pages)` must be mapped throughout; its access becomes `access`, inside each mapping's ceiling and never
-    /// write and execute together. The pages already mapped change at once; the rest take it when touched.
+    /// write and execute together. The mappings change here, in one hold; the pages already there follow (`refresh`), the rest take it when touched.
     static func protectLocked(_ rec: UInt64, va: UInt64, pages: UInt64, access: Access) -> Status {
         guard inUserSpace(va, pages) else { return .invalid }
         guard !access.isWX else { return .noRights }
@@ -440,8 +572,6 @@ enum Domain {
             let lo = max(a, m.va), hi = min(b, m.end)
             var mid = m; mid.va = lo; mid.pages = (hi - lo) / pageBytes; mid.offset = m.offset + (lo - m.va) / pageBytes
             mid.access = m.access.isDevice ? Access(bits: access.bits | Access.device.bits) : access
-            var v2 = lo
-            while v2 < hi { _ = Crucible.protect(root(rec), v2, mid.access); v2 += pageBytes }      // pages not yet touched are not mapped: no-op
             if lo > m.va {
                 var l = m; l.pages = (lo - m.va) / pageBytes
                 store(rec, i, l); if !m.access.isDevice { MemoryObject.hold(m.header) }; append(rec, mid)
@@ -455,6 +585,33 @@ enum Domain {
         return .ok
     }
 
+    /// A page that is there takes `access`. If that is to execute, what was written to the page before, through this mapping or another, is made
+    /// visible to instruction fetch first: no program can do that itself (arm64: cache maintenance traps in user mode), and a program that wrote
+    /// code through a mapping it keeps asks for it by a vm_protect of the executable one, whose access it may leave as it is.
+    private static func give(_ rec: UInt64, _ page: UInt64, _ access: Access) {
+        if access.canExec, let t = Crucible.translate(root(rec), page) { Crucible.syncCode(t.pa) }
+        _ = Crucible.protect(root(rec), page, access)
+    }
+
+    /// The pages there in `[a, b)` take the access of the mapping each is in NOW (another call may have changed it since): one hold's worth. Where
+    /// it stopped. A page not come to yet has its old access, until the call returns; a kernel copy that the new one allows gives it that at once.
+    static func refresh(_ rec: UInt64, from a: UInt64, to b: UInt64) -> UInt64 {
+        var at = a, h = Hold()
+        while at < b, h.left {
+            guard root(rec) != 0, let m = nearest(rec, at, b, &h)?.mapping else { return b }
+            at = max(at, m.va)
+            while at < min(b, m.end), h.left {
+                let gap = Crucible.hole(root(rec), at)
+                h.looks -= 1
+                if gap == 0 { give(rec, at, m.access); h.pages -= 1 }
+                let step = max(gap, pageBytes)
+                at = (at & ~(step - 1)) + step
+            }
+            at = min(at, m.end)
+        }
+        return at
+    }
+
     /// A shrink: every mapping of the object (in every domain) gives up its pages from object page `from` on. The mapping records stay, so a
     /// touch there finds a mapping and the object's size and faults as a bus error. A domain whose slot is destroyed is walked too while a thread
     /// of it still runs (`Arena.pinPresent`).
@@ -464,17 +621,17 @@ enum Domain {
         while i < Arena.capacity(base) {
             if Arena.pinPresent(base, i) {                                             // pinned: another core may end the domain and free its record meanwhile
                 let rec = Arena.data(base, i)
-                lock(rec)
-                var k: UInt64 = 0
-                while k < mappingCount(rec) {
-                    let m = mapping(rec, k)
-                    if m.header == header, !m.access.isDevice, m.offset + m.pages > from {
-                        let first = m.offset >= from ? m.va : m.va + (from - m.offset) * pageBytes
-                        unmapPages(rec, m, from: first, to: m.end)
+                var at = firstMappable                                                 // nothing below it has a page past the end, nor can again: a touch asks the size
+                while at < Crucible.userLimit {
+                    lock(rec)
+                    var h = Hold()
+                    while at < Crucible.userLimit, h.left {
+                        guard let m = nearest(rec, at, Crucible.userLimit, &h, where: { $0.header == header && !$0.access.isDevice && $0.offset + $0.pages > from })?.mapping
+                        else { at = Crucible.userLimit; break }
+                        at = clear(rec, m, from: max(at, m.offset >= from ? m.va : m.va + (from - m.offset) * pageBytes), to: m.end, down: false, &h)
                     }
-                    k += 1
+                    unlock(rec)
                 }
-                unlock(rec)
                 Arena.unpin(base, i)
             }
             i += 1
@@ -490,61 +647,86 @@ enum Domain {
         while i < Arena.capacity(base) {
             if Arena.pinPresent(base, i) {                                             // pinned, as in `sever`
                 let rec = Arena.data(base, i)
-                lock(rec)
-                var k: UInt64 = 0
-                while k < mappingCount(rec) {
-                    let m = mapping(rec, k)
-                    let named = m.access.isDevice && ((lease != 0 && m.lease & 0xffff_ffff == lease) || (window != 0 && m.lease >> 32 == window))
-                    if named { unmapPages(rec, m, from: m.va, to: m.end); remove(rec, k) } else { k += 1 }
+                var at = firstMappable                                                 // the bottom of a mapping goes with its pages, as in an unmap
+                while at < Crucible.userLimit {
+                    lock(rec)
+                    var h = Hold()
+                    while at < Crucible.userLimit, h.left {
+                        guard let f = nearest(rec, at, Crucible.userLimit, &h, where: { $0.access.isDevice && ((lease != 0 && $0.lease & 0xffff_ffff == lease) || (window != 0 && $0.lease >> 32 == window)) })
+                        else { at = Crucible.userLimit; break }
+                        at = clear(rec, f.mapping, from: f.mapping.va, to: f.mapping.end, down: false, &h)
+                        _ = carve(rec, f.index, f.mapping, f.mapping.va, at)
+                    }
+                    unlock(rec)
                 }
-                unlock(rec)
                 Arena.unpin(base, i)
             }
             i += 1
         }
     }
 
-    enum Missing { case none, bus, page(index: UInt64, generation: UInt64, badge: UInt64, page: UInt64) }
-
-    /// After a fault that `fault` did not fill: past the end of a resizable object it is a bus error; a hole in a Paged object is a request to its pager.
-    static func classify(_ rec: UInt64, _ va: UInt64, want: Access) -> Missing {
-        lock(rec); defer { unlock(rec) }
-        guard let f = find(rec, va) else { return .none }
-        let m = f.mapping
-        guard m.access.bits & want.bits == want.bits, !m.access.isDevice else { return .none }
-        let flags = MemoryObject.flags(m.header)
-        guard flags != 0 else { return .none }
-        let p = m.offset + ((va & ~(pageBytes - 1)) - m.va) / pageBytes
-        if p >= MemoryObject.size(m.header) { return .bus }
-        guard flags & MemoryObject.flagPaged != 0, MemoryObject.present(m.header, p) == 0, let pager = MemoryObject.pager(m.header) else { return .none }
-        return .page(index: pager.index, generation: pager.generation, badge: pager.badge, page: p)
-    }
-
     // MARK: faults
 
+    /// What a touch came to: the page is there now (`filled`); nothing the domain may use so is mapped there, or no frame is free (`none`); it is
+    /// past the end of a resizable object, a bus error (`bus`); or it is a hole in a paged one, a request to its pager (`page`). One answer,
+    /// found at one moment: a hole looked at again would be another question, which a supply or a resize meanwhile answers differently.
+    enum Touch { case filled, none, bus, page(index: UInt64, generation: UInt64, badge: UInt64, page: UInt64) }
+
     /// A touch of `va` that found no page mapped (or, for a write, a page without write access): makes the page present.
-    /// `want` is what the touch needs (`Access(bits: 0)`: nothing, an Eager object being mapped). `false`: nothing is mapped there,
-    /// the mapping does not allow it, or the frames ran out.
+    /// `want` is what the touch needs (`Access(bits: 0)`: nothing, an Eager object being mapped).
+    static func touch(_ rec: UInt64, _ va: UInt64, want: Access) -> Touch { lock(rec); defer { unlock(rec) }; return touchLocked(rec, va, want: want) }
+
+    /// Runs `body` with the physical address of `va`, its page made present first if a touch would. `false`: nothing there allows `want`. Under the
+    /// domain's lock, which an unmap and a shrink take before a page's frame can be freed: what `body` reads or writes is the domain's page, not
+    /// one somebody else was given meanwhile. `body` stays inside the page and takes no lock.
+    static func withPage(_ rec: UInt64, _ va: UInt64, want: Access, _ body: (UInt64) -> Void) -> Bool {
+        lock(rec); defer { unlock(rec) }
+        guard root(rec) != 0 else { return false }                                              // reaped
+        var t = Crucible.translate(root(rec), va)
+        if t == nil || t!.access.bits & want.bits != want.bits {
+            guard faultLocked(rec, va & ~(pageBytes - 1), want: want) else { return false }
+            t = Crucible.translate(root(rec), va)
+        }
+        guard let t, t.access.bits & want.bits == want.bits else { return false }
+        body(t.pa)
+        return true
+    }
+
     static func faultLocked(_ rec: UInt64, _ va: UInt64, want: Access) -> Bool {
-        guard let f = find(rec, va) else { return false }
+        if case .filled = touchLocked(rec, va, want: want) { return true }
+        return false
+    }
+
+    /// Whether the page is there, with the access its mapping has if it had less than the touch needs: a vm_protect has changed the mapping and
+    /// not come to the page yet.
+    private static func there(_ rec: UInt64, _ page: UInt64, _ m: Mapping, _ want: Access) -> Bool {
+        guard let t = Crucible.translate(root(rec), page) else { return false }
+        if t.access.bits & want.bits != want.bits { give(rec, page, m.access) }
+        return true
+    }
+
+    private static func touchLocked(_ rec: UInt64, _ va: UInt64, want: Access) -> Touch {
+        guard let f = find(rec, va) else { return .none }
         let m = f.mapping
-        guard m.access.bits & want.bits == want.bits else { return false }
+        guard m.access.bits & want.bits == want.bits else { return .none }
         let page = va & ~(pageBytes - 1)
         if m.access.isDevice {                                                                  // a window: the device's own page, no frame of ours
-            if Crucible.translate(root(rec), page) != nil { return true }
-            return Crucible.map(root(rec), page, (m.offset + (page - m.va) / pageBytes) << 12, m.access, tableFrame: { FrameTable.alloc() })
+            if there(rec, page, m, want) { return .filled }
+            return Crucible.map(root(rec), page, (m.offset + (page - m.va) / pageBytes) << 12, m.access, tableFrame: { FrameTable.alloc() }) ? .filled : .none
         }
-        let flags = MemoryObject.flags(m.header)
-        if flags != 0 {                                                                           // resizable or paged: past the size, or a hole the pager fills, is not ours to fill
-            let p = m.offset + (page - m.va) / pageBytes
-            if p >= MemoryObject.size(m.header) { return false }
-            if flags & MemoryObject.flagPaged != 0, MemoryObject.present(m.header, p) == 0 { return false }
+        let p = m.offset + (page - m.va) / pageBytes
+        switch MemoryObject.touch(m.header, p) {
+        case .past: return .bus
+        case .hole:
+            guard let pager = MemoryObject.pager(m.header) else { return .none }
+            return .page(index: pager.index, generation: pager.generation, badge: pager.badge, page: p)
+        case .noFrame: return .none
+        case .frame(let frame):
+            if there(rec, page, m, want) { return .filled }                                       // another core filled it first
+            if m.access.canExec { Crucible.syncCode(UInt64(frame) << 12) }                        // what was written until now, or the zeroes it is filled with, not what the frame held before
+            guard Crucible.map(root(rec), page, UInt64(frame) << 12, m.access, tableFrame: { FrameTable.alloc() }) else { return .none }
+            CoreFrames.addMapRef(frame)
+            return .filled
         }
-        let frame = MemoryObject.fill(m.header, m.offset + (page - m.va) / pageBytes)      // a hole is filled with a zeroed page
-        guard frame != 0 else { return false }
-        if Crucible.translate(root(rec), page) != nil { return true }                        // another core filled it first: the access was checked above, retry
-        guard Crucible.map(root(rec), page, UInt64(frame) << 12, m.access, tableFrame: { FrameTable.alloc() }) else { return false }
-        CoreFrames.addMapRef(frame)
-        return true
     }
 }

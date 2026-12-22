@@ -28,10 +28,12 @@ The handle has read and write mapping rights; execute is only minted with MINT_E
 
 `mem` takes an operation.
 Operation 0, RESIZE(memory, pages), changes the size and returns the old one; it needs RESIZE, and a shrink takes the pages away from every mapping first.
-A shrink is refused with `ATH_BUSY` while a stream has pages of the memory attached (ath-lease(2), ATTACH), whichever pages they are.
+A shrink is refused with `ATH_BUSY` while a stream has pages of the memory attached (ath-lease(2), ATTACH), whichever pages they are, and while a SUPPLY copies from it.
+Resizes of one memory run one at a time: a second one while the first runs is refused with `ATH_BUSY` and changes nothing, so ask again.
 A shrink that ran out of memory (`ATH_NO_MEMORY`) has already set the new size; called again with that size, RESIZE finishes it.
 Operation 1, SUPPLY(paged memory, first page, source memory, source page, count), copies up to 512 pages of the source into the holes of a paged memory and returns how many it filled; it needs MANAGE on the first and MAP_READ on the source.
 A hole in the source supplies zeros, and pages already present are left alone.
+`ATH_INVALID` with a count says the paged memory was shrunk meanwhile: the count is what was filled before the new end.
 Operations 2 and 3 are reserved.
 
 # SEE ALSO

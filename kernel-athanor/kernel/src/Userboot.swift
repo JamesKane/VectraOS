@@ -78,7 +78,6 @@ func userbootSelfTest() {
         }
         let (st, _) = Domain.map(dom, header: header, objectPages: pages, offset: 0, pages: pages, hint: vaddr & ~4095, access: access, ceiling: access, eager: true)
         guard st == .ok else { fail("segment map"); return }
-        if flags & 1 != 0 { i = 0; while i < pages { arch_sync_icache(UInt64(CorePages.lookup(header, i)) << 12, 4096); i += 1 } }
         segments += 1
     }
     // Four pages of stack, below the first segment, and the domain's handle to itself.

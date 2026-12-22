@@ -23,7 +23,11 @@ extension Core {
         @Test(arguments: [false, true]) func aThreadThatLeavesACoreTakesItsAddressSpaceWithIt(requeue: Bool) throws {
             let (_, c, _) = try Self.running()
             let root = Domain.root(c.rec)
-            Scheduler.leave(0, requeue: requeue, as: .blocked, ticks: 0)
+            if requeue { Scheduler.leave(0, requeue: true, ticks: 0) }
+            else {                                                                          // asleep on a signal: a kill takes it out and wakes it
+                let sig = try #require(Signals.create()), at = try #require(Arena.allocate(Kernel.arena(.signal), data: sig))
+                if case .blocked = Signals.wait(sig, index: at.index, generation: at.generation, mask: 1, deadline: 0, me: c.thread, core: 0) {} else { Issue.record("not asleep") }
+            }
             Crucible.hostCore = 1
             Domain.kill(c.rec, code: 5)
             #expect(Scheduler.pickNext(1) == nil)

@@ -166,10 +166,11 @@ enum Lines {
         unsafe stored = t; unsafe storedMap = m; unsafe storedCharges = c; unsafe storedBudgets = b
         return LeaseNotices.boot()                                       // the lease notices' table (LeaseNotices.swift) goes with the budgets
     }
-    /// Why the last `bind` or `message` said no: busy (the number is held), limit (no entry or vector left), invalid (the controller has no
-    /// such input), unsupported (no message interrupts here, or not for this requester), noMemory.
-    nonisolated(unsafe) private static var failure: Status = .busy
-    static var lastFailure: Status { unsafe failure }
+    /// What `bind` or `message` made, or why not: busy (the number is held), limit (no entry or vector left, or past the lease's budget), invalid (the
+    /// controller has no such input), unsupported (no message interrupts here, or not for this requester), noMemory.
+    enum Made { case line(UInt64), refused(Status)
+        var record: UInt64? { if case .line(let r) = self { return r }; return nil }
+        var why: Status { if case .refused(let s) = self { return s }; return .ok } }
     static func shutdown() {
         if table != 0 {
             FrameTable.free(table); FrameTable.free(map); FrameTable.free(charges); FrameTable.free(budgets)
@@ -310,20 +311,20 @@ enum Lines {
     }
 
     /// Binds wired interrupt `number` to a new line, steered to the next core; its record.
-    static func bind(number: UInt64, level: Bool, activeLow: Bool, charge lease: (index: UInt64, generation: UInt64)? = nil) -> UInt64? {
-        guard table != 0, let rec = Signals.create() else { unsafe failure = .noMemory; return nil }
+    static func bind(number: UInt64, level: Bool, activeLow: Bool, charge lease: (index: UInt64, generation: UInt64)? = nil) -> Made {
+        guard table != 0, let rec = Signals.create() else { return .refused(.noMemory) }
         lock()
         var i: UInt64 = 0
         while i < slots {
             let w = word(i)
-            if w != 0, !isMessage(w), w >> 32 == number { unlock(); FrameTable.free(rec); unsafe failure = .busy; return nil }   // taken already
+            if w != 0, !isMessage(w), w >> 32 == number { unlock(); FrameTable.free(rec); return .refused(.busy) }   // taken already
             i += 1
         }
-        if let lease, let why = refused(lease, need: 1) { unlock(); FrameTable.free(rec); unsafe failure = why; return nil }
+        if let lease, let why = refused(lease, need: 1) { unlock(); FrameTable.free(rec); return .refused(why) }
         let core = nextCore()
         let k: UInt64? = Crucible.wiredKeyIsNumber ? (number < keys ? number : nil) : freeKey(core: core)
         guard let e = freeEntry(), let k, mapped(k) == 0 else {
-            unlock(); FrameTable.free(rec); unsafe failure = Crucible.wiredKeyIsNumber && number >= keys ? .invalid : .limit; return nil
+            unlock(); FrameTable.free(rec); return .refused(Crucible.wiredKeyIsNumber && number >= keys ? .invalid : .limit)
         }
         Crucible.writeWord(rec + rNumber * 8, number); Crucible.writeWord(rec + rFlags * 8, 0)
         setEntry(e, pack(key: k, bit: 0, message: false, core: core, number: number), rec)
@@ -333,20 +334,19 @@ enum Lines {
         if Crucible.lineConfigure(number, key: k, core: core, level: level, activeLow: activeLow) {
             Crucible.lineMask(number, key: k, masked: false)
             unlock()
-            return rec
+            return .line(rec)
         }
         setMapped(k, 0); setEntry(e, 0, 0); setCharge(e, 0); unlock()
         FrameTable.free(rec)
-        unsafe failure = .invalid
-        return nil
+        return .refused(.invalid)
     }
 
     /// `count` message vectors for PCI function `requester`, each steered to the next core; its record. Writes three words a vector at `out`
     /// (a kernel frame): the address and data the device writes, and the core.
-    static func message(requester: UInt64, count: UInt64, into out: UInt64, charge lease: (index: UInt64, generation: UInt64)? = nil) -> UInt64? {
-        guard table != 0, count >= 1, count <= maxVectors else { unsafe failure = .invalid; return nil }
-        guard Crucible.messageReady else { unsafe failure = .unsupported; return nil }
-        guard let rec = Signals.create() else { unsafe failure = .noMemory; return nil }
+    static func message(requester: UInt64, count: UInt64, into out: UInt64, charge lease: (index: UInt64, generation: UInt64)? = nil) -> Made {
+        guard table != 0, count >= 1, count <= maxVectors else { return .refused(.invalid) }
+        guard Crucible.messageReady else { return .refused(.unsupported) }
+        guard let rec = Signals.create() else { return .refused(.noMemory) }
         Crucible.writeWord(rec + rNumber * 8, requester); Crucible.writeWord(rec + rFlags * 8, 1 | count << 8)
         lock()
         var made: UInt64 = 0, after: UInt64 = 0
@@ -366,8 +366,8 @@ enum Lines {
         }
         if why != .ok { release(rec) }
         unlock()
-        guard why == .ok else { FrameTable.free(rec); unsafe failure = why; return nil }
-        return rec
+        guard why == .ok else { FrameTable.free(rec); return .refused(why) }
+        return .line(rec)
     }
 
     /// Takes every entry of `rec` out of the table (the lock held): a wired interrupt masked, a message vector's translation undone.
@@ -514,14 +514,18 @@ extension Hardware {
             guard Arena.tag(arena(.lease), e.index) == 0 else { return SyscallResult(status: .revoked) }
             let rec: UInt64
             if op == 2 {
-                guard let r = Lines.bind(number: a2, level: a3 & 1 != 0, activeLow: a3 & 2 != 0, charge: (e.index, e.objectGeneration)) else { return SyscallResult(status: Lines.lastFailure) }
-                rec = r
+                switch Lines.bind(number: a2, level: a3 & 1 != 0, activeLow: a3 & 2 != 0, charge: (e.index, e.objectGeneration)) {
+                case .refused(let why): return SyscallResult(status: why)
+                case .line(let r): rec = r
+                }
             } else {
                 guard let list = FrameTable.alloc() else { return SyscallResult(status: .noMemory) }
                 defer { FrameTable.free(list) }
-                guard let r = Lines.message(requester: a2, count: a4, into: list, charge: (e.index, e.objectGeneration)) else { return SyscallResult(status: Lines.lastFailure) }
-                guard UserMemory.write(domain, a5, words: a4 * 3, from: list) else { Lines.close(r); return SyscallResult(status: .invalid) }
-                rec = r
+                switch Lines.message(requester: a2, count: a4, into: list, charge: (e.index, e.objectGeneration)) {
+                case .refused(let why): return SyscallResult(status: why)
+                case .line(let r): rec = r
+                }
+                guard UserMemory.write(domain, a5, words: a4 * 3, from: list) else { Lines.close(rec); return SyscallResult(status: .invalid) }
             }
             guard let made = Arena.allocate(arena(.line), data: rec, owner: CapTable.owner(table)) else { Lines.close(rec); return SyscallResult(status: .noMemory) }
             let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.waitFor.bits)
@@ -631,7 +635,7 @@ enum Streams {
         return false
     }
     private static func uncount(_ header: UInt32) {
-        if MemoryObject.flags(header) & MemoryObject.flagResizable != 0 { MemoryObject.countAttach(header, 0 &- 1) }
+        MemoryObject.letGo(header)
     }
     static func close(_ s: UInt64) {
         var i: UInt64 = 0
@@ -676,20 +680,20 @@ extension Hardware {
         let data = Arena.data(arena(.memory), me.index)
         let header = MemoryObject.header(data), first = a3 >> 12, count = a4 >> 12
         guard first + count <= MemoryObject.pages(data) else { return SyscallResult(status: .invalid) }
-        let resizable = MemoryObject.flags(header) & MemoryObject.flagResizable != 0
         let rec = Arena.data(arena(.stream), se.index)
         if op == 7 { return SyscallResult(status: Streams.detach(rec, header: header, first: first, pages: count) ? .ok : .invalid) }
         guard op == 6, let list = FrameTable.alloc() else { return SyscallResult(status: op == 6 ? .noMemory : .invalid) }
         defer { FrameTable.free(list) }
-        if resizable {                                                   // counted before the size is read: a shrink that raced sees it
-            MemoryObject.countAttach(header, 1)
-            guard first + count <= MemoryObject.currentSize(header) else { MemoryObject.countAttach(header, 0 &- 1); return SyscallResult(status: .invalid) }
-        }
+        guard MemoryObject.keep(header, upTo: first + count) else { return SyscallResult(status: .invalid) }      // no shrink from here to the detach
         var attached = false
-        defer { if resizable, !attached { MemoryObject.countAttach(header, 0 &- 1) } }
+        defer { if !attached { MemoryObject.letGo(header) } }
         var i: UInt64 = 0
         while i < count {                                                                          // every page present and private to the object
-            guard MemoryObject.fill(header, first + i) != 0 else { return SyscallResult(status: .noMemory) }
+            switch MemoryObject.touch(header, first + i) {
+            case .frame: break
+            case .hole, .past: return SyscallResult(status: .invalid)                              // a hole of a paged object is its pager's to fill, not ours
+            case .noFrame: return SyscallResult(status: .noMemory)
+            }
             Crucible.writeWord(list + i * 8, Streams.deviceAddress(header, first + i))
             i += 1
         }
@@ -833,6 +837,7 @@ extension Hardware {
         defer { Arena.unpin(arena(.memory), me.index) }
         let data = Arena.data(arena(.memory), me.index)
         let header = MemoryObject.header(data), pages = MemoryObject.pages(data)
+        guard MemoryObject.flags(header) & (MemoryObject.flagResizable | MemoryObject.flagPaged) == 0 else { return SyscallResult(status: .invalid) }   // its frames are kept by address: they must stay
         guard pages <= Sample.maxPages, !Sample.on else { return SyscallResult(status: .invalid) }
         var frames = InlineArray<512, UInt64>(repeating: 0)
         var p: UInt64 = 0

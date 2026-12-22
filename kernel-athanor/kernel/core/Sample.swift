@@ -3,6 +3,8 @@
 // laid out as trace(6) says (a header page; then one one-shot ring of 40-byte slots for each core), so the Memory's bytes are `kernel.trace` as they are.
 // A core writes only its own ring, without a lock: it sets the slot's sequence to all ones, writes the record, sets the sequence to the cursor and
 // publishes the cursor. `stop` clears `on` and waits until no core is inside `tick`, and only then lets go of the Memory.
+// `start` and `stop` run one at a time, whichever cores call them, under one lock: a start finds what the last one set up either whole or over, never being
+// changed. What they do under it has a fixed bound (512 pages of zeros; a core inside `tick` writes one record and takes no lock), and the Memory is let go after it.
 // Only a user thread's counter is sampled: the kernel runs with interrupts masked and an idle core has no timer running.
 
 enum Sample {
@@ -15,6 +17,7 @@ enum Sample {
     /// Makes a region of `frames` (the Memory's, `pages` of them, page 0 the header) for `cores` rings and turns sampling on at `hz`. Needs at least one
     /// slot a core.
     static func start(frames: InlineArray<512, UInt64>, pages: UInt64, hz: UInt64, cores: Int, holding: (index: UInt64, generation: UInt64)) -> Bool {
+        lock(); defer { unlock() }
         guard !on, let words = flagWords(), cores > 0, cores <= maxCores, pages >= UInt64(cores) + 1, pages <= maxPages, hz > 0, hz <= 20_000 else { return false }
         let ringPages = (pages - 1) / UInt64(cores)
         var slots: UInt64 = 1
@@ -55,7 +58,7 @@ enum Sample {
         return true
     }
 
-    /// The page that holds the flags: word 0 `on`, and for each core a line of its own, which says the core is inside `tick`. Made once.
+    /// The page that holds the flags: word 0 `on`, and for each core a line of its own, which says the core is inside `tick`. Made once, under the lock.
     static func flagWords() -> UInt64? {
         if unsafe sampleFlags == 0 { unsafe sampleFlags = FrameTable.alloc() ?? 0 }
         return unsafe sampleFlags == 0 ? nil : sampleFlags
@@ -65,18 +68,30 @@ enum Sample {
 
     /// Turns sampling off, waits for the cores inside `tick`, and gives up the Memory.
     static func stop() {
-        guard on else { return }
+        lock()
+        guard on else { unlock(); return }
         _ = unsafe NativeWorld.exchange(Crucible.pointer(sampleFlags), 0, .acqRel)
         var c = 0
         while c < maxCores {
             while unsafe NativeWorld.load(Crucible.pointer(busyWord(c)), .acquire) != 0 { Crucible.relax() }
             c += 1
         }
-        if let h = unsafe sampleHolding { Arena.release(Kernel.arena(.memory), h.index, generation: h.generation); unsafe sampleHolding = nil }
+        let held = unsafe sampleHolding
+        unsafe sampleHolding = nil
+        unlock()
+        if let h = held { Arena.release(Kernel.arena(.memory), h.index, generation: h.generation) }           // its end may free every page
     }
+    private static func lock() { unsafe withUnsafeMutablePointer(to: &sampleLock) { unsafe CoreWorld.lock(UnsafeMutableRawPointer($0)) } }
+    private static func unlock() { unsafe withUnsafeMutablePointer(to: &sampleLock) { unsafe CoreWorld.unlock(UnsafeMutableRawPointer($0)) } }
 
-    /// A call that starts or stops a recording asks for a sample at its own return, so a recording of a idle machine still holds one (and says who made it).
-    static func askForPoint() { unsafe sampleForced = true }
+    /// A call that starts or stops a recording asks for a sample at its own return (a call ends on the core it began on, so the mark is that core's), so a recording of a idle machine still holds one (and says who made it).
+    static func askForPoint() { let c = Crucible.currentCore; if c < maxCores { unsafe sampleForced[c] = true } }
+    /// Whether the call returning on `core` asked; once.
+    static func pointAsked(_ core: Int) -> Bool {
+        guard core < maxCores, unsafe sampleForced[core] else { return false }
+        unsafe sampleForced[core] = false
+        return true
+    }
 
     /// When `core` next samples; 0 when sampling is off.
     static func next(_ core: Int) -> UInt64 { on && core < maxCores ? (unsafe sampleNext[core]) : 0 }
@@ -122,7 +137,8 @@ enum Sample {
     @inline(__always) static func get(_ offset: UInt64) -> UInt64 { Crucible.readWord(address(offset)) }
 }
 
-nonisolated(unsafe) var sampleForced = false
+nonisolated(unsafe) var sampleForced = InlineArray<16, Bool>(repeating: false)
+nonisolated(unsafe) var sampleLock: UInt64 = 0
 nonisolated(unsafe) var sampleFlags: UInt64 = 0
 nonisolated(unsafe) var sampleFrames = InlineArray<512, UInt64>(repeating: 0)
 nonisolated(unsafe) var sampleNext = InlineArray<16, UInt64>(repeating: 0)

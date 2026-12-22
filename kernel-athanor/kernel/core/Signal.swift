@@ -63,14 +63,19 @@ enum Signals {
         put(s, wLast, me); put(s, wWaiters, get(s, wWaiters) + 1)
         Thread.setWaitObject(me, kind: .signal, index: index, generation: generation)
         Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)
+        let ends = Thread.killed(me) && takeOut(s, me)                                       // killed as it went to sleep: out again (ThreadKill.swift)
         unlock(s)
+        if ends { _ = Scheduler.wake(me) }
         return .blocked
     }
 
     /// Takes `t` out of the waiters. `true` if it was there (and, given `serial`, still in that wait: Thread.waitSerial).
     static func cancel(_ s: UInt64, _ t: UInt64, serial: UInt64? = nil) -> Bool {
-        lock(s)
-        if let serial, Thread.waitSerial(t) != serial { unlock(s); return false }
+        lock(s); defer { unlock(s) }
+        if let serial, Thread.waitSerial(t) != serial { return false }
+        return takeOut(s, t)
+    }
+    private static func takeOut(_ s: UInt64, _ t: UInt64) -> Bool {
         var prev: UInt64 = 0, w = get(s, wFirst)
         while w != 0 {
             let next = Thread.callNext(w)
@@ -78,11 +83,11 @@ enum Signals {
                 if prev == 0 { put(s, wFirst, next) } else { Thread.setCallNext(prev, next) }
                 if next == 0 { put(s, wLast, prev) }
                 put(s, wWaiters, get(s, wWaiters) - 1); Thread.setCallNext(t, 0)
-                unlock(s); return true
+                return true
             }
             prev = w; w = next
         }
-        unlock(s); return false
+        return false
     }
 
     /// Part 2 of the signal's destroy: every waiter fails `Revoked`.

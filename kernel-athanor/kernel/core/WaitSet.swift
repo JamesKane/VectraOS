@@ -230,7 +230,10 @@ enum WaitSets {
         put(s, wWaiter, me)
         Thread.setWaitObject(me, kind: .waitSet, index: get(s, wIndex), generation: get(s, wGen))
         Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)
+        let ends = Thread.killed(me)                                                         // killed as it went to sleep: out again (ThreadKill.swift)
+        if ends { put(s, wWaiter, 0) }
         unlock(s)
+        if ends { _ = Scheduler.wake(me) }
         return .blocked
     }
 
