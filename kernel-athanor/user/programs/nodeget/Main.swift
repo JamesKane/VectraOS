@@ -57,7 +57,7 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
         do { _ = try ns.create("/svc/new", kind: .file); return 57 } catch .node(.unsupported) {} catch { return 58 }
         step = "a watch"
         var watcher = try ns.open("/svc/ctl")
-        _ = try? watcher.watch()
+        _ = try watcher.watch()
         guard ns.writeText("/svc/ctl", "seen") else { return 59 }
         let event = try watcher.nextEvent(deadline: Clock.monotonic() + 30_000_000_000)
         guard case .changed(let change) = event, change.kind == .modified else { return 60 }
@@ -113,6 +113,8 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
             case .remote(let code): why = "node error " + String(code.rawValue)
             case .wire: why = "a wire error"
             }
+        } else if let f = error as? IPCError<Never> {
+            if case .transport(let s) = f { why = "event status " + String(s.rawValue) } else { why = "an event's wire error" }
         } else if let s = error as? Status { why = "status " + String(s.rawValue) }
         Log.write("athanor: nodeget: failed at " + step + ": " + why + "\n")
         return 64
