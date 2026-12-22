@@ -12,11 +12,9 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <croi/syscall.h>
 #include <pthread.h>
 #include <sched.h>
 #include <sys/mman.h>
-#include <td_native.h>
 #include <unistd.h>
 
 // The hint instructions a spin loop uses (Swift's Synchronization Mutex spins
@@ -31,7 +29,7 @@ int libc_suite_wait_hints(void) {
 
 /// snprintf with a mix of conversions: what it wrote, or its error.
 // Anonymous mappings: zeroed, written and read across pages, 2 MiB too,
-// unmapped; MAP_FIXED, file mappings and PROT_EXEC refused. 1 if all hold.
+// unmapped; MAP_FIXED, file mappings, PROT_EXEC and PROT_NONE refused. 1 if all hold.
 int libc_suite_mappings(void) {
   char *p = mmap(NULL, 3 * 4096 + 1, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if (p == MAP_FAILED || ((uintptr_t)p & 4095) != 0) return 0;
@@ -47,37 +45,18 @@ int libc_suite_mappings(void) {
   return mmap(NULL, 4096, PROT_READ, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED && errno == EINVAL
       && mmap(NULL, 4096, PROT_READ, MAP_PRIVATE, 3, 0) == MAP_FAILED && errno == ENODEV
       && mmap(NULL, 4096, PROT_READ | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0) == MAP_FAILED && errno == EACCES
+      && mmap(NULL, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0) == MAP_FAILED && errno == ENOTSUP
       && munmap((char *)4097, 4096) == -1 && errno == EINVAL;
 }
 
-// The calling thread's CPU mask, as the kernel has it (THREAD info).
-static uint64_t affinity(void) {
-  croi_info_thread_t info;
-  if (croi_syscall6(CROI_SYS_OBJECT_GET_INFO, td_runtime_thread_self, CROI_INFO_THREAD, (uint64_t)(uintptr_t)&info,
-                    sizeof info, 0, 0) != 0)
-    return 0;
-  return info.cpu_affinity_mask[0];
-}
-
-// CPU affinity: the calling thread kept to the last CPU, by
-// sched_setaffinity and by pthread_setaffinity_np, then to every CPU
-// again; a set with no CPU refused. 1 if all hold.
+// CPU affinity: the kernel takes no mask, and both calls say so. 1 if so.
 int libc_suite_affinity(void) {
-  long count = sysconf(_SC_NPROCESSORS_ONLN);
-  if (count < 1 || count > 64) return 0;
-  uint64_t all = count == 64 ? ~0ull : (1ull << count) - 1;
   cpu_set_t set;
   CPU_ZERO(&set);
-  CPU_SET(count - 1, &set);
-  if (sched_setaffinity(0, sizeof set, &set) != 0 || affinity() != 1ull << (count - 1)) return 0;
-  CPU_ZERO(&set);
   CPU_SET(0, &set);
-  if (pthread_setaffinity_np(pthread_self(), sizeof set, &set) != 0 || affinity() != 1) return 0;
-  CPU_ZERO(&set);
-  if (sched_setaffinity(0, sizeof set, &set) != -1 || errno != EINVAL) return 0;
-  if (pthread_setaffinity_np(pthread_self(), sizeof set, &set) != EINVAL) return 0;
-  for (long i = 0; i < count; i++) CPU_SET(i, &set);
-  return sched_setaffinity(0, sizeof set, &set) == 0 && affinity() == all;
+  errno = 0;
+  return sched_setaffinity(0, sizeof set, &set) == -1 && errno == ENOSYS
+      && pthread_setaffinity_np(pthread_self(), sizeof set, &set) == ENOSYS;
 }
 
 int libc_suite_format(char *buffer, size_t size) {

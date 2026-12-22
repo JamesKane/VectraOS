@@ -21,11 +21,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "croi/syscall.h"
 #include "td_dispatch.h"
 #include "td_floor.h"
 #include "td_tiers.h"
-#include "td_native.h"  // td_runtime_vmar_root
+#include "td_native.h"  // td_runtime_domain
 
 void *td_memcpy_baseline(void *dest, const void *src, size_t n);
 void *td_memmove_baseline(void *dest, const void *src, size_t n);
@@ -54,8 +53,8 @@ void td_libc_dispatch_select(void) {
 #else
   (void)tier;  // no tier's routines yet
 #endif
-  protected_status = (int32_t)croi_vmar_protect(td_runtime_vmar_root, CROI_VM_PERM_READ,
-                                                (uint64_t)(uintptr_t)&table, sizeof table);
+  protected_status = (int32_t)td_ath_vm_protect(td_runtime_domain, (uint64_t)(uintptr_t)&table, sizeof table,
+                                                TD_PROT_READ);
 }
 
 void *memcpy(void *dest, const void *src, size_t n) { return table.routines.copy(dest, src, n); }

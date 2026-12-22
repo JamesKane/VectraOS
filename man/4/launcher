@@ -11,7 +11,7 @@ It reads every manifest under `athanor/manifests/` in the boot image, orders the
 A service's manifest is a file of directives, one a line, a word and its arguments; `#` begins a comment.
 
 - `service NAME` names the service.
-- `program NAME` is the boot image's program to run.
+- `program NAME` is the boot image's program to run: a static ELF file at its own addresses, or a position-independent one (a PIE), which goes to a random place, with the shared libraries it was linked with (linkmap(6)).
 - `arg WORDS` adds one argument (the words joined by single spaces); the service's `argv[0]` is its name.
 - `export` makes an endpoint for the service, which it serves its tree on and which others mount.
   The launcher makes it once and keeps it, so what others hold stays valid across the service's restarts.

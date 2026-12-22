@@ -13,6 +13,8 @@ import HostSystem
 import Sys
 
 enum Platform {
+  /// A thread's handle (0: none).
+  typealias ThreadHandle = UInt32
   static let forever = infiniteDeadline
   static func monotonic() -> Int64 { Clock.monotonic() }
   static func realtime() -> Int64 { Clock.realtime() }
@@ -39,18 +41,18 @@ enum Platform {
     let f: @convention(c) (UInt) -> Void
   }
 
-  static func start(_ entry: @convention(c) (UInt) -> Void, _ arg: UInt, stackSize: Int) -> (handle: UInt32, stack: UInt)? {
+  static func start(_ entry: @convention(c) (UInt) -> Void, _ arg: UInt, stackSize: Int) -> (handle: ThreadHandle, stack: UInt)? {
     let e = Entry(f: entry)
     guard let t = try? Thread.spawn({ e.f(arg) }) else { return nil }
     return (t.release(), 0)
   }
-  static func join(_ handle: UInt32, _ stack: UInt, stackSize: Int) {
+  static func join(_ handle: ThreadHandle, _ stack: UInt, stackSize: Int) {
     let h = Handle(raw: handle)
     try? Thread.join(h)
   }
-  static func detach(_ handle: UInt32) { _ = Handle(raw: handle) }
+  static func detach(_ handle: ThreadHandle) { _ = Handle(raw: handle) }
   /// Hosted threads aren't pinned: ENOSYS.
-  static func setCPUs(_ handle: UInt32?, _ mask: UInt64) -> Int32 { 38 }
+  static func setCPUs(_ handle: ThreadHandle?, _ mask: UInt64) -> Int32 { 38 }
   static func exit(unmapping stack: UInt, stackSize: Int) -> Never { Thread.exit() }
   static func finished(unmapping stack: UInt, stackSize: Int) {}
 }

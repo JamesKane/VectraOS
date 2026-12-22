@@ -1,6 +1,6 @@
 page linkmap 6
 summary a linked program's record of its libraries, and how it is loaded
-src kernel/include/processargs.h user/lib/loader/Linked.swift system/ld/lib/Link.swift system/ld/lib/Dynamic.swift system/sys/floor/Thread.swift system/sys/floor/runtime.c
+src kernel/include/processargs.h user/lib/loader/Program.swift user/lib/loader/Linked.swift system/ld/lib/Link.swift system/ld/lib/Dynamic.swift system/sys/api/Startup.swift system/sys/floor/Start.swift system/sys/floor/Thread.swift
 keys shared library dynamic linking DT_NEEDED link map TLS initial-exec handover loader
 lang c
 
@@ -39,7 +39,7 @@ typedef struct {
 
 A program that names libraries it needs, with `DT_NEEDED` entries in its dynamic section, is loaded and linked by the process that starts it (sys-process(2)'s `Process.start`), before it runs.
 There is no interpreter: a program has no `PT_INTERP`.
-userboot links a program it starts the same way.
+On Athanor the launcher (launcher(8)) starts its services this way.
 
 bootfs's `lib/` holds the Swift runtime, standard library and FoundationEssentials as shared libraries (`libswiftCore.so`, `libswift_Concurrency.so`, `libFoundationEssentials.so` and the rest), so a full Swift program linked against them carries only its own code.
 They take what they use of the floor, the libc and libc++ from the program, which links those statically.
@@ -47,11 +47,11 @@ They take what they use of the floor, the libc and libc++ from the program, whic
 ## Loading
 
 The program comes first, then each name it or a library needs, breadth first, each object once.
-A name `NAME` is the file `/lib/NAME` in the starter's namespace (for an app the launcher starts from the volume, bootfs's `lib/NAME`), which the starter gives as the program's entry's `libraries` (Node's `Namespace.libraries`, sys-process(2)); without it, `lib/NAME` in the bootfs image the program came from, as for the launcher's services and userboot's program.
+A name `NAME` is the file `/lib/NAME` in the starter's namespace (for an app the launcher starts from the volume, bootfs's `lib/NAME`), which the starter gives as the program's entry's `libraries` (Node's `Namespace.libraries`, sys-process(2)); without it, `lib/NAME` in the bootfs image the program came from, as for the launcher's services.
 There is no search path.
 A namespace keeps each library it has opened, as bootfs's don't change, so a shell starting program after program opens each once.
-Each object is mapped into a region of its own at a random place in the new process: its read-only segments straight from bootfs, so that every process using a library shares those pages, and its writable ones as copy-on-write copies.
-A program linked at a fixed address goes where it was linked.
+Each object is copied into a Memory of its own (mem_create, ath-mem(2)) and its segments mapped at a random place in the new process, each with the access its program header gives: none is both writable and executable.
+A program with a thread pointer has it set when its first thread is made.
 
 The libraries make no promise of a stable interface from one build to the next, so each object linked against libraries carries a note of each one's GNU build ID (vx-steps(1)'s `library-note`), and a library whose build ID differs from the one noted is refused before anything is bound.
 
@@ -72,8 +72,8 @@ A library that uses general- or local-dynamic TLS, which needs `__tls_get_addr` 
 
 ## The record
 
-The starter writes a `croi_link_map_t`, then a `croi_link_object_t` for each object in load order, then the objects' names, on the top of the program's first stack, and gives its address to the first thread in its second argument register (process_start(2)'s <arg2>).
-A static program gets 0.
+The starter writes a `croi_link_map_t`, then a `croi_link_object_t` for each object in load order, then the objects' names, on the top of the program's first stack, and gives its address in the startup block (sys-startup(2)) as the entry of type 15, whose value is the address and not a handle.
+A static program's block has no such entry.
 Every address in it is where the program sees it.
 The program's own entry has its path as its name; each library's is its `DT_NEEDED` name.
 
@@ -96,4 +96,4 @@ An object linked without the note is not checked.
 A program pushed to the launcher (vx-reload(1)) can't need libraries: it is in neither a bootfs image nor a namespace.
 An app installed on the volume (launcher(8)) finds bootfs's `lib/` only, and its builds' IDs must match, so a system update that changes the libraries leaves it refused: the launcher marks it `rebuild needed: libraries changed` and it is built again against the new system and installed again (vx-install(1)). It carries no libraries of its own, and nothing rebuilds it for the user.
 Every library is loaded and relocated again at each start, its writable pages copied: starting a Kit app takes milliseconds, a static program's tens of microseconds.
-Athanor has no ld and no shared libraries: its programs are static ELF files that the launcher or rc loads into a domain (`athanor/<name>` in the boot image), and no program is given a link map.
+The text of a library isn't shared: every process that uses one has its own copy.

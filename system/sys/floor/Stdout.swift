@@ -1,34 +1,29 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // stdout: Embedded Swift's print writes through putchar, a line at a time
-// (at most 216 bytes; a longer line is split). A process its parent gave
-// stdio (D46, td_stdio.h) writes its lines, newlines and all, into its
-// stdout ring (stdio.c); any other writes each line as one debuglog
-// record. Before stdout is set up, or if the process was started with
-// neither, writes go nowhere.
+// (at most 216 bytes; a longer line is split), each line one log_write to
+// the console, so that lines of several processes don't mix. In a process
+// without the LOG authority the kernel refuses them and they go nowhere.
 //
-// stderr is its own ring when the parent gave fd 2, stdout's (flushed)
-// otherwise. stdin is the stdin ring, or empty without one.
+// stderr is stdout, flushed; stdin is empty.
 
-import CroiSyscall
 import Synchronization
 import TDNative
 
 enum Stdout {
   static let recordMax = 216
 
-  nonisolated(unsafe) static var log: UInt32 = 0
   /// A line, and room for its newline.
   nonisolated(unsafe) static var line = InlineArray<217, UInt8>(repeating: 0)
   nonisolated(unsafe) static var count = 0
-  /// The severity the line being written carries (D209): 0 is INFO, as
-  /// every print's. Set by `writeLine` under the lock.
-  nonisolated(unsafe) static var severity: UInt8 = 0
+  /// The severity of the line being written (D209): `writeLine` sets it
+  /// under the lock, and it is INFO otherwise, as every print's.
+  nonisolated(unsafe) static var severity = TD_LOG_INFO
   static let lock = RuntimeLock()
 
   static func put(_ byte: UInt8) {
     if byte == UInt8(ascii: "\n") {
-      flushLocked(line: true)  // a debuglog record is a line
+      flushLocked(line: true)
       return
     }
     line[count] = byte
@@ -45,39 +40,40 @@ enum Stdout {
   static func flush() { lock.locked { flushLocked() } }
 
   /// A line at `severity` (Log's): what's buffered is written out first,
-  /// as a record of its own; the line then goes as records of this
-  /// severity (a longer one is split at the record's size, as print's is).
+  /// then the line, with its mark (a longer one is split, as print's is, each
+  /// part marked).
   @unsafe static func writeLine(_ severity: UInt8, _ text: UnsafePointer<UInt8>?, _ n: Int) {
     lock.locked {
       flushLocked()
-      self.severity = severity == UInt8(CROI_LOG_INFO) ? 0 : severity
+      self.severity = severity
       if let text { for i in 0..<n { put(unsafe text[i]) } }
       flushLocked(line: true)
-      self.severity = 0
+      self.severity = TD_LOG_INFO
     }
   }
 
-  /// Writes out what's buffered; `ended`: a line ends there (the ring
-  /// carries its newline; a debuglog record is a line).
+  /// Writes out what's buffered; `ended`: a line ends there.
   static func flushLocked(line ended: Bool = false) {
-    if ended { line[count] = UInt8(ascii: "\n") }
-    let ringed = unsafe withUnsafePointer(to: &line) { p in
-      unsafe td_stdio_write(UnsafeRawPointer(p), UInt64(count + (ended ? 1 : 0)))
+    if ended {
+      line[count] = UInt8(ascii: "\n")
+      count += 1
     }
-    if ringed {
-      count = 0
-      return
+    defer { count = 0 }
+    guard count > 0, severity >= LogLevel.level else { return }
+    // The mark and the text in one call, so that nothing comes between them.
+    var marked = InlineArray<220, UInt8>(repeating: 0)
+    var n = 0
+    if severity >= TD_LOG_WARNING {
+      marked[0] = severity >= TD_LOG_ERROR ? UInt8(ascii: "E") : UInt8(ascii: "W")
+      marked[1] = UInt8(ascii: ">")
+      marked[2] = UInt8(ascii: " ")
+      n = 3
     }
-    guard count > 0 else { return }
-    // A record below the process's level (LOG, D209) is not written: it takes no ring slot.
-    if log != 0 && (severity == 0 ? UInt8(CROI_LOG_INFO) : severity) >= LogLevel.level {
-      LogPace.beforeWrite(log)
-      unsafe withUnsafePointer(to: &line) { p in
-        _ = unsafe croi_syscall(CROI_SYS_DEBUGLOG_WRITE, UInt64(log), UInt64(severity) << 8,
-                                UInt64(UInt(bitPattern: p)), UInt64(count), 0)
-      }
+    for i in 0..<count {
+      marked[n] = line[i]
+      n += 1
     }
-    count = 0
+    _ = unsafe withUnsafePointer(to: &marked) { p in unsafe td_ath_log_write(p, UInt64(n)) }
   }
 }
 
@@ -91,24 +87,16 @@ enum Stdout {
 
 @c public func td_stdout_flush() { Stdout.flush() }
 
-/// stderr's bytes: fd 2's ring if the process has one (stdout flushed
-/// first, to keep their order), else stdout's, flushed.
+/// stderr's bytes: stdout's, flushed.
 @c public func td_stderr_write(_ bytes: UnsafeRawPointer, _ n: Int) {
-  if unsafe td_stdio_has(2, nil) {
-    Stdout.flush()
-    _ = unsafe td_stdio_write_fd(2, bytes, UInt64(n))
-    return
-  }
   unsafe td_stdout_write(bytes, n)
   Stdout.flush()
 }
 
-/// stdin's bytes: its ring's (0 at its end), or none without one; stdout
-/// flushed first.
+/// stdin's bytes: none, its end; stdout flushed first.
 @c public func td_stdin_read(_ buffer: UnsafeMutableRawPointer, _ n: Int) -> Int {
   Stdout.flush()
-  let got = unsafe td_stdio_read(buffer, UInt64(n))
-  return got < 0 ? 0 : Int(got)
+  return 0
 }
 
 @c public func putchar(_ c: Int32) -> Int32 {
@@ -117,9 +105,9 @@ enum Stdout {
 }
 
 /// The runtime's lock: Sys.Lock's design (system/sys/api/Lock.swift) over
-/// croi's futexes, for what sits below Sys (the heap, stdout, the start
+/// addr_wait, for what sits below Sys (the heap, stdout, the start
 /// table). One mechanism with C's: it is td_native.h's `td_lock_t`, which
-/// stdio.c and runtime.c take too. Not a class: the heap's lock can't come
+/// runtime.c takes too. Not a class: the heap's lock can't come
 /// from the heap.
 struct RuntimeLock: ~Copyable, Sendable {
   let word = Atomic<UInt32>(0)

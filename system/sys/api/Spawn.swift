@@ -58,9 +58,18 @@ public struct Spawned {
     let entry: UInt64
     let me: UInt64
     let sched: UInt64
-    let stackPages: UInt64
+    /// The first thread's stack pointer, and its thread pointer (0: none).
+    let stackTop: UInt64
+    let tls: UInt64
+    /// The record of the libraries the program was linked with, in its memory (linkmap(6)); 0 for none.
+    let linkMap: UInt64
 
     public static let stackBase: UInt64 = 0x21_0000_0000
+
+    public init(domain: UInt64, entry: UInt64, me: UInt64, sched: UInt64, stackTop: UInt64, tls: UInt64 = 0, linkMap: UInt64 = 0) {
+        self.domain = domain; self.entry = entry; self.me = me; self.sched = sched
+        self.stackTop = stackTop; self.tls = tls; self.linkMap = linkMap
+    }
 
     /// Copies `handle` (this domain's) into the program's table with `rights`: its value there.
     public func give(_ handle: UInt64, rights: UInt64) throws(Status) -> UInt64 {
@@ -74,8 +83,9 @@ public struct Spawned {
         var block = block
         block.add(HandleType.domainSelf, raw: try give(domain, rights: Rights.kill.bits | Rights.inspect.bits | Rights.manage.bits))
         block.add(HandleType.schedContext, raw: try give(sched, rights: Rights.call.bits | Rights.grant.bits))
+        if linkMap != 0 { block.add(HandleType.linkMap, raw: linkMap) }
         let at = try block.install(into: domain, from: me)
-        let t = sys(Call.threadCreate, domain, sched, entry, Spawned.stackBase + stackPages * 4096, at, 0)
+        let t = sys(Call.threadCreate, domain, sched, entry, stackTop, at, tls)
         try t.check()
         let started = sys(Call.threadStart, t.r1)
         _ = sys(Call.capClose, t.r1)
@@ -121,7 +131,7 @@ public enum Spawn {
         let mapped = sys(Call.vmMap, d.r1, stack.r1, 0, stackPages * 4096, Spawned.stackBase, Prot.read | Prot.write)
         _ = sys(Call.capClose, stack.r1)
         try mapped.check()
-        return Spawned(domain: d.r1, entry: entry, me: me, sched: sched, stackPages: stackPages)
+        return Spawned(domain: d.r1, entry: entry, me: me, sched: sched, stackTop: Spawned.stackBase + stackPages * 4096)
     }
 }
 
