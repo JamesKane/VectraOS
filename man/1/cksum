@@ -1,6 +1,6 @@
 page cksum 1
 summary print a file's checksum and size
-src kernel-athanor/user/programs/commands/Main.swift
+src shell/commands/lib/Commands.swift
 keys checksum crc cksum size verify compare
 
 # SYNOPSIS

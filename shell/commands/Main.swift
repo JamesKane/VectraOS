@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// bin/ls, cat, mkdir, rm, mv, cp, touch (M6m part m5) and man, lookman and
+// bin/ls, cat, mkdir, rm, mv, cp, touch, dd, cksum, date, sleep, plumb (M6m part m5) and man, lookman and
 // sig (D86): the shell's commands, one program each from this file, its command its name (rc's
 // argv[0]); the work is Commands' (lib/Commands.swift), from the
 // directory and in the namespace its Startup gives (D65). Output goes
@@ -12,7 +12,7 @@ import Node
 import Sys
 import TDFloor
 import TDNative
-import VectraOSLibc
+import SwiftVectraOSLibc
 
 @main struct Command {
   static func main() {
