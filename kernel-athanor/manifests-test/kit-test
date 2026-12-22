@@ -1,0 +1,10 @@
+# Kit's test: the sample drawn as the host draws it, and a form in a window.
+service kit-test
+program kit-test
+stack 256
+until
+use windows
+grant windows capture
+grant windows manage
+mount /lib/fonts bootfsd/lib/fonts
+mount /lib/kit bootfsd/lib/kit

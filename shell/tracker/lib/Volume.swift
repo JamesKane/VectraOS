@@ -437,5 +437,40 @@ public final class Volume {
 extension Volume.Listing {
   /// What `next` reads first: the whole listing from wholeListing's VMO, or
   /// nil (an older service, or no memory for it).
-  mutating func whole() -> [Entry]? { nil }
+  mutating func whole() -> [Entry]? {
+    guard let memory = try? directory.wholeListing(attributes: attributes), let bytes = Self.bytes(of: memory),
+      let r = ListingVMO.Reader(bytes)
+    else { return nil }
+    let names = r.names
+    var out: [Entry] = []
+    out.reserveCapacity(r.count)
+    for i in 0..<r.count {
+      let e = r.entry(i)
+      var attributes: [String: AttributeValue] = [:]
+      for a in e.attributes {
+        let (n, kind, value) = r.attribute(a)
+        if let v = AttributeValue(kind: kind, value: Array(r.bytes[value])) { attributes[names[n]] = v }
+      }
+      out.append(Entry(name: String(decoding: r.bytes[e.name], as: UTF8.self), node: e.node, isDirectory: e.kind == 2,
+                       size: e.size, modified: e.modified, attributes: attributes))
+    }
+    return out
+  }
+
+  /// The bytes of a memory the service gave.
+  static func bytes(of memory: borrowing Handle) -> [UInt8]? {
+#if hasFeature(Embedded)
+    guard let pages = try? Memory.info(memory).pages, pages > 0, pages < 1 << 32,
+      let m = try? Mapping(shared: memory, length: pages * 4096, writable: false)
+    else { return nil }
+    let bytes = unsafe [UInt8](UnsafeRawBufferPointer(start: m.address, count: Int(m.length)))
+    _ = consume m
+    return bytes
+#else
+    guard let size = try? VMO.size(memory), size > 0,
+      let m = try? VMO.map(memory, length: (size + 4095) & ~4095, writable: false)
+    else { return nil }
+    return m.read(at: 0, count: size)
+#endif
+  }
 }

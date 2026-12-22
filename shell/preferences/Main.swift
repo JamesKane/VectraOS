@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// bin/preferences (preferences(4), D115): a preference app on croi, one
+// bin/preferences (preferences(4), D115): a preference app, one
 // program for every area (as Be had them): PREFS_AREA names it
 // (Appearance, Keyboard, Mouse, Deskbar or Grants), its manifest making it
 // an app of Deskbar's Preferences submenu. Its settings are the volume's
@@ -19,17 +19,15 @@ import KitPlatform
 import Node
 import PreferencesApp
 import Settings
-import Synchronization
 import Sys
 import VX
-import VectraOSLibc
 
 func fail(_ what: String) -> Never {
   print("preferences: FAILED: \(what)")
   Process.exit(code: 1)
 }
 
-@MainActor final class VolumeStore: SettingsStore {
+final class VolumeStore: SettingsStore {
   let ns: Namespace
   let testing: Bool
   init(ns: Namespace, testing: Bool) {
@@ -47,8 +45,8 @@ func fail(_ what: String) -> Never {
 
 /// What the watch's thread brings the main thread, and what `status` says.
 final class Inbox: Sendable {
-  let changed = Mutex(false)
-  let status = Mutex("")
+  let changed = Locked(false)
+  let status = Locked("")
 }
 
 func text(_ v: SettingValue) -> String {
@@ -60,7 +58,7 @@ func text(_ v: SettingValue) -> String {
 }
 
 @main struct PreferencesMain {
-  @MainActor static func main() async {
+  static func main() {
     let start = Startup.current
     guard let ns = processNamespace() else { fail("no namespace") }
     let area = ns.getenv("PREFS_AREA") ?? "Keyboard"
@@ -72,23 +70,18 @@ func text(_ v: SettingValue) -> String {
     if let export = start.export(), let dispatcher = try? IPCDispatcher() {
       let tree = NodeTree(dispatcher: dispatcher)
       tree.text("status", read: { inbox.status.withLock { $0 } })
-      if (try? tree.serve(export)) != nil { _ = try? Thread.spawn { try? dispatcher.run() }.release() }
+      if (try? tree.serve(export)) != nil { _ = try? Thread.spawn { dispatcher.run() }.release() }
     }
-    let session: Session
-    do { session = try Session() } catch { fail("no session: \(error)") }
+    guard let session = try? Session() else { fail("no session") }
     session.appName = area
     let app = PreferenceApp(area: area, store: VolumeStore(ns: ns, testing: testing))
     app.onClose = { session.stop() }
     let rows = Float(app.isGrants ? max(app.grants.count, 4) : app.settings.count)
     let height = Int32(Theme.cqw(2) + rows * Theme.cqw(3.2) + Theme.cqw(6))
-    do {
-      _ = try session.open(app, width: 420, height: height, at: testing ? (300, 200) : nil)
-    } catch {
-      fail("no window: \(error)")
-    }
+    guard (try? session.open(app, width: 420, height: height, at: testing ? (300, 200) : nil)) != nil else { fail("no window") }
     // Another's changes: read again.
     if let watch = Settings.watch(ns) {
-      let raw = watch.takeChannel().release()
+      let raw = watch.takeConnection().takeChannel().release()
       let wake = session.waker
       _ = try? Thread.spawn {
         var w = NodeIPC.NodeClient(channel: Handle(raw: raw))
@@ -124,7 +117,7 @@ func text(_ v: SettingValue) -> String {
       return false
     }
     session.onWake = { report() }
-    await session.run()
+    session.run()
     Process.exit(code: 0)
   }
 }

@@ -1,0 +1,7 @@
+# The guide's test: the manual read, a page plumbed, and links followed.
+service guide-test
+program guide-test
+stack 128
+until
+use guide
+mount /mnt/plumb plumber

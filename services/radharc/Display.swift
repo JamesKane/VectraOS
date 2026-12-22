@@ -17,8 +17,10 @@ import DisplayDevice
 import IPC
 import Node
 import Radharc
-import RadharcGPU
 import Sys
+
+/// What the driver may do with an image's pages: have the device read them.
+var lentRights: Rights { Rights.mapRead | Rights.mapWrite | Rights.inspect | Rights.grant }
 
 /// One output's two images, mapped (D146): a frame copies into the one not
 /// shown and presents it, so the driver can scan out each as it is and
@@ -130,11 +132,11 @@ final class DisplaySink: @unchecked Sendable {
     for o in all where o.enabled && o.width > 0 && o.height > 0 {
       let w = Int(o.width), h = Int(o.height), bytes = (w * h * 4 + 4095) & ~4095
       // Two images, the first frame's presented (nothing shown before).
-      guard let vmo0 = try? VMO.create(size: bytes), let mapping0 = try? VMO.map(vmo0, length: bytes),
-        let dup0 = try? vmo0.duplicate(), let image0 = try? client.attach(vmo: dup0, width: o.width, height: o.height)
+      guard let vmo0 = try? Memory.create(pages: UInt64(bytes / 4096)), let mapping0 = try? Mapping(vmo0, length: UInt64(bytes)),
+        let dup0 = try? vmo0.duplicate(lentRights), let image0 = try? client.attach(vmo: dup0, width: o.width, height: o.height)
       else { continue }
-      guard let vmo1 = try? VMO.create(size: bytes), let mapping1 = try? VMO.map(vmo1, length: bytes),
-        let dup1 = try? vmo1.duplicate(), let image1 = try? client.attach(vmo: dup1, width: o.width, height: o.height)
+      guard let vmo1 = try? Memory.create(pages: UInt64(bytes / 4096)), let mapping1 = try? Mapping(vmo1, length: UInt64(bytes)),
+        let dup1 = try? vmo1.duplicate(lentRights), let image1 = try? client.attach(vmo: dup1, width: o.width, height: o.height)
       else {
         _ = try? client.detach(image: image0)
         continue
@@ -275,7 +277,7 @@ final class DisplaySink: @unchecked Sendable {
   /// What `takeFrame` gives, or why not.
   /// The handle is a raw one, for the caller to own.
   enum Taken {
-    case frame(image: UInt32, width: Int, height: Int, serial: UInt64)
+    case frame(image: UInt64, width: Int, height: Int, serial: UInt64)
     case refused(RadharcIPC.CaptureError)
   }
 
@@ -298,17 +300,17 @@ final class DisplaySink: @unchecked Sendable {
     guard !secure, !o.secure[front] else { return .refused(.secure) }
     // Asked again before the next present: the same image, still on the glass.
     if o.glassAddress != 0 {
-      guard let again = try? o.glassVmo?.duplicate([.read, .map, .transfer, .inspect]) else { return .refused(.invalid) }
+      guard let again = try? o.glassVmo?.duplicate(captureRights) else { return .refused(.invalid) }
       return .frame(image: again.release(), width: o.width, height: o.height, serial: o.presented)
     }
     let bytes = (o.width * o.height * 4 + 4095) & ~4095
     // The replacement first: nothing changes if it can't be made.
-    guard let fresh = try? VMO.create(size: bytes), let map = try? VMO.map(fresh, length: bytes),
-      let dup = try? fresh.duplicate(), let image = try? client.attach(vmo: dup, width: UInt32(o.width), height: UInt32(o.height))
+    guard let fresh = try? Memory.create(pages: UInt64(bytes / 4096)), let map = try? Mapping(fresh, length: UInt64(bytes)),
+      let dup = try? fresh.duplicate(lentRights), let image = try? client.attach(vmo: dup, width: UInt32(o.width), height: UInt32(o.height))
     else { return .refused(.invalid) }
     let given: Handle?
-    if front == 0 { given = try? o.vmo0?.duplicate([.read, .map, .transfer, .inspect]) }
-    else { given = try? o.vmo1?.duplicate([.read, .map, .transfer, .inspect]) }
+    if front == 0 { given = try? o.vmo0?.duplicate(captureRights) }
+    else { given = try? o.vmo1?.duplicate(captureRights) }
     guard let given else {
       _ = try? client.detach(image: image)
       return .refused(.invalid)

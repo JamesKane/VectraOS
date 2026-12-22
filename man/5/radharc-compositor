@@ -6,17 +6,17 @@ src services/radharc/lib/Protocol.swift
 # SYNOPSIS
 
 ```text
-protocol todhchai.radharc.Compositor version 17
+protocol todhchai.radharc.Compositor version 18
 call screen() -> ScreenInfo
 call open(title: String, width: UInt32, height: UInt32)
   throws(WindowError) -> Opened
 call openView(title: String, width: UInt32, height: UInt32)
-  throws(WindowError) -> OpenedView
+  throws(WindowError) -> Opened
 ```
 
 # DESCRIPTION
 
-Protocol `todhchai.radharc.Compositor`, version 17, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
+Protocol `todhchai.radharc.Compositor`, version 18, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
 
 | Method | Kind | Since | Ordinal |
 | `screen` | call | 1 | `0x339e5385e28a8197` |
@@ -29,7 +29,7 @@ Protocol `todhchai.radharc.Compositor`, version 17, of library `RadharcIPC`, its
   a corner: the first in the middle of what the panels leave of that output, the next ones cascaded.
 : `openView`
   A view, `width` by `height` device pixels until embedded: a window's
-  protocol and input, shown only where a window embeds its token.
+  protocol and input, shown only where a window embeds its token (`viewToken`).
 
 @node layouts Message layouts
 
@@ -65,10 +65,10 @@ Request body, 24 bytes inline:
 | 16 | 4 | `width` | UInt32 |
 | 20 | 4 | `height` | UInt32 |
 
-Reply body, 48 bytes inline:
+Reply body, 40 bytes inline:
 
 | Offset | Size | Field | Type |
-| 0 | 48 | `result` | OpenedView (inline) |
+| 0 | 40 | `result` | Opened (inline) |
 
 @node types Types
 
@@ -100,20 +100,6 @@ Moves (carries handles); aligned to 8, 40 bytes inline:
 | 4 | 4 | `input` | Handle (in the handle array) |
 | 8 | 4 | `doorbell` | Handle (in the handle array) |
 | 16 | 24 | `first` | Configure (inline) |
-
-## struct OpenedView
-
-A view: its channel (Window), input and first configure as a
-window's, and its token.
-
-Moves (carries handles); aligned to 8, 48 bytes inline:
-
-| Offset | Size | Field | Type |
-| 0 | 4 | `window` | Handle (in the handle array) |
-| 4 | 4 | `input` | Handle (in the handle array) |
-| 8 | 4 | `doorbell` | Handle (in the handle array) |
-| 16 | 24 | `first` | Configure (inline) |
-| 40 | 4 | `token` | Handle (in the handle array) |
 
 ## errors WindowError
 

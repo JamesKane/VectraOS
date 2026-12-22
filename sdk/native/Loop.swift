@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Loop (sdk(2)): one port. Everything the loop waits for queues a packet
-// there: a user packet for a wake, a post or a routed message, and each
-// window's channel and input doorbell (WindowSystem), bound persistently.
-// Its timers, and the frames it owes, are the port wait's deadline (D25,
-// D27: there are no timer objects). An idle loop with nothing due waits in
-// port_wait with no deadline and wakes zero times. A blocking wait is a
-// `loop.wait` zone: the idle-wakeup budget counts them.
+// Loop (sdk(2)): one Wait_Set. Everything the loop waits for is a Signal it
+// watches there: its own, raised for a wake, a post or a routed message,
+// and each window's session and input doorbell (WindowSystem). Its timers,
+// and the frames it owes, are the wait's deadline (D25, D27: there are no
+// timer objects). An idle loop with nothing due waits with no deadline and
+// wakes zero times. A blocking wait is a `loop.wait` zone: the idle-wakeup
+// budget counts them.
 
 import Sys
 import Trace
@@ -41,16 +41,17 @@ public struct LoopRemote: Sendable {
 /// its plumber ports (Route.swift).
 final class LoopShared: @unchecked Sendable {
   let lock = Lock()
-  let portRaw: UInt32  // the loop's port, which outlives this
+  /// Raised (bit 0) when there is something here for the loop.
+  let bell: Handle
   var messages: [Message] = []
   var routed: [(ListenID, RouteMessage)] = []
   var wakeRequested = false
   var themeChanged = false
   /// The theme's generation, from its last change line (D119).
   var themeGeneration: UInt64 = 0
-  var signaled = false  // a packet is queued that the loop hasn't taken
+  var signaled = false  // the bell is raised and the loop hasn't taken it
 
-  init(portRaw: UInt32) { self.portRaw = portRaw }
+  init(bell: consuming Handle) { self.bell = bell }
 
   func signal(wake: Bool) {
     let queue = lock.withLock { () -> Bool in
@@ -58,11 +59,7 @@ final class LoopShared: @unchecked Sendable {
       defer { signaled = true }
       return !signaled
     }
-    if queue {
-      let port = Handle(raw: portRaw)
-      try? Port.queue(port, Packet(key: Loop.sharedKey))
-      _ = port.release()
-    }
+    if queue { try? Signal.raise(bell, 1) }
   }
 
   func route(_ id: ListenID, _ message: RouteMessage) {
@@ -87,7 +84,7 @@ public struct Loop: ~Copyable {
     var interval: Duration?
   }
 
-  let port: Handle
+  let set: Handle
   let shared: LoopShared
   var timers: [Timer] = []
   var nextID: UInt64 = 1
@@ -110,16 +107,19 @@ public struct Loop: ~Copyable {
 
   static let waitName = TraceName("loop.wait")
   static let sharedKey: UInt64 = 1
-  /// Window keys: 0x100 + slot for its channel, 0x200 + slot for its
-  /// input's doorbell.
+  /// Window cookies: 0x100 + slot for its session, 0x200 + slot for its
+  /// input's doorbell. (A Wait_Set watches 63 things, so 31 windows.)
   static let channelKeys: UInt64 = 0x100
   static let inputKeys: UInt64 = 0x200
 
   public init() throws(LoopError) {
-    let port: Handle
-    do { port = try Port.create() } catch { throw .system(error.rawValue) }
-    shared = LoopShared(portRaw: port.raw)
-    self.port = port
+    do throws(Status) {
+      let set = try WaitSet.create()
+      let bell = try Signal.create()
+      try WaitSet.watch(set, bell, mask: 1, cookie: Self.sharedKey)
+      shared = LoopShared(bell: bell)
+      self.set = set
+    } catch { throw .system(Int32(bitPattern: error.rawValue)) }
   }
 
   /// A handle for other threads to wake this loop or post to it.
@@ -200,16 +200,18 @@ public struct Loop: ~Copyable {
       dueNow(deadlineTimer: deadlineTimer)
       if !buffer.isEmpty || deadlineFired { block = false }
       let start = Trace.now()
-      let limit: Int64 = block ? due().map { Int64(min($0.ns, UInt64(Int64.max))) } ?? infiniteDeadline : 0
-      let packets = (try? Port.wait(port, deadline: limit, max: 16)) ?? []
+      // (0 is no deadline, 1 a poll.)
+      let limit: UInt64 = block ? due().map { max($0.ns, 1) } ?? 0 : 1
+      var events = Sys.Events()
+      var some = (try? WaitSet.wait(set, into: &events, deadline: limit)) != nil && events.count > 0
       if block {
         wakeups += 1
         Trace.zone(Self.waitName, .app, since: start)
       }
-      for p in packets { take(p) }
-      // And whatever else is queued.
-      while !packets.isEmpty, let more = try? Port.wait(port, deadline: 0, max: 16), !more.isEmpty {
-        for p in more { take(p) }
+      // And whatever else is raised.
+      while some {
+        for i in 0..<events.count { take(events.cookie(i)) }
+        some = (try? WaitSet.wait(set, into: &events, deadline: 1)) != nil && events.count > 0
       }
       dueNow(deadlineTimer: deadlineTimer)
       if !buffer.isEmpty || !block || deadlineFired { break }
@@ -220,17 +222,20 @@ public struct Loop: ~Copyable {
   mutating func dueNow(deadlineTimer: TimerID?) {
     fireTimers(deadlineTimer: deadlineTimer)
     guard let system = windows else { return }
+    system.takeEnded(loop: &self)
     system.reconnectIfDue(loop: &self)
     system.emitDueFrames(loop: &self)
   }
 
-  mutating func take(_ p: Packet) {
-    switch p.key {
-    case Self.sharedKey: drainShared()
+  mutating func take(_ cookie: UInt64) {
+    switch cookie {
+    case Self.sharedKey:
+      _ = try? Signal.wait(shared.bell, mask: 1, deadline: 1)
+      drainShared()
     case Self.channelKeys..<Self.inputKeys:
-      windows?.channelReady(slot: Int(p.key - Self.channelKeys), loop: &self)
+      windows?.channelReady(slot: Int(cookie - Self.channelKeys), loop: &self)
     case Self.inputKeys..<(Self.inputKeys + 0x100):
-      windows?.inputReady(slot: Int(p.key - Self.inputKeys), loop: &self)
+      windows?.inputReady(slot: Int(cookie - Self.inputKeys), loop: &self)
     default: break
     }
   }

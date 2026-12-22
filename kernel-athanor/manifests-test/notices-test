@@ -1,0 +1,10 @@
+# The notices' test: slips, the clipboard's history and the drawer.
+service notices-test
+program notices-test
+stack 128
+until
+use windows
+grant windows manage
+use notices
+launcher
+mount /data taisced create

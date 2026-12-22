@@ -6,9 +6,8 @@
 // until its window closes, though its manifest marks it a `test`, so the
 // menu doesn't list it. The panel sits flush in the screen's top right
 // corner, and its menu, opened by a click, is wholly left of it. With no input the desktop goes idle: Deskbar
-// closes /proc/cpu and its loop doesn't wake at all; a key makes it active
-// again, and the CPU gauge reads. minimal's manifest names an icon of bootfs's, which its row has. Gauges turned off in Settings close the
-// CPU file.
+// takes no more readings; a key makes it active
+// again, and the CPU gauge reads. minimal's manifest names an icon of bootfs's, which its row has. Gauges turned off in Settings are not read.
 
 import IPC
 import Node
@@ -16,7 +15,13 @@ import Radharc
 import Settings
 import Sys
 import VX
-import VectraOSLibc
+
+/// Whether `text` has `part` in it.
+func holds(_ text: String, _ part: String) -> Bool {
+  let t = Array(text.utf8), p = Array(part.utf8)
+  guard p.count <= t.count else { return false }
+  return (0...(t.count - p.count)).contains { t[$0..<$0 + p.count].elementsEqual(p) }
+}
 
 /// Deskbar's status lines.
 func status(_ ns: Namespace) -> [String] {
@@ -35,7 +40,7 @@ func click(_ ns: Namespace, _ x: Int, _ y: Int) -> Bool {
     .map { $0.split(separator: " ").dropFirst().compactMap { Int($0) } } ?? []
   guard p.count == 2 else { return false }
   print("qemu: mouse_move \(x - p[0]) \(y - p[1])")
-  guard within(10, { (ns.readText("/svc/windows/status") ?? "").contains("pointer \(x) \(y)\n") }) else { return false }
+  guard within(10, { holds(ns.readText("/svc/windows/status") ?? "", "pointer \(x) \(y)\n") }) else { return false }
   print("qemu: mouse_button 1")
   sleep(until: Clock.monotonic() + 100_000_000)
   print("qemu: mouse_button 0")
@@ -117,13 +122,13 @@ func composed(_ ns: Namespace, _ x: Int, _ y: Int) -> String? {
       check(within(10) { popups(ns).isEmpty && numbers(ns, "menu open").isEmpty }, "Escape closes every level and its popup")
     }
 
-    // Nobody at the desktop: idle, and the CPU file closed.
-    check(within(40) { says(ns, "desktop idle") && says(ns, "cpu closed") },
-          "with no input the desktop goes idle and Deskbar closes /proc/cpu")
+    // Nobody at the desktop: idle, and no gauge read.
+    check(within(40) { says(ns, "desktop idle") && says(ns, "sampler parked") },
+          "with no input the desktop goes idle and the gauges' thread waits for someone to come")
 
-    // Someone comes: active, the CPU file open, its gauge read.
+    // Someone comes: active, and the gauges read.
     print("qemu: sendkey shift")
-    check(within(15) { says(ns, "desktop active") && says(ns, "cpu open") }, "a key makes the desktop active and opens /proc/cpu")
+    check(within(15) { says(ns, "desktop active") && says(ns, "sampler reading") }, "a key makes the desktop active and the gauges read")
     check(within(15) { line(ns, "gauge Processor").map { $0.count == 3 && $0[2].hasSuffix("%") } ?? false },
           "the CPU gauge reads a percentage")
     check(status(ns).contains { $0.hasPrefix("gauge GPU ") } && status(ns).contains { $0.hasPrefix("gauge Memory ") }, "the GPU and Memory gauges are shown")
@@ -158,10 +163,10 @@ func composed(_ ns: Namespace, _ x: Int, _ y: Int) -> String? {
       check(false, "minimal's window in the list")
     }
 
-    // The gauges off: the CPU file closed.
+    // The gauges off: none is read.
     check(Settings.set(Settings.gauges, .bool(false), ns), "Deskbar:Gauges set off")
-    check(within(15) { says(ns, "gauges off") && says(ns, "cpu closed") && line(ns, "gauge Processor") == nil },
-          "with the gauges off, Deskbar closes /proc/cpu and shows none")
+    check(within(15) { says(ns, "gauges off") && says(ns, "sampler parked") && line(ns, "gauge Processor") == nil },
+          "with the gauges off, Deskbar reads and shows none")
     _ = Settings.set(Settings.gauges, .bool(true), ns)
 
     Process.exit(code: finish())

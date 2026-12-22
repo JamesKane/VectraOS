@@ -1,6 +1,9 @@
-# Inspector in a window: the launcher's services as its process list.
+# The Inspector (inspector(4)). Nothing serves /proc yet, so it lists the launcher's services.
 service inspector
-program athanor/inspector
+describe Inspector: lists every running program
+program inspector
+export
 stack 128
-mount /svc/windows radharc
+use windows
 launcher
+mount /lib/fonts bootfsd/lib/fonts

@@ -153,7 +153,7 @@ func entry(_ reps: [(String, String)], secret: Bool = false) throws -> ClipEntry
 
 // MARK: The windows
 
-@MainActor final class Host: NoticesHost {
+final class Host: NoticesHost {
   var dismissed: [Int] = [], pasted: [Int] = [], forgot: [Int] = []
   var cleared = 0
   func dismiss(_ id: Int) { dismissed.append(id) }
@@ -182,7 +182,6 @@ let repository = URL(filePath: #filePath).deletingLastPathComponent().deletingLa
   r.frame(FrameInput(pointerX: at.0, pointerY: at.1))
   r.frame(FrameInput(pointerX: at.0, pointerY: at.1, down: true, pressed: true))
   r.frame(FrameInput(pointerX: at.0, pointerY: at.1, released: true))
-  await r.settle()
   r.frame(FrameInput())
 }
 

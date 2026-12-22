@@ -102,7 +102,7 @@ public final class IPCDispatcher: @unchecked Sendable {
     guard let endpoint = server.connection.endpoint.take() else { throw .invalid }
     let served = serving(server, wake: wake)
     if let grant = reserved(endpoint) {
-      grant.ready = served
+      settle(grant, endpoint) { grant.ready = served }
       return served.id
     }
     do throws(Status) { _ = try listen(endpoint, IPCGrant(ready: served, more: nil)) } catch { drop(served); throw error }
@@ -141,16 +141,34 @@ public final class IPCDispatcher: @unchecked Sendable {
   }
 
   /// A connection's two ends, as `Channel.create`'s, on the dispatcher's own endpoint: `b` may only be served by this dispatcher (`add`,
-  /// `listen`), and dropped, it refuses who attaches to `a`.
+  /// `listen`). Who attaches to `a` before that waits for it. Dropped, `b` refuses who attaches from then on; `refuse` tells those who wait
+  /// too.
   public func pair() throws(Status) -> Channel.Ends {
     let grant = IPCGrant(ready: nil, more: nil)
     let a = try connect(grant)
     let b = try a.duplicate(Rights.call)
+    grant.unserved = b.raw
     pairs.withLock { all in
       all.removeAll { !Handle.isOpen(raw: $0.end) }
       all.append((b.raw, grant))
     }
     return Channel.Ends(a: a, b: b)
+  }
+
+  /// Closes a `pair`'s serving end: nothing will serve it.
+  public func refuse(_ end: consuming Handle) {
+    if let grant = reserved(end) { settle(grant, end) {} }
+  }
+
+  /// A pair's connection is served or refused on the dispatcher's thread, where its attaches come. The end stays open until then: closed, it
+  /// would refuse them.
+  func settle(_ grant: IPCGrant, _ end: consuming Handle, _ make: @escaping () -> Void) {
+    let kept = Owned(end)
+    after(1) { [self] in
+      make()
+      shared?.settled(grant)
+      _ = kept
+    }
   }
 
   /// The connection a `pair`'s serving end stands for.
@@ -166,7 +184,7 @@ public final class IPCDispatcher: @unchecked Sendable {
   @discardableResult
   public func listen(_ endpoint: consuming Handle, _ more: @escaping () -> IPCServed?) throws(Status) -> UInt64 {
     if let grant = reserved(endpoint) {
-      grant.more = more
+      settle(grant, endpoint) { grant.more = more }
       return 0
     }
     return try listen(endpoint, IPCGrant(ready: nil, more: more))

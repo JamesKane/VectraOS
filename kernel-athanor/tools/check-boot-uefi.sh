@@ -142,13 +142,13 @@ lpid=$!
 # turned into QMP events as it appears. Nothing here is timed: a command is sent when its line has been read, in order.
 pump() {
   local sock="$work/qmp.sock"
-  while in_time && ! { tr -d '\r' <"$log" | grep -q "^athanor: radharc: serving$"; }; do sleep 0.1; done
+  while in_time && ! { tr -d '\r' <"$log" | grep -q "^radharc: [0-9]*x[0-9]* on "; }; do sleep 0.1; done
   [ -S "$sock" ] || return
   mkfifo "$work/q"
   nc -U "$sock" <"$work/q" >/dev/null 2>&1 &
   exec 7>"$work/q"
   echo '{"execute":"qmp_capabilities"}' >&7
-  local seen=0 total line cmd arg key x y
+  local seen=0 total line cmd arg key held x y
   while true; do
     total=$(tr -d '\r' <"$log" | grep -c "^qemu: ")
     while [ "$seen" -lt "$total" ]; do
@@ -157,9 +157,16 @@ pump() {
       set -- ${line#qemu: }
       cmd="$1"; shift
       case "$cmd" in
-        sendkey) for key in "$@"; do
-            echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"key\",\"data\":{\"down\":true,\"key\":{\"type\":\"qcode\",\"data\":\"$key\"}}}]}}" >&7
-            echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"key\",\"data\":{\"down\":false,\"key\":{\"type\":\"qcode\",\"data\":\"$key\"}}}]}}" >&7
+        # `sendkey a ctrl-c`: each word pressed and released; one of several keys, joined by `-`, is held in that order and released in the other.
+        sendkey) for arg in "$@"; do
+            held=""
+            for key in ${arg//-/ }; do
+              held="$key $held"
+              echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"key\",\"data\":{\"down\":true,\"key\":{\"type\":\"qcode\",\"data\":\"$key\"}}}]}}" >&7
+            done
+            for key in $held; do
+              echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"key\",\"data\":{\"down\":false,\"key\":{\"type\":\"qcode\",\"data\":\"$key\"}}}]}}" >&7
+            done
           done ;;
         keydown) echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"key\",\"data\":{\"down\":true,\"key\":{\"type\":\"qcode\",\"data\":\"$1\"}}}]}}" >&7 ;;
         keyup) echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"key\",\"data\":{\"down\":false,\"key\":{\"type\":\"qcode\",\"data\":\"$1\"}}}]}}" >&7 ;;

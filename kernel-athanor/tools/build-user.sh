@@ -15,8 +15,8 @@ esac
 ipc=0; echo=0; node=0; fdio=0; devices=""
 # devices: the PCI devices' side of a program: `manager` (it holds the root lease, and hands functions out) or `driver` (it is handed them).
 case "$prog" in userboot|hwprobe|launcher) devices=manager ;; inputprobe) devices=driver ;; esac
-case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1; echo=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; plumbprobe|logprobe|bootfsd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1; fdio=1 ;; esac
-case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; launcher) mains=("$here"/../system/launch/launcher/{Main,Root}.swift) ;; inputprobe|radharc|desktop-test|taisced|fatfs|deskbar) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
+case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1; echo=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; plumbprobe|logprobe|bootfsd|vt) ipc=1; node=1; fdio=1 ;; esac
+case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; launcher) mains=("$here"/../system/launch/launcher/{Main,Root}.swift) ;; inputprobe|taisced|fatfs) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
 # A driver's parts that are a program's own files where it is built for Croi (drivers/net/rge), and the input devices' hub, radharc's.
 sys="$here/../system/sys"
 lib="$sys/backend/native"; bare="$sys/backend/bare"
@@ -44,8 +44,8 @@ fi
 # @IPCLibrary's plugin (system/ipc/macros), which CMake's vx target builds first.
 plugin="$here/../.build/debug/IPCMacros"
 plugargs=(-load-plugin-executable "$plugin#IPCMacros")
-gfx=0; case "$prog" in gfxprobe|radharc|desktop-test|console|about|inspector|preferences|guide|tracker|deskbar|vt|notices) gfx=1 ;; esac
-case "$prog" in radharc|desktop-test|taisced|fatfs|console|bootfsd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1 ;; esac
+gfx=0; case "$prog" in gfxprobe|console|vt) gfx=1 ;; esac
+case "$prog" in taisced|fatfs|console|bootfsd|vt) ipc=1; node=1 ;; esac
 # mod NAME PATH...: a module of the Swift files under each path. A file in a later path replaces one of the same name in an earlier path:
 # the original's directory comes first, then Athanor's own version of the files that reach the kernel.
 mod() {
@@ -91,25 +91,16 @@ if [ "$ipc" = 1 ]; then
   if [ "$node" = 1 ]; then
     mod Ring lib/ring/Ring
     mod Node system/node/lib
-    if [ "$prog" = radharc ] || [ "$prog" = desktop-test ] || [ "$prog" = console ] || [ "$prog" = about ] || [ "$prog" = inspector ] || [ "$prog" = preferences ] || [ "$prog" = guide ] || [ "$prog" = tracker ] || [ "$prog" = deskbar ] || [ "$prog" = vt ] || [ "$prog" = notices ]; then mod Kbdfs services/kbdfs/lib; mod InputDevice drivers/input/lib; mod Console services/console/lib; mod Fs services/fs/lib; mod Settings system/settings/lib; mod Radharc services/radharc/lib kernel-athanor/user/radharc/lib; fi
+    if [ "$prog" = console ] || [ "$prog" = vt ]; then mod Kbdfs services/kbdfs/lib; mod InputDevice drivers/input/lib; mod Console services/console/lib; mod Fs services/fs/lib; mod Settings system/settings/lib; mod Radharc services/radharc/lib; fi
     if [ "$prog" = launcher ]; then mod Launch system/launch/lib system/launch/native; fi
-    if [ "$prog" = about ]; then mod Kit ui/kit/lib; mod AboutApp shell/about/app; fi
-    if [ "$prog" = inspector ]; then mod Kit ui/kit/lib; mod InspectorApp shell/inspector/app; fi
-    if [ "$prog" = preferences ]; then mod Kit ui/kit/lib; mod PreferencesApp shell/preferences/app; fi
-    if [ "$prog" = guide ]; then mod Kit ui/kit/lib; mod Directives system/directives/lib; mod Guide system/guide/lib; mod GuideViewer shell/guide/lib; mod GuideApp shell/guide/app; fi
-    if [ "$prog" = tracker ]; then mod Kit ui/kit/lib; mod Codecs codecs/lib; mod Tracker shell/tracker/lib; mod TrackerApp shell/tracker/app; fi
-    if [ "$prog" = deskbar ]; then mod Kit ui/kit/lib; mod DeskbarApp shell/deskbar/app; fi
     if [ "$prog" = vt ]; then mod Kit ui/kit/lib; mod TerminalCore shell/vt/core; mod TerminalApp shell/vt/app; fi
-    if [ "$prog" = notices ]; then mod Kit ui/kit/lib; mod Notices shell/notices/lib; mod NoticesApp shell/notices/app; fi
     if [ "$prog" = taisced ]; then mod Fs services/fs/lib; mod Sd drivers/block/lib; fi
     if [ "$prog" = fatfs ]; then mod Sd drivers/block/lib; mod Fat32 fs/fat32/lib; mod Fat32Disk kernel-athanor/user/fat32disk; fi
     if [ "$fdio" = 1 ]; then
       [ -f "$tmp/Fs.swiftmodule" ] || mod Fs services/fs/lib
       mod FDIO system/fdio/lib system/fdio/native/Startup.swift
     fi
-    if [ "$prog" = about ] || [ "$prog" = inspector ] || [ "$prog" = preferences ] || [ "$prog" = guide ] || [ "$prog" = tracker ] || [ "$prog" = deskbar ] || [ "$prog" = vt ] || [ "$prog" = notices ]; then mod KitPlatform kernel-athanor/user/kitplatform/lib; fi
-    # desktop-test opens a Kit window through Session (the popup and resize checks).
-    if [ "$prog" = desktop-test ]; then mod Kit ui/kit/lib; mod KitPlatform kernel-athanor/user/kitplatform/lib; fi
+    if [ "$prog" = vt ]; then mod KitPlatform kernel-athanor/user/kitplatform/lib; fi
   fi
 fi
 "$tc/swiftc" "${flags[@]}" -module-name "User_${prog//-/_}" -I "$tmp" -I "$here/../crypto/accel/include" -c "${mains[@]}" -o "$tmp/main.o"

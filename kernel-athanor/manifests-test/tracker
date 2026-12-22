@@ -1,10 +1,16 @@
-# Tracker in windows: the data volume's root, and the folders and queries the plumber opens in more; started with the desktop, and again if it fails.
-# It seeds a folder, sends the plumber what Deskbar's Find and a Recent folder send, and opens a document from the folder.
+# Tracker (tracker(4)): the desktop and the folders' windows, its plumber ports, and the file chooser.
 service tracker
-program athanor/tracker
-arg test
+describe Tracker: shows your files and folders, and draws the desktop background
+group desktop
+program tracker
+env TRACKER_TEST=1
+export
 stack 256
-mount /svc/windows radharc
+launcher
+use windows
+grant windows shell
+grant windows chooser
 mount /data taisced create
-mount /svc/plumber plumber
+mount /mnt/plumb plumber
+mount /lib/fonts bootfsd/lib/fonts
 restart on-failure

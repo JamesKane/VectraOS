@@ -16,7 +16,6 @@ import Radharc
 import Settings
 import Sys
 import VX
-import VectraOSLibc
 
 func lines(_ ns: Namespace, _ path: String) -> [String] {
   (ns.readText(path) ?? "").split(separator: "\n").map(String.init)

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// bin/deskbar (deskbar(4), D114): Deskbar on croi, in full Swift, a panel
+// bin/deskbar (deskbar(4), D114): Deskbar, a panel
 // at the screen's top right sized to what it shows. It wakes only when
 // something it shows changes: each of its threads waits in one read or
 // event, for Radharc's window list (`windows`: each change, then its
 // entries), whether someone is at the desktop (`/svc/windows/idle`), the
-// CPU gauge (`/proc/cpu`, open only while someone is, so proc samples
-// nothing for an empty desk), the GPU and memory gauges (the GPU driver's `load` and `/proc/memory`, read once a second on a timed wait while someone is at the desktop),
+// gauges (the processor's load and the memory in use from the kernel's support page, and the GPU driver's `load`, read once a second
+// on a timed wait while someone is at the desktop),
 // and Deskbar's settings (a watch on /data/Settings). The launcher's apps
 // are read again with each change of the list (/svc/launcher/apps) and
 // started through its `ctl`; a window is raised, hidden, shown or closed
@@ -18,8 +18,9 @@
 // pixels), `clock X Y W H`, `apps N` (the launcher's), `menu N` (those its
 // menu lists: not a `test` app, manifest(6)), `menu open X Y W H` while
 // its menu is, in the screen's pixels, `running NAME N` an app, and `icon NAME own` or `cube` after it,
-// `desktop idle` or `active`, `cpu open` or `closed`, the gauges'
-// readings, and `wakeups N`, its loop's. With DESKBAR_TEST in its environment it logs each change.
+// `button X Y W H VectraOS`, the menu's name, `item X Y W H LABEL` for each row of an open menu,
+// `desktop idle` or `active`, the gauges'
+// readings, `wakeups N`, its loop's, and `sampler reading` or `parked`, the gauges' thread. With DESKBAR_TEST in its environment it logs each change.
 
 import DeskbarApp
 import IPC
@@ -28,11 +29,9 @@ import KitPlatform
 import Node
 import Radharc
 import Settings
-import Synchronization
 import Sys
 import UICore
 import VX
-import VectraOSLibc
 
 func fail(_ what: String) -> Never {
   print("deskbar: FAILED: \(what)")
@@ -41,23 +40,25 @@ func fail(_ what: String) -> Never {
 
 /// What the threads bring the main thread.
 final class Inbox: Sendable {
-  let list = Mutex<[WindowItem]?>(nil)
-  let spaces = Mutex<[WorkspaceItem]?>(nil)
-  let cpu = Mutex<String?>(nil)
-  let gpu = Mutex<String?>(nil)
-  let memory = Mutex<String?>(nil)
-  let idle = Mutex<Bool?>(nil)
-  let capturing = Mutex<[String]?>(nil)
-  let settings = Mutex(false)
+  let list = Locked<[WindowItem]?>(nil)
+  let spaces = Locked<[WorkspaceItem]?>(nil)
+  let cpu = Locked<String?>(nil)
+  let gpu = Locked<String?>(nil)
+  let memory = Locked<String?>(nil)
+  let idle = Locked<Bool?>(nil)
+  let capturing = Locked<[String]?>(nil)
+  let settings = Locked(false)
+  /// Whether the gauges' thread takes readings; else it waits for someone to come.
+  let sampling = Locked(false)
   /// What `status` says, made by the main thread.
-  let status = Mutex("")
+  let status = Locked("")
 }
 
 /// Reads a file answered on change (D114) for good on a thread of its own,
 /// giving each answer to `body`; ends when the file does.
 func follow(_ ns: Namespace, _ path: String, _ body: @escaping @Sendable (String) -> Void) -> Bool {
-  guard var f = try? ns.open(path) else { return false }
-  let raw = f.takeChannel().release()
+  guard let f = try? ns.open(path) else { return false }
+  let raw = f.takeConnection().takeChannel().release()
   return (try? Thread.spawn {
     var file = NodeIPC.NodeClient(channel: Handle(raw: raw))
     while let bytes = try? file.read(offset: 0, max: 256), !bytes.isEmpty {
@@ -66,83 +67,48 @@ func follow(_ ns: Namespace, _ path: String, _ body: @escaping @Sendable (String
   })?.release() != nil
 }
 
-/// /proc/cpu, open only while someone is at the desktop and the gauges are
-/// on (D114). It is opened and closed here; a thread of its own reads it
-/// while it is open, and never closes it: closing it here ends that read.
-final class CPUFile: @unchecked Sendable {
-  let ns: Namespace
-  let deliver: @Sendable (String) -> Void
-  let lock = Lock()
-  var raw: UInt32 = 0
-  var active = false
-  var on = true
-
-  init(_ ns: Namespace, deliver: @escaping @Sendable (String) -> Void) {
-    self.ns = ns
-    self.deliver = deliver
-  }
-
-  var isOpen: Bool { lock.withLock { raw != 0 } }
-
-  func set(active a: Bool? = nil, on o: Bool? = nil) {
-    lock.withLock {
-      if let a { active = a }
-      if let o { on = o }
-      let want = active && on
-      if !want, raw != 0 {
-        _ = Handle(raw: raw)  // closed: its reader's wait ends
-        raw = 0
-      } else if want, raw == 0, var f = try? ns.open("/proc/cpu") {
-        let r = f.takeChannel().release()
-        raw = r
-        let deliver = deliver
-        _ = (try? Thread.spawn {
-          var file = NodeIPC.NodeClient(channel: Handle(raw: r))
-          while let bytes = try? file.read(offset: 0, max: 64), !bytes.isEmpty {
-            deliver(String(decoding: bytes, as: UTF8.self))
-          }
-          _ = file.takeChannel().release()  // ours to close, not the reader's
-        })?.release()
-      }
-    }
-  }
-}
-
-/// The GPU's share of the last second, from two readings of the driver's `load` (`/mnt/devmgr/dev/gpu0/load`) a second
-/// apart, and the memory in use (`/proc/memory`), each second. A thread of its own waits on a bell for the first second after someone comes and for each second after, and
-/// without a wait to end for none while nobody is at the desktop or the gauges are off, so it wakes nothing then.
+/// Each second, the shares of the last second the processor's cores ran threads (the support page's busy times) and the GPU had jobs in
+/// flight (two readings of the driver's `load`, `/mnt/devmgr/dev/gpu0/load`), and the memory in use (the support page's frames). A thread
+/// of its own waits on a bell for the first second after someone comes and for each second after, and without a wait to end for none
+/// while nobody is at the desktop or the gauges are off, so it wakes nothing then.
 final class Sampler: @unchecked Sendable {
   let ns: Namespace
-  let deliver: @Sendable (_ gpu: String?, _ memory: String) -> Void
+  let deliver: @Sendable (_ cpu: String?, _ gpu: String?, _ memory: String) -> Void
   let lock = Lock()
-  let bell: UInt32
+  let bell: Counter
   var active = false
   var on = true
 
-  init?(_ ns: Namespace, deliver: @escaping @Sendable (String?, String) -> Void) {
-    guard let b = try? Counter.create(), let copy = try? b.duplicate() else { return nil }
+  init?(_ ns: Namespace, _ inbox: Inbox, deliver: @escaping @Sendable (String?, String?, String) -> Void) {
+    guard let b = try? Counter.create() else { return nil }
     self.ns = ns
     self.deliver = deliver
-    bell = copy.release()
-    let raw = b.release()
+    bell = b
     _ = try? Thread.spawn { [self] in
-      let bell = Handle(raw: raw)
-      var seen = (try? Counter.read(bell)) ?? 0
+      var seen = bell.read()
       var last: (busy: Int64, at: Int64)?
+      var ran: (busy: UInt64, at: Int64)?
       while true {
-        let (running, _) = lock.withLock { (active && on, 0) }
+        let running = lock.withLock { active && on }
+        inbox.sampling.withLock { $0 = running }
         if !running {
           last = nil
-          try? Counter.wait(bell, until: seen + 1)
+          ran = nil
+          try? bell.wait(until: seen + 1)
         } else {
           let now = Gauges.load(ns.readText("/mnt/devmgr/dev/gpu0/load") ?? "")
           var share: String?
           if let now, let was = last, let p = Gauges.share(from: was, to: now) { share = "busy \(p)\n" }
           last = now
-          deliver(share, ns.readText("/proc/memory") ?? "")
-          try? Counter.wait(bell, until: seen + 1, deadline: Clock.monotonic() + 1_000_000_000)
+          let busy = Load.busyTotal(), at = Clock.monotonic()
+          var cpu: String?
+          if let was = ran { cpu = "busy \(Load.share(busy: busy &- was.busy, over: at - was.at, cores: Load.cores))\n" }
+          ran = (busy, at)
+          let f = Load.frames
+          deliver(cpu, share, "total \(f.total * 4096)\nfree \(f.free * 4096)\n")
+          try? bell.wait(until: seen + 1, deadline: Clock.monotonic() + 1_000_000_000)
         }
-        seen = (try? Counter.read(bell)) ?? seen
+        seen = bell.read()
       }
     }.release()
   }
@@ -152,13 +118,11 @@ final class Sampler: @unchecked Sendable {
       if let a { active = a }
       if let o { on = o }
     }
-    let b = Handle(raw: bell)
-    try? Counter.add(b, 1)
-    _ = b.release()
+    try? bell.add(1)
   }
 }
 
-@MainActor final class NativeHost: DeskbarHost {
+final class NativeHost: DeskbarHost {
   let ns: Namespace
   let session: Session
   let bar: Deskbar
@@ -166,7 +130,6 @@ final class Sampler: @unchecked Sendable {
   let inbox = Inbox()
   var windows: RadharcIPC.WindowsClient?
   var panel: KitWindow?
-  var cpuFile: CPUFile?
   var sampler: Sampler?
   /// Deskbar's settings: the clock's hours, the gauges.
   var clock24 = true
@@ -277,7 +240,8 @@ final class Sampler: @unchecked Sendable {
       var shape: IconShape?
       var why = ""
       if var f = try? ns.open(path), let bytes = try? f.readAll() {
-        do throws(IconFileError) { shape = try IconShape(file: bytes) } catch { why = "\(error)" }
+        shape = try? IconShape(file: bytes)
+        why = "not an icon file"
       } else {
         why = "can't read it"
       }
@@ -293,7 +257,7 @@ final class Sampler: @unchecked Sendable {
   func readSettings() {
     clock24 = Settings.value(Settings.clock24, ns).bool ?? true
     showGauges = Settings.value(Settings.gauges, ns).bool ?? true
-    cpuFile?.set(on: showGauges)
+
     sampler?.set(on: showGauges)
     clockAt = nil  // given to Radharc again, with its hours
     say("settings clock \(clock24 ? 24 : 12) gauges \(showGauges ? "on" : "off")")
@@ -306,11 +270,11 @@ final class Sampler: @unchecked Sendable {
                   .apps: Recent.list(Recent.apps, ns)]
   }
 
-  nonisolated static func items(_ spaces: [RadharcIPC.WorkspaceInfo]) -> [WorkspaceItem] {
+  static func items(_ spaces: [RadharcIPC.WorkspaceInfo]) -> [WorkspaceItem] {
     spaces.map { WorkspaceItem(number: Int($0.number), tiled: $0.mode == .tile, current: $0.current) }
   }
 
-  nonisolated static func items(_ entries: [RadharcIPC.WindowEntry], hidden: [UInt32]) -> [WindowItem] {
+  static func items(_ entries: [RadharcIPC.WindowEntry], hidden: [UInt32]) -> [WindowItem] {
     entries.map {
       WindowItem(id: $0.id, title: $0.title, app: $0.app, focused: $0.focused, furniture: $0.desktop || $0.panel,
                  desktop: $0.desktop, hidden: hidden.contains($0.id))
@@ -365,8 +329,8 @@ final class Sampler: @unchecked Sendable {
     lines.append("desktop " + (idle ? "idle" : "active"))
     if !bar.capturing.isEmpty { lines.append("capturing " + bar.capturing.joined(separator: " ")) }
     lines.append("gauges " + (showGauges ? "on" : "off"))
-    lines.append("cpu " + (cpuFile?.isOpen == true ? "open" : "closed"))
     for g in bar.gauges { lines.append("gauge \(g.name) \(g.reading)") }
+    rows(&lines)
     let text = lines.joined(separator: "\n") + "\n"
     if testing, text != said {
       let before = said.split(separator: "\n")
@@ -375,6 +339,19 @@ final class Sampler: @unchecked Sendable {
     said = text
     let wakeups = session.wakeups
     inbox.status.withLock { $0 = text + "wakeups \(wakeups)\n" }
+  }
+
+  /// Where the menu's name is, and each row of an open menu, on the screen: from the last frame's layout.
+  func rows(_ lines: inout [String]) {
+    guard let w = panel, let p = panelAt else { return }
+    let k = Float(w.configuration?.scale ?? 120) / 120
+    for n in w.runner.ui.access where n.width > 0 && n.height > 0 {
+      let name = n.role == .menu && n.label == "VectraOS"
+      guard name || (bar.open != nil && n.role == .menuItem) else { continue }
+      let x = p.x + Int32((n.x * k).rounded()), y = p.y + Int32((n.y * k).rounded())
+      let width = Int32((n.width * k).rounded()), height = Int32((n.height * k).rounded())
+      lines.append((name ? "button" : "item") + " \(x) \(y) \(width) \(height) " + n.label)
+    }
   }
 
   /// After a frame: the panel sized to what it shows, and the clock's
@@ -401,10 +378,7 @@ final class Sampler: @unchecked Sendable {
       menu = (p.x + Int32((n.x * k).rounded()), p.y + Int32((n.y * k).rounded()), Int32((n.width * k).rounded()),
               Int32((n.height * k).rounded()))
     }
-    if menu.map({ $0 != menuAt ?? (0, 0, 0, 0) }) ?? (menuAt != nil) {
-      menuAt = menu
-      report()
-    }
+    menuAt = menu
     if let n = w.runner.ui.access.first(where: { $0.label == "Clock" }) {
       let at = (x: Int32(n.x.rounded()), y: Int32(n.y.rounded()), width: Int32(n.width.rounded()),
                 height: Int32(n.height.rounded()))
@@ -413,16 +387,14 @@ final class Sampler: @unchecked Sendable {
         session.showClock(w, x: at.x, y: at.y, width: at.width, height: at.height, hours24: clock24)
       }
     }
-    if !ready {
-      ready = true
-      report()
-    }
+    ready = true
+    report()
   }
 
   func run() throws {
     guard let cch = try? ns.connect("/svc/windows/compositor"), let wch = try? ns.connect("/svc/windows/windows"),
       let feed = try? ns.connect("/svc/windows/windows")
-    else { throw Status.notFound }
+    else { throw Status.badHandle }
     var compositor = RadharcIPC.CompositorClient(channel: cch)
     if let info = try? compositor.screen() { screen = (Int32(info.width), Int32(info.height)) }
     windows = RadharcIPC.WindowsClient(channel: wch)
@@ -454,12 +426,8 @@ final class Sampler: @unchecked Sendable {
       }
     }.release()
     // The gauges, while someone is at the desktop: the CPU's, and the GPU's share and the memory in use, sampled once a second.
-    let cpu = CPUFile(ns) { text in
-      inbox.cpu.withLock { $0 = text }
-      wake()
-    }
-    cpuFile = cpu
-    let sampler = Sampler(ns) { gpu, memory in
+    let sampler = Sampler(ns, inbox) { cpu, gpu, memory in
+      if let cpu { inbox.cpu.withLock { $0 = cpu } }
       if let gpu { inbox.gpu.withLock { $0 = gpu } }
       inbox.memory.withLock { $0 = memory }
       wake()
@@ -467,7 +435,7 @@ final class Sampler: @unchecked Sendable {
     self.sampler = sampler
     _ = follow(ns, "/svc/windows/idle") { text in
       let idle = text.hasPrefix("idle")
-      cpu.set(active: !idle)
+
       sampler?.set(active: !idle)
       inbox.idle.withLock { $0 = idle }
       wake()
@@ -480,7 +448,7 @@ final class Sampler: @unchecked Sendable {
     // Deskbar's settings, at start and as they change.
     readSettings()
     if let watch = Settings.watch(ns) {
-      let raw = watch.takeChannel().release()
+      let raw = watch.takeConnection().takeChannel().release()
       _ = try Thread.spawn {
         var w = NodeIPC.NodeClient(channel: Handle(raw: raw))
         while let e = try? w.nextEvent() {
@@ -494,19 +462,20 @@ final class Sampler: @unchecked Sendable {
 }
 
 @main struct DeskbarMain {
-  @MainActor static func main() async {
+  static func main() {
     let start = Startup.current
     guard let ns = processNamespace() else { fail("no namespace") }
-    let session: Session
-    do { session = try Session() } catch { fail("no session: \(error)") }
+    guard let session = try? Session() else { fail("no session") }
     session.appName = "Deskbar"
     let host = NativeHost(ns: ns, session: session, testing: ns.getenv("DESKBAR_TEST") != nil)
     // Its tree: `status`, for its test and for rc.
     if let export = start.export(), let dispatcher = try? IPCDispatcher() {
       let tree = NodeTree(dispatcher: dispatcher)
       let inbox = host.inbox
-      tree.text("status", read: { inbox.status.withLock { $0 } })
-      if (try? tree.serve(export)) != nil { _ = try? Thread.spawn { try? dispatcher.run() }.release() }
+      tree.text("status", read: {
+        inbox.status.withLock { $0 } + (inbox.sampling.withLock { $0 } ? "sampler reading\n" : "sampler parked\n")
+      })
+      if (try? tree.serve(export)) != nil { _ = try? Thread.spawn { dispatcher.run() }.release() }
     }
     session.beforeFrame = { _ in host.refresh() }
     // (A wake that draws nothing still counts in `status`.)
@@ -515,8 +484,8 @@ final class Sampler: @unchecked Sendable {
       host.fit(w)
       return false
     }
-    do { try host.run() } catch { fail("can't start: \(error)") }
-    await session.run()
+    guard (try? host.run()) != nil else { fail("can't start") }
+    session.run()
     print("deskbar: ended")
     Process.exit(code: 0)
   }

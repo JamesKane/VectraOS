@@ -41,7 +41,20 @@ public final class Feed: Sendable {
 
   /// Waits for the channel's changes, or the poll's end.
   static func wait(_ h: borrowing Handle) {
+#if hasFeature(Embedded)
     _ = try? Signal.wait(h, mask: 1, deadline: UInt64(Clock.monotonic()) + poll)
+#else
+    _ = try? h.wait(for: Signals.readable | Signals.peerClosed, deadline: Clock.monotonic() + Int64(poll))
+#endif
+  }
+
+  /// What a feed that can't watch its folder fails with.
+  static var refused: Status {
+#if hasFeature(Embedded)
+    .invalid
+#else
+    .invalidArgs
+#endif
   }
 
   /// Stops the thread (its channel closes with it).
@@ -59,10 +72,10 @@ public final class Feed: Sendable {
     let feed = try Feed()
     // Watching from now (before the thread runs: a change made meanwhile
     // would be missed), the watch handed to the thread with its volume.
-    guard let watch = try? volume.watch(path) else { throw .invalid }
-    let handed = Handed((volume, WatchBox(watch)))
+    guard let watch = try? volume.watch(path) else { throw refused }
+    let handed = Handed((volume, WatchBox(watch))), shown = Handed(window)
     _ = try Thread.spawn {
-      guard let (v, box) = handed.take(), var watch = box.take() else { return }
+      guard let (v, box) = handed.take(), var watch = box.take(), let window = shown.take() else { return }
       _ = v
       while !feed.stopping.withLock({ $0 }) {
         watch.withChannel { h in Feed.wait(h) }
@@ -82,9 +95,9 @@ public final class Feed: Sendable {
     -> Feed
   {
     let feed = try Feed()
-    let handed = Handed(volume)
+    let handed = Handed(volume), shown = Handed(window)
     _ = try Thread.spawn {
-      guard let v = handed.take() else { return }
+      guard let v = handed.take(), let window = shown.take() else { return }
       var generation: UInt64 = 0
       var live: Volume.LiveQuery? = nil
       while !feed.stopping.withLock({ $0 }) {

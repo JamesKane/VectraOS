@@ -1,0 +1,8 @@
+# master-stack's next version: an app, which the workspaces test starts beside the running one, whose place it takes.
+service master-stack-next
+program master-stack
+stack 128
+use windows
+grant windows layout
+app Layout
+test

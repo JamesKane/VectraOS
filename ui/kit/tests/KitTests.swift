@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // Kit (kit(2)): an app's body built each frame from its model; bindings
-// writing back; a closure button; actions declared once with async
-// handlers (one at a time, a frame asked for when one ends); views keyed
+// writing back; a closure button; actions declared once with
+// handlers (run where they are called, a frame asked for when one ends); views keyed
 // by place or by `.id`; the sample drawn as recorded.
 
 #if canImport(FoundationEssentials)
@@ -17,28 +17,25 @@ import OpenType
 import Testing
 import TextLayout
 
-@MainActor final class Songs: App {
+final class Songs: App {
   var query = ""
   var selection: Int? = nil
   var names = ["Teardrop", "Glory Box", "Overcome"]
   var added = 0
   var saves = 0
   var showBanner = false
-  var gate: CheckedContinuation<Void, Never>?
 
   var title: String { "Songs" }
   var actions: [ActionHandler] {
     [ActionHandler(Action("file.save", label: "Save", key: KeyPress(.character(0x73), control: true))) { [self] _ in
-       // Held open until the test lets it finish.
-       await withCheckedContinuation { gate = $0 }
        saves += 1
      }]
   }
   var body: Group {
     MenuBar([MenuSpec("File", ["file.save"])])
     if showBanner { Text("Saved", class: "note") }
-    TextField("Query", text: Binding(self, \.query), width: .pixels(200)).id("query")
-    List("Results", count: names.count, widths: [200], selection: Binding(self, \.selection)) { [names] in [names[$0]] }
+    TextField("Query", text: Binding(get: { [self] in query }, set: { [self] in query = $0 }), width: .pixels(200)).id("query")
+    List("Results", count: names.count, widths: [200], selection: Binding(get: { [self] in selection }, set: { [self] in selection = $0 })) { [names] in [names[$0]] }
     HStack {
       Button(action: "file.save")
       Button("Add") { [self] in
@@ -94,7 +91,7 @@ func shipped(_ name: String) throws -> Theme {
   #expect(app.added == 1 && app.names.last == "New 1")
 }
 
-@MainActor @Test func anAsyncActionRunsOneAtATime() async {
+@MainActor @Test func anActionsHandlerRunsToItsEnd() {
   let app = Songs()
   let r = kit(app)
   var woken = 0
@@ -102,24 +99,9 @@ func shipped(_ name: String) throws -> Theme {
   r.frame(FrameInput())
   let save = KeyPress(.character(0x73), control: true)
   r.frame(FrameInput(keys: [save]))
-  await Task.yield()
-  #expect(r.running == ["file.save"] && app.saves == 0)
-  // A second Save waits for the first.
+  #expect(app.saves == 1 && r.running.isEmpty && r.wantsFrame && woken == 1)
   r.frame(FrameInput(keys: [save]))
-  // (Until the handler holding the gate has reached it.)
-  func held() async -> CheckedContinuation<Void, Never>? {
-    for _ in 0..<1000 where app.gate == nil { await Task.yield() }
-    defer { app.gate = nil }
-    return app.gate
-  }
-  let first = await held()
-  #expect(first != nil)
-  first?.resume()
-  let second = await held()
-  #expect(app.saves == 1 && r.running == ["file.save"] && r.wantsFrame && woken == 1 && second != nil)
-  second?.resume()
-  await r.settle()
-  #expect(app.saves == 2 && r.running.isEmpty)
+  #expect(app.saves == 2 && r.running.isEmpty && woken == 2)
 }
 
 @MainActor @Test func anIdKeepsAViewsStateWhenOthersComeAndGo() {
@@ -192,7 +174,7 @@ struct Routable: View {
   func build(_ c: inout BuildContext, id: String) { c.ui.contextMenu("any", items: []) }
 }
 
-@MainActor final class Notes: App {
+final class Notes: App {
   var title: String { "Notes" }
   var actions: [ActionHandler] { [] }
   var body: Group { Routable() }
@@ -220,7 +202,7 @@ struct Routable: View {
 
 /// A window whose content doesn't fit scrolls, with bars (M6l): nothing is
 /// out of reach without a resize; one whose content fits shows none.
-@MainActor final class Tall: App {
+final class Tall: App {
   var rows = 40
   var title: String { "Tall" }
   var actions: [ActionHandler] { [] }

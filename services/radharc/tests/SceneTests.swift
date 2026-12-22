@@ -445,6 +445,15 @@ import Testing
   #expect(p.contains { if case .configure(let id, 16, 12, _, _) = $0 { id == v.id } else { false } })
   #expect(s.screenRect(v) == Rect(x: 150, y: 120, width: 16, height: 12))
   #expect(s.placeEmbedding(host: host.id, id: 9, area: Rect(x: 0, y: 0, width: 5, height: 5)) == nil)
+  // Shown already, no other embedding takes it; let go, it is embedded again.
+  let (rival, _) = s.open(title: "rival", width: 60, height: 60)
+  #expect(s.embed(host: rival.id, view: v.id, id: 1, area: Rect(x: 0, y: 0, width: 5, height: 5)) == nil)
+  #expect(s.embed(host: host.id, view: v.id, id: 9, area: Rect(x: 0, y: 0, width: 5, height: 5)) == nil)
+  #expect(v.embedding?.host == host.id && v.embedding?.id == 7)
+  s.unembed(host: host.id, id: 7)
+  #expect(s.embed(host: rival.id, view: v.id, id: 1, area: Rect(x: 0, y: 0, width: 5, height: 5)) != nil)
+  _ = s.close(rival.id)
+  #expect(s.embed(host: host.id, view: v.id, id: 7, area: Rect(x: 0, y: 0, width: 16, height: 12)) != nil)
   // Gone: its host hears; the host gone, it's shown nowhere.
   let (w, _) = s.openView(title: "other", width: 10, height: 10)
   _ = s.embed(host: host.id, view: w.id, id: 8, area: Rect(x: 0, y: 0, width: 10, height: 10))

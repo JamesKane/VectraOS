@@ -129,6 +129,25 @@ enum SysSuite {
         check(ns.readText("/here/a/say") == "nothing", "a read")
         check(ns.writeText("/here/a/say", "something") && ns.readText("/here/a/say") == "something", "a write")
         check(ns.readText("/here/b") == nil, "a name that isn't there")
+        // A connection nothing serves yet: its client waits until something does, or it is refused.
+        for served in [true, false] {
+            let later = try dispatcher.pair()
+            let there = Namespace()
+            check((try? there.mount(later.a, at: "/later")) != nil, "a mount of what isn't served yet")
+            let heard = Locked<String?>("waiting")
+            let done = try Signal.create()
+            let doneRaw = done.raw
+            _ = try Thread.spawn {
+                let text = there.readText("/later/a/say")
+                heard.withLock { $0 = text }
+                _ = sys(Call.signalRaise, doneRaw, 1)
+            }
+            sleep(until: Clock.monotonic() + 50_000_000)
+            check(heard.withLock { $0 } == "waiting", "its client waits")
+            if served { try tree.serve(later.b) } else { dispatcher.refuse(later.b) }
+            _ = try Signal.wait(done, mask: 1)
+            check(heard.withLock { $0 } == (served ? "something" : nil), served ? "and is answered once it is served" : "and hears it refused")
+        }
     }
 
     /// The other service's tree, through the namespace the launcher gave.

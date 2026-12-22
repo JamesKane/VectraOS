@@ -65,8 +65,8 @@ func addImage(_ window: inout RadharcIPC.WindowClient, id: UInt32, width: Int, h
 }
 
 func run(_ started: Startup) throws(Status) {
-  let ns: Namespace
-  do throws(NamespaceError) { ns = try Namespace(started) } catch { Process.fail("desktop-test: FAILED: no namespace") }
+  // The process's one namespace: Kit and the SDK, which the checks use too, find it there.
+  guard let ns = Namespace.process else { Process.fail("desktop-test: FAILED: no namespace") }
   if started.args.count > 1, started.args[1] == "apps" { appsChecks(ns) }
   // The system log's window opens first (it serves only once open), so that this one is the one that has focus.
   _ = until { holds(ns.readText("/mnt/console/status") ?? "", "grid ") }
@@ -152,6 +152,7 @@ func run(_ started: Startup) throws(Status) {
   floodChecks(ns, &compositor)
   deafChecks(ns, &compositor)
   resizableImageChecks(&compositor)
+  viewChecks(ns, &compositor)
   let scr = (width: Int(screen?.width ?? 640), height: Int(screen?.height ?? 480))
   let theme = themeChecks(ns, screen: scr)
   scaleChecks(ns, &compositor, theme: theme, screen: scr)
@@ -161,13 +162,11 @@ func run(_ started: Startup) throws(Status) {
   Process.exit(code: failures == 0 ? 0 : 1)
 }
 
-@_cdecl("user_main")
-public func userMain(_ startup: UInt64, _ unused: UInt64) {
-  do {
-    let started = try Startup.run(at: startup)
-    try run(started)
-  } catch { Process.exit(code: 0xe000 | UInt64(error.rawValue)) }
-  Process.exit(code: 0)
+@main struct DesktopTest {
+  static func main() {
+    do throws(Status) { try run(Startup.current) } catch { Process.exit(code: 0xe000 | UInt64(error.rawValue)) }
+    Process.exit(code: 0)
+  }
 }
 
 /// The client end of a window the compositor opened: its session attached to the window's capability. `input` and `doorbell` get the

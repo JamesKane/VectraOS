@@ -1,0 +1,10 @@
+# The workspaces' test: twenty windows tiled by master-stack and put back by chords, chords' grant answered on the trusted prompt and revoked,
+# master-stack killed and back, and an app's frame kept for its next window.
+service workspaces-test
+program workspaces-test
+stack 128
+until
+use windows
+grant windows manage
+launcher
+mount /data taisced create

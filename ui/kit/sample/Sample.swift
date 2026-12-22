@@ -65,7 +65,7 @@ public enum KitSample {
   /// in `theme` and `fonts`: the desk, the window's chrome, and the app's
   /// frame after a few frames of input (Tab to the query, the end of it, a
   /// word typed).
-  @MainActor public static func render(width: Int, height: Int, theme: Theme, fonts: Fonts) -> Canvas {
+  public static func render(width: Int, height: Int, theme: Theme, fonts: Fonts) -> Canvas {
     var chrome = Painter(theme: theme, fonts: fonts, cache: GlyphCache(coverageSize: 1024, fieldSize: 256))
     let w = Float(width), h = Float(height)
     let (ww, wh) = (min(w - 80, 1000), min(h - 120, 520))

@@ -807,8 +807,14 @@ public final class Scene {
 
   /// Window `host` shows view `view` as its embedding `id` at `area` (in
   /// its content); a configure for the area's size if it changed. nil if
-  /// either isn't there, or `view` isn't a view.
+  /// either isn't there, `view` isn't a view, or a window shows it already
+  /// (its token may have been copied: the first to embed it keeps it).
   public func embed(host: UInt32, view: UInt32, id: UInt32, area: Rect) -> [SceneEffect]? {
+    guard let v = window(view), v.embedding == nil else { return nil }
+    return place(host: host, view: view, id: id, area: area)
+  }
+
+  private func place(host: UInt32, view: UInt32, id: UInt32, area: Rect) -> [SceneEffect]? {
     guard let h = window(host), !h.isView, let v = window(view), v.isView else { return nil }
     if let r = screenRect(v) { add(damage: r) }
     // Another view embedded as `id` is replaced.
@@ -831,7 +837,7 @@ public final class Scene {
   /// Window `host`'s embedding `id` to `area`; nil if it has none.
   public func placeEmbedding(host: UInt32, id: UInt32, area: Rect) -> [SceneEffect]? {
     guard let v = windows.first(where: { $0.embedding?.host == host && $0.embedding?.id == id }) else { return nil }
-    return embed(host: host, view: v.id, id: id, area: area)
+    return place(host: host, view: v.id, id: id, area: area)
   }
 
   /// Window `host` stops showing its embedding `id`.

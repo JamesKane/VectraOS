@@ -1,6 +1,10 @@
-# The manual in a window: the pages the apps image carries under /bootfs/lib/man.
+# guide (guide(4)): the manual as hypertext: the pages the apps image carries.
 service guide
-program athanor/guide
+describe Guide: reads the manual as linked pages
+program guide
+export
 stack 128
-mount /svc/windows radharc
-mount /bootfs bootfsd
+use windows
+mount /lib/man bootfsd/lib/man
+mount /lib/fonts bootfsd/lib/fonts
+mount /mnt/plumb plumber
