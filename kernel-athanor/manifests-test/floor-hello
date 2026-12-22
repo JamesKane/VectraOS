@@ -1,0 +1,4 @@
+# A C program on the floor and its libc (user/tier1/floor-hello.c), a static PIE.
+service floor-hello
+program bin/floor-hello
+until

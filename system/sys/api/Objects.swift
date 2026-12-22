@@ -64,6 +64,15 @@ public enum Memory {
         return Handle(raw: r.r1)
     }
 
+    /// A Memory of `pages` physically contiguous pages, zeroed, for the device behind `stream` (its handle needs MANAGE): the first page's address is
+    /// a multiple of 2^`alignLog2` bytes (0: a page). It comes from the pool the kernel set aside at boot, `noMemory` when that has no such run.
+    /// `Stream.attach` then gives the pages' device addresses.
+    public static func contiguous(pages: UInt64, alignLog2: UInt64 = 0, stream: borrowing Handle) throws(Status) -> Handle {
+        let r = sys(Call.memCreate, pages, 1 << 4, 0, 0, stream.raw, alignLog2)
+        try r.check()
+        return Handle(raw: r.r1)
+    }
+
     /// Maps `length` bytes of `memory` from `offset` into this domain, anywhere; the address.
     public static func map(_ memory: borrowing Handle, offset: UInt64 = 0, length: UInt64, _ prot: UInt64) throws(Status) -> UInt64 {
         let r = sys(Call.vmMap, Process.own, memory.raw, offset, length, 0, prot)

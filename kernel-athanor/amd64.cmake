@@ -132,6 +132,9 @@ list(APPEND ATHANOR_SLOTS_ENTRIES athanor/manifests/linkd=${CMAKE_CURRENT_SOURCE
 athanor_variant(slots ${ATHANOR_ELF} "${ATHANOR_SLOTS_ENTRIES}" ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/slots-base ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/linkd-slots ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/fatfs-boot ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/autocommit ${CMAKE_BINARY_DIR}/athanor-cmdline)
 
 find_program(ATHANOR_QEMU qemu-system-x86_64)
+# Programs in the form the system's have (cmake/CroiUser.cmake), and the floor variant that runs them.
+set(ATHANOR_KERNEL_IMAGE ${ATHANOR_ELF})
+include(${CMAKE_CURRENT_LIST_DIR}/programs.cmake)
 if(ATHANOR_QEMU)
   set(_boot ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh)
   set(_env ATHANOR_ARCH=amd64)
@@ -140,6 +143,7 @@ if(ATHANOR_QEMU)
                    "^athanor: platform from the loader's handoff: uart 0x0*3f8, 4 cores listed, TSC [0-9]+ Hz$"
                    "^athanor: free RAM [0-9]+ MiB in [0-9]+ ranges .*, kernel layout ok$"
                    "^athanor: frame table: [0-9]+ frames, [0-9]+ free, [0-9]+ reserved, table [0-9]+ bytes at 0x[0-9a-f]+, 256 frames taken, dirtied, freed, taken zeroed and freed, balanced$"
+                   "^athanor: contiguous pool: [1-9][0-9]+ frames at 0x[0-9a-f]+$"
                    "^athanor: lapic: 1 interrupt held in service, 1 ended at start, 0 after$"
                    "^athanor: EL0 ABI test: 17 of 17 checks passed$"
                    "^athanor: EL0 address space: 7 of 7 checks passed$"
@@ -172,6 +176,7 @@ if(ATHANOR_QEMU)
                    "^athanor: hwprobe: edu.s interrupt came as a Line event twice, with its time$"
                    "^athanor: hwprobe: edu moved 64 bytes through a Stream to its buffer and back$"
                    "^athanor: power off: PM1a control port 0x0*604, value 0x0*2000$"
+                   "^athanor: hwprobe: contiguous memory: 5 aligned pages in one zeroed run, refused what the pool has not, and the run made again once let go$"
                    "^athanor: hwprobe: STEER moved edu.s wired line from core [0-9]+ to core [0-9]+, where it was then taken$"
                    "^athanor: hwprobe: a Trap asked firmware for its version and was refused a reset and an off$" "^athanor: hwprobe: a resizable Memory was not shrunk while a Stream held its pages, and was after$"
                    "^athanor: hwprobe: edu.s MSI came twice as a message Line.s event, on core [0-9]+, where the kernel steered it$"

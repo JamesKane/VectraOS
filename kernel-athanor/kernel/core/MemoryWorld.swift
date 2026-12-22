@@ -14,6 +14,11 @@ enum CoreFrames: MemWorld {
         Crucible.writeWord(FrameTable.recordAddress(p), one)                      // one referrer
         return UInt32(truncatingIfNeeded: p >> 12)
     }
+    /// A frame of the contiguous pool's, just allocated: one referrer.
+    static func adopt(_ pa: UInt64) -> UInt32 {
+        Crucible.writeWord(FrameTable.recordAddress(pa), one)
+        return UInt32(truncatingIfNeeded: pa >> 12)
+    }
     static func sharers(_ f: UInt32) -> UInt64 { unsafe NativeWorld.load(word(f), .acquire) >> 32 }
     static func addSharer(_ f: UInt32) { _ = unsafe NativeWorld.fetchAdd(word(f), one, .relaxed) }
     static func dropSharer(_ f: UInt32) -> Bool { unsafe NativeWorld.fetchAdd(word(f), 0 &- one, .acqRel) >> 32 == 1 }

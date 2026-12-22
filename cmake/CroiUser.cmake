@@ -54,16 +54,17 @@ function(croi_user_binary output)
 endfunction()
 
 # User programs (K8a): ELF executables linked at 0x1000000 with the floor
-# (system/sys/floor, D49: entry and processargs, stdout over debuglog, the
+# (system/sys/floor, D49: entry and the startup block, stdout to the console, the
 # heap, threads' blocks and TLS; lib/rt's stack guard and 128-bit
 # division) and the libc (system/libc: mem*, stdio, pthreads), from C
-# and/or Embedded Swift sources. The kernel loads them
-# (ProgramLoader), userboot from bootfs (K8b).
+# and/or Embedded Swift sources. The launcher loads them (user/lib/loader),
+# which takes PIEs: a user program's addresses start at 128 GiB.
 set(CROI_FLOOR_DIR ${PROJECT_SOURCE_DIR}/system/sys/floor)
 set(CROI_USER_COMMON_CFLAGS --target=${CROI_CLANG_TRIPLE} ${CROI_USER_CFLAGS} -std=c23 -O2 -ffreestanding
     -fno-omit-frame-pointer -ffunction-sections -fdata-sections -fno-pic -fno-pie
     -I${PROJECT_SOURCE_DIR}/user/include -I${PROJECT_SOURCE_DIR}/system/libc/include
-    -I${PROJECT_SOURCE_DIR}/kernel/include -I${CROI_FLOOR_DIR}/include -I${PROJECT_SOURCE_DIR}/lib/ring)
+    -I${PROJECT_SOURCE_DIR}/kernel/include
+               -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include -I${CROI_FLOOR_DIR}/include -I${PROJECT_SOURCE_DIR}/lib/ring)
 
 # croi_user_floor(): builds the floor and the libc once per tree:
 # ${CROI_USER_FLOOR} (libfloor.a) and ${CROI_USER_LIBC} (libc.a, its
@@ -78,7 +79,6 @@ function(croi_user_floor)
   set(_libc ${PROJECT_SOURCE_DIR}/system/libc)
   set(_c_sources
     ${CROI_FLOOR_DIR}/runtime.c
-    ${CROI_FLOOR_DIR}/stdio.c
     ${PROJECT_SOURCE_DIR}/lib/rt/int128.c
     ${PROJECT_SOURCE_DIR}/lib/rt/stack_protector.c)
   set(_entry ${CROI_FLOOR_DIR}/entry/${CROI_ARCH}.S)
@@ -113,7 +113,7 @@ function(croi_user_floor)
   # The libc: PIE code, its module beside the floor's.
   set(_xcc)
   foreach(_f ${CROI_USER_CFLAGS} -fPIE -std=c23 -fno-omit-frame-pointer -I${_libc}/native/include
-             -I${_libc}/pthread/c/include -I${PROJECT_SOURCE_DIR}/user/include -I${PROJECT_SOURCE_DIR}/kernel/include
+             -I${_libc}/pthread/c/include -I${PROJECT_SOURCE_DIR}/user/include -I${PROJECT_SOURCE_DIR}/kernel/include -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include
              -I${CROI_FLOOR_DIR}/include)
     list(APPEND _xcc -Xcc ${_f})
   endforeach()
@@ -159,7 +159,8 @@ function(croi_user_floor)
     endforeach()
     set(_xcc)
     foreach(_f ${CROI_USER_CFLAGS} ${_code} -std=c23 -fno-omit-frame-pointer -I${_libc}/native/include -I${PROJECT_SOURCE_DIR}/user/include
-               -I${PROJECT_SOURCE_DIR}/kernel/include -I${CROI_FLOOR_DIR}/include)
+               -I${PROJECT_SOURCE_DIR}/kernel/include
+               -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include -I${CROI_FLOOR_DIR}/include)
       list(APPEND _xcc -Xcc ${_f})
     endforeach()
     list(APPEND _commands COMMAND ${_swiftc} ${_xcc} -module-name Floor ${_module}
@@ -181,7 +182,8 @@ function(croi_user_floor)
   # The pthreads, over the floor; then libc.a.
   set(_xcc)
   foreach(_f ${CROI_USER_CFLAGS} -fPIE -std=c23 -fno-omit-frame-pointer -I${_libc}/pthread/c/include -I${_libc}/native/include
-             -I${PROJECT_SOURCE_DIR}/user/include -I${PROJECT_SOURCE_DIR}/kernel/include -I${CROI_FLOOR_DIR}/include)
+             -I${PROJECT_SOURCE_DIR}/user/include -I${PROJECT_SOURCE_DIR}/kernel/include
+               -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include -I${CROI_FLOOR_DIR}/include)
     list(APPEND _xcc -Xcc ${_f})
   endforeach()
   add_custom_command(OUTPUT ${_dir}/libc.a
@@ -196,7 +198,7 @@ function(croi_user_floor)
 endfunction()
 
 #   croi_user_program(<out.elf> [PIE] [EXPORT_DYNAMIC] [SYS] [IPC] [SOURCES <c>...] [SWIFT <swift>...]
-#                     [INCLUDES <dir>...] [STACK <bytes>] [NEEDS <lib.so>...])
+#                     [INCLUDES <dir>...] [STACK <bytes>] [NEEDS <lib.so>...] [LIBS <lib.a>...])
 # SYS: the program imports Sys (croi_user_sys). IPC: it declares an
 # @IPCLibrary (the macro's plugin, CROI_IPC_PLUGIN) or its C includes
 # td_wire.h. INCLUDES: more header directories, for C and Swift's clang.
@@ -205,8 +207,10 @@ endfunction()
 # runs (D124); it exports its runtime, as EXPORT_DYNAMIC does, and has no
 # interpreter. A note of their build IDs (vx library-note) is linked in,
 # so the starter refuses a library from another build.
+# LIBS: archives linked after the libc (compiler-rt's builtins, for a C
+# program whose long double arithmetic is calls).
 function(croi_user_program output)
-  cmake_parse_arguments(U "PIE;EXPORT_DYNAMIC;SYS;IPC" "STACK" "SOURCES;SWIFT;INCLUDES;NEEDS" ${ARGN})
+  cmake_parse_arguments(U "PIE;EXPORT_DYNAMIC;SYS;IPC" "STACK" "SOURCES;SWIFT;INCLUDES;NEEDS;LIBS" ${ARGN})
   # PIE: a static PIE (K11b), linked at 0, loaded at a random base by
   # croi's loaders, which apply its R_*_RELATIVE relocations.
   set(_cpie)
@@ -291,7 +295,8 @@ function(croi_user_program output)
     set(_xcc)
     foreach(_f ${CROI_USER_CFLAGS} ${_cpie} -std=c23 -fno-omit-frame-pointer -I${PROJECT_SOURCE_DIR}/user/include
                -I${PROJECT_SOURCE_DIR}/system/libc/include
-               -I${PROJECT_SOURCE_DIR}/kernel/include -I${CROI_FLOOR_DIR}/include ${_includes})
+               -I${PROJECT_SOURCE_DIR}/kernel/include
+               -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include -I${CROI_FLOOR_DIR}/include ${_includes})
       list(APPEND _xcc -Xcc ${_f})
     endforeach()
     list(APPEND _commands COMMAND ${CMAKE_Swift_COMPILER} -target ${CROI_SWIFT_TRIPLE}
@@ -307,7 +312,7 @@ function(croi_user_program output)
     ${_dynamic_commands}
     COMMAND ${CMAKE_LINKER} ${_link} -e _start -zseparate-loadable-segments
             -zmax-page-size=4096 -znoexecstack -zstack-size=${U_STACK} --gc-sections --build-id=sha1
-            ${_objects} ${_sys_libs} ${_whole} ${_runtime} ${CROI_USER_LIBC} ${_whole_end} ${_dynamic_inputs}
+            ${_objects} ${_sys_libs} ${_whole} ${_runtime} ${CROI_USER_LIBC} ${_whole_end} ${_dynamic_inputs} ${U_LIBS}
             -o ${output}
     DEPENDS ${U_SOURCES} ${U_SWIFT} ${_sys_libs} ${_runtime} ${CROI_USER_LIBC} ${_ipc_depends} ${U_NEEDS} ${_note_depends}
             ${PROJECT_SOURCE_DIR}/user/include/module.modulemap
@@ -367,7 +372,8 @@ function(croi_user_library output)
     set(_xcc)
     foreach(_f ${CROI_USER_CFLAGS} -fPIC -ftls-model=initial-exec -std=c23 -fno-omit-frame-pointer
                -I${PROJECT_SOURCE_DIR}/user/include -I${PROJECT_SOURCE_DIR}/system/libc/include
-               -I${PROJECT_SOURCE_DIR}/kernel/include -I${CROI_FLOOR_DIR}/include)
+               -I${PROJECT_SOURCE_DIR}/kernel/include
+               -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include -I${CROI_FLOOR_DIR}/include)
       list(APPEND _xcc -Xcc ${_f})
     endforeach()
     list(APPEND _commands COMMAND ${CMAKE_Swift_COMPILER} -target ${CROI_SWIFT_TRIPLE}
@@ -428,7 +434,8 @@ function(croi_user_sys)
   set(_xcc)
   foreach(_f ${CROI_USER_CFLAGS} -fPIE -std=c23 -fno-omit-frame-pointer -I${PROJECT_SOURCE_DIR}/user/include
              -I${PROJECT_SOURCE_DIR}/system/libc/include
-             -I${PROJECT_SOURCE_DIR}/kernel/include -I${CROI_FLOOR_DIR}/include
+             -I${PROJECT_SOURCE_DIR}/kernel/include
+               -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include -I${CROI_FLOOR_DIR}/include
              -I${PROJECT_SOURCE_DIR}/system/trace/c/include -I${PROJECT_SOURCE_DIR}/crypto/accel/include)
     list(APPEND _xcc -Xcc ${_f})
   endforeach()
@@ -436,7 +443,7 @@ function(croi_user_sys)
       -enable-experimental-feature Lifetimes -parse-as-library -strict-memory-safety -Werror StrictMemorySafety
       -wmo -Osize -Xfrontend -function-sections ${CROI_DEBUG_SWIFT} -I ${_dir} ${_xcc})
   set(_abi ${_sys}/abi/Values.swift)
-  set(_loader ${PROJECT_SOURCE_DIR}/lib/elf/Elf/ElfImage.swift ${PROJECT_SOURCE_DIR}/user/lib/loader/Bootfs.swift
+  set(_loader ${PROJECT_SOURCE_DIR}/lib/elf/Elf/ElfImage.swift
       ${PROJECT_SOURCE_DIR}/user/lib/loader/Segments.swift ${PROJECT_SOURCE_DIR}/user/lib/loader/Program.swift
       ${PROJECT_SOURCE_DIR}/system/ld/lib/Dynamic.swift ${PROJECT_SOURCE_DIR}/system/ld/lib/Link.swift
       ${PROJECT_SOURCE_DIR}/user/lib/loader/Linked.swift)

@@ -4,19 +4,20 @@
 // pthreads serve tier 1's full Swift as well as tier 0 (the hosted build's
 // is Sys's, platform/hosted).
 
-import CroiSyscall
 import Floor
 import TDNative
 
 enum Platform {
-  static let forever = Int64.max  // croi's ZX_TIME_INFINITE: no timer at all
+  /// A thread's handle (0: none).
+  typealias ThreadHandle = UInt64
+  static let forever = Int64.max  // no deadline
   static func monotonic() -> Int64 { Runtime.monotonic() }
   static func realtime() -> Int64 { td_utc_now() }
 
   /// Sleeps while *p == current, until a wake or `deadline`; false if the
   /// deadline passed.
   static func futexWait(_ p: UnsafeMutablePointer<UInt32>, _ current: UInt32, _ deadline: Int64) -> Bool {
-    unsafe td_futex_wait(p, current, deadline) != CROI_ERR_TIMED_OUT
+    unsafe td_futex_wait(p, current, deadline) != TD_TIMED_OUT
   }
   static func futexWake(_ p: UnsafeMutablePointer<UInt32>, _ count: Int) {
     _ = unsafe td_futex_wake(p, UInt32(truncatingIfNeeded: count))
@@ -32,22 +33,22 @@ enum Platform {
   static func release(_ p: UnsafeMutableRawPointer) { unsafe free(p) }
 
   /// entry(arg) on a new thread: its handle and stack, or nil.
-  static func start(_ entry: @convention(c) (UInt) -> Void, _ arg: UInt, stackSize: Int) -> (handle: UInt32, stack: UInt)? {
+  static func start(_ entry: @convention(c) (UInt) -> Void, _ arg: UInt, stackSize: Int) -> (handle: ThreadHandle, stack: UInt)? {
     FloorThreads.start(entry, arg, stackSize: stackSize).map { ($0.thread, $0.stack) }
   }
   /// Waits for the thread to end, then frees its stack and handle.
-  static func join(_ handle: UInt32, _ stack: UInt, stackSize: Int) {
-    FloorThreads.waitEnded(handle)
+  static func join(_ handle: ThreadHandle, _ stack: UInt, stackSize: Int) {
+    FloorThreads.waitEnded(stack, stackSize: stackSize)
     FloorThreads.unmapStack(stack, stackSize: stackSize)
     FloorThreads.close(handle)
   }
   /// Keeps a thread (nil: the calling one) to the CPUs of `mask`: 0 or
-  /// the errno (the floor's sched_setaffinity's).
-  static func setCPUs(_ handle: UInt32?, _ mask: UInt64) -> Int32 {
-    td_thread_set_cpus(handle ?? td_runtime_thread_self, mask)
+  /// the errno (ENOSYS: the floor's sched_setaffinity's).
+  static func setCPUs(_ handle: ThreadHandle?, _ mask: UInt64) -> Int32 {
+    td_thread_set_cpus(handle ?? 0, mask)
   }
   /// Gives up the handle of a thread that will free its own stack.
-  static func detach(_ handle: UInt32) { FloorThreads.close(handle) }
+  static func detach(_ handle: ThreadHandle) { FloorThreads.close(handle) }
   /// Ends the calling thread, freeing `stack` (0: someone else will) as it goes.
   static func exit(unmapping stack: UInt, stackSize: Int) -> Never {
     FloorThreads.exit(unmapping: stack == 0 ? nil : stack, stackSize: stackSize)

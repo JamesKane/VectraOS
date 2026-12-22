@@ -1,0 +1,58 @@
+# Programs in the form VectraOS's have (cmake/CroiUser.cmake): PIEs on the floor (system/sys/floor) and its libc, which the launcher's
+# loader (user/lib/loader) loads and links with the libraries in bootfs's lib/. A program is added here with croi_user_program(OUT PIE ...),
+# a library with croi_user_library, and both to ATHANOR_PROGRAM_ENTRIES, not to tools/build-user.sh. Included by both arches' files after
+# the base bootfs; sets the floor variant, a boot whose base test they are.
+if(CROI_ARCH STREQUAL "amd64")
+  # The kernel saves threads' x87 and SSE state (fxsave) and leaves AVX off, so an AVX instruction faults: the baseline without it.
+  list(APPEND CROI_USER_CFLAGS -mno-avx -mno-f16c)
+endif()
+include(${PROJECT_SOURCE_DIR}/cmake/CroiUser.cmake)
+croi_user_floor()
+
+set(_programs ${CMAKE_BINARY_DIR}/programs)
+set(ATHANOR_PROGRAM_ENTRIES)
+set(ATHANOR_PROGRAM_FILES)
+# floor-hello's long double arithmetic is calls on arm64, to compiler-rt's builtins, which come with tier 1's toolchain: without it the
+# program and its checks are left out.
+file(GLOB _builtins ${PROJECT_SOURCE_DIR}/.cache/toolchain/out/lib/clang/*/lib/${CMAKE_SYSTEM_PROCESSOR}-unknown-vectraos/libclang_rt.builtins.a)
+if(_builtins)
+  croi_user_program(${_programs}/floor-hello PIE SOURCES ${PROJECT_SOURCE_DIR}/user/tier1/floor-hello.c LIBS ${_builtins})
+  list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/floor-hello)
+  list(APPEND ATHANOR_PROGRAM_ENTRIES bin/floor-hello=${_programs}/floor-hello athanor/manifests/floor-hello=${CMAKE_CURRENT_LIST_DIR}/manifests-test/floor-hello)
+endif()
+# The suites of the floor and the libc (user/test/swift). Their long double checks need the builtins too.
+if(_builtins)
+  set(_suites ${PROJECT_SOURCE_DIR}/user/test/swift)
+  croi_user_program(${_programs}/floortest PIE SOURCES ${_suites}/LibcSuite.c ${_suites}/LibcSuiteText.c ${_suites}/LibcReviewSuite.c
+    SWIFT ${_suites}/FloorTest.swift ${_suites}/Check.swift ${_suites}/FloorSuite.swift ${_suites}/FloorReviewSuite.swift
+          ${_suites}/FutexSuite.swift ${_suites}/TimeSuite.swift ${_suites}/LibcSuite.swift ${_suites}/LibcReviewSuite.swift
+    LIBS ${_builtins})
+  list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/floortest)
+  list(APPEND ATHANOR_PROGRAM_ENTRIES bin/floortest=${_programs}/floortest athanor/manifests/floortest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/floortest)
+endif()
+# A program and the two libraries it is linked with (D124).
+set(_linked ${PROJECT_SOURCE_DIR}/user/test/linked)
+croi_user_library(${_programs}/libsecond.so SOURCES ${_linked}/second.c)
+croi_user_library(${_programs}/libfirst.so SOURCES ${_linked}/first.c NEEDS ${_programs}/libsecond.so)
+croi_user_program(${_programs}/linked-test PIE SOURCES ${_linked}/linked.c NEEDS ${_programs}/libfirst.so ${_programs}/libsecond.so)
+list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/linked-test ${_programs}/libfirst.so ${_programs}/libsecond.so)
+list(APPEND ATHANOR_PROGRAM_ENTRIES bin/linked-test=${_programs}/linked-test lib/libfirst.so=${_programs}/libfirst.so
+     lib/libsecond.so=${_programs}/libsecond.so athanor/manifests/linked-test=${CMAKE_CURRENT_LIST_DIR}/manifests-test/linked-test)
+
+# The floor variant: the base system's kernel, userboot and its tests, and a launch of these programs alone.
+set(ATHANOR_FLOOR_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
+list(FILTER ATHANOR_FLOOR_ENTRIES EXCLUDE REGEX "^athanor/manifests/|^lib/(fonts|theme)/")
+list(APPEND ATHANOR_FLOOR_ENTRIES ${ATHANOR_PROGRAM_ENTRIES})
+file(GLOB _floor_manifests CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/manifests-test/*)
+athanor_variant(floor ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_FLOOR_ENTRIES}" ${ATHANOR_PROGRAM_FILES} ${_floor_manifests})
+if(ATHANOR_QEMU)
+  set(_floor_lines "^linked-test: passed$" "^athanor: launcher: linked-test ended with 0$")
+  if(_builtins)
+    list(APPEND _floor_lines "^floor-hello: passed$" "^floor-hello: exit handler$" "^athanor: launcher: floor-hello ended with 0$"
+         "^swift: floor passed$" "^swift: floorreview passed$" "^swift: futex passed$" "^swift: time passed$" "^swift: libc passed$"
+         "^athanor: launcher: floortest ended with 0$")
+  endif()
+  add_test(NAME athanor-uefi-boot-floor
+           COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_FLOOR_ESP} ${CROI_EDK2_DIR} 4 ${_floor_lines})
+  set_tests_properties(athanor-uefi-boot-floor PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")
+endif()

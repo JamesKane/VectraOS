@@ -175,18 +175,15 @@ int libc_suite_getopt(void) {
   return getopt(2, missing, ":b:") == ':' && optopt == 'b';
 }
 
-// The process's CPU time grows as it runs, the realtime clock is read,
-// rand repeats for a seed.
+// getrusage says that the kernel counts no CPU time, but for children
+// (none), the realtime clock is read, rand repeats for a seed.
 int libc_suite_usage(void) {
-  struct rusage before, after;
-  if (getrusage(RUSAGE_SELF, &before) != 0) return 0;
-  for (volatile int spin = 0; spin < 2000000; spin++) {}
-  if (getrusage(RUSAGE_THREAD, &after) != 0 || getrusage(5, &after) != -1 || getrusage(RUSAGE_SELF, &after) != 0)
+  struct rusage usage = {.ru_utime.tv_sec = 1};
+  if (getrusage(RUSAGE_SELF, &usage) != -1 || errno != ENOSYS || getrusage(RUSAGE_THREAD, &usage) != -1 || errno != ENOSYS ||
+      getrusage(5, &usage) != -1 || errno != EINVAL || getrusage(RUSAGE_CHILDREN, &usage) != 0 || usage.ru_utime.tv_sec != 0)
     return 0;
-  long long t0 = before.ru_utime.tv_sec * 1000000ll + before.ru_utime.tv_usec;
-  long long t1 = after.ru_utime.tv_sec * 1000000ll + after.ru_utime.tv_usec;
   struct timeval tv;
-  if (t1 <= t0 || gettimeofday(&tv, NULL) != 0 || tv.tv_usec < 0 || tv.tv_usec >= 1000000) return 0;
+  if (gettimeofday(&tv, NULL) != 0 || tv.tv_usec < 0 || tv.tv_usec >= 1000000) return 0;
   srand(9);
   int r1 = rand(), r2 = rand();
   srand(9);

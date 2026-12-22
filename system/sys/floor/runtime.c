@@ -7,44 +7,27 @@
 // dlopen would read its own copy, never set. A C global is one symbol,
 // which a library imports from the program.
 
-#include "processargs.h"
 #include "td_native.h"
-#include "td_utc.h"
 
-uint32_t td_runtime_process_self;
-uint32_t td_runtime_vmar_root;
-uint32_t td_runtime_thread_self;
-uint64_t td_runtime_vdso_base;
-uint64_t td_runtime_vdso_clock;
-uint64_t td_runtime_vdso_topology;
-uint64_t td_runtime_utc_page;
+uint64_t td_runtime_domain;
+uint64_t td_runtime_sched;
+uint64_t td_runtime_startup;
 uint64_t td_runtime_link_map;
-
-// Where the bootstrap message is read, before there is a heap to put it in (the
-// root VMAR is in it): a channel's most, 64 KiB and 64 handles (ipc.h),
-// in bss, so only the pages the message touches are ever committed.
-enum { bootstrap_bytes_max = 65536, bootstrap_handles_max = 64 };
-static uint8_t bootstrap_bytes[bootstrap_bytes_max] __attribute__((aligned(16)));
-static uint32_t bootstrap_handles[bootstrap_handles_max];
-uint8_t *td_bootstrap_bytes(void) { return bootstrap_bytes; }
-uint32_t *td_bootstrap_handles(void) { return bootstrap_handles; }
 
 int64_t td_monotonic(void);
 
-// UTC now: the monotonic clock plus the UTC page's offset (D48), read
-// under its seqlock; the monotonic clock alone in a process given no page.
+// UTC now: the seconds the machine's clock gave the loader, and the
+// counter's ticks since it was read (abi.h's support page); the monotonic
+// clock where the machine has no clock.
 int64_t td_utc_now(void) {
-  int64_t now = td_monotonic();
-  if (!td_runtime_utc_page) return now;
-  int64_t offset;
-  uint64_t error;
-  td_utc_read((const td_utc_page_t *)(uintptr_t)td_runtime_utc_page, &offset, &error);
-  return now + offset;
+  uint64_t seconds = td_support(ATH_SUPPORT_UTC_SECONDS), hz = td_support(ATH_SUPPORT_COUNTER_HZ);
+  if (seconds == 0 || hz == 0) return td_monotonic();
+  uint64_t ticks = td_counter() - td_support(ATH_SUPPORT_UTC_COUNTER);
+  return (int64_t)((seconds + ticks / hz) * 1000000000 + ticks % hz * 1000000000 / hz);
 }
 
 // C's environment (POSIX's environ): the floor's start points it at the
-// processargs message's strings (Start.swift), the kernel's boot options
-// for the programs userboot starts and empty for the rest (D81).
+// startup block's strings, as Start.swift keeps them.
 char **environ;
 
 // The program's initializers, which C, C++ and a full Swift runtime (its
@@ -129,13 +112,13 @@ void td_run_exit_handlers(void) {
 // The C++ ABI's handle for this object (crtbegin.o's elsewhere).
 void *__dso_handle = &__dso_handle;
 
-// abort (C23 §7.24.4.1): said on stdout, then a trap, so that croi reports
-// the process as having crashed (as Zircon's abort does).
+// abort (C23 §7.24.4.1): said on stdout, then a trap, a fault that
+// the process's fault endpoint hears of, or that ends it.
 void td_stdout_write(const void *bytes, unsigned long n);
 void td_stdout_flush(void);
 
 // write (POSIX XSH) to stdout (1) and stderr (2), which are both the
-// process's debuglog: stdout's lines, a stderr write flushed at once. Weak:
+// console's: stdout's lines, a stderr write flushed at once. Weak:
 // a tier 1 program's fdio (system/fdio, M6g) gives the write for every
 // descriptor, these two included.
 extern int *__errno_location(void);
@@ -204,8 +187,7 @@ void td_cpuid(uint32_t leaf, uint32_t sub, uint32_t *out) {
 #endif
 }
 
-// getenv (C23 §7.24.4.6) over environ: the kernel's boot options, for the
-// programs userboot starts (Start.swift's td_boot_getenv). Weak: a tier 1
+// getenv (C23 §7.24.4.6) over environ (Start.swift's td_boot_getenv). Weak: a tier 1
 // program's fdio gives the getenv that reads its /env (D81).
 char *td_boot_getenv(const char *name);
 __attribute__((weak)) char *getenv(const char *name) { return td_boot_getenv(name); }

@@ -240,6 +240,25 @@ public enum Pages<W: MemWorld, F: IndexFlaws> {
         }
     }
 
+    /// Puts `frame`, which the caller holds the one referrer of, in the hole at `page` of an object nobody else has seen (no node of it is
+    /// shared, no clone is in progress); the object holds it from then on. False if out of memory: the frame is still the caller's.
+    public static func place(_ obj: UInt32, _ page: UInt64, _ frame: UInt32) -> Bool {
+        var node = UInt32(truncatingIfNeeded: W.load(obj, rootWord))
+        var level = height(obj)
+        while level > 1 {
+            let i = index(page, level: level)
+            var e = UInt32(truncatingIfNeeded: W.load(node, i))
+            if e == 0 {
+                e = W.alloc()
+                if e == 0 { return false }
+                W.store(node, i, UInt64(e))
+            }
+            node = e; level -= 1
+        }
+        W.store(node, index(page, level: 1), UInt64(frame))
+        return true
+    }
+
     // MARK: Stepped clone
 
     /// True while a clone of `src` is in progress (then `cloneBegin` refuses).

@@ -3,19 +3,20 @@
 // A native process's first instructions, and what else Swift can't emit.
 // Assembly because nothing else can be: _start is entered with no frame to
 // return to (and amd64 C code expects to have been called). System calls
-// are croi/syscall.h's inline assembly (D45); the stack guard is lib/rt's.
+// are td_ath.h's inline assembly; the stack guard is lib/rt's.
 
-// _start(bootstrap channel, arg2, vDSO base): croi's first-thread registers.
+// _start(startup block): the first thread's one argument.
 .section .text._start, "ax"
 .globl _start
 _start:
   xor %ebp, %ebp
+  and $-16, %rsp
   call td_start
   ud2
 
 // td_thread_block(): the calling thread's block (ThreadBlock, Thread.swift),
-// whose first word points to itself: FS's base is set to it
-// (object_set_property, CROI_PROP_REGISTER_FS), and %fs:0 reads it back.
+// whose first word is its own address: the kernel loads FS's base with it
+// (thread_create's last argument), and %fs:0 reads it back.
 .section .text.td_thread_block, "ax"
 .globl td_thread_block
 td_thread_block:
@@ -29,12 +30,29 @@ td_image_header:
   lea __ehdr_start(%rip), %rax
   ret
 
-// td_set_thread_pointer(block): amd64 sets FS's base through croi
-// (ThreadBlock.install), so this is unused here.
-.section .text.td_set_thread_pointer, "ax"
-.globl td_set_thread_pointer
-td_set_thread_pointer:
-  ud2
+// td_thread_leave(domain, stack, length, ended): vm_unmap, a store and
+// addr_wake, then thread_exit, using no stack. The kernel keeps every
+// register but the results (rax, rdi, rsi, rdx, r8) over these calls, and
+// the instruction itself takes rcx and r11.
+.section .text.td_thread_leave, "ax"
+.globl td_thread_leave
+td_thread_leave:
+  mov %rcx, %r9
+  test %rsi, %rsi
+  jz 1f
+  mov $7, %eax
+  syscall
+1:test %r9, %r9
+  jz 2f
+  movl $1, (%r9)
+  mov %r9, %rdi
+  mov $-1, %rsi
+  mov $15, %eax
+  syscall
+2:xor %edi, %edi
+  mov $12, %eax
+  syscall
+  jmp 2b
 
 // td_port_in(port, width) and td_port_out(port, width, value): the I/O
 // port instructions, for ports the process requested (ioports_request);

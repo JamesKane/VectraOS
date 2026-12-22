@@ -110,7 +110,15 @@ func run() throws {
     var root = NodeIPC.NodeClient(channel: cap)
     let image = pattern(World.imageSize)
     _ = try root.stat()                                                                  // attached: what the dispatcher has from here on is counted
-    let atRest = world.dispatcher.count
+    // The first node opened has the dispatcher make the endpoint its connections share, which it keeps.
+    let atRest = world.dispatcher.count + 1
+    /// Pairs go with their sessions: the server is told by BADGE_GONE, on its own time.
+    func settled(_ part: String) {
+        let latest = Clock.monotonic() + 10_000_000_000
+        while world.dispatcher.count > atRest, Clock.monotonic() < latest { sleep(until: Clock.monotonic() + 2_000_000) }
+        let left = world.dispatcher.count
+        check("the sessions of \(part) end with their clients (\(left) entries, \(atRest) at rest)", left <= atRest)
+    }
 
     // The ring pair itself: a text leaf, a device, and what a ring sees of a batch's writes.
     do throws(NodeBulkChannel.Failure) {
@@ -131,6 +139,7 @@ func run() throws {
         check("and the pair goes on", try status.read(at: 0, count: 4) == text("ring"))
         check("each pair and its session is the dispatcher's while it lasts", world.dispatcher.count > atRest)
     } catch { check("the ring pair's calls", false) }
+    settled("the ring pairs")
 
     // What attach checks.
     do {
@@ -150,6 +159,7 @@ func run() throws {
         check("rings nobody made are refused", try refused(&target, pages: 3, made: false) == .invalid)
         check("and a good pair is taken after them", try refused(&target, pages: 3) == nil)
     }
+    settled("the refused pairs")
 
     // NodeFile: messages first, the ring at the second full read.
     do throws(NodeFile.Failure) {
@@ -191,6 +201,7 @@ func run() throws {
         var again = NodeFile(try root.open("out"))
         check("a second file reads them all", try readEverything(&again, size: NodeFile.preferredIO) == expected)
     } catch { check("a NodeFile's calls", false) }
+    settled("the NodeFiles")
 
     // A write behind that fails is said later.
     do {
@@ -216,6 +227,7 @@ func run() throws {
         } catch { check("messages for good", false) }
         _ = consume other
     }
+    settled("the failed writes")
 
     // FDIO's descriptors and whole files.
     let paths = Namespace()
@@ -262,10 +274,7 @@ func run() throws {
     try ns.unmount("/t")
     try paths.unmount("/r")
 
-    // Pairs go with their sessions. Waited for as long as it takes (the server is told by BADGE_GONE, on its own time): one that stays fails the
-    // boot's cap.
-    while world.dispatcher.count > atRest { sleep(until: Clock.monotonic() + 2_000_000) }
-    check("ring pairs end with their sessions", true)
+    settled("the namespaces")
     _ = try root.stat()
 }
 

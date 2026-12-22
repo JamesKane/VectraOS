@@ -1,7 +1,7 @@
 page sys-domain 2
 summary Sys domains and starting programs: Domain, Spawn and bootfs
 names sys-domain Domain Domain.create Domain.kill Domain.info Domain.bindFaults
-names Spawn Spawn.load Spawned Spawned.domain Spawned.stackBase Spawned.give Spawned.start Spawned.exitCode
+names Spawn Spawn.load Spawned Spawned.domain Spawned.stackBase Spawned.init Spawned.give Spawned.start Spawned.exitCode
 names Bootfs Bootfs.base Bootfs.size Bootfs.map Bootfs.find Bootfs.files Bootfs.bytes
 src system/sys/api/Objects.swift system/sys/api/Spawn.swift
 keys domain spawn program elf bootfs start kill exit fault
@@ -42,6 +42,8 @@ enum Spawn {
 struct Spawned {
   let domain: UInt64
   static let stackBase: UInt64
+  init(domain: UInt64, entry: UInt64, me: UInt64, sched: UInt64,
+       stackTop: UInt64, tls: UInt64 = 0, linkMap: UInt64 = 0)
   func give(_ handle: UInt64, rights: UInt64) throws(Status) -> UInt64
   func start(_ block: StartupBuilder) throws(Status)
   func exitCode() -> UInt64
@@ -60,6 +62,7 @@ A domain is an address space, a handle table and threads (ath-domain(2)).
 `Spawn.load` loads a static ELF program, from bootfs by name or from memory, into a new domain: each loadable segment into a Memory of its own, executable ones through MINT_EXEC, and a stack of `stackPages` pages at `stackBase`.
 The program is not running yet: `give` copies a handle of the caller's into its table with `rights` and returns its value there, and `start` adds the program's own Domain and the scheduling context to `block`, installs it (sys-startup(2)) and starts its first thread.
 `exitCode` waits until the domain has ended and returns its code.
+A loader of its own makes a `Spawned` with `init`, from a domain it has filled: where the program starts, its first stack pointer and thread pointer, and its link map (linkmap(6)), 0 for none.
 
 # SEE ALSO
 

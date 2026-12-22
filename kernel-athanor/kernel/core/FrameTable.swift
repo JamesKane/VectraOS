@@ -19,10 +19,13 @@ enum FrameTable {
     private static let wMagic: UInt64 = 0, wFreeHead: UInt64 = 1, wFree: UInt64 = 2, wAllocated: UInt64 = 3
     private static let wReserved: UInt64 = 4, wTotal: UInt64 = 5, wRanges: UInt64 = 6, wRecordBytes: UInt64 = 7
     private static let firstRange: UInt64 = 8       // then 3 words a range: first frame address, frame count, records address
+    // Words 472 to 503 are the contiguous pool's (ContiguousPool.swift).
     private static let wLock: UInt64 = 504         // the free list's lock, alone on its cache line: a leaf lock (07 section 5.2)
 
     nonisolated(unsafe) private static var header: UInt64 = 0
 
+    /// The address of word `w` of the header page (ContiguousPool's words are there too).
+    static func headerWord(_ w: UInt64) -> UInt64 { unsafe header + w * 8 }
     private static func hword(_ w: UInt64) -> UInt64 { Crucible.readWord(unsafe header + w * 8) }
     private static func put(_ w: UInt64, _ v: UInt64) { Crucible.writeWord(unsafe header + w * 8, v) }
     private static func lock() { unsafe CoreWorld.lock(Crucible.pointer(unsafe header + wLock * 8)) }
@@ -35,7 +38,7 @@ enum FrameTable {
         var tableBytes: UInt64
         var recordBytes: UInt64      // the records alone (the header page is the rest)
         var frames: UInt64
-        var free: UInt64
+        var free: UInt64             // the contiguous pool's frames among them
     }
 
     /// The part of a range the kernel can use: page aligned, and mapped by the Crucible (which may round it in).
@@ -48,8 +51,9 @@ enum FrameTable {
     // MARK: boot
 
     /// Builds the table from the handoff's range table. `nil` without a handoff, with no free range big enough to hold the
-    /// table, or with more ranges than the header holds.
-    static func boot() -> Booted? {
+    /// table, or with more ranges than the header holds. `pool`: the contiguous pool's frames (a power of two, or 0); as many as the RAM allows
+    /// when not given, and fewer when no free range holds that many aligned.
+    static func boot(pool wanted: UInt64? = nil) -> Booted? {
         guard Handoff.isPresent else { return nil }
         // Pass 1: the ranges that get records, page aligned, and the largest free one.
         var ranges: UInt64 = 0, frames: UInt64 = 0, records: UInt64 = 0
@@ -90,6 +94,21 @@ enum FrameTable {
             at += up(count * recordBytes)
             n += 1
         }
+        // The contiguous pool: aligned to its size, and the lowest such place, which leaves the most devices able to address it.
+        var pool = wanted ?? ContiguousPool.frames(forFree: frames), poolBase: UInt64 = 0
+        while pool > 0, poolBase == 0 {
+            let size = pool * pageBytes
+            var j: UInt64 = 0
+            while j < ranges, poolBase == 0 {
+                let w = firstRange + j * 3, end = hword(w) + hword(w + 1) * pageBytes
+                var at = (hword(w) + size - 1) & ~(size - 1)
+                if at < table + bytes, at + size > table { at = (table + bytes + size - 1) & ~(size - 1) }          // past the table itself
+                if hword(w + 2) & 1 == 0, at + size <= end { poolBase = at }
+                j += 1
+            }
+            if poolBase == 0 { pool >>= 1 }
+        }
+        let poolEnd = poolBase + pool * pageBytes
         var reserved: UInt64 = 0, free: UInt64 = 0, head: UInt64 = 0
         var k = ranges
         while k > 0 {
@@ -106,6 +125,8 @@ enum FrameTable {
                 if isBootfs || inTable {
                     Crucible.writeWord(a, 0); Crucible.writeWord(a + 8, UInt64(FrameState.reserved.rawValue) << 48)
                     reserved += 1
+                } else if pa >= poolBase, pa < poolEnd {
+                    Crucible.writeWord(a, 0); Crucible.writeWord(a + 8, ContiguousPool.mark)
                 } else {
                     Crucible.writeWord(a, 0); Crucible.writeWord(a + 8, (head & 0xffff_ffff) | UInt64(FrameState.free.rawValue) << 48)
                     head = pa >> 12; free += 1
@@ -113,7 +134,8 @@ enum FrameTable {
             }
         }
         put(wFreeHead, head); put(wFree, free); put(wReserved, reserved)
-        return Booted(tableAddress: table, tableBytes: bytes, recordBytes: records, frames: frames, free: free)
+        ContiguousPool.boot(base: poolBase, frames: pool)
+        return Booted(tableAddress: table, tableBytes: bytes, recordBytes: records, frames: frames, free: free + pool)
     }
 
     // MARK: lookup
@@ -156,7 +178,6 @@ enum FrameTable {
         return pa
     }
 
-    /// Gives an allocated frame back. A frame that is not allocated (free, reserved, in a hole) is refused: `false`.
     /// `n` frames at consecutive addresses, zeroed (an arena is reached by arithmetic, so it needs them): a run of free frames is found in the
     /// records and taken out of the free list, its first frame a multiple of `align` frames (a power of two). `nil` when no run is left. It walks
     /// the table and the free list: for boot, not for a hot path.
@@ -199,8 +220,11 @@ enum FrameTable {
         return lo
     }
 
+    /// Gives an allocated frame back, to the contiguous pool if it is one of its frames. A frame that is not allocated (free, reserved, in a
+    /// hole) is refused: `false`.
     @discardableResult static func free(_ pa: UInt64) -> Bool {
         let a = recordAddress(pa)
+        if a != 0, Crucible.readWord(a + 8) >> 56 != 0 { return ContiguousPool.free(pa) }      // the mark never changes after boot
         lock(); defer { unlock() }
         guard a != 0, Crucible.readWord(a + 8) >> 48 == UInt64(FrameState.allocated.rawValue) else { return false }
         let head = hword(wFreeHead)
@@ -213,8 +237,9 @@ enum FrameTable {
     // MARK: counts
 
     static var total: UInt64 { hword(wTotal) }
-    static var freeFrames: UInt64 { hword(wFree) }
-    static var allocatedFrames: UInt64 { hword(wAllocated) }
+    /// The contiguous pool's frames count here as the others do; only `Contiguous` memory can be made of them.
+    static var freeFrames: UInt64 { hword(wFree) + ContiguousPool.freeFrames }
+    static var allocatedFrames: UInt64 { hword(wAllocated) + ContiguousPool.frames - ContiguousPool.freeFrames }
     static var reservedFrames: UInt64 { hword(wReserved) }
     /// Every frame is in exactly one state.
     static var balanced: Bool { freeFrames + allocatedFrames + reservedFrames == total }

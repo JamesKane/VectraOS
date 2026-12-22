@@ -2,13 +2,14 @@ page ath-mem 2
 summary Athanor memory: create, resize and supply
 names ath-mem mem_create mem
 src kernel-athanor/kernel/include/athanor/abi.h
-keys athanor memory create resize paged pager supply exec eager
+keys athanor memory create resize paged pager supply exec eager contiguous physical alignment dma pool
 lang c
 
 # SYNOPSIS
 
 ```c
-mem_create(pages, flags, max, pager) -> handle
+mem_create(pages, flags, max, pager, stream, align_log2)
+  -> handle
 mem(op, a1 ... a5)
 ```
 
@@ -17,6 +18,11 @@ mem(op, a1 ... a5)
 `mem_create` makes a Memory of `pages` pages.
 Flag bit 0 makes it eager (its pages are present at once), bit 1 lets it be mapped executable (needs the MINT_EXEC authority), bit 2 makes it resizable up to `max` pages (the handle gains RESIZE), and bit 3 makes it paged, its pages filled by the server `pager`, an Endpoint or a Badge handle with CALL (the handle gains MANAGE).
 Resizable and paged memories start empty and are not eager or executable.
+Flag bit 4 makes it contiguous: its pages are one physically contiguous run, zeroed and present at once (it is eager whether or not bit 0 says so), the first at a multiple of 2^`align_log2` bytes, where 0 and 12 are a page, 1 to 11 and 64 up `ATH_INVALID`.
+A contiguous memory is not executable, resizable or paged (`ATH_INVALID`), and `stream` must be a Stream handle with MANAGE (ath-lease(2)): it is for a device's driver.
+Its pages come from a pool the kernel sets aside at boot: a 32nd of the machine's free memory, rounded down to a power of two, at most 32 MiB, and none on a machine with less than 64 MiB free.
+`ATH_NO_MEMORY` says the pool has no free run of that length and alignment, though other memory may be free; the pages go back to it when the last handle, mapping or attachment lets the memory go.
+`max` and `pager` are read only with bits 2 and 3, `stream` and `align_log2` only with bit 4.
 Pages past the size, or mapped beyond it, fault as a bus error.
 The handle has read and write mapping rights; execute is only minted with MINT_EXEC.
 
@@ -38,3 +44,8 @@ Each call returns one of these statuses (`ATH_OK` when it worked):
 
 - `mem_create`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_REVOKED`, `ATH_LIMIT`
 - `mem`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_UNSUPPORTED`, `ATH_BUSY`, `ATH_REVOKED`, `ATH_LIMIT`
+
+# BUGS
+
+The pool's idle pages serve nothing else, and are counted among the free frames (ath-intro(2)).
+There is no limit to ask for on a contiguous memory's addresses: a device that reaches only low ones may be given pages it cannot reach.
