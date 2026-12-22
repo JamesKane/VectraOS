@@ -52,6 +52,8 @@ public enum ProcessStart {
   /// The names table: each namespace handle's path, by its argument.
   nonisolated(unsafe) public internal(set) static var nameCount: Int32 = 0
   nonisolated(unsafe) public internal(set) static var names: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>? = nil
+  /// The directory's place in the names table, from 1; 0 for `/`.
+  nonisolated(unsafe) static var directory: Int32 = 0
   /// Guards the table of handles: two threads taking one handle each get one or
   /// none, never the same twice.
   static let lock = RuntimeLock()
@@ -246,6 +248,7 @@ func needed(_ size: Int) -> UnsafeMutableRawPointer {
   unsafe environ = envp
   unsafe ProcessStart.names = names
   ProcessStart.nameCount = nameCount
+  ProcessStart.directory = Int32(truncatingIfNeeded: block.word(44))
   unsafe LogLevel.read(environment: envp)
   // Its descriptors, if the parent gave it any (D46): stdout and stdin on rings.
   td_stdio_start()
@@ -310,4 +313,10 @@ func needed(_ size: Int) -> UnsafeMutableRawPointer {
 @c public func td_startup_names(_ count: UnsafeMutablePointer<Int32>?) -> UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>? {
   if let count = unsafe count { unsafe count.pointee = ProcessStart.nameCount }
   return unsafe ProcessStart.names
+}
+@c public func td_startup_directory() -> UnsafePointer<CChar> {
+  let i = ProcessStart.directory
+  if i > 0, i <= ProcessStart.nameCount, let name = unsafe ProcessStart.names?[Int(i) - 1] { return unsafe UnsafePointer(name) }
+  let root: StaticString = "/"
+  return unsafe UnsafeRawPointer(root.utf8Start).assumingMemoryBound(to: CChar.self)
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 import CroiRuntime
+import FDIO
 import IPC
 import Node
 import Sys
@@ -56,6 +57,9 @@ import TDNative
             }
         case "t-code": td_exit(3)
         case "t-says": "it says why".withCString { unsafe td_exits($0) }
+        // Directories made and files removed, from its own directory.
+        case "t-mkdir": for a in args.dropFirst() { guard case .success = FDIO.makeDirectory(a) else { td_exit(1) } }
+        case "t-rm": for a in args.dropFirst() { guard case .success = FDIO.unlink(a) else { td_exit(1) } }
         case "t-tree": serve()
         default: td_exit(127)
         }

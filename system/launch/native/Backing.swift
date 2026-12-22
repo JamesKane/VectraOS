@@ -394,6 +394,7 @@ extension Launcher {
       block.args = startup.args
       block.environment = startup.environment
       block.names = startup.names
+      block.directory = startup.directory
       block.add(HandleType.epoch, raw: place.starts)
       for info in startup.infos {
         guard let handle = startup.take(info) else { continue }

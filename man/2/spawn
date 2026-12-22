@@ -28,7 +28,7 @@ pid_t waitpid(pid_t pid, int *status, int options);
 There is no `fork`: the process is made and loaded from the program's file, as rc starts one, over `Process.start` (process(2)).
 The file is found in the namespace the calling process's files are (fdio), and its shared libraries in that namespace's `/lib` (linkmap(6)).
 The child is given that namespace whole, so its files and its environment, its `/env` (D81), are the caller's; <envp> isn't read, the environment being a tree rather than a list.
-It starts in a job of its own under the caller's job.
+It starts in the caller's current directory, in a job of its own under the caller's job.
 Its id is its process's koid.
 
 `posix_spawnp` does the same, a <file> without a slash being the program of that name in `/bin` (there is no `PATH`).

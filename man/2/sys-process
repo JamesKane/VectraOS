@@ -1,9 +1,9 @@
 page sys-process 2
 summary Sys's view of the program itself: its domain, its threads, ending
-names sys-process Process Process.epoch Process.own Process.sched Process.use Process.exit Process.fail
+names sys-process Process Process.epoch Process.own Process.sched Process.directory Process.use Process.exit Process.fail
 names Thread Thread.spawn
 src system/sys/api/Objects.swift system/sys/backend/floor/Runtime.swift system/sys/backend/bare/Runtime.swift
-keys process program domain thread spawn exit fail epoch sched
+keys directory cwd process program domain thread spawn exit fail epoch sched
 lang swift
 
 # SYNOPSIS
@@ -15,6 +15,7 @@ enum Process {
   static var own: UInt64 { get }
   static var sched: UInt64 { get }
   static var epoch: UInt64 { get }
+  static var directory: String { get set }
   static func use(own: UInt64, sched: UInt64)
   static func exit(code: UInt64) -> Never
   static func fail(_ why: String) -> Never
@@ -33,6 +34,9 @@ Its parent sends it a handle to that domain and a scheduling context in its star
 In a program built without the floor, `Startup.run` gives them to `Process.use`, which hands them to the heap and the thread starter beneath Sys; on the floor they are the floor's, and there is no `use`.
 `own` and `sched` are those two, borrowed: the program does not close them.
 `epoch` is which start of its service this is, counted by the launcher from 1; 0 when no launcher started it.
+
+`directory` is the program's current directory, an absolute path: the one it was started in until it is set, which `chdir` (unistd(2)) does after checking the path; setting it here checks nothing.
+A program started afterwards starts there, unless its `StartupBuilder` says otherwise (sys-startup(2)).
 
 `exit(code:)` ends the program's domain with `code` (`domain_kill`), on the floor once the program's exit handlers have run and its standard output is written out; its parent reads the code with `domain_info` (sys-domain(2)).
 `fail` writes `why` and a newline to the console, then exits with code 1.

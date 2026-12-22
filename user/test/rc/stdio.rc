@@ -105,6 +105,29 @@ x=1 y=1
 wait $a
 ~ $status *': 3'; want 'and what it started'
 
+# A program starts in the directory of the rc that starts it.
+@{cd /tmp; t-mkdir a b env; echo a >a/f; echo b >b/f}
+x=`{t-cwd}
+~ $x /; want 'the first directory'
+x=`{cd /tmp/a; t-cwd}
+~ $x /tmp/a; want 'a directory changed to'
+x=`{cd /tmp/a; rc -c t-cwd}
+~ $x /tmp/a; want 'through another rc'
+x=`{cd /tmp/a; rc -c 'cd ../b; t-cwd'}
+~ $x /tmp/b; want 'and one it changed to'
+x=`{cd /tmp/a; echo t-cwd | rc}
+~ $x /tmp/a; want 'an rc that reads its commands'
+{cd /tmp/a; t-yes} | {cd /tmp/b; t-rm f; t-one} >/tmp/y
+x=(/tmp/*/f)
+~ $"x /tmp/a/f; want 'a file removed beside a stage in another directory'
+@{rfork n; bind -c /tmp/env /env; y=2; cd /tmp/a; t-cwd >/tmp/y}
+x=`{t-cat </tmp/y}
+~ $x /tmp/a; want 'with an environment'
+x=(/tmp/env/*)
+if(~ /tmp/env/y $x && ! ~ /tmp/env/PWD $x) ~ a a
+if not ~ a b
+want 'which does not hold it'
+
 # More than any ring or pipe holds: from rc into a program, a program into
 # rc, and from rc to rc.
 s=0123456789abcdef

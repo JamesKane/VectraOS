@@ -1,11 +1,11 @@
 page sys-startup 2
 summary Sys startup: the block a program starts with, and the parent's side that writes it
-names sys-startup Startup Startup.args Startup.names Startup.environment Startup.current Startup.take
+names sys-startup Startup Startup.args Startup.names Startup.directory Startup.environment Startup.current Startup.take
 names Startup.init Startup.add Startup.infos Startup.run Startup.service HandleType HandleType.fd HandleType.nsDir HandleType.bootfs
 names HandleType.status HandleType.user0 HandleType.domainSelf HandleType.schedContext HandleType.log
 names HandleType.epoch HandleType.pciConfig HandleType.pciBar HandleType.pciLine HandleType.pciStream
 names HandleType.framebuffer HandleType.linkMap HandleType.nsReconnect HandleType.export HandleType.srvBoard HandleType.info StartupBuilder StartupBuilder.args StartupBuilder.environment
-names StartupBuilder.names StartupBuilder.init StartupBuilder.add StartupBuilder.mount StartupBuilder.bytes
+names StartupBuilder.names StartupBuilder.directory StartupBuilder.init StartupBuilder.add StartupBuilder.mount StartupBuilder.bytes
 names StartupBuilder.install
 src system/sys/api/Startup.swift system/sys/backend/floor/Runtime.swift system/sys/backend/bare/Block.swift
 keys startup arguments argv environment handles bootstrap names namespace block
@@ -20,6 +20,7 @@ final class Startup: @unchecked Sendable {
   var args: [String]
   var environment: [String]
   var names: [String]
+  var directory: String
   static var current: Startup { get }
   init()
   static func run(at address: UInt64) throws(Status) -> Startup
@@ -43,6 +44,7 @@ struct StartupBuilder {
   var args: [String]
   var environment: [String]
   var names: [String]
+  var directory: String
   init()
   mutating func add(_ type: UInt32, argument: UInt32 = 0, raw: UInt64)
   mutating func mount(_ path: String, raw: UInt64)
@@ -55,11 +57,13 @@ struct StartupBuilder {
 
 A program starts with one argument, the address of its startup block, which its parent wrote, mapped read-only into the program's domain.
 The kernel never reads it.
-The block holds the program's arguments, its name first, its environment strings, a names table, and a table of the handles the parent put in its domain, each with an info word: a `HandleType` in the low 16 bits and an argument in the high 16 (`HandleType.info`).
+The block holds the program's arguments, its name first, its environment strings, a names table, the directory it starts in, and a table of the handles the parent put in its domain, each with an info word: a `HandleType` in the low 16 bits and an argument in the high 16 (`HandleType.info`).
 
 `Startup.current` is what the block says.
 A program on the floor has it from its first instruction in `main`: the floor reads the block before that, and keeps the handles until they are taken, here or through its C interface.
 A program built without the floor calls `Startup.run` first, which reads the block and sets its own Domain and scheduling context (sys-process(2)) and its `epoch`; `current` is empty before it.
+`directory` is the directory the program was started in, an absolute path; `Process.directory` is where it is now (sys-process(2)), and C reads the first with `td_startup_directory`.
+It is a name and nothing has checked it: if it is not there, the program's first use of it fails.
 `Startup.service` runs `run` for a program started with one handle of its own, `user0`, and returns that handle.
 `take` returns the handle given with an info word, the caller's from then on, or nil if there was none or it was taken; a type alone names argument 0.
 `infos` lists the info words of the handles not yet taken.
@@ -72,9 +76,11 @@ The `pci` handle types and `framebuffer` are what the bus manager hands a driver
 
 A parent fills a `StartupBuilder`.
 `add` lists a handle that is already in the new domain's table (`Spawned.give`, sys-domain(2)); `mount` adds a namespace entry.
+`directory` is the parent's own current directory unless it is set; what is not an absolute path is `/`.
 `bytes` is the block; `install` writes it into a Memory, maps that read-only in the child and returns its address there.
 
-The block is little-endian: a header of twelve 32-bit words (the magic `ATHS`, version 1, its size, the handles' count and offset, and the count and offset of the arguments, the environment and the names), 16 bytes for each handle (the info word, 0, the handle), then the strings, each ending in NUL.
+The block is little-endian: a header of twelve 32-bit words (the magic `ATHS`, version 1, its size, the handles' count and offset, and the count and offset of the arguments, the environment and the names, and the directory), 16 bytes for each handle (the info word, 0, the handle), then the strings, each ending in NUL.
+The directory's word is 1 more than its index in the names, where it comes last, or 0 for `/`.
 
 # SEE ALSO
 

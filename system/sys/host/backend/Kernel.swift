@@ -252,10 +252,12 @@ enum Kernel {
   static func processStart(_ process: UInt32, _ thread: UInt32, _ entry: ProgramEntry, _ startup: Startup,
                            _ handles: [(info: UInt32, handle: UInt32)]) throws(Status) {
     let (args, names, environment) = (startup.args, startup.names, startup.environment)
+    let directory = startup.directory
     let infos = handles.map { $0.info }
     try k.threadStart(thread, args: handles.map { $0.handle }, first: true) { raws in
       let given = Startup(args: args, names: names)
       given.environment = environment
+      given.directory = directory
       for (info, raw) in zip(infos, raws) { given.add(raw: raw, info: info) }
       entry.body(given)
     }

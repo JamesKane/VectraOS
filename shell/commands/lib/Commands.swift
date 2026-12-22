@@ -5,8 +5,8 @@
 // over this library, each as 9front's (sys/src/cmd/NAME.c): its flags
 // (ARGBEGIN's; any other a usage message), its messages (an error's
 // words Plan 9's, `%r`), and its exit string (Plan 9's exits, D72: "" if
-// it succeeded). Paths are rc's: absolute, or from its directory (`PWD`,
-// which rc gives each program it starts). Each command works through the
+// it succeeded). Paths are rc's: absolute, or from the directory rc
+// started the program in. Each command works through the
 // program's namespace and streams its output as it goes, so its tests
 // run hosted over a NodeTree. Tier 1, as rc is.
 //

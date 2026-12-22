@@ -323,7 +323,7 @@ final class Streams: @unchecked Sendable {
   }
 
   /// rc in a namespace of the window's: terminal's, its files before /dev, a
-  /// new environment group with PWD its directory.
+  /// new environment group, started in `directory`.
   func start(_ command: String, in directory: String, serving files: TreeNode) -> Programs? {
     do throws(Status) {
       guard let wns = try? namespace.clone(), let rc = try? namespace.memory("/bin/rc", executable: true) else {
@@ -333,16 +333,14 @@ final class Streams: @unchecked Sendable {
       try tree.serve(ends.a, at: files)
       guard (try? wns.mount(ends.b, at: "/dev", .before)) != nil else { return nil }
       if let group = try? wns.connect("/svc/env/new") { try? wns.mount(group, at: "/env") }
-      try? wns.setEnvironment("PWD", Array(directory.utf8) + [0])
       var entry = ProgramEntry(image: rc.vmo.raw, offset: 0, length: Int(rc.size), name: "rc")
       entry.libraries = namespace.libraries
       let p = Handle(raw: parent)
       let made = Result { () throws(Status) in try Job.create(parent: p) }
       _ = p.release()
       let job = try made.get()
-      // (rc takes $PWD only reading its input: a command is run after a cd.)
-      let quoted = "'" + directory.split(separator: "'", omittingEmptySubsequences: false).joined(separator: "''") + "'"
-      let startup = Startup(args: command.isEmpty ? ["rc", "-i"] : ["rc", "-c", "cd " + quoted + "; " + command])
+      let startup = Startup(args: command.isEmpty ? ["rc", "-i"] : ["rc", "-c", command])
+      startup.directory = directory
       guard (try? startup.mount(wns)) != nil else { return nil }
       // Its programs start in its own job: interrupts reach all of them.
       startup.add(try job.duplicate(), info: HandleType.info(HandleType.jobDefault))
@@ -511,8 +509,7 @@ extension String {
     } catch {
       Process.fail("can't serve: \(error.rawValue)")
     }
-    let directory = ns.getenv("PWD").flatMap { $0.isEmpty ? nil : $0 } ?? "/"
-    guard terminal.open(command: "", directory: directory, rect: Wctl.newRect(screen: screen, cascade: terminal.cascade.current))
+    guard terminal.open(command: "", directory: Startup.current.directory, rect: Wctl.newRect(screen: screen, cascade: terminal.cascade.current))
     else { Process.fail("no first window") }
     terminal.cascade.advance()
     print("terminal: ready")

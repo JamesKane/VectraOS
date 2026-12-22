@@ -63,17 +63,23 @@ func inheritedStartup() -> Startup {
     unsafe s.args = strings(td_argv(&count), Int(count))
     unsafe s.names = strings(td_startup_names(&count), Int(count))
     unsafe s.environment = strings(environ, .max)
+    unsafe s.directory = string(td_startup_directory())
     return s
 }
 
-/// Up to `count` strings of a null-ended table, built in loops (the arm64 short-String rule).
+/// A C string's, built in a loop (the arm64 short-String rule).
+func string(_ text: UnsafePointer<CChar>) -> String {
+    var bytes: [UInt8] = []
+    while unsafe text[bytes.count] != 0 { bytes.append(UInt8(bitPattern: unsafe text[bytes.count])) }
+    return String(decoding: bytes, as: UTF8.self)
+}
+
+/// Up to `count` strings of a null-ended table.
 func strings(_ table: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?, _ count: Int) -> [String] {
     var out: [String] = []
     guard let table = unsafe table else { return out }
     while out.count < count, let entry = unsafe table[out.count] {
-        var bytes: [UInt8] = []
-        while unsafe entry[bytes.count] != 0 { bytes.append(UInt8(bitPattern: unsafe entry[bytes.count])) }
-        out.append(String(decoding: bytes, as: UTF8.self))
+        out.append(unsafe string(entry))
     }
     return out
 }

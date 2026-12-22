@@ -1366,6 +1366,13 @@ public enum Note {
 
 /// Processes: a handle table and threads. Natively an address space too.
 public enum Process {
+  static let hostDirectory = Locked("/")
+  /// The current directory, an absolute path; hosted, every process's.
+  public static var directory: String {
+    get { hostDirectory.withLock { $0 } }
+    set { hostDirectory.withLock { $0 = newValue } }
+  }
+
   public static func create(job: borrowing Handle, name: String) throws(Status) -> Handle {
     Handle(raw: try Kernel.processCreate(job.raw, name))
   }

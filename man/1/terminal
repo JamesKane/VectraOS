@@ -15,7 +15,7 @@ terminal
 
 `terminal` shows text windows in Radharc (radharc(4)), each running rc(1), as Plan 9's rio does.
 Radharc stays the window manager: it draws the windows' decorations and moves, sizes, raises and hides them.
-`terminal` opens one window at the start, running an interactive `rc` in the directory `$PWD` names, or `/`.
+`terminal` opens one window at the start, running an interactive `rc` in the directory `terminal` was started in.
 Its title is Terminal, and its `/bin` is bootfs's `commands` (bootfs(6)): the programs a person types, not the system's services, drivers and tests.
 All of `bin/` is also at `/boot/bin`, for a program run by its path.
 What a window shows is whole lines, never one cut by the window's top, and a bar beside the text shows where it is in what has been written.
@@ -63,7 +63,7 @@ Its other items are those of Plan 9's rio: Cut puts the selection on the clipboa
 The clipboard is Radharc's (radharc(4)), its text `snarf`.
 `rc` writes `wdir` at each prompt after its directory changes, so a file name in a compiler's message opens from where it was run.
 
-Each window's `rc` runs in a namespace of its own: `terminal`'s, with the window's files before `/dev` (terminal(4)), so `/dev/cons` is the window's, and an environment group of its own, `$PWD` set to the window's directory.
+Each window's `rc` runs in a namespace of its own: `terminal`'s, with the window's files before `/dev` (terminal(4)), so `/dev/cons` is the window's, and an environment group of its own; it starts in the window's directory.
 It runs in a job of its own, its note group; when `rc` ends, the window closes, and what is left in the job is killed.
 Closing the window posts `hangup` to the note group and kills the job.
 

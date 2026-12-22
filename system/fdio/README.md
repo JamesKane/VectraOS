@@ -12,7 +12,9 @@ the system log.
 Tier 1 reaches files through POSIX's descriptors (M6g, decided
 2026-10-12): `system/fdio` (`FDIO`, after Fuchsia's fdio) keeps the
 process's descriptors (a channel to a node of its namespace, an offset,
-the open flags) and current directory, and does `open`, `read`, `write`,
+the open flags), resolves relative paths from the current directory (which
+is Sys's, `Process.directory`, the one the process was started in until
+`chdir`), and does `open`, `read`, `write`,
 `pread`, `pwrite`, `lseek`, `fstat`, `ftruncate`, `fsync`, `stat`,
 `mkdir`, `unlink`, `rmdir`, `rename`, `access`, `chdir`, `getcwd`,
 `realpath`, `opendir`/`readdir`, BSD's `fts` (`Walk.swift`, compared

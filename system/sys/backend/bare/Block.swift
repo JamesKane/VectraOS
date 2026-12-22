@@ -28,6 +28,9 @@ extension Startup {
             kept += 1
         }
         s.args = try strings(address, total, 20, 24); s.environment = try strings(address, total, 28, 32); s.names = try strings(address, total, 36, 40)
+        let directory = Int(ld32(address + 44))
+        guard directory <= s.names.count else { throw Status.invalid }
+        if directory > 0 { s.directory = s.names[directory - 1] }
         guard let own = s.take(HandleType.domainSelf), let sched = s.take(HandleType.schedContext) else { throw Status.invalid }
         Process.use(own: own.raw, sched: sched.raw)
         _ = own.release(); _ = sched.release()

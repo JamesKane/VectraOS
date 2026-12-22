@@ -22,6 +22,9 @@ public final class Startup: @unchecked Sendable {
   /// floor's own `LOG` (D209), which the launcher sets. A program's
   /// environment proper is its /env (D81).
   public var environment: [String] = []
+  /// The directory the process starts in, an absolute path: its starter's
+  /// own unless set.
+  public var directory = Process.directory
   /// Handles moved in, not yet taken (raw: an Array can't hold a Handle).
   var handles: [(info: UInt32, handle: UInt32)] = []
   /// The process's own, natively: its handles are the floor's table.

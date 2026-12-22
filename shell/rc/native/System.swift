@@ -311,6 +311,8 @@ final class AthanorSystem: RcSystem {
                _ block: inout StartupBuilder) throws(Status) -> ChildStdio
   {
     block.args = argv
+    // This copy of rc's directory: its forks have their own.
+    block.directory = cwd
     // rc's namespace whole: each union's members in their order, those
     // marked for creating so marked, sealed if it is.
     if let ns = namespace {
@@ -329,10 +331,7 @@ final class AthanorSystem: RcSystem {
   func start(program file: String, _ argv: [String], fds: [Int32: RcStream]) -> RcJob? {
     let name = String(file.dropFirst(4)), starts = name == "rc"
     // Its environment is rc's group, at the /env of rc's namespace (D81),
-    // rc's variables written there already; its directory there as $PWD
-    // (M6m: the file commands' paths are rc's), written each time, since
-    // rc's forks share the group with their own directories.
-    try? namespace?.setEnvironment("PWD", Array(cwd.utf8) + [0])
+    // rc's variables written there already.
     let given = Rc.given(fds, below: Int32(TD_STDIO_FD_LIMIT), most: Int(TD_STDIO_FDS))
     guard let child = load(file, starts: starts) else { return nil }
     do throws(Status) {

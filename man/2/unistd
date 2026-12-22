@@ -107,8 +107,10 @@ The descriptors are safe to use from several threads: each one takes a lock per 
 `access` succeeds if the path exists, whatever the <mode> (a <mode> outside `F_OK`, `R_OK`, `W_OK` and `X_OK` is `EINVAL`): there are no permissions.
 `getcwd` writes the current directory into <buffer> of <size> bytes and returns it; it fails with `ERANGE` if it does not fit and `EINVAL` if <size> is 0.
 With a null <buffer> it returns memory from `malloc`, whatever <size>.
-The directory is `/` at first.
+The directory is at first the one the program was started in, which nobody has checked: if it is not there, the first relative path fails.
 `chdir` makes a directory the current one; it fails with `ENOTDIR` for a file.
+It changes the calling program's alone; a program it starts afterwards starts there.
+The directory is kept as a name, so relative paths fail once it is renamed, removed or unmounted.
 
 The namespace has no links.
 `readlink` fails with `EINVAL` for a path that exists, since it is not a link, and `ENOENT` for one that does not; `symlink` and `link` fail with `EPERM`.
@@ -147,4 +149,4 @@ There are no permissions, owners, links or times beyond the modification time.
 A file unlinked or replaced while it is open stops working, where Linux keeps it until the last close.
 There is no `dup`, `dup2`, `fcntl`, `ioctl`, `fork`, `exec`, `sleep`, `usleep`, `getuid` or `readv`.
 
-A program built without fdio finds its file calls defined weakly to fail: a path gives `ENOENT`, a descriptor `EBADF`, `getcwd` gives `/`, and only `write` to descriptors 1 and 2 works.
+A program built without fdio finds its file calls defined weakly to fail: a path gives `ENOENT`, a descriptor `EBADF`, `getcwd` gives the directory the program was started in, and only `write` to descriptors 1 and 2 works.
