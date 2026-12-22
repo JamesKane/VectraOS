@@ -176,16 +176,20 @@ public enum CountedSlot<W: World, F: Flaws> {
         }
         // Count first, and read what was there in the same step: a pin that finds the object
         // dead, or another generation (the slot was reused), gives itself back.
+        let r = unsafe countPin(s, gen: gen)
+        if r != .pinned { unsafe Core<W, F>.unpin(s, locked: false) }
+        return r
+    }
+
+    /// The first half of `tryPinResult`: the pin stays counted whatever the answer, and the caller gives it back with `unpin` in every case. A
+    /// refused pin's giving back can be the last one of a dead object, which runs part 2 there: a caller holding a lock part 2 takes pins this
+    /// way, and unpins once it has dropped the lock.
+    public static func countPin(_ s: UnsafeMutableRawPointer, gen: UInt64) -> PinResult {
         let old = unsafe W.fetchAdd(s + SlotWord.state, 1, .acquire)
         // D8: the count is guarded in release builds too. A carry out of the field would set *dead*, and another core's unpin would then
         // run part 2 on a live object. Refuse (`Limit`) and give the count back; the headroom covers the pins other cores have added.
-        if !F.noPinGuard, old & F.pinMask >= F.pinLimit {
-            unsafe Core<W, F>.unpin(s, locked: false)
-            return .limit
-        }
-        if old & F.dead == 0, F.generation(old) == gen { return .pinned }
-        unsafe Core<W, F>.unpin(s, locked: false)
-        return .gone
+        if !F.noPinGuard, old & F.pinMask >= F.pinLimit { return .limit }
+        return old & F.dead == 0 && F.generation(old) == gen ? .pinned : .gone
     }
 
     public static func unpin(_ s: UnsafeMutableRawPointer) { unsafe Core<W, F>.unpin(s, locked: false) }

@@ -10,6 +10,15 @@ extension NodeIPC.NodeClient {
   public struct Done: ~Copyable {
     public var results: [NodeIPC.Outcome]
     public var node: Handle?
+
+    /// The node's capability: `open` was asked, so the server owed one.
+    public consuming func takeNode() throws(Failure) -> Handle {
+      let node = self.node
+      switch consume node {
+      case .some(let h): return h
+      case .none: throw .wire(.unexpectedMessage)
+      }
+    }
   }
 
   /// A client of the node a capability names: a session of its own on it.

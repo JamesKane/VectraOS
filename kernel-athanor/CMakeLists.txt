@@ -57,7 +57,7 @@ foreach(_p ${ATHANOR_USER_PROGRAMS})
   add_custom_command(OUTPUT ${_elf}
     COMMAND ${CMAKE_COMMAND} -E env ATHANOR_TOOLCHAIN_BIN=${CROI_TOOLCHAIN_DIR}/usr/bin
             ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-user.sh arm64 ${_p} ${_elf}
-    DEPENDS ${_user_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-user.sh
+    DEPENDS vx ${CROI_IPC_PLUGIN} ${_user_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-user.sh
     COMMENT "Building the user program ${_p}")
   list(APPEND ATHANOR_USER_ELFS ${_elf})
 endforeach()

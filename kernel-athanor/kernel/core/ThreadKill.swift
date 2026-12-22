@@ -31,9 +31,11 @@ enum Threads {
         _ = Scheduler.wake(t)                                                        // false if it was woken already: it is on a queue then
     }
 
-    /// `t` has ended (exited, or discarded): its domain loses a thread, and the last one of a dying domain reaps it.
+    /// Thread `t` has ended (exited, or discarded): it gives up its hold on its slot, so its record may go here, the domain loses a thread, and
+    /// the last one of a dying domain reaps it.
     static func ended(_ t: UInt64) {
         let d = Thread.domain(t)
+        Arena.endHold(Kernel.arena(.thread), Thread.selfIndex(t), data: t)
         if Domain.threadEnded(d) { Domain.reap(d) }
     }
 }

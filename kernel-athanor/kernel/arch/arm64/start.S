@@ -351,14 +351,54 @@ arch_resume:
     ldp     x28, x29, [x30, #224]
     ldr     x30, [x30, #240]
     eret
+// An exception in the kernel. The report must not depend on what broke, and must not repeat silently when it breaks too: it runs on the
+// boot address space (the active root may be what is gone), and an exception taken during it goes, once, to a second report on this
+// core's whole stack, which says what the first one was about. A third stops the core.
 exception_common:
     mrs     x1, esr_el1
     mrs     x2, elr_el1
     mrs     x3, far_el1
+    adrp    x9, l1_table
+    add     x9, x9, :lo12:l1_table
+    msr     ttbr0_el1, x9
+    isb
+    mrs     x9, tpidr_el1
+    adrp    x10, exception_first
+    add     x10, x10, :lo12:exception_first
+    add     x10, x10, x9, lsl #5             // this core's: exceptions so far, and the first one's esr, elr, far
+    ldr     x11, [x10]
+    add     x12, x11, #1
+    str     x12, [x10]
+    cbnz    x11, 1f
+    stp     x1, x2, [x10, #8]
+    str     x3, [x10, #24]
     mov     x4, x30                          // the faulting code's link register and frame pointer: a fault in a
     mov     x5, x29                          // shared outlined helper is named by its caller (lr) and the chain (fp)
     bl      kernel_exception                 // does not return
     b       park
+1:  cmp     x11, #1
+    b.ne    park
+    adrp    x11, boot_stacks_end
+    add     x11, x11, :lo12:boot_stacks_end
+    mov     x12, #STACK_SIZE
+    msub    x11, x9, x12, x11
+    mov     sp, x11
+    mov     x29, xzr
+    ldp     x4, x5, [x10, #8]
+    ldr     x6, [x10, #24]
+    bl      kernel_exception_again           // does not return
+    b       park
+// void arch_panic_without_stack(void): the panic test's fault with sp pointing nowhere (HandoffReport.swift).
+.globl arch_panic_without_stack
+arch_panic_without_stack:
+    mov     x0, #0x700000000000
+    mov     sp, x0
+    str     xzr, [sp]
+    b       park
+.section .bss.exception_first, "aw", %nobits
+.balign 32
+exception_first:
+    .skip   MAX_CORES * 32
 
 // Nonzero when the CPU has RAS (ID_AA64PFR0_EL1.RAS): the EL0 entries run ESB and read DISR_EL1 (vectors, LOWER_ENTRY).
 .section .data.ras_present, "aw", %progbits

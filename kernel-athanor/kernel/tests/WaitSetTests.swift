@@ -116,5 +116,45 @@ extension Core {
             _ = IpcTests.server(w, .signalRaise, s, 1)                                                    // nobody waits: the event stays
             #expect(Self.wait(w, set, 1) == .resume && Crucible.readWord(w.fc + 8) == 1)
         }
+
+        /// A domain's death is posted to a set a thread sleeps on; as that thread is woken, the set's last handle closes on another core, so the
+        /// post's own pin is the set's last. The set's end takes the lock of each source it watches: the dying domain's is one.
+        @Test func aSetThatEndsWhileItsSourcePostsToItEndsAfterThePost() throws {
+            let w = IpcTests.world()
+            let set = Self.create(w)
+            #expect(KillTests.s(w, .domainCreate) == 0); let hc = KillTests.r1(w)
+            #expect(Self.watch(w, set, hc, 1, 9) == 0)
+            #expect(Self.wait(w, set) == .idle && Thread.state(w.client) == .blocked)
+            guard case .entry(let e) = CapTable.find(Domain.capTable(w.dom), Handle(raw: set), kind: .waitSet, need: Rights(bits: 0)) else { throw ReapTests.Missing() }
+            var ended = false
+            Crucible.duringKick = { ended = Arena.destroy(Kernel.arena(.waitSet), e.index, generation: e.objectGeneration) }
+            Crucible.relaxLimit = 1_000_000
+            defer { Crucible.relaxLimit = 0; Crucible.duringKick = nil }
+            #expect(KillTests.s(w, .domainKill, hc, 3) == 0)
+            #expect(ended && Arena.isFree(Kernel.arena(.waitSet), e.index))
+        }
+
+        /// The same, the set already ending as the post comes: the post's pin is refused, but it is counted a moment, and the pin that held the set
+        /// goes in that moment. Giving the refused pin back is then the set's end, which again must wait for the source's lock.
+        @Test func aSetThatIsEndingAsItsSourcePostsToItEndsAfterThePost() throws {
+            let w = IpcTests.world()
+            let set = Self.create(w), sets = Kernel.arena(.waitSet)
+            #expect(KillTests.s(w, .domainCreate) == 0); let hc = KillTests.r1(w)
+            #expect(Self.watch(w, set, hc, 1, 9) == 0)
+            guard case .entry(let e) = CapTable.find(Domain.capTable(w.dom), Handle(raw: set), kind: .waitSet, need: Rights(bits: 0)),
+                  case .entry(let c) = CapTable.find(Domain.capTable(w.dom), Handle(raw: hc), kind: .domain, need: Rights(bits: 0)) else { throw ReapTests.Missing() }
+            let rec = Arena.data(Kernel.arena(.domain), c.index)
+            #expect(Arena.pin(sets, e.index, generation: e.objectGeneration) == .pinned)       // another core is in a call on the set
+            #expect(Arena.destroy(sets, e.index, generation: e.objectGeneration))
+            Crucible.relaxLimit = 1_000_000
+            defer { Crucible.relaxLimit = 0 }
+            Domain.lockWatchers(rec)
+            let told = WaitSets.post(rec, from: 496, bits: 1)
+            Arena.unpin(sets, e.index)                                                         // the call ends: not the last, the post's is counted
+            #expect(!Arena.isFree(sets, e.index))
+            Domain.unlockWatchers(rec)
+            WaitSets.told(told)
+            #expect(Arena.isFree(sets, e.index))
+        }
     }
 }

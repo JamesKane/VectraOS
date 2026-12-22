@@ -417,8 +417,8 @@ system/ipc/macros/IPCLibraryMacro.swift	todhchai	527ff94	system/ipc/macros/IPCLi
 system/ipc/model/Model.swift	todhchai	527ff94	system/ipc/model/Model.swift
 system/ipc/model/Parser.swift	todhchai	527ff94	system/ipc/model/Parser.swift
 system/ipc/runtime/Codec.swift	todhchai	527ff94	system/ipc/runtime/Codec.swift
-system/ipc/runtime/Connection.swift	todhchai	527ff94	system/ipc/runtime/Connection.swift
-system/ipc/runtime/Dispatcher.swift	todhchai	527ff94	system/ipc/runtime/Dispatcher.swift
+system/ipc/host/Connection.swift	todhchai	527ff94	system/ipc/runtime/Connection.swift
+system/ipc/host/Dispatcher.swift	todhchai	527ff94	system/ipc/runtime/Dispatcher.swift
 system/ipc/runtime/Errors.swift	todhchai	527ff94	system/ipc/runtime/Errors.swift
 system/ipc/runtime/Macros.swift	todhchai	527ff94	system/ipc/runtime/Macros.swift
 system/ipc/tests/baselines/todhchai.test.Echo.api	todhchai	527ff94	system/ipc/tests/baselines/todhchai.test.Echo.api

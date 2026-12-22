@@ -151,12 +151,12 @@ enum Ipc {
             if deadline != 0 { guard deadline > Crucible.nanoseconds() else { unlock(ep); return .result(status: .timedOut, r1: 0, r2: 0, r3: 0, r4: 0) }
                 Deadlines.add(core, me, deadline: deadline, kind: .call, index: index, generation: generation) }
             push(ep, wFirstCall, wLastCall, me); put(ep, wCalls, get(ep, wCalls) + 1)
-            var e: UInt64 = 0
-            while e < WaitSets.maxWatchers { WaitSets.post(get(ep, WaitSets.watchersFrom + e * 2), get(ep, WaitSets.watchersFrom + e * 2 + 1), bits: 1); e += 1 }
+            let told = WaitSets.post(ep, bits: 1)
             Thread.setCallState(me, 1)
             Thread.setWaitObject(me, kind: .call, index: index, generation: generation)
             Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)
             unlock(ep)
+            WaitSets.told(told)
             return .blocked
         }
         Thread.setCallState(me, 2)
@@ -241,7 +241,7 @@ enum Ipc {
         let base = Kernel.arena(.endpoint)
         guard case .pinned = Arena.pin(base, index, generation: generation) else { return true }
         let ep = Arena.data(base, index)
-        var server: UInt64 = 0, spare: UInt64 = 0, ok = true
+        var server: UInt64 = 0, spare: UInt64 = 0, ok = true, told = WaitSets.Told()
         lock(ep)
         if made {
             while true {
@@ -264,11 +264,11 @@ enum Ipc {
                 let v = takeNotice(ep), r = Thread.registers(server)
                 Crucible.setResult(r, 0, 0); Crucible.setResult(r, 1, 0); Crucible.setResult(r, 2, badgeGoneTag); Crucible.setResult(r, 3, kernelOrigin); Crucible.setResult(r, 4, v)
             } else {
-                var e: UInt64 = 0
-                while e < WaitSets.maxWatchers { WaitSets.post(get(ep, WaitSets.watchersFrom + e * 2), get(ep, WaitSets.watchersFrom + e * 2 + 1), bits: 1); e += 1 }
+                told = WaitSets.post(ep, bits: 1)
             }
         }
         unlock(ep)
+        WaitSets.told(told)
         if spare != 0 { FrameTable.free(spare) }
         if server != 0 { _ = Scheduler.wake(server) }
         Arena.unpin(base, index)
@@ -353,8 +353,9 @@ enum Ipc {
         t = get(ep, wFirstRecv)
         while t != 0 { let n = Thread.callNext(t); Thread.setCallNext(t, receivers); receivers = t; t = n }
         put(ep, wFirstCall, 0); put(ep, wLastCall, 0); put(ep, wFirstRecv, 0); put(ep, wLastRecv, 0); put(ep, wCalls, 0)
-        WaitSets.sourceEnds(ep)
+        let told = WaitSets.sourceEnds(ep)
         unlock(ep)
+        WaitSets.told(told)
         while callers != 0 { let n = Thread.callNext(callers); fail(callers, .revoked); callers = n }
         while receivers != 0 {
             let n = Thread.callNext(receivers)

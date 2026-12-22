@@ -76,6 +76,7 @@ uint64_t arch_mmio_read64(uint64_t address);
 void arch_wfe(void);
 void arch_sev(void);
 void arch_halt(void) __attribute__((noreturn));
+void arch_panic_without_stack(void) __attribute__((noreturn));   // the panic test: a fault while sp points nowhere (start.S)
 // Warm boot (arch/arm64/warm.S): replaces this kernel with the segments the control page lists; core 0 only, the others off.
 void arch_warm_enter(uint64_t control) __attribute__((noreturn));
 // PSCI over hvc (QEMU virt, no EL2/EL3 of its own). Returns the PSCI status.

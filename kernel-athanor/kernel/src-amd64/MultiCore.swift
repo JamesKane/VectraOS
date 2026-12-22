@@ -123,7 +123,6 @@ func multiCoreTest(started: UInt64) {
     c = 0
     while c < started { FrameTable.free(Smp.load(Smp.frames + c)); c += 1 }
     SchedContext.release(sched)
-    Thread.setState(boot, .exited); Thread.release(boot)
     Kernel.teardown()
     Scheduler.shutdown()
     let leaked = free0 &- FrameTable.freeFrames

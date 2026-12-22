@@ -77,7 +77,10 @@ extension Crucible {
         return true
     }
 
+    /// What a test makes happen while a page is being unmapped (on the machine: what another core does while this one waits for its shootdown). Runs once.
+    nonisolated(unsafe) static var duringUnmap: (() -> Void)? = nil
     static func unmap(_ root: UInt64, _ va: UInt64) -> UInt64? {
+        if let f = unsafe duringUnmap { unsafe duringUnmap = nil; f() }
         guard let e = unsafe spaces[root]?[va] else { return nil }
         unsafe spaces[root]![va] = nil
         return e.0
@@ -95,6 +98,7 @@ extension Crucible {
     }
 
     static func destroyRoot(_ root: UInt64, release: (UInt64) -> Void) {
+        for c in 0..<coreCount where unsafe activeRoots[c] == root { unsafe rootsFreedInUse += 1 }
         for f in unsafe tableFrames[root] ?? [] { release(f) }
         unsafe spaces[root] = nil; unsafe tableFrames[root] = nil; unsafe regions[root] = nil
     }
@@ -106,7 +110,12 @@ extension Crucible {
     nonisolated(unsafe) static var hostCore = 0
     nonisolated(unsafe) static var kicks: [Int] = []
     static var currentCore: Int { unsafe hostCore }
-    static func kick(_ core: Int) { unsafe kicks.append(core) }
+    /// What a test makes happen at the next kick (on the machine: what another core does meanwhile). Runs once.
+    nonisolated(unsafe) static var duringKick: (() -> Void)? = nil
+    static func kick(_ core: Int) {
+        unsafe kicks.append(core)
+        if let f = unsafe duringKick { unsafe duringKick = nil; f() }
+    }
     nonisolated(unsafe) static var clock: UInt64 = 1_000        // the host's time: a test moves it
     nonisolated(unsafe) static var timerAt: UInt64 = 0         // what the timer is set to (0: stopped)
     static func nanoseconds() -> UInt64 { unsafe clock }
@@ -140,7 +149,13 @@ extension Crucible {
         guard message else { return (.ok, 0, 0) }
         return unsafe perCoreKeys ? (.ok, 0xfee0_0000 | UInt64(core) << 12, newKey & 0xff) : (.ok, 0x0808_0000 + 0x1_0040, newKey - 1024)
     }
-    static func relax() {}
+    /// How often a lock may be found taken before the test is stopped: a core that waits for a lock it holds itself never gets it. 0: no limit.
+    nonisolated(unsafe) static var relaxLimit = 0
+    static func relax() {
+        guard unsafe relaxLimit > 0 else { return }
+        unsafe relaxLimit -= 1
+        if unsafe relaxLimit == 0 { fatalError("a lock nobody will give up") }
+    }
     static func syncCode(_ physical: UInt64) {}
     static var counterHz: UInt64 { 1_000_000_000 }
     static var counterKind: UInt64 { 1 }
@@ -187,7 +202,7 @@ extension Crucible {
     static func setThirdArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 16, value) }
     static func restartCall(_ frame: UInt64) { writeWord(frame + 32 * 8, readWord(frame + 32 * 8) &- 4) }
     static func cleanToMemory(_ address: UInt64, _ length: UInt64) {}
-    static func activateBoot() {}
+    static func activateBoot() { unsafe activeRoots[hostCore] = 0 }
     nonisolated(unsafe) static var consoleOutput: [UInt8] = []
     static func consoleWrite(_ a: UInt64, _ count: UInt64) {
         var i: UInt64 = 0
@@ -195,8 +210,14 @@ extension Crucible {
     }
 }
 extension Crucible {
-    nonisolated(unsafe) static var activeRoot: UInt64 = 0
-    static func activate(_ root: UInt64) { unsafe activeRoot = root }
+    /// The root each core translates through (0: the boot table), and how many cores were on a root when it was freed. On the machine such a
+    /// core has lost the kernel's own mapping with the user's, so the count must stay 0.
+    nonisolated(unsafe) static let activeRoots: UnsafeMutablePointer<UInt64> = {
+        let p = UnsafeMutablePointer<UInt64>.allocate(capacity: coreCount); unsafe p.initialize(repeating: 0, count: coreCount); return unsafe p
+    }()
+    nonisolated(unsafe) static var rootsFreedInUse = 0
+    static var activeRoot: UInt64 { unsafe activeRoots[hostCore] }
+    static func activate(_ root: UInt64) { unsafe activeRoots[hostCore] = root }
 }
 
 // MARK: I/O ports (core/IoPorts.swift): the host keeps what the core asked of a machine with ports, for the tests.
