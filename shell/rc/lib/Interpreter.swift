@@ -10,9 +10,9 @@
 // bootfs and fdio's files, in tests an in-memory machine.
 //
 // Builtins: cd, echo (-n), eval, exit, pwd, shift, whatis, wait, and `.`
-// (a script, run here). A pipeline starts its programs first and then runs
-// its builtins and functions in order, so a builtin never waits on a
-// reader that hasn't started.
+// (a script, run here). A pipeline starts its programs first, and then its
+// builtin and function stages: each but the last in a copy of rc on a thread
+// of its own, beside its reader, or here in order where the system has none.
 
 import Sys
 
@@ -43,6 +43,10 @@ public protocol RcStream: AnyObject {
   /// One more holder, which `close`s it once more, for a stream that counts
   /// them; false for one that doesn't.
   func hold() -> Bool
+  /// A pipe's writing end: what reads the pipe runs beside what writes it from
+  /// now on, so a write may wait for room. Until it is said, none may: the
+  /// reader may be run only once the writer is done.
+  func paced()
 }
 
 extension RcStream {
@@ -54,6 +58,7 @@ extension RcStream {
     return true
   }
   public func hold() -> Bool { false }
+  public func paced() {}
   /// A stream whose writes can't fail says nothing.
   public func written(_ bytes: [UInt8]) -> String? {
     write(bytes)
@@ -383,6 +388,19 @@ public final class Rc {
     return child
   }
 
+  /// `body`, a fork's work, on a thread of its own: it holds the streams
+  /// `fds` till it is done, as a forked process its descriptors, so a pipe it
+  /// writes doesn't end before it does. Nil if the system has no thread.
+  func spawn(_ fds: [Int32: RcStream], _ body: @escaping @Sendable () -> String) -> RcJob? {
+    let held = Unchecked(fds.values.filter { $0.hold() })
+    if let job = system.spawn({
+      defer { for s in held.value { s.close() } }
+      return body()
+    }) { return job }
+    for s in held.value { s.close() }
+    return nil
+  }
+
   // MARK: Notes
 
   /// sigexit, as 9front's Xexit runs it: once, in rc itself (not where it
@@ -584,7 +602,7 @@ public final class Rc {
       var side = fds
       side[output ? 0 : 1] = theirs
       let work = Unchecked((child, c, side, theirs))
-      guard let job = system.spawn({
+      guard let job = spawn(side, {
         let (child, c, side, theirs) = work.value
         do { try child.contained(c, side) } catch {}
         theirs.close()
@@ -594,6 +612,7 @@ public final class Rc {
         writer.close()
         throw RcError(message: "can't run " + (output ? ">" : "<") + "{}")
       }
+      writer.paced()
       pendingPipes.append((d.fd, mine, job))
       return [d.path]
     }
@@ -830,16 +849,19 @@ public final class Rc {
   /// open) unwinds to `run`, as 9front's Xerror does to its input loop:
   /// a script stops; a line typed is abandoned.
   func execute(_ c: Command, _ fds: [Int32: RcStream]) throws {
-    defer {
-      // Pipes made by words no command took (an assignment's, a for
-      // list's): done with.
-      if !pendingPipes.isEmpty { finish(pendingPipes.map { $0.stream }, pendingPipes.map { $0.job }) }
-      pendingPipes = []
-    }
+    defer { finishPipes() }
     // Notes between commands, as 9front takes them between instructions.
     try notes()
     try executeChecked(c, fds)
     try notes()
+  }
+
+  /// Pipes made by words no command took (an assignment's, a for list's):
+  /// done with.
+  func finishPipes() {
+    let pipes = pendingPipes
+    pendingPipes = []
+    finish(pipes.map { $0.stream }, pipes.map { $0.job })
   }
 
   /// The pipes words just made, for a command: their ends put in `io` at
@@ -883,7 +905,10 @@ public final class Rc {
   /// its status the exit's.
   func contained(_ c: Command, _ fds: [Int32: RcStream]) throws {
     forked += 1
-    defer { forked -= 1 }
+    defer {
+      finishPipes()
+      forked -= 1
+    }
     do {
       try executeChecked(c, fds)
     } catch let e as RcError {
@@ -986,7 +1011,7 @@ public final class Rc {
         // Anything else in a fork, on a thread.
         let child = fork()
         let work = Unchecked((child, c, quiet))
-        if let job = system.spawn({
+        if let job = spawn(quiet, {
           let (child, c, fds) = work.value
           do { try child.contained(c, fds) } catch {}
           return child.status
@@ -1121,23 +1146,15 @@ public final class Rc {
       ios[k][pipeFds[k]] = p.1
       ios[k + 1][0] = p.0
     }
-    // rc's hold on each pipe's ends: dropped once the stage that has it is
-    // started (its program holds it) or done. A reader's end closed so is how
-    // its writer finds it gone.
-    var writing = Array(repeating: true, count: pipes.count), reading = writing
-    func drop(_ k: Int) {
-      if k < pipes.count, writing[k] {
-        writing[k] = false
-        pipes[k].1.close()
-      }
-      if k > 0, reading[k - 1] {
-        reading[k - 1] = false
-        pipes[k - 1].0.close()
-      }
+    // rc's hold on each stage's ends of the pipes beside it: let go once the
+    // stage is started (its program holds them) or done. A reader's end
+    // closed so is how its writer finds it gone.
+    var ends = stages.indices.map { k in
+      StageEnds((k < pipes.count ? [pipes[k].1] : []) + (k > 0 ? [pipes[k - 1].0] : []))
     }
-    defer { for k in 0..<stages.count { drop(k) } }
-    // Programs first; then the rest in order, each one's write end closed
-    // once it's done (its reader's end of input).
+    defer { for e in ends { e.letGo() } }
+    // Programs first; then the rest, each one's write end closed once it's
+    // done (its reader's end of input).
     // A simple stage's words are evaluated once, with its redirections in
     // place (as .simple does): a program starts now, a builtin or function
     // runs below with those words. One whose files or words fail runs
@@ -1151,8 +1168,8 @@ public final class Rc {
       var opened: [RcStream] = []
       guard var io = try? redirect(redirs, ios[k], opened: &opened) else { continue }
       guard let argv = try? words.flatMap({ try value($0, io) }), let first = argv.first else {
-        finish(opened + pendingPipes.map { $0.stream }, pendingPipes.map { $0.job })
-        pendingPipes = []
+        finishPipes()
+        finish(opened, [])
         continue
       }
       let sides = takePipes(&io, &opened)
@@ -1161,32 +1178,52 @@ public final class Rc {
         jobs[k] = system.start(path, argv, fds: io, environment: environmentForStart()).map { Closing($0, opened, then: sides) }
         if jobs[k] == nil { finish(opened, sides) }
         started[k] = true
-        drop(k)
+        if k < pipes.count { pipes[k].1.paced() }
+        ends[k].letGo()
       } else {
         prepared[k] = (argv, io, opened, sides)
       }
     }
     var statuses: [String] = Array(repeating: "", count: stages.count)
     // 9front's Xpipe: the last stage runs in rc (what it sets stays, an
-    // exit or error is rc's), each before it in a fork.
+    // exit or error is rc's), each before it in a fork, beside the rest: a
+    // stage and its reader run at once, so neither the bytes between them nor
+    // a stage with no end of its own is a reason to wait.
     let last = stages.count - 1
-    for (k, stage) in stages.enumerated() where !started[k] {
-      if k == last {
-        if let p = prepared[k] {
-          defer { finish(p.opened, p.sides) }
-          trace(p.argv, p.io)
-          if let job = try call(p.argv, p.io) { setStatus(job.wait()) }
-          try exitIfFailed()
-        } else {
-          try executeChecked(stage, ios[k])
-        }
-      } else {
-        let child = fork()
-        if let p = prepared[k] { try child.containedCall(p.argv, p.io, p.opened, p.sides) } else { try child.contained(stage, ios[k]) }
-        setStatus(child.status)
+    for (k, stage) in stages.enumerated() where !started[k] && k != last {
+      let work = Unchecked((fork(), stage, prepared[k], ios[k], ends[k]))
+      let body: @Sendable () -> String = {
+        let (child, stage, prepared, io, ends) = work.value
+        defer { ends.letGo() }
+        do {
+          if let p = prepared { try child.containedCall(p.argv, p.io, p.opened, p.sides) } else { try child.contained(stage, io) }
+        } catch let e as RcSyntaxError {
+          // An eval's or a script's: the stage's alone, as its other errors.
+          io[2]?.write(Array((e.description + "\n").utf8))
+          child.setStatus("syntax error")
+        } catch {}
+        return child.status
       }
-      statuses[k] = status
-      drop(k)
+      if let job = spawn(ios[k], body) {
+        jobs[k] = job
+        ends[k] = StageEnds([])  // the thread's to let go
+        pipes[k].1.paced()
+      } else {
+        // No thread: here and to its end, its writes never waiting.
+        statuses[k] = body()
+      }
+    }
+    if !started[last] {
+      if let p = prepared[last] {
+        defer { finish(p.opened, p.sides) }
+        trace(p.argv, p.io)
+        if let job = try call(p.argv, p.io) { setStatus(job.wait()) }
+        try exitIfFailed()
+      } else {
+        try executeChecked(stages[last], ios[last])
+      }
+      statuses[last] = status
+      ends[last].letGo()
     }
     for (k, job) in jobs.enumerated() { if let job { statuses[k] = job.wait() } }
     // One string, left to right, a | after each non-empty part (9front's
@@ -1480,6 +1517,17 @@ extension Substring {
 public struct Unchecked<T>: @unchecked Sendable {
   public var value: T
   public init(_ value: T) { self.value = value }
+}
+
+/// rc's hold on one pipeline stage's ends of the pipes beside it, let go once,
+/// by whichever thread runs the stage.
+final class StageEnds {
+  var streams: [RcStream]
+  init(_ streams: [RcStream]) { self.streams = streams }
+  func letGo() {
+    for s in streams { s.close() }
+    streams = []
+  }
 }
 
 /// A job that closes the streams its redirections opened once it ends.

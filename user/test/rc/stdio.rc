@@ -84,8 +84,29 @@ rc -c 'while(~ a a) echo y' | t-one >/tmp/y
 rc -c t-yes | t-one >/tmp/y
 ~ $status 'rc '*': t-yes '*': sys: write on closed pipe|'; want 'a program of another rc'
 
-# More than any ring holds: from rc into a program, a program into rc, and
-# from rc to rc, whose stages run one after the other.
+{while(~ a a) echo y} | {t-one} >/tmp/y
+~ $status 'sys: write on closed pipe|'; want 'a loop of rc''s own into another stage of rc''s'
+x=`{t-cat </tmp/y}
+~ $"x y; want 'what that reader had'
+{while(~ a a) echo y} | {t-cat} | t-one >/tmp/y
+~ $status 'sys: write on closed pipe|t-cat '*': sys: write on closed pipe|'; want 'a loop of rc''s own through a program'
+
+# What a stage changes is its own, but for the last.
+x=1 y=1
+~ a b
+{x=2; cd /tmp} | {y=$status}
+~ $"x^' '^$"y '1 no match'; want 'what stages change'
+~ `{pwd} /; want 'the directory a stage left'
+{~ a b} | {~ a a} | {~ a b}
+~ $status 'no match||no match'; want 'the statuses of rc''s own stages'
+{t-code} & a=$apid
+{~ a a} | {~ a a}
+~ $apid $a; want 'a pipeline leaves $apid'
+wait $a
+~ $status *': 3'; want 'and what it started'
+
+# More than any ring or pipe holds: from rc into a program, a program into
+# rc, and from rc to rc.
 s=0123456789abcdef
 for(i in 1 2 3 4 5 6 7 8 9 10) s=$s$s
 x=`{echo $s | t-count}
@@ -94,6 +115,11 @@ x=`{echo $s | t-cat}
 ~ $x $s; want 'much, out of one'
 x=`{{echo $s} | {t-count}}
 ~ $"x '16385 1'; want 'much, between stages of rc'
+
+x=`{{for(i in 1 2 3 4 5 6 7 8) echo $s} | {t-count}}
+~ $"x '131080 8'; want 'much more, between stages of rc'
+x=`{{for(i in 1 2 3 4 5 6 7 8) echo $s} | {t-cat} | {t-cat} | {t-count}}
+~ $"x '131080 8'; want 'much more, through two of them'
 
 rc -c 'echo nested | t-upper' >/tmp/n
 st=$status

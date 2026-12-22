@@ -8,7 +8,7 @@
 // td_stdio.h's limits); one writer per
 // ring: rc relays, a thread a descriptor, between a child's ring and the
 // stream rc's descriptor names (a pipe, a file, a backquote's capture,
-// rc's own). Both ends of a pipe are therefore rc's: it is a queue here,
+// rc's own). Both ends of a pipe are therefore rc's: it is a queue (Pipe.swift),
 // its writer's closing its reader's end. When what a program writes into has
 // no reader left, its relay lets the ring go, and the program's next write
 // ends it with a note (note(2)): so a pipeline's reader ends its writers.
@@ -50,118 +50,6 @@ final class Relay: @unchecked Sendable {
 
   /// Waits until it has ended: once, by one thread.
   func join() { _ = try? Signal.wait(done, mask: 1) }
-}
-
-/// A pipe of rc's own: the bytes written and not yet read. What rc itself
-/// writes always fits, since a stage of rc's runs before its reader does; a
-/// program's relay waits while more than `limit` bytes are unread, so that
-/// a program can't fill rc's memory.
-final class PipeQueue: @unchecked Sendable {
-  static let limit = 32_768
-  let lock = Lock()
-  var chunks: [[UInt8]] = []
-  var unread = 0
-  /// Its writers, counted: rc, which drops its hold once the program writing
-  /// the pipe is started, and that program's relay, which writes on until the
-  /// program's output ends. The pipe ends with the last.
-  var writers = 1
-  /// Likewise its readers; none, and a write goes nowhere.
-  var readers = 1
-  /// A generation word, which each side sleeps on (a futex).
-  let word: UnsafeMutablePointer<UInt32>
-
-  init() {
-    word = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
-    word.initialize(to: 0)
-  }
-  deinit { word.deallocate() }
-
-  /// Changes it, and wakes whoever sleeps on it.
-  func change<R>(_ body: () -> R) -> R {
-    let result = lock.withLock { () -> R in
-      word.pointee &+= 1
-      return body()
-    }
-    _ = Futex.wake(word, count: Int.max)
-    return result
-  }
-
-  /// False if its reader has gone.
-  func write(_ bytes: [UInt8], waits: Bool) -> Bool {
-    while true {
-      let (full, gone, generation) = lock.withLock { (unread >= Self.limit, readers == 0, word.pointee) }
-      if gone { return false }
-      if !waits || !full { break }
-      try? Futex.wait(word, current: generation)
-    }
-    return change {
-      guard readers > 0 else { return false }
-      if !bytes.isEmpty { chunks.append(bytes) }
-      unread += bytes.count
-      return true
-    }
-  }
-
-  /// The next bytes, waiting for some; nil at the end.
-  func read() -> [UInt8]? {
-    while true {
-      let (some, ended, generation) = lock.withLock { (!chunks.isEmpty, writers == 0, word.pointee) }
-      if some {
-        // One reader at a time, but its descriptor may be shared.
-        let next = change { () -> [UInt8]? in
-          guard !chunks.isEmpty else { return nil }
-          let first = chunks.removeFirst()
-          unread -= first.count
-          return first
-        }
-        if let next { return next }
-        continue
-      }
-      if ended { return nil }
-      try? Futex.wait(word, current: generation)
-    }
-  }
-}
-
-/// One end of a pipe.
-final class PipeStream: RcStream, @unchecked Sendable {
-  let queue: PipeQueue
-  /// Its reading end (a program given it reads it).
-  let reads: Bool
-  var source: Bool? { reads }
-  /// Something was written after its reader had gone.
-  var broken = false
-
-  init(_ queue: PipeQueue, reads: Bool) {
-    self.queue = queue
-    self.reads = reads
-  }
-
-  /// One more holder, which will `close` it once.
-  func hold() -> Bool {
-    queue.change { if reads { queue.readers += 1 } else { queue.writers += 1 } }
-    return true
-  }
-
-  func write(_ bytes: [UInt8]) {
-    if !reads, !queue.write(bytes, waits: false) { broken = true }
-  }
-
-  func relay(_ bytes: [UInt8]) -> Bool { !reads && queue.write(bytes, waits: true) }
-
-  func read() -> [UInt8]? { reads ? queue.read() : nil }
-
-  /// Drops a hold.
-  func close() {
-    queue.change {
-      if reads {
-        if queue.readers > 0 { queue.readers -= 1 }
-        if queue.readers == 0 { (queue.chunks, queue.unread) = ([], 0) }
-      } else if queue.writers > 0 {
-        queue.writers -= 1
-      }
-    }
-  }
 }
 
 /// One of fdio's files.
@@ -351,10 +239,7 @@ final class AthanorSystem: RcSystem {
     return FileStream(fd, reads: mode == .read ? true : mode == .readWrite ? nil : false)
   }
 
-  func pipe() -> (RcStream, RcStream) {
-    let queue = PipeQueue()
-    return (PipeStream(queue, reads: true), PipeStream(queue, reads: false))
-  }
+  func pipe() -> (RcStream, RcStream) { PipeStream.pair() }
 
   /// A number for `s` (32 to 63, round again: below td_stdio.h's limit
   /// and above what a script names), its path /dev/fd/N.

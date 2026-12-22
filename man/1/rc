@@ -273,7 +273,8 @@ A path `/dev/fd/N` names a descriptor `rc` was started with, or one of the numbe
 A pipeline is commands joined by `|`, each one's standard output the next one's standard input.
 `|[n]` joins descriptor `n` of the left (not 1) to the standard input of the right.
 The status is as given under `$status`.
-A pipeline starts its programs first, then runs its builtins and functions in order, each earlier one in a copy of `rc`; the last stage runs in `rc` itself, so what it sets stays set and an `exit` in it ends `rc`.
+A pipeline starts its programs first, then its builtins and functions, each earlier one in a copy of `rc` that runs beside its reader; the last stage runs in `rc` itself, so what it sets stays set and an `exit` in it ends `rc`.
+A stage that writes to a pipe nobody reads any more ends there, with the status `sys: write on closed pipe`: a stage without end ends with its reader, and one whose reader takes nothing may end so too.
 
 `command &` runs the command without waiting.
 A background program's standard input is empty unless it was redirected.
@@ -515,6 +516,8 @@ Where it is not 9front's:
 - A program that is given `rc`'s own standard input when that is not a terminal reads nothing.
 - Few commands exist: `test`, `read`, `grep`, `sed`, `wc`, `sort`, `tail`, `tr`, `ns` and `mount` are not on the device.
 - A redirection to a file keeps what is written and puts it in the file when the stream closes (after the command), so a program that reads the file while the command runs sees only what was there before. `>` empties the file when it opens and `>>` adds to the end; a file is made if it is not there. A service without fids (the data volume) is read by walking to the file on each read.
-- A pipe is kept in memory: a stage writes all its output before the next reads it. A file can't be opened to read and write at once, and no file attributes can be read or set.
+- A pipe is kept in memory, where a writer waits once 32 KiB are unread. Where `rc` can start no thread, a builtin stage writes all its output before the next reads it. A file can't be opened to read and write at once, and no file attributes can be read or set.
 - A program is started with `rc`'s mounts and arguments only: it is not given `rc`'s environment, its descriptors or its current directory.
+- A builtin stage or a compound command in the background is a thread of `rc`'s: it ends when `rc` does, done or not.
+- Copies of `rc` running at once share `/env`, their directory there (`$PWD`) too: programs that two of them start at one moment from different directories may take each other's.
 - The terminal is read a line a time, so a command that goes over several lines is not read.
