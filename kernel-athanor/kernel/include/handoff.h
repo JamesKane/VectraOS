@@ -2,7 +2,7 @@
 //   0 magic, 1 uart base, 2 PSCI conduit (0 hvc, 1 smc), 3 core count, 4 watchdog control frame, 5 watchdog offset ticks
 //   (0: none armed), 6 watchdog refresh frame, 7 counter frequency (informative), 8 GICD base, 9 GICR range base, 16.. MPIDR of core i, masked to
 //   0xff00ffffff (the dense index, boot core 0, is the position in this list).
-//   10 bootfs physical address (0: none; always RAM_BASE + 2 GiB, the third GiB, which the kernel maps read-only), 11 its size in bytes,
+//   10 bootfs physical address (0: none; page aligned, wherever the loader found room; the kernel maps it read-only), 11 its size in bytes,
 //   12 the range table's physical address, 13 its entry count. The table is sorted, non-overlapping 24-byte entries
 //   { u64 base, u64 size, u32 type, u32 0 } covering the machine's memory as the firmware map left it: type 1 is free RAM (the kernel uses all of it, wherever it is, and says at boot what it could not), 9 the
 //   kernel's own (the two GiB of its layout, RAM_BASE and the next), 11 bootfs, any other the loader's reserved or device memory.
