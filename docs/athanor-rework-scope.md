@@ -740,6 +740,12 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
     Athanor yet: apps on the volume, `install`, `hot`, push, `memory`. It supervises 62 services at most.
   - Open: two RESIZEs of one Memory at once may free a page a fault has just mapped (read, not reproduced).
 
+- 2026-12-22, 00:45: **4343a4df is accepted.** The full suite passes (27 of 27 on arm64, 25 of 25 on amd64), and so does the Orange Pi run:
+  conformance 131 of 131, smpstress 80 of 80 with 1100 domains and threads one after another and the arenas as before, both NVMe controllers read
+  only, both RTL8126 chips, and a reboot by `system/launch`'s launcher. Slices 4b (disk drivers) and 4d (devmgr) started from it.
+  - Open: on the board `taisced` picks a volume or an empty `taisce` partition on a real disk and tries to write its boot count. The read-only
+    rule in blkd and the NVMe driver refuses it, and it exits with 0xf000. It must pass over a read-only disk; 4b has it.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
