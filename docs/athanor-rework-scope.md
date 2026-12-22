@@ -760,8 +760,16 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - The kernel copies to and from a domain's memory under that domain's lock. Before, an unmap on another core could free the frame in the
     middle of a copy, on arm64. Found by reading; a host test fails without the fix.
   - A domain is told from a later one with the same index when the kernel asks whether it is its own pager.
-  - Being worked on, all found by reading: IPC to a thread whose domain is ending; an unmap that walks a whole range under the domain's lock;
-    a reap that stops at 8 nested domains; sampler start and stop without a lock; a paged memory attached to a stream filled with zeros.
+
+- 2026-12-22, 02:20: **the rest of the kernel audit, fixed and accepted (5220205e)**: both suites (28 of 28, 26 of 26) and the Orange Pi pass.
+  - Whoever takes a blocked thread out of its wait owes it the wake, and a kill leaves such a thread alone, so a domain's record outlives a
+    message still being copied into it. A second reply with one token is `ATH_REVOKED`. Cost: two uncontended lock takes a call, not timed yet.
+  - An unmap, a protect, a shrink and a reap look at the pages that are there and give the lock back every 64 pages or 2048 looks.
+  - A reap takes down any depth of domains without recursion (it stopped at 8). The sampler's start and stop take a lock. Attaching a hole of
+    a paged memory to a stream is refused.
+  - For the owner: `domain_info` says dead at the reap's first step, so a service can be restarted before the old one's memory and handles
+    are back. Recommended (Fable agrees): dying until the reap is done, as design 01 section 6 promises.
+  - Open: whether vm_protect to execute owes a cache sync on arm64; an eager vm_map fills all its pages in one hold of the lock.
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
