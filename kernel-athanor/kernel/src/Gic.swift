@@ -32,6 +32,8 @@ func redistributor(_ mpidr: UInt64, index: UInt64) -> UInt64? {
 
 /// The distributor, once, by the boot core: affinity routing and group-1 enabled.
 func gicDistributorInit() {
+    let iidr = arch_mmio_read32(gicd() + 8)                    // GICD_IIDR: a GIC-700 with erratum 2941627 (endWired)
+    unsafe gicEndNeedsDeactivate = iidr & 0xFF0E_0FFF == 0x0400_043B || iidr & 0xFF0F_0FFF == 0x0402_043B
     arch_mmio_write32(gicd(), (1 << 4) | (1 << 1))             // ARE_NS, EnableGrp1NS
     _ = gicdSettled()
 }
@@ -109,7 +111,18 @@ func takeInterrupt() -> UInt64 {
     if id >= 1020 && id < 1024 { return id }
     lineInterrupt(id)
     arch_gic_end(id)
+    if unsafe gicEndNeedsDeactivate, id >= 32, id < 1020 { endWired(id) }
     return id
+}
+
+/// Arm erratum 2941627 (GIC-700, the CIX Sky1's): a wired interrupt ended on a core other than the one it is routed to now (STEER moved it while it was
+/// active) can stay active, and is then never taken again. Such a one is deactivated through the distributor too, once its end has completed.
+nonisolated(unsafe) private var gicEndNeedsDeactivate = false
+private func endWired(_ id: UInt64) {
+    let route = arch_mmio_read64(gicd() + 0x6000 + id * 8)     // GICD_IROUTER
+    if route & 1 << 31 != 0 || route & 0xff_00ff_ffff == mpidrOf(arch_core_index()) & 0xff_00ff_ffff { return }   // to any core, or to this one
+    arch_dsb_sy()
+    arch_mmio_write32(gicd() + 0x380 + id / 32 * 4, 1 << UInt32(id % 32))   // GICD_ICACTIVER
 }
 
 /// An interrupt has been acknowledged: a wired one (an SPI) or a message (an LPI from the ITS) goes to the Line bound to it, if any.
