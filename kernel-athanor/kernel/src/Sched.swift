@@ -20,7 +20,7 @@ let kdata: UInt64 = ramBase + 0x0900_0000
 let tablesBase: UInt64 = ramBase + 0x0A00_0000
 let poolBase: UInt64 = ramBase + 0x1000_0000                  // domain d's 2 MiB of user memory: poolBase + d * 2 MiB
 let idleDomain: UInt64 = 62
-/// SPSR of every EL0 thread: EL0t with IRQs MASKED. A GIC SGI that wakes a core is only ever read with `arch_gic_ack` (Gic.swift); none
+/// SPSR of every EL0 thread: EL0t with IRQs MASKED. A GIC SGI that wakes a core is only ever read with `takeInterrupt` (Gic.swift); none
 /// is taken as an exception, so a wake sent to a core that is running a thread costs that thread nothing. (A kernel with timers or device
 /// interrupts unmasks this and gets a vector.)
 let el0Spsr: UInt64 = 0x80

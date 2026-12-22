@@ -187,6 +187,7 @@ extension Crucible {
         guard number >= 32, number < 1020, key == number, core >= 0, UInt64(core) < coresOnline else { return false }
         let d = gicd()
         arch_mmio_write32(d + 0x180 + (number / 32) * 4, 1 << UInt32(number % 32))                                  // ICENABLER: off while it is set up
+        guard gicdSettled() else { return false }
         arch_mmio_write32(d + 0x80 + (number / 32) * 4, arch_mmio_read32(d + 0x80 + (number / 32) * 4) | 1 << UInt32(number % 32))   // IGROUPR: group 1
         let cfg = d + 0xc00 + (number / 16) * 4, shift = UInt32(number % 16) * 2 + 1
         arch_mmio_write32(cfg, level ? arch_mmio_read32(cfg) & ~(1 << shift) : arch_mmio_read32(cfg) | 1 << shift)   // ICFGR: bit 1 edge
@@ -200,6 +201,7 @@ extension Crucible {
     static func lineMask(_ number: UInt64, key: UInt64, masked: Bool) {
         guard number >= 32, number < 1020 else { return }
         arch_mmio_write32(gicd() + (masked ? 0x180 : 0x100) + (number / 32) * 4, 1 << UInt32(number % 32))
+        if masked { _ = gicdSettled() }                                                                      // off once this returns
     }
     static var messageReady: Bool { itsReady }
     static func messageProgram(requester: UInt64, key: UInt64, core: Int) -> (status: Status, address: UInt64, data: UInt64) {
@@ -219,8 +221,10 @@ extension Crucible {
         let d = gicd(), reg = (number / 32) * 4, bit: UInt32 = 1 << UInt32(number % 32)
         let enabled = arch_mmio_read32(d + 0x100 + reg) & bit != 0                                          // ISENABLER
         arch_mmio_write32(d + 0x180 + reg, bit)                                                              // ICENABLER
-        var spin = 0
-        while arch_mmio_read32(d) & 0x8000_0000 != 0 && spin < 1_000_000 { spin += 1 }                       // GICD_CTLR.RWP
+        guard gicdSettled() else {                                                                          // not moved, and on again if it was
+            if enabled { arch_mmio_write32(d + 0x100 + reg, bit) }
+            return (.busy, 0, 0)
+        }
         let route = mpidrOf(UInt64(core))
         arch_mmio_write32(d + 0x6000 + number * 8, UInt32(truncatingIfNeeded: route & 0xff_ffff))            // IROUTER: the core
         arch_mmio_write32(d + 0x6000 + number * 8 + 4, UInt32(truncatingIfNeeded: (route >> 32) & 0xff))

@@ -79,7 +79,7 @@ auth-factotum(5), auth-authsession(5), noise(2), 9gate(4), swarm(4), taisce(4), 
 
 # BUGS
 
-Athanor has no factotum: its cpu link is in the clear (cpu(8)) and keeps no keys.
+On Athanor only the test images run factotum: the cpu link is in the clear (cpu(8)) and uses no key.
 Keys live in factotum's memory: a restart loses those added since it started, but for the node's key.
 The keys in `lib/factotum/keys` are in plain, in the image, and the node's keys are in plain on its volume unless the volume is encrypted (taisce(4)).
 A question stays on the prompt after the session that asked it has gone, until it is answered, and its answer then goes nowhere.

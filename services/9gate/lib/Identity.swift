@@ -97,8 +97,7 @@ public struct Identity: Sendable {
     throws(GateError) -> AuthIPC.AuthSessionClient
   {
     var f = try connect(namespace, path)
-    let ends: Ends
-    do throws(Status) { ends = try Channel.create() } catch { throw .closed }
+    guard let ends = try? Channel.create() else { throw .closed }
     let mine = ends.a, theirs = ends.b
     do throws(IPCError<AuthIPC.AuthError>) {
       try f.startSession(pattern: pattern, role: role, session: theirs)

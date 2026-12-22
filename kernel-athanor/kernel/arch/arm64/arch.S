@@ -274,18 +274,18 @@ arch_gic_cpu_enable:
     msr     S3_0_C12_C12_7, x0               // ICC_IGRPEN1_EL1
     isb
     ret
-// uint64_t arch_gic_ack(void): the interrupt id (1023: none), and end of interrupt for a real one
+// uint64_t arch_gic_ack(void): the interrupt id (1023: none). It stays active, and cannot be taken again, until arch_gic_end.
 .globl arch_gic_ack
 arch_gic_ack:
     mrs     x0, S3_0_C12_C12_0               // ICC_IAR1_EL1
     dsb     sy                               // the GIC has seen the acknowledge before anything after it: a kick sent from here on is a new one, not merged with this
-    and     x1, x0, #0xffffff
-    sub     x2, x1, #1020
-    cmp     x2, #4
-    b.lo    1f                               // 1020 to 1023: special ids, nothing to end (LPIs, 8192 and up, are ended)
-    msr     S3_0_C12_C12_1, x1               // ICC_EOIR1_EL1
+    and     x0, x0, #0xffffff
+    ret
+// void arch_gic_end(id): end of interrupt for one acknowledged (never a special id, 1020 to 1023)
+.globl arch_gic_end
+arch_gic_end:
+    msr     S3_0_C12_C12_1, x0               // ICC_EOIR1_EL1
     isb
-1:  mov     x0, x1
     ret
 // void arch_sgi(mpidr): SGI 0 to the core with that (masked) MPIDR; Aff0 must be below 16
 .globl arch_sgi
