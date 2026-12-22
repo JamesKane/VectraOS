@@ -24,6 +24,9 @@ Mapping a Window maps its pages as device memory: never cached and never executa
 Both name the domain whose space they change; the caller's own domain handle is the usual one.
 A domain that has ended maps nothing: `vm_map` into it is `ATH_REVOKED`.
 A range that does not lie wholly in user space is `ATH_INVALID`.
+Either call takes time for the pages that are there, not for the length of the range.
+A long range is done a piece at a time: until the call returns, another thread that touches it may find a page as it was before or as it will be after, and `vm_map` may already use the addresses `vm_unmap` has freed.
+Unmapping the middle of a mapping leaves two; if the domain has as many mappings as it can hold, that is `ATH_NO_MEMORY` and nothing changes.
 
 # SEE ALSO
 

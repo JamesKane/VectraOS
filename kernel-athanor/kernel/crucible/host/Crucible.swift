@@ -112,6 +112,16 @@ extension Crucible {
         return true
     } }
 
+    /// How often a range walk looked, for the checks that it does not look at every page of a range.
+    nonisolated(unsafe) static var looks = 0
+    static func hole(_ root: UInt64, _ va: UInt64) -> UInt64 { gated {
+        unsafe looks += 1
+        if unsafe spaces[root]?[va & ~4095] != nil { return 0 }
+        guard let present = unsafe regions[root] else { return 4096 }
+        if !present.contains(va >> 21) { return present.contains { $0 >> 9 == va >> 30 } ? 1 << 21 : 1 << 30 }
+        return 4096
+    } }
+
     static func translate(_ root: UInt64, _ va: UInt64) -> (pa: UInt64, access: Access)? { gated {
         guard let e = unsafe spaces[root]?[va & ~4095] else { return nil }
         return (e.0 + (va & 4095), Access(bits: e.1))

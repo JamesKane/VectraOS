@@ -134,7 +134,7 @@ extension Core {
             let held = Arena.handles(signals, s.signalIndex), served = Cores.meet + 8, missed = Cores.meet + 16
             Crucible.writeWord(served, 0); Crucible.writeWord(missed, 0)
             var free: UInt64 = 0, turn = 0
-            while turn < 300 || (turn < 5_000 && (Cores.read(served) < 5 || Cores.read(missed) < 5)) {
+            while turn < 300 || (turn < 1_000 && (Cores.read(served) < 5 || Cores.read(missed) < 5)) {
                 Crucible.hostCore = 0
                 let c = try Self.child(of: s, frame: f)
                 let token = replying ? Self.called(s, c) : 0

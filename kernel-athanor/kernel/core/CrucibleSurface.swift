@@ -55,6 +55,9 @@ protocol CrucibleTranslation {
     /// Changes one mapped page's access. `false` when it is not mapped.
     static func protect(_ root: UInt64, _ va: UInt64, _ access: Access) -> Bool
     static func translate(_ root: UInt64, _ va: UInt64) -> (pa: UInt64, access: Access)?
+    /// 0 when a page is mapped at `va`; else the size of the aligned piece of address space around it that has none (a page, or all that a
+    /// table which is not there would cover). What walks a range asks it, so that the walk is of the tables that exist, not of the range.
+    static func hole(_ root: UInt64, _ va: UInt64) -> UInt64
     /// Frees the root and every table frame it holds, through `release`. Mappings must be gone, or are dropped without ceremony.
     /// No core is on it. Every core has dropped its translations before a frame is released or another root can be told from it by the same tag.
     static func destroyRoot(_ root: UInt64, release: (UInt64) -> Void)
