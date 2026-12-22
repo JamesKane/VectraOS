@@ -212,6 +212,8 @@ func run() throws {
             try disk.finish()
         } catch { if case .remote(let e) = error { failure = e } }
         check("a write past the end is an error said by a later call or finish", failure == .io)
+        // Said by a write, it leaves others behind that fail too: those are waited for, and said here.
+        try? disk.finish()
         do throws(NodeFile.Failure) {
             try disk.write(offset: 0, [1, 2, 3])
             try disk.finish()
