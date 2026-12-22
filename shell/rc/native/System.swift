@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // rc's machine: its programs are the boot image's (bin/NAME, which /bin/NAME
-// names), each started in a domain of its own with its descriptors (Sys's
+// names) and any other ELF file its namespace names, a volume's say, each started in a domain of its own with its descriptors (Sys's
 // ChildStdio: a ring per descriptor, one way, D46) and rc's namespace in
 // its startup (D65). A child gets each descriptor rc's table has for it,
 // fd 2 (unless it is 1's stream: Rc.given) and any above it too (up to
@@ -95,6 +95,10 @@ final class Job: RcJob {
   let stdio: ChildStdio
   var relays: [Relay]
   let said: ExitString
+  /// The exit code of a program a note ended.
+  static let killed: UInt64 = 130
+  /// The note that ended it (NoteQueue's, with its lock).
+  var note: String? = nil
   /// Its name, as Plan 9's kernel keeps a process's text.
   let name: String
   /// Its number ($apid).
@@ -117,18 +121,20 @@ final class Job: RcJob {
   /// (or, if it said nothing, its code).
   func wait() -> String {
     let code = Int64(bitPattern: program.exitCode())
+    let note = NoteQueue.shared.done(self)
     if let lent { Terminal.current?.reclaim(lent) }
     lent = nil
     for r in relays { r.join() }
     relays.removeAll()
     var why = said.read()
+    if why.isEmpty, code == Int64(Self.killed), let note { why = note }
     if why.isEmpty && code != 0 { why = String(code) }
     return why.isEmpty ? "" : name + " " + String(id) + ": " + why
   }
 }
 
-/// The numbers rc gives what it starts ($apid), from 2: the kernel gives a
-/// domain none, and every process is 1 to itself (getpid).
+/// The numbers rc gives what it starts ($apid), from 2: threads of its own
+/// as well as programs, so not the kernel's.
 enum Numbers {
   static let last = Locked<UInt64>(1)
   static func next() -> UInt64 {
@@ -140,7 +146,8 @@ enum Numbers {
 }
 
 /// rc's machine. A program is a file of the boot image, `bin/NAME`, which
-/// rc knows as /bin/NAME, as $path is Plan 9's `(. /bin)`. A file starting
+/// rc knows as /bin/NAME, as $path is Plan 9's `(. /bin)`; or an ELF file at
+/// its path in the namespace, read whole and loaded from there. A file starting
 /// `#!` runs as a kernel's exec runs one: its interpreter, an argument if the
 /// line has one, the file, then the rest. A child that is rc (a script's
 /// interpreter, or rc run by name) is given the boot image and the right to
@@ -173,22 +180,34 @@ final class AthanorSystem: RcSystem {
   /// This rc's directory and namespace.
   var cwd: String
   var namespace: Namespace?
+  /// Whether it is in the note group rc was started in, whose notes come to
+  /// what it starts (NoteQueue); not after `rfork s`.
+  var grouped = true
+  /// Whether it is rc's own, not a fork's; and for a fork the notes that
+  /// had come when it was made.
+  let own: Bool
+  let noted: Int
 
   init(image: consuming Handle) throws(Status) {
     shared = try Shared(image: image)
     cwd = FDIO.currentDirectory
     namespace = FDIO.namespace
+    own = true
+    noted = 0
   }
 
-  init(_ shared: Shared, cwd: String, namespace: Namespace?) {
-    self.shared = shared
-    self.cwd = cwd
-    self.namespace = namespace
+  init(forking s: AthanorSystem) {
+    shared = s.shared
+    cwd = s.cwd
+    namespace = s.namespace
+    grouped = s.grouped
+    own = false
+    noted = NoteQueue.shared.count
   }
 
   /// A fork's: the same namespace (until it forks its own), its own
   /// directory.
-  func fork() -> RcSystem { AthanorSystem(shared, cwd: cwd, namespace: namespace) }
+  func fork() -> RcSystem { AthanorSystem(forking: self) }
 
   func bind(_ new: String, _ old: String, _ how: RcBind, create: Bool) -> String? {
     guard let namespace else { return "no namespace to bind in" }
@@ -253,17 +272,56 @@ final class AthanorSystem: RcSystem {
     return (n, "/dev/fd/\(n)")
   }
 
-  /// The boot image's file that is the program at `path`, if it is one: an
-  /// ELF file (one starting `#!` is a script, which `interpreter` reads).
-  func program(_ path: String) -> String? {
+  /// Where a program's file is: in the boot image, by its name there, or in
+  /// the namespace, by its path.
+  enum Place {
+    case image(String)
+    case file(String)
+    /// Its name, the last of its path.
+    var name: String {
+      let path = switch self { case .image(let p), .file(let p): p }
+      return path.split(separator: "/").last.map { String($0) } ?? path
+    }
+  }
+  static let elf: [UInt8] = [0x7F, 0x45, 0x4C, 0x46]
+
+  /// The program at `path`, if there is one: an ELF file (one starting `#!`
+  /// is a script, which `interpreter` reads), the boot image's first.
+  func program(_ path: String) -> Place? {
     guard let p = full(path) else { return nil }
     let names = p.split(separator: "/")
-    guard names.count == 2, names[0] == "bin" else { return nil }
-    let name = "bin/" + String(names[1])
-    guard let file = shared.bootfs.find(name), file.length >= 4,
-      shared.bootfs.bytes(offset: file.offset, length: 4) == [0x7F, 0x45, 0x4C, 0x46]
-    else { return nil }
-    return name
+    if names.count == 2, names[0] == "bin" {
+      let name = "bin/" + String(names[1])
+      if let file = shared.bootfs.find(name), file.length >= 4,
+        shared.bootfs.bytes(offset: file.offset, length: 4) == Self.elf
+      { return .image(name) }
+    }
+    guard let ns = namespace, var file = try? ns.open(p), let head = try? file.read(offset: 0, max: 4), head == Self.elf else {
+      return nil
+    }
+    return .file(p)
+  }
+
+  /// The bytes of the program at `path`, in a Memory of rc's own, and how
+  /// many they are.
+  func contents(_ path: String) throws(Status) -> LoadedFile {
+    guard let ns = namespace, var c = try? ns.open(path), let size = try? c.stat(fields: NodeIPC.Fields.all).size, size > 0 else {
+      throw .invalid
+    }
+    let memory = try Memory.create(pages: (size + 4095) / 4096)
+    let to = try Mapping(memory, length: size)
+    var file = NodeFile(c)
+    var at: UInt64 = 0
+    while at < size {
+      guard let bytes = try? file.read(offset: at, max: NodeFile.preferredIO), !bytes.isEmpty, UInt64(bytes.count) <= size - at else {
+        throw .invalid
+      }
+      bytes.withUnsafeBytes { from in
+        (to.address + Int(at)).copyMemory(from: from.baseAddress!, byteCount: from.count)
+      }
+      at += UInt64(bytes.count)
+    }
+    return LoadedFile(memory: memory, length: size)
   }
 
   /// A script's `#!` line: its interpreter and the argument after it, if
@@ -291,14 +349,25 @@ final class AthanorSystem: RcSystem {
     return start(program: p, args, fds: fds)
   }
 
-  /// The program `file` of the boot image loaded into a new domain, not yet
+  /// The program `file` loaded into a new domain, not yet
   /// started; an rc may start programs too.
-  func load(_ file: String, starts: Bool) -> Spawned? {
+  func load(_ file: Place, starts: Bool) -> Spawned? {
     let authority: UInt64 = starts ? 3 : 1  // LOG, and MINT_EXEC
     return shared.loading.withLock {
       do throws(LoadFailure) {
-        return try Program.load(shared.bootfs, file, shared: shared.code, me: Process.own, sched: Process.sched,
-                                authority: authority, stackPages: 4)
+        switch file {
+        case .image(let name):
+          return try Program.load(shared.bootfs, name, shared: shared.code, me: Process.own, sched: Process.sched,
+                                  authority: authority, stackPages: 4)
+        case .file(let path):
+          let whole: LoadedFile
+          do throws(Status) { whole = try contents(path) } catch {
+            Log.warning("rc: can't read the whole of " + path)
+            return nil
+          }
+          return try Program.load(copy: whole.memory, length: whole.length, path, shared.bootfs, shared: shared.code,
+                                  me: Process.own, sched: Process.sched, authority: authority, stackPages: 4)
+        }
       } catch {
         Log.warning("rc: can't load " + error.message)
         return nil
@@ -327,9 +396,11 @@ final class AthanorSystem: RcSystem {
                           descriptors: given.map { (fd: $0.fd, childReads: $0.stream.source ?? ($0.fd == 0)) })
   }
 
-  /// Starts the program `file` of the boot image.
-  func start(program file: String, _ argv: [String], fds: [Int32: RcStream]) -> RcJob? {
-    let name = String(file.dropFirst(4)), starts = name == "rc"
+  /// Starts the program `file`. Only the boot image's rc may start programs.
+  func start(program file: Place, _ argv: [String], fds: [Int32: RcStream]) -> RcJob? {
+    let name = file.name
+    var starts = false
+    if case .image("bin/rc") = file { starts = true }
     // Its environment is rc's group, at the /env of rc's namespace (D81),
     // rc's variables written there already.
     let given = Rc.given(fds, below: Int32(TD_STDIO_FD_LIMIT), most: Int(TD_STDIO_FDS))
@@ -391,6 +462,7 @@ final class AthanorSystem: RcSystem {
       }
       let job = Job(child, name: name, stdio: stdio, relays: relays, said: said)
       job.lent = lend
+      if grouped { NoteQueue.shared.started(job) }
       return job
     } catch {
       // A domain with no thread ends only if it is ended.
@@ -411,9 +483,17 @@ final class AthanorSystem: RcSystem {
   /// The notes posted to rc (NoteQueue, D87).
   func takeNotes() -> [String] { NoteQueue.shared.take() }
 
-  /// rfork s: there are no note groups, notes between processes having none
-  /// to post them.
-  func forkNoteGroup() -> Bool { false }
+  /// Whether a note came to its group since this fork was made, or, where
+  /// rc runs a subshell itself, that it hasn't taken.
+  var noteCame: Bool { grouped && NoteQueue.shared.came(since: own ? nil : noted) }
+
+  /// rfork s: a note group of its own, which nothing posts to, since only
+  /// the terminal of the group rc was started in posts notes.
+  func forkNoteGroup() -> Bool {
+    grouped = false
+    if own { NoteQueue.shared.leave() }
+    return true
+  }
 
   /// rfork n, N and m: this rc's namespace (which its programs get) a
   /// clone of itself or a new empty one, sealed as before (Plan 9's
@@ -477,8 +557,8 @@ final class AthanorSystem: RcSystem {
     return job
   }
 
-  /// As getpid says it.
-  var processID: UInt64 { 1 }
+  /// Its domain's number, the one a trace names it by (cap_info).
+  var processID: UInt64 { sys(Call.capInfo, Process.own).r3 }
   var nanoseconds: UInt64 { UInt64(truncatingIfNeeded: Clock.monotonic()) }
 
   // Attributes, through the fs service (M6j, `attr`): Node's stat lists
@@ -526,10 +606,22 @@ final class AthanorSystem: RcSystem {
   }
 }
 
+/// The file of a program that isn't the boot image's.
+struct LoadedFile: ~Copyable {
+  let memory: Handle
+  let length: UInt64
+}
+
 /// rc's notes (D87), as 9front's notifyf takes them: a note starting with
 /// one of syssigname's is kept for rc as its trap's name (`interrupt` as
 /// `sigint`), an interrupt only if none waits already; any other ends rc,
 /// a note's default.
+///
+/// And the note group rc was started in, whose notes a cpu session's
+/// terminal posts (`listen`): each is for rc, for its forks and for the
+/// programs they started and wait for. A program can't be given a note, so
+/// it ends as by the note's default. One started before rc has taken a
+/// note ends too, since the note was for the command that started it.
 final class NoteQueue: @unchecked Sendable {
   static let shared = NoteQueue()
   static let traps: [(note: String, trap: String)] = [
@@ -538,6 +630,13 @@ final class NoteQueue: @unchecked Sendable {
   ]
   let lock = Lock()
   var pending: [String] = []
+  /// The programs a note ends, and how many notes the terminal has posted.
+  var running: [Job] = []
+  var posted = 0
+  /// The terminal's last note that rc hasn't taken.
+  var untaken: String? = nil
+  /// Whether rc itself is in the group (not after its `rfork s`).
+  var member = true
 
   /// From now on rc takes its notes.
   func start() {
@@ -549,12 +648,74 @@ final class NoteQueue: @unchecked Sendable {
     }
   }
 
+  /// Reads the terminal's notes, on a thread, till it is gone: each read of
+  /// dev/cpunote waits for one, and an empty one is the terminal's hangup.
+  /// False if there is no such file.
+  func listen(_ ns: Namespace) -> Bool {
+    guard let file = try? ns.open("/mnt/term/dev/cpunote") else { return false }
+    let raw = file.takeChannel().release()
+    let thread = try? Thread.spawn { [self] in
+      var notes = NodeIPC.NodeClient(channel: Handle(raw: raw))
+      while let bytes = try? notes.read(offset: 0, max: 128) {
+        guard !bytes.isEmpty else { return post("hangup") }
+        post(String(decoding: bytes, as: UTF8.self))
+      }
+    }
+    return thread != nil
+  }
+
+  /// `note` to the group.
+  func post(_ note: String) {
+    let trap = Self.traps.first { note.hasPrefix($0.note) }?.trap ?? note
+    lock.withLock {
+      posted += 1
+      for job in running { end(job, note) }
+      guard member else { return }
+      untaken = note
+      if trap != "sigint" || !pending.contains("sigint") { pending.append(trap) }
+    }
+    Terminal.current?.bump()
+  }
+
+  /// With the lock, which its `done` takes before its domain's handle goes.
+  func end(_ job: Job, _ note: String) {
+    guard sys(Call.domainKill, job.program.domain, Job.killed).status == 0, job.note == nil else { return }
+    job.note = note
+  }
+
+  /// `job` runs, in the group.
+  func started(_ job: Job) {
+    lock.withLock {
+      running.append(job)
+      if let note = untaken { end(job, note) }
+    }
+  }
+
+  /// `job` has ended: the note that did it, if one did.
+  func done(_ job: Job) -> String? {
+    lock.withLock {
+      running.removeAll { $0 === job }
+      return job.note
+    }
+  }
+
+  /// rc itself leaves the group.
+  func leave() {
+    lock.withLock {
+      member = false
+      untaken = nil
+    }
+  }
+
+  var count: Int { lock.withLock { posted } }
+  func came(since count: Int?) -> Bool { lock.withLock { untaken != nil || (count ?? posted) != posted } }
+
   /// Whether notes wait to be taken.
   var waiting: Bool { lock.withLock { !pending.isEmpty } }
 
   func take() -> [String] {
     lock.withLock {
-      defer { pending = [] }
+      defer { (pending, untaken) = ([], nil) }
       return pending
     }
   }
