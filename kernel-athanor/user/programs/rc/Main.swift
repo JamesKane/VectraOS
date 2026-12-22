@@ -97,6 +97,7 @@ final class ProgramJob: RcJob {
     let program: Spawned
     var code: UInt64? = nil
     init(_ program: Spawned) { self.program = program }
+    deinit { _ = sys(Call.capClose, program.domain) }                        // an ended program's slot in the kernel goes with its last handle
     var id: UInt64 { program.domain }
     func wait() -> String {
         if code == nil {

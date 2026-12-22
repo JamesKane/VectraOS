@@ -163,12 +163,16 @@ _start:
     // MAIR: attr0 = Device-nGnRnE, attr1 = Normal write-back read/write-allocate
     ldr     x4, =0xff00
     msr     mair_el1, x4
-    // TCR: 39-bit VA (T0SZ=25), 4 KiB granule, inner-shareable write-back, IPS from the CPU
+    // TCR: 39-bit VA (T0SZ=25), 4 KiB granule, inner-shareable write-back, IPS from the CPU; AS (bit 36), 16-bit ASIDs, where the CPU has them
     mrs     x5, id_aa64mmfr0_el1
+    ubfx    x6, x5, #4, #4                   // ASIDBits: 2 is 16 bits, 0 is 8
+    cmp     x6, #2
+    cset    x6, eq
     and     x5, x5, #0xf
     lsl     x5, x5, #32
     ldr     x4, =((25) | (1 << 8) | (1 << 10) | (3 << 12) | (1 << 23))   // EPD1 set: TTBR1 unused
     orr     x4, x4, x5
+    orr     x4, x4, x6, lsl #36
     msr     tcr_el1, x4
     adrp    x4, l1_table
     add     x4, x4, :lo12:l1_table

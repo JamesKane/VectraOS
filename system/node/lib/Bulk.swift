@@ -81,7 +81,7 @@ public enum NodeBulk {
       bulk.dataSize <= UInt64(size) - bulk.dataOffset,
       // Refused unless plain memory: a resizable, discardable or pager-backed one could be
       // shrunk, discarded or never supplied by its client under the server.
-      let mapping = try? NodeMemory.map(bulk.memory, length: size)
+      let mapping = try? NodeMemory.map(shared: bulk.memory, length: size)
     else { return nil }
     let base = unsafe mapping.address
     guard let sq = unsafe NativeRing(attaching: base, size: Int(bulk.cqOffset), producer: false,

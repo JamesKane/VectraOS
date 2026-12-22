@@ -119,9 +119,11 @@ let ipc: [Target] = [
   // a terminal; the one reader of pages.
   .target(name: "Guide", dependencies: ["Directives"], path: "system/guide/lib", swiftSettings: tier0),
   .testTarget(name: "GuideTests", dependencies: ["Guide"], path: "system/guide/tests"),
-  // The launcher (system/launch, V2): manifests, a job and a process per
-  // service, each process's namespace as its Startup (D65), restarts.
-  .target(name: "Launch", dependencies: ["Directives", "Node", "IPC"], path: "system/launch/lib", swiftSettings: tier0),
+  // The launcher (system/launch, V2): manifests, each service's
+  // namespace as its Startup (D65), restarts; here over the Croi Sys (host),
+  // on the system over Athanor (native, built by build-user.sh).
+  .target(name: "Launch", dependencies: ["Directives", "Node", "IPC"], path: "system/launch",
+          exclude: ["native", "launcher", "tests", "README.md"], sources: ["lib", "host"], swiftSettings: tier0),
   .testTarget(name: "LaunchTests", dependencies: ["Launch", "Node", "IPC"], path: "system/launch/tests",
               exclude: ["native"], swiftSettings: [.enableExperimentalFeature("Lifetimes")]),
   // ACPI (drivers/bus/acpi, V2 item 7a, D74): its tables and our AML

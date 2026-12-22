@@ -1,6 +1,6 @@
 # The network stack over the board's card, its address by DHCP (services/net). Without the card it gives up after ten seconds.
 service net
-program bin/net
+program net
 arg /dev/ether0/ether
 export
 mount /dev/ether0 rge

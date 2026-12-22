@@ -134,7 +134,7 @@ system/ipc/host/	all	IPCTests,NodeTests,FsTests,SettingsTests,FDIOTests,GateTest
 system/ipc/macros/HotStateMacro.swift	all	IPCMacrosTests	athanor-uefi-boot	man
 system/node/	all	NodeTests,IDLTests,IPTests,NdbTests,CpuTests,FsTests,SettingsTests,FDIOTests,CommandsTests,GateTests,RadharcTests,VideoTests	athanor-uefi-boot,athanor-uefi-boot-floor,athanor-uefi-boot-net	man
 system/fdio/	all	FDIOTests	athanor-uefi-boot	man
-system/launch/	all	LaunchTests,DevMgrTests	athanor-uefi-boot	man
+system/launch/	all	LaunchTests,DevMgrTests	athanor-uefi-boot,athanor-uefi-boot-floor,athanor-uefi-boot-persist,athanor-uefi-boot-apps,athanor-uefi-boot-router,athanor-uefi-boot-install,athanor-uefi-boot-reboot,athanor-uefi-boot-warm,athanor-uefi-boot-disk,athanor-uefi-boot-novirtio,athanor-uefi-boot-trace	man
 system/directives/	all	DirectivesTests,LaunchTests,DevMgrTests,GuideTests,ManualTests	athanor-uefi-boot	man
 system/guide/	all	GuideTests,ManualTests,GuideViewerTests	athanor-uefi-boot	man
 system/ndb/	all	NdbFileTests,NdbTests,ThemesTests,UICoreTests,RadharcTests,KitTests	athanor-uefi-boot	man
@@ -362,7 +362,8 @@ tools/host/	-	ACPITests,CommandsTests,CpuTests,FDIOTests,Fat32Tests,IPTests,LibC
 kernel-athanor/	all	-	athanor-boot,athanor-boot-control,athanor-uefi-boot,athanor-uefi-boot-baseline,athanor-uefi-boot-apps,athanor-uefi-boot-below-baseline,athanor-uefi-boot-disk,athanor-uefi-boot-entry,athanor-uefi-boot-install,athanor-uefi-boot-install-slots,athanor-uefi-boot-panic,athanor-uefi-boot-panic-record,athanor-uefi-boot-stuck,athanor-uefi-boot-trace,athanor-uefi-boot-warm,athanor-uefi-boot-warm-link,athanor-uefi-boot-fat,athanor-uefi-boot-persist,athanor-uefi-boot-power,athanor-uefi-boot-reboot,athanor-uefi-boot-novirtio,athanor-uefi-boot-time,athanor-uefi-boot-ring,athanor-uefi-boot-import,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-floor	-
 kernel-athanor/programs.cmake	all	-	athanor-uefi-boot-floor,athanor-uefi-boot-net,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot	-
 kernel-athanor/tools/check-net.sh	all	-	athanor-uefi-boot-net	-
-kernel-athanor/manifests-test/	all	-	athanor-uefi-boot-floor,athanor-uefi-boot-net,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot	-
+kernel-athanor/manifests-test/	all	-	athanor-uefi-boot-floor,athanor-uefi-boot-net,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot,athanor-uefi-boot-apps,athanor-uefi-boot-install	-
+kernel-athanor/scripts/	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-install	-
 kernel-athanor/tools/check-warm.sh	all	-	athanor-uefi-boot-warm,athanor-uefi-boot-warm-link	-
 kernel-athanor/tools/check-slots.sh	all	-	athanor-uefi-boot-install-slots	-
 kernel-athanor/tools/check-entry.sh	all	-	athanor-uefi-boot-entry	-

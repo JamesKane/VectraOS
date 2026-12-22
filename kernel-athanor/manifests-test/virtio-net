@@ -1,5 +1,5 @@
 # The virtio network card's driver, serving ether(3)'s directory at `ether` (drivers/net/virtio-net).
 service virtio-net
-program bin/virtio-net
+program virtio-net
 export
 device 1af4:1041 1af4:1000

@@ -85,6 +85,14 @@ extension Memory {
         guard r.r1 == 4 else { throw .invalid }
         return (r.r3 & 0x0fff_ffff_ffff_ffff, r.r3 >> 60 & 1 != 0, r.r3 >> 60 & 2 != 0)
     }
+
+    /// Maps the first `length` bytes (whole pages) of a Memory another program gave: `invalid` for one that program could take the pages of
+    /// away again (resizable) or never supply (paged), or that is shorter, any of which would fault whoever reads the mapping.
+    public static func map(shared memory: borrowing Handle, length: UInt64, _ prot: UInt64) throws(Status) -> UInt64 {
+        let i = try info(memory)
+        guard !i.resizable, !i.paged, length <= i.pages * 4096 else { throw .invalid }
+        return try map(memory, length: length, prot)
+    }
 }
 
 // MARK: Endpoint
@@ -321,6 +329,13 @@ public struct Mapping: ~Copyable {
         self.length = pages
     }
 
+    /// Of a Memory another program gave (`Memory.map(shared:)`).
+    public init(shared memory: borrowing Handle, length: UInt64, writable: Bool = true) throws(Status) {
+        let pages = (length + 4095) & ~4095
+        base = try Memory.map(shared: memory, length: pages, writable ? Prot.read | Prot.write : Prot.read)
+        self.length = pages
+    }
+
     /// Bytes stored at `offset`.
     public func write(_ bytes: [UInt8], at offset: Int) {
         var i = 0
@@ -351,9 +366,9 @@ public struct Counter: ~Copyable {
         return try Counter(memory: memory, signal: signal)
     }
 
-    /// The counter these two handles are (a duplicate's, as sent).
+    /// The counter these two handles are (a duplicate's, as sent); `invalid` for a Memory `Mapping(shared:)` refuses.
     public init(memory: consuming Handle, signal: consuming Handle) throws(Status) {
-        mapping = try Mapping(memory, length: 4096)
+        mapping = try Mapping(shared: memory, length: 4096)
         self.memory = memory
         self.signal = signal
     }

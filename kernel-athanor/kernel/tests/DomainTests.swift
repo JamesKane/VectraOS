@@ -72,6 +72,28 @@ extension Core {
             #expect(CoreFrames.mapRefs(UInt32(truncatingIfNeeded: pa >> 12)) == 2)
         }
 
+        /// An object two domains map: two cores that touch its holes at once find one frame for each page, the one the object names, whoever
+        /// filled it, and no frame is lost. (A fault holds its own domain's lock; the object's is what the two share.)
+        @Test func twoCoresFillingOneObjectsHolesFindTheSameFrames() throws {
+            let (arena, free) = Self.world()
+            let pages: UInt64 = 1200                                                                           // three leaves of the index: its nodes are filled too
+            Cores.touchFreeFrames()
+            let found = UnsafeMutablePointer<UInt32>.allocate(capacity: Int(pages) * 2)
+            defer { unsafe found.deallocate() }
+            var bad = 0
+            for _ in 0..<20 {
+                let o = Self.object(arena, pages: pages)
+                Cores.two { k in for p in 0..<pages { unsafe found[Int(p) * 2 + k] = MemoryObject.fill(o.header, p) } }
+                for p in 0..<pages {
+                    let f = MemoryObject.present(o.header, p)
+                    if unsafe f == 0 || found[Int(p) * 2] != f || found[Int(p) * 2 + 1] != f { bad += 1 }
+                }
+                MemoryObject.destroy(arena, o.index, generation: Arena.liveGeneration(arena, o.index)!)
+                if FrameTable.freeFrames != free { bad += 1; break }
+            }
+            #expect(bad == 0)
+        }
+
         @Test func partialUnmapSplitsAndEverythingComesBack() throws {
             let (arena, free0) = Self.world()
             let d = try #require(Domain.create())

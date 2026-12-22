@@ -1,10 +1,9 @@
 # The installed system's done-test: it only says the system is up; the updates are run over the cpu link.
 service base-test
 program athanor/rc
-arg -c
-arg echo athanor-slots-up
+arg /bootfs/etc/rc/say athanor-slots-up
 stack 64
-authority 3
 until
-bootfs
-mount /svc/launcher launcher
+programs
+launcher
+mount /bootfs bootfsd

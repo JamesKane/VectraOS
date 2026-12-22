@@ -18,6 +18,11 @@ enum NodeMemory {
     try Mapping(memory, length: UInt64(length), writable: writable)
   }
 
+  /// The same of a memory another program gave (`Mapping(shared:)`).
+  static func map(shared memory: borrowing Handle, length: Int) throws(Status) -> Mapping {
+    try Mapping(shared: memory, length: UInt64(length))
+  }
+
   /// Its length, or nil if it may change under who maps it (resizable, paged).
   static func fixedSize(_ memory: borrowing Handle) -> Int? {
     guard let info = try? Sys.Memory.info(memory), !info.resizable, !info.paged else { return nil }
@@ -34,6 +39,8 @@ enum NodeMemory {
   static func map(_ memory: borrowing Handle, length: Int, writable: Bool = true) throws(Status) -> Mapping {
     try VMO.map(memory, length: rounded(length), writable: writable)
   }
+
+  static func map(shared memory: borrowing Handle, length: Int) throws(Status) -> Mapping { try map(memory, length: length) }
 
   /// Its length. (A resizable, discardable or pager-backed VMO is refused by the map.)
   static func fixedSize(_ memory: borrowing Handle) -> Int? { try? VMO.size(memory) }

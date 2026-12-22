@@ -152,16 +152,75 @@ arch_thr_blob_end:
     lea     thr_blob_end(%rip), %rax
     ret
 
-// void arch_fp_save(area), arch_fp_restore(area): a thread's x87/SSE state (fxsave, 512 bytes, 16-aligned). The kernel uses none (it is built
-// without SSE), so the registers hold the user's state from the entry to the exit; the scheduler saves them as a thread leaves a core.
+// xstate_on: this core's CR4.OSXSAVE, and XCR0 = 7 (x87, SSE and AVX), which lets programs run AVX and xsave cover its registers. The boot core
+// calls it from _start (a warm boot's too) and each other core from ap_entry. A CPU without XSAVE or AVX is left as it is: the boot core then
+// stops with a line that says so (Crucible.lacks). Keeps rdi; the others it uses are free at both calls.
+.globl xstate_on
+xstate_on:
+    mov     $1, %eax
+    xor     %ecx, %ecx
+    cpuid
+    and     $(1 << 26 | 1 << 28), %ecx       // XSAVE and AVX
+    cmp     $(1 << 26 | 1 << 28), %ecx
+    jne     1f
+    mov     %cr4, %rax
+    or      $(1 << 18), %rax
+    mov     %rax, %cr4
+    xor     %ecx, %ecx
+    xor     %edx, %edx
+    mov     $7, %eax
+    xsetbv
+    mov     $0xd, %eax                       // CPUID.(0xD,1):EAX bit 0: XSAVEOPT
+    mov     $1, %ecx
+    cpuid
+    and     $1, %eax
+    mov     %al, has_xsaveopt(%rip)
+1:  ret
+
+// uint64_t arch_xsave_bytes(void): the size of the area xsave writes with this core's XCR0 (CPUID.(0xD,0):EBX).
+.globl arch_xsave_bytes
+arch_xsave_bytes:
+    push    %rbx
+    mov     $0xd, %eax
+    xor     %ecx, %ecx
+    cpuid
+    mov     %ebx, %eax
+    pop     %rbx
+    ret
+
+// void arch_fp_save(area), arch_fp_restore(area): a thread's x87, SSE and AVX state in XSAVE's standard format: 512 bytes of x87 and SSE, a
+// 64-byte header, the upper halves of ymm0 to ymm15; 832 bytes, 64-aligned. The kernel uses none of these registers (it is built without SSE), so
+// they hold the user's state from the entry to the exit; the scheduler saves them as a thread leaves a core.
+//
+// The header's first word (XSTATE_BV) says which components the area holds. One that is in its initial state is not written, its bit is clear and
+// its bytes are stale; xrstor gives it the initial state from the bit alone. MXCSR is the exception: xrstor loads it from the area whatever the
+// bits say, and both saves always write it.
+//
+// xsaveopt also skips a component this core has not modified since its last xrstor, when that was from this same address at this same privilege:
+// the area is then taken to hold it. It does here. A core saves only the thread it restored last (Kernel.switchTo restores on every switch in,
+// Scheduler.leave saves on the switch out, and nothing else runs xrstor), and nobody else writes the area in between. So a thread that has been on
+// another core is restored here, from what that core saved, before it is saved here again; and a page that comes back as another thread's, with a
+// new initial area, is restored before it is saved too.
 .globl arch_fp_save
 arch_fp_save:
-    fxsave64 (%rdi)
+    mov     $7, %eax
+    xor     %edx, %edx
+    cmpb    $0, has_xsaveopt(%rip)
+    je      1f
+    xsaveopt64 (%rdi)
+    ret
+1:  xsave64 (%rdi)
     ret
 .globl arch_fp_restore
 arch_fp_restore:
-    fxrstor64 (%rdi)
+    mov     $7, %eax
+    xor     %edx, %edx
+    xrstor64 (%rdi)
     ret
+.section .data.has_xsaveopt, "aw", @progbits
+has_xsaveopt:
+    .byte   0
+.section .text, "ax", @progbits
 
 // The random source (core/Random.swift). uint64_t arch_rdrand(uint64_t *out), arch_rdseed: 1 with a value stored, 0 when the instruction
 // answered nothing ten times (it may, under load: CF clear). uint32_t arch_cpuid_ebx7(): CPUID.(7,0):EBX, where RDSEED is bit 18.

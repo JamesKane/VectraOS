@@ -4,7 +4,8 @@ program athanor/deskbar
 export
 stack 256
 mount /svc/windows radharc
-mount /svc/launcher launcher
+launcher
+machine
 mount /svc/notices notices
 mount /data taisced create
 mount /svc/plumber plumber

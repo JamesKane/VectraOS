@@ -246,7 +246,7 @@ enum IPCAttach {
   static func open(_ m: inout Message) -> Opened? {
     guard m.count == 4, m.handleCount == 2, m[0] == version, m[1] >= 8192, m[1] <= 4 << 20, m[1] & 4095 == 0 else { return nil }
     let memory = Handle(raw: m[2])
-    guard let base = try? Memory.map(memory, length: m[1] + IPCEventRing.bytes, Prot.read | Prot.write) else {
+    guard let base = try? Memory.map(shared: memory, length: m[1] + IPCEventRing.bytes, Prot.read | Prot.write) else {
       _ = memory.release()
       return nil
     }

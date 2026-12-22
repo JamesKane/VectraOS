@@ -42,9 +42,9 @@ enum SysSuite {
         check(Process.epoch == 1, "a first start")
         check(Process.own == td_runtime_domain && Process.sched == td_runtime_sched, "the floor's Domain and SchedContext")
         check(start.take(HandleType.domainSelf) == nil && start.take(HandleType.epoch) == nil, "the floor's own aren't handed out")
-        check(start.names.count == 1 && start.names[0] == "/peer", "the mount's name")
-        let mounts = start.infos.filter { $0 & 0xFFFF == HandleType.nsDir }
-        check(mounts.count == 1, "the mount's handle")
+        check(start.names.contains { $0 == "/peer" }, "the mount's name")
+        let mounts = start.infos.filter { $0 & 0xFF == HandleType.nsDir }
+        check(mounts.count == start.names.count, "a handle for each mount")
         check(unsafe getenv("PATH") == nil && start.environment.isEmpty, "no environment")
     }
 

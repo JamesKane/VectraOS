@@ -242,11 +242,8 @@ extension Syscall {
                   a4 <= srcPages, a5 <= srcPages - a4 else { return SyscallResult(status: .invalid) }
             var filled: UInt64 = 0, k: UInt64 = 0
             while k < a5 {
-                if CorePages.lookup(dst, a2 + k) == 0 {
-                    let df = CorePages.writable(dst, a2 + k)
-                    guard df != 0 else { return SyscallResult(status: .noMemory, r1: filled) }
-                    let sf = CorePages.lookup(src, a4 + k)
-                    if sf != 0 { CoreFrames.copy(df, sf) }
+                if let took = MemoryObject.supply(dst, a2 + k, copyOf: MemoryObject.present(src, a4 + k)) {
+                    guard took else { return SyscallResult(status: .noMemory, r1: filled) }
                     filled += 1
                 }
                 k += 1
@@ -283,7 +280,7 @@ extension Syscall {
         if st == .ok, want.canExec {                                                          // code a program wrote must be fetchable
             var p: UInt64 = 0
             while p < length / page {
-                let f = CorePages.lookup(MemoryObject.header(data), offset / page + p)
+                let f = MemoryObject.present(MemoryObject.header(data), offset / page + p)
                 if f != 0 { Crucible.syncCode(UInt64(f) << 12) }
                 p += 1
             }
@@ -375,7 +372,9 @@ extension Syscall {
     /// domain began dying meanwhile.
     static func admit(_ table: UInt64, _ arena: (Kind) -> UInt64, _ t: UInt64, into target: UInt64) -> SyscallResult {
         Domain.threadAdded(target)                                        // counted in before the arena shows it: a kill's scan that finds it finds it counted
-        guard let made = Arena.allocate(arena(.thread), data: t, owner: CapTable.owner(table)) else {
+        // Made with one handle counted, this call's own, given back below: a kill meanwhile must not end the slot, and free the record, under it.
+        let counting = CapTable.counting(table)
+        guard let made = Arena.allocate(arena(.thread), data: t, owner: CapTable.owner(table) | (counting ? 1 << 32 : 0)) else {
             if Domain.threadEnded(target) { Domain.reap(target); Domain.reactivateRunning() }
             Thread.release(t); return SyscallResult(status: .noMemory)
         }
@@ -391,6 +390,7 @@ extension Syscall {
             Arena.destroy(arena(.thread), made.index, generation: made.generation)
             return SyscallResult(status: dying ? .revoked : .noMemory)
         }
+        if counting { Arena.releaseLiving(arena(.thread), made.index, generation: made.generation, over: { Thread.state($0) == .exited }) }
         return SyscallResult(status: .ok, r1: h.raw)
     }
 }

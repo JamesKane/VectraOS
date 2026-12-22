@@ -3,4 +3,4 @@ service inspector
 program athanor/inspector
 stack 128
 mount /svc/windows radharc
-mount /svc/launcher launcher
+launcher

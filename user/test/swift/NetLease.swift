@@ -5,7 +5,7 @@ import Node
 import Sys
 
 /// A board's network, with nobody at its other end: the card's status and the
-/// address DHCP gives, printed; then the launcher is asked to reboot. It opens
+/// address DHCP gives, printed; then the machine is asked to reboot. It opens
 /// no connection. A machine without the card, or a cable, reboots too.
 enum NetLease {
     /// How often it looks for the lease, 100 ms apart: 20 seconds in all.
@@ -30,10 +30,10 @@ enum NetLease {
         }
         print("nettest: rebooting")
         do throws(NamespaceError) {
-            var ctl = try ns.open("/svc/launcher/ctl")
+            var ctl = try ns.open("/svc/machine/ctl")
             check((try? ctl.writeText("reboot")) != nil, "the reboot asked for")
         } catch {
-            check(false, "the launcher's ctl")
+            check(false, "the machine's ctl")
         }
     }
 

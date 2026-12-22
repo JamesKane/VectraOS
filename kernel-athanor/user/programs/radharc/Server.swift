@@ -44,8 +44,7 @@ struct WindowSession: RadharcIPC.WindowHandler {
     guard state.lock.withLock({ ws.images.count < Self.maxImages || ws.images.contains { $0.id == id } }) else {
       throw .unavailable
     }
-    guard let memory = try? Memory.info(vmo), !memory.resizable, !memory.paged, Int(memory.pages) * 4096 >= bytes,
-      let mapping = try? Mapping(vmo, length: UInt64((bytes + 4095) & ~4095), writable: false),
+    guard let mapping = try? Mapping(shared: vmo, length: UInt64(bytes), writable: false),
       let counter = try? Counter(memory: fence, signal: signal)
     else {
       throw .invalid
@@ -236,7 +235,7 @@ struct WindowSession: RadharcIPC.WindowHandler {
   /// end Radharc kept) at `area` of this window's content.
   func embed(_ token: consuming Handle, id: UInt32, area: RadharcIPC.Area) throws(RadharcIPC.WindowError) {
     guard area.width > 0, area.height > 0, area.width <= 8192, area.height <= 8192,
-      let mapping = try? Mapping(token, length: UInt64(WindowInput.memoryBytes), writable: false)
+      let mapping = try? Mapping(shared: token, length: UInt64(WindowInput.memoryBytes), writable: false)
     else { throw .invalid }
     // The view whose input Memory this is: a fresh value written to each view's marker word shows through the token only on its own.
     let probe = mapping.base + UInt64(WindowInput.markerOffset)

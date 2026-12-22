@@ -85,3 +85,13 @@ ath_outl:
     mov     %esi, %eax
     out     %eax, %dx
     ret
+
+// void ath_thread_leave(domain, stack, length): vm_unmap of the calling thread's own stack, then thread_exit, using no stack.
+    .globl ath_thread_leave
+ath_thread_leave:
+    mov     $7, %eax
+    syscall
+1:  xor     %edi, %edi
+    mov     $12, %eax
+    syscall
+    jmp     1b

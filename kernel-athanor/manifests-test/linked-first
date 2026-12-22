@@ -2,5 +2,5 @@
 service linked-first
 program bin/linkedshare
 arg first
-log
+debuglog
 until

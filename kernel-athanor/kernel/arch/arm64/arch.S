@@ -207,8 +207,13 @@ arch_far:
 arch_dsb_ishst:
     dsb     ishst
     ret
+.globl arch_wide_asids
+arch_wide_asids:                             // 1 when this core's ASIDs are 16 bits wide (TCR_EL1.AS, start.S)
+    mrs     x0, tcr_el1
+    ubfx    x0, x0, #36, #1
+    ret
 .globl arch_tlb_flush_asid
-arch_tlb_flush_asid:                         // x0 = asid
+arch_tlb_flush_asid:                         // x0 = asid: everything of one address space, cached walks too, on every core; done when it returns
     lsl     x0, x0, #48
     dsb     ishst
     tlbi    aside1is, x0

@@ -20,6 +20,7 @@ cap_info(handle) -> kind, rights
 A Memory, a Signal, a Wait_Set and a Doorbell end when their last handle closes, in whatever domain holds it; one that another domain holds outlives the domain that made it.
 An Endpoint ends when its last handle with REPLY closes: nobody is left to serve it, and every handle and badge that could only call it is revoked.
 `cap_attenuate` that takes REPLY away counts as such a close.
+A Domain or a Thread is not ended by closing its handles; once it has ended, its place in the kernel is freed when the last handle to it closes.
 A domain that ends closes every handle in its table; what it made that no other domain holds ends with it, and so does every Domain, Thread, Sched_Context and Lease it made (a Window, Line, Stream or Trap ends with its lease).
 A mapping keeps a Memory's pages after the Memory ends, until it is unmapped.
 When the last handle to a badge value on an endpoint closes, the endpoint's next receive returns a notice that the badge is gone.

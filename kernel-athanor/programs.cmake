@@ -2,10 +2,6 @@
 # loader (user/lib/loader) loads and links with the libraries in bootfs's lib/. A program is added here with croi_user_program(OUT PIE ...),
 # a library with croi_user_library, and both to ATHANOR_PROGRAM_ENTRIES, not to tools/build-user.sh. Included by both arches' files after
 # the base bootfs; sets the floor variant, a boot whose base test they are.
-if(CROI_ARCH STREQUAL "amd64")
-  # The kernel saves threads' x87 and SSE state (fxsave) and leaves AVX off, so an AVX instruction faults: the baseline without it.
-  list(APPEND CROI_USER_CFLAGS -mno-avx -mno-f16c)
-endif()
 include(${PROJECT_SOURCE_DIR}/cmake/CroiUser.cmake)
 croi_user_floor()
 croi_user_sys()
@@ -19,7 +15,7 @@ file(GLOB _builtins ${PROJECT_SOURCE_DIR}/.cache/toolchain/out/lib/clang/*/lib/$
 if(_builtins)
   croi_user_program(${_programs}/floor-hello PIE SOURCES ${PROJECT_SOURCE_DIR}/user/tier1/floor-hello.c LIBS ${_builtins})
   list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/floor-hello)
-  list(APPEND ATHANOR_PROGRAM_ENTRIES bin/floor-hello=${_programs}/floor-hello athanor/manifests/floor-hello=${CMAKE_CURRENT_LIST_DIR}/manifests-test/floor-hello)
+  list(APPEND ATHANOR_PROGRAM_ENTRIES bin/floor-hello=${_programs}/floor-hello etc/manifests/floor-hello.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/floor-hello)
 endif()
 # The suites of the floor and the libc (user/test/swift). Their long double checks need the builtins too.
 if(_builtins)
@@ -29,14 +25,14 @@ if(_builtins)
           ${_suites}/FutexSuite.swift ${_suites}/TimeSuite.swift ${_suites}/LibcSuite.swift ${_suites}/LibcReviewSuite.swift
     LIBS ${_builtins})
   list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/floortest)
-  list(APPEND ATHANOR_PROGRAM_ENTRIES bin/floortest=${_programs}/floortest athanor/manifests/floortest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/floortest)
+  list(APPEND ATHANOR_PROGRAM_ENTRIES bin/floortest=${_programs}/floortest etc/manifests/floortest.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/floortest)
 endif()
 # A thread's floating-point registers, amd64's.
 if(CROI_ARCH STREQUAL "amd64")
   set(_suites ${PROJECT_SOURCE_DIR}/user/test/swift)
   croi_user_program(${_programs}/fptest PIE SOURCES ${_suites}/FpSuite.c SWIFT ${_suites}/FpTest.swift ${_suites}/Check.swift ${_suites}/FpSuite.swift)
   list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/fptest)
-  list(APPEND ATHANOR_PROGRAM_ENTRIES bin/fptest=${_programs}/fptest athanor/manifests/fptest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/fptest)
+  list(APPEND ATHANOR_PROGRAM_ENTRIES bin/fptest=${_programs}/fptest etc/manifests/fptest.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/fptest)
 endif()
 # Two programs and the two libraries they are linked with (D124); linkedshare runs as two services, which share their code.
 set(_linked ${PROJECT_SOURCE_DIR}/user/test/linked)
@@ -47,20 +43,20 @@ croi_user_program(${_programs}/linkedshare PIE SWIFT ${_linked}/Shared.swift ${P
                   NEEDS ${_programs}/libfirst.so ${_programs}/libsecond.so)
 list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/linked-test ${_programs}/linkedshare ${_programs}/libfirst.so ${_programs}/libsecond.so)
 list(APPEND ATHANOR_PROGRAM_ENTRIES bin/linked-test=${_programs}/linked-test lib/libfirst.so=${_programs}/libfirst.so
-     lib/libsecond.so=${_programs}/libsecond.so athanor/manifests/linked-test=${CMAKE_CURRENT_LIST_DIR}/manifests-test/linked-test
-     bin/linkedshare=${_programs}/linkedshare athanor/manifests/linked-first=${CMAKE_CURRENT_LIST_DIR}/manifests-test/linked-first
-     athanor/manifests/linked-second=${CMAKE_CURRENT_LIST_DIR}/manifests-test/linked-second)
+     lib/libsecond.so=${_programs}/libsecond.so etc/manifests/linked-test.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/linked-test
+     bin/linkedshare=${_programs}/linkedshare etc/manifests/linked-first.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/linked-first
+     etc/manifests/linked-second.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/linked-second)
 
 # Sys, IPC and Node on the floor, the whole suite in one program that runs as two services.
 set(_suites ${PROJECT_SOURCE_DIR}/user/test/swift)
 croi_user_program(${_programs}/systest PIE SYS IPC SWIFT ${_suites}/SysTest.swift ${_suites}/Check.swift ${_suites}/SysSuite.swift)
 list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/systest)
-list(APPEND ATHANOR_PROGRAM_ENTRIES bin/systest=${_programs}/systest athanor/manifests/sys-serve=${CMAKE_CURRENT_LIST_DIR}/manifests-test/sys-serve
-     athanor/manifests/sys-suite=${CMAKE_CURRENT_LIST_DIR}/manifests-test/sys-suite)
+list(APPEND ATHANOR_PROGRAM_ENTRIES bin/systest=${_programs}/systest etc/manifests/sys-serve.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/sys-serve
+     etc/manifests/sys-suite.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/sys-suite)
 
 # The floor variant: the base system's kernel, userboot and its tests, and a launch of these programs alone.
 set(ATHANOR_FLOOR_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
-list(FILTER ATHANOR_FLOOR_ENTRIES EXCLUDE REGEX "^athanor/manifests/|^lib/(fonts|theme)/")
+list(FILTER ATHANOR_FLOOR_ENTRIES EXCLUDE REGEX "^etc/manifests/|^lib/(fonts|theme)/")
 list(APPEND ATHANOR_FLOOR_ENTRIES ${ATHANOR_PROGRAM_ENTRIES})
 file(GLOB _floor_manifests CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/manifests-test/*)
 athanor_variant(floor ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_FLOOR_ENTRIES}" ${ATHANOR_PROGRAM_FILES} ${_floor_manifests})
@@ -113,10 +109,10 @@ croi_user_program(${_programs}/nettest PIE SYS IPC SWIFT ${_suites}/NetTest.swif
 # The net variant: a launch of the network over QEMU's virtio card alone.
 set(_manifests ${CMAKE_CURRENT_LIST_DIR}/manifests-test)
 set(ATHANOR_NET_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
-list(FILTER ATHANOR_NET_ENTRIES EXCLUDE REGEX "^athanor/manifests/|^lib/(fonts|theme)/")
+list(FILTER ATHANOR_NET_ENTRIES EXCLUDE REGEX "^etc/manifests/|^lib/(fonts|theme)/")
 set(_net_files)
 foreach(_p virtio-net net nettest)
-  list(APPEND ATHANOR_NET_ENTRIES bin/${_p}=${_programs}/${_p} athanor/manifests/${_p}=${_manifests}/${_p})
+  list(APPEND ATHANOR_NET_ENTRIES bin/${_p}=${_programs}/${_p} etc/manifests/${_p}.manifest=${_manifests}/${_p})
   list(APPEND _net_files ${_programs}/${_p} ${_manifests}/${_p})
 endforeach()
 athanor_variant(net ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_NET_ENTRIES}" ${_net_files})
@@ -124,9 +120,9 @@ athanor_variant(net ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_NET_ENTRIES}" ${_net_file
 # The reboot variant, which a board boots too: the base image with the network over an RTL8126, and a base test that waits for its lease, then
 # asks the launcher to reboot (the harness expects QEMU to end by itself). Its scratch NVMe disk is beside its ESP.
 set(ATHANOR_REBOOT_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
-list(FILTER ATHANOR_REBOOT_ENTRIES EXCLUDE REGEX "^athanor/manifests/base-test=")
-list(APPEND ATHANOR_REBOOT_ENTRIES athanor/manifests/base-test=${_manifests}/reboot athanor/manifests/rge=${_manifests}/rge
-     athanor/manifests/net=${_manifests}/net-rge)
+list(FILTER ATHANOR_REBOOT_ENTRIES EXCLUDE REGEX "^etc/manifests/base-test[.]manifest=")
+list(APPEND ATHANOR_REBOOT_ENTRIES etc/manifests/base-test.manifest=${_manifests}/reboot etc/manifests/rge.manifest=${_manifests}/rge
+     etc/manifests/net.manifest=${_manifests}/net-rge)
 set(_reboot_files ${_manifests}/reboot ${_manifests}/rge ${_manifests}/net-rge ${ATHANOR_NVME_SCRATCH})
 foreach(_p rge net nettest)
   list(APPEND ATHANOR_REBOOT_ENTRIES bin/${_p}=${_programs}/${_p})

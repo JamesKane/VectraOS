@@ -1,6 +1,6 @@
 page manifest 6
 summary the launcher's service manifests
-src kernel-athanor/user/programs/launcher/Main.swift system/launch/lib/Manifest.swift system/launch/lib/Launcher.swift
+src system/launch/lib/Manifest.swift system/launch/lib/Launcher.swift system/launch/native/Backing.swift system/launch/native/Devices.swift
 keys launcher service grant namespace app
 
 # SYNOPSIS
@@ -12,33 +12,6 @@ program NAME
 ```
 
 # DESCRIPTION
-
-On Athanor the launcher (launcher(4)) reads manifests from `athanor/manifests/` in the boot image and accepts only these directives; any other is refused with its file and line, and the launch stops:
-
-: `service NAME`, `program FILE`
-  The service's name, one word, and the boot image's program it runs (`athanor/<name>`).
-: `arg WORDS`
-  An argument after the name; the words are joined by single spaces.
-: `export`
-  The service serves a Node tree on an endpoint the launcher makes once and keeps across restarts.
-: `mount PATH SERVICE`
-  The tree the service SERVICE exports is mounted at PATH in this service's namespace; `launcher` names the launcher's own tree.
-  The service starts after SERVICE has answered.
-: `authority N`, `stack PAGES`
-  The domain's authority bits, 0 to 3 (1 log, 2 mint executable memory), and its stack, 4 to 1024 pages.
-  No service holds the hardware authority; the launcher hands it its devices instead.
-: `device MATCH...`, `framebuffer`
-  The PCI functions the service is handed, each `VVVV:DDDD` or `class=CCSSPP` in hex, and the boot framebuffer (pci(3)).
-: `restart never|on-failure|always`
-  What happens when it ends; five ends within 30 seconds leave it failed.
-: `bootfs`, `log`
-  The boot image, and the system log's memory, read only.
-: `until`
-  Its end counts toward the end of the launch.
-: `app LABEL`
-  An app: started by the launcher's `ctl`, listed in `apps` under LABEL.
-
-The rest of this page, from the next paragraph, describes manifests with the other directives it lists; Athanor refuses them.
 
 A manifest tells launcher(8) how to run one service: what program runs, what the process is given, and what it serves.
 The launcher reads every manifest in bootfs's `etc/manifests/`, checks them against each other, and starts the services in an order in which each comes after what it uses.
@@ -54,7 +27,7 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
 : `service`
   The service's name, one word, unique among the manifests.
 : `program`
-  What runs: bootfs's `bin/<name>`; for an app on the volume, its directory's `bin/<name>`, which must be marked `Program:Executable` (launcher(8)).
+  What runs: bootfs's `bin/<name>`, or the file itself where the name has a `/` (`athanor/rc`); for an app on the volume, its directory's `bin/<name>`, which must be marked `Program:Executable` (launcher(8)).
 : `arg`
   Arguments for the program, in order; each `arg` line adds its words.
 : `env`
@@ -95,8 +68,21 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
   `shutdown <file> <text>`: when the launcher stops (launcher(8)), before it ends any service, or the machine is restarted or powered off through `machine`, it writes <text> and a newline to <file> in this service's tree, and waits for the write, 5 s at most. Services with it are asked the last started first. It needs `export`. devmgr(8)'s is `shutdown dev/reboot quiesce`, which stops the devices before the machine resets (reboot(8)), and fs(4)'s is `shutdown ctl sync`, which commits the volume first.
 : `resource`
   One kind of hardware: `mmio`, `irq`, `ioport`, `smc` or `system`, a range of the launcher's own root resource of that kind.
+: `device`
+  `device MATCH...`: every PCI function a MATCH names, `VVVV:DDDD` (vendor and device, in hex) or `class=CCSSPP` (class, subclass and interface, in hex), as pci(3) describes: a window over its configuration space and each of its memory BARs, its stream and its interrupt line.
+  They come back when the service ends, before it is started again (launcher(8)).
+: `framebuffer`
+  A window over the boot framebuffer, and its size and format.
+: `priority`
+  `priority N`, 0 to 255: the service's threads run at priority N, on a scheduling context of its own that the launcher keeps across restarts (a 2 ms quantum, no budget); without it a service shares the launcher's context, at priority 5.
+  The service can bind its threads to it but can't change it (ath-thread(2)).
+: `stack`
+  `stack PAGES`: the first thread's stack, 4 to 1024 pages, 4 by default.
+: `until`
+  The launch ends when every service that says it has ended, with the first exit code of theirs that isn't 0.
+  It can't go with `app` or `restart`.
 : `programs`
-  bootfs with a job, to start programs from.
+  The boot image, and the right to make memory runnable, to start programs with.
 : `jobs`
   The launcher's own job, which holds every service and what each starts, to see and act on them: proc(4)'s.
 : `tracing`
@@ -153,7 +139,8 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
   The UTC page, writable: the service sets the system's time.
 
 Every process is given the UTC page to read, whether or not its manifest asks.
-A launcher with no resource, bootfs, boot data or tracing resource to give refuses a manifest that asks for one.
+A launcher that hasn't what a manifest asks for doesn't start the service, and says why with the file and the line.
+Athanor's has none of `resource`, `jobs`, `tracing`, `info`, `profile`, `gpupriority`, `cpucontrol`, `power`, `iommu`, `msi`, `reload`, `hot`, `bootdata`, `clock` and `notegroup`.
 
 # EXAMPLES
 
@@ -196,4 +183,3 @@ launcher(8), icon(6) (the format of an icon file), vx-install(1) (which writes a
 # BUGS
 
 There is no `seal` to limit what a service passes on.
-On Athanor `mount` takes a service and not a path in one's tree, there is no `use`, `grant`, `env`, `srv`, `describe`, `group`, `early`, `shutdown`, `resource` or `machine`, no manifests on the volume, and a service's `/svc` is whatever its `mount` lines make.

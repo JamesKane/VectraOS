@@ -1,7 +1,7 @@
 # The Orange Pi 6 Plus's network card (drivers/net/rge). The line below grants both of the board's RTL8126s; the argument is the bus place of
 # the one it drives, the one with a cable.
 service rge
-program bin/rge
+program rge
 arg 61:0.0
 export
 device 10ec:8126

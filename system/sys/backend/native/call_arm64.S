@@ -45,3 +45,13 @@ ath_touch:
     ldr     x0, [x0]
     ret
 
+// void ath_thread_leave(domain, stack, length): vm_unmap of the calling thread's own stack, then thread_exit, using no stack. The kernel keeps
+// every register but the results over the call.
+    .globl ath_thread_leave
+ath_thread_leave:
+    mov     x8, #7
+    svc     #0
+1:  mov     x0, #0
+    mov     x8, #12
+    svc     #0
+    b       1b

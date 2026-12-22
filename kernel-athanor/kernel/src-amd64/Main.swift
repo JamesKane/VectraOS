@@ -24,6 +24,10 @@ public func kernelMain(_ core: UInt64) {
             putsRaw("athanor: no loader handoff\n")
         }
     }
+    if let missing = Crucible.lacks {
+        console { putsRaw("athanor: PANIC: this CPU is below the baseline: it has no "); putsRaw(missing); putsRaw("\n") }
+        arch_halt()
+    }
     bootFrameTable()
     reportHandoffMemory()
     seedRandom()

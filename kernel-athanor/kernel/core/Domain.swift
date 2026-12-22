@@ -122,9 +122,12 @@ enum Domain {
     /// dead from the first step (nothing maps into it any more), so the life's hold, not the state, is what keeps the record. The caller does
     /// not touch `rec` afterwards unless it holds a pin of its own.
     static func reap(_ rec: UInt64, depth: UInt64 = 0) {
-        guard unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 2, .acqRel) != 2 else { return }
+        // Sequentially consistent, a store before a load: `endUnheld` below reads the handle count after it, while the closing of the last handle
+        // takes the count down and then reads the state (`Arena.releaseLiving`). Either could otherwise miss the other, and the slot stay for good.
+        guard unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 2, .seqCst) != 2 else { return }
         let me = selfIndex(rec)
         takeDown(rec, me, depth: depth)
+        if me != 0, CapTable.counting(capTable(rec)) { Arena.endUnheld(Kernel.arena(.domain), me - 1, data: rec) }    // if nobody can name it, its slot goes too
         if me != 0 { Arena.endHold(Kernel.arena(.domain), me - 1, data: rec) }                // the life's (`setIdentity`): the record may go here
     }
 
@@ -513,7 +516,7 @@ enum Domain {
         guard flags != 0 else { return .none }
         let p = m.offset + ((va & ~(pageBytes - 1)) - m.va) / pageBytes
         if p >= MemoryObject.size(m.header) { return .bus }
-        guard flags & MemoryObject.flagPaged != 0, CorePages.lookup(m.header, p) == 0, let pager = MemoryObject.pager(m.header) else { return .none }
+        guard flags & MemoryObject.flagPaged != 0, MemoryObject.present(m.header, p) == 0, let pager = MemoryObject.pager(m.header) else { return .none }
         return .page(index: pager.index, generation: pager.generation, badge: pager.badge, page: p)
     }
 
@@ -535,9 +538,9 @@ enum Domain {
         if flags != 0 {                                                                           // resizable or paged: past the size, or a hole the pager fills, is not ours to fill
             let p = m.offset + (page - m.va) / pageBytes
             if p >= MemoryObject.size(m.header) { return false }
-            if flags & MemoryObject.flagPaged != 0, CorePages.lookup(m.header, p) == 0 { return false }
+            if flags & MemoryObject.flagPaged != 0, MemoryObject.present(m.header, p) == 0 { return false }
         }
-        let frame = CorePages.writable(m.header, m.offset + (page - m.va) / pageBytes)      // a hole is filled with a zeroed page
+        let frame = MemoryObject.fill(m.header, m.offset + (page - m.va) / pageBytes)      // a hole is filled with a zeroed page
         guard frame != 0 else { return false }
         if Crucible.translate(root(rec), page) != nil { return true }                        // another core filled it first: the access was checked above, retry
         guard Crucible.map(root(rec), page, UInt64(frame) << 12, m.access, tableFrame: { FrameTable.alloc() }) else { return false }

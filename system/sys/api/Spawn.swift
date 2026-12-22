@@ -106,31 +106,37 @@ public enum Spawn {
         let entry = load64(elf + 0x18), phoff = load64(elf + 0x20), phnum = load8(elf + 0x38) | load8(elf + 0x39) << 8
         let d = sys(Call.domainCreate, authority)
         try d.check()
-        var p: UInt64 = 0
-        while p < phnum {
-            let ph = elf + phoff + p * 56
-            p += 1
-            if ld32(ph) != 1 { continue }                                         // PT_LOAD
-            let flags = ld32(ph + 4), offset = load64(ph + 8), vaddr = load64(ph + 16), filesz = load64(ph + 32), memsz = load64(ph + 40)
-            let lead = vaddr & 4095, pages = (lead + memsz + 4095) >> 12, length = pages << 12
-            let wantsExec = flags & 1 != 0
-            let prot = (flags & 4 != 0 ? Prot.read : 0) | (flags & 2 != 0 ? Prot.write : 0) | (wantsExec ? Prot.exec : 0)
-            let mem = sys(Call.memCreate, pages, wantsExec ? 3 : 1)
-            try mem.check()
-            let mine = sys(Call.vmMap, me, mem.r1, 0, length, 0, Prot.read | Prot.write)
-            try mine.check()
-            var i: UInt64 = 0
-            while i < filesz { store8(mine.r1 + lead + i, load8(elf + offset + i)); i += 1 }
-            _ = sys(Call.vmUnmap, me, mine.r1, length)
-            let theirs = sys(Call.vmMap, d.r1, mem.r1, 0, length, vaddr & ~4095, prot)
-            _ = sys(Call.capClose, mem.r1)
-            try theirs.check()
+        do throws(Status) {
+            var p: UInt64 = 0
+            while p < phnum {
+                let ph = elf + phoff + p * 56
+                p += 1
+                if ld32(ph) != 1 { continue }                                         // PT_LOAD
+                let flags = ld32(ph + 4), offset = load64(ph + 8), vaddr = load64(ph + 16), filesz = load64(ph + 32), memsz = load64(ph + 40)
+                let lead = vaddr & 4095, pages = (lead + memsz + 4095) >> 12, length = pages << 12
+                let wantsExec = flags & 1 != 0
+                let prot = (flags & 4 != 0 ? Prot.read : 0) | (flags & 2 != 0 ? Prot.write : 0) | (wantsExec ? Prot.exec : 0)
+                let mem = sys(Call.memCreate, pages, wantsExec ? 3 : 1)
+                try mem.check()
+                let mine = sys(Call.vmMap, me, mem.r1, 0, length, 0, Prot.read | Prot.write)
+                try mine.check()
+                var i: UInt64 = 0
+                while i < filesz { store8(mine.r1 + lead + i, load8(elf + offset + i)); i += 1 }
+                _ = sys(Call.vmUnmap, me, mine.r1, length)
+                let theirs = sys(Call.vmMap, d.r1, mem.r1, 0, length, vaddr & ~4095, prot)
+                _ = sys(Call.capClose, mem.r1)
+                try theirs.check()
+            }
+            let stack = sys(Call.memCreate, stackPages, 0)
+            try stack.check()
+            let mapped = sys(Call.vmMap, d.r1, stack.r1, 0, stackPages * 4096, Spawned.stackBase, Prot.read | Prot.write)
+            _ = sys(Call.capClose, stack.r1)
+            try mapped.check()
+        } catch {                                                                  // a domain with no thread ends only if it is ended
+            _ = sys(Call.domainKill, d.r1, 0)
+            _ = sys(Call.capClose, d.r1)
+            throw error
         }
-        let stack = sys(Call.memCreate, stackPages, 0)
-        try stack.check()
-        let mapped = sys(Call.vmMap, d.r1, stack.r1, 0, stackPages * 4096, Spawned.stackBase, Prot.read | Prot.write)
-        _ = sys(Call.capClose, stack.r1)
-        try mapped.check()
         return Spawned(domain: d.r1, entry: entry, me: me, sched: sched, stackTop: Spawned.stackBase + stackPages * 4096)
     }
 }

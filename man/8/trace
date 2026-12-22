@@ -1,6 +1,6 @@
 page trace 8
 summary profile the machine: the kernel's samples of what runs
-src kernel-athanor/user/programs/commands/Main.swift kernel-athanor/user/programs/launcher/Trace.swift kernel-athanor/kernel/core/Sample.swift
+src kernel-athanor/user/programs/commands/Main.swift system/launch/native/Trace.swift kernel-athanor/kernel/core/Sample.swift
 keys trace profile sample samples cpu time where flame
 
 # SYNOPSIS

@@ -155,7 +155,34 @@ func client(_ d: IPCDispatcher, id: UInt64, pair: UInt64, many: [UInt64]) -> UIn
     d.unwatch(served.id)
     do throws(IPCError<Never>) { _ = try last.nextEvent(); return 15 } catch { guard case .transport(.revoked) = error else { return 16 } }
     guard (try? last.noted()) == nil else { return 17 }
-    return 0
+
+    return unsteady(d)
+}
+
+/// Attaches with Memory a client could shrink under the service, or never supply: refused, and a plain one is taken after.
+func unsteady(_ d: IPCDispatcher) -> UInt64 {
+    do throws(Status) {
+        let port = try Endpoint.create()
+        for kind in 0..<3 {
+            let r = kind == 0 ? sys(Call.memCreate, 9, 4, 9) : kind == 1 ? sys(Call.memCreate, 9, 8, 0, port.raw) : sys(Call.memCreate, 9, 0)
+            guard r.status == 0 else { return 18 }
+            let memory = Handle(raw: r.r1)
+            // The same through a mapping of what another program gave: only the plain one, and no further than it goes.
+            guard ((try? Mapping(shared: memory, length: 9 * 4096)) != nil) == (kind == 2) else { return 19 }
+            guard (try? Mapping(shared: memory, length: 10 * 4096)) == nil else { return 20 }
+            guard let cap = try? d.connect(d.serving(Server(impl: EchoImpl()))) else { return 21 }
+            let signal = try Signal.create()
+            let doorbell = try Doorbell.create(signal: signal, ring: 1, gone: 2)
+            var m = Message()
+            m[0] = 3; m[1] = 8192; m[2] = memory.raw; m[3] = doorbell.raw; m.count = 4; m.handleCount = 2
+            let tag = try Endpoint.call(cap, tag: 1, &m)
+            guard (tag == 0) == (kind == 2) else { return 22 }
+            for i in 0..<m.handleCount { close(raw: m[m.count - m.handleCount + i]) }
+            _ = consume memory; _ = consume doorbell; _ = consume signal; _ = consume cap           // all four held until the answer
+        }
+        Log.write("athanor: dispatchtest: memory its client could shrink or never supply was refused at the attach\n")
+        return 0
+    } catch { return 0x300 | UInt64(error.rawValue) }
 }
 
 /// The room a desktop needs: 200 Memories held and mapped at once (a handle table of 1022 slots, a domain list of 248 mappings), 600 badge values live on

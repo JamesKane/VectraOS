@@ -999,9 +999,10 @@ func restartChecks(_ ns: Namespace) {
     sleep(until: Clock.monotonic() + 50_000_000)
   }
   check(second != nil && second! == first! + 1, "the same mount reaches the restarted service: the next epoch")
-  // The launcher's own tree: its status names the service and how often it started, and `ctl kill` ends one, to be restarted again.
+  // The launcher's own tree: its status names the service and how often it restarted, and `ctl kill` ends one, to be restarted again.
   let status = ns.readText("/svc/launcher/status") ?? ""
-  check(holds(status, "flaky running \(second ?? 0)\n") && holds(status, "radharc running 1\n"), "the launcher's status lists each service, its state and its starts")
+  check(holds(status, "flaky running restarts \((second ?? 1) - 1)\n") && holds(status, "radharc running restarts 0\n"),
+        "the launcher's status lists each service, its state and its restarts")
   check(ns.writeText("/svc/launcher/ctl", "kill flaky"), "ctl kills a service")
   var third: Int? = nil
   let again = Clock.monotonic() + 60_000_000_000
@@ -1012,14 +1013,17 @@ func restartChecks(_ ns: Namespace) {
   check(third != nil && third! == (second ?? 0) + 1, "and it is restarted: the next epoch again")
   check(!ns.writeText("/svc/launcher/ctl", "kill nothing"), "a service the launcher doesn't have is refused")
   // A service ended too often is left failed, and its callers are refused rather than left waiting: kill it until it is.
-  var failed = false
+  var failed = false, restarts = second ?? 1
   for _ in 0..<8 where !failed {
-    let status = ns.readText("/svc/launcher/status") ?? ""
-    if holds(status, "flaky failed ") { failed = true; break }
     _ = ns.writeText("/svc/launcher/ctl", "kill flaky")
-    let before = status
-    _ = until { (ns.readText("/svc/launcher/status") ?? "") != before }
+    restarts += 1
+    let next = "flaky running restarts \(restarts)\n"
+    _ = until {
+      let status = ns.readText("/svc/launcher/status") ?? ""
+      return holds(status, next) || holds(status, "flaky failed ")
+    }
+    failed = holds(ns.readText("/svc/launcher/status") ?? "", "flaky failed ")
   }
-  check(failed || holds(ns.readText("/svc/launcher/status") ?? "", "flaky failed "), "a service ended five times within a window is left failed")
+  check(failed, "a service ended five times within a window is left failed")
   check(ns.readText("/mnt/flaky/epoch") == nil, "and a call to it is refused, not left waiting")
 }

@@ -71,9 +71,9 @@ final class Host: DeskbarHost {
     _ = try? ctl.writeText("lock")
   }
   func restart() { power("reboot") }
-  func powerOff() { power("off") }
+  func powerOff() { power("poweroff") }
   func power(_ verb: String) {
-    guard var ctl = try? ns.open("/svc/launcher/ctl") else { return }
+    guard var ctl = try? ns.open("/svc/machine/ctl") else { return }
     _ = try? ctl.writeText(verb)
   }
 }
