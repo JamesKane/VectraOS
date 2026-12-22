@@ -5,4 +5,4 @@ arg test
 export
 stack 256
 mount /svc/windows radharc
-mount /data taisced
+mount /data taisced create

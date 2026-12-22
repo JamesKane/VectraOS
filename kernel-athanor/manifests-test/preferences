@@ -4,4 +4,4 @@ program athanor/preferences
 arg Keyboard
 stack 128
 mount /svc/windows radharc
-mount /data taisced
+mount /data taisced create

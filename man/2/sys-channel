@@ -1,0 +1,39 @@
+page sys-channel 2
+summary Sys channels: a connection's two ends
+names sys-channel Channel Channel.create Channel.clientBadge Channel.Ends Channel.Ends.a Channel.Ends.b Channel.Ends.init
+src system/sys/api/Objects.swift
+keys channel connection pair ends client server endpoint badge
+lang swift
+
+# SYNOPSIS
+
+```swift
+import Sys
+
+enum Channel {
+  static func create() throws(Status) -> Ends
+  static var clientBadge: UInt64
+
+  struct Ends: ~Copyable {
+    let a: Handle
+    let b: Handle
+    init(a: consuming Handle, b: consuming Handle)
+  }
+}
+```
+
+# DESCRIPTION
+
+A channel is one connection between a client and the program that serves it.
+`Channel.create` makes an Endpoint for it and gives its two ends: `b` is the Endpoint, which serves, and `a` is a badge on it, which calls.
+`a` has CALL and GRANT, and is the end to give away: `Client(channel:)` takes it.
+`b` goes to a dispatcher with the server made on it (`Server(channel:impl:)`), and hears the kernel's notice (`ATH_TAG_BADGE_GONE`) with the badge `clientBadge` when the last copy of `a` closes.
+
+A call waits until the other end takes it, a one-way request too.
+A thread that serves `b` can't call `a`, and two programs that each serve the other call from another thread than the one that serves.
+
+A wait set watches 63 objects, so a program that makes many connections has its dispatcher make them on one Endpoint: `IPCDispatcher.pair` gives the two ends of one, which only that dispatcher can serve.
+
+# SEE ALSO
+
+sys-endpoint(2), sys-signal(2), wire(6)

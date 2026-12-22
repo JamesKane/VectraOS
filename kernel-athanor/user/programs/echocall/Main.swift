@@ -18,8 +18,7 @@ func why<E: IPCErrorCode>(_ step: UInt64, _ error: IPCError<E>) -> UInt64 {
 
 func run(_ bootstrap: UInt64) throws(Status) -> UInt64 {
     let service = try Startup.service(at: bootstrap)
-    let session = try IPCSession.attach(to: service)
-    var client = TestIPC.LoudClient(session: session)
+    var client = TestIPC.LoudClient(channel: service)
     do throws(IPCError<EchoError>) { if try client.say("ab", times: 3) != "ababab" { return 10 } } catch { return why(1, error) }
     do throws(IPCError<EchoError>) { _ = try client.say("0123456789", times: 20); return 11 } catch {
         guard case .remote(.tooLong) = error else { return why(2, error) }

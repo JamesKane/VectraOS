@@ -260,6 +260,9 @@ public final class IPCDispatcher: @unchecked Sendable {
     return id
   }
 
+  /// A connection's two ends, one of them for this dispatcher to serve.
+  public func pair() throws(Status) -> Ends { try Channel.create() }
+
   /// Asks the dispatcher to run server `id`'s wake, once however often
   /// it is asked before the dispatcher takes it: a wake says "look
   /// again", and a stream readied for every waiting session each time a

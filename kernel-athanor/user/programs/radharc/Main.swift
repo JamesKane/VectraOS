@@ -44,13 +44,13 @@ func radharcMain(_ started: Startup) throws(Status) {
   let fb = granted.framebuffer
   let at = try Framebuffer.map(fb, granted.window)
   let out = unsafe FramebufferOut(UnsafeMutableRawPointer(bitPattern: UInt(at))!, stride: Int(fb.stride), swap: fb.bgr)
-  let state = State(width: Int(fb.width), height: Int(fb.height), framebuffer: out, work: try Counter.create())
+  let dispatcher = try IPCDispatcher()
+  let state = State(width: Int(fb.width), height: Int(fb.height), framebuffer: out, dispatcher: dispatcher, work: try Counter.create())
   state.lock.withLock {
     state.refreshOutputs()
     state.clock.mode(refresh: 0, now: Clock.monotonic())
   }
-  let tree = Tree()
-  state.tree = tree
+  let tree = NodeTree(dispatcher: dispatcher)
   if let image = started.take(HandleType.bootfs), let boot = try? Bootfs.map(image.release(), me: Process.own) {
     let faces = bootFaces(boot)
     Log.write("athanor: radharc: \(faces.count) faces\n")
@@ -59,7 +59,6 @@ func radharcMain(_ started: Startup) throws(Status) {
     themes.publish()
   }
   _ = try Thread.spawn { runLatch(state) }
-  _ = try Thread.spawn { state.flusher.run() }
   _ = try Thread.spawn { state.runLater() }
   state.lock.withLock { state.wake() }
   // The first frame: the desk's colour shows at the corner.
@@ -73,9 +72,8 @@ func radharcMain(_ started: Startup) throws(Status) {
   Log.write("athanor: radharc: painted \(String(pixel, radix: 16)) on \(fb.width)x\(fb.height)\n")
   if started.args.count > 1, started.args[1] == "once" { Process.exit(code: pixel == 0 ? 3 : 0) }
   guard let endpoint = started.take(HandleType.user0) else { throw Status.invalid }
-  let ns = Namespace(started)
+  let ns = Namespace.process ?? Namespace()
   // The client's tree: one, for the program the launcher starts beside it, with every grant the desktop-test uses.
-  let view = tree.makeView()
   let grants = ["prompt", "chooser", "layout", "shortcuts", "capture", "clipboard", "lock", "shell", "manage"]
   guard let kit = try? KeyboardKit() else { throw Status.noMemory }
   state.kit = kit
@@ -95,30 +93,11 @@ func radharcMain(_ started: Startup) throws(Status) {
   _ = try Thread.spawn { runDesk(state, ns) }
   kit.apply(state, ns)
   _ = try Thread.spawn { followGrants(state, ns, kit) }
-  populate(state, view, client: "desktop-test", grants: grants, inputs: inputs,
+  populate(state, tree, ns, client: "desktop-test", grants: grants, inputs: inputs,
            display: "framebuffer \(fb.width)x\(fb.height) stride \(fb.stride)", admitted: "none")
-  let service = IPCService(endpoint: endpoint, rootNode: view.base.id)
-  ipcOnAttach = { session, node in
-    switch state.route(node)?.route ?? .tree {
-    case .window: windowAttached(state, session: session, node: node)
-    case .windows: windowsAttached(state, session: session, node: node)
-    case .capture: if let r = state.route(node) { captureAttached(state, session: session, client: r.client, ns) }
-    default: tree.sessionAttached(session, node: node)
-    }
-  }
-  ipcOnGone = { session, node in
-    switch state.route(node)?.route ?? .tree {
-    case .window:
-      if let id = state.route(node)?.window, session != 0, windowDetached(state, node: node) { closeWindow(state, id) }
-    case .windows: if session != 0 { state.lock.withLock { state.subscribers.removeAll { $0.key == session } }; state.flusher.drop(session) }
-    case .capture: if session != 0 { captureEnded(state, session: session) }
-    default: if session != 0 { tree.sessionEnded(session, node: node) }
-    }
-  }
-  var router = RadharcRouter(state: state, tree: tree)
-  ipcAfterServe = { tree.commitWaits() }
+  try tree.serve(endpoint)
   Log.write("athanor: radharc: serving\n")
-  try service.serve(&router)
+  dispatcher.run()
 }
 
 @_cdecl("user_main")

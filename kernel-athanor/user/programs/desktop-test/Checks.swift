@@ -82,11 +82,11 @@ func frameChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
     print("qemu: mouse_button 0")
     return until { buttonsRouted(ns) >= buttons + 2 }
   }
-  guard let me = mine(), let wch = try? ns.connect("/svc/windows/windows"), let wsession = try? IPCSession.attach(to: wch) else {
+  guard let me = mine(), let wch = try? ns.connect("/svc/windows/windows") else {
     check(false, "the frame's checks find the window")
     return
   }
-  var windows = RadharcIPC.WindowsClient(session: wsession)
+  var windows = RadharcIPC.WindowsClient(channel: wch)
   check(me.rect == [100, 100, 200, 120], "the window is where it placed itself")
 
   // The frame's pixels: Platinum Indigo's 5 px border outside the content (95..99, 300..304; rows 95..99 and 220..224),
@@ -259,26 +259,26 @@ func floodChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
   }
   var wcap: Handle?, inputMemory: Handle?, bellSignal: Handle?
   let first = opened.take(window: &wcap, input: &inputMemory, doorbell: &bellSignal)
-  guard let wcap, let session = try? IPCSession.attach(to: wcap.duplicate(Rights.call | Rights.grant)) else {
+  guard let wcap else {
     check(false, "the flooding window's session")
     return
   }
-  var window = RadharcIPC.WindowClient(session: session)
+  var window = RadharcIPC.WindowClient(channel: wcap)
   guard (try? window.place(x: 500, y: 400)) != nil, (try? window.setPresentMode(.mailbox)) != nil,
     let image = addImage(&window, id: 1, width: size, height: size, fill: { _ in 0x00A0_A0A0 })
   else {
     check(false, "the flooding window's image")
     return
   }
-  // The flooder is a thread of its own with a session of its own on the same window.
-  FloodShared.cap = try? wcap.duplicate(Rights.call | Rights.grant)
+  // The flooder is a thread of its own, which goes on with the window's session (a window has one).
+  FloodShared.cap = window.takeConnection().takeChannel()
   let seq = first.seq
   floodPresents = 0
   floodStop = 0
   floodDone = 0
   let flooder = try? Thread.spawn {
-    guard let cap = FloodShared.cap.take(), let session = try? IPCSession.attach(to: cap) else { floodDone = 1; return }
-    var client = RadharcIPC.WindowClient(session: session)
+    guard let cap = FloodShared.cap.take() else { floodDone = 1; return }
+    var client = RadharcIPC.WindowClient(channel: cap)
     let all = RadharcIPC.Area(x: 0, y: 0, width: Int32(size), height: Int32(size))
     var number: Int64 = 0
     while ath_load64(address(of: &floodStop)) == 0 {
@@ -320,19 +320,18 @@ func floodChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
   check(until { Int(ath_load64(address(of: &floodPresents))) > count + 100 }, "it keeps presenting")
   _ = ath_add64(address(of: &floodStop), 1)
   _ = until { ath_load64(address(of: &floodDone)) != 0 }
-  _ = consume window
 }
 
 /// A window that never reads its events, moved more times than a channel holds messages (D213): Radharc lives, queues
 /// no more than its limit for it, and told that it has read, sends where the window is now.
 func deafChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient) {
-  guard let opened = try? compositor.open(title: "deaf", width: 64, height: 64), let ch = try? ns.connect("/svc/windows/windows"), let wsession = try? IPCSession.attach(to: ch)
+  guard let opened = try? compositor.open(title: "deaf", width: 64, height: 64), let ch = try? ns.connect("/svc/windows/windows")
   else {
     check(false, "a window that won't read opens")
     return
   }
   var window = windowClient(opened)
-  var windows = RadharcIPC.WindowsClient(session: wsession)
+  var windows = RadharcIPC.WindowsClient(channel: ch)
   guard (try? window.place(x: 100, y: 100)) != nil, let id = try? window.listID() else {
     check(false, "it places itself")
     return
@@ -625,11 +624,11 @@ func promptChecks(_ ns: Namespace, screen: (width: Int, height: Int), _ ring: in
   }
   // Capture: the desk as the output presented it, handed over, not copied. The grant is recorded, as an answered prompt leaves it.
   check(Grants.record("desktop-test", "capture", true, ns), "the capture grant is recorded")
-  guard let captureCap = try? ns.connect("/svc/windows/capture"), let captureSession = try? IPCSession.attach(to: captureCap) else {
+  guard let captureCap = try? ns.connect("/svc/windows/capture") else {
     check(false, "a client granted it opens /svc/windows/capture")
     return
   }
-  var c = RadharcIPC.CaptureClient(session: captureSession)
+  var c = RadharcIPC.CaptureClient(channel: captureCap)
   check(until { (ns.readText("/svc/windows/capturing") ?? "").utf8.elementsEqual("desktop-test\n".utf8) }, "`capturing` names the holder")
   /// The word of `frame` at (x, y), as 0xRRGGBB.
   func word(_ f: borrowing RadharcIPC.CaptureFrame, _ x: Int, _ y: Int) -> UInt32? {
@@ -749,8 +748,8 @@ func clipboardChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: Bell)
   }
   let others = ids { !holds($0, " desktop-test") }
   let mine = ids { holds($0, " desktop-test") }.first ?? 0
-  if let other = others.first, let cap = try? ns.connect("/svc/windows/windows"), let session = try? IPCSession.attach(to: cap) {
-    var windows = RadharcIPC.WindowsClient(session: session)
+  if let other = others.first, let cap = try? ns.connect("/svc/windows/windows") {
+    var windows = RadharcIPC.WindowsClient(channel: cap)
     check((try? windows.top(id: other)) != nil && slurp("/svc/windows/snarf") == nil && named(names(), ["new"]),
           "focus elsewhere, the clipboard is refused and clip lists only new")
     check((try? windows.top(id: mine)) != nil && slurp("/svc/windows/snarf") == nil, "focused again, refused until it has had input")
@@ -861,11 +860,11 @@ func scaleChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
   }
   var wcap: Handle?, input: Handle?, doorbell: Handle?
   let sfirst = o.take(window: &wcap, input: &input, doorbell: &doorbell)
-  guard let wc = wcap, let wsession = try? IPCSession.attach(to: wc) else {
+  guard let wc = wcap else {
     check(false, "a window opens at 150%")
     return
   }
-  var scaledWindow = RadharcIPC.WindowClient(session: wsession)
+  var scaledWindow = RadharcIPC.WindowClient(channel: wc)
   check(sfirst.width == 300 && sfirst.height == 180, "a window asked for 200 by 120 is 300 by 180 pixels at 150%")
   try? scaledWindow.acceptScaling()
   var told: RadharcIPC.Scaling?
@@ -973,8 +972,8 @@ final class Snapshot {
 }
 
 func snapshot(_ ns: Namespace) -> Snapshot? {
-  guard let cap = try? ns.connect("/svc/windows/capture"), let session = try? IPCSession.attach(to: cap) else { return nil }
-  var c = RadharcIPC.CaptureClient(session: session)
+  guard let cap = try? ns.connect("/svc/windows/capture") else { return nil }
+  var c = RadharcIPC.CaptureClient(channel: cap)
   guard let o = (try? c.outputs())?.first, let f = try? c.frame(output: o.index),
     let m = try? Mapping(f.image, length: UInt64(Int(f.stride) * Int(f.height)), writable: false)
   else { return nil }

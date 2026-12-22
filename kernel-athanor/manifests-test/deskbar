@@ -6,5 +6,5 @@ stack 256
 mount /svc/windows radharc
 mount /svc/launcher launcher
 mount /svc/notices notices
-mount /data taisced
+mount /data taisced create
 mount /svc/plumber plumber

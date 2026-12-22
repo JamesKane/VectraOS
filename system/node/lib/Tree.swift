@@ -39,6 +39,9 @@ public final class TreeNode: @unchecked Sendable {
     /// A file whose contents are a VMO's first bytes (a boot image's file):
     /// read by mapping it, and given as memory as it is.
     case memory(Backing)
+    /// Bytes the service holds elsewhere (a disk's), read and written at
+    /// their offsets.
+    case device(NodeDevice)
     /// A typed protocol: opening it gets a channel `connect` serves.
     case service(connect: (consuming Handle) throws(Status) -> Void)
     /// Bytes that come and go: a read waits for them (D84, Stream.swift).
@@ -84,7 +87,7 @@ public final class TreeNode: @unchecked Sendable {
   var kind: NodeIPC.NodeKind {
     switch content {
     case .directory, .remote: .directory
-    case .bytes, .text, .memory, .stream: .file
+    case .bytes, .text, .memory, .device, .stream: .file
     case .service: .service
     }
   }
@@ -93,6 +96,22 @@ public final class TreeNode: @unchecked Sendable {
   /// The child called `name`, if there is one.
   func child(_ name: some StringProtocol) -> TreeNode? {
     children.first { $0.name.utf8.elementsEqual(name.utf8) }
+  }
+}
+
+/// What a device node does: its length, and its bytes at their offsets.
+/// `size` is asked with the tree locked, so it must not touch the tree; the
+/// others run on the tree's dispatcher.
+final class NodeDevice: @unchecked Sendable {
+  let size: () -> UInt64
+  let read: (_ offset: UInt64, _ max: Int) throws(NodeError) -> [UInt8]
+  let write: ((_ offset: UInt64, _ data: [UInt8]) throws(NodeError) -> Void)?
+
+  init(size: @escaping () -> UInt64, read: @escaping (UInt64, Int) throws(NodeError) -> [UInt8],
+       write: ((UInt64, [UInt8]) throws(NodeError) -> Void)?) {
+    self.size = size
+    self.read = read
+    self.write = write
   }
 }
 
@@ -115,6 +134,18 @@ final class Remote: @unchecked Sendable {
     defer { mutex.unlock() }
     return try client.batch(ops, open: open)
   }
+
+  /// `body` on the dispatcher's thread, once the other service is gone: the watch's id.
+#if hasFeature(Embedded)
+  func watchEnd(on dispatcher: IPCDispatcher, _ body: @escaping () -> Bool) throws(Status) -> UInt64 {
+    try client.connection.attach()
+    return try dispatcher.watch(observing: client.connection.signal.raw, signals: IPCSession.ended) { _ in body() }
+  }
+#else
+  func watchEnd(on dispatcher: IPCDispatcher, _ body: @escaping () -> Bool) throws(Status) -> UInt64 {
+    try dispatcher.watch(observing: client.connection.channel.raw, signals: Signals.peerClosed) { _ in body() }
+  }
+#endif
 
   /// Forwarded batches waiting for the forwarding thread, in order, and
   /// whether it runs (D135).
@@ -190,7 +221,7 @@ final class Remote: @unchecked Sendable {
   /// A writable one, which can't run: `size` bytes, or with `growable`,
   /// none yet and up to `size`.
   init(writable vmo: consuming Handle, size: UInt64, growable: Bool = false) throws(Status) {
-    let m = try VMO.map(vmo, length: (Int(size) + Self.page - 1) & ~(Self.page - 1))
+    let m = try NodeMemory.map(vmo, length: Int(size))
     unsafe mappedBase = unsafe m.address
     mapped = consume m
     writable = true
@@ -241,7 +272,7 @@ final class Remote: @unchecked Sendable {
     return unsafe try lock.withLock { () throws(NodeError) -> UnsafeMutableRawPointer in
       if let v = unsafe viewBase { return unsafe v }
       do throws(Status) {
-        let m = try VMO.map(vmo, length: (Int(capacity) + Self.page - 1) & ~(Self.page - 1), writable: false)
+        let m = try NodeMemory.map(vmo, length: Int(capacity), writable: false)
         let a = unsafe m.address
         view = consume m
         unsafe viewBase = unsafe a
@@ -290,23 +321,12 @@ final class Remote: @unchecked Sendable {
   /// (only if the tree said it may, and its handle can).
   func share(executable: Bool) throws(NodeError) -> NodeIPC.Memory {
     guard !executable || self.executable else { throw .denied }
-    let have: Rights
-    do throws(Status) { have = try vmo.info().rights } catch { throw .io }
-    guard !executable || have.contains(.execute) else { throw .denied }
     do throws(Status) {
-      return NodeIPC.Memory(vmo: try vmo.duplicate(have.intersection(Backing.rights(executable))), size: size)
+      return NodeIPC.Memory(vmo: try NodeMemory.share(vmo, executable: executable), size: size)
     } catch {
-      throw .io
+      throw executable ? .denied : .io
     }
   }
-
-  /// What a client's handle may do: never write.
-  static func rights(_ executable: Bool) -> Rights {
-    Rights(rawValue: Rights.basic.rawValue | Rights.read.rawValue | Rights.map.rawValue | Rights.getProperty.rawValue
-      | (executable ? Rights.execute.rawValue : 0))
-  }
-
-  static let page = 4096
 }
 
 /// A session watching a node; it goes once the session has closed.
@@ -344,7 +364,7 @@ struct Forwarded {
   var header: MessageHeader
   var results: [NodeIPC.Outcome]
   var failure: NodeIPC.Failure?
-  var node: UInt32
+  var node: RawHandle
   var ahead: Bool
 }
 
@@ -361,7 +381,7 @@ final class SessionEnd: @unchecked Sendable {
     self.state = state
   }
   deinit {
-    let (last, unsent) = tree.locked { () -> (Bool, [UInt32]) in
+    let (last, unsent) = tree.locked { () -> (Bool, [RawHandle]) in
       state.closed = true
       tree.sessions -= 1
       defer { state.forwarded = [] }
@@ -375,6 +395,23 @@ final class SessionEnd: @unchecked Sendable {
       tree.locked { node.waiting.removeAll { $0 === state } }
       if let channel = state.channel { channel.closed() } else if case .stream(let s) = node.content { s.closed() }
     }
+  }
+}
+
+/// Something more sessions may come by (an endpoint, a capability given
+/// out): the tree has a client as long as one is held.
+final class TreeHold: @unchecked Sendable {
+  let tree: NodeTree
+  init(_ tree: NodeTree) {
+    self.tree = tree
+    tree.locked { tree.sessions += 1 }
+  }
+  deinit {
+    let last = tree.locked { () -> Bool in
+      tree.sessions -= 1
+      return tree.sessions == 0
+    }
+    if last { tree.lastClosed?() }
   }
 }
 
@@ -503,6 +540,16 @@ public final class NodeTree: @unchecked Sendable {
   public func text(_ path: String, read: @escaping @Sendable () -> String,
                    write: (@Sendable (String) throws(NodeError) -> Void)? = nil) -> TreeNode {
     place(path, .text(read: read, write: write))
+  }
+
+  /// A file of `size()` bytes the service holds elsewhere (a disk): `read`
+  /// gives up to so many from an offset (none at the end), and `write`, if
+  /// given, takes all it is handed or throws.
+  @discardableResult
+  public func device(_ path: String, size: @escaping () -> UInt64,
+                     read: @escaping (_ offset: UInt64, _ max: Int) throws(NodeError) -> [UInt8],
+                     write: ((_ offset: UInt64, _ data: [UInt8]) throws(NodeError) -> Void)? = nil) -> TreeNode {
+    place(path, .device(NodeDevice(size: size, read: read, write: write)))
   }
 
   /// A typed protocol at `path`: a batch that opens it makes a channel and
@@ -666,49 +713,100 @@ public final class NodeTree: @unchecked Sendable {
   /// Serves Node on `channel`, at the root.
   public func serve(_ channel: consuming Handle) throws(Status) { try serve(channel, at: root) }
 
+#if hasFeature(Embedded)
+  /// Serves Node on `channel` (a service's endpoint, or a pair's serving
+  /// end), at `node`: each session attached to it has a server of its own.
+  public func serve(_ channel: consuming Handle, at node: TreeNode) throws(Status) {
+    let hold = TreeHold(self)
+    try dispatcher.listen(channel) { [self] in
+      withExtendedLifetime(hold) { served(at: node) }
+    }
+  }
+
+  /// A capability for `node`, served at it. Its first session has a server
+  /// from now (a stream's bytes are kept for it from here on).
+  func capability(_ node: TreeNode) throws(Status) -> Handle {
+    let hold = TreeHold(self)
+    return try dispatcher.connect(served(at: node)) { [self] in withExtendedLifetime(hold) { served(at: node) } }
+  }
+
+  /// A session's server, for the dispatcher to give a session.
+  func served(at node: TreeNode) -> IPCServed {
+    let state = SessionState()
+    let served = dispatcher.serving(server(at: node, state)) { [self] (s: inout NodeIPC.NodeServer<Session>) throws(IPCError<Never>) in
+      try answer(state, &s)
+    }
+    state.id = served.id
+    return served
+  }
+#else
   /// Serves Node on `channel`, at `node`.
   public func serve(_ channel: consuming Handle, at node: TreeNode) throws(Status) {
     let state = SessionState()
+    state.id = try dispatcher.add(server(at: node, state, channel: channel)) { [self] (s: inout NodeIPC.NodeServer<Session>) throws(IPCError<Never>) in
+      try answer(state, &s)
+    }
+  }
+
+  /// A channel to `node`, served at it.
+  func capability(_ node: TreeNode) throws(Status) -> Handle {
+    let ends = try Channel.create()
+    try serve(ends.b, at: node)
+    return ends.a
+  }
+#endif
+
+  /// A session's server at `node`; its `state` is told its stream is open.
+  func server(at node: TreeNode, _ state: SessionState, channel: consuming Handle? = nil) -> NodeIPC.NodeServer<Session> {
     locked { sessions += 1 }
-    var server = NodeIPC.NodeServer(channel: channel, impl: Session(tree: self, node: node, state: state, end: SessionEnd(self, state)))
+    let impl = Session(tree: self, node: node, state: state, end: SessionEnd(self, state))
+#if hasFeature(Embedded)
+    var server = NodeIPC.NodeServer(impl: impl)
+#else
+    var server = NodeIPC.NodeServer(channel: channel!, impl: impl)
+#endif
     server.connection.deferral = state.deferral
     if case .stream(let s) = node.content {
       state.stream = node
       if let open = s.perChannel { state.channel = open() } else { s.opened() }
     }
-    state.id = try dispatcher.add(server) { [self] (s: inout NodeIPC.NodeServer<Session>) throws(IPCError<Never>) in
-      let answered = locked { () -> [Forwarded] in
-        defer { state.forwarded = [] }
-        return state.forwarded
+    return server
+  }
+
+  /// A session's wake: the answers that have come for its held calls, then
+  /// its changes.
+  func answer(_ state: SessionState, _ s: inout NodeIPC.NodeServer<Session>) throws(IPCError<Never>) {
+    let answered = locked { () -> [Forwarded] in
+      defer { state.forwarded = [] }
+      return state.forwarded
+    }
+    // A failed send ends the channel: the channels in the replies after
+    // it are closed, not sent.
+    var unsent: IPCError<Never>?
+    for f in answered {
+      guard unsent == nil else {
+        if f.node != 0 { close(raw: f.node) }
+        continue
       }
-      // A failed send ends the channel: the channels in the replies after
-      // it are closed, not sent.
-      var unsent: IPCError<Never>?
-      for f in answered {
-        guard unsent == nil else {
-          if f.node != 0 { close(raw: f.node) }
-          continue
+      let reply = NodeIPC.Reply(results: f.results, failure: f.failure, node: f.node == 0 ? nil : Handle(raw: f.node))
+      do throws(IPCError<Never>) {
+        if f.ahead {
+          try s.connection.send(try NodeIPC._reply_Node_openAhead(NodeIPC.Ahead(reply), to: f.header))
+        } else {
+          try s.connection.send(try NodeIPC._reply_Node_batch(reply, to: f.header))
         }
-        let reply = NodeIPC.Reply(results: f.results, failure: f.failure, node: f.node == 0 ? nil : Handle(raw: f.node))
-        do throws(IPCError<Never>) {
-          if f.ahead {
-            try s.connection.send(try NodeIPC._reply_Node_openAhead(NodeIPC.Ahead(reply), to: f.header))
-          } else {
-            try s.connection.send(try NodeIPC._reply_Node_batch(reply, to: f.header))
-          }
-        } catch {
-          unsent = error
-        }
+      } catch {
+        unsent = error
       }
-      if let unsent { throw unsent }
-      try answerHeld(state, &s)
-      state.bulk?.answerHeld()
-      settle(state)
-      // Its changes, as many as its reader has room for (Changes.swift).
-      if locked({ !state.changes.isEmpty }) {
-        let unread = (try? Channel.pending(s.connection.channel)) ?? ChangeQueue.cap
-        for c in locked({ state.changes.take(unread: unread) }) { try s.sendChanged(c) }
-      }
+    }
+    if let unsent { throw unsent }
+    try answerHeld(state, &s)
+    state.bulk?.answerHeld()
+    settle(state)
+    // Its changes, as many as its reader has room for (Changes.swift).
+    if locked({ !state.changes.isEmpty }) {
+      let unread = s.connection.unread
+      for c in locked({ state.changes.take(unread: unread) }) { try s.sendChanged(c) }
     }
   }
 }
@@ -934,13 +1032,12 @@ struct Session: NodeIPC.NodeHandler {
   func opened(_ node: TreeNode) throws(NodeError) -> Handle {
     let content = try tree.locked { () throws(NodeError) in try live(node).content }
     do throws(Status) {
-      let ends = try Channel.create()
       if case .service(let connect) = content {
+        let ends = try tree.dispatcher.pair()
         try connect(ends.b)
-      } else {
-        try tree.serve(ends.b, at: node)
+        return ends.a
       }
-      return ends.a
+      return try tree.capability(node)
     } catch {
       throw .io
     }
@@ -951,6 +1048,7 @@ struct Session: NodeIPC.NodeHandler {
     if fields & NodeIPC.Fields.size != 0 {
       if case .bytes(let b, _) = node.content { size = UInt64(b.count) }
       if case .memory(let m) = node.content { size = m.size }
+      if case .device(let d) = node.content { size = d.size() }
     }
     return NodeIPC.Stat(
       qid: node.qid, name: node.name, size: size,
@@ -1010,9 +1108,9 @@ struct Session: NodeIPC.NodeHandler {
       }
       return try tree.ringWrite(at, state, offset: offset, unsafe Array(UnsafeRawBufferPointer(buffer)), limit: buffer.count)
     }
-    guard let server = unsafe BulkServer(bulk, io: io), let bell = try? server.serverBell.duplicate() else { throw .invalid }
+    guard let server = unsafe BulkServer(bulk, io: io) else { throw .invalid }
     do throws(Status) {
-      server.watch = try tree.dispatcher.watch(bell, signals: Signals.positive) { _ in
+      server.watch = try server.serverBell.watch(tree.dispatcher) {
         let live = server.serve()
         tree.settle(state)
         return live
@@ -1035,18 +1133,18 @@ struct Session: NodeIPC.NodeHandler {
     switch content {
     case .memory(let m): return try m.share(executable: executable)
     case .directory, .remote: throw .isDirectory
-    case .service, .stream: throw .unsupported
+    case .service, .stream, .device: throw .unsupported
     case .bytes(let b, _): bytes = b
     case .text(let render, _): bytes = Array(render().utf8)
     }
     guard !executable else { throw .denied }
     do throws(Status) {
-      let vmo = try VMO.create(size: Swift.max(bytes.count, 1))
+      let vmo = try NodeMemory.create(size: Swift.max(bytes.count, 1))
       if !bytes.isEmpty {
-        let m = try VMO.map(vmo, length: (bytes.count + Backing.page - 1) & ~(Backing.page - 1))
+        let m = try NodeMemory.map(vmo, length: bytes.count)
         m.write(bytes, at: 0)
       }
-      return NodeIPC.Memory(vmo: try vmo.replace(Backing.rights(false)), size: UInt64(bytes.count))
+      return NodeIPC.Memory(vmo: try NodeMemory.share(vmo, executable: false), size: UInt64(bytes.count))
     } catch {
       throw .io
     }
@@ -1162,6 +1260,7 @@ extension NodeTree {
     case .bytes(let b, _): bytes = b
     case .text(let render, _): bytes = Array(render().utf8)  // outside the lock: it's the service's code
     case .memory(let m): return try m.read(offset: offset, max: Swift.min(Int(max), limit))
+    case .device(let d): return try d.read(offset, Swift.min(Int(max), limit))
     case .stream(let s):  // not waiting: mid-batch, or a ring's; a channel's own stream has no channel here
       return s.perChannel == nil ? s.take(Swift.min(Int(max), limit)) ?? [] : []
     }
@@ -1184,6 +1283,10 @@ extension NodeTree {
       let n = try m.write(offset: offset, data)
       wake(locked { modifiedLocked(node) })
       return n
+    case .device(let d):
+      guard let write = d.write else { throw .unsupported }
+      try write(offset, data)
+      wake(locked { modifiedLocked(node) })
     case .stream(let s):
       guard let write = s.write else { throw .unsupported }
       return try write(data) ?? 0  // not waiting: mid-batch

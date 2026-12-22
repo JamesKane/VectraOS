@@ -68,6 +68,7 @@ final class FatService: @unchecked Sendable {
     static func now() -> FatTime { FatTime(unixNanoseconds: Clock.realtime()) }
 
     func node(_ id: UInt64) -> FatNode? {
+        if id == Self.statusID { return statusNode }
         for n in nodes where n.id == id && !n.gone { return n }
         return nil
     }
@@ -91,9 +92,11 @@ final class FatService: @unchecked Sendable {
         return node
     }
 
+    /// Its connections name it so; it is not among `nodes`.
+    static let statusID: UInt64 = 1 << 40
     static let statusQid = NodeIPC.Qid(path: 3 << 56, version: 0, kind: .file)
     lazy var statusNode: FatNode = {
-        let n = FatNode(1 << 40, volume.root, parent: root)
+        let n = FatNode(Self.statusID, volume.root, parent: root)
         n.isStatus = true
         return n
     }()
@@ -133,7 +136,7 @@ final class FatService: @unchecked Sendable {
 
     func readdir(_ node: FatNode, cursor: UInt64, max: UInt32, fields: UInt32) throws(NodeIPC.NodeError) -> NodeIPC.DirBatch {
         let n = try live(node)
-        guard n.entry.isDirectory else { throw .notDirectory }
+        guard n.entry.isDirectory, !n.isStatus else { throw .notDirectory }
         let all: [Entry]
         do throws(FatError) { all = try volume.list(n.entry) } catch { throw nodeError(error) }
         var out: [NodeIPC.Stat] = []
@@ -282,7 +285,7 @@ struct FatSession: NodeIPC.NodeHandler {
     }
 
     mutating func openAhead(_ ops: [NodeIPC.Op], max: UInt32) -> NodeIPC.Ahead {
-        NodeIPC.Ahead(results: [], failure: NodeIPC.Failure(index: 0, code: NodeIPC.NodeError.unsupported.rawValue), node: nil, data: nil)
+        NodeIPC.Ahead(batch(ops, open: true))                                                // no bytes come ahead
     }
     mutating func openFid(_ ops: [NodeIPC.Op], fid: UInt32, ahead: UInt32, clunk: [UInt32]) throws(NodeIPC.NodeError) -> NodeIPC.Ahead { throw .unsupported }
     mutating func fidBatch(_ fid: UInt32, _ ops: [NodeIPC.Op], open: Bool, clunk: [UInt32]) throws(NodeIPC.NodeError) -> NodeIPC.Reply { throw .unsupported }

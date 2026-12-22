@@ -8,8 +8,8 @@ stack 128
 arg 2
 until
 bootfs
-mount /data taisced
-mount /mnt/esp fatfs
+mount /data taisced create
+mount /mnt/esp fatfs create
 mount /dev blkd
 mount /bootfs bootfsd
 mount /mnt/console console

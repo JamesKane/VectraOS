@@ -17,15 +17,21 @@ import Node
 /// One file's mapped data.
 public final class MappedData: @unchecked Sendable {
   let mapping: Mapping
+  let length: Int
   let slot: MappedSlot
   /// The table its slot is in, kept mapped while it is.
   let table: SlotTableMapping
 
   public init(_ map: consuming FsIPC.FileMap) throws(Status) {
-    let size = try VMO.size(map.data)
-    mapping = try VMO.map(map.data, length: size, writable: false, allowFaults: true)  // a paged file: its faults are meant
+#if hasFeature(Embedded)
+    length = Int(try Memory.info(map.data).pages) * 4096
+    mapping = try Mapping(map.data, length: UInt64(length), writable: false)
+#else
+    length = try VMO.size(map.data)
+    mapping = try VMO.map(map.data, length: length, writable: false, allowFaults: true)  // a paged file: its faults are meant
+#endif
     table = try SlotTableMapping.shared(map.table)
-    guard Int(map.slot) < MappedFile.slots else { throw .outOfRange }
+    guard Int(map.slot) < MappedFile.slots else { throw .invalidSlot }
     slot = unsafe MappedSlot(unsafe: table.mapping.address, slot: Int(map.slot))
   }
 
@@ -42,7 +48,7 @@ public final class MappedData: @unchecked Sendable {
 
   /// The same into `buffer`, allocating nothing: how many bytes.
   public func read(offset: UInt64 = 0, into buffer: UnsafeMutableRawBufferPointer) -> Int? {
-    unsafe slot.read(mapping.address, length: mapping.length, offset: offset, into: buffer)
+    unsafe slot.read(mapping.address, length: length, offset: offset, into: buffer)
   }
 
   public var size: UInt64 { slot.size }
@@ -50,10 +56,19 @@ public final class MappedData: @unchecked Sendable {
 }
 
 /// A volume's slot table, mapped once in a process however many of its
-/// files are (by the table's koid), for as long as any is.
+/// files are (by the table's koid), for as long as any is. Athanor names no
+/// Memory's identity, so there each file maps the table for itself.
 public final class SlotTableMapping: @unchecked Sendable {
-  let koid: UInt64
   let mapping: Mapping
+
+#if hasFeature(Embedded)
+  init(mapping: consuming Mapping) { self.mapping = mapping }
+
+  static func shared(_ handle: consuming Handle) throws(Status) -> SlotTableMapping {
+    SlotTableMapping(mapping: try Mapping(handle, length: UInt64(MappedFile.slots * MappedFile.slotSize), writable: false))
+  }
+#else
+  let koid: UInt64
 
   init(koid: UInt64, mapping: consuming Mapping) {
     self.koid = koid
@@ -74,6 +89,17 @@ public final class SlotTableMapping: @unchecked Sendable {
       return t
     }
   }
+#endif
+}
+
+extension Status {
+#if hasFeature(Embedded)
+  static var invalidSlot: Status { .invalid }
+  static var brokenProtocol: Status { .invalid }
+#else
+  static var invalidSlot: Status { .outOfRange }
+  static var brokenProtocol: Status { .internal }
+#endif
 }
 
 extension FsIPC.FileClient {
@@ -161,7 +187,7 @@ public final class FileCache: @unchecked Sendable {
       switch error {
       case .remote(let e): throw .fs(e)
       case .transport(let s): throw .transport(s)
-      case .wire: throw .transport(.internal)
+      case .wire: throw .transport(.brokenProtocol)
       }
     }
   }

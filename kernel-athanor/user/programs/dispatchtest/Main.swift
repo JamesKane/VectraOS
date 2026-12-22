@@ -1,8 +1,11 @@
 // [BM] dispatchtest: one IPCDispatcher thread serves two endpoints, a signal, a wake and a timer, while client threads call both endpoints.
 // Checked: every call is answered in order per endpoint, the signal's bits arrive, the wake ran once or more, the timer fired at or after its time,
-// and unwatching an endpoint then closing it ends cleanly.
-import Sys
+// and unwatching an endpoint then closing it ends cleanly. Then its servers: a pair's client attaches at its first call, goes on with its
+// session when its channel moves to another client, and the connection ends with it; a hundred connections share the dispatcher's own
+// endpoint, each capability good for more sessions; a server let go tells its client; and a badge of a session nobody handed over fails softly.
+import EchoLib
 import IPC
+import Sys
 
 final class Tally: @unchecked Sendable {
     var seen1: [UInt64] = [], seen2: [UInt64] = []
@@ -68,7 +71,91 @@ func run() throws(Status) -> UInt64 {
     d.unwatch(id1)
     Log.write("athanor: dispatchtest: two endpoints, a signal, a wake and a timer served on one thread\n")
     _ = consume e1; _ = consume e2; _ = consume sig
+    let served = try servers()
+    if served != 0 { return served }
     return try limits()
+}
+
+typealias Client = TestIPC.EchoClient
+typealias Server = TestIPC.EchoServer
+
+func servers() throws(Status) -> UInt64 {
+    let d = try IPCDispatcher()
+    let ends = try Channel.create()
+    let id = try d.add(Server(channel: ends.b, impl: EchoImpl())) { s throws(IPCError<Never>) in
+        try TestIPC.EchoEventSender.sendTicked(7, label: "woken", on: s.connection)
+    }
+    var many: [UInt64] = []
+    for _ in 0..<100 { many.append(try d.connect(d.serving(Server(impl: EchoImpl())), more: { d.serving(Server(impl: EchoImpl())) }).release()) }
+    let result = Locked<UInt64>(1)
+    let a = ends.a.release(), all = many
+    let t = try Thread.spawn {
+        let r = client(d, id: id, pair: a, many: all)
+        result.withLock { $0 = r }
+        d.stop()
+    }
+    try d.run()
+    _ = consume t
+    let r = result.withLock { $0 }
+    d.removeAll()
+    if r == 0 { Log.write("athanor: dispatchtest: 101 connections served: attached at the first call, handed over, ended with their clients\n") }
+    return r == 0 ? 0 : 0x300 | r
+}
+
+/// The next event's number, 0 if there is none.
+func ticked(_ c: inout Client) -> UInt32 {
+    do throws(IPCError<Never>) {
+        if case .ticked(let n, _) = try c.nextEvent() { return n }
+    } catch {}
+    return 0
+}
+
+/// Waits (as long as it takes) until the dispatcher has `n` entries.
+func settle(_ d: IPCDispatcher, _ n: Int) { while d.count != n { pause() } }
+
+func client(_ d: IPCDispatcher, id: UInt64, pair: UInt64, many: [UInt64]) -> UInt64 {
+    // The dispatcher has the pair's server and endpoint, a hundred servers and their endpoint.
+    guard d.count == 103 else { return 1 }
+    // Unused, a client gives back the capability it was made with.
+    let unused = Client(channel: Handle(raw: pair)).takeChannel()
+    guard unused.raw == pair else { return 2 }
+    d.wake(id)                                                                   // an event before the client attached waits for it
+    var c = Client(channel: unused)
+    guard (try? c.say("ab", times: 2)) == "abab" else { return 3 }
+    guard ticked(&c) == 7 else { return 4 }
+    guard (try? c.note(5, loud: false)) != nil else { return 5 }
+    let badge = c.takeChannel()
+    guard badge.raw != pair, let copy = try? badge.duplicate(Rights.call | Rights.grant) else { return 6 }
+    var stranger = Client(channel: copy)                                         // the session's badge without the session
+    do throws(IPCError<TestIPC.EchoError>) { _ = try stranger.say("x", times: 1); return 7 } catch {
+        guard case .transport(.stale) = error else { return 8 }
+    }
+    _ = consume stranger
+    var next = Client(channel: badge)                                            // the same session, with its server's state and events
+    guard (try? next.noted()) == 5 else { return 9 }
+    d.wake(id)
+    guard ticked(&next) == 7 else { return 10 }
+    _ = consume next
+    settle(d, 101)
+    // Each of the hundred: two sessions on one capability have a server each.
+    var i = 0
+    while i < many.count {
+        let cap = Handle(raw: many[i])
+        guard let again = try? cap.duplicate(Rights.call | Rights.grant) else { return 11 }
+        var one = Client(channel: cap), two = Client(channel: again)
+        guard (try? one.note(1, loud: true)) != nil, (try? two.noted()) == 0, (try? one.noted()) == 2 else { return 12 }
+        i += 1
+    }
+    settle(d, 1)
+    // A server let go: its client hears, whether it waits for an event or calls.
+    let served = d.serving(Server(impl: EchoImpl()))
+    guard let cap = try? d.connect(served) else { return 13 }
+    var last = Client(channel: cap)
+    guard (try? last.noted()) == 0 else { return 14 }
+    d.unwatch(served.id)
+    do throws(IPCError<Never>) { _ = try last.nextEvent(); return 15 } catch { guard case .transport(.revoked) = error else { return 16 } }
+    guard (try? last.noted()) == nil else { return 17 }
+    return 0
 }
 
 /// The room a desktop needs: 200 Memories held and mapped at once (a handle table of 1022 slots, a domain list of 248 mappings), 600 badge values live on

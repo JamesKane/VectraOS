@@ -6,21 +6,16 @@ import Node
 
 func run(_ startup: UInt64) throws(Status) -> UInt64 {
     let started = try Startup.run(at: startup)
-    var i = 0
-    while i < started.names.count {
-        if let h = started.take(HandleType.nsDir, argument: UInt32(i)) { try FS.mount(started.names[i], h) }
-        i += 1
-    }
     var failed: UInt64 = 0
     for path in started.args.dropFirst() {
-        do throws(FSError) {
-            let fd = try FS.open(path)
+        do throws(Errno) {
+            let fd = try FDIO.open(path, flags: OpenFlags.readOnly).get()
             while true {
-                let bytes = try FS.read(fd, max: 4096)
+                let bytes = try FDIO.read(fd, max: 4096)
                 if bytes.isEmpty { break }
-                FS.writeConsole(bytes)
+                ProgramConsole.write(bytes)
             }
-            FS.close(fd)
+            _ = FDIO.close(fd)
         } catch { failed = 1; Log.write("cat: can't read a file\n") }
     }
     return failed

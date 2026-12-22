@@ -8,10 +8,10 @@ import Radharc
 import Sys
 
 func appsChecks(_ ns: Namespace) -> Never {
-  guard let cap = try? ns.connect("/svc/windows/windows"), let session = try? IPCSession.attach(to: cap) else {
+  guard let cap = try? ns.connect("/svc/windows/windows") else {
     Process.fail("apps-test: FAILED: /svc/windows/windows")
   }
-  var windows = RadharcIPC.WindowsClient(session: session)
+  var windows = RadharcIPC.WindowsClient(channel: cap)
   // A notice that stays (a warning's slip doesn't expire), so the slips' panel is up whenever the checks reach it.
   appsCheck(ns.writeText("/svc/notices/post", "apps-test\ttitle=checking lamp=warn\n"), "Notices: takes a warning of the test's")
   let titles = ["About VectraOS", "Inspector", "Keyboard", "Taisce", "Guide", "vt", "System log", "Deskbar", "Notices"]

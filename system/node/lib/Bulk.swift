@@ -29,19 +29,6 @@ public enum NodeBulk {
   public static let write: UInt32 = 2
 }
 
-/// Whether `bell` rang since it was last cleared, clearing it. A side
-/// about to sleep asks this after saying so (`prepareSleep`): its
-/// dispatcher or port hears a counter rise to positive, and a ring that
-/// came between a read and the subtraction of what it read left the
-/// counter positive, so no ring after rose it again, and that side slept
-/// for good. Seen rung, it works on instead; seen at zero, the next ring
-/// rises and wakes it.
-func rungMeanwhile(_ bell: borrowing Handle) -> Bool {
-  guard let rung = try? Counter.read(bell), rung > 0 else { return false }
-  try? Counter.add(bell, -rung)
-  return true
-}
-
 // MARK: The server's side
 
 /// A ring pair attached to a session's node, drained on the dispatcher's
@@ -62,8 +49,8 @@ func rungMeanwhile(_ bell: borrowing Handle) -> Bool {
   var sq: NativeRing
   var cq: NativeRing
   /// Ours, to clear (the dispatcher owns the one it watches).
-  let serverBell: Handle
-  let clientBell: Handle
+  let serverBell: NodeBell
+  let clientBell: NodeBell
   let data: UnsafeMutableRawPointer
   let dataSize: UInt64
   let io: IO
@@ -86,15 +73,15 @@ func rungMeanwhile(_ bell: borrowing Handle) -> Bool {
   /// Validates and maps what the client attached. Nil if it doesn't hold
   /// together.
   init?(_ bulk: consuming NodeIPC.Bulk, io: @escaping IO, start: NodeRing.Start? = nil) {
-    guard let size = try? VMO.size(bulk.memory) else { return nil }
+    guard let size = NodeMemory.fixedSize(bulk.memory) else { return nil }
     let sqSize = RingLayout.size(slotSize: NodeBulk.sqEntry, count: Int(bulk.sqSlots))
     let cqSize = RingLayout.size(slotSize: NodeBulk.cqEntry, count: Int(bulk.cqSlots))
     guard let sqSize, let cqSize, UInt64(sqSize) <= bulk.cqOffset, bulk.cqOffset <= bulk.dataOffset,
       UInt64(cqSize) <= bulk.dataOffset - bulk.cqOffset, bulk.dataOffset <= UInt64(size),
       bulk.dataSize <= UInt64(size) - bulk.dataOffset,
-      // Refused at the map unless plain memory: a resizable, discardable or pager-backed VMO
-      // could be shrunk, discarded or never supplied by its client under the server.
-      let mapping = try? VMO.map(bulk.memory, length: size)
+      // Refused unless plain memory: a resizable, discardable or pager-backed one could be
+      // shrunk, discarded or never supplied by its client under the server.
+      let mapping = try? NodeMemory.map(bulk.memory, length: size)
     else { return nil }
     let base = unsafe mapping.address
     guard let sq = unsafe NativeRing(attaching: base, size: Int(bulk.cqOffset), producer: false,
@@ -105,8 +92,8 @@ func rungMeanwhile(_ bell: borrowing Handle) -> Bool {
     self.mapping = mapping
     self.sq = sq
     self.cq = cq
-    serverBell = bulk.serverBell
-    clientBell = bulk.clientBell
+    serverBell = NodeBell(bulk.serverBell)
+    clientBell = NodeBell(bulk.clientBell)
     unsafe data = base + Int(bulk.dataOffset)
     dataSize = bulk.dataSize
     sqSlots = Int(bulk.sqSlots)
@@ -138,8 +125,8 @@ func rungMeanwhile(_ bell: borrowing Handle) -> Bool {
       return cq.publish(1)
     }
     switch published {
-    case nil: try? Counter.add(serverBell, 1)
-    case true?: try? Counter.add(clientBell, 1)
+    case nil: serverBell.ring()
+    case true?: clientBell.ringPeer()
     case false?: break
     }
   }
@@ -157,7 +144,7 @@ func rungMeanwhile(_ bell: borrowing Handle) -> Bool {
       inFlight -= n
       return cq.publish(UInt64(n))
     }
-    if wake { try? Counter.add(clientBell, 1) }
+    if wake { clientBell.ringPeer() }
   }
 
   /// `body` on the CQ's producer side: under `cqLock` where `start`'s
@@ -172,7 +159,7 @@ func rungMeanwhile(_ bell: borrowing Handle) -> Bool {
   /// and sleeps on whichever stopped it. False once either ring is
   /// broken: the pair is done.
   func serve() -> Bool {
-    if let rung = try? Counter.read(serverBell), rung > 0 { try? Counter.add(serverBell, -rung) }
+    _ = serverBell.take()
     sq.endSleep()
     producing { cq.endSleep() }
     answerHeld()
@@ -198,7 +185,7 @@ func rungMeanwhile(_ bell: borrowing Handle) -> Bool {
           unsafe entries.withUnsafeMutableBytes { unsafe sq.get(UInt64(i), to: $0.baseAddress! + i * size) }
         }
         let producerSleeps = sq.release(n)
-        if producerSleeps { try? Counter.add(clientBell, 1) }
+        if producerSleeps { clientBell.ringPeer() }
         var answered: UInt64 = 0
         for i in 0..<Int(n) {
           guard let r = handle(Array(entries[i * size..<(i + 1) * size])) else { continue }
@@ -210,7 +197,7 @@ func rungMeanwhile(_ bell: borrowing Handle) -> Bool {
           complete(answered, r.0, r.1, r.2)
           answered += 1
         }
-        if answered > 0, cq.publish(answered) { try? Counter.add(clientBell, 1) }
+        if answered > 0, cq.publish(answered) { clientBell.ringPeer() }
         continue
       }
       // Nothing to do: sleep on what stopped us, unless it moved meanwhile
@@ -218,14 +205,14 @@ func rungMeanwhile(_ bell: borrowing Handle) -> Bool {
       if startsEntries, cqLock.withLock({ !finishedAnswers.isEmpty && cq.space() > 0 }) { continue }
       if sq.ready() == 0 {
         if sq.prepareSleep() {
-          if rungMeanwhile(serverBell) {
+          if serverBell.take() {
             sq.endSleep()
             continue
           }
           return !sq.broken
         }
       } else if producing({ cq.prepareSleep() }) {
-        if rungMeanwhile(serverBell) {
+        if serverBell.take() {
           producing { cq.endSleep() }
           continue
         }
@@ -267,7 +254,7 @@ func rungMeanwhile(_ bell: borrowing Handle) -> Bool {
       complete(answered, h.tag, status, count)
       answered += 1
     }
-    if answered > 0, cq.publish(answered) { try? Counter.add(clientBell, 1) }
+    if answered > 0, cq.publish(answered) { clientBell.ringPeer() }
   }
 
   /// CQ entry `i` past what is published: the tag, status and bytes moved.
@@ -329,13 +316,12 @@ public final class NodeRing: @unchecked Sendable {
 
   /// Serves what the client attached, on `dispatcher`.
   public init(_ bulk: consuming NodeIPC.Bulk, dispatcher: IPCDispatcher, start: @escaping Start) throws(NodeIPC.NodeError) {
-    guard let server = unsafe BulkServer(bulk, io: { _, _, _ throws(NodeIPC.NodeError) in nil }, start: start),
-      let bell = try? server.serverBell.duplicate()
+    guard let server = unsafe BulkServer(bulk, io: { _, _, _ throws(NodeIPC.NodeError) in nil }, start: start)
     else { throw .invalid }
     self.server = server
     self.dispatcher = dispatcher
     do throws(Status) {
-      server.watch = try dispatcher.watch(bell, signals: Signals.positive) { _ in server.serve() }
+      server.watch = try server.serverBell.watch(dispatcher) { server.serve() }
     } catch {
       throw .io
     }
@@ -361,10 +347,9 @@ public final class NodeRing: @unchecked Sendable {
   let mapping: Mapping
   var sq: NativeRing
   var cq: NativeRing
-  let serverBell: Handle
-  let clientBell: Handle
-  /// Waits for the client's doorbell or the channel's end.
-  let port: Handle
+  let serverBell: NodeBell
+  let clientBell: NodeBell
+  let waiter: NodeBellWait
   let data: UnsafeMutableRawPointer
   let slots: Int
   public let chunk: Int
@@ -407,13 +392,13 @@ public final class NodeRing: @unchecked Sendable {
     }
     guard let sqSize = RingLayout.size(slotSize: NodeBulk.sqEntry, count: slots),
       let cqSize = RingLayout.size(slotSize: NodeBulk.cqEntry, count: slots), dataSize >= slots, dataSize % slots == 0
-    else { throw .transport(.invalidArgs) }
+    else { throw .transport(.badLayout) }
     let page = 4096
     let cqOffset = (sqSize + page - 1) & ~(page - 1)
     let dataOffset = (cqOffset + cqSize + page - 1) & ~(page - 1)
     let size = dataOffset + dataSize
-    let memory = try sys { () throws(Status) in try VMO.create(size: size) }
-    let mapping = try sys { () throws(Status) in try VMO.map(memory, length: size) }
+    let memory = try sys { () throws(Status) in try NodeMemory.create(size: size) }
+    let mapping = try sys { () throws(Status) in try NodeMemory.map(memory, length: size) }
     let base = unsafe mapping.address
     guard unsafe NativeRing.create(base, size: cqOffset, slotSize: NodeBulk.sqEntry, count: slots,
                                    format: NodeBulk.sqFormat),
@@ -423,16 +408,13 @@ public final class NodeRing: @unchecked Sendable {
                                  format: NodeBulk.sqFormat),
       let cq = unsafe NativeRing(attaching: base + cqOffset, size: dataOffset - cqOffset, producer: false,
                                  slotSize: NodeBulk.cqEntry, format: NodeBulk.cqFormat)
-    else { throw .transport(.internal) }
-    let serverBell = try sys { () throws(Status) in try Counter.create() }
-    let clientBell = try sys { () throws(Status) in try Counter.create() }
-    let port = try sys { () throws(Status) in try Port.create() }
-    try sys { () throws(Status) in
-      try Port.bind(port, Binding.signals(clientBell.raw, Signals.positive, key: 1, persistent: true))
-      try Port.bind(port, Binding.signals(node.connection.channel.raw, Signals.peerClosed, key: 2))
-    }
-    let bulk = NodeIPC.Bulk(memory: memory, serverBell: try sys { () throws(Status) in try serverBell.duplicate() },
-                            clientBell: try sys { () throws(Status) in try clientBell.duplicate() },
+    else { throw .transport(.badLayout) }
+    let serverBell = try sys { () throws(Status) in try NodeBell.create() }
+    let clientBell = try sys { () throws(Status) in try NodeBell.create() }
+    let waiter: NodeBellWait
+    do throws(Status) { waiter = try NodeBellWait(clientBell, server: node) } catch { throw .transport(error) }
+    let bulk = NodeIPC.Bulk(memory: memory, serverBell: try sys { () throws(Status) in try serverBell.shared() },
+                            clientBell: try sys { () throws(Status) in try clientBell.ringer() },
                             sqSlots: UInt32(slots), cqSlots: UInt32(slots), cqOffset: UInt64(cqOffset),
                             dataOffset: UInt64(dataOffset), dataSize: UInt64(dataSize))
     try node.attach(bulk)
@@ -442,10 +424,19 @@ public final class NodeRing: @unchecked Sendable {
     self.cq = cq
     self.serverBell = serverBell
     self.clientBell = clientBell
-    self.port = port
+    self.waiter = waiter
     unsafe data = base + dataOffset
     self.slots = slots
     chunk = dataSize / slots
+  }
+
+  /// Sleeps until the server rings, unless a completion came meanwhile.
+  mutating func sleep(_ deadline: Int64) throws(Failure) {
+    guard cq.prepareSleep() else { return }
+    if !clientBell.take() {
+      do throws(Status) { try waiter.wait(clientBell, deadline: deadline) } catch { throw .transport(error) }
+    }
+    cq.endSleep()
   }
 
   /// Reads `count` bytes from `offset`: fewer at the end of the node.
@@ -496,7 +487,7 @@ public final class NodeRing: @unchecked Sendable {
       unsafe slot.storeBytes(of: UInt64(free[i] * chunk).littleEndian, toByteOffset: 32, as: UInt64.self)
       streaming.append((tag, free[i], nil))
     }
-    if n > 0, sq.publish(UInt64(n)) { try? Counter.add(serverBell, 1) }
+    if n > 0, sq.publish(UInt64(n)) { serverBell.ring() }
     // At least the first done, and all that are.
     var failure: NodeIPC.NodeError?
     let now = Clock.monotonic()
@@ -505,17 +496,7 @@ public final class NodeRing: @unchecked Sendable {
       let ready = cq.ready()
       if cq.broken { throw .wire(.invalidValue) }
       if ready == 0 {
-        if cq.prepareSleep() {
-          if rungMeanwhile(clientBell) {
-            cq.endSleep()
-            continue
-          }
-          let packet: Packet
-          do throws(Status) { packet = try Port.wait(port, deadline: deadline) } catch { throw .transport(error) }
-          if packet.key == 2 { throw .transport(.peerClosed) }
-          if let rung = try? Counter.read(clientBell), rung > 0 { try? Counter.add(clientBell, -rung) }
-          cq.endSleep()
-        }
+        try sleep(deadline)
         continue
       }
       for i in 0..<ready {
@@ -529,7 +510,7 @@ public final class NodeRing: @unchecked Sendable {
         streaming[k].done = count
         if status != 0, failure == nil { failure = NodeIPC.NodeError(rawValue: status) ?? .io }
       }
-      if cq.release(ready) { try? Counter.add(serverBell, 1) }
+      if cq.release(ready) { serverBell.ring() }
     }
     if let failure { throw .remote(failure) }
     // The done ones from the first, in order; an empty one is the end.
@@ -568,7 +549,7 @@ public final class NodeRing: @unchecked Sendable {
     unsafe slot.storeBytes(of: UInt64(message.count).littleEndian, toByteOffset: 24, as: UInt64.self)
     unsafe slot.storeBytes(of: UInt64(chunkFree * chunk).littleEndian, toByteOffset: 32, as: UInt64.self)
     offered.append((tag, chunkFree))
-    if sq.publish(1) { try? Counter.add(serverBell, 1) }
+    if sq.publish(1) { serverBell.ring() }
   }
 
   /// Takes back `offer`'s writes done; with `wait`, waits for one first.
@@ -582,17 +563,7 @@ public final class NodeRing: @unchecked Sendable {
       if cq.broken { throw .wire(.invalidValue) }
       if ready == 0 {
         guard mustWait else { break }
-        if cq.prepareSleep() {
-          if rungMeanwhile(clientBell) {
-            cq.endSleep()
-            continue
-          }
-          let packet: Packet
-          do throws(Status) { packet = try Port.wait(port, deadline: deadline) } catch { throw .transport(error) }
-          if packet.key == 2 { throw .transport(.peerClosed) }
-          if let rung = try? Counter.read(clientBell), rung > 0 { try? Counter.add(clientBell, -rung) }
-          cq.endSleep()
-        }
+        try sleep(deadline)
         continue
       }
       for i in 0..<ready {
@@ -603,7 +574,7 @@ public final class NodeRing: @unchecked Sendable {
         offered.remove(at: k)
         if status != 0, failure == nil { failure = NodeIPC.NodeError(rawValue: status) ?? .io }
       }
-      if cq.release(ready) { try? Counter.add(serverBell, 1) }
+      if cq.release(ready) { serverBell.ring() }
       mustWait = false
     }
     if let failure { throw .remote(failure) }
@@ -659,7 +630,7 @@ public final class NodeRing: @unchecked Sendable {
       unsafe slot.storeBytes(of: UInt64(i * chunk).littleEndian, toByteOffset: 32, as: UInt64.self)
       wave.append((tag, length))
     }
-    if sq.publish(UInt64(n)) { try? Counter.add(serverBell, 1) }
+    if sq.publish(UInt64(n)) { serverBell.ring() }
     return wave
   }
 
@@ -675,17 +646,7 @@ public final class NodeRing: @unchecked Sendable {
       let n = cq.ready()
       if cq.broken { throw .wire(.invalidValue) }
       if n == 0 {
-        if cq.prepareSleep() {
-          if rungMeanwhile(clientBell) {
-            cq.endSleep()
-            continue
-          }
-          let packet: Packet
-          do throws(Status) { packet = try Port.wait(port, deadline: deadline) } catch { throw .transport(error) }
-          if packet.key == 2 { throw .transport(.peerClosed) }
-          if let rung = try? Counter.read(clientBell), rung > 0 { try? Counter.add(clientBell, -rung) }
-          cq.endSleep()
-        }
+        try sleep(deadline)
         continue
       }
       for i in 0..<n {
@@ -701,7 +662,7 @@ public final class NodeRing: @unchecked Sendable {
         left -= 1
         if status != 0, failure == nil { failure = NodeIPC.NodeError(rawValue: status) ?? .io }
       }
-      if cq.release(n) { try? Counter.add(serverBell, 1) }
+      if cq.release(n) { serverBell.ring() }
     }
     if let failure { throw .remote(failure) }
     return zip(wave, moved).map { ($0.length, $1!) }

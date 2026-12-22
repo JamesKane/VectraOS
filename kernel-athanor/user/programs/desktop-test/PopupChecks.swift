@@ -92,12 +92,12 @@ func popupChecks(_ ns: Namespace) {
   check(startThread(popupSessionEntry, 0, pages: 128) != 0, "the Session's thread starts")
   check(until { PopupWorld.frames > 0 && listedArea(ns, "popup-test") != nil }, "a Kit window opens in Radharc through Session")
   guard let area = listedArea(ns, "popup-test"), let id = listedID(ns, "popup-test"),
-    let wch = try? ns.connect("/svc/windows/windows"), let wsession = try? IPCSession.attach(to: wch)
+    let wch = try? ns.connect("/svc/windows/windows")
   else {
     check(false, "its place and id are listed")
     return
   }
-  var windows = RadharcIPC.WindowsClient(session: wsession)
+  var windows = RadharcIPC.WindowsClient(channel: wch)
   check(area == [320, 200, 260, 200], "it is listed where it was placed, at its size")
   check(PopupWorld.size == (260, 200) && PopupWorld.buffer == (260, 200), "its images are its configure's size")
   check(popupLines(ns).isEmpty && PopupWorld.popups == 0, "no menu is open, so there is no popup")

@@ -41,7 +41,7 @@ extension Startup {
   /// Adds `namespace` whole, for a child: each mount point, and each
   /// member of a union in its order, a new channel to the same node (and
   /// a forwarder of its own, where one reconnects), sealed if `namespace`
-  /// is. Each is a clone, sent without waiting for its server.
+  /// is. Each is asked of its server.
   public func mount(_ namespace: Namespace) throws(NamespaceError) {
     let sealed = namespace.sealed
     for m in namespace.locked({ namespace.mounts }) {
@@ -116,3 +116,31 @@ extension Namespace {
     }
   }
 }
+
+#if hasFeature(Embedded)
+extension StartupBuilder {
+  /// Gives `child` a call handle to what `node` is on, at `path` in its
+  /// namespace.
+  public mutating func mount(_ path: String, _ node: borrowing Handle, in child: Spawned) throws(Status) {
+    mount(path, raw: try child.give(node.raw, rights: Rights.call.bits | Rights.grant.bits))
+  }
+
+  /// Gives `child` `namespace` whole, as `Startup.mount(_:)` does: each
+  /// member of each mount a new capability to the same node.
+  public mutating func mount(_ namespace: Namespace, in child: Spawned) throws(NamespaceError) {
+    let given = Startup()
+    try given.mount(namespace)
+    let at = names.count
+    for info in given.infos {
+      guard let handle = given.take(info) else { continue }
+      let raw: UInt64
+      do throws(Status) { raw = try child.give(handle.raw, rights: Rights.call.bits | Rights.grant.bits) } catch {
+        throw .transport(error)
+      }
+      // The names are after those already here: the index moves with them.
+      add(info & 0xFFFF, argument: info >> 16 + UInt32(at), raw: raw)
+    }
+    names += given.names
+  }
+}
+#endif

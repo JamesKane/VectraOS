@@ -75,10 +75,10 @@ func run(_ started: Startup) throws(Status) {
   check(holds(status, "display framebuffer "), "Radharc is on the boot framebuffer")
   check(holds(status, "input keys /dev/kbd, pointer /dev/mouse"), "Radharc reads the keyboard and the pointer")
 
-  guard let cap = try? ns.connect("/svc/windows/compositor"), let session = try? IPCSession.attach(to: cap) else {
+  guard let cap = try? ns.connect("/svc/windows/compositor") else {
     Process.fail("desktop-test: FAILED: /svc/windows/compositor")
   }
-  var compositor = RadharcIPC.CompositorClient(session: session)
+  var compositor = RadharcIPC.CompositorClient(channel: cap)
   let screen = try? compositor.screen()
   check(screen.map { $0.width >= 640 && $0.height >= 480 } == true, "the screen is the framebuffer's")
   let (w, h) = (200, 120)
@@ -87,8 +87,8 @@ func run(_ started: Startup) throws(Status) {
   }
   var windowCap: Handle?, inputMemory: Handle?, doorbell: Handle?
   let first = opened.take(window: &windowCap, input: &inputMemory, doorbell: &doorbell)
-  guard let wcap = windowCap, let wsession = try? IPCSession.attach(to: wcap) else { Process.fail("desktop-test: FAILED: its window's session") }
-  var window = RadharcIPC.WindowClient(session: wsession)
+  guard let wcap = windowCap else { Process.fail("desktop-test: FAILED: its window's session") }
+  var window = RadharcIPC.WindowClient(channel: wcap)
   check(first.width == UInt32(w) && first.height == UInt32(h) && first.focused, "its first configure: its size, focused")
   check((try? window.place(x: 100, y: 100)) != nil, "it places itself")
   // An image of 40 by 20, its first row red, the rest green.
@@ -175,8 +175,8 @@ public func userMain(_ startup: UInt64, _ unused: UInt64) {
 func windowClient(_ opened: consuming RadharcIPC.Opened, input: inout Handle?, doorbell: inout Handle?) -> RadharcIPC.WindowClient {
   var window: Handle?
   _ = opened.take(window: &window, input: &input, doorbell: &doorbell)
-  guard let cap = window, let session = try? IPCSession.attach(to: cap) else { Process.fail("athanor: desktop-test: FAILED: a window's session") }
-  return RadharcIPC.WindowClient(session: session)
+  guard let cap = window else { Process.fail("athanor: desktop-test: FAILED: a window's session") }
+  return RadharcIPC.WindowClient(channel: cap)
 }
 
 func windowClient(_ opened: consuming RadharcIPC.Opened) -> RadharcIPC.WindowClient {
@@ -238,5 +238,5 @@ func brightest(_ p: UInt32) -> UInt32 { max(p >> 16 & 0xFF, p >> 8 & 0xFF, p & 0
 /// The console (the harness reads `qemu:` lines to press keys and move the pointer).
 func print(_ text: String) { Log.write(text + "\n") }
 
-/// A capability the flooding thread attaches its own session with.
+/// The flooding window's session, for the flooding thread.
 enum FloodShared { nonisolated(unsafe) static var cap: Handle? }

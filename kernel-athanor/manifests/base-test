@@ -7,6 +7,6 @@ stack 64
 authority 3
 until
 bootfs
-mount /data taisced
+mount /data taisced create
 mount /svc/launcher launcher
 mount /bootfs bootfsd

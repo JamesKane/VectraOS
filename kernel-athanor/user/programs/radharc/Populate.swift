@@ -5,7 +5,7 @@ import Radharc
 import Sys
 import UICore
 
-func promptFile(_ state: State, _ tree: TreeView, client: String, unlocks: Bool) {
+func promptFile(_ state: State, _ tree: NodeTree, client: String, unlocks: Bool) {
     var node: TreeNode? = nil
     node = tree.stream("prompt", NodeStream(perChannel: {
       let ask = PromptAsk(tree: tree, node: node)
@@ -52,7 +52,7 @@ func promptFile(_ state: State, _ tree: TreeView, client: String, unlocks: Bool)
   // Each client's own tree (`export per-client`): the same nodes for all,
 
 /// A client's tree: `grants` are what its manifest allows (prompt, chooser, layout, shortcuts, capture, clipboard, lock, shell, manage).
-func populate(_ state: State, _ tree: TreeView, client: String, grants: [String], inputs: String, display: String, admitted: String) {
+func populate(_ state: State, _ tree: NodeTree, _ ns: Namespace, client: String, grants: [String], inputs: String, display: String, admitted: String) {
     func granted(_ g: String) -> Bool { grants.contains { same($0, g) } }
     let prompt = granted("prompt"), chooser = granted("chooser")
     // `manage`: the windows of every client are seen and worked on, and the desk's verbs and theme are the client's;
@@ -115,21 +115,20 @@ func populate(_ state: State, _ tree: TreeView, client: String, grants: [String]
       guard manage else { throw .denied }
       guard state.lock.withLock({ deskVerb(text, state) }) else { throw .invalid }
     })
-    // Protocols of their own: the node a client attaches at says which (Server.swift). Layouts, shortcuts and capture follow.
-    func serviceNode(_ name: String, _ route: Route) {
-      let n = tree.service(name, tag: route.rawValue)
-      state.addRoute(RouteInfo(node: n.id, route: route, client: client, manage: manage, shell: shell))
+    // Layouts, shortcuts and the chooser aren't served yet: a connection made there closes.
+    func notServed(_ name: String) {
+      tree.service(name) { (channel: consuming Handle) throws(Status) in throw .unsupported }
     }
-    if granted("layout") { serviceNode("layout", .layoutProvider) }
-    if granted("shortcuts") { serviceNode("shortcuts", .shortcuts) }
-    if granted("capture") { serviceNode("capture", .capture) }
+    if granted("layout") { notServed("layout") }
+    if granted("shortcuts") { notServed("shortcuts") }
+    if capture { gated(tree, "capture", client: client, ns, state) { serveCapture($0, client, recorded: $1, state) } }
     // The clipboard's entries for the shell's history (D117): each
     // committed after the channel opened that isn't secret.
     if granted("clipboard") {
       let node = tree.stream("clipboard", NodeStream(perChannel: { clipFeedChannel(state) }))
       state.lock.withLock { state.clipReaders.append((tree, node)) }
     }
-    if chooser { serviceNode("chooser", .chooserProvider) }
+    if chooser { notServed("chooser") }
     // The clipboard: `snarf` its text, `clip` its representations (only
     // those the client may read), `clip/new` a whole entry.
     tree.stream("snarf", NodeStream(perChannel: { clipChannel(state, client: client, reads: .text, writes: true) }))
@@ -138,32 +137,32 @@ func populate(_ state: State, _ tree: TreeView, client: String, grants: [String]
     // one of the client's windows, until that window's next input.
     tree.stream("drag", NodeStream(perChannel: { dragChannel(state, client: client) }))
     let dropShown = ClipShown()
-    tree.refresh("drop") { v in
+    tree.refresh("drop") {
       func has(_ names: [String], _ n: String) -> Bool { names.contains { $0.utf8.elementsEqual(n.utf8) } }
       let names = state.lock.withLock { () -> [String] in
         guard let d = state.dropped, let w = state.scene.window(d.window), w.owner.utf8.elementsEqual(client.utf8) else { return [] }
         return d.entry.representations.map { $0.name }
       }
       for n in dropShown.names where !has(names, n) {
-        if let node = v.node(n) { v.remove(node) }
+        if let node = tree.node("drop/" + n) { tree.remove(node) }
       }
       for n in names where !has(dropShown.names, n) {
-        v.stream(n, NodeStream(perChannel: { dropChannel(state, client: client, name: n) }))
+        tree.stream("drop/" + n, NodeStream(perChannel: { dropChannel(state, client: client, name: n) }))
       }
       dropShown.names = names
     }
     let shown = ClipShown()
-    tree.refresh("clip") { v in
+    tree.refresh("clip") {
       func has(_ names: [String], _ n: String) -> Bool { names.contains { $0.utf8.elementsEqual(n.utf8) } }
       let names = state.lock.withLock { () -> [String] in
         state.clip.expire(now: Clock.monotonic())
         return state.scene.mayRead(client: client) ? state.clip.names : []
       }
       for n in shown.names where !has(names, n) {
-        if let node = v.node(n) { v.remove(node) }
+        if let node = tree.node("clip/" + n) { tree.remove(node) }
       }
       for n in names where !has(shown.names, n) {
-        v.stream(n, NodeStream(perChannel: { clipChannel(state, client: client, reads: .named(n), writes: nil) }))
+        tree.stream("clip/" + n, NodeStream(perChannel: { clipChannel(state, client: client, reads: .named(n), writes: nil) }))
       }
       shown.names = names
     }
@@ -209,7 +208,8 @@ func populate(_ state: State, _ tree: TreeView, client: String, grants: [String]
       guard fits else { throw .invalid }
       state.lock.withLock { state.probe = (words[0], words[1], words[2], words[3], words[4], words[5]) }
     }) }
-    // The compositor's and the window list's protocols, one node each: a session at it speaks that protocol.
-    serviceNode("compositor", .compositor)
-    serviceNode("windows", .windows)
+    tree.service("compositor") { (channel: consuming Handle) throws(Status) in
+      try state.dispatcher.add(RadharcIPC.CompositorServer(channel: channel, impl: CompositorSession(state: state, client: client, shell: shell)))
+    }
+    tree.service("windows") { (channel: consuming Handle) throws(Status) in try serveWindows(state, channel, client: client, manage: manage) }
 }
