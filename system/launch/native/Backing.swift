@@ -4,7 +4,7 @@
 // loaded from the boot image (a PIE by user/lib/loader, with the libraries
 // it needs and one copy of their code; a program at a fixed address by
 // Sys), an end seen by watching the domain, and what a manifest grants:
-// the boot image, the log, devices. ../host is the other half, for the
+// the boot image, the log, the root lease. ../host is the other half, for the
 // host's tests; each declares the same names.
 
 import Directives
@@ -13,8 +13,8 @@ import Loader
 import Node
 import Sys
 
-/// What the kernel had kinds of resource for under Croi. A manifest may
-/// still name one, and is refused: a driver says `device`.
+/// The kinds of resource a manifest may name. Athanor has one to grant, the
+/// root lease, by `mmio`: every range, interrupt and stream is made from it.
 public enum ResourceKind: Sendable {
   case root, mmio, irq, ioport, smc, system
 
@@ -173,6 +173,8 @@ final class Place: @unchecked Sendable {
   /// may come before the launcher has recorded it) until its end is seen.
   let running = Locked<Instance?>(nil)
   var grant: DeviceGranted?
+  /// Whether an instance was given the root lease.
+  var hadRoot = false
   /// The dispatcher's watch that answers calls while no instance does; 0 for none.
   var refusing: UInt64 = 0
 
@@ -267,6 +269,8 @@ final class Backing: @unchecked Sendable {
   /// copy of each: used by one thread at a time, as `devices` is, under `lock`.
   let code: SharedCode
   let devices: DeviceBroker?
+  /// What restarts the machine and samples it; nil in a launcher that can't.
+  let traps: Traps?
   let lock = Lock()
   /// The endpoint every service's faults are calls on.
   let faults: Handle
@@ -274,12 +278,13 @@ final class Backing: @unchecked Sendable {
   let sampler = Sampler()
   let uploads = WarmImages()
 
-  init(image: consuming Handle, log: consuming Handle?, devices: DeviceBroker?) throws(Status) {
+  init(image: consuming Handle, log: consuming Handle?, devices: DeviceBroker?, traps: Traps?) throws(Status) {
     bootfs = try Bootfs.map(image.raw, me: Process.own)
     code = try SharedCode(image: image.raw)
     self.image = image
     if let log { self.log = Kept(log) } else { self.log = nil }
     self.devices = devices
+    self.traps = traps
     faults = try Endpoint.create()
   }
 }
@@ -293,10 +298,11 @@ func bound(_ client: inout NodeIPC.NodeClient) {}
 
 extension Launcher {
   /// A launcher of the boot image's programs: `bin/NAME` by its name, and any
-  /// file by its path. `log` is what `debuglog` grants, `devices` what
-  /// `device` and `framebuffer` are granted by.
-  public convenience init(image: consuming Handle, log: consuming Handle?, devices: DeviceBroker?) throws(Status) {
-    let backing = try Backing(image: image, log: log, devices: devices)
+  /// file by its path. `log` is what `debuglog` grants, `devices` hands out
+  /// the hardware, and with `traps` it can restart the machine and sample it.
+  public convenience init(image: consuming Handle, log: consuming Handle?, devices: DeviceBroker? = nil,
+                          traps: Traps? = nil) throws(Status) {
+    let backing = try Backing(image: image, log: log, devices: devices, traps: traps)
     var programs: [(name: String, entry: ProgramEntry)] = []
     for f in backing.bootfs.files(prefix: "bin/") {
       programs.append((String(decoding: Array(f.name.utf8.dropFirst(4)), as: UTF8.self), ProgramEntry(path: f.name)))
@@ -357,7 +363,11 @@ extension Launcher {
 
   /// Whether what `m` asks to be granted is there to grant.
   func checkGrantable(_ m: Manifest) throws(LaunchError) {
-    for r in m.resources { throw m.error(r.line, "no resource to grant: a driver says 'device'") }
+    for r in m.resources {
+      guard case .mmio = r.kind, backing.devices?.hasRoot == true else {
+        throw m.error(r.line, "no resource to grant: 'resource mmio' is the root lease, which one service holds")
+      }
+    }
     let none: [(Int, String)] = [
       (m.jobsLine, "jobs"), (m.tracingLine, "tracing resource"), (m.infoLine, "info resource"), (m.profileLine, "profile resource"),
       (m.gpuPriorityLine, "GPU priority resource"), (m.cpuControlLine, "CPU resource"), (m.powerLine, "power resource"),
@@ -366,14 +376,6 @@ extension Launcher {
     ]
     for (line, what) in none where line != 0 { throw m.error(line, "no " + what + " to grant") }
     if m.debuglogLine != 0 && backing.log == nil { throw m.error(m.debuglogLine, "no debuglog to grant") }
-    guard let devices = backing.devices else {
-      if let d = m.devices.first { throw m.error(d.line, "no devices to grant") }
-      if m.framebufferLine != 0 { throw m.error(m.framebufferLine, "no framebuffer to grant") }
-      return
-    }
-    for d in m.devices where !devices.understands(d.match) {
-      throw m.error(d.line, "'\(d.match)' is not VVVV:DDDD or class=CCSSPP")
-    }
   }
 
   /// Starts `entry` for `s`: a domain of its own, given what `startup` holds
@@ -410,8 +412,9 @@ extension Launcher {
         block.add(HandleType.log, raw: try child.give(log.handle.raw, rights: Rights.mapRead.bits))
       }
       // After the mounts: a device's argument counts `names` from 0.
-      if !m.devices.isEmpty || m.framebufferLine != 0, let devices = backing.devices {
-        place.grant = try devices.grant(m.devices.map { $0.match }, framebuffer: m.framebufferLine != 0, to: made.domain, into: &block)
+      if let devices = backing.devices {
+        place.grant = try devices.grant(m.service, root: !m.resources.isEmpty, to: made.domain, into: &block)
+        if !m.resources.isEmpty { place.hadRoot = true }
       }
       place.running.withLock { $0 = made }
       try child.start(block)
@@ -505,20 +508,15 @@ extension Launcher {
     }
   }
 
-  /// What was handed out of the hardware: the services given devices, the
-  /// functions and framebuffers, and how many services could take the root
-  /// lease (a domain's authority 4, which no manifest can give).
+  /// Who holds the hardware: the service given the root lease, and what this
+  /// program kept.
   public var hardware: String {
     let all = locked { services }
     return backing.lock.withLock {
-      var holders = 0, functions = 0, framebuffers = 0
-      for s in all {
-        guard let g = s.place.grant else { continue }
-        holders += 1
-        functions += g.functions
-        framebuffers += g.framebuffer ? 1 : 0
-      }
-      return "hardware: \(holders) services handed \(functions) functions and \(framebuffers) framebuffers; 0 services hold the root lease"
+      var holders = ""
+      for s in all where s.place.hadRoot { holders += (holders.utf8.isEmpty ? "" : ", ") + s.manifest.service }
+      return "hardware: the root lease is \(holders.utf8.isEmpty ? "nobody" : holders)'s; "
+        + "the launcher holds \(backing.traps?.count ?? 0) traps\(backing.devices?.hasRoot == true ? " and the root lease" : " and no lease")"
     }
   }
 

@@ -1,0 +1,6 @@
+# The pointer (mouse(4)): pointer drivers write their records to its mousein, and Radharc reads its mouse.
+service mouse
+describe Pointer: turns mouse and touchpad movements into pointer positions
+program mouse
+export
+restart on-failure

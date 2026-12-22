@@ -14,13 +14,14 @@ work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 for d in volume blank other; do cp "$work/$d.img" "$work/$d.before"; done
 export ATHANOR_NO_VIRTIO=1 ATHANOR_EXPECT_EXIT=1
 export ATHANOR_NVME="other-system=$work/volume.img new-disk=$work/blank.img athanor-scratch=$work/other.img"
-disk='[0-9a-f]+:[0-9a-f]+\.0, QEMU NVMe Ctrl, serial'
+disk='[0-9a-f:]+\.0, QEMU NVMe Ctrl, serial'
 "$here/check-boot-uefi.sh" "$esp" "$edk2" "$cores" \
-  "^athanor: hwprobe: skipped, no edu$" "^athanor: inputprobe: skipped, no virtio-input$" "^athanor: rgeprobe: skipped, no rtl8126$" \
-  "^rge: no device$" "^virtio-blk: no device$" "^nettest: rebooting$" \
-  "^nvme: sdN0: $disk athanor-esp, .*, read-only, " "^nvme: sdN1: $disk other-system, .* 131072 sectors of 512, read-only, .*, 1 partition\(s\)$" \
-  "^nvme: sdN2: $disk new-disk, .* 131072 sectors of 512, read-only, .*, 1 partition\(s\)$" \
-  "^nvme: sdN3: $disk athanor-scratch, .* 16384 sectors of 512, read-only, .*, MSI-X, 1 partition\(s\)$" \
+  "^athanor: hwprobe: skipped, no edu$" "^athanor: inputprobe: skipped, no virtio-input$" "^nettest: no network card$" \
+  "^nettest: rebooting$" \
+  "^nvme: $disk athanor-esp, .*, read-only, " "^nvme: $disk other-system, .* 131072 sectors of 512, read-only, .*, 1 partition\(s\)$" \
+  "^nvme: $disk new-disk, .* 131072 sectors of 512, read-only, .*, 1 partition\(s\)$" \
+  "^nvme: $disk athanor-scratch, .* 16384 sectors of 512, read-only, .*, MSI-X, 1 partition\(s\)$" \
+  "^devmgr: nvme-[0-9a-f:.]+ is dev/sdN3$" \
   "^athanor: taisced: passed over /dev/sdN0: read-only$" "^athanor: taisced: passed over /dev/sdN1: read-only$" \
   "^athanor: taisced: passed over /dev/sdN2: read-only$" "^athanor: taisced: passed over /dev/sdN3: read-only$" \
   "^athanor: taisced: no disk, /data is not served$" \

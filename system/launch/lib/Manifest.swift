@@ -192,10 +192,6 @@ public struct Manifest: Sendable {
   /// `machine`: its line, or 0. The machine's tree at /svc/machine, whose
   /// `ctl` restarts or powers off the machine (Machine.swift).
   public var machineLine = 0
-  /// `device` words: the PCI functions it is handed, and their lines.
-  public var devices: [(match: String, line: Int)] = []
-  /// `framebuffer`: its line, or 0.
-  public var framebufferLine = 0
   /// `priority N`: its own scheduling context's, and its line; nil for the launcher's.
   public var priority: UInt64? = nil
   public var priorityLine = 0
@@ -234,7 +230,7 @@ public struct Manifest: Sendable {
     "service", "program", "arg", "env", "export", "use", "mount", "srv", "restart", "resource", "programs",
     "bootdata", "debuglog", "libraries", "bootfs", "launcher", "machine", "clock", "early", "jobs", "tracing",
     "notegroup", "grant", "info", "profile", "gpupriority", "cpucontrol", "power", "iommu", "msi", "reload", "hot", "app", "preferences", "test", "shutdown",
-    "icon", "describe", "group", "device", "framebuffer", "priority", "stack", "until",
+    "icon", "describe", "group", "priority", "stack", "until",
   ]
 
   /// A decimal number, or nil.
@@ -458,12 +454,6 @@ public struct Manifest: Sendable {
         guard `is`(rest[0], "desktop") || `is`(rest[0], "system") else { throw error(lineNumber, "bad group '\(rest[0])': desktop or system") }
         group = rest[0]
         groupLine = lineNumber
-      } else if `is`(directive, "device") {
-        guard !rest.isEmpty else { throw error(lineNumber, "'device' takes VVVV:DDDD or class=CCSSPP") }
-        for word in rest { devices.append((word, lineNumber)) }
-      } else if `is`(directive, "framebuffer") {
-        try count(0...0)
-        framebufferLine = lineNumber
       } else if `is`(directive, "priority") {
         try count(1...1)
         guard let n = Self.number(rest[0]), n < 256 else { throw error(lineNumber, "'priority' is 0 to 255") }
@@ -559,7 +549,7 @@ extension Manifest {
       (reloadLine, "'reload'"), (librariesLine, "'libraries'"), (bootfsLine, "'bootfs'"),
       (bootDataLine, "'bootdata'"), (debuglogLine, "'debuglog'"), (launcherLine, "'launcher'"), (machineLine, "'machine'"),
       (groupLine, "'group'"), (clockLine, "'clock'"), (noteGroupLine, "'notegroup'"), (shutdownLine, "'shutdown'"),
-      (devices.first?.line ?? 0, "'device'"), (framebufferLine, "'framebuffer'"), (priorityLine, "'priority'"), (untilLine, "'until'"),
+      (priorityLine, "'priority'"), (untilLine, "'until'"),
     ]
     for (line, what) in lines where line != 0 { return refuse(line, what) }
     if early { return refuse(serviceLine, "'early'") }

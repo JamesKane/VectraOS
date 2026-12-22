@@ -85,7 +85,7 @@ final class SdOpening<R: ~Copyable>: @unchecked Sendable {
     do throws(Status) {
       _ = try Thread.spawn { [self] in
         do throws(NamespaceError) { finish(try body(), nil) } catch { finish(nil, error) }
-      }.release()
+      }
     } catch { throw .transport(error) }
   }
 

@@ -185,17 +185,23 @@ extension Framebuffer {
         "framebuffer " + String(base, radix: 16) + " " + String(size, radix: 16) + " " + String(width) + " " + String(height) + " " + String(stride) + (bgr ? " bgr" : " rgb")
     }
 
+    /// The framebuffer a description (`described`) is of; nil if it isn't one.
+    public init?(described text: String) {
+        var line: [UInt8] = []
+        for b in text.utf8 { if b == 0x0a { break }; line.append(b) }
+        let w = Framebuffer.words(String(decoding: line, as: UTF8.self))
+        guard w.count == 7, Framebuffer.same(w[0], "framebuffer"), let base = UInt64(w[1], radix: 16), let size = UInt64(w[2], radix: 16),
+              let width = UInt64(w[3]), let height = UInt64(w[4]), let stride = UInt64(w[5]) else { return nil }
+        self.init(base: base, size: size, width: width, height: height, stride: stride, bgr: Framebuffer.same(w[6], "bgr"))
+    }
+
     /// The boot framebuffer the bus manager handed this program at its start (its `framebuffer` grant): what it is and a Window over its
     /// pages; nil if it was given none.
     public static func granted(_ started: Startup) -> GrantedFramebuffer? {
         var i = 0
         while i < started.names.count {
-            let w = words(started.names[i])
-            if w.count == 7, Framebuffer.same(w[0], "framebuffer"), let window = started.take(HandleType.framebuffer, argument: UInt32(i)),
-               let base = UInt64(w[1], radix: 16), let size = UInt64(w[2], radix: 16), let width = UInt64(w[3]), let height = UInt64(w[4]),
-               let stride = UInt64(w[5]) {
-                return GrantedFramebuffer(framebuffer: Framebuffer(base: base, size: size, width: width, height: height, stride: stride, bgr: Framebuffer.same(w[6], "bgr")),
-                                          window: window)
+            if let fb = Framebuffer(described: started.names[i]), let window = started.take(HandleType.framebuffer, argument: UInt32(i)) {
+                return GrantedFramebuffer(framebuffer: fb, window: window)
             }
             i += 1
         }

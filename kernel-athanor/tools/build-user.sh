@@ -14,11 +14,10 @@ case "$arch" in
 esac
 ipc=0; echo=0; node=0; fdio=0; rcmod=0; devices=""
 # devices: the PCI devices' side of a program: `manager` (it holds the root lease, and hands functions out) or `driver` (it is handed them).
-case "$prog" in userboot|hwprobe|launcher) devices=manager ;; rgeprobe|inputprobe|radharc|linkd) devices=driver ;; esac
+case "$prog" in userboot|hwprobe|launcher) devices=manager ;; inputprobe) devices=driver ;; esac
 case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1; echo=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; cat|commands|ringtest|disk|disk-test|install|update|plumbprobe|logprobe|bootfsd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
-case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; launcher) mains=("$here"/../system/launch/launcher/{Main,Bus}.swift) ;; radharc|desktop-test|taisced|linkd|fatfs|install|update|deskbar) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
+case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; launcher) mains=("$here"/../system/launch/launcher/{Main,Root}.swift) ;; inputprobe|radharc|desktop-test|taisced|linkd|fatfs|install|update|deskbar) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
 # A driver's parts that are a program's own files where it is built for Croi (drivers/net/rge), and the input devices' hub, radharc's.
-case "$prog" in rgeprobe) mains=("$here/user/programs/rgeprobe"/*.swift "$here"/../drivers/net/rge/lib/*.swift) ;; inputprobe) mains+=("$here/user/programs/radharc/Hub.swift") ;; esac
 sys="$here/../system/sys"
 lib="$sys/backend/native"; bare="$sys/backend/bare"
 "$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -c "$lib/call_$arch.S" -o "$tmp/call.o"
@@ -67,9 +66,9 @@ if [ -n "$devices" ]; then
   # The driver host (drivers/host; croi/ is its half for Croi's objects), with the registers' accessors as Croi's C module (user/include).
   flags+=(-I "$here/../user/include")
   mod DriverHost drivers/host/{Device,DMA,DMAMemory,Granted,PCI,Registers}.swift
-  if [ "$devices" = manager ]; then mod DevMgrPCI drivers/devmgr/pci/{PCI,Ecam,BusManager}.swift; fi
-  case "$prog" in inputprobe|radharc|linkd) mod Virtio drivers/virtio/lib ;; esac
-  case "$prog" in inputprobe|radharc) mod VirtioInput drivers/input/virtio-input/lib ;; linkd) mod VirtioConsole drivers/serial/virtio-console/lib ;; esac
+  if [ "$devices" = manager ]; then mod DevMgrPCI drivers/devmgr/pci/{PCI,Ecam,BusManager,RootLease}.swift; fi
+  case "$prog" in inputprobe) mod Virtio drivers/virtio/lib ;; esac
+  case "$prog" in inputprobe) mod VirtioInput drivers/input/virtio-input/lib ;; esac
 fi
 if [ "$gfx" = 1 ]; then
   # The text and UI stack, as the same sources the Croi build compiles (tier 0): pure code over arrays, no Sys; order is the dependency order.

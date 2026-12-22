@@ -17,41 +17,32 @@ enum SdSuite {
         var writes = false
         for a in Startup.current.args where NodeIPC.same(a, "scratch") { writes = true }
         guard let ns = Namespace.process else { return check(false, "the namespace") }
-        let virtio = ready(ns, "virtio-blk", "unit sdF2\n"), nvme = ready(ns, "nvme", "unit sdN1\n")
-        check(has(virtio, "interrupt MSI-X\n") && has(nvme, "interrupt MSI-X\n"), "the drivers' interrupts are the devices' messages")
-        let scratch = unit(nvme, "serial athanor-scratch\n"), locked = unit(nvme, "serial locked\n")
-        check(!scratch.isEmpty && !locked.isEmpty, "a disk for each serial number")
+        // A disk's number is its driver's place among those of its kind, by the bus's order.
+        let virtio = services(ns, "virtio-blk-"), nvme = services(ns, "nvme-")
+        guard virtio.count == 3, nvme.count == 2 else { return check(false, "a driver a disk") }
+        for s in virtio + nvme { check(has(status(ns, s), "interrupt MSI-X\n"), "the drivers' interrupts are the devices' messages") }
+        check(has(status(ns, nvme[0]), "serial athanor-scratch\n") && has(status(ns, nvme[1]), "serial locked\n"), "a disk for each serial number")
+        let scratch = "sdN0", locked = "sdN1"
         written(ns, "/dev/sdF1", "test")
         if writes { written(ns, "/dev/" + scratch, "scratch") } else { refused(ns, "/dev/" + scratch, "scratch") }
         refused(ns, "/dev/" + locked, "test")
-        restarted(ns, "/dev/sdF1/test", "virtio-blk")
-        if writes { restarted(ns, "/dev/" + scratch + "/scratch", "nvme") }
-        inFlight(ns, "/dev/sdF2/test", "virtio-blk")
+        restarted(ns, "/dev/sdF1/test", virtio[1])
+        if writes { restarted(ns, "/dev/" + scratch + "/scratch", nvme[0]) }
+        inFlight(ns, "/dev/sdF2/test", virtio[2])
         refused(ns, "/dev/" + locked, "test")
-        check(has(ns.readText("/dev/nvme") ?? "", " failures 0\n"), "no request failed")
+        for s in virtio + nvme { check(has(status(ns, s), " failures 0\n"), "no request failed") }
         print("swift: sd passed")
     }
 
-    /// The driver's status, once it tells of `last`.
-    static func ready(_ ns: Namespace, _ driver: String, _ last: String) -> String {
-        var text = ""
-        while !has(text, last) {
-            text = ns.readText("/dev/" + driver) ?? ""
-            if text.isEmpty { sleep(until: Clock.monotonic() + 20_000_000) }
-        }
-        return text
+    /// devmgr's hosts of the driver whose services' names start with `prefix`, in the bus's order.
+    static func services(_ ns: Namespace, _ prefix: String) -> [String] {
+        var out: [String] = []
+        for e in (try? ns.list("/devmgr/drivers")) ?? [] where e.name.utf8.starts(with: prefix.utf8) { out.append(e.name) }
+        out.sort { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+        return out
     }
 
-    /// The unit whose lines in `status` hold `line`.
-    static func unit(_ status: String, _ line: String) -> String {
-        var name = ""
-        for l in status.utf8.split(separator: 0x0A) {
-            let text = String(decoding: l, as: UTF8.self)
-            if text.utf8.starts(with: "unit ".utf8) { name = String(decoding: l.dropFirst(5), as: UTF8.self) }
-            if NodeIPC.same(text + "\n", line) { return name }
-        }
-        return ""
-    }
+    static func status(_ ns: Namespace, _ service: String) -> String { ns.readText("/devmgr/drivers/" + service + "/status") ?? "" }
 
     static func pattern(_ count: Int, _ seed: Int) -> [UInt8] {
         var out: [UInt8] = []
@@ -126,7 +117,7 @@ enum SdSuite {
         do throws(NodeIPC.NodeError) {
             try ringed.write(at: 2 << 20, long)
             check(try plain.read(at: 2 << 20, count: 4096) == Array(long[0..<4096]), "two files on one partition")
-            check(ns.writeText("/svc/launcher/ctl", "kill " + driver), "the driver is ended")
+            check(ns.writeText("/devmgr/hosts/ctl", "kill " + driver), "the driver is ended")
             check(try ringed.read(at: 2 << 20, count: 1 << 20) == long, "what was written before the restart")
             try plain.write(at: 0, short)
             check(try ringed.read(at: 0, count: 4096) == short, "what was written after it")
@@ -175,11 +166,13 @@ enum SdSuite {
         guard let control = SdControl.read("/dev/sdF2", in: ns) else { return check(false, "the slow disk's ctl") }
         check(!control.readOnly, "the slow disk may be written")
         let message = Writer(open(ns, path), 4096), ring = Writer(open(ns, "/dev/sdF2/other"), 65536)
-        let started = (try? Thread.spawn { message.run() }.release()) != nil && (try? Thread.spawn { ring.run() }.release()) != nil
-        guard started else { return check(false, "the writers' threads") }
+        do throws(Status) {
+            _ = try Thread.spawn { message.run() }
+            _ = try Thread.spawn { ring.run() }
+        } catch { return check(false, "the writers' threads") }
         message.wait(2)
         ring.wait(2)
-        check(ns.writeText("/svc/launcher/ctl", "kill " + driver), "the driver is ended")
+        check(ns.writeText("/devmgr/hosts/ctl", "kill " + driver), "the driver is ended")
         let before = (message.now.done, ring.now.done)
         message.wait(before.0 + 2)
         ring.wait(before.1 + 2)

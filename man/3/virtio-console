@@ -1,0 +1,39 @@
+page virtio-console 3
+summary the virtio console driver: a byte link to a virtual machine's host
+src drivers/serial/virtio-console/Main.swift drivers/serial/virtio-console/lib/VirtioConsole.swift drivers/serial/virtio-console/driver.manifest
+keys serial console virtio link host qemu bytes
+
+# DESCRIPTION
+
+virtio-console drives a virtio console (Virtual I/O Device 1.2, section 5.3), as QEMU's `virtconsole` gives a virtual machine: a stream of bytes to and from the host.
+devmgr(8) starts one for each device that matches its record (driver(6)):
+
+```text
+driver virtio-console
+class serial
+match pci 1af4:1043
+match pci 1af4:1003
+```
+
+It has one port, whose bytes are `data`, which devmgr binds at `/dev/serial<n>`.
+A read waits until the host has sent something and returns what has come; a write returns once the device has taken the bytes.
+Up to 1 MiB that nobody has read is kept; past it the host waits.
+
+# FILES
+
+The driver's tree is served in devmgr(8)'s, at `drivers/virtio-console-<address>`.
+
+: `data`
+  The bytes.
+: `status`
+  `received <n>` and `sent <n>`: the bytes so far.
+
+# SEE ALSO
+
+devmgr(8), driver(6), cpu(1), intro(3)
+
+# BUGS
+
+The device is looked at every millisecond, not when it interrupts, so an idle link takes wakeups.
+The link has no end of file: a reader is not told that the host's end closed.
+Bytes go to whichever reader asks first.

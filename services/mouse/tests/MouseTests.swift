@@ -126,3 +126,16 @@ func fields(_ b: [UInt8]?) -> [Int] {
   #expect(!mouse.control(Array("blank".utf8)))
   #expect(!mouse.control([]))
 }
+
+@Test func theScreensSizeIsWritten() {
+  let mouse = Mouse(width: 1024, height: 768), w = MouseWriter()
+  // Unmoved, the pointer is at the new screen's middle.
+  #expect(mouse.control(Array("screen 800 600\n".utf8)))
+  #expect(mouse.state.x == 400 && mouse.state.y == 300)
+  _ = mouse.mousein(Array("A 790 590 0".utf8), from: w, msec: 1)
+  // Moved, it stays, or comes inside.
+  #expect(mouse.control(Array("screen 1000 500".utf8)))
+  #expect(mouse.state.x == 790 && mouse.state.y == 499)
+  #expect(!mouse.control(Array("screen 0 500".utf8)))
+  #expect(!mouse.control(Array("screen 500".utf8)))
+}

@@ -1,6 +1,6 @@
 page nvme 3
 summary the NVMe block driver
-src drivers/block/nvme/Main.swift drivers/block/lib/Units.swift drivers/block/nvme/lib/Writable.swift drivers/block/nvme/lib/Controller.swift drivers/block/nvme/driver.manifest
+src drivers/block/nvme/Main.swift drivers/block/lib/Program.swift drivers/block/nvme/lib/Writable.swift drivers/block/nvme/lib/Controller.swift drivers/block/nvme/driver.manifest
 keys readonly read-only writable scratch serial disk block storage nvme ssd sd flush
 
 # DESCRIPTION
@@ -33,23 +33,14 @@ It turns the function's relaxed ordering off, as FreeBSD does on the CIX Sky1 be
 
 # FILES
 
-On Athanor one process, the service `nvme`, is handed every such controller (pci(3)) and serves them all, in the bus's order; its tree, which a manifest mounts at `/dev`, has:
-
-: `sdN`<n>
-  Each disk's sd(3) directory. A controller that would not start keeps its number, so that the others' names don't move, and has no directory.
-: `nvme`
-  Read only: how each disk is, `unit sdN`<n> and then its `place` (bus:device.function) and the lines of `status` below, or `FAILED: status <n>`.
-
-It logs a line for each disk, `nvme: sdN<n>: <place>, ...`, or `nvme: no device`.
-With no controller it serves the tree without a disk.
-
-On Croi the driver's tree is served in devmgr(8)'s, at `drivers/nvme-<address>`.
+devmgr(8) starts one process for each controller and serves its tree in its own, at `drivers/nvme-<address>`; the process logs a line, `nvme: <place>, ...`, with the disk's size and whether it is read-only, or `nvme: FAILED: status <n>`.
+A disk that would not start has no `sd`, and devmgr gives it no name.
 
 : `sd`
   The disk's sd(3) directory, which devmgr binds at `/dev/sdN`<n>; `ctl`'s `inquiry` is `nvme`.
 : `status`
   Read only.
-  `model`, `serial`, `namespace`, `sectors`, `sector` (its size), `read-only` (`true` or `false`), `write-cache` (`true` or `false`), `transfer` (a slot's bytes) and `interrupt` (`MSI-X` or `INTx`), a line each; then the counts: `requests <n> failures <n>`, a request being a slot's part, and `interrupts <n> polls <n>`.
+  `place` (bus:device.function), `model`, `serial`, `namespace`, `sectors`, `sector` (its size), `read-only` (`true` or `false`), `write-cache` (`true` or `false`), `transfer` (a slot's bytes) and `interrupt` (`MSI-X` or `INTx`), a line each; then the counts: `requests <n> failures <n>`, a request being a slot's part, and `interrupts <n> polls <n>`.
   If setup failed, `FAILED: status <n>`.
 
 # SEE ALSO

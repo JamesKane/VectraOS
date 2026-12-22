@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# virtio-console, modern and transitional: a byte link to the host.
+driver virtio-console
+describe Serial link to the host for virtual machines
+class serial
+match pci 1af4:1043
+match pci 1af4:1003

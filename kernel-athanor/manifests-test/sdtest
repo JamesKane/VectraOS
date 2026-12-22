@@ -1,7 +1,6 @@
-# The disks as their clients use them (user/test/swift/SdSuite.swift), over check-block.sh's disks; it ends the drivers through the launcher.
+# The disks as their clients use them (user/test/swift/SdSuite.swift), over check-block.sh's disks; it ends the drivers through devmgr.
 service sdtest
 program sdtest
-mount /dev virtio-blk
-mount /dev nvme after
-launcher
+mount /devmgr devmgr
+mount /dev devmgr/dev
 until

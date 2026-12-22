@@ -17,14 +17,14 @@ export ATHANOR_DISK2="$work/slow.img" ATHANOR_DISK2_OPTS="throttling.iops-total=
 export ATHANOR_DISK="$work/virtio.img" ATHANOR_NVME="athanor-scratch=$work/scratch.img locked=$work/locked.img"
 if [ "$build" = scratch ]; then
   written="virtio scratch"; kept="locked"
-  how=("^nvme: sdN0: .* serial athanor-scratch, .*, writable \(the scratch disk\), " "^sdtest: /dev/sdN0/scratch came back after its driver restarted$")
+  how=("^nvme: .* serial athanor-scratch, .*, writable \(the scratch disk\), " "^sdtest: /dev/sdN0/scratch came back after its driver restarted$")
 else
   written="virtio"; kept="scratch locked"
-  how=("^nvme: sdN0: .* serial athanor-scratch, .*, read-only, " "^sdtest: /dev/sdN0 refused every write$")
+  how=("^nvme: .* serial athanor-scratch, .*, read-only, " "^sdtest: /dev/sdN0 refused every write$")
 fi
 "$here/check-boot-uefi.sh" "$esp" "$edk2" "$cores" \
-  "^virtio-blk: sdF1: [0-9a-f]+:[0-9a-f]+\.0, 65536 sectors of 512, .*MSI-X, 1 partition\(s\)$" \
-  "${how[@]}" "^nvme: sdN1: .* serial locked, .*, read-only, " \
+  "^virtio-blk: [0-9a-f:]+\.0, 65536 sectors of 512, .*MSI-X, 1 partition\(s\)$" "^devmgr: virtio-blk-[0-9a-f:.]+ is dev/sdF2$" "^devmgr: nvme-[0-9a-f:.]+ is dev/sdN1$" \
+  "${how[@]}" "^nvme: .* serial locked, .*, read-only, " \
   "2x:^sdtest: /dev/sdN1 refused every write$" "^sdtest: /dev/sdF1/test came back after its driver restarted$" \
   "^sdtest: /dev/sdF2/test: its driver ended with a call taken and a ring waited on, and both were answered by the next$" \
   "^swift: sd passed$" "^athanor: launcher: sdtest ended with 0$" \

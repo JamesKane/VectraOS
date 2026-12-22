@@ -226,8 +226,8 @@ while in_time; do
       fi
     fi
     # A probe or service whose device is absent says `<name>: skipped, no <device>` and ends cleanly; on QEMU every device is there, so such a
-    # line fails the boot unless ATHANOR_NO_VIRTIO left the devices out. One never fails it: QEMU has no RTL8126.
-    skips() { tr -d '\r' <"$log" | grep -E "^athanor: [a-z0-9-]+: skipped, no " | grep -Ev ": skipped, no rtl8126$"; }
+    # line fails the boot unless ATHANOR_NO_VIRTIO left the devices out. An NVMe disk never fails it: one is attached only by the novirtio boot.
+    skips() { tr -d '\r' <"$log" | grep -E "^athanor: [a-z0-9-]+: skipped, no " | grep -Ev ": skipped, no nvme$"; }
     if [ -z "${ATHANOR_NO_VIRTIO:-}" ] && skips >/dev/null; then
       echo "FAIL: a device QEMU has was not found: $(skips | head -3 | tr '\n' '|')"; exit 1
     fi

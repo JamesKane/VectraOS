@@ -4,5 +4,4 @@ program athanor/fatfs
 arg --boot
 export
 stack 64
-mount /dev virtio-blk
-mount /dev nvme after
+mount /dev devmgr/dev

@@ -1,0 +1,11 @@
+# The device manager (devmgr(8)): the root lease, and the image its drivers are in.
+service devmgr
+describe Device manager: finds the machine's devices and starts a driver for each
+program devmgr
+stack 256
+resource mmio
+mount /dev/kbin kbdfs/kbin
+mount /dev/mousein mouse/mousein
+programs
+export
+shutdown ctl quiesce

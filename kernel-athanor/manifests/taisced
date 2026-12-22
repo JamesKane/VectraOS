@@ -4,5 +4,4 @@ program athanor/taisced
 arg serve
 export
 stack 64
-mount /dev virtio-blk
-mount /dev nvme after
+mount /dev devmgr/dev

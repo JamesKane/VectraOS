@@ -6,7 +6,6 @@ import Node
 import CpuProtocol
 import NineP
 import Sys
-import VirtioConsole
 
 enum NineError: Error { case link, remote(String) }
 
@@ -23,7 +22,7 @@ final class NinePending: @unchecked Sendable {
 /// reply goes to the thread that waits for its tag. Whichever waiter finds nobody reading reads the link for all of them (there is no interrupt
 /// here, so the link is polled), and only while a request is outstanding: what comes between sessions is the next session's command.
 final class NineLink: @unchecked Sendable {
-    let console: VirtioConsole
+    let console: SerialLink
     /// One batch of Node operations at a time, and the end of a session.
     let lock = Lock()
     /// The tables below; held briefly, never across a wait or a send.
@@ -49,7 +48,7 @@ final class NineLink: @unchecked Sendable {
     /// What `sayOnce` has said this session.
     var said: [String] = []
 
-    init(_ console: VirtioConsole) { self.console = console }
+    init(_ console: SerialLink) { self.console = console }
 
     /// More bytes, waiting for them (polling; the link has no interrupt here).
     func fill() {

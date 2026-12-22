@@ -1,6 +1,6 @@
 page sd 3
 summary disks: the block class's directory
-src drivers/block/lib/Sd.swift drivers/block/lib/Units.swift drivers/block/lib/File.swift drivers/block/lib/GPT.swift drivers/block/lib/Deadline.swift drivers/usb/xhci/Main.swift
+src drivers/block/lib/Sd.swift drivers/block/lib/Program.swift drivers/block/lib/File.swift drivers/block/lib/GPT.swift drivers/block/lib/Deadline.swift drivers/usb/xhci/Main.swift
 keys disk block storage sd partition gpt sector flush reread ctl block class usb stick removable readonly read-only restart
 
 # SYNOPSIS
@@ -32,7 +32,7 @@ Each disk is a directory, as Plan 9's sd(3) has it: a disk service, or a driver 
   A table whose primary header or entries fail their checks (the CRCs and bounds) is read from the backup, whose header is at the disk's last sector, and sd(3) logs that it did; neither copy is repaired.
   A disk with no GUID partition table, or whose two copies both fail, has only `data`.
 
-On Athanor the driver's own tree has the directories, `sdF0` and on in virtio-blk(3)'s and `sdN0` and on in nvme(3)'s, beside a text file named for the driver that says how each disk is, and a manifest mounts them together: `mount /dev virtio-blk` and `mount /dev nvme after` (manifest(6)).
+devmgr(8) names each disk's directory in its `dev`, which a manifest mounts at `/dev` (`mount /dev devmgr/dev`, manifest(6)); the name leads to the driver that serves the disk now, and gives an I/O error while there is none.
 
 A program that holds a disk's or a partition's file through the block class's client (`SdFile`: taisced(4), fatfs(4), install(8)) keeps it when the driver ends and is started again: the file is opened on the new driver, waited for up to 30 s, and what had no answer is asked again, if the disk's size, its `readonly` and the partition's place are what they were.
 A request no driver takes within 30 s fails with an I/O error, whether none is there, one was started and never serves, or one takes nothing more; each request after it waits a second at most, until one is answered.

@@ -3,9 +3,10 @@
 service radharc
 program athanor/radharc
 export
-# The boot framebuffer and the virtio keyboard and pointers, handed over by the launcher (pci(3)).
-framebuffer
-device 1af4:1052 1af4:1012
+# The boot framebuffer (devmgr(8)), the keyboard's keys (kbdfs(4)) and the pointer (mouse(4)).
+mount /dev/framebuffer devmgr/framebuffer
+mount /dev kbdfs
+mount /dev mouse after
 stack 64
 bootfs
 mount /data taisced create

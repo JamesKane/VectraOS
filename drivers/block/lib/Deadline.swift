@@ -60,7 +60,7 @@ public final class SdDeadline: @unchecked Sendable {
       return (last, due < sleeping, start)
     }
     if start {
-      if (try? Thread.spawn { [self] in watch() }.release()) == nil { lock.withLock { watching = false } }
+      do throws(Status) { _ = try Thread.spawn { [self] in watch() } } catch { lock.withLock { watching = false } }
     } else if wake {
       word.move()
     }

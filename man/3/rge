@@ -14,9 +14,6 @@ class net
 match pci 10ec:8126
 ```
 
-Handed several of them by an Athanor manifest's `device` line (launcher(4)), it drives one and leaves the others alone: the one whose place on the bus is its argument, `61:0.0`, or without an argument the first.
-Handed none, it says `rge: no device` and serves only its `status`.
-
 It knows the chip's two revisions, RTL8126_1 and RTL8126_2, by the hardware revision in its transmit configuration register, and refuses any other.
 It takes the chip from its management firmware, powers the PHY, stops the MAC's microcontroller, resets the chip and sets it up as OpenBSD's and FreeBSD's rge driver does, then has the PHY advertise every speed from 10 Mb/s to 1 Gb/s, with pause, and negotiate; `ctl`'s `speed` advertises 2.5 or 5 Gb/s as well.
 A gigabit partner offered 2.5 and 5 Gb/s took about 16 seconds to link on the Orange Pi 6 Plus (FreeBSD's driver too), and 3.4 seconds offered 1 Gb/s alone, so 1 Gb/s is the default.

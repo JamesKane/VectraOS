@@ -1,6 +1,6 @@
-# The network stack over the card, its address by DHCP (services/net).
+# The network stack over the first network card devmgr found, its address by DHCP (services/net).
 service net
 program net
-arg /dev/ether0/ether
+arg /net/ether0
 export
-mount /dev/ether0 virtio-net
+mount /net devmgr/net

@@ -1,7 +1,0 @@
-# The virtio disks' driver, serving sd(3)'s directories `sdF0`, `sdF1` and on (drivers/block/virtio-blk).
-service virtio-blk
-program virtio-blk
-export
-# Every virtio block device, handed over by the launcher (pci(3)).
-device 1af4:1042 1af4:1001
-restart on-failure

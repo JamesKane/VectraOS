@@ -130,4 +130,3 @@ Errors name the file and the line, such as `'leave' takes a name`, `'class' belo
 
 # BUGS
 
-Athanor has no devmgr to read a driver's match records.
