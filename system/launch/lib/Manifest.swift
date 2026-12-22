@@ -36,6 +36,11 @@
 //     bootfs                  # the boot image itself, read only (the bootfs service, which serves it)
 //     launcher                # the launcher's tree at /svc/launcher: status, memory, apps, and ctl (`kill`,
 //                             # `restart` and `start SERVICE`)
+//     device 1af4:1042 class=010802   # the PCI functions it is handed, each VVVV:DDDD or class=CCSSPP (pci(3))
+//     framebuffer             # the boot framebuffer's window
+//     priority 8              # its threads run at this priority (0 to 255), on a scheduling context of its own
+//     stack 64                # its first thread's stack, in pages (4 to 1024, filled as they are touched; 4 without it)
+//     until                   # its end ends the launch, once every service marked so has ended
 //     clock                   # it sets UTC: the UTC page, writable (the time service, D48)
 //     app Tracker             # an app (D114): not started at boot; started by ctl's `start`, listed in `apps`
 //                             # by this name
@@ -50,7 +55,9 @@
 // `resource`, `programs` and `bootdata` are what devmgr is given (M3g,
 // M3h): the launcher's own ranged root resource of the kind, bootfs with a
 // job, so that it can start driver hosts, and the boot data. A launcher
-// that has none to give refuses them.
+// that has none to give refuses them: over Athanor there are no such
+// resources, jobs or UTC page, and `device` and `framebuffer` are how a
+// program is given hardware; over the host's Croi Sys there are no devices.
 //
 // Not lifted yet (V2): `seal`, scripting (D65) and Tracker's add-ons.
 //
@@ -69,7 +76,12 @@ public struct LaunchError: Error, Equatable, CustomStringConvertible, Sendable {
   /// Why a request was refused, for the control file to say it as Node
   /// does: a name or a manifest that is wrong, a file or an app that isn't
   /// there, or a request nothing here permits.
-  public enum Kind: Sendable { case other, invalid, notFound, denied }
+  public enum Kind: Sendable {
+    case other, invalid, notFound, denied
+    /// The launcher's own: the instance ended before it answered; and the
+    /// loader refused the program for the libraries it was linked against.
+    case ended, rebuild
+  }
 
   public let description: String
   public let kind: Kind
@@ -180,6 +192,20 @@ public struct Manifest: Sendable {
   /// `machine`: its line, or 0. The machine's tree at /svc/machine, whose
   /// `ctl` restarts or powers off the machine (Machine.swift).
   public var machineLine = 0
+  /// `device` words: the PCI functions it is handed, and their lines.
+  public var devices: [(match: String, line: Int)] = []
+  /// `framebuffer`: its line, or 0.
+  public var framebufferLine = 0
+  /// `priority N`: its own scheduling context's, and its line; nil for the launcher's.
+  public var priority: UInt64? = nil
+  public var priorityLine = 0
+  /// `stack N`: its first thread's stack, in pages.
+  public var stackPages: UInt64 = 4
+  /// `until`: its line, or 0.
+  public var untilLine = 0
+  /// Whether it may make memory that runs: `programs` (and an old file's
+  /// `authority 2` or 3).
+  public var mintsCode = false
   /// `clock`: its line, or 0.
   public var clockLine = 0
   /// `early`: started first (the console, for its budget).
@@ -209,13 +235,35 @@ public struct Manifest: Sendable {
     "service", "program", "arg", "env", "export", "use", "mount", "srv", "restart", "resource", "programs",
     "bootdata", "debuglog", "libraries", "bootfs", "launcher", "machine", "clock", "early", "jobs", "tracing",
     "notegroup", "grant", "info", "profile", "gpupriority", "cpucontrol", "power", "iommu", "msi", "reload", "hot", "app", "preferences", "test", "shutdown",
-    "icon", "describe", "group",
+    "icon", "describe", "group", "device", "framebuffer", "priority", "stack", "until",
   ]
 
-  public init(file: String, text: String) throws(LaunchError) {
+  /// The words the files in `athanor/manifests/` may use besides: an older
+  /// spelling of `debuglog` and `programs`. In those, too, an `arg` line is
+  /// one argument, and `mount PATH launcher` is `launcher` and `machine`.
+  static let oldDirectives: [StaticString] = ["log", "authority"]
+
+  /// Whether the boot image's file at `path` is in the older spelling.
+  static func isOld(_ path: String) -> Bool { path.utf8.starts(with: "athanor/manifests/".utf8) }
+
+  /// A decimal number, or nil.
+  static func number(_ text: String) -> UInt64? {
+    var n: UInt64 = 0
+    guard !text.utf8.isEmpty, text.utf8.count <= 9 else { return nil }
+    for b in text.utf8 {
+      guard b >= 0x30 && b <= 0x39 else { return nil }
+      n = n * 10 + UInt64(b - 0x30)
+    }
+    return n
+  }
+
+  public init(file: String, text: String) throws(LaunchError) { try self.init(file: file, text: text, old: false) }
+
+  /// `old`: a file of `athanor/manifests/`, in the older spelling.
+  init(file: String, text: String, old: Bool) throws(LaunchError) {
     self.file = file
     let read: [Directive]
-    do throws(DirectiveError) { read = try Directives.read(Array(text.utf8), file: file, known: Self.directives) } catch {
+    do throws(DirectiveError) { read = try Directives.read(Array(text.utf8), file: file, known: old ? Self.directives + Self.oldDirectives : Self.directives) } catch {
       throw LaunchError(error.description)
     }
     for d in read {
@@ -238,7 +286,7 @@ public struct Manifest: Sendable {
         program = rest[0]
         programLine = lineNumber
       } else if `is`(directive, "arg") {
-        args += rest
+        if old { args.append(Directives.join(rest[...])) } else { args += rest }
       } else if `is`(directive, "env") {
         try count(1...1)
         guard rest[0].utf8.contains(UInt8(ascii: "=")), rest[0].utf8.first != UInt8(ascii: "=") else {
@@ -273,6 +321,11 @@ public struct Manifest: Sendable {
                             create: false, viaSvc: true, line: lineNumber, optional: optional))
       } else if `is`(directive, "mount") {
         try count(2...5)
+        if old && `is`(rest[1], "launcher") {
+          launcherLine = lineNumber
+          machineLine = lineNumber
+          continue
+        }
         do throws(NamespaceError) { _ = try Namespace.clean(rest[0]) } catch {
           throw self.error(lineNumber, "bad path '\(rest[0])'")
         }
@@ -322,6 +375,7 @@ public struct Manifest: Sendable {
       } else if `is`(directive, "programs") {
         try count(0...0)
         programsLine = lineNumber
+        mintsCode = true
       } else if `is`(directive, "jobs") {
         try count(0...0)
         jobsLine = lineNumber
@@ -421,6 +475,31 @@ public struct Manifest: Sendable {
         guard `is`(rest[0], "desktop") || `is`(rest[0], "system") else { throw error(lineNumber, "bad group '\(rest[0])': desktop or system") }
         group = rest[0]
         groupLine = lineNumber
+      } else if `is`(directive, "device") {
+        guard !rest.isEmpty else { throw error(lineNumber, "'device' takes VVVV:DDDD or class=CCSSPP") }
+        for word in rest { devices.append((word, lineNumber)) }
+      } else if `is`(directive, "framebuffer") {
+        try count(0...0)
+        framebufferLine = lineNumber
+      } else if `is`(directive, "priority") {
+        try count(1...1)
+        guard let n = Self.number(rest[0]), n < 256 else { throw error(lineNumber, "'priority' is 0 to 255") }
+        priority = n
+        priorityLine = lineNumber
+      } else if `is`(directive, "stack") {
+        try count(1...1)
+        guard let n = Self.number(rest[0]), n >= 4, n <= 1024 else { throw error(lineNumber, "'stack' is 4 to 1024 pages") }
+        stackPages = n
+      } else if `is`(directive, "until") {
+        try count(0...0)
+        untilLine = lineNumber
+      } else if `is`(directive, "log") {
+        try count(0...0)
+        debuglogLine = lineNumber
+      } else if `is`(directive, "authority") {
+        try count(1...1)
+        guard let n = Self.number(rest[0]), n < 4 else { throw error(lineNumber, "'authority' is 0 to 3") }
+        mintsCode = n & 2 != 0
       } else if `is`(directive, "shutdown") {
         guard rest.count >= 2 else { throw error(lineNumber, "'shutdown' takes a file and what to write to it") }
         guard shutdown == nil else { throw error(lineNumber, "a second 'shutdown'") }
@@ -435,6 +514,8 @@ public struct Manifest: Sendable {
     if preferences && app == nil { throw error(preferencesLine, "'preferences' needs 'app'") }
     if test && app == nil { throw error(testLine, "'test' needs 'app'") }
     if test && preferences { throw error(testLine, "'test' and 'preferences' are both kinds of app: one") }
+    if untilLine != 0 && app != nil { throw error(untilLine, "'until' and 'app': an app isn't started by the launch") }
+    if untilLine != 0 && restart != .never { throw error(untilLine, "'until' and 'restart': its end is the launch's") }
     if shutdown != nil && !exports { throw error(shutdownLine, "'shutdown' needs 'export'") }
   }
 }
@@ -502,6 +583,7 @@ extension Manifest {
       (reloadLine, "'reload'"), (librariesLine, "'libraries'"), (bootfsLine, "'bootfs'"),
       (bootDataLine, "'bootdata'"), (debuglogLine, "'debuglog'"), (launcherLine, "'launcher'"), (machineLine, "'machine'"),
       (groupLine, "'group'"), (clockLine, "'clock'"), (noteGroupLine, "'notegroup'"), (shutdownLine, "'shutdown'"),
+      (devices.first?.line ?? 0, "'device'"), (framebufferLine, "'framebuffer'"), (priorityLine, "'priority'"), (untilLine, "'until'"),
     ]
     for (line, what) in lines where line != 0 { return refuse(line, what) }
     if early { return refuse(serviceLine, "'early'") }
