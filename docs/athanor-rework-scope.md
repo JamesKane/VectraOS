@@ -792,6 +792,18 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - 4b is done as separate drivers on its branch (7486e194) and is next: one process a disk, merged over 4d. No image but a QEMU test's has an
     NVMe driver that writes, so a system on an NVMe disk has no `/data` on Athanor yet.
 
+- 2026-12-22, 04:00: **slice 4b, the disk drivers, is merged and accepted (859cb020); slice 4 is complete.** `virtio-blk` and `nvme` are the
+  system's own drivers, one process a disk under devmgr, in place of blkd, blkprobe and nvmeprobe. 31 of 31 on arm64, 29 of 29 on amd64, and
+  the Orange Pi: both NVMe disks read only, `sdN0` and `sdN1` as under Croi, and `taisced` passes over both and ends with 0.
+  - No image's nvme driver writes a disk. The build that may write QEMU's scratch disk is in the `scratch` test image alone, and configure fails
+    if it is in another. So an NVMe disk can't hold `/data` or be installed to on Athanor until that is lifted (the owner's to decide).
+  - A disk's client (`SdFile`) opens its file again on the driver that takes a dead one's place, and asks again. A virtio disk's driver killed
+    with requests in flight, and every virtio driver killed under fatfs and `/data`, are tested; nvme's only with files held open.
+  - New in public: sd(3)'s `ctl` says `readonly 0|1` (missing: read only); `Endpoint.call` takes a `deadline`, `IPCClientConnection` a `timeout`.
+  - Not done: sdhci, which needs a lease on a platform device.
+  - Next: the stale-instruction check and call timings on the board (images held until they can't hang it), then stdio, which waits for the
+    owner on writes to a pipe with no reader.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
