@@ -153,5 +153,9 @@ x=`{t-cat </tmp/n}
 wait $apid
 ~ $status *'it says why'; want 'a background command'
 
+# Only a program that may start programs can: posix_spawn in one of rc's.
+x=`{spawn-test refused}
+~ $"x 'spawn-test: refused with EPERM, and goes on'; want 'no programs from a program of rc''s'
+
 if(~ $#failed 0) echo rc-test: passed
 exit $failed

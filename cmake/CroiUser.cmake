@@ -199,9 +199,9 @@ function(croi_user_floor)
 endfunction()
 
 #   croi_user_program(<out.elf> [PIE] [EXPORT_DYNAMIC] [SYS] [IPC] [SOURCES <c>...] [SWIFT <swift>...]
-#                     [INCLUDES <dir>...] [STACK <bytes>] [NEEDS <lib.so>...] [LIBS <lib.a>...])
+#                     [MODULES <name>...] [INCLUDES <dir>...] [STACK <bytes>] [NEEDS <lib.so>...] [LIBS <lib.a>...])
 # SYS: the program is linked with Sys and the modules it imports (croi_user_sys
-# declares them), those its SWIFT files import and what they need. IPC: it declares an
+# declares them), those its SWIFT files import and MODULES names (a C program's), and what they need. IPC: it declares an
 # @IPCLibrary (the macro's plugin, CROI_IPC_PLUGIN) or its C includes
 # td_wire.h. INCLUDES: more header directories, for C and Swift's clang.
 # NEEDS: shared objects (croi_user_library's) it is linked against, each a
@@ -212,7 +212,7 @@ endfunction()
 # LIBS: archives linked after the libc (compiler-rt's builtins, for a C
 # program whose long double arithmetic is calls).
 function(croi_user_program output)
-  cmake_parse_arguments(U "PIE;EXPORT_DYNAMIC;SYS;IPC;UNMARKED" "STACK" "SOURCES;SWIFT;INCLUDES;NEEDS;LIBS" ${ARGN})
+  cmake_parse_arguments(U "PIE;EXPORT_DYNAMIC;SYS;IPC;UNMARKED" "STACK" "SOURCES;SWIFT;MODULES;INCLUDES;NEEDS;LIBS" ${ARGN})
   # PIE: a static PIE (K11b), linked at 0, loaded at a random base by
   # croi's loaders, which apply its R_*_RELATIVE relocations.
   set(_cpie)
@@ -233,7 +233,7 @@ function(croi_user_program output)
   set(_exclude)
   if(U_SYS)
     croi_user_imports(_modules "${U_SWIFT}")
-    croi_user_module_flags(_sys_flags _sys_libs "Sys;${_modules}")
+    croi_user_module_flags(_sys_flags _sys_libs "Sys;${U_MODULES};${_modules}")
     get_filename_component(_toolchain ${CMAKE_Swift_COMPILER} DIRECTORY)
     set(_unicode ${_toolchain}/../lib/swift/embedded/${CROI_SWIFT_TRIPLE}/libswiftUnicodeDataTables.a)
     foreach(_a ${_sys_libs} ${_unicode})
@@ -622,8 +622,9 @@ function(croi_user_sys)
   croi_user_module(TLS SWIFT system/tls/lib)
   croi_user_module(Factotum IPC SWIFT services/factotum/lib)
   croi_user_module(Fs IPC SWIFT services/fs/lib)
-  # POSIX's files over the namespace, with the C names (posix_spawn, in Spawn.swift, still calls Croi's API), and the shell's language.
+  # POSIX's files over the namespace and posix_spawn, with the C names, and the shell's language.
   croi_user_module(FDIO UNMARKED SWIFT system/fdio/lib system/fdio/native/Startup.swift system/fdio/native/Exports.swift system/fdio/native/Fts.swift
+                   system/fdio/native/Programs.swift system/fdio/native/Spawn.swift
                    SOURCES system/fdio/native/open.c system/fdio/native/nftw.c)
   croi_user_module(Rc UNMARKED SWIFT shell/rc/lib)
   croi_user_module(Gate UNPORTED SWIFT services/9gate/lib)

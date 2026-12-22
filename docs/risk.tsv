@@ -104,6 +104,7 @@ user/test/linked/	all	-	athanor-uefi-boot-floor	-
 user/test/rc/	all	-	athanor-uefi-boot-stdio	-
 user/tier1/	all	-	athanor-uefi-boot	-
 user/tier1/floor-hello.c	all	-	athanor-uefi-boot-floor	-
+user/tier1/spawn-test.c	all	-	athanor-uefi-boot-stdio	-
 ports/glmark2/	amd64,arm64	-	-	man
 cmake/Glmark2.cmake	all	-	-	man
 ports/vkmark/	amd64,arm64	-	-	man
