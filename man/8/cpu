@@ -1,55 +1,68 @@
 page cpu 8
-summary the node's end of a cpu session: linkd runs rc for a terminal over a serial link
-src kernel-athanor/user/programs/linkd/Main.swift kernel-athanor/user/programs/linkd/Nine.swift kernel-athanor/user/programs/linkd/Ring.swift kernel-athanor/manifests/linkd services/cpu/protocol/Protocol.swift
-names cpu linkd
-keys cpu remote session shell terminal mnt term link console virtio bring-up
+summary the cpu server: rc for a terminal, over a serial link or the network
+src services/cpu/Main.swift services/cpu/lib/Link.swift services/cpu/lib/Server.swift services/cpu/protocol/Protocol.swift kernel-athanor/manifests/cpu
+names cpu
+keys cpu remote session shell terminal mnt term link console virtio listen noise bring-up 17019
 
 # SYNOPSIS
 
 ```text
-linkd [sessions]
+cpu -L device [sessions]
+cpu -R
 ```
 
 # DESCRIPTION
 
-`linkd` is the node's end of a cpu session, as the cpu server is Plan 9's: it runs rc(1) for a terminal on the dev machine, with the terminal's files at `/mnt/term`.
-The terminal is `vx cpu --socket` (vx-cpu(1)); the link is the node's virtio console, whose host end is a unix socket (a QEMU chardev), and it is in the clear: no key, no handshake.
-The launcher starts `linkd` as the service of its manifest `linkd` (launcher(4)); it opens the first serial device, `/dev/serial0` (devmgr(8), virtio-console(3)), and prints `athanor: linkd: ready`.
-On a machine without one it prints `athanor: linkd: no /dev/serial0, no link` and ends with 0.
+The cpu server runs rc(1) for a terminal on another machine, as Plan 9's does: rc on this node, its terminal the caller's, with the caller's files at `/mnt/term`.
+The caller is vx-cpu(1) on the dev machine.
 
-A session begins with the command record the terminal sends, `size[4] command[size]` (little-endian): the command for `rc -c`, or empty for an interactive rc.
-The connection then carries 9P2000 the other way: the terminal serves its tree and `linkd` is its client, and serves that tree to rc as the node `/mnt/term`, as Plan 9's cpu does with exportfs.
+With `-L` it serves the sessions of a serial link, <device>, one after another, in the clear: no key, no handshake.
+The link is the node's virtio console, whose host end is a unix socket (a QEMU chardev), and the terminal is `vx cpu --socket`.
+The launcher starts it as the service of its manifest `cpu` (launcher(4)), on the first serial device, `/dev/serial0` (devmgr(8), virtio-console(3)), and it prints `cpu: ready on /dev/serial0`.
+On a machine without the device it prints `cpu: no /dev/serial0, no link` and ends with 0.
+With a number of <sessions> it serves that many and then ends; without, it serves for ever.
+When the device's driver is started again, the server opens the device again.
 
-rc starts in a domain of its own with `linkd`'s mounts (below) and the terminal's tree at `/mnt/term`.
-When rc ends, `linkd` writes how it ended to the terminal's `dev/exit` (empty for success, else `rc exit` and the code), which ends the session, and waits for the next.
-With a number as its argument it serves that many sessions and then ends; without, it serves sessions for ever, one after another.
+A session begins with the command record the terminal sends, `size[4] command[size]` (little-endian, at most 8192 bytes): the command for `rc -c`, or empty for an interactive rc.
+The connection then carries 9P2000 (9p(5)) the other way: the terminal serves its tree and the server imports it (gate(2)), as Plan 9's cpu does with exportfs.
+
+rc starts in a domain of its own with the server's mounts (below), the terminal's tree at `/mnt/term`, its `dev/cons` over `/dev/cons`, and, where the server has an environment service, a new environment group at `/env`.
+On a serial link rc reads the terminal's notes itself, from `/mnt/term/dev/cpunote`.
+When rc ends, what still waits for the terminal is flushed (Tflush), and the server writes how rc ended to the terminal's `dev/exit` (empty for success, else `rc exit` and the code), which ends the session.
+
 The link carries many 9P requests at once, each answered by its tag: a read of the terminal's `dev/cons` or `dev/cpunote` waits for as long as the terminal has nothing to say, and the files of `/mnt/term` stay served meanwhile.
-A program that moves a long file of `/mnt/term` attaches a ring to it (node(5)), and `linkd` serves the ring as 9P: the reads found ready together go as Treads one after another, up to 32 in flight at once, each answered whatever the order of the replies; the writes go one after another in the order they came, each waiting for its Rwrite.
-`cksum`, `cp` and the other commands that read a whole file do this for a file longer than one message, `cat` and any reader of a descriptor once it has read two messages' worth in order, and `cp` and any whole-file write for a file longer than two messages; control stays on messages, and a terminal file whose reads wait (`dev/cons`, `dev/cpunote`) takes no ring.
-When rc ends, what still waits is flushed (Tflush) and the session ends.
-Each step is a line of the log, `athanor: linkd:` and the command, `the terminal's tree is attached`, `rc ended with` the code and `session ended`.
+A program that moves a long file of `/mnt/term` attaches a ring to it (node(5)), and the server serves the ring as 9P.
+`cksum`, `cp` and the other commands that read a whole file do this for a file longer than one message, `cat` and any reader of a descriptor once it has read two messages' worth in order, and `cp` and any whole-file write for a file longer than two messages.
+
+With `-R` it announces `tcp!*!17019` through its namespace's `/net` (ip(4)) and seals each call with Noise IK (noise(2)) through factotum's `proto=noise-ik` key (factotum(4)).
+It answers the terminals whose public keys, 64 hex digits each, are the lines of `/lib/cpu/terminal`, and the swarm's members with the role `terminal`; each session is a thread of its own.
 
 # FILES
 
-`linkd`'s manifest mounts `/data` (taisced(4)), `/dev` (devmgr(8)), `/bootfs` (bootfsd(4)), `/mnt/console` (console(4)), `/svc/launcher` and `/svc/machine` (launcher(4)), and rc has the same.
+`cpu`'s manifest mounts `/data` (taisced(4)), `/dev` (devmgr(8)), `/bootfs` (bootfsd(4)), `/mnt/console` (console(4)), `/svc/launcher` and `/svc/machine` (launcher(4)), and rc has the same.
+
+: `/lib/cpu/terminal`
+  The keys `-R` answers.
 
 # SEE ALSO
 
-cpu(1), vx-cpu(1), rc(1), launcher(4), manifest(6)
+cpu(1), vx-cpu(1), rc(1), gate(2), noise(2), factotum(4), launcher(4), manifest(6), 9p(5)
 
 # DIAGNOSTICS
 
-`athanor: linkd: peak N reads in flight` at a session's end when more than one read of the terminal's tree was outstanding at once.
-`athanor: linkd: rings answered N entries, W of them writes, at most M ready at once` when a session's programs used rings.
-`athanor: linkd: a read of dev/cons waits` (or `dev/cpunote`) the first time in a session such a read is sent to the terminal.
-`athanor: linkd: a bad command record` when what the terminal sent is not a command record, `no terminal tree` when the terminal did not attach its files, and `the terminal did not take the exit` when the end could not be written.
+Each step of a link's session is a line of the log: `cpu: command` and the command, `cpu: the terminal's tree is attached`, and `cpu: session ended`, with rc's exit string if it failed.
+`cpu: a read of dev/cons waits` (or `dev/cpunote`) the first time in a session such a read is sent to the terminal.
+`cpu: at most N reads at once` at a session's end when more than one read of the terminal's tree waited at once.
+`cpu: rings: N entries, W writes` when a session's programs used rings.
+`cpu: no command:` and why when what the terminal sent is not a command record, `cpu: no terminal tree:` when it did not attach its files, and `cpu: the terminal didn't take the exit:` when the end could not be written.
 
 # BUGS
 
-Sessions run one at a time.
-The link is not authenticated or encrypted: whoever holds the other end of the console is the terminal.
+No image runs `cpu -R` yet.
+A link's sessions run one at a time.
+A serial link is not authenticated or encrypted: whoever holds its other end is the terminal.
 The terminal's `dev/cons` is read a line at a time, so a command that goes over several lines is not read.
-The terminal's `dev/cpunote` is read by a thread of rc's through a session of its own: ^C at the terminal (`interrupt`) ends the foreground program and abandons the command line, and the end of the file (`hangup`) ends the program and rc.
+On a serial link the terminal's `dev/cpunote` is read by a thread of rc's: ^C at the terminal (`interrupt`) ends the foreground program and abandons the command line, and the end of the file (`hangup`) ends the program and rc.
 A ^C with no program running is taken at the next prompt.
 Only a program rc is waiting for is ended; a background program (`&`) keeps running.
 A program can't be run straight from `/mnt/term`, since an imported file gives no memory to map; copy it first.

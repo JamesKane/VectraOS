@@ -22,12 +22,13 @@ import Node
 import Sys
 
 /// A session's program, started: `wait` returns its exit string once it
-/// has ended, and `note` posts a note to its note group.
+/// has ended, and `note` posts a note to its note group; without one the
+/// program reads the terminal's notes itself, from /mnt/term/dev/cpunote.
 public struct CpuProgram: Sendable {
   public let wait: @Sendable () -> String
-  public let note: @Sendable (String) -> Void
+  public let note: (@Sendable (String) -> Void)?
 
-  public init(wait: @escaping @Sendable () -> String, note: @escaping @Sendable (String) -> Void) {
+  public init(wait: @escaping @Sendable () -> String, note: (@Sendable (String) -> Void)? = nil) {
     self.wait = wait
     self.note = note
   }
@@ -176,12 +177,12 @@ public final class CpuServer: @unchecked Sendable {
   /// thread that ends with the connection, posting `hangup`, as Plan 9
   /// does when a terminal goes (once rc has ended, to no one).
   static func forwardNotes(_ ns: Namespace, _ program: CpuProgram) {
-    guard let f = try? ns.open("/mnt/term/dev/cpunote") else { return }
+    guard let note = program.note, let f = try? ns.open("/mnt/term/dev/cpunote") else { return }
     let file = NoteFile(f.takeChannel())
     do throws(Status) {
       _ = try Thread.spawn {
-        while let note = file.read(), !note.isEmpty { program.note(note) }
-        program.note("hangup")
+        while let text = file.read(), !text.isEmpty { note(text) }
+        note("hangup")
       }
     } catch {}
   }

@@ -10,4 +10,4 @@ export ATHANOR_ARCH="$arch" ATHANOR_VX="$vx" ATHANOR_LINK_ROOT="$here/../tests/l
 export ATHANOR_LINK_CMD='echo notes-first-done' ATHANOR_LINK_EXPECT='notes-first-done'
 export ATHANOR_LINK_INPUT='echo started; sleep 100000; echo not-reached' ATHANOR_LINK_SIGINT_ON='started'
 export ATHANOR_LINK_INPUT2='echo after-int' ATHANOR_LINK_EXPECT2='after-int' ATHANOR_LINK_NOT='not-reached'
-exec "$here/check-boot-uefi.sh" "$esp" "$edk2" "$cores" '^athanor: linkd: ready$' '^athanor: linkd: session ended$' '^athanor: rc: sigint ended domain [0-9]+$'
+exec "$here/check-boot-uefi.sh" "$esp" "$edk2" "$cores" '^cpu: ready on /dev/serial0$' '^cpu: session ended' '^athanor: rc: sigint ended domain [0-9]+$'

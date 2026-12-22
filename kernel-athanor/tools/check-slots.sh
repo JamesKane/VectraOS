@@ -30,17 +30,17 @@ sys() { "$here/check-boot-uefi.sh" "$esp" "$edk2" "$cores" "$@"; }
 # 1
 ATHANOR_LINK_CMD="update --slots; update --tries 3 'kernel=$T/kernel.elf' 'bootfs=$T/bootfs.img' 'cmdline=$T/cmdline2' 'loader=$T/loader.efi'; update --slots" \
 ATHANOR_LINK_EXPECT='update: passed: slot b written' ATHANOR_LINK_ALSO='running=a active=b good=a state=trial tries=3' \
-  sys '^athanor: linkd: session ended$' || fail "1: the update did not pass"
+  sys '^cpu: session ended' || fail "1: the update did not pass"
 # 2
 ATHANOR_LINK_CMD="sleep 3; update --slots" ATHANOR_LINK_EXPECT='running=b active=b good=b state=committed' \
-  sys '^athanor: cmdline 38 bytes: "athanor.test=handoff athanor.answer=43"$' '^athanor: linkd: session ended$' || fail "2: slot b did not start and commit"
+  sys '^athanor: cmdline 38 bytes: "athanor.test=handoff athanor.answer=43"$' '^cpu: session ended' || fail "2: slot b did not start and commit"
 # 3
 ATHANOR_LINK_CMD="update --tries 3 'kernel=$T/kernel.elf' 'bootfs=$T/empty.img' 'cmdline=$T/cmdline2'; update --rollback; update --slots; update --tries 1 'kernel=$T/kernel.elf' 'bootfs=$T/empty.img' 'cmdline=$T/cmdline2'; update --slots" \
 ATHANOR_LINK_EXPECT='the staged trial is cancelled' ATHANOR_LINK_ALSO='running=b active=a good=b state=trial tries=1' \
-  sys '^athanor: linkd: session ended$' || fail "3: the trial was not staged and rolled back"
+  sys '^cpu: session ended' || fail "3: the trial was not staged and rolled back"
 # 4
 sys '^athanor: userboot: failed: not in bootfs$' || fail "4: the trial did not start"
 # 5
 ATHANOR_LINK_VXUPDATE="--slots" ATHANOR_LINK_EXPECT='running=b active=b good=b state=failed' \
-  sys '^athanor: cmdline 38 bytes: "athanor.test=handoff athanor.answer=43"$' '^athanor: linkd: session ended$' || fail "5: the good system did not start again"
+  sys '^athanor: cmdline 38 bytes: "athanor.test=handoff athanor.answer=43"$' '^cpu: session ended' || fail "5: the good system did not start again"
 echo "ok: updated into slot b on trial, committed, a trial rolled back, one that couldn't come up fell back"
