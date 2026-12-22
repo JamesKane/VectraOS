@@ -900,6 +900,14 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
 - 2026-12-22: **the owner's order for the rest: make it work, then fast, then maintainable.** No timing budgets, benches or speed work until the
   migration closes; ideas for speed are noted here: LSE, the kick at each slice's end that wakes an idle core for nothing, the call path's locks.
 
+- 2026-12-22, 11:20: `athanor` = 5f18708e (conformance's fix, the barriers; amd64 30 of 30; arm64 31 of 32, `athanor-uefi-boot-notes` failing once
+  and passing 3 of 3 alone, a race in the test; passed on the Orange Pi). **Slice 5, the program swaps, has started** in four streams:
+  - shell: rc, the commands, notes between processes, `posix_spawn`, console, vt, plumber, then terminal
+  - desktop: Radharc composing in software, `ui/kit`'s own platform layer, the shell apps
+  - files: `services/fs`, fatfs, bootfs, install and update. The disks' `writable:` rule stays, and the board's NVMe disks are not written
+  - kernel, then link: three GIC faults found against Croi (erratum 2941627's workaround, the wait after masking a line, a level line that could count
+    twice), then `services/cpu`, 9gate, swarm, crashd, proc, ndb and trace
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
