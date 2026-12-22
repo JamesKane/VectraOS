@@ -445,3 +445,40 @@ func nextChange(_ c: inout Client, ms: Int64 = 2000) -> NodeIPC.Change? {
     #expect(Baseline(p, library).text == read("system/node/idl/\(p.id).api"))
   }
 }
+
+/// A device's bytes are asked of the service at each read and write, whole
+/// messages and through a ring alike, its refusals passed on.
+@Test func aDevicesBytesAreTheServicesOwn() throws {
+  final class Disk: @unchecked Sendable { var bytes = [UInt8](repeating: 7, count: 100_000) }
+  let disk = Disk()
+  let s = try Service()
+  s.tree.device("disk", size: { UInt64(disk.bytes.count) }, read: { (offset, max) throws(NodeError) in
+    guard offset < UInt64(disk.bytes.count) else { return [] }
+    return Array(disk.bytes[Int(offset)..<Swift.min(disk.bytes.count, Int(offset) + max)])
+  }, write: { (offset, data) throws(NodeError) in
+    guard offset + UInt64(data.count) <= UInt64(disk.bytes.count) else { throw .io }
+    disk.bytes.replaceSubrange(Int(offset)..<Int(offset) + data.count, with: data)
+  })
+  s.tree.device("rom", size: { 3 }, read: { (_, _) throws(NodeError) in [1, 2, 3] })
+  s.start()
+  defer { s.stop() }
+  var root = try s.connect()
+  let size = try root.stat("disk").size
+  #expect(size == 100_000)
+  let wrote = try root.write("disk", offset: 10, [1, 2, 3])
+  #expect(wrote == 3)
+  let read = try root.read("disk", offset: 9, max: 5)
+  #expect(read == [7, 1, 2, 3, 7])
+  #expect(remoteError { () throws(Client.Failure) in try root.write("disk", offset: 99_999, [1, 2]) } == .io)
+  #expect(remoteError { () throws(Client.Failure) in try root.write("rom", offset: 0, [1]) } == .unsupported)
+  var file = NodeFile(try root.open("disk"))
+  var all: [UInt8] = []
+  while true {
+    let more = try file.read(offset: UInt64(all.count), max: NodeFile.preferredIO)
+    if more.isEmpty { break }
+    all += more
+  }
+  let onRing = file.onRing
+  #expect(all == disk.bytes)
+  #expect(onRing)
+}

@@ -94,8 +94,8 @@ func workspaceItems(_ spaces: [RadharcIPC.WorkspaceInfo]) -> [WorkspaceItem] {
 }
 
 func windowsClient(_ ns: Namespace) -> RadharcIPC.WindowsClient? {
-  guard let cap = try? ns.connect("/svc/windows/windows"), let session = try? IPCSession.attach(to: cap) else { return nil }
-  return RadharcIPC.WindowsClient(session: session)
+  guard let cap = try? ns.connect("/svc/windows/windows") else { return nil }
+  return RadharcIPC.WindowsClient(channel: cap)
 }
 
 /// The Recent lists, as Settings keeps them.
@@ -107,12 +107,7 @@ func run(_ startup: UInt64) throws -> UInt64 {
   let started = try Startup.run(at: startup)
   let status = StatusText()
   try serveStatus(started, status)
-  let ns = Namespace()
-  var i = 0
-  while i < started.names.count {
-    if let h = started.take(HandleType.nsDir, argument: UInt32(i)) { try ns.mount(h, at: started.names[i]) }
-    i += 1
-  }
+  let ns = Namespace.process ?? Namespace()
   let session = try Session()
   session.appName = "Deskbar"
   let host = Host(ns: ns)
@@ -120,8 +115,8 @@ func run(_ startup: UInt64) throws -> UInt64 {
   let bar = Deskbar(host: host)
   host.windows = windowsClient(ns)
   var screen = (width: Int32(1280), height: Int32(800))
-  if let cap = try? ns.connect("/svc/windows/compositor"), let s = try? IPCSession.attach(to: cap) {
-    var compositor = RadharcIPC.CompositorClient(session: s)
+  if let cap = try? ns.connect("/svc/windows/compositor") {
+    var compositor = RadharcIPC.CompositorClient(channel: cap)
     if let info = try? compositor.screen() { screen = (Int32(info.width), Int32(info.height)) }
   }
   func readApps() {

@@ -8,20 +8,15 @@ nonisolated(unsafe) var dying = false
 
 func run(_ started: Startup) throws {
   guard let endpoint = started.take(HandleType.user0) else { throw Status.invalid }
-  let tree = Tree()
-  let view = tree.makeView()
+  let dispatcher = try IPCDispatcher()
+  let tree = NodeTree(dispatcher: dispatcher)
   let epoch = Process.epoch
-  _ = view.text("epoch", read: { "\(epoch)\n" })
-  _ = view.text("die", read: { "" }, write: { _ throws(NodeError) in
+  tree.text("epoch", read: { "\(epoch)\n" })
+  tree.text("die", read: { "" }, write: { _ throws(NodeError) in
     _ = try? Thread.spawn { sleep(until: Clock.monotonic() + 50_000_000); Process.exit(code: 1) }.release()
   })
-  ipcOnGone = { session, node in if session != 0 { tree.sessionEnded(session, node: node) } }
-  ipcOnAttach = { session, node in tree.sessionAttached(session, node: node) }
-  let service = IPCService(endpoint: endpoint, rootNode: view.base.id)
-  var server = NodeIPC.NodeServer(impl: TreeServer(tree: tree))
-  server.connection.deferral = tree.deferral
-  ipcAfterServe = { tree.commitWaits() }
-  try service.serve(&server)
+  try tree.serve(endpoint)
+  dispatcher.run()
 }
 
 @_cdecl("user_main")

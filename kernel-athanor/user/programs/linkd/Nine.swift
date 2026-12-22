@@ -39,13 +39,13 @@ final class NineLink: @unchecked Sendable {
     var cancelled = false
     var readsInFlight = 0
     var readsPeak = 0
-    /// Threads answering deferred calls.
+    /// Threads answering deferred calls and rings.
     var workers = 0
-    /// The bulk rings of the session's programs (Ring.swift), and the threads serving them.
+    /// The bulk rings of the session's programs (Ring.swift), and the dispatcher their doorbells wake.
     var rings: [NineRing] = []
-    var ringServers: [NodeBulkServer] = []
-    /// The writes the session's rings answered.
-    var ringWrites = 0
+    var ringDispatcher: IPCDispatcher?
+    /// The entries the session's rings answered, how many of them were writes, and the most taken at once.
+    var ringServed = 0, ringWrites = 0, ringPeak = 0
     /// What `sayOnce` has said this session.
     var said: [String] = []
 
@@ -189,7 +189,7 @@ final class NineLink: @unchecked Sendable {
             tableLock.lock()
             let n = workers
             tableLock.unlock()
-            if n == 0 && !ringsRunning() { break }
+            if n == 0 { break }
             sleep(until: Clock.monotonic() + 1_000_000)
         }
         held.dropAll()
@@ -502,10 +502,10 @@ struct NineSession: NodeIPC.NodeHandler {
     }
 
     /// A ring on the node this channel is on, served as 9P reads and writes of the terminal's file (Ring.swift).
-    mutating func attach(_ bulk: consuming NodeIPC.Bulk) throws(NodeIPC.NodeError) -> NodeIPC.Bulk {
+    mutating func attach(_ bulk: consuming NodeIPC.Bulk) throws(NodeIPC.NodeError) {
         guard let link = nineLink else { throw .io }
         let context = ipcCurrent
-        return try link.attachRing(bulk, session: context.session, node: context.node)
+        try link.attachRing(bulk, session: context.session, node: context.node)
     }
     mutating func memory(executable: Bool) throws(NodeIPC.NodeError) -> NodeIPC.Memory { throw .unsupported }
     mutating func wstat(_ change: NodeIPC.Wstat) throws(NodeIPC.NodeError) { throw .unsupported }

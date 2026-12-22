@@ -6,9 +6,9 @@ import Sys
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     var code: UInt64 = 0
-    do {
+    do throws(Status) {
         let started = try Startup.run(at: startup)
-        let ns = Namespace(started)
+        let ns = Namespace.process ?? Namespace()
         sayThrough = ns
         do throws(Failure) { try Update.run(Array(started.args.dropFirst()), ns) } catch {
             say("FAILED: " + error.text)

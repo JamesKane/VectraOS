@@ -73,7 +73,7 @@ final class Disk: @unchecked Sendable {
     func readTable() -> [(name: String, start: UInt64, bytes: UInt64)] {
         guard let d = device else { return [] }
         let ss = UInt64(d.sectorSize)
-        let table = GPT.Table.read(sectorSize: d.sectorSize, sectors: d.sectors) { sector, count -> [UInt8]? in self.read(sector * ss, count * Int(ss)) }
+        let table = GPT.Table.read(sectorSize: d.sectorSize, sectors: d.sectors) { sector, count -> [UInt8]? in try? self.read(sector * ss, count * Int(ss)) }
         guard let table else { return [] }
         var out: [(name: String, start: UInt64, bytes: UInt64)] = []
         for e in table.used where e.first <= e.last {
@@ -89,8 +89,8 @@ final class Disk: @unchecked Sendable {
     }
 
     /// `count` bytes at `offset`, read as whole sectors.
-    func read(_ offset: UInt64, _ count: Int) -> [UInt8]? {
-        guard let device else { return nil }
+    func read(_ offset: UInt64, _ count: Int) throws(NodeError) -> [UInt8] {
+        guard let device else { throw .io }
         if offset >= size { return [] }
         let n = Int(min(UInt64(count), size - offset))
         let ss = sectorSize
@@ -105,7 +105,7 @@ final class Disk: @unchecked Sendable {
             buffer.withUnsafeMutableBytes { p in
                 do throws(Status) { io.lock(); defer { io.unlock() }; try device.read(sector: first + UInt64(done), count: step, into: p.baseAddress!) } catch { failed = true }
             }
-            if failed { return nil }
+            if failed { throw .io }
             // the part of this step that the caller asked for
             let from = max(offset, (first + UInt64(done)) * ss), to = min(offset + UInt64(n), (first + UInt64(done + step)) * ss)
             if to > from {
@@ -118,11 +118,11 @@ final class Disk: @unchecked Sendable {
     }
 
     /// Whole sectors at a sector's offset; the error for anything else.
-    func write(_ offset: UInt64, _ data: [UInt8]) -> NodeError? {
-        guard let device else { return .io }
-        if device.readOnly { return .denied }
+    func write(_ offset: UInt64, _ data: [UInt8]) throws(NodeError) {
+        guard let device else { throw .io }
+        if device.readOnly { throw .denied }
         let ss = Int(sectorSize)
-        guard offset % UInt64(ss) == 0, data.count % ss == 0, offset + UInt64(data.count) <= size else { return .invalid }
+        guard offset % UInt64(ss) == 0, data.count % ss == 0, offset + UInt64(data.count) <= size else { throw .invalid }
         var done = 0
         while done < data.count {
             let step = min(data.count - done, device.most * ss)
@@ -130,18 +130,17 @@ final class Disk: @unchecked Sendable {
             data.withUnsafeBytes { p in
                 do throws(Status) { io.lock(); defer { io.unlock() }; try device.write(sector: offset / UInt64(ss) + UInt64(done / ss), count: step / ss, from: p.baseAddress! + done) } catch { failed = true }
             }
-            if failed { return .io }
+            if failed { throw .io }
             done += step
         }
-        return nil
     }
 }
 
 func run(_ started: Startup) throws -> UInt64 {
     guard let endpoint = started.take(HandleType.user0) else { return 3 }
     let pci = try PCIBus(granted: started)                                                 // what the launcher handed it (pci(3))
-    let tree = Tree()
-    let view = tree.makeView()
+    let dispatcher = try IPCDispatcher()
+    let tree = NodeTree(dispatcher: dispatcher)
     var disks: [Disk] = []
     var found: [PCIFunction] = []
     for f in pci.functions where VirtioBlk.isBlock(f) { found.append(f) }
@@ -150,9 +149,10 @@ func run(_ started: Startup) throws -> UInt64 {
         let disk = Disk(pci, f)
         let name = "sd" + String(disks.count)
         disks.append(disk)
-        _ = view.directory(name)
-        _ = view.device(name + "/data", size: { disk.size }, read: { disk.read($0, $1) }, write: { disk.write($0, $1) })
-        _ = view.text(name + "/ctl", read: {
+        tree.directory(name)
+        tree.device(name + "/data", size: { disk.size }, read: { (at: UInt64, n: Int) throws(NodeError) in try disk.read(at, n) },
+                    write: { (at: UInt64, data: [UInt8]) throws(NodeError) in try disk.write(at, data) })
+        tree.text(name + "/ctl", read: {
             guard let d = disk.device else { return "" }
             let ss = UInt64(d.sectorSize)
             var out = "inquiry " + d.inquiry + "\ngeometry \(d.sectors) \(ss)\nalignment \(ss) 0\npart data 0 \(d.sectors)\n"
@@ -169,31 +169,30 @@ func run(_ started: Startup) throws -> UInt64 {
         })
         // The partitions are files of the directory, put right whenever it is walked into or listed.
         let shown = Locked("")
-        view.refresh(name) { dir in
+        let placed = Locked<[String]>([])
+        tree.refresh(name) {
             let now = disk.partitions()
             var key = ""
             for p in now { key += "\(p.name) \(p.start) \(p.bytes);" }
             if shown.withLock({ let same = $0 == key; $0 = key; return same }) { return }
             var i = 0
-            var stale: [TreeNode] = []
-            for c in dir.base.children where c.name != "data" && c.name != "ctl" { stale.append(c) }
-            for c in stale { dir.remove(c) }
+            for p in placed.withLock({ let was = $0; $0 = []; return was }) { if let n = tree.node(name + "/" + p) { tree.remove(n) } }
             while i < now.count {
                 let p = now[i]
-                _ = dir.device(p.name, size: { p.bytes }, read: { disk.read(p.start + $0, Int(min(UInt64($1), $0 < p.bytes ? p.bytes - $0 : 0))) },
-                               write: { offset, bytes in offset + UInt64(bytes.count) <= p.bytes ? disk.write(p.start + offset, bytes) : .invalid })
+                tree.device(name + "/" + p.name, size: { p.bytes }, read: { (at: UInt64, n: Int) throws(NodeError) in
+                    try disk.read(p.start + at, Int(min(UInt64(n), at < p.bytes ? p.bytes - at : 0)))
+                }, write: { (at: UInt64, data: [UInt8]) throws(NodeError) in
+                    guard at + UInt64(data.count) <= p.bytes else { throw .invalid }
+                    try disk.write(p.start + at, data)
+                })
+                placed.withLock { $0.append(p.name) }
                 i += 1
             }
         }
     }
-    ipcOnGone = { session, node in if session != 0 { tree.sessionEnded(session, node: node) } }
-    ipcOnAttach = { session, node in tree.sessionAttached(session, node: node) }
-    let service = IPCService(endpoint: endpoint, rootNode: view.base.id)
-    var server = NodeIPC.NodeServer(impl: TreeServer(tree: tree))
-    server.connection.deferral = tree.deferral
-    ipcAfterServe = { tree.commitWaits() }
+    try tree.serve(endpoint)
     Log.write("athanor: blkd: serving \(disks.count) disks\n")
-    try service.serve(&server)
+    dispatcher.run()
     return 0
 }
 

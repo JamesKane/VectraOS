@@ -48,7 +48,7 @@ func isBlank(_ link: BlockLink) -> Bool {
 }
 
 func run(_ started: Startup) throws(Status) -> UInt64 {
-    let ns = Namespace(started)
+    let ns = Namespace.process ?? Namespace()
     // The volume is on the last disk that holds one, and a disk that has nothing on it is formatted: one that holds something else is left alone.
     // (Disks are asked for in turn and only as far as needed, so a disk before the data disk is never started.)
     var chosen: BlockLink? = nil

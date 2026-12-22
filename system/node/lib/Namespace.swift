@@ -105,7 +105,7 @@ public final class Namespace: @unchecked Sendable {
       do throws(NodeIPC.NodeClient.Failure) {
         return try body(&client)
       } catch {
-        guard case .transport(.peerClosed) = error, reconnectLocked(), idempotent else { throw error }
+        guard case .transport(let s) = error, s.isLost, reconnectLocked(), idempotent else { throw error }
         return try body(&client)
       }
     }
@@ -122,8 +122,7 @@ public final class Namespace: @unchecked Sendable {
       }
     }
 
-    /// Another forwarder, for a child's member, if this one has one: a
-    /// clone, sent without waiting.
+    /// Another forwarder, for a child's member, if this one has one.
     func forwarder() throws(NodeIPC.NodeClient.Failure) -> Handle? {
       guard reconnects else { return nil }
       mutex.lock()
@@ -131,28 +130,15 @@ public final class Namespace: @unchecked Sendable {
       return try Self.clone(&reconnect!)
     }
 
-    /// A new channel to this member's node, for a child's member: a
-    /// clone, sent without waiting for its server (node(5)'s `clone`), so
-    /// a namespace handed over costs no round trip a member.
+    /// A new channel to this member's node, for a child's member.
     func clone() throws(NodeIPC.NodeClient.Failure) -> Handle {
       try use(idempotent: true) { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in try Self.clone(&c) }
     }
 
-    /// The client's end of a new channel, whose other end `client`'s
-    /// server is sent to serve.
+    /// Another channel to `client`'s node: a batch that does nothing and
+    /// opens where it is.
     static func clone(_ client: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) -> Handle {
-      let ends: Ends
-      do throws(Status) { ends = try Channel.create() } catch { throw .transport(error) }
-      do throws(IPCError<Never>) {
-        try client.clone(ends.b)
-      } catch {
-        switch error {
-        case .transport(let s): throw .transport(s)
-        case .wire(let w): throw .wire(w)
-        default: throw .wire(.unexpectedMessage)
-        }
-      }
-      return ends.a
+      try client.run([], open: true).takeNode()
     }
 
     /// A new client at `names` below this member's node (none: a clone).
@@ -282,7 +268,7 @@ public final class Namespace: @unchecked Sendable {
   /// after command opens each library once, not an IPC each a start.
   /// bootfs's /lib doesn't change.
   let librariesLock = Lock()
-  var opened: [(name: [UInt8], vmo: UInt32, size: UInt64)] = []
+  var opened: [(name: [UInt8], vmo: RawHandle, size: UInt64)] = []
 
   public init(sealed: Bool = false) {
     self.sealed = sealed
@@ -406,7 +392,7 @@ public final class Namespace: @unchecked Sendable {
 
   /// A namespace for a child: the same mounts, each a new channel to the
   /// same node (and a forwarder of its own, where one reconnects), sealed
-  /// if this one is. Each is a clone, sent without waiting for its server.
+  /// if this one is.
   public func clone() throws(NamespaceError) -> Namespace {
     let copy = Namespace(sealed: locked { sealed })
     for m in locked({ mounts }) {
@@ -565,16 +551,16 @@ public final class Namespace: @unchecked Sendable {
 
   /// Where a program started from this namespace finds its libraries
   /// (D124, ProgramEntry's `libraries`): `/lib/NAME` as memory that may run.
-  public var libraries: @Sendable (String) -> (vmo: UInt32, size: UInt64)? {
+  public var libraries: @Sendable (String) -> (vmo: RawHandle, size: UInt64)? {
     { [self] name in self.library(name) }
   }
 
   /// `/lib/NAME`'s VMO, a duplicate of the one kept, and its size.
-  func library(_ name: String) -> (vmo: UInt32, size: UInt64)? {
+  func library(_ name: String) -> (vmo: RawHandle, size: UInt64)? {
     let key = Array(name.utf8)
     librariesLock.lock()
     defer { librariesLock.unlock() }
-    var kept: (vmo: UInt32, size: UInt64)?
+    var kept: (vmo: RawHandle, size: UInt64)?
     for l in opened where l.name == key { kept = (l.vmo, l.size) }
     if kept == nil {
       guard let m = try? memory("/lib/" + name, executable: true) else { return nil }
@@ -584,7 +570,7 @@ public final class Namespace: @unchecked Sendable {
     }
     guard let (vmo, size) = kept else { return nil }
     let original = Handle(raw: vmo)
-    let lent = Result { () throws(Status) in try original.duplicate().release() }
+    let lent = Result { () throws(Status) in try NodeMemory.share(original, executable: true).release() }
     _ = original.release()  // kept
     guard case .success(let raw) = lent else { return nil }
     return (raw, size)

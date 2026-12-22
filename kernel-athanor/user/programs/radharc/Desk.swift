@@ -71,13 +71,6 @@ final class LayoutConn {
   }
 }
 
-/// Runs `body` when dropped: a server's end.
-final class OnGone: @unchecked Sendable {
-  let body: () -> Void
-  init(_ body: @escaping () -> Void) { self.body = body }
-  deinit { body() }
-}
-
 /// One reader of `events`: the lines not yet read.
 final class ThemeReader: @unchecked Sendable {
   var bytes: [UInt8] = []
@@ -85,10 +78,10 @@ final class ThemeReader: @unchecked Sendable {
 
 /// A client's tree the theme tree is in: its `events` node and its `resolved` memory.
 final class ThemeView: @unchecked Sendable {
-  let view: TreeView
+  let view: NodeTree
   let events: TreeNode
   var resolved: TreeNode?
-  init(view: TreeView, events: TreeNode) {
+  init(view: NodeTree, events: TreeNode) {
     self.view = view
     self.events = events
   }
@@ -114,8 +107,8 @@ final class ThemeTree: @unchecked Sendable {
   }
 
   /// Puts the tree in `tree`: all but `ctl` for a client that may not change the theme for the whole desk.
-  func attach(_ tree: TreeView, manage: Bool) {
-    for t in control.installed { _ = tree.file("theme/themes/" + t.name, String(decoding: t.text, as: UTF8.self)) }
+  func attach(_ tree: NodeTree, manage: Bool) {
+    for t in control.installed { _ = tree.file("theme/themes/" + t.name, Array(t.text)) }
     _ = tree.text("theme/active", read: { self.lock.withLock { self.control.active } })
     let events = tree.stream("theme/events", NodeStream(perChannel: {
       let reader = ThemeReader()
@@ -201,9 +194,8 @@ final class ThemeTree: @unchecked Sendable {
         let memory = try Memory.create(pages: UInt64((wire.count + 4095) / 4096))
         let m = try Mapping(memory, length: UInt64(wire.count))
         m.write(wire, at: 0)
-        let given = try memory.duplicate(Rights.mapRead | Rights.inspect | Rights.grant)
-        if let node = v.resolved { v.view.setMemory(node, given, size: UInt64(wire.count)) }
-        else { v.resolved = v.view.memory("theme/resolved", given, size: UInt64(wire.count)) }
+        if let node = v.resolved { v.view.setMemory(node, memory, size: UInt64(wire.count)) }
+        else { v.resolved = v.view.memory("theme/resolved", memory, size: UInt64(wire.count), executable: false) }
       } catch {
         print("radharc: theme: can't keep the resolved theme: \(error.rawValue)")
       }
@@ -226,6 +218,13 @@ final class ThemeTree: @unchecked Sendable {
     state.wake()
     print("radharc: \(line)")
   }
+}
+
+/// Runs `body` when dropped: a server's end.
+final class OnGone: @unchecked Sendable {
+  let body: () -> Void
+  init(_ body: @escaping () -> Void) { self.body = body }
+  deinit { body() }
 }
 
 final class Desk: @unchecked Sendable {
@@ -259,8 +258,6 @@ final class Desk: @unchecked Sendable {
   var holders: [(key: UInt64, server: UInt64, client: String, recorded: Bool, pressed: [UInt32], flow: EventFlow)] = []
   /// The holders of `capture` (D210): whether a recorded grant let each in.
   var captors: [(key: UInt64, server: UInt64, client: String, recorded: Bool)] = []
-  /// The frames each captor (the same index) has taken.
-  var captureTaken: [Int] = []
 
   /// The `capturing` file: the holders' names, one to a line in the order they came, or `none`.
   func capturingText() -> String {
@@ -342,8 +339,7 @@ func runDesk(_ state: State, _ ns: Namespace) {
     while let job = state.lock.withLock({ state.desk.next() }) {
       switch job {
       case .register(let raw):
-        guard let session = try? IPCSession.attach(to: Handle(raw: raw)) else { continue }
-        var client = RadharcIPC.LayoutClient(session: session)
+        var client = RadharcIPC.LayoutClient(channel: Handle(raw: raw))
         guard let name = try? client.name(), !name.isEmpty else { continue }
         // One of its name already: replaced, and told to retire (D122).
         for old in conns where same(old.name, name) {
@@ -750,7 +746,7 @@ struct ShortcutsSession: RadharcIPC.ShortcutsHandler {
     state.lock.withLock {
       guard let i = state.desk.holders.firstIndex(where: { $0.key == key }) else { return }
       state.desk.holders[i].flow.heard(events)
-      if state.desk.holders[i].server != 0 { state.notify(state.desk.holders[i].server) }
+      if state.desk.holders[i].server != 0 { state.dispatcher.wake(state.desk.holders[i].server) }
     }
   }
 }
@@ -773,7 +769,7 @@ func chordTaken(_ e: InputEvent, _ state: State) -> Bool {
     // One a chord for a holder that is behind.
     if !desk.holders[k].flow.behind || !desk.holders[k].pressed.contains(c.id) { desk.holders[k].pressed.append(c.id) }
     desk.chordsPressed += 1
-    if desk.holders[k].server != 0 { state.notify(desk.holders[k].server) }
+    if desk.holders[k].server != 0 { state.dispatcher.wake(desk.holders[k].server) }
     desk.consumed.append(e.code)
     return true
   }
@@ -787,10 +783,32 @@ func chordTaken(_ e: InputEvent, _ state: State) -> Bool {
 /// A gated service at `service` in `client`'s tree: served if the user
 /// allowed it (recorded, or this session), refused if they recorded no,
 /// else asked on the prompt with the channel held.
-func gated(_ tree: TreeView, _ service: String, client: String, _ ns: Namespace, _ state: State,
+func gated(_ tree: NodeTree, _ service: String, client: String, _ ns: Namespace, _ state: State,
            _ serve: @escaping (UInt64, Bool) -> Void)
 {
-  tree.service(service, tag: 0)       // answered once the router gates a first call on a session at it (not yet)
+  tree.service(service) { (channel: consuming Handle) throws(Status) in
+    let raw = channel.release()
+    let kept = Grants.recorded(client, service, ns)
+    if kept == true { return serve(raw, true) }
+    if kept == false {
+      _ = Handle(raw: raw)
+      print("radharc: \(client) was refused \(service)")
+      return
+    }
+    let now = state.lock.withLock { () -> Bool in
+      if state.desk.allowed(client, service) { return true }
+      let entry = "ask=confirm \(rcPair("app", client)) service=\(service) answers=session,always\n"
+      guard let q = try? PromptQuestion(parsing: Array(entry.utf8), id: state.scene.newPromptID(), asker: "radharc") else {
+        _ = Handle(raw: raw)
+        return false
+      }
+      state.desk.asking.append(GatedAsk(id: q.id, client: client, service: service, raw: raw, serve: serve))
+      state.asked += 1
+      state.scene.ask(q, now: Clock.monotonic())
+      return false
+    }
+    if now { serve(raw, false) } else { state.wake() }
+  }
 }
 
 /// Follows Grants (Settings' watch): a recorded grant revoked, or changed
@@ -816,12 +834,12 @@ func followGrants(_ state: State, _ ns: Namespace, _ kit: KeyboardKit) {
     let held = state.lock.withLock { state.desk.holders.filter { $0.recorded && $0.server != 0 }.map { ($0.server, $0.client) } }
     for (server, client) in held where Grants.recorded(client, "shortcuts", ns) != true {
       print("radharc: \(client)'s shortcuts revoked")
-      state.dropServer(server)
+      state.dispatcher.unwatch(server)
     }
     let captors = state.lock.withLock { state.desk.captors.filter { $0.recorded && $0.server != 0 }.map { ($0.server, $0.client) } }
     for (server, client) in captors where Grants.recorded(client, "capture", ns) != true {
       print("radharc: \(client)'s capture revoked")
-      captureEnded(state, session: server)
+      state.dispatcher.unwatch(server)
     }
   }
 }

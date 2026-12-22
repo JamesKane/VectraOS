@@ -184,9 +184,9 @@ final class Launch {
                 served = try child.give(running[at].endpoint, rights: Rights.reply.bits | Rights.manage.bits)
             }
             for k in m.mounts {
-                if same(k.service, "launcher") { block.mount(k.path, raw: try child.give(tree, rights: Rights.call.bits | Rights.grant.bits)); continue }
+                if same(k.service, "launcher") { try mount(tree, k.path, &block, child); continue }
                 guard let j = slot(k.service), running[j].endpoint != 0 else { say("\(m.file):\(k.line): '\(k.service)' exports no tree"); return 0xe012 }
-                block.mount(k.path, raw: try child.give(running[j].endpoint, rights: Rights.call.bits | Rights.grant.bits))
+                try mount(running[j].endpoint, k.path, &block, child)
             }
             if m.wantsBootfs { block.add(HandleType.bootfs, raw: try child.give(imageRaw, rights: (1 << 8) | Rights.grant.bits)) }
             if m.wantsLog && logRaw != 0 { block.add(HandleType.log, raw: try child.give(logRaw, rights: 1 << 8)) }
@@ -198,6 +198,11 @@ final class Launch {
             try child.start(block)
         } catch { endGrant(at); say("\(m.service): can't start (status \(error.rawValue))"); return 0xe021 }
         return 0
+    }
+
+    /// The tree served at `endpoint` (kept here) at `path` in the namespace of `child`.
+    func mount(_ endpoint: UInt64, _ path: String, _ block: inout StartupBuilder, _ child: borrowing Spawned) throws(Status) {
+        block.mount(path, raw: try child.give(endpoint, rights: Rights.call.bits | Rights.grant.bits))
     }
 
     /// What running[at] was handed of the hardware comes back: its functions quiet, its lease severed (every window, line and stream of it).
@@ -239,12 +244,14 @@ extension Launch {
         let answered = Locked(0)
         _ = try? Thread.spawn {
             let h = Handle(raw: copy.r1)
-            do throws(Status) {
-                let session = try IPCSession.attach(to: h)
-                var client = NodeIPC.NodeClient(session: session)
-                _ = try? client.stat("")
+            var client = NodeIPC.NodeClient(channel: h)
+            do throws(NodeIPC.NodeClient.Failure) {
+                _ = try client.stat(fields: 0)
                 answered.withLock { $0 = 1 }
-            } catch { answered.withLock { $0 = 2 } }
+            } catch {
+                // A refusal is an answer too.
+                if case .remote = error { answered.withLock { $0 = 1 } } else { answered.withLock { $0 = 2 } }
+            }
         }.release()
         while true {
             let v = answered.withLock { $0 }
@@ -425,34 +432,30 @@ extension Launch {
     }
 
     func serveTree(_ endpoint: consuming Handle) {
-        let tree = Tree()
-        let view = tree.makeView()
-        _ = view.text("status", read: { self.statusText() })
-        _ = view.text("apps", read: {
+        guard let dispatcher = try? IPCDispatcher() else { say("no dispatcher"); return }
+        let tree = NodeTree(dispatcher: dispatcher)
+        tree.text("status", read: { self.statusText() })
+        tree.text("apps", read: {
             self.lock.withLock {
                 var out = ""
                 for r in self.running where !self.all[r.manifest].app.isEmpty { out += self.all[r.manifest].service + "\t" + self.all[r.manifest].app + "\t" + (r.state == 0 ? "running" : "stopped") + "\tapp\n" }
                 return out
             }
         })
-        _ = view.text("crash", read: { self.lock.withLock { self.crashText() } })
-        _ = view.text("ctl", read: { "" }, write: { text throws(NodeError) in try self.control(text) })
-        _ = view.directory("trace")
-        _ = view.text("trace/ctl", read: { "" }, write: { text throws(NodeError) in try self.traceControl(text) })
-        _ = view.device("trace/kernel.trace", size: { self.lock.withLock { self.traceSize } }, read: { offset, count in self.traceRegion(offset, count) }, write: nil)
-        _ = view.text("trace/procs", read: { self.traceProcesses() })
-        _ = view.directory("warm")
-        _ = view.device("warm/kernel", size: { self.lock.withLock { self.warmKernel.size } }, read: { _, _ in [] },
-                        write: { offset, data in self.receive(&self.warmKernel, limit: 64 << 20, offset, data) })
-        _ = view.device("warm/bootfs", size: { self.lock.withLock { self.warmBootfs.size } }, read: { _, _ in [] },
-                        write: { offset, data in self.receive(&self.warmBootfs, limit: 512 << 20, offset, data) })
-        ipcOnGone = { session, node in if session != 0 { tree.sessionEnded(session, node: node) } }
-        ipcOnAttach = { session, node in tree.sessionAttached(session, node: node) }
-        let service = IPCService(endpoint: endpoint, rootNode: view.base.id)
-        var server = NodeIPC.NodeServer(impl: TreeServer(tree: tree))
-        server.connection.deferral = tree.deferral
-        ipcAfterServe = { tree.commitWaits() }
-        try? service.serve(&server)
+        tree.text("crash", read: { self.lock.withLock { self.crashText() } })
+        tree.text("ctl", read: { "" }, write: { text throws(NodeError) in try self.control(text) })
+        tree.directory("trace")
+        tree.text("trace/ctl", read: { "" }, write: { text throws(NodeError) in try self.traceControl(text) })
+        tree.device("trace/kernel.trace", size: { self.lock.withLock { self.traceSize } },
+                    read: { (offset, count) throws(NodeError) in self.traceRegion(offset, count) }, write: { (_, _) throws(NodeError) in throw .denied })
+        tree.text("trace/procs", read: { self.traceProcesses() })
+        tree.directory("warm")
+        tree.device("warm/kernel", size: { self.lock.withLock { self.warmKernel.size } }, read: { (_, _) throws(NodeError) in [] },
+                    write: { (offset, data) throws(NodeError) in if let e = self.receive(&self.warmKernel, limit: 64 << 20, offset, data) { throw e } })
+        tree.device("warm/bootfs", size: { self.lock.withLock { self.warmBootfs.size } }, read: { (_, _) throws(NodeError) in [] },
+                    write: { (offset, data) throws(NodeError) in if let e = self.receive(&self.warmBootfs, limit: 512 << 20, offset, data) { throw e } })
+        do throws(Status) { try tree.serve(endpoint) } catch { say("can't serve its tree (status \(error.rawValue))"); return }
+        dispatcher.run()
     }
 }
 

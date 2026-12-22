@@ -1,10 +1,10 @@
 page sys-startup 2
 summary Sys startup: the block a program starts with, and the parent's side that writes it
 names sys-startup Startup Startup.args Startup.names Startup.environment Startup.current Startup.take
-names Startup.infos Startup.run Startup.service HandleType HandleType.fd HandleType.nsDir HandleType.bootfs
+names Startup.init Startup.add Startup.infos Startup.run Startup.service HandleType HandleType.fd HandleType.nsDir HandleType.bootfs
 names HandleType.status HandleType.user0 HandleType.domainSelf HandleType.schedContext HandleType.log
 names HandleType.epoch HandleType.pciConfig HandleType.pciBar HandleType.pciLine HandleType.pciStream
-names HandleType.framebuffer HandleType.info StartupBuilder StartupBuilder.args StartupBuilder.environment
+names HandleType.framebuffer HandleType.nsReconnect HandleType.export HandleType.srvBoard HandleType.info StartupBuilder StartupBuilder.args StartupBuilder.environment
 names StartupBuilder.names StartupBuilder.init StartupBuilder.add StartupBuilder.mount StartupBuilder.bytes
 names StartupBuilder.install
 src system/sys/api/Startup.swift
@@ -21,10 +21,12 @@ final class Startup: @unchecked Sendable {
   var environment: [String]
   var names: [String]
   static var current: Startup { get }
+  init()
   static func run(at address: UInt64) throws(Status) -> Startup
   static func service(at address: UInt64) throws(Status) -> Handle
   func take(_ info: UInt32) -> Handle?
   func take(_ type: UInt32, argument: UInt32) -> Handle?
+  func add(_ handle: consuming Handle, info: UInt32)
   var infos: [UInt32] { get }
 }
 
@@ -32,6 +34,7 @@ enum HandleType {
   static let fd, nsDir, bootfs, status, user0, domainSelf, schedContext, log,
       epoch: UInt32
   static let pciConfig, pciBar, pciLine, pciStream, framebuffer: UInt32
+  static let nsReconnect, export, srvBoard: UInt32
   static func info(_ type: UInt32, _ argument: UInt32 = 0) -> UInt32
 }
 
@@ -57,7 +60,9 @@ The block holds the program's arguments, its name first, its environment strings
 `Startup.service` runs it for a program started with one handle of its own, `user0`, and returns that handle.
 `take` returns the handle given with an info word, the caller's from then on, or nil if there was none or it was taken; a type alone names argument 0.
 `infos` lists the info words of the handles not yet taken.
-An `nsDir` handle is a service that serves Node, mounted at the path its argument indexes in `names`: the program's namespace.
+An `nsDir` handle is a service that serves Node, mounted at the path its argument indexes in `names`: the program's namespace, which `Namespace.process` is.
+An `export` is the end the program serves its own tree on, a `srvBoard` its session's board, and an `nsReconnect` where a mount is opened again once its service has restarted.
+`Startup()` is an empty one, which `add` puts handles in.
 The `pci` handle types and `framebuffer` are what the bus manager hands a driver (pci(3), sys-hardware(2)).
 
 A parent fills a `StartupBuilder`.

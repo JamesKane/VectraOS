@@ -5,8 +5,7 @@ import EchoLib
 
 func run(_ bootstrap: UInt64) throws(Status) -> UInt64 {
     let service = try Startup.service(at: bootstrap)
-    let session = try IPCSession.attach(to: service)
-    var client = TestIPC.LoudClient(session: session)
+    var client = TestIPC.LoudClient(channel: service)
     do throws(IPCError<Never>) { if try client.shout("sessions") != "1" { return 1 } } catch { return 2 }
     Log.write("athanor: echocount: the first client's session had ended, only this one is attached\n")
     return 0

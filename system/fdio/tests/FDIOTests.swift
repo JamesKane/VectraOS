@@ -128,6 +128,28 @@ struct FDIOTests {
     _ = FDIO.close(hello)
   }
 
+  /// Whole files, for programs that move one at a time.
+  @Test func wholeFilesAndNames() throws {
+    let rig = try Rig()
+    defer { rig.stop() }
+    let bytes = (0..<200_003).map { UInt8(truncatingIfNeeded: $0 &* 13) }
+    try FDIO.write("/svc/t/box/whole", bytes)
+    let back = try FDIO.contents("/svc/t/box/whole")
+    #expect(back == bytes)
+    try FDIO.write("/svc/t/box/whole", [1, 2], append: true)
+    let more = try FDIO.contents("/svc/t/box/whole")
+    #expect(more == bytes + [1, 2])
+    try FDIO.tell("/svc/t/box/whole", [9])
+    let told = try FDIO.contents("/svc/t/box/whole")
+    #expect(told.count == bytes.count + 2 && told.first == 9)
+    let names = try FDIO.names(in: "/svc/t/box")
+    #expect(names.sorted() == ["inner", "whole"])
+    #expect(FDIO.isDirectory("/svc/t/box") && !FDIO.isDirectory("/svc/t/status"))
+    #expect(FDIO.exists("/svc/t/status") && !FDIO.exists("/svc/t/none"))
+    #expect(throws: Errno.noEntry) { try FDIO.contents("/svc/t/none") }
+    #expect(throws: Errno.noEntry) { try FDIO.tell("/svc/t/none", [1]) }
+  }
+
   @Test func errorsAreLinuxs() throws {
     let rig = try Rig()
     defer { rig.stop() }

@@ -4,12 +4,12 @@ set(_shared_trees codecs/lib crypto/lib drivers/block/disk/lib drivers/block/lib
     fs/fat32/lib fs/taisce/lib lib/bootslot/BootSlot lib/ring/Ring services/9gate/p9 services/console/lib services/cpu/protocol
     services/fs/lib services/kbdfs/lib services/plumber/lib services/radharc/lib shell/about/app shell/deskbar/app shell/guide/app
     shell/guide/lib shell/inspector/app shell/notices/app shell/notices/lib shell/preferences/app shell/rc/lib shell/tracker/app
-    shell/tracker/lib shell/vt/app shell/vt/core system/directives/lib system/guide/lib system/install/lib system/ipc/runtime
-    system/ipc/wire system/ndb/lib system/settings/lib system/update/lib text ui)
+    shell/tracker/lib shell/vt/app shell/vt/core system/directives/lib system/fdio/lib system/fdio/native system/guide/lib system/install/lib system/ipc/runtime
+    system/ipc/wire system/ndb/lib system/node/lib system/settings/lib system/update/lib text ui)
 list(TRANSFORM _shared_trees REPLACE "(.+)" "${CMAKE_CURRENT_LIST_DIR}/../\\1/*.swift" OUTPUT_VARIABLE _shared_globs)
 file(GLOB_RECURSE _user_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/user/*.swift ${CMAKE_CURRENT_LIST_DIR}/user/*.c
      ${CMAKE_CURRENT_LIST_DIR}/../system/sys/abi/* ${CMAKE_CURRENT_LIST_DIR}/../system/sys/api/*
      ${CMAKE_CURRENT_LIST_DIR}/../system/sys/backend/native/* ${CMAKE_CURRENT_LIST_DIR}/kernel/include/athanor/abi.h
-     ${CMAKE_CURRENT_LIST_DIR}/lib/ring/src/*.swift ${_shared_globs})
+     ${_shared_globs})
 list(FILTER _user_sources EXCLUDE REGEX "/tests/")
 list(APPEND _user_sources ${CMAKE_CURRENT_LIST_DIR}/../system/ipc/tests/echo/Echo.swift)  # EchoLib: echod and its clients

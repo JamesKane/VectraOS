@@ -65,8 +65,7 @@ public final class SrvBoard: @unchecked Sendable {
       var watch: UInt64?
       if case .remote(let remote) = mounted.content {
         let board = self.board
-        watch = try? board.dispatcher.watch(observing: remote.client.connection.channel.raw,
-                                            signals: Signals.peerClosed) { _ in
+        watch = try? remote.watchEnd(on: board.dispatcher) {
           board.tree.remove(mounted)
           board.posts.removeAll { $0.node === mounted }
           return false

@@ -22,18 +22,13 @@ func has(_ bytes: [UInt8], _ word: String) -> Bool {
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     do throws(Status) {
         let started = try Startup.run(at: startup)
-        var i = 0
-        while i < started.names.count {
-            if let h = started.take(HandleType.nsDir, argument: UInt32(i)) { try FS.mount(started.names[i], h) }
-            i += 1
-        }
         var first: [UInt8] = []
-        if let fd = try? FS.open("/mnt/console/kprint"), let bytes = try? FS.read(fd, max: 4096) { first = bytes }
+        if let fd = try? FDIO.open("/mnt/console/kprint", flags: OpenFlags.readOnly).get(), let bytes = try? FDIO.read(fd, max: 4096) { first = bytes }
         check("a read returns text", first.count > 0)
         check("lines begin with their time", first.count > 12 && first[0] == UInt8(ascii: "[") && first[6] == UInt8(ascii: "."))
         check("it holds this boot's lines", has(first, "athanor:"))
         var second: [UInt8] = []
-        if let fd = try? FS.open("/mnt/console2/kprint"), let bytes = try? FS.read(fd, max: 4096) { second = bytes }
+        if let fd = try? FDIO.open("/mnt/console2/kprint", flags: OpenFlags.readOnly).get(), let bytes = try? FDIO.read(fd, max: 4096) { second = bytes }
         check("a second connection starts from the oldest line too", second.count > 0 && Array(second.prefix(12)) == Array(first.prefix(12)))
         Log.write("athanor: logprobe: \(passed) of \(passed + failedChecks) checks passed\n")
         Process.exit(code: failedChecks == 0 ? 0 : 1)

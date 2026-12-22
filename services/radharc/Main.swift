@@ -279,12 +279,16 @@ final class WindowState: @unchecked Sendable {
   var choosers: [ChooserAsk] = []
   let chooserLock = Lock()
   var chooser: RadharcIPC.ChooserClient?
-  /// Under chooserLock: the chooser is out for a confirm, which waits on
-  /// its provider's main thread and so is never made under a lock (that
-  /// thread may be waiting on ours); the cancels meant for it meanwhile.
+  /// Under chooserLock: the chooser is out for a call. A call waits for its
+  /// provider's main thread, a one-way one until that thread takes it, and
+  /// that thread may be waiting on ours: none is made under another lock or
+  /// on the dispatcher's thread.
   var chooserOut = false
-  var chooserCancels: [UInt64] = []
-  /// One confirm at a time; taken under no other lock.
+  /// What the chooser is to be told, in order, and whether a thread is
+  /// telling it (`tellChooser`).
+  var chooserJobs: [ChooserJob] = []
+  var chooserTold = false
+  /// One call at a time; taken under no other lock.
   let confirmLock = Lock()
   var asked = 0
   /// The clipboard, and the reads it refused.
@@ -1100,10 +1104,6 @@ final class WindowState: @unchecked Sendable {
       chooserOut = false
       // Back, unless another registered meanwhile.
       if chooser == nil { chooser = client.take() }
-      if chooser != nil {
-        for id in chooserCancels { try? chooser!.cancel(id: id) }
-      }
-      chooserCancels.removeAll()
       chooserLock.unlock()
       return result
     }
@@ -1137,16 +1137,62 @@ final class WindowState: @unchecked Sendable {
     }
   }
 
-  func finishChooser(_ c: ChooserAsk, file: UInt32?) {
-    if file == nil {
-      chooserLock.withLock {
-        if chooserOut {
-          chooserCancels.append(c.id)
-        } else if chooser != nil {
-          try? chooser!.cancel(id: c.id)
-        }
+  /// Tells the chooser `job` on a thread of its own, after what it was told before.
+  func tellChooser(_ job: ChooserJob) {
+    let start = chooserLock.withLock { () -> Bool in
+      chooserJobs.append(job)
+      defer { chooserTold = true }
+      return !chooserTold
+    }
+    guard start else { return }
+    do throws(Status) {
+      _ = try Thread.spawn { [self] in tellChooser() }.release()
+    } catch {
+      chooserLock.withLock { chooserTold = false }
+    }
+  }
+
+  func tellChooser() {
+    while let job = chooserLock.withLock({ () -> ChooserJob? in
+      if chooserJobs.isEmpty {
+        chooserTold = false
+        return nil
+      }
+      return chooserJobs.removeFirst()
+    }) {
+      let told = confirmLock.withLock { () -> Bool in
+        chooserLock.lock()
+        var client = chooser.take()
+        chooserOut = client != nil
+        chooserLock.unlock()
+        guard client != nil else { return false }
+        var ok = true
+        do throws(IPCError<Never>) {
+          if let view = job.view.take() {
+            try client!.begin(id: job.id, view: view, mode: job.mode, types: job.types, name: job.name, app: job.app)
+          } else {
+            try client!.cancel(id: job.id)
+          }
+        } catch { ok = false }
+        chooserLock.lock()
+        chooserOut = false
+        if chooser == nil { chooser = client.take() }
+        chooserLock.unlock()
+        return ok
+      }
+      guard !told, job.begins else { continue }
+      // It never heard the question: nothing is chosen.
+      lock.withLock {
+        guard let i = choosers.firstIndex(where: { $0.id == job.id }) else { return }
+        let c = choosers.remove(at: i)
+        scene.withdraw(c.id, now: Clock.monotonic())
+        finishChooser(c, file: nil)
       }
     }
+  }
+
+  func finishChooser(_ c: ChooserAsk, file: UInt32?) {
+    if file == nil { tellChooser(ChooserJob(id: c.id)) }
     apply(scene.close(c.view))
     if let ws = window(c.window) {
       if let raw = file {
@@ -1161,6 +1207,30 @@ final class WindowState: @unchecked Sendable {
       _ = Handle(raw: raw)
     }
     wake()
+  }
+}
+
+/// What the chooser is told: to begin a question in `view`, or (no view) that one is over.
+final class ChooserJob: @unchecked Sendable {
+  let id: UInt64
+  let begins: Bool
+  var view: RadharcIPC.Opened?
+  var mode = RadharcIPC.ChooseMode.open
+  var types: [String] = []
+  var name = "", app = ""
+  init(id: UInt64) {
+    self.id = id
+    begins = false
+    view = nil
+  }
+  init(id: UInt64, view: consuming RadharcIPC.Opened, mode: RadharcIPC.ChooseMode, types: [String], name: String, app: String) {
+    self.id = id
+    begins = true
+    self.view = consume view
+    self.mode = mode
+    self.types = types
+    self.name = name
+    self.app = app
   }
 }
 
@@ -1587,7 +1657,7 @@ struct WindowSession: RadharcIPC.WindowHandler {
     let already = state.lock.withLock { state.choosers.contains { $0.window == ws.id } || ws.chosenFile != 0 }
     if already { throw .invalid }
     let hasChooser = state.chooserLock.withLock {
-      guard state.chooser != nil else { return false }
+      guard state.chooser != nil else { return state.chooserOut }
       return (try? state.chooser!.connection.channel.wait(for: Signals.peerClosed, deadline: 0)) == nil
     }
     guard hasChooser else { throw .unavailable }
@@ -1602,17 +1672,7 @@ struct WindowSession: RadharcIPC.WindowHandler {
     var opened: RadharcIPC.Opened? = try startWindow(state: state, client: "tracker",
                                                      title: mode == .save ? "Save File" : "Open File",
                                                      width: w, height: h, kind: .view, token: 0, onID: { viewID = $0 })
-    let started = state.chooserLock.withLock { () -> Bool in
-      guard let view = opened.take(), state.chooser != nil else { return false }
-      return (try? state.chooser!.begin(id: qid, view: view, mode: mode, types: types, name: name, app: app)) != nil
-    }
-    guard started else {
-      state.lock.withLock {
-        state.apply(state.scene.close(viewID))
-        state.windows.removeAll { $0.id == viewID }
-      }
-      throw .unavailable
-    }
+    guard let view = opened.take() else { throw .unavailable }
     state.lock.withLock {
       let q = PromptQuestion(choosing: mode == .save, id: qid, asker: client, app: app, types: types, view: viewID)
       state.choosers.append(ChooserAsk(id: qid, window: ws.id, view: viewID))
@@ -1620,6 +1680,7 @@ struct WindowSession: RadharcIPC.WindowHandler {
       state.scene.ask(q, now: Clock.monotonic())
       state.wake()
     }
+    state.tellChooser(ChooserJob(id: qid, view: view, mode: mode, types: types, name: name, app: app))
   }
 
   func takeChosen() throws(RadharcIPC.WindowError) -> Handle {

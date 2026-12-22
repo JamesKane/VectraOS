@@ -8,6 +8,30 @@ import Sys
 import Themes
 import UICore
 
+/// What the chooser is told: to begin a question in `view`, or (no view) that one is over.
+final class ChooserJob: @unchecked Sendable {
+  let id: UInt64
+  let begins: Bool
+  var view: RadharcIPC.Opened?
+  var mode = RadharcIPC.ChooseMode.open
+  var types: [String] = []
+  var name = "", app = ""
+  init(id: UInt64) {
+    self.id = id
+    begins = false
+    view = nil
+  }
+  init(id: UInt64, view: consuming RadharcIPC.Opened, mode: RadharcIPC.ChooseMode, types: [String], name: String, app: String) {
+    self.id = id
+    begins = true
+    self.view = consume view
+    self.mode = mode
+    self.types = types
+    self.name = name
+    self.app = app
+  }
+}
+
 /// One `choose` question on the trusted prompt: its window and its embedded
 /// chooser view.
 final class ChooserAsk: @unchecked Sendable {
@@ -24,12 +48,12 @@ final class ChooserAsk: @unchecked Sendable {
 
 /// One open of `prompt`: the question it asked (0 until it writes one), and its answer once given.
 final class PromptAsk: @unchecked Sendable {
-  let tree: TreeView
+  let tree: NodeTree
   var node: TreeNode?
   var id: UInt64 = 0
   var reply: [UInt8]?
   var read = false
-  init(tree: TreeView, node: TreeNode?) {
+  init(tree: NodeTree, node: TreeNode?) {
     self.tree = tree
     self.node = node
   }
@@ -100,7 +124,7 @@ func clipChannel(_ state: State, client: String, reads source: ClipSource, write
       return
     }
     let now = Clock.monotonic()
-    let readers = state.lock.withLock { () -> [(TreeView, TreeNode)] in
+    let readers = state.lock.withLock { () -> [(NodeTree, TreeNode)] in
       state.clip.commit(entry, now: now)
       guard !entry.secret else { return [] }
       // Who wrote it (D117): its window's app, and the title of its

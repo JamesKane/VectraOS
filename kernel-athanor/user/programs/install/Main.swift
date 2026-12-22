@@ -6,19 +6,14 @@ import InstallPlan
 import Node
 import Sys
 
-func sayLine(_ text: String) { FS.writeConsole(Array((text + "\n").utf8)) }
+func sayLine(_ text: String) { ProgramConsole.write(Array((text + "\n").utf8)) }
 
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     var code: UInt64 = 0
-    do {
+    do throws(Status) {
         let started = try Startup.run(at: startup)
-        var i: UInt32 = 0
-        while Int(i) < started.names.count {
-            if started.names[Int(i)] == "/mnt/term", let h = started.take(HandleType.nsDir, argument: i) { try FS.mount("/mnt/term", h); break }
-            i += 1
-        }
-        let ns = Namespace(started)
+        guard let ns = Namespace.process else { throw Status.invalid }
         do throws(InstallFailure) { try Installer.run(Array(started.args.dropFirst()), in: ns) } catch {
             sayLine("install: FAILED: " + error.text)
             code = 1

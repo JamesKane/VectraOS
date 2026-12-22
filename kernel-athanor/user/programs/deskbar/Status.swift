@@ -18,16 +18,11 @@ final class StatusText: @unchecked Sendable {
 /// Serves `status` on the endpoint the launcher gave (`export`), if it gave one.
 func serveStatus(_ started: Startup, _ status: StatusText) throws {
   guard let endpoint = started.take(HandleType.user0) else { return }
-  let tree = Tree()
-  let view = tree.makeView()
-  _ = view.text("status", read: { status.text.withLock { $0 } })
-  ipcOnGone = { session, node in if session != 0 { tree.sessionEnded(session, node: node) } }
-  ipcOnAttach = { session, node in tree.sessionAttached(session, node: node) }
-  let service = IPCService(endpoint: endpoint, rootNode: view.base.id)
-  var server = NodeIPC.NodeServer(impl: TreeServer(tree: tree))
-  server.connection.deferral = tree.deferral
-  ipcAfterServe = { tree.commitWaits() }
-  _ = try Thread.spawn { try? service.serve(&server) }.release()
+  let dispatcher = try IPCDispatcher()
+  let tree = NodeTree(dispatcher: dispatcher)
+  tree.text("status", read: { status.text.withLock { $0 } })
+  try tree.serve(endpoint)
+  _ = try Thread.spawn { dispatcher.run() }.release()
 }
 
 enum StatusReport {

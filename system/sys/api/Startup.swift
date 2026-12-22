@@ -16,6 +16,8 @@ public enum HandleType {
     /// A device the bus manager handed over (pci(3)): each with its argument the index in `names` of the device's description; a BAR's
     /// window with that index << 3 | the BAR's number.
     public static let pciConfig: UInt32 = 10, pciBar: UInt32 = 11, pciLine: UInt32 = 12, pciStream: UInt32 = 13, framebuffer: UInt32 = 14
+    /// Node's: a mount's forwarder, the end to serve the program's own tree on, and the session's board.
+    public static let nsReconnect: UInt32 = 15, export: UInt32 = 16, srvBoard: UInt32 = 17
     public static func info(_ type: UInt32, _ argument: UInt32 = 0) -> UInt32 { type & 0xffff | argument << 16 }
 }
 
@@ -89,7 +91,10 @@ public final class Startup: @unchecked Sendable {
     var entries: [UInt32] = []
     var raws: [UInt64] = []
 
-    init() {}
+    public init() {}
+
+    /// Moves `handle` in, to go with `info`.
+    public func add(_ handle: consuming Handle, info: UInt32) { entries.append(info); raws.append(handle.release()) }
 
     nonisolated(unsafe) static var read: Startup? = nil
     /// The block `run` read; empty before it ran.

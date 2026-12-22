@@ -380,13 +380,13 @@ public final class Session {
   @discardableResult
   public func open(_ ns: Namespace, _ app: any App, width: Int32, height: Int32, at place: (x: Int32, y: Int32)? = nil,
                    desktop: Bool = false, panel: Bool = false) throws -> KitWindow {
-    guard let cap = try? ns.connect("/svc/windows/compositor"), let session = try? IPCSession.attach(to: cap) else { throw SessionError.noCompositor }
-    var compositor = RadharcIPC.CompositorClient(session: session)
+    guard let cap = try? ns.connect("/svc/windows/compositor") else { throw SessionError.noCompositor }
+    var compositor = RadharcIPC.CompositorClient(channel: cap)
     guard let opened = try? compositor.open(title: app.title, width: UInt32(width), height: UInt32(height)) else { throw SessionError.noWindow }
     var wcap: Handle?, input: Handle?, bell: Handle?
     let first = opened.take(window: &wcap, input: &input, doorbell: &bell)
-    guard let wc = wcap, let wsession = try? IPCSession.attach(to: wc), let inputMemory = input else { throw SessionError.noWindow }
-    var client = RadharcIPC.WindowClient(session: wsession)
+    guard let wc = wcap, let inputMemory = input else { throw SessionError.noWindow }
+    var client = RadharcIPC.WindowClient(channel: wc)
     loadFonts(ns)
     guard let mapping = try? Mapping(inputMemory, length: UInt64(WindowInput.memoryBytes)),
       let c = unsafe InputConsumer(attaching: unsafe mapping.address, size: WindowInput.size)
@@ -510,8 +510,8 @@ public final class Session {
     else { return false }
     var pcap: Handle?, input: Handle?, bell: Handle?
     let first = opened.take(window: &pcap, input: &input, doorbell: &bell)
-    guard let pc = pcap, let psession = try? IPCSession.attach(to: pc), let inputMemory = input else { return false }
-    var client = RadharcIPC.WindowClient(session: psession)
+    guard let pc = pcap, let inputMemory = input else { return false }
+    var client = RadharcIPC.WindowClient(channel: pc)
     guard let mapping = try? Mapping(inputMemory, length: UInt64(WindowInput.memoryBytes)),
       let consumer = unsafe InputConsumer(attaching: unsafe mapping.address, size: WindowInput.size)
     else { return false }

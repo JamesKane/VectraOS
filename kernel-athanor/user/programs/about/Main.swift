@@ -12,14 +12,7 @@ import Sys
 
 func run(_ startup: UInt64) throws -> UInt64 {
   let started = try Startup.run(at: startup)
-  let ns = Namespace()
-  var i = 0
-  while i < started.names.count {
-    if let h = started.take(HandleType.nsDir, argument: UInt32(i)) {
-      try ns.mount(h, at: started.names[i])
-    }
-    i += 1
-  }
+  let ns = Namespace.process ?? Namespace()
   let session = try Session()
   session.appName = "About"
   let app = About()

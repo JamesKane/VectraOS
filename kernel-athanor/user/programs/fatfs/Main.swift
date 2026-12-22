@@ -69,7 +69,7 @@ func run(_ started: Startup) throws(Status) -> UInt64 {
     }
     guard !path.isEmpty else { Log.write("athanor: fatfs: usage: fatfs [--read-only] PARTITION\n"); return 1 }
     guard let endpoint = started.take(HandleType.user0) else { return 3 }
-    let ns = Namespace(started)
+    let ns = Namespace.process ?? Namespace()
     if path == "--boot" {
         // The installed system's ESP: the FAT32 partition that holds croi/bootfs.img, found in the disks blkd serves (the first one if two do).
         var found = ""
