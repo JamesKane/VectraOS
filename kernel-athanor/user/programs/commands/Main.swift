@@ -106,19 +106,19 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
     case "start":
         for a in args { do throws(Errno) { try FDIO.tell("/svc/launcher/ctl", Array(("start " + a).utf8)) } catch { fail(a, error) } }
     case "reboot", "poweroff":
-        do throws(Errno) { try FDIO.tell("/svc/launcher/ctl", Array((name == "reboot" ? "reboot" : "off").utf8)) } catch { fail("/svc/launcher/ctl", error) }
+        do throws(Errno) { try FDIO.tell("/svc/machine/ctl", Array(name.utf8)) } catch { fail("/svc/machine/ctl", error) }
     case "warmboot":                                            // warmboot [KERNEL BOOTFS [OPTION ...]]: `-` for a file is this boot image's own
         var line = "warmboot"
         var at = 0
         let kernelPath = args.count > 0 ? args[0] : "-", bootfsPath = args.count > 1 ? args[1] : "-"
         do throws(Errno) {
-            if kernelPath != "-" { try FDIO.tell("/svc/launcher/warm/kernel", try contents(absolute(kernelPath, pwd))) }
-            if bootfsPath != "-" { try FDIO.tell("/svc/launcher/warm/bootfs", try contents(absolute(bootfsPath, pwd))) }
-        } catch { fail("/svc/launcher/warm", error) }
+            if kernelPath != "-" { try FDIO.tell("/svc/machine/warm/kernel", try contents(absolute(kernelPath, pwd))) }
+            if bootfsPath != "-" { try FDIO.tell("/svc/machine/warm/bootfs", try contents(absolute(bootfsPath, pwd))) }
+        } catch { fail("/svc/machine/warm", error) }
         at = 2
         while at < args.count { line += " " + args[at]; at += 1 }
         say("warmboot: handing over")
-        do throws(Errno) { try FDIO.tell("/svc/launcher/ctl", Array(line.utf8)) } catch { fail("/svc/launcher/ctl", error) }
+        do throws(Errno) { try FDIO.tell("/svc/machine/ctl", Array(line.utf8)) } catch { fail("/svc/machine/ctl", error) }
     case "log":
         do throws(Errno) {
             let fd = try FDIO.open("/mnt/console/kprint", flags: OpenFlags.readOnly).get()

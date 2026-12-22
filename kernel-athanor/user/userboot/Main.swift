@@ -512,7 +512,7 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64) {
     log("athanor: userboot: debug stopped a thread, read and wrote its memory, and resumed it\n")
     _ = sys(Call.domainKill, spinner.domain, 0x55)
     if exitCode(of: spinner.domain) != 0x55 { die(0x910d, domain) }
-    // The desktop runs under the launcher: manifests in bootfs name each service and what it is given (programs/launcher).
+    // The desktop runs under the launcher: manifests in bootfs name each service and what it is given (system/launch).
     let (lnChild, whyLn) = spawn("athanor/launcher", me: domain, sched: sched.r1, faults: ep.r1, authority: 7)
     if whyLn != 0 { die(whyLn + 350, domain) }
     let lnBoot = sys(Call.capCopy, bootfs, (1 << 8) | rightGrant, lnChild.domain)

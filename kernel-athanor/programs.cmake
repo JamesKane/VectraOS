@@ -18,7 +18,7 @@ file(GLOB _builtins ${PROJECT_SOURCE_DIR}/.cache/toolchain/out/lib/clang/*/lib/$
 if(_builtins)
   croi_user_program(${_programs}/floor-hello PIE SOURCES ${PROJECT_SOURCE_DIR}/user/tier1/floor-hello.c LIBS ${_builtins})
   list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/floor-hello)
-  list(APPEND ATHANOR_PROGRAM_ENTRIES bin/floor-hello=${_programs}/floor-hello athanor/manifests/floor-hello=${CMAKE_CURRENT_LIST_DIR}/manifests-test/floor-hello)
+  list(APPEND ATHANOR_PROGRAM_ENTRIES bin/floor-hello=${_programs}/floor-hello etc/manifests/floor-hello.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/floor-hello)
 endif()
 # The suites of the floor and the libc (user/test/swift). Their long double checks need the builtins too.
 if(_builtins)
@@ -28,14 +28,14 @@ if(_builtins)
           ${_suites}/FutexSuite.swift ${_suites}/TimeSuite.swift ${_suites}/LibcSuite.swift ${_suites}/LibcReviewSuite.swift
     LIBS ${_builtins})
   list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/floortest)
-  list(APPEND ATHANOR_PROGRAM_ENTRIES bin/floortest=${_programs}/floortest athanor/manifests/floortest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/floortest)
+  list(APPEND ATHANOR_PROGRAM_ENTRIES bin/floortest=${_programs}/floortest etc/manifests/floortest.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/floortest)
 endif()
 # A thread's floating-point registers, amd64's.
 if(CROI_ARCH STREQUAL "amd64")
   set(_suites ${PROJECT_SOURCE_DIR}/user/test/swift)
   croi_user_program(${_programs}/fptest PIE SOURCES ${_suites}/FpSuite.c SWIFT ${_suites}/FpTest.swift ${_suites}/Check.swift ${_suites}/FpSuite.swift)
   list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/fptest)
-  list(APPEND ATHANOR_PROGRAM_ENTRIES bin/fptest=${_programs}/fptest athanor/manifests/fptest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/fptest)
+  list(APPEND ATHANOR_PROGRAM_ENTRIES bin/fptest=${_programs}/fptest etc/manifests/fptest.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/fptest)
 endif()
 # Two programs and the two libraries they are linked with (D124); linkedshare runs as two services, which share their code.
 set(_linked ${PROJECT_SOURCE_DIR}/user/test/linked)
@@ -46,13 +46,13 @@ croi_user_program(${_programs}/linkedshare PIE SWIFT ${_linked}/Shared.swift ${P
                   NEEDS ${_programs}/libfirst.so ${_programs}/libsecond.so)
 list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/linked-test ${_programs}/linkedshare ${_programs}/libfirst.so ${_programs}/libsecond.so)
 list(APPEND ATHANOR_PROGRAM_ENTRIES bin/linked-test=${_programs}/linked-test lib/libfirst.so=${_programs}/libfirst.so
-     lib/libsecond.so=${_programs}/libsecond.so athanor/manifests/linked-test=${CMAKE_CURRENT_LIST_DIR}/manifests-test/linked-test
-     bin/linkedshare=${_programs}/linkedshare athanor/manifests/linked-first=${CMAKE_CURRENT_LIST_DIR}/manifests-test/linked-first
-     athanor/manifests/linked-second=${CMAKE_CURRENT_LIST_DIR}/manifests-test/linked-second)
+     lib/libsecond.so=${_programs}/libsecond.so etc/manifests/linked-test.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/linked-test
+     bin/linkedshare=${_programs}/linkedshare etc/manifests/linked-first.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/linked-first
+     etc/manifests/linked-second.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/linked-second)
 
 # The floor variant: the base system's kernel, userboot and its tests, and a launch of these programs alone.
 set(ATHANOR_FLOOR_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
-list(FILTER ATHANOR_FLOOR_ENTRIES EXCLUDE REGEX "^athanor/manifests/|^lib/(fonts|theme)/")
+list(FILTER ATHANOR_FLOOR_ENTRIES EXCLUDE REGEX "^(athanor|etc)/manifests/|^lib/(fonts|theme)/")
 list(APPEND ATHANOR_FLOOR_ENTRIES ${ATHANOR_PROGRAM_ENTRIES})
 file(GLOB _floor_manifests CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/manifests-test/*)
 athanor_variant(floor ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_FLOOR_ENTRIES}" ${ATHANOR_PROGRAM_FILES} ${_floor_manifests})

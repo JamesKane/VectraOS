@@ -1,7 +1,7 @@
 page reboot 8
 summary restart, turn off, or warm-boot the machine
 names reboot poweroff warmboot
-src kernel-athanor/user/programs/commands/Main.swift kernel-athanor/user/programs/launcher/Main.swift kernel-athanor/kernel/core/WarmBoot.swift kernel-athanor/kernel/core/Hardware.swift kernel-athanor/kernel/src/WarmStop.swift kernel-athanor/kernel/src-amd64/WarmStop.swift
+src kernel-athanor/user/programs/commands/Main.swift system/launch/native/Power.swift kernel-athanor/kernel/core/WarmBoot.swift kernel-athanor/kernel/core/Hardware.swift kernel-athanor/kernel/src/WarmStop.swift kernel-athanor/kernel/src-amd64/WarmStop.swift
 keys reboot poweroff shutdown power acpi s5 warmboot warm boot kexec kernel
 
 # SYNOPSIS
@@ -16,8 +16,8 @@ warmboot [kernel bootfs [option ...]]
 
 `reboot` restarts the machine, and `poweroff` turns it off.
 `warmboot` replaces the running kernel and boot image with others, without the firmware: <kernel> is a kernel ELF and <bootfs> a bootfs image, in a cpu(8) session typically the dev machine's under `/mnt/term`, and `-` for either keeps this boot image's own (no arguments: both); the <option>s, if any, are the new boot's command line, and without them it has none.
-`reboot` and `poweroff` write their command to the launcher's `ctl` (launcher(8)): `reboot` or `off`.
-`warmboot` copies a file it is given to the launcher's `warm/kernel` or `warm/bootfs`, prints `warmboot: handing over`, and writes `warmboot` and the options to `ctl`.
+`reboot` and `poweroff` write their name to `/svc/machine/ctl` (launcher(4)).
+`warmboot` copies a file it is given to the machine's `warm/kernel` or `warm/bootfs`, prints `warmboot: handing over`, and writes `warmboot` and the options to `ctl`.
 
 The launcher ends every service, the last started first, and none restarts; nothing waits for a service to finish, so what the services hold in memory is lost, as in a power cut, and fs(4)'s volume keeps what it last committed.
 `reboot` and `poweroff` then ask firmware through a Trap made for the one function, and do not return when it works.
@@ -46,9 +46,9 @@ This boot image again, with a command line:
 
 # FILES
 
-: `/svc/launcher/ctl`
-  The commands, a line each: `reboot`, `off`, `warmboot [option ...]`.
-: `/svc/launcher/warm/kernel`, `/svc/launcher/warm/bootfs`
+: `/svc/machine/ctl`
+  The commands, a line each: `reboot`, `poweroff`, `warmboot [option ...]`.
+: `/svc/machine/warm/kernel`, `/svc/machine/warm/bootfs`
   The images the next warm boot takes instead of this boot image's, at most 64 MiB and 512 MiB; a write at offset 0 starts one over, and a warm boot (done or refused) empties both.
 
 # SEE ALSO
@@ -57,7 +57,7 @@ launcher(8), cpu(8), panic(7)
 
 # DIAGNOSTICS
 
-A write the launcher does not take fails, and the command says so, as `warmboot: /svc/launcher/warm: i/o error`.
+A write the launcher does not take fails, and the command says so, as `warmboot: /svc/machine/warm: i/o error`.
 The launcher's lines in the log (`athanor: launcher: ...`):
 `no hardware lease (status N)` or `no trap (status N)`: it could not reach firmware, and nothing was stopped;
 `firmware refused (status N)`: firmware said no after the services had ended;

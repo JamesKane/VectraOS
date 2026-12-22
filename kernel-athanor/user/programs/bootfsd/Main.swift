@@ -1,4 +1,4 @@
-// [BM] bootfsd: the boot image as a read-only Node tree: every file of the bootfs at its name (`athanor/cat`, `athanor/manifests/base-test`, ...),
+// [BM] bootfsd: the boot image as a read-only Node tree: every file of the bootfs at its name (`athanor/cat`, `etc/manifests/base-test.manifest`, ...),
 // directories for the slashes. Its endpoint arrives as `user0` and the image as its `bootfs` handle. A file's bytes are copied out of the image for
 // a read, the last one kept so reading it through is one copy.
 import IPC

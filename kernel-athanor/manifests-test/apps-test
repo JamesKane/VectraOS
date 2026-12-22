@@ -6,6 +6,6 @@ stack 64
 until
 mount /svc/windows radharc
 mount /data taisced create
-mount /svc/launcher launcher
+launcher
 mount /svc/deskbar deskbar
 mount /svc/notices notices

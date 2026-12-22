@@ -20,8 +20,8 @@ public final class EnvGroups: @unchecked Sendable {
   let lock = Lock()
   /// Groups with a channel open.
   var groups: [NodeTree] = []
-  /// Its thread (raw; 0 if not started).
-  var thread: UInt32 = 0
+  /// Its thread, once started.
+  var thread: Worker?
   /// What `use env` grants: `new`.
   public let tree: NodeTree
 
@@ -36,19 +36,19 @@ public final class EnvGroups: @unchecked Sendable {
   /// Serves its groups on a thread of its own, until `stop`.
   public func start() throws(Status) {
     let d = dispatcher
-    let thread = try Thread.spawn { _ = try? d.run() }.release()
+    let thread = try Worker { _ = try? d.run() }
     lock.withLock { self.thread = thread }
   }
 
   /// Ends the thread that serves the groups.
   public func stop() {
-    let thread = lock.withLock { () -> UInt32 in
-      defer { self.thread = 0 }
+    let thread = lock.withLock { () -> Worker? in
+      defer { self.thread = nil }
       return self.thread
     }
-    guard thread != 0 else { return }
+    guard let thread else { return }
     dispatcher.stop()
-    try? Thread.join(Handle(raw: thread))
+    thread.join()
     dispatcher.removeAll()
   }
 
@@ -74,8 +74,15 @@ public final class EnvGroups: @unchecked Sendable {
 
   /// A channel to a new group holding `variables`, for a service's /env.
   public func channel(_ variables: [(name: String, elements: [String])]) throws(Status) -> Handle {
-    let ends = try Channel.create()
+    let ends = try dispatcher.pair()
     try make(variables).serve(ends.b)
+    return ends.a
+  }
+
+  /// A channel to what `use env` grants.
+  func channel() throws(Status) -> Handle {
+    let ends = try dispatcher.pair()
+    try tree.serve(ends.b)
     return ends.a
   }
 

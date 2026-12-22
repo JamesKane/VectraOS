@@ -4,7 +4,7 @@ program athanor/rc
 arg -c
 arg reboot
 stack 64
-authority 3
 until
-bootfs
-mount /svc/launcher launcher
+programs
+launcher
+machine

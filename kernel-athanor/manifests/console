@@ -3,5 +3,5 @@ service console
 program athanor/console
 export
 stack 64
-log
+debuglog
 mount /svc/windows radharc

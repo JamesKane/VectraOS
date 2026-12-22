@@ -2,7 +2,6 @@
 service blkd
 program athanor/blkd
 export
-authority 1
 # Every virtio disk and NVMe controller, handed over by the launcher (pci(3)).
 device 1af4:1042 1af4:1001 class=010802
 stack 128
