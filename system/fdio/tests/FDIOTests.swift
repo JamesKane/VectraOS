@@ -142,10 +142,16 @@ struct FDIOTests {
     try FDIO.tell("/svc/t/box/whole", [9])
     let told = try FDIO.contents("/svc/t/box/whole")
     #expect(told.count == bytes.count + 2 && told.first == 9)
+    try FDIO.write("/svc/t/box/whole", [3])
+    let again = try FDIO.contents("/svc/t/box/whole")
+    #expect(again == [3])
     let names = try FDIO.names(in: "/svc/t/box")
     #expect(names.sorted() == ["inner", "whole"])
     #expect(FDIO.isDirectory("/svc/t/box") && !FDIO.isDirectory("/svc/t/status"))
     #expect(FDIO.exists("/svc/t/status") && !FDIO.exists("/svc/t/none"))
+    // Nothing serves /svc: it is there for what is mounted below it.
+    let above = try FDIO.names(in: "/svc")
+    #expect(above == ["t"] && FDIO.isDirectory("/svc") && !FDIO.exists("/sv"))
     #expect(throws: Errno.noEntry) { try FDIO.contents("/svc/t/none") }
     #expect(throws: Errno.noEntry) { try FDIO.tell("/svc/t/none", [1]) }
   }
@@ -159,10 +165,11 @@ struct FDIOTests {
     #expect(failure(FDIO.open("/svc/t/box/x", flags: OpenFlags.accessMode)) == Errno.invalid)
     #expect(failure(FDIO.open("/svc/t/missing/x", flags: OpenFlags.writeOnly | OpenFlags.create)) == Errno.noEntry)
     #expect(failure(FDIO.status("/elsewhere")) == Errno.noEntry)
-    // What needs the fs protocol: a NodeTree doesn't speak it.
+    // A server that speaks only Node resizes by its wstat.
     let fd = try #require(value(FDIO.open("/svc/t/box/f", flags: OpenFlags.readWrite | OpenFlags.create)))
     #expect(write(fd, [1, 2, 3]) == 3)
-    #expect(failure(FDIO.truncate(fd, to: 1)) != nil)
+    #expect(value(FDIO.truncate(fd, to: 1)) != nil)
+    #expect(value(FDIO.status(fd))?.size == 1)
     _ = FDIO.close(fd)
   }
 

@@ -510,7 +510,7 @@ struct NineSession: NodeIPC.NodeHandler {
     mutating func memory(executable: Bool) throws(NodeIPC.NodeError) -> NodeIPC.Memory { throw .unsupported }
     mutating func wstat(_ change: NodeIPC.Wstat) throws(NodeIPC.NodeError) { throw .unsupported }
     mutating func openAhead(_ ops: [NodeIPC.Op], max: UInt32) -> NodeIPC.Ahead {
-        NodeIPC.Ahead(results: [], failure: NodeIPC.Failure(index: 0, code: NodeIPC.NodeError.unsupported.rawValue), node: nil, data: nil)
+        NodeIPC.Ahead(batch(ops, open: true))                                                // no bytes come ahead
     }
     mutating func openFid(_ ops: [NodeIPC.Op], fid: UInt32, ahead: UInt32, clunk: [UInt32]) throws(NodeIPC.NodeError) -> NodeIPC.Ahead { throw .unsupported }
     mutating func fidBatch(_ fid: UInt32, _ ops: [NodeIPC.Op], open: Bool, clunk: [UInt32]) throws(NodeIPC.NodeError) -> NodeIPC.Reply { throw .unsupported }

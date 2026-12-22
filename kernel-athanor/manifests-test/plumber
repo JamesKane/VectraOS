@@ -3,4 +3,4 @@ service plumber
 program athanor/plumber
 export
 stack 64
-mount /data taisced
+mount /data taisced create

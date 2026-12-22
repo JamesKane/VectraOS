@@ -219,7 +219,7 @@ func run() throws {
 
     // FDIO's descriptors and whole files.
     let paths = Namespace()
-    try paths.mount(fdio, at: "/r")
+    try paths.mount(fdio, at: "/r", create: true)
     FDIO.install(paths)
     do throws(Errno) {
         check("a long file read through a descriptor is all there", try FDIO.contents("/r/image") == image)

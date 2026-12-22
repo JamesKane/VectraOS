@@ -56,4 +56,3 @@ public enum ProgramConsole {
   public static func write(_ text: String) { write(Array(text.utf8)) }
 }
 #endif
-

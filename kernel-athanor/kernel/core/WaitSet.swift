@@ -6,6 +6,8 @@
 //
 // Locks: the source's, then the set's (a source posts under its own lock). A set that ends walks its registrations and takes each
 // source's lock alone, so it never holds the set's while it waits for a source's: nothing posts to a set once its last pin is gone.
+// A post pins the set, and its pin may be the last one, taken or refused, so the poster gives it back (`told`) only after it has dropped
+// its own lock.
 // A poster wakes the waiter by RESTARTING its call (the saved pc moves back over the `svc`): the waiter drains for itself, in its own
 // context, where its buffer can be written; the poster never touches a user page under the locks.
 //
@@ -79,15 +81,33 @@ enum WaitSets {
         return w
     }
 
-    /// A source posts `bits` to the registration its watcher entry `(e0, e1)` names (its own lock held).
-    static func post(_ e0: UInt64, _ e1: UInt64, bits: UInt64) { deliver(e0, e1, bits: bits, dead: false) }
-    static func postDead(_ e0: UInt64, _ e1: UInt64) { deliver(e0, e1, bits: 0, dead: true) }
+    /// The sets a source has posted to, or tried to, each with a pin still counted (its index + 1; 0 none). The source gives this to `told` once its lock is dropped.
+    struct Told { fileprivate var sets = InlineArray<8, UInt64>(repeating: 0) }
 
-    private static func deliver(_ e0: UInt64, _ e1: UInt64, bits: UInt64, dead: Bool) {
-        guard e0 != 0 else { return }
+    /// Gives back the pins of a post. The caller holds no source's lock: a set that ended meanwhile ends here (`close`), and that takes the
+    /// lock of every source it watches, the poster's too.
+    static func told(_ t: Told) {
+        var i = 0
+        while i < Int(maxWatchers) { if t.sets[i] != 0 { Arena.unpin(Kernel.arena(.waitSet), t.sets[i] - 1) }; i += 1 }
+    }
+
+    /// A source posts `bits` to each of its watchers (its own lock held).
+    static func post(_ src: UInt64, from: UInt64 = watchersFrom, bits: UInt64) -> Told {
+        var t = Told(), i: UInt64 = 0
+        while i < maxWatchers {
+            t.sets[Int(i)] = deliver(Crucible.readWord(src + (from + i * 2) * 8), Crucible.readWord(src + (from + i * 2 + 1) * 8), bits: bits, dead: false)
+            i += 1
+        }
+        return t
+    }
+
+    /// Posts to the registration the watcher entry `(e0, e1)` names, if its set is alive. The pin stays counted either way: the set's index + 1,
+    /// or 0 for no entry.
+    private static func deliver(_ e0: UInt64, _ e1: UInt64, bits: UInt64, dead: Bool) -> UInt64 {
+        guard e0 != 0 else { return 0 }
         let slot = (e0 - 1) & 0xff, setIndex = (e0 - 1) >> 8
         let base = Kernel.arena(.waitSet)
-        guard case .pinned = Arena.pin(base, setIndex, generation: e1) else { return }
+        guard case .pinned = Arena.countPin(base, setIndex, generation: e1) else { return setIndex + 1 }
         let s = Arena.data(base, setIndex)
         lock(s)
         let r = reg(s, slot)
@@ -100,7 +120,7 @@ enum WaitSets {
         }
         unlock(s)
         if waiter != 0 { _ = Scheduler.wake(waiter) }
-        Arena.unpin(base, setIndex)
+        return setIndex + 1
     }
 
     // MARK: a source's watcher entries (the caller holds the source's lock)
@@ -115,15 +135,16 @@ enum WaitSets {
         while i < maxWatchers { if Crucible.readWord(src + (from + i * 2) * 8) == (setIndex << 8 | slot) + 1 { return i }; i += 1 }
         return nil
     }
-    /// Each watcher of `src` is told it is gone (the source's part 2).
-    static func sourceEnds(_ src: UInt64, from: UInt64 = watchersFrom) {
-        var i: UInt64 = 0
+    /// Each watcher of `src` is told it is gone (the source's part 2, its lock held; `told` after it).
+    static func sourceEnds(_ src: UInt64, from: UInt64 = watchersFrom) -> Told {
+        var t = Told(), i: UInt64 = 0
         while i < maxWatchers {
             let e0 = Crucible.readWord(src + (from + i * 2) * 8), e1 = Crucible.readWord(src + (from + i * 2 + 1) * 8)
             Crucible.writeWord(src + (from + i * 2) * 8, 0)
-            if e0 != 0 { postDead(e0, e1) }
+            t.sets[Int(i)] = deliver(e0, e1, bits: 0, dead: true)
             i += 1
         }
+        return t
     }
     /// The bits a source has set that `mask` asks for (its lock held): what a new watch is shown.
     private static func current(_ kind: Kind, _ rec: UInt64, _ mask: UInt64) -> UInt64 {

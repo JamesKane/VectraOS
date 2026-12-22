@@ -57,7 +57,7 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
         var watcher = try ns.open("/svc/ctl")
         _ = try? watcher.watch()
         guard ns.writeText("/svc/ctl", "seen") else { return 59 }
-        let event = try watcher.nextEvent(deadline: Clock.monotonic() + 1_000_000_000_000)
+        let event = try watcher.nextEvent(deadline: Clock.monotonic() + 30_000_000_000)
         guard case .changed(let change) = event, change.kind == .modified else { return 60 }
         let blob = try ns.memory("/etc/blob", executable: false)
         guard blob.size == 11 else { return 61 }

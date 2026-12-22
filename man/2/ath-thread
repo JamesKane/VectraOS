@@ -50,6 +50,8 @@ The thread handle has START, INSPECT, DEBUG, MANAGE (`sched` BIND), GRANT and DE
 The kernel loads `tls` into the user thread pointer whenever the thread runs.
 `thread_start` starts it (the handle needs START).
 `thread_exit` ends the calling thread with a code and does not return.
+A thread ends by itself, or with the domain it runs in.
+When the domain that made it ends first, every handle to the thread and to a scheduling context that domain made answers `ATH_REVOKED`, and the thread runs on under that context.
 `thread_info` returns the thread's state and exit code.
 
 # SEE ALSO

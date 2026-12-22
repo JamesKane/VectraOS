@@ -5,7 +5,9 @@
 //
 // Words: 0 kind, 1 priority, 2 quantum (ticks), 3 budget per period (0 = unlimited), 4 period, 5 remaining (a signed count the
 // cores take slices from), 6 refill time (nanoseconds; 0 until the first run starts the first period), 7 throttles, 8 the lock of
-// `configure` (alone: it serializes reconfigurations of one context, and is taken before a core's lock, never under one).
+// `configure` (alone: it serializes reconfigurations of one context, and is taken before a core's lock, never under one), 9 the references:
+// one of its arena slot's (or of the kernel that made it), one of each thread bound to it, one of each slice taken from it. The frame goes at
+// the last: the domain that made a context can end while a thread of another still runs on it, or a killed one has its slice to give back.
 // The refill is lazy: the first core to begin a run at or after the refill time makes the budget whole and starts the next period.
 // A thread throttled meanwhile waits on a deadline at the refill time, which releases it (core/Deadlines.swift). The deadline queue
 // has no capacity, so a throttled thread always waits for its refill and a context never overruns its budget by more than a slice.
@@ -16,7 +18,7 @@ enum SchedKind: UInt64 { case fixed = 0, timeshare = 1 }
 enum SchedContext {
     static let levels: UInt64 = 256
     private static let wKind: UInt64 = 0, wPriority: UInt64 = 1, wQuantum: UInt64 = 2, wBudget: UInt64 = 3, wPeriod: UInt64 = 4
-    private static let wRemaining: UInt64 = 5, wRefill: UInt64 = 6, wThrottles: UInt64 = 7, wLock: UInt64 = 8
+    private static let wRemaining: UInt64 = 5, wRefill: UInt64 = 6, wThrottles: UInt64 = 7, wLock: UInt64 = 8, wReferences: UInt64 = 9
     static let maxTicks: UInt64 = 1 << 32
 
     static func valid(priority: UInt64, quantum: UInt64, budget: UInt64, period: UInt64) -> Bool {
@@ -29,9 +31,11 @@ enum SchedContext {
         Crucible.writeWord(rec + wKind * 8, kind.rawValue); Crucible.writeWord(rec + wPriority * 8, priority)
         Crucible.writeWord(rec + wQuantum * 8, quantum); Crucible.writeWord(rec + wBudget * 8, budget)
         Crucible.writeWord(rec + wPeriod * 8, period); Crucible.writeWord(rec + wRemaining * 8, budget)
+        Crucible.writeWord(rec + wReferences * 8, 1)
         return rec
     }
-    static func release(_ rec: UInt64) { FrameTable.free(rec) }
+    static func retain(_ rec: UInt64) { _ = unsafe CoreWorld.fetchAdd(word(rec, wReferences), 1, .relaxed) }
+    static func release(_ rec: UInt64) { if unsafe CoreWorld.fetchAdd(word(rec, wReferences), UInt64.max, .acqRel) == 1 { FrameTable.free(rec) } }
 
     static func priority(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wPriority * 8) }
     static func quantum(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wQuantum * 8) }

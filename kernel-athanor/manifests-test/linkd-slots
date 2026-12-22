@@ -11,4 +11,4 @@ bootfs
 mount /dev blkd
 mount /bootfs bootfsd
 mount /svc/launcher launcher
-mount /mnt/esp fatfs
+mount /mnt/esp fatfs create

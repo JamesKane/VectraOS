@@ -180,7 +180,7 @@ enum Kernel {
         count(32)
         Thread.setExit(t, code)
         Scheduler.leave(core, requeue: false, as: .exited, ticks: Thread.slice(t))
-        Crucible.activateBoot(); Threads.ended(t)
+        Threads.ended(t)
         return switchTo(core, frame: frame)
     }
 
@@ -197,7 +197,7 @@ extension Kernel {
             while i < Arena.capacity(base) {
                 if !Arena.isFree(base, i) {
                     let data = Arena.data(base, i)
-                    if k == .thread { Thread.setState(data, .exited) }          // a thread that ran is not freed by a scrub otherwise
+                    if k == .thread { Thread.setState(data, .exited); Arena.endHold(base, i, data: data) }       // a thread that ran is not freed otherwise
                     if k == .domain { Domain.reap(data) }
                     if let g = Arena.liveGeneration(base, i) { Arena.destroy(base, i, generation: g) }
                 }

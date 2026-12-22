@@ -5,7 +5,7 @@ import Node
 /// What the tree's closures share; all run on the dispatcher's thread.
 final class Shared: @unchecked Sendable {
     var value = "idle"
-    var changing: TreeNode? = nil, pipe: TreeNode? = nil
+    var ctl: TreeNode? = nil, changing: TreeNode? = nil, pipe: TreeNode? = nil
     var bytes: [UInt8] = []
     /// Reads that found the pipe empty, and times `state` was looked at: a client that waits for one of them knows a read is held.
     var waiting = 0, looked = 0
@@ -26,9 +26,10 @@ public func userMain(_ startup: UInt64, _ unused: UInt64) {
         tree.file("svc/status", Array("status: ok\n".utf8))
         tree.file("svc/big", [UInt8](repeating: 0x42, count: 40_000))
         tree.file("etc/motd", Array("welcome\n".utf8))
-        tree.text("svc/ctl", read: { state.value + "\n" }, write: { (text: String) throws(NodeError) in
+        state.ctl = tree.text("svc/ctl", read: { state.value + "\n" }, write: { (text: String) throws(NodeError) in
             if text.utf8.count > 16 { throw .invalid }
             state.value = text
+            if let n = state.ctl { tree.touch(n) }
             if let n = state.changing { tree.ready(n) }
         })
         state.changing = tree.changing("svc/state", { state.looked += 1; return state.value + "\n" })

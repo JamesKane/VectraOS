@@ -465,6 +465,7 @@ extension Syscall {
         CapTable.setCounting(Domain.capTable(rec), CapTable.counting(table))
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | killRight.bits | Rights.debug.bits)
         guard let h = CapTable.install(table, kind: .domain, index: made.index, objectGeneration: made.generation, rights: rights) else {
+            Domain.kill(rec, code: Kernel.killedExit)                      // no thread: reaped here, so the record goes with the slot
             Arena.destroy(arena(.domain), made.index, generation: made.generation)
             return SyscallResult(status: .noMemory)
         }

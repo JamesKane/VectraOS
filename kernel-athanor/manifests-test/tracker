@@ -5,6 +5,6 @@ program athanor/tracker
 arg test
 stack 256
 mount /svc/windows radharc
-mount /data taisced
+mount /data taisced create
 mount /svc/plumber plumber
 restart on-failure

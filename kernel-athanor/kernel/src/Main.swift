@@ -79,6 +79,15 @@ public func kernelMain(_ core: UInt64) {
 #endif
 }
 
+/// An exception taken while `kernelException` reported another (its stack was gone, say): one line that needs little, with the first one's cause.
+@_cdecl("kernel_exception_again")
+public func kernelExceptionAgain(_ vector: UInt64, _ esr: UInt64, _ elr: UInt64, _ far: UInt64, _ firstEsr: UInt64, _ firstElr: UInt64, _ firstFar: UInt64) {
+    putsRaw("\nathanor: PANIC: exception in a panic, first esr "); putHexRaw(firstEsr); putsRaw(" elr "); putHexRaw(firstElr); putsRaw(" far "); putHexRaw(firstFar)
+    putsRaw(", then vector "); putDecRaw(vector); putsRaw(" esr "); putHexRaw(esr); putsRaw(" elr "); putHexRaw(elr); putsRaw(" far "); putHexRaw(far)
+    putsRaw("\n")
+    arch_halt()
+}
+
 @_cdecl("kernel_exception")
 public func kernelException(_ vector: UInt64, _ esr: UInt64, _ elr: UInt64, _ far: UInt64, _ lr: UInt64, _ fp: UInt64) {
     putsRaw("\nathanor: PANIC: exception, vector "); putDecRaw(vector)

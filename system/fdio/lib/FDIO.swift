@@ -23,6 +23,15 @@ import Node
 import Fs
 import Sys
 
+extension Status {
+  /// What a call its server doesn't know is refused with.
+#if hasFeature(Embedded)
+  static var unknownMethod: Status { .unsupported }
+#else
+  static var unknownMethod: Status { .notSupported }
+#endif
+}
+
 /// An errno value fdio returns (Linux's numbers).
 public struct Errno: Error, Equatable, Sendable {
   public let code: Int32
@@ -231,6 +240,26 @@ final class Description: @unchecked Sendable {
     let r = body(&f)
     file = consume f
     return r
+  }
+
+  /// Its file cut or grown to `size`: fs's resize, or Node's wstat of a
+  /// server that speaks only Node.
+  func resize(_ size: UInt64) -> Result<Void, Errno> {
+    var known = true
+    let resized = channel { (f: inout FsIPC.FileClient) -> Result<Void, Errno> in
+      do throws(IPCError<FsIPC.FsError>) {
+        return .success(try f.resize(size))
+      } catch {
+        if case .transport(.unknownMethod) = error { known = false }
+        return .failure(Errno.of(error))
+      }
+    }
+    guard !known, let f = file.take() else { return resized }
+    var node = NodeIPC.NodeClient(channel: f.takeChannel())
+    var result = Result<Void, Errno>.success(())
+    do throws(NodeIPC.NodeClient.Failure) { try node.wstat(NodeIPC.Wstat(size: size)) } catch { result = .failure(Errno.of(error)) }
+    file = FsIPC.FileClient(channel: node.takeChannel())
+    return result
   }
 
   /// `ops` from its fid's node; nil if it has no fid.
@@ -630,13 +659,7 @@ public enum FDIO {
     }
     if flags & OpenFlags.truncate != 0 && access != OpenFlags.readOnly && !info.isDirectory && info.size > 0 {
       writing()
-      let cut = d.channel { (f: inout FsIPC.FileClient) -> Result<Void, Errno> in
-        do throws(IPCError<FsIPC.FsError>) {
-          return .success(try f.resize(0))
-        } catch {
-          return .failure(Errno.of(error))
-        }
-      }
+      let cut = d.resize(0)
       if case .failure(let e) = cut { return .failure(e) }
     }
     return add(d)
@@ -793,13 +816,7 @@ public enum FDIO {
     return d.lock.withLock {
       if case .failure(let e) = d.finish() { return .failure(e) }
       writing()
-      return d.channel { (f: inout FsIPC.FileClient) -> Result<Void, Errno> in
-        do throws(IPCError<FsIPC.FsError>) {
-          return .success(try f.resize(UInt64(size)))
-        } catch {
-          return .failure(Errno.of(error))
-        }
-      }
+      return d.resize(UInt64(size))
     }
   }
 
@@ -835,10 +852,14 @@ public enum FDIO {
 
   // MARK: Paths' calls
 
-  /// stat (and lstat: there are no symbolic links).
+  /// stat (and lstat: there are no symbolic links). A path nothing
+  /// serves with something mounted below it is a directory, as the
+  /// namespace lists it.
   public static func status(_ path: String) -> Result<FileStatus, Errno> {
     switch open(node: path) {
-    case .failure(let e): return .failure(e)
+    case .failure(let e):
+      guard e == Errno.noEntry, case .success(let (ns, p)) = resolve(path), ns.merges(p) else { return .failure(e) }
+      return .success(FileStatus(isDirectory: true, size: 0, modified: 0, id: 0))
     case .success(var c): return status(of: &c)
     }
   }

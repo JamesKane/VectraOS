@@ -1,7 +1,7 @@
 page blkd 4
 summary the virtio and NVMe disks, each as a file of bytes
 names blkd
-src kernel-athanor/user/programs/blkd/Main.swift kernel-athanor/user/virtioblk/VirtioBlk.swift kernel-athanor/user/nvme/Nvme.swift drivers/block/lib/GPT.swift
+src kernel-athanor/user/programs/blkd/Main.swift drivers/block/virtio-blk/lib/Disk.swift drivers/block/nvme/lib/Controller.swift drivers/block/lib/Disk.swift drivers/block/lib/GPT.swift drivers/block/lib/Deadline.swift
 keys disk block blkd virtio nvme sd data ctl flush sectors geometry part reread partition gpt readonly
 
 # SYNOPSIS
@@ -16,9 +16,10 @@ blkd
 # DESCRIPTION
 
 `blkd` is handed every virtio block device and every NVMe controller on the PCI bus by the launcher (its manifest's `device 1af4:1042 1af4:1001 class=010802`, pci(3)), and holds no other hardware; it serves each as an sd(3) directory of its tree, `sd0`, `sd1`, ...: the virtio disks first, then the NVMe disks, each in the order the bus lists them.
-An NVMe disk is its controller's first active namespace, driven as nvmeprobe(8) describes: one I/O queue pair, its completions on an MSI-X vector where the kernel gives one, else polled.
+An NVMe disk is its controller's first active namespace, driven as nvmeprobe(8) describes: one I/O queue pair, its completions on an MSI-X vector where the kernel gives one, else on its pin.
 An NVMe disk is read only unless its controller is QEMU's (vendor 1b36) and its serial is `athanor-scratch`: the disks of a board hold other systems, so nothing is ever written to them, and no admin command but those that identify the controller and make its queues is sent.
 A device is started when something first asks about it (reads its `ctl` or `data`), so a disk nobody names is never touched.
+Requests longer than 128 KiB are split. One a disk does not answer in 30 seconds (and a second more for each MiB outstanding) has an NVMe controller reset, and everything outstanding on it fails; a virtio disk is not reset, and the request waits.
 A program that needs a disk (taisced(4)) mounts the tree at `/dev` and holds no hardware of its own.
 
 : `data`
@@ -30,7 +31,7 @@ A program that needs a disk (taisced(4)) mounts the tree at `/dev` and holds no 
   It takes `flush`, which makes what was written and answered durable, and `reread`, which reads the partition table again, so that a table `disk`(1) wrote is served.
 : <partition>
   A file for each partition in use, ranged as `data` is, of the partition's size, so that a read or write past its end is refused.
-  It is named as its entry names it, with spaces and slashes as `_`; one with no name, or the name of another, `data` or `ctl` is `part` or the name followed by its place in the table, from 1.
+  It is named as its entry names it, with spaces as `_`; one with no name, or a name that can't be a file's, is `part` followed by its place in the table, from 1, and one with the name of another, `data` or `ctl` has that place after its name.
 
 # BUGS
 
@@ -38,4 +39,5 @@ The table is read when a disk's directory is first walked into or listed, and ag
 Only a GUID table is read; any other disk is one file.
 Only an NVMe controller's first active namespace is served.
 A write that is not whole sectors is refused, not completed by reading the rest.
-One request is on the disks at a time, all of them together: disks on one interrupt pin share its line, which a line allows one owner of, so a device of another program on that pin can not start (its first request answers `busy`).
+A program's request waits for the one before it to be answered: blkd serves its tree on one thread.
+A disk whose interrupt is a pin another program holds can not start.

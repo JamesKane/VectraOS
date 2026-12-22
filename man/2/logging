@@ -56,6 +56,7 @@ A longer line than a record holds (216 bytes) is split into records of the same 
 A process with a stdout ring (stdio(2)) has no severity per line: a ring carries bytes, so its `Log` lines go into it as `print`'s do, those below its level left out.
 `Log.level` is the level as a severity (`Log.Severity` has the values), `Log.enabled` asks whether a severity is written.
 `Log.write` writes bytes as they are, with no severity and no newline of its own, to the console in calls of at most 256 bytes (`log_write`, ath-log(2)); the domain needs the LOG authority.
+A longer text is cut at a line end where one fits, so lines of several programs do not run into each other; a single line over 256 bytes may be cut inside.
 Sys's other `Log` functions go the same way: a WARNING line starts `W> `, an ERROR line `E> `.
 `td_log_level`, `td_log_set_level`, `td_log_enabled` and `td_log_write` are the floor's functions under them, for C and for tier 1's programs: `td_log_write` writes one line of <n> bytes of <text> if its severity is enabled.
 

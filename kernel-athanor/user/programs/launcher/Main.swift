@@ -16,11 +16,11 @@ import Sys
 import Directives
 import IPC
 import Node
-import PCI
+import DevMgrPCI
 
 let known: [StaticString] = ["service", "program", "arg", "export", "mount", "authority", "stack", "restart", "bootfs", "log", "until", "app", "priority", "device", "framebuffer"]
 
-struct Mount { var path: String; var service: String; var line: Int }
+struct Mount { var path: String; var service: String; var create: Bool; var line: Int }
 
 struct Manifest {
     var file: String
@@ -69,7 +69,11 @@ func parse(_ bytes: [UInt8], file: String) throws(DirectiveError) -> Manifest {
         else if d.is("program") { try need(1); m.program = a[0] }
         else if d.is("arg") { m.args.append(Directives.join(a[...])) }
         else if d.is("export") { try need(0); m.exports = true }
-        else if d.is("mount") { try need(2); m.mounts.append(Mount(path: a[0], service: a[1], line: d.line)) }
+        else if d.is("mount") {
+            let create = a.count == 3 && same(a[2], "create")
+            if !create { try need(2) }
+            m.mounts.append(Mount(path: a[0], service: a[1], create: create, line: d.line))
+        }
         else if d.is("authority") { try need(1); guard let n = number(a[0]), n < 4 else { throw DirectiveError("\(file):\(d.line): authority is 0 to 3 (devices are handed over by 'device' and 'framebuffer')") }; m.authority = n }
         else if d.is("device") {
             if a.isEmpty { throw DirectiveError("\(file):\(d.line): 'device' takes VVVV:DDDD or class=CCSSPP") }
@@ -184,9 +188,9 @@ final class Launch {
                 served = try child.give(running[at].endpoint, rights: Rights.reply.bits | Rights.manage.bits)
             }
             for k in m.mounts {
-                if same(k.service, "launcher") { try mount(tree, k.path, &block, child); continue }
+                if same(k.service, "launcher") { try mount(tree, k, &block, child); continue }
                 guard let j = slot(k.service), running[j].endpoint != 0 else { say("\(m.file):\(k.line): '\(k.service)' exports no tree"); return 0xe012 }
-                try mount(running[j].endpoint, k.path, &block, child)
+                try mount(running[j].endpoint, k, &block, child)
             }
             if m.wantsBootfs { block.add(HandleType.bootfs, raw: try child.give(imageRaw, rights: (1 << 8) | Rights.grant.bits)) }
             if m.wantsLog && logRaw != 0 { block.add(HandleType.log, raw: try child.give(logRaw, rights: 1 << 8)) }
@@ -200,9 +204,9 @@ final class Launch {
         return 0
     }
 
-    /// The tree served at `endpoint` (kept here) at `path` in the namespace of `child`.
-    func mount(_ endpoint: UInt64, _ path: String, _ block: inout StartupBuilder, _ child: borrowing Spawned) throws(Status) {
-        block.mount(path, raw: try child.give(endpoint, rights: Rights.call.bits | Rights.grant.bits))
+    /// The tree served at `endpoint` (kept here) where `k` says in the namespace of `child`.
+    func mount(_ endpoint: UInt64, _ k: Mount, _ block: inout StartupBuilder, _ child: borrowing Spawned) throws(Status) {
+        block.mount(k.path, raw: try child.give(endpoint, rights: Rights.call.bits | Rights.grant.bits), create: k.create)
     }
 
     /// What running[at] was handed of the hardware comes back: its functions quiet, its lease severed (every window, line and stream of it).

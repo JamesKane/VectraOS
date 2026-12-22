@@ -6,4 +6,4 @@ arg --if-trial
 stack 128
 authority 3
 bootfs
-mount /mnt/esp fatfs
+mount /mnt/esp fatfs create

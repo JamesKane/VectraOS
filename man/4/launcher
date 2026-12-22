@@ -15,7 +15,7 @@ A service's manifest is a file of directives, one a line, a word and its argumen
 - `arg WORDS` adds one argument (the words joined by single spaces); the service's `argv[0]` is its name.
 - `export` makes an endpoint for the service, which it serves its tree on and which others mount.
   The launcher makes it once and keeps it, so what others hold stays valid across the service's restarts.
-- `mount PATH SERVICE` gives the service the tree another service exports, at PATH; `launcher` names the launcher's own tree.
+- `mount PATH SERVICE [create]` gives the service the tree another service exports, at PATH, with `create` for new files to be made at PATH itself; `launcher` names the launcher's own tree.
 - `authority N` (0 to 3) is the domain's authority: 1 log, 2 mint executable memory.
   No service is given the hardware authority: the launcher holds the root lease and hands each service only its own devices.
 - `device MATCH...` hands the service every PCI function a MATCH names, `VVVV:DDDD` (vendor and device, in hex) or `class=CCSSPP` (class, subclass and interface, in hex), as pci(3) describes: a window over its configuration space and each of its memory BARs, its stream, and its interrupt line.

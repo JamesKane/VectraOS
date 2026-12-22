@@ -65,3 +65,25 @@ private let modes: [Interrupt.Mode] = [.default, .edgeLow, .edgeHigh, .levelLow,
 @Test func aHostWithNoStepsEndsWithNoneRun() {
   #expect(HostShutdown().run().isEmpty)
 }
+
+/// The bus manager's description of a function reads back as it was
+/// written, among a program's other names.
+@Test func aGrantedFunctionReadsBack() {
+  var f = GrantedFunction(requester: 0x1_0208, vendor: 0x1AF4, device: 0x1042, classCode: 0x01_80_00)
+  f.bars = [GrantedFunction.Window(bar: 1, base: 0x1000_0000, size: 0x1000),
+            GrantedFunction.Window(bar: 4, base: 0x80_0000_0000, size: 0x4000)]
+  f.interrupt = .message(msix: true, vectors: 1, core: 3)
+  #expect(f.text == "pci 10208 id 1af4:1042 18000 bar 1 10000000 1000 bar 4 8000000000 4000 msix 1 3")
+  #expect(f.place == "02:1.0")
+  var g = GrantedFunction(requester: 0x18, vendor: 0x10EC, device: 0x8126, classCode: 0x02_00_00)
+  g.interrupt = .wired(number: 38, refusal: 7)
+  let all = GrantedFunction.all(["/dev", f.text, "framebuffer 0 0 1 1 1 bgr", g.text])
+  f.index = 1
+  g.index = 3
+  #expect(all == [f, g])
+}
+
+/// A line that is cut short, or isn't a function's, is none.
+@Test(arguments: ["", "pci", "pci 8", "pci 8 id 1af4 18000", "pci 8 id 1af4:1042", "pci 8 id 1af4:1042 18000 bar 1 10",
+                  "pci 8 id 1af4:1042 18000 bar 6 0 1000", "pci 8 id 1af4:1042 18000 msix 1", "pcix 8 id 1af4:1042 18000"])
+func aBadDescriptionIsNoFunction(_ text: String) { #expect(GrantedFunction(text: text) == nil) }

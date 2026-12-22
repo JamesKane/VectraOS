@@ -197,10 +197,13 @@ func w2(_ budget: UInt64, _ period: UInt64) -> UInt64 { budget | period << 32 }
 
 nonisolated(unsafe) var boundGate: UInt32 = 0
 nonisolated(unsafe) var boundDone: UInt32 = 0
+nonisolated(unsafe) var boundContext: UInt64 = 0
+/// Runs until its context has throttled it once. How long that takes is the machine's (a core that loses its time uses few slices); the limit
+/// is for a kernel that never throttles.
 func spinWhenLet(_ arg: UInt64) {
     while ath_load32(address(of: &boundGate)) == 0 { _ = sys(Call.addrWait, address(of: &boundGate), 0, 0, 0) }
-    let end = Clock.monotonic() + 20_000_000
-    while Clock.monotonic() < end {}
+    let end = Clock.monotonic() + 20_000_000_000
+    while Clock.monotonic() < end, sys(Call.sched, SchedOp.info, boundContext).r4 == 0 {}
     _ = ath_xchg32(address(of: &boundDone), 1)
     _ = sys(Call.addrWake, address(of: &boundDone), 1)
 }
@@ -251,6 +254,7 @@ func scheduling() {
     expect(sys(Call.sched, SchedOp.bind, t, t).status, S.badHandle, "BIND wants a SchedContext")
     expect(sys(Call.sched, SchedOp.bind, t, bindOnly.r1).status, S.ok, "BIND with the context's BIND alone")
     expect(sys(Call.sched, SchedOp.bind, t, budgeted.r1).status, S.ok, "BIND to the budgeted context")
+    boundContext = budgeted.r1
     _ = ath_xchg32(address(of: &boundGate), 1)
     _ = sys(Call.addrWake, address(of: &boundGate), 1)
     while ath_load32(address(of: &boundDone)) == 0 { _ = sys(Call.addrWait, address(of: &boundDone), 0, 0, 0) }

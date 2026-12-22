@@ -137,9 +137,12 @@ extension Status {
 #if hasFeature(Embedded)
   /// The service is gone, or this session with it: another connection may be had.
   var isLost: Bool { self == .revoked || self == .stale }
+  /// The call was refused before any server saw it.
+  var neverRan: Bool { self == .stale }
   static var badLayout: Status { .invalid }
 #else
   var isLost: Bool { self == .peerClosed }
+  var neverRan: Bool { false }
   static var badLayout: Status { .invalidArgs }
 #endif
 }
