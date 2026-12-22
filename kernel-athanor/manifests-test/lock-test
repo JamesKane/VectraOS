@@ -1,0 +1,9 @@
+# The lock screen's test: a wrong and the right password, Control-Alt-Delete, a minute without input, and Radharc killed while locked.
+service lock-test
+program lock-test
+stack 128
+until
+use windows
+grant windows manage
+launcher
+mount /data taisced create

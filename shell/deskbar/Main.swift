@@ -20,7 +20,7 @@
 // its menu is, in the screen's pixels, `running NAME N` an app, and `icon NAME own` or `cube` after it,
 // `button X Y W H VectraOS`, the menu's name, `item X Y W H LABEL` for each row of an open menu,
 // `desktop idle` or `active`, the gauges'
-// readings, and `wakeups N`, its loop's. With DESKBAR_TEST in its environment it logs each change.
+// readings, `wakeups N`, its loop's, and `sampler reading` or `parked`, the gauges' thread. With DESKBAR_TEST in its environment it logs each change.
 
 import DeskbarApp
 import IPC
@@ -48,6 +48,8 @@ final class Inbox: Sendable {
   let idle = Locked<Bool?>(nil)
   let capturing = Locked<[String]?>(nil)
   let settings = Locked(false)
+  /// Whether the gauges' thread takes readings; else it waits for someone to come.
+  let sampling = Locked(false)
   /// What `status` says, made by the main thread.
   let status = Locked("")
 }
@@ -77,7 +79,7 @@ final class Sampler: @unchecked Sendable {
   var active = false
   var on = true
 
-  init?(_ ns: Namespace, deliver: @escaping @Sendable (String?, String?, String) -> Void) {
+  init?(_ ns: Namespace, _ inbox: Inbox, deliver: @escaping @Sendable (String?, String?, String) -> Void) {
     guard let b = try? Counter.create() else { return nil }
     self.ns = ns
     self.deliver = deliver
@@ -88,6 +90,7 @@ final class Sampler: @unchecked Sendable {
       var ran: (busy: UInt64, at: Int64)?
       while true {
         let running = lock.withLock { active && on }
+        inbox.sampling.withLock { $0 = running }
         if !running {
           last = nil
           ran = nil
@@ -423,7 +426,7 @@ final class NativeHost: DeskbarHost {
       }
     }.release()
     // The gauges, while someone is at the desktop: the CPU's, and the GPU's share and the memory in use, sampled once a second.
-    let sampler = Sampler(ns) { cpu, gpu, memory in
+    let sampler = Sampler(ns, inbox) { cpu, gpu, memory in
       if let cpu { inbox.cpu.withLock { $0 = cpu } }
       if let gpu { inbox.gpu.withLock { $0 = gpu } }
       inbox.memory.withLock { $0 = memory }
@@ -469,7 +472,9 @@ final class NativeHost: DeskbarHost {
     if let export = start.export(), let dispatcher = try? IPCDispatcher() {
       let tree = NodeTree(dispatcher: dispatcher)
       let inbox = host.inbox
-      tree.text("status", read: { inbox.status.withLock { $0 } })
+      tree.text("status", read: {
+        inbox.status.withLock { $0 } + (inbox.sampling.withLock { $0 } ? "sampler reading\n" : "sampler parked\n")
+      })
       if (try? tree.serve(export)) != nil { _ = try? Thread.spawn { dispatcher.run() }.release() }
     }
     session.beforeFrame = { _ in host.refresh() }

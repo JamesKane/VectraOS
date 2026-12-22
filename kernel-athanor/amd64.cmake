@@ -116,6 +116,8 @@ find_program(ATHANOR_QEMU qemu-system-x86_64)
 # Programs in the form the system's have (cmake/CroiUser.cmake), and the floor variant that runs them.
 set(ATHANOR_KERNEL_IMAGE ${ATHANOR_ELF})
 include(${CMAKE_CURRENT_LIST_DIR}/programs.cmake)
+set(ATHANOR_DESKTOP_KERNEL ${ATHANOR_ELF})
+include(${CMAKE_CURRENT_LIST_DIR}/desktop-tests.cmake)
 if(ATHANOR_QEMU)
   set(_boot ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh)
   set(_env ATHANOR_ARCH=amd64)

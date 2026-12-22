@@ -55,7 +55,7 @@ func readMap(_ ns: Namespace) -> [(key: ChordKey, chord: String, action: String)
     // it: read it again): start again on it.
     let shown = map.map { $0.chord + "=" + $0.action }
     if let watch = Settings.watch(ns) {
-      let raw = watch.takeChannel().release()
+      let raw = watch.takeConnection().takeChannel().release()
       _ = try? Thread.spawn {
         var w = NodeIPC.NodeClient(channel: Handle(raw: raw))
         while let e = try? w.nextEvent() {

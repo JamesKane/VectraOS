@@ -16,16 +16,6 @@ import Radharc
 import Settings
 import Sys
 
-nonisolated(unsafe) var checks = 0
-nonisolated(unsafe) var failures = 0
-
-func check(_ ok: Bool, _ what: StaticString) {
-  checks += 1
-  if !ok {
-    failures += 1
-    print("workspaces-test: FAILED: \(what)")
-  }
-}
 
 /// Lines of a file, as bytes.
 func lines(_ ns: Namespace, _ path: String) -> [[UInt8]] {
@@ -44,14 +34,6 @@ func says(_ ns: Namespace, _ path: String, _ start: String) -> Bool {
   lines(ns, path).contains { $0.starts(with: Array(start.utf8)) }
 }
 
-func within(_ seconds: Int64, _ ok: () -> Bool) -> Bool {
-  let end = Clock.monotonic() + seconds * 1_000_000_000
-  while Clock.monotonic() < end {
-    if ok() { return true }
-    sleep(until: Clock.monotonic() + 50_000_000)
-  }
-  return ok()
-}
 
 /// `list`'s windows: id and content frame.
 func frames(_ ns: Namespace) -> [(id: Int, x: Int, y: Int, w: Int, h: Int)] {
@@ -103,7 +85,7 @@ func click(_ ns: Namespace, _ x: Int, _ y: Int) -> Bool {
   static func main() {
     let ns: Namespace
     do throws(NamespaceError) { ns = try Namespace(Startup.current) } catch {
-      print("workspaces-test: FAILED: no namespace")
+      Log.error("workspaces-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
     let status = "/svc/windows/status", spaces = "/svc/windows/workspaces"
@@ -225,7 +207,6 @@ func click(_ ns: Namespace, _ x: Int, _ y: Int) -> Bool {
     check(says(ns, status, "workspace 1 of 4"), "a chord revoked does nothing")
 
     _ = consume compositor
-    print("workspaces-test: \(checks - failures) of \(checks) checks passed")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    Process.exit(code: finish())
   }
 }

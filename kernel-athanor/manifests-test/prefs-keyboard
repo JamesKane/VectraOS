@@ -1,0 +1,9 @@
+# The Keyboard preferences as a plain service, so a test may read its tree.
+service prefs-keyboard
+program preferences
+env PREFS_AREA=Keyboard
+export
+stack 128
+use windows
+mount /data taisced create
+mount /lib/fonts bootfsd/lib/fonts

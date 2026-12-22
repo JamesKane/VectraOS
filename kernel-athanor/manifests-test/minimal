@@ -1,0 +1,8 @@
+# The SDK's reference app, which the Deskbar test starts. It is a `test`, so Deskbar's menu doesn't list it.
+service minimal
+program minimal
+stack 128
+use windows
+app Minimal
+test
+icon guide.icon

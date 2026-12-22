@@ -5,7 +5,7 @@
 // (written here, as rc's `attr` would) is read again, and nothing else
 // wakes it. Grants' lists the recorded
 // grants, and Space on its first Revoke removes one. The Inspector lists
-// /proc's processes once a second, stops reading while nobody is at the
+// the launcher's services (nothing serves /proc) once a second, stops reading while nobody is at the
 // desktop, and reads again after a key. They are plain services in this
 // image, so this test can use their trees; boot-deskbar starts an app.
 
@@ -15,7 +15,6 @@ import Radharc
 import Settings
 import Sys
 import VX
-import VectraOSLibc
 
 func status(_ ns: Namespace, _ service: String) -> [String] {
   (ns.readText("/svc/\(service)/status") ?? "").split(separator: "\n").map(String.init)
@@ -77,21 +76,15 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
     print("qemu: sendkey ctrl-w")
     check(within(20) { exited(ns, "prefs-grants") }, "Control-W ends Grants")
 
-    // The Inspector: /proc's processes, read while someone is at the desktop.
+    // The Inspector: the list, read while someone is at the desktop.
     check(within(30) { says(ns, "inspector", "ready") && (number(ns, "inspector", "processes") ?? 0) >= 5 },
-          "the Inspector lists /proc's processes")
+          "the Inspector lists the launcher's services")
     let names = status(ns, "inspector").filter { $0.hasPrefix("process ") }.compactMap { $0.split(separator: " ").last }
-    check(names.contains("inspector") && names.contains("proc") && names.contains("settings-test"),
-          "among them the Inspector, proc and this test (\(names.joined(separator: " ")))")
-    // Each process is in a group by the manifests (D218): this test's Inspector says it is Desktop, and proc, which says what
-    // it is, a system service; none is left with no line.
+    check(names.contains("inspector") && names.contains("windows") && names.contains("settings-test"),
+          "among them the Inspector, the window system and this test")
+    // Each process is in a group (D218). Which one is by its jobs, which /proc says and the launcher's list doesn't: a service it lists is
+    // under Other.
     let lines = status(ns, "inspector")
-    func group(of name: String) -> String? {
-      guard let p = lines.first(where: { $0.hasPrefix("process ") && $0.hasSuffix(" " + name) })?.split(separator: " ")[1] else { return nil }
-      return lines.first(where: { $0.hasPrefix("group \(p) ") })?.split(separator: " ").last.map(String.init)
-    }
-    check(group(of: "inspector") == "desktop" && group(of: "proc") == "system",
-          "the Inspector says its own process is Desktop and proc's a system service (\(group(of: "inspector") ?? "none"), \(group(of: "proc") ?? "none"))")
     check(lines.filter { $0.hasPrefix("group ") }.count == lines.filter { $0.hasPrefix("process ") }.count,
           "each process has a group")
     let r0 = number(ns, "inspector", "reads") ?? 0

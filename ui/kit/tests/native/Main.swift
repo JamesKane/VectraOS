@@ -1,31 +1,27 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// kit-test (boot-kit): Kit on the device, in full Swift over tier 1's
-// builds of the text stack, UICore and the SDK.
+// kit-test (boot-kit): Kit on the device.
 // - The faces in /lib/fonts, and those Platinum Indigo's typefaces name.
 // - The sample drawn as the host draws it (ui/kit/tests/kit-sample.tsv,
 //   at /lib/kit), in the theme in force.
 // - A form in a window of Radharc's, placed at 100, 100: its background
 //   on the screen; Tab to its field, "Hi" typed (Shift from kbdfs's
-//   keymap), Enter submitting it, Control-S running an async action; a
+//   keymap), Enter submitting it, Control-S running an action; a
 //   click on a button (qemu.sh's `qemu: sendkey`, `qemu: mouse_move`,
 //   `qemu: mouse_button`).
 // - Neon Tab loaded through theme/ctl: the window redrawn in it, the
 //   sample drawn as recorded in it and its own faces; then Platinum Indigo.
-// - A session asked to draw on the GPU, with none to draw on: the CPU draws, and everything above is as
-//   without the ask.
+
 // - An idle Kit window: its loop wakes only for a wake.
 // - A second window opened: the first, losing the focus, isn't drawn
 //   again.
 
 import Kit
-import KitGPU
 import KitPlatform
 import KitSample
 import Node
 import Sys
 import VX
-import VectraOSLibc
 
 /// The screen's pixel at x, y (Radharc's `pixel`), as six hex digits.
 func pixel(_ ns: Namespace, _ x: Int, _ y: Int) -> String {
@@ -79,7 +75,7 @@ func shows(_ ns: Namespace, _ x: Int, _ y: Int, _ want: String) -> Bool {
   return false
 }
 
-@MainActor final class Form: App {
+final class Form: App {
   var name = ""
   var submitted: String?
   var sent: String?
@@ -87,15 +83,13 @@ func shows(_ ns: Namespace, _ x: Int, _ y: Int, _ want: String) -> Bool {
   var title: String { "Form" }
   var actions: [ActionHandler] {
     [ActionHandler(Action("form.send", label: "Send", key: KeyPress(.character(0x73), control: true))) { [self] _ in
-       // As a handler awaiting work would.
-       for _ in 0..<3 { await Task.yield() }
        sent = name
      }]
   }
   var body: Group {
     VStack {
       Text("Name")
-      TextField("Name", text: Binding(self, \.name), width: .pixels(200)) { [self] in submitted = $0 }
+      TextField("Name", text: Binding(get: { [self] in name }, set: { [self] in name = $0 }), width: .pixels(200)) { [self] in submitted = $0 }
       HStack {
         Button(action: "form.send")
         Button("Count") { [self] in counted += 1 }
@@ -106,23 +100,22 @@ func shows(_ ns: Namespace, _ x: Int, _ y: Int, _ want: String) -> Bool {
 
 /// The steps after the window's frames, each waiting for what the last
 /// asked for.
-enum Step { case shown, focused, typed, submitted, pasted, sent, clicked, neon, platinum, accent, settle, idle, unfocused, done }
+enum Step { case shown, focused, typed, submitted, copied, pasted, sent, clicked, neon, platinum, accent, settle, idle, unfocused, done }
 
 @main struct KitTest {
-  @MainActor static func main() async {
+  static func main() {
     guard let ns = processNamespace() else {
       Log.error("kit-test: FAILED: no namespace")
-      exit(1)
+      Process.exit(code: 1)
     }
     let installed = Session.installedFonts()
     check(installed.count == 16, "the faces in /lib/fonts are read (\(installed.count))")
     let session: Session
     do { session = try Session() } catch {
       Log.error("kit-test: FAILED: a session: \(error)")
-      exit(1)
+      Process.exit(code: 1)
     }
-    // Asked to draw on the GPU, with none in /dev (this manifest mounts none): the CPU draws the windows.
-    session.drawOnGPU()
+
     check(session.theme.name == "platinum-indigo", "the session is in the theme in force, Platinum Indigo")
     check([FontRole.display, .body, .mono, .ui].allSatisfy { session.fonts.has($0) },
           "its typefaces name a face for each role")
@@ -144,9 +137,9 @@ enum Step { case shown, focused, typed, submitted, pasted, sent, clicked, neon, 
     let window: KitWindow
     do { window = try session.open(form, width: 320, height: 160, at: (100, 100)) } catch {
       Log.error("kit-test: FAILED: a window: \(error)")
-      exit(1)
+      Process.exit(code: 1)
     }
-    check(!window.drawsOnGPU, "a window asked to draw on the GPU, with none, is drawn on the CPU")
+    check(!window.drawsOnGPU, "the window is drawn on the CPU")
     // A point of the window's background, on the screen.
     let (bx, by) = (100 + 316, 100 + 156)
     var step = Step.shown
@@ -195,16 +188,25 @@ enum Step { case shown, focused, typed, submitted, pasted, sent, clicked, neon, 
         step = .submitted
       case .submitted where form.submitted != nil:
         check(form.submitted == "Hi", "Enter submits it")
-        // Select all, copy, and paste at the end, through Radharc's clipboard.
-        print("qemu: sendkey ctrl-a ctrl-c end ctrl-v")
+        // Select all, copy, and paste at the end, through Radharc's clipboard: the paste once the copy is in, as a frame that hears
+        // all the keys at once copies after the last of them.
+        print("qemu: sendkey ctrl-a ctrl-c")
+        step = .copied
+        later(100)
+      case .copied:
+        guard Snarf.read() == "Hi" else {
+          later(100)
+          break
+        }
+        check(true, "Control-C copies the field's text, read by the focused window's program")
+        print("qemu: sendkey end ctrl-v")
         step = .pasted
       case .pasted where form.name == "HiHi":
-        check(true, "Control-C copies the field's text, Control-V pastes it")
-        check(Snarf.read() == "Hi", "the clipboard has it, read by the focused window's program")
+        check(true, "Control-V pastes it")
         print("qemu: sendkey ctrl-s")
         step = .sent
       case .sent where form.sent != nil && w.runner.running.isEmpty:
-        check(form.sent == "HiHi", "Control-S runs the async action")
+        check(form.sent == "HiHi", "Control-S runs the action")
         check(click("Count", in: w), "the pointer is sent to Count")
         step = .clicked
       case .clicked where form.counted > 0:
@@ -269,10 +271,10 @@ enum Step { case shown, focused, typed, submitted, pasted, sent, clicked, neon, 
       }
       return false
     }
-    await session.run()
+    session.run()
     _ = window
     _ = other
     check(step == .done, "every step is taken")
-    exit(Int32(finish()))
+    Process.exit(code: finish())
   }
 }

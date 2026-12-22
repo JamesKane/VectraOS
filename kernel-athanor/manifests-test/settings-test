@@ -1,0 +1,13 @@
+# The Settings apps' test: the Keyboard and Grants preferences, the Inspector, About and the theme in force.
+service settings-test
+program settings-test
+stack 128
+until
+use windows
+grant windows manage
+use prefs-keyboard
+use prefs-grants
+use inspector
+use about
+launcher
+mount /data taisced create

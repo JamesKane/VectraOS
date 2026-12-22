@@ -14,4 +14,5 @@ machine
 mount /data taisced create
 mount /mnt/plumb plumber
 mount /lib/fonts bootfsd/lib/fonts
+mount /lib/icons bootfsd/lib/icons optional
 restart on-failure

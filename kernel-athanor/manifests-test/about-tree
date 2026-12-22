@@ -1,0 +1,8 @@
+# About VectraOS as a plain service, so a test may read its tree.
+service about
+program about
+export
+stack 128
+use windows
+mount /etc bootfsd/etc
+mount /lib/fonts bootfsd/lib/fonts

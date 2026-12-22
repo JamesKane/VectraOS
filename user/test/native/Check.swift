@@ -58,7 +58,7 @@ func note(_ line: String) {
 }
 
 /// The program's last line (INFO): `<name>: passed (N checks)` or `<name>: FAILED, N checks`. The exit code.
-func finish() -> Int64 { testReport.summary(program: program, reportLine) }
+func finish() -> UInt64 { UInt64(testReport.summary(program: program, reportLine)) }
 
 /// Until `ok`, or `seconds`: whether it came, looked at every 50 ms.
 func within(_ seconds: Int, _ ok: () -> Bool) -> Bool {
