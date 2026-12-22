@@ -665,6 +665,22 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   `Channel.create` is an endpoint and a badge on it, one endpoint a pair; a one-way send may wait until its receiver takes it, so code
   that relied on queueing is found and fixed. Slices 2c and 3 are in progress.
 
+- 2026-12-21, night: **the kernel fixes (1823d1fe) and slice 2c are merged; the board run passed.** Kernel: a domain's, a thread's and a
+  scheduling context's record last until nothing uses them; a core leaves a program's address space before the thread can be seen as gone (the
+  silent arm64 stop: a core was left on a freed root, which also maps the kernel); a Wait_Set never ends under the lock of the source that
+  posts to it (the `lockWatchers` hang); ranges near 2^64 are `Invalid` and no longer trap the kernel; a panic inside a panic says so.
+  All three faults were in 094680cb's kernel; each has a host test that fails without its fix (AthanorCoreTests: 211).
+  Slice 2c: `drivers/host` runs on Athanor and keeps its API; blkd, radharc, linkd and the probes use the shared virtio, NVMe and RTL8126
+  libraries; the PCI walk and bus manager are `drivers/devmgr/pci`; an NVMe disk is read-only unless its program's rule says otherwise.
+  Board (4ab095cf): both RTL8126 chips with loopback and a 1000 Mb/s link, both NVMe disks read only, conformance 118, smpstress 67.
+  Tests at 4ab095cf: the eight boots that use it pass on both arches. No full suite in one run yet: this Mac was loaded (up to 72), and
+  boots ran past their 60 s; one is owed when it is quiet.
+  Open: the amd64 warm boot stalls rarely (3 seen, before and after the fixes); after a thread blocks, the kernel still reads its record
+  unpinned; the cost of the added address-space switch and counts is not measured. On arm64 a program's own trap (`brk`) turns the machine
+  off: being fixed.
+  Decided by the owner: `mem_create` gets a Contiguous flag, with the Stream it is for and an alignment, served from a pool reserved at
+  boot (design 04), before slice 4b. Slices 2b and 3 are in progress.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
