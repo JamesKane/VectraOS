@@ -191,19 +191,6 @@ import CEFI
         try unsafe read(path) { (size: Int) throws(LoaderError) in try unsafe boot.allocatePool(size) }
     }
 
-    /// Reads `path` into the pages at `address`, which must be free (claimed as `type`); the size, or nil if there is no such file.
-    /// For a kernel that wants its files where its layout says (the Athanor profile).
-    func readInto(_ path: StaticString, at address: UInt64, type: EFI_MEMORY_TYPE) throws(LoaderError) -> Int? {
-        let result = try unsafe read(path) { (size: Int) throws(LoaderError) in
-            let pages = (UInt64(size) + pageSize - 1) / pageSize
-            guard boot.claimPages(at: address, count: pages, type: type) else {
-                throw .unsupported("the RAM a file is to be read into is not free", address)
-            }
-            return unsafe UnsafeMutableRawPointer(bitPattern: UInt(address))!
-        }
-        return unsafe result?.size
-    }
-
     /// Reads `path` into fresh pages of memory type `type`.
     func readIntoPages(_ path: StaticString, type: EFI_MEMORY_TYPE) throws(LoaderError) -> (phys: UInt64, size: Int)? {
         let result = try unsafe read(path) { (size: Int) throws(LoaderError) in

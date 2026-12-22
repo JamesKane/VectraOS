@@ -243,9 +243,9 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
     guard let file = try unsafe volume.readIntoPool(Slots.kernelPath(slot)) else {
         throw .kernel("\\croi\\kernel.elf not found")
     }
-    // bootfs.img, if the ESP has one, at the start of the third GiB: the kernel's own two are its layout's, and it maps this one.
-    let bootfsAt = athanorRam + 2 * athanorBlock
-    let bootfsSize = try unsafe volume.readInto(Slots.bootfsPath(slot), at: bootfsAt, type: CroiMemoryType.bootfs) ?? 0
+    // bootfs.img, if the ESP has one, in whatever pages are free: the kernel maps it where the handoff says.
+    let bootfs = try unsafe volume.readIntoPages(Slots.bootfsPath(slot), type: CroiMemoryType.bootfs)
+    let bootfsAt = bootfs?.phys ?? 0, bootfsSize = bootfs?.size ?? 0
     let cmdline = try unsafe volume.readIntoPool(Slots.cmdlinePath(slot))
     _ = consume volume  // its deinit calls firmware: it closes before ExitBootServices
     // The command line, into the handoff's page after its words, NUL-terminated, white space trimmed from the end.

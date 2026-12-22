@@ -3,7 +3,7 @@
 // which Swift cannot say. The kernel keeps no firmware table: the first thing it does is stand on its own (GDT, page tables, stack).
 //
 // Memory layout (include/handoff.h): RAM_BASE 0x1_0000_0000 holds the image at +0x80000, the handoff at +0x10000; the second GiB
-// is the user block, the third is bootfs. Page tables: PML4[0] -> one PDPT of 1 GiB pages. GiB 0 and 1 (low RAM) write-back,
+// is the user block. Page tables: PML4[0] -> one PDPT of 1 GiB pages. GiB 0 and 1 (low RAM) write-back,
 // GiB 2 and 3 (the PCI and APIC holes) uncached, GiB 4 (the kernel's, executable) write-back, GiB 5 and 6 write-back, never executable.
 // Everything else is mapped by the Crucible's mapDirect from the range table.
 
