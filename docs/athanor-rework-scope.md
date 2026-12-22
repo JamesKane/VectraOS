@@ -701,6 +701,12 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   the bootfs image: that would be a second way to mint one, and wouldn't serve a volume); the amd64 kernel saves AVX state (xsaveopt or xsave,
   XCR0 = 7), so programs go back to D52's baseline. Both in progress.
 
+- 2026-12-21, 21:00: **shared library code is merged (4443bd90).** The launcher keeps one sealed executable Memory an object
+  (`user/lib/loader/SharedCode.swift`) and maps it into each PIE it starts, read-only data straight from the boot image; the floor boot
+  checks it with two processes over the same libraries. An extra process of the test program saves 57 frames. Only PIEs gain, so the desktop does
+  as its programs move to `programs.cmake`. A domain holds 248 mappings and an object takes about four: a 54-object Kit app fits with
+  little to spare.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
