@@ -804,6 +804,16 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - Next: the stale-instruction check and call timings on the board (images held until they can't hang it), then stdio, which waits for the
     owner on writes to a pipe with no reader.
 
+- 2026-12-22, 04:20: **the stale-instruction fix is proven on the Orange Pi, and the first call timings are in** (branch `athanor-contig`, not
+  merged yet).
+  - smpstress writes code again 600 times while 12 cores run it. The kernel passes 88 of 88. A control kernel without the sync fails all three
+    checks, with more than 100,000 old answers in each. The Sky1's CTR_EL0 has no DIC: its cores need the invalidation.
+  - callbench times the kernel's calls, 51a38625 against 722f3c6a (before the lock and wake rounds), two runs each. On an A720: an empty call
+    177 to 185 ns; a call and reply between two domains on one core 2.81 to 2.94 us (+5%); a signal round trip there 3.74 to 3.78 us.
+  - The figures after its cross-core step can't be compared yet: the measuring thread probably woke on an A520 in three of the four runs. In the
+    runs that look alike, the instruction cache sync is what costs: `vm_protect` of 16 executable pages went from about 6.8 to 25.7 us, and
+    mapping and first running 16 pages from about 35 to 90 us. It drops the whole cache on every core once a page. Being fixed.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
