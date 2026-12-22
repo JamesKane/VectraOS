@@ -64,7 +64,7 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
         step = "a Memory"
         let blob = try ns.memory("/etc/blob", executable: false)
         guard blob.size == 11 else { return 61 }
-        let at = try Memory.map(blob.vmo, length: 4096, Prot.read)
+        let at = try Memory.map(shared: blob.vmo, length: 4096, Prot.read)
         let first = load8(at), last = load8(at + 10)
         try Memory.unmap(at, length: 4096)
         guard first == 0x6d, last == 0x65 else { return 62 }
