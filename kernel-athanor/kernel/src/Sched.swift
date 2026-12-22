@@ -273,7 +273,8 @@ func buildTable(_ d: UInt64) {
     unsafe l1[2] = (base + 4096) | 3                                                     // [2,3) GiB: a table
     // its first 2 MiB: this domain's memory, EL0 read/write/execute, ASID-tagged, never executed by the kernel
     unsafe l2[0] = (poolBase + d * 0x20_0000) | 1 | (1 << 2) | (1 << 6) | (1 << 10) | (1 << 11) | (3 << 8) | (1 << 53)
-    wr(dom(d), base | ((d + 1) << 48))
+    guard let asid = Crucible.takeId() else { fatal("no ASID") }                         // kept: these tables last until the machine stops
+    wr(dom(d), base | asid << 48)
 }
 
 func load(_ start: UInt64, _ end: UInt64, domain d: UInt64) {

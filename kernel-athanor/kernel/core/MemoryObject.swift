@@ -58,7 +58,7 @@ enum MemoryObject {
     static func destroy(_ arena: UInt64, _ index: UInt64, generation: UInt64) { Arena.destroy(arena, index, generation: generation) }
 
     // Resizable and Paged objects (04 §6): header-frame words 3 size (pages now), 4 flags, 5 the stream attachments, 6 to 8 the pager
-    // (endpoint index + 1, generation, badge).
+    // (endpoint index + 1, generation, badge), 9 the lock of every object's page index.
     static let flagResizable: UInt64 = 1, flagPaged: UInt64 = 2, flagContiguous: UInt64 = 4
     static func flags(_ h: UInt32) -> UInt64 { CoreFrames.load(h, 4) }
     static func size(_ h: UInt32) -> UInt64 { CoreFrames.load(h, 3) }
@@ -83,6 +83,34 @@ enum MemoryObject {
         if let p = pager { CoreFrames.store(obj, 6, p.index + 1); CoreFrames.store(obj, 7, p.generation); CoreFrames.store(obj, 8, p.badge) }
         guard let made = Arena.allocate(arena, data: pack(header: obj, pages: maxPages), owner: owner) else { CorePages.destroy(obj); return nil }
         return made
+    }
+
+    // The object's lock (header word 9) guards its page index, which lib/memory's `Pages` leaves to its caller. An object is mapped in several
+    // domains, and a fault holds its own domain's lock only: without this one, two domains that touch a hole at once each fill it, and one
+    // keeps a page the object no longer names, so what either writes there the other never sees. A leaf but for the frame table's: it is
+    // taken under a domain's lock, never before one, and held for one page's work.
+    private static func lock(_ h: UInt32) { unsafe CoreWorld.lock(word(h, 9)) }
+    private static func unlock(_ h: UInt32) { unsafe CoreWorld.unlock(word(h, 9)) }
+
+    /// The frame of page `p`, 0 for a hole.
+    static func present(_ h: UInt32, _ p: UInt64) -> UInt32 {
+        lock(h); defer { unlock(h) }
+        return CorePages.lookup(h, p)
+    }
+    /// The frame of page `p`, private to the object, a hole filled with a zeroed page first; 0 if no frame is free.
+    static func fill(_ h: UInt32, _ p: UInt64) -> UInt32 {
+        lock(h); defer { unlock(h) }
+        return CorePages.writable(h, p)
+    }
+    /// Fills the hole at `p` with a copy of `frame` (0: zeroes), whole before any fault can find it. `false` if no frame is free; `nil`
+    /// if the page is there already, which is left as it is.
+    static func supply(_ h: UInt32, _ p: UInt64, copyOf frame: UInt32) -> Bool? {
+        lock(h); defer { unlock(h) }
+        guard CorePages.lookup(h, p) == 0 else { return nil }
+        let f = CorePages.writable(h, p)
+        guard f != 0 else { return false }
+        if frame != 0 { CoreFrames.copy(f, frame) }
+        return true
     }
 
     static func hold(_ header: UInt32) { CoreFrames.addSharer(header) }

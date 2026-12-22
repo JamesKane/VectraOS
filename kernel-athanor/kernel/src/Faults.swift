@@ -66,7 +66,7 @@ func resetMemory(_ me: UInt64, _ f: UnsafeMutablePointer<UInt64>) {
     newObject(d)
     arch_dsb_ishst()
     objectUnlock(d, kind)
-    arch_tlb_flush_asid(d + 1)
+    arch_tlb_flush_asid(rd(dom(d)) >> 48)
     unsafe f[0] = 0
     account(me, t0, t1, entry)
 }

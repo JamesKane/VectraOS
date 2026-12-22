@@ -60,6 +60,7 @@ _start:
     lea     gdt_descriptor(%rip), %rax
     lgdt    (%rax)
     mov     %rdi, %cr3
+    call    xstate_on                       // AVX, if the CPU has it (kernel_main refuses one that has not)
     mov     $0x10, %eax
     mov     %eax, %ds
     mov     %eax, %es

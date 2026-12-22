@@ -28,6 +28,10 @@ flags=(-target $triple -I "$sys/abi/include" -Xcc -std=c23 -enable-experimental-
 "$tc/swiftc" "${flags[@]}" -module-name SysABI -emit-module -emit-module-path "$tmp/SysABI.swiftmodule" -c "$sys"/abi/*.swift -o "$tmp/sysabi.o"
 "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name Sys -emit-module -emit-module-path "$tmp/Sys.swiftmodule" -c "$sys"/api/*.swift "$lib"/*.swift -o "$tmp/sys.o"
 objs=()
+if [ "$prog" = smpstress ]; then
+  "$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -c "$here/user/programs/smpstress/Child.S" -o "$tmp/child.o"
+  objs+=("$tmp/child.o")
+fi
 if [ "$prog" = taisced ]; then
   "$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -O2 -I "$here/../crypto/accel/include" -c "$here/user/taisce/td_aes_stub.c" -o "$tmp/td_aes_stub.o"
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name TDUnicode -emit-module -emit-module-path "$tmp/TDUnicode.swiftmodule" -c $(find "$here/../text/unicode/lib" -name "*.swift") -o "$tmp/tdunicode.o"

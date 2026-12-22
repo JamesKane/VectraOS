@@ -9,7 +9,7 @@ set(_shared_trees codecs/lib crypto/lib drivers/block/disk/lib drivers/block/lib
     shell/tracker/lib shell/vt/app shell/vt/core system/directives/lib system/fdio/lib system/fdio/native system/guide/lib system/install/lib system/ipc/runtime
     system/ipc/wire system/launch system/ld/lib system/ndb/lib system/node/lib system/settings/lib system/update/lib text ui user/lib/loader)
 list(TRANSFORM _shared_trees REPLACE "(.+)" "${CMAKE_CURRENT_LIST_DIR}/../\\1/*.swift" OUTPUT_VARIABLE _shared_globs)
-file(GLOB_RECURSE _user_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/user/*.swift ${CMAKE_CURRENT_LIST_DIR}/user/*.c
+file(GLOB_RECURSE _user_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/user/*.swift ${CMAKE_CURRENT_LIST_DIR}/user/*.c ${CMAKE_CURRENT_LIST_DIR}/user/*.S
      ${CMAKE_CURRENT_LIST_DIR}/../system/sys/abi/* ${CMAKE_CURRENT_LIST_DIR}/../system/sys/api/*
      ${CMAKE_CURRENT_LIST_DIR}/../system/sys/backend/native/* ${CMAKE_CURRENT_LIST_DIR}/kernel/include/athanor/abi.h
      ${CMAKE_CURRENT_LIST_DIR}/../user/include/croi/mmio.h ${_shared_globs})

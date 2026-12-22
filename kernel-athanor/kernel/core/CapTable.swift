@@ -124,7 +124,7 @@ enum CapTable {
     /// in whatever domain, and outlives the domain that made it while another holds one. Memory, Signal, Wait_Set and Doorbell count every handle.
     /// An Endpoint counts the handles that can receive (REPLY): when the last is gone nobody can serve it, so it ends and its callers, and every
     /// handle and badge that can only call it, are told `Revoked`. The other kinds end with something else: a Domain with its last thread, its
-    /// killer or its parent; a Thread and a Sched_Context with the domain that made them; a Lease with its maker's domain and a Window, Line,
+    /// killer or its parent, a Thread when it exits or is killed (`living`); a Sched_Context with the domain that made it; a Lease with its maker's domain and a Window, Line,
     /// Stream or Trap with its lease (design 05).
     static func counts(_ kind: Kind, _ rights: Rights) -> Bool {
         switch kind {
@@ -134,13 +134,19 @@ enum CapTable {
         }
     }
 
+    /// The kinds whose objects have a life of their own, which no handle's closing ends. Their handles are counted too, so that the slot of one
+    /// that has ended goes with the last handle, and not only with the domain that made it: a program that starts others for as long as it
+    /// runs would fill the arenas with the ended ones.
+    static func living(_ kind: Kind) -> Bool { kind == .domain || kind == .thread }
+    private static func over(_ kind: Kind, _ data: UInt64) -> Bool { kind == .domain ? Domain.state(data) == 2 : Thread.state(data) == .exited }
+
     /// Whether some handle of the kind counts (the reap leaves an object of such a kind to its count).
     static func countedKind(_ kind: Kind) -> Bool { kind == .memory || kind == .signal || kind == .waitSet || kind == .doorbell || kind == .endpoint }
 
     /// Puts a capability in the table. `nil` when the table is full, or when it needs a chunk and no frame is free.
     static func install(_ base: UInt64, kind: Kind, index: UInt64, objectGeneration: UInt64, rights: Rights, extra: UInt64 = 0) -> Handle? {
         if kind == .badge, !Ipc.badgeRef(index: index, generation: objectGeneration, value: extra, made: true) { return nil }
-        let counted = counting(base) && counts(kind, rights)
+        let counted = counting(base) && (counts(kind, rights) || living(kind))
         if counted, !Arena.retain(Kernel.arena(kind), index, generation: objectGeneration) { return nil }
         var i: UInt64
         var spare: UInt64 = 0                                                         // a frame taken for a chunk, with the lock dropped
@@ -223,6 +229,7 @@ enum CapTable {
         unlock(base)
         if e.kind == .badge { _ = Ipc.badgeRef(index: e.index, generation: e.objectGeneration, value: e.extra, made: false) }
         if counting(base), counts(e.kind, e.rights) { Arena.release(Kernel.arena(e.kind), e.index, generation: e.objectGeneration) }   // the last handle ends the object
+        else if counting(base), living(e.kind) { Arena.releaseLiving(Kernel.arena(e.kind), e.index, generation: e.objectGeneration, over: { over(e.kind, $0) }) }
         return .ok
     }
 

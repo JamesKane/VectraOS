@@ -71,7 +71,7 @@ func s5Clone(_ me: UInt64, _ f: UnsafeMutablePointer<UInt64>) {
         arch_dsb_ishst()
     }
     let t2 = arch_cntvct_fast()
-    if mode == 0 { arch_tlb_flush_asid(d + 1) }
+    if mode == 0 { arch_tlb_flush_asid(rd(dom(d)) >> 48) }
     let t3 = arch_cntvct_fast()
     var pos: UInt64 = 0
     let n = KPages.positions(height: 2)

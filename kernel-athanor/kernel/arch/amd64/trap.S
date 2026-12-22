@@ -303,6 +303,7 @@ ap_entry:
     mov     %rdi, %r12
     lea     boot_pml4(%rip), %rax
     mov     %rax, %cr3
+    call    xstate_on
     call    arch_cpu_init
     push    $0x08
     lea     1f(%rip), %rax

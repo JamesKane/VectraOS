@@ -98,7 +98,7 @@ enum Thread {
     static func setQueuedLevel(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wLevel * 8, v) }
     static func sliceSched(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wSliceSched * 8) }
     static func setSliceSched(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wSliceSched * 8, v) }
-    /// Words 192 on hold the thread's FP/SIMD state (a page frame is 4 KiB, so the area is 16-aligned).
+    /// Words 192 on hold the thread's FP/SIMD state (offset 1536 of the page, so 64-aligned, and 2560 bytes to its end).
     static func fpArea(_ t: UInt64) -> UInt64 { t + 192 * 8 }
     /// The debugger's stops on the thread (10 section 3): while it is above zero the thread is parked instead of run.
     /// Read sequentially consistent: a core that parks the thread stores the state, then reads the count; a resume stores the count, then
