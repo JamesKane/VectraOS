@@ -38,7 +38,7 @@ enum Syscall {
             return SyscallResult(status: s, r1: n?.raw ?? 0)
         case .capInfo:
             let (s, kind, rights) = CapTable.info(table, h)
-            if s == .ok, kind == .memory {                         // a Memory also says its size (pages now) and flags (1 resizable, 2 paged)
+            if s == .ok, kind == .memory {                         // a Memory also says its size (pages now) and flags (1 resizable, 2 paged, 4 contiguous)
                 let (rs, e) = CapTable.resolve(table, h, kind: .memory, need: Rights(bits: 0), arena: arena)
                 if rs == .ok, let e {
                     defer { Arena.unpin(arena(.memory), e.index) }
@@ -57,7 +57,7 @@ enum Syscall {
             }
             return SyscallResult(status: s, r1: UInt64(kind.rawValue), r2: UInt64(rights.bits))
         case .memCreate:
-            return memCreate(table, arena, pages: a0, flags: a1, max: a2, pager: a3, authority: Domain.authority(domain))
+            return memCreate(table, arena, pages: a0, flags: a1, max: a2, pager: a3, stream: a4, alignLog2: a5, authority: Domain.authority(domain))
         case .vmMap:
             return vmMap(table, arena, a0, a1, offset: a2, length: a3, hint: a4, prot: a5)
         case .vmUnmap:
@@ -151,13 +151,33 @@ extension Syscall {
 
     /// mem_create(pages, flags): a Memory object, Zero (bit 0 of `flags` clear) or Eager, with read and write to map it. The handle
     /// has no execute: new code comes from MINT_EXEC (04 §3), not from here.
-    static func memCreate(_ table: UInt64, _ arena: (Kind) -> UInt64, pages: UInt64, flags: UInt64, max: UInt64 = 0, pager: UInt64 = 0, authority: UInt64 = 0) -> SyscallResult {
-        guard flags & ~15 == 0 else { return SyscallResult(status: .invalid) }
+    static func memCreate(_ table: UInt64, _ arena: (Kind) -> UInt64, pages: UInt64, flags: UInt64, max: UInt64 = 0, pager: UInt64 = 0,
+                          stream: UInt64 = 0, alignLog2: UInt64 = 0, authority: UInt64 = 0) -> SyscallResult {
+        guard flags & ~31 == 0 else { return SyscallResult(status: .invalid) }
+        if flags & 16 != 0 { return memCreateContiguous(table, arena, pages: pages, flags: flags, stream: stream, alignLog2: alignLog2) }
         if flags & 12 != 0 { return memCreateFlagged(table, arena, pages: pages, flags: flags, max: max, pager: pager) }
         guard pages != 0 else { return SyscallResult(status: .invalid) }
         guard flags & 2 == 0 || authority & Domain.authorityMintExec != 0 else { return SyscallResult(status: .noRights) }      // Exec: only MINT_EXEC mints it
         guard let made = MemoryObject.create(arena(.memory), pages: pages, eager: flags & 1 != 0, owner: CapTable.owner(table)) else { return SyscallResult(status: .noMemory) }
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.mapRead.bits | Rights.mapWrite.bits | (flags & 2 != 0 ? Rights.mapExec.bits : 0))
+        guard let h = CapTable.install(table, kind: .memory, index: made.index, objectGeneration: made.generation, rights: rights) else {
+            MemoryObject.destroy(arena(.memory), made.index, generation: made.generation)
+            return SyscallResult(status: .noMemory)
+        }
+        return SyscallResult(status: .ok, r1: h.raw)
+    }
+
+    /// mem_create with bit 4 (Contiguous: one physical run, every page there now, so Eager whether or not bit 0 says so): not with Exec, Resizable or
+    /// Paged. `stream` is a Stream handle with MANAGE, the right a driver attaches memory by, which keeps the pool for drivers. `alignLog2` is the
+    /// run's alignment: 0 or 12 for a page, more for a larger power of two.
+    static func memCreateContiguous(_ table: UInt64, _ arena: (Kind) -> UInt64, pages: UInt64, flags: UInt64, stream: UInt64, alignLog2: UInt64) -> SyscallResult {
+        guard flags & 14 == 0 else { return SyscallResult(status: .invalid) }
+        let (ss, se) = CapTable.resolve(table, Handle(raw: stream), kind: .stream, need: .manage, arena: arena)
+        guard ss == .ok, let se else { return SyscallResult(status: ss) }
+        defer { Arena.unpin(arena(.stream), se.index) }
+        guard pages != 0, alignLog2 == 0 || alignLog2 >= 12 && alignLog2 < 64 else { return SyscallResult(status: .invalid) }
+        guard let made = MemoryObject.createContiguous(arena(.memory), pages: pages, alignLog2: alignLog2, owner: CapTable.owner(table)) else { return SyscallResult(status: .noMemory) }
+        let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.mapRead.bits | Rights.mapWrite.bits)
         guard let h = CapTable.install(table, kind: .memory, index: made.index, objectGeneration: made.generation, rights: rights) else {
             MemoryObject.destroy(arena(.memory), made.index, generation: made.generation)
             return SyscallResult(status: .noMemory)

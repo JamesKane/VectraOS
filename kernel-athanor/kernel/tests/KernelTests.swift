@@ -4,8 +4,8 @@ import Testing
 
 extension Core {
     @Suite struct KernelTests {
-        static func boot() -> (domain: UInt64, frame: UInt64) {
-            FrameTableTests.handoff(FrameTableTests.machine(freeMiB: 16)); _ = FrameTable.boot()
+        static func boot(pool: UInt64? = nil) -> (domain: UInt64, frame: UInt64) {
+            FrameTableTests.handoff(FrameTableTests.machine(freeMiB: 16)); _ = FrameTable.boot(pool: pool)
             for c in 0..<Crucible.coreCount { Crucible.hostCore = c; Crucible.activateBoot() }
             Crucible.rootsFreedInUse = 0
             Crucible.hostCore = 0

@@ -151,6 +151,7 @@ _start:
     msr     cpacr_el1, x4
     mov     x4, #2                           // CNTKCTL_EL1.EL0VCTEN: EL0 may read the counter, on every core
     msr     cntkctl_el1, x4
+    msr     mdscr_el1, xzr                   // no software step, breakpoint or watchpoint left on by firmware: its reset value is unknown, and EL0 would take them
     adrp    x4, vectors
     add     x4, x4, :lo12:vectors
     msr     vbar_el1, x4

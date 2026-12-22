@@ -1,6 +1,6 @@
 page sys-memory 2
 summary Sys memory: making, mapping and measuring Memory
-names sys-memory Memory Memory.create Memory.map Memory.unmap Memory.info
+names sys-memory Memory Memory.create Memory.contiguous Memory.map Memory.unmap Memory.info
 names Mapping Mapping.base Mapping.length Mapping.address Mapping.init Mapping.write
 src system/sys/api/Objects.swift
 keys memory map unmap page mapping shared vm
@@ -14,6 +14,9 @@ import Sys
 enum Memory {
   static func create(pages: UInt64, eager: Bool = false) throws(Status)
                      -> Handle
+  static func contiguous(pages: UInt64, alignLog2: UInt64 = 0,
+                         stream: borrowing Handle) throws(Status)
+                         -> Handle
   static func map(_ memory: borrowing Handle, offset: UInt64 = 0,
                   length: UInt64,
                   _ prot: UInt64) throws(Status) -> UInt64
@@ -36,6 +39,8 @@ struct Mapping: ~Copyable {
 
 A Memory is pages the kernel keeps while a handle or a mapping holds it (ath-mem(2)): one sent to a server outlives the client that made it, until the server closes it.
 `Memory.create` makes one of `pages` pages, zero-filled as they are first touched, or all at once with `eager`; the handle has MAP_READ, MAP_WRITE and GRANT, so it may be mapped, granted and sent.
+`Memory.contiguous` makes one whose pages are one physically contiguous run, zeroed, for a device that needs that: `stream` is the device's Stream with MANAGE (sys-hardware(2)), and the run starts at a multiple of 2^`alignLog2` bytes, 0 for a page.
+The run comes from a pool set aside at boot, and `noMemory` is thrown when it has none that long; `Stream.attach` gives the pages' device addresses, which follow one another.
 `Memory.map` maps `length` bytes of it from `offset` anywhere in the program's domain with protection `prot` (`Prot.read`, `Prot.write`, `Prot.exec`) and returns the address (`vm_map`); `Memory.unmap` takes a mapping away (`vm_unmap`).
 `Memory.info` is its size in pages now, and whether it is resizable or paged (`cap_info`).
 
@@ -44,4 +49,4 @@ A `Mapping` is a mapping that ends with its owner: `init` maps `length` bytes, r
 
 # SEE ALSO
 
-ath-mem(2), ath-vm(2), sys-counter(2)
+ath-mem(2), ath-vm(2), sys-hardware(2), sys-counter(2)

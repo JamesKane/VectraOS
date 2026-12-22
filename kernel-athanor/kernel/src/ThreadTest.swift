@@ -96,10 +96,18 @@ func threadTrap(_ frame: UnsafeMutablePointer<UInt64>, _ esr: UInt64) {
         arch_leave_user()
     }
     let dfsc = esr & 0x3f
-    let ec = esr >> 26                                    // 0x24 a data abort, 0x20 an instruction abort (its syndrome has no write bit), 0x15 a call
-    let aborted = ec == 0x24 || ec == 0x20
-    let cause: Cause = aborted ? .fault(address: arch_far(), write: ec == 0x24 && esr & (1 << 6) != 0, translation: dfsc >= 4 && dfsc <= 7, syndrome: esr) : .call
-    if !aborted, ec != 0x15 { arch_psci_system_off() }
+    let cause: Cause
+    switch esr >> 26 {
+    case 0x15: cause = .call
+    case 0x20, 0x24:                                       // an instruction abort (its syndrome has no write bit), a data abort
+        cause = .fault(address: arch_far(), write: esr >> 26 == 0x24 && esr & (1 << 6) != 0, translation: dfsc >= 4 && dfsc <= 7, syndrome: esr)
+    case 0x01: unsafe frame[32] &+= 4; return             // wfe or wfi, where the machine traps them: hints, which may end at once
+    default:
+        // Any other exception is the thread's fault, never the kernel's: a brk (a Swift trap), an undefined instruction, a system register, vector or
+        // debug access EL0 may not make, a misaligned pc or sp, an illegal state. A permission fault at its pc, the ESR its syndrome. (Only an abort
+        // and a misaligned pc say something in FAR, and for the second it is the pc.)
+        cause = .fault(address: unsafe frame[32], write: false, translation: false, syndrome: esr)
+    }
     let before = Scheduler.current(core)                 // a call or a filled fault leaves the slice running: the timer is not re-armed
     guard Kernel.enter(core: core, cause: cause, frame: f) == .resume else { arch_timer_stop(); arch_leave_user() }
     if Scheduler.current(core) != before { armSlice(core) }
