@@ -10,7 +10,7 @@ names GrantedFramebuffer GrantedFramebuffer.framebuffer GrantedFramebuffer.windo
 names Sys.mmioRead32 Sys.mmioWrite32 Sys.mmioRead64 Sys.mmioWrite64 Sys.mmioRead Sys.mmioWrite
 names Sys.deviceRead8 Sys.deviceRead32 Sys.deviceRead64 Sys.ath_dma_barrier Lease.ports Lease.notify
 names Sys.ioRead8 Sys.ioWrite8 Sys.ioRead16 Sys.ioWrite16 Sys.ioRead32 Sys.ioWrite32
-src system/sys/api/Hardware.swift system/sys/backend/native/rt.c
+src system/sys/api/Hardware.swift system/sys/backend/native/words.c
 keys hardware lease window mmio register interrupt line msi msix stream dma iommu framebuffer device
 lang swift
 

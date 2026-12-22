@@ -2,7 +2,7 @@ page sys-lock 2
 summary Sys locks and futexes
 names sys-lock Lock Lock.init Lock.lock Lock.unlock Lock.withLock Futex
 names Futex.wait Futex.wake Locked Locked.init Locked.withLock
-src system/sys/api/Lock.swift system/sys/backend/native/Floor.swift
+src system/sys/api/Lock.swift system/sys/backend/native/Words.swift
 keys mutex lock futex wait wake atomic
 lang swift
 

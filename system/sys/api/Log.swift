@@ -16,11 +16,10 @@ public enum Log {
         public static let error: UInt8 = 0x50
     }
 
-    nonisolated(unsafe) static var levelValue: UInt8 = Severity.info
     /// The lowest severity this process writes; lower ones take no record.
     public static var level: UInt8 {
-        get { levelValue }
-        set { levelValue = newValue }
+        get { logLevel }
+        set { logLevel = newValue }
     }
 
     /// Whether a line of `severity` is written.

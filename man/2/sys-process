@@ -2,7 +2,7 @@ page sys-process 2
 summary Sys's view of the program itself: its domain, its threads, ending
 names sys-process Process Process.epoch Process.own Process.sched Process.use Process.exit Process.fail
 names Thread Thread.spawn
-src system/sys/api/Objects.swift system/sys/backend/native/Floor.swift
+src system/sys/api/Objects.swift system/sys/backend/floor/Runtime.swift system/sys/backend/bare/Runtime.swift
 keys process program domain thread spawn exit fail epoch sched
 lang swift
 
@@ -29,14 +29,15 @@ enum Thread {
 # DESCRIPTION
 
 A program runs in a domain (ath-domain(2)).
-Its parent sends it a handle to that domain and a scheduling context in its startup block, and `Startup.run` (sys-startup(2)) gives them to `Process.use`, which also hands them to the heap and the thread starter beneath Sys.
+Its parent sends it a handle to that domain and a scheduling context in its startup block (sys-startup(2)).
+In a program built without the floor, `Startup.run` gives them to `Process.use`, which hands them to the heap and the thread starter beneath Sys; on the floor they are the floor's, and there is no `use`.
 `own` and `sched` are those two, borrowed: the program does not close them.
 `epoch` is which start of its service this is, counted by the launcher from 1; 0 when no launcher started it.
 
-`exit(code:)` ends the program's domain with `code` (`domain_kill`); its parent reads the code with `domain_info` (sys-domain(2)).
+`exit(code:)` ends the program's domain with `code` (`domain_kill`), on the floor once the program's exit handlers have run and its standard output is written out; its parent reads the code with `domain_info` (sys-domain(2)).
 `fail` writes `why` and a newline to the console, then exits with code 1.
 
-`Thread.spawn` starts `body` on a new thread of the domain, under its scheduling context, with a stack of 16 pages, and returns the thread's handle; dropping the handle leaves the thread running.
+`Thread.spawn` starts `body` on a new thread of the domain, under its scheduling context, with a stack of 16 pages, or on the floor of 256 KiB, and returns the thread's handle; dropping the handle leaves the thread running.
 The thread ends when `body` returns (`thread_exit`).
 
 # SEE ALSO
@@ -45,4 +46,4 @@ sys-startup(2), sys-domain(2), ath-thread(2), ath-domain(2)
 
 # BUGS
 
-A thread's stack is not unmapped when it ends.
+In a program built without the floor, a thread's stack is not unmapped when it ends.

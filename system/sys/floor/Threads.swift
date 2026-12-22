@@ -63,15 +63,12 @@ public enum FloorThreads {
       Heap.unmap(stack, length)
       return (0, 0, noMemory)
     }
-    // Its block and TLS at the stack's top, and the stack below them (amd64
-    // code expects to have been called: 8 off 16 at entry).
+    // Its block and TLS at the stack's top, and the stack below them,
+    // 16-aligned: on amd64 the kernel starts a thread as if its entry had been
+    // called, 8 below what it is given.
     let area = area(ofStack: stack, length)
     _ = unsafe ThreadBlock.prepare(area)
-    #if arch(x86_64)
-      let top = UInt64(area & ~15) - 8
-    #else
-      let top = UInt64(area & ~15)
-    #endif
+    let top = UInt64(area & ~15)
     unsafe record.storeBytes(of: unsafe unsafeBitCast(entry, to: UInt.self), toByteOffset: 0, as: UInt.self)
     unsafe record.storeBytes(of: arg, toByteOffset: 8, as: UInt.self)
     unsafe record.storeBytes(of: ownsStack ? stack : 0, toByteOffset: 16, as: UInt.self)

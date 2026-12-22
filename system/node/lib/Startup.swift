@@ -61,7 +61,13 @@ extension Startup {
   }
 
   /// The channel to serve this process's own Node tree on, once.
-  public func export() -> Handle? { take(HandleType.info(HandleType.export)) }
+  public func export() -> Handle? {
+    #if hasFeature(Embedded)
+    // (The launcher gives it as the program's one handle of its own, user0.)
+    if let h = take(HandleType.info(HandleType.user0)) { return h }
+    #endif
+    return take(HandleType.info(HandleType.export))
+  }
 
   /// The session's board, to post to /srv, once.
   public func board() -> SrvIPC.BoardClient? {

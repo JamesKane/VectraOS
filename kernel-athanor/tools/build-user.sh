@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds one user program in Embedded Swift for one arch: its Main.swift plus Sys (system/sys: abi, api and backend/native, with the
-# call stub and rt.c), one ELF at the start of user space.
+# Builds one user program in Embedded Swift for one arch: its Main.swift plus Sys (system/sys: abi, api, backend/native and backend/bare,
+# which stands in for the floor), one ELF at the start of user space.
 #   tools/build-user.sh arm64|amd64 userboot|hello|crash OUT.elf
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -20,13 +20,15 @@ case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; radharc|de
 # A driver's parts that are a program's own files where it is built for Croi (drivers/net/rge), and the input devices' hub, radharc's.
 case "$prog" in rgeprobe) mains=("$here/user/programs/rgeprobe"/*.swift "$here"/../drivers/net/rge/lib/*.swift) ;; inputprobe) mains+=("$here/user/programs/radharc/Hub.swift") ;; esac
 sys="$here/../system/sys"
-lib="$sys/backend/native"
+lib="$sys/backend/native"; bare="$sys/backend/bare"
 "$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -c "$lib/call_$arch.S" -o "$tmp/call.o"
-"$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -fno-builtin -fPIE -O2 -c "$lib/rt.c" -o "$tmp/rt.o"
+"$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -c "$bare/start_$arch.S" -o "$tmp/start.o"
+"$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -fno-builtin -fPIE -O2 -c "$bare/rt.c" -o "$tmp/rt.o"
+"$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -fno-builtin -fPIE -O2 -c "$lib/words.c" -o "$tmp/words.o"
 flags=(-target $triple -I "$sys/abi/include" -Xcc -std=c23 -enable-experimental-feature Lifetimes -enable-experimental-feature Embedded -enable-experimental-feature Extern -parse-as-library -wmo -Osize -Xfrontend -function-sections -Xfrontend -disable-stack-protector ${extra[@]+"${extra[@]}"})
 # Sys is a module of its own (system/sys): every program imports it. SysABI is the ABI's values (abi.h, through abi/include's module).
 "$tc/swiftc" "${flags[@]}" -module-name SysABI -emit-module -emit-module-path "$tmp/SysABI.swiftmodule" -c "$sys"/abi/*.swift -o "$tmp/sysabi.o"
-"$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name Sys -emit-module -emit-module-path "$tmp/Sys.swiftmodule" -c "$sys"/api/*.swift "$lib"/*.swift -o "$tmp/sys.o"
+"$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name Sys -emit-module -emit-module-path "$tmp/Sys.swiftmodule" -c "$sys"/api/*.swift "$lib"/*.swift "$bare"/*.swift -o "$tmp/sys.o"
 objs=()
 if [ "$prog" = taisced ]; then
   "$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -O2 -I "$here/../crypto/accel/include" -c "$here/user/taisce/td_aes_stub.c" -o "$tmp/td_aes_stub.o"
@@ -122,4 +124,4 @@ fi
 "$tc/swiftc" "${flags[@]}" -module-name "User_${prog//-/_}" -I "$tmp" -I "$here/../crypto/accel/include" -c "${mains[@]}" -o "$tmp/main.o"
 # One segment for the headers and code, one for data: loadable at 128 GiB + 64 KiB (Crucible.userBase and a little).
 "$tc/ld.lld" --error-limit=0 -nostdlib -static --gc-sections -z max-page-size=4096 -z common-page-size=4096 -z noseparate-code --no-rosegment \
-  --image-base=0x2000010000 -e _start -o "$out" "$tmp/call.o" "$tmp/rt.o" "$tmp/sysabi.o" "$tmp/sys.o" ${objs[@]+"${objs[@]}"} "$tmp/main.o" $([ "$ipc" = 1 ] && echo "$tc/../lib/swift/embedded/$triple/libswiftUnicodeDataTables.a")
+  --image-base=0x2000010000 -e _start -o "$out" "$tmp/call.o" "$tmp/start.o" "$tmp/rt.o" "$tmp/words.o" "$tmp/sysabi.o" "$tmp/sys.o" ${objs[@]+"${objs[@]}"} "$tmp/main.o" $([ "$ipc" = 1 ] && echo "$tc/../lib/swift/embedded/$triple/libswiftUnicodeDataTables.a")

@@ -17,6 +17,9 @@ public enum Status: UInt32, Error, Equatable, Sendable {
   /// A status the header does not name (a newer kernel): kept as itself.
   case other = 0xffff_ffff
 
+  /// What a server that can take no more of something answers, as the hosted Sys names it.
+  public static var noResources: Status { .limit }
+
   /// A call's status register as a Status.
   @inline(__always) public init(raw: UInt64) { self = Status(rawValue: UInt32(truncatingIfNeeded: raw)) ?? .other }
 }

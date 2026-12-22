@@ -66,7 +66,7 @@ lib/elf/	all	LdTests	athanor-uefi-boot,athanor-uefi-boot-floor	-
 lib/fdt/	all	DtAcpiTests,DtcTests,DeviceTreeTests,K1SysconTests,K1EmacTests,K1PinctrlTests	athanor-uefi-boot	-
 lib/dtacpi/	all	DtAcpiTests	athanor-uefi-boot	-
 lib/fmt/	all	-	athanor-uefi-boot	-
-lib/ring/	all	RingTests,RingCheckTests	athanor-uefi-boot	-
+lib/ring/	all	RingTests,RingCheckTests	athanor-uefi-boot,athanor-uefi-boot-floor	-
 lib/check/	all	RingCheckTests,DmaLifeCheckTests,SupplyCheckTests,MaliCheckTests,TaskLifeCheckTests,HandleLifeCheckTests,PortLifeCheckTests,ChannelLifeCheckTests,TlbLifeCheckTests,MutexLifeCheckTests	-	-
 lib/dmalife/	all	DmaLifeCheckTests	athanor-uefi-boot	-
 lib/chunked/	all	ChunkedArrayTests	athanor-uefi-boot	-
@@ -129,10 +129,10 @@ system/sys/floor/	all	PThreadTests,LibCTests	athanor-uefi-boot-floor	man
 system/libc/	all	LibCTests,PThreadTests	athanor-uefi-boot,athanor-uefi-boot-floor	man
 system/ld/	all	LdTests	athanor-uefi-boot,athanor-uefi-boot-floor	man
 system/trace/	all	TraceTests	athanor-uefi-boot	man
-system/ipc/	all	IPCWireTests,IPCMacrosTests,IDLTests,IPCTests,RadharcTests	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-ring,athanor-uefi-boot-notes,athanor-uefi-boot-import,athanor-uefi-boot-persist,athanor-uefi-boot-apps	man
+system/ipc/	all	IPCWireTests,IPCMacrosTests,IDLTests,IPCTests,RadharcTests	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-ring,athanor-uefi-boot-notes,athanor-uefi-boot-import,athanor-uefi-boot-persist,athanor-uefi-boot-apps,athanor-uefi-boot-floor	man
 system/ipc/host/	all	IPCTests,NodeTests,FsTests,SettingsTests,FDIOTests,GateTests,RadharcTests	-	man
 system/ipc/macros/HotStateMacro.swift	all	IPCMacrosTests	athanor-uefi-boot	man
-system/node/	all	NodeTests,IDLTests,IPTests,NdbTests,CpuTests,FsTests,SettingsTests,FDIOTests,CommandsTests,GateTests,RadharcTests,VideoTests	athanor-uefi-boot	man
+system/node/	all	NodeTests,IDLTests,IPTests,NdbTests,CpuTests,FsTests,SettingsTests,FDIOTests,CommandsTests,GateTests,RadharcTests,VideoTests	athanor-uefi-boot,athanor-uefi-boot-floor	man
 system/fdio/	all	FDIOTests	athanor-uefi-boot	man
 system/launch/	all	LaunchTests,DevMgrTests	athanor-uefi-boot	man
 system/directives/	all	DirectivesTests,LaunchTests,DevMgrTests,GuideTests,ManualTests	athanor-uefi-boot	man

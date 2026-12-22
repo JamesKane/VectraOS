@@ -43,6 +43,7 @@ public func load8(_ address: UInt64) -> UInt64 { UInt64(unsafe UnsafePointer<UIn
 public func store8(_ address: UInt64, _ value: UInt64) { unsafe UnsafeMutablePointer<UInt8>(bitPattern: UInt(address))!.pointee = UInt8(truncatingIfNeeded: value) }
 public func store64(_ address: UInt64, _ value: UInt64) { unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(address))!.pointee = value }
 public func load32(_ address: UInt64) -> UInt64 { load8(address) | load8(address + 1) << 8 | load8(address + 2) << 16 | load8(address + 3) << 24 }
+func ld32(_ address: UInt64) -> UInt32 { UInt32(truncatingIfNeeded: load32(address)) }
 
 /// Ends `domain` with `code` (a program's own is `Process.own`).
 public func exit(_ domain: UInt64, _ code: UInt64) -> Never {

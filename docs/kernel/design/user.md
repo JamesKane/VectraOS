@@ -324,9 +324,9 @@ syscalls 110-111):
   environment; the `debuglog` suite checks the ring (D38).
 - Sys (system/sys, todhchai's, V2): the typed API services use
   (`Handle`, `Channel`, `Port`, `Counter`, `VMO`, `Thread`...), its
-  values SysABI's from the headers. Natively (`croi_user_sys`:
-  modules SysABI and Sys, `libsys.a`; a program built with `SYS`
-  imports them) its backend makes V1's calls through syscall.h, the
+  values SysABI's from the headers. Natively (`croi_user_sys`
+  declares the modules, each an archive of its own; a program built with
+  `SYS` links those it imports) its backend makes V1's calls through syscall.h, the
   array calls with arrays, and reaches the floor through td_floor.h: a
   handle's wait and a counter's wait for a value are `td_wait_bind`'s
   ONCE binding on the thread's port, and `Thread.start` is
@@ -357,7 +357,7 @@ syscalls 110-111):
   (`Dynamic.swift`, pure: dynamic tags, GNU and SysV hash lookup, RELA
   relocations bound at load; no TLS, IFUNCs or copy relocations), and
   natively `dlopen`/`dlsym`/`dlclose`/`dlerror` (`<dlfcn.h>`), built as
-  module Ld in `croi_user_sys` (libsys.a). A library is bootfs's
+  module Ld in `croi_user_sys`. A library is bootfs's
   `lib/NAME` (`croi_user_library`: PIC, linked with only its own code):
   its segments mapped as userboot maps a program's (`user/lib/loader`'s
   Segments and Bootfs, shared since V2, over lib/elf's ElfImage, which

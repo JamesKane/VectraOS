@@ -84,15 +84,19 @@ public struct StartupBuilder {
 }
 
 /// What this program was started with: its arguments, environment and
-/// names, and the handles its parent gave it. `Startup.run` reads the
-/// block once, at the program's start; `Startup.current` is that reading
-/// from then on.
+/// names, and the handles its parent gave it: `Startup.current`. On the
+/// floor (system/sys/floor) that is the floor's, which read the block
+/// before `main`; its handles stay in the floor's table until taken here or
+/// through td_floor.h, never twice. A program without the floor calls
+/// `Startup.run` first.
 public final class Startup: @unchecked Sendable {
     public var args: [String] = []
     public var environment: [String] = []
     public var names: [String] = []
     var entries: [UInt32] = []
     var raws: [UInt64] = []
+    /// The floor's table of handles is this one's too.
+    var inherits = false
 
     public init() {}
 
@@ -100,10 +104,15 @@ public final class Startup: @unchecked Sendable {
     public func add(_ handle: consuming Handle, info: UInt32) { entries.append(info); raws.append(handle.release()) }
 
     nonisolated(unsafe) static var read: Startup? = nil
-    /// The block `run` read; empty before it ran.
+    nonisolated(unsafe) static var readLock: UInt32 = 0
+    /// What the program was started with; empty in one without the floor
+    /// before its `run`.
     public static var current: Startup {
+        let word = address(of: &readLock)
+        lock(word)
+        defer { unlock(word) }
         if let s = read { return s }
-        let s = Startup()
+        let s = inheritedStartup()
         read = s
         return s
     }
@@ -117,7 +126,9 @@ public final class Startup: @unchecked Sendable {
             if entries[i] == info, raws[i] != 0 { let raw = raws[i]; raws[i] = 0; return Handle(raw: raw) }
             i += 1
         }
-        return nil
+        guard inherits else { return nil }
+        let raw = inheritedTake(info)
+        return raw == 0 ? nil : Handle(raw: raw)
     }
 
     /// The handle of `type` with `argument`, taken.
@@ -125,62 +136,9 @@ public final class Startup: @unchecked Sendable {
 
     /// The info words of the handles not yet taken, in order.
     public var infos: [UInt32] {
-        var out: [UInt32] = []
+        var out: [UInt32] = inherits ? inheritedInfos() : []
         var i = 0
         while i < entries.count { if raws[i] != 0 { out.append(entries[i]) }; i += 1 }
         return out
-    }
-
-    /// A program's first act: reads the block the parent mapped at `address`, sets `Process` from its domain and SchedContext entries.
-    public static func run(at address: UInt64) throws(Status) -> Startup {
-        guard ld32(address) == 0x5348_5441, ld32(address + 4) == 1 else { throw Status.invalid }
-        let total = UInt64(ld32(address + 8))
-        let s = Startup()
-        let count = UInt64(ld32(address + 12)), table = UInt64(ld32(address + 16))
-        guard table + 16 * count <= total else { throw Status.invalid }
-        var i: UInt64 = 0
-        while i < count {
-            s.entries.append(ld32(address + table + 16 * i)); s.raws.append(load64(address + table + 16 * i + 8)); i += 1
-        }
-        var kept = 0
-        while kept < s.entries.count {                                // the epoch and the link map are numbers, not handles
-            if s.entries[kept] == HandleType.info(HandleType.epoch) { Process.epochValue = s.raws[kept]; s.raws[kept] = 0 }
-            if s.entries[kept] == HandleType.info(HandleType.linkMap) { s.raws[kept] = 0 }
-            kept += 1
-        }
-        s.args = try strings(address, total, 20, 24); s.environment = try strings(address, total, 28, 32); s.names = try strings(address, total, 36, 40)
-        guard let own = s.take(HandleType.domainSelf), let sched = s.take(HandleType.schedContext) else { throw Status.invalid }
-        Process.use(own: own.raw, sched: sched.raw)
-        _ = own.release(); _ = sched.release()
-        read = s
-        return s
-    }
-
-    /// One of the block's string lists (its count and offset words at `countAt` and `offsetAt`), built in loops (the arm64 short-String rule).
-    static func strings(_ address: UInt64, _ total: UInt64, _ countAt: UInt64, _ offsetAt: UInt64) throws(Status) -> [String] {
-        var out: [String] = []
-        var n = UInt64(ld32(address + countAt)), at = UInt64(ld32(address + offsetAt))
-        while n > 0 {
-            var bytes: [UInt8] = []
-            while true {
-                guard at < total else { throw Status.invalid }
-                let b = UInt8(truncatingIfNeeded: load8(address + at)); at += 1
-                if b == 0 { break }
-                bytes.append(b)
-            }
-            out.append(String(decoding: bytes, as: UTF8.self)); n -= 1
-        }
-        return out
-    }
-}
-
-func ld32(_ address: UInt64) -> UInt32 { UInt32(truncatingIfNeeded: load32(address)) }
-
-extension Startup {
-    /// For a program started with one handle of its own (a service's endpoint, a client's call handle): runs the startup and returns it.
-    public static func service(at address: UInt64) throws(Status) -> Handle {
-        let s = try run(at: address)
-        guard let h = s.take(HandleType.user0) else { throw Status.invalid }
-        return h
     }
 }

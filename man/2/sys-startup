@@ -7,7 +7,7 @@ names HandleType.epoch HandleType.pciConfig HandleType.pciBar HandleType.pciLine
 names HandleType.framebuffer HandleType.linkMap HandleType.nsReconnect HandleType.export HandleType.srvBoard HandleType.info StartupBuilder StartupBuilder.args StartupBuilder.environment
 names StartupBuilder.names StartupBuilder.init StartupBuilder.add StartupBuilder.mount StartupBuilder.bytes
 names StartupBuilder.install
-src system/sys/api/Startup.swift
+src system/sys/api/Startup.swift system/sys/backend/floor/Runtime.swift system/sys/backend/bare/Block.swift
 keys startup arguments argv environment handles bootstrap names namespace block
 lang swift
 
@@ -57,8 +57,10 @@ A program starts with one argument, the address of its startup block, which its 
 The kernel never reads it.
 The block holds the program's arguments, its name first, its environment strings, a names table, and a table of the handles the parent put in its domain, each with an info word: a `HandleType` in the low 16 bits and an argument in the high 16 (`HandleType.info`).
 
-`Startup.run` reads the block, sets the program's own Domain and scheduling context (sys-process(2)) and its `epoch`, and returns what it read, which is `Startup.current` from then on.
-`Startup.service` runs it for a program started with one handle of its own, `user0`, and returns that handle.
+`Startup.current` is what the block says.
+A program on the floor has it from its first instruction in `main`: the floor reads the block before that, and keeps the handles until they are taken, here or through its C interface.
+A program built without the floor calls `Startup.run` first, which reads the block and sets its own Domain and scheduling context (sys-process(2)) and its `epoch`; `current` is empty before it.
+`Startup.service` runs `run` for a program started with one handle of its own, `user0`, and returns that handle.
 `take` returns the handle given with an info word, the caller's from then on, or nil if there was none or it was taken; a type alone names argument 0.
 `infos` lists the info words of the handles not yet taken.
 An `nsDir` handle is a service that serves Node, mounted at the path its argument indexes in `names`: the program's namespace, which `Namespace.process` is.

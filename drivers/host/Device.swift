@@ -25,7 +25,6 @@ extension Status {
   public static var notSupported: Status { .unsupported }
   public static var notFound: Status { .invalid }
   public static var outOfRange: Status { .invalid }
-  public static var noResources: Status { .limit }
   public static var io: Status { .other }
 }
 

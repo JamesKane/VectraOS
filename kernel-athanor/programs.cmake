@@ -8,6 +8,7 @@ if(CROI_ARCH STREQUAL "amd64")
 endif()
 include(${PROJECT_SOURCE_DIR}/cmake/CroiUser.cmake)
 croi_user_floor()
+croi_user_sys()
 
 set(_programs ${CMAKE_BINARY_DIR}/programs)
 set(ATHANOR_PROGRAM_ENTRIES)
@@ -50,6 +51,13 @@ list(APPEND ATHANOR_PROGRAM_ENTRIES bin/linked-test=${_programs}/linked-test lib
      bin/linkedshare=${_programs}/linkedshare athanor/manifests/linked-first=${CMAKE_CURRENT_LIST_DIR}/manifests-test/linked-first
      athanor/manifests/linked-second=${CMAKE_CURRENT_LIST_DIR}/manifests-test/linked-second)
 
+# Sys, IPC and Node on the floor, the whole suite in one program that runs as two services.
+set(_suites ${PROJECT_SOURCE_DIR}/user/test/swift)
+croi_user_program(${_programs}/systest PIE SYS IPC SWIFT ${_suites}/SysTest.swift ${_suites}/Check.swift ${_suites}/SysSuite.swift)
+list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/systest)
+list(APPEND ATHANOR_PROGRAM_ENTRIES bin/systest=${_programs}/systest athanor/manifests/sys-serve=${CMAKE_CURRENT_LIST_DIR}/manifests-test/sys-serve
+     athanor/manifests/sys-suite=${CMAKE_CURRENT_LIST_DIR}/manifests-test/sys-suite)
+
 # The floor variant: the base system's kernel, userboot and its tests, and a launch of these programs alone.
 set(ATHANOR_FLOOR_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
 list(FILTER ATHANOR_FLOOR_ENTRIES EXCLUDE REGEX "^athanor/manifests/|^lib/(fonts|theme)/")
@@ -58,10 +66,11 @@ file(GLOB _floor_manifests CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/manifests
 athanor_variant(floor ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_FLOOR_ENTRIES}" ${ATHANOR_PROGRAM_FILES} ${_floor_manifests})
 if(ATHANOR_QEMU)
   # What the launcher shares: linked-test's and linkedshare's (which runs twice) code and the two libraries', each object's made once however
-  # many run it; then one object, mapped once, for each other program: floor-hello and floortest with the builtins, fptest on amd64.
-  set(_objects 4)
-  set(_mapped 9)
-  set(_loaded 3)
+  # many run it, and so systest's, which runs twice; then one object, mapped once, for each other program: floor-hello and floortest with
+  # the builtins, fptest on amd64.
+  set(_objects 5)
+  set(_mapped 11)
+  set(_loaded 5)
   set(_others 0)
   if(_builtins)
     math(EXPR _others "${_others} + 2")
@@ -75,6 +84,7 @@ if(ATHANOR_QEMU)
   set(_shared "${_objects} objects \\([0-9]+ pages\\) mapped ${_mapped} times into ${_loaded} programs")
   set(_floor_lines "^linked-test: passed$" "^athanor: launcher: linked-test ended with 0$"
       "^linkedshare: first passed$" "^athanor: launcher: linked-first ended with 0$"
+      "^swift: sys passed$" "^athanor: launcher: sys-suite ended with 0$"
       "^linkedshare: second passed$" "^athanor: launcher: linked-second ended with 0$"
       "^athanor: launcher: shared: the code of ${_shared}, [1-9][0-9]* read-only pages from the image, [1-9][0-9]* frames spared; sealed$"
       "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")

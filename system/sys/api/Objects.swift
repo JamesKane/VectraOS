@@ -8,23 +8,15 @@
 // MARK: this program
 
 public enum Process {
-    nonisolated(unsafe) static var ownRaw: UInt64 = 0
-    nonisolated(unsafe) static var schedRaw: UInt64 = 0
-    nonisolated(unsafe) static var epochValue: UInt64 = 0
     /// Which start of its service this is (the launcher counts them, from 1; 0 when no launcher started it).
-    public static var epoch: UInt64 { epochValue }
+    public static var epoch: UInt64 { ownEpoch }
     /// The Domain handle of this program (its parent made it and sent it at startup), borrowed: do not close.
-    public static var own: UInt64 { ownRaw }
+    public static var own: UInt64 { ownDomain }
     /// The scheduling context its threads run under, borrowed.
-    public static var sched: UInt64 { schedRaw }
-    /// Sets the two from the startup block (`Startup.run` does).
-    public static func use(own: UInt64, sched: UInt64) { ownRaw = own; schedRaw = sched; floorInit(domain: own, sched: sched) }
+    public static var sched: UInt64 { ownSched }
 
-    /// Ends this program's domain with `code`.
-    public static func exit(code: UInt64) -> Never {
-        _ = sys(Call.domainKill, ownRaw, code)
-        while true {}
-    }
+    /// Ends this program's domain with `code`; on the floor, once its exit handlers have run and stdout is written out.
+    public static func exit(code: UInt64) -> Never { endProgram(code) }
 
     /// Says why this program can't go on, and ends it.
     public static func fail(_ why: String) -> Never {
@@ -44,7 +36,7 @@ nonisolated(unsafe) let threadBodyEntry: @convention(c) (UInt64) -> Void = { raw
 }
 
 public enum Thread {
-    /// Starts `body` on a thread of this domain (a stack of 16 pages); the thread's handle, which the caller may `release()`.
+    /// Starts `body` on a thread of this domain (a stack of 16 pages, 64 on the floor); the thread's handle, which the caller may `release()`.
     public static func spawn(_ body: @escaping @Sendable () -> Void) throws(Status) -> Handle {
         let box = Unmanaged.passRetained(ThreadBody(body))
         let raw = UInt64(UInt(bitPattern: box.toOpaque()))

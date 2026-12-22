@@ -1,7 +1,7 @@
 page sys-clock 2
 summary Sys time: the counter, the clocks and sleeping
 names sys-clock Clock Clock.hz Clock.now Clock.monotonic Clock.realtime Clock.hasRealtime Sys.sleep
-src system/sys/api/Handles.swift system/sys/backend/native/rt.c
+src system/sys/api/Handles.swift system/sys/backend/native/words.c
 keys time clock counter monotonic realtime sleep deadline utc support page
 lang swift
 

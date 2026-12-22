@@ -45,7 +45,3 @@ ath_touch:
     ldr     x0, [x0]
     ret
 
-    .globl _start
-_start:
-    bl      user_main                    // x0: the domain's handle; the stack is the kernel's
-1:  b       1b
