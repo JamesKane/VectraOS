@@ -2,6 +2,7 @@ import CroiRuntime
 
 @_extern(c, "fp_suite_mine") func fpSuiteMine() -> UInt64
 @_extern(c, "fp_suite_new") func fpSuiteNew() -> UInt64
+@_extern(c, "fp_suite_aligned") func fpSuiteAligned() -> Int32
 @_extern(c, "fp_suite_extended") func fpSuiteExtended() -> Int32
 @_extern(c, "fp_suite_precision_honoured") func fpSuitePrecisionHonoured() -> Int32
 
@@ -22,6 +23,9 @@ enum FpSuite {
         check(unsafe pthread_join(thread, &kept) == 0, "a thread ends")
         check(unsafe Int(bitPattern: kept) == 1, "and in another")
         print(fpSuitePrecisionHonoured() == 1 ? "swift: fp: the precision field is honoured" : "swift: fp: the precision field is ignored here")
+        check(fpSuiteAligned() == 1, "the first thread's stack is aligned")
+        check(unsafe pthread_create(&thread, nil, { _ in unsafe UnsafeMutableRawPointer(bitPattern: Int(fpSuiteAligned())) }, nil) == 0, "a thread")
+        check(unsafe pthread_join(thread, &kept) == 0 && Int(bitPattern: kept) == 1, "and another's")
         print("swift: fp passed")
     }
 }

@@ -56,6 +56,10 @@ uint64_t fp_suite_new(void) {
   return words(&s);
 }
 
+// Whether this function's frame is where the ABI puts it, a multiple of
+// 16: what aligned vector loads and stores of locals rely on.
+__attribute__((noinline)) int fp_suite_aligned(void) { return ((uintptr_t)__builtin_frame_address(0) & 15) == 0; }
+
 // 1 + 2^-40 - 1 in long double: 2^-40, or 0 when x87 rounds to single
 // precision's 24 bits.
 int fp_suite_extended(void) {
