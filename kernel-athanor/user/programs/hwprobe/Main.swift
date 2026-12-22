@@ -104,6 +104,41 @@ func destroyedWindowFaults(_ lease: borrowing Handle, bar0: UInt64, id: UInt32) 
     return faulted && (try? Windows.map(w, length: 4096)) == nil
 }
 
+/// mem_create's contiguous flag through a Stream: a run is zeroed, aligned and consecutive by the addresses ATTACH lists; one the pool cannot hold is
+/// `noMemory`, a bad alignment or no pages `invalid`, a stream without MANAGE `noRights`. A run goes back to the pool when it is let go.
+func contiguousMemory(_ stream: borrowing Handle) throws(Status) -> Bool {
+    let flag: UInt64 = 1 << 4
+    guard let list = malloc(8 * 512) else { return false }
+    defer { free(list) }
+    let addresses = unsafe list.assumingMemoryBound(to: UInt64.self)
+    func made(_ pages: UInt64, _ align: UInt64) -> UInt64 { sys(Call.memCreate, pages, flag, 0, 0, stream.raw, align).status }
+    let weak = sys(Call.capCopy, stream.raw, 1 << 2)                                      // INSPECT
+    guard weak.status == 0, sys(Call.memCreate, 1, flag, 0, 0, weak.r1, 0).status == 2 else { return false }
+    _ = sys(Call.capClose, weak.r1)
+    guard made(0, 0) == 3, made(1, 11) == 3, made(1, 64) == 3, made(1 << 20, 0) == 5, made(1, 40) == 5 else { return false }
+    do {
+        let memory = try Memory.contiguous(pages: 5, alignLog2: 16, stream: stream)
+        let info = sys(Call.capInfo, memory.raw)
+        guard info.r3 == 5 | 4 << 60 else { return false }
+        let at = try Memory.map(memory, length: 5 * 4096, Prot.read | Prot.write)
+        var k: UInt64 = 0
+        while k < 5 * 4096 { if load64(at + k) != 0 { return false }; store64(at + k, ~k); k += 8 }
+        guard try Stream.attach(stream, memory, length: 5 * 4096, addresses: addresses) == 5 else { return false }
+        var i = 0
+        while i < 5 { guard unsafe addresses[i] == addresses[0] + UInt64(i) * 4096 else { return false }; i += 1 }
+        guard unsafe addresses[0] & 0xffff == 0 else { return false }
+        try Memory.unmap(at, length: 5 * 4096)
+        try Stream.detach(stream, memory, length: 5 * 4096)
+    }
+    var round = 0
+    while round < 5 {                                                                    // a quarter of the largest pool each: more than it holds, were one lost
+        let r = sys(Call.memCreate, 2048, flag, 0, 0, stream.raw, 0)
+        guard r.status == 0, sys(Call.capClose, r.r1).status == 0 else { return false }
+        round += 1
+    }
+    return true
+}
+
 /// Call 37, twice: 32 bytes each time, not all zero, and not the same.
 func randomDiffers() -> Bool {
     let a = sys(Call.random), b = sys(Call.random)
@@ -296,6 +331,8 @@ func run() throws(Status) -> UInt64 {
     try Stream.detach(stream, memory, length: 8192)
     Log.write("athanor: hwprobe: edu moved 64 bytes through a Stream to its buffer and back\n")
 #endif
+    guard try contiguousMemory(stream) else { return 18 }
+    Log.write("athanor: hwprobe: contiguous memory: 5 aligned pages in one zeroed run, refused what the pool has not, and the run made again once let go\n")
     // STEER: the wired line moved to the next core, where its interrupt is then taken. An event taken before the move (a level interrupt
     // delivered once more) is acknowledged and waited past: edu's cause stays raised, so the next delivery follows the new route.
     let cores = UInt64(max(Load.cores, 1))

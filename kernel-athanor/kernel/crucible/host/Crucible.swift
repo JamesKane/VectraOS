@@ -7,6 +7,8 @@ enum Crucible: CrucibleSurface, CrucibleTranslation, CrucibleCpu, CrucibleContex
 
     nonisolated(unsafe) static var pages: [UInt64: UnsafeMutableRawPointer] = unsafe [:]
     nonisolated(unsafe) static var strayReads = 0
+    /// Words read: what a test holds a bound on work against.
+    nonisolated(unsafe) static var reads = 0
     /// Address ranges a test says the machine cannot map (inclusive start, exclusive end), and the ranges it was asked to map.
     nonisolated(unsafe) static var unmappable: [(UInt64, UInt64)] = []
     nonisolated(unsafe) static var mapped: [(UInt64, UInt64)] = []
@@ -45,6 +47,7 @@ enum Crucible: CrucibleSurface, CrucibleTranslation, CrucibleCpu, CrucibleContex
     }
 
     static func readWord(_ address: UInt64) -> UInt64 {
+        unsafe reads += 1
         guard address & 7 == 0, let p = unsafe page(address, create: false) else { unsafe strayReads += 1; return 0 }
         return unsafe (p + Int(address & 4095)).load(as: UInt64.self)
     }

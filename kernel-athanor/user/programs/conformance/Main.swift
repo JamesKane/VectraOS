@@ -51,6 +51,13 @@ func precedence() throws(Status) {
     expect(sys(Call.capCopy, waitOnly.r1, 1 << 8).status, S.noRights, "a copy never widens")
     expect(sys(Call.capAttenuate, waitOnly.r1, 1 << 9).status, S.ok, "attenuate drops GRANT in place")
     expect(sys(Call.capCopy, waitOnly.r1, 1 << 9).status, S.noRights, "copy needs GRANT")
+    // A contiguous memory (flag bit 4) is a driver's: it wants a Stream, after what no such memory may be and before the other arguments.
+    for (flags, what) in [(18, "contiguous and executable"), (20, "contiguous and resizable"), (24, "contiguous and paged"), (32, "a flag there is not")] as [(UInt64, StaticString)] {
+        expect(sys(Call.memCreate, 1, flags, 1, 0, 0, 0).status, S.invalid, what)
+    }
+    expect(sys(Call.memCreate, 1, 16, 0, 0, 0, 0).status, S.badHandle, "a contiguous memory without a stream")
+    expect(sys(Call.memCreate, 0, 16, 0, 0, signal.raw, 1).status, S.badHandle, "a contiguous memory wants a Stream, not a Signal")
+    expect(sys(Call.memCreate, 1, 16, 0, 0, staleRaw, 0).status, S.revoked, "a contiguous memory of a stale handle")
     let info = sys(Call.capInfo, signal.raw)
     check(info.status == S.ok && info.r1 == 6, "cap_info names the kind")
     // Arguments last: with the right handle and rights, nonsense is invalid.

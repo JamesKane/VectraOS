@@ -11,7 +11,7 @@ esp="$1"; edk2="$2"; cores="$3"; vx="$4"; kernel="$5"; bootfs="$6"; phase="${7:?
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 export ATHANOR_INPUT_TWICE=1 ATHANOR_VX="$vx" ATHANOR_LINK_ENDS=1 ATHANOR_BOOT_SECONDS="${ATHANOR_BOOT_SECONDS:-240}"          # two boots, which a loaded machine slows; under a 300 s ctest timeout
 common=('^athanor: launcher: warm boot$' '^athanor: warm boot 1$' '^athanor: cmdline [0-9]+ bytes: "athanor.test=warm athanor.answer=43"$'
-        '2x:^athanor: 4 cores online' '2x:^athanor: frame table: ' '2x:^athanor: launcher: taisced answers$' '2x:^athanor: launcher: radharc answers$')
+        '2x:^athanor: 4 cores online' '2x:^athanor: frame table: ' '2x:^athanor: contiguous pool: [1-9][0-9]+ frames at ' '2x:^athanor: launcher: taisced answers$' '2x:^athanor: launcher: radharc answers$')
 # amd64: core 0 may take the warm boot inside a trap, its vector still in service; the new kernel ends it as it starts the LAPIC, and its timer ticks.
 [ "${ATHANOR_ARCH:-arm64}" != amd64 ] || common+=('2x:^athanor: lapic: 1 interrupt held in service, 1 ended at start, 0 after$' '2x:^athanor: threads: 8 of 8 checks passed, preempted yes')
 case "$phase" in

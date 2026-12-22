@@ -97,8 +97,8 @@ enum ath_call : uint32_t {
     ATH_CALL_CAP_CLOSE = 1,
     ATH_CALL_CAP_ATTENUATE = 2,
     ATH_CALL_CAP_COPY = 3,         // (handle, rights[, domain]) -> new handle; with a Domain handle that has MANAGE, the copy goes into that domain's table
-    ATH_CALL_CAP_INFO = 4,         // (handle) -> kind, rights; a Memory also returns its size in pages now (r3 bits 0-59) and flags (r3 bits 60-63: 1 resizable, 2 paged)
-    ATH_CALL_MEM_CREATE = 5,       // (pages, flags, max, pager) -> memory handle; flags bit 0 Eager, bit 1 Exec (the handle may be mapped executable; needs the MINT_EXEC authority), bit 2 Resizable (max is the most pages it may reach; the handle gains RESIZE), bit 3 Paged (pager is an Endpoint or Badge handle with CALL whose server fills the pages; the handle gains MANAGE). Resizable and Paged are Zero kinds: not with Eager or Exec. Pages past the size, or mapped beyond it, fault as a bus error
+    ATH_CALL_CAP_INFO = 4,         // (handle) -> kind, rights; a Memory also returns its size in pages now (r3 bits 0-59) and flags (r3 bits 60-63: 1 resizable, 2 paged, 4 contiguous)
+    ATH_CALL_MEM_CREATE = 5,       // (pages, flags, max, pager, stream, align_log2) -> memory handle; flags bit 0 Eager, bit 1 Exec (the handle may be mapped executable; needs the MINT_EXEC authority), bit 2 Resizable (max is the most pages it may reach; the handle gains RESIZE), bit 3 Paged (pager is an Endpoint or Badge handle with CALL whose server fills the pages; the handle gains MANAGE). Resizable and Paged are Zero kinds: not with Eager or Exec. Bit 4 Contiguous: one physically contiguous run from the pool set aside at boot, every page present (Eager is implied), its first address a multiple of 2^align_log2 bytes (0 or 12: a page); not with Exec, Resizable or Paged; stream is a Stream handle with MANAGE; NO_MEMORY when the pool has no such run. Pages past the size, or mapped beyond it, fault as a bus error
     ATH_CALL_VM_MAP = 6,           // (domain, memory, offset, len, hint, prot) -> address
     ATH_CALL_VM_UNMAP = 7,         // (domain, address, len)
     ATH_CALL_VM_PROTECT = 8,       // (domain, address, len, prot)

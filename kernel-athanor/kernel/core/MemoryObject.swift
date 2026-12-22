@@ -36,13 +36,30 @@ enum MemoryObject {
         return made
     }
 
+    /// An object of `pages` pages at consecutive physical addresses, the first a multiple of 2^`alignLog2` bytes, from the contiguous pool: every
+    /// page is there now, and each frame goes back to the pool as the last holder of the object (a handle, a mapping, a stream's pin) lets go.
+    /// (Nothing shares a page of an object yet; a clone of this kind will have to be given its pages, not share them, or a write moves one.)
+    static func createContiguous(_ arena: UInt64, pages: UInt64, alignLog2: UInt64, owner: UInt64) -> (index: UInt64, generation: UInt64)? {
+        guard pages > 0, pages <= maxPages, let run = ContiguousPool.alloc(pages, alignLog2: alignLog2) else { return nil }
+        let obj = CorePages.create(height: height(for: pages))
+        var p: UInt64 = 0
+        while obj != 0, p < pages, CorePages.place(obj, p, CoreFrames.adopt(run + p * 4096)) { p += 1 }
+        if p == pages {
+            CoreFrames.store(obj, 3, pages); CoreFrames.store(obj, 4, flagContiguous)
+            if let made = Arena.allocate(arena, data: pack(header: obj, pages: pages), owner: owner) { return made }
+        }
+        while p < pages { FrameTable.free(run + p * 4096); p += 1 }                              // those the object did not get
+        if obj != 0 { CorePages.destroy(obj) }
+        return nil
+    }
+
     /// The object ends: no new handle resolves (part 1). Its own reference goes when the last pin does (part 2: `CoreWorld.scrub`),
     /// so a step on another core that still holds it reads intact pages. Mappings keep the pages.
     static func destroy(_ arena: UInt64, _ index: UInt64, generation: UInt64) { Arena.destroy(arena, index, generation: generation) }
 
     // Resizable and Paged objects (04 §6): header-frame words 3 size (pages now), 4 flags, 5 the stream attachments, 6 to 8 the pager
     // (endpoint index + 1, generation, badge).
-    static let flagResizable: UInt64 = 1, flagPaged: UInt64 = 2
+    static let flagResizable: UInt64 = 1, flagPaged: UInt64 = 2, flagContiguous: UInt64 = 4
     static func flags(_ h: UInt32) -> UInt64 { CoreFrames.load(h, 4) }
     static func size(_ h: UInt32) -> UInt64 { CoreFrames.load(h, 3) }
     static func setSize(_ h: UInt32, _ pages: UInt64) { unsafe NativeWorld.store(word(h, 3), pages, .seqCst) }

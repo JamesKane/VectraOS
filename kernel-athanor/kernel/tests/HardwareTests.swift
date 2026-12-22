@@ -8,8 +8,8 @@ extension Core {
         nonisolated(unsafe) static var arenas: [UInt64] = [UInt64](repeating: 0, count: 32)
         nonisolated(unsafe) static var table: UInt64 = 0, dom: UInt64 = 0, rec: UInt64 = 0
         static func arena(_ k: Kind) -> UInt64 { arenas[Int(k.rawValue)] }
-        static func setup(authority: UInt64) -> UInt64 {
-            FrameTableTests.handoff(FrameTableTests.machine(freeMiB: 32)); _ = FrameTable.boot()
+        static func setup(authority: UInt64, pool: UInt64? = nil) -> UInt64 {
+            FrameTableTests.handoff(FrameTableTests.machine(freeMiB: 32)); _ = FrameTable.boot(pool: pool)
             for k in [Kind.domain, .memory, .lease, .window, .line, .stream, .trap] {
                 arenas[Int(k.rawValue)] = FrameTable.alloc()!
                 _ = Arena.format(at: arenas[Int(k.rawValue)], bytes: 4096, kind: k)
