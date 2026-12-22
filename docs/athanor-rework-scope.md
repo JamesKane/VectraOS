@@ -681,6 +681,15 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   Decided by the owner: `mem_create` gets a Contiguous flag, with the Stream it is for and an alignment, served from a pool reserved at
   boot (design 04), before slice 4b. Slices 2b and 3 are in progress.
 
+- 2026-12-21, late: **slice 2b is merged (b1cb1cb2): programs in their existing form run on Athanor.** A PIE on the floor and its libc is loaded
+  by `Program.load` (`user/lib/loader`), with the libraries it needs from bootfs's `lib/` (D124), bound before it runs; the `td_*` names stay.
+  `kernel-athanor/programs.cmake` adds such programs with `croi_user_program`, not `build-user.sh`. New ctest `athanor-uefi-boot-floor`:
+  floor-hello, linked-test, and the Floor, FloorReview, Futex, Time and Libc suites; it, boot, persist, apps, router and install pass on
+  both arches at 7d7288ec. Not tried yet: such a program using Sys, IPC or FDIO, and tier 1's C++ and Swift programs.
+  Refused with an error for now: thread affinity, `getrusage`, `PROT_NONE`.
+  Open: each process gets its own copy of a library's text; AVX is off on amd64, below D52's baseline; tier 1 Swift's executor needs a
+  replacement for the ports it used; the floor's stdio still speaks Croi's rings and is out of the build.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
