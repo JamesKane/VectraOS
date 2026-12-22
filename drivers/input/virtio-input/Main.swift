@@ -34,38 +34,28 @@ final class Counts: @unchecked Sendable {
   var refused = 0
 }
 
-@main struct VirtioInput {
-  static let buffers = 64
-
+@main struct VirtioInputDriver {
   static func main() {
     let start = Startup.current
     var resources = DeviceResources(take: { start.take($0)?.release() })
     var lines: [String] = []
     let counts = Counts()
     do throws(Status) {
-      guard let bti = resources.takeBTI() else { throw Status.notFound }
-      let pci = try PCIDevice(resources)
+      let input = try VirtioInput(&resources)
       // MSI-X where devmgr granted it and the kernel can, else INTx.
-      let irq = try pci.interrupt(resources)
+      guard let irq = input.interrupt else { throw input.interruptFailure ?? Status.notFound }
       lines.append("interrupt \(irq.msix ? "MSI-X" : "INTx")")
-      lines.append("capabilities \(pci.summary)")
-      let device = pci.device
-      let features: UInt64
-      do throws(VirtioError) {
-        features = try device.negotiate(0)
-      } catch {
-        throw Status.notSupported
-      }
+      lines.append("capabilities \(input.pci.summary)")
       // Its addresses are the BTI's: a device that takes them as physical
       // would read and write the wrong memory.
-      guard features & Feature.accessPlatform != 0 else {
+      guard input.features & Feature.accessPlatform != 0 else {
         lines.append("the device bypasses the IOMMU (no ACCESS_PLATFORM)")
         throw Status.notSupported
       }
-      let id = Input.identity(device)
-      let kind: UInt8 = id.eventTypes.contains(3) ? 3 : id.eventTypes.contains(2) ? 2 : id.eventTypes.contains(1) ? 1 : 0
+      let id = input.identity
+      let kind = input.isTablet ? 3 : input.isPointer ? 2 : input.isKeyboard ? 1 : 0
       lines.append("name \(id.name)")
-      lines.append("kind \(["other", "keyboard", "mouse", "tablet"][Int(kind)])")
+      lines.append("kind \(["other", "keyboard", "mouse", "tablet"][kind])")
       lines.append("events \(id.eventTypes.map { "\($0)" }.joined(separator: ","))")
 
       // Where a keyboard's keys go, kbdfs's kbin, and a pointer's reports,
@@ -80,7 +70,7 @@ final class Counts: @unchecked Sendable {
         lines.append("no /dev/kbin: keys go nowhere")
       }
       var mouseinRaw: UInt32 = 0
-      let ranges = (x: Input.absRange(device, axis: 0), y: Input.absRange(device, axis: 1))
+      let ranges = (x: input.xRange, y: input.yRange)
       if kind == 2 || kind == 3 {
         if let mousein = try? namespace?.connect("/dev/mousein") {
           mouseinRaw = mousein.release()
@@ -90,21 +80,8 @@ final class Counts: @unchecked Sendable {
         }
       }
 
-      // The event queue, every buffer posted.
-      guard pci.notify != nil, let isr = pci.isr else { throw Status.notSupported }
-      let memory = PinnedMemory(bti: bti)
-      let size = device.queueSize(most: buffers, [0])
-      let (queue, offset) = try device.makeQueue(0, size: size, memory: memory, vector: irq.vector)
-      let events = try unsafe memory.allocate(bytes: 8 * size)
-      let eventsAddress = unsafe UInt(bitPattern: events.pointer), eventsBus = unsafe events.bus
-      for i in 0..<size {
-        guard queue.submit([Buffer(address: eventsBus + UInt64(8 * i), length: 8, deviceWrites: true)]) != nil else {
-          throw Status.noResources
-        }
-      }
-      device.set(status: device.status | DeviceStatus.driverOK)
-      pci.notify(queue: 0, offset: offset)
-      lines.append("event queue \(size) buffers")
+      try input.start()
+      lines.append("event queue \(input.size) buffers")
 
       // Its events, on a thread of their own.
       let port = try Port.create(bindToInterrupt: true)
@@ -127,18 +104,10 @@ final class Counts: @unchecked Sendable {
           } else {
             counts.lock.withLock { counts.polls += 1 }
           }
-          if !irq.msix { _ = isr.read(0, width: 1) }  // lowers INTx
+          input.clearCause()
           try? Interrupt.ack(irq.handle)
-          // Each completion's buffer, by its address (SplitQueue.completed).
-          var slots: [Int] = []
-          for done in queue.completed() {
-            let slot = Int((done.address &- eventsBus) / 8)
-            guard slot >= 0, slot < size else { continue }
-            slots.append(slot)
-            let at = unsafe UnsafeRawPointer(bitPattern: eventsAddress + UInt(8 * slot))!
-            let type = UInt16(littleEndian: unsafe at.loadUnaligned(as: UInt16.self))
-            let code = UInt16(littleEndian: unsafe at.loadUnaligned(fromByteOffset: 2, as: UInt16.self))
-            let value = Int32(littleEndian: unsafe at.loadUnaligned(fromByteOffset: 4, as: Int32.self))
+          for event in input.drain() {
+            let (type, code, value) = (event.type, event.code, event.value)
             counts.lock.withLock { counts.events += 1 }
             // EV_KEY pressed (1) or released (0); a held key's repeats (2)
             // aren't presses.
@@ -165,12 +134,6 @@ final class Counts: @unchecked Sendable {
               batch = []
             }
           }
-          for slot in slots {
-            _ = queue.submit([Buffer(address: eventsBus + UInt64(8 * slot), length: 8, deviceWrites: true)])
-          }
-          if !slots.isEmpty { pci.notify(queue: 0, offset: offset) }
-          // The rings and buffers live as long as the device uses them.
-          withExtendedLifetime(memory) {}
         }
       }.release()
     } catch {

@@ -1,18 +1,18 @@
 // [BM] inputprobe: finds the virtio keyboard and tablet, says it is ready, and waits for the events the test host injects through QEMU's QMP
 // socket: the key "a" going down and up, and the tablet's pointer moved to a place and a button pressed. A machine with no virtio input
 // device skips it, saying so.
-import PCI
+import DriverHost
 import Sys
 import VirtioInput
 
 func run(_ started: Startup) throws(Status) -> UInt64 {
-    let hub = try InputHub(bus: PCIBus(granted: started))
+    let hub = try InputHub()
     guard !hub.devices.isEmpty else { Log.write("athanor: inputprobe: skipped, no virtio-input\n"); return 0 }
     var keyboard = -1, tablet = -1, mouse = -1
-    for (i, d) in hub.devices.enumerated() { if d.eventTypes.contains(3) { tablet = i } else if d.eventTypes.contains(2) { mouse = i } else if d.eventTypes.contains(1) && !d.eventTypes.contains(2) { keyboard = i } }
+    for (i, d) in hub.devices.enumerated() { if d.isTablet { tablet = i } else if d.isPointer { mouse = i } else if d.isKeyboard { keyboard = i } }
     guard keyboard >= 0, tablet >= 0 else { return 1 }
     guard let xr = hub.devices[tablet].xRange, let yr = hub.devices[tablet].yRange else { return 2 }
-    Log.write("athanor: inputprobe: " + hub.devices[keyboard].name + ", " + hub.devices[tablet].name + " (x " + String(xr.lowerBound) + ".." + String(xr.upperBound) + ", y " + String(yr.lowerBound) + ".." + String(yr.upperBound) + ")\n")
+    Log.write("athanor: inputprobe: " + hub.devices[keyboard].identity.name + ", " + hub.devices[tablet].identity.name + " (x " + String(xr.lowerBound) + ".." + String(xr.upperBound) + ", y " + String(yr.lowerBound) + ".." + String(yr.upperBound) + ")\n")
     Log.write("athanor: inputprobe: ready\n")
     var down = false, up = false, x: Int32 = -1, y: Int32 = -1, button = false
     while !(down && up && x >= 0 && y >= 0 && button) {
@@ -21,8 +21,8 @@ func run(_ started: Startup) throws(Status) -> UInt64 {
                 if e.value == 1 { down = true } else if e.value == 0 { up = true }
             }
             if who == tablet {
-                if e.type == InputEvent.abs && e.code == 0 { x = e.value }
-                if e.type == InputEvent.abs && e.code == 1 { y = e.value }
+                if e.type == InputEvent.absolute && e.code == 0 { x = e.value }
+                if e.type == InputEvent.absolute && e.code == 1 { y = e.value }
             }
             if who == tablet || who == mouse, e.type == InputEvent.key, e.code == 0x110, e.value == 1 { button = true }
         }

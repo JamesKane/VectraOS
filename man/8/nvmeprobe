@@ -1,6 +1,6 @@
 page nvmeprobe 8
 summary read every NVMe disk's identity, first sector and GPT header, and write only QEMU's scratch disk
-src kernel-athanor/user/programs/nvmeprobe/Main.swift kernel-athanor/user/nvme/Nvme.swift kernel-athanor/user/pci/PCI.swift
+src kernel-athanor/user/programs/nvmeprobe/Main.swift drivers/block/nvme/lib/Controller.swift
 keys nvme disk ssd block identify namespace gpt dma msi-x probe test athanor
 
 # SYNOPSIS
@@ -12,14 +12,14 @@ nvmeprobe
 # DESCRIPTION
 
 userboot starts nvmeprobe after blkprobe on every Athanor boot, and hands it each NVM Express controller on the PCI bus (class 01.08.02) and nothing else (pci(3)).
-It drives each through Athanor's NVMe library, the one blkd(4) serves NVMe disks with.
+It drives each through nvme(3)'s controller library, the one blkd(4) serves NVMe disks with.
 How firmware left the SMMUs that translate the controllers' streams, hwprobe says, which holds the root lease.
 
 For each controller:
 
 : identity
   The library takes the controller from firmware: off (CC.EN, waited for), an admin queue pair, on with 4 KiB pages and the NVM command set.
-  Identify Controller is read into a page filled with a pattern; its vendor id must be the function's, which shows the controller's DMA reached memory (its command fetch read it too).
+  Identify Controller is read into a zeroed page; its vendor id must be the function's, which shows the controller's DMA reached memory (its command fetch read it too).
   The line says the model, serial, firmware revision and NVMe version, and the next the first active namespace, its sectors, their size, and whether the disk is `read only` or `writable (the scratch disk)`.
 : reads
   One I/O queue pair; LBA 0 and LBA 1 are read through it.
@@ -31,7 +31,7 @@ For each controller:
 : interrupts
   The I/O completions interrupt on MSI-X vector 0 where the kernel makes a message line for the function, and are polled otherwise.
   The line counts the I/O commands and interrupts, and says `by MSI-X on core <n>`, or `polled` and why.
-  A wait for an interrupt that never comes ends after 5 seconds with the queue read once more; a completion found then is counted as lost.
+  A wait for an interrupt that never comes ends after 10 seconds with the queue read once more; a completion found then is counted as lost.
 
 Each controller is then shut down (CC.SHN, then off) and its bus mastering turned off.
 The last line is `athanor: nvmeprobe: <n> controllers, <k> failed`; a controller that fails says `<place>: FAILED:` and why.

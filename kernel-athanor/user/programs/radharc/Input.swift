@@ -3,22 +3,20 @@
 // the cursor, to `MouseDecoder`; each event routed.
 import InputDevice
 import Kbdfs
-import PCI
 import Radharc
 import Sys
 import VirtioInput
 
 /// Starts the input thread; what it found, for `status`.
-func startInput(_ state: State, _ kit: KeyboardKit, _ granted: PCIBus?) -> String {
-  guard let bus = granted else { Log.write("athanor: radharc: input: no devices handed over\n"); return "no keys, no pointer" }
+func startInput(_ state: State, _ kit: KeyboardKit) -> String {
   let hub: InputHub
-  do { hub = try InputHub(bus: bus) } catch { Log.write("athanor: radharc: input: hub \(error.rawValue)\n"); return "no keys, no pointer" }
+  do { hub = try InputHub() } catch { Log.write("athanor: radharc: input: hub \(error.rawValue)\n"); return "no keys, no pointer" }
   if hub.devices.isEmpty { Log.write("athanor: radharc: input: no devices\n"); return "no keys, no pointer" }
   var haveKeys = false, havePointer = false
   var ranges: [(x: ClosedRange<Int32>?, y: ClosedRange<Int32>?)] = []
   for d in hub.devices {
-    if d.eventTypes.contains(1) && !d.eventTypes.contains(3) && !d.eventTypes.contains(2) { haveKeys = true }
-    if d.eventTypes.contains(3) || d.eventTypes.contains(2) { havePointer = true }
+    if d.isKeyboard { haveKeys = true }
+    if d.isPointer { havePointer = true }
     ranges.append((d.xRange, d.yRange))
   }
   let width = state.scene.width, height = state.scene.height

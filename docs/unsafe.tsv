@@ -3,6 +3,9 @@
 # lower the row. A unit with no row has zero: a new driver starts there.
 # accel/lib: the accelerator class's ring slots copied to and from a mapped VMO (the video class's pattern), the model container's mapped address handed to the backend as one bounds-carrying view, and the ring pair's mapping addresses; no buffer of a client is mapped.
 # zhouyi: the compiled graph is read in place from a mapped file through one bounds-checked view (ZhouyiBytes, a @safe type whose only unsafe parts are its initialiser and four loads), and the loader and the model run copy into pinned DMA memory the driver allocated.
+# block/lib: a word that waits with no deadline and one that waits until one are two futex calls, since the two kernels say "none" differently.
+# virtio-input: its lib keeps the event buffers' address in fields, set when the queue is made.
+# virtio-console: the receive slots and the transmit buffer in DMA memory, each kept as an address and copied from or to at its bounds.
 drivers/accel/lib	16
 drivers/accel/zhouyi	30
 drivers/audio/hda	7
@@ -11,7 +14,7 @@ drivers/audio/virtio-snd	13
 drivers/block/lib	23
 drivers/block/nvme	34
 drivers/block/sdhci	13
-drivers/block/virtio-blk	12
+drivers/block/virtio-blk	11
 drivers/bus/acpi	5
 drivers/bus/k1-pcie	2
 drivers/bus/pci	1
@@ -20,11 +23,12 @@ drivers/display/dptx	1
 drivers/display/virtio-gpu	12
 drivers/gpu/client	4
 drivers/gpu/mali	4
-drivers/input/virtio-input	6
+drivers/input/virtio-input	7
 drivers/net/k1-emac	19
 drivers/net/rge	19
 drivers/net/virtio-net	11
 drivers/test/edu	5
+drivers/serial/virtio-console	8
 drivers/usb/bus	13
 drivers/usb/ehci	1
 drivers/usb/xhci	5
