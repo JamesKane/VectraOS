@@ -1,15 +1,14 @@
 # The cpu link: a session from the host over the virtio console (vx cpu --socket), rc in the namespace below plus the host's tree at /mnt/term.
 service linkd
 program athanor/linkd
-# The virtio console the link runs over, handed over by the launcher (pci(3)).
-device 1af4:1043 1af4:1003
+# The link runs over the first serial device, devmgr's /dev/serial0.
 stack 128
 arg 2
 until
 programs
 mount /data taisced create
 mount /mnt/esp fatfs create
-mount /dev blkd
+mount /dev devmgr/dev
 mount /bootfs bootfsd
 mount /mnt/console console
 launcher

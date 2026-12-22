@@ -1,4 +1,4 @@
-// [BM] Radharc on Athanor: the compositor. Paints the desk on the boot framebuffer (a window of the root lease) and serves its tree.
+// [BM] Radharc on Athanor: the compositor. Paints the desk on the boot framebuffer (a window devmgr serves) and serves its tree.
 import IPC
 import Node
 import Radharc
@@ -39,10 +39,11 @@ func runLatch(_ state: State) {
 }
 
 func radharcMain(_ started: Startup) throws(Status) {
-  // The launcher hands it the boot framebuffer and the virtio input functions (pci(3)); it holds no lease.
-  guard let granted = Framebuffer.granted(started) else { throw Status.invalid }
-  let fb = granted.framebuffer
-  let at = try Framebuffer.map(fb, granted.window)
+  // The boot framebuffer is devmgr's (devmgr(8)): what it is, and a window over its pages.
+  let ns = Namespace.process ?? Namespace()
+  guard let info = ns.readText("/dev/framebuffer/info"), let fb = Framebuffer(described: info),
+        let pages = try? ns.memory("/dev/framebuffer/window", executable: false) else { Process.fail("no boot framebuffer at /dev/framebuffer") }
+  let at = try Framebuffer.map(fb, pages.vmo)
   let out = unsafe FramebufferOut(UnsafeMutableRawPointer(bitPattern: UInt(at))!, stride: Int(fb.stride), swap: fb.bgr)
   let dispatcher = try IPCDispatcher()
   let state = State(width: Int(fb.width), height: Int(fb.height), framebuffer: out, dispatcher: dispatcher, work: try Counter.create())
@@ -72,12 +73,11 @@ func radharcMain(_ started: Startup) throws(Status) {
   Log.write("athanor: radharc: painted \(String(pixel, radix: 16)) on \(fb.width)x\(fb.height)\n")
   if started.args.count > 1, started.args[1] == "once" { Process.exit(code: pixel == 0 ? 3 : 0) }
   guard let endpoint = started.take(HandleType.user0) else { throw Status.invalid }
-  let ns = Namespace.process ?? Namespace()
   // The client's tree: one, for the program the launcher starts beside it, with every grant the desktop-test uses.
   let grants = ["prompt", "chooser", "layout", "shortcuts", "capture", "clipboard", "lock", "shell", "manage"]
   guard let kit = try? KeyboardKit() else { throw Status.noMemory }
   state.kit = kit
-  let inputs = startInput(state, kit)
+  let inputs = startInput(state, kit, ns)
   _ = try Thread.spawn { runRepeat(state, kit) }
   // Settings: workspaces, the lock and the scale as kept, the theme Settings hold, the desk worker, the keyboard's repeat and layout, the grants followed.
   state.desk.ns = ns

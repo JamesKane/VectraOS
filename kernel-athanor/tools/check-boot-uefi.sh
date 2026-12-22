@@ -36,7 +36,7 @@ espdrive="if=none,format=raw,file=fat:rw:$esp,id=esp"; [ -z "${ATHANOR_BOOT_IMAG
 espdev="virtio-blk-pci,drive=esp${ATHANOR_BOOT_ADDR:+,addr=$ATHANOR_BOOT_ADDR}"
 datadrive=(-drive "if=none,format=raw,file=$data,id=d0" -device "virtio-blk-pci,drive=d0${ATHANOR_DISK_ADDR:+,addr=$ATHANOR_DISK_ADDR}")
 [ -z "${ATHANOR_NO_DATA:-}" ] || datadrive=()
-# ATHANOR_DISK2: a second disk after the data disk (sd2), for the tests that edit its partition table.
+# ATHANOR_DISK2: a second disk after the data disk (sdF2), for the tests that edit its partition table.
 extra=(); [ -z "${ATHANOR_DISK2:-}" ] || extra=(-drive "if=none,format=raw,file=$ATHANOR_DISK2,id=d1" -device "virtio-blk-pci,drive=d1${ATHANOR_DISK2_ADDR:+,addr=$ATHANOR_DISK2_ADDR}")
 # The QEMU devices the probes and services drive (edu, virtio input and the console link); ATHANOR_NO_VIRTIO=1 leaves them out with the data
 # disk, and boots from an NVMe disk, as the board does: every probe and service of a virtio or edu device must then say it skips.

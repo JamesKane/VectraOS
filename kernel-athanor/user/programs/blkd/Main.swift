@@ -1,8 +1,7 @@
-// [BM] blkd: the block devices (blkd(4)). It owns every virtio block function and NVMe controller the launcher hands it (pci(3); the virtio
-// disks first, each in the bus's order) and serves each as sd(3)'s directory of its tree, `sd0`, `sd1`, ...:
-// `data` (the whole device as a file, read and written at byte offsets), `ctl` (geometry and partitions; `flush` makes writes durable, `reread`
-// reads the partition table again) and a file for each partition of the GUID table. Programs that need a disk (taisced, disk, fatfs) mount this
-// tree at /dev and have no hardware of their own.
+// [BM] blkd: a disk (blkd(4)), run by devmgr as the driver `virtio-blk` or `nvme`. It is handed one virtio block function or NVMe controller
+// (pci(3)) and serves it as sd(3)'s directory `sd`, which devmgr puts at /dev/sdF<n> or /dev/sdN<n>: `data` (the whole device as a file, read
+// and written at byte offsets), `ctl` (geometry and partitions; `flush` makes writes durable, `reread` reads the partition table again) and a
+// file for each partition of the GUID table.
 import DriverHost
 import IPC
 import Node
@@ -122,13 +121,13 @@ func run(_ started: Startup) throws -> UInt64 {
     let dispatcher = try IPCDispatcher()
     let tree = NodeTree(dispatcher: dispatcher)
     var disks: [Unit] = []
-    var found: [GrantedFunction] = []                                                      // what the launcher handed it (pci(3))
+    var found: [GrantedFunction] = []                                                      // what devmgr handed it (pci(3))
     for f in DeviceResources.functions where Unit.isVirtio(f) { found.append(f) }
     for f in DeviceResources.functions where Unit.isNvme(f) { found.append(f) }
     let deadline = SdDeadline()
-    for f in found {
+    for f in found.prefix(1) {
         let disk = Unit(f, deadline)
-        let name = "sd" + String(disks.count)
+        let name = "sd"
         disks.append(disk)
         tree.directory(name)
         tree.device(name + "/data", size: { disk.size }, read: { (at: UInt64, n: Int) throws(NodeError) in try disk.read(at, n) },
@@ -172,7 +171,7 @@ func run(_ started: Startup) throws -> UInt64 {
         }
     }
     try tree.serve(endpoint)
-    Log.write("athanor: blkd: serving \(disks.count) disks\n")
+    Log.write("athanor: blkd: serving \(found.first?.place ?? "no disk")\n")
     dispatcher.run()
     return 0
 }

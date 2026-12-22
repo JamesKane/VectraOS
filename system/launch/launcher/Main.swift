@@ -5,16 +5,22 @@
 // records on the volume once taisced answers, and ends when every service
 // marked `until` has, with the first nonzero code of theirs.
 
+import DevMgrPCI
 import Launch
 import Node
 import Sys
 
 func run(_ started: Startup) throws(Status) -> UInt64 {
   guard let image = started.take(HandleType.bootfs) else { return 0xe001 }
-  // The hardware's holder, where this program may take the root lease.
-  var bus: BusBroker? = nil
-  if let root = try? Lease.root() { bus = BusBroker(root: root) }
-  let launcher = try Launcher(image: image, log: started.take(HandleType.log), devices: bus)
+  // The root lease, to give away, and first what this program keeps of it:
+  // the Traps that restart the machine and sample it.
+  var root: RootBroker? = nil
+  var traps: Traps? = nil
+  if let lease = RootLease.taken(started) {
+    traps = Traps(root: lease.handle.raw)
+    root = RootBroker(lease)
+  }
+  let launcher = try Launcher(image: image, log: started.take(HandleType.log), devices: root, traps: traps)
   launcher.tolerant = true
   launcher.log = { say($0) }
   launcher.readied = { name in
@@ -29,6 +35,7 @@ func run(_ started: Startup) throws(Status) -> UInt64 {
     launcher.stop()
     return 0xe010
   }
+  root?.close()
   say(launcher.hardware)
   if let shared = launcher.shared { say(shared) }
   guard launcher.marksUntil else {

@@ -1265,20 +1265,26 @@ public final class Launcher: @unchecked Sendable {
 
   /// Writes each running service's `shutdown` line, the last started first
   /// (`stop`'s first part, and a restart's or power-off's, Machine.swift).
-  func announceShutdown() {
+  /// The services that didn't take theirs in time, or refused it.
+  @discardableResult
+  func announceShutdown() -> [String] {
     let asked = locked {
       services.reversed().compactMap { s -> (service: String, file: String, text: String)? in
         guard let d = s.manifest.shutdown, s.instance != nil, s.export != nil else { return nil }
         return (s.manifest.service, d.file, d.text)
       }
     }
+    var untaken: [String] = []
     for a in asked {
+      let taken = Locked(false)
       let thread = try? Worker { [self] in
         guard var client = try? open(a.service) else { return }
-        _ = try? client.writeText(a.text + "\n", a.file)
+        if (try? client.writeText(a.text + "\n", a.file)) != nil { taken.withLock { $0 = true } }
       }
       thread?.join(deadline: Clock.monotonic() + Launcher.shutdownPatience)
+      if !taken.withLock({ $0 }) { untaken.append(a.service) }
     }
+    return untaken
   }
 
   /// Ends every service and the launcher's threads. First, each running

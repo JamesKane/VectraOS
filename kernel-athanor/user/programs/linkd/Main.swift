@@ -1,13 +1,11 @@
-// [BM] linkd: the node's end of a cpu session (vx cpu --socket) over the virtio console, in the clear. The host sends a command record
+// [BM] linkd: the node's end of a cpu session (vx cpu --socket) over the machine's first serial device, in the clear. The host sends a command record
 // (CpuProtocol); the node is then the 9P2000 client of the host's tree, which it serves as Node to what it starts: rc, with the host's tree at
 // /mnt/term and this program's own mounts, running the command. When rc has ended the node writes how it ended to the terminal's dev/exit.
 // One session at a time; the link has no end of file, so dev/exit is the end.
-import DriverHost
 import IPC
 import Node
 import NineP
 import Sys
-import VirtioConsole
 
 func say(_ text: String) { Log.write("athanor: linkd: " + text + "\n") }
 
@@ -16,14 +14,7 @@ func run(_ started: Startup) throws(Status) -> UInt64 {
     let imageRaw = image.release()
     let bootfs = try Bootfs.map(imageRaw, me: Process.own)
     let mounts = try? Namespace(started)                                                  // they go on to what it starts
-    // The console the launcher handed it (pci(3)).
-    var console: VirtioConsole? = nil
-    for f in DeviceResources.functions where f.vendor == 0x1af4 && (f.device == 0x1043 || f.device == 0x1003) {
-        var resources = DeviceResources(f)
-        console = try VirtioConsole(&resources)
-        break
-    }
-    guard let console else { say("no virtio console, no link"); return 0 }
+    guard let mounts, let console = SerialLink(mounts, "/dev/serial0") else { say("no /dev/serial0, no link"); return 0 }
     let link = NineLink(console)
     nineLink = link
     say("ready")
@@ -57,7 +48,7 @@ func run(_ started: Startup) throws(Status) -> UInt64 {
         var block = StartupBuilder()
         block.args = command.isEmpty ? ["rc"] : ["rc", "-c", String(decoding: command, as: UTF8.self)]
         block.add(HandleType.bootfs, raw: try child.give(imageRaw, rights: (1 << 8) | Rights.grant.bits))
-        if let mounts { do throws(NamespaceError) { try block.mount(mounts, in: child) } catch { say("a mount can't be passed on: " + error.text) } }
+        do throws(NamespaceError) { try block.mount(mounts, in: child) } catch { say("a mount can't be passed on: " + error.text) }
         try block.mount("/mnt/term", term, in: child)
         try child.start(block)
         let code = child.exitCode()

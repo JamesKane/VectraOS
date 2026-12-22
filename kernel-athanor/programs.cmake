@@ -2,9 +2,7 @@
 # loader (user/lib/loader) loads and links with the libraries in bootfs's lib/. A program is added here with croi_user_program(OUT PIE ...),
 # a library with croi_user_library, and both to ATHANOR_PROGRAM_ENTRIES, not to tools/build-user.sh. Included by both arches' files after
 # the base bootfs; sets the floor variant, a boot whose base test they are.
-include(${PROJECT_SOURCE_DIR}/cmake/CroiUser.cmake)
-croi_user_floor()
-croi_user_sys()
+# (devices.cmake, included first, sets up the floor and Sys.)
 
 set(_programs ${CMAKE_BINARY_DIR}/programs)
 set(ATHANOR_PROGRAM_ENTRIES)
@@ -99,32 +97,40 @@ endif()
 
 # The network: a card's driver, the stack over it and nettest, which uses the stack as its clients do.
 set(_repo ${PROJECT_SOURCE_DIR})
-file(GLOB _virtio_net CONFIGURE_DEPENDS ${_repo}/drivers/net/virtio-net/lib/*.swift)
-file(GLOB _rge CONFIGURE_DEPENDS ${_repo}/drivers/net/rge/lib/*.swift)
-croi_user_program(${_programs}/virtio-net PIE SYS IPC SWIFT ${_repo}/drivers/net/virtio-net/Main.swift ${_virtio_net})
-croi_user_program(${_programs}/rge PIE SYS IPC SWIFT ${_repo}/drivers/net/rge/Main.swift ${_rge})
 croi_user_program(${_programs}/net PIE SYS IPC SWIFT ${_repo}/services/net/Main.swift)
 croi_user_program(${_programs}/nettest PIE SYS IPC SWIFT ${_suites}/NetTest.swift ${_suites}/NetSuite.swift ${_suites}/NetLease.swift ${_suites}/Check.swift)
 
 # The net variant: a launch of the network over QEMU's virtio card alone.
 set(_manifests ${CMAKE_CURRENT_LIST_DIR}/manifests-test)
+# The base entries less their manifests, and devmgr's back with them.
+set(_device_manifests ${ATHANOR_DEVICE_ENTRIES})
+list(FILTER _device_manifests INCLUDE REGEX "^etc/manifests/")
 set(ATHANOR_NET_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
 list(FILTER ATHANOR_NET_ENTRIES EXCLUDE REGEX "^etc/manifests/|^lib/(fonts|theme)/")
 set(_net_files)
-foreach(_p virtio-net net nettest)
+list(APPEND ATHANOR_NET_ENTRIES ${_device_manifests})
+foreach(_p net nettest)
   list(APPEND ATHANOR_NET_ENTRIES bin/${_p}=${_programs}/${_p} etc/manifests/${_p}.manifest=${_manifests}/${_p})
   list(APPEND _net_files ${_programs}/${_p} ${_manifests}/${_p})
 endforeach()
 athanor_variant(net ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_NET_ENTRIES}" ${_net_files})
 
+# The driver variant: devmgr and its drivers, one of which is killed (user/test/swift/DeviceSuite.swift).
+croi_user_program(${_programs}/devicetest PIE SYS IPC SWIFT ${_suites}/DeviceTest.swift ${_suites}/DeviceSuite.swift ${_suites}/Check.swift)
+set(ATHANOR_DRIVER_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
+list(FILTER ATHANOR_DRIVER_ENTRIES EXCLUDE REGEX "^etc/manifests/|^lib/(fonts|theme)/")
+list(APPEND ATHANOR_DRIVER_ENTRIES ${_device_manifests} bin/devicetest=${_programs}/devicetest
+     etc/manifests/devicetest.manifest=${_manifests}/devicetest)
+athanor_variant(driver ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_DRIVER_ENTRIES}" ${_programs}/devicetest ${_manifests}/devicetest)
+
 # The reboot variant, which a board boots too: the base image with the network over an RTL8126, and a base test that waits for its lease, then
 # asks the launcher to reboot (the harness expects QEMU to end by itself). Its scratch NVMe disk is beside its ESP.
 set(ATHANOR_REBOOT_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
 list(FILTER ATHANOR_REBOOT_ENTRIES EXCLUDE REGEX "^etc/manifests/base-test[.]manifest=")
-list(APPEND ATHANOR_REBOOT_ENTRIES etc/manifests/base-test.manifest=${_manifests}/reboot etc/manifests/rge.manifest=${_manifests}/rge
-     etc/manifests/net.manifest=${_manifests}/net-rge)
-set(_reboot_files ${_manifests}/reboot ${_manifests}/rge ${_manifests}/net-rge ${ATHANOR_NVME_SCRATCH})
-foreach(_p rge net nettest)
+list(APPEND ATHANOR_REBOOT_ENTRIES etc/manifests/base-test.manifest=${_manifests}/reboot
+     etc/manifests/net.manifest=${_manifests}/net)
+set(_reboot_files ${_manifests}/reboot ${_manifests}/net ${ATHANOR_NVME_SCRATCH})
+foreach(_p net nettest)
   list(APPEND ATHANOR_REBOOT_ENTRIES bin/${_p}=${_programs}/${_p})
   list(APPEND _reboot_files ${_programs}/${_p})
 endforeach()
@@ -137,4 +143,10 @@ if(ATHANOR_QEMU)
                    "^swift: net passed$" "^athanor: launcher: nettest ended with 0$"
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
   set_tests_properties(athanor-uefi-boot-net PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")
+  add_test(NAME athanor-uefi-boot-driver
+           COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_DRIVER_ESP} ${CROI_EDK2_DIR} 4
+                   "^devmgr: virtio-blk-[0-9a-f:.]+ is dev/sdF0$" "^swift: device passed$" "^athanor: launcher: devicetest ended with 0$"
+                   "^athanor: launcher: hardware: the root lease is devmgr's; the launcher holds [1-9] traps and no lease$"
+                   "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
+  set_tests_properties(athanor-uefi-boot-driver PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")
 endif()

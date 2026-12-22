@@ -4,4 +4,4 @@ program athanor/taisced
 arg serve
 export
 stack 64
-mount /dev blkd
+mount /dev devmgr/dev

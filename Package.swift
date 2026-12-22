@@ -202,8 +202,8 @@ let ipc: [Target] = [
   .target(name: "DeviceTreeBus", dependencies: ["Fdt"], path: "drivers/bus/dt/lib", swiftSettings: tier0),
   .testTarget(name: "DeviceTreeTests", dependencies: ["DeviceTreeBus", "Dtc", "Fdt"], path: "drivers/bus/dt/tests",
               exclude: ["native"]),
-  .target(name: "DevMgr", dependencies: ["CroiMMIO", "DeviceTreeBus", "Directives", "DriverHost", "PCI", "Sys", "TDACPI"], path: "drivers/devmgr/lib",
-          swiftSettings: tier0),
+  .target(name: "DevMgr", dependencies: ["CroiMMIO", "DeviceTreeBus", "Directives", "DriverHost", "PCI", "Sys", "TDACPI"], path: "drivers/devmgr",
+          exclude: ["Main.swift", "devmgr.manifest.in", "native", "pci", "tests"], sources: ["lib", "host"], swiftSettings: tier0),
   .testTarget(name: "DevMgrTests", dependencies: ["DevMgr", "DeviceTreeBus", "PCI", "Launch", "TDACPI"], path: "drivers/devmgr/tests"),
   // virtio over PCI (V2 item 7d, D74): the modern transport and split
   // queues, todhchai's; virtio-blk's request format, which its tests'

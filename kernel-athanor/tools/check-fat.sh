@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # fatfs on a disk other systems share, over the cpu link: the host makes the disk (services/fatfs/tests/make-disk.sh: an ESP with the files other
-# systems leave on one, and a Taisce partition), the guest has it as its third (sd2) with fatfs serving the ESP at /mnt/esp, and over the link reads
+# systems leave on one, and a Taisce partition), the guest has it as its third (sdF2) with fatfs serving the ESP at /mnt/esp, and over the link reads
 # those files, makes a directory, copies a 150000-byte file and a small one into it, and renames one. Afterwards the host reads the ESP: the other
 # systems' files are what they were, the new ones are there, byte for byte, and where the host has fsck_msdos it finds the volume clean.
 #   check-fat.sh ESP-DIR EDK2-DIR CORES VX
@@ -17,7 +17,7 @@ CMD
 export ATHANOR_LINK_CMD
 export ATHANOR_LINK_EXPECT='shim'
 export ATHANOR_LINK_ALSO='copy.efi'
-"$here/check-boot-uefi.sh" "$esp" "$edk2" "$cores" '^athanor: fatfs: /dev/sd2/esp: read-write$' '^athanor: linkd: session ended$' || exit 1
+"$here/check-boot-uefi.sh" "$esp" "$edk2" "$cores" '^athanor: fatfs: /dev/sdF2/esp: read-write$' '^athanor: linkd: session ended$' || exit 1
 same() { # SEED SIZE PATH
   "$vx" fat "$img@esp" cat "$3" >"$work/got" 2>/dev/null
   "$vx" fat pattern "$work/want" "$1" "$2"

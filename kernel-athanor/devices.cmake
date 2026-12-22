@@ -1,0 +1,40 @@
+# The device manager and what it runs (devmgr(8)): its program, the drivers in the system's form (cmake/CroiUser.cmake), the keyboard and mouse
+# services their input goes to, and etc/drivers, every driver.manifest whose program is in the image. Included by both arches' files before the
+# base bootfs, whose entries it adds to: ATHANOR_DEVICE_ENTRIES in any variant with hardware, ATHANOR_DEVICE_FILES for its DEPENDS.
+include(${PROJECT_SOURCE_DIR}/cmake/CroiUser.cmake)
+croi_user_floor()
+croi_user_sys()
+set(_repo ${PROJECT_SOURCE_DIR})
+set(_programs ${CMAKE_BINARY_DIR}/programs)
+file(GLOB _virtio_input CONFIGURE_DEPENDS ${_repo}/drivers/input/virtio-input/lib/*.swift)
+file(GLOB _virtio_console CONFIGURE_DEPENDS ${_repo}/drivers/serial/virtio-console/lib/*.swift)
+file(GLOB _virtio_net CONFIGURE_DEPENDS ${_repo}/drivers/net/virtio-net/lib/*.swift)
+file(GLOB _rge CONFIGURE_DEPENDS ${_repo}/drivers/net/rge/lib/*.swift)
+croi_user_program(${_programs}/devmgr PIE SYS IPC SWIFT ${_repo}/drivers/devmgr/Main.swift)
+croi_user_program(${_programs}/virtio-input PIE SYS IPC SWIFT ${_repo}/drivers/input/virtio-input/Main.swift ${_virtio_input})
+croi_user_program(${_programs}/virtio-console PIE SYS IPC SWIFT ${_repo}/drivers/serial/virtio-console/Main.swift ${_virtio_console})
+croi_user_program(${_programs}/virtio-net PIE SYS IPC SWIFT ${_repo}/drivers/net/virtio-net/Main.swift ${_virtio_net})
+croi_user_program(${_programs}/rge PIE SYS IPC SWIFT ${_repo}/drivers/net/rge/Main.swift ${_rge})
+croi_user_program(${_programs}/kbdfs PIE SYS IPC SWIFT ${_repo}/services/kbdfs/Main.swift)
+croi_user_program(${_programs}/mouse PIE SYS IPC SWIFT ${_repo}/services/mouse/Main.swift)
+
+set(_records block/virtio-blk block/nvme input/virtio-input serial/virtio-console net/virtio-net net/rge)
+set(_drivers_index ${CMAKE_BINARY_DIR}/athanor-drivers)
+set(_record_files)
+foreach(_r ${_records})
+  list(APPEND _record_files ${_repo}/drivers/${_r}/driver.manifest)
+endforeach()
+add_custom_command(OUTPUT ${_drivers_index}
+  COMMAND ${CMAKE_COMMAND} -E cat ${_record_files} > ${_drivers_index}
+  DEPENDS ${_record_files}
+  COMMENT "Making etc/drivers")
+
+set(ATHANOR_DEVICE_ENTRIES etc/drivers=${_drivers_index} etc/manifests/devmgr.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/devmgr
+    etc/manifests/kbdfs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/kbdfs etc/manifests/mouse.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/mouse
+    bin/virtio-blk=${CMAKE_BINARY_DIR}/athanor-blkd.elf bin/nvme=${CMAKE_BINARY_DIR}/athanor-blkd.elf)
+set(ATHANOR_DEVICE_FILES ${_drivers_index} ${CMAKE_BINARY_DIR}/athanor-blkd.elf)
+foreach(_p devmgr virtio-input virtio-console virtio-net rge kbdfs mouse)
+  list(APPEND ATHANOR_DEVICE_ENTRIES bin/${_p}=${_programs}/${_p})
+  list(APPEND ATHANOR_DEVICE_FILES ${_programs}/${_p})
+endforeach()
+add_custom_target(athanor-devices DEPENDS ${ATHANOR_DEVICE_FILES})

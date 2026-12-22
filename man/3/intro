@@ -15,4 +15,4 @@ ether(3), driver(6), devmgr(8), intro(4)
 
 # BUGS
 
-Athanor has no devmgr and binds no driver by a match record. Only the programs for virtio-blk (blkd), the virtio input devices (read by Radharc), the virtio console (linkd) and PCI exist; the other pages of this section describe drivers it does not run.
+On Athanor devmgr(8) runs the drivers of PCI functions whose programs are in the image: virtio-blk and nvme (both blkd(4)), virtio-input, virtio-console, virtio-net and rge. The other pages of this section describe drivers it does not run.

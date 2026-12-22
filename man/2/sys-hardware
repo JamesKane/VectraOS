@@ -5,7 +5,7 @@ names Windows Windows.map Line Line.make Line.Vector Line.Vector.address Line.Ve
 names Line.message Line.ack Line.steer Line.info Line.detail MessageLine MessageLine.line MessageLine.vectors MessageLine.init
 names Stream Stream.make Stream.attach Stream.detach
 names Framebuffer Framebuffer.base Framebuffer.size Framebuffer.width Framebuffer.height Framebuffer.stride Framebuffer.bgr
-names Framebuffer.described Framebuffer.granted Framebuffer.map Framebuffer.same Framebuffer.words
+names Framebuffer.init Framebuffer.described Framebuffer.granted Framebuffer.map Framebuffer.same Framebuffer.words
 names GrantedFramebuffer GrantedFramebuffer.framebuffer GrantedFramebuffer.window GrantedFramebuffer.init
 names Sys.mmioRead32 Sys.mmioWrite32 Sys.mmioRead64 Sys.mmioWrite64 Sys.mmioRead Sys.mmioWrite
 names Sys.deviceRead8 Sys.deviceRead32 Sys.deviceRead64 Sys.ath_dma_barrier Lease.ports Lease.notify
@@ -85,6 +85,7 @@ struct Framebuffer {
   var base: UInt64, size: UInt64, width: UInt64, height: UInt64, stride: UInt64
   var bgr: Bool
   var described: String { get }
+  init?(described text: String)
   static func granted(_ started: Startup) -> GrantedFramebuffer?
   static func map(_ fb: Framebuffer, _ window: borrowing Handle)
                   throws(Status) -> UInt64
@@ -141,6 +142,7 @@ A register is read and written with one access of its width: `mmioRead32` and it
 `ath_dma_barrier` orders memory accesses against the device's.
 
 `Lease.framebuffer` is the boot framebuffer the loader found: its pixels' address and size, its width, height and stride in pixels, and whether byte 0 is blue.
+`Framebuffer(described:)` reads a description back, as devmgr(8)'s `framebuffer/info` gives it; it is nil for any other text.
 A program the bus manager handed the framebuffer finds it with `Framebuffer.granted`, from the `framebuffer` description among its startup names (`described`) and its Window, and `Framebuffer.map` maps its pixels.
 
 # SEE ALSO

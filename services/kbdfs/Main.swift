@@ -13,10 +13,7 @@
 // Everything runs on its dispatcher's thread, the Keyboard's state with it.
 //
 // What's written to cons, and cooking's echo, go to the console's `write`,
-// mounted at /mnt/console (the debuglog where there's none). Kdel typed
-// to a cooked cons posts `interrupt` to kbdfs's own note group through
-// /proc, as 9front's intrproc does: manifests put the console's shell in
-// it (`notegroup kbdfs`). kbdfs takes its notes and ignores interrupts.
+// mounted at /mnt/console (the system's console where there's none).
 
 import IPC
 import Kbdfs
@@ -52,17 +49,8 @@ final class Screen: @unchecked Sendable {
     let dispatcher: IPCDispatcher
     do throws(Status) { dispatcher = try IPCDispatcher() } catch { Process.fail("can't make a dispatcher") }
     let tree = NodeTree(dispatcher: dispatcher)
-    // Its note group's /proc/N/notepg: N its own pid.
-    let notepg = ((try? Process.current().info().koid)?.description).map { "/proc/\($0)/notepg" }
-    try? Note.notify { $0.utf8.elementsEqual("interrupt".utf8) }  // bytes: tier 0 has no Unicode tables
-    let keyboard = Keyboard(echo: { screen.show($0) }, interrupt: {
-      // Off the dispatcher's thread: proc posts to every process in the
-      // group, kbdfs's own among them.
-      guard let notepg, let namespace else { return }
-      _ = try? Thread.spawn {
-        if var group = try? namespace.open(notepg) { _ = try? group.writeText("interrupt") }
-      }
-    })
+    // Kdel has nobody to interrupt: Athanor has no note groups yet.
+    let keyboard = Keyboard(echo: { screen.show($0) }, interrupt: {})
     let lock = Lock()  // the Keyboard's: the closures below run on the dispatcher's thread
 
     var kbd: TreeNode?

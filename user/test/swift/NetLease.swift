@@ -4,8 +4,8 @@ import CroiRuntime
 import Node
 import Sys
 
-/// A board's network, with nobody at its other end: the card's status and the
-/// address DHCP gives, printed; then the machine is asked to reboot. It opens
+/// A board's network, with nobody at its other end: its cards' statuses
+/// and the address DHCP gives, printed; then the machine is asked to reboot. It opens
 /// no connection. A machine without the card, or a cable, reboots too.
 enum NetLease {
     /// How often it looks for the lease, 100 ms apart: 20 seconds in all.
@@ -13,9 +13,10 @@ enum NetLease {
 
     static func run() {
         guard let ns = Namespace.process else { return check(false, "the namespace") }
-        let card = ns.readText("/card/status") ?? ""
-        // The status of a card in use starts with its chip.
-        if card.utf8.starts(with: "chip ".utf8) {
+        let cards = running(ns)
+        if cards.isEmpty {
+            print("nettest: no network card")
+        } else {
             var given = ""
             var look = 0
             while look < looks, given.isEmpty {
@@ -23,10 +24,8 @@ enum NetLease {
                 if given.isEmpty { sleep(until: Clock.monotonic() + 100_000_000) }
                 look += 1
             }
-            say(ns.readText("/card/status") ?? "")
+            for card in cards { say(ns.readText(card) ?? "") }
             if given.isEmpty { print("nettest: no lease") } else { say(given) }
-        } else {
-            say(card)
         }
         print("nettest: rebooting")
         do throws(NamespaceError) {
@@ -35,6 +34,16 @@ enum NetLease {
         } catch {
             check(false, "the machine's ctl")
         }
+    }
+
+    /// The status files of the cards rge(3) runs, among devmgr's drivers: one in use starts with its chip.
+    static func running(_ ns: Namespace) -> [String] {
+        var out: [String] = []
+        for e in (try? ns.list("/drivers")) ?? [] where e.name.utf8.starts(with: "rge-".utf8) {
+            let path = "/drivers/" + e.name + "/status"
+            if let status = ns.readText(path), status.utf8.starts(with: "chip ".utf8) { out.append(path) }
+        }
+        return out
     }
 
     static func say(_ text: String) {

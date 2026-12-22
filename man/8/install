@@ -23,7 +23,7 @@ It works in free space, never moves, resizes or reads another system's partition
 The stick it booted from is the first disk (`/dev/sd`<n>, sd(3)) with an EFI system partition that holds a `\croi\bootfs.img`, or the one `--stick` names; it is never a target.
 
 : `--disk` <sd>
-  The disk to install on, `/dev/sd1`.
+  The disk to install on, `/dev/sdF1`.
   Without it the installer would ask (below), naming the disks with free space.
 : `--esp` `new`, <name> or `#`<n>
   Where the system's files go.
@@ -80,11 +80,11 @@ Where no stick was found and `--stick none` wasn't said, the system is installed
 Unattended, over the cpu link, a new ESP and a Taisce volume of the rest, the other system staying first:
 
 ```text
-% install --disk /dev/sd1 --esp new --place last --yes
+% install --disk /dev/sdF1 --esp new --place last --yes
 install: the image carries 4 files, 116M, for \EFI\vectra\BOOTAA64.EFI
-install: disk /dev/sd0 1048576 sectors of 512 bytes (the stick this booted from)
+install: disk /dev/sdF0 524288 sectors of 512 bytes (the stick this booted from)
 ...
-install: disk /dev/sd1 1953525168 sectors of 512 bytes
+install: disk /dev/sdF1 1953525168 sectors of 512 bytes
 install: part 1 esp 2048 1050623 512M EFI System Partition
 install: part 2 516e7cb6-6ecf-11d6-8ff8-00022d09712b 1050624 1200621567 572G ufs
 install: free 1200621568 1953523711 ...
@@ -98,7 +98,7 @@ install: passed
 The same, said by the stick: a `\croi\install` holding
 
 ```text
---disk /dev/sd1 --place last --yes
+--disk /dev/sdF1 --place last --yes
 ```
 
 # FILES

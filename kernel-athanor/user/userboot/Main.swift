@@ -93,7 +93,7 @@ func spawn(_ name: StaticString, me: UInt64, sched: UInt64, faults: UInt64, auth
 /// Gives the child its startup block (its own Domain, the SchedContext, `extra` as a user0 handle that is already in its table) and starts
 /// its thread, with the block's address as the argument. Returns the step that failed, or 0.
 func launch(_ child: Child, extra: UInt64 = 0, args: [String] = ["program"], names: [String] = [], mounts: [UInt64] = [], bootfsHandle: UInt64 = 0, logHandle: UInt64 = 0,
-            devices: [String] = [], framebuffer: Bool = false) -> UInt64 {
+            devices: [String] = [], framebuffer: Bool = false, root: Bool = false) -> UInt64 {
     var block = StartupBuilder()
     block.args = args
     block.names = names
@@ -114,6 +114,10 @@ func launch(_ child: Child, extra: UInt64 = 0, args: [String] = ["program"], nam
         guard let bus = busManager, let g = try? bus.grant(matches, framebuffer: framebuffer, to: child.domain, into: &block) else { return 65 }
         handed = g
         grantsMade += 1
+    }
+    if root {                                                                       // a root lease of its own (devmgr(8)'s, in the end)
+        guard let lease = try? RootLease.fromKernel() else { return 67 }
+        do throws(Status) { try lease.give(to: child.domain, into: &block) } catch { return 68 }
     }
     guard let at = try? block.install(into: child.domain, from: child.me) else { return 64 }
     let t = sys(Call.threadCreate, child.domain, child.sched, child.entry, childStack + childStackPages * 4096, at, 0)
@@ -382,7 +386,7 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64) {
     // Hardware: a program holding the HARDWARE authority finds a PCI device through leased windows. The probes after it are drivers, handed
     // their devices by this program, the bus manager until the launcher.
     Process.use(own: domain, sched: sched.r1)                                     // the PCI library maps through this domain
-    if let root = try? Lease.root() { busManager = BusManager(root: root) } else { die(0x9600, domain) }
+    if let root = try? RootLease.fromKernel() { busManager = BusManager(root: root) } else { die(0x9600, domain) }
     let (hwChild, whyH) = spawn("athanor/hwprobe", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
     if whyH != 0 { die(whyH + 210, domain) }
     let probeStart = launch(hwChild)
@@ -410,19 +414,13 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64) {
     if blkStart != 0 { die(blkStart + 240, domain) }
     let blkExit = exitCode(of: blkChild.domain)
     if blkExit != 0 { die(0x6000 + blkExit, domain) }
-    // The board's disks and network chips (nvmeprobe(8), rgeprobe(8)): each says it skips where there are none.
+    // The board's disks (nvmeprobe(8)): it says it skips where there are none.
     let (nvmeChild, whyN) = spawn("athanor/nvmeprobe", me: domain, sched: sched.r1, faults: ep.r1)
     if whyN != 0 { die(whyN + 0x9510, domain) }
     let nvmeStart = launch(nvmeChild, devices: ["class=010802"])
     if nvmeStart != 0 { die(nvmeStart + 0x9520, domain) }
     let nvmeExit = exitCode(of: nvmeChild.domain)
     if nvmeExit != 0 { die(0xd0000 + nvmeExit, domain) }
-    let (rgeChild, whyRge) = spawn("athanor/rgeprobe", me: domain, sched: sched.r1, faults: ep.r1)
-    if whyRge != 0 { die(whyRge + 0x9530, domain) }
-    let rgeStart = launch(rgeChild, devices: ["10ec:8126"])
-    if rgeStart != 0 { die(rgeStart + 0x9540, domain) }
-    let rgeExit = exitCode(of: rgeChild.domain)
-    if rgeExit != 0 { die(0xe0000 + rgeExit, domain) }
     let (fbChild, whyF) = spawn("athanor/fbprobe", me: domain, sched: sched.r1, faults: ep.r1)
     if whyF != 0 { die(whyF + 270, domain) }
     let fbStart = launch(fbChild, framebuffer: true)
@@ -512,13 +510,14 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64) {
     log("athanor: userboot: debug stopped a thread, read and wrote its memory, and resumed it\n")
     _ = sys(Call.domainKill, spinner.domain, 0x55)
     if exitCode(of: spinner.domain) != 0x55 { die(0x910d, domain) }
-    // The desktop runs under the launcher: manifests in bootfs name each service and what it is given (system/launch).
-    let (lnChild, whyLn) = spawn("athanor/launcher", me: domain, sched: sched.r1, faults: ep.r1, authority: 7)
+    // The desktop runs under the launcher: manifests in bootfs name each service and what it is given (system/launch). It has no hardware
+    // authority: it gets a root lease made here, which it gives to devmgr(8) and has no longer.
+    let (lnChild, whyLn) = spawn("athanor/launcher", me: domain, sched: sched.r1, faults: ep.r1, authority: 3)
     if whyLn != 0 { die(whyLn + 350, domain) }
     let lnBoot = sys(Call.capCopy, bootfs, (1 << 8) | rightGrant, lnChild.domain)
     let lnLog = sys(Call.capCopy, systemLog, (1 << 8) | rightGrant, lnChild.domain)
     if lnBoot.status != 0 || lnLog.status != 0 { die(0x9330, domain) }
-    if launch(lnChild, args: ["launcher"], bootfsHandle: lnBoot.r1, logHandle: lnLog.r1) != 0 { die(0x9331, domain) }
+    if launch(lnChild, args: ["launcher"], bootfsHandle: lnBoot.r1, logHandle: lnLog.r1, root: true) != 0 { die(0x9331, domain) }
     let lnExit = exitCode(of: lnChild.domain)
     if lnExit != 0 { die(0xb000 + lnExit, domain) }
     let (gfx, whyG) = spawn("athanor/gfxprobe", me: domain, sched: sched.r1, faults: ep.r1)

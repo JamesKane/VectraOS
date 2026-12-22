@@ -1,84 +1,64 @@
-// [BM] Radharc's input on Athanor: the virtio keyboard and pointers read directly (the PCI functions the launcher handed it), what kbdfs and the
-// mouse service did in Croi done here: evdev keys to HID usages, to the keyboard's kbd messages, to `KeyboardDecoder`; pointer reports to
-// the cursor, to `MouseDecoder`; each event routed.
-import InputDevice
+// [BM] Radharc's input: kbdfs's keys (/dev/kbd) and the mouse service's pointer (/dev/mouse), each read by a thread of its own and routed.
 import Kbdfs
+import Node
 import Radharc
 import Sys
-import VirtioInput
 
-/// Starts the input thread; what it found, for `status`.
-func startInput(_ state: State, _ kit: KeyboardKit) -> String {
-  let hub: InputHub
-  do { hub = try InputHub() } catch { Log.write("athanor: radharc: input: hub \(error.rawValue)\n"); return "no keys, no pointer" }
-  if hub.devices.isEmpty { Log.write("athanor: radharc: input: no devices\n"); return "no keys, no pointer" }
-  var haveKeys = false, havePointer = false
-  var ranges: [(x: ClosedRange<Int32>?, y: ClosedRange<Int32>?)] = []
-  for d in hub.devices {
-    if d.isKeyboard { haveKeys = true }
-    if d.isPointer { havePointer = true }
-    ranges.append((d.xRange, d.yRange))
-  }
-  let width = state.scene.width, height = state.scene.height
-  let summary = (haveKeys ? "keys /dev/kbd" : "no keys") + ", " + (havePointer ? "pointer /dev/mouse" : "no pointer")
-  _ = try? Thread.spawn {
-    let keyboard = kit.keyboard
-    keyboard.kbdOpen = 1
-    var pointers = ranges.map { PointerReport(rangeX: $0.x, rangeY: $0.y) }
-    let decoder = kit.decoder
-    var mouse = MouseDecoder()
-    var cx = width / 2, cy = height / 2
-    while true {
-      guard let batch = try? hub.next() else { sleep(until: Clock.monotonic() + 10_000_000); continue }
-      for (who, e) in batch {
-        if e.type == InputEvent.key, e.value == 0 || e.value == 1, !PointerReport.isButton(e.code) {
-          let usage = KeyboardUsage.of(evdev: e.code)
-          if usage != 0 { kit.keyLock.withLock { _ in keyboard.usage(usage, down: e.value == 1) } }
+/// Reads `path` for good on a thread of its own, giving each read's bytes
+/// to `body` under the state's lock: /dev/kbd's and /dev/mouse's readers.
+func reading(_ ns: Namespace, _ path: String, _ state: State, _ body: @escaping @Sendable ([UInt8]) -> Void) -> Bool {
+  guard var file = try? ns.open(path) else { return false }
+  let raw = file.takeChannel().release()
+  do throws(Status) {
+    _ = try Thread.spawn {
+      var file = NodeIPC.NodeClient(channel: Handle(raw: raw))
+      var backoff = Backoff()
+      while true {
+        while let bytes = try? file.read(offset: 0, max: 256), !bytes.isEmpty {
+          backoff.reset()
+          state.lock.withLock { body(bytes) }
         }
-        let records = pointers[who].take(type: e.type, code: e.code, value: e.value)
-        if !records.isEmpty {
-          // The records, one line each: `a<x> <y> <buttons>` (an absolute device, 0 to 2^31) or `m<dx> <dy> <buttons>`.
-          for line in records.split(separator: 0x0A) {
-            var numbers: [Int64] = []
-            var value: Int64 = 0, negative = false, digits = false
-            for b in line.dropFirst() {
-              if b >= 0x30 && b <= 0x39 { value = value * 10 + Int64(b - 0x30); digits = true } else if b == 0x2D { negative = true } else {
-                if digits { numbers.append(negative ? -value : value) }
-                value = 0; negative = false; digits = false
-              }
-            }
-            if digits { numbers.append(negative ? -value : value) }
-            guard numbers.count == 3 else { continue }
-            if line.first == UInt8(ascii: "a") {
-              cx = Int(numbers[0] * Int64(width) >> 31)
-              cy = Int(numbers[1] * Int64(height) >> 31)
-            } else {
-              cx += Int(numbers[0]); cy += Int(numbers[1])
-            }
-            cx = min(max(cx, 0), width - 1)
-            cy = min(max(cy, 0), height - 1)
-            let message = Array("m\(cx) \(cy) \(numbers[2]) \(Clock.monotonic() / 1_000_000)".utf8)
-            let events = mouse.decode(message)
-            state.lock.withLock { for ev in events { route(ev, state) } }
+        print("radharc: \(path) ended")
+        // The service behind it may restart: opened again, after waits that grow while it isn't there.
+        while true {
+          sleep(until: Clock.monotonic() + backoff.next())
+          if var opened = try? ns.open(path) {
+            file = NodeIPC.NodeClient(channel: Handle(raw: opened.takeChannel().release()))
+            break
           }
         }
-        if e.type == InputEvent.sync, e.code == 0, let bytes = keyboard.takeKbd(256) {
-          let events = decoder.withLock { $0.decode(bytes, time: Clock.monotonic()) }
-          state.lock.withLock {
-            for ev in events {
-              // The window that gets the key: none while a prompt or the lock has the keys.
-              let target = state.scene.prompts.showing == nil && !state.scene.locked ? state.scene.focused : 0
-              route(ev, state)
-              kit.noted(ev, window: target)
-            }
-            for rune in KeyboardDecoder.typed(bytes) where state.scene.prompts.showing != nil {
-              state.prompted(state.scene.promptTyped(rune, now: Clock.monotonic()))
-              state.wake()
-            }
-          }
-        }
+        print("radharc: \(path) opened again")
       }
+    }.release()
+  } catch {
+    return false
+  }
+  return true
+}
+
+/// Starts the readers, and tells the mouse service the screen its pointer stays inside; what it found, for `status`.
+func startInput(_ state: State, _ kit: KeyboardKit, _ ns: Namespace) -> String {
+  let size = state.lock.withLock { (state.scene.width, state.scene.height) }
+  _ = ns.writeText("/dev/mousectl", "screen \(size.0) \(size.1)")
+  let haveKeys = reading(ns, "/dev/kbd", state) { bytes in
+    let events = kit.decoder.withLock { $0.decode(bytes, time: Clock.monotonic()) }
+    for e in events {
+      // The window that gets the key: none while a prompt or the lock has the keys.
+      let target = state.scene.prompts.showing == nil && !state.scene.locked ? state.scene.focused : 0
+      route(e, state)
+      kit.noted(e, window: target)
+    }
+    for rune in KeyboardDecoder.typed(bytes) where state.scene.prompts.showing != nil {
+      state.prompted(state.scene.promptTyped(rune, now: Clock.monotonic()))
+      state.wake()
     }
   }
-  return summary
+  let mouse = Locked(MouseDecoder())
+  let havePointer = reading(ns, "/dev/mouse", state) { bytes in
+    let events = mouse.withLock { $0.decode(bytes) }
+    for e in events { route(e, state) }
+  }
+  if !haveKeys { print("radharc: no /dev/kbd: no keys") }
+  if !havePointer { print("radharc: no /dev/mouse: no pointer") }
+  return (haveKeys ? "keys /dev/kbd" : "no keys") + ", " + (havePointer ? "pointer /dev/mouse" : "no pointer")
 }

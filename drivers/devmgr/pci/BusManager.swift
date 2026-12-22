@@ -44,23 +44,36 @@ public final class BusManager {
     /// The bus, read through the root lease; nil where the firmware describes no ECAM.
     public let pci: PCIBus?
 
-    public init(root: consuming Handle) {
-        self.root = root.release()
-        pci = try? PCIBus(leaseRaw: self.root, owns: false)
+    /// A pin's interrupt: the controller's input, and how it is signalled.
+    public typealias Route = (PCIFunction) -> (number: UInt64, level: Bool, activeLow: Bool)?
+
+    public init(root: consuming RootLease) {
+        let rsdp = root.rsdp
+        self.root = root.handle.release()
+        pci = try? PCIBus(leaseRaw: self.root, owns: false, rsdp: rsdp)
     }
 
     /// Hands the program in `domain` the functions any of `matches` names (devices, not bridges), and the boot framebuffer if asked, into its
     /// startup block. Its lease is derived from the root with one vector a function. Call it after the block's mounts (their arguments
     /// count `names` from 0).
     public func grant(_ matches: [DeviceMatch], framebuffer: Bool, to domain: UInt64, into block: inout StartupBuilder) throws(Status) -> DeviceGrant {
+        var found: [PCIFunction] = []
+        if let pci { for f in pci.functions where f.header == 0 { for m in matches where m.matches(f) { found.append(f); break } } }
+        return try grant(functions: found, framebuffer: framebuffer, to: domain, into: &block)
+    }
+
+    /// Hands it exactly `functions`. `route`, asked for a function that gets no message line, is where its interrupt pin leads as the
+    /// firmware says (ACPI's _PRT); nil: as `PCIBus.interrupt` has it.
+    public func grant(functions: [PCIFunction], framebuffer: Bool = false, route: Route = { _ in nil }, to domain: UInt64,
+                      into block: inout StartupBuilder) throws(Status) -> DeviceGrant {
         var g = DeviceGrant()
-        if let pci { for f in pci.functions where f.header == 0 { for m in matches where m.matches(f) { g.functions.append(f); break } } }
+        g.functions = functions
         let child = sys(Call.lease, 17, root, UInt64(g.functions.count), 0, 0)              // over the root's whole range: its windows are named below
         try child.check()
         g.lease = child.r1
         do throws(Status) {
             var wired: [UInt64] = []
-            for f in g.functions { try give(f, wired: &wired, g.lease, to: domain, into: &block) }
+            for f in g.functions { try give(f, wired: &wired, g.lease, route, to: domain, into: &block) }
             if framebuffer, let fb = try? Lease.framebuffer(raw: root) {
                 let base = fb.base & ~4095
                 let length = ((fb.base + fb.stride * fb.height * 4 + 4095) & ~4095) - base
@@ -76,7 +89,7 @@ public final class BusManager {
     }
 
     /// One function: its windows, stream and line, given to `domain`, and its description in `names`.
-    func give(_ f: PCIFunction, wired: inout [UInt64], _ lease: UInt64, to domain: UInt64, into block: inout StartupBuilder) throws(Status) {
+    func give(_ f: PCIFunction, wired: inout [UInt64], _ lease: UInt64, _ route: Route, to domain: UInt64, into block: inout StartupBuilder) throws(Status) {
         guard let pci else { throw .invalid }
         let at = block.names.count
         guard at < 8192 else { throw .limit }
@@ -109,7 +122,7 @@ public final class BusManager {
             block.add(HandleType.pciLine, argument: UInt32(at), raw: try Self.give(raw, lineRights, to: domain))
         } else {
             let refusal = pci.messageRefusal?.rawValue ?? 0
-            let i = pci.interrupt(f)
+            let i = route(f) ?? pci.interrupt(f)
             described.interrupt = .wired(number: i.number, refusal: refusal)
             if !wired.contains(i.number) {                                                 // one Line to an interrupt: its functions share it
                 wired.append(i.number)
@@ -144,5 +157,12 @@ public final class BusManager {
         let clear = sys(Call.lease, 11, g.lease).r1 == 2
         _ = sys(Call.capClose, g.lease)
         return clear
+    }
+
+    /// Before another kernel takes the memory: every device's bus mastering off, so none writes to it. A bridge's stays, for what the next
+    /// boot starts.
+    public func quiesce() {
+        guard let pci else { return }
+        for f in pci.functions where f.header == 0 { f.write(4, width: 2, f.read(4, width: 2) & ~4) }
     }
 }

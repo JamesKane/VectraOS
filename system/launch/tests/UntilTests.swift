@@ -10,27 +10,23 @@ import IPC
 import Node
 import Testing
 
-@Test func theHardwareDirectivesAreRead() throws {
+@Test func theScheduleDirectivesAreRead() throws {
   let m = try Manifest(file: "d.m", text: """
     service d
     program tree
-    device 1af4:1042 class=010802
-    device 1af4:1001
-    framebuffer
     priority 8
     stack 128
     until
     """)
-  #expect(m.devices.map { $0.match } == ["1af4:1042", "class=010802", "1af4:1001"])
-  #expect(m.devices.map { $0.line } == [3, 3, 4])
-  #expect(m.framebufferLine == 5 && m.priority == 8 && m.stackPages == 128 && m.untilLine == 8)
+  #expect(m.priority == 8 && m.stackPages == 128 && m.untilLine == 5)
   #expect(!m.mintsCode)
   let plain = try Manifest(file: "p.m", text: "service p\nprogram tree\nprograms\n")
   #expect(plain.stackPages == 4 && plain.priority == nil && plain.untilLine == 0 && plain.mintsCode)
 }
 
 @Test(arguments: [
-  ("device\n", "x.m:3: 'device' takes VVVV:DDDD or class=CCSSPP"),
+  ("device 1af4:1042\n", "x.m:3: unknown directive 'device'"),
+  ("framebuffer\n", "x.m:3: unknown directive 'framebuffer'"),
   ("priority 256\n", "x.m:3: 'priority' is 0 to 255"),
   ("priority high\n", "x.m:3: 'priority' is 0 to 255"),
   ("stack 3\n", "x.m:3: 'stack' is 4 to 1024 pages"),
@@ -40,22 +36,18 @@ import Testing
   ("log\n", "x.m:3: unknown directive 'log'"),
   ("authority 3\n", "x.m:3: unknown directive 'authority'"),
 ])
-func aBadHardwareDirectiveSaysWhere(_ text: String, _ said: String) {
+func aBadScheduleDirectiveSaysWhere(_ text: String, _ said: String) {
   #expect(throws: LaunchError(said)) { try Manifest(file: "x.m", text: "service x\nprogram tree\n" + text) }
 }
 
 /// None of it is a volume app's to ask.
-@Test(arguments: ["device 1af4:1042", "framebuffer", "priority 200"])
+@Test(arguments: ["resource mmio", "priority 200"])
 func anAppOnTheVolumeGetsNoHardware(_ line: String) throws {
   let m = try Manifest(file: "apps/a/manifest", text: "service a\nprogram tree\napp A\n\(line)\n")
   let what = line.split(separator: " ")[0]
   #expect(m.volumeProblem(app: "a").map { "\($0)" } == "apps/a/manifest:4: '\(what)' isn't allowed in an app on the volume")
 }
 
-@Test func aLauncherWithNoDevicesRefusesThem() {
-  #expect(launchError([("d.m", "service d\nprogram tree\ndevice 1af4:1042\n")]) == "d.m:3: no devices to grant")
-  #expect(launchError([("d.m", "service d\nprogram tree\nframebuffer\n")]) == "d.m:3: no framebuffer to grant")
-}
 
 /// The launch ends once every `until` service has: with the first nonzero
 /// code of theirs, and none of them started again.
