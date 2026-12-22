@@ -102,11 +102,12 @@ extension Core {
                 n += 1
             }
             let out = FrameTable.alloc()!
-            let m = try! #require(Lines.message(requester: 0x18, count: 4, into: out))
+            let m = try! #require(Lines.message(requester: 0x18, count: 4, into: out).record)
             #expect((0..<4).map { Crucible.readWord(out + UInt64($0) * 24 + 16) } == [0, 1, 2, 3])        // each vector to the next core
             var made = 24
-            while Lines.bind(number: n, level: true, activeLow: false) != nil { made += 1; n += 1 }   // (the test's arena holds fewer lines than the table)
-            #expect(made == Int(Lines.slots) && Lines.lastFailure == .limit)                      // the table fills at its bound
+            var last = Lines.bind(number: n, level: true, activeLow: false)
+            while last.record != nil { made += 1; n += 1; last = Lines.bind(number: n, level: true, activeLow: false) }      // (the test's arena holds fewer lines than the table)
+            #expect(made == Int(Lines.slots) && last.why == .limit)                               // the table fills at its bound
             Lines.close(m)
         }
 
@@ -117,7 +118,7 @@ extension Core {
             #expect(Self.call(.lease, 14, lease, 0x18, 1, 33, 0).status == .invalid)              // MSI-X at most 32
             #expect(Self.call(.lease, 14, lease, 0x18, 1, 3, 0).status == .invalid)               // nowhere to write the vectors
             let free = FrameTable.freeFrames
-            let made = try #require(Lines.message(requester: 0x18, count: 3, into: FrameTable.alloc()!))
+            let made = try #require(Lines.message(requester: 0x18, count: 3, into: FrameTable.alloc()!).record)
             let k0 = try #require(Lines.key(of: made, bit: 0)), k2 = try #require(Lines.key(of: made, bit: 2))
             #expect(k0 != k2 && k0 >= 1024 && k2 >= 1024)
             Lines.fire(key: k2)
@@ -135,9 +136,9 @@ extension Core {
             Lines.fire(key: k0)                                                                   // and reaches nothing
             #expect(FrameTable.freeFrames + 1 == free)                                            // the record went back (the frame for the list is the test's)
             Crucible.messages = false
-            #expect(Lines.message(requester: 0x18, count: 1, into: FrameTable.alloc()!) == nil && Lines.lastFailure == .unsupported)
+            #expect(Lines.message(requester: 0x18, count: 1, into: FrameTable.alloc()!).why == .unsupported)
             Crucible.messages = true
-            #expect(Lines.message(requester: 1 << 14, count: 1, into: FrameTable.alloc()!) == nil && Lines.lastFailure == .unsupported)
+            #expect(Lines.message(requester: 1 << 14, count: 1, into: FrameTable.alloc()!).why == .unsupported)
         }
 
         @Test func steerMovesALineToAnotherCoreAndNeedsDestroy() throws {
@@ -163,7 +164,7 @@ extension Core {
             Crucible.moveBusy = true
             defer { Crucible.moveBusy = false }
             #expect(Self.call(.lease, 16, l, 0, 1).status == .busy && Crucible.moves.count == 1)       // in service: not moved
-            let m = try #require(Lines.message(requester: 0x18, count: 2, into: FrameTable.alloc()!))
+            let m = try #require(Lines.message(requester: 0x18, count: 2, into: FrameTable.alloc()!).record)
             let k1 = try #require(Lines.key(of: m, bit: 1))
             let moved = Lines.steer(m, bit: 1, core: 2)
             #expect(moved.status == .ok && moved.address == 0x0809_0040 && moved.data == k1 - 1024)   // the ITS moves it: what the device writes stays
@@ -175,7 +176,7 @@ extension Core {
             _ = Self.setup(authority: Domain.authorityHardware)
             Crucible.perCoreKeys = true
             defer { Crucible.perCoreKeys = false }
-            let m = try #require(Lines.message(requester: 0x18, count: 1, into: FrameTable.alloc()!))
+            let m = try #require(Lines.message(requester: 0x18, count: 1, into: FrameTable.alloc()!).record)
             let k0 = try #require(Lines.key(of: m, bit: 0))
             let first = Int(k0 >> 8), second = (first + 1) % Crucible.coreCount, third = (first + 2) % Crucible.coreCount
             let a = Lines.steer(m, bit: 0, core: second)
@@ -192,7 +193,7 @@ extension Core {
             #expect(Lines.info(m).count == 4)
             Lines.close(m)
             #expect(!Lines.isMapped(k0) && !Lines.isMapped(k1) && !Lines.isMapped(k2))                // nothing of the ended line is left
-            let w = try #require(Lines.bind(number: 9, level: true, activeLow: false))                  // a wired line moves the same way
+            let w = try #require(Lines.bind(number: 9, level: true, activeLow: false).record)                  // a wired line moves the same way
             let kw = try #require(Lines.key(forNumber: 9))
             #expect(Lines.steer(w, bit: 0, core: (Int(kw >> 8) + 1) % Crucible.coreCount).status == .ok)
             #expect(try #require(Lines.key(forNumber: 9)) >> 8 == ((kw >> 8) + 1) % UInt64(Crucible.coreCount))
