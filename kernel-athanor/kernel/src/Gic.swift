@@ -63,7 +63,7 @@ func gicCpuInit(_ core: UInt64) -> UInt64 {
     // the self-test: an SGI to this core must wake a masked `wfi` and read back as interrupt 0
     arch_sgi(mpidrOf(core))
     arch_wfi()
-    let got = arch_gic_ack()
+    let got = takeInterrupt()
     return got == 0 ? 0 : 100 + got
 }
 
@@ -79,7 +79,7 @@ func idleWait() {
     if rd(pollAddress) != 0 && (arch_core_index() == 0 || arch_core_index() == rd(peerAddress)) { return }   // E2: the client's core and the server's poll; the caller loops on its condition
     if mode == 1 || (mode >= 2 && arch_core_index() >= mode) {
         arch_wfi()
-        while arch_gic_ack() != 1023 {}
+        while takeInterrupt() != 1023 {}
     } else { arch_wfe() }
 }
 
@@ -102,6 +102,16 @@ func gicEnableTimer(_ core: UInt64) {
     arch_mmio_write32(sgi + 0x100, 0xffff | (1 << 27))         // ISENABLER0
 }
 
+/// Takes the interrupt pending on this core, if any: its id (1020 to 1023: none). It is ended after its Line has fired, which masks a wired one:
+/// ended before that, a level interrupt, still up, would be taken and counted again.
+func takeInterrupt() -> UInt64 {
+    let id = arch_gic_ack()
+    if id >= 1020 && id < 1024 { return id }
+    lineInterrupt(id)
+    arch_gic_end(id)
+    return id
+}
+
 /// An interrupt has been acknowledged: a wired one (an SPI) or a message (an LPI from the ITS) goes to the Line bound to it, if any.
 func lineInterrupt(_ id: UInt64) {
     if id >= 32, id < 1020 { Lines.fire(key: id) } else if id >= itsFirstLpi, id < itsFirstLpi + itsEvents { Lines.fire(key: 1024 + id - itsFirstLpi) }
@@ -116,5 +126,5 @@ nonisolated(unsafe) var interruptsEverywhereWord: UInt64 = 0
 
 /// Every interrupt pending on this core, acknowledged: wired ones go to their Lines. The core is idle and unmasked by `wfi` alone.
 func drainInterrupts() {
-    while true { let id = arch_gic_ack(); if id == 1023 { return }; lineInterrupt(id) }
+    while takeInterrupt() != 1023 {}
 }
