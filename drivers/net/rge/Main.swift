@@ -26,7 +26,17 @@ final class Counts: @unchecked Sendable {
 @main struct RgeDriver {
   static func main() {
     let start = Startup.current
-    var resources = DeviceResources(take: { start.take($0)?.release() })
+    // The one device this program drives. A grant that names it by its ids
+    // hands over every chip that has them: until a program is started for
+    // each device, the argument says which, by its place on the bus
+    // (`61:0.0`), and the others aren't touched.
+    var found: GrantedFunction?
+    for f in DeviceResources.functions where found == nil {
+      if start.args.count < 2 || f.place.utf8.elementsEqual(start.args[1].utf8) { found = f }
+    }
+    let present = found != nil
+    var resources = DeviceResources(found ?? GrantedFunction(requester: 0, vendor: 0xFFFF, device: 0xFFFF, classCode: 0),
+                                    take: { start.take($0)?.release() })
     let dispatcher: IPCDispatcher
     do throws(Status) {
       dispatcher = try IPCDispatcher()
@@ -43,7 +53,7 @@ final class Counts: @unchecked Sendable {
       guard let bti = resources.takeBTI() else { throw Status.notFound }
       let config = try resources.mapConfig()
       // Memory decoding and bus mastering on (command bits 1 and 2): a
-      // warm boot's devmgr turned bus mastering off (D101).
+      // device's last holder left bus mastering off.
       config.store16(4, config.load16(4) | 0x6)
       let irq = try PCIInterrupt(resources, config: config)
       let chip = Chip(try resources.map(bar: 2))
@@ -81,36 +91,28 @@ final class Counts: @unchecked Sendable {
           + " errors \(rings.errors) unsent \(rings.unsent)\ninterrupts \(i) polls \(p) system-errors \(e)\n"
       }
 
-      let port = try Port.create(bindToInterrupt: true)
-      try Interrupt.bind(irq.handle, port: port, key: 1)
-      let portRaw = port.release()
-      _ = try Thread.spawn {
-        let port = Handle(raw: portRaw)
-        while true {
-          let deadline = irq.msix ? infiniteDeadline : Clock.monotonic() + 50_000_000
-          let interrupted = (try? Port.wait(port, deadline: deadline)) != nil
-          counts.lock.withLock { if interrupted { counts.interrupts += 1 } else { counts.polls += 1 } }
-          // The kernel masks the vector while it is delivered: unmasked
-          // (the ack) before the chip's mask opens, so nothing the chip
-          // sends then is lost; what it latched meanwhile is served again
-          // here, not left for an interrupt that may not come.
-          try? Interrupt.ack(irq.handle)
-          var fired = chip.takeInterrupts()
-          repeat {
-            if fired & Chip.systemError != 0 { counts.lock.withLock { counts.systemErrors += 1 } }
-            if fired & Chip.linkChange != 0 {
-              let link = chip.link
-              print("rge: \(address) link \(link.up ? "up, \(link.mbps) Mb/s" : "down")")
-              ether.setLink(link.up)
-            }
-            rings.service { ether.receive($0) }
-            chip.unmaskInterrupts()
-            fired = chip.pendingInterrupts() ? chip.takeInterrupts() : 0
-          } while fired != 0
-        }
-      }.release()
+      _ = try InterruptThread(irq.handle, lossy: !irq.msix) { interrupted, ack in
+        counts.lock.withLock { if interrupted { counts.interrupts += 1 } else { counts.polls += 1 } }
+        // A pin's interrupt is masked from its delivery to the ack: unmasked
+        // before the chip's mask opens, so nothing the chip sends then is
+        // lost; what it latched meanwhile is served again here, not left for
+        // an interrupt that may not come.
+        ack()
+        var fired = chip.takeInterrupts()
+        repeat {
+          if fired & Chip.systemError != 0 { counts.lock.withLock { counts.systemErrors += 1 } }
+          if fired & Chip.linkChange != 0 {
+            let link = chip.link
+            print("rge: \(address) link \(link.up ? "up, \(link.mbps) Mb/s" : "down")")
+            ether.setLink(link.up)
+          }
+          rings.service { ether.receive($0) }
+          chip.unmaskInterrupts()
+          fired = chip.pendingInterrupts() ? chip.takeInterrupts() : 0
+        } while fired != 0
+      }
     } catch {
-      lines.append("FAILED: status \(error.rawValue)")
+      lines.append(present ? "FAILED: status \(error.rawValue)" : "no device")
       let failed = lines.joined(separator: "\n") + "\n"
       status = { failed }
     }

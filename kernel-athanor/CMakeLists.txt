@@ -96,13 +96,6 @@ add_custom_target(athanor-esp ALL
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_BINARY_DIR}/athanor-cmdline ${ATHANOR_ESP}/croi/cmdline
   DEPENDS loader-efi ${ATHANOR_BOARD_ELF} ${ATHANOR_BOOTFS}
   COMMENT "Assembling the Athanor EFI system partition")
-# The reboot variant: the same image with a base-test that asks the launcher to reboot (the harness expects QEMU to end by itself).
-string(REPLACE "athanor/manifests/base-test=${CMAKE_CURRENT_SOURCE_DIR}/manifests/base-test" "athanor/manifests/base-test=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/reboot" ATHANOR_REBOOT_ENTRIES "${ATHANOR_BOOTFS_ENTRIES}")
-set(ATHANOR_REBOOT_BOOTFS ${CMAKE_BINARY_DIR}/athanor-reboot-bootfs.img)
-add_custom_command(OUTPUT ${ATHANOR_REBOOT_BOOTFS}
-  COMMAND ${VX} mkbootfs ${ATHANOR_REBOOT_BOOTFS} ${ATHANOR_REBOOT_ENTRIES}
-  DEPENDS vx ${VX} ${ATHANOR_BOARD_ELF} ${ATHANOR_USER_ELFS} ${_athanor_manifests} ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/reboot
-  COMMENT "Making the Athanor reboot-test bootfs")
 # The novirtio boot's scratch NVMe disk, beside the reboot ESP (check-boot-uefi.sh copies it for each boot; nvmeprobe writes to it): 8 MiB,
 # a GUID table of one partition.
 set(ATHANOR_NVME_SCRATCH ${CMAKE_BINARY_DIR}/athanor-nvme-scratch.img)
@@ -111,14 +104,6 @@ add_custom_command(OUTPUT ${ATHANOR_NVME_SCRATCH}
   DEPENDS vx ${VX}
   COMMENT "Making the scratch NVMe disk"
   VERBATIM)
-set(ATHANOR_REBOOT_ESP ${CMAKE_BINARY_DIR}/esp-athanor-reboot)
-add_custom_target(athanor-reboot-esp ALL
-  COMMAND ${CMAKE_COMMAND} -E make_directory ${ATHANOR_REBOOT_ESP}/EFI/BOOT ${ATHANOR_REBOOT_ESP}/croi
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_PROPERTY:loader-efi,CROI_EFI_FILE> ${ATHANOR_REBOOT_ESP}/EFI/BOOT/${CROI_EFI_BOOT_NAME}
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ATHANOR_BOARD_ELF} ${ATHANOR_REBOOT_ESP}/croi/kernel.elf
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ATHANOR_REBOOT_BOOTFS} ${ATHANOR_REBOOT_ESP}/croi/bootfs.img
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_BINARY_DIR}/athanor-cmdline ${ATHANOR_REBOOT_ESP}/croi/cmdline
-  DEPENDS loader-efi ${ATHANOR_BOARD_ELF} ${ATHANOR_REBOOT_BOOTFS} ${ATHANOR_NVME_SCRATCH})
 # The apps variant: the desktop-test replaced by the shell apps in windows, each saying in the log that it drew.
 string(REPLACE "athanor/manifests/desktop-test=${CMAKE_CURRENT_SOURCE_DIR}/manifests/desktop-test" "athanor/manifests/about=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/about" ATHANOR_APPS_ENTRIES "${ATHANOR_BOOTFS_ENTRIES}")
 list(APPEND ATHANOR_APPS_ENTRIES athanor/manifests/desktop-test=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/apps-test)
@@ -348,7 +333,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
   # it skipped, and the reboot image still reaches the launcher's reboot. nvmeprobe reads both NVMe disks (the ESP's, read only, and a scratch
   # one with a GUID table, which it writes and reads back), and rgeprobe skips: QEMU has no RTL8126.
   add_test(NAME athanor-uefi-boot-novirtio
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_REBOOT_ESP} ${CROI_EDK2_DIR} 4 "^athanor: hwprobe: skipped, no edu$" "^athanor: blkprobe: skipped, no virtio-blk$" "^athanor: inputprobe: skipped, no virtio-input$" "^athanor: nvmeprobe: [0-9a-f]+:[0-9a-f]+\\.0: QEMU NVMe Ctrl, serial athanor-esp, firmware [^,]+, NVMe [0-9]+\\.[0-9]+$" "^athanor: nvmeprobe: [0-9a-f]+:[0-9a-f]+\\.0: namespace 1, [0-9]+ sectors of 512 bytes, read only$" "^athanor: nvmeprobe: [0-9a-f]+:[0-9a-f]+\\.0: namespace 1, 16384 sectors of 512 bytes, writable \\(the scratch disk\\)$" "^athanor: nvmeprobe: [0-9a-f]+:[0-9a-f]+\\.0: LBA 0 has the boot signature; LBA 1 is a GPT header \\(EFI PART\\), 128 entries$" "^athanor: nvmeprobe: [0-9a-f]+:[0-9a-f]+\\.0: wrote and read back 3 runs of 32 KiB$" "2x:^athanor: nvmeprobe: [0-9a-f]+:[0-9a-f]+\\.0: [0-9]+ I/O commands, [0-9]+ interrupts, by MSI-X on core [0-9]+$" "^athanor: nvmeprobe: 2 controllers, 0 failed$" "^athanor: rgeprobe: skipped, no rtl8126$" "^athanor: userboot: hardware: [0-9]+ probes handed their devices alone, each grant severed at its end; 1 probe held the root lease \\(hwprobe\\)$" "^athanor: launcher: rebooting$")
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_REBOOT_ESP} ${CROI_EDK2_DIR} 4 "^athanor: hwprobe: skipped, no edu$" "^athanor: blkprobe: skipped, no virtio-blk$" "^athanor: inputprobe: skipped, no virtio-input$" "^rge: no device$" "^nettest: rebooting$" "^athanor: nvmeprobe: [0-9a-f]+:[0-9a-f]+\\.0: QEMU NVMe Ctrl, serial athanor-esp, firmware [^,]+, NVMe [0-9]+\\.[0-9]+$" "^athanor: nvmeprobe: [0-9a-f]+:[0-9a-f]+\\.0: namespace 1, [0-9]+ sectors of 512 bytes, read only$" "^athanor: nvmeprobe: [0-9a-f]+:[0-9a-f]+\\.0: namespace 1, 16384 sectors of 512 bytes, writable \\(the scratch disk\\)$" "^athanor: nvmeprobe: [0-9a-f]+:[0-9a-f]+\\.0: LBA 0 has the boot signature; LBA 1 is a GPT header \\(EFI PART\\), 128 entries$" "^athanor: nvmeprobe: [0-9a-f]+:[0-9a-f]+\\.0: wrote and read back 3 runs of 32 KiB$" "2x:^athanor: nvmeprobe: [0-9a-f]+:[0-9a-f]+\\.0: [0-9]+ I/O commands, [0-9]+ interrupts, by MSI-X on core [0-9]+$" "^athanor: nvmeprobe: 2 controllers, 0 failed$" "^athanor: rgeprobe: skipped, no rtl8126$" "^athanor: userboot: hardware: [0-9]+ probes handed their devices alone, each grant severed at its end; 1 probe held the root lease \\(hwprobe\\)$" "^athanor: launcher: rebooting$")
   set_tests_properties(athanor-uefi-boot-novirtio PROPERTIES ENVIRONMENT "ATHANOR_NO_VIRTIO=1;ATHANOR_EXPECT_EXIT=1;ATHANOR_BOOT_SECONDS=60")
   # Apps: the shell apps' windows are drawn.
   add_test(NAME athanor-uefi-boot-apps

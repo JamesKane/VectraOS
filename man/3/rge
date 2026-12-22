@@ -14,6 +14,9 @@ class net
 match pci 10ec:8126
 ```
 
+Handed several of them by an Athanor manifest's `device` line (launcher(4)), it drives one and leaves the others alone: the one whose place on the bus is its argument, `61:0.0`, or without an argument the first.
+Handed none, it says `rge: no device` and serves only its `status`.
+
 It knows the chip's two revisions, RTL8126_1 and RTL8126_2, by the hardware revision in its transmit configuration register, and refuses any other.
 It takes the chip from its management firmware, powers the PHY, stops the MAC's microcontroller, resets the chip and sets it up as OpenBSD's and FreeBSD's rge driver does, then has the PHY advertise every speed from 10 Mb/s to 1 Gb/s, with pause, and negotiate; `ctl`'s `speed` advertises 2.5 or 5 Gb/s as well.
 A gigabit partner offered 2.5 and 5 Gb/s took about 16 seconds to link on the Orange Pi 6 Plus (FreeBSD's driver too), and 3.4 seconds offered 1 Gb/s alone, so 1 Gb/s is the default.
@@ -25,7 +28,7 @@ It takes the frames sent to that address, broadcasts, and every multicast.
 
 Its receive and transmit rings each have 256 descriptors with a 2 KiB buffer each, in memory the chip reaches through its own DMA, which the IOMMU translates.
 A frame of more than 1514 bytes, without its FCS, is neither sent nor taken: one that arrives spanning buffers is dropped.
-The chip's interrupt is MSI-X where devmgr gave the driver an MSI vector, else INTx; with INTx the driver also polls the rings every 50 ms against a lost interrupt.
+The chip's interrupt is MSI-X where the driver was given a message line, else INTx; with INTx the driver also polls the rings every 50 ms against a lost interrupt.
 It reads the link's state when the chip says it changed, and says so on the console: `rge: <address> link up, <speed> Mb/s` or `link down`.
 A frame written when every transmit descriptor is with the chip is not sent, and counts as an output error.
 

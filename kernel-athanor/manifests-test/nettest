@@ -1,0 +1,6 @@
+# The network as its clients use it (user/test/swift/NetSuite.swift), with check-net.sh on the host. The stack serves its files at `net`.
+service nettest
+program bin/nettest
+mount / net
+arg suite
+until

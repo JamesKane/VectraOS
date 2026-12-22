@@ -100,3 +100,45 @@ if(ATHANOR_QEMU)
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_FLOOR_ESP} ${CROI_EDK2_DIR} 4 ${_floor_lines})
   set_tests_properties(athanor-uefi-boot-floor PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")
 endif()
+
+# The network: a card's driver, the stack over it and nettest, which uses the stack as its clients do.
+set(_repo ${PROJECT_SOURCE_DIR})
+file(GLOB _virtio_net CONFIGURE_DEPENDS ${_repo}/drivers/net/virtio-net/lib/*.swift)
+file(GLOB _rge CONFIGURE_DEPENDS ${_repo}/drivers/net/rge/lib/*.swift)
+croi_user_program(${_programs}/virtio-net PIE SYS IPC SWIFT ${_repo}/drivers/net/virtio-net/Main.swift ${_virtio_net})
+croi_user_program(${_programs}/rge PIE SYS IPC SWIFT ${_repo}/drivers/net/rge/Main.swift ${_rge})
+croi_user_program(${_programs}/net PIE SYS IPC SWIFT ${_repo}/services/net/Main.swift)
+croi_user_program(${_programs}/nettest PIE SYS IPC SWIFT ${_suites}/NetTest.swift ${_suites}/NetSuite.swift ${_suites}/NetLease.swift ${_suites}/Check.swift)
+
+# The net variant: a launch of the network over QEMU's virtio card alone.
+set(_manifests ${CMAKE_CURRENT_LIST_DIR}/manifests-test)
+set(ATHANOR_NET_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
+list(FILTER ATHANOR_NET_ENTRIES EXCLUDE REGEX "^athanor/manifests/|^lib/(fonts|theme)/")
+set(_net_files)
+foreach(_p virtio-net net nettest)
+  list(APPEND ATHANOR_NET_ENTRIES bin/${_p}=${_programs}/${_p} athanor/manifests/${_p}=${_manifests}/${_p})
+  list(APPEND _net_files ${_programs}/${_p} ${_manifests}/${_p})
+endforeach()
+athanor_variant(net ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_NET_ENTRIES}" ${_net_files})
+
+# The reboot variant, which a board boots too: the base image with the network over an RTL8126, and a base test that waits for its lease, then
+# asks the launcher to reboot (the harness expects QEMU to end by itself). Its scratch NVMe disk is beside its ESP.
+set(ATHANOR_REBOOT_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
+list(FILTER ATHANOR_REBOOT_ENTRIES EXCLUDE REGEX "^athanor/manifests/base-test=")
+list(APPEND ATHANOR_REBOOT_ENTRIES athanor/manifests/base-test=${_manifests}/reboot athanor/manifests/rge=${_manifests}/rge
+     athanor/manifests/net=${_manifests}/net-rge)
+set(_reboot_files ${_manifests}/reboot ${_manifests}/rge ${_manifests}/net-rge ${ATHANOR_NVME_SCRATCH})
+foreach(_p rge net nettest)
+  list(APPEND ATHANOR_REBOOT_ENTRIES bin/${_p}=${_programs}/${_p})
+  list(APPEND _reboot_files ${_programs}/${_p})
+endforeach()
+athanor_variant(reboot ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_REBOOT_ENTRIES}" ${_reboot_files})
+
+if(ATHANOR_QEMU)
+  add_test(NAME athanor-uefi-boot-net
+           COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-net.sh ${ATHANOR_NET_ESP} ${CROI_EDK2_DIR} 4
+                   "^virtio-net: mac 52:54:00:12:34:56, mtu 1500, link up, MSI-X$" "^net: 10\\.0\\.2\\.15/24 by DHCP$"
+                   "^swift: net passed$" "^athanor: launcher: nettest ended with 0$"
+                   "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
+  set_tests_properties(athanor-uefi-boot-net PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")
+endif()

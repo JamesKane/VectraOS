@@ -36,4 +36,4 @@ rge(3), nvmeprobe(8), ath-lease(2)
 
 # BUGS
 
-No frame is exchanged with the LAN, and there is no network stack over the chip yet.
+No frame is exchanged with the LAN.

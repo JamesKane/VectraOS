@@ -9,7 +9,7 @@
 # Exits 0 when they all do. A control with a pattern that cannot appear must exit non-zero.
 # QEMU is waited for as the script ends, so a boot that follows on the same disk (check-persist.sh) finds the disk's lock released.
 # ATHANOR_REPLAY=LOG: judge a console log a boot kept, with no boot (what a control needs: check-controls.sh). ATHANOR_KEEP_LOG=FILE keeps this boot's log
-# there. ATHANOR_CONTROLS=KERNEL-ELF: when the patterns all appeared, the controls are replayed against this boot's log (check-controls.sh).
+# there; ATHANOR_LOG=FILE has the console written to it from the start, for a script that answers the guest. ATHANOR_CONTROLS=KERNEL-ELF: when the patterns all appeared, the controls are replayed against this boot's log (check-controls.sh).
 set -uo pipefail
 bootfs=""; rsdp=""
 while [ "${1:-}" = "--bootfs" ] || [ "${1:-}" = "--rsdp" ]; do
@@ -23,7 +23,7 @@ limit="${ATHANOR_BOOT_SECONDS:-120}"
 deadline=$((SECONDS + limit))
 in_time() { [ "$SECONDS" -lt "$deadline" ]; }
 here="$(cd "$(dirname "$0")" && pwd)"
-work="$(mktemp -d)"; log="$work/console.log"; qpid=""; replay="${ATHANOR_REPLAY:-}"
+work="$(mktemp -d)"; log="${ATHANOR_LOG:-$work/console.log}"; qpid=""; replay="${ATHANOR_REPLAY:-}"
 trap '[ -z "${ATHANOR_KEEP_LOG:-}" ] || cp "$log" "$ATHANOR_KEEP_LOG" 2>/dev/null; [ -n "$qpid" ] && { kill "$qpid" 2>/dev/null; wait "$qpid" 2>/dev/null; }; [ -n "${ipid:-}" ] && kill "$ipid" 2>/dev/null; [ -n "${lpid:-}" ] && kill "$lpid" 2>/dev/null; kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT
 if [ -n "$replay" ]; then cp "$replay" "$log"; else
 : >"$log"
@@ -42,6 +42,8 @@ extra=(); [ -z "${ATHANOR_DISK2:-}" ] || extra=(-drive "if=none,format=raw,file=
 # disk, and boots from an NVMe disk, as the board does: every probe and service of a virtio or edu device must then say it skips.
 first=(-device edu); [ "${ATHANOR_ARCH:-arm64}" = "amd64" ] || first+=(-device ramfb)
 devices=(-device virtio-keyboard-pci,id=kbd0 -device virtio-mouse-pci,id=mouse0 -device virtio-tablet-pci,id=tab0 -chardev "socket,id=link,path=$work/link.sock,server=on,wait=off" -device virtio-serial-pci,id=vser0 -device virtconsole,chardev=link)
+# ATHANOR_NETDEV: a QEMU -netdev with the id net0, and a virtio network card on it (check-net.sh); without it there is no network.
+[ -z "${ATHANOR_NETDEV:-}" ] || devices+=(-netdev "$ATHANOR_NETDEV" -device virtio-net-pci,netdev=net0,disable-legacy=on,iommu_platform=on,romfile=)
 # There a second NVMe disk is the scratch one nvmeprobe may write (serial athanor-scratch): a copy, for this boot, of the GPT image the build
 # made beside the ESP (athanor-nvme-scratch.img; ATHANOR_NVME_SCRATCH names another).
 if [ -n "${ATHANOR_NO_VIRTIO:-}" ]; then
