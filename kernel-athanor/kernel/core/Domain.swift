@@ -122,7 +122,9 @@ enum Domain {
     /// dead from the first step (nothing maps into it any more), so the life's hold, not the state, is what keeps the record. The caller does
     /// not touch `rec` afterwards unless it holds a pin of its own.
     static func reap(_ rec: UInt64, depth: UInt64 = 0) {
-        guard unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 2, .acqRel) != 2 else { return }
+        // Sequentially consistent, a store before a load: `endUnheld` below reads the handle count after it, while the closing of the last handle
+        // takes the count down and then reads the state (`Arena.releaseLiving`). Either could otherwise miss the other, and the slot stay for good.
+        guard unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 2, .seqCst) != 2 else { return }
         let me = selfIndex(rec)
         takeDown(rec, me, depth: depth)
         if me != 0, CapTable.counting(capTable(rec)) { Arena.endUnheld(Kernel.arena(.domain), me - 1, data: rec) }    // if nobody can name it, its slot goes too

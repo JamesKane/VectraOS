@@ -8,7 +8,7 @@
 //   kill    a child domain whose threads spin, and whose first thread makes and ends threads, is killed: it ends with the code, no thread left
 //   domains, threads
 //           more domains, and more threads of this program, than the kernel has slots or address-space ids for, one after another: each domain
-//           checks what its own memory holds (Child.S). Then as many domains at once as the kernel takes, and after those one more
+//           checks what its own memory holds (Child.S). The kernel has room for as many domains, threads and Memories after them as before
 //   unmap, protect, shrink
 //           four threads touch eight pages while another unmaps them, makes them read only, or shrinks their Memory to two pages: each thread
 //           faults once, on this program's own fault endpoint, and is resumed elsewhere (unmap: it ends; protect: it reads the pages on, and
@@ -379,20 +379,43 @@ func manyInTurn() {
     check(made == manyDomains, "many threads started and ended", got: made)
 }
 
-/// Domains made until the kernel refuses one, and again once they have ended. 255 are there on any CPU (8-bit ids), 511 are the arena's all.
-func manyAtOnce() {
-    var made: [UInt64] = [], last: UInt64 = 0
-    while made.count < 1024 {
-        let d = sys(Call.domainCreate, 0)
-        if d.status != 0 { last = d.status; break }
-        made.append(d.r1)
+/// How many more domains, threads and Memories the kernel takes now: each is made until it is refused, and then they are ended. The same numbers
+/// before and after others came and went say that those left nothing behind.
+func room() -> (domains: UInt64, threads: UInt64, memories: UInt64) {
+    func fill(_ make: () -> (status: UInt64, handle: UInt64), _ what: StaticString) -> [UInt64] {
+        var made: [UInt64] = [], last: UInt64 = 0
+        while made.count < 1000 {                                                   // below the 1022 handles this program may hold
+            let r = make()
+            if r.status != 0 { last = r.status; break }
+            made.append(r.handle)
+        }
+        check(last == UInt64(Status.noMemory.rawValue), what, got: last)
+        return made
     }
-    check(last == UInt64(Status.noMemory.rawValue), "a domain too many is refused with no memory", got: last)
-    check(made.count >= 240, "at least 240 domains at once", got: UInt64(made.count))
-    for d in made { _ = sys(Call.domainKill, d, 0); _ = sys(Call.capClose, d) }
-    let again = sys(Call.domainCreate, 0)
-    check(again.status == 0, "a domain is made after they ended", got: again.status)
-    if again.status == 0 { _ = sys(Call.domainKill, again.r1, 0); _ = sys(Call.capClose, again.r1) }
+    func end(_ d: UInt64) { _ = sys(Call.domainKill, d, 0); _ = sys(Call.capClose, d) }
+    let domains = fill({ let r = sys(Call.domainCreate, 0); return (r.status, r.r1) }, "a domain too many is refused with no memory")
+    for d in domains { end(d) }
+    let home = sys(Call.domainCreate, 0)                                            // never started, they end with this
+    check(home.status == 0, "a domain is made after those ended", got: home.status)
+    let threads = fill({ let r = sys(Call.threadCreate, home.r1, Process.sched, childCode, childData, 0, 0); return (r.status, r.r1) },
+                       "a thread too many is refused with no memory")
+    for t in threads { _ = sys(Call.capClose, t) }
+    end(home.r1)
+    let memories = fill({ let r = sys(Call.memCreate, 1, 0); return (r.status, r.r1) }, "a Memory too many is refused with no memory")
+    for m in memories { _ = sys(Call.capClose, m) }
+    return (UInt64(domains.count), UInt64(threads.count), UInt64(memories.count))
+}
+
+func oneAfterAnother() {
+    let before = room()
+    check(before.domains >= 240, "at least 240 domains at once", got: before.domains)       // 255 with 8-bit ids, 511 the arena's all, less those there
+    manyInTurn()
+    let after = room()
+    func text(_ r: (domains: UInt64, threads: UInt64, memories: UInt64)) -> String {
+        String(r.domains) + " domains, " + String(r.threads) + " threads, " + String(r.memories) + " memories"
+    }
+    check(before == after, "the kernel has room for as much as before")
+    Log.write("athanor: smpstress: room for " + text(before) + "; after " + String(manyDomains) + " domains and threads, " + text(after) + "\n")
 }
 
 // MARK: memory taken from under threads that touch it
@@ -537,7 +560,7 @@ func run(_ s: Startup) -> UInt64 {
     } else {
         check(false, "the bootfs image is mapped")
     }
-    manyInTurn(); manyAtOnce()
+    oneAfterAnother()
     takenFromUnder(Scenario.unmap); takenFromUnder(Scenario.protect); takenFromUnder(Scenario.shrink)
     let buf = callBuffer()
     defer { freeBuffer(buf) }
