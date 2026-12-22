@@ -930,6 +930,13 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - The files stream's first set (`services/fs`, fatfs, bootfs): amd64 32 of 32, arm64 33 of 34. The key-repeat check failed once and passed four times
     alone; not explained. A volume Croi made is still to be mounted, and install and update are still the stand-ins.
 
+- 2026-12-22, 14:35: **decided (the owner): a view's token is a page of its own.** As ported, the token was the view's input memory, so a program that
+  embedded a view could read its keys and pointer. `viewToken()` gives a read-only page that only names the view (D107 amended; the interface's
+  baseline recorded again, once, at version 18, since `openView` changes in the port in any case).
+  - The desktop stream's first set: the real Radharc on its CPU composer, the SDK, Kit, about, preferences, inspector, guide, notices, deskbar and
+    tracker; amd64 30 of 30, arm64 31 of 32 (ringtest's own race, fixed since). Not run on the board yet.
+  - The link stream's first set (services/cpu for linkd, cs, dns, factotum, 9gate, swarm): 33 of 33, 31 of 31.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
