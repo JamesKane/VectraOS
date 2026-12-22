@@ -35,6 +35,6 @@ syncing) works where the server speaks it, fs(4)'s volume, and fails
 elsewhere.
 `FDIOTests` checks it hosted over a NodeTree; todhchai's comparison with
 Linux over a volume isn't lifted yet. Natively `bin/fdio-test` checks
-the C names (boot-fdio-test, amd64 and arm64). Tier 1 modules are built
+the C names (athanor-uefi-boot-stdio). Tier 1 modules are built
 by `croi_tier1_library` (`cmake/Tier1.cmake`, `CSOURCES` for C). The
 libc has no FILE streams over files yet (`fopen`).

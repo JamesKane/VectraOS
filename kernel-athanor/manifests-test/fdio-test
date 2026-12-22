@@ -1,0 +1,4 @@
+# FDIO's C names over a tree of the program's own (system/fdio/tests/native).
+service fdio-test
+program fdio-test
+until

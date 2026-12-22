@@ -1,0 +1,4 @@
+# A directory rc's test makes files in (user/test/swift/RcTools.swift).
+service t-tree
+program t-tree
+export

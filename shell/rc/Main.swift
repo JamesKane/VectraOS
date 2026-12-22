@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// bin/rc (M6j part 2c): the shell on croi, in full Swift (tier 1). Started
+// bin/rc (M6j part 2c): the shell. Started
 // with stdio rings as its descriptors 0-2 (D46: its parent's), with none
 // and a /dev/cons (its terminal: kbdfs's for the console's shell, the
-// terminal's in a cpu session), or with the debuglog alone: it prompts with $prompt(1) (or
+// terminal's in a cpu session), or with the log alone: it prompts with $prompt(1) (or
 // $prompt(2) inside an unfinished construct), reads lines until what it
 // has parses, and runs it; `rc -c COMMAND` runs one, and `rc FILE ARG...`
 // runs a script ($0 the file, $* the rest: a `#!/bin/rc` script's too),
 // found along $path; it takes 9front's flags (RcArguments) and prompts
 // only when interactive (-i, or a terminal without -I). It ends with its
 // status as its exit string (D72: none if true). Its programs are
-// its namespace's (/bin: D71), started in its Startup's job, its files
+// the boot image's (/bin), which its startup gives it, its files
 // fdio's, its namespace its Startup's (D65). On a terminal
 // (`TERM` in its environment) it says its directory before a prompt when
 // it changed, as OSC 7 (file://PATH): Terminal routes a word from the
@@ -22,13 +22,18 @@ import Rc
 import Sys
 import TDFloor
 import TDNative
-import VectraOSLibc
+import SwiftVectraOSLibc
 
 /// A descriptor of the process's own (the floor's: a ring, or the
 /// debuglog): 0 to 2, or one above it was started with (D46).
 final class Standard: RcStream {
   let fd: Int32
-  init(_ fd: Int32) { self.fd = fd }
+  /// 1 for the stderr of an rc given no 2 (td_stderr_write's rule).
+  let standard: Int32?
+  init(_ fd: Int32) {
+    self.fd = fd
+    standard = fd == 2 && !td_stdio_has(2, nil) ? 1 : fd
+  }
   /// fd 0, or one above 2 it was given to read.
   var source: Bool? {
     var reads = false
@@ -37,11 +42,17 @@ final class Standard: RcStream {
   func write(_ bytes: [UInt8]) {
     bytes.withUnsafeBytes { b in
       guard let p = b.baseAddress, !b.isEmpty else { return }
-      if fd == 2 { td_stderr_write(p, b.count) } else if fd > 2 { _ = td_stdio_write_fd(fd, p, UInt64(b.count)) } else {
-        td_stdout_write(p, b.count)
-        td_stdout_flush()
+      if fd == 2 { _ = td_stderr_write(p, b.count) } else if fd > 2 { _ = td_stdio_write_fd(fd, p, UInt64(b.count)) } else {
+        _ = td_stdout_write(p, b.count) && td_stdout_flush()
       }
     }
+  }
+  /// A program's output: a reader that has gone is the program's to hear
+  /// of, so no note is raised here on rc.
+  func relay(_ bytes: [UInt8]) -> Bool {
+    let result = bytes.withUnsafeBytes { b in b.isEmpty ? TD_STDIO_OK : td_stdio_put_fd(standard!, b.baseAddress!, UInt64(b.count)) }
+    if result == TD_STDIO_NONE { write(bytes) }  // the log's
+    return result != TD_STDIO_CLOSED
   }
   func read() -> [UInt8]? {
     // On a terminal, stdin is its /dev/cons, which rc shares with its
@@ -59,15 +70,14 @@ final class Standard: RcStream {
 @main struct RcMain {
   static func main() {
     let start = Startup.current
-    guard let job = start.take(HandleType.info(HandleType.jobDefault)) else {
-      print("rc: no job to start programs in (its manifest's `programs`)")
-      exit(1)
+    guard let image = start.take(HandleType.bootfs), let system = try? AthanorSystem(image: image) else {
+      Process.fail("rc: no boot image to start programs from (its manifest's `programs`)")
     }
     NoteQueue.shared.start()  // its notes (D87)
-    run(CroiSystem(job: job))
+    run(system)
   }
 
-  static func run(_ system: CroiSystem) {
+  static func run(_ system: AthanorSystem) {
     // 0 to 2, and any above it was started with.
     var fds: [Int32: RcStream] = [0: Standard(0), 1: Standard(1), 2: Standard(2)]
     for n in 3..<Int32(TD_STDIO_FD_LIMIT) where td_stdio_has(n, nil) { fds[n] = Standard(n) }
@@ -83,8 +93,8 @@ final class Standard: RcStream {
       // No stdio, and a /dev/cons: its terminal for 0 to 2, as Plan 9's
       // init opens #c/cons (Terminal.swift).
       Terminal.current = Terminal(cons: input)
-      fds[1] = FileStream(output, reads: false)
-      fds[2] = FileStream(output, reads: false)
+      let screen = FileStream(output, reads: false)
+      (fds[1], fds[2]) = (screen, screen)
     }
     let shell = Rc(system: system, arguments: a.rest)
     shell.take(a, name: argv.first ?? "rc")

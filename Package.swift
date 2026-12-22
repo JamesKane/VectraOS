@@ -99,8 +99,8 @@ let ipc: [Target] = [
                     swiftSettings: [.swiftLanguageMode(.v5)]),
   // rc, the shell (shell/rc, V2: tier 1 natively): its grammar and
   // evaluation, over a system.
-  .target(name: "Rc", path: "shell/rc/lib"),
-  .testTarget(name: "RcTests", dependencies: ["Rc"], path: "shell/rc/tests"),
+  .target(name: "Rc", dependencies: ["Sys"], path: "shell/rc/lib"),
+  .testTarget(name: "RcTests", dependencies: ["HostSystem", "Rc"], path: "shell/rc/tests"),
   // drive(1)'s scripts (shell/drive): a user's input, and what it cost.
   .target(name: "Drive", path: "shell/drive/lib", swiftSettings: tier0),
   .testTarget(name: "DriveTests", dependencies: ["Drive"], path: "shell/drive/tests"),

@@ -6,7 +6,7 @@
 // (system/libc/stdio/Format.swift) and scanner (Scan.swift) take their
 // arguments through; the three standard streams, which are data C names,
 // over the floor's (system/sys/floor/Stdout.swift): stdout as lines and
-// stderr at once, to the stdout ring or the debuglog; stdin through a
+// stderr at once, to their rings or the console; stdin through a
 // buffer, from the stdin ring (D46); and the calls file streams make,
 // open among them, which is variadic. A file stream (fopen's and
 // fdopen's) is native/Streams.swift's: each function here that takes a
@@ -150,6 +150,7 @@ int vfprintf(FILE *f, const char *format, va_list ap) {
     n = -1;
   } else {
     n = td_format_stream(f->fd, format, &copy);
+    if (n < 0 && errno == EPIPE) f->error = 1;
   }
   va_end(copy);
   return n;
@@ -187,12 +188,10 @@ size_t fwrite(const void *p, size_t size, size_t n, FILE *f) {
     errno = EBADF;
     return 0;
   }
-  if (f->fd == 2) {
-    td_stderr_write(p, total);
-  } else {
-    td_stdout_write(p, total);
-  }
-  return n;
+  if (f->fd == 2 ? td_stderr_write(p, total) : td_stdout_write(p, total)) return n;
+  f->error = 1;
+  errno = EPIPE;
+  return 0;
 }
 
 int fputc(int c, FILE *f) {
@@ -212,8 +211,13 @@ int puts(const char *s) { return fputs(s, stdout) < 0 || fputc('\n', stdout) < 0
 // fflush(NULL) writes out every stream.
 int fflush(FILE *f) {
   if (f != NULL && f->file) return td_file_flush(f);
-  td_stdout_flush();
-  return f == NULL ? td_file_flush_all() : 0;
+  bool written = td_stdout_flush();
+  if (!written) {
+    stdout->error = 1;
+    errno = EPIPE;
+  }
+  int files = f == NULL ? td_file_flush_all() : 0;
+  return written ? files : EOF;
 }
 
 // Reading stdin: its ring through a buffer (stdout flushed before each
@@ -379,9 +383,7 @@ __attribute__((weak)) int rename(const char *from, const char *to) {
 }
 int fileno(FILE *f) { return f->fd; }
 int fclose(FILE *f) {
-  if (f->file) return td_file_close(f);
-  fflush(f);
-  return 0;
+  return f->file ? td_file_close(f) : fflush(f);
 }
 
 int fgetpos(FILE *__restrict f, fpos_t *__restrict position) {

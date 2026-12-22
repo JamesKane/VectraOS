@@ -53,7 +53,8 @@ The level is INFO unless the process was given another.
 The line is an autoclosure, so one below the level is never built.
 `print` writes INFO lines, which a level of WARNING or ERROR also drops.
 A longer line than a record holds (216 bytes) is split into records of the same severity.
-A process with a stdout ring (stdio(2)) has no severity per line: a ring carries bytes, so its `Log` lines go into it as `print`'s do, those below its level left out.
+A process with a stdout ring (stdio(2)) prints into that, whatever its level: a ring carries bytes, with no severity.
+A line written with a severity goes to the log all the same.
 `Log.level` is the level as a severity (`Log.Severity` has the values), `Log.enabled` asks whether a severity is written.
 `Log.write` writes bytes as they are, with no severity and no newline of its own, to the console in calls of at most 256 bytes (`log_write`, ath-log(2)); the domain needs the LOG authority.
 A longer text is cut at a line end where one fits, so lines of several programs do not run into each other; a single line over 256 bytes may be cut inside.

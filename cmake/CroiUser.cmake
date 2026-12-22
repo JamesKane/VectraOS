@@ -79,6 +79,7 @@ function(croi_user_floor)
   set(_libc ${PROJECT_SOURCE_DIR}/system/libc)
   set(_c_sources
     ${CROI_FLOOR_DIR}/runtime.c
+    ${CROI_FLOOR_DIR}/stdio.c
     ${PROJECT_SOURCE_DIR}/lib/rt/int128.c
     ${PROJECT_SOURCE_DIR}/lib/rt/stack_protector.c)
   set(_entry ${CROI_FLOOR_DIR}/entry/${CROI_ARCH}.S)
@@ -211,7 +212,7 @@ endfunction()
 # LIBS: archives linked after the libc (compiler-rt's builtins, for a C
 # program whose long double arithmetic is calls).
 function(croi_user_program output)
-  cmake_parse_arguments(U "PIE;EXPORT_DYNAMIC;SYS;IPC" "STACK" "SOURCES;SWIFT;INCLUDES;NEEDS;LIBS" ${ARGN})
+  cmake_parse_arguments(U "PIE;EXPORT_DYNAMIC;SYS;IPC;UNMARKED" "STACK" "SOURCES;SWIFT;INCLUDES;NEEDS;LIBS" ${ARGN})
   # PIE: a static PIE (K11b), linked at 0, loaded at a random base by
   # croi's loaders, which apply its R_*_RELATIVE relocations.
   set(_cpie)
@@ -308,9 +309,13 @@ function(croi_user_program output)
                -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include -I${CROI_FLOOR_DIR}/include ${_includes})
       list(APPEND _xcc -Xcc ${_f})
     endforeach()
+    set(_strict -strict-memory-safety -Werror StrictMemorySafety)
+    if(U_UNMARKED)
+      set(_strict)
+    endif()
     list(APPEND _commands COMMAND ${CMAKE_Swift_COMPILER} -target ${CROI_SWIFT_TRIPLE}
          -enable-experimental-feature Embedded -enable-experimental-feature Lifetimes -enable-experimental-feature Extern
-         -parse-as-library -strict-memory-safety -Werror StrictMemorySafety -wmo -Osize
+         -parse-as-library ${_strict} -wmo -Osize
          -Xfrontend -function-sections -module-name ${_module_name} ${_sys_flags} ${_ipc_flags} ${_xcc}
          -c ${U_SWIFT} -o ${_dir}/${_name}-swift.o)
     list(APPEND _objects ${_dir}/${_name}-swift.o)
@@ -562,17 +567,17 @@ function(croi_user_module_flags flags archives modules)
   set(${archives} "${_archives}" PARENT_SCOPE)
 endfunction()
 
-# croi_user_sys(): declares the modules programs built with SYS may import, once per tree, each after what it needs: Sys (system/sys: the
+# croi_user_sys(): declares the modules programs built with SYS may import, once per tree, each after what it needs: the one ring, Sys (system/sys: the
 # typed API over Athanor's calls, on the floor), IPC and Node over it, and the libraries of drivers, services and apps.
 function(croi_user_sys)
   # Sys: the ABI's values, and the API on the floor (backend/floor; backend/bare is for programs without it).
   croi_user_module(SysABI SWIFT system/sys/abi INCLUDES system/sys/abi/include)
+  croi_user_module(Ring UNMARKED SWIFT lib/ring/Ring)
   croi_user_module(Sys UNMARKED SWIFT system/sys/api system/sys/backend/native system/sys/backend/floor
                    SOURCES system/sys/backend/native/words.c system/sys/backend/native/call_${CROI_ARCH}.S)
-  # The trace's calls, which do nothing until Athanor has one to write to (system/trace is Croi's: its format and session); the one
-  # ring; IPC (system/ipc: the wire, and the runtime @IPCLibrary's code calls), and Node (the protocol, NodeTree, namespaces and /srv).
+  # The trace's calls, which do nothing until Athanor has one to write to (system/trace is Croi's: its format and
+  # session); IPC (system/ipc: the wire, and the runtime @IPCLibrary's code calls), and Node (the protocol, NodeTree, namespaces and /srv).
   croi_user_module(Trace SWIFT kernel-athanor/user/trace)
-  croi_user_module(Ring UNMARKED SWIFT lib/ring/Ring)
   croi_user_module(TraceFormat SWIFT system/trace/format)
   croi_user_module(TraceSession UNPORTED SWIFT system/trace/session)
   croi_user_module(IPCWire UNMARKED SWIFT system/ipc/wire)
@@ -617,6 +622,10 @@ function(croi_user_sys)
   croi_user_module(TLS SWIFT system/tls/lib)
   croi_user_module(Factotum IPC SWIFT services/factotum/lib)
   croi_user_module(Fs IPC SWIFT services/fs/lib)
+  # POSIX's files over the namespace, with the C names (posix_spawn, in Spawn.swift, still calls Croi's API), and the shell's language.
+  croi_user_module(FDIO UNMARKED SWIFT system/fdio/lib system/fdio/native/Startup.swift system/fdio/native/Exports.swift system/fdio/native/Fts.swift
+                   SOURCES system/fdio/native/open.c system/fdio/native/nftw.c)
+  croi_user_module(Rc UNMARKED SWIFT shell/rc/lib)
   croi_user_module(Gate UNPORTED SWIFT services/9gate/lib)
   croi_user_module(CpuProtocol SWIFT services/cpu/protocol)
   croi_user_module(CpuServer UNPORTED SWIFT services/cpu/lib)

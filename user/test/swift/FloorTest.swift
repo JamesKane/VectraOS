@@ -12,6 +12,7 @@ struct FloorTest {
         FloorSuite.run()
         FloorReviewSuite.run()
         FutexSuite.run()
+        StdioSuite.run()
         TimeSuite.run()
         LibcSuite.run()
         print("floortest: passed")

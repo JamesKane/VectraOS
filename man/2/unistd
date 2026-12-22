@@ -81,7 +81,8 @@ Descriptor 0 reads standard input.
 A <count> of 0 returns 0 without looking at the descriptor.
 
 `write` writes <count> bytes at the descriptor's offset, or at the end of the file if it was opened with `O_APPEND`, and returns the number written, which is less than <count> only after a partial failure.
-Descriptors 1 and 2 are the process's standard output and error: the write never fails, and standard output is gathered by line as stdio(2) says.
+Descriptors 1 and 2 are the process's standard output and error, and standard output is gathered by line as stdio(2) says.
+A write to any descriptor that is a ring, whose reader has gone, ends the process with the note `sys: write on closed pipe` (note(2)); in a process whose note handler takes the note it fails with `EPIPE`.
 `pwrite` writes at <offset>.
 
 `lseek` sets the offset to <offset> from the start (`SEEK_SET`), the current offset (`SEEK_CUR`) or the end of the file (`SEEK_END`), and returns the new offset.
@@ -92,8 +93,8 @@ The descriptors 0 to 2 cannot be seeked (`EBADF`).
 Closing a descriptor the process was started with above 2 writes its end, if the process writes it.
 
 `pipe` makes a pipe: one byte-stream ring of 8 KiB (D46, as a parent gives a child its descriptors), read as <fds>[0] and written as <fds>[1], two numbers no file holds, below 64.
-A write sleeps while the ring is full and a read until some bytes come; once the write end is closed, a read returns what is left and then 0, and once the read end is closed, writes go nowhere and succeed.
-It fails with `EMFILE` when there are no two free numbers, and `ENFILE` when the pipe can't be made (no memory, or 16 descriptors of this kind open already, those the process was started with among them).
+A write sleeps while the ring is full and a read until some bytes come; once the write end is closed, a read returns what is left and then 0, and once the read end is closed, a write finds its reader gone, as above.
+It fails with `EMFILE` when there are no two free numbers, and `ENFILE` when the pipe can't be made (no memory, or 32 descriptors of this kind open already, two for each pipe and those the process was started with among them).
 `close` of either end never waits: the other end reads what is in the ring and then sees the stream end, and a descriptor number is reused only after its close.
 The descriptors are safe to use from several threads: each one takes a lock per call, so a write is not split by another thread's write to the same descriptor.
 `fsync` makes what was written durable; `ftruncate` sets the file's size, and fails with `EINVAL` if the file was not opened for writing or is a directory.
@@ -144,6 +145,6 @@ A null path is `EINVAL`.
 
 There are no permissions, owners, links or times beyond the modification time.
 A file unlinked or replaced while it is open stops working, where Linux keeps it until the last close.
-There is no `dup`, `dup2`, `pipe`, `fcntl`, `ioctl`, `fork`, `exec`, `sleep`, `usleep`, `getuid` or `readv`.
+There is no `dup`, `dup2`, `fcntl`, `ioctl`, `fork`, `exec`, `sleep`, `usleep`, `getuid` or `readv`.
 
 A program built without fdio finds its file calls defined weakly to fail: a path gives `ENOENT`, a descriptor `EBADF`, `getcwd` gives `/`, and only `write` to descriptors 1 and 2 works.

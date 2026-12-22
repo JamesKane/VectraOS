@@ -327,7 +327,7 @@ enum Random {
   guard let buffer = unsafe buffer else { return }
   guard unsafe Random.fill(buffer, length) else {
     Stdout.write("floor: the kernel has no random\n")
-    Stdout.flush()
+    _ = Stdout.flush()
     td_trap()
   }
 }

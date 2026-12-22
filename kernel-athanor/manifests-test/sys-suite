@@ -3,4 +3,5 @@ service sys-suite
 program systest
 arg suite
 mount /peer sys-serve
+programs
 until

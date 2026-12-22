@@ -109,16 +109,41 @@ void td_run_exit_handlers(void) {
   }
 }
 
+// The notes a process raises on itself (td_native.h's td_note). The block's
+// word at 24 says that the thread is in the handler (Thread.swift).
+static bool (*note_handler)(const char *);
+
+bool td_notify(bool (*handler)(const char *)) {
+  bool (*none)(const char *) = 0;
+  return __atomic_compare_exchange_n(&note_handler, &none, handler, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+}
+
+void td_note(const char *text) {
+  uint64_t *handling = (uint64_t *)(td_thread_block() + 24);
+  if (*handling) return;
+  bool (*handler)(const char *) = __atomic_load_n(&note_handler, __ATOMIC_ACQUIRE);
+  if (handler) {
+    *handling = 1;
+    bool taken = handler(text);
+    *handling = 0;
+    if (taken) return;
+  }
+  td_note_end(text);
+}
+
+void td_closed_pipe(void) { td_note("sys: write on closed pipe"); }
+
 // The C++ ABI's handle for this object (crtbegin.o's elsewhere).
 void *__dso_handle = &__dso_handle;
 
 // abort (C23 §7.24.4.1): said on stdout, then a trap, a fault that
 // the process's fault endpoint hears of, or that ends it.
-void td_stdout_write(const void *bytes, unsigned long n);
-void td_stdout_flush(void);
+bool td_stdout_write(const void *bytes, unsigned long n);
+bool td_stdout_flush(void);
+bool td_stderr_write(const void *bytes, unsigned long n);
 
-// write (POSIX XSH) to stdout (1) and stderr (2), which are both the
-// console's: stdout's lines, a stderr write flushed at once. Weak:
+// write (POSIX XSH) to stdout (1) and stderr (2): stdout's lines, a stderr
+// write at once. Weak:
 // a tier 1 program's fdio (system/fdio, M6g) gives the write for every
 // descriptor, these two included.
 extern int *__errno_location(void);
@@ -128,9 +153,9 @@ __attribute__((weak)) long write(int fd, const void *buffer, unsigned long count
     return -1;
   }
   if (count == 0 || !buffer) return 0;
-  td_stdout_write(buffer, count);
-  if (fd == 2) td_stdout_flush();
-  return (long)count;
+  if (fd == 2 ? td_stderr_write(buffer, count) : td_stdout_write(buffer, count)) return (long)count;
+  *__errno_location() = 32;  // EPIPE
+  return -1;
 }
 _Noreturn void abort(void) {
   td_stdout_write("abort()\n", 8);
