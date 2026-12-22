@@ -2,7 +2,8 @@
 #
 # QEMU's edk2 firmware where there is no /usr/share/edk2: Homebrew's QEMU
 # (macOS) ships the images flat in <prefix>/share/qemu (edk2-aarch64-code.fd,
-# edk2-x86_64-code.fd, edk2-i386-vars.fd, edk2-riscv-*.fd), not in the layout
+# edk2-x86_64-code.fd, edk2-riscv64-*.fd; before 11.2 edk2-i386-vars.fd and
+# edk2-riscv-*.fd), not in the layout
 # tools/qemu.sh reads (ovmf/OVMF_CODE.fd, aarch64/QEMU_EFI-pflash.raw, ...).
 # This derives that layout under the build tree, from the share directory of
 # the qemu-system-* on PATH, and sets CROI_EDK2_DIR to it. Included only when
@@ -37,7 +38,9 @@ else()
     ovmf/OVMF_VARS.fd edk2-i386-vars.fd
     aarch64/QEMU_EFI-pflash.raw edk2-aarch64-code.fd
     riscv/RISCV_VIRT_CODE.fd edk2-riscv-code.fd
-    riscv/RISCV_VIRT_VARS.fd edk2-riscv-vars.fd)
+    riscv/RISCV_VIRT_VARS.fd edk2-riscv-vars.fd
+    riscv/RISCV_VIRT_CODE.fd edk2-riscv64-code.fd
+    riscv/RISCV_VIRT_VARS.fd edk2-riscv64-vars.fd)
   list(LENGTH _links _n)
   math(EXPR _last "${_n} - 1")
   foreach(_i RANGE 0 ${_last} 2)
@@ -53,6 +56,12 @@ else()
   if(NOT EXISTS "${_edk2}/aarch64/vars-template-pflash.raw")
     execute_process(COMMAND dd if=/dev/null "of=${_edk2}/aarch64/vars-template-pflash.raw" bs=1048576 seek=64
                     OUTPUT_QUIET ERROR_QUIET)
+  endif()
+  # amd64's variable store, where QEMU ships none: an empty one. (EXISTS is
+  # false for the link an upgrade of QEMU left dead, which the script replaces.)
+  if(NOT EXISTS "${_edk2}/ovmf/OVMF_VARS.fd")
+    execute_process(COMMAND bash "${CMAKE_CURRENT_LIST_DIR}/empty-ovmf-vars.sh" "${_edk2}/ovmf/OVMF_VARS.fd"
+                    COMMAND_ERROR_IS_FATAL ANY)
   endif()
   set(CROI_EDK2_DIR "${_edk2}" CACHE PATH "edk2 firmware images for QEMU")
   message(STATUS "edk2: derived from ${_qemu_share} into ${_edk2}")

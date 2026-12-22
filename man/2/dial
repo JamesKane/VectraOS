@@ -49,7 +49,7 @@ For UDP, `local` is the port to send from.
 
 `announce` takes calls to an address, translated the same way; its host is `*`, or an address of ours.
 The announcement lasts while its `ctl` is open.
-`listen` waits for a call to it and returns the call's directory and a channel that holds the call; `accept` opens the call's `data`, and `reject` hangs it up.
+`listen` waits for a call to it and returns the call's directory and a channel that holds the call; `accept` opens the call's own `ctl` and `data`, so `close` written to that `ctl` ends what we send and reads go on; `reject` hangs the call up.
 
 A failure is a `DialError` whose `reason` is the conversation's `err` when it has one, `connection refused` for instance, or cs's: `can't translate address`, `can't translate service`, `temporary problem: dns failure`; or it names the file that failed.
 When every address fails, the reason is the last one's.

@@ -153,6 +153,34 @@ func text(_ ns: Namespace, _ path: String) -> String {
   }
 }
 
+/// An accepted connection's ctl is its own: our end sent through it leaves
+/// the other direction open, and the listener listening.
+@Test func anAcceptedCallIsHalfClosedByItsOwnCtl() throws {
+  try pair { a, b in
+    let ns = b.ns
+    let announcing = Atomic<Int>(0)
+    let received = Locked<[UInt8]>([])
+    let listening = Locked("")
+    let server = try spawn {
+      guard let announced = try? ns.announce("tcp!*!7") else { return announcing.store(-1, ordering: .relaxed) }
+      announcing.store(1, ordering: .relaxed)
+      guard let call = try? ns.listen(announced), var c = try? ns.accept(call) else { return }
+      guard (try? c.ctl.writeText("close")) != nil else { return }
+      listening.withLock { $0 = text(ns, announced.dir + "/status") }
+      while let bytes = try? c.data.read(offset: 0, max: 8192), !bytes.isEmpty { received.withLock { $0 += bytes } }
+      _ = consume announced
+    }
+    #expect(soon { announcing.load(ordering: .relaxed) != 0 } && announcing.load(ordering: .relaxed) == 1)
+    var c = try a.ns.dial("tcp!10.0.0.2!7")
+    #expect(try c.data.read(offset: 0, max: 64) == [])  // the server's end has come
+    #expect(try c.data.write(offset: 0, Array("still open".utf8)) == 10)
+    try c.ctl.writeText("close")
+    _ = try server.wait(for: Signals.terminated, deadline: Clock.monotonic() + 5_000_000_000)
+    #expect(received.withLock { $0 } == Array("still open".utf8))
+    #expect(listening.withLock { $0 }.hasPrefix("Listen "))
+  }
+}
+
 @Test func aMegabyteGoesThroughAFullSendBuffer() throws {
   try pair { a, b in
     let ns = b.ns
