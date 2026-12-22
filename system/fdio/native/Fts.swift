@@ -9,7 +9,7 @@
 // entry walk held ~55 MB until fts_close, D127). Devices are all 1 (one
 // fs service a mount).
 
-import VectraOSLibc
+import SwiftVectraOSLibc
 
 public typealias Comparison = @convention(c) (UnsafeMutablePointer<UnsafePointer<FTSENT>?>?,
                                        UnsafeMutablePointer<UnsafePointer<FTSENT>?>?) -> Int32

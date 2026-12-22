@@ -6,9 +6,8 @@
 // thread reads it, and what it reads goes to whoever has the terminal: the
 // last program lent it (a foreground program given rc's own stdin: its
 // stdin ring), else rc. A read of nothing is ^D's end, of the program
-// that has the terminal or else of rc. Interrupts are notes to rc's note
-// group (D87), posted by whatever serves /dev/cons, which kill the
-// programs that have the terminal; rc's own reads wake for them. Input
+// that has the terminal or else of rc. rc's own reads wake for a note of
+// its own. Input
 // typed while a program has the terminal is that program's, read or not.
 
 import FDIO
@@ -22,9 +21,9 @@ final class Terminal: @unchecked Sendable {
   /// What came for rc, and whether its input has ended.
   var buffer: [UInt8] = []
   var ended = false
-  /// The programs lent the terminal (their stdin rings and processes),
-  /// the last the one input goes to.
-  var lent: [(ring: ChildStream, process: Owned)] = []
+  /// The programs lent the terminal (their stdin rings), the last the one
+  /// input goes to.
+  var lent: [ChildStream] = []
   /// A generation word rc's reads wait on (a futex).
   let word: UnsafeMutablePointer<UInt32>
 
@@ -40,7 +39,7 @@ final class Terminal: @unchecked Sendable {
 
   func bump() {
     _ = lock.withLock { word.pointee &+= 1 }
-    Futex.wake(word, count: Int.max)
+    _ = Futex.wake(word, count: Int.max)
   }
 
   /// /dev/cons, a line a read, to rc's end or an error: an empty read is
@@ -59,8 +58,8 @@ final class Terminal: @unchecked Sendable {
   /// of rc's.
   func end() {
     if let to = lock.withLock({ lent.last }) {
-      writing.withLock { _ = try? to.ring.closeInput() }
-      reclaim(to.ring)
+      writing.withLock { _ = try? to.closeInput() }
+      reclaim(to)
     } else {
       lock.withLock { ended = true }
       bump()
@@ -70,8 +69,8 @@ final class Terminal: @unchecked Sendable {
   /// Bytes for whoever has the terminal.
   func give(_ bytes: [UInt8]) {
     while let to = lock.withLock({ lent.last }) {
-      if writing.withLock({ (try? to.ring.write(bytes)) != nil }) { return }
-      reclaim(to.ring)  // it's gone
+      if writing.withLock({ (try? to.write(bytes)) != nil }) { return }
+      reclaim(to)  // it's gone
     }
     lock.withLock { buffer += bytes }
     bump()
@@ -92,9 +91,8 @@ final class Terminal: @unchecked Sendable {
     }
   }
 
-  /// `ring` has the terminal (a program's stdin, `process` its program),
-  /// until `reclaim`.
-  func lend(_ ring: ChildStream, process: Owned) { lock.withLock { lent.append((ring, process)) } }
+  /// `ring` has the terminal (a program's stdin), until `reclaim`.
+  func lend(_ ring: ChildStream) { lock.withLock { lent.append(ring) } }
 
-  func reclaim(_ ring: ChildStream) { lock.withLock { lent.removeAll { $0.ring === ring } } }
+  func reclaim(_ ring: ChildStream) { lock.withLock { lent.removeAll { $0 === ring } } }
 }

@@ -13,7 +13,13 @@ import Node
 import Sys
 import TDFloor
 import TDNative
-import VectraOSLibc
+import SwiftVectraOSLibc
+
+/// errno, a macro in C, which Swift can't import.
+public var errno: Int32 {
+  get { unsafe __errno_location().pointee }
+  set { unsafe __errno_location().pointee = newValue }
+}
 
 /// A call's result as C returns it: the value, or -1 with errno set.
 @inline(__always) func posix<T>(_ r: Result<T, Errno>, _ value: (T) -> Int) -> Int {
@@ -107,20 +113,23 @@ nonisolated(unsafe) var finishesAtExit = false
     errno = Errno.invalid.code
     return -1
   }
-  if fd == 1 {
-    unsafe td_stdout_write(buffer, count)
-    return count
-  }
-  if fd == 2 {
-    unsafe td_stderr_write(buffer, count)
-    return count
-  }
-  if fd > 2, inherited(fd) {
-    guard unsafe td_stdio_write_fd(fd, buffer, UInt64(count)) else {
-      errno = Errno.badDescriptor.code
+  // A reader that has gone raises a note (note(2)); if a handler takes it, EPIPE.
+  if fd == 1 || fd == 2 {
+    guard unsafe fd == 1 ? td_stdout_write(buffer, count) : td_stderr_write(buffer, count) else {
+      errno = Errno.brokenPipe.code
       return -1
     }
     return count
+  }
+  if fd > 2, inherited(fd) {
+    switch unsafe td_stdio_put_fd(fd, buffer, UInt64(count)) {
+    case TD_STDIO_OK: return count
+    case TD_STDIO_CLOSED:
+      td_closed_pipe()
+      errno = Errno.brokenPipe.code
+    default: errno = Errno.badDescriptor.code
+    }
+    return -1
   }
   return unsafe posix(FDIO.write(fd, UnsafeRawBufferPointer(start: buffer, count: count))) { $0 }
 }
@@ -323,7 +332,7 @@ func give(_ s: String, _ buffer: UnsafeMutablePointer<CChar>?, _ size: Int) -> U
     }
     unsafe out = buffer
   } else {
-    unsafe out = malloc(bytes.count + 1)!.assumingMemoryBound(to: CChar.self)
+    unsafe out = SwiftVectraOSLibc.malloc(bytes.count + 1)!.assumingMemoryBound(to: CChar.self)
   }
   for (i, b) in bytes.enumerated() { unsafe out[i] = CChar(bitPattern: b) }
   unsafe out[bytes.count] = 0

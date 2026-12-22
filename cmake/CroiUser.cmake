@@ -212,7 +212,7 @@ endfunction()
 # LIBS: archives linked after the libc (compiler-rt's builtins, for a C
 # program whose long double arithmetic is calls).
 function(croi_user_program output)
-  cmake_parse_arguments(U "PIE;EXPORT_DYNAMIC;SYS;IPC" "STACK" "SOURCES;SWIFT;INCLUDES;NEEDS;LIBS" ${ARGN})
+  cmake_parse_arguments(U "PIE;EXPORT_DYNAMIC;SYS;IPC;UNMARKED" "STACK" "SOURCES;SWIFT;INCLUDES;NEEDS;LIBS" ${ARGN})
   # PIE: a static PIE (K11b), linked at 0, loaded at a random base by
   # croi's loaders, which apply its R_*_RELATIVE relocations.
   set(_cpie)
@@ -309,9 +309,13 @@ function(croi_user_program output)
                -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include -I${CROI_FLOOR_DIR}/include ${_includes})
       list(APPEND _xcc -Xcc ${_f})
     endforeach()
+    set(_strict -strict-memory-safety -Werror StrictMemorySafety)
+    if(U_UNMARKED)
+      set(_strict)
+    endif()
     list(APPEND _commands COMMAND ${CMAKE_Swift_COMPILER} -target ${CROI_SWIFT_TRIPLE}
          -enable-experimental-feature Embedded -enable-experimental-feature Lifetimes -enable-experimental-feature Extern
-         -parse-as-library -strict-memory-safety -Werror StrictMemorySafety -wmo -Osize
+         -parse-as-library ${_strict} -wmo -Osize
          -Xfrontend -function-sections -module-name ${_module_name} ${_sys_flags} ${_ipc_flags} ${_xcc}
          -c ${U_SWIFT} -o ${_dir}/${_name}-swift.o)
     list(APPEND _objects ${_dir}/${_name}-swift.o)
@@ -618,6 +622,10 @@ function(croi_user_sys)
   croi_user_module(TLS SWIFT system/tls/lib)
   croi_user_module(Factotum IPC SWIFT services/factotum/lib)
   croi_user_module(Fs IPC SWIFT services/fs/lib)
+  # POSIX's files over the namespace, with the C names (posix_spawn, in Spawn.swift, still calls Croi's API), and the shell's language.
+  croi_user_module(FDIO UNMARKED SWIFT system/fdio/lib system/fdio/native/Startup.swift system/fdio/native/Exports.swift system/fdio/native/Fts.swift
+                   SOURCES system/fdio/native/open.c system/fdio/native/nftw.c)
+  croi_user_module(Rc UNMARKED SWIFT shell/rc/lib)
   croi_user_module(Gate UNPORTED SWIFT services/9gate/lib)
   croi_user_module(CpuProtocol SWIFT services/cpu/protocol)
   croi_user_module(CpuServer UNPORTED SWIFT services/cpu/lib)

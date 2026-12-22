@@ -182,3 +182,31 @@ if(ATHANOR_QEMU)
     set_tests_properties(athanor-uefi-boot-${_v} PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")
   endforeach()
 endif()
+
+# The stdio variant: rc (shell/rc) running a script of redirections and pipelines with programs of its own, and FDIO's C names over a tree
+# (system/fdio's fdio-test), over the boot image's files and a directory to write in alone.
+set(_rc ${_repo}/shell/rc)
+croi_user_program(${_programs}/rc PIE SYS IPC UNMARKED STACK 1048576 SWIFT ${_rc}/Main.swift ${_rc}/native/System.swift ${_rc}/native/Terminal.swift)
+croi_user_program(${_programs}/rctools PIE SYS IPC SWIFT ${_suites}/RcTools.swift)
+croi_user_program(${_programs}/fdio-test PIE SYS IPC UNMARKED SWIFT ${_repo}/system/fdio/tests/native/Main.swift)
+set(ATHANOR_STDIO_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
+list(FILTER ATHANOR_STDIO_ENTRIES EXCLUDE REGEX "^etc/manifests/|^etc/rc/|^lib/(fonts|theme)/")
+list(APPEND ATHANOR_STDIO_ENTRIES bin/rc=${_programs}/rc bin/fdio-test=${_programs}/fdio-test etc/rc/stdio=${_repo}/user/test/rc/stdio.rc
+     etc/manifests/bootfsd.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/bootfsd)
+foreach(_t cat upper count one yes three err code says tree)
+  list(APPEND ATHANOR_STDIO_ENTRIES bin/t-${_t}=${_programs}/rctools)
+endforeach()
+set(_stdio_files ${_programs}/rc ${_programs}/rctools ${_programs}/fdio-test ${_repo}/user/test/rc/stdio.rc)
+foreach(_m t-tree rc-test fdio-test)
+  list(APPEND ATHANOR_STDIO_ENTRIES etc/manifests/${_m}.manifest=${_manifests}/${_m})
+  list(APPEND _stdio_files ${_manifests}/${_m})
+endforeach()
+athanor_variant(stdio ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_STDIO_ENTRIES}" ${_stdio_files})
+if(ATHANOR_QEMU)
+  add_test(NAME athanor-uefi-boot-stdio
+           COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_STDIO_ESP} ${CROI_EDK2_DIR} 4
+                   "^fdio-test: ([0-9]+) of \\1 checks passed$" "^athanor: launcher: fdio-test ended with 0$"
+                   "^rc-test: ok: a writer whose reader has gone$" "^rc-test: passed$" "^athanor: launcher: rc-test ended with 0$"
+                   "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
+  set_tests_properties(athanor-uefi-boot-stdio PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")
+endif()

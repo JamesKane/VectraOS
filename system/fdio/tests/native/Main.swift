@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// bin/fdio-test: fdio natively (V2, tier 1), through POSIX's C names as a
-// tier 1 program calls them (open, read, write, lseek, stat, readdir,
+// bin/fdio-test: fdio natively, through POSIX's C names as a program calls
+// them (open, read, write, lseek, stat, readdir,
 // mkdir, chdir, getcwd, unlink), on a tree this program serves itself on
-// a thread of its own, installed as fdio's namespace. userboot starts it
-// (boot-fdio-test, amd64 and arm64); it exits 0 if every check passed.
+// a thread of its own, installed as fdio's namespace. It exits 0 if every check passed.
 
 import FDIO
 import IPC
 import Node
 import Sys
-import VectraOSLibc
+import TDFloor
+import SwiftVectraOSLibc
 
 nonisolated(unsafe) var failures = 0
 nonisolated(unsafe) var checks = 0
+nonisolated(unsafe) var notes = 0
 
 func check(_ condition: Bool, _ name: String) {
   checks += 1
@@ -22,6 +23,9 @@ func check(_ condition: Bool, _ name: String) {
     print("fdio-test: FAILED: \(name)")
   }
 }
+
+/// open, which is variadic in C and so not Swift's to call.
+func open(_ path: String, _ flags: Int32, _ mode: UInt32 = 0) -> Int32 { path.withCString { fdioOpen($0, flags, mode) } }
 
 /// `count` bytes read from `fd`, or nil on an error.
 func readBytes(_ fd: Int32, _ count: Int) -> [UInt8]? {
@@ -93,7 +97,7 @@ func ftsWalk(_ root: String, skip: Bool) -> (entries: [String], sameEntry: Bool,
       tree.text("status", read: { "running\n" })
       tree.directory("box", allowsCreate: true, maxClientFile: 4 << 20)
       let d = dispatcher
-      _ = try Thread.spawn { _ = try? d.run() }
+      _ = try Thread.spawn { d.run() }
       let ends = try Channel.create()
       try tree.serve(ends.b)
       let ns = Namespace()
@@ -210,7 +214,15 @@ func ftsWalk(_ root: String, skip: Bool) -> (entries: [String], sameEntry: Bool,
     check(writeBytes(ends[1], Array("ping".utf8)) == 4 && readBytes(ends[0], 16) == Array("ping".utf8),
           "a pipe's bytes come out its read end")
     let w = ends[1]
-    let writer = try? Thread.spawn { _ = writeBytes(w, [UInt8](repeating: 0x5A, count: 20_000)); _ = close(w) }
+    guard let closed = try? Signal.create() else { exit(1) }
+    let done = closed.raw
+    let writer = try? Thread.spawn {
+      _ = writeBytes(w, [UInt8](repeating: 0x5A, count: 20_000))
+      _ = close(w)
+      let signal = Handle(raw: done)
+      try? Signal.raise(signal, 1)
+      _ = signal.release()
+    }
     var total = 0, same = true, atEnd = false
     while true {
       guard let got = readBytes(ends[0], 4096) else { break }
@@ -220,14 +232,21 @@ func ftsWalk(_ root: String, skip: Bool) -> (entries: [String], sameEntry: Bool,
     }
     check(total == 20_000 && same && atEnd, "20,000 bytes through the 8 KiB ring, then its end (0, not an error)")
     // The reader's last read says nothing of when the writer's close
-    // returned: join it, or the next pipe can find its number still taken
-    // (boot-fdio-test, 2026-11-27, twice on amd64).
-    if let t = writer { try? Thread.join(t) }
+    // returned: wait for it, or the next pipe can find its number still
+    // taken.
+    if writer != nil { _ = try? Signal.wait(closed, mask: 1) }
+    _ = consume closed
     check(close(ends[0]) == 0, "the read end closed")
     var again: [Int32] = [0, 0]
-    check(pipe(&again) == 0 && Set(again) == Set(ends), "the numbers are free again")
-    _ = close(again[0])
-    _ = close(again[1])
+    check(pipe(&again) == 0 && again.sorted() == ends.sorted(), "the numbers are free again")
+
+    // A write once the read end is closed: a note, and EPIPE as the handler
+    // takes it.
+    check(td_notify { _ in notes += 1; return true }, "a note handler")
+    check(writeBytes(again[1], [1]) == 1 && close(again[0]) == 0 && notes == 0, "a write before the read end closes")
+    check(writeBytes(again[1], [1]) == -1 && errno == EPIPE && notes == 1, "one after: a note, then EPIPE")
+    check(close(again[1]) == 0 && writeBytes(again[1], [1]) == -1 && errno == EBADF && notes == 1, "a closed descriptor: EBADF")
+    check(readBytes(again[0], 1) == nil && errno == EBADF, "to read, too")
 
     print("fdio-test: \(checks - failures) of \(checks) checks passed")
     exit(failures == 0 ? 0 : 1)

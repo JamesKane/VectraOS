@@ -48,6 +48,7 @@ public struct Errno: Error, Equatable, Sendable {
     case 21: "file is a directory"
     case 22: "bad arg in system call"
     case 28: "file system full"
+    case 32: "write on closed pipe"
     case 30: "file system read only"
     case 36: "file name too long"
     case 39: "directory not empty"
@@ -69,6 +70,7 @@ public struct Errno: Error, Equatable, Sendable {
   public static let tooMany = Errno(24)  // EMFILE
   public static let noSpace = Errno(28)  // ENOSPC
   public static let readOnly = Errno(30)  // EROFS
+  public static let brokenPipe = Errno(32)  // EPIPE
   public static let nameTooLong = Errno(36)  // ENAMETOOLONG
   public static let notEmpty = Errno(39)  // ENOTEMPTY
   public static let notSupported = Errno(95)  // EOPNOTSUPP

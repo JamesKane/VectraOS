@@ -446,3 +446,25 @@ final class RefusingStream: RcStream {
   #expect(out.text == "write error\n")
   #expect(err.text == "echo: write error: file does not exist\n")
 }
+
+/// A pipe's writing end whose reader has gone.
+final class ClosedPipe: RcStream {
+  var writes = 0
+  var broken: Bool { writes > 0 }
+  func write(_ bytes: [UInt8]) { writes += 1 }
+  func read() -> [UInt8]? { nil }
+  func close() {}
+}
+
+/// A builtin's write whose reader has gone ends what wrote it, as Plan 9
+/// ends a program: rc, or the copy of rc it ran in, with the note's text.
+@Test func aWriteToAClosedPipeEndsItsWriter() {
+  let shell = Rc(system: Machine(), arguments: [])
+  let out = ClosedPipe(), err = MemoryStream()
+  let fds: [Int32: RcStream] = [0: MemoryStream(), 1: MemoryStream(), 2: err, 3: out]
+  #expect(shell.run("@{while(~ a a) echo y >[1=3]}", fds: fds))
+  #expect(shell.status == "sys: write on closed pipe" && out.writes == 1)
+  #expect(!shell.run("while(~ a a) echo y >[1=3]", fds: fds))
+  #expect(shell.status == "sys: write on closed pipe" && out.writes == 2)
+  #expect(err.text.isEmpty)
+}

@@ -28,10 +28,29 @@ public protocol RcStream: AnyObject {
   /// says (0 read, any other written). For systems that pass descriptors
   /// one way (the device's rings, D46).
   var source: Bool? { get }
+  /// Whether something was written to it after its last reader had gone (a
+  /// pipe's writing end): rc ends the command that wrote it, as Plan 9 ends
+  /// a program.
+  var broken: Bool { get }
+  /// The process's own descriptor it is, if it is one.
+  var standard: Int32? { get }
+  /// For a system that copies a program's output into it: writes `bytes`,
+  /// and says whether anyone may still read them.
+  func relay(_ bytes: [UInt8]) -> Bool
+  /// One more holder, which `close`s it once more, for a stream that counts
+  /// them; false for one that doesn't.
+  func hold() -> Bool
 }
 
 extension RcStream {
   public var source: Bool? { nil }
+  public var broken: Bool { false }
+  public var standard: Int32? { nil }
+  public func relay(_ bytes: [UInt8]) -> Bool {
+    write(bytes)
+    return true
+  }
+  public func hold() -> Bool { false }
   /// A stream whose writes can't fail says nothing.
   public func written(_ bytes: [UInt8]) -> String? {
     write(bytes)
@@ -1072,6 +1091,7 @@ public final class Rc {
     let name = argv[0]
     if let builtin = Rc.builtins[name] {
       try builtin(self, argv, fds)
+      for (_, stream) in fds where stream.broken { throw RcExit(status: "sys: write on closed pipe") }
       return nil
     }
     guard let path = resolve(name), let job = system.start(path, argv, fds: fds, environment: environmentForStart()) else {
@@ -1093,6 +1113,21 @@ public final class Rc {
       ios[k][pipeFds[k]] = p.1
       ios[k + 1][0] = p.0
     }
+    // rc's hold on each pipe's ends: dropped once the stage that has it is
+    // started (its program holds it) or done. A reader's end closed so is how
+    // its writer finds it gone.
+    var writing = Array(repeating: true, count: pipes.count), reading = writing
+    func drop(_ k: Int) {
+      if k < pipes.count, writing[k] {
+        writing[k] = false
+        pipes[k].1.close()
+      }
+      if k > 0, reading[k - 1] {
+        reading[k - 1] = false
+        pipes[k - 1].0.close()
+      }
+    }
+    defer { for k in 0..<stages.count { drop(k) } }
     // Programs first; then the rest in order, each one's write end closed
     // once it's done (its reader's end of input).
     // A simple stage's words are evaluated once, with its redirections in
@@ -1118,7 +1153,7 @@ public final class Rc {
         jobs[k] = system.start(path, argv, fds: io, environment: environmentForStart()).map { Closing($0, opened, then: sides) }
         if jobs[k] == nil { finish(opened, sides) }
         started[k] = true
-        if k < pipes.count { pipes[k].1.close() }
+        drop(k)
       } else {
         prepared[k] = (argv, io, opened, sides)
       }
@@ -1143,7 +1178,7 @@ public final class Rc {
         setStatus(child.status)
       }
       statuses[k] = status
-      if k < pipes.count { pipes[k].1.close() }
+      drop(k)
     }
     for (k, job) in jobs.enumerated() { if let job { statuses[k] = job.wait() } }
     // One string, left to right, a | after each non-empty part (9front's
@@ -1434,9 +1469,9 @@ extension Substring {
 }
 
 /// A value handed to a thread that alone uses it from then on.
-struct Unchecked<T>: @unchecked Sendable {
-  var value: T
-  init(_ value: T) { self.value = value }
+public struct Unchecked<T>: @unchecked Sendable {
+  public var value: T
+  public init(_ value: T) { self.value = value }
 }
 
 /// A job that closes the streams its redirections opened once it ends.
