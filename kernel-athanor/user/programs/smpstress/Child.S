@@ -3,6 +3,9 @@
 // Argument: the domain's number | its pages << 32. Its memory is at 0x2100000000: page p holds number * 256 + p in word 0 (written by
 // smpstress before it ran), and page 0 the domain's handle to itself in word 1. It checks every page, leaves the complement in word 2 of each,
 // checks those too, and ends its domain with 0x5a000000 + the number; with 1 + p if page p held anything else, 0x100 + p in the second pass.
+//
+// And smp_code_barrier, which a thread of smpstress calls before it runs instructions that were written while it ran: assembly because the
+// barrier is an instruction (arm64 isb; amd64 a serializing one, cpuid).
     .text
 #if defined(__aarch64__)
     .balign 4
@@ -54,6 +57,11 @@ smp_child_copy:
     b.lo    1b
     mov     x0, x3
     ret
+
+    .globl smp_code_barrier
+smp_code_barrier:
+    isb
+    ret
 #else
 child_start:
     mov     %edi, %r12d                      // the number
@@ -102,5 +110,14 @@ smp_child_copy:
     sub     %rsi, %rcx
     mov     %rcx, %rax
     rep movsb
+    ret
+
+    .globl smp_code_barrier
+smp_code_barrier:
+    push    %rbx
+    xor     %eax, %eax
+    xor     %ecx, %ecx
+    cpuid
+    pop     %rbx
     ret
 #endif

@@ -13,6 +13,9 @@
 //           four threads touch eight pages while another unmaps them, makes them read only, or shrinks their Memory to two pages: each thread
 //           faults once, on this program's own fault endpoint, and is resumed elsewhere (unmap: it ends; protect: it reads the pages on, and
 //           finds what it wrote) or ended by the fault's verdict (shrink)
+//   code    as many threads as cores run the same functions, which are written again round after round: each run returns what was written last.
+//           The pages are made writable and executable in turn, or written through a second mapping, or are new memory over frames that held the
+//           round's before. An instruction cache that kept an old line shows as an old answer (on hardware: QEMU models no stale one)
 // Started as `smpstress spin` (user0 a page of shared memory) it is the child the kill check ends. Frames are counted by the kernel when userboot's
 // domain ends (`0 frames leaked`).
 import Sys
@@ -548,6 +551,156 @@ func takenFromUnder(_ which: UInt64) {
     _ = sys(Call.capClose, m.r1)
 }
 
+// MARK: code written again
+
+/// The barrier a thread needs before it runs instructions that were written while it ran (Child.S).
+@_extern(c, "smp_code_barrier") func smpCodeBarrier()
+
+let codePages: UInt64 = 2, codeSlot: UInt64 = 128           // two pages of small functions, two cache lines apart
+let codeSlots = codePages * pageBytes / codeSlot
+let codeRounds: UInt64 = 200
+nonisolated(unsafe) var codeAt: UInt64 = 0                  // where the round's functions are, and the number each returns with its own
+nonisolated(unsafe) var codeStamp: UInt64 = 0
+nonisolated(unsafe) var codeGo: UInt32 = 0                  // the round the threads may run; the two counts are of the threads that came to it, and that ran it
+nonisolated(unsafe) var codeHere: UInt32 = 0
+nonisolated(unsafe) var codeRan: UInt32 = 0
+nonisolated(unsafe) var codeStop: UInt32 = 0
+nonisolated(unsafe) var codeStale: UInt32 = 0
+
+/// Writes the functions at `to`: number `k` returns `stamp << 8 | k`, in few enough bytes to lie in one cache line.
+func writeCode(_ to: UInt64, _ stamp: UInt64) {
+    var k: UInt64 = 0
+    while k < codeSlots {
+        let v = stamp << 8 | k, at = to + k * codeSlot
+#if arch(arm64)
+        store64(at, (0x5280_0000 | (v & 0xffff) << 5) | (0x72a0_0000 | (v >> 16) << 5) << 32)   // mov w0, low half; movk w0, high half, lsl 16
+        store64(at + 8, 0xd65f_03c0)                                                            // ret
+#else
+        store64(at, 0xb8 | v << 8 | 0xc3 << 40)                                                 // mov eax, v; ret
+#endif
+        k += 1
+    }
+}
+
+/// Spins, so that the thread keeps its core, until the count is at least `n`. With fewer cores than threads each gives way after a while.
+func spinAtLeast(_ word: UInt64, _ n: UInt32) {
+    var tries = 0
+    while ath_load32(word) < n { tries += 1; if tries & 0x3fff == 0 { yieldSlice() } }
+}
+
+/// Runs the round's functions once every thread has come to it, and counts the answers that are not what was written last.
+func runCode(_ all: UInt32) {
+    _ = ath_add32(address(of: &codeHere), 1)
+    spinAtLeast(address(of: &codeHere), all)
+    smpCodeBarrier()
+    let at = codeAt, stamp = codeStamp
+    var k: UInt64 = 0
+    while k < codeSlots {
+        let f = unsafe unsafeBitCast(UInt(at + k * codeSlot), to: (@convention(c) () -> UInt32).self)
+        if UInt64(f()) != stamp << 8 | k { _ = ath_add32(address(of: &codeStale), 1) }
+        k += 1
+    }
+    _ = ath_add32(address(of: &codeRan), 1)
+}
+
+func codeRunner(_ all: UInt64) {
+    var round: UInt32 = 1
+    while true {
+        spinAtLeast(address(of: &codeGo), round)
+        if ath_load32(address(of: &codeStop)) != 0 { return }
+        runCode(UInt32(all))
+        round += 1
+    }
+}
+
+/// Whether every core the support page counts is running a thread now.
+func everyCoreRuns(_ cores: UInt64) -> Bool {
+    var c: UInt64 = 0
+    while c < cores { if mmioRead64(supportPage + (ATH_SUPPORT_CORE_LOAD + c * 4 + 3) * 8) == 0 { return false }; c += 1 }
+    return true
+}
+
+func codeAgain() {
+    let cores = max(1, min(load64(supportPage + ATH_SUPPORT_CORES * 8), 16)), all = max(cores, 2)
+    var made: [UInt64] = [], full: UInt64 = 0
+    while UInt64(made.count) + 1 < all { let t = startThread(codeRunner, all); if t == 0 { break }; made.append(t) }
+    check(UInt64(made.count) + 1 == all, "a thread for every core")
+    guard UInt64(made.count) + 1 == all else { Process.exit(code: 0xb004) }       // those made spin for the rest
+    /// One round on every core, of the functions at `at`: how many answers were old.
+    func round(_ at: UInt64) -> UInt64 {
+        codeAt = at
+        reset(address(of: &codeHere)); reset(address(of: &codeRan)); reset(address(of: &codeStale))
+        _ = ath_add32(address(of: &codeGo), 1)
+        if everyCoreRuns(cores) { full += 1 }
+        runCode(UInt32(all))
+        spinAtLeast(address(of: &codeRan), UInt32(all))
+        return UInt64(ath_load32(address(of: &codeStale)))
+    }
+    let length = codePages * pageBytes, rx = Prot.read | Prot.exec
+    var stale: UInt64 = 0, refused: UInt64 = 0, n: UInt64 = 0
+    func ok(_ status: UInt64) { if status != 0 { refused += 1 } }
+
+    // One mapping, writable and executable in turn.
+    let mem = sys(Call.memCreate, codePages, 3)
+    let there = sys(Call.vmMap, Process.own, mem.r1, 0, length, 0, rw)
+    check(mem.status == 0 && there.status == 0, "pages for code")
+    if mem.status == 0, there.status == 0 {
+        while n < codeRounds {
+            codeStamp += 1
+            if n > 0 { ok(sys(Call.vmProtect, Process.own, there.r1, length, rw).status) }
+            writeCode(there.r1, codeStamp)
+            ok(sys(Call.vmProtect, Process.own, there.r1, length, rx).status)
+            if refused != 0 { break }
+            stale += round(there.r1); n += 1
+        }
+        check(refused == 0 && n == codeRounds, "code is written and made executable in turn", got: n)
+        check(stale == 0, "code written through its own mapping runs as written", got: stale)
+
+        // A second mapping of the same memory stays writable; vm_protect gives the executable one the access it has.
+        let second = sys(Call.vmMap, Process.own, mem.r1, 0, length, 0, rw)
+        stale = 0; n = 0; ok(second.status)
+        while refused == 0, n < codeRounds {
+            codeStamp += 1
+            writeCode(second.r1, codeStamp)
+            ok(sys(Call.vmProtect, Process.own, there.r1, length, rx).status)
+            if refused != 0 { break }
+            stale += round(there.r1); n += 1
+        }
+        check(refused == 0 && n == codeRounds, "code is written through a second mapping", got: n)
+        check(stale == 0, "code written through a second mapping runs as written", got: stale)
+        ok(sys(Call.vmUnmap, Process.own, second.r1, length).status)
+        ok(sys(Call.vmUnmap, Process.own, there.r1, length).status)
+    }
+    _ = sys(Call.capClose, mem.r1)
+
+    // New memory each round, once the last round's is gone: the kernel gives the frames freed last first. Its pages are there when it is
+    // mapped to run in the odd rounds, and in the even ones the first thread's touch of each maps it.
+    stale = 0; n = 0; refused = 0
+    while n < codeRounds {
+        codeStamp += 1
+        let m = sys(Call.memCreate, codePages, 2 | n & 1)
+        let write = sys(Call.vmMap, Process.own, m.r1, 0, length, 0, rw)
+        ok(m.status); ok(write.status)
+        if refused != 0 { break }
+        writeCode(write.r1, codeStamp)
+        ok(sys(Call.vmUnmap, Process.own, write.r1, length).status)
+        let run = sys(Call.vmMap, Process.own, m.r1, 0, length, 0, rx)
+        ok(run.status)
+        if refused != 0 { break }
+        stale += round(run.r1); n += 1
+        ok(sys(Call.vmUnmap, Process.own, run.r1, length).status)
+        ok(sys(Call.capClose, m.r1).status)
+    }
+    check(refused == 0 && n == codeRounds, "code is written to new memory", got: n)
+    check(stale == 0, "code in frames that held other code runs as written", got: stale)
+
+    _ = ath_xchg32(address(of: &codeStop), 1)
+    _ = ath_add32(address(of: &codeGo), 1)
+    for t in made { join(t) }
+    Log.write("athanor: smpstress: code written " + String(codeStamp) + " times ran on " + String(all) + " threads, every one of " + String(cores)
+              + " cores running in " + String(full) + " rounds\n")
+}
+
 // MARK: entry
 
 func run(_ s: Startup) -> UInt64 {
@@ -566,6 +719,7 @@ func run(_ s: Startup) -> UInt64 {
     }
     oneAfterAnother()
     takenFromUnder(Scenario.unmap); takenFromUnder(Scenario.protect); takenFromUnder(Scenario.shrink)
+    codeAgain()
     let buf = callBuffer()
     defer { freeBuffer(buf) }
     _ = sys(Call.ipcCall, faultEndpoint, buf, 0, 1, 8)

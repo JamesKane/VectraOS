@@ -1,7 +1,7 @@
 page smpstress 8
 summary check the calls that cross between threads, run by several threads at once
 src kernel-athanor/user/programs/smpstress/Main.swift
-keys smp cores threads ipc signal addr_wait futex lock domain_kill unmap protect resize shrink fault test
+keys smp cores threads ipc signal addr_wait futex lock domain_kill unmap protect resize shrink fault test instruction cache code vm_protect
 
 # SYNOPSIS
 
@@ -42,6 +42,14 @@ smpstress checks:
   Each thread then faults once, on smpstress's own fault endpoint (fault_bind, ath-domain(2)), with the fault's kind (missing page, permission, bus error) and an address in the pages.
   An unmapped thread is resumed at a function that ends it; a thread whose pages became read only is resumed at one that reads its word of every page until told to stop, and each holds its mark; a thread whose pages were shrunk away is ended by the fault's verdict.
   The shrunk Memory then has two pages.
+: code
+  As many threads as there are cores (two at least, 16 at most) run 64 small functions in two pages, which are written again before each of 600 rounds.
+  Each function returns a number written into its instructions, a new one every round; a round starts when every thread has come to it, and no thread sleeps between rounds, so each core runs the functions and holds them in its instruction cache when they are next written.
+  For 200 rounds the pages are made writable, written, and made executable again with `vm_protect`.
+  For 200 they are written through a second mapping that stays writable, and `vm_protect` then gives the executable one the access it has already (ath-vm(2)).
+  For 200 each round's functions are in new memory, made when the last round's has been unmapped and closed, so that its frames held the older functions.
+  Every function must return the number written last.
+  A line gives the threads, the cores, and in how many rounds every core was running a thread as the round began.
 
 A fault anywhere else ends smpstress's domain with 0xfa00 and the fault's kind.
 Frames are counted by the kernel when userboot's domain ends (`0 frames leaked`).
@@ -55,5 +63,9 @@ It exits 0 if every check passed.
 ath-ipc(2), ath-signal(2), ath-addr(2), ath-domain(2), ath-vm(2), ath-mem(2), cores(7)
 
 # BUGS
+
+An emulator that keeps no stale instructions (QEMU's TCG) passes the code check whatever the kernel does: it can fail on hardware only.
+
+The code check has no thread for a core past the sixteenth.
 
 A thread that never faults, because the kernel let it write pages it no longer maps, makes smpstress wait until the boot's limit.
