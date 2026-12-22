@@ -908,6 +908,11 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - kernel, then link: three GIC faults found against Croi (erratum 2941627's workaround, the wait after masking a line, a level line that could count
     twice), then `services/cpu`, 9gate, swarm, crashd, proc, ndb and trace
 
+- 2026-12-22, 12:15: `athanor` = e6784274, three faults in arm64's interrupts against Croi's: masking a wired line waits until the distributor has taken it;
+  a wired interrupt is masked before it is ended, so a level can't be counted twice; and GIC-700 erratum 2941627's workaround. arm64 32 of 32; amd64 26
+  of 30 with the Mac overloaded, the other four (warm, install, install-slots, import) passing alone; passed on the Orange Pi. Nothing provokes the
+  erratum itself, in QEMU or in this run.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
