@@ -4,7 +4,10 @@
 // one on a disk that may not be written is passed over before anything on it
 // is looked at, and that one that holds something is never made anew.
 
+import IPC
+import Node
 import Sd
+import Sys
 import Testing
 @testable import FsServer
 
@@ -86,4 +89,23 @@ private struct Machine {
   var whole = Machine()
   whole.add("/dev/sdF1/data", .blank, partitions: 0)
   #expect(whole.choose().path == "/dev/sdF1/data")
+}
+
+/// With no volume, the node `/data` is mounted from opens, so what mounts it
+/// starts, and a call in it says `io`, not that a file isn't there.
+@Test func withoutAVolumeTheMountOpensAndItsCallsFail() throws {
+  let dispatcher = try IPCDispatcher()
+  let ends = try Channel.create()
+  try Unmounted.serve(ends.b, on: dispatcher)
+  _ = try Thread.spawn { try? dispatcher.run() }
+  defer { dispatcher.stop() }
+  var root = NodeIPC.NodeClient(channel: ends.a)
+  func failure(_ ops: [NodeIPC.Op]) throws -> Int32? { try root.batch(ops, open: false).failure?.code }
+  #expect(try failure([.stat(fields: NodeIPC.Fields.all)]) == nil)
+  #expect(try failure([.walk(names: ["Settings"])]) == NodeError.io.rawValue)
+  #expect(try failure([.readdir(cursor: 0, max: 4096, fields: 0)]) == NodeError.io.rawValue)
+  #expect(try failure([.create(name: "new", kind: .file)]) == NodeError.io.rawValue)
+  var opened = try root.batch([.walk(names: [])], open: true)
+  let gave = opened.node.take() != nil
+  #expect(gave)
 }

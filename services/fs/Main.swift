@@ -76,6 +76,30 @@ func unit(_ path: String) -> String {
   path.utf8.lastIndex(of: 0x2F).map { String(decoding: path.utf8[..<$0], as: UTF8.self) } ?? "."
 }
 
+/// Stays up with no volume to serve, as for one that won't mount: `status` says `why`, `ctl` refuses, and calls in `volume`, where `/data`
+/// is mounted, fail (Unmounted.swift).
+func serveNone(_ start: Startup, _ why: String) -> Never {
+  do throws(Status) {
+    let dispatcher = try IPCDispatcher()
+    let tree = NodeTree(dispatcher: dispatcher)
+    tree.text("status", read: { "volume failed\ndevice none\nerror \(why)\n" })
+    tree.text("ctl", read: { "" }, write: { (_: String) throws(NodeError) in throw .unsupported })
+    let volume = try IPCDispatcher()
+    for name in ["volume", "snap", "send", "receive"] {
+      let ends = try Channel.create()
+      try Unmounted.serve(ends.b, on: volume)
+      tree.mount(name, ends.a, removeWhenGone: false)
+    }
+    _ = try Thread.spawn { volume.run() }.release()
+    guard let export = start.export() else { Process.fail("no export (its manifest's `export`)") }
+    try tree.serve(export)
+    dispatcher.run()
+  } catch {
+    Process.fail("can't serve: \(error.rawValue)")
+  }
+  Process.fail("the dispatcher ended")
+}
+
 @main struct FsProgram {
   static func main() {
     let start = Startup.current
@@ -107,7 +131,7 @@ func unit(_ path: String) -> String {
     // devmgr's status is waited for first, until its last line says it has
     // bound its devices, so the order named decides, not the order bound.
     // Then the partitions that are there are asked for their disks' ctl, and
-    // one is chosen; with none, fs ends, and says so.
+    // one is chosen; with none, fs says so and serves no volume.
     let giveUp = Clock.monotonic() + 10_000_000_000
     var bus = false
     if let bound {
@@ -134,8 +158,9 @@ func unit(_ path: String) -> String {
       return VolumeChoice.contents(of: file)
     }, passed: { path, why in print("fs: passed over \(path): \(why)") })
     guard let chosen else {
-      print("fs: no volume on \(paths.joined(separator: " or ")), so none is served")
-      Process.exit(code: 0)
+      let named = paths.joined(separator: " or ")
+      print("fs: no volume on \(named), so none is served")
+      serveNone(start, "no volume on " + named)
     }
     let path = chosen.path
     // The partition twice: the second for the file cache's pager (D131).
@@ -185,7 +210,8 @@ func unit(_ path: String) -> String {
       let ends = (root.b.release(), snap.b.release(), send.b.release(), receive.b.release())
       if let why = unmountable {
         opening.failed(why)
-        for end in [ends.0, ends.1, ends.2, ends.3] { close(raw: end) }
+        for end in [ends.0, ends.1, ends.2, ends.3] { try Unmounted.serve(Handle(raw: end), on: volume) }
+        _ = try Thread.spawn { volume.run() }.release()
       } else {
       _ = try Thread.spawn {
         var key: VolumeKey? = nil, keybag: Keybag? = nil
@@ -208,7 +234,8 @@ func unit(_ path: String) -> String {
           made = opening.mount(device, cacheBytes: cacheBytes, words: words)
         }
         guard let fs = made.take() else {
-          for end in [ends.0, ends.1, ends.2, ends.3] { close(raw: end) }
+          for end in [ends.0, ends.1, ends.2, ends.3] { try? Unmounted.serve(Handle(raw: end), on: volume) }
+          volume.run()
           return
         }
         let service: FsService

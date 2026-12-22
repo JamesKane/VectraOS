@@ -1,7 +1,7 @@
 page fs 4
 summary the file system: a Taisce volume
 names fs
-src services/fs/Main.swift services/fs/fs-nvme.manifest services/fs/fs-cpu.manifest services/fs/server/Service.swift services/fs/server/Sessions.swift services/fs/server/Device.swift services/fs/server/Snapshots.swift services/fs/server/Transfer.swift services/fs/server/Control.swift services/fs/server/Opening.swift services/fs/server/Choice.swift services/fs/server/FileVMOs.swift services/fs/server/FilePager.swift services/fs/fs.manifest
+src services/fs/Main.swift services/fs/fs-nvme.manifest services/fs/fs-cpu.manifest services/fs/server/Service.swift services/fs/server/Sessions.swift services/fs/server/Device.swift services/fs/server/Snapshots.swift services/fs/server/Transfer.swift services/fs/server/Control.swift services/fs/server/Opening.swift services/fs/server/Choice.swift services/fs/server/Unmounted.swift services/fs/server/FileVMOs.swift services/fs/server/FilePager.swift services/fs/fs.manifest
 keys file system taisce volume data disk commit sync attribute snapshot snap dump daily passed over read-only blank format encrypt unlock passphrase keybag slot swarm
 
 # SYNOPSIS
@@ -27,10 +27,10 @@ Of the partitions named that are there, fs serves the first that holds a volume,
 It passes over, and never writes, one whose disk is read-only or doesn't say that it isn't (`readonly 0` in its `ctl`, sd(3)), and the `data` of a disk that has partitions.
 With `--format`, if none holds a volume, the first with nothing on it, its first and last MiB zeros, gets a new one labelled `LABEL`; one that holds something else is passed over and stays as it is.
 For each passed over fs says `fs: passed over <partition>:` and why: `read-only`, `its ctl can't be read`, `it has partitions`, `it holds something else`, or `it is blank` without `--format`.
-If none is left it says `fs: no volume on <partitions>, so none is served` and exits 0; a service that mounts `/data` starts all the same, and its calls there fail.
+If none is left it says `fs: no volume on <partitions>, so none is served` and stays up without one: `status` says `volume failed`, `device none` and why, `ctl` takes nothing, and the volume opens but every call in it fails with `io`, so a service that mounts `/data` starts, and hears at once that there is no volume.
 Otherwise it says `fs: <partition>: mounted the volume`, or `made a volume`.
 With `--encrypt`, a new volume is encrypted (taisce(4)), and fs makes it when the first `unlock` written to `ctl` gives its passphrase, which becomes its first slot; a volume found that is not encrypted is refused, so a plain disk put in place of an encrypted one is not served.
-A volume that can't be mounted (no volume there, a damaged one, or a plain one with `--encrypt`) leaves fs running: it says why on the console, `status` says `volume failed` and why, and walks into the volume fail.
+A volume that can't be mounted (no volume there, a damaged one, or a plain one with `--encrypt`) leaves fs running: it says why on the console, `status` says `volume failed` and why, and calls in the volume fail as with none.
 A volume whose free-space bitmap fails its checksum is the one that can be mended: `ctl` takes `rebuild-bitmap`, which rebuilds the bitmap from the volume's trees and mounts it; walks into the volume wait meanwhile.
 An encrypted volume is mounted only once a passphrase one of its slots takes is typed at the console's prompt or written to `ctl` as `unlock`, or a swarm slot's member answers for it.
 fs says `fs: <partition>: encrypted; its passphrase is asked for on the console`, and asks `passphrase for <partition>: ` through kbdfs(4)'s `cons`, which its manifest mounts at `/mnt/kbdfs`, with raw mode on, so what is typed is not shown; Backspace and `^U` edit the line, and a passphrase no slot takes is asked for again.
