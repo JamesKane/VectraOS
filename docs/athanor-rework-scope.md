@@ -707,6 +707,16 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   as its programs move to `programs.cmake`. A domain holds 248 mappings and an object takes about four: a 54-object Kit app fits with
   little to spare.
 
+- 2026-12-21, 21:30: **all RAM below 512 GiB is used, and amd64 threads start with the ABI's x87 state (efe6e340).** The direct map is one walk for
+  both arches (`kernel/core/DirectMap.swift`), mapping each range exactly, down to 4 KiB, and a boot prints `RAM LEFT OUT` for any free
+  range it doesn't hold. arm64 QEMU: 1,046,397 frames, from 259,412; the board: 7,284,670, from 6,811,520, its pool at 0x86000000.
+  New amd64 threads had x87 control word 0 (reproduced: a long double sum lost its low bits); `fptest` in the floor boot checks it.
+  The board found two faults QEMU can't show, both fixed: the start-up tests' window at 128 GiB was a global mapping, so a core ran the last
+  test's code in a program's domain (it is nG now); and the loader's fixed place for bootfs is sometimes the firmware's (any free pages now).
+  Tests at efe6e340: seven boots an arch, and the board (conformance 131, smpstress 67, both NICs, both disks read only).
+  Open: 2 GiB of the board's RAM is at 512 GiB, past the direct map's reach; arm64 has 255 address space ids and doesn't reuse them, so a boot
+  can start at most 255 programs; audio DMA from the low pool isn't tried (the notebook has HDA failing at 0x95xxxxxx).
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
