@@ -46,7 +46,7 @@ func serve(_ service: borrowing Handle) throws(Status) {
             while id <= 4, load64(sessionBase(id) + 8) != 0 { id += 1 }
             if id > 4 { refuse(got.token, 2, &m); continue }
             let size = m[1]
-            guard let base = try? Memory.map(memory, length: size, Prot.read | Prot.write) else { refuse(got.token, 3, &m); continue }
+            guard let base = try? Memory.map(shared: memory, length: size, Prot.read | Prot.write) else { refuse(got.token, 3, &m); continue }
             store64(sessionBase(id), base); store64(sessionBase(id) + 8, size)
             guard let b = try? Endpoint.badge(service, value: id) else { refuse(got.token, 4, &m); continue }
             m[0] = b.raw; m.count = 1; m.handleCount = 1

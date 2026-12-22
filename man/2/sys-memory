@@ -20,6 +20,8 @@ enum Memory {
   static func map(_ memory: borrowing Handle, offset: UInt64 = 0,
                   length: UInt64,
                   _ prot: UInt64) throws(Status) -> UInt64
+  static func map(shared memory: borrowing Handle, length: UInt64,
+                  _ prot: UInt64) throws(Status) -> UInt64
   static func unmap(_ address: UInt64, length: UInt64) throws(Status)
   static func info(_ memory: borrowing Handle) throws(Status)
     -> (pages: UInt64, resizable: Bool, paged: Bool)
@@ -30,6 +32,8 @@ struct Mapping: ~Copyable {
   let length: UInt64
   var address: UnsafeMutableRawPointer { get }
   init(_ memory: borrowing Handle, length: UInt64,
+       writable: Bool = true) throws(Status)
+  init(shared memory: borrowing Handle, length: UInt64,
        writable: Bool = true) throws(Status)
   func write(_ bytes: [UInt8], at offset: Int)
 }
@@ -42,6 +46,7 @@ A Memory is pages the kernel keeps while a handle or a mapping holds it (ath-mem
 `Memory.contiguous` makes one whose pages are one physically contiguous run, zeroed, for a device that needs that: `stream` is the device's Stream with MANAGE (sys-hardware(2)), and the run starts at a multiple of 2^`alignLog2` bytes, 0 for a page.
 The run comes from a pool set aside at boot, and `noMemory` is thrown when it has none that long; `Stream.attach` gives the pages' device addresses, which follow one another.
 `Memory.map` maps `length` bytes of it from `offset` anywhere in the program's domain with protection `prot` (`Prot.read`, `Prot.write`, `Prot.exec`) and returns the address (`vm_map`); `Memory.unmap` takes a mapping away (`vm_unmap`).
+`Memory.map(shared:)` maps a memory another program gave: `invalid` for one that is resizable or paged, whose pages that program could take away or never supply, or that is shorter than `length`. `Mapping(shared:)` does the same.
 `Memory.info` is its size in pages now, and whether it is resizable or paged (`cap_info`).
 
 A `Mapping` is a mapping that ends with its owner: `init` maps `length` bytes, rounded up to pages, readable and writable unless `writable` is false, and dropping it unmaps them.
