@@ -72,6 +72,6 @@ The bytes read with the open are the file's as it was opened, as NFS's close-to-
 The process's own writes, through any of its descriptors, drop them.
 A file closed after being opened for reading only stays open in its server until the process's next fid request on that mount, or its end: a file removed meanwhile keeps its space until then.
 Its descriptor's calls and the other opens on that mount take turns on one channel, so a process's threads reading such files wait for one another.
-`O_TRUNC` needs a file server that speaks the fs protocol.
+`O_TRUNC` fails with the server's own error on a file it will not resize (`ftruncate`, unistd(2)).
 There is no `fcntl`, `dup` or `O_SYNC`, and `openat` takes no directory but the working one.
 Without fdio `open` always fails with `ENOENT`.

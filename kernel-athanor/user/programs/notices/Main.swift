@@ -333,10 +333,9 @@ final class NativeHost: NoticesHost {
   func run() throws {
     guard let cch = try? ns().connect("/svc/windows/compositor"), let wch = try? ns().connect("/svc/windows/windows")
     else { throw Status.invalid }
-    guard let cs = try? IPCSession.attach(to: cch), let ws = try? IPCSession.attach(to: wch) else { throw Status.invalid }
-    var compositor = RadharcIPC.CompositorClient(session: cs)
+    var compositor = RadharcIPC.CompositorClient(channel: cch)
     screenWidth = (try? compositor.screen()).map { Int32($0.width) } ?? 1280
-    windows = RadharcIPC.WindowsClient(session: ws)
+    windows = RadharcIPC.WindowsClient(channel: wch)
     model.load()
     followClipboard(model)
     ready = true
@@ -347,7 +346,7 @@ final class NativeHost: NoticesHost {
 }
 
 func run(_ started: Startup) throws -> UInt64 {
-  let ns = Namespace(started)
+  let ns = Namespace.process ?? Namespace()
   let session = try Session()
   session.appName = "Notices"
   session.stayOpen = true
@@ -355,9 +354,9 @@ func run(_ started: Startup) throws -> UInt64 {
   model.wake = session.waker
   let host = NativeHost(model: model, session: session, testing: true)
   // Its tree: `post` (a line `APP<TAB>TEXT` a notice), `ctl` and `status`.
-  let tree = Tree()
-  let view = tree.makeView()
-  _ = view.text("post", read: { "" }, write: { (text: String) throws(NodeError) in
+  let dispatcher = try IPCDispatcher()
+  let tree = NodeTree(dispatcher: dispatcher)
+  tree.text("post", read: { "" }, write: { (text: String) throws(NodeError) in
     for line in text.split(separator: "\n") {
       var app = "app", body = String(line)
       if let tab = line.firstIndex(of: "\t") {
@@ -375,18 +374,13 @@ func run(_ started: Startup) throws -> UInt64 {
     }
     model.wake()
   })
-  _ = view.text("ctl", read: { "" }, write: { (text: String) throws(NodeError) in
+  tree.text("ctl", read: { "" }, write: { (text: String) throws(NodeError) in
     guard model.command(text) else { throw .invalid }
   })
-  _ = view.text("status", read: { model.lock.withLock { model.status } })
+  tree.text("status", read: { model.lock.withLock { model.status } })
   guard let endpoint = started.take(HandleType.user0) else { throw Status.invalid }
-  ipcOnGone = { session, node in if session != 0 { tree.sessionEnded(session, node: node) } }
-  ipcOnAttach = { session, node in tree.sessionAttached(session, node: node) }
-  let service = IPCService(endpoint: endpoint, rootNode: view.base.id)
-  var server = NodeIPC.NodeServer(impl: TreeServer(tree: tree))
-  server.connection.deferral = tree.deferral
-  ipcAfterServe = { tree.commitWaits() }
-  _ = try Thread.spawn { try? service.serve(&server) }.release()
+  try tree.serve(endpoint)
+  _ = try Thread.spawn { dispatcher.run() }.release()
   session.beforeFrame = { _ in host.update() }
   session.onWake = { host.refresh() }
   var slipShown = false, drawerShown = false

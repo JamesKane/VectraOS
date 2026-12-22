@@ -1,5 +1,5 @@
-// [BM] Radharc's sessions on Athanor: one endpoint speaks Node (the tree) and the compositor's protocols; a request goes to the
-// protocol its session's node names. Windows are nodes of their own (minted as capabilities); their events leave on the session's ring.
+// [BM] Radharc's servers on Athanor: the compositor, its windows and the window list, each a channel of its own whose events leave when its
+// server is woken.
 import IPC
 import Node
 import Radharc
@@ -8,11 +8,11 @@ import UICore
 
 struct WindowSession: RadharcIPC.WindowHandler {
   let state: State
-  /// The window the request came on (its node), its client, and whether it may take the desktop's role or a panel's (`windows shell`).
-  var info: RouteInfo { state.route(ipcCurrent.node) ?? RouteInfo.none }
-  var ws: WindowState { state.windows.first { $0.id == info.window } ?? state.dead }
-  var client: String { info.client }
-  var shell: Bool { info.shell }
+  let ws: WindowState
+  let end: WindowEnd
+  /// Who opened the window (its images are counted with its others), and whether it may take the desktop's role or a panel's (`windows shell`).
+  let client: String
+  var shell = false
 
   /// What a client may hold: images a window shares, the bytes of one (stride by height by 4), and windows (views and
   /// popups too) of one client.
@@ -159,7 +159,7 @@ struct WindowSession: RadharcIPC.WindowHandler {
     let already = state.lock.withLock { state.choosers.contains { $0.window == ws.id } || ws.chosenFile != 0 }
     if already { throw .invalid }
     let hasChooser = state.chooserLock.withLock {
-      guard state.chooser != nil else { return false }
+      guard state.chooser != nil else { return state.chooserOut }
       return true
     }
     guard hasChooser else { throw .unavailable }
@@ -174,17 +174,7 @@ struct WindowSession: RadharcIPC.WindowHandler {
     var opened: RadharcIPC.Opened? = try startWindow(state: state, client: "tracker",
                                                      title: mode == .save ? "Save File" : "Open File",
                                                      width: w, height: h, kind: .view, onID: { viewID = $0 })
-    let started = state.chooserLock.withLock { () -> Bool in
-      guard let view = opened.take(), state.chooser != nil else { return false }
-      return (try? state.chooser!.begin(id: qid, view: view, mode: mode, types: types, name: name, app: app)) != nil
-    }
-    guard started else {
-      state.lock.withLock {
-        state.apply(state.scene.close(viewID))
-        state.windows.removeAll { $0.id == viewID }
-      }
-      throw .unavailable
-    }
+    guard let view = opened.take() else { throw .unavailable }
     state.lock.withLock {
       let q = PromptQuestion(choosing: mode == .save, id: qid, asker: client, app: app, types: types, view: viewID)
       state.choosers.append(ChooserAsk(id: qid, window: ws.id, view: viewID))
@@ -192,6 +182,7 @@ struct WindowSession: RadharcIPC.WindowHandler {
       state.scene.ask(q, now: Clock.monotonic())
       state.wake()
     }
+    state.tellChooser(ChooserJob(id: qid, view: view, mode: mode, types: types, name: name, app: app))
   }
 
   func takeChosen() throws(RadharcIPC.WindowError) -> Handle {
@@ -307,7 +298,7 @@ struct WindowSession: RadharcIPC.WindowHandler {
     state.lock.withLock {
       ws.flow.heard(events)
       ws.flow.counted(Int(ws.flow.unheard) - Int(events))
-      if ws.server != 0 { state.notify(ws.server) }
+      if ws.server != 0 { state.dispatcher.wake(ws.server) }
     }
   }
 
@@ -315,19 +306,19 @@ struct WindowSession: RadharcIPC.WindowHandler {
     state.lock.withLock {
       ws.aware = true
       ws.sendLast = true
-      if ws.server != 0 { state.notify(ws.server) }
+      if ws.server != 0 { state.dispatcher.wake(ws.server) }
     }
   }
 }
 
 struct WindowsSession: RadharcIPC.WindowsHandler {
   let state: State
+  let end: SubscriberEnd
   /// Its client, as the launcher named it, and whether its manifest grants `windows manage`. Without it a client sees
   /// and works on the windows it owns, and none of the desk's verbs are its.
-  var info: RouteInfo { state.route(ipcCurrent.node) ?? RouteInfo.none }
-  var client: String { info.client }
-  var manage: Bool { info.manage }
-  var key: UInt64 { ipcCurrent.session }
+  let client: String
+  let manage: Bool
+  var key: UInt64 { end.key }
 
   /// Whether the client may see and work on window `id` (under the lock). Two programs of one name share an owner.
   func mine(_ id: UInt32) -> Bool {
@@ -336,10 +327,6 @@ struct WindowsSession: RadharcIPC.WindowsHandler {
 
   /// `news` as this client may see it (the list the subscribers are told of, held back to its own windows).
   func visible(_ news: [RadharcIPC.WindowInfo]) -> [RadharcIPC.WindowInfo] {
-    Self.visible(state, news, client: client, manage: manage)
-  }
-
-  static func visible(_ state: State, _ news: [RadharcIPC.WindowInfo], client: String, manage: Bool) -> [RadharcIPC.WindowInfo] {
     manage ? news : state.lock.withLock { news.filter { id in state.scene.window(id.id).map { same($0.owner, client) } == true } }
   }
 
@@ -349,7 +336,7 @@ struct WindowsSession: RadharcIPC.WindowsHandler {
     state.lock.withLock {
       guard let i = state.subscribers.firstIndex(where: { $0.key == key }) else { return }
       state.subscribers[i].asked = true
-      if state.subscribers[i].sent != state.listGeneration { state.notify(state.subscribers[i].server) }
+      if state.subscribers[i].sent != state.listGeneration { state.dispatcher.wake(state.subscribers[i].server) }
     }
   }
 
@@ -410,88 +397,6 @@ struct WindowsSession: RadharcIPC.WindowsHandler {
   }
 }
 
-// MARK: Routes: which protocol a session's node speaks
-
-enum Route: UInt64 {
-  case tree = 0, compositor, window, windows, shortcuts, capture, chooserProvider, layoutProvider
-}
-
-/// What a node is for: its protocol, its client, the grants that matter, and for a window its id.
-struct RouteInfo {
-  var node: UInt64
-  var route: Route
-  var client: String
-  var manage = false
-  var shell = false
-  var window: UInt32 = 0
-  static let none = RouteInfo(node: 0, route: .tree, client: "")
-}
-
-extension State {
-  func route(_ node: UInt64) -> RouteInfo? {
-    routesLock.lock(); defer { routesLock.unlock() }
-    for r in routes where r.node == node { return r }
-    return nil
-  }
-
-  func addRoute(_ r: RouteInfo) {
-    routesLock.lock(); defer { routesLock.unlock() }
-    routes.removeAll { $0.node == r.node }
-    routes.append(r)
-  }
-
-  func dropRoute(_ node: UInt64) {
-    routesLock.lock(); defer { routesLock.unlock() }
-    routes.removeAll { $0.node == node }
-  }
-}
-
-/// Events leave a server's state on a thread of its own: `notify(session)` says one has something to send, and the body registered for the
-/// session runs there, off every lock (what the dispatcher's wake did in Croi).
-final class Flusher: @unchecked Sendable {
-  let lock = Lock()
-  var queue: [UInt64] = []
-  var bodies: [(session: UInt64, body: () -> Void)] = []
-  let bell: Counter
-
-  init() throws(Status) { bell = try Counter.create() }
-
-  func notify(_ session: UInt64) {
-    lock.lock()
-    if !queue.contains(session) { queue.append(session) }
-    lock.unlock()
-    try? bell.add(1)
-  }
-
-  func register(_ session: UInt64, _ body: @escaping () -> Void) {
-    lock.lock(); defer { lock.unlock() }
-    bodies.removeAll { $0.session == session }
-    bodies.append((session, body))
-  }
-
-  func drop(_ session: UInt64) {
-    lock.lock(); defer { lock.unlock() }
-    bodies.removeAll { $0.session == session }
-    queue.removeAll { $0 == session }
-  }
-
-  func run() {
-    var seen: Int64 = 0
-    while true {
-      _ = try? bell.wait(until: seen + 1)
-      seen = bell.read()
-      while true {
-        lock.lock()
-        let next = queue.isEmpty ? nil : queue.removeFirst()
-        let body = next.flatMap { id in bodies.first { $0.session == id }?.body }
-        lock.unlock()
-        guard next != nil else { break }
-        if let body { body() }
-      }
-    }
-  }
-}
-
 // MARK: Windows
 
 enum WindowKind {
@@ -500,15 +405,13 @@ enum WindowKind {
   case popup(owner: UInt32, x: Int, y: Int)
 }
 
-/// The window `id` ended (its session went, or it never attached): out of the scene, its pieces freed.
+/// The window `id` ended (its channel closed, or never served): out of the scene, its pieces freed.
 func closeWindow(_ state: State, _ id: UInt32) {
   state.lock.withLock {
     if let w = state.scene.window(id) { keepFrame(w, state) }
     state.apply(state.scene.close(id))
     if let ws = state.windows.first(where: { $0.id == id }) {
       if ws.chosenFile != 0 { _ = Handle(raw: ws.chosenFile) }
-      state.flusher.drop(ws.server)
-      state.dropRoute(ws.node)
     }
     for c in state.choosers where c.window == id || (c.view == id && !c.confirming) {
       state.scene.withdraw(c.id, now: Clock.monotonic())
@@ -521,8 +424,16 @@ func closeWindow(_ state: State, _ id: UInt32) {
   }
 }
 
-/// Opens a window of `kind` for `client`: its scene window, its input ring (a Memory with the doorbell's word) and a node of its own for the
-/// protocol; the capability for that node goes back with the first configure.
+/// Held by a window's server: when the client closes it, the window goes.
+final class WindowEnd: @unchecked Sendable {
+  let state: State
+  let id: UInt32
+  init(state: State, id: UInt32) { self.state = state; self.id = id }
+  deinit { closeWindow(state, id) }
+}
+
+/// Opens a window of `kind` for `client`: its scene window, its input ring (a Memory with the doorbell's word) and its server; the first configure
+/// goes back in the reply.
 func startWindow(state: State, client: String, title: String, width: UInt32, height: UInt32, kind: WindowKind,
                  shell: Bool = false, onID: ((UInt32) -> Void)? = nil) throws(RadharcIPC.WindowError) -> RadharcIPC.Opened
 {
@@ -534,7 +445,7 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
     let signal = try Signal.create()
     let theirs = try signal.duplicate(Rights.wait | Rights.grant)
     guard let io = InputOut(mapping: mapping, doorbell: signal) else { throw Status.invalid }
-    let node = state.tree.makeDetached()
+    let channel = try state.dispatcher.pair()
     let opened = state.lock.withLock { () -> (WindowState, RadharcIPC.Configure)? in
       // A client may hold only so many windows (views and popups too).
       guard state.scene.windows.filter({ same($0.owner, client) }).count < WindowSession.maxWindows else { return nil }
@@ -548,9 +459,7 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
       guard let (w, effects) = made else { return nil }
       w.owner = client
       let ws = WindowState(id: w.id, io: io)
-      ws.node = node.id
       state.windows.append(ws)
-      state.addRoute(RouteInfo(node: node.id, route: .window, client: client, manage: false, shell: shell, window: w.id))
       state.apply(effects)
       let first = ws.pending.removeFirst()  // the first configure goes back in the reply
       ws.scalings.removeAll()
@@ -563,106 +472,107 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
       throw Status.unsupported
     }
     onID?(ws.id)
-    guard let service = IPCService.current else { throw Status.invalid }
-    let cap = try service.mint(node: node.id)
-    return RadharcIPC.Opened(window: cap, input: shared, doorbell: theirs, first: first)
+    let server = RadharcIPC.WindowServer(channel: channel.b,
+                                         impl: WindowSession(state: state, ws: ws, end: WindowEnd(state: state, id: ws.id),
+                                                             client: client, shell: shell))
+    let id = try state.dispatcher.add(server) { (s: inout RadharcIPC.WindowServer<WindowSession>) throws(IPCError<Never>) in
+      try flushWindow(state, ws, on: s.connection)
+    }
+    state.lock.withLock {
+      ws.server = id
+      if !ws.pending.isEmpty || !ws.frames.isEmpty { state.dispatcher.wake(id) }
+    }
+    return RadharcIPC.Opened(window: channel.a, input: shared, doorbell: theirs, first: first)
   } catch {
     throw refused ? .invalid : .unavailable
   }
 }
 
-/// A window's session attached: its events leave from here on.
-func windowAttached(_ state: State, session: UInt64, node: UInt64) {
-  state.lock.withLock {
-    guard let ws = state.windows.first(where: { $0.node == node }) else { return }
-    ws.server = session
-    ws.sessions += 1
-    state.flusher.register(session) { flushWindow(state, ws) }
-    if !ws.pending.isEmpty || !ws.frames.isEmpty { state.notify(session) }
-  }
-}
-
 /// A window's events, sent: what the state kept for its client, as the dispatcher's handler did in Croi.
-func flushWindow(_ state: State, _ ws: WindowState) {
-  guard let connection = IPCService.current?.connection(for: ws.server) else { return }
-  do throws(IPCError<Never>) {
-    var scaling: (aware: Bool, scalings: [RadharcIPC.Scaling], last: RadharcIPC.Scaling, sendLast: Bool) = (false, [], ws.lastScaling, false)
-    // Each event is counted before it is written, so that its report can't come first.
-    func counted() { state.lock.withLock { ws.flow.sent() } }
-    let (pending, frames, moves, gone, closeAsked, drags, chosen) = state.lock.withLock {
-      () -> ([RadharcIPC.Configure], [RadharcIPC.Frame], [(x: Int32, y: Int32)], [UInt32], Bool, [DragEvent], [Bool]) in
-      // A client that isn't reading is sent nothing more; `heard` wakes this again.
-      if ws.flow.behind {
-        ws.keepLatest()
-        return ([], [], [], [], false, [], [])
-      }
-      scaling = (ws.aware, ws.scalings, ws.lastScaling, ws.sendLast)
-      defer {
-        ws.pending = []
-        ws.scalings = []
-        ws.sendLast = false
-        ws.frames = []
-        ws.moves = []
-        ws.viewsGone = []
-        ws.closeAsked = false
-        ws.drags = []
-        ws.chosen = []
-      }
-      return (ws.pending, ws.frames, ws.moves, ws.viewsGone, ws.closeAsked, ws.drags, ws.chosen)
+func flushWindow(_ state: State, _ ws: WindowState, on connection: borrowing IPCServerConnection) throws(IPCError<Never>) {
+  var scaling: (aware: Bool, scalings: [RadharcIPC.Scaling], last: RadharcIPC.Scaling, sendLast: Bool) = (false, [], ws.lastScaling, false)
+  // Each event is counted before it is written, so that its report can't come first.
+  func counted() { state.lock.withLock { ws.flow.sent() } }
+  // The ring's count of the events the client hasn't taken is the truth, asked when the client says it read (`heard`, only a wake-up)
+  // and when this end has stopped.
+  if state.lock.withLock({ ws.flow.needsCount }) {
+    let n = connection.unread
+    state.lock.withLock { ws.flow.counted(n) }
+  }
+  let (pending, frames, moves, gone, closeAsked, drags, chosen) = state.lock.withLock {
+    () -> ([RadharcIPC.Configure], [RadharcIPC.Frame], [(x: Int32, y: Int32)], [UInt32], Bool, [DragEvent], [Bool]) in
+    // A client that isn't reading is sent nothing more; `heard` wakes this again.
+    if ws.flow.behind {
+      ws.keepLatest()
+      return ([], [], [], [], false, [], [])
     }
-    for d in drags {
+    scaling = (ws.aware, ws.scalings, ws.lastScaling, ws.sendLast)
+    defer {
+      ws.pending = []
+      ws.scalings = []
+      ws.sendLast = false
+      ws.frames = []
+      ws.moves = []
+      ws.viewsGone = []
+      ws.closeAsked = false
+      ws.drags = []
+      ws.chosen = []
+    }
+    return (ws.pending, ws.frames, ws.moves, ws.viewsGone, ws.closeAsked, ws.drags, ws.chosen)
+  }
+  for d in drags {
+    counted()
+    switch d {
+    case .over(let types, let x, let y): try RadharcIPC.WindowEventSender.sendDragOver(types: types, x: x, y: y, on: connection)
+    case .left: try RadharcIPC.WindowEventSender.sendDragLeft(on: connection)
+    case .drop(let types, let x, let y): try RadharcIPC.WindowEventSender.sendDrop(types: types, x: x, y: y, on: connection)
+    case .ended(let dropped): try RadharcIPC.WindowEventSender.sendDragEnded(dropped: dropped, on: connection)
+    }
+  }
+  for ch in chosen {
+    counted()
+    try RadharcIPC.WindowEventSender.sendChosen(ch, on: connection)
+  }
+  for g in gone {
+    counted()
+    try RadharcIPC.WindowEventSender.sendViewGone(g, on: connection)
+  }
+  // The configure in force again, for a client that has just asked to hear its scale (D203); then each configure, its scale first.
+  if scaling.aware && scaling.sendLast && !pending.contains(where: { $0.seq == scaling.last.seq }) {
+    counted()
+    try RadharcIPC.WindowEventSender.sendScaling(scaling.last, on: connection)
+  }
+  for c in pending {
+    if scaling.aware, let k = scaling.scalings.last(where: { $0.seq == c.seq }) ?? (scaling.last.seq == c.seq ? scaling.last : nil) {
       counted()
-      switch d {
-      case .over(let types, let x, let y): try RadharcIPC.WindowEventSender.sendDragOver(types: types, x: x, y: y, on: connection)
-      case .left: try RadharcIPC.WindowEventSender.sendDragLeft(on: connection)
-      case .drop(let types, let x, let y): try RadharcIPC.WindowEventSender.sendDrop(types: types, x: x, y: y, on: connection)
-      case .ended(let dropped): try RadharcIPC.WindowEventSender.sendDragEnded(dropped: dropped, on: connection)
-      }
+      try RadharcIPC.WindowEventSender.sendScaling(k, on: connection)
     }
-    for ch in chosen {
-      counted()
-      try RadharcIPC.WindowEventSender.sendChosen(ch, on: connection)
-    }
-    for g in gone {
-      counted()
-      try RadharcIPC.WindowEventSender.sendViewGone(g, on: connection)
-    }
-    // The configure in force again, for a client that has just asked to hear its scale (D203); then each configure, its scale first.
-    if scaling.aware && scaling.sendLast && !pending.contains(where: { $0.seq == scaling.last.seq }) {
-      counted()
-      try RadharcIPC.WindowEventSender.sendScaling(scaling.last, on: connection)
-    }
-    for c in pending {
-      if scaling.aware, let k = scaling.scalings.last(where: { $0.seq == c.seq }) ?? (scaling.last.seq == c.seq ? scaling.last : nil) {
-        counted()
-        try RadharcIPC.WindowEventSender.sendScaling(k, on: connection)
-      }
-      counted()
-      try RadharcIPC.WindowEventSender.sendConfigure(c, on: connection)
-    }
-    for f in frames {
-      counted()
-      try RadharcIPC.WindowEventSender.sendFrame(f, on: connection)
-    }
-    // Only where it is now.
-    if let m = moves.last {
-      counted()
-      try RadharcIPC.WindowEventSender.sendMoved(x: m.x, y: m.y, on: connection)
-    }
-    if closeAsked {
-      counted()
-      try RadharcIPC.WindowEventSender.sendCloseRequested(on: connection)
-    }
-  } catch {}
+    counted()
+    try RadharcIPC.WindowEventSender.sendConfigure(c, on: connection)
+  }
+  for f in frames {
+    counted()
+    try RadharcIPC.WindowEventSender.sendFrame(f, on: connection)
+  }
+  // Only where it is now.
+  if let m = moves.last {
+    counted()
+    try RadharcIPC.WindowEventSender.sendMoved(x: m.x, y: m.y, on: connection)
+  }
+  if closeAsked {
+    counted()
+    try RadharcIPC.WindowEventSender.sendCloseRequested(on: connection)
+  }
 }
 
 // MARK: The compositor
 
 struct CompositorSession: RadharcIPC.CompositorHandler {
   let state: State
-  var info: RouteInfo { state.route(ipcCurrent.node) ?? RouteInfo.none }
-  var client: String { info.client }
-  var shell: Bool { info.shell }
+  /// Who this connection is (each client has its own tree).
+  let client: String
+  /// Whether its manifest grants `windows shell`: its windows may take the desktop's or a panel's role.
+  var shell = false
 
   func screen() -> RadharcIPC.ScreenInfo {
     state.lock.withLock {
@@ -687,66 +597,38 @@ struct CompositorSession: RadharcIPC.CompositorHandler {
 
 // MARK: The windows list
 
-/// A session of `windows`: the subscriber it is, told of changes to the list.
-func windowsAttached(_ state: State, session: UInt64, node: UInt64) {
-  guard let info = state.route(node) else { return }
-  let client = info.client, manage = info.manage
-  state.lock.withLock {
-    if state.listed.isEmpty { state.listed = state.windowList() }
-    state.subscribers.append((session, session, state.listGeneration, false))
+/// Held by a `windows` server: when its client goes, so does the subscriber.
+final class SubscriberEnd: @unchecked Sendable {
+  let state: State
+  let key: UInt64
+  init(state: State, key: UInt64) { self.state = state; self.key = key }
+  deinit {
+    let state = self.state, key = self.key
+    state.lock.withLock { state.subscribers.removeAll { $0.key == key } }
   }
-  state.flusher.register(session) {
+}
+
+/// Serves `windows` on `channel`: a subscriber, told of changes to the list.
+func serveWindows(_ state: State, _ channel: consuming Handle, client: String, manage: Bool) throws(Status) {
+  let key = state.lock.withLock { () -> UInt64 in
+    state.nextSubscriber += 1
+    return state.nextSubscriber
+  }
+  let session = WindowsSession(state: state, end: SubscriberEnd(state: state, key: key), client: client, manage: manage)
+  let id = try state.dispatcher.add(RadharcIPC.WindowsServer(channel: channel, impl: session)) {
+    (s: inout RadharcIPC.WindowsServer<WindowsSession>) throws(IPCError<Never>) in
     let news = state.lock.withLock { () -> [RadharcIPC.WindowInfo]? in
-      guard let i = state.subscribers.firstIndex(where: { $0.key == session }),
+      guard let i = state.subscribers.firstIndex(where: { $0.key == key }),
         state.subscribers[i].asked, state.subscribers[i].sent != state.listGeneration
       else { return nil }
       state.subscribers[i].asked = false
       state.subscribers[i].sent = state.listGeneration
       return state.listed
     }
-    guard let news, let connection = IPCService.current?.connection(for: session) else { return }
-    try? RadharcIPC.WindowsEventSender.sendChanged(WindowsSession.visible(state, news, client: client, manage: manage), on: connection)
+    if let news { try RadharcIPC.WindowsEventSender.sendChanged(session.visible(news), on: s.connection) }
   }
-}
-
-// MARK: The router
-
-/// One endpoint, several protocols: the node a session is bound to says which.
-struct RadharcRouter: IPCServing, ~Copyable {
-  var connection = IPCServerConnection()
-  var tree: NodeIPC.NodeServer<TreeServer>
-  var compositor: RadharcIPC.CompositorServer<CompositorSession>
-  var window: RadharcIPC.WindowServer<WindowSession>
-  var windows: RadharcIPC.WindowsServer<WindowsSession>
-  var capture: RadharcIPC.CaptureServer<CaptureSession>
-  let state: State
-
-  init(state: State, tree: Tree) {
-    self.state = state
-    self.tree = NodeIPC.NodeServer(impl: TreeServer(tree: tree))
-    self.tree.connection.deferral = tree.deferral
-    compositor = RadharcIPC.CompositorServer(impl: CompositorSession(state: state))
-    window = RadharcIPC.WindowServer(impl: WindowSession(state: state))
-    windows = RadharcIPC.WindowsServer(impl: WindowsSession(state: state))
-    capture = RadharcIPC.CaptureServer(impl: CaptureSession(state: state))
-  }
-
-  mutating func handle(_ message: IPCMessage, token: consuming ReplyToken, region: IPCRegion) throws(IPCError<Never>) {
-    switch state.route(ipcCurrent.node)?.route ?? .tree {
-    case .compositor: try compositor.handle(message, token: token, region: region)
-    case .window: try window.handle(message, token: token, region: region)
-    case .windows: try windows.handle(message, token: token, region: region)
-    case .capture: try capture.handle(message, token: token, region: region)
-    default: try tree.handle(message, token: token, region: region)
-    }
-  }
-}
-
-/// A session of the window at `node` ended: whether it was the last.
-func windowDetached(_ state: State, node: UInt64) -> Bool {
   state.lock.withLock {
-    guard let ws = state.windows.first(where: { $0.node == node }) else { return false }
-    ws.sessions -= 1
-    return ws.sessions <= 0
+    if state.listed.isEmpty { state.listed = state.windowList() }
+    state.subscribers.append((key, id, state.listGeneration, false))
   }
 }

@@ -126,8 +126,8 @@ final class LogWindow {
 
   /// Opens "System log": the screen less a margin, in whole cells.
   static func open(_ ns: Namespace, font: Font) -> LogWindow? {
-    guard let cap = try? ns.connect("/svc/windows/compositor"), let session = try? IPCSession.attach(to: cap) else { return nil }
-    var compositor = RadharcIPC.CompositorClient(session: session)
+    guard let cap = try? ns.connect("/svc/windows/compositor") else { return nil }
+    var compositor = RadharcIPC.CompositorClient(channel: cap)
     guard let screen = try? compositor.screen() else { return nil }
     // In the lower part of the screen: a program's first windows open about the middle and near the top, and a log in the way would hide them.
     let top = Int(screen.height) * 11 / 20
@@ -138,8 +138,8 @@ final class LogWindow {
     guard let opened = try? compositor.open(title: "System log", width: UInt32(width), height: UInt32(height)) else { return nil }
     var wcap: Handle?, input: Handle?, bell: Handle?
     let first = opened.take(window: &wcap, input: &input, doorbell: &bell)
-    guard let wc = wcap, let wsession = try? IPCSession.attach(to: wc) else { return nil }
-    var client = RadharcIPC.WindowClient(session: wsession)
+    guard let wc = wcap else { return nil }
+    var client = RadharcIPC.WindowClient(channel: wc)
     let bytes = width * height * 4
     guard let memory = try? Memory.create(pages: UInt64((bytes + 4095) / 4096)), let mapping = try? Mapping(memory, length: UInt64(bytes)),
       let fence = try? Counter.create(), let theirs = try? fence.duplicate(), let shared = try? memory.duplicate(Rights.mapRead | Rights.grant)
@@ -231,30 +231,25 @@ func run(_ started: Startup) throws {
   let renderer = unsafe Renderer(unsafe: window.pixels, width: window.width, height: window.height, stride: window.width, format: .rgbx888, font: font)
   let shared = Shared(grid: TextGrid(columns: columns, rows: rows), renderer: renderer)
   Log.write("athanor: console: the system log in a window, \(window.width)x\(window.height), \(columns)x\(rows) cells\n")
-  let tree = Tree()
-  let view = tree.makeView()
-  _ = view.text("status", read: {
+  let dispatcher = try IPCDispatcher()
+  let tree = NodeTree(dispatcher: dispatcher)
+  tree.text("status", read: {
     shared.lock.withLock {
       "grid \(shared.grid.columns)x\(shared.grid.rows)\nfont spleen \(font.width)x\(font.height)\nrecords \(shared.records) dropped \(shared.dropped)\n"
         + "frames \(shared.frames) presents \(shared.presents)\nwindow \(shared.windowSize.width)x\(shared.windowSize.height)\n"
     }
   })
-  _ = view.text("screen", read: {
+  tree.text("screen", read: {
     var out = ""
     shared.lock.withLock { for r in 0..<shared.grid.rows { out += shared.grid.text(r) + "\n" } }
     return out
   })
-  let kprint = view.stream("kprint", NodeStream(perChannel: { shared.kept.reader() }))
+  let kprint = tree.stream("kprint", NodeStream(perChannel: { shared.kept.reader() }))
   shared.kept.lock.withLock { shared.kept.added = { tree.ready(kprint) } }
   shared.lock.withLock { shared.windowSize = (window.width, window.height) }
   _ = try Thread.spawn { readLog(shared, window, logBase, ringSize) }.release()
-  ipcOnGone = { session, node in if session != 0 { tree.sessionEnded(session, node: node) } }
-  ipcOnAttach = { session, node in tree.sessionAttached(session, node: node) }
-  let service = IPCService(endpoint: endpoint, rootNode: view.base.id)
-  var server = NodeIPC.NodeServer(impl: TreeServer(tree: tree))
-  server.connection.deferral = tree.deferral
-  ipcAfterServe = { tree.commitWaits() }
-  try service.serve(&server)
+  try tree.serve(endpoint)
+  dispatcher.run()
   withExtendedLifetime(logMapping) {}
 }
 

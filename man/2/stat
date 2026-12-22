@@ -57,6 +57,7 @@ int fstatvfs(int fd, struct statvfs *buf);
 
 `stat` fills <st> with the status of the node <path>, `fstat` with that of the open descriptor <fd>.
 `lstat` is `stat`: there are no symbolic links.
+A path that nothing serves, with something mounted below it, is a directory whose other fields are 0.
 The fields are filled from what the node says, and the file system keeps no more:
 
 | Field | Value |

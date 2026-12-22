@@ -118,7 +118,8 @@ A client must read what it is sent: an event for a client whose event ring is fu
 @node carriage The carriage
 
 A client speaks to a service on a session.
-It makes a Memory and a Signal and sends both in an attach call (tag 1: the version, 2; the bytes of the two message halves; the two handles) on the service's endpoint, or on a badge that names one of its nodes, and the answer is the session's badge.
+It makes a Memory and a Signal and sends the Memory and a Doorbell on the Signal in an attach call (tag 1: the version, 3; the bytes of the two message halves; the two handles) on the service's endpoint, or on a badge on it, and the answer is the session's badge.
+The Doorbell raises bit 0 when it is rung and bit 1 when its last handle closes, which the client takes as the end of the session.
 The Memory is the request half, then the reply half, then a 16 KiB event ring; the halves are 64 KiB each unless the client asks otherwise, and at most 2 MiB.
 
 A message goes in the words of an endpoint call (ath-ipc(2)):
@@ -128,7 +129,7 @@ A message goes in the words of an endpoint call (ath-ipc(2)):
 | call 3 | offset and byte count, reply offset and room, the handles | a request in the request half |
 | reply 0 | byte count, the bytes, the handles | a reply that fits |
 | reply 1 | byte count, the handles | a reply in the reply half |
-| reply 2, 3, 4 | none | refused: malformed, no such session, the reply is too big |
+| reply 2, 3, 4, 5 | none | refused: malformed, no such session, the reply is too big, the connection has a session already |
 
 In the words of call 3 the first of each pair is the low 32 bits.
 A one-way request is a call too, answered with an empty reply before its method runs.
@@ -137,9 +138,18 @@ Handles travel as copies, and the sender closes its own once the call is answere
 
 An event is a record in the event ring: a 4-byte length, then the message, padded to 8 bytes.
 The ring begins with 64 bytes, the first 8 the count of bytes the service has written and the next 8 the count the client has read; a length of 0 means the next record is at the ring's start.
-The service raises bit 0 of the Signal after it writes one.
+The service rings the Doorbell after it writes one.
+A service may send up to 64 events before its client attaches; the session begins with them.
 
-The session ends when its badge's last handle closes.
+The session ends when its badge's last handle closes, or when the service closes the Doorbell.
+
+@node connection A connection
+
+The Swift library makes a connection of two ends (`Channel.create`): an endpoint, which serves it, and a badge on that endpoint, which is given to the client.
+A client attaches at its first call, or when it first waits for an event, so making a client never fails: what is wrong with the end it was made on is that call's error.
+A client that gives its end back before it attached gives the end it was given.
+After it attached it gives the session's badge, and a client made on that badge in the same process goes on with the session, the events not yet read included; in another process its first call is refused.
+A connection holds one session at a time, and is over when the client's end and the session's badge have closed.
 A badge of a service that has started again since is refused as no such session.
 
 # SEE ALSO

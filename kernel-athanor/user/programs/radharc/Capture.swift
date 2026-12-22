@@ -1,6 +1,6 @@
 // `capture`: the screen as the user sees it, a frame an output, each the composed desk as it was last presented, handed over read only.
-// A gated service, as `shortcuts` is: a session the user allowed gets it (a recorded grant, one given this session, or an answer on the
-// prompt, which holds the session's calls meanwhile: they are `denied` until then), and revoking the grant in Settings ends it. No frame
+// A gated service, as `shortcuts` is: a client the user allowed gets it (a recorded grant, one given this session, or an answer on the
+// prompt, which holds the channel meanwhile), and revoking the grant in Settings closes its channel. No frame
 // is served while a trusted surface is up. The boot framebuffer holds no image of ours to hand over, so a frame is the composed desk copied
 // into pages of their own, mapped read only for the client.
 
@@ -11,11 +11,18 @@ import Radharc
 import Settings
 import Sys
 
-/// The frames one session may take: Radharc can't see when a holder lets go of one, so a session has a few.
-let captureFramesPerSession = 8
+/// The frames one channel may take: Radharc can't see when a holder lets go of one, so a channel has a few.
+let captureFramesPerChannel = 8
+
+/// A channel's count, shared with its server.
+final class CaptureTally: @unchecked Sendable {
+  var taken = 0
+}
 
 struct CaptureSession: RadharcIPC.CaptureHandler {
   let state: State
+  let tally: CaptureTally
+  let end: OnGone
 
   func outputs() -> [RadharcIPC.CaptureOutput] {
     state.lock.withLock {
@@ -24,13 +31,11 @@ struct CaptureSession: RadharcIPC.CaptureHandler {
   }
 
   func frame(output: UInt32) throws(RadharcIPC.CaptureError) -> RadharcIPC.CaptureFrame {
-    let session = ipcCurrent.session
     let taken = state.lock.withLock { () -> Result<(image: UInt64, width: Int, height: Int, serial: UInt64), RadharcIPC.CaptureError> in
-      guard let i = state.desk.captors.firstIndex(where: { $0.server == session }) else { return .failure(.denied) }
-      guard state.desk.captureTaken[i] < captureFramesPerSession else { return .failure(.busy) }
+      guard tally.taken < captureFramesPerChannel else { return .failure(.busy) }
       let r = state.copyFrame(output: output)
       if case .success = r {
-        state.desk.captureTaken[i] += 1
+        tally.taken += 1
         state.captured += 1
       }
       return r
@@ -61,40 +66,34 @@ extension State {
   }
 }
 
-/// A session attached at `capture`: served if the user allowed `client` it, refused if they recorded no, else asked on the prompt.
-func captureAttached(_ state: State, session: UInt64, client: String, _ ns: Namespace) {
-  let kept = Grants.recorded(client, "capture", ns)
-  if kept == false {
-    print("radharc: \(client) was refused capture")
-    return
+/// Serves `capture` on channel `raw` for `client` (off the lock).
+func serveCapture(_ raw: UInt64, _ client: String, recorded: Bool, _ state: State) {
+  let key = state.lock.withLock { () -> UInt64 in
+    state.nextSubscriber += 1
+    return state.nextSubscriber
   }
-  func hold(_ session: UInt64, _ recorded: Bool) {
+  let end = OnGone {
     state.lock.withLock {
-      state.desk.captors.append((key: session, server: session, client: client, recorded: recorded))
-      state.desk.captureTaken.append(0)
+      state.desk.captors.removeAll { $0.key == key }
       state.noteCapturing()
     }
-    print("radharc: \(client) holds capture")
   }
-  if kept == true { return hold(session, true) }
-  let allowed = state.lock.withLock { () -> Bool in
-    if state.desk.allowed(client, "capture") { return true }
-    let entry = "ask=confirm \(rcPair("app", client)) service=capture answers=session,always\n"
-    guard let q = try? PromptQuestion(parsing: Array(entry.utf8), id: state.scene.newPromptID(), asker: "radharc") else { return false }
-    state.desk.asking.append(GatedAsk(id: q.id, client: client, service: "capture", raw: session, serve: hold))
-    state.asked += 1
-    state.scene.ask(q, now: Clock.monotonic())
-    return false
-  }
-  if allowed { hold(session, false) } else { state.wake() }
-}
-
-/// A session at `capture` ended, or its grant was revoked: it holds nothing.
-func captureEnded(_ state: State, session: UInt64) {
+  let server = RadharcIPC.CaptureServer(channel: Handle(raw: raw),
+                                        impl: CaptureSession(state: state, tally: CaptureTally(), end: end))
+  // Held before the server is live (server 0 until it is), so that `end` of a client that closes at once removes it.
   state.lock.withLock {
-    guard let i = state.desk.captors.firstIndex(where: { $0.server == session }) else { return }
-    state.desk.captors.remove(at: i)
-    state.desk.captureTaken.remove(at: i)
+    state.desk.captors.append((key, 0, client, recorded))
     state.noteCapturing()
+  }
+  guard let id = try? state.dispatcher.add(server) else {
+    state.lock.withLock {
+      state.desk.captors.removeAll { $0.key == key }
+      state.noteCapturing()
+    }
+    return
+  }
+  print("radharc: \(client) holds capture")
+  state.lock.withLock {
+    if let i = state.desk.captors.firstIndex(where: { $0.key == key }) { state.desk.captors[i].server = id }
   }
 }

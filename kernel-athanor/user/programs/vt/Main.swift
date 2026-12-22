@@ -71,24 +71,10 @@ func run(_ started: Startup) throws -> UInt64 {
   guard let image = started.take(HandleType.bootfs) else { return 0xe001 }
   let imageRaw = image.release()
   let bootfs = try Bootfs.map(imageRaw, me: Process.own)
-  let ns = Namespace()
-  var mounts: [(name: String, handle: UInt64)] = []
-  var i: UInt32 = 0
-  while let h = started.take(HandleType.nsDir, argument: i) {
-    // The mount's name is read from `started` where it is used, and told apart by its bytes in a static function (a short String compared
-    // or made here came out corrupt on arm64: CLAUDE.md, toolchain pitfalls).
-    let at = Int(i)
-    let kind = at < started.names.count ? mountKind(started.names[at]) : 0
-    if kind == 1 {
-      try ns.mount(h, at: started.names[at])
-    } else if kind == 2 {
-      mounts.append((started.names[at], try h.duplicate(Rights.call | Rights.grant).release()))
-      try ns.mount(h, at: started.names[at])
-    } else {
-      mounts.append((at < started.names.count ? started.names[at] : "", h.release()))
-    }
-    i += 1
-  }
+  let ns = Namespace.process ?? Namespace()
+  // What rc gets: all of it but the windows, which are vt's own.
+  let theirs = try? ns.clone()
+  try? theirs?.unmount("/svc/windows")
   var args = Array(started.args.dropFirst())
   args.insert("rc", at: 0)
 
@@ -104,45 +90,30 @@ func run(_ started: Startup) throws -> UInt64 {
   try session.open(ns, model, width: 640, height: 400)
 
   // The tree rc sees at /mnt/term: dev/cons.
-  let tree = Tree()
-  let view = tree.makeView()
-  _ = view.directory("dev")
+  let dispatcher = try IPCDispatcher()
+  let tree = NodeTree(dispatcher: dispatcher)
   let wake = session.waker
-  let node = view.stream("dev/cons", NodeStream(take: { cons.take($0) }, write: { bytes throws(NodeError) -> UInt32? in
+  let node = tree.stream("dev/cons", NodeStream(take: { cons.take($0) }, write: { bytes throws(NodeError) -> UInt32? in
     model.deliver(bytes)
     wake()
     return UInt32(bytes.count)
   }))
   cons.lineReady = { tree.ready(node) }
-  ipcOnGone = { session, node in if session != 0 { tree.sessionEnded(session, node: node) } }
-  ipcOnAttach = { session, node in tree.sessionAttached(session, node: node) }
-  let endpoint = sys(Call.endpointCreate)
-  if endpoint.status != 0 { return 4 }
-  let service = IPCService(endpoint: Handle(raw: endpoint.r1), rootNode: view.base.id)
-  var server = NodeIPC.NodeServer(impl: TreeServer(tree: tree))
-  server.connection.deferral = tree.deferral
-  ipcAfterServe = { tree.commitWaits() }
-  _ = try Thread.spawn { try? service.serve(&server) }.release()
-  let term = try service.mint(node: view.base.id)
+  let ends = try Channel.create()
+  try tree.serve(ends.b)
+  _ = try Thread.spawn { dispatcher.run() }.release()
 
   let ended = Locked<Bool>(false)
   let programArgs = args
-  let mountsCopy = mounts
-  let termRaw = term.release()
+  let termRaw = ends.a.release()
   _ = try Thread.spawn {
     do throws(Status) {
       let child = try Spawn.load(bootfs, "athanor/rc", me: Process.own, sched: Process.sched, authority: 3)
       var block = StartupBuilder()
       block.args = programArgs
       block.add(HandleType.bootfs, raw: try child.give(imageRaw, rights: (1 << 8) | Rights.grant.bits))
-      var k: UInt32 = 0
-      for m in mountsCopy {
-        block.names.append(m.name)
-        block.add(HandleType.nsDir, argument: k, raw: try child.give(m.handle, rights: Rights.call.bits | Rights.grant.bits))
-        k += 1
-      }
-      block.names.append("/mnt/term")
-      block.add(HandleType.nsDir, argument: k, raw: try child.give(termRaw, rights: Rights.call.bits | Rights.grant.bits))
+      if let theirs { do throws(NamespaceError) { try block.mount(theirs, in: child) } catch { Log.write("athanor: vt: a mount can't be passed on: " + error.text + "\n") } }
+      try block.mount("/mnt/term", Handle(raw: termRaw), in: child)
       try child.start(block)
       _ = child.exitCode()
     } catch {
@@ -158,7 +129,7 @@ func run(_ started: Startup) throws -> UInt64 {
   if let cap = try? ns.connect("/svc/plumber/edit") {
     let raw = cap.release()
     _ = try Thread.spawn {
-      guard var port = try? NodeIPC.NodeClient(capability: Handle(raw: raw)) else { return }
+      var port = NodeIPC.NodeClient(channel: Handle(raw: raw))
       while let bytes = try? port.read(offset: 0, max: 1 << 16) {
         guard let path = plumbedData(bytes), let text = document(ns, path) else { continue }
         model.deliver(terminalLines([0x0d, 0x0a] + path + [0x3a, 0x0a] + text + [0x0a]))
@@ -199,22 +170,6 @@ func run(_ started: Startup) throws -> UInt64 {
     return false
   }
   session.run()
-  return 0
-}
-
-/// 1 for "/svc/windows" (vt's own), 2 for "/bootfs", "/data" and "/svc/plumber" (vt's and rc's), 0 for any other name (rc's); compared by bytes.
-func mountKind(_ name: String) -> Int {
-  var bytes: [UInt8] = []
-  for b in name.utf8 { bytes.append(b) }
-  var k = 0
-  while k < 4 {
-    let want: StaticString = k == 0 ? "/svc/windows" : k == 1 ? "/bootfs" : k == 2 ? "/data" : "/svc/plumber"
-    var same = want.utf8CodeUnitCount == bytes.count
-    var j = 0
-    while same && j < bytes.count { if want.utf8Start[j] != bytes[j] { same = false }; j += 1 }
-    if same { return k == 0 ? 1 : 2 }
-    k += 1
-  }
   return 0
 }
 

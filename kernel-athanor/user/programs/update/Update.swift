@@ -57,25 +57,6 @@ struct Target {
 /// How an error of Node reads.
 func why(_ e: NodeIPC.NodeClient.Failure) -> String { NamespaceError(e).text }
 
-/// A file's reads and writes, through messages.
-struct NodeFile: ~Copyable {
-  static let preferredIO = 65536
-  var client: NodeIPC.NodeClient
-  init(_ client: consuming NodeIPC.NodeClient) { self.client = client }
-  mutating func read(offset: UInt64, max: Int) throws(NodeIPC.NodeClient.Failure) -> [UInt8] {
-    try client.read(offset: offset, max: UInt32(max))
-  }
-  mutating func write(offset: UInt64, _ bytes: [UInt8]) throws(NodeIPC.NodeClient.Failure) {
-    var done = 0
-    while done < bytes.count {
-      let n = Int(try client.write(offset: offset + UInt64(done), Array(bytes[done..<min(bytes.count, done + NodeIPC.maxIO)])))
-      guard n > 0 else { throw .remote(.io) }
-      done += n
-    }
-  }
-  mutating func finish() throws(NodeIPC.NodeClient.Failure) {}
-}
-
 /// A number from decimal text.
 func number<S: Sequence>(_ text: S) -> UInt64? where S.Element == UInt8 {
   var n: UInt64 = 0
@@ -137,7 +118,7 @@ enum Update {
       throw Failure("\(source): \(error.text)")
     }
     do throws(NamespaceError) {
-      if create { try ns.create(target, kind: .file) }
+      if create { _ = try ns.create(target, kind: .file) }
       to = NodeFile(try ns.open(target))
     } catch {
       throw Failure("\(target): \(error.text)")
@@ -297,7 +278,7 @@ enum Update {
     for i in 0..<BootSlot.Record.size { bytes.append(raw[i]) }
     let path = o.esp + "/croi/slot"
     var f: NodeFile
-    do throws(NamespaceError) { if create { try ns.create(path, kind: .file) }
+    do throws(NamespaceError) { if create { _ = try ns.create(path, kind: .file) }
       f = NodeFile(try ns.open(path)) } catch {
       throw Failure("\(path): \(error.text)")
     }

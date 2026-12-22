@@ -12,39 +12,18 @@ public func userMain(_ startup: UInt64, _ unused: UInt64) {
         let started = try Startup.run(at: startup)
         guard let endpoint = started.take(HandleType.user0), let image = started.take(HandleType.bootfs) else { throw Status.invalid }
         let bootfs = try Bootfs.map(image.release(), me: Process.own)
-        let tree = Tree()
+        let dispatcher = try IPCDispatcher()
+        let tree = NodeTree(dispatcher: dispatcher)
         let last = Last()
-        var directories: [(path: String, node: TreeNode)] = []
-        func directory(_ path: [String]) -> TreeNode {
-            var parent = tree.root
-            var at = ""
-            for name in path {
-                at += "/" + name
-                if let d = directories.first(where: { $0.path == at }) { parent = d.node; continue }
-                let d = tree.directory(name, in: parent)
-                directories.append((at, d))
-                parent = d
-            }
-            return parent
-        }
         for f in bootfs.files(prefix: "") {
-            var parts: [String] = []
-            var current = ""
-            for b in f.name.utf8 { if b == UInt8(ascii: "/") { parts.append(current); current = "" } else { current.unicodeScalars.append(Unicode.Scalar(b)) } }
-            let leaf = current
-            let parent = directory(parts)
             let offset = f.offset, length = f.length
-            tree.file(leaf, in: parent) {
+            tree.device(f.name, size: { length }, read: { at, max in
                 if last.offset != offset { last.bytes = bootfs.bytes(offset: offset, length: length); last.offset = offset }
-                return last.bytes
-            }
+                return at >= length ? [] : Array(last.bytes[Int(at)..<min(last.bytes.count, Int(at) + max)])
+            })
         }
-        ipcOnGone = { session, node in if session != 0 { tree.sessionEnded(session) } }
-        let service = IPCService(endpoint: endpoint, rootNode: 0)
-        var server = NodeIPC.NodeServer(impl: TreeServer(tree: tree))
-        server.connection.deferral = tree.deferral
-        ipcAfterServe = { tree.commitWaits() }
+        try tree.serve(endpoint)
         Log.write("athanor: bootfsd: serving \(bootfs.files(prefix: "").count) files\n")
-        try service.serve(&server)
+        dispatcher.run()
     } catch { Process.exit(code: 0xe000 | UInt64(error.rawValue)) }
 }

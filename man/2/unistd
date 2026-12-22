@@ -97,7 +97,7 @@ It fails with `EMFILE` when there are no two free numbers, and `ENFILE` when the
 `close` of either end never waits: the other end reads what is in the ring and then sees the stream end, and a descriptor number is reused only after its close.
 The descriptors are safe to use from several threads: each one takes a lock per call, so a write is not split by another thread's write to the same descriptor.
 `fsync` makes what was written durable; `ftruncate` sets the file's size, and fails with `EINVAL` if the file was not opened for writing or is a directory.
-These two, like `O_TRUNC`, need the file's server to speak the fs protocol; one that does not answers with its own error.
+`fsync` needs the file's server to speak the fs protocol, and `ftruncate`, like `O_TRUNC`, needs one that resizes the file, by fs or by Node's `wstat` (node(5)); another answers with its own error.
 `isatty` always returns 0 with `errno` set to `ENOTTY`.
 
 ## Names

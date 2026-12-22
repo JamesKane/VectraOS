@@ -154,11 +154,11 @@ func lampChecks(_ ns: Namespace, _ windows: inout RadharcIPC.WindowsClient) {
   appsCheck(statusNumbers(ns, "capture").first == 0 && holds(ns.readText("/svc/deskbar/status") ?? "", "\nlamp dark\n"),
             "no program holds capture before the lamp's checks, and the lamp is dark")
   appsCheck(Grants.record("desktop-test", "capture", true, ns), "the capture grant is recorded for the test")
-  guard let cap = try? ns.connect("/svc/windows/capture"), let session = try? IPCSession.attach(to: cap) else {
+  guard let cap = try? ns.connect("/svc/windows/capture") else {
     appsCheck(false, "a capture session opens")
     return
   }
-  var holder = RadharcIPC.CaptureClient(session: session)
+  var holder = RadharcIPC.CaptureClient(channel: cap)
   appsCheck(until { statusNumbers(ns, "capture").first == 1 }, "Radharc counts this program as capture's one holder")
   appsCheck(until { holds(ns.readText("/svc/deskbar/status") ?? "", "\nlamp desktop-test\n") }, "Deskbar: the lamp names the holder")
   appsCheck(until { (entry(&windows, "Deskbar").map { Int($0.area.height) } ?? 0) > height }, "Deskbar: the panel grows a row for the lamp")

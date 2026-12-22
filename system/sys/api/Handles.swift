@@ -22,6 +22,9 @@
 
     deinit { _ = sys(Call.capClose, raw) }
 
+    /// Whether `raw` names an open handle of this program.
+    public static func isOpen(raw: UInt64) -> Bool { sys(Call.capInfo, raw).status != Status.badHandle.rawValue }
+
     /// Another handle to the same object, with `rights` (a subset of this one's; it needs GRANT).
     public func duplicate(_ rights: Rights) throws(Status) -> Handle {
         let r = sys(Call.capCopy, raw, rights.bits)

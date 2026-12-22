@@ -64,7 +64,7 @@ enum IPCTag {
   static let inline: UInt64 = 2, memory: UInt64 = 3
   static let replyInline: UInt64 = 0, replyMemory: UInt64 = 1
   /// A service's refusals, as the reply tag.
-  static let malformed: UInt64 = 2, noSession: UInt64 = 3, tooBig: UInt64 = 4
+  static let malformed: UInt64 = 2, noSession: UInt64 = 3, tooBig: UInt64 = 4, busy: UInt64 = 5
 }
 
 // MARK: bytes and words
@@ -166,42 +166,158 @@ func ipcHeader<E: IPCErrorCode>(_ message: IPCMessage, _: E.Type) throws(IPCErro
 
 // MARK: the client
 
-/// A client's side of a session: the badge it calls and the Memory it shares with the service.
-public struct IPCSession: ~Copyable {
-  public let badge: Handle
-  public let region: IPCRegion
-  /// The service's events: the ring at the end of the session Memory and the Signal the service raises (bit 0) after writing one.
-  public let signal: Handle
-  let ring: UInt64
+/// What a client connection holds: the capability it was made with until its
+/// first call attaches it, then the session's badge, its Memory and the Signal
+/// the service rings.
+final class IPCAttachment {
+  var badge: Handle
+  var region = IPCRegion(base: 0, size: 0)
+  var signal = Handle(raw: 0)
+  /// The service let go of the Doorbell: it ended, or the session did.
+  var gone = false
+  var attached: Bool { region.base != 0 }
+  var ring: UInt64 { region.base + region.size }
 
-  init(badge: consuming Handle, region: IPCRegion, signal: consuming Handle, ring: UInt64) { self.badge = badge; self.region = region; self.signal = signal; self.ring = ring }
+  init(_ badge: consuming Handle) { self.badge = badge }
 
-  /// The session ends with its owner: the Memory unmaps (the badge and Signal close with their fields, and the service is told by BADGE_GONE).
-  deinit { try? Memory.unmap(region.base, length: region.size + IPCEventRing.bytes) }
+  /// The session ends with its owner: the Memory unmaps (the badge and Signal
+  /// close with their fields, and the service is told by BADGE_GONE).
+  deinit { if attached { IPCConnections.unmap(region) } }
 
-  /// Attaches to a service: makes the session Memory (`pages` pages, half for requests and half for replies), sends it with the call, and
-  /// keeps the badge the service answers with.
-  public static func attach(to service: borrowing Handle, pages: UInt64 = 32) throws(Status) -> IPCSession {
+  /// The badge taken out; the attachment is spent.
+  func takeBadge() -> Handle {
+    var out = Handle(raw: 0)
+    swap(&out, &badge)
+    return out
+  }
+
+  func takeSignal() -> Handle {
+    var out = Handle(raw: 0)
+    swap(&out, &signal)
+    return out
+  }
+
+  /// Makes the session Memory (`pages` pages, half for requests and half for
+  /// replies), sends it with a Doorbell on a Signal of its own, and keeps the
+  /// badge the service answers with. The capability is closed then.
+  func attach(pages: UInt64 = 32, borrowed: Bool = false) throws(Status) {
+    guard !attached else { return }
     let size = pages * 4096
     let memory = try Memory.create(pages: pages + IPCEventRing.bytes / 4096)
-    let base = try Memory.map(memory, length: size + IPCEventRing.bytes, Prot.read | Prot.write)
     let signal = try Signal.create()
+    let doorbell = try Doorbell.create(signal: signal, ring: IPCSession.readable, gone: IPCSession.ended)
+    let made = IPCRegion(base: try Memory.map(memory, length: size + IPCEventRing.bytes, Prot.read | Prot.write), size: size)
     var m = Message()
-    m[0] = 2; m[1] = size; m[2] = memory.raw; m[3] = signal.raw; m.count = 4; m.handleCount = 2
-    let tag = try Endpoint.call(service, tag: 1, &m)
-    guard tag == 0, m.count == 1, m.handleCount == 1 else { throw Status.invalid }
-    return IPCSession(badge: Handle(raw: m[0]), region: IPCRegion(base: base, size: size), signal: signal, ring: base + size)
+    m[0] = IPCAttach.version; m[1] = size; m[2] = memory.raw; m[3] = doorbell.raw; m.count = 4; m.handleCount = 2
+    var failure: Status? = nil
+    do throws(Status) {
+      let tag = try Endpoint.call(badge, tag: 1, &m)
+      if tag == IPCTag.noSession { failure = .stale }           // a session's badge from another process, or a former service's
+      else if tag == IPCTag.busy { failure = .busy }
+      else if tag != 0 || m.count != 1 || m.handleCount != 1 { failure = .invalid }
+    } catch { failure = error }
+    if let failure {
+      IPCConnections.unmap(made)
+      throw failure
+    }
+    let capability = takeBadge()
+    if borrowed { _ = capability.release() } else { _ = consume capability }
+    badge = Handle(raw: m[0])
+    region = made
+    self.signal = signal
+  }
+}
+
+/// The sessions whose badges `takeChannel` gave out, by the badge: a client
+/// made with one in this process goes on with the session it had.
+struct IPCHandedOff {
+  let badge: RawHandle
+  let region: IPCRegion
+  let signal: RawHandle
+  let gone: Bool
+}
+
+let ipcHandedOff = Locked<[IPCHandedOff]>([])
+
+/// A client's side of a session: the badge it calls and the Memory it shares with the service.
+public struct IPCSession: ~Copyable {
+  let state: IPCAttachment
+
+  /// The Signal's bits: the event ring has something new, and the session has ended.
+  public static var readable: UInt64 { 1 }
+  public static var ended: UInt64 { 2 }
+
+  /// The Signal the service raises after writing an event, and that is raised when the service goes.
+  public var signal: Handle { _read { yield state.signal } }
+
+  init(_ state: IPCAttachment) { self.state = state }
+
+  /// Attaches to a service now.
+  public static func attach(to service: borrowing Handle, pages: UInt64 = 32) throws(Status) -> IPCSession {
+    let state = IPCAttachment(Handle(raw: 0))
+    let borrowed = service.raw
+    state.badge = Handle(raw: borrowed)                         // the caller's until the attach puts the session's in its place
+    var failure: Status? = nil
+    do throws(Status) { try state.attach(pages: pages, borrowed: true) } catch { failure = error }
+    if let failure { _ = state.takeBadge().release(); throw failure }
+    return IPCSession(state)
   }
 }
 
 /// The client's end of a protocol. Generated `<Name>Client` types wrap one.
+///
+/// Made from a capability (`init(channel:)`), it attaches at its first call,
+/// whose failure says the service could not be reached, as a call to one that
+/// has gone does.
 public struct IPCClientConnection: ~Copyable {
-  public let session: IPCSession
+  let state: IPCAttachment
 
-  public init(session: consuming IPCSession) { self.session = session }
+  public init(session: consuming IPCSession) { state = session.state }
 
-  /// The session, to speak something else on it.
-  public consuming func takeSession() -> IPCSession { session }
+  /// A connection on what `channel` names: a service, a node of one, or the
+  /// client end of a pair. The badge of a session `takeChannel` gave out in
+  /// this process goes on with that session.
+  public init(channel: consuming Handle) {
+    let raw = channel.raw
+    state = IPCAttachment(channel)
+    let resumed = ipcHandedOff.withLock { all -> IPCHandedOff? in
+      guard let i = all.firstIndex(where: { $0.badge == raw }) else { return nil }
+      return all.remove(at: i)
+    }
+    if let resumed {
+      state.region = resumed.region
+      state.signal = Handle(raw: resumed.signal)
+      state.gone = resumed.gone
+    }
+  }
+
+  /// The capability, or once attached the session's badge, to move to another
+  /// connection. The session goes on in this process only.
+  public consuming func takeChannel() -> Handle {
+    let badge = state.takeBadge()
+    guard state.attached else { return badge }
+    let kept = IPCHandedOff(badge: badge.raw, region: state.region, signal: state.takeSignal().release(), gone: state.gone)
+    state.region = IPCRegion(base: 0, size: 0)
+    let lost = ipcHandedOff.withLock { all -> [IPCHandedOff] in
+      // Those whose badge was closed, or sent away, have no one to go on with them.
+      var lost: [IPCHandedOff] = []
+      var i = 0
+      while i < all.count { if Handle.isOpen(raw: all[i].badge) { i += 1 } else { lost.append(all.remove(at: i)) } }
+      all.append(kept)
+      return lost
+    }
+    for l in lost { IPCConnections.unmap(l.region); close(raw: l.signal) }
+    return badge
+  }
+
+  /// Attaches now, if no call has yet.
+  public func attach() throws(Status) { try state.attach() }
+
+  /// The session, attached or not, to speak something else on it.
+  public consuming func takeSession() -> IPCSession { IPCSession(state) }
+
+  /// The Signal that has `IPCSession.readable` raised when an event comes and `IPCSession.ended` when the service goes; `attach` first.
+  public var signal: Handle { _read { yield state.signal } }
 
   /// Sends a one-way request: the service answers it empty at once.
   public func send<E: IPCErrorCode>(_ request: IPCMessage, _: E.Type) throws(IPCError<E>) {
@@ -224,6 +340,10 @@ public struct IPCClientConnection: ~Copyable {
   }
 
   func transact<E: IPCErrorCode>(_ request: IPCMessage, _: E.Type) throws(IPCError<E>) -> IPCMessage {
+    do throws(Status) { try state.attach() } catch {
+      request.closeHandles()
+      throw .transport(error)
+    }
     var m = Message()
     let n = request.bytes.count, h = request.handles.count
     let tag: UInt64
@@ -233,18 +353,18 @@ public struct IPCClientConnection: ~Copyable {
       appendHandles(&m, used: 1 + words, request.handles)
       tag = IPCTag.inline
     } else {
-      guard UInt64(n) <= session.region.half else {
+      guard UInt64(n) <= state.region.half else {
         request.closeHandles()
         throw .wire(.truncated)
       }
-      copyIn(request.bytes, to: session.region.base)
-      m[0] = 0 | UInt64(n) << 32; m[1] = session.region.half | session.region.half << 32     // where the request is, and where the reply goes
+      copyIn(request.bytes, to: state.region.base)
+      m[0] = 0 | UInt64(n) << 32; m[1] = state.region.half | state.region.half << 32     // where the request is, and where the reply goes
       appendHandles(&m, used: 2, request.handles)
       tag = IPCTag.memory
     }
     let replyTag: UInt64
     do throws(Status) {
-      replyTag = try Endpoint.call(session.badge, tag: tag, &m)
+      replyTag = try Endpoint.call(state.badge, tag: tag, &m)
     } catch {
       request.closeHandles()                                           // the copies the kernel made are the service's; ours go
       throw .transport(error)
@@ -259,8 +379,8 @@ public struct IPCClientConnection: ~Copyable {
     case IPCTag.replyMemory:
       let n = Int(m[0])
       let handles = tailHandles(m)
-      guard UInt64(n) <= session.region.half else { for h in handles { close(raw: h) }; throw .wire(.truncated) }
-      return IPCMessage(bytes: copyOut(from: session.region.base + session.region.half, count: n), handles: handles)
+      guard UInt64(n) <= state.region.half else { for h in handles { close(raw: h) }; throw .wire(.truncated) }
+      return IPCMessage(bytes: copyOut(from: state.region.base + state.region.half, count: n), handles: handles)
     case IPCTag.noSession:
       throw .transport(.stale)                                         // the service's session ended: a restarted service refuses the old one's
     default:
@@ -345,22 +465,65 @@ public final class IPCDeferral {
 /// A session's event ring as the service writes it: one producer at a time, and nothing after the session ends.
 public final class IPCEventSink: @unchecked Sendable {
   enum Result { case ok, full, closed }
+  /// Events sent before the client attached, which its session begins with.
+  static let early = 64
   let lock = Lock()
-  let signal: Handle
-  let ring: UInt64
+  var doorbell: Handle? = nil
+  var ring: UInt64 = 0
+  var waiting: [[UInt8]] = []
   var closed = false
-  init(signal: consuming Handle, ring: UInt64) { self.signal = signal; self.ring = ring }
+  /// Where each event the client may not have read yet ends, as the ring counts bytes.
+  var ends: [UInt64] = []
+  init() {}
 
   func push(_ bytes: [UInt8]) -> Result {
     lock.lock(); defer { lock.unlock() }
     guard !closed else { return .closed }
+    guard ring != 0 else {
+      guard waiting.count < Self.early else { return .full }
+      waiting.append(bytes)
+      return .ok
+    }
+    return write(bytes)
+  }
+
+  func write(_ bytes: [UInt8]) -> Result {
     guard IPCEventRing.push(bytes, at: ring) else { return .full }
-    try? Signal.raise(signal, 1)
+    prune()
+    ends.append(load64(ring))
+    if doorbell != nil { try? Doorbell.ring(doorbell!) }
     return .ok
   }
 
-  /// Ends the sink: no event is written after this returns.
-  func close() { lock.lock(); closed = true; lock.unlock() }
+  func prune() {
+    let head = load64(ring + 8)
+    var n = 0
+    while n < ends.count, ends[n] <= head { n += 1 }
+    if n > 0 { ends.removeFirst(n) }
+  }
+
+  /// The events sent and not yet read.
+  var unread: Int {
+    lock.lock(); defer { lock.unlock() }
+    if ring == 0 { return waiting.count }
+    prune()
+    return ends.count
+  }
+
+  /// A session's ring, and the Doorbell its client hears of events by.
+  func open(doorbell d: consuming Handle, ring r: UInt64) {
+    lock.lock(); defer { lock.unlock() }
+    doorbell = consume d
+    ring = r
+    for e in waiting { _ = write(e) }
+    waiting = []
+  }
+
+  /// The session is over: events wait for the next, if the server goes on.
+  func shut() { lock.lock(); doorbell = nil; ring = 0; ends = []; lock.unlock() }
+
+  /// Ends the sink: no event is written after this returns, and the client is told (its Doorbell closes).
+  func close() { lock.lock(); closed = true; doorbell = nil; ring = 0; waiting = []; ends = []; lock.unlock() }
 }
 
 /// A generated server: what a service drives.
@@ -379,8 +542,16 @@ public struct IPCServerConnection: ~Copyable {
   public var deferral: IPCDeferral? = nil
   /// Where this connection's events go (a session's; nil on the connection that serves requests).
   var sink: IPCEventSink? = nil
+  /// The serving end it was made with, until a dispatcher takes it.
+  var endpoint: Handle? = nil
 
   public init() {}
+
+  /// A connection served on `channel`, the serving end of a pair (`Channel.create`) or a service's endpoint, once a dispatcher has it (`add`).
+  public init(channel: consuming Handle) { endpoint = .some(channel) }
+
+  /// The events its client has been sent and not read.
+  public var unread: Int { sink?.unread ?? 0 }
 
   public mutating func begin(_ token: consuming ReplyToken, region: IPCRegion) {
     box.token = consume token
@@ -391,7 +562,7 @@ public struct IPCServerConnection: ~Copyable {
   public func end() {
     if let d = deferral, let header = d.pending, let token = box.token.take() {
       d.lock.lock()
-      d.parked.append(IPCParked(session: ipcCurrent.session, header: header, token: token, region: region))
+      d.parked.append(IPCParked(session: sink == nil ? ipcCurrent.session : 0, header: header, token: token, region: region))
       d.lock.unlock()
     } else {
       box.token = nil
@@ -406,8 +577,14 @@ public struct IPCServerConnection: ~Copyable {
     try answer(message)
   }
 
-  /// Sends an event to the session's client: written to the event ring and the client's signal raised. `.busy` if the ring is full.
+  /// Sends an event to the client: written to the event ring and the client's Signal raised. `.busy` if the ring is full. A reply (the
+  /// method's encoder made it) answers the call it names, which a handler held.
   public func send(_ message: IPCMessage) throws(IPCError<Never>) {
+    if let header = try? message.header(), header.kind == .reply {
+      guard let held = deferral?.take(session: 0, txid: header.txid) else { message.closeHandles(); throw .transport(.badHandle) }
+      try held.answer(message)
+      return
+    }
     message.closeHandles()
     guard let sink, message.handles.isEmpty else { throw .transport(.unsupported) }
     switch sink.push(message.bytes) {
@@ -466,14 +643,19 @@ public let infiniteDeadline: Int64 = .max
 extension IPCClientConnection {
   /// The next event the service sent, waiting until `deadline` (monotonic ns) for one; `.timedOut` if none came.
   public mutating func nextEvent(deadline: Int64) throws(IPCError<Never>) -> (MessageHeader, IPCMessage) {
+    do throws(Status) { try state.attach() } catch { throw .transport(error) }
     while true {
-      if let bytes = IPCEventRing.pop(at: session.ring) {
+      if let bytes = IPCEventRing.pop(at: state.ring) {
         let message = IPCMessage(bytes: bytes, handles: [])
         let header = try ipcHeader(message, Never.self)
         guard header.kind == .event else { throw .wire(.unexpectedMessage) }
         return (header, message)
       }
-      do throws(Status) { _ = try Signal.wait(session.signal, mask: 1, deadline: deadline == infiniteDeadline ? 0 : UInt64(max(deadline, 2))) } catch { throw .transport(error) }
+      if state.gone { throw .transport(.revoked) }                                        // the service went, and what it sent has been read
+      do throws(Status) {
+        let bits = try Signal.wait(state.signal, mask: IPCSession.readable | IPCSession.ended, deadline: deadline == infiniteDeadline ? 0 : UInt64(max(deadline, 2)))
+        if bits & IPCSession.ended != 0 { state.gone = true }
+      } catch { throw .transport(error) }
     }
   }
 }
@@ -519,6 +701,9 @@ extension IPCClient where Self: ~Copyable {
     self.init(connection: IPCClientConnection(session: session))
   }
 
+  /// A client of what `channel` names, which attaches at its first call.
+  public init(channel: consuming Handle) { self.init(connection: IPCClientConnection(channel: channel)) }
+
   /// A client of what `capability` names (a service, or a node of one): a session of its own on it.
   public init(connect capability: consuming Handle) throws(Status) {
     self.init(session: try IPCSession.attach(to: capability))
@@ -527,6 +712,9 @@ extension IPCClient where Self: ~Copyable {
 
 extension IPCServer where Self: ~Copyable {
   public init(impl: Impl) { self.init(connection: IPCServerConnection(), impl: impl) }
+
+  /// A server for `channel`, a pair's serving end or a service's endpoint, to give a dispatcher.
+  public init(channel: consuming Handle, impl: Impl) { self.init(connection: IPCServerConnection(channel: channel), impl: impl) }
 
   /// Serves one request (read from the session `region`, or inline), answering it with `token`. A one-way request is answered empty at once.
   public mutating func handle(_ message: IPCMessage, token: consuming ReplyToken, region: IPCRegion) throws(IPCError<Never>) {

@@ -23,12 +23,7 @@ final class VolumeStore: SettingsStore {
 
 func run(_ startup: UInt64) throws -> UInt64 {
   let started = try Startup.run(at: startup)
-  let ns = Namespace()
-  var i = 0
-  while i < started.names.count {
-    if let h = started.take(HandleType.nsDir, argument: UInt32(i)) { try ns.mount(h, at: started.names[i]) }
-    i += 1
-  }
+  let ns = Namespace.process ?? Namespace()
   let area = started.args.count > 1 ? started.args[1] : "Keyboard"
   guard Settings.areas.contains(area) || area == Grants.area else { return 2 }
   let session = try Session()

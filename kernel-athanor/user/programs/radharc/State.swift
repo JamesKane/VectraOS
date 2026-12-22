@@ -150,10 +150,6 @@ final class WindowState: @unchecked Sendable {
   var images: [ImageState] = []
   let io: InputOut
   var server: UInt64 = 0
-  /// Its node (the protocol its session speaks).
-  var node: UInt64 = 0
-  /// How many sessions are attached to it (the window ends with the last).
-  var sessions = 0
   var pending: [RadharcIPC.Configure] = []
   /// Each configure's scale (D203), by its sequence, and whether the client asked to hear them (`acceptScaling`); the
   /// scaling of the configure in force is told once when it asks.
@@ -229,9 +225,6 @@ final class WindowState: @unchecked Sendable {
   var damaged: [(frame: Int, rect: Radharc.Rect)] = []
   /// What `pixel` reads: one pixel (`cols` 0), or `cols` by `rows` samples spread over an area.
   var probe = (x: 0, y: 0, width: 0, height: 0, cols: 0, rows: 0)
-  /// Tells the window server `id` it has events to send (set by the server; the dispatcher of Croi did this).
-  func notify(_ id: UInt64) { flusher.notify(id) }
-  func dropServer(_ id: UInt64) { flusher.drop(id) }
   /// Work that must not run under `lock` (a held read answered runs its stream, which takes `lock`): queued here, run by `runLater`.
   let laterLock = Lock()
   var laterQueue: [() -> Void] = []
@@ -254,11 +247,8 @@ final class WindowState: @unchecked Sendable {
       }
     }
   }
-  /// The tree this program serves, its sessions' events' thread, and what each node of a session speaks (Server.swift).
-  var tree: Tree!
-  let flusher: Flusher = try! Flusher()
-  var routes: [RouteInfo] = []
-  let routesLock = Lock()
+  /// What serves its tree, its windows and the other protocols: `wake` tells a server it has events to send.
+  let dispatcher: IPCDispatcher
   var markers: UInt64 = 0
   /// A window that stands for none: what a request on an ended window finds.
   lazy var dead: WindowState = WindowState(id: 0, io: InputOut(mapping: try! Mapping(try! Memory.create(pages: UInt64(WindowInput.memoryBytes / 4096)), length: UInt64(WindowInput.memoryBytes)), doorbell: try! Signal.create())!)
@@ -320,12 +310,16 @@ final class WindowState: @unchecked Sendable {
   var choosers: [ChooserAsk] = []
   let chooserLock = Lock()
   var chooser: RadharcIPC.ChooserClient?
-  /// Under chooserLock: the chooser is out for a confirm, which waits on
-  /// its provider's main thread and so is never made under a lock (that
-  /// thread may be waiting on ours); the cancels meant for it meanwhile.
+  /// Under chooserLock: the chooser is out for a call. A call waits for its
+  /// provider's main thread, a one-way one until that thread takes it, and
+  /// that thread may be waiting on ours: none is made under another lock or
+  /// on the dispatcher's thread.
   var chooserOut = false
-  var chooserCancels: [UInt64] = []
-  /// One confirm at a time; taken under no other lock.
+  /// What the chooser is to be told, in order, and whether a thread is
+  /// telling it (`tellChooser`).
+  var chooserJobs: [ChooserJob] = []
+  var chooserTold = false
+  /// One call at a time; taken under no other lock.
   let confirmLock = Lock()
   var asked = 0
   /// The frames `capture` has handed over.
@@ -336,12 +330,12 @@ final class WindowState: @unchecked Sendable {
   /// The `clipboard` service's entries (D117), and its readers' streams,
   /// told of each.
   var clipFeed = ClipFeed()
-  var clipReaders: [(TreeView, TreeNode)] = []
+  var clipReaders: [(NodeTree, TreeNode)] = []
   /// The lock screen (D118): the `lock` channels open (a ready one can
   /// unlock), and the files to tell of a change; locks, unlocks and
   /// Control-Alt-Deletes; no input for `lockAfter` (ns, 0 never) locks.
   var lockChannels: [LockChannel] = []
-  var lockNodes: [(TreeView, TreeNode)] = []
+  var lockNodes: [(NodeTree, TreeNode)] = []
   var locks = 0, unlocks = 0, attentions = 0
   var lockAfter: Int64 = 600_000_000_000
   /// The space the mouse's absolute positions are in, where it isn't the
@@ -378,7 +372,7 @@ final class WindowState: @unchecked Sendable {
   var nextMeter: Int64?
   var clockFrames = 0
   var pacingShown: Int64 = 0
-  var watchers: [(tree: TreeView, idle: TreeNode, pacing: TreeNode, capturing: TreeNode)] = []
+  var watchers: [(tree: NodeTree, idle: TreeNode, pacing: TreeNode, capturing: TreeNode)] = []
   var dragEntry: ClipEntry?
   var dropped: (window: UInt32, entry: ClipEntry)?
   var drags = 0, drops = 0
@@ -386,7 +380,7 @@ final class WindowState: @unchecked Sendable {
   /// chords held, and the gated services' questions (Desk.swift).
   let desk = Desk()
 
-  init(width: Int, height: Int, framebuffer: FramebufferOut, work: consuming Counter) {
+  init(width: Int, height: Int, framebuffer: FramebufferOut, dispatcher: IPCDispatcher, work: consuming Counter) {
     self.work = work
     scene = Scene(width: width, height: height)
     unsafe Scene.glyphRows = { c in
@@ -398,6 +392,7 @@ final class WindowState: @unchecked Sendable {
     }
     shadowAddress = UInt(bitPattern: UnsafeMutablePointer<UInt32>.allocate(capacity: width * height))
     self.framebuffer = framebuffer
+    self.dispatcher = dispatcher
   }
 
   // MARK: UI scale (D203)
@@ -542,7 +537,7 @@ final class WindowState: @unchecked Sendable {
     listedHidden = hiddenNow
     listedSpaces = spacesNow
     listGeneration += 1
-    for s in subscribers where s.asked && s.server != 0 { notify(s.server) }
+    for s in subscribers where s.asked && s.server != 0 { dispatcher.wake(s.server) }
   }
 
   func window(_ id: UInt32) -> WindowState? { windows.first { $0.id == id } }
@@ -606,7 +601,7 @@ final class WindowState: @unchecked Sendable {
       ws.frames.append(RadharcIPC.Frame(presented: number, presentedAt: max(done, vblank), vblank: vblank,
                                         target: vblank + period,
                                         credits: UInt32(ws.presents.credits)))
-      if ws.server != 0 { notify(ws.server) }
+      if ws.server != 0 { dispatcher.wake(ws.server) }
     }
   }
 
@@ -717,15 +712,15 @@ final class WindowState: @unchecked Sendable {
       case .moved(let id, let x, let y):
         guard let ws = window(id) else { continue }
         ws.moves.append((Int32(x), Int32(y)))
-        if ws.server != 0 { notify(ws.server) }
+        if ws.server != 0 { dispatcher.wake(ws.server) }
       case .viewGone(let id, let embedding):
         guard let ws = window(id) else { continue }
         ws.viewsGone.append(embedding)
-        if ws.server != 0 { notify(ws.server) }
+        if ws.server != 0 { dispatcher.wake(ws.server) }
       case .closeRequested(let id):
         guard let ws = window(id) else { continue }
         ws.closeAsked = true
-        if ws.server != 0 { notify(ws.server) }
+        if ws.server != 0 { dispatcher.wake(ws.server) }
       case .dragOver(let id, let types, let x, let y): tell(id, .over(types, Int32(x), Int32(y)))
       case .dragLeft(let id): tell(id, .left)
       case .drop(let id, let types, let x, let y):
@@ -954,7 +949,7 @@ final class WindowState: @unchecked Sendable {
   func tell(_ id: UInt32, _ e: DragEvent) {
     guard let ws = window(id) else { return }
     ws.drags.append(e)
-    if ws.server != 0 { notify(ws.server) }
+    if ws.server != 0 { dispatcher.wake(ws.server) }
   }
 
   /// A key or a press reached window `id`: what was dropped on it can't
@@ -965,7 +960,7 @@ final class WindowState: @unchecked Sendable {
 
   func queue(_ ws: WindowState, _ c: RadharcIPC.Configure) {
     ws.pending.append(c)
-    if ws.server != 0 { notify(ws.server) }
+    if ws.server != 0 { dispatcher.wake(ws.server) }
   }
 
   /// What the prompt's input came to: an answer goes to the open that
@@ -1012,10 +1007,6 @@ final class WindowState: @unchecked Sendable {
       chooserOut = false
       // Back, unless another registered meanwhile.
       if chooser == nil { chooser = client.take() }
-      if chooser != nil {
-        for id in chooserCancels { try? chooser!.cancel(id: id) }
-      }
-      chooserCancels.removeAll()
       chooserLock.unlock()
       return result
     }
@@ -1049,16 +1040,62 @@ final class WindowState: @unchecked Sendable {
     }
   }
 
-  func finishChooser(_ c: ChooserAsk, file: UInt64?) {
-    if file == nil {
-      chooserLock.withLock {
-        if chooserOut {
-          chooserCancels.append(c.id)
-        } else if chooser != nil {
-          try? chooser!.cancel(id: c.id)
-        }
+  /// Tells the chooser `job` on a thread of its own, after what it was told before.
+  func tellChooser(_ job: ChooserJob) {
+    let start = chooserLock.withLock { () -> Bool in
+      chooserJobs.append(job)
+      defer { chooserTold = true }
+      return !chooserTold
+    }
+    guard start else { return }
+    do throws(Status) {
+      _ = try Thread.spawn { [self] in tellChooser() }.release()
+    } catch {
+      chooserLock.withLock { chooserTold = false }
+    }
+  }
+
+  func tellChooser() {
+    while let job = chooserLock.withLock({ () -> ChooserJob? in
+      if chooserJobs.isEmpty {
+        chooserTold = false
+        return nil
+      }
+      return chooserJobs.removeFirst()
+    }) {
+      let told = confirmLock.withLock { () -> Bool in
+        chooserLock.lock()
+        var client = chooser.take()
+        chooserOut = client != nil
+        chooserLock.unlock()
+        guard client != nil else { return false }
+        var ok = true
+        do throws(IPCError<Never>) {
+          if let view = job.view.take() {
+            try client!.begin(id: job.id, view: view, mode: job.mode, types: job.types, name: job.name, app: job.app)
+          } else {
+            try client!.cancel(id: job.id)
+          }
+        } catch { ok = false }
+        chooserLock.lock()
+        chooserOut = false
+        if chooser == nil { chooser = client.take() }
+        chooserLock.unlock()
+        return ok
+      }
+      guard !told, job.begins else { continue }
+      // It never heard the question: nothing is chosen.
+      lock.withLock {
+        guard let i = choosers.firstIndex(where: { $0.id == job.id }) else { return }
+        let c = choosers.remove(at: i)
+        scene.withdraw(c.id, now: Clock.monotonic())
+        finishChooser(c, file: nil)
       }
     }
+  }
+
+  func finishChooser(_ c: ChooserAsk, file: UInt64?) {
+    if file == nil { tellChooser(ChooserJob(id: c.id)) }
     apply(scene.close(c.view))
     if let ws = window(c.window) {
       if let raw = file {
@@ -1068,7 +1105,7 @@ final class WindowState: @unchecked Sendable {
       } else {
         ws.chosen.append(false)
       }
-      if ws.server != 0 { notify(ws.server) }
+      if ws.server != 0 { dispatcher.wake(ws.server) }
     } else if let raw = file {
       _ = Handle(raw: raw)
     }

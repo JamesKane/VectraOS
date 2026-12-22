@@ -66,6 +66,9 @@ extension FsIPC.DirectoryClient {
 }
 
 extension FsIPC.FileClient {
+  /// The channel, for another protocol (a file's speaks Node too).
+  public consuming func takeChannel() -> Handle { connection.takeChannel() }
+
   public typealias NodeFailure = NodeIPC.NodeClient.Failure
 
   /// The whole file.

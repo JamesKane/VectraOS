@@ -85,6 +85,11 @@ public enum TestIPC {
 
 public typealias EchoError = TestIPC.EchoError
 
+extension TestIPC.EchoClient {
+  /// Its channel, for another client to go on with.
+  public consuming func takeChannel() -> Handle { connection.takeChannel() }
+}
+
 public struct EchoImpl: TestIPC.EchoHandler {
   var notes: UInt64 = 0
 

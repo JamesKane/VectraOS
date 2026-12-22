@@ -85,26 +85,14 @@ public final class Volume {
   /// A Node client of `path`.
   func node(_ path: String) throws(TrackerError) -> NodeIPC.NodeClient {
     do throws(IPCError<NodeIPC.NodeError>) {
-#if hasFeature(Embedded)
-      return try NodeIPC.NodeClient(capability: try root.walk(to: path))
-#else
       return NodeIPC.NodeClient(channel: try root.walk(to: path))
-#endif
     } catch {
       throw TrackerError(error)
     }
   }
 
   func directory(_ path: String) throws(TrackerError) -> FsIPC.DirectoryClient {
-#if hasFeature(Embedded)
-    do throws(NodeIPC.NodeClient.Failure) {
-      return try root.directory(path)
-    } catch {
-      throw TrackerError(error)
-    }
-#else
     FsIPC.DirectoryClient(channel: try node(path).takeChannel())
-#endif
   }
 
   // MARK: Listing and watching
@@ -171,7 +159,7 @@ public final class Volume {
 
     /// Its channel, to wait on (readable: changes to take).
 #if hasFeature(Embedded)
-    public func withChannel<R>(_ body: (borrowing Handle) -> R) -> R { body(client.connection.session.signal) }
+    public func withChannel<R>(_ body: (borrowing Handle) -> R) -> R { body(client.connection.signal) }
 #else
     public func withChannel<R>(_ body: (borrowing Handle) -> R) -> R { body(client.connection.channel) }
 #endif

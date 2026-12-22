@@ -131,8 +131,8 @@ extension Launch {
     func keepCrashes(on endpoint: UInt64) {
         let copy = sys(Call.capCopy, endpoint, Rights.call.bits | Rights.grant.bits)
         guard copy.status == 0 else { return }
-        guard let session = try? IPCSession.attach(to: Handle(raw: copy.r1)) else { return }
-        var client = NodeIPC.NodeClient(session: session)
+        var client = NodeIPC.NodeClient(channel: Handle(raw: copy.r1))
+        guard (try? client.stat(fields: 0)) != nil else { return }
         let boot = leadingNumber((try? client.readText("boot-count")) ?? "")
         let keeper = CrashKeeper(client: client, boot: boot)
         let earlier = keeper.load()

@@ -7,7 +7,7 @@ authority 3
 stack 256
 bootfs
 mount /svc/windows radharc
-mount /data taisced
+mount /data taisced create
 mount /bootfs bootfsd
 mount /svc/launcher launcher
 mount /svc/plumber plumber

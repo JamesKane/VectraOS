@@ -14,8 +14,20 @@ final class NineRing: @unchecked Sendable {
     var readFid: UInt32?
     var writeFid: UInt32?
     var closed = false
-    var server: NodeBulkServer?
+    var ring: NodeRing?
+    /// Entries started and not yet taken by the ring's thread, and whether it has one.
+    let lock = Lock()
+    var started: [RingEntry] = []
+    var working = false
     init(session: UInt64, path: [String]) { self.session = session; self.path = path }
+}
+
+/// A ring entry under way: its part of the data area is valid until `done`.
+struct RingEntry: @unchecked Sendable {
+    let op: UInt32
+    let offset: UInt64
+    let buffer: UnsafeMutableRawBufferPointer
+    let done: @Sendable (Result<UInt32, NodeIPC.NodeError>) -> Void
 }
 
 /// How many Treads of one batch may be in flight at once.
@@ -42,7 +54,7 @@ extension NineLink {
     }
 
     /// The entries found ready together, done: each one's status and bytes moved, in the order given. Runs of reads go in flight together.
-    func ringBatch(_ ring: NineRing, _ entries: [(op: UInt32, offset: UInt64, buffer: UnsafeMutableRawBufferPointer)]) -> [(status: Int32, count: UInt32)] {
+    func ringBatch(_ ring: NineRing, _ entries: [RingEntry]) -> [(status: Int32, count: UInt32)] {
         var out = [(status: Int32, count: UInt32)](repeating: (0, 0), count: entries.count)
         var i = 0
         while i < entries.count {
@@ -65,7 +77,7 @@ extension NineLink {
     }
 
     /// The reads `entries[from..<to]`, each cut in pieces of what a Tread takes; the Treads begun a window ahead of the Rreads taken.
-    func ringReads(_ ring: NineRing, _ entries: [(op: UInt32, offset: UInt64, buffer: UnsafeMutableRawBufferPointer)], _ from: Int, _ to: Int,
+    func ringReads(_ ring: NineRing, _ entries: [RingEntry], _ from: Int, _ to: Int,
                    _ out: inout [(status: Int32, count: UInt32)]) {
         let fid: UInt32
         do throws(NineError) { fid = try ringFid(ring, write: false) } catch {
@@ -118,7 +130,7 @@ extension NineLink {
     }
 
     /// One write, in pieces, each waited for before the next goes.
-    func ringWrite(_ ring: NineRing, _ e: (op: UInt32, offset: UInt64, buffer: UnsafeMutableRawBufferPointer), _ out: inout (status: Int32, count: UInt32)) {
+    func ringWrite(_ ring: NineRing, _ e: RingEntry, _ out: inout (status: Int32, count: UInt32)) {
         do throws(NineError) {
             let fid = try ringFid(ring, write: true)
             var at = 0
@@ -137,8 +149,8 @@ extension NineLink {
         }
     }
 
-    /// Serves the queue pair `bulk` is half of for the channel `session` has on `node`: the server's half, or why not.
-    func attachRing(_ bulk: consuming NodeIPC.Bulk, session: UInt64, node: UInt64) throws(NodeIPC.NodeError) -> NodeIPC.Bulk {
+    /// Serves the ring pair `bulk` for the channel `session` has on `node`, or says why not.
+    func attachRing(_ bulk: consuming NodeIPC.Bulk, session: UInt64, node: UInt64) throws(NodeIPC.NodeError) {
         guard session != 0 else { throw .invalid }
         let path = ninePath(node)
         if nineWaitsAt(path) { throw .unsupported }                                      // a stream's reads wait for bytes and aren't at offsets
@@ -161,23 +173,49 @@ extension NineLink {
         tableLock.lock()
         for r in rings where r.session == session { tableLock.unlock(); throw .exists }
         tableLock.unlock()
-        guard let server = NodeBulkServer(bulk, io: { _, _, _ throws(NodeIPC.NodeError) in throw NodeIPC.NodeError.unsupported },
-                                          batch: { [self] entries in ringBatch(ring, entries) }),
-              let answer = server.takeReply()
-        else { throw .invalid }
-        ring.server = server
-        tableLock.lock()
-        rings.append(ring)
-        ringServers.append(server)
-        tableLock.unlock()
-        do throws(Status) { try server.start() } catch {
-            ringEnded(session: session)
-            throw .io
+        guard let dispatcher = ringDispatcher else { throw .unsupported }
+        let served = try NodeRing(bulk, dispatcher: dispatcher) { [self] op, offset, data, done in
+            startEntry(ring, RingEntry(op: op, offset: offset, buffer: data, done: done))
         }
-        return answer
+        tableLock.lock()
+        ring.ring = served
+        rings.append(ring)
+        tableLock.unlock()
     }
 
-    /// The channel `session` ended: its ring's thread is told to stop, and its fids on the terminal go.
+    /// An entry of `ring`, on the rings' dispatcher: given to the ring's thread, which is made when there is none and takes what has gathered
+    /// each time it comes for more.
+    func startEntry(_ ring: NineRing, _ entry: RingEntry) {
+        let first = ring.lock.withLock { () -> Bool in
+            ring.started.append(entry)
+            defer { ring.working = true }
+            return !ring.working
+        }
+        guard first else { return }
+        tableLock.lock(); workers += 1; tableLock.unlock()
+        if (try? Thread.spawn { [self] in ringWork(ring) }.release()) == nil { ringWork(ring) }
+    }
+
+    func ringWork(_ ring: NineRing) {
+        while true {
+            let entries = ring.lock.withLock { () -> [RingEntry] in
+                let taken = ring.started
+                ring.started = []
+                if taken.isEmpty { ring.working = false }
+                return taken
+            }
+            if entries.isEmpty { break }
+            tableLock.lock()
+            ringServed += entries.count
+            if entries.count > ringPeak { ringPeak = entries.count }
+            tableLock.unlock()
+            let out = ringBatch(ring, entries)
+            for (e, r) in zip(entries, out) { e.done(r.status == 0 ? .success(r.count) : .failure(NodeIPC.NodeError(rawValue: r.status) ?? .io)) }
+        }
+        tableLock.lock(); workers -= 1; tableLock.unlock()
+    }
+
+    /// The channel `session` ended: its ring is served no more, and its fids on the terminal go.
     func ringEnded(session: UInt64) {
         tableLock.lock()
         var found: NineRing?
@@ -192,33 +230,25 @@ extension NineLink {
             if let f = r.writeFid { fids.append(f); r.writeFid = nil }
         }
         tableLock.unlock()
-        found?.server?.close()
+        found?.ring?.close(); found?.ring = nil
         for f in fids { clunk(f) }
     }
 
-    /// A session ends: every ring is told to stop.
+    /// A session ends: every ring is served no more.
     func closeRings() {
         tableLock.lock()
         let live = rings
         rings = []
         for r in live { r.closed = true }
         tableLock.unlock()
-        for r in live { r.server?.close() }
-    }
-
-    /// Whether a ring's thread is still serving.
-    func ringsRunning() -> Bool {
-        tableLock.lock(); defer { tableLock.unlock() }
-        for s in ringServers where s.isRunning { return true }
-        return false
+        for r in live { r.ring?.close(); r.ring = nil }
     }
 
     /// The entries the rings of the session answered, how many of them were writes, and the most found ready at once; the rings are forgotten.
     func takeRingStats() -> (served: Int, writes: Int, peakReady: Int) {
         tableLock.lock(); defer { tableLock.unlock() }
-        var served = 0, peak = 0
-        for s in ringServers { served += s.served; if s.peakReady > peak { peak = s.peakReady } }
-        ringServers = []
+        let served = ringServed, peak = ringPeak
+        ringServed = 0; ringPeak = 0
         let writes = ringWrites
         ringWrites = 0
         return (served, writes, peak)

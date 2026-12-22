@@ -15,13 +15,7 @@ func run(_ started: Startup) throws(Status) -> UInt64 {
     guard let image = started.take(HandleType.bootfs) else { return 0xe001 }
     let imageRaw = image.release()
     let bootfs = try Bootfs.map(imageRaw, me: Process.own)
-    // The mounts this service was given go on to what it starts.
-    var mounts: [(name: String, handle: UInt64)] = []
-    var i: UInt32 = 0
-    while let h = started.take(HandleType.nsDir, argument: i) {
-        if Int(i) < started.names.count { mounts.append((started.names[Int(i)], h.release())) }
-        i += 1
-    }
+    let mounts = try? Namespace(started)                                                  // they go on to what it starts
     // The console the launcher handed it (pci(3)).
     var console: VirtioConsole? = nil
     for f in DeviceResources.functions where f.vendor == 0x1af4 && (f.device == 0x1043 || f.device == 0x1003) {
@@ -45,6 +39,9 @@ func run(_ started: Startup) throws(Status) -> UInt64 {
         try? service.serve(&handler)
     }
     _ = serving.release()
+    let rings = try IPCDispatcher()
+    link.ringDispatcher = rings
+    _ = try Thread.spawn { rings.run() }.release()
     // An argument says how many sessions it serves (the boot test's: the launch waits for them); none: for ever.
     var left = -1
     if started.args.count > 1, let n = Int(started.args[1]) { left = n }
@@ -60,14 +57,8 @@ func run(_ started: Startup) throws(Status) -> UInt64 {
         var block = StartupBuilder()
         block.args = command.isEmpty ? ["rc"] : ["rc", "-c", String(decoding: command, as: UTF8.self)]
         block.add(HandleType.bootfs, raw: try child.give(imageRaw, rights: (1 << 8) | Rights.grant.bits))
-        var k: UInt32 = 0
-        for m in mounts {
-            block.names.append(m.name)
-            block.add(HandleType.nsDir, argument: k, raw: try child.give(m.handle, rights: Rights.call.bits | Rights.grant.bits))
-            k += 1
-        }
-        block.names.append("/mnt/term")
-        block.add(HandleType.nsDir, argument: k, raw: try child.give(term.raw, rights: Rights.call.bits | Rights.grant.bits))
+        if let mounts { do throws(NamespaceError) { try block.mount(mounts, in: child) } catch { say("a mount can't be passed on: " + error.text) } }
+        try block.mount("/mnt/term", term, in: child)
         try child.start(block)
         let code = child.exitCode()
         _ = sys(Call.capClose, child.domain)                                 // an ended program's slot in the kernel goes with its last handle
@@ -76,8 +67,8 @@ func run(_ started: Startup) throws(Status) -> UInt64 {
         link.lock.lock()
         let peak = link.endSession(nineDeferral)
         if peak > 1 { say("peak \(peak) reads in flight") }
-        let rings = link.takeRingStats()
-        if rings.served > 0 { say("rings answered \(rings.served) entries, \(rings.writes) of them writes, at most \(rings.peakReady) ready at once") }
+        let ringed = link.takeRingStats()
+        if ringed.served > 0 { say("rings answered \(ringed.served) entries, \(ringed.writes) of them writes, at most \(ringed.peakReady) ready at once") }
         do throws(NineError) {
             let (f, _) = try link.walk(["dev", "exit"])
             _ = try link.call(.topen(fid: f, mode: OpenMode.write))

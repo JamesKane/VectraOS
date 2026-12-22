@@ -92,35 +92,35 @@ final class Unit: @unchecked Sendable {
     func rereadTable() { lock.withLock { parts = nil } }
 
     /// `count` bytes at `offset`, read as whole sectors.
-    func read(_ offset: UInt64, _ count: Int) -> [UInt8]? {
-        guard let device else { return nil }
+    func read(_ offset: UInt64, _ count: Int) throws(NodeError) -> [UInt8] {
+        guard let device else { throw .io }
         if offset >= size { return [] }
         let n = Int(min(UInt64(count), size - offset)), ss = UInt64(device.sectorSize)
         guard n > 0 else { return [] }
         let first = offset / ss, last = (offset + UInt64(n) + ss - 1) / ss
         var sectors = [UInt8](repeating: 0, count: Int((last - first) * ss))
         let failure = unsafe sectors.withUnsafeMutableBytes { b in DiskRequest.transfer(device, .read, sector: first, unsafe SectorBuffer(b)) }
-        guard failure == nil else { return nil }
+        guard failure == nil else { throw .io }
         let skip = Int(offset - first * ss)
         return skip == 0 && n == sectors.count ? sectors : Array(sectors[skip..<skip + n])
     }
 
     /// Whole sectors at a sector's offset; the error for anything else.
-    func write(_ offset: UInt64, _ data: [UInt8]) -> NodeError? {
-        guard let device else { return .io }
-        if device.readOnly { return .denied }
+    func write(_ offset: UInt64, _ data: [UInt8]) throws(NodeError) {
+        guard let device else { throw .io }
+        if device.readOnly { throw .denied }
         let ss = UInt64(device.sectorSize)
-        guard offset % ss == 0, UInt64(data.count) % ss == 0, offset <= size, UInt64(data.count) <= size - offset else { return .invalid }
+        guard offset % ss == 0, UInt64(data.count) % ss == 0, offset <= size, UInt64(data.count) <= size - offset else { throw .invalid }
         var bytes = data
         let failure = unsafe bytes.withUnsafeMutableBytes { b in DiskRequest.transfer(device, .write, sector: offset / ss, unsafe SectorBuffer(b)) }
-        return failure == nil ? nil : .io
+        if failure != nil { throw .io }
     }
 }
 
 func run(_ started: Startup) throws -> UInt64 {
     guard let endpoint = started.take(HandleType.user0) else { return 3 }
-    let tree = Tree()
-    let view = tree.makeView()
+    let dispatcher = try IPCDispatcher()
+    let tree = NodeTree(dispatcher: dispatcher)
     var disks: [Unit] = []
     var found: [GrantedFunction] = []                                                      // what the launcher handed it (pci(3))
     for f in DeviceResources.functions where Unit.isVirtio(f) { found.append(f) }
@@ -130,9 +130,10 @@ func run(_ started: Startup) throws -> UInt64 {
         let disk = Unit(f, deadline)
         let name = "sd" + String(disks.count)
         disks.append(disk)
-        _ = view.directory(name)
-        _ = view.device(name + "/data", size: { disk.size }, read: { disk.read($0, $1) }, write: { disk.write($0, $1) })
-        _ = view.text(name + "/ctl", read: {
+        tree.directory(name)
+        tree.device(name + "/data", size: { disk.size }, read: { (at: UInt64, n: Int) throws(NodeError) in try disk.read(at, n) },
+                    write: { (at: UInt64, data: [UInt8]) throws(NodeError) in try disk.write(at, data) })
+        tree.text(name + "/ctl", read: {
             guard let d = disk.device else { return "" }
             var out = "inquiry " + disk.inquiry + "\ngeometry \(d.capacity) \(d.sectorSize)\nalignment \(d.sectorSize) 0\npart data 0 \(d.capacity)\n"
             for p in disk.partitions() { out += "part \(p.name) \(p.start) \(p.end)\n" }
@@ -148,34 +149,31 @@ func run(_ started: Startup) throws -> UInt64 {
         })
         // The partitions are files of the directory, put right whenever it is walked into or listed.
         let shown = Locked("")
-        view.refresh(name) { dir in
+        let placed = Locked<[String]>([])
+        tree.refresh(name) {
             let now = disk.partitions()
             var key = ""
             for p in now { key += "\(p.name) \(p.start) \(p.end);" }
             if shown.withLock({ let same = $0 == key; $0 = key; return same }) { return }
             var i = 0
-            var stale: [TreeNode] = []
-            for c in dir.base.children where c.name != "data" && c.name != "ctl" { stale.append(c) }
-            for c in stale { dir.remove(c) }
+            for p in placed.withLock({ let was = $0; $0 = []; return was }) { if let n = tree.node(name + "/" + p) { tree.remove(n) } }
             while i < now.count {
                 let p = now[i]
                 let ss = UInt64(disk.device?.sectorSize ?? 512), start = p.start * ss, bytes = (p.end - p.start) * ss
-                _ = dir.device(p.name, size: { bytes }, read: { disk.read(start + $0, Int(min(UInt64($1), $0 < bytes ? bytes - $0 : 0))) },
-                               write: { offset, data in
-                                   offset <= bytes && UInt64(data.count) <= bytes - offset ? disk.write(start + offset, data) : .invalid
-                               })
+                tree.device(name + "/" + p.name, size: { bytes }, read: { (at: UInt64, n: Int) throws(NodeError) in
+                    try disk.read(start + at, Int(min(UInt64(n), at < bytes ? bytes - at : 0)))
+                }, write: { (at: UInt64, data: [UInt8]) throws(NodeError) in
+                    guard at <= bytes, UInt64(data.count) <= bytes - at else { throw .invalid }
+                    try disk.write(start + at, data)
+                })
+                placed.withLock { $0.append(p.name) }
                 i += 1
             }
         }
     }
-    ipcOnGone = { session, node in if session != 0 { tree.sessionEnded(session, node: node) } }
-    ipcOnAttach = { session, node in tree.sessionAttached(session, node: node) }
-    let service = IPCService(endpoint: endpoint, rootNode: view.base.id)
-    var server = NodeIPC.NodeServer(impl: TreeServer(tree: tree))
-    server.connection.deferral = tree.deferral
-    ipcAfterServe = { tree.commitWaits() }
+    try tree.serve(endpoint)
     Log.write("athanor: blkd: serving \(disks.count) disks\n")
-    try service.serve(&server)
+    dispatcher.run()
     return 0
 }
 

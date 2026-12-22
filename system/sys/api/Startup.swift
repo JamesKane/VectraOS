@@ -18,6 +18,8 @@ public enum HandleType {
     public static let pciConfig: UInt32 = 10, pciBar: UInt32 = 11, pciLine: UInt32 = 12, pciStream: UInt32 = 13, framebuffer: UInt32 = 14
     /// Not a handle: where the record of the libraries a program was linked with is (linkmap(6)).
     public static let linkMap: UInt32 = 15
+    /// Node's: a mount's forwarder, the end to serve the program's own tree on, and the session's board.
+    public static let nsReconnect: UInt32 = 16, export: UInt32 = 17, srvBoard: UInt32 = 18
     public static func info(_ type: UInt32, _ argument: UInt32 = 0) -> UInt32 { type & 0xffff | argument << 16 }
 }
 
@@ -36,9 +38,10 @@ public struct StartupBuilder {
         infos.append(HandleType.info(type, argument)); raws.append(raw)
     }
 
-    /// Adds a namespace entry: a service handle (already in the new domain) that serves Node at `path` in the program's namespace.
-    public mutating func mount(_ path: String, raw: UInt64) {
-        add(HandleType.nsDir, argument: UInt32(names.count), raw: raw)
+    /// Adds a namespace entry: a service handle (already in the new domain) that serves Node at `path` in the program's namespace; with
+    /// `create`, new files may be made at `path` itself.
+    public mutating func mount(_ path: String, raw: UInt64, create: Bool = false) {
+        add(HandleType.nsDir, argument: UInt32(names.count) | (create ? 1 << 14 : 0), raw: raw)
         names.append(path)
     }
 
@@ -91,7 +94,10 @@ public final class Startup: @unchecked Sendable {
     var entries: [UInt32] = []
     var raws: [UInt64] = []
 
-    init() {}
+    public init() {}
+
+    /// Moves `handle` in, to go with `info`.
+    public func add(_ handle: consuming Handle, info: UInt32) { entries.append(info); raws.append(handle.release()) }
 
     nonisolated(unsafe) static var read: Startup? = nil
     /// The block `run` read; empty before it ran.

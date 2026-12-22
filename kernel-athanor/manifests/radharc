@@ -9,5 +9,5 @@ framebuffer
 device 1af4:1052 1af4:1012
 stack 64
 bootfs
-mount /data taisced
+mount /data taisced create
 priority 8

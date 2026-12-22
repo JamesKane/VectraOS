@@ -81,12 +81,33 @@ public final class Namespace: @unchecked Sendable {
     let clunkLock = Lock()
     var clunks: [UInt32] = []
 
-    init(_ client: consuming NodeIPC.NodeClient, create: Bool, reconnect: consuming NodeIPC.NodeClient? = nil) {
-      self.client = client
+#if hasFeature(Embedded)
+    /// A copy of the capability it was mounted with. A service's endpoint
+    /// outlives an instance of the service, so this attaches a session to the
+    /// current one where a channel needs the forwarder; and a child's member
+    /// is given another copy. Nil if the capability can't be copied.
+    let capability: Handle?
+
+    init(_ channel: consuming Handle, create: Bool, reconnect: consuming NodeIPC.NodeClient? = nil) {
+      capability = try? channel.duplicate(Rights.call | Rights.grant)
+      client = NodeIPC.NodeClient(channel: channel)
+      self.create = create
+      reconnects = false
+      self.reconnect = reconnect
+    }
+
+    func copy() -> Handle? {
+      guard capability != nil else { return nil }
+      return try? capability!.duplicate(Rights.call | Rights.grant)
+    }
+#else
+    init(_ channel: consuming Handle, create: Bool, reconnect: consuming NodeIPC.NodeClient? = nil) {
+      client = NodeIPC.NodeClient(channel: channel)
       self.create = create
       reconnects = reconnect != nil
       self.reconnect = reconnect
     }
+#endif
 
     /// `body` on the member's channel; if that channel has closed (its
     /// service ended) and the member can reconnect, the member is given a new
@@ -95,7 +116,9 @@ public final class Namespace: @unchecked Sendable {
     /// listing). A create or a remove may have been done before the channel
     /// closed: the error is the caller's. Only a closed channel reconnects: a
     /// timeout or a fid the server no longer has (`stale`) leaves the channel
-    /// as it is, which other fids opened on it rely on.
+    /// as it is, which other fids opened on it rely on. On Athanor `stale` is
+    /// a session a former instance made, whose call no instance ran: `body`
+    /// runs again whatever it does.
     func use<R: ~Copyable>(idempotent: Bool = false,
                            _ body: (inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) -> R)
       throws(NodeIPC.NodeClient.Failure) -> R
@@ -105,7 +128,7 @@ public final class Namespace: @unchecked Sendable {
       do throws(NodeIPC.NodeClient.Failure) {
         return try body(&client)
       } catch {
-        guard case .transport(.peerClosed) = error, reconnectLocked(), idempotent else { throw error }
+        guard case .transport(let s) = error, s.isLost, reconnectLocked(), idempotent || s.neverRan else { throw error }
         return try body(&client)
       }
     }
@@ -113,6 +136,11 @@ public final class Namespace: @unchecked Sendable {
     /// A new channel to the service's current instance, through the
     /// forwarder (under the lock).
     func reconnectLocked() -> Bool {
+#if hasFeature(Embedded)
+      guard let fresh = copy() else { return false }
+      client = NodeIPC.NodeClient(channel: fresh)
+      return true
+#else
       guard reconnects else { return false }
       do throws(NodeIPC.NodeClient.Failure) {
         client = try NodeIPC.NodeClient(try reconnect!.run([.walk(names: [])], open: true))
@@ -120,10 +148,10 @@ public final class Namespace: @unchecked Sendable {
       } catch {
         return false
       }
+#endif
     }
 
-    /// Another forwarder, for a child's member, if this one has one: a
-    /// clone, sent without waiting.
+    /// Another forwarder, for a child's member, if this one has one.
     func forwarder() throws(NodeIPC.NodeClient.Failure) -> Handle? {
       guard reconnects else { return nil }
       mutex.lock()
@@ -131,28 +159,18 @@ public final class Namespace: @unchecked Sendable {
       return try Self.clone(&reconnect!)
     }
 
-    /// A new channel to this member's node, for a child's member: a
-    /// clone, sent without waiting for its server (node(5)'s `clone`), so
-    /// a namespace handed over costs no round trip a member.
+    /// A new channel to this member's node, for a child's member.
     func clone() throws(NodeIPC.NodeClient.Failure) -> Handle {
-      try use(idempotent: true) { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in try Self.clone(&c) }
+#if hasFeature(Embedded)
+      if let copy = copy() { return copy }
+#endif
+      return try use(idempotent: true) { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in try Self.clone(&c) }
     }
 
-    /// The client's end of a new channel, whose other end `client`'s
-    /// server is sent to serve.
+    /// Another channel to `client`'s node: a batch that does nothing and
+    /// opens where it is.
     static func clone(_ client: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) -> Handle {
-      let ends: Ends
-      do throws(Status) { ends = try Channel.create() } catch { throw .transport(error) }
-      do throws(IPCError<Never>) {
-        try client.clone(ends.b)
-      } catch {
-        switch error {
-        case .transport(let s): throw .transport(s)
-        case .wire(let w): throw .wire(w)
-        default: throw .wire(.unexpectedMessage)
-        }
-      }
-      return ends.a
+      try client.run([], open: true).takeNode()
     }
 
     /// A new client at `names` below this member's node (none: a clone).
@@ -282,7 +300,7 @@ public final class Namespace: @unchecked Sendable {
   /// after command opens each library once, not an IPC each a start.
   /// bootfs's /lib doesn't change.
   let librariesLock = Lock()
-  var opened: [(name: [UInt8], vmo: UInt32, size: UInt64)] = []
+  var opened: [(name: [UInt8], vmo: RawHandle, size: UInt64)] = []
 
   public init(sealed: Bool = false) {
     self.sealed = sealed
@@ -358,7 +376,7 @@ public final class Namespace: @unchecked Sendable {
                     create: Bool = false, reconnect: consuming Handle? = nil) throws(NamespaceError) {
     let names = try Self.clean(path)
     let forwarder = Self.client(reconnect)
-    let member = Member(NodeIPC.NodeClient(channel: channel), create: create, reconnect: forwarder)
+    let member = Member(channel, create: create, reconnect: forwarder)
     try locked { () throws(NamespaceError) in
       guard !sealed else { throw .sealed }
       try add(member, at: names, placement)
@@ -370,7 +388,7 @@ public final class Namespace: @unchecked Sendable {
   public func bind(_ source: String, at path: String, _ placement: Placement = .replace,
                    create: Bool = false) throws(NamespaceError) {
     let names = try Self.clean(path)
-    let member = Member(try open(source), create: create)
+    let member = Member(try open(source).takeChannel(), create: create)
     try locked { () throws(NamespaceError) in try add(member, at: names, placement) }
   }
 
@@ -406,7 +424,7 @@ public final class Namespace: @unchecked Sendable {
 
   /// A namespace for a child: the same mounts, each a new channel to the
   /// same node (and a forwarder of its own, where one reconnects), sealed
-  /// if this one is. Each is a clone, sent without waiting for its server.
+  /// if this one is.
   public func clone() throws(NamespaceError) -> Namespace {
     let copy = Namespace(sealed: locked { sealed })
     for m in locked({ mounts }) {
@@ -414,8 +432,7 @@ public final class Namespace: @unchecked Sendable {
       for member in m.members {
         do throws(NodeIPC.NodeClient.Failure) {
           let forwarder = Self.client(try member.forwarder())
-          members.append(Member(NodeIPC.NodeClient(channel: try member.clone()), create: member.create,
-                                reconnect: forwarder))
+          members.append(Member(try member.clone(), create: member.create, reconnect: forwarder))
         } catch {
           throw NamespaceError(error)
         }
@@ -565,16 +582,16 @@ public final class Namespace: @unchecked Sendable {
 
   /// Where a program started from this namespace finds its libraries
   /// (D124, ProgramEntry's `libraries`): `/lib/NAME` as memory that may run.
-  public var libraries: @Sendable (String) -> (vmo: UInt32, size: UInt64)? {
+  public var libraries: @Sendable (String) -> (vmo: RawHandle, size: UInt64)? {
     { [self] name in self.library(name) }
   }
 
   /// `/lib/NAME`'s VMO, a duplicate of the one kept, and its size.
-  func library(_ name: String) -> (vmo: UInt32, size: UInt64)? {
+  func library(_ name: String) -> (vmo: RawHandle, size: UInt64)? {
     let key = Array(name.utf8)
     librariesLock.lock()
     defer { librariesLock.unlock() }
-    var kept: (vmo: UInt32, size: UInt64)?
+    var kept: (vmo: RawHandle, size: UInt64)?
     for l in opened where l.name == key { kept = (l.vmo, l.size) }
     if kept == nil {
       guard let m = try? memory("/lib/" + name, executable: true) else { return nil }
@@ -584,7 +601,7 @@ public final class Namespace: @unchecked Sendable {
     }
     guard let (vmo, size) = kept else { return nil }
     let original = Handle(raw: vmo)
-    let lent = Result { () throws(Status) in try original.duplicate().release() }
+    let lent = Result { () throws(Status) in try NodeMemory.share(original, executable: true).release() }
     _ = original.release()  // kept
     guard case .success(let raw) = lent else { return nil }
     return (raw, size)

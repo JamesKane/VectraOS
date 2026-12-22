@@ -374,7 +374,7 @@ func listen(_ ns: Namespace, port: String, find: Bool, _ session: Session, _ hos
   let handed = Handed((session, host))
   _ = try? Thread.spawn {
     guard let (session, host) = handed.take() else { return }
-    guard var file = try? NodeIPC.NodeClient(capability: Handle(raw: raw)) else { return }
+    var file = NodeIPC.NodeClient(channel: Handle(raw: raw))
     while let bytes = try? file.read(offset: 0, max: 1 << 16) {
       // The loop runs the handler on its own thread, ahead of its next frame.
       session.deliver { host.routed(find: find, bytes) }
@@ -386,12 +386,7 @@ func listen(_ ns: Namespace, port: String, find: Bool, _ session: Session, _ hos
 func run(_ startup: UInt64) throws -> UInt64 {
   let started = try Startup.run(at: startup)
   let testing = started.args.count > 1 && started.args[1] == "test"
-  let ns = Namespace()
-  var i = 0
-  while i < started.names.count {
-    if let h = started.take(HandleType.nsDir, argument: UInt32(i)) { try ns.mount(h, at: started.names[i]) }
-    i += 1
-  }
+  let ns = Namespace.process ?? Namespace()
   let session = try Session()
   session.appName = "Tracker"
   session.stayOpen = true

@@ -2,6 +2,11 @@
 
 POSIX descriptors over Node and the fs protocol.
 
+`lib/Whole.swift` moves whole files (`contents`, `write`, `tell`, `names`), for
+programs that move one at a time. Programs on Athanor have no floor: there
+`native/Console.swift` (`ProgramConsole`) is their terminal, dev/cons of /mnt/term, or
+the system log.
+
 ## Files: fdio
 
 Tier 1 reaches files through POSIX's descriptors (M6g, decided
