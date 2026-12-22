@@ -856,9 +856,12 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
 - 2026-12-22, 08:25: **"dying until reaped" passes both suites and hung the Orange Pi** (7a8d6251: silent after hwprobe, no report), so neither it nor
   the cache and timer fixes on the same branch are merged. The failing smpstress check of 07:35 was the check's own race, fixed.
   - A program's directory is a path in its startup block, its parent's by default, and `/env/PWD` is gone (D81; ad3c8f6c on `athanor-stdio`: 32 of
-    32, 30 of 30). It waits for a board run.
+    32, 30 of 30; passed on the Orange Pi at 08:37 and merged).
   - A same-core call's 265 ns since 722f3c6a: about 65 are the timer's (two arms a trip, each converting the time twice); the rest is in the call
     path, which gained six lock takes. Four bench images wait to split it.
+
+- 2026-12-22, 08:37: the Orange Pi hung a second time, but in FreeBSD's restart: the console has no byte after it, not even the firmware's first
+  line, so no kernel of ours ran. The call-cost images wait for a power cycle.
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
