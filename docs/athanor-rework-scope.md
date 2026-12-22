@@ -943,6 +943,13 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
     device; `cpu -R` over the real network card is still to be tried there.
   - Files and desktop come next, in that order.
 
+- 2026-12-22, 16:35: **decided (the owner): audio's lease clock carries a counter's page and its Signal**, the page read-only, and the lease interface is
+  recorded again. **Audio is ported in QEMU first.** The Sky1's HDA isn't coherent: it needs uncached contiguous memory (design 04 section 5, not built)
+  and a window with a bus offset for a platform device (new). So do the GPU, VPU, NPU, SD and some USB drivers there (the uncached memory). That kernel change
+  comes before the first board driver that needs it, and its interface goes to the owner first.
+  - The mixer's deadline (`profile`) has no equivalent on Athanor yet: for the speed pass.
+  - The desktop stream (cc242fb8) has the view token and the desktop's own suites; its full suites are running.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
