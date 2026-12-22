@@ -937,6 +937,12 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
     tracker; amd64 30 of 30, arm64 31 of 32 (ringtest's own race, fixed since). Not run on the board yet.
   - The link stream's first set (services/cpu for linkd, cs, dns, factotum, 9gate, swarm): 33 of 33, 31 of 31.
 
+- 2026-12-22, 15:42: **slice 5's first two streams are on `athanor` (8c78ac04)**, one after the other, each with both suites and a normal board run.
+  - The shell (cd98a0b5): the real rc and commands; 32 of 32, 30 of 30, `vx rc-oracle` 150 of 155 with Linux's 5.
+  - The link (8c78ac04): `services/cpu` for linkd, cs, dns, factotum, 9gate and swarm; 33 of 33, 31 of 31. On the board `cpu -L` only finds no serial
+    device; `cpu -R` over the real network card is still to be tried there.
+  - Files and desktop come next, in that order.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
