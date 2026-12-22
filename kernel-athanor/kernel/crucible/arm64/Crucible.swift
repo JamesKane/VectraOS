@@ -177,15 +177,8 @@ extension Crucible {
         let f = arch_cntfrq()                                           // whole seconds first: the remainder times 10^9 fits 64 bits for any real frequency
         return t / f * 1_000_000_000 + t % f * 1_000_000_000 / f
     }
-    private static func ticks(ofNanoseconds n: UInt64) -> UInt64 {
-        let f = arch_cntfrq()
-        return n / 1_000_000_000 * f + n % 1_000_000_000 * f / 1_000_000_000
-    }
     static func nanoseconds() -> UInt64 { nanoseconds(ofTicks: arch_cntvct()) }
-    static func armTimer(atNanoseconds at: UInt64) {
-        let now = nanoseconds()
-        arch_timer_arm(at > now ? max(1, ticks(ofNanoseconds: at - now)) : 1)
-    }
+    static func armTimer(atNanoseconds at: UInt64) { arch_timer_arm(Deadlines.count(atNanoseconds: at, hz: arch_cntfrq())) }
     static func stopTimer() { arch_timer_stop() }
     // Interrupts: a wired line's key is its SPI id; a message line's 1024 + its ITS event (kernel/src/Its.swift), the same on every core.
     static var wiredKeyIsNumber: Bool { true }

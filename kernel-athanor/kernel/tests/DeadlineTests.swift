@@ -6,6 +6,27 @@ extension Core {
     @Suite struct DeadlineTests {
         static func tick(_ core: Int) { Crucible.hostCore = core; Kernel.expire(core) }
 
+        /// The count a timer is set to is the first one whose time, as the clock tells it (rounded down), is not before the deadline.
+        @Test func theTimersCountIsTheFirstNotBeforeTheDeadline() {
+            func told(_ count: UInt64, _ hz: UInt64) -> UInt64 { count / hz * 1_000_000_000 + count % hz * 1_000_000_000 / hz }
+            for hz: UInt64 in [24_000_000, 62_500_000, 999_999_937, 1_000_000_000, 2_419_200_000, 5_700_000_001] {
+                for at: UInt64 in [1, 2, 16, 41, 42, 999_999_999, 1_000_000_000, 1_000_000_001, 2_147_483_648, 86_400_000_000_007, 31_536_000_123_456_789] {
+                    let count = Deadlines.count(atNanoseconds: at, hz: hz)
+                    #expect(told(count, hz) >= at && told(count - 1, hz) < at, "\(at) ns at \(hz) Hz")
+                }
+                #expect(Deadlines.count(atNanoseconds: 0, hz: hz) == 0)
+            }
+        }
+
+        /// A deadline whose count does not fit 64 bits is set to the last count, not to one that wrapped round into the past.
+        @Test func aDeadlinePastTheCountersEndIsItsLastCount() {
+            let last = UInt64.max
+            for at in [last, last - 1] { #expect(Deadlines.count(atNanoseconds: at, hz: 1_000_000_000) == at) }                 // exact: a tick is a nanosecond
+            #expect(Deadlines.count(atNanoseconds: last, hz: 2_419_200_000) == last)                                            // the seconds' product does not fit
+            #expect(Deadlines.count(atNanoseconds: 9_223_372_036_999_999_999, hz: 2_000_000_000) == last)                       // the product fits, the sum does not
+            #expect(Deadlines.count(atNanoseconds: last, hz: 24_000_000) == 442_721_857_769_029_239)                            // both fit: exact, rounded up
+        }
+
         @Test func aSignalWaitEndsAtItsDeadlineAndNotBefore() throws {
             let w = IpcTests.world()
             let s = SignalTests.make(w)

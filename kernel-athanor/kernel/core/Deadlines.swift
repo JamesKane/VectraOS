@@ -159,6 +159,14 @@ extension Deadlines {
     }
     static func sliceEnd(_ core: Int) -> UInt64 { Crucible.readWord(Scheduler.rec(core) + wSliceEnd * 8) }
 
+    /// The first count of a counter of `hz` ticks a second, 0 at time 0, that is at or past `at`: rounded up, so a timer set for it is never early,
+    /// and the last count there is if `at` lies past them all. In two parts, as the product does not fit 64 bits; the second fits below 18 GHz.
+    static func count(atNanoseconds at: UInt64, hz: UInt64) -> UInt64 {
+        let (seconds, over) = (at / 1_000_000_000).multipliedReportingOverflow(by: hz)
+        let (count, past) = seconds.addingReportingOverflow((at % 1_000_000_000 * hz + 999_999_999) / 1_000_000_000)
+        return over || past ? .max : count
+    }
+
     /// Sets this core's timer to the sooner of the slice's end and the earliest deadline, or stops it when there is neither.
     static func program(_ core: Int) {
         var at = sliceEnd(core)

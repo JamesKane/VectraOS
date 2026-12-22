@@ -54,8 +54,8 @@ func threadSelfTest() {
     let leaked = free0 &- FrameTable.freeFrames
     // A timer goes off when its time has come and not before, however far away that is.
     var wrong = false, seconds: UInt64 = 1
-    while seconds <= 1 << 20 { arch_timer_arm(seconds * arch_cntfrq()); if arch_timer_due() == 1 { wrong = true }; seconds *= 4 }
-    arch_timer_arm(1)
+    while seconds <= 1 << 20 { arch_timer_arm(arch_cntvct() + seconds * arch_cntfrq()); if arch_timer_due() == 1 { wrong = true }; seconds *= 4 }
+    arch_timer_arm(arch_cntvct() + 1)
     let from = arch_cntvct()
     while arch_cntvct() - from < 2 {}
     if arch_timer_due() == 0 { wrong = true }                 // it can tell

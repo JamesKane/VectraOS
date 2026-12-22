@@ -280,16 +280,11 @@ extension Crucible {
     }
     static var hasTscDeadline: Bool { arch_cpuid_ecx1() & (1 << 24) != 0 }
     static func endOfInterrupt() { arch_mmio_write32(lapic(0xb0), 0) }
-    private static func ticks(ofNanoseconds n: UInt64) -> UInt64 {
-        let f = tscHz
-        return n / 1_000_000_000 * f + n % 1_000_000_000 * f / 1_000_000_000
-    }
     static func armTimer(atNanoseconds at: UInt64) {
-        if hasTscDeadline { arch_wrmsr(0x6e0, max(ticks(ofNanoseconds: at), 1)); return }
+        if hasTscDeadline { arch_wrmsr(0x6e0, max(Deadlines.count(atNanoseconds: at, hz: tscHz), 1)); return }        // 0 would stop it
         let now = nanoseconds()
         let delta = at > now ? at - now : 1
-        let count = delta / 1_000_000_000 * lapicHz + delta % 1_000_000_000 * lapicHz / 1_000_000_000
-        arch_mmio_write32(lapic(0x380), UInt32(truncatingIfNeeded: min(max(count, 1), 0xffff_ffff)))
+        arch_mmio_write32(lapic(0x380), UInt32(truncatingIfNeeded: min(Deadlines.count(atNanoseconds: delta, hz: lapicHz), 0xffff_ffff)))
     }
     /// Lines take IDT vectors 64 to 239 on each core (trap.S has a stub for each); a key is core * 256 + the vector.
     static let lineVectorBase: UInt64 = 64, lineVectorEnd: UInt64 = 240, ioapicBase: UInt64 = 0xfec0_0000
