@@ -128,8 +128,9 @@ public enum Endpoint {
     }
 
     /// Calls `target` (an Endpoint or a Badge) with `m`; the reply is in `m`, and its tag the result.
-    public static func call(_ target: borrowing Handle, tag: UInt64, _ m: inout Message) throws(Status) -> UInt64 {
-        let r = sys(Call.ipcCall, target.raw, m.address(), m.wordsArgument, tag, UInt64(Message.capacity))
+    /// `deadline` (0 none) bounds the wait for a server to take the call: `timedOut` if none has by then.
+    public static func call(_ target: borrowing Handle, tag: UInt64, _ m: inout Message, deadline: UInt64 = 0) throws(Status) -> UInt64 {
+        let r = sys(Call.ipcCall, target.raw, m.address(), m.wordsArgument, tag, UInt64(Message.capacity), deadline)
         try r.check()
         m.take(words: r.r2)
         return r.r1

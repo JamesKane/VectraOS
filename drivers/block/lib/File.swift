@@ -9,6 +9,11 @@
 // same place, and what was answered before is in the device, which a
 // driver's end doesn't lose. The disk must be the one it was: the same
 // size and, for a partition, the same place.
+//
+// A request ends within the file's patience whatever became of the driver,
+// unless one has taken it: a call no driver takes times out, and an open,
+// which asks the service whether or not a driver is there to serve it, is
+// made on a thread of its own and waited for no longer.
 
 import IPC
 import Node
@@ -56,10 +61,69 @@ public struct SdControl: Equatable, Sendable {
     return n
   }
 
-  /// The disk at `unit`'s (`/dev/sdF0`); nil if its `ctl` can't be read.
-  public static func read(_ unit: String, in ns: Namespace) -> SdControl? {
-    guard let text = ns.readText(unit + "/ctl") else { return nil }
+  /// The disk at `unit`'s (`/dev/sdF0`); nil if its `ctl` can't be read, or
+  /// isn't within `patience`.
+  public static func read(_ unit: String, in ns: Namespace, patience: Int64 = SdFile.patience) -> SdControl? {
+    guard let asked = try? SdOpening<String>({ () throws(NamespaceError) in
+      guard let text = ns.readText(unit + "/ctl") else { throw .notFound }
+      return text
+    }), asked.wait(until: Clock.monotonic() + patience), let text = try? asked.take() else { return nil }
     return SdControl(text)
+  }
+}
+
+/// Something opened on a thread of its own, so that who wants it can stop
+/// waiting: the open itself has no end if nothing serves what it asks. One
+/// left so keeps its thread until the service answers or goes.
+final class SdOpening<R: ~Copyable>: @unchecked Sendable {
+  private let lock = Lock()
+  private var over = false
+  private var made: R?
+  private var failure: NamespaceError?
+
+  init(_ body: @escaping @Sendable () throws(NamespaceError) -> R) throws(NamespaceError) {
+    do throws(Status) {
+      _ = try Thread.spawn { [self] in
+        do throws(NamespaceError) { finish(try body(), nil) } catch { finish(nil, error) }
+      }.release()
+    } catch { throw .transport(error) }
+  }
+
+  private func finish(_ r: consuming R?, _ e: NamespaceError?) {
+    lock.lock()
+    defer { lock.unlock() }
+    made = consume r
+    failure = e
+    over = true
+  }
+
+  /// Whether it has ended.
+  var ended: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return over
+  }
+
+  /// Waits for its end, until `deadline`; whether it has ended.
+  func wait(until deadline: Int64) -> Bool {
+    var pause: Int64 = 250_000
+    while !ended {
+      let now = Clock.monotonic()
+      guard now < deadline else { return false }
+      sleep(until: min(deadline, now + pause))
+      pause = min(pause * 2, 20_000_000)
+    }
+    return true
+  }
+
+  /// What it made, once it has ended: given once.
+  func take() throws(NamespaceError) -> R {
+    lock.lock()
+    defer { lock.unlock() }
+    var out: R?
+    swap(&out, &made)
+    guard let out else { throw failure ?? .transport(.timedOut) }
+    return out
   }
 }
 
@@ -74,9 +138,14 @@ public final class SdFile: @unchecked Sendable {
   public let size: UInt64
   /// How often its driver has gone and it was opened again.
   public private(set) var reopened = 0
+  /// How the last request a driver didn't answer failed.
+  public private(set) var lost: Status?
 
-  /// How long a request waits for a driver to come back.
+  /// How long a request waits for a driver, unless `init` is told.
+  public static let patience: Int64 = 30_000_000_000
   let patience: Int64
+  /// When the request being made gives up on a driver that hasn't taken it.
+  var end: Int64 = 0
   /// A request that ends its driver each time isn't asked for ever.
   static let most = 5
   static let ringSlots = 16, ringData = 1 << 20
@@ -89,8 +158,10 @@ public final class SdFile: @unchecked Sendable {
   var ring: NodeBulkChannel?
   /// The disk gives no ring.
   var refused = false
-  /// The driver didn't come back in time: the next request looks once.
+  /// A request gave up: until one is answered, each waits a second at most.
   var gone = false
+  /// The open under way since the driver went.
+  var opening: SdOpening<Opened>?
 
   struct Opened: ~Copyable {
     var data: NodeIPC.NodeClient
@@ -99,13 +170,16 @@ public final class SdFile: @unchecked Sendable {
     let partition: SdPartition
   }
 
-  /// The file at `path`: a unit's `data` or one of its partitions.
-  public init(_ path: String, in ns: Namespace, patience: Int64 = 30_000_000_000) throws(NamespaceError) {
+  /// The file at `path`: a unit's `data` or one of its partitions. It fails
+  /// as `transport(timedOut)` if no driver has answered within `patience`.
+  public init(_ path: String, in ns: Namespace, patience: Int64 = SdFile.patience) throws(NamespaceError) {
     let bytes = Array(path.utf8)
     guard let slash = bytes.lastIndex(of: 0x2F), slash > 0 else { throw .badPath }
     let unit = String(decoding: bytes[..<slash], as: UTF8.self)
     let name = String(decoding: bytes[(slash + 1)...], as: UTF8.self)
-    let o = try Self.open(name, of: unit, in: ns)
+    let first = try Self.begin(name, of: unit, in: ns)
+    guard first.wait(until: Clock.monotonic() + patience) else { throw .transport(.timedOut) }
+    let o = try first.take()
     self.path = path
     self.ns = ns
     self.unit = unit
@@ -115,6 +189,10 @@ public final class SdFile: @unchecked Sendable {
     size = (o.partition.end - o.partition.start) * UInt64(o.control.sectorSize)
     data = o.data
     ctl = o.ctl
+  }
+
+  static func begin(_ name: String, of unit: String, in ns: Namespace) throws(NamespaceError) -> SdOpening<Opened> {
+    try SdOpening { () throws(NamespaceError) in try open(name, of: unit, in: ns) }
   }
 
   static func open(_ name: String, of unit: String, in ns: Namespace) throws(NamespaceError) -> Opened {
@@ -139,6 +217,7 @@ public final class SdFile: @unchecked Sendable {
       var out: [UInt8] = []
       out.reserveCapacity(n)
       while out.count < n {
+        limit()
         let part = try data.read(offset: offset + UInt64(out.count), max: UInt32(min(n - out.count, NodeIPC.maxIO)))
         if part.isEmpty { break }
         out += part
@@ -161,6 +240,7 @@ public final class SdFile: @unchecked Sendable {
       var done = 0
       while done < bytes.count {
         let n = min(bytes.count - done, NodeIPC.maxIO)
+        limit()
         guard try data.write(offset: offset + UInt64(done), Array(bytes[done..<(done + n)])) == UInt32(n) else { break }
         done += n
       }
@@ -171,7 +251,10 @@ public final class SdFile: @unchecked Sendable {
 
   /// What was written before is durable once this returns.
   public func flush() throws(NodeIPC.NodeError) {
-    _ = try request { () throws(NodeIPC.NodeClient.Failure) in try ctl.write(offset: 0, Array("flush".utf8)) }
+    _ = try request { () throws(NodeIPC.NodeClient.Failure) in
+      limit()
+      return try ctl.write(offset: 0, Array("flush".utf8))
+    }
   }
 
   /// Whether a request of `count` bytes goes on a ring: from the first one
@@ -179,6 +262,7 @@ public final class SdFile: @unchecked Sendable {
   func attached(for count: Int) -> Bool {
     if ring != nil { return true }
     guard count > NodeIPC.maxIO, !refused else { return false }
+    limit()
     ring = try? NodeBulkChannel(attachingTo: &data, slots: Self.ringSlots, dataSize: Self.ringData)
     // The driver's own deadline ends a request, and its end the wait.
     ring?.timeout = .max
@@ -186,41 +270,59 @@ public final class SdFile: @unchecked Sendable {
     return ring != nil
   }
 
+  /// The next message waits for a driver to take it until `end`.
+  func limit() {
+    let left = max(end - Clock.monotonic(), 1)
+    data.connection.timeout = left
+    ctl.connection.timeout = left
+  }
+
   func request<R>(_ body: () throws(NodeIPC.NodeClient.Failure) -> R) throws(NodeIPC.NodeError) -> R {
     lock.lock()
     defer { lock.unlock() }
+    end = Clock.monotonic() + (gone ? min(patience, 1_000_000_000) : patience)
     var times = 0
     while true {
-      do throws(NodeIPC.NodeClient.Failure) { return try body() } catch {
+      do throws(NodeIPC.NodeClient.Failure) {
+        let r = try body()
+        gone = false
+        return r
+      } catch {
         switch error {
         case .remote(let e): throw e
         case .wire: throw .io
-        case .transport:
+        case .transport(let s):
+          lost = s
           times += 1
-          guard times <= Self.most, reopen() else { throw .io }
+          // Not taken in time: the driver is there, and serves nothing.
+          if s == .timedOut { gone = true }
+          guard s != .timedOut, times <= Self.most, reopen() else { throw .io }
         }
       }
     }
   }
 
-  /// The file open again on the driver that is there now, once one is.
+  /// The file open again on the driver that is there now, once one is; false
+  /// at `end`. An open still under way then is left for the next request to
+  /// look at, and no second is started beside it.
   func reopen() -> Bool {
     ring = nil
     refused = false
-    let name = partition.name
-    let end = gone ? 0 : Clock.monotonic() + patience
     while true {
-      if let o = try? Self.open(name, of: unit, in: ns) {
-        gone = true
-        // Another disk, or the table has changed: not this file.
-        guard o.partition == partition, o.control.sectors == control.sectors, o.control.sectorSize == control.sectorSize,
-          o.control.readOnly == control.readOnly
-        else { return false }
-        data = o.data
-        ctl = o.ctl
-        reopened += 1
-        gone = false
-        return true
+      if opening == nil { opening = try? Self.begin(partition.name, of: unit, in: ns) }
+      if let o = opening {
+        guard o.wait(until: end) else { break }
+        opening = nil
+        if let o = try? o.take() {
+          // Another disk, or the table has changed: not this file.
+          guard o.partition == partition, o.control.sectors == control.sectors, o.control.sectorSize == control.sectorSize,
+            o.control.readOnly == control.readOnly
+          else { break }
+          data = o.data
+          ctl = o.ctl
+          reopened += 1
+          return true
+        }
       }
       guard Clock.monotonic() < end else { break }
       sleep(until: Clock.monotonic() + 50_000_000)

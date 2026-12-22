@@ -44,9 +44,9 @@ private final class Driver: @unchecked Sendable {
     try ns.mount(ends.a, at: "/dev")
   }
 
-  func start(_ disk: Disk) throws {
+  func start(_ disk: Disk, running: Bool = true) throws {
     stop()
-    let s = try Served(disk)
+    let s = try Served(disk, running: running)
     served = s
     node = tree.mount("sdF0", try s.unit.channel())
   }
@@ -54,6 +54,7 @@ private final class Driver: @unchecked Sendable {
   func stop() {
     if let node { tree.remove(node) }
     node = nil
+    served?.end()
     served = nil
   }
 
@@ -128,7 +129,7 @@ private func refusal(_ body: () throws(NodeIPC.NodeError) -> Void) -> NodeIPC.No
   for other in others {
     let driver = try Driver()
     try driver.start(first)
-    let file = try SdFile("/dev/sdF0/taisce", in: driver.ns, patience: 0)
+    let file = try SdFile("/dev/sdF0/taisce", in: driver.ns, patience: 200_000_000)
     try driver.start(other)
     #expect(refusal { () throws(NodeIPC.NodeError) in try file.write(at: 0, [UInt8](repeating: 1, count: 512)) } == .io)
     #expect(file.reopened == 0)
@@ -139,10 +140,43 @@ private func refusal(_ body: () throws(NodeIPC.NodeError) -> Void) -> NodeIPC.No
 @Test func aFileWhoseDriverStaysAwayFails() throws {
   let driver = try Driver()
   try driver.start(disk([("taisce", 100, 3999)]))
-  let file = try SdFile("/dev/sdF0/taisce", in: driver.ns, patience: 0)
+  let file = try SdFile("/dev/sdF0/taisce", in: driver.ns, patience: 200_000_000)
   driver.stop()
   #expect(refusal { () throws(NodeIPC.NodeError) in _ = try file.read(at: 0, count: 512) } == .io)
   // Its driver back, the next request finds it.
   try driver.start(disk([("taisce", 100, 3999)]))
   #expect(try file.read(at: 0, count: 512).count == 512)
+}
+
+/// A driver that is started again and never comes to serve: every request,
+/// and an open, ends all the same, and once there is one that serves, the
+/// file goes on.
+@Test func aDriverThatNeverServesDoesNotHoldARequestForGood() throws {
+  let d = disk([("taisce", 100, 3999)])
+  let driver = try Driver()
+  try driver.start(d)
+  let file = try SdFile("/dev/sdF0/taisce", in: driver.ns, patience: 200_000_000)
+  try driver.start(d, running: false)
+  #expect(refusal { () throws(NodeIPC.NodeError) in _ = try file.read(at: 0, count: 512) } == .io)
+  #expect(refusal { () throws(NodeIPC.NodeError) in try file.write(at: 0, [UInt8](repeating: 1, count: 512)) } == .io)
+  #expect(refusal { () throws(NodeIPC.NodeError) in try file.flush() } == .io)
+  #expect(d.log.withLock { $0.isEmpty })
+  #expect(throws: NamespaceError.transport(.timedOut)) { _ = try SdFile("/dev/sdF0/taisce", in: driver.ns, patience: 200_000_000) }
+  #expect(SdControl.read("/dev/sdF0", in: driver.ns, patience: 200_000_000) == nil)
+  try driver.start(d)
+  var tries = 0
+  while tries < 20, refusal({ () throws(NodeIPC.NodeError) in try file.write(at: 0, [UInt8](repeating: 2, count: 512)) }) != nil { tries += 1 }
+  #expect(file.reopened == 1 && d.bytes(100, 512) == [UInt8](repeating: 2, count: 512))
+}
+
+/// A driver that is there and stops taking calls: the call ends too.
+@Test func aCallNoDriverTakesTimesOut() throws {
+  let d = disk([("taisce", 100, 3999)])
+  let driver = try Driver()
+  try driver.start(d)
+  let file = try SdFile("/dev/sdF0/taisce", in: driver.ns, patience: 200_000_000)
+  let served = try #require(driver.served)
+  served.wedge()
+  #expect(refusal { () throws(NodeIPC.NodeError) in _ = try file.read(at: 0, count: 512) } == .io)
+  #expect(file.reopened == 0 && file.lost == .timedOut)
 }

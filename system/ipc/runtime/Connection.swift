@@ -200,7 +200,7 @@ final class IPCAttachment {
   /// Makes the session Memory (`pages` pages, half for requests and half for
   /// replies), sends it with a Doorbell on a Signal of its own, and keeps the
   /// badge the service answers with. The capability is closed then.
-  func attach(pages: UInt64 = 32, borrowed: Bool = false) throws(Status) {
+  func attach(pages: UInt64 = 32, borrowed: Bool = false, deadline: UInt64 = 0) throws(Status) {
     guard !attached else { return }
     let size = pages * 4096
     let memory = try Memory.create(pages: pages + IPCEventRing.bytes / 4096)
@@ -211,7 +211,7 @@ final class IPCAttachment {
     m[0] = IPCAttach.version; m[1] = size; m[2] = memory.raw; m[3] = doorbell.raw; m.count = 4; m.handleCount = 2
     var failure: Status? = nil
     do throws(Status) {
-      let tag = try Endpoint.call(badge, tag: 1, &m)
+      let tag = try Endpoint.call(badge, tag: 1, &m, deadline: deadline)
       if tag == IPCTag.noSession { failure = .stale }           // a session's badge from another process, or a former service's
       else if tag == IPCTag.busy { failure = .busy }
       else if tag != 0 || m.count != 1 || m.handleCount != 1 { failure = .invalid }
@@ -271,6 +271,17 @@ public struct IPCSession: ~Copyable {
 /// has gone does.
 public struct IPCClientConnection: ~Copyable {
   let state: IPCAttachment
+  /// How long a call waits for the service to take it, in nanoseconds; nil
+  /// waits until it does or goes. One that isn't taken in time fails as
+  /// `timedOut` and never runs; one that is waits for its answer.
+  public var timeout: Int64? = nil
+
+  /// `timeout` from now, as the kernel takes it.
+  var deadline: UInt64 {
+    guard let timeout else { return 0 }
+    let (at, over) = Clock.monotonic().addingReportingOverflow(max(timeout, 0))
+    return over ? 0 : UInt64(at)
+  }
 
   public init(session: consuming IPCSession) { state = session.state }
 
@@ -311,7 +322,7 @@ public struct IPCClientConnection: ~Copyable {
   }
 
   /// Attaches now, if no call has yet.
-  public func attach() throws(Status) { try state.attach() }
+  public func attach() throws(Status) { try state.attach(deadline: deadline) }
 
   /// The session, attached or not, to speak something else on it.
   public consuming func takeSession() -> IPCSession { IPCSession(state) }
@@ -340,7 +351,8 @@ public struct IPCClientConnection: ~Copyable {
   }
 
   func transact<E: IPCErrorCode>(_ request: IPCMessage, _: E.Type) throws(IPCError<E>) -> IPCMessage {
-    do throws(Status) { try state.attach() } catch {
+    let deadline = self.deadline
+    do throws(Status) { try state.attach(deadline: deadline) } catch {
       request.closeHandles()
       throw .transport(error)
     }
@@ -364,7 +376,7 @@ public struct IPCClientConnection: ~Copyable {
     }
     let replyTag: UInt64
     do throws(Status) {
-      replyTag = try Endpoint.call(state.badge, tag: tag, &m)
+      replyTag = try Endpoint.call(state.badge, tag: tag, &m, deadline: deadline)
     } catch {
       request.closeHandles()                                           // the copies the kernel made are the service's; ours go
       throw .transport(error)

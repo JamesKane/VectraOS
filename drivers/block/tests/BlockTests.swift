@@ -88,12 +88,41 @@ final class RecordedDisk: Disk, @unchecked Sendable {
 final class Served: @unchecked Sendable {
   let unit: SdUnit
   let dispatcher: IPCDispatcher
+  let running: Bool
+  let over = DispatchSemaphore(value: 0)
+  let wedged = Locked(false)
 
-  init(_ disk: Disk) throws {
+  /// Not `running`: it takes requests and never serves one.
+  init(_ disk: Disk, running: Bool = true) throws {
+    self.running = running
     dispatcher = try IPCDispatcher()
     unit = SdUnit(disk, dispatcher: dispatcher)
     let d = dispatcher
-    _ = try Sys.Thread.spawn { try? d.run() }.release()
+    guard running else { return }
+    let over = self.over, wedged = self.wedged
+    _ = try Sys.Thread.spawn {
+      try? d.run()
+      if !wedged.withLock({ $0 }) { d.removeAll() }
+      over.signal()
+    }.release()
+  }
+
+  /// Ends it as its program's end does: every channel it served is closed.
+  func end() {
+    if running {
+      dispatcher.stop()
+      over.wait()
+      over.signal()
+    }
+    dispatcher.removeAll()
+  }
+
+  /// It takes nothing more, and its channels stay open.
+  func wedge() {
+    wedged.withLock { $0 = true }
+    dispatcher.stop()
+    over.wait()
+    over.signal()
   }
 
   func open(_ name: String) throws -> NodeIPC.NodeClient {
@@ -162,8 +191,8 @@ func writeGPT(_ disk: RecordedDisk, _ parts: [(String, UInt64, UInt64)]) {
     part esp 34 100
     part taisce 100 1100
     part data3 1100 1200
-    readonly 0
     part part4 1200 1300
+    readonly 0
 
     """)
   var taisce = try s.open("taisce")
