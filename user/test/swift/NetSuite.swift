@@ -68,7 +68,7 @@ enum NetSuite {
             }
         }
         check(got == theirs, "the listener's lines, whole")
-        end(ns, c)
+        end(ns, &c)
         check(read(&c).isEmpty, "the listener's end")
         finished(ns, c.dir)
         _ = consume c
@@ -86,7 +86,7 @@ enum NetSuite {
         let mine = lines("guest in")
         var sent = 0
         while sent < mine.count { sent += write(ns, &c, mine, from: sent) }
-        end(ns, c)
+        end(ns, &c)
         finished(ns, c.dir)
         _ = consume c
     }
@@ -116,10 +116,9 @@ enum NetSuite {
         return part
     }
 
-    /// The end of what we send; reads go on. (By the directory's ctl: an
-    /// accepted connection's own is its `listen` channel, which takes no words.)
-    static func end(_ ns: Namespace, _ c: borrowing NetConnection) {
-        if ns.writeText(c.dir + "/ctl", "close") { return }
+    /// The end of what we send; reads go on.
+    static func end(_ ns: Namespace, _ c: inout NetConnection) {
+        if (try? c.ctl.writeText("close")) != nil { return }
         print("nettest: at the end, \(ns.readText(c.dir + "/status") ?? "no status")")
         check(false, "the end sent")
     }
