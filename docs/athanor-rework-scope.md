@@ -697,7 +697,9 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   conformance 131, smpstress 67).
   Open: on arm64 the RAM below 4 GiB isn't in the frame table (the board: 26,608 of 30,470 MiB), so the pool lies above 4 GiB, out of reach
   of a device with 32-bit addresses; a new amd64 thread's x87 control word is 0, not 0x37f (by reading, not yet reproduced). Both being fixed.
-  Asked of the owner: one executable Memory a library, shared by the loader among the processes it starts; xsave with AVX on amd64.
+  Decided by the owner: the loader makes one executable Memory a library and shares it among the processes it starts (no execute right on
+  the bootfs image: that would be a second way to mint one, and wouldn't serve a volume); the amd64 kernel saves AVX state (xsaveopt or xsave,
+  XCR0 = 7), so programs go back to D52's baseline. Both in progress.
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
