@@ -738,7 +738,7 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - **AVX on amd64**: its state is kept over a switch (xsaveopt or xsave, XCR0 = 7). Not yet run on hardware.
   - **4a**: `system/launch` starts each service as a domain, from one manifest format; `kernel-athanor/user/programs/launcher` is deleted. Not on
     Athanor yet: apps on the volume, `install`, `hot`, push, `memory`. It supervises 62 services at most.
-  - Open: two RESIZEs of one Memory at once may free a page a fault has just mapped (read, not reproduced).
+  - Two RESIZEs of one Memory at once could free a page a fault had just mapped (read, not reproduced; fixed in c80bfbaa).
 
 - 2026-12-22, 00:45: **4343a4df is accepted.** The full suite passes (27 of 27 on arm64, 25 of 25 on amd64), and so does the Orange Pi run:
   conformance 131 of 131, smpstress 80 of 80 with 1100 domains and threads one after another and the arenas as before, both NVMe controllers read
@@ -754,6 +754,14 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - Manifests have one spelling, `etc/manifests/NAME.manifest`.
   - Open: a connection from `accept` can't be half-closed through its `ctl`, which is the listener's (the owner's to decide). rge takes its
     chip's bus place as an argument until 4d starts one driver a device.
+
+- 2026-12-22, 02:00: **a round of kernel races, fixed and accepted (c80bfbaa)**: both suites (28 of 28, 26 of 26) and the Orange Pi pass.
+  - Resizes of one Memory run one at a time (`ATH_BUSY` for a second), and a page is compared with the size under the lock it is used under.
+  - The kernel copies to and from a domain's memory under that domain's lock. Before, an unmap on another core could free the frame in the
+    middle of a copy, on arm64. Found by reading; a host test fails without the fix.
+  - A domain is told from a later one with the same index when the kernel asks whether it is its own pager.
+  - Being worked on, all found by reading: IPC to a thread whose domain is ending; an unmap that walks a whole range under the domain's lock;
+    a reap that stops at 8 nested domains; sampler start and stop without a lock; a paged memory attached to a stream filled with zeros.
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
