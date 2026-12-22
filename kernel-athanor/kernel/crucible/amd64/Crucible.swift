@@ -330,7 +330,9 @@ extension Crucible {
     static var fpWords: Int { 64 }
     static func saveFP(_ area: UInt64) { arch_fp_save(area) }
     static func restoreFP(_ area: UInt64) { arch_fp_restore(area) }
-    static func initFP(_ area: UInt64) { Crucible.writeWord(area + 24, 0x1f80) }              // MXCSR: every exception masked
+    /// The state the System V ABI starts a thread with, in an area of zeros: x87's control word 0x37f (every exception masked, 64 bits of precision;
+    /// the tag byte's 0 is an empty stack) and MXCSR 0x1f80 (every exception masked).
+    static func initFP(_ area: UInt64) { writeWord(area, 0x37f); writeWord(area + 24, 0x1f80) }
     static var frameWords: Int { 22 }
     private static let wRax = 0, wRdx = 3, wRsi = 4, wRdi = 5, wR8 = 7, wR9 = 8, wR10 = 9, wRip = 17, wCs = 18, wFlags = 19, wRsp = 20, wSs = 21
     /// A thread starts as if its entry had been called: rsp + 8 is 16-aligned at the first instruction (the SysV ABI, which SSE spills rely on).

@@ -30,6 +30,13 @@ if(_builtins)
   list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/floortest)
   list(APPEND ATHANOR_PROGRAM_ENTRIES bin/floortest=${_programs}/floortest athanor/manifests/floortest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/floortest)
 endif()
+# A thread's floating-point registers, amd64's.
+if(CROI_ARCH STREQUAL "amd64")
+  set(_suites ${PROJECT_SOURCE_DIR}/user/test/swift)
+  croi_user_program(${_programs}/fptest PIE SOURCES ${_suites}/FpSuite.c SWIFT ${_suites}/FpTest.swift ${_suites}/Check.swift ${_suites}/FpSuite.swift)
+  list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/fptest)
+  list(APPEND ATHANOR_PROGRAM_ENTRIES bin/fptest=${_programs}/fptest athanor/manifests/fptest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/fptest)
+endif()
 # A program and the two libraries it is linked with (D124).
 set(_linked ${PROJECT_SOURCE_DIR}/user/test/linked)
 croi_user_library(${_programs}/libsecond.so SOURCES ${_linked}/second.c)
@@ -47,6 +54,9 @@ file(GLOB _floor_manifests CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/manifests
 athanor_variant(floor ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_FLOOR_ENTRIES}" ${ATHANOR_PROGRAM_FILES} ${_floor_manifests})
 if(ATHANOR_QEMU)
   set(_floor_lines "^linked-test: passed$" "^athanor: launcher: linked-test ended with 0$")
+  if(CROI_ARCH STREQUAL "amd64")
+    list(APPEND _floor_lines "^swift: fp passed$" "^athanor: launcher: fptest ended with 0$")
+  endif()
   if(_builtins)
     list(APPEND _floor_lines "^floor-hello: passed$" "^floor-hello: exit handler$" "^athanor: launcher: floor-hello ended with 0$"
          "^swift: floor passed$" "^swift: floorreview passed$" "^swift: futex passed$" "^swift: time passed$" "^swift: libc passed$"

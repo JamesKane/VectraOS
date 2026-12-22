@@ -1,0 +1,4 @@
+# A thread's x87 and vector state on amd64 (user/test/swift/FpTest.swift).
+service fptest
+program bin/fptest
+until

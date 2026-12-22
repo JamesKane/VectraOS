@@ -46,6 +46,7 @@ It sets no timer and takes no handle.
 A program's own context, the one its parent gave it, comes with BIND and GRANT only: the program can bind threads to it but cannot change it; to run threads at other priorities it makes contexts of its own.
 
 `thread_create` makes a thread in a domain, bound to a scheduling context (the handle needs BIND), and does not start it.
+Its general registers are zero but for its stack pointer and the one that carries `arg`, and its floating-point registers are zero with no exception trapped; on amd64 the x87 control word is 0x37F (64 bits of precision), the x87 stack is empty and MXCSR is 0x1F80.
 The thread handle has START, INSPECT, DEBUG, MANAGE (`sched` BIND), GRANT and DESTROY.
 The kernel loads `tls` into the user thread pointer whenever the thread runs.
 `thread_start` starts it (the handle needs START).
