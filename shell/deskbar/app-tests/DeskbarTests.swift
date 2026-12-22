@@ -15,7 +15,7 @@ import Testing
 import TextLayout
 import UICore
 
-@MainActor final class Host: DeskbarHost {
+final class Host: DeskbarHost {
   var started: [String] = []
   var raised: [UInt32] = []
   var hidden: [UInt32] = [], shown: [UInt32] = [], closed: [UInt32] = []
@@ -88,7 +88,6 @@ let windows = [
   r.frame(FrameInput(pointerX: at.0, pointerY: at.1))
   r.frame(FrameInput(pointerX: at.0, pointerY: at.1, down: true, pressed: true))
   r.frame(FrameInput(pointerX: at.0, pointerY: at.1, released: true))
-  await r.settle()
   r.frame(FrameInput())
 }
 

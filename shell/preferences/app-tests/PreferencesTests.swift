@@ -16,7 +16,7 @@ import Testing
 import TextLayout
 import UICore
 
-@MainActor final class Store: SettingsStore {
+final class Store: SettingsStore {
   var values: [String: SettingValue] = [:]
   var recorded: [Grants.Entry] = []
   var writes = 0

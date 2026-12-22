@@ -62,7 +62,7 @@ let pages = [page("rc", 1, "the shell", names: "rcmain", body: "See man(1) and p
   #expect(ManualLinks.parse("rc(9)") == nil && ManualLinks.parse("(1)") == nil)
 }
 
-@MainActor final class Host: GuideHost {
+final class Host: GuideHost {
   func read(_ entry: ManualEntry) -> [UInt8]? { pages.first { $0.0 == entry.path }?.1 }
 }
 
@@ -75,7 +75,6 @@ let repository = URL(filePath: #filePath).deletingLastPathComponent().deletingLa
   r.frame(FrameInput(pointerX: at.0, pointerY: at.1))
   r.frame(FrameInput(pointerX: at.0, pointerY: at.1, down: true, pressed: true))
   r.frame(FrameInput(pointerX: at.0, pointerY: at.1, released: true))
-  await r.settle()
   r.frame(FrameInput())
 }
 

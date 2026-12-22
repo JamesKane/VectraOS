@@ -78,7 +78,7 @@ final class Rig: @unchecked Sendable {
   }
 }
 
-@MainActor final class Host: TrackerHost {
+final class Host: TrackerHost {
   var opened: [String] = []
   var closed = 0
   func open(folder path: String) { opened.append(path) }
@@ -139,7 +139,6 @@ func storyboardFonts() throws -> Fonts {
 /// A frame of keys or text, and the handlers it started run.
 @MainActor func type(_ r: Runner, _ input: FrameInput) async {
   r.frame(input)
-  await r.settle()
   r.frame(FrameInput())
 }
 
@@ -371,7 +370,6 @@ func storyboardFonts() throws -> Fonts {
   // platform's text).
   let route = try #require(r.ui.access.first { $0.role == .menuItem && $0.label == "Route" })
   click(r, (route.x + route.width / 2, route.y + route.height / 2))
-  await r.settle()
   let type = try #require(w.folder.entry(named: "notes.md")?.type)
   #expect(host.routes.map(\.path) == ["home/notes.md"] && host.routes.map(\.type) == [type])
 }
@@ -543,7 +541,6 @@ func storyboardFonts() throws -> Fonts {
   try rest("home")
   #expect(item("docs") != nil && item("a.txt") != nil)
   click(r, try #require(item("docs")))
-  await r.settle()
   #expect(host.opened == ["home/docs"])
   // New ▸ Letter.md: a copy here, its attributes with it, being renamed.
   r.frame(FrameInput())
@@ -551,7 +548,6 @@ func storyboardFonts() throws -> Fonts {
   try rest("New")
   #expect(item("New folder") != nil && item("New query") != nil)
   click(r, try #require(item("Letter.md")))
-  await r.settle()
   let made = try #require(w.folder.entry(named: "Letter.md"))
   #expect(w.renaming == made.node)
   #expect(try v.attribute("home/Letter.md", "Mail:Draft") == .bool(true))
