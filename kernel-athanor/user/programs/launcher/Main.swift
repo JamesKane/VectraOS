@@ -16,7 +16,7 @@ import Sys
 import Directives
 import IPC
 import Node
-import PCI
+import DevMgrPCI
 import Loader
 
 let known: [StaticString] = ["service", "program", "arg", "export", "mount", "authority", "stack", "restart", "bootfs", "log", "until", "app", "priority", "device", "framebuffer"]

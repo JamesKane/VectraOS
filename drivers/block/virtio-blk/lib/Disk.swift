@@ -38,10 +38,10 @@ import Virtio
   /// Kept: the rings and the slots live as long as it does.
   let memory: DMAMemory
   let lock = Lock()
-  /// The slots' memory, here and as the device reaches it: each slot the
-  /// header (16 bytes), the status (1) at 16, and the chunk at 32.
-  let slotsAddress: UInt
-  let slotsBus: UInt64
+  /// Each slot's memory, an allocation of its own, here and as the device
+  /// reaches it: the header (16 bytes), the status (1) at 16, and the chunk
+  /// at 32.
+  let slots: [(address: UInt, bus: UInt64)]
   let slotCount: Int
   var freeSlots: [Int]
   /// What each slot carries, while it is under way.
@@ -95,20 +95,20 @@ import Virtio
     let made = try device.makeQueue(0, size: size, memory: memory, vector: vector)
     queue = made.queue
     slotCount = min(size / 3, 16)
-    let stride = Self.slotHeader + Self.chunk
-    let region = try unsafe memory.allocate(bytes: slotCount * stride)
-    slotsAddress = unsafe UInt(bitPattern: region.pointer)
-    slotsBus = unsafe region.bus
+    var slots: [(address: UInt, bus: UInt64)] = []
+    for _ in 0..<slotCount {
+      let region = try unsafe memory.allocate(bytes: Self.slotHeader + Self.chunk)
+      slots.append(unsafe (UInt(bitPattern: region.pointer), region.bus))
+    }
+    self.slots = slots
     freeSlots = (0..<slotCount).reversed().map { $0 }
     under = [Piece?](repeating: nil, count: slotCount)
     notifyAt = made.notify * Int(multiplier)
     device.set(status: device.status | DeviceStatus.driverOK)
   }
 
-  var stride: Int { Self.slotHeader + Self.chunk }
-
   func slot(_ i: Int) -> UnsafeMutableRawPointer {
-    unsafe UnsafeMutableRawPointer(bitPattern: slotsAddress + UInt(i * stride))!
+    unsafe UnsafeMutableRawPointer(bitPattern: slots[i].address)!
   }
 
   // MARK: Disk
@@ -138,7 +138,7 @@ import Virtio
   /// The request waits.
   public func reset() {
     let n = lock.withLock { under.reduce(0) { $0 + ($1 == nil ? 0 : 1) } }
-    print("virtio-blk: a request unanswered past its deadline, \(n) under way: the device is not reset")
+    Log.warning("virtio-blk: a request unanswered past its deadline, \(n) under way: the device is not reset")
   }
 
   /// FLUSH if the device keeps a write cache (§5.2.6.2): it makes durable
@@ -159,7 +159,7 @@ import Virtio
 
   func submit(_ piece: Piece, in i: Int) {
     let s = unsafe slot(i)
-    let bus = slotsBus + UInt64(i * stride)
+    let bus = slots[i].bus
     let header = Block.header(type: piece.type, sector: piece.sector)
     unsafe header.withUnsafeBytes { unsafe s.copyMemory(from: $0.baseAddress!, byteCount: 16) }
     unsafe s.storeBytes(of: UInt8(0xFF), toByteOffset: 16, as: UInt8.self)
@@ -190,9 +190,7 @@ import Virtio
     var ended: [Request] = []
     lock.withLock {
       for c in queue.completed() {
-        guard c.address >= slotsBus, (c.address - slotsBus) / UInt64(stride) < UInt64(slotCount) else { continue }
-        let i = Int((c.address - slotsBus) / UInt64(stride))
-        guard let piece = under[i] else { continue }
+        guard let i = slots.firstIndex(where: { $0.bus == c.address }), let piece = under[i] else { continue }
         under[i] = nil
         let s = unsafe slot(i)
         var status = unsafe s.load(fromByteOffset: 16, as: UInt8.self)

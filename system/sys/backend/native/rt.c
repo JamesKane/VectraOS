@@ -37,7 +37,7 @@ unsigned long ath_counter(void) {
 static unsigned long boot_heap[16384];
 unsigned long ath_boot_heap(void) { return (unsigned long)boot_heap; }
 
-// Device registers and DMA ordering (system/sys/api/Hardware.swift, user/pci): one access of the register's own width, which Swift cannot promise,
+// Device registers and DMA ordering (system/sys/api/Hardware.swift, drivers/devmgr/pci): one access of the register's own width, which Swift cannot promise,
 // and a full fence between a ring's entry and the index that publishes it.
 unsigned long ath_mmio_read(unsigned long a, unsigned width) {
     switch (width) {

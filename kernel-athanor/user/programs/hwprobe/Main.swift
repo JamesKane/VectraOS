@@ -3,7 +3,7 @@
 // the liveness check). A machine without edu (not QEMU) skips the checks, saying so. Before them it says how each SMMUv3 the IORT names was
 // left by firmware (CR0, GBPA and, for each NVMe controller, its stream table entry), read only. It holds the root lease: it tests the
 // lease's own operations (ath-lease(2)), as no driver may.
-import PCI
+import DevMgrPCI
 import Sys
 
 func hex(_ v: UInt64) -> String { String(v, radix: 16) }

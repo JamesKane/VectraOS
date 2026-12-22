@@ -8,7 +8,7 @@
 // Before the launcher, it is the probes' bus manager (pci(3)): each driver probe is handed its devices alone, and its grant is ended when it
 // ends; only hwprobe, the test of the lease operations themselves, is given the hardware authority.
 
-import PCI
+import DevMgrPCI
 import Sys
 
 enum Step { static let ok: UInt64 = 0 }

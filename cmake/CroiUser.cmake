@@ -476,7 +476,9 @@ function(croi_user_sys)
   set(_fdt ${PROJECT_SOURCE_DIR}/lib/fdt/Fdt/Fdt.swift ${PROJECT_SOURCE_DIR}/lib/fdt/Fdt/FdtWriter.swift)
   file(GLOB _dtbus CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/drivers/bus/dt/lib/*.swift)
   # The driver host's library and devmgr's (drivers/host, drivers/devmgr/lib, D74).
-  file(GLOB _driver_host CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/drivers/host/*.swift)
+  file(GLOB _driver_host CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/drivers/host/*.swift
+       ${PROJECT_SOURCE_DIR}/drivers/host/croi/*.swift)
+  list(FILTER _driver_host EXCLUDE REGEX "drivers/host/(Device|DMA)[.]swift$") # Athanor's
   file(GLOB _devmgr CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/drivers/devmgr/lib/*.swift)
   # virtio and the input class (drivers/virtio/lib, drivers/input/lib, D74).
   file(GLOB _virtio CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/drivers/virtio/lib/*.swift)

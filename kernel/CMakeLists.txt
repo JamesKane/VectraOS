@@ -500,7 +500,8 @@ add_custom_target(hot10k DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/libhot10k.so)
 set(_sdk_test ${CMAKE_CURRENT_BINARY_DIR}/sdktest.elf)
 croi_user_program(${_sdk_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/sdk/tests/native/Main.swift)
 set(_virtio_input ${CMAKE_CURRENT_BINARY_DIR}/virtioinput.elf)
-croi_user_program(${_virtio_input} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/input/virtio-input/Main.swift)
+croi_user_program(${_virtio_input} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/input/virtio-input/Main.swift
+                  ${PROJECT_SOURCE_DIR}/drivers/input/virtio-input/lib/VirtioInput.swift)
 # bin/virtio-blk (D106): the block class over virtio-blk, sd(3)'s directory.
 # virtio-gpu (D120): the display class over virtio's 2D commands.
 set(_virtio_gpu ${CMAKE_CURRENT_BINARY_DIR}/virtiogpu.elf)

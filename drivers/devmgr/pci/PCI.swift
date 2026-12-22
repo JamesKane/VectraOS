@@ -1,9 +1,10 @@
-// [BM] PCI on Athanor: the functions the firmware's ECAM reaches (every allocation of the MCFG table, and the buses behind bridges: Ecam.swift),
-// read through Windows of the root lease; a function's BARs (sized, then mapped as Device memory), its capability list, and the interrupt it
-// raises. The firmware has placed the BARs and numbered the buses; nothing here moves one. Only the bus manager walks the bus with the root
-// lease (BusManager.swift); a driver's PCIBus holds only the functions it was handed (`init(granted:)`), each through its own Windows.
+// SPDX-License-Identifier: BSD-3-Clause
+
+// [BM] The PCI bus as its manager has it: the functions the firmware's ECAM reaches (every allocation of the MCFG table, and the buses behind
+// bridges: Ecam.swift), read through Windows of the root lease; a function's BARs (sized, then mapped as Device memory), its capability list,
+// and the interrupt it raises. The firmware has placed the BARs and numbered the buses; nothing here moves one. A driver has no bus: it holds
+// the functions it was handed (BusManager.swift) as the driver host's `DeviceResources` (drivers/host).
 import Sys
-import Virtio
 
 public struct PCIFunction {
     public var segment: UInt64, bus: UInt64
@@ -12,7 +13,7 @@ public struct PCIFunction {
     public var vendor: UInt16, device: UInt16
     public var classCode: UInt32                               // class, subclass, program interface
     public var header: UInt64                                  // the header type without the multi-function bit: 0 a device, 1 a bridge
-    public var physical: UInt64 = 0                            // where its configuration space is (the bus manager's; 0 in a driver)
+    public var physical: UInt64 = 0                            // where its configuration space is
 
     public func read(_ offset: Int, width: Int) -> UInt64 { mmioRead(config + UInt64(offset), width: width) }
     public func write(_ offset: Int, width: Int, _ value: UInt64) { mmioWrite(config + UInt64(offset), width: width, value) }
@@ -25,21 +26,16 @@ public struct PCIFunction {
 }
 
 public final class PCIBus {
-    /// The lease the bus is read through (the root lease, the bus manager's); 0 for a driver's bus of granted functions.
+    /// The lease the bus is read through: the root lease.
     let lease: UInt64
     let ownsLease: Bool
-    /// A granted bus: what was handed over for each function, in `functions`' order.
-    var grants: [GrantedFunction] = []
     /// The firmware's ECAM allocations (MCFG), in table order.
     public private(set) var ranges: [EcamRange] = []
-    public internal(set) var functions: [PCIFunction] = []
+    public private(set) var functions: [PCIFunction] = []
     /// Each function's MSI-X table, mapped by `messageLine`: where `steer` rewrites an entry.
     var msixTables: [(requester: UInt64, table: UInt64)] = []
     /// Why the kernel made no message line at the last `messageLine` that fell back to INTx for that (nil: it was not asked, or it made one).
     public internal(set) var messageRefusal: Status? = nil
-
-    /// A bus with no lease and no functions yet (a driver's, filled from its grant).
-    init(empty: ()) { lease = 0; ownsLease = false }
 
     public convenience init(lease: consuming Handle) throws(Status) { try self.init(leaseRaw: lease.release(), owns: true) }
 
@@ -93,13 +89,11 @@ public final class PCIBus {
     /// The bytes (at most 4 KiB) of the firmware's ACPI table whose signature, read as a little-endian word, is `signature` ("IORT" is
     /// 0x5452_4f49); `invalid` if the XSDT lists none.
     public func acpiTable(_ signature: UInt64) throws(Status) -> [UInt8] {
-        guard lease != 0 else { throw .noRights }
         return try Self.table(raw: lease, rsdp: try Lease.rsdp(), signature)
     }
 
     /// `[physical, physical + length)` mapped here through a window of the root lease (Device memory): the address of `physical`.
     public func window(_ physical: UInt64, _ length: UInt64) throws(Status) -> UInt64 {
-        guard lease != 0 else { throw .noRights }
         return try Self.map(raw: lease, physical, length)
     }
 
@@ -126,14 +120,8 @@ public final class PCIBus {
         throw .invalid
     }
 
-    /// The function's BAR `index`: where the firmware put it and its size, probed with memory decoding off (by the bus manager; a driver's
-    /// bus answers what it was handed, and probes nothing). (0, 0) if unused or I/O.
+    /// The function's BAR `index`: where the firmware put it and its size, probed with memory decoding off. (0, 0) if unused or I/O.
     public func bar(_ f: PCIFunction, _ index: Int) -> (base: UInt64, size: UInt64) {
-        if lease == 0 {
-            guard let g = grant(f) else { return (0, 0) }
-            for b in grants[g].bars where b.index == index { return (b.base, b.size) }
-            return (0, 0)
-        }
         let at = 0x10 + index * 4
         let command = f.read(4, width: 2)
         f.write(4, width: 2, command & ~7)
@@ -160,26 +148,8 @@ public final class PCIBus {
         return at
     }
 
-    /// BAR `index` mapped here, through a window of `lease` (a driver's bus: the BAR's granted window, mapped once).
+    /// BAR `index` mapped here, through a window of `lease`.
     func barAddress(_ f: PCIFunction, _ index: Int, through lease: UInt64) throws(Status) -> UInt64 {
-        if self.lease == 0 {
-            guard let g = grant(f) else { throw .invalid }
-            var k = 0
-            while k < grants[g].bars.count {
-                let b = grants[g].bars[k]
-                if b.index == index {
-                    if b.at == 0 {
-                        let first = b.base & ~4095
-                        let r = sys(Call.vmMap, Process.own, b.window, 0, (b.base + b.size + 4095) & ~4095 - first, 0, Prot.read | Prot.write)
-                        try r.check()
-                        grants[g].bars[k].at = r.r1 + (b.base - first)
-                    }
-                    return grants[g].bars[k].at
-                }
-                k += 1
-            }
-            throw .invalid
-        }
         let (base, size) = bar(f, index)
         guard base != 0, size != 0 else { throw .invalid }
         return try Self.map(raw: lease, base, size)
@@ -197,7 +167,6 @@ public final class PCIBus {
     /// The interrupt the function's INTA pin raises: the controller's input (amd64: the firmware wrote it in the Interrupt Line register;
     /// arm64: QEMU virt swizzles a slot's INTA onto four SPIs from id 35) and how it is signalled.
     public func interrupt(_ f: PCIFunction) -> (number: UInt64, level: Bool, activeLow: Bool) {
-        if lease == 0, let g = grant(f) { return (grants[g].number, true, false) }
         #if arch(arm64)
         return (32 + 3 + f.slot % 4, true, false)
         #else
@@ -206,37 +175,16 @@ public final class PCIBus {
     }
 
     /// A Line on the function's interrupt (the root lease needs MANAGE).
-    /// A driver's bus: the wired Line handed over for the function's interrupt, once for each interrupt (`busy` after, or when another
-    /// program holds it: one Line to an interrupt).
     public func line(_ f: PCIFunction) throws(Status) -> Handle {
         let i = interrupt(f)
-        if lease == 0 {
-            var k = 0
-            while k < grants.count {
-                if grants[k].kind == .wired, grants[k].number == i.number, grants[k].line != 0 {
-                    let raw = grants[k].line
-                    grants[k].line = 0
-                    f.write(4, width: 2, f.read(4, width: 2) & ~0x400)                           // INTx on
-                    return Handle(raw: raw)
-                }
-                k += 1
-            }
-            throw .busy
-        }
         f.write(4, width: 2, f.read(4, width: 2) & ~0x400)                                       // INTx on
         let r = sys(Call.lease, 2, lease, i.number, (i.level ? 1 : 0) | (i.activeLow ? 2 : 0))
         try r.check()
         return Handle(raw: r.r1)
     }
 
-    /// The function's Stream (a driver's bus: the one handed over, once; `busy` after).
+    /// The function's Stream.
     public func stream(_ f: PCIFunction) throws(Status) -> Handle {
-        if lease == 0 {
-            guard let g = grant(f), grants[g].stream != 0 else { throw .busy }
-            let raw = grants[g].stream
-            grants[g].stream = 0
-            return Handle(raw: raw)
-        }
         let r = sys(Call.lease, 5, lease, f.requester)
         try r.check()
         return Handle(raw: r.r1)
@@ -252,21 +200,6 @@ public final class PCIBus {
     /// written into the device's MSI-X table or MSI capability and enabled, and INTx is turned off; the vectors made, each raising its bit
     /// of the line. nil if the function has neither or the kernel makes no message lines here (the caller keeps INTx).
     public func messageLine(_ f: PCIFunction, vectors: Int = 1) throws(Status) -> MessageLine? {
-        if lease == 0 {                                                                           // a driver's: the line handed over, once
-            messageRefusal = nil
-            guard let g = grant(f) else { throw .invalid }
-            let k = grants[g].kind
-            guard k == .msi || k == .msix, grants[g].line != 0 else {
-                if grants[g].refusal != 0 { messageRefusal = Status(rawValue: grants[g].refusal) }
-                return nil
-            }
-            let raw = grants[g].line
-            grants[g].line = 0
-            var out: [Line.Vector] = []
-            var i = 0
-            while i < grants[g].vectors { out.append(Line.Vector(address: 0, data: 0, core: grants[g].core)); i += 1 }
-            return MessageLine(line: Handle(raw: raw), vectors: out)
-        }
         return try messageLine(f, vectors: vectors, lease: lease)
     }
 
@@ -326,7 +259,7 @@ public final class PCIBus {
     @discardableResult
     public func maskVector(_ f: PCIFunction, bit: Int = 0, masked: Bool) throws(Status) -> Bool {
         if let at = capability(f, 0x11), f.read(at + 2, width: 2) & 0x8000 != 0 {
-            let table = msixTable(f, at)
+            let table = msixTable(f)
             guard table != 0, bit >= 0, bit <= Int(f.read(at + 2, width: 2) & 0x7ff) else { throw .invalid }
             let e = table + UInt64(bit * 16), vectorControl = mmioRead32(e + 12)
             mmioWrite32(e + 12, masked ? vectorControl | 1 : vectorControl & ~1)
@@ -352,7 +285,7 @@ public final class PCIBus {
     public func steer(_ f: PCIFunction, _ line: borrowing Handle, bit: Int = 0, core: UInt64) throws(Status) {
         let v = try Line.steer(line, bit: UInt64(bit), core: core)
         if let at = capability(f, 0x11), f.read(at + 2, width: 2) & 0x8000 != 0 {
-            let table = msixTable(f, at)
+            let table = msixTable(f)
             guard table != 0 else { throw .invalid }
             let e = table + UInt64(bit * 16), vectorControl = mmioRead32(e + 12)
             mmioWrite32(e + 12, vectorControl | 1)
@@ -373,29 +306,9 @@ public final class PCIBus {
 }
 
 extension PCIBus {
-    /// Where the function's MSI-X table (its capability at `at`) is mapped here: as `messageLine` recorded it, or (a driver's bus, whose
-    /// table the bus manager wrote) through the granted window of the BAR that holds it. 0 if neither.
-    func msixTable(_ f: PCIFunction, _ at: Int) -> UInt64 {
+    /// Where `messageLine` mapped the function's MSI-X table; 0 if it has none.
+    func msixTable(_ f: PCIFunction) -> UInt64 {
         for t in msixTables where t.requester == f.messageRequester { return t.table }
-        guard lease == 0 else { return 0 }
-        let where_ = f.read(at + 4, width: 4)
-        guard let base = try? barAddress(f, Int(where_ & 7), through: 0) else { return 0 }
-        msixTables.append((f.messageRequester, base + (where_ & ~7)))
-        return base + (where_ & ~7)
+        return 0
     }
-
-    /// The index in `grants` of the function's grant (a driver's bus).
-    func grant(_ f: PCIFunction) -> Int? {
-        var k = 0
-        while k < grants.count { if grants[k].requester == f.messageRequester { return k }; k += 1 }
-        return nil
-    }
-}
-
-/// A BAR's registers as virtio's Window: a base and one access of the width asked.
-public final class BARWindow: Window {
-    let base: UInt64
-    public init(base: UInt64) { self.base = base }
-    public func read(_ offset: Int, width: Int) -> UInt64 { mmioRead(base + UInt64(offset), width: width) }
-    public func write(_ offset: Int, width: Int, _ value: UInt64) { mmioWrite(base + UInt64(offset), width: width, value) }
 }
