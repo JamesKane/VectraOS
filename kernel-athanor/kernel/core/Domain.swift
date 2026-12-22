@@ -24,14 +24,17 @@ enum Domain {
     static func authority(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wAuthority * 8) }
     static func setAuthority(_ rec: UInt64, _ v: UInt64) { Crucible.writeWord(rec + wAuthority * 8, v) }
     /// The fault binding (words 490 to 492; index+1 so zero is none): the endpoint index, its generation, the badge the server sees. Weak: no reference.
+    /// Three words, so read and written under the domain's lock: another domain may bind anew while a thread of this one faults.
     static func faultBinding(_ rec: UInt64) -> (index: UInt64, generation: UInt64, badge: UInt64)? {
+        lock(rec); defer { unlock(rec) }
         let i = Crucible.readWord(rec + 490 * 8)
         return i == 0 ? nil : (i - 1, Crucible.readWord(rec + 491 * 8), Crucible.readWord(rec + 492 * 8))
     }
     static func setFaultBinding(_ rec: UInt64, index: UInt64, generation: UInt64, badge: UInt64) {
+        lock(rec); defer { unlock(rec) }
         Crucible.writeWord(rec + 491 * 8, generation); Crucible.writeWord(rec + 492 * 8, badge); Crucible.writeWord(rec + 490 * 8, index + 1)
     }
-    static func clearFaultBinding(_ rec: UInt64) { Crucible.writeWord(rec + 490 * 8, 0) }
+    static func clearFaultBinding(_ rec: UInt64) { lock(rec); defer { unlock(rec) }; Crucible.writeWord(rec + 490 * 8, 0) }
     /// The lock of the Domain's watcher entries (word 493; the entries are words 496 to 511): held while a watcher is added, dropped or told.
     static func lockWatchers(_ rec: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(rec + 493 * 8)) }
     static func unlockWatchers(_ rec: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(rec + 493 * 8)) }
@@ -140,10 +143,11 @@ enum Domain {
         Crucible.activateBoot()
         lock(rec)                                                            // under its lock: a window's end on another core severs its mappings
         while mappingCount(rec) > 0 { _ = unmapLocked(rec, va: mapping(rec, 0).va, pages: mapping(rec, 0).pages) }
+        let old = root(rec)
+        Crucible.writeWord(rec + wRoot * 8, 0)                               // no `withPage` on another core walks the tables from here
         unlock(rec)
         IoPorts.endDomain(rec)
-        Crucible.destroyRoot(root(rec), release: { FrameTable.free($0) })
-        Crucible.writeWord(rec + wRoot * 8, 0)
+        Crucible.destroyRoot(old, release: { FrameTable.free($0) })
         let table = capTable(rec)
         var s: UInt64 = 0
         while s < CapTable.bumped(table) {
@@ -518,6 +522,22 @@ enum Domain {
     /// A touch of `va` that found no page mapped (or, for a write, a page without write access): makes the page present.
     /// `want` is what the touch needs (`Access(bits: 0)`: nothing, an Eager object being mapped).
     static func touch(_ rec: UInt64, _ va: UInt64, want: Access) -> Touch { lock(rec); defer { unlock(rec) }; return touchLocked(rec, va, want: want) }
+
+    /// Runs `body` with the physical address of `va`, its page made present first if a touch would. `false`: nothing there allows `want`. Under the
+    /// domain's lock, which an unmap and a shrink take before a page's frame can be freed: what `body` reads or writes is the domain's page, not
+    /// one somebody else was given meanwhile. `body` stays inside the page and takes no lock.
+    static func withPage(_ rec: UInt64, _ va: UInt64, want: Access, _ body: (UInt64) -> Void) -> Bool {
+        lock(rec); defer { unlock(rec) }
+        guard root(rec) != 0 else { return false }                                              // reaped
+        var t = Crucible.translate(root(rec), va)
+        if t == nil || t!.access.bits & want.bits != want.bits {
+            guard faultLocked(rec, va & ~(pageBytes - 1), want: want) else { return false }
+            t = Crucible.translate(root(rec), va)
+        }
+        guard let t, t.access.bits & want.bits == want.bits else { return false }
+        body(t.pa)
+        return true
+    }
 
     static func faultLocked(_ rec: UInt64, _ va: UInt64, want: Access) -> Bool {
         if case .filled = touchLocked(rec, va, want: want) { return true }
