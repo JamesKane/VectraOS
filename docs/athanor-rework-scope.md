@@ -881,6 +881,18 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   itself at the 120 s limit. The new lockup detection reported nothing, so a stuck reap on cores 1 to 11 is unlikely. It is being chased. `athanor` must
   be taken to have it: the first hang was on 7a8d6251, which is merged.
 
+- 2026-12-22, 10:47: **LSE measured on the Orange Pi, and left off for now** (b65d3dd4, ns, means; LL/SC four runs, the others two each).
+
+  | Build | call, one core | call, two cores | signal, one core | signal, two cores | thread switch |
+  |---|---|---|---|---|---|
+  | LL/SC, as today and as Croi's kernel | 2842 | 5349 | 3706 | 5308 | 937 |
+  | LSE | 2761 | 5400 | 3586 | 5808 | 900 |
+  | LSE and LDAPR (D53's whole baseline) | 2792 | 5880 | 3553 | 5822 | 900 |
+
+  - LSE gains 3% to 4% on one core and loses 9% on a signal between two. LDAPR adds 9% to a call between cores and gains nothing clear.
+  - Not measured: many cores on one lock, where the workspace's Q16 found the slowest core 4 to 5 times better off with LSE. To be measured before
+    deciding. No planned arm64 board lacks LSE; the owner has no Raspberry Pi and plans none.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
