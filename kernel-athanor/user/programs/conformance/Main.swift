@@ -2,7 +2,7 @@
 // kernel conformance suite for the calls: every handle-taking call refuses a null, a stale and a wrong-kind handle in the order bad handle, no rights,
 // invalid; memory (map, protect, unmap, resize, limits) leaks no frame it can see; endpoints, signals and wait sets poll and time out; address waits
 // refuse a changed word; domains end with their code; a trap is its thread's fault; scheduling contexts are configured, read and bound, and a thread yields; every core that
-// runs threads runs one while as many spinners spin. Nothing here
+// runs threads runs one while a spinner for each core reported spins. Nothing here
 // is timed.
 import Sys
 
@@ -352,10 +352,14 @@ func manyTimedWaits() {
     for h in signals { _ = sys(Call.capClose, h) }
 }
 
-// Every core runs this program's threads: as many spinners as there are cores that run threads, each ending only once every such core's busy time
-// has moved since it began. Together they keep every such core busy until each has run one, so they end; a core that stops running threads leaves
-// them spinning until the boot's limit. A core runs threads if the support page reports it and it has run one before this program checks: with
-// `athanor.cores=N` the others never do (cores(7)), and the boot's own line says whether every core ran threads. Nothing here is timed.
+// Every core runs this program's threads: a spinner for each core the support page reports, each ending only once the busy time of every core that
+// runs threads has moved since it began. Together they keep every such core busy until each has run one, so they end; a core that stops running
+// threads leaves them spinning until the boot's limit. A core runs threads if the support page reports it and it has run one before this program
+// checks: with `athanor.cores=N` the others never do (cores(7)), and the boot's own line says whether every core ran threads.
+// A spinner for each core REPORTED, not for each that runs threads: this thread's own core is one of those, and this thread sleeps while they spin.
+// Its core is then idle, and only a spinner left over, waiting in some core's queue, brings it back to work. With one for each core that runs
+// threads, a spinner that lands on a core not counted leaves none over: this core stays idle, and a spinner that began after this thread's last run
+// waits for its busy time for ever. With one for each core reported there is always one over until this thread sleeps. Nothing here is timed.
 nonisolated(unsafe) var spinnersDone: UInt32 = 0
 nonisolated(unsafe) var spinnersSatisfied: UInt32 = 0
 nonisolated(unsafe) var spinnersStarted: UInt32 = 0xffff_ffff       // set once every spinner has started
@@ -382,12 +386,12 @@ func everyCore() {
     while c < Load.cores { if Load.busyNanoseconds(core: c) != 0 { runningCores |= 1 << UInt64(c); cores += 1 }; c += 1 }
     check(cores >= 1, "the support page reports a core that has run threads", got: UInt64(cores))
     var threads: [UInt64] = []
-    while threads.count < cores {
+    while threads.count < Load.cores {
         let t = startThread(spinUntilEveryCoreRan, 0)
         guard t != 0 else { break }
         threads.append(t)
     }
-    check(threads.count == cores, "a spinner for every core that runs threads", got: UInt64(threads.count))
+    check(threads.count == Load.cores, "a spinner for every core the support page reports", got: UInt64(threads.count))
     _ = ath_xchg32(address(of: &spinnersStarted), UInt32(threads.count))
     while true {
         let done = ath_load32(address(of: &spinnersDone))
