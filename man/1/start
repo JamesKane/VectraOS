@@ -1,7 +1,7 @@
 page start 1
 summary start an app
 names start
-src kernel-athanor/user/programs/commands/Main.swift
+src shell/scripts/start
 keys process service app start launcher
 
 # SYNOPSIS

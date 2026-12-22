@@ -127,6 +127,10 @@ public protocol RcSystem: AnyObject {
   /// The notes that came for rc since it last asked, by the names of
   /// their functions (9front's Signame: sigint, sighup, sigquit ...).
   func takeNotes() -> [String]
+  /// Whether a note came for a fork's note group since it was made (or for
+  /// rc's, while it runs a subshell, which it hasn't taken), which ends it at its next command (9front's fork is a process, whose own
+  /// note it is).
+  var noteCame: Bool { get }
   /// `rfork`'s namespace letters: rc's namespace from now on a copy of
   /// itself (n), or empty (N, `clean`), and sealed (m: nothing mounted
   /// from elsewhere, its programs' too); whether it could.
@@ -155,6 +159,7 @@ extension RcSystem {
   /// with none reads 0 and every command takes no time.
   public var nanoseconds: UInt64 { 0 }
   public func takeNotes() -> [String] { [] }
+  public var noteCame: Bool { false }
   /// A system with nothing a process holds alone is its forks'.
   public func fork() -> RcSystem { self }
   /// A namespace shared with no one is a copy already.
@@ -418,9 +423,12 @@ public final class Rc {
   /// each one's function if rc has it (its status stands); else an
   /// interrupt or quit abandons what an interactive rc is doing, sigwinch
   /// is nothing, and any other ends rc (without sigexit, as Exit does).
-  /// Within a fork they wait for rc.
+  /// Within a fork they wait for rc, and end the fork.
   func notes() throws {
-    guard forked == 0 else { return }
+    guard forked == 0 else {
+      if system.noteCame { throw RcExit(status: "interrupted") }
+      return
+    }
     for note in system.takeNotes() {
       if functions[note] != nil {
         let arguments = variables["*"] ?? []
@@ -1000,7 +1008,11 @@ public final class Rc {
         var io = try redirect(redirs, quiet, opened: &opened)
         let sides = takePipes(&io, &opened)
         trace(argv, io)
-        if let job = system.start(path, argv, fds: io, environment: environmentForStart()) {
+        // Out of rc's note group, as 9front's Xasync forks it: a ^C is the
+        // foreground's.
+        let apart = system.fork()
+        _ = apart.forkNoteGroup()
+        if let job = apart.start(path, argv, fds: io, environment: environmentForStart()) {
           background.append(Closing(job, opened, then: sides))
           variables["apid"] = [String(job.id)]
         } else {
@@ -1010,6 +1022,7 @@ public final class Rc {
       } else {
         // Anything else in a fork, on a thread.
         let child = fork()
+        _ = child.system.forkNoteGroup()
         let work = Unchecked((child, c, quiet))
         if let job = spawn(quiet, {
           let (child, c, fds) = work.value

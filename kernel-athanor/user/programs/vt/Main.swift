@@ -8,6 +8,7 @@
 import IPC
 import Kit
 import KitPlatform
+import Loader
 import Node
 import Sys
 import TerminalApp
@@ -71,6 +72,7 @@ func run(_ started: Startup) throws -> UInt64 {
   guard let image = started.take(HandleType.bootfs) else { return 0xe001 }
   let imageRaw = image.release()
   let bootfs = try Bootfs.map(imageRaw, me: Process.own)
+  let code = try SharedCode(image: imageRaw)
   let ns = Namespace.process ?? Namespace()
   // What rc gets: all of it but the windows, which are vt's own.
   let theirs = try? ns.clone()
@@ -108,12 +110,20 @@ func run(_ started: Startup) throws -> UInt64 {
   let termRaw = ends.a.release()
   _ = try Thread.spawn {
     do throws(Status) {
-      let child = try Spawn.load(bootfs, "athanor/rc", me: Process.own, sched: Process.sched, authority: 3)
+      let child: Spawned
+      do throws(LoadFailure) {
+        child = try Program.load(bootfs, "bin/rc", shared: code, me: Process.own, sched: Process.sched, authority: 3, stackPages: 4)
+      } catch { throw error.status }
       var block = StartupBuilder()
       block.args = programArgs
       block.add(HandleType.bootfs, raw: try child.give(imageRaw, rights: (1 << 8) | Rights.grant.bits))
-      if let theirs { do throws(NamespaceError) { try block.mount(theirs, in: child) } catch { Log.write("athanor: vt: a mount can't be passed on: " + error.text + "\n") } }
-      try block.mount("/mnt/term", Handle(raw: termRaw), in: child)
+      if let theirs {
+        do throws(NamespaceError) {
+          try theirs.mount(Handle(raw: termRaw), at: "/mnt/term")
+          try theirs.bind("/mnt/term/dev/cons", at: "/dev/cons")
+          try block.mount(theirs, in: child)
+        } catch { Log.write("athanor: vt: a mount can't be passed on: " + error.text + "\n") }
+      }
       try child.start(block)
       _ = child.exitCode()
     } catch {

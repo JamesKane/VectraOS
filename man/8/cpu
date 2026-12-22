@@ -20,18 +20,18 @@ On a machine without one it prints `athanor: linkd: no /dev/serial0, no link` an
 A session begins with the command record the terminal sends, `size[4] command[size]` (little-endian): the command for `rc -c`, or empty for an interactive rc.
 The connection then carries 9P2000 the other way: the terminal serves its tree and `linkd` is its client, and serves that tree to rc as the node `/mnt/term`, as Plan 9's cpu does with exportfs.
 
-rc starts in a domain of its own with `linkd`'s mounts (below) and the terminal's tree at `/mnt/term`.
-When rc ends, `linkd` writes how it ended to the terminal's `dev/exit` (empty for success, else `rc exit` and the code), which ends the session, and waits for the next.
+rc starts in a domain of its own with `linkd`'s mounts (below) the terminal's tree at `/mnt/term`, and its `dev/cons` at `/dev/cons`, which rc takes as its terminal; its environment is a new, empty one.
+When rc ends, `linkd` writes how it ended to the terminal's `dev/exit` (rc's exit string, empty for success; `rc exit` and the code if it failed and said nothing), which ends the session, and waits for the next.
 With a number as its argument it serves that many sessions and then ends; without, it serves sessions for ever, one after another.
 The link carries many 9P requests at once, each answered by its tag: a read of the terminal's `dev/cons` or `dev/cpunote` waits for as long as the terminal has nothing to say, and the files of `/mnt/term` stay served meanwhile.
 A program that moves a long file of `/mnt/term` attaches a ring to it (node(5)), and `linkd` serves the ring as 9P: the reads found ready together go as Treads one after another, up to 32 in flight at once, each answered whatever the order of the replies; the writes go one after another in the order they came, each waiting for its Rwrite.
 `cksum`, `cp` and the other commands that read a whole file do this for a file longer than one message, `cat` and any reader of a descriptor once it has read two messages' worth in order, and `cp` and any whole-file write for a file longer than two messages; control stays on messages, and a terminal file whose reads wait (`dev/cons`, `dev/cpunote`) takes no ring.
 When rc ends, what still waits is flushed (Tflush) and the session ends.
-Each step is a line of the log, `athanor: linkd:` and the command, `the terminal's tree is attached`, `rc ended with` the code and `session ended`.
+Each step is a line of the log, `athanor: linkd:` and the command, `the terminal's tree is attached`, `rc ended with` its exit string in quotes and `session ended`.
 
 # FILES
 
-`linkd`'s manifest mounts `/data` (taisced(4)), `/dev` (devmgr(8)), `/bootfs` (bootfsd(4)), `/mnt/console` (console(4)), `/svc/launcher` and `/svc/machine` (launcher(4)), and rc has the same.
+`linkd`'s manifest mounts `/data` (taisced(4)), `/dev` (devmgr(8)), `/bootfs` (bootfsd(4)), `/bin` (the boot image's), `/dev/kprint` (console(4)), `/svc/launcher` and `/svc/machine` (launcher(4)), and rc has the same.
 
 # SEE ALSO
 

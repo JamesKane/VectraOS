@@ -1,7 +1,7 @@
 page log 1
 summary the system's log, as it comes
 names log
-src kernel-athanor/user/programs/commands/Main.swift kernel-athanor/user/programs/console/Main.swift
+src shell/scripts/log kernel-athanor/user/programs/console/Main.swift
 keys log kprint follow kernel messages
 
 # SYNOPSIS
@@ -16,7 +16,7 @@ log [-f]
 It starts from the oldest line console(4) keeps, the last 64 KiB, and then prints each record as it comes, until it is interrupted.
 `-f` is accepted and changes nothing: the log always follows.
 
-It reads `kprint` in the console's tree (console(4)), which a manifest mounts at `/mnt/console`.
+It reads `/dev/kprint`, where a manifest mounts `kprint` of the console's tree (console(4)).
 
 # EXAMPLES
 
@@ -28,7 +28,7 @@ In a cpu session, the node's log on the dev machine's terminal; ^C ends it:
 
 # FILES
 
-: `/mnt/console/kprint`
+: `/dev/kprint`
   The log as text, console(4)'s `kprint`.
 
 # SEE ALSO

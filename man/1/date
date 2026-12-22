@@ -1,6 +1,6 @@
 page date 1
 summary print the date and time, UTC
-src kernel-athanor/user/programs/commands/Main.swift
+src shell/commands/lib/Commands.swift
 keys date time clock utc seconds epoch
 
 # SYNOPSIS
@@ -19,7 +19,7 @@ A machine whose firmware has no clock counts from 1970 as its boot, and says so 
 
 ```rc
 % date
-2026-12-19 14:03:09 UTC
+2026-12-19 14:09:49 UTC
 % date -n
 1797689389
 ```

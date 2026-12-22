@@ -92,7 +92,10 @@ final class Standard: RcStream {
     {
       // No stdio, and a /dev/cons: its terminal for 0 to 2, as Plan 9's
       // init opens #c/cons (Terminal.swift).
-      Terminal.current = Terminal(cons: input)
+      guard let terminal = try? Terminal(cons: input) else { Process.fail("rc: no threads to read its terminal on") }
+      Terminal.current = terminal
+      // A cpu session's terminal posts notes, ^C's among them.
+      if let ns = FDIO.namespace { _ = NoteQueue.shared.listen(ns) }
       let screen = FileStream(output, reads: false)
       (fds[1], fds[2]) = (screen, screen)
     }

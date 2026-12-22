@@ -62,5 +62,3 @@ The exit string is `errors` if a <file> couldn't be listed, each one reported, s
 # BUGS
 
 Files have no modes, owners or devices: `-l` shows every directory as `d-rwxr-xr-x` and every file as `--rw-r--r--`, the device as `M 0` and the owner and group as `none`, and `-m` shows `[none]`.
-
-On this system `ls` lists names sorted, one a line; its only flag is `-l`, which puts `d` or `-` before each name. It takes no modes, owners, sizes or times.

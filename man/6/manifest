@@ -27,7 +27,7 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
 : `service`
   The service's name, one word, unique among the manifests.
 : `program`
-  What runs: bootfs's `bin/<name>`, or the file itself where the name has a `/` (`athanor/rc`); for an app on the volume, its directory's `bin/<name>`, which must be marked `Program:Executable` (launcher(8)).
+  What runs: bootfs's `bin/<name>`, or the file itself where the name has a `/` (`athanor/linkd`); for an app on the volume, its directory's `bin/<name>`, which must be marked `Program:Executable` (launcher(8)).
 : `arg`
   Arguments for the program, in order; each `arg` line adds its words.
 : `env`

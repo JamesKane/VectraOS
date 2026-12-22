@@ -1,0 +1,9 @@
+#!/bin/rc
+# start SERVICE ... (start(1)): each an app started, by the launcher's ctl.
+if (~ $#* 0) {
+	echo 'usage: start service ...' >[1=2]
+	exit usage
+}
+failed=()
+for (s) echo start $s >/svc/launcher/ctl || failed=$s
+if (! ~ $#failed 0) exit $failed
