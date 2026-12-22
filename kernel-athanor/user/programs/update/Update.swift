@@ -26,22 +26,7 @@ struct Failure: Error {
   init(_ text: String) { self.text = text }
 }
 
-/// What a line is said through: the cpu session's terminal (`/mnt/term/dev/cons`), if the program has one, else the system log.
-nonisolated(unsafe) var sayThrough: Namespace? = nil
-
-func say(_ text: String) {
-  let bytes = Array(("update: " + text + "\n").utf8)
-  if let ns = sayThrough, var c = try? ns.open("/mnt/term/dev/cons") {
-    var at = 0
-    while at < bytes.count {
-      let n = min(bytes.count - at, NodeIPC.maxIO)
-      guard (try? c.write(offset: 0, Array(bytes[at..<(at + n)]))) != nil else { Log.write(String(decoding: bytes, as: UTF8.self)); return }
-      at += n
-    }
-    return
-  }
-  Log.write(String(decoding: bytes, as: UTF8.self))
-}
+func say(_ text: String) { print("update: " + text) }
 
 let usage = "usage: update [--esp DIR] [--status FILE] [--in-place] [--no-slot] [--tries N] kernel|bootfs|cmdline|loader=SOURCE ... | update --commit [--if-trial] | --rollback | --slots"
 

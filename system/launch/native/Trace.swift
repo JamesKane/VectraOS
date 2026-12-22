@@ -54,7 +54,9 @@ extension Launcher {
     /// `start [hz N] [pages N]`, `stop`.
     func traceControl(_ text: String) throws(NodeError) {
         let trace = backing.sampler
-        let words = Directives.words(Array(text.utf8))
+        var bytes = Array(text.utf8)
+        if bytes.last == 0x0A { bytes.removeLast() }                                  // echo's
+        let words = Directives.words(bytes)
         guard let first = words.first else { throw NodeError.invalid }
         let sampler: UInt64
         if `is`(first, "stop") {

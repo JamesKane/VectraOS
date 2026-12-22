@@ -6,9 +6,11 @@ stack 128
 arg 2
 until
 programs
+use env
 mount /data fs/volume create
 mount /dev devmgr/dev
 mount /bootfs bootfs
-mount /mnt/console console
+mount /bin bootfs/bin
+mount /dev/kprint console/kprint
 launcher
 machine

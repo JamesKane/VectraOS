@@ -81,12 +81,15 @@ extension Core {
             let rec = Arena.data(Self.arena(.line), entry.index)
             #expect(Signals.bits(rec) == 0)
             Crucible.hostCore = 2
+            Crucible.lineMasks = []
             Lines.fire(key: key)
             Crucible.hostCore = 0
+            #expect(Crucible.lineMasks.count == 1 && Crucible.lineMasks[0].number == 40 && Crucible.lineMasks[0].masked)     // masked by the time it is ended
             #expect(Signals.bits(rec) == 1)
             let info = Self.call(.lease, 4, l.r1)
             #expect(info.status == .ok && info.r2 == 1 && info.r3 == 40 | 2 << 32)                  // the number, and the core that took it
             #expect(Self.call(.lease, 3, l.r1).status == .ok && Signals.bits(rec) == 0)
+            #expect(Crucible.lineMasks.count == 2 && !Crucible.lineMasks[1].masked)                     // on again only once it is acknowledged
             Arena.destroy(Self.arena(.line), entry.index, generation: entry.objectGeneration)                                         // the object ends (its domain ended)
             #expect(Lines.key(forNumber: 40) == nil)                                            // the number is free again
             Lines.fire(key: key)                                                                // a late interrupt reaches nothing

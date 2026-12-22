@@ -183,21 +183,19 @@ if(ATHANOR_QEMU)
   endforeach()
 endif()
 
-# The stdio variant: rc (shell/rc) running a script of redirections and pipelines with programs of its own, and FDIO's C names over a tree
+# The stdio variant: rc running a script of redirections and pipelines with programs of its own, and FDIO's C names over a tree
 # (system/fdio's fdio-test), over the boot image's files and a directory to write in alone.
-set(_rc ${_repo}/shell/rc)
-croi_user_program(${_programs}/rc PIE SYS IPC UNMARKED STACK 1048576 SWIFT ${_rc}/Main.swift ${_rc}/native/System.swift ${_rc}/native/Terminal.swift)
 croi_user_program(${_programs}/rctools PIE SYS IPC SWIFT ${_suites}/RcTools.swift)
 croi_user_program(${_programs}/t-cwd PIE SOURCES ${_repo}/user/test/rc/cwd.c)
 croi_user_program(${_programs}/fdio-test PIE SYS IPC UNMARKED SWIFT ${_repo}/system/fdio/tests/native/Main.swift)
 set(ATHANOR_STDIO_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
 list(FILTER ATHANOR_STDIO_ENTRIES EXCLUDE REGEX "^etc/manifests/|^etc/rc/|^lib/(fonts|theme)/")
-list(APPEND ATHANOR_STDIO_ENTRIES bin/rc=${_programs}/rc bin/fdio-test=${_programs}/fdio-test bin/t-cwd=${_programs}/t-cwd etc/rc/stdio=${_repo}/user/test/rc/stdio.rc
+list(APPEND ATHANOR_STDIO_ENTRIES bin/fdio-test=${_programs}/fdio-test bin/t-cwd=${_programs}/t-cwd etc/rc/stdio=${_repo}/user/test/rc/stdio.rc
      etc/manifests/bootfs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/bootfs)
 foreach(_t cat upper count one yes three turns err code says mkdir rm tree)
   list(APPEND ATHANOR_STDIO_ENTRIES bin/t-${_t}=${_programs}/rctools)
 endforeach()
-set(_stdio_files ${_programs}/rc ${_programs}/rctools ${_programs}/t-cwd ${_programs}/fdio-test ${_repo}/user/test/rc/stdio.rc)
+set(_stdio_files ${_programs}/rctools ${_programs}/t-cwd ${_programs}/fdio-test ${_repo}/user/test/rc/stdio.rc)
 foreach(_m t-tree rc-test fdio-test)
   list(APPEND ATHANOR_STDIO_ENTRIES etc/manifests/${_m}.manifest=${_manifests}/${_m})
   list(APPEND _stdio_files ${_manifests}/${_m})

@@ -1,0 +1,3 @@
+#!/bin/rc
+# ps (ps(1)): the services, from the launcher's status.
+cat /svc/launcher/status

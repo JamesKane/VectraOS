@@ -48,7 +48,7 @@ public enum Commands {
   }
 
   public static let names = ["ls", "cat", "mkdir", "rm", "mv", "cp", "touch", "man", "lookman", "sig", "ps", "kill",
-                              "sleep", "plumb", "dd"]
+                              "sleep", "plumb", "dd", "cksum", "date"]
 
   /// Runs command `name` with `args` from directory `pwd`: its exit string.
   public static func run(_ name: String, _ args: [String], pwd: String, in ns: Namespace, _ io: IO) -> String {
@@ -69,6 +69,8 @@ public enum Commands {
     case "sleep": return c.sleep(args)
     case "plumb": return c.plumb(args)
     case "dd": return c.dd(args)
+    case "cksum": return c.cksum(args)
+    case "date": return c.date(args)
     default:
       io.err(name + ": not a command")
       return "not a command"
@@ -132,6 +134,45 @@ public enum Commands {
       return date + " " + y
     }
     return date + " " + two(rest / 3600, "0") + ":" + two(rest % 3600 / 60, "0")
+  }
+
+  /// `seconds` since 1970 as `2026-12-19 14:03:09 UTC`.
+  public static func dateText(_ seconds: Int64) -> String {
+    let (year, month, day, rest) = civil(seconds)
+    func two(_ v: Int64) -> String { v < 10 ? "0" + String(v) : String(v) }
+    return String(year) + "-" + two(month) + "-" + two(day) + " " + two(rest / 3600) + ":" + two(rest / 60 % 60) + ":"
+      + two(rest % 60) + " UTC"
+  }
+
+  /// POSIX cksum's CRC: the polynomial 0x04C11DB7 over the bytes, then
+  /// their count's, low first, and the complement.
+  public struct CRC {
+    let table: [UInt32]
+    var c: UInt32 = 0
+
+    public init() {
+      var table = [UInt32](repeating: 0, count: 256)
+      for i in 0..<256 {
+        var c = UInt32(i) << 24
+        for _ in 0..<8 { c = c & 0x8000_0000 != 0 ? (c << 1) ^ 0x04C1_1DB7 : c << 1 }
+        table[i] = c
+      }
+      self.table = table
+    }
+
+    mutating func add(_ b: UInt8) { c = (c << 8) ^ table[Int((c >> 24) ^ UInt32(b))] }
+    public mutating func add(_ bytes: [UInt8]) { for b in bytes { add(b) } }
+
+    /// The sum of what was added, `size` bytes in all.
+    public func value(_ size: UInt64) -> UInt32 {
+      var end = self
+      var n = size
+      while n != 0 {
+        end.add(UInt8(truncatingIfNeeded: n))
+        n >>= 8
+      }
+      return ~end.c
+    }
   }
 
   static func seconds(_ ns: Int64) -> Int64 { ns >= 0 ? ns / 1_000_000_000 : (ns - 999_999_999) / 1_000_000_000 }
@@ -254,10 +295,11 @@ struct Command {
   }
 
   /// Plan 9's create(path, OWRITE): a file there already is cut to
-  /// nothing and kept; else a new one.
+  /// nothing (unless it is empty: a device's file may have no length to
+  /// set) and kept; else a new one.
   func create(_ path: String) throws(NamespaceError) -> NodeIPC.NodeClient {
     if let s = try? stat(path), s.qid.kind == .file {
-      try ns.wstat(at(path), NodeIPC.Wstat(size: 0))
+      if s.size > 0 { try ns.wstat(at(path), NodeIPC.Wstat(size: 0)) }
       return try ns.open(at(path))
     }
     return try ns.create(at(path), kind: .file)
@@ -1029,6 +1071,43 @@ struct Command {
       }
     }
     Sys.sleep(until: Clock.monotonic() + whole * 1_000_000_000 + fraction)
+    return ""
+  }
+
+  /// cksum(1): POSIX cksum's `CRC SIZE FILE` for each file, read a chunk
+  /// at a time; a name that can't be read is said and the others still summed.
+  func cksum(_ args: [String]) -> String {
+    guard !args.isEmpty else { return usage(Usage.cksum) }
+    var failed = false
+    for f in args {
+      var sum = Commands.CRC(), size: UInt64 = 0
+      do throws(NamespaceError) {
+        var file = NodeFile(try ns.open(at(f)))
+        do throws(NodeIPC.NodeClient.Failure) {
+          while true {
+            let chunk = try file.read(offset: size, max: NodeFile.preferredIO)
+            if chunk.isEmpty { break }
+            sum.add(chunk)
+            size += UInt64(chunk.count)
+          }
+        } catch { throw NamespaceError(error) }
+      } catch {
+        complain("cksum: \(f): " + Commands.why(error, f))
+        failed = true
+        continue
+      }
+      io.out(Array("\(sum.value(size)) \(size) \(f)\n".utf8))
+    }
+    return failed ? "errors" : ""
+  }
+
+  /// date(1): the time, UTC, as `2026-12-19 14:03:09 UTC`, or with -n the
+  /// seconds since 1970.
+  func date(_ args: [String]) -> String {
+    let a = Flags(args)
+    guard a.unknown("n") == nil, a.rest.isEmpty else { return usage(Usage.date) }
+    let now = Commands.seconds(Clock.realtime())
+    io.out(Array(((a.has("n") ? String(now) : Commands.dateText(now)) + "\n").utf8))
     return ""
   }
 

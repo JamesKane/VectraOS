@@ -1,19 +1,23 @@
 #!/bin/rc
-# warmboot KERNEL BOOTFS [OPTION ...] (reboot(8)): the machine handed to
-# another kernel and bootfs without the firmware, through devmgr's
-# /dev/warm and /dev/reboot (D101); the options, if any, its command line
-# (none: this boot's). It says when the copies are done and it hands
-# over, and if the kernel refuses, which vx remote boot waits for.
-if (~ $#* 0 1) {
-	echo 'usage: warmboot kernel bootfs [option ...]' >[1=2]
+# warmboot [KERNEL BOOTFS [OPTION ...]] (reboot(8)): the machine handed to
+# another kernel and bootfs without the firmware, through the launcher's
+# machine tree; `-` or nothing for either is this boot image's own. The
+# options, if any, are the new boot's command line. It says when the copies
+# are done and it hands over, which vx remote boot waits for.
+if (~ $#* 1) {
+	echo 'usage: warmboot [kernel bootfs [option ...]]' >[1=2]
 	exit usage
 }
-cp $1 /dev/warm/kernel || exit copy
-cp $2 /dev/warm/bootfs || exit copy
-shift 2
-echo -n $* >/dev/warm/cmdline
+kernel=- bootfs=-
+if (! ~ $#* 0) {
+	kernel=$1
+	bootfs=$2
+	shift 2
+}
+if (! ~ $kernel -) cp $kernel /svc/machine/warm/kernel || exit copy
+if (! ~ $bootfs -) cp $bootfs /svc/machine/warm/bootfs || exit copy
 echo 'warmboot: handing over'
-if (! echo warmboot >/dev/reboot) {
+echo warmboot $* >/svc/machine/ctl || {
 	echo 'warmboot: refused'
 	exit refused
 }

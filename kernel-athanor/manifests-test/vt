@@ -7,6 +7,7 @@ programs
 mount /svc/windows radharc
 mount /data fs/volume create
 mount /bootfs bootfs
+mount /bin bootfs/bin
 launcher
 machine
 mount /svc/plumber plumber

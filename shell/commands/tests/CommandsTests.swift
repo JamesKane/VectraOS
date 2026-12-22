@@ -21,6 +21,11 @@ final class Sent: @unchecked Sendable {
   var messages: [String] = []
 }
 
+/// What a device's file was written.
+final class Received: @unchecked Sendable {
+  var bytes: [UInt8] = []
+}
+
 final class Rig: @unchecked Sendable {
   let dispatcher: IPCDispatcher
   let tree: NodeTree
@@ -171,6 +176,13 @@ func text(_ r: Commands.Result) -> String { String(decoding: r.output, as: UTF8.
   #expect(rig.run("touch", "-t", "1000", "box/copy").status == "")
   #expect(rig.run("cp", "-x", "box/copy", "box/kept").status == "")
   #expect(try rig.stat("/t/box/kept").modified == 1000 * 1_000_000_000)
+  // Onto an empty device, whose length can't be set: written; once it has
+  // a length, it can't be cut to nothing.
+  let device = Received()
+  rig.tree.device("slot", size: { UInt64(device.bytes.count) }, read: { (_, _) throws(NodeError) in [] },
+                  write: { (_, data) throws(NodeError) in device.bytes += data })
+  #expect(rig.run("cp", "data/hello", "slot").status == "" && device.bytes == Array("hello\n".utf8))
+  #expect(rig.run("cp", "data/hello", "slot").errors == ["cp: can't create slot: permission denied"])
   let dir = rig.run("cp", "box", "data/x")
   #expect(dir.errors == ["cp: box is a directory"] && dir.status == "errors")
   #expect(rig.run("cp", "box/copy", "box/copy").errors == ["cp: box/copy and box/copy are the same file"])
@@ -336,4 +348,27 @@ func text(_ r: Commands.Result) -> String { String(decoding: r.output, as: UTF8.
   #expect(rig.run("dd", "-if", "nope").status == "open")
   #expect(rig.run("dd", "oops").status == "usage")
   #expect(Commands.ddNumber("2*4k") == 8192 && Commands.ddNumber("1b") == 512 && Commands.ddNumber("3m") == 3 << 20)
+}
+
+@Test func cksumIsPosix() throws {
+  let rig = try Rig()
+  // The host's: `printf 'hello\n' | cksum`, `printf 123456789 | cksum`.
+  let r = rig.run("cksum", "data/hello", "none")
+  #expect(r.output == Array("3015617425 6 data/hello\n".utf8))
+  #expect(r.errors == ["cksum: none: file does not exist: 'none'"])
+  #expect(r.status == "errors")
+  var sum = Commands.CRC()
+  sum.add(Array("1234".utf8))
+  sum.add(Array("56789".utf8))
+  #expect(sum.value(9) == 930_766_865)
+  #expect(rig.run("cksum").status == "usage")
+}
+
+@Test func dateIsUTC() throws {
+  #expect(Commands.dateText(1_797_689_389) == "2026-12-19 14:09:49 UTC")
+  #expect(Commands.dateText(951_782_400) == "2000-02-29 00:00:00 UTC")
+  let rig = try Rig()
+  #expect(rig.run("date", "-n").output.allSatisfy { $0 == 0x0A || ($0 >= 0x30 && $0 <= 0x39) })
+  #expect(rig.run("date", "-x").status == "usage")
+  #expect(rig.run("date", "now").status == "usage")
 }

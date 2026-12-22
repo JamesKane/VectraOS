@@ -5,6 +5,9 @@
 // through the sd(3) directory SD that serves it. The work is DiskTool's
 // (lib/DiskTool.swift), which bin/disk-test runs too.
 
+#if canImport(DiskTool)
+import DiskTool
+#endif
 import Node
 import Sys
 

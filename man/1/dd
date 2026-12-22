@@ -52,6 +52,5 @@ The exit string is `arg` for an option that has no value or isn't one of these, 
 
 # BUGS
 
-Athanor's images do not have dd.
 The conversions of 9front's dd (`-conv`, `-cbs`, `-files`) aren't made, and a number's other forms aren't read.
 A read error ends the copy.
