@@ -407,7 +407,11 @@ arch_run_frame:
 // void arch_timer_arm(ticks): the virtual timer fires once, `ticks` counter ticks from now (a one-shot per core). arch_timer_stop cancels it.
 .globl arch_timer_arm
 arch_timer_arm:
-    msr     cntv_tval_el0, x0
+    isb
+    mrs     x1, cntvct_el0
+    adds    x1, x1, x0                       // the count it fires at, not CNTV_TVAL: that one is 32 bits signed, and a timer 2^31 ticks away
+    csinv   x1, x1, xzr, cc                  // or more (2.1 s of a 1 GHz counter) would be past already and fire over and over
+    msr     cntv_cval_el0, x1
     mov     x1, #1
     msr     cntv_ctl_el0, x1                 // enabled, unmasked
     isb
@@ -432,6 +436,12 @@ arch_thr_blob_end:
 arch_timer_enabled:                          // 1 while this core's virtual timer is armed
     mrs     x0, cntv_ctl_el0
     and     x0, x0, #1
+    ret
+.globl arch_timer_due
+arch_timer_due:                              // 1 while this core's virtual timer is armed and its time has come (ISTATUS)
+    isb
+    mrs     x0, cntv_ctl_el0
+    ubfx    x0, x0, #2, #1
     ret
 .globl arch_mc_blob_start
 arch_mc_blob_start:

@@ -152,6 +152,7 @@ void arch_el0_counter(void);                    // lets EL0 read the counter (th
 uint64_t arch_thr_blob_start(void);
 uint64_t arch_thr_blob_end(void);
 uint64_t arch_timer_enabled(void);
+uint64_t arch_timer_due(void);
 uint64_t arch_mc_blob_start(void);
 uint64_t arch_mc_blob_end(void);
 // The random source (core/Random.swift): 1 with RNDR's value stored in *out, 0 if it gave none; ID_AA64ISAR0_EL1.

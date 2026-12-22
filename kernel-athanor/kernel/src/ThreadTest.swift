@@ -52,7 +52,17 @@ func threadSelfTest() {
     Kernel.teardown()
     Scheduler.shutdown()
     let leaked = free0 &- FrameTable.freeFrames
+    // A timer goes off when its time has come and not before, however far away that is.
+    var wrong = false, seconds: UInt64 = 1
+    while seconds <= 1 << 20 { arch_timer_arm(seconds * arch_cntfrq()); if arch_timer_due() == 1 { wrong = true }; seconds *= 4 }
+    arch_timer_arm(1)
+    let from = arch_cntvct()
+    while arch_cntvct() - from < 2 {}
+    if arch_timer_due() == 0 { wrong = true }                 // it can tell
+    arch_timer_stop()
+    if wrong { threadPassed -= 1 }
     console {
+        if wrong { putsRaw("athanor: threads: FAILED: a timer goes off when its time comes, and not before\n") }
         putsRaw("athanor: threads: "); putDecRaw(threadPassed); putsRaw(" of "); putDecRaw(threadTotal)
         putsRaw(" checks passed, preempted "); putsRaw(pre > 0 ? "yes" : "NEVER"); putsRaw(", "); putDecRaw(exits); putsRaw(" exits, ")
         putDecRaw(kills); putsRaw(" fault kill, "); putDecRaw(leaked); putsRaw(" frames leaked\n")
