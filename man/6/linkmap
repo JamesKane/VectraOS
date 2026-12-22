@@ -109,4 +109,4 @@ An app installed on the volume (launcher(8)) finds bootfs's `lib/` only, and its
 Every library is relocated again at each start, its writable pages copied: starting a Kit app takes milliseconds, a static program's tens of microseconds.
 Only processes with the same starter share code: two starters each have a copy.
 A program at fixed addresses (launcher(4)) shares nothing: each process has a copy of all of it.
-A process has at most 127 mappings, and an object takes about four, so a program with more than about 30 libraries can't be loaded.
+A process has at most 248 mappings, and an object takes about four, so a program with more than about 60 libraries can't be loaded.
