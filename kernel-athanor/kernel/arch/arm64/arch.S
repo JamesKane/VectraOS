@@ -257,6 +257,7 @@ arch_tlb_flush_asid:                         // x0 = asid: everything of one add
 // ---- milestone 7: the GICv3 CPU interface (system registers) and SGIs ----
 .globl arch_wfi
 arch_wfi:
+    dsb     sy                               // what this core wrote has completed before it sleeps
     wfi                                      // wakes on a pending interrupt even with PSTATE.I set
     ret
 // void arch_gic_cpu_enable(void): this core takes group-1 interrupts at every priority into ICC_IAR1 (none are delivered as exceptions: PSTATE.I stays set)
@@ -277,6 +278,7 @@ arch_gic_cpu_enable:
 .globl arch_gic_ack
 arch_gic_ack:
     mrs     x0, S3_0_C12_C12_0               // ICC_IAR1_EL1
+    dsb     sy                               // the GIC has seen the acknowledge before anything after it: a kick sent from here on is a new one, not merged with this
     and     x1, x0, #0xffffff
     sub     x2, x1, #1020
     cmp     x2, #4
