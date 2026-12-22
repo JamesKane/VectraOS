@@ -29,6 +29,29 @@ extension Core {
         }
         struct Missing: Error {}
 
+        /// Domains made each by the one before it, many more than a kernel stack or a depth limit of 8 would take: the first one's end is the
+        /// end of all, each reaped once and nothing of them left. The deepest is over first: who watches the first one hears of the end of them all.
+        @Test func aLineOfDomainsHoweverDeepEndsWithTheFirst() throws {
+            _ = KernelTests.boot()
+            Crucible.hostCore = 0
+            let base = Kernel.arena(.domain), free = FrameTable.freeFrames
+            let live = (LastReferenceTests.live(.domain), LastReferenceTests.live(.signal), LastReferenceTests.live(.memory))
+            let first = LastReferenceTests.domain()
+            var d = first, made: [UInt64] = [Domain.selfIndex(first.rec) - 1]
+            while made.count < 40 {
+                let r = LastReferenceTests.call(d, .domainCreate)
+                #expect(r.status == .ok)
+                guard case .entry(let e) = CapTable.find(d.table, Handle(raw: r.r1), kind: .domain, need: Rights(bits: 0)) else { throw Missing() }
+                let rec = Arena.data(base, e.index)
+                d = Dom(rec: rec, table: Domain.capTable(rec)); made.append(e.index)
+                #expect(LastReferenceTests.call(d, .signalCreate).status == .ok && LastReferenceTests.call(d, .memCreate, 2, 1).status == .ok)
+            }
+            Domain.kill(first.rec, code: 3)
+            for i in made { #expect(Arena.isFree(base, i)) }
+            #expect((LastReferenceTests.live(.domain), LastReferenceTests.live(.signal), LastReferenceTests.live(.memory)) == live)
+            #expect(FrameTable.freeFrames == free && Crucible.rootsFreedInUse == 0)
+        }
+
         @Test func theMakersSweepDuringTheReapLeavesTheRecordUntilItIsDone() throws {
             _ = KernelTests.boot()
             Crucible.hostCore = 0
@@ -41,7 +64,9 @@ extension Core {
             var ran = false, taken: UInt64 = 0
             unsafe Crucible.duringUnmap = {                                                 // the reap is at its first page; the maker's sweep comes past on another core
                 ran = true
-                Domain.destroyIfOwned(.domain, base, c.index, by: me, depth: 0)
+                var line = Domain.Line()
+                Domain.destroyIfOwned(.domain, base, c.index, by: me, &line)
+                #expect(line.first == 0)                                                    // that reap is not this sweep's
                 #expect(FrameTable.state(of: c.rec) == .allocated && FrameTable.state(of: table) == .allocated)
                 #expect(!Arena.isFree(base, c.index))                                       // nor is its index anyone else's yet
                 taken = FrameTable.alloc() ?? 0                                             // the next frame handed out is zeroed: it must not be the record

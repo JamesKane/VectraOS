@@ -14,7 +14,8 @@ enum Domain {
     /// A second frame (word 494 of the record) holds 128 more entries once a domain maps more than the first frame's 120.
     static let capacity: UInt64 = 248
     private static let wOverflow: UInt64 = 494
-    // Lifecycle words, after the mappings: state (0 live, 1 dying, 2 dead), exit code, live threads, own arena index + 1, parent index + 1.
+    // Lifecycle words, after the mappings: state (0 live, 1 dying, 2 dead), exit code, live threads, own arena index + 1, parent index + 1 (from
+    // the domain's reap on, the next domain in the same reap's line instead).
     private static let wState: UInt64 = 484, wExitCode: UInt64 = 485, wLive: UInt64 = 486, wSelf: UInt64 = 487, wParent: UInt64 = 488
     /// What the domain may do beyond its capabilities (bits a parent can only pass on if it has them): 1 LOG.
     static let authorityLog: UInt64 = 1
@@ -91,18 +92,23 @@ enum Domain {
     static func mappingCount(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wCount * 8) }
 
     /// domain_kill: marks the domain dying, ends its threads (each ends at its next entry to the kernel, or is discarded when picked) and,
-    /// when the last one has ended, reaps it. `depth` bounds the recursion into the domains it made. The killer counts itself in as a thread of
+    /// when the last one has ended, reaps it.
+    static func kill(_ rec: UInt64, code: UInt64) {
+        if mark(rec, code: code) {
+            reap(rec)
+            reactivateRunning()
+        }
+    }
+
+    /// The kill without the reap: `true` if that is now the caller's to do, no thread being left. The killer counts itself in as a thread of
     /// the domain while it works, so no other core reaps the domain under it (nor before a second killer's mark, which would undo the reap's).
-    static func kill(_ rec: UInt64, code: UInt64, depth: UInt64 = 0) {
+    private static func mark(_ rec: UInt64, code: UInt64) -> Bool {
         threadAdded(rec)
         if state(rec) == 0, unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 1, .seqCst) == 0 {          // one killer; a domain already dying or reaped stays so
             setExitCode(rec, code)
             endThreads(rec)
         }
-        if threadEnded(rec) {                                                // none was left, or the last ended meanwhile: the reap is ours
-            reap(rec, depth: depth)
-            reactivateRunning()
-        }
+        return threadEnded(rec)                                              // none was left, or the last ended meanwhile: the reap is ours
     }
 
     private static func endThreads(_ rec: UInt64) {
@@ -128,19 +134,50 @@ enum Domain {
     /// and the table stay until the arena object ends (`release`), for the handles that still name them, and until this is done: the state says
     /// dead from the first step (nothing maps into it any more), so the life's hold, not the state, is what keeps the record. The caller does
     /// not touch `rec` afterwards unless it holds a pin of its own.
-    static func reap(_ rec: UInt64, depth: UInt64 = 0) {
+    ///
+    /// The domains it made end with it, and theirs with them, however deep: those that have no thread left join a line, linked through their own
+    /// records (each kept by its life's hold), which is worked off here one after another, so depth costs no stack. A domain is over, for those
+    /// who watch it, after every domain it made that went with it: the ends come in the reverse order.
+    static func reap(_ rec: UInt64) {
+        guard claimReap(rec) else { return }
+        Crucible.activateBoot()
+        var line = Line(first: rec, last: rec), done: UInt64 = 0
+        setNextReaped(rec, 0)
+        while line.first != 0 {
+            let d = line.first
+            line.first = nextReaped(d)
+            if line.first == 0 { line.last = 0 }
+            takeDown(d, &line)
+            setNextReaped(d, done); done = d
+        }
+        while done != 0 { let d = done; done = nextReaped(d); finish(d) }                      // `d` may be gone after it
+    }
+
+    /// The domains one reap still has to take down, first to last.
+    struct Line { var first: UInt64 = 0, last: UInt64 = 0 }
+    private static func nextReaped(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wParent * 8) }
+    private static func setNextReaped(_ rec: UInt64, _ v: UInt64) { Crucible.writeWord(rec + wParent * 8, v) }
+    private static func join(_ line: inout Line, _ rec: UInt64) {
+        setNextReaped(rec, 0)
+        if line.last == 0 { line.first = rec } else { setNextReaped(line.last, rec) }
+        line.last = rec
+    }
+
+    /// One reap a domain.
+    private static func claimReap(_ rec: UInt64) -> Bool {
         // Sequentially consistent, a store before a load: `endUnheld` below reads the handle count after it, while the closing of the last handle
         // takes the count down and then reads the state (`Arena.releaseLiving`). Either could otherwise miss the other, and the slot stay for good.
-        guard unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 2, .seqCst) != 2 else { return }
+        unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 2, .seqCst) != 2
+    }
+
+    private static func finish(_ rec: UInt64) {
         let me = selfIndex(rec)
-        takeDown(rec, me, depth: depth)
+        lockWatchers(rec); let told = WaitSets.post(rec, from: 496, bits: 1); unlockWatchers(rec); WaitSets.told(told)
         if me != 0, CapTable.counting(capTable(rec)) { Arena.endUnheld(Kernel.arena(.domain), me - 1, data: rec) }    // if nobody can name it, its slot goes too
         if me != 0 { Arena.endHold(Kernel.arena(.domain), me - 1, data: rec) }                // the life's (`setIdentity`): the record may go here
     }
 
-    private static func takeDown(_ rec: UInt64, _ me: UInt64, depth: UInt64) {
-        defer { lockWatchers(rec); let told = WaitSets.post(rec, from: 496, bits: 1); unlockWatchers(rec); WaitSets.told(told) }
-        Crucible.activateBoot()
+    private static func takeDown(_ rec: UInt64, _ line: inout Line) {
         lock(rec)                                                            // under its lock: a window's end on another core severs its mappings
         while mappingCount(rec) > 0 {                                        // nothing is mapped any more (`map` reads the state), so what goes stays gone
             unlock(rec)
@@ -163,14 +200,15 @@ enum Domain {
             }
             s += 1
         }
-        if me != 0, depth < 8 { destroyOwned(me, depth: depth) }
+        let me = selfIndex(rec)
+        if me != 0 { destroyOwned(me, &line) }
     }
 
-    private static func destroyOwned(_ me: UInt64, depth: UInt64) {
+    private static func destroyOwned(_ me: UInt64, _ line: inout Line) {
         for k in [Kind.domain, .thread, .waitSet, .line, .stream, .trap, .window, .lease, .doorbell, .signal, .endpoint, .schedContext, .memory] {
             let base = Kernel.arena(k)
             var i: UInt64 = 0
-            while i < Arena.capacity(base) { destroyIfOwned(k, base, i, by: me, depth: depth); i += 1 }
+            while i < Arena.capacity(base) { destroyIfOwned(k, base, i, by: me, &line); i += 1 }
         }
     }
 
@@ -179,14 +217,15 @@ enum Domain {
     /// is someone else's, and that object ends at their last close instead (design 01 section 5). One nobody counts (made by the kernel for the
     /// domain, or in a table that does not count) ends here. By the generation seen alive: another core may end the object meanwhile (its last
     /// handle closed in another domain), and a second part 1 of one death would run part 2 again on the freed slot (`Arena.destroy`). A
-    /// domain's record is read under a pin.
-    static func destroyIfOwned(_ k: Kind, _ base: UInt64, _ i: UInt64, by me: UInt64, depth: UInt64) {
+    /// domain's record is read under a pin; its own reap, if that falls to us, waits its turn in `line`.
+    static func destroyIfOwned(_ k: Kind, _ base: UInt64, _ i: UInt64, by me: UInt64, _ line: inout Line) {
         guard let g = Arena.liveGeneration(base, i), Arena.owner(base, i) == me else { return }
         if CapTable.countedKind(k), Arena.handles(base, i) != 0 { return }
         if k == .window || k == .lease { Hardware.endHeld(k, Kernel.arena, i, generation: g); return }        // their device mappings go too
         guard k == .domain else { Arena.destroy(base, i, generation: g); return }
         guard case .pinned = Arena.pin(base, i, generation: g) else { return }
-        kill(Arena.data(base, i), code: Kernel.killedExit, depth: depth + 1)
+        let rec = Arena.data(base, i)
+        if mark(rec, code: Kernel.killedExit), claimReap(rec) { join(&line, rec) }
         Arena.destroy(base, i, generation: g)
         Arena.unpin(base, i)
     }

@@ -151,7 +151,7 @@ extension Core {
                 if held { #expect(Arena.retain(base, made.index, generation: made.generation)) }
                 Cores.two { k in
                     if k == 0 { Arena.release(base, made.index, generation: made.generation) }
-                    else { Domain.destroyIfOwned(.signal, base, made.index, by: owner, depth: 0) }
+                    else { var line = Domain.Line(); Domain.destroyIfOwned(.signal, base, made.index, by: owner, &line) }
                 }
                 if held {
                     if Arena.liveGeneration(base, made.index) != made.generation || Arena.handles(base, made.index) != 1 { bad += 1; break }
