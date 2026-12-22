@@ -846,6 +846,13 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - For slice 5: linkd and the images still use the stand-in rc; the real rc's terminal path is untested; rc starts programs from the boot image
     only; `posix_spawn` and `waitpid` still call Croi; notes between processes (`rfork s`, an interrupt) don't exist.
 
+- 2026-12-22, 07:35: **the two rc changes are merged** (c494f558: 32 of 32, 30 of 30). A child whose 1 and 2 are one stream gets one ring, so
+  `>[2=1]` keeps its order; a pipeline's builtin stages run beside their readers, their output bounded. `vx rc-oracle` on Linux: 150 of 155 cases
+  agree with 9front's rc, and the other 5 are known artefacts of Linux.
+  - To fix before slice 5: a program learns its directory from the shared `/env/PWD` after it starts, so two started close together from different
+    directories can take each other's.
+  - "Dying until reaped" (6842938b on `athanor-contig`) isn't merged: its new check that a dead domain's memory is back failed in two arm64 boots.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
