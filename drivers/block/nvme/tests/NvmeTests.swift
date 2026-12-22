@@ -262,13 +262,12 @@ final class Answers: @unchecked Sendable {
 /// a board's image starts it without the argument, so no disk is.
 @Test func onlyTheScratchDiskMayBeWritten() {
   func allows(_ vendor: UInt16 = 0x1B36, _ serial: String = "athanor-scratch", function: UInt16 = 0x1B36,
-              arguments: [String] = ["scratch"]) -> Bool {
+              scratch: Bool = true) -> Bool {
     NvmeWritable.allows(NvmeIdentity(vendor: vendor, model: "m", serial: serial, firmware: "f", version: 0x10400),
-                        function: function, arguments: arguments)
+                        function: function, scratch: scratch)
   }
   #expect(allows())
-  #expect(!allows(arguments: []))
-  #expect(!allows(arguments: ["Scratch", "scratch ", ""]))
+  #expect(!allows(scratch: false))
   #expect(!allows(0x144D) && !allows(function: 0x144D) && !allows(0x144D, function: 0x144D))
   for serial in ["", "athanor-esp", "athanor-scratch2", "athanor-scratc", "Athanor-Scratch", "S4EVNX0N"] { #expect(!allows(0x1B36, serial)) }
 }

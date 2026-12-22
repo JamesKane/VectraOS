@@ -143,17 +143,30 @@ endif()
 file(GLOB _virtio_blk CONFIGURE_DEPENDS ${_repo}/drivers/block/virtio-blk/lib/*.swift)
 file(GLOB _nvme CONFIGURE_DEPENDS ${_repo}/drivers/block/nvme/lib/*.swift)
 croi_user_program(${_programs}/virtio-blk PIE SYS IPC SWIFT ${_repo}/drivers/block/virtio-blk/Main.swift ${_virtio_blk})
-croi_user_program(${_programs}/nvme PIE SYS IPC SWIFT ${_repo}/drivers/block/nvme/Main.swift ${_nvme})
+croi_user_program(${_programs}/nvme PIE SYS IPC SWIFT ${_repo}/drivers/block/nvme/Main.swift ${_repo}/drivers/block/nvme/Scratch.swift ${_nvme})
+# The same driver, but for the constant that lets it write the scratch disk: for the scratch variant alone (variant.cmake).
+croi_user_program(${_programs}/nvme-scratch PIE SYS IPC SWIFT ${_repo}/drivers/block/nvme/Main.swift ${_repo}/drivers/block/nvme/scratch/Scratch.swift ${_nvme})
 croi_user_program(${_programs}/sdtest PIE SYS IPC SWIFT ${_suites}/SdTest.swift ${_suites}/SdSuite.swift ${_suites}/Check.swift)
 
-# The block variant: a launch of the two drivers and sdtest alone, with the nvme driver let write the tests' scratch disk.
+# The block variant: a launch of the two drivers and sdtest alone; every NVMe disk is read-only, as in any image. The scratch variant is the
+# same with the driver that may write the scratch disk.
 set(ATHANOR_BLOCK_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
 list(FILTER ATHANOR_BLOCK_ENTRIES EXCLUDE REGEX "^etc/manifests/|^lib/(fonts|theme)/")
-list(APPEND ATHANOR_BLOCK_ENTRIES bin/sdtest=${_programs}/sdtest etc/manifests/sdtest.manifest=${_manifests}/sdtest
-     etc/manifests/nvme.manifest=${_manifests}/nvme etc/manifests/virtio-blk.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/virtio-blk)
-athanor_variant(block ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_BLOCK_ENTRIES}" ${_programs}/sdtest ${_manifests}/sdtest ${_manifests}/nvme)
+list(APPEND ATHANOR_BLOCK_ENTRIES bin/sdtest=${_programs}/sdtest etc/manifests/nvme.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/nvme
+     etc/manifests/virtio-blk.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/virtio-blk)
+set(ATHANOR_SCRATCH_ENTRIES ${ATHANOR_BLOCK_ENTRIES} etc/manifests/sdtest.manifest=${_manifests}/sdtest-scratch)
+list(APPEND ATHANOR_BLOCK_ENTRIES etc/manifests/sdtest.manifest=${_manifests}/sdtest)
+athanor_variant(block ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_BLOCK_ENTRIES}" ${_programs}/sdtest ${_manifests}/sdtest)
+list(TRANSFORM ATHANOR_SCRATCH_ENTRIES REPLACE "^bin/nvme=.*" "bin/nvme=${_programs}/nvme-scratch")
+athanor_variant(scratch ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_SCRATCH_ENTRIES}" ${_programs}/sdtest ${_programs}/nvme-scratch
+                ${_manifests}/sdtest-scratch)
+athanor_writes_no_nvme(base "${ATHANOR_BOOTFS_ENTRIES};${ATHANOR_USER_ELFS}")
+athanor_writes_no_nvme(apps "${ATHANOR_APPS_ENTRIES}")
 if(ATHANOR_QEMU)
-  add_test(NAME athanor-uefi-boot-block
-           COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-block.sh ${ATHANOR_BLOCK_ESP} ${CROI_EDK2_DIR} 4 ${VX})
-  set_tests_properties(athanor-uefi-boot-block PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")
+  foreach(_v block scratch)
+    string(TOUPPER ${_v} _upper)
+    add_test(NAME athanor-uefi-boot-${_v}
+             COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-block.sh ${ATHANOR_${_upper}_ESP} ${CROI_EDK2_DIR} 4 ${VX} ${_v})
+    set_tests_properties(athanor-uefi-boot-${_v} PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")
+  endforeach()
 endif()

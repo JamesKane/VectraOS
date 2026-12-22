@@ -24,8 +24,8 @@ A request past its deadline (sd(3)) resets the controller: what it has completed
 A controller that won't come back fails every later request.
 It is also turned off before the driver lets go of the memory it was given, as when its setup fails.
 The controller's interrupt is MSI-X where devmgr gave the driver an MSI vector, else INTx, and with INTx the driver also polls the queue every 50 ms against a lost interrupt.
-Every disk is read-only but one: where the driver was started with the argument `scratch`, the disk of a controller whose PCI vendor, on the function and in Identify, is QEMU's (1b36) and whose serial number is `athanor-scratch`.
-The system's own manifest gives no argument, so there no disk may be written, whatever it is.
+Every disk is read-only but one: in the build of the driver made for one test's image, the disk of a controller whose PCI vendor, on the function and in Identify, is QEMU's (1b36) and whose serial number is `athanor-scratch`.
+The driver of every other image, a board's among them, writes no disk, whatever it is, and the image's build fails if it holds the other.
 A read-only controller is sent only what reads or makes queues: Identify, the commands that make the two queues, and Read.
 A write is refused with `permission denied` in the driver, by message or on a ring, before a command is made; a flush is answered at once and not sent; and no feature is set, on a reset too.
 The driver has no format, trim or other command that would change a disk or a controller.

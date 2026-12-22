@@ -38,8 +38,8 @@ modern=disable-legacy=on,iommu_platform=on
 espdev="virtio-blk-pci,$modern,drive=esp${ATHANOR_BOOT_ADDR:+,addr=$ATHANOR_BOOT_ADDR}"
 datadrive=(-drive "if=none,format=raw,file=$data,id=d0" -device "virtio-blk-pci,$modern,drive=d0${ATHANOR_DISK_ADDR:+,addr=$ATHANOR_DISK_ADDR}")
 [ -z "${ATHANOR_NO_DATA:-}" ] || datadrive=()
-# ATHANOR_DISK2: a second disk after the data disk (sdF2), for the tests that edit its partition table.
-extra=(); [ -z "${ATHANOR_DISK2:-}" ] || extra=(-drive "if=none,format=raw,file=$ATHANOR_DISK2,id=d1" -device "virtio-blk-pci,$modern,drive=d1${ATHANOR_DISK2_ADDR:+,addr=$ATHANOR_DISK2_ADDR}")
+# ATHANOR_DISK2: a second disk after the data disk (sdF2), for the tests that edit its partition table; ATHANOR_DISK2_OPTS: more of its -drive.
+extra=(); [ -z "${ATHANOR_DISK2:-}" ] || extra=(-drive "if=none,format=raw,file=$ATHANOR_DISK2,id=d1${ATHANOR_DISK2_OPTS:+,$ATHANOR_DISK2_OPTS}" -device "virtio-blk-pci,$modern,drive=d1${ATHANOR_DISK2_ADDR:+,addr=$ATHANOR_DISK2_ADDR}")
 # The QEMU devices the probes and services drive (edu, virtio input and the console link); ATHANOR_NO_VIRTIO=1 leaves them out with the data
 # disk, and boots from an NVMe disk, as the board does: every probe and service of a virtio or edu device must then say it skips.
 first=(-device edu); [ "${ATHANOR_ARCH:-arm64}" = "amd64" ] || first+=(-device ramfb)
@@ -50,7 +50,7 @@ if [ -n "${ATHANOR_NO_VIRTIO:-}" ]; then
   espdev="nvme,drive=esp,serial=athanor-esp"; datadrive=(); extra=(); devices=(); first=(); [ "${ATHANOR_ARCH:-arm64}" = "amd64" ] || first=(-device ramfb)
 fi
 # ATHANOR_NVME: NVMe disks, as SERIAL=FILE words, after the others. The driver writes none but one of serial athanor-scratch, and that one only
-# where its manifest says so (nvme(3)).
+# in the scratch variant's build (nvme(3)).
 n=0
 for spec in ${ATHANOR_NVME:-}; do
   extra+=(-drive "if=none,format=raw,file=${spec#*=},id=nvme$n" -device "nvme,drive=nvme$n,serial=${spec%%=*}"); n=$((n + 1))

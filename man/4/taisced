@@ -22,7 +22,7 @@ A disk is read-only unless its `ctl` says `readonly 0`; one whose `ctl` can't be
 Each disk passed over so is logged, `athanor: taisced: passed over /dev/sdN0: read-only` (or `: its ctl can't be read`).
 It serves the volume as the tree its manifest exports (mounted at `/data`).
 It reads and writes the disk's or the partition's file, on a ring once a request is longer than a message holds, and asks for `flush` to make a commit durable.
-When the disk's driver ends and is started again, `taisced` opens the file on the new one and asks again what had no answer, so `/data` goes on; it waits up to 30 s for the driver, and goes on only if the disk and the partition's place are the same. Otherwise the request fails with an I/O error.
+When the disk's driver ends and is started again, `taisced` opens the file on the new one and asks again what had no answer, so `/data` goes on; it waits up to 30 s for the driver, and goes on only if the disk and the partition's place are the same. Otherwise, and when the 30 s are over, the request fails with an I/O error.
 
 With no disk it can take, as on a machine whose disks are all read-only, it logs `taisced: no disk, /data is not served` and ends with 0; the launcher then answers a mount of `/data` with `stale` (launcher(8)).
 

@@ -38,18 +38,6 @@ public enum DiskTool {
     }
   }
 
-  /// A decimal number.
-  static func number(_ text: String) -> UInt64? {
-    let digits = Array(text.utf8)
-    guard !digits.isEmpty, digits.count <= 18 else { return nil }
-    var n: UInt64 = 0
-    for d in digits {
-      guard d >= 0x30, d <= 0x39 else { return nil }
-      n = n * 10 + UInt64(d - 0x30)
-    }
-    return n
-  }
-
   /// A size of bytes: digits, then `K`, `M`, `G` or `T` (binary), or none.
   static func bytes(_ text: String) -> UInt64? { GPT.bytes(text) }
 

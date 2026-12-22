@@ -19,13 +19,12 @@ import Sys
 @main struct NvmeDriver {
   static func main() {
     let start = Startup.current
-    let arguments = Array(start.args.dropFirst())
     let units: SdUnits
     do throws(Status) { units = try SdUnits(driver: "nvme", letter: "N") } catch { Process.exit(code: 1) }
     // Every function's handles first: a shared pin's Line comes with one.
     var devices: [Device] = []
     for f in DeviceResources.functions { devices.append(Device(f)) }
-    for d in devices { units.add { () throws(Status) in try d.start(arguments) } }
+    for d in devices { units.add { () throws(Status) in try d.start() } }
     guard let export = start.export() else { Process.exit(code: 2) }
     do throws(Status) { try units.serve(export) } catch { Process.exit(code: 1) }
     _ = consume devices
@@ -42,7 +41,7 @@ final class Device {
     resources = DeviceResources(f)
   }
 
-  func start(_ arguments: [String]) throws(Status) -> (disk: Disk, line: String, status: () -> String) {
+  func start() throws(Status) -> (disk: Disk, line: String, status: () -> String) {
     guard let stream = resources.takeBTI() else { throw .notFound }
     let config = try resources.mapConfig()
     // Memory decoding and bus mastering on (the function's last holder left
@@ -53,7 +52,7 @@ final class Device {
     let irq = try PCIInterrupt(resources, config: config)
     let vendor = function.vendor
     let disk = try NvmeDisk(MappedRegisters(try resources.map(bar: 0)), memory: PinnedMemory(bti: stream),
-                            writable: { NvmeWritable.allows($0, function: vendor, arguments: arguments) })
+                            writable: { NvmeWritable.allows($0, function: vendor, scratch: writesScratch) })
     let id = disk.identity
     // Identify's data came by the controller's DMA: another vendor there
     // means it did not reach this memory.
