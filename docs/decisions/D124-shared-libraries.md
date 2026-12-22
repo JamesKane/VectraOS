@@ -222,6 +222,27 @@ The rest, as ADR-0047 has it:
     given, so a window holds what it has drawn: `desktop.shared_rss`
     8.9 MB, and `desktop.cold_start` about 8 ms under KVM (was 18).
 
+## On Athanor
+
+The launcher starts services from the boot image, whose Memory may be
+mapped but not executed, and Athanor has no copy-on-write child of a
+Memory. So "Mapping" is, there (the owner, 2026-12-21):
+
+- **Code** is one executable Memory an object, a program's as well as a
+  library's, which the starter fills once and maps into every process it
+  starts (`SharedCode`, user/lib/loader). It is sealed before anything runs
+  it: the writable view and handle are gone, and the handle kept maps it
+  read and execute only. It is kept by the file's place in the image and
+  its build ID, for as long as the starter runs, with no bound: bootfs's
+  files are a fixed set.
+- **Read-only data** is the image's own pages.
+- **Everything from the first writable segment on** is copied in each
+  process, RELRO with it.
+
+Two starters don't share with each other, and a library from a volume
+isn't loaded this way yet: its code can be filled from any bytes, but it
+needs an identity and a bound of its own.
+
 ## Budgets, each with its check
 
 - `t1.app_size`: a Kit app's own file, under 1 MB (vx loc's size

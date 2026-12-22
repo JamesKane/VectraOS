@@ -30,14 +30,18 @@ if(_builtins)
   list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/floortest)
   list(APPEND ATHANOR_PROGRAM_ENTRIES bin/floortest=${_programs}/floortest athanor/manifests/floortest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/floortest)
 endif()
-# A program and the two libraries it is linked with (D124).
+# Two programs and the two libraries they are linked with (D124); linkedshare runs as two services, which share their code.
 set(_linked ${PROJECT_SOURCE_DIR}/user/test/linked)
 croi_user_library(${_programs}/libsecond.so SOURCES ${_linked}/second.c)
 croi_user_library(${_programs}/libfirst.so SOURCES ${_linked}/first.c NEEDS ${_programs}/libsecond.so)
 croi_user_program(${_programs}/linked-test PIE SOURCES ${_linked}/linked.c NEEDS ${_programs}/libfirst.so ${_programs}/libsecond.so)
-list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/linked-test ${_programs}/libfirst.so ${_programs}/libsecond.so)
+croi_user_program(${_programs}/linkedshare PIE SWIFT ${_linked}/Shared.swift ${PROJECT_SOURCE_DIR}/user/test/swift/Check.swift
+                  NEEDS ${_programs}/libfirst.so ${_programs}/libsecond.so)
+list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/linked-test ${_programs}/linkedshare ${_programs}/libfirst.so ${_programs}/libsecond.so)
 list(APPEND ATHANOR_PROGRAM_ENTRIES bin/linked-test=${_programs}/linked-test lib/libfirst.so=${_programs}/libfirst.so
-     lib/libsecond.so=${_programs}/libsecond.so athanor/manifests/linked-test=${CMAKE_CURRENT_LIST_DIR}/manifests-test/linked-test)
+     lib/libsecond.so=${_programs}/libsecond.so athanor/manifests/linked-test=${CMAKE_CURRENT_LIST_DIR}/manifests-test/linked-test
+     bin/linkedshare=${_programs}/linkedshare athanor/manifests/linked-first=${CMAKE_CURRENT_LIST_DIR}/manifests-test/linked-first
+     athanor/manifests/linked-second=${CMAKE_CURRENT_LIST_DIR}/manifests-test/linked-second)
 
 # The floor variant: the base system's kernel, userboot and its tests, and a launch of these programs alone.
 set(ATHANOR_FLOOR_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
@@ -46,7 +50,16 @@ list(APPEND ATHANOR_FLOOR_ENTRIES ${ATHANOR_PROGRAM_ENTRIES})
 file(GLOB _floor_manifests CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/manifests-test/*)
 athanor_variant(floor ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_FLOOR_ENTRIES}" ${ATHANOR_PROGRAM_FILES} ${_floor_manifests})
 if(ATHANOR_QEMU)
-  set(_floor_lines "^linked-test: passed$" "^athanor: launcher: linked-test ended with 0$")
+  # The programs without the builtins: three, of two programs and two libraries. Each object's code is made once, however many run it.
+  set(_shared "4 objects \\([0-9]+ pages\\) mapped 9 times into 3 programs")
+  if(_builtins)
+    set(_shared "6 objects \\([0-9]+ pages\\) mapped 11 times into 5 programs")
+  endif()
+  set(_floor_lines "^linked-test: passed$" "^athanor: launcher: linked-test ended with 0$"
+      "^linkedshare: first passed$" "^athanor: launcher: linked-first ended with 0$"
+      "^linkedshare: second passed$" "^athanor: launcher: linked-second ended with 0$"
+      "^athanor: launcher: shared: the code of ${_shared}, [1-9][0-9]* read-only pages from the image, [1-9][0-9]* frames spared; sealed$"
+      "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
   if(_builtins)
     list(APPEND _floor_lines "^floor-hello: passed$" "^floor-hello: exit handler$" "^athanor: launcher: floor-hello ended with 0$"
          "^swift: floor passed$" "^swift: floorreview passed$" "^swift: futex passed$" "^swift: time passed$" "^swift: libc passed$"
