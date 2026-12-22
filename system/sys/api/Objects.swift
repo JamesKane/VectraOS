@@ -273,7 +273,7 @@ public enum Domain {
         return Handle(raw: r.r1)
     }
     public static func kill(_ domain: borrowing Handle, code: UInt64) throws(Status) { try sys(Call.domainKill, domain.raw, code).check() }
-    /// State (0 live, 1 dying, 2 ended), exit code, live threads.
+    /// State (0 live, 1 dying, 2 dead: its memory and handles are given back), exit code (once it is dead), live threads.
     public static func info(_ domain: borrowing Handle) throws(Status) -> (state: UInt64, code: UInt64, threads: UInt64) {
         let r = sys(Call.domainInfo, domain.raw)
         try r.check()

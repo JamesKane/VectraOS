@@ -31,7 +31,7 @@ extension Core {
             Crucible.hostCore = 1
             Domain.kill(c.rec, code: 5)
             #expect(Scheduler.pickNext(1) == nil)
-            #expect(Domain.state(c.rec) == 2 && FrameTable.state(of: root) == .free)         // reaped on core 1
+            #expect(Domain.state(c.rec) == 3 && FrameTable.state(of: root) == .free)         // reaped on core 1
             #expect(Crucible.rootsFreedInUse == 0)
         }
     }

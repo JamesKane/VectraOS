@@ -39,6 +39,40 @@ extension Core {
             return (r1(w), Crucible.readWord(w.fs + 16), Crucible.readWord(w.fs + 24))
         }
 
+        /// A reap that is claimed and not done yet: whoever asks is told the domain is dying, and who watches it is told nothing, also one that
+        /// begins to watch only now. When it is done both hear.
+        @Test func aDomainIsDeadOnlyOnceItsReapIsDone() throws {
+            let w = IpcTests.world()
+            let k = Self.child(w), set = WaitSetTests.create(w), late = WaitSetTests.create(w)
+            #expect(Self.s(w, .memCreate, 2, 1) == 0); let m = Self.r1(w)
+            #expect(Self.s(w, .vmMap, k.handle, m, 0, 8192, 0, 3) == 0)
+            let at = Self.r1(w)
+            for p in 0..<2 as Range<UInt64> { #expect(Domain.fault(k.rec, at + p * 4096, want: .write)) }
+            #expect(WaitSetTests.watch(w, set, k.handle, 1, 5) == 0)
+            #expect(Self.inChild(k, .signalCreate) == .resume)
+            func quiet(_ s: UInt64) -> Bool { WaitSetTests.wait(w, s, 1) == .resume && Crucible.readWord(w.fc) == UInt64(Status.wouldBlock.rawValue) }
+            #expect(quiet(set))
+            var looked = false
+            unsafe Crucible.duringUnmap = {                                                 // the reap has begun, and is at the first page
+                looked = true
+                #expect(Domain.state(k.rec) == 2)
+                let i = Self.info(w, k)
+                #expect(i.state == 1 && i.live == 0)
+                #expect(quiet(set))
+                #expect(WaitSetTests.watch(w, late, k.handle, 1, 6) == 0 && quiet(late))
+            }
+            #expect(Self.s(w, .domainKill, k.handle, 7) == 0)
+            Crucible.hostCore = k.core
+            #expect(Kernel.enter(core: k.core, cause: .tick, frame: k.frame) == .idle)       // its thread ends, the last: the reap
+            #expect(looked && Domain.state(k.rec) == 3)
+            #expect(Self.info(w, k) == (2, 7, 0))
+            for (s, cookie) in [(set, 5), (late, 6)] as [(UInt64, UInt64)] {
+                #expect(WaitSetTests.wait(w, s, 1) == .resume && Crucible.readWord(w.fc) == 0 && WaitSetTests.events(w, 1)[0][0] == cookie)
+            }
+            Domain.reap(k.rec)                                                              // a claim that comes late changes nothing
+            #expect(Self.info(w, k) == (2, 7, 0))
+        }
+
         @Test func aSleepingThreadsDomainDiesWithItsObjects() throws {
             let w = IpcTests.world()
             let k = Self.child(w)
@@ -142,7 +176,7 @@ extension Core {
                     }
                     unsafe NativeWorld.store(Crucible.pointer(made), n | done, .seqCst)
                 }
-                if Domain.state(rec) != 2 || Domain.liveThreads(rec) != 0 { bad += 1; break }
+                if Domain.state(rec) != 3 || Domain.liveThreads(rec) != 0 { bad += 1; break }
                 var i: UInt64 = 0
                 while i < Crucible.readWord(made) & ~done {
                     let h = Handle(raw: Crucible.readWord(made + (i + 1) * 8))
@@ -167,9 +201,9 @@ extension Core {
             let rec = Arena.data(Kernel.arena(.domain), e.index)
             let t = Thread.create(domain: rec, sched: Thread.sched(w.server), entry: 0x10000, sp: 0x20000, arg: 0, core: 0)!   // the check passed: made
             Domain.kill(rec, code: 5)                                                                       // the kill: no thread counted, reaped at once
-            #expect(Domain.state(rec) == 2)
+            #expect(Domain.state(rec) == 3)
             let r = Syscall.admit(Domain.capTable(w.dom), { Kernel.arena($0) }, t, into: rec)
-            #expect(r.status == .revoked && Thread.state(t) == .exited && Domain.liveThreads(rec) == 0 && Domain.state(rec) == 2)
+            #expect(r.status == .revoked && Thread.state(t) == .exited && Domain.liveThreads(rec) == 0 && Domain.state(rec) == 3)
         }
     }
 }

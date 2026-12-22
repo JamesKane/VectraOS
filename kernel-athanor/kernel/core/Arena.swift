@@ -72,7 +72,7 @@ enum Arena {
     /// The closing of a handle to an object that lives by itself, a Domain or a Thread: its last handle does not end it, but if its life is
     /// `over` already the slot goes now. Otherwise the end of its life finds no handle left (`endUnheld`). Each side stores and then reads what
     /// the other stores, sequentially consistent, so one of the two sees both; if both do, the second destroy does nothing. The pairs: here the count, then the state (`Domain.state`,
-    /// `Thread.state`); there the state (`Domain.reap`'s exchange, `Thread.setState`), then the count (`endUnheld`). The model checker
+    /// `Thread.state`); there the state (`Domain.reap`'s claim, `Thread.setState`), then the count (`endUnheld`). The model checker
     /// (lib/check) has no read-modify-write with an order, so the orders are argued here; the host tests run the two sides on two threads.
     static func releaseLiving(_ base: UInt64, _ index: UInt64, generation: UInt64, over: (UInt64) -> Bool) {
         guard case .pinned = pin(base, index, generation: generation) else { return }

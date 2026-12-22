@@ -322,7 +322,8 @@ struct Numbered { var domain: UInt64, number: UInt64, pages: UInt64, memory: UIn
 
 /// Starts domain `n`: the code page mapped, memory of its own that says whose it is, one thread. The frames of ended ones come back in another
 /// order than they went, and the page count varies, so a translation left over from an earlier domain shows another page than it should.
-func startNumbered(_ n: UInt64, code: UInt64) -> Numbered? {
+/// `more` is done with the domain before its thread starts.
+func startNumbered(_ n: UInt64, code: UInt64, more: (UInt64) -> Bool = { _ in true }) -> Numbered? {
     let pages = 5 + n % 4, d = sys(Call.domainCreate, 0), m = sys(Call.memCreate, pages, 1)
     guard d.status == 0, m.status == 0 else { check(false, "a domain and its memory are made", got: n); return nil }
     let view = sys(Call.vmMap, Process.own, m.r1, 0, pages * pageBytes, 0, rw)
@@ -332,7 +333,7 @@ func startNumbered(_ n: UInt64, code: UInt64) -> Numbered? {
     while p < pages { store64(view.r1 + p * pageBytes, n * 256 + p); p += 1 }
     store64(view.r1 + 8, own.r1)
     guard sys(Call.vmMap, d.r1, code, 0, pageBytes, childCode, Prot.read | Prot.exec).status == 0,
-          sys(Call.vmMap, d.r1, m.r1, 0, pages * pageBytes, childData, rw).status == 0 else { check(false, "its memory is mapped", got: n); return nil }
+          sys(Call.vmMap, d.r1, m.r1, 0, pages * pageBytes, childData, rw).status == 0, more(d.r1) else { check(false, "its memory is mapped", got: n); return nil }
     let t = sys(Call.threadCreate, d.r1, Process.sched, childCode, childData, n | pages << 32, 0)
     guard t.status == 0, sys(Call.threadStart, t.r1).status == 0 else { check(false, "its thread starts", got: n); return nil }
     _ = sys(Call.capClose, t.r1)
@@ -355,6 +356,48 @@ func endNumbered(_ c: Numbered) -> Bool {
     return right
 }
 
+let bigPages: UInt64 = 4096, bigRounds: UInt64 = 40
+nonisolated(unsafe) var callWords: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
+
+/// A domain that is dead has given back what it had. Each is the only holder of 16 MiB and of the receiving end of an endpoint. It is asked for its
+/// state over and over, and the moment it reads as dead one of the two is looked at, in turns: every frame of the memory is free, against a count
+/// taken before its thread started (the kernel counts them again when a domain is made, and nothing else runs beside smpstress), or a call to the
+/// endpoint finds nobody who could answer (with a deadline that is past, so that it never waits for the end to come).
+func givenBack(_ code: UInt64) {
+    func free() -> UInt64 {
+        let d = sys(Call.domainCreate, 0)
+        let n = ath_load64(supportPage + ATH_SUPPORT_FRAMES_FREE * 8)
+        _ = sys(Call.domainKill, d.r1, 0); _ = sys(Call.capClose, d.r1)
+        return n
+    }
+    var n: UInt64 = 0, memory: UInt64 = 0, handles: UInt64 = 0, there: UInt64 = 0
+    while n < bigRounds {
+        let ep = sys(Call.endpointCreate), badge = sys(Call.badgeMint, ep.r1, 1)
+        guard ep.status == 0, badge.status == 0 else { break }
+        let c = startNumbered(n, code: code) { d in
+            let big = sys(Call.memCreate, bigPages, 1)
+            let mapped = sys(Call.vmMap, d, big.r1, 0, bigPages * pageBytes, childData + (1 << 30), rw), given = sys(Call.capCopy, ep.r1, Rights.reply.bits, d)
+            _ = sys(Call.capClose, big.r1); _ = sys(Call.capClose, ep.r1)
+            there = free()                                                      // before its thread starts: it may be dead soon after
+            return big.status == 0 && mapped.status == 0 && given.status == 0
+        }
+        guard let c else { break }
+        while true {
+            let info = sys(Call.domainInfo, c.domain)
+            if info.status != 0 || info.r1 == 2 { break }
+            yieldSlice()
+        }
+        if n & 1 == 0 {
+            if free() >= there + bigPages { memory += 1 }
+        } else if sys(Call.ipcCall, badge.r1, address(of: &callWords), 1, 0, 1, 1).status == UInt64(Status.revoked.rawValue) { handles += 1 }
+        _ = endNumbered(c)
+        _ = sys(Call.capClose, badge.r1)
+        n += 1
+    }
+    check(memory == bigRounds / 2, "the memory of a domain that reads as dead is free", got: memory)
+    check(handles == bigRounds / 2, "the handles of a domain that reads as dead are closed", got: handles)
+}
+
 func manyInTurn() {
     let code = sys(Call.memCreate, 1, 3)
     let at = sys(Call.vmMap, Process.own, code.r1, 0, pageBytes, 0, rw)
@@ -371,6 +414,7 @@ func manyInTurn() {
     }
     for c in live { if endNumbered(c) { right += 1 } }
     check(right == manyDomains, "each of many domains found its own memory", got: right)
+    givenBack(code.r1)
     _ = sys(Call.capClose, code.r1)
     var made: UInt64 = 0
     while made < manyDomains {

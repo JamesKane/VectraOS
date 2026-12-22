@@ -32,8 +32,12 @@ A fault with no endpoint ends the domain.
 While the call waits for its verdict the faulting thread's registers can be read with `debug` REGS_GET (ath-debug(2)); the launcher keeps them in its crash records (crash(6)).
 
 `domain_info` returns the state (0 live, 1 dying, 2 dead), the exit code and the live threads.
-A domain is dead once its last thread has ended; its mappings and handles are then being released, which may still be under way when the call returns.
-Closing the last handle to a domain does not end it.
+A domain that is ended (by `domain_kill`, a fault, or the end of the domain that made it) is dying until its last thread has ended and the kernel has given back what it had; then it is dead.
+When it reads as dead no thread of it is left, its mappings are gone, its handles are closed, and what it made and nobody else holds has ended.
+The domains it made are killed with it, but one with threads still running may be dying yet when its maker is dead.
+A Wait_Set that watches it is told then, not before (ath-signal(2)).
+The exit code is the domain's only once it is dead; before that the word may hold anything.
+A domain whose threads have all ended, and that nobody ended, is live still, and closing the last handle to a domain does not end it.
 A dead domain counts against the limit until the last handle to it is closed, so a program that starts others closes each one's handle once it has read how it ended.
 
 # SEE ALSO

@@ -38,7 +38,7 @@ func userbootCores() -> UInt64 {
 
 /// Userboot's domain while it runs (0 otherwise): a core that goes idle after it ends kicks the boot core, which waits for that.
 nonisolated(unsafe) var userbootDomain: UInt64 = 0
-func userbootEnded() -> Bool { userbootDomain != 0 && (Domain.state(userbootDomain) == 2 || Domain.liveThreads(userbootDomain) == 0) }
+func userbootEnded() -> Bool { userbootDomain != 0 && (Domain.state(userbootDomain) >= 2 || Domain.liveThreads(userbootDomain) == 0) }
 
 func userbootSelfTest() {
     guard hasLoader(), let h = HandoffSummary.read(), h.hasBootfs else { return }
@@ -141,7 +141,7 @@ func userbootSelfTest() {
     armSlice(0)
     arch_run_frame(frameMem)                                                                    // returns when the core has nothing left to run
     // Nothing to run is not the end while the program lives: its threads wait for an interrupt, a deadline or a call. The core sleeps until one comes.
-    while Domain.state(dom) != 2, Domain.liveThreads(dom) > 0 {
+    while Domain.state(dom) < 2, Domain.liveThreads(dom) > 0 {
         if Kernel.begin(core: 0, frame: frameMem) == .resume { armSlice(0); arch_run_frame(frameMem); continue }
         Deadlines.program(0)
 #if arch(arm64)
@@ -153,7 +153,7 @@ func userbootSelfTest() {
     }
     Watchdog.watchLockups(nil)                                                                  // no looks at cores that are stopping
     Crucible.stopTimer()
-    userCoresStop(cores)
+    userCoresStop(cores)                                                                        // each is out of the kernel: a reap one of them was at is done
     userbootDomain = 0
 #if arch(arm64)
     unsafe NativeWorld.store(interruptsEverywhere(), 0, .release)
@@ -177,7 +177,7 @@ func userbootSelfTest() {
     Scheduler.shutdown()
     let leaked = free0 &- FrameTable.freeFrames
     console {
-        putsRaw("athanor: userboot: its domain ended ("); putsRaw(state == 2 ? "reaped" : "NOT REAPED"); putsRaw("), exit code ")
+        putsRaw("athanor: userboot: its domain ended ("); putsRaw(state == 3 ? "reaped" : "NOT REAPED"); putsRaw("), exit code ")
         putDecRaw(code); putsRaw(", "); putDecRaw(live); putsRaw(" threads left, "); putDecRaw(leaked); putsRaw(" frames leaked\n")
     }
 }

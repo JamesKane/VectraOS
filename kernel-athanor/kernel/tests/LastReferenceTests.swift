@@ -46,7 +46,7 @@ extension Core {
             #expect(m != 0 && s != 0 && ws != 0 && d != 0)
             let bm = Self.give(a, m, Self.all, to: b), bs = Self.give(a, s, Self.all, to: b), bw = Self.give(a, ws, Self.all, to: b), bd = Self.give(a, d, Self.all, to: b)
             Domain.kill(a.rec, code: 9)                                                          // the maker ends: its handles close, its sweep runs
-            #expect(Domain.state(a.rec) == 2)
+            #expect(Domain.state(a.rec) == 3)
             for (h, k) in [(bm, Kind.memory), (bs, .signal), (bw, .waitSet), (bd, .doorbell)] { #expect(Self.resolves(b, h, k) == .ok, "\(k)") }
             #expect(Self.call(b, .signalRaise, bs, 4).status == .ok && Self.call(b, .doorbell, 1, bd).status == .ok)
             #expect(Signals.bits(Arena.data(Kernel.arena(.signal), try #require(Self.index(b, bs, .signal)))) == 5)

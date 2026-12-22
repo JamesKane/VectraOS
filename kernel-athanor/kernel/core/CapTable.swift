@@ -142,7 +142,7 @@ enum CapTable {
     /// that has ended goes with the last handle, and not only with the domain that made it: a program that starts others for as long as it
     /// runs would fill the arenas with the ended ones.
     static func living(_ kind: Kind) -> Bool { kind == .domain || kind == .thread }
-    private static func over(_ kind: Kind, _ data: UInt64) -> Bool { kind == .domain ? Domain.state(data) == 2 : Thread.state(data) == .exited }
+    private static func over(_ kind: Kind, _ data: UInt64) -> Bool { kind == .domain ? Domain.state(data) >= 2 : Thread.state(data) == .exited }
 
     /// Whether some handle of the kind counts (the reap leaves an object of such a kind to its count).
     static func countedKind(_ kind: Kind) -> Bool { kind == .memory || kind == .signal || kind == .waitSet || kind == .doorbell || kind == .endpoint }

@@ -14,7 +14,7 @@ enum Domain {
     /// A second frame (word 494 of the record) holds 128 more entries once a domain maps more than the first frame's 120.
     static let capacity: UInt64 = 248
     private static let wOverflow: UInt64 = 494
-    // Lifecycle words, after the mappings: state (0 live, 1 dying, 2 dead), exit code, live threads, own arena index + 1, parent index + 1 (from
+    // Lifecycle words, after the mappings: state (`state`), exit code, live threads, own arena index + 1, parent index + 1 (from
     // the domain's reap on, the next domain in the same reap's line instead).
     private static let wState: UInt64 = 484, wExitCode: UInt64 = 485, wLive: UInt64 = 486, wSelf: UInt64 = 487, wParent: UInt64 = 488
     /// What the domain may do beyond its capabilities (bits a parent can only pass on if it has them): 1 LOG.
@@ -39,7 +39,10 @@ enum Domain {
     /// The lock of the Domain's watcher entries (word 493; the entries are words 496 to 511): held while a watcher is added, dropped or told.
     static func lockWatchers(_ rec: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(rec + 493 * 8)) }
     static func unlockWatchers(_ rec: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(rec + 493 * 8)) }
+    /// 0 live; 1 dying: killed, a thread may be left; 2: a reap has claimed it, and it maps and makes nothing any more; 3 dead: the reap is done
+    /// with it. It only grows. A program is told less (`toldState`): until the reap is done the domain is dying.
     static func state(_ rec: UInt64) -> UInt64 { unsafe NativeWorld.load(Crucible.pointer(rec + wState * 8), .seqCst) }
+    static func toldState(_ rec: UInt64) -> UInt64 { let s = state(rec); return s < 2 ? s : s - 1 }
     static func setState(_ rec: UInt64, _ v: UInt64) { Crucible.writeWord(rec + wState * 8, v) }
     static func exitCode(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wExitCode * 8) }
     static func setExitCode(_ rec: UInt64, _ v: UInt64) { Crucible.writeWord(rec + wExitCode * 8, v) }
@@ -127,13 +130,13 @@ enum Domain {
     /// A reap runs on the boot address space; the thread running on this core, which is returning to user mode, goes back to its own.
     static func reactivateRunning() {
         let running = Scheduler.current(Crucible.currentCore)
-        if running != 0, state(Thread.domain(running)) != 2 { Crucible.activate(Domain.root(Thread.domain(running))); Crucible.loadPorts(IoPorts.slot(Thread.domain(running))) }
+        if running != 0, state(Thread.domain(running)) < 2 { Crucible.activate(Domain.root(Thread.domain(running))); Crucible.loadPorts(IoPorts.slot(Thread.domain(running))) }
     }
 
     /// The domain has no thread left (or a test ends it): its address space goes, its capabilities close, what it made is destroyed. The record
-    /// and the table stay until the arena object ends (`release`), for the handles that still name them, and until this is done: the state says
-    /// dead from the first step (nothing maps into it any more), so the life's hold, not the state, is what keeps the record. The caller does
-    /// not touch `rec` afterwards unless it holds a pin of its own.
+    /// and the table stay until the arena object ends (`release`), for the handles that still name them, and until this is done: the state is 2
+    /// from the first step (nothing maps into it any more), so the life's hold, not the state, is what keeps the record. It is 3, dead for who
+    /// asks or watches, only once all that is given back. The caller does not touch `rec` afterwards unless it holds a pin of its own.
     ///
     /// The domains it made end with it, and theirs with them, however deep: those that have no thread left join a line, linked through their own
     /// records (each kept by its life's hold), which is worked off here one after another, so depth costs no stack. A domain is over, for those
@@ -167,12 +170,16 @@ enum Domain {
     private static func claimReap(_ rec: UInt64) -> Bool {
         // Sequentially consistent, a store before a load: `endUnheld` below reads the handle count after it, while the closing of the last handle
         // takes the count down and then reads the state (`Arena.releaseLiving`). Either could otherwise miss the other, and the slot stay for good.
-        unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 2, .seqCst) != 2
+        // The maximum, one atomic step: a claim that comes late leaves a dead domain dead.
+        unsafe NativeWorld.fetchMax(Crucible.pointer(rec + wState * 8), 2, .seqCst) < 2
     }
 
     private static func finish(_ rec: UInt64) {
         let me = selfIndex(rec)
-        lockWatchers(rec); let told = WaitSets.post(rec, from: 496, bits: 1); unlockWatchers(rec); WaitSets.told(told)
+        lockWatchers(rec)                                                       // the state and the post in one hold: a watch that begins sees the one or gets the other
+        unsafe NativeWorld.store(Crucible.pointer(rec + wState * 8), 3, .seqCst)
+        let told = WaitSets.post(rec, from: 496, bits: 1)
+        unlockWatchers(rec); WaitSets.told(told)
         if me != 0, CapTable.counting(capTable(rec)) { Arena.endUnheld(Kernel.arena(.domain), me - 1, data: rec) }    // if nobody can name it, its slot goes too
         if me != 0 { Arena.endHold(Kernel.arena(.domain), me - 1, data: rec) }                // the life's (`setIdentity`): the record may go here
     }
@@ -234,7 +241,7 @@ enum Domain {
     /// that has no such hold (a test's, never given its identity) and was not reaped is left.
     static func release(_ rec: UInt64) {
         lockWatchers(rec); let told = WaitSets.sourceEnds(rec, from: 496); unlockWatchers(rec); WaitSets.told(told)
-        guard state(rec) == 2 else { return }
+        guard state(rec) >= 2 else { return }
         freeRecord(rec)
     }
 
@@ -353,7 +360,7 @@ enum Domain {
     static func map(_ rec: UInt64, header: UInt32, objectPages: UInt64, offset: UInt64, pages: UInt64, hint: UInt64,
                     access: Access, ceiling: Access, eager: Bool) -> (Status, UInt64) {
         lock(rec); defer { unlock(rec) }
-        guard state(rec) != 2 else { return (.revoked, 0) }                  // reaped, or being reaped: its mappings go once and its root with them
+        guard state(rec) < 2 else { return (.revoked, 0) }                  // reaped, or being reaped: its mappings go once and its root with them
         return mapLocked(rec, header: header, objectPages: objectPages, offset: offset, pages: pages, hint: hint, access: access, ceiling: ceiling, eager: eager)
     }
     static func unmap(_ rec: UInt64, va: UInt64, pages: UInt64) -> Status {
@@ -414,7 +421,7 @@ enum Domain {
     static func mapDevice(_ rec: UInt64, firstPage: UInt64, objectPages: UInt64, offset: UInt64, pages: UInt64, hint: UInt64,
                           access: Access, ceiling: Access, lease: UInt64 = 0, window: UInt64 = 0) -> (Status, UInt64) {
         lock(rec); defer { unlock(rec) }
-        guard state(rec) != 2 else { return (.revoked, 0) }                  // as `map`
+        guard state(rec) < 2 else { return (.revoked, 0) }                  // as `map`
         guard pages > 0, offset <= objectPages, pages <= objectPages - offset, access.bits & ~ceiling.bits == 0, access.bits != 0, !access.isWX else { return (.invalid, 0) }
         guard pages <= (Crucible.userLimit - firstMappable) / pageBytes, hint & (pageBytes - 1) == 0, room(rec) else { return (.invalid, 0) }
         let bytes = pages * pageBytes

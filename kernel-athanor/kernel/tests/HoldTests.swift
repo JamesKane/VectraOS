@@ -45,7 +45,7 @@ extension Core {
             let s = Signals.create()!
             #expect({ if case .blocked = Signals.wait(s, index: 0, generation: 0, mask: 1, deadline: 0, me: t, core: 0) { true } else { false } }())
             Domain.kill(maker.rec, code: 1)
-            #expect(Domain.state(maker.rec) == 2 && Arena.liveGeneration(threads, slot) == nil)
+            #expect(Domain.state(maker.rec) == 3 && Arena.liveGeneration(threads, slot) == nil)
             #expect(FrameTable.state(of: t) == .allocated && FrameTable.state(of: ctx) == .allocated)
             Signals.raise(s, 1)
             let core = Thread.lastCore(t)                                                   // an idle one took it
@@ -56,7 +56,7 @@ extension Core {
             #expect(Thread.killed(t) && Domain.state(home.rec) == 1)                        // found, though its slot is destroyed
             let f = FrameTable.alloc()!
             #expect(Kernel.enter(core: core, cause: .kick, frame: f) == .idle)
-            #expect(Domain.state(home.rec) == 2 && Arena.isFree(threads, slot))
+            #expect(Domain.state(home.rec) == 3 && Arena.isFree(threads, slot))
             #expect(FrameTable.state(of: t) == .free && FrameTable.state(of: ctx) == .free)
         }
 

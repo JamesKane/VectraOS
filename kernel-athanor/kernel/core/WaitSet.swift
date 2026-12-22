@@ -148,7 +148,7 @@ enum WaitSets {
     }
     /// The bits a source has set that `mask` asks for (its lock held): what a new watch is shown.
     private static func current(_ kind: Kind, _ rec: UInt64, _ mask: UInt64) -> UInt64 {
-        kind == .signal || kind == .line ? Signals.bits(rec) & mask : kind == .domain ? (Domain.state(rec) == 2 ? 1 & mask : 0) : (Ipc.queued(rec) != 0 ? 1 & mask : 0)
+        kind == .signal || kind == .line ? Signals.bits(rec) & mask : kind == .domain ? (Domain.state(rec) == 3 ? 1 & mask : 0) : (Ipc.queued(rec) != 0 ? 1 & mask : 0)
     }
     private static func lockSource(_ kind: Kind, _ rec: UInt64) { if kind == .signal || kind == .line { Signals.lockRecord(rec) } else if kind == .domain { Domain.lockWatchers(rec) } else { Ipc.lockRecord(rec) } }
     private static func unlockSource(_ kind: Kind, _ rec: UInt64) { if kind == .signal || kind == .line { Signals.unlockRecord(rec) } else if kind == .domain { Domain.unlockWatchers(rec) } else { Ipc.unlockRecord(rec) } }

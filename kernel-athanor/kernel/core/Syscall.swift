@@ -35,7 +35,7 @@ enum Syscall {
                 let rec = Arena.data(arena(.domain), d.index)
                 defer { Arena.unpin(arena(.domain), d.index) }                                   // the record and its table stay for the whole copy
                 let (s, n) = CapTable.copy(table, h, rights: Rights(bits: UInt32(truncatingIfNeeded: a1)), into: Domain.capTable(rec), arena: arena)
-                return SyscallResult(status: s == .noMemory && Domain.state(rec) == 2 ? .revoked : s, r1: n?.raw ?? 0)      // its table is shut (`takeDown`)
+                return SyscallResult(status: s == .noMemory && Domain.state(rec) >= 2 ? .revoked : s, r1: n?.raw ?? 0)      // its table is shut (`takeDown`)
             }
             let (s, n) = CapTable.copy(table, h, rights: Rights(bits: UInt32(truncatingIfNeeded: a1)), arena: arena)
             return SyscallResult(status: s, r1: n?.raw ?? 0)
@@ -483,13 +483,13 @@ extension Syscall {
         return SyscallResult(status: .ok, r1: h.raw)
     }
 
-    /// domain_info(domain): state (0 live, 1 dying, 2 dead), exit code, live threads.
+    /// domain_info(domain): state (0 live, 1 dying, 2 dead: its memory and handles are given back), exit code (once it is dead), live threads.
     static func domainInfo(_ table: UInt64, _ arena: (Kind) -> UInt64, _ h: Handle) -> SyscallResult {
         let (s, e) = CapTable.resolve(table, h, kind: .domain, need: .inspect, arena: arena)
         guard s == .ok, let e else { return SyscallResult(status: s) }
         defer { Arena.unpin(arena(.domain), e.index) }
         let rec = Arena.data(arena(.domain), e.index)
-        return SyscallResult(status: .ok, r1: Domain.state(rec), r2: Domain.exitCode(rec), r3: Domain.liveThreads(rec))
+        return SyscallResult(status: .ok, r1: Domain.toldState(rec), r2: Domain.exitCode(rec), r3: Domain.liveThreads(rec))
     }
 }
 

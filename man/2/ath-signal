@@ -33,7 +33,7 @@ Once the signal has ended, RING answers `ATH_REVOKED` and the doorbell's end rai
 
 A Wait_Set waits on many sources at once.
 `waitset_watch` adds a source with a mask and a cookie, or removes it with mask 0.
-A Signal source needs WAIT, an Endpoint needs REPLY, a Domain needs INSPECT (bit 0: the domain has ended; it is reaped when this fires) and a Line needs WAIT.
+A Signal source needs WAIT, an Endpoint needs REPLY, a Domain needs INSPECT (bit 0: the domain is dead, all it had given back: ath-domain(2)) and a Line needs WAIT.
 `waitset_wait` fills a buffer with events of four words (cookie, bits, kind and flags with 1 meaning dead, zero) and returns how many.
 
 # SEE ALSO

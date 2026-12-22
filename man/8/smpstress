@@ -33,6 +33,7 @@ smpstress checks:
 : domains, threads
   1100 domains are started one after another, four there at a time: more than the kernel holds at once, and more than it has address-space ids for.
   Each has five to eight pages that say whose they are; it checks them, writes to each, checks that, and ends itself with a code that says so, and smpstress looks at what it wrote.
+  Then 40 more, each the only holder of 16 MiB and of the receiving end of an endpoint, are asked for their state until they read as dead (ath-domain(2)): at that moment the memory is free, looked at for every second one, or a call to the endpoint is answered `ATH_REVOKED`, for the others.
   Then 1100 threads of smpstress start and end, one after another.
   Before and after, domains, threads and Memories are made until the kernel answers `ATH_NO_MEMORY`, and then ended: it has room for no fewer of each after than before (looked at up to five times, since an ended domain can still be giving up its slot), and for at least 240 domains.
   A line gives the numbers.

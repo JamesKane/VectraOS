@@ -54,7 +54,7 @@ struct Spawned {
 
 A domain is an address space, a handle table and threads (ath-domain(2)).
 `Domain.create` makes an empty one with the authorities of `authority` the caller holds itself: 1 LOG, 2 MINT_EXEC, 4 HARDWARE.
-`Domain.kill` ends it with `code`; `Domain.info` is its state (0 live, 1 dying, 2 ended), its exit code and its live threads.
+`Domain.kill` ends it with `code`; `Domain.info` is its state (0 live, 1 dying, 2 dead), its exit code, which is there once it is dead, and its live threads.
 `Domain.bindFaults` makes the faults its pages cannot fill calls on `endpoint`, an Endpoint or a Badge with CALL.
 
 `Bootfs.map` maps a boot filesystem image, read-only, whole; `find` gives a file's place in it by name, `files` the files whose names start with `prefix`, and `bytes` a copy of a file.

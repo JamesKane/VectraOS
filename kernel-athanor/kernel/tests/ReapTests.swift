@@ -86,7 +86,7 @@ extension Core {
             let base = Kernel.arena(.domain)
             let c = try Self.child(of: maker)
             Domain.kill(maker.rec, code: 1)                                                  // the maker ends; the child's thread has not been discarded yet
-            #expect(Domain.state(maker.rec) == 2 && Domain.state(c.rec) == 1)
+            #expect(Domain.state(maker.rec) == 3 && Domain.state(c.rec) == 1)
             #expect(Arena.liveGeneration(base, c.index) == nil && !Arena.isFree(base, c.index))
             #expect(Scheduler.pickNext(0) == nil)
             #expect(FrameTable.state(of: c.rec) == .free && Arena.isFree(base, c.index))     // the record goes with the last thread
@@ -100,7 +100,7 @@ extension Core {
             #expect(LastReferenceTests.call(maker, .domainKill, hc, 3).status == .ok)
             guard case .entry(let e) = CapTable.find(maker.table, Handle(raw: hc), kind: .domain, need: Rights(bits: 0)) else { throw Missing() }
             let rec = Arena.data(Kernel.arena(.domain), e.index)
-            #expect(Domain.state(rec) == 2)
+            #expect(Domain.state(rec) == 3)
             let map = Syscall.dispatch(table: maker.table, arena: { Kernel.arena($0) }, number: UInt64(Call.vmMap.rawValue), hc, m, 0, 4096, 0, 3, domain: maker.rec)
             #expect(map.status == .revoked && Domain.mappingCount(rec) == 0)
             #expect(Domain.mapDevice(rec, firstPage: 1, objectPages: 1, offset: 0, pages: 1, hint: 0, access: .read, ceiling: .read).0 == .revoked)
@@ -148,7 +148,7 @@ extension Core {
                 let index = Domain.selfIndex(d.rec) - 1, base = Kernel.arena(.domain)
                 let g = try #require(Arena.liveGeneration(base, index))
                 Cores.two { k in Domain.kill(d.rec, code: UInt64(k) + 1) }
-                if Domain.state(d.rec) != 2 || Domain.liveThreads(d.rec) != 0 { bad += 1; break }
+                if Domain.state(d.rec) != 3 || Domain.liveThreads(d.rec) != 0 { bad += 1; break }
                 Arena.destroy(base, index, generation: g)
                 if !Arena.isFree(base, index) || FrameTable.state(of: d.rec) != .free { bad += 1; break }
                 rounds += 1

@@ -84,7 +84,7 @@ extension Core {
             unsafe Crucible.duringResult = { Self.end(c, seen: seen) }
             #expect(Ipc.reply(me: s.thread, token: token, buffer: s.page, words: 2, tag: 0) == .ok)
             #expect(Crucible.readWord(seen) == 2 && Domain.state(c.rec) == 1)                          // dying, not reaped: the reply had its thread
-            #expect(Self.discard() == nil && Domain.state(c.rec) == 2)                                 // discarded after its wake
+            #expect(Self.discard() == nil && Domain.state(c.rec) == 3)                                 // discarded after its wake
         }
 
         @Test func aServerKilledDuringADeliveryKeepsItsDomainUntilTheDeliveryIsDone() throws {
@@ -95,7 +95,7 @@ extension Core {
             if case .blocked = Ipc.call(me: s.thread, core: 0, handle: s.endpoint, buffer: s.page, words: 2, tag: 7, replyWords: 4) {} else { Issue.record("not delivered") }
             #expect(Crucible.readWord(seen) == 2 && Domain.state(c.rec) == 1)
             // Discarded, reaped, and the token in its table closed: the caller is told, once.
-            #expect(Self.discard() == s.thread && Domain.state(c.rec) == 2)
+            #expect(Self.discard() == s.thread && Domain.state(c.rec) == 3)
             #expect(Crucible.readWord(Thread.registers(s.thread)) == UInt64(Status.canceled.rawValue))
         }
 
@@ -109,7 +109,7 @@ extension Core {
             Domain.kill(c.rec, code: 5)
             #expect(Thread.state(c.thread) == .blocked && Domain.state(c.rec) == 1)                     // in hand: the kill leaves it
             Threads.unclaimCall(c.thread)                                                              // the answer was refused
-            #expect(Self.discard() == nil && Domain.state(c.rec) == 2)
+            #expect(Self.discard() == nil && Domain.state(c.rec) == 3)
             #expect(Ipc.reply(me: s.thread, token: token, buffer: s.page, words: 0, tag: 0) == .revoked)
         }
 
@@ -121,7 +121,7 @@ extension Core {
             Crucible.hostCore = 1
             Scheduler.leave(1, requeue: false, as: .exited, ticks: 0); Threads.ended(c.thread)
             Crucible.hostCore = 0
-            #expect(Domain.state(c.rec) == 2)
+            #expect(Domain.state(c.rec) == 3)
             #expect(LastReferenceTests.call(s.dom, .capCopy, s.signal, UInt64(Rights.raise.bits), c.handle).status == .revoked)
             #expect(Arena.handles(Kernel.arena(.signal), s.signalIndex) == held)
         }
@@ -138,7 +138,7 @@ extension Core {
             let d = try #require(Deadlines.due(1, now: 12_000))
             Signals.raise(sig, 1)                                                                      // another core wins the wait
             Domain.kill(c.rec, code: 5)
-            #expect(Self.discard() == nil && Domain.state(c.rec) == 2)
+            #expect(Self.discard() == nil && Domain.state(c.rec) == 3)
             #expect(d.thread == c.thread && FrameTable.state(of: c.thread) == .allocated)
             Deadlines.end(d)
             #expect(FrameTable.state(of: c.thread) == .free)
@@ -173,7 +173,7 @@ extension Core {
                 for core in [1, 2, 3, 1] { Crucible.hostCore = core; if let t = Scheduler.pickNext(core) { #expect(t == server.thread); Scheduler.leave(core, requeue: true, ticks: 0) } }
                 Crucible.hostCore = 0
                 if Scheduler.current(0) == 0 { #expect(Scheduler.pickNext(0) == s.thread) }
-                #expect(Domain.state(c.rec) == 2 && Arena.handles(signals, s.signalIndex) == held)
+                #expect(Domain.state(c.rec) == 3 && Arena.handles(signals, s.signalIndex) == held)
                 #expect(CapTable.close(s.dom.table, Handle(raw: c.handle)) == .ok)
                 Arena.unpin(base, c.index)
                 if turn == 0 { free = FrameTable.freeFrames } else { #expect(FrameTable.freeFrames == free) }
