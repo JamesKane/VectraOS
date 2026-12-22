@@ -21,7 +21,7 @@ extension Core {
                 #expect(Arena.retain(base, made.index, generation: made.generation))                // its one handle
                 Cores.two { k in
                     if k == 0 { Arena.release(base, made.index, generation: made.generation) }    // the last handle closes: part 1 (and 2)
-                    else { Domain.destroyIfOwned(.signal, base, made.index, by: owner, depth: 0) } // the owner's reap, on the other core
+                    else { var line = Domain.Line(); Domain.destroyIfOwned(.signal, base, made.index, by: owner, &line) } // the owner's reap, on the other core
                 }
                 let st = Crucible.readWord(Arena.slot(base, made.index) + UInt64(SlotWord.state))
                 if st != SoundPins.dead | (made.generation + 1) << (SoundPins.pinBits + 1) || !Arena.isFree(base, made.index)

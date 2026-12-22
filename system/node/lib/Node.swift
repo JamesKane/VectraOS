@@ -207,8 +207,13 @@ public enum NodeIPC {
   /// client: in `memory`, an SQ ring at 0 (`sqSlots` entries of
   /// `NodeBulk.sqEntry` bytes), a CQ ring at `cqOffset` (`cqSlots` of
   /// `NodeBulk.cqEntry`) and `dataSize` bytes of data at `dataOffset`. The
-  /// client rings `serverBell` (a counter) when the server sleeps, and the
-  /// server rings `clientBell`.
+  /// client rings `serverBell` when the server sleeps, and the server rings
+  /// `clientBell`.
+  ///
+  /// On Athanor the memory is one that can't be resized and isn't paged,
+  /// `serverBell` is a Signal whose bit 0 the client raises, and
+  /// `clientBell` a Doorbell on the client's Signal: it raises bit 0 when
+  /// rung, and bit 1 when the server lets go of it.
   public struct Bulk: ~Copyable {
     public var memory: Handle
     public var serverBell: Handle
@@ -279,6 +284,9 @@ public enum NodeIPC {
     /// stream waits until it has bytes, and a write until it has room, as
     /// plain ones do, so completions may come out of order; each says
     /// which entry it ends.
+    /// A server that does not serve rings answers `unsupported`; one that
+    /// does answers `exists` for a second pair on a channel, and `invalid`
+    /// for a pair that does not hold together. See ringtest(8).
     @since(2) func attach(_ bulk: consuming Bulk) throws(NodeError)
     /// This channel's node's contents as memory (a file's); `executable`, a
     /// VMO a process can be started from or a library loaded from, which

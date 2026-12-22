@@ -55,6 +55,9 @@ protocol CrucibleTranslation {
     /// Changes one mapped page's access. `false` when it is not mapped.
     static func protect(_ root: UInt64, _ va: UInt64, _ access: Access) -> Bool
     static func translate(_ root: UInt64, _ va: UInt64) -> (pa: UInt64, access: Access)?
+    /// 0 when a page is mapped at `va`; else the size of the aligned piece of address space around it that has none (a page, or all that a
+    /// table which is not there would cover). What walks a range asks it, so that the walk is of the tables that exist, not of the range.
+    static func hole(_ root: UInt64, _ va: UInt64) -> UInt64
     /// Frees the root and every table frame it holds, through `release`. Mappings must be gone, or are dropped without ceremony.
     /// No core is on it. Every core has dropped its translations before a frame is released or another root can be told from it by the same tag.
     static func destroyRoot(_ root: UInt64, release: (UInt64) -> Void)
@@ -92,7 +95,8 @@ protocol CrucibleCpu {
     /// from now on (arm64: unchanged, the ITS moves the event; amd64: the new core's address and vector). `invalid` for a core it cannot reach.
     static func lineMove(_ number: UInt64, message: Bool, key: UInt64, to newKey: UInt64, from: Int, core: Int) -> (status: Status, address: UInt64, data: UInt64)
     static func relax()
-    /// Makes the instructions written to the physical page visible to instruction fetch (a mapping with execute is made over memory a program wrote).
+    /// Makes the instructions written to the physical page visible to instruction fetch, on every core. Before each time a page
+    /// becomes executable somewhere: `Domain`'s touch, and vm_protect.
     static func syncCode(_ physical: UInt64)
     /// The user-readable clock (support page): ticks a second and which counter it is (abi.h ATH_COUNTER_*).
     static var counterHz: UInt64 { get }

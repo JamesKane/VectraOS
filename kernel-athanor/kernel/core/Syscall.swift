@@ -20,21 +20,24 @@ enum Syscall {
         let h = Handle(raw: a0)
         switch call {
         case .capClose:
-            if case .entry(let e) = CapTable.find(table, h, kind: nil, need: Rights(bits: 0)), e.kind == .replyToken { Ipc.abandon(e) }     // a token dropped unanswered tells its caller
-            return SyscallResult(status: CapTable.close(table, h))
+            guard case .entry(let e) = CapTable.find(table, h, kind: nil, need: Rights(bits: 0)), e.kind == .replyToken else { return SyscallResult(status: CapTable.close(table, h)) }
+            let closed = CapTable.close(table, h)
+            if closed == .ok { Ipc.abandon(e) }                                                // dropped unanswered: its caller is told. Closed first (`Ipc.reply`)
+            return SyscallResult(status: closed)
         case .capAttenuate:
             guard a1 >> 32 == 0 else { return SyscallResult(status: .invalid) }
             return SyscallResult(status: CapTable.attenuate(table, h, keep: Rights(bits: UInt32(truncatingIfNeeded: a1))))
         case .capCopy:
             guard a1 >> 32 == 0 else { return SyscallResult(status: .invalid) }
-            var dest: UInt64? = nil
             if a2 != 0 {                                                                          // into another domain's table: that domain needs MANAGE
                 let (ds, d) = CapTable.resolve(table, Handle(raw: a2), kind: .domain, need: .manage, arena: arena)
                 guard ds == .ok, let d else { return SyscallResult(status: ds) }
-                dest = Domain.capTable(Arena.data(arena(.domain), d.index))
-                Arena.unpin(arena(.domain), d.index)
+                let rec = Arena.data(arena(.domain), d.index)
+                defer { Arena.unpin(arena(.domain), d.index) }                                   // the record and its table stay for the whole copy
+                let (s, n) = CapTable.copy(table, h, rights: Rights(bits: UInt32(truncatingIfNeeded: a1)), into: Domain.capTable(rec), arena: arena)
+                return SyscallResult(status: s == .noMemory && Domain.state(rec) == 2 ? .revoked : s, r1: n?.raw ?? 0)      // its table is shut (`takeDown`)
             }
-            let (s, n) = CapTable.copy(table, h, rights: Rights(bits: UInt32(truncatingIfNeeded: a1)), into: dest, arena: arena)
+            let (s, n) = CapTable.copy(table, h, rights: Rights(bits: UInt32(truncatingIfNeeded: a1)), arena: arena)
             return SyscallResult(status: s, r1: n?.raw ?? 0)
         case .capInfo:
             let (s, kind, rights) = CapTable.info(table, h)
@@ -218,17 +221,8 @@ extension Syscall {
             defer { Arena.unpin(arena(.memory), e.index) }
             let data = Arena.data(arena(.memory), e.index), h = MemoryObject.header(data)
             guard MemoryObject.flags(h) & MemoryObject.flagResizable != 0, a2 > 0, a2 <= MemoryObject.pages(data) else { return SyscallResult(status: .invalid) }
-            let old = MemoryObject.size(h)
-            MemoryObject.setSize(h, a2)
-            if a2 <= old {                // a shrink, or a retry of one that ran out of memory: every mapping gives up the pages, then the object does
-                if a2 < old, MemoryObject.attachments(h) != 0 {              // a stream holds pages of it (04 §2): no shrink while it does
-                    MemoryObject.setSize(h, old)
-                    return SyscallResult(status: .busy, r1: old)
-                }
-                Domain.sever(header: h, from: a2)
-                guard CorePages.truncate(h, from: a2) else { return SyscallResult(status: .noMemory, r1: old) }
-            }
-            return SyscallResult(status: .ok, r1: old)
+            let r = MemoryObject.resize(h, to: a2)
+            return SyscallResult(status: r.status, r1: r.old)
         case 1:
             let (ds, d) = CapTable.resolve(table, Handle(raw: a1), kind: .memory, need: .manage, arena: arena)
             guard ds == .ok, let d else { return SyscallResult(status: ds) }
@@ -240,11 +234,15 @@ extension Syscall {
             let srcPages = MemoryObject.pages(Arena.data(arena(.memory), s.index))
             guard MemoryObject.flags(dst) & MemoryObject.flagPaged != 0, a5 > 0, a5 <= 512, a2 <= MemoryObject.size(dst), a5 <= MemoryObject.size(dst) - a2,
                   a4 <= srcPages, a5 <= srcPages - a4 else { return SyscallResult(status: .invalid) }
+            _ = MemoryObject.keep(src, upTo: 0)                              // a page of the source is not freed while it is copied: no shrink meanwhile
+            defer { MemoryObject.letGo(src) }
             var filled: UInt64 = 0, k: UInt64 = 0
             while k < a5 {
-                if let took = MemoryObject.supply(dst, a2 + k, copyOf: MemoryObject.present(src, a4 + k)) {
-                    guard took else { return SyscallResult(status: .noMemory, r1: filled) }
-                    filled += 1
+                switch MemoryObject.supply(dst, a2 + k, copyOf: MemoryObject.present(src, a4 + k)) {
+                case .filled: filled += 1
+                case .there: break
+                case .past: return SyscallResult(status: .invalid, r1: filled)          // shrunk meanwhile
+                case .noFrame: return SyscallResult(status: .noMemory, r1: filled)
                 }
                 k += 1
             }
@@ -277,14 +275,6 @@ extension Syscall {
         let data = Arena.data(arena(.memory), m.index)
         let (st, va) = Domain.map(Arena.data(arena(.domain), d.index), header: MemoryObject.header(data), objectPages: MemoryObject.pages(data),
                                   offset: offset / page, pages: length / page, hint: hint, access: want, ceiling: ceiling(m.rights), eager: false)
-        if st == .ok, want.canExec {                                                          // code a program wrote must be fetchable
-            var p: UInt64 = 0
-            while p < length / page {
-                let f = MemoryObject.present(MemoryObject.header(data), offset / page + p)
-                if f != 0 { Crucible.syncCode(UInt64(f) << 12) }
-                p += 1
-            }
-        }
         return SyscallResult(status: st, r1: va)
     }
 }
@@ -400,6 +390,7 @@ extension Syscall {
     /// endpoint_create(): a new Endpoint; the handle may call, receive and reply, manage (mint badges) and grant.
     static func endpointCreate(_ table: UInt64, _ arena: (Kind) -> UInt64) -> SyscallResult {
         guard let rec = Ipc.create() else { return SyscallResult(status: .noMemory) }
+        Ipc.setMaker(rec, owner: CapTable.owner(table))
         guard let made = Arena.allocate(arena(.endpoint), data: rec, owner: CapTable.owner(table)) else { FrameTable.free(rec); return SyscallResult(status: .noMemory) }
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | Rights.call.bits | Rights.reply.bits)
         guard let h = CapTable.install(table, kind: .endpoint, index: made.index, objectGeneration: made.generation, rights: rights) else {

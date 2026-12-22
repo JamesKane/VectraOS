@@ -135,10 +135,11 @@ nonisolated(unsafe) var handed: DeviceGrant? = nil
 nonisolated(unsafe) var grantsMade = 0, grantsCleared = 0, rootHolders = 0
 
 /// Waits until the domain has ended (a Wait_Set watching it), ends what it was handed of the hardware (its lease severed), and returns its
-/// exit code.
+/// exit code. The handle is closed: with it goes the last that names the domain, and its slot.
 func exitCode(of domain: UInt64) -> UInt64 {
     let code = waitExit(domain)
     if let g = handed, let bus = busManager { handed = nil; if bus.end(g) { grantsCleared += 1 } }
+    _ = sys(Call.capClose, domain)
     return code
 }
 

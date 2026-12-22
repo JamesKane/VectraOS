@@ -65,48 +65,75 @@ extension Crucible {
     nonisolated(unsafe) static var tableFrames: [UInt64: [UInt64]] = [:]
     nonisolated(unsafe) static var regions: [UInt64: Set<UInt64>] = [:]
 
-    static func newRoot(tableFrame: () -> UInt64?) -> UInt64? {
+    /// The three dictionaries above change shape as they are used, which the machine's tables do not: one lock for them, so that two host threads
+    /// can stand for two cores (tests/Cores.swift). It guards the dictionaries only; what the core's own locks must guard is still theirs.
+    nonisolated(unsafe) private static let gate: UnsafeMutableRawPointer = {
+        let p = UnsafeMutableRawPointer.allocate(byteCount: 8, alignment: 8)
+        unsafe p.storeBytes(of: 0, as: UInt64.self)
+        return unsafe p
+    }()
+    private static func gated<R>(_ body: () -> R) -> R {
+        while unsafe NativeWorld.exchange(gate, 1, .acquire) != 0 {}
+        defer { unsafe NativeWorld.store(gate, 0, .release) }
+        return body()
+    }
+
+    static func newRoot(tableFrame: () -> UInt64?) -> UInt64? { gated {
         guard let root = tableFrame() else { return nil }
         unsafe spaces[root] = [:]; unsafe tableFrames[root] = [root]; unsafe regions[root] = []
         return root
-    }
+    } }
 
-    static func map(_ root: UInt64, _ va: UInt64, _ pa: UInt64, _ access: Access, tableFrame: () -> UInt64?) -> Bool {
+    static func map(_ root: UInt64, _ va: UInt64, _ pa: UInt64, _ access: Access, tableFrame: () -> UInt64?) -> Bool { gated {
         guard unsafe spaces[root] != nil, va & 4095 == 0, va < userLimit, unsafe spaces[root]![va] == nil else { return false }
         let region = va >> 21
         if unsafe !(regions[root]!.contains(region)) {                     // the first page of a 2 MiB region costs a table frame
             guard let t = tableFrame() else { return false }
             unsafe tableFrames[root]!.append(t); unsafe regions[root]!.insert(region)
         }
+        fetchable(pa, access)
         unsafe spaces[root]![va] = (pa, access.bits)
         return true
-    }
+    } }
 
     /// What a test makes happen while a page is being unmapped (on the machine: what another core does while this one waits for its shootdown). Runs once.
     nonisolated(unsafe) static var duringUnmap: (() -> Void)? = nil
     static func unmap(_ root: UInt64, _ va: UInt64) -> UInt64? {
         if let f = unsafe duringUnmap { unsafe duringUnmap = nil; f() }
-        guard let e = unsafe spaces[root]?[va] else { return nil }
-        unsafe spaces[root]![va] = nil
-        return e.0
+        return gated {
+            guard let e = unsafe spaces[root]?[va] else { return nil }
+            unsafe spaces[root]![va] = nil
+            return e.0
+        }
     }
 
-    static func protect(_ root: UInt64, _ va: UInt64, _ access: Access) -> Bool {
+    static func protect(_ root: UInt64, _ va: UInt64, _ access: Access) -> Bool { gated {
         guard let e = unsafe spaces[root]?[va] else { return false }
+        fetchable(e.0, access)
         unsafe spaces[root]![va] = (e.0, access.bits)
         return true
-    }
+    } }
 
-    static func translate(_ root: UInt64, _ va: UInt64) -> (pa: UInt64, access: Access)? {
+    /// How often a range walk looked, for the checks that it does not look at every page of a range.
+    nonisolated(unsafe) static var looks = 0
+    static func hole(_ root: UInt64, _ va: UInt64) -> UInt64 { gated {
+        unsafe looks += 1
+        if unsafe spaces[root]?[va & ~4095] != nil { return 0 }
+        guard let present = unsafe regions[root] else { return 4096 }
+        if !present.contains(va >> 21) { return present.contains { $0 >> 9 == va >> 30 } ? 1 << 21 : 1 << 30 }
+        return 4096
+    } }
+
+    static func translate(_ root: UInt64, _ va: UInt64) -> (pa: UInt64, access: Access)? { gated {
         guard let e = unsafe spaces[root]?[va & ~4095] else { return nil }
         return (e.0 + (va & 4095), Access(bits: e.1))
-    }
+    } }
 
-    static func destroyRoot(_ root: UInt64, release: (UInt64) -> Void) {
+    static func destroyRoot(_ root: UInt64, release: (UInt64) -> Void) { gated {
         for c in 0..<coreCount where unsafe activeRoots[c] == root { unsafe rootsFreedInUse += 1 }
         for f in unsafe tableFrames[root] ?? [] { release(f) }
         unsafe spaces[root] = nil; unsafe tableFrames[root] = nil; unsafe regions[root] = nil
-    }
+    } }
 }
 
 // MARK: cores and context: virtual cores a test moves between, and a frame that is plain memory.
@@ -161,7 +188,11 @@ extension Crucible {
         unsafe relaxLimit -= 1
         if unsafe relaxLimit == 0 { fatalError("a lock nobody will give up") }
     }
-    static func syncCode(_ physical: UInt64) {}
+    /// The pages synced since a test last emptied the set, and how often one was made executable without being in it.
+    nonisolated(unsafe) static var synced: Set<UInt64> = []
+    nonisolated(unsafe) static var unsynced = 0
+    static func syncCode(_ physical: UInt64) { gated { _ = unsafe synced.insert(physical & ~4095) } }
+    private static func fetchable(_ pa: UInt64, _ access: Access) { if access.canExec, unsafe !synced.contains(pa) { unsafe unsynced += 1 } }
     static var counterHz: UInt64 { 1_000_000_000 }
     static var counterKind: UInt64 { 1 }
     // The random source: the generator's 64 bytes at a page no test uses, and a hardware source a test turns on (`hostRandomKind`), xorshift.
@@ -188,7 +219,12 @@ extension Crucible {
         writeWord(frame, arg); writeWord(frame + 31 * 8, sp); writeWord(frame + 32 * 8, entry)
     }
     static func confineToUser(_ frame: UInt64) {}
-    static func setResult(_ frame: UInt64, _ index: Int, _ value: UInt64) { writeWord(frame + UInt64(index) * 8, value) }
+    /// What a test makes happen as the kernel writes a call's first result: what another core does while a delivery or a reply has the thread in hand. Runs once.
+    nonisolated(unsafe) static var duringResult: (() -> Void)? = nil
+    static func setResult(_ frame: UInt64, _ index: Int, _ value: UInt64) {
+        if let f = unsafe duringResult { unsafe duringResult = nil; f() }
+        writeWord(frame + UInt64(index) * 8, value)
+    }
     static func result(_ frame: UInt64, _ index: Int) -> UInt64 { readWord(frame + UInt64(index) * 8) }
     static func callNumber(_ frame: UInt64) -> UInt64 { readWord(frame + 8 * 8) }
     static func argument(_ frame: UInt64, _ index: Int) -> UInt64 { readWord(frame + UInt64(index) * 8) }

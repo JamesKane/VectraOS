@@ -105,25 +105,25 @@ enum Kernel {
             Scheduler.leave(core, requeue: true, ticks: Thread.slice(cur))
             return switchTo(core, frame: frame)
         case .fault(let address, let write, let translation, let syndrome):
-            if translation, Domain.fault(Thread.domain(cur), address & ~4095, want: write ? .write : .read) { return .resume }
+            let dom = Thread.domain(cur)
+            let found: Domain.Touch = translation ? Domain.touch(dom, address & ~4095, want: write ? .write : .read) : .none
+            if case .filled = found { return .resume }
             count(34)
             copy(from: frame, to: Thread.registers(cur))                                          // the registers a handler reads and changes
             var delivered = false
-            let dom = Thread.domain(cur)
-            switch translation ? Domain.classify(dom, address & ~4095, want: write ? .write : .read) : .none {
+            switch found {
             case .bus:
                 delivered = Ipc.fault(me: cur, core: core, translation: true, write: write, address: address, syndrome: syndrome, kind: 3)
             case .page(let index, let generation, let badge, let page):
-                if Arena.owner(arena(.endpoint), index) != CapTable.owner(Domain.capTable(dom)) {          // a domain does not page its own memory
+                if !Ipc.made(by: dom, index: index, generation: generation) {                              // a domain does not page its own memory
                     delivered = Ipc.fault(me: cur, core: core, translation: true, write: write, address: address, syndrome: syndrome,
                                           pager: (index, generation, badge, page))
                 }
                 if !delivered { delivered = Ipc.fault(me: cur, core: core, translation: true, write: write, address: address, syndrome: syndrome, kind: 3) }
-            case .none:
+            case .none, .filled:
                 delivered = Ipc.fault(me: cur, core: core, translation: translation, write: write, address: address, syndrome: syndrome)
             }
             if delivered {
-                if Thread.killed(cur) { Threads.unblock(cur) }
                 return switchTo(core, frame: frame)
             }
             Domain.kill(Thread.domain(cur), code: faultExit | address)                               // nobody to tell: the domain ends (design 01 section 6)
@@ -147,8 +147,7 @@ enum Kernel {
                 Crucible.setResult(Thread.registers(cur), 0, 0)
                 Thread.setPendingCall(cur, number + 1)                                           // before it can be woken: another core may pick it at once
                 switch Wait.wait(domain: Thread.domain(cur), address: w.address, expected: w.expected, deadline: w.deadline, thread: cur, core: core) {
-                case .blocked:
-                    if Thread.killed(cur) { Threads.unblock(cur) }
+                case .blocked:                                                                    // `cur` is anyone's now: not a word of it is read
                     return switchTo(core, frame: frame)
                 case .changed: Crucible.setResult(frame, 0, UInt64(Status.wouldBlock.rawValue))
                 case .invalid: Crucible.setResult(frame, 0, UInt64(Status.invalid.rawValue))
@@ -161,7 +160,7 @@ enum Kernel {
             CallStatuses.note(number, UInt64(r.status.rawValue))
             Crucible.setResult(frame, 0, UInt64(r.status.rawValue)); Crucible.setResult(frame, 1, r.r1)
             Crucible.setResult(frame, 2, r.r2); Crucible.setResult(frame, 3, r.r3); Crucible.setResult(frame, 4, r.r4)
-            if unsafe sampleForced { unsafe sampleForced = false; Sample.tick(core: core, domain: Thread.domain(cur), thread: cur, frame: frame, force: true) }
+            if Sample.pointAsked(core) { Sample.tick(core: core, domain: Thread.domain(cur), thread: cur, frame: frame, force: true) }
             return outranked(core, cur, frame)
         }
     }
@@ -272,7 +271,6 @@ extension Kernel {
         }
         switch outcome {
         case .blocked:
-            if Thread.killed(cur) { Threads.unblock(cur) }                                         // a kill that came while it went to sleep
             return switchTo(core, frame: frame)
         case .result(let s, let r1, let r2, let r3, let r4):
             Thread.setPendingCall(cur, 0)

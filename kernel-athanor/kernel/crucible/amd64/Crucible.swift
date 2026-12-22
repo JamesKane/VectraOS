@@ -129,6 +129,18 @@ extension Crucible {
         if Smp.load(Smp.flushDone + me) < asked { arch_tlb_flush_all(); refreshPorts(); Smp.store(Smp.flushDone + me, asked) }
     }
 
+    static func hole(_ root: UInt64, _ va: UInt64) -> UInt64 {
+        guard va >= userBase, va < userLimit else { return 4096 }
+        var t = pdpt(of: root), shift: UInt64 = 30
+        while shift > 12 {
+            let e = readWord(t + ((va >> shift) & 0x1ff) * 8)
+            if e & present == 0 { return 1 << shift }
+            t = e & addressMask
+            shift -= 9
+        }
+        return readWord(t + ((va >> 12) & 0x1ff) * 8) & present != 0 ? 0 : 4096
+    }
+
     static func translate(_ root: UInt64, _ va: UInt64) -> (pa: UInt64, access: Access)? {
         guard let s = slot(root, va & ~4095, create: false, frame: { nil }) else { return nil }
         let e = readWord(s)

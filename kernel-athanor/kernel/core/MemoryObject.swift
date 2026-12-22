@@ -58,16 +58,13 @@ enum MemoryObject {
     static func destroy(_ arena: UInt64, _ index: UInt64, generation: UInt64) { Arena.destroy(arena, index, generation: generation) }
 
     // Resizable and Paged objects (04 §6): header-frame words 3 size (pages now), 4 flags, 5 the stream attachments, 6 to 8 the pager
-    // (endpoint index + 1, generation, badge), 9 the lock of every object's page index.
+    // (endpoint index + 1, generation, badge), 9 the lock of every object's page index and size, 10 a resize in progress. The flags and the
+    // pager are written before the object has a handle, and never again.
     static let flagResizable: UInt64 = 1, flagPaged: UInt64 = 2, flagContiguous: UInt64 = 4
     static func flags(_ h: UInt32) -> UInt64 { CoreFrames.load(h, 4) }
-    static func size(_ h: UInt32) -> UInt64 { CoreFrames.load(h, 3) }
-    static func setSize(_ h: UInt32, _ pages: UInt64) { unsafe NativeWorld.store(word(h, 3), pages, .seqCst) }
-    // A shrink and a stream's attach each publish, then look (sequentially consistent): a shrink stores the size, then reads the
-    // attachments; an attach counts itself, then reads the size. One of them sees the other, so no attached page is freed (04 §2).
-    static func currentSize(_ h: UInt32) -> UInt64 { unsafe NativeWorld.load(word(h, 3), .seqCst) }
-    static func attachments(_ h: UInt32) -> UInt64 { unsafe NativeWorld.load(word(h, 5), .seqCst) }
-    static func countAttach(_ h: UInt32, _ delta: UInt64) { _ = unsafe NativeWorld.fetchAdd(word(h, 5), delta, .seqCst) }
+    /// The size as it was a moment ago, to report. Whoever acts on it compares under the object's lock instead (`inside`).
+    static func size(_ h: UInt32) -> UInt64 { unsafe NativeWorld.load(word(h, 3), .acquire) }
+    static func attachments(_ h: UInt32) -> UInt64 { unsafe NativeWorld.load(word(h, 5), .acquire) }
     private static func word(_ h: UInt32, _ i: UInt64) -> UnsafeMutableRawPointer { unsafe Crucible.pointer((UInt64(h) << 12) + i * 8) }
     static func pager(_ h: UInt32) -> (index: UInt64, generation: UInt64, badge: UInt64)? {
         let i = CoreFrames.load(h, 6)
@@ -85,32 +82,92 @@ enum MemoryObject {
         return made
     }
 
-    // The object's lock (header word 9) guards its page index, which lib/memory's `Pages` leaves to its caller. An object is mapped in several
-    // domains, and a fault holds its own domain's lock only: without this one, two domains that touch a hole at once each fill it, and one
-    // keeps a page the object no longer names, so what either writes there the other never sees. A leaf but for the frame table's: it is
-    // taken under a domain's lock, never before one, and held for one page's work.
+    // The object's lock (header word 9) guards its page index, which lib/memory's `Pages` leaves to its caller, and its size. An object is mapped
+    // in several domains, and a fault holds its own domain's lock only: without this one, two domains that touch a hole at once each fill it,
+    // and one keeps a page the object no longer names, so what either writes there the other never sees. A leaf but for the frame table's: it
+    // is taken under a domain's lock, never before one, and held for one page's work.
+    //
+    // A resize is longer than one page's work, so it does not hold the lock: it claims the object (word 10, under the lock), and a second one
+    // meanwhile is refused. A shrink stores the new size, takes the pages past it out of every mapping (`Domain.sever`, each domain under its own
+    // lock), frees them (`CorePages.truncate`) and gives the claim up. Everything else that uses a page (a fault, a supply, an attach, a look)
+    // compares the page with the size in the same hold of the lock as it uses the index. Holds come one after another, so each is one of two:
+    //   before the hold that stored the smaller size: a fault there still has its domain's lock, and keeps it until the page is mapped, so
+    //   `sever`, which comes to that domain afterwards, waits for it and finds the mapping; a supply's page is in the index for `truncate` to
+    //   find; an attach is counted, and that hold saw the count and refused the shrink;
+    //   after it: the page is past the size, and is refused.
+    // So from then until the claim is given up, the index past the size is the shrink's alone, which is why `truncate` needs no lock: the nodes
+    // it goes through stay, and the entries it clears nobody else reads or writes (no node is shared: nothing clones an object). A grow
+    // must claim too, so none can let a page back in before the shrink that takes it away is done; the claim given up under the lock shows the
+    // next holder the cleared entries.
     private static func lock(_ h: UInt32) { unsafe CoreWorld.lock(word(h, 9)) }
     private static func unlock(_ h: UInt32) { unsafe CoreWorld.unlock(word(h, 9)) }
+    /// Whether page `p` is in the object now (the lock held). One that is neither resizable nor paged has no size here: its mapper checked.
+    private static func inside(_ h: UInt32, _ p: UInt64) -> Bool { flags(h) == 0 || p < CoreFrames.load(h, 3) }
 
-    /// The frame of page `p`, 0 for a hole.
+    /// Changes the size of a resizable object. The old size with `ok`; `busy` while another resize runs, or for a shrink while pages are
+    /// kept (`keep`), the size as it was; `noMemory` if a shrink could not finish: the size is the new one, and the same call finishes it.
+    static func resize(_ h: UInt32, to pages: UInt64) -> (status: Status, old: UInt64) {
+        lock(h)
+        let old = CoreFrames.load(h, 3)
+        guard CoreFrames.load(h, 10) == 0, pages >= old || attachments(h) == 0 else { unlock(h); return (.busy, old) }
+        CoreFrames.store(h, 10, 1)
+        unsafe NativeWorld.store(word(h, 3), pages, .release)
+        unlock(h)
+        var done = true
+        if pages <= old {                                                 // a shrink, or the call that finishes one
+            Domain.sever(header: h, from: pages)
+            done = CorePages.truncate(h, from: pages)
+        }
+        lock(h); CoreFrames.store(h, 10, 0); unlock(h)
+        return (done ? .ok : .noMemory, old)
+    }
+
+    /// Keeps the pages of a resizable object where they are until `letGo`: no shrink meanwhile. `false` if it has fewer than `end` pages now.
+    /// (A fixed object keeps its pages as long as it lives.)
+    static func keep(_ h: UInt32, upTo end: UInt64) -> Bool {
+        guard flags(h) & flagResizable != 0 else { return true }
+        lock(h); defer { unlock(h) }
+        guard end <= CoreFrames.load(h, 3) else { return false }
+        _ = unsafe NativeWorld.fetchAdd(word(h, 5), 1, .acqRel)
+        return true
+    }
+    /// One atomic add, no lock: a stream can end where no lock may be taken (`CoreWorld.scrub`).
+    static func letGo(_ h: UInt32) {
+        if flags(h) & flagResizable != 0 { _ = unsafe NativeWorld.fetchAdd(word(h, 5), 0 &- 1, .acqRel) }
+    }
+
+    /// The frame of page `p`, 0 for a hole or a page past the size.
     static func present(_ h: UInt32, _ p: UInt64) -> UInt32 {
         lock(h); defer { unlock(h) }
-        return CorePages.lookup(h, p)
+        return inside(h, p) ? CorePages.lookup(h, p) : 0
     }
-    /// The frame of page `p`, private to the object, a hole filled with a zeroed page first; 0 if no frame is free.
+    /// The frame of page `p`, private to the object, a hole filled with a zeroed page first; 0 if no frame is free or `p` is past the size.
     static func fill(_ h: UInt32, _ p: UInt64) -> UInt32 {
         lock(h); defer { unlock(h) }
-        return CorePages.writable(h, p)
+        return inside(h, p) ? CorePages.writable(h, p) : 0
     }
-    /// Fills the hole at `p` with a copy of `frame` (0: zeroes), whole before any fault can find it. `false` if no frame is free; `nil`
-    /// if the page is there already, which is left as it is.
-    static func supply(_ h: UInt32, _ p: UInt64, copyOf frame: UInt32) -> Bool? {
+
+    enum Touched { case frame(UInt32), past, hole, noFrame }
+    /// What a touch of page `p` finds, all of it at one moment: the page (a hole filled with zeroes), the end of the object, a hole of a paged
+    /// object, which is its pager's to fill, or no free frame.
+    static func touch(_ h: UInt32, _ p: UInt64) -> Touched {
         lock(h); defer { unlock(h) }
-        guard CorePages.lookup(h, p) == 0 else { return nil }
+        guard inside(h, p) else { return .past }
+        if flags(h) & flagPaged != 0, CorePages.lookup(h, p) == 0 { return .hole }
         let f = CorePages.writable(h, p)
-        guard f != 0 else { return false }
+        return f == 0 ? .noFrame : .frame(f)
+    }
+
+    enum Supplied { case filled, there, past, noFrame }
+    /// Fills the hole at `p` with a copy of `frame` (0: zeroes), whole before any fault can find it. A page that is there is left as it is.
+    static func supply(_ h: UInt32, _ p: UInt64, copyOf frame: UInt32) -> Supplied {
+        lock(h); defer { unlock(h) }
+        guard inside(h, p) else { return .past }
+        guard CorePages.lookup(h, p) == 0 else { return .there }
+        let f = CorePages.writable(h, p)
+        guard f != 0 else { return .noFrame }
         if frame != 0 { CoreFrames.copy(f, frame) }
-        return true
+        return .filled
     }
 
     static func hold(_ header: UInt32) { CoreFrames.addSharer(header) }

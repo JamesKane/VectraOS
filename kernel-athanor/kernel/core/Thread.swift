@@ -4,7 +4,7 @@
 // Words: 0 state, 1 domain record, 2 scheduling-context record, 3 next and 4 prev (the run queue's circular links), 5 last core,
 // 6 blockedOn (what it waits on: kind | index | generation), 7 waitSerial, 8 saved (10 §6.1: whether the registers are the thread's
 // own to read), 9 slice (ticks left of the slice it was given), 10 the core it runs on, 11 exit code, 16.. registers; 144..149 the deadline
-// queue's links, the run queue's level and the slice's context (below); 150 the wake claim, 151 the stop count's lock.
+// queue's links, the run queue's level and the slice's context (below); 150 the wake claim, 151 the stop count's lock, 152 the call's lock.
 
 enum ThreadState: UInt64 { case created = 0, ready, running, blocked, exited }
 
@@ -23,7 +23,7 @@ enum Thread {
         SchedContext.retain(sched)
         Crucible.writeWord(t + wLast * 8, UInt64(core))
         Crucible.writeWord(t + wTls * 8, tls)
-        Crucible.writeWord(t + wClaim * 8, 0); Crucible.writeWord(t + wStopLock * 8, 0)
+        Crucible.writeWord(t + wClaim * 8, 0); Crucible.writeWord(t + wStopLock * 8, 0); Crucible.writeWord(t + wCallLock * 8, 0)
         Crucible.initFrame(t + regs * 8, entry: entry, sp: sp, arg: arg)
         Crucible.initFP(fpArea(t))
         return t
@@ -48,7 +48,7 @@ enum Thread {
     static func claim(_ t: UInt64) -> Bool { unsafe NativeWorld.exchange(Crucible.pointer(t + wClaim * 8), 1, .seqCst) == 0 }
     static func unclaim(_ t: UInt64) { unsafe NativeWorld.store(Crucible.pointer(t + wClaim * 8), 0, .seqCst) }
     static func claimed(_ t: UInt64) -> Bool { Crucible.readWord(t + wClaim * 8) != 0 }
-    private static let wClaim: UInt64 = 150, wStopLock: UInt64 = 151
+    private static let wClaim: UInt64 = 150, wStopLock: UInt64 = 151, wCallLock: UInt64 = 152
     static func domain(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wDomain * 8) }
     static func sched(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wSched * 8) }
     /// sched BIND: the thread's context from now on; returns the one before (Scheduler.bind counts both and moves a queued thread).
@@ -192,7 +192,13 @@ enum Thread {
     static func setCall(_ t: UInt64, tag: UInt64, words: UInt64) { Crucible.writeWord(t + wCallTag * 8, tag); Crucible.writeWord(t + wCallLen * 8, words) }
     static func badge(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wBadge * 8) }
     static func setBadge(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wBadge * 8, v) }
-    /// 0 none, 1 queued on an endpoint, 2 taken by a server (a reply is owed).
+    /// Where the thread's call is: queued on an endpoint, taken (a server holds its token: a reply is owed), in the hands of the step that
+    /// delivers it (`callDropped`: its token was closed meanwhile), or of the step that answers it. In the last three the thread is that step's,
+    /// which owes it the wake (ThreadKill.swift).
+    static let callNone: UInt64 = 0, callQueued: UInt64 = 1, callTaken: UInt64 = 2, callDelivering: UInt64 = 3, callAnswering: UInt64 = 4, callDropped: UInt64 = 5
+    /// The lock of the state's changes out of `callTaken` and the delivery (a leaf, the thread's own).
+    static func lockCall(_ t: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(t + wCallLock * 8)) }
+    static func unlockCall(_ t: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(t + wCallLock * 8)) }
     static func callState(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wCallState * 8) }
     static func setCallState(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wCallState * 8, v) }
     static func callEndpoint(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wCallEndpoint * 8) }

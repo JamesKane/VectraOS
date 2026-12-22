@@ -58,6 +58,10 @@ enum CapTable {
     /// The table's chunk `c` (0 is the root), 0 if it has not been added. `release` frees chunks 1 and up, which a domain's table took.
     static func chunk(_ base: UInt64, _ c: UInt64) -> UInt64 { Crucible.readWord(base + (wChunks + c) * 8) }
 
+    /// Shuts the table for good: nothing is installed any more (`install` answers as a full table). A reap does it before it closes the handles, or
+    /// a copy made into the domain from another one could land in a slot the sweep has passed, and its object never end.
+    static func shut(_ base: UInt64) { lock(base); Crucible.writeWord(base + wCapacity * 8, 0); unlock(base) }
+
     /// Gives back the frames a domain's table took as it grew (not the root, which the caller frees).
     static func releaseChunks(_ base: UInt64) {
         var c: UInt64 = 1
@@ -153,7 +157,7 @@ enum CapTable {
         lock(base)
         while true {
             let head = Crucible.readWord(base + wFreeHead * 8)
-            if head != 0 {
+            if head != 0, capacity(base) != 0 {                                          // (0: shut)
                 i = head - 1
                 Crucible.writeWord(base + wFreeHead * 8, Crucible.readWord(slot(base, i) + 24))
                 break

@@ -43,8 +43,11 @@ enum Wait {
 
     /// Takes `t` out of the wait table. `true` if it was there (and, given `serial`, still in that wait: Thread.waitSerial).
     static func cancel(_ t: UInt64, serial: UInt64? = nil) -> Bool {
-        lock()
-        if let serial, Thread.waitSerial(t) != serial { unlock(); return false }
+        lock(); defer { unlock() }
+        if let serial, Thread.waitSerial(t) != serial { return false }
+        return takeOut(t)
+    }
+    private static func takeOut(_ t: UInt64) -> Bool {
         var prev: UInt64 = 0, n = get(wFirst)
         while n != 0 {
             let next = Crucible.readWord(rec(n) + 24)
@@ -52,11 +55,11 @@ enum Wait {
                 if prev == 0 { put(wFirst, next) } else { Crucible.writeWord(rec(prev) + 24, next) }
                 if next == 0 { put(wLast, prev) }
                 Crucible.writeWord(rec(n) + 24, get(wFree)); put(wFree, n); put(wWaiting, get(wWaiting) - 1)
-                unlock(); return true
+                return true
             }
             prev = n; n = next
         }
-        unlock(); return false
+        return false
     }
 
     /// `thread` (running on `core`, its registers already saved) waits on `address` if the word holds `expected`. `.blocked`: it has
@@ -79,7 +82,9 @@ enum Wait {
         Thread.setBlockedOn(thread, address | 1 << 62)                                       // what it waits on (10 section 6.1)
         Thread.setWaitObject(thread, kind: .address, index: 0, generation: 0)
         Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)                        // under the lock: a wake that follows finds it blocked
+        let ends = Thread.killed(thread) && takeOut(thread)                                  // killed as it went to sleep: out again
         unlock()
+        if ends { _ = Scheduler.wake(thread) }
         return .blocked
     }
 
