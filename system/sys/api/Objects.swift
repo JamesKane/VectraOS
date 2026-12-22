@@ -141,6 +141,28 @@ public enum Endpoint {
     }
 }
 
+// MARK: Channel
+
+/// A connection between two ends: an Endpoint, which serves, and a badge on it, which calls. A pair is one connection's; a program that
+/// makes many gives its dispatcher's own endpoint more badges instead (`IPCDispatcher.connect`).
+public enum Channel {
+    /// The badge value of a pair's calling end.
+    public static var clientBadge: UInt64 { ~0 }
+
+    /// `a` calls (give it away) and `b` serves. What serves `b` hears BADGE_GONE when `a`'s last copy closes.
+    public static func create() throws(Status) -> Ends {
+        let endpoint = try Endpoint.create()
+        let badge = try Endpoint.badge(endpoint, value: clientBadge)
+        return Ends(a: badge, b: endpoint)
+    }
+
+    @frozen public struct Ends: ~Copyable {
+        public let a: Handle
+        public let b: Handle
+        public init(a: consuming Handle, b: consuming Handle) { self.a = a; self.b = b }
+    }
+}
+
 // MARK: Signal and WaitSet
 
 public enum Signal {

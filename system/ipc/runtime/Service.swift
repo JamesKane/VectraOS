@@ -84,18 +84,18 @@ public final class IPCService {
         if got.tag == 1, let b = local(got.badge) { end(badge: b) }
         continue
       }
-      guard let badge = local(got.badge) else { refuse(got.token, IPCTag.noSession, &m); continue }   // a former instance's
+      guard let badge = local(got.badge) else { IPCAttach.refuse(got.token, IPCTag.noSession, &m); continue }   // a former instance's
       switch got.tag {
       case 1: attach(&m, got.token, badge: badge)
       case IPCTag.inline, IPCTag.memory:
-        guard let id = session(of: badge) else { refuse(got.token, IPCTag.noSession, &m); continue }
+        guard let id = session(of: badge) else { IPCAttach.refuse(got.token, IPCTag.noSession, &m); continue }
         let region = IPCRegion(base: bases[id], size: sizes[id])
-        guard let request = unpack(&m, tag: got.tag, region: region) else { refuse(got.token, IPCTag.malformed, &m); continue }
+        guard let request = IPCAttach.unpack(&m, tag: got.tag, region: region) else { IPCAttach.refuse(got.token, IPCTag.malformed, &m); continue }
         ipcCurrent = IPCContext(session: badge, node: nodes[id])
         do throws(IPCError<Never>) { try server.handle(request, token: got.token, region: region) } catch {}
         ipcAfterServe?()
       default:
-        refuse(got.token, IPCTag.malformed, &m)
+        IPCAttach.refuse(got.token, IPCTag.malformed, &m)
       }
     }
   }
@@ -114,33 +114,29 @@ public final class IPCService {
     return Int(badge) - 1
   }
 
-  func refuse(_ token: consuming ReplyToken, _ tag: UInt64, _ m: inout Message) {
-    for h in tailHandles(m) { close(raw: h) }
-    m.count = 0; m.handleCount = 0
-    try? Endpoint.reply(token, tag: tag, &m)
-  }
-
   /// attach: words version, bytes, then the session Memory (a handle). Made on the endpoint or on a node capability; answers with the
   /// session's badge.
   func attach(_ m: inout Message, _ token: consuming ReplyToken, badge: UInt64) {
-    guard m.count == 4, m.handleCount == 2, m[0] == 2, m[1] >= 8192, m[1] <= 4 << 20, m[1] & 4095 == 0 else { refuse(token, IPCTag.malformed, &m); return }
     var node = rootNode
     if badge != 0 {
-      guard badge <= UInt64(kinds.count), kinds[Int(badge) - 1] == 2 else { refuse(token, IPCTag.noSession, &m); return }
+      guard badge <= UInt64(kinds.count), kinds[Int(badge) - 1] == 2 else { IPCAttach.refuse(token, IPCTag.noSession, &m); return }
       node = nodes[Int(badge) - 1]
     }
-    let memory = Handle(raw: m[2]), signal = Handle(raw: m[3])
-    guard let base = try? Memory.map(memory, length: m[1] + IPCEventRing.bytes, Prot.read | Prot.write) else { refuse(token, IPCTag.noSession, &m); return }
+    guard var opened = IPCAttach.open(&m) else { IPCAttach.refuse(token, IPCTag.malformed, &m); return }
+    let region = opened.region
     tableLock.lock()
     let id = allocate()
     guard let session = try? Endpoint.badge(endpoint, value: wire(id)) else {
       tableLock.unlock()
-      try? Memory.unmap(base, length: m[1] + IPCEventRing.bytes)
-      refuse(token, IPCTag.noSession, &m)
+      IPCConnections.unmap(region)
+      m.count = 0; m.handleCount = 0
+      try? Endpoint.reply(token, tag: IPCTag.noSession, &m)
       return
     }
-    kinds[id] = 1; nodes[id] = node; bases[id] = base; sizes[id] = m[1]
-    sinks[id] = IPCEventSink(signal: signal, ring: base + m[1])
+    kinds[id] = 1; nodes[id] = node; bases[id] = region.base; sizes[id] = region.size
+    let sink = IPCEventSink()
+    sink.open(doorbell: opened.doorbell.take()!, ring: region.base + region.size)
+    sinks[id] = sink
     tableLock.unlock()
     ipcLiveSessions += 1
     ipcOnAttach?(UInt64(id + 1), node)
@@ -162,18 +158,5 @@ public final class IPCService {
     tableLock.lock()
     kinds[id] = 0; nodes[id] = 0; bases[id] = 0; sizes[id] = 0; sinks[id] = nil
     tableLock.unlock()
-  }
-
-  /// The wire message a call carries: inline, or read from the session Memory.
-  func unpack(_ m: inout Message, tag: UInt64, region: IPCRegion) -> IPCMessage? {
-    let handles = tailHandles(m)
-    if tag == IPCTag.inline {
-      let n = Int(m[0])
-      guard n <= (m.count - m.handleCount - 1) * 8 else { for h in handles { close(raw: h) }; return nil }
-      return IPCMessage(bytes: getBytes(m, at: 1, count: n), handles: handles)
-    }
-    let offset = m[0] & 0xffff_ffff, length = m[0] >> 32
-    guard offset < region.half, length <= region.half - offset else { for h in handles { close(raw: h) }; return nil }
-    return IPCMessage(bytes: copyOut(from: region.base + offset, count: Int(length)), handles: handles)    // copied before it is decoded
   }
 }

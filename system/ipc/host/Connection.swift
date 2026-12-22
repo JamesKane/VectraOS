@@ -214,6 +214,9 @@ public struct IPCServerConnection: ~Copyable {
     self.channel = channel
   }
 
+  /// The messages its client has been sent and not read.
+  public var unread: Int { (try? Channel.pending(channel)) ?? .max }
+
   /// Records a call's read, on its flow.
   public func received(_ header: MessageHeader, trace: TraceName) {
     guard header.txid != 0, Trace.enabled(.ipc) else { return }

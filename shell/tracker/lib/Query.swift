@@ -53,7 +53,7 @@ extension Volume {
 
     /// Its channel, to wait on (readable: changes to take).
 #if hasFeature(Embedded)
-    public func withChannel<R>(_ body: (borrowing Handle) -> R) -> R { body(client.connection.session.signal) }
+    public func withChannel<R>(_ body: (borrowing Handle) -> R) -> R { body(client.connection.signal) }
 #else
     public func withChannel<R>(_ body: (borrowing Handle) -> R) -> R { body(client.connection.channel) }
 #endif
