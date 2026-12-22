@@ -127,6 +127,14 @@ extension Core {
             #expect(made(1, 16, s, 0) == .revoked)
         }
 
+        /// Without bit 4 the arguments it brought are not read, and the memory is no frame of the pool's: a caller that knows none of them passes anything.
+        @Test func aPlainMemoryIsStillPlain() {
+            _ = Self.setup()
+            let made = HardwareTests.call(.memCreate, 3, 0, 0, 0, 0xdead, 7), eager = HardwareTests.call(.memCreate, 3, 1, 0, 0, 0xdead, 7)
+            #expect(made.status == .ok && eager.status == .ok && ContiguousPool.freeFrames == 256)
+            #expect(HardwareTests.call(.capInfo, made.r1).r3 == 3)
+        }
+
         /// A run is one run by the addresses ATTACH lists. It outlives its maker while another domain, a mapping or a stream has it (01 section 5),
         /// and its frames are the pool's again after the last of them.
         @Test func aRunLivesUntilItsLastHolderLetsGo() throws {
