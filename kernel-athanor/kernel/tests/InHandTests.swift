@@ -126,6 +126,24 @@ extension Core {
             #expect(Arena.handles(Kernel.arena(.signal), s.signalIndex) == held)
         }
 
+        /// A deadline comes due, and before the expiry ends the wait the thread is killed, discarded and its domain reaped: the record the expiry
+        /// still reads stays until it is done.
+        @Test func anExpiryKeepsTheThreadItTookUntilItIsDone() throws {
+            let s = try Self.server(), c = try Self.child(of: s, frame: FrameTable.alloc()!)
+            Crucible.clock = 10_000
+            let sig = Arena.data(Kernel.arena(.signal), s.signalIndex)
+            let g = try #require(Arena.liveGeneration(Kernel.arena(.signal), s.signalIndex))
+            Crucible.hostCore = 1
+            if case .blocked = Signals.wait(sig, index: s.signalIndex, generation: g, mask: 1, deadline: 12_000, me: c.thread, core: 1) {} else { Issue.record("not asleep") }
+            let d = try #require(Deadlines.due(1, now: 12_000))
+            Signals.raise(sig, 1)                                                                      // another core wins the wait
+            Domain.kill(c.rec, code: 5)
+            #expect(Self.discard() == nil && Domain.state(c.rec) == 2)
+            #expect(d.thread == c.thread && FrameTable.state(of: c.thread) == .allocated)
+            Deadlines.end(d)
+            #expect(FrameTable.state(of: c.thread) == .free)
+        }
+
         /// One core answers the child's call, or calls the child, passing a signal; the other ends its domain and discards its thread.
         @Test(arguments: [true, false]) func anEndAndAMessageMeetOnTwoCores(replying: Bool) throws {
             var s = try Self.server()

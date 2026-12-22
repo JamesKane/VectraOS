@@ -94,7 +94,8 @@ enum Deadlines {
     }
 
     /// A wait whose deadline came, as it was when its entry came off the queue: the thread, what it waited on, and which of its waits it was.
-    struct Due { let thread: UInt64, kind: WaitKind, index: UInt64, generation: UInt64, serial: UInt64 }
+    /// `slot` is the thread's, pinned until `end` gives it back: a waker may win and the thread end meanwhile, and its record is still read.
+    struct Due { let thread: UInt64, slot: UInt64?, kind: WaitKind, index: UInt64, generation: UInt64, serial: UInt64 }
 
     /// Takes the earliest entry of `core` off if it is due, and with it what the thread waits on, all under the queue's lock. While the entry
     /// is on the queue the wait it stands for is the thread's current one (a wake takes the entry off before the thread can run); once it
@@ -107,7 +108,8 @@ enum Deadlines {
         let pick = get(r, wFirst)
         guard pick != 0, Thread.deadline(pick) <= now else { unlock(r); return nil }
         unlink(r, pick)                                                   // the entry goes first: a second pass cannot see it
-        let d = Due(thread: pick, kind: Thread.waitKind(pick), index: Thread.waitIndex(pick), generation: Thread.waitGeneration(pick),
+        let i = Thread.selfIndex(pick)
+        let d = Due(thread: pick, slot: Arena.pinPresent(Kernel.arena(.thread), i) ? i : nil, kind: Thread.waitKind(pick), index: Thread.waitIndex(pick), generation: Thread.waitGeneration(pick),
                     serial: Thread.waitSerial(pick))
         Thread.setWait(pick, kind: .none, index: 0, generation: 0, core: 0)
         unlock(r)
@@ -116,6 +118,7 @@ enum Deadlines {
 
     /// Ends the wait `d` took off: out of its object, if it is still in it and still that wait (its serial), and woken with TimedOut.
     static func end(_ d: Due) {
+        defer { if let i = d.slot { Arena.unpin(Kernel.arena(.thread), i) } }
         if d.kind == .throttle { _ = Scheduler.releaseThrottled(d.thread); return }   // the refill is due: no status, it was not in a call
         if cancel(d.thread, kind: d.kind, index: d.index, generation: d.generation, serial: d.serial) {
             Crucible.setResult(Thread.registers(d.thread), 0, UInt64(Status.timedOut.rawValue))

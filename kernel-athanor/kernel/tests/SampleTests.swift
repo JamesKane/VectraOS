@@ -4,6 +4,14 @@ import Testing
 
 extension Core {
     @Suite struct SampleTests {
+        /// The sample a start or stop asks for is taken at that call's own return, not by a call that returns on another core first.
+        @Test func aPointIsTakenOnTheCoreThatAsked() {
+            Crucible.hostCore = 2
+            Sample.askForPoint()
+            Crucible.hostCore = 0
+            #expect(!Sample.pointAsked(0) && Sample.pointAsked(2) && !Sample.pointAsked(2))
+        }
+
         @Test func startsAndStopsOnTwoCoresHoldOneMemoryAndLetGoOfEach() {
             _ = KernelTests.boot()
             Crucible.hostCore = 0

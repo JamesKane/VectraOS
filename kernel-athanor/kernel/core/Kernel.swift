@@ -160,7 +160,7 @@ enum Kernel {
             CallStatuses.note(number, UInt64(r.status.rawValue))
             Crucible.setResult(frame, 0, UInt64(r.status.rawValue)); Crucible.setResult(frame, 1, r.r1)
             Crucible.setResult(frame, 2, r.r2); Crucible.setResult(frame, 3, r.r3); Crucible.setResult(frame, 4, r.r4)
-            if unsafe sampleForced { unsafe sampleForced = false; Sample.tick(core: core, domain: Thread.domain(cur), thread: cur, frame: frame, force: true) }
+            if Sample.pointAsked(core) { Sample.tick(core: core, domain: Thread.domain(cur), thread: cur, frame: frame, force: true) }
             return outranked(core, cur, frame)
         }
     }

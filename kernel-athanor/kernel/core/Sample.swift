@@ -84,8 +84,14 @@ enum Sample {
     private static func lock() { unsafe withUnsafeMutablePointer(to: &sampleLock) { unsafe CoreWorld.lock(UnsafeMutableRawPointer($0)) } }
     private static func unlock() { unsafe withUnsafeMutablePointer(to: &sampleLock) { unsafe CoreWorld.unlock(UnsafeMutableRawPointer($0)) } }
 
-    /// A call that starts or stops a recording asks for a sample at its own return, so a recording of a idle machine still holds one (and says who made it).
-    static func askForPoint() { unsafe sampleForced = true }
+    /// A call that starts or stops a recording asks for a sample at its own return (a call ends on the core it began on, so the mark is that core's), so a recording of a idle machine still holds one (and says who made it).
+    static func askForPoint() { let c = Crucible.currentCore; if c < maxCores { unsafe sampleForced[c] = true } }
+    /// Whether the call returning on `core` asked; once.
+    static func pointAsked(_ core: Int) -> Bool {
+        guard core < maxCores, unsafe sampleForced[core] else { return false }
+        unsafe sampleForced[core] = false
+        return true
+    }
 
     /// When `core` next samples; 0 when sampling is off.
     static func next(_ core: Int) -> UInt64 { on && core < maxCores ? (unsafe sampleNext[core]) : 0 }
@@ -131,7 +137,7 @@ enum Sample {
     @inline(__always) static func get(_ offset: UInt64) -> UInt64 { Crucible.readWord(address(offset)) }
 }
 
-nonisolated(unsafe) var sampleForced = false
+nonisolated(unsafe) var sampleForced = InlineArray<16, Bool>(repeating: false)
 nonisolated(unsafe) var sampleLock: UInt64 = 0
 nonisolated(unsafe) var sampleFlags: UInt64 = 0
 nonisolated(unsafe) var sampleFrames = InlineArray<512, UInt64>(repeating: 0)
