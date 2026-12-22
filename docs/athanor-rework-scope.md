@@ -922,6 +922,14 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - Slice 5 so far, on its branches and not merged: services/cpu in linkd's place, with cs, dns, factotum, 9gate and swarm; the real rc and commands;
     services/fs in taisced's place.
 
+- 2026-12-22, 14:25: **decided (the owner): `posix_spawn` works only in a program whose manifest says `programs`**; any other gets EPERM. The right to make
+  code runnable stays with few programs. The launcher may start programs on request for everyone later. `spawn-test` is started by the launcher, and
+  through rc it checks the refusal.
+  - The shell stream's first set (the real rc, the commands, notes that end what rc runs): 32 of 32, 30 of 30 on its branch; `vx rc-oracle` as before,
+    150 of 155 with 5 of Linux's. Being tested with the interrupt fixes.
+  - The files stream's first set (`services/fs`, fatfs, bootfs): amd64 32 of 32, arm64 33 of 34. The key-repeat check failed once and passed four times
+    alone; not explained. A volume Croi made is still to be mounted, and install and update are still the stand-ins.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
