@@ -15,7 +15,7 @@ esac
 ipc=0; echo=0; node=0; fdio=0; rcmod=0; devices=""
 # devices: the PCI devices' side of a program: `manager` (it holds the root lease, and hands functions out) or `driver` (it is handed them).
 case "$prog" in userboot|hwprobe|launcher) devices=manager ;; inputprobe) devices=driver ;; esac
-case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1; echo=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; cat|commands|ringtest|disk|disk-test|install|update|plumbprobe|logprobe|bootfsd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
+case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1; echo=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; cat|commands|ringtest|disk|disk-test|install|update|plumbprobe|logprobe|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
 case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; launcher) mains=("$here"/../system/launch/launcher/{Main,Root}.swift) ;; inputprobe|radharc|desktop-test|linkd|install|update|deskbar) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
 # A driver's parts that are a program's own files where it is built for Croi (drivers/net/rge), and the input devices' hub, radharc's.
 sys="$here/../system/sys"
@@ -37,7 +37,7 @@ fi
 plugin="$here/../.build/debug/IPCMacros"
 plugargs=(-load-plugin-executable "$plugin#IPCMacros")
 gfx=0; case "$prog" in gfxprobe|radharc|desktop-test|console|about|inspector|preferences|guide|tracker|deskbar|vt|notices) gfx=1 ;; esac
-case "$prog" in radharc|desktop-test|install|update|console|plumber|bootfsd|linkd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1 ;; esac
+case "$prog" in radharc|desktop-test|install|update|console|plumber|linkd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1 ;; esac
 # mod NAME PATH...: a module of the Swift files under each path. A file in a later path replaces one of the same name in an earlier path:
 # the original's directory comes first, then Athanor's own version of the files that reach the kernel.
 mod() {

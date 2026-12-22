@@ -6,7 +6,7 @@ stack 256
 programs
 mount /svc/windows radharc
 mount /data fs/volume create
-mount /bootfs bootfsd
+mount /bootfs bootfs
 launcher
 machine
 mount /svc/plumber plumber

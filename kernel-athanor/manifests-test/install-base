@@ -6,4 +6,4 @@ stack 64
 until
 programs
 launcher
-mount /bootfs bootfsd
+mount /bootfs bootfs

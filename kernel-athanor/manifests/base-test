@@ -7,4 +7,4 @@ until
 programs
 mount /data fs/volume create
 launcher
-mount /bootfs bootfsd
+mount /bootfs bootfs

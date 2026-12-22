@@ -8,7 +8,7 @@ until
 programs
 mount /data fs/volume create
 mount /dev devmgr/dev
-mount /bootfs bootfsd
+mount /bootfs bootfs
 mount /mnt/console console
 launcher
 machine

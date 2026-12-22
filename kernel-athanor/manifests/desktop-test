@@ -8,4 +8,4 @@ mount /data fs/volume create
 mount /mnt/console console
 mount /mnt/flaky flaky
 launcher
-mount /bootfs bootfsd
+mount /bootfs bootfs

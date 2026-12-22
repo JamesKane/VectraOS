@@ -1,0 +1,6 @@
+# The boot image as files, read only (bootfs(4)): manifests mount it at /bootfs, or its bin/ at /bin.
+service bootfs
+program bootfs
+bootfs
+export
+restart on-failure

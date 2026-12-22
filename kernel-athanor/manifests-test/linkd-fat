@@ -10,7 +10,7 @@ mount /data fs/volume create
 mount /mnt/esp fatfs/volume create
 mount /dev devmgr/dev
 mount /devmgr devmgr
-mount /bootfs bootfsd
+mount /bootfs bootfs
 mount /mnt/console console
 launcher
 machine
