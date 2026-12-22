@@ -295,6 +295,35 @@ func drain(_ end: borrowing Handle) -> Int {
   #expect(after.last?.kind == .current)
 }
 
+/// Two sets of an attribute close together (Settings' delay set and put
+/// back): each is its own change to a watcher of the folder, none folded
+/// into one already sent, so a follower that reads the value after every
+/// change ends with the last.
+@Test func everySetOfAnAttributeReachesAWatcher() throws {
+  let v = try Volume(try Disk())
+  var root = FsIPC.DirectoryClient(channel: try v.root())
+  var file = try root.makeFile("Keyboard")
+  try root.sync()
+  var watcher = NodeIPC.NodeClient(channel: try v.root())
+  _ = try watcher.run([.watch(since: 0)])
+  func value(_ n: UInt8) -> FsIPC.Attribute { FsIPC.Attribute(name: "Keyboard:RepeatDelay", kind: 2, value: [n, 0, 0, 0, 0, 0, 0, 0]) }
+  for round in 0..<200 {
+    try file.setAttribute(value(30))
+    try file.setAttribute(value(50))
+    var read: [UInt8] = []
+    for _ in 0..<2 {
+      // (The deadline only ends a check that would hang.)
+      guard case .changed(let c)? = try? watcher.nextEvent(deadline: Clock.monotonic() + 30_000_000_000) else {
+        Issue.record("round \(round): a set was never announced")
+        return
+      }
+      #expect(c.kind == .modified)
+      read = try file.getAttribute("Keyboard:RepeatDelay").value
+    }
+    #expect(read.first == 50)
+  }
+}
+
 /// What one channel's clients may hold open is bounded, and the rest of the
 /// service goes on: mapped files here, past 1024.
 @Test func aClientsMappedFilesAreBounded() throws {

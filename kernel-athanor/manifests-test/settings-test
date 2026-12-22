@@ -10,4 +10,4 @@ use prefs-grants
 use inspector
 use about
 launcher
-mount /data taisced create
+mount /data fs/volume create

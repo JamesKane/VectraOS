@@ -53,15 +53,12 @@ extension FsService {
   public func serveReceive(_ channel: consuming Handle) throws(Status) { try serveTransfer(channel, .receiving) }
 
   func serveTransfer(_ channel: consuming Handle, _ place: TransferPlace) throws(Status) {
-    try dispatcher.add(NodeIPC.NodeServer(channel: channel,
-                                          impl: TransferSession(service: self, place: place, state: TransferState())))
+    try serve(channel) { [self] in TransferSession(service: self, place: place, state: TransferState()) }
   }
 
   func transferChannel(_ place: TransferPlace) throws(NodeError) -> Handle {
     do throws(Status) {
-      let ends = try Channel.create()
-      try serveTransfer(ends.b, place)
-      return ends.a
+      return try capability { [self] in TransferSession(service: self, place: place, state: TransferState()) }
     } catch {
       throw .io
     }
@@ -278,8 +275,6 @@ struct TransferSession: NodeIPC.NodeHandler {
 
   /// The same place, with a stream of its own.
   func clone(_ channel: consuming Handle) {
-    _ = try? service.dispatcher.add(NodeIPC.NodeServer(channel: channel,
-                                                       impl: TransferSession(service: service, place: place,
-                                                                             state: TransferState())))
+    _ = try? service.serveTransfer(channel, place)
   }
 }

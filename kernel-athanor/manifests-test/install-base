@@ -5,5 +5,5 @@ arg /bootfs/etc/rc/say athanor-install-image-up
 until
 programs
 launcher
-mount /bootfs bootfsd
-mount /bin bootfsd/bin
+mount /bootfs bootfs
+mount /bin bootfs/bin

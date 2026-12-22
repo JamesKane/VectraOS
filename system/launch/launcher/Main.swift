@@ -2,7 +2,7 @@
 
 // The launcher (launcher(8)): the program userboot starts. It reads the boot
 // image's manifests, launches every service as Launch does, keeps the crash
-// records on the volume once taisced answers, and ends when every service
+// records on the volume once fs has mounted it, and ends when every service
 // marked `until` has, with the first nonzero code of theirs.
 
 import DevMgrPCI
@@ -26,7 +26,7 @@ func run(_ started: Startup) throws(Status) -> UInt64 {
   launcher.readied = { name in
     guard launcher.exports(name) else { return }
     say("\(name) answers")
-    if NodeIPC.same(name, "taisced") { launcher.keepCrashes(on: name) }  // before what mounts /data starts
+    if NodeIPC.same(name, "fs") { launcher.keepCrashes(on: name, at: "volume") }  // before what mounts /data starts
   }
   let manifests = launcher.manifests()
   say("starting \(manifests.count) services")

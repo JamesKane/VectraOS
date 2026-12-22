@@ -16,15 +16,11 @@
 // on trial: a cut before that leaves the running system as it was. `--commit`,
 // `--rollback` and `--slots` change and show that record.
 
+import BootSlot
 import IPC
 import Node
 import Sys
-#if canImport(UpdatePlan)
 import UpdatePlan
-#endif
-#if canImport(BootSlot)
-import BootSlot
-#endif
 
 struct Failure: Error {
   let text: String
@@ -33,7 +29,7 @@ struct Failure: Error {
 
 func say(_ text: String) { print("update: " + text) }
 
-let usage = "usage: update [--esp DIR] [--status FILE] [--in-place] [--no-slot] [--tries N] kernel|bootfs|cmdline|loader=SOURCE ... | update --commit | --rollback | --slots"
+let usage = "usage: update [--esp DIR] [--status FILE] [--in-place] [--no-slot] [--tries N] kernel|bootfs|cmdline|loader=SOURCE ... | update --commit [--if-trial] | --rollback | --slots"
 
 /// A file the update replaces: where it is, where its new bytes come from.
 struct Target {
@@ -163,6 +159,8 @@ enum Update {
     var inPlace = false, noSlot = false
     var tries = 3
     var action = Action.update
+    /// `--if-trial`: a commit that has nothing to do unless a trial is running.
+    var soft = false
     var wanted: [(label: String, source: String)] = []
   }
 
@@ -187,7 +185,9 @@ enum Update {
         i += 2
         continue
       }
-      if NodeIPC.same(a, "--in-place") {
+      if NodeIPC.same(a, "--if-trial") {
+        o.soft = true
+      } else if NodeIPC.same(a, "--in-place") {
         o.inPlace = true
       } else if NodeIPC.same(a, "--no-slot") {
         o.noSlot = true
@@ -285,8 +285,11 @@ enum Update {
     say(describe(try readRecord(o, ns)))
   }
 
-  /// The running trial declared good by hand (the launcher does it at the end of a boot that comes up, D204).
+  /// The running trial declared good (D204): by hand, or with `--if-trial` by the service a boot that comes up reaches.
   static func commit(_ o: Options, _ ns: Namespace) throws(Failure) {
+    if o.soft {
+      guard let r = try readRecord(o, ns), r.state == .trial, r.booted == r.active else { return }
+    }
     switch BootSlot.commit(try readRecord(o, ns)) {
     case .failure(let why): throw Failure(refusalText(why))
     case .success(let committed):

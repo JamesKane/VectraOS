@@ -41,8 +41,8 @@ public final class Opening: @unchecked Sendable {
   var failure: String?
   var rebuildable = false
   var rebuildAsked = false
-  let bell: Handle
-  let rebuildBell: Handle
+  let bell: NodeBell
+  let rebuildBell: NodeBell
   /// The prompt's and the swarm's threads say a line at a time (a
   /// process's threads printing at once mix their lines).
   let saying = Lock()
@@ -51,8 +51,8 @@ public final class Opening: @unchecked Sendable {
     self.keybag = keybag
     self.encrypted = encrypted
     self.device = device
-    bell = try Counter.create()
-    rebuildBell = try Counter.create()
+    bell = try NodeBell.create()
+    rebuildBell = try NodeBell.create()
   }
 
   /// Why a volume found (`superblock`, nil if none) can't be served with
@@ -85,7 +85,7 @@ public final class Opening: @unchecked Sendable {
         return try FileSystem.mount(device(), cacheBytes: cacheBytes)
       } catch .corrupt(.bitmapChecksum) where !rebuilt {
         failed("can't mount: the free-space bitmap is damaged; write rebuild-bitmap to ctl", rebuildable: true)
-        try? Counter.wait(rebuildBell, until: 1)
+        try? rebuildBell.wait()
         var damaged = device()
         do throws(TaisceError) {
           _ = try Engine<VolumeDevice>.rebuildBitmap(&damaged)
@@ -123,7 +123,7 @@ public final class Opening: @unchecked Sendable {
         guard !rebuildAsked else { throw .exists }
         rebuildAsked = true
       }
-      try? Counter.add(rebuildBell, 1)
+      rebuildBell.ring()
       return
     }
     guard encrypted, line.utf8.split(whereSeparator: { $0 == 0x20 || $0 == 0x0A || $0 == 0x09 }).first
@@ -141,7 +141,7 @@ public final class Opening: @unchecked Sendable {
       self.key = key
       self.made = made
     }
-    try? Counter.add(bell, 1)
+    bell.ring()
   }
 
   /// The volume key from `passphrase`, for the volume's thread; `denied` if
@@ -164,7 +164,7 @@ public final class Opening: @unchecked Sendable {
 
   /// Waits for `unlock`: the volume key, and a new volume's keybag.
   public func waitForKey() -> (VolumeKey, Keybag?) {
-    while lock.withLock({ key == nil }) { try? Counter.wait(bell, until: 1) }
+    while lock.withLock({ key == nil }) { try? bell.wait() }
     return lock.withLock { (key!, made) }
   }
 

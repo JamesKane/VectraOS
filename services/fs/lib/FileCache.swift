@@ -21,6 +21,9 @@ public final class MappedData: @unchecked Sendable {
   let slot: MappedSlot
   /// The table its slot is in, kept mapped while it is.
   let table: SlotTableMapping
+  /// The channel it was mapped through, unless whoever mapped it keeps it:
+  /// the service lets the mapping's pages and slot go once it closes.
+  var held: FsIPC.FileClient?
 
   public init(_ map: consuming FsIPC.FileMap) throws(Status) {
 #if hasFeature(Embedded)
@@ -182,7 +185,9 @@ public final class FileCache: @unchecked Sendable {
     do throws(NamespaceError) { channel = try namespace.connect(path) } catch { throw .namespace(error) }
     var file = FsIPC.FileClient(channel: channel)
     do throws(IPCError<FsIPC.FsError>) {
-      return try file.mapped()
+      let data = try file.mapped()
+      data.held = consume file
+      return data
     } catch {
       switch error {
       case .remote(let e): throw .fs(e)

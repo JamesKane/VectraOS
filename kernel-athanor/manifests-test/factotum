@@ -3,7 +3,7 @@ service factotum
 program factotum
 export per-client
 use windows optional
-mount /lib/factotum bootfsd/lib/factotum
+mount /lib/factotum bootfs/lib/factotum
 # The node's own key lives on its volume: made there on first boot.
 mount /var/data t-tree/box create optional
 restart on-failure

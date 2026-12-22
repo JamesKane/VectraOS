@@ -3,6 +3,6 @@ service dns
 program dns
 use net
 mount /net net/net
-mount /lib/ndb bootfsd/lib/ndb
+mount /lib/ndb bootfs/lib/ndb
 export
 restart on-failure

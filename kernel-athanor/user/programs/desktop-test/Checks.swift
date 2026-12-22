@@ -409,6 +409,23 @@ func holdKey(_ name: String, _ ring: inout InputConsumer, _ bell: Bell)
   return (press, repeats, released)
 }
 
+/// What Radharc says of the keyboard, and what Settings hold now, for a check of the repeat that failed.
+func sayRepeat(_ ns: Namespace, _ why: String) {
+  let line = Array((ns.readText("/svc/windows/status") ?? "no status").utf8).split(separator: 0x0A)
+    .first { $0.starts(with: Array("keyboard ".utf8)) || $0.starts(with: Array("no status".utf8)) } ?? []
+  var held = ""
+  for (name, value) in Settings.read("Keyboard", ns) {
+    held += " " + name + "="
+    switch value {
+    case .int(let n): held += String(n)
+    case .string(let s): held += s
+    case .bool(let b): held += b ? "true" : "false"
+    default: held += "?"
+    }
+  }
+  Log.write("athanor: desktop-test: \(why): " + String(decoding: line, as: UTF8.self) + "; /data holds" + (held.isEmpty ? " nothing" : held) + "\n")
+}
+
 /// Key repeat at the defaults (radharc(4)): a held key repeats after the delay and stops on release, and nothing repeats with no key
 /// held. (The delay and rate Settings hold, and the layout, are checked with Settings.)
 func keyboardRepeatChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: Bell) {
@@ -423,6 +440,7 @@ func keyboardRepeatChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: 
   let settled = Clock.monotonic() + 20_000_000_000
   while keyboard().prefix(2) != [500, 30], Clock.monotonic() < settled { sleep(until: Clock.monotonic() + 20_000_000) }
   let idle = keyboard()
+  if idle.prefix(2) != [500, 30] { sayRepeat(ns, "Radharc has not followed Settings") }
   check(idle.count == 3 && idle[0] == 500 && idle[1] == 30, "Radharc says the default repeat: 500 ms, 30 a second")
   check(!waitFor(&ring, bell, seconds: 2) { $0.kind == .keyDown } && keyboard().last == idle.last, "with no key held nothing repeats")
   let held = holdKey("a", &ring, bell)
@@ -456,8 +474,7 @@ func keyboardRepeatChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: 
   } else {
     check(false, "the slower repeats have times")
   }
-  _ = Settings.set(Settings.repeatDelay, .int(500), ns)
-  _ = Settings.set(Settings.repeatRate, .int(30), ns)
+  check(Settings.set(Settings.repeatDelay, .int(500), ns) && Settings.set(Settings.repeatRate, .int(30), ns), "the defaults set in Settings")
   check(until { keyboard().prefix(2) == [500, 30] }, "the defaults again")
 
   // The layout: the same key, another character. QEMU's `y` is the key at usage 0x1C; shift is held around the shifted ones.
@@ -498,7 +515,7 @@ func storeChecks(_ ns: Namespace) {
   check(back, "and read back")
   guard var w = Settings.watch(ns) else { check(false, "a watch on the settings folder is made"); return }
   check(true, "a watch on the settings folder is made")
-  _ = Settings.set(Settings.repeatDelay, .int(500), ns)
+  check(Settings.set(Settings.repeatDelay, .int(500), ns), "the default is stored again")
   var heard = false
   let deadline = Clock.monotonic() + 10_000_000_000
   while !heard, let e = try? w.nextEvent(deadline: deadline) {

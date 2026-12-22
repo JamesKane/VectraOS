@@ -57,9 +57,9 @@ grant windows manage
 grant windows shell
 use notices
 machine
-mount /data taisced create
+mount /data fs/volume create
 mount /mnt/plumb plumber
-mount /lib/fonts bootfsd/lib/fonts
+mount /lib/fonts bootfs/lib/fonts
 restart on-failure
 ```
 

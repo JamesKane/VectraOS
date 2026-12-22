@@ -6,7 +6,8 @@
 // The volume is fs/fat32's, read and written through sd(3)'s partition
 // file and flushed through its unit's ctl; the first partition named that
 // holds a FAT32 volume is the one served. Nothing is ever formatted or
-// repaired here: a partition that holds no FAT32 volume is an error.
+// repaired here: a partition that holds no FAT32 volume is an error, and a
+// volume on a read-only disk is served read-only.
 //
 // `--system` names the ESP of an installed VectraOS (D202): the first FAT32
 // partition of a fixed disk (not a stick, `sdU`) that holds the loader the
@@ -14,12 +15,12 @@
 // which the installer writes, so the partition it booted from is the one found
 // without the installer recording its place.
 
+import Fat32
+import FatFsServer
 import IPC
 import Node
+import Sd
 import Sys
-#if canImport(Fat32)
-import Fat32
-#endif
 
 let usage = "usage: fatfs [--read-only] [--system] [--bound STATUS] PARTITION ..."
 
@@ -29,23 +30,10 @@ func starts(_ text: String, with prefix: String) -> Bool {
   return t.count >= p.count && t[0..<p.count].elementsEqual(p)
 }
 
-/// The partitions of the disk `unit` (`/dev/sdN0`), from its ctl's `part` lines, but `data`.
-func partitions(of unit: String, _ ns: Namespace) -> [String] {
-  var out: [String] = []
-  for line in (ns.readText(unit + "/ctl") ?? "").utf8.split(separator: 0x0A) {
-    let words = line.split(separator: 0x20).map { String(decoding: $0, as: UTF8.self) }
-    guard words.count == 4, NodeIPC.same(words[0], "part"), !NodeIPC.same(words[1], "data") else { continue }
-    out.append(unit + "/" + words[1])
-  }
-  return out
-}
-
 /// Whether `partition` holds a FAT32 volume with the files of an installed system (D202).
-func holdsSystem(_ partition: String, unit: String, _ ns: Namespace) -> Bool {
-  guard let channel = try? ns.open(partition).takeChannel() else { return false }
-  let sector = sectorSize(ns.readText(unit + "/ctl") ?? "")
-  guard let device = try? NodeFatDevice(channel, ctl: nil, sectorSize: sector),
-        var volume = try? Volume(device, readOnly: true) else { return false }
+func holdsSystem(_ partition: String, _ ns: Namespace) -> Bool {
+  guard let data = try? SdFile(partition, in: ns),
+        var volume = try? Volume(NodeFatDevice(data), readOnly: true) else { return false }
   func directory(_ parent: Entry, _ name: String) -> Entry? {
     guard let e = (try? volume.lookup(parent, Array(name.utf8))) ?? nil, e.isDirectory else { return nil }
     return e
@@ -65,24 +53,13 @@ func systemEsp(_ ns: Namespace) -> String? {
   guard let all = try? ns.list("/dev", fields: NodeIPC.Fields.size) else { return nil }
   for s in all where starts(s.name, with: "sd") && !starts(s.name, with: "sdU") && s.qid.kind == .directory {
     let unit = "/dev/" + s.name
-    for p in partitions(of: unit, ns) where holdsSystem(p, unit: unit, ns) { return p }
+    guard let control = SdControl.read(unit, in: ns) else { continue }
+    for part in control.partitions where !NodeIPC.same(part.name, "data") {
+      let path = unit + "/" + part.name
+      if holdsSystem(path, ns) { return path }
+    }
   }
   return nil
-}
-
-/// The sector size sd(3)'s `geometry` line says, 512 if none does.
-func sectorSize(_ ctl: String) -> Int {
-  for line in ctl.utf8.split(separator: 0x0A) {
-    let words = line.split(separator: 0x20)
-    guard words.count == 3, words[0].elementsEqual("geometry".utf8) else { continue }
-    var n = 0
-    for b in words[2] {
-      guard b >= 0x30, b <= 0x39 else { return 512 }
-      n = n * 10 + Int(b - 0x30)
-    }
-    return n > 0 ? n : 512
-  }
-  return 512
 }
 
 /// `--system` where no fixed disk has an installed system's ESP (an image started by `vx remote boot`
@@ -130,7 +107,7 @@ func serveNoSystem(_ start: Startup) -> Never {
     // devmgr's status is waited for first, until its last line says it has
     // bound its devices, as fs does.
     // `--system`: the installed system's ESP, looked for among the fixed disks (D202).
-    var opened: Handle?, path = paths.first ?? "the installed system's ESP"
+    var opened: SdFile?, path = paths.first ?? "the installed system's ESP"
     var giveUp = Clock.monotonic() + 10_000_000_000
     if let bound {
       while Clock.monotonic() < giveUp {
@@ -147,7 +124,7 @@ func serveNoSystem(_ start: Startup) -> Never {
     while opened == nil {
       if system, let found = systemEsp(ns) { paths = [found] }
       for p in paths where opened == nil {
-        opened = try? ns.open(p).takeChannel()
+        opened = try? SdFile(p, in: ns)
         if opened != nil { path = p }
       }
       if opened == nil {
@@ -158,16 +135,12 @@ func serveNoSystem(_ start: Startup) -> Never {
         sleep(until: Clock.monotonic() + (system ? 250_000_000 : 10_000_000))
       }
     }
-    let channel = opened!
-    // The unit's ctl beside it, where its barriers go as `flush` (sd(3)).
-    let unit = path.utf8.lastIndex(of: 0x2F).map { String(decoding: path.utf8[..<$0], as: UTF8.self) } ?? "."
-    let ctl = try? ns.open(unit + "/ctl").takeChannel()
-    let sector = sectorSize(ns.readText(unit + "/ctl") ?? "")
-    let device: NodeFatDevice
+    let device = NodeFatDevice(opened!)
+    // The disk's own word counts too (sd(3)).
+    let writable = !readOnly && !device.readOnly
     let volume: Volume<NodeFatDevice>
     do throws(FatError) {
-      device = try NodeFatDevice(channel, ctl: ctl, sectorSize: sector)
-      volume = try Volume(device, readOnly: readOnly)
+      volume = try Volume(device, readOnly: !writable)
     } catch {
       Process.fail("no FAT32 volume on \(path): \(error)")
     }
@@ -175,7 +148,7 @@ func serveNoSystem(_ start: Startup) -> Never {
       // The volume on a dispatcher and thread of its own; the tree's waits
       // for it are in channels.
       let disk = try IPCDispatcher()
-      let service = FatService(volume, device: path, dispatcher: disk, writable: !readOnly)
+      let service = FatService(volume, device: path, dispatcher: disk, writable: writable)
       let ends = try Channel.create()
       try service.serve(ends.b, at: service.root)
       _ = try Thread.spawn {
@@ -185,7 +158,7 @@ func serveNoSystem(_ start: Startup) -> Never {
       let tree = NodeTree(dispatcher: dispatcher)
       tree.text("status", read: { service.status })
       _ = tree.mount("volume", ends.a, removeWhenGone: false)
-      print("fatfs: \(path): \(volume.wasDirty ? "dirty, " : "")\(readOnly ? "read-only" : "read-write")")
+      print("fatfs: \(path): \(volume.wasDirty ? "dirty, " : "")\(writable ? "read-write" : readOnly ? "read-only" : "read-only (its disk is)")")
       guard let export = start.export() else { Process.fail("no export (its manifest's `export`)") }
       try tree.serve(export)
       try dispatcher.run()

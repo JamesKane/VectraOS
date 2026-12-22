@@ -1,29 +1,49 @@
 page bootfs 4
 summary the boot image as a tree of read only files
-names bootfs bootfsd
-src kernel-athanor/user/programs/bootfsd/Main.swift kernel-athanor/manifests/bootfsd
-keys boot image programs bin manifests copy volume
+src services/bootfs/Main.swift
+keys boot image programs libraries bin etc lib
 
 # DESCRIPTION
 
-`bootfsd` serves the boot image, which the loader put in memory beside the kernel, as a tree of read only files.
-Each file of the image is there at its name in the image, with a directory for each slash: the programs in `bin/` and `athanor/`, the services' manifests in `etc/manifests/`, the fonts and themes the desktop reads.
-A read copies the bytes out of the image; the last file read is kept, so reading one file through copies it once.
+The bootfs service serves the boot image, which the loader put in memory beside the kernel, as a tree of files.
+Each file of the image is there at its path in the image: the programs in `bin/`, the shared objects in `lib/`, the manifests in `etc/manifests/`, the drivers' match records in `etc/drivers`, the manual in `man/`, and the rest.
 A file of no length is an empty file.
+A read copies the bytes out of the image, which is in memory once for all its readers.
+Node gives a file as memory (`memory`), which a process maps: a copy of the file, made for the first that asks and kept for the rest, which can't be written or run.
+The launcher starts the image's programs from the image itself (launcher(4)).
 
-A manifest mounts the tree where a program wants it; the base test mounts it at `/bootfs`, so `cp /bootfs/bin/cat /data/bin/cat` puts a program on the data volume, where `rc` runs it by its path (rc(1)); and `/bin` is its `bin/`, mounted there for rc's scripts.
+A manifest (manifest(6)) mounts the tree's `bin/` at `/bin`, so that a process starts a program by finding it there, and its `lib/` at `/lib`, where a program that needs libraries finds them (linkmap(6)):
+
+```text
+mount /bin bootfs/bin
+mount /lib bootfs/lib
+```
+
+The service is started with the boot image itself, which only a manifest's `bootfs` directive gives; it exits with a message, and the launcher restarts it, if it has none.
 Its own manifest is
 
 ```text
-service bootfsd
-program athanor/bootfsd
-export
+service bootfs
+program bootfs
 bootfs
-stack 128
+export
+restart on-failure
 ```
 
-The service is given the boot image by its manifest's `bootfs` directive and takes no other argument.
 
-# BUGS
+# FILES
 
-Nothing in the tree can be written, mapped or watched: a file is read, and a program in the image is started from the image, not through this tree.
+: `bin/<name>`
+  A program of the image.
+: `lib/<name>`
+  A shared object.
+: `etc/manifests/<name>.manifest`
+  A service's manifest.
+: `etc/drivers`
+  The drivers' match records, all in one file.
+: `status`
+  `serving <n> files`, a line, <n> the number of files in the image.
+
+# SEE ALSO
+
+manifest(6), launcher(8), driver(6), intro(4)

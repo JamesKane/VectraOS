@@ -191,7 +191,7 @@ croi_user_program(${_programs}/fdio-test PIE SYS IPC UNMARKED SWIFT ${_repo}/sys
 set(ATHANOR_STDIO_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
 list(FILTER ATHANOR_STDIO_ENTRIES EXCLUDE REGEX "^etc/manifests/|^etc/rc/|^lib/(fonts|theme)/")
 list(APPEND ATHANOR_STDIO_ENTRIES bin/fdio-test=${_programs}/fdio-test bin/t-cwd=${_programs}/t-cwd etc/rc/stdio=${_repo}/user/test/rc/stdio.rc
-     etc/manifests/bootfsd.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/bootfsd)
+     etc/manifests/bootfs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/bootfs)
 foreach(_t cat upper count one yes three turns err code says mkdir rm tree)
   list(APPEND ATHANOR_STDIO_ENTRIES bin/t-${_t}=${_programs}/rctools)
 endforeach()
@@ -209,3 +209,6 @@ if(ATHANOR_QEMU)
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
   set_tests_properties(athanor-uefi-boot-stdio PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")
 endif()
+
+# fs(4)'s files, mapped by a client.
+include(${CMAKE_CURRENT_LIST_DIR}/files-test.cmake)

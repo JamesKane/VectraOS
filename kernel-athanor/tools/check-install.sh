@@ -6,7 +6,7 @@
 #      command line, reads each back, and leaves a request for the boot entry on the stick. The host then checks the other system's files, partition
 #      and table entries byte for byte, and the installed files against the build.
 #   B. the stick boots again: its loader makes the entry, sets BootNext and resets (QEMU, -no-reboot, ends).
-#   C. the target alone, no stick: the firmware starts the installed system from its entry, and its taisced formats the new taisce partition.
+#   C. the target alone, no stick: the firmware starts the installed system from its entry, and its fs makes a volume in the new taisce partition.
 # Written for this tree. Correctness only.
 #   check-install.sh INSTALL-ESP-DIR BASE-ESP-DIR EDK2-DIR CORES VX LOADER-NAME
 set -uo pipefail
@@ -31,7 +31,7 @@ e1="$(entry_hex "$target" 1 0 128)"; e2="$(entry_hex "$target" 2 0 128)"
 export ATHANOR_VX="$vx" ATHANOR_LINK_ROOT="$here/../tests/link-fixture" ATHANOR_VARS="$work/vars.raw" ATHANOR_BOOT_ADDR=0x10 ATHANOR_DISK_ADDR=0x11 ATHANOR_BOOT_SECONDS=240
 
 # A
-ATHANOR_BOOT_IMAGE="$stick" ATHANOR_DISK="$target" ATHANOR_LINK_CMD='install --disk /dev/sdF1 --esp new --taisce rest --place last --yes' \
+ATHANOR_BOOT_IMAGE="$stick" ATHANOR_DISK="$target" ATHANOR_LINK_CMD='install --disk /dev/sdF1 --stick /dev/sdF0 --esp new --taisce rest --place last --yes' \
 ATHANOR_LINK_EXPECT='install: passed' \
   "$here/check-boot-uefi.sh" "$iesp" "$edk2" "$cores" '^cpu: session ended' || fail "A: the installer did not pass"
 same() { "$vx" fat "$target@$1" cat "$2" | cmp -s - "$3" || fail "$4"; }
@@ -56,5 +56,5 @@ ATHANOR_BOOT_IMAGE="$stick" ATHANOR_DISK="$target" ATHANOR_EXPECT_EXIT=1 ATHANOR
 
 # C
 ATHANOR_BOOT_IMAGE="$target" ATHANOR_BOOT_ADDR=0x11 ATHANOR_NO_DATA=1 ATHANOR_BOOT_SECONDS=90 \
-  "$here/check-boot-uefi.sh" "$base" "$edk2" "$cores" '^athanor: taisced: formatted a blank disk, boot 1$' || fail "C: the installed system did not start from its entry"
+  "$here/check-boot-uefi.sh" "$base" "$edk2" "$cores" '^fs: /dev/sdF0/taisce: made a volume$' || fail "C: the installed system did not start from its entry"
 echo "ok: installed beside another system, the entry made, the installed system started from it"

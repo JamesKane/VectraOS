@@ -5,7 +5,7 @@ use net
 use dns
 mount /net net/net
 mount /net dns/net after
-mount /lib/ndb bootfsd/lib/ndb
+mount /lib/ndb bootfs/lib/ndb
 mount /var/data t-tree/box optional
 export
 restart on-failure

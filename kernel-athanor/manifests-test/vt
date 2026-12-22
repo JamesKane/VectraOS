@@ -5,9 +5,9 @@ arg /bootfs/etc/rc/say athanor-vt-ok
 stack 256
 programs
 use windows
-mount /data taisced create
-mount /bootfs bootfsd
-mount /bin bootfsd/bin
+mount /data fs/volume create
+mount /bootfs bootfs
+mount /bin bootfs/bin
 launcher
 machine
 mount /svc/plumber plumber

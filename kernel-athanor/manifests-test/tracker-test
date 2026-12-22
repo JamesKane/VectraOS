@@ -6,5 +6,5 @@ until
 use windows
 grant windows manage
 use tracker
-mount /data taisced create
+mount /data fs/volume create
 mount /mnt/plumb plumber

@@ -3,7 +3,7 @@ service rc-test
 program rc
 arg /bootfs/etc/rc/stdio
 stack 128
-mount /bootfs bootfsd
+mount /bootfs bootfs
 mount /tmp t-tree/box create
 programs
 until

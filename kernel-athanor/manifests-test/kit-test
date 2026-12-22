@@ -6,5 +6,5 @@ until
 use windows
 grant windows capture
 grant windows manage
-mount /lib/fonts bootfsd/lib/fonts
-mount /lib/kit bootfsd/lib/kit
+mount /lib/fonts bootfs/lib/fonts
+mount /lib/kit bootfs/lib/kit

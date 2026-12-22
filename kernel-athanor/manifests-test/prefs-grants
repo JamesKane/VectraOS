@@ -5,5 +5,5 @@ env PREFS_AREA=Grants
 export
 stack 128
 use windows
-mount /data taisced create
-mount /lib/fonts bootfsd/lib/fonts
+mount /data fs/volume create
+mount /lib/fonts bootfs/lib/fonts

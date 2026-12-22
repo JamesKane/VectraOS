@@ -15,8 +15,8 @@ esac
 ipc=0; echo=0; node=0; fdio=0; devices=""
 # devices: the PCI devices' side of a program: `manager` (it holds the root lease, and hands functions out) or `driver` (it is handed them).
 case "$prog" in userboot|hwprobe|launcher) devices=manager ;; inputprobe) devices=driver ;; esac
-case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1; echo=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; plumbprobe|logprobe|bootfsd|vt) ipc=1; node=1; fdio=1 ;; esac
-case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; launcher) mains=("$here"/../system/launch/launcher/{Main,Root}.swift) ;; inputprobe|taisced|fatfs) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
+case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1; echo=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; plumbprobe|logprobe|vt) ipc=1; node=1; fdio=1 ;; esac
+case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; launcher) mains=("$here"/../system/launch/launcher/{Main,Root}.swift) ;; inputprobe) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
 # A driver's parts that are a program's own files where it is built for Croi (drivers/net/rge), and the input devices' hub, radharc's.
 sys="$here/../system/sys"
 lib="$sys/backend/native"; bare="$sys/backend/bare"
@@ -33,19 +33,11 @@ if [ "$prog" = smpstress ]; then
   "$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -c "$here/user/programs/smpstress/Child.S" -o "$tmp/child.o"
   objs+=("$tmp/child.o")
 fi
-if [ "$prog" = taisced ]; then
-  "$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -O2 -I "$here/../crypto/accel/include" -c "$here/user/taisce/td_aes_stub.c" -o "$tmp/td_aes_stub.o"
-  "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name TDUnicode -emit-module -emit-module-path "$tmp/TDUnicode.swiftmodule" -c $(find "$here/../text/unicode/lib" -name "*.swift") -o "$tmp/tdunicode.o"
-  "$tc/swiftc" "${flags[@]}" -I "$tmp" -I "$here/../crypto/accel/include" -module-name TDCrypto -emit-module -emit-module-path "$tmp/TDCrypto.swiftmodule" -c "$here"/../crypto/lib/*.swift -o "$tmp/tdcrypto.o"
-  "$tc/swiftc" "${flags[@]}" -I "$tmp" -I "$here/../crypto/accel/include" -module-name Taisce -emit-module -emit-module-path "$tmp/Taisce.swiftmodule" -c "$here"/../fs/taisce/lib/*.swift -o "$tmp/taisce.o"
-  "$tc/swiftc" "${flags[@]}" -I "$tmp" -I "$here/../crypto/accel/include" -module-name TaisceDisk -emit-module -emit-module-path "$tmp/TaisceDisk.swiftmodule" -c "$here"/user/taisce/{DiskDevice,Choice}.swift -o "$tmp/taiscedisk.o"
-  objs+=("$tmp/td_aes_stub.o" "$tmp/tdunicode.o" "$tmp/tdcrypto.o" "$tmp/taisce.o" "$tmp/taiscedisk.o")
-fi
 # @IPCLibrary's plugin (system/ipc/macros), which CMake's vx target builds first.
 plugin="$here/../.build/debug/IPCMacros"
 plugargs=(-load-plugin-executable "$plugin#IPCMacros")
 gfx=0; case "$prog" in gfxprobe|console|vt) gfx=1 ;; esac
-case "$prog" in taisced|fatfs|console|plumber|bootfsd|vt) ipc=1; node=1 ;; esac
+case "$prog" in console|plumber|vt) ipc=1; node=1 ;; esac
 # mod NAME PATH...: a module of the Swift files under each path. A file in a later path replaces one of the same name in an earlier path:
 # the original's directory comes first, then Athanor's own version of the files that reach the kernel.
 mod() {
@@ -95,8 +87,6 @@ if [ "$ipc" = 1 ]; then
     if [ "$prog" = console ] || [ "$prog" = vt ]; then mod Kbdfs services/kbdfs/lib; mod InputDevice drivers/input/lib; mod Console services/console/lib; mod Fs services/fs/lib; mod Settings system/settings/lib; mod Radharc services/radharc/lib; fi
     if [ "$prog" = launcher ]; then mod Launch system/launch/lib system/launch/native; fi
     if [ "$prog" = vt ]; then mod Kit ui/kit/lib; mod TerminalCore shell/vt/core; mod TerminalApp shell/vt/app; fi
-    if [ "$prog" = taisced ]; then mod Fs services/fs/lib; mod Sd drivers/block/lib; fi
-    if [ "$prog" = fatfs ]; then mod Sd drivers/block/lib; mod Fat32 fs/fat32/lib; mod Fat32Disk kernel-athanor/user/fat32disk; fi
     if [ "$fdio" = 1 ]; then
       [ -f "$tmp/Fs.swiftmodule" ] || mod Fs services/fs/lib
       mod FDIO system/fdio/lib system/fdio/native/Startup.swift
