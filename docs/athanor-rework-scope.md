@@ -853,6 +853,13 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
     directories can take each other's.
   - "Dying until reaped" (6842938b on `athanor-contig`) isn't merged: its new check that a dead domain's memory is back failed in two arm64 boots.
 
+- 2026-12-22, 08:25: **"dying until reaped" passes both suites and hung the Orange Pi** (7a8d6251: silent after hwprobe, no report), so neither it nor
+  the cache and timer fixes on the same branch are merged. The failing smpstress check of 07:35 was the check's own race, fixed.
+  - A program's directory is a path in its startup block, its parent's by default, and `/env/PWD` is gone (D81; ad3c8f6c on `athanor-stdio`: 32 of
+    32, 30 of 30). It waits for a board run.
+  - A same-core call's 265 ns since 722f3c6a: about 65 are the timer's (two arms a trip, each converting the time twice); the rest is in the call
+    path, which gained six lock takes. Four bench images wait to split it.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
