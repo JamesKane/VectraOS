@@ -726,6 +726,20 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   Stdio (Fable): D46's rings, a Signal a process and a Doorbell a descriptor, passed at startup, with no kernel change; asked of the
   owner: whether writing to a pipe whose reader has gone ends the program.
 
+- 2026-12-22, 00:10: **slice 4a, the launcher, is merged with the kernel branch (4343a4df); 4c, the network, is done on its branch.**
+  - **A lost shared page, fixed (a97f3612).** A Memory's page index had no lock. Two domains that first touched one page at once each filled
+    it, and one kept a frame the object no longer named, so its writes never reached the other side. It showed as a watch that heard nothing
+    (nodeget, exit 64) in 1 boot in 8 or so on a loaded machine. Any shared memory could meet it, on both arches.
+  - **Clock rates on amd64, fixed (219e31b2).** The loader's and the kernel's calibrations counted a pause of the host as time: rates up to 6.5
+    times too high, and a panic in `armTimer`.
+  - **Memory a program gives is checked before it is mapped (039ba518)**: `Memory.map(shared:)` refuses a resizable, paged or short one.
+  - **arm64's address space ids are used again**, and an ended domain's or thread's slot goes with its last handle: 1100 domains one after
+    another on each arch, with the arenas as before. At most 511 domains at once.
+  - **AVX on amd64**: its state is kept over a switch (xsaveopt or xsave, XCR0 = 7). Not yet run on hardware.
+  - **4a**: `system/launch` starts each service as a domain, from one manifest format; `kernel-athanor/user/programs/launcher` is deleted. Not on
+    Athanor yet: apps on the volume, `install`, `hot`, push, `memory`. It supervises 62 services at most.
+  - Open: two RESIZEs of one Memory at once may free a page a fault has just mapped (read, not reproduced).
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
