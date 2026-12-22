@@ -235,7 +235,35 @@ extension Crucible {
         return (.ok, 0, 0)
     }
     static func relax() {}
-    static func syncCode(_ physical: UInt64) { arch_sync_icache(physical, 4096) }
+    // What the cores' caches ask for when code was written, from CTR_EL0. The cores may differ (big and little ones), and a page made executable
+    // may run on any, so each core says as it starts what IT lacks, and a flag once set stays: what is done is right for every one of them.
+    //   IDC (bit 28) on every core: instruction fetch sees what is in the data caches; no clean, a barrier alone.
+    //   DIC (bit 29) on every core: it sees every store; no invalidation either.
+    //   L1Ip (bits 14, 15) 3, PIPT, on every core: a line is found by its physical address, so an invalidation through the kernel's own mapping
+    //   reaches what was fetched through a program's. With any other policy a line fetched through another address could be missed, and only the
+    //   invalidation of everything is sure to reach it.
+    //   IminLine, DminLine (bits 0-3, 16-19): with lines of less than 64 bytes on any core the data is cleaned by the word, and everything is
+    //   invalidated.
+    nonisolated(unsafe) static var codeCleans = false, codeInvalidates = false, codeAliases = false, codeShortLines = false
+    static func noteCaches() {
+        let c = arch_ctr()
+        if c >> 28 & 1 == 0 { unsafe codeCleans = true }
+        if c >> 29 & 1 == 0 { unsafe codeInvalidates = true }
+        if c >> 14 & 3 != 3 { unsafe codeAliases = true }
+        if c & 15 < 4 || c >> 16 & 15 < 4 { unsafe codeShortLines = true }
+    }
+    static func cleanCode(_ physical: UInt64) {
+        if unsafe codeCleans { arch_clean_code(physical, physical + 4096, unsafe codeShortLines ? 4 : 64) }
+    }
+    /// One page's lines by address; for more, or where that isn't sure, one invalidation of everything, on every core (inner shareable).
+    static func syncCode(only: UInt64) {
+        arch_code_barrier()                                                                // the stores, or the cleans, are done
+        if unsafe codeInvalidates {
+            if only == 0 || (unsafe codeAliases) || (unsafe codeShortLines) { arch_invalidate_code_all() }
+            else { arch_invalidate_code(only, only + 4096, 64) }
+        }
+        arch_code_barrier()
+    }
     static var counterHz: UInt64 { arch_cntfrq() }
     static var counterKind: UInt64 { 1 }
     // The random source (core/Random.swift): RNDR where ID_AA64ISAR0_EL1 says FEAT_RNG.

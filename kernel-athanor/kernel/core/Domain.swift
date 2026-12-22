@@ -589,8 +589,34 @@ enum Domain {
     /// visible to instruction fetch first: no program can do that itself (arm64: cache maintenance traps in user mode), and a program that wrote
     /// code through a mapping it keeps asks for it by a vm_protect of the executable one, whose access it may leave as it is.
     private static func give(_ rec: UInt64, _ page: UInt64, _ access: Access) {
-        if access.canExec, let t = Crucible.translate(root(rec), page) { Crucible.syncCode(t.pa) }
+        if access.canExec, let t = Crucible.translate(root(rec), page) { Crucible.cleanCode(t.pa); Crucible.syncCode(only: t.pa) }
         _ = Crucible.protect(root(rec), page, access)
+    }
+
+    /// `give` for the pages there in `[at, end)`, all of one mapping, while the hold lasts; where it stopped. With `access` to execute they are
+    /// looked at twice: every page is cleaned, then all are synced at once, and only then does the first of them take its access. The lock is
+    /// held throughout, so the second look finds the pages of the first, no others, and stops where it did.
+    private static func give(_ rec: UInt64, from at: UInt64, to end: UInt64, _ access: Access, _ h: inout Hold) -> UInt64 {
+        func each(_ h: inout Hold, _ body: (UInt64) -> Void) -> UInt64 {
+            var at = at
+            while at < end, h.left {
+                let gap = Crucible.hole(root(rec), at)
+                h.looks -= 1
+                if gap == 0 { body(at); h.pages -= 1 }
+                let step = max(gap, pageBytes)
+                at = (at & ~(step - 1)) + step
+            }
+            return at
+        }
+        if access.canExec {
+            var first = h, cleaned = 0, only: UInt64 = 0
+            _ = each(&first) { page in
+                guard let t = Crucible.translate(root(rec), page) else { return }
+                Crucible.cleanCode(t.pa); cleaned += 1; only = t.pa
+            }
+            if cleaned > 0 { Crucible.syncCode(only: cleaned == 1 ? only : 0) }
+        }
+        return each(&h) { _ = Crucible.protect(root(rec), $0, access) }
     }
 
     /// The pages there in `[a, b)` take the access of the mapping each is in NOW (another call may have changed it since): one hold's worth. Where
@@ -600,14 +626,7 @@ enum Domain {
         while at < b, h.left {
             guard root(rec) != 0, let m = nearest(rec, at, b, &h)?.mapping else { return b }
             at = max(at, m.va)
-            while at < min(b, m.end), h.left {
-                let gap = Crucible.hole(root(rec), at)
-                h.looks -= 1
-                if gap == 0 { give(rec, at, m.access); h.pages -= 1 }
-                let step = max(gap, pageBytes)
-                at = (at & ~(step - 1)) + step
-            }
-            at = min(at, m.end)
+            at = min(give(rec, from: at, to: min(b, m.end), m.access, &h), m.end)
         }
         return at
     }
@@ -723,7 +742,9 @@ enum Domain {
         case .noFrame: return .none
         case .frame(let frame):
             if there(rec, page, m, want) { return .filled }                                       // another core filled it first
-            if m.access.canExec { Crucible.syncCode(UInt64(frame) << 12) }                        // what was written until now, or the zeroes it is filled with, not what the frame held before
+            if m.access.canExec {                                                                 // what was written until now, or the zeroes it is filled with, not what the frame held before
+                Crucible.cleanCode(UInt64(frame) << 12); Crucible.syncCode(only: UInt64(frame) << 12)
+            }
             guard Crucible.map(root(rec), page, UInt64(frame) << 12, m.access, tableFrame: { FrameTable.alloc() }) else { return .none }
             CoreFrames.addMapRef(frame)
             return .filled

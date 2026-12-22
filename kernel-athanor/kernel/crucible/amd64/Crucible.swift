@@ -208,7 +208,8 @@ extension Crucible {
     /// A spin lock's wait: another core's shootdown may be waiting for this one, which it cannot get with interrupts masked, so the wait answers it;
     /// and the lock's holder may be in that wait when a warm boot comes, parked or waiting for every core to park, so the wait looks for one too.
     static func relax() { arch_pause(); serviceFlush(); warmCheck() }
-    static func syncCode(_ physical: UInt64) {}
+    static func cleanCode(_ physical: UInt64) {}                                        // instruction fetch sees every store
+    static func syncCode(only: UInt64) {}
     static var counterHz: UInt64 { tscHz }
     static var counterKind: UInt64 { 2 }
     // The random source (core/Random.swift): RDSEED where CPUID says so, else RDRAND (Ivy Bridge, the baseline, has RDRAND only).

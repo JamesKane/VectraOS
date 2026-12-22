@@ -26,6 +26,7 @@ public func kernelMain(_ core: UInt64) {
     if gicStatus == 0 { _ = unsafe NativeWorld.fetchAdd(ptr(gicReadyAddress), 1, .acqRel) }
     else { console { putsRaw("gic: core "); putDecRaw(core); putsRaw(" self-test status "); putDecRaw(gicStatus); putsRaw("\n") } }
     if arch_wide_asids() == 0 { unsafe Crucible.narrowIds = true }
+    Crucible.noteCaches()
     // Counted after the line is out, so the boot core cannot power off mid-line.
     _ = unsafe NativeWorld.fetchAdd(counterPointer(), 1, .acqRel)
     arch_sev()
@@ -50,6 +51,11 @@ public func kernelMain(_ core: UInt64) {
         } else {
             putsRaw("athanor: platform from QEMU virt defaults (no handoff)\n")
         }
+    }
+    console {
+        putsRaw("athanor: code written: "); putsRaw(unsafe Crucible.codeCleans ? "cleaned" : "no clean"); putsRaw(", ")
+        putsRaw(unsafe !Crucible.codeInvalidates ? "no invalidation" : Crucible.codeAliases || Crucible.codeShortLines ? "all invalidated" : "one page invalidated by address")
+        putsRaw(" (this core's CTR_EL0 "); putHexRaw(arch_ctr()); putsRaw(")\n")
     }
     coresOnline = started
     bootFrameTable()

@@ -149,6 +149,39 @@ arch_sync_icache:
     dsb     ish
     isb
     ret
+// The steps of the same apart, for Crucible.cleanCode and syncCode: each names a line every `step` bytes of [from, to).
+// uint64_t arch_ctr(void): CTR_EL0. void arch_code_barrier(void): stores and cache maintenance before it are done, and what this core fetched is
+// fetched again. void arch_clean_code(from, to, step): no barrier. void arch_invalidate_code(from, to, step) and
+// void arch_invalidate_code_all(void): on every core, and done there on return.
+.globl arch_ctr
+arch_ctr:
+    mrs     x0, ctr_el0
+    ret
+.globl arch_code_barrier
+arch_code_barrier:
+    dsb     ish
+    isb
+    ret
+.globl arch_clean_code
+arch_clean_code:
+1:  dc      cvau, x0
+    add     x0, x0, x2
+    cmp     x0, x1
+    b.lo    1b
+    ret
+.globl arch_invalidate_code
+arch_invalidate_code:
+1:  ic      ivau, x0
+    add     x0, x0, x2
+    cmp     x0, x1
+    b.lo    1b
+    dsb     ish
+    ret
+.globl arch_invalidate_code_all
+arch_invalidate_code_all:
+    ic      ialluis
+    dsb     ish
+    ret
 .globl arch_enter_user
 arch_enter_user:
     mov     x2, #2                           // CNTKCTL_EL1.EL0VCTEN: EL0 may read the counter

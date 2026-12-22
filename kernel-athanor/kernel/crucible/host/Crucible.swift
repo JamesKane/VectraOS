@@ -188,10 +188,19 @@ extension Crucible {
         unsafe relaxLimit -= 1
         if unsafe relaxLimit == 0 { fatalError("a lock nobody will give up") }
     }
-    /// The pages synced since a test last emptied the set, and how often one was made executable without being in it.
+    /// The pages cleaned and not yet synced, those synced since a test last emptied the set, how often one was made executable without being in
+    /// it, and the syncs: of one page, and of all.
+    nonisolated(unsafe) static var cleaned: Set<UInt64> = []
     nonisolated(unsafe) static var synced: Set<UInt64> = []
     nonisolated(unsafe) static var unsynced = 0
-    static func syncCode(_ physical: UInt64) { gated { _ = unsafe synced.insert(physical & ~4095) } }
+    nonisolated(unsafe) static var syncs = (one: 0, all: 0)
+    static func cleanCode(_ physical: UInt64) { gated { _ = unsafe cleaned.insert(physical & ~4095) } }
+    static func syncCode(only: UInt64) {
+        gated {
+            if only == 0 { unsafe synced.formUnion(cleaned); unsafe cleaned = []; unsafe syncs.all += 1 }
+            else { if let p = unsafe cleaned.remove(only & ~4095) { unsafe synced.insert(p) }; unsafe syncs.one += 1 }
+        }
+    }
     private static func fetchable(_ pa: UInt64, _ access: Access) { if access.canExec, unsafe !synced.contains(pa) { unsafe unsynced += 1 } }
     static var counterHz: UInt64 { 1_000_000_000 }
     static var counterKind: UInt64 { 1 }

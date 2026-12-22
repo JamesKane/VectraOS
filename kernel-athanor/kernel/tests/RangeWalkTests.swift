@@ -98,7 +98,7 @@ extension Core {
             let (arena, _) = D.world()
             let d = try #require(Domain.create()), n: UInt64 = 200, all = Access(bits: 7), buf = FrameTable.alloc()!
             let o = D.object(arena, pages: n)
-            func fresh() { Crucible.synced = []; Crucible.unsynced = 0 }
+            func fresh() { Crucible.cleaned = []; Crucible.synced = []; Crucible.unsynced = 0; Crucible.syncs = (0, 0) }
             func pages(_ r: Range<UInt64>) -> Set<UInt64> { Set(r.map { UInt64(MemoryObject.present(o.header, $0)) << 12 }) }
             // Written through one mapping after the executable one was made, and touched there only then.
             let w = D.map(d, o).1, x = D.map(d, o, access: D.rx, ceiling: all).1
@@ -106,17 +106,20 @@ extension Core {
             for p in 0..<n { #expect(UserMemory.write(d, w + p * Self.page, words: 1, from: buf)) }
             #expect(Crucible.synced.isEmpty)
             Self.touchAll(d, x, n)
-            #expect(Crucible.unsynced == 0 && Crucible.synced == pages(0..<n))
+            #expect(Crucible.unsynced == 0 && Crucible.synced == pages(0..<n) && Crucible.syncs == (Int(n), 0))
             // Written again there: the program asks by a vm_protect that changes nothing else.
             fresh()
             #expect(Domain.protect(d, va: x + 10 * Self.page, pages: 100, access: D.rx) == .ok)
-            #expect(Crucible.unsynced == 0 && Crucible.synced == pages(10..<110))
+            #expect(Crucible.unsynced == 0 && Crucible.synced == pages(10..<110) && Crucible.syncs == (0, 2))      // one for each hold's pages
+            fresh()
+            #expect(Domain.protect(d, va: x + 7 * Self.page, pages: 1, access: D.rx) == .ok)
+            #expect(Crucible.unsynced == 0 && Crucible.synced == pages(7..<8) && Crucible.syncs == (1, 0))         // by its address
             // One mapping, writable and then executable, over more pages than one hold does.
             let j = D.map(d, o, access: D.rw, ceiling: all).1
             for p in 0..<n { #expect(UserMemory.write(d, j + p * Self.page, words: 1, from: buf)) }
             fresh()
             #expect(Domain.protect(d, va: j, pages: n, access: D.rx) == .ok)
-            #expect(Crucible.unsynced == 0 && Crucible.synced == pages(0..<n))
+            #expect(Crucible.unsynced == 0 && Crucible.synced == pages(0..<n) && Crucible.syncs == (0, 4))
             fresh()                                                                                    // nothing executable: nothing to do
             #expect(Domain.protect(d, va: j, pages: n, access: D.rw) == .ok && Crucible.synced.isEmpty)
         }
