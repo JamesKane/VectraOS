@@ -6,86 +6,104 @@
 // by its manifest in an image built with vx boot --cpu KEY, which puts
 // the keys it answers at lib/cpu/terminal, one a line: the dev
 // machine's, and other nodes'.
-// The server listens on tcp!*!17019 through factotum's noise-ik key, and runs
-// each session's rc in a job of its own (its note group), under its
-// manifest's `programs` job, with the session's namespace: its own, the
-// terminal's tree at /mnt/term and its dev/cons over /dev/cons. rc, with
-// no descriptors, takes /dev/cons as its terminal. A note from the
-// terminal goes to /proc/N/notepg; when rc ends, the rest of its job is
-// killed and the session hangs up.
+// The server listens on tcp!*!17019 through factotum's noise-ik key, and
+// runs each session's rc in a domain of its own with the session's
+// namespace: its own, the terminal's tree at /mnt/term and its dev/cons
+// over /dev/cons. `cpu -L DEVICE` serves the sessions of a serial link in
+// the clear instead (Link.swift). rc reads the terminal's notes itself;
+// when it ends, the session does.
 
 import CpuServer
 import Gate
 import IPC
+import Loader
 import Node
 import Sys
 
-/// A session's rc: its process and job, held until both are done with.
-final class Running: @unchecked Sendable {
-  let process: UInt32
-  let job: UInt32
-  let pid: UInt64
-  let status: ExitString
-
-  init(process: consuming Handle, job: consuming Handle, pid: UInt64, status: consuming ExitString) {
-    self.process = process.release()
-    self.job = job.release()
-    self.pid = pid
-    self.status = status
-  }
-
-  /// Waits for rc to end, kills what it left running, and says how it ended.
-  func wait() -> String {
-    let p = Handle(raw: process)
-    _ = try? p.wait(for: Signals.terminated)
-    _ = p.release()
-    let j = Handle(raw: job)
-    try? kill(j)
-    _ = j.release()
-    return status.read()
-  }
-
-  deinit { Sys.close(raw: [process, job]) }
-}
-
-/// Starts rc in `ns`, with `command` for -c, in a new job under the job
-/// `parent` (a raw handle, the process's for good).
-func startRc(_ ns: Namespace, _ command: String, parent: UInt32, notes: Namespace) -> CpuProgram? {
+/// Starts rc in `ns`, with `command` for -c, from the boot image: a domain
+/// that holds LOG and MINT_EXEC, since it starts programs.
+func startRc(_ ns: Namespace, _ command: String, image: Image) -> CpuProgram? {
   do throws(Status) {
-    guard let rc = try? ns.memory("/bin/rc", executable: true) else { return nil }
-    var entry = ProgramEntry(image: rc.vmo.raw, offset: 0, length: Int(rc.size), name: "rc")
-    entry.libraries = ns.libraries
-    let p = Handle(raw: parent)
-    let made = Result { () throws(Status) in try Job.create(parent: p) }
-    _ = p.release()
-    let job = try made.get()
-    let startup = Startup(args: command.isEmpty ? ["rc", "-i"] : ["rc", "-c", command])
-    do throws(NamespaceError) { try startup.mount(ns) } catch { return nil }
-    // Its programs start in its own job: interrupts reach all of them.
-    startup.add(try job.duplicate(), info: HandleType.info(HandleType.jobDefault))
-    let status = try ExitString(for: startup)
-    let process = try Process.create(job: job, name: "rc")
-    let pid = try process.info().koid
-    _ = try Process.start(process, entry: entry, startup)
-    _ = consume rc
-    let running = Running(process: process, job: job, pid: pid, status: status)
-    return CpuProgram(
-      wait: { running.wait() },
-      note: { note in
-        if var group = try? notes.open("/proc/\(running.pid)/notepg") { try? group.writeText(note) }
-      })
+    let child = try image.load("bin/rc", authority: 3)
+    let ended: Ended
+    do throws(Status) {
+      var block = StartupBuilder()
+      block.args = command.isEmpty ? ["rc"] : ["rc", "-c", command]
+      block.add(HandleType.bootfs, raw: try child.give(image.memory.raw, rights: (Rights.mapRead | Rights.grant).bits))
+      do throws(NamespaceError) { try block.mount(ns, in: child) } catch {
+        print("cpu: a mount can't be passed on: \(error.text)")
+        throw .invalid
+      }
+      ended = Ended(try ExitString(for: child, in: &block))
+      try child.start(block)
+    } catch {
+      // A domain with no thread ends only if it is ended.
+      kill(child)
+      throw error
+    }
+    let raw = child.domain
+    return CpuProgram(wait: {
+      let code = child.exitCode()
+      close(raw: raw)
+      let said = ended.said.read()
+      return said.isEmpty && code != 0 ? "rc exit \(code)" : said
+    })
   } catch {
+    print("cpu: can't start rc: \(error)")
     return nil
   }
 }
 
+/// What a program says as it ends, for the closure that waits for it.
+final class Ended: @unchecked Sendable {
+  let said: ExitString
+  init(_ said: consuming ExitString) { self.said = said }
+}
+
+func kill(_ program: Spawned) {
+  let domain = Handle(raw: program.domain)
+  try? Domain.kill(domain, code: 0)
+}
+
+/// The boot image, mapped, and its Memory to pass on; and the code the
+/// programs loaded from it share, a load at a time.
+final class Image: @unchecked Sendable {
+  let memory: Handle
+  let bootfs: Bootfs
+  let code: SharedCode
+  let loading = Lock()
+
+  init(_ memory: consuming Handle) throws(Status) {
+    bootfs = try Bootfs.map(memory.raw, me: Process.own)
+    code = try SharedCode(image: memory.raw)
+    self.memory = memory
+  }
+
+  /// The program `name`, in a domain of its own, not yet started.
+  func load(_ name: String, authority: UInt64) throws(Status) -> Spawned {
+    loading.lock()
+    defer { loading.unlock() }
+    do throws(LoadFailure) {
+      return try Program.load(bootfs, name, shared: code, me: Process.own, sched: Process.sched, authority: authority, stackPages: 4)
+    } catch {
+      print("cpu: \(name): \(error.message)")
+      throw .invalid
+    }
+  }
+}
+
 @main struct CpuMain {
-  static let usage = "usage: cpu -h node [-k key] [-c command ...] | cpu -R"
+  static let usage = "usage: cpu -h node [-k key] [-c command ...] | cpu -R | cpu -L device [sessions]"
 
   static func main() {
     let start = Startup.current
     let args = Array(start.args.dropFirst())
     if args.count == 1, NodeIPC.same(args[0], "-R") { serve(start) }
+    if args.count == 2 || args.count == 3, NodeIPC.same(args[0], "-L") {
+      let sessions = args.count == 3 ? Int(args[2]) : nil
+      guard args.count == 2 || sessions != nil else { Process.fail(usage) }
+      return serveLink(start, args[1], sessions)
+    }
     terminal(start, args)
   }
 
@@ -144,14 +162,42 @@ func startRc(_ ns: Namespace, _ command: String, parent: UInt32, notes: Namespac
     }
   }
 
+  /// The boot image, to start rc from.
+  static func bootImage(_ start: Startup) -> Image {
+    guard let memory = start.take(HandleType.bootfs) else {
+      Process.fail("no boot image to start sessions from (its manifest's `programs`)")
+    }
+    do throws(Status) { return try Image(memory) } catch { Process.fail("can't map the boot image") }
+  }
+
+  /// The server of the serial link at `path`: `sessions` sessions, or
+  /// without end. A machine without the device has no link.
+  static func serveLink(_ start: Startup, _ path: String, _ sessions: Int?) {
+    let ns: Namespace
+    do throws(NamespaceError) { ns = try Namespace(start) } catch { Process.fail("no namespace") }
+    let image = bootImage(start)
+    guard let link = CpuLink.device(ns, path) else {
+      print("cpu: no \(path), no link")
+      return
+    }
+    let imports: IPCDispatcher
+    do throws(Status) {
+      imports = try IPCDispatcher()
+      _ = try Thread.spawn { imports.run() }.release()
+    } catch { Process.fail("can't start the imports' dispatcher") }
+    let server = CpuLink(namespace: ns, link: link, imports: imports) { session, command in
+      startRc(session, command, image: image)
+    }
+    print("cpu: ready on \(path)")
+    server.serve(sessions)
+  }
+
   /// The server: the sessions of the terminals /lib/cpu/terminal lists,
   /// and the swarm's members with `terminal`.
   static func serve(_ start: Startup) -> Never {
     let ns: Namespace
     do throws(NamespaceError) { ns = try Namespace(start) } catch { Process.fail("no namespace") }
-    guard let job = start.take(HandleType.info(HandleType.jobDefault)) else {
-      Process.fail("no job to start sessions in (its manifest's `programs`)")
-    }
+    let image = bootImage(start)
     // Without pinned keys it serves the swarm's terminals alone (D152).
     let text = ns.readText("/lib/cpu/terminal") ?? ""
     var terminals: [[UInt8]] = []
@@ -173,10 +219,8 @@ func startRc(_ ns: Namespace, _ command: String, parent: UInt32, notes: Namespac
     do throws(GateError) { identity = try Identity.factotum(ns, at: "/svc/factotum/auth") } catch {
       Process.fail("no key from factotum")
     }
-    // The sessions' parent job, held for good.
-    let parent = job.release()
     let server = CpuServer(namespace: ns, identity: identity, terminals: terminals, imports: imports) { session, command in
-      startRc(session, command, parent: parent, notes: ns)
+      startRc(session, command, image: image)
     }
     Process.fail("can't listen: \(server.listen().reason)")
   }

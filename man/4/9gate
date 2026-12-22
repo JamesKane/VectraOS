@@ -117,7 +117,7 @@ gate(2), noise(2), dial(2), 9p(5), factotum(4), ip(4), ndb(8), cpu(8), swarm(4)
 
 # BUGS
 
-Athanor has no 9gate.
+On Athanor only the test images run 9gate.
 The trusted keys last as long as 9gate does: they aren't kept on disk.
 
 There is no way to end a listener or an import but to restart 9gate.

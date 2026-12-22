@@ -230,6 +230,10 @@ public enum Fcall: Equatable, Sendable {
   }
 }
 
+/// `Message`, where Sys, which has one of its own (an IPC message), is
+/// imported too.
+public typealias NineMessage = Message
+
 /// A message: its tag and body.
 public struct Message: Equatable, Sendable {
   public var tag: UInt16

@@ -70,7 +70,8 @@ public struct ByteStream: Sendable {
       close: close)
   }
 
-  /// One end of a channel, each message a piece of the stream (at most
+#if !hasFeature(Embedded)
+  /// The host tests' stream: one end of a channel, each message a piece of the stream (at most
   /// `Channel.maxBytes`); the end when the peer closes.
   public static func channel(_ end: consuming Handle) -> ByteStream {
     let ch = SharedHandle(end)
@@ -105,6 +106,7 @@ public struct ByteStream: Sendable {
       },
       close: { ch.close() })
   }
+#endif
 }
 
 /// A stream's reads, on its channel's ring once attached: bursts taken
@@ -182,6 +184,7 @@ final class Shared: @unchecked Sendable {
   }
 }
 
+#if !hasFeature(Embedded)
 /// A channel end several threads share, until one closes it: then each
 /// call fails as at a closed peer. It keeps the raw handle, lent to each
 /// call as a Handle released after, not closed.
@@ -234,6 +237,7 @@ final class SharedHandle: @unchecked Sendable {
 
   deinit { close() }
 }
+#endif
 
 /// 9P's messages out of a stream: each one whole, by its size, at most
 /// `msize` bytes.
@@ -258,7 +262,7 @@ public final class MessageStream: @unchecked Sendable {
     while true {
       let held = buffer.count - start
       if held >= 4 {
-        guard let size = Message.size(Array(buffer[start..<start + 4])), size <= Int(msize) else {
+        guard let size = NineMessage.size(Array(buffer[start..<start + 4])), size <= Int(msize) else {
           throw .protocolError("bad message size")
         }
         if held >= size {
@@ -289,14 +293,25 @@ public final class MessageStream: @unchecked Sendable {
     }
   }
 
+  /// What has come after the last message taken.
+  func rest() -> [UInt8] {
+    readLock.withLock {
+      defer {
+        buffer = []
+        start = 0
+      }
+      return Array(buffer[start...])
+    }
+  }
+
   /// The next message, decoded.
-  public func receive() throws(GateError) -> Message {
+  public func receive() throws(GateError) -> NineMessage {
     let bytes = try next()
-    guard let m = Message.decode(bytes) else { throw .protocolError("bad message") }
+    guard let m = NineMessage.decode(bytes) else { throw .protocolError("bad message") }
     return m
   }
 
-  public func send(_ message: Message) throws(GateError) {
+  public func send(_ message: NineMessage) throws(GateError) {
     guard let bytes = message.encode(), bytes.count <= Int(msize) else {
       throw .protocolError("message too large")
     }

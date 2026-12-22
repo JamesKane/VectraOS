@@ -34,6 +34,12 @@ public final class Import: @unchecked Sendable {
   let dispatcher: IPCDispatcher
   /// The threads its batches and ring entries run on.
   let workers = Workers()
+  /// Called with a file's names below the attached root once a read of it
+  /// has been sent, before its reply is waited for. Set before `attach`.
+  public var sent: (@Sendable ([String]) -> Void)?
+  /// The ring entries done, and how many were writes.
+  let ringCounts = Locked<(entries: Int, writes: Int)>((0, 0))
+  public var ringEntries: (entries: Int, writes: Int) { ringCounts.withLock { $0 } }
 
   /// Serves `client`'s files as Node, on `dispatcher`.
   public init(_ client: NinePClient, dispatcher: IPCDispatcher) {
@@ -59,31 +65,45 @@ public final class Import: @unchecked Sendable {
 
   /// A channel served at `fid`, which it holds from now on: a directory
   /// or a file, for fs's protocol.
-  func channel(_ fid: UInt32, directory: Bool) throws(Status) -> Handle {
-    let ends = try Channel.create()
-    try serve(ends.b, at: fid, directory: directory)
+  func channel(_ fid: UInt32, directory: Bool, path: [String] = []) throws(Status) -> Handle {
+    let ends = try dispatcher.pair()
+    try serve(ends.b, at: fid, directory: directory, path: path)
     return ends.a
   }
 
   /// Serves Node, and fs's protocol for a directory or a file, on
   /// `channel` at `fid`, which it holds from now on.
-  func serve(_ channel: consuming Handle, at fid: UInt32, directory: Bool) throws(Status) {
-    let state = ImportState(self, fid, directory: directory)
+  func serve(_ channel: consuming Handle, at fid: UInt32, directory: Bool, path: [String]) throws(Status) {
+    let base = ImportFid(self, fid)
+#if hasFeature(Embedded)
+    // A capability's copies each attach a session (a namespace passed to a
+    // child is copies): each has a server of its own, at the one fid.
+    try dispatcher.listen(channel) { [self] in
+      let state = ImportState(self, base, directory: directory, path: path)
+      let session = ImportSession(gate: self, state: state, end: ImportEnd(state))
+      let served = directory
+        ? serving(FsIPC.DirectoryServer(impl: session), state) : serving(FsIPC.FileServer(impl: session), state)
+      state.serve(as: served.id)
+      return served
+    }
+#else
+    let state = ImportState(self, base, directory: directory, path: path)
     let session = ImportSession(gate: self, state: state, end: ImportEnd(state))
-    let id: UInt64
-    if directory {
-      id = try register(FsIPC.DirectoryServer(channel: channel, impl: session), state)
-    } else {
-      id = try register(FsIPC.FileServer(channel: channel, impl: session), state)
-    }
-    // A batch may have come before the id did: its reply waits for it.
-    let waiting = state.lock.withLock { () -> Bool in
-      state.id = id
-      return !state.ready.isEmpty || !state.fsReady.isEmpty
-    }
-    if waiting { dispatcher.wake(id) }
+    state.serve(as: directory
+      ? try register(FsIPC.DirectoryServer(channel: channel, impl: session), state)
+      : try register(FsIPC.FileServer(channel: channel, impl: session), state))
+#endif
   }
 
+#if hasFeature(Embedded)
+  /// `server` for the dispatcher to give a session, the replies held for
+  /// its calls sent as they are pushed.
+  func serving<S: IPCServing & ~Copyable>(_ server: consuming S, _ state: ImportState) -> IPCServed {
+    var server = server
+    server.connection.deferral = state.deferral
+    return dispatcher.serving(server) { (s: inout S) throws(IPCError<Never>) in try Self.sendReady(state, &s.connection) }
+  }
+#else
   /// Adds `server` to the dispatcher, which sends the replies held for
   /// its calls as they are pushed.
   func register<S: IPCServing & ~Copyable>(_ server: consuming S, _ state: ImportState) throws(Status) -> UInt64 {
@@ -93,6 +113,7 @@ public final class Import: @unchecked Sendable {
       try Self.sendReady(state, &s.connection)
     }
   }
+#endif
 
   /// The replies held for `state`'s channel that are ready, sent.
   static func sendReady(_ state: ImportState, _ connection: inout IPCServerConnection) throws(IPCError<Never>) {
@@ -147,6 +168,7 @@ public final class Import: @unchecked Sendable {
     // whether it is a directory.
     var at = state.fid
     var atDirectory = state.directory
+    var path = state.path
     var temporary: [UInt32] = []
     defer { for f in temporary { client.clunk(f) } }
     for i in ops.indices {
@@ -168,6 +190,7 @@ public final class Import: @unchecked Sendable {
           }
           temporary.append(to)
           at = to
+          path += names
           if let last = qids.last { atDirectory = last.type & QidType.dir != 0 }
           results.append(.walked(qids.map(Self.qid)))
         case .stat(let fields):
@@ -186,7 +209,7 @@ public final class Import: @unchecked Sendable {
           if at == state.fid {
             results.append(.data(try readAhead(state, f, offset: offset, count: count)))
           } else {
-            results.append(.data(try call { () throws(GateError) in try client.read(f, offset: offset, count: count) }))
+            results.append(.data(try call { () throws(GateError) in try read(f, path, offset: offset, count: count) }))
           }
         case .write(let offset, let data):
           let f = try io(state, at, &temporary, write: true)
@@ -228,6 +251,7 @@ public final class Import: @unchecked Sendable {
           }
           temporary.append(to)
           at = to
+          path.append(name)
           atDirectory = qid.type & QidType.dir != 0
           results.append(.created(Self.qid(qid)))
         case .remove:
@@ -243,13 +267,21 @@ public final class Import: @unchecked Sendable {
     // A channel of its own: a fid cloned from where the batch is.
     do throws(NodeError) {
       let f = try clone(at)
-      do throws(Status) { return Ready(results, nil, node: try channel(f, directory: atDirectory).release()) } catch {
+      do throws(Status) { return Ready(results, nil, node: try channel(f, directory: atDirectory, path: path).release()) } catch {
         client.clunk(f)
         throw .io
       }
     } catch {
       return Ready(results, NodeIPC.Failure(index: UInt32(ops.count), code: error.rawValue))
     }
+  }
+
+  /// A read of `fid`, open at the file `path`, and `sent` once it is.
+  func read(_ fid: UInt32, _ path: [String], offset: UInt64, count: UInt32) throws(GateError) -> [UInt8] {
+    let n = min(count, client.iounit)
+    let call = try client.start(.tread(fid: fid, offset: offset, count: n))
+    sent?(path)
+    return try NinePClient.readData(try NinePClient.checked(try call.wait()), count: n)
   }
 
   /// A new fid at `fid`'s file, unopened.
@@ -284,7 +316,7 @@ public final class Import: @unchecked Sendable {
     if let taken {
       data = try taken.result()
     } else {
-      data = try call { () throws(GateError) in try client.read(f, offset: offset, count: count) }
+      data = try call { () throws(GateError) in try read(f, state.path, offset: offset, count: count) }
     }
     guard data.count == Int(count), count > 0 else { return data }
     // Its length once (a device's is 0: never read ahead).
@@ -474,6 +506,10 @@ public final class Import: @unchecked Sendable {
               if got.count < want { break }  // the end of the file
             }
           }
+          ringCounts.withLock {
+            $0.entries += 1
+            if write { $0.writes += 1 }
+          }
           done(.success(UInt32(moved)))
         } catch {
           done(.failure(error))
@@ -503,9 +539,9 @@ struct Ready {
   var ahead = false
   var results: [NodeIPC.Outcome]
   var failure: NodeIPC.Failure?
-  var node: UInt32?
+  var node: RawHandle?
 
-  init(_ results: [NodeIPC.Outcome], _ failure: NodeIPC.Failure?, node: UInt32? = nil) {
+  init(_ results: [NodeIPC.Outcome], _ failure: NodeIPC.Failure?, node: RawHandle? = nil) {
     self.results = results
     self.failure = failure
     self.node = node
@@ -539,9 +575,24 @@ final class ReadAhead: @unchecked Sendable {
   }
 }
 
+/// The fid a channel is served at, clunked when nothing serves it.
+final class ImportFid: @unchecked Sendable {
+  let gate: Import
+  let fid: UInt32
+
+  init(_ gate: Import, _ fid: UInt32) {
+    self.gate = gate
+    self.fid = fid
+  }
+
+  deinit { gate.clunkLater([fid]) }
+}
+
 final class ImportState: @unchecked Sendable {
   let gate: Import
   let fid: UInt32
+  /// Holds `fid` while the channel is served.
+  var base: ImportFid?
   let lock = Lock()
   let deferral = IPCDeferral()
   var id: UInt64 = 0
@@ -574,10 +625,25 @@ final class ImportState: @unchecked Sendable {
   /// code (0: done).
   var fsReady: [(header: MessageHeader, call: FsCall, code: Int32)] = []
 
-  init(_ gate: Import, _ fid: UInt32, directory: Bool) {
+  /// Its file's names below the attached root.
+  let path: [String]
+
+  init(_ gate: Import, _ base: ImportFid, directory: Bool, path: [String]) {
+    self.path = path
     self.gate = gate
-    self.fid = fid
+    self.base = base
+    fid = base.fid
     self.directory = directory
+  }
+
+  /// Its server's id. A batch may have come before the id did: its reply
+  /// waits for it.
+  func serve(as id: UInt64) {
+    let waiting = lock.withLock { () -> Bool in
+      self.id = id
+      return !ready.isEmpty || !fsReady.isEmpty
+    }
+    if waiting { gate.dispatcher.wake(id) }
   }
 
   func pushFs(_ header: MessageHeader, _ call: FsCall, code: Int32) {
@@ -628,8 +694,12 @@ final class ImportEnd: @unchecked Sendable {
       defer { state.ring = nil }
       return state.ring
     }?.close()
-    let fids = state.lock.withLock { [state.fid] + [state.ioFid, state.dirFid].compactMap { $0 } }
+    let (fids, base) = state.lock.withLock { () -> ([UInt32], ImportFid?) in
+      defer { state.base = nil }
+      return ([state.ioFid, state.dirFid].compactMap { $0 }, state.base)
+    }
     state.gate.clunkLater(fids)
+    _ = consume base
   }
 }
 
@@ -702,12 +772,12 @@ struct ImportSession: NodeIPC.NodeHandler {
   /// mustn't wait on the network. Requests on the channel wait in it
   /// until then; if the walk fails, the channel closes.
   func clone(_ channel: consuming Handle) {
-    let gate = self.gate, fid = state.fid, directory = state.directory, raw = channel.release()
+    let gate = self.gate, fid = state.fid, directory = state.directory, path = state.path, raw = channel.release()
     do throws(Status) {
       try gate.workers.run {
         let node = Handle(raw: raw)
         guard let f = try? gate.clone(fid) else { return }
-        do throws(Status) { try gate.serve(node, at: f, directory: directory) } catch { gate.client.clunk(f) }
+        do throws(Status) { try gate.serve(node, at: f, directory: directory, path: path) } catch { gate.client.clunk(f) }
       }
     } catch {
       _ = Handle(raw: raw)  // closed
