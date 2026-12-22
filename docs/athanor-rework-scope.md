@@ -867,7 +867,7 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   hung. The hang of 08:11 is unexplained and noted as rare. Lockup detection doesn't see a core that is reaping a domain; to be fixed.
   - The same-core call's loss is explained: 2799 ns at 722f3c6a, 3082 now, 2783 with three additions taken out. The timer's arm costs about 140, the
     call lock about 124 (one run), the domain lock around each copy 16 to 64. The timer's part is waste and will go; both locks close races and stay.
-  - After 17 runs the board went back to FreeBSD at 09:40 and hasn't been on the network since; the owner sees FreeBSD running, so it isn't hung.
+  - After 17 runs the board went back to FreeBSD at 09:40 and was off the network until a new boot at about 10:05.
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
