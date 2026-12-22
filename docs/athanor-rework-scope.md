@@ -893,6 +893,13 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - Not measured: many cores on one lock, where the workspace's Q16 found the slowest core 4 to 5 times better off with LSE. To be measured before
     deciding. No planned arm64 board lacks LSE; the owner has no Raspberry Pi and plans none.
 
+- 2026-12-22, 11:03: **the hang after hwprobe is explained: it is conformance's own.** `everyCore()` started a spinner for each core that had run a
+  thread, its own core among them; once its main thread slept, that core could be left with nothing to run, and the spinners waited for it for ever. The
+  board showed it in one run of four ("it waits for cores 0x800 of the judged 0x8ff": core 11, of 9 judged). Fixed by a spinner for every core.
+  - Found beside it: Athanor lacked barriers Croi has after an interrupt's acknowledge and before `wfi`. Added.
+- 2026-12-22: **the owner's order for the rest: make it work, then fast, then maintainable.** No timing budgets, benches or speed work until the
+  migration closes; ideas for speed are noted here: LSE, the kick at each slice's end that wakes an idle core for nothing, the call path's locks.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
