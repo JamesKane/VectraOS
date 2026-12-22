@@ -239,9 +239,9 @@ extension Crucible {
                 arch_mmio_write32(lapic(0x380), 0xffff_ffff)
                 let t0 = arch_rdtsc(), span = tscHz / 200
                 while arch_rdtsc() &- t0 < span {}
-                let left = UInt64(arch_mmio_read32(lapic(0x390)))
+                let left = UInt64(arch_mmio_read32(lapic(0x390))), elapsed = arch_rdtsc() &- t0
                 arch_mmio_write32(lapic(0x380), 0)
-                lapicHz = (0xffff_ffff - left) * 200
+                lapicHz = max((0xffff_ffff - left) * (tscHz / 1000) / elapsed * 1000, 1000)   // over the time that passed: the core may have been stopped meanwhile
             }
             arch_mmio_write32(lapic(0x320), UInt32(timerVector))                // one-shot, unmasked
         }

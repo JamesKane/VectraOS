@@ -308,9 +308,15 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
     let bootMpidr = croi_arch_mpidr() & 0xff00_ffffff
 #else
     uart.base = 0x3f8                                                      // COM1 (q35, and PCs generally)
-    let t0 = croi_arch_counter()                                           // the TSC's rate, against firmware's own stall
-    boot.stall(20_000)
-    let frequency = (croi_arch_counter() - t0) * 50
+    // The TSC's rate, against firmware's own stall: the lowest of ten samples, since a stall lasts at least what was asked and whatever stops
+    // the processor meanwhile (SMM, a host that runs something else) only lengthens it.
+    var least = UInt64.max
+    for _ in 0..<10 {
+        let t0 = croi_arch_counter()
+        boot.stall(2_000)
+        least = min(least, croi_arch_counter() &- t0)
+    }
+    let frequency = least * 500
     let bootMpidr = croi_arch_mpidr() & 0xff
 #endif
     let platform = unsafe readPlatform(acpi, bootMpidr: bootMpidr)
