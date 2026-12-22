@@ -1,5 +1,5 @@
-// [BM] A disk as Taisce's BlockDevice: 4 KiB blocks over a byte-addressed device that the owner of the transport (blkd's `data` file) reads and
-// writes in pieces of at most 32 KiB. The transport is given as closures, so this file knows no hardware and no IPC.
+// [BM] A disk as Taisce's BlockDevice: 4 KiB blocks over a byte-addressed device (a file of sd(3)'s). The transport is given as closures, so
+// this file knows no hardware and no IPC.
 import Sys
 import Taisce
 import TDCrypto
@@ -20,34 +20,17 @@ public struct DiskDevice: BlockDevice {
     public var blockCount: UInt64 { link.bytes / 4096 }
     public init(_ link: BlockLink) { self.link = link }
 
-    static let piece = 8                                          // blocks a call moves: 32 KiB
-
     func inRange(_ block: UInt64, _ count: Int) -> Bool { count >= 0 && block <= blockCount && UInt64(count) <= blockCount - block }
 
     public mutating func read(_ block: UInt64, count: Int) throws(TaisceError) -> [UInt8] {
         guard inRange(block, count) else { throw .outOfRange }
-        var out: [UInt8] = []
-        out.reserveCapacity(count * 4096)
-        var done = 0
-        while done < count {
-            let n = min(count - done, Self.piece)
-            guard let part = link.read((block + UInt64(done)) * 4096, n * 4096), part.count == n * 4096 else { throw .io(-1) }
-            out += part
-            done += n
-        }
+        guard let out = link.read(block * 4096, count * 4096), out.count == count * 4096 else { throw .io(-1) }
         return out
     }
 
     public mutating func write(_ block: UInt64, _ bytes: [UInt8]) throws(TaisceError) {
-        guard bytes.count % 4096 == 0 else { throw .outOfRange }
-        let count = bytes.count / 4096
-        guard inRange(block, count) else { throw .outOfRange }
-        var done = 0
-        while done < count {
-            let n = min(count - done, Self.piece)
-            guard link.write((block + UInt64(done)) * 4096, Array(bytes[(done * 4096)..<((done + n) * 4096)])) else { throw .io(-1) }
-            done += n
-        }
+        guard bytes.count % 4096 == 0, inRange(block, bytes.count / 4096) else { throw .outOfRange }
+        guard link.write(block * 4096, bytes) else { throw .io(-1) }
     }
 
     public mutating func flush() throws(TaisceError) {

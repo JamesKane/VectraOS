@@ -94,6 +94,7 @@ The last line is `update: passed`, and the new system starts at the next boot: t
 
 : `--esp` <dir>
   Where the ESP is served, `/mnt/esp`.
+  A volume on a read-only disk is served read-only (fatfs(4)), and update stops at the first file it would write, `permission denied`.
 : `--status` <file>
   The volume's status, <dir>`/status` (fatfs(4)), whose `clusters` and `free` lines say how much room there is.
 : `--in-place`

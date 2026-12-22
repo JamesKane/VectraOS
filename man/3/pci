@@ -60,7 +60,7 @@ userboot says `athanor: userboot: hardware: <n> probes handed their devices alon
 
 # SEE ALSO
 
-ath-lease(2), launcher(4), manifest(6), blkd(4), radharc(4), nvmeprobe(8), rgeprobe(8)
+ath-lease(2), launcher(4), manifest(6), virtio-blk(3), nvme(3), radharc(4), rgeprobe(8)
 
 # BUGS
 

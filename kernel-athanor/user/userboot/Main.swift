@@ -404,19 +404,7 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64) {
     if launch(smpChild, args: ["smpstress"], bootfsHandle: smpBoot.r1) != 0 { die(0x9402, domain) }
     let smpExit = exitCode(of: smpChild.domain)
     if smpExit != 0 { die(0xc0000 + smpExit, domain) }
-    let (blkChild, whyB) = spawn("athanor/blkprobe", me: domain, sched: sched.r1, faults: ep.r1)
-    if whyB != 0 { die(whyB + 230, domain) }
-    let blkStart = launch(blkChild, devices: ["1af4:1042", "1af4:1001"])
-    if blkStart != 0 { die(blkStart + 240, domain) }
-    let blkExit = exitCode(of: blkChild.domain)
-    if blkExit != 0 { die(0x6000 + blkExit, domain) }
-    // The board's disks and network chips (nvmeprobe(8), rgeprobe(8)): each says it skips where there are none.
-    let (nvmeChild, whyN) = spawn("athanor/nvmeprobe", me: domain, sched: sched.r1, faults: ep.r1)
-    if whyN != 0 { die(whyN + 0x9510, domain) }
-    let nvmeStart = launch(nvmeChild, devices: ["class=010802"])
-    if nvmeStart != 0 { die(nvmeStart + 0x9520, domain) }
-    let nvmeExit = exitCode(of: nvmeChild.domain)
-    if nvmeExit != 0 { die(0xd0000 + nvmeExit, domain) }
+    // The board's network chips (rgeprobe(8)): it says it skips where there are none.
     let (rgeChild, whyRge) = spawn("athanor/rgeprobe", me: domain, sched: sched.r1, faults: ep.r1)
     if whyRge != 0 { die(whyRge + 0x9530, domain) }
     let rgeStart = launch(rgeChild, devices: ["10ec:8126"])

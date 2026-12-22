@@ -99,7 +99,7 @@ user/m2/	all	-	athanor-uefi-boot	-
 user/test/native/	all	TestReportTests	athanor-uefi-boot	man
 user/test/report/	all	TestReportTests	athanor-uefi-boot	man
 user/test/	all	-	athanor-uefi-boot	-
-user/test/swift/	all	-	athanor-uefi-boot-floor,athanor-uefi-boot-net	-
+user/test/swift/	all	-	athanor-uefi-boot-floor,athanor-uefi-boot-net,athanor-uefi-boot-block	-
 user/test/linked/	all	-	athanor-uefi-boot-floor	-
 user/tier1/	all	-	athanor-uefi-boot	-
 user/tier1/floor-hello.c	all	-	athanor-uefi-boot-floor	-
@@ -280,10 +280,11 @@ ui/gpu/	all	UIGPUTests,ValhallBackendTests,ShaderCompilerTests	athanor-uefi-boot
 services/radharc/shaders/	all	-	athanor-uefi-boot	man
 services/radharc/tests/gpu/	all	-	athanor-uefi-boot	man
 drivers/net/	all	NetClassTests,K1EmacTests	athanor-uefi-boot,athanor-uefi-boot-net,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot	man
-drivers/block/	all	BlockTests,SdhciTests,NvmeTests,FatFsTests,FsTests,VirtioTests,USBTests,InstallPlanTests	athanor-uefi-boot,athanor-uefi-boot-persist,athanor-uefi-boot-disk,athanor-uefi-boot-novirtio,athanor-uefi-boot-install	man
+drivers/block/	all	BlockTests,SdhciTests,NvmeTests,FatFsTests,FsTests,VirtioTests,USBTests,InstallPlanTests	athanor-uefi-boot,athanor-uefi-boot-persist,athanor-uefi-boot-disk,athanor-uefi-boot-novirtio,athanor-uefi-boot-install,athanor-uefi-boot-fat,athanor-uefi-boot-block	man
 drivers/block/sdhci/	all	SdhciTests,BlockTests	athanor-uefi-boot	man
-drivers/block/nvme/	all	NvmeTests,BlockTests	athanor-uefi-boot,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot	man
-drivers/block/disk/	all	BlockTests,InstallPlanTests	athanor-uefi-boot	man,loc
+drivers/block/nvme/	all	NvmeTests,BlockTests	athanor-uefi-boot,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot,athanor-uefi-boot-block	man
+drivers/block/virtio-blk/	all	BlockTests,VirtioTests	athanor-uefi-boot,athanor-uefi-boot-persist,athanor-uefi-boot-disk,athanor-uefi-boot-block	man
+drivers/block/disk/	all	BlockTests,InstallPlanTests	athanor-uefi-boot,athanor-uefi-boot-disk	man,loc
 drivers/audio/	all	AudioTests,AudioServiceTests,HDATests	athanor-uefi-boot	man,loc
 drivers/audio/hda/	all	HDATests	athanor-uefi-boot	man,loc
 drivers/video/	all	VPUTests,VideoTests	athanor-uefi-boot	man,loc
@@ -359,10 +360,10 @@ crypto/lib/Field256.swift	all	CryptoTests,TLSTests	athanor-uefi-boot	-
 crypto/lib/RSA.swift	all	CryptoTests,TLSTests	athanor-uefi-boot	-
 kernel/Kernel/WarmBoot.swift	amd64,arm64	-	athanor-uefi-boot	man
 tools/host/	-	ACPITests,CommandsTests,CpuTests,FDIOTests,Fat32Tests,IPTests,LibCTests,ManualTests,MutateTests,NdbTests,NetClassTests,NodeTests,PThreadTests,ProcTests,SysTests,TLSTests,TaisceTests,TraceTests,UICoreTests,VulkanTests	-	risk
-kernel-athanor/	all	-	athanor-boot,athanor-boot-control,athanor-uefi-boot,athanor-uefi-boot-baseline,athanor-uefi-boot-apps,athanor-uefi-boot-below-baseline,athanor-uefi-boot-disk,athanor-uefi-boot-entry,athanor-uefi-boot-install,athanor-uefi-boot-install-slots,athanor-uefi-boot-panic,athanor-uefi-boot-panic-record,athanor-uefi-boot-stuck,athanor-uefi-boot-trace,athanor-uefi-boot-warm,athanor-uefi-boot-warm-link,athanor-uefi-boot-fat,athanor-uefi-boot-persist,athanor-uefi-boot-power,athanor-uefi-boot-reboot,athanor-uefi-boot-novirtio,athanor-uefi-boot-time,athanor-uefi-boot-ring,athanor-uefi-boot-import,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-floor	-
-kernel-athanor/programs.cmake	all	-	athanor-uefi-boot-floor,athanor-uefi-boot-net,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot	-
+kernel-athanor/	all	VolumeChoiceTests	athanor-boot,athanor-boot-control,athanor-uefi-boot,athanor-uefi-boot-baseline,athanor-uefi-boot-apps,athanor-uefi-boot-below-baseline,athanor-uefi-boot-disk,athanor-uefi-boot-entry,athanor-uefi-boot-install,athanor-uefi-boot-install-slots,athanor-uefi-boot-panic,athanor-uefi-boot-panic-record,athanor-uefi-boot-stuck,athanor-uefi-boot-trace,athanor-uefi-boot-warm,athanor-uefi-boot-warm-link,athanor-uefi-boot-fat,athanor-uefi-boot-persist,athanor-uefi-boot-power,athanor-uefi-boot-reboot,athanor-uefi-boot-novirtio,athanor-uefi-boot-time,athanor-uefi-boot-ring,athanor-uefi-boot-import,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-floor,athanor-uefi-boot-block	-
+kernel-athanor/programs.cmake	all	-	athanor-uefi-boot-floor,athanor-uefi-boot-net,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot,athanor-uefi-boot-block	-
 kernel-athanor/tools/check-net.sh	all	-	athanor-uefi-boot-net	-
-kernel-athanor/manifests-test/	all	-	athanor-uefi-boot-floor,athanor-uefi-boot-net,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot,athanor-uefi-boot-apps,athanor-uefi-boot-install	-
+kernel-athanor/manifests-test/	all	-	athanor-uefi-boot-floor,athanor-uefi-boot-net,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot,athanor-uefi-boot-apps,athanor-uefi-boot-install,athanor-uefi-boot-block	-
 kernel-athanor/scripts/	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-install	-
 kernel-athanor/tools/check-warm.sh	all	-	athanor-uefi-boot-warm,athanor-uefi-boot-warm-link	-
 kernel-athanor/tools/check-slots.sh	all	-	athanor-uefi-boot-install-slots	-
@@ -371,6 +372,8 @@ kernel-athanor/tools/check-install.sh	all	-	athanor-uefi-boot-install	-
 kernel-athanor/tools/check-power.sh	all	-	athanor-uefi-boot-power	-
 kernel-athanor/tools/check-time.sh	all	-	athanor-uefi-boot-time	-
 kernel-athanor/tools/check-disk.sh	all	-	athanor-uefi-boot-disk	-
+kernel-athanor/tools/check-block.sh	all	-	athanor-uefi-boot-block	-
+kernel-athanor/tools/check-novirtio.sh	all	-	athanor-uefi-boot-novirtio	-
 kernel-athanor/tools/check-fat.sh	all	-	athanor-uefi-boot-fat	-
 kernel-athanor/tools/check-persist.sh	all	-	athanor-uefi-boot-persist	-
 kernel-athanor/tools/check-trace.sh	all	-	athanor-uefi-boot-trace	-
@@ -393,6 +396,9 @@ kernel-athanor/tools/check-import.sh	all	-	athanor-uefi-boot-import	-
 kernel-athanor/user/programs/linkd/	all	-	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-import,athanor-uefi-boot-ring,athanor-uefi-boot-warm-link,athanor-uefi-boot-trace,athanor-uefi-boot-novirtio	man
 kernel-athanor/user/programs/ringtest/	all	-	athanor-uefi-boot-ring	man
 kernel-athanor/user/programs/smpstress/	all	-	athanor-uefi-boot	man
-kernel-athanor/user/programs/nvmeprobe/	all	-	athanor-uefi-boot,athanor-uefi-boot-novirtio	man
+kernel-athanor/user/programs/taisced/	all	VolumeChoiceTests	athanor-uefi-boot,athanor-uefi-boot-persist,athanor-uefi-boot-novirtio,athanor-uefi-boot-disk	man
+kernel-athanor/user/taisce/	all	VolumeChoiceTests	athanor-uefi-boot,athanor-uefi-boot-persist,athanor-uefi-boot-novirtio,athanor-uefi-boot-disk	man
+kernel-athanor/user/programs/fatfs/	all	-	athanor-uefi-boot-fat,athanor-uefi-boot-install-slots	man
+kernel-athanor/user/fat32disk/	all	-	athanor-uefi-boot-fat,athanor-uefi-boot-install,athanor-uefi-boot-install-slots	man
 kernel-athanor/user/programs/rgeprobe/	all	-	athanor-uefi-boot,athanor-uefi-boot-novirtio	man
 drivers/net/rge/lib/	all	-	athanor-uefi-boot,athanor-uefi-boot-novirtio	man

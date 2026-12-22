@@ -5,7 +5,7 @@
 // requests:
 //
 //     ctl      inquiry, geometry, alignment, a `part NAME START END` line
-//              for each partition (data first); takes `flush`, and `reread`,
+//              for each partition (data first), `readonly` 0 or 1; takes `flush`, and `reread`,
 //              which reads the table again (D185)
 //     data     the whole disk
 //     NAME     each GPT partition, by its name
@@ -36,7 +36,11 @@ public final class MemoryDisk: Disk, @unchecked Sendable {
     self.name = name
     self.sectors = sectors
     self.sectorSize = sectorSize
+#if hasFeature(Embedded)
+    mapping = try Mapping(vmo, length: sectors * UInt64(sectorSize))
+#else
     mapping = try VMO.map(vmo, length: Int(sectors) * sectorSize)
+#endif
   }
 
   public func start(_ op: SdOp, sector: UInt64, _ data: SectorBuffer,
@@ -139,7 +143,7 @@ public final class SdUnit: @unchecked Sendable {
   public func channel() throws(Status) -> Handle { try channel(at: 0, current) }
 
   func channel(at node: Int, _ m: Medium) throws(Status) -> Handle {
-    let ends = try Channel.create()
+    let ends = try dispatcher.pair()
     try serve(ends.b, at: node, m)
     return ends.a
   }
@@ -157,6 +161,7 @@ public final class SdUnit: @unchecked Sendable {
     let disk = m.disk
     var text = "inquiry \(disk.name)\ngeometry \(disk.capacity) \(disk.sectorSize)\nalignment \(disk.sectorSize) 0\n"
     for p in m.partitions { text += "part \(p.name) \(p.start) \(p.end)\n" }
+    text += disk.readOnly ? "readonly 1\n" : "readonly 0\n"
     return text
   }
 

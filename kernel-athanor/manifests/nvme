@@ -1,0 +1,8 @@
+# The NVMe disks' driver, serving sd(3)'s directories `sdN0`, `sdN1` and on (drivers/block/nvme). Without the argument `scratch` it writes no
+# disk, whatever it is asked: a board's disks hold other systems.
+service nvme
+program nvme
+export
+# Every NVMe controller, handed over by the launcher (pci(3)).
+device class=010802
+restart on-failure

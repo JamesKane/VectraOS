@@ -1,8 +1,8 @@
 page fatfs 4
 summary a FAT32 volume: an EFI system partition or a stick
 names fatfs esp
-src kernel-athanor/user/programs/fatfs/Main.swift kernel-athanor/user/programs/fatfs/Server.swift kernel-athanor/user/programs/fatfs/Device.swift fs/fat32/lib/Volume.swift fs/fat32/lib/Files.swift fs/fat32/lib/Directory.swift fs/fat32/lib/Names.swift
-keys fat fat32 vfat esp efi system partition stick long name lfn volume mount flush dirty blkd
+src kernel-athanor/user/programs/fatfs/Main.swift kernel-athanor/user/programs/fatfs/Server.swift kernel-athanor/user/fat32disk/Device.swift drivers/block/lib/File.swift fs/fat32/lib/Volume.swift fs/fat32/lib/Files.swift fs/fat32/lib/Directory.swift fs/fat32/lib/Names.swift
+keys read-only fat fat32 vfat esp efi system partition stick long name lfn volume mount flush dirty readonly
 
 # SYNOPSIS
 
@@ -16,9 +16,11 @@ fatfs [--read-only] PARTITION | --boot
 
 The fatfs service serves a FAT32 volume kept on a disk's partition in its namespace (fat32(6)): the ESP that firmware boots from, or a stick other systems read.
 It is for interchange; the system's own data is Taisce's (fs(4), taisce(4)).
-It serves the partition named, a file of the disk's directory that blkd(4) serves (`/dev/sd2/esp`, sd(3)): it waits up to 5 s for the partition to be there, reads and writes its file in whole sectors and writes `flush` to its disk's `ctl` where an ordering needs one.
-`--boot` takes no partition: it serves the first partition, in the disks blkd(4) serves, whose volume holds `croi/bootfs.img`, which is the ESP of an installed system (update(8)); it waits up to 10 s for one.
+It serves the partition named, a file of its disk's directory (`/dev/sdF2/esp`, sd(3)): it waits up to 5 s for the partition to be there, reads and writes its file in whole sectors and writes `flush` to its disk's `ctl` where an ordering needs one.
+`--boot` takes no partition: it serves the first partition, in the disks in `/dev`, whose volume holds `croi/bootfs.img`, which is the ESP of an installed system (update(8)); it waits up to 10 s for one.
 The root of the volume also has `status`, which is not a file of the volume (a file of that name there shadows it): `clusters <n> size <bytes>` and `free <bytes> of <bytes> bytes`.
+On a read-only disk (sd(3)) the volume is served as with `--read-only`, and the log says so: `athanor: fatfs: <partition>: read-only (its disk is)`.
+When the disk's driver ends and is started again the volume goes on, on the same disk (sd(3)).
 A partition that holds no FAT32 volume (FAT12, FAT16 or exFAT, or another file system, or nothing) is an error, `no FAT32 volume on <partition>`: fatfs never formats or repairs one.
 `vx fat format`, vx-disk(1)'s `:efi` partitions and the installer make a volume.
 
@@ -52,11 +54,11 @@ BOOTAA64.EFI.20261031
 # FILES
 
 : `athanor/fatfs`
-  In bootfs: the program. The image's manifest names the partition, as `arg /dev/sd2/esp`.
+  In bootfs: the program. The image's manifest names the partition, as `arg /dev/sdF2/esp`.
 
 # SEE ALSO
 
-fat32(6), sd(3), blkd(4), fs(4), node(5), manifest(6), vx-fat(1), vx-disk(1)
+fat32(6), sd(3), virtio-blk(3), nvme(3), fs(4), node(5), manifest(6), vx-fat(1), vx-disk(1)
 
 # BUGS
 

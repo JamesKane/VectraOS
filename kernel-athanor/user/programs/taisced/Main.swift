@@ -1,7 +1,8 @@
-// [BM] taisced: the data volume. It finds the data disk (the last virtio block function), mounts the Taisce volume on it (formatting a blank
-// disk), counts this boot in a file at the root, makes it durable and reads it back from a second mount.
+// [BM] taisced: the data volume. It finds the data disk (of those in /dev that may be written, the last that holds a volume or is blank), mounts
+// the Taisce volume on it (formatting a blank one), counts this boot in a file at the root, makes it durable and reads it back from a second mount.
 import IPC
 import Node
+import Sd
 import Sys
 import Taisce
 import TaisceDisk
@@ -14,61 +15,46 @@ func decimal(_ bytes: [UInt8]) -> UInt64 {
 
 func text(_ v: UInt64) -> [UInt8] { Array(String(v).utf8) }
 
-/// A disk of blkd's tree as Taisce's blocks: its `data` file read and written at offsets.
-final class Remote: @unchecked Sendable {
-    let lock = Lock()
-    var data: NodeIPC.NodeClient
-    var ctl: NodeIPC.NodeClient
-    init(data: consuming NodeIPC.NodeClient, ctl: consuming NodeIPC.NodeClient) { self.data = data; self.ctl = ctl }
+/// The file at `path`, a disk's `data` or a partition (sd(3)), as Taisce's blocks. A driver that restarts is SdFile's to wait for.
+func link(_ ns: Namespace, _ path: String) -> BlockLink? {
+    guard let file = try? SdFile(path, in: ns), file.size > 0 else { return nil }
+    return BlockLink(bytes: file.size,
+        read: { offset, count in try? file.read(at: offset, count: count) },
+        write: { offset, bytes in (try? file.write(at: offset, bytes)) != nil },
+        flush: { (try? file.flush()) != nil })
 }
 
-/// A `data` file (a disk's or a partition's) of blkd's tree as blocks; `unit` is the disk's directory, whose `ctl` takes `flush`.
-func link(_ ns: Namespace, data path: String, unit: String) -> BlockLink? {
-    guard var data = try? ns.open(path), let ctl = try? ns.open(unit + "/ctl"), let size = try? data.stat(fields: NodeIPC.Fields.size).size, size > 0 else { return nil }
-    let remote = Remote(data: data, ctl: ctl)
-    return BlockLink(bytes: size,
-        read: { offset, count in remote.lock.withLock { try? remote.data.read(offset: offset, max: UInt32(count)) } },
-        write: { offset, bytes in remote.lock.withLock { ((try? remote.data.write(offset: offset, bytes)) ?? 0) == UInt32(bytes.count) } },
-        flush: { remote.lock.withLock { (try? remote.ctl.write(offset: 0, Array("flush".utf8))) != nil } })
-}
-
-/// The names of the disks blkd serves (`sd0`, `sd1`, ...), the last first.
+/// The disks in /dev (`/dev/sdF0`, ...), the last first.
 func diskNames(_ ns: Namespace) -> [String] {
     var names: [String] = []
-    for e in (try? ns.list("/dev")) ?? [] where e.name.hasPrefix("sd") { names.append(e.name) }
+    for e in (try? ns.list("/dev")) ?? [] where e.name.hasPrefix("sd") { names.append("/dev/" + e.name) }
     names.sort()
     names.reverse()
     return names
 }
 
-func isBlank(_ link: BlockLink) -> Bool {
-    guard let head = link.read(0, 4096) else { return false }
-    for b in head where b != 0 { return false }
-    return true
+/// What `name`'s `ctl` says; nil if it can't be read.
+func unit(_ ns: Namespace, _ name: String) -> VolumeChoice.Unit? {
+    guard let c = SdControl.read(name, in: ns) else { return nil }
+    var parts: [String] = []
+    for p in c.partitions where !NodeIPC.same(p.name, "data") { parts.append(p.name) }
+    return VolumeChoice.Unit(readOnly: c.readOnly, partitions: parts)
+}
+
+func contents(_ ns: Namespace, _ path: String) -> VolumeChoice.Contents {
+    guard let link = link(ns, path) else { return .other }
+    if (try? FileSystem<DiskDevice>.mount(DiskDevice(link))) != nil { return .volume }
+    guard let head = link.read(0, 4096), head.count == 4096 else { return .other }
+    for b in head where b != 0 { return .other }
+    return .blank
 }
 
 func run(_ started: Startup) throws(Status) -> UInt64 {
     let ns = Namespace.process ?? Namespace()
-    // The volume is on the last disk that holds one, and a disk that has nothing on it is formatted: one that holds something else is left alone.
-    // (Disks are asked for in turn and only as far as needed, so a disk before the data disk is never started.)
-    var chosen: BlockLink? = nil
-    // A disk with a partition table keeps the volume in a partition (one that mounts, or an empty one named `taisce`); one without, on the disk.
-    for name in diskNames(ns) {
-        let unit = "/dev/" + name
-        var parts: [String] = []
-        for e in (try? ns.list(unit)) ?? [] where e.name != "data" && e.name != "ctl" { parts.append(e.name) }
-        for p in parts {
-            guard let d = link(ns, data: unit + "/" + p, unit: unit) else { continue }
-            if (try? FileSystem<DiskDevice>.mount(DiskDevice(d))) != nil { chosen = d; break }
-            if p == "taisce", isBlank(d) { chosen = d; break }
-        }
-        if chosen != nil { break }
-        if !parts.isEmpty { continue }
-        guard let d = link(ns, data: unit + "/data", unit: unit) else { continue }
-        if (try? FileSystem<DiskDevice>.mount(DiskDevice(d))) != nil { chosen = d; break }
-        if isBlank(d) { chosen = d; break }
-    }
-    guard let disk = chosen else { Log.write("athanor: taisced: no disk, /data is not served\n"); return 0 }
+    let path = VolumeChoice.choose(diskNames(ns), unit: { unit(ns, $0) }, contents: { contents(ns, $0) }, passed: { name, seen in
+        Log.write("athanor: taisced: passed over " + name + (seen == nil ? ": its ctl can't be read\n" : ": read-only\n"))
+    })
+    guard let path, let disk = link(ns, path) else { Log.write("athanor: taisced: no disk, /data is not served\n"); return 0 }
     let uuid: [UInt8] = [0xa7, 0x4a, 0x01, 0x00, 0xda, 0x7a, 0x4a, 0x7a, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01]
     var formatted = false
     var count: UInt64 = 0

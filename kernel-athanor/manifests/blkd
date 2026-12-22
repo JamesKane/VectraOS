@@ -1,7 +1,0 @@
-# The block devices: every virtio disk as sdN/data and sdN/ctl, for the programs that need a disk.
-service blkd
-program athanor/blkd
-export
-# Every virtio disk and NVMe controller, handed over by the launcher (pci(3)).
-device 1af4:1042 1af4:1001 class=010802
-stack 128

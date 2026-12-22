@@ -1,0 +1,7 @@
+# The NVMe disks' driver for the tests' machine, whose scratch disk (serial athanor-scratch) it may write.
+service nvme
+program nvme
+arg scratch
+export
+device class=010802
+restart on-failure

@@ -1,13 +1,15 @@
 // [BM] inputprobe: finds the virtio keyboard and tablet, says it is ready, and waits for the events the test host injects through QEMU's QMP
 // socket: the key "a" going down and up, and the tablet's pointer moved to a place and a button pressed. A machine with no virtio input
-// device skips it, saying so.
+// device skips it, saying so. It holds only what userboot, its bus manager, handed it (pci(3)), and checks that it can reach nothing else.
 import DriverHost
 import Sys
 import VirtioInput
 
 func run(_ started: Startup) throws(Status) -> UInt64 {
-    let hub = try InputHub()
+    let hub = try InputHub(checking: true)
     guard !hub.devices.isEmpty else { Log.write("athanor: inputprobe: skipped, no virtio-input\n"); return 0 }
+    guard hub.confined else { return 4 }
+    Log.write("athanor: inputprobe: handed " + String(hub.devices.count) + " functions: the root lease refused, their windows mint nothing, map nothing past their own pages\n")
     var keyboard = -1, tablet = -1, mouse = -1
     for (i, d) in hub.devices.enumerated() { if d.isTablet { tablet = i } else if d.isPointer { mouse = i } else if d.isKeyboard { keyboard = i } }
     guard keyboard >= 0, tablet >= 0 else { return 1 }

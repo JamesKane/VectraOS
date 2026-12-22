@@ -11,7 +11,7 @@ rgeprobe
 
 # DESCRIPTION
 
-userboot starts rgeprobe after nvmeprobe(8) on every Athanor boot, and hands it each Realtek RTL8126 on the PCI bus (10ec:8126) and nothing else (pci(3)).
+userboot starts rgeprobe after smpstress(8) on every Athanor boot, and hands it each Realtek RTL8126 on the PCI bus (10ec:8126) and nothing else (pci(3)).
 It finds each one and brings it up with rge(3)'s chip code and rings: out of out-of-band mode, the PHY powered, Realtek's code for the RTL8126_2 loaded where the chip does not hold it, the MAC configured over receive and transmit rings of 256 descriptors in memory the chip reaches through a Stream, and autonegotiation started.
 The chip's interrupts stay masked: rgeprobe polls its rings.
 For each chip it says:
@@ -32,7 +32,7 @@ A machine with no RTL8126 (QEMU has none) prints `athanor: rgeprobe: skipped, no
 
 # SEE ALSO
 
-rge(3), nvmeprobe(8), ath-lease(2)
+rge(3), ath-lease(2)
 
 # BUGS
 

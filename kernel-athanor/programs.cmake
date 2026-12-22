@@ -118,12 +118,12 @@ endforeach()
 athanor_variant(net ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_NET_ENTRIES}" ${_net_files})
 
 # The reboot variant, which a board boots too: the base image with the network over an RTL8126, and a base test that waits for its lease, then
-# asks the launcher to reboot (the harness expects QEMU to end by itself). Its scratch NVMe disk is beside its ESP.
+# asks the launcher to reboot (the harness expects QEMU to end by itself).
 set(ATHANOR_REBOOT_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
 list(FILTER ATHANOR_REBOOT_ENTRIES EXCLUDE REGEX "^etc/manifests/base-test[.]manifest=")
 list(APPEND ATHANOR_REBOOT_ENTRIES etc/manifests/base-test.manifest=${_manifests}/reboot etc/manifests/rge.manifest=${_manifests}/rge
      etc/manifests/net.manifest=${_manifests}/net-rge)
-set(_reboot_files ${_manifests}/reboot ${_manifests}/rge ${_manifests}/net-rge ${ATHANOR_NVME_SCRATCH})
+set(_reboot_files ${_manifests}/reboot ${_manifests}/rge ${_manifests}/net-rge)
 foreach(_p rge net nettest)
   list(APPEND ATHANOR_REBOOT_ENTRIES bin/${_p}=${_programs}/${_p})
   list(APPEND _reboot_files ${_programs}/${_p})
@@ -137,4 +137,23 @@ if(ATHANOR_QEMU)
                    "^swift: net passed$" "^athanor: launcher: nettest ended with 0$"
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
   set_tests_properties(athanor-uefi-boot-net PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")
+endif()
+
+# The disks' drivers, which the base system has (ATHANOR_BOOTFS_ENTRIES), and sdtest, which uses them as their clients do.
+file(GLOB _virtio_blk CONFIGURE_DEPENDS ${_repo}/drivers/block/virtio-blk/lib/*.swift)
+file(GLOB _nvme CONFIGURE_DEPENDS ${_repo}/drivers/block/nvme/lib/*.swift)
+croi_user_program(${_programs}/virtio-blk PIE SYS IPC SWIFT ${_repo}/drivers/block/virtio-blk/Main.swift ${_virtio_blk})
+croi_user_program(${_programs}/nvme PIE SYS IPC SWIFT ${_repo}/drivers/block/nvme/Main.swift ${_nvme})
+croi_user_program(${_programs}/sdtest PIE SYS IPC SWIFT ${_suites}/SdTest.swift ${_suites}/SdSuite.swift ${_suites}/Check.swift)
+
+# The block variant: a launch of the two drivers and sdtest alone, with the nvme driver let write the tests' scratch disk.
+set(ATHANOR_BLOCK_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
+list(FILTER ATHANOR_BLOCK_ENTRIES EXCLUDE REGEX "^etc/manifests/|^lib/(fonts|theme)/")
+list(APPEND ATHANOR_BLOCK_ENTRIES bin/sdtest=${_programs}/sdtest etc/manifests/sdtest.manifest=${_manifests}/sdtest
+     etc/manifests/nvme.manifest=${_manifests}/nvme etc/manifests/virtio-blk.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/virtio-blk)
+athanor_variant(block ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_BLOCK_ENTRIES}" ${_programs}/sdtest ${_manifests}/sdtest ${_manifests}/nvme)
+if(ATHANOR_QEMU)
+  add_test(NAME athanor-uefi-boot-block
+           COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-block.sh ${ATHANOR_BLOCK_ESP} ${CROI_EDK2_DIR} 4 ${VX})
+  set_tests_properties(athanor-uefi-boot-block PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")
 endif()

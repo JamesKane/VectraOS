@@ -7,7 +7,8 @@ stack 128
 arg 2
 until
 programs
-mount /dev blkd
+mount /dev virtio-blk
+mount /dev nvme after
 mount /bootfs bootfsd
 launcher
 machine

@@ -14,10 +14,14 @@ final class InputHub {
 
     static func isInput(_ f: GrantedFunction) -> Bool { f.vendor == 0x1af4 && (f.device == 0x1052 || f.device == 0x1012) }
 
-    init() throws(Status) {
+    /// Whether nothing but the functions handed over can be reached (`confined`), if it was asked.
+    private(set) var confined = true
+
+    init(checking: Bool = false) throws(Status) {
         set = try WaitSet.create()
         for f in DeviceResources.functions where Self.isInput(f) {
             var resources = DeviceResources(f)
+            if checking, !resources.confined() { confined = false }
             let d = try VirtioInput(&resources)
             if let irq = d.interrupt {
                 try WaitSet.watch(set, irq.handle, mask: 1, cookie: UInt64(devices.count))

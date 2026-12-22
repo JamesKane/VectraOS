@@ -2,8 +2,8 @@
 
 // A disk as a block driver gives it (D106): requests that end when the disk
 // says, their deadline (Deadline.swift), a thread's way to wait for one,
-// and the partitions its table names. sd(3)'s directory (Sd.swift, and
-// blkd(4)) is served over it.
+// and the partitions its table names. sd(3)'s directory (Sd.swift)
+// is served over it.
 
 import Node
 import Synchronization

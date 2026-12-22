@@ -9,7 +9,8 @@ until
 programs
 mount /data taisced create
 mount /mnt/esp fatfs create
-mount /dev blkd
+mount /dev virtio-blk
+mount /dev nvme after
 mount /bootfs bootfsd
 mount /mnt/console console
 launcher

@@ -62,6 +62,8 @@ public enum DiskTool {
     public var ctl: NodeIPC.NodeClient
     public let sectors: UInt64
     public let sectorSize: Int
+    /// Its `ctl` doesn't say that it may be written.
+    public let readOnly: Bool
   }
 
   static func node(_ path: String, in ns: Namespace) throws(DiskFailure) -> NodeIPC.NodeClient {
@@ -80,15 +82,8 @@ public enum DiskTool {
     do throws(NodeIPC.NodeClient.Failure) { text = try ctl.readText() } catch {
       throw DiskFailure(text: "reading \(path)/ctl: \(words(error))")
     }
-    for line in text.utf8.split(separator: 0x0A) {
-      let w = line.split(separator: 0x20).map { String(decoding: $0, as: UTF8.self) }
-      if w.count == 3, NodeIPC.same(w[0], "geometry"), let n = number(w[1]), let s = number(w[2]), s >= 512,
-        s <= 65536, n > 0
-      {
-        return Device(data: data, ctl: ctl, sectors: n, sectorSize: Int(s))
-      }
-    }
-    throw DiskFailure(text: "\(path)/ctl has no geometry")
+    guard let c = SdControl(text), c.sectors > 0 else { throw DiskFailure(text: "\(path)/ctl has no geometry") }
+    return Device(data: data, ctl: ctl, sectors: c.sectors, sectorSize: c.sectorSize, readOnly: c.readOnly)
   }
 
   /// The disk's table, read through `data`.
@@ -133,6 +128,7 @@ public enum DiskTool {
   /// copy and after the primary, reads the table
   /// back to see it is what was meant, and has sd read it again.
   public static func commit(_ d: inout Device, _ t: GPT.Table, _ dir: String) throws(DiskFailure) {
+    guard !d.readOnly else { throw DiskFailure(text: "\(dir) is read-only: nothing was written") }
     let step = NodeIPC.maxIO / d.sectorSize * d.sectorSize
     for copy in t.writes() {
       for w in copy {
