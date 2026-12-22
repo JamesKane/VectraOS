@@ -950,6 +950,12 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - The mixer's deadline (`profile`) has no equivalent on Athanor yet: for the speed pass.
   - The desktop stream (cc242fb8) has the view token and the desktop's own suites; its full suites are running.
 
+- 2026-12-22, 17:40: **the desktop is on `athanor` (3c5440ea)**: the real Radharc, SDK, Kit, seven apps, the view token, and the desktop's own suites;
+  40 of 40, 38 of 38, and a normal board run, Radharc at 1920x1080 on the boot framebuffer.
+  - Its first full run froze once, "devmgr is starting: still waiting for it to answer": a timer already due ended a service's dispatcher. Fixed.
+  - The files stream (6660df49) passed 35 of 35 and 33 of 33 with the real install and update, and a volume Croi made opens on both. It is merged with
+    the desktop in `athanor-desktop` and goes in next. Tracker's suite waits for that.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
