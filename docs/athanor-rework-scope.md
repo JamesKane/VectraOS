@@ -769,7 +769,12 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
     a paged memory to a stream is refused.
   - For the owner: `domain_info` says dead at the reap's first step, so a service can be restarted before the old one's memory and handles
     are back. Recommended (Fable agrees): dying until the reap is done, as design 01 section 6 promises.
-  - Open: whether vm_protect to execute owes a cache sync on arm64; an eager vm_map fills all its pages in one hold of the lock.
+  - Open: an eager vm_map fills all its pages in one hold of the lock.
+
+- 2026-12-22, 02:35: **stale instructions on arm64, fixed and accepted (51a38625)**: both suites and the Orange Pi pass.
+  - `vm_protect` to execute, and a page first touched through an executable mapping, did not sync the instruction cache, so a program that wrote
+    code could run what was there before. The kernel now syncs just before a page becomes executable. User mode can't do it itself.
+  - Open: no test shows the old fault on hardware yet (QEMU can't); the sync drops the whole instruction cache on every core for each page.
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
