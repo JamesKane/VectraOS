@@ -80,9 +80,9 @@ enum IoPorts {
             if was != 0 { FrameTable.free(n); f = was } else { f = n }
         }
         var full = false, over = false
-        let lease = e.index + 1
+        let lease = e.index + 1, leases = arena(.lease)
         _ = write(f) {
-            over = Arena.tag(arena(.lease), e.index) != LeaseState.held              // under the lock the severing's walk takes: it finds the range, or this the end
+            over = Arena.tag(leases, lease - 1) != LeaseState.held              // under the lock the severing's walk takes: it finds the range, or this the end
             if over { return false }
             let n = count(f)
             var i: UInt64 = 0

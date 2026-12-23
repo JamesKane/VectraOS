@@ -218,8 +218,10 @@ enum Domain {
     }
 
     private static func destroyOwned(_ me: UInt64, _ line: inout Line) {
-        for k in [Kind.domain, .thread, .waitSet, .line, .stream, .trap, .window, .lease, .doorbell, .signal, .endpoint, .schedContext, .memory] {
-            let base = Kernel.arena(k)
+        // Not an array: whether the compiler drops its storage's release, which the kernel has no runtime for, depends on what is inlined here.
+        let kinds: InlineArray<13, Kind> = [.domain, .thread, .waitSet, .line, .stream, .trap, .window, .lease, .doorbell, .signal, .endpoint, .schedContext, .memory]
+        for n in kinds.indices {
+            let k = kinds[n], base = Kernel.arena(k)
             var i: UInt64 = 0
             while i < Arena.capacity(base) { destroyIfOwned(k, base, i, by: me, &line); i += 1 }
             Watchdog.step()

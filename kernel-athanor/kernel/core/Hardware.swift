@@ -791,8 +791,9 @@ extension Hardware {
         static func raise(_ arena: (Kind) -> UInt64, _ lease: UInt64, to v: UInt64) -> UInt64 { Arena.raiseTag(arena(.lease), lease, to: v) }
         static func takeApart(_ arena: (Kind) -> UInt64, _ lease: UInt64) {
             WindowTable.severing(arena(.window), lease: lease)
-            for kind in [Kind.line, .stream, .trap] {
-                let base = arena(kind)
+            let kinds: InlineArray<3, Kind> = [.line, .stream, .trap]
+            for n in kinds.indices {
+                let base = arena(kinds[n])
                 var i: UInt64 = 0
                 while i < Arena.capacity(base) {
                     if let g = Arena.liveGeneration(base, i), Arena.tag(base, i) == lease + 1 { Arena.destroy(base, i, generation: g) }      // by the generation seen: a handle's DESTROY may end it meanwhile
