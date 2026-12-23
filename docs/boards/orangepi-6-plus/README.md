@@ -1269,6 +1269,8 @@ of the Samsung (AbyssBSD, Plan R, the ESPs) and the whole of the Crucial
   the kernel's self-tests off (`athanor.selftest=0`): a debug kernel whose
   userboot doesn't start would else run its harness, which resets the
   Samsung's controller and reads that disk (it sends no write).
+- `gpart list` shows the Samsung twice (`nda1` and `diskid/DISK-…`): count
+  the GUID by disk.
 - Both images end by themselves (volume-run(8)): `esp-athanor-volumedry`'s
   command line names the step `dry`; `esp-athanor-volume`'s names none until
   `kernel-athanor/tools/volume-step.sh` makes a copy with `count` or `files`.
