@@ -2,6 +2,7 @@
 service launch-test
 program launch-test
 mount /bin bootfs/bin
+mount /lib bootfs/lib
 mount /data fs/volume create
 launcher
 until

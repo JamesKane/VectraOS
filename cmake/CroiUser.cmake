@@ -674,7 +674,7 @@ function(croi_user_sys)
   croi_user_module(Plumber SWIFT services/plumber/lib)
   # The SDK's core (sdk(2)), hot reload (D122) and the codecs.
   croi_user_module(VX UNMARKED SWIFT sdk/core sdk/native)
-  croi_user_module(Hot UNPORTED IPC SWIFT sdk/hot sdk/hot/native)
+  croi_user_module(Hot UNMARKED IPC SWIFT sdk/hot sdk/hot/native)
   croi_user_module(Codecs RECURSE SWIFT codecs/lib)
   # The GPU stack (D121): the class's client, Vulkan's bindings over our loader, Venus and its client driver, the core (D174) and its
   # backend over Vulkan, Loinnir's drawing (UIGPU, D193) and Radharc's.
