@@ -46,6 +46,10 @@ Operation 3 ACK(line, bits) clears those bits of the event (0 clears all of the 
 Operation 4 INFO(line) returns the time of the last interrupt, how many came, and a word: the number or requester id in bits 0 to 31, the core that took the last interrupt in bits 32 to 39, bit 40 set for a message line and its vector count in bits 48 to 55.
 Operation 5 STREAM(lease, requester id) returns a PCI function's DMA identity.
 Operation 6 ATTACH(stream, memory, offset, length, buffer) pins pages (at most 512) and writes each one's device address to the buffer; operation 7 DETACH undoes it.
+The kernel counts how often each page is attached: a page attached twice stays the device's until it is detached twice.
+DETACH may name a part of what one ATTACH did, or what several did side by side; if any page of its range is not attached it is `ATH_INVALID` and nothing changes.
+A stream has room for 2048 records, `ATH_LIMIT` past that; pages of one memory that follow on and are attached as often are one record, so a buffer is one however many calls it took.
+Only the first 16 TiB of a memory can be attached.
 Operation 20 REACH(stream, base, length, device base) says what RAM the device can address, for one that does not reach all of it or finds it elsewhere (the stream needs MANAGE): the pages at `base`, the first of them at the device's own address `device base`.
 ATTACH then writes the device's addresses, and answers `ATH_INVALID` for a page outside; contiguous memory made for the stream (ath-mem(2)) comes from inside.
 A reach only narrows: one that is not inside the reach set before, or that has another difference between the two bases, is `ATH_INVALID`; while pages are attached it is `ATH_BUSY`.

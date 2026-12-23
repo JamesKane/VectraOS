@@ -124,7 +124,7 @@ func lockupReport(core: Int, thread t: UInt64, ending: UInt64, late: UInt64) {
     var k = n, shown: UInt64 = 0, device: UInt64 = 0
     while k > 0 {                                                                                // from the highest address down
         k -= 1
-        if let m = MappingList.mapping(d, k), m.access.isDevice {
+        if let m = MappingList.entry(Domain.list(d), k), m.access.isDevice {
             device += 1
             if shown < 16 {
                 shown += 1

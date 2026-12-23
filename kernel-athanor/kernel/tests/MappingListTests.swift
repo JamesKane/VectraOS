@@ -1,4 +1,4 @@
-// [BM] A Domain's list of mappings (core/MappingList.swift) against a plain sorted array: every answer the same after any order of changes, up to the
+// [BM] A Domain's list of mappings (core/RangeList.swift) against a plain sorted array: every answer the same after any order of changes, up to the
 // last slot, with frames to spare and with none; and the list under two cores, through the calls that change it.
 import Testing
 @testable import AthanorCore
@@ -23,14 +23,14 @@ extension Core {
         }
         /// Whether the list holds just what `all` does, by every way of asking.
         static func agree(_ rec: UInt64, _ all: [Domain.Mapping], probe: UInt64) -> Bool {
-            guard List.count(rec) == UInt64(all.count), List.devices(rec) == UInt64(all.filter { $0.access.isDevice }.count) else { return false }
-            var p = List.from(rec, 0), i = 0
-            while let at = p { guard i < all.count, same(List[rec, at], all[i]) else { return false }; i += 1; p = List.after(rec, at) }
-            guard i == all.count, List.mapping(rec, UInt64(i)) == nil else { return false }
-            if i > 0 { guard let last = List.mapping(rec, UInt64(i - 1)), same(last, all[i - 1]) else { return false } }
-            let found = List.find(rec, probe).map { List[rec, $0].va }, below = List.below(rec, probe).map { List[rec, $0].va }
+            guard List.count(Domain.list(rec)) == UInt64(all.count), List.marked(Domain.list(rec)) == UInt64(all.filter { $0.access.isDevice }.count) else { return false }
+            var p = List.from(Domain.list(rec), 0), i = 0
+            while let at = p { guard i < all.count, same(List[Domain.list(rec), at], all[i]) else { return false }; i += 1; p = List.after(Domain.list(rec), at) }
+            guard i == all.count, List.entry(Domain.list(rec), UInt64(i)) == nil else { return false }
+            if i > 0 { guard let last = List.entry(Domain.list(rec), UInt64(i - 1)), same(last, all[i - 1]) else { return false } }
+            let found = List.find(Domain.list(rec), probe).map { List[Domain.list(rec), $0].va }, below = List.below(Domain.list(rec), probe).map { List[Domain.list(rec), $0].va }
             return found == all.first { $0.va <= probe && probe < $0.end }?.va && below == all.last { $0.va < probe }?.va
-                && List.from(rec, probe).map { List[rec, $0].va } == all.first { $0.end > probe }?.va
+                && List.from(Domain.list(rec), probe).map { List[Domain.list(rec), $0].va } == all.first { $0.end > probe }?.va
         }
 
         /// Inserts, removals and replacements at random addresses, to the last slot and back to none. `starved`: no frame is left once the list has
@@ -50,21 +50,21 @@ extension Core {
                     let m = Self.mapping(probe, 1 + random(3), device: random(20) == 0)
                     let i = all.firstIndex { $0.va > m.va } ?? all.count
                     if (i > 0 && all[i - 1].end > m.va) || (i < all.count && all[i].va < m.end) { continue }
-                    if List.reserve(d, 1) { List.insert(d, m); all.insert(m, at: i) }
+                    if List.reserve(Domain.list(d), 1) { List.insert(Domain.list(d), m); all.insert(m, at: i) }
                     else { full += 1; if !starved, all.count != 2048 { bad += 1 } }
                 } else if !all.isEmpty {
                     let i = Int(random(UInt64(all.count)))
-                    guard let p = List.find(d, all[i].va) else { bad += 1; break }
-                    if random(3) == 0 { all[i].access = Access.read; all[i].lease = 0; List.replace(d, p, all[i]) }
-                    else { List.remove(d, p); all.remove(at: i) }
+                    guard let p = List.find(Domain.list(d), all[i].va) else { bad += 1; break }
+                    if random(3) == 0 { all[i].access = Access.read; all[i].lease = 0; List.replace(Domain.list(d), p, all[i]) }
+                    else { List.remove(Domain.list(d), p); all.remove(at: i) }
                 }
                 let bytes = (1 + random(2000)) * Self.page
-                if List.gap(d, bytes: bytes, from: Domain.firstMappable, to: Self.top) != Self.gap(all, bytes) { bad += 1 }
+                if List.gap(Domain.list(d), bytes: bytes, from: Domain.firstMappable, to: Self.top) != Self.gap(all, bytes) { bad += 1 }
                 if step % 16 == 0, !Self.agree(d, all, probe: probe) { bad += 1 }
             }
             #expect(bad == 0 && Self.agree(d, all, probe: 0))
-            while let p = List.from(d, 0) { List.remove(d, p); all.removeFirst(); if all.count % 97 == 0, !Self.agree(d, all, probe: Self.top / 2) { bad += 1; break } }
-            #expect(bad == 0 && List.count(d) == 0 && List.devices(d) == 0)
+            while let p = List.from(Domain.list(d), 0) { List.remove(Domain.list(d), p); all.removeFirst(); if all.count % 97 == 0, !Self.agree(d, all, probe: Self.top / 2) { bad += 1; break } }
+            #expect(bad == 0 && List.count(Domain.list(d)) == 0 && List.marked(Domain.list(d)) == 0)
             for f in held { FrameTable.free(f) }
             Domain.destroy(d)
             #expect(FrameTable.freeFrames == free && FrameTable.balanced)
@@ -77,11 +77,11 @@ extension Core {
             var k: UInt64 = 0
             while k < n {
                 let i = order == 0 ? k : order == 1 ? n - 1 - k : (k < n / 2 ? k * 2 : (n - 1 - k) * 2 + 1)
-                guard List.reserve(d, 1) else { break }
-                List.insert(d, Self.mapping(Domain.firstMappable + i * 2 * Self.page, 1))
+                guard List.reserve(Domain.list(d), 1) else { break }
+                List.insert(Domain.list(d), Self.mapping(Domain.firstMappable + i * 2 * Self.page, 1))
                 k += 1
             }
-            #expect(k == 2048 && !List.reserve(d, 1))
+            #expect(k == 2048 && !List.reserve(Domain.list(d), 1))
             #expect(Self.agree(d, (0..<n).map { Self.mapping(Domain.firstMappable + $0 * 2 * Self.page, 1) }, probe: Domain.firstMappable))
         }
 
@@ -139,12 +139,12 @@ extension Core {
             while rounds < 60, bad == 0 {
                 let w = HardwareTests.call(.lease, 1, lease, 0x40_0000_0000, 4096).r1
                 for i in 0..<20 as Range<UInt64> where HardwareTests.call(.vmMap, d, w, 0, 4096, base + (i * 40 + 1) * Self.page, 3).status != .ok { bad += 1 }
-                if List.devices(rec) != 20 { bad += 1 }
+                if List.marked(Domain.list(rec)) != 20 { bad += 1 }
                 Cores.two { k in
                     if k == 0 { for i in 0..<60 as Range<UInt64> where DomainTests.map(rec, o, hint: base + (i * 13 % 100 * 8 + 3) * Self.page).0 != .ok { Cores.count(Cores.meet + 64) } }
                     else { _ = HardwareTests.call(.lease, 15, w) }
                 }
-                if List.devices(rec) != 0 || Domain.mappingCount(rec) != 160 { bad += 1 }
+                if List.marked(Domain.list(rec)) != 0 || Domain.mappingCount(rec) != 160 { bad += 1 }
                 for i in 0..<100 as Range<UInt64> where Domain.unmap(rec, va: base + (i * 8 + 3) * Self.page, pages: 1) != .ok { bad += 1 }
                 _ = HardwareTests.call(.capClose, w)
                 rounds += 1
