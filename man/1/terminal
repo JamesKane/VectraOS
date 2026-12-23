@@ -62,7 +62,7 @@ Its other items are those of Plan 9's rio: Cut puts the selection on the clipboa
 The clipboard is Radharc's (radharc(4)), its text `snarf`.
 `rc` writes `wdir` at each prompt after its directory changes, so a file name in a compiler's message opens from where it was run.
 
-Each window's `rc` runs in a namespace of its own: `terminal`'s, with the window's files before `/dev` (terminal(4)), so `/dev/cons` is the window's, and an environment group of its own; it starts in the window's directory.
+Each window's `rc` runs in a namespace of its own: `terminal`'s, which has the processes at `/proc` (proc(4)), the network at `/net` and, where the image has it, factotum(4) at `/svc/factotum`, for the node's handshake alone, with the window's files before `/dev` (terminal(4)), so `/dev/cons` is the window's, and an environment group of its own; it starts in the window's directory.
 When `rc` ends, the window closes, and the programs it left running end with it.
 Closing the window ends `rc` and its programs at once.
 
@@ -70,7 +70,7 @@ The text is in the theme's `terminal` part, in its mono face, as theme(6) descri
 A window keeps 10000 lines; past that the oldest are dropped.
 
 `terminal-test` tests it in a boot.
-It waits for `terminal`'s first window, types into its `rc` through QEMU's keys, and checks the window's files: the prompt and `echo hi`'s output in `text`, `wdir` after a `cd`, `echo snarfed >/dev/snarf` and `cat /dev/snarf` in `rc`, `label` as the window's title in Radharc's list, Delete ending `echo going; sleep 100; echo slept` at its `sleep`, Escape holding a line until released, wctl's state, `move` and `resize`, `bottom` refused, kbd's messages with nothing reaching the text, a second window from `terminal`'s own wctl running `pwd` in `/bin` and gone when it ends, `current` giving the first the focus again, and `exit` closing it.
+It waits for `terminal`'s first window, types into its `rc` through QEMU's keys, and checks the window's files: the prompt and `echo hi`'s output in `text`, `wdir` after a `cd`, `echo snarfed >/dev/snarf` and `cat /dev/snarf` in `rc`, `label` as the window's title in Radharc's list, Delete ending `echo going; sleep 100; echo slept` at its `sleep`, `ps` listing the window's `rc`, `kill sleep | rc` ending a program, the network's and factotum's files, a crashed program's record in the launcher, Escape holding a line until released, wctl's state, `move` and `resize`, `bottom` refused, kbd's messages with nothing reaching the text, a second window from `terminal`'s own wctl running `pwd` in `/bin` and gone when it ends, `current` giving the first the focus again, and `exit` closing it.
 
 # FILES
 
@@ -79,11 +79,11 @@ It waits for `terminal`'s first window, types into its `rc` through QEMU's keys,
 
 # SEE ALSO
 
-terminal(4), vt(1), rc(1), radharc(4), plumber(4), kit(2), theme(6), manifest(6)
+terminal(4), vt(1), rc(1), radharc(4), plumber(4), kit(2), theme(6), proc(4), manifest(6)
 
 # BUGS
 
-There is no `/proc` in a window, and its `rc` has no launcher, so ps(1), kill(1) and start(1) say so there.
+A window's `rc` isn't given the launcher's tree, so start(1) fails there; Deskbar's menu starts apps.
 A line is sent when it is typed, not when a program reads it, so a line typed ahead can't be edited once sent.
 wctl's `scroll` and `noscroll` are taken but change nothing: a window always shows the caret as output comes.
 Keys don't repeat.

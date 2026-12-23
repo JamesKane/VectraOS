@@ -25,6 +25,8 @@ func keys(_ text: String) {
     case "/": keys.append("slash")
     case "-": keys.append("minus")
     case ";": keys.append("semicolon")
+    case "&": keys.append("shift-7")
+    case "|": keys.append("shift-backslash")
     case ">": keys.append("shift-dot")
     case "\n": keys.append("ret")
     default: keys.append(String(c))
@@ -111,6 +113,19 @@ func wctl(_ ns: Namespace, _ w: Int) -> [Substring] {
     checkText(within(60) { ends(text(), "echo slept\ngoing\n") }, "rc runs a line with a long sleep")
     print("qemu: sendkey delete")
     checkText(within(60) { ends(text(), "\ngoing\n% ") }, "Delete interrupts it, and the rest of its line isn't run")
+
+    // The processes: ps lists the window's own rc, and kill's line, run by rc, ends one it started.
+    type("ps\n")
+    check(within(60) { ends(text(), "\n% ") && holds(text(), "% ps\n") && holds(text(), " Running  rc\n") && holds(text(), " terminal\n") }, "ps lists the processes")
+    type("sleep 100 &\n")
+    check(within(60) { holds(ns.readText("/svc/launcher/trace/procs") ?? "", " sleep\n") }, "rc runs sleep behind it")
+    type("kill sleep | rc\n")
+    check(within(60) { !holds(ns.readText("/svc/launcher/trace/procs") ?? "", " sleep\n") }, "kill's line ends it")
+    checkText(within(60) { ends(text(), "% kill sleep | rc\n% ") }, "and rc prompts again")
+    // What else its manifest gives a window: the network's files, and factotum, for the node's handshake.
+    type("ls /net /svc/factotum\n")
+    checkText(within(60) { ends(text(), "\n% ") && holds(text(), "/net/tcp\n") && holds(text(), "/net/cs\n") && holds(text(), "/net/dns\n") && holds(text(), "/svc/factotum/auth\n") },
+              "the window has the network and factotum")
 
     // What a window runs, the launcher knows: its rc by name, and a program of rc's that crashes by its record.
     check(holds(ns.readText("/svc/launcher/trace/procs") ?? "", " rc\n"), "the launcher lists the window's rc")
