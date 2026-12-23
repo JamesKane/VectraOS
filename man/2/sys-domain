@@ -2,7 +2,8 @@ page sys-domain 2
 summary Sys domains and starting programs: Domain, Spawn and bootfs
 names sys-domain Domain Domain.create Domain.kill Domain.info Domain.bindFaults
 names Spawn Spawn.load Spawned Spawned.domain Spawned.stackBase Spawned.init Spawned.give Spawned.start Spawned.exitCode
-names Spawned.path Spawned.code LoadedCode ProgramCall ProgramCall.launcher ProgramCall.tell
+names Spawned.path Spawned.code LoadedCode LoadedCode.init LoadedCode.base LoadedCode.size LoadedCode.offset LoadedCode.path LoadedCode.name
+names ProgramCall ProgramCall.launcher ProgramCall.tell ProgramCall.tag ProgramCall.rights ProgramCall.page ProgramCall.parse ProgramCall.bytes
 names Bootfs Bootfs.base Bootfs.size Bootfs.map Bootfs.find Bootfs.files Bootfs.bytes
 src system/sys/api/Objects.swift system/sys/api/Spawn.swift system/sys/api/Programs.swift
 keys domain spawn program elf bootfs start kill exit fault launcher
@@ -56,12 +57,19 @@ struct LoadedCode {
   var base: UInt64, size: UInt64, offset: UInt64
   var path: [UInt8]
   var name: String { get }
+  init(base: UInt64, size: UInt64, offset: UInt64, path: [UInt8])
+  init(base: UInt64, size: UInt64, offset: UInt64, name: String)
 }
 
 enum ProgramCall {
   static var launcher: UInt64 { get }
   static func tell(_ domain: UInt64, _ path: [UInt8],
                    _ code: [LoadedCode]) -> Handle?
+  static let tag: UInt64, rights: Rights
+  static func page(_ path: [UInt8], _ code: [LoadedCode]) -> [UInt8]
+  static func parse(_ page: [UInt8]) -> (name: String,
+                                         code: [LoadedCode])?
+  static func bytes(_ text: String) -> [UInt8]
 }
 ```
 
@@ -83,6 +91,8 @@ A loader of its own makes a `Spawned` with `init`, from a domain it has filled: 
 
 A program that launcher(4) started, or that such a program started, has a handle to call the launcher on, `ProgramCall.launcher` (0 in one that has none).
 `start` uses it to tell the launcher of the new program before its first instruction: `ProgramCall.tell` sends a handle to the program's domain with KILL and INSPECT (and GRANT, to be sent, which the launcher gives up), and a page with the program's file, `path`, and where its code and its libraries' runs, `code`, which the loaders fill in.
+The call's tag is `tag`, the rights the launcher keeps are `rights`, and `page` makes the page that `parse` reads: at most 4 KiB, 64 pieces of code, and names of 255 bytes with no spaces.
+`bytes` is a String's bytes, as `path` and `LoadedCode.path` hold a name.
 KILL is to end the program; INSPECT to read whether it runs, how it ended, and its threads' registers and memory when it faults, and to be told of its end.
 With neither MANAGE nor DEBUG the launcher can put nothing into the program and change nothing in it.
 The answer is a handle of the new program's own: `start` binds its faults to it (ath-domain(2)), so they are crash records (crash(6)), and gives it to the program with CALL alone, for what that one starts.
