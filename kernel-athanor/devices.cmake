@@ -43,6 +43,7 @@ foreach(_r ${_records})
 endforeach()
 add_custom_command(OUTPUT ${_drivers_index}
   COMMAND ${CMAKE_COMMAND} -E cat ${_record_files} > ${_drivers_index}
+  COMMAND ${CMAKE_COMMAND} -DNAME=ordinary -DINDEX=${_drivers_index} -P ${CMAKE_CURRENT_LIST_DIR}/tools/check-writes.cmake
   DEPENDS ${_record_files}
   COMMENT "Making etc/drivers")
 

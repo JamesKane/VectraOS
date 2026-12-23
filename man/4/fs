@@ -24,7 +24,8 @@ devmgr binds disks a moment into the boot, so fs waits up to 10 s for a partitio
 With `--bound`, it waits instead, within the same 10 s, until the last line of devmgr(8)'s `status` at <STATUS> says `bound <n> unanswered 0`, so that every disk there is is looked at, however late devmgr bound it.
 
 Of the partitions named that are there, fs serves the first that holds a volume, a damaged one too, which it then says it can't mount.
-It passes over, and never writes, one whose disk is read-only or doesn't say that it isn't (`readonly 0` in its `ctl`, sd(3)), and the `data` of a disk that has partitions.
+It passes over, and never writes, one whose disk is read-only or doesn't say that it isn't (`readonly 0` in its `ctl`, or `writable` and the partition's name, sd(3)), and the `data` of a disk that has partitions.
+Without `--format` it makes no volume, whatever is on the partitions: so runs the image whose NVMe driver may write one partition of a disk that holds other systems (nvme(3)).
 With `--format`, if none holds a volume, the first with nothing on it, its first and last MiB zeros, gets a new one labelled `LABEL`; one that holds something else is passed over and stays as it is.
 For each passed over fs says `fs: passed over <partition>:` and why: `read-only`, `its ctl can't be read`, `it has partitions`, `it holds something else`, or `it is blank` without `--format`.
 If none is left it says `fs: no volume on <partitions>, so none is served` and stays up without one: `status` says `volume failed`, `device none` and why, `ctl` takes nothing, and the volume opens but every call in it fails with `io`, so a service that mounts `/data` starts, and hears at once that there is no volume.

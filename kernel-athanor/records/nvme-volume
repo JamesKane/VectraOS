@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# NVMe controllers, as drivers/block/nvme/driver.manifest has them, and one
+# partition that may be written: the Orange Pi 6 Plus's Taisce volume, 64 GiB
+# of a disk that holds other systems. The `volume` image's alone
+# (volume.cmake); every other image's record names none.
+driver nvme
+describe Fast solid-state disk: reads and writes an NVMe drive
+class block
+match pci-class 01.08.02
+sd N
+write-partition 0be1a5c1-e4ef-11f1-9e3d-c0742bf94234

@@ -1248,6 +1248,25 @@ Samsung's table and an ESP, and later a firmware entry):
    system again. To take it away: delete `vectraos-esp` with disk(1) or
    gpart, and `efibootmgr -B -b 000B`.
 
+### What Athanor may write, 2026-12-23
+
+The owner's decision: Athanor takes over Croi's volume, and may write
+nothing else on the board. That is p7 of the Samsung, by its unique GUID
+`0be1a5c1-e4ef-11f1-9e3d-c0742bf94234` and Taisce's type
+(`4b7e1c5a-3d0e-9a4f-8c21-560bd739e412`), label `taisce`, 64 GiB. The rest
+of the Samsung (AbyssBSD, Plan R, the ESPs) and the whole of the Crucial
+(FreeBSD, Linux) are never written.
+
+- The GUID is in one record, `kernel-athanor/records/nvme-volume`, and one
+  image has it: `esp-athanor-volume` (`kernel-athanor/volume.cmake`). The
+  build refuses it to every other image. nvme(3) says what the driver checks.
+- Its fs has no `--format`: it mounts the volume as it is, or says why it
+  can't and leaves it alone.
+- `athanor-uefi-boot-volume` runs that image on QEMU disks laid out so.
+- It has not run on the board. Before it does, on FreeBSD: `gpart list
+  nda1` must show that GUID (`rawuuid`) on p7 and nowhere else, and `gpart
+  show nda1` a table without `CORRUPT`, or the driver writes nothing.
+
 ### Installed on the 990 PRO (V6g item 6), 2026-11-29
 
 The owner approved it: unattended, `taisce` p7 kept, the entry last. The
