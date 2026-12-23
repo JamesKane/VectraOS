@@ -184,7 +184,7 @@ sdk/	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-deskbar,at
 sdk/hot/	all	-	athanor-uefi-boot-launch	man
 sdk/examples/minimal/hot/	all	-	athanor-uefi-boot-launch	man
 sdk/tests/hot/	all	-	athanor-uefi-boot	-
-services/proc/	all	ProcTests	athanor-uefi-boot,athanor-uefi-boot-programs	man
+services/proc/	all	ProcTests	athanor-uefi-boot,athanor-uefi-boot-ends,athanor-uefi-boot-programs	man
 services/crashd/	all	CrashDTests,CrashLogTests	athanor-uefi-boot,athanor-uefi-boot-crash,athanor-uefi-boot-persist	man
 services/crashd/tests/	all	CrashDTests	-	-
 lib/crashlog/	all	CrashLogTests	athanor-uefi-boot	man

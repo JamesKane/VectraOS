@@ -52,9 +52,21 @@ enum EndSuite {
         for e in (try? ns.list("/proc")) ?? [] {
             guard NodeIPC.same(ns.readText("/proc/" + e.name + "/args") ?? "", "devmgr") else { continue }
             found += 1
+            // Its driver hosts are of its note group, which is refused whole.
+            let before = under(ns, e.name)
+            check(!before.isEmpty, "devmgr's drivers are in /proc")
             for file in ["/note", "/ctl", "/notepg"] { check(!ns.writeText("/proc/" + e.name + file, "kill"), "/proc's kill") }
+            let after = under(ns, e.name)
+            check(before.elementsEqual(after, by: { NodeIPC.same($0, $1) }), "no driver was ended")
         }
         check(found == 1, "devmgr is in /proc")
+    }
+
+    /// The numbers of the programs right under `number`.
+    static func under(_ ns: Namespace, _ number: String) -> [String] {
+        var out: [String] = []
+        for e in (try? ns.list("/proc")) ?? [] where NodeIPC.same(ns.readText("/proc/" + e.name + "/jobs") ?? "", number + " " + e.name + "\n") { out.append(e.name) }
+        return out
     }
 
     static func reboot(_ ns: Namespace) {
