@@ -75,19 +75,6 @@ func megahertz(_ hz: UInt64) -> String {
   return x
 }
 
-/// The chain's time in microseconds, the best of three.
-func loopMicroseconds() -> Int64 {
-  var best = Int64.max
-  for _ in 0..<3 {
-    let t0 = Clock.monotonic()
-    let x = chain(5_000_000, UInt64(truncatingIfNeeded: t0) | 1)
-    let t = (Clock.monotonic() - t0) / 1000
-    if x == 0 { print("power: the chain came to 0") }
-    best = min(best, t)
-  }
-  return best
-}
-
 /// Whether devmgr's status says every driver has answered or failed
 /// (`bound N unanswered 0`).
 func answeredAll(_ status: String) -> Bool {
@@ -245,12 +232,12 @@ func powerOff(_ ns: Namespace) -> Never {
     let pages = pageList.count
     let treeCount = clockDomains.map { $0.harts.count }.reduce(0, +)
     if !targets.isEmpty || !clockDomains.isEmpty {
-      let before = loopMicroseconds()
+      let before = CoreTimes.take(for: 30_000_000)
       apply(policy.step)
       Sys.sleep(until: Clock.monotonic() + 50_000_000)
-      let after = loopMicroseconds()
-      let line = "a chain of 5M multiplies: \(before / 1000).\(before % 1000 / 100) ms at firmware's level, "
-        + "\(after / 1000).\(after % 1000 / 100) ms after"
+      let change = CoreTimes.take(for: 30_000_000).against(before)
+      let line = "\(change.cores) cores timed on each before and after: "
+        + (change.cores == 0 ? "none" : "\(change.least) to \(change.most) times firmware's clock")
       var supplies: [TreeCPUControl.Supply] = []
       for s in clockDomains.compactMap({ $0.cpu.supply }) where !supplies.contains(where: { $0.isSame(s) }) {
         supplies.append(s)
@@ -263,7 +250,7 @@ func powerOff(_ ns: Namespace) -> Never {
         : "cppc \(targets.count - unwritten) of \(controls.count) CPUs, \(domains) domains, \(pages) register pages"
       report.lock.withLock {
         report.cppc = summary
-        report.loop = line
+        report.loop = line + (change.cores == 0 ? "" : ", by core" + change.each)
       }
       print("power: \(targets.isEmpty ? treeCount : targets.count - unwritten) CPUs asked for their highest level; \(line)")
       if unwritten > 0 { print("power: \(unwritten) CPUs' registers not written: firmware's level") }

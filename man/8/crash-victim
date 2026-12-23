@@ -6,7 +6,7 @@ keys crash fault null jump site test victim
 # SYNOPSIS
 
 ```usage
-crash-victim [null|jump|threads|site N|ok]
+crash-victim [null|jump|threads|site N|memory|ok]
 ```
 
 # DESCRIPTION
@@ -18,6 +18,8 @@ It is in bootfs's `bin/`, for the tests of the crash records; nothing starts it 
 `jump` calls through a pointer to `0x20`, a fault on fetching the instruction.
 `threads` starts a second thread that spins, then does `null`: the record has the faulting one's registers.
 `site` <N>, for N from 1 to 6, stores through `0x10` from one of six functions: six crashes that the launcher doesn't take for one.
+`memory` takes every free page of the machine and then writes to a memory of its own whose pages come as they are touched: the record's fault is `out-of-memory`.
+What else runs is refused memory until this program has ended.
 `ok` exits at once with status 0.
 
 # EXAMPLES

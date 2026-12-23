@@ -112,8 +112,10 @@ enum Kernel {
             copy(from: frame, to: Thread.registers(cur))                                          // the registers a handler reads and changes
             var delivered = false
             switch found {
-            case .bus:
-                delivered = Ipc.fault(me: cur, core: core, translation: true, write: write, address: address, syndrome: syndrome, kind: 3)
+            case .bus, .noMemory:
+                if case .noMemory = found { tellShortage(dom) }
+                let kind: UInt64 = if case .bus = found { 3 } else { 7 }
+                delivered = Ipc.fault(me: cur, core: core, translation: true, write: write, address: address, syndrome: syndrome, kind: kind)
             case .page(let index, let generation, let badge, let page):
                 if !Ipc.made(by: dom, index: index, generation: generation) {                              // a domain does not page its own memory
                     delivered = Ipc.fault(me: cur, core: core, translation: true, write: write, address: address, syndrome: syndrome,
@@ -158,11 +160,18 @@ enum Kernel {
                 return .resume
             }
             CallStatuses.note(number, UInt64(r.status.rawValue))
+            if r.status == .noMemory { tellShortage(Thread.domain(cur)) }
             Crucible.setResult(frame, 0, UInt64(r.status.rawValue)); Crucible.setResult(frame, 1, r.r1)
             Crucible.setResult(frame, 2, r.r2); Crucible.setResult(frame, 3, r.r3); Crucible.setResult(frame, 4, r.r4)
             if Sample.pointAsked(core) { Sample.tick(core: core, domain: Thread.domain(cur), thread: cur, frame: frame, force: true) }
             return outranked(core, cur, frame)
         }
+    }
+
+    /// Told of the first call or fault of a shortage of frames, with the record of the domain it came from: the kernel's own code says it on the console.
+    nonisolated(unsafe) static var shortageBegins: ((UInt64) -> Void)?
+    private static func tellShortage(_ domain: UInt64) {
+        if FrameTable.shortage(now: Crucible.nanoseconds()) { unsafe shortageBegins?(domain) }
     }
 
     /// The running thread goes on unless a thread queued on this core outranks it: a kick, or a call that woke one here (a wake queued on

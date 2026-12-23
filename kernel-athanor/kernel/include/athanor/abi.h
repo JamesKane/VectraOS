@@ -149,6 +149,7 @@ enum : uint64_t {
     ATH_FAULT_UNMAPPED = 1,        // kind: the page is missing (and no mapping fills it)
     ATH_FAULT_PERMISSION = 2,      // kind: the mapping does not allow the access
     ATH_FAULT_BUS = 3,             // kind: the page is past the end of a resizable memory, or its pager is gone or is this domain
+    ATH_FAULT_NO_MEMORY = 7,       // kind: the mapping allows the access, and no frame is free for the page or for the tables that map it
     ATH_TAG_PAGE = 2,              // a Paged memory's hole, as a call on its pager (kernel origin): the thread, the page, 1, flags bit 0 write; the badge names the memory. Supply, then reply RESUME
     ATH_FAULT_WRITE = 1,           // flags bit 0
     ATH_VERDICT_RESUME = 0,        // run the instruction again
