@@ -1,4 +1,5 @@
-# The launch variant: devmgr, its drivers, fs, bootfs and launch-test alone, over a disk booted twice (tools/check-launch.sh). Included by programs.cmake.
+# The launch variant: devmgr, its drivers, fs, bootfs and launch-test alone, over a disk booted twice (tools/check-launch.sh); and the locked
+# variant, the same with a cpu link, over an encrypted volume (tools/check-locked.sh). Included by programs.cmake.
 set(_native ${PROJECT_SOURCE_DIR}/system/launch/tests/native)
 croi_user_program(${_programs}/launch-test PIE SYS IPC SWIFT ${_native}/AppsTest.swift ${_native}/Apps.swift ${_suites}/Check.swift)
 croi_user_program(${_programs}/launch-app PIE SYS IPC SWIFT ${_native}/App.swift)
@@ -11,8 +12,10 @@ foreach(_m fs bootfs)
 endforeach()
 set(_launch_files ${_programs}/launch-test ${_programs}/launch-app ${_manifests}/launch-test)
 athanor_variant(launch ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_LAUNCH_ENTRIES}" ${_launch_files})
+set(ATHANOR_LOCKED_ENTRIES ${ATHANOR_LAUNCH_ENTRIES} etc/manifests/cpu.manifest=${_manifests}/cpu-locked)
+athanor_variant(locked ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_LOCKED_ENTRIES}" ${_launch_files} ${_manifests}/cpu-locked)
 if(ATHANOR_QEMU)
-  foreach(_v launch)
+  foreach(_v launch locked)
     string(TOUPPER ${_v} _upper)
     add_test(NAME athanor-uefi-boot-${_v}
              COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-${_v}.sh ${ATHANOR_${_upper}_ESP} ${CROI_EDK2_DIR} 4)
