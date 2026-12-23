@@ -1,10 +1,11 @@
 # menutest as an app gpuapp starts, on a board's GPU: Deskbar's menu opened and closed again and again, each time its rows looked for in what Radharc composed.
 service menutest
 program menutest
-arg 15
+arg 8
 app menutest
 test
 use windows
 grant windows capture
+grant windows manage
 use deskbar
 use mouse

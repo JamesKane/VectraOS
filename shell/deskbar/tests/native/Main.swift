@@ -179,6 +179,15 @@ func openAndClose(_ ns: Namespace, _ times: Int, at x: Int, _ when: String) {
         openAndClose(ns, 30, at: panel[0] + 40, when)
         busy.stop()
       }
+      // At 150%, where a popup's size in points isn't its size in pixels.
+      func scale(_ word: String) -> Bool {
+        guard var ctl = try? ns.open("/svc/windows/ctl") else { return false }
+        return (try? ctl.writeText("scale " + word)) != nil
+      }
+      check(scale("150") && within(15) { numbers(ns, "panel").count == 4 && numbers(ns, "panel")[2] > panel[2] }, "Deskbar's panel is at 150%")
+      let large = numbers(ns, "panel")
+      if large.count == 4 { openAndClose(ns, 30, at: large[0] + 40, "at 150%") }
+      check(scale("100") && within(15) { numbers(ns, "panel") == panel }, "and at 100% again")
     }
 
     // Nobody at the desktop: idle, and no gauge read.

@@ -320,3 +320,36 @@ func theScenesOwnFrameIsScaledToo(_ scale: Int, _ border: Int, _ tab: Int, _ box
   let ordinal = try configure.header().ordinal
   #expect(back == c && ordinal != header.ordinal)
 }
+
+/// A window's first configure and its scale come in either order: the program ends with the same size and scale, and is told
+/// again where it was given the configure without them.
+@Test func aConfigureReadBeforeItsScaleIsMadeAgain() {
+  let c = RadharcIPC.Configure(seq: 7, width: 239, height: 297, focused: false)
+  let s = RadharcIPC.Scaling(seq: 7, width: 159, height: 198, scale: 180)
+  // The scale first, as before each later configure.
+  var before = WindowUnits(RadharcIPC.Configure(seq: 6, width: 10, height: 10, focused: false))
+  let early = before.take(s)
+  #expect(!early)
+  before.take(c)
+  // The configure first: at 100% until the scale comes, which says so.
+  var after = WindowUnits(c)
+  #expect(after.units == (239, 297, 239, 297, 120))
+  let changed = after.take(s)
+  #expect(changed)
+  #expect(after.units == (159, 198, 239, 297, 180) && before.units == after.units)
+  // Again, it changes nothing.
+  let again = after.take(s)
+  #expect(!again)
+}
+
+/// A popup is at its owner's scale from its first configure, before Radharc says so; its saying so changes nothing, and
+/// another scale does.
+@Test func aPopupIsAtItsOwnersScaleBeforeRadharcSaysSo() {
+  let c = RadharcIPC.Configure(seq: 7, width: 239, height: 297, focused: false)
+  var popup = WindowUnits(c, scale: 180, width: 159, height: 198)
+  #expect(popup.units == (159, 198, 239, 297, 180))
+  let same = popup.take(RadharcIPC.Scaling(seq: 7, width: 159, height: 198, scale: 180))
+  #expect(!same)
+  let other = popup.take(RadharcIPC.Scaling(seq: 7, width: 120, height: 149, scale: 240))
+  #expect(other && popup.units.scale == 240 && popup.units.width == 120)
+}

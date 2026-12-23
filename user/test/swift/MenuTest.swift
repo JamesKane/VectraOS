@@ -3,7 +3,7 @@
 import Node
 import Sys
 
-/// `menutest TIMES`: Deskbar's menu opened and closed TIMES over with the pointer at rest, and as often with it moving, as
+/// `menutest TIMES`: at 100% and at 150%, Deskbar's menu opened and closed TIMES over with the pointer at rest, and as often with it moving, as
 /// a hand does, on a desktop nobody touches: the pointer's records are written where its drivers write theirs. At each opening
 /// it says what Deskbar's status lists, and which of the rows show nothing in the pixels Radharc composed.
 @main
@@ -16,6 +16,13 @@ struct MenuTest {
     static func pointer(_ ns: Namespace, _ record: String) {
         if mouse == nil { mouse = try? ns.open("/svc/mouse/mousein") }
         if (try? mouse?.writeText(record + "\n")) == nil { say("FAILED: the mouse service doesn't take " + record) }
+    }
+
+    /// The pointer to a place on Radharc's screen: as a share of it, since the mouse service's screen is firmware's framebuffer, which may be another size.
+    static func place(_ ns: Namespace, _ x: Int, _ y: Int) {
+        let screen = numbers(ns, "screen")
+        guard screen.count == 2, screen[0] > 0, screen[1] > 0 else { return say("FAILED: Deskbar says no screen") }
+        pointer(ns, "a \(((2 * x + 1) << 30) / screen[0]) \(((2 * y + 1) << 30) / screen[1]) 0")
     }
 
     static func pause(_ ms: Int64) { sleep(until: Clock.monotonic() + ms * 1_000_000) }
@@ -36,22 +43,41 @@ struct MenuTest {
         guard within(30_000, { numbers(ns, "panel").count == 4 }) else { Process.fail("Deskbar says no place for its panel") }
         pause(3000)
         for l in BoardGPU.lines(ns.readText("/svc/windows/status")) where BoardGPU.starts(l, "renderer ") { say("on " + l) }
-        let still = run(ns, times, moving: false)
-        let moving = run(ns, times, moving: true)
-        say(still + moving == 0 ? "passed (\(2 * times) checks)" : "FAILED: \(still) of \(times) menus with the pointer at rest and \(moving) of \(times) with it moving")
-        Process.exit(code: still + moving == 0 ? 0 : 1)
+        var bad = 0
+        for scale in ["100", "150"] {
+            // The panel is laid out again at the scale: its width follows.
+            let before = numbers(ns, "panel")
+            guard ns.writeText("/svc/windows/ctl", "scale " + scale) else { Process.fail("Radharc takes no scale") }
+            if !within(10_000, { at(ns, scale) && numbers(ns, "panel").count == 4 }) { Process.fail("the scale is not " + scale + "%") }
+            _ = within(3000) { numbers(ns, "panel") != before }
+            pause(1000)
+            let still = run(ns, times, moving: false), moving = run(ns, times, moving: true)
+            say("at " + scale + "%: \(still) of \(times) menus without their rows with the pointer at rest, \(moving) of \(times) with it moving")
+            bad += still + moving
+        }
+        _ = ns.writeText("/svc/windows/ctl", "scale auto")
+        say(bad == 0 ? "passed (\(4 * times) checks)" : "FAILED: \(bad) of \(4 * times) menus")
+        Process.exit(code: bad == 0 ? 0 : 1)
+    }
+
+    /// Whether Radharc's first output is at `scale` percent.
+    static func at(_ ns: Namespace, _ scale: String) -> Bool {
+        let want = Array(scale.utf8) + [0x25]
+        for l in BoardGPU.lines(ns.readText("/svc/windows/status")) where BoardGPU.starts(l, "output ") {
+            for w in l.utf8.split(separator: 0x20) where w.elementsEqual(want) { return true }
+            return false
+        }
+        return false
     }
 
     /// How many menus of `times` showed rows without pixels, or no rows, a second after the click.
     static func run(_ ns: Namespace, _ times: Int, moving: Bool) -> Int {
-        var bad = 0, dumped = false
+        var bad = 0
         for n in 1...times {
             let panel = numbers(ns, "panel")
             guard panel.count == 4 else { continue }
             let x = panel[0] + 40
-            // The mouse service holds the pointer inside the screen: to the corner, then from there.
-            pointer(ns, "m -20000 -20000 0")
-            pointer(ns, "m \(x) 12 0")
+            place(ns, x, 12)
             pause(50)
             let first = "menu \(n)" + (moving ? " (moving)" : "")
             press(ns, moving: moving)
@@ -60,10 +86,7 @@ struct MenuTest {
             let late = look(ns)
             say(first + ": at once: " + early.text + "; after a second: " + late.text)
             if !late.good { bad += 1 }
-            // One good opening of each kind and every bad one: the menu's image where its client, the upload and the texture have it.
-            if late.good && !dumped { dump(ns, "good menu \(n)"); dumped = true }
             if !late.good {
-                dump(ns, "bad menu \(n)")
                 for l in status(ns) { say("status: " + l) }
                 for l in BoardGPU.lines(ns.readText("/svc/windows/status")) { say("radharc: " + l) }
                 // The colours down the menu's middle and across it: its ground, black, or the desk behind it.
@@ -74,16 +97,11 @@ struct MenuTest {
                 }
             }
             // A click on the same place closes it.
-            pointer(ns, "m -20000 -20000 0")
-            pointer(ns, "m \(x) 12 0")
+            place(ns, x, 12)
             press(ns, moving: false)
             if !within(3000, { popups(ns).isEmpty }) { say(first + ": FAILED: a second click leaves it open") }
         }
         return bad
-    }
-
-    static func dump(_ ns: Namespace, _ what: String) {
-        for l in BoardGPU.lines(ns.readText("/svc/windows/popupimage") ?? "Radharc says nothing of its image") { say(what + ": " + l) }
     }
 
     static func press(_ ns: Namespace, moving: Bool) {
