@@ -1007,6 +1007,14 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   once failed because a session's idle 9P threads outlived it by 2 s and used up the server's 248 mappings: they end with it now, and the limit stays.
   **The plan for deleting Croi's kernel is in §12.12**; it is not started, and its questions are the owner's.
 
+- 2026-12-23, 01:25: **Athanor draws in 3D.** loinnir-test through Venus on brimstone's AMD iGPU (RADV RAPHAEL_MENDOCINO), amd64 and arm64 alike (athanor-desktop
+  0712fb5a): the triangles, the texture, the timeline, depth, stencil, multisampling and integer targets are right to the pixel, 44 checks; then "packed formats"
+  loses the device, on both. Being looked into.
+  - `athanor-next` ec395813 passes 56 of 56 and 53 of 53; its board run waits for the power cycle.
+  - Open for the owner: bootfs making the image's libraries runnable (`dlopen`); whether "refused, nothing leaked" is enough when memory runs out, with a kernel
+    log line and a crash record that name it; and Radharc asking for an encrypted volume's passphrase on a desktop.
+  - Deferred to the speed pass: trace events recorded by the kernel (Trap function 4 would take a set of categories).
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
