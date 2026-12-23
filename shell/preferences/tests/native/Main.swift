@@ -5,7 +5,7 @@
 // (written here, as rc's `attr` would) is read again, and nothing else
 // wakes it. Grants' lists the recorded
 // grants, and Space on its first Revoke removes one. The Inspector lists
-// the launcher's services (nothing serves /proc) once a second, stops reading while nobody is at the
+// /proc's processes, in their groups, once a second, stops reading while nobody is at the
 // desktop, and reads again after a key. They are plain services in this
 // image, so this test can use their trees; boot-deskbar starts an app.
 
@@ -76,17 +76,42 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
     print("qemu: sendkey ctrl-w")
     check(within(20) { exited(ns, "prefs-grants") }, "Control-W ends Grants")
 
-    // The Inspector: the list, read while someone is at the desktop.
+    // The Inspector: /proc's processes, read while someone is at the desktop.
     check(within(30) { says(ns, "inspector", "ready") && (number(ns, "inspector", "processes") ?? 0) >= 5 },
-          "the Inspector lists the launcher's services")
+          "the Inspector lists /proc's processes")
     let names = status(ns, "inspector").filter { $0.hasPrefix("process ") }.compactMap { $0.split(separator: " ").last }
     check(names.contains("inspector") && names.contains("windows") && names.contains("settings-test"),
           "among them the Inspector, the window system and this test")
-    // Each process is in a group (D218). Which one is by its jobs, which /proc says and the launcher's list doesn't: a service it lists is
-    // under Other.
+    // Each process is in a group by the manifests (D218): the launcher's `about` and devmgr's name every program of this image.
     let lines = status(ns, "inspector")
     check(lines.filter { $0.hasPrefix("group ") }.count == lines.filter { $0.hasPrefix("process ") }.count,
           "each process has a group")
+    func group(of name: String) -> String {
+      for l in lines where l.hasPrefix("process ") {
+        let w = l.split(separator: " ")
+        guard w.count == 3, w[2] == name else { continue }
+        for g in lines where g.hasPrefix("group \(w[1]) ") { return g.split(separator: " ").last.map(String.init) ?? "none" }
+      }
+      return "none"
+    }
+    for (name, want) in [("inspector", "desktop"), ("windows", "desktop"), ("devmgr", "system"), ("settings-test", "system")] {
+      let got = group(of: name)
+      check(got == want, "\(name) is listed under \(want) (\(got))")
+    }
+    let headings = lines.filter { $0.hasPrefix("heading ") }
+    print("settings-test: " + headings.joined(separator: ", "))
+    check(headings.contains { $0.hasPrefix("heading drivers ") }, "devmgr's driver hosts are listed under drivers")
+    check(!headings.contains { $0.hasPrefix("heading other ") }, "and no process is under Other")
+    // Its Plain list button turns the groups off, and a new start has them again: the view isn't kept.
+    check(says(ns, "inspector", "view groups"), "it begins grouped")
+    check(within(10) { focus(ns, "Inspector") }, "its window has the keyboard")
+    // Past the menu and the Search field.
+    print("qemu: sendkey tab tab tab spc")
+    check(within(10) { says(ns, "inspector", "view list") && !status(ns, "inspector").contains { $0.hasPrefix("heading ") } },
+          "Plain list shows no headings")
+    check(ns.writeText("/svc/launcher/ctl", "restart inspector"), "the Inspector is started again")
+    check(within(30) { says(ns, "inspector", "ready") && says(ns, "inspector", "view groups") && (number(ns, "inspector", "processes") ?? 0) >= 5 },
+          "and it is grouped again")
     let r0 = number(ns, "inspector", "reads") ?? 0
     check(within(10) { (number(ns, "inspector", "reads") ?? 0) >= r0 + 2 }, "it reads again each second")
     // With no input the desktop goes idle and the reader parks: it waits on its counter with no deadline, so it reads

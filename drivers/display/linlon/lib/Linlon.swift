@@ -155,6 +155,20 @@ public struct BlockInfo: Equatable, Sendable {
   public static let reserved: UInt32 = 0xFF
 }
 
+/// A block that a mode set's path leaves out, and how many inputs it has (02 §2.9 to 2.11): a scaler or the splitter one, the
+/// merger two. The engine refuses an access to an input a block doesn't have, which ends the driver that made it.
+public struct Bypassed: Equatable, Sendable {
+  public var offset: Int
+  public var inputs: Int
+  public init(offset: Int, inputs: Int) {
+    self.offset = offset
+    self.inputs = inputs
+  }
+
+  /// What turns it off: its control and each of its inputs 0.
+  public var off: [Int] { [offset + D71.control] + (0..<inputs).map { offset + D71.inputID($0) } }
+}
+
 /// Where the blocks a flip needs are, by pipeline.
 public struct Layout: Equatable, Sendable {
   /// Each layer (not writeback): its pipeline, its index there, and its offset.
@@ -166,8 +180,8 @@ public struct Layout: Equatable, Sendable {
   public var compositors: [Int?] = [nil, nil]
   public var processors: [Int?] = [nil, nil]
   /// Each pipeline's scalers, splitter and merger: off in a mode set's path.
-  public var scalers: [[Int]] = [[], []]
-  public var others: [[Int]] = [[], []]
+  public var scalers: [[Bypassed]] = [[], []]
+  public var others: [[Bypassed]] = [[], []]
 
   public struct Layer: Equatable, Sendable {
     public var pipeline: Int
@@ -205,9 +219,9 @@ public struct Layout: Equatable, Sendable {
         out.processors[info.id] = offset
       case BlockInfo.scaler where info.id < 4:
         // Two a pipeline: ids 0-1 pipeline 0's.
-        out.scalers[info.id / 2].append(offset)
+        out.scalers[info.id / 2].append(Bypassed(offset: offset, inputs: 1))
       case BlockInfo.splitter where info.id < 2, BlockInfo.merger where info.id < 2:
-        out.others[info.id].append(offset)
+        out.others[info.id].append(Bypassed(offset: offset, inputs: info.type == BlockInfo.merger ? 2 : 1))
       default:
         break
       }
@@ -235,6 +249,9 @@ public struct Timing: Equatable, Sendable {
     hSync = sync & 0x3FF
     vSync = sync >> 16 & 0xFF
   }
+
+  /// Whether these can be a mode's: every part of it is there, as in registers that were set and not reset since.
+  public var isMode: Bool { width > 0 && height > 0 && hFrontPorch > 0 && hSync > 0 && vFrontPorch > 0 && vSync > 0 }
 
   public var hTotal: UInt32 { width + hFrontPorch + hSync + hBackPorch }
   public var vTotal: UInt32 { height + vFrontPorch + vSync + vBackPorch }

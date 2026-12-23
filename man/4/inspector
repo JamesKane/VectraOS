@@ -52,7 +52,7 @@ Where the image has them, it says `use devmgr optional` and `mount /proc proc` t
 # FILES
 
 : `/svc/inspector/status`
-  Read only, a line each: `ready` once drawn; `processes <n>`; `desktop idle` or `desktop active`; `reads <n>`, how many times it has read /proc; `process <pid> <name>` for each process, and `group <pid> <group>` for each, the group it is listed in (`apps`, `desktop`, `drivers`, `system` or `other`); `wakeups <n>`, how many times its loop has woken; `wake pending` or `wake none`, as for notices(4); and `reader parked <n>` or `reader reading <n>`, the thread that reads /proc, parked (waiting with no deadline, while nobody is at the desktop) or reading, and the reads it has made.
+  Read only, a line each: `ready` once drawn; `processes <n>`; `desktop idle` or `desktop active`; `reads <n>`, how many times it has read /proc; `process <pid> <name>` for each process, and `group <pid> <group>` for each, the group it is listed in (`apps`, `desktop`, `drivers`, `system` or `other`); `view groups` or `view list`; `heading <group> <n> open` or `heading <group> <n> folded` for each heading shown, with how many processes are under it; `wakeups <n>`, how many times its loop has woken; `wake pending` or `wake none`, as for notices(4); and `reader parked <n>` or `reader reading <n>`, the thread that reads /proc, parked (waiting with no deadline, while nobody is at the desktop) or reading, and the reads it has made.
 : `/svc/launcher/about`, `/svc/devmgr/about`
   What each service's and each driver host's job is: its group, name, sentence and the services it uses.
   The program's manifest asks for `launcher` and `use devmgr optional`, so with no devmgr, as in an image without drivers, no driver is named.
@@ -78,6 +78,7 @@ It exits with 1, logging `inspector: FAILED:` and why, with neither /proc nor th
 
 # BUGS
 
+The view isn't kept: each start shows the groups, all of them open.
 It shows no jobs, threads, handles or channels between processes, and doesn't trace: proc(4) serves none of them.
 The CPU share is user time alone, as proc(4) gives it.
 A process can't be ended from it; write `kill` to its `/proc/<pid>/ctl`.

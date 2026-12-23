@@ -440,6 +440,9 @@ extension Launcher {
         if !m.resources.isEmpty { place.hadRoot = true }
       }
       place.running.withLock { $0 = made }
+      // A launcher that one started (devmgr's, of its driver hosts) tells that one what it starts, as every program does: so /proc and a trace
+      // have the drivers. Their faults stay this launcher's.
+      _ = ProgramCall.tell(child.domain, ProgramCall.bytes(entry.path), child.code)
       try child.start(block)
     } catch {
       made.kill()
