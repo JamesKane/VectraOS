@@ -1143,6 +1143,12 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   linlon's flips, and the launcher's own fault logged. Deskbar's empty menu, seen by the owner most of the time on the board, never came in QEMU on the CPU's renderer; a test
   that opens it by itself goes to the board and to Venus.
 
+- 2026-12-23, 10:03: **branch `athanor` is at 9a80a523**, clean in the suites and on the board (the window-event check too).
+  - **Deskbar's empty menu, found on the board** by a test that opens it 30 times: at 150% scale a popup's first configure is turned into points with a scale of 1 when its
+    scaling event hasn't come yet, so Kit refuses to draw it, and nothing asks again (24 of 30). Not the GPU. Being fixed; the deskbar boots get a run at 150%.
+  - **A PCI device's memory goes back only when the device has been reset** (c73b3887), or else when its next driver is ready. With the old order a test put another program's
+    bytes on the disk. In round nx27; to be seen on the board before any write to its disk.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
