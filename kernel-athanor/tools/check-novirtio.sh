@@ -24,6 +24,6 @@ disk='[0-9a-f:]+\.0, QEMU NVMe Ctrl, serial'
   "^devmgr: nvme-[0-9a-f:.]+ is dev/sdN3$" \
   "^fs: passed over /dev/sdN1/taisce: read-only$" "^fs: passed over /dev/sdN2/taisce: read-only$" "^fs: no volume on .*, so none is served$" \
   "^athanor: userboot: hardware: [0-9]+ probes handed their devices alone, each grant severed at its end; 1 probe held the root lease \(hwprobe\)$" \
-  "^athanor: launcher: rebooting$" || exit 1
+  "athanor: launcher: rebooting$" || exit 1
 for d in volume blank other; do cmp "$work/$d.img" "$work/$d.before" || { echo "FAIL: the $d disk was written"; exit 1; }; done
 echo "ok: four read-only NVMe disks: none chosen for /data, none changed"

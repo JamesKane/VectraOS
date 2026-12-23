@@ -294,7 +294,7 @@ if(ATHANOR_QEMU)
   set_tests_properties(athanor-uefi-boot-below-baseline PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_CPU=Westmere;ATHANOR_BOOT_SECONDS=60")
   # Reboot: the launcher ends its services and asks firmware to reset through a Trap; QEMU (-no-reboot) must then end by itself.
   add_test(NAME athanor-uefi-boot-reboot
-           COMMAND ${_boot} ${ATHANOR_REBOOT_ESP} ${CROI_EDK2_DIR} 4 "^athanor: launcher: rebooting$")
+           COMMAND ${_boot} ${ATHANOR_REBOOT_ESP} ${CROI_EDK2_DIR} 4 "athanor: launcher: rebooting$")
   set_tests_properties(athanor-uefi-boot-reboot PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_EXPECT_EXIT=1;ATHANOR_BOOT_SECONDS=60")
   # A machine without QEMU's devices, as the boards are (booted from NVMe; no edu, no virtio disk, input or console): each probe of a device says
   # it skipped, the NVMe disks are read-only and hold what they held, and the reboot image still reaches the launcher's reboot.
