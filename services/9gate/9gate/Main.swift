@@ -39,7 +39,7 @@ import Sys
       try tree.serve(export)
       try dispatcher.run()
     } catch {
-      Process.fail("can't serve: \(error)")
+      Process.fail("can't serve: status \(error.rawValue)")
     }
     _ = gate
   }

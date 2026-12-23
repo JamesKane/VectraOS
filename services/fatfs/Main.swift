@@ -75,7 +75,7 @@ func serveNoSystem(_ start: Startup) -> Never {
     try tree.serve(export)
     try dispatcher.run()
   } catch {
-    Process.fail("can't serve: \(error)")
+    Process.fail("can't serve: status \(error.rawValue)")
   }
   Process.fail("ended")
 }
@@ -142,7 +142,7 @@ func serveNoSystem(_ start: Startup) -> Never {
     do throws(FatError) {
       volume = try Volume(device, readOnly: !writable)
     } catch {
-      Process.fail("no FAT32 volume on \(path): \(error)")
+      Process.fail("no FAT32 volume on \(path): \(error.text)")
     }
     do throws(Status) {
       // The volume on a dispatcher and thread of its own; the tree's waits
@@ -152,7 +152,7 @@ func serveNoSystem(_ start: Startup) -> Never {
       let ends = try Channel.create()
       try service.serve(ends.b, at: service.root)
       _ = try Thread.spawn {
-        do throws(Status) { try disk.run() } catch { Process.fail("the volume's dispatcher: \(error)") }
+        do throws(Status) { try disk.run() } catch { Process.fail("the volume's dispatcher: status \(error.rawValue)") }
       }.release()
       let dispatcher = try IPCDispatcher()
       let tree = NodeTree(dispatcher: dispatcher)
@@ -163,7 +163,7 @@ func serveNoSystem(_ start: Startup) -> Never {
       try tree.serve(export)
       try dispatcher.run()
     } catch {
-      Process.fail("can't serve: \(error)")
+      Process.fail("can't serve: status \(error.rawValue)")
     }
   }
 }
