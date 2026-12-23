@@ -79,6 +79,7 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
   It can't go with `app` or `restart`.
 : `programs`
   The boot image, and the right to make memory runnable, to start programs with (spawn(2)).
+  An `rc` that has them gives them to the boot image's `rc` and vt(1) when it starts one, and terminal(1) and `vt` to the boot image's `rc`; no other program started so has them.
 : `jobs`
   The launcher's own job, which holds every service and what each starts, to see and act on them: proc(4)'s.
 : `tracing`

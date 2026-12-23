@@ -2,9 +2,10 @@
 
 // The programs a program may start, found by their paths and loaded: what
 // rc (shell/rc) and posix_spawn (Spawn.swift) start one with. A program is
-// a file of the boot image, `bin/NAME`, at /bin/NAME; or an ELF file at its
-// path in the namespace, read whole and loaded from there. Its shared
-// libraries are the boot image's.
+// a file of the boot image, `bin/NAME`, at /bin/NAME, unless something is
+// mounted on that very path; or an ELF file at its path in the namespace,
+// read whole and loaded from there. Its shared libraries are the boot
+// image's.
 
 import Fs
 import IPC
@@ -45,13 +46,26 @@ public final class Programs: @unchecked Sendable {
       return path.split(separator: "/").last.map { String($0) } ?? path
     }
   }
+  /// What starts programs with the right to start their own.
+  public enum Starter { case shell, terminal }
+
+  /// Whether `by` gives the program at `place` the right to start programs
+  /// (`load`'s `starts`, and the boot image): a shell gives it to the boot
+  /// image's rc and vt, a terminal (vt itself is one) to its rc alone. A
+  /// file of the namespace is never given it, whatever its path.
+  public static func starts(_ place: Place, by: Starter) -> Bool {
+    guard case .image(let path) = place else { return false }
+    let name = Array(path.utf8)
+    if name.elementsEqual("bin/rc".utf8) { return true }
+    return by == .shell && name.elementsEqual("bin/vt".utf8)
+  }
   static let elf: [UInt8] = [0x7F, 0x45, 0x4C, 0x46]
 
   /// The program at `path`, absolute and cleaned, if there is one: an ELF
-  /// file, the boot image's first.
+  /// file, the boot image's first but for one mounted on its own path.
   public func find(_ path: String, in ns: Namespace?) -> Place? {
     let names = path.split(separator: "/")
-    if names.count == 2, names[0] == "bin" {
+    if names.count == 2, names[0] == "bin", !Self.mounted(names, in: ns) {
       let name = "bin/" + String(names[1])
       if let file = bootfs.find(name), file.length >= 4, bootfs.bytes(offset: file.offset, length: 4) == Self.elf {
         return .image(name)
@@ -61,6 +75,16 @@ public final class Programs: @unchecked Sendable {
       return nil
     }
     return .file(path)
+  }
+
+  /// Whether something is mounted on the path itself.
+  static func mounted(_ names: [Substring], in ns: Namespace?) -> Bool {
+    for path in ns?.mountPaths ?? [] where path.count == names.count {
+      var same = true
+      for i in 0..<names.count where !path[i].utf8.elementsEqual(names[i].utf8) { same = false }
+      if same { return true }
+    }
+    return false
   }
 
   /// The program at `place` loaded into a new domain, not yet started. With

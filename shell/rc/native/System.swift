@@ -149,8 +149,8 @@ enum Numbers {
 /// rc knows as /bin/NAME, as $path is Plan 9's `(. /bin)`; or an ELF file at
 /// its path in the namespace, read whole and loaded from there. A file starting
 /// `#!` runs as a kernel's exec runs one: its interpreter, an argument if the
-/// line has one, the file, then the rest. A child that is rc (a script's
-/// interpreter, or rc run by name) is given the boot image and the right to
+/// line has one, the file, then the rest. A child that is the boot image's rc (a
+/// script's interpreter, or rc run by name) or vt (Programs.starts) is given the boot image and the right to
 /// make memory runnable, as this one was, to start its own; no other is.
 ///
 /// Where 9front forks (a backquote, a subshell, a pipeline's earlier
@@ -329,8 +329,7 @@ final class AthanorSystem: RcSystem {
   /// Starts the program `file`. Only the boot image's rc may start programs.
   func start(program file: Programs.Place, _ argv: [String], fds: [Int32: RcStream]) -> RcJob? {
     let name = file.name
-    var starts = false
-    if case .image("bin/rc") = file { starts = true }
+    let starts = Programs.starts(file, by: .shell)
     // Its environment is rc's group, at the /env of rc's namespace (D81),
     // rc's variables written there already.
     let given = Rc.given(fds, below: Int32(TD_STDIO_FD_LIMIT), most: Int(TD_STDIO_FDS))

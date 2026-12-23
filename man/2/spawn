@@ -28,7 +28,7 @@ pid_t waitpid(pid_t pid, int *status, int options);
 There is no `fork`: the process is made and loaded from the program's file, as rc(1) starts one.
 
 Only a program that may start others can use it: one whose manifest says `programs` (manifest(6)), which gives it the boot image and the right to make memory runnable.
-In any other, such as a program started from rc(1) or by `posix_spawn` itself, it fails at once with `EPERM`, whatever it was asked to start.
+In any other, such as a program started from rc(1) (but another `rc` or vt(1)) or by `posix_spawn` itself, it fails at once with `EPERM`, whatever it was asked to start.
 The first call takes the boot image from what the program was started with, so a program that takes it for itself (Startup, `HandleType.bootfs`) can't also use `posix_spawn`.
 
 The file is an ELF program: one of the boot image's, `/bin/NAME`, or one at any path of the namespace the calling process's files are found in.

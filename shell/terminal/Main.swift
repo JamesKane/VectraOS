@@ -310,8 +310,8 @@ final class TerminalService {
   /// new environment group, started in `directory`.
   func start(_ command: String, in directory: String, serving files: TreeNode) -> RunningShell? {
     guard let wns = try? namespace.clone(), let ends = try? Channel.create() else { return nil }
-    let child: Spawned
-    do throws(LoadFailure) { child = try programs.load(.image("bin/rc"), in: nil, starts: true) } catch {
+    let child: Spawned, rc = Programs.Place.image("bin/rc")
+    do throws(LoadFailure) { child = try programs.load(rc, in: nil, starts: Programs.starts(rc, by: .terminal)) } catch {
       print("terminal: can't load rc: " + error.message)
       return nil
     }
