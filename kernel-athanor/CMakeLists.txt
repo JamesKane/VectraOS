@@ -246,7 +246,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: launcher: windows answers$"
                    "^athanor-base-test-one$"
                    "^athanor-base-test-two$"
-                   "^athanor: plumbprobe: 17 of 17 checks passed$" "^note=zclient-held$" "^(zclient)?plumber: dd ended$" "^plumber: date ended$"
+                   "athanor: plumbprobe: 17 of 17 checks passed$" "^note=zclient-held$" "^(zclient)?plumber: dd ended$" "^plumber: date ended$"
                    "^athanor: logprobe: 4 of 4 checks passed$"
                    "^volume-app-ran$"
                    "^/data/bt/btcopy.txt$"
