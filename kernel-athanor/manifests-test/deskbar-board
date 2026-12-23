@@ -15,4 +15,5 @@ mount /data fs/volume create optional
 mount /mnt/plumb plumber
 mount /lib/fonts bootfs/lib/fonts
 mount /lib/icons bootfs/lib/icons optional
+env DESKBAR_TEST=1
 restart on-failure

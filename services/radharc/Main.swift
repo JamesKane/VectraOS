@@ -3109,6 +3109,13 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
       })
       // `pixel` is the screen's contents, a capture's: only where the manifest grants `capture`. One pixel, or an area's
       // samples read under one hold of the lock, so all of them come from one frame, the one numbered in the first line.
+      // Diagnosis: the topmost popup's image as its client, the upload and the texture have it (`GPURenderer.imageText`).
+      if capture { tree.text("popupimage", read: {
+        state.lock.withLock {
+          guard let p = state.scene.windows.last(where: { $0.popupOf != nil }) else { return "no popup\n" }
+          return state.gpu.map { $0.imageText(state.scene, window: p.id) } ?? "composed on the CPU\n"
+        }
+      }) }
       if capture { tree.text("pixel", read: {
         state.lock.withLock {
           let p = state.probe
