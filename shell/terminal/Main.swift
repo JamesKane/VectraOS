@@ -53,6 +53,15 @@ final class Programs: @unchecked Sendable {
     _ = j.release()
   }
 
+  /// Whether anything runs but the rc the window started: beside it in its
+  /// job, or in one under it (after `rfork s`).
+  var isRunning: Bool {
+    let j = Handle(raw: job)
+    let beside = (try? Job.processes(j))?.count ?? 0, under = (try? Job.children(j))?.count ?? 0
+    _ = j.release()
+    return beside > 1 || under > 0
+  }
+
   /// Waits for rc to end.
   func wait() {
     let p = Handle(raw: process)
@@ -110,6 +119,8 @@ final class Streams: @unchecked Sendable {
   var surface: UInt32 = 0
   var lent = false
   var embedded: (width: Int32, height: Int32)?
+  /// The view is out of sight, for an alert in the window.
+  var aside = false
 
   init(app: TerminalWindow, kit: KitWindow, directory: TreeNode, place: (x: Int32, y: Int32)) {
     self.app = app
@@ -165,6 +176,11 @@ final class Streams: @unchecked Sendable {
     session.afterFrame = { [unowned self] w in
       if let o = window(w) {
         report(o)
+        // An alert is drawn in the window, under a view shown in it.
+        if o.aside != w.runner.ui.alertShown {
+          o.aside = w.runner.ui.alertShown
+          o.embedded = nil
+        }
         embed(o)
       }
       return false
@@ -211,6 +227,8 @@ final class Streams: @unchecked Sendable {
     let o = OpenWindow(app: app, kit: kit, directory: tree.directory(dir), place: (Int32(rect.minX), Int32(rect.minY)))
     serve(files, at: dir, streams)
     app.changed = { [unowned self] in session.redraw(kit) }
+    // (One opened to run a command is running it.)
+    app.isRunning = { [unowned o] in !command.isEmpty || o.programs?.isRunning == true }
     app.interrupt = { [unowned o] in o.programs?.note("interrupt") }
     app.clipboard = Clipboard(read: { Snarf.read() }, write: { Snarf.write($0) })
     windows.append(o)
@@ -300,7 +318,8 @@ final class Streams: @unchecked Sendable {
         o.surface = 0
         try session.embed(o.kit, token: token, id: 1, x: 0, y: 0, width: c.width, height: c.height)
       } else {
-        try session.placeEmbedding(o.kit, id: 1, x: 0, y: 0, width: c.width, height: c.height)
+        // (Out of the window, not made smaller: the view keeps its size.)
+        try session.placeEmbedding(o.kit, id: 1, x: o.aside ? c.width : 0, y: 0, width: c.width, height: c.height)
       }
       o.embedded = (c.width, c.height)
     } catch {

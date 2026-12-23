@@ -16,6 +16,7 @@ import KitPlatform  // on the device: a Kit app in a window
   var actions: [ActionHandler] { get }
   @ViewBuilder var body: Group { get }
   var alert: Alert? { get }                     // optional
+  var closingLoses: ClosingLoss? { get }        // optional
   func prepare(width: Float, height: Float)     // optional
   var busy: Bool { get }                        // optional
   func route(subject: String) -> Route?         // optional
@@ -32,6 +33,11 @@ struct Binding<Value> {
 }
 struct Alert {
   init(_ spec: AlertSpec, answered: @escaping (AlertAnswer) -> Void)
+}
+struct ClosingLoss {
+  static func changes(to document: String,
+                      save: @escaping () -> Bool) -> ClosingLoss
+  static func command() -> ClosingLoss
 }
 // Views: Text, VStack, HStack, Window, Spacer, Button, TextField, List,
 // Drawing, ScrollBar, MenuBar, Icon, ForEach; .id(_:)
@@ -88,6 +94,7 @@ A window whose content does not fit scrolls with bars; a panel or the desktop do
 An app asks a question by giving an `alert`: an `AlertSpec` (uicore(2)) and what each answer does. It is shown over the window for as long as the app gives it, so `answered` takes it away.
 Until then the window's controls and its actions' keys do nothing, its app's `takeInput` and the session's `onKey` hear nothing, and its close box does not close it; other windows, the program's own too, go on.
 Its title is the session's `appName`, or the window's title if it has none.
+An app whose window would lose something if it closed now says so in `closingLoses`, and is asked about it before the window closes, whether its close box was clicked or deskbar(4) is restarting the machine. The words are Kit's, the same in every app: `changes(to:save:)` offers Save, Discard changes and Cancel, and `command()` End it and Cancel. The window then closes, through the session's `onClose` if it has one, unless the answer was Cancel or `save` returned false.
 A context menu's Route sends the app's `route(subject:)`, by default the subject as text, to the plumber.
 
 Kit is full Swift, tier 1 (D47), and so only on amd64 and arm64.

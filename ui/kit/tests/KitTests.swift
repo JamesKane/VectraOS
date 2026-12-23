@@ -305,3 +305,61 @@ struct Routable: View {
   r.frame(FrameInput())
   #expect(!r.ui.access.contains { $0.label.hasSuffix("scrollbar") })
 }
+
+@MainActor final class Closing: App {
+  var loses: ClosingLoss?
+  var title: String { "Letter" }
+  var actions: [ActionHandler] { [] }
+  var body: Group { Group([Text("a letter")]) }
+  var closingLoses: ClosingLoss? { loses }
+}
+
+/// A window with something to lose asks before it closes, in the kit's
+/// words, and closes on Save if it could, on Discard changes and never on
+/// Cancel.
+@MainActor @Test func closingAsksAboutWhatItWouldLose() {
+  let app = Closing()
+  let r = kit(app)
+  var closed = 0, saves = 0, could = false
+  func ask() {
+    r.askToClose { closed += 1 }
+    r.frame(FrameInput())
+    r.frame(FrameInput())
+  }
+  /// Tab `n` times, then Space.
+  func answer(_ n: Int) {
+    for _ in 0..<n { r.frame(FrameInput(keys: [KeyPress(.tab)])) }
+    r.frame(FrameInput(keys: [KeyPress(.space)]))
+    r.frame(FrameInput())
+  }
+  ask()
+  #expect(closed == 1 && !r.ui.alertShown)
+  app.loses = .changes(to: "Letter") {
+    saves += 1
+    return could
+  }
+  ask()
+  let words = r.ui.access.filter { $0.role == .button }.map { $0.label }
+  #expect(closed == 1 && r.ui.alertShown && words == ["Save", "Discard changes", "Cancel"])
+  // Asked again meanwhile: the one question.
+  ask()
+  r.frame(FrameInput(keys: [KeyPress(.escape)]))
+  r.frame(FrameInput())
+  #expect(closed == 1 && !r.ui.alertShown && saves == 0)
+  // A save that fails keeps it open.
+  ask()
+  answer(1)
+  #expect(closed == 1 && saves == 1)
+  could = true
+  ask()
+  answer(1)
+  #expect(closed == 2 && saves == 2)
+  ask()
+  answer(2)
+  #expect(closed == 3 && saves == 2)
+  app.loses = .command()
+  ask()
+  #expect(r.ui.access.filter { $0.role == .button }.map { $0.label } == ["End it", "Cancel"])
+  answer(1)
+  #expect(closed == 4)
+}

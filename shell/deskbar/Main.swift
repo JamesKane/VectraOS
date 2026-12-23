@@ -166,6 +166,10 @@ final class Sampler: @unchecked Sendable {
   let inbox = Inbox()
   var windows: RadharcIPC.WindowsClient?
   var panel: KitWindow?
+  /// Restart or Shut down under way, its panel and the size last asked for it.
+  var ending: Ending?
+  var endingPanel: KitWindow?
+  var endingSize: (width: Int32, height: Int32)?
   var cpuFile: CPUFile?
   var sampler: Sampler?
   /// Deskbar's settings: the clock's hours, the gauges.
@@ -241,16 +245,80 @@ final class Sampler: @unchecked Sendable {
     say("lock")
   }
 
-  /// Restarts or powers off the machine: `reboot` or `poweroff` to the
-  /// launcher's `machine` tree, which tells the services first.
-  func restart() { power("reboot") }
-  func powerOff() { power("poweroff") }
-  func power(_ command: String) {
+  /// Restarts or powers off the machine once every window has closed
+  /// (Ending.swift).
+  func restart() { finish(.restart) }
+  func powerOff() { finish(.shutDown) }
+
+  func finish(_ end: MachineEnd) {
+    cancelEnding()
+    let e = Ending(end)
+    e.onNow = { [unowned self] in power(e) }
+    e.onCancel = { [unowned self] in cancelEnding() }
+    ending = e
+    advance()
+  }
+
+  /// The next window asked to close, or the machine if none is left: as
+  /// Restart is chosen, and as the window list changes. The list is read
+  /// anew, a window opened since being one more.
+  func advance() {
+    guard let e = ending, !e.refused, let list = try? windows?.entries() else { return }
+    switch e.step(NativeHost.items(list, hidden: [])) {
+    case .wait: break
+    case .done: power(e)
+    case .ask(let id):
+      showEnding(e)
+      // In sight, for what it may ask.
+      top(id)
+      close(id)
+    }
+    report()
+  }
+
+  /// `reboot` or `poweroff` to the launcher's `machine` tree, which tells
+  /// the services first.
+  func power(_ e: Ending) {
+    let command = e.end == .restart ? "reboot" : "poweroff"
     guard var ctl = try? ns.open("/svc/machine/ctl"), (try? ctl.writeText(command)) != nil else {
       say("\(command): refused")
+      e.refuse()
+      showEnding(e)
       return
     }
     say(command)
+    cancelEnding()
+  }
+
+  /// Its panel, sized to its alert (`fit`): at the top of the screen, in
+  /// the middle, clear of the question an app asks in the middle of its window.
+  func showEnding(_ e: Ending) {
+    if let p = endingPanel { return session.redraw(p) }
+    let size = (width: Int32(400), height: Int32(180))
+    endingPanel = try? session.open(e, width: size.width, height: size.height,
+                                    at: ((screen.width - size.width) / 2, screen.height / 20), panel: true)
+  }
+
+  func cancelEnding() {
+    ending = nil
+    if let p = endingPanel { session.close(p) }
+    endingPanel = nil
+    endingSize = nil
+  }
+
+  /// Its alert's size, in device pixels.
+  func endingAlert(_ w: KitWindow) -> (width: Int32, height: Int32)? {
+    guard let c = w.configuration, let a = w.runner.ui.access.first(where: { $0.role == .alert }), a.width > 0 else { return nil }
+    let k = Float(c.scale) / 120
+    return (Int32((a.width * k).rounded(.up)), Int32((a.height * k).rounded(.up)))
+  }
+
+  func fitEnding(_ w: KitWindow) {
+    guard let c = w.configuration, let id = session.listID(w), let (width, height) = endingAlert(w) else { return }
+    guard width != Int32(c.pixelWidth) || height != Int32(c.pixelHeight), endingSize.map({ $0 != (width, height) }) ?? true else { return }
+    endingSize = (width, height)
+    _ = try? windows?.resize(id: id, width: UInt32(width), height: UInt32(height))
+    session.place(w, x: (screen.width - width) / 2, y: screen.height / 20)
   }
 
   /// The drawer, notices' (D117), where the image has notices.
@@ -333,6 +401,7 @@ final class Sampler: @unchecked Sendable {
     if let l = inbox.list.withLock({ l in defer { l = nil }; return l }) {
       bar.update(l)
       readApps()
+      advance()
     }
     if let s = inbox.spaces.withLock({ s in defer { s = nil }; return s }) { bar.workspaces = s }
     if inbox.settings.withLock({ c in defer { c = false }; return c }) { readSettings() }
@@ -363,6 +432,12 @@ final class Sampler: @unchecked Sendable {
       lines.append("icon \(a.name) " + (bar.hasIcon(forApp: a.name) ? "own" : "cube"))
     }
     lines.append("desktop " + (idle ? "idle" : "active"))
+    if let e = ending {
+      lines.append("ending \(e.end.rawValue) " + (e.refused ? "refused" : "waiting \(e.waiting?.id ?? 0)"))
+      if let p = endingPanel, let c = p.configuration, let s = endingAlert(p), s == (Int32(c.pixelWidth), Int32(c.pixelHeight)) {
+        lines.append("asking \(s.width) \(s.height)")
+      }
+    }
     if !bar.capturing.isEmpty { lines.append("capturing " + bar.capturing.joined(separator: " ")) }
     lines.append("gauges " + (showGauges ? "on" : "off"))
     lines.append("cpu " + (cpuFile?.isOpen == true ? "open" : "closed"))
@@ -380,15 +455,17 @@ final class Sampler: @unchecked Sendable {
   /// After a frame: the panel sized to what it shows, and the clock's
   /// place given to Radharc.
   func fit(_ w: KitWindow) {
+    if w === endingPanel { return fitEnding(w) }
     guard w === panel else { return }
     let h = Int32(bar.height(w.runner.ui.painter).rounded(.up))
     // The window list and the screen are in device pixels; the panel is laid out in logical ones (D203).
     let k = Float(w.configuration?.scale ?? 120) / 120
-    if Int32(w.runner.ui.height) != h, let me = try? windows?.entries().first(where: { $0.app == "Deskbar" && $0.panel }) {
+    let id = session.listID(w)
+    if Int32(w.runner.ui.height) != h, let me = try? windows?.entries().first(where: { $0.id == id }) {
       _ = try? windows?.resize(id: me.id, width: UInt32((Theme.cqw(15) * k).rounded()), height: UInt32((Float(h) * k).rounded()))
     }
     // Where the panel is, for its menu's room, and where the menu is.
-    if let me = try? windows?.entries().first(where: { $0.app == "Deskbar" && $0.panel }) {
+    if let me = try? windows?.entries().first(where: { $0.id == id }) {
       let a = me.area
       panelAt = (Int32(a.x), Int32(a.y), Int32(a.width), Int32(a.height))
       bar.place = (Float(a.x) / k, Float(a.y) / k, Float(a.width) / k, Float(a.height) / k, Float(screen.width) / k,

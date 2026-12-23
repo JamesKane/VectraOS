@@ -126,7 +126,8 @@ and later, or a page of their own.
 ## Order
 
 1. **Safety:** G1, G2, G3, and the prompt's Return and button order (G4).
-   G1 is built, and so is G3, which G2 needs.
+   G1, G2 and G3 are built (D225 for G2); no app of ours edits a document
+   yet, so nothing asks Save, Discard changes or Cancel so far.
 2. **Menus:** the standard set, the window menu, and the bar's place (G6
    to G10, G19). The kit
    supplies the standard commands, so that an app gets them by naming them.

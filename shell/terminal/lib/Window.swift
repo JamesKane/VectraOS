@@ -19,6 +19,8 @@ import TDUnicode
   public var changed: (() -> Void)?
   /// Delete was typed: its programs are interrupted (bin/terminal's note).
   public var interrupt: (() -> Void)?
+  /// Whether a command runs in it, which closing it would end.
+  public var isRunning: (() -> Bool)?
   /// The clipboard, for the menu's Cut, Paste, Snarf and Send (bin/terminal's:
   /// the SDK's; none, they do nothing).
   public var clipboard: Clipboard?
@@ -28,6 +30,7 @@ import TDUnicode
   public init(files: WindowFiles) { self.files = files }
 
   public var title: String { files.label }
+  public var closingLoses: ClosingLoss? { isRunning?() == true ? .command() : nil }
   /// rio's menu: Cut, Paste, Snarf and Send, after the Route.
   public var actions: [ActionHandler] {
     [ActionHandler(Action("terminal.cut", label: "Cut")) { [self] _ in edit { w in

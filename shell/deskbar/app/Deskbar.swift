@@ -123,7 +123,8 @@ public struct RunningApp: Equatable, Sendable {
   func drawer()
   /// Locks the screen (Radharc's).
   func lock()
-  /// Restarts or powers off the machine (the launcher's `machine` grant).
+  /// Restarts or powers off the machine once every window has closed
+  /// (Ending; the launcher's `machine` grant).
   func restart()
   func powerOff()
 }

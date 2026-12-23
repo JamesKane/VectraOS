@@ -225,7 +225,8 @@ public enum GPUFrame: Sendable {
   public var onMoved: ((KitWindow, Int32, Int32) -> Void)? = nil
   /// A view a window embedded (its id there) is gone.
   public var onViewGone: ((KitWindow, UInt32) -> Void)? = nil
-  /// The user asked to close a window: by default, it closes.
+  /// The user asked to close a window, and has answered what its app would
+  /// lose (`closingLoses`): by default, it closes.
   public var onClose: ((KitWindow) -> Void)? = nil
   /// After each frame is drawn: true stops the session.
   public var afterFrame: ((KitWindow) -> Bool)? = nil
@@ -724,7 +725,10 @@ public enum GPUFrame: Sendable {
     case .close:
       // (An alert is answered first.)
       if w.runner.ui.alertShown { break }
-      if let onClose { onClose(w) } else { close(w) }
+      w.runner.askToClose { [unowned self] in
+        if let onClose { onClose(w) } else { close(w) }
+      }
+      w.due = true
     default: break
     }
   }

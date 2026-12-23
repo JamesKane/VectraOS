@@ -128,7 +128,7 @@ manifest(6), restart(8), cpu(8), vx-install(1), update(8), intro(4), intro(8)
 There is no scripting.
 Arguments are words: one with a space in it can't be given.
 Tracker's add-ons, which would pass the selected paths, aren't there yet.
-A restart or power-off tells only the services whose manifests have a `shutdown` line (devmgr and fs), not the apps: what an app holds unsaved is lost, as at a power cut, and a request can't be taken back once the services are told: devmgr's quiesce of the devices is not reversible, so a `poweroff` or `reboot` that devmgr refuses after it leaves the devices stopped (a request is refused before any service is told only when devmgr isn't running).
+A restart or power-off tells only the services whose manifests have a `shutdown` line (devmgr and fs), not the apps: what an app holds unsaved is lost, as at a power cut, unless whoever asks has closed the windows first, as deskbar(4)'s menu does; and a request can't be taken back once the services are told: devmgr's quiesce of the devices is not reversible, so a `poweroff` or `reboot` that devmgr refuses after it leaves the devices stopped (a request is refused before any service is told only when devmgr isn't running).
 A service that is slow to answer its `shutdown` line delays the machine by up to 5 s.
 A request a process had sent when its mounted service ended is sent once more, to the new instance, so a write may be done twice.
 A pushed program runs only as a service, and only from that service's next start: rc's `/bin` stays bootfs's, and a service started before fs answered at a boot runs bootfs's build until it restarts.

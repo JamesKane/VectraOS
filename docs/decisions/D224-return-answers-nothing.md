@@ -44,7 +44,7 @@ says which is the action, which destroys and which is the way out
   a focus given at the start would let the next space typed answer it.
 
 A program with no window of its own to ask in (Deskbar, for Restart) needs
-a window whose content is the question. That comes with G2.
+a window whose content is the question: a panel (D225).
 
 ## The trusted prompt
 
