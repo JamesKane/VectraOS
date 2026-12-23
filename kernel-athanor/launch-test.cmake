@@ -34,7 +34,7 @@ set(ATHANOR_ENCRYPTDESK_ENTRIES ${ATHANOR_PLAIN_ENTRIES})
 list(FILTER ATHANOR_ENCRYPTDESK_ENTRIES EXCLUDE REGEX "^etc/manifests/fs[.]manifest=")
 list(APPEND ATHANOR_ENCRYPTDESK_ENTRIES etc/manifests/fs.manifest=${_manifests}/fs-encrypt)
 athanor_variant(encryptdesk ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_ENCRYPTDESK_ENTRIES}" ${_manifests}/fs-encrypt)
-# The launchercrash variant: a program that reads memory nobody mapped in the launcher's place. userboot says what faulted and ends it: nobody else hears.
+# The launchercrash variant: a program that reads memory nobody mapped in the launcher's place. userboot says what faulted and resets the machine: nobody else hears.
 set(ATHANOR_LAUNCHERCRASH_ENTRIES ${ATHANOR_PLAIN_ENTRIES})
 list(FILTER ATHANOR_LAUNCHERCRASH_ENTRIES EXCLUDE REGEX "^athanor/launcher=")
 list(APPEND ATHANOR_LAUNCHERCRASH_ENTRIES athanor/launcher=${CMAKE_BINARY_DIR}/athanor-crash.elf)
@@ -43,8 +43,8 @@ if(ATHANOR_QEMU)
   add_test(NAME athanor-uefi-boot-launchercrash
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_LAUNCHERCRASH_ESP} ${CROI_EDK2_DIR} 4
                    "^athanor: userboot: athanor/launcher faulted: unmapped at 0x2800000000, pc 0x[0-9a-f]+, syndrome 0x[0-9a-f]+; called from "
-                   "^athanor: userboot: its domain ended ")
-  set_tests_properties(athanor-uefi-boot-launchercrash PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=120;ATHANOR_VX=${VX}")
+                   "^athanor: userboot: the launcher can't go on: resetting the machine, which stops its devices$")
+  set_tests_properties(athanor-uefi-boot-launchercrash PROPERTIES ENVIRONMENT "ATHANOR_EXPECT_EXIT=1;ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=120;ATHANOR_VX=${VX}")
   foreach(_v launch locked encrypt)
     string(TOUPPER ${_v} _upper)
     add_test(NAME athanor-uefi-boot-${_v}

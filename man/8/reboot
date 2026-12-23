@@ -19,13 +19,13 @@ warmboot [kernel bootfs [option ...]]
 `reboot` and `poweroff` write their name to `/svc/machine/ctl` (launcher(4)).
 `warmboot` copies a file it is given to the machine's `warm/kernel` or `warm/bootfs`, prints `warmboot: handing over`, and writes `warmboot` and the options to `ctl`.
 
-The launcher first tells the services whose manifests have a `shutdown` line (manifest(6)), the last started first, and waits up to five seconds for each: fs(4) commits its volume, and then devmgr(8) ends the disks' and the other devices' drivers and turns bus mastering off.
+The launcher first tells the services whose manifests have a `shutdown` line (manifest(6)), the last started first, and waits for each until it answers or ends, a minute at the last: fs(4) commits its volume, and then devmgr(8) ends the disks' and the other devices' drivers and turns bus mastering off.
 One that doesn't take its line is named in the log, and the restart goes on.
 So a file written before the command is kept, however late; what a program holds in memory and has not written is lost.
 The launcher then ends every service, the last started first, and none restarts.
 `reboot` and `poweroff` then ask firmware through a Trap for the one function, which the launcher has held since it started, and do not return when it works; devmgr(8) need not be running.
 
-`warmboot` first copies the kernel and the boot image into memory of its own and asks the kernel, through a Trap for the warm boot function, to check them. Where devmgr(8) has died or did not quiesce the devices, the warm boot is refused: one of them might still write to memory.
+`warmboot` first copies the kernel and the boot image into memory of its own and asks the kernel, through a Trap for the warm boot function, to check them. Where devmgr(8) did not quiesce the devices, or names one that may still be writing, the warm boot is refused, and again each time it is asked for: the device would write into the next kernel's memory. Its drivers have ended by then, so `reboot` is what is left.
 The kernel refuses, before anything stops, a kernel that is not a fixed-address ELF whose segments lie in the kernel's own gigabyte, and memory too short for the copies; the launcher says `warm boot refused` and the system goes on, its services ended.
 Otherwise the launcher turns bus mastering off on every PCI function, so no device writes into memory the new kernel will use, and the kernel stops the other cores (PSCI `CPU_OFF` on arm64, and it waits until firmware reports each one off; on amd64 each core jumps to a few bytes the copy does not touch, says it is there and halts with interrupts off, and it waits until each has said so; neither wait has a time limit), masks the interrupts it had wired, copies each segment of the new kernel to the address it is linked at, over itself, and enters it as the loader does.
 The new kernel boots as after a reset, with the firmware's tables, the memory map and the framebuffer the loader left, a new boot image, the command line given, and the clock the old one kept; it says `warm boot` and the count of them.
@@ -62,7 +62,8 @@ launcher(8), cpu(8), panic(7)
 
 A write the launcher does not take fails, and the command says so, as `warmboot: /svc/machine/warm: i/o error`.
 The launcher's lines in the log (`athanor: launcher: ...`):
-`reboot: <service> didn't take its shutdown line` (or `poweroff:`): it failed, or five seconds passed; when it is fs, the volume may lack what was written last;
+`reboot: <service> didn't take its shutdown line` (or `poweroff:`): it failed, it ended, or a minute passed; when it is fs, the volume may lack what was written last;
+`waiting for <service> to take its shutdown line`: it has had five seconds, and `<service> hasn't answered its shutdown line in 60 s: going on without it`: its minute is over;
 `no hardware lease (status N)` or `no trap (status N)`: it could not reach firmware, and nothing was stopped;
 `firmware refused (status N)`: firmware said no after the services had ended;
 `warm boot refused (status N)`: the kernel said no, with the status the call returned (3 invalid, 5 no memory);

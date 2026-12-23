@@ -122,6 +122,8 @@ func launch(_ child: Child, extra: UInt64 = 0, args: [String] = ["program"], env
     }
     if root {                                                                       // a root lease of its own (devmgr(8)'s, in the end)
         guard let lease = try? RootLease.fromKernel() else { return 67 }
+        let trap = sys(Call.lease, 12, lease.handle.raw, 1 << 1)                    // TRAP: the reset, and nothing else of the lease, stays here
+        if trap.status == 0 { resetTrap = trap.r1 }
         do throws(Status) { try lease.give(to: child.domain, into: &block) } catch { return 68 }
     }
     guard let at = try? block.install(into: child.domain, from: child.me) else { return 64 }
@@ -184,18 +186,43 @@ func waitExit(_ domain: UInt64) -> UInt64 {
     if sys(Call.waitsetWatch, exitSet, domain, 1, domain).status != 0 { return 0xdead }
     while true {
         let info = sys(Call.domainInfo, domain)
-        if info.status == 0, info.r1 == 2 { _ = sys(Call.waitsetWatch, exitSet, domain, 0, 0); return info.r2 }
+        if info.status == 0, info.r1 == 2 {
+            // Ended by the kernel, not by an exit of its own, before which the launcher has its devices quieted: too late to be sure, but at once.
+            if resetTrap != 0, info.r2 >> 48 == 0xfa17 || info.r2 >> 48 == 0xdead { resetMachine() }
+            _ = sys(Call.waitsetWatch, exitSet, domain, 0, 0)
+            return info.r2
+        }
         _ = sys(Call.waitsetWait, exitSet, address(of: &exitEvents), 1, 0)
         while faultCalls != 0 {
             let got = sys(Call.ipcRecv, faultCalls, address(of: &faultWords), 8, 1)
             if got.status != 0 { break }
             // A program's own call, not the kernel's word of a fault: it is dropped, which tells the caller.
             guard got.r3 == 8 | (1 << 63) else { _ = sys(Call.capClose, got.r1); continue }
-            sayFault(of: domain)
+            // The launcher's fault, which would end devmgr with it and free the memory that the devices are using: no verdict, so that all of it lives
+            // until the machine is reset, or, if firmware refuses, for good. (Out of memory, saying more would take some.)
+            if resetTrap != 0, faultWords.1 == 7 { log("athanor: userboot: a fault, out of memory\n") } else { sayFault(of: domain) }
+            if resetTrap != 0, belongs(faultWords.0, to: domain) { resetMachine(); continue }
             faultWords.0 = 0xfa17_0000_0000_0000 | faultWords.2
             _ = sys(Call.ipcReply, got.r1, address(of: &faultWords), 1, 3)                  // KillDomain, with the code of a fault nobody handles
         }
     }
+}
+
+/// The Trap for firmware's reset, kept from the root lease as the launcher was given it; 0 until then.
+nonisolated(unsafe) var resetTrap: UInt64 = 0
+
+/// Returns only if firmware refuses.
+func resetMachine() {
+    log("athanor: userboot: the launcher can't go on: resetting the machine, which stops its devices\n")
+    _ = sys(Call.lease, 13, resetTrap, 1)
+    log("athanor: userboot: firmware refused the reset\n")
+}
+
+/// Whether `thread`, as a fault names it, is one of `domain`'s.
+func belongs(_ thread: UInt64, to domain: UInt64) -> Bool {
+    let opened = sys(Call.debug, 1, domain, thread)
+    if opened.status == 0 { _ = sys(Call.capClose, opened.r1) }
+    return opened.status == 0
 }
 
 /// The endpoint the faults of the programs started here are calls on, and the last one's words: thread, kind, address, pc, sp, syndrome.

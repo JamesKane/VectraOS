@@ -1365,8 +1365,12 @@ public final class Launcher: @unchecked Sendable {
   /// How long `stop` waits to see every service end.
   public static let endPatience: Int64 = 2_000_000_000
 
-  /// How long `stop` waits for each service's `shutdown` line.
-  public static let shutdownPatience: Int64 = 5_000_000_000
+  /// How long each service has for its `shutdown` line, on the monotonic clock:
+  /// it is waited for until it answers or ends, for a commit or a slow device
+  /// cut short is a loss; the wait is said in the log after the first, and
+  /// `last` is only so that a stuck one can't hold a restart for good. In the
+  /// launcher, for a test to set.
+  var shutdownPatience: (said: Int64, last: Int64) = (5_000_000_000, 60_000_000_000)
 
   /// Writes each running service's `shutdown` line, the last started first
   /// (`stop`'s first part, and a restart's or power-off's, Machine.swift).
@@ -1381,12 +1385,21 @@ public final class Launcher: @unchecked Sendable {
     }
     var untaken: [String] = []
     for a in asked {
-      let taken = Locked(false)
+      let taken = Locked(false), over = Locked(false)
       let thread = try? Worker { [self] in
+        defer { over.withLock { $0 = true } }
         guard var client = try? open(a.service) else { return }
         if (try? client.writeText(a.text + "\n", a.file)) != nil { taken.withLock { $0 = true } }
       }
-      thread?.join(deadline: Clock.monotonic() + Launcher.shutdownPatience)
+      if let thread {
+        let start = Clock.monotonic()
+        thread.join(deadline: start + shutdownPatience.said)
+        if !over.withLock({ $0 }) {
+          log?("waiting for \(a.service) to take its shutdown line")
+          thread.join(deadline: start + shutdownPatience.last)
+          if !over.withLock({ $0 }) { log?("\(a.service) hasn't answered its shutdown line in \(shutdownPatience.last / 1_000_000_000) s: going on without it") }
+        }
+      }
       if !taken.withLock({ $0 }) { untaken.append(a.service) }
     }
     return untaken
@@ -1395,7 +1408,7 @@ public final class Launcher: @unchecked Sendable {
   /// Ends every service and the launcher's threads. First, each running
   /// service's `shutdown` line is written to its file, the last started
   /// first, while every service still runs (devmgr's stops the devices):
-  /// each on a thread of its own, waited for `shutdownPatience` at most.
+  /// each on a thread of its own, waited for as `shutdownPatience` says.
   public func stop() {
     locked { stopping = true }
     for name in announceShutdown() {
