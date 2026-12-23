@@ -37,7 +37,7 @@ What it offers is a sealed copy: nothing can change it once it is given, and a l
 The new copy runs from the next frame.
 Old copies are never unloaded, so a string or a function an old image left in the state still works.
 An image whose state hash isn't the block's is refused, and the old one runs on, unless it exports `hot_migrate(state, hash)`, which is given the block and the hash it holds and returns whether it took it.
-`loads`, `lastLoad` (from the change seen to the new code ready) and `refused` say how it went.
+`loads`, `lastLoad` (from the change seen to the new code ready), `refused` (why the last image was, nil if it was taken) and `refusals` (how many were) say how it went.
 
 A new image is written beside the old under another name and renamed over it, so the host never reads half a file: vx-reload(1) does that from the dev machine, through a cpu session.
 
