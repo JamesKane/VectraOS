@@ -1263,9 +1263,24 @@ of the Samsung (AbyssBSD, Plan R, the ESPs) and the whole of the Crucial
 - Its fs has no `--format`: it mounts the volume as it is, or says why it
   can't and leaves it alone.
 - `athanor-uefi-boot-volume` runs that image on QEMU disks laid out so.
-- It has not run on the board. Before it does, on FreeBSD: `gpart list
-  nda1` must show that GUID (`rawuuid`) on p7 and nowhere else, and `gpart
-  show nda1` a table without `CORRUPT`, or the driver writes nothing.
+- `esp-athanor-volumedry` is the same image with `show-partition` in the
+  record's place: its driver only reads, and says on the console which
+  partition and blocks it would write. It is to run first. Both images turn
+  the kernel's self-tests off (`athanor.selftest=0`): a debug kernel whose
+  userboot doesn't start would else run its harness, which resets the
+  Samsung's controller and reads that disk (it sends no write).
+- Neither has run on the board. Before one does, on FreeBSD: `gpart list`
+  must show that GUID (`rawuuid`) on the Samsung's `taisce` and nowhere
+  else, and `gpart show` a table without `CORRUPT`, or the driver writes
+  nothing. The blocks the dry image names must be that partition's in `gpart
+  show`: first, and first + size - 1. A copy of the volume before the first
+  write is the way back if anything goes wrong inside it.
+- The files the image boots from must have no `\croi\slot` or
+  `\croi\bootentry` beside them: the loader writes the one and deletes the
+  other, through the firmware, on the ESP it was started from.
+- Croi can still mount the volume afterwards: both have the same `fs/taisce`,
+  which writes format 7. A Croi from before 2026-10-30 reads only up to
+  format 5 or 6, and could not.
 
 ### Installed on the 990 PRO (V6g item 6), 2026-11-29
 

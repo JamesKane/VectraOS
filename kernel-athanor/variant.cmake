@@ -50,12 +50,17 @@ function(athanor_variant name kernel entries)
     DEPENDS vx ${VX} ${kernel} ${ATHANOR_USER_ELFS} ${_athanor_manifests} ${ARGN}
     COMMENT "Making the Athanor ${name}-test bootfs")
   set(esp ${CMAKE_BINARY_DIR}/esp-athanor-${name})
+  # ATHANOR_<NAME>_CMDLINE: a command line of its own, else every image's.
+  set(cmdline ${CMAKE_BINARY_DIR}/athanor-cmdline)
+  if(ATHANOR_${upper}_CMDLINE)
+    set(cmdline ${ATHANOR_${upper}_CMDLINE})
+  endif()
   add_custom_target(athanor-${name}-esp ${ATHANOR_VARIANT_ALL}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${esp}/EFI/BOOT ${esp}/croi
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_PROPERTY:loader-efi,CROI_EFI_FILE> ${esp}/EFI/BOOT/${CROI_EFI_BOOT_NAME}
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${kernel} ${esp}/croi/kernel.elf
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${bootfs} ${esp}/croi/bootfs.img
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_BINARY_DIR}/athanor-cmdline ${esp}/croi/cmdline
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${cmdline} ${esp}/croi/cmdline
     DEPENDS loader-efi ${kernel} ${bootfs})
   set(ATHANOR_${upper}_ESP ${esp} PARENT_SCOPE)
 endfunction()

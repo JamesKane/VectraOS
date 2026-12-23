@@ -63,7 +63,9 @@ extension State {
 enum VolumeUnlock {
   static let status = "/svc/fs/status", ctl = "/svc/fs/ctl"
   static let locked = "The disk is locked. Type its passphrase."
-  static let new = "The disk is new, and is to be encrypted. The passphrase typed now is the one that opens it."
+  static let new = "The disk is new, and is to be encrypted. Type a passphrase for it."
+  static let again = "Type the same passphrase again."
+  static let differ = "The two passphrases differ. Type one for the new disk, then the same again."
   static let checking = "Checking the passphrase."
   static let refused = "That passphrase doesn't open the disk. Type it again."
 
@@ -109,27 +111,42 @@ enum VolumeUnlock {
   static func starts(_ text: String, _ word: String) -> Bool { text.utf8.starts(with: word.utf8) }
   static func isLocked(_ text: String) -> Bool { starts(text, "volume locked") }
 
-  /// Asks until the volume is locked no longer, whoever unlocked it, or its fs has ended.
+  /// Asks until the volume is locked no longer, whoever unlocked it, or its fs has ended. A new volume's
+  /// passphrase is typed twice, and goes to fs once the two are the same.
   static func ask(_ state: State, _ ns: Namespace, new: Bool) {
     let question = new ? Self.new : locked
     state.askVolume(question, takes: true)
     print("radharc: the volume is locked: its passphrase is asked for on the screen")
     defer { state.endVolumeAsk() }
+    var new = new
+    var twice = NewSecret()
+    defer { twice.wipe() }
     var seen = state.volumeBell.read()
     while true {
       _ = try? state.volumeBell.wait(until: seen + 1, deadline: Clock.monotonic() + 250_000_000)
       seen = state.volumeBell.read()
       if state.lock.withLock({ state.volumeTyped }) {
         var line = state.lock.withLock { state.scene.takeVolumeSecret(after: "unlock ") }
-        state.askVolume(checking, takes: false)
-        let said = tell(ns, line)
-        SecretText.wipe(&line)
-        switch said {
-        case .taken: break
-        case .refused:
-          print("radharc: that passphrase doesn't open the volume")
-          state.askVolume(refused, takes: true)
-        case .failed: state.askVolume(question, takes: true)
+        switch new ? twice.typed(&line) : .same {
+        case .again:
+          print("radharc: the new volume's passphrase is asked for again, to compare")
+          state.askVolume(again, takes: true)
+        case .differ:
+          print("radharc: the two passphrases typed for the new volume differ")
+          state.askVolume(differ, takes: true)
+        case .same:
+          state.askVolume(checking, takes: false)
+          let said = tell(ns, line)
+          SecretText.wipe(&line)
+          switch said {
+          case .taken: break
+          case .refused:
+            // (A new volume refuses none: another has made it.)
+            new = false
+            print("radharc: that passphrase doesn't open the volume")
+            state.askVolume(refused, takes: true)
+          case .failed: state.askVolume(question, takes: true)
+          }
         }
       }
       guard let text = ns.readText(status), isLocked(text) else { return }

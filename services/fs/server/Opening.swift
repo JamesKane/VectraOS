@@ -6,7 +6,8 @@
 // --encrypt` is to make, becomes the new keybag's first slot. The same
 // passphrase is asked for on the console, as a boot's LUKS or geli asks:
 // read from kbdfs's cons with raw mode on, so nothing typed is shown, and
-// asked again until a slot takes it. Every service that mounts the volume
+// asked again until a slot takes it, and a new volume's asked for twice, to
+// compare. Every service that mounts the volume
 // waits meanwhile; the console, which none of them is, shows the prompt.
 // Each swarm slot's member is asked meanwhile too, through /net: the
 // slot's key and a blinded request, answered by a point that opens the
@@ -229,43 +230,81 @@ public final class Opening: @unchecked Sendable {
 
   /// Asks for the passphrase on the console until a slot takes one:
   /// written to and read from kbdfs's `cons`, with `consctl`'s raw mode on
-  /// while it asks. Backspace and ^U edit the line, which shows nothing.
+  /// while it asks. Backspace and ^U edit the line, which shows nothing. A
+  /// new volume's is typed twice, since a slip in one typed once would make
+  /// a volume nobody can open: until the two are the same, both are wiped
+  /// and it is asked for again.
   /// Run on a thread of its own; it ends once the volume is unlocked.
   public func prompt(cons: consuming Handle, consctl: consuming Handle) {
     var control = NodeIPC.NodeClient(channel: consctl)
     var input = NodeIPC.NodeClient(channel: cons)
     guard (try? control.write(offset: 0, Array("rawon".utf8))) != nil else { return }
     say("encrypted; its passphrase is asked for on the console")
-    var refused = false
+    var note = ""
+    var typed: [UInt8] = []
+    defer { Keybag.wipe(&typed) }
+    let new = keybag == nil
     while lock.withLock({ key == nil }) {
-      let ask = (refused ? "no slot takes that passphrase\n" : "") + "passphrase for \(device): "
-      _ = try? input.write(offset: 0, Array(ask.utf8))
-      var line: [UInt8] = []
-      reading: while true {
-        guard let bytes = try? input.read(offset: 0, max: 64), !bytes.isEmpty else { return }
-        for b in bytes {
-          switch b {
-          case 0x0A, 0x0D: break reading
-          case 0x08:  // a rune erased: its UTF-8 continuation bytes, then its first
-            while let last = line.last, last & 0xC0 == 0x80 { line.removeLast() }
-            if !line.isEmpty { line.removeLast() }
-          case 0x15: line = []
-          default: line.append(b)
-          }
+      let ask = note + (new ? "new " : "") + "passphrase for \(device): "
+      note = ""
+      guard var line = Self.line(&input, &typed, after: ask) else { return }
+      defer { Keybag.wipe(&line) }
+      if new && !line.isEmpty {
+        guard var second = Self.line(&input, &typed, after: "the same again: ") else { return }
+        defer { Keybag.wipe(&second) }
+        guard second == line else {
+          note = "the two differ\n"
+          say("two passphrases typed for a new volume that differ")
+          continue
         }
       }
-      _ = try? input.write(offset: 0, Array("\n".utf8))
-      defer { Keybag.wipe(&line) }
       do throws(NodeError) {
         try unlock(line)
         say("unlocked")
       } catch .denied {
-        refused = true
+        note = "no slot takes that passphrase\n"
         say("a passphrase no slot takes")
-      } catch {
-        refused = false
-      }
+      } catch {}
     }
     _ = consume control  // closed: raw mode off
+  }
+
+  /// Writes `ask`, then the next line typed, nil once cons ends. What was
+  /// read past the line stays in `typed`, for the next. The caller wipes both.
+  static func line(_ cons: inout NodeIPC.NodeClient, _ typed: inout [UInt8], after ask: String) -> [UInt8]? {
+    _ = try? cons.write(offset: 0, Array(ask.utf8))
+    var line: [UInt8] = []
+    line.reserveCapacity(1024)  // so that it doesn't move, and leave a copy, as it grows
+    while true {
+      if typed.isEmpty {
+        guard let bytes = try? cons.read(offset: 0, max: 64), !bytes.isEmpty else {
+          Keybag.wipe(&line)
+          return nil
+        }
+        typed = bytes
+      }
+      var used = 0, ended = false
+      while used < typed.count && !ended {
+        let b = typed[used]
+        used += 1
+        switch b {
+        case 0x0A, 0x0D: ended = true
+        case 0x08:  // a rune erased: its UTF-8 continuation bytes, then its first
+          while let last = line.last, last & 0xC0 == 0x80 { line.removeLast() }
+          if !line.isEmpty { line.removeLast() }
+        case 0x15:
+          Keybag.wipe(&line)
+          line.removeAll(keepingCapacity: true)
+        default: line.append(b)
+        }
+      }
+      let rest = Array(typed[used...])
+      Keybag.wipe(&typed)
+      typed = rest
+      if ended {
+        _ = try? cons.write(offset: 0, Array("\n".utf8))
+        return line
+      }
+    }
   }
 }

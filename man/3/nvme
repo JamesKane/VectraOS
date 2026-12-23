@@ -1,7 +1,7 @@
 page nvme 3
 summary the NVMe block driver
 src drivers/block/nvme/Main.swift drivers/block/lib/Program.swift drivers/block/nvme/lib/Writable.swift drivers/block/nvme/lib/Gate.swift drivers/block/nvme/lib/Controller.swift drivers/block/nvme/driver.manifest
-keys readonly read-only writable partition guid write-partition scratch serial disk block storage nvme ssd sd flush
+keys readonly read-only writable partition guid write-partition show-partition dry scratch serial disk block storage nvme ssd sd flush
 
 # DESCRIPTION
 
@@ -31,6 +31,8 @@ Its place is read once, as the driver binds, from a table with nothing wrong: bo
 Otherwise nothing of the disk may be written, and the driver says why: `nvme: <place>: no partition may be written:` and the reason.
 When one may, it says `nvme: <place>: of this disk only the partition <name> may be written, blocks <first> to <last>`.
 Only the image made for it has a record that names one, and the build of any other fails with such a record.
+With `show-partition` <GUID> in the record instead, passed on as `--show-partition=`<GUID>, the driver looks for the partition in the same way and writes nothing: it says `nvme: <place>: of this disk only the partition <name> would be written, blocks <first> to <last> of <size> bytes; nothing is`, or why none could be, or `it has not the partition that would be written; nothing is`.
+It wins if the record has both.
 The other is QEMU's scratch disk, wholly, in the build of the driver made for one test's image: the disk of a controller whose PCI vendor, on the function and in Identify, is QEMU's (1b36) and whose serial number is `athanor-scratch`.
 The build of any other image fails if it holds that driver.
 
