@@ -1149,6 +1149,13 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - **A PCI device's memory goes back only when the device has been reset** (c73b3887), or else when its next driver is ready. With the old order a test put another program's
     bytes on the disk. In round nx27; to be seen on the board before any write to its disk.
 
+- 2026-12-23, 10:35: **branch `athanor` is at 3f32c794**: a PCI device's memory goes back only after its reset, clean in the suites (68 and 60) and in the board's ordinary run.
+  Not yet seen on the board: a driver killed there.
+  - **Deletion, commit 1** (8e587ef6, on athanor-next, round nx28 running): 239 files, about 65,400 lines; the hardware facts that only they told are in the board's notebook.
+  - A release kernel's link now fails over self-tests or its size (312,136 bytes on arm64, 259,224 on amd64, of 819,200). The check against reference counting isn't on yet:
+    four stored closures (three of the watchdog's, one of the shortage line's) bring in `swift_release`.
+  - The design documents say the pool, attachments, quarantine and the kernel's layout as built (Athanor-workspace 66ce0e7, approved by the owner).
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
