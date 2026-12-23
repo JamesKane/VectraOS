@@ -1341,26 +1341,39 @@ the board.
   below.
 
 **What would surely stop the GPU's firmware** in a reset nobody ordered, for
-an experiment later (chinese-wall's panthor 11 §11.4.2 and §11.5, sky1-soc 02
-§2.1). The candidate is a pulse of `gpu_reset`, bit 6 of the 32-bit word at
-`0x16000400` in the S5 reset controller, active low:
+an experiment after the switch, on the owner's word (chinese-wall's panthor 11
+§11.5.1 to §11.5.3 and 03 §3.3, sky1-soc 02 §2.1). The candidate goes through
+the GPU's own registers (at `0x15010000`), each wait up to 100 ms:
 
-1. Read the word, clear bit 6, write it back, read it back. No other bit may
-   change: they are the resets of the DDR controller, the GIC and the
-   interconnect.
-2. Wait 20 us.
-3. Set bit 6 the same way, and read it back. Held, the line might stay so
+1. `MCU_CONTROL` (`0x700`) 0, and `MCU_STATUS` (`0x704`) polled for 0.
+2. `INT_CLEAR` (`0x24`) `0x100`, `GPU_CMD` (`0x30`) `0x101`, the soft reset,
+   and `INT_RAWSTAT` (`0x20`) polled for bit 8. The GPU shuts its bus ports
+   first, so no transaction is left hanging.
+3. Only then, if it is still wanted, a pulse of `gpu_reset`: bit 6 of the
+   32-bit word at `0x16000400` in the S5 reset controller, active low. Read
+   the word, clear bit 6, write it back, read it back; wait 20 us; set it the
+   same way. No other bit may change: they are the resets of the DDR
+   controller, the GIC and the interconnect. Held, the line might stay so
    through the reset.
 
-It touches no GPU register, so an unpowered GPU doesn't matter to it, and
-the controller is in the always-on domain. devmgr gives the same pulse at
-every power-up and quiesce, there after the halt. Not known: whether it is
-safe while the GPU has bus transactions under way, and that the MCU stays
-stopped after it. Through the GPU's own registers (at `0x15010000`) it is
-`MCU_CONTROL` (`0x700`) 0, `MCU_STATUS` (`0x704`) polled for 0, `INT_CLEAR`
-(`0x24`) `0x100`, `GPU_CMD` (`0x30`) `0x101`, and `INT_RAWSTAT` (`0x20`) polled
-for bit 8, up to 100 ms each; with the GPU's power off the first of these is
-an SError.
+With the GPU's power off, the first of these is an SError.
+
+**The pulse alone is unproven.** It touches no GPU register, so it would do
+for an unpowered GPU, but no source says whether the line may be asserted
+while the GPU has bus transactions under way, or whether the interconnect or
+the memory then still answers; that the soft reset is safe says nothing of
+the line. Nor does any say what the MCU does after it. If the soft reset
+doesn't complete, nothing shows that the line is safer than a hard reset.
+
+**The experiment**, as the spec words it (§11.5.2): enable the MCU, stop it or
+not, pulse the line, set `PGCTRL` (the RCSU's `0x218`, bit 0), read
+`MCU_CONTROL` and `MCU_STATUS` (0 is disabled), and read them again some
+milliseconds later. First with the MCU stopped and the GPU soft reset; the
+run with the MCU left running can hang the board, and needs somebody at its
+power.
+
+devmgr pulses the line at every power-up, at a quiesce after the halt, and
+where mali has ended by itself, which can be with the GPU at work.
 
 ### What Athanor may write, 2026-12-23
 
@@ -1387,7 +1400,7 @@ of the Samsung (AbyssBSD, Plan R, the ESPs) and the whole of the Crucial
   the GUID by disk.
 - Both images end by themselves (volume-run(8)): `esp-athanor-volumedry`'s
   command line names the step `dry`; `esp-athanor-volume`'s names none until
-  `kernel-athanor/tools/volume-step.sh` makes a copy with `count` or `files`.
+  `kernel-athanor/tools/volume-step.sh` makes a copy with `open` or `files`.
   They restart as `reboot` does: fs commits, devmgr quiets the disks, and
   FreeBSD, first in BootOrder, comes back. A kernel whose watchdog is left to
   run out (`limitpatch`) is not for a run that may write: its reset is a power
@@ -1408,10 +1421,17 @@ of the Samsung (AbyssBSD, Plan R, the ESPs) and the whole of the Crucial
      one SHA-256 of the Samsung outside the volume (its first 345601 MiB, and
      from MiB 411137 on). It is put back with
      `dd ibs=64k obs=1m conv=fsync of=` that partition, on the owner's word.
-  4. `count`: the mount, the check, and the launcher's one write, `boot <n> of
-     the volume`. The hash of the rest of the Samsung is what it was, and `vx
-     fsck` on a new copy of the volume passes.
-  5. `files`, two boots, judged the same way; then Croi, and the owner looks.
+  4. `open`: the mount and the check, by the image that may write. It writes
+     no file. The partition's SHA-256 is still the backup's, and the hash of the
+     rest of the Samsung is what it was.
+  5. `files`, two boots: the first writes. This volume's change journal has
+     333,837 records, 268,301 more than fs keeps, and each commit that writes
+     a change drops 4096 of them. The hash of the rest of the Samsung is
+     what it was, and `vx fsck` on a new copy of the volume passes; then Croi,
+     and the owner looks.
+  The image has no desktop, no apps of the volume and no records of the
+  launcher's, so `/data/volume-run` is all that is made on it, and all of that
+  is removed again.
 - Neither has run on the board. Before one does, on FreeBSD: `gpart list`
   must show that GUID (`rawuuid`) on the Samsung's `taisce` and nowhere
   else, and `gpart show` a table without `CORRUPT`, or the driver writes

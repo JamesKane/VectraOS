@@ -13,6 +13,8 @@ It reads every manifest in the boot image's `etc/manifests/` and checks them aga
 It then starts each service in a domain of its own, a service after the services it mounts have answered on their trees.
 An app (a manifest's `app`) is not started with the others: `ctl`'s `start` starts it.
 
+In an image whose boot image has `etc/launcher/no-records`, the launcher writes nothing of its own on the volume: the boot isn't counted, and crash records (crash(6)) are only in its `crash` node.
+
 While fs(4)'s volume is locked the launch goes on without it: every service is started, those that mount `/data` wait at their first use of it, and the crash records and the volume's apps are taken up once it is unlocked.
 
 In an image whose boot image has `etc/launcher/apps`, apps can be installed on fs(4)'s volume: `apps/<name>/manifest`, a manifest (manifest(6)) whose `service` is `<name>` and which has `app`, and the program it names, `apps/<name>/bin/<program>`.

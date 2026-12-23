@@ -36,14 +36,14 @@ extension FsService {
     let words = Self.words(line)
     let request: ControlRequest
     if words == [Array("sync".utf8)] {
-      // Waits for the commit, so a write that returns says it is on the disk;
-      // one that failed is the write's error.
+      // Waits until the commit has ended, however long that takes, so a write
+      // that returns says it is on the disk; one that failed is the write's error.
       let ticket: SyncTicket
       do throws(Status) { ticket = try SyncTicket() } catch { throw .io }
       lock.withLock { requests.append(.sync(ticket)) }
       requestBell.ring()
       do throws(Status) {
-        try ticket.done.wait(deadline: Clock.monotonic() + Self.syncPatience)
+        try ticket.done.wait()
       } catch {
         throw .io
       }
@@ -77,6 +77,12 @@ extension FsService {
     }
     lock.withLock { requests.append(request) }
     requestBell.ring()
+  }
+
+  /// A `ctl` line with no volume served: `sync` has nothing to write, so
+  /// all there is is on the disk; nothing else can be done.
+  public static func controlWithoutVolume(_ line: String) throws(NodeError) {
+    guard words(line) == [Array("sync".utf8)] else { throw .unsupported }
   }
 
   static func words(_ line: String) -> [[UInt8]] {

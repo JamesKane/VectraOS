@@ -33,11 +33,13 @@ func run(_ started: Startup) throws(Status) -> UInt64 {
   // A cpu image's: programs pushed to the volume run before the boot image's.
   let push = launcher.file("etc/launcher/push").map { Push($0, launcher: launcher) }
   if let push { launcher.pushed = { name in push.program(name) } }
+  // An image for a volume that is someone else's to change says that nothing is to be written there: this boot isn't counted, its crash records stay here.
+  let records = launcher.file("etc/launcher/no-records") == nil
   launcher.readied = { name in
     guard launcher.exports(name) else { return }
     say("\(name) answers")
     // Before what mounts /data starts, unless the volume is locked.
-    if NodeIPC.same(name, "fs") { launcher.whenOpen(name, "volume") { launcher.keepCrashes(on: name, at: "volume") } }
+    if records, NodeIPC.same(name, "fs") { launcher.whenOpen(name, "volume") { launcher.keepCrashes(on: name, at: "volume") } }
     if let push, NodeIPC.same(name, push.service) { launcher.whenOpen(name, "volume") { push.made() } }
   }
   // Apps installed on the volume, in an image that says where they are.

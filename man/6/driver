@@ -83,7 +83,7 @@ One that ends by itself with 0, as where it finds no device, says by it that its
 : `power-up`
   `power-up graph`: devmgr turns its device on before it starts the driver, in the order its links give: the SCMI power domains of `_DSD`'s `power-domains`, then its clocks (`CLKT`), then its power resources (`_PR0` and `_DSD`'s `power-supply`), then its resets released (`RSTL`).
   Each step goes through what owns it: the SCMI agent (scmi(3)), devmgr's own AML, the reset controller's driver (sky1-reset(3)).
-  The driver starts with its device on; once its host has ended, devmgr pulses the device's resets, which stops it.
+  The driver starts with its device on; once its host has ended, devmgr pulses the device's resets, which stops it; one with `own-mmu` isn't taken to have stopped by that, and its memory is kept until its next host is ready.
   A device whose record has no such line is left as firmware left it, and its driver turns on what it needs.
 : `power-clocks`
   `power-clocks NAME...`: of the device's clocks, turn on only these, by the names its `CLKT` gives; all of them where the record has none.

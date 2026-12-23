@@ -62,7 +62,6 @@ public final class FsService: @unchecked Sendable {
   /// (Control.swift).
   var requests: [ControlRequest] = []
   let requestBell: NodeBell
-  static let syncPatience: Int64 = 4_000_000_000
   /// An encrypted volume's key, which a new slot wraps; nil for a plain one.
   let volumeKey: VolumeKey?
   static let residentEvery: Int64 = 1_000_000_000
