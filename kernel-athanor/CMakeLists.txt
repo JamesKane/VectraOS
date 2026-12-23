@@ -43,14 +43,20 @@ endif()
 # started from an ESP by the UEFI loader under edk2, as on the Orange Pi 6 Plus. The ESP holds the loader and the kernel only.
 set(ATHANOR_BOARD_ELF ${CMAKE_BINARY_DIR}/athanor-board/athanor.elf)
 set(ATHANOR_KERNEL_ENV)
+set(ATHANOR_KERNEL_CHECKS                          # every kernel: nothing in it counts references
+    COMMAND ${CMAKE_COMMAND} -DNM=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-nm -DIMAGE=${ATHANOR_BOARD_ELF} -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoArc.cmake)
 if(NOT CROI_DEBUG)                                  # the release build (D209): the self-tests and the harness are not in the kernel
   set(ATHANOR_KERNEL_ENV KERNEL_SDEFS=-DATHANOR_RELEASE)
+  list(APPEND ATHANOR_KERNEL_CHECKS
+      COMMAND ${CMAKE_COMMAND} -DNM=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-nm -DIMAGE=${ATHANOR_BOARD_ELF} -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoSelfTests.cmake
+      COMMAND ${CMAKE_COMMAND} -DOBJCOPY=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-objcopy -DIMAGE=${ATHANOR_BOARD_ELF} -DARCH=${CROI_ARCH} -P ${PROJECT_SOURCE_DIR}/cmake/CheckKernelSize.cmake)
 endif()
 add_custom_command(OUTPUT ${ATHANOR_BOARD_ELF}
   COMMAND ${CMAKE_COMMAND} -E env ${ATHANOR_KERNEL_ENV}
           ATHANOR_TOOLCHAIN_BIN=${CROI_TOOLCHAIN_DIR}/usr/bin ATHANOR_OUT=${CMAKE_BINARY_DIR}/athanor-board
           ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh --board
-  DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh
+  ${ATHANOR_KERNEL_CHECKS}
+  DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh ${PROJECT_SOURCE_DIR}/cmake/CheckNoArc.cmake ${PROJECT_SOURCE_DIR}/cmake/CheckNoSelfTests.cmake ${PROJECT_SOURCE_DIR}/cmake/CheckKernelSize.cmake
   COMMENT "Building the Athanor kernel for the board's layout")
 # A program's sources are what tools/build-user.sh says it used (its depfile); the modules they share are compiled once, in user-cache.
 set(ATHANOR_USER_PROGRAMS userboot hello crash floor status nodecat echod echocall echocount nodesrv nodeget hwprobe conformance smpstress callbench fbprobe pageuser gfxprobe dispatchtest inputprobe launcher flaky plumbprobe logprobe)
@@ -370,12 +376,18 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
   set_tests_properties(athanor-uefi-boot-apps PROPERTIES ENVIRONMENT "ATHANOR_BOOT_SECONDS=60;ATHANOR_VX=${VX};ATHANOR_LINK_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/link-fixture;ATHANOR_LINK_CMD=start about")
 endif()
 
+# The link's check for self-tests must be able to fail: a debug kernel holds them.
+if(CROI_DEBUG)
+  add_test(NAME athanor-selftests-control
+           COMMAND ${CMAKE_COMMAND} -DNM=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-nm -DIMAGE=${ATHANOR_BOARD_ELF} -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoSelfTests.cmake)
+  set_tests_properties(athanor-selftests-control PROPERTIES PASS_REGULAR_EXPRESSION "holds self-tests: ")
+endif()
+
 # The release build (D209, the -release presets): the kernel without the self-tests, and the one boot its tree judges.
 if(NOT CROI_DEBUG)
   add_custom_target(esp-release ALL DEPENDS athanor-esp)
-  find_program(ATHANOR_NM llvm-nm HINTS ${CROI_TOOLCHAIN_DIR}/usr/bin NO_DEFAULT_PATH)
   add_test(NAME boot-release
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-release.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${ATHANOR_BOARD_ELF} ${ATHANOR_NM})
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-release.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
   set_tests_properties(boot-release PROPERTIES ENVIRONMENT "ATHANOR_BOOT_SECONDS=100" TIMEOUT 150)
 endif()
 

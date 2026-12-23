@@ -12,7 +12,8 @@
 // and walks PCI over the MCFG's ECAM (pci/), reading only buses it decodes.
 // A PCI function's host gets a lease of its own, with windows on its
 // configuration space and BARs, its stream and its interrupt, which is
-// severed when the host ends, the device quieted first (pci/BusManager.swift).
+// severed when the host ends; then the function is stopped
+// (pci/FunctionStop.swift).
 //
 // An ACPI device's host gets windows on its registers and a line on each of its
 // interrupts, and its Stream if its record says what its DMA reaches
@@ -140,15 +141,16 @@ final class HostBroker: DeviceBroker, @unchecked Sendable {
   var devices: [(service: String, function: PCIFunction, dmaBits: UInt32)] = []
   /// The platform devices, by their hosts' services.
   var platform: [(service: String, device: Device.ACPIDevice, driver: DriverManifest)] = []
-  var out: [(id: UInt64, grant: DeviceGrant)] = []
-  var given: [(id: UInt64, service: String, grant: PlatformGrant)] = []
-  /// The Streams of platform hosts that have ended. Read by `status` too.
+  var given: [(id: UInt64, service: String, grant: DeviceGrant)] = []
+  /// The Streams of hosts that have ended. Read by `status` too.
   let kept = Locked(KeptStreams())
   var last: UInt64 = 0
   /// What tells the hosts to stop their devices.
   let notices = Notices()
-  /// Resets a service's device, or cuts its power: whether it has stopped.
+  /// Resets a service's platform device, or cuts its power: whether it has stopped.
   var stop: ((String) -> Bool)?
+  /// Whether a service that has answered says it works: its `status` has no `FAILED`.
+  var sound: ((String) -> Bool)?
 
   init(_ bus: BusManager, routes: [InterruptRoute]) {
     self.bus = bus
@@ -174,7 +176,7 @@ final class HostBroker: DeviceBroker, @unchecked Sendable {
     for d in devices where same(d.service, service) {
       let g = try bus.grant(functions: [d.function], route: { self.route($0) }, dmaBits: d.dmaBits, to: domain.raw, into: &block)
       last += 1
-      out.append((last, g))
+      given.append((last, service, g))
       notices.add(last, service, to: domain.raw, into: &block)
       return DeviceGranted(id: last)
     }
@@ -222,29 +224,33 @@ final class HostBroker: DeviceBroker, @unchecked Sendable {
 
   /// `service`'s host has answered, its device quieted first (driver(6)):
   /// what earlier hosts left attached is let go.
+  /// Unless it says it failed: then its device may not have been quieted.
   func ready(_ service: String) {
+    guard kept.withLock({ $0.count(service) }) > 0 else { return }
+    guard sound?(service) ?? false else {
+      print("devmgr: \(service): ready, but not well: an ended host's memory is still kept")
+      return
+    }
     let leases = kept.withLock { $0.ready(service) }
     for lease in leases { _ = bus.endStream(lease) }
-    if !leases.isEmpty { print("devmgr: \(service): ready; an ended host's memory is let go") }
+    print("devmgr: \(service): ready; an ended host's memory is let go")
   }
 
   override func end(_ granted: DeviceGranted) -> Bool {
     notices.remove(granted.id)
-    if let i = given.firstIndex(where: { $0.id == granted.id }) {
-      var g = given.remove(at: i)
-      // The registers first: from here nothing of the host reaches the
-      // device, whose reset, if devmgr can give one, is then the last word.
-      let clear = bus.endWindows(&g.grant)
-      guard g.grant.stream != 0 else { return clear }
-      // As the machine stops the resets come later, all together (Quiesce.swift).
-      if notices.stopping.withLock({ $0 }) { return clear }
-      let stopped = stop?(g.service) ?? false
-      for lease in kept.withLock({ $0.ended(g.service, lease: g.grant.stream, stopped: stopped) }) { _ = bus.endStream(lease) }
-      if !stopped { print("devmgr: \(g.service): ended; the memory its device may write is kept until its next host is ready") }
-      return clear
-    }
-    guard let i = out.firstIndex(where: { $0.id == granted.id }) else { return true }
-    return bus.end(out.remove(at: i).grant)
+    guard let i = given.firstIndex(where: { $0.id == granted.id }) else { return true }
+    var g = given.remove(at: i)
+    // The registers first: from here nothing of the host reaches the
+    // device, whose reset, if devmgr can give one, is then the last word.
+    let clear = bus.endWindows(&g.grant)
+    // As the machine stops the resets come later, all together (Quiesce.swift).
+    let stopping = notices.stopping.withLock { $0 }
+    if stopping { bus.silence(g.grant) }
+    guard g.grant.stream != 0, !stopping else { return clear }
+    let (stopped, said) = g.grant.functions.isEmpty ? (stop?(g.service) ?? false, "") : bus.stop(g.grant)
+    for lease in kept.withLock({ $0.ended(g.service, lease: g.grant.stream, stopped: stopped) }) { _ = bus.endStream(lease) }
+    print("devmgr: \(g.service): ended; " + (stopped ? "its device was reset" : "the memory its device may use is kept until its next host is ready") + said)
+    return clear
   }
 }
 
@@ -346,6 +352,10 @@ final class Answers: @unchecked Sendable {
     launcher.log = { if !broker.notices.stopping.withLock({ $0 }) { print("devmgr: " + $0) } }
     // The drivers' levels (croi.log=), which the launcher that started this one handed on.
     launcher.logSpecs = LogSpec.specs(in: Startup.current.environment)
+    broker.sound = { service in
+      guard var tree = try? launcher.open(service), let status = try? tree.readText("status") else { return false }
+      return !DriverManifest.failed(status)
+    }
     launcher.readied = { broker.ready($0) }
     findings.lock.withLock { findings.launched = { launcher.state(of: $0) } }
     tree.text("about", read: { DriverManifest.hostsAbout(launcher.about) })
@@ -361,8 +371,9 @@ final class Answers: @unchecked Sendable {
     // An input driver pushes its keys to kbdfs and its pointer's records to
     // the mouse service (D83): its own capability to each.
     let namespace = try? Namespace(start)
+    let units = displayPairs(found)
     launcher.extraStartup = { service, startup in
-      for e in found {
+      for (i, e) in found.enumerated() {
         guard let s = e.service, same(s, service), let d = e.driver else { continue }
         // The SCMI agent's tree, for a device with clocks or power of its.
         if e.device.acpi?.usesSCMI == true, let scmi = power.agent.withLock({ $0 }), !same(scmi, service) {
@@ -371,7 +382,27 @@ final class Answers: @unchecked Sendable {
           }
         }
         firmware.give(service, d, startup)
-        if let path = e.device.acpi?.path { acpiFiles.give(service, path, startup) }
+        let provider = { @Sendable (path: String) -> String? in providerOf(found, path).flatMap { found[$0].service } }
+        if let d = e.device.acpi { acpiFiles.give(service, d, startup, provider: provider) }
+        // Its providers' trees (Links.swift), each started before it; a display engine's transmitter's; and a transmitter's engine's
+        // files, as its registers can be read only while the engine is on.
+        func reach(_ other: String, _ at: String) {
+          do throws(LaunchError) { try launcher.mount(other, [], into: startup, at: at, for: service) } catch {
+            print("devmgr: \(service): no \(at): \(error.description)")
+          }
+        }
+        var mounted: [String] = []
+        for l in e.device.acpi?.links ?? [] {
+          guard let p = provider(l.provider), !same(p, service), !mounted.contains(where: { same($0, p) }) else { continue }
+          mounted.append(p)
+          reach(p, "/dev/provider/" + p)
+        }
+        for u in units {
+          if u.engine == i, let link = found[u.link].service { reach(link, "/dev/link") }
+          if u.link == i, let engine = found[u.engine].service, let d = found[u.engine].device.acpi {
+            acpiFiles.give(engine, d, startup, at: "/dev/engine", provider: provider)
+          }
+        }
         guard same(d.deviceClass, "input") || same(d.deviceClass, "usb") else { return }
         if let kbin = try? namespace?.connect("/dev/kbin") { startup.mount(kbin, at: "/dev/kbin") }
         if let mousein = try? namespace?.connect("/dev/mousein") { startup.mount(mousein, at: "/dev/mousein") }
@@ -567,13 +598,32 @@ final class Answers: @unchecked Sendable {
     return nil
   }
 
+  /// Each display engine with a driver and its transmitter with one, by their places in `entries`.
+  static func displayPairs(_ entries: [Entry]) -> [(engine: Int, link: Int)] {
+    func bases(_ of: String) -> (at: [Int], base: [UInt64]) {
+      var out: (at: [Int], base: [UInt64]) = ([], [])
+      for (i, e) in entries.enumerated() {
+        guard let d = e.device.acpi, let c = e.driver?.deviceClass, same(c, of) else { continue }
+        out.at.append(i)
+        out.base.append(PlatformTables.firstBase(d) ?? 0)
+      }
+      return out
+    }
+    let engines = bases("display"), links = bases("link")
+    var out: [(engine: Int, link: Int)] = []
+    for p in PlatformTables.pairs(engines: engines.base, links: links.base) { out.append((engines.at[p.engine], links.at[p.link])) }
+    return out
+  }
+
   /// The entries with drivers in the order to start them, PCI's first, each
-  /// platform device's after those its links name and after the SCMI agent
-  /// if it uses that; and, for each, the places of those it waits for.
+  /// platform device's after those its links name, after the SCMI agent
+  /// if it uses that, and a display engine's after its transmitter's; and,
+  /// for each, the places of those it waits for.
   static func bindOrder(_ entries: [Entry]) -> (order: [Entry], waits: [[Int]]) {
     var chosen: [Int] = []
     for i in entries.indices where entries[i].driver != nil { chosen.append(i) }
     var needs: [[Int]] = []
+    let units = displayPairs(entries)
     for i in chosen {
       var on: [Int] = []
       if let d = entries[i].device.acpi {
@@ -584,6 +634,7 @@ final class Answers: @unchecked Sendable {
           }
         }
       }
+      for u in units where u.engine == i { if let k = chosen.firstIndex(of: u.link), !on.contains(k) { on.append(k) } }
       needs.append(on)
     }
     let order = Links.order(needs)

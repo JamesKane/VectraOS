@@ -23,6 +23,7 @@ From the top:
   Find… (tracker(4)'s query window, through the plumber's `tracker/find`), Drawer (notices(4)'s drawer, opened or closed through its `ctl`, where the image has notices), Lock (radharc(4)'s lock screen, through `/svc/windows/ctl`), the Recent documents, folders and applications (settings(2)'s `Recent`), each a submenu, the launcher's apps to start, by name, and Preferences, a submenu of the preference apps, then, below a rule, Restart and Shut down.
   Restart and Shut down ask the machine through the launcher's `machine` tree (launcher(8), reboot(8)): the services are told and given time to end, fs's volume is committed, the devices are quiesced, and the machine resets or powers off.
   An app is a manifest's `app` (manifest(6)), bootfs's or one installed on the volume (launcher(8)), listed in `/svc/launcher/apps` and started by writing `start <service>` to `/svc/launcher/ctl`, with no arguments.
+  A read of `/svc/launcher/apps` that fails leaves the apps read last in the menu, and is said once in the system log.
   An app whose manifest says `test` (a test or a benchmark) is not in the menu, but the launcher starts it when asked.
   An app of the volume the launcher refused as built for another system (launcher(8): its `apps` line says `rebuild`) is listed as `<name> (rebuild needed)`, dimmed, and starts nothing: it is built again and installed again with `vx install`.
 : The tray

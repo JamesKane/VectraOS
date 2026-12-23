@@ -120,3 +120,16 @@ faulter:
 7:  b       7b
 .ltorg
 thr_blob_end:
+
+// Where it is, for the test: with it here, a kernel whose tests are off links none of this file.
+.section .text
+.globl arch_thr_blob_start
+arch_thr_blob_start:
+    adrp    x0, thr_blob_start
+    add     x0, x0, :lo12:thr_blob_start
+    ret
+.globl arch_thr_blob_end
+arch_thr_blob_end:
+    adrp    x0, thr_blob_end
+    add     x0, x0, :lo12:thr_blob_end
+    ret

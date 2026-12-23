@@ -39,4 +39,9 @@ import Testing
     #expect(k.ready("a").isEmpty)
     #expect(k.ended("b", lease: 4, stopped: true) == [2, 4])  // a stop at last: the earlier ones' too
   }
+
+  @Test func aStatusSaysThatItsDriverFailed() {
+    #expect(DriverManifest.failed("FAILED: status 5\n") && DriverManifest.failed("mac 1\nedu 1.0 FFAILED\n"))
+    #expect(!DriverManifest.failed("requests 3 failures 0\nFAIL ED\n") && !DriverManifest.failed("") && !DriverManifest.failed("FAILE"))
+  }
 }

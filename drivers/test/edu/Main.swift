@@ -79,6 +79,13 @@ enum EduDMA {
       }
       findings.append(pin.msix ? "MSI 100 taken" : "irq \(try device.interruptNumber()) 100 taken")
 
+      // It has no reset: a transfer an earlier instance began is waited for,
+      // into memory that is kept until this one answers (driver(6)).
+      let over = Clock.monotonic() + 1_000_000_000
+      while regs.load64(EduDMA.command) & EduDMA.start != 0 {
+        guard Clock.monotonic() < over else { throw .timedOut }
+      }
+
       // DMA: 4 KiB to the device and back.
       guard let bti = device.takeBTI() else { throw .notFound }
       let pinned = PinnedMemory(bti: bti)

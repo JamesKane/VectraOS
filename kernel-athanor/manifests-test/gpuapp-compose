@@ -3,6 +3,8 @@ service base-test
 program gpuapp
 arg compose-test
 arg 600
+arg menutest
+arg 180
 arg gpuwindow
 arg 240
 mount /dev devmgr/dev

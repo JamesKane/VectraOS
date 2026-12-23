@@ -225,8 +225,21 @@ final class NativeHost: DeskbarHost {
     say("drawer")
   }
 
+  /// The last read of the apps failed.
+  var appsFailed = false
+
   func readApps() {
-    guard var f = try? ns.open("/svc/launcher/apps"), let text = try? f.readText() else { return }
+    let text: String
+    do throws(NamespaceError) {
+      var f = try ns.open("/svc/launcher/apps")
+      do throws(NodeIPC.NodeClient.Failure) { text = try f.readText() } catch { throw NamespaceError(error) }
+    } catch {
+      // The apps read last stay. (Said once, until a read is answered.)
+      if !appsFailed { Log.error("deskbar: can't read /svc/launcher/apps: " + error.text) }
+      appsFailed = true
+      return
+    }
+    appsFailed = false
     bar.apps = AppEntry.parse(text)
     readIcons()
   }
@@ -478,6 +491,7 @@ final class NativeHost: DeskbarHost {
       })
       if (try? tree.serve(export)) != nil { _ = try? Thread.spawn { dispatcher.run() }.release() }
     }
+    if host.testing { session.popupTrace = { host.say("popup: " + $0) } }
     session.beforeFrame = { _ in host.refresh() }
     // (A wake that draws nothing still counts in `status`.)
     session.onWake = { host.report() }

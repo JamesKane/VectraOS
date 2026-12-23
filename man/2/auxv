@@ -1,7 +1,7 @@
 page auxv 2
 summary the CPU's features beyond the arch's baseline: getauxval, elf_aux_info and the topology page
 names auxv getauxval elf_aux_info td_cpu_tier td_cpu_features td_cpu_vector_bytes
-src system/libc/include/sys/auxv.h system/sys/floor/Posix.swift system/sys/floor/Start.swift system/sys/floor/include/td_floor.h kernel/include/shared.h kernel/Kernel/Sched/ExtendedState.swift
+src system/libc/include/sys/auxv.h system/sys/floor/Posix.swift system/sys/floor/Start.swift system/sys/floor/include/td_floor.h kernel/include/shared.h
 keys cpu features hwcap tier simd avx2 avx512 sve neon vector baseline cpuid auxiliary vector
 lang c
 

@@ -34,6 +34,22 @@ if(ATHANOR_QEMU)
   set_tests_properties(athanor-uefi-boot-compose PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=180;ATHANOR_GPU=2d")
 endif()
 
+# Deskbar's menu in an image of its own, opened and closed again and again, its rows looked for in what Radharc composed (user/test/swift/MenuTest.swift):
+# `check-venus.sh ... menutest` runs it on a GPU that renders, the ctest on the CPU's renderer.
+croi_user_program(${_programs}/menutest PIE SYS IPC SWIFT ${_repo}/user/test/swift/MenuTest.swift ${_repo}/user/test/swift/BoardGPU.swift ${_repo}/drivers/gpu/mali/lib/Farewell.swift ${_repo}/shell/deskbar/tests/native/Menu.swift)
+set(_menu_entries ${ATHANOR_COMPOSE_ENTRIES})
+list(FILTER _menu_entries EXCLUDE REGEX "^etc/manifests/compose-test[.]manifest=")
+list(APPEND _menu_entries bin/menutest=${_programs}/menutest etc/manifests/menutest.manifest=${_manifests}/menutest-alone
+     etc/manifests/deskbar.manifest=${_manifests}/deskbar-board etc/manifests/notices.manifest=${_repo}/shell/notices/notices.manifest)
+athanor_variant(menu ${ATHANOR_KERNEL_IMAGE} "${_menu_entries}" ${_programs}/menutest ${_manifests}/menutest-alone ${_manifests}/deskbar-board
+                ${_repo}/shell/notices/notices.manifest)
+if(ATHANOR_QEMU)
+  add_test(NAME athanor-uefi-boot-menu
+           COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_MENU_ESP} ${CROI_EDK2_DIR} 4 "^menutest: on renderer cpu "
+                   "^menutest: passed \\([1-9][0-9]* checks\\)$" "^athanor: launcher: menutest ended with 0$")
+  set_tests_properties(athanor-uefi-boot-menu PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=180;ATHANOR_GPU=2d")
+endif()
+
 # The gpuprobe variant, for the Sky1's board: the reboot image with the Mali GPU's driver (mali(3)) and no firmware for it, so devmgr powers the GPU
 # up, the driver reads what it is and stops there, and the machine reboots (user/test/swift/GPUProbe.swift). No other image has the driver.
 if(CROI_ARCH STREQUAL "arm64")
@@ -103,6 +119,7 @@ if(CROI_ARCH STREQUAL "arm64")
   endforeach()
   list(APPEND _gpucompose_entries bin/mali=${_programs}/mali bin/gpuapp=${_programs}/gpuapp
        etc/manifests/base-test.manifest=${_manifests}/gpuapp-compose etc/manifests/compose-test.manifest=${_manifests}/compose-test-board ${_blob_entry}
+       bin/menutest=${_programs}/menutest etc/manifests/menutest.manifest=${_manifests}/menutest
        bin/gpuwindow=${_programs}/gpuwindow etc/manifests/gpuwindow.manifest=${_manifests}/gpuwindow
        etc/manifests/deskbar.manifest=${_manifests}/deskbar-board etc/manifests/terminal.manifest=${_manifests}/terminal-board
        etc/manifests/notices.manifest=${_repo}/shell/notices/notices.manifest)
@@ -118,10 +135,30 @@ if(CROI_ARCH STREQUAL "arm64")
       set(_index ${_linlon_index})
     endif()
     athanor_variant(${_v} ${ATHANOR_KERNEL_IMAGE} "${_gpucompose_entries};etc/drivers=${_index}" ${_index} ${_programs}/mali ${_programs}/gpuapp ${_programs}/compose-test
-                  ${_programs}/gpuwindow ${_manifests}/gpuapp-compose ${_manifests}/compose-test-board ${_manifests}/gpuwindow
+                  ${_programs}/gpuwindow ${_programs}/menutest ${_manifests}/menutest ${_manifests}/gpuapp-compose ${_manifests}/compose-test-board ${_manifests}/gpuwindow
                   ${_manifests}/deskbar-board ${_manifests}/terminal-board ${_repo}/shell/notices/notices.manifest ${_blob})
   endforeach()
+  # The gpumenu variant: gpucompose's desktop without compose-test, for Deskbar's menu alone.
+  set(_gpumenu_entries ${_gpucompose_entries})
+  list(FILTER _gpumenu_entries EXCLUDE REGEX "^etc/manifests/base-test[.]manifest=")
+  athanor_variant(gpumenu ${ATHANOR_KERNEL_IMAGE} "${_gpumenu_entries};etc/manifests/base-test.manifest=${_manifests}/gpuapp-menu;etc/drivers=${_mali_index}"
+                  ${_mali_index} ${_programs}/mali ${_programs}/gpuapp ${_programs}/gpuwindow ${_programs}/menutest ${_manifests}/menutest ${_manifests}/gpuapp-menu
+                  ${_manifests}/gpuwindow ${_manifests}/deskbar-board ${_manifests}/terminal-board ${_repo}/shell/notices/notices.manifest ${_blob})
+  # The gpumode variant: gpudisplay's desktop with dptx(3) too, so linlon(3) has the monitor's modes and Radharc sets the preferred one as it
+  # starts. A minute of gpuwindow's window and a reboot, which gives firmware's mode back whatever the screen shows.
+  set(_dptx_index ${CMAKE_BINARY_DIR}/athanor-drivers-dptx)
+  add_custom_command(OUTPUT ${_dptx_index}
+    COMMAND ${CMAKE_COMMAND} -E cat ${_linlon_index} ${_repo}/drivers/display/dptx/driver.manifest > ${_dptx_index}
+    DEPENDS ${_linlon_index} ${_repo}/drivers/display/dptx/driver.manifest)
+  set(_gpumode_entries ${_gpucompose_entries})
+  list(FILTER _gpumode_entries EXCLUDE REGEX "^etc/manifests/(base-test|gpuwindow|menutest|compose-test)[.]manifest=")
+  athanor_variant(gpumode ${ATHANOR_KERNEL_IMAGE} "${_gpumode_entries};etc/manifests/base-test.manifest=${_manifests}/gpuapp-mode;etc/manifests/gpuwindow.manifest=${_manifests}/gpuwindow-minute;etc/drivers=${_dptx_index}"
+                  ${_dptx_index} ${_programs}/mali ${_programs}/gpuapp ${_programs}/gpuwindow ${_programs}/dptx ${_programs}/linlon ${_manifests}/gpuapp-mode
+                  ${_manifests}/gpuwindow-minute ${_manifests}/deskbar-board ${_manifests}/terminal-board ${_repo}/shell/notices/notices.manifest ${_blob})
   if(ATHANOR_QEMU)
+    add_test(NAME athanor-uefi-boot-gpumode
+             COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_GPUMODE_ESP} ${CROI_EDK2_DIR} 4 "^gpuapp: desktop: deskbar, terminal and notices run$" "^gpuapp: gpuwindow: exited 1 ")
+    set_tests_properties(athanor-uefi-boot-gpumode PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=180;ATHANOR_GPU=2d")
     add_test(NAME athanor-uefi-boot-gpufirmware
              COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_GPUFIRMWARE_ESP} ${CROI_EDK2_DIR} 4 "^gpufirmware: no Mali GPU$")
     set_tests_properties(athanor-uefi-boot-gpufirmware PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=120")
@@ -132,8 +169,11 @@ if(CROI_ARCH STREQUAL "arm64")
     add_test(NAME athanor-uefi-boot-gpucompose
              COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_GPUCOMPOSE_ESP} ${CROI_EDK2_DIR} 4 "^gpuapp: no Mali GPU$" "^gpuapp: compose-test is started$" "^radharc: composing on the CPU: no GPU that renders \\(.+\\)$"
                      "^compose-test: no GPU that renders: nothing more judged$" "^gpuapp: compose-test: exited 1 "
-                     "^gpuapp: desktop: deskbar, terminal and notices run$" "^gpuapp: gpuwindow: exited 1 ")
+                     "^gpuapp: desktop: deskbar, terminal and notices run$" "^menutest: passed \\([1-9][0-9]* checks\\)$" "^gpuapp: gpuwindow: exited 1 ")
     set_tests_properties(athanor-uefi-boot-gpucompose PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=180;ATHANOR_GPU=2d")
+    add_test(NAME athanor-uefi-boot-gpumenu
+             COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_GPUMENU_ESP} ${CROI_EDK2_DIR} 4 "^gpuapp: desktop: deskbar, terminal and notices run$" "^menutest: passed \\([1-9][0-9]* checks\\)$" "^gpuapp: gpuwindow: exited 1 ")
+    set_tests_properties(athanor-uefi-boot-gpumenu PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=180;ATHANOR_GPU=2d")
     add_test(NAME athanor-uefi-boot-gpuprobe
              COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_GPUPROBE_ESP} ${CROI_EDK2_DIR} 4 "^gpuprobe: no Mali GPU$")
     set_tests_properties(athanor-uefi-boot-gpuprobe PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=120")

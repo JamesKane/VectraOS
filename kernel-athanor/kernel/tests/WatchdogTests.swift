@@ -56,8 +56,8 @@ extension Core {
                 Deadlines.beginSlice(2, now: Crucible.clock)
             }
             reports = []; refreshes = 0
-            Watchdog.watchLockups { reports.append(Report(core: $0, thread: $1, ending: $2, late: $3)) }
-            Watchdog.refreshing { refreshes += 1 }
+            Watchdog.watchLockups { WatchdogTests.reports.append(WatchdogTests.Report(core: $0, thread: $1, ending: $2, late: $3)) }
+            Watchdog.refreshing { WatchdogTests.refreshes += 1 }
             return (rec, t)
         }
         static func off() { Watchdog.watchLockups(nil); Watchdog.refreshing(nil); Crucible.duringUnmap = nil; Crucible.hostCore = 0 }

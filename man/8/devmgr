@@ -1,6 +1,6 @@
 page devmgr 8
 summary the device manager, which finds devices and runs their drivers
-src drivers/devmgr/Main.swift drivers/devmgr/lib/Index.swift drivers/devmgr/lib/Schedule.swift drivers/devmgr/lib/Routing.swift drivers/devmgr/lib/Firmware.swift drivers/devmgr/lib/Devices.swift drivers/devmgr/lib/Performance.swift drivers/devmgr/native/Machine.swift drivers/devmgr/pci/BusManager.swift drivers/devmgr/pci/RootLease.swift drivers/devmgr/pci/PCI.swift drivers/devmgr/pci/Ecam.swift drivers/bus/acpi/lib/Properties.swift kernel-athanor/manifests/devmgr drivers/devmgr/Stopping.swift drivers/devmgr/FirmwareFiles.swift drivers/devmgr/lib/Quiesce.swift
+src drivers/devmgr/Main.swift drivers/devmgr/lib/Index.swift drivers/devmgr/lib/Schedule.swift drivers/devmgr/lib/Routing.swift drivers/devmgr/lib/Firmware.swift drivers/devmgr/lib/Devices.swift drivers/devmgr/lib/Performance.swift drivers/devmgr/native/Machine.swift drivers/devmgr/pci/BusManager.swift drivers/devmgr/pci/FunctionStop.swift drivers/devmgr/lib/Streams.swift drivers/devmgr/pci/RootLease.swift drivers/devmgr/pci/PCI.swift drivers/devmgr/pci/Ecam.swift drivers/bus/acpi/lib/Properties.swift kernel-athanor/manifests/devmgr drivers/devmgr/Stopping.swift drivers/devmgr/FirmwareFiles.swift drivers/devmgr/lib/Quiesce.swift
 keys devices drivers pci acpi dma bind host status lease root quiesce framebuffer serial disk network numbers
 
 # DESCRIPTION
@@ -17,7 +17,6 @@ It works in this order.
   A bus no allocation decodes is never read, by the walk or by ACPI's code: on the Orange Pi 6 Plus such a read never completes.
 - It reads the drivers' match records, `etc/drivers` in bootfs (driver(6)), and matches every PCI function but a bridge, and every present ACPI device, against them.
 - An ACPI device's host is handed a window on each of the device's register ranges, and on those of the devices its `_DSD` links it to, a line on each interrupt, and its Stream if the record says what its DMA reaches.
-  When it ends, the windows and lines go at once; the Stream, with the memory attached to it, goes when devmgr has reset the device or cut its power, or, where it can do neither, when the next host is ready.
   A device with no match is `unbound`; one with two drivers tied at the deciding level is `ambiguous`, and neither runs.
 - It runs each bound function's driver as a service of its own, called `<driver>-<bus>:<device>.<function>` (`rge-61:00.0`), with the manifest `export` and `restart on-failure`, so that a driver that fails is restarted.
   A tree of a driver's that devmgr mounts follows the restarts: while the driver is down its calls fail, and after one they reach the new instance.
@@ -28,9 +27,20 @@ A device is named `pci-<bus>:<device>.<function>`, or `acpi-` and its namespace 
 
 A driver's process is given its device and nothing else, as pci(3) describes: a lease of its own, and windows on the function's configuration space and memory BARs, its stream for DMA, and its interrupt, a message where the function has MSI-X or MSI and the wired one otherwise.
 The interrupt pin of a function on the first root bus is routed by `_PRT`.
-When the driver ends, however it ends, the function's bus mastering and interrupts are turned off and its lease is severed, before the driver is started again.
+When a driver ends, however it ends, its windows and lines go at once.
+Its Stream goes later, and with it the memory it had attached, which until then is given to nobody: a device may still write it, or read it and store what it finds.
+It goes as soon as devmgr has reset the device, and otherwise when the driver's next host is ready, which has quieted the device first (driver(6)).
+A host that is ready but whose `status` has the word `FAILED`, or can't be read, may not have, and the memory is kept for the one after it.
+All of this is done before the driver is started again:
+
+- A PCI function's messages, interrupt pin and bus mastering are turned off, and its command register is read, whose answer comes after the writes it had sent.
+  Its reads of memory are waited for, for a quarter of a second at most, where it says whether any is pending (PCI Express's Device Status, or the Advanced Features capability).
+  Then it is reset, if it has a function level reset, which takes a tenth of a second to a second, and what firmware had set in its configuration space is put back.
+  One that has no such reset, still has something pending after it, or no longer answers, keeps the memory.
+- A platform device is reset, or its power cut, where the firmware's tables say how.
 The driver of an ACPI device finds `/dev/acpi/power`, which says whether its device has power, and no other device's: `on` where every power resource the firmware's tables name for it (its `_PR0`'s and those of its `_DSD`'s `power-supply`) says that it is on by `_STA`, evaluated at each read; `off` where one says it is off; and `unknown` where it has none, or one can't say.
-It is read only: a device is turned on by its driver's record (`power-up graph`, driver(6)) or by `ctl`.
+Beside it are `clocks`, a line `<id> <name>` for each clock of its `CLKT`, the ids scmi(3)'s, and `links`, a line for each thing its tables name, `reset <name> <service> <index>` or `i2c - <service> <address>`, with `-` for a provider that has no driver.
+They are read only: a device is turned on by its driver's record (`power-up graph`, driver(6)) or by `ctl`.
 A driver whose device may be without power, and whose registers can't be read then, reads them only after an `on`.
 A driver of the `input` class gets kbdfs(4)'s `kbin` at `/dev/kbin` and mouse(4)'s `mousein` at `/dev/mousein`.
 
@@ -50,7 +60,7 @@ A driver's device takes a name by its driver's record, numbered from 0 in the or
 Writing `quiesce` to `ctl` stops every device, and answers when that is done; devmgr binds no more:
 
 - Every driver is told to stop its device, all at once, and they have two seconds together. A driver runs the steps it has added for that (pci(3)), answers and exits; one that hasn't answered by then is named (`<service> didn't stop its device in time: passed over`). Then each is ended, whether it answered or not.
-- The bus mastering of every PCI function but a bridge's goes off.
+- The bus mastering of every PCI function but a bridge's goes off, and what each still has pending is waited for, half a second for all of them. None is reset.
 - Each platform device devmgr has turned on (`power`) and that has resets is reset, as when its driver dies.
 - The drivers those resets go through, the SCMI agent's and the clock and reset controllers', are told, waited for half a second and ended last.
 
@@ -102,6 +112,8 @@ driver(6), manifest(6), pci(3), launcher(8), launcher(4), ath-lease(2), reboot(8
 # DIAGNOSTICS
 
 At startup it says how many functions and devices it found and how many it will bind, then `devmgr: <service> is <name>` for each device it names and `devmgr: bound <n> unanswered <m>`.
+A driver that ended is said as `<service>: ended; its device was reset`, or `the memory its device may use is kept until its next host is ready`, and then `<service>: ready; an ended host's memory is let go`, or `ready, but not well: an ended host's memory is still kept`.
+Of a PCI function the first line ends with what it said once it was silent: `no transaction was pending`, `a transaction was pending for <n> us`, `a transaction is pending still after <n> ms`, or `it can't say whether a transaction is pending`.
 A driver that can't be started or never answers is said with the reason, and its device is `failed`.
 Failures of firmware's ACPI code are warnings, a line each.
 
@@ -109,7 +121,7 @@ Failures of firmware's ACPI code are warnings, a line each.
 
 A panic stops no device: the machine resets, if it does, with every device as it was, and one with a program of its own that the reset doesn't reach may write on into the next system's memory. So does a reset by the board's watchdog, and a reboot after devmgr has died.
 A driver that crashes, or that `hosts/ctl` restarts, isn't told to stop its device first.
-A platform device that has no reset in the firmware's tables keeps an ended host's memory until its next host is ready: one that never is keeps it until the machine restarts.
+A device that can't be reset, a virtio one or a platform device whose reset the firmware's tables don't give, keeps an ended host's memory until its next host is ready: one that never is keeps it until the machine restarts.
 A devicetree is not read, so a machine's devices that only one describes are not found.
 No IOMMU is used: a device with DMA can reach all of memory.
 Where devmgr itself dies, its drivers and their leases end with it, and the memory their devices were given is free for others while the devices, PCI's too, may still write it; it is not restarted.

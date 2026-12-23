@@ -13,6 +13,8 @@
 //   sample drawn as recorded in it and its own faces; then Platinum Indigo.
 
 // - An idle Kit window: its loop wakes only for a wake.
+// - A menu whose rows come a frame after it, opened again and again: they
+//   are shown though Radharc refused a frame of its popup's.
 // - A second window opened: the first, losing the focus, isn't drawn
 //   again.
 
@@ -96,6 +98,102 @@ final class Form: App {
       }
     }
   }
+}
+
+/// A menu whose rows come a frame after it opens, as Deskbar's do once it has read the apps: nothing else is drawn after them.
+final class LateMenu: App {
+  var open = false
+  /// Frames built since it opened, and how many rows it has.
+  var built = 0
+  var rows: Int { built < 2 ? 1 : 6 }
+  var title: String { "Late" }
+  var actions: [ActionHandler] { [ActionHandler(Action("late.row", label: "Row")) { _ in }] }
+  var body: Group { LateMenuView(app: self) }
+}
+
+struct LateMenuView: View {
+  let app: LateMenu
+  func build(_ c: inout BuildContext, id: String) {
+    if app.open { app.built += 1 }
+    var entries: [MenuItem] = []
+    for n in 0..<app.rows { entries.append(MenuItem("late.row", label: "Row \(n)")) }
+    _ = c.ui.menu("late", shown: app.open, at: (10, 10), entries: entries, hasDefault: false)
+  }
+}
+
+/// Opens the menu `times` over: its last rows are in its popup's pixels each time, though Radharc refuses each present its owner's frames make.
+func lateMenus(_ ns: Namespace, _ times: Int) {
+  guard let session = try? Session() else { return check(false, "a session for the menu") }
+  let app = LateMenu()
+  guard let w = try? session.open(app, width: 200, height: 260, at: (100, 100)) else { return check(false, "a window for the menu") }
+  var refused = 0, shown = 0, opened = 0, looking = false
+  // Every present of the popup but its own frames' is refused, so its rows come only if it asks for one.
+  session.popupRefused = { own in
+    if !own { refused += 1 }
+    return !own
+  }
+  let waker = session.waker
+  session.afterFrame = { _ in
+    if !app.open {
+      if opened == times { return true }
+      app.open = true
+      app.built = 0
+      opened += 1
+      session.redraw(w)
+    } else if app.built < 2 {
+      session.redraw(w)
+    } else if !looking {
+      looking = true
+      // Looked for by a thread of its own, so that the window's loop draws only what it asks for itself.
+      _ = try? Sys.Thread.spawn {
+        let found = rowsShown(ns, 6)
+        sleep(until: .now + .milliseconds(1))
+        lateFound.withLock { $0 = found }
+        waker()
+      }
+    } else if let found = lateFound.withLock({ f in defer { f = nil }; return f }) {
+      if found { shown += 1 }
+      looking = false
+      app.open = false
+      session.redraw(w)
+    }
+    return false
+  }
+  session.run()
+  print("kit-test: \(times) menus, \(refused) presents of theirs refused")
+  check(refused >= times, "the popup's presents were refused (\(refused))")
+  check(shown == times, "a menu's rows that come a frame after it are shown each time (\(shown) of \(times))")
+}
+
+let lateFound = Locked<Bool?>(nil)
+
+/// Whether Radharc's one popup comes to show `rows` rows: ink in each of as many equal bands of it, within 5 s.
+func rowsShown(_ ns: Namespace, _ rows: Int) -> Bool {
+  let end = Clock.monotonic() + 5_000_000_000
+  while Clock.monotonic() < end {
+    sleep(until: .now + .milliseconds(20))
+    var place: [Int] = []
+    for l in (ns.readText("/svc/windows/status") ?? "").split(separator: "\n") where l.hasPrefix("popup ") {
+      place = l.split(separator: " ").dropFirst().compactMap { Int($0) }
+    }
+    guard place.count == 5, place[4] > 20 * rows, var p = try? ns.open("/svc/windows/pixel"),
+      (try? p.writeText("\(place[1] + 6) \(place[2] + 6) \(place[3] - 12) \(place[4] - 12) 60 60")) != nil, let text = try? p.readText()
+    else { continue }
+    let lines = text.split(separator: "\n").dropFirst().map { Array($0.utf8) }
+    guard lines.count == 60 else { continue }
+    var bands = 0
+    for b in 0..<rows {
+      var ink = false
+      for l in lines[(b * 10)..<(b * 10 + 10)] {
+        for i in stride(from: 0, to: l.count - 5, by: 6) {
+          for k in 0..<6 where l[i + k] != lines[0][k] { ink = true }
+        }
+      }
+      if ink { bands += 1 }
+    }
+    if bands == rows { return true }
+  }
+  return false
 }
 
 /// The steps after the window's frames, each waiting for what the last
@@ -282,6 +380,7 @@ func words(_ e: any Error) -> String {
     _ = window
     _ = other
     check(step == .done, "every step is taken")
+    lateMenus(ns, 20)
     Process.exit(code: finish())
   }
 }

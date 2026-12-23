@@ -226,6 +226,12 @@ public final class Session {
   public var beforeFrame: ((KitWindow) -> Void)? = nil
   /// Each event and frame, as a line.
   public var trace: ((String) -> Void)? = nil
+  /// Hears each menu's popup: opened, configured, presented or not and why (with no effect on when the loop wakes).
+  public var popupTrace: ((String) -> Void)?
+
+  /// Whether a popup's present is refused as Radharc refuses one whose last isn't shown yet: a test's, given whether the popup's own
+  /// frame draws it.
+  public var popupRefused: ((_ ownFrame: Bool) -> Bool)?
   /// The app every window it opens belongs to ("Tracker"), for the
   /// window list (Deskbar's running apps); "" says nothing. Its routes'
   /// `src`.
@@ -404,9 +410,10 @@ public final class Session {
     case .configure(let c):
       w.popups[n].config = c
       w.popups[n].stale = true
+      popupTrace?("level \(n): configure \(c.configSeq): \(c.width)x\(c.height), \(c.pixelWidth)x\(c.pixelHeight) pixels")
       presentPopup(w, n)
     case .frame:
-      presentPopup(w, n)
+      presentPopup(w, n, ownFrame: true)
     case .pointer(var e):
       let scale = w.config.map { Double($0.scale) / 120 } ?? 1
       e.x += Double(p.area.x) * scale
@@ -435,7 +442,10 @@ public final class Session {
       areas.append((x: x0, y: y0, width: x1 - x0, height: y1 - y0))
     }
     // The levels no longer open go, last first.
-    while w.popups.count > areas.count { loop.closeWindow(w.popups.removeLast().id) }
+    while w.popups.count > areas.count {
+      loop.closeWindow(w.popups.removeLast().id)
+      popupTrace?("level \(w.popups.count): closed, \(Int(Deadline.now.ns / 1_000_000)) ms")
+    }
     for (n, area) in areas.enumerated() {
       if n < w.popups.count {
         if w.popups[n].area != area {
@@ -449,6 +459,7 @@ public final class Session {
           let id = try loop.openPopup(w.id, w.runner.app.title, x: Int32(area.x), y: Int32(area.y),
                                       width: Int32(area.width), height: Int32(area.height))
           w.popups.append(KitWindow.Popup(id: id, area: area, config: nil, stale: true))
+          popupTrace?("level \(n): opened \(area.width)x\(area.height) at \(area.x), \(area.y), \(Int(Deadline.now.ns / 1_000_000)) ms")
         } catch {
           w.noPopups = true
           for p in w.popups { loop.closeWindow(p.id) }
@@ -464,11 +475,18 @@ public final class Session {
   /// over the popup's area, straight into the popup's buffer. An area of
   /// a new size waits for its configure: Radharc shows the popup where it
   /// was until it presents for where it is.
-  func presentPopup(_ w: KitWindow, _ n: Int) {
+  func presentPopup(_ w: KitWindow, _ n: Int, ownFrame: Bool = false) {
     let p = w.popups[n]
-    guard p.stale, let c = p.config, Int(c.width) == p.area.width, Int(c.height) == p.area.height,
-      let surface = loop.cpuSurface(p.id)
-    else { return }
+    guard p.stale, let c = p.config else { return }
+    guard Int(c.width) == p.area.width, Int(c.height) == p.area.height else {
+      popupTrace?("level \(n): not drawn: configured \(c.width)x\(c.height), its area \(p.area.width)x\(p.area.height)")
+      return
+    }
+    guard let surface = loop.cpuSurface(p.id) else {
+      popupTrace?("level \(n): not drawn: no buffer free")
+      loop.requestFrame(p.id)
+      return
+    }
     let scale = w.config.map { Float($0.scale) / 120 } ?? 1
     let sx = Int(Float(p.area.x) * scale), sy = Int(Float(p.area.y) * scale)
     // (A popup may reach past the window: the whole of its surface is drawn, from the display list.)
@@ -479,8 +497,24 @@ public final class Session {
       view.fill(x0: sx, y0: sy, x1: sx + cols, y1: sy + rows, theme.color("chrome") & 0xFF_FFFF)
       w.runner.ui.painter.render(into: &view, region: (sx, sy, sx + cols, sy + rows))
     }
-    // (Refused, it is drawn again with the next frame.)
-    w.popups[n].stale = (try? loop.present(p.id, surface, configSeq: c.configSeq, damage: nil)) == nil
+    var drawn = 0
+    if popupTrace != nil {
+      let ground = unsafe surface.pixels.load(fromByteOffset: min(rows - 1, 5) * Int(surface.stride) + 4 * min(cols - 1, 5), as: UInt32.self) & 0xFF_FFFF
+      for y in 0..<rows {
+        let row = unsafe surface.pixels.baseAddress!.advanced(by: y * Int(surface.stride)).assumingMemoryBound(to: UInt32.self)
+        for x in 0..<cols where unsafe row[x] & 0xFF_FFFF != ground { drawn += 1 }
+      }
+    }
+    // (Refused, the popup asks for a frame of its own, which draws it again: its owner may have nothing more to draw.)
+    do throws(WindowError) {
+      if popupRefused?(ownFrame) == true { throw .noCredit }
+      try loop.present(p.id, surface, configSeq: c.configSeq, damage: nil)
+      w.popups[n].stale = false
+      popupTrace?("level \(n): presented, \(cols)x\(rows) pixels, \(drawn) of them not the ground's")
+    } catch {
+      popupTrace?("level \(n): not presented: \(error.description)")
+      loop.requestFrame(p.id)
+    }
   }
 
   /// Listens on the plumber's port `port`: its messages come to `onRouted`.
@@ -612,7 +646,10 @@ public final class Session {
     switch payload {
     case .configure(let c):
       // The focus gone: whatever press took it went to another window, which this one never hears of.
-      if w.config?.focused == true && !c.focused { w.input.deactivated = true }
+      if w.config?.focused == true && !c.focused {
+        w.input.deactivated = true
+        popupTrace?("the window lost the focus")
+      }
       // Focus alone (the same size): nothing to draw again, but a frame,
       // so what follows a frame hears it.
       if let old = w.config, old.width == c.width, old.height == c.height, old.pixelWidth == c.pixelWidth, old.scale == c.scale,
@@ -644,6 +681,8 @@ public final class Session {
       // seen, then a release).
       if case .down = p.action { frame(w, force: true) }
       if case .up(.left) = p.action, w.input.pressed { frame(w, force: true) }
+      if let popupTrace, case .down = p.action { popupTrace("press at \(Int(w.input.pointerX)), \(Int(w.input.pointerY)), \(Int(Deadline.now.ns / 1_000_000)) ms") }
+      if let popupTrace, case .up = p.action { popupTrace("release at \(Int(w.input.pointerX)), \(Int(w.input.pointerY)), \(Int(Deadline.now.ns / 1_000_000)) ms") }
       switch p.action {
       case .down(.left):
         w.input.down = true
@@ -840,6 +879,11 @@ public final class Session {
         }
         w.frameTime = Deadline.now.since(began).nanoseconds
         syncPopup(w)
+      } else if changed || w.unpresented {
+        // No buffer free: what changed is kept, and drawn with the frame asked for below.
+        if changed, let damage = r.ui.damage { w.pendingDamage = KitWindow.union(w.pendingDamage, damage) }
+        w.unpresented = true
+        w.due = true
       }
       if let stop = afterFrame, stop(w) { stopped = true }
     }

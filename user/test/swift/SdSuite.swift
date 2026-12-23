@@ -9,8 +9,10 @@ import Sys
 /// and read back by message and on a ring, and across their drivers'
 /// restarts; an NVMe disk of another serial number, which the driver
 /// refuses to write by every way there is to ask; and a slow virtio disk,
-/// whose driver ends with requests in the device. Started without
-/// `scratch`, the NVMe driver is the one every image has, which refuses the
+/// whose driver ends with requests in the device. Of that one and of a slow
+/// NVMe disk the memory is watched too: what a driver leaves when it ends
+/// with requests in its device is nobody else's until they are over. Started
+/// without `scratch`, the NVMe driver is the one every image has, which refuses the
 /// scratch disk's writes too.
 enum SdSuite {
     static func run() {
@@ -19,7 +21,7 @@ enum SdSuite {
         guard let ns = Namespace.process else { return check(false, "the namespace") }
         // A disk's number is its driver's place among those of its kind, by the bus's order.
         let virtio = services(ns, "virtio-blk-"), nvme = services(ns, "nvme-")
-        guard virtio.count == 3, nvme.count == 2 else { return check(false, "a driver a disk") }
+        guard virtio.count == 3, nvme.count == 3 else { return check(false, "a driver a disk") }
         for s in virtio + nvme { check(has(status(ns, s), "interrupt MSI-X\n"), "the drivers' interrupts are the devices' messages") }
         check(has(status(ns, nvme[0]), "serial athanor-scratch\n") && has(status(ns, nvme[1]), "serial locked\n"), "a disk for each serial number")
         let scratch = "sdN0", locked = "sdN1"
@@ -30,6 +32,12 @@ enum SdSuite {
         if writes { restarted(ns, "/dev/" + scratch + "/scratch", nvme[0]) }
         // Over the disk that is slow, which `scratch`'s boot has no need of.
         if !writes { inFlight(ns, "/dev/sdF2/test", virtio[2]) }
+        // devmgr resets NVMe's devices, whose memory it lets go at once; virtio's only their next driver can reset.
+        abandoned(ns, "/dev/sdN2/" + (writes ? "scratch" : "test"), nvme[2], writing: writes, resets: true)
+        if !writes {
+            abandoned(ns, "/dev/sdF2/other", virtio[2], writing: false, resets: false)
+            abandoned(ns, "/dev/sdF2/other", virtio[2], writing: true, resets: false)
+        }
         refused(ns, "/dev/" + locked, "test")
         for s in virtio + nvme { check(has(status(ns, s), " failures 0\n"), "no request failed") }
         print("swift: sd passed")
@@ -186,6 +194,100 @@ enum SdSuite {
         check(message.file.lost == .canceled, "a call taken is canceled")
         check(ring.file.lost == .revoked, "a ring's wait is revoked")
         print("sdtest: \(path): its driver ended with a call taken and a ring waited on, and both were answered by the next")
+    }
+
+    /// Asks a disk for the same 256 KiB again and again, on a ring of its own
+    /// that isn't opened again when its driver goes, until it does.
+    final class Asker: @unchecked Sendable {
+        let path: String, writing: Bool
+        let lock = Lock()
+        var state = (done: 0, over: false)
+        static let bytes = 256 << 10
+        init(_ path: String, writing: Bool) { self.path = path; self.writing = writing }
+
+        var now: (done: Int, over: Bool) { lock.withLock { state } }
+
+        func run(_ ns: Namespace) {
+            defer { lock.withLock { state.over = true } }
+            guard var data = try? ns.open(path), var ring = try? NodeBulkChannel(attachingTo: &data, slots: 4, dataSize: Self.bytes) else { return }
+            let own = [UInt8](repeating: 0x57, count: Self.bytes)
+            while true {
+                do throws(NodeIPC.NodeClient.Failure) {
+                    if writing { _ = try ring.write(at: 0, own) } else { _ = try ring.read(at: 0, count: Self.bytes) }
+                } catch { return }
+                lock.withLock { state.done += 1 }
+            }
+        }
+    }
+
+    /// The canary's (canary(3)) count of `word`.
+    static func canary(_ ns: Namespace, _ word: String) -> Int {
+        guard let service = services(ns, "canary-").first else { return -1 }
+        let file = NodeIPC.same(word, "spoiled") ? "/spoiled" : "/status"
+        for line in (ns.readText("/devmgr/drivers/" + service + file) ?? "").split(separator: "\n") {
+            let words = line.split(separator: " ")
+            if words.count == 2, NodeIPC.same(String(words[0]), word) { return Int(words[1]) ?? -1 }
+        }
+        return -1
+    }
+
+    static func canary(_ ns: Namespace, tell command: String) {
+        guard let service = services(ns, "canary-").first else { return check(false, "the canary's driver") }
+        check(ns.writeText("/devmgr/drivers/" + service + "/ctl", command), "the canary is told")
+    }
+
+    /// Waits for `what`, 20 s at most.
+    static func wait(_ what: () -> Bool) -> Bool {
+        let end = Clock.monotonic() + 20_000_000_000
+        while !what() {
+            guard Clock.monotonic() < end else { return false }
+            sleep(until: Clock.monotonic() + 10_000_000)
+        }
+        return true
+    }
+
+    static func line(_ ns: Namespace, _ driver: String) -> String {
+        for l in (ns.readText("/devmgr/hosts/status") ?? "").split(separator: "\n") where l.utf8.starts(with: (driver + " ").utf8) { return String(l) }
+        return ""
+    }
+
+    /// The driver ends with four transfers of 64 KiB in its device, whose memory
+    /// is wanted at once: the canary has all the rest of the pool, and takes what
+    /// comes free the moment it does. One that devmgr `resets` gives it up at
+    /// once, another only when a driver that works has it. No word of the canary's
+    /// is written by a transfer that comes late, nor is any on the disk.
+    static func abandoned(_ ns: Namespace, _ path: String, _ driver: String, writing: Bool, resets: Bool) {
+        canary(ns, tell: "take")
+        let asker = Asker(path, writing: writing)
+        do throws(Status) { _ = try Thread.spawn { asker.run(ns) } } catch { return check(false, "a thread") }
+        check(wait { asker.now.done > 0 || asker.now.over } && !asker.now.over, "the slow disk answers")
+        canary(ns, tell: "grab")
+        let was = line(ns, driver)
+        check(ns.writeText("/devmgr/hosts/ctl", "kill " + driver), "the driver is ended")
+        check(wait { asker.now.over && !NodeIPC.same(line(ns, driver), was) }, "it ended with transfers under way")
+        if resets {
+            check(wait { canary(ns, "grabbed") >= Asker.bytes }, "the memory it left is another's")
+        } else {
+            // The next driver finds no memory and says so: that is no word that its device is quiet.
+            check(wait { has(status(ns, driver), "FAILED") }, "the next driver has no memory")
+            check(canary(ns, "grabbed") == 0, "a device that can't be reset keeps its memory")
+        }
+        canary(ns, tell: "leave")
+        // The next driver found no memory, and serves no disk: another is started.
+        check(ns.writeText("/devmgr/hosts/ctl", "restart " + driver), "the driver is started again")
+        var opened: SdFile?
+        check(wait { opened = try? SdFile(path, in: ns, patience: 1_000_000_000); return opened != nil }, "the next driver answers")
+        guard let next = opened, let bytes = try? next.read(at: 0, count: Asker.bytes) else { return check(false, "the next driver reads") }
+        // All that is free now, what the driver left with it.
+        canary(ns, tell: "take")
+        check(canary(ns, "held") > Asker.bytes && canary(ns, "spoiled") == 0, "memory given back is written by no device")
+        if writing {
+            var foreign = 0
+            for b in bytes where b != 0x57 && b != 0 { foreign += 1 }
+            check(foreign == 0, "the disk has what its writer wrote and nothing else")
+        }
+        canary(ns, tell: "drop")
+        print("sdtest: \(path): its driver ended with " + (writing ? "writes" : "reads") + " in the device, and no other's memory was " + (writing ? "read" : "written"))
     }
 
     static func has(_ text: String, _ part: String) -> Bool {

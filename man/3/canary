@@ -1,0 +1,29 @@
+page canary 3
+summary the tests' driver that fills the memory other drivers leave and sees whether a device spoils it
+names canary
+src drivers/test/canary/Main.swift kernel-athanor/manifests-test/canary-driver
+keys test driver dma stream pool memory pci restart
+
+# DESCRIPTION
+
+`canary` is given QEMU's `edu` device for its Stream alone, with which it takes memory from the kernel's contiguous pool (ath-mem(2)), as other devices' drivers do.
+Every 8 bytes of what it takes it fills with `CANARY!` and a newline.
+A device that still writes the memory of a driver that has ended spoils those words, and one that still reads it takes them to where they show, such as a disk.
+It is in the tests' image alone, and leaves its device as it found it.
+
+# FILES
+
+Its tree, at `drivers/canary-<bus>:<device>.<function>/` of devmgr's (devmgr(8)):
+
+: `status`
+  `held <bytes>`, what it has beside its reserve, and `grabbed <bytes>`, what `grab` has taken since the last `take`.
+: `spoiled`
+  `spoiled <n>`: how many of the words it holds aren't as it wrote them.
+: `ctl`
+  `take` takes all that is free in the pool, 8 MiB of it as a reserve.
+  `grab` goes on taking whatever comes free, until `leave`, which gives the reserve back too.
+  `drop` gives back everything.
+
+# SEE ALSO
+
+devmgr(8), ath-mem(2), ath-lease(2), driver(6), mmio-rng(3)

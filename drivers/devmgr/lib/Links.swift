@@ -90,6 +90,17 @@ public enum Links {
     return out
   }
 
+  /// A device's clocks, as its driver reads them at /dev/acpi/clocks: a line each, `<id> <name>`, the id the SCMI agent's.
+  public static func clocks(_ links: [DeviceLink]) -> String {
+    var out = ""
+    for l in links where sameBytes(l.kind, "clock") && l.provider.isEmpty {
+      guard let id = l.cells.first else { continue }
+      let name = l.name
+      out += "\(id) " + name + "\n"
+    }
+    return out
+  }
+
   static func line(_ l: DeviceLink, service: (String) -> String?) -> String {
     let provider = l.provider
     let target = l.target

@@ -191,7 +191,7 @@ let ipc: [Target] = [
   // through the runtime's accessors (CroiMMIO, croi/mmio.h).
   .systemLibrary(name: "CroiMMIO", path: "user/include"),
   .target(name: "PCI", dependencies: ["CroiMMIO"], path: "drivers/bus/pci/lib", swiftSettings: tier0),
-  .testTarget(name: "PCITests", dependencies: ["PCI", "TDACPI"], path: "drivers/bus/pci/tests", exclude: ["native"]),
+  .testTarget(name: "PCITests", dependencies: ["PCI", "TDACPI"], path: "drivers/bus/pci/tests"),
   // devmgr and the driver host (V2 item 7c, D74): its registers through CroiMMIO, and its device, DMA and
   // interrupts over Croi's objects (drivers/host/croi), as the hosted Sys has them; Device.swift and DMA.swift are
   // the same API over Athanor's, which kernel-athanor/tools/build-user.sh builds.
@@ -329,8 +329,9 @@ let ipc: [Target] = [
   .testTarget(name: "AthanorCoreTests", dependencies: ["AthanorCore"], path: "kernel-athanor/kernel/tests", exclude: ["Model"]),
   // The core's algorithms whose cores race, run by the model checker: the files the kernel compiles, over a world of the checker's.
   .testTarget(name: "AthanorModelTests", dependencies: ["AthanorCore", "ModelCheck"], path: "kernel-athanor/kernel/tests/Model", swiftSettings: unchecked),
-  // The bus manager's MCFG reader and PCI walk (drivers/devmgr/pci/Ecam.swift, pure code), compiled into its tests.
-  .testTarget(name: "AthanorPCITests", path: "drivers/devmgr/pci", sources: ["Ecam.swift", "tests"]),
+  // The bus manager's MCFG reader and PCI walk, and how it stops a function (drivers/devmgr/pci/Ecam.swift and FunctionStop.swift, pure code), compiled into
+  // its tests.
+  .testTarget(name: "AthanorPCITests", path: "drivers/devmgr/pci", sources: ["Ecam.swift", "FunctionStop.swift", "tests"]),
   // The `csf` capset's server (D173 section 7), over a backend; the driver host compiles Service.swift with its
   // Main.swift, and ServiceIPC.swift (the protocol's side, which needs the IPC macro's module) only there.
   .target(name: "MaliService", dependencies: ["Mali", "PageTables"], path: "drivers/gpu/mali", sources: ["Service.swift", "Blocks.swift"],
@@ -832,7 +833,7 @@ let package = Package(
     .target(name: "Sys", dependencies: ["SysABI", "SysHost"], path: "system/sys/host",
             exclude: ["abi", "Kernel.swift"], sources: ["api", "backend"],
             swiftSettings: tier0 + c23 + [.define("CROI_DEBUG")]),
-    .testTarget(name: "SysTests", dependencies: ["Sys", "SysHost", "HostSystem"], path: "system/sys/tests", exclude: ["native", "warmboot"],
+    .testTarget(name: "SysTests", dependencies: ["Sys", "SysHost", "HostSystem"], path: "system/sys/tests",
                 swiftSettings: c23),
     // Our libc (system/libc, V2), tier 0, tested against the host's glibc.
     // native/ exports the functions under their C names: CMake's build

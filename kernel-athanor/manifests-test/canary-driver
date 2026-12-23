@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# The keeper of freed DMA memory (canary(3)), which a test's image binds to
+# QEMU's edu device: it uses the device's Stream alone, to be given memory
+# from the pool the drivers' comes from. It never turns bus mastering on.
+# This record is not in the tree of drivers, where edu has the device.
+driver canary
+class test
+match pci 1234:11e8
+dma-bits 64
