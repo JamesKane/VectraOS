@@ -25,6 +25,13 @@ func endProgram(_ code: UInt64) -> Never {
     while true {}
 }
 
+/// Ends a program that failed: it has no standard error, so `line` goes to
+/// the log.
+func failProgram(_ why: String, _ line: String) -> Never {
+    Log.write(line)
+    endProgram(1)
+}
+
 extension Process {
     /// Sets its Domain and SchedContext, from the startup block (`Startup.run` does).
     public static func use(own: UInt64, sched: UInt64) { floorInit(domain: own, sched: sched) }
