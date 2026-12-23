@@ -52,7 +52,35 @@ if(CROI_ARCH STREQUAL "arm64")
        etc/manifests/base-test.manifest=${_manifests}/gpuprobe)
   athanor_variant(gpuprobe ${ATHANOR_KERNEL_IMAGE} "${_gpuprobe_entries}" ${_mali_index} ${_programs}/mali ${_programs}/gpuprobe ${_programs}/net
                   ${_programs}/nettest ${_manifests}/gpuprobe)
+  # The gpufirmware variant: the same with the GPU's firmware, which the driver boots; three jobs, the firmware halted, and only then a reboot
+  # (user/test/swift/GPUFirmware.swift). The firmware is the package's (firmware/packages/mali-csf.pkg) from .cache/firmware (`vx firmware fetch`):
+  # without it the image is made all the same, and its driver says there is none.
+  croi_user_program(${_programs}/gpufirmware PIE SYS IPC SWIFT ${_repo}/user/test/swift/GPUFirmware.swift ${_repo}/drivers/gpu/mali/lib/Farewell.swift)
+  set(_gpufirmware_entries ${ATHANOR_REBOOT_ENTRIES})
+  list(FILTER _gpufirmware_entries EXCLUDE REGEX "^etc/(drivers|manifests/base-test[.]manifest)=")
+  list(APPEND _gpufirmware_entries etc/drivers=${_mali_index} bin/mali=${_programs}/mali bin/gpufirmware=${_programs}/gpufirmware
+       etc/manifests/base-test.manifest=${_manifests}/gpufirmware)
+  file(STRINGS ${_repo}/firmware/packages/mali-csf.pkg _line REGEX "^file ")
+  string(REPLACE " " ";" _words "${_line}")
+  list(GET _words 1 _path)
+  list(GET _words 2 _sha)
+  set(_blob ${_repo}/.cache/firmware/${_path})
+  if(EXISTS ${_blob})
+    file(SHA256 ${_blob} _actual)
+    if(NOT _actual STREQUAL _sha)
+      message(FATAL_ERROR "firmware ${_blob}: SHA-256 ${_actual}, its package says ${_sha}")
+    endif()
+    list(APPEND _gpufirmware_entries lib/firmware/${_path}=${_blob})
+  else()
+    message(STATUS "firmware ${_path}: not cached (vx firmware fetch), left out of the gpufirmware image")
+    set(_blob)
+  endif()
+  athanor_variant(gpufirmware ${ATHANOR_KERNEL_IMAGE} "${_gpufirmware_entries}" ${_mali_index} ${_programs}/mali ${_programs}/gpufirmware
+                  ${_programs}/net ${_programs}/nettest ${_manifests}/gpufirmware ${_blob})
   if(ATHANOR_QEMU)
+    add_test(NAME athanor-uefi-boot-gpufirmware
+             COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_GPUFIRMWARE_ESP} ${CROI_EDK2_DIR} 4 "^gpufirmware: no Mali GPU$")
+    set_tests_properties(athanor-uefi-boot-gpufirmware PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=120")
     add_test(NAME athanor-uefi-boot-gpuprobe
              COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_GPUPROBE_ESP} ${CROI_EDK2_DIR} 4 "^gpuprobe: no Mali GPU$")
     set_tests_properties(athanor-uefi-boot-gpuprobe PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=120")
