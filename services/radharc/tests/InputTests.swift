@@ -127,3 +127,11 @@ func withRing(_ body: (inout InputProducer, inout InputConsumer) -> Void) {
   #expect(up.map(\.kind) == [.keyUp])
   #expect(up.first?.code == 0x1C)  // the same key; today it is 0x1D, where German keeps the rune y
 }
+
+/// A read holds as many keys as came: each is taken whole, what it typed with it, before the next.
+@Test func aReadOfTheKeyboardIsTakenAKeyAtATime() {
+  let read = Array("kz\u{0}cz\u{0}K\u{0}kx\u{0}cx\u{0}cy\u{0}".utf8)
+  #expect(KeyboardDecoder.presses(read) == ["kz\u{0}cz\u{0}", "K\u{0}", "kx\u{0}cx\u{0}cy\u{0}"].map { Array($0.utf8) })
+  #expect(KeyboardDecoder.presses(Array("cq\u{0}".utf8)) == [Array("cq\u{0}".utf8)])
+  #expect(KeyboardDecoder.presses([]).isEmpty)
+}

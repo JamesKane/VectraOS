@@ -389,9 +389,10 @@ extension Launcher {
       (m.jobsLine, "jobs"), (m.tracingLine, "tracing resource"), (m.infoLine, "info resource"), (m.profileLine, "profile resource"),
       (m.gpuPriorityLine, "GPU priority resource"), (m.cpuControlLine, "CPU resource"), (m.powerLine, "power resource"),
       (m.iommuLine, "IOMMU resource"), (m.msiLine, "MSI resource"), (m.reloadLine, "VMEX resource"), (m.bootDataLine, "boot data"),
-      (m.clockLine, "UTC page"), (m.noteGroupLine, "note groups"),
+      (m.noteGroupLine, "note groups"),
     ]
     for (line, what) in none where line != 0 { throw m.error(line, "no " + what + " to grant") }
+    if m.clockLine != 0, (try? backing.traps?.raw(Traps.clock)) == nil { throw m.error(m.clockLine, "no clock to grant") }
     if m.debuglogLine != 0 && backing.log == nil { throw m.error(m.debuglogLine, "no debuglog to grant") }
   }
 
@@ -429,6 +430,9 @@ extension Launcher {
       }
       if m.debuglogLine != 0, let log = backing.log {
         block.add(HandleType.log, raw: try child.give(log.handle.raw, rights: Rights.mapRead.bits))
+      }
+      if m.clockLine != 0, let traps = backing.traps {
+        block.add(HandleType.clock, raw: try child.give(try traps.raw(Traps.clock), rights: Rights.invoke.bits))
       }
       // After the mounts: a device's argument counts `names` from 0.
       if let devices = backing.devices {

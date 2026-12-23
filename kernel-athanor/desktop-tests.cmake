@@ -19,11 +19,14 @@ list(TRANSFORM _desktop_base REPLACE "^etc/manifests/plumber\\.manifest=.*" "etc
 # Builds the suite bin/NAME-test from SOURCE and its image, and adds the test athanor-uefi-boot-NAME: the suite passes every check. PROGRAMS are
 # bin/ entries beside the base's; MANIFESTS are files of manifests-test, NAME-test's added; LINES are patterns the console must also show.
 # SECONDS caps the boot, and measures nothing. SOUND and GPU: a sound device and a virtio GPU
-# (check-boot-uefi.sh's ATHANOR_SOUND and ATHANOR_GPU).
+# (check-boot-uefi.sh's ATHANOR_SOUND and ATHANOR_GPU). CHECK: the script that boots it, if not that one.
 function(athanor_desktop_suite name source)
-  cmake_parse_arguments(D "" "SECONDS;SOUND;GPU" "PROGRAMS;MANIFESTS;ENTRIES;FILES;LINES" ${ARGN})
+  cmake_parse_arguments(D "" "SECONDS;SOUND;GPU;CHECK" "PROGRAMS;MANIFESTS;ENTRIES;FILES;LINES" ${ARGN})
   if(NOT D_SECONDS)
     set(D_SECONDS 180)
+  endif()
+  if(NOT D_CHECK)
+    set(D_CHECK check-boot-uefi.sh)
   endif()
   set(program ${_programs}/${name}-test)
   croi_user_program(${program} PIE SYS IPC UNMARKED SWIFT ${_repo}/${source} ${_report})
@@ -43,9 +46,9 @@ function(athanor_desktop_suite name source)
   string(TOUPPER ${name} upper)
   if(CROI_DEBUG)
     add_test(NAME athanor-uefi-boot-${name}
-             COMMAND ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_${upper}_ESP} ${CROI_EDK2_DIR} 4
+             COMMAND ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tools/${D_CHECK} ${ATHANOR_${upper}_ESP} ${CROI_EDK2_DIR} 4
                      "^${name}-test: passed \\([0-9]+ checks\\)$" ${D_LINES})
-    set_tests_properties(athanor-uefi-boot-${name} PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=${D_SECONDS};ATHANOR_SOUND=${D_SOUND};ATHANOR_GPU=${D_GPU}")
+    set_tests_properties(athanor-uefi-boot-${name} PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=${D_SECONDS};ATHANOR_SOUND=${D_SOUND};ATHANOR_GPU=${D_GPU};ATHANOR_VX=${VX}")
   endif()
 endfunction()
 
@@ -64,7 +67,7 @@ athanor_desktop_suite(vt shell/vt/tests/native/Main.swift
 athanor_desktop_suite(settings shell/preferences/tests/native/Main.swift MANIFESTS prefs-keyboard prefs-grants inspector about=about-tree)
 athanor_desktop_suite(notices shell/notices/tests/native/Main.swift MANIFESTS notices)
 # (The lock's test waits a minute for a lock without input: the audio service's runs beside it.)
-athanor_desktop_suite(lock services/radharc/tests/lock/Main.swift SECONDS 240 SOUND virtio PROGRAMS factotum audio-service-test
+athanor_desktop_suite(lock services/radharc/tests/lock/Main.swift SECONDS 240 SOUND virtio CHECK check-lock.sh PROGRAMS factotum audio-service-test
   MANIFESTS factotum=factotum-lock audio-service-test ENTRIES lib/factotum/keys=${_repo}/services/radharc/tests/lock/keys
   LINES "^audio-service-test: passed \\([0-9]+ checks\\)$")
 set(_man_entries)

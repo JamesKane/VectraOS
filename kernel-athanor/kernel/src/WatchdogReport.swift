@@ -3,6 +3,11 @@
 // exited is listed on the console with its state, what it waits on and its counter, and each core with what it runs.
 
 func watchdogStart() {
+    unsafe Kernel.shortageBegins = { domain in
+        console {
+            putsRaw("athanor: out of memory: no frame of "); putDecRaw(FrameTable.total); putsRaw(" is free for domain "); putDecRaw(Domain.selfIndex(domain)); putsRaw("\n")
+        }
+    }
 #if arch(arm64)
     if watchdogArmed() { Watchdog.refreshing { kickWatchdog() } }                              // a machine with no SBSA watchdog wakes for nothing
 #endif

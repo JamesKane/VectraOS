@@ -40,7 +40,7 @@ extension Launcher {
   func isHeld(_ name: String) -> Bool {
     let (waits, uses) = locked { () -> (Bool, [String]) in
       if let s = services.first(where: { NodeIPC.same($0.manifest.service, name) }) {
-        return (s.lockedMounts > 0 && s.export?.answered != true && (s.instance != nil || s.starting), [])
+        return (!s.lockedOn.isEmpty && s.export?.answered != true && (s.instance != nil || s.starting), [])
       }
       guard let m = left.first(where: { NodeIPC.same($0.service, name) }) else { return (false, []) }
       return (false, m.grants.filter { $0.viaSvc && !NodeIPC.same($0.service, "env") }.map { $0.service })
@@ -48,6 +48,36 @@ extension Launcher {
     if waits { return true }
     for u in uses where isHeld(u) { return true }
     return false
+  }
+
+  /// What holds `name`, for the log: the locked part it waits for, or the service it uses that does; nil if nothing does.
+  func whyHeld(_ name: String) -> String? {
+    guard isHeld(name) else { return nil }
+    // Read with no closure: a short String that comes through one may be corrupt on arm64 (CLAUDE.md, "Toolchain pitfalls").
+    var on: [UInt8] = [], uses: [Manifest.Grant] = []
+    mutex.lock()
+    if let s = services.first(where: { NodeIPC.same($0.manifest.service, name) }) {
+      if !s.lockedOn.isEmpty { on = Array(s.lockedOn[0].utf8) }
+    } else if let m = left.first(where: { NodeIPC.same($0.service, name) }) {
+      uses = m.grants
+    }
+    mutex.unlock()
+    if !on.isEmpty { return String(decoding: on + Array(", which is locked".utf8), as: UTF8.self) }
+    for g in uses where g.viaSvc && !NodeIPC.same(g.service, "env") {
+      guard let why = whyHeld(g.service) else { continue }
+      return String(decoding: Array(g.service.utf8) + Array(", which waits for ".utf8) + Array(why.utf8), as: UTF8.self)
+    }
+    return nil
+  }
+
+  /// Says once why `m` isn't started yet.
+  func saysWhy(_ m: Manifest) {
+    let first = locked { () -> Bool in
+      if saidWhy.contains(where: { NodeIPC.same($0, m.service) }) { return false }
+      saidWhy.append(m.service)
+      return true
+    }
+    if first, let why = whyHeld(m.service) { log?("\(m.service) isn't started yet: it waits for \(why)") }
   }
 
   /// Whether `name` is still to answer, in this launch or as it starts again.
@@ -69,9 +99,10 @@ extension Launcher {
     }
     let end: RawHandle
     do throws(Status) { end = try unserved(tree, name) } catch { throw .transport(error) }
-    locked { holder?.lockedMounts += 1 }
+    let part = target.manifest.service + "'s " + (names.first ?? "tree")
+    locked { holder?.lockedOn.append(part) }
     follow(Later(service: target.manifest.service, tree: tree, name: name, subpath: names, end: end), target, export) { [self] in
-      locked { holder?.lockedMounts -= 1 }
+      locked { if let i = holder?.lockedOn.firstIndex(where: { NodeIPC.same($0, part) }) { holder?.lockedOn.remove(at: i) } }
     }
   }
 

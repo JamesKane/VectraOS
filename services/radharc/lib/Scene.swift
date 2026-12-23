@@ -1508,6 +1508,10 @@ public final class Scene {
   /// The secure attention key while locked: the unlock field emptied.
   public func clearUnlock(now: Int64) { _ = settle(prompts.clearFields(), now) }
 
+  /// The volume's passphrase as typed, after `word`, the caller's to wipe; and thrown away.
+  public func takeVolumeSecret(after word: String) -> [UInt8] { prompts.secret.take(after: word) }
+  public func clearVolumeSecret() { prompts.secret.wipe() }
+
   /// Queues `q`. Shown, it dims the screen, and a press under way ends.
   public func ask(_ q: PromptQuestion, now: Int64) {
     if prompts.showing == nil { homeOutput = output(holding: Rect(x: pointer.x, y: pointer.y, width: 1, height: 1)).area.x }

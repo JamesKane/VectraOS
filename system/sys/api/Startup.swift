@@ -25,6 +25,8 @@ public enum HandleType {
     public static let launcher: UInt32 = 19
     /// The region the program's trace points write (system/trace), from what traces it.
     public static let traceRegion: UInt32 = 20
+    /// What sets the machine's clock (`Clock.setUTC`), for a service whose manifest says `clock`.
+    public static let clock: UInt32 = 21
     public static func info(_ type: UInt32, _ argument: UInt32 = 0) -> UInt32 { type & 0xffff | argument << 16 }
 }
 

@@ -16,13 +16,21 @@ uint64_t td_runtime_link_map;
 
 int64_t td_monotonic(void);
 
-// UTC now: the seconds the machine's clock gave the loader, and the
-// counter's ticks since it was read (abi.h's support page); the monotonic
-// clock where the machine has no clock.
+// UTC now: the seconds the machine's clock gave, and the counter's ticks
+// since it was that time (abi.h's support page); the monotonic clock where
+// the machine has no clock. The two are read again if the kernel was setting
+// them.
 int64_t td_utc_now(void) {
-  uint64_t seconds = td_support(ATH_SUPPORT_UTC_SECONDS), hz = td_support(ATH_SUPPORT_COUNTER_HZ);
+  uint64_t seconds, at, before, hz = td_support(ATH_SUPPORT_COUNTER_HZ);
+  do {
+    while ((before = td_support(ATH_SUPPORT_UTC_SEQUENCE)) & 1) {}
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    seconds = td_support(ATH_SUPPORT_UTC_SECONDS);
+    at = td_support(ATH_SUPPORT_UTC_COUNTER);
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+  } while (td_support(ATH_SUPPORT_UTC_SEQUENCE) != before);
   if (seconds == 0 || hz == 0) return td_monotonic();
-  uint64_t ticks = td_counter() - td_support(ATH_SUPPORT_UTC_COUNTER);
+  uint64_t ticks = td_counter() - at;
   return (int64_t)((seconds + ticks / hz) * 1000000000 + ticks % hz * 1000000000 / hz);
 }
 

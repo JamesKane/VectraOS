@@ -396,6 +396,7 @@ kernel-athanor/manifests-test/cpu-installed	all	-	athanor-uefi-boot-install	-
 kernel-athanor/launch-test.cmake	all	-	athanor-uefi-boot-launch,athanor-uefi-boot-locked,athanor-uefi-boot-encrypt	-
 kernel-athanor/tools/check-launch.sh	all	-	athanor-uefi-boot-launch	-
 kernel-athanor/tools/check-locked.sh	all	-	athanor-uefi-boot-locked	-
+kernel-athanor/tools/check-lock.sh	all	-	athanor-uefi-boot-lock	-
 kernel-athanor/tools/check-encrypt.sh	all	-	athanor-uefi-boot-encrypt	-
 kernel-athanor/manifests-test/fs-encrypt	all	-	athanor-uefi-boot-encrypt	-
 kernel-athanor/manifests-test/launch-test	all	-	athanor-uefi-boot-launch,athanor-uefi-boot-locked	-
