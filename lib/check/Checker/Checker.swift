@@ -136,6 +136,11 @@ public final class Checker {
         case flush(Int, Int)  // thread, buffer entry
     }
 
+    enum Done {
+        case step(thread: Int, Op, UInt64)
+        case flush(thread: Int, address: UInt, value: UInt64)
+    }
+
     enum Outcome {
         case final(String?)
         case pruned
@@ -150,7 +155,8 @@ public final class Checker {
     /// A model thread is running: its memory operations are the model's.
     var inThread = false
     var violation: String?
-    var log: [String] = []
+    /// What this execution has done, put into words only for a failure: most of a check's time would go to them.
+    var log: [Done] = []
     var visited = Set<Fingerprint>()
 
     init(_ model: Model) { self.model = model }
@@ -166,14 +172,14 @@ public final class Checker {
             case .final(nil): result.finals += 1
             case .final(let why?):
                 result.ok = false
-                result.failure = "\(model.name): \(why)\n  " + log.joined(separator: "\n  ")
+                result.failure = "\(model.name): \(why)\n  " + told(log).joined(separator: "\n  ")
             case .truncated:
                 result.ok = false
                 result.failure = "\(model.name): no end within \(model.maxDepth) steps\n  "
-                    + log.suffix(40).joined(separator: "\n  ")
+                    + told(log.suffix(40)).joined(separator: "\n  ")
             case .violation(let why):
                 result.ok = false
-                result.failure = "\(model.name): \(why)\n  " + log.joined(separator: "\n  ")
+                result.failure = "\(model.name): \(why)\n  " + told(log).joined(separator: "\n  ")
             }
             if !result.ok { break }
             var path = choices
@@ -277,7 +283,7 @@ public final class Checker {
             let entry = threads[i].buffer.remove(at: j)
             write(entry.address, entry.size, entry.value)
             while let first = threads[i].buffer.first, first.marker { threads[i].buffer.removeFirst() }
-            log.append("T\(i) flush \(hex(entry.address)) = \(entry.value)")
+            log.append(.flush(thread: i, address: entry.address, value: entry.value))
         case .step(let i):
             let thread = threads[i]
             let op = thread.pending!
@@ -286,7 +292,7 @@ public final class Checker {
             thread.operations += 1
             thread.observe(UInt64(thread.operations))
             thread.observe(thread.result)
-            log.append("T\(i) \(describe(op)) -> \(thread.result)")
+            log.append(.step(thread: i, op, thread.result))
             resume(i)
         }
     }
@@ -382,6 +388,15 @@ public final class Checker {
             }
         }
         return Fingerprint(a: a.finalize(), b: b.finalize())
+    }
+
+    func told(_ steps: some Sequence<Done>) -> [String] {
+        steps.map { step in
+            switch step {
+            case .step(let i, let op, let result): "T\(i) \(describe(op)) -> \(result)"
+            case .flush(let i, let address, let value): "T\(i) flush \(hex(address)) = \(value)"
+            }
+        }
     }
 
     func describe(_ op: Op) -> String {
