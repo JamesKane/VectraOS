@@ -156,7 +156,8 @@ public struct Painter: Sendable {
 
   /// A shape, in logical pixels, snapped to device pixels: its shadows,
   /// its fill and glow, its gradients and patterns, its border over them,
-  /// then its bevels inside the border, in `bevel.light` and `bevel.dark`.
+  /// then its bevels inside the border, in their own colours, or the
+  /// theme's `bevel.light` and `bevel.dark`.
   public mutating func shape(_ x: Float, _ y: Float, _ width: Float, _ height: Float, _ style: Style) {
     let box = snapped(x, y, width, height)
     var s = style
@@ -221,8 +222,8 @@ public struct Painter: Sendable {
       list.append(shape: box.x, box.y, box.width, box.height, style: edge)
     }
     var inset = s.border
-    let light = theme.color("bevel.light"), dark = theme.color("bevel.dark")
-    for case .bevel(let kind, let w) in style.materials {
+    for case .bevel(let kind, let own, let ownDark, let w) in style.materials {
+      let light = own != 0 ? own : theme.color("bevel.light"), dark = ownDark != 0 ? ownDark : theme.color("bevel.dark")
       let band = hairline(w)
       // Raised is lit where it faces the light; inset the other way; a
       // groove is inset outside and raised within.

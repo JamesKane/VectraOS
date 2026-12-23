@@ -81,9 +81,12 @@ public struct Setting: Sendable {
   /// For an int, its range; for a string, its choices (none: any).
   public var range: (Int64, Int64)?
   public var choices: [String]
+  /// Its choices are the ones the system ships, and others may be
+  /// installed: any name of lower-case letters, digits, dots and hyphens.
+  public var isOpen: Bool
 
   public init(_ area: String, _ name: String, _ label: String, _ fallback: SettingValue, range: (Int64, Int64)? = nil,
-              choices: [String] = [])
+              choices: [String] = [], isOpen: Bool = false)
   {
     self.area = area
     self.name = name
@@ -91,6 +94,17 @@ public struct Setting: Sendable {
     self.fallback = fallback
     self.range = range
     self.choices = choices
+    self.isOpen = isOpen
+  }
+
+  /// The name of a thing installed: a file's name, and no path.
+  static func isInstallable(_ s: String) -> Bool {
+    guard let first = s.utf8.first, first != UInt8(ascii: "."), s.utf8.count <= 64 else { return false }
+    for c in s.utf8 {
+      guard (c >= UInt8(ascii: "a") && c <= UInt8(ascii: "z")) || (c >= UInt8(ascii: "0") && c <= UInt8(ascii: "9"))
+        || c == UInt8(ascii: "-") || c == UInt8(ascii: ".") else { return false }
+    }
+    return true
   }
 
   /// A value it may take: the default otherwise (out of range, or another
@@ -102,7 +116,8 @@ public struct Setting: Sendable {
       if let r = range { return x >= r.0 && x <= r.1 ? v : fallback }
       return v
     case (.bool, .bool): return v
-    case (.string(let s), .string): return choices.isEmpty || choices.contains(where: { same($0, s) }) ? v : fallback
+    case (.string(let s), .string):
+      return choices.isEmpty || choices.contains(where: { same($0, s) }) || isOpen && Setting.isInstallable(s) ? v : fallback
     default: return fallback
     }
   }
@@ -113,7 +128,19 @@ public enum Settings {
   public static let folder = "/data/Settings"
 
   public static let theme = Setting("Appearance", "Appearance:Theme", "Theme", .string("platinum-indigo"),
-                                    choices: ["platinum-indigo", "neon-tab"])
+                                    choices: ["platinum-indigo", "graphite", "nocturne", "workstation", "cassette",
+                                              "neon-tab"], isOpen: true)
+  /// Where the user's themes are, in a namespace that mounts the volume at
+  /// /data: a theme file, or a package, a directory with its theme file as
+  /// `theme` (theme(6)).
+  public static let themes = "/data/lib/theme"
+
+  /// The names of the themes on the volume, in order. (Whether one reads
+  /// as a theme is Radharc's to say.)
+  public static func installedThemes(_ ns: Namespace) -> [String] {
+    guard let entries = try? ns.list(themes) else { return [] }
+    return entries.map { $0.name }.filter { Setting.isInstallable($0) }.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+  }
   public static let repeatDelay = Setting("Keyboard", "Keyboard:RepeatDelay", "Repeat after (ms)", .int(500),
                                           range: (150, 2000))
   public static let repeatRate = Setting("Keyboard", "Keyboard:RepeatRate", "Repeats a second", .int(30), range: (2, 60))
@@ -193,6 +220,18 @@ public enum Settings {
       if (try? data.directory("Settings")) == nil { _ = try? data.makeDirectory("Settings") }
     }
     guard var n = try? ns.open(folder), (try? n.watch(since: 0)) != nil else { return nil }
+    return n
+  }
+
+  /// A watch on the user's themes' folder (made if need be); nil if there's
+  /// no volume.
+  public static func watchThemes(_ ns: Namespace) -> NodeIPC.NodeClient? {
+    if let ch = try? ns.connect("/data") {
+      var data = FsIPC.DirectoryClient(channel: ch)
+      if (try? data.directory("lib")) == nil { _ = try? data.makeDirectory("lib") }
+      if var lib = try? data.directory("lib"), (try? lib.directory("theme")) == nil { _ = try? lib.makeDirectory("theme") }
+    }
+    guard var n = try? ns.open(themes), (try? n.watch(since: 0)) != nil else { return nil }
     return n
   }
 }

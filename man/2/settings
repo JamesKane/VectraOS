@@ -29,12 +29,14 @@ struct Setting: Sendable {
   var fallback: SettingValue
   var range: (Int64, Int64)?
   var choices: [String]
+  var isOpen: Bool
   func accept(_ v: SettingValue?) -> SettingValue
 }
 
 enum Settings {
   static let folder: String           // "/data/Settings"
   static let theme: Setting           // Appearance:Theme, "platinum-indigo"
+  static let themes: String           // "/data/lib/theme"
   static let highContrast: Setting    // Appearance:HighContrast, false
   static let accent: Setting          // Appearance:Accent, "theme", cool, warm
   static let scale: Setting           // Appearance:Scale, "automatic", 100-300
@@ -55,6 +57,8 @@ enum Settings {
                     _ ns: Namespace) -> Bool
   static func touches(_ c: NodeIPC.Change, _ area: String) -> Bool
   static func watch(_ ns: Namespace) -> NodeIPC.NodeClient?
+  static func installedThemes(_ ns: Namespace) -> [String]
+  static func watchThemes(_ ns: Namespace) -> NodeIPC.NodeClient?
 }
 
 enum Grants {
@@ -91,6 +95,8 @@ There is no settings service and no configuration language: a program reads an a
 Settings is tier 0, so a service links it as an app does.
 
 `value` reads a `Setting`'s attribute from `/data/Settings/AREA` and passes it through `accept`, which gives the setting's `fallback` when the file or the attribute is absent, holds another type, is outside `range` or is not in `choices`.
+A setting that `isOpen`, as `theme` is, takes the name of something installed as well as its `choices`: at most 64 lower-case letters, digits, dots and hyphens, not beginning with a dot.
+`installedThemes` gives the names in `/data/lib/theme`, the user's themes (theme(6)), and `watchThemes` a watch on that folder, made if need be.
 `set` makes `/data/Settings` and the area's file if they are not there yet, then writes the accepted value's attribute.
 `read` returns every int64, bool and string attribute on `/data/Settings/AREA`.
 `store` writes any attribute of an area, as `set` does without a `Setting` to accept it: for an area whose attributes aren't declared, such as `Workspaces`, `Frames` and `Chords`.

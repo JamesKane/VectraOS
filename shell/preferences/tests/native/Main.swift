@@ -9,6 +9,7 @@
 // desktop, and reads again after a key. They are plain services in this
 // image, so this test can use their trees; boot-deskbar starts an app.
 
+import Fs
 import IPC
 import Node
 import Radharc
@@ -140,6 +141,28 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
     check(ctl("workspace 2") && within(10) { active().contains("theme neon-tab") }, "showing workspace 2 shows Neon Tab")
     check(ctl("workspace 1") && within(10) { active().contains("theme platinum-indigo") }, "and workspace 1 its own again")
     check(ctl("theme none 2"), "workspace 2's theme is taken away")
+
+    // A theme the user copies onto the volume, as a package: chosen in
+    // Appearance, drawn anew when it is written again, and drawn however
+    // hard it is to read, which `active` says.
+    func install(_ ink: String) -> Bool {
+      guard let ch = try? ns.connect(Settings.themes) else { return false }
+      var dir = FsIPC.DirectoryClient(channel: ch)
+      if (try? dir.directory("mine")) == nil { _ = try? dir.makeDirectory("mine") }
+      if var pack = try? dir.directory("mine") { _ = try? pack.makeFile("theme") }
+      guard var f = try? ns.open(Settings.themes + "/mine/theme") else { return false }
+      return (try? f.writeText("theme=mine inherits=platinum-indigo version=2\nrole=ink color=\(ink)\n")) != nil
+    }
+    check(install("0x101010"), "a theme package is copied onto the volume")
+    check(Settings.set(Settings.theme, .string("mine"), ns), "Appearance:Theme set to it")
+    check(within(10) { active().contains("theme mine") }, "Radharc draws it")
+    check(!active().contains { $0.hasPrefix("finding ") }, "with nothing found against it")
+    check(ns.readText("/svc/windows/theme/themes/mine") != nil, "and lists it")
+    check(install("0xc0c0c0") && ctl("workspace 2") && ctl("workspace 1"), "it is written again, with pale ink")
+    check(within(10) { active().contains { $0.hasPrefix("finding mine: ink on chrome") } && active().contains("theme mine") },
+          "and drawn so, saying what is hard to read")
+    _ = Settings.set(Settings.theme, Settings.theme.fallback, ns)
+    check(within(10) { active().contains("theme platinum-indigo") }, "and Platinum Indigo is back")
 
     Process.exit(code: finish())
   }

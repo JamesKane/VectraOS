@@ -712,7 +712,8 @@ public enum RadharcIPC {
   /// single-precision bits.
   public struct ThemeMaterial: Sendable {
     /// 1 a gradient (`a` to `b` at angle `x`), 2 a bevel (`style` raised 0,
-    /// inset 1 or groove 2, `x` wide), 3 a pattern (`style` stripes 0,
+    /// inset 1 or groove 2, `x` wide, its light `a` and its dark `b`, or 0
+    /// for the theme's `bevel.light` and `bevel.dark`), 3 a pattern (`style` stripes 0,
     /// checks 1 or dots 2, of `a` and `b`, `x` apart), 4 a shadow (`a`,
     /// offset by `x` and `y`, blurred over `z`).
     public var kind: UInt8

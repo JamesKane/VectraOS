@@ -1290,9 +1290,15 @@ add_dependencies(bootfs-board-cpu cpu-keys)
 # launcher's own test and its services. bootfs-desktop-test.img has
 # desktop-test (boot-desktop); bootfs-desktop.img is vx boot --desktop's.
 # Radharc, its themes and its faces: the desktop's images', and the board's.
+# Every theme of the tree is shipped.
+file(GLOB _themes CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/ui/theme/themes/*)
+set(_theme_entries)
+foreach(_t IN LISTS _themes)
+  get_filename_component(_name ${_t} NAME)
+  list(APPEND _theme_entries lib/theme/${_name}=${_t})
+endforeach()
 set(_radharc_entries bin/radharc=${_radharc} etc/manifests/radharc.manifest=${PROJECT_SOURCE_DIR}/services/radharc/radharc.manifest
-          lib/theme/platinum-indigo=${PROJECT_SOURCE_DIR}/ui/theme/themes/platinum-indigo
-          lib/theme/neon-tab=${PROJECT_SOURCE_DIR}/ui/theme/themes/neon-tab ${_font_entries})
+          ${_theme_entries} ${_font_entries})
 set(_desktop_entries ${_cpu_image_entries} lib/factotum/keys=${PROJECT_SOURCE_DIR}/services/factotum/keys ${_radharc_entries})
 croi_bootfs(bootfs-desktop-test "Building bootfs for boot-desktop"
   ${_desktop_entries}

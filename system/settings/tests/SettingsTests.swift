@@ -144,8 +144,26 @@ func runRc(_ script: String, _ ns: Namespace) -> (out: String, err: String, stat
   #expect(Settings.value(Settings.repeatRate, rig.ns) == .int(30))
   #expect(Settings.repeatRate.accept(.string("fast")) == .int(30)
             && Settings.theme.accept(.string("Pink")) == .string("platinum-indigo"))
+  // A theme that was installed, but never a path.
+  #expect(Settings.theme.accept(.string("my-theme")) == .string("my-theme"))
+  for bad in ["../x", ".x", "a/b", ""] { #expect(Settings.theme.accept(.string(bad)) == .string("platinum-indigo")) }
   // A layout kbdfs does not have is the default.
   #expect(Settings.layout.accept(.string("fr")) == .string("us") && Settings.layout.accept(.string("de")) == .string("de"))
+}
+
+@Test func themesOnTheVolumeAreListed() throws {
+  let rig = try Rig()
+  #expect(Settings.installedThemes(rig.ns).isEmpty)
+  let watched = Settings.watchThemes(rig.ns) != nil
+  #expect(watched)
+  // A package is a directory, a theme alone a file; a name no theme has
+  // is left out.
+  let ch = try rig.ns.connect(Settings.themes)
+  var dir = FsIPC.DirectoryClient(channel: ch)
+  _ = try dir.makeDirectory("pack")
+  _ = try dir.makeFile("mine")
+  _ = try dir.makeFile("Not")
+  #expect(Settings.installedThemes(rig.ns) == ["mine", "pack"])
 }
 
 @Test func theFoldersWatchNamesTheAreaChanged() throws {

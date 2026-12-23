@@ -1,0 +1,109 @@
+# Cassette: an amber screen from a future that ran on tape. One phosphor on
+# near black, a focused title in inverse video, and light for depth: what
+# can be pressed is ruled in amber and glows, what holds data is a dark
+# recess. The nearest example for a theme with no bevels at all.
+#
+# The format is theme(6).
+theme=cassette title="Cassette" inherits=platinum-indigo version=2
+	author="VectraOS" licence=BSD-3-Clause
+
+role=amber color=0xffb641
+role=amber.dim color=0xd4953a
+role=amber.line color=0x9a6420
+role=amber.glow color=amber@35
+
+role=desk color=0x120a02
+role=chrome color=0x1b1105
+role=chrome.behind color=0x140c03
+role=well color=0x0b0601
+role=menu color=0x140c03
+role=panel color=0x1b1105
+role=face color=0x241707
+role=track color=0x0b0601
+role=thumb color=0x3a260b
+role=outline color=0x7a4e16
+role=bevel.light color=0x4a3110
+role=bevel.dark color=0x050300
+role=control color=amber.line
+role=ink color=amber
+role=ink.dim color=amber.dim
+role=ink.disabled color=0x86601f
+role=ink.on-select color=0x140c03
+role=ink.on-focus color=0x140c03
+role=link color=0xffd98f
+
+role=title color=amber
+role=title.light color=amber
+role=ink.on-title color=0x140c03
+role=title.behind color=0x1b1105
+role=ink.on-title-behind color=amber.dim
+role=title.box color=0x140c03
+role=title.box.light color=0x140c03
+role=border.focused color=amber
+
+# The accent is the phosphor's: amber, green or red.
+role=accent.theme color=amber
+role=accent.cool color=0x8fe388
+role=accent.warm color=0xff9470
+role=focus color=0xffe3a8
+role=live color=0x8fe388
+role=alert color=0xff8264
+role=warning color=0xffe08a
+role=realtime color=0xd9a8ff
+role=lcd color=0x0b0601
+role=lcd.ink color=amber
+role=lamp.local color=0x8fe388
+role=lamp.agent color=0xd9a8ff
+role=lamp.egress color=0xff8264
+role=lamp.swarm color=0x8cc8ff
+role=term.4 color=0x6f93ea
+role=term.12 color=0x9cbaff
+
+# Labels narrow, titles and readouts in the mono face.
+typeface=display family="IBM Plex Mono" weight=500
+typeface=body family="IBM Plex Sans" weight=400
+typeface=ui family="Barlow Condensed" weight=500
+
+part=desktop ink=ink
+part=desktop.icon.selected radius=0
+part=window.tab radius=0 gradient=none bevel=none font=mono weight=500
+	size=12 tracking=0.08 case=upper
+part=window.tab.widget radius=0
+part=window.tab.widget.focused gradient=none stroke=title.box ink=amber
+part=window.body.focused stroke=border.focused glow=9 glowcolor=amber.glow
+part=window.shadow shadow=0x000000c0 shadowoffset=2,4 blur=10
+part=menubar gradient=none
+part=menubar.rule fill=outline ink=outline
+part=menu stroke=amber shadow=none
+part=menu.rule fill=outline ink=outline
+part=button radius=0 gradient=none bevel=none stroke=amber size=13.5
+	glow=5 glowcolor=amber.glow tracking=0.04
+part=button.primary stroke=amber
+part=button.danger stroke=alert ink=alert
+part=popup radius=0 gradient=none bevel=none stroke=amber size=13.5
+part=toggle stroke=control size=13.5
+part=check stroke=control
+part=radio stroke=control
+part=field bevel=none
+part=group radius=0 bevel=none border=1 stroke=outline
+part=group.legend size=13.5
+part=scrollbar pattern=none
+part=scrollbar.thumb radius=0 gradient=none bevel=none stroke=control
+part=scrollbar.arrow gradient=none bevel=none
+part=slider radius=0 gradient=none fill=track stroke=control
+part=slider.fill radius=0 gradient=none
+part=slider.knob radius=0 gradient=none bevel=none stroke=amber
+part=progress stroke=control fill=track
+part=tabs.tab radius=0 size=13
+part=tabs.tab.on fill=thumb stroke=amber
+part=heading font=mono weight=500 ink=ink
+part=lcd stroke=control
+part=deskbar bevel=none
+part=deskbar.menu font=mono weight=500 case=upper
+part=deskbar.app size=13.5
+part=deskbar.workspace radius=0 gradient=none bevel=none
+
+variant=high-contrast title="Cassette, high contrast"
+	role=amber color=0xffffff
+	role=amber.glow color=none
+	part=window.tab.widget.focused ink=0xffffff

@@ -3,16 +3,18 @@
 // The theme in force (theming.md §3, D108): which theme, its variant, and
 // the roles set live over it (the Appearance editor's), resolved; and the
 // commands of the theme tree's `ctl` that change them. A change resolves
-// the whole stack again and checks its floor (theming.md §6): a theme
-// that doesn't resolve, or fails the floor, is refused with the reason,
-// and the one before stays. Its owner locks it.
+// the whole stack again: one that doesn't resolve is refused with the
+// reason, and the one before stays. The floor (theming.md §6) refuses
+// nothing here: whose machine it is may have the colours they like
+// (D133), and what falls short is listed (`findings`). High contrast is
+// the way back, so it alone is always legible. Its owner locks it.
 
 import IPC
 import Themes
 
 public struct ThemeControl {
   /// The installed themes, by name: their files' bytes.
-  public let installed: [(name: String, text: [UInt8])]
+  public private(set) var installed: [(name: String, text: [UInt8])]
   public private(set) var name: String
   public private(set) var variant: String?
   /// High contrast: one switch over every layer (theming.md §6).
@@ -29,9 +31,12 @@ public struct ThemeControl {
   var changedLast = false
   /// Why the last refused command was, if one was.
   public private(set) var refusal: String?
+  /// Where the theme in force falls under the floor, as `theme check` says
+  /// it.
+  public private(set) var findings: [String] = []
 
-  /// `preferred` in force, or the base theme if it doesn't resolve or
-  /// fails the floor (the reason is `refusal`).
+  /// `preferred` in force, or the base theme if it doesn't resolve
+  /// (the reason is `refusal`).
   public init(preferred: String, installed: [(name: String, text: [UInt8])]) {
     self.installed = installed
     name = "base"
@@ -48,8 +53,24 @@ public struct ThemeControl {
   /// The names installed, the base among them.
   public var names: [String] { ["base"] + installed.map { $0.name } }
 
-  /// Resolves and checks a stack; puts it in force if it passes, else the
-  /// reason.
+  /// The themes installed now. The stack in force is resolved again over
+  /// them; whether that changed it. If it no longer resolves, it stays as
+  /// it was drawn, and `refusal` says why.
+  public mutating func install(_ now: [(name: String, text: [UInt8])]) -> Bool {
+    if now.count == installed.count,
+      zip(now, installed).allSatisfy({ same($0.name, $1.name) && $0.text == $1.text }) { return false }
+    installed = now
+    let before = RadharcIPC.ResolvedTheme(theme, generation: 0).encoded()
+    if let refused = apply(name, variant, sets) {
+      refusal = refused
+      return false
+    }
+    guard RadharcIPC.ResolvedTheme(theme, generation: 0).encoded() != before else { return false }
+    generation += 1
+    return true
+  }
+
+  /// Resolves a stack; puts it in force if it does, else the reason.
   mutating func apply(_ theme: String, _ variant: String?, _ sets: [(role: String, value: String)],
                       highContrast: Bool? = nil, knobs: [(name: String, value: String)]? = nil) -> String?
   {
@@ -72,7 +93,11 @@ public struct ThemeControl {
                                          highContrast: contrast), installed: file)
       } catch { return error.text }
     }
-    if let finding = ThemeCheck.floor(t, setting: "").first { return finding }
+    var found = ThemeCheck.floor(t, setting: "")
+    if contrast, !found.isEmpty, let plain = try? Theme.resolve(ThemeStack(theme: "base", highContrast: true), installed: file) {
+      t = plain
+      found.append("\(theme): the base theme's high contrast is drawn in its place")
+    }
     // It has to go out as one message (`theme/resolved`): a theme too large for one is refused here, not
     // applied with the file left as it was.
     guard RadharcIPC.ResolvedTheme(t, generation: generation + 1).encoded() != nil else {
@@ -88,6 +113,7 @@ public struct ThemeControl {
     self.highContrast = contrast
     self.knobs = knobs
     self.theme = t
+    findings = found
     if changed { generation += 1 }
     changedLast = changed
     return nil
@@ -151,11 +177,13 @@ public struct ThemeControl {
   }
 
   /// `active`'s text: the theme, its variant, the generation and high
-  /// contrast, a line each, then each knob set and each role set live.
+  /// contrast, a line each, then each knob set, each role set live, and
+  /// where it falls under the floor.
   public var active: String {
     "theme \(name)\nvariant \(variant ?? "none")\ngeneration \(generation)\ncontrast \(highContrast ? "on" : "off")\n"
       + knobs.map { "knob \($0.name) \($0.value)\n" }.joined()
       + sets.map { "set \($0.role) \($0.value)\n" }.joined()
+      + findings.map { "finding \($0)\n" }.joined()
   }
 }
 

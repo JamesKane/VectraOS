@@ -9,7 +9,8 @@ import Testing
 import Themes
 
 @Test(arguments: [("platinum-indigo", nil), ("platinum-indigo", "high-contrast"), ("neon-tab", nil),
-                  ("neon-tab", "high-contrast"), ("base", nil)] as [(String, String?)])
+                  ("neon-tab", "high-contrast"), ("graphite", nil), ("nocturne", nil),
+                  ("workstation", nil), ("workstation", "high-contrast"), ("cassette", nil), ("base", nil)] as [(String, String?)])
 func aResolvedThemeComesBackFromItsMessage(_ name: String, _ variant: String?) throws {
   let theme = try Theme.resolve(ThemeStack(theme: name, variant: variant), installed: installed)
   let bytes = try #require(RadharcIPC.ResolvedTheme(theme, generation: 7).encoded())

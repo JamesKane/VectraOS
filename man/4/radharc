@@ -84,12 +84,14 @@ A window with a shadow is composed like any other, and direct scanout, which sho
 Without faces in `/lib/fonts`, every frame is the plain one.
 
 Radharc serves the theme.
-It reads the installed themes from `/lib/theme` when it starts, and puts Platinum Indigo in force, or the base theme if Platinum Indigo isn't installed or fails its check.
+It reads the installed themes from `/lib/theme` and the user's from `/data/lib/theme` (theme(6)) when it starts, and puts Platinum Indigo in force, or the base theme if Platinum Indigo isn't installed or doesn't resolve.
+It reads them again when `/data/lib/theme` changes, when a theme is loaded and when Settings' theme changes, and draws the theme in force anew if its file is another; one that no longer resolves, or is gone, leaves the screen as it is.
 Then, where `/data` has a volume, the UI scale of every output is `Appearance:Scale` (`automatic` or a percent) and an output's own, `Outputs:<id>:Scale`, followed as they change, and the theme in force is what Settings' `Appearance` area holds (settings(2)), followed as it changes: `Appearance:Theme`, high contrast (`Appearance:HighContrast`, one switch over every layer), and the accent (`Appearance:Accent`, `theme`, `cool` or `warm`), which is the knob `accent` set to `accent.theme`, `accent.cool` or `accent.warm` in a layer over the theme, left out for a theme that has no such knob.
 A workspace may have a theme of its own, `Workspaces:<n>:Theme`, set by `ctl`'s `theme`: while it is shown, that theme is in force in place of `Appearance:Theme`.
 Every client's tree has the same theme tree at `theme`, and a change made through one is everyone's: `ctl` loads another theme, chooses a variant, turns high contrast or a knob, or sets a role over the theme, as the Appearance editor does; a load, high contrast and the accent are written to Settings too.
 A window that follows the theme says which theme generation its presents are drawn in (`drawnIn`, radharc-window(5)), as sdk(2)'s loop does after each change; a change is switched once each visible window that has said so shows a present drawn in it, and `status` says how many frames that took.
-Each change resolves the whole stack again (theme(6)) and checks it as `theme check` does; a theme that doesn't resolve or fails the check is refused with the reason, and the theme before it stays.
+Each change resolves the whole stack again (theme(6)); a theme that doesn't resolve is refused with the reason, and the theme before it stays.
+It is checked as `theme check` does too, and drawn whatever that finds, which `active` lists; but high contrast that fails the check is drawn as the base theme's.
 A change redraws the screen, raises the theme's generation, writes a line to each reader of `events`, and makes `resolved` the new theme.
 `resolved` is memory, read only, holding one message in the wire format: radharc-themefile(5)'s `resolved` event, which an app maps and reads its theme from without parsing a theme file.
 A client that mapped it keeps the theme it mapped; the file is the new one's after a change, so an app maps it again when `events` tells it to.
@@ -303,9 +305,9 @@ The first frame on the screen that has shown the desktop's window and a panel (T
   A service: radharc-windows(5), the window list, its changes and its verbs.
 : `theme/active`
   Read only.
-  The theme in force: `theme <name>`, `variant <name>` or `variant none`, `generation <n>`, `contrast on` or `off`, a line each, then `knob <name> <value>` for each knob set, and `set <role> <colour>` for each role set over it.
+  The theme in force: `theme <name>`, `variant <name>` or `variant none`, `generation <n>`, `contrast on` or `off`, a line each, then `knob <name> <value>` for each knob set, `set <role> <colour>` for each role set over it, and `finding <text>` for each thing `theme check` finds.
 : `theme/themes/`
-  The installed themes, a file each, as `/lib/theme` holds them; the base is built in and isn't here.
+  The installed themes, a file each, `/lib/theme`'s and the user's; the base is built in and isn't here.
 : `theme/ctl`
   A write is one command: `load <name>` puts a theme in force, without a variant or roles set; `variant <name>` chooses a variant of it, and `variant none` none; `contrast on|off` turns high contrast; `knob <name> <value>` sets one of the theme's knobs, and `knob <name> default` unsets it; `set <role> <colour>` sets a role over it until the next `load` (a colour as theme(6) writes one, or another role).
   A write refused fails with `invalid`, and a read gives the reason, as `theme check` words it, or nothing if the last command passed.

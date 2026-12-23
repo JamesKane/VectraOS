@@ -1,0 +1,84 @@
+# Workstation: the Unix workstation's desk of the 1990s. One grammar on
+# every control, a bevel two pixels deep, square and flat, over a grey with
+# some lavender in it; the window with the keys is plum. The nearest example
+# for a theme whose depth is all bevel: each is made from the surface it is
+# on, so a plum title has plum edges.
+#
+# The format is theme(6).
+theme=workstation title="Workstation" inherits=platinum-indigo version=2
+	author="VectraOS" licence=BSD-3-Clause
+
+role=desk color=0x55678c
+role=chrome color=0xaeb2c3
+role=chrome.behind color=0xaeb2c3
+role=well color=0xc8cbd8
+role=menu color=0xaeb2c3
+role=panel color=0xaeb2c3
+role=face color=0xaeb2c3
+role=track color=0x9599aa
+role=thumb color=0xaeb2c3
+role=outline color=0x2a2c36
+role=bevel.light color=0xe2e4ee
+role=bevel.dark color=0x5a5d6e
+role=control color=0x4f5262
+role=ink color=0x000000
+role=ink.dim color=0x1f2230
+role=ink.disabled color=0x666a7c
+role=link color=0x1c3a7a
+
+role=title color=0xa8446f
+role=title.light color=title
+role=ink.on-title color=0xffffff
+role=ink.on-title-behind color=0x000000
+role=title.box color=title
+role=title.box.light color=title
+role=border.focused color=0x5c2039
+
+role=accent.theme color=0x3b4f7a
+role=accent.cool color=0x1c5560
+role=accent.warm color=0x7a2f4f
+role=focus color=0x7a1f49
+role=live color=0x0d5a2a
+role=alert color=0x8e1f18
+role=warning color=0x683c00
+role=realtime color=0x5a2a8a
+role=lamp.local color=0x0d5a2a
+role=lamp.agent color=0x5a2a8a
+role=lamp.egress color=0x8e1f18
+role=lamp.swarm color=0x1f3f9a
+
+part=default bevelcolors=auto bevelwidth=2
+part=window.tab radius=0 gradient=none stroke=border.behind
+part=window.tab.focused gradient=none stroke=border.focused
+part=window.tab.widget radius=0 bevel=raised bevelwidth=1
+part=window.tab.widget.focused gradient=none ink=ink.on-title
+part=window.body stroke=border.behind
+part=window.body.focused stroke=border.focused
+part=window.shadow shadow=0x00000050 shadowoffset=5,6 blur=0
+part=menubar gradient=none bevel=raised bevelwidth=1
+part=menu bevel=raised padding=2,2,2,2 shadow=none
+part=menu.row bevel=none
+part=button radius=0 gradient=none
+part=button.primary border=2
+part=button.danger ink=alert/30
+part=popup radius=0 gradient=none
+part=group radius=0 bevelwidth=1
+part=scrollbar pattern=none fill=track bevel=inset border=0
+part=scrollbar.thumb radius=0 gradient=none border=1 stroke=outline
+	bevel=raised
+part=scrollbar.arrow gradient=none
+part=slider radius=0 gradient=none fill=track bevel=inset bevelwidth=1
+part=slider.fill radius=0 gradient=none bevel=none
+part=slider.knob radius=0 gradient=none
+part=progress fill=well
+part=progress.bar pattern=none bevel=none
+part=tabs.tab fill=track radius=0 bevel=raised
+part=tabs.tab.on fill=face
+part=deskbar.workspace radius=0 gradient=none
+part=deskbar.workspace.on bevel=inset
+
+variant=high-contrast title="Workstation, high contrast"
+	role=title.box color=0x000000
+	role=border.focused color=0xffffff
+	part=window.tab.widget.focused ink=0xffffff
+	part=button.danger ink=alert

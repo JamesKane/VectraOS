@@ -33,8 +33,8 @@ The sources are D24 and the [storyboard](https://claude.ai/artifact/BcQQLDod1qqm
   styling system.
 - **Some things no theme may change** (§6): the trusted path, the
   meaning of the lamps, and the floor of contrast and legibility.
-- **Installing a theme is copying a file** (principle 24), and removing
-  it leaves nothing behind.
+- **Installing a theme is copying a file** (principle 24), or a package's
+  directory (D223), and removing it leaves nothing behind.
 
 ## 2. What a theme is
 
@@ -53,9 +53,10 @@ The required roles are a fixed, versioned set that every theme resolves
 
 | Group | Roles |
 |---|---|
-| Surfaces | `desk`, `chrome`, `chrome.behind`, `well`, `menu`, `panel` |
+| Surfaces | `desk`, `chrome`, `chrome.behind`, `well`, `menu`, `panel`, `face` (a control's) |
 | Edges | `outline`, `bevel.light`, `bevel.dark`, `control` (a control's edge, 3:1 against surfaces) |
-| Ink | `ink`, `ink.dim`, `ink.disabled`, `ink.on-select`, `ink.on-focus` |
+| Ink | `ink`, `ink.dim`, `ink.disabled`, `ink.on-select`, `ink.on-focus`, `link` |
+| Windows | `title`, `ink.on-title`, `title.behind`, `ink.on-title-behind`, `border.focused`, `border.behind` |
 | Meaning | `focus`, `selection`, `live`, `alert`, `warning`, `realtime` |
 | Readouts | `lcd`, `lcd.ink` |
 | Lamps | `lamp.local`, `lamp.agent`, `lamp.egress`, `lamp.swarm` |
@@ -67,6 +68,10 @@ The required roles are a fixed, versioned set that every theme resolves
 - **Lengths are logical pixels:** border widths, radii, the tab's
   height, padding. **Durations** are milliseconds, and **fonts** are
   references to font files (§2.4).
+- **A shade of a role is a colour** (D222): `face+35` is 35% of the way
+  to white, `face/12` 12% of the way to black. A theme's gradients and
+  edges are shades of its roles, so a theme that inherits it and changes
+  only the roles changes everything.
 - **A theme may add its own tokens** (`neon.magenta`, `indigo.lavender`)
   for its own parts to use. Apps never see them: an app that styles a
   custom view asks for a role.
@@ -85,6 +90,10 @@ the same at every scale:
 | `pattern` | stripes, checks or dots; roles; pitch in logical pixels | Be's scrollbar track, MUI's backfills |
 | `shadow` | offset, blur, role | window drop shadows |
 | `image` | a user's picture, its fit | the desk only (§5.3) |
+
+A bevel's light and dark are the theme's, or with `bevelcolors=auto`
+shades of the surface the part itself fills (D222), so a flat palette
+has depth, and a plum title has plum edges.
 
 Materials stack: a button is a `gradient` under a `bevel raised` inside
 an `outline`. The light's angle is one token (`light.angle`), so every
@@ -148,7 +157,7 @@ them alone. An icon set missing an icon falls back to the system's.
 ### 2.7 Inheritance and variants
 
 - `inherits platinum-indigo` takes everything, then overrides. Graphite
-  is Platinum Indigo with a dozen tokens changed.
+  is Platinum Indigo with its roles changed and nothing else.
 - The root of every chain is **the system's base**, which resolves every
   required role and part plainly, so a theme that defines one token
   still draws everything.
@@ -199,12 +208,18 @@ of difference.
 | Theme | From | What it proves |
 |---|---|---|
 | **Platinum Indigo** (default) | the storyboard, D24 | bevels, gradients and grooves; the Be tab; light from the top left; hairlines snapped at every scale |
-| **Graphite** | the storyboard | a theme of tokens only, inheriting every part |
+| **Graphite** | the storyboard, the interface research | a theme of tokens only, inheriting every part |
+| **Nocturne** | the interface research | a dark theme over a light one's parts; focus as light; bevels made from their surface |
+| **Workstation** | the interface research | depth that is all bevel, two pixels, square, no gradient |
+| **Cassette** | the interface research | one hue, no bevels: edges, glow and inverse video say what is raised, pressed and focused |
 | **Indigo Magic** | the storyboard, NeoVectra's `vx-magic` | a different palette and light over the same parts; the lamps and the LCD restyled |
 | **NeXT** | NeoVectra's `vx-next` | a different window shape: a full-width title bar, black on the key window, with no tab |
 | **Neon Tab** | todhchai's desktop.md §6 | a dark theme; glow, chamfered cuts, HDR nits, uppercase tracked labels, four typefaces, and the effect passes |
 | **High contrast** | todhchai's `Theme.accessible`, the storyboard | the accessibility floor, as a theme and as every theme's derived variant |
 
+- **Shipped now:** all but Indigo Magic and NeXT. The interface research is
+  [design/hig-research.md](design/hig-research.md), and how the desktop
+  should behave is [design/hig.md](design/hig.md).
 - **Neon Tab returns as a choice.** D24 replaced it as the default
   look; it ships as a theme, with the code todhchai already has
   (`Theme.neonTab`, the SDF glow and cuts in `UIQuad`) as its proof
@@ -260,8 +275,14 @@ Chrome is never authored as a bitmap. The renderer may still keep one:
   not repurpose one.
 - **The legibility floor.** Text against its surface at least 4.5:1,
   control edges at least 3:1 (todhchai's decision of 2026-10-12, WCAG
-  2.2's 1.4.11), and a minimum text size at each scale. A theme that
-  fails is refused with the reason, and the previous theme stays.
+  2.2's 1.4.11), and a minimum text size at each scale. A theme we
+  ship that fails doesn't ship. The user's is drawn, and told where it
+  falls short (D133, D223).
+- **What a surface says** (D222), judged by luminance, so that hue is
+  never the only cue: the focused window differs from the rest in at
+  least two ways; what can be pressed or typed in has an edge at rest;
+  a bevel's light and dark are told apart; the focus ring is drawn; and
+  disabled ink can be read. theme(6) has the numbers.
 - **High contrast is one switch** in every theme. It takes the theme's
   own `high-contrast` variant, or the system's derivation of the
   theme, and turns off glow, flicker and motion.

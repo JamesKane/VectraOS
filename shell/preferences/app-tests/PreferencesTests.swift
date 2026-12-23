@@ -25,6 +25,8 @@ import UICore
     values[s.name] = v
     writes += 1
   }
+  var installed: [String] = []
+  func themes() -> [String] { installed }
   func grants() -> [Grants.Entry] { recorded }
   func revoke(_ g: Grants.Entry) { recorded.removeAll { $0 == g } }
 }
@@ -94,7 +96,8 @@ func fonts() throws -> Fonts {
   let look = PreferenceApp(area: "Appearance", store: store)
   let r = try runner(look)
   r.frame(FrameInput())
-  #expect(r.ui.access.filter { $0.role == .toggle }.map { $0.label }.prefix(2) == ["Platinum Indigo", "Neon Tab"])
+  #expect(r.ui.access.filter { $0.role == .toggle }.map { $0.label }.prefix(6)
+    == ["Platinum Indigo", "Graphite", "Nocturne", "Workstation", "Cassette", "Neon Tab"])
   try press(r, "Neon Tab", role: .toggle)
   #expect(store.values["Appearance:Theme"] == .string("neon-tab"))
   let bar = PreferenceApp(area: "Deskbar", store: store)
@@ -102,6 +105,47 @@ func fonts() throws -> Fonts {
   rb.frame(FrameInput())
   try press(rb, "Gauges", role: .toggle)
   #expect(store.values["Deskbar:Gauges"] == .bool(false) && bar.values == [.bool(true), .bool(false)])
+}
+
+/// Each window is tall enough for its controls, in every theme: the
+/// buttons at its foot are inside it, below the last choice.
+@MainActor @Test(arguments: Settings.theme.choices) func everyControlIsInTheWindow(_ theme: String) throws {
+  for area in ["Appearance", "Keyboard", "Mouse", "Deskbar"] {
+    let app = PreferenceApp(area: area, store: Store())
+    let r = Runner(app: app, painter: Painter(theme: try shipped(theme), fonts: try fonts(), scale: 1,
+                                              cache: GlyphCache(coverageSize: 1024, fieldSize: 128)),
+                   width: 420, height: app.height)
+    r.frame(FrameInput())
+    r.frame(FrameInput())
+    let revert = try #require(r.ui.access.first { $0.label == "Revert" })
+    #expect(revert.y + revert.height <= app.height, "\(theme) \(area): \(revert.y + revert.height) in \(app.height)")
+    let last = r.ui.access.filter { $0.role == .toggle }.map { $0.y + $0.height }.max() ?? 0
+    #expect(last <= revert.y, "\(theme) \(area): a choice at \(last), the buttons at \(revert.y)")
+    guard area == "Appearance", let dir = ProcessInfo.processInfo.environment["VECTRAOS_APPEARANCE_SAMPLES"] else { continue }
+    var canvas = Canvas(width: 420, height: Int(app.height), color: 0x0A0A12)
+    r.ui.painter.render(into: &canvas)
+    var ppm = Array("P6\n\(canvas.width) \(canvas.height)\n255\n".utf8)
+    for p in canvas.pixels { ppm += [UInt8(p >> 16 & 0xFF), UInt8(p >> 8 & 0xFF), UInt8(p & 0xFF)] }
+    try Data(ppm).write(to: URL(filePath: "\(dir)/\(theme).ppm"))
+  }
+}
+
+/// A theme the user installed is offered with the shipped ones, however
+/// many there are, and the window stays a size a screen has.
+@MainActor @Test(arguments: [1, 40]) func installedThemesAreOffered(_ n: Int) throws {
+  let store = Store()
+  store.installed = (0..<n).map { "mine-\($0)" } + ["neon-tab"]
+  let app = PreferenceApp(area: "Appearance", store: store)
+  #expect(app.settings[0].choices.count == 6 + n && app.height < 540)
+  let r = Runner(app: app, painter: Painter(theme: try shipped("platinum-indigo"), fonts: try fonts(), scale: 1,
+                                            cache: GlyphCache(coverageSize: 1024, fieldSize: 128)),
+                 width: 420, height: app.height)
+  r.frame(FrameInput())
+  r.frame(FrameInput())
+  let revert = try #require(r.ui.access.first { $0.label == "Revert" })
+  #expect(revert.y + revert.height <= app.height)
+  if n == 1 { try press(r, "Mine 0", role: .toggle) } else { app.set(0, .string("mine-39")) }
+  #expect(store.values["Appearance:Theme"] == .string(n == 1 ? "mine-0" : "mine-39"))
 }
 
 @MainActor @Test func grantsAreListedAndRevoked() throws {

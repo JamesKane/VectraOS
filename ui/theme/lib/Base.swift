@@ -17,10 +17,12 @@ let baseTheme = """
   role=well color=0xffffff
   role=menu color=0xf0f0f0
   role=panel color=0xeaeaea
+  # What is pressed: a button's face.
+  role=face color=chrome
   # Edges: control is a control's edge, at least 3:1 against the surfaces.
   role=outline color=0x7c7c7c
-  role=bevel.light color=0xffffff
-  role=bevel.dark color=0x8c8c8c
+  role=bevel.light color=chrome+40
+  role=bevel.dark color=chrome/45
   role=control color=0x6a6a6a
   # Ink.
   role=ink color=0x000000
@@ -28,6 +30,14 @@ let baseTheme = """
   role=ink.disabled color=0x8e8e8e
   role=ink.on-select color=0xffffff
   role=ink.on-focus color=0xffffff
+  role=link color=focus
+  # A window's title and border, focused and behind.
+  role=title color=chrome
+  role=ink.on-title color=ink
+  role=title.behind color=chrome.behind
+  role=ink.on-title-behind color=ink.dim
+  role=border.focused color=control
+  role=border.behind color=outline
   # Meanings: focus and selection stay distinct.
   role=focus color=0x1d4fc4
   role=selection color=0x2b56b8
@@ -74,12 +84,12 @@ let baseTheme = """
   part=default fill=desk ink=ink
   part=desktop fill=desk ink=ink
   part=desktop.icon.selected glowcolor=focus@55
-  part=window.tab fill=chrome.behind stroke=outline ink=ink.dim border=1
+  part=window.tab fill=title.behind stroke=border.behind ink=ink.on-title-behind border=1
   	weight=600 padding=4,16,4,8
-  part=window.tab.focused fill=chrome ink=ink
-  part=window.body fill=chrome stroke=outline border=1
-  part=window.body.focused stroke=control
-  part=button fill=chrome stroke=control border=1 weight=600 padding=5,12,5,12
+  part=window.tab.focused fill=title stroke=border.focused ink=ink.on-title
+  part=window.body fill=chrome stroke=border.behind border=1
+  part=window.body.focused stroke=border.focused
+  part=button fill=face stroke=control border=1 weight=600 padding=5,12,5,12
   part=button.primary stroke=focus border=2
   part=button.danger stroke=alert ink=alert
   part=toggle fill=chrome stroke=control border=1 weight=600 padding=5,12,5,12
@@ -90,7 +100,7 @@ let baseTheme = """
   part=field.selection fill=selection ink=ink.on-select
   part=label fill=none
   part=label.dim ink=ink.dim
-  part=label.link ink=focus
+  part=label.link ink=link
   part=text fill=none font=body weight=400 size=15 lineheight=1.6
   part=heading fill=none font=display weight=700 size=24 lineheight=1.15
   part=menu fill=menu stroke=outline border=1
@@ -144,6 +154,8 @@ let baseTheme = """
   	role=panel color=0x000000
   	role=outline color=0xffffff
   	role=control color=0xffffff
+  	role=bevel.light color=0xffffff
+  	role=bevel.dark color=0x8c8c8c
   	role=ink color=0xffffff
   	role=ink.dim color=0xffffff
   	role=ink.disabled color=0x9a9a9a
@@ -151,6 +163,9 @@ let baseTheme = """
   	role=selection color=0x00ffff
   	role=ink.on-select color=0x000000
   	role=ink.on-focus color=0x000000
+  	# The focused window's title, filled: every other surface is black.
+  	role=title color=focus
+  	role=ink.on-title color=ink.on-focus
   	role=live color=0x00ff00
   	role=alert color=0xff6060
   	role=warning color=0xffbf00

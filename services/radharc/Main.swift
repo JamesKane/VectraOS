@@ -2285,6 +2285,31 @@ func reading(_ ns: Namespace, _ path: String, _ state: State, _ body: @escaping 
   return true
 }
 
+/// A theme file is read whole into memory, so one larger isn't read.
+let mostThemeBytes: UInt64 = 256 * 1024
+
+/// The themes installed: the image's (`/lib/theme`), and the user's on the
+/// volume (`Settings.themes`), each a file, or a package's directory with
+/// its file as `theme`. One of the user's with a shipped name is the one
+/// used (D133).
+func installedThemes(_ ns: Namespace) -> [(name: String, text: [UInt8])] {
+  var out: [(name: String, text: [UInt8])] = []
+  for dir in ["/lib/theme", Settings.themes] {
+    guard let entries = try? ns.list(dir) else { continue }
+    for e in entries where ThemeFile.isName(e.name) {
+      let path = dir + "/" + e.name + (e.qid.kind == .directory ? "/theme" : "")
+      guard var f = try? ns.open(path), let s = try? f.stat(), s.size <= mostThemeBytes, let text = try? f.readAll()
+      else {
+        print("radharc: theme: can't read \(path)")
+        continue
+      }
+      out.removeAll { same($0.name, e.name) }
+      out.append((e.name, text))
+    }
+  }
+  return out
+}
+
 /// A reader of `theme/events`: the lines it hasn't read yet.
 final class ThemeReader: @unchecked Sendable {
   var bytes: [UInt8] = []
@@ -2311,25 +2336,60 @@ final class ThemeReader: @unchecked Sendable {
   var readOnlyEvents: TreeNode? = nil
   var readOnlyResolved: TreeNode? = nil
 
-  /// The themes it can load: fixed when it starts.
-  let names: [String]
+  /// The themes it can load now, under a lock of their own (`installed` is
+  /// asked under any lock), and their files' nodes in both trees.
+  let names: Locked<[String]>
+  var files: [(NodeTree, TreeNode)] = []
+  /// One reading of the themes at a time. (Outermost, before `publishLock`.)
+  let readLock = Lock()
 
   init(state: State, dispatcher: IPCDispatcher, control: ThemeControl) {
     self.state = state
     self.control = control
-    names = control.names
+    names = Locked(control.names)
     tree = NodeTree(dispatcher: dispatcher)
     readOnly = NodeTree(dispatcher: dispatcher)
     events = fill(tree)
     readOnlyEvents = fill(readOnly)
     tree.text("ctl", read: { self.lock.withLock { self.control.refusal.map { $0 + "\n" } ?? "" } },
               write: { (text: String) throws(NodeError) in try self.command(text) })
+    showInstalled()
     publish()
+  }
+
+  /// `themes/` as installed now.
+  func showInstalled() {
+    let now = lock.withLock { control.installed }
+    for (t, n) in files { t.remove(n) }
+    files = []
+    for t in now {
+      files.append((tree, tree.file("themes/" + t.name, t.text)))
+      files.append((readOnly, readOnly.file("themes/" + t.name, t.text)))
+    }
+    let known = ["base"] + now.map { $0.name }
+    names.withLock { $0 = known }
+  }
+
+  /// The themes in `/lib/theme` and on the volume read again: listed, and
+  /// the one in force drawn anew if it changed. Off the state's lock.
+  func reread(_ ns: Namespace) {
+    readLock.lock()
+    defer { readLock.unlock() }
+    let now = installedThemes(ns)
+    let (listed, changed, refusal) = lock.withLock { () -> (Bool, Bool, String?) in
+      let before = control.installed
+      let changed = control.install(now)
+      let listed = before.count != now.count || !zip(before, now).allSatisfy { same($0.name, $1.name) && $0.text == $1.text }
+      return (listed, changed, listed ? control.refusal : nil)
+    }
+    guard listed else { return }
+    showInstalled()
+    if let refusal { print("radharc: theme: \(refusal)") }
+    if changed { publish() }
   }
 
   /// A tree's nodes but `ctl`; its `events` node.
   func fill(_ tree: NodeTree) -> TreeNode? {
-    for t in control.installed { tree.file("themes/" + t.name, t.text) }
     tree.text("active", read: { self.lock.withLock { self.control.active } })
     return tree.stream("events", NodeStream(perChannel: {
       let reader = ThemeReader()
@@ -2348,7 +2408,7 @@ final class ThemeReader: @unchecked Sendable {
   /// A ctl write: the theme changes, or the write fails and its readers
   /// hear why.
   /// Whether `name` is a theme it can load (any thread, any lock).
-  func installed(_ name: String) -> Bool { names.contains { same($0, name) } }
+  func installed(_ name: String) -> Bool { names.withLock { $0.contains { same($0, name) } } }
 
   /// The theme Settings hold (D119): in force if it changed.
   func settle(theme: String, highContrast: Bool, knobs: [(name: String, value: String)]) {
@@ -2364,6 +2424,8 @@ final class ThemeReader: @unchecked Sendable {
   }
 
   func command(_ text: String) throws(NodeError) {
+    // A theme copied in a moment ago can be loaded.
+    if text.utf8.starts(with: "load ".utf8), let ns = state.lock.withLock({ state.desk.ns }) { reread(ns) }
     let refused = lock.withLock { () -> String? in
       do throws(ThemeCommandError) {
         _ = try control.command(text)
@@ -2722,14 +2784,8 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     if !havePointer { print("radharc: no /dev/mouse: no pointer") }
     let inputs = (haveKeys ? "keys /dev/kbd" : "no keys") + ", " + (havePointer ? "pointer /dev/mouse" : "no pointer")
 
-    // The themes installed (/lib/theme), Platinum Indigo in force.
-    var installed: [(name: String, text: [UInt8])] = []
-    if let entries = try? ns.list("/lib/theme") {
-      for e in entries where e.qid.kind != .directory {
-        if var f = try? ns.open("/lib/theme/" + e.name), let text = try? f.readAll() { installed.append((e.name, text)) }
-      }
-    }
-    let control = ThemeControl(preferred: "platinum-indigo", installed: installed)
+    // The themes installed, Platinum Indigo in force.
+    let control = ThemeControl(preferred: "platinum-indigo", installed: installedThemes(ns))
     if let why = control.refusal { print("radharc: theme: \(why)") }
     // Its own dispatcher and thread: each client's tree forwards to it as a
     // mount, waiting for its answer.
@@ -2763,6 +2819,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     kit.apply(state, ns)
     _ = try? Thread.spawn { runRepeat(state, kit) }.release()
     _ = try? Thread.spawn { followGrants(state, ns, kit) }.release()
+    _ = try? Thread.spawn { followThemes(state, ns) }.release()
     // `prompt`, in the tree of a client granted it: each open asks one
     // question, which a read then waits to hear answered.
     func promptFile(_ tree: NodeTree, client: String, unlocks: Bool) {

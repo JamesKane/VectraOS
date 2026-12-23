@@ -392,8 +392,9 @@ not history; the measurements behind them are in git.
   on a loaded host (2026-10-31) and was removed; judge it on a quiet
   machine before it returns.
 - Themes: Appearance's Edit and Save as theme, an output's layer and app
-  rules, Graphite, Indigo Magic and NeXT; themes and fonts on the volume
-  (D133, proposed).
+  rules, Indigo Magic and NeXT; the rest of theme packages, fonts first
+  (D223's order; D133); a density step, a pop-up for the
+  interface's size (`docs/design/hig-research.md`).
 - Translucent windows and blur behind them, not designed yet.
 - Studio's asks of the desktop (`docs/studio.md` §10, D96): Radharc's
   gated `capture` with damage regions, Deskbar's capture lamp, NV12 and
