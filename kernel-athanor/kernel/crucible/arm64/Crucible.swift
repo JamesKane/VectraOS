@@ -81,9 +81,11 @@ extension Crucible {
         return t + ((va >> 12) & 0x1ff) * 8
     }
 
+    /// A window's page, in a bit the walker ignores: `translate` says so, and the kernel keeps off it.
+    private static let windowBit: UInt64 = 1 << 55
     private static func descriptor(_ pa: UInt64, _ access: Access) -> UInt64 {
         let ap: UInt64 = access.canWrite ? 1 << 6 : 3 << 6                   // EL0 read/write, or read-only for both
-        if access.isDevice { return pa | 3 | ap | (2 << 8) | (1 << 10) | (1 << 11) | (1 << 53) | (1 << 54) }     // attr 0 (Device-nGnRnE), outer-shareable, never executable
+        if access.isDevice { return pa | 3 | ap | (2 << 8) | (1 << 10) | (1 << 11) | (1 << 53) | (1 << 54) | windowBit }     // attr 0 (Device-nGnRnE), outer-shareable, never executable
         return pa | 3 | (1 << 2) | ap | (3 << 8) | (1 << 10) | (1 << 11) | (1 << 53) | (access.canExec ? 0 : 1 << 54)   // normal, inner-shareable, AF, nG, never PXN-executable, UXN unless exec
     }
 
@@ -127,7 +129,7 @@ extension Crucible {
         guard let s = slot(root, va & ~4095, create: false, frame: { nil }) else { return nil }
         let e = readWord(s)
         guard e & 3 == 3 else { return nil }
-        let bits: UInt8 = 1 | (e & (1 << 7) == 0 ? 2 : 0) | (e & (1 << 54) == 0 ? 4 : 0)
+        let bits: UInt8 = 1 | (e & (1 << 7) == 0 ? 2 : 0) | (e & (1 << 54) == 0 ? 4 : 0) | (e & windowBit != 0 ? 8 : 0)
         return ((e & addressMask) + (va & 4095), Access(bits: bits))
     }
 

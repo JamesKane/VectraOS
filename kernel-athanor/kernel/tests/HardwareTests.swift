@@ -64,6 +64,14 @@ extension Core {
             #expect(Domain.fault(Self.rec, map.r1 + 4096, want: .write))
             let t = try #require(Crucible.translate(Domain.root(Self.rec), map.r1 + 4096))
             #expect(t.pa == device + 2 * 4096)
+            // The kernel keeps off a device's page, there already or not yet: it is no buffer of a call.
+            #expect(t.access.isDevice)
+            let mine = FrameTable.alloc()!
+            for at in [map.r1 + 4096, map.r1] {
+                #expect(!UserMemory.read(Self.rec, at, words: 1, to: mine) && !UserMemory.readBytes(Self.rec, at, count: 3, to: mine))
+                #expect(!UserMemory.write(Self.rec, at, words: 1, from: mine) && !UserMemory.copyOut(Self.rec, at, bytes: 8, to: mine))
+            }
+            FrameTable.free(mine)
             #expect(Self.call(.vmProtect, d, map.r1, 4096, 1).status == .ok)
             #expect(Self.call(.vmUnmap, d, map.r1, 2 * 4096).status == .ok && Domain.mappingCount(Self.rec) == 0)
             #expect(FrameTable.freeFrames + 4 >= free)                                                  // tables only: no object frames were held or freed

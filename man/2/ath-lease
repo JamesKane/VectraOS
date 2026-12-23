@@ -17,6 +17,7 @@ One call serves all the hardware.
 A Lease is authority over a range of the machine; the others are made from it.
 Operation 0 ROOT returns the root lease and the RSDP address (the caller's domain needs HARDWARE).
 Operation 1 WINDOW(lease, base, length) returns a Window over pages that are not memory; mapping it maps device memory.
+The kernel does not touch a window's pages: a call given an address in one as a buffer, or as the word of `addr_wait` (ath-addr(2)), answers `ATH_INVALID`, as for an address with nothing mapped.
 A window never reaches a PCI bus the firmware's ECAM does not decode: for each base in the MCFG, which the loader reads, its configuration space runs from the base to the end of the highest bus any allocation at that base decodes, and a window that touches it must touch only buses an allocation at that base decodes (a configuration read of another may never complete, and stall the CPU that makes it).
 A window on memory, or on such a bus, is `ATH_NO_RIGHTS`.
 Operation 2 LINE(lease, number, flags) returns a Line, one wired interrupt of the controller (flag bit 0 level, bit 1 active low), or `ATH_BUSY` if another holds it; a Wait_Set watches it (bit 0), and the kernel masks it as it takes it.

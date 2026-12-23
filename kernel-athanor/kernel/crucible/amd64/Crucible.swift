@@ -67,8 +67,10 @@ extension Crucible {
         return t + ((va >> 12) & 0x1ff) * 8
     }
 
+    /// A window's page, in a bit the walker ignores: `translate` says so, and the kernel keeps off it.
+    private static let windowBit: UInt64 = 1 << 9
     private static func entry(_ pa: UInt64, _ access: Access) -> UInt64 {
-        pa | present | userBit | 0x60 | (access.isDevice ? 0x18 : 0) | (access.canWrite ? writableBit : 0) | (access.canExec ? 0 : nx)      // accessed and dirty set: the walker never writes them
+        pa | present | userBit | 0x60 | (access.isDevice ? 0x18 | windowBit : 0) | (access.canWrite ? writableBit : 0) | (access.canExec ? 0 : nx)      // accessed and dirty set: the walker never writes them
     }
 
     static func map(_ root: UInt64, _ va: UInt64, _ pa: UInt64, _ access: Access, tableFrame: () -> UInt64?) -> Bool {
@@ -145,7 +147,7 @@ extension Crucible {
         guard let s = slot(root, va & ~4095, create: false, frame: { nil }) else { return nil }
         let e = readWord(s)
         guard e & present != 0 else { return nil }
-        let bits: UInt8 = 1 | (e & writableBit != 0 ? 2 : 0) | (e & nx == 0 ? 4 : 0)
+        let bits: UInt8 = 1 | (e & writableBit != 0 ? 2 : 0) | (e & nx == 0 ? 4 : 0) | (e & windowBit != 0 ? 8 : 0)
         return ((e & addressMask) + (va & 4095), Access(bits: bits))
     }
 

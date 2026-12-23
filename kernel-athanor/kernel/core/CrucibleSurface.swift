@@ -54,6 +54,7 @@ protocol CrucibleTranslation {
     static func unmap(_ root: UInt64, _ va: UInt64) -> UInt64?
     /// Changes one mapped page's access. `false` when it is not mapped.
     static func protect(_ root: UInt64, _ va: UInt64, _ access: Access) -> Bool
+    /// The page at `va` and what it allows, `Access.device` with it for a window's.
     static func translate(_ root: UInt64, _ va: UInt64) -> (pa: UInt64, access: Access)?
     /// 0 when a page is mapped at `va`; else the size of the aligned piece of address space around it that has none (a page, or all that a
     /// table which is not there would cover). What walks a range asks it, so that the walk is of the tables that exist, not of the range.

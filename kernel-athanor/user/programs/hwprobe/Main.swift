@@ -104,6 +104,20 @@ func destroyedWindowFaults(_ lease: borrowing Handle, bar0: UInt64, id: UInt32) 
     return faulted && (try? Windows.map(w, length: 4096)) == nil
 }
 
+/// A window's page is no buffer: a call that would read it, one that would write it and a wait on a word of it are refused, as an address with
+/// nothing mapped is, and the registers are what they were.
+func windowIsNoBuffer(_ registers: UInt64) -> Bool {
+    guard let mine = malloc(64) else { return false }
+    defer { free(mine) }
+    let here = UInt64(UInt(bitPattern: mine)), invalid: UInt64 = 0x03
+    store64(here, 0x5a5a)
+    let was = mmioRead32(registers + 4)
+    let reads = sys(Call.debug, 6, Process.own, registers, here, 1).status == invalid && sys(Call.logWrite, registers, 8).status == invalid
+    let writes = sys(Call.debug, 6, Process.own, here, registers, 1).status == invalid
+    let waits = sys(Call.addrWait, registers, 0, 1).status == invalid
+    return reads && writes && waits && load64(here) == 0x5a5a && mmioRead32(registers + 4) == was
+}
+
 /// mem_create's contiguous flag through a Stream: a run is zeroed, aligned and consecutive by the addresses ATTACH lists; one the pool cannot hold is
 /// `noMemory`, a bad alignment or no pages `invalid`, a stream without MANAGE `noRights`. A run goes back to the pool when it is let go.
 func contiguousMemory(_ stream: borrowing Handle) throws(Status) -> Bool {
@@ -463,6 +477,8 @@ func run() throws(Status) -> UInt64 {
     guard sys(Call.lease, 14, one.raw, edu.messageRequester, 0, 1, 0).status == 0x1a else { return 49 }                   // limit
     guard sys(Call.lease, 9, one.raw, 1).status == 0, (try? Line.info(bound.line)) == nil, try Lease.state(lease).vectors == rootHas else { return 50 }
     Log.write("athanor: hwprobe: a lease derived with one vector bound one line, was refused a second, and gave the vector back when it ended\n")
+    guard windowIsNoBuffer(regs) else { return 52 }
+    Log.write("athanor: hwprobe: a call given a window's address as its buffer was refused, reading and writing, and a wait on it too\n")
     guard try destroyedWindowFaults(lease, bar0: bar0, id: id) else { return 43 }
     Log.write("athanor: hwprobe: a mapped window was destroyed, and a touch of its page then faulted to the fault endpoint\n")
     mmioWrite32(found + msiAt, mmioRead32(found + msiAt) & ~0x1_0000)                         // MSI off (it outlives a warm boot), INTx back on for the wired line
