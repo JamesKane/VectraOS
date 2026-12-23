@@ -574,10 +574,11 @@ final class NoteQueue: @unchecked Sendable {
   }
 
   /// Reads the terminal's notes, on a thread, till it is gone: each read of
-  /// dev/cpunote waits for one, and an empty one is the terminal's hangup.
+  /// cpunote waits for one, and an empty one is the terminal's hangup. It is
+  /// a cpu session's terminal's, or the window's rc runs in (terminal(4)).
   /// False if there is no such file.
   func listen(_ ns: Namespace) -> Bool {
-    guard let file = try? ns.open("/mnt/term/dev/cpunote") else { return false }
+    guard let file = (try? ns.open("/mnt/term/dev/cpunote")) ?? (try? ns.open("/dev/cpunote")) else { return false }
     let raw = file.takeChannel().release()
     let thread = try? Thread.spawn { [self] in
       var notes = NodeIPC.NodeClient(channel: Handle(raw: raw))

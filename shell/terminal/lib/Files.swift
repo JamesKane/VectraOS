@@ -13,20 +13,30 @@
 //            change after the first; writes are terminal's verbs (Wctl)
 //   wdir     its directory: rc writes it at a prompt, a route goes from it
 //   winid    its id in terminal
+//   cpunote  a read waits for the next note for the window's programs, as a
+//            cpu session's terminal gives rc its notes
 // Nothing here waits: a read with nothing for it returns nil (the tree
 // holds it), and `ready` says which file to try again.
 
 import Node
+#if hasFeature(Embedded)
+import Sys
+#else
 import Synchronization
+/// The host builds this too (its tests): there a lock is the standard library's.
+typealias Locked<Value: ~Copyable> = Mutex<Value>
+#endif
 import UICore
 
 public final class WindowFiles: Sendable {
-  public enum File: Sendable { case cons, kbd, wctl }
+  public enum File: Sendable { case cons, kbd, wctl, note }
 
   struct State {
     /// Sent and not yet read: a line or a key's bytes, or nil for an end.
     var input: [[UInt8]?] = []
     var kbd: [[UInt8]] = []
+    /// Notes posted and not yet read.
+    var notes: [String] = []
     var kbdOpen = 0
     var consctlOpen = 0
     var rawing = 0
@@ -49,14 +59,14 @@ public final class WindowFiles: Sendable {
     var deleted = false
     /// The surface: a view's token lent and not yet shown (raw), and
     /// whether a view has it.
-    var lentToken: UInt32?
+    var lentToken: UInt64?
     var lent = false
     /// The window has had a key or a press since it was focused: the
     /// clipboard may be read through its files (D112's rule).
     var given = false
   }
 
-  let state: Mutex<State>
+  let state: Locked<State>
   public let id: Int
   /// Where `new` puts the next window (terminal's, shared by its windows).
   let cascade: Cascade
@@ -72,7 +82,7 @@ public final class WindowFiles: Sendable {
     self.cascade = cascade
     self.ready = ready
     self.changed = changed
-    state = Mutex(State(label: label, wdir: wdir, screen: screen))
+    state = Locked(State(label: label, wdir: wdir, screen: screen))
   }
 
   // MARK: The programs' side (the dispatcher's thread)
@@ -127,6 +137,15 @@ public final class WindowFiles: Sendable {
         s.kbd.removeFirst()
       }
       return out
+    }
+  }
+
+  /// A read of cpunote: the oldest note, or nil to wait; empty (a hangup)
+  /// once the window is gone.
+  public func readNote(_ max: Int) -> [UInt8]? {
+    state.withLock { s -> [UInt8]? in
+      if !s.notes.isEmpty { return Array(s.notes.removeFirst().utf8.prefix(max)) }
+      return s.deleted ? [] : nil
     }
   }
 
@@ -215,7 +234,7 @@ public final class WindowFiles: Sendable {
   /// wctl's reader: its first read returns the window's state at once,
   /// each later one when it has changed (nil to wait).
   public func wctlReader() -> (Int) -> [UInt8]? {
-    let seen = Mutex(-1)
+    let seen = Locked(-1)
     return { [self] _ in
       state.withLock { s -> [UInt8]? in
         if s.deleted { return [] }
@@ -246,7 +265,7 @@ public final class WindowFiles: Sendable {
 
   /// The surface, lent: a view's token (raw, given), for the window's next
   /// wake to show. False if another view has it already.
-  public func lend(_ token: UInt32) -> Bool {
+  public func lend(_ token: UInt64) -> Bool {
     let ok = state.withLock { s -> Bool in
       guard !s.lent, !s.deleted else { return false }
       s.lent = true
@@ -258,7 +277,7 @@ public final class WindowFiles: Sendable {
   }
 
   /// A token lent since the last wake, to show.
-  public func takeLent() -> UInt32? {
+  public func takeLent() -> UInt64? {
     state.withLock { s in
       defer { s.lentToken = nil }
       return s.lentToken
@@ -333,6 +352,16 @@ public final class WindowFiles: Sendable {
     if sent { ready(.kbd) }
   }
 
+  /// A note for the window's programs: `interrupt` at a Delete, which waits
+  /// only once.
+  public func post(_ note: String) {
+    state.withLock { s in
+      for n in s.notes where n.utf8.elementsEqual(note.utf8) { return }
+      s.notes.append(note)
+    }
+    ready(.note)
+  }
+
   /// The text shown, for text's readers.
   public func show(_ text: [UInt8]) { state.withLock { $0.text = text } }
 
@@ -359,12 +388,13 @@ public final class WindowFiles: Sendable {
     ready(.cons)
     ready(.kbd)
     ready(.wctl)
+    ready(.note)
   }
 }
 
 /// The place of the next new window: each `new` the next of ten.
 public final class Cascade: Sendable {
-  let n = Mutex(0)
+  let n = Locked(0)
   public init() {}
   public var current: Int { n.withLock { $0 } }
   public func advance() { n.withLock { $0 += 1 } }

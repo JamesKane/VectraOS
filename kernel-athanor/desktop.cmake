@@ -26,6 +26,11 @@ foreach(_app about preferences inspector guide notices deskbar tracker)
   list(APPEND ATHANOR_DESKTOP_ENTRIES bin/${_app}=${_programs}/${_app})
   list(APPEND ATHANOR_DESKTOP_FILES ${_programs}/${_app})
 endforeach()
+# The terminal (terminal(1)): text windows running rc.
+croi_user_module(TerminalWindows IPC UNMARKED SWIFT shell/terminal/lib)
+croi_user_program(${_programs}/terminal PIE SYS IPC UNMARKED SWIFT ${_repo}/shell/terminal/Main.swift)
+list(APPEND ATHANOR_DESKTOP_ENTRIES bin/terminal=${_programs}/terminal)
+list(APPEND ATHANOR_DESKTOP_FILES ${_programs}/terminal)
 # The desktop's test (its `apps` mode judges the apps).
 file(GLOB _desktop_test CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/user/programs/desktop-test/*.swift)
 croi_user_program(${_programs}/desktop-test PIE SYS IPC UNMARKED SWIFT ${_desktop_test})

@@ -86,29 +86,29 @@ func inputChecks(_ ns: Namespace, _ windows: inout RadharcIPC.WindowsClient) {
       appsCheck(false, "Inspector has a point no window above it covers")
     }
   }
-  // Keys to the focused window: vt echoes what is typed, judged by its pixels. Its content, every other pixel, is read from a complete
+  // Keys to the focused window: the terminal echoes what is typed, judged by its pixels. Its content, every other pixel, is read from a complete
   // frame before the keys and from each complete frame after that one, until one shows new ink as wide as the thirteen
   // characters typed (the cursor, which moves along, is one cell).
-  if let vt = entry(&windows, "vt") {
-    // The notices drawer, which another program's run may have opened, stays above the windows and may cover vt's lines: closed first.
+  if let window = entry(&windows, "Terminal") {
+    // The notices drawer, which another program's run may have opened, stays above the windows and may cover the terminal's lines: closed first.
     if holds(ns.readText("/svc/notices/status") ?? "", "\ndrawer open\n") {
       _ = ns.writeText("/svc/notices/ctl", "drawer")
-      appsCheck(until { entry(&windows, "Drawer") == nil }, "vt: the notices drawer is closed before the keys")
+      appsCheck(until { entry(&windows, "Drawer") == nil }, "Terminal: the notices drawer is closed before the keys")
     }
-    try? windows.top(id: vt.id)
-    appsCheck(until { entry(&windows, "vt")?.focused == true }, "vt: focused once raised")
+    try? windows.top(id: window.id)
+    appsCheck(until { entry(&windows, "Terminal")?.focused == true }, "Terminal: focused once raised")
     // The whole of its content left of the panel (whose gauges change), as far as the screen goes.
-    let at = entry(&windows, "vt")?.area ?? vt.area
+    let at = entry(&windows, "Terminal")?.area ?? window.area
     let screen = screenSize(ns)
     let right = min(Int(at.x) + Int(at.width), entry(&windows, "Deskbar").map { Int($0.area.x) } ?? screen.width, screen.width)
     let bottom = min(Int(at.y) + Int(at.height), screen.height)
     let strip = RadharcIPC.Area(x: at.x, y: at.y, width: Int32(max(right - Int(at.x), 2)), height: Int32(max(bottom - Int(at.y), 2)))
     let (cols, rows) = (Int(strip.width) / 2, Int(strip.height) / 2)
     let before = frameRead(ns, strip, cols: cols, rows: rows, after: framesNow(ns), strictly: false)
-    appsCheck(before != nil, "vt: its content is read from one complete frame")
+    appsCheck(before != nil, "Terminal: its content is read from one complete frame")
     let routed = statusNumbers(ns, "keys").first ?? 0
     print("qemu: sendkey a t h a n o r minus t y p e d")
-    appsCheck(untilSlow { (statusNumbers(ns, "keys").first ?? 0) >= routed + 13 }, "vt: Radharc routes the 13 keys typed to it")
+    appsCheck(untilSlow { (statusNumbers(ns, "keys").first ?? 0) >= routed + 13 }, "Terminal: Radharc routes the 13 keys typed to it")
     // From the frame after the one read before: the echo may already have been composed by the time the keys are counted.
     var widest = 0
     var echoed = false
@@ -120,12 +120,12 @@ func inputChecks(_ ns: Namespace, _ windows: inout RadharcIPC.WindowsClient) {
       echoed = widest >= 24
     }
     if !echoed {
-      Log.write("athanor: apps-test: vt: the widest new ink was \(widest) of \(cols) columns, strip \(strip.x) \(strip.y) \(strip.width) \(strip.height)\n")
+      Log.write("athanor: apps-test: Terminal: the widest new ink was \(widest) of \(cols) columns, strip \(strip.x) \(strip.y) \(strip.width) \(strip.height)\n")
       for e in ((try? windows.entries()) ?? []) {
-        Log.write("athanor: apps-test: vt: listed \(e.id) '\(e.title)' at \(e.area.x) \(e.area.y) \(e.area.width) \(e.area.height)\n")
+        Log.write("athanor: apps-test: Terminal: listed \(e.id) '\(e.title)' at \(e.area.x) \(e.area.y) \(e.area.width) \(e.area.height)\n")
       }
     }
-    appsCheck(echoed, "vt: the typed text is on the screen, new ink across \(widest) of its columns")
+    appsCheck(echoed, "Terminal: the typed text is on the screen, new ink across \(widest) of its columns")
   }
   // The shortcuts the apps define: Ctrl-W closes Preferences, Ctrl-Q quits About and Inspector. The window leaves the list.
   for (title, key) in [("Keyboard", "w"), ("About VectraOS", "q"), ("Inspector", "q")] {

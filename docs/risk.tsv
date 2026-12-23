@@ -149,7 +149,7 @@ ui/kit/	all	KitTests,TerminalWindowsTests,TerminalAppTests,TrackerAppTests,Deskb
 ui/kit/gpu/	all	KitTests	athanor-uefi-boot	man
 ui/kit/platform/	all	KitTests,TerminalWindowsTests,TerminalAppTests,TrackerAppTests,DeskbarAppTests,PreferencesAppTests,InspectorAppTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-kit	man
 ui/kit/tests/native-gpu/	all	-	athanor-uefi-boot	man
-shell/terminal/	all	TerminalWindowsTests	athanor-uefi-boot	man
+shell/terminal/	all	TerminalWindowsTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-terminal	man
 shell/vt/	all	TerminalCoreTests,TerminalAppTests	athanor-uefi-boot	man
 shell/tracker/	all	TrackerTests,TrackerAppTests	athanor-uefi-boot,athanor-uefi-boot-apps	man
 shell/deskbar/	all	DeskbarAppTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-deskbar	man
@@ -190,7 +190,7 @@ graphics/gles/tests/	-	GLESTests	-	-
 tools/iconsgen/	-	UICoreTests	-	man
 tools/lightgen/	-	LightTests	-	man
 docs/design/shell-storyboard.html	-	UICoreTests	-	-
-shell/rc/	all	RcTests,SettingsTests	athanor-uefi-boot,athanor-uefi-boot-stdio,athanor-uefi-boot-router,athanor-uefi-boot-notes	man,rc-oracle
+shell/rc/	all	RcTests,SettingsTests	athanor-uefi-boot,athanor-uefi-boot-stdio,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-terminal	man,rc-oracle
 shell/commands/	all	CommandsTests	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes	man
 shell/scripts/	all	-	athanor-uefi-boot,athanor-uefi-boot-power,athanor-uefi-boot-warm-link,athanor-uefi-boot-trace	man
 services/	all	-	athanor-uefi-boot	man
@@ -366,10 +366,10 @@ kernel-athanor/	all	VolumeChoiceTests	athanor-boot,athanor-boot-control,athanor-
 kernel-athanor/programs.cmake	all	-	athanor-uefi-boot-driver,athanor-uefi-boot-floor,athanor-uefi-boot-stdio,athanor-uefi-boot-net,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot,athanor-uefi-boot-block,athanor-uefi-boot-scratch	-
 kernel-athanor/devices.cmake	all	-	athanor-boot,athanor-boot-control,athanor-uefi-boot,athanor-uefi-boot-baseline,athanor-uefi-boot-apps,athanor-uefi-boot-below-baseline,athanor-uefi-boot-disk,athanor-uefi-boot-entry,athanor-uefi-boot-install,athanor-uefi-boot-install-slots,athanor-uefi-boot-panic,athanor-uefi-boot-panic-record,athanor-uefi-boot-stuck,athanor-uefi-boot-trace,athanor-uefi-boot-warm,athanor-uefi-boot-warm-link,athanor-uefi-boot-fat,athanor-uefi-boot-persist,athanor-uefi-boot-power,athanor-uefi-boot-reboot,athanor-uefi-boot-novirtio,athanor-uefi-boot-time,athanor-uefi-boot-ring,athanor-uefi-boot-import,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-net,athanor-uefi-boot-driver,athanor-uefi-boot-block,athanor-uefi-boot-scratch	-
 kernel-athanor/shell.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-stdio,athanor-uefi-boot-disk,athanor-uefi-boot-install,athanor-uefi-boot-install-slots,athanor-uefi-boot-ring	-
-kernel-athanor/desktop-tests.cmake	all	-	athanor-uefi-boot-workspaces,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-kit	-
-kernel-athanor/desktop.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-workspaces,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-kit	-
+kernel-athanor/desktop-tests.cmake	all	-	athanor-uefi-boot-workspaces,athanor-uefi-boot-terminal,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-kit	-
+kernel-athanor/desktop.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-workspaces,athanor-uefi-boot-terminal,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-kit	-
 kernel-athanor/tools/check-net.sh	all	-	athanor-uefi-boot-net	-
-kernel-athanor/manifests-test/	all	-	athanor-uefi-boot-driver,athanor-uefi-boot-floor,athanor-uefi-boot-stdio,athanor-uefi-boot-net,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot,athanor-uefi-boot-apps,athanor-uefi-boot-install,athanor-uefi-boot-block,athanor-uefi-boot-scratch,athanor-uefi-boot-workspaces,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-kit	-
+kernel-athanor/manifests-test/	all	-	athanor-uefi-boot-driver,athanor-uefi-boot-floor,athanor-uefi-boot-stdio,athanor-uefi-boot-net,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot,athanor-uefi-boot-apps,athanor-uefi-boot-install,athanor-uefi-boot-block,athanor-uefi-boot-scratch,athanor-uefi-boot-workspaces,athanor-uefi-boot-terminal,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-kit	-
 kernel-athanor/scripts/	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-install	-
 kernel-athanor/tools/check-warm.sh	all	-	athanor-uefi-boot-warm,athanor-uefi-boot-warm-link	-
 kernel-athanor/tools/check-slots.sh	all	-	athanor-uefi-boot-install-slots	-

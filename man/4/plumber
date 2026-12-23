@@ -66,7 +66,7 @@ The actions:
   If no one reads the port, starts APP in the same way, and drops the message.
 
 The rules in force when the plumber starts send a compiler's `file:line`, a text file's name, and a `text/` type whose data is a file (a document tracker(4) opens, as `text/markdown`), to `edit` as the file's whole path (the first adds an `addr` attribute), a page of the manual, `name(N)`, to `man`, a URL to `web`, a `mailto:` address to `mail`, and an `image/` type to `image`.
-Programs add their own by writing `rules`: tracker(4) adds rules that send a folder (type `folder`, or text that is a path under `/data` without a dot) to `folder` and type `tracker/find` to `find`, and reads both ports; vt(1) reads `edit` and shows the file.
+Programs add their own by writing `rules`: tracker(4) adds rules that send a folder (type `folder`, or text that is a path under `/data` without a dot) to `folder` and type `tracker/find` to `find`, and reads both ports; no program of the system reads `edit`.
 
 ## Ports
 
@@ -111,7 +111,7 @@ plumb to greet
 
 # SEE ALSO
 
-manifest(6), launcher(8), intro(4), tracker(4), vt(1)
+manifest(6), launcher(8), intro(4), tracker(4)
 
 # DIAGNOSTICS
 
@@ -121,7 +121,7 @@ A rule that is wrong is refused, and the plumber's log says why with the line, s
 
 A program the plumber starts sees no volume, so it can't open a file under `/data` that a message names, and it can start no programs itself; a script can't be started.
 The programs the plumber started end when it does, so a restart of the plumber ends them.
-A document reaches a program only if one is running with the port open: where no `vt` runs, a document opened in Tracker is refused.
+A document reaches a program only if one is running with the port open: no program of the system opens `edit`, so a document opened in Tracker is refused.
 `isfile` and `isdir` see only what the plumber's manifest mounts: in the images whose plumber mounts no `/data`, they never hold.
 
 A write to `rules` cannot remove a rule.

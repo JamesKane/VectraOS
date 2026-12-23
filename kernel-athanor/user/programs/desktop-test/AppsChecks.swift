@@ -21,7 +21,7 @@ func appsChecks(_ ns: Namespace) -> Never {
   appsCheck(until { statusHas(ns, "notices", "\nclipboard open\n") }, "Notices: follows the clipboard")
   statusChecks(ns)
   trackerChecks(ns, &windows)
-  let titles = ["About VectraOS", "Inspector", "Keyboard", "Taisce", "Guide", "vt", "System log", "Deskbar", "Notices"]
+  let titles = ["About VectraOS", "Inspector", "Keyboard", "Taisce", "Guide", "Terminal", "System log", "Deskbar", "Notices"]
   for t in titles {
     let listed = until { entry(&windows, t) != nil }
     appsCheck(listed, "\(t): its window is listed")
@@ -95,13 +95,18 @@ func trackerChecks(_ ns: Namespace, _ windows: inout RadharcIPC.WindowsClient) {
   if let w = entry(&windows, "papers") {
     try? windows.top(id: w.id)
     appsCheck(until { entry(&windows, "papers")?.focused == true }, "Tracker: the folder's window has the focus")
-    // Its one document selected and opened, by the keys; again until its listing is in and the plumber has a reader for it.
+    // Its one document selected and opened, by the keys; again until its listing is in. The reader it goes to is this test, on the port the
+    // plumber's rules send a document to.
+    var port = try? ns.open("/mnt/plumb/edit")
+    appsCheck(port != nil, "Tracker: the plumber has the port documents go to")
     appsCheck(untilSlow {
       chord("ctrl", "a")
       chord("ctrl", "o")
       sleep(until: Clock.monotonic() + 1_000_000_000)
       return Recent.list(Recent.documents, ns).first.map { holds($0, "/data/papers/a.md") } == true
     }, "Tracker: a document opened in it is plumbed and noted")
+    let message = (try? port?.read(offset: 0, max: 4096)) ?? []
+    appsCheck(holds(String(decoding: message, as: UTF8.self), "/data/papers/a.md"), "Tracker: the message its reader gets names the document")
   }
 }
 

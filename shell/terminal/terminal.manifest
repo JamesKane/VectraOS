@@ -1,36 +1,23 @@
-# terminal (D75, D107): text windows in Radharc, each running rc with the
-# window's files before /dev (terminal(4)). Its tree is the windows' files, at
-# wsys/N, and its wctl. Each window's rc gets this namespace, in a job of
-# its own under `programs`; /proc for their notes. In the desktop's image,
-# where tier 1 is built (terminal is full Swift, D47). factotum runs Noise IK
-# as the node for the windows' programs, cpu -h's handshake (D75), never
-# giving out the key.
+# terminal (terminal(1), terminal(4)): text windows in Radharc, each running
+# rc with the window's files before /dev. Its tree is the windows' files, at
+# wsys/N, and its wctl. Each window's rc gets this namespace, in a domain of
+# its own, and may start programs as terminal may (`programs`).
 service terminal
 describe Terminal: windows with a command line
 group desktop
 program terminal
+stack 256
 programs
 export
 use windows
 use env
-use factotum optional
-grant factotum proto=noise-ik
-mount /bin bootfs/commands
-mount /boot/bin bootfs/bin
-mount /lib bootfs/lib
-mount /lib/fonts bootfs/lib/fonts
-mount /lib/man bootfs/lib/man
-mount /lib/man fs/volume/lib/man before optional
+mount /bin bootfsd/bin
+mount /lib bootfsd/lib
 mount /dev kbdfs
 mount /dev mouse after
 mount /dev devmgr/dev after
-mount /net devmgr/net
-mount /net net/net after
-mount /net cs/net after
-mount /net dns/net after
-mount /proc proc
 mount /mnt/plumb plumber
 mount /dev/kprint console/kprint
-mount /data fs/volume create
+mount /data taisced create
 restart on-failure
 icon terminal.icon
