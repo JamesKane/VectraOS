@@ -16,7 +16,7 @@ ipc=0; echo=0; node=0; fdio=0; devices=""
 # devices: the PCI devices' side of a program: `manager` (it holds the root lease, and hands functions out) or `driver` (it is handed them).
 case "$prog" in userboot|hwprobe|launcher) devices=manager ;; inputprobe) devices=driver ;; esac
 case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1; echo=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; plumbprobe|logprobe|vt) ipc=1; node=1; fdio=1 ;; esac
-case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; launcher) mains=("$here"/../system/launch/launcher/{Main,Root}.swift) ;; inputprobe) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
+case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; launcher) mains=("$here"/../system/launch/launcher/{Main,Root,Volume}.swift) ;; inputprobe) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
 # A driver's parts that are a program's own files where it is built for Croi (drivers/net/rge), and the input devices' hub, radharc's.
 sys="$here/../system/sys"
 lib="$sys/backend/native"; bare="$sys/backend/bare"
@@ -85,7 +85,7 @@ if [ "$ipc" = 1 ]; then
     mod Ring lib/ring/Ring
     mod Node system/node/lib
     if [ "$prog" = console ] || [ "$prog" = vt ]; then mod Kbdfs services/kbdfs/lib; mod InputDevice drivers/input/lib; mod Console services/console/lib; mod Fs services/fs/lib; mod Settings system/settings/lib; mod Radharc services/radharc/lib; fi
-    if [ "$prog" = launcher ]; then mod Fs services/fs/lib; mod CrashLog lib/crashlog/CrashLog; mod CrashD services/crashd/lib; mod Launch system/launch/lib system/launch/native; fi
+    if [ "$prog" = launcher ]; then mod Proc services/proc/lib; mod Fs services/fs/lib; mod CrashLog lib/crashlog/CrashLog; mod CrashD services/crashd/lib; mod Launch system/launch/lib system/launch/native; fi
     if [ "$prog" = vt ]; then mod Kit ui/kit/lib; mod TerminalCore shell/vt/core; mod TerminalApp shell/vt/app; fi
     if [ "$fdio" = 1 ]; then
       [ -f "$tmp/Fs.swiftmodule" ] || mod Fs services/fs/lib

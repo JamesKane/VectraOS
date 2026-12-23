@@ -1,27 +1,25 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// /proc (D79), after Plan 9's proc(3): a directory for each process the
-// service can see, named by its koid, with
+// /proc (D79), after Plan 9's proc(3): a directory for each process its
+// host can see, named by its number, with
 //   status   Plan 9's line: name, user, state, times, memory, priorities
-//   args     its name, the one argument the kernel keeps
+//   args     its name, the one argument that is kept
 //   ctl      `kill`
 //   note     a note to post to it (D87)
-//   jobs     the koids of the jobs above it, outermost first (D218)
+//   jobs     the numbers of the jobs above it, outermost first (D218)
 //   notepg   a note to post to its note group: every process of its job
 //            and of the jobs under that
-// and, given the tracing resource, trace/ (Trace.swift).
 // The directory is brought up to date as it is walked or listed. What it
 // needs of the kernel is a ProcHost's, so it runs hosted against fakes.
 
 import Node
-import Sys
+import Sys  // Lock
 
 /// What /proc says of a process.
 public struct ProcStatus: Equatable, Sendable {
   public var name: String
   /// Plan 9's state names: `New` before it starts, `Running`, `Broken` when a
-  /// thread is stopped in an exception (crashd holds it), then
-  /// `Moribund` once it has ended.
+  /// thread is stopped in an exception, then `Moribund` once it has ended.
   public var state: String
   public var userMilliseconds: UInt64
   public var realMilliseconds: UInt64
@@ -53,21 +51,18 @@ public struct ProcHost: @unchecked Sendable {
   public var status: (UInt64) -> ProcStatus?
   /// Whether it was killed (false: it's gone).
   public var kill: (UInt64) -> Bool
-  public var post: (UInt64, String) throws(Status) -> Void
+  public var post: (UInt64, String) throws(NodeError) -> Void
   /// A stopped process's threads' registers as text (`regs`); nil if it has none stopped.
   public var registers: (UInt64) -> String?
-  /// The kernel's trace, for /proc/trace; nil without the tracing resource.
-  public var trace: TraceHost?
 
   public init(processes: @escaping () -> [ProcEntry], status: @escaping (UInt64) -> ProcStatus?,
-              kill: @escaping (UInt64) -> Bool, post: @escaping (UInt64, String) throws(Status) -> Void,
-              registers: @escaping (UInt64) -> String? = { _ in nil }, trace: TraceHost? = nil) {
+              kill: @escaping (UInt64) -> Bool, post: @escaping (UInt64, String) throws(NodeError) -> Void,
+              registers: @escaping (UInt64) -> String? = { _ in nil }) {
     self.registers = registers
     self.processes = processes
     self.status = status
     self.kill = kill
     self.post = post
-    self.trace = trace
   }
 }
 
@@ -92,7 +87,8 @@ public enum Proc {
 
   /// A note as written to `note`: one trailing newline dropped (echo's).
   public static func note(_ text: String) -> String {
-    var b = Array(text.utf8)
+    var b: [UInt8] = []
+    for c in text.utf8 { b.append(c) }  // in a loop: the arm64 pitfall (CLAUDE.md)
     if b.last == 0x0A { b.removeLast() }
     return String(decoding: b, as: UTF8.self)
   }
@@ -113,15 +109,6 @@ public enum Proc {
     return all.filter { $0.jobs.count >= me.jobs.count && Array($0.jobs.prefix(me.jobs.count)) == me.jobs }
       .map { $0.koid }
   }
-
-  static func nodeError(_ s: Status) -> NodeError {
-    switch s {
-    case .shouldWait: .io
-    case .badState: .notFound
-    case .accessDenied: .denied
-    default: .invalid
-    }
-  }
 }
 
 /// /proc's tree: kept current by its root's refresh.
@@ -130,12 +117,10 @@ public final class ProcFiles: @unchecked Sendable {
   let host: ProcHost
   let lock = Lock()
   var shown: [(koid: UInt64, node: TreeNode)] = []
-  let trace: TraceFiles?
 
   public init(tree: NodeTree, host: ProcHost) {
     self.tree = tree
     self.host = host
-    trace = host.trace.map { TraceFiles(tree: tree, host: $0, processes: host.processes) }
     tree.refresh("") { [self] in refresh() }
   }
 
@@ -164,12 +149,12 @@ public final class ProcFiles: @unchecked Sendable {
     tree.text(name + "/jobs", read: { Proc.jobsLine(of: koid, in: host.processes()) })
     tree.text(name + "/regs", read: { host.registers(koid) ?? "" })
     tree.text(name + "/ctl", read: { "" }, write: { (text: String) throws(NodeError) in
-      let words = Array(Proc.note(text).utf8).split(separator: 0x20).map { Array($0) }
-      guard words.count == 1, words[0] == Array("kill".utf8) else { throw .invalid }
+      let word = Proc.note(text)
+      guard NodeIPC.same(word, "kill") else { throw .invalid }
       guard host.kill(koid) else { throw .notFound }
     })
     tree.text(name + "/note", read: { "" }, write: { (text: String) throws(NodeError) in
-      do throws(Status) { try host.post(koid, Proc.note(text)) } catch { throw Proc.nodeError(error) }
+      try host.post(koid, Proc.note(text))
     })
     tree.text(name + "/notepg", read: { "" }, write: { (text: String) throws(NodeError) in
       let note = Proc.note(text)

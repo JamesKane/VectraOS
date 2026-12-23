@@ -286,6 +286,11 @@ extension Launcher {
   /// forwarder it reconnects through.
   func mount(_ g: Manifest.Grant, of export: Export, through forwarder: consuming Handle,
              into startup: Startup) throws(NodeIPC.NodeClient.Failure) {
+    if isLocked(export, g.subpath) {
+      // A channel below it can't be opened yet: the forwarder waits for one.
+      startup.mount(forwarder, at: g.path, g.placement, create: g.create)
+      return
+    }
     startup.mount(try export.open(g.subpath), at: g.path, g.placement, create: g.create, reconnect: forwarder)
   }
 
@@ -551,4 +556,8 @@ extension Launcher {
   /// Words every service's environment carries for its floor: a debug
   /// build's log lines wait for the console (Log).
   static var floorWords: [String] { ["log.pace=on"] }
+
+  /// None: /proc is a service of its own to the host's tests.
+  static let ownTrees: [String] = []
+  func ownTree(_ name: String) throws(Status) -> Handle { throw .notFound }
 }

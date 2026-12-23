@@ -153,5 +153,12 @@ x=`{t-cat </tmp/n}
 wait $apid
 ~ $status *'it says why'; want 'a background command'
 
+n=()
+while(! ~ $#n 3) {
+	n=($n x)
+	if(~ $#n 9) exit 'a while goes on past its end'
+}
+~ $#n 3; want 'a while that ends'
+
 if(~ $#failed 0) echo rc-test: passed
 exit $failed
