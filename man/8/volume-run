@@ -1,0 +1,74 @@
+page volume-run 8
+summary write and check the volume of a board that has nobody at it, and restart
+src user/test/swift/VolumeRun.swift kernel-athanor/volume.cmake kernel-athanor/tools/volume-step.sh
+keys volume run board nvme partition step count files dry wait deadline test disk power cut
+
+# SYNOPSIS
+
+```text
+volume-run.step=dry|count|files|wait [volume-run.seconds=<n>]
+    [volume-run.hold=<doing>:<file>]
+```
+
+```usage
+kernel-athanor/tools/volume-step.sh esp-dir out-dir step [word ...]
+```
+
+# DESCRIPTION
+
+volume-run is a service of the two board images whose NVMe driver looks for one partition of a disk that holds other systems (nvme(3)): `esp-athanor-volume`, where that partition may be written, and `esp-athanor-volumedry`, where nothing may.
+The words on the kernel's command line (the ESP's `croi/cmdline`) name one step; the launcher gives them to it (launcher(8)).
+With no step it does nothing, and the image goes on running.
+Otherwise it does the step, says in the log what each disk's driver and fs(4) report, says `volume-run: <step>: passed` or `FAILED`, and restarts the machine through `/svc/machine/ctl`, which has fs commit and the devices stopped first (reboot(8)).
+
+`dry` waits until fs says it has no volume, and passes if there is an NVMe disk and no disk may be written.
+The dry image's command line names it.
+
+`count` waits until the volume is open and has passed its check, asks fs for a `sync`, and says what `/data/boot-count` holds.
+The launcher writes that file at each boot the volume is open (launcher(4)); volume-run writes nothing.
+
+`files` takes two boots.
+The first makes `/data/volume-run`, writes five files there, `1` to `5`, of 1 byte to 6 MiB, syncs, reads them back, writes `complete`, syncs, and writes `last`, which only the restart's own commit keeps.
+The second reads all five from the disk, says whether `last` is there, and removes the files and the directory, and nothing else.
+A boot after a power cut goes on from what it finds: files that were not yet `complete` are removed and written again, and a removal that was begun (`removing` is there) is finished.
+A file that is not what was written fails the step, and all are left as they are; so does a directory with a file of another name.
+
+`wait` does nothing until the deadline, to show it.
+
+`count` and `files` write nothing if the volume didn't pass its check, or if not exactly one partition may be written.
+Each path is said before it is written, read or removed.
+
+The deadline is 300 seconds, or `volume-run.seconds=`: when it passes, volume-run says what it was at and restarts the machine in the same way.
+It counts from the start, and from the unlock where the volume is encrypted: the passphrase is waited for as long as it takes.
+
+With `volume-run.hold=`, such as `writing:5` or `removing:complete`, `files` says `held` once it has said that path, before it touches it, and goes no further until the deadline, so that a test can end the machine there.
+
+`volume-step.sh` copies a volume image's ESP directory to a new one and adds a step, and any more words, to its command line; every other file is the same.
+
+# EXAMPLES
+
+```text
+kernel-athanor/tools/volume-step.sh build/arm64/esp-athanor-volume \
+    build/volume-files files
+```
+
+# FILES
+
+: `/data/volume-run`
+  The directory of `files`, gone once its second boot has ended.
+: `/data/boot-count`
+  The launcher's count of the boots.
+
+# SEE ALSO
+
+nvme(3), fs(4), launcher(8), reboot(8)
+
+# DIAGNOSTICS
+
+`volume-run: FAILED:` and why, before the last line; `out of time, <n> s, at:` and what it was doing.
+
+# BUGS
+
+`files` reads the files back in the boot that wrote them from fs's memory, not from the disk; the next boot's reading is the disk's.
+The launcher counts the boot, and may write crash records, on any volume that opens, with a step or without one, and also on one that didn't pass its check.
+If fs or the launcher no longer answers, the deadline's restart may not come, and only the power ends the run.

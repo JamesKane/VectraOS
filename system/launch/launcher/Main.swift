@@ -27,6 +27,8 @@ func run(_ started: Startup) throws(Status) -> UInt64 {
   launcher.log = { say($0) }
   // The levels the kernel's command line asks for (croi.log=): each program's goes in its LOG, the launcher's own is taken here.
   launcher.logSpecs = LogSpec.specs(in: started.environment)
+  // And the words for one service (`NAME.WORD=VALUE`).
+  launcher.bootWords = started.environment
   if let own = LogSpec.level(in: launcher.logSpecs, for: "launcher"), let severity = LogSpec.severity(of: own) { Log.start(at: severity) }
   // A cpu image's: programs pushed to the volume run before the boot image's.
   let push = launcher.file("etc/launcher/push").map { Push($0, launcher: launcher) }

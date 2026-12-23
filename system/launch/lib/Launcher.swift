@@ -163,6 +163,10 @@ public final class Launcher: @unchecked Sendable {
   /// The values of the command line's `croi.log=` words (D209): each program
   /// started gets its level in `LOG`.
   public var logSpecs: [String] = []
+
+  /// The command line's words for programs: a boot image's service NAME gets,
+  /// in its environment, those that begin `NAME.`.
+  public var bootWords: [String] = []
   /// A line for the log: a service that exited, and what was done.
   public var log: (@Sendable (String) -> Void)?
   let dispatcher: IPCDispatcher
@@ -592,6 +596,10 @@ public final class Launcher: @unchecked Sendable {
     // One that may run a launcher of its own (`programs`: devmgr) gets the
     // list too, for what it starts.
     if m.programsLine != 0 { startup.environment += logSpecs.map { LogSpec.word + $0 } }
+    if !s.volume {
+      let own = m.service + "."
+      for w in bootWords where w.utf8.starts(with: own.utf8) { startup.environment.append(w) }
+    }
     // An app on the volume builds its /svc when it first starts: the
     // services it uses may not have been there when it was installed.
     if s.volume, locked({ s.svc }) == nil, m.grants.contains(where: { $0.viaSvc }) || m.hotLine != 0 { try buildSvc(s) }
