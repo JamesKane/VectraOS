@@ -3,7 +3,7 @@ build/
 __pycache__/
 /.cache
 bench/out/
-.build/
+.build
 bench/history/*.local.tsv
 # .claude/ holds agent worktrees and local settings; the project's skills,
 # agents and hooks are tracked.

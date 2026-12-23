@@ -2,9 +2,10 @@ page sys-domain 2
 summary Sys domains and starting programs: Domain, Spawn and bootfs
 names sys-domain Domain Domain.create Domain.kill Domain.info Domain.bindFaults
 names Spawn Spawn.load Spawned Spawned.domain Spawned.stackBase Spawned.init Spawned.give Spawned.start Spawned.exitCode
+names Spawned.path Spawned.code LoadedCode ProgramCall ProgramCall.launcher ProgramCall.tell
 names Bootfs Bootfs.base Bootfs.size Bootfs.map Bootfs.find Bootfs.files Bootfs.bytes
-src system/sys/api/Objects.swift system/sys/api/Spawn.swift
-keys domain spawn program elf bootfs start kill exit fault
+src system/sys/api/Objects.swift system/sys/api/Spawn.swift system/sys/api/Programs.swift
+keys domain spawn program elf bootfs start kill exit fault launcher
 lang swift
 
 # SYNOPSIS
@@ -47,6 +48,20 @@ struct Spawned {
   func give(_ handle: UInt64, rights: UInt64) throws(Status) -> UInt64
   func start(_ block: StartupBuilder) throws(Status)
   func exitCode() -> UInt64
+  var path: [UInt8]
+  var code: [LoadedCode]
+}
+
+struct LoadedCode {
+  var base: UInt64, size: UInt64, offset: UInt64
+  var path: [UInt8]
+  var name: String { get }
+}
+
+enum ProgramCall {
+  static var launcher: UInt64 { get }
+  static func tell(_ domain: UInt64, _ path: [UInt8],
+                   _ code: [LoadedCode]) -> Handle?
 }
 ```
 
@@ -64,9 +79,23 @@ The program is not running yet: `give` copies a handle of the caller's into its 
 `exitCode` waits until the domain has ended and returns its code.
 A loader of its own makes a `Spawned` with `init`, from a domain it has filled: where the program starts, its first stack pointer and thread pointer, and its link map (linkmap(6)), 0 for none.
 
+## What the launcher is told
+
+A program that launcher(4) started, or that such a program started, has a handle to call the launcher on, `ProgramCall.launcher` (0 in one that has none).
+`start` uses it to tell the launcher of the new program before its first instruction: `ProgramCall.tell` sends a handle to the program's domain with KILL and INSPECT (and GRANT, to be sent, which the launcher gives up), and a page with the program's file, `path`, and where its code and its libraries' runs, `code`, which the loaders fill in.
+KILL is to end the program; INSPECT to read whether it runs, how it ended, and its threads' registers and memory when it faults, and to be told of its end.
+With neither MANAGE nor DEBUG the launcher can put nothing into the program and change nothing in it.
+The answer is a handle of the new program's own: `start` binds its faults to it (ath-domain(2)), so they are crash records (crash(6)), and gives it to the program with CALL alone, for what that one starts.
+The launcher takes only a live domain that nothing it knows runs in already, from a service or a program that it knows; a program can name no domain that it has no handle to, and a program's handle to its own domain has no GRANT, so it can't be sent.
+Its code when a fault ends it is the same as with no launcher: 0xfa17 in the top 16 bits and the address below.
+
+`start` waits at most 2 s for the launcher to take the call.
+A program that isn't taken, or that has no launcher to be told, runs all the same: it is not listed, its faults end it with no record, and what it starts isn't listed either.
+A block that already has a handle of the type `HandleType.launcher` is started without a call.
+
 # SEE ALSO
 
-ath-domain(2), sys-process(2), sys-startup(2), sys-stdio(2), bootfs(6)
+ath-domain(2), launcher(4), crash(6), sys-process(2), sys-startup(2), sys-stdio(2), bootfs(6)
 
 # BUGS
 
