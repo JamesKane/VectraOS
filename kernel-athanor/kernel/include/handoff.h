@@ -5,7 +5,7 @@
 //   10 bootfs physical address (0: none; page aligned, wherever the loader found room; the kernel maps it read-only), 11 its size in bytes,
 //   12 the range table's physical address, 13 its entry count. The table is sorted, non-overlapping 24-byte entries
 //   { u64 base, u64 size, u32 type, u32 0 } covering the machine's memory as the firmware map left it: type 1 is free RAM (the kernel uses all of it, wherever it is, and says at boot what it could not), 9 the
-//   kernel's own (the GiB of its layout, from RAM_BASE), 11 bootfs, any other the loader's reserved or device memory.
+//   kernel's own (its layout, LAYOUT_BYTES from RAM_BASE), 11 bootfs, any other the loader's reserved or device memory.
 //   14 the ACPI RSDP's physical address (0: none; the tables are firmware's memory, which the kernel does not map yet: devmgr reads them),
 //   15 the kernel command line's physical address (0: none): a NUL-terminated string at RAM_BASE + 0x10200, at most 3839 bytes, its
 //   trailing white space dropped, in the kernel's mapped RAM.
@@ -24,6 +24,10 @@
 //   firmware's EFI_RNG_PROTOCOL; 2 the previous kernel, for a warm boot); the kernel clears them once read.
 //   Words 56 to 63 are free; the loader writes 0 to every word below the command line.
 // RAM_BASE comes from the build (tools/build-kernel.sh).
+//
+// The kernel's layout, from RAM_BASE: 0x10000 this handoff, to 0x80000; 0x80000 the image with its .bss, at most to 0x7f0000; 0x7f0000 the panic
+// record (src/PanicRecord.swift). Nothing else is at a fixed address.
 #pragma once
+#define LAYOUT_BYTES 0x800000
 #define HANDOFF (RAM_BASE + 0x10000)
 #define HANDOFF_MAGIC 0x31524f4e48544100        // "\0ATHNOR1" little-endian

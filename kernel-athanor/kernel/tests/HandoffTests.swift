@@ -11,7 +11,7 @@ extension Core {
     static let bootfs = ram + 0x8000_0000          // the third GiB
     static let gib: UInt64 = 0x4000_0000
 
-    /// A handoff as the loader writes it: the kernel's GiB, bootfs's range, free RAM above and a range a hole splits.
+    /// A handoff as the loader writes it: the kernel's layout and the RAM after it in its GiB, bootfs's range, free RAM above and a range a hole splits.
     /// `kernelBytes` below a GiB leaves the rest of the layout to a free range: free RAM inside the kernel's layout, in order.
     static func build(kernelBytes: UInt64 = gib, command: String = "a=1 b=22",
                       bootfsWords: [UInt64] = [0xaaaa_bbbb_cccc_dddd, 3, 5, 0xffff_ffff_ffff_ffff], magic: UInt64 = Handoff.magic) {
@@ -70,7 +70,7 @@ extension Core {
 
     // The controls: the check says "ok" only for a handoff that agrees, so it must say otherwise for ones that do not.
     @Test func freeRamOverlappingTheKernelsLayoutDisagrees() throws {
-        Self.build(kernelBytes: Self.gib / 2)
+        Self.build(kernelBytes: Handoff.layoutBytes - 0x10_0000)
         #expect(try #require(HandoffSummary.read()).layoutAgrees == false)
     }
 

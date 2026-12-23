@@ -6,7 +6,7 @@ keys athanor.selftest release debug build self-test harness ATHANOR_RELEASE CROI
 # DESCRIPTION
 
 The kernel is built two ways.
-The debug build, the default, runs the kernel's own tests before it starts the system: the frame table's start-up exercise (it takes 256 frames, dirties them and gives them back), the system-call and address-space tests, the thread tests, the benchmarks, and the `athanor.panic=` test (panic(7)); their lines are on the console, and the tests' own code is in the image.
+The debug build, the default, runs the kernel's own tests before it starts the system: the frame table's start-up exercise (it takes 256 frames, dirties them and gives them back), the system-call and address-space tests, the thread tests, and the `athanor.panic=` test (panic(7)); their lines are on the console, and the tests' own code is in the image.
 It also notes which statuses each call returned, and lists them at the end of the boot (`athanor: call N returned ...`, ath-intro(2)).
 The release build (`CROI_DEBUG` off in CMake, the `-release` presets, which `vx ci` builds and boots) leaves all of that out: the kernel sets itself up, starts the system and stops when the system ends.
 With `athanor.selftest=0` on the kernel's command line a debug kernel starts the system without running its tests, all but the frame table's exercise, and says `athanor: self-tests: off (athanor.selftest=0)`.

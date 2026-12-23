@@ -69,7 +69,7 @@ esac
 [ -z "${ATHANOR_EMMC:-}" ] || devices+=(-drive "if=none,format=raw,file=$ATHANOR_EMMC,id=emmc0" -device sdhci-pci,sd-spec-version=3 -device emmc,drive=emmc0)
 # ATHANOR_GPU=2d: a virtio GPU of two outputs, one enabled at 1024x768, beside the boot's framebuffer. venus: one whose contexts QEMU renders on
 # this machine's GPU (check-venus.sh); its blobs are the guest's to map, so the guest's memory is a file both have.
-# ATHANOR_MEMORY: the machine's memory, 6G if not said. The kernel's layout has 1 GiB of it; its contiguous pool is 1/32 of the rest, a power of two.
+# ATHANOR_MEMORY: the machine's memory, 6G if not said. The kernel's layout has 8 MiB of it; its contiguous pool is 1/32 of the rest, a power of two.
 display=none; memory=(); ram="${ATHANOR_MEMORY:-6G}"
 case "${ATHANOR_GPU:-}" in
   venus) devices+=(-device virtio-gpu-gl-pci,id=gpu0,iommu_platform=on,disable-legacy=on,blob=on,venus=on,hostmem=1G)

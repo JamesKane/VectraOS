@@ -292,11 +292,21 @@ arch_l1_table:
     adrp    x0, l1_table
     add     x0, x0, :lo12:l1_table
     ret
+// uint64_t arch_core_words(void): the words the cores share outside a thread (src/Cores.swift), 32 lines of 128 bytes.
+.globl arch_core_words
+arch_core_words:
+    adrp    x0, core_words
+    add     x0, x0, :lo12:core_words
+    ret
 .globl arch_dmap_pool
 arch_dmap_pool:
     adrp    x0, dmap_pool
     add     x0, x0, :lo12:dmap_pool
     ret
+.section .bss.core_words, "aw", %nobits
+.balign 128
+core_words:
+    .skip   32 * 128
 .section .bss.dmap_pool, "aw", %nobits
 .balign 4096
 dmap_pool:

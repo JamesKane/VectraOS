@@ -4,9 +4,10 @@
 //
 // Memory layout (include/handoff.h): RAM_BASE 0x1_0000_0000 holds the image at +0x80000, the handoff at +0x10000.
 // Page tables: PML4[0] -> one PDPT of 1 GiB pages. GiB 0 and 1 (low RAM) write-back,
-// GiB 2 and 3 (the PCI and APIC holes) uncached, GiB 4 (the kernel's, executable) write-back, GiB 5 and 6 write-back, never executable.
-// Everything else is mapped by the Crucible's mapDirect from the range table.
+// GiB 2 and 3 (the PCI and APIC holes) uncached, the kernel's layout (handoff.h: the first LAYOUT_BYTES of GiB 4, in 2 MiB pages, executable) write-back, GiB 5 and 6 write-back, never executable.
+// Everything else, the rest of GiB 4 among it, is mapped by the Crucible's mapDirect from the range table.
 
+#include "handoff.h"
 #define STACK_SIZE 0x10000
 
 .section .text.boot, "ax", @progbits
@@ -22,8 +23,6 @@ _start:
 1:  mov     %rcx, %rax
     shl     $30, %rax
     or      $0x83, %rax                      // present, writable, page size (1 GiB)
-    cmp     $4, %ecx
-    je      3f                               // the kernel's GiB: executable, write-back
     cmp     $2, %ecx
     jb      4f
     cmp     $3, %ecx
@@ -32,10 +31,20 @@ _start:
 4:  mov     $1, %rdx
     shl     $63, %rdx
     or      %rdx, %rax                       // NX
-3:  mov     %rax, (%rdi,%rcx,8)
+    mov     %rax, (%rdi,%rcx,8)
     inc     %ecx
     cmp     $7, %ecx
     jb      1b
+    lea     layout_pd(%rip), %rsi            // GiB 4's own table: the layout, and nothing after it yet
+    lea     3(%rsi), %rax                    // present, writable
+    mov     %rax, 4 * 8(%rdi)
+    movabs  $(RAM_BASE + 0x83), %rax         // present, writable, page size (2 MiB)
+    xor     %ecx, %ecx
+5:  mov     %rax, (%rsi,%rcx,8)
+    add     $0x200000, %rax
+    inc     %ecx
+    cmp     $(LAYOUT_BYTES >> 21), %ecx
+    jb      5b
     lea     boot_pdpt(%rip), %rax
     or      $7, %rax                         // present, writable, user (the leaves below say who may)
     lea     boot_pml4(%rip), %rdi
@@ -88,6 +97,8 @@ boot_pml4:
     .skip   4096
 .globl boot_pdpt
 boot_pdpt:
+    .skip   4096
+layout_pd:
     .skip   4096
 .globl dmap_pool
 dmap_pool:

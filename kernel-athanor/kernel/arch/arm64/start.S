@@ -196,8 +196,8 @@ park:
     b       3b
 .size _start, . - _start
 
-// Blocks: [0, 1 GiB) device (the UART, the GIC, the watchdog, before the handoff is read); the kernel's RAM block (RAM_BASE's GiB), identity,
-// normal. Nothing is in the user window (entries 128 on): a program runs in a domain, whose table takes entries 0 to 127 from here. The boot
+// Blocks: [0, 1 GiB) device (the UART, the GIC, the watchdog, before the handoff is read); the kernel's layout (handoff.h), identity,
+// normal, in 2 MiB blocks: the rest of its GiB is RAM like any other, mapped from the range table and never executable. Nothing is in the user window (entries 128 on): a program runs in a domain, whose table takes entries 0 to 127 from here. The boot
 // table's ASID is 0, which no domain gets.
 // Everything else, RAM below the kernel's among it, is empty here and mapped from the range table (core/DirectMap.swift). QEMU's -kernel, which has
 // no range table: all of its 3 GiB of RAM. AF, inner-shareable for normal.
@@ -207,12 +207,23 @@ park:
 l1_table:
     .quad   0x0000000000000000 | (1 << 0) | (0 << 2) | (1 << 10) | (2 << 8) | (1 << 53) | (1 << 54)
     .org    l1_table + 8 * (RAM_BASE >> 30)
+#ifdef BOARD
+    .quad   layout_l2 + 3
+#else
     .quad   (RAM_BASE & ~0x3fffffff) | (1 << 0) | (1 << 2) | (1 << 10) | (3 << 8)
-#ifndef BOARD
     .quad   0x0000000080000000 | (1 << 0) | (1 << 2) | (1 << 10) | (3 << 8) | (1 << 53) | (1 << 54)
     .quad   0x00000000C0000000 | (1 << 0) | (1 << 2) | (1 << 10) | (3 << 8)
 #endif
     .org    l1_table + 4096
+#ifdef BOARD
+layout_l2:
+    .set    at, RAM_BASE
+    .rept   LAYOUT_BYTES >> 21
+    .quad   at | (1 << 0) | (1 << 2) | (1 << 10) | (3 << 8)
+    .set    at, at + 0x200000
+    .endr
+    .org    layout_l2 + 4096
+#endif
 
 .section .bss.boot_stacks, "aw", %nobits
 .balign 16

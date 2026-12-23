@@ -101,37 +101,22 @@ void arch_set_ttbr0(uint64_t value);
 void arch_set_tpidr_el0(uint64_t value);
 void arch_fp_save(uint64_t area);     // a thread's FP/SIMD state out of, and back into, the registers
 void arch_fp_restore(uint64_t area);
-uint64_t arch_client_blob_start(void);
-uint64_t arch_client_blob_end(void);
-uint64_t arch_s5_client_start(void);
-uint64_t arch_s5_client_end(void);
-uint64_t arch_client_short_blob_start(void);
-uint64_t arch_client_short_blob_end(void);
-uint64_t arch_server_blob_start(void);
-uint64_t arch_server_blob_end(void);
 void arch_tlb_flush_all(void);
 uint64_t arch_cntvct_fast(void);
-uint64_t arch_idle_blob_start(void);
-uint64_t arch_idle_blob_end(void);
-uint64_t arch_load_client_start(void);
-uint64_t arch_load_client_end(void);
 void arch_zero_page(uint64_t physical);
 void arch_copy_page(uint64_t to, uint64_t from);
 uint64_t arch_far(void);
 void arch_dsb_ishst(void);
 void arch_tlb_flush_asid(uint64_t asid);
 uint64_t arch_wide_asids(void);
-uint64_t arch_fault_client_start(void);
-uint64_t arch_fault_client_end(void);
 
-// Milestone 7.
 void arch_wfi(void);
 void arch_gic_cpu_enable(void);
 uint64_t arch_gic_ack(void);
 void arch_gic_end(uint64_t id);
 void arch_sgi(uint64_t mpidr);
 
-// S6's board leg: cache maintenance by address range, and a full barrier before a doorbell.
+// Cache maintenance by address range, and a full barrier before a doorbell.
 void arch_dc_cvac(uint64_t address, uint64_t length);
 void arch_dc_ivac(uint64_t address, uint64_t length);
 void arch_dsb_sy(void);
@@ -139,6 +124,7 @@ void arch_dsb_sy(void);
 // Slice 2: the direct map. The boot level-1 table, and a pool of 16 zeroed pages for level-2 tables (4096 bytes each).
 uint64_t arch_l1_table(void);
 uint64_t arch_dmap_pool(void);
+uint64_t arch_core_words(void);                 // arm64: 4 KiB of .bss, zeroed at boot (src/Cores.swift)
 
 // Slice 3b: a program at EL0 that returns to the caller when it ends (arch_leave_user, from its exception).
 void arch_run_user(uint64_t entry, uint64_t user_sp);

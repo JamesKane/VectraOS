@@ -12,7 +12,6 @@ nonisolated(unsafe) var onlineWord: UInt64 = 0
 public func kernelMain(_ core: UInt64) {
     if core == 0 {
         if hasLoader() { uartBase = loaderWord(1) }
-        zeroKernelMemory()
         FrameTable.mapRanges()                                  // this core alone has the tables until it starts the others
         gicDistributorInit()
     }
@@ -85,11 +84,9 @@ public func kernelMain(_ core: UInt64) {
         putsRaw(" cores took an SGI sent to themselves (GICD "); putHexRaw(gicd()); putsRaw(", GICR "); putHexRaw(gicr())
         putsRaw("; "); putDecRaw(rd(gicByIndexAddress)); putsRaw(" redistributors placed by core index, not by GICR_TYPER)\n")
     }
-    setupKernelObjects()
-    memorySelfTest(cores: started)
-    runBenchmarks(started: started)
-    launch(0)
-    enterIdle(0)
+    console { putsRaw("athanor: self-tests done\n") }
+    if !hasLoader() { arch_psci_system_off() }                  // QEMU -kernel: nothing more can come
+    arch_halt()
 #endif
 }
 
@@ -107,9 +104,9 @@ public func kernelException(_ vector: UInt64, _ esr: UInt64, _ elr: UInt64, _ fa
     putsRaw("\nathanor: PANIC: exception, vector "); putDecRaw(vector)
     putsRaw(" esr "); putHexRaw(esr); putsRaw(" elr "); putHexRaw(elr); putsRaw(" far "); putHexRaw(far)
     putsRaw(" lr "); putHexRaw(lr)
-    // the frame records' return addresses, while they lie in kernel memory and the chain stays short
+    // the frame records' return addresses, while they lie in the kernel's layout, which is all that is surely mapped, and the chain stays short
     var f = fp, n = 0
-    while n < 8, f >= 0x1_0000_0000, f & 15 == 0, f < 0x2_0000_0000 {
+    while n < 8, f >= ramBase, f & 15 == 0, f < ramBase + Handoff.layoutBytes {
         let ret = unsafe UnsafePointer<UInt64>(bitPattern: UInt(f + 8))!.pointee
         putsRaw(n == 0 ? " frames " : " "); putHexRaw(ret)
         f = unsafe UnsafePointer<UInt64>(bitPattern: UInt(f))!.pointee; n += 1
