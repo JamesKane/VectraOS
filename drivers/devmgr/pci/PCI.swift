@@ -6,7 +6,7 @@
 // the functions it was handed (BusManager.swift) as the driver host's `DeviceResources` (drivers/host).
 import Sys
 
-public struct PCIFunction {
+public struct PCIFunction: FunctionConfig {
     public var segment: UInt64, bus: UInt64
     public var slot: UInt64, function: UInt64
     public var config: UInt64                                  // the function's 4 KiB of configuration space, mapped
@@ -157,13 +157,7 @@ public final class PCIBus {
     }
 
     /// The offsets of the function's capabilities.
-    public func capabilities(_ f: PCIFunction) -> [Int] {
-        var list: [Int] = []
-        guard f.read(6, width: 2) & 0x10 != 0 else { return list }
-        var at = Int(f.read(0x34, width: 1) & 0xfc)
-        while at != 0, list.count < 48 { list.append(at); at = Int(f.read(at + 1, width: 1) & 0xfc) }
-        return list
-    }
+    public func capabilities(_ f: PCIFunction) -> [Int] { f.capabilities }
 
     /// The interrupt the function's INTA pin raises: the controller's input (amd64: the firmware wrote it in the Interrupt Line register;
     /// arm64: QEMU virt swizzles a slot's INTA onto four SPIs from id 35) and how it is signalled.
@@ -192,10 +186,7 @@ public final class PCIBus {
     }
 
     /// The offset of the function's capability `id` (5 MSI, 0x11 MSI-X), or nil.
-    public func capability(_ f: PCIFunction, _ id: UInt64) -> Int? {
-        for at in capabilities(f) where f.read(at, width: 1) == id { return at }
-        return nil
-    }
+    public func capability(_ f: PCIFunction, _ id: UInt64) -> Int? { f.capability(id) }
 
     /// A message Line for the function: MSI-X with up to `vectors` vectors where it has MSI-X, else MSI with one. The kernel's vectors are
     /// written into the device's MSI-X table or MSI capability and enabled, and INTx is turned off; the vectors made, each raising its bit

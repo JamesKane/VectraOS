@@ -17,7 +17,7 @@ if(CROI_ARCH STREQUAL "arm64")
   if(ATHANOR_QEMU)
     add_test(NAME athanor-uefi-boot-platform
              COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_PLATFORM_ESP} ${CROI_EDK2_DIR} 4
-                     "^mmio-rng: ready$" "^devmgr: mmio-rng-acpi-_SB_.VR00: ended; the memory its device may write is kept until its next host is ready$"
+                     "^mmio-rng: ready$" "^devmgr: mmio-rng-acpi-_SB_.VR00: ended; the memory its device may use is kept until its next host is ready$"
                      "^devmgr: mmio-rng-acpi-_SB_.VR00: ready; an ended host's memory is let go$" "^swift: platform passed$"
                      "^devmgr: mmio-rng-acpi-_SB_.VR00: no firmware test/absent.bin$" "^mmio-rng: told to stop: its device is reset$"
                      "^W> devmgr: mmio-rng-acpi-_SB_.VR00 didn't stop its device in time: passed over$" "^devmgr: quiesced$"

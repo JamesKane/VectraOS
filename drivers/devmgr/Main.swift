@@ -12,7 +12,8 @@
 // and walks PCI over the MCFG's ECAM (pci/), reading only buses it decodes.
 // A PCI function's host gets a lease of its own, with windows on its
 // configuration space and BARs, its stream and its interrupt, which is
-// severed when the host ends, the device quieted first (pci/BusManager.swift).
+// severed when the host ends; then the function is stopped
+// (pci/FunctionStop.swift).
 //
 // An ACPI device's host gets windows on its registers and a line on each of its
 // interrupts, and its Stream if its record says what its DMA reaches
@@ -140,14 +141,13 @@ final class HostBroker: DeviceBroker, @unchecked Sendable {
   var devices: [(service: String, function: PCIFunction, dmaBits: UInt32)] = []
   /// The platform devices, by their hosts' services.
   var platform: [(service: String, device: Device.ACPIDevice, driver: DriverManifest)] = []
-  var out: [(id: UInt64, grant: DeviceGrant)] = []
-  var given: [(id: UInt64, service: String, grant: PlatformGrant)] = []
-  /// The Streams of platform hosts that have ended. Read by `status` too.
+  var given: [(id: UInt64, service: String, grant: DeviceGrant)] = []
+  /// The Streams of hosts that have ended. Read by `status` too.
   let kept = Locked(KeptStreams())
   var last: UInt64 = 0
   /// What tells the hosts to stop their devices.
   let notices = Notices()
-  /// Resets a service's device, or cuts its power: whether it has stopped.
+  /// Resets a service's platform device, or cuts its power: whether it has stopped.
   var stop: ((String) -> Bool)?
 
   init(_ bus: BusManager, routes: [InterruptRoute]) {
@@ -174,7 +174,7 @@ final class HostBroker: DeviceBroker, @unchecked Sendable {
     for d in devices where same(d.service, service) {
       let g = try bus.grant(functions: [d.function], route: { self.route($0) }, dmaBits: d.dmaBits, to: domain.raw, into: &block)
       last += 1
-      out.append((last, g))
+      given.append((last, service, g))
       notices.add(last, service, to: domain.raw, into: &block)
       return DeviceGranted(id: last)
     }
@@ -230,21 +230,19 @@ final class HostBroker: DeviceBroker, @unchecked Sendable {
 
   override func end(_ granted: DeviceGranted) -> Bool {
     notices.remove(granted.id)
-    if let i = given.firstIndex(where: { $0.id == granted.id }) {
-      var g = given.remove(at: i)
-      // The registers first: from here nothing of the host reaches the
-      // device, whose reset, if devmgr can give one, is then the last word.
-      let clear = bus.endWindows(&g.grant)
-      guard g.grant.stream != 0 else { return clear }
-      // As the machine stops the resets come later, all together (Quiesce.swift).
-      if notices.stopping.withLock({ $0 }) { return clear }
-      let stopped = stop?(g.service) ?? false
-      for lease in kept.withLock({ $0.ended(g.service, lease: g.grant.stream, stopped: stopped) }) { _ = bus.endStream(lease) }
-      if !stopped { print("devmgr: \(g.service): ended; the memory its device may write is kept until its next host is ready") }
-      return clear
-    }
-    guard let i = out.firstIndex(where: { $0.id == granted.id }) else { return true }
-    return bus.end(out.remove(at: i).grant)
+    guard let i = given.firstIndex(where: { $0.id == granted.id }) else { return true }
+    var g = given.remove(at: i)
+    // The registers first: from here nothing of the host reaches the
+    // device, whose reset, if devmgr can give one, is then the last word.
+    let clear = bus.endWindows(&g.grant)
+    // As the machine stops the resets come later, all together (Quiesce.swift).
+    let stopping = notices.stopping.withLock { $0 }
+    if stopping { bus.silence(g.grant) }
+    guard g.grant.stream != 0, !stopping else { return clear }
+    let stopped = g.grant.functions.isEmpty ? stop?(g.service) ?? false : bus.stop(g.grant)
+    for lease in kept.withLock({ $0.ended(g.service, lease: g.grant.stream, stopped: stopped) }) { _ = bus.endStream(lease) }
+    print("devmgr: \(g.service): ended; " + (stopped ? "its device was reset" : "the memory its device may use is kept until its next host is ready"))
+    return clear
   }
 }
 

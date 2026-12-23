@@ -3,9 +3,10 @@
 // [BM] The bus manager's half of PCI (pci(3)): the one holder of the root lease walks the bus once, and hands each program only what its
 // devices need, at the program's start: for each function a Window over its 4 KiB of configuration space and one over each memory BAR, its
 // Stream, and its Line (a message line written into the device, else its wired interrupt), all minted from a lease of the program's own,
-// derived from the root with one vector a function. Ending the grant turns the functions' bus mastering and messages off and severs that
-// lease, which destroys every window, line and stream made from it and unmaps them wherever they are mapped (design 05 §4). The driver's
-// half is the driver host's `DeviceResources` (drivers/host), which reads the description written here (`GrantedFunction`).
+// derived from the root with one vector a function. The Streams have a lease apart, for they outlive the rest: a grant ends in two steps, on
+// both buses. First its windows and lines (`endWindows`), destroyed and unmapped wherever they are mapped (design 05 §4), so that nothing of
+// the driver's reaches the device. Then, once the device has stopped (a PCI function: `stop`, FunctionStop.swift; a platform device: devmgr's
+// resets), its Streams and with them every pin on a Memory (`endStream`). The driver's half is the driver host's `DeviceResources` (drivers/host), which reads the description written here (`GrantedFunction`).
 import DriverHost
 import Sys
 
@@ -31,23 +32,19 @@ public struct DeviceMatch {
     }
 }
 
-/// What one program was handed: its lease (the bus manager's handle) and its functions.
+/// What one program was handed: the lease of its windows and lines, its Streams' (0: it has none), both the bus manager's handles, and its
+/// functions (none: a platform device).
 public struct DeviceGrant {
     public var lease: UInt64 = 0
+    public var stream: UInt64 = 0
     public var functions: [PCIFunction] = []
     public var framebuffer = false
+    public init() {}
 }
 
 /// The Stream a platform device is given: none, one that reaches all of memory, or one that reaches the `size` bytes at physical `base`, which
 /// the device has at `busBase`.
 public enum PlatformStream { case none, all, window(base: UInt64, size: UInt64, busBase: UInt64) }
-
-/// What a platform device's host was handed: the lease of its windows and lines, and its Stream's (0: it has none). The bus manager's handles.
-public struct PlatformGrant {
-    public var lease: UInt64 = 0
-    public var stream: UInt64 = 0
-    public init() {}
-}
 
 public final class BusManager {
     /// The root lease (raw, held for the manager's life).
@@ -85,7 +82,12 @@ public final class BusManager {
         g.lease = child.r1
         do throws(Status) {
             var wired: [UInt64] = []
-            for f in g.functions { try give(f, wired: &wired, g.lease, route, dmaBits, to: domain, into: &block) }
+            if !g.functions.isEmpty {
+                let streams = sys(Call.lease, 17, root, 0, 0, 0)
+                try streams.check()
+                g.stream = streams.r1
+            }
+            for f in g.functions { try give(f, wired: &wired, g.lease, streams: g.stream, route, dmaBits, to: domain, into: &block) }
             if framebuffer, let fb = try? Lease.framebuffer(raw: root) {
                 let window = try Framebuffer.window(raw: g.lease, fb)
                 block.add(HandleType.framebuffer, argument: UInt32(block.names.count),
@@ -93,12 +95,12 @@ public final class BusManager {
                 block.names.append(fb.described)
                 g.framebuffer = true
             }
-        } catch { end(g); throw error }
+        } catch { endUnused(&g); throw error }
         return g
     }
 
     /// One function: its windows, stream and line, given to `domain`, and its description in `names`.
-    func give(_ f: PCIFunction, wired: inout [UInt64], _ lease: UInt64, _ route: Route, _ dmaBits: UInt32, to domain: UInt64, into block: inout StartupBuilder) throws(Status) {
+    func give(_ f: PCIFunction, wired: inout [UInt64], _ lease: UInt64, streams: UInt64, _ route: Route, _ dmaBits: UInt32, to domain: UInt64, into block: inout StartupBuilder) throws(Status) {
         guard let pci else { throw .invalid }
         let at = block.names.count
         guard at < 8192 else { throw .limit }
@@ -122,7 +124,7 @@ public final class BusManager {
             }
             index += low & 7 == 4 ? 2 : 1                                                  // a 64-bit BAR takes two registers
         }
-        let stream = sys(Call.lease, 5, lease, f.requester)
+        let stream = sys(Call.lease, 5, streams, f.requester)
         try stream.check()
         if dmaBits < 52 {                                                                  // the kernel's pages have no wider address
             let narrowed = sys(Call.lease, LeaseOp.reach, stream.r1, 0, 1 << UInt64(dmaBits), 0)
@@ -151,10 +153,10 @@ public final class BusManager {
     /// interrupts, and, if `reach` says so, its Stream. The windows and lines end with one lease and the Stream with another, so that what the
     /// Stream has attached can outlive them (`endStream`). `id`: the device's in the IORT, 0 where it names none.
     public func grant(platform described: GrantedFunction, lines: [(number: UInt64, level: Bool, activeLow: Bool)], reach: PlatformStream, id: UInt64 = 0,
-                      to domain: UInt64, into block: inout StartupBuilder) throws(Status) -> PlatformGrant {
+                      to domain: UInt64, into block: inout StartupBuilder) throws(Status) -> DeviceGrant {
         let at = block.names.count
         guard at < 8192, lines.count <= 8 else { throw .limit }
-        var g = PlatformGrant()
+        var g = DeviceGrant()
         let registers = sys(Call.lease, 17, root, UInt64(lines.count), 0, 0)
         try registers.check()
         g.lease = registers.r1
@@ -189,19 +191,38 @@ public final class BusManager {
                 }
                 block.add(HandleType.pciStream, argument: UInt32(at), raw: try Self.give(stream.r1, Rights.inspect | Rights.manage, to: domain))
             }
-        } catch { endWindows(&g); if g.stream != 0 { endStream(g.stream) }; throw error }
+        } catch { endUnused(&g); throw error }
         block.names.append(described.text)
         return g
     }
 
-    /// Ends a platform device's windows and lines: whatever of its driver is still running touches it no more. Whether they are all gone.
+    /// Ends a grant's windows and lines: whatever of its driver is still running touches the device no more. Whether they are all gone.
     @discardableResult
-    public func endWindows(_ g: inout PlatformGrant) -> Bool {
+    public func endWindows(_ g: inout DeviceGrant) -> Bool {
         guard g.lease != 0 else { return true }
         defer { g.lease = 0 }
         return sever(g.lease)
     }
-    /// Ends a Stream by its lease, and with it every pin on a Memory: only once its device writes nothing.
+    /// Stops a PCI grant's functions, its windows ended: whether every one was reset, so that nothing the driver asked of it is left. One that
+    /// can't be is silent, and its Stream to be kept until its next driver has reset it.
+    public func stop(_ g: DeviceGrant) -> Bool {
+        var reset = true
+        for f in g.functions where FunctionStop.stop(f, sleep: Self.sleep) != .reset { reset = false }
+        return reset
+    }
+    /// Only turns off their messages and bus mastering: nothing had been asked of them, or `quiesce` is to come.
+    public func silence(_ g: DeviceGrant) { for f in g.functions { FunctionStop.silence(f) } }
+
+    static func sleep(_ ms: Int) { Sys.sleep(until: Clock.monotonic() + Int64(ms) * 1_000_000) }
+
+    /// Ends a grant no program ran with.
+    private func endUnused(_ g: inout DeviceGrant) {
+        endWindows(&g)
+        silence(g)
+        if g.stream != 0 { endStream(g.stream); g.stream = 0 }
+    }
+
+    /// Ends Streams by their lease, and with them every pin on a Memory: only once their device neither writes nor reads.
     @discardableResult
     public func endStream(_ lease: UInt64) -> Bool { sever(lease) }
 
@@ -220,25 +241,24 @@ public final class BusManager {
         return r.r1
     }
 
-    /// Ends a grant (its program has ended, or is ending): each function's bus mastering and message interrupts off and INTx masked, so it
-    /// reaches no memory and raises nothing, then its lease severed (END with GONE). Whether the lease is clear now.
+    /// Ends a PCI grant whose program has ended, for a manager that doesn't start its driver again and so never hears that the device was quieted:
+    /// if a function couldn't be reset, its Stream's lease stays, and what the program left attached with it. Whether the rest is clear.
     @discardableResult
-    public func end(_ g: DeviceGrant) -> Bool {
-        if let pci {
-            for f in g.functions {
-                if let at = pci.capability(f, 0x11) { f.write(at + 2, width: 2, f.read(at + 2, width: 2) & ~0xc000) }
-                if let at = pci.capability(f, 0x05) { f.write(at + 2, width: 2, f.read(at + 2, width: 2) & ~1) }
-                f.write(4, width: 2, (f.read(4, width: 2) & ~4) | 0x400)
-            }
-        }
-        guard g.lease != 0 else { return true }
-        return sever(g.lease)
+    public func end(_ grant: DeviceGrant) -> Bool {
+        var g = grant
+        let clear = endWindows(&g)
+        guard stop(g), g.stream != 0 else { return clear }
+        return endStream(g.stream) && clear
     }
 
-    /// Before another kernel takes the memory: every device's bus mastering off, so none writes to it. A bridge's stays, for what the next
-    /// boot starts.
+    /// Before another kernel takes the memory: every device silent, all at once, then what each has under way waited for, half a second for all
+    /// that don't say they are done. A bridge stays as it is, for what the next boot starts.
     public func quiesce() {
         guard let pci else { return }
-        for f in pci.functions where f.header == 0 { f.write(4, width: 2, f.read(4, width: 2) & ~4) }
+        for f in pci.functions where f.header == 0 { FunctionStop.silence(f, interrupts: false) }
+        var left = 2 * FunctionStop.patience
+        for f in pci.functions where f.header == 0 {
+            _ = FunctionStop.stop(f, resetting: false, patience: min(left, FunctionStop.patience)) { left -= $0; Self.sleep($0) }
+        }
     }
 }

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// A platform device's DMA (D182), with no IOMMU to confine it: which
+// A device's DMA (D182), with no IOMMU to confine it: which platform
 // devices are given a Stream and what of memory it reaches, and what
-// becomes of the pages a driver host leaves attached when it ends. Its
-// device may write them still, so they are kept until the device has
-// stopped: by devmgr's own reset or power-off, or, for a device that has
-// neither in the tables, by the driver's next instance, which quiets its
-// device before it answers ready (driver(6)). What holds them is the
-// Stream itself, whose lease is apart from the windows' and the line's.
+// becomes of the pages any driver host leaves attached when it ends. Its
+// device may write or read them still, so they are kept until the device
+// has stopped: by devmgr's own reset (a PCI function's, FunctionStop.swift)
+// or power-off, or, for a device that has none, by the driver's next
+// instance, which quiets its device before it answers ready (driver(6)).
+// What holds them is the Stream itself, whose lease is apart from the
+// windows' and the line's.
 
 /// What a platform device's Stream reaches, by its driver's record.
 public enum StreamReach: Equatable, Sendable {
@@ -48,7 +49,7 @@ public enum StreamReach: Equatable, Sendable {
 }
 
 /// The Streams of driver hosts that have ended, by service: each the lease
-/// that ends it (devmgr's handle), kept while its device may still write.
+/// that ends it (devmgr's handle), kept while its device may still use the pages.
 public struct KeptStreams: Sendable {
   var kept: [(service: String, lease: UInt64)] = []
   public init() {}
@@ -62,7 +63,7 @@ public struct KeptStreams: Sendable {
   }
 
   /// `service`'s next instance has answered: its device was quieted first,
-  /// so nothing writes an earlier one's pages. The leases to sever.
+  /// so nothing uses an earlier one's pages. The leases to sever.
   public mutating func ready(_ service: String) -> [UInt64] { take(service) }
 
   /// How many of `service`'s are kept.
