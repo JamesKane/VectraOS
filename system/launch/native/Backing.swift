@@ -73,18 +73,24 @@ final class Instance: @unchecked Sendable {
   /// The code of an instance `kill` ended.
   static let killedCode: Int64 = 0x4b
   let domain: Handle
+  /// Its file, and its code where it runs, its libraries' too.
   let program: String
+  let code: [LoadedCode]
 
-  init(_ domain: consuming Handle, program: String) {
+  init(_ domain: consuming Handle, program: String, code: [LoadedCode]) {
     self.domain = domain
     self.program = program
+    self.code = code
   }
 
   @discardableResult
   func kill() -> Bool { (try? Domain.kill(domain, code: UInt64(Self.killedCode))) != nil }
 
-  /// Whether it has ended, all of it.
-  var ended: Bool { (try? Domain.info(domain))?.state == 2 }
+  /// Whether it has ended, all of it. One that ended with the program that made it is gone from the kernel, whoever holds a handle.
+  var ended: Bool {
+    guard let info = try? Domain.info(domain) else { return true }
+    return info.state == 2
+  }
 
   /// Its exit code, once it has ended.
   var returnCode: Int64? {
@@ -275,9 +281,11 @@ final class Backing: @unchecked Sendable {
   /// What restarts the machine and samples it; nil in a launcher that can't.
   let traps: Traps?
   let lock = Lock()
-  /// The endpoint every service's faults are calls on.
+  /// The endpoint every service's faults are calls on, and every program's that one starts; and that each calls to tell of what it starts.
   let faults: Handle
   let crashes = CrashLog()
+  /// The programs the services have started.
+  let started = StartedPrograms()
   let sampler = Sampler()
   let uploads = WarmImages()
 
@@ -389,7 +397,7 @@ extension Launcher {
     backing.lock.lock()
     defer { backing.lock.unlock() }
     let child = try load(entry, m, sched: place.context?.handle.raw ?? Process.sched)
-    let made = Instance(Handle(raw: child.domain), program: entry.path)
+    let made = Instance(Handle(raw: child.domain), program: entry.path, code: child.code)
     do throws(Status) {
       try Domain.bindFaults(made.domain, to: place.faults)
       place.starts += 1
@@ -399,6 +407,7 @@ extension Launcher {
       block.names = startup.names
       block.directory = startup.directory
       block.add(HandleType.epoch, raw: place.starts)
+      block.add(HandleType.launcher, raw: try child.give(place.faults.raw, rights: Rights.call.bits))
       for info in startup.infos {
         guard let handle = startup.take(info) else { continue }
         block.add(info & 0xffff, argument: info >> 16, raw: try child.give(handle.raw, rights: (Rights.call | Rights.grant).bits))

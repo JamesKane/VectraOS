@@ -12,7 +12,7 @@ keys crash record fault address pc sp syndrome kind launcher registers data volu
 
 # DESCRIPTION
 
-A crash record is what the launcher (launcher(4)) writes down when a thread of a service faults and nothing handled it.
+A crash record is what the launcher (launcher(4)) writes down when a thread of a service, or of a program a service or its programs started (sys-domain(2)), faults and nothing handled it.
 The `crash` node holds the last 32, oldest first, apart by a blank line.
 Once the data volume answers (fs(4)), each record is also a file of the volume, `/data/crash/BOOT-N`: the volume's boot count (its `boot-count`, one more each time the launcher finds the volume at a boot) and the fault's number in that boot.
 The launcher keeps the newest 32 files and removes older ones; a record made before the volume answered is written when it does.
@@ -43,6 +43,8 @@ pstate 0x0
   The boot it is from, the volume's count; absent until the volume has answered.
 : `service`, `start`
   The service, and which start of it faulted (the number `status` counts).
+: `program`, `pid`
+  In their place, for a program that a service or another program started: its file's last name and its number.
 : `thread`
   The faulting thread's number.
 : `kind`
@@ -56,9 +58,10 @@ pstate 0x0
   The kernel's flags for the fault.
 : `registers` <n>, then <n> lines <name> <value>
   The faulting thread's registers as the kernel saved them, read with `debug` (ath-debug(2)) while the thread waited for the launcher's verdict: on arm64 x0 to x30, sp, pc and pstate; on amd64 rax to r15, the trap's vector and error code, rip, cs, rflags, rsp and ss.
-  The file on the volume holds the lines from `service` on.
+  The file on the volume holds the lines from `service` or `program` on.
 
 The launcher ends the faulting domain with the code 0x46 and logs `<service> faulted: <kind> at <address>, pc <pc>`; the service's restart policy then applies.
+A program is ended with the code it would have with nobody to hear of its fault, 0xfa17 in the top 16 bits and the address below, which whoever started it reads.
 A fault in the kernel is not a crash record but a panic (panic(7)), whose last log lines the next boot prints.
 
 # SEE ALSO

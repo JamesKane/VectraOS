@@ -190,30 +190,44 @@ extension Launcher {
         backing.crashes.keep(on: channel, at: path)
     }
 
-    /// The faults no thread handled, as calls: each is written down (service, kind, address, pc, sp, syndromes, flags, registers) and its domain
-    /// ended with the code 0x46; the supervision then does what the manifest says.
+    /// The faults no thread handled, as calls: each is written down (service or program, kind, address, pc, sp, syndromes, flags, registers) and its
+    /// domain ended, a service's with the code 0x46, when the supervision does what the manifest says, a program's with the one the kernel gives a
+    /// fault nobody hears of, which its starter reads. The same endpoint takes what programs tell of those they start.
     func watchFaults() {
         var m = Message()
         while true {
             do throws(Status) {
-                let got = try Endpoint.receive(backing.faults, into: &m)
-                if !got.fromKernel || m.count < 8 { continue }
-                let index = Int(got.badge) - 1
-                let s = locked { index >= 0 && index < services.count ? services[index] : nil }
-                let name = s?.manifest.service ?? "?"
+                let got: Received
+                do throws(Status) { got = try Endpoint.receive(backing.faults, into: &m) } catch {
+                    if error == .revoked || error == .badHandle { return }
+                    continue
+                }
+                if !got.fromKernel {
+                    let result = told(&m, tag: got.tag, from: got.badge)
+                    let its = m.count > 0 ? m[0] : 0
+                    defer { if its != 0 { close(raw: its) } }                                  // the answer copied it
+                    try Endpoint.reply(got.token, tag: result, &m)
+                    continue
+                }
+                if m.count < 8 { continue }
+                let s = got.badge < StartedPrograms.firstBadge ? service(badge: got.badge) : nil
+                let program = backing.started.find(badge: got.badge)
+                var name = "?"
+                if let s { name = s.manifest.service } else if let program { name = Self.lastName(program.instance.program) }
                 func hex(_ v: UInt64) -> String { String(v, radix: 16) }
                 let kinds = ["?", "unmapped", "protection", "bus", "illegal", "alignment", "other"]
                 let kind = Int(m[1]) < kinds.count ? kinds[Int(m[1])] : "kind " + String(m[1])
-                var record = "service \(name)\nstart \(s?.place.starts ?? 0)\nthread \(m[0])\nkind \(kind)\naddress 0x\(hex(m[2]))\npc 0x\(hex(m[3]))\nsp 0x\(hex(m[4]))\nsyndrome 0x\(hex(m[5])) 0x\(hex(m[6]))\nflags 0x\(hex(m[7]))\n"
+                let who = program != nil ? "program \(name)\npid \(program?.number ?? 0)\n" : "service \(name)\nstart \(s?.place.starts ?? 0)\n"
+                var record = who + "thread \(m[0])\nkind \(kind)\naddress 0x\(hex(m[2]))\npc 0x\(hex(m[3]))\nsp 0x\(hex(m[4]))\nsyndrome 0x\(hex(m[5])) 0x\(hex(m[6]))\nflags 0x\(hex(m[7]))\n"
                 // The thread waits for the verdict: its registers are saved.
-                let made = s?.place.running.withLock { $0 }
+                let made = program?.instance ?? s?.place.running.withLock { $0 }
                 if let made { record += Self.registers(domain: made.domain.raw, thread: m[0]) }
                 _ = made
                 backing.crashes.add(record)
                 note("\(name) faulted: \(kind) at 0x\(hex(m[2])), pc 0x\(hex(m[3]))")
-                m.count = 1; m.handleCount = 0; m[0] = 0x46
+                m.count = 1; m.handleCount = 0; m[0] = program == nil ? 0x46 : 0xfa17_0000_0000_0000 | m[2]
                 try Endpoint.reply(got.token, tag: 3, &m)                                  // end the domain with the code in word 0
-            } catch { if error == .revoked || error == .badHandle { return } }
+            } catch { continue }                                                       // whoever it was has been ended meanwhile
         }
     }
 

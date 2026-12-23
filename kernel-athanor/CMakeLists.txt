@@ -156,6 +156,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/programs.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/names.cmake)
 set(ATHANOR_DESKTOP_KERNEL ${ATHANOR_BOARD_ELF})
 include(${CMAKE_CURRENT_LIST_DIR}/desktop-tests.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/programs-started.cmake)
 
 if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
   # The handoff was read: the kernel says which platform it took (it falls back to QEMU virt's without a handoff).
