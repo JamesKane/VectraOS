@@ -339,6 +339,15 @@ func deafChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient
     check(false, "it places itself")
     return
   }
+  // Moves that come faster than Radharc sends are told as one, the last: so each is seen to have come before the next, until its limit is there.
+  let full = Int(EventFlow.limit), giveUp = Clock.monotonic() + 60_000_000_000
+  var filled = 0
+  while window.connection.unread < full, Clock.monotonic() < giveUp {
+    let before = window.connection.unread
+    guard moved(&windows, id, 101 + Int32(filled % 300)) else { break }
+    filled += 1
+    while window.connection.unread <= before, window.connection.unread < full, Clock.monotonic() < giveUp { sleep(until: Clock.monotonic() + 1_000_000) }
+  }
   var done = 0
   while done < 4000 && moved(&windows, id, 100 + Int32(done % 300)) { done += 1 }
   check(done == 4000, "Radharc outlives 4000 moves of a window that reads nothing")
@@ -352,7 +361,9 @@ func deafChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient
     return true
   }
   while take(0) {}
-  check(read >= Int(EventFlow.limit) && read < Int(EventFlow.limit) + 64, "no more than its limit was queued for it")
+  let limited = read >= full && read < full + 64
+  if !limited { Log.write("athanor: desktop-test: \(read) events were queued for a window that reads nothing, the limit \(full); \(filled) moves filled it\n") }
+  check(limited, "no more than its limit was queued for it")
   // What it read, reported: Radharc sends what it held, the last move (done 3999: 100 + 99).
   _ = try? window.heard(events: UInt32(read))
   let deadline = Clock.monotonic() + 20_000_000_000

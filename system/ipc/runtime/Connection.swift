@@ -44,6 +44,20 @@ enum IPCEventRing {
     return true
   }
 
+  /// The records in the ring, none taken: the consumer's to ask.
+  static func count(at base: UInt64) -> Int {
+    let tail = load64(base)
+    var head = load64(base + 8), n = 0
+    ath_dma_barrier()
+    while head != tail {
+      let at = head % capacity, length = load32(base + header + at)
+      if length == 0 { head += capacity - at; continue }
+      head += (length + 4 + 7) & ~7
+      n += 1
+    }
+    return n
+  }
+
   /// Takes the oldest record, nil if there is none.
   static func pop(at base: UInt64) -> [UInt8]? {
     while true {
@@ -326,6 +340,9 @@ public struct IPCClientConnection: ~Copyable {
 
   /// The session, attached or not, to speak something else on it.
   public consuming func takeSession() -> IPCSession { IPCSession(state) }
+
+  /// The events that have come and not been read.
+  public var unread: Int { state.attached ? IPCEventRing.count(at: state.ring) : 0 }
 
   /// The Signal that has `IPCSession.readable` raised when an event comes and `IPCSession.ended` when the service goes; `attach` first.
   public var signal: Handle { _read { yield state.signal } }
