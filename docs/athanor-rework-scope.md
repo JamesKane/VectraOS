@@ -1063,6 +1063,12 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   (`bench/history/sky1.tsv`, 2026-12-06 and 12-08).
   - The driver will allow writes to that partition alone, by its unique GUID; QEMU first, the board only after the owner's word.
 
+- 2026-12-23, 05:45: **the board's GPU draws under Athanor.** loinnir-test on the Mali-G720 (athanor-desktop f22b6f60): 149 checks right, no device lost, the caches and the
+  uncached memory exact 32 times over, imports and presents exact; halted before the reboot. Five cases ran out of buffers: a Stream holds at most 160
+  attachments, and all of the GPU's contexts share one.
+  - **Decided (the owner): a Stream's attachments go from 160 to 2048**, as a domain's mappings went from 248 to 2048 (c76fc1d0, both arches boot).
+  - The next pair of board images, with both limits: the five cases, then Radharc composing on the Mali.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
