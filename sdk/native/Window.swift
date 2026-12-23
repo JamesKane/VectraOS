@@ -116,6 +116,7 @@ func code(_ s: Status) -> Int32 { Int32(bitPattern: s.rawValue) }
 
 /// What Radharc is given of the memory of a window's image: to map it for reading, no more. Only for memory that no mapping caches, a GPU's,
 /// is it given the right to write too: Radharc's GPU samples that where it lies, and a device is attached to memory only by a handle that may write it.
+/// Public only for compose-test's check of it (the build has no package names); `addImage` applies it, and no program needs to.
 public func windowImageRights(_ memory: borrowing Handle) -> Rights {
   (try? Memory.isUncached(memory)) ?? false ? Rights.mapRead | Rights.mapWrite | Rights.grant : Rights.mapRead | Rights.grant
 }
