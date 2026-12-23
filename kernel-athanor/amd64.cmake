@@ -171,6 +171,7 @@ if(ATHANOR_QEMU)
                    "^athanor: hwprobe: edu.s MSI, masked in the device, raised nothing, and unmasked was taken once$"
                    "^athanor: hwprobe: a line, a window and a stream were each destroyed alone, and the line.s interrupt bound again$"
                    "^athanor: hwprobe: a lease derived with one vector bound one line, was refused a second, and gave the vector back when it ended$"
+                   "^athanor: hwprobe: a window took a memory type and was divided, another type over it was refused, and its parts ended with it$"
                    "^athanor: hwprobe: a call given a window's address as its buffer was refused, reading and writing, and a wait on it too$"
                    "^athanor: hwprobe: a mapped window was destroyed, and a touch of its page then faulted to the fault endpoint$"
                    "^athanor: hwprobe: the lease ended in order: quiescing, then severed, its line and stream revoked$"

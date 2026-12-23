@@ -2,7 +2,8 @@
 // memory the system manages, and the WINDOW derived from it: device registers (or firmware tables) mapped into a domain, as Device
 // memory, by `vm_map` of the window handle. `lease(op, ...)` is the one call for the family (the ceiling of 64 calls decided the merge):
 //     op 0 ROOT (lease handle, rsdp address): the root lease; the caller's domain needs the HARDWARE authority.
-//     op 1 WINDOW(lease, base, length): a window on [base, base + length) of the lease. Pages, inside the lease, none of them memory.
+//     op 1 WINDOW(parent, base, length, type): a window on [base, base + length) of a lease, or of a window (WindowTable.swift). Pages, inside the
+//       parent, none of them memory; type 0 Device, 1 WriteCombine, 2 Cached.
 //     op 17 DERIVE(lease, vectors, base, length): a child lease over the same pages with `vectors` of the parent's vector budget (below, Lines);
 //       base and length 0, 0 (the parent's whole range) are all that is built: any other range answers `invalid`.
 //     op 11 STATE(lease) also answers the vectors the lease can still spend and its whole budget.
@@ -59,24 +60,7 @@ enum Hardware {
             }
             return SyscallResult(status: .ok, r1: h.raw, r2: Handoff.isPresent ? Handoff.word(14) : 0)
         case opWindow:
-            guard a2 & 4095 == 0, a3 & 4095 == 0, a3 > 0, a2 < 1 << 44, a3 < 1 << 44 else { return SyscallResult(status: .invalid) }
-            let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: .lease, need: .manage, arena: arena)
-            guard s == .ok, let e else { return SyscallResult(status: s) }
-            defer { Arena.unpin(arena(.lease), e.index) }
-            guard Arena.tag(arena(.lease), e.index) == 0 else { return SyscallResult(status: .revoked) }       // quiescing or clear
-            let data = Arena.data(arena(.lease), e.index)
-            let first = a2 >> 12, count = a3 >> 12
-            guard first >= page(data), first + count <= page(data) + pages(data) else { return SyscallResult(status: .invalid) }        // OutOfRange
-            guard !touchesMemory(a2, a3), !Ecam.refuses(a2, a3) else { return SyscallResult(status: .noRights) }
-            guard let made = Arena.allocate(arena(.window), data: pack(page: first, pages: count), owner: CapTable.owner(table)) else { return SyscallResult(status: .noMemory) }
-            let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.mapRead.bits | Rights.mapWrite.bits)
-            guard let h = CapTable.install(table, kind: .window, index: made.index, objectGeneration: made.generation, rights: rights) else {
-                Arena.destroy(arena(.window), made.index, generation: made.generation)
-                return SyscallResult(status: .noMemory)
-            }
-            Arena.setTag(arena(.window), made.index, e.index + 1)
-            guard Arena.tag(arena(.lease), e.index) == 0 else { Arena.destroy(arena(.window), made.index, generation: made.generation); return SyscallResult(status: .revoked) }      // ended meanwhile
-            return SyscallResult(status: .ok, r1: h.raw)
+            return window(table, arena, parent: a1, base: a2, length: a3, type: a4)
         case 17:
             guard a3 == 0, a4 == 0 else { return SyscallResult(status: .invalid) }          // a narrower range: reserved, not built
             return derive(table, arena, a1, vectors: a2)
@@ -101,7 +85,36 @@ enum Hardware {
         }
     }
 
-    /// vm_map of a window: the pages of it from `offset`, as Device memory.
+    /// lease op 1 WINDOW(parent, base, length, type). `noRights` for memory and for a PCI bus that nothing decodes; `invalid` past the parent.
+    static func window(_ table: UInt64, _ arena: (Kind) -> UInt64, parent a1: UInt64, base: UInt64, length: UInt64, type: UInt64) -> SyscallResult {
+        guard base & 4095 == 0, length & 4095 == 0, length > 0, base < 1 << 44, length < 1 << 44, type <= Access.cachedWindow else { return SyscallResult(status: .invalid) }
+        var kind = Kind.lease
+        if case .entry(let named) = CapTable.find(table, Handle(raw: a1), kind: nil, need: Rights(bits: 0)), named.kind == .window { kind = .window }
+        let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: kind, need: kind == .window ? .destroy : .manage, arena: arena)
+        guard s == .ok, let e else { return SyscallResult(status: s) }
+        defer { Arena.unpin(arena(kind), e.index) }
+        let lease = kind == .window ? Arena.tag(arena(.window), e.index) - 1 : e.index
+        guard Arena.tag(arena(.lease), lease) == 0 else { return SyscallResult(status: .revoked) }                 // quiescing or clear
+        let data = Arena.data(arena(kind), e.index)
+        let count = length >> 12
+        guard base >> 12 <= pages(data), count <= pages(data) - base >> 12 else { return SyscallResult(status: .invalid) }        // OutOfRange
+        let first = page(data) + base >> 12
+        guard !touchesMemory(first << 12, length), !Ecam.refuses(first << 12, length) else { return SyscallResult(status: .noRights) }
+        let covers = pack(page: first, pages: count)
+        guard let made = Arena.allocate(arena(.window), data: covers, owner: CapTable.owner(table)) else { return SyscallResult(status: .noMemory) }
+        Arena.setTag(arena(.window), made.index, lease + 1)
+        let entered = WindowTable.enter(arena(.window), made.index, generation: made.generation, data: covers, type: type, lease: lease,
+                                        parent: kind == .window ? (e.index, e.objectGeneration) : nil)
+        guard entered == .ok else { Arena.destroy(arena(.window), made.index, generation: made.generation); return SyscallResult(status: entered) }
+        let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.mapRead.bits | Rights.mapWrite.bits)
+        let h = CapTable.install(table, kind: .window, index: made.index, objectGeneration: made.generation, rights: rights)
+        // Ended meanwhile, the lease or the parent: its ender may have scanned before the entry was there, so the maker ends what it made.
+        let over = Arena.tag(arena(.lease), lease) != 0 || (kind == .window && Arena.liveGeneration(arena(.window), e.index) != e.objectGeneration)
+        guard !over, let h else { endHeld(.window, arena, made.index, generation: made.generation); return SyscallResult(status: over ? .revoked : .noMemory) }
+        return SyscallResult(status: .ok, r1: h.raw)
+    }
+
+    /// vm_map of a window: the pages of it from `offset`, with the window's type. `busy`: it is divided.
     static func map(_ table: UInt64, _ arena: (Kind) -> UInt64, dom: UInt64, window: UInt64, offset: UInt64, length: UInt64, hint: UInt64, want: Access) -> SyscallResult {
         let (ds, d) = CapTable.resolve(table, Handle(raw: dom), kind: .domain, need: .manage, arena: arena)
         guard ds == .ok, let d else { return SyscallResult(status: ds) }
@@ -111,9 +124,10 @@ enum Hardware {
         defer { Arena.unpin(arena(.window), w.index) }
         let data = Arena.data(arena(.window), w.index)
         guard !want.canExec else { return SyscallResult(status: .noRights) }
+        guard let type = WindowTable.typeToMap(w.index) else { return SyscallResult(status: .busy) }
         let owner = Arena.tag(arena(.window), w.index)
         let (st, va) = Domain.mapDevice(Arena.data(arena(.domain), d.index), firstPage: page(data), objectPages: pages(data), offset: offset / 4096,
-                                        pages: length / 4096, hint: hint, access: want, ceiling: Syscall.ceiling(w.rights), lease: owner, window: w.index + 1)
+                                        pages: length / 4096, hint: hint, access: want, ceiling: Syscall.ceiling(w.rights), type: type, lease: owner, window: w.index + 1)
         // Ended meanwhile, on another core: its ender's walk may have passed this domain before the mapping was added, so the mapper severs it.
         // Read after the domain's lock dropped: an ender that took that lock after the mapping was added had already ended the object.
         if st == .ok, owner != 0, Arena.tag(arena(.lease), owner - 1) != 0 { Domain.severDevice(lease: owner, domains: arena(.domain)); return SyscallResult(status: .revoked) }
@@ -164,7 +178,7 @@ enum Lines {
         guard let c = FrameTable.alloc() else { FrameTable.free(t); FrameTable.free(m); return false }
         guard let b = FrameTable.alloc() else { FrameTable.free(t); FrameTable.free(m); FrameTable.free(c); return false }
         unsafe stored = t; unsafe storedMap = m; unsafe storedCharges = c; unsafe storedBudgets = b
-        return LeaseNotices.boot()                                       // the lease notices' table (LeaseNotices.swift) goes with the budgets
+        return LeaseNotices.boot() && WindowTable.boot()                 // the lease notices' and the windows' tables go with the budgets
     }
     /// What `bind` or `message` made, or why not: busy (the number is held), limit (no entry or vector left, or past the lease's budget), invalid (the
     /// controller has no such input), unsupported (no message interrupts here, or not for this requester), noMemory.
@@ -176,7 +190,7 @@ enum Lines {
             FrameTable.free(table); FrameTable.free(map); FrameTable.free(charges); FrameTable.free(budgets)
             unsafe stored = 0; unsafe storedMap = 0; unsafe storedCharges = 0; unsafe storedBudgets = 0
         }
-        LeaseNotices.shutdown()
+        LeaseNotices.shutdown(); WindowTable.shutdown()
     }
 
     // MARK: vector budgets (design 07 §4: charged to the lease that binds them)
@@ -558,15 +572,14 @@ extension Hardware {
 
     /// lease op 15 DESTROY(handle): ends one Window, Line or Stream (the handle needs DESTROY). Every handle to it, in every domain, is then
     /// `revoked`; a line's interrupts are released (a wired one masked) and a stream's pins dropped. A window is unmapped from every domain
-    /// that mapped it before the call returns.
+    /// that mapped it before the call returns, and so is every window made of it.
     static func destroy(_ table: UInt64, _ arena: (Kind) -> UInt64, _ a1: UInt64) -> SyscallResult {
         let (st, kind, _) = CapTable.info(table, Handle(raw: a1))
         guard st == .ok else { return SyscallResult(status: st) }
         guard kind == .window || kind == .line || kind == .stream else { return SyscallResult(status: .invalid) }
         let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: kind, need: .destroy, arena: arena)
         guard s == .ok, let e else { return SyscallResult(status: s) }
-        Arena.destroy(arena(kind), e.index, generation: e.objectGeneration)
-        if kind == .window { Domain.severDevice(window: e.index + 1, domains: arena(.domain)) }       // under the pin: the index is not reused meanwhile
+        if kind == .window { WindowTable.end(arena, e.index, generation: e.objectGeneration) } else { Arena.destroy(arena(kind), e.index, generation: e.objectGeneration) }
         Arena.unpin(arena(kind), e.index)
         return SyscallResult(status: .ok)
     }
@@ -577,8 +590,7 @@ extension Hardware {
         let base = arena(kind)
         guard case .pinned = Arena.pin(base, i, generation: g) else { return }                   // ended meanwhile: its ender severs
         if kind == .lease { sever(arena, lease: i) }
-        Arena.destroy(base, i, generation: g)
-        if kind == .window { Domain.severDevice(window: i + 1, domains: arena(.domain)) }
+        if kind == .window { WindowTable.end(arena, i, generation: g) } else { Arena.destroy(base, i, generation: g) }
         Arena.unpin(base, i)
     }
 }
@@ -742,7 +754,8 @@ extension Hardware {
     private static func severOne(_ arena: (Kind) -> UInt64, lease: UInt64) {
         Arena.setTag(arena(.lease), lease, 2)
         Lines.endBudget(lease: lease)                                   // its whole budget back to its parent; its children are orphans now
-        for kind in [Kind.window, .line, .stream, .trap] {
+        WindowTable.severing(arena(.window), lease: lease)
+        for kind in [Kind.line, .stream, .trap] {
             let base = arena(kind)
             var i: UInt64 = 0
             while i < Arena.capacity(base) {
@@ -751,6 +764,7 @@ extension Hardware {
             }
         }
         Domain.severDevice(lease: lease + 1, domains: arena(.domain))
+        WindowTable.severed(arena(.window))
         IoPorts.drop(lease: lease + 1, domains: arena(.domain))          // its port ranges closed on every core
         LeaseNotices.moved(lease: lease, to: 2)                         // clear: its holder is told after everything derived is gone
     }

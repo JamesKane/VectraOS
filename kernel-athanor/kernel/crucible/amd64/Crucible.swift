@@ -70,7 +70,7 @@ extension Crucible {
     /// A window's page, in a bit the walker ignores: `translate` says so, and the kernel keeps off it.
     private static let windowBit: UInt64 = 1 << 9
     private static func entry(_ pa: UInt64, _ access: Access) -> UInt64 {
-        pa | present | userBit | 0x60 | (access.isDevice ? 0x18 | windowBit : 0) | (access.canWrite ? writableBit : 0) | (access.canExec ? 0 : nx)      // accessed and dirty set: the walker never writes them
+        pa | present | userBit | 0x60 | (access.isDevice ? windowBit | (access.windowType == Access.cachedWindow ? 0 : access.windowType == Access.writeCombine ? 8 : 0x18) : 0) | (access.canWrite ? writableBit : 0) | (access.canExec ? 0 : nx)      // accessed and dirty set: the walker never writes them
     }
 
     static func map(_ root: UInt64, _ va: UInt64, _ pa: UInt64, _ access: Access, tableFrame: () -> UInt64?) -> Bool {
@@ -242,6 +242,7 @@ extension Crucible {
     /// This core's LAPIC: enabled, with the timer in TSC-deadline mode on `timerVector`.
     static func startLapic() {
         arch_wrmsr(0x1b, (arch_rdmsr(0x1b) | 0x800) & ~0x400)                  // IA32_APIC_BASE: enabled, xAPIC mode
+        arch_wrmsr(0x277, 0x0007_0406_0007_0106); arch_tlb_flush_all()          // IA32_PAT: entry 1 (PWT alone), which no table used, is write-combining
         arch_mmio_write32(lapic(0x80), 0)                                       // TPR: everything
         arch_mmio_write32(lapic(0xf0), 0x1ff)                                   // SVR: enabled, spurious vector 255
         endedInService &+= endInService()                                       // what the kernel before this one left in service

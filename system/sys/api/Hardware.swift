@@ -19,8 +19,8 @@ public enum Lease {
     }
 
     /// A window on `[base, base + length)` (pages) of `lease`.
-    public static func window(_ lease: borrowing Handle, base: UInt64, length: UInt64) throws(Status) -> Handle {
-        let r = sys(Call.lease, 1, lease.raw, base, length)
+    public static func window(_ lease: borrowing Handle, base: UInt64, length: UInt64, type: WindowType = .device) throws(Status) -> Handle {
+        let r = sys(Call.lease, 1, lease.raw, base, length, type.rawValue)
         try r.check()
         return Handle(raw: r.r1)
     }
@@ -43,8 +43,20 @@ public enum Lease {
     }
 }
 
+/// The memory type of a window, and of every mapping of it: `device`, each access as the program makes it; `writeCombine`, writes in any order and
+/// joined, nothing cached; `cached`, as memory is.
+public enum WindowType: UInt64, Sendable { case device = 0, writeCombine, cached }
+
 public enum Windows {
-    /// Maps `length` bytes of `window` from `offset` into this domain (Device memory); the address.
+    /// A window on `length` bytes of `window` from `offset`, of `type`; `window` needs DESTROY. `busy`: a window of another type is there, or
+    /// `window` is of another type and has been mapped. Of another type, it leaves `window` one that can't be mapped. It ends with `window`.
+    public static func divide(_ window: borrowing Handle, offset: UInt64, length: UInt64, type: WindowType) throws(Status) -> Handle {
+        let r = sys(Call.lease, 1, window.raw, offset, length, type.rawValue)
+        try r.check()
+        return Handle(raw: r.r1)
+    }
+
+    /// Maps `length` bytes of `window` from `offset` into this domain, with the window's type; the address.
     public static func map(_ window: borrowing Handle, offset: UInt64 = 0, length: UInt64, writable: Bool = true) throws(Status) -> UInt64 {
         let r = sys(Call.vmMap, Process.own, window.raw, offset, length, 0, writable ? Prot.read | Prot.write : Prot.read)
         try r.check()

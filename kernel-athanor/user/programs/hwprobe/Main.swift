@@ -104,6 +104,39 @@ func destroyedWindowFaults(_ lease: borrowing Handle, bar0: UInt64, id: UInt32) 
     return faulted && (try? Windows.map(w, length: 4096)) == nil
 }
 
+/// Windows' memory types on a page of the machine's flash (QEMU's, with edu), which nothing else maps: one Cached, read at an address no Device mapping allows; another type
+/// over it refused, by the lease and by a parent that has been mapped; a parent of another type divided, and then never mapped; and a child that
+/// goes with its parent, unmapped.
+func windowTypes(_ lease: borrowing Handle) throws(Status) -> Bool {
+    #if arch(arm64)
+    let base: UInt64 = 0, at: UInt64 = 0x10                                                // the firmware's volume starts there
+    #else
+    let base: UInt64 = 0xffff_f000, at: UInt64 = 0xff0                                      // the reset vector
+    #endif
+    let busy: UInt64 = 0x0a
+    let whole = try Lease.window(lease, base: base, length: 4096)
+    guard sys(Call.lease, 1, lease.raw, base, 4096, WindowType.cached.rawValue).status == busy else { return false }
+    guard sys(Call.lease, 1, whole.raw, 0, 4096, 3).status == 0x03, sys(Call.lease, 1, whole.raw, 4096, 4096, 0).status == 0x03 else { return false }
+    let cached = try Windows.divide(whole, offset: 0, length: 4096, type: .cached)
+    guard sys(Call.vmMap, Process.own, whole.raw, 0, 4096, 0, Prot.read).status == busy else { return false }
+    let here = try Windows.map(cached, length: 4096, writable: false)
+    let first = load8(here + at)
+    var word: UInt64 = 0, i: UInt64 = 0
+    while i < 4 { word |= load8(here + at + 1 + i) << (i * 8); i += 1 }
+    guard UInt64(mmioRead32(here + at + 1)) == word else { return false }                   // unaligned
+    // Mapped, it can have a child of its own type alone.
+    guard sys(Call.lease, 1, cached.raw, 0, 4096, WindowType.writeCombine.rawValue).status == busy else { return false }
+    let child = try Windows.divide(cached, offset: 0, length: 4096, type: .cached)
+    // Its parent's parent ends, and it with them: its pages can then be a window of another type.
+    try Lease.destroy(whole)
+    guard (try? Windows.map(cached, length: 4096)) == nil, (try? Windows.map(child, length: 4096)) == nil, sys(Call.vmProtect, Process.own, here, 4096, Prot.read).status != 0 else { return false }
+    let combined = try Lease.window(lease, base: base, length: 4096, type: .writeCombine)
+    let again = try Windows.map(combined, length: 4096, writable: false)
+    guard load8(again + at) == first else { return false }
+    try Lease.destroy(combined)
+    return true
+}
+
 /// A window's page is no buffer: a call that would read it, one that would write it and a wait on a word of it are refused, as an address with
 /// nothing mapped is, and the registers are what they were.
 func windowIsNoBuffer(_ registers: UInt64) -> Bool {
@@ -477,6 +510,8 @@ func run() throws(Status) -> UInt64 {
     guard sys(Call.lease, 14, one.raw, edu.messageRequester, 0, 1, 0).status == 0x1a else { return 49 }                   // limit
     guard sys(Call.lease, 9, one.raw, 1).status == 0, (try? Line.info(bound.line)) == nil, try Lease.state(lease).vectors == rootHas else { return 50 }
     Log.write("athanor: hwprobe: a lease derived with one vector bound one line, was refused a second, and gave the vector back when it ended\n")
+    guard try windowTypes(lease) else { return 0x33 }
+    Log.write("athanor: hwprobe: a window took a memory type and was divided, another type over it was refused, and its parts ended with it\n")
     guard windowIsNoBuffer(regs) else { return 52 }
     Log.write("athanor: hwprobe: a call given a window's address as its buffer was refused, reading and writing, and a wait on it too\n")
     guard try destroyedWindowFaults(lease, bar0: bar0, id: id) else { return 43 }

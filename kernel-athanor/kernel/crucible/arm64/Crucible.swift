@@ -85,7 +85,10 @@ extension Crucible {
     private static let windowBit: UInt64 = 1 << 55
     private static func descriptor(_ pa: UInt64, _ access: Access) -> UInt64 {
         let ap: UInt64 = access.canWrite ? 1 << 6 : 3 << 6                   // EL0 read/write, or read-only for both
-        if access.isDevice { return pa | 3 | ap | (2 << 8) | (1 << 10) | (1 << 11) | (1 << 53) | (1 << 54) | windowBit }     // attr 0 (Device-nGnRnE), outer-shareable, never executable
+        if access.isDevice {                                                    // never executable: attr 0 Device-nGnRnE, 2 Normal non-cacheable, 1 Normal write-back
+            let type: UInt64 = access.windowType == Access.cachedWindow ? 1 << 2 | 3 << 8 : access.windowType == Access.writeCombine ? 2 << 2 | 2 << 8 : 2 << 8
+            return pa | 3 | ap | type | (1 << 10) | (1 << 11) | (1 << 53) | (1 << 54) | windowBit
+        }
         return pa | 3 | (1 << 2) | ap | (3 << 8) | (1 << 10) | (1 << 11) | (1 << 53) | (access.canExec ? 0 : 1 << 54)   // normal, inner-shareable, AF, nG, never PXN-executable, UXN unless exec
     }
 

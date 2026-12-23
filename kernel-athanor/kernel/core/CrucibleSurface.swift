@@ -32,6 +32,11 @@ struct Access: Equatable {
     /// Device memory (a window's): never cached, never executable. Not a user's choice: only a window's mapping carries it.
     static let device = Access(bits: 8)
     var isDevice: Bool { bits & 8 != 0 }
+    /// A window's memory type, in bits 4 and 5 of its mappings' access: 0 Device, 1 WriteCombine (written in any order and together, never cached),
+    /// 2 Cached.
+    static let writeCombine: UInt64 = 1, cachedWindow: UInt64 = 2
+    static func window(type: UInt64) -> Access { Access(bits: 8 | UInt8(truncatingIfNeeded: type) << 4) }
+    var windowType: UInt64 { UInt64(bits >> 4 & 3) }
     static let none = Access(bits: 0)
     var canRead: Bool { bits & 1 != 0 }
     var canWrite: Bool { bits & 2 != 0 }

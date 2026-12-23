@@ -1,7 +1,7 @@
 page sys-hardware 2
 summary Sys hardware: leases, windows on device registers, I/O ports, interrupt lines, DMA streams, the boot framebuffer
 names sys-hardware Lease Lease.root Lease.rsdp Lease.window Lease.derive Lease.state Lease.destroy Lease.framebuffer
-names Windows Windows.map Line Line.make Line.Vector Line.Vector.address Line.Vector.data Line.Vector.core Line.Vector.init
+names Windows Windows.map Windows.divide WindowType WindowType.device WindowType.writeCombine WindowType.cached Line Line.make Line.Vector Line.Vector.address Line.Vector.data Line.Vector.core Line.Vector.init
 names Line.message Line.ack Line.steer Line.info Line.detail MessageLine MessageLine.line MessageLine.vectors MessageLine.init
 names Stream Stream.make Stream.attach Stream.detach
 names Framebuffer Framebuffer.base Framebuffer.size Framebuffer.width Framebuffer.height Framebuffer.stride Framebuffer.bgr
@@ -23,7 +23,8 @@ enum Lease {
   static func root() throws(Status) -> Handle
   static func rsdp() throws(Status) -> UInt64
   static func window(_ lease: borrowing Handle, base: UInt64,
-                     length: UInt64) throws(Status) -> Handle
+                     length: UInt64,
+                     type: WindowType = .device) throws(Status) -> Handle
   static func derive(_ lease: borrowing Handle, vectors: UInt64 = 0,
                      base: UInt64 = 0,
                      length: UInt64 = 0) throws(Status) -> Handle
@@ -39,7 +40,11 @@ enum Lease {
   static func framebuffer(raw lease: UInt64) throws(Status) -> Framebuffer
 }
 
+enum WindowType: UInt64 { case device, writeCombine, cached }
+
 enum Windows {
+  static func divide(_ window: borrowing Handle, offset: UInt64,
+                     length: UInt64, type: WindowType) throws(Status) -> Handle
   static func map(_ window: borrowing Handle, offset: UInt64 = 0,
                   length: UInt64,
                   writable: Bool = true) throws(Status) -> UInt64
@@ -128,7 +133,10 @@ Hardware is reached through leases (ath-lease(2)).
 On amd64, `Lease.ports` lets a domain, this one's being `Process.own`, use the I/O ports `[base, base + count)` the lease holds (`noRights` for others); `ioRead8`, `ioWrite8` and the 16- and 32-bit forms reach them, and any other port faults to the domain's fault endpoint.
 arm64 has no ports: `Lease.ports` throws `unsupported`, and the `io` functions are not there.
 
-`Lease.window` makes a Window on pages of the lease that are not memory; `Windows.map` maps it as Device memory, never cached or executable.
+`Lease.window` makes a Window on pages of the lease that are not memory; `Windows.map` maps it, never executable.
+A window has one memory type, and every mapping of it has that one: `device`, for registers, each access made as written and none joined; `writeCombine`, whose writes may be joined and reordered and are never cached, for pixels; `cached`, as memory is.
+`Windows.divide` makes a window of pages of another, given to whoever is to have only those: it ends with the one it was made of.
+A page has one type at a time: a window over a page that a live window of another type covers is `busy`, but for a window never mapped that is divided, which can then be mapped no more.
 A register is read and written with one access of its width: `mmioRead32` and its kin, and `mmioRead` and `mmioWrite` for 1, 2, 4 or 8 bytes.
 `deviceRead8`, `deviceRead32` and `deviceRead64` read a table in Device memory at any alignment, as aligned 32-bit reads.
 
