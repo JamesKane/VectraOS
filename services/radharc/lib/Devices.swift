@@ -110,6 +110,21 @@ public struct KeyboardDecoder: Sendable {
     return out
   }
 
+  /// A read of /dev/kbd cut where a key goes down or up: each part one such
+  /// message and what it typed (`c`), so that who takes them does so in the
+  /// order they were pressed.
+  public static func presses(_ bytes: [UInt8]) -> [[UInt8]] {
+    var out: [[UInt8]] = []
+    for message in bytes.split(separator: 0) {
+      if message.first == UInt8(ascii: "c"), !out.isEmpty {
+        out[out.count - 1] += message + [0]
+      } else {
+        out.append(message + [0])
+      }
+    }
+    return out
+  }
+
   /// What a read of /dev/kbd typed, in order: its `c` messages' runes,
   /// shifted, with return, tab, backspace and escape as their controls.
   /// The trusted prompt's text.

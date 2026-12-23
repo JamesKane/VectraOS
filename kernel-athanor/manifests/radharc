@@ -1,5 +1,5 @@
 # Radharc (radharc(4)): the compositor, on a display driver's outputs (/dev/display<n>) or, with none, the boot framebuffer (devmgr(8)). It reads kbdfs's /dev/kbd and the mouse's /dev/mouse, and
-# serves each client a tree of its own at /svc/windows. Its workspaces, apps' frames and recorded grants are kept in /data/Settings. It
+# serves each client a tree of its own at /svc/windows. Its workspaces, apps' frames and recorded grants are kept in /data/Settings. It Where the volume is encrypted it asks for the passphrase on the screen, and gives it to fs (`use fs`: its status and ctl).
 # reads the input devices, so it runs above the background services (5): what the user does is drawn first.
 service windows
 describe Window system: draws the desktop, windows and mouse pointer
@@ -13,6 +13,7 @@ mount /dev devmgr/dev after
 mount /lib/theme bootfs/lib/theme
 mount /lib/fonts bootfs/lib/fonts
 mount /data fs/volume create
+use fs optional
 stack 128
 priority 8
 restart on-failure

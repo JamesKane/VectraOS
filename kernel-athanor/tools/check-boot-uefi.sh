@@ -237,7 +237,8 @@ pump() {
   done
 }
 # ATHANOR_TYPE: what a person at the keyboard types, over QEMU's other QMP socket: `PATTERN=>KEY ...` a line, each typed once the console has a line
-# matching its pattern (`2x:` as below), in order. A key is QEMU's name for it.
+# matching its pattern (`2x:` as below), in order. A key is QEMU's name for it; @FILE.ppm
+# takes the screen as it is then.
 typist() {
   local sock="$work/diag.sock" pattern keys key n
   while IFS= read -r line; do
@@ -247,6 +248,9 @@ typist() {
     while in_time && [ "$(tr -d '\r' <"$log" | grep -Ec -- "$pattern")" -lt "$n" ]; do sleep 0.1; done
     { echo '{"execute":"qmp_capabilities"}'; sleep 0.5
       for key in $keys; do
+        case "$key" in
+          @*) echo "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"${key#@}\"}}"; sleep 0.5; continue ;;
+        esac
         echo "{\"execute\":\"send-key\",\"arguments\":{\"keys\":[{\"type\":\"qcode\",\"data\":\"$key\"}]}}"; sleep 0.2
       done; sleep 0.5; } | nc -U "$sock" >/dev/null 2>&1 &
     local np=$!

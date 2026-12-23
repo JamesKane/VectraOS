@@ -2,12 +2,13 @@
 # An encrypted volume (fs(4), `vx disk --encrypt`): while it is locked every service starts, those that mount /data too, whose first use of it waits; a
 # wrong passphrase is refused; the right one, written to fs's ctl over the cpu link, serves /data, and what waited goes on: launch-test's whole run, in which fs is killed, so the volume is locked again, and unlocked again.
 # Then the volume holds what was written, for vx fsck with the passphrase. Correctness only.
-# The ordinary image (BASE-ESP-DIR) on another such volume: a wrong passphrase typed at its keyboard is refused, a cpu session unlocks it, and the desktop and the base test, which use /data, go on.
-#   check-locked.sh ESP-DIR EDK2-DIR CORES BASE-ESP-DIR
+# The desktop's services (PLAIN-ESP-DIR) on another such volume: Radharc asks for the passphrase on a screen that is black but for the question, a wrong one
+# typed at the keyboard is refused, and a cpu session unlocks it: the question goes, and the desktop goes on.
+#   check-locked.sh ESP-DIR EDK2-DIR CORES PLAIN-ESP-DIR
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
-vx="${ATHANOR_VX:?}"; base="$4"; set -- "$1" "$2" "$3"
+vx="${ATHANOR_VX:?}"; plain="$4"; set -- "$1" "$2" "$3"
 export ATHANOR_DISK="$work/disk.img" ATHANOR_KEEP_LOG="$work/console.log" ATHANOR_LINK_ROOT="$here/../tests/link-fixture"
 echo "open sesame" | "$vx" disk "$ATHANOR_DISK" 64M 'taisce:*' --encrypt >"$work/make.log" 2>&1 || { cat "$work/make.log"; echo "FAIL: vx disk"; exit 1; }
 ATHANOR_LINK_CMD='cat /svc/fs/status; echo unlock sesame >/svc/fs/ctl; if(! ~ $status '"''"') echo wrong one refused; cat /svc/fs/status; echo unlock open sesame >/svc/fs/ctl; if(~ $status '"''"') echo right one taken; echo kept >/data/kept; cat /data/kept; while(! ~ `{cat /svc/fs/status} '"'volume locked'"'*) sleep 1; echo unlock open sesame >/svc/fs/ctl; echo locked again' \
@@ -25,7 +26,14 @@ done
 echo "open sesame" | "$vx" fsck "$ATHANOR_DISK" || { echo "FAIL: vx fsck"; exit 1; }
 
 echo "open sesame" | "$vx" disk "$ATHANOR_DISK" 64M 'taisce:*' --encrypt >"$work/make.log" 2>&1 || { echo "FAIL: vx disk, again"; exit 1; }
-ATHANOR_TYPE='its passphrase is asked for on the console=>w r o n g ret' ATHANOR_LINK_AFTER=': a passphrase no slot takes$' \
+ATHANOR_TYPE="^radharc: the volume is locked: its passphrase is asked for on the screen\$=>@$work/screen.ppm w r o n g ret" \
+ATHANOR_LINK_AFTER="^radharc: that passphrase doesn't open the volume\$" \
 ATHANOR_LINK_CMD='cat /svc/fs/status; echo unlock open sesame >/svc/fs/ctl; echo ours >/data/ours; cat /data/ours' ATHANOR_LINK_EXPECT="volume locked" ATHANOR_LINK_ALSO=ours \
-  "$here/check-boot-uefi.sh" "$base" "$2" "$3" '^athanor: launcher: windows answers$' '^athanor: launcher: base-test ended with 0$' || exit 1
+  "$here/check-boot-uefi.sh" "$plain" "$2" "$3" "^athanor: launcher: console isn't started yet: it waits for windows, which waits for fs's volume, which is locked\$" \
+  '^athanor: launcher: windows answers$' '^athanor: launcher: console answers$' '^cpu: session ended$' || exit 1
+# The screen while it asked: black, and the question's panel.
+od -An -v -tx1 -j"$(head -3 "$work/screen.ppm" | wc -c | tr -d " ")" "$work/screen.ppm" | tr -d ' \n' | fold -w6 | sort | uniq -c | sort -rn >"$work/colours"
+black="$(sed -n 's/^ *\([0-9]*\) 000000$/\1/p' "$work/colours")"; face="$(sed -n 's/^ *\([0-9]*\) c8ccd0$/\1/p' "$work/colours")"
+all="$(awk '{ n += $1 } END { print n + 0 }' "$work/colours")"
+[ "${face:-0}" -gt 20000 ] && [ "${black:-0}" -gt $((all * 3 / 4)) ] || { echo "FAIL: the screen is not the question alone, on black: $(head -4 "$work/colours")"; exit 1; }
 echo "ok: a locked volume held up nothing, and served once unlocked"
