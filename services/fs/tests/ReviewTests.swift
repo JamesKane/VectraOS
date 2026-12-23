@@ -204,6 +204,16 @@ final class Failing: @unchecked Sendable {
   #expect(service.status.contains("sync failed"))
 }
 
+/// With no volume there is nothing to sync, so a restart's `shutdown` line
+/// is taken; every other command is refused.
+@Test func withoutAVolumeOnlySyncIsTaken() throws {
+  try FsService.controlWithoutVolume("sync")
+  try FsService.controlWithoutVolume("sync\n")
+  for line in ["", "sync now", "syncs", "snap", "unsnap 2026/1030", "unlock words", "rebuild-bitmap", "slot remove 1"] {
+    #expect(throws: NodeError.unsupported) { try FsService.controlWithoutVolume(line) }
+  }
+}
+
 /// A `clone` the service can't serve leaves the file's open count as it
 /// was: an open file still outlives its name.
 @Test func aCloneThatCannotBeServedLeavesTheFileOpen() throws {

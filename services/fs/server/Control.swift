@@ -79,6 +79,12 @@ extension FsService {
     requestBell.ring()
   }
 
+  /// A `ctl` line with no volume served: `sync` has nothing to write, so
+  /// all there is is on the disk; nothing else can be done.
+  public static func controlWithoutVolume(_ line: String) throws(NodeError) {
+    guard words(line) == [Array("sync".utf8)] else { throw .unsupported }
+  }
+
   static func words(_ line: String) -> [[UInt8]] {
     line.utf8.split(whereSeparator: { $0 == 0x20 || $0 == 0x0A || $0 == 0x09 }).map { Array($0) }
   }
