@@ -122,10 +122,9 @@ func lockupReport(core: Int, thread t: UInt64, ending: UInt64, late: UInt64) {
     }
     let n = min(Domain.mappingCount(d), Domain.capacity)
     var k = n, shown: UInt64 = 0, device: UInt64 = 0
-    while k > 0 {                                                                                // the list's end first: mostly the newest, likeliest the one read
+    while k > 0 {                                                                                // from the highest address down
         k -= 1
-        let m = Domain.mapping(d, k)
-        if m.access.isDevice {
+        if let m = MappingList.mapping(d, k), m.access.isDevice {
             device += 1
             if shown < 16 {
                 shown += 1
@@ -138,7 +137,7 @@ func lockupReport(core: Int, thread t: UInt64, ending: UInt64, late: UInt64) {
     }
     console {
         putsRaw("athanor: lockup: domain "); putDecRaw(Domain.selfIndex(d)); putsRaw(" maps "); putDecRaw(device); putsRaw(" device ranges")
-        putsRaw(device > shown ? " (the last 16 of its list shown)" : ""); putsRaw("; kept in the panic record\n")
+        putsRaw(device > shown ? " (the highest 16 shown)" : ""); putsRaw("; kept in the panic record\n")
     }
     PanicRecord.write()
 }

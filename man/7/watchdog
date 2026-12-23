@@ -72,7 +72,7 @@ athanor: lockup: core 2 ends domain 9 and has got no further for
   5000 ms; it runs no thread
 ```
 
-The device memory the domain maps is the likeliest cause; at most 16 ranges are listed, from the end of the domain's list of mappings, where the newest are.
+The device memory the domain maps is the likeliest cause; at most 16 ranges are listed, from the highest address down.
 The machine is not stopped: the board's watchdog resets it, or the CPU goes on if the read completes.
 
 ## The board's watchdog

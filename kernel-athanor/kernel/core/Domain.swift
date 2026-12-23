@@ -1,20 +1,17 @@
-// [BM] A Domain's address space (design 01 §2, 04 §3): its root in the machine's translation, and a list of mappings in one frame.
+// [BM] A Domain's address space (design 01 §2, 04 §3): its root in the machine's translation, and its mappings (MappingList.swift).
 // A mapping is `[va, va + pages)` of a Memory object from page `offset`, with an access and a ceiling (what the mapper's right to
 // the object allowed: `vm_protect` never rises above it, which is how data never becomes executable). Pages are mapped when they
 // are touched (`fault`), or at once for an Eager object. No mapping is writable and executable.
 //
-// The record (one frame): word 0 root, 1 mapping count, 2 lock (slice 4's per-domain lock: held for one call), 4.. the mappings,
-// four words each: va, pages | access << 56 | ceiling << 48, header | offset << 32, lease. A domain holds at most `capacity`.
+// The record (one frame): word 0 root, 1 mapping count, 2 lock (slice 4's per-domain lock: held for one call), 3 the capability table, 4.. the list's root
+// (MappingList.swift), 484.. below. A domain holds at most `capacity` mappings.
 // Every mapping holds one reference on its object's index header.
 
 enum Domain {
     static let pageBytes: UInt64 = 4096
     static var firstMappable: UInt64 { Crucible.userBase }       // the lowest granules stay unmapped (04 §3); the machine says where user space starts
-    static let firstFrameEntries: UInt64 = 120
-    /// A second frame (word 494 of the record) holds 128 more entries once a domain maps more than the first frame's 120.
-    static let capacity: UInt64 = 248
-    private static let wOverflow: UInt64 = 494
-    // Lifecycle words, after the mappings: state (`state`), exit code, live threads, own arena index + 1, parent index + 1 (from
+    static var capacity: UInt64 { MappingList.capacity }
+    // Lifecycle words: state (`state`), exit code, live threads, own arena index + 1, parent index + 1 (from
     // the domain's reap on, the next domain in the same reap's line instead).
     private static let wState: UInt64 = 484, wExitCode: UInt64 = 485, wLive: UInt64 = 486, wSelf: UInt64 = 487, wParent: UInt64 = 488
     /// What the domain may do beyond its capabilities (bits a parent can only pass on if it has them): 1 LOG.
@@ -75,7 +72,7 @@ enum Domain {
         static func exchangeState(_ rec: UInt64, _ v: UInt64) -> UInt64 { unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), v, .seqCst) }
         static func raiseState(_ rec: UInt64, _ v: UInt64) -> UInt64 { unsafe NativeWorld.fetchMax(Crucible.pointer(rec + wState * 8), v, .seqCst) }
     }
-    private static let wRoot: UInt64 = 0, wCount: UInt64 = 1, wLock: UInt64 = 2, wTable: UInt64 = 3, wFirst: UInt64 = 4
+    private static let wRoot: UInt64 = 0, wLock: UInt64 = 2, wTable: UInt64 = 3
 
     // MARK: lifetime
 
@@ -86,10 +83,10 @@ enum Domain {
         CapTable.format(root: table)
         guard let root = Crucible.newRoot(tableFrame: { FrameTable.alloc() }) else { FrameTable.free(table); FrameTable.free(rec); return nil }
         Crucible.writeWord(rec + wTable * 8, table)
-        Crucible.writeWord(rec + wOverflow * 8, 0)
+        MappingList.format(rec)
         var z: UInt64 = 493
         while z < 512 { Crucible.writeWord(rec + z * 8, 0); z += 1 }                          // the watcher lock and entries
-        Crucible.writeWord(rec + wRoot * 8, root); Crucible.writeWord(rec + wCount * 8, 0); Crucible.writeWord(rec + wLock * 8, 0)
+        Crucible.writeWord(rec + wRoot * 8, root); Crucible.writeWord(rec + wLock * 8, 0)
         SupportPage.map(into: root)
         return rec
     }
@@ -97,7 +94,7 @@ enum Domain {
     static func root(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wRoot * 8) }
     /// The domain's capability table (its root frame; CapTable adds the rest).
     static func capTable(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wTable * 8) }
-    static func mappingCount(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wCount * 8) }
+    static func mappingCount(_ rec: UInt64) -> UInt64 { MappingList.count(rec) }
 
     /// domain_kill: marks the domain dying, ends its threads (each ends at its next entry to the kernel, or is discarded when picked) and,
     /// when the last one has ended, reaps it.
@@ -259,15 +256,14 @@ enum Domain {
         let table = capTable(rec)
         CapTable.releaseChunks(table)
         FrameTable.free(table)
-        let o = Crucible.readWord(rec + wOverflow * 8)
-        if o != 0 { FrameTable.free(o) }
+        MappingList.free(rec)
         IoPorts.freeDomain(rec)
         FrameTable.free(rec)
     }
 
     /// Unmaps everything, gives the objects' references back, frees the tables and the record.
     static func destroy(_ rec: UInt64) {
-        while mappingCount(rec) > 0 { _ = unmapLocked(rec, va: mapping(rec, 0).va, pages: mapping(rec, 0).pages) }
+        while let m = MappingList.mapping(rec, 0) { _ = unmapLocked(rec, va: m.va, pages: m.pages) }
         Crucible.destroyRoot(root(rec), release: { FrameTable.free($0) })
         freeRecord(rec)
     }
@@ -279,80 +275,19 @@ enum Domain {
         var lease: UInt64 = 0
         var end: UInt64 { va + pages * Domain.pageBytes } }
 
-    private static func entry(_ rec: UInt64, _ i: UInt64) -> UInt64 {
-        i < firstFrameEntries ? rec + (wFirst + i * 4) * 8 : Crucible.readWord(rec + wOverflow * 8) + (i - firstFrameEntries) * 32
-    }
-
-    /// Whether `extra` more mappings fit, making the overflow frame when they need it.
-    static func room(_ rec: UInt64, _ extra: UInt64 = 1) -> Bool {
-        let need = mappingCount(rec) + extra
-        guard need <= capacity else { return false }
-        if need > firstFrameEntries, Crucible.readWord(rec + wOverflow * 8) == 0 {
-            guard let f = FrameTable.alloc() else { return false }
-            Crucible.writeWord(rec + wOverflow * 8, f)
-        }
-        return true
-    }
-
-    static func mapping(_ rec: UInt64, _ i: UInt64) -> Mapping {
-        let e = entry(rec, i)
-        let w1 = Crucible.readWord(e + 8), w2 = Crucible.readWord(e + 16)
-        return Mapping(va: Crucible.readWord(e), pages: w1 & 0xffff_ffff_ffff, access: Access(bits: UInt8(truncatingIfNeeded: w1 >> 56)),
-                       ceiling: Access(bits: UInt8(truncatingIfNeeded: w1 >> 48)), header: UInt32(truncatingIfNeeded: w2), offset: w2 >> 32, lease: Crucible.readWord(e + 24))
-    }
-
-    private static func store(_ rec: UInt64, _ i: UInt64, _ m: Mapping) {
-        let e = entry(rec, i)
-        Crucible.writeWord(e, m.va)
-        Crucible.writeWord(e + 8, m.pages | UInt64(m.ceiling.bits) << 48 | UInt64(m.access.bits) << 56)
-        Crucible.writeWord(e + 16, UInt64(m.header) | m.offset << 32)
-        Crucible.writeWord(e + 24, m.lease)
-    }
-
-    private static func append(_ rec: UInt64, _ m: Mapping) {
-        let n = mappingCount(rec)
-        store(rec, n, m)
-        Crucible.writeWord(rec + wCount * 8, n + 1)
-    }
-
-    private static func remove(_ rec: UInt64, _ i: UInt64) {
-        let n = mappingCount(rec) - 1
-        if i != n { store(rec, i, mapping(rec, n)) }
-        Crucible.writeWord(rec + wCount * 8, n)
-    }
-
     /// The mapping holding `va`, if any.
-    static func find(_ rec: UInt64, _ va: UInt64) -> (index: UInt64, mapping: Mapping)? {
-        var i: UInt64 = 0
-        let n = mappingCount(rec)
-        while i < n {
-            let m = mapping(rec, i)
-            if va >= m.va && va < m.end { return (i, m) }
-            i += 1
-        }
-        return nil
+    static func find(_ rec: UInt64, _ va: UInt64) -> (at: MappingList.Place, mapping: Mapping)? {
+        guard let p = MappingList.find(rec, va) else { return nil }
+        return (p, MappingList[rec, p])
     }
 
     private static func overlaps(_ rec: UInt64, _ a: UInt64, _ b: UInt64) -> Bool {
-        var i: UInt64 = 0
-        let n = mappingCount(rec)
-        while i < n { let m = mapping(rec, i); if a < m.end && b > m.va { return true }; i += 1 }
-        return false
+        guard let p = MappingList.from(rec, a) else { return false }
+        return MappingList[rec, p].va < b
     }
 
     /// The lowest free run of `bytes` from `firstMappable`.
-    private static func gap(_ rec: UInt64, bytes: UInt64) -> UInt64? {
-        var at = firstMappable
-        while at + bytes <= Crucible.userLimit {
-            var next: UInt64 = 0
-            var i: UInt64 = 0
-            let n = mappingCount(rec)
-            while i < n { let m = mapping(rec, i); if at < m.end && at + bytes > m.va && m.end > next { next = m.end }; i += 1 }
-            if next == 0 { return at }
-            at = next
-        }
-        return nil
-    }
+    private static func gap(_ rec: UInt64, bytes: UInt64) -> UInt64? { MappingList.gap(rec, bytes: bytes, from: firstMappable, to: Crucible.userLimit) }
 
     /// Whether `pages` pages (at least one) from `va` are whole pages of user space. The caller's numbers can be anything, so nothing is added or
     /// multiplied before it is known to fit.
@@ -403,7 +338,7 @@ enum Domain {
         guard access.bits != 0 else { return (.invalid, 0) }
         guard pages <= (Crucible.userLimit - firstMappable) / pageBytes else { return (.invalid, 0) }
         guard hint & (pageBytes - 1) == 0 else { return (.invalid, 0) }
-        guard room(rec) else { return (.noMemory, 0) }
+        guard MappingList.reserve(rec, 1) else { return (.noMemory, 0) }
         let bytes = pages * pageBytes
         let at: UInt64
         if hint != 0 {
@@ -415,7 +350,7 @@ enum Domain {
         }
         let m = Mapping(va: at, pages: pages, access: access, ceiling: ceiling, header: header, offset: offset)
         MemoryObject.hold(header)
-        append(rec, m)
+        MappingList.insert(rec, m)
         if eager {
             var p: UInt64 = 0
             while p < pages {
@@ -435,7 +370,7 @@ enum Domain {
         lock(rec); defer { unlock(rec) }
         guard state(rec) < 2, held() else { return (.revoked, 0) }                  // as `map`
         guard pages > 0, offset <= objectPages, pages <= objectPages - offset, access.bits & ~ceiling.bits == 0, access.bits != 0, !access.isWX else { return (.invalid, 0) }
-        guard pages <= (Crucible.userLimit - firstMappable) / pageBytes, hint & (pageBytes - 1) == 0, room(rec) else { return (.invalid, 0) }
+        guard pages <= (Crucible.userLimit - firstMappable) / pageBytes, hint & (pageBytes - 1) == 0, MappingList.reserve(rec, 1) else { return (.invalid, 0) }
         let bytes = pages * pageBytes
         let at: UInt64
         if hint != 0 {
@@ -445,8 +380,8 @@ enum Domain {
             guard let g = gap(rec, bytes: bytes) else { return (.noMemory, 0) }
             at = g
         }
-        append(rec, Mapping(va: at, pages: pages, access: Access(bits: access.bits | Access.window(type: type).bits), ceiling: Access(bits: ceiling.bits | Access.window(type: type).bits),
-                            header: 0, offset: firstPage + offset, lease: lease & 0xffff_ffff | window << 32))
+        MappingList.insert(rec, Mapping(va: at, pages: pages, access: Access(bits: access.bits | Access.window(type: type).bits), ceiling: Access(bits: ceiling.bits | Access.window(type: type).bits),
+                                        header: 0, offset: firstPage + offset, lease: lease & 0xffff_ffff | window << 32))
         return (.ok, at)
     }
 
@@ -478,30 +413,37 @@ enum Domain {
         return down ? max(v, lo) : min(v, hi)
     }
 
-    /// The mapping lowest in `[a, b)` (the highest if `last`) of those `wanted`, looked for once through the list.
-    private static func nearest(_ rec: UInt64, _ a: UInt64, _ b: UInt64, last: Bool = false, _ h: inout Hold, where wanted: (Mapping) -> Bool = { _ in true }) -> (index: UInt64, mapping: Mapping)? {
-        var best: (index: UInt64, mapping: Mapping)? = nil
-        var i: UInt64 = 0
-        let n = mappingCount(rec)
-        while i < n {
-            let m = mapping(rec, i)
-            if a < m.end, b > m.va, best == nil || (last ? m.va > best!.mapping.va : m.va < best!.mapping.va), wanted(m) { best = (i, m) }
-            i += 1
+    /// The mapping lowest in `[a, b)` (the highest if `last`) of those `wanted`; of a device's alone, looked for only where there are some, if `device`.
+    /// One look goes through the list at most once.
+    private static func nearest(_ rec: UInt64, _ a: UInt64, _ b: UInt64, last: Bool = false, device: Bool = false, _ h: inout Hold,
+                                where wanted: (Mapping) -> Bool = { _ in true }) -> (at: MappingList.Place, mapping: Mapping)? {
+        h.looks -= 1
+        if last {
+            guard let p = MappingList.below(rec, b) else { return nil }
+            let m = MappingList[rec, p]
+            return m.end > a ? (p, m) : nil
         }
-        h.looks -= Int(n)
-        return best
+        var p = MappingList.from(rec, a)
+        while let at = p {
+            let m = MappingList[rec, at]
+            guard m.va < b else { return nil }
+            if wanted(m) { return (at, m) }
+            h.looks -= 1
+            p = MappingList.after(rec, at, device: device)
+        }
+        return nil
     }
 
-    /// Cuts `[lo, hi)`, whose pages are gone, out of mapping `i` (which is `m`). The caller made room if both ends stay. An object whose
+    /// Cuts `[lo, hi)`, whose pages are gone, out of the mapping at `p` (which is `m`). The caller made room if both ends stay. An object whose
     /// last piece this was is returned: its reference goes once the lock is free (its end may free many pages).
-    private static func carve(_ rec: UInt64, _ i: UInt64, _ m: Mapping, _ lo: UInt64, _ hi: UInt64) -> UInt32? {
+    private static func carve(_ rec: UInt64, _ p: MappingList.Place, _ m: Mapping, _ lo: UInt64, _ hi: UInt64) -> UInt32? {
         guard lo < hi else { return nil }
         var r = m; r.va = hi; r.pages = (m.end - hi) / pageBytes; r.offset = m.offset + (hi - m.va) / pageBytes
         if lo > m.va {
             var l = m; l.pages = (lo - m.va) / pageBytes
-            store(rec, i, l)
-            if hi < m.end { if !m.access.isDevice { MemoryObject.hold(m.header) }; append(rec, r) }
-        } else if hi < m.end { store(rec, i, r) } else { remove(rec, i); return m.access.isDevice ? nil : m.header }
+            MappingList.replace(rec, p, l)
+            if hi < m.end { if !m.access.isDevice { MemoryObject.hold(m.header) }; MappingList.insert(rec, r) }
+        } else if hi < m.end { MappingList.replace(rec, p, r) } else { MappingList.remove(rec, p); return m.access.isDevice ? nil : m.header }
         return nil
     }
 
@@ -512,7 +454,7 @@ enum Domain {
     /// The unmap of `[a, b)`, and why it cannot be: a mapping that strictly contains the range splits in two, and that needs a slot.
     static func cut(_ rec: UInt64, _ a: UInt64, _ b: UInt64) -> Cut? {
         guard let f = find(rec, a), f.mapping.va < a else { return Cut(low: a, top: a, at: a, end: b) }
-        if b < f.mapping.end { return room(rec) ? Cut(low: a, top: a, at: a, end: b) : nil }
+        if b < f.mapping.end { return MappingList.reserve(rec, 1) ? Cut(low: a, top: a, at: a, end: b) : nil }
         return Cut(low: a, top: f.mapping.end, at: f.mapping.end, end: b)
     }
 
@@ -526,9 +468,9 @@ enum Domain {
             let a = down ? c.low : c.at, b = down ? c.top : c.end
             guard let f = nearest(rec, a, b, last: down, &h) else { if down { c.top = c.low } else { c.at = c.end }; continue }
             let m = f.mapping, lo = max(a, m.va), hi = min(b, m.end)
-            if (down ? hi < m.end : lo > m.va), !room(rec) { if down { c.top = lo } else { c.at = hi }; continue }
+            if (down ? hi < m.end : lo > m.va), !MappingList.reserve(rec, 1) { if down { c.top = lo } else { c.at = hi }; continue }
             let v = clear(rec, m, from: lo, to: hi, down: down, &h)
-            let gone = down ? carve(rec, f.index, m, v, hi) : carve(rec, f.index, m, lo, v)
+            let gone = down ? carve(rec, f.at, m, v, hi) : carve(rec, f.at, m, lo, v)
             if down { c.top = v } else { c.at = v }
             if let gone { return gone }
         }
@@ -577,32 +519,29 @@ enum Domain {
             if access.bits & ~f.mapping.ceiling.bits != 0 { return .noRights }
             v = min(b, f.mapping.end)
         }
-        // Pieces: a mapping cut by the range becomes up to three, each holding the object. A full table refuses before it changes.
-        var i: UInt64 = 0, splits: UInt64 = 0
-        while i < mappingCount(rec) {
-            let m = mapping(rec, i)
-            if a < m.end && b > m.va { if m.va < a { splits += 1 }; if m.end > b { splits += 1 } }
-            i += 1
-        }
-        guard room(rec, splits) else { return .noMemory }
-        i = 0
-        while i < mappingCount(rec) {
-            let m = mapping(rec, i)
-            guard a < m.end && b > m.va else { i += 1; continue }
-            let lo = max(a, m.va), hi = min(b, m.end)
-            var mid = m; mid.va = lo; mid.pages = (hi - lo) / pageBytes; mid.offset = m.offset + (lo - m.va) / pageBytes
-            mid.access = Access(bits: access.bits | m.access.bits & ~7)                        // its memory type stays
-            if lo > m.va {
-                var l = m; l.pages = (lo - m.va) / pageBytes
-                store(rec, i, l); if !m.access.isDevice { MemoryObject.hold(m.header) }; append(rec, mid)
-            } else { store(rec, i, mid) }
-            if hi < m.end {
-                var r = m; r.va = hi; r.pages = (m.end - hi) / pageBytes; r.offset = m.offset + (hi - m.va) / pageBytes
-                if !m.access.isDevice { MemoryObject.hold(m.header) }; append(rec, r)
-            }
-            i += 1
+        // Pieces: a mapping cut by the range becomes up to three, each holding the object. A full list refuses before it changes.
+        let first = find(rec, a)!.mapping.va < a, last = find(rec, b - pageBytes)!.mapping.end > b
+        guard MappingList.reserve(rec, (first ? 1 : 0) + (last ? 1 : 0)) else { return .noMemory }
+        if first { split(rec, a) }
+        if last { split(rec, b) }
+        var p = MappingList.find(rec, a)
+        while let at = p, MappingList[rec, at].va < b {
+            MappingList.setAccess(rec, at, Access(bits: access.bits | MappingList[rec, at].access.bits & ~7))      // its memory type stays
+            p = MappingList.after(rec, at)
         }
         return .ok
+    }
+
+    /// The mapping that has `v` inside it becomes two that meet there; the caller reserved the slot.
+    private static func split(_ rec: UInt64, _ v: UInt64) {
+        guard let f = find(rec, v), f.mapping.va < v else { return }
+        let m = f.mapping
+        var l = m, r = m
+        l.pages = (v - m.va) / pageBytes
+        r.va = v; r.pages = m.pages - l.pages; r.offset = m.offset + l.pages
+        MappingList.replace(rec, f.at, l)
+        if !m.access.isDevice { MemoryObject.hold(m.header) }
+        MappingList.insert(rec, r)
     }
 
     /// A page that is there takes `access`. If that is to execute, what was written to the page before, through this mapping or another, is made
@@ -678,7 +617,7 @@ enum Domain {
     }
 
     /// The end of device access: every mapping of a lease's windows (`lease`, its index + 1) or of one window (`window`, its index + 1), in every
-    /// domain, is unmapped (the machine shoots the pages down on every core) and its record removed, so a touch afterwards finds no mapping and is
+    /// domain, is unmapped (a domain that has no device's mappings is passed over; the machine shoots the pages down on every core) and its record removed, so a touch afterwards finds no mapping and is
     /// an ordinary page fault. The walk is over the mappings that exist, each domain's under its lock. A window is severed while its ender holds
     /// a pin on it, so its slot, and the index its mappings name, is not reused meanwhile.
     static func severDevice(lease: UInt64 = 0, window: UInt64 = 0, domains base: UInt64) {
@@ -691,10 +630,10 @@ enum Domain {
                     lock(rec)
                     var h = Hold()
                     while at < Crucible.userLimit, h.left {
-                        guard let f = nearest(rec, at, Crucible.userLimit, &h, where: { $0.access.isDevice && ((lease != 0 && $0.lease & 0xffff_ffff == lease) || (window != 0 && $0.lease >> 32 == window)) })
+                        guard MappingList.devices(rec) > 0, let f = nearest(rec, at, Crucible.userLimit, device: true, &h, where: { $0.access.isDevice && ((lease != 0 && $0.lease & 0xffff_ffff == lease) || (window != 0 && $0.lease >> 32 == window)) })
                         else { at = Crucible.userLimit; break }
                         at = clear(rec, f.mapping, from: f.mapping.va, to: f.mapping.end, down: false, &h)
-                        _ = carve(rec, f.index, f.mapping, f.mapping.va, at)
+                        _ = carve(rec, f.at, f.mapping, f.mapping.va, at)
                     }
                     unlock(rec)
                 }
