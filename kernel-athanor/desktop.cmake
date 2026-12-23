@@ -28,7 +28,7 @@ foreach(_app about preferences inspector guide notices deskbar tracker)
 endforeach()
 # The audio service (audio(4)), which programs play through.
 croi_user_program(${_programs}/audio PIE SYS IPC SWIFT ${_repo}/services/audio/Main.swift)
-list(APPEND ATHANOR_DESKTOP_ENTRIES bin/audio=${_programs}/audio)
+list(APPEND ATHANOR_DESKTOP_ENTRIES bin/audio=${_programs}/audio etc/manifests/audio.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/audio)
 list(APPEND ATHANOR_DESKTOP_FILES ${_programs}/audio)
 # The desktop's test (its `apps` mode judges the apps).
 file(GLOB _desktop_test CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/user/programs/desktop-test/*.swift)
