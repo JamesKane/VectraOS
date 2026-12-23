@@ -59,6 +59,7 @@ import Sys
       try coreCases()
       try coreFeatures()
       try incrementalRender()
+      if try Loinnir.headless().gpu.backend.utf8.elementsEqual("vulkan".utf8) { ChunkCases.run() }
     } catch {
       fail(describe(error))
     }
