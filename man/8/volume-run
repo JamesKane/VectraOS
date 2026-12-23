@@ -1,12 +1,12 @@
 page volume-run 8
 summary write and check the volume of a board that has nobody at it, and restart
 src user/test/swift/VolumeRun.swift kernel-athanor/volume.cmake kernel-athanor/tools/volume-step.sh
-keys volume run board nvme partition step count files dry wait deadline test disk power cut
+keys volume run board nvme partition step open files dry wait deadline test disk power cut
 
 # SYNOPSIS
 
 ```text
-volume-run.step=dry|count|files|wait [volume-run.seconds=<n>]
+volume-run.step=dry|open|files|wait [volume-run.seconds=<n>]
     [volume-run.hold=<doing>:<file>]
 ```
 
@@ -21,13 +21,16 @@ The words on the kernel's command line (the ESP's `croi/cmdline`) name one step;
 With no step it does nothing, and the image goes on running.
 Otherwise it does the step, says in the log what each disk's driver and fs(4) report, says `volume-run: <step>: passed` or `FAILED`, and restarts the machine through `/svc/machine/ctl`, which has fs commit and the devices stopped first (reboot(8)).
 So a run that ended well says, in this order, `volume-run: <step>: passed`, `launcher: reboot: telling the services`, `fs: committed, txg <n>` (no such line from `dry`), `devmgr: quiesced` and `launcher: rebooting`.
+The volume image holds fs and what it needs, and nothing that would write the volume unasked: no desktop, no apps of the volume (launcher(8)'s `etc/launcher/apps`), and `etc/launcher/no-records`, so that the launcher neither counts the boot nor writes crash records there.
 The image has a cpu link (cpu(8)) where there is a serial device for one; its end does not end the run.
 
 `dry` waits until fs says it has no volume, and passes if there is an NVMe disk and no disk may be written.
 The dry image's command line names it.
 
-`count` waits until the volume is open and has passed its check, asks fs for a `sync`, and says what `/data/boot-count` holds.
-The launcher writes that file at each boot the volume is open (launcher(4)); volume-run writes nothing.
+`open` waits until the volume is open and has passed its check, says how many names are in `/data`, and asks fs for a `sync`.
+It writes no file, and nor does the rest of the image: a volume that was closed properly, and whose change journal holds no more than its 65,536 records, is what it was, byte for byte.
+Of a longer journal each commit, the `sync` and the restart's among them, drops the oldest 4096 records, which writes the journal, the bitmap and the superblock.
+A volume that wasn't closed properly is written as it is mounted, before the check: fs puts its log in order and frees the files that were deleted while open.
 
 `files` takes two boots.
 The first makes `/data/volume-run`, writes five files there, `1` to `5`, of 1 byte to 6 MiB, syncs, reads them back, writes `complete`, syncs, and writes `last`, which only the restart's own commit keeps.
@@ -37,7 +40,7 @@ A file that is not what was written fails the step, and all are left as they are
 
 `wait` does nothing until the deadline, to show it.
 
-`count` and `files` write nothing if the volume didn't pass its check, or if not exactly one partition may be written.
+`files` writes nothing if the volume didn't pass its check, or if not exactly one partition may be written.
 Each path is said before it is written, read or removed.
 
 The deadline is 300 seconds, or `volume-run.seconds=`: when it passes, volume-run says what it was at and restarts the machine in the same way.
@@ -58,8 +61,6 @@ kernel-athanor/tools/volume-step.sh build/arm64/esp-athanor-volume \
 
 : `/data/volume-run`
   The directory of `files`, gone once its second boot has ended.
-: `/data/boot-count`
-  The launcher's count of the boots.
 
 # SEE ALSO
 
@@ -72,5 +73,5 @@ nvme(3), fs(4), launcher(8), reboot(8)
 # BUGS
 
 `files` reads the files back in the boot that wrote them from fs's memory, not from the disk; the next boot's reading is the disk's.
-The launcher counts the boot, and may write crash records, on any volume that opens, with a step or without one, and also on one that didn't pass its check.
+A program's crash is told only in the log and the launcher's `crash` node, which end with the boot.
 If fs or the launcher no longer answers, the deadline's restart may not come, and only the power ends the run.

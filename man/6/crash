@@ -60,6 +60,7 @@ What a crash that repeats may cost is bounded:
 The launcher's `crash` node has this boot's records, oldest first, apart by a blank line, each as its file is but for `count`, which is the count by now.
 A record made before the data volume answered (fs(4)) is written when it does.
 The launcher counts each boot that finds the volume in the volume's `boot-count`, and says `boot <b> of the volume: crash records go to /data/crash, <n> from earlier boots`, and `the first crash record of this boot is on /data` once one is.
+In an image with `etc/launcher/no-records` (launcher(8)) neither is written, and no older record is removed.
 
 # EXAMPLES
 

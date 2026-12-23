@@ -1284,7 +1284,7 @@ of the Samsung (AbyssBSD, Plan R, the ESPs) and the whole of the Crucial
   the GUID by disk.
 - Both images end by themselves (volume-run(8)): `esp-athanor-volumedry`'s
   command line names the step `dry`; `esp-athanor-volume`'s names none until
-  `kernel-athanor/tools/volume-step.sh` makes a copy with `count` or `files`.
+  `kernel-athanor/tools/volume-step.sh` makes a copy with `open` or `files`.
   They restart as `reboot` does: fs commits, devmgr quiets the disks, and
   FreeBSD, first in BootOrder, comes back. A kernel whose watchdog is left to
   run out (`limitpatch`) is not for a run that may write: its reset is a power
@@ -1305,10 +1305,19 @@ of the Samsung (AbyssBSD, Plan R, the ESPs) and the whole of the Crucial
      one SHA-256 of the Samsung outside the volume (its first 345601 MiB, and
      from MiB 411137 on). It is put back with
      `dd ibs=64k obs=1m conv=fsync of=` that partition, on the owner's word.
-  4. `count`: the mount, the check, and the launcher's one write, `boot <n> of
-     the volume`. The hash of the rest of the Samsung is what it was, and `vx
-     fsck` on a new copy of the volume passes.
-  5. `files`, two boots, judged the same way; then Croi, and the owner looks.
+  4. `open`: the mount and the check, by the image that may write. It writes
+     no file. The hash of the rest of the Samsung is what it was. The partition's
+     SHA-256 will differ from the backup's: this volume's change journal has
+     333,837 records, 268,301 more than fs keeps, and every commit drops 4096
+     of them (rehearsed on a copy, 2026-12-23: no file, attribute or index
+     changed). Under load its sync took over 4 s there, and the step failed.
+     Not to be run on the board until that is settled.
+  5. `files`, two boots: the first writes. The hash of the rest of the Samsung is
+     what it was, and `vx fsck` on a new copy of the volume passes; then Croi,
+     and the owner looks.
+  The image has no desktop, no apps of the volume and no records of the
+  launcher's, so `/data/volume-run` is all that is made on it, and all of that
+  is removed again.
 - Neither has run on the board. Before one does, on FreeBSD: `gpart list`
   must show that GUID (`rawuuid`) on the Samsung's `taisce` and nowhere
   else, and `gpart show` a table without `CORRUPT`, or the driver writes

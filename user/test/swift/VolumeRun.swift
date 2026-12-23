@@ -48,7 +48,7 @@ struct VolumeRun {
         let passed: Bool
         switch step {
         case Array("dry".utf8): passed = dry(ns)
-        case Array("count".utf8): passed = opened(ns) && count(ns)
+        case Array("open".utf8): passed = opened(ns) && open(ns)
         case Array("files".utf8): passed = opened(ns) && files(ns)
         case Array("wait".utf8):
             now("waiting for the deadline, as `wait` does")
@@ -114,18 +114,12 @@ struct VolumeRun {
         return writable == 1 || no("not one partition may be written, but another number")
     }
 
-    /// One write, the launcher's: the volume's count of its boots.
-    static func count(_ ns: Namespace) -> Bool {
-        now("reading /data/boot-count")
-        var text: [UInt8] = []
-        while text.isEmpty {
-            if let t = ns.readText("/data/boot-count") { text = Array(t.utf8.prefix { $0 != 0x0A }) }
-            if text.isEmpty { pause() }
-        }
+    /// Reads the volume's root, and asks for a commit, which has nothing to write.
+    static func open(_ ns: Namespace) -> Bool {
+        now("reading /data")
+        guard let names = try? ns.list("/data", fields: 0) else { return no("/data can't be read") }
         guard synced(ns) else { return false }
-        guard let after = ns.readText("/data/boot-count") else { return no("/data/boot-count can't be read again") }
-        print("volume-run: /data/boot-count is " + String(decoding: Array(after.utf8.prefix { $0 != 0x0A }), as: UTF8.self)
-            + ", which the launcher wrote; this program wrote nothing")
+        print("volume-run: /data has \(names.count) names; this program wrote nothing")
         return true
     }
 
