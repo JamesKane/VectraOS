@@ -33,6 +33,7 @@ let frameRegister = 6, linkRegister = -1
 /// What a fault's words say it was, by the names a record uses. An instruction the thread could not run comes as a `protection` fault at its
 /// pc, and the syndrome says which: arm64's ESR, or on amd64 the trap's vector above its error code.
 func faultName(kind: UInt64, syndrome: UInt64) -> String {
+    if kind == 7 { return "out-of-memory" }                              // a page fault too, by the syndrome
     #if arch(arm64)
     let why = syndrome >> 26 & 0x3f
     if why == 0x3c { return "sw-breakpoint" }
@@ -268,7 +269,7 @@ extension Launcher {
                     for at in crash.backtrace.prefix(10) { frames += " " + CrashFile.locate(at, crash.objects) }
                     backing.crashes.add(crash)
                 }
-                let kinds = ["?", "unmapped", "protection", "bus", "illegal", "alignment", "other"]
+                let kinds = ["?", "unmapped", "protection", "bus", "illegal", "alignment", "other", "out of memory"]
                 let kind = m[1] < UInt64(kinds.count) ? kinds[Int(m[1])] : "kind " + String(m[1])
                 note("\(name) faulted: \(kind) at \(hexText(m[2])), pc \(hexText(m[3]))")
                 if !frames.isEmpty { note("\(name) was in" + frames) }                   // for a machine with nobody to read the record

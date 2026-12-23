@@ -27,6 +27,7 @@ if(ATHANOR_QEMU)
   add_test(NAME athanor-uefi-boot-crash
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_CRASH_ESP} ${CROI_EDK2_DIR} 4
                    "^athanor: launcher: crash-victim faulted: (unmapped|protection) at 0x10, pc 0x[0-9a-f]+$" "^crash-test: passed$"
+                   "^athanor: out of memory: no frame of [0-9]+ is free for domain [0-9]+$" "^athanor: launcher: crash-victim faulted: out of memory at 0x[0-9a-f]+, "
                    "^athanor: launcher: crash-test ended with 0$"
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
   set_tests_properties(athanor-uefi-boot-crash PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")

@@ -20,6 +20,7 @@ enum FrameTable {
     private static let wMagic: UInt64 = 0, wFreeHead: UInt64 = 1, wFree: UInt64 = 2, wAllocated: UInt64 = 3
     private static let wReserved: UInt64 = 4, wTotal: UInt64 = 5, wRanges: UInt64 = 6, wRecordBytes: UInt64 = 7
     private static let firstRange: UInt64 = 8       // then 3 words a range: first frame address, frame count, records address
+    private static let wShort: UInt64 = 200, wShortAt: UInt64 = 201      // `alloc` found none since `shortage` was last asked; when that last was (ns)
     // Words 472 to 503 are the contiguous pool's (ContiguousPool.swift).
     private static let wLock: UInt64 = 504         // the free list's lock, alone on its cache line: a leaf lock (07 section 5.2)
 
@@ -105,6 +106,7 @@ enum FrameTable {
         unsafe header = table
         put(wMagic, magic); put(wRanges, ranges); put(wTotal, frames); put(wRecordBytes, records)
         put(wFree, 0); put(wAllocated, 0); put(wReserved, 0); put(wFreeHead, 0)
+        put(wShort, 0); put(wShortAt, 0)
         put(wLock, 0)                                   // the table may sit in low RAM the firmware left dirty: nothing here is zero until it is written
 
         // Pass 2: the range index, then every record. Records are written in address order; the free stack is built in
@@ -197,7 +199,7 @@ enum FrameTable {
     static func alloc() -> UInt64? {
         lock()
         let head = hword(wFreeHead)
-        guard head != 0 else { unlock(); return nil }
+        guard head != 0 else { put(wShort, 1); unlock(); return nil }
         let pa = head << 12
         let a = recordAddress(pa)
         let next = Crucible.readWord(a + 8) & 0xffff_ffff
@@ -207,6 +209,17 @@ enum FrameTable {
         unlock()
         Crucible.zeroPage(pa)                               // outside the lock: the frame is ours
         return pa
+    }
+
+    /// A shortage: `alloc` finds no frame, and does again before `spell` nanoseconds have gone by without.
+    static let spell: UInt64 = 10_000_000_000
+    /// Whether a shortage has begun that nobody has been told of. Asked, at `now`, where a call or a fault came to nothing for want of memory.
+    static func shortage(now: UInt64) -> Bool {
+        lock(); defer { unlock() }
+        guard hword(wShort) != 0 else { return false }
+        let last = hword(wShortAt)
+        put(wShort, 0); put(wShortAt, max(now, 1))
+        return last == 0 || now >= last &+ spell
     }
 
     /// `n` frames at consecutive addresses, zeroed (an arena is reached by arithmetic, so it needs them): a run of free frames is found in the
