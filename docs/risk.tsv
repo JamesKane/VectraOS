@@ -428,9 +428,11 @@ kernel-athanor/tools/check-notes.sh	all	-	athanor-uefi-boot-notes	-
 kernel-athanor/tools/check-import.sh	all	-	athanor-uefi-boot-import	-
 kernel-athanor/link.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-import,athanor-uefi-boot-ring,athanor-uefi-boot-warm-link,athanor-uefi-boot-trace,athanor-uefi-boot-novirtio	-
 kernel-athanor/names.cmake	all	-	athanor-uefi-boot-names	-
-kernel-athanor/gpu.cmake	all	-	athanor-uefi-boot-compose,athanor-uefi-boot-display,athanor-uefi-boot-gpuprobe,athanor-uefi-boot-gpufirmware	-
+kernel-athanor/gpu.cmake	all	-	athanor-uefi-boot-compose,athanor-uefi-boot-display,athanor-uefi-boot-gpuprobe,athanor-uefi-boot-gpufirmware,athanor-uefi-boot-gpuloinnir,athanor-uefi-boot-gpucompose	-
 user/test/swift/GPUProbe.swift	all	-	athanor-uefi-boot-gpuprobe	-
 user/test/swift/GPUFirmware.swift	all	-	athanor-uefi-boot-gpufirmware	-
+user/test/swift/BoardGPU.swift	all	-	athanor-uefi-boot-gpufirmware,athanor-uefi-boot-gpuloinnir,athanor-uefi-boot-gpucompose	-
+user/test/swift/GPUApp.swift	all	-	athanor-uefi-boot-gpuloinnir,athanor-uefi-boot-gpucompose	-
 kernel-athanor/audio.cmake	all	-	athanor-uefi-boot-audio-virtio,athanor-uefi-boot-audio-hda,athanor-uefi-boot-tone	-
 user/test/swift/ToneTest.swift	all	-	athanor-uefi-boot-tone	-
 kernel-athanor/platform.cmake	all	-	athanor-uefi-boot-platform	-

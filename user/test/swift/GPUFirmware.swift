@@ -9,84 +9,22 @@ import Sys
 /// A board's Mali GPU with its firmware, a line a step: what its driver says
 /// of the boot, a job that runs nothing, a stream that stores the time and
 /// counts, a compute job whose every word is read back; then the firmware
-/// halted, and only then the machine asked to reboot. A reset needn't reset
-/// this GPU, so firmware that would not halt has the GPU's power cut first, and
-/// if that fails too the machine stays up and says so.
+/// halted, and only then the machine asked to reboot (BoardGPU.swift).
 @main
 struct GPUFirmware {
     static func say(_ line: String) { print("gpufirmware: " + line) }
 
-    static func lines(_ text: String?) -> [String] {
-        var out: [String] = []
-        for l in (text ?? "").utf8.split(separator: 0x0A) { out.append(String(decoding: l, as: UTF8.self)) }
-        return out
-    }
-
-    static func starts(_ l: String, _ with: String) -> Bool { l.utf8.starts(with: with.utf8) }
-
     static func main() {
         guard let ns = Namespace.process else { Process.fail("no namespace") }
-        var host = "", status: [String] = []
-        let deadline = Clock.monotonic() + 30_000_000_000
-        while status.isEmpty && Clock.monotonic() < deadline {
-            for e in (try? ns.list("/devmgr/drivers")) ?? [] where starts(e.name, "mali-") { host = e.name }
-            if !host.isEmpty { status = lines(ns.readText("/devmgr/drivers/" + host + "/status")) }
-            if status.isEmpty { sleep(until: Clock.monotonic() + 100_000_000) }
-        }
-        for l in lines(ns.readText("/devmgr/power")) where !host.isEmpty && starts(l, host) { say("power: " + l) }
-        var booted = false
-        for l in status {
-            if l.utf8.elementsEqual("firmware booted".utf8) { booted = true }
-            say(l)
-        }
-        if host.isEmpty { say("no Mali GPU") }
-        if booted {
+        let gpu = BoardGPU(ns, name: "gpufirmware")
+        if gpu.booted {
             GPUContext.namespace = ns
             jobs()
-        } else if !host.isEmpty {
+        } else if !gpu.host.isEmpty {
             say("the firmware did not boot: no job is tried")
         }
         // (The jobs' contexts are closed: `jobs` has returned.)
-        if host.isEmpty || mayReboot(ns, host) {
-            var ctl = try? ns.open("/svc/machine/ctl")
-            if (try? ctl?.writeText("reboot")) == nil { Process.fail("the reboot was refused") }
-            return
-        }
-        say("NOT REBOOTING: the GPU's firmware may still run, and a reset may not stop it. Turn the board's power off")
-        while true { sleep(until: Clock.monotonic() + 60_000_000_000) }
-    }
-
-    // MARK: The end
-
-    static func mayReboot(_ ns: Namespace, _ host: String) -> Bool {
-        let tree = "/devmgr/drivers/" + host
-        let asked = ns.writeText(tree + "/ctl", "halt\n")
-        let said = lines(ns.readText(tree + "/halted")).first ?? "no answer from its driver"
-        say((asked ? "halt: " : "halt refused: ") + said)
-        let may = Farewell.mayReboot(halted: starts(said, "halted: ")) { powerOff(ns, host) }
-        if may { say("the GPU is stopped: rebooting") }
-        return may
-    }
-
-    /// devmgr cuts the GPU's power; whether its `power` says so within 10 s.
-    static func powerOff(_ ns: Namespace, _ host: String) -> Bool {
-        say("the firmware did not halt: the GPU's power is cut before anything else")
-        guard ns.writeText("/devmgr/ctl", "power " + host + " off\n") else {
-            say("devmgr refused to cut it")
-            return false
-        }
-        var last = ""
-        let deadline = Clock.monotonic() + 10_000_000_000
-        while Clock.monotonic() < deadline {
-            for l in lines(ns.readText("/devmgr/power")) where starts(l, host + " ") { last = l }
-            if starts(last, host + " off") {
-                say("power: " + last)
-                return true
-            }
-            sleep(until: Clock.monotonic() + 50_000_000)
-        }
-        say("the power is not off after 10 s: " + last)
-        return false
+        gpu.end()
     }
 
     // MARK: The jobs

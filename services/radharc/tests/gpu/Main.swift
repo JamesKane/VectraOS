@@ -234,6 +234,7 @@ func composes(_ ns: Namespace, _ ok: () -> Bool) -> Bool {
 
 @main struct ComposeTest {
   static func main() {
+    aloudIfAsked()
     // The process's namespace, which the SDK (Loinnir's window) shares: a Startup's handles are taken once.
     guard let ns = Namespace.process else {
       Log.error("compose-test: FAILED: no namespace")

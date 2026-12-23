@@ -1,0 +1,9 @@
+# Loinnir's draw tests as an app gpuapp starts, on a board's GPU: every check a line, and no other device once one is lost.
+service loinnir-test
+program loinnir-test
+app loinnir-test
+test
+arg once
+arg aloud
+stack 1024
+mount /dev devmgr/dev
