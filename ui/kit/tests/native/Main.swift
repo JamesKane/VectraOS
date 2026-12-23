@@ -121,14 +121,17 @@ struct LateMenuView: View {
   }
 }
 
-/// Opens the menu `times` over: its last rows are in its popup's pixels each time, though a present of the popup's was refused.
+/// Opens the menu `times` over: its last rows are in its popup's pixels each time, though Radharc refuses each present its owner's frames make.
 func lateMenus(_ ns: Namespace, _ times: Int) {
   guard let session = try? Session() else { return check(false, "a session for the menu") }
   let app = LateMenu()
-  // Large beside the menu: a change of a quarter of the window is presented twice, and the second would draw the popup again.
-  guard let w = try? session.open(app, width: 760, height: 540, at: (20, 40)) else { return check(false, "a window for the menu") }
+  guard let w = try? session.open(app, width: 200, height: 260, at: (100, 100)) else { return check(false, "a window for the menu") }
   var refused = 0, shown = 0, opened = 0, looking = false
-  session.popupTrace = { l in if l.hasPrefix("level 0: not ") { refused += 1 } }
+  // Every present of the popup but its own frames' is refused, so its rows come only if it asks for one.
+  session.popupRefused = { own in
+    if !own { refused += 1 }
+    return !own
+  }
   let waker = session.waker
   session.afterFrame = { _ in
     if !app.open {
@@ -158,6 +161,7 @@ func lateMenus(_ ns: Namespace, _ times: Int) {
   }
   session.run()
   print("kit-test: \(times) menus, \(refused) presents of theirs refused")
+  check(refused >= times, "the popup's presents were refused (\(refused))")
   check(shown == times, "a menu's rows that come a frame after it are shown each time (\(shown) of \(times))")
 }
 
