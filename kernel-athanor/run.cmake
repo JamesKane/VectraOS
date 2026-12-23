@@ -1,6 +1,7 @@
 # The images vx boots by hand (vx-build(1), vx-remote(1)): `desktop`, the desktop a person uses, its services under their own manifests; and `cpu`,
 # the services with a cpu server for the terminals build/<arch>/cpu/terminal names (vx writes it). They are made when asked for, not by a plain
-# build. Included by both arches' files after desktop-tests.cmake, whose lists it uses.
+# build. And `cputest`, the cpu image with a test's keys, which athanor-uefi-boot-cpu boots. Included by both arches' files after
+# desktop-tests.cmake, whose lists it uses.
 set(_s ${_repo}/services)
 set(_node_entries ${_desktop_base})
 list(FILTER _node_entries EXCLUDE REGEX "^etc/manifests/cpu\\.manifest=")
@@ -51,3 +52,13 @@ add_custom_target(run DEPENDS run-desktop)
 add_custom_target(run-cpu COMMAND ${_run} ${ATHANOR_CPU_ESP} ${CROI_EDK2_DIR} ${CMAKE_BINARY_DIR}/run-cpu 17019:17019
                   DEPENDS athanor-cpu-esp USES_TERMINAL)
 
+if(CROI_DEBUG AND ATHANOR_QEMU)
+  set(_keys ${_s}/cpu/tests)
+  athanor_variant(cputest ${ATHANOR_KERNEL_IMAGE}
+                  "${_node_entries};lib/cpu/terminal=${_keys}/terminal.pub;lib/factotum/keys=${_keys}/node.keys"
+                  ${_node_files} ${_keys}/terminal.pub ${_keys}/node.keys)
+  # A build pushed and restarted, a call out through the terminal, `net` restarted under the server, and `vx remote boot`.
+  add_test(NAME athanor-uefi-boot-cpu
+           COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-cpu.sh ${ATHANOR_CPUTEST_ESP} ${CROI_EDK2_DIR} 4 ${VX} ${_programs}/plumber)
+  set_tests_properties(athanor-uefi-boot-cpu PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=240")
+endif()

@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Boots the cpu image with a test's keys and is the terminal of its cpu server (cpu(8)), over TCP: `vx cpu` and `vx remote boot` from this machine.
+# In order, each once the last is done: a build pushed to /dev/bin runs in place of the boot image's once its service is restarted; a session dials
+# out through its terminal's /net; `net` restarted under the server comes back, and the server answers after it; `vx remote boot` hands the node to
+# this image's kernel and bootfs with another command line, and the new boot's server answers with the node's key and its volume. The guest then
+# reboots, and QEMU must end by itself. Every wait is for something the guest says or answers, under the boot's one limit.
+#   check-cpu.sh ESP-DIR EDK2-DIR CORES VX PLUMBER-ELF
+set -uo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+esp="$1"; edk2="$2"; cores="$3"; vx="$4"; plumber="$5"
+keys="$here/../../services/cpu/tests"
+limit="${ATHANOR_BOOT_SECONDS:-240}"
+work="$(mktemp -d)"; boot=""
+trap '[ -z "$boot" ] || { pkill -P "$boot"; kill "$boot" 2>/dev/null; wait "$boot" 2>/dev/null; }; rm -rf "$work"' EXIT
+while true; do port=$((20000 + RANDOM % 28000)); nc -z 127.0.0.1 "$port" 2>/dev/null || break; done
+console="$work/console"; root="$work/root"; mkdir "$root"; : >"$console"
+cp "$plumber" "$root/plumber"
+export ATHANOR_LOG="$console" ATHANOR_NETDEV="user,id=net0,restrict=on,hostfwd=tcp:127.0.0.1:$port-:17019" ATHANOR_EXPECT_EXIT=1
+"$here/check-boot-uefi.sh" "$esp" "$edk2" "$cores" '2x:^cpu: listening on tcp!\*!17019, key [0-9a-f]+$' '^athanor: warm boot 1$' \
+  '^athanor: cmdline [0-9]+ bytes: "athanor.answer=43"$' '^athanor: launcher: rebooting$' &
+boot=$!
+up() { [ "$SECONDS" -lt "$limit" ] && kill -0 "$boot" 2>/dev/null; }
+said() { tr -d '\r' <"$console" | grep -aEq -- "$1"; }
+fail() {
+  echo "FAIL: $1"
+  [ ! -f "${2:-}" ] || { echo "--- what the terminal showed:"; tail -20 "$2"; }
+  echo "--- the console's end:"; tail -25 "$console"
+  exit 1
+}
+node="$(cat "$keys/node.pub")"
+# cpu NAME COMMAND: a session, its output in NAME.out. `retry`: again until one runs it.
+cpu() { "$vx" cpu --key "$keys/terminal.key" -k "$node" -r "$root" -c "$2" "127.0.0.1!$port" </dev/null 2>&1 | tr -d '\r' >"$work/$1.out"; }
+has() { grep -aqxF -- "$2" "$work/$1.out"; }
+
+while up && ! said '^cpu: listening on '; do sleep 0.1; done
+said "^cpu: listening on .*, key $node" || fail "no cpu server with the image's key"
+
+# The plumber reads its own rules, so one that lists them has started.
+cpu push 'cp /mnt/term/root/plumber /dev/bin/plumber && echo restart plumber >/svc/launcher/ctl && while(! ~ pushed `{cat /svc/launcher/status}) sleep 1; cat /svc/launcher/status; ls /mnt/plumb; echo pushed: $status'
+grep -aq '^plumber [a-z]* restarts 1 pushed$' "$work/push.out" && has push /mnt/plumb/rules || fail "a pushed plumber didn't run in place of the boot image's" "$work/push.out"
+echo "ok: a pushed build runs once its service is restarted"
+
+# Its own forwarded port, which the node's stack can't reach by itself: the call comes back to the cpu server, from QEMU's side.
+cpu dial 'bind -b /mnt/term/net /net; { n=`{cat <[0=3]}; echo connect 127.0.0.1!'"$port"' >[1=3]; echo remote `{cat /net/tcp/$n/remote}; echo junk >/net/tcp/$n/data; echo close >[1=3]; cat /net/tcp/$n/data; echo hung up } <>[3] /net/tcp/clone'
+has dial "remote 127.0.0.1!$port" && has dial "hung up" || fail "a session didn't dial out through its terminal" "$work/dial.out"
+said '^cpu: refused 10\.0\.2\.2!' || fail "the call through the terminal didn't reach the cpu server" "$work/dial.out"
+echo "ok: a session dials out through its terminal's network"
+
+# The session goes with the network it came over, so its end isn't waited for.
+cpu restart 'echo restart net >/svc/launcher/ctl; echo asked: $status' &
+while up && ! said '^athanor: launcher: net exited '; do sleep 0.1; done
+said '^athanor: launcher: net exited ' || fail "net wasn't restarted" "$work/restart.out"
+while up; do cpu status 'cat /svc/launcher/status'; has status 'net running restarts 1' && break; sleep 0.5; done
+has status 'net running restarts 1' || fail "net didn't come back under the cpu server" "$work/status.out"
+has status 'cpu running restarts 0' || fail "the cpu server didn't outlive net's restart" "$work/status.out"
+echo "ok: net restarted, and the cpu server answers over it"
+
+cpu keep 'echo kept over a warm boot >/data/kept; cat /data/kept'
+has keep 'kept over a warm boot' || fail "no file written to /data" "$work/keep.out"
+"$vx" remote boot --key "$keys/terminal.key" -k "$node" --kernel "$esp/croi/kernel.elf" --bootfs "$esp/croi/bootfs.img" "127.0.0.1!$port" \
+  'athanor.answer=43' </dev/null 2>&1 | tr -d '\r' >"$work/warm.out"
+grep -aq '^vx remote boot: back on cpu ' "$work/warm.out" || fail "vx remote boot didn't come back to a new boot" "$work/warm.out"
+cpu after 'cat /data/kept; reboot'
+has after 'kept over a warm boot' || fail "/data didn't keep its file over the warm boot" "$work/after.out"
+echo "ok: vx remote boot hands the node to a new kernel and bootfs, and its volume is kept"
+wait "$boot"; status=$?; boot=""
+exit "$status"
