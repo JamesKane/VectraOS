@@ -4,7 +4,6 @@ CMakePresets.json	croi	dc4cf67	CMakePresets.json
 bench/history/brimstone.tsv	croi	dc4cf67	bench/history/brimstone.tsv
 boot/CMakeLists.txt	croi	dc4cf67	boot/CMakeLists.txt
 boot/Loader/Acpi.swift	croi	dc4cf67	boot/Loader/Acpi.swift
-boot/Loader/BootPageTables.swift	croi	dc4cf67	boot/Loader/BootPageTables.swift
 boot/Loader/BootVolume.swift	croi	dc4cf67	boot/Loader/BootVolume.swift
 boot/Loader/Console.swift	croi	dc4cf67	boot/Loader/Console.swift
 boot/Loader/Firmware.swift	croi	dc4cf67	boot/Loader/Firmware.swift
@@ -72,7 +71,6 @@ lib/fmt/Fmt/TextOutput.swift	croi	dc4cf67	lib/fmt/Fmt/TextOutput.swift
 lib/handoff/CMakeLists.txt	croi	dc4cf67	lib/handoff/CMakeLists.txt
 lib/handoff/include/handoff.h	croi	dc4cf67	lib/handoff/include/handoff.h
 lib/handoff/include/module.modulemap	croi	dc4cf67	lib/handoff/include/module.modulemap
-lib/pagetables/CMakeLists.txt	croi	dc4cf67	lib/pagetables/CMakeLists.txt
 lib/pagetables/PageTables/PageTableBuilder.swift	croi	dc4cf67	lib/pagetables/PageTables/PageTableBuilder.swift
 lib/pagetables/PageTables/PageTableFormat.swift	croi	dc4cf67	lib/pagetables/PageTables/PageTableFormat.swift
 lib/rt/CMakeLists.txt	croi	dc4cf67	lib/rt/CMakeLists.txt

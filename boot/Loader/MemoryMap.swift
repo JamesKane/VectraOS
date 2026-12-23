@@ -49,28 +49,6 @@ import CHandoff
         }
     }
 
-    /// The lowest address of any RAM descriptor: where this machine's memory starts.
-    func lowestRam() -> UInt64 {
-        var lowest = UInt64.max
-        forEach { (type: UInt32, base: UInt64, size: UInt64) in
-            if Self.isRam(type), size > 0 { lowest = min(lowest, base) }
-        }
-        return lowest == UInt64.max ? 0 : lowest
-    }
-
-    /// Whether memory of this firmware type is RAM (as opposed to MMIO or holes).
-    static func isRam(_ type: UInt32) -> Bool {
-        switch type {
-        case EfiLoaderCode, EfiLoaderData, EfiBootServicesCode, EfiBootServicesData,
-             EfiRuntimeServicesCode, EfiRuntimeServicesData, EfiConventionalMemory,
-             EfiACPIReclaimMemory, EfiACPIMemoryNVS, EfiPersistentMemory,
-             CroiMemoryType.kernel, CroiMemoryType.handoff, CroiMemoryType.bootfs, CroiMemoryType.crashlog, CroiMemoryType.kernelFile:
-            return true
-        default:
-            return false
-        }
-    }
-
     /// What the kernel should make of memory of this firmware type, once
     /// boot services are gone.
     static func handoffType(_ type: UInt32) -> UInt32 {
@@ -84,10 +62,7 @@ import CHandoff
         case EfiPersistentMemory: return CROI_MEM_PERSISTENT
         case EfiUnusableMemory: return CROI_MEM_UNUSABLE
         case CroiMemoryType.kernel: return CROI_MEM_KERNEL
-        case CroiMemoryType.handoff: return CROI_MEM_HANDOFF
         case CroiMemoryType.bootfs: return CROI_MEM_BOOTFS
-        case CroiMemoryType.crashlog: return CROI_MEM_CRASHLOG
-        case CroiMemoryType.kernelFile: return CROI_MEM_KERNEL_FILE
         default: return CROI_MEM_RESERVED  // includes unaccepted memory
         }
     }
@@ -120,73 +95,6 @@ import CHandoff
         }
         unsafe ranges[j] = item
     }
-}
-
-/// Re-types [base, base+size) as `type`, splitting the ranges it overlaps
-/// and filling the holes in it (a framebuffer in a PCI BAR is in no
-/// firmware range at all). Needs room for two more ranges per range it
-/// touches. Returns the new count.
-@unsafe func overlayRange(
-    _ ranges: UnsafeMutablePointer<croi_mem_range_t>, count: Int, capacity: Int,
-    base: UInt64, size: UInt64, type: UInt32
-) -> Int {
-    guard size > 0 else { return count }
-    let end = base + size
-    var count = count
-    var cursor = base
-    for i in 0..<count where count < capacity {
-        let r = unsafe ranges[i]
-        guard r.base + r.size > cursor else { continue }
-        guard r.base < end else { break }
-        if r.base > cursor {
-            unsafe ranges[count] = croi_mem_range_t(base: cursor, size: r.base - cursor, type: type, reserved: 0)
-            count += 1
-        }
-        cursor = max(cursor, r.base + r.size)
-    }
-    if cursor < end, count < capacity {
-        unsafe ranges[count] = croi_mem_range_t(base: cursor, size: end - cursor, type: type, reserved: 0)
-        count += 1
-    }
-    unsafe sortRanges(ranges, count: count)
-    var i = 0
-    while i < count {
-        let r = unsafe ranges[i]
-        let rEnd = r.base + r.size
-        guard r.base < end, base < rEnd, count + 2 <= capacity else {
-            i += 1
-            continue
-        }
-        // Up to three pieces: before, overlapped, after.
-        var pieces = InlineArray<3, croi_mem_range_t>(repeating: croi_mem_range_t())
-        var n = 0
-        if r.base < base {
-            pieces[n] = croi_mem_range_t(base: r.base, size: base - r.base, type: r.type, reserved: 0)
-            n += 1
-        }
-        let midBase = max(r.base, base)
-        let midEnd = min(rEnd, end)
-        pieces[n] = croi_mem_range_t(base: midBase, size: midEnd - midBase, type: type, reserved: 0)
-        n += 1
-        if rEnd > end {
-            pieces[n] = croi_mem_range_t(base: end, size: rEnd - end, type: r.type, reserved: 0)
-            n += 1
-        }
-        // Make room for n - 1 extra entries after i.
-        if n > 1 {
-            var j = count - 1
-            while j > i {
-                unsafe ranges[j + n - 1] = ranges[j]
-                j -= 1
-            }
-            count += n - 1
-        }
-        for k in 0..<n {
-            unsafe ranges[i + k] = pieces[k]
-        }
-        i += n
-    }
-    return unsafe mergeRanges(ranges, count: count)
 }
 
 /// Merges adjacent same-type ranges (input sorted by base).

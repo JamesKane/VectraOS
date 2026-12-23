@@ -3,16 +3,10 @@ import CEFI
 /// Memory types the loader allocates with, from the OS-defined range
 /// (0x80000000+), so they can be told apart in the final memory map.
 enum CroiMemoryType {
-    /// The kernel image.
+    /// The kernel's layout: its image, its handoff and the panic record.
     static let kernel: EFI_MEMORY_TYPE = 0x8000_0001
-    /// Handoff block, memory range table, boot page tables.
-    static let handoff: EFI_MEMORY_TYPE = 0x8000_0002
     /// The boot filesystem image.
     static let bootfs: EFI_MEMORY_TYPE = 0x8000_0003
-    /// The crash-log region (D191): the last panic, kept across a reset.
-    static let crashlog: EFI_MEMORY_TYPE = 0x8000_0004
-    /// The kernel's ELF as read, kept for a warm boot after a panic (D191).
-    static let kernelFile: EFI_MEMORY_TYPE = 0x8000_0005
 }
 
 let pageSize: UInt64 = 0x1000
@@ -29,15 +23,6 @@ extension EFI_GUID {
     static var acpi20Table: EFI_GUID {
         EFI_GUID(Data1: 0x8868_E871, Data2: 0xE4F1, Data3: 0x11D3,
                  Data4: (0xBC, 0x22, 0x00, 0x80, 0xC7, 0x3C, 0x88, 0x81))
-    }
-
-    static var smbios3Table: EFI_GUID {
-        EFI_GUID(Data1: 0xF2FD_1544, Data2: 0x9794, Data3: 0x4A2C,
-                 Data4: (0x99, 0x2E, 0xE5, 0xBB, 0xCF, 0x20, 0xE3, 0x94))
-    }
-    static var smbiosTable: EFI_GUID {
-        EFI_GUID(Data1: 0xEB9D_2D31, Data2: 0x2D88, Data3: 0x11D3,
-                 Data4: (0x9A, 0x16, 0x00, 0x90, 0x27, 0x3F, 0xC1, 0x4D))
     }
 
     static var graphicsOutput: EFI_GUID {
@@ -57,10 +42,6 @@ extension EFI_GUID {
     static var globalVariable: EFI_GUID {
         EFI_GUID(Data1: 0x8BE4_DF61, Data2: 0x93CA, Data3: 0x11D2,
                  Data4: (0xAA, 0x0D, 0x00, 0xE0, 0x98, 0x03, 0x2B, 0x8C))
-    }
-    static var riscvBoot: EFI_GUID {
-        EFI_GUID(Data1: 0xCCD1_5FEC, Data2: 0x6F73, Data3: 0x4EEC,
-                 Data4: (0x83, 0x95, 0x3E, 0x69, 0xE4, 0xB9, 0x40, 0xBF))
     }
     /// EFI_DTB_TABLE_GUID: the devicetree blob firmware passes (U-Boot, edk2).
     static var devicetree: EFI_GUID {
@@ -147,8 +128,7 @@ extension EFI_GUID {
     }
 
     /// Takes the pages at `address` as `type` if firmware has them free, and
-    /// leaves their contents alone: a crash-log region holds what the last
-    /// boot wrote there.
+    /// leaves their contents alone: the panic record there is the last boot's.
     func claimPages(at address: UInt64, count: UInt64, type: EFI_MEMORY_TYPE) -> Bool {
         unsafe croi_efi_allocate_pages_at(bs, type, UInt(count), address) == EFI_SUCCESS
     }
