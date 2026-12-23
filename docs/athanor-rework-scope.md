@@ -658,8 +658,29 @@ Things to know from it:
 - arm64 must have the relocated image cleaned to the point of coherency before the MMU goes off; the loader cleans what it knows to be the
   kernel's, so the range moves with the image.
 
+### The panic's list of register writes (kept until the owner decides)
+
+Croi's kernel could stop devices itself on the way down (D196): devmgr registered register writes ahead of time, and a panic replayed them before
+its warm boot. Whether Athanor's kernel gets such a list, to stop the GPU's firmware for one, is open. Until it is decided these stay, though
+nothing on the device uses them: `drivers/devmgr/host/PanicList.swift` with `drivers/devmgr/tests/PanicListTests.swift` (the sets devmgr made), and
+`lib/quiesce` with its tests (the format, the checks and the replay). The kernel's side is only in the history, at 1c150d19:
+`kernel/Kernel/PanicQuiesce.swift` (the registration and the replay over the machine), its callers `Power.swift` and `WarmBoot.swift` beside it, and
+`kernel/include/power.h`, the call's layout.
+
 ### The loader (the third commit)
 
 It has one path now. `croi_handoff_t` is gone: `lib/handoff` keeps the memory ranges, which the kernel reads, and the loader's own records of
 the console and the framebuffer. The options it read from the kernel's command line are gone with it (`croi.kaslr=off`,
 `loader.console=dbg2`, `croi.panic=warmboot`). rv64's part is in the board's notebook (`docs/boards/orangepi-rv2/README.md`).
+
+### The rest of userland (the fourth commit)
+
+`user/m2` and the unused `kernel-athanor/lib/supply` are gone. m2 was the only measure of the kernel's and IPC's budgets: what it measured, how, and
+the limits it held are in `docs/performance.md` ("Kernel and IPC"), for the speed pass; the source is at defc95fb. node-test stays as tier 1's.
+
+Croi's launch-test and desktop-test are gone too, compared with Athanor's suites check by check. What no suite had is in one now: keys through
+`/dev/kbin` and records through `/dev/mousein` (InputTest), an ARP conversation with the card (NetSuite), a name only dns could find and 9gate
+before it is told (NamesSuite), a commit nobody asked for, a file removed before its mapping was read, and one let go for others and read again
+(FsSuite), a pass session denied (lock-test), and what rc passes to rc (check-cpu.sh). Two have no counterpart, for want of the kernel's part:
+a mapped file's page can't be evicted, as the kernel takes none back, and a service's memory can't be read, as it counts none. One is hosted
+alone: a manual on the volume, bound before the image's. launch-test's budgets are in `docs/performance.md`, "Files, memory and ciphers".

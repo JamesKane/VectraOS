@@ -2,7 +2,7 @@
 
 // The launcher (N0e): manifests and their errors, processes with only what
 // their manifests grant (their Startup, D65), restarts and reconnecting,
-// /srv. bin/launch-test checks the same natively.
+// /srv. Natively, every boot starts its services through it.
 
 import IPC
 @testable import Launch

@@ -101,9 +101,9 @@ shrink or discard it, or never supply its pages, under the server.
 
 ## Tests
 
-`swift test` runs `tests/` hosted; `bin/node-test` (`tests/native`, the
-boot-node test) runs batches, mounts, watches, namespaces and `/srv` on
-each arch.
+`swift test` runs `tests/` hosted; `user/test/swift/NodeSuite.swift` runs Node over
+the kernel in a boot. `tests/native` is the same check as a tier 1 program
+(`node-test-t1`, `cmake/Tier1.cmake`).
 
 ## Streams
 

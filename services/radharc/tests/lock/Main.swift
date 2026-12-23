@@ -8,7 +8,8 @@
 // locked, and factotum unlocks it again. fs(4) ended, its encrypted volume is
 // locked again: Radharc asks for the passphrase, a wrong one again, and the lock
 // screen kept on the volume follows it; unlocked by another, it asks no more. Then a pass key's session, whose
-// password factotum gives only once the user says so on the prompt.
+// password factotum gives only once the user says so on the prompt, and
+// another's, denied there, which gets nothing.
 
 import Factotum
 import IPC
@@ -155,6 +156,23 @@ func passSession(_ ns: Namespace) {
     revealed = (try? s.next()).map { $0.kind == .done && $0.secret == Array("secret".utf8) } == true
   }
   check(revealed, "once given, the session has the password")
+
+  // Another session of the same key: it asks again, and escape is a no.
+  guard let more = try? Channel.create() else { return check(false, "another session of factotum's") }
+  let then = asked(ns)
+  check((try? f.startSession(pattern: "proto=pass server=desktop", role: .client, session: more.b)) != nil, "another pass session starts")
+  var denied = AuthIPC.AuthSessionClient(channel: more.a)
+  check((try? denied.next())?.kind == .needConfirm && questionUp(ns, after: then), "a yes is for one session: the next asks again")
+  sleep(until: Clock.monotonic() + 700_000_000)
+  print("qemu: sendkey esc")
+  var refused = false
+  if case .answered? = try? denied.nextEvent(deadline: Clock.monotonic() + 15_000_000_000) {
+    do throws(IPCError<AuthIPC.AuthError>) { _ = try denied.next() } catch {
+      if case .remote(.denied) = error { refused = true }
+    }
+  }
+  check(refused, "a no gives nothing")
+  check(numbers(ns, "/svc/windows/status", "prompts").first == 0, "and no question is left")
 }
 
 @main struct LockTest {

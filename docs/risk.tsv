@@ -72,7 +72,6 @@ data/blake3/	-	CryptoTests	-	-
 data/nist-cavp/	-	CryptoTests	-	-
 data/wycheproof/	-	CryptoTests	-	-
 data/noise/	-	GateTests	-	-
-user/m2/	all	-	athanor-uefi-boot	-
 user/test/native/	all	TestReportTests	athanor-uefi-boot,athanor-uefi-boot-notices	man
 user/test/report/	all	TestReportTests	athanor-uefi-boot,athanor-uefi-boot-notices	man
 user/test/	all	-	athanor-uefi-boot	-
@@ -177,8 +176,8 @@ services/bootfs/	all	-	athanor-uefi-boot,athanor-uefi-boot-stdio	man
 services/time/	all	RTCTests	athanor-uefi-boot-driver,athanor-uefi-boot-cpu	man
 services/power/	all	PowerTests	athanor-uefi-boot,athanor-uefi-boot-power	man
 shell/drive/	all	DriveTests	athanor-uefi-boot,athanor-uefi-boot-workspaces	man
-services/kbdfs/	all	KbdfsTests,RadharcTests	athanor-uefi-boot,athanor-uefi-boot-encrypt	man
-services/mouse/	all	MouseTests	athanor-uefi-boot	man
+services/kbdfs/	all	KbdfsTests,RadharcTests	athanor-uefi-boot,athanor-uefi-boot-programs,athanor-uefi-boot-encrypt	man
+services/mouse/	all	MouseTests	athanor-uefi-boot,athanor-uefi-boot-programs	man
 services/radharc/	all	RadharcTests,MasterStackTests,ChordMapTests,NoticesTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-workspaces,athanor-uefi-boot-lock,athanor-uefi-boot-locked,athanor-uefi-boot-encrypt,athanor-uefi-boot-settings	man
 sdk/	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-deskbar,athanor-uefi-boot-menu	man
 sdk/hot/	all	-	athanor-uefi-boot-launch	man
@@ -437,6 +436,8 @@ kernel-athanor/trace.cmake	all	-	athanor-uefi-boot-trace-collect	-
 kernel-athanor/tools/check-trace-collect.sh	all	-	athanor-uefi-boot-trace-collect	-
 user/test/rc/crash.rc	all	-	athanor-uefi-boot-crash	-
 user/test/swift/ProgramsSuite.swift	all	-	athanor-uefi-boot-programs	-
+user/test/swift/InputTest.swift	all	-	athanor-uefi-boot-programs	-
+kernel-athanor/manifests-test/inputtest	all	-	athanor-uefi-boot-programs	-
 user/test/swift/ProgramsTest.swift	all	-	athanor-uefi-boot-programs	-
 kernel-athanor/tools/check-names.sh	all	-	athanor-uefi-boot-names	-
 kernel-athanor/tools/relay.sh	all	-	athanor-uefi-boot-names	-
