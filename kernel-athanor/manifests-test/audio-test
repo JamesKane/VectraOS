@@ -1,0 +1,6 @@
+# The sound device's driver through its files, and its lease (drivers/audio/virtio-snd/tests/native).
+service audio-test
+program audio-test
+until
+use devmgr
+mount /dev devmgr/dev

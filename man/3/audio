@@ -36,7 +36,7 @@ A device has a playback stream, a capture stream, or both.
   Frames are interleaved, little-endian, in the format `ctl` says: 9front's, 16-bit stereo at 44,100 frames a second, unless the device can't take it, when it starts in the nearest the device can.
   A write's offset is ignored.
 : `lease`
-  The playback stream lent to one lessee, the audio service, audio(4): a channel speaking audio-lease-lease(5), whose `lend` gives the stream's buffer and its layout and starts the stream, and whose `clock` gives a counter that rises by 1 as the device finishes each period, so period <k> of the lease is the buffer's slot <k> modulo its periods.
+  The playback stream lent to one lessee, the audio service, audio(4): a channel speaking audio-lease-lease(5), whose `lend` gives the stream's buffer and its layout and starts the stream, and whose `clock` gives a counter that rises by 1 as the device finishes each period, so period <k> of the lease is the buffer's slot <k> modulo its periods. The counter is a page and a Signal: the lessee reads the page and waits on the Signal, and can change neither.
   A lent stream runs until the lease's channel closes, and then stops: it plays what the lessee writes into the buffer, 2 periods ahead of the device, never drains or stops by itself, and the class writes nothing into it.
   While it is lent, `stat` says `out lent`, a write of `data` fails with `permission denied`, and so do `ctl`'s format lines and `start` and `stop`; a second `lend` fails while one holds the lease.
 

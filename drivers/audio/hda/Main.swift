@@ -60,7 +60,7 @@ final class BARWindow: HDAWindow, @unchecked Sendable {
       if let config = try? resources.mapConfig() {
         config.store16(4, config.load16(4) | 0x6)
         let pci = try PCIInterrupt(resources, config: config)
-        irq = try pci.handle.duplicate()
+        irq = try pci.handle.duplicate(.grant | .inspect | .wait)
         msix = pci.msix
       } else {
         irq = try resources.interrupt()
@@ -68,6 +68,11 @@ final class BARWindow: HDAWindow, @unchecked Sendable {
         platform = true
       }
       let noncoherent = start.args.contains { $0.utf8.elementsEqual("--noncoherent".utf8) }
+      if noncoherent {
+        // (DriverHost's DMA memory is cached.)
+        print("hda: this controller's DMA isn't coherent, and there is no uncached memory to give it: not started")
+        Process.exit(code: 0)
+      }
       guard let bti = resources.takeBTI() else { throw Status.notFound }
       let window = BARWindow(try resources.map(bar: 0))
       let memory = PinnedMemory(bti: bti, coherent: !noncoherent)

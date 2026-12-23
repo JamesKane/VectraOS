@@ -75,6 +75,7 @@ audio(3), virtio-snd(3), sky1-audss(3), audio(4), devmgr(8), driver(6), bti(2), 
 
 # BUGS
 
+A controller whose DMA isn't coherent, as the Sky1's, is given no memory it could reach: the driver says so in one line and ends without failing, and the device isn't bound.
 Only the first codec, and on it one playback and one capture path, are used; HDMI and DisplayPort codecs, digital pins and a second output are not.
 Only the DAC's output amplifier is a volume source (`audio`); the pins' and mixers' stay at 0 dB, and capture has no level.
 A plug is found by polling the codec, once a second, not by its unsolicited response; the Orange Pi 6 Plus's codec reports one only a while after power-up.

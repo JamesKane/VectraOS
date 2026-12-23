@@ -1,0 +1,8 @@
+# The audio service (audio(4)): push streams mixed into the first sound device, whose playback stream it leases while anything plays.
+service audio
+describe Sound mixer: combines every program's sound and plays it
+program audio
+use devmgr
+mount /dev devmgr/dev
+export
+restart on-failure

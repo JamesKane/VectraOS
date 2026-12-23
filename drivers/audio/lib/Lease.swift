@@ -58,10 +58,21 @@ public enum AudioLeaseIPC {
 
   /// The stream's counter: the periods the device has finished since the
   /// lease began, so period `k` is the buffer's slot `k mod periods`.
+  /// `page` holds the count, in its first 64-bit word, and is read only;
+  /// `signal`'s bit 0 is raised after each add, and can only be waited on.
+  /// (Both have GRANT, which a handle needs to be sent.)
   public struct Clock: ~Copyable {
-    public var counter: Handle
-    public init(counter: consuming Handle) { self.counter = counter }
-    public consuming func takeCounter() -> Handle { counter }
+    public var page: Handle
+    public var signal: Handle
+    public init(page: consuming Handle, signal: consuming Handle) {
+      self.page = page
+      self.signal = signal
+    }
+    /// Both, taken out: another module can't consume one field of it.
+    public consuming func take(page p: inout Handle?, signal s: inout Handle?) {
+      p = .some(page)
+      s = .some(signal)
+    }
   }
 
   public protocol Lease {
