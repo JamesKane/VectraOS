@@ -114,7 +114,7 @@ extension Program {
     /// Refuses an ELF `file` that wasn't built for this program's kernel
     /// interface: a stamp that differs, or none, as another system's has.
     /// Its system calls would mean something else here.
-    static func checkInterface(_ name: String, _ file: RawSpan) throws(LoadFailure) {
+    public static func checkInterface(_ name: String, _ file: RawSpan) throws(LoadFailure) {
         guard (try? file.elfRead(UInt32.self, at: 0, else: ElfImage.Error("magic"))) == 0x464C_457F else { return }
         if let stamp = notes(file).interface, stamp == ownInterface() { return }
         throw LoadFailure(name + " was built for another system or an older one: build it again and install it again", .stale)

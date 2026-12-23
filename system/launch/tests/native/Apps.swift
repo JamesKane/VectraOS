@@ -139,8 +139,13 @@ final class StatusReader: @unchecked Sendable {
 func hotApp(_ ns: Namespace) {
   let app = "/data/apps/vhot", status = app + "/hot.status"
   // As vx reload does it: beside the old one, marked, then renamed in its place.
-  func image(_ from: String) -> Bool {
-    guard var file = try? ns.open("/lib/" + from), let bytes = try? file.readAll() else { return false }
+  // With `other`, its stamp another's.
+  func image(_ from: String, other: Bool = false) -> Bool {
+    guard var file = try? ns.open("/lib/" + from), var bytes = try? file.readAll() else { return false }
+    if other {
+      guard let at = stampNote(bytes) else { return false }
+      bytes[at + 27] ^= 0x80
+    }
     let to = app + "/hot/libminimalframe.so"
     guard put(ns, to + ".new", bytes), mark(ns, to + ".new", executable: true) else { return false }
     if var old = try? ns.open(to) { _ = try? old.remove() }
@@ -180,6 +185,9 @@ func hotApp(_ ns: Namespace) {
   let last = Clock.monotonic() + 10_000_000_000
   while (ns.readText(status) ?? "").utf8.elementsEqual(said.utf8), Clock.monotonic() < last { sleep(until: Clock.monotonic() + 20_000_000) }
   check(!(ns.readText(status) ?? "").utf8.elementsEqual(said.utf8) && waitLine(ns, status, "refused ") != nil, "is refused again, which its status shows")
+  check(image("libminimalframe.so", other: true), "an image built for another system")
+  check(waitLine(ns, status, "refused libminimalframe.so was built for another system or an older one") != nil && waitLine(ns, status, "image 2 loads 22 ") != nil,
+        "is refused, saying so, and the second runs on")
   check(asked(ns, "kill vhot"), "it is killed")
   // (Refused while it still runs.)
   let deadline = Clock.monotonic() + 10_000_000_000

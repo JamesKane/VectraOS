@@ -81,6 +81,7 @@ function(croi_user_floor)
   set(_golden ${PROJECT_SOURCE_DIR}/kernel-athanor/tests/abi-golden.txt)
   file(SHA256 ${_golden} _stamp)
   string(SUBSTRING ${_stamp} 0 16 _stamp)
+  set(CROI_ABI_STAMP 0x${_stamp} PARENT_SCOPE)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_golden})
   set(_c_sources
     ${CROI_FLOOR_DIR}/runtime.c
@@ -384,13 +385,17 @@ function(croi_user_library output)
     list(APPEND _sys_flags -load-plugin-executable "${CROI_IPC_PLUGIN}\#IPCMacros")
     list(APPEND _sys_depends ${CROI_IPC_PLUGIN})
   endif()
+  # The stamp of the kernel's interface, which `vx abi-stamp` checks: it may be loaded from a volume (hotreload(2)).
+  set_property(GLOBAL APPEND PROPERTY CROI_USER_PROGRAMS ${output})
+  set(_stamp_source ${CROI_FLOOR_DIR}/entry/stamp.S)
   set(_c_defines)
   foreach(_d ${U_DEFINES})
     list(APPEND _sys_flags -D${_d})
     list(APPEND _c_defines -D${_d})
   endforeach()
-  set(_objects)
-  set(_commands)
+  set(_objects ${_dir}/stamp.o)
+  set(_commands COMMAND ${CMAKE_C_COMPILER} ${CROI_USER_COMMON_CFLAGS} -DATH_ABI_NOTE_ONLY -DATH_ABI_STAMP=${CROI_ABI_STAMP}
+                        -c ${_stamp_source} -o ${_dir}/stamp.o)
   foreach(_source ${U_SOURCES})
     get_filename_component(_base ${_source} NAME_WE)
     list(APPEND _commands COMMAND ${CMAKE_C_COMPILER} ${CROI_USER_COMMON_CFLAGS} -fPIC -ftls-model=initial-exec
@@ -421,7 +426,7 @@ function(croi_user_library output)
     COMMAND ${CMAKE_COMMAND} -DIMAGE=${output} -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoPlaceholder.cmake
     COMMAND ${CMAKE_COMMAND} -DNM=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-nm -DOBJDUMP=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-objdump
             -DIMAGE=${output} -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoEndlessDestroy.cmake
-    DEPENDS ${U_SOURCES} ${U_SWIFT} ${_sys_depends} ${U_NEEDS} ${_note_depends}
+    DEPENDS ${U_SOURCES} ${U_SWIFT} ${_stamp_source} ${_sys_depends} ${U_NEEDS} ${_note_depends}
             ${PROJECT_SOURCE_DIR}/cmake/CheckNoPlaceholder.cmake ${PROJECT_SOURCE_DIR}/cmake/CheckNoEndlessDestroy.cmake
             ${PROJECT_SOURCE_DIR}/user/include/module.modulemap
     COMMENT "Building user library ${_name}")

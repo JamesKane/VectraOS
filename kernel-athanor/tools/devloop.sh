@@ -42,8 +42,10 @@ run bad2 install -n fs "$at" "$in/v1/devloop-app" && fail "the name of a service
 run bad3 install -n devloop-asks -m "$in/asks.manifest" "$at" "$in/v1/devloop-app" && fail "an app that asks to make code was taken"
 has 'refused devloop-asks' || fail "the launcher's refusal isn't said"
 run bad4 install "$at" "$in/v1/devloop-app" with args && fail "arguments without --run were taken"
-run bad5 install -n none "$at" "$in/libminimalframe.so" && fail "a file without the stamp of the kernel's interface was taken"
-has 'libminimalframe.so was built for another system or an older one: build it again and install it again$' || fail "why it is refused isn't said"
+run bad5 install -n none "$at" "$built/libminimalframe.dir/libminimalframe-swift.o" && fail "a file without the stamp of the kernel's interface was taken"
+has 'libminimalframe-swift.o was built for another system or an older one: build it again and install it again$' || fail "why it is refused isn't said"
+run bad6 reload "$at" "$built/libminimalframe.dir/libminimalframe-swift.o" /data/none.so && fail "an image without the stamp was reloaded"
+has 'reload: libminimalframe-swift.o was built for another system' || fail "why the image is refused isn't said"
 echo "ok: another app's manifest, a service's name, the right to make code, stray arguments and another system's file are refused"
 
 run stale1 install --run "$at" "$in/old/stale-app" && fail "an app linked against other libraries was said to run"

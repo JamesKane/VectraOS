@@ -71,6 +71,7 @@ The build puts it in each program (the section `.note.athanor.abi`), so it chang
 A program that is not the boot image's, one of a volume or of another machine's tree, is started only if its stamp is its starter's own.
 One with another stamp, or with none, as a program of another system has, is refused before any of it is mapped to run.
 The boot image's programs are built with its kernel and aren't checked.
+A library carries the note too, and an image that hot reload loads (hotreload(2)) is held to it in the same way; `dlopen` (dlfcn(2)) loads only what a server gives to run, the boot image's libraries, which aren't checked.
 
 Every relocation is applied before the program runs; there is no lazy binding.
 A name resolves to its first definition in load order: the program's, then each library's.
@@ -111,7 +112,6 @@ One that isn't the boot image's and has another stamp, or none, is `NAME was bui
 # BUGS
 
 An object linked without the note of its libraries is not checked.
-A library loaded from a volume while the program runs (dlfcn(2), hotreload(2)) is not checked for the stamp, though it may make system calls of its own.
 The stamp follows the interface's constants: a call that keeps its number and changes what it does is noticed only if `ATH_ABI_VERSION` is raised.
 A program pushed to the launcher (vx-reload(1)) can't need libraries: it is in neither a bootfs image nor a namespace.
 An app installed on the volume (launcher(8)) finds bootfs's `lib/` only, and its builds' IDs must match, so a system update that changes the libraries leaves it refused: the launcher marks it `rebuild needed: built for another system` and it is built again against the new system and installed again (vx-install(1)). It carries no libraries of its own, and nothing rebuilds it for the user.

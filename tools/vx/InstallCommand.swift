@@ -60,6 +60,15 @@ private struct Node {
   }
 }
 
+/// Ends `vx COMMAND` if the ELF file at `path` lacks the stamp of the kernel's interface, or has another than this tree's (when run in one).
+func checkInterface(_ path: String, as name: String, _ command: String) {
+  guard let file = FileManager.default.contents(atPath: path).map({ Array($0) }), file.starts(with: [0x7F, 0x45, 0x4C, 0x46]) else { return }
+  let expected = FileManager.default.contents(atPath: "kernel-athanor/tests/abi-golden.txt").map { interfaceStamp(golden: Array($0)) }
+  guard let stamp = (try? interfaceStamp(file)) ?? nil, expected == nil || stamp == expected else {
+    fail("\(command): \(name) was built for another system or an older one: build it again and install it again")
+  }
+}
+
 func installCommand(_ args: [String]) -> Bool {
   var given: String?, keyPath = TerminalKey.defaultPath
   var name: String?, manifestPath: String?, start = false
@@ -110,15 +119,7 @@ func installCommand(_ args: [String]) -> Bool {
     fail("install: \(programPath): not a file")
   }
   // Built for another kernel interface than this tree's, or for another system: the node would refuse to start it (linkmap(6)).
-  if let file = FileManager.default.contents(atPath: programPath).map({ Array($0) }), file.starts(with: [0x7F, 0x45, 0x4C, 0x46]) {
-    var expected: UInt64?
-    if let golden = FileManager.default.contents(atPath: "kernel-athanor/tests/abi-golden.txt") {
-      expected = interfaceStamp(golden: Array(golden))
-    }
-    guard let stamp = (try? interfaceStamp(file)) ?? nil, expected == nil || stamp == expected else {
-      fail("install: \(program) was built for another system or an older one: build it again and install it again")
-    }
-  }
+  checkInterface(programPath, as: program, "install")
   var manifest: String?, icon: (name: String, path: String)?
   if let manifestPath {
     guard let text = try? String(contentsOfFile: manifestPath, encoding: .utf8) else { fail("install: can't read \(manifestPath)") }
