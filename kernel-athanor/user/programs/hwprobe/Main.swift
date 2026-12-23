@@ -104,6 +104,53 @@ func destroyedWindowFaults(_ lease: borrowing Handle, bar0: UInt64, id: UInt32) 
     return faulted && (try? Windows.map(w, length: 4096)) == nil
 }
 
+/// Windows' memory types on a page of the machine's flash (QEMU's, with edu), which nothing else maps: one Cached, read at an address no Device mapping allows; another type
+/// over it refused, by the lease and by a parent that has been mapped; a parent of another type divided, and then never mapped; and a child that
+/// goes with its parent, unmapped.
+func windowTypes(_ lease: borrowing Handle) throws(Status) -> Bool {
+    #if arch(arm64)
+    let base: UInt64 = 0, at: UInt64 = 0x10                                                // the firmware's volume starts there
+    #else
+    let base: UInt64 = 0xffff_f000, at: UInt64 = 0xff0                                      // the reset vector
+    #endif
+    let busy: UInt64 = 0x0a
+    let whole = try Lease.window(lease, base: base, length: 4096)
+    guard sys(Call.lease, 1, lease.raw, base, 4096, WindowType.cached.rawValue).status == busy else { return false }
+    guard sys(Call.lease, 1, whole.raw, 0, 4096, 3).status == 0x03, sys(Call.lease, 1, whole.raw, 4096, 4096, 0).status == 0x03 else { return false }
+    let cached = try Windows.divide(whole, offset: 0, length: 4096, type: .cached)
+    guard sys(Call.vmMap, Process.own, whole.raw, 0, 4096, 0, Prot.read).status == busy else { return false }
+    let here = try Windows.map(cached, length: 4096, writable: false)
+    let first = load8(here + at)
+    var word: UInt64 = 0, i: UInt64 = 0
+    while i < 4 { word |= load8(here + at + 1 + i) << (i * 8); i += 1 }
+    guard UInt64(mmioRead32(here + at + 1)) == word else { return false }                   // unaligned
+    // Mapped, it can have a child of its own type alone.
+    guard sys(Call.lease, 1, cached.raw, 0, 4096, WindowType.writeCombine.rawValue).status == busy else { return false }
+    let child = try Windows.divide(cached, offset: 0, length: 4096, type: .cached)
+    // Its parent's parent ends, and it with them: its pages can then be a window of another type.
+    try Lease.destroy(whole)
+    guard (try? Windows.map(cached, length: 4096)) == nil, (try? Windows.map(child, length: 4096)) == nil, sys(Call.vmProtect, Process.own, here, 4096, Prot.read).status != 0 else { return false }
+    let combined = try Lease.window(lease, base: base, length: 4096, type: .writeCombine)
+    let again = try Windows.map(combined, length: 4096, writable: false)
+    guard load8(again + at) == first else { return false }
+    try Lease.destroy(combined)
+    return true
+}
+
+/// A window's page is no buffer: a call that would read it, one that would write it and a wait on a word of it are refused, as an address with
+/// nothing mapped is, and the registers are what they were.
+func windowIsNoBuffer(_ registers: UInt64) -> Bool {
+    guard let mine = malloc(64) else { return false }
+    defer { free(mine) }
+    let here = UInt64(UInt(bitPattern: mine)), invalid: UInt64 = 0x03
+    store64(here, 0x5a5a)
+    let was = mmioRead32(registers + 4)
+    let reads = sys(Call.debug, 6, Process.own, registers, here, 1).status == invalid && sys(Call.logWrite, registers, 8).status == invalid
+    let writes = sys(Call.debug, 6, Process.own, here, registers, 1).status == invalid
+    let waits = sys(Call.addrWait, registers, 0, 1).status == invalid
+    return reads && writes && waits && load64(here) == 0x5a5a && mmioRead32(registers + 4) == was
+}
+
 /// mem_create's contiguous flag through a Stream: a run is zeroed, aligned and consecutive by the addresses ATTACH lists; one the pool cannot hold is
 /// `noMemory`, a bad alignment or no pages `invalid`, a stream without MANAGE `noRights`. A run goes back to the pool when it is let go.
 func contiguousMemory(_ stream: borrowing Handle) throws(Status) -> Bool {
@@ -136,6 +183,57 @@ func contiguousMemory(_ stream: borrowing Handle) throws(Status) -> Bool {
         guard r.status == 0, sys(Call.capClose, r.r1).status == 0 else { return false }
         round += 1
     }
+    return true
+}
+
+/// mem_create's uncached flag, alone and with the contiguous one: the pages are zero, take what is written, and are the stream's to attach; a buffer
+/// there is refused, and so is the flag without MANAGE on a stream, or with another kind's.
+func uncachedMemory(_ stream: borrowing Handle) throws(Status) -> Bool {
+    guard let list = malloc(64) else { return false }
+    defer { free(list) }
+    let flag: UInt64 = 1 << 5, addresses = unsafe list.assumingMemoryBound(to: UInt64.self)
+    for bad in [flag | 2, flag | 4, flag | 8] as [UInt64] { guard sys(Call.memCreate, 1, bad, 0, 0, stream.raw, 0).status == 3 else { return false } }
+    guard sys(Call.memCreate, 1, flag, 0, 0, 0, 0).status == 1, sys(Call.memCreate, 0, flag, 0, 0, stream.raw, 0).status == 3 else { return false }
+    var round = 0
+    while round < 2 {
+        let memory = round == 0 ? try Memory.uncached(pages: 3, stream: stream) : try Memory.contiguous(pages: 3, uncached: true, stream: stream)
+        guard sys(Call.capInfo, memory.raw).r3 == 3 | (round == 0 ? 8 : 12) << 60 else { return false }
+        let at = try Memory.map(memory, length: 3 * 4096, Prot.read | Prot.write)
+        var k: UInt64 = 0
+        while k < 3 * 4096 { if load64(at + k) != 0 { return false }; store64(at + k, ~k); k += 8 }
+        k = 0
+        while k < 3 * 4096 { if load64(at + k) != ~k { return false }; k += 8 }
+        guard sys(Call.logWrite, at, 8).status == 3 else { return false }
+        guard try Stream.attach(stream, memory, length: 3 * 4096, addresses: addresses) == 3 else { return false }
+        try Memory.unmap(at, length: 3 * 4096)
+        try Stream.detach(stream, memory, length: 3 * 4096)
+        round += 1
+    }
+    return true
+}
+
+/// REACH: a stream that addresses 64 MiB of RAM, the ones `near` is in, at an offset. Contiguous memory for it comes from there and is attached at the
+/// device's addresses; a memory from the pool, elsewhere, is refused; the reach narrows, and not while something is attached.
+func reachChecked(_ lease: borrowing Handle, near: UInt64, pool: borrowing Handle, poolAt: UInt64) throws(Status) -> Bool {
+    let size: UInt64 = 64 << 20, base = near & ~(size - 1), device: UInt64 = 0x1000_0000
+    if poolAt >= base, poolAt < base + size { return true }                                   // nothing outside to try with
+    guard let list = malloc(64) else { return false }
+    defer { free(list) }
+    let addresses = unsafe list.assumingMemoryBound(to: UInt64.self), invalid: UInt64 = 0x03
+    let stream = try Stream.make(lease, requester: 0)
+    func reach(_ b: UInt64, _ n: UInt64, _ d: UInt64) -> UInt64 { sys(Call.lease, LeaseOp.reach, stream.raw, b, n, d).status }
+    guard reach(base + 1, size, device) == invalid, reach(base, 0, device) == invalid else { return false }
+    try Stream.reach(stream, base: base, length: size, deviceBase: device)
+    guard reach(base, 2 * size, device) == invalid, reach(base, size, 0) == invalid else { return false }          // wider, and at another offset
+    guard (try? Stream.attach(stream, pool, length: 4096, addresses: addresses)) == nil else { return false }
+    let mine = try Memory.contiguous(pages: 4, stream: stream)
+    guard try Stream.attach(stream, mine, length: 4 * 4096, addresses: addresses) == 4 else { return false }
+    let first = unsafe addresses[0]
+    guard first >= device, first + 4 * 4096 <= device + size, unsafe addresses[3] == first + 3 * 4096 else { return false }
+    guard reach(base, size / 2, device) == 0x0a else { return false }                         // busy
+    try Stream.detach(stream, mine, length: 4 * 4096)
+    guard reach(base, size / 2, device) == 0 else { return false }
+    try Lease.destroy(stream)
     return true
 }
 
@@ -332,6 +430,19 @@ func run() throws(Status) -> UInt64 {
     Log.write("athanor: hwprobe: edu moved 64 bytes through a Stream to its buffer and back\n")
 #endif
     guard try contiguousMemory(stream) else { return 18 }
+    guard try uncachedMemory(stream) else { return 0x34 }
+    do {
+        guard let list = malloc(64) else { return 0x35 }
+        defer { free(list) }
+        let addresses = unsafe list.assumingMemoryBound(to: UInt64.self)
+        let plain = try Memory.create(pages: 1), pool = try Memory.contiguous(pages: 1, stream: stream)
+        try Stream.attach(stream, plain, length: 4096, addresses: addresses)
+        try Stream.attach(stream, pool, length: 4096, addresses: addresses + 1)
+        guard try unsafe reachChecked(lease, near: addresses[0], pool: pool, poolAt: addresses[1]) else { return 0x35 }
+        try Stream.detach(stream, plain, length: 4096); try Stream.detach(stream, pool, length: 4096)
+    }
+    Log.write("athanor: hwprobe: a stream's reach: device addresses at its offset, memory made inside it, a page outside refused\n")
+    Log.write("athanor: hwprobe: uncached memory: zeroed, kept what was written, attached, and refused as a call's buffer\n")
     Log.write("athanor: hwprobe: contiguous memory: 5 aligned pages in one zeroed run, refused what the pool has not, and the run made again once let go\n")
     // STEER: the wired line moved to the next core, where its interrupt is then taken. An event taken before the move (a level interrupt
     // delivered once more) is acknowledged and waited past: edu's cause stays raised, so the next delivery follows the new route.
@@ -463,6 +574,10 @@ func run() throws(Status) -> UInt64 {
     guard sys(Call.lease, 14, one.raw, edu.messageRequester, 0, 1, 0).status == 0x1a else { return 49 }                   // limit
     guard sys(Call.lease, 9, one.raw, 1).status == 0, (try? Line.info(bound.line)) == nil, try Lease.state(lease).vectors == rootHas else { return 50 }
     Log.write("athanor: hwprobe: a lease derived with one vector bound one line, was refused a second, and gave the vector back when it ended\n")
+    guard try windowTypes(lease) else { return 0x33 }
+    Log.write("athanor: hwprobe: a window took a memory type and was divided, another type over it was refused, and its parts ended with it\n")
+    guard windowIsNoBuffer(regs) else { return 52 }
+    Log.write("athanor: hwprobe: a call given a window's address as its buffer was refused, reading and writing, and a wait on it too\n")
     guard try destroyedWindowFaults(lease, bar0: bar0, id: id) else { return 43 }
     Log.write("athanor: hwprobe: a mapped window was destroyed, and a touch of its page then faulted to the fault endpoint\n")
     mmioWrite32(found + msiAt, mmioRead32(found + msiAt) & ~0x1_0000)                         // MSI off (it outlives a warm boot), INTx back on for the wired line

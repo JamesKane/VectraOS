@@ -19,6 +19,7 @@ A driver holds no lease. When it starts, the manager hands it, in its startup bl
   A Window over the function's 4 KiB of configuration space. Memory decoding is on; bus mastering is the driver's to turn on.
 : BARs
   A Window over each memory BAR, as the manager sized it with decoding off; the driver does not size or place a BAR.
+  It may divide it (sys-hardware(2), `Windows.divide`), into parts with another memory type or for a client to map; a BAR that was mapped can only be divided into parts of its own type.
 : stream
   The function's Stream, for the memory its device reaches (DMA).
 : line
@@ -50,7 +51,7 @@ A driver opens a function as `DeviceResources` of the driver host's library (mod
   The function's Line: the message's, else its pin's, turned on. It is `busy` if another program holds the pin.
   `InterruptThread` serves it on a thread of its own, and `InterruptPort` waits for it on the caller's.
 
-`confined()` checks that a driver reaches nothing else: the root lease is refused it, a window is no lease to mint from, and no window maps a page past its own.
+`confined()` checks that a driver reaches nothing else: the root lease is refused it, the configuration window is nothing to mint from, and no window maps a page past its own or divides into one.
 A `framebuffer` grant is a Window over the boot framebuffer with its size, stride and pixel format.
 
 When the driver's domain ends the manager ends the grant: each function's bus mastering and message interrupts are turned off and INTx masked, then the lease is severed, which destroys every window, line and stream made from it and unmaps them wherever they are mapped.

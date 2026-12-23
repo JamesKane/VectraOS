@@ -16,7 +16,12 @@ lease(op, a1, a2, a3, a4, a5) -> ...
 One call serves all the hardware.
 A Lease is authority over a range of the machine; the others are made from it.
 Operation 0 ROOT returns the root lease and the RSDP address (the caller's domain needs HARDWARE).
-Operation 1 WINDOW(lease, base, length) returns a Window over pages that are not memory; mapping it maps device memory.
+Operation 1 WINDOW(parent, base, length, type) returns a Window over pages that are not memory, with a memory type that all its mappings have: 0 Device, 1 WriteCombine, 2 Cached.
+The parent is a Lease (the handle needs MANAGE), or a Window (DESTROY, so its holder's), which is divided so; `base` is an offset into it, and a lease begins at address 0.
+A window over a page of a live window of another type is `ATH_BUSY`, with one exception: its own parent, if that was never mapped, and mapping the parent is `ATH_BUSY` from then on, so it stands in no other window's way.
+A window made of another ends when that ends, at any depth.
+A mapping is never executable.
+The kernel does not touch a window's pages: a call given an address in one as a buffer, or as the word of `addr_wait` (ath-addr(2)), answers `ATH_INVALID`, as for an address with nothing mapped.
 A window never reaches a PCI bus the firmware's ECAM does not decode: for each base in the MCFG, which the loader reads, its configuration space runs from the base to the end of the highest bus any allocation at that base decodes, and a window that touches it must touch only buses an allocation at that base decodes (a configuration read of another may never complete, and stall the CPU that makes it).
 A window on memory, or on such a bus, is `ATH_NO_RIGHTS`.
 Operation 2 LINE(lease, number, flags) returns a Line, one wired interrupt of the controller (flag bit 0 level, bit 1 active low), or `ATH_BUSY` if another holds it; a Wait_Set watches it (bit 0), and the kernel masks it as it takes it.
@@ -41,6 +46,9 @@ Operation 3 ACK(line, bits) clears those bits of the event (0 clears all of the 
 Operation 4 INFO(line) returns the time of the last interrupt, how many came, and a word: the number or requester id in bits 0 to 31, the core that took the last interrupt in bits 32 to 39, bit 40 set for a message line and its vector count in bits 48 to 55.
 Operation 5 STREAM(lease, requester id) returns a PCI function's DMA identity.
 Operation 6 ATTACH(stream, memory, offset, length, buffer) pins pages (at most 512) and writes each one's device address to the buffer; operation 7 DETACH undoes it.
+Operation 20 REACH(stream, base, length, device base) says what RAM the device can address, for one that does not reach all of it or finds it elsewhere (the stream needs MANAGE): the pages at `base`, the first of them at the device's own address `device base`.
+ATTACH then writes the device's addresses, and answers `ATH_INVALID` for a page outside; contiguous memory made for the stream (ath-mem(2)) comes from inside.
+A reach only narrows: one that is not inside the reach set before, or that has another difference between the two bases, is `ATH_INVALID`; while pages are attached it is `ATH_BUSY`.
 On resizable memory the range must lie within the current size, and while any of its pages are attached the memory cannot shrink.
 A page of paged memory must be there: a hole, which is its pager's to fill, is `ATH_INVALID`, and nothing is attached.
 Operation 8 PLATFORM(lease, what) returns the boot framebuffer (what 0).
@@ -59,7 +67,7 @@ The budget also bounds what a lease takes of arm64's ITS events and devices, eac
 
 Operation 15 DESTROY(handle) ends one Window, Line or Stream before its lease ends (the handle needs DESTROY; any other kind is `ATH_INVALID`).
 Every handle to the object, in every domain, then answers `ATH_REVOKED`; a line's interrupt is released, so it can be bound again, and a stream's pins are dropped.
-A window is unmapped from every domain that mapped it, on every core, before the call returns, so a later touch of those pages is a page fault; a map of the window that races the call answers `ATH_REVOKED` and leaves nothing mapped.
+A window is unmapped from every domain that mapped it, on every core, before the call returns, so a later touch of those pages is a page fault; a map of the window that races the call answers `ATH_REVOKED` and leaves nothing mapped; the windows made of it end too.
 A window, and a lease, also end when the domain that made them ends: a lease ending so is severed as END with GONE severs it.
 
 A lease ends in order.

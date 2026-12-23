@@ -81,9 +81,15 @@ extension Crucible {
         return t + ((va >> 12) & 0x1ff) * 8
     }
 
+    /// A page the kernel keeps off, a window's or uncached RAM's, in a bit the walker ignores: `translate` says so.
+    private static let windowBit: UInt64 = 1 << 55
     private static func descriptor(_ pa: UInt64, _ access: Access) -> UInt64 {
         let ap: UInt64 = access.canWrite ? 1 << 6 : 3 << 6                   // EL0 read/write, or read-only for both
-        if access.isDevice { return pa | 3 | ap | (2 << 8) | (1 << 10) | (1 << 11) | (1 << 53) | (1 << 54) }     // attr 0 (Device-nGnRnE), outer-shareable, never executable
+        if access.isDevice {                                                    // never executable: attr 0 Device-nGnRnE, 2 Normal non-cacheable, 1 Normal write-back
+            let type: UInt64 = access.windowType == Access.cachedWindow ? 1 << 2 | 3 << 8 : access.windowType == Access.writeCombine ? 2 << 2 | 2 << 8 : 2 << 8
+            return pa | 3 | ap | type | (1 << 10) | (1 << 11) | (1 << 53) | (1 << 54) | windowBit
+        }
+        if access.isUncachedMemory { return pa | 3 | (2 << 2) | ap | (2 << 8) | (1 << 10) | (1 << 11) | (1 << 53) | (1 << 54) | windowBit }
         return pa | 3 | (1 << 2) | ap | (3 << 8) | (1 << 10) | (1 << 11) | (1 << 53) | (access.canExec ? 0 : 1 << 54)   // normal, inner-shareable, AF, nG, never PXN-executable, UXN unless exec
     }
 
@@ -127,7 +133,7 @@ extension Crucible {
         guard let s = slot(root, va & ~4095, create: false, frame: { nil }) else { return nil }
         let e = readWord(s)
         guard e & 3 == 3 else { return nil }
-        let bits: UInt8 = 1 | (e & (1 << 7) == 0 ? 2 : 0) | (e & (1 << 54) == 0 ? 4 : 0)
+        let bits: UInt8 = 1 | (e & (1 << 7) == 0 ? 2 : 0) | (e & (1 << 54) == 0 ? 4 : 0) | (e & windowBit != 0 ? 8 : 0)
         return ((e & addressMask) + (va & 4095), Access(bits: bits))
     }
 
@@ -249,6 +255,7 @@ extension Crucible {
         if c >> 14 & 3 != 3 { unsafe codeAliases = true }
         if c & 15 < 4 || c >> 16 & 15 < 4 { unsafe codeShortLines = true }
     }
+    static func dropCached(_ physical: UInt64) { arch_dc_cvac(physical, 4096); arch_dc_ivac(physical, 4096) }
     static func cleanCode(_ physical: UInt64) {
         if unsafe codeCleans { arch_clean_code(physical, physical + 4096, unsafe codeShortLines ? 4 : 64) }
     }

@@ -32,6 +32,16 @@ struct Access: Equatable {
     /// Device memory (a window's): never cached, never executable. Not a user's choice: only a window's mapping carries it.
     static let device = Access(bits: 8)
     var isDevice: Bool { bits & 8 != 0 }
+    /// A window's memory type, in bits 4 and 5 of its mappings' access: 0 Device, 1 WriteCombine (written in any order and together, never cached),
+    /// 2 Cached.
+    static let writeCombine: UInt64 = 1, cachedWindow: UInt64 = 2
+    static func window(type: UInt64) -> Access { Access(bits: 8 | UInt8(truncatingIfNeeded: type) << 4) }
+    var windowType: UInt64 { UInt64(bits >> 4 & 3) }
+    /// Uncached RAM (`MemoryObject.flagUncached`): the same bits with no `device`, for a frame is behind it.
+    static let uncached = Access(bits: 16)
+    var isUncachedMemory: Bool { bits & 0x18 == 16 }
+    /// Whether the kernel may read and write the page through its direct map, which is cached.
+    var isKernels: Bool { bits & 0x38 == 0 }
     static let none = Access(bits: 0)
     var canRead: Bool { bits & 1 != 0 }
     var canWrite: Bool { bits & 2 != 0 }
@@ -54,6 +64,7 @@ protocol CrucibleTranslation {
     static func unmap(_ root: UInt64, _ va: UInt64) -> UInt64?
     /// Changes one mapped page's access. `false` when it is not mapped.
     static func protect(_ root: UInt64, _ va: UInt64, _ access: Access) -> Bool
+    /// The page at `va` and what it allows, `Access.device` with it for one the kernel keeps off: a window's, or uncached RAM.
     static func translate(_ root: UInt64, _ va: UInt64) -> (pa: UInt64, access: Access)?
     /// 0 when a page is mapped at `va`; else the size of the aligned piece of address space around it that has none (a page, or all that a
     /// table which is not there would cover). What walks a range asks it, so that the walk is of the tables that exist, not of the range.
@@ -100,6 +111,9 @@ protocol CrucibleCpu {
     /// from; `syncCode`, once after any number of those, has every core forget the instructions it holds: those of the page `only`, the one that
     /// was cleaned, or all (0). It is done on every core when `syncCode` returns, and only then may a page be made executable.
     static func cleanCode(_ physical: UInt64)
+    /// Everything written to one page is in memory, and no cache on the way to a device holds a line of it (nothing to do where devices see the
+    /// caches).
+    static func dropCached(_ physical: UInt64)
     static func syncCode(only: UInt64)
     /// The user-readable clock (support page): ticks a second and which counter it is (abi.h ATH_COUNTER_*).
     static var counterHz: UInt64 { get }

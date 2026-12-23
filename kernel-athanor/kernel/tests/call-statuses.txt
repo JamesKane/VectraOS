@@ -7,7 +7,7 @@
 3 cap_copy: ok bad_handle no_rights invalid no_memory revoked limit
 4 cap_info: ok bad_handle revoked
 5 mem_create: ok bad_handle no_rights invalid no_memory revoked limit
-6 vm_map: ok bad_handle no_rights invalid no_memory revoked limit
+6 vm_map: ok bad_handle no_rights invalid no_memory busy revoked limit
 7 vm_unmap: ok bad_handle no_rights invalid no_memory revoked limit
 8 vm_protect: ok bad_handle no_rights invalid no_memory revoked limit
 9 sched_create: ok invalid no_memory unsupported

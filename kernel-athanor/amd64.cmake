@@ -174,6 +174,10 @@ if(ATHANOR_QEMU)
                    "^athanor: hwprobe: edu.s MSI, masked in the device, raised nothing, and unmasked was taken once$"
                    "^athanor: hwprobe: a line, a window and a stream were each destroyed alone, and the line.s interrupt bound again$"
                    "^athanor: hwprobe: a lease derived with one vector bound one line, was refused a second, and gave the vector back when it ended$"
+                   "^athanor: hwprobe: a window took a memory type and was divided, another type over it was refused, and its parts ended with it$"
+                   "^athanor: hwprobe: a stream's reach: device addresses at its offset, memory made inside it, a page outside refused$"
+                   "^athanor: hwprobe: uncached memory: zeroed, kept what was written, attached, and refused as a call's buffer$"
+                   "^athanor: hwprobe: a call given a window's address as its buffer was refused, reading and writing, and a wait on it too$"
                    "^athanor: hwprobe: a mapped window was destroyed, and a touch of its page then faulted to the fault endpoint$"
                    "^athanor: hwprobe: the lease ended in order: quiescing, then severed, its line and stream revoked$"
                    "^athanor: hwprobe: the firmware tables, PCI configuration and a device's registers through leased windows$"
@@ -296,13 +300,13 @@ if(ATHANOR_QEMU)
   set_tests_properties(athanor-uefi-boot-below-baseline PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_CPU=Westmere;ATHANOR_BOOT_SECONDS=60")
   # Reboot: the launcher ends its services and asks firmware to reset through a Trap; QEMU (-no-reboot) must then end by itself.
   add_test(NAME athanor-uefi-boot-reboot
-           COMMAND ${_boot} ${ATHANOR_REBOOT_ESP} ${CROI_EDK2_DIR} 4 "^athanor: launcher: rebooting$")
-  set_tests_properties(athanor-uefi-boot-reboot PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_EXPECT_EXIT=1;ATHANOR_BOOT_SECONDS=60")
+           COMMAND ${_boot} ${ATHANOR_REBOOT_ESP} ${CROI_EDK2_DIR} 4 "^athanor: desktop-test: [0-9]+ of [0-9]+ checks passed, [0-9]+ skipped: no keys or pointer$" "athanor: launcher: rebooting$")
+  set_tests_properties(athanor-uefi-boot-reboot PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_EXPECT_EXIT=1;ATHANOR_NO_INPUT=1;ATHANOR_SCREEN=1920x1080;ATHANOR_BOOT_SECONDS=150")
   # A machine without QEMU's devices, as the boards are (booted from NVMe; no edu, no virtio disk, input or console): each probe of a device says
   # it skipped, the NVMe disks are read-only and hold what they held, and the reboot image still reaches the launcher's reboot.
   add_test(NAME athanor-uefi-boot-novirtio
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-novirtio.sh ${ATHANOR_REBOOT_ESP} ${CROI_EDK2_DIR} 4 ${VX})
-  set_tests_properties(athanor-uefi-boot-novirtio PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=60")
+  set_tests_properties(athanor-uefi-boot-novirtio PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=150")
   # Node's bulk ring (D103, design 02): ringtest, run through the cpu link, serves a tree on a thread and moves bytes through queue pairs.
   add_test(NAME athanor-uefi-boot-ring
            COMMAND ${_boot} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "^athanor: ringtest: all [0-9]+ checks passed$")

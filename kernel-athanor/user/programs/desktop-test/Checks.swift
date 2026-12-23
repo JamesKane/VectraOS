@@ -10,6 +10,7 @@ import Sys
 func waitFor(_ ring: inout InputConsumer, _ doorbell: Bell, seconds: Int64,
            _ want: (InputEvent) -> Bool) -> Bool
 {
+  guard hasInput else { return false }
   let deadline = Clock.monotonic() + seconds * 1_000_000_000
   while Clock.monotonic() < deadline {
     while let e = ring.pop() {
@@ -68,6 +69,7 @@ func frameChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
   }
   func rect() -> [Int] { mine()?.rect ?? [] }
   func move(_ x: Int, _ y: Int) -> Bool {
+    guard hasInput else { return false }
     let p = statusNumbers(ns, "pointer")
     guard p.count == 2 else { return false }
     print("qemu: mouse_move \(x - p[0]) \(y - p[1])")
@@ -121,27 +123,28 @@ func frameChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
         "the shadow is darker next to the frame than farther from it")
 
   // A press in the client's own corner reaches the client, and resizes nothing.
-  check(move(298, 218), "the pointer goes to the content's last pixel")
+  checkInput(move(298, 218), "the pointer goes to the content's last pixel")
   print("qemu: mouse_button 1")
   let pressed = waitFor(&ring, doorbell, seconds: 20) { $0.kind == .buttonDown }
   print("qemu: mouse_button 0")
   _ = waitFor(&ring, doorbell, seconds: 20) { $0.kind == .buttonUp }
-  check(pressed && rect() == [100, 100, 200, 120], "a press in the client's corner is the client's")
+  checkInput(pressed && rect() == [100, 100, 200, 120], "a press in the client's corner is the client's")
 
   // A drag on an edge resizes: the right edge wider, the left one wider and moving the content's corner.
-  check(drag(302, 160, to: 342, 160) && until { rect() == [100, 100, 240, 120] }, "a drag on the right edge resizes")
-  check(drag(97, 160, to: 87, 160) && until { rect() == [90, 100, 250, 120] }, "a drag on the left edge resizes and moves it")
-  check(drag(150, 97, to: 150, 87) && until { rect() == [90, 90, 250, 130] }, "a drag on the top edge resizes")
-  check(drag(200, 223, to: 200, 233) && until { rect() == [90, 90, 250, 140] }, "a drag on the bottom edge resizes")
+  checkInput(drag(302, 160, to: 342, 160) && until { rect() == [100, 100, 240, 120] }, "a drag on the right edge resizes")
+  checkInput(drag(97, 160, to: 87, 160) && until { rect() == [90, 100, 250, 120] }, "a drag on the left edge resizes and moves it")
+  checkInput(drag(150, 97, to: 150, 87) && until { rect() == [90, 90, 250, 130] }, "a drag on the top edge resizes")
+  checkInput(drag(200, 223, to: 200, 233) && until { rect() == [90, 90, 250, 140] }, "a drag on the bottom edge resizes")
 
   // Not resizable: the same drag does nothing.
   check((try? window.setLimits(flags: 1, minWidth: 0, minHeight: 0)) != nil, "it says it is not resizable")
-  check(move(100, 100), "the pointer moves aside")
-  check(drag(342, 160, to: 380, 160), "the edge is dragged")
-  check(rect() == [90, 90, 250, 140], "a window that is not resizable keeps its size")
+  checkInput(move(100, 100), "the pointer moves aside")
+  checkInput(drag(342, 160, to: 380, 160), "the edge is dragged")
+  checkInput(rect() == [90, 90, 250, 140], "a window that is not resizable keeps its size")
   check((try? window.setLimits(flags: 0, minWidth: 0, minHeight: 0)) != nil, "and resizable again")
 
   // Zoom leaves a panel's corner: a panel at the screen's top right, 150 by 300; the window zoomed lies left of it.
+  let unzoomed = rect()
   if let opened = try? compositor.open(title: "panel", width: 150, height: 300) {
     var bar = windowClient(opened)
     check((try? bar.setPanel(true)) != nil && (try? bar.place(x: Int32(screen.0 - 158), y: 8)) != nil,
@@ -150,7 +153,7 @@ func frameChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
     let z = rect()
     check(z.count == 4 && z[0] + z[2] + 5 <= screen.0 - 158 && z[1] > 25 && z[1] < 35 && z[1] + z[3] + 5 == screen.1,
           "zoomed, its frame is left of the panel and fills the screen's height")
-    check((try? windows.zoom(id: me.id)) != nil && until { rect() == [90, 90, 250, 140] }, "zoomed again, it is back")
+    check((try? windows.zoom(id: me.id)) != nil && until { rect() == unzoomed }, "zoomed again, it is back")
     _ = consume bar
   } else {
     check(false, "a panel opens")
@@ -306,13 +309,13 @@ func floodChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
   // The pointer, moved a few times while the flood goes on, is where it was moved to each time.
   var followed = 0
   let targets = [(300, 300), (320, 310), (340, 320), (360, 330), (380, 340), (300, 300)]
-  for (x, y) in targets {
+  for (x, y) in targets where hasInput {
     let at = pointerNow()
     guard at.count == 2 else { break }
     print("qemu: mouse_move \(x - at[0]) \(y - at[1])")
     if until({ pointerNow() == [x, y] }) { followed += 1 }
   }
-  check(followed == targets.count, "the pointer follows the moves made while a mailbox window floods presents")
+  checkInput(followed == targets.count, "the pointer follows the moves made while a mailbox window floods presents")
   // Another client's call is answered: the list holds the flooding window.
   let list = ns.readText("/svc/windows/list") ?? ""
   check(holds(list, " flood\n"), "another client's call is answered while a mailbox window floods presents")
@@ -443,6 +446,7 @@ func keyboardRepeatChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: 
   if idle.prefix(2) != [500, 30] { sayRepeat(ns, "Radharc has not followed Settings") }
   check(idle.count == 3 && idle[0] == 500 && idle[1] == 30, "Radharc says the default repeat: 500 ms, 30 a second")
   check(!waitFor(&ring, bell, seconds: 2) { $0.kind == .keyDown } && keyboard().last == idle.last, "with no key held nothing repeats")
+  guard hasInput, hasVolume else { return skip(18) }
   let held = holdKey("a", &ring, bell)
   check(held.released && held.press?.code == 0x04, "a held key goes down once and comes up")
   check(!held.repeats.isEmpty && held.repeats.allSatisfy { $0.code == 0x04 && $0.character == 0x61 }
@@ -509,6 +513,7 @@ func keyboardRepeatChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: 
 
 /// The data volume (`\/data`) under Settings: a setting stored comes back, from the volume's attributes, and a watch on the folder hears of it.
 func storeChecks(_ ns: Namespace) {
+  guard hasVolume else { return skip(5) }
   check(Settings.set(Settings.repeatDelay, .int(300), ns), "a setting is stored on /data")
   var back = false
   if case .int(300) = Settings.value(Settings.repeatDelay, ns) { back = true }
@@ -569,7 +574,7 @@ func pointerChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: Bell) {
   let pointer = statusNumbers(ns, "pointer")
   check(pointer.count == 2, "Radharc's status says where the pointer is")
   var over: InputEvent? = nil
-  if pointer.count == 2 {
+  if pointer.count == 2, hasInput {
     print("qemu: mouse_move \(150 - pointer[0]) \(160 - pointer[1])")
     _ = waitFor(&ring, bell, seconds: 20) { e in
       guard e.kind == .pointerAbsolute else { return false }
@@ -577,9 +582,9 @@ func pointerChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: Bell) {
       return e.x == 50 && e.y == 60
     }
   }
-  check(over.map { $0.x == 50 && $0.y == 60 } == true, "the pointer over the window comes to it, in its content's coordinates")
+  checkInput(over.map { $0.x == 50 && $0.y == 60 } == true, "the pointer over the window comes to it, in its content's coordinates")
   let after = ns.readText("/svc/windows/status") ?? ""
-  check(holds(after, "\nkeys ") && !holds(after, "\nkeys 0 "), "Radharc counts the keys it routed")
+  checkInput(holds(after, "\nkeys ") && !holds(after, "\nkeys 0 "), "Radharc counts the keys it routed")
 }
 
 /// Polls `done` until it holds, for up to ten seconds.
@@ -600,6 +605,7 @@ func dimmed(_ rgb: UInt32) -> String {
 
 /// The pointer moved to (x, y) and clicked, once the question has been up long enough for a click to land.
 func click(_ ns: Namespace, _ x: Int, _ y: Int) -> Bool {
+  guard hasInput else { return false }
   sleep(until: Clock.monotonic() + 700_000_000)
   let p = statusNumbers(ns, "pointer")
   guard p.count == 2 else { return false }
@@ -633,6 +639,7 @@ func promptChecks(_ ns: Namespace, screen: (width: Int, height: Int), _ ring: in
   }
   func numbers(_ word: String) -> [Int] { statusNumbers(ns, word) }
   func queued(_ n: Int) -> Bool { until { numbers("prompts").first == n } }
+  guard hasInput, hasVolume else { return promptShown(ns, layout("ask=confirm thing=desktop-test\n"), queued) }
 
   let confirm = "ask=confirm thing=desktop-test\n"
   guard let cl = layout(confirm), var asking = try? ns.open("/svc/windows/prompt") else {
@@ -725,6 +732,29 @@ func promptChecks(_ ns: Namespace, screen: (width: Int, height: Int), _ ring: in
   _ = consume c
 }
 
+/// What the prompt shows with nobody to answer it: a question is up over the dimmed desk, and each goes when its asker lets it go.
+func promptShown(_ ns: Namespace, _ question: PromptLayout?, _ queued: (Int) -> Bool) {
+  skip(14)
+  // (The scale's checks read whole frames through it: without a grant, opening it would wait for an answer.)
+  if hasVolume { _ = Grants.record("desktop-test", "capture", true, ns) }
+  let confirm = "ask=confirm thing=desktop-test\n"
+  guard let question, var older = try? ns.open("/svc/windows/prompt"), var newer = try? ns.open("/svc/windows/prompt") else {
+    return check(false, "a client granted it opens /svc/windows/prompt")
+  }
+  check((try? older.writeText(confirm)) != nil && queued(1), "a question asked is up")
+  let (px, py) = center(question.panel)
+  check(pixel(ns, px, py, is: "000000"), "the prompt is black to pixel")
+  check(until { pixel(ns, 20, 20, is: dimmed(0x3F_5868)) }, "the desk beneath it is dimmed, once it is drawn")
+  check(question.panel.contains(150, 180) || pixel(ns, 150, 180, is: dimmed(0x33_6699)), "and the window too")
+  check((try? newer.writeText("ask=confirm thing=second\n")) != nil && queued(2), "questions queue")
+  _ = consume older
+  check(queued(1), "one closed is withdrawn")
+  _ = consume newer
+  _ = queued(0)
+  let asked = statusNumbers(ns, "prompts")
+  check(asked.count == 3 && asked[1] == 2, "status counts the questions asked")
+}
+
 /// The clipboard: snarf's text and clip/new's entries committed when their channels close, read back by the focused window that has had a
 /// key; refused once focus leaves, and when it comes back until a key.
 func clipboardChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: Bell) {
@@ -749,11 +779,11 @@ func clipboardChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: Bell)
   }
   let commitsBefore = numbers("clip").first ?? 0
   check(put("/svc/windows/snarf", "copied text") && commits(commitsBefore + 1), "a write of snarf is committed on close")
-  check(slurp("/svc/windows/snarf").map { holds($0, "copied text") } == true, "the focused window, given a key, reads snarf")
+  checkInput(slurp("/svc/windows/snarf").map { holds($0, "copied text") } == true, "the focused window, given a key, reads snarf")
   let entry = "type=text/plain;charset=utf-8 length=4\nnew!type=image/x-test length=3\nabc"
   check(put("/svc/windows/clip/new", entry) && commits(commitsBefore + 2), "an entry written on clip/new is committed")
-  check(named(names(), ["new", "text.plain", "image.x-test"]), "clip lists the entry's representations")
-  check(slurp("/svc/windows/clip/image.x-test").map { holds($0, "abc") } == true
+  checkInput(named(names(), ["new", "text.plain", "image.x-test"]), "clip lists the entry's representations")
+  checkInput(slurp("/svc/windows/clip/image.x-test").map { holds($0, "abc") } == true
     && slurp("/svc/windows/snarf").map { holds($0, "new!") } == true, "they read back, snarf the text")
   check(!put("/svc/windows/clip/new", "type=nothing length=1\n") && numbers("clip").first == commitsBefore + 2,
         "an entry not well formed is refused")
@@ -772,7 +802,7 @@ func clipboardChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: Bell)
     check((try? windows.top(id: mine)) != nil && slurp("/svc/windows/snarf") == nil, "focused again, refused until it has had input")
     print("qemu: sendkey c")
     _ = waitFor(&ring, bell, seconds: 20) { $0.kind == .keyDown }
-    check(slurp("/svc/windows/snarf").map { holds($0, "new!") } == true, "given a key, it reads again")
+    checkInput(slurp("/svc/windows/snarf").map { holds($0, "new!") } == true, "given a key, it reads again")
     check((numbers("clip").dropFirst().first ?? 0) >= 2, "status counts the reads refused")
     _ = consume windows
   } else {
@@ -930,7 +960,7 @@ func scaleChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
   var right = false, ownBorder = false, bottom = false, desk = false
   var last: Snapshot?
   var tries = 0
-  while tries < 200 {
+  while tries < 200, hasVolume {  // (the capture service's grant is on the volume)
     if let f = snapshot(ns), f.serial != last?.serial {
       right = f.at(407, 150) == want       // the outline is 1.5 device pixels at 150%: one or two pixels wide, always at the outer edge
       ownBorder = f.at(400, 150) != ink && f.at(407, 150) != ink
@@ -945,14 +975,15 @@ func scaleChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
   if !(right && ownBorder && bottom && desk), let f = last {
     Log.write("athanor: desktop-test: the frame (serial \(f.serial)) has right \(String(f.at(407, 150), radix: 16)) \(String(f.at(406, 150), radix: 16)), border \(String(f.at(400, 150), radix: 16)), bottom \(String(f.at(200, 287), radix: 16)), desk \(String(f.at(110, 20), radix: 16)), wanted outline \(outline)\n")
   }
-  check(right, "the right border's outline is at its outer edge, 8 pixels from the content")
-  check(ownBorder, "the border is the frame's")
-  check(bottom, "the bottom border's outer pixel is the outline, 8 pixels down")
+  checkVolume(right, "the right border's outline is at its outer edge, 8 pixels from the content")
+  checkVolume(ownBorder, "the border is the frame's")
+  checkVolume(bottom, "the bottom border's outer pixel is the outline, 8 pixels down")
   check(!pixel(ns, 99, 150, is: "aa4422") && !pixel(ns, 100 - 8, 150, is: "aa4422"), "the left border is the frame's")
   check(!pixel(ns, 110, 100 - 8 - 20, is: "3f5868"), "the tab is above the border")
-  check(desk, "and the desk well above the tab")
+  checkVolume(desk, "and the desk well above the tab")
   check((try? scaleCtl.writeText("scale auto\n")) != nil, "ctl gives the scale back to the output")
   check(holds(ns.readText("/svc/windows/status") ?? "", "\nscale auto\n"), "status says it is automatic")
+  _ = try? scaleCtl.writeText("scale 100\n")  // as the checks have it
   _ = consume scaleCtl
   _ = consume scaledWindow
   withExtendedLifetime(input) {}
@@ -964,8 +995,12 @@ func scaleChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
 func consoleChecks(_ ns: Namespace) {
   let status = ns.readText("/mnt/console/status") ?? ""
   check(holds(status, "grid ") && holds(status, "records "), "the system log's window serves its status")
-  let screen = ns.readText("/mnt/console/screen") ?? ""
-  check(holds(screen, "athanor") || holds(screen, "radharc") || holds(screen, "desktop-test"), "the system log shows the kernel's lines")
+  // (Its screen holds the last lines alone, which may be this test's own.)
+  func records() -> Int {
+    let line = Array((ns.readText("/mnt/console/status") ?? "").utf8).split(separator: 0x0A).first { $0.starts(with: "records ".utf8) } ?? []
+    return line.dropFirst(8).prefix { $0 >= 0x30 && $0 <= 0x39 }.reduce(0) { $0 * 10 + Int($1) - 0x30 }
+  }
+  check(until { records() >= 100 }, "the system log has read the boot's lines")
   Log.write("athanor: desktop-test: system-log probe\n")
   check(until { holds(ns.readText("/mnt/console/screen") ?? "", "system-log probe") }, "a line logged now comes to the system log")
   check(holds(ns.readText("/svc/windows/list") ?? "", "System log"), "the system log is a window of Radharc's")

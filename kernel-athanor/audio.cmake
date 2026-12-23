@@ -1,6 +1,7 @@
-# The audio boots: the sound drivers (virtio-snd(3), hda(3)) and the audio service (audio(4)) with their tests, each once over QEMU's virtio
-# sound device and once over its HD Audio controller, both on a silent backend that takes and gives frames at the device's rate. An image is
-# devmgr, what it runs and the test. Included by both arches' files after programs.cmake.
+# The audio boots: the sound drivers (virtio-snd(3), hda(3)) with their test, once over QEMU's virtio sound device and once over its HD Audio
+# controller, both on a silent backend that takes and gives frames at the device's rate. The image is devmgr, what it runs and the test. The
+# audio service (audio(4)) is in the desktop, and its test in the lock suite's boot (desktop-tests.cmake). Included by both arches' files after
+# programs.cmake.
 set(_repo ${PROJECT_SOURCE_DIR})
 set(_manifests ${CMAKE_CURRENT_LIST_DIR}/manifests-test)
 set(_report ${_repo}/user/test/native/Check.swift ${_repo}/user/test/report/Report.swift)
@@ -29,4 +30,4 @@ function(athanor_audio_boot name test)
   endif()
 endfunction()
 athanor_audio_boot(audio audio-test)
-athanor_audio_boot(mixer audio-service-test audio)
+

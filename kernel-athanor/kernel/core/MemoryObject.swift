@@ -36,21 +36,43 @@ enum MemoryObject {
         return made
     }
 
-    /// An object of `pages` pages at consecutive physical addresses, the first a multiple of 2^`alignLog2` bytes, from the contiguous pool: every
-    /// page is there now, and each frame goes back to the pool as the last holder of the object (a handle, a mapping, a stream's pin) lets go.
+    /// An object of `pages` pages at consecutive physical addresses, the first a multiple of 2^`alignLog2` bytes, from the contiguous pool, or, for a
+    /// device that does not reach all of that, from the free RAM in `reach`: every page is there now, and each frame goes back where it was as the last holder of the object (a handle, a mapping, a stream's pin) lets go.
     /// (Nothing shares a page of an object yet; a clone of this kind will have to be given its pages, not share them, or a write moves one.)
-    static func createContiguous(_ arena: UInt64, pages: UInt64, alignLog2: UInt64, owner: UInt64) -> (index: UInt64, generation: UInt64)? {
-        guard pages > 0, pages <= maxPages, let run = ContiguousPool.alloc(pages, alignLog2: alignLog2) else { return nil }
+    static func createContiguous(_ arena: UInt64, pages: UInt64, alignLog2: UInt64, owner: UInt64, flags: UInt64 = 0,
+                                 reach: (base: UInt64, end: UInt64) = (0, ~0)) -> (index: UInt64, generation: UInt64)? {
+        guard pages > 0, pages <= maxPages else { return nil }
+        let pool = ContiguousPool.base, inPool = reach.base <= pool && reach.end >= pool + ContiguousPool.frames * 4096
+        guard let run = inPool ? ContiguousPool.alloc(pages, alignLog2: alignLog2)
+                : FrameTable.take(pages, from: reach.base, to: reach.end, align: 1 << max(alignLog2, 12)) else { return nil }
         let obj = CorePages.create(height: height(for: pages))
         var p: UInt64 = 0
         while obj != 0, p < pages, CorePages.place(obj, p, CoreFrames.adopt(run + p * 4096)) { p += 1 }
         if p == pages {
-            CoreFrames.store(obj, 3, pages); CoreFrames.store(obj, 4, flagContiguous)
+            CoreFrames.store(obj, 3, pages); CoreFrames.store(obj, 4, flagContiguous | flags)
+            if flags & flagUncached != 0 { dropCached(obj, pages) }
             if let made = Arena.allocate(arena, data: pack(header: obj, pages: pages), owner: owner) { return made }
         }
         while p < pages { FrameTable.free(run + p * 4096); p += 1 }                              // those the object did not get
         if obj != 0 { CorePages.destroy(obj) }
         return nil
+    }
+
+    /// An object no mapping of which is cached: all its pages are there now, and nothing of them is left in a cache before the first mapping.
+    static func createUncached(_ arena: UInt64, pages: UInt64, owner: UInt64) -> (index: UInt64, generation: UInt64)? {
+        guard pages > 0, pages <= maxPages else { return nil }
+        let obj = CorePages.create(height: height(for: pages))
+        guard obj != 0 else { return nil }
+        var p: UInt64 = 0
+        while p < pages { guard CorePages.writable(obj, p) != 0 else { CorePages.destroy(obj); return nil }; p += 1 }
+        CoreFrames.store(obj, 3, pages); CoreFrames.store(obj, 4, flagUncached)
+        dropCached(obj, pages)
+        guard let made = Arena.allocate(arena, data: pack(header: obj, pages: pages), owner: owner) else { CorePages.destroy(obj); return nil }
+        return made
+    }
+    private static func dropCached(_ h: UInt32, _ pages: UInt64) {
+        var p: UInt64 = 0
+        while p < pages { let f = CorePages.lookup(h, p); if f != 0 { Crucible.dropCached(UInt64(f) << 12) }; p += 1 }
     }
 
     /// The object ends: no new handle resolves (part 1). Its own reference goes when the last pin does (part 2: `CoreWorld.scrub`),
@@ -60,7 +82,7 @@ enum MemoryObject {
     // Resizable and Paged objects (04 §6): header-frame words 3 size (pages now), 4 flags, 5 the stream attachments, 6 to 8 the pager
     // (endpoint index + 1, generation, badge), 9 the lock of every object's page index and size, 10 a resize in progress. The flags and the
     // pager are written before the object has a handle, and never again.
-    static let flagResizable: UInt64 = 1, flagPaged: UInt64 = 2, flagContiguous: UInt64 = 4
+    static let flagResizable: UInt64 = 1, flagPaged: UInt64 = 2, flagContiguous: UInt64 = 4, flagUncached: UInt64 = 8
     static func flags(_ h: UInt32) -> UInt64 { CoreFrames.load(h, 4) }
     /// The size as it was a moment ago, to report. Whoever acts on it compares under the object's lock instead (`inside`).
     static func size(_ h: UInt32) -> UInt64 { unsafe NativeWorld.load(word(h, 3), .acquire) }
@@ -171,5 +193,9 @@ enum MemoryObject {
     }
 
     static func hold(_ header: UInt32) { CoreFrames.addSharer(header) }
-    static func release(_ header: UInt32) { if CoreFrames.dropSharer(header) { CorePages.destroy(header) } }
+    static func release(_ header: UInt32) {
+        guard CoreFrames.dropSharer(header) else { return }
+        if flags(header) & flagUncached != 0 { dropCached(header, CoreFrames.load(header, 3)) }         // what a core read ahead through the direct map
+        CorePages.destroy(header)
+    }
 }

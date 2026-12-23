@@ -34,11 +34,11 @@ enum Wait {
     private static func get(_ w: UInt64) -> UInt64 { Crucible.readWord(unsafe table + w * 8) }
     private static func put(_ w: UInt64, _ v: UInt64) { Crucible.writeWord(unsafe table + w * 8, v) }
 
-    /// The 32-bit word at `address` in `domain`, filling the page first if it is not there yet. `nil`: nothing is mapped there.
+    /// The 32-bit word at `address` in `domain`, filling the page first if it is not there yet. `nil`: no memory is mapped there.
     private static func load(_ domain: UInt64, _ address: UInt64) -> UInt64? {
-        if Crucible.translate(Domain.root(domain), address) == nil, !Domain.fault(domain, address & ~4095, want: .read) { return nil }
-        guard let t = Crucible.translate(Domain.root(domain), address) else { return nil }
-        return Crucible.readWord(t.pa & ~7) >> ((t.pa & 4) * 8) & 0xffff_ffff
+        var word: UInt64 = 0
+        guard Domain.withPage(domain, address, want: .read, { pa in word = Crucible.readWord(pa & ~7) >> ((pa & 4) * 8) & 0xffff_ffff }) else { return nil }
+        return word
     }
 
     /// Takes `t` out of the wait table. `true` if it was there (and, given `serial`, still in that wait: Thread.waitSerial).

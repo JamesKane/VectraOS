@@ -12,7 +12,7 @@
 //                                        pages give (Manual's usageFiles)
 //
 // Programs are required from each arch's built boot image
-// (build/ARCH/bootfs.img); with none built, they aren't checked.
+// (build/ARCH/athanor-bootfs.img); with none built, they aren't checked.
 
 import HostSystem
 import Guide
@@ -89,7 +89,7 @@ func requirements() -> [Requirement] {
   }
   var images: [[String]] = []
   for arch in allArches {
-    if let data = FileManager.default.contents(atPath: "build/\(arch)/bootfs.img") {
+    if let data = FileManager.default.contents(atPath: "build/\(arch)/athanor-bootfs.img") {
       images.append(Bootfs.names(Array(data)))
     }
   }
