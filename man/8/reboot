@@ -19,7 +19,10 @@ warmboot [kernel bootfs [option ...]]
 `reboot` and `poweroff` write their name to `/svc/machine/ctl` (launcher(4)).
 `warmboot` copies a file it is given to the machine's `warm/kernel` or `warm/bootfs`, prints `warmboot: handing over`, and writes `warmboot` and the options to `ctl`.
 
-The launcher ends every service, the last started first, and none restarts; nothing waits for a service to finish, so what the services hold in memory is lost, as in a power cut, and fs(4)'s volume keeps what it last committed.
+The launcher first tells the services whose manifests have a `shutdown` line (manifest(6)), the last started first, and waits up to five seconds for each: fs(4) commits its volume, and then devmgr(8) ends the disks' and the other devices' drivers and turns bus mastering off.
+One that doesn't take its line is named in the log, and the restart goes on.
+So a file written before the command is kept, however late; what a program holds in memory and has not written is lost.
+The launcher then ends every service, the last started first, and none restarts.
 `reboot` and `poweroff` then ask firmware through a Trap for the one function, which the launcher has held since it started, and do not return when it works; devmgr(8) need not be running.
 
 `warmboot` first copies the kernel and the boot image into memory of its own and asks the kernel, through a Trap for the warm boot function, to check them. Where devmgr(8) has died or did not quiesce the devices, the warm boot is refused: one of them might still write to memory.
@@ -59,6 +62,7 @@ launcher(8), cpu(8), panic(7)
 
 A write the launcher does not take fails, and the command says so, as `warmboot: /svc/machine/warm: i/o error`.
 The launcher's lines in the log (`athanor: launcher: ...`):
+`reboot: <service> didn't take its shutdown line` (or `poweroff:`): it failed, or five seconds passed; when it is fs, the volume may lack what was written last;
 `no hardware lease (status N)` or `no trap (status N)`: it could not reach firmware, and nothing was stopped;
 `firmware refused (status N)`: firmware said no after the services had ended;
 `warm boot refused (status N)`: the kernel said no, with the status the call returned (3 invalid, 5 no memory);
@@ -66,7 +70,8 @@ The launcher's lines in the log (`athanor: launcher: ...`):
 
 # BUGS
 
-The services are ended, not told: nothing commits a volume first, and an app's unsaved state is lost.
+An app is ended, not told: its unsaved state is lost.
+What a program writes to the volume between fs's commit and its own end may be lost.
 Only PCI devices are stopped; a platform device that writes memory goes on doing so.
 Through a cpu(8) session the images cross the link at a rate that makes a 30 MiB bootfs take minutes under emulation.
 An image whose copy failed partway can't be copied again until a `warmboot` or a restart: `cp` cannot cut `warm/kernel` or `warm/bootfs` to nothing, and says permission denied.

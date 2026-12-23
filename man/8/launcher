@@ -42,8 +42,10 @@ A service whose manifest says `until` counts toward the end of the launch: when 
 With no such service the launch lasts as long as the machine does.
 A boot test runs a client as an `until` service and takes its end as the test's.
 
-`reboot` and `poweroff` written to the machine's `ctl` end every service, none restarting, and ask firmware to reset or power off through a Trap for that one function; `warmboot` replaces the running kernel (launcher(4)).
-No service is told first: what a program holds unsaved is lost.
+The words of the kernel's command line that begin with a boot image's service's name and a dot, `<service>.<word>=<value>`, are in that service's environment, whole; a service the volume holds gets none, and those that begin `athanor.` are the kernel's.
+
+`reboot` and `poweroff` written to the machine's `ctl` write each `shutdown` line (manifest(6)), the last started service's first, waiting up to five seconds for each and naming in the log one that didn't take its own, then end every service, none restarting, and ask firmware to reset or power off through a Trap for that one function; `warmboot` replaces the running kernel (launcher(4)).
+fs(4) commits its volume so; what a program holds and has not written is lost.
 
 # SEE ALSO
 
@@ -51,6 +53,6 @@ launcher(4), fs(4), linkmap(6), manifest(6), crash(6), trace(8), reboot(8)
 
 # BUGS
 
-An ended service is not given time to finish: `kill` ends its domain at once, and `reboot` and `poweroff` do not wait for a service to commit what it holds.
+An ended service is not given time to finish: `kill` ends its domain at once, and `reboot` and `poweroff` wait only for the services with a `shutdown` line.
 `Program:Executable` isn't tied to the file's bytes: a file written after it was marked runs, and the install record is a file of the same volume, so whoever can write the volume can grant an app a service.
 A service's threads are not listed; only its state and restart count are.
