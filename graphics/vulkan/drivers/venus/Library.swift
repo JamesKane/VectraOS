@@ -60,6 +60,7 @@ final class GPUVenusTransport: VenusTransport {
     }
   }
 
+  func lost(_ why: String) { Log.error("venus: the context is lost: " + why + (gpu.lastFailure.isEmpty ? "" : "; before it, " + gpu.lastFailure)) }
   func pause(nanoseconds: UInt64) { gpu.pause(nanoseconds: nanoseconds) }
   /// A blob is a part of the device's memory, whose Window the driver ends with it: nothing another process could be given to keep.
   func exportVMO(resource: UInt32) -> UInt64? { nil }

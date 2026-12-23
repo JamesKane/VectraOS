@@ -25,7 +25,7 @@ extension CoreCases {
         r.draw(pso, root: table.address + UInt64(32 * i), vertices: 6)
       }
     }
-    let readback = try d.allocate(.readback, bytes: count * 256)
+    let readback = try allocate(.readback, bytes: count * 256)
     for i in 0..<count { list.copy(targets[i], to: readback, offset: i * 256) }
     try run(list)
     let tiles = read(readback, count * 256)
@@ -96,12 +96,12 @@ extension CoreCases {
     }
     guard !usable.isEmpty else { return }
     var list = GPUCommandList()
-    let table = try d.allocate(.upload, bytes: 32 * usable.count)
+    let table = try allocate(.upload, bytes: 32 * usable.count)
     for (i, c) in usable.enumerated() {
       let texture = try image(c.format, 4, 4, usage: .sampled | .copyDestination)
       var data: [UInt8] = []
       for _ in 0..<16 { data.append(contentsOf: c.texel) }
-      let upload = try d.allocate(.upload, bytes: data.count)
+      let upload = try allocate(.upload, bytes: data.count)
       store(upload, bytes: data)
       list.copy(upload, to: texture)
       let slot = textureBase + 20 + UInt32(i)
@@ -125,10 +125,10 @@ extension CoreCases {
     }
     guard !usable.isEmpty else { return }
     var list = GPUCommandList()
-    let table = try d.allocate(.upload, bytes: 32 * usable.count)
+    let table = try allocate(.upload, bytes: 32 * usable.count)
     for (i, c) in usable.enumerated() {
       let texture = try image(c.format, 4, 4, usage: .sampled | .copyDestination)
-      let upload = try d.allocate(.upload, bytes: c.texel.count)
+      let upload = try allocate(.upload, bytes: c.texel.count)
       store(upload, bytes: c.texel)
       list.copy(upload, to: texture, regions: [BufferImageRegion(imageExtent: Extent3D(width: 4, height: 4))])
       let slot = textureBase + 60 + UInt32(i)
@@ -221,7 +221,7 @@ extension CoreCases {
     }
     let sampler: UInt32 = 1
     try d.writeSampler(sampler, SamplerDescriptor(filter: .nearest, addressMode: .clampToEdge, mipmapMode: .nearest))
-    let table = try d.allocate(.upload, bytes: 32 * 8)
+    let table = try allocate(.upload, bytes: 32 * 8)
     var list = GPUCommandList()
     var wants: [[UInt8]] = []
     var n = 0
@@ -273,7 +273,7 @@ extension CoreCases {
   func patternTexture(_ slot: UInt32, size: Int = 4, mips: UInt32 = 1) throws(GPUError) -> (GPUImage, GPUCommandList) {
     var data: [UInt8] = []
     for y in 0..<size { for x in 0..<size { data.append(contentsOf: pattern(x * 8 / size, y * 8 / size)) } }
-    let upload = try d.allocate(.upload, bytes: data.count)
+    let upload = try allocate(.upload, bytes: data.count)
     store(upload, bytes: data)
     let texture = try image(.rgba8, Int32(size), Int32(size), mips: mips, usage: .sampled | .copyDestination)
     var list = GPUCommandList()
@@ -312,7 +312,7 @@ extension CoreCases {
         if horizontal { s.addressModeU = mode } else { s.addressModeV = mode }
         if mode == .clampToBorder { s.customBorderColor = border }
         try d.writeSampler(2, s)
-        let table = try d.allocate(.upload, bytes: 32)
+        let table = try allocate(.upload, bytes: 32)
         // u = x * 3 / 8 - 1 across the tile on the axis under test, the other axis as the image.
         params(table, 0, texture: slot, sampler: 2, direction: horizontal ? [3, 1, -1, 0] : [1, 3, 0, -1])
         let pso = try quadPipeline(LoinnirShaders.sampleFrag)
@@ -347,7 +347,7 @@ extension CoreCases {
     if f.samplerMinMagFilters {
       var checker: [UInt8] = []
       for y in 0..<16 { for x in 0..<16 { let v: UInt8 = (x + y) % 2 == 0 ? 0 : 255; checker.append(contentsOf: [v, v, v, 255]) } }
-      let upload = try d.allocate(.upload, bytes: checker.count)
+      let upload = try allocate(.upload, bytes: checker.count)
       store(upload, bytes: checker)
       let big = try image(.rgba8, 16, 16, usage: .sampled | .copyDestination)
       var list = setup
@@ -358,7 +358,7 @@ extension CoreCases {
       // Texel (2x + 1, 2y + 1) is the one a quarter texel past the pixel's centre line lands in: even sum, so black.
       try d.writeSampler(3, SamplerDescriptor(minFilter: .nearest, magFilter: .linear, mipmapMode: .nearest))
       try d.writeSampler(4, SamplerDescriptor(minFilter: .linear, magFilter: .nearest, mipmapMode: .nearest))
-      let table = try d.allocate(.upload, bytes: 32 * 4)
+      let table = try allocate(.upload, bytes: 32 * 4)
       params(table, 0, texture: bigSlot, sampler: 3, direction: [1, 1, 1.0 / 64, 1.0 / 64])
       params(table, 1, texture: bigSlot, sampler: 4, direction: [1, 1, 1.0 / 64, 1.0 / 64])
       params(table, 2, texture: slot, sampler: 3, direction: [1, 1, 0, 0])
@@ -405,7 +405,7 @@ extension CoreCases {
       try d.writeSampler(6, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest, minLod: 3))
       try d.writeSampler(7, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest, maxLod: 1))
       try d.writeSampler(8, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest, mipLodBias: -1))
-      let table = try d.allocate(.upload, bytes: 32 * 4)
+      let table = try allocate(.upload, bytes: 32 * 4)
       params(table, 0, texture: lodSlot, sampler: 5, lod: 0)  // bias 2: level 2
       params(table, 1, texture: lodSlot, sampler: 6, lod: 0)  // minimum 3: level 3
       params(table, 2, texture: lodSlot, sampler: 7, lod: 3)  // maximum 1: level 1
@@ -421,7 +421,7 @@ extension CoreCases {
       try d.writeSampler(12, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest, minLod: 3))
       try d.writeSampler(13, SamplerDescriptor(filter: .nearest, mipmapMode: .linear, mipLodBias: 5, minLod: 0, maxLod: 2.1))
       try d.writeSampler(14, SamplerDescriptor(filter: .nearest, mipmapMode: .linear, mipLodBias: 1.5, minLod: 0, maxLod: 5))
-      let zero = try d.allocate(.upload, bytes: 32 * 4)
+      let zero = try allocate(.upload, bytes: 32 * 4)
       params(zero, 0, texture: lodSlot, sampler: 11)  // bias 2: level 2
       params(zero, 1, texture: lodSlot, sampler: 12)  // minimum 3: level 3
       params(zero, 2, texture: lodSlot, sampler: 13)  // bias 5, maximum 2.1: 0.9 of level 2 and 0.1 of level 3
@@ -440,7 +440,7 @@ extension CoreCases {
       try d.writeSampler(16, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest, mipLodBias: 5, minLod: 0, maxLod: 2.1))
       try d.writeSampler(17, SamplerDescriptor(filter: .nearest, mipmapMode: .linear, mipLodBias: 5, minLod: 0, maxLod: 2.1))
       try d.writeSampler(18, SamplerDescriptor(filter: .nearest, mipmapMode: .linear, mipLodBias: 1.5, minLod: 0, maxLod: 5))
-      let implicit = try d.allocate(.upload, bytes: 32 * 4)
+      let implicit = try allocate(.upload, bytes: 32 * 4)
       for (i, s) in [UInt32(15), 16, 17, 18].enumerated() { params(implicit, i, texture: lodSlot, sampler: s, direction: [1, 1, 0, 0]) }
       let implicitPSO = try quadPipeline(LoinnirShaders.samplederivFrag)
       let ipx = try drawTilesApart(implicitPSO, implicit, count: 4, before: list)
@@ -460,7 +460,7 @@ extension CoreCases {
       try d.writeSampler(20, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest, mipLodBias: 5, minLod: 0, maxLod: 2.1))
       try d.writeSampler(21, SamplerDescriptor(filter: .nearest, mipmapMode: .linear, mipLodBias: 5, minLod: 0, maxLod: 2.1))
       try d.writeSampler(22, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest, mipLodBias: 1, minLod: 0, maxLod: 2.1))
-      let minified = try d.allocate(.upload, bytes: 32 * 4)
+      let minified = try allocate(.upload, bytes: 32 * 4)
       for (i, s) in [UInt32(19), 20, 21, 22].enumerated() { params(minified, i, texture: bigSlot, sampler: s, direction: [1, 1, 0, 0]) }
       let mpx = try drawTilesApart(implicitPSO, minified, count: 4, before: bigList)
       judgeTiles("lod of a minified quad", mpx, [bytes(bigColors[1]), bytes(bigColors[2]), mix(bigColors[2], bigColors[3], 0.1), bytes(bigColors[2])], tolerance: 4)
@@ -477,7 +477,7 @@ extension CoreCases {
     // Anisotropy: an axis-aligned quad filters the same, so the pattern is exact with nearest filters and the limit set.
     if f.samplerAnisotropy {
       try d.writeSampler(9, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest, maxAnisotropy: min(d.limits.maxAnisotropy, 4)))
-      let table = try d.allocate(.upload, bytes: 32)
+      let table = try allocate(.upload, bytes: 32)
       params(table, 0, texture: slot, sampler: 9, direction: [1, 1, 0, 0])
       let pso = try quadPipeline(LoinnirShaders.sampleFrag)
       let px = try drawTilesApart(pso, table, count: 1, before: setup)
@@ -488,7 +488,7 @@ extension CoreCases {
     // Unnormalized coordinates: texels, not 0 to 1.
     if f.unnormalizedCoordinates {
       try d.writeSampler(10, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest, minLod: 0, maxLod: 0, unnormalizedCoordinates: true))
-      let table = try d.allocate(.upload, bytes: 32)
+      let table = try allocate(.upload, bytes: 32)
       params(table, 0, texture: slot, sampler: 10, direction: [4, 4, 0, 0])
       let pso = try quadPipeline(LoinnirShaders.sampleFrag)
       let px = try drawTilesApart(pso, table, count: 1, before: setup)
@@ -518,14 +518,14 @@ extension CoreCases {
       let slot = textureBase + 90
       try d.writeTexture(slot, ImageView(image, aspects: .depth))
       try d.writeSampler(1, SamplerDescriptor(filter: .nearest, addressMode: .clampToEdge, mipmapMode: .nearest))
-      let table = try d.allocate(.upload, bytes: 32)
+      let table = try allocate(.upload, bytes: 32)
       params(table, 0, texture: slot, sampler: 1, direction: [1, 1, 0, 0])
       let pso = try quadPipeline(LoinnirShaders.sampleFrag)
       var px = try drawTilesApart(pso, table, count: 1, before: list)
       let want = UInt8(depth * 255 + 0.5)
       let n = judge("depth \(name)", px, 8, 8, tolerance: 1) { _, _ in [want, 0, 0, 255] }
       // Copied out: the aspect's bytes as the buffer holds them.
-      let readback = try d.allocate(.readback, bytes: 4 * 4 * 4)
+      let readback = try allocate(.readback, bytes: 4 * 4 * 4)
       var out = list
       out.copy(image, to: readback, regions: [BufferImageRegion(subresource: ImageSubresourceLayers(aspects: .depth), imageExtent: Extent3D(width: 4, height: 4))])
       try run(out)
@@ -546,12 +546,12 @@ extension CoreCases {
       let slot = textureBase + 91
       try d.writeTexture(slot, ImageView(image, aspects: .stencil))
       try d.writeSampler(1, SamplerDescriptor(filter: .nearest, addressMode: .clampToEdge, mipmapMode: .nearest))
-      let table = try d.allocate(.upload, bytes: 32)
+      let table = try allocate(.upload, bytes: 32)
       params(table, 0, texture: slot, sampler: 1)
       let pso = try quadPipeline(LoinnirShaders.sampleuintFrag)
       let px = try drawTilesApart(pso, table, count: 1, before: list)
       let n = judge("stencil \(name)", px, 8, 8) { _, _ in [77, 0, 0, 1] }
-      let readback = try d.allocate(.readback, bytes: 16)
+      let readback = try allocate(.readback, bytes: 16)
       var out = list
       out.copy(image, to: readback, regions: [BufferImageRegion(subresource: ImageSubresourceLayers(aspects: .stencil), imageExtent: Extent3D(width: 4, height: 4))])
       try run(out)
@@ -573,7 +573,7 @@ extension CoreCases {
       var checked = 0
       for (i, (op, rule)) in ops.enumerated() {
         try d.writeSampler(UInt32(i), SamplerDescriptor(filter: .nearest, addressMode: .clampToEdge, mipmapMode: .nearest, compare: op))
-        let table = try d.allocate(.upload, bytes: 32 * 3)
+        let table = try allocate(.upload, bytes: 32 * 3)
         for (r, ref) in refs.enumerated() { params(table, r, texture: slot, sampler: UInt32(i), lod: ref) }
         let pso = try quadPipeline(LoinnirShaders.shadowFrag)
         let px = try drawTilesApart(pso, table, count: 3, before: i == 0 ? list : GPUCommandList())
@@ -585,7 +585,7 @@ extension CoreCases {
       let linearOps: [(CompareOp, (Float, Float) -> Bool)] = [(.less, { r, z in r < z }), (.greaterOrEqual, { r, z in r >= z })]
       for (i, (op, rule)) in linearOps.enumerated() {
         try d.writeSampler(UInt32(8 + i), SamplerDescriptor(filter: .linear, addressMode: .clampToEdge, mipmapMode: .nearest, compare: op))
-        let table = try d.allocate(.upload, bytes: 32 * 3)
+        let table = try allocate(.upload, bytes: 32 * 3)
         for (r, ref) in refs.enumerated() { params(table, r, texture: slot, sampler: UInt32(8 + i), lod: ref) }
         let pso = try quadPipeline(LoinnirShaders.shadowFrag)
         let px = try drawTilesApart(pso, table, count: 3, before: GPUCommandList())
@@ -633,7 +633,7 @@ extension CoreCases {
       for e in d.limits.formatTable where e.format == c.format { listed = true }
       guard listed else { continue }
       let image = try self.image(c.format, 4, 4, usage: usage)
-      let readback = try d.allocate(.readback, bytes: 16 * c.texel.count)
+      let readback = try allocate(.readback, bytes: 16 * c.texel.count)
       var list = GPUCommandList()
       list.clear(image, color: c.value)
       list.copy(image, to: readback, regions: [BufferImageRegion(imageExtent: Extent3D(width: 4, height: 4))])
@@ -662,9 +662,9 @@ extension CoreCases {
           }
         }
       }
-      let upload = try d.allocate(.upload, bytes: data.count)
+      let upload = try allocate(.upload, bytes: data.count)
       store(upload, bytes: data)
-      let readback = try d.allocate(.readback, bytes: 8 * 8 * 4 * 4)
+      let readback = try allocate(.readback, bytes: 8 * 8 * 4 * 4)
       var list = GPUCommandList()
       list.clear(volume, color: .float(0, 0, 0, 0))
       list.copy(upload, to: volume, regions: [BufferImageRegion(bufferRowLength: 6, bufferImageHeight: 3, imageOffset: Offset3D(x: 1, y: 2, z: 1), imageExtent: Extent3D(width: 4, height: 2, depth: 2))])
@@ -690,9 +690,9 @@ extension CoreCases {
       let layered = try image(.rgba8, 8, 8, mips: 2, layers: 3, usage: usage)
       var data: [UInt8] = []
       for y in 0..<4 { for x in 0..<4 { data.append(contentsOf: [UInt8(x * 40), UInt8(y * 40), 9, 255]) } }
-      let upload = try d.allocate(.upload, bytes: 64)
+      let upload = try allocate(.upload, bytes: 64)
       store(upload, bytes: data)
-      let readback = try d.allocate(.readback, bytes: 64)
+      let readback = try allocate(.readback, bytes: 64)
       let level = ImageSubresourceLayers(aspects: .color, mip: 1, baseLayer: 2, layerCount: 1)
       var list = GPUCommandList()
       list.clear(layered, color: .float(0, 0, 0, 1))
@@ -729,9 +729,9 @@ extension CoreCases {
       let image = try self.image(format, 8, 8, usage: usage | .sampled)
       var blocks: [UInt8] = []
       for i in 0..<64 { blocks.append(UInt8((i * 5 + 1) & 255)) }
-      let upload = try d.allocate(.upload, bytes: 64)
+      let upload = try allocate(.upload, bytes: 64)
       store(upload, bytes: blocks)
-      let readback = try d.allocate(.readback, bytes: 64)
+      let readback = try allocate(.readback, bytes: 64)
       var list = GPUCommandList()
       list.copy(upload, to: image, regions: [BufferImageRegion(imageExtent: Extent3D(width: 8, height: 8))])
       list.copy(image, to: readback, regions: [BufferImageRegion(imageExtent: Extent3D(width: 8, height: 8))])
@@ -746,7 +746,7 @@ extension CoreCases {
       let small = try image(.rgba8, 8, 8, usage: usage)
       let big = try image(.rgba8, 16, 16, usage: usage)
       let swapped = try image(.bgra8, 8, 8, usage: usage)
-      let upload = try d.allocate(.upload, bytes: 256)
+      let upload = try allocate(.upload, bytes: 256)
       store(upload, bytes: patternData())
       var list = GPUCommandList()
       list.copy(upload, to: small)
@@ -792,7 +792,7 @@ extension CoreCases {
   func imports() throws(GPUError) {
     guard f.importHandle else { return skip("import", "the device can't import handles") }
     // Memory: plain stores through the imported address, read through the exporter's pointer.
-    let source = try d.allocate(.upload, bytes: 4096)
+    let source = try allocate(.upload, bytes: 4096)
     guard let raw = d.exportHandle(source) else { throw .invalid("the device exported no handle for memory") }
     let handle = Handle(raw: raw)
     let imported = try d.importHandle(handle.raw, intent: .upload, bytes: 4096)
@@ -815,7 +815,7 @@ extension CoreCases {
     // An image: drawn into by the GPU, imported as another image, sampled.
     guard rgbaTarget else { return }
     let pattern8 = try image(.rgba8, 8, 8, usage: .sampled | .copyDestination)
-    let upload = try d.allocate(.upload, bytes: 256)
+    let upload = try allocate(.upload, bytes: 256)
     store(upload, bytes: patternData())
     let scan = try image(.rgba8, 16, 16, usage: .renderTarget | .copySource | .scanout)
     guard let shared = d.exportWindowHandle(scan) else { throw .invalid("the device exported no window handle for a scanout image") }
@@ -824,7 +824,7 @@ extension CoreCases {
     let twin = try d.importHandle(imageHandle.raw, as: imageDescriptor, rowBytes: shared.rowBytes)
     try d.writeTexture(textureBase + 95, ImageView(pattern8))
     try d.writeSampler(1, SamplerDescriptor(filter: .nearest, addressMode: .clampToEdge, mipmapMode: .nearest))
-    let table = try d.allocate(.upload, bytes: 64)
+    let table = try allocate(.upload, bytes: 64)
     params(table, 0, texture: textureBase + 95, sampler: 1)
     let pso = try quadPipeline(LoinnirShaders.lodFrag)
     var draw = GPUCommandList()
@@ -843,7 +843,7 @@ extension CoreCases {
     let px = try readBack(second, copy)
     let n2 = judge("import (sampled)", px, 16, 16) { x, y in pattern(x / 2, y / 2) }
     // Read straight through the import too.
-    let direct = try d.allocate(.readback, bytes: 16 * 16 * 4)
+    let direct = try allocate(.readback, bytes: 16 * 16 * 4)
     var out = GPUCommandList()
     out.copy(twin, to: direct)
     try run(out)
@@ -865,11 +865,11 @@ extension CoreCases {
   func presentImages() throws(GPUError) {
     guard f.presentDirect else { return skip("present", "the device stages a window's frames") }
     let pattern8 = try image(.rgba8, 8, 8, usage: .sampled | .copyDestination)
-    let upload = try d.allocate(.upload, bytes: 256)
+    let upload = try allocate(.upload, bytes: 256)
     store(upload, bytes: patternData())
     try d.writeTexture(textureBase + 97, ImageView(pattern8))
     try d.writeSampler(1, SamplerDescriptor(filter: .nearest, addressMode: .clampToEdge, mipmapMode: .nearest))
-    let table = try d.allocate(.upload, bytes: 64)
+    let table = try allocate(.upload, bytes: 64)
     params(table, 0, texture: textureBase + 97, sampler: 1)
     let pso = try quadPipeline(LoinnirShaders.lodFrag)
     var first = GPUCommandList()
@@ -989,7 +989,7 @@ extension CoreCases {
     var n = 0
     for l in 0..<10 {
       var list = GPUCommandList()
-      let readback = try d.allocate(.readback, bytes: w * h * 4)
+      let readback = try allocate(.readback, bytes: w * h * 4)
       list.copy(image, to: readback, regions: [BufferImageRegion(subresource: ImageSubresourceLayers(baseLayer: UInt32(l)),
                                                                  imageExtent: Extent3D(width: UInt32(w), height: UInt32(h)))])
       try run(list)
@@ -1018,28 +1018,28 @@ extension CoreCases {
 
   func resourceCases() -> Int {
     var t = Clock.monotonic()
-    do throws(GPUError) { try formats() } catch { caught("formats", error) }
+    attempt("formats") { () throws(GPUError) in try self.formats() }
     lap("formats", t)
     t = Clock.monotonic()
-    do throws(GPUError) { try views() } catch { caught("views", error) }
+    attempt("views") { () throws(GPUError) in try self.views() }
     lap("views", t)
     t = Clock.monotonic()
-    do throws(GPUError) { try samplers() } catch { caught("samplers", error) }
+    attempt("samplers") { () throws(GPUError) in try self.samplers() }
     lap("samplers", t)
     t = Clock.monotonic()
-    do throws(GPUError) { try depthImages() } catch { caught("depth images", error) }
+    attempt("depth images") { () throws(GPUError) in try self.depthImages() }
     lap("depth images", t)
     t = Clock.monotonic()
-    do throws(GPUError) { try transfers() } catch { caught("transfers", error) }
+    attempt("transfers") { () throws(GPUError) in try self.transfers() }
     lap("transfers", t)
     t = Clock.monotonic()
-    do throws(GPUError) { try imports() } catch { caught("import", error) }
+    attempt("import") { () throws(GPUError) in try self.imports() }
     lap("import", t)
     t = Clock.monotonic()
-    do throws(GPUError) { try presentImages() } catch { caught("present", error) }
+    attempt("present") { () throws(GPUError) in try self.presentImages() }
     lap("present", t)
     t = Clock.monotonic()
-    do throws(GPUError) { try heapReturn() } catch { caught("heap return", error) }
+    attempt("heap return") { () throws(GPUError) in try self.heapReturn() }
     lap("heap return", t)
     return softFailures
   }

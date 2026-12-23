@@ -250,8 +250,16 @@ import Sys
       note("loinnir-test: skip: core cases: the \(gpu.gpu.backend) backend is judged by its own tests")
       return
     }
-    CoreCases(gpu.gpu.core).runAll()
-    _ = gpu.timelineValue
+    // Each device's Loinnir is kept until the cases are done with it.
+    var held = [gpu]
+    CoreCases(gpu.gpu.core, another: { () throws(GPUError) in
+      do throws(LoinnirError) {
+        let next = try Loinnir.headless()
+        held.append(next)
+        return next.gpu.core
+      } catch { throw .noDevice(describe(error)) }
+    }).runAll()
+    for g in held { _ = g.timelineValue }
   }
 
   static func timeline() throws(LoinnirError) {

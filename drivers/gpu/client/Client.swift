@@ -71,6 +71,25 @@ public final class GPUContext: @unchecked Sendable {
   }
 
 
+  /// The last thing that failed, in words, for whoever gives the context up.
+  public private(set) var lastFailure = ""
+
+  /// A blob that came to nothing: said, with how many this program has mapped. Under `io`.
+  func failed(_ what: String) -> GPUClientError {
+    lastFailure = what + ", with \(mappings.count) mapped"
+    Log.warning("gpu: " + lastFailure)
+    return .failed
+  }
+
+  /// What a call answered: the driver's error, or that it got no answer.
+  static func code(_ e: IPCError<GPUDeviceIPC.GPUError>) -> String {
+    switch e {
+    case .remote(let r): return "error \(r.rawValue)"
+    case .transport(let s): return "status \(s.rawValue)"
+    case .wire: return "no answer it could read"
+    }
+  }
+
   public func lock() { state.lock() }
   public func unlock() { state.unlock() }
 
@@ -79,11 +98,20 @@ public final class GPUContext: @unchecked Sendable {
     -> (resource: UInt32, address: UnsafeMutableRawPointer?)
   {
     try unsafe io.withLock { () throws(GPUClientError) in
-      guard let resource = try? client.createBlob(id: id, size: UInt64(size), flags: flags) else { throw .failed }
+      let resource: UInt32
+      do throws(IPCError<GPUDeviceIPC.GPUError>) { resource = try client.createBlob(id: id, size: UInt64(size), flags: flags) } catch {
+        throw failed("the driver made no blob of \(size) bytes (\(Self.code(error)))")
+      }
       guard flags & 1 != 0 else { return (resource, nil) }
-      guard let window = try? client.map(resource: resource), let mapping = try? Mapping(window: window, length: UInt64(size)) else {
+      let window: Handle
+      do throws(IPCError<GPUDeviceIPC.GPUError>) { window = try client.map(resource: resource) } catch {
         try? client.release(resource: resource)
-        throw .failed
+        throw failed("the driver mapped no blob of \(size) bytes (\(Self.code(error)))")
+      }
+      let mapping: Mapping
+      do throws(Status) { mapping = try Mapping(window: window, length: UInt64(size)) } catch {
+        try? client.release(resource: resource)
+        throw failed("a blob of \(size) bytes is not mapped here (status \(error.rawValue))")
       }
       let address = unsafe mapping.address
       mappings.append(BlobMapping(resource: resource, mapping: mapping, window: window))

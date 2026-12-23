@@ -133,7 +133,7 @@ extension CoreCases {
       let colours: [[Float]] = [[1, 0, 0, 1], [0, 1, 0, 0], [0, 0, 1, 0], [0.2, 0.4, 0.6, 0.8], [0.5, 0.25, 0.75, 0.3]]
       for colour in colours {
         let image = try self.image(format, 4, 4, usage: usage)
-        let out = try d.allocate(.readback, bytes: 32)
+        let out = try allocate(.readback, bytes: 32)
         var list = GPUCommandList()
         list.clear(image, color: .float(colour[0], colour[1], colour[2], colour[3]))
         list.copy(image, to: out, regions: [BufferImageRegion(imageExtent: Extent3D(width: 4, height: 4))])
@@ -173,7 +173,7 @@ extension CoreCases {
     list.render(RenderingInfo(colors: [Attachment(view: ImageView(target), load: .load)])) { r in
       r.draw(over, root: second.address, vertices: 6)
     }
-    let out = try d.allocate(.readback, bytes: w * h * 2)
+    let out = try allocate(.readback, bytes: w * h * 2)
     list.copy(target, to: out)
     try run(list)
     let words = packedWords(read(out, w * h * 2))
@@ -242,11 +242,11 @@ extension CoreCases {
     let texture = try image(format, 4, 4, usage: .sampled | .copyDestination)
     var data: [UInt8] = []
     for _ in 0..<16 { data.append(contentsOf: texel) }
-    let upload = try d.allocate(.upload, bytes: data.count)
+    let upload = try allocate(.upload, bytes: data.count)
     store(upload, bytes: data)
     var list = GPUCommandList()
     list.copy(upload, to: texture)
-    let table = try d.allocate(.upload, bytes: 32)
+    let table = try allocate(.upload, bytes: 32)
     let slot = textureBase + 100
     try d.writeTexture(slot, ImageView(texture))
     params(table, 0, texture: slot, sampler: 1)
@@ -271,9 +271,9 @@ extension CoreCases {
     for c in colours { data.append(contentsOf: c) }
     let source = try image(.rgba8, 4, 1, usage: .copySource | .copyDestination | .sampled)
     let dest = try image(format, 4, 1, usage: .copySource | .copyDestination)
-    let upload = try d.allocate(.upload, bytes: data.count)
+    let upload = try allocate(.upload, bytes: data.count)
     store(upload, bytes: data)
-    let out = try d.allocate(.readback, bytes: 8)
+    let out = try allocate(.readback, bytes: 8)
     var list = GPUCommandList()
     list.copy(upload, to: source)
     list.blitImage(source, to: dest, regions: [ImageBlitRegion(srcMax: Offset3D(x: 4, y: 1, z: 1), dstMax: Offset3D(x: 4, y: 1, z: 1))],

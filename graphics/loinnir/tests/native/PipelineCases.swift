@@ -26,7 +26,7 @@ extension CoreCases {
       v.append(1)
       v.append(contentsOf: p.color)
     }
-    let m = try d.allocate(.upload, bytes: max(v.count, 1) * 4)
+    let m = try allocate(.upload, bytes: max(v.count, 1) * 4)
     store(m, floats: v)
     return m
   }
@@ -155,7 +155,7 @@ extension CoreCases {
         let mesh = try rawMesh([Vertex(x: 2, y: 2, color: rf), Vertex(x: 10, y: 2, color: rf), Vertex(x: 2, y: 10, color: rf),
                                 Vertex(x: 10, y: 10, color: rf), Vertex(x: 16, y: 16, color: gf), Vertex(x: 28, y: 16, color: gf),
                                 Vertex(x: 16, y: 28, color: gf), Vertex(x: 28, y: 28, color: gf)], width: 32, height: 32)
-        let indices = try d.allocate(.upload, bytes: 64)
+        let indices = try allocate(.upload, bytes: 64)
         let order: [UInt32] = [0, 1, 2, 3, wide ? 0xFFFF_FFFF : 0xFFFF, 4, 5, 6, 7]
         var bytes: [UInt8] = []
         for i in order {
@@ -182,14 +182,10 @@ extension CoreCases {
   }
 
   func caughtCase(_ name: String, _ e: GPUError) {
-    switch e {
-    case .unsupported(let why): note("loinnir-test: skip: pipeline: \(name): the device refuses: \(why)")
-    case .invalid(let why): Log.error("loinnir-test: FAILED: pipeline: \(name): invalid: \(why)")
-    case .outOfMemory(let what): Log.error("loinnir-test: FAILED: pipeline: \(name): out of memory: \(what)")
-    case .failed(let call, let code): Log.error("loinnir-test: FAILED: pipeline: \(name): \(call) failed with \(code)")
-    case .noDevice(let why): Log.error("loinnir-test: FAILED: pipeline: \(name): no device: \(why)")
-    case .noLoader: Log.error("loinnir-test: FAILED: pipeline: \(name): no Vulkan loader")
-    case .lost: fail("pipeline: \(name): the GPU was lost")
+    if case .unsupported(let why) = e {
+      note("loinnir-test: skip: pipeline: \(name): the device refuses: \(why)")
+    } else {
+      Log.error("loinnir-test: FAILED: pipeline: \(name): \(e)")
     }
   }
 
@@ -366,18 +362,18 @@ extension CoreCases {
     guard f.cullModes || f.depth || f.extendedTopologies else { return skip("pipeline cases", "none of the pipeline state") }
     var failed = 0
     let start = Clock.monotonic()
-    do throws(GPUError) { failed += try scissorCase() } catch { caughtCase("scissor", error); failed += 1 }
-    do throws(GPUError) { failed += try topologyCases() } catch { caughtCase("topologies", error); failed += 1 }
-    do throws(GPUError) { failed += try lineWidthCases() } catch { caughtCase("line width", error); failed += 1 }
-    do throws(GPUError) { failed += try compareCases() } catch { caughtCase("compare ops", error); failed += 1 }
-    do throws(GPUError) { failed += try biasCases() } catch { caughtCase("bias", error); failed += 1 }
-    do throws(GPUError) { failed += try discardCase() } catch { caughtCase("discard", error); failed += 1 }
-    do throws(GPUError) { failed += try constantCases() } catch { caughtCase("constants", error); failed += 1 }
-    do throws(GPUError) { failed += try targetCases() } catch { caughtCase("targets", error); failed += 1 }
-    do throws(GPUError) { failed += try stencilFaceCases() } catch { caughtCase("stencil faces", error); failed += 1 }
-    do throws(GPUError) { failed += try lateDepthCases() } catch { caughtCase("late depth", error); failed += 1 }
-    do throws(GPUError) { failed += try extendedStateCases() } catch { caughtCase("extended state", error); failed += 1 }
+    attempt("scissor") { () throws(GPUError) in failed += try self.scissorCase() }
+    attempt("topologies") { () throws(GPUError) in failed += try self.topologyCases() }
+    attempt("line width") { () throws(GPUError) in failed += try self.lineWidthCases() }
+    attempt("compare ops") { () throws(GPUError) in failed += try self.compareCases() }
+    attempt("bias") { () throws(GPUError) in failed += try self.biasCases() }
+    attempt("discard") { () throws(GPUError) in failed += try self.discardCase() }
+    attempt("constants") { () throws(GPUError) in failed += try self.constantCases() }
+    attempt("targets") { () throws(GPUError) in failed += try self.targetCases() }
+    attempt("stencil faces") { () throws(GPUError) in failed += try self.stencilFaceCases() }
+    attempt("late depth") { () throws(GPUError) in failed += try self.lateDepthCases() }
+    attempt("extended state") { () throws(GPUError) in failed += try self.extendedStateCases() }
     note("loinnir-test: pipeline cases: \(failed) failed, \((Clock.monotonic() - start) / 1_000_000) ms")
-    if failed > 0 { fail("pipeline cases: \(failed) of them failed (MISMATCH lines above)") }
+    if failed > 0 { bad("pipeline cases: \(failed) of them failed (MISMATCH lines above)") }
   }
 }

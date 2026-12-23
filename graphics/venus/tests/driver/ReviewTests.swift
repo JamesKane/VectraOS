@@ -23,6 +23,8 @@ final class BookkeepingTransport: VenusTransport {
   var next: UInt32 = 1
   var firstRegion: UnsafeMutableRawPointer?
   var failSubmits = false
+  var lossesSaid = 0
+  func lost(_ why: String) { lossesSaid += 1 }
   var onSubmit: (([UInt8]) -> Void)?
 
   init() {
@@ -186,5 +188,35 @@ final class BookkeepingTransport: VenusTransport {
     let sent = unsafe ranges.withUnsafeBufferPointer { unsafe nonCoherent(2, $0.baseAddress) }
     #expect(sent.count == 1)
     #expect(unsafe sent[0].memory == b)
+  }
+
+  /// Driver.swift vkAllocateMemory: memory the renderer made and the transport can't map (its table of mappings is full) is out of
+  /// memory, given back to the renderer; the context isn't lost, and says nothing of the kind.
+  @Test func memoryThatCantBeMappedIsOutOfMemoryAndTheContextGoesOn() throws {
+    let t = BookkeepingTransport()  // its createBlob fails
+    let context = try VenusContext(t, direct: true)
+    let region = try #require(t.firstRegion)
+    let physical = PhysicalDeviceState(context)
+    withUnsafeMutableBytes(of: &physical.memory.memoryTypes) { b in
+      b.storeBytes(of: VkMemoryType(propertyFlags: 2 | 4, heapIndex: 0), as: VkMemoryType.self)
+    }
+    let device = unsafe VenusHandle.make(id: context.newID(), state: DeviceState(context, physical: physical), dispatchable: true)
+    defer { unsafe VenusHandle.free(device) }
+    var streams: [[UInt8]] = []
+    t.onSubmit = { stream in
+      streams.append(stream)
+      var e = VenusEncoder()
+      var none: VkDeviceMemory?
+      Venus.vkAllocateMemory_encodeReply(&e, VK_SUCCESS, nil, nil, nil, &none)
+      e.bytes.withUnsafeBytes { region.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+    }
+    var info = VkMemoryAllocateInfo()
+    info.allocationSize = 100
+    var memory: VkDeviceMemory?
+    #expect(venus_vkAllocateMemory(device, &info, nil, &memory) == VK_ERROR_OUT_OF_DEVICE_MEMORY)
+    #expect(memory == nil && !context.lost && t.lossesSaid == 0)
+    // The allocation, then what gives it back.
+    #expect(streams.count == 2)
+    #expect(streams.last.map { Array($0.prefix(4)) } == [22, 0, 0, 0], "vkFreeMemory is command 22")
   }
 }
