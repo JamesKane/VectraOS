@@ -115,4 +115,3 @@ A devicetree is not read, so a machine's devices that only one describes are not
 No IOMMU is used: a device with DMA can reach all of memory.
 Where devmgr itself dies, its drivers and their leases end with it, and the memory their devices were given is free for others while the devices, PCI's too, may still write it; it is not restarted.
 A driver that has not answered in 10 seconds has no name in `dev/` until it does, and a service that has already looked for it may have given up.
-A trace's list of processes (trace(8)) does not have the drivers, which are the children of devmgr and not of the launcher.

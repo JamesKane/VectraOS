@@ -9,7 +9,7 @@
 //
 // Its tree's `status` says what it shows, for its boot test: `ready`,
 // `processes N`, `reads N`, `desktop idle` or `active`, a line a process
-// (`process PID NAME`), `wakeups N` and `wake pending|none` (whether its loop's next wait ends at a deadline), and
+// (`process PID NAME`), a line for each one's group (`group PID GROUP`), `view groups` or `view list`, a line a heading (`heading GROUP N open` or `folded`), `wakeups N` and `wake pending|none` (whether its loop's next wait ends at a deadline), and
 // `reader parked|reading N`, the thread that reads /proc and the reads it has made. With INSPECTOR_TEST
 // in its environment it logs `processes` and `desktop` as they change.
 //
@@ -157,6 +157,12 @@ func readProc(_ ns: Namespace) -> [ProcLine] {
       for p in app.processes { lines.append("process \(p.pid) \(p.name)") }
       // Where each is listed (D218), by the launcher's and devmgr's `about`.
       for p in app.processes { lines.append("group \(p.pid) \(app.group(of: p).word)") }
+      // The view, as the window has it: grouped or one plain list, and each heading shown.
+      lines.append("view " + (app.grouped ? "groups" : "list"))
+      for r in app.rows {
+        guard case .heading(let g, let count, _, let folded) = r else { continue }
+        lines.append("heading \(g.word) \(count) " + (folded ? "folded" : "open"))
+      }
       let wakeups = session.wakeups
       let wake = session.hasDeadline ? "pending" : "none"
       inbox.status.withLock { $0 = lines.joined(separator: "\n") + "\nwakeups \(wakeups)\nwake \(wake)\n" }
