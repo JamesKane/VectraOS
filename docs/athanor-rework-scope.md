@@ -1116,6 +1116,14 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   next boot finds it. The owner's remark: boards with less than 4 GB are hard to find now, so small machines are the lesser reason; it also ends the need for free RAM at one
   address on every board, and is the first half of a higher-half kernel with KASLR (slice 2b), which stays undecided.
 
+- 2026-12-23, 09:15: **after the migration**, noted so that they aren't lost:
+  - devmgr serves each driver a `ctl` of /dev/scmi and of its reset controller that passes on only the clocks in the device's CLKT and the lines in its RSTL. Today, as on
+    Croi, a driver that has either can switch every clock, power domain or reset line it serves. `power` asks for the CPUs' levels, which are no device's.
+  - A read-only ATTACH where an IOMMU can hold it; `ath_dma_barrier` and `croi_dma_barrier` made one; Loinnir's `texture(scanout:)` and `exportVMO(_ texture:)`, which nothing
+    calls now.
+  - Going back from Athanor to Croi on one volume is proved in QEMU (685404ae, `check-goback.sh`), so the board's volume can be given to Athanor and taken back.
+  - The board runs the 8 MiB kernel (d9dfd615): 32491 MiB free, from 30451.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
