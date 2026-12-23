@@ -9,7 +9,7 @@
 # Exits 0 when they all do. A control with a pattern that cannot appear must exit non-zero.
 # QEMU is waited for as the script ends, so a boot that follows on the same disk (check-persist.sh) finds the disk's lock released.
 # ATHANOR_REPLAY=LOG: judge a console log a boot kept, with no boot (what a control needs: check-controls.sh). ATHANOR_KEEP_LOG=FILE keeps this boot's log
-# there; ATHANOR_KEEP_LINK=FILE its first cpu session's output; ATHANOR_RUN=DIR: no test but a machine for a person (run.sh): this process becomes QEMU, its files in DIR. ATHANOR_LOG=FILE has the console written to it from the start, for a script that answers the guest. ATHANOR_CONTROLS=KERNEL-ELF: when the patterns all appeared, the controls are replayed against this boot's log (check-controls.sh).
+# there; ATHANOR_KEEP_LINK=FILE its first cpu session's output; ATHANOR_RUN=DIR: no test but a machine for a person (run.sh): this process becomes QEMU, its files in DIR. ATHANOR_LOG=FILE has the console written to it from the start, for a script that answers the guest. ATHANOR_KEEP_BUILD=FILE: when the boot passed, the sum of its kernel and bootfs is written there, beside the log kept.
 set -uo pipefail
 bootfs=""; rsdp=""
 while [ "${1:-}" = "--bootfs" ] || [ "${1:-}" = "--rsdp" ]; do
@@ -28,6 +28,7 @@ trap '[ -z "${ATHANOR_KEEP_LOG:-}" ] || cp "$log" "$ATHANOR_KEEP_LOG" 2>/dev/nul
 if [ -n "${ATHANOR_RUN:-}" ]; then trap - EXIT; rm -rf "$work"; work="$ATHANOR_RUN"; log="$work/console.log"; fi
 if [ -n "$replay" ]; then cp "$replay" "$log"; else
 : >"$log"
+[ -z "${ATHANOR_KEEP_BUILD:-}" ] || rm -f "$ATHANOR_KEEP_BUILD" "$ATHANOR_KEEP_LOG"
 data="${ATHANOR_DISK:-$work/data.img}"
 [ -e "$data" ] || truncate -s 16M "$data"
 # ATHANOR_BOOT_IMAGE: a raw disk image the firmware boots from, in place of the ESP directory (the installer writes back to its stick);
@@ -312,9 +313,8 @@ while in_time; do
     if [ -n "${ATHANOR_CALL_STATUSES:-}" ]; then
       "$here/check-call-statuses.sh" "$log" "$ATHANOR_CALL_STATUSES" "$here/../kernel/include/athanor/abi.h" || exit 1
     fi
-    if [ -n "${ATHANOR_CONTROLS:-}" ] && [ -z "$replay" ]; then
-      cp "$log" "$work/kept.log"; "$here/check-controls.sh" "$work/kept.log" "$ATHANOR_CONTROLS" "$esp" "$edk2" "$cores" || exit 1
-    fi
+    # Which build the log kept is of, for who judges it later (check-controls.sh).
+    [ -z "${ATHANOR_KEEP_BUILD:-}" ] || cat "$esp/croi/kernel.elf" "$esp/croi/bootfs.img" | cksum >"$ATHANOR_KEEP_BUILD"
     echo "ok: $*"; exit 0
   fi
   kill -0 "$qpid" 2>/dev/null || break

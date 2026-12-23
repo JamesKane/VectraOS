@@ -14,7 +14,7 @@ list(FILTER ATHANOR_NAMES_ENTRIES EXCLUDE REGEX "nettest")
 list(APPEND ATHANOR_NAMES_ENTRIES bin/9gate=${_programs}/gate bin/t-tree=${_programs}/rctools
      lib/ndb/local=${_ndb}/local lib/ndb/common=${_ndb}/common lib/factotum/keys=${_services}/factotum/keys
      etc/manifests/bootfs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/bootfs etc/manifests/t-tree.manifest=${_manifests}/t-tree
-     etc/manifests/9gate.manifest=${_manifests}/9gate)
+     etc/manifests/9gate.manifest=${_manifests}/9gate etc/manifests/fs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/fs)
 set(_names_files ${_programs}/net ${_manifests}/net ${_programs}/gate ${_programs}/rctools ${_ndb}/local ${_ndb}/common ${_services}/factotum/keys
     ${_manifests}/t-tree ${_manifests}/9gate)
 foreach(_p cs dns factotum swarm namestest)
@@ -25,7 +25,7 @@ athanor_variant(names ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_NAMES_ENTRIES}" ${_name
 if(ATHANOR_QEMU)
   add_test(NAME athanor-uefi-boot-names
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-names.sh ${ATHANOR_NAMES_ESP} ${CROI_EDK2_DIR} 4
-                   "^swarm: listening on tcp!\\*!17020$" "^swift: names passed$" "^athanor: launcher: namestest ended with 0$"
+                   "^swarm: listening on tcp!\\*!17020$" "^fs: /dev/sdF1/taisce: unlocked by the swarm member at tcp!10\\.0\\.2\\.100!17021$" "^swift: names passed$" "^athanor: launcher: namestest ended with 0$"
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
-  set_tests_properties(athanor-uefi-boot-names PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=90")
+  set_tests_properties(athanor-uefi-boot-names PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=90;ATHANOR_VX=${VX}")
 endif()

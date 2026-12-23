@@ -522,3 +522,31 @@ func swarmNamespace(_ d: IPCDispatcher, _ swarm: String) throws -> (Namespace, C
   #expect(lines.contains("session ended: boom"))
   #expect(lines.last == "session ended")
 }
+
+/// A link says why its bytes ended when the connection broke, and nothing when the other end hung up: a session cut short isn't one that ended.
+@Test func aLinkSaysWhenItBreaks() throws {
+  for breaks in [true, false] {
+    let listener = openSocket(AF_INET, streamSocket, 0)
+    defer { HostSystem.close(listener) }
+    var address = sockaddr_in()
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_addr.s_addr = UInt32(0x7F00_0001).bigEndian
+    var size = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let bound = withUnsafeMutablePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        HostSystem.bind(listener, $0, size) == 0 && HostSystem.listen(listener, 1) == 0 && getsockname(listener, $0, &size) == 0
+      }
+    }
+    #expect(bound)
+    let near = try Link.tcp("127.0.0.1", port: Int(UInt16(bigEndian: address.sin_port)))
+    let far = HostSystem.accept(listener, nil, nil)
+    #expect(far >= 0)
+    // Closed with no time to linger, the connection is reset.
+    var now = linger(l_onoff: breaks ? 1 : 0, l_linger: 0)
+    setsockopt(far, SOL_SOCKET, SO_LINGER, &now, socklen_t(MemoryLayout<linger>.size))
+    HostSystem.close(far)
+    #expect(near.read(16).isEmpty)
+    #expect((near.broken() != nil) == breaks)
+    near.close()
+  }
+}
