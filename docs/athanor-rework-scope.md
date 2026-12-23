@@ -1078,6 +1078,16 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - What the switch to main still waits for: drawing on the board's Mali (149 checks right, five cases to rerun with the higher limit, then Radharc on it), the
     deletion, and the exit run after it.
 
+- 2026-12-23, 07:00: **on the board**: `loinnir-test` passes whole on the Mali (d33bfed7, 192 checks, 114 buffers held at once, no device lost), and the USB keyboard and
+  mouse work (90 key messages, none refused; the owner dragged windows on Radharc's desk).
+  - Radharc did not compose on the Mali: on the boot framebuffer it never asks for a GPU. The firmware was halted cleanly all the same. Being fixed.
+  - A dragged window shears in blocks: devmgr makes the boot framebuffer's window as device memory where Croi had it write-combining, and nothing waits for the
+    display's latch. The first is being fixed; the second needs linlon.
+  - **The owner approved, for linlon**: display class version 6 has `makeImage`, by which the driver makes the images Radharc draws into (contiguous and uncached on
+    the Sky1, whose display SMMU is off), in place of `attach`, at most 6 a connection; and the kernel's contiguous pool grows from 32 to at most 128 MiB, still at
+    most 1/32 of free RAM. Radharc is to reopen its display when the driver restarts.
+  - `athanor-next` c7197549 passes 65 of 65 and 58 of 58: out-of-memory lines and their fault kind, and Venus's blobs in 16 MiB chunks.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
