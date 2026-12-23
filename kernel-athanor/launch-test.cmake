@@ -43,7 +43,8 @@ if(ATHANOR_QEMU)
   add_test(NAME athanor-uefi-boot-launchercrash
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_LAUNCHERCRASH_ESP} ${CROI_EDK2_DIR} 4
                    "^athanor: userboot: athanor/launcher faulted: unmapped at 0x2800000000, pc 0x[0-9a-f]+, syndrome 0x[0-9a-f]+; called from "
-                   "^athanor: userboot: the launcher can't go on: resetting the machine, which stops its devices$")
+                   "^athanor: userboot: the launcher can't go on: resetting the machine, which stops its devices$"
+                   "^athanor: userboot: a GPU's firmware may still be running after the reset: turn the power off before the next system starts$")
   set_tests_properties(athanor-uefi-boot-launchercrash PROPERTIES ENVIRONMENT "ATHANOR_EXPECT_EXIT=1;ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=120;ATHANOR_VX=${VX}")
   foreach(_v launch locked encrypt)
     string(TOUPPER ${_v} _upper)

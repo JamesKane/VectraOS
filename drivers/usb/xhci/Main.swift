@@ -67,14 +67,15 @@ import Sys
       }
       if noncoherent { lines.append("DMA not cache coherent: its memory uncached") }
       // Before the machine goes, or its device's power: no more transfers, so no more DMA. From before the controller is touched, which
-      // firmware may have left running. One that doesn't halt is not said to have: the host ends without an answer.
+      // firmware may have left running. One that doesn't halt is not said to have.
       let halt = Halt(try resources.map(bar: 0))
-      HostShutdown.shared.add("the controller halted") {
+      HostShutdown.shared.addStop("the controller halted") {
         guard halt.stop() else {
           Log.warning("xhci: told to stop: the controller runs on")
-          Process.exit(code: 1)
+          return false
         }
         print("xhci: told to stop: the controller is halted")
+        return true
       }
       let hc = try Controller(regs, memory: PinnedMemory(bti: bti, coherent: !noncoherent),
                               interrupt: try InterruptPort(interrupt), message: message, halt: halt)

@@ -214,6 +214,7 @@ nonisolated(unsafe) var resetTrap: UInt64 = 0
 /// Returns only if firmware refuses.
 func resetMachine() {
     log("athanor: userboot: the launcher can't go on: resetting the machine, which stops its devices\n")
+    log("athanor: userboot: a GPU's firmware may still be running after the reset: turn the power off before the next system starts\n")
     _ = sys(Call.lease, 13, resetTrap, 1)
     log("athanor: userboot: firmware refused the reset\n")
 }

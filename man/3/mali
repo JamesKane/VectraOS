@@ -202,7 +202,7 @@ scmi(3), sky1-reset(3), devmgr(8), driver(6), firmware(6), intro(3), gpu-csf-con
 
 The compositor's work on the GPU has no priority over other programs' (THE PRIORITIES).
 The power-up is the Sky1's alone.
-The MCU is not halted before a reboot: the firmware runs, and a reset that does not reset the GPU, as the Orange Pi 6 Plus's may not, leaves it running into the next system on memory that system takes for its own.
+A reset nobody ordered, a panic's, the watchdog's or the one after devmgr's end (devmgr(8)), halts nothing: the firmware may run on, since the reset needn't reach the GPU on the Orange Pi 6 Plus, in memory the next system takes for its own. Turn the power off once after one.
 The GPU block's power-change events are not served: power is polled.
 The firmware's power-off of the shader cores fails now and then, at the hysteresis the generic order uses (10 ms): in about one pass in twenty of a run that starts GPU clients and ends them one after another, the MCU's status went to 3 (fatal, `GLB_HALT_STATUS` 0, no fault anywhere) about 10 ms after the last job ended, or the GPU stopped with the MCU still enabled, an address-space command never finishing and the soft reset failing too; either way every request after went unanswered and the reset's cause was the first of them.
 The same run with the timer out of reach had no failure in 219 passes, so the timer is 30 minutes (the cores stay powered while the GPU is: a little idle power) and a power-off is still possible after a long idle.

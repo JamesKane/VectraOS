@@ -67,6 +67,7 @@ HostShutdown.shared.add("halt the MCU") { mcu.halt() }
 ```
 
 The library waits for the notice on a thread of its own, runs the steps, the last added first, answers, and ends the program; with no step added it answers at once.
+A step added with `addStop` returns whether the device stopped: where one returns false the program ends without an answer, and devmgr takes the device as still running (devmgr(8)).
 A step bounds its own waits, to well under two seconds, and must not use devmgr's tree, which doesn't answer meanwhile.
 
 The one program besides the managers that holds the root lease is hwprobe, which tests the lease's operations themselves and reports how firmware left each SMMUv3.

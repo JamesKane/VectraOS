@@ -92,7 +92,22 @@ let stuck = ProgramEntry { start in
   }
 }
 
-let programs = [("stuck", stuck), ("tree", treeProgram), ("exiter", exiter), ("per-client", perClient), ("recorder", recorder)]
+/// A service whose `ctl` refuses every write, and says its arguments.
+let unquiet = ProgramEntry { start in
+  do throws(Status) {
+    let dispatcher = try IPCDispatcher()
+    let tree = NodeTree(dispatcher: dispatcher)
+    let says = start.args.dropFirst().joined(separator: " ") + "\n"
+    tree.text("ctl", read: { says }, write: { (_: String) throws(NodeError) in throw .io })
+    guard let export = start.export() else { Process.exit(code: 98) }
+    try tree.serve(export)
+    try dispatcher.run()
+  } catch {
+    Process.exit(code: 99)
+  }
+}
+
+let programs = [("unquiet", unquiet), ("stuck", stuck), ("tree", treeProgram), ("exiter", exiter), ("per-client", perClient), ("recorder", recorder)]
 
 func launcher() throws -> Launcher { try Launcher(programs: programs, rootJob: try Job.root()) }
 

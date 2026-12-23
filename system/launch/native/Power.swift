@@ -152,13 +152,9 @@ extension Launcher {
     store64(at + 32, cmdAt)
     store64(at + 40, UInt64(cmdline.count))
     note("warm boot")
-    let holder = locked { () -> (name: String, running: Bool)? in
-      for s in services where s.place.hadRoot { return (s.manifest.service, s.instance != nil) }
-      return nil
-    }
-    let untaken = announceShutdown()
-    if let holder, !holder.running || untaken.contains(where: { NodeIPC.same($0, holder.name) }) {
-      throw LaunchError("\(holder.name) hasn't quieted the devices: they may still write memory; reboot instead")
+    if let d = devices(announceShutdown()), d.say != .quiet {
+      if d.say == .mayRunOn { locked { staysUp = true } }
+      throw LaunchError("\(d.holder) hasn't quieted the devices: they may still write memory; " + (d.say == .resetStops ? "reboot instead" : "turn the power off"))
     }
     killAll()
     let r = sys(Call.lease, 13, trapped, 3, at)
