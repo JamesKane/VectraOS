@@ -38,8 +38,7 @@ end, the images and the checks that went.
 
 ## The GPU (Venus in QEMU on a Linux host, Mali on the Sky1)
 
-loinnir-test, compose-test and mali are built (`kernel-athanor/gpu.cmake`). Not yet: an image for the board that has all three with Mali's
-firmware (`firmware/packages`) and the tests' board manifests, `loinnir-test-board.manifest` and `compose-test-board.manifest`.
+loinnir-test, compose-test and mali are built, and the board's images that run them with Mali's firmware (`kernel-athanor/gpu.cmake`).
 
 | Program | Arguments of `croi_user_program(OUT ...)` | Test, manifest, machine |
 |---|---|---|
@@ -51,8 +50,6 @@ firmware (`firmware/packages`) and the tests' board manifests, `loinnir-test-boa
 |---|---|---|
 | board-test | `PIE SYS IPC SWIFT services/board-test/Main.swift REPORT` | `services/board-test/board-test.manifest` |
 | twenty | `PIE SYS IPC SWIFT shell/layouts/tests/board/Main.swift` | `shell/layouts/tests/board/twenty.manifest`, drive(1)'s modeswitch |
-| linlon | `PIE SYS IPC SWIFT drivers/display/linlon/Main.swift drivers/display/linlon/lib/Linlon.swift` | its `driver.manifest` |
-| dptx | `PIE SYS IPC SWIFT drivers/display/dptx/Main.swift drivers/display/dptx/lib/*.swift` | its `driver.manifest` |
 | cdns-gpio | `PIE SYS IPC SWIFT drivers/gpio/cdns-gpio/Main.swift drivers/gpio/cdns-gpio/lib/CdnsGpio.swift` | its `driver.manifest` |
 | cdns-i2c | `PIE SYS IPC SWIFT drivers/i2c/cdns-i2c/Main.swift drivers/i2c/cdns-i2c/lib/CdnsI2C.swift` | its `driver.manifest` |
 | cdns-spi | `PIE SYS IPC SWIFT drivers/spi/cdns-spi/Main.swift drivers/spi/cdns-spi/lib/CdnsSPI.swift` | its `driver.manifest` |
