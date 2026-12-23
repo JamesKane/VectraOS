@@ -228,6 +228,10 @@ public final class Session {
   public var trace: ((String) -> Void)? = nil
   /// Hears each menu's popup: opened, configured, presented or not and why (with no effect on when the loop wakes).
   public var popupTrace: ((String) -> Void)?
+
+  /// Whether a popup's present is refused as Radharc refuses one whose last isn't shown yet: a test's, given whether the popup's own
+  /// frame draws it.
+  public var popupRefused: ((_ ownFrame: Bool) -> Bool)?
   /// The app every window it opens belongs to ("Tracker"), for the
   /// window list (Deskbar's running apps); "" says nothing. Its routes'
   /// `src`.
@@ -409,7 +413,7 @@ public final class Session {
       popupTrace?("level \(n): configure \(c.configSeq): \(c.width)x\(c.height), \(c.pixelWidth)x\(c.pixelHeight) pixels")
       presentPopup(w, n)
     case .frame:
-      presentPopup(w, n)
+      presentPopup(w, n, ownFrame: true)
     case .pointer(var e):
       let scale = w.config.map { Double($0.scale) / 120 } ?? 1
       e.x += Double(p.area.x) * scale
@@ -471,7 +475,7 @@ public final class Session {
   /// over the popup's area, straight into the popup's buffer. An area of
   /// a new size waits for its configure: Radharc shows the popup where it
   /// was until it presents for where it is.
-  func presentPopup(_ w: KitWindow, _ n: Int) {
+  func presentPopup(_ w: KitWindow, _ n: Int, ownFrame: Bool = false) {
     let p = w.popups[n]
     guard p.stale, let c = p.config else { return }
     guard Int(c.width) == p.area.width, Int(c.height) == p.area.height else {
@@ -503,6 +507,7 @@ public final class Session {
     }
     // (Refused, the popup asks for a frame of its own, which draws it again: its owner may have nothing more to draw.)
     do throws(WindowError) {
+      if popupRefused?(ownFrame) == true { throw .noCredit }
       try loop.present(p.id, surface, configSeq: c.configSeq, damage: nil)
       w.popups[n].stale = false
       popupTrace?("level \(n): presented, \(cols)x\(rows) pixels, \(drawn) of them not the ground's")
