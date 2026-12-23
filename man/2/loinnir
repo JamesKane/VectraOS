@@ -59,7 +59,7 @@ On the dev machine, Loinnir uses the host's Vulkan, or ours over Venus and vtest
 A present the window has no credit for (its last present has not been shown yet) is dropped, and `presentCounts` says how many frames were presented, how many dropped and how many the CPU copied for the window.
 Where the device can share neither images nor memory, or can't share a frame of the window's size (or the window's size is no pixels), `frame` throws `.unsupported`; a ring is made whole or not at all.
 
-`alloc` gives memory of a kind: `.device` for the GPU alone, `.upload` that the CPU writes, `.readback` that the CPU reads; its `address` is what a draw's root pointer names, and its `pointer` the CPU's.
+`alloc` gives memory of a kind: `.device` for the GPU alone, `.upload` that the CPU writes, `.readback` that the CPU reads, `.shared` that another process may be given (`exportVMO(_ allocation:)`, nil for any other kind); its `address` is what a draw's root pointer names, and its `pointer` the CPU's.
 `texture` makes a texture in the heap; its `heapIndex` is how a shader names it.
 With `sampled: false` it makes one no shader reads (a target to draw into and copy out of), which takes no heap slot and has no `heapIndex` (asking for it stops the program): `canSample` says whether the driver can sample textures at all, and where it can't, `texture` with `sampled: true` throws `.unsupported`.
 `texture` with `scanout: true` makes one (it must be a render target that is not sampled: any other combination throws `.unsupported`) a display shows as it is, and `exportVMO(_ texture:)` gives a new handle to its VMO, for the display to attach (linlon(3)); nil where the driver can't share it so.

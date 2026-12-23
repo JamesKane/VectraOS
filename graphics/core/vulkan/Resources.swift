@@ -276,11 +276,11 @@ extension VulkanDevice {
     let coherent = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT.rawValue | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT.rawValue
     let wanted: UInt32 = switch intent {
     case .upload: coherent
-    case .readback: coherent | VK_MEMORY_PROPERTY_HOST_CACHED_BIT.rawValue
+    case .readback, .shared: coherent | VK_MEMORY_PROPERTY_HOST_CACHED_BIT.rawValue
     case .device: VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT.rawValue
     }
     guard let type = memoryType(needs.memoryTypeBits, wanted)
-      ?? (intent == .readback ? memoryType(needs.memoryTypeBits, coherent) : nil)
+      ?? (intent == .readback || intent == .shared ? memoryType(needs.memoryTypeBits, coherent) : nil)
     else {
       unsafe c.vkDestroyBuffer!(device, buffer, nil)
       throw .unsupported("no memory type for \(intent)")
@@ -320,7 +320,7 @@ extension VulkanDevice {
 
   /// A new handle to `memory`'s VMO, for another process (VK_FUCHSIA_external_memory); nil where the driver can't.
   public func exportHandle(_ memory: GPUMemory) -> UInt64? {
-    guard let record = buffers[memory.handle], unsafe record.memory != nil,
+    guard memory.intent == .shared, let record = buffers[memory.handle], unsafe record.memory != nil,
       let export = unsafe vk.commands.vkGetMemoryZirconHandleFUCHSIA
     else { return nil }
     var info = unsafe VkMemoryGetZirconHandleInfoFUCHSIA()

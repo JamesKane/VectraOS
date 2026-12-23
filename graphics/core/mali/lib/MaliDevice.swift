@@ -67,7 +67,10 @@ final class Region {
   var sparse = SparseFlags()
   /// Part of a chunk of the arena (Arena.swift): nothing of its own to unbind or let go of.
   let transient: Bool
-  init(buffer: any MaliBuffer, address: UInt64, size: Int, transient: Bool = false) {
+  /// The chunk it is a slice of (Pool.swift), and is given back to.
+  let pool: RegionPool.Chunk?
+  init(buffer: any MaliBuffer, address: UInt64, size: Int, transient: Bool = false, pool: RegionPool.Chunk? = nil) {
+    self.pool = pool
     self.buffer = buffer
     self.address = address
     self.size = size
@@ -343,6 +346,8 @@ public final class MaliDevice: GPUDevice, GPUQueue {
   }()
   /// The submissions' memory (Arena.swift), and the steps' thread storage and workgroup memory.
   var arena = TransientArena()
+  /// The small regions' shared buffers (Pool.swift).
+  var pool = RegionPool()
   var threadStorage: Region?
   var workgroupStorage: Region?
   /// The sample patterns' table every pass points at (Execute.swift's `sampleTable`).
@@ -729,6 +734,8 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     for r in memories.all { release([r]) }
     for i in images.all { release([i.region] + (i.planeRegion.map { [$0] } ?? []) + (i.crc.map { [$0.region] } ?? [])) }
     for q in queries.all { release([q.region]) }
+    // Last, once every slice is back: the chunks the pool keeps.
+    defer { release(pool.chunks.map { $0.region }) }
     for r in [queryReadbackRegion, probeArrayRegion] { if let r { release([r]) } }
     for r in textureArrays { if let r { release([r]) } }
     for r in storageArrays { if let r { release([r]) } }
@@ -799,8 +806,15 @@ public final class MaliDevice: GPUDevice, GPUQueue {
   /// a client's memory, a storage image's and an occlusion query set's, where shader atomics and the counters work. The CPU sees
   /// what the GPU wrote there after the stream's clean (`CSBuilder.cleanCachesForHost`), and the GPU what the CPU wrote since
   /// after the clean and invalidate that begins each job (the driver's ring); streams, descriptors and code stay uncached.
-  func makeRegion(_ bytes: Int, window: Bool = false, cpuCached: Bool = false, gpuCacheable: Bool = false) throws(GPUError) -> Region {
+  ///
+  /// A small one shares a buffer with others (Pool.swift) unless it is to be its `own`, as what another process is given must be.
+  func makeRegion(_ bytes: Int, window: Bool = false, cpuCached: Bool = false, gpuCacheable: Bool = false, own: Bool = false)
+    throws(GPUError) -> Region
+  {
     let size = max((bytes + 4095) & ~4095, 4096)
+    if !own && transport.buffersAreFew && size <= RegionPool.largest {
+      return try pooled(size, RegionPool.Kind(window: window, cpuCached: cpuCached, gpuCacheable: gpuCacheable))
+    }
     let address = try takeAddress(size, window: window)
     lastProfile.buffers += 1
     let buffer: any MaliBuffer
@@ -868,6 +882,10 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     for r in regions where !r.transient {
       // Dirty lines the CPU holds must not be written back over what another buffer puts in these pages.
       if r.cached { r.buffer.cleanInvalidate() }
+      if let c = r.pool {
+        unpool(r, c)
+        continue
+      }
       transport.unbind(vm: vm, address: r.address, size: r.size)
       giveBack(r.address, UInt64(r.size))
       // A sparse resource's range has no buffer of its own: its pages are memory's, which the unbind let go of.
@@ -926,7 +944,7 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     guard bytes > 0 else { throw .invalid("an allocation of no bytes") }
     reclaim()
     // Readback memory is for the CPU to read: cached there, and maintained (syncCached).
-    let region = try makeRegion(bytes, cpuCached: intent == .readback, gpuCacheable: true)
+    let region = try makeRegion(bytes, cpuCached: intent == .readback, gpuCacheable: true, own: intent == .shared)
     let handle = memories.insert(region)
     // The CPU's pointer where the intent allows it (the mapping is write-combining).
     return unsafe GPUMemory(handle: handle, address: region.address, pointer: intent == .device ? nil : region.buffer.pointer,

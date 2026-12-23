@@ -301,7 +301,8 @@ extension MaliDevice {
     let readOnlyByCPU = !sampled && !d.usage.contains(.copyDestination) && !d.usage.contains(.storage)
       && !d.usage.contains(.scanout) && d.usage.contains(.copySource) && kind != .afbc
     // A storage image's memory is cacheable for the GPU, where its atomics work (MaliDevice.makeRegion).
-    let region = try makeRegion(offset + arrayBytes, cpuCached: readOnlyByCPU, gpuCacheable: d.usage.contains(.storage))
+    let region = try makeRegion(offset + arrayBytes, cpuCached: readOnlyByCPU, gpuCacheable: d.usage.contains(.storage),
+                                own: d.usage.contains(.scanout))
     var planeAt: Int?
     if sampled {
       do throws(DescriptorError) {

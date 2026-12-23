@@ -90,6 +90,8 @@ public protocol MaliTransport: AnyObject {
   func destroyVM(_ vm: UInt32)
   /// A buffer of at least `size` bytes: write-combining, or with `cpuCached` mapped cached here, for results the CPU reads.
   func createBuffer(size: Int, cpuCached: Bool) throws(GPUError) -> any MaliBuffer
+  /// Whether a process can have only so many buffers (each a mapping of its own): small regions then share them (Pool.swift).
+  var buffersAreFew: Bool { get }
   func destroyBuffer(_ buffer: any MaliBuffer)
   /// A buffer over the pages of `vmo`, a handle of another process's VMO that the caller still owns (this takes its own
   /// reference), `size` bytes of it, mapped here as the VMO's owner has it mapped (never cached by the CPU).
@@ -146,6 +148,7 @@ public protocol MaliTransport: AnyObject {
 }
 
 extension MaliTransport {
+  public var buffersAreFew: Bool { false }
   public var grantedPriorities: UInt32 { 0b0011 }
   public func createGroup(vm: UInt32, ringSizes: [UInt32]) throws(GPUError) -> UInt32 {
     try createGroup(vm: vm, ringSizes: ringSizes, priority: 1)
