@@ -1069,6 +1069,15 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - **Decided (the owner): a Stream's attachments go from 160 to 2048**, as a domain's mappings went from 248 to 2048 (c76fc1d0, both arches boot).
   - The next pair of board images, with both limits: the five cases, then Radharc composing on the Mali.
 
+- 2026-12-23, 06:25: **the exit test passed whole for the first time**: `vx ci -j 2` on a shared Mac at b226a372, 1 h 52 min: 4348 host tests, rc-oracle 150 of 155 with its
+  5 known differences, 56 of 56 and 60 of 60 boots, both release builds and their boots, loc, theme, man, hardware and risk. Each arch's boots took 7 to 8 minutes
+  there, over the 5 the rule allows; a quiet Mac is still to be timed.
+  - `athanor` is 136ba029, clean on the board (159 desktop checks); `athanor-next` a46e3d26 passes 65 of 65 and 58 of 58 with 2048 attachments a stream, `dlopen`
+    through bootfs, and hot reload.
+  - Through Venus the GPU's 1080p frame equals the CPU's in every pixel, and nothing Radharc maps grows.
+  - What the switch to main still waits for: drawing on the board's Mali (149 checks right, five cases to rerun with the higher limit, then Radharc on it), the
+    deletion, and the exit run after it.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
