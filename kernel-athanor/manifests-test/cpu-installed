@@ -1,0 +1,19 @@
+# The cpu link of an installed system (tools/check-install.sh): the volume at /data, and the ESP it was started from, which update(8) writes.
+service cpu
+program cpu
+# The link runs over the first serial device, devmgr's; two sessions.
+stack 128
+arg -L
+arg /dev/serial0
+arg 2
+until
+programs
+use env
+mount /data fs/volume create
+mount /dev devmgr/dev
+mount /bootfs bootfs
+mount /bin bootfs/bin
+launcher
+machine
+mount /mnt/esp esp/volume create
+mount /svc/esp esp

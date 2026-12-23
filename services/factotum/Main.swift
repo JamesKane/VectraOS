@@ -252,7 +252,7 @@ func followLock(_ ns: Namespace, _ state: FactotumState, _ u: Unlocking) {
       try tree.serve(export)
       try dispatcher.run()
     } catch {
-      Process.fail("can't serve: \(error)")
+      Process.fail("can't serve: status \(error.rawValue)")
     }
   }
 }

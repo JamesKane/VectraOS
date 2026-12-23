@@ -80,6 +80,7 @@ lib/channellife/	all	ChannelLifeCheckTests	athanor-uefi-boot	-
 lib/mutexlife/	all	MutexLifeCheckTests	athanor-uefi-boot	-
 lib/tlblife/	all	TlbLifeCheckTests	athanor-uefi-boot	-
 cmake/CheckSyscallStatuses.cmake	all	-	athanor-uefi-boot	-
+cmake/CheckNoPlaceholder.cmake	all	-	athanor-uefi-boot	-
 tests/syscall-statuses/	all	-	athanor-uefi-boot	-
 crypto/	all	CryptoTests	athanor-uefi-boot	-
 crypto/accel/	all	CryptoTests,TaisceTests,FsTests	athanor-uefi-boot	-
@@ -383,6 +384,8 @@ kernel-athanor/files-test.cmake	all	-	athanor-uefi-boot-files	-
 kernel-athanor/manifests-test/fstest	all	-	athanor-uefi-boot-files	-
 user/test/swift/FsSuite.swift	all	-	athanor-uefi-boot-files	-
 user/test/swift/FsTest.swift	all	-	athanor-uefi-boot-files	-
+kernel-athanor/installed.cmake	all	-	athanor-uefi-boot-install	-
+kernel-athanor/manifests-test/cpu-installed	all	-	athanor-uefi-boot-install	-
 kernel-athanor/launch-test.cmake	all	-	athanor-uefi-boot-launch,athanor-uefi-boot-locked	-
 kernel-athanor/tools/check-launch.sh	all	-	athanor-uefi-boot-launch	-
 kernel-athanor/tools/check-locked.sh	all	-	athanor-uefi-boot-locked	-

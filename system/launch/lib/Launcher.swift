@@ -99,6 +99,8 @@ public final class Launcher: @unchecked Sendable {
     /// The forwarders of the mounts of it, and the directory each opens,
     /// to point at the new instance after a restart.
     var mountedBy: [(tree: NodeTree, name: String, subpath: [String])] = []
+    /// How many of its instance's mounts are of a part that is locked, so that it may wait before it answers.
+    var lockedMounts = 0
     /// Its instance runs a pushed build.
     var pushed = false
     /// `restart` was asked for: the next end restarts it, whatever its
@@ -190,6 +192,10 @@ public final class Launcher: @unchecked Sendable {
   /// down too (cpu, whose net ended with it, its end seen first): each
   /// tried again whenever another starts, until it does.
   var waiting: [Service] = []
+  /// The manifests the launch has yet to start, in order.
+  var left: [Manifest] = []
+  /// The mounts of services that hadn't answered, given out all the same (Later.swift).
+  var laterMounts: [Later] = []
   var stopping = false
   /// Whether a service that ends before it answers is only that service's
   /// failure: the launch goes on, and what uses it finds it gone. Without
@@ -307,19 +313,47 @@ public final class Launcher: @unchecked Sendable {
     startThreads()
     // Started one after another, each as soon as it has begun, and waited for
     // on a thread of its own: only what uses a service, and at the end the
-    // launch, wait for it.
-    var pending: [(name: String, thread: Worker?, outcome: Readiness)] = []
-    func finish(_ p: (name: String, thread: Worker?, outcome: Readiness)) throws(LaunchError) {
+    // launch, wait for it. One that waits for a locked part of another
+    // (Later.swift) holds up neither those after it nor who mounts it.
+    let answers: EndQueue
+    do throws(Status) { answers = try EndQueue() } catch { throw LaunchError("can't wait for services: \(error.rawValue)") }
+    locked { left = order }
+    var pending: [(name: String, key: UInt64, thread: Worker?, outcome: Readiness)] = []
+    func unsettled(_ name: String) -> Bool {
+      pending.contains { NodeIPC.same($0.name, name) } || locked { left.contains { NodeIPC.same($0.service, name) } }
+    }
+    /// The first there is to start now, past those a locked part holds; nil if an answer must come first.
+    func next() -> Int? {
+      let all = locked { left }
+      for (i, m) in all.enumerated() {
+        var blocked = !m.noteGroup.isEmpty && all.contains { NodeIPC.same($0.service, m.noteGroup) }, held = blocked && isHeld(m.noteGroup)
+        for g in m.grants where !NodeIPC.same(g.service, "env") && unsettled(g.service) {
+          let waits = isHeld(g.service)
+          if waits && !g.viaSvc { continue }  // the mount waits, not the service
+          blocked = true
+          held = waits
+          if !waits { break }
+        }
+        if !blocked { return i }
+        if !held { return nil }
+      }
+      return nil
+    }
+    /// Waits for one to have answered, or not; a failure is the launch's.
+    func settleOne() throws(LaunchError) {
+      guard let key = answers.next(deadline: nil), let i = pending.firstIndex(where: { $0.key == key }) else {
+        throw LaunchError("can't wait for services")
+      }
+      let p = pending.remove(at: i)
       p.thread?.join()
       if let error = p.outcome.lock.withLock({ p.outcome.error }) { throw error }
     }
-    func awaiting(_ name: String) throws(LaunchError) {
-      while let i = pending.firstIndex(where: { NodeIPC.same($0.name, name) }) {
-        try finish(pending.remove(at: i))
+    while !locked({ left.isEmpty }) {
+      guard let i = next() else {
+        try settleOne()
+        continue
       }
-    }
-    for m in order {
-      for g in m.grants where !NodeIPC.same(g.service, "env") { try awaiting(g.service) }
+      let m = locked { left.remove(at: i) }
       let service = try add(m)
       // An app waits to be asked for.
       if m.app != nil {
@@ -336,13 +370,14 @@ public final class Launcher: @unchecked Sendable {
         continue
       }
       let outcome = Readiness()
-      let thread = waiter(service, begun) { error in outcome.lock.withLock { outcome.error = error } }
-      pending.append((m.service, thread, outcome))
+      let key = UInt64(service.index + 1)
+      let thread = waiter(service, begun) { error in
+        outcome.lock.withLock { outcome.error = error }
+        answers.post(key)
+      }
+      pending.append((m.service, key, thread, outcome))
     }
-    while let p = pending.first {
-      pending.removeFirst()
-      try finish(p)
-    }
+    while !pending.isEmpty { try settleOne() }
   }
 
   /// Starts the one service `file` describes and returns once its process
@@ -525,6 +560,7 @@ public final class Launcher: @unchecked Sendable {
     locked { s.starting = true }
     up(s)
     do throws(LaunchError) { return try beginClaimed(s) } catch {
+      refuseLater(s.manifest.service)
       locked { s.starting = false }
       down(s)
       throw error
@@ -630,6 +666,7 @@ public final class Launcher: @unchecked Sendable {
     let m = s.manifest
     defer { locked { if s.instances == instance { s.awaitingReady = false } } }
     let notReady = { (what: String) -> LaunchError in
+      self.refuseLater(m.service)
       self.killInstance(s, instance)
       let gone = self.locked { () -> Bool in
         guard s.instances == instance else { return true }
@@ -676,6 +713,7 @@ public final class Launcher: @unchecked Sendable {
           if case .transport = error { throw notReady("stopped answering on its export") }
         }
       }
+      pointLater(s, export)
     }
     // Running once all of them reach it: a client that waits for `running`
     // in status finds its mounts on the new instance, not the one gone.
@@ -710,6 +748,12 @@ public final class Launcher: @unchecked Sendable {
         note("\(m.service): \(g.path) left out, no service '\(g.service)'")
         continue
       }
+      if isComing(g.service) {
+        do throws(Status) { try mountLater(g, "\(i)", forwarders, into: startup) } catch {
+          throw m.error(g.line, "can't mount '\(g.service)': \(error.rawValue)")
+        }
+        continue
+      }
       guard let target = service(g.service), let export = locked({ target.export }) else {
         throw m.error(g.line, "service '\(g.service)' isn't running")
       }
@@ -720,7 +764,7 @@ public final class Launcher: @unchecked Sendable {
       // Why an open failed (timed out, not found...) goes in the error.
       if forwarders.node(name) == nil {
         do throws(NodeIPC.NodeClient.Failure) {
-          try point(forwarders, name, at: g.subpath, of: target, export)
+          try point(forwarders, name, at: g.subpath, of: target, export, for: s)
         } catch {
           if g.optional {
             note("\(m.service): \(g.path) left out, \(what): \(NamespaceError(error).text)")
