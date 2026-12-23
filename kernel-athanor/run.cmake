@@ -21,6 +21,9 @@ list(REMOVE_DUPLICATES _node_entries)
 foreach(_c man lookman sig)
   list(APPEND _node_entries bin/${_c}=${_programs}/commands)
 endforeach()
+# drive(1), a user's input from a script, for a session on a desktop.
+list(APPEND _node_entries bin/drive=${_programs}/drive)
+list(APPEND _node_files ${_programs}/drive)
 list(APPEND _node_entries ${_man_entries} lib/ndb/local=${_s}/ndb/db/local lib/ndb/common=${_s}/ndb/db/common)
 
 set(_entries ${_node_entries} ${_icon_entries} lib/factotum/keys=${_s}/factotum/keys)
