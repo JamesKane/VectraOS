@@ -1,0 +1,6 @@
+# The keyboard's and the pointer's files with no driver (user/test/swift/InputTest.swift), which is the only one here to read them.
+service inputtest
+program inputtest
+mount /dev kbdfs
+mount /dev mouse after
+until

@@ -81,6 +81,27 @@ brings the rest back. How m2 measured each, for figures that compare:
 
 It ran each on the two CPUs of most capacity but CPU 0: on the Sky1, CPU 2 is a small core, where a wake and a slot took twice as long.
 
+### Files, memory and ciphers
+
+**No running check judges these on Athanor yet either.** Croi's launch-test measured them (`system/launch/tests/native/Main.swift` at 9b43285f), the
+files' on fs(4)'s volume at `/data`. On the board, D131's came from a session of its cpu image (`launch-test page-cache`), and the desktop's memory
+from an image of its own (desktop-memory(8)).
+
+| Budget | How | Limit it held | On Athanor |
+|---|---|---|---|
+| `services.rss` | the launcher's `memory`: the private and scaled bytes of every service but the test, after its checks had used them | 33,554,432 bytes | the kernel doesn't count what a domain holds, so launcher(4) has no `memory` |
+| `desktop.rss` | the same, 45 s after the kernel's entry with nobody at the desk; the window server, Tracker and Deskbar must each hold some | 268,435,456 bytes | the same |
+| `node.file_copy` | 64 MiB between two files in memory of a tree of its own, through NodeFile at its preferred size, on rings, `finish` included | 256,000,000 ns, target 64,000,000 | nothing |
+| `crypto.aes_xts_4k` | the median of 1,000 blocks of 4 KiB, AES-256-XTS | 10,000 ns with the CPU's instructions, none without | nothing |
+| `fs.read_4k` | the median of 2,000 reads through FileCache of a file that is mapped and in memory | 5,000 ns | nothing |
+| `fs.refault_4k` (D131) | the median of 200: a page evicted, then copied from the mapping | 100,000 ns | the kernel takes no page of a mapped file back: a first touch is the nearest, of a file fs let go or has not read |
+| `fs.seq_read_64m` (D131) | 64 MiB written, synced and evicted, then read through Node on its ring | none | nothing |
+| `fs.live_update` | the median of 20: from an attribute being set to its live query's event | 1,000,000 ns | nothing |
+| `fs.fsync_p99` | the p99 of 100: one byte written, then the file synced | none | nothing |
+| `fs.commit_64_p99` | the p99 of 20: 64 files of 512 bytes written, then the directory synced | 20,000,000 ns | nothing |
+| `fs.readers_4_x100` | four threads' 100,000 reads of 4 KiB each from a mapped file against one thread's, times 100 | 151 | nothing |
+| `fs.list_100k` | a directory of 100,000 entries listed whole a second time, on hardware and under KVM only | 100,000,000 ns | nothing |
+
 ### Boot and processes (V0–V2)
 
 | Budget | Limit |

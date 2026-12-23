@@ -10,8 +10,8 @@ end, the images and the checks that went.
   as `Sd`) is imported; one that isn't (`drivers/video/lib`) is compiled in, as the sources below say.
 - **REPORT** is `user/test/native/Check.swift user/test/report/Report.swift`, the native tests' report.
 - **UNMARKED** may be needed: Croi's build didn't take the mark.
-- **Gone:** Croi's own tests that Athanor's suites replace (sys-test, ipc-test, node-test, pci-test, acpi-test, warmboot-test), and m2, whose
-  budgets nothing judges now (`docs/performance.md`, "Kernel and IPC").
+- **Gone:** Croi's own tests that Athanor's suites replace (sys-test, ipc-test, node-test, pci-test, acpi-test, warmboot-test, launch-test, desktop-test), and m2.
+  What m2 and launch-test measured, nothing measures now (`docs/performance.md`, "Kernel and IPC" and "Files, memory and ciphers").
 - **Left out:** icount, which waits for the speed pass (`user/icount`; its image is below).
 
 ## Run in QEMU
@@ -28,10 +28,7 @@ end, the images and the checks that went.
 | fat-test | `PIE SYS IPC SWIFT services/fatfs/tests/native/Main.swift REPORT` | `services/fatfs/tests/native/fat-test.manifest`; compare with `check-fat.sh` before porting |
 | disk-test | `PIE SYS IPC SWIFT drivers/block/disk/tests/native/Main.swift drivers/block/disk/lib/DiskTool.swift REPORT` | `drivers/block/disk/tests/native/disk-test.manifest`; compare with `check-disk.sh` before porting |
 | install-check | `PIE SYS IPC SWIFT system/install/tests/native/Main.swift REPORT` | `system/install/tests/native/install-check.manifest`; compare with `check-install.sh` before porting |
-| launch-service | `PIE SYS SWIFT system/launch/tests/native/Service.swift system/launch/tests/TreeService.swift` | launch-test's services a and b (`system/launch/tests/native/manifests`) |
 | irq-test | `PIE SYS SWIFT drivers/bus/acpi/tests/native/irq/Main.swift drivers/bus/acpi/tests/native/Firmware.swift` | no manifest; needs an interrupt made on demand (edu's INTx, or a spare PL011 in loopback); compare with hwprobe |
-| launch-test (Croi's) | `PIE SYS IPC SWIFT system/launch/tests/native/Main.swift` and the `Apps.swift` of 8e587ef6 | `system/launch/tests/native/manifests/launch-test.manifest.in`; not today's bin/launch-test (`Apps.swift`, `AppsTest.swift`). It asks about the whole system. Two things a search finds in no test of Athanor's: keys written to `/dev/kbin`, and a mapped file's pages evicted and read again. Nor are its budgets measured: files, page cache (D131), ciphers, `services.rss`, and `desktop.rss` as desktop-memory(8). Compare check by check before it goes |
-| desktop-test (Croi's) | `PIE SYS IPC SWIFT services/radharc/tests/native/Main.swift` | today's bin/desktop-test (`kernel-athanor/user/programs/desktop-test`) makes most of its checks. Not found there: factotum asking the prompt for a pass session, and the password given only on a yes. Port those before it goes |
 
 ## Through the terminal, over a cpu session
 
@@ -119,9 +116,9 @@ Athanor has none of these yet. Each was the launcher's image with `launcher.unti
 |---|---|---|
 | board | board-test | board-test, compose-test after loinnir-test, the GPU's, NPU's and VPU's tests |
 | board-wedge | never | bin/wedge; `croi.watchdog_limit=150` had the hardware's watchdog end it |
-| board-cpu, board-cpu-panic | stayed up | a cpu server for this terminal, swarm, minimal-hot, peer-bench, launch-test (`launch-test page-cache`: D131's budgets); -panic warm-booted into the next kernel on a panic |
+| board-cpu, board-cpu-panic | stayed up | a cpu server for this terminal, swarm, minimal-hot, peer-bench, launch-test (`launch-test page-cache`: D131's budgets; its source is at 9b43285f); -panic warm-booted into the next kernel on a panic |
 | board-desktop | stayed up | board-cpu's and `vx boot`'s desktop; minimal, compose-cpu and twenty for drive(1)'s budgets; crash-test, compose-test, vulkan-present, glmark2, vkmark |
-| board-idle | desktop-memory | board-desktop's, and launch-test as desktop-memory: `desktop.rss`, read 45 s in |
+| board-idle | desktop-memory | board-desktop's, and launch-test as desktop-memory(8): `desktop.rss`, read 45 s in. Its source is at 9b43285f, `system/launch/tests/native`: `Main.swift` and `manifests/desktop-memory.manifest` |
 | board-install | install | the drivers, console, keyboard and mouse; no service that holds a disk's partition open (fs) or needs the network; board-desktop in `lib/install` |
 | board-glmark2, board-glmark2-window | glmark2-offscreen, glmark2-window | `ports/glmark2/glmark2-{offscreen,window}.manifest`, the second with Radharc |
 | board-vkmark, -window, -two | vkmark-offscreen, vkmark-window | `ports/vkmark/vkmark-{offscreen,window,second}.manifest`, the last two with Radharc |

@@ -12,8 +12,8 @@ import SwiftSyntax
 /// The boot's own tests: programs, services and drivers that check the
 /// system rather than serve it. They need no page.
 public let tests = [
-  "dl-test", "link-test", "link-stale", "trace-test", "irq-test", "launch-service", "launch-app",
-  "launch-test", "a", "b", "edu", "floor-hello", "cxx-hello", "swift-hello", "swift-start", "swift-async",
+  "dl-test", "link-test", "link-stale", "trace-test", "irq-test", "launch-app",
+  "launch-test", "edu", "floor-hello", "cxx-hello", "swift-hello", "swift-start", "swift-async",
   "foundation-test", "node-test-t1", "fdio-test", "spawn-test", "desktop-test", "sdk-test", "minimal", "kit-test",
   "terminal-test", "vt-test", "tracker-test", "peer-bench", "hello-static", "hello-linked", "tls-test", "fat-test",
 ]

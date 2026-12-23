@@ -215,8 +215,8 @@ func failure<R>(_ body: () throws(NamespaceError) -> R) -> NamespaceError? {
   func contents(_ m: borrowing NodeIPC.Memory) throws -> [UInt8] {
     try VMO.map(m.vmo, length: 4096, writable: false).read(at: 0, count: Int(m.size))
   }
-  // (Hosted VMOs can't run, so a program's is read here; launch-test runs
-  // one from /bin.)
+  // (Hosted VMOs can't run, so a program's is read here; every boot runs
+  // them.)
   let program = try ns.memory("/bin/program", executable: false)
   #expect(try contents(program) == script)
   #expect(failure { () throws(NamespaceError) in _ = try ns.memory("/lib/data", executable: true) } == .node(.denied))

@@ -424,8 +424,7 @@ function(croi_tier1 bootfs_var depends_var)
   croi_tier1_dynamic(fdio-test SOURCES ${PROJECT_SOURCE_DIR}/system/fdio/tests/native/Main.swift
                      FLAGS -parse-as-library -enable-experimental-feature Extern ${_t1_flags} LIBS ${_t1_so} ${_fdio})
   # rc, the shell (shell/rc), and its file commands (shell/commands): one
-  # program, each command its name in bootfs. No boot tests of their own:
-  # the launcher's (bin/launch-test) runs rc.
+  # program, each command its name in bootfs.
   file(GLOB _rc_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/shell/rc/lib/*.swift)
   croi_tier1_library(Rc SOURCES ${_rc_t1})
   file(GLOB _guide_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/system/guide/lib/*.swift)

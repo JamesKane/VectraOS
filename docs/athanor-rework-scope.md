@@ -667,5 +667,11 @@ the console and the framebuffer. The options it read from the kernel's command l
 ### The rest of userland (the fourth commit)
 
 `user/m2` and the unused `kernel-athanor/lib/supply` are gone. m2 was the only measure of the kernel's and IPC's budgets: what it measured, how, and
-the limits it held are in `docs/performance.md` ("Kernel and IPC"), for the speed pass; the source is at defc95fb. Croi's launch-test and
-desktop-test stay, uncompiled, until their checks are compared with Athanor's one by one (`docs/unported.md`); node-test stays as tier 1's.
+the limits it held are in `docs/performance.md` ("Kernel and IPC"), for the speed pass; the source is at defc95fb. node-test stays as tier 1's.
+
+Croi's launch-test and desktop-test are gone too, compared with Athanor's suites check by check. What no suite had is in one now: keys through
+`/dev/kbin` and records through `/dev/mousein` (InputTest), an ARP conversation with the card (NetSuite), a name only dns could find and 9gate
+before it is told (NamesSuite), a commit nobody asked for, a file removed before its mapping was read, and one let go for others and read again
+(FsSuite), a pass session denied (lock-test), and what rc passes to rc (check-cpu.sh). Two have no counterpart, for want of the kernel's part:
+a mapped file's page can't be evicted, as the kernel takes none back, and a service's memory can't be read, as it counts none. One is hosted
+alone: a manual on the volume, bound before the image's. launch-test's budgets are in `docs/performance.md`, "Files, memory and ciphers".
