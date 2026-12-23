@@ -22,7 +22,7 @@ if [ "$build" = scratch ]; then
   written="virtio scratch late"; kept="locked"
   export ATHANOR_NVME="athanor-scratch=$work/scratch.img locked=$work/locked.img athanor-scratch=$late"
   how=("^nvme: .* serial athanor-scratch, .*, writable \(the scratch disk\), " "^sdtest: /dev/sdN0/scratch came back after its driver restarted$"
-    "^devmgr: nvme-[0-9a-f:.]+: ended; its device was reset$"
+    "^devmgr: nvme-[0-9a-f:.]+: ended; its device was reset; .*pending$"
     "^sdtest: /dev/sdN2/scratch: its driver ended with writes in the device, and no other's memory was read$")
 else
   written="virtio"; kept="scratch locked late"
@@ -30,8 +30,9 @@ else
   export ATHANOR_DISK2_OPTS="throttling.iops-total=2"
   how=("^nvme: .* serial athanor-scratch, .*, read-only, " "^sdtest: /dev/sdN0 refused every write$"
     "^sdtest: /dev/sdF2/test: its driver ended with a call taken and a ring waited on, and both were answered by the next$"
-    "^devmgr: nvme-[0-9a-f:.]+: ended; its device was reset$"
-    "^devmgr: virtio-blk-[0-9a-f:.]+: ended; the memory its device may use is kept until its next host is ready$"
+    "^devmgr: nvme-[0-9a-f:.]+: ended; its device was reset; .*pending$"
+    "^devmgr: virtio-blk-[0-9a-f:.]+: ended; the memory its device may use is kept until its next host is ready; it can't say whether a transaction is pending$"
+    "^devmgr: virtio-blk-[0-9a-f:.]+: ready, but not well: an ended host's memory is still kept$"
     "^sdtest: /dev/sdN2/test: its driver ended with reads in the device, and no other's memory was written$"
     "^sdtest: /dev/sdF2/other: its driver ended with reads in the device, and no other's memory was written$"
     "^sdtest: /dev/sdF2/other: its driver ended with writes in the device, and no other's memory was read$")

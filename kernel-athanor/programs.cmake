@@ -164,6 +164,15 @@ list(FILTER _usb_entries EXCLUDE REGEX "devicetest")
 list(APPEND _usb_entries bin/usbtest=${_programs}/usbtest etc/manifests/usbtest.manifest=${_manifests}/usbtest)
 athanor_variant(usb ${ATHANOR_KERNEL_IMAGE} "${_usb_entries}" ${_programs}/usbtest ${_manifests}/usbtest)
 
+# The kill variant, for a board: the same with killtest, which kills each PCI driver once while it works and reboots (user/test/swift/KillTest.swift).
+# It has no fs and its NVMe driver writes no disk.
+croi_user_program(${_programs}/killtest PIE SYS IPC SWIFT ${_suites}/KillTest.swift)
+set(_kill_entries ${ATHANOR_DRIVER_ENTRIES})
+list(FILTER _kill_entries EXCLUDE REGEX "devicetest")
+list(APPEND _kill_entries bin/killtest=${_programs}/killtest etc/manifests/killtest.manifest=${_manifests}/killtest)
+athanor_writes_no_nvme(kill "${_kill_entries}")
+athanor_variant(kill ${ATHANOR_KERNEL_IMAGE} "${_kill_entries}" ${_programs}/killtest ${_manifests}/killtest)
+
 # The reboot variant, which a board boots too: the base image with the network over an RTL8126, and a base test that waits for its lease, then
 # asks the launcher to reboot (the harness expects QEMU to end by itself).
 set(ATHANOR_REBOOT_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
@@ -205,6 +214,8 @@ if(ATHANOR_QEMU)
                    "^athanor: launcher: hardware: the root lease is devmgr's; the launcher holds [1-9] traps and no lease$"
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
   set_tests_properties(athanor-uefi-boot-driver PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=120")
+  add_test(NAME athanor-uefi-boot-kill COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-kill.sh ${ATHANOR_KILL_ESP} ${CROI_EDK2_DIR} 4 ${VX})
+  set_tests_properties(athanor-uefi-boot-kill PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=120")
   # A mouse on a hub of xhci's (port 4 is root port 8, the USB 2 half) and a keyboard on ehci, there from the start; the keyboard is typed on once the test says it listens.
   add_test(NAME athanor-uefi-boot-usb
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_USB_ESP} ${CROI_EDK2_DIR} 4

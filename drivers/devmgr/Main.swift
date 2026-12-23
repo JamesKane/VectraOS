@@ -149,6 +149,8 @@ final class HostBroker: DeviceBroker, @unchecked Sendable {
   let notices = Notices()
   /// Resets a service's platform device, or cuts its power: whether it has stopped.
   var stop: ((String) -> Bool)?
+  /// Whether a service that has answered says it works: its `status` has no `FAILED`.
+  var sound: ((String) -> Bool)?
 
   init(_ bus: BusManager, routes: [InterruptRoute]) {
     self.bus = bus
@@ -222,10 +224,16 @@ final class HostBroker: DeviceBroker, @unchecked Sendable {
 
   /// `service`'s host has answered, its device quieted first (driver(6)):
   /// what earlier hosts left attached is let go.
+  /// Unless it says it failed: then its device may not have been quieted.
   func ready(_ service: String) {
+    guard kept.withLock({ $0.count(service) }) > 0 else { return }
+    guard sound?(service) ?? false else {
+      print("devmgr: \(service): ready, but not well: an ended host's memory is still kept")
+      return
+    }
     let leases = kept.withLock { $0.ready(service) }
     for lease in leases { _ = bus.endStream(lease) }
-    if !leases.isEmpty { print("devmgr: \(service): ready; an ended host's memory is let go") }
+    print("devmgr: \(service): ready; an ended host's memory is let go")
   }
 
   override func end(_ granted: DeviceGranted) -> Bool {
@@ -239,9 +247,9 @@ final class HostBroker: DeviceBroker, @unchecked Sendable {
     let stopping = notices.stopping.withLock { $0 }
     if stopping { bus.silence(g.grant) }
     guard g.grant.stream != 0, !stopping else { return clear }
-    let stopped = g.grant.functions.isEmpty ? stop?(g.service) ?? false : bus.stop(g.grant)
+    let (stopped, said) = g.grant.functions.isEmpty ? (stop?(g.service) ?? false, "") : bus.stop(g.grant)
     for lease in kept.withLock({ $0.ended(g.service, lease: g.grant.stream, stopped: stopped) }) { _ = bus.endStream(lease) }
-    print("devmgr: \(g.service): ended; " + (stopped ? "its device was reset" : "the memory its device may use is kept until its next host is ready"))
+    print("devmgr: \(g.service): ended; " + (stopped ? "its device was reset" : "the memory its device may use is kept until its next host is ready") + said)
     return clear
   }
 }
@@ -344,6 +352,10 @@ final class Answers: @unchecked Sendable {
     launcher.log = { if !broker.notices.stopping.withLock({ $0 }) { print("devmgr: " + $0) } }
     // The drivers' levels (croi.log=), which the launcher that started this one handed on.
     launcher.logSpecs = LogSpec.specs(in: Startup.current.environment)
+    broker.sound = { service in
+      guard var tree = try? launcher.open(service), let status = try? tree.readText("status") else { return false }
+      return !DriverManifest.failed(status)
+    }
     launcher.readied = { broker.ready($0) }
     findings.lock.withLock { findings.launched = { launcher.state(of: $0) } }
     tree.text("about", read: { DriverManifest.hostsAbout(launcher.about) })
