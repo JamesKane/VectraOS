@@ -7,9 +7,13 @@
 // waits for the driver to bring the device up and devmgr to bind it at
 // /dev/audio/0, checks its files, plays half a second of a 440 Hz tone and waits for
 // the stream to drain, captures a quarter of a second, and plays again
-// at another rate. It prints the driver's status and the device's stat,
-// and exits 0 if every check passed.
+// at another rate. Then it leases the stream: the count it is given goes
+// up as the device plays, and it can change neither the page the count is
+// in nor the Signal it waits on. It prints the driver's status and the
+// device's stat, and exits 0 if every check passed.
 
+import AudioDevice
+import IPC
 import Node
 import Sys
 
@@ -95,6 +99,35 @@ func stopped(_ ns: Namespace, _ prefix: String, within seconds: Int64) -> String
     sleep(until: Clock.monotonic() + 20_000_000)
   }
   return stat
+}
+
+func mapsWritable(_ page: borrowing Handle) -> Bool {
+  do throws(Status) { _ = try Mapping(shared: page, length: 4096) } catch { return false }
+  return true
+}
+
+func leaseChecks(_ ns: Namespace) {
+  guard var file = try? ns.open("/dev/audio/0/lease") else { return check(false, "/dev/audio/0/lease opens") }
+  var lease = AudioLeaseIPC.LeaseClient(channel: file.takeChannel())
+  var early = true
+  do throws(IPCError<AudioLeaseIPC.LeaseError>) { _ = try lease.clock() } catch { early = false }
+  check(!early, "a lease not lent has no clock")
+  guard let lent = try? lease.lend() else { return check(false, "the playback stream is lent") }
+  check(lent.layout.periods == 8 && lent.layout.lead == 2, "the lease's layout")
+  var page: Handle?, signal: Handle?
+  guard let given = try? lease.clock() else { return check(false, "a lent stream has a clock") }
+  given.take(page: &page, signal: &signal)
+  guard let page = page.take(), let signal = signal.take() else { return check(false, "the clock's two handles") }
+  check(!mapsWritable(page), "the lessee can't map the count to write it")
+  check((try? Signal.raise(signal, 1)) == nil, "nor raise its Signal")
+  let clock: AudioClock
+  do throws(Status) { clock = try AudioClock(AudioLeaseIPC.Clock(page: page, signal: signal)) } catch {
+    return check(false, "the clock is read")
+  }
+  let before = clock.periods
+  let woken = (try? clock.wait(until: before + 3, deadline: Clock.monotonic() + 10_000_000_000)) != nil
+  check(woken && clock.periods >= before + 3, "the count goes up as the device plays, and wakes who waits")
+  _ = consume lent
 }
 
 @main struct AudioTest {
@@ -191,6 +224,10 @@ func stopped(_ ns: Namespace, _ prefix: String, within seconds: Int64) -> String
     check(play(ns, tone(frames: 4800, rate: 48000)), "a tenth of a second at 48 kHz is taken")
     let again = stopped(ns, "out", within: 10)
     check(holds(again, "\nout stopped runs 2 "), "the stream runs again at the new rate and drains")
+
+    leaseChecks(ns)
+    let ended = stopped(ns, "out", within: 10)
+    check(holds(ended, "\nout stopped runs 3 "), "the lease's end stops the stream")
 
     let end = ns.readText("/svc/devmgr/drivers/\(driver)/status") ?? ""
     for l in lines(end) where l.utf8.starts(with: "periods".utf8) || l.utf8.starts(with: "events".utf8)

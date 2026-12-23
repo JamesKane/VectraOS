@@ -26,6 +26,10 @@ foreach(_app about preferences inspector guide notices deskbar tracker)
   list(APPEND ATHANOR_DESKTOP_ENTRIES bin/${_app}=${_programs}/${_app})
   list(APPEND ATHANOR_DESKTOP_FILES ${_programs}/${_app})
 endforeach()
+# The audio service (audio(4)), which programs play through.
+croi_user_program(${_programs}/audio PIE SYS IPC SWIFT ${_repo}/services/audio/Main.swift)
+list(APPEND ATHANOR_DESKTOP_ENTRIES bin/audio=${_programs}/audio)
+list(APPEND ATHANOR_DESKTOP_FILES ${_programs}/audio)
 # The desktop's test (its `apps` mode judges the apps).
 file(GLOB _desktop_test CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/user/programs/desktop-test/*.swift)
 croi_user_program(${_programs}/desktop-test PIE SYS IPC UNMARKED SWIFT ${_desktop_test})

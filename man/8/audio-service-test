@@ -6,15 +6,13 @@ keys audio sound service mixer push stream lease test qemu virtio-sound-pci
 # SYNOPSIS
 
 ```text
-userboot.next=bin/launcher launcher.until=audio-service-test
+athanor-uefi-boot-mixer-virtio, athanor-uefi-boot-mixer-hda (ctest)
 ```
 
 # DESCRIPTION
 
-audio-service-test is the last service of the audio service's image, `bootfs-audio-service-test.img`, which holds devmgr(8) with its drivers, audio(4) and the services their manifests mount.
-The boot-audio-service test boots it in QEMU with a virtio-sound-pci, through the IOMMU, on QEMU's silent backend (`-audiodev none`), which takes frames at the device's rate.
-The boot-audio-service-hda test boots the same program in `bootfs-audio-service-hda-test.img`, with an ich9-intel-hda and an hda-duplex codec instead, the service leasing hda(3)'s stream.
-The launcher runs until audio-service-test ends and exits with its code (launcher(8)).
+audio-service-test ends the launch of the audio service's image, `athanor-mixer-bootfs.img`, which holds devmgr(8) with its drivers and audio(4).
+Two ctests boot it in QEMU, on its silent backend (`-audiodev none`), which takes frames at the device's rate: `athanor-uefi-boot-mixer-virtio` with a virtio-sound-pci, through the IOMMU, and `athanor-uefi-boot-mixer-hda` with an ich9-intel-hda and an hda-duplex codec, the service leasing hda(3)'s stream.
 
 It waits up to 30 seconds for devmgr to bind the device at `/dev/audio/0`, keeps audio's `status` as detail (DEBUG), a line each, `audio-service-test: status: <line>`, and checks that the service is idle with no lease taken and that the device is stopped.
 It opens two streams at `/svc/audio/audio` and writes half a second of a different tone to each, 8 KiB at a time in turns, and checks that both take every byte, that the device's `stat` says `out lent` meanwhile, and that the lent device's `data` refuses a write; it checks that the service holds two streams.
@@ -25,8 +23,8 @@ It exits 0 if every check passed.
 
 # FILES
 
-: `build/<arch>/esp-audio-service-test`
-  The ESP boot-audio-service boots: the loader, the kernel, the audio service's image and a command line that powers off when audio-service-test ends.
+: `build/<arch>/esp-athanor-mixer`
+  The ESP both boot: the loader, the kernel and the audio service's image.
 
 # SEE ALSO
 
