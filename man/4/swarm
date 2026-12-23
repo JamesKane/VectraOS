@@ -29,6 +29,7 @@ A role added to this node's entry later is started when the file is next taken; 
 It listens on `tcp!*!17020`, sealed by Noise IK with the prologue `swarm` and the handshake run through factotum, and answers only a caller whose key the swarm file lists.
 There it exports its `file` alone: another member's push is a write of it.
 
+It announces both of its ports again, every second, if the network's service is restarted.
 It also listens on `tcp!*!17021`, unsealed and for any caller, and answers there for other nodes' encrypted volumes: a swarm slot of a volume's keybag (taisce(4)) names this node's unlock key and address, and the node whose volume it is asks here at boot, before it has its own identity (fs(4)).
 A request is the unlock key, 32 bytes, then a point, 32 more; the answer is factotum's (factotum(4), `proto=mcr`), the point times the key, 32 bytes, after which this end closes.
 A request for another key, or with no point, is hung up on.

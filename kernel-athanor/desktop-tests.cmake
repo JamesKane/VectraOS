@@ -10,7 +10,7 @@ croi_user_program(${_programs}/master-stack PIE SYS IPC SWIFT ${_repo}/shell/lay
 croi_user_program(${_programs}/minimal PIE SYS IPC SWIFT ${_repo}/sdk/examples/minimal/Main.swift)
 # The base image's services, without its own tests and the programs they start.
 set(_desktop_base ${ATHANOR_BOOTFS_ENTRIES})
-list(FILTER _desktop_base EXCLUDE REGEX "^etc/manifests/(desktop-test|base-test|log-test|plumb-test|crasher|flaky)\\.manifest=")
+list(FILTER _desktop_base EXCLUDE REGEX "^etc/manifests/(desktop-test|base-test|log-test|plumb-test|crasher|flaky|levels|levels-warn|wedge)\\.manifest=")
 # The plumber with the volume, for its isfile and isdir.
 list(TRANSFORM _desktop_base REPLACE "^etc/manifests/plumber\\.manifest=.*" "etc/manifests/plumber.manifest=${_t}/plumber")
 

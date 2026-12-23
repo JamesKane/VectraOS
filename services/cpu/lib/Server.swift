@@ -76,11 +76,20 @@ public final class CpuServer: @unchecked Sendable {
         continue
       }
       let c: NetConnection
-      do throws(DialError) { c = try namespace.accept(call) } catch { continue }
-      guard let stream = GateService.stream(namespace, c) else { continue }
+      do throws(DialError) { c = try namespace.accept(call) } catch {
+        log("\(Self.trimmed(remote)): can't take the call: \(error.reason)")
+        continue
+      }
+      guard let stream = GateService.stream(namespace, c) else {
+        log("\(Self.trimmed(remote)): can't open the call's data")
+        continue
+      }
       do throws(Status) {
         _ = try Thread.spawn { [self] in session(stream, from: Self.trimmed(remote)) }
-      } catch { stream.close() }
+      } catch {
+        log("\(Self.trimmed(remote)): no thread for the session")
+        stream.close()
+      }
     }
   }
 

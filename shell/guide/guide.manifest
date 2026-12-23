@@ -3,6 +3,7 @@
 service guide
 describe Guide: reads the manual as linked pages
 program guide
+stack 128
 export
 use windows
 app Guide

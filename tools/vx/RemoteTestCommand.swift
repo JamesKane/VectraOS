@@ -2,13 +2,13 @@
 
 // vx remote test (D66, vx-remote(1)): the native suite on a board. A cpu
 // session warm-boots the node (RemoteBoot, as vx remote boot does) into
-// ARCH's kernel and the suite's bootfs, boot-smoke's, with `croi.test=all`
-// (Hardware's NativeRun.options): the kernel's self-tests, m2 and every
-// Swift suite. The board's serial console, read here, says how it went,
-// as qemu.sh reads QEMU's: `userboot: bin/m2 exited with 0` passes, a
-// panic or another exit fails, and so does silence for --timeout seconds.
-// The budget lines are scraped and listed. The node reboots when done,
-// into its firmware's default (`userboot.shutdown=reboot`).
+// ARCH's `reboot` image, the base boot test's with the network: the
+// kernel's self-tests, conformance and the desktop's checks. The board's
+// serial console, read here, says how it went (Hardware's NativeRun): it
+// passes when the launcher restarts the machine, as it does once every
+// check has ended, with none failed; a panic or a failed check fails, and
+// so does silence for --timeout seconds. The budget lines are scraped and
+// listed. The node restarts when done, into its firmware's default.
 //
 //   vx remote test [ARCH] --serial DEV [--timeout SECONDS] [--option WORD]...
 //                  [--kernel FILE --bootfs FILE] [--record] [-k NODEKEY]
@@ -88,9 +88,9 @@ func remoteTest(_ args: [String]) -> Bool {
   let console = SerialConsole(fd: fd, log: "\(logs)/remote-test-\(platform).log")
   console.start()
 
-  if kernel == nil { guard build(target) else { return false } }
-  let root = stageImages([("kernel.elf", kernel ?? "build/\(target)/kernel/kernel.elf"),
-                          ("bootfs.img", bootfs ?? "build/\(target)/bootfs.img")])
+  let image = AthanorImage(arch: target, name: "reboot")
+  if kernel == nil { guard image.build() else { return false } }
+  let root = stageImages([("kernel.elf", kernel ?? image.kernel), ("bootfs.img", bootfs ?? image.bootfs)])
   defer { removeTree(root.path) }
   let options = NativeRun.options + extra
   say("vx remote test: \(platform) at \(node), the native suite (\(options.joined(separator: " ")))")

@@ -179,6 +179,7 @@ With no ready client the screen can't be locked, so it is never locked with no w
 Control-Alt-Delete is Radharc's alone, whatever the screen shows: unlocked, it locks, and locked, it empties the password typed.
 A window can draw a copy of the lock screen, but never sees this chord, so pressing it before typing a password always reaches the real one.
 Radharc keeps `Lock:Locked` in Settings as it locks and unlocks, and starts locked if it is set.
+While the volume is locked (fs(4)) it doesn't start: it draws nothing and leaves the keyboard to the passphrase's prompt until `/data` opens.
 
 A client may also open a view, a window shown only inside another window, by a token, which the view gives (`viewToken`) and the window that shows it passes to `embed`.
 The token is a page of memory, read-only and the view's own, that holds only the mark Radharc knows the view by: whoever has it can show the view, and reads none of its keys or pointer events.

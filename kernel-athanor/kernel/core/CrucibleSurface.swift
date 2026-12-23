@@ -152,6 +152,8 @@ protocol CrucibleContext {
     /// `.unsupported` when the machine has no way; a reset or an off that works does not return.
     static func firmware(_ fn: UInt64, _ a1: UInt64, _ a2: UInt64) -> (status: Status, value: UInt64)
     static func setThirdArgument(_ frame: UInt64, _ value: UInt64)
+    /// The fourth (x3, rcx): the first thread of the first program gets the kernel's command line there, a Memory's handle.
+    static func setFourthArgument(_ frame: UInt64, _ value: UInt64)
     /// Makes `root` this core's user address space. Host: a note for the tests.
     static func activate(_ root: UInt64)
     /// This core stops using any domain's address space (it runs on the kernel's own), so that space can be freed.

@@ -7,3 +7,4 @@ driver mmio-rng
 class test
 match acpi LNRO0005
 dma-bits 40
+power-up graph

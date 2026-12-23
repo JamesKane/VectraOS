@@ -4,6 +4,7 @@
 service prefs-deskbar
 describe Deskbar preferences: how the menu bar looks and behaves
 program preferences
+stack 128
 env PREFS_AREA=Deskbar
 app Deskbar
 preferences

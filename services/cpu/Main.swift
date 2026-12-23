@@ -222,6 +222,6 @@ final class Image: @unchecked Sendable {
     let server = CpuServer(namespace: ns, identity: identity, terminals: terminals, imports: imports) { session, command in
       startRc(session, command, image: image)
     }
-    Process.fail("can't listen: \(server.listen().reason)")
+    listenForGood(log: { print("cpu: \($0)") }) { server.listen() }
   }
 }

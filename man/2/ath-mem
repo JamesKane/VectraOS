@@ -39,6 +39,14 @@ A hole in the source supplies zeros, and pages already present are left alone.
 `ATH_INVALID` with a count says the paged memory was shrunk meanwhile: the count is what was filled before the new end.
 Operations 2 and 3 are reserved.
 
+## When memory runs out
+
+A memory that isn't eager takes its frames as its pages are first touched, and the kernel sets nothing aside for it: `mem_create` promises more than the machine may have.
+With no free frame, a call that needs one is refused with `ATH_NO_MEMORY` and changes nothing but what its page says, and the program goes on.
+A touch of a page that has no frame yet can't be refused: it is a fault, of the kind an unmapped address gives (ath-domain(2)), so a program with no fault endpoint of its own ends, and the launcher records it as `unmapped` (launcher(8)).
+Whoever touches next is the one that ends, not whoever took the memory.
+What a domain held is free again once it has ended.
+
 # SEE ALSO
 
 ath-vm(2), ath-cap(2), ath-lease(2)
@@ -52,5 +60,7 @@ Each call returns one of these statuses (`ATH_OK` when it worked):
 
 # BUGS
 
+Nothing says that memory is short: the kernel writes no line, tells no program and takes no page back, and no domain has a limit on what it may take.
+A fault for want of a frame can't be told from one at an address nothing maps.
 The pool's idle pages serve nothing else, and are counted among the free frames (ath-intro(2)).
 The RAM a device's stream reaches (ath-lease(2), REACH) is not set aside for it: other memory may have taken it all, and a contiguous memory asked for late is then `ATH_NO_MEMORY`.

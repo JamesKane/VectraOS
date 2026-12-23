@@ -44,6 +44,19 @@ struct PlatformTest {
         // Another instance, whose device was reset before it said so.
         until { holds(text(drivers + "/status"), "filled yes") && holds(line(), " running ") }
         check(!holds(line(), "kept"), "and then nothing of the first's is kept")
+        // Its power, by devmgr's ctl: off ends its host, on starts another.
+        guard var manager = try? Namespace.process?.open("/devmgr/ctl") else { return check(false, "devmgr's ctl opens") }
+        let power = "/devmgr/power"
+        check(holds(text(power), service + " on "), "its device is on")
+        check((try? manager.writeText("power " + service + " off")) != nil, "it is asked off")
+        until { holds(text(power), service + " off ") }
+        until { holds(line(), " powered off ") }
+        check(!holds(text(drivers + "/status"), "filled"), "its host is gone")
+        check((try? manager.writeText("power \\_SB_.NONE off")) == nil, "a device that isn't one is refused")
+        // By its path, once the last transition is done with.
+        until { (try? manager.writeText("power \\_SB_.VR00 on")) != nil }
+        until { holds(text(power), service + " on ") && holds(line(), " running ") }
+        until { holds(text(drivers + "/status"), "filled yes") }
         print("swift: platform passed")
     }
 }

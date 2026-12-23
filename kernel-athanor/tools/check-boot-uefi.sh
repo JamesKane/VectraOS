@@ -9,7 +9,7 @@
 # Exits 0 when they all do. A control with a pattern that cannot appear must exit non-zero.
 # QEMU is waited for as the script ends, so a boot that follows on the same disk (check-persist.sh) finds the disk's lock released.
 # ATHANOR_REPLAY=LOG: judge a console log a boot kept, with no boot (what a control needs: check-controls.sh). ATHANOR_KEEP_LOG=FILE keeps this boot's log
-# there; ATHANOR_KEEP_LINK=FILE its first cpu session's output; ATHANOR_LOG=FILE has the console written to it from the start, for a script that answers the guest. ATHANOR_CONTROLS=KERNEL-ELF: when the patterns all appeared, the controls are replayed against this boot's log (check-controls.sh).
+# there; ATHANOR_KEEP_LINK=FILE its first cpu session's output; ATHANOR_RUN=DIR: no test but a machine for a person (run.sh): this process becomes QEMU, its files in DIR. ATHANOR_LOG=FILE has the console written to it from the start, for a script that answers the guest. ATHANOR_CONTROLS=KERNEL-ELF: when the patterns all appeared, the controls are replayed against this boot's log (check-controls.sh).
 set -uo pipefail
 bootfs=""; rsdp=""
 while [ "${1:-}" = "--bootfs" ] || [ "${1:-}" = "--rsdp" ]; do
@@ -25,6 +25,7 @@ in_time() { [ "$SECONDS" -lt "$deadline" ]; }
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"; log="${ATHANOR_LOG:-$work/console.log}"; qpid=""; replay="${ATHANOR_REPLAY:-}"
 trap '[ -z "${ATHANOR_KEEP_LOG:-}" ] || cp "$log" "$ATHANOR_KEEP_LOG" 2>/dev/null; [ -z "${ATHANOR_KEEP_LINK:-}" ] || cp "$work/link.out" "$ATHANOR_KEEP_LINK" 2>/dev/null; [ -n "$qpid" ] && { kill "$qpid" 2>/dev/null; wait "$qpid" 2>/dev/null; }; [ -n "${ipid:-}" ] && kill "$ipid" 2>/dev/null; [ -n "${lpid:-}" ] && kill "$lpid" 2>/dev/null; kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT
+if [ -n "${ATHANOR_RUN:-}" ]; then trap - EXIT; rm -rf "$work"; work="$ATHANOR_RUN"; log="$work/console.log"; fi
 if [ -n "$replay" ]; then cp "$replay" "$log"; else
 : >"$log"
 data="${ATHANOR_DISK:-$work/data.img}"
@@ -70,21 +71,25 @@ n=0
 for spec in ${ATHANOR_NVME:-}; do
   extra+=(-drive "if=none,format=raw,file=${spec#*=},id=nvme$n" -device "nvme,drive=nvme$n,serial=${spec%%=*}"); n=$((n + 1))
 done
+outside=(-display "$display" -monitor none -serial "file:$log")
+[ -z "${ATHANOR_RUN:-}" ] || outside=(${ATHANOR_DISPLAY:+-display "$ATHANOR_DISPLAY"} -serial mon:stdio)
 # ATHANOR_SCREEN=1920x1080: the framebuffer's size, which only amd64's VGA lets the firmware be told (arm64's is 800x600).
 [ -z "${ATHANOR_SCREEN:-}" ] || [ "${ATHANOR_ARCH:-arm64}" != "amd64" ] || extra+=(-device "VGA,xres=${ATHANOR_SCREEN%x*},yres=${ATHANOR_SCREEN#*x}")
 if [ "${ATHANOR_ARCH:-arm64}" = "amd64" ]; then
   vars="${ATHANOR_VARS:-$work/vars.raw}"; [ -e "$vars" ] || cp "$edk2/ovmf/OVMF_VARS.fd" "$vars"
-  qemu-system-x86_64 -machine q35 -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G ${memory[@]+"${memory[@]}"} \
-    -display "$display" -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -qmp "unix:$work/diag.sock,server=on,wait=off" -serial "file:$log" ${ATHANOR_REBOOTS:--no-reboot} \
+  qemu=(qemu-system-x86_64 -machine q35 -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G ${memory[@]+"${memory[@]}"} \
+    "${outside[@]}" -qmp "unix:$work/qmp.sock,server=on,wait=off" -qmp "unix:$work/diag.sock,server=on,wait=off" ${ATHANOR_REBOOTS:--no-reboot} \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/ovmf/OVMF_CODE.fd" -drive "if=pflash,format=raw,file=$vars" \
-    -drive "$espdrive" -device "$espdev" ${first[@]+"${first[@]}"} ${datadrive[@]+"${datadrive[@]}"} ${extra[@]+"${extra[@]}"} ${devices[@]+"${devices[@]}"} >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
+    -drive "$espdrive" -device "$espdev" ${first[@]+"${first[@]}"} ${datadrive[@]+"${datadrive[@]}"} ${extra[@]+"${extra[@]}"} ${devices[@]+"${devices[@]}"})
 else
   vars="${ATHANOR_VARS:-$work/vars.raw}"; [ -e "$vars" ] || cp "$edk2/aarch64/vars-template-pflash.raw" "$vars"
-  qemu-system-aarch64 -machine virt,acpi=on,gic-version=3,virtualization=on -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G ${memory[@]+"${memory[@]}"} \
-    -display "$display" -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -qmp "unix:$work/diag.sock,server=on,wait=off" -serial "file:$log" ${ATHANOR_REBOOTS:--no-reboot} \
+  qemu=(qemu-system-aarch64 -machine virt,acpi=on,gic-version=3,virtualization=on -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G ${memory[@]+"${memory[@]}"} \
+    "${outside[@]}" -qmp "unix:$work/qmp.sock,server=on,wait=off" -qmp "unix:$work/diag.sock,server=on,wait=off" ${ATHANOR_REBOOTS:--no-reboot} \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/aarch64/QEMU_EFI-pflash.raw" -drive "if=pflash,format=raw,file=$vars" \
-    -drive "$espdrive" -device "$espdev" ${first[@]+"${first[@]}"} ${datadrive[@]+"${datadrive[@]}"} ${extra[@]+"${extra[@]}"} ${devices[@]+"${devices[@]}"} >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
+    -drive "$espdrive" -device "$espdev" ${first[@]+"${first[@]}"} ${datadrive[@]+"${datadrive[@]}"} ${extra[@]+"${extra[@]}"} ${devices[@]+"${devices[@]}"})
 fi
+[ -z "${ATHANOR_RUN:-}" ] || exec "${qemu[@]}"
+"${qemu[@]}" >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
 qpid=$!
 # Input for inputprobe: once it says it is ready, the host presses and releases "a" on the keyboard and moves and clicks the tablet's pointer, through QMP
 # (events are queued by the device either way; nothing here is timed).
@@ -107,7 +112,9 @@ inject() {
 # ATHANOR_LINK_HOLDIN=1: the first session's input is a pipe that stays open and says nothing (a read of dev/cons waits).
 # ATHANOR_LINK_ENDS=1: the command ends the guest (reboot, poweroff), so the session's exit status is not judged. The session ends when the guest says how rc ended, so nothing here is timed.
 linkpump() {
-  while in_time && ! { tr -d '\r' <"$log" | grep -Eq "^cpu: ready on /dev/serial0$"; }; do sleep 0.1; done
+  while in_time && ! { tr -d '\r' <"$log" | grep -q "^cpu: ready on /dev/serial0$"; }; do sleep 0.1; done
+  # ATHANOR_LINK_AFTER: and once the console has a line matching it.
+  [ -z "${ATHANOR_LINK_AFTER:-}" ] || while in_time && [ "$(tr -d '\r' <"$log" | grep -Ec -- "$ATHANOR_LINK_AFTER")" -lt 1 ]; do sleep 0.1; done
   [ -S "$work/link.sock" ] || return
   [ -n "${ATHANOR_LINK_CMD:-}" ] || [ -n "${ATHANOR_LINK_VXUPDATE:-}" ] || return
   if [ -n "${ATHANOR_LINK_VXUPDATE:-}" ]; then
@@ -204,6 +211,26 @@ pump() {
     sleep 0.05
   done
 }
+# ATHANOR_TYPE: what a person at the keyboard types, over QEMU's other QMP socket: `PATTERN=>KEY ...` a line, each typed once the console has a line
+# matching its pattern (`2x:` as below), in order. A key is QEMU's name for it.
+typist() {
+  local sock="$work/diag.sock" pattern keys key n
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    pattern="${line%%=>*}"; keys="${line#*=>}"; n=1
+    case "$pattern" in 2x:*) n=2; pattern="${pattern#2x:}" ;; esac
+    while in_time && [ "$(tr -d '\r' <"$log" | grep -Ec -- "$pattern")" -lt "$n" ]; do sleep 0.1; done
+    { echo '{"execute":"qmp_capabilities"}'; sleep 0.5
+      for key in $keys; do
+        echo "{\"execute\":\"send-key\",\"arguments\":{\"keys\":[{\"type\":\"qcode\",\"data\":\"$key\"}]}}"; sleep 0.2
+      done; sleep 0.5; } | nc -U "$sock" >/dev/null 2>&1 &
+    local np=$!
+    # macOS's nc doesn't end with its input: it is ended once the keys are out.
+    ( sleep $((3 + $(wc -w <<<"$keys") / 4)); kill "$np" 2>/dev/null ) >/dev/null 2>&1
+    wait "$np" 2>/dev/null
+  done <<<"$1"
+}
+[ -z "${ATHANOR_TYPE:-}" ] || typist "$ATHANOR_TYPE" &
 ( inject; [ -z "${ATHANOR_INPUT_TWICE:-}" ] || inject 2; pump ) &
 ipid=$!
 fi

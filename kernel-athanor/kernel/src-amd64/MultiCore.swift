@@ -12,6 +12,9 @@ func secondaryLoop(_ core: UInt64) {
         }
         arch_idle()
         warmCheck()
+#if !ATHANOR_RELEASE
+        holdLockIfAsked()
+#endif
     }
 }
 

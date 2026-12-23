@@ -4,12 +4,11 @@ import KernelC
 
 func unexpectedTrap(_ frame: UInt64) -> Never {
     arch_set_cr3(arch_boot_pml4())                                                    // the report does not depend on the address space that may be what broke
-    console {
-        putsRaw("athanor: PANIC: unexpected trap, vector "); putDecRaw(Crucible.readWord(frame + 15 * 8)); putsRaw(", error "); putHexRaw(Crucible.readWord(frame + 16 * 8))
-        putsRaw(", rip "); putHexRaw(Crucible.readWord(frame + 17 * 8)); putsRaw(", cs "); putHexRaw(Crucible.readWord(frame + 18 * 8))
-        putsRaw(", rsp "); putHexRaw(Crucible.readWord(frame + 20 * 8)); putsRaw(", r14 "); putHexRaw(Crucible.readWord(frame + 13 * 8))
-        putsRaw(", cr2 "); putHexRaw(arch_cr2()); putsRaw("\n")
-    }
+    // The console without its lock, which another core may hold for good.
+    putsRaw("\nathanor: PANIC: unexpected trap, vector "); putDecRaw(Crucible.readWord(frame + 15 * 8)); putsRaw(", error "); putHexRaw(Crucible.readWord(frame + 16 * 8))
+    putsRaw(", rip "); putHexRaw(Crucible.readWord(frame + 17 * 8)); putsRaw(", cs "); putHexRaw(Crucible.readWord(frame + 18 * 8))
+    putsRaw(", rsp "); putHexRaw(Crucible.readWord(frame + 20 * 8)); putsRaw(", r14 "); putHexRaw(Crucible.readWord(frame + 13 * 8))
+    putsRaw(", cr2 "); putHexRaw(arch_cr2()); putsRaw("\n")
     PanicRecord.end()
     arch_halt()
 }

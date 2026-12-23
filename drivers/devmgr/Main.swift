@@ -334,6 +334,8 @@ final class Answers: @unchecked Sendable {
       Process.fail("can't make a launcher: \(error.rawValue)")
     }
     launcher.log = { print("devmgr: " + $0) }
+    // The drivers' levels (croi.log=), which the launcher that started this one handed on.
+    launcher.logSpecs = LogSpec.specs(in: Startup.current.environment)
     launcher.readied = { broker.ready($0) }
     findings.lock.withLock { findings.launched = { launcher.state(of: $0) } }
     tree.text("about", read: { DriverManifest.hostsAbout(launcher.about) })
@@ -342,6 +344,7 @@ final class Answers: @unchecked Sendable {
     }
     let power = DevicePower(launcher, state)
     broker.stop = { power.stop($0) }
+    power.changed = { service, state in for e in found { if let s = e.service, same(s, service) { findings.set(e, state) } } }
     tree.text("power", read: { power.text })
 
     // An input driver pushes its keys to kbdfs and its pointer's records to
@@ -369,6 +372,11 @@ final class Answers: @unchecked Sendable {
     let quiesced = Locked(false)
     tree.text("ctl", read: { "" }, write: { (text: String) throws(NodeError) in
       for line in Directives.lines(text) where !line.isEmpty {
+        if let command = PowerCommand.parse(line) {
+          guard !quiesced.withLock({ $0 }) else { throw .denied }
+          try power.transition(command)
+          continue
+        }
         guard same(line, "quiesce") else { throw .invalid }
         if quiesced.withLock({ let was = $0; $0 = true; return was }) { continue }
         launcher.stop()

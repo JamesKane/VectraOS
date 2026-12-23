@@ -2791,6 +2791,10 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     // The mouse service keeps the pointer inside this screen; its positions come back in the same pixels.
     _ = ns.writeText("/dev/mousectl", "screen \(fb.width) \(fb.height)")
 
+    // An encrypted volume's passphrase is typed at kbdfs's cons, which hears nothing while kbd is open: until the
+    // volume opens, there are no settings to start with, and the keys are left to it.
+    _ = try? ns.open("/data")
+
     // Input: kbdfs's keys and the mouse's pointer, routed.
     guard let kit = try? KeyboardKit() else { Process.fail("can't make the keyboard's repeat") }
     state.kit = kit

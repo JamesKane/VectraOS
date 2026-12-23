@@ -66,14 +66,19 @@ public func kernelMain(_ core: UInt64) {
     panicRecordBoot()                                           // the log runs: a record the last boot left is read, and `athanor.panic=` may now panic
 #if !ATHANOR_RELEASE
     panicTest()
-    abiSelfTest()
-    vmSelfTest()
-    threadSelfTest()
+    panicBesideLock()
+    let testing = commandLineNumber("athanor.selftest=") != 0
+    if testing {
+        abiSelfTest()
+        vmSelfTest()
+        threadSelfTest()
+    } else { console { putsRaw("athanor: self-tests: off (athanor.selftest=0)\n") } }
 #endif
     userbootSelfTest()                                          // the system itself: userboot runs until the machine is turned off or reset
 #if ATHANOR_RELEASE
     arch_halt()
 #else
+    guard testing else { arch_halt() }
     multiCoreTest(started: started)
     console {
         putsRaw("gic: "); putDecRaw(rd(gicReadyAddress)); putsRaw(" of "); putDecRaw(started)

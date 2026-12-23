@@ -31,6 +31,7 @@ foreach(_d power/scmi clock/sky1-reset clock/sky1-audss)
   croi_user_program(${_programs}/${_n} PIE SYS IPC SWIFT ${_repo}/drivers/${_d}/Main.swift ${_lib})
 endforeach()
 croi_user_program(${_programs}/kbdfs PIE SYS IPC SWIFT ${_repo}/services/kbdfs/Main.swift)
+croi_user_program(${_programs}/power PIE SYS IPC SWIFT ${_repo}/services/power/Main.swift ${_repo}/services/power/lib/Power.swift)
 croi_user_program(${_programs}/mouse PIE SYS IPC SWIFT ${_repo}/services/mouse/Main.swift)
 
 set(_records block/virtio-blk block/nvme input/virtio-input serial/virtio-console net/virtio-net net/rge audio/virtio-snd audio/hda display/virtio-gpu power/scmi clock/sky1-reset clock/sky1-audss)
@@ -45,9 +46,10 @@ add_custom_command(OUTPUT ${_drivers_index}
   COMMENT "Making etc/drivers")
 
 set(ATHANOR_DEVICE_ENTRIES etc/drivers=${_drivers_index} etc/manifests/devmgr.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/devmgr
-    etc/manifests/kbdfs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/kbdfs etc/manifests/mouse.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/mouse)
+    etc/manifests/kbdfs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/kbdfs etc/manifests/mouse.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/mouse
+    etc/manifests/power.manifest=${_repo}/services/power/power.manifest)
 set(ATHANOR_DEVICE_FILES ${_drivers_index})
-foreach(_p devmgr virtio-blk nvme virtio-input virtio-console virtio-net rge virtio-snd hda virtio-gpu scmi sky1-reset sky1-audss kbdfs mouse)
+foreach(_p devmgr virtio-blk nvme virtio-input virtio-console virtio-net rge virtio-snd hda virtio-gpu scmi sky1-reset sky1-audss kbdfs mouse power)
   list(APPEND ATHANOR_DEVICE_ENTRIES bin/${_p}=${_programs}/${_p})
   list(APPEND ATHANOR_DEVICE_FILES ${_programs}/${_p})
 endforeach()

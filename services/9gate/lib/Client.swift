@@ -27,6 +27,8 @@ public final class NinePClient: @unchecked Sendable {
   var nextFid: UInt32 = 0
   /// Why the connection ended, once it has.
   var ended: GateError?
+  /// Called once, when it has.
+  var atEnd: (@Sendable () -> Void)?
   /// The dialect agreed: `9P2000.vx` or `9P2000`.
   public let version: String
 
@@ -129,12 +131,25 @@ public final class NinePClient: @unchecked Sendable {
 
   /// Ends the connection: every waiting call fails with `why`.
   func end(_ why: GateError) {
-    let calls = lock.withLock { () -> [Call] in
+    let (calls, told) = lock.withLock { () -> ([Call], (@Sendable () -> Void)?) in
       if ended == nil { ended = why }
-      defer { waiting = [] }
-      return waiting.map { $0.call }
+      defer {
+        waiting = []
+        atEnd = nil
+      }
+      return (waiting.map { $0.call }, atEnd)
     }
     for c in calls { c.deliver(.failure(why)) }
+    told?()
+  }
+
+  /// `body` called once the connection has ended: now, if it has.
+  func whenEnded(_ body: @escaping @Sendable () -> Void) {
+    let over = lock.withLock { () -> Bool in
+      if ended == nil { atEnd = body }
+      return ended != nil
+    }
+    if over { body() }
   }
 
   /// The most reads that waited for the server at once.

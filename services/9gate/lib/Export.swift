@@ -126,6 +126,7 @@ public final class Export: @unchecked Sendable {
     let e = Export(stream, namespace: namespace, root: root, owner: owner, msize: msize, extended: extended,
                    attached: attached)
     let why = e.run()
+    e.workers.end()
     stream.close()
     return why
   }

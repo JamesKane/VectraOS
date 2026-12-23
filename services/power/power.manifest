@@ -3,9 +3,7 @@
 # through the SCMI agent's ctl (D167: the agent owns their page, power
 # maps no memory); the thermal zones read at their period,
 # a step down at a passive trip and power-off at a critical one, through
-# the machine's Shut down (`machine`), or devmgr's /dev/reboot where that
-# doesn't end in 5 s. The kernel is told how fast the CPUs run (`cpucontrol`).
-# devmgr's `cpus` and `thermal` say what there is.
+# the machine's Shut down (`machine`). devmgr's `cpus` and `thermal` say what there is.
 service power
 describe Power control: sets how fast each processor runs
 program power
@@ -13,5 +11,4 @@ export
 use devmgr
 mount /dev devmgr/dev
 machine
-cpucontrol
 restart on-failure

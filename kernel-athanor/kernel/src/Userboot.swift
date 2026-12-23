@@ -117,6 +117,19 @@ func userbootSelfTest() {
         Log.share(frames)
         Crucible.setThirdArgument(Thread.registers(t), logHandle.raw)
     }
+    // The kernel's command line, NUL-terminated in a page it may map read only, in its fourth: the words for programs (`croi.log=`) are there.
+    if h.cmdline != 0, h.cmdlineLength < 4096, let line = MemoryObject.create(Kernel.arena(.memory), pages: 1, eager: true, owner: dobj.index + 1) {
+        let frame = UInt64(CorePages.lookup(MemoryObject.header(Arena.data(Kernel.arena(.memory), line.index)), 0)) << 12
+        var i: UInt64 = 0, word: UInt64 = 0                                                     // the frame is zeroed: the NUL is there
+        while i < h.cmdlineLength {
+            word |= UInt64(HandoffSummary.byte(h.cmdline + i)) << ((i & 7) * 8)
+            i += 1
+            if i & 7 == 0 || i == h.cmdlineLength { Crucible.writeWord(frame + ((i - 1) & ~7), word); word = 0 }
+        }
+        guard let lineHandle = CapTable.install(Domain.capTable(dom), kind: .memory, index: line.index, objectGeneration: line.generation,
+                                                rights: Rights(bits: Rights.inspect.bits | Rights.mapRead.bits)) else { fail("command line handle"); return }
+        Crucible.setFourthArgument(Thread.registers(t), lineHandle.raw)
+    }
     Domain.threadAdded(dom)
     console {
         putsRaw("athanor: userboot: athanor/userboot is "); putDecRaw(file.length); putsRaw(" bytes, "); putDecRaw(segments)

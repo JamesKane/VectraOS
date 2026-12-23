@@ -27,7 +27,7 @@ The launcher's tree, at `/svc/launcher` in a service whose manifest says `launch
 - `apps` is a line for each app, a service whose manifest says `app LABEL`: its name, the label, `running`, `stopped` or `rebuild` (an app of the volume linked against other builds of its libraries than the boot image's), `app`, `preferences` or `test`, and its icon's file if it has one, apart by tabs.
   The launcher does not start an app with the others.
 - `about` is a line for each service that describes itself: its name, its group and the sentence, apart by tabs.
-- `trace/ctl`, `trace/kernel.trace` and `trace/procs` are the kernel's sampler (trace(8)): `ctl` takes `start [hz N] [pages N]` and `stop`; `kernel.trace` is the recording, in trace(6)'s format, and `procs` names the programs running, the services' and those they started, and where the code of each runs.
+- `trace/ctl`, `trace/kernel.trace` and `trace/procs` are the kernel's sampler (trace(8)): `ctl` takes `start [hz N] [pages N]` and `stop`; `kernel.trace` is the recording, in trace(6)'s format, and `procs` names the programs running, the services' and those they started, and where the code of each runs: its file in the boot image, or an app's on the volume (`/data/apps/<app>/bin/<program>`).
   A recording stays readable until the next `start`.
 - `crash` is this boot's faults that no thread handled, a record for each cause (crash(6)): what faulted and where, the thread's registers, its backtrace and where its code runs.
   Once fs(4) answers, the records are kept on the volume as `/data/crash/<n>`.

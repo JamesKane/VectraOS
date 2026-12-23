@@ -15,8 +15,6 @@
 // at firmware's level; one with no thermal zones runs at its highest;
 // one whose zones don't read, at its lowest. CPUs whose registers no
 // driver's page holds keep firmware's level, which status says.
-// The kernel is told how fast the CPUs run (cpu_set_info), so that
-// deadline budgets last longer on a slowed CPU.
 // Its tree: `status`, and `ctl`, which takes a pretend zone (`test-zone`).
 
 import IPC
@@ -36,8 +34,6 @@ final class Report: @unchecked Sendable {
   /// Writes of a CPU's register the agent refused or couldn't take.
   var cppcRefused = 0
   var level = ""
-  /// What the kernel was last told of the clocks, or why it wasn't.
-  var kernel = "kernel told nothing"
   var thermal = "no thermal zones"
   var zones: [Zone] = []
   /// The pretend zone ctl was last given.
@@ -51,7 +47,6 @@ final class Report: @unchecked Sendable {
     lock.withLock {
       var out = cppc + "\n"
       if !level.isEmpty { out += level + "\n" }
-      out += kernel + "\n"
       out += thermal + "\n"
       for z in zones {
         let t = z.temperature.map { Zone.celsius($0) + " C" } ?? "unread"
@@ -109,15 +104,14 @@ func writeSCMI(_ ns: Namespace, _ line: String) -> Bool {
 }
 
 /// Turns the machine off: asks the launcher's Shut down (`machine`), which has fs commit and devmgr quiesce first, from
-/// its own thread so that nothing there can hold this one; if the machine is still on 5 s later, writes devmgr's
-/// /dev/reboot directly.
-func powerOff(_ ns: Namespace) {
+/// its own thread so that nothing there can hold this one. If the machine is still on 10 s later this program fails, is
+/// started again, finds the zone as it was and asks again.
+func powerOff(_ ns: Namespace) -> Never {
   _ = try? Thread.spawn {
     if var machine = try? ns.open("/svc/machine/ctl") { _ = try? machine.writeText("poweroff\n") }
   }.release()
-  Sys.sleep(until: Clock.monotonic() + 5_000_000_000)
-  print("power: still on 5 s after asking for Shut down: powering off directly")
-  if var reboot = try? ns.open("/dev/reboot") { _ = try? reboot.writeText("poweroff") }
+  Sys.sleep(until: Clock.monotonic() + 10_000_000_000)
+  Process.fail("power: still on 10 s after asking for Shut down")
 }
 
 @main struct PowerService {
@@ -216,28 +210,7 @@ func powerOff(_ ns: Namespace) {
       }
       return true
     }
-    // The kernel is told how fast the CPUs run, never more than they do: before a step down is written, and after a
-    // step up only once every write was taken. Unknown at first (a restarted service finds what the last one said).
-    let cpuControl = start.take(HandleType.info(HandleType.resource(.system), 9))
-    var told: UInt32? = nil
-    func tell(_ scale: UInt32) {
-      switch cpuControl {
-      case .none:
-        report.lock.withLock { report.kernel = "kernel told nothing: no CPU resource" }
-      case .some(let resource):
-        do throws(Status) {
-          try CPUScale.set(resource, scale)
-          told = scale
-          report.lock.withLock { report.kernel = "kernel told the CPUs run at \(scale)/1024 of their speed" }
-        } catch {
-          print("power: the kernel wasn't told the CPUs' speed: \(error.rawValue)")
-          report.lock.withLock { report.kernel = "kernel told nothing: \(error.rawValue)" }
-        }
-      }
-    }
     func apply(_ step: Int) {
-      let scale = KernelScale.at(step, of: Policy.steps, controls: targets.map { $0.control }, domains: clockDomains)
-      if KernelScale.before(scale, told: told) { tell(scale) }
       var refused = 0
       for t in targets {
         guard let line = t.control.cppcCommand(step, of: Policy.steps), writeSCMI(ns, line) else {
@@ -247,8 +220,7 @@ func powerOff(_ ns: Namespace) {
       }
       report.lock.withLock { report.cppcRefused = refused }
       if refused < targets.count { describe(step) }
-      let treeDone = applyTree(step)
-      if KernelScale.after(scale, told: told, allTaken: refused == 0 && treeDone) { tell(scale) }
+      _ = applyTree(step)
     }
     func describe(_ step: Int) {
       guard let first = targets.first else { return }
@@ -300,9 +272,6 @@ func powerOff(_ ns: Namespace) {
       }
     }
 
-    // With no clock to set, the CPUs are at their own speed: said once, which also tries the resource.
-    if targets.isEmpty && clockDomains.isEmpty { apply(policy.step) }
-
     // The zones, at their period, for good.
     while true {
       var zones = lines(ns.readText("/svc/devmgr/thermal") ?? "").compactMap { Zone.parse($0) }
@@ -322,7 +291,6 @@ func powerOff(_ ns: Namespace) {
       case .powerOff:
         print("power: powering off: \(policy.reason)")
         powerOff(ns)
-        Process.fail("still running after asking for power-off")
       }
       Sys.sleep(until: Clock.monotonic() + Int64(Policy.period(zones, step: policy.step)) * 100_000_000)
     }

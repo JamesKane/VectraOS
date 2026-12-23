@@ -103,6 +103,7 @@ func panicTest() {
         var k: UInt64 = 0
         while k < n, unsafe HandoffSummary.byte(h.cmdline + at + k) == want.utf8Start[Int(k)] { k += 1 }
         if k == n {
+            if HandoffSummary.byte(h.cmdline + at + n) == UInt8(ascii: "m") { return }           // `masked`: panicBesideLock's
             if HandoffSummary.byte(h.cmdline + at + n + 1) == UInt8(ascii: "a"), HandoffSummary.byte(h.cmdline + at + n + 2) == UInt8(ascii: "t") {
                 console { putsRaw("athanor: PANIC: panic test: fatal\n") }
                 PanicRecord.end()
@@ -117,6 +118,33 @@ func panicTest() {
         at += 1
     }
 }
+
+#if !ATHANOR_RELEASE
+/// `athanor.panic=masked`: 0, then 1 (a core is asked to take the console's lock) and 2 (it has it, and keeps it).
+nonisolated(unsafe) var lockHolder: UInt64 = 0
+private func lockHolderWord() -> UnsafeMutableRawPointer { unsafe UnsafeMutableRawPointer(&lockHolder) }
+
+/// With `athanor.panic=masked` on the command line: once another core holds the console's lock, with its interrupts masked as they are wherever the
+/// kernel runs, and never lets go, this one panics with an exception. The panic takes no lock and waits for no core, so it is told, recorded and
+/// the machine reset as any other. Called once the other cores are up.
+func panicBesideLock() {
+    guard !previousPanicked, commandLineHas("athanor.panic=masked") else { return }
+    guard coresOnline > 1 else { console { putsRaw("athanor: panic test: masked needs another core\n") }; return }
+    unsafe NativeWorld.store(lockHolderWord(), 1, .release)
+    Crucible.kick(1)
+    while unsafe NativeWorld.load(lockHolderWord(), .acquire) != 2 { Crucible.relax() }
+    Crucible.writeWord(0x7000_0000_0000, 1)                                                     // as panicTest's `fault`
+}
+
+/// Another core, between runs: takes the lock when asked, and ends here.
+func holdLockIfAsked() {
+    guard unsafe NativeWorld.load(lockHolderWord(), .acquire) == 1 else { return }
+    console {
+        guard unsafe NativeWorld.exchange(lockHolderWord(), 2, .acqRel) == 1 else { return }     // another core was first
+        while true { Crucible.relax() }
+    }
+}
+#endif
 
 /// Keys the random generator (core/Random.swift, call 37) from what the machine has, once, and says which sources it used.
 func seedRandom() {

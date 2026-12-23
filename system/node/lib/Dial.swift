@@ -23,6 +23,20 @@ public struct DialError: Error, Equatable, Sendable {
   public init(_ reason: String) { self.reason = reason }
 }
 
+/// Listens for good: `listen` serves an announcement until it fails, and is
+/// called again a second later, since the network can end and come back (its
+/// service restarted) under a server that has nothing else to do. `log` is
+/// told why, once for as long as the reason is the same.
+public func listenForGood(log: (String) -> Void, _ listen: () -> DialError) -> Never {
+  var last = DialError("")
+  while true {
+    let why = listen()
+    if !NodeIPC.same(why.reason, last.reason) { log("not listening: \(why.reason)") }
+    last = why
+    sleep(until: Clock.monotonic() + 1_000_000_000)
+  }
+}
+
 /// A conversation: its ctl and data channels, and its directory
 /// (`/net/tcp/4`).
 public struct NetConnection: ~Copyable {
