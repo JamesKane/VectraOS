@@ -178,3 +178,14 @@ struct CrashPolicyTests {
     #expect(book.note(nil, time: 1, size: 1) == .new(number: 8, evict: []))
   }
 }
+
+@Test func anExternalAbortIsToldFromAPageFault() {
+  // An SError, and a data and an instruction abort a device refused.
+  for syndrome: UInt64 in [0x2F << 26 | 1 << 25, 0x24 << 26 | 0x10, 0x20 << 26 | 0x10, 0x24 << 26 | 0x17] {
+    #expect(CrashFile.isExternalAbort(syndrome: syndrome))
+  }
+  // A translation fault, a permission fault, an alignment fault, a breakpoint.
+  for syndrome: UInt64 in [0x24 << 26 | 0x07, 0x24 << 26 | 0x0F, 0x24 << 26 | 0x21, 0x3C << 26 | 0x10] {
+    #expect(!CrashFile.isExternalAbort(syndrome: syndrome))
+  }
+}

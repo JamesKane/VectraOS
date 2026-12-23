@@ -28,7 +28,7 @@ Its attributes say what it is:
 : `Crash:Time`
   Seconds since the epoch, UTC.
 : `Crash:Fault`
-  `fatal-page-fault`, `undefined-instruction` (on amd64, a failed check in Swift), `sw-breakpoint` (on arm64, the same), `hw-breakpoint`, `unaligned-access`, `out-of-memory` (the address is good, and no memory was free for its page) or `general`.
+  `fatal-page-fault`, `undefined-instruction` (on amd64, a failed check in Swift), `sw-breakpoint` (on arm64, the same), `hw-breakpoint`, `unaligned-access`, `external-abort` (on arm64: the device, or the bus on the way to it, refused an access; the address is 0 and the program counter past the access where it was told late), `out-of-memory` (the address is good, and no memory was free for its page) or `general`.
 : `Crash:Address`
   The faulting address, as `0x` and hex; 0 for an instruction the thread could not run.
 : `Crash:Count`

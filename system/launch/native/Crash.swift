@@ -35,6 +35,7 @@ let frameRegister = 6, linkRegister = -1
 func faultName(kind: UInt64, syndrome: UInt64) -> String {
     if kind == 7 { return "out-of-memory" }                              // a page fault too, by the syndrome
     #if arch(arm64)
+    if CrashFile.isExternalAbort(syndrome: syndrome) { return "external-abort" }
     let why = syndrome >> 26 & 0x3f
     if why == 0x3c { return "sw-breakpoint" }
     if why == 0x00 || why == 0x0e { return "undefined-instruction" }
@@ -271,7 +272,15 @@ extension Launcher {
                 }
                 let kinds = ["?", "unmapped", "protection", "bus", "illegal", "alignment", "other", "out of memory"]
                 let kind = m[1] < UInt64(kinds.count) ? kinds[Int(m[1])] : "kind " + String(m[1])
-                note("\(name) faulted: \(kind) at \(hexText(m[2])), pc \(hexText(m[3]))")
+                var what = "\(kind) at \(hexText(m[2]))"
+                #if arch(arm64)
+                if CrashFile.isExternalAbort(syndrome: m[5]) {
+                    // An SError comes some instructions after the access, and says no address.
+                    what = "external abort, " + (m[5] >> 26 & 0x3f == 0x2f ? "an access before this pc was refused" : "refused at \(hexText(m[2]))")
+                        + ", syndrome \(hexText(m[5]))"
+                }
+                #endif
+                note("\(name) faulted: \(what), pc \(hexText(m[3]))")
                 if !frames.isEmpty { note("\(name) was in" + frames) }                   // for a machine with nobody to read the record
                 m.count = 1; m.handleCount = 0; m[0] = program == nil ? 0x46 : 0xfa17_0000_0000_0000 | m[2]
                 try Endpoint.reply(got.token, tag: 3, &m)                                  // end the domain with the code in word 0

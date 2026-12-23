@@ -58,7 +58,7 @@ The mode set is always one of them, last where the monitor doesn't name it.
 Where the agent's or the reset controller's `ctl` isn't given to it, no mode is set, and `status` says which is missing.
 `setMode` sets one of them, and is how a mode changes:
 - the transmitter's stream is stopped through the link;
-- the pipeline is disabled in two latches: its layers, the compositor's inputs, scalers, splitter and merger, then the image processor and the timing controller; the global control unit is made inactive;
+- the pipeline is disabled in two latches: its layers, the compositor's inputs, scalers, splitter and merger, each block's own inputs and no other, then the image processor and the timing controller; the global control unit is made inactive;
 - the pipeline's pixel clock, the engine's `CLKT` entry named `pipeline@<n>`, is gated, set to the mode's clock and ungated through scmi(3) at `/dev/scmi`, which rounds it down and reads it back;
 - `ip_reset`, its `RSTL` entry (index 19 + n on the S5 reset controller), is pulsed through the controller's driver, sky1-reset(3), at `/dev/provider/<service>/ctl`: held 1 ms, then released for 1 ms;
 - the global control unit is made active for the pipeline, the latch's interrupt unmasked, and the data path built anew: each layer's alpha map; the layer, the shown image (or firmware's buffer) at its size up to the mode's; the compositor's input 0, opaque, over a black background the mode's size; the image processor, RGB at 8 bits a component; the timing controller, its syncs driven inverted as firmware drives them, and firmware's programmed and prefetch lines; then a latch;
@@ -66,6 +66,10 @@ Where the agent's or the reset controller's `ctl` isn't given to it, no mode is 
 Every client is then told `outputsChanged`, and the output is the mode's size and refresh.
 Where a step fails once the path is torn down (a latch missed, the clock not set, `ip_reset` not pulsed, the unit's mode not taken, the stream not started), `setMode` fails, `unavailable`, and the mode set before is set again, which before a first mode set is firmware's timing at the rate its pixel clock had, read before the path is torn down; where that rate can't be read no mode is set.
 Where setting it again fails too, the output stays dark until the machine starts again.
+Each step is logged before it is done, `linlon: mode <mode>: <step>`, so that the log says where a linlon that an engine's refused access ended had come to.
+The linlon started after it finds the path down, no layer enabled or the global control unit inactive, and sets the monitor's preferred mode, or without one the mode the timing controller still holds, over a black image of its own; clients then connect to it again, as radharc(4) does.
+One that finds the path whole shows black on it and has the transmitter start the stream again, since the one before may have stopped it.
+Where the path can't be set again, it says why, and has no outputs.
 Firmware's timing set again is shown without firmware's scaler, so the output is then the timing's size.
 Once a mode is set, the pipeline is linlon's own: an image of any size is shown, from the top left, over black where it is smaller than the mode and cut where it is larger.
 Before that, in firmware's path, `present` takes only an image the output's size.
@@ -79,6 +83,7 @@ The tree is served in devmgr(8)'s, at `drivers/linlon-acpi-_SB_.DPU<n>`, and mou
 : `status`
   Read only.
   Either `off: ...`, where the engine is unpowered, or `power unknown: ...`, where nothing says that it is powered, both left alone, or the probe's lines: `powered by firmware`; `Linlon-D6 r<n>p<n>, ARCH_ID <hex>, <n> pipelines, <n> blocks`; `GCU: output 0 active (status <hex>)`; `pipeline <n>, layer <n>: <w>x<h> <format>, stride <n>, at <address>`; `timing <w>x<h>, total <w>x<h> (h <front>/<sync>/<back>, v ...)`; `refresh <hz> Hz over <n> frames`; `started again: black in the place of the last image`, where devmgr has started this engine's linlon before; and `ready: output 0 <w>x<h>`.
+  Where the linlon before ended in a mode set, `the path is down: the linlon before ended in a mode set`, then `set again: black, <w>x<h>` or `FAILED: the path wasn't set again: <why>`.
   Where the probe stopped, its last line is `idle: firmware left it not scanning out` or `FAILED: <why>`.
   After the probe's lines, `following the transmitter's link` where devmgr gave one, and `modes set through pixel clock <id> and ip_reset <index> on <service>` (or why no mode can be set).
   Once ready, two more lines: `images <n>, refused <n>, showing firmware's buffer` (or `image <id>`), where `refused` counts images `makeImage` had no memory for, and `flips <n>, latched <n>, missed interrupts <n>, timeouts <n>`, where a missed interrupt is a latch seen in the raw status at the deadline.
