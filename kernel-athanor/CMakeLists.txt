@@ -156,13 +156,7 @@ list(APPEND ATHANOR_INSTALL_ENTRIES lib/install/files=${CMAKE_BINARY_DIR}/athano
      lib/install/kernel.elf=${ATHANOR_BOARD_ELF} lib/install/bootfs.img=${ATHANOR_INSTALLED_BOOTFS} lib/install/cmdline=${CMAKE_BINARY_DIR}/athanor-cmdline)
 athanor_variant(install ${ATHANOR_BOARD_ELF} "${ATHANOR_INSTALL_ENTRIES}" ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/install-base ${ATHANOR_INSTALLED_BOOTFS} ${CMAKE_BINARY_DIR}/athanor-cmdline)
 
-# The slots variant: an installed system (its ESP is the disk's, which the test makes with install-stick.sh) with fatfs on that ESP (`esp`), update, and the
-# launcher's commit; no desktop and no volume, as the install variant.
-string(REPLACE "etc/manifests/base-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/base-test" "etc/manifests/base-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/slots-base" ATHANOR_SLOTS_ENTRIES "${ATHANOR_BOOTFS_ENTRIES}")
-list(FILTER ATHANOR_SLOTS_ENTRIES EXCLUDE REGEX "^etc/manifests/(radharc|console|desktop-test|log-test|levels|levels-warn|wedge|fs|cpu)[.]manifest=|^lib/(fonts|theme)/")
-list(APPEND ATHANOR_SLOTS_ENTRIES etc/manifests/cpu.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/cpu-slots etc/manifests/esp.manifest=${PROJECT_SOURCE_DIR}/services/fatfs/esp.manifest
-     etc/manifests/autocommit.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/autocommit)
-athanor_variant(slots ${ATHANOR_BOARD_ELF} "${ATHANOR_SLOTS_ENTRIES}" ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/slots-base ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/cpu-slots ${PROJECT_SOURCE_DIR}/services/fatfs/esp.manifest ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/autocommit ${CMAKE_BINARY_DIR}/athanor-cmdline)
+include(${CMAKE_CURRENT_LIST_DIR}/slots.cmake)
 # Programs in the form the system's have (cmake/CroiUser.cmake), and the floor variant that runs them.
 include(${CMAKE_CURRENT_LIST_DIR}/programs.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/names.cmake)
