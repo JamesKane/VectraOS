@@ -6,7 +6,7 @@
 // desk's colour; then a 1080p scene of twelve windows in each shipped theme
 // is composed by the GPU and by the CPU's renderer, and the two frames are
 // compared (on the native Mali driver they must agree within 3 steps in every
-// channel; under Venus the difference is reported); and a 4K scene of twelve
+// channel; under Venus the difference is printed); and a 4K scene of twelve
 // windows is composed on the GPU offscreen, its pixels checked, and its
 // frame time reported as `theme.compose.4k` (theming.md §8: under 1.5 ms of
 // GPU time on the reference GPU; the bench's to judge; on the native Mali driver, which aims at 1080p, the 4K time is
@@ -86,7 +86,7 @@ func matchTheCPU(_ ns: Namespace) {
       for k in 0..<width * height where unsafe again[k] != fromGPU[k] { changed += 1 }
     }
     unsafe again.deallocate()
-    note("compose-test: \(name): a second GPU frame of the same scene differs from the first in \(changed) pixels")
+    print("compose-test: \(name): a second GPU frame of the same scene differs from the first in \(changed) pixels")
     scene.damageAll()
     unsafe scene.compose(scene.takeDamage(), into: fromCPU, stride: width) { c in
       var rows = InlineArray<16, UInt8>(repeating: 0)
@@ -115,11 +115,11 @@ func matchTheCPU(_ ns: Namespace) {
         at = k
       }
     }
-    note("compose-test: \(name): the GPU's 1080p frame differs from the CPU's by at most \(most) steps (at \(at % width), "
+    print("compose-test: \(name): the GPU's 1080p frame differs from the CPU's by at most \(most) steps (at \(at % width), "
       + "\(at / width): \(unsafe fromGPU[at]) against \(unsafe fromCPU[at])), \(beyondOne) pixels by more than 1, "
       + "\(beyondThree) by more than 3 of \(width * height)")
     if beyondThree > 0 {
-      note("compose-test: \(name): the pixels that differ lie in x \(box.x0)...\(box.x1), y \(box.y0)...\(box.y1), the first:\(samples)")
+      print("compose-test: \(name): the pixels that differ lie in x \(box.x0)...\(box.x1), y \(box.y0)...\(box.y1), the first:\(samples)")
       // What the display list draws over the first of them, in order: kind (0 fill, 1 image, 2 glyph, 3 cursor, 4 dim,
       // 5 seal), the rectangle, the source and the colour.
       var list = DrawList()
@@ -280,9 +280,11 @@ func composes(_ ns: Namespace, _ ok: () -> Bool) -> Bool {
       check(lines(ns, "/svc/launcher/status").contains { $0.starts(with: Array("gl-test exited 0 ".utf8)) },
             "gl-test drew through OpenGL ES into a pbuffer and a window and read back what it drew")
     }
+    // What windows cost Radharc, whichever renderer it has.
+    if (try? ns.open("/svc/windows/status")) != nil { mappingsCheck(ns) }
     if GPUClient.GPUContext.namespace == nil { GPUClient.GPUContext.namespace = ns }
     do throws(LoinnirError) { _ = try Loinnir.headless() } catch {
-      print("compose-test: no GPU that renders: nothing judged")
+      if failures == 0 { print("compose-test: no GPU that renders: nothing more judged") }
       Process.exit(code: 1)
     }
     // Radharc runs beside this test in boot-venus, and not in the board's test image.
@@ -411,6 +413,7 @@ func composes(_ ns: Namespace, _ ok: () -> Bool) -> Bool {
         + (native ? "" : " target=1500000"))
     }
     unsafe shadow.deallocate()
+    sayMappings(ns, "at the end")
     if failures == 0 { check(true, "Radharc's GPU renderer composed on \(gpu.backend)") }
     Process.exit(code: finish())
   }
