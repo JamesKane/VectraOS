@@ -129,7 +129,7 @@ system/sys/tests/	all	SysTests	-	-
 system/sys/floor/	all	PThreadTests,LibCTests	athanor-uefi-boot-floor,athanor-uefi-boot-stdio	man
 system/libc/	all	LibCTests,PThreadTests	athanor-uefi-boot,athanor-uefi-boot-floor,athanor-uefi-boot-stdio	man
 system/ld/	all	LdTests	athanor-uefi-boot,athanor-uefi-boot-floor	man
-system/trace/	all	TraceTests	athanor-uefi-boot	man
+system/trace/	all	TraceTests	athanor-uefi-boot,athanor-uefi-boot-trace-collect	man
 system/ipc/	all	IPCWireTests,IPCMacrosTests,IDLTests,IPCTests,RadharcTests	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-ring,athanor-uefi-boot-notes,athanor-uefi-boot-import,athanor-uefi-boot-persist,athanor-uefi-boot-apps,athanor-uefi-boot-floor,athanor-uefi-boot-net	man
 system/ipc/host/	all	IPCTests,NodeTests,FsTests,SettingsTests,FDIOTests,GateTests,RadharcTests	-	man
 system/ipc/macros/HotStateMacro.swift	all	IPCMacrosTests	athanor-uefi-boot	man
@@ -408,6 +408,8 @@ kernel-athanor/tools/check-import.sh	all	-	athanor-uefi-boot-import	-
 kernel-athanor/link.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-import,athanor-uefi-boot-ring,athanor-uefi-boot-warm-link,athanor-uefi-boot-trace,athanor-uefi-boot-novirtio	-
 kernel-athanor/names.cmake	all	-	athanor-uefi-boot-names	-
 kernel-athanor/programs-started.cmake	all	-	athanor-uefi-boot-programs,athanor-uefi-boot-crash	-
+kernel-athanor/trace.cmake	all	-	athanor-uefi-boot-trace-collect	-
+kernel-athanor/tools/check-trace-collect.sh	all	-	athanor-uefi-boot-trace-collect	-
 user/test/rc/crash.rc	all	-	athanor-uefi-boot-crash	-
 user/test/swift/ProgramsSuite.swift	all	-	athanor-uefi-boot-programs	-
 user/test/swift/ProgramsTest.swift	all	-	athanor-uefi-boot-programs	-

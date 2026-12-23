@@ -1,0 +1,5 @@
+# Trace points in two programs, recorded by one and exported over the console (system/trace/tests/native/Main.swift).
+service trace-test
+program trace-test
+programs
+until

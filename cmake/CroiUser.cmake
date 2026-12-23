@@ -575,11 +575,11 @@ function(croi_user_sys)
   croi_user_module(Ring UNMARKED SWIFT lib/ring/Ring)
   croi_user_module(Sys UNMARKED SWIFT system/sys/api system/sys/backend/native system/sys/backend/floor
                    SOURCES system/sys/backend/native/words.c system/sys/backend/native/call_${CROI_ARCH}.S)
-  # The trace's calls, which do nothing until Athanor has one to write to (system/trace is Croi's: its format and
-  # session); IPC (system/ipc: the wire, and the runtime @IPCLibrary's code calls), and Node (the protocol, NodeTree, namespaces and /srv).
-  croi_user_module(Trace SWIFT kernel-athanor/user/trace)
+  # The trace points (system/trace: its format, the writer, and a session that gives programs regions to write); IPC (system/ipc: the wire,
+  # and the runtime @IPCLibrary's code calls), and Node (the protocol, NodeTree, namespaces and /srv).
   croi_user_module(TraceFormat SWIFT system/trace/format)
-  croi_user_module(TraceSession UNPORTED SWIFT system/trace/session)
+  croi_user_module(Trace SWIFT system/trace/writer/Trace.swift system/trace/writer/native/Region.swift INCLUDES system/trace/c/include)
+  croi_user_module(TraceSession SWIFT system/trace/session)
   croi_user_module(IPCWire UNMARKED SWIFT system/ipc/wire)
   croi_user_module(IPC IPC UNMARKED SWIFT system/ipc/runtime)
   croi_user_module(Node IPC UNMARKED SWIFT system/node/lib)
