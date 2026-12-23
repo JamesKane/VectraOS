@@ -1269,6 +1269,33 @@ of the Samsung (AbyssBSD, Plan R, the ESPs) and the whole of the Crucial
   the kernel's self-tests off (`athanor.selftest=0`): a debug kernel whose
   userboot doesn't start would else run its harness, which resets the
   Samsung's controller and reads that disk (it sends no write).
+- Both images end by themselves (volume-run(8)): `esp-athanor-volumedry`'s
+  command line names the step `dry`; `esp-athanor-volume`'s names none until
+  `kernel-athanor/tools/volume-step.sh` makes a copy with `count` or `files`.
+  They restart as `reboot` does: fs commits, devmgr quiets the disks, and
+  FreeBSD, first in BootOrder, comes back. A kernel whose watchdog is left to
+  run out (`limitpatch`) is not for a run that may write: its reset is a power
+  cut.
+- **The order**, each step only if the one before it held:
+  1. The owner, in Croi: save and close every app, `echo sync >/svc/fs/ctl`
+     (it answers once the commit is on the disk), then Restart from Deskbar.
+     Croi is not started again until the end, or 3 is done again.
+  2. FreeBSD, reading only: the checks below, the Samsung's "Host write
+     commands" and "Data units written" (`nvmecontrol logpage -p 2`), and the
+     SHA-256 of `/dev/gptid/0be1a5c1-e4ef-11f1-9e3d-c0742bf94234`. Then the
+     dry image: `volume-run: dry: passed`, one disk whose driver would write
+     blocks 707790848 to 842008575 (by the sizes above; `gpart show` says) and
+     one that has not the partition. Back in FreeBSD both counters and the
+     hash are what they were.
+  3. The backup, to the Mac: `kernel-athanor/tools/volume-backup.sh`, 64 GiB,
+     then `vx fsck` on a clone of the image (fsck changes what it checks), and
+     one SHA-256 of the Samsung outside the volume (its first 345601 MiB, and
+     from MiB 411137 on). It is put back with
+     `dd ibs=64k obs=1m conv=fsync of=` that partition, on the owner's word.
+  4. `count`: the mount, the check, and the launcher's one write, `boot <n> of
+     the volume`. The hash of the rest of the Samsung is what it was, and `vx
+     fsck` on a new copy of the volume passes.
+  5. `files`, two boots, judged the same way; then Croi, and the owner looks.
 - Neither has run on the board. Before one does, on FreeBSD: `gpart list`
   must show that GUID (`rawuuid`) on the Samsung's `taisce` and nowhere
   else, and `gpart show` a table without `CORRUPT`, or the driver writes
