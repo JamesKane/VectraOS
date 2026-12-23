@@ -1,4 +1,7 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
 import CroiRuntime
+import TDCrypto
 
 /// Crypto (D89) built as Embedded Swift and run on the target: one
 /// published vector each, BLAKE3's, FIPS 180's, RFC 4231's, RFC 8439's,

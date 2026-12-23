@@ -8,7 +8,8 @@ import Sys
 /// Files mapped from the fs service (its `map`), whose pages it brings in as
 /// they are touched. It runs in two boots of one disk: the first makes the
 /// files and reads them while fs has their pages, the second reads them cold,
-/// so that each page comes by this program's own fault.
+/// so that each page comes by this program's own fault. And its queries: an
+/// index made in the first boot is there in the second.
 enum FsSuite {
     static let size = 3 << 20
     static let small = 1 << 20
@@ -21,10 +22,12 @@ enum FsSuite {
             var dir = made
             cold(&dir)
             cut(&dir)
+            kept(&data)
             print("swift: files cold passed")
         } else {
             guard var dir = try? data.makeDirectory("fstest") else { return check(false, "a directory is made") }
             warm(&dir)
+            queries(&data)
             print("swift: files warm passed")
         }
         Process.exit(code: 0)
@@ -83,6 +86,63 @@ enum FsSuite {
         _ = consume big
         _ = consume other
         _ = consume gone
+    }
+
+    static let year = "Test:Year"
+
+    static func found(_ data: inout FsIPC.DirectoryClient) -> [String] {
+        var out: [String] = []
+        for m in (try? data.query("Test:Year > 1990", scan: false)) ?? [] { out.append(m.path) }
+        return out
+    }
+
+    static func indexed(_ data: inout FsIPC.DirectoryClient) -> Bool {
+        for i in (try? data.indices()) ?? [] where i.name.utf8.elementsEqual(year.utf8) && !i.building { return true }
+        return false
+    }
+
+    /// An index declared, a query through it, a live query that hears a file come to match, and a directory's whole listing in one memory.
+    static func queries(_ data: inout FsIPC.DirectoryClient) {
+        check((try? data.query("Test:Year > 1990", scan: false)) == nil, "a query without an index is refused")
+        check((try? data.declareIndex(year, kind: 2, caseless: false)) != nil && indexed(&data), "an index is declared, and filled")
+        guard var first = try? data.makeFile("q1"), (try? first.setAttribute(.int64(year, 1993))) != nil else { return check(false, "a file with an attribute") }
+        let one = found(&data)
+        check(one.count == 1 && one[0].utf8.elementsEqual("/q1".utf8), "a query finds it through the index")
+        guard let to = try? data.live("Test:Year > 1990", scan: false), var live = try? FsIPC.LiveQueryClient(connect: to) else { return check(false, "a live query") }
+        func next() -> FsIPC.QueryChange? {
+            guard case .changed(let c)? = try? live.nextEvent(deadline: infiniteDeadline) else { return nil }  // the run's limit bounds it
+            return c
+        }
+        let now = next()
+        check(now?.path.utf8.elementsEqual("/q1".utf8) == true, "it says what matches now")
+        var current = false
+        if case .current? = next()?.kind { current = true }
+        check(current, "and that this was all")
+        guard var second = try? data.makeFile("q2"), (try? second.setAttribute(.int64(year, 2001))) != nil else { return check(false, "a second file with one") }
+        let came = next()
+        var added = false
+        if case .added? = came?.kind { added = true }
+        check(added && came?.path.utf8.elementsEqual("/q2".utf8) == true, "and a file as it comes to match")
+
+        let batched = (try? data.listAll(attributes: [year])) ?? []
+        var whole = -1
+        if let memory = try? data.wholeListing(attributes: [year]), let info = try? Memory.info(memory),
+            let map = try? Mapping(shared: memory, length: info.pages * 4096, writable: false)
+        {
+            let bytes = unsafe Array(UnsafeRawBufferPointer(start: map.address, count: Int(info.pages) * 4096))
+            whole = ListingVMO.Reader(bytes)?.count ?? -1
+        }
+        check(batched.count >= 3 && whole == batched.count, "the whole listing is the batched one")
+        check((try? data.sync()) != nil, "all of it is synced")
+        _ = consume first
+        _ = consume second
+        _ = consume live
+    }
+
+    /// The next boot has the index, and it finds the files.
+    static func kept(_ data: inout FsIPC.DirectoryClient) {
+        check(indexed(&data), "the index is there after a reboot")
+        check(found(&data).count == 2, "and finds both files")
     }
 
     static func cold(_ dir: inout FsIPC.DirectoryClient) {

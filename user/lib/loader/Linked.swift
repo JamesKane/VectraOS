@@ -51,6 +51,9 @@ extension Program {
         }
     }
 
+    /// The GNU build ID of the object whose first bytes are `head`; empty if it has none there.
+    public static func buildID(_ head: [UInt8]) -> [UInt8] { notes(head.span.bytes).buildID }
+
     /// An object's GNU build ID (NT_GNU_BUILD_ID), and the libraries it was
     /// linked against with theirs (croi's notes, type 0x100: the build ID's
     /// length, the build ID, the soname), from its PT_NOTE segments.

@@ -60,7 +60,7 @@ It waits for `tracker` and its desktop window, opens an open chooser filtered to
 : `/data/Queries`
   Where Find saves new live query files.
 : `/svc/windows/chooser`
-  Where `tracker` registers its `Chooser` channel with Radharc.
+  Where `tracker` registers its `Chooser` channel with Radharc, by its `grant windows chooser`.
 : `/svc/tracker/status`
   Read only: `tracker`, then `ready` once the desktop has drawn its first frame, and `chooser <id>` for each active chooser view.
 
