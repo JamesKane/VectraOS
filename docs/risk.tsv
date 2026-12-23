@@ -81,6 +81,7 @@ lib/mutexlife/	all	MutexLifeCheckTests	athanor-uefi-boot	-
 lib/tlblife/	all	TlbLifeCheckTests	athanor-uefi-boot	-
 cmake/CheckSyscallStatuses.cmake	all	-	athanor-uefi-boot	-
 cmake/CheckNoPlaceholder.cmake	all	-	athanor-uefi-boot	-
+cmake/CheckNoEndlessDestroy.cmake	all	-	athanor-uefi-boot	-
 tests/syscall-statuses/	all	-	athanor-uefi-boot	-
 crypto/	all	CryptoTests	athanor-uefi-boot,athanor-uefi-boot-floor	-
 crypto/accel/	all	CryptoTests,TaisceTests,FsTests	athanor-uefi-boot,athanor-uefi-boot-floor	-
