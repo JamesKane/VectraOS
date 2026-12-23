@@ -208,3 +208,17 @@ private final class FakeEngine {
   // Off, or two pixels a clock (bits 22:21).
   #expect(differs { $0.control = 0 } && differs { $0.control = 1 } && differs { $0.control |= 1 << 21 })
 }
+
+/// Every block type's inputs, by the table (02 §2.2), and no register outside them reached by what turns one off.
+@Test func aBlocksTypeSaysWhichInputsItHas() {
+  let table: [(type: UInt32, registers: [Int])] = [
+    (0x10, []), (0x11, [0x80]), (0x02, [0x80, 0x84, 0x88, 0x8C, 0x90]), (0x21, [0x80]), (0x20, [0x80]), (0x22, [0x80, 0x84]),
+    (0x30, [0x80, 0x84]), (0x31, []),
+    // None that this driver knows of: the control units, the tables, a reserved slot.
+    (0x00, []), (0x01, []), (0x03, []), (0x05, []), (0x06, []), (0x08, []), (0x32, []), (0x40, []), (0xFF, []),
+  ]
+  for t in table {
+    #expect(BlockInfo.inputRegisters(t.type) == t.registers, "type \(t.type)")
+    #expect(Bypassed(offset: 0x1200, type: t.type).off == [0x12D0] + t.registers.map { 0x1200 + $0 }, "type \(t.type)")
+  }
+}

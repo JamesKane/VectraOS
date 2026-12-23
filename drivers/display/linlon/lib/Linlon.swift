@@ -145,6 +145,7 @@ public struct BlockInfo: Equatable, Sendable {
   public var id: Int { Int(raw >> 4 & 0xF) }
 
   public static let layer: UInt32 = 0x10
+  public static let writeback: UInt32 = 0x11
   public static let compositor: UInt32 = 0x02
   public static let outputUnit: UInt32 = 0x03
   public static let splitter: UInt32 = 0x20
@@ -153,20 +154,32 @@ public struct BlockInfo: Equatable, Sendable {
   public static let processor: UInt32 = 0x30
   public static let timing: UInt32 = 0x31
   public static let reserved: UInt32 = 0xFF
+
+  /// How many INPUT_ID registers a block has, which its type fixes (02 §2.2): not the count in its PIPELINE_INFO, which is of the
+  /// sources one may select. The engine refuses an access to one a block doesn't have, which ends the driver that made it.
+  public static func inputs(_ type: UInt32) -> Int {
+    switch type {
+    case compositor: 5
+    case merger, processor: 2
+    case writeback, scaler, splitter: 1
+    default: 0
+    }
+  }
+  /// Their registers' offsets in the block.
+  public static func inputRegisters(_ type: UInt32) -> [Int] { (0..<inputs(type)).map { D71.inputID($0) } }
 }
 
-/// A block that a mode set's path leaves out, and how many inputs it has (02 §2.9 to 2.11): a scaler or the splitter one, the
-/// merger two. The engine refuses an access to an input a block doesn't have, which ends the driver that made it.
+/// A block that a mode set's path leaves out: a scaler, the splitter or the merger.
 public struct Bypassed: Equatable, Sendable {
   public var offset: Int
-  public var inputs: Int
-  public init(offset: Int, inputs: Int) {
+  public var type: UInt32
+  public init(offset: Int, type: UInt32) {
     self.offset = offset
-    self.inputs = inputs
+    self.type = type
   }
 
   /// What turns it off: its control and each of its inputs 0.
-  public var off: [Int] { [offset + D71.control] + (0..<inputs).map { offset + D71.inputID($0) } }
+  public var off: [Int] { [offset + D71.control] + BlockInfo.inputRegisters(type).map { offset + $0 } }
 }
 
 /// Where the blocks a flip needs are, by pipeline.
@@ -219,9 +232,9 @@ public struct Layout: Equatable, Sendable {
         out.processors[info.id] = offset
       case BlockInfo.scaler where info.id < 4:
         // Two a pipeline: ids 0-1 pipeline 0's.
-        out.scalers[info.id / 2].append(Bypassed(offset: offset, inputs: 1))
+        out.scalers[info.id / 2].append(Bypassed(offset: offset, type: info.type))
       case BlockInfo.splitter where info.id < 2, BlockInfo.merger where info.id < 2:
-        out.others[info.id].append(Bypassed(offset: offset, inputs: info.type == BlockInfo.merger ? 2 : 1))
+        out.others[info.id].append(Bypassed(offset: offset, type: info.type))
       default:
         break
       }

@@ -40,7 +40,7 @@ The waits are polls of the raw interrupt status with every interrupt masked, eac
 5. Q-channel clock gating turned on, bit 0 of its RCSU's (its first range's) register `0x218`.
 6. The probe, from its second range: GPU_ID, the L2, tiler, memory and MMU features, the address spaces, the CSF id, GPU_FEATURES, the thread limits (THREAD_MAX_THREADS, THREAD_MAX_WORKGROUP_SIZE, THREAD_MAX_BARRIER_SIZE and THREAD_FEATURES, whose registers-per-core and tasks-per-core fields are said in the status) and the shader core, tiler and L2 present masks, and the GPU's name as Arm gives it (`Mali-G720-Immortalis`: architecture 12, product 0, ten cores or more, with ray intersection). A GPU_ID of 0 or all ones, or before the 10th architecture, is no GPU.
 7. The harvest: the RCSU's word at `0x304` says which shader cores are fused off, and the shader mask is the GPU's own `SHADER_PRESENT` less those (of the part's ten cores, at bits 0, 2, 4, 6, 8, 10, 16, 18, 20 and 22). Every later mask is the reduced one.
-8. A soft reset, then every interrupt block masked and cleared; RESET_COMPLETED within 100 ms.
+8. The MCU disabled (`MCU_CONTROL` 0, `MCU_STATUS` 0 within 100 ms), since a driver before may have left it running and the pulse isn't known to stop it; then, whether it stopped or not, a soft reset, and every interrupt block masked and cleared; RESET_COMPLETED within 100 ms.
 9. COHERENCY_PROTOCOL set to ACE-Lite, and read back, with the shareable-cache bit where COHERENCY_FEATURES has it.
 10. The system cache's values: SYSC_PBHA_OVERRIDE3 `0x22000000` and SYSC_ALLOC0 to SYSC_ALLOC7.
 11. The L2 powered on, slice 0 only (the firmware powers the shader cores and tilers), L2_READY within 20 ms.
@@ -134,7 +134,7 @@ Each group has, in the MCU's address space, the two suspend buffers the firmware
 
 An MMU fault in a slot is read (the exception, the access, the address and the source are in `status` and logged as a warning), cleared, and the slot disabled so that everything running on it faults; the group on it ends as above and the others go on.
 A fatal error that stays with its stream (a bus fault on a call to an address nothing maps, say) and the MMU fault that goes with it end only that group and reset nothing.
-These reset the whole GPU, the firmware loaded and booted again, groups that were suspended in time resuming and the rest ending:
+These reset the whole GPU, the MCU disabled first, the firmware loaded and booted again, groups that were suspended in time resuming and the rest ending:
 
 - a ping not answered in 200 ms;
 - a command-stream error of the kind `CS_UNRECOVERABLE`, after which the firmware's state can't be trusted;
@@ -146,7 +146,7 @@ These reset the whole GPU, the firmware loaded and booted again, groups that wer
 The `event:` line that opens the reset says which: `GPU reset <n>: cause <why>`, the reasons of every request that was merged into it in the order they came, joined by `; `.
 A command that times out leaves it unknown whether the GPU has forgotten a translation, so from then until a reset has succeeded nothing that was mapped is freed.
 If the reset fails, nothing is known to have stopped the GPU: every signal a client waits on is raised, and the host ends without unpinning anything.
-devmgr(8) keeps what was pinned, asserts and releases the GPU's reset, gives the memory back and starts another mali; clients' contexts are gone with the old one.
+devmgr(8) keeps what was pinned, asserts and releases the GPU's reset and starts another mali, and gives the memory back once that one has disabled the MCU, soft reset the GPU and answered without a `FAILED`; clients' contexts are gone with the old one.
 Before the machine restarts, turns off or starts another kernel, and before the GPU's power is cut, devmgr(8) tells mali, which stops the GPU for good: it asks the MCU to halt (by the interface's version: a request bit before 4.1, a state from it) and waits up to 300 ms for it, then disables it (`MCU_CONTROL` 0, `MCU_STATUS` 0 waited for up to 100 ms) and soft resets the GPU, whether or not the MCU halted, so no firmware runs and no address space is live.
 A reset of the machine needn't reset the GPU, as the Orange Pi 6 Plus's may not, and firmware left running would go on in memory the next system takes for its own.
 `mali: stopped: ...` says how it went, or a warning, `mali: not stopped: ...`; a boot of the firmware that failed after the MCU was started is stopped the same way at once, and `status` says so.
@@ -180,7 +180,7 @@ The tree is served in devmgr(8)'s, at `drivers/mali-acpi-_SB_.GPU_`.
   Then a line or more for each step done, in the order above, of these kinds:
   `Q-channel clock gating on, RCSU control <hex> harvest <hex>`;
   the GPU's name and GPU_ID and its fields (`Mali-G720-Immortalis, GPU_ID 0xc8700008: architecture 12.8.7, r0p0 status 8`), its cores (`shader cores 10 (0x00550555), tiler 0x00000001, L2 0x00000001`), the feature registers, and `probed`;
-  `harvest: ...`, `soft reset: ...`, `coherency: ...`, `system cache: ...`, `L2 powered: ...`, `MCU VM: ...`, `firmware loaded: ...`, `address space 0: ...` and `MCU booted: ...`, each with the values it wrote or waited for;
+  `harvest: ...`, `MCU disabled`, `soft reset: ...`, `coherency: ...`, `system cache: ...`, `L2 powered: ...`, `MCU VM: ...`, `firmware loaded: ...`, `address space 0: ...` and `MCU booted: ...`, each with the values it wrote or waited for;
   the firmware's interface: `firmware interface <major>.<minor>.<patch>, GLB_FEATURES <hex>`, then its slots: `<n> CSG slots (...), <m> CS slots each (CS_FEATURES <hex>: <r> work registers, <s> scoreboards, <kinds>)`;
   `GPU_TIMESTAMP counts at <hz> Hz`, `global interface configured: ...` and `ping answered, GLB_ACK <hex>`.
   On success the last lines are `budget name=gpu.mali.boot_ms value=<ms> unit=ms`, the time from the host's start to the firmware's answer to the ping, and `firmware booted`.

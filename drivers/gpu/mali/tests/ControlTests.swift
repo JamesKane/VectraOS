@@ -175,6 +175,18 @@ func rig() -> (ModelGPU, GPUControl<ModelGPU, ModelClock>, ModelClock) {
   #expect(clock.time < ControlTimeout.reset + 1_000_000)
 }
 
+/// Told to stop, or found running by a driver that starts: the JOB block masked, the MCU off and waited for, and no reset of its own.
+@Test func theMCUIsDisabledAndWaitedFor() throws {
+  let (gpu, control, clock) = rig()
+  gpu.mcuStatus = 1
+  #expect(control.disableMCU() == "" && gpu.mcuStatus == 0)
+  #expect(gpu.stores.map { $0.offset } == [GPUControlRegister.jobIrqMask, GPUControlRegister.mcuControl])
+  #expect(clock.time >= 20_000)
+  gpu.mcuStatus = 1
+  gpu.mcuStops = false
+  #expect(control.disableMCU() == "MCU_STATUS enabled after 100 ms")
+}
+
 @Test func stoppingForGoodDisablesTheMCUThenSoftResets() throws {
   let (gpu, control, _) = rig()
   gpu.mcuStatus = 2  // halted

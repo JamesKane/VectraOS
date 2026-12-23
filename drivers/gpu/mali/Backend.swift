@@ -570,6 +570,8 @@ final class MaliCore: @unchecked Sendable {
     window.store32(GPUControlRegister.jobIrqMask, 0)
     window.store32(GPUControlRegister.mmuIrqMask, 0)
     note("GPU reset \(resets): cause \(cause)")
+    let running = control.disableMCU()
+    if !running.isEmpty { note("reset: " + running) }
     do throws(ControlFailure) {
       try control.softReset()
       _ = try control.setCoherency()

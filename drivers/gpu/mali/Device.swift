@@ -333,7 +333,9 @@ func bringUp(window: GPUWindow, probe: Probe, rcsuHarvest: UInt32, memory: Pinne
     + " \(probe.shaderCores) cores")
   if probe.shaderPresent == 0 { throw StepFailed(step: "harvest", text: "no shader core left") }
 
-  // Soft reset, with every interrupt masked afterwards.
+  // The MCU off, which an earlier driver may have left running, then a soft reset, with every interrupt masked afterwards.
+  let running = control.disableMCU()
+  status.append("MCU disabled" + (running.isEmpty ? "" : ": not confirmed: " + running))
   let resetStart = Clock.monotonic()
   do throws(ControlFailure) { try control.softReset() } catch { throw fail(error) }
   status.append("soft reset: RESET_COMPLETED after \((Clock.monotonic() - resetStart) / 1000) us, interrupts masked (polled)")

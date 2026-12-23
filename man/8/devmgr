@@ -133,7 +133,7 @@ Failures of firmware's ACPI code are warnings, a line each.
 A panic stops no device: the machine resets, if it does, with every device as it was, and one with a program of its own that the reset doesn't reach may write on into the next system's memory. So does a reset by the board's watchdog, and the one that follows devmgr's own end; at a fault of devmgr's the launcher first has it `quiesce`, for five seconds at most, which it can't if the thread that waits holds what that needs.
 After a restart nobody asked for on a machine whose GPU ran, turn the power off once before the next system starts.
 A driver that crashes, or that `hosts/ctl` restarts, isn't told to stop its device first.
-A device that can't be reset, a virtio one or a platform device whose reset the firmware's tables don't give, keeps an ended host's memory until its next host is ready: one that never is keeps it until the machine restarts.
+A device that can't be reset, a virtio one or a platform device whose reset the firmware's tables don't give, or one with `own-mmu`, whose reset isn't known to stop it, keeps an ended host's memory until its next host is ready: one that never is keeps it until the machine restarts.
 A devicetree is not read, so a machine's devices that only one describes are not found.
 No IOMMU is used: a device with DMA can reach all of memory.
 Where devmgr fails the whole machine is reset: it is not restarted, and its drivers can't outlive it.
