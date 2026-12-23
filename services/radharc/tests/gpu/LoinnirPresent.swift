@@ -106,5 +106,6 @@ func loinnirPresentCheck(_ ns: Namespace) {
   } else {
     check(counts.copied == counts.presented + counts.dropped, "the CPU copied each frame for the window (\(counts.copied))")
   }
+  sayMappings(ns, "with Loinnir's window")
   loop.closeWindow(win)
 }

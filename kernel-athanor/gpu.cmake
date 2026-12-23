@@ -18,7 +18,7 @@ athanor_variant(venus ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_VENUS_ENTRIES}" ${_prog
 # Radharc's GPU renderer (radharc(4)) in an image of its own: Radharc composing on the GPU with a window of Loinnir's on it, then scenes in each
 # shipped theme composed offscreen and compared with the CPU renderer's; UIGPU's display lists too. `check-venus.sh ... compose-test` runs it.
 croi_user_program(${_programs}/compose-test PIE SYS IPC UNMARKED MODULES VulkanDriversNative SWIFT ${_repo}/services/radharc/tests/gpu/Main.swift
-  ${_repo}/services/radharc/tests/gpu/LoinnirPresent.swift ${_repo}/services/radharc/tests/gpu/ImportedWindow.swift
+  ${_repo}/services/radharc/tests/gpu/LoinnirPresent.swift ${_repo}/services/radharc/tests/gpu/ImportedWindow.swift ${_repo}/services/radharc/tests/gpu/Mappings.swift
   ${_repo}/ui/gpu/tests/native/UIGPUCheck.swift ${_repo}/user/test/native/Check.swift ${_repo}/user/test/report/Report.swift
   INCLUDES ${_repo}/graphics/vulkan/c/include ${_repo}/graphics/venus/c/include)
 set(ATHANOR_COMPOSE_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
@@ -29,7 +29,8 @@ athanor_variant(compose ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_COMPOSE_ENTRIES}" ${_
 if(ATHANOR_QEMU)
   add_test(NAME athanor-uefi-boot-compose
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_COMPOSE_ESP} ${CROI_EDK2_DIR} 4
-                   "^radharc: composing on the CPU: no GPU that renders$" "^compose-test: no GPU that renders: nothing judged$")
+                   "^radharc: composing on the CPU: no GPU that renders$" "^compose-test: radharc with 8 windows more: mappings [0-9]+ windows [0-9]+ images 1[6-9]$"
+                   "^compose-test: no GPU that renders: nothing more judged$")
   set_tests_properties(athanor-uefi-boot-compose PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=180;ATHANOR_GPU=2d")
 endif()
 
