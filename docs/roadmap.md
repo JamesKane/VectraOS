@@ -7,6 +7,11 @@ here, and its history, step by step, is in git and `docs/decisions/`.
 
 ## Where things stand (2026-12-09)
 
+- **The kernel is Athanor** (2026-12-23), on amd64 and arm64: it replaced
+  Croi, whose code, calls and design notes are in the history
+  (`docs/athanor-rework-scope.md` §13 names the commits). What this page says
+  of the kernel below, and the `docs/kernel` pages it names, are Croi's
+  unless it says otherwise. Programs not moved yet are in `docs/unported.md`.
 - **V6h goes on** (the owner, 2026-12-09): a rewrite of the kernel in
   modern C++ was spiked and found no real advantage, so the kernel stays
   Embedded Swift and performance is taken in Swift: profile, and fix the

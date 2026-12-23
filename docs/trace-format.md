@@ -7,6 +7,11 @@ is the contract. Records share croi's kernel trace layout (croi
 requirement 18; NeoVectra ADR-0049, studied), so kernel and user records
 merge into one timeline.
 
+Croi was the kernel before Athanor, and what this file says of croi's own
+records, flow ids and calls is for reading its traces. Athanor's kernel writes
+one kind of record, a sample (64); trace(6) and trace(8) say how it is recorded
+now.
+
 ## Records
 
 Every record is 32 bytes, little-endian:
@@ -160,7 +165,7 @@ choose what and how): the hosted writer, `system/trace/writer/host`, which
 name: counts and percentiles) and `vx trace diff` (two traces compared)
 read the files.
 
-## Recording on croi (M3f; V2)
+## Recording on croi (M3f; V2), as it was
 
 Natively a process doesn't make its region: whoever traces it does
 (`TraceSession`, `system/trace/session`), and hands it to the process as a

@@ -3,7 +3,7 @@
 Tier 1's toolchain (D47; todhchai's M6, its triple renamed `*-vectraos`):
 LLVM (clang and lld) and the Swift compiler and driver, built from the
 pinned Swift 6.4.0 sources with a patch series that teaches them the
-`*-unknown-vectraos` triple, VectraOS's tier 1 on croi, for x86_64,
+`*-unknown-vectraos` triple, VectraOS's tier 1, for x86_64,
 aarch64 and riscv64. The full Swift runtime, its C and C++ floors and
 FoundationEssentials are built with it in M6c to M6g: libc++, libc++abi
 and libunwind by each arch's CMake tree (`cmake/cxx.cmake`, M6d).

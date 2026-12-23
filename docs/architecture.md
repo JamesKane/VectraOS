@@ -11,13 +11,13 @@
                                    Radharc · plumber · net · 9gate · accel
  drivers (user processes)          virtio · nvme · uart · qcom-* · adreno · cdsp
  ───────────────────────────────────────────────────────────────────
- control plane: Node protocol over channels   data plane: SPSC rings in VMOs
+ control plane: Node protocol over endpoints   data plane: SPSC rings in Memory
  ───────────────────────────────────────────────────────────────────
- kernel (croi, slimmed)            address spaces · threads + scheduling contexts
-                                   handles/rights · VMOs · channels · ports
-                                   counters · futexes · IRQs · IOMMU/BTI · trace
+ kernel (Athanor)                  domains · threads + scheduling contexts
+                                   handles/rights · Memory · endpoints · signals
+                                   Wait_Sets · leases: windows, lines, streams
  ───────────────────────────────────────────────────────────────────
- boot                              UEFI loader → handoff v5 → kernel (ACPI only)
+ boot                              UEFI loader → handoff → kernel (ACPI only)
 ```
 
 The two code tiers come from todhchai:
@@ -28,39 +28,39 @@ The two code tiers come from todhchai:
 
 ## 2. Kernel
 
-The kernel is croi, imported whole in V0 and then slimmed in V1 (D2). Its
-target role is principle 4: a setup engine.
+The kernel is Athanor (`kernel-athanor/`), in Embedded Swift, on amd64 and
+arm64. It replaced Croi (`docs/athanor-rework-scope.md`). Its role is
+principle 4: a setup engine. Its rules are in `docs/kernel/rules.md`, and
+its calls in the manual, from ath-intro(2) on.
 
-**Kept:**
-- handles with index, generation and rights;
-- VMOs and VMARs;
-- jobs, processes and threads;
-- scheduling contexts (EDF with CBS, admission control, deadline donation);
-- channels, for small messages and handle transfer;
-- ports, the only wait primitive;
-- counters, for ring doorbells and timeline fences;
-- futexes;
-- timers and clocks;
-- interrupts and MSI;
-- IOMMU, BTIs and contiguous or physical VMOs;
-- resources;
-- the pager;
-- exceptions;
-- debuglog and trace.
+- **Handles** name objects by slot and generation, with rights that only
+  shrink (ath-cap(2)).
+- **Domains** are the address spaces and the unit of authority: a table of
+  handles, mappings and threads (ath-domain(2), ath-thread(2)). A thread's
+  fault goes to its domain's fault endpoint as a message.
+- **Memory** is the one kind of memory: filled when touched, made at once,
+  filled by a server, or contiguous for a device (ath-mem(2)).
+- **Endpoints** carry small messages and handles, as synchronous calls. A
+  badge tells a server who calls (ath-ipc(2)).
+- **Signals and word waits** wake a sleeper, and a **Wait_Set** is the one
+  wait for many sources (ath-signal(2), ath-addr(2)).
+- **Scheduling contexts** hold a priority and a budget apart from the
+  thread. Scheduling is by fixed priority.
+- **Leases** give hardware out: windows of registers, interrupt lines,
+  DMA streams, and traps to firmware, which all end with their lease
+  (ath-lease(2)). No IOMMU is driven yet, so a device's DMA isn't confined.
+- **Time** and the load are read from a page mapped into every domain,
+  with no call.
 
-**Candidates to cut in V1**, each confirmed by an entry in the decision log:
-- **Sockets, streams and FIFOs.** Rings replace them.
-- **Eventpairs and events.** Counters and port packets may cover them.
-- **The display timeline.** It becomes a counter.
-- **Any syscall that duplicates a batched form.** The audit
-  (`docs/syscall-audit.md`) settles each one.
+There is no trace of the kernel's own events beyond the samples of trace(8).
+Croi's pieces that Athanor hasn't are in the scope document (§5).
 
-The syscall count is published and capped. The cap only ever goes down
+The number of calls is published and capped. The cap only ever goes down
 (performance.md, "Size").
 
 Code is compiled ahead of time, on the host. No mapping is writable and
-executable outside one of croi's JIT reservations, and the first program
-on the device to generate code at run time needs its own decision.
+executable, and the first program on the device to generate code at run
+time needs its own decision.
 
 The kernel stays ACPI-only. On a board whose firmware gives only a
 devicetree (U-Boot's EFI on the Orange Pi RV2, the Orange Pi 5 Plus and
@@ -72,7 +72,7 @@ firmware's ACPI, when its DSDT has devices, or the tree.
 
 ## 3. The data plane: one ring
 
-Every bulk path uses one ring layout. It lives in a VMO that both sides map.
+Every bulk path uses one ring layout. It lives in a Memory that both sides map.
 
 ```
 offset 0     producer cursor  (u64, written by producer, release)
@@ -91,7 +91,8 @@ offset 384+  slots[count]     (fixed size; payloads in the IPC wire format
 - **The producer** writes the slot, then store-releases the producer cursor.
   **The consumer** load-acquires the producer cursor, reads the slot, then
   store-releases the consumer cursor.
-- **Doorbells** are kernel counters, signalled only when the other side has
+- **Doorbells** are counters (sys-counter(2): a page both sides map, and a
+  signal), raised only when the other side has
   declared that it is waiting: a side about to sleep sets its waiting
   word, fences and looks again; the other fences after moving its cursor
   and rings only if the word is set. While both sides are busy, the ring
@@ -105,15 +106,14 @@ offset 384+  slots[count]     (fixed size; payloads in the IPC wire format
   end of input is a slot flagged END, after the last bytes. stdio and
   pipes use it.
 - **Large payloads** travel by reference. A slot carries the offset and
-  length within a shared data VMO, as in sDDF's available and free queues.
+  length within a shared data Memory, as in sDDF's available and free queues.
   A request/response service uses a pair of rings, SQ and CQ.
 - **Implementations:** one in Swift and one C23 header, `ring.h`, for
   C-side drivers (`lib/ring/`, D43). Both are tested against the same model
   checker, RingCheck, which runs the real code of each. The model test
   comes from NeoVectra's `lib/vx-ring`.
-- **The kernel as producer:** the debuglog, in OVERWRITE mode (D38), and
-  ports made with CROI_PORT_RING, whose packets it writes into a ring the
-  reader drains with no syscall; port_wait is that reader's sleep (D44).
+- **The kernel as producer:** its log, an overwrite ring that the first
+  program is given to read (ath-log(2)). Its slots are its own, not this layout.
 
 ## 4. The control plane: the Node protocol
 
@@ -130,7 +130,7 @@ Plan 9's Tflush rule.
   root. Bind and union are resolved on the client side. A sealed namespace is
   the sandbox.
 - **Rings are attached to nodes.** A client makes a ring pair and its data
-  VMO and attaches them, with their doorbell counters, to a node its
+  Memory and attaches them, with their doorbell counters, to a node its
   channel is at (Node's `attach`, D67). That exchange is the only way a
   ring comes to exist between a client and a service.
 - **Discovery:** each service directory has `.help` and `.schema` nodes.
@@ -177,7 +177,7 @@ During development, the dev machine reaches a node through the same cpu
 session, brought forward to V3: `vx cpu NODE` (Swift, in vx) exports
 the dev machine's tree to the node's rc at `/mnt/term`, over 9gate's
 9P2000 core (D78) and Noise IK. Copies are `cp` from `/mnt/term`, logs are
-the debuglog's node, and `warmboot` (a `SYSTEM_POWERCTL` command) loads
+the log's node, and `warmboot` (reboot(8)) loads
 a new kernel and bootfs from `/mnt/term` into memory, with no firmware
 involved. There is no SSH (D77).
 
@@ -265,7 +265,7 @@ device: /dev/accel/<dev>  ctl node: load .vxm, bind rings, query caps
 
 ```
 boot/       UEFI loader                         ← croi/boot
-kernel/     kernel + arch                        ← croi/kernel
+kernel-athanor/  the kernel, its libraries and images ← Athanor
 lib/        handoff, elf, pagetables, fmt, rt, ring
 system/     ipc, node, ns, launch, trace, libc   ← todhchai/system
 services/   radharc, plumber, net, 9gate, accel

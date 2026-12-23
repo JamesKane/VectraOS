@@ -17,7 +17,7 @@ documentation only (provenance.md).
 | Source | Commit or date | Paths |
 |---|---|---|
 | AbyssBSD (`../AbyssBSD-workspace/AbyssBSD`) | `bfc0b05` (2026-10-09) | `docs/boards/orangepi-6-plus/README.md`, `gpu.md`, `npu.md`, `vpu.md` |
-| croi's notes (this tree) | — | `docs/kernel/roadmap.md` "Review: board requirements (2026-10-09)", `design/boot.md` "Bring-up aids", `design/iommu.md` |
+| croi's notes (this tree's history) | `2ac66a8f` | `docs/kernel/roadmap.md` "Review: board requirements (2026-10-09)", `docs/kernel/design/boot.md` "Bring-up aids", `docs/kernel/design/iommu.md`. Where this page names `boot.md`, `cpu.md` or another alone, it is one of those |
 
 ## The short version
 
@@ -53,7 +53,14 @@ documentation only (provenance.md).
   power-down). croi saves SVE and SME state with per-thread vector lengths
   (cpu.md, K3).
 - **Capacity:** croi takes a core-type default until the power service sets
-  it from `_CPC` (roadmap's review: AML stays in user space).
+  it from `_CPC` (roadmap's review: AML stays in user space). It matters: with
+  placement that ignored capacity, fs ran on the A520s (capacity 280) for
+  about 61% of a small-file benchmark, and its system calls took 5 to 10
+  times as long there as on an A720 (Croi, `cpu.md`).
+- **Waking onto another A720 costs little, wandering costs more:** a client
+  whose idle CPU stole the server it had just woken moved both over the eight
+  A720s with cold caches (2,635 of fs's 2,659 migrations in a second of small
+  reads). A core is to steal only from one with a thread to spare (D139).
 
 ## Firmware and boot
 
@@ -151,7 +158,8 @@ documentation only (provenance.md).
   domains, every register in mailbox 6's page, 1800-2600 MHz at their
   highest levels. Firmware's own level isn't the lowest: power's chain
   of dependent multiplies runs 1.28 times faster at the highest (5.5 ms
-  to 4.3 ms). KP's frequency floor and a governor are still to come.
+  to 4.3 ms); a big core left at firmware's level measured 1.8 GHz, not
+  2.3, so a timing says whether power(8) ran. KP's frequency floor and a governor are still to come.
 - **Thermal:** 13 ACPI thermal zones (`_TMP`), about 42 °C idle, passive
   from 85 °C, critical at 98 °C. The little cluster has no zone
   (AbyssBSD). Critical shutdown is tested with a pretend zone

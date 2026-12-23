@@ -28,6 +28,10 @@ The actions in the tables:
 
 ## croi (Embedded Swift + C23 kernel)
 
+Its kernel is no longer in the tree: Athanor's replaced it. This table is what was lifted from it, and a path of its kernel, its ABI's tests or
+its design notes that a page or a decision here names is read in the history (`git show COMMIT:PATH`). `docs/athanor-rework-scope.md` §13 says at
+which commit each part was last.
+
 | Part | Action | Milestone | Notes |
 |---|---|---|---|
 | `boot/` UEFI loader | Lift | V0 | Swift loader |
@@ -39,7 +43,7 @@ The actions in the tables:
 | `tools/bench.py` | Port | V0 | Became `vx bench`, judged by todhchai's Judge; removed |
 | `tools/{elf2efi,mkbootfs,check-pixels,qemu-monitor,todhchai-check}.py`, `zircon-bench/compare.py` | Rewrite | V0 | `vx` subcommands over `tools/image/lib` (ImageFormats); outputs checked byte-identical before the Python was removed |
 | `tools/qemu.sh`, `tools/zircon-bench/run.sh` | Lift | V0 | Still bash |
-| `docs/design/*`, `zircon-divergences.md`, the `CLAUDE.md` pitfalls | Lift | V0 | Under `docs/kernel/` |
+| `docs/design/*`, `zircon-divergences.md`, the `CLAUDE.md` pitfalls | Lift | V0 | Were under `docs/kernel/`; the pitfalls are in this tree's `CLAUDE.md` |
 | sockets, streams, FIFOs, eventpairs | Drop (candidates) | V1 | Rings replace them; each drop gets a decision entry |
 
 ## todhchai (Swift userland on croi)

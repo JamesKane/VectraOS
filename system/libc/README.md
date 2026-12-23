@@ -56,7 +56,7 @@ thread's record is found through `Sys.ThreadSlot`, one word per thread.
 `PThreadTests` compares each call's result with glibc's on the same
 scenario and runs the objects under contention; natively, the `libc` suite
 (`user/test/swift/LibcSuite.swift`, its C side `LibcSuite.c`) runs them on
-croi with printf's family, each arch's long double and ELF TLS. C code
+the device with printf's family, each arch's long double and ELF TLS. C code
 has ELF TLS natively (`_Thread_local`, `errno`): the floor copies the
 program's `PT_TLS` (at its load bias, for a static PIE) into each
 thread's area in the psABI's layout (`system/sys/floor/Thread.swift`:
@@ -77,4 +77,4 @@ there), the `*at` calls relative to the working directory, `setjmp` and
 them natively (`LibcSuiteText.c`), and fdio-test the file streams over
 fdio's files.
 
-dlopen (M5k) is `system/ld` (`docs/kernel/design/user.md`, "dlopen").
+dlopen (M5k) is `system/ld` (dlfcn(2), linkmap(6)).

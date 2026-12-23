@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // vx icount: the kernel's instructions per operation, counted under QEMU's TCG
-// (docs/kernel/design/user.md, "Instructions per operation"), where nothing
-// depends on the machine it runs on.
+// (vx-icount(1)), where nothing depends on the machine it runs on.
 //
 // It boots the arm64 release tree's esp-icount image, which starts bin/icount
 // (user/icount) alone, at -smp 1 with a plugin (tools/icount/insn.c) that

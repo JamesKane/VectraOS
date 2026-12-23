@@ -9,11 +9,11 @@ The edge is where it shows. A Raspberry Pi, an SC8280XP board and a desktop PC e
 **VectraOS takes the road not taken.** It is a retro-future operating system: the clarity of those lost systems, rebuilt from the ground up for the hardware of now. Maker SBCs, desktop PCs, the GPUs and NPUs attached to them, and a swarm of your own machines on the desk. A capability microkernel written in Embedded Swift with strict memory safety, so the language catches what a proof would otherwise have to. Neon on chrome. Small enough to hold in your head, fast enough to keep a frame deadline.
 
 > [!WARNING]
-> **VectraOS is a hobby OS, built so you can see everything your machine is doing. It is not hardened, and it never will be.** Traces, counters, `/proc`, the debuglog and the namespace are open to whoever owns the machine, by design. That openness is a feature, not a bug: the user owns the machine, and the system hides nothing from them. It also means a clever party with access to your machine or your swarm can find and take whatever is on it. The capabilities, KASLR, W^X, PAC and BTI below keep programs honest with each other; they are not a promise to stand up to a determined attacker. An encrypted volume keeps a disk that leaves your swarm unreadable; it does nothing for a machine that is running. Don't put secrets, credentials or anything sensitive on a VectraOS machine, and don't expose one to a network you don't trust.
+> **VectraOS is a hobby OS, built so you can see everything your machine is doing. It is not hardened, and it never will be.** Traces, counters, `/proc`, the debuglog and the namespace are open to whoever owns the machine, by design. That openness is a feature, not a bug: the user owns the machine, and the system hides nothing from them. It also means a clever party with access to your machine or your swarm can find and take whatever is on it. The capabilities and W^X below keep programs honest with each other; they are not a promise to stand up to a determined attacker. An encrypted volume keeps a disk that leaves your swarm unreadable; it does nothing for a machine that is running. Don't put secrets, credentials or anything sensitive on a VectraOS machine, and don't expose one to a network you don't trust.
 
 ## Jack in
 
-**A kernel that sets up and steps aside.** The kernel creates address spaces, threads, capabilities and shared memory, then gets out of the way. Bulk data never passes through it. Drivers are ordinary user processes that receive their DMA memory as capabilities.
+**A kernel that sets up and steps aside.** Athanor, the kernel, creates address spaces, threads, capabilities and shared memory, then gets out of the way. Bulk data never passes through it. Drivers are ordinary user processes that receive their DMA memory as capabilities.
 
 **Nodes for control, rings for bulk.** Every service is a node you can browse, script and reach over the network. When a path gets hot, the node hands you a lock-free shared-memory ring. There is one ring format for input, audio, frames, packets, blocks and tensors, and one wire format for everything structured.
 
@@ -25,7 +25,7 @@ The edge is where it shows. A Raspberry Pi, an SC8280XP board and a desktop PC e
 
 **A desktop both ways.** Every workspace is either tiled or spatial, and you can flip it at any time. Both arrangements persist, so switching is a projection, not a loss.
 
-**One wait, one deadline, one intent.** A thread waits on one port for everything: doorbells, IRQs, timers, child exits, window events. Time is an absolute deadline with a leeway. Threads declare what they are for (`frame`, `interactive`, `realtime`), never a priority.
+**One wait, one deadline, one intent.** A thread waits in one place for everything: doorbells, IRQs, timers, child exits, window events. Time is an absolute deadline with a leeway. Threads declare what they are for (`frame`, `interactive`, `realtime`), never a priority.
 
 **Every promise is a budget.** Boot time, IPC latency, syscall count and line count are numbers with checks running against them. A budget is never loosened in the change that would fail it.
 
@@ -35,11 +35,12 @@ The edge is where it shows. A Raspberry Pi, an SC8280XP board and a desktop PC e
 
 ## Where it comes from
 
-This repository joins three earlier projects, and when two of them solved the same problem, one solution wins and the other goes ([docs/provenance.md](docs/provenance.md)):
+This repository joins earlier projects, and when two of them solved the same problem, one solution wins and the other goes ([docs/provenance.md](docs/provenance.md)):
 
 | Source | What it gives VectraOS |
 |---|---|
-| [croi](../croi) | the kernel, the UEFI loader and the arch code (already Embedded Swift + C23) |
+| Athanor (`../Athanor-workspace`) | the kernel and its libraries, in Embedded Swift, and their design |
+| [croi](../croi) | the UEFI loader, and the kernel VectraOS ran on until Athanor replaced it |
 | [todhchai](../todhchai) | performance contracts, the Node protocol and typed IPC, the Taisce file system, the Radharc compositor and the SDK |
 | [NeoVectra](../NeoVectra) | the "one mechanism per job" rule, the ring and doorbell data plane, the swarm design and the Q8B hardware notes |
 
@@ -58,6 +59,8 @@ VectraOS is installed on its first board, the Orange Pi 6 Plus (CIX Sky1), besid
 
 ### Under way
 
+**The kernel's replacement.** Athanor, a kernel of our own design, has replaced Croi, which was built after Zircon ([docs/athanor-rework-scope.md](docs/athanor-rework-scope.md)). It runs on amd64 and arm64; rv64 waits for its port. Programs that aren't on it yet are listed in [docs/unported.md](docs/unported.md): the board's video engine, NPU, I2C and GPIO drivers are among them, so what is said of those below was measured on Croi.
+
 **V6f, the Orange Pi 6 Plus feature complete.** Drivers are written from functional specs. Done so far:
 
 - **GPU:** the Mali-G720 under its own firmware (mali(3)); our own SPIR-V compiler for Valhall; frames handed to the display with no copies.
@@ -71,12 +74,12 @@ VectraOS is installed on its first board, the Orange Pi 6 Plus (CIX Sky1), besid
 
 Next: the rest of the board's audio, its other DisplayPort outputs, and USB beyond keyboards, mice and sticks.
 
-**Paused:** the Orange Pi RV2 (rv64). Its kernel runs on all 8 harts, and the native suite and the bring-up link pass there.
+**Paused:** the Orange Pi RV2 (rv64). On Croi all 8 harts ran, and the native suite and the bring-up link passed; it waits for Athanor's rv64.
 
 ### What runs today
 
-- **Kernel:** a capability microkernel after Zircon, on three architectures. KASLR, W^X, PAC and BTI; SMP and scheduling contexts; VMOs and the pager; channels, ports and futexes; user-space drivers' IRQs, MSIs and DMA, through VT-d, AMD-Vi, SMMUv3 or the RISC-V IOMMU. Its loader boots through UEFI and ACPI alone.
-- **Checked by a model checker:** the one ring, in Swift and C, and DMA lifetimes, over every interleaving.
+- **Kernel:** Athanor, a capability microkernel of 38 calls, on amd64 and arm64. Domains, endpoints, signals and one memory object; W^X; SMP and scheduling contexts; hardware leased to user-space drivers, with their IRQs, MSIs and DMA. It drives no IOMMU yet, so a driver's device is trusted. Its loader boots through UEFI and ACPI alone.
+- **Checked by a model checker:** the one ring, in Swift and C, and the kernel's own files for leases, a domain's end, pins and TLB shootdowns, over the interleavings of small cases.
 - **Userland:** the floor, libc and `dlopen`, typed IPC, the Node protocol with bulk rings, the launcher, rc. Tier 1 runs C, C++ and full Swift programs.
 - **Storage:** Taisce at `/data` on virtio, NVMe or SD, with typed attributes, live queries, mapped files, snapshots and AES-XTS encryption; FAT32 and USB sticks.
 - **The swarm:** 9P2000 to Linux and 9front, 9P2000.vx between nodes over Noise IK, `cpu -h`, and factotum holding every key.
@@ -97,8 +100,8 @@ Support for hardware not on the list needs a contribution from someone who has i
 ```sh
 swift build --product vx && .build/debug/vx ci   # everything vx ci checks
 .build/debug/vx test arm64                       # one arch: build + QEMU tests
-.build/debug/vx boot rv64                        # boot interactively (Ctrl-A x quits)
-.build/debug/vx bench                            # boot budgets under KVM (advisory)
+.build/debug/vx boot arm64                       # boot interactively (Ctrl-A x quits)
+.build/debug/vx bench                            # the budgets on the Orange Pi 6 Plus (advisory)
 .build/debug/vx loc                              # size budgets
 .build/debug/vx hardware                         # the hardware support list
 ```
@@ -118,10 +121,11 @@ You need Swift 6.4.0 through swiftly (pinned by `.swift-version`, with its bundl
 | [docs/roadmap.md](docs/roadmap.md) | The milestones and their exit criteria |
 | [docs/hardware/](docs/hardware/) | What runs where, at what support level (research to supported), and the evidence for each (D66) |
 | [docs/boards/](docs/boards/) | One notebook per board and PC: its facts, sources and what to check on the machine |
-| [docs/syscall-audit.md](docs/syscall-audit.md) | V1's audit: which calls stay, which go, and what replaces them |
+| [docs/athanor-rework-scope.md](docs/athanor-rework-scope.md) | Athanor in Croi's place: the plan, what was done, and where Croi's parts are in the history |
+| [docs/syscall-audit.md](docs/syscall-audit.md) | V1's audit of Croi's calls |
 | [docs/trace-format.md](docs/trace-format.md) | The trace format the budgets are read from |
 | [docs/design/storyboard/](docs/design/storyboard/) | The desktop storyboard ([live canvas](https://claude.ai/artifact/BcQQLDod1qqmgwVzabeTPX)): the Platinum Indigo look, D24 |
-| [docs/kernel/](docs/kernel/) | The kernel's rules, roadmap, design notes per subsystem, and its divergences from Zircon |
+| [docs/kernel/rules.md](docs/kernel/rules.md) | The rules for changing the kernel |
 
 ## License
 

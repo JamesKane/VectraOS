@@ -718,3 +718,19 @@ Section 2 has no page of Croi's calls now: the 31 were last at ed40f68b (`man/2/
 interrupt,iommu,ioports,job,msi,null,object,pager,pmu,port,process,profile,resource,smc,supply,syscall,system,task,thread,trace,vmar,vmo}`).
 Athanor's are the ath-* pages, and the Sys over them the sys-* pages. `vx man --check` asks for a page of every call in `abi.h`, and `vx loc` counts
 those calls against a ceiling of 38 (D227).
+
+### Croi's documents (the eighth commit)
+
+`docs/kernel` holds only `rules.md` now, rewritten for Athanor. Croi's design notes were last at 2ac66a8f: `docs/kernel/README.md`, `roadmap.md`,
+`zircon-divergences.md` and `design/{boot,cpu,debugging,drivers,hardening,iommu,memory,objects,user}.md`. A decision, a notebook or a source comment that names
+one means it there. The board facts that only they had are in the boards' notebooks (the Radxa Dragon Q8B's is new). What a later piece of the kernel may want from them:
+
+| For | Read, at 2ac66a8f |
+|---|---|
+| Driving an IOMMU: VT-d, AMD-Vi, SMMUv3 and v2, the RISC-V IOMMU; what QEMU's models do and don't | `docs/kernel/design/iommu.md`; the code is `kernel/Kernel/Iommu` at 1c150d19 |
+| Pointer authentication, branch targets, SMEP and SMAP, KASLR | `docs/kernel/design/hardening.md`, `docs/kernel/roadmap.md` (K14j to K14s) |
+| Timers under KVM: a TSC deadline runs on the host's clock, about 30 ppm off, and one past about 6000 s wraps | `docs/kernel/design/cpu.md` |
+| Idle states, and a wake timer for those that stop a core's own | `docs/kernel/roadmap.md` (K15c), `docs/kernel/design/cpu.md` |
+| Eviction and reclaim | `docs/kernel/roadmap.md` (K14a, K14f), `docs/kernel/design/memory.md` |
+
+QEMU's arm64 `virt` has only the console's PL011: a second one crashed edk2 before the loader ran.

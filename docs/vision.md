@@ -38,7 +38,7 @@ game developers, makers and systems hackers pay for both.
 
 | The paper says | VectraOS does | Why |
 |---|---|---|
-| A verified seL4/LionsOS kernel | croi, Swift with strict memory safety, cut down to the setup-engine role (D2) | We have a working kernel on 3 arches. We get memory safety from the language. We do not claim a formal proof. |
+| A verified seL4/LionsOS kernel | Athanor, Embedded Swift with strict memory safety, a setup engine by design | It runs on amd64 and arm64. We get memory safety from the language, and a model checker runs the kernel's own files for its riskiest protocols. We do not claim a formal proof. |
 | SPSC rings with acquire/release cursors and cache-line padding | One ring format for every bulk path (architecture §3) | As the paper describes it: 128-byte cursor separation and counter doorbells. |
 | 9P2000.L everywhere | The Node protocol locally and 9P2000.L on the network (D3) | Typed, zero-copy IPC on the machine. Linux v9fs and 9front can still mount us. |
 | FlatBuffers for structured payloads | The IPC wire format (todhchai `wire-format.md`) everywhere (D6) | It is already little-endian, aligned and decoded in place. A second encoding would break principle 1. |
