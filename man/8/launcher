@@ -21,7 +21,7 @@ Installing reads the manifest and checks it as the boot image's are, against the
 It refuses a name that isn't an app's directory name, a service the boot image's manifests have, and a program that isn't a file marked `Program:Executable`.
 The volume has no owners or modes; a file runs only if its boolean attribute `Program:Executable` is true (`attr <file> Program:Executable true` in rc(1)), so bytes that were copied, received or restored aren't a program until that is said.
 Each start checks the mark again and reads the program from the volume into memory of the launcher's own, from which its code is made, so a later write to the file doesn't change what runs. Its libraries are the boot image's.
-An app linked against other builds of them isn't started: its state in `status` is `rebuild needed: libraries changed`, and the log says so.
+An app linked against other builds of them, or built for another kernel interface or another system (linkmap(6)'s stamp), isn't started: its state in `status` is `rebuild needed: built for another system`, and the log says `<name> was built for another system or an older one: build it again and install it again`.
 An installed app survives fs restarting: it starts from the new fs.
 
 A service that ends before it answers doesn't stop the launch: the log says so, its restart policy applies, and a service that uses it starts without waiting for it, its calls on that tree answered `stale`.

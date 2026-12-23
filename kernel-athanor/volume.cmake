@@ -11,6 +11,11 @@ file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/athanor-volumedry-cmdline CONTENT "${A
 # What runs there with nobody to ask, and ends by itself (volume-run(8)): `volume-run.step=` on the command line names the step. The dry image names
 # its own; the volume image names none, and does nothing, until its croi/cmdline is given one (tools/volume-step.sh).
 croi_user_program(${_programs}/volume-run PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/user/test/swift/VolumeRun.swift)
+# The cpu link's end is not the launch's (`until`): a board has no serial device for it, so it ends at once, and the run would be stopped with it.
+file(READ ${CMAKE_CURRENT_LIST_DIR}/manifests/cpu _cpu)
+string(REPLACE "\nuntil\n" "\n" _cpu "${_cpu}")
+file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/athanor-volume-cpu.manifest CONTENT "${_cpu}" @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/manifests/cpu)
 foreach(_v volume volumedry)
   string(TOUPPER ${_v} _upper)
   set(_record ${CMAKE_CURRENT_LIST_DIR}/records/nvme-volume)
@@ -24,8 +29,9 @@ foreach(_v volume volumedry)
     DEPENDS ${_volume_records} ${_record}
     COMMENT "Making etc/drivers, with the partition that ${_v} names")
   set(_entries ${ATHANOR_PLAIN_ENTRIES})
-  list(FILTER _entries EXCLUDE REGEX "^etc/drivers=|^etc/manifests/(fs|crasher)\\.manifest=")
+  list(FILTER _entries EXCLUDE REGEX "^etc/drivers=|^etc/manifests/(fs|cpu|crasher)\\.manifest=")
   list(APPEND _entries etc/drivers=${_index} etc/manifests/fs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/fs-volume
+       etc/manifests/cpu.manifest=${CMAKE_BINARY_DIR}/athanor-volume-cpu.manifest
        bin/volume-run=${_programs}/volume-run etc/manifests/volume-run.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/volume-run)
   set(ATHANOR_${_upper}_CMDLINE ${CMAKE_BINARY_DIR}/athanor-${_v}-cmdline)
   athanor_variant(${_v} ${ATHANOR_KERNEL_IMAGE} "${_entries}" ${_index} ${CMAKE_CURRENT_LIST_DIR}/manifests/fs-volume

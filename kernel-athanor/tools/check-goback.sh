@@ -97,14 +97,17 @@ sound "Croi made and filled it"
 # 2. Athanor finds it, writes, and is ended while it writes: once files are durable and two more have been written since.
 # (It says so in a file of this machine's, over the session's /mnt/term.)
 rm -f "$work/out/writing"
-ATHANOR_LINK_ROOT="$work/out" ATHANOR_LINK_CMD="$theirs; cksum /data/old/big; echo start pa two >/svc/launcher/ctl; echo start pb >/svc/launcher/ctl; sleep 3; cat /svc/launcher/status; echo from athanor >/data/new; for(i in 1 2) cat $big >/data/a.\$i; $sync; echo durable; while() for(i in 1 2 3) { cat $big >/data/b.\$i; if(~ \$i 2) echo b.2 >/mnt/term/root/writing }" \
+ATHANOR_LINK_ROOT="$work/out" ATHANOR_LINK_CMD="$theirs; cksum /data/old/big; /data/apps/pa/bin/launch-app; echo start pa two >/svc/launcher/ctl; echo start pb >/svc/launcher/ctl; sleep 3; cat /svc/launcher/status; echo from athanor >/data/new; for(i in 1 2) cat $big >/data/a.\$i; $sync; echo durable; while() for(i in 1 2 3) { cat $big >/data/b.\$i; if(~ \$i 2) echo b.2 >/mnt/term/root/writing }" \
   ATHANOR_LINK_EXPECT="never said" ATHANOR_KEEP_LINK="$work/athanor1.out" ATHANOR_KEEP_LOG="$work/athanor1.console" \
   "$here/check-boot-uefi.sh" "$esp" "$edk2" 4 "$mounted" >"$work/athanor1.log" 2>&1 &
 boot=$!
 while kill -0 $boot 2>/dev/null && ! [ -s "$work/out/writing" ]; do sleep 0.1; done
 kill -0 $boot 2>/dev/null || { cat "$work/athanor1.out" "$work/athanor1.log"; fail "Athanor's first boot ended before it was writing"; }
 kill $boot; wait $boot 2>/dev/null
-said athanor1 "${kept[@]}" "$sum" "${settings[@]}" durable
+said athanor1 "${kept[@]}" "$sum" "${settings[@]}" durable "pa rebuild needed: built for another system restarts 0 volume" \
+  "pb rebuild needed: built for another system restarts 0 volume"
+tr -d '\r' <"$work/athanor1.console" | grep -Fxq "athanor: launcher: pa was built for another system or an older one: build it again and install it again" ||
+  fail "Athanor does not say why Croi's app doesn't start"
 [ "$(outside)" = "$before" ] || fail "the disk was written outside the volume before Athanor was ended"
 echo "ok: Athanor read all of it, and was ended while it wrote"
 

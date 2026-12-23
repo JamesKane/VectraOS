@@ -921,7 +921,7 @@ let package = Package(
       .product(name: "SwiftSyntax", package: "swift-syntax"),
     ], path: "tools/man/lib"),
     .testTarget(name: "ManualTests", dependencies: ["Manual", "Guide"], path: "tools/man/tests"),
-    .executableTarget(name: "vx", dependencies: ["Bench", "BoardCheck", "CpuTerminal", "Dtc", "DeviceTreeBus", "DevMgr", "Fdt", "FirmwarePackages", "Guide", "Hardware", "HostSystem", "ImageFormats", "AppInstall", "Manual", "Mutate", "NPUSamples", "Risk", "Sd", "TDACPI", "UnsafeCount", "Zhouyi",
+    .executableTarget(name: "vx", dependencies: ["Bench", "BoardCheck", "CpuTerminal", "Dtc", "DeviceTreeBus", "DevMgr", "Fdt", "FirmwarePackages", "Guide", "Hardware", "HostSystem", "ImageFormats", "AppInstall", "TDCrypto", "Manual", "Mutate", "NPUSamples", "Risk", "Sd", "TDACPI", "UnsafeCount", "Zhouyi",
                                                  "Fat32", "Fat32Host", "Taisce", "TaisceHost", "Themes", "TraceFormat", "TraceReader"], path: "tools/vx"),
   ] + ipc + text + compiler,
   cLanguageStandard: .gnu2x

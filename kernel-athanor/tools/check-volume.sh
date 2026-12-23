@@ -40,7 +40,8 @@ only='^nvme: [0-9a-f:]+\.0: of this disk only the partition taisce may be writte
   "^nvme: .* serial samsung, .*, read-only, " || exit 1
 cmp "$work/samsung.img" "$work/samsung.before" && cmp "$work/crucial.img" "$work/crucial.before" || { echo "FAIL: the ordinary image wrote an NVMe disk"; exit 1; }
 
-ATHANOR_EXPECT_EXIT=1 "$here/check-boot-uefi.sh" "$dry" "$edk2" "$cores" '^volume-run: dry: passed$' '^athanor: launcher: rebooting$' '^nvme: [0-9a-f:]+\.0: of this disk only the partition taisce would be written, blocks 75776 to 272383 of 512 bytes; nothing is$' \
+# On a machine with no serial device for the cpu link, as the board is: the link's end must not end the run.
+ATHANOR_NO_LINK=1 ATHANOR_EXPECT_EXIT=1 "$here/check-boot-uefi.sh" "$dry" "$edk2" "$cores" '^cpu: no /dev/serial0, no link$' '^volume-run: dry: passed$' '^athanor: launcher: rebooting$' '^nvme: [0-9a-f:]+\.0: of this disk only the partition taisce would be written, blocks 75776 to 272383 of 512 bytes; nothing is$' \
   '^nvme: [0-9a-f:]+\.0: it has not the partition that would be written; nothing is$' "^nvme: .* serial samsung, .*, read-only, " \
   "^fs: passed over /dev/sdN1/taisce: read-only$" "^fs: no volume on .*, so none is served$" || exit 1
 cmp "$work/samsung.img" "$work/samsung.before" && cmp "$work/crucial.img" "$work/crucial.before" || { echo "FAIL: the dry image wrote an NVMe disk"; exit 1; }

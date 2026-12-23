@@ -1,6 +1,6 @@
 page vx-steps 1
 summary the build steps CMake runs
-names vx-steps vx-elf2efi vx-mkbootfs vx-library-note vx-qemu-monitor vx-mathgen vx-cpu-keys
+names vx-steps vx-elf2efi vx-mkbootfs vx-library-note vx-abi-stamp vx-qemu-monitor vx-mathgen vx-cpu-keys
 src tools/vx/ImageCommands.swift tools/vx/MonitorCommand.swift tools/vx/MathgenCommand.swift tools/vx/CpuCommand.swift tools/image/lib
 keys efi pe bootfs image monitor libm constants shared library build id note
 
@@ -10,6 +10,7 @@ keys efi pe bootfs image monitor libm constants shared library build id note
 vx elf2efi in.elf out.efi
 vx mkbootfs out.img name=file ...
 vx library-note out.c lib.so ...
+vx abi-stamp golden program ...
 vx qemu-monitor socket command ...
 vx mathgen [out.swift]
 vx cpu-keys dir [key ...]
@@ -42,6 +43,11 @@ It fails where two of them define `td_vulkan_driver`: a program has one Vulkan d
 It reads each library's `DT_SONAME` and GNU build ID and writes, in <out.c>, a byte array in the section `.note.croi.libraries`: an ELF note for each library, of owner `croi` and type 0x100, whose descriptor is the build ID's length as a 32-bit word, the build ID, then the soname.
 The build compiles it into anything linked against libraries.
 A library without a build ID (one not linked with `--build-id`) or a soname is refused.
+
+## abi-stamp
+
+`vx abi-stamp` checks that each <program> carries the stamp of the kernel interface that <golden>, `kernel-athanor/tests/abi-golden.txt`, lists (linkmap(6)).
+It names each that has none or another's, says how many it looked at, and exits 1 if there is one.
 
 ## cpu-keys
 

@@ -54,7 +54,10 @@ unit() {
 }
 lib="$sys/backend/native"; bare="$sys/backend/bare"
 object "$lib/call_$arch.S" "$tmp/call.o"
-object "$bare/start_$arch.S" "$tmp/start.o"
+# The stamp of the kernel's interface (floor/entry/stamp.S), as cmake/CroiUser.cmake has it.
+golden="$here/tests/abi-golden.txt"; used+=("$golden" "$sys/floor/entry/stamp.S")
+sum256="shasum -a 256"; command -v sha256sum >/dev/null 2>&1 && sum256=sha256sum
+object "$bare/start_$arch.S" "$tmp/start.o" -DATH_ABI_STAMP="0x$($sum256 <"$golden" | cut -c1-16)"
 object "$bare/rt.c" "$tmp/rt.o" -fno-builtin -fPIE -O2
 object "$lib/words.c" "$tmp/words.o" -fno-builtin -fPIE -O2
 flags=(-target $triple -I "$sys/abi/include" -Xcc -std=c23 -enable-experimental-feature Lifetimes -enable-experimental-feature Embedded -enable-experimental-feature Extern -parse-as-library -wmo -Osize -Xfrontend -function-sections -Xfrontend -disable-stack-protector ${extra[@]+"${extra[@]}"})

@@ -25,13 +25,24 @@ fill "$work/crucial.img" 34 $((98304 - 34 - 33)); cp "$work/crucial.img" "$work/
 export ATHANOR_NVME="crucial=$work/crucial.img samsung=$disk" ATHANOR_KEEP_LOG="$log"
 for s in count files wait; do "$here/volume-step.sh" "$esp" "$work/$s" "$s" || exit 1; done
 "$here/volume-step.sh" "$esp" "$work/late" wait volume-run.seconds=3 || exit 1
-# ended STEP WHAT PATTERN...: a boot that restarts by itself.
+# ended STEP WHAT PATTERN...: a boot that restarts by itself, on a machine with no serial device for the cpu link, as a board is. The verdict, fs's commit,
+# the devices' stop and the restart are on the console in that order.
 ended() {
   local s="$1" what="$2"; shift 2
-  ATHANOR_EXPECT_EXIT=1 "$here/check-boot-uefi.sh" "$work/$s" "$edk2" "$cores" "$@" "^athanor: launcher: reboot: telling the services$" "^devmgr: quiesced$" \
+  ATHANOR_NO_LINK="${nolink-1}" ATHANOR_EXPECT_EXIT=1 "$here/check-boot-uefi.sh" "$work/$s" "$edk2" "$cores" "$@" "^athanor: launcher: reboot: telling the services$" "^devmgr: quiesced$" \
     "^athanor: launcher: rebooting$" || fail "$what"
   ! tr -d '\r' <"$log" | grep -aq "didn't take its shutdown line" || fail "$what: a service did not take its shutdown line"
+  inorder "$what" "^volume-run: ([a-z]+: passed|FAILED: out of time)" "^athanor: launcher: reboot: telling the services$" "^fs: committed, txg " "^devmgr: quiesced$" "^athanor: launcher: rebooting$"
   held "$what"; sound "$what"; echo "ok: $what"
+}
+# inorder WHAT PATTERN...: the last line of each pattern comes after the last of the one before.
+inorder() {
+  local what="$1" was=0 at p; shift
+  for p in "$@"; do
+    at="$(tr -d '\r' <"$log" | grep -anE -- "$p" | tail -1 | sed "s/:.*//")"
+    [ -n "$at" ] && [ "$at" -gt "$was" ] || fail "$what: \"$p\" is not on the console, or not after what comes before it"
+    was="$at"
+  done
 }
 said() { tr -d '\r' <"$log" | grep -aEq -- "$1"; }
 
@@ -88,6 +99,6 @@ held "the last boot"; sound "the last boot"
 # An encrypted volume, with a deadline shorter than the wait for its passphrase: a session looks at the clock's 8 seconds before it unlocks it.
 echo "open sesame" >"$work/words"; layout --encrypt <"$work/words"; "$here/volume-step.sh" "$esp" "$work/locked" count volume-run.seconds=7 || exit 1
 ATHANOR_LINK_ROOT="$here/../tests/link-fixture" ATHANOR_LINK_AFTER="^volume-run: waiting for the volume's passphrase" ATHANOR_LINK_ENDS=1 \
-  ATHANOR_LINK_CMD='sleep 8; echo unlock open sesame >/svc/fs/ctl; echo unlocked' ATHANOR_LINK_EXPECT="unlocked" \
+  ATHANOR_LINK_CMD='sleep 8; echo unlock open sesame >/svc/fs/ctl; echo unlocked' ATHANOR_LINK_EXPECT="unlocked" nolink="" \
   ended locked "an encrypted volume" "^volume-run: waiting for the volume's passphrase, for as long as it takes$" "^volume-run: the volume is unlocked$" "^volume-run: count: passed$"
 echo "ok: the volume's own run writes its directory and the boot count, ends by itself, and is finished after a power cut"

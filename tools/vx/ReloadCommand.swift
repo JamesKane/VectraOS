@@ -64,6 +64,7 @@ func reloadCommand(_ args: [String]) -> Bool {
   let slash = image.lastIndex(of: "/")
   let root = slash.map { String(image[..<$0]) } ?? "."
   let name = slash.map { String(image[image.index(after: $0)...]) } ?? image
+  checkInterface(image, as: name, "reload")
   let key: StaticKey
   do throws(TerminalError) { key = try TerminalKey.load(keyPath) } catch { fail("reload: \(error)") }
   // The copy and the rename; then, with --status, a wait until the status is
