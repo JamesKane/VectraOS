@@ -23,7 +23,8 @@ Flag bit 5 makes it uncached, contiguous or not: no mapping of it is cached, in 
 On amd64, where every device sees the caches, its mappings are cached as others are.
 The kernel does not touch such a memory: a call given a buffer in it answers `ATH_INVALID`, and so does a SUPPLY from it.
 A contiguous or uncached memory is not executable, resizable or paged (`ATH_INVALID`), and `stream` must be a Stream handle with MANAGE (ath-lease(2)): it is for a device's driver.
-Its pages come from a pool the kernel sets aside at boot: a 32nd of the machine's free memory, rounded down to a power of two, at most 32 MiB, and none on a machine with less than 64 MiB free.
+Its pages come from a pool the kernel sets aside at boot: a 32nd of the machine's free memory, rounded down to a power of two, at most 128 MiB, and none on a machine with less than 64 MiB free.
+Where no free run of that size starts at a multiple of it, the pool is the next power of two that fits; the kernel's line `contiguous pool` at boot says its size.
 `ATH_NO_MEMORY` says the pool has no free run of that length and alignment, though other memory may be free; the pages go back to it when the last handle, mapping or attachment lets the memory go.
 `max` and `pager` are read only with bits 2 and 3, `stream` and `align_log2` only with bit 4.
 Pages past the size, or mapped beyond it, fault as a bus error.

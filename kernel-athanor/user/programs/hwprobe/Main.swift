@@ -179,7 +179,7 @@ func contiguousMemory(_ stream: borrowing Handle) throws(Status) -> Bool {
     }
     var round = 0
     while round < 5 {                                                                    // a quarter of the largest pool each: more than it holds, were one lost
-        let r = sys(Call.memCreate, 2048, flag, 0, 0, stream.raw, 0)
+        let r = sys(Call.memCreate, 8192, flag, 0, 0, stream.raw, 0)
         guard r.status == 0, sys(Call.capClose, r.r1).status == 0 else { return false }
         round += 1
     }

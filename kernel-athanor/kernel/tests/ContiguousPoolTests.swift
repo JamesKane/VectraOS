@@ -14,7 +14,8 @@ extension Core {
             #expect(ContiguousPool.frames(forFree: 63 << 8) == 0)                                   // under 64 MiB: none
             #expect(ContiguousPool.frames(forFree: 64 << 8) == 512)
             #expect(ContiguousPool.frames(forFree: 259_412) == 4096)                                // a little under 1 GiB: 16 MiB
-            #expect(ContiguousPool.frames(forFree: 1 << 30) == 8192)
+            #expect(ContiguousPool.frames(forFree: 1 << 30) == 32768)
+            #expect(ContiguousPool.frames(forFree: 1 << 20) == 32768 && ContiguousPool.frames(forFree: 1 << 20 - 1) == 16384)      // 4 GiB, and less
             Self.boot(freeMiB: 128, pool: nil)
             #expect(ContiguousPool.frames == 1024 && ContiguousPool.freeFrames == 1024 && FrameTable.balanced)
             #expect(ContiguousPool.base & (1024 * 4096 - 1) == 0)
@@ -84,6 +85,40 @@ extension Core {
             Self.giveBack(a, 128); Self.giveBack(b, 128)
             #expect(!FrameTable.free(a) && !FrameTable.free(b + 127 * 4096))                       // twice
             #expect(FrameTable.freeFrames == free && FrameTable.balanced)
+        }
+
+        /// The list heads and the lock are in one page: a larger pool must not put a head on the lock, nor an order past the record's bits for it.
+        @Test func theHeadsEndBeforeTheLock() {
+            #expect(ContiguousPool.wHeads + ContiguousPool.maxOrder < ContiguousPool.wLock && ContiguousPool.maxOrder + 1 < 1 << 16)
+        }
+
+        /// The largest pool gives a block of every order, the largest included, and is one block again after each.
+        @Test func everyOrderIsGivenAndJoinsUpAgain() throws {
+            let whole: UInt64 = 1 << ContiguousPool.maxOrder
+            Self.boot(freeMiB: 640, pool: whole)
+            #expect(ContiguousPool.frames == whole && FrameTable.balanced)
+            for k in 0...ContiguousPool.maxOrder {
+                let run = try #require(ContiguousPool.alloc(1 << k, alignLog2: 12 + k))
+                #expect(run & (4096 << k - 1) == 0 && ContiguousPool.freeFrames == whole - 1 << k)
+                if k < ContiguousPool.maxOrder { #expect(ContiguousPool.alloc(whole, alignLog2: 0) == nil) }
+                Self.giveBack(run, 1 << k)
+                #expect(ContiguousPool.freeFrames == whole)
+            }
+            #expect(ContiguousPool.alloc(1, alignLog2: 13 + ContiguousPool.maxOrder) == nil)
+            #expect(ContiguousPool.alloc(whole, alignLog2: 12 + ContiguousPool.maxOrder) == ContiguousPool.base && FrameTable.balanced)
+        }
+
+        /// Two 4K images at once with a driver's smaller runs before, between and after them; none touches another, and all of it joins up again.
+        @Test func twoImagesOf4KAreHeldBesideSmallerRuns() throws {
+            let whole: UInt64 = 1 << ContiguousPool.maxOrder, image: UInt64 = 8100
+            Self.boot(freeMiB: 640, pool: whole)
+            var held: [(run: UInt64, n: UInt64)] = []
+            for n in [5, image, 64, 1, image, 256, 33, 512] as [UInt64] { held.append((try #require(ContiguousPool.alloc(n, alignLog2: 12)), n)) }
+            let sorted = held.sorted { $0.run < $1.run }
+            for i in 1..<sorted.count { #expect(sorted[i - 1].run + sorted[i - 1].n * 4096 <= sorted[i].run) }
+            #expect(ContiguousPool.freeFrames == whole - held.reduce(0) { $0 + $1.n } && FrameTable.balanced)
+            for i in [4, 0, 6, 1, 3, 7, 2, 5] { Self.giveBack(held[i].run, held[i].n) }
+            #expect(ContiguousPool.alloc(whole, alignLog2: 0) == ContiguousPool.base && FrameTable.balanced)
         }
 
         /// Runs of many sizes, made and given back in a scrambled order, never overlap; when all are back the pool is one block again.
