@@ -86,7 +86,7 @@ public struct Rect: Equatable, Sendable {
   public var alpha = RadharcIPC.PixelAlpha.opaque
   /// The VMO the pixels are mapped from, a handle the image's owner keeps (Radharc's `ImageState`), for a renderer that
   /// samples the image where it lies (`importTexture`); 0 for none.
-  public var vmo: UInt32 = 0
+  public var vmo: UInt64 = 0
   /// Which pages they are: a number new for each image added, so a renderer that keeps an import knows an image added
   /// again under the same id (whose handle may have the same value) for another.
   public var source: UInt64 = 0

@@ -1576,7 +1576,7 @@ struct WindowSession: RadharcIPC.WindowHandler {
     }
     var pixels = unsafe Pixels(unsafe: mapping.address, width: Int(width), height: Int(height), stride: Int(stride))
     // The VMO too, which the ImageState keeps, for a GPU renderer that samples the image where it lies.
-    pixels.vmo = UInt32(truncatingIfNeeded: vmo.raw)
+    pixels.vmo = vmo.raw
     pixels.source = state.lock.withLock { () -> UInt64 in
       ImageState.sources += 1
       return ImageState.sources

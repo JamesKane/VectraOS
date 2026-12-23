@@ -31,9 +31,9 @@ public final class PresentImage {
   /// (staged).
   public let stridePixels: Int32
   /// A handle the device made while finding out whether it could export the image, kept for the first `exportHandle`.
-  var first: UInt32?
+  var first: UInt64?
 
-  init(image: GPUImage, staging: GPUMemory?, first: UInt32?, stridePixels: Int32) {
+  init(image: GPUImage, staging: GPUMemory?, first: UInt64?, stridePixels: Int32) {
     self.image = image
     self.staging = staging
     self.first = first
@@ -49,7 +49,7 @@ public final class PresentImage {
   public var bytes: Int { Int(stridePixels) * Int(height) * 4 }
 
   /// A new handle to the pages the window is given (a VMO, to hand over: the caller owns it), or nil if the device can't.
-  public func exportHandle(_ device: any GPUDevice) -> UInt32? {
+  public func exportHandle(_ device: any GPUDevice) -> UInt64? {
     if let f = first {
       first = nil
       return f

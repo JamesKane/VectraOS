@@ -32,15 +32,16 @@ func loinnirOpenDevice() throws(GPUError) -> any GPUDevice {
   return try VulkanDevice(storageImages: true, texelBuffers: true)
 }
 
-/// The calling thread, as a number (Loinnir's debug check that an instance is used from one thread): the thread's own word (libc's record), which a thread libc did not start leaves 0, so the check passes there.
-func loinnirThreadID() -> UInt { UInt(ThreadSlot.value) }
+/// The calling thread, as a number (Loinnir's debug check that an instance is used from one thread): Sys gives a program none, so the
+/// check passes for every thread.
+func loinnirThreadID() -> UInt { 0 }
 
-/// The size of the VMO behind `vmo`, which stays the caller's; nil if it can't be asked.
-func loinnirVmoSize(_ vmo: UInt32) -> Int? {
+/// The size of the Memory behind `vmo`, which stays the caller's; nil if it can't be asked.
+func loinnirVmoSize(_ vmo: UInt64) -> Int? {
   let borrowed = Handle(raw: vmo)
-  let size = try? VMO.size(borrowed)
+  let info = try? Memory.info(borrowed)
   _ = borrowed.release()
-  return size
+  return info.map { Int($0.pages) * 4096 }
 }
 
 /// One image of a window's ring: what the GPU draws into, the texture over it, and the window's number for it.

@@ -43,7 +43,7 @@ public protocol VenusTransport: AnyObject {
   func pause(nanoseconds: UInt64)
   /// A handle to a mappable blob's memory, a VMO, for another process
   /// (VK_FUCHSIA_external_memory, natively); nil where there is none (vtest).
-  func exportVMO(resource: UInt32) -> UInt32?
+  func exportVMO(resource: UInt32) -> UInt64?
   /// Whether `exportVMO` can give anything.
   var canExportVMOs: Bool { get }
   /// How many timelines the context has: 0 is the CPU's, a queue takes one of 1..<timelines.

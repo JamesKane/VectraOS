@@ -26,7 +26,7 @@ final class ArenaSlice: MaliBuffer {
   func store(_ value: UInt64, at offset: Int) { chunk.store(value, at: self.offset + offset) }
   var cpuCached: Bool { false }
   func cleanInvalidate() {}
-  func exportVMO() -> UInt32? { nil }
+  func exportVMO() -> UInt64? { nil }
 }
 
 /// The arena's chunks: each is used from its start, and starts again once the submissions that used it are done.

@@ -31,7 +31,7 @@ public protocol GLWindow: AnyObject {
   /// Waits for something to arrive, for at most `nanoseconds`.
   func wait(nanoseconds: UInt64)
   /// Gives the window an image (the window takes `vmo`, and `acquire`, a counter of the device's timeline): its number.
-  func addImage(vmo: UInt32, width: Int32, height: Int32, stride: Int32, acquire: UInt32?) -> UInt32?
+  func addImage(vmo: UInt64, width: Int32, height: Int32, stride: Int32, acquire: UInt64?) -> UInt32?
   func removeImage(_ image: UInt32)
   /// Whether the compositor reads the image no more.
   func isFree(_ image: UInt32) -> Bool

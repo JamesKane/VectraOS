@@ -119,7 +119,7 @@ final class VXWindow: PresentWindow, @unchecked Sendable {
     system.dispatch(system.box!.loop.wait(until: Deadline(ns: Deadline.now.ns &+ nanoseconds)))
   }
 
-  func addImage(vmo: UInt32, width: Int32, height: Int32, stride: Int32, premultiplied: Bool, acquire: UInt32?) -> UInt32? {
+  func addImage(vmo: UInt64, width: Int32, height: Int32, stride: Int32, premultiplied: Bool, acquire: UInt64?) -> UInt32? {
     let handle = Handle(raw: vmo)
     let alpha: Loop.ImageAlpha = premultiplied ? .premultiplied : .opaque
     guard let acquire else {

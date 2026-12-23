@@ -61,8 +61,9 @@ final class GPUVenusTransport: VenusTransport {
   }
 
   func pause(nanoseconds: UInt64) { gpu.pause(nanoseconds: nanoseconds) }
-  func exportVMO(resource: UInt32) -> UInt32? { gpu.duplicateVMO(resource: resource) }
-  var canExportVMOs: Bool { true }
+  /// A blob is a part of the device's memory, whose Window the driver ends with it: nothing another process could be given to keep.
+  func exportVMO(resource: UInt32) -> UInt64? { nil }
+  var canExportVMOs: Bool { false }
 }
 
 /// The driver's vkGetInstanceProcAddr, as the loader calls a driver's.

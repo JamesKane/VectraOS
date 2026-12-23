@@ -12,7 +12,7 @@ import Testing
 final class TestWindow: GLWindow {
   var width: Int32 = 80
   var height: Int32 = 60
-  var images: [(vmo: UInt32, stride: Int32, acquire: UInt32?)] = []
+  var images: [(vmo: UInt64, stride: Int32, acquire: UInt64?)] = []
   var presented: [(image: UInt32, drawnAt: UInt64?, wait: Bool)] = []
   /// What the compositor does with a present: takes it, or (interval 0, no credit) not.
   var takes = true
@@ -20,7 +20,7 @@ final class TestWindow: GLWindow {
   var closed = false
   func pump() {}
   func wait(nanoseconds: UInt64) {}
-  func addImage(vmo: UInt32, width: Int32, height: Int32, stride: Int32, acquire: UInt32?) -> UInt32? {
+  func addImage(vmo: UInt64, width: Int32, height: Int32, stride: Int32, acquire: UInt64?) -> UInt32? {
     images.append((vmo, stride, acquire))
     return UInt32(images.count)
   }

@@ -23,7 +23,7 @@ final class Loinnir {
                renderTarget: Bool = false,
                sampled: Bool = true,
                scanout: Bool = false) throws(LoinnirError) -> Texture
-  func importTexture(_ vmo: UInt32, format: TextureFormat, width: Int32,
+  func importTexture(_ vmo: UInt64, format: TextureFormat, width: Int32,
                      height: Int32,
                      stride: Int32) throws(LoinnirError) -> Texture
   @discardableResult func free(_ texture: Texture) -> Bool
@@ -55,7 +55,7 @@ On the dev machine, Loinnir uses the host's Vulkan, or ours over Venus and vtest
 `headless` opens the first GPU with no window, for offscreen work.
 `open(window:format:)` opens one for a window of sdk(2)'s loop (the loop is passed to `frame` and `present`), whose frames are a ring of three images of the core (gpucore(2)'s present images) that the window is given as its own with the SDK's `addImage`; their `format` is `.bgra8`, or `.bgra8srgb` for a program that blends in linear light (uigpu(2)), whose bytes are the window's sRGB pixels all the same.
 `frame` gives a texture of the window's size to draw into: one of the ring that Radharc reads no more, or nil if it reads all three (the frame is dropped; a change of size makes the ring again).
-`present` presents it once the GPU has reached the value `submit` returned: where the device presents direct (the Mali backend), the image is the window's own and nothing is copied; where it can't share the image's own pages with another process (under Venus), the GPU copies the image into the memory the window shows, in a list of its own; the CPU copies and reads no pixel either way. Where the device's timeline is a counter it gives (`timelineHandle`, the Mali backend's), the window takes it as each image's acquire counter and `present` names the value, so it does not wait; elsewhere it waits on the CPU for the GPU's work before it presents.
+`present` presents it once the GPU has reached the value `submit` returned: where the device presents direct (the Mali backend), the image is the window's own and nothing is copied; where it can share memory but not the image's own pages, the GPU copies the image into the memory the window shows, in a list of its own; the CPU copies and reads no pixel either way. Where the device's timeline is a counter it gives (`timelineHandle`, the Mali backend's), the window takes it as each image's acquire counter and `present` names the value, so it does not wait; elsewhere it waits on the CPU for the GPU's work before it presents.
 A present the window has no credit for (its last present has not been shown yet) is dropped, and `presentCounts` says how many frames were presented and how many dropped.
 Where the device can share neither images nor memory, or can't share a frame of the window's size (or the window's size is no pixels), `frame` throws `.unsupported`; a ring is made whole or not at all.
 
@@ -63,6 +63,7 @@ Where the device can share neither images nor memory, or can't share a frame of 
 `texture` makes a texture in the heap; its `heapIndex` is how a shader names it.
 With `sampled: false` it makes one no shader reads (a target to draw into and copy out of), which takes no heap slot and has no `heapIndex` (asking for it stops the program): `canSample` says whether the driver can sample textures at all, and where it can't, `texture` with `sampled: true` throws `.unsupported`.
 `texture` with `scanout: true` makes one (it must be a render target that is not sampled: any other combination throws `.unsupported`) a display shows as it is, and `exportVMO(_ texture:)` gives a new handle to its VMO, for the display to attach (linlon(3)); nil where the driver can't share it so.
+Under Venus nothing can be shared, so there `frame` throws `.unsupported` and Loinnir draws only offscreen.
 `importTexture` makes a texture over another process's image (a window's frame, in a VMO: `width` by `height` pixels of the format's size, four bytes but for `.r8`'s one, `stride` pixels from one row to the next, at least `width`, with the whole image inside the VMO where its size can be asked: else `.unsupported`), sampled where it lies and never copied (on the Mali backend, whose texture unit needs rows a multiple of 64 bytes apart, as a Mali window's are); the caller keeps the VMO, and it is `.unsupported` where the device can't import (gpucore(2)'s `importHandle`, the Mali backend's).
 A `Texture` is a handle, a place in Loinnir's table and the generation of that place. `free` frees the texture, once the GPU is past the work submitted so far, and says whether it did: a copy of the handle kept past `free` (or another Loinnir's) frees nothing and is false, and `render` and `copy` on one throw `.staleTexture`, so the next texture to take the place is never reached through the old handle.
 `LoinnirError` says `.lost` of a device that is gone (make another and everything on it again), `.outOfMemory` of a device or a heap with no room (free something and try again), `.vulkan(.noLoader)` of a host with no Vulkan loader, and `.unsupported` of what this GPU or its driver can't do.

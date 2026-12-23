@@ -56,7 +56,7 @@ public protocol PresentWindow: AnyObject {
   /// it, and closes it): the image's number, or nil if the compositor refused it. `acquire`: a counter that tracks the
   /// device's timeline (`GPUDevice.timelineHandle`, which the window takes too), read as the image's acquire counter; nil,
   /// and the window keeps its own.
-  func addImage(vmo: UInt32, width: Int32, height: Int32, stride: Int32, premultiplied: Bool, acquire: UInt32?) -> UInt32?
+  func addImage(vmo: UInt64, width: Int32, height: Int32, stride: Int32, premultiplied: Bool, acquire: UInt64?) -> UInt32?
   func removeImage(_ image: UInt32)
   /// Whether the compositor reads the image no more.
   func isFree(_ image: UInt32) -> Bool

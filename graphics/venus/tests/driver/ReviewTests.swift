@@ -69,7 +69,7 @@ final class BookkeepingTransport: VenusTransport {
   }
   var timelines: UInt32 { timelineCount }
   func pause(nanoseconds: UInt64) {}
-  func exportVMO(resource: UInt32) -> UInt32? { nil }
+  func exportVMO(resource: UInt32) -> UInt64? { nil }
   var canExportVMOs: Bool { false }
 }
 

@@ -670,20 +670,20 @@ function(croi_user_sys)
   croi_user_module(Codecs RECURSE SWIFT codecs/lib)
   # The GPU stack (D121): the class's client, Vulkan's bindings over our loader, Venus and its client driver, the core (D174) and its
   # backend over Vulkan, Loinnir's drawing (UIGPU, D193) and Radharc's.
-  croi_user_module(GPUClient UNPORTED SWIFT drivers/gpu/client)
+  croi_user_module(GPUClient SWIFT drivers/gpu/client)
   croi_user_module(VulkanLoader RECURSE SWIFT graphics/vulkan/loader INCLUDES graphics/vulkan/c/include)
   croi_user_module(Vulkan SWIFT graphics/vulkan/swift/Vulkan.swift graphics/vulkan/swift/generated graphics/vulkan/swift/native)
   croi_user_module(Venus RECURSE SWIFT graphics/venus/lib INCLUDES graphics/vulkan/c/include graphics/venus/c/include)
   croi_user_module(VenusDriver RECURSE SWIFT graphics/venus/driver)
-  croi_user_module(VulkanDriversNative UNPORTED SWIFT graphics/vulkan/drivers/native graphics/vulkan/drivers/venus)
+  croi_user_module(VulkanDriversNative SWIFT graphics/vulkan/drivers/native graphics/vulkan/drivers/venus)
   croi_user_module(GPUCore SWIFT graphics/core)
   croi_user_module(GPUCoreVulkan SWIFT graphics/core/vulkan)
-  croi_user_module(GPUCoreMali UNPORTED SWIFT graphics/core/mali/lib graphics/core/mali/native graphics/mali/lib graphics/compiler/spirv graphics/compiler/ir
+  croi_user_module(GPUCoreMali SWIFT graphics/core/mali/lib graphics/core/mali/native graphics/mali/lib graphics/compiler/spirv graphics/compiler/ir
                    graphics/compiler/passes graphics/compiler/valhall graphics/compiler/valhall/backend/lib)
-  croi_user_module(Loinnir UNPORTED SWIFT graphics/loinnir/lib graphics/loinnir/native)
-  croi_user_module(RadharcGPU UNPORTED RECURSE SWIFT services/radharc/gpu)
+  croi_user_module(Loinnir SWIFT graphics/loinnir/lib graphics/loinnir/native)
+  croi_user_module(RadharcGPU RECURSE SWIFT services/radharc/gpu)
   croi_user_module(UIGPULowering SWIFT ui/gpu/lowering)
-  croi_user_module(UIGPU UNPORTED SWIFT ui/gpu/lib ui/gpu/generated)
+  croi_user_module(UIGPU SWIFT ui/gpu/lib ui/gpu/generated)
   # All that build: ninja user-modules.
   get_property(_declared GLOBAL PROPERTY CROI_USER_MODULES_PORTED)
   croi_user_module_flags(_flags _archives "${_declared}")

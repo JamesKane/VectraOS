@@ -149,16 +149,16 @@ public final class SerialDevice: GPUDevice, @unchecked Sendable {
     try gate.call { () throws(GPUError) in try inner.wait(value, timeoutNanoseconds: timeoutNanoseconds) }
   }
 
-  public func exportHandle(_ memory: GPUMemory) -> UInt32? { gate.run { inner.exportHandle(memory) } }
-  public func exportHandle(_ image: GPUImage) -> UInt32? { gate.run { inner.exportHandle(image) } }
-  public func exportWindowHandle(_ image: GPUImage) -> (handle: UInt32, rowBytes: Int)? { gate.run { inner.exportWindowHandle(image) } }
-  public func timelineHandle() -> UInt32? { gate.run { inner.timelineHandle() } }
+  public func exportHandle(_ memory: GPUMemory) -> UInt64? { gate.run { inner.exportHandle(memory) } }
+  public func exportHandle(_ image: GPUImage) -> UInt64? { gate.run { inner.exportHandle(image) } }
+  public func exportWindowHandle(_ image: GPUImage) -> (handle: UInt64, rowBytes: Int)? { gate.run { inner.exportWindowHandle(image) } }
+  public func timelineHandle() -> UInt64? { gate.run { inner.timelineHandle() } }
 
-  public func importHandle(_ vmo: UInt32, intent: MemoryIntent, bytes: Int) throws(GPUError) -> GPUMemory {
+  public func importHandle(_ vmo: UInt64, intent: MemoryIntent, bytes: Int) throws(GPUError) -> GPUMemory {
     try gate.call { () throws(GPUError) in try inner.importHandle(vmo, intent: intent, bytes: bytes) }
   }
 
-  public func importHandle(_ vmo: UInt32, as descriptor: ImageDescriptor, rowBytes: Int) throws(GPUError) -> GPUImage {
+  public func importHandle(_ vmo: UInt64, as descriptor: ImageDescriptor, rowBytes: Int) throws(GPUError) -> GPUImage {
     try gate.call { () throws(GPUError) in try inner.importHandle(vmo, as: descriptor, rowBytes: rowBytes) }
   }
 

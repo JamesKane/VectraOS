@@ -386,10 +386,27 @@ public struct Mapping: ~Copyable {
         self.length = pages
     }
 
+    /// Of a Window, a device's memory or registers (`Windows.map`), with the window's type.
+    public init(window: borrowing Handle, length: UInt64, writable: Bool = true) throws(Status) {
+        let pages = (length + 4095) & ~4095
+        base = try Windows.map(window, length: pages, writable: writable)
+        self.length = pages
+    }
+
     /// Bytes stored at `offset`.
     public func write(_ bytes: [UInt8], at offset: Int) {
         var i = 0
         while i < bytes.count { store8(base + UInt64(offset + i), UInt64(bytes[i])); i += 1 }
+    }
+
+    /// An integer stored at `offset`, and one read from it, aligned or not. An offset past the mapping ends the program.
+    public func store<T: FixedWidthInteger>(_ value: T, at offset: Int) {
+        precondition(offset >= 0 && offset + MemoryLayout<T>.size <= Int(length))
+        unsafe address.storeBytes(of: value, toByteOffset: offset, as: T.self)
+    }
+    public func load<T: FixedWidthInteger>(_: T.Type, at offset: Int) -> T {
+        precondition(offset >= 0 && offset + MemoryLayout<T>.size <= Int(length))
+        return unsafe address.loadUnaligned(fromByteOffset: offset, as: T.self)
     }
 
     deinit { _ = sys(Call.vmUnmap, Process.own, base, length) }
