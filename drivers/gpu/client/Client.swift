@@ -21,12 +21,12 @@ public enum GPUClientError: Error {
 final class BlobMapping {
   let resource: UInt32
   let mapping: Mapping
-  /// Its VMO (the driver host's slice), to hand to other processes.
-  let vmo: Handle
-  init(resource: UInt32, mapping: consuming Mapping, vmo: consuming Handle) {
+  /// The Window on it, a part of the device's memory.
+  let window: Handle
+  init(resource: UInt32, mapping: consuming Mapping, window: consuming Handle) {
     self.resource = resource
     self.mapping = mapping
-    self.vmo = vmo
+    self.window = window
   }
 }
 
@@ -49,7 +49,7 @@ public final class GPUContext: @unchecked Sendable {
   public let capset: [UInt8]
   public let device: String
   var mappings: [BlobMapping] = []
-  var syncs: [(id: UInt32, counter: UInt32)] = []
+  var syncs: [(id: UInt32, counter: SyncCounter)] = []
 
   /// A context on capset `capset` of the first GPU in /dev that has it.
   public init(capset id: UInt32) throws(GPUClientError) {
@@ -70,8 +70,24 @@ public final class GPUContext: @unchecked Sendable {
     throw .noDevice
   }
 
-  deinit {
-    for s in syncs { close(raw: s.counter) }
+
+  /// The last thing that failed, in words, for whoever gives the context up.
+  public private(set) var lastFailure = ""
+
+  /// A blob that came to nothing: said, with how many this program has mapped. Under `io`.
+  func failed(_ what: String) -> GPUClientError {
+    lastFailure = what + ", with \(mappings.count) mapped"
+    Log.warning("gpu: " + lastFailure)
+    return .failed
+  }
+
+  /// What a call answered: the driver's error, or that it got no answer.
+  static func code(_ e: IPCError<GPUDeviceIPC.GPUError>) -> String {
+    switch e {
+    case .remote(let r): return "error \(r.rawValue)"
+    case .transport(let s): return "status \(s.rawValue)"
+    case .wire: return "no answer it could read"
+    }
   }
 
   public func lock() { state.lock() }
@@ -82,27 +98,27 @@ public final class GPUContext: @unchecked Sendable {
     -> (resource: UInt32, address: UnsafeMutableRawPointer?)
   {
     try unsafe io.withLock { () throws(GPUClientError) in
-      guard let resource = try? client.createBlob(id: id, size: UInt64(size), flags: flags) else { throw .failed }
+      let resource: UInt32
+      do throws(IPCError<GPUDeviceIPC.GPUError>) { resource = try client.createBlob(id: id, size: UInt64(size), flags: flags) } catch {
+        throw failed("the driver made no blob of \(size) bytes (\(Self.code(error)))")
+      }
       guard flags & 1 != 0 else { return (resource, nil) }
-      guard let vmo = try? client.map(resource: resource),
-        let mapping = try? VMO.map(vmo, length: (size + 4095) & ~4095, writable: true)
-      else {
+      let window: Handle
+      do throws(IPCError<GPUDeviceIPC.GPUError>) { window = try client.map(resource: resource) } catch {
         try? client.release(resource: resource)
-        throw .failed
+        throw failed("the driver mapped no blob of \(size) bytes (\(Self.code(error)))")
+      }
+      let mapping: Mapping
+      do throws(Status) { mapping = try Mapping(window: window, length: UInt64(size)) } catch {
+        try? client.release(resource: resource)
+        throw failed("a blob of \(size) bytes is not mapped here (status \(error.rawValue))")
       }
       let address = unsafe mapping.address
-      mappings.append(BlobMapping(resource: resource, mapping: mapping, vmo: vmo))
+      mappings.append(BlobMapping(resource: resource, mapping: mapping, window: window))
       return unsafe (resource, address)
     }
   }
 
-  /// A new handle to a mapped blob's VMO, to give away; nil if it isn't one.
-  public func duplicateVMO(resource: UInt32) -> UInt32? {
-    io.withLock { () -> UInt32? in
-      guard let m = mappings.first(where: { $0.resource == resource }), let d = try? m.vmo.duplicate() else { return nil }
-      return d.release()
-    }
-  }
 
   /// Unmaps a blob and lets it go.
   public func release(resource: UInt32) {
@@ -115,11 +131,10 @@ public final class GPUContext: @unchecked Sendable {
   /// A sync: a counter of ours at `initial`, which the driver raises.
   public func createSync(_ initial: UInt64) throws(GPUClientError) -> UInt32 {
     try io.withLock { () throws(GPUClientError) -> UInt32 in
-      // (Counters only add, D25: an initial value is added to 0.)
-      guard let counter = try? Counter.create(), initial == 0 || (try? Counter.add(counter, Int64(initial))) != nil,
-        let theirs = try? counter.duplicate(), let id = try? client.addSync(counter: theirs)
+      guard let counter = try? SyncCounter(initial), let theirs = counter.handles(),
+        let id = try? client.addSync(page: Handle(raw: theirs.page), signal: Handle(raw: theirs.signal))
       else { throw .failed }
-      syncs.append((id, counter.release()))
+      syncs.append((id, counter))
       return id
     }
   }
@@ -127,30 +142,21 @@ public final class GPUContext: @unchecked Sendable {
   public func destroySync(_ id: UInt32) {
     io.withLock {
       guard let i = syncs.firstIndex(where: { $0.id == id }) else { return }
-      close(raw: syncs.remove(at: i).counter)
+      _ = syncs.remove(at: i)
       try? client.removeSync(id: id)
     }
   }
 
-  func counter(_ id: UInt32) -> UInt32? { io.withLock { syncs.first { $0.id == id }?.counter } }
+  func counter(_ id: UInt32) -> SyncCounter? { io.withLock { syncs.first { $0.id == id }?.counter } }
 
   public func readSync(_ id: UInt32) throws(GPUClientError) -> UInt64 {
-    guard let raw = counter(id) else { throw .failed }
-    let c = Handle(raw: raw)  // borrowed
-    let value = try? Counter.read(c)
-    _ = c.release()
-    guard let value else { throw .failed }
-    return UInt64(value)
+    guard let c = counter(id) else { throw .failed }
+    return c.value
   }
 
   public func writeSync(_ id: UInt32, _ value: UInt64) throws(GPUClientError) {
-    guard let raw = counter(id) else { throw .failed }
-    let c = Handle(raw: raw)
-    // A timeline only goes up: raised by the difference (counters only add).
-    let now = (try? Counter.read(c)) ?? 0
-    let ok = Int64(value) <= now || (try? Counter.add(c, Int64(value) - now)) != nil
-    _ = c.release()
-    guard ok else { throw .failed }
+    guard let c = counter(id) else { throw .failed }
+    c.raise(to: value)
   }
 
   public func submit(_ stream: [UInt8], timeline: UInt32, syncs: [(id: UInt32, value: UInt64)]) throws(GPUClientError) {
@@ -165,31 +171,12 @@ public final class GPUContext: @unchecked Sendable {
   public func wait(_ syncs: [(id: UInt32, value: UInt64)], any: Bool, timeoutNanoseconds: UInt64) throws(GPUClientError)
     -> Bool
   {
-    let deadline = timeoutNanoseconds >= UInt64(Int64.max) - UInt64(Clock.monotonic()) ? infiniteDeadline
-      : Clock.monotonic() + Int64(timeoutNanoseconds)
-    func reached(_ s: (id: UInt32, value: UInt64)) throws(GPUClientError) -> Bool { try readSync(s.id) >= s.value }
-    if !any {
-      for s in syncs {
-        guard let raw = counter(s.id) else { throw .failed }
-        let c = Handle(raw: raw)
-        let r = Result { () throws(Status) in try Counter.wait(c, until: Int64(s.value), deadline: deadline) }
-        _ = c.release()
-        if case .failure(let e) = r { if e == .timedOut { return false } else { throw .failed } }
-      }
-      return true
+    var all: [(sync: SyncCounter, value: UInt64)] = []
+    for s in syncs {
+      guard let c = counter(s.id) else { throw .failed }
+      all.append((c, s.value))
     }
-    for s in syncs where try reached(s) { return true }
-    if syncs.isEmpty { return false }
-    // A binding for each on a port of this wait's own, which goes with them.
-    guard let port = try? Port.create() else { throw .failed }
-    for (k, s) in syncs.enumerated() {
-      guard let raw = counter(s.id) else { throw .failed }
-      guard (try? Port.bind(port, Binding.value(raw, Int64(min(s.value, UInt64(Int64.max))), key: UInt64(k)))) != nil
-      else { throw .failed }
-    }
-    let woke = Result { () throws(Status) in _ = try Port.wait(port, deadline: deadline) }
-    if case .failure(let e) = woke { if e == .timedOut { return false } else { throw .failed } }
-    return true
+    return SyncCounter.wait(all, any: any, deadline: deadline(after: timeoutNanoseconds))
   }
 
   public func pause(nanoseconds: UInt64) { sleep(until: Clock.monotonic() + Int64(nanoseconds)) }

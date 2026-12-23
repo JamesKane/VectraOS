@@ -19,9 +19,7 @@ import Sys
     do throws(DiskFailure) {
       try DiskTool.run(Array(start.args.dropFirst()), in: ns) { print($0) }
     } catch {
-      // To who asked, not the log.
-      print("disk: " + error.text)
-      Process.exit(code: 1)
+      Process.fail(error.text)
     }
   }
 }

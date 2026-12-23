@@ -30,7 +30,8 @@ final class BesideLoad: @unchecked Sendable {
   let target: GPUImage
   let pipeline: GPUPipeline
   let quads: GPUMemory
-  var thread: Handle?
+  /// Held by the thread while it runs (Sys has no join: whoever waits for its end takes it).
+  let ended = Lock()
   var signalled: UInt64 = 0
 
   init() throws(GPUError) {
@@ -43,8 +44,9 @@ final class BesideLoad: @unchecked Sendable {
   }
 
   func start() {
+    ended.lock()
     do throws(Status) {
-      thread = try Thread.spawn { [self] in
+      _ = try Thread.spawn { [self] in
         var list = GPUCommandList()
         list.render(RenderingInfo(colors: [Attachment(image: target, load: .clear(0, 0, 0, 1))])) { l in
           l.draw(pipeline, root: quads.address, vertices: 6)
@@ -54,15 +56,18 @@ final class BesideLoad: @unchecked Sendable {
           do throws(GPUError) { try device.run(list, signal: signalled) } catch { break }
           frames.add(1, ordering: .relaxed)
         }
+        ended.unlock()
       }
     } catch {
+      ended.unlock()
       Log.error("loinnir-test: FAILED: beside: no thread")
     }
   }
 
   func finish() {
     stop.store(1, ordering: .releasing)
-    if let t = thread.take() { try? Thread.join(t) }
+    ended.lock()
+    ended.unlock()
   }
 }
 

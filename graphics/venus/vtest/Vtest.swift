@@ -242,7 +242,7 @@ public final class VtestTransport: VenusTransport {
     }
   }
 
-  public func exportVMO(resource: UInt32) -> UInt32? { nil }
+  public func exportVMO(resource: UInt32) -> UInt64? { nil }
   public var canExportVMOs: Bool { false }
 
   public func pause(nanoseconds: UInt64) {

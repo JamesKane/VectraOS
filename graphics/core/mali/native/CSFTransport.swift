@@ -19,8 +19,8 @@ final class CSFBufferHandle: MaliBuffer {
   func store(_ value: UInt64, at offset: Int) { buffer.store(value, at: offset) }
   var cpuCached: Bool { buffer.cpuCached }
   func cleanInvalidate() { buffer.cleanInvalidate() }
-  func exportVMO() -> UInt32? { buffer.exportVMO()?.release() }
-  func exportMappableVMO() -> UInt32? { buffer.exportMappableVMO()?.release() }
+  func exportVMO() -> UInt64? { buffer.exportVMO()?.release() }
+  func exportMappableVMO() -> UInt64? { buffer.exportMappableVMO()?.release() }
 }
 
 public final class CSFTransport: MaliTransport {
@@ -72,11 +72,11 @@ public final class CSFTransport: MaliTransport {
     }
   }
 
-  public func importBuffer(vmo: UInt32, size: Int) throws(GPUError) -> any MaliBuffer {
+  public func importBuffer(vmo: UInt64, size: Int) throws(GPUError) -> any MaliBuffer {
     // The caller keeps its handle: a duplicate is this transport's, and the client makes its own of that.
     let borrowed = Handle(raw: vmo)
     let mine: Handle
-    do { mine = try borrowed.duplicate() } catch {
+    do { mine = try borrowed.duplicate(.grant | .inspect | .mapRead | .mapWrite) } catch {
       _ = borrowed.release()
       throw .invalid("a handle that can't be duplicated")
     }
@@ -150,7 +150,7 @@ public final class CSFTransport: MaliTransport {
 
   public func raiseSync(_ sync: UInt32, to value: UInt64) { context.raiseSync(sync, to: value) }
 
-  public func syncHandle(_ sync: UInt32) -> UInt32? { context.syncHandle(sync) }
+  public func syncHandle(_ sync: UInt32) -> UInt64? { context.syncHandle(sync) }
 
   public func wait(sync: UInt32, value: UInt64, timeoutNanoseconds: UInt64) -> Bool {
     context.wait(sync: sync, value: value, timeoutNanoseconds: timeoutNanoseconds)

@@ -447,7 +447,9 @@ A path can be started if it is a file in `rc`'s namespace whose server gives its
 The system starts the interpreter with its name, the argument on the `#!` line if there is one (the first 256 bytes of the line are read), the script, and then the arguments.
 
 `/bin` is in the namespace of a program by what its manifest mounts there, not by anything in `rc`; `ls /bin` lists what is there.
-A program is an ELF file: the one at `/bin/NAME` is the boot image's `bin/NAME` if it has one, whatever `/bin` is, unless something is mounted or bound on `/bin/NAME` itself, and any other is the file at its path, on a volume say, which `rc` reads whole and loads into a domain of its own.
+A program is an ELF file: the file at its path in `rc`'s namespace, on a volume say, which `rc` reads whole and loads into a domain of its own.
+One at `/bin/NAME` that is the boot image's `bin/NAME`, the same build, is run from the image, unless it is mounted or bound on `/bin/NAME` itself.
+So where nothing is at `/bin`, as after `rfork N`, there are no programs, only builtins and functions.
 A program copied to `/data/bin` with `cp` is run by its path, or by its name once `$path` or a `bind` has that directory.
 Its libraries are the boot image's.
 Two programs may start others when `rc` starts them, if `rc` may itself: `rc` and vt(1), and only the boot image's own; a file of the namespace, though it is at `/bin/vt`, may start none.

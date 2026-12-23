@@ -52,6 +52,14 @@ case "${ATHANOR_SOUND:-}" in
   virtio) devices+=(-audiodev none,id=snd0 -device virtio-sound-pci,audiodev=snd0,disable-legacy=on,iommu_platform=on) ;;
   hda) devices+=(-audiodev none,id=snd0 -device ich9-intel-hda -device hda-duplex,audiodev=snd0) ;;
 esac
+# ATHANOR_GPU=2d: a virtio GPU of two outputs, one enabled at 1024x768, beside the boot's framebuffer. venus: one whose contexts QEMU renders on
+# this machine's GPU (check-venus.sh); its blobs are the guest's to map, so the guest's memory is a file both have.
+display=none; memory=()
+case "${ATHANOR_GPU:-}" in
+  venus) devices+=(-device virtio-gpu-gl-pci,id=gpu0,iommu_platform=on,disable-legacy=on,blob=on,venus=on,hostmem=1G)
+         display=egl-headless; memory=(-object memory-backend-memfd,id=mem,size=6G,share=on -machine memory-backend=mem) ;;
+  2d) devices+=(-device virtio-gpu-pci,id=gpu0,iommu_platform=on,disable-legacy=on,max_outputs=2,edid=on,xres=1024,yres=768) ;;
+esac
 # ATHANOR_MMIO_RNG=1 (arm64): virtio's entropy device in the first virtio-mmio slot, which ACPI names: a platform device with DMA.
 [ -z "${ATHANOR_MMIO_RNG:-}" ] || devices+=(-global virtio-mmio.force-legacy=false -device virtio-rng-device,bus=virtio-mmio-bus.0)
 if [ -n "${ATHANOR_NO_VIRTIO:-}" ]; then
@@ -63,19 +71,20 @@ n=0
 for spec in ${ATHANOR_NVME:-}; do
   extra+=(-drive "if=none,format=raw,file=${spec#*=},id=nvme$n" -device "nvme,drive=nvme$n,serial=${spec%%=*}"); n=$((n + 1))
 done
-outside=(-display none -monitor none -serial "file:$log")
+outside=(-display "$display" -monitor none -serial "file:$log")
 [ -z "${ATHANOR_RUN:-}" ] || outside=(${ATHANOR_DISPLAY:+-display "$ATHANOR_DISPLAY"} -serial mon:stdio)
 # ATHANOR_SCREEN=1920x1080: the framebuffer's size, which only amd64's VGA lets the firmware be told (arm64's is 800x600).
 [ -z "${ATHANOR_SCREEN:-}" ] || [ "${ATHANOR_ARCH:-arm64}" != "amd64" ] || extra+=(-device "VGA,xres=${ATHANOR_SCREEN%x*},yres=${ATHANOR_SCREEN#*x}")
 if [ "${ATHANOR_ARCH:-arm64}" = "amd64" ]; then
   vars="${ATHANOR_VARS:-$work/vars.raw}"; [ -e "$vars" ] || cp "$edk2/ovmf/OVMF_VARS.fd" "$vars"
-  qemu=(qemu-system-x86_64 -machine q35 -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G \
+  qemu=(qemu-system-x86_64 -machine q35 -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G ${memory[@]+"${memory[@]}"} \
     "${outside[@]}" -qmp "unix:$work/qmp.sock,server=on,wait=off" -qmp "unix:$work/diag.sock,server=on,wait=off" ${ATHANOR_REBOOTS:--no-reboot} \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/ovmf/OVMF_CODE.fd" -drive "if=pflash,format=raw,file=$vars" \
     -drive "$espdrive" -device "$espdev" ${first[@]+"${first[@]}"} ${datadrive[@]+"${datadrive[@]}"} ${extra[@]+"${extra[@]}"} ${devices[@]+"${devices[@]}"})
 else
   vars="${ATHANOR_VARS:-$work/vars.raw}"; [ -e "$vars" ] || cp "$edk2/aarch64/vars-template-pflash.raw" "$vars"
-  qemu=(qemu-system-aarch64 -machine virt,acpi=on,gic-version=3,virtualization=on -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G \
+  # Its firmware waits five seconds for a key before it boots, unless it is told how long.
+  qemu=(qemu-system-aarch64 -machine virt,acpi=on,gic-version=3,virtualization=on -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G ${memory[@]+"${memory[@]}"} -boot menu=on,splash-time=0 \
     "${outside[@]}" -qmp "unix:$work/qmp.sock,server=on,wait=off" -qmp "unix:$work/diag.sock,server=on,wait=off" ${ATHANOR_REBOOTS:--no-reboot} \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/aarch64/QEMU_EFI-pflash.raw" -drive "if=pflash,format=raw,file=$vars" \
     -drive "$espdrive" -device "$espdev" ${first[@]+"${first[@]}"} ${datadrive[@]+"${datadrive[@]}"} ${extra[@]+"${extra[@]}"} ${devices[@]+"${devices[@]}"})
@@ -88,7 +97,11 @@ qpid=$!
 # (ATHANOR_INPUT_TWICE=1: the guest boots again in the same QEMU, a warm boot: its inputprobe is answered too.)
 inject() {
   local want="${1:-1}"
-  while in_time && [ "$(tr -d '\r' <"$log" | grep -c "^athanor: inputprobe: ready$")" -lt "$want" ]; do sleep 0.1; done
+  while in_time && [ "$(tr -d '\r' <"$log" | grep -c "^athanor: inputprobe: ready$")" -lt "$want" ]; do
+    # An image without the probes starts at the launcher.
+    [ "$want" != 1 ] || ! tr -d '\r' <"$log" | grep -q "^athanor: launcher: starting " || return
+    sleep 0.1
+  done
   [ -S "$work/qmp.sock" ] || return
   {
     echo '{"execute":"qmp_capabilities"}'; sleep 1

@@ -11,7 +11,7 @@ struct Limits (UInt32,UInt32,UInt32,UInt32)
 struct QueueConfig (UInt32,UInt32)
 struct SyncValue (UInt32,UInt64)
 struct VMInfo (UInt32,UInt64)
-method addSync call since 1 params (Handle) result UInt32 throws GPUError
+method addSync call since 1 params (Handle,Handle) result UInt32 throws GPUError
 method bind call since 1 params (UInt32,UInt32,UInt64,UInt64,UInt64,UInt32) result - throws GPUError
 method createBuffer call since 1 params (UInt64,UInt32) result Buffer throws GPUError
 method createGroup call since 1 params (UInt32,[QueueConfig],UInt32) result UInt32 throws GPUError

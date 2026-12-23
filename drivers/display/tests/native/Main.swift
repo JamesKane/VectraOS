@@ -57,8 +57,13 @@ func numbers(_ ns: Namespace, _ path: String, _ word: String) -> [Int] {
       check(false, "a window opens")
       Process.exit(code: 1)
     }
-    let first = opened.first
-    var window = RadharcIPC.WindowClient(channel: opened.takeWindow())
+    var session: Handle?, input: Handle?, doorbell: Handle?
+    let first = opened.take(window: &session, input: &input, doorbell: &doorbell)
+    guard let session = session.take() else {
+      check(false, "the window's session")
+      Process.exit(code: 1)
+    }
+    var window = RadharcIPC.WindowClient(channel: session)
     check((try? window.place(x: 100, y: 100)) != nil, "it places itself")
     let flushes = numbers(ns, gpu, "images").dropFirst().first ?? 0
     let all = RadharcIPC.Area(x: 0, y: 0, width: Int32(w), height: Int32(h))

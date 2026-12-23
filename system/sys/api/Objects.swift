@@ -39,10 +39,18 @@ public enum Process {
     /// Ends this program's domain with `code`; on the floor, once its exit handlers have run and stdout is written out.
     public static func exit(code: UInt64) -> Never { endProgram(code) }
 
-    /// Says why this program can't go on, and ends it.
+    /// Says why this program can't go on, after its name, and ends it: to
+    /// who started it with a standard error or output, which hears `why` as
+    /// its status too, else to the log.
     public static func fail(_ why: String) -> Never {
-        Log.write(why + "\n")
-        exit(code: 1)
+        // Bytes, not Characters: tier 0 has no grapheme tables.
+        var name: [UInt8] = []
+        for b in (Startup.current.args.first ?? "").utf8 { if b == 0x2f { name = [] } else { name.append(b) } }
+        name += [0x3a, 0x20]
+        let text = Array(why.utf8)
+        // One whose text says its name already isn't named twice.
+        let line = name.count == 2 || text.starts(with: name) ? text : name + text
+        failProgram(why, String(decoding: line, as: UTF8.self) + "\n")
     }
 }
 
@@ -115,6 +123,14 @@ extension Memory {
         try r.check()
         guard r.r1 == 4 else { throw .invalid }
         return (r.r3 & 0x0fff_ffff_ffff_ffff, r.r3 >> 60 & 1 != 0, r.r3 >> 60 & 2 != 0)
+    }
+
+    /// Whether no mapping of a Memory caches it (`uncached`, and `contiguous` with it).
+    public static func isUncached(_ memory: borrowing Handle) throws(Status) -> Bool {
+        let r = sys(Call.capInfo, memory.raw)
+        try r.check()
+        guard r.r1 == 4 else { throw .invalid }
+        return r.r3 >> 60 & 8 != 0
     }
 
     /// A Memory of `pages` pages that `resize` can take up to `max`, whose pages `pager` (an Endpoint or a Badge of one, with CALL) is asked for: a
@@ -386,10 +402,27 @@ public struct Mapping: ~Copyable {
         self.length = pages
     }
 
+    /// Of a Window, a device's memory or registers (`Windows.map`), with the window's type.
+    public init(window: borrowing Handle, length: UInt64, writable: Bool = true) throws(Status) {
+        let pages = (length + 4095) & ~4095
+        base = try Windows.map(window, length: pages, writable: writable)
+        self.length = pages
+    }
+
     /// Bytes stored at `offset`.
     public func write(_ bytes: [UInt8], at offset: Int) {
         var i = 0
         while i < bytes.count { store8(base + UInt64(offset + i), UInt64(bytes[i])); i += 1 }
+    }
+
+    /// An integer stored at `offset`, and one read from it, aligned or not. An offset past the mapping ends the program.
+    public func store<T: FixedWidthInteger>(_ value: T, at offset: Int) {
+        precondition(offset >= 0 && offset + MemoryLayout<T>.size <= Int(length))
+        unsafe address.storeBytes(of: value, toByteOffset: offset, as: T.self)
+    }
+    public func load<T: FixedWidthInteger>(_: T.Type, at offset: Int) -> T {
+        precondition(offset >= 0 && offset + MemoryLayout<T>.size <= Int(length))
+        return unsafe address.loadUnaligned(fromByteOffset: offset, as: T.self)
     }
 
     deinit { _ = sys(Call.vmUnmap, Process.own, base, length) }

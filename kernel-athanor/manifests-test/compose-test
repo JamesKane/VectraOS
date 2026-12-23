@@ -1,0 +1,12 @@
+# Radharc on the GPU devmgr has bound, a window of Loinnir's on it, and each theme's scene composed by the GPU and by the CPU
+# (services/radharc/tests/gpu).
+service compose-test
+program compose-test
+stack 1024
+until
+use windows
+grant windows capture
+grant windows manage
+mount /dev devmgr/dev
+mount /lib/theme bootfs/lib/theme
+mount /lib/fonts bootfs/lib/fonts

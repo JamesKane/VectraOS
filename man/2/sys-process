@@ -39,7 +39,8 @@ In a program built without the floor, `Startup.run` gives them to `Process.use`,
 A program started afterwards starts there, unless its `StartupBuilder` says otherwise (sys-startup(2)).
 
 `exit(code:)` ends the program's domain with `code` (`domain_kill`), on the floor once the program's exit handlers have run and its standard output is written out; its parent reads the code with `domain_info` (sys-domain(2)).
-`fail` writes `why` and a newline to the console, then exits with code 1.
+`fail` writes the program's name (the last part of its first argument), `: `, `why` and a newline, then exits with code 1.
+Who gave the program a standard error, or else a standard output, reads the line there and `why` as its status (sys-stdio(2)); without either, as a service is, it goes to the system log.
 
 `Thread.spawn` starts `body` on a new thread of the domain, under its scheduling context, with a stack of 16 pages, or on the floor of 256 KiB, and returns the thread's handle; dropping the handle leaves the thread running.
 The thread ends when `body` returns (`thread_exit`).

@@ -14,27 +14,43 @@ import IPC
 import Node
 import Sys
 
-/// A client's counter by its raw handle value, as the service holds it
-/// (the host's backend calls these from its `counterValue`, `raiseCounter`
-/// and `closeCounter`).
+/// The clients' counters (a page and its Signal: sys-counter(2)) by the number the service holds each as (the host's backend
+/// calls these from its `counterValue`, `raiseCounter` and `closeCounter`), under the server's lock.
 enum CSFCounters {
-  static func value(_ raw: UInt32) -> UInt64 {
-    let counter = Handle(raw: raw)  // borrowed
-    let now = (try? Counter.read(counter)) ?? 0
-    _ = counter.release()
-    return now < 0 ? 0 : UInt64(now)
-  }
-
-  /// Raised by the difference: counters only add (D25).
-  static func raise(_ raw: UInt32, to value: UInt64) {
-    let counter = Handle(raw: raw)  // borrowed
-    if let now = try? Counter.read(counter), let add = CSFCounterValue.delta(now: now, to: value) {
-      try? Counter.add(counter, add)
+  final class Kept {
+    let id: UInt32
+    let counter: Counter
+    init(id: UInt32, counter: consuming Counter) {
+      self.id = id
+      self.counter = counter
     }
-    _ = counter.release()
+  }
+  /// Used under the server's lock alone.
+  final class Book: @unchecked Sendable {
+    var kept: [Kept] = []
+    var next: UInt32 = 1
+  }
+  static let book = Book()
+
+  static func add(_ counter: consuming Counter) -> UInt32 {
+    let id = book.next
+    book.next += 1
+    book.kept.append(Kept(id: id, counter: counter))
+    return id
   }
 
-  static func close(_ raw: UInt32) { Sys.close(raw: raw) }
+  static func value(_ id: UInt32) -> UInt64 {
+    guard let k = book.kept.first(where: { $0.id == id }) else { return 0 }
+    return UInt64(max(k.counter.read(), 0))
+  }
+
+  /// Raised by the difference: counters only add.
+  static func raise(_ id: UInt32, to value: UInt64) {
+    guard let k = book.kept.first(where: { $0.id == id }), let add = CSFCounterValue.delta(now: k.counter.read(), to: value) else { return }
+    try? k.counter.add(add)
+  }
+
+  static func close(_ id: UInt32) { book.kept.removeAll { $0.id == id } }
 }
 
 func gpuError(_ e: CSFServiceError) -> GPUCSFIPC.GPUError {
@@ -58,8 +74,8 @@ public final class CSFServer<Backend: CSFBackend>: @unchecked Sendable {
   let importVMO: (consuming Handle, UInt64) -> Int?
   /// Whether a handle is the right to the privileged priorities (D198): the host asks the kernel what it is.
   let holdsPriorityRight: (borrowing Handle) -> Bool
-  /// Added to when something falls due before the clock thread would wake (0: none could be made).
-  let kick: UInt32
+  /// Added to when something falls due before the clock thread would wake (nil: none could be made).
+  let kick: Counter?
   var connections = 0
 
   public init(service: consuming CSFService<Backend>, dispatcher: IPCDispatcher, bufferVMO: @escaping (Int) -> Handle?,
@@ -70,9 +86,7 @@ public final class CSFServer<Backend: CSFBackend>: @unchecked Sendable {
     self.bufferVMO = bufferVMO
     self.importVMO = importVMO
     self.holdsPriorityRight = holdsPriorityRight
-    var made: UInt32 = 0
-    if let counter = try? Counter.create() { made = counter.release() }
-    kick = made
+    kick = try? Counter.create()
   }
 
   /// The class's Device for this GPU, for one connection.
@@ -87,11 +101,7 @@ public final class CSFServer<Backend: CSFBackend>: @unchecked Sendable {
   func unlock() {
     let wake = service.takeKick()
     lock.unlock()
-    if wake && kick != 0 {
-      let counter = Handle(raw: kick)  // borrowed
-      try? Counter.add(counter, 1)
-      _ = counter.release()
-    }
+    if wake { try? kick?.add(1) }
   }
 
   /// What is due (see `CSFService.pump`).
@@ -104,16 +114,15 @@ public final class CSFServer<Backend: CSFBackend>: @unchecked Sendable {
   /// The thread that pumps on time: at the service's next time or `watchdog`'s (read under the lock), and sooner when
   /// a call kicks it. Returns only if there is no counter to sleep on.
   public func clock(watchdog: () -> Int64) {
-    guard kick != 0 else { return }
-    let counter = Handle(raw: kick)  // borrowed
+    guard kick != nil else { return }
     var seen: Int64 = 0
     while true {
       lock.lock()
       let until = Int64(truncatingIfNeeded: service.plan(latest: UInt64(max(0, watchdog()))))
       lock.unlock()
       // Not sooner than 1 ms: a time already past (a halt for the power, with nothing polled) must not spin.
-      try? Counter.wait(counter, until: seen + 1, deadline: max(until, Clock.monotonic() + 1_000_000))
-      seen = (try? Counter.read(counter)) ?? seen
+      try? kick?.wait(until: seen + 1, deadline: max(until, Clock.monotonic() + 1_000_000))
+      seen = kick?.read() ?? seen
       pump()
     }
   }
@@ -128,7 +137,7 @@ public struct CSFDeviceSession<Backend: CSFBackend>: GPUDeviceIPC.DeviceHandler 
 
   public func open(capset: UInt32) throws(GPUDeviceIPC.GPUError) -> Handle {
     guard capset == GPUCapset.csf else { throw .notFound }
-    guard let ends = try? Channel.create() else { throw .noMemory }
+    guard let ends = try? server.dispatcher.pair() else { throw .noMemory }
     let id: Int
     server.lock.lock()
     do throws(CSFServiceError) {
@@ -140,8 +149,7 @@ public struct CSFDeviceSession<Backend: CSFBackend>: GPUDeviceIPC.DeviceHandler 
     server.lock.unlock()
     // The session closes the context when it goes, added or not.
     let session = CSFContextSession(server: server, context: id)
-    let theirs = ends.b.release()
-    guard (try? server.dispatcher.add(GPUCSFIPC.ContextServer(channel: Handle(raw: theirs), impl: session))) != nil
+    guard (try? server.dispatcher.add(GPUCSFIPC.ContextServer(channel: ends.b, impl: session))) != nil
     else { throw .noMemory }
     return ends.a
   }
@@ -308,12 +316,13 @@ public final class CSFContextSession<Backend: CSFBackend>: GPUCSFIPC.ContextHand
     } catch { throw gpuError(error) }
   }
 
-  public func addSync(counter: consuming Handle) throws(GPUCSFIPC.GPUError) -> UInt32 {
-    let raw = counter.release()
+  public func addSync(page: consuming Handle, signal: consuming Handle) throws(GPUCSFIPC.GPUError) -> UInt32 {
+    guard let counter = try? Counter(memory: page, signal: signal) else { throw .invalid }
     server.lock.lock()
     defer { server.lock.unlock() }
-    do { return try server.service.addSync(context, counter: raw) } catch {
-      CSFCounters.close(raw)
+    let id = CSFCounters.add(counter)
+    do { return try server.service.addSync(context, counter: id) } catch {
+      CSFCounters.close(id)
       throw gpuError(error)
     }
   }

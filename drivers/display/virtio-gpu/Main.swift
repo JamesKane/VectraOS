@@ -6,8 +6,8 @@
 // their connections' (Session.swift):
 //
 // - outputs: GET_DISPLAY_INFO's scanouts, and GET_EDID's bytes;
-// - attach: a 2D resource (B8G8R8X8) over the client's VMO, its pages
-//   pinned through the BTI as the resource's backing;
+// - attach: a 2D resource (B8G8R8X8) over the client's memory, its pages
+//   attached to the device's Stream as the resource's backing;
 // - show and present: SET_SCANOUT; flush and present: TRANSFER_TO_HOST_2D,
 //   then RESOURCE_FLUSH, for each damaged rectangle;
 // - outputsChanged: the device's VIRTIO_GPU_EVENT_DISPLAY, from its
@@ -32,21 +32,18 @@ import Sys
 import Virtio
 import VirtioGPU
 
-/// An attached image: its resource, size, and the pinned VMO under it.
+/// An attached image: its resource, size, and the client's memory under it, the device's while this lives.
 final class Image {
   let id: UInt32
   let width: UInt32
   let height: UInt32
-  let vmo: Handle
-  let pmt: UInt32
-  init(id: UInt32, width: UInt32, height: UInt32, vmo: consuming Handle, pmt: UInt32) {
+  let pages: AttachedMemory
+  init(id: UInt32, width: UInt32, height: UInt32, pages: AttachedMemory) {
     self.id = id
     self.width = width
     self.height = height
-    self.vmo = vmo
-    self.pmt = pmt
+    self.pages = pages
   }
-  deinit { try? DMA.unpin(pmt: pmt) }
 }
 
 /// What the interrupt's thread and the dispatcher's share.
@@ -68,9 +65,10 @@ final class Shared: @unchecked Sendable {
   let queue: SplitQueue
   let pci: PCIDevice
   let notifyAt: Int
-  let bti: Handle
-  /// Raised by the interrupt's thread at each interrupt.
-  let bell: UInt32
+  /// The device's Stream, which `PinnedMemory` keeps (its raw handle).
+  let stream: UInt64
+  /// Added to by the interrupt's thread at each interrupt.
+  let bell: Counter
   /// Request area (device reads) and response area (device writes).
   let request: (address: UInt, bus: UInt64, size: Int)
   let response: (address: UInt, bus: UInt64, size: Int)
@@ -92,23 +90,21 @@ final class Shared: @unchecked Sendable {
   var nextFence: UInt64 = 1
   var has3D = false
   var capsets: [(id: UInt32, bytes: [UInt8])] = []
-  /// The host-visible region, physically, and the BAR's resource it is in.
-  var region: (base: UInt64, size: UInt64)?
-  var barRaw: UInt32 = 0
+  /// The host-visible region in its BAR, and the BAR's Window, which it is divided from.
+  var region: (offset: UInt64, size: UInt64)?
+  var bar = Handle(raw: 0)
   var windows: [(offset: UInt64, size: UInt64)] = []
-  var watched: [WatchedWindow] = []
-  var nextWatch: UInt64 = 1
   var nextContext: UInt32 = 1
   var contexts = 0, blobs = 0, submits = 0
   var dispatcher: IPCDispatcher?
 
-  init(queue: SplitQueue, pci: PCIDevice, notifyAt: Int, bti: consuming Handle, bell: UInt32,
+  init(queue: SplitQueue, pci: PCIDevice, notifyAt: Int, stream: UInt64, bell: consuming Counter,
        request: (UInt, UInt64, Int), response: (UInt, UInt64, Int), slab: (UInt, UInt64), hasEDID: Bool)
   {
     self.queue = queue
     self.pci = pci
     self.notifyAt = notifyAt
-    self.bti = bti
+    self.stream = stream
     self.bell = bell
     self.request = request
     self.response = response
@@ -132,15 +128,13 @@ final class Shared: @unchecked Sendable {
   /// Harvests, waits for the next interrupt unless `done` already (at most
   /// 1 ms: a lost one costs a poll), harvests again; false past `deadline`.
   func waitForInterrupt(deadline: Int64, done: () -> Bool = { false }) -> Bool {
-    let b = Handle(raw: bell)  // borrowed
     // Read before the harvest: a ring after it is waited for no longer.
-    let rung = (try? Counter.read(b)) ?? 0
+    let rung = bell.read()
     harvest()
     if !done() {
-      _ = try? Counter.wait(b, until: rung + 1, deadline: min(deadline, Clock.monotonic() + 1_000_000))
+      try? bell.wait(until: rung + 1, deadline: min(deadline, Clock.monotonic() + 1_000_000))
       harvest()
     }
-    _ = b.release()
     return Clock.monotonic() < deadline
   }
 
@@ -236,28 +230,30 @@ final class Shared: @unchecked Sendable {
   func attach(vmo: consuming Handle, width: UInt32, height: UInt32) throws(DisplayDeviceIPC.DisplayError) -> UInt32 {
     guard width > 0, height > 0, width <= 16384, height <= 16384 else { throw .invalid }
     let bytes = (Int(width) * Int(height) * 4 + 4095) & ~4095
-    guard let size = try? VMO.size(vmo), size >= bytes else { throw .invalid }
-    let pinned: (pmt: UInt32, addresses: [UInt64])
+    let pages: AttachedMemory
+    let to = Handle(raw: stream)  // borrowed
     do throws(Status) {
-      pinned = try DMA.pin(bti, vmo, offset: 0, size: bytes, options: [.read, .noWait], count: bytes / 4096)
+      pages = try AttachedMemory(vmo, pages: UInt64(bytes / 4096), stream: to)
+      _ = to.release()
     } catch {
-      throw .unavailable
+      _ = to.release()
+      throw error == .invalid ? .invalid : .unavailable
     }
+    let image = Image(id: nextID, width: width, height: height, pages: pages)
     let id = nextID
     nextID += 1
     do throws(DisplayDeviceIPC.DisplayError) {
       try command(GPU.createResource(id: id, width: width, height: height))
-      try command(GPU.attachBacking(resource: id, pages: pinned.addresses, page: 4096))
+      try command(GPU.attachBacking(resource: id, pages: pages.addresses, page: 4096))
     } catch {
       guard release(id) else {
         // The device didn't answer: it may hold the pages yet.
-        stuck.append(Image(id: id, width: width, height: height, vmo: vmo, pmt: pinned.pmt))
+        stuck.append(image)
         throw error
       }
-      try? DMA.unpin(pmt: pinned.pmt)
       throw error
     }
-    images.append(Image(id: id, width: width, height: height, vmo: vmo, pmt: pinned.pmt))
+    images.append(image)
     return id
   }
 
@@ -353,7 +349,8 @@ final class Shared: @unchecked Sendable {
       if irq.msix { device.setConfigVector(0) }
       let config = GPU.config(device)
       guard pci.notify != nil, let isr = pci.isr else { throw Status.notSupported }
-      let pinned = PinnedMemory(bti: try bti.duplicate())
+      let stream = bti.raw
+      let pinned = PinnedMemory(bti: bti)
       memory = pinned
       let size = device.queueSize(most: 64, [GPU.controlQueue])
       let (q, at) = try device.makeQueue(GPU.controlQueue, size: size, memory: pinned, vector: irq.vector)
@@ -361,52 +358,45 @@ final class Shared: @unchecked Sendable {
       let req = try unsafe pinned.allocate(bytes: 256 * 1024), resp = try unsafe pinned.allocate(bytes: 4096)
       let slab = try unsafe pinned.allocate(bytes: GPUDevice.slotCount * GPUDevice.slotSize)
       device.set(status: device.status | DeviceStatus.driverOK)
-      let bellRaw = try Counter.create().release()
-      // The interrupt's own thread: each interrupt acked and counted, and a
-      // display event told to every client.
-      let port = try Port.create(bindToInterrupt: true)
-      try Interrupt.bind(irq.handle, port: port, key: 1)
-      let portRaw = port.release(), irqRaw = irq.handle.raw, msix = irq.msix
-      let g = unsafe GPUDevice(queue: q, pci: pci, notifyAt: at, bti: bti, bell: bellRaw,
+      let msix = irq.msix
+      let g = unsafe GPUDevice(queue: q, pci: pci, notifyAt: at, stream: stream, bell: try Counter.create(),
                                request: (UInt(bitPattern: req.pointer), req.bus, 256 * 1024),
                                response: (UInt(bitPattern: resp.pointer), resp.bus, 4096),
                                slab: (UInt(bitPattern: slab.pointer), slab.bus),
                                hasEDID: features & GPU.Feature.edid != 0)
       gpu = g
-      _ = try Thread.spawn {
-        let p = Handle(raw: portRaw), i = Handle(raw: irqRaw), b = Handle(raw: bellRaw)
-        while true {
-          // While fences are in flight, a harvest every 5 ms too: with
-          // nothing else on the device, a fence's answer was seen to wait
-          // for the next interrupt (a Venus ring's teardown ran out its 10 s).
-          let pending = g.lock.withLock { g.fences.contains { $0 != nil } }
-          _ = try? Port.wait(p, deadline: pending ? Clock.monotonic() + 5_000_000 : infiniteDeadline)
-          if !msix { _ = isr.read(0, width: 1) }  // lowers INTx
-          try? Interrupt.ack(i)
-          // A display event: cleared, and told.
-          if UInt32(truncatingIfNeeded: device.config(0, width: 4)) & GPU.displayEvent != 0 {
-            device.setConfig(4, width: 4, UInt64(GPU.displayEvent))
-            let servers = shared.lock.withLock { () -> [UInt64] in
-              shared.events += 1
-              return shared.clients.map { $0.server }
-            }
-            if let d = GPUHost.dispatcher { for s in servers { d.wake(s) } }
+      // The interrupt's own thread: each interrupt acked and counted, and a
+      // display event told to every client. While fences are in flight, a
+      // harvest every 5 ms too: with nothing else on the device, a fence's
+      // answer was seen to wait for the next interrupt (a Venus ring's
+      // teardown ran out its 10 s).
+      _ = try InterruptThread(irq.handle, lossy: !msix, next: {
+        g.lock.withLock { g.fences.contains { $0 != nil } } ? Clock.monotonic() + 5_000_000 : nil
+      }) { _, ack in
+        if !msix { _ = isr.read(0, width: 1) }  // lowers INTx
+        ack()
+        // A display event: cleared, and told.
+        if UInt32(truncatingIfNeeded: device.config(0, width: 4)) & GPU.displayEvent != 0 {
+          device.setConfig(4, width: 4, UInt64(GPU.displayEvent))
+          let servers = shared.lock.withLock { () -> [UInt64] in
+            shared.events += 1
+            return shared.clients.map { $0.server }
           }
-          shared.lock.withLock { shared.interrupts += 1 }
-          // Answers in: fences finished, and `send` woken.
-          g.harvest()
-          try? Counter.add(b, 1)
+          if let d = GPUHost.dispatcher { for s in servers { d.wake(s) } }
         }
-      }.release()
+        shared.lock.withLock { shared.interrupts += 1 }
+        // Answers in: fences finished, and `send` woken.
+        g.harvest()
+        try? g.bell.add(1)
+      }
       g.readScanouts()
       let enabled = g.scanouts.filter { $0.enabled }.map { "\($0.rect.width)x\($0.rect.height)" }
       lines.append("scanouts \(config.scanouts)\(g.hasEDID ? ", edid" : ""); enabled: "
         + (enabled.isEmpty ? "none" : enabled.joined(separator: " ")))
       // 3D: the capsets, and the host-visible region blobs are mapped into.
       if features & threeD == threeD, let shm = pci.sharedMemory.first(where: { $0.id == GPU.hostVisibleRegion }) {
-        let info = try resources.bar(Int(shm.bar))
-        g.barRaw = try resources.borrowedBAR(Int(shm.bar)) { (h: borrowing Handle) throws(Status) in try h.duplicate() }.release()
-        g.region = (info.base + shm.offset, shm.length)
+        g.bar = try resources.borrowedBAR(shm.bar) { (h: borrowing Handle) throws(Status) in try h.duplicate(.destroy | .inspect) }
+        g.region = (shm.offset, shm.length)
         g.windows = [(0, shm.length)]
         for i in 0..<config.capsets {
           guard let r = try? g.send(GPU.getCapsetInfo(index: i), response: GPU.capsetInfoSize), let c = GPU.capsetInfo(r),

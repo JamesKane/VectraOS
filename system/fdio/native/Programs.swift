@@ -2,9 +2,9 @@
 
 // The programs a program may start, found by their paths and loaded: what
 // rc (shell/rc) and posix_spawn (Spawn.swift) start one with. A program is
-// a file of the boot image, `bin/NAME`, at /bin/NAME, unless something is
-// mounted on that very path; or an ELF file at its path in the namespace,
-// read whole and loaded from there. Its shared libraries are the boot
+// an ELF file at its path in the namespace. One at /bin/NAME that is the boot
+// image's `bin/NAME`, as it is where a manifest mounts bootfs(4)'s bin, is
+// run from the image, its code shared; any other is read whole and loaded. Its shared libraries are the boot
 // image's.
 
 import Fs
@@ -61,21 +61,28 @@ public final class Programs: @unchecked Sendable {
   }
   static let elf: [UInt8] = [0x7F, 0x45, 0x4C, 0x46]
 
-  /// The program at `path`, absolute and cleaned, if there is one: an ELF
-  /// file, the boot image's first but for one mounted on its own path.
+  /// The program at `path`, absolute and cleaned, if the namespace has an
+  /// ELF file there: the boot image's, if it is /bin/NAME, the image has a
+  /// program of that size and build ID, and nothing is mounted on the path
+  /// itself. (A build ID is a hash of what the linker wrote, by which the
+  /// loader knows a library too.)
   public func find(_ path: String, in ns: Namespace?) -> Place? {
+    guard let ns, var file = try? ns.open(path), let head = try? file.read(offset: 0, max: UInt32(Self.headSize)),
+          head.starts(with: Self.elf) else { return nil }
     let names = path.split(separator: "/")
     if names.count == 2, names[0] == "bin", !Self.mounted(names, in: ns) {
       let name = "bin/" + String(names[1])
-      if let file = bootfs.find(name), file.length >= 4, bootfs.bytes(offset: file.offset, length: 4) == Self.elf {
-        return .image(name)
+      if let own = bootfs.find(name), let size = try? file.stat(fields: NodeIPC.Fields.size).size, size == own.length {
+        let build = Program.buildID(head)
+        if !build.isEmpty, build == Program.buildID(bootfs.bytes(offset: own.offset, length: min(own.length, UInt64(Self.headSize)))) {
+          return .image(name)
+        }
       }
-    }
-    guard let ns, var file = try? ns.open(path), let head = try? file.read(offset: 0, max: 4), head == Self.elf else {
-      return nil
     }
     return .file(path)
   }
+  /// How much of a file is read to know it: its headers and first notes.
+  static let headSize = 4096
 
   /// Whether something is mounted on the path itself.
   static func mounted(_ names: [Substring], in ns: Namespace?) -> Bool {

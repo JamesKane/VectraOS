@@ -16,9 +16,9 @@ import TDVulkan
 final class FakeWindow: PresentWindow {
   var width: Int32
   var height: Int32
-  var images: [UInt32: (vmo: UInt32, width: Int32, height: Int32, stride: Int32, premultiplied: Bool)] = [:]
+  var images: [UInt32: (vmo: UInt64, width: Int32, height: Int32, stride: Int32, premultiplied: Bool)] = [:]
   /// The timeline counters images were given as acquire counters, and the values presents named.
-  var acquires: [UInt32: UInt32] = [:]
+  var acquires: [UInt32: UInt64] = [:]
   var drawnAts: [UInt64] = []
   var nextImage: UInt32 = 1
   var pending: UInt32?
@@ -67,7 +67,7 @@ final class FakeWindow: PresentWindow {
     if !stall { vblank() }
   }
 
-  func addImage(vmo: UInt32, width: Int32, height: Int32, stride: Int32, premultiplied: Bool, acquire: UInt32?) -> UInt32? {
+  func addImage(vmo: UInt64, width: Int32, height: Int32, stride: Int32, premultiplied: Bool, acquire: UInt64?) -> UInt32? {
     if refuse { return nil }
     let n = nextImage
     nextImage += 1

@@ -39,7 +39,7 @@ final class FakeGPU: GPUDevice {
   /// What it shares with another process: handles it makes up (`exportHandle`), of memory and of images.
   var exportsMemory = true
   var exportsImages = false
-  var exportedHandles: [UInt32] = []
+  var exportedHandles: [UInt64] = []
   /// A window's frames are its own images (`presentDirect`: `exportWindowHandle` gives a handle for a scanout image).
   var presentsDirect: Bool {
     get { limits.features.presentDirect }
@@ -269,29 +269,29 @@ final class FakeGPU: GPUDevice {
 
   func free(_ memory: GPUMemory) { freedMemory.append(memory.handle) }
 
-  func exportHandle(_ memory: GPUMemory) -> UInt32? {
+  func exportHandle(_ memory: GPUMemory) -> UInt64? {
     guard exportsMemory else { return nil }
-    exportedHandles.append(UInt32(900 + exportedHandles.count))
+    exportedHandles.append(UInt64(900 + exportedHandles.count))
     return exportedHandles.last
   }
 
-  func exportHandle(_ image: GPUImage) -> UInt32? {
+  func exportHandle(_ image: GPUImage) -> UInt64? {
     guard exportsImages, image.descriptor.usage.contains(.scanout) else { return nil }
-    exportedHandles.append(UInt32(900 + exportedHandles.count))
+    exportedHandles.append(UInt64(900 + exportedHandles.count))
     return exportedHandles.last
   }
 
   /// Its rows are padded as Mali's are: `width * 4` bytes rounded up to 64.
-  func exportWindowHandle(_ image: GPUImage) -> (handle: UInt32, rowBytes: Int)? {
+  func exportWindowHandle(_ image: GPUImage) -> (handle: UInt64, rowBytes: Int)? {
     guard presentsDirect, !refusesWindowExport, image.descriptor.usage.contains(.scanout) else { return nil }
-    exportedHandles.append(UInt32(900 + exportedHandles.count))
+    exportedHandles.append(UInt64(900 + exportedHandles.count))
     return (exportedHandles.last!, (Int(image.width) * 4 + 63) & ~63)
   }
 
-  func timelineHandle() -> UInt32? {
+  func timelineHandle() -> UInt64? {
     guard givesTimeline else { return nil }
     timelineHandles += 1
-    return UInt32(700 + timelineHandles)
+    return UInt64(700 + timelineHandles)
   }
 
   func makeImage(_ d: ImageDescriptor) throws(GPUError) -> GPUImage {

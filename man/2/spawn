@@ -31,7 +31,7 @@ Only a program that may start others can use it: one whose manifest says `progra
 In any other, such as a program started from rc(1) (but another `rc` or vt(1)) or by `posix_spawn` itself, it fails at once with `EPERM`, whatever it was asked to start.
 The first call takes the boot image from what the program was started with, so a program that takes it for itself (Startup, `HandleType.bootfs`) can't also use `posix_spawn`.
 
-The file is an ELF program: one of the boot image's, `/bin/NAME`, or one at any path of the namespace the calling process's files are found in.
+The file is an ELF program at any path of the namespace the calling process's files are found in; the boot image's are at `/bin/NAME` if its manifest mounts bootfs(4)'s `bin` there.
 Its shared libraries are the boot image's (linkmap(6)).
 The child is given that namespace whole, so its files and its environment, its `/env`, are the caller's; <envp> isn't read, the environment being a tree rather than a list.
 It starts in the caller's current directory.

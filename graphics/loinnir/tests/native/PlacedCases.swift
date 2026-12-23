@@ -20,7 +20,7 @@ extension CoreCases {
 
   func placedImages() {
     let before = passed, skippedBefore = skipped
-    do throws(GPUError) { try placedImagesRun() } catch { caught("placed images", error) }
+    attempt("placed images") { () throws(GPUError) in try self.placedImagesRun() }
     Log.info("loinnir-test: placed images: \(passed - before) checks passed, \(skipped - skippedBefore) skipped")
   }
 
@@ -32,7 +32,7 @@ extension CoreCases {
 
     // 1. Texels written through the map at the reported pitch, copied out and sampled.
     do {
-      let memory = try d.allocate(.upload, bytes: 1 << 16)
+      let memory = try allocate(.upload, bytes: 1 << 16)
       let image = try placedImage(8, 8, .sampled | .copySource)
       let need = try d.placedRequirements(image)
       if need.alignment > 64 || offset % need.alignment != 0 { bad("placed: alignment \(need.alignment) is not 64 or less") }
@@ -44,7 +44,7 @@ extension CoreCases {
       for y in 0..<8 { for x in 0..<8 { for c in 0..<4 {
         unsafe p.storeBytes(of: placedTexel(x, y)[c], toByteOffset: offset + l.offset + y * l.rowPitch + x * 4 + c, as: UInt8.self)
       } } }
-      let out = try d.allocate(.readback, bytes: 8 * 8 * 4)
+      let out = try allocate(.readback, bytes: 8 * 8 * 4)
       var list = GPUCommandList()
       list.copy(image, to: out)
       try run(list)
@@ -56,7 +56,7 @@ extension CoreCases {
 
       try d.writeTexture(textureBase + 150, ImageView(image))
       try d.writeSampler(1, SamplerDescriptor(filter: .nearest, addressMode: .clampToEdge, mipmapMode: .nearest))
-      let table = try d.allocate(.upload, bytes: 32)
+      let table = try allocate(.upload, bytes: 32)
       params(table, 0, texture: textureBase + 150, sampler: 1, lod: 0)
       let px = try drawTiles(try quadPipeline(LoinnirShaders.lodFrag), table, count: 1, before: GPUCommandList())
       var bad8 = 0
@@ -67,7 +67,7 @@ extension CoreCases {
 
     // 2. A clear and a draw into a placed colour target, read through the map at the pitch.
     do {
-      let memory = try d.allocate(.readback, bytes: 1 << 16)
+      let memory = try allocate(.readback, bytes: 1 << 16)
       let target = try placedImage(10, 10, .renderTarget | .copySource)
       try d.place(target, in: memory, offset: offset)
       let l = try d.placedLayout(target, aspect: .color, mip: 0, layer: 0)
@@ -100,14 +100,14 @@ extension CoreCases {
 
     // 3. Two images placed at one offset alias.
     do {
-      let memory = try d.allocate(.readback, bytes: 1 << 16)
+      let memory = try allocate(.readback, bytes: 1 << 16)
       let a = try placedImage(8, 8, .copySource | .copyDestination)
       let b = try placedImage(8, 8, .copySource)
       try d.place(a, in: memory, offset: offset)
       try d.place(b, in: memory, offset: offset)
       var list = GPUCommandList()
       list.clear(a, color: .float(0, 1, 0, 1))
-      let out = try d.allocate(.readback, bytes: 256)
+      let out = try allocate(.readback, bytes: 256)
       list.copy(b, to: out)
       try run(list)
       let got = read(out, 256)

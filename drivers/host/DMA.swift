@@ -6,64 +6,69 @@
 
 import Sys
 
+/// A Memory's pages, reachable by a device from `init` until this goes: a
+/// driver's own, or another program's that is to be scanned out or drawn into.
+/// Its giver can't take the pages away: one it could is `invalid`.
+public final class AttachedMemory {
+  /// Pages one ATTACH takes.
+  static let attachPages: UInt64 = 512
+
+  let stream: UInt64
+  public let memory: Handle
+  /// Each page's device address.
+  public private(set) var addresses: [UInt64] = []
+
+  /// The first `pages` pages of `memory`, whose handle needs MAP_READ and MAP_WRITE. `stream` stays open for this one's life.
+  public init(_ memory: consuming Handle, pages: UInt64, stream: borrowing Handle) throws(Status) {
+    self.stream = stream.raw
+    self.memory = memory
+    let i = try Memory.info(self.memory)
+    guard !i.resizable, !i.paged, pages > 0, pages <= i.pages else { throw .invalid }
+    addresses.reserveCapacity(Int(pages))
+    var list = [UInt64](repeating: 0, count: Int(min(pages, Self.attachPages)))
+    while UInt64(addresses.count) < pages {
+      let at = UInt64(addresses.count), n = min(pages - at, Self.attachPages)
+      var failure: Status?
+      list.withUnsafeMutableBufferPointer { b in
+        do throws(Status) {
+          _ = try unsafe Stream.attach(stream, self.memory, offset: at * 4096, length: n * 4096, addresses: b.baseAddress!)
+        } catch { failure = error }
+      }
+      if let failure { throw failure }
+      addresses += list[0..<Int(n)]
+    }
+  }
+
+  deinit {
+    let h = Handle(raw: stream)  // the provider's
+    var at = 0
+    while at < addresses.count {
+      let n = min(addresses.count - at, Int(Self.attachPages))
+      try? Stream.detach(h, memory, offset: UInt64(at) * 4096, length: UInt64(n) * 4096)
+      at += n
+    }
+    _ = h.release()
+  }
+}
+
 /// Memory a device reaches through its Stream: each allocation pages at
 /// consecutive device addresses, mapped here and attached for the device,
 /// kept for this provider's life. For a device that doesn't see the CPUs'
 /// caches (`coherent: false`) it is memory no mapping caches, which no
 /// system call takes a buffer in.
 @safe public final class PinnedMemory: DMAMemory {
-  /// Pages one ATTACH takes.
-  static let attachPages: UInt64 = 512
-
   final class Region {
-    let stream: UInt64
-    let memory: Handle
+    let attached: AttachedMemory
     let mapping: Mapping
-    let pages: UInt64
-    /// The pages the stream has attached.
-    var attached: UInt64 = 0
     /// The first page's device address; the others follow it.
-    var bus: UInt64 = 0
+    var bus: UInt64 { attached.addresses[0] }
 
+    /// `noMemory` if the pages' device addresses aren't one run.
     init(stream: borrowing Handle, pages: UInt64, coherent: Bool) throws(Status) {
-      self.stream = stream.raw
-      self.pages = pages
-      memory = try Memory.contiguous(pages: pages, uncached: !coherent, stream: stream)
+      let memory = try Memory.contiguous(pages: pages, uncached: !coherent, stream: stream)
       mapping = try Mapping(memory, length: pages * 4096)
-    }
-
-    /// Makes every page the device's; `noMemory` if their device addresses
-    /// aren't one run.
-    func attach() throws(Status) {
-      let h = Handle(raw: stream)  // the provider's
-      var failure: Status?
-      var list = [UInt64](repeating: 0, count: Int(min(pages, PinnedMemory.attachPages)))
-      while attached < pages, failure == nil {
-        let n = min(pages - attached, PinnedMemory.attachPages)
-        list.withUnsafeMutableBufferPointer { b in
-          do throws(Status) {
-            _ = try unsafe Stream.attach(h, memory, offset: attached * 4096, length: n * 4096, addresses: b.baseAddress!)
-          } catch { failure = error }
-        }
-        if failure == nil {
-          if attached == 0 { bus = list[0] }
-          for i in 0..<Int(n) where list[i] != bus + (attached + UInt64(i)) * 4096 { failure = .noMemory }
-          attached += n
-        }
-      }
-      _ = h.release()
-      if let failure { throw failure }
-    }
-
-    deinit {
-      let h = Handle(raw: stream)
-      var at: UInt64 = 0
-      while at < attached {
-        let n = min(attached - at, PinnedMemory.attachPages)
-        try? Stream.detach(h, memory, offset: at * 4096, length: n * 4096)
-        at += n
-      }
-      _ = h.release()
+      attached = try AttachedMemory(memory, pages: pages, stream: stream)
+      for (i, a) in attached.addresses.enumerated() where a != attached.addresses[0] + UInt64(i) * 4096 { throw .noMemory }
     }
   }
 
@@ -81,7 +86,6 @@ import Sys
 
   public func allocate(bytes: Int) throws(Status) -> (pointer: UnsafeMutableRawPointer, bus: UInt64) {
     let r = try Region(stream: bti, pages: UInt64(max((bytes + 4095) / 4096, 1)), coherent: coherent)
-    try r.attach()
     regions.append(r)
     return unsafe (r.mapping.address, r.bus)
   }
@@ -92,7 +96,18 @@ import Sys
   /// attachment stays the provider's.
   public func vmo(bus: UInt64) -> Handle? {
     guard let r = regions.first(where: { $0.bus == bus }) else { return nil }
-    return try? r.memory.duplicate(.grant | .inspect | .mapRead | .mapWrite)
+    return try? r.attached.memory.duplicate(.grant | .inspect | .mapRead | .mapWrite)
+  }
+
+  /// Pages the device reaches one by one, each at an address of its own (`AttachedMemory.addresses`), zeroed and as coherent as this
+  /// provider's: for a device with page tables of its own. They are the caller's, given back when it lets go.
+  public func attach(pages: UInt64) throws(Status) -> AttachedMemory {
+    try AttachedMemory(coherent ? try Memory.create(pages: pages) : try Memory.uncached(pages: pages, stream: bti), pages: pages, stream: bti)
+  }
+
+  /// Another program's Memory, the same way, as `AttachedMemory.init` takes it.
+  public func attach(_ memory: consuming Handle, pages: UInt64) throws(Status) -> AttachedMemory {
+    try AttachedMemory(memory, pages: pages, stream: bti)
   }
 
   /// Gives back the allocation at device address `bus` (what `allocate`

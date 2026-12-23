@@ -123,8 +123,9 @@ public struct CHeaderGenerator {
   }
 
   /// Platform types (vk.xml names their headers): Zircon's handle, which
-  /// VK_FUCHSIA_external_memory hands out (M5j), is a 32-bit integer.
-  static let platformTypes: [(String, String)] = [("zx_handle_t", "uint32_t")]
+  /// VK_FUCHSIA_external_memory hands out, is a handle of our Sys's, 64 bits wide
+  /// (slot and generation), where Zircon's is 32.
+  static let platformTypes: [(String, String)] = [("zx_handle_t", "uint64_t")]
 
   /// A command, through its alias.
   public func resolveCommand(_ name: String) -> XMLElement? {

@@ -19,13 +19,18 @@ let format: UInt64 = 0x4c4f_4701
 @main struct LogTest {
   static func main() {
     let start = Startup.current
-    let name = start.args.isEmpty ? "log-test" : start.args[0]
-    guard let log = start.take(HandleType.log) else { Process.fail("\(name): no log (its manifest's `debuglog`)") }
+    run(start, start.args.first ?? "log-test")
+  }
+
+  /// Given its name: one read in the function that makes texts of it came out
+  /// corrupt on arm64 (a short String's last byte).
+  @inline(never) static func run(_ start: Startup, _ name: String) {
+    guard let log = start.take(HandleType.log) else { Process.fail("no log (its manifest's `debuglog`)") }
     let size = RingLayout.size(slotSize: slotSize, count: slots)!
     guard let mapping = try? Mapping(log, length: UInt64(size), writable: false),
       var ring = unsafe NativeRing(attaching: mapping.address, size: size, producer: false, slotSize: slotSize,
                                    format: format, flags: RingLayout.overwrite)
-    else { Process.fail("\(name): the log isn't a ring of its kind") }
+    else { Process.fail("the log isn't a ring of its kind") }
 
     Log.trace("\(name): trace line")
     Log.debug("\(name): debug line")

@@ -45,7 +45,7 @@ final class FakeDevice: GPUDevice {
   var storageImages: [UInt32: ImageView] = [:]
   var texelBuffers: [UInt32: BufferView] = [:]
   var storageTexelBuffers: [UInt32: BufferView] = [:]
-  var imported: [UInt32] = []
+  var imported: [UInt64] = []
   var queue: FakeQueue!
   var bound: [(bindings: SparseBindings, wait: UInt64, signal: UInt64)] = []
   /// The page of the fake's sparse resources.
@@ -298,6 +298,12 @@ final class FakeDevice: GPUDevice {
                             size: bytes, intent: intent)
   }
 
+  /// Whether memory can be given to a window, and Venus's Memory for the CPU's copy where a test sets one.
+  var exports = true
+  var venus: ((Int) -> (any VenusFrameCopy)?)?
+  func exportHandle(_ memory: GPUMemory) -> UInt64? { exports ? memory.handle : nil }
+  func venusFrameCopy(bytes: Int) -> (any VenusFrameCopy)? { venus?(bytes) }
+
   func free(_ memory: GPUMemory) { release(memory.handle) }
 
   func makeSparseBuffer(bytes: Int, flags: SparseFlags) throws(GPUError) -> GPUMemory {
@@ -392,14 +398,14 @@ final class FakeDevice: GPUDevice {
     return [UInt64](repeating: 0, count: count * per)
   }
 
-  func importHandle(_ vmo: UInt32, intent: MemoryIntent, bytes: Int) throws(GPUError) -> GPUMemory {
+  func importHandle(_ vmo: UInt64, intent: MemoryIntent, bytes: Int) throws(GPUError) -> GPUMemory {
     guard limits.features.importHandle else { throw .unsupported("importing a handle as memory") }
     guard bytes > 0 else { throw .invalid("an import of no bytes") }
     imported.append(vmo)
     return try allocate(intent, bytes: bytes)
   }
 
-  func importHandle(_ vmo: UInt32, as descriptor: ImageDescriptor, rowBytes: Int) throws(GPUError) -> GPUImage {
+  func importHandle(_ vmo: UInt64, as descriptor: ImageDescriptor, rowBytes: Int) throws(GPUError) -> GPUImage {
     guard limits.features.importHandle else { throw .unsupported("importing a handle as an image") }
     imported.append(vmo)
     return try makeImage(descriptor)

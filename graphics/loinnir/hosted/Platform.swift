@@ -23,4 +23,4 @@ func loinnirOpenDevice() throws(GPUError) -> any GPUDevice { try VulkanDevice() 
 func loinnirThreadID() -> UInt { unsafe unsafeBitCast(pthread_self(), to: UInt.self) }
 
 /// The size of the VMO behind a handle: nil here, where an import has no VMO to ask.
-func loinnirVmoSize(_ vmo: UInt32) -> Int? { nil }
+func loinnirVmoSize(_ vmo: UInt64) -> Int? { nil }

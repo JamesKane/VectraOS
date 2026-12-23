@@ -114,8 +114,8 @@ extension CoreCases {
   /// Reads every sample of the 8 by 8 multisampled texture in heap slot `slot` with the compute shader, the samples of a pixel
   /// together.
   func fetchSamples(_ shader: GPUPipeline, slot: UInt32, samples: Int, before list: GPUCommandList) throws(GPUError) -> [Float] {
-    let out = try d.allocate(.readback, bytes: 8 * 8 * samples * 4)
-    let params = try d.allocate(.upload, bytes: 64)
+    let out = try allocate(.readback, bytes: 8 * 8 * samples * 4)
+    let params = try allocate(.upload, bytes: 64)
     let p = unsafe params.pointer!
     unsafe p.storeBytes(of: slot, toByteOffset: 0, as: UInt32.self)
     unsafe p.storeBytes(of: UInt32(samples), toByteOffset: 4, as: UInt32.self)
@@ -215,9 +215,9 @@ extension CoreCases {
         let points: [(Float, Float)] = [(0, 0), (0, 3), (-3, 0), (0, -3), (3, 0)]
         var verts: [Float] = []
         for p in points { verts += [p.0, p.1, 1, 1, 1, 1, 1, 1] }
-        let vb = try d.allocate(.upload, bytes: verts.count * 4)
+        let vb = try allocate(.upload, bytes: verts.count * 4)
         store(vb, floats: verts)
-        let ib = try d.allocate(.upload, bytes: 12 * 4)
+        let ib = try allocate(.upload, bytes: 12 * 4)
         let ip = unsafe ib.pointer!.assumingMemoryBound(to: UInt32.self)
         let order: [UInt32] = [0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 1]
         for k in 0..<12 { unsafe ip[k] = order[k] }

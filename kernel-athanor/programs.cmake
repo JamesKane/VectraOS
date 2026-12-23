@@ -51,7 +51,11 @@ croi_user_program(${_programs}/systest PIE SYS IPC SWIFT ${_suites}/SysTest.swif
   ${_suites}/NodeSuite.swift ${_suites}/IPCSuite.swift ${PROJECT_SOURCE_DIR}/system/ipc/tests/echo/Echo.swift)
 # The bus libraries with the root lease: no devmgr runs in this variant.
 croi_user_program(${_programs}/bustest PIE SYS IPC SWIFT ${_suites}/BusSuite.swift ${_suites}/Check.swift)
-list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/systest ${_programs}/bustest)
+# The libraries that compute (crypto, 9P and Noise, the pixel kernels), as compiled for the device.
+croi_user_program(${_programs}/libtest PIE SYS SWIFT ${_suites}/LibTest.swift ${_suites}/Check.swift ${_suites}/CryptoSuite.swift ${_suites}/GateSuite.swift
+  ${_suites}/PixelsSuite.swift)
+list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/systest ${_programs}/bustest ${_programs}/libtest)
+list(APPEND ATHANOR_PROGRAM_ENTRIES bin/libtest=${_programs}/libtest etc/manifests/lib-suite.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/lib-suite)
 list(APPEND ATHANOR_PROGRAM_ENTRIES bin/bustest=${_programs}/bustest etc/manifests/bus-suite.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/bus-suite)
 list(APPEND ATHANOR_PROGRAM_ENTRIES bin/systest=${_programs}/systest etc/manifests/sys-serve.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/sys-serve
      etc/manifests/sys-suite.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/sys-suite)
@@ -64,12 +68,12 @@ file(GLOB _floor_manifests CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/manifests
 athanor_variant(floor ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_FLOOR_ENTRIES}" ${ATHANOR_PROGRAM_FILES} ${_floor_manifests})
 if(ATHANOR_QEMU)
   # What the launcher shares: linked-test's and linkedshare's (which runs twice) code and the two libraries', each object's made once however
-  # many run it, and so systest's, which runs twice; then one object, mapped once, for each other program: bustest, floor-hello and floortest
+  # many run it, and so systest's, which runs twice; then one object, mapped once, for each other program: bustest, libtest, floor-hello and floortest
   # with the builtins, fptest on amd64.
   set(_objects 5)
   set(_mapped 11)
   set(_loaded 5)
-  set(_others 1)
+  set(_others 2)
   if(_builtins)
     math(EXPR _others "${_others} + 2")
   endif()
@@ -83,6 +87,7 @@ if(ATHANOR_QEMU)
   set(_floor_lines "^linked-test: passed$" "^athanor: launcher: linked-test ended with 0$"
       "^linkedshare: first passed$" "^athanor: launcher: linked-first ended with 0$"
       "^swift: sys passed$" "^swift: node passed$" "^swift: ipc passed$" "^swift: child passed$" "^athanor: launcher: sys-suite ended with 0$"
+      "^swift: crypto passed$" "^swift: gate passed$" "^swift: pixels passed$" "^athanor: launcher: lib-suite ended with 0$"
       "^swift: bus passed$" "^athanor: launcher: bus-suite ended with 0$"
       "^linkedshare: second passed$" "^athanor: launcher: linked-second ended with 0$"
       "^athanor: launcher: shared: the code of ${_shared}, [1-9][0-9]* read-only pages from the image, [1-9][0-9]* frames spared; sealed$"
@@ -198,7 +203,7 @@ set(ATHANOR_STDIO_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
 list(FILTER ATHANOR_STDIO_ENTRIES EXCLUDE REGEX "^etc/manifests/|^etc/rc/|^lib/(fonts|theme)/")
 list(APPEND ATHANOR_STDIO_ENTRIES bin/fdio-test=${_programs}/fdio-test bin/spawn-test=${_programs}/spawn-test bin/t-cwd=${_programs}/t-cwd etc/rc/stdio=${_repo}/user/test/rc/stdio.rc
      etc/manifests/bootfs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/bootfs)
-foreach(_t cat upper count one yes three turns err code says mkdir rm tree fault killed sleep in has)
+foreach(_t cat upper count one yes three turns err code says fails mkdir rm tree fault killed sleep in has)
   list(APPEND ATHANOR_STDIO_ENTRIES bin/t-${_t}=${_programs}/rctools)
 endforeach()
 set(_stdio_files ${_programs}/rctools ${_programs}/t-cwd ${_programs}/fdio-test ${_programs}/spawn-test ${_repo}/user/test/rc/stdio.rc)
