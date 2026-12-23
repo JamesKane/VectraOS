@@ -981,6 +981,14 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - The shell stream's second set (plumber, `posix_spawn`, console, terminal; 1b6e24c7) passes its boots on both arches and is being merged. The launcher keeps
     the crash records of every program (4217767b), full suites running.
 
+- 2026-12-22, 21:51: **`athanor` is at 7595c6ba**: the launcher keeps every program's crash records and serves `/proc`, trace sessions are back, apps start from
+  the volume (only files marked `Program:Executable`), and a locked encrypted volume holds up no launch: what mounts it starts, and waits at its first use.
+  52 of 52, 49 of 50 (`-apps` failed two checks once, a lost click, and passed three times alone), and a normal board run.
+  - Found on the way: Embedded Swift took `==` on an enum with a payload as true for any value, so every `while` in rc looped for ever. Fixed there; the files
+    stream looks for others. virtio-input lost keys when its queue of 64 filled: fixed on the shell's branch.
+  - The board's desktop check that failed assumed a scale of 100%; Radharc uses 150% at 1920x1080. The board's image is to run the desktop's checks to their end.
+  - Next: the shell's second set, the desktop's exit gaps, then the four kernel commits for memory types.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
