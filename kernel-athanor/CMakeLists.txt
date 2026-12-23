@@ -235,7 +235,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: inputprobe: QEMU Virtio Keyboard, QEMU Virtio Tablet \\(x [0-9]+..[0-9]+, y [0-9]+..[0-9]+\\)\$"
                    "^athanor: inputprobe: key 30 down and up, pointer at [0-9]+,[0-9]+, button down\$"
                    "^athanor: inputprobe: [2-9] devices on MSI-X lines, [1-9] took their interrupts on the cores they were steered to\$"
-                   "^cpu: ready on /dev/serial0$"
+                   "^(zclient)?cpu: ready on /dev/serial0$"
                    "^cpu: command echo athanor-cpu-hi; cat /mnt/term/root/hello.txt; cat /svc/launcher/crash$"
                    "^cpu: the terminal's tree is attached$"
                    "^cpu: session ended$"
