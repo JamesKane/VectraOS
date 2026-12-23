@@ -18,7 +18,7 @@ if(ATHANOR_QEMU)
   foreach(_v launch locked)
     string(TOUPPER ${_v} _upper)
     add_test(NAME athanor-uefi-boot-${_v}
-             COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-${_v}.sh ${ATHANOR_${_upper}_ESP} ${CROI_EDK2_DIR} 4)
+             COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-${_v}.sh ${ATHANOR_${_upper}_ESP} ${CROI_EDK2_DIR} 4 ${ATHANOR_ESP})
     set_tests_properties(athanor-uefi-boot-${_v} PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60;ATHANOR_VX=${VX}")
   endforeach()
 endif()
