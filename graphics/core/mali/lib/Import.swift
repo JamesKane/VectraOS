@@ -74,13 +74,12 @@ extension MaliDevice {
     let size = (bytes + 4095) & ~4095
     let buffer = try transport.importBuffer(vmo: vmo, size: size)
     let address: UInt64
-    do { address = try takeAddress(size) } catch {
+    do throws(GPUError) {
+      address = try placed(size) { (at: UInt64) throws(GPUError) in
+        try transport.bind(vm: vm, buffer: buffer, address: at, gpuCacheable: gpuCacheable)
+      }
+    } catch {
       transport.destroyBuffer(buffer)
-      throw error
-    }
-    do { try transport.bind(vm: vm, buffer: buffer, address: address, gpuCacheable: gpuCacheable) } catch {
-      transport.destroyBuffer(buffer)
-      giveBack(address, UInt64(size))
       throw error
     }
     return Region(buffer: buffer, address: address, size: buffer.size)

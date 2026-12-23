@@ -348,6 +348,10 @@ public final class MaliDevice: GPUDevice, GPUQueue {
   var arena = TransientArena()
   /// The small regions' shared buffers (Pool.swift).
   var pool = RegionPool()
+  /// The zeros after every range bound (Tail.swift), made with the first.
+  var tail: (any MaliBuffer)?
+  /// A test's: told of each region as it goes back, before it is unmapped or used again.
+  var onGiveBack: ((Region) -> Void)?
   var threadStorage: Region?
   var workgroupStorage: Region?
   /// The sample patterns' table every pass points at (Execute.swift's `sampleTable`).
@@ -735,7 +739,10 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     for i in images.all { release([i.region] + (i.planeRegion.map { [$0] } ?? []) + (i.crc.map { [$0.region] } ?? [])) }
     for q in queries.all { release([q.region]) }
     // Last, once every slice is back: the chunks the pool keeps.
-    defer { release(pool.chunks.map { $0.region }) }
+    defer {
+      release(pool.chunks.map { $0.region })
+      if let t = tail { transport.destroyBuffer(t) }
+    }
     for r in [queryReadbackRegion, probeArrayRegion] { if let r { release([r]) } }
     for r in textureArrays { if let r { release([r]) } }
     for r in storageArrays { if let r { release([r]) } }
@@ -815,16 +822,15 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     if !own && transport.buffersAreFew && size <= RegionPool.largest {
       return try pooled(size, RegionPool.Kind(window: window, cpuCached: cpuCached, gpuCacheable: gpuCacheable))
     }
-    let address = try takeAddress(size, window: window)
     lastProfile.buffers += 1
-    let buffer: any MaliBuffer
-    do { buffer = try transport.createBuffer(size: size, cpuCached: cpuCached) } catch {
-      giveBack(address, UInt64(size))
-      throw error
-    }
-    do { try transport.bind(vm: vm, buffer: buffer, address: address, gpuCacheable: gpuCacheable) } catch {
+    let buffer = try transport.createBuffer(size: size, cpuCached: cpuCached)
+    let address: UInt64
+    do throws(GPUError) {
+      address = try placed(size, window: window) { (at: UInt64) throws(GPUError) in
+        try transport.bind(vm: vm, buffer: buffer, address: at, gpuCacheable: gpuCacheable)
+      }
+    } catch {
       transport.destroyBuffer(buffer)
-      giveBack(address, UInt64(size))
       throw error
     }
     return Region(buffer: buffer, address: address, size: buffer.size)
@@ -882,12 +888,12 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     for r in regions where !r.transient {
       // Dirty lines the CPU holds must not be written back over what another buffer puts in these pages.
       if r.cached { r.buffer.cleanInvalidate() }
+      onGiveBack?(r)
       if let c = r.pool {
         unpool(r, c)
         continue
       }
-      transport.unbind(vm: vm, address: r.address, size: r.size)
-      giveBack(r.address, UInt64(r.size))
+      displace(r.address, r.size)
       // A sparse resource's range has no buffer of its own: its pages are memory's, which the unbind let go of.
       if r.buffer is SparseRange { continue }
       transport.destroyBuffer(r.buffer)

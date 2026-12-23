@@ -653,6 +653,7 @@ croi_user_program(${_loinnir_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/graph
   ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native/CoreCases.swift
   ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native/generated/LoinnirShaders.swift
   ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native/CoreFeatures.swift
+  ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native/VertexEnd.swift
   ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native/CoreFrames.swift
   ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native/CoreBeside.swift
   ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native/ResourceCases.swift

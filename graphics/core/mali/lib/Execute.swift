@@ -802,9 +802,10 @@ extension MaliDevice {
     if probeScissorMode == 6 {
       // The array at an address whose bits 31:0 are zero, made once and written for each draw (one draw a pass in the probe).
       if probeArrayRegion == nil {
-        let address = try takeAddress(4096, alignment: 1 << 32)
         let buffer = try transport.createBuffer(size: 4096, cpuCached: false)
-        try transport.bind(vm: vm, buffer: buffer, address: address, gpuCacheable: false)
+        let address = try placed(4096, alignment: 1 << 32) { (at: UInt64) throws(GPUError) in
+          try transport.bind(vm: vm, buffer: buffer, address: at, gpuCacheable: false)
+        }
         probeArrayRegion = Region(buffer: buffer, address: address, size: buffer.size)
       }
       let r = probeArrayRegion!
