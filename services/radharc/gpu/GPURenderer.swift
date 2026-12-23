@@ -69,6 +69,8 @@ public final class GPURenderer {
   public private(set) var priority = GPUPriority.medium
   public private(set) var priorityRefusal: String?
   public private(set) var lastDraw: Int64 = 0
+  /// What came before it on the CPU: the list, the uploads and the commands.
+  public private(set) var lastBuild: Int64 = 0
   public private(set) var lastReadback: Int64 = 0
   public private(set) var lastShadowCopy: Int64 = 0
   /// Why the last frame the GPU couldn't draw failed.
@@ -267,6 +269,7 @@ public final class GPURenderer {
   /// Draws the scene whole into `target` and waits for the GPU (`lastDraw`): the uploads of what changed, then one pass
   /// that ends with the GPU's caches cleaned, so the pixels are in memory a display reads.
   func draw(_ scene: Scene, to target: Texture) throws(LoinnirError) {
+      let began = Clock.monotonic()
       scene.displayList(Rect(x: 0, y: 0, width: width, height: height), into: &list)
       var cmd = try gpu.commands()
       try cursorTexture(scene, &cmd)
@@ -330,6 +333,7 @@ public final class GPURenderer {
         }
       }
       let submitted = Clock.monotonic()
+      lastBuild = submitted - began
       try gpu.wait(try gpu.submit(cmd))
       lastDraw = Clock.monotonic() - submitted
       for a in spent { gpu.free(a) }

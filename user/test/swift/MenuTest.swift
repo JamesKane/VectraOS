@@ -53,6 +53,7 @@ struct MenuTest {
             pause(1000)
             let still = run(ns, times, moving: false), moving = run(ns, times, moving: true)
             say("at " + scale + "%: \(still) of \(times) menus without their rows with the pointer at rest, \(moving) of \(times) with it moving")
+            for l in BoardGPU.lines(ns.readText("/svc/windows/status")) where BoardGPU.starts(l, "shown ") || BoardGPU.starts(l, "slowest ") { say(l) }
             bad += still + moving
         }
         _ = ns.writeText("/svc/windows/ctl", "scale auto")

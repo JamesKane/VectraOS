@@ -270,6 +270,9 @@ final class WindowState: @unchecked Sendable {
   /// desktop is up (boot.desktop, said once).
   var deskShown = false, panelShown = false, desktopUp = false
   var shownAfter: [Int64] = []
+  /// Where each of those frames' time went, for `status`'s slowest; and the one being made.
+  var frameParts: [FrameParts] = []
+  var parts = FrameParts()
   var latches = 0
   /// Mailbox windows' presents replaced, never shown (D184).
   var replacedPresents = 0
@@ -586,6 +589,9 @@ final class WindowState: @unchecked Sendable {
   /// window's at most once a second), composed with the rest of the
   /// damage, copied out, and the windows told. Under the lock.
   func latch(vblank: Int64, now: Int64) {
+    let entered = Clock.monotonic()
+    parts = FrameParts()
+    parts.lock = entered - now
     var latched: [(WindowState, Int64)] = []
     for ws in windows {
       guard !ws.presents.queue.isEmpty else { continue }
@@ -602,8 +608,12 @@ final class WindowState: @unchecked Sendable {
       if q.theme != 0 { ws.shownTheme = q.theme }
       latched.append((ws, q.number))
     }
+    parts.presents = Clock.monotonic() - entered
     render()
     let done = Clock.monotonic()
+    parts.whole = done - now
+    if frameParts.count == 120 { frameParts.removeFirst() }
+    frameParts.append(parts)
     latches += 1
     desk.latched(latches)
     noteThemeSwitch()
@@ -800,12 +810,14 @@ final class WindowState: @unchecked Sendable {
 
   /// Composes the damage into the shadow, and copies it to the framebuffer.
   func render() {
+    let began = Clock.monotonic()
     // A window moved to another output is at its scale (D203), and told.
     apply(scene.settleScales())
     refreshFrames()
     refreshClocks()
     lateGPU()
     reopenGPU()
+    parts.prepared = Clock.monotonic() - began
     var d = scene.takeDamage()
     guard !d.isEmpty else { return }
     shadowSecurity.composed(trusted: trusted, locked: scene.locked, panel: scene.promptLayout?.panel)
@@ -814,6 +826,7 @@ final class WindowState: @unchecked Sendable {
     // frame later, and a window's present waits for the lock.
     if directOn, !directFailed, let g = gpu, let sink = framebuffer.display, let back = sink.directBack() {
       if g.renderDirect(scene, into: back.index) {
+        (parts.build, parts.gpu) = (g.lastBuild, g.lastDraw)
         sink.directDrawn(back.image, secure: trusted)
         directShow = back.image
         frames += 1
@@ -831,6 +844,7 @@ final class WindowState: @unchecked Sendable {
       drawn = unsafe g.render(scene, damage: d, into: shadow)
       if drawn {
         reopen.drew()
+        (parts.build, parts.gpu, parts.read) = (g.lastBuild, g.lastDraw, g.lastReadback + g.lastShadowCopy)
       } else {
         // The shadow may lack what the lost renderer held: the whole desk.
         gpuFailed(g.failure ?? "?")
@@ -846,7 +860,9 @@ final class WindowState: @unchecked Sendable {
         return rows
       }
     }
+    let composed = Clock.monotonic()
     unsafe framebuffer.copy(d, from: shadow, width: scene.width, secure: trusted)
+    parts.copied = Clock.monotonic() - composed
     frames += 1
     if damaged.count == damageKept { damaged.removeFirst() }
     damaged.append((frames, d))
@@ -2381,6 +2397,20 @@ func mailboxStatus(_ state: State) -> String {
   return out
 }
 
+/// Where a frame's time went, from the latch thread's wake to the frame made, in ns.
+struct FrameParts {
+  var whole: Int64 = 0
+  /// The state's lock waited for; the presents taken; the frames, the clocks and a GPU opened late.
+  var lock: Int64 = 0, presents: Int64 = 0, prepared: Int64 = 0
+  /// On the GPU: the uploads and the list, the GPU's work, and its frame read back by the CPU. Then the copy to the screen.
+  var build: Int64 = 0, gpu: Int64 = 0, read: Int64 = 0, copied: Int64 = 0
+
+  var text: String {
+    "\(whole / 1000) us: lock \(lock / 1000) presents \(presents / 1000) prepare \(prepared / 1000) build \(build / 1000) "
+      + "gpu \(gpu / 1000) read \(read / 1000) copy \(copied / 1000)"
+  }
+}
+
 /// The latch's timing for `status`: medians and maxima of recent frames.
 func timing(_ state: State, _ admission: String) -> String {
   func stat(_ v: [Int64]) -> String {
@@ -2388,8 +2418,11 @@ func timing(_ state: State, _ admission: String) -> String {
     let s = v.sorted()
     return "median \(s[s.count / 2] / 1000) us max \(s[s.count - 1] / 1000) us"
   }
+  var slow: FrameParts?
+  for p in state.frameParts where p.whole > slow?.whole ?? -1 { slow = p }
+  let slowest = slow?.text ?? "-"
   return "vblank \(state.clock.locked ? "display" : "synthetic") \(state.period) ns\nlatch \(admission)\nlatches \(state.latches)\n"
-    + "late \(stat(state.lateness))\nshown \(stat(state.shownAfter))\n"
+    + "late \(stat(state.lateness))\nshown \(stat(state.shownAfter))\nslowest \(slowest)\n"
 }
 
 /// The most samples one read of `pixel`'s area gives (seven bytes each, so a read fits one of Node's).
