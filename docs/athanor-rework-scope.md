@@ -1111,6 +1111,11 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
     hold it, is for later.
   - The Mali driver's host suite runs in 25 s, from 685, with nothing cut.
 
+- 2026-12-23: **the owner approved a kernel that loads anywhere**, as the first job after the switch to main: Croi's mechanism (a static PIE, placed by the loader's
+  `allocatePages` and relocated by `ElfImage.load`), still identity-mapped, with the handoff's address in a register. To design: where a panic record lies so that the
+  next boot finds it. The owner's remark: boards with less than 4 GB are hard to find now, so small machines are the lesser reason; it also ends the need for free RAM at one
+  address on every board, and is the first half of a higher-half kernel with KASLR (slice 2b), which stays undecided.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
