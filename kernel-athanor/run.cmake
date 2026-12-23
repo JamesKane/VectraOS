@@ -21,6 +21,9 @@ list(REMOVE_DUPLICATES _node_entries)
 foreach(_c man lookman sig)
   list(APPEND _node_entries bin/${_c}=${_programs}/commands)
 endforeach()
+# The clock, set through /svc/time/ctl or from a driver's.
+list(APPEND _node_entries bin/time=${_programs}/time etc/manifests/time.manifest=${_s}/time/time.manifest)
+list(APPEND _node_files ${_programs}/time ${_s}/time/time.manifest)
 # drive(1), a user's input from a script, for a session on a desktop.
 list(APPEND _node_entries bin/drive=${_programs}/drive)
 list(APPEND _node_files ${_programs}/drive)
@@ -61,9 +64,16 @@ add_custom_target(run-cpu COMMAND ${_run} ${ATHANOR_CPU_ESP} ${CROI_EDK2_DIR} ${
 
 if(CROI_DEBUG AND ATHANOR_QEMU)
   set(_keys ${_s}/cpu/tests)
+  # What devloop.sh installs from here, and the libraries one of them needs.
+  croi_user_program(${_programs}/devloop1 PIE SYS SWIFT ${_repo}/sdk/tests/install/App.swift ${_repo}/sdk/tests/install/Version1.swift)
+  croi_user_program(${_programs}/devloop2 PIE SYS SWIFT ${_repo}/sdk/tests/install/App.swift ${_repo}/sdk/tests/install/Version2.swift)
+  set(_devloop)
+  foreach(_p devloop1 devloop2 link-test link-stale liblinka.so liblinkb.so minimal-hot libminimalframe.so libminimalframe2.so)
+    list(APPEND _devloop ${_programs}/${_p})
+  endforeach()
   athanor_variant(cputest ${ATHANOR_KERNEL_IMAGE}
-                  "${_node_entries};lib/cpu/terminal=${_keys}/terminal.pub;lib/factotum/keys=${_keys}/node.keys"
-                  ${_node_files} ${_keys}/terminal.pub ${_keys}/node.keys)
+                  "${_node_entries};lib/cpu/terminal=${_keys}/terminal.pub;lib/factotum/keys=${_keys}/node.keys;lib/liblinka.so=${_programs}/liblinka.so;lib/liblinkb.so=${_programs}/liblinkb.so"
+                  ${_node_files} ${_devloop} ${_keys}/terminal.pub ${_keys}/node.keys)
   # A build pushed and restarted, a call out through the terminal, `net` restarted under the server, and `vx remote boot`.
   add_test(NAME athanor-uefi-boot-cpu
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-cpu.sh ${ATHANOR_CPUTEST_ESP} ${CROI_EDK2_DIR} 4 ${VX} ${_programs}/plumber)

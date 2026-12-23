@@ -200,11 +200,12 @@ public final class GateService: @unchecked Sendable {
     else { return nil }
     _ = consume c
     let ctl = Shared(control)
-    return ByteStream.node(read: reader, write: writer, close: {
-      _ = try? ctl.call { (f: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in
-        try f.writeText("hangup")
-      }
-    })
+    @Sendable func say(_ word: String) {
+      _ = try? ctl.call { (f: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in try f.writeText(word) }
+    }
+    var stream = ByteStream.node(read: reader, write: writer, close: { say("hangup") })
+    stream.finish = { say("close") }
+    return stream
   }
 
   public static func text(_ e: GateError) -> String {

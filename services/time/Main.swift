@@ -1,151 +1,104 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// bin/time: the time service (M6g), Fuchsia's Timekeeper in miniature. It
-// reads a real-time clock and publishes UTC in the UTC page the launcher
-// gave it writable (`clock`, D48), which every process maps and reads
-// (clock_gettime's CLOCK_REALTIME): on amd64 the PC's, through ports 0x70
-// and 0x71 (its manifest's `resource ioport`); elsewhere a driver's,
-// which devmgr mounts at dev/rtc0 (its manifest's `use devmgr`), waited
-// for 20 s. Its tree: `status`, what it set and from what; `ctl`, `set
-// DATE`, a driver's clock set and UTC from it. Without a clock UTC stays
-// the launcher's backstop.
+// bin/time: the time service (time(4), D48). The machine's clock starts as
+// firmware's, if it has one; this service sets it for every program at once
+// (`Clock.setUTC`, by its manifest's `clock`): from a clock driver's date
+// where devmgr has one, waited for 20 s, and to the date its `ctl` is
+// written, which a driver's clock is set to as well. Its tree: `status`,
+// what set the clock last; `ctl`, `set DATE`.
 
 import IPC
 import Node
 import Sys
 
-enum CMOS {
-  static func read(_ register: UInt8) -> UInt8 {
-    IOPorts.write(0x70, width: 1, UInt32(register))
-    return UInt8(truncatingIfNeeded: IOPorts.read(0x71, width: 1))
-  }
-
-  /// The clock's registers, read outside an update and twice alike, so no
-  /// rollover falls between two of them.
-  static func reading() -> RTCReading {
-    func once() -> RTCReading {
-      var spins = 0
-      while read(RTCRegister.statusA) & 0x80 != 0 && spins < 1_000_000 { spins += 1 }
-      return RTCReading(seconds: read(RTCRegister.seconds), minutes: read(RTCRegister.minutes),
-                        hours: read(RTCRegister.hours), day: read(RTCRegister.day), month: read(RTCRegister.month),
-                        year: read(RTCRegister.year), century: read(RTCRegister.century),
-                        statusB: read(RTCRegister.statusB))
-    }
-    var last = once()
-    for _ in 0..<5 {
-      let again = once()
-      if again == last { return again }
-      last = again
-    }
-    return last
-  }
-}
-
 @main struct TimeService {
-  /// The RTC's resolution: the error UTC is published with.
-  static let second: UInt64 = 1_000_000_000
-
   static func main() {
     let start = Startup.current
-    guard let pageHandle = start.take(HandleType.info(HandleType.vmoUTC, 1)) else {
-      Process.fail("no UTC page to write (its manifest's `clock`)")
+    guard let trap = start.take(HandleType.info(HandleType.clock)) else {
+      Process.fail("nothing to set the clock with (its manifest's `clock`)")
     }
-    let status: String
-    let clock: DeviceClock?
-    #if arch(x86_64)
-      guard let resource = start.take(HandleType.info(HandleType.resource(.ioport))) else {
-        Process.fail("no ioport resource (its manifest's `resource ioport`)")
-      }
-      do throws(Status) {
-        try IOPorts.request(resource, base: 0x70, count: 2)
-      } catch {
-        Process.fail("can't have the CMOS's ports: \(error.rawValue)")
-      }
-      let reading = CMOS.reading()
-      guard let utc = reading.unixNanoseconds, let set = reading.date else { Process.fail("the RTC says nothing a date fits") }
-      do throws(Status) {
-        try UTCPage(pageHandle).publish(utc: utc, error: second)
-      } catch {
-        Process.fail("can't write the UTC page: \(error.rawValue)")
-      }
-      func two(_ v: Int) -> String { v < 10 ? "0\(v)" : "\(v)" }
-      let when = "\(set.year)-\(two(set.month))-\(two(set.day))T\(two(set.hour)):\(two(set.minute)):\(two(set.second))Z"
-      print("time: UTC set from the RTC: \(when)")
-      status = "set from rtc \(when) utc \(utc)\n"
-      clock = nil
-    #else
-      // A devicetree machine's clock is a driver's, at devmgr's dev/rtc0
-      // once devmgr has bound it.
-      let page: UTCPage
-      do throws(Status) { page = try UTCPage(pageHandle) } catch { Process.fail("can't map the UTC page: \(error.rawValue)") }
-      let c = DeviceClock(page, try? Namespace(start))
-      clock = c
-      status = ""
-      // Waited for on a thread of its own: the tree answers meanwhile, so
-      // whatever uses the time service doesn't wait for the clock.
-      _ = try? Thread.spawn {
-        if let set = c.publish(waiting: 20) {
-          print("time: UTC set from \(DeviceClock.path): \(set)")
-        } else {
-          print("time: no clock at \(DeviceClock.path): UTC stays the backstop")
-        }
-      }.release()
-    #endif
+    let clock = MachineClock(trap, try? Namespace(start))
+    // On a thread of its own: the tree answers meanwhile, so whatever uses
+    // this service doesn't wait for a driver.
+    do throws(Status) { _ = try Thread.spawn { clock.awaitDriver(seconds: 20) }.release() } catch {
+      Process.fail("can't start a thread: status \(error.rawValue)")
+    }
     do throws(Status) {
       let dispatcher = try IPCDispatcher()
       let tree = NodeTree(dispatcher: dispatcher)
-      tree.text("status", read: { clock?.status ?? status })
+      tree.text("status", read: { clock.status })
       tree.text("ctl", read: { "" }, write: { (text: String) throws(NodeError) in
-        // `set 2026-11-01T18:04:05Z`: the clock set, and UTC from it.
-        let words = text.utf8.split(whereSeparator: { $0 == 0x20 || $0 == 0x0A }).map { String(decoding: $0, as: UTF8.self) }
-        guard words.count == 2, words[0].utf8.elementsEqual("set".utf8), let clock, clock.set(words[1]) else {
+        // `set 2026-11-01T18:04:05Z`
+        let words = text.utf8.split(whereSeparator: { $0 == 0x20 || $0 == 0x0A })
+        guard words.count == 2, words[0].elementsEqual("set".utf8), clock.set(String(decoding: words[1], as: UTF8.self)) else {
           throw .invalid
         }
       })
       guard let export = start.export() else { Process.fail("no export (its manifest's `export`)") }
       try tree.serve(export)
-      try dispatcher.run()
+      dispatcher.run()
     } catch {
-      Process.fail("can't serve")
+      Process.fail("can't serve: status \(error.rawValue)")
     }
   }
 }
 
-/// A devicetree machine's real-time clock, a driver's `rtc` at devmgr's
-/// dev/rtc0 (`2026-11-01T18:04:05Z`), and the UTC page it sets.
-final class DeviceClock: @unchecked Sendable {
-  static let path = "/mnt/devmgr/dev/rtc0/rtc"
-  let page: UTCPage
+/// The clock every program reads, and the driver's that it is set from: a
+/// file that reads and is written as `2026-11-01T18:04:05Z`.
+final class MachineClock: @unchecked Sendable {
+  static let driver = "/mnt/devmgr/dev/rtc0/rtc"
+  let trap: Handle
   let ns: Namespace?
+  /// Held to set the clock and to say what set it.
   let lock = Lock()
-  var line = "no rtc\n"
+  var line: String
+  /// Set, by a driver or by hand: a driver isn't waited for any more.
+  var isSet = false
 
-  init(_ page: consuming UTCPage, _ ns: Namespace?) {
-    self.page = page
+  init(_ trap: consuming Handle, _ ns: Namespace?) {
+    self.trap = trap
     self.ns = ns
+    line = Clock.hasRealtime ? MachineClock.said("found", Clock.realtime() / 1_000_000_000) : "no clock\n"
   }
 
-  /// UTC published from the clock, waiting up to `seconds` for it: the
-  /// date it gave.
-  func publish(waiting seconds: Int) -> String? {
+  var status: String { lock.withLock { line } }
+
+  static func said(_ how: String, _ seconds: Int64) -> String {
+    "\(how) \(RTC.text(unixSeconds: seconds)) utc \(seconds * 1_000_000_000)\n"
+  }
+
+  /// The clock set from a driver's, which has `seconds` to appear.
+  func awaitDriver(seconds: Int) {
     let deadline = Clock.monotonic() + Int64(seconds) * 1_000_000_000
-    while true {
-      if let text = ns?.readText(DeviceClock.path), let utc = RTC.unixNanoseconds(text: text) {
-        let date = String(decoding: text.utf8.filter { $0 != 0x0A }, as: UTF8.self)
-        page.publish(utc: utc, error: TimeService.second)
-        lock.withLock { line = "set from \(DeviceClock.path) \(date) utc \(utc)\n" }
-        return date
-      }
-      guard Clock.monotonic() < deadline else { return nil }
+    while Clock.monotonic() < deadline {
+      let done = lock.withLock { isSet || setFromDriver() }
+      if done { return }
       sleep(until: Clock.monotonic() + 250_000_000)
     }
   }
 
-  /// The clock set to `date`, then UTC published from it.
+  /// The clock set to `date`, and a driver's first where there is one:
+  /// false for a date that isn't one, or that the driver refuses.
   func set(_ date: String) -> Bool {
-    guard RTC.unixNanoseconds(text: date) != nil, ns?.writeText(DeviceClock.path, date + "\n") == true else { return false }
-    return publish(waiting: 0) != nil
+    guard let utc = RTC.unixNanoseconds(text: date) else { return false }
+    return lock.withLock {
+      guard let ns, (try? ns.open(MachineClock.driver)) != nil else { return step("set by hand", utc) }
+      return ns.writeText(MachineClock.driver, date + "\n") && setFromDriver()
+    }
   }
 
-  var status: String { lock.withLock { line } }
+  private func setFromDriver() -> Bool {
+    guard let text = ns?.readText(MachineClock.driver), let utc = RTC.unixNanoseconds(text: text) else { return false }
+    return step("set from \(MachineClock.driver)", utc)
+  }
+
+  /// `utc`, a whole second, is now.
+  private func step(_ how: String, _ utc: Int64) -> Bool {
+    let seconds = utc / 1_000_000_000
+    do throws(Status) { try Clock.setUTC(trap, seconds: UInt64(seconds), counter: Clock.now()) } catch { return false }
+    line = MachineClock.said(how, seconds)
+    isSet = true
+    print("time: \(how): \(RTC.text(unixSeconds: seconds))")
+    return true
+  }
 }

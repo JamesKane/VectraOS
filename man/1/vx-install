@@ -1,6 +1,6 @@
 page vx-install 1
 summary put a program built here on a node's volume as an app, start it, and replace it by a new build
-src tools/vx/InstallCommand.swift tools/install/lib/Install.swift sdk/tests/install/boot-devloop.sh
+src tools/vx/InstallCommand.swift tools/install/lib/Install.swift kernel-athanor/tools/devloop.sh
 keys install app program volume apps start run arguments replace reinstall developer loop cpu launcher executable manifest
 host
 

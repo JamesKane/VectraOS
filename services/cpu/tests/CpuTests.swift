@@ -120,9 +120,12 @@ final class Session: @unchecked Sendable {
   }
 
   /// Runs a session to its end: what the terminal saw, or why it failed.
-  func run(_ command: String, key: StaticKey? = nil) throws -> String {
-    let ends = try Channel.create()
-    let node = ByteStream.channel(ends.b), terminal = ByteStream.channel(ends.a)
+  func run(_ command: String, key: StaticKey? = nil, over: (node: ByteStream, terminal: ByteStream)? = nil) throws -> String {
+    let node: ByteStream, terminal: ByteStream
+    if let over { (node, terminal) = over } else {
+      let ends = try Channel.create()
+      (node, terminal) = (.channel(ends.b), .channel(ends.a))
+    }
     let s = server!
     _ = try Thread.spawn { s.session(node, from: "test") }.release()
     var m: UInt8 = 100
@@ -180,6 +183,51 @@ func line(_ ns: Namespace) -> String? {
     return nil
   }
   return String(decoding: b, as: UTF8.self)
+}
+
+/// One direction of a connection, which ends on its own, as TCP's do.
+final class OneWay: @unchecked Sendable {
+  let changed = NSCondition()
+  var bytes: [UInt8] = [], ended = false
+
+  func write(_ b: [UInt8]) { changed.withLock { bytes += b; changed.broadcast() } }
+  func end() { changed.withLock { ended = true; changed.broadcast() } }
+  /// At least a byte and at most `max`; none at the end.
+  func read(_ max: Int) -> [UInt8] {
+    changed.withLock {
+      while bytes.isEmpty, !ended { changed.wait() }
+      defer { bytes.removeFirst(min(max, bytes.count)) }
+      return Array(bytes.prefix(max))
+    }
+  }
+}
+
+/// The node says it is done and lets the terminal hang up before it drops the connection, which would reset it with a reply on the way.
+@Test func anEndedSessionIsTheTerminalsToHangUp() throws {
+  let s = try Session { ns, _ in
+    say(ns, "done\n")
+    return ""
+  }
+  let events = Locked<[String]>([]), dropped = DispatchSemaphore(value: 0)
+  let toNode = OneWay(), toTerminal = OneWay()
+  var node = ByteStream(read: { n in toNode.read(n) }, write: { b in toTerminal.write(b) }, close: {
+    events.withLock { $0.append("dropped") }
+    toTerminal.end()
+    toNode.end()
+    dropped.signal()
+  })
+  node.finish = {
+    events.withLock { $0.append("finished") }
+    toTerminal.end()
+  }
+  let terminal = ByteStream(read: { n in toTerminal.read(n) }, write: { b in toNode.write(b) }, close: {
+    events.withLock { $0.append("hung up") }
+    toNode.end()
+  })
+  let shown = try s.run("true", over: (node, terminal))
+  #expect(shown == "done\n")
+  dropped.wait()
+  #expect(events.withLock { $0 } == ["finished", "hung up", "dropped"])
 }
 
 @Test func aSessionRunsWithTheTerminalsConsoleAndFiles() throws {

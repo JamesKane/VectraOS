@@ -1,88 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// The PC's real-time clock (M6g): the MC146818's registers as the CMOS
-// presents them through ports 0x70 (index) and 0x71 (data), and their date
-// as UTC. Status register B says how they're kept: bit 2 binary (else BCD),
-// bit 1 a 24-hour clock (else 12, the hour's bit 7 meaning PM). Register
-// 0x32 holds the century where firmware keeps it (QEMU does; ACPI's FADT
-// names it), else the year is taken as 20YY. The machine's clock is UTC
-// (QEMU's default, `-rtc base=utc`), as Linux assumes unless told.
-
-/// The registers the time service reads.
-public enum RTCRegister {
-  public static let seconds: UInt8 = 0x00
-  public static let minutes: UInt8 = 0x02
-  public static let hours: UInt8 = 0x04
-  public static let day: UInt8 = 0x07
-  public static let month: UInt8 = 0x08
-  public static let year: UInt8 = 0x09
-  /// Bit 7: an update is in progress (the others may be mid-change).
-  public static let statusA: UInt8 = 0x0A
-  public static let statusB: UInt8 = 0x0B
-  public static let century: UInt8 = 0x32
-}
-
-/// One reading of the clock's registers, as they hold them.
-public struct RTCReading: Equatable, Sendable {
-  public var seconds: UInt8
-  public var minutes: UInt8
-  public var hours: UInt8
-  public var day: UInt8
-  public var month: UInt8
-  public var year: UInt8
-  /// Register 0x32, or nil where there's none.
-  public var century: UInt8?
-  public var statusB: UInt8
-
-  public init(seconds: UInt8, minutes: UInt8, hours: UInt8, day: UInt8, month: UInt8, year: UInt8, century: UInt8?,
-              statusB: UInt8)
-  {
-    self.seconds = seconds
-    self.minutes = minutes
-    self.hours = hours
-    self.day = day
-    self.month = month
-    self.year = year
-    self.century = century
-    self.statusB = statusB
-  }
-
-  var binary: Bool { statusB & 0x04 != 0 }
-  var twentyFourHour: Bool { statusB & 0x02 != 0 }
-
-  func value(_ v: UInt8) -> Int? {
-    if binary { return Int(v) }
-    let hi = Int(v >> 4), lo = Int(v & 0x0F)
-    guard hi < 10, lo < 10 else { return nil }
-    return hi * 10 + lo
-  }
-
-  /// The date it says, or nil if a register holds nonsense.
-  public var date: (year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int)? {
-    guard let s = value(seconds), let m = value(minutes), let d = value(day), let mo = value(month),
-      let y = value(year)
-    else { return nil }
-    let pm = !twentyFourHour && hours & 0x80 != 0
-    guard var h = value(hours & 0x7F) else { return nil }
-    if !twentyFourHour {
-      guard (1...12).contains(h) else { return nil }
-      h = h % 12 + (pm ? 12 : 0)
-    }
-    let c = century.flatMap { value($0) } ?? 20
-    guard (0...59).contains(s), (0...59).contains(m), (0...23).contains(h), (1...12).contains(mo), (1...31).contains(d),
-      (0...99).contains(y), (19...99).contains(c)
-    else { return nil }
-    return (c * 100 + y, mo, d, h, m, s)
-  }
-
-  /// The reading as nanoseconds since the Unix epoch, UTC.
-  public var unixNanoseconds: Int64? {
-    guard let t = date, t.day <= RTC.daysIn(month: t.month, year: t.year) else { return nil }
-    let days = RTC.daysFromCivil(year: t.year, month: t.month, day: t.day)
-    let seconds = days * 86_400 + Int64(t.hour * 3600 + t.minute * 60 + t.second)
-    return seconds * 1_000_000_000
-  }
-}
+// Dates of the Gregorian calendar as time since the Unix epoch, UTC, and the
+// text a clock driver gives and takes them in.
 
 public enum RTC {
   /// Days from 1970-01-01 to a proleptic Gregorian date (Howard Hinnant's
@@ -109,7 +28,7 @@ public enum RTC {
 extension RTC {
   /// `2026-11-01T18:04:05Z` (the `Z` optional, a newline after it
   /// ignored) as nanoseconds since the Unix epoch, UTC: how a
-  /// devicetree machine's clock driver gives its date (`rtc`, time(8)).
+  /// clock driver gives its date (`rtc`, time(4)).
   public static func unixNanoseconds(text: String) -> Int64? {
     let b = Array(text.utf8.filter { $0 != 0x0A })
     guard b.count == 19 || b.count == 20 && b[19] == UInt8(ascii: "Z") else { return nil }
@@ -127,5 +46,33 @@ extension RTC {
       y >= 1970, mo >= 1, mo <= 12, d >= 1, d <= daysIn(month: mo, year: y), h < 24, mi < 60, s < 60
     else { return nil }
     return (daysFromCivil(year: y, month: mo, day: d) * 86_400 + Int64(h * 3600 + mi * 60 + s)) * 1_000_000_000
+  }
+
+  /// `seconds` past the epoch as that text.
+  public static func text(unixSeconds seconds: Int64) -> String {
+    // The inverse of `daysFromCivil` (Hinnant's civil_from_days).
+    let days = seconds >= 0 ? seconds / 86_400 : (seconds - 86_399) / 86_400, rest = seconds - days * 86_400
+    let z = days + 719_468, era = (z >= 0 ? z : z - 146_096) / 146_097, doe = z - era * 146_097
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153
+    let day = doy - (153 * mp + 2) / 5 + 1, month = mp < 10 ? mp + 3 : mp - 9
+    let year = yoe + era * 400 + (month <= 2 ? 1 : 0)
+    var out: [UInt8] = []
+    func put(_ v: Int64, _ digits: Int, _ after: UInt8) {
+      var scale: Int64 = 1
+      for _ in 1..<digits { scale *= 10 }
+      while scale > 0 {
+        out.append(0x30 + UInt8(v / scale % 10))
+        scale /= 10
+      }
+      out.append(after)
+    }
+    put(year, 4, 0x2D)
+    put(month, 2, 0x2D)
+    put(day, 2, UInt8(ascii: "T"))
+    put(rest / 3600, 2, 0x3A)
+    put(rest / 60 % 60, 2, 0x3A)
+    put(rest % 60, 2, UInt8(ascii: "Z"))
+    return String(decoding: out, as: UTF8.self)
   }
 }

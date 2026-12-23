@@ -16,7 +16,6 @@ sources are in the tree. Nothing compiles most of them now, so expect calls of C
 
 | Program | Arguments of `croi_user_program(OUT ...)` | Test, manifest, machine |
 |---|---|---|
-| time | `PIE SYS SWIFT services/time/Main.swift services/time/lib/RTC.swift` | TimeTests on the host; launch-test on amd64 (`system/launch/tests/native/manifests/time.manifest`), elsewhere `services/time/time-devmgr.manifest` with a clock driver. It needs a way to publish UTC: the clock every program reads is in the kernel's support page, which nothing writes after boot |
 | send | `PIE SYS IPC SWIFT services/fs/send/Main.swift` | the snapshot part of boot-cpu |
 | display-test | `PIE SYS IPC SWIFT drivers/display/tests/native/Main.swift REPORT` | `drivers/display/tests/native/display-test.manifest`, in the desktop's image |
 | video-soft | `PIE SYS IPC SWIFT drivers/video/soft/Main.swift drivers/video/lib/*.swift` | `drivers/video/soft/video-soft.manifest`; video-test |
@@ -35,7 +34,6 @@ sources are in the tree. Nothing compiles most of them now, so expect calls of C
 | Program | Arguments of `croi_user_program(OUT ...)` | Test, manifest, machine |
 |---|---|---|
 | libhot10k.so | croi_user_library `SYS IPC ONONE SWIFT sdk/examples/minimal/hot/Frame.swift` and 10,000 generated lines (`kernel/CMakeLists.txt`, hot10k), DEFINES HOT_10K | `sdk/tests/hot/boot-reload.sh`, the time of a reload, for the speed pass; hot reload itself is in the launch boot |
-| devloop1, devloop2 | `PIE SYS SWIFT sdk/tests/install/App.swift sdk/tests/install/Version1.swift (or Version2.swift)` | in no image: `vx install` puts them on a node's volume (`sdk/tests/install/boot-devloop.sh`) |
 
 ## The GPU (Venus in QEMU on a Linux host, Mali on the Sky1)
 

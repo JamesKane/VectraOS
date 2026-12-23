@@ -29,6 +29,10 @@ public struct ByteStream: Sendable {
   public let read: @Sendable (Int) throws(GateError) -> [UInt8]
   public let write: @Sendable ([UInt8]) throws(GateError) -> Void
   public let close: @Sendable () -> Void
+  /// Says that no more will be written: what was arrives, then the other
+  /// end's reads end, and it hangs up. nil where that can't be said.
+  /// (`close` drops a conversation at once, whatever is under way.)
+  public var finish: (@Sendable () -> Void)?
 
   public init(read: @escaping @Sendable (Int) throws(GateError) -> [UInt8],
               write: @escaping @Sendable ([UInt8]) throws(GateError) -> Void,
