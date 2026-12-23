@@ -1,7 +1,7 @@
-// amd64 entry for a kernel that runs flat (the Athanor profile, Loader/AthanorProfile.swift): linked at the address it is loaded at,
+// amd64 entry for a kernel that runs flat (Loader/AthanorProfile.swift): linked at the address it is loaded at,
 // entered on firmware's own identity-mapped tables with interrupts off; the kernel loads its own GDT and tables first thing.
 // Assembly because it uses instructions Swift cannot (cli, jmp to an address in a register, in and out). The other functions are
-// one-instruction accessors the profile needs before any driver runs.
+// one-instruction accessors the loader needs before any driver runs.
 
 .section .text.croi_arch, "ax", @progbits
 

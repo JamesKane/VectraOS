@@ -170,6 +170,19 @@ linked; nothing here depends on another machine's notes.
 The build has no rv64 now: Athanor has no kernel for it. What stays in the tree: `cmake/arch/rv64.cmake`, the devicetree code (`lib/fdt`,
 `lib/dtacpi`, `drivers/bus/dt`, `vx dtc`), `firmware/dts`, the K1's drivers (`docs/unported.md`), and tier 1's notes
 (`tools/toolchain/riscv64.md`). `esp-...`, `bootfs-...` and `build/rv64` below are Croi's build, last at commit 8e587ef6.
+The loader's devicetree half stays too (`boot/Loader/Devicetree.swift`, `BoardEeprom.swift`, `Baseline.swift`'s RVA22 check,
+`boot/arch/rv64/enter.S`'s SBI calls), but nothing calls it and the loader has no entry for rv64.
+What it did around them is in commit ac4105b8:
+
+- **Order** (`boot/Loader/Main.swift`, `bootKernel`): `Acpi.chooseDevicetree` while the ESP is open, `Acpi.fromDevicetree` when firmware gives
+  no ACPI tables, then `Baseline.missing(acpi)`, which reads the ISA from the RHCT and so must come after the tables are made. The tree goes
+  to the kernel with the handoff, copied into memory of the loader's, for devmgr to read the devices from.
+- **The boot hart's id:** S-mode can't read its own. Firmware's RISCV_EFI_BOOT_PROTOCOL (`ccd15fec-6f73-4eec-8395-3e69e4b940bf`: a 64-bit
+  revision, then `GetBootHartId(this, UINTN *)`) gives it, before ExitBootServices (`boot/include/efi.h`).
+- **Entering the kernel** (`boot/arch/rv64/enter.S`, `croi_arch_enter_kernel`): `sstatus.SIE` off, `sfence.vma`, satp to Sv39 tables that map
+  the loader where it runs, `sfence.vma`, then `fence.i`, as the kernel's text was written as data. Data caches are coherent with page
+  walks, so nothing is cleaned.
+- **No entropy but firmware's:** Zkr's `seed` traps in S-mode unless M-mode opened it, so without EFI_RNG_PROTOCOL only the counter is left.
 
 - **The kernel's atomics must each be one AMO**, never a checked add's LR/SC loop: on the X60 such a loop starves, and it held CPUs masked for
   seconds. `cmake/CheckAtomicsAreAmos.cmake` failed the build on one; it is in main's history (added by ad06bb85, 2026-10-31).

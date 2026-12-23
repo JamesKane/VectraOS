@@ -1,41 +1,16 @@
-// Boot handoff from the croi loader to the kernel (version 9).
+// What the loader's parts pass each other, and the memory ranges it leaves the kernel.
 //
-// The loader fills one croi_handoff_t and passes its physical address to the
-// kernel entry point. All addresses here are physical. On entry the boot
-// page tables identity-map all RAM and the UART, so the kernel can read the
-// handoff directly; it must copy anything it needs before replacing them.
+// The kernel reads its handoff as 8-byte words (kernel-athanor/kernel/include/handoff.h); its word 12 points at an array
+// of croi_mem_range_t, so that struct and the CROI_MEM_* numbers are an ABI between two separately built images. The UART and
+// the framebuffer are the loader's own records of what firmware described.
 //
-// C because the layout is an ABI between two separately built images.
+// C because the layout is that ABI. Enum constants rather than macros so Swift imports them.
 
 #pragma once
 
 #include <stdint.h>
 
-// Enum constants rather than macros so Swift imports them.
-enum : uint64_t { CROI_HANDOFF_MAGIC = 0x31464f444e414843 };  // "CHANDOF1"
-enum : uint32_t { CROI_HANDOFF_VERSION = 9 };
-
-// KASLR: the loader maps the kernel at a random CROI_KASLR_ALIGN-aligned
-// base in [CROI_KASLR_BASE, CROI_KASLR_BASE + CROI_KASLR_SIZE), the whole
-// image inside, which ends where the link address (CROI_KERNEL_BASE in
-// cmake/arch) begins: an image at its link address wasn't randomized
-// (croi.kaslr=off). Above the kernel's physmap and dynamic ranges
-// (KernelLayout): 48-bit amd64/arm64 use the last 512 GiB top-level slot,
-// rv64 the Sv39 high half's last 64 GiB.
-#if defined(__x86_64__) || defined(__aarch64__)
-enum : uint64_t {
-  CROI_KASLR_BASE = 0xffffff8000000000,
-  CROI_KASLR_SIZE = 0x0000007f80000000,  // up to 0xffffffff80000000
-};
-#elif defined(__riscv)
-enum : uint64_t {
-  CROI_KASLR_BASE = 0xfffffff000000000,
-  CROI_KASLR_SIZE = 0x0000000f80000000,  // up to 0xffffffff80000000
-};
-#endif
-enum : uint64_t { CROI_KASLR_ALIGN = 0x200000 };  // 2 MiB: any segment's alignment
-
-// Physical memory range types.
+// Physical memory range types. The kernel compares the numbers (core/Hardware.swift); 10 and 12 to 14 are not used.
 enum : uint32_t {
   CROI_MEM_FREE = 1,          // usable RAM
   CROI_MEM_RESERVED,          // never touch
@@ -45,13 +20,8 @@ enum : uint32_t {
   CROI_MEM_MMIO,              // device memory described by firmware
   CROI_MEM_PERSISTENT,        // NVDIMM-style persistent memory
   CROI_MEM_UNUSABLE,          // RAM with errors
-  CROI_MEM_KERNEL,            // the kernel image
-  CROI_MEM_HANDOFF,           // this handoff and the boot page tables;
-                              // usable once the kernel is done with them
-  CROI_MEM_BOOTFS,            // the boot filesystem image, until userboot is done with it
-  CROI_MEM_FRAMEBUFFER,       // the boot framebuffer: never cached, never allocated
-  CROI_MEM_CRASHLOG,          // the crash-log region (v8, D191): never allocated, holds the last panic across a reset
-  CROI_MEM_KERNEL_FILE,       // the kernel's ELF as read, kept for a warm boot after a panic (v9, D191); never allocated
+  CROI_MEM_KERNEL = 9,        // the kernel's layout: image, handoff, panic record
+  CROI_MEM_BOOTFS = 11,       // the boot filesystem image
 };
 
 typedef struct {
@@ -95,77 +65,6 @@ typedef struct {
   uint32_t red_mask, green_mask, blue_mask, reserved_mask;  // CROI_PIXEL_BITMASK
 } croi_framebuffer_t;
 
-typedef struct {
-  uint64_t magic;    // CROI_HANDOFF_MAGIC
-  uint32_t version;  // CROI_HANDOFF_VERSION
-  uint32_t size;     // sizeof(croi_handoff_t)
-
-  uint64_t kernel_phys;  // physical base of the loaded kernel image
-  uint64_t kernel_virt;  // virtual address the image is mapped at
-  uint64_t kernel_size;  // bytes, page multiple
-
-  uint64_t acpi_rsdp;         // ACPI 2.0+ RSDP, 0 if none
-  uint64_t efi_system_table;  // for runtime services, 0 if none
-
-  uint64_t memory_map;        // croi_mem_range_t[memory_map_count],
-  uint64_t memory_map_count;  // sorted by base, adjacent same-type merged
-
-  croi_uart_t uart;
-
-  // The boot CPU's hardware ID where the kernel can't read it itself:
-  // the RISC-V hart ID (from RISCV_EFI_BOOT_PROTOCOL). 0 elsewhere.
-  uint64_t boot_hart_id;
-
-  // \croi\bootfs.img, in CROI_MEM_BOOTFS pages; 0/0 if absent.
-  uint64_t bootfs;
-  uint64_t bootfs_size;
-
-  // \croi\cmdline (ASCII, not NUL-terminated), in handoff memory: copy it
-  // before the handoff is reclaimed. 0/0 if absent.
-  uint64_t cmdline;
-  uint64_t cmdline_size;
-
-  croi_framebuffer_t framebuffer;  // format CROI_PIXEL_NONE if there is none
-
-  // The SMBIOS entry point from the UEFI configuration table (SMBIOS 3.x
-  // "_SM3_" preferred, else 2.x "_SM_"), 0 if none.
-  uint64_t smbios;
-
-  // Up to 32 bytes from the firmware's EFI_RNG_PROTOCOL (v5, K11b): a seed
-  // for the kernel's CPRNG. entropy_size 0 if the firmware has none.
-  uint64_t entropy[4];
-  uint64_t entropy_size;
-
-  // The free-running counter (the kernel's clock's: TSC, CNTVCT_EL0,
-  // `time`) as the loader started (v6): what firmware took since the
-  // counter started at power-on (a reset may leave it running, as the
-  // Sky1's does). 0 from a warm boot (D101).
-  uint64_t loader_counter;
-
-  // The devicetree, when the loader made the ACPI tables from it (v7,
-  // D154): a copy of the flattened tree in handoff memory, which the kernel
-  // passes on in the boot data without reading it. 0/0 when firmware gave
-  // ACPI tables, or no tree.
-  uint64_t devicetree;
-  uint64_t devicetree_size;
-
-  // The crash-log region (v8, D191): RAM the loader keeps out of the free
-  // memory (typed CROI_MEM_CRASHLOG in the map) so that the kernel's last
-  // panic is still there when the next boot starts. Where it is comes
-  // from the firmware's memory map, the same on every boot of one machine,
-  // and nothing else says it holds a record: the kernel checks the magic
-  // and the checksum (lib/crashlog). 0/0 if the loader found no place.
-  uint64_t crashlog;
-  uint64_t crashlog_size;
-
-  // The kernel's ELF as the loader read it, in CROI_MEM_KERNEL_FILE pages
-  // (v9, D191): only with croi.panic=warmboot on the command line, the next
-  // kernel's source after a panic. 0/0 otherwise.
-  uint64_t kernel_file;
-  uint64_t kernel_file_size;
-} croi_handoff_t;
-
 static_assert(sizeof(croi_mem_range_t) == 24);
 static_assert(sizeof(croi_uart_t) == 24);
 static_assert(sizeof(croi_framebuffer_t) == 48);
-static_assert(sizeof(croi_handoff_t) == 288);

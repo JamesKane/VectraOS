@@ -10,5 +10,3 @@ set(CROI_ARCH_CFLAGS -mgeneral-regs-only)
 # guarded.
 set(CROI_USER_CFLAGS -march=armv8.2-a+fp16+dotprod+rcpc -mbranch-protection=bti)
 set(CROI_EFI_BOOT_NAME BOOTAA64.EFI)
-# Link address of the kernel image (a PIE; the loader may relocate it).
-set(CROI_KERNEL_BASE 0xffffffff80000000)

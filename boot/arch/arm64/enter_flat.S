@@ -1,10 +1,10 @@
 // arm64 entry for a kernel that runs flat: linked at the address it is loaded at, entered with the MMU and caches
-// off at the exception level firmware used, which it leaves itself (the Athanor profile, Loader/AthanorProfile.swift).
+// off at the exception level firmware used, which it leaves itself (Loader/AthanorProfile.swift).
 // Assembly because it changes the translation regime and reads system registers.
-// The other functions are one-instruction accessors the profile needs: the loader runs before any driver.
+// The other functions are one-instruction accessors the loader needs: it runs before any driver.
 //
 // The sequence in croi_arch_enter_flat is the one of ../Athanor-workspace's boot/stub.c (the board's bring-up),
-// which follows enter.S here.
+// which follows Croi's loader (docs/provenance.md).
 
 // uint64_t croi_arch_mpidr(void)
 .globl croi_arch_mpidr
