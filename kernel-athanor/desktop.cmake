@@ -33,7 +33,7 @@ list(APPEND ATHANOR_DESKTOP_ENTRIES bin/terminal=${_programs}/terminal)
 list(APPEND ATHANOR_DESKTOP_FILES ${_programs}/terminal)
 # The audio service (audio(4)), which programs play through.
 croi_user_program(${_programs}/audio PIE SYS IPC SWIFT ${_repo}/services/audio/Main.swift)
-list(APPEND ATHANOR_DESKTOP_ENTRIES bin/audio=${_programs}/audio)
+list(APPEND ATHANOR_DESKTOP_ENTRIES bin/audio=${_programs}/audio etc/manifests/audio.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/audio)
 list(APPEND ATHANOR_DESKTOP_FILES ${_programs}/audio)
 # vt (vt(1)): an xterm in a terminal window.
 croi_user_module(TerminalCore UNMARKED SWIFT shell/vt/core)

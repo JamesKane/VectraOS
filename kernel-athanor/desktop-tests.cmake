@@ -17,9 +17,9 @@ list(TRANSFORM _desktop_base REPLACE "^etc/manifests/plumber\\.manifest=.*" "etc
 #   athanor_desktop_suite(NAME SOURCE [SECONDS n] [PROGRAMS p...] [MANIFESTS name[=file]...] [ENTRIES entry...])
 # Builds the suite bin/NAME-test from SOURCE and its image, and adds the test athanor-uefi-boot-NAME: the suite passes every check. PROGRAMS are
 # bin/ entries beside the base's; MANIFESTS are files of manifests-test, NAME-test's added; LINES are patterns the console must also show.
-# SECONDS caps the boot, and measures nothing.
+# SECONDS caps the boot, and measures nothing. SOUND: a sound device (check-boot-uefi.sh's ATHANOR_SOUND).
 function(athanor_desktop_suite name source)
-  cmake_parse_arguments(D "" "SECONDS" "PROGRAMS;MANIFESTS;ENTRIES;LINES" ${ARGN})
+  cmake_parse_arguments(D "" "SECONDS;SOUND" "PROGRAMS;MANIFESTS;ENTRIES;LINES" ${ARGN})
   if(NOT D_SECONDS)
     set(D_SECONDS 180)
   endif()
@@ -43,7 +43,7 @@ function(athanor_desktop_suite name source)
     add_test(NAME athanor-uefi-boot-${name}
              COMMAND ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_${upper}_ESP} ${CROI_EDK2_DIR} 4
                      "^${name}-test: passed \\([0-9]+ checks\\)$" ${D_LINES})
-    set_tests_properties(athanor-uefi-boot-${name} PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=${D_SECONDS}")
+    set_tests_properties(athanor-uefi-boot-${name} PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=${D_SECONDS};ATHANOR_SOUND=${D_SOUND}")
   endif()
 endfunction()
 
@@ -61,8 +61,10 @@ athanor_desktop_suite(vt shell/vt/tests/native/Main.swift
   ENTRIES etc/manifests/terminal.manifest=${_repo}/shell/terminal/terminal.manifest)
 athanor_desktop_suite(settings shell/preferences/tests/native/Main.swift MANIFESTS prefs-keyboard prefs-grants inspector about=about-tree)
 athanor_desktop_suite(notices shell/notices/tests/native/Main.swift MANIFESTS notices)
-athanor_desktop_suite(lock services/radharc/tests/lock/Main.swift SECONDS 240 PROGRAMS factotum MANIFESTS factotum=factotum-lock
-  ENTRIES lib/factotum/keys=${_repo}/services/radharc/tests/lock/keys)
+# (The lock's test waits a minute for a lock without input: the audio service's runs beside it.)
+athanor_desktop_suite(lock services/radharc/tests/lock/Main.swift SECONDS 240 SOUND virtio PROGRAMS factotum audio-service-test
+  MANIFESTS factotum=factotum-lock audio-service-test ENTRIES lib/factotum/keys=${_repo}/services/radharc/tests/lock/keys
+  LINES "^audio-service-test: passed \\([0-9]+ checks\\)$")
 set(_man_entries)
 file(GLOB _pages CONFIGURE_DEPENDS ${_repo}/man/[0-9]/*)
 foreach(_page ${_pages})

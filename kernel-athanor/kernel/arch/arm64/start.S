@@ -160,8 +160,8 @@ _start:
     adrp    x5, ras_present
     str     x4, [x5, :lo12:ras_present]
 
-    // MAIR: attr0 = Device-nGnRnE, attr1 = Normal write-back read/write-allocate
-    ldr     x4, =0xff00
+    // MAIR: attr0 = Device-nGnRnE, attr1 = Normal write-back read/write-allocate, attr2 = Normal non-cacheable
+    ldr     x4, =0x44ff00
     msr     mair_el1, x4
     // TCR: 39-bit VA (T0SZ=25), 4 KiB granule, inner-shareable write-back, IPS from the CPU; AS (bit 36), 16-bit ASIDs, where the CPU has them
     mrs     x5, id_aa64mmfr0_el1

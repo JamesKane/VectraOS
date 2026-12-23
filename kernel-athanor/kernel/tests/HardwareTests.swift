@@ -64,9 +64,92 @@ extension Core {
             #expect(Domain.fault(Self.rec, map.r1 + 4096, want: .write))
             let t = try #require(Crucible.translate(Domain.root(Self.rec), map.r1 + 4096))
             #expect(t.pa == device + 2 * 4096)
+            // The kernel keeps off a device's page, there already or not yet: it is no buffer of a call.
+            #expect(t.access.isDevice)
+            let mine = FrameTable.alloc()!
+            for at in [map.r1 + 4096, map.r1] {
+                #expect(!UserMemory.read(Self.rec, at, words: 1, to: mine) && !UserMemory.readBytes(Self.rec, at, count: 3, to: mine))
+                #expect(!UserMemory.write(Self.rec, at, words: 1, from: mine) && !UserMemory.copyOut(Self.rec, at, bytes: 8, to: mine))
+            }
+            FrameTable.free(mine)
             #expect(Self.call(.vmProtect, d, map.r1, 4096, 1).status == .ok)
             #expect(Self.call(.vmUnmap, d, map.r1, 2 * 4096).status == .ok && Domain.mappingCount(Self.rec) == 0)
             #expect(FrameTable.freeFrames + 4 >= free)                                                  // tables only: no object frames were held or freed
+        }
+
+        @Test func aWindowsTypeIsItsOwnAndNoPageHasTwo() throws {
+            let d = Self.setup(authority: Domain.authorityHardware)
+            let lease = Self.call(.lease, 0).r1, device: UInt64 = 0x40_0000_0000
+            #expect(Self.call(.lease, 1, lease, device, 4096, 3).status == .invalid)                      // no such type
+            let combined = Self.call(.lease, 1, lease, device, 4 * 4096, 1).r1
+            #expect(Self.call(.lease, 1, lease, device + 3 * 4096, 2 * 4096, 0).status == .busy)            // one page of it, as another type
+            #expect(Self.call(.lease, 1, lease, device + 4 * 4096, 4096, 0).status == .ok)                  // beside it
+            #expect(Self.call(.lease, 1, lease, device, 4096, 1).status == .ok)                             // the same type
+            let at = Self.call(.vmMap, d, combined, 0, 4096, 0, 3).r1
+            #expect(Domain.fault(Self.rec, at, want: .write))
+            #expect(try #require(Crucible.translate(Domain.root(Self.rec), at)).access == Access(bits: 3 | Access.window(type: 1).bits))
+            #expect(Self.call(.vmProtect, d, at, 4096, 1).status == .ok)                                    // less access, the same type
+            #expect(try #require(Crucible.translate(Domain.root(Self.rec), at)).access == Access(bits: 1 | Access.window(type: 1).bits))
+            #expect(!UserMemory.read(Self.rec, at, words: 1, to: Self.table))
+            #expect(Self.call(.lease, 15, combined).status == .ok && Domain.mappingCount(Self.rec) == 0)
+            #expect(Self.call(.lease, 1, lease, device + 4096, 4096, 2).status == .ok)                      // its pages are free for another type
+        }
+
+        @Test func aWindowIsDividedByItsHolderAndEndsWithItsParts() throws {
+            let d = Self.setup(authority: Domain.authorityHardware)
+            let lease = Self.call(.lease, 0).r1, device: UInt64 = 0x40_0000_0000
+            let whole = Self.call(.lease, 1, lease, device, 4 * 4096).r1
+            let held = Self.call(.capCopy, whole, UInt64(Rights.mapRead.bits | Rights.mapWrite.bits)).r1
+            #expect(Self.call(.lease, 1, held, 0, 4096, 0).status == .noRights)                             // a client's handle: no DESTROY
+            #expect(Self.call(.lease, 1, whole, 3 * 4096, 2 * 4096, 2).status == .invalid)                  // past the parent
+            let part = Self.call(.lease, 1, whole, 4096, 2 * 4096, 2)                                       // Cached, of a Device parent never mapped
+            #expect(part.status == .ok)
+            #expect(Self.call(.vmMap, d, whole, 0, 4096, 0, 3).status == .busy)                              // which is not mapped any more, any page of it
+            let at = Self.call(.vmMap, d, part.r1, 4096, 4096, 0, 3).r1
+            #expect(Domain.fault(Self.rec, at, want: .read))
+            #expect(try #require(Crucible.translate(Domain.root(Self.rec), at)).pa == device + 2 * 4096)     // an offset into the parent
+            #expect(Self.call(.lease, 1, part.r1, 0, 4096, 1).status == .busy)                              // mapped: not to be divided
+            let inner = Self.call(.lease, 1, part.r1, 0, 4096, 2)
+            #expect(inner.status == .ok && Self.call(.vmMap, d, inner.r1, 0, 4096, 0, 1).status == .ok)
+            #expect(Self.call(.lease, 15, whole).status == .ok)
+            #expect(Domain.mappingCount(Self.rec) == 0)                                                    // at any depth
+            #expect(Self.call(.vmMap, d, part.r1, 0, 4096, 0, 1).status == .revoked && Self.call(.vmMap, d, inner.r1, 0, 4096, 0, 1).status == .revoked)
+            #expect(Self.call(.lease, 1, lease, device, 4 * 4096, 1).status == .ok)                         // nothing of them is left
+        }
+
+        @Test func uncachedMemoryIsNeverMappedCachedNorUsedByTheKernel() throws {
+            let d = Self.setup(authority: Domain.authorityHardware)
+            let lease = Self.call(.lease, 0).r1, stream = Self.call(.lease, 5, lease, 0).r1
+            #expect(Self.call(.memCreate, 2, 32, 0, 0, 0, 0).status == .badHandle && Self.call(.memCreate, 2, 32 | 4, 4, 0, stream).status == .invalid)
+            Crucible.dropped = []
+            let m = Self.call(.memCreate, 2, 32, 0, 0, stream)
+            #expect(m.status == .ok && Crucible.dropped.count == 2)                                         // nothing of its zeroing is left in a cache
+            #expect(Self.call(.capInfo, m.r1).r3 == UInt64(2) | UInt64(8) << 60)
+            let at = Self.call(.vmMap, d, m.r1, 0, 2 * 4096, 0, 3).r1
+            #expect(Domain.fault(Self.rec, at, want: .write))
+            let t = try #require(Crucible.translate(Domain.root(Self.rec), at))
+            #expect(t.access.isUncachedMemory && !t.access.isDevice && Crucible.dropped.contains(t.pa))
+            #expect(!UserMemory.write(Self.rec, at, words: 1, from: Self.table) && !UserMemory.read(Self.rec, at + 4096, words: 1, to: Self.table))
+            #expect(Self.call(.vmProtect, d, at, 4096, 1).status == .ok)
+            #expect(try #require(Crucible.translate(Domain.root(Self.rec), at)).access == Access(bits: 1 | Access.uncached.bits))
+            #expect(Self.call(.vmUnmap, d, at, 2 * 4096).status == .ok)
+            Crucible.dropped = []
+            guard case .entry(let e) = CapTable.find(Self.table, Handle(raw: m.r1), kind: .memory, need: Rights(bits: 0)) else { Issue.record("no memory"); return }
+            MemoryObject.destroy(Self.arena(.memory), e.index, generation: e.objectGeneration)
+            #expect(Crucible.dropped.count == 2)                 // nor anything read ahead, for whoever has them next
+        }
+
+        @Test func aLeasesEndTakesItsWindowsPartsToo() {
+            let d = Self.setup(authority: Domain.authorityHardware)
+            let root = Self.call(.lease, 0).r1, lease = Self.call(.lease, 17, root).r1, device: UInt64 = 0x40_0000_0000
+            let whole = Self.call(.lease, 1, lease, device, 4096).r1
+            let part = Self.call(.lease, 1, whole, 0, 4096, 1).r1
+            #expect(Self.call(.vmMap, d, part, 0, 4096, 0, 3).status == .ok)
+            #expect(Self.call(.lease, 9, lease, 1).status == .ok && Domain.mappingCount(Self.rec) == 0)
+            #expect(Self.call(.vmMap, d, part, 0, 4096, 0, 3).status == .revoked)
+            #expect(Self.call(.lease, 1, root, device, 4096, 2).status == .ok)
+            // The slots are free again: their pins went with the severing.
+            for _ in 0..<200 { let w = Self.call(.lease, 1, root, device + 4096, 4096).r1; #expect(Self.call(.lease, 15, w).status == .ok); _ = Self.call(.capClose, w) }
         }
 
         @Test func aLineIsAnInterruptThatBecomesAnEventAndIsHeldUntilAcknowledged() throws {

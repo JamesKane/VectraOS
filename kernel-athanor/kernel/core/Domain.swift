@@ -422,10 +422,10 @@ enum Domain {
         return (.ok, at)
     }
 
-    /// Maps `pages` pages of a window (physical pages from `firstPage`, `objectPages` of them) from page `offset`, as Device memory: present when
+    /// Maps `pages` pages of a window (physical pages from `firstPage`, `objectPages` of them) from page `offset`, with the window's memory type: present when
     /// touched, no object held, no frame counted.
     static func mapDevice(_ rec: UInt64, firstPage: UInt64, objectPages: UInt64, offset: UInt64, pages: UInt64, hint: UInt64,
-                          access: Access, ceiling: Access, lease: UInt64 = 0, window: UInt64 = 0) -> (Status, UInt64) {
+                          access: Access, ceiling: Access, type: UInt64 = 0, lease: UInt64 = 0, window: UInt64 = 0) -> (Status, UInt64) {
         lock(rec); defer { unlock(rec) }
         guard state(rec) < 2 else { return (.revoked, 0) }                  // as `map`
         guard pages > 0, offset <= objectPages, pages <= objectPages - offset, access.bits & ~ceiling.bits == 0, access.bits != 0, !access.isWX else { return (.invalid, 0) }
@@ -439,7 +439,7 @@ enum Domain {
             guard let g = gap(rec, bytes: bytes) else { return (.noMemory, 0) }
             at = g
         }
-        append(rec, Mapping(va: at, pages: pages, access: Access(bits: access.bits | Access.device.bits), ceiling: Access(bits: ceiling.bits | Access.device.bits),
+        append(rec, Mapping(va: at, pages: pages, access: Access(bits: access.bits | Access.window(type: type).bits), ceiling: Access(bits: ceiling.bits | Access.window(type: type).bits),
                             header: 0, offset: firstPage + offset, lease: lease & 0xffff_ffff | window << 32))
         return (.ok, at)
     }
@@ -585,7 +585,7 @@ enum Domain {
             guard a < m.end && b > m.va else { i += 1; continue }
             let lo = max(a, m.va), hi = min(b, m.end)
             var mid = m; mid.va = lo; mid.pages = (hi - lo) / pageBytes; mid.offset = m.offset + (lo - m.va) / pageBytes
-            mid.access = m.access.isDevice ? Access(bits: access.bits | Access.device.bits) : access
+            mid.access = Access(bits: access.bits | m.access.bits & ~7)                        // its memory type stays
             if lo > m.va {
                 var l = m; l.pages = (lo - m.va) / pageBytes
                 store(rec, i, l); if !m.access.isDevice { MemoryObject.hold(m.header) }; append(rec, mid)
@@ -711,7 +711,8 @@ enum Domain {
 
     /// Runs `body` with the physical address of `va`, its page made present first if a touch would. `false`: nothing there allows `want`. Under the
     /// domain's lock, which an unmap and a shrink take before a page's frame can be freed: what `body` reads or writes is the domain's page, not
-    /// one somebody else was given meanwhile. `body` stays inside the page and takes no lock.
+    /// one somebody else was given meanwhile. `body` stays inside the page and takes no lock. A window's page is refused: it is a device's, which
+    /// the kernel would reach by a cached alias, or by an address its direct map does not have. So is uncached RAM's, for the alias.
     static func withPage(_ rec: UInt64, _ va: UInt64, want: Access, _ body: (UInt64) -> Void) -> Bool {
         lock(rec); defer { unlock(rec) }
         guard root(rec) != 0 else { return false }                                              // reaped
@@ -720,7 +721,7 @@ enum Domain {
             guard faultLocked(rec, va & ~(pageBytes - 1), want: want) else { return false }
             t = Crucible.translate(root(rec), va)
         }
-        guard let t, t.access.bits & want.bits == want.bits else { return false }
+        guard let t, t.access.bits & want.bits == want.bits, t.access.isKernels else { return false }
         body(t.pa)
         return true
     }

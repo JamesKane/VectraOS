@@ -3,8 +3,9 @@
 // Free ranges (type 1) and bootfs's (type 11, kept reserved: userboot maps it) have records; the kernel's own (type 9)
 // and every other range have none. The table sits at the start of the largest free range, its own frames reserved.
 //
-// The record is lib/memory's `Frame` (S7 measured it); a frame is named by its physical address, and its link is the next
-// free frame's number (address >> 12; frame 0 means none, so RAM at address 0 is never handed out).
+// The record is lib/memory's `Frame` (S7 measured it); a frame is named by its physical address, and a free one's links are the next free
+// frame's number (address >> 12; frame 0 means none, so RAM at address 0 is never handed out), in its second word, and the one before it in
+// its first, so that a frame leaves the list from anywhere in a step (`take`).
 // This is the single-core form: a free stack, no lock. The per-core magazines and the allocator lock come with the
 // scheduler (design 07 §5.2); the sharer and mapping counts come with the memory objects that own them.
 // Tests: kernel/tests/FrameTableTests.swift. K.43: `alloc` zeroes the frame before it returns it.
@@ -137,7 +138,7 @@ enum FrameTable {
             if poolBase == 0 { pool >>= 1 }
         }
         let poolEnd = poolBase + pool * pageBytes
-        var reserved: UInt64 = 0, free: UInt64 = 0, head: UInt64 = 0
+        var reserved: UInt64 = 0, free: UInt64 = 0, head: UInt64 = 0, headRecord: UInt64 = 0
         var k = ranges
         while k > 0 {
             k -= 1
@@ -157,7 +158,8 @@ enum FrameTable {
                     Crucible.writeWord(a, 0); Crucible.writeWord(a + 8, ContiguousPool.mark)
                 } else {
                     Crucible.writeWord(a, 0); Crucible.writeWord(a + 8, (head & 0xffff_ffff) | UInt64(FrameState.free.rawValue) << 48)
-                    head = pa >> 12; free += 1
+                    if headRecord != 0 { Crucible.writeWord(headRecord, pa >> 12) }
+                    head = pa >> 12; headRecord = a; free += 1
                 }
             }
         }
@@ -200,6 +202,7 @@ enum FrameTable {
         let a = recordAddress(pa)
         let next = Crucible.readWord(a + 8) & 0xffff_ffff
         put(wFreeHead, next); put(wFree, hword(wFree) - 1); put(wAllocated, hword(wAllocated) + 1)
+        if next != 0 { Crucible.writeWord(recordAddress(next << 12), 0) }
         Crucible.writeWord(a, 0); Crucible.writeWord(a + 8, UInt64(FrameState.allocated.rawValue) << 48)
         unlock()
         Crucible.zeroPage(pa)                               // outside the lock: the frame is ours
@@ -208,7 +211,7 @@ enum FrameTable {
 
     /// `n` frames at consecutive addresses, zeroed (an arena is reached by arithmetic, so it needs them): a run of free frames is found in the
     /// records and taken out of the free list, its first frame a multiple of `align` frames (a power of two). `nil` when no run is left. It walks
-    /// the table and the free list: for boot, not for a hot path.
+    /// the table under the lock: for boot, not for a hot path.
     static func allocRun(_ n: UInt64, below limit: UInt64 = ~0, above floor: UInt64 = 0, align: UInt64 = 1) -> UInt64? {
         guard n > 0, align > 0, align & (align - 1) == 0 else { return nil }
         lock()
@@ -229,23 +232,66 @@ enum FrameTable {
             r += 1
         }
         guard lo != 0 else { unlock(); return nil }
-        var removed: UInt64 = 0, prev: UInt64 = 0, cur = hword(wFreeHead)
-        let hiAddr = lo + n * pageBytes
-        while cur != 0, removed < n {
-            let pa = cur << 12, a = recordAddress(pa)
-            let next = Crucible.readWord(a + 8) & 0xffff_ffff
-            if pa >= lo, pa < hiAddr {
-                if prev == 0 { put(wFreeHead, next) } else { let pr = recordAddress(prev << 12); Crucible.writeWord(pr + 8, (Crucible.readWord(pr + 8) & ~0xffff_ffff) | next) }
-                Crucible.writeWord(a, 0); Crucible.writeWord(a + 8, UInt64(FrameState.allocated.rawValue) << 48)
-                removed += 1
-            } else { prev = cur }
-            cur = next
-        }
+        var removed: UInt64 = 0
+        while removed < n { unlink(recordAddress(lo + removed * pageBytes)); removed += 1 }
         put(wFree, hword(wFree) - removed); put(wAllocated, hword(wAllocated) + removed)
         unlock()
         var i: UInt64 = 0
         while i < n { Crucible.zeroPage(lo + i * pageBytes); i += 1 }
         return lo
+    }
+
+    /// Takes a free frame, whose record is at `a`, out of the free list; it is allocated. Under the lock; the counts are the caller's.
+    private static func unlink(_ a: UInt64) {
+        let prev = Crucible.readWord(a), next = Crucible.readWord(a + 8) & 0xffff_ffff
+        if prev == 0 { put(wFreeHead, next) } else { let p = recordAddress(prev << 12); Crucible.writeWord(p + 8, (Crucible.readWord(p + 8) & ~0xffff_ffff) | next) }
+        if next != 0 { Crucible.writeWord(recordAddress(next << 12), prev) }
+        Crucible.writeWord(a, 0); Crucible.writeWord(a + 8, UInt64(FrameState.allocated.rawValue) << 48)
+    }
+
+    /// `n` frames at consecutive addresses in `[from, to)`, zeroed, the first a multiple of `align` bytes (a power of two), for a device that
+    /// reaches no others; `nil` when there is no such run. The search reads the records without the lock, as a hint, so it holds nobody up
+    /// however long the range is; the run is then taken 64 frames a hold, and given back if another core has had one of them meanwhile.
+    static func take(_ n: UInt64, from: UInt64, to: UInt64, align: UInt64) -> UInt64? {
+        guard n > 0, align > 0, align <= 1 << 44, align & (align - 1) == 0 else { return nil }
+        var r: UInt64 = 0
+        while r < hword(wRanges) {
+            let w = firstRange + r * 3, start = hword(w), end = min(to, start + hword(w + 1) * pageBytes)
+            r += 1
+            var first = up(max(from, start))
+            while true {
+                first = (first + align - 1) & ~(align - 1)
+                guard first < end, n <= (end - first) / pageBytes else { break }
+                var k: UInt64 = 0
+                while k < n, Crucible.readWord(recordAddress(first + k * pageBytes) + 8) >> 48 == UInt64(FrameState.free.rawValue) { k += 1 }
+                if k == n, claim(first, n) {
+                    k = 0
+                    while k < n { Crucible.zeroPage(first + k * pageBytes); k += 1 }
+                    return first
+                }
+                first += (min(k, n - 1) + 1) * pageBytes                              // past the frame that is not free
+            }
+        }
+        return nil
+    }
+    private static func claim(_ first: UInt64, _ n: UInt64) -> Bool {
+        var k: UInt64 = 0
+        while k < n {
+            lock()
+            let from = k
+            while k < n, k - from < 64 {
+                let a = recordAddress(first + k * pageBytes)
+                guard Crucible.readWord(a + 8) >> 48 == UInt64(FrameState.free.rawValue) else { break }
+                unlink(a); k += 1
+            }
+            put(wFree, hword(wFree) - (k - from)); put(wAllocated, hword(wAllocated) + (k - from))
+            unlock()
+            if k < n, k - from < 64 {
+                while k > 0 { k -= 1; free(first + k * pageBytes) }
+                return false
+            }
+        }
+        return true
     }
 
     /// Gives an allocated frame back, to the contiguous pool if it is one of its frames. A frame that is not allocated (free, reserved, in a
@@ -258,6 +304,7 @@ enum FrameTable {
         let head = hword(wFreeHead)
         Crucible.writeWord(a, 0)
         Crucible.writeWord(a + 8, (head & 0xffff_ffff) | UInt64(FrameState.free.rawValue) << 48)
+        if head != 0 { Crucible.writeWord(recordAddress(head << 12), pa >> 12) }
         put(wFreeHead, pa >> 12); put(wFree, hword(wFree) + 1); put(wAllocated, hword(wAllocated) - 1)
         return true
     }

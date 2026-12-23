@@ -47,8 +47,12 @@ list(APPEND ATHANOR_PROGRAM_ENTRIES bin/linked-test=${_programs}/linked-test lib
 
 # Sys, IPC and Node on the floor, the whole suite in one program that runs as two services.
 set(_suites ${PROJECT_SOURCE_DIR}/user/test/swift)
-croi_user_program(${_programs}/systest PIE SYS IPC SWIFT ${_suites}/SysTest.swift ${_suites}/Check.swift ${_suites}/SysSuite.swift ${_suites}/ChildSuite.swift)
-list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/systest)
+croi_user_program(${_programs}/systest PIE SYS IPC SWIFT ${_suites}/SysTest.swift ${_suites}/Check.swift ${_suites}/SysSuite.swift ${_suites}/ChildSuite.swift
+  ${_suites}/NodeSuite.swift ${_suites}/IPCSuite.swift ${PROJECT_SOURCE_DIR}/system/ipc/tests/echo/Echo.swift)
+# The bus libraries with the root lease: no devmgr runs in this variant.
+croi_user_program(${_programs}/bustest PIE SYS IPC SWIFT ${_suites}/BusSuite.swift ${_suites}/Check.swift)
+list(APPEND ATHANOR_PROGRAM_FILES ${_programs}/systest ${_programs}/bustest)
+list(APPEND ATHANOR_PROGRAM_ENTRIES bin/bustest=${_programs}/bustest etc/manifests/bus-suite.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/bus-suite)
 list(APPEND ATHANOR_PROGRAM_ENTRIES bin/systest=${_programs}/systest etc/manifests/sys-serve.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/sys-serve
      etc/manifests/sys-suite.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/sys-suite)
 
@@ -60,12 +64,12 @@ file(GLOB _floor_manifests CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/manifests
 athanor_variant(floor ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_FLOOR_ENTRIES}" ${ATHANOR_PROGRAM_FILES} ${_floor_manifests})
 if(ATHANOR_QEMU)
   # What the launcher shares: linked-test's and linkedshare's (which runs twice) code and the two libraries', each object's made once however
-  # many run it, and so systest's, which runs twice; then one object, mapped once, for each other program: floor-hello and floortest with
-  # the builtins, fptest on amd64.
+  # many run it, and so systest's, which runs twice; then one object, mapped once, for each other program: bustest, floor-hello and floortest
+  # with the builtins, fptest on amd64.
   set(_objects 5)
   set(_mapped 11)
   set(_loaded 5)
-  set(_others 0)
+  set(_others 1)
   if(_builtins)
     math(EXPR _others "${_others} + 2")
   endif()
@@ -78,7 +82,8 @@ if(ATHANOR_QEMU)
   set(_shared "${_objects} objects \\([0-9]+ pages\\) mapped ${_mapped} times into ${_loaded} programs")
   set(_floor_lines "^linked-test: passed$" "^athanor: launcher: linked-test ended with 0$"
       "^linkedshare: first passed$" "^athanor: launcher: linked-first ended with 0$"
-      "^swift: sys passed$" "^swift: child passed$" "^athanor: launcher: sys-suite ended with 0$"
+      "^swift: sys passed$" "^swift: node passed$" "^swift: ipc passed$" "^swift: child passed$" "^athanor: launcher: sys-suite ended with 0$"
+      "^swift: bus passed$" "^athanor: launcher: bus-suite ended with 0$"
       "^linkedshare: second passed$" "^athanor: launcher: linked-second ended with 0$"
       "^athanor: launcher: shared: the code of ${_shared}, [1-9][0-9]* read-only pages from the image, [1-9][0-9]* frames spared; sealed$"
       "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
