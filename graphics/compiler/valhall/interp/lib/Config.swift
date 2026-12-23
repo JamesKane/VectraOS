@@ -130,6 +130,8 @@ public enum Fault: Error, Sendable, Equatable {
   /// A `BARRIER` reached by some lanes of a warp only (divergent code), or by only some warps.
   case barrierNotUniform
   case unmapped(address: UInt64)
+  /// A store into a page the shader may only read (`GpuMemory.protect`).
+  case readOnly(address: UInt64)
   case misaligned(address: UInt64)
   case fauOutOfRange(slot: Int)
   case reservedSpecial(page: Int, entry: Int)

@@ -99,7 +99,7 @@ func code(_ s: Status) -> Int32 { Int32(bitPattern: s.rawValue) }
 
   /// Gives it to a window of Radharc's under its id.
   func add(to client: inout RadharcIPC.WindowClient) -> Bool {
-    guard let v = try? vmo.duplicate(Rights.mapRead | Rights.grant), let theirs = try? fence.duplicate() else { return false }
+    guard let v = try? vmo.duplicate(windowImageRights(vmo)), let theirs = try? fence.duplicate() else { return false }
     var memory: Handle?, signal: Handle?
     theirs.take(memory: &memory, signal: &signal)
     guard let m = memory.take(), let s = signal.take(),
@@ -112,6 +112,12 @@ func code(_ s: Status) -> Int32 { Int32(bitPattern: s.rawValue) }
 
   /// Nothing reads it (Radharc went, or never had it).
   func markFree() { if number != 0 { raise(1, to: number) } }
+}
+
+/// What Radharc is given of the memory of a window's image: to map it for reading, no more. Only for memory that no mapping caches, a GPU's,
+/// is it given the right to write too: Radharc's GPU samples that where it lies, and a device is attached to memory only by a handle that may write it.
+public func windowImageRights(_ memory: borrowing Handle) -> Rights {
+  (try? Memory.isUncached(memory)) ?? false ? Rights.mapRead | Rights.mapWrite | Rights.grant : Rights.mapRead | Rights.grant
 }
 
 /// A window's input ring, mapped (its Memory's handle closes with that), and its doorbell.
@@ -937,10 +943,7 @@ extension Loop {
     let timeline = acquire != nil
     _ = consume acquire
     guard !timeline else { throw .system(code(.unsupported)) }
-    // One that no mapping caches is a GPU's, which Radharc's GPU may sample where it lies: a device is attached to memory only by a
-    // handle that may write it.
-    let rights = (try? Memory.isUncached(vmo)) ?? false ? Rights.mapRead | Rights.mapWrite | Rights.grant : Rights.mapRead | Rights.grant
-    guard width > 0, height > 0, stride >= width, let mine = try? vmo.duplicate(rights),
+    guard width > 0, height > 0, stride >= width, let mine = try? vmo.duplicate(windowImageRights(vmo)),
       let fence = try? Counter.create()
     else { throw .system(-1) }
     let image = w.nextImage

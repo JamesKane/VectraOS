@@ -140,9 +140,11 @@ public final class FakeTransport: MaliTransport {
     rangeCalls.append(("dummy", address, size))
   }
 
-  /// Where the buffer that follows every range is mapped (`bindTail`).
-  public var tails: [(address: UInt64, size: Int)] = []
-  public func bindTail(vm: UInt32, buffer: any MaliBuffer, size: Int, address: UInt64) throws(GPUError) { tails.append((address, size)) }
+  /// What is mapped read-only (`bindReadOnly`): the zeros around every range, and other processes' images that are only read.
+  public var readOnly: [(address: UInt64, buffer: FakeBuffer, size: Int)] = []
+  public func bindReadOnly(vm: UInt32, buffer: any MaliBuffer, size: Int, address: UInt64) throws(GPUError) {
+    readOnly.append((address, buffer as! FakeBuffer, size))
+  }
 
   /// Whether another process's memory can be imported; any handle then names some.
   public var imports = false
@@ -157,7 +159,7 @@ public final class FakeTransport: MaliTransport {
     var at = address
     let end = address + UInt64(size)
     let all = bound.map { ($0.address, $0.address + UInt64($0.buffer.size)) }
-      + (writing ? [] : tails.map { ($0.address, $0.address + UInt64($0.size)) }) + ranges.map { ($0.address, $0.address + UInt64($0.size)) }
+      + (writing ? [] : readOnly.map { ($0.address, $0.address + UInt64($0.size)) }) + ranges.map { ($0.address, $0.address + UInt64($0.size)) }
     while at < end {
       guard let next = all.first(where: { $0.0 <= at && at < $0.1 })?.1 else { return false }
       at = next
@@ -166,8 +168,8 @@ public final class FakeTransport: MaliTransport {
   }
 
   public func unbind(vm: UInt32, address: UInt64, size: Int) {
-    tails.removeAll { $0.address >= address && $0.address < address + UInt64(size) }
-    bound.removeAll { $0.address == address }
+    readOnly.removeAll { $0.address >= address && $0.address < address + UInt64(size) }
+    bound.removeAll { $0.address >= address && $0.address < address + UInt64(size) }
     if ranges.contains(where: { $0.address < address + UInt64(size) && address < $0.address + UInt64($0.size) }) {
       cut(address, size)
       rangeCalls.append(("unmap", address, size))
