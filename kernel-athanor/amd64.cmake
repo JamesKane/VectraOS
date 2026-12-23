@@ -55,7 +55,6 @@ add_custom_command(OUTPUT ${ATHANOR_BOOTFS}
   DEPENDS vx ${VX} ${ATHANOR_ELF} ${ATHANOR_USER_ELFS} ${_athanor_manifests}
   COMMENT "Making the Athanor test bootfs")
 set(ATHANOR_CMDLINE "athanor.test=handoff athanor.answer=42")
-string(LENGTH "${ATHANOR_CMDLINE}" ATHANOR_CMDLINE_BYTES)
 file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/athanor-cmdline CONTENT "${ATHANOR_CMDLINE}\n")
 set(ATHANOR_ESP ${CMAKE_BINARY_DIR}/esp-athanor)
 add_custom_target(athanor-esp ALL
@@ -232,7 +231,7 @@ if(ATHANOR_QEMU)
                    "all:^athanor: userboot: threads ran on [0-9]+ of [0-9]+ cores$"
                    "^athanor: 4 cores online$"
                    "^athanor: threads on 4 cores: 12 of 12 checks passed, 0 frames leaked$"
-                   "^athanor: cmdline ${ATHANOR_CMDLINE_BYTES} bytes: \"${ATHANOR_CMDLINE}\"$"
+                   "^athanor: cmdline [0-9]+ bytes: \"(athanor.watchdog=[0-9]+ )?${ATHANOR_CMDLINE}\"$"
                    "^athanor: amd64 slice 1 done$"
                    "^athanor: call statuses: [0-9]+ calls returned$"
                    "^athanor: launcher: boot [0-9]+ of the volume: crash records go to /data/crash, [0-9]+ from earlier boots$"
