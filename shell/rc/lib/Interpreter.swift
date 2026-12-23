@@ -1064,7 +1064,8 @@ public final class Rc {
       while true {
         // An empty condition is true (9front's Xsettrue); a failing one's
         // status is the loop's.
-        if condition == .empty { setStatus("") } else { try conditionally { try execute(condition, fds) } }
+        // (By its case: Embedded Swift's == says any condition is .empty.)
+        if case .empty = condition { setStatus("") } else { try conditionally { try execute(condition, fds) } }
         guard ok() else { break }
         try execute(body, fds)
       }
