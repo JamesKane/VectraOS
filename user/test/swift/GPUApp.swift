@@ -15,15 +15,17 @@ struct GPUApp {
         let gpu = BoardGPU(ns, name: "gpuapp")
         for i in stride(from: 0, to: args.count, by: 2) {
             guard let seconds = Int64(args[i + 1]) else { Process.fail("no number of seconds: " + args[i + 1]) }
-            if i > 0 { desktop(gpu) }
+            desktop(gpu)
             if gpu.booted || gpu.host.isEmpty { run(gpu, args[i], seconds) } else { gpu.say("the firmware did not boot: " + args[i] + " is not started") }
         }
         gpu.end()
     }
 
-    /// Says whether the services a desktop to be used needs are running, waiting up to 30 s for them.
+    /// Before each app: says whether the services a desktop to be used needs are running, waiting up to 30 s for them, so that none opens its first window
+    /// while an app counts Radharc's. An image without them has no desktop to wait for.
     static func desktop(_ gpu: BoardGPU) {
         let wanted = ["deskbar", "terminal", "notices"]
+        if !wanted.contains(where: { !BoardGPU.starts(state(gpu.ns, $0), "not in ") }) { return }
         let deadline = Clock.monotonic() + 30_000_000_000
         while true {
             var missing = ""
