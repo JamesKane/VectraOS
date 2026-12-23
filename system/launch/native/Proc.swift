@@ -112,12 +112,23 @@ extension Launcher {
                 let live = (try? Domain.info(p.instance.domain))?.state == 0
                 return ProcStatus(name: p.name, state: live ? "Running" : "Moribund", userMilliseconds: 0, realMilliseconds: 0, memoryKiB: 0)
             },
-            kill: { [self] number in program(number)?.instance.kill() ?? false },
+            kill: { [self] number in
+                guard let p = program(number), !holdsRoot(p.instance) else { return false }
+                return p.instance.kill()
+            },
             post: { [self] (number: UInt64, note: String) throws(NodeError) in
                 // The one note the kernel can deliver: nothing takes another to a program from outside.
                 guard NodeIPC.same(note, "kill") else { throw .unsupported }
-                guard let p = program(number), p.instance.kill() else { throw .notFound }
+                guard let p = program(number) else { throw .notFound }
+                guard !holdsRoot(p.instance) else { throw .denied }                    // as the launcher's own `kill` refuses it
+                guard p.instance.kill() else { throw .notFound }
             })
+    }
+
+    /// Whether `instance` is the service's that holds the hardware.
+    func holdsRoot(_ instance: Instance) -> Bool {
+        for s in locked({ services }) where holdsRoot(s) { return s.place.running.withLock { $0 === instance } }
+        return false
     }
 
     func program(_ number: UInt64) -> (name: String, instance: Instance)? {

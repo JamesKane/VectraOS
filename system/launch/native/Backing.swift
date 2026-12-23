@@ -519,13 +519,28 @@ extension Launcher {
     if let devices = backing.devices, !devices.end(g) { note("\(s.manifest.service): its devices' lease did not clear") }
   }
 
-  /// Ends every service, the last started first, and takes back its devices.
-  func killAll() {
+  /// Whether `s` was given the root lease, and so the machine's devices with
+  /// all the memory they use: its end frees that memory under them.
+  func holdsRoot(_ s: Service) -> Bool { s.place.hadRoot }
+
+  /// Restarts the machine now, telling nobody: firmware's reset, which stops
+  /// the devices too. Returns only if that is refused, or there is no Trap for it.
+  func resetMachine(_ why: String) {
+    note(why + ": resetting the machine, which stops its devices")
+    guard let trapped = try? backing.trap(Traps.reset) else { return note("no trap to reset it with") }
+    let r = sys(Call.lease, 13, trapped, 1)
+    note("firmware refused the reset (status \(r.status))")
+  }
+
+  /// Ends every service, the last started first, and takes back its devices;
+  /// but for the one that holds the hardware, where the machine is to go
+  /// down with it (`sparingRoot`).
+  func killAll(sparingRoot: Bool = false) {
     let all = locked { () -> [Service] in
       stopping = true
       return services.reversed()
     }
-    for s in all {
+    for s in all where !(sparingRoot && holdsRoot(s)) {
       let made = locked { s.instance }
       made?.kill()
       if made != nil { release(s) }

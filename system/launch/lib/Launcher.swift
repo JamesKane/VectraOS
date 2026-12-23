@@ -664,6 +664,10 @@ public final class Launcher: @unchecked Sendable {
   /// that didn't come to be ready is not left running. Its end is the
   /// supervisor's, as any.
   func killInstance(_ s: Service, _ instance: Int) {
+    if holdsRoot(s) {
+      if locked({ !stopping && s.instances == instance && s.instance != nil }) { resetMachine("\(s.manifest.service) didn't come to be ready") }
+      return
+    }
     locked {
       if s.instances == instance { s.instance?.kill() }
     }
@@ -954,6 +958,12 @@ public final class Launcher: @unchecked Sendable {
   func ended(_ s: Service, instance: Int) {
     var code: Int64 = -1
     var storm = false, last = false
+    // Its devices still use the memory that has just come free, and only a
+    // reset stops them now: nothing is waited for. (An `until` service's end
+    // is the launch's; as the launcher stops, `stop` or a power-off sees to it.)
+    if holdsRoot(s), s.manifest.untilLine == 0, locked({ !stopping && s.instances == instance && s.instance != nil }) {
+      resetMachine("\(s.manifest.service) ended")
+    }
     // Before anything can start another: what this one was handed comes back.
     if locked({ s.instances == instance && s.instance != nil }) { release(s) }
     let restart = locked { () -> Bool? in
@@ -1182,7 +1192,10 @@ public final class Launcher: @unchecked Sendable {
 
   /// Kills a running service's program, as a crash would end it: its
   /// manifest's restart policy decides what happens next.
+  /// The one that holds the hardware is refused: its devices would go on
+  /// with memory that is nobody's.
   public func kill(_ service: String) throws(LaunchError) {
+    try refuseRoot(service, "kill")
     let killed = locked { () -> Bool in
       guard let s = services.first(where: { NodeIPC.same($0.manifest.service, service) && !$0.removed }) else { return false }
       return s.instance?.kill() ?? false
@@ -1324,7 +1337,9 @@ public final class Launcher: @unchecked Sendable {
   /// Starts a service again whatever its restart policy says, from a
   /// pushed build if there is one: a running one is killed first; one
   /// that has ended, or failed, starts now. Not counted against it.
+  /// Refused as `kill` is.
   public func restart(_ service: String) throws(LaunchError) {
+    try refuseRoot(service, "restart")
     let queued = try locked { () throws(LaunchError) -> Int? in
       guard let s = services.first(where: { NodeIPC.same($0.manifest.service, service) && !$0.removed }) else {
         throw LaunchError("no service '\(service)'")
@@ -1338,6 +1353,13 @@ public final class Launcher: @unchecked Sendable {
     }
     // Not running: the supervisor starts it, a start as `start` asks.
     if let index = queued { supervisor.post(UInt64(index + 1)) }
+  }
+
+  /// Refuses to end the service that holds the hardware by a command.
+  func refuseRoot(_ service: String, _ what: String) throws(LaunchError) {
+    guard let s = self.service(service), holdsRoot(s) else { return }
+    log?("\(service): \(what) refused: it holds the hardware; reboot instead")
+    throw LaunchError("'\(service)' holds the hardware: reboot instead", kind: .denied)
   }
 
   /// How long `stop` waits to see every service end.
@@ -1376,7 +1398,10 @@ public final class Launcher: @unchecked Sendable {
   /// each on a thread of its own, waited for `shutdownPatience` at most.
   public func stop() {
     locked { stopping = true }
-    announceShutdown()
+    for name in announceShutdown() {
+      // Its devices aren't quiet: its end would free memory they use.
+      if let s = service(name), holdsRoot(s) { resetMachine("\(name) didn't take its shutdown line") }
+    }
     stopMachineTree()
     if let statusNode { tree.remove(statusNode) }
     statusNode = nil
