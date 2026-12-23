@@ -86,6 +86,40 @@ extension Core {
             _ = sleeps
         }
 
+        /// A source that ends on one core as the other takes its last event: the event comes, then the end, once, and the registration is free after it
+        /// (one freed while its end was still queued would be in both of the set's lists).
+        @Test func aSourceEndsWhileItsEventIsTaken() throws {
+            let w = IpcTests.world()
+            let set = Self.create(w)
+            guard case .entry(let se) = CapTable.find(Domain.capTable(w.dom), Handle(raw: set), kind: .waitSet, need: Rights(bits: 0)) else { Issue.record("handle"); return }
+            let setRec = Arena.data(Kernel.arena(.waitSet), se.index), spin = Cores.meet + 72
+            var rounds = 0, bad = 0
+            func drain() -> [UInt64] {                                                              // each event: its bits, and 1 << 32 for an end
+                guard case .result(let st, let n, _, _, _) = WaitSets.wait(set: setRec, buffer: w.base + 0x800, capacity: 8, deadline: 1, me: w.client, core: 1), st == .ok else { return [] }
+                return Self.events(w, Int(n)).map { $0[1] | ($0[2] >> 32) << 32 }
+            }
+            while rounds < 1000, bad == 0 {
+                let s = Self.signal(w)
+                #expect(Self.watch(w, set, s, 1, 5) == 0)
+                guard case .entry(let e) = CapTable.find(Domain.capTable(w.dom), Handle(raw: s), kind: .signal, need: Rights(bits: 0)) else { bad += 1; break }
+                Signals.raise(Arena.data(Kernel.arena(.signal), e.index), 1)
+                Cores.touchFreeFrames()
+                nonisolated(unsafe) var first: [UInt64] = []
+                Cores.two { k in
+                    if k == 1 { unsafe first = drain(); return }
+                    var n = 0
+                    while n < rounds % 40 { Cores.count(spin); n += 1 }
+                    Arena.destroy(Kernel.arena(.signal), e.index, generation: e.objectGeneration)
+                }
+                let all = unsafe first + drain() + drain()
+                if all != [1, 1 << 32], all != [1 | 1 << 32] { Issue.record("round \(rounds): \(all)"); bad += 1 }
+                if WaitSets.registrations(setRec) != 0 { bad += 1 }
+                _ = CapTable.close(Domain.capTable(w.dom), Handle(raw: s))
+                rounds += 1
+            }
+            #expect(bad == 0 && rounds == 1000)
+        }
+
         @Test func anEndpointIsReadableWhenACallIsQueued() throws {
             let w = IpcTests.world()
             let set = Self.create(w)
