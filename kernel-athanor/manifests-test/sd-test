@@ -1,0 +1,6 @@
+# QEMU's SD card and eMMC, each in an SD host controller (drivers/block/sdhci/tests/native/Main.swift).
+service sd-test
+program sd-test
+use devmgr
+mount /dev devmgr/dev
+until

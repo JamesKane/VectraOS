@@ -24,8 +24,8 @@ file(GLOB _virtio_snd CONFIGURE_DEPENDS ${_repo}/drivers/audio/virtio-snd/lib/*.
 file(GLOB _hda CONFIGURE_DEPENDS ${_repo}/drivers/audio/hda/lib/*.swift)
 croi_user_program(${_programs}/virtio-snd PIE SYS IPC SWIFT ${_repo}/drivers/audio/virtio-snd/Main.swift ${_virtio_snd})
 croi_user_program(${_programs}/hda PIE SYS IPC SWIFT ${_repo}/drivers/audio/hda/Main.swift ${_hda})
-# The CIX Sky1's: its SCMI agent, and what resets and clocks its devices.
-foreach(_d power/scmi clock/sky1-reset clock/sky1-audss)
+# SD host controllers; and the CIX Sky1's: its SCMI agent, and what resets and clocks its devices.
+foreach(_d block/sdhci power/scmi clock/sky1-reset clock/sky1-audss)
   get_filename_component(_n ${_d} NAME)
   file(GLOB _lib CONFIGURE_DEPENDS ${_repo}/drivers/${_d}/lib/*.swift)
   croi_user_program(${_programs}/${_n} PIE SYS IPC SWIFT ${_repo}/drivers/${_d}/Main.swift ${_lib})
@@ -34,7 +34,7 @@ croi_user_program(${_programs}/kbdfs PIE SYS IPC SWIFT ${_repo}/services/kbdfs/M
 croi_user_program(${_programs}/power PIE SYS IPC SWIFT ${_repo}/services/power/Main.swift ${_repo}/services/power/lib/Power.swift)
 croi_user_program(${_programs}/mouse PIE SYS IPC SWIFT ${_repo}/services/mouse/Main.swift)
 
-set(_records block/virtio-blk block/nvme input/virtio-input serial/virtio-console net/virtio-net net/rge audio/virtio-snd audio/hda power/scmi clock/sky1-reset clock/sky1-audss)
+set(_records block/virtio-blk block/nvme block/sdhci input/virtio-input serial/virtio-console net/virtio-net net/rge audio/virtio-snd audio/hda power/scmi clock/sky1-reset clock/sky1-audss)
 set(_drivers_index ${CMAKE_BINARY_DIR}/athanor-drivers)
 set(_record_files)
 foreach(_r ${_records})
@@ -49,7 +49,7 @@ set(ATHANOR_DEVICE_ENTRIES etc/drivers=${_drivers_index} etc/manifests/devmgr.ma
     etc/manifests/kbdfs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/kbdfs etc/manifests/mouse.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/mouse
     etc/manifests/power.manifest=${_repo}/services/power/power.manifest)
 set(ATHANOR_DEVICE_FILES ${_drivers_index})
-foreach(_p devmgr virtio-blk nvme virtio-input virtio-console virtio-net rge virtio-snd hda scmi sky1-reset sky1-audss kbdfs mouse power)
+foreach(_p devmgr virtio-blk nvme sdhci virtio-input virtio-console virtio-net rge virtio-snd hda scmi sky1-reset sky1-audss kbdfs mouse power)
   list(APPEND ATHANOR_DEVICE_ENTRIES bin/${_p}=${_programs}/${_p})
   list(APPEND ATHANOR_DEVICE_FILES ${_programs}/${_p})
 endforeach()

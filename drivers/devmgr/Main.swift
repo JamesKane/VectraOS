@@ -102,7 +102,7 @@ final class Findings: @unchecked Sendable {
         }
         var dma = "-"
         if let driver = e.driver {
-          dma = e.function != nil ? "passthrough: no IOMMU covers it" : StreamReach.of(driver).note
+          dma = e.function != nil ? "passthrough: no IOMMU covers it" + (driver.addressBits < 52 ? ", below 0x" + String(UInt64(1) << driver.addressBits, radix: 16) : "") : StreamReach.of(driver).note
           if let service = e.service, let n = kept?(service), n > 0 { dma += ", \(n) ended hosts' memory kept" }
         }
         out += " " + (e.service ?? "-") + " " + state + " dma " + dma + "\n"
@@ -137,7 +137,7 @@ final class HostBroker: DeviceBroker, @unchecked Sendable {
   let routes: [InterruptRoute]
   /// The bus `_PRT`'s routes are of.
   let rootBus: UInt64
-  var devices: [(service: String, function: PCIFunction)] = []
+  var devices: [(service: String, function: PCIFunction, dmaBits: UInt32)] = []
   /// The platform devices, by their hosts' services.
   var platform: [(service: String, device: Device.ACPIDevice, driver: DriverManifest)] = []
   var out: [(id: UInt64, grant: DeviceGrant)] = []
@@ -169,7 +169,7 @@ final class HostBroker: DeviceBroker, @unchecked Sendable {
   override func grant(_ service: String, root: Bool, to domain: borrowing Handle,
                       into block: inout StartupBuilder) throws(Status) -> DeviceGranted? {
     for d in devices where same(d.service, service) {
-      let g = try bus.grant(functions: [d.function], route: { self.route($0) }, to: domain.raw, into: &block)
+      let g = try bus.grant(functions: [d.function], route: { self.route($0) }, dmaBits: d.dmaBits, to: domain.raw, into: &block)
       last += 1
       out.append((last, g))
       return DeviceGranted(id: last)
@@ -326,7 +326,7 @@ final class Answers: @unchecked Sendable {
     let broker = HostBroker(bus, routes: acpi.routes)
     for e in entries {
       guard let service = e.service, let driver = e.driver else { continue }
-      if let f = e.function { broker.devices.append((service, f)) } else if let d = e.device.acpi { broker.platform.append((service, d, driver)) }
+      if let f = e.function { broker.devices.append((service, f, driver.addressBits)) } else if let d = e.device.acpi { broker.platform.append((service, d, driver)) }
     }
     findings.lock.withLock { findings.kept = { service in broker.kept.withLock { $0.count(service) } } }
     let launcher: Launcher
