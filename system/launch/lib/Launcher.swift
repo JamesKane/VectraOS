@@ -670,7 +670,7 @@ public final class Launcher: @unchecked Sendable {
       }
       for (tree, name, subpath) in locked({ s.mountedBy }) {
         do throws(NodeIPC.NodeClient.Failure) {
-          tree.mount(name, try export.open(subpath), removeWhenGone: false)
+          try point(tree, name, at: subpath, of: s, export)
         } catch {
           // A path its new build dropped isn't the instance's fault.
           if case .transport = error { throw notReady("stopped answering on its export") }
@@ -719,9 +719,8 @@ public final class Launcher: @unchecked Sendable {
       let name = "\(i)"
       // Why an open failed (timed out, not found...) goes in the error.
       if forwarders.node(name) == nil {
-        let channel: Handle
         do throws(NodeIPC.NodeClient.Failure) {
-          channel = try export.open(g.subpath)
+          try point(forwarders, name, at: g.subpath, of: target, export)
         } catch {
           if g.optional {
             note("\(m.service): \(g.path) left out, \(what): \(NamespaceError(error).text)")
@@ -729,7 +728,6 @@ public final class Launcher: @unchecked Sendable {
           }
           throw m.error(g.line, what + ": " + NamespaceError(error).text)
         }
-        forwarders.mount(name, channel, removeWhenGone: false)
         locked { target.mountedBy.append((forwarders, name, g.subpath)) }
       }
       guard let node = forwarders.node(name), let forwarder = try? served(forwarders, at: node) else {
@@ -1207,6 +1205,9 @@ public final class Launcher: @unchecked Sendable {
     defer { installing.unlock() }
     let m = try Manifest(file: "apps/\(name)/manifest", text: text)
     if let problem = m.volumeProblem(app: name, granted: granted) { throw problem }
+    if m.hotLine != 0, let volume, volume.hot == nil {
+      throw LaunchError("\(m.file):\(m.hotLine): 'hot': this system doesn't hot reload the volume's apps", kind: .denied)
+    }
     // The services there are now: not those a boot has yet to start, and
     // never another app on the volume that isn't installed.
     try m.checkUses { n in self.locked { self.services.first { !$0.removed && NodeIPC.same($0.manifest.service, n) }?.manifest } }

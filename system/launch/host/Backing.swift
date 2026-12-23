@@ -286,6 +286,11 @@ extension Launcher {
   /// forwarder it reconnects through.
   func mount(_ g: Manifest.Grant, of export: Export, through forwarder: consuming Handle,
              into startup: Startup) throws(NodeIPC.NodeClient.Failure) {
+    if isLocked(export, g.subpath) {
+      // A channel below it can't be opened yet: the forwarder waits for one.
+      startup.mount(forwarder, at: g.path, g.placement, create: g.create)
+      return
+    }
     startup.mount(try export.open(g.subpath), at: g.path, g.placement, create: g.create, reconnect: forwarder)
   }
 

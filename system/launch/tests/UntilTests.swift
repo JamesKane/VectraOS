@@ -109,3 +109,55 @@ let absent = ProgramEntry { _ in Process.exit(code: 3) }
   #expect(eventually { lines.withLock { $0.contains("a left failed: exited 3, 5 restarts within 30 seconds") } }, "\(l.status)")
   #expect(l.status.hasPrefix("a failed (restarted 5 times in 30 s) restarts 5"), "\(l.status)")
 }
+
+/// A service that answers with its `store` locked: `ctl`'s `unlock` serves it, and `exit 0` ends the service.
+let lockedStore = ProgramEntry { start in
+  do throws(Status) {
+    let dispatcher = try IPCDispatcher()
+    let store = NodeTree(dispatcher: dispatcher)
+    store.text("word", read: { "open\n" })
+    let ends = try Channel.create()
+    let raw = ends.b.release()
+    let unlocked = Locked(false)
+    let tree = NodeTree(dispatcher: dispatcher)
+    tree.text("status", read: { unlocked.withLock { $0 } ? "store ready\n" : "store locked\n" })
+    tree.text("ctl", read: { "" }, write: { (line: String) throws(NodeError) in
+      if line.hasPrefix("exit") { Process.exit(code: 0) }
+      guard line.hasPrefix("unlock") else { throw .invalid }
+      unlocked.withLock { $0 = true }
+      try? store.serve(Handle(raw: raw))
+    })
+    tree.mount("store", ends.a, removeWhenGone: false)
+    guard let export = start.export() else { Process.exit(code: 96) }
+    try tree.serve(export)
+    try dispatcher.run()
+  } catch { Process.exit(code: 97) }
+  Process.exit(code: 95)
+}
+
+/// Reads its /store/word, which waits while the store is locked; 0 if it reads as it should.
+let storeReader = ProgramEntry { start in
+  guard let ns = try? Namespace(start) else { Process.exit(code: 98) }
+  Process.exit(code: ns.readText("/store/word") == "open\n" ? 0 : 1)
+}
+
+/// A mount of a part of a service that is locked holds up neither the launch nor its own service's start: it
+/// waits at its first use, and is served once the part is.
+@Test func aLockedMountWaitsAtItsFirstUse() throws {
+  let l = try Launcher(programs: programs + [("store", lockedStore), ("reader", storeReader)], rootJob: try Job.root())
+  defer { l.stop() }
+  let opened = Locked(false)
+  try l.start([("s.m", "service s\nprogram store\nexport\n"), ("r.m", "service r\nprogram reader\nmount /store s/store\n"),
+               ("b.m", "service b\nprogram tree\nexport\n")])
+  l.whenOpen("s", "store") { opened.withLock { $0 = true } }
+  #expect(l.state(of: "b") == "running")
+  #expect(l.state(of: "r") == "running")
+  #expect(!opened.withLock { $0 })
+  var s = try l.open("s")
+  try s.write("ctl", offset: 0, Array("unlock\n".utf8))
+  #expect(waitFor(l, "r exited 0 restarts 0"))
+  #expect(eventually { opened.withLock { $0 } })
+  // From here on the mount goes straight to the store.
+  try l.restart("r")
+  #expect(waitFor(l, "r exited 0 restarts 1"))
+}

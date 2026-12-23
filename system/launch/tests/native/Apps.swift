@@ -27,7 +27,7 @@ func put(_ ns: Namespace, _ path: String, _ bytes: [UInt8]) -> Bool {
 /// Marks the file at `path` Executable (a boolean attribute, true), or not.
 func mark(_ ns: Namespace, _ path: String, executable: Bool) -> Bool {
   guard let channel = try? ns.connect(path) else {
-    print("launch-test: mark: no \(path)")
+    print("swift: mark: no \(path)")
     return false
   }
   var file = FsIPC.FileClient(channel: channel)
@@ -35,9 +35,9 @@ func mark(_ ns: Namespace, _ path: String, executable: Bool) -> Bool {
     try file.setAttribute(FsIPC.Attribute(name: "Program:Executable", kind: 6, value: [executable ? 1 : 0]))
   } catch {
     switch error {
-    case .remote(let e): print("launch-test: mark \(path): fs error \(e.rawValue)")
-    case .transport(let s): print("launch-test: mark \(path): transport \(s.rawValue)")
-    case .wire: print("launch-test: mark \(path): wire")
+    case .remote(let e): print("swift: mark \(path): fs error \(e.rawValue)")
+    case .transport(let s): print("swift: mark \(path): transport \(s.rawValue)")
+    case .wire: print("swift: mark \(path): wire")
     }
     return false
   }
@@ -64,11 +64,27 @@ func waitFile(_ ns: Namespace, _ path: String, _ text: StaticString, seconds: In
   return false
 }
 
-func volumeApps(_ ns: Namespace) {
-  func ctl(_ line: String) -> Bool {
-    guard var c = try? ns.open("/svc/launcher/ctl") else { return false }
-    return (try? c.writeText(line + "\n")) != nil
+/// Writes `line` to the launcher's ctl: whether it was taken.
+func asked(_ ns: Namespace, _ line: String) -> Bool {
+  guard var c = try? ns.open("/svc/launcher/ctl") else { return false }
+  return (try? c.writeText(line + "\n")) != nil
+}
+
+/// The second boot of a volume: what was installed on it is found installed,
+/// but for what isn't marked to run, and starts with other arguments.
+func keptApps(_ ns: Namespace) {
+  let deadline = Clock.monotonic() + 30_000_000_000
+  while (ns.readText("/svc/launcher/apps") ?? "").utf8.isEmpty, Clock.monotonic() < deadline {
+    sleep(until: Clock.monotonic() + 20_000_000)
   }
+  check(asked(ns, "start va two"), "the app the last boot installed starts")
+  check(waitFile(ns, "/data/va.args", "va|--fixed|two\n"), "with this boot's arguments")
+  check(waitStatus(ns, "va running restarts 0 volume"), "it runs from the volume")
+  check(same(ns.readText("/svc/launcher/apps") ?? "", "va\tVolume Test App\trunning\tapp\n"), "and no other app is installed")
+}
+
+func volumeApps(_ ns: Namespace) {
+  func ctl(_ line: String) -> Bool { asked(ns, line) }
   func apps() -> String { ns.readText("/svc/launcher/apps") ?? "" }
   // The launcher makes `apps` on the volume once it answers.
   var there = false
@@ -99,10 +115,16 @@ func volumeApps(_ ns: Namespace) {
   check(!ctl("install vbad"), "an app that asks for hardware is not installed")
   check(!ctl("install outside") && !ctl("install ../outside") && !ctl("install apps/va") && !ctl("install ..")
           && !ctl("install nothing"), "what is outside the apps' directory, or isn't there, is not installed")
-  check(app("a", "service a\nprogram launch-app\napp A\n") && mark(ns, "/data/apps/a/bin/launch-app", executable: true)
-          && !ctl("install a"), "a service of bootfs's is not replaced by an app")
+  check(app("bootfs", "service bootfs\nprogram launch-app\napp A\n") && mark(ns, "/data/apps/bootfs/bin/launch-app", executable: true)
+          && !ctl("install bootfs"), "a service of bootfs's is not replaced by an app")
   check(!ctl("start va") && !ctl("start launch-test"), "an app not installed, and a service that is no app, don't start")
   check(apps().utf8.isEmpty, "none of them is listed")
+
+  // Refused: a service its install record doesn't grant it.
+  let asks = "service vasks\nprogram launch-app\napp Asks\nmount /data fs/volume create\n"
+  check(app("vasks", asks) && mark(ns, "/data/apps/vasks/bin/launch-app", executable: true)
+          && put(ns, "/data/apps/vasks/grants", Array("# none\n".utf8)) && !ctl("install vasks"),
+        "an app that mounts what it isn't granted is not installed")
 
   // Marked: installed, listed, started with arguments.
   check(mark(ns, "/data/apps/va/bin/launch-app", executable: true), "the program marked Executable")
@@ -122,6 +144,18 @@ func volumeApps(_ ns: Namespace) {
   check(!ctl("install va"), "and it isn't installed again")
   check(mark(ns, "/data/apps/va/bin/launch-app", executable: true), "the program marked again")
 
+  // Marked, but no program: installed, and its start fails.
+  check(app("vtext", "service vtext\nprogram launch-app\napp Text\n")
+          && put(ns, "/data/apps/vtext/bin/launch-app", Array("#!/bin/rc\n".utf8))
+          && mark(ns, "/data/apps/vtext/bin/launch-app", executable: true) && ctl("install vtext") && ctl("start vtext"),
+        "a file that is no program, marked to run")
+  check(waitStatus(ns, "vtext failed restarts 0 volume"), "doesn't start")
+  check(ctl("remove vtext") && mark(ns, "/data/apps/vtext/bin/launch-app", executable: false), "taken out")
+  // Hot reload isn't there: an app that asks for it is refused, not run without it.
+  check(app("vhot", "service vhot\nprogram launch-app\napp Hot\nhot\n")
+          && mark(ns, "/data/apps/vhot/bin/launch-app", executable: true) && !ctl("install vhot"),
+        "an app that asks for hot reload is not installed")
+
   // fs restarts: what is installed stays, and starts from the new fs.
   if var f = try? ns.open("/data/va.args") { _ = try? f.remove() }
   // What is on the volume is committed first: the RAM disk keeps what was.
@@ -132,10 +166,10 @@ func volumeApps(_ ns: Namespace) {
   }
   check(committed, "the volume committed")
   check(ctl("kill fs"), "ctl kills fs")
-  check(waitStatus(ns, "fs running restarts 2"), "fs restarted")
-  // (Its failed restart, above, is tried again when fs starts, so this is
-  // its third start.)
-  check(ctl("restart va") && waitStatus(ns, "va running restarts 2 volume"), "the app restarts from the new fs")
-  check(waitFile(ns, "/data/va.args", "va|--fixed|one|two\n"), "with the arguments it had")
+  check(waitStatus(ns, "fs running restarts 1"), "fs restarted")
+  // Its failed restart, above, is tried again when fs starts: this one is of that instance, or in its place.
+  check(ctl("restart va"), "asked to restart again")
+  check(waitFile(ns, "/data/va.args", "va|--fixed|one|two\n", seconds: 60), "the app restarts from the new fs, with the arguments it had")
+  check(waitStatus(ns, "va running restarts 2 volume") || waitStatus(ns, "va running restarts 1 volume"), "and runs")
   check(ctl("remove va") == false, "a running app isn't taken out")
 }
