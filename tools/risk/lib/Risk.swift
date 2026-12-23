@@ -217,7 +217,7 @@ private func escape(_ s: String) -> String {
 
 /// The build's own description: a change to one of these is read for what
 /// it refers to rather than taken as a change to everything.
-public let buildFiles = ["CMakeLists.txt", "kernel/CMakeLists.txt", "cmake/CroiUser.cmake", "cmake/Tier1.cmake"]
+public let buildFiles = ["CMakeLists.txt", "cmake/CroiUser.cmake", "cmake/Tier1.cmake"]
 
 /// What the changed lines of a build file refer to: the source paths
 /// they name (`${PROJECT_SOURCE_DIR}/...` or `${CMAKE_SOURCE_DIR}/...`,

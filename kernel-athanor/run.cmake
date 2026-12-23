@@ -29,8 +29,30 @@ list(APPEND _node_entries bin/drive=${_programs}/drive)
 list(APPEND _node_files ${_programs}/drive)
 list(APPEND _node_entries ${_man_entries} lib/ndb/local=${_s}/ndb/db/local lib/ndb/common=${_s}/ndb/db/common)
 
-set(_entries ${_node_entries} ${_icon_entries} lib/factotum/keys=${_s}/factotum/keys)
-set(_files ${_node_files})
+# Each image's etc/release (about(4)): the commit and its date, the kernel, the arch, and the machine where the image is for one (`desktop` is QEMU's;
+# `cpu` is any node's). Written again when HEAD moves.
+execute_process(COMMAND git rev-parse --git-path logs/HEAD WORKING_DIRECTORY ${_repo}
+                OUTPUT_VARIABLE _head_log OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(_head_log AND NOT IS_ABSOLUTE "${_head_log}")
+  set(_head_log ${_repo}/${_head_log})
+endif()
+if(NOT EXISTS "${_head_log}")
+  set(_head_log)
+endif()
+foreach(_i desktop cpu)
+  set(_machine)
+  if(_i STREQUAL desktop)
+    set(_machine "-DMACHINE=QEMU virtual machine")
+  endif()
+  set(_release_${_i} ${CMAKE_BINARY_DIR}/release/${_i})
+  add_custom_command(OUTPUT ${_release_${_i}}
+    COMMAND ${CMAKE_COMMAND} -DOUT=${_release_${_i}} -DSRC=${_repo} -DARCH=${CROI_ARCH} ${_machine} -P ${_repo}/cmake/WriteRelease.cmake
+    DEPENDS ${_repo}/cmake/WriteRelease.cmake ${_head_log}
+    COMMENT "Writing ${_i}'s etc/release")
+endforeach()
+
+set(_entries ${_node_entries} ${_icon_entries} lib/factotum/keys=${_s}/factotum/keys etc/release=${_release_desktop})
+set(_files ${_node_files} ${_release_desktop})
 foreach(_m about/about guide/guide inspector/inspector notices/notices tracker/tracker deskbar/deskbar terminal/terminal
         preferences/prefs-appearance preferences/prefs-deskbar preferences/prefs-grants preferences/prefs-keyboard preferences/prefs-mouse)
   get_filename_component(_name ${_m} NAME)
@@ -52,7 +74,8 @@ if(NOT EXISTS ${_terminal})
   file(WRITE ${_terminal} "")
 endif()
 athanor_variant(cpu ${ATHANOR_KERNEL_IMAGE}
-                "${_node_entries};lib/cpu/terminal=${_terminal};lib/factotum/keys=${_s}/factotum/keys" ${_node_files} ${_terminal})
+                "${_node_entries};lib/cpu/terminal=${_terminal};lib/factotum/keys=${_s}/factotum/keys;etc/release=${_release_cpu}" ${_node_files} ${_terminal}
+                ${_release_cpu})
 set(ATHANOR_VARIANT_ALL ALL)
 
 set(_run ${CMAKE_CURRENT_LIST_DIR}/tools/run.sh ${CROI_ARCH})

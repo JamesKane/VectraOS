@@ -1,7 +1,8 @@
 # Programs with no Athanor build
 
-What Croi's CMake (`kernel/CMakeLists.txt`, `cmake/Tier1.cmake`) builds and no Athanor image has: how each was built, and what tested it. Their
-sources are in the tree. Nothing compiles most of them now, so expect calls of Croi's.
+What Croi's CMake built (`CMakeLists.txt` and `kernel/CMakeLists.txt`, last at commit 8e587ef6, and `cmake/Tier1.cmake`) and no Athanor image
+has: how each was built, and what tested it. Their sources are in the tree. Nothing compiles most of them now, so expect calls of Croi's. At the
+end, the images and the checks that went.
 
 - **To port one:** build it with `croi_user_program(OUT ...)` as below, in `kernel-athanor/devices.cmake` for a driver (its `driver.manifest`
   goes into `_records`) or in the CMake file of the boot that tests it. Then take its row out of here.
@@ -16,7 +17,7 @@ sources are in the tree. Nothing compiles most of them now, so expect calls of C
 
 | Program | Arguments of `croi_user_program(OUT ...)` | Test, manifest, machine |
 |---|---|---|
-| send | `PIE SYS IPC SWIFT services/fs/send/Main.swift` | the snapshot part of boot-cpu |
+| send | `PIE SYS IPC SWIFT services/fs/send/Main.swift` | no boot ran it; the host's FsTests judge the stream it copies |
 | display-test | `PIE SYS IPC SWIFT drivers/display/tests/native/Main.swift REPORT` | `drivers/display/tests/native/display-test.manifest`, in the desktop's image |
 | video-soft | `PIE SYS IPC SWIFT drivers/video/soft/Main.swift drivers/video/lib/*.swift` | `drivers/video/soft/video-soft.manifest`; video-test |
 | video-test | `PIE SYS IPC SWIFT drivers/video/soft/tests/native/Main.swift drivers/video/lib/*.swift REPORT` | `drivers/video/soft/tests/native/video-test.manifest` |
@@ -33,7 +34,7 @@ sources are in the tree. Nothing compiles most of them now, so expect calls of C
 
 | Program | Arguments of `croi_user_program(OUT ...)` | Test, manifest, machine |
 |---|---|---|
-| libhot10k.so | croi_user_library `SYS IPC ONONE SWIFT sdk/examples/minimal/hot/Frame.swift` and 10,000 generated lines (`kernel/CMakeLists.txt`, hot10k), DEFINES HOT_10K | `sdk/tests/hot/boot-reload.sh`, the time of a reload, for the speed pass; hot reload itself is in the launch boot |
+| libhot10k.so | croi_user_library `SYS IPC ONONE SWIFT sdk/examples/minimal/hot/Frame.swift` and 10,000 generated lines, DEFINES HOT_10K: for i from 1 to 555, `struct Item<i>` (a String, an Int and a Double, a method that adds two counts), `enum Kind<i>` of three cases, and a function that switches over it, eighteen lines a time | `sdk/tests/hot/boot-reload.sh`, the time of a reload, for the speed pass; hot reload itself is in the launch boot |
 
 ## The GPU (Venus in QEMU on a Linux host, Mali on the Sky1)
 
@@ -96,8 +97,54 @@ Swift runtime, the libraries gl-test needs, gl-test, swift-hello and swift-async
 ## What goes with them
 
 - **Venus in QEMU:** `-device virtio-gpu-gl-pci,iommu_platform=on,disable-legacy=on,blob=on,venus=on,hostmem=1G -display egl-headless`, and the
-  machine's memory a shared `memory-backend-memfd` of its size. `VK_DRIVER_FILES` names the host's driver.
+  machine's memory a shared `memory-backend-memfd` of its size. `VK_DRIVER_FILES` names the host's driver: a host
+  whose display GPU is one of them must keep Venus off it. brimstone's RTX 5070 Ti drives its desktop, whose display probes again every two
+  minutes, and a QEMU started on it then printed nothing in 230 s and outlived its kill; the AMD iGPU's driver (`radeon_icd`) works.
 - **Firmware:** the packages of `firmware/packages/*.pkg` whose `arch` is the image's, from `.cache/firmware` (`vx firmware fetch`), at
   `lib/firmware/PATH`: a file whose SHA-256 isn't its record's stops the configure, one that isn't cached is left out, a `.cix` is the host's.
 - **A devicetree board's trees:** `vx dtc firmware/dts/PATH -I firmware/dts/include --cc CLANG -o dtb/VENDOR/BOARD.dtb` into the ESP, for each
   platform of `docs/hardware/support.tsv` that names one.
+
+## The images that went with Croi's build
+
+Athanor has none of these yet. Each was the launcher's image with `launcher.until=PROGRAM` (the boot ends as PROGRAM does) and, on the board,
+`userboot.shutdown=reboot` (back into its own OS). The board's images held every service and driver, the firmware, fs on the NVMe disk
+(`services/fs/fs-nvme.manifest`), and no test program but the one named.
+
+| Image | Ran until | Held besides |
+|---|---|---|
+| board | board-test | board-test, compose-test after loinnir-test, the GPU's, NPU's and VPU's tests |
+| board-wedge | never | bin/wedge; `croi.watchdog_limit=150` had the hardware's watchdog end it |
+| board-cpu, board-cpu-panic | stayed up | a cpu server for this terminal, swarm, minimal-hot, peer-bench, launch-test (`launch-test page-cache`: D131's budgets); -panic warm-booted into the next kernel on a panic |
+| board-desktop | stayed up | board-cpu's and `vx boot`'s desktop; minimal, compose-cpu and twenty for drive(1)'s budgets; crash-test, compose-test, vulkan-present, glmark2, vkmark |
+| board-idle | desktop-memory | board-desktop's, and launch-test as desktop-memory: `desktop.rss`, read 45 s in |
+| board-install | install | the drivers, console, keyboard and mouse; no service that holds a disk's partition open (fs) or needs the network; board-desktop in `lib/install` |
+| board-glmark2, board-glmark2-window | glmark2-offscreen, glmark2-window | `ports/glmark2/glmark2-{offscreen,window}.manifest`, the second with Radharc |
+| board-vkmark, -window, -two | vkmark-offscreen, vkmark-window | `ports/vkmark/vkmark-{offscreen,window,second}.manifest`, the last two with Radharc |
+| board-vkcts | vkcts | the cases' SPIR-V; `ports/vk-cts/board-shards.sh` made each shard's image from the entries in `build/arm64/vkcts-board-entries`, one `path=file` a line |
+| board-kit-gpu | kit-gpu-test | Radharc |
+| vkcts-test (QEMU) | vkcts | as board-vkcts; `ports/vk-cts/shards.sh` read `vkcts-entries` and `vkcts-qemu`: qemu.sh, the firmware's directory, then QEMU's arguments, one a line |
+| icount (QEMU, arm64) | (userboot started it) | bin/icount alone: `PIE SOURCES user/icount/mark.c SWIFT user/icount/Main.swift user/icount/Spawn.swift`, userboot's loader (`user/lib/loader/{Bootfs,Segments,Program,Linked}.swift`), `system/ld/lib/{Dynamic,Link}.swift`, `lib/elf/Elf/ElfImage.swift`, `lib/ring/Ring/{Ring,RingMemory}.swift`; a release kernel, no self-tests, no debugging syscalls |
+
+## What Croi's boots judged and no boot judges now
+
+A check that Athanor's boots or its kernel's self-tests make in their own way isn't here.
+
+| Croi's test | It judged | Now |
+|---|---|---|
+| boot-amd-iommu, boot-amd-iommu-xt, boot-intremap-off, and the IOMMU suite in every boot | DMA and interrupts behind VT-d, AMD-Vi (32- and 128-bit remapping entries) and SMMUv3, and interrupts with remapping off | Athanor has no IOMMU: a device's stream takes physical addresses |
+| boot-oom | the kernel's watermarks: out of memory is signalled, then the machine reboots | no such boot |
+| boot-dbg2-console | the loader's console from DBG2 when SPCR names one too (`loader.console=dbg2`) | Athanor's loader asks DBG2 first; nothing judges it |
+| boot-panic-early | a panic before the log exists is in the next boot's record | `athanor.panic=` panics once the log runs, no earlier |
+| boot-panic-masked | a panic while another CPU runs masked holding a lock | no such boot |
+| boot-swarm-unlock | an encrypted volume unlocked by a swarm member, nothing typed (`services/swarm/lib/Unlock.swift`): two nodes, the member's port 17021 relayed to the node | nothing: no host test has `UnlockAnswerer` either |
+| boot-tls | tls(2) against openssl on the host (above, tls-test) | the host's TLS tests |
+| boot-video, boot-sdk | above, video-test and sdk-test | - |
+| boot-irq | above, irq-test: a device's interrupt asked for by a program | the drivers' own |
+| boot-board | the board's image in QEMU, with an NVMe disk and USB | novirtio boots from NVMe, and usb has the hub and the stick; no board image |
+| boot-venus, boot-vkcts | Vulkan through Venus on a Linux host's GPU | `kernel-athanor/tools/check-venus.sh`, by hand; the CTS not at all |
+| boot-lean-icount | a boot whose time comes from the instructions run (`-icount shift=auto,sleep=off -rtc clock=vm`). Not amd64's: QEMU 10.2 aborts, `Bad icount read` | - |
+| boot-icount | that bin/icount's own checks pass | - |
+| boot-terminal-kvm | terminal's budgets under KVM on amd64 | budgets are the board's (vx-bench(1)) |
+| tier 1's programs (floor-hello, cxx-hello, swift-hello, gl-test, vulkan-test and the rest of `CROI_TIER1_PROGRAMS`), booted wherever the toolchain was built | C, C++ and full Swift on the system | swift-hello, swift-async and gl-test, in a tree configured with `ATHANOR_TIER1=ON`, which `vx ci` doesn't make |
+| rv64's whole suite | `docs/boards/orangepi-rv2/README.md`, "rv64's build and tests, for when it comes back" | rv64 has no kernel |

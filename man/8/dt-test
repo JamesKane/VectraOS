@@ -29,3 +29,7 @@ It exits 0 if every check passed.
 # SEE ALSO
 
 devmgr(8), k1-syscon(3), k1-emac(3), launcher(8), intro(8), board-test(8)
+
+# BUGS
+
+Nothing builds the image it runs in: rv64 has no kernel.

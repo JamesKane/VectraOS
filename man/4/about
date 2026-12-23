@@ -33,7 +33,7 @@ It shows only what it has read; a row whose file isn't served isn't there.
 : Desktop
   Theme: the theme in force.
 
-All of it is read from the system; nothing is typed into it but the release record, which the build writes (`etc/release`, an ndb record: `commit`, `date`, `kernel`, `arch`, `machine` and `soc`).
+All of it is read from the system; nothing is typed into it but the release record, which the build writes (`etc/release`, an ndb record: `commit`, `date`, `kernel`, `arch` and, in an image made for one machine, `machine` and `soc`).
 It shows no frame rate: a program's is shown over its own window by radharc(4), and a capture of the desktop (drive(1)'s `shot`) holds both.
 
 A thread reads the files once a second (the release, the CPUs and the GPU once) while someone is at the desktop, radharc(4)'s `idle` reading `active`.

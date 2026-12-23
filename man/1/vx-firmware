@@ -30,7 +30,7 @@ Files already in the cache and matching aren't read again, so without `--from` i
 A package whose licence isn't accepted is refused before anything is read.
 Named packages only, or all.
 
-A board image of a package's arch (`bootfs-board*.img`) puts the cache's files at `lib/firmware/PATH`, but for a `.cix` (the compiler's graph is the host's: the image holds the model container derived from it).
+A board image of a package's arch puts the cache's files at `lib/firmware/PATH`, but for a `.cix` (the compiler's graph is the host's: the image holds the model container derived from it).
 The tree is configured again to see a changed cache.
 A cached file whose hash is wrong stops the configure, and a missing one is left out: the image builds, and the driver says `no firmware`.
 

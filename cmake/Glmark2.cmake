@@ -12,7 +12,7 @@
 # glad's dlopen of libEGL.so and libGLESv2.so (dlfcn(2), through Ld), which
 # finds them already loaded when bootfs's lib/ has them: the program names
 # them as needed. Its data are lib/glmark2 in the images that run it
-# (GLMARK_DATA_PATH, kernel/CMakeLists.txt).
+# (GLMARK_DATA_PATH).
 #
 # Included by croi_tier1 (cmake/Tier1.cmake) when the port's source is
 # present; uses its variables (_clang, _lib, _t1_so, _shared_libs...).

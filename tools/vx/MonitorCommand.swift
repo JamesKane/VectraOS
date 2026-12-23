@@ -8,7 +8,7 @@
 // `backtrace [START END LINK]` is croi's own: for every CPU, its PC and
 // the return addresses along the frame-pointer chain (amd64: rbp; arm64:
 // x29), read through the monitor's `x` with that CPU's page tables.
-// Symbolize them with llvm-symbolizer --obj=build/<arch>/kernel/kernel.elf.
+// Symbolize them with llvm-symbolizer --obj=the image's kernel (croi/kernel.elf in its ESP).
 // With KASLR the kernel runs away from its link address: START END LINK
 // (the kernel's `kaslr: image <start>-<end>, link <link>` line; qemu.sh
 // passes it) prints addresses in the image as link addresses.

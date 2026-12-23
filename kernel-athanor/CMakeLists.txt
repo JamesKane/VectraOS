@@ -1,13 +1,13 @@
-# The Athanor kernel (docs/athanor-rework-scope.md), built beside croi's kernel/ when
-# -DCROI_KERNEL=athanor. Lifted from ../Athanor-workspace (IMPORTS.tsv): one Embedded Swift
+# The Athanor kernel (docs/athanor-rework-scope.md), for arm64 here and for amd64
+# in amd64.cmake. Lifted from ../Athanor-workspace (IMPORTS.tsv): one Embedded Swift
 # module plus assembly, built by tools/build-kernel.sh with this build's toolchain. It runs
-# on QEMU virt (AArch64) through `-kernel`; the loader's handoff comes later (phase 1).
+# on QEMU virt (AArch64) through `-kernel`, and through the loader (below).
 if(CROI_ARCH STREQUAL "amd64")
   include(${CMAKE_CURRENT_LIST_DIR}/amd64.cmake)
   return()
 endif()
 if(NOT CROI_ARCH STREQUAL "arm64")
-  message(FATAL_ERROR "CROI_KERNEL=athanor builds for arm64 only (Athanor has no other arch yet)")
+  message(FATAL_ERROR "Athanor builds for amd64 and arm64 only (got '${CROI_ARCH}')")
 endif()
 
 set(ATHANOR_ELF ${CMAKE_BINARY_DIR}/athanor/athanor.elf)

@@ -19,10 +19,8 @@
 //   vx update [-k NODEKEY] [--from ESPDIR] [--loader F] [--kernel F] [--bootfs F] [--cmdline F] [--in-place] [--reboot] NODE
 //                             a program onto a node's volume as an app, started there (InstallCommand.swift, D188)
 //   vx bench [--runs N] [--record [--accept]] [--enforce] [--compare REF]
-//                             the boot budgets under KVM, judged against
-//                             this machine's history (BenchCommand.swift)
-//   vx bench --zircon [--rounds N] [--only CONFIG,...] [--logs DIR]
-//                             the same budgets against Zircon's (ZirconCommand.swift)
+//                             the bench image's budgets on the Orange Pi 6 Plus,
+//                             judged against its history (BenchCommand.swift)
 //   vx icount [--no-build] [--boots N] [--workload ID] [--record] [--compare REF]
 //   vx icount [--no-build] --attribute ID [--top N]
 //                             the kernel's instructions per operation under QEMU's TCG,
@@ -45,12 +43,12 @@
 //                             build and tests, the size budgets and the
 //                             manual's check; no bench
 //
-// ARCH is amd64, arm64 or rv64; none means all three (amd64 for boot).
+// ARCH is amd64 or arm64; none means both (amd64 for boot).
 // Run these from the repository root. Build vx first and run its binary,
 // so the builds it starts don't wait on SwiftPM's lock:
 //   swift build --product vx && .build/debug/vx ci
 //
-// Build steps, which CMake and tools/qemu.sh run from anywhere:
+// Build steps, which CMake and the boot scripts run from anywhere:
 //
 //   vx elf2efi IN.elf OUT.efi                 (ImageCommands.swift)
 //   vx mkbootfs OUT.img NAME=FILE...
@@ -64,11 +62,10 @@
 
 import HostSystem
 
-// rv64 waits (the owner deferred it); this branch builds and tests Athanor on the other two.
+// rv64 has no kernel (docs/boards/orangepi-rv2/README.md).
 let allArches = ["amd64", "arm64"]
-/// The arches whose QEMU suites `vx test` and `vx ci` run by default: all
-/// three since tier 1 runs on rv64 (2026-10-25). An arch left out would
-/// still build, and `vx test ARCH` would run it.
+/// The arches whose QEMU suites `vx test` and `vx ci` run by default. An
+/// arch left out would still build, and `vx test ARCH` would run it.
 let testedArches = allArches
 
 func arches(_ args: [String]) -> [String] {

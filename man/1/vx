@@ -51,8 +51,8 @@ Its commands are:
 | `ci` | everything above that checks, in order | vx-ci(1) |
 | `elf2efi`, `mkbootfs`, `library-note`, `cpu-keys`, `qemu-monitor`, `mathgen` | build steps | vx-steps(1) |
 
-An <arch> is `amd64`, `arm64` or `rv64`.
-Any other word is refused with the three names.
+An <arch> is `amd64` or `arm64`.
+Any other word is refused with the two names.
 The build steps, `disk`, `fat`, `fsck`, `dtc`, `trace`, `cpu`, `remote`, `reload`, `install` and `update` run from any directory (`remote` and `dtc --check` need the root for what they build or read); every other command refuses to run unless the current directory holds `Package.swift` and `CMakePresets.json`.
 
 A step that `vx` runs for you writes its output to `build/vx/<step>.log` and shows only the last 30 lines if it fails.

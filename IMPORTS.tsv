@@ -26,7 +26,6 @@ cmake/arch/amd64.cmake	croi	dc4cf67	cmake/arch/amd64.cmake
 cmake/arch/arm64.cmake	croi	dc4cf67	cmake/arch/arm64.cmake
 cmake/arch/rv64.cmake	croi	dc4cf67	cmake/arch/rv64.cmake
 cmake/toolchain.cmake	croi	dc4cf67	cmake/toolchain.cmake
-kernel/CMakeLists.txt	croi	dc4cf67	kernel/CMakeLists.txt
 kernel/Kernel/Object/Status.swift	croi	dc4cf67	kernel/Kernel/Object/Status.swift
 kernel/arch/rv64/cpu.S	croi	dc4cf67	kernel/arch/rv64/cpu.S
 kernel/arch/rv64/exceptions.S	croi	dc4cf67	kernel/arch/rv64/exceptions.S
@@ -81,10 +80,6 @@ lib/rt/int128.c	croi	dc4cf67	lib/rt/int128.c
 lib/rt/stack_protector.c	croi	dc4cf67	lib/rt/stack_protector.c
 lib/rt/string.c	croi	dc4cf67	lib/rt/string.c
 tools/qemu.sh	croi	dc4cf67	tools/qemu.sh
-tools/zircon-bench/BUILD.gn	croi	dc4cf67	tools/zircon-bench/BUILD.gn
-tools/zircon-bench/README.md	croi	dc4cf67	tools/zircon-bench/README.md
-tools/zircon-bench/parity_bench.cc	croi	dc4cf67	tools/zircon-bench/parity_bench.cc
-tools/zircon-bench/run.sh	croi	dc4cf67	tools/zircon-bench/run.sh
 user/include/croi/runtime.h	croi	dc4cf67	user/include/croi/runtime.h
 user/include/croi/syscall.h	croi	dc4cf67	user/include/croi/syscall.h
 user/include/module.modulemap	croi	dc4cf67	user/include/module.modulemap

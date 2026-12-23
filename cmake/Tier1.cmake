@@ -544,7 +544,7 @@ function(croi_tier1 bootfs_var depends_var)
   list(APPEND _files ${_shared_libs})
   list(APPEND _files ${_out}/rc ${_out}/commands ${PROJECT_SOURCE_DIR}/shell/rc/shell.manifest)
   # Kit (ui/kit, kit(2)): its views, its platform over the SDK, its sample;
-  # and kit-test, which boot-kit boots in the desktop (kernel/CMakeLists.txt).
+  # and kit-test, which needs the desktop.
   croi_tier1_library(Kit SOURCES ui/kit/lib/Kit.swift USES UICore AccessTree)
   croi_tier1_library(KitSample SOURCES ui/kit/sample/Sample.swift USES Kit)
   croi_tier1_library(KitPlatform SOURCES ui/kit/platform/Run.swift USES Kit VX Kbdfs Node Sys INCLUDES system/trace/c/include)
@@ -572,7 +572,7 @@ function(croi_tier1 bootfs_var depends_var)
                      FLAGS -parse-as-library ${_t1_flags} ${_kitgpu_flags} LINK ${_kitgpu_link} LIBS ${_kitgpu_so} ${_kit_so} ${_t1_so} ${_fdio})
   set_property(GLOBAL PROPERTY CROI_TIER1_KIT_GPU_TEST ${_out}/kit-gpu-test)
   # terminal (shell/terminal, terminal(1)): text windows in Radharc running rc, in the
-  # desktop's images (kernel/CMakeLists.txt); terminal-test, which boot-terminal boots.
+  # desktop's images; and terminal-test.
   # vt (shell/vt, vt(1)): TerminalCore and its screen as a Kit app, in a
   # terminal window's surface; vt-test, which boot-vt boots.
   file(GLOB _terminal_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/shell/terminal/lib/*.swift)

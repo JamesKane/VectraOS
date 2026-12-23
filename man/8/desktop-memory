@@ -25,5 +25,6 @@ launcher(8), board-test(8), vx-bench(1)
 
 # BUGS
 
+Nothing builds the image it runs in.
 The sum is what the services' processes map: the boot image's other pages, the kernel's memory and what only a device holds aren't in it.
 Nothing checks that the desktop has been idle: it is assumed that nobody is at it.
