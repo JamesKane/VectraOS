@@ -206,9 +206,14 @@ to code in this tree. The rest come back with the code they concern.
 - **In Embedded Swift, a protocol extension's method called from another
   module on an `any P` compiles to a bare trap.** Make it a requirement of
   the protocol, or call it on a concrete type.
-- **A `~Copyable` value captured by an escaping closure crashed
-  swift-frontend 6.4** (`services/cpu`'s `ExitString`, declared with `let`
-  and set later). Keep it in a small final class and capture that.
+- **An escaping closure must not capture a `~Copyable` value directly.**
+  Swift 6.4 either crashes swift-frontend (`services/cpu`'s `ExitString`,
+  declared with `let` and set later) or, for another module's type with a
+  deinit, gives the closure's box a destroy function that calls itself, so
+  letting go of it never ends. `@frozen` doesn't help. Keep the value in a
+  small final class of your own module and capture that.
+  `cmake/CheckNoEndlessDestroy.cmake` (on branch `athanor` until the switch)
+  fails a link that has the second.
 - **To Swift, CR LF is one Character.** `split(separator: "\n")` doesn't
   split a QEMU serial console's lines; use `split(whereSeparator:
   \.isNewline)`. Found in V0, in `vx bench`.
