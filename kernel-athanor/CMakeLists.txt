@@ -43,10 +43,11 @@ endif()
 # started from an ESP by the UEFI loader under edk2, as on the Orange Pi 6 Plus. The ESP holds the loader and the kernel only.
 set(ATHANOR_BOARD_ELF ${CMAKE_BINARY_DIR}/athanor-board/athanor.elf)
 set(ATHANOR_KERNEL_ENV)
-set(ATHANOR_KERNEL_CHECKS)
+set(ATHANOR_KERNEL_CHECKS                          # every kernel: nothing in it counts references
+    COMMAND ${CMAKE_COMMAND} -DNM=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-nm -DIMAGE=${ATHANOR_BOARD_ELF} -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoArc.cmake)
 if(NOT CROI_DEBUG)                                  # the release build (D209): the self-tests and the harness are not in the kernel
   set(ATHANOR_KERNEL_ENV KERNEL_SDEFS=-DATHANOR_RELEASE)
-  set(ATHANOR_KERNEL_CHECKS
+  list(APPEND ATHANOR_KERNEL_CHECKS
       COMMAND ${CMAKE_COMMAND} -DNM=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-nm -DIMAGE=${ATHANOR_BOARD_ELF} -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoSelfTests.cmake
       COMMAND ${CMAKE_COMMAND} -DOBJCOPY=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-objcopy -DIMAGE=${ATHANOR_BOARD_ELF} -DARCH=${CROI_ARCH} -P ${PROJECT_SOURCE_DIR}/cmake/CheckKernelSize.cmake)
 endif()
@@ -55,7 +56,7 @@ add_custom_command(OUTPUT ${ATHANOR_BOARD_ELF}
           ATHANOR_TOOLCHAIN_BIN=${CROI_TOOLCHAIN_DIR}/usr/bin ATHANOR_OUT=${CMAKE_BINARY_DIR}/athanor-board
           ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh --board
   ${ATHANOR_KERNEL_CHECKS}
-  DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh ${PROJECT_SOURCE_DIR}/cmake/CheckNoSelfTests.cmake ${PROJECT_SOURCE_DIR}/cmake/CheckKernelSize.cmake
+  DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh ${PROJECT_SOURCE_DIR}/cmake/CheckNoArc.cmake ${PROJECT_SOURCE_DIR}/cmake/CheckNoSelfTests.cmake ${PROJECT_SOURCE_DIR}/cmake/CheckKernelSize.cmake
   COMMENT "Building the Athanor kernel for the board's layout")
 # A program's sources are what tools/build-user.sh says it used (its depfile); the modules they share are compiled once, in user-cache.
 set(ATHANOR_USER_PROGRAMS userboot hello crash floor status nodecat echod echocall echocount nodesrv nodeget hwprobe conformance smpstress callbench fbprobe pageuser gfxprobe dispatchtest inputprobe launcher flaky plumbprobe logprobe)

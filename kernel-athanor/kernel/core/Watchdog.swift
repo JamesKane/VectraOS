@@ -19,7 +19,7 @@
 enum Watchdog {
     /// When the report is due (nanoseconds); 0 when it is off or has been made.
     nonisolated(unsafe) static var deadline: UInt64 = 0
-    nonisolated(unsafe) static var report: (() -> Void)? = nil
+    nonisolated(unsafe) static var report: (@convention(c) () -> Void)? = nil
 
     static let lockupGrace: UInt64 = 5_000_000_000, lockupPeriod: UInt64 = 1_000_000_000
     private static let wReported: UInt64 = 360
@@ -31,14 +31,14 @@ enum Watchdog {
     nonisolated(unsafe) private static var look1: UInt64 = 0
     /// Reports a stopped core: the core, the thread it runs (0 none), the domain it is ending (its record, 0 none), and how long it is silent: since
     /// its slice's end, or since its last step was seen (ns).
-    nonisolated(unsafe) static var lockupReport: ((Int, UInt64, UInt64, UInt64) -> Void)? = nil
+    nonisolated(unsafe) static var lockupReport: (@convention(c) (Int, UInt64, UInt64, UInt64) -> Void)? = nil
     static let refreshPeriod: UInt64 = 1_000_000_000
     /// When core 0 refreshes the SBSA watchdog next (0: it doesn't), and how.
     nonisolated(unsafe) private static var refreshAt: UInt64 = 0
-    nonisolated(unsafe) private static var refresh: (() -> Void)? = nil
+    nonisolated(unsafe) private static var refresh: (@convention(c) () -> Void)? = nil
 
     /// The SBSA watchdog's refresh on (core 0, every `refreshPeriod`, while every other core takes its ticks) or off (nil).
-    static func refreshing(_ refresh: (() -> Void)?) {
+    static func refreshing(_ refresh: (@convention(c) () -> Void)?) {
         unsafe self.refresh = refresh
         unsafe refreshAt = refresh == nil ? 0 : Crucible.nanoseconds() + refreshPeriod
     }
@@ -89,14 +89,14 @@ enum Watchdog {
         return all
     }
 
-    static func arm(after seconds: UInt64, report: @escaping () -> Void) {
+    static func arm(after seconds: UInt64, report: @escaping @convention(c) () -> Void) {
         guard seconds > 0 else { return }
         unsafe self.report = report
         unsafe deadline = Crucible.nanoseconds() + seconds * 1_000_000_000
     }
 
     /// Lockup detection on (more than one core) or off (`report` nil: the system's end, before the cores stop).
-    static func watchLockups(_ report: ((Int, UInt64, UInt64, UInt64) -> Void)?) {
+    static func watchLockups(_ report: (@convention(c) (Int, UInt64, UInt64, UInt64) -> Void)?) {
         guard let report, Scheduler.coreCount > 1 else { unsafe look0 = 0; unsafe look1 = 0; unsafe lockupReport = nil; return }
         var c = 0
         while c < Scheduler.coreCount { Crucible.writeWord(Scheduler.rec(c) + wReported * 8, 0); c += 1 }

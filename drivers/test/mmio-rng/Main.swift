@@ -90,6 +90,7 @@ final class Device: Sendable {
     let firmware = "firmware \(wrong ? 0 : file.count)" + (ns?.readText("/lib/firmware/test/absent.bin") == nil ? " absent" : "")
     // The firmware names no power resource for it: nothing says that it is on.
     let power = ns?.readText("/dev/acpi/power") ?? "absent\n"
+    let clocks = ns?.readText("/dev/acpi/clocks") ?? "absent\n", links = ns?.readText("/dev/acpi/links") ?? "absent\n"
     let hang = Locked(false)
     HostShutdown.shared.add("reset") {
       while hang.withLock({ $0 }) { sleep(until: Clock.monotonic() + 1_000_000_000) }
@@ -97,7 +98,7 @@ final class Device: Sendable {
       while r.load32(0x70) != 0 { sleep(until: Clock.monotonic() + 1_000_000) }
       print("mmio-rng: told to stop: its device is reset")
     }
-    tree.text("status", read: { "filled \(filled > 0 ? "yes" : "no")\nreach ok\n\(firmware)\ninstance \(Process.epoch)\npower \(power)" })
+    tree.text("status", read: { "filled \(filled > 0 ? "yes" : "no")\nreach ok\n\(firmware)\ninstance \(Process.epoch)\npower \(power)clocks \(clocks)links \(links).\n" })
     tree.text("ctl", read: { "" }, write: { (text: String) throws(NodeError) in
       if text.utf8.starts(with: "hang".utf8) { hang.withLock { $0 = true }; return }
       ask()

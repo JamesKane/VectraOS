@@ -26,6 +26,8 @@ croi_user_program(${_programs}/virtio-snd PIE SYS IPC SWIFT ${_repo}/drivers/aud
 croi_user_program(${_programs}/hda PIE SYS IPC SWIFT ${_repo}/drivers/audio/hda/Main.swift ${_hda})
 croi_user_program(${_programs}/virtio-gpu PIE SYS IPC SWIFT ${_repo}/drivers/display/virtio-gpu/Main.swift ${_repo}/drivers/display/virtio-gpu/Context3D.swift)
 croi_user_program(${_programs}/linlon PIE SYS IPC SWIFT ${_repo}/drivers/display/linlon/Main.swift ${_repo}/drivers/display/linlon/lib/Linlon.swift)
+file(GLOB _dptx CONFIGURE_DEPENDS ${_repo}/drivers/display/dptx/lib/*.swift)
+croi_user_program(${_programs}/dptx PIE SYS IPC SWIFT ${_repo}/drivers/display/dptx/Main.swift ${_dptx})
 # SD host controllers; and the CIX Sky1's: its SCMI agent, and what resets and clocks its devices.
 foreach(_d block/sdhci power/scmi clock/sky1-reset clock/sky1-audss)
   get_filename_component(_n ${_d} NAME)
@@ -58,7 +60,7 @@ set(ATHANOR_DEVICE_ENTRIES etc/drivers=${_drivers_index} etc/manifests/devmgr.ma
     etc/manifests/kbdfs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/kbdfs etc/manifests/mouse.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/mouse
     etc/manifests/power.manifest=${_repo}/services/power/power.manifest)
 set(ATHANOR_DEVICE_FILES ${_drivers_index})
-foreach(_p devmgr virtio-blk nvme sdhci virtio-input virtio-console virtio-net rge virtio-snd hda virtio-gpu linlon xhci ehci scmi sky1-reset sky1-audss kbdfs mouse power)
+foreach(_p devmgr virtio-blk nvme sdhci virtio-input virtio-console virtio-net rge virtio-snd hda virtio-gpu linlon dptx xhci ehci scmi sky1-reset sky1-audss kbdfs mouse power)
   list(APPEND ATHANOR_DEVICE_ENTRIES bin/${_p}=${_programs}/${_p})
   list(APPEND ATHANOR_DEVICE_FILES ${_programs}/${_p})
 endforeach()

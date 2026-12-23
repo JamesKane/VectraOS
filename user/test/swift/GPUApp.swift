@@ -18,7 +18,15 @@ struct GPUApp {
             desktop(gpu)
             if gpu.booted || gpu.host.isEmpty { run(gpu, args[i], seconds) } else { gpu.say("the firmware did not boot: " + args[i] + " is not started") }
         }
+        display(gpu)
         gpu.end()
+    }
+
+    /// What the display engines' and their transmitters' drivers say, for the console: the mode set, its steps, the link.
+    static func display(_ gpu: BoardGPU) {
+        for e in (try? gpu.ns.list("/devmgr/drivers")) ?? [] where BoardGPU.starts(e.name, "linlon-") || BoardGPU.starts(e.name, "dptx-") {
+            for l in BoardGPU.lines(gpu.ns.readText("/devmgr/drivers/" + e.name + "/status")) { gpu.say(e.name + ": " + l) }
+        }
     }
 
     /// Before each app: says whether the services a desktop to be used needs are running, waiting up to 30 s for them, so that none opens its first window

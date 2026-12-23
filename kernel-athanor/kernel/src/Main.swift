@@ -73,7 +73,7 @@ public func kernelMain(_ core: UInt64) {
         threadSelfTest()
     } else { console { putsRaw("athanor: self-tests: off (athanor.selftest=0)\n") } }
 #endif
-    userbootSelfTest()                                          // the system itself: userboot runs until the machine is turned off or reset
+    runUserboot()                                               // the system itself: userboot runs until the machine is turned off or reset
 #if ATHANOR_RELEASE
     arch_halt()
 #else

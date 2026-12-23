@@ -47,3 +47,14 @@ vm_blob_start:
     syscall
 1:  jmp     1b
 vm_blob_end:
+
+// Where it is, for the test: with it here, a kernel whose tests are off links none of this file.
+.section .text
+.globl arch_vm_blob_start
+arch_vm_blob_start:
+    lea     vm_blob_start(%rip), %rax
+    ret
+.globl arch_vm_blob_end
+arch_vm_blob_end:
+    lea     vm_blob_end(%rip), %rax
+    ret

@@ -207,6 +207,8 @@ struct ModeSetting {
   /// The mode set, once one is: the path is then the engine's own, and an
   /// image of any size is shown from the top left.
   var mode: ModeTiming?
+  /// The timing firmware left, and its syncs as driven: the mode to go back to before one is set.
+  var firmware: (timing: Timing, hPositive: Bool, vPositive: Bool)?
   var modeSets = 0, lastModeSet = ""
   var images: [Image] = []
   var nextID: UInt32 = 1
@@ -321,8 +323,15 @@ struct ModeSetting {
 
   /// The monitor's modes the engine and the link carry: one pixel a clock
   /// (up to 600 MHz), the timing controller's fields, and the link's
-  /// capacity at 24 bits a pixel.
+  /// capacity at 24 bits a pixel. The mode set is always one of them, last where the monitor doesn't name it (firmware's, set
+  /// again): a client that keeps to the monitor's modes then leaves it.
   func modeTimings() -> [ModeTiming] {
+    var out = monitorTimings()
+    if let mode, !out.contains(mode) { out.append(mode) }
+    return out
+  }
+
+  func monitorTimings() -> [ModeTiming] {
     let edid = link.lock.withLock { link.edid }
     let capacity = control?.capacity() ?? 0
     return EDID.modes(edid).filter { m in
@@ -333,15 +342,24 @@ struct ModeSetting {
     }
   }
 
-  /// The mode `m` set; where a step of it fails after the path was torn down
-  /// and a mode had been set before, that one set again (firmware's can't
-  /// be). Nil if `m` runs, else why not.
+  /// Firmware's mode, at the rate its pixel clock has now; nil where that can't be read.
+  func firmwareMode() -> ModeTiming? {
+    guard let f = firmware, let setting, command(setting.ns, "/dev/scmi/ctl", "clock \(setting.pixelClock) rate"),
+      let hz = rateSet(setting.ns, setting.pixelClock), hz >= 1000
+    else { return nil }
+    return ModeTiming(hz / 1000, f.timing.h, f.timing.v, f.hPositive != invertSyncs, f.vPositive != invertSyncs)
+  }
+
+  /// The mode `m` set; where a step of it fails after the path was torn down,
+  /// the one before it set again, firmware's before a first. No mode is set
+  /// where there is none to go back to. Nil if `m` runs, else why not.
   func change(_ m: ModeTiming) -> String? {
     guard take() else { return "the driver is stopping" }
     defer { give() }
-    let before = mode, sets = modeSets
+    guard let before = mode ?? firmwareMode() else { return "firmware's pixel clock can't be read, so its mode couldn't be set again" }
+    let sets = modeSets
     guard let why = apply(m) else { return nil }
-    if let before, before != m, modeSets != sets {
+    if before != m, modeSets != sets {
       let said = lastModeSet
       let back = apply(before)
       lastModeSet = said + "; back to " + before.text + (back.map { ": " + $0 } ?? "")
@@ -722,8 +740,10 @@ func probe(_ ns: Namespace, _ resources: inout DeviceResources) -> (lines: [Stri
     let pipeCval = pipe == 0 ? D71.cval0 : D71.cval1
     regs.store32(D71.irqMask, regs.load32(D71.irqMask) | pipeCval)
     guard let stream = resources.takeBTI() else { throw ProbeStop(text: "FAILED: no Stream") }
+    let sync = regs.load32(bs + D71.sync)
     let engine = Engine(regs: regs, irq: irq, blocks: path, width: w, height: h, refresh: hz == 0 ? 60_000 : hz,
                         saved: saved, stream: stream)
+    engine.firmware = (t, sync & D71.hSyncPositive != 0, sync & D71.vSyncPositive != 0)
     lines.append("ready: output 0 \(w)x\(h)")
     return (lines, engine, .live)
   } catch {
@@ -748,6 +768,10 @@ func modeSetting(_ ns: Namespace, pipeline: Int) -> (ModeSetting?, String) {
   guard let reset = links.first(where: { $0.isKind("reset") && $0.name.utf8.elementsEqual("ip_reset".utf8) }),
     let index = reset.cells.first, isIpReset(index: index), !reset.provider.isEmpty
   else { return (nil, "no ip_reset on a running reset controller in its RSTL: no mode set") }
+  // Both must be there before a mode set takes the path down, which it could not put back without them.
+  for path in ["/dev/scmi/ctl", "/dev/provider/" + reset.provider + "/ctl"] where (try? ns.open(path)) == nil {
+    return (nil, "no " + path + ": no mode set")
+  }
   return (ModeSetting(ns: ns, pixelClock: clock, resetProvider: reset.provider, resetIndex: index),
           "modes set through pixel clock \(clock) and ip_reset \(index) on \(reset.provider)")
 }

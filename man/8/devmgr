@@ -30,6 +30,7 @@ The interrupt pin of a function on the first root bus is routed by `_PRT`.
 When a driver ends, however it ends, its windows and lines go at once.
 Its Stream goes later, and with it the memory it had attached, which until then is given to nobody: a device may still write it, or read it and store what it finds.
 It goes as soon as devmgr has reset the device, and otherwise when the driver's next host is ready, which has quieted the device first (driver(6)).
+A host that is ready but whose `status` has the word `FAILED`, or can't be read, may not have, and the memory is kept for the one after it.
 All of this is done before the driver is started again:
 
 - A PCI function's messages, interrupt pin and bus mastering are turned off, and its command register is read, whose answer comes after the writes it had sent.
@@ -38,7 +39,8 @@ All of this is done before the driver is started again:
   One that has no such reset, still has something pending after it, or no longer answers, keeps the memory.
 - A platform device is reset, or its power cut, where the firmware's tables say how.
 The driver of an ACPI device finds `/dev/acpi/power`, which says whether its device has power, and no other device's: `on` where every power resource the firmware's tables name for it (its `_PR0`'s and those of its `_DSD`'s `power-supply`) says that it is on by `_STA`, evaluated at each read; `off` where one says it is off; and `unknown` where it has none, or one can't say.
-It is read only: a device is turned on by its driver's record (`power-up graph`, driver(6)) or by `ctl`.
+Beside it are `clocks`, a line `<id> <name>` for each clock of its `CLKT`, the ids scmi(3)'s, and `links`, a line for each thing its tables name, `reset <name> <service> <index>` or `i2c - <service> <address>`, with `-` for a provider that has no driver.
+They are read only: a device is turned on by its driver's record (`power-up graph`, driver(6)) or by `ctl`.
 A driver whose device may be without power, and whose registers can't be read then, reads them only after an `on`.
 A driver of the `input` class gets kbdfs(4)'s `kbin` at `/dev/kbin` and mouse(4)'s `mousein` at `/dev/mousein`.
 
@@ -110,7 +112,8 @@ driver(6), manifest(6), pci(3), launcher(8), launcher(4), ath-lease(2), reboot(8
 # DIAGNOSTICS
 
 At startup it says how many functions and devices it found and how many it will bind, then `devmgr: <service> is <name>` for each device it names and `devmgr: bound <n> unanswered <m>`.
-A driver that ended is said as `<service>: ended; its device was reset`, or `the memory its device may use is kept until its next host is ready`, and then `<service>: ready; an ended host's memory is let go`.
+A driver that ended is said as `<service>: ended; its device was reset`, or `the memory its device may use is kept until its next host is ready`, and then `<service>: ready; an ended host's memory is let go`, or `ready, but not well: an ended host's memory is still kept`.
+Of a PCI function the first line ends with what it said once it was silent: `no transaction was pending`, `a transaction was pending for <n> us`, `a transaction is pending still after <n> ms`, or `it can't say whether a transaction is pending`.
 A driver that can't be started or never answers is said with the reason, and its device is `failed`.
 Failures of firmware's ACPI code are warnings, a line each.
 
@@ -119,7 +122,6 @@ Failures of firmware's ACPI code are warnings, a line each.
 A panic stops no device: the machine resets, if it does, with every device as it was, and one with a program of its own that the reset doesn't reach may write on into the next system's memory. So does a reset by the board's watchdog, and a reboot after devmgr has died.
 A driver that crashes, or that `hosts/ctl` restarts, isn't told to stop its device first.
 A device that can't be reset, a virtio one or a platform device whose reset the firmware's tables don't give, keeps an ended host's memory until its next host is ready: one that never is keeps it until the machine restarts.
-A driver that failed to quiet its device and answers all the same, its `status` saying `FAILED`, has the memory let go too.
 A devicetree is not read, so a machine's devices that only one describes are not found.
 No IOMMU is used: a device with DMA can reach all of memory.
 Where devmgr itself dies, its drivers and their leases end with it, and the memory their devices were given is free for others while the devices, PCI's too, may still write it; it is not restarted.
