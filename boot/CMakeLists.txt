@@ -16,12 +16,10 @@ add_library(loader-swift OBJECT
   Loader/Physical.swift
   Loader/Slots.swift)
 set_target_properties(loader-swift PROPERTIES Swift_MODULE_NAME Loader)
-if(CROI_KERNEL STREQUAL "athanor")
-  # The Athanor profile (Loader/AthanorProfile.swift): the flat kernel, no KASLR, no croi handoff.
-  target_compile_options(loader-swift PRIVATE "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-D ATHANOR>")
-  set(_athanor_enter arch/${CROI_ARCH}/enter_flat.S)
-  target_sources(loader-swift PRIVATE Loader/AthanorProfile.swift)
-endif()
+# The Athanor profile (Loader/AthanorProfile.swift): the flat kernel, no KASLR, no croi handoff.
+target_compile_options(loader-swift PRIVATE "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-D ATHANOR>")
+set(_athanor_enter arch/${CROI_ARCH}/enter_flat.S)
+target_sources(loader-swift PRIVATE Loader/AthanorProfile.swift)
 target_include_directories(loader-swift PRIVATE include)
 target_link_libraries(loader-swift PRIVATE croi-fmt croi-handoff croi-pagetables croi-elf croi-acpi croi-fdt croi-dtacpi croi-bootentry croi-bootslot)
 

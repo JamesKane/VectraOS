@@ -68,6 +68,7 @@ A budget missed in the default run makes it exit with 1 (see BUDGETS).
 
 # BUGS
 
+Nothing builds the port or the images that run it.
 There is no full screen: `--fullscreen` prints `Error: VectraOS has no full screen window: give --size` and exits.
 Closing the window doesn't end a run: EGL gives the program no window events.
 `--results-file` and `--validate`'s screenshots are written through the file library, so only to a namespace with somewhere to write.

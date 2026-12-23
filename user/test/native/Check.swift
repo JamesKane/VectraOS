@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // A native test program's report (D209), compiled into each with
-// user/test/report/Report.swift (kernel/CMakeLists.txt, cmake/Tier1.cmake):
+// user/test/report/Report.swift (kernel-athanor/*.cmake, cmake/Tier1.cmake):
 // `check` says a check, `ok:` at DEBUG and `FAILED:` at ERROR, `note` keeps
 // a line of detail (DEBUG; the last 128 are printed at ERROR on the first
 // failure), `finish` prints the one INFO summary line and gives the exit

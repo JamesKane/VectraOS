@@ -165,6 +165,24 @@ V6b is driven from the Mac Studio, which has the SD card slot (the owner,
 2026-10-30). Everything a session there needs to pick up from is below or
 linked; nothing here depends on another machine's notes.
 
+### rv64's build and tests, for when it comes back
+
+The build has no rv64 now: Athanor has no kernel for it. What stays in the tree: `cmake/arch/rv64.cmake`, the devicetree code (`lib/fdt`,
+`lib/dtacpi`, `drivers/bus/dt`, `vx dtc`), `firmware/dts`, the K1's drivers (`docs/unported.md`), and tier 1's notes
+(`tools/toolchain/riscv64.md`). `esp-...`, `bootfs-...` and `build/rv64` below are Croi's build, last at commit 8e587ef6.
+
+- **The kernel's atomics must each be one AMO**, never a checked add's LR/SC loop: on the X60 such a loop starves, and it held CPUs masked for
+  seconds. `cmake/CheckAtomicsAreAmos.cmake` failed the build on one; it is in main's history (added by ad06bb85, 2026-10-31).
+- **The baseline** (D51): `-cpu rva22s64` must boot, and the loader refuse `-cpu rv64,zba=false` with `baseline: no ...`.
+- **Firmware with only a devicetree**, as the board's U-Boot (qemu.sh's `--no-acpi`): the loader makes the ACPI tables, and a boot runs to its end
+  on them (boot-devicetree); then devmgr reads the tree itself as a bus, judged by dt-test(8) (boot-devicetree-bus).
+- **The IOMMU without MSI_FLAT** (qemu.sh's `--iommu base --aia`): base device contexts in a two-level directory, and MSIs through identity-mapped
+  interrupt files alone (boot-riscv-iommu-base). By default the contexts are extended, in three levels.
+- **AIA** (`--aia`): the whole boot with the APLIC and the IMSICs in the PLIC's place (boot-aia).
+- **Time from instruction counts** works on rv64: `-icount shift=auto,sleep=off -rtc clock=vm`.
+- **The board's cpu image** had fs on the card's taisce partition, no swarm, and the build's own node key (`vx cpu-keys`: `cpu/node.keys`),
+  which factotum takes before a key on the volume.
+
 ### Handoff, 2026-11-02: where to pick up
 
 The latest entries under "On the board, in V6b's order" are the detail;

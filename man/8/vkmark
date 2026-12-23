@@ -65,6 +65,7 @@ A failure is vkmark's message, `Error:` and what failed, and the exit code 1: fo
 
 # BUGS
 
+Nothing builds the port or the board images that run it.
 There is no IMMEDIATE in a window: Radharc composes at its vblank, so `-p immediate` fails there.
 On a headless surface a finite acquire timeout is not kept: an acquire always returns at once, with a fence and semaphore that the GPU signals.
 A window doesn't follow a resize: vkmark makes its swapchain once.

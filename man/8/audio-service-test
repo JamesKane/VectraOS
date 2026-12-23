@@ -1,6 +1,6 @@
 page audio-service-test 8
 summary check that the audio service mixes push streams into the sound device it leases
-src services/audio/tests/native/Main.swift services/audio/tests/native/audio-service-test.manifest
+src services/audio/tests/native/Main.swift kernel-athanor/manifests-test/audio-service-test
 keys audio sound service mixer push stream lease test qemu virtio-sound-pci
 
 # SYNOPSIS

@@ -1,8 +1,0 @@
-# vt's test (boot-vt): terminal's tree at /mnt/wsys, its first window typed
-# into through QEMU's keys to run vt; Radharc's list, to see vt opens no
-# window of its own.
-service vt-test
-program vt-test
-use windows
-grant windows manage
-mount /mnt/wsys terminal

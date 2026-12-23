@@ -75,7 +75,6 @@ func utcNow() -> String {
 }
 
 func benchCommand(_ args: [String]) -> Bool {
-  if args.first == "--zircon" { return zirconCompare(Array(args.dropFirst())) }
   var runs = 3
   var record = false, accept = false, enforce = false
   var compareRef: String?

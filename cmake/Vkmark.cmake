@@ -14,7 +14,7 @@
 # vkGetInstanceProcAddr alone (vulkan.hpp's dynamic dispatcher), linked as
 # vulkan-present is: against the Vulkan layer's registry, which opens
 # windows through the SDK. Its data are lib/vkmark in the images that run it
-# (VKMARK_DATA_DIR, kernel/CMakeLists.txt).
+# (VKMARK_DATA_DIR).
 #
 # Included by croi_tier1 (cmake/Tier1.cmake) when the port's source is
 # present and the layer is built; uses its variables (_clang, _lib, _core_so...).

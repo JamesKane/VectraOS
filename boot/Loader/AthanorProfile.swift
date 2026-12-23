@@ -1,5 +1,5 @@
 #if ATHANOR
-// The Athanor profile (-DCROI_KERNEL=athanor, arm64): what the loader does for a kernel that runs flat. The kernel is a
+// The Athanor profile (arm64 and amd64): what the loader does for a kernel that runs flat. The kernel is a
 // fixed-address ELF (ET_EXEC, linked for `build-kernel.sh --board`: RAM_BASE 0x1_0000_0000), not a KASLR'd static PIE, and
 // it asks for no page tables and no memory map. The loader
 //   1. claims the 8 MiB of RAM the kernel's layout assumes (its image, its handoff and the panic record), before anything else is allocated, and stops

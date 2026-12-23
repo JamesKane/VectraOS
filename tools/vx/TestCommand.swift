@@ -209,6 +209,12 @@ func riskCheck() -> Bool {
   let problems = check(loadRisk(), facts: facts, file: riskPath)
   for p in problems { complain(p) }
   for a in testedArches where names[a] == nil { say("vx: risk: \(a) isn't configured; its test names weren't checked") }
+  // The names are the configured trees': a merge that added or took a test shows as a problem until CMake runs again.
+  let configured = testedArches.filter { names[$0] != nil }
+  if !problems.isEmpty, !configured.isEmpty {
+    say("vx: risk: test names are read from the configured trees; if tests changed since, configure again: "
+      + configured.map { "cmake --preset \($0)" }.joined(separator: " && "))
+  }
   say("vx: risk: \(problems.isEmpty ? "ok" : "\(problems.count) problems")")
   return problems.isEmpty && mutantsCheck(hostTargets: hostTargets()) && portabilityCheck(files)
 }

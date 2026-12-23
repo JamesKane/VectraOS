@@ -47,6 +47,7 @@ vkmark(8), vulkan-test(8), vulkancore(2), spawn(2), launcher(8), manifest(6)
 
 # BUGS
 
+Nothing builds the port or the images that run it, which its scripts need.
 Only a part of the mustpass lists runs, and only the groups above; WSI, video, ray tracing and mesh shading are not built.
 The program has no signals, sockets, processes of its own or file system to write to: a test of those says not supported or fails, and the CTS's crash handler and watchdog are off.
 Its hyperbolic and other missing math functions are written over the libc's exp and log, exact enough for the CTS's tolerances and no more.

@@ -34,7 +34,6 @@ user/lib/	all	LdTests	athanor-uefi-boot	-
 user/lib/loader/	all	LdTests	athanor-uefi-boot,athanor-uefi-boot-floor,athanor-uefi-boot-stdio,athanor-uefi-boot-router,athanor-uefi-boot-apps,athanor-uefi-boot-programs,athanor-uefi-boot-launch	man
 Package.swift	-	all	-	-
 kernel/	all	AbiTests	athanor-uefi-boot	-
-kernel/CMakeLists.txt	all	-	athanor-uefi-boot	-
 kernel/include/	all	AbiTests,SysTests	athanor-uefi-boot	-
 kernel/tests/	-	AbiTests	-	-
 kernel/arch/rv64/	-	-	-	-
@@ -305,7 +304,6 @@ tools/bench/	-	BenchTests	-	-
 user/icount/	all	-	athanor-uefi-boot	man
 tools/icount/	all	-	athanor-uefi-boot	man
 tools/vx/IcountCommand.swift	-	BenchTests	-	man
-tools/zircon-bench/	-	-	-	-
 tools/hardware/	-	HardwareTests	-	hardware
 tools/boardcheck/	-	BoardCheckTests	-	-
 tools/man/	-	ManualTests	-	man
