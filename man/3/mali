@@ -126,6 +126,7 @@ The context's other groups, and every other context, go on.
 The memory the GPU reads is memory the CPU does not cache, so nobody does cache maintenance: a buffer is an uncached Memory (sys-memory(2)) attached to the GPU's Stream a page at a time, which the client maps too.
 The doorbell, and a client's submit, follow a complete barrier (`dsb`), so stores to write-combining memory are out before the GPU is told to look.
 The driver's rings, sync objects, suspend buffers and page tables are uncached contiguous allocations of its own.
+A client's buffer is attached to the GPU's Stream (ath-lease(2)) 2 MiB at a time, and a Stream holds a fixed number of attachments, every context's together; one the system refuses is `noMemory` to the client, and the driver logs `mali: a client's buffer of ... bytes is not ...: status ...` with what is held, once for each status, and counts it (`refused`) in its status.
 Each VM's page tables grow from pages of its own, up to 4 MiB of them, and go with the VM.
 A VM takes one of the GPU's address spaces (slot 0 is the MCU's) while a group on it runs, and keeps it until another VM needs it, the one idle longest first.
 A change to the tables of a VM that holds a slot is done under LOCK of the range, a flush of the GPU's caches and UNLOCK; a VM that holds none is changed plainly, and the next group on it programs the slot.
