@@ -965,6 +965,14 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
 - 2026-12-22, 19:30: **audio is ported** (virtio-snd, hda, the service; 600d0b82): its boots pass on both arches, full suites running. **What is left before
   the exit test is listed in §12.11.**
 
+- 2026-12-22, 19:55: **decided (the owner): memory types.** A type is the object's, fixed at creation, never a mapping's. `lease` WINDOW takes a type (Device,
+  WriteCombine, Cached) and may divide a Window, whose maker can destroy the part; `mem_create` gets Uncached, for a Stream's holder; `lease` op 20 REACH gives a
+  Stream the range its device can address, and the offset. The GPU's `addSync` carries a counter's page and Signal, two baselines recorded again. Design 04's
+  invariant 3 allows a dormant cached alias in the direct map; 05 and D182 change with it. About 300 lines of kernel, 350 of tests, 250 of userland.
+- 2026-12-22, 19:55: **decided (the owner): Athanor goes to main only once GPU graphics and the board's sound work on it.** The exit test alone isn't enough.
+  - Audio is on `athanor` (d8728bb3): 47 of 47, 45 of 45. The board has only shown that Radharc starts: its image reboots before the desktop's checks run, and
+    the first one it reached (a window's first configure) failed. Being looked into; the image is to wait for them.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
