@@ -107,8 +107,26 @@ public final class CpuServer: @unchecked Sendable {
     return t
   }
 
-  /// One session on `raw`, a call from `caller`, to its end.
-  public func session(_ raw: ByteStream, from caller: String = "") {
+  /// How long a terminal has to hang up once its session has ended.
+  static let hangup: Int64 = 5_000_000_000
+
+  /// One session on `call`, from `caller`, to its end. The terminal hangs up
+  /// first, once it has all there was to read: a connection dropped while a
+  /// reply of its is on the way would look cut short to it.
+  public func session(_ call: ByteStream, from caller: String = "") {
+    let gone = Locked(false)
+    let raw = ByteStream(
+      read: { (max: Int) throws(GateError) -> [UInt8] in
+        do throws(GateError) {
+          let bytes = try call.read(max)
+          if bytes.isEmpty { gone.withLock { $0 = true } }
+          return bytes
+        } catch {
+          gone.withLock { $0 = true }
+          throw error
+        }
+      },
+      write: call.write, close: call.close)
     let sealed: ByteStream
     do throws(GateError) {
       sealed = try identity.respond(raw, CpuProtocol.prologue) { [self] key in admits(key) }.0
@@ -133,6 +151,10 @@ public final class CpuServer: @unchecked Sendable {
     Self.forwardNotes(ns, program)
     let status = program.wait()
     log("session from \(caller) ended" + (status.isEmpty ? "" : ": " + status))
+    guard let finish = call.finish else { return }
+    finish()
+    let deadline = Clock.monotonic() + Self.hangup
+    while !gone.withLock({ $0 }), Clock.monotonic() < deadline { sleep(until: Clock.monotonic() + 5_000_000) }
   }
 
   /// The command record at the start of `sealed`, and the stream after it.
