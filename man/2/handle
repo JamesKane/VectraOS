@@ -1,7 +1,7 @@
 page handle 2
 summary close and duplicate handles
 names handle handle_close handle_duplicate
-src user/include/croi/syscall.h kernel/include/ipc.h kernel/Kernel/User/IpcSyscalls.swift kernel/Kernel/Object/HandleTable.swift
+src user/include/croi/syscall.h system/sys/host/abi/include/ipc.h kernel/Kernel/User/IpcSyscalls.swift kernel/Kernel/Object/HandleTable.swift
 keys close duplicate replace rights consume
 lang c
 

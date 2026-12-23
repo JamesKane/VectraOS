@@ -32,7 +32,7 @@ The actions in the tables:
 |---|---|---|---|
 | `boot/` UEFI loader | Lift | V0 | Swift loader |
 | `kernel/` (about 38k lines) and `kernel/arch/*` | Lift | V0 | The whole object model comes first. Slimmed in V1 (D2). |
-| `kernel/include/` ABI headers | Lift | V0 | Become VectraOS's C23 ABI |
+| `kernel/include/` ABI headers | Lift | V0 | Now `system/sys/host/abi/include/`: what the hosted Sys speaks. The device's ABI is Athanor's `abi.h` |
 | `lib/{handoff,elf,pagetables,fmt,rt}` | Lift | V0 | |
 | `cmake/` toolchain, `CheckNoArc`, `CheckNoOptionSet`, `ld/image.ld` | Lift | V0 | One build graph (D11) |
 | `user/userboot`, `user/vdso`, `user/test/usertest.c` | Lift | V0 | usertest is the kernel's regression suite |

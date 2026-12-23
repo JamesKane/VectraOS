@@ -111,7 +111,7 @@ entry's offset within the table. Entries are appended and never change.
 ring the first time it writes. Each is a *trace ring* (version 2, D50): a
 128-byte trace header, then a one ring (architecture §3, `lib/ring`) in
 the rest of the ring's bytes. The kernel's rings are the same, one a CPU
-(croi's `croi_trace_ring_t`, `kernel/include/trace.h`), so one reader
+(croi's `croi_trace_ring_t`, `system/sys/host/abi/include/trace.h`), so one reader
 handles kernel and user rings.
 
 The trace header:

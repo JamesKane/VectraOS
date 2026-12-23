@@ -1,7 +1,7 @@
 page exception 2
 summary exception channels: handle the faults of a thread, a process or a job
 names exception task_create_exception_channel exception_get_thread exception_get_process
-src user/include/croi/syscall.h kernel/include/task.h kernel/Kernel/User/ExceptionSyscalls.swift kernel/Kernel/Object/Exception.swift
+src user/include/croi/syscall.h system/sys/host/abi/include/task.h kernel/Kernel/User/ExceptionSyscalls.swift kernel/Kernel/Object/Exception.swift
 keys fault exception handler debugger channel policy report breakpoint
 lang c
 

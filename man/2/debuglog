@@ -1,7 +1,7 @@
 page debuglog 2
 summary write records to the kernel's log
 names debuglog debuglog_create debuglog_write
-src user/include/croi/syscall.h kernel/include/log.h kernel/Kernel/Object/DebugLog.swift kernel/Kernel/Uart.swift kernel/include/console.h
+src user/include/croi/syscall.h system/sys/host/abi/include/log.h kernel/Kernel/Object/DebugLog.swift kernel/Kernel/Uart.swift kernel/include/console.h
 keys log console ring record print
 lang c
 

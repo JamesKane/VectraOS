@@ -1,7 +1,7 @@
 page trace 2
 summary control the kernel's event trace
 names trace trace_configure
-src user/include/croi/syscall.h kernel/include/trace.h kernel/Kernel/Object/VmoObject.swift kernel/Kernel/Trace/Trace.swift
+src user/include/croi/syscall.h system/sys/host/abi/include/trace.h kernel/Kernel/Object/VmoObject.swift kernel/Kernel/Trace/Trace.swift
 keys trace ring events scheduler records mark sample profile
 lang c
 

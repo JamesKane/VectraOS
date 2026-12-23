@@ -1,7 +1,7 @@
 page object 2
 summary ask an object about itself: info, properties and children
 names object object_get_info object_get_property object_set_property object_get_child
-src user/include/croi/syscall.h kernel/include/object.h kernel/include/task.h kernel/include/vmo.h kernel/Kernel/User/InfoTopics.swift kernel/Kernel/User/ExceptionSyscalls.swift kernel/Kernel/User/IpcSyscalls.swift
+src user/include/croi/syscall.h system/sys/host/abi/include/object.h system/sys/host/abi/include/task.h system/sys/host/abi/include/vmo.h kernel/Kernel/User/InfoTopics.swift kernel/Kernel/User/ExceptionSyscalls.swift kernel/Kernel/User/IpcSyscalls.swift
 keys koid info topic property name child inspect
 lang c
 

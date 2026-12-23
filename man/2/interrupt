@@ -1,7 +1,7 @@
 page interrupt 2
 summary device interrupts delivered as port packets
 names interrupt interrupt_create interrupt_ack interrupt_set_affinity
-src user/include/croi/syscall.h kernel/include/interrupt.h kernel/Kernel/User/DriverSyscalls.swift kernel/Kernel/Object/InterruptObject.swift
+src user/include/croi/syscall.h system/sys/host/abi/include/interrupt.h kernel/Kernel/User/DriverSyscalls.swift kernel/Kernel/Object/InterruptObject.swift
 keys irq gsi intid driver level edge ack affinity
 lang c
 

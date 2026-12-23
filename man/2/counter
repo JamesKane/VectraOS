@@ -1,7 +1,7 @@
 page counter 2
 summary counters: a signed value to add to, read and wait on
 names counter counter_create counter_add counter_read
-src user/include/croi/syscall.h kernel/include/counter.h kernel/Kernel/User/CounterSyscalls.swift kernel/Kernel/Object/Counter.swift
+src user/include/croi/syscall.h system/sys/host/abi/include/counter.h kernel/Kernel/User/CounterSyscalls.swift kernel/Kernel/Object/Counter.swift
 keys doorbell fence event signal value wait
 lang c
 

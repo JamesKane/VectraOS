@@ -1,7 +1,7 @@
 page thread 2
 summary create, start and end threads, and read their registers
 names thread thread_read_state thread_write_state
-src user/include/croi/syscall.h kernel/include/task.h kernel/Kernel/User/TaskSyscalls.swift kernel/Kernel/User/ExceptionSyscalls.swift kernel/Kernel/Object/Process.swift kernel/Kernel/Object/Exception.swift
+src user/include/croi/syscall.h system/sys/host/abi/include/task.h kernel/Kernel/User/TaskSyscalls.swift kernel/Kernel/User/ExceptionSyscalls.swift kernel/Kernel/Object/Process.swift kernel/Kernel/Object/Exception.swift
 keys thread registers state debug single step exit start
 lang c
 

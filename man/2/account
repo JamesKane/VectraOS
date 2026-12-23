@@ -1,7 +1,7 @@
 page account 2
 summary memory accounts: a budget for the memory a process commits
 names account account_create account_set_limit process_set_account
-src user/include/croi/syscall.h kernel/include/account.h kernel/Kernel/Object/AccountObject.swift kernel/Kernel/Vm/MemoryAccount.swift
+src user/include/croi/syscall.h system/sys/host/abi/include/account.h kernel/Kernel/Object/AccountObject.swift kernel/Kernel/Vm/MemoryAccount.swift
 keys memory limit budget pressure charge rss
 lang c
 

@@ -1,6 +1,6 @@
 page linkmap 6
 summary a linked program's record of its libraries, and how it is loaded
-src kernel/include/processargs.h user/lib/loader/Program.swift user/lib/loader/Segments.swift user/lib/loader/SharedCode.swift user/lib/loader/Linked.swift system/ld/lib/Link.swift system/ld/lib/Dynamic.swift system/sys/api/Startup.swift system/sys/floor/Start.swift system/sys/floor/Thread.swift system/sys/floor/entry/stamp.S kernel-athanor/tests/abi-golden.txt
+src system/sys/host/abi/include/processargs.h user/lib/loader/Program.swift user/lib/loader/Segments.swift user/lib/loader/SharedCode.swift user/lib/loader/Linked.swift system/ld/lib/Link.swift system/ld/lib/Dynamic.swift system/sys/api/Startup.swift system/sys/floor/Start.swift system/sys/floor/Thread.swift system/sys/floor/entry/stamp.S kernel-athanor/tests/abi-golden.txt
 keys shared library dynamic linking DT_NEEDED link map TLS initial-exec handover loader
 lang c
 

@@ -1,6 +1,6 @@
 page syscall 2
 summary how croi's system calls are made, and what they return
-src user/include/croi/syscall.h kernel/include/object.h kernel/Kernel/User/Syscalls.swift
+src user/include/croi/syscall.h system/sys/host/abi/include/object.h kernel/Kernel/User/Syscalls.swift
 keys system calls kernel abi statuses rights handles registers batch
 lang c
 

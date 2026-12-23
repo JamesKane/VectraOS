@@ -1,7 +1,7 @@
 page profile 2
 summary scheduling profiles: priority, CPU mask and deadlines
 names profile profile_create object_set_profile
-src user/include/croi/syscall.h kernel/include/profile.h kernel/Kernel/Object/ProfileObject.swift
+src user/include/croi/syscall.h system/sys/host/abi/include/profile.h kernel/Kernel/Object/ProfileObject.swift
 keys scheduler deadline priority affinity admission budget cpu mask handoff
 lang c
 

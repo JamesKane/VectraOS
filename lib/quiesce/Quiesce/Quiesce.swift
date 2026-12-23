@@ -19,7 +19,7 @@ public enum QuiesceKind: UInt8, Sendable {
   case poll = 3
 }
 
-/// One operation: croi_quiesce_op_t (kernel/include/power.h), 32 bytes.
+/// One operation: croi_quiesce_op_t (system/sys/host/abi/include/power.h), 32 bytes.
 public struct QuiesceOp: Equatable, Sendable {
   public var kind: UInt8
   /// 1, 2, 4 or 8 bytes: one access of this width, aligned.

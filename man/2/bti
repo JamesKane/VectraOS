@@ -1,7 +1,7 @@
 page bti 2
 summary bus transaction initiators: pin memory for a device's DMA
 names bti bti_create bti_pin bti_release_quarantine pmt_unpin vmo_create_contiguous bti_set_properties
-src user/include/croi/syscall.h kernel/include/dma.h kernel/Kernel/User/DmaSyscalls.swift kernel/Kernel/Object/Dma.swift
+src user/include/croi/syscall.h system/sys/host/abi/include/dma.h kernel/Kernel/User/DmaSyscalls.swift kernel/Kernel/Object/Dma.swift
 keys dma pin pmt iova contiguous quarantine window address bits device
 lang c
 

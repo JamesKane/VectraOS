@@ -1,7 +1,7 @@
 page job 2
 summary jobs: groups of processes with a policy and a CPU reservation
 names job job_create job_set_policy job_set_cpu_reservation
-src user/include/croi/syscall.h kernel/include/task.h kernel/Kernel/User/TaskSyscalls.swift kernel/Kernel/User/ExceptionSyscalls.swift kernel/Kernel/Object/Exception.swift kernel/Kernel/Object/Process.swift
+src user/include/croi/syscall.h system/sys/host/abi/include/task.h kernel/Kernel/User/TaskSyscalls.swift kernel/Kernel/User/ExceptionSyscalls.swift kernel/Kernel/Object/Exception.swift kernel/Kernel/Object/Process.swift
 keys job policy deny kill reservation cpu mask
 lang c
 

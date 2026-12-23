@@ -1,7 +1,7 @@
 page pager 2
 summary pagers: VMOs whose pages a user process supplies
 names pager pager_create pager_create_vmo pager_detach_vmo pager_supply_pages pager_op_range pager_query_dirty_ranges pager_query_vmo_stats
-src user/include/croi/syscall.h kernel/include/vmo.h kernel/Kernel/User/PagerSyscalls.swift kernel/Kernel/Object/Pager.swift
+src user/include/croi/syscall.h system/sys/host/abi/include/vmo.h kernel/Kernel/User/PagerSyscalls.swift kernel/Kernel/Object/Pager.swift
 keys page fault file cache dirty writeback supply detach
 lang c
 

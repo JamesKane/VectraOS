@@ -1,7 +1,7 @@
 page msi 2
 summary message-signalled interrupts: allocate vectors, make interrupt objects
 names msi msi_allocate msi_create
-src user/include/croi/syscall.h kernel/include/interrupt.h kernel/Kernel/User/DriverSyscalls.swift kernel/Kernel/Object/MsiObject.swift kernel/Kernel/Object/MsiFrame.swift
+src user/include/croi/syscall.h system/sys/host/abi/include/interrupt.h kernel/Kernel/User/DriverSyscalls.swift kernel/Kernel/Object/MsiObject.swift kernel/Kernel/Object/MsiFrame.swift
 keys msi msi-x pci vector driver its imsic frame designware dwc pcie
 lang c
 

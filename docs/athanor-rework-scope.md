@@ -663,9 +663,9 @@ Things to know from it:
 Croi's kernel could stop devices itself on the way down (D196): devmgr registered register writes ahead of time, and a panic replayed them before
 its warm boot. Whether Athanor's kernel gets such a list, to stop the GPU's firmware for one, is open. Until it is decided these stay, though
 nothing on the device uses them: `drivers/devmgr/host/PanicList.swift` with `drivers/devmgr/tests/PanicListTests.swift` (the sets devmgr made), and
-`lib/quiesce` with its tests (the format, the checks and the replay). The kernel's side is only in the history, at 1c150d19:
-`kernel/Kernel/PanicQuiesce.swift` (the registration and the replay over the machine), its callers `Power.swift` and `WarmBoot.swift` beside it, and
-`kernel/include/power.h`, the call's layout.
+`lib/quiesce` with its tests (the format, the checks and the replay). The call's layout is in
+`system/sys/host/abi/include/power.h`. The kernel's side is only in the history, at 1c150d19:
+`kernel/Kernel/PanicQuiesce.swift` (the registration and the replay over the machine), and its callers `Power.swift` and `WarmBoot.swift` beside it.
 
 ### The loader (the third commit)
 
@@ -684,3 +684,11 @@ before it is told (NamesSuite), a commit nobody asked for, a file removed before
 (FsSuite), a pass session denied (lock-test), and what rc passes to rc (check-cpu.sh). Two have no counterpart, for want of the kernel's part:
 a mapped file's page can't be evicted, as the kernel takes none back, and a service's memory can't be read, as it counts none. One is hosted
 alone: a manual on the volume, bound before the image's. launch-test's budgets are in `docs/performance.md`, "Files, memory and ciphers".
+
+### The ABI headers (the fifth commit)
+
+The 20 headers of module CroiAbi are in `system/sys/host/abi/include`, beside the hosted Sys that speaks them. The device reads three of them for
+itself: `processargs.h` (linkmap(6)'s record), `shared.h` (the processor's feature bits), and through `croi/runtime.h` what `croi/syscall.h`
+includes. Croi's ABI tests are gone with the kernel's enums they compared: SysTests checks the hosted Sys's statuses against `object.h`, and TraceTests
+the trace ring's layout against `trace.h`. The lists of every constant and field a program built earlier relied on (`facts-<arch>.txt`) are at
+19777736; Athanor's own is `kernel-athanor/tests/abi-golden.txt`.

@@ -21,10 +21,10 @@ let tier0: [SwiftSetting] = [
   .unsafeFlags(["-Werror", "StrictMemorySafety"]),
 ]
 
-// What C reaches V1's calls through: croi/syscall.h, and the kernel's ABI
-// headers it includes by quoted names.
+// What C reaches V1's calls through: croi/syscall.h, and the ABI headers
+// (module CroiAbi) it includes by quoted names.
 let abiHeaders = CSetting.unsafeFlags([
-  "-I", "\(Context.packageDirectory)/user/include", "-iquote", "\(Context.packageDirectory)/kernel/include",
+  "-I", "\(Context.packageDirectory)/user/include", "-iquote", "\(Context.packageDirectory)/system/sys/host/abi/include",
 ])
 
 // A target list of its own: one literal of them all is too much for the
@@ -61,7 +61,7 @@ let ipc: [Target] = [
           sources: ["host", "runtime/Codec.swift", "runtime/Errors.swift", "runtime/Generated.swift", "runtime/Macros.swift"],
           swiftSettings: tier0),
   // td_wire.h: the wire format in C, over V1's calls (croi/syscall.h, whose
-  // quoted includes find the kernel's ABI headers; -iquote keeps its
+  // quoted includes find the ABI headers; -iquote keeps its
   // time.h from the host's <time.h>). Hosted, only the codec runs: the C
   // client's calls run natively.
   .target(name: "TDWire", path: "system/ipc/c",
@@ -756,8 +756,8 @@ let package = Package(
     .target(name: "TDTraceCPU", path: "system/trace/c"),
     .target(name: "Trace", dependencies: ["TraceFormat", "Ring", "TDTraceCPU"], path: "system/trace/writer",
             exclude: ["native"], swiftSettings: [.enableExperimentalFeature("Lifetimes")]),
-    .testTarget(name: "TraceTests", dependencies: ["Trace", "TraceReader", "HostSystem"], path: "system/trace/tests",
-                exclude: ["native"]),
+    .testTarget(name: "TraceTests", dependencies: ["Trace", "TraceFormat", "TraceReader", "HostSystem", "CroiAbi"], path: "system/trace/tests",
+                exclude: ["native"], swiftSettings: c23),
     .target(name: "Bench", path: "tools/bench/lib"),
     .testTarget(name: "BenchTests", dependencies: ["Bench"], path: "tools/bench/tests"),
     .target(name: "ImageFormats", path: "tools/image/lib"),
@@ -811,15 +811,11 @@ let package = Package(
     .target(name: "TlbLife", path: "lib/tlblife", exclude: ["tests"], swiftSettings: unchecked),
     .testTarget(name: "TlbLifeCheckTests", dependencies: ["TlbLife", "ModelCheck", "Ring"],
                 path: "lib/tlblife/tests/Model", swiftSettings: unchecked),
-    // The ABI headers (D45): object.h is the one source of statuses, rights
-    // and object types; the kernel's Swift enums, which need literals, are
-    // checked against it.
-    .systemLibrary(name: "CroiAbi", path: "kernel/include"),
-    // KernelAbi is Status.swift alone, through a link.
-    .target(name: "KernelAbi", dependencies: ["CroiAbi"], path: "kernel/tests/Abi/KernelAbi",
-            swiftSettings: c23),
-    .testTarget(name: "AbiTests", dependencies: ["KernelAbi", "CroiAbi", "TraceFormat"], path: "kernel/tests/Abi/Tests",
-                swiftSettings: c23),
+    // The hosted Sys's ABI headers (D45): object.h is the one source of
+    // its statuses, rights and object types. On the device, linkmap(6)'s
+    // record (processargs.h), the processor's feature bits (shared.h) and
+    // what croi/runtime.h includes come from them.
+    .systemLibrary(name: "CroiAbi", path: "system/sys/host/abi/include"),
     // Sys hosted (system/sys/host): Croi's API (V1's object model) over a
     // hosted kernel, for vx and the host tests; the native Sys (system/sys:
     // api, abi, backend/native) speaks Athanor's ABI and is built by
@@ -828,7 +824,7 @@ let package = Package(
     // process, a handle table per hosted process). SysHost has no dynamic exclusivity checks: a thread's end is
     // accounted in a pthread key destructor, which may run after the Swift
     // runtime's thread-local access set is gone; its lock serializes it.
-    .target(name: "SysABI", dependencies: ["CroiAbi"], path: "system/sys/host/abi", swiftSettings: tier0 + c23),
+    .target(name: "SysABI", dependencies: ["CroiAbi"], path: "system/sys/host/abi", exclude: ["include"], swiftSettings: tier0 + c23),
     .target(name: "SysHost", dependencies: ["SysABI"], path: "system/sys/host", exclude: ["abi", "api", "backend"], swiftSettings: unchecked + c23),
     .target(name: "Sys", dependencies: ["SysABI", "SysHost"], path: "system/sys/host",
             exclude: ["abi", "Kernel.swift"], sources: ["api", "backend"],

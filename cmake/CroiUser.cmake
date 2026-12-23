@@ -8,7 +8,7 @@ set(CROI_FLOOR_DIR ${PROJECT_SOURCE_DIR}/system/sys/floor)
 set(CROI_USER_COMMON_CFLAGS --target=${CROI_CLANG_TRIPLE} ${CROI_USER_CFLAGS} -std=c23 -O2 -ffreestanding
     -fno-omit-frame-pointer -ffunction-sections -fdata-sections -fno-pic -fno-pie
     -I${PROJECT_SOURCE_DIR}/user/include -I${PROJECT_SOURCE_DIR}/system/libc/include
-    -I${PROJECT_SOURCE_DIR}/kernel/include
+    -I${PROJECT_SOURCE_DIR}/system/sys/host/abi/include
                -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include -I${CROI_FLOOR_DIR}/include -I${PROJECT_SOURCE_DIR}/lib/ring)
 
 # croi_user_floor(): builds the floor and the libc once per tree:
@@ -55,7 +55,7 @@ function(croi_user_floor)
     ${_libc}/pthread/lib/Words.swift ${_libc}/pthread/platform/floor/Platform.swift
     ${_libc}/pthread/native/Exports.swift)
   file(GLOB_RECURSE _headers ${CROI_FLOOR_DIR}/include/* ${PROJECT_SOURCE_DIR}/user/include/croi/*.h
-       ${PROJECT_SOURCE_DIR}/kernel/include/*.h ${_libc}/include/* ${_libc}/native/include/*
+       ${PROJECT_SOURCE_DIR}/system/sys/host/abi/include/*.h ${_libc}/include/* ${_libc}/native/include/*
        ${_libc}/pthread/c/include/*)
   set(_swiftc ${CMAKE_Swift_COMPILER} -target ${CROI_SWIFT_TRIPLE}
       -enable-experimental-feature Embedded -enable-experimental-feature Extern
@@ -65,7 +65,7 @@ function(croi_user_floor)
   # The libc: PIE code, its module beside the floor's.
   set(_xcc)
   foreach(_f ${CROI_USER_CFLAGS} -fPIE -std=c23 -fno-omit-frame-pointer -I${_libc}/native/include
-             -I${_libc}/pthread/c/include -I${PROJECT_SOURCE_DIR}/user/include -I${PROJECT_SOURCE_DIR}/kernel/include -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include
+             -I${_libc}/pthread/c/include -I${PROJECT_SOURCE_DIR}/user/include -I${PROJECT_SOURCE_DIR}/system/sys/host/abi/include -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include
              -I${CROI_FLOOR_DIR}/include)
     list(APPEND _xcc -Xcc ${_f})
   endforeach()
@@ -111,7 +111,7 @@ function(croi_user_floor)
     endforeach()
     set(_xcc)
     foreach(_f ${CROI_USER_CFLAGS} ${_code} -std=c23 -fno-omit-frame-pointer -I${_libc}/native/include -I${PROJECT_SOURCE_DIR}/user/include
-               -I${PROJECT_SOURCE_DIR}/kernel/include
+               -I${PROJECT_SOURCE_DIR}/system/sys/host/abi/include
                -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include -I${CROI_FLOOR_DIR}/include)
       list(APPEND _xcc -Xcc ${_f})
     endforeach()
@@ -134,7 +134,7 @@ function(croi_user_floor)
   # The pthreads, over the floor; then libc.a.
   set(_xcc)
   foreach(_f ${CROI_USER_CFLAGS} -fPIE -std=c23 -fno-omit-frame-pointer -I${_libc}/pthread/c/include -I${_libc}/native/include
-             -I${PROJECT_SOURCE_DIR}/user/include -I${PROJECT_SOURCE_DIR}/kernel/include
+             -I${PROJECT_SOURCE_DIR}/user/include -I${PROJECT_SOURCE_DIR}/system/sys/host/abi/include
                -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include -I${CROI_FLOOR_DIR}/include)
     list(APPEND _xcc -Xcc ${_f})
   endforeach()
@@ -261,7 +261,7 @@ function(croi_user_program output)
     set(_xcc)
     foreach(_f ${CROI_USER_CFLAGS} ${_cpie} -std=c23 -fno-omit-frame-pointer -I${PROJECT_SOURCE_DIR}/user/include
                -I${PROJECT_SOURCE_DIR}/system/libc/include
-               -I${PROJECT_SOURCE_DIR}/kernel/include
+               -I${PROJECT_SOURCE_DIR}/system/sys/host/abi/include
                -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include -I${CROI_FLOOR_DIR}/include ${_includes})
       list(APPEND _xcc -Xcc ${_f})
     endforeach()
@@ -352,7 +352,7 @@ function(croi_user_library output)
     set(_xcc)
     foreach(_f ${CROI_USER_CFLAGS} -fPIC -ftls-model=initial-exec -std=c23 -fno-omit-frame-pointer
                -I${PROJECT_SOURCE_DIR}/user/include -I${PROJECT_SOURCE_DIR}/system/libc/include
-               -I${PROJECT_SOURCE_DIR}/kernel/include
+               -I${PROJECT_SOURCE_DIR}/system/sys/host/abi/include
                -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include -I${CROI_FLOOR_DIR}/include)
       list(APPEND _xcc -Xcc ${_f})
     endforeach()
@@ -433,7 +433,7 @@ function(croi_user_module name)
   set(_dir ${CMAKE_BINARY_DIR}/user-sys/${name})
   set(_xcc)
   foreach(_f ${CROI_USER_CFLAGS} -fPIE -std=c23 -fno-omit-frame-pointer -I${PROJECT_SOURCE_DIR}/user/include
-             -I${PROJECT_SOURCE_DIR}/system/libc/include -I${PROJECT_SOURCE_DIR}/kernel/include
+             -I${PROJECT_SOURCE_DIR}/system/libc/include -I${PROJECT_SOURCE_DIR}/system/sys/host/abi/include
              -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include -I${CROI_FLOOR_DIR}/include)
     list(APPEND _xcc -Xcc ${_f})
   endforeach()
@@ -459,7 +459,7 @@ function(croi_user_module name)
     list(APPEND _objects ${_dir}/${_base}-c.o)
     list(APPEND _depends ${PROJECT_SOURCE_DIR}/${_source})
   endforeach()
-  file(GLOB_RECURSE _headers ${CROI_FLOOR_DIR}/include/* ${PROJECT_SOURCE_DIR}/user/include/* ${PROJECT_SOURCE_DIR}/kernel/include/*.h
+  file(GLOB_RECURSE _headers ${CROI_FLOOR_DIR}/include/* ${PROJECT_SOURCE_DIR}/user/include/* ${PROJECT_SOURCE_DIR}/system/sys/host/abi/include/*.h
        ${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include/athanor/*.h ${PROJECT_SOURCE_DIR}/system/sys/abi/include/*)
   foreach(_i ${_includes})
     file(GLOB_RECURSE _more ${_i}/*)

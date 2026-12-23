@@ -1,7 +1,7 @@
 page smc 2
 summary make an SMCCC call to firmware
 names smc smc_call
-src user/include/croi/syscall.h kernel/include/resource.h kernel/Kernel/User/SmcSyscalls.swift
+src user/include/croi/syscall.h system/sys/host/abi/include/resource.h kernel/Kernel/User/SmcSyscalls.swift
 keys arm64 psci secure monitor firmware smccc hvc
 lang c
 

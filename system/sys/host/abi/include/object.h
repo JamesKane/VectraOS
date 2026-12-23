@@ -1,8 +1,8 @@
 // Statuses, rights and object types: the ABI every call shares, kernel
 // and user space (user/include/croi/syscall.h includes it). Zircon's values
-// (zircon/errors.h, rights.h, types.h). The one source (D45): the kernel's
-// Swift enums (Object/Status.swift) must use literals, so a host test
-// (kernel/tests/Abi) checks them against this file. Subsystem headers add
+// (zircon/errors.h, rights.h, types.h). The one source (D45): the hosted
+// Sys's Swift types (../Values.swift) take their values from it, and
+// SysTests checks the cases that must be literals. Other headers here add
 // their own: CROI_RIGHT_RESIZE (vmo.h), CROI_RIGHT_CHARGE and
 // CROI_OBJ_TYPE_MEMORY_ACCOUNT (account.h), CROI_OBJ_TYPE_SUSPEND_TOKEN
 // (task.h); the signals are each object's header's (ipc.h, task.h,

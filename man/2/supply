@@ -1,7 +1,7 @@
 page supply 2
 summary supplies: what powers a device, and the window, interrupts and DMA that depend on it
 names supply supply_create supply_bind supply_end
-src user/include/croi/syscall.h kernel/include/supply.h kernel/Kernel/User/SupplySyscalls.swift kernel/Kernel/Object/Supply.swift lib/supplylife/SupplyLife.swift
+src user/include/croi/syscall.h system/sys/host/abi/include/supply.h kernel/Kernel/User/SupplySyscalls.swift kernel/Kernel/Object/Supply.swift lib/supplylife/SupplyLife.swift
 keys supply lease power clock reset window mmio revoke end cut deadline
 lang c
 

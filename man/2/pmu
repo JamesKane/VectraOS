@@ -1,7 +1,7 @@
 page pmu 2
 summary performance counters: per-thread counts and overflow sampling
 names pmu pmu_configure
-src user/include/croi/syscall.h kernel/include/pmu.h kernel/Kernel/Trace/Pmu.swift kernel/Kernel/User/Syscalls.swift
+src user/include/croi/syscall.h system/sys/host/abi/include/pmu.h kernel/Kernel/Trace/Pmu.swift kernel/Kernel/User/Syscalls.swift
 keys performance monitoring counter cycles instructions sampling profile
 lang c
 

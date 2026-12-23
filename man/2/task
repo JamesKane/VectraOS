@@ -1,7 +1,7 @@
 page task 2
 summary kill and suspend threads, processes and jobs
 names task task_kill task_suspend
-src user/include/croi/syscall.h kernel/include/task.h kernel/Kernel/User/TaskSyscalls.swift kernel/Kernel/User/DebugSyscalls.swift kernel/Kernel/Object/Debug.swift kernel/Kernel/Object/Process.swift
+src user/include/croi/syscall.h system/sys/host/abi/include/task.h kernel/Kernel/User/TaskSyscalls.swift kernel/Kernel/User/DebugSyscalls.swift kernel/Kernel/Object/Debug.swift kernel/Kernel/Object/Process.swift
 keys kill suspend resume token terminate debugger
 lang c
 

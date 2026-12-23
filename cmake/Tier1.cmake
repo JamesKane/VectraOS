@@ -40,11 +40,11 @@ function(croi_tier1 bootfs_var depends_var)
   add_custom_command(OUTPUT ${_sysroot}/usr/lib/libsys.a ${_sysroot}/usr/lib/libc.a
     COMMAND ${CMAKE_COMMAND} -DFLOOR=${CROI_USER_FLOOR_PIE} -DLIBC=${CROI_USER_LIBC} -DBUILTINS=${_builtins}
             -DHEADERS=${PROJECT_SOURCE_DIR}/system/libc/include -DFLOOR_HEADERS=${_floor_include}
-            -DCROI_HEADERS=${PROJECT_SOURCE_DIR}/user/include/croi -DKERNEL_HEADERS=${PROJECT_SOURCE_DIR}/kernel/include
+            -DCROI_HEADERS=${PROJECT_SOURCE_DIR}/user/include/croi -DKERNEL_HEADERS=${PROJECT_SOURCE_DIR}/system/sys/host/abi/include
             -DATHANOR_HEADERS=${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include
             -DOBJCOPY=${CMAKE_OBJCOPY} -DAR=${CMAKE_AR} -DOUT=${_sysroot} -P ${PROJECT_SOURCE_DIR}/cmake/sysroot.cmake
     DEPENDS ${CROI_USER_FLOOR_PIE} ${CROI_USER_LIBC} ${_builtins} ${PROJECT_SOURCE_DIR}/cmake/sysroot.cmake ${_libc_headers}
-            ${PROJECT_SOURCE_DIR}/user/include/croi/syscall.h ${PROJECT_SOURCE_DIR}/kernel/include/module.modulemap
+            ${PROJECT_SOURCE_DIR}/user/include/croi/syscall.h ${PROJECT_SOURCE_DIR}/system/sys/host/abi/include/module.modulemap
             ${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include/athanor/abi.h ${_floor_include}/td_ath.h
             ${_floor_include}/td_floor.h ${_floor_include}/td_native.h ${_floor_include}/td_utc.h
             ${_floor_include}/td_stdio.h ${PROJECT_SOURCE_DIR}/user/include/croi/runtime.h

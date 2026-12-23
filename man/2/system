@@ -1,7 +1,7 @@
 page system 2
 summary power control, CPU speeds and idle states
 names system system_powerctl cpu_set_info
-src user/include/croi/syscall.h kernel/include/power.h kernel/Kernel/Power.swift kernel/Kernel/Sched/Idle.swift kernel/Kernel/Time/Watchdog.swift
+src user/include/croi/syscall.h system/sys/host/abi/include/power.h kernel/Kernel/Power.swift kernel/Kernel/Sched/Idle.swift kernel/Kernel/Time/Watchdog.swift
 keys power shutdown reboot reset idle cstate mwait psci cpu off
 lang c
 

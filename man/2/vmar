@@ -1,7 +1,7 @@
 page vmar 2
 summary virtual memory address regions: allocate, map, unmap and protect
 names vmar vmar_allocate vmar_map vmar_unmap vmar_protect vmar_destroy vmar_unmap_handle_close_thread_exit vmar_op_range vmar_map_view
-src user/include/croi/syscall.h kernel/include/task.h kernel/include/vmo.h kernel/Kernel/User/TaskSyscalls.swift kernel/Kernel/Vm/UserAspace.swift
+src user/include/croi/syscall.h system/sys/host/abi/include/task.h system/sys/host/abi/include/vmo.h kernel/Kernel/User/TaskSyscalls.swift kernel/Kernel/Vm/UserAspace.swift
 keys address space region map unmap protect jit reservation view guard
 lang c
 

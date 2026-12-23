@@ -104,10 +104,10 @@ if [ "$gfx" = 1 ]; then
   mod Themes ui/theme/lib; mod AccessTree ui/access/lib; mod UICore ui/core/lib
 fi
 if [ "$prog" = launcher ]; then mod Directives system/directives/lib; fi
-# The loader of PIEs and their libraries (user/lib/loader), with system/ld's linker; CroiAbi (kernel/include) has linkmap(6)'s record.
+# The loader of PIEs and their libraries (user/lib/loader), with system/ld's linker; CroiAbi (system/sys/host/abi/include) has linkmap(6)'s record.
 if [ "$prog" = launcher ]; then
-  flags+=(-Xcc -I"$here/../kernel/include")
-  heads=(); while IFS= read -r f; do heads+=("$f"); done < <(find "$here/../kernel/include" -type f | sort)
+  flags+=(-Xcc -I"$here/../system/sys/host/abi/include")
+  heads=(); while IFS= read -r f; do heads+=("$f"); done < <(find "$here/../system/sys/host/abi/include" -type f | sort)
   used+=("${heads[@]}"); headers="$headers$(cat "${heads[@]}" | $sum | cut -c1-40)"
   mod Loader lib/elf/Elf system/ld/lib user/lib/loader
 fi

@@ -1,7 +1,7 @@
 page vmo 2
 summary virtual memory objects: create, derive, resize and operate on them
 names vmo vmo_create vmo_create_child vmo_op_range vmo_set_cache_policy vmo_create_physical vmo_replace_as_executable vmo_set_size
-src user/include/croi/syscall.h kernel/include/vmo.h kernel/include/cache.h kernel/Kernel/Object/VmoObject.swift kernel/Kernel/User/DriverSyscalls.swift
+src user/include/croi/syscall.h system/sys/host/abi/include/vmo.h kernel/include/cache.h kernel/Kernel/Object/VmoObject.swift kernel/Kernel/User/DriverSyscalls.swift
 keys memory vmo child slice snapshot commit decommit cache physical executable resize discardable
 lang c
 

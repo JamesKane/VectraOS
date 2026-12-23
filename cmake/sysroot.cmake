@@ -49,12 +49,12 @@ file(COPY ${FLOOR_HEADERS}/td_floor.h ${FLOOR_HEADERS}/td_utc.h ${FLOOR_HEADERS}
      DESTINATION ${OUT}/usr/include)
 # The kernel's calls, which td_ath.h and Sys (SysABI) make.
 file(COPY ${ATHANOR_HEADERS}/athanor/abi.h DESTINATION ${OUT}/usr/include/athanor)
-# td_native.h includes processargs.h from kernel/include; here it is beside syscall.h.
+# td_native.h includes processargs.h from system/sys/host/abi/include; here it is beside syscall.h.
 file(READ ${FLOOR_HEADERS}/td_native.h _native)
 string(REPLACE "#include <processargs.h>" "#include <croi/processargs.h>" _native "${_native}")
 write_if_different(${OUT}/usr/include/td_native.h "${_native}")
 # The ABI's headers (D45): croi/syscall.h and the kernel's headers it
-# includes, which are the CroiAbi module's in kernel/include's module map
+# includes, which are the CroiAbi module's in system/sys/host/abi/include's module map
 # (td_floor.h includes croi/syscall.h, and the runtime's executor and
 # Mutex include td_floor.h).
 file(MAKE_DIRECTORY ${OUT}/usr/include/croi)
@@ -75,7 +75,7 @@ endforeach()
 # The floor's modules and the system calls', after the libc's: tier 0's
 # are in the tree's module maps (system/sys/floor/include, user/include),
 # whose directories would put croi's time.h before the libc's. CroiAbi
-# has the same headers as kernel/include's.
+# has the same headers as system/sys/host/abi/include's.
 file(READ ${HEADERS}/module.modulemap _map)
 write_if_different(${OUT}/usr/include/module.modulemap "${_map}
 // Tier 1's (cmake/sysroot.cmake): the floor's C interface and the system calls.
