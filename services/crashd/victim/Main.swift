@@ -8,6 +8,8 @@
 //   crash-victim threads   a second thread spins, then `null`
 //   crash-victim site N    a store to 0x10 from one of six places (N 1 to 6):
 //                          six causes that crashd doesn't take for one
+//   crash-victim memory    takes every free page, then touches a page of its
+//                          own that has none yet
 //   crash-victim ok        exits at once (the control)
 //
 // The calls are not inlined and the target is read from a variable, so the
@@ -47,6 +49,18 @@ nonisolated(unsafe) var sink: UInt32 = 0
   sink &+= 3
 }
 
+/// Holds all the memory there is, in Memories that have their pages at
+/// once, and then writes to one that gets them as they are touched.
+@inline(never) func takeMemory() throws(Status) {
+  let mine = try Memory.create(pages: 512)
+  let at = try Memory.map(mine, length: 512 * 4096, Prot.read | Prot.write)
+  var pages: UInt64 = 8192
+  while pages > 0 {
+    if let all = try? Memory.create(pages: pages, eager: true) { _ = all.release() } else { pages /= 2 }  // kept until this program ends
+  }
+  for i in 0..<512 as Range<UInt64> { store8(at + i * 4096, 1) }
+}
+
 @main struct CrashVictim {
   static func main() {
     let args = Array(Startup.current.args.dropFirst())
@@ -81,10 +95,12 @@ nonisolated(unsafe) var sink: UInt32 = 0
       } else {
         site6()
       }
+    } else if `is`("memory") {
+      do { try takeMemory() } catch { Process.fail("no memory to start with") }
     } else if `is`("ok") {
       // nothing: exits below
     } else {
-      Process.fail("usage: crash-victim null|jump|threads|site N|ok")
+      Process.fail("usage: crash-victim null|jump|threads|site N|memory|ok")
     }
     Process.exit(code: 0)
   }

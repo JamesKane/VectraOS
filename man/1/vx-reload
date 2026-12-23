@@ -1,6 +1,6 @@
 page vx-reload 1
 summary put a hot image on a node, through a cpu session, and time it running
-src tools/vx/ReloadCommand.swift sdk/tests/hot/boot-reload.sh tools/install/lib/Install.swift sdk/tests/install/boot-devloop.sh
+src tools/vx/ReloadCommand.swift sdk/tests/hot/boot-reload.sh tools/install/lib/Install.swift kernel-athanor/tools/devloop.sh
 keys hot reload image cpu remote build
 host
 
@@ -20,7 +20,7 @@ The session copies <image> to `<to>.new` and renames it to <to>, which the progr
 A <to> under `/data/apps/` is an image of an app on the volume (manifest(6)'s `hot`): the session makes its directory if there is none, and marks the new file `Program:Executable` before it renames it into place, since the launcher offers the app only images so marked.
 The app then loads it from `/svc/hot` (hotreload(2)); a name for <to> is the file the app names, such as `/data/apps/<name>/hot/libframe.so`.
 
-With `--status`, <file> is the program's status line, `image <v> loads <n> ...` (minimal-hot(4)'s `<image>.status`): the session waits, up to 3 s, for its load count to change or for a refusal, and prints `hot:` and the line.
+With `--status`, <file> is the program's status line, `image <v> loads <n> ...` (minimal-hot(4)'s `<status>`): the session waits, up to 3 s, for its load count to change or for a refusal, and prints `hot:` and the line.
 vx then says how long it took from its start, the build included, to the new code running, as `reload.module_10k`, and fails if the image was refused or not taken.
 
 `-k` and `--key` are vx-cpu(1)'s.
@@ -28,9 +28,10 @@ vx then says how long it took from its start, the build included, to the new cod
 # EXAMPLES
 
 ```
-vx reload --build build/amd64 $PWD/build/amd64/kernel/libhot10k.so \
-    --status /data/hot/libminimalframe.so.status 127.0.0.1!27025 \
-    build/amd64/kernel/libhot10k.so /data/hot/libminimalframe.so
+vx reload --build build/arm64 $PWD/build/arm64/programs/libminimalframe2.so \
+    --status /data/apps/minimal-hot/hot.status opi6plus \
+    build/arm64/programs/libminimalframe2.so \
+    /data/apps/minimal-hot/hot/libminimalframe.so
 ```
 
 # SEE ALSO

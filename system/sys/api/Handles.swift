@@ -5,6 +5,7 @@
 // a call returns is owned (`Handle`).
 
 @_exported import SysABI
+import Synchronization
 
 /// A capability this domain owns (abi.h: one 64-bit register, slot and
 /// generation). It is `~Copyable`, so exactly one owner holds it, and it
@@ -60,17 +61,35 @@ public enum Clock {
         return Int64(truncatingIfNeeded: (t / hz) &* 1_000_000_000 &+ (t % hz) &* 1_000_000_000 / hz)
     }
 
-    /// Nanoseconds since 1970-01-01 UTC: the firmware's clock as the loader read it (the support page), and the counter's time since. Without a
-    /// clock it counts from boot like `monotonic`.
+    /// The UTC seconds the support page has, and the counter when it was that time, read together: the kernel writes them when the clock is set.
+    static func utc() -> (seconds: UInt64, counter: UInt64) {
+        while true {
+            let before = ath_load64(supportPage + 48)
+            if before & 1 != 0 { continue }
+            atomicMemoryFence(ordering: .acquiring)                        // as in Load.swift
+            let seconds = ath_load64(supportPage + 32), counter = ath_load64(supportPage + 40)
+            atomicMemoryFence(ordering: .acquiring)
+            if ath_load64(supportPage + 48) == before { return (seconds, counter) }
+        }
+    }
+
+    /// Nanoseconds since 1970-01-01 UTC: the machine's clock, as firmware gave it or as it was set since (`setUTC`), and the counter's time since.
+    /// Without a clock it counts from boot like `monotonic`.
     public static func realtime() -> Int64 {
-        let seconds = load64(supportPage + 32), at = load64(supportPage + 40), hz = Clock.hz, t = Clock.now()
+        let (seconds, at) = utc(), hz = Clock.hz, t = Clock.now()
         guard seconds != 0, hz != 0, t >= at else { return monotonic() }
         let since = t - at
         return Int64(truncatingIfNeeded: seconds &* 1_000_000_000 &+ (since / hz) &* 1_000_000_000 &+ (since % hz) &* 1_000_000_000 / hz)
     }
 
-    /// Whether the machine's clock was read at boot.
-    public static var hasRealtime: Bool { load64(supportPage + 32) != 0 }
+    /// Whether the machine's clock was read at boot, or has been set.
+    public static var hasRealtime: Bool { ath_load64(supportPage + 32) != 0 }
+
+    /// Sets the machine's clock for every program at once: it was `seconds` past 1970 when the counter read `counter` (`now`). A step, forwards or
+    /// back; 0 seconds and a counter to come are `invalid`. `trap` is what a service whose manifest says `clock` is given (`HandleType.clock`).
+    public static func setUTC(_ trap: borrowing Handle, seconds: UInt64, counter: UInt64) throws(Status) {
+        try sys(Call.lease, 13, trap.raw, 5, seconds, counter).check()
+    }
 }
 
 /// Sleeps until the monotonic time `deadline` (ns).

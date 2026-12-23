@@ -34,7 +34,16 @@ data="${ATHANOR_DISK:-$work/data.img}"
 # ATHANOR_BOOT_IMAGE: a raw disk image the firmware boots from, in place of the ESP directory (the installer writes back to its stick);
 # ATHANOR_BOOT_ADDR and ATHANOR_DISK_ADDR fix the PCI slots of the boot and data disks (a boot entry holds its disk's slot); ATHANOR_NO_DATA drops
 # the data disk.
-espdrive="if=none,format=raw,file=fat:rw:$esp,id=esp"; [ -z "${ATHANOR_BOOT_IMAGE:-}" ] || espdrive="if=none,format=raw,file=$ATHANOR_BOOT_IMAGE,id=esp"
+# A boot that fails should say what each thread waits on: the ESP is a copy, its command line with `athanor.watchdog=` the limit (watchdog(7)). The
+# kernel counts from its first program's start, so its report comes after the limit here, and never in a boot that is only slow; a boot that fails is
+# given the time for it (stuckreport below). Not for a command line that has the word, nor a boot from a disk image.
+espdir="$esp"
+if [ -z "${ATHANOR_BOOT_IMAGE:-}${ATHANOR_RUN:-}" ] && ! grep -q 'athanor\.watchdog=' "$esp/croi/cmdline"; then
+  espdir="$work/esp-stuck"
+  cp -Rc "$esp" "$espdir" 2>/dev/null || { rm -rf "$espdir"; cp -R "$esp" "$espdir"; }                      # -c: macOS's clones, no bytes copied
+  printf 'athanor.watchdog=%s %s\n' "$limit" "$(tr -d '\n' <"$esp/croi/cmdline")" >"$espdir/croi/cmdline"
+fi
+espdrive="if=none,format=raw,file=fat:rw:$espdir,id=esp"; [ -z "${ATHANOR_BOOT_IMAGE:-}" ] || espdrive="if=none,format=raw,file=$ATHANOR_BOOT_IMAGE,id=esp"
 # The virtio disks are modern and take the addresses of the IOMMU (the driver refuses one that does not: virtio-blk(3)).
 modern=disable-legacy=on,iommu_platform=on
 espdev="virtio-blk-pci,$modern,drive=esp${ATHANOR_BOOT_ADDR:+,addr=$ATHANOR_BOOT_ADDR}"
@@ -60,20 +69,22 @@ esac
 [ -z "${ATHANOR_EMMC:-}" ] || devices+=(-drive "if=none,format=raw,file=$ATHANOR_EMMC,id=emmc0" -device sdhci-pci,sd-spec-version=3 -device emmc,drive=emmc0)
 # ATHANOR_GPU=2d: a virtio GPU of two outputs, one enabled at 1024x768, beside the boot's framebuffer. venus: one whose contexts QEMU renders on
 # this machine's GPU (check-venus.sh); its blobs are the guest's to map, so the guest's memory is a file both have.
-display=none; memory=()
+# ATHANOR_MEMORY: the machine's memory, 6G if not said. The kernel's layout has 2 GiB of it; its contiguous pool is 1/32 of the rest, a power of two.
+display=none; memory=(); ram="${ATHANOR_MEMORY:-6G}"
 case "${ATHANOR_GPU:-}" in
   venus) devices+=(-device virtio-gpu-gl-pci,id=gpu0,iommu_platform=on,disable-legacy=on,blob=on,venus=on,hostmem=1G)
-         display=egl-headless; memory=(-object memory-backend-memfd,id=mem,size=6G,share=on -machine memory-backend=mem) ;;
+         display=egl-headless; memory=(-object memory-backend-memfd,id=mem,size=$ram,share=on -machine memory-backend=mem) ;;
   2d) devices+=(-device virtio-gpu-pci,id=gpu0,iommu_platform=on,disable-legacy=on,max_outputs=2,edid=on,xres=1024,yres=768) ;;
 esac
 # ATHANOR_USB=1: a USB controller (xHCI) with a hub on its port 4. ATHANOR_USB_STICK: a raw image, as a USB stick on it (`stick`), and ATHANOR_USB_LOCKED
 # one as the write-protected drive `stickro`, which nothing holds until a program asks (`qemu: device_add usb-storage,bus=usb.0,drive=stickro,...`):
-# both are nodes of their own, so a stick pulled out can be put back. ATHANOR_USB_INPUT=1: a keyboard and a mouse on the hub, and no other.
+# both are nodes of their own, so a stick pulled out can be put back. ATHANOR_USB_INPUT=1: a mouse on the hub and a
+# keyboard on a USB 2 controller (EHCI) of its own, and no other.
 if [ -n "${ATHANOR_USB:-}" ]; then
   devices+=(-device qemu-xhci,id=usb -device usb-hub,bus=usb.0,port=4)
   [ -z "${ATHANOR_USB_STICK:-}" ] || devices+=(-blockdev "driver=raw,node-name=stick,file.driver=file,file.filename=$ATHANOR_USB_STICK" -device usb-storage,bus=usb.0,drive=stick,id=stick)
   [ -z "${ATHANOR_USB_LOCKED:-}" ] || devices+=(-blockdev "driver=raw,node-name=stickro,read-only=on,file.driver=file,file.read-only=on,file.filename=$ATHANOR_USB_LOCKED")
-  [ -z "${ATHANOR_USB_INPUT:-}" ] || devices+=(-device usb-kbd,bus=usb.0,port=4.1 -device usb-mouse,bus=usb.0,port=4.2)
+  [ -z "${ATHANOR_USB_INPUT:-}" ] || devices+=(-device usb-mouse,bus=usb.0,port=4.1 -device usb-ehci,id=usb2 -device usb-kbd,bus=usb2.0,port=1)
 fi
 # ATHANOR_MMIO_RNG=1 (arm64): virtio's entropy device in the first virtio-mmio slot, which ACPI names: a platform device with DMA.
 [ -z "${ATHANOR_MMIO_RNG:-}" ] || devices+=(-global virtio-mmio.force-legacy=false -device virtio-rng-device,bus=virtio-mmio-bus.0)
@@ -92,14 +103,14 @@ outside=(-display "$display" -monitor none -serial "file:$log")
 [ -z "${ATHANOR_SCREEN:-}" ] || [ "${ATHANOR_ARCH:-arm64}" != "amd64" ] || extra+=(-device "VGA,xres=${ATHANOR_SCREEN%x*},yres=${ATHANOR_SCREEN#*x}")
 if [ "${ATHANOR_ARCH:-arm64}" = "amd64" ]; then
   vars="${ATHANOR_VARS:-$work/vars.raw}"; [ -e "$vars" ] || cp "$edk2/ovmf/OVMF_VARS.fd" "$vars"
-  qemu=(qemu-system-x86_64 -machine q35 -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G ${memory[@]+"${memory[@]}"} \
+  qemu=(qemu-system-x86_64 -machine q35 -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m "$ram" ${memory[@]+"${memory[@]}"} \
     "${outside[@]}" -qmp "unix:$work/qmp.sock,server=on,wait=off" -qmp "unix:$work/diag.sock,server=on,wait=off" ${ATHANOR_REBOOTS:--no-reboot} \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/ovmf/OVMF_CODE.fd" -drive "if=pflash,format=raw,file=$vars" \
     -drive "$espdrive" -device "$espdev" ${first[@]+"${first[@]}"} ${datadrive[@]+"${datadrive[@]}"} ${extra[@]+"${extra[@]}"} ${devices[@]+"${devices[@]}"})
 else
   vars="${ATHANOR_VARS:-$work/vars.raw}"; [ -e "$vars" ] || cp "$edk2/aarch64/vars-template-pflash.raw" "$vars"
   # Its firmware waits five seconds for a key before it boots, unless it is told how long.
-  qemu=(qemu-system-aarch64 -machine virt,acpi=on,gic-version=3,virtualization=on -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G ${memory[@]+"${memory[@]}"} -boot menu=on,splash-time=0 \
+  qemu=(qemu-system-aarch64 -machine virt,acpi=on,gic-version=3,virtualization=on -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m "$ram" ${memory[@]+"${memory[@]}"} -boot menu=on,splash-time=0 \
     "${outside[@]}" -qmp "unix:$work/qmp.sock,server=on,wait=off" -qmp "unix:$work/diag.sock,server=on,wait=off" ${ATHANOR_REBOOTS:--no-reboot} \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/aarch64/QEMU_EFI-pflash.raw" -drive "if=pflash,format=raw,file=$vars" \
     -drive "$espdrive" -device "$espdev" ${first[@]+"${first[@]}"} ${datadrive[@]+"${datadrive[@]}"} ${extra[@]+"${extra[@]}"} ${devices[@]+"${devices[@]}"})
@@ -284,7 +295,9 @@ all_found() {
     [ "$(tr -d '\r' <"$log" | grep -Ec -- "$p")" -ge "$n" ] || return 1
   done
 }
+begun=0; began=""                                   # the kernel's first program: how many times it has started, and when it last did
 while in_time; do
+  n=$(tr -d '\r' <"$log" | grep -ac '^athanor: userboot: athanor/userboot is '); [ "$n" = "$begun" ] || { begun="$n"; began="$SECONDS"; }
   if all_found "$@"; then
     if [ -n "$rsdp" ]; then
       l=$(tr -d '\r' <"$log" | sed -n 's/^acpi: RSDP 0x\([0-9a-f]*\),.*/\1/p' | head -1)
@@ -374,6 +387,14 @@ cpudump() {
     echo "  $c $pc $lr $rest$where"
   done <"$work/cpus.txt"
 }
-[ -n "$replay" ] || cpudump | tee "$work/cpus.out"
+# The kernel's stuck report, due the limit's time after its first program started: waited for, but no longer than a quarter of the limit more.
+stuckreport() {
+  [ -n "$began" ] && grep -q 'athanor\.watchdog=' "$espdir/croi/cmdline" && kill -0 "$qpid" 2>/dev/null || return
+  local end=$((began + limit + 3)) most=$((deadline + (limit > 40 ? limit / 4 : 10))) head='^athanor: stuck: the system has not ended'
+  [ "$end" -le "$most" ] || { echo "stuck report: not waited for: the kernel had run for $((SECONDS - began))s of its ${limit}s"; return; }
+  while [ "$SECONDS" -lt "$end" ] && kill -0 "$qpid" 2>/dev/null && ! grep -aq "$head" "$log"; do sleep 0.5; done
+  grep -aq "$head" "$log" && sleep 1 && echo "stuck report: in the console log, $(grep -ac '^athanor: stuck: thread ' "$log") threads" || echo "stuck report: none came"
+}
+[ -n "$replay" ] || { cpudump | tee "$work/cpus.out"; stuckreport; }
 [ -n "$replay" ] || { kept="$PWD/athanor-failed-$$.console.log"; cp "$log" "$kept" 2>/dev/null && cat "$work/cpus.out" >>"$kept" 2>/dev/null; echo "console log kept: $kept"; }
 echo "console tail:"; tr -d '\r' <"$log" | tail -"${ATHANOR_TAIL:-12}"; exit 1

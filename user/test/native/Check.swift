@@ -47,6 +47,11 @@ nonisolated(unsafe) var checkTag = ""
 
 func check(_ ok: Bool, _ what: String) { reportCheck(ok, what) }
 
+/// With the argument `aloud` every line is said, the checks that pass and the detail too: for a board, where the run may be all there is.
+func aloudIfAsked() {
+  for a in Startup.current.args.dropFirst() where a.utf8.elementsEqual("aloud".utf8) { Log.level = Log.Severity.debug }
+}
+
 /// `check`, for a type that has a method of that name.
 func reportCheck(_ ok: Bool, _ what: String) {
   testReport.check(ok, checkTag + what, program: program, debugShown: Log.enabled(Log.Severity.debug), reportLine)

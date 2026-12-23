@@ -1,0 +1,5 @@
+# A clock driver's file for the time service to find (user/test/swift/TimeTest.swift).
+service test-clock
+program timetest
+arg clock
+export

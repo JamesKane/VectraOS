@@ -6,7 +6,10 @@ import Sys
 /// A board's USB, with nobody needed at it: each controller and what is on
 /// its ports, each stick's partitions, then what a keyboard and a mouse
 /// send for fifteen seconds, if somebody is there; then the machine is asked
-/// to reboot. Nothing waits for a key, and nothing is written to a stick.
+/// to reboot. A device that attaches after the list was printed is said when it
+/// comes. Nothing waits for a key, and nothing is written to a stick. What it
+/// says is on the serial console alone: this image draws nothing, as a console
+/// on the screen needs Radharc, so whoever types watches the serial console.
 @main
 struct UsbTest {
     static let shown: Int64 = 15
@@ -29,9 +32,14 @@ struct UsbTest {
         return false
     }
 
+    static func known(_ seen: [String], _ line: String) -> Bool {
+        for s in seen where s.utf8.elementsEqual(line.utf8) { return true }
+        return false
+    }
+
     static func controllers(_ ns: Namespace) -> [(name: String, status: String)] {
         var out: [(name: String, status: String)] = []
-        for e in (try? ns.list("/devmgr/drivers")) ?? [] where e.name.utf8.starts(with: "xhci-".utf8) {
+        for e in (try? ns.list("/devmgr/drivers")) ?? [] where starts(e.name, ["xhci-", "ehci-"]) {
             out.append((e.name, ns.readText("/devmgr/drivers/" + e.name + "/status") ?? "no status"))
         }
         return out
@@ -49,11 +57,11 @@ struct UsbTest {
             if ready { break }
             sleep(until: Clock.monotonic() + 100_000_000)
         }
-        var devices = 0
+        var seen: [String] = []
         for c in found {
             print("usbtest: " + c.name)
-            for l in lines(c.status) where starts(l, ["acpi", "pci", "DMA", "xHCI", "legacy", "bus", "root port", "port ", "FAILED", "transfer errors"]) {
-                if starts(l, ["port "]) { devices += 1 }
+            for l in lines(c.status) where starts(l, ["acpi", "pci", "DMA", "xHCI", "EHCI", "legacy", "bus", "root port", "port ", "FAILED", "transfer errors"]) {
+                if starts(l, ["port "]) { seen.append(c.name + " " + l) }
                 print("usbtest:   " + l)
             }
         }
@@ -62,10 +70,19 @@ struct UsbTest {
                 print("usbtest: " + e.name + ": " + l)
             }
         }
-        print("usbtest: \(found.count) controllers, \(devices) devices; keys and pointer moves are shown for \(shown) s")
+        print("usbtest: \(found.count) controllers, \(seen.count) devices; keys and pointer moves are shown for \(shown) s")
         follow("/dev/kbd", "key")
         follow("/dev/mouse", "pointer")
-        sleep(until: Clock.monotonic() + shown * 1_000_000_000)
+        let end = Clock.monotonic() + shown * 1_000_000_000
+        while Clock.monotonic() < end {
+            for c in controllers(ns) {
+                for l in lines(c.status) where starts(l, ["port "]) && !known(seen, c.name + " " + l) {
+                    seen.append(c.name + " " + l)
+                    print("usbtest: attached since: " + c.name + " " + l)
+                }
+            }
+            sleep(until: Clock.monotonic() + 500_000_000)
+        }
         for c in controllers(ns) {
             for l in lines(c.status) where starts(l, ["keys to", "pointer reports", "interrupts", "controller status", "slot "]) { print("usbtest: " + c.name + ": " + l) }
         }

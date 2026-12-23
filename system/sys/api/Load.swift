@@ -29,6 +29,21 @@ public enum Load {
         }
     }
 
+    /// What core `core` was at when the kernel last wrote its words: whether it runs a thread, since when (ns, `Clock.monotonic`'s time), and a number
+    /// that changes each time it takes up a thread, the same one again too, or goes idle. The same number at two readings: nothing else ran between them.
+    public static func turn(core: Int) -> (number: UInt64, since: UInt64, running: Bool) {
+        guard core >= 0, core < cores else { return (0, 0, false) }
+        let w = page + 128 + UInt64(core) * 32
+        while true {
+            let before = ath_load64(w)
+            if before & 1 != 0 { continue }
+            atomicMemoryFence(ordering: .acquiring)                        // as in `busyNanoseconds`
+            let since = ath_load64(w + 16), running = ath_load64(w + 24)
+            atomicMemoryFence(ordering: .acquiring)
+            if ath_load64(w) == before { return (before, since, running == 1) }
+        }
+    }
+
     /// The sum of every core's busy nanoseconds, as of now.
     public static func busyTotal() -> UInt64 {
         var sum: UInt64 = 0

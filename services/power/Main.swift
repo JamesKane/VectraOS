@@ -75,19 +75,6 @@ func megahertz(_ hz: UInt64) -> String {
   return x
 }
 
-/// The chain's time in microseconds, the best of three.
-func loopMicroseconds() -> Int64 {
-  var best = Int64.max
-  for _ in 0..<3 {
-    let t0 = Clock.monotonic()
-    let x = chain(5_000_000, UInt64(truncatingIfNeeded: t0) | 1)
-    let t = (Clock.monotonic() - t0) / 1000
-    if x == 0 { print("power: the chain came to 0") }
-    best = min(best, t)
-  }
-  return best
-}
-
 /// Whether devmgr's status says every driver has answered or failed
 /// (`bound N unanswered 0`).
 func answeredAll(_ status: String) -> Bool {
@@ -97,9 +84,9 @@ func answeredAll(_ status: String) -> Bool {
 }
 
 /// Writes one line to scmi's ctl (the SCMI agent's tree, devmgr's /dev/scmi):
-/// whether the agent took it.
-func writeSCMI(_ ns: Namespace, _ line: String) -> Bool {
-  guard var ctl = try? ns.open("/dev/scmi/ctl") else { return false }
+/// whether the agent took it, nil if there is no agent to ask now.
+func writeSCMI(_ ns: Namespace, _ line: String) -> Bool? {
+  guard var ctl = try? ns.open("/dev/scmi/ctl") else { return nil }
   return (try? ctl.writeText(line + "\n")) != nil
 }
 
@@ -210,13 +197,16 @@ func powerOff(_ ns: Namespace) -> Never {
       }
       return true
     }
+    // The registers the agent refused, which are asked for once.
+    var givenUp: [UInt64] = []
     func apply(_ step: Int) {
       var refused = 0
       for t in targets {
-        guard let line = t.control.cppcCommand(step, of: Policy.steps), writeSCMI(ns, line) else {
+        guard !givenUp.contains(t.address), let line = t.control.cppcCommand(step, of: Policy.steps), let taken = writeSCMI(ns, line) else {
           refused += 1
           continue
         }
+        if !taken { refused += 1; givenUp.append(t.address) }
       }
       report.lock.withLock { report.cppcRefused = refused }
       if refused < targets.count { describe(step) }
@@ -242,12 +232,12 @@ func powerOff(_ ns: Namespace) -> Never {
     let pages = pageList.count
     let treeCount = clockDomains.map { $0.harts.count }.reduce(0, +)
     if !targets.isEmpty || !clockDomains.isEmpty {
-      let before = loopMicroseconds()
+      let before = CoreTimes.take(for: 30_000_000)
       apply(policy.step)
       Sys.sleep(until: Clock.monotonic() + 50_000_000)
-      let after = loopMicroseconds()
-      let line = "a chain of 5M multiplies: \(before / 1000).\(before % 1000 / 100) ms at firmware's level, "
-        + "\(after / 1000).\(after % 1000 / 100) ms after"
+      let change = CoreTimes.take(for: 30_000_000).against(before)
+      let line = "\(change.cores) cores timed on each before and after: "
+        + (change.cores == 0 ? "none" : "\(change.least) to \(change.most) times firmware's clock")
       var supplies: [TreeCPUControl.Supply] = []
       for s in clockDomains.compactMap({ $0.cpu.supply }) where !supplies.contains(where: { $0.isSame(s) }) {
         supplies.append(s)
@@ -260,7 +250,7 @@ func powerOff(_ ns: Namespace) -> Never {
         : "cppc \(targets.count - unwritten) of \(controls.count) CPUs, \(domains) domains, \(pages) register pages"
       report.lock.withLock {
         report.cppc = summary
-        report.loop = line
+        report.loop = line + (change.cores == 0 ? "" : ", by core" + change.each)
       }
       print("power: \(targets.isEmpty ? treeCount : targets.count - unwritten) CPUs asked for their highest level; \(line)")
       if unwritten > 0 { print("power: \(unwritten) CPUs' registers not written: firmware's level") }

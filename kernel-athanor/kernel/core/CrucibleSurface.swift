@@ -82,6 +82,8 @@ protocol CrucibleCpu {
     static func kick(_ core: Int)
     /// Time (07 §2): monotonic nanoseconds, and this core's one-shot timer, set to an absolute time (a time past fires at once) or stopped.
     static func nanoseconds() -> UInt64
+    /// The counter those are made of, as a program reads it (`counterHz` a second).
+    static func counter() -> UInt64
     static func armTimer(atNanoseconds: UInt64)
     static func stopTimer()
     /// Interrupts (05 §3, Line). Each one reaches `Lines.fire` as a KEY below `Lines.keys`: arm64 a GIC SPI's id, or 1024 + an ITS event;

@@ -1,0 +1,6 @@
+# The time service, set from a driver's clock and by hand (user/test/swift/TimeTest.swift).
+service timetest
+program timetest
+use time
+mount /mnt/clock test-clock
+until

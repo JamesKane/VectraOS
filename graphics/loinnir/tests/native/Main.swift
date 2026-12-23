@@ -47,6 +47,7 @@ import Sys
   }
 
   static func main() {
+    aloudIfAsked()
     let ns: Namespace
     do throws(NamespaceError) { ns = try Namespace(Startup.current) } catch { fail("no namespace") }
     GPUContext.namespace = ns
@@ -58,6 +59,7 @@ import Sys
       try coreCases()
       try coreFeatures()
       try incrementalRender()
+      if try Loinnir.headless().gpu.backend.utf8.elementsEqual("vulkan".utf8) { ChunkCases.run() }
     } catch {
       fail(describe(error))
     }
@@ -252,13 +254,16 @@ import Sys
     }
     // Each device's Loinnir is kept until the cases are done with it.
     var held = [gpu]
-    CoreCases(gpu.gpu.core, another: { () throws(GPUError) in
+    let cases = CoreCases(gpu.gpu.core, another: { () throws(GPUError) in
       do throws(LoinnirError) {
         let next = try Loinnir.headless()
         held.append(next)
         return next.gpu.core
       } catch { throw .noDevice(describe(error)) }
-    }).runAll()
+    })
+    // `once`: the first device lost is the last.
+    for a in Startup.current.args.dropFirst() where a.utf8.elementsEqual("once".utf8) { cases.mostLosses = 1 }
+    cases.runAll()
     for g in held { _ = g.timelineValue }
   }
 

@@ -130,9 +130,11 @@ func matchTheCPU(_ ns: Namespace) {
           + "\(Int(q.width)) x \(Int(q.height)) from \(q.sx), \(q.sy) texture \(q.texture) color \(q.color)")
       }
     }
-    // The native driver's blender and sRGB conversion are the contract; Venus's host GPU rounds as it likes.
+    // The Mali's blender and sRGB conversion may round 3 steps off; a host's GPU under Venus one.
     if gpu.backend.utf8.elementsEqual("mali".utf8) {
       check(beyondThree == 0, "\(name): the GPU's frame matches the CPU's within 3 steps (\(beyondThree) pixels do not)")
+    } else {
+      check(beyondOne == 0, "\(name): the GPU's frame matches the CPU's within 1 step (\(beyondOne) pixels do not)")
     }
   }
   unsafe image.deallocate()
@@ -234,6 +236,7 @@ func composes(_ ns: Namespace, _ ok: () -> Bool) -> Bool {
 
 @main struct ComposeTest {
   static func main() {
+    aloudIfAsked()
     // The process's namespace, which the SDK (Loinnir's window) shares: a Startup's handles are taken once.
     guard let ns = Namespace.process else {
       Log.error("compose-test: FAILED: no namespace")

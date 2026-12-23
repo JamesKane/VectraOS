@@ -1,0 +1,7 @@
+# The time service, its clock driver a test's (user/test/swift/TimeTest.swift).
+service time
+program time
+export
+clock
+mount /mnt/devmgr test-clock
+restart on-failure

@@ -93,7 +93,8 @@ final class Shared: @unchecked Sendable {
   /// The host-visible region in its BAR, and the BAR's Window, which it is divided from.
   var region: (offset: UInt64, size: UInt64)?
   var bar = Handle(raw: 0)
-  var windows: [(offset: UInt64, size: UInt64)] = []
+  /// What of it no context has.
+  var visible = RangeList(size: 0)
   var nextContext: UInt32 = 1
   var contexts = 0, blobs = 0, submits = 0
   var dispatcher: IPCDispatcher?
@@ -397,7 +398,7 @@ final class Shared: @unchecked Sendable {
       if features & threeD == threeD, let shm = pci.sharedMemory.first(where: { $0.id == GPU.hostVisibleRegion }) {
         g.bar = try resources.borrowedBAR(shm.bar) { (h: borrowing Handle) throws(Status) in try h.duplicate(.destroy | .inspect) }
         g.region = (shm.offset, shm.length)
-        g.windows = [(0, shm.length)]
+        g.visible = RangeList(size: shm.length)
         for i in 0..<config.capsets {
           guard let r = try? g.send(GPU.getCapsetInfo(index: i), response: GPU.capsetInfoSize), let c = GPU.capsetInfo(r),
             Int(c.maxSize) + GPU.headerSize <= 4096,

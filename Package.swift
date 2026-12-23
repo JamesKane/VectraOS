@@ -11,6 +11,8 @@ import CompilerPluginSupport
 import PackageDescription
 
 let unchecked: [SwiftSetting] = [.unsafeFlags(["-enforce-exclusivity=unchecked"])]
+// The model checker and its two largest models, which run a hundred thousand executions and more: optimised in a debug build too.
+let explored: [SwiftSetting] = unchecked + [.unsafeFlags(["-O"], .when(configuration: .debug))]
 let c23: [SwiftSetting] = [.unsafeFlags(["-Xcc", "-std=gnu23"])]
 // The flags device code is held to everywhere (cmake/CroiUser.cmake's).
 let tier0: [SwiftSetting] = [
@@ -83,7 +85,7 @@ let ipc: [Target] = [
   // The power service's policy (services/power, D130): CPPC levels and thermal steps.
   .target(name: "PowerPolicy", path: "services/power/lib", swiftSettings: tier0),
   .testTarget(name: "PowerTests", dependencies: ["PowerPolicy"], path: "services/power/tests"),
-  // The time service's RTC reading (services/time, D48): its registers as UTC.
+  // The time service's dates (services/time, D48).
   .target(name: "RTC", path: "services/time/lib", swiftSettings: tier0),
   .testTarget(name: "RTCTests", dependencies: ["RTC"], path: "services/time/tests"),
   // The fs protocol and its client side (services/fs/lib): FDIO's, and the
@@ -337,7 +339,7 @@ let ipc: [Target] = [
               exclude: ["Model"]),
   // The CSF request/acknowledge protocol on the model checker (D173, D166).
   .testTarget(name: "MaliCheckTests", dependencies: ["Mali", "ModelCheck"], path: "drivers/gpu/mali/tests/Model",
-              swiftSettings: unchecked),
+              swiftSettings: explored),
   // The user side of the Mali GPU (D174): the command-stream builder, the compute descriptors and the dispatch recipe.
   .target(name: "MaliCore", path: "graphics/mali/lib", swiftSettings: tier0),
   .testTarget(name: "MaliCoreTests", dependencies: ["MaliCore", "Mali", "ValhallISA"], path: "graphics/mali/tests"),
@@ -767,15 +769,16 @@ let package = Package(
     // checks: their record of accesses is a list in stack order, which
     // switching stacks breaks.
     .target(name: "Ring", path: "lib/ring/Ring", swiftSettings: unchecked),
-    .target(name: "ModelCheckContext", path: "lib/check/context"),
+    .target(name: "ModelCheckContext", path: "lib/check/context",
+            cSettings: [.define("_XOPEN_SOURCE", to: "700", .when(platforms: [.macOS])), .define("_DARWIN_C_SOURCE", .when(platforms: [.macOS]))]),
     .target(name: "ModelCheck", dependencies: ["Ring", "ModelCheckContext"], path: "lib/check/Checker",
-            swiftSettings: unchecked),
+            swiftSettings: explored),
     .target(name: "CRing", path: "lib/ring/tests/CRing"),
     .target(name: "CRingChecked", path: "lib/ring/tests/CRingChecked"),
     .testTarget(name: "RingTests", dependencies: ["Ring", "CRing"], path: "lib/ring/tests/Native",
                 swiftSettings: [.unsafeFlags(["-Xcc", "-std=gnu23"])]),
     .testTarget(name: "RingCheckTests", dependencies: ["Ring", "ModelCheck", "CRingChecked"],
-                path: "lib/ring/tests/Model", swiftSettings: unchecked + [.unsafeFlags(["-Xcc", "-std=gnu23"])]),
+                path: "lib/ring/tests/Model", swiftSettings: explored + [.unsafeFlags(["-Xcc", "-std=gnu23"])]),
     // A BTI's and its PMTs' lifetimes (D166): DmaLife.swift is also the kernel's (kernel/CMakeLists.txt);
     // its check explores them on the model checker, so it has no exclusivity checks either.
     .target(name: "DmaLife", path: "lib/dmalife", exclude: ["tests"], swiftSettings: unchecked),

@@ -104,6 +104,9 @@ final class MaliCore: @unchecked Sendable {
 
   var vms: [UserVM?] = []
   var buffers: [ClientBuffer?] = []
+  /// Buffers the system would not give, and the last one's status (`refused`).
+  var refusals = 0
+  var lastRefusal: UInt32 = 0
   /// Memory whose translations may not be gone.
   var retired = RetireList<Retired>()
   /// Group memory that could not be unmapped: never given back.
@@ -380,16 +383,34 @@ final class MaliCore: @unchecked Sendable {
     guard size > 0, size <= 1 << 32 else { return nil }
     // Never cached, whatever was asked: no program can clean the CPUs' caches, and the GPU doesn't see them.
     let bytes = (Int(size) + 4095) & ~4095
-    guard let attached = try? memory.attach(pages: UInt64(bytes / 4096)) else { return nil }
-    return keep(ClientBuffer(attached, size: bytes))
+    do throws(Status) { return keep(ClientBuffer(try memory.attach(pages: UInt64(bytes / 4096)), size: bytes)) } catch {
+      refused("made and attached", bytes, error)
+      return nil
+    }
+  }
+
+  /// A buffer the system would not give: said the first time and again for another status, with what the clients hold. (An attachment to the
+  /// GPU's Stream takes 2 MiB at most, and a Stream holds a fixed number of them.)
+  func refused(_ what: String, _ bytes: Int, _ status: Status) {
+    refusals += 1
+    if refusals > 1 && lastRefusal == status.rawValue { return }
+    lastRefusal = status.rawValue
+    var held = 0, attachments = 0
+    for case let b? in buffers {
+      held += 1
+      attachments += (b.size + (2 << 20) - 1) >> 21
+    }
+    Log.warning("mali: a client's buffer of \(bytes) bytes is not \(what): status \(status.rawValue), with \(held) buffers in \(attachments) attachments")
   }
 
   /// A client's Memory as a buffer, `size` bytes, a multiple of the GPU page: another context's buffer, or any that no mapping caches.
   /// One that is cached is refused: the GPU would read RAM without what the CPUs' caches still hold, and nobody can clean them.
   func importBuffer(vmo: consuming Handle, size: UInt64) -> Int? {
-    guard size > 0, size <= 1 << 32, size & 4095 == 0, (try? Memory.isUncached(vmo)) ?? false,
-      let attached = try? memory.attach(vmo, pages: size / 4096) else { return nil }
-    return keep(ClientBuffer(attached, size: Int(size)))
+    guard size > 0, size <= 1 << 32, size & 4095 == 0, (try? Memory.isUncached(vmo)) ?? false else { return nil }
+    do throws(Status) { return keep(ClientBuffer(try memory.attach(vmo, pages: size / 4096), size: Int(size))) } catch {
+      refused("attached (another program's)", Int(size), error)
+      return nil
+    }
   }
 
   func freeBuffer(_ key: Int) {
@@ -542,6 +563,8 @@ final class MaliCore: @unchecked Sendable {
   /// the firmware's sections loaded again, the MCU started, the interface
   /// configured, and the slots all free. False if it did not come back.
   func reset(cause: String) -> Bool {
+    // Stopped for good: nothing starts the firmware again.
+    if stopped { return true }
     resets += 1
     window.store32(GPUControlRegister.irqMask, 0)
     window.store32(GPUControlRegister.jobIrqMask, 0)
@@ -565,6 +588,7 @@ final class MaliCore: @unchecked Sendable {
     let transCfg = GPUAddressSpace.transCfg(vaBits: info.vaBits, coherent: coherent)
     do throws(ControlFailure) {
       try control.programAddressSpace(slot: 0, root: mcu.tables.root, memAttr: memAttr, transCfg: transCfg)
+      if stopped { return true }
       try control.startMCU()
     } catch {
       note("reset: \(error.step): \(error.why); " + control.diagnostics())
@@ -637,7 +661,7 @@ final class MaliCore: @unchecked Sendable {
     }
     out.append("address spaces: " + (0..<16).map { slotVM[$0] == -1 ? "-" : (slotVM[$0] == -2 ? "mcu" : "vm\(slotVM[$0])") }
       .joined(separator: " "))
-    out.append("buffers \(buffers.filter { $0 != nil }.count), VMs \(vms.filter { $0 != nil }.count),"
+    out.append("buffers \(buffers.filter { $0 != nil }.count), refused \(refusals), VMs \(vms.filter { $0 != nil }.count),"
       + " groups \(table.groups.filter { $0 != nil }.count)")
     for l in journal.lines { out.append("event: " + l) }
     for l in link.journal.lines { out.append("firmware: " + l) }

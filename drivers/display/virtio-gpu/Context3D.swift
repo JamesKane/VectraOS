@@ -2,11 +2,12 @@
 
 // virtio-gpu's 3D side in its driver host (D121, after todhchai's): the GPU class
 // (`GPUDeviceIPC`) over contexts on the device's capsets. A context's blobs
-// are made by the host's renderer; a mappable one is mapped at a part of
-// the host-visible region (its own first-fit allocator): a Window divided
-// from the BAR's, cached as the host says, which the client is given a
-// handle of. Releasing the blob destroys that Window, which unmaps the
-// client, so its part is another's at once.
+// are made by the host's renderer; a mappable one is mapped in a chunk of
+// the host-visible region that is the context's alone (Chunks.swift): a
+// Window divided from the BAR's, cached as the host says, which the client
+// is given a handle of with the chunk's first blob. The chunk's last blob
+// released, or the context closed, destroys that Window, which unmaps the
+// client, and only then may the chunk be another's.
 // Fences go as empty SUBMIT_3D requests
 // on the stream's timeline; the device answers them once the work before
 // is done, and their syncs (the client's counters) are raised then.
@@ -21,7 +22,9 @@ import VirtioGPU
 final class ContextState {
   let id: UInt32
   let capset: UInt32
-  var blobs: [(resource: UInt32, size: UInt64, mapped: BlobWindow?)] = []
+  var blobs: [(resource: UInt32, size: UInt64, place: BlobChunks.Place?)] = []
+  var chunks = BlobChunks()
+  var windows: [ChunkWindow] = []
   var syncs: [(id: UInt32, counter: SyncCounter)] = []
   var nextSync: UInt32 = 1
   init(id: UInt32, capset: UInt32) {
@@ -36,12 +39,12 @@ final class SyncCounter {
   init(_ counter: consuming Counter) { self.counter = counter }
 }
 
-/// A blob's part of the host-visible region, and the Window on it, of which the client has a handle.
-final class BlobWindow {
-  let at: (offset: UInt64, size: UInt64)
+/// The Window on a context's chunk, of which the client has a handle.
+final class ChunkWindow {
+  let chunk: UInt32
   let window: Handle
-  init(at: (offset: UInt64, size: UInt64), window: consuming Handle) {
-    self.at = at
+  init(chunk: UInt32, window: consuming Handle) {
+    self.chunk = chunk
     self.window = window
   }
 }
@@ -53,29 +56,6 @@ struct FenceSlot {
 }
 
 extension GPUDevice {
-  /// The device's host-visible memory: a window of `size` bytes for a blob.
-  func allocateWindow(_ size: UInt64) -> UInt64? {
-    let need = (size + 4095) & ~4095
-    guard let i = windows.firstIndex(where: { $0.size >= need }) else { return nil }
-    let offset = windows[i].offset
-    if windows[i].size == need { windows.remove(at: i) } else { windows[i] = (offset + need, windows[i].size - need) }
-    return offset
-  }
-
-  func freeWindow(_ w: (offset: UInt64, size: UInt64)) {
-    windows.append(w)
-    windows.sort { $0.offset < $1.offset }
-    var merged: [(offset: UInt64, size: UInt64)] = []
-    for w in windows {
-      if let last = merged.last, last.offset + last.size == w.offset {
-        merged[merged.count - 1].size += w.size
-      } else {
-        merged.append(w)
-      }
-    }
-    windows = merged
-  }
-
   /// One context's most fences in flight: the rest are others'.
   static var fenceShare: Int { slotCount * 2 / 3 }
 
@@ -138,14 +118,39 @@ extension GPUDevice {
   func releaseBlob(_ c: ContextState, _ resource: UInt32) {
     guard let i = c.blobs.firstIndex(where: { $0.resource == resource }) else { return }
     let b = c.blobs.remove(at: i)
-    if let m = b.mapped {
-      // The client's mapping goes first: what the host puts there next is another's.
-      try? Lease.destroy(m.window)
-      try? command3D(GPU.unmapBlob(c.id, resource: resource))
-      freeWindow(m.at)
-    }
+    if let p = b.place { unmapBlob(c, resource, p) }
     try? command3D(GPU.contextDetach(c.id, resource: resource))
     try? command3D(GPU.unref(id: resource))
+  }
+
+  /// The blob at `p` unmapped by the host, and its place given back. Its chunk goes with its last blob: the client's mapping first, since
+  /// what the host puts there next is another's.
+  func unmapBlob(_ c: ContextState, _ resource: UInt32, _ p: BlobChunks.Place) {
+    let gone = c.chunks.remove(p)
+    if let gone, let i = c.windows.firstIndex(where: { $0.chunk == gone.id }) {
+      try? Lease.destroy(c.windows[i].window)
+      c.windows.remove(at: i)
+    }
+    try? command3D(GPU.unmapBlob(c.id, resource: resource))
+    if let gone { visible.give(gone.offset, gone.size) }
+  }
+
+  /// The blob placed for a chunk cached as `cache` and mapped there by the host: its place, or nil where the host caches it another way
+  /// (`chunks.last` then) and it is unmapped again.
+  func mapBlob(_ c: ContextState, _ resource: UInt32, size: UInt64, cache: UInt32?) throws(GPUDeviceIPC.GPUError)
+    -> BlobChunks.Place?
+  {
+    guard let p = c.chunks.place(size, cache: cache, region: &visible) else { throw .noMemory }
+    guard let r = try? send(GPU.mapBlob(c.id, resource: resource, offset: c.chunks.regionOffset(p)), response: GPU.mapInfoSize),
+      let said = GPU.mapInfo(r)
+    else {
+      if let gone = c.chunks.remove(p) { visible.give(gone.offset, gone.size) }
+      failures += 1
+      throw .unavailable
+    }
+    if c.chunks.settle(p, cache: said) { return p }
+    unmapBlob(c, resource, p)
+    return nil
   }
 
   func command3D(_ bytes: [UInt8]) throws(GPUDeviceIPC.GPUError) {
@@ -197,39 +202,32 @@ final class ContextSession: GPUDeviceIPC.ContextHandler {
     return resource
   }
 
-  func map(resource: UInt32) throws(GPUDeviceIPC.GPUError) -> Handle {
-    guard let i = context.blobs.firstIndex(where: { $0.resource == resource }), context.blobs[i].mapped == nil,
+  func map(resource: UInt32) throws(GPUDeviceIPC.GPUError) -> GPUDeviceIPC.BlobPlace {
+    guard let i = context.blobs.firstIndex(where: { $0.resource == resource }), context.blobs[i].place == nil,
       let region = gpu.region
     else { throw .invalid }
-    // A window the size the blob was made, in pages.
-    let size = (context.blobs[i].size + 4095) & ~4095
-    guard let offset = gpu.allocateWindow(size) else { throw .noMemory }
-    let window = (offset: offset, size: size)
-    guard let r = try? gpu.send(GPU.mapBlob(context.id, resource: resource, offset: offset), response: GPU.mapInfoSize),
-      let cache = GPU.mapInfo(r)
-    else {
-      gpu.freeWindow(window)
-      gpu.failures += 1
-      throw .unavailable
+    let size = context.blobs[i].size
+    // In a chunk cached as the last blob was, and if the host caches this one another way, in one that is cached so.
+    var place = try gpu.mapBlob(context, resource, size: size, cache: context.chunks.last)
+    if place == nil { place = try gpu.mapBlob(context, resource, size: size, cache: context.chunks.last) }
+    guard let p = place, let chunk = context.chunks.chunk(p.chunk) else { throw .unavailable }
+    var theirs: Handle?
+    if !context.windows.contains(where: { $0.chunk == p.chunk }) {
+      let type: WindowType = chunk.cache == GPU.MapCache.cached ? .cached : chunk.cache == GPU.MapCache.writeCombined ? .writeCombine : .device
+      guard let part = try? Windows.divide(gpu.bar, offset: region.offset + chunk.offset, length: chunk.size, type: type) else {
+        gpu.unmapBlob(context, resource, p)
+        throw .noMemory
+      }
+      let given = try? part.duplicate(.grant | .inspect | .mapRead | .mapWrite)
+      context.windows.append(ChunkWindow(chunk: p.chunk, window: part))
+      guard let given else {
+        gpu.unmapBlob(context, resource, p)
+        throw .noMemory
+      }
+      theirs = consume given
     }
-    let type: WindowType = cache == GPU.MapCache.cached ? .cached : cache == GPU.MapCache.writeCombined ? .writeCombine : .device
-    guard let part = try? Windows.divide(gpu.bar, offset: region.offset + offset, length: window.size, type: type) else {
-      unmap(resource, window)
-      throw .noMemory
-    }
-    guard let theirs = try? part.duplicate(.grant | .inspect | .mapRead | .mapWrite) else {
-      try? Lease.destroy(part)
-      unmap(resource, window)
-      throw .noMemory
-    }
-    context.blobs[i].mapped = BlobWindow(at: window, window: part)
-    return theirs
-  }
-
-  /// A mapping that came to nothing: the blob unmapped, the window free.
-  func unmap(_ resource: UInt32, _ window: (offset: UInt64, size: UInt64)) {
-    try? gpu.command3D(GPU.unmapBlob(context.id, resource: resource))
-    gpu.freeWindow(window)
+    context.blobs[i].place = p
+    return GPUDeviceIPC.BlobPlace(chunk: p.chunk, offset: p.offset, size: chunk.size, window: theirs)
   }
 
   func release(resource: UInt32) {

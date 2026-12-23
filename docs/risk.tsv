@@ -81,6 +81,7 @@ lib/mutexlife/	all	MutexLifeCheckTests	athanor-uefi-boot	-
 lib/tlblife/	all	TlbLifeCheckTests	athanor-uefi-boot	-
 cmake/CheckSyscallStatuses.cmake	all	-	athanor-uefi-boot	-
 cmake/CheckNoPlaceholder.cmake	all	-	athanor-uefi-boot	-
+cmake/CheckNoEndlessDestroy.cmake	all	-	athanor-uefi-boot	-
 tests/syscall-statuses/	all	-	athanor-uefi-boot	-
 crypto/	all	CryptoTests	athanor-uefi-boot,athanor-uefi-boot-floor	-
 crypto/accel/	all	CryptoTests,TaisceTests,FsTests	athanor-uefi-boot,athanor-uefi-boot-floor	-
@@ -131,7 +132,7 @@ system/sys/host/	all	SysTests,AbiTests	-	man
 system/sys/tests/	all	SysTests	-	-
 system/sys/floor/	all	PThreadTests,LibCTests	athanor-uefi-boot-floor,athanor-uefi-boot-stdio	man
 system/libc/	all	LibCTests,PThreadTests	athanor-uefi-boot,athanor-uefi-boot-floor,athanor-uefi-boot-stdio	man
-system/ld/	all	LdTests	athanor-uefi-boot,athanor-uefi-boot-floor	man
+system/ld/	all	LdTests	athanor-uefi-boot,athanor-uefi-boot-floor,athanor-uefi-boot-stdio,athanor-uefi-boot-launch	man
 system/trace/	all	TraceTests	athanor-uefi-boot,athanor-uefi-boot-trace-collect	man
 system/ipc/	all	IPCWireTests,IPCMacrosTests,IDLTests,IPCTests,RadharcTests	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-ring,athanor-uefi-boot-notes,athanor-uefi-boot-import,athanor-uefi-boot-persist,athanor-uefi-boot-apps,athanor-uefi-boot-floor,athanor-uefi-boot-net	man
 system/ipc/host/	all	IPCTests,NodeTests,FsTests,SettingsTests,FDIOTests,GateTests,RadharcTests	-	man
@@ -197,16 +198,16 @@ shell/commands/	all	CommandsTests	athanor-uefi-boot,athanor-uefi-boot-router,ath
 shell/scripts/	all	-	athanor-uefi-boot,athanor-uefi-boot-power,athanor-uefi-boot-warm-link,athanor-uefi-boot-trace,athanor-uefi-boot-cpu	man
 services/	all	-	athanor-uefi-boot	man
 services/board-test/	all	-	athanor-uefi-boot	-
-services/bootfs/	all	-	athanor-uefi-boot	man
-services/time/	all	RTCTests	athanor-uefi-boot	man
+services/bootfs/	all	-	athanor-uefi-boot,athanor-uefi-boot-stdio	man
+services/time/	all	RTCTests	athanor-uefi-boot-driver,athanor-uefi-boot-cpu	man
 services/power/	all	PowerTests	athanor-uefi-boot,athanor-uefi-boot-power	man
 shell/drive/	all	DriveTests	athanor-uefi-boot,athanor-uefi-boot-workspaces	man
 services/kbdfs/	all	KbdfsTests,RadharcTests	athanor-uefi-boot,athanor-uefi-boot-encrypt	man
 services/mouse/	all	MouseTests	athanor-uefi-boot	man
 services/radharc/	all	RadharcTests,MasterStackTests,ChordMapTests,NoticesTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-workspaces,athanor-uefi-boot-lock,athanor-uefi-boot-locked,athanor-uefi-boot-encrypt,athanor-uefi-boot-settings	man
 sdk/	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-deskbar	man
-sdk/hot/	all	-	athanor-uefi-boot	man
-sdk/examples/minimal/hot/	all	-	athanor-uefi-boot	man
+sdk/hot/	all	-	athanor-uefi-boot-launch	man
+sdk/examples/minimal/hot/	all	-	athanor-uefi-boot-launch	man
 sdk/tests/hot/	all	-	athanor-uefi-boot	-
 services/proc/	all	ProcTests	athanor-uefi-boot,athanor-uefi-boot-programs	man
 services/crashd/	all	CrashDTests,CrashLogTests	athanor-uefi-boot,athanor-uefi-boot-crash,athanor-uefi-boot-persist	man
@@ -218,8 +219,8 @@ lib/quiesce/tests/	-	QuiesceTests	-	-
 kernel/Kernel/PanicQuiesce.swift	all	QuiesceTests	athanor-uefi-boot	man
 kernel/Kernel/PanicRecord.swift	all	CrashLogTests	athanor-uefi-boot	man
 kernel/Kernel/Panic.swift	all	CrashLogTests	athanor-uefi-boot	man
-sdk/tests/install/	all	-	athanor-uefi-boot	-
-tools/install/	all	InstallTests	athanor-uefi-boot	man
+sdk/tests/install/	all	-	athanor-uefi-boot-cpu	-
+tools/install/	all	InstallTests	athanor-uefi-boot-cpu	man
 services/console/	all	ConsoleTests	athanor-uefi-boot,athanor-uefi-boot-apps	man
 services/plumber/	all	PlumberTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-guide,athanor-uefi-boot-tracker	man
 services/ndb/	all	NdbTests	athanor-uefi-boot,athanor-uefi-boot-names	man
@@ -371,6 +372,7 @@ kernel-athanor/devices.cmake	all	-	athanor-boot,athanor-boot-control,athanor-uef
 kernel-athanor/shell.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-stdio,athanor-uefi-boot-disk,athanor-uefi-boot-install,athanor-uefi-boot-install-slots,athanor-uefi-boot-ring	-
 kernel-athanor/run.cmake	all	-	athanor-uefi-boot-cpu	-
 kernel-athanor/tools/run.sh	all	-	-	-
+kernel-athanor/tools/devloop.sh	all	-	athanor-uefi-boot-cpu	-
 kernel-athanor/tools/check-cpu.sh	all	-	athanor-uefi-boot-cpu	-
 kernel-athanor/desktop-tests.cmake	all	-	athanor-uefi-boot-workspaces,athanor-uefi-boot-terminal,athanor-uefi-boot-vt,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-tracker,athanor-uefi-boot-kit,athanor-uefi-boot-display	-
 kernel-athanor/desktop.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-workspaces,athanor-uefi-boot-terminal,athanor-uefi-boot-vt,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-tracker,athanor-uefi-boot-kit,athanor-uefi-boot-display	-
@@ -434,8 +436,11 @@ kernel-athanor/tools/check-notes.sh	all	-	athanor-uefi-boot-notes	-
 kernel-athanor/tools/check-import.sh	all	-	athanor-uefi-boot-import	-
 kernel-athanor/link.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-import,athanor-uefi-boot-ring,athanor-uefi-boot-warm-link,athanor-uefi-boot-trace,athanor-uefi-boot-novirtio	-
 kernel-athanor/names.cmake	all	-	athanor-uefi-boot-names	-
-kernel-athanor/gpu.cmake	all	-	athanor-uefi-boot-compose,athanor-uefi-boot-display,athanor-uefi-boot-gpuprobe	-
+kernel-athanor/gpu.cmake	all	-	athanor-uefi-boot-compose,athanor-uefi-boot-display,athanor-uefi-boot-gpuprobe,athanor-uefi-boot-gpufirmware,athanor-uefi-boot-gpuloinnir,athanor-uefi-boot-gpucompose	-
 user/test/swift/GPUProbe.swift	all	-	athanor-uefi-boot-gpuprobe	-
+user/test/swift/GPUFirmware.swift	all	-	athanor-uefi-boot-gpufirmware	-
+user/test/swift/BoardGPU.swift	all	-	athanor-uefi-boot-gpufirmware,athanor-uefi-boot-gpuloinnir,athanor-uefi-boot-gpucompose	-
+user/test/swift/GPUApp.swift	all	-	athanor-uefi-boot-gpuloinnir,athanor-uefi-boot-gpucompose	-
 kernel-athanor/audio.cmake	all	-	athanor-uefi-boot-audio-virtio,athanor-uefi-boot-audio-hda,athanor-uefi-boot-tone	-
 user/test/swift/ToneTest.swift	all	-	athanor-uefi-boot-tone	-
 kernel-athanor/platform.cmake	all	-	athanor-uefi-boot-platform	-
@@ -458,3 +463,4 @@ drivers/test/edu/	all	-	athanor-uefi-boot-driver	-
 kernel-athanor/tools/check-driver.sh	all	-	athanor-uefi-boot-driver	-
 user/test/swift/RamdiskTest.swift	all	-	athanor-uefi-boot-driver	-
 user/test/swift/UsbTest.swift	all	-	athanor-uefi-boot-usb	-
+user/test/swift/DlTest.swift	all	-	athanor-uefi-boot-stdio	-

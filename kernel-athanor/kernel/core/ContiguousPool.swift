@@ -11,14 +11,16 @@
 // The pool's frames count as free while they are here and as allocated while a memory has them, so what leaks from it shows in the same counts.
 
 enum ContiguousPool {
-    /// The largest pool: 2^13 frames, 32 MiB. Today's board drivers together need less than 8 MiB; this is four times that, for runs that need an
-    /// aligned block of their own size while others are held. A machine gives at most 1/32 of its free RAM, as idle pool frames serve
-    /// nothing else: 16 MiB of a little over 512 MiB, the least that is still twice those drivers' need. One with less than 64 MiB free has none.
-    static let maxOrder: UInt64 = 13
+    /// The largest pool: 2^15 frames, 128 MiB. What needs it is a display engine's images (drivers/display/linlon), up to 6 a connection: a 4K one
+    /// is a run of 8100 frames, a little under 32 MiB, and two or three are held at once beside the other drivers' runs, less than 8 MiB together.
+    /// A machine gives at most 1/32 of its free RAM, as idle pool frames serve nothing else: 128 MiB of 4 GiB, 64 MiB of a little less, 16 MiB of a little over 512 MiB.
+    /// One with less than 64 MiB free has none, and one with no free run as large as its share, aligned to its size, the next power of two down.
+    static let maxOrder: UInt64 = 15
     static let ramShare: UInt64 = 32, leastFrames: UInt64 = 512
     static let mark: UInt64 = 1 << 56                                 // the record's pool byte
     // Words of the frame table's header page, on cache lines of their own.
-    private static let wBase: UInt64 = 472, wFrames: UInt64 = 473, wFree: UInt64 = 474, wHeads: UInt64 = 480, wLock: UInt64 = 496
+    private static let wBase: UInt64 = 472, wFrames: UInt64 = 473, wFree: UInt64 = 474
+    static let wHeads: UInt64 = 480, wLock: UInt64 = 496              // the heads, one an order, fill the words up to the lock (a host test holds them to it)
 
     /// The pool a machine with `free` free frames gets, in frames: a power of two, or 0.
     static func frames(forFree free: UInt64) -> UInt64 {

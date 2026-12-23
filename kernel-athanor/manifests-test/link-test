@@ -1,0 +1,4 @@
+# A program linked against two libraries (system/ld/tests/linked).
+service link-test
+program link-test
+until

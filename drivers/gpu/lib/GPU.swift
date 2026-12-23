@@ -5,7 +5,7 @@
 // capability sets (Venus's, natively: the client driver's transport, the
 // VenusGPU module). A context makes blobs (memory the host's renderer makes
 // for the context's objects, or shared memory for command and reply
-// streams), maps the mappable ones as VMOs over the device's host-visible
+// streams), maps the mappable ones in chunks of the device's host-visible
 // memory, and runs command streams; a stream's syncs are the client's own
 // counters, which the driver raises to their values once the work before
 // them is done (timeline 0: the renderer has run the stream; another: the
@@ -35,6 +35,20 @@ public enum GPUDeviceIPC {
     }
   }
 
+  /// Where a mapped blob is: `offset` in the context's chunk `chunk`, a Window of `size` bytes, given with the chunk's first blob alone.
+  public struct BlobPlace: ~Copyable {
+    public var chunk: UInt32
+    public var offset: UInt64
+    public var size: UInt64
+    public var window: Handle?
+    public init(chunk: UInt32, offset: UInt64, size: UInt64, window: consuming Handle?) {
+      self.chunk = chunk
+      self.offset = offset
+      self.size = size
+      self.window = window
+    }
+  }
+
   public protocol Device {
     /// The capability sets the device has (Venus is 4; `GPUCapset.csf` is a
     /// command-stream GPU's own, whose context speaks `GPUCSFIPC.Context`).
@@ -50,9 +64,10 @@ public enum GPUDeviceIPC {
     /// A blob the renderer makes for the context's object `id` (0: shared
     /// memory), `flags` as virtio-gpu's (1 mappable); its resource id.
     func createBlob(id: UInt64, size: UInt64, flags: UInt32) throws(GPUError) -> UInt32
-    /// A mappable blob as a Window on the device's memory (ath-lease(2)), of the type the host asks for. It ends when the blob is
-    /// released, and a mapping of it then faults.
-    func map(resource: UInt32) throws(GPUError) -> Handle
+    /// A mappable blob's place in a part of the device's memory that is this context's alone, a chunk, which its blobs share: a
+    /// Window (ath-lease(2)) cached as the host asks for, whose handle comes with the first blob in it. The chunk ends when the last
+    /// of its blobs is released, and a mapping of it then faults.
+    func map(resource: UInt32) throws(GPUError) -> BlobPlace
     func release(resource: UInt32)
     /// A counter of the client's to raise for submissions, its page and its Signal, both to write and raise (sys-counter(2)); its id.
     func addSync(page: consuming Handle, signal: consuming Handle) throws(GPUError) -> UInt32

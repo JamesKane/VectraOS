@@ -1,0 +1,7 @@
+# A board's Mali GPU with its firmware: booted, three jobs, halted, then a reboot (user/test/swift/GPUFirmware.swift).
+service base-test
+program gpufirmware
+mount /dev devmgr/dev
+mount /devmgr devmgr
+machine
+until

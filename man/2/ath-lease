@@ -46,13 +46,19 @@ Operation 3 ACK(line, bits) clears those bits of the event (0 clears all of the 
 Operation 4 INFO(line) returns the time of the last interrupt, how many came, and a word: the number or requester id in bits 0 to 31, the core that took the last interrupt in bits 32 to 39, bit 40 set for a message line and its vector count in bits 48 to 55.
 Operation 5 STREAM(lease, requester id) returns a PCI function's DMA identity.
 Operation 6 ATTACH(stream, memory, offset, length, buffer) pins pages (at most 512) and writes each one's device address to the buffer; operation 7 DETACH undoes it.
+The kernel counts how often each page is attached: a page attached twice stays the device's until it is detached twice.
+DETACH may name a part of what one ATTACH did, or what several did side by side; if any page of its range is not attached it is `ATH_INVALID` and nothing changes.
+A stream has room for 2048 records, `ATH_LIMIT` past that; pages of one memory that follow on and are attached as often are one record, so a buffer is one however many calls it took.
+Only the first 16 TiB of a memory can be attached.
 Operation 20 REACH(stream, base, length, device base) says what RAM the device can address, for one that does not reach all of it or finds it elsewhere (the stream needs MANAGE): the pages at `base`, the first of them at the device's own address `device base`.
 ATTACH then writes the device's addresses, and answers `ATH_INVALID` for a page outside; contiguous memory made for the stream (ath-mem(2)) comes from inside.
 A reach only narrows: one that is not inside the reach set before, or that has another difference between the two bases, is `ATH_INVALID`; while pages are attached it is `ATH_BUSY`.
 On resizable memory the range must lie within the current size, and while any of its pages are attached the memory cannot shrink.
 A page of paged memory must be there: a hole, which is its pager's to fill, is `ATH_INVALID`, and nothing is attached.
 Operation 8 PLATFORM(lease, what) returns the boot framebuffer (what 0).
-Operation 12 TRAP(lease, mask) makes a Trap, a closed set of firmware functions fixed by the mask (bit 0 probe, bit 1 reset, bit 2 power off, bit 3 warm boot, bit 4 trace); operation 13 TRAP_CALL(trap, function) calls one.
+Operation 12 TRAP(lease, mask) makes a Trap, a closed set of firmware functions fixed by the mask (bit 0 probe, bit 1 reset, bit 2 power off, bit 3 warm boot, bit 4 trace, bit 5 set the clock); operation 13 TRAP_CALL(trap, function) calls one.
+Function 5 of a Trap, SET_UTC(seconds, counter), sets the UTC words of the support page (ath-intro(2)) for every program: it was so many seconds past 1970 when the counter read `counter`.
+The time steps, either way; 0 seconds, or a counter still to come, is `ATH_INVALID`.
 Function 4, TRACE(memory, hz), turns the kernel's sampler on into a Memory (every page present, with MAP_READ and MAP_WRITE) at `hz` samples a second on each CPU, and answers the number of CPUs; memory 0 turns it off and answers the same.
 A recording is laid out as trace(6) says, and the kernel holds the Memory until it is turned off.
 

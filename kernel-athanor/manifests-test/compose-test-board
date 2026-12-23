@@ -1,0 +1,13 @@
+# compose-test as an app gpuapp starts, on a board's GPU, every check a line.
+service compose-test
+program compose-test
+app compose-test
+test
+arg aloud
+stack 1024
+use windows
+grant windows capture
+grant windows manage
+mount /dev devmgr/dev
+mount /lib/theme bootfs/lib/theme
+mount /lib/fonts bootfs/lib/fonts

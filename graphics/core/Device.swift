@@ -112,8 +112,8 @@ public protocol GPUDevice: AnyObject {
   /// with no timed wait (the default) answers what it has: whether it is there now.
   func wait(_ value: UInt64, timeoutNanoseconds: UInt64) throws(GPUError) -> Bool
 
-  /// A new handle (a system handle: a VMO) to `memory`'s pages, to give another process; nil where the device
-  /// can't share memory that way (the default).
+  /// A new handle (a system handle: a VMO) to `memory`'s pages, to give another process; nil for memory that wasn't allocated
+  /// `shared`, and where the device can't share memory that way (the default).
   func exportHandle(_ memory: GPUMemory) -> UInt64?
 
   /// A new handle (a VMO, with the rights to be transferred, read and measured, not mapped) to a `scanout` image's

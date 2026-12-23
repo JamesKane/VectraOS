@@ -29,6 +29,7 @@ The connection then carries 9P2000 (9p(5)) the other way: the terminal serves it
 rc starts in a domain of its own with the server's mounts (below), the terminal's tree at `/mnt/term`, its `dev/cons` over `/dev/cons`, and, where the server has an environment service, a new environment group at `/env`.
 On a serial link rc reads the terminal's notes itself, from `/mnt/term/dev/cpunote`.
 When rc ends, what still waits for the terminal is flushed (Tflush), and the server writes how rc ended to the terminal's `dev/exit` (rc's exit string, empty for success; `rc exit` and the code if it failed and said nothing), which ends the session.
+Over the network the server then ends its side of the connection and lets the terminal hang up, for up to 5 seconds, before it drops it.
 
 The link carries many 9P requests at once, each answered by its tag: a read of the terminal's `dev/cons` or `dev/cpunote` waits for as long as the terminal has nothing to say, and the files of `/mnt/term` stay served meanwhile.
 A program that moves a long file of `/mnt/term` attaches a ring to it (node(5)), and the server serves the ring as 9P.
@@ -36,7 +37,7 @@ A program that moves a long file of `/mnt/term` attaches a ring to it (node(5)),
 
 With `-R` it announces `tcp!*!17019` through its namespace's `/net` (ip(4)), again every second if the announcement fails or the network's service is restarted, and seals each call with Noise IK (noise(2)) through factotum's `proto=noise-ik` key (factotum(4)).
 It answers the terminals whose public keys, 64 hex digits each, are the lines of `/lib/cpu/terminal`, and the swarm's members with the role `terminal`; each session is a thread of its own.
-About eleven run at once: each takes some 19 of the 248 mappings a process may have (ath-vm(2)), given back when it ends, and one that finds no room fails, the server saying why.
+Each takes some 19 of the 2048 mappings a process may have (ath-vm(2)), given back when it ends, and one that finds no room fails, the server saying why.
 
 # FILES
 

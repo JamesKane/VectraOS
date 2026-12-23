@@ -608,88 +608,8 @@ extension Hardware {
 //     lease op 20 REACH(stream, base, length, device base): the RAM the device can address, and where it finds the first byte of it. It only ever
 //       narrows (`invalid`: not inside the reach now, or another offset than one set before), and not once a page is attached (`busy`)
 // ATTACH answers physical addresses less the reach's offset, and refuses (`invalid`) a page outside it.
-// Record: word 0 lock, word 1 requester id, words 2 to 4 the reach (base, end, offset; end 0: all of RAM), words 8 on: attachments of three words (header frame + 1, first page, pages).
-enum Streams {
-    static let maxAttachments: UInt64 = 160, maxPagesPerCall: UInt64 = 512
-    private static let wLock: UInt64 = 0, wId: UInt64 = 1, wFrom: UInt64 = 8
-    private static func lock(_ s: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(s + wLock * 8)) }
-    private static func unlock(_ s: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(s + wLock * 8)) }
-    static func create(requester: UInt64) -> UInt64? {
-        guard let s = FrameTable.alloc() else { return nil }
-        Crucible.writeWord(s + wId * 8, requester)
-        return s
-    }
-    /// The physical addresses the device reaches, and what one is more than the device's own for it (modulo 2^64).
-    struct Reach: Equatable {
-        var base: UInt64 = 0, end: UInt64 = ~0, offset: UInt64 = 0
-        var range: (base: UInt64, end: UInt64) { (base, end) }
-    }
-    static func reach(_ s: UInt64) -> Reach { lock(s); defer { unlock(s) }; return reachLocked(s) }
-    private static func reachLocked(_ s: UInt64) -> Reach {
-        let end = Crucible.readWord(s + 3 * 8)
-        return end == 0 ? Reach() : Reach(base: Crucible.readWord(s + 2 * 8), end: end, offset: Crucible.readWord(s + 4 * 8))
-    }
-    static func narrow(_ s: UInt64, to r: Reach) -> Status {
-        lock(s); defer { unlock(s) }
-        let now = reachLocked(s)
-        guard r.base >= now.base, r.end <= now.end, now == Reach() || r.offset == now.offset else { return .invalid }
-        var i: UInt64 = 0
-        while i < maxAttachments { if Crucible.readWord(s + (wFrom + i * 3) * 8) != 0 { return .busy }; i += 1 }
-        Crucible.writeWord(s + 2 * 8, r.base); Crucible.writeWord(s + 3 * 8, r.end); Crucible.writeWord(s + 4 * 8, r.offset)
-        return .ok
-    }
-    /// The device address of page `index` of `header` (no IOMMU); `nil`: the device does not reach it.
-    static func deviceAddress(_ header: UInt32, _ index: UInt64, _ r: Reach) -> UInt64? {
-        let at = UInt64(MemoryObject.present(header, index)) << 12
-        return at >= r.base && at < r.end ? at &- r.offset : nil
-    }
-
-    /// Pins `pages` pages from `first`, whose device addresses were made by `reach`; false if the stream is full, or its reach is another by now.
-    static func attach(_ s: UInt64, header: UInt32, first: UInt64, pages: UInt64, reach: Reach) -> Bool {
-        lock(s); defer { unlock(s) }
-        guard reachLocked(s) == reach else { return false }
-        var i: UInt64 = 0
-        while i < maxAttachments {
-            let at = s + (wFrom + i * 3) * 8
-            if Crucible.readWord(at) == 0 {
-                Crucible.writeWord(at, UInt64(header) + 1); Crucible.writeWord(at + 8, first); Crucible.writeWord(at + 16, pages)
-                MemoryObject.hold(header)
-                return true
-            }
-            i += 1
-        }
-        return false
-    }
-    static func detach(_ s: UInt64, header: UInt32, first: UInt64, pages: UInt64) -> Bool {
-        lock(s); defer { unlock(s) }
-        var i: UInt64 = 0
-        while i < maxAttachments {
-            let at = s + (wFrom + i * 3) * 8
-            if Crucible.readWord(at) == UInt64(header) + 1, Crucible.readWord(at + 8) == first, Crucible.readWord(at + 16) == pages {
-                Crucible.writeWord(at, 0)
-                uncount(header)
-                MemoryObject.release(header)
-                return true
-            }
-            i += 1
-        }
-        return false
-    }
-    private static func uncount(_ header: UInt32) {
-        MemoryObject.letGo(header)
-    }
-    static func close(_ s: UInt64) {
-        var i: UInt64 = 0
-        while i < maxAttachments {
-            let at = s + (wFrom + i * 3) * 8
-            let h = Crucible.readWord(at)
-            if h != 0 { let header = UInt32(truncatingIfNeeded: h - 1); Crucible.writeWord(at, 0); uncount(header); MemoryObject.release(header) }
-            i += 1
-        }
-        FrameTable.free(s)
-    }
-}
-
+// What is attached is counted page by page (core/Streams.swift): a page attached twice is let go by the second detach. DETACH may name a part of what
+// ATTACH did; every page of its range must be attached, or nothing changes and it is `invalid`.
 extension Hardware {
     static func stream(_ table: UInt64, _ arena: (Kind) -> UInt64, domain: UInt64, op: UInt64, _ a1: UInt64, _ a2: UInt64, _ a3: UInt64, _ a4: UInt64, _ a5: UInt64) -> SyscallResult {
         if op == 5 {
@@ -727,15 +647,14 @@ extension Hardware {
         defer { Arena.unpin(arena(.memory), me.index) }
         let data = Arena.data(arena(.memory), me.index)
         let header = MemoryObject.header(data), first = a3 >> 12, count = a4 >> 12
-        guard first + count <= MemoryObject.pages(data) else { return SyscallResult(status: .invalid) }
+        guard first + count <= min(MemoryObject.pages(data), Streams.maxPage) else { return SyscallResult(status: .invalid) }
         let rec = Arena.data(arena(.stream), se.index)
-        if op == 7 { return SyscallResult(status: Streams.detach(rec, header: header, first: first, pages: count) ? .ok : .invalid) }
+        if op == 7 { return SyscallResult(status: Streams.detach(rec, header: header, first: first, pages: count)) }
         guard op == 6, let list = FrameTable.alloc() else { return SyscallResult(status: op == 6 ? .noMemory : .invalid) }
         defer { FrameTable.free(list) }
-        guard MemoryObject.keep(header, upTo: first + count) else { return SyscallResult(status: .invalid) }      // no shrink from here to the detach
+        guard MemoryObject.keep(header, upTo: first + count) else { return SyscallResult(status: .invalid) }      // no shrink meanwhile; what is attached keeps it itself
+        defer { MemoryObject.letGo(header) }
         let reach = Streams.reach(rec)
-        var attached = false
-        defer { if !attached { MemoryObject.letGo(header) } }
         var i: UInt64 = 0
         while i < count {                                                                          // every page present and private to the object
             switch MemoryObject.touch(header, first + i) {
@@ -748,9 +667,8 @@ extension Hardware {
             i += 1
         }
         guard UserMemory.write(domain, a5, words: count, from: list) else { return SyscallResult(status: .invalid) }
-        guard Streams.attach(rec, header: header, first: first, pages: count, reach: reach) else { return SyscallResult(status: .limit) }
-        attached = true
-        return SyscallResult(status: .ok, r1: count)
+        let st = Streams.attach(rec, header: header, first: first, pages: count, reach: reach)
+        return SyscallResult(status: st, r1: st == .ok ? count : 0)
     }
 }
 
@@ -845,11 +763,13 @@ extension Hardware {
 //     3 WARM_BOOT(request): replace the running kernel and bootfs with ones in the caller's memory (core/WarmBoot.swift); does not return when it works
 //     4 TRACE(memory, hz) -> the cores: turn the kernel's sampler on, into the Memory (trace(6)'s region; it needs MAP_READ and MAP_WRITE, every page present),
 //       at `hz` samples a second on each core; memory 0 turns it off. Both answer with the number of cores, and leave one sample, the call's own.
+//     5 SET_UTC(seconds, counter): it was so many seconds past 1970 when the counter read so (core/SupportPage.swift); `invalid` for 0 seconds or a counter
+//       to come
 //     lease op 12 TRAP(lease, mask) -> trap handle (GRANT, DESTROY, INSPECT, INVOKE); the lease needs MANAGE and to be Held
 //     lease op 13 TRAP_CALL(trap, function) -> the function's value; a function outside the mask is `noRights`, a lease past Held `revoked`
 // The arena data word is the mask; the owner word's high half the lease's index + 1, as for windows, lines and streams.
 extension Hardware {
-    static let trapFunctions: UInt64 = 5
+    static let trapFunctions: UInt64 = 6
 
     static func trap(_ table: UInt64, _ arena: (Kind) -> UInt64, domain: UInt64, op: UInt64, _ a1: UInt64, _ a2: UInt64, _ a3: UInt64, _ a4: UInt64) -> SyscallResult {
         if op == 12 {
@@ -882,6 +802,7 @@ extension Hardware {
             return SyscallResult(status: r.status, r1: r.value)
         }
         if a2 == 4 { return sampler(table, arena, memory: a3, hz: a4) }
+        if a2 == 5 { return SyscallResult(status: SupportPage.setUTC(seconds: a3, counter: a4)) }
         let r = Crucible.firmware(a2, a3, a4)
         return SyscallResult(status: r.status, r1: r.value)
     }

@@ -18,6 +18,8 @@ var failures: Int
 A native test program (the `*-test` programs of the images and of the boot tests) makes its report through these functions, which it compiles in with `user/test/native/Check.swift` and `user/test/report/Report.swift`; none keeps a copy of its own.
 The program's name in each line is its service's name, the first argument it was started with.
 
+`aloudIfAsked`, called first, has every line said, passed checks and notes too, if the program has the argument `aloud`: for a board, where the run may be all there is to read.
+
 `check` is one check.
 A check that passes is the line `<name>: ok: <what>` at DEBUG; the console shows it only where the program's level is DEBUG (logging(2)), so a boot that passes carries none of them.
 A check that fails is the line `<name>: FAILED: <what>` at ERROR, and counts as a failure.

@@ -3,6 +3,11 @@
 // exited is listed on the console with its state, what it waits on and its counter, and each core with what it runs.
 
 func watchdogStart() {
+    unsafe Kernel.shortageBegins = { domain in
+        console {
+            putsRaw("athanor: out of memory: no frame of "); putDecRaw(FrameTable.total); putsRaw(" is free for domain "); putDecRaw(Domain.selfIndex(domain)); putsRaw("\n")
+        }
+    }
 #if arch(arm64)
     if watchdogArmed() { Watchdog.refreshing { kickWatchdog() } }                              // a machine with no SBSA watchdog wakes for nothing
 #endif
@@ -122,10 +127,9 @@ func lockupReport(core: Int, thread t: UInt64, ending: UInt64, late: UInt64) {
     }
     let n = min(Domain.mappingCount(d), Domain.capacity)
     var k = n, shown: UInt64 = 0, device: UInt64 = 0
-    while k > 0 {                                                                                // the list's end first: mostly the newest, likeliest the one read
+    while k > 0 {                                                                                // from the highest address down
         k -= 1
-        let m = Domain.mapping(d, k)
-        if m.access.isDevice {
+        if let m = MappingList.entry(Domain.list(d), k), m.access.isDevice {
             device += 1
             if shown < 16 {
                 shown += 1
@@ -138,7 +142,7 @@ func lockupReport(core: Int, thread t: UInt64, ending: UInt64, late: UInt64) {
     }
     console {
         putsRaw("athanor: lockup: domain "); putDecRaw(Domain.selfIndex(d)); putsRaw(" maps "); putDecRaw(device); putsRaw(" device ranges")
-        putsRaw(device > shown ? " (the last 16 of its list shown)" : ""); putsRaw("; kept in the panic record\n")
+        putsRaw(device > shown ? " (the highest 16 shown)" : ""); putsRaw("; kept in the panic record\n")
     }
     PanicRecord.write()
 }

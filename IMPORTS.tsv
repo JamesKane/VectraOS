@@ -448,8 +448,6 @@ system/launch/lib/Manifest.swift	todhchai	527ff94	system/launch/lib/Manifest.swi
 system/launch/lib/Launcher.swift	todhchai	527ff94	system/launch/lib/Launcher.swift
 system/launch/tests/LaunchTests.swift	todhchai	527ff94	system/launch/tests/LaunchTests.swift
 services/time/lib/RTC.swift	todhchai	527ff94	services/time/lib/RTC.swift
-services/time/tests/RTCTests.swift	todhchai	527ff94	services/time/tests/RTCTests.swift
-services/time/Main.swift	todhchai	527ff94	services/time/Main.swift
 system/fdio/README.md	todhchai	527ff94	system/fdio/README.md
 system/fdio/lib/FDIO.swift	todhchai	527ff94	system/fdio/lib/FDIO.swift
 system/fdio/lib/Walk.swift	todhchai	527ff94	system/fdio/lib/Walk.swift
@@ -979,7 +977,6 @@ kernel-athanor/lib/memory/src/Sizing.swift	athanor	6209e01	lib/memory/src/Sizing
 kernel-athanor/lib/object/src/Pins.swift	athanor	b74242f	lib/object/src/Pins.swift
 kernel-athanor/lib/object/src/World.swift	athanor	b74242f	lib/object/src/World.swift
 kernel-athanor/lib/ring/src/Memory.swift	athanor	6209e01	lib/ring/src/Memory.swift
-kernel-athanor/lib/ring/src/Ring.swift	athanor	6209e01	lib/ring/src/Ring.swift
 kernel-athanor/lib/stream/src/Quarantine.swift	athanor	6209e01	lib/stream/src/Quarantine.swift
 kernel-athanor/lib/supply/src/Supply.swift	athanor	6209e01	lib/supply/src/Supply.swift
 kernel-athanor/tools/build-kernel.sh	athanor	6209e01	tools/build-kernel.sh
