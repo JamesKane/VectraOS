@@ -13,8 +13,9 @@ enum Handoff {
     static let rangeFree: UInt64 = 1
     static let rangeKernel: UInt64 = 9
     static let rangeBootfs: UInt64 = 11
-    /// The kernel's own layout is two GiB from RAM's start: the loader marks them `rangeKernel`, and nothing free may overlap them.
-    static let layoutBytes: UInt64 = 2 * 0x4000_0000
+    /// The kernel's own layout is the 8 MiB from RAM's start (include/handoff.h says what is where): the loader marks it `rangeKernel`, and nothing
+    /// free may overlap it. The loader (`athanorLayout`) and the boot tables (start.S, LAYOUT_BYTES) have the same number.
+    static let layoutBytes: UInt64 = 0x80_0000
     static let cmdlineLimit: UInt64 = 4096
 }
 

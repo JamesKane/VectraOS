@@ -57,15 +57,19 @@ import Testing
       let big = try gpu.allocate(.upload, bytes: 3 << 20), small = try gpu.allocate(.upload, bytes: 4096)
       let given = try gpu.allocate(.shared, bytes: 4096), read = try gpu.allocate(.readback, bytes: 2 << 20)
       let sparse = try gpu.makeSparseBuffer(bytes: 1 << 20, flags: .binding | .residency)
+      t.imports = true
+      let imported = try gpu.importHandle(9, intent: .shared, bytes: 8192)
       let image = try gpu.makeImage(ImageDescriptor(format: .rgba8, width: 1024, height: 1024, usage: .renderTarget | .scanout))
-      for m in [big, small, given, read, sparse] {
+      for m in [big, small, given, read, sparse, imported] {
         #expect(t.isMapped(m.address, m.size + MaliDevice.tailBytes))
+        // A slice of a shared buffer is followed by its neighbours; a write past any other range faults.
+        #expect(t.isMapped(m.address, m.size, writing: true) && (m == small || !t.isMapped(m.address + UInt64(m.size), 1, writing: true)))
       }
       // No two ranges overlap, tails included.
       let all = (t.bound.map { ($0.address, $0.address + UInt64($0.buffer.size)) } + t.tails.map { ($0.address, $0.address + UInt64($0.size)) }
         + t.ranges.map { ($0.address, $0.address + UInt64($0.size)) }).sorted { $0.0 < $1.0 }
       for i in 1..<all.count { #expect(all[i - 1].1 <= all[i].0) }
-      for m in [big, small, given, read, sparse] { gpu.free(m) }
+      for m in [big, small, given, read, sparse, imported] { gpu.free(m) }
       gpu.destroy(image)
       #expect(!t.isMapped(big.address + UInt64(big.size), 1) && !t.isMapped(sparse.address + UInt64(sparse.size), 1))
     }

@@ -144,12 +144,20 @@ public final class FakeTransport: MaliTransport {
   public var tails: [(address: UInt64, size: Int)] = []
   public func bindTail(vm: UInt32, buffer: any MaliBuffer, size: Int, address: UInt64) throws(GPUError) { tails.append((address, size)) }
 
-  /// Whether the GPU can read all of `size` bytes at `address`.
-  public func isMapped(_ address: UInt64, _ size: Int) -> Bool {
+  /// Whether another process's memory can be imported; any handle then names some.
+  public var imports = false
+  public func importBuffer(vmo: UInt64, size: Int) throws(GPUError) -> any MaliBuffer {
+    guard imports else { throw .unsupported("importing memory") }
+    created += 1
+    return FakeBuffer(size: size)
+  }
+
+  /// Whether the GPU can read all of `size` bytes at `address`, or with `writing` write them.
+  public func isMapped(_ address: UInt64, _ size: Int, writing: Bool = false) -> Bool {
     var at = address
     let end = address + UInt64(size)
-    let all = bound.map { ($0.address, $0.address + UInt64($0.buffer.size)) } + tails.map { ($0.address, $0.address + UInt64($0.size)) }
-      + ranges.map { ($0.address, $0.address + UInt64($0.size)) }
+    let all = bound.map { ($0.address, $0.address + UInt64($0.buffer.size)) }
+      + (writing ? [] : tails.map { ($0.address, $0.address + UInt64($0.size)) }) + ranges.map { ($0.address, $0.address + UInt64($0.size)) }
     while at < end {
       guard let next = all.first(where: { $0.0 <= at && at < $0.1 })?.1 else { return false }
       at = next

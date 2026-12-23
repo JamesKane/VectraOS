@@ -12,7 +12,7 @@
 #define STACK_SIZE 0x4000
 
 #include "handoff.h"
-// (RAM_BASE, USER_PA and the handoff words: include/handoff.h.) Without a handoff (QEMU -kernel) the core index is
+// (RAM_BASE and the handoff words: include/handoff.h.) Without a handoff (QEMU -kernel) the core index is
 // MPIDR's Aff0 and the platform is QEMU virt's.
 
 .section .text.boot, "ax", %progbits
@@ -196,11 +196,9 @@ park:
     b       3b
 .size _start, . - _start
 
-// Blocks: [0, 1 GiB) device (the UART, the GIC, the watchdog, before the handoff is read); the kernel's RAM block (RAM_BASE's GiB), identity,
-// normal; the user window's first GiB (VA 128 GiB, entry 128, as amd64's): EL0 read/write/execute (AP=01), never executed by the kernel
-// (PXN), backed by USER_PA, for the start-up tests that run without a domain. A domain's table takes entries 0 to 127 only, so no program sees it.
-// It is not global (nG): programs run at the same addresses, and a global translation a core still holds would answer for every ASID. QEMU's TCG
-// drops its translations when the ASID changes, so only a real CPU shows it. The boot table's ASID is 0, which no domain gets.
+// Blocks: [0, 1 GiB) device (the UART, the GIC, the watchdog, before the handoff is read); the kernel's layout (handoff.h), identity,
+// normal, in 2 MiB blocks: the rest of its GiB is RAM like any other, mapped from the range table and never executable. Nothing is in the user window (entries 128 on): a program runs in a domain, whose table takes entries 0 to 127 from here. The boot
+// table's ASID is 0, which no domain gets.
 // Everything else, RAM below the kernel's among it, is empty here and mapped from the range table (core/DirectMap.swift). QEMU's -kernel, which has
 // no range table: all of its 3 GiB of RAM. AF, inner-shareable for normal.
 .section .data.l1_table, "aw", %progbits
@@ -209,14 +207,23 @@ park:
 l1_table:
     .quad   0x0000000000000000 | (1 << 0) | (0 << 2) | (1 << 10) | (2 << 8) | (1 << 53) | (1 << 54)
     .org    l1_table + 8 * (RAM_BASE >> 30)
+#ifdef BOARD
+    .quad   layout_l2 + 3
+#else
     .quad   (RAM_BASE & ~0x3fffffff) | (1 << 0) | (1 << 2) | (1 << 10) | (3 << 8)
-#ifndef BOARD
     .quad   0x0000000080000000 | (1 << 0) | (1 << 2) | (1 << 10) | (3 << 8) | (1 << 53) | (1 << 54)
     .quad   0x00000000C0000000 | (1 << 0) | (1 << 2) | (1 << 10) | (3 << 8)
 #endif
-    .org    l1_table + 8 * 128
-    .quad   USER_PA | (1 << 0) | (1 << 2) | (1 << 6) | (1 << 10) | (1 << 11) | (3 << 8) | (1 << 53)
     .org    l1_table + 4096
+#ifdef BOARD
+layout_l2:
+    .set    at, RAM_BASE
+    .rept   LAYOUT_BYTES >> 21
+    .quad   at | (1 << 0) | (1 << 2) | (1 << 10) | (3 << 8)
+    .set    at, at + 0x200000
+    .endr
+    .org    layout_l2 + 4096
+#endif
 
 .section .bss.boot_stacks, "aw", %nobits
 .balign 16
@@ -271,8 +278,6 @@ vectors:
     stp     x24, x25, [sp, #192]
     stp     x26, x27, [sp, #208]
     stp     x28, x29, [sp, #224]
-    mrs     x3, cntvct_el0                   // entry time, kept in the frame's spare word (34)
-    str     x3, [sp, #272]
     mrs     x0, sp_el0
     mrs     x1, elr_el1
     mrs     x2, spsr_el1
@@ -317,41 +322,6 @@ vectors:
 LOWER_ENTRY sync_lower, kernel_sync_lower
 LOWER_ENTRY irq_lower, kernel_irq_lower
 LOWER_ENTRY serror_lower, kernel_serror_lower
-// void arch_resume(frame): continue the thread whose saved frame this is, on a fresh kernel stack
-// (the kernel keeps no per-thread stack: a frame is the whole saved state). Does not return.
-.globl arch_resume
-arch_resume:
-    mov     x30, x0
-    mrs     x1, tpidr_el1
-    adrp    x2, boot_stacks_end
-    add     x2, x2, :lo12:boot_stacks_end
-    mov     x3, #STACK_SIZE
-    msub    x2, x1, x3, x2
-    mov     sp, x2
-    // the stored frame keeps sp, elr, spsr in words 8-10 and x8-x10 in 31-33 (Sched.swift `slot`: the short frame is two lines)
-    ldr     x1, [x30, #64]
-    ldp     x2, x3, [x30, #72]
-    msr     sp_el0, x1
-    msr     elr_el1, x2
-    msr     spsr_el1, x3
-    ldp     x0, x1, [x30, #0]
-    ldp     x2, x3, [x30, #16]
-    ldp     x4, x5, [x30, #32]
-    ldp     x6, x7, [x30, #48]
-    ldp     x8, x9, [x30, #248]
-    ldr     x10, [x30, #264]
-    ldr     x11, [x30, #88]
-    ldp     x12, x13, [x30, #96]
-    ldp     x14, x15, [x30, #112]
-    ldp     x16, x17, [x30, #128]
-    ldp     x18, x19, [x30, #144]
-    ldp     x20, x21, [x30, #160]
-    ldp     x22, x23, [x30, #176]
-    ldp     x24, x25, [x30, #192]
-    ldp     x26, x27, [x30, #208]
-    ldp     x28, x29, [x30, #224]
-    ldr     x30, [x30, #240]
-    eret
 // An exception in the kernel. The report must not depend on what broke, and must not repeat silently when it breaks too: it runs on the
 // boot address space (the active root may be what is gone), and an exception taken during it goes, once, to a second report on this
 // core's whole stack, which says what the first one was about. A third stops the core.

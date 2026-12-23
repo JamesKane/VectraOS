@@ -7,7 +7,7 @@
 // Layout (bytes): 0 magic, 8 length of the text, 16 checksum, 24 the time (ns), 32 the core, 64 the text.
 
 enum PanicRecord {
-    static var address: UInt64 { Crucible.ramBase + 0x0700_0000 }
+    static var address: UInt64 { Crucible.ramBase + 0x007f_0000 }
     static let magic: UInt64 = 0x4154_4850_414e_4943                  // "CINAPHTA": ATHANOR PANIC, in memory order
     static let textOffset: UInt64 = 64
     static let capacity: UInt64 = 4096 - textOffset

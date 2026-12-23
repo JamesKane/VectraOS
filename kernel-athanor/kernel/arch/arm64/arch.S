@@ -126,16 +126,6 @@ arch_psci_system_off:
     psci
     b       arch_halt
 
-.globl arch_user_blob_start
-arch_user_blob_start:
-    adrp    x0, user_blob_start
-    add     x0, x0, :lo12:user_blob_start
-    ret
-.globl arch_user_blob_end
-arch_user_blob_end:
-    adrp    x0, user_blob_end
-    add     x0, x0, :lo12:user_blob_end
-    ret
 .globl arch_sync_icache
 arch_sync_icache:
     add     x1, x0, x1
@@ -182,16 +172,6 @@ arch_invalidate_code_all:
     ic      ialluis
     dsb     ish
     ret
-.globl arch_enter_user
-arch_enter_user:
-    mov     x2, #2                           // CNTKCTL_EL1.EL0VCTEN: EL0 may read the counter
-    msr     cntkctl_el1, x2
-    msr     elr_el1, x0
-    msr     sp_el0, x1
-    mov     x2, #0x80
-    msr     spsr_el1, x2                     // EL0t, IRQs masked (see el0Spsr in Sched.swift)
-    isb
-    eret
 
 // void arch_set_ttbr0(value): the domain's table and ASID. No TLB flush: ASIDs tell the entries apart.
 .globl arch_set_ttbr0
@@ -206,11 +186,6 @@ arch_tlb_flush_all:
     dsb     ish
     isb
     ret
-.globl arch_cntvct_fast
-arch_cntvct_fast:
-    mrs     x0, cntvct_el0                   // no isb: for the kernel's own timing of itself
-    ret
-
 // ---- milestone 5: frames and faults ----
 .globl arch_zero_page
 arch_zero_page:                              // x0 = physical address of a 4 KiB page
@@ -220,16 +195,6 @@ arch_zero_page:                              // x0 = physical address of a 4 KiB
     stp     xzr, xzr, [x0], #16
     stp     xzr, xzr, [x0], #16
     cmp     x0, x1
-    b.lo    1b
-    ret
-.globl arch_copy_page
-arch_copy_page:                              // x0 = to, x1 = from
-    add     x2, x0, #4096
-1:  ldp     x3, x4, [x1], #16
-    stp     x3, x4, [x0], #16
-    ldp     x3, x4, [x1], #16
-    stp     x3, x4, [x0], #16
-    cmp     x0, x2
     b.lo    1b
     ret
 .globl arch_far
@@ -312,11 +277,21 @@ arch_l1_table:
     adrp    x0, l1_table
     add     x0, x0, :lo12:l1_table
     ret
+// uint64_t arch_core_words(void): the words the cores share outside a thread (src/Cores.swift), 32 lines of 128 bytes.
+.globl arch_core_words
+arch_core_words:
+    adrp    x0, core_words
+    add     x0, x0, :lo12:core_words
+    ret
 .globl arch_dmap_pool
 arch_dmap_pool:
     adrp    x0, dmap_pool
     add     x0, x0, :lo12:dmap_pool
     ret
+.section .bss.core_words, "aw", %nobits
+.balign 128
+core_words:
+    .skip   32 * 128
 .section .bss.dmap_pool, "aw", %nobits
 .balign 4096
 dmap_pool:

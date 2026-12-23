@@ -2,12 +2,12 @@
 
 // bin/virtio-gpu (D120, after todhchai's): the driver host for a virtio
 // GPU (Virtual I/O Device 1.2 §5.7), its 2D part, serving the display
-// class (`DisplayDeviceIPC.Display`, version 5), its images and scanouts
+// class (`DisplayDeviceIPC.Display`), its images and scanouts
 // their connections' (Session.swift):
 //
 // - outputs: GET_DISPLAY_INFO's scanouts, and GET_EDID's bytes;
-// - attach: a 2D resource (B8G8R8X8) over the client's memory, its pages
-//   attached to the device's Stream as the resource's backing;
+// - makeImage: a 2D resource (B8G8R8X8) over ordinary memory made for it,
+//   its pages attached to the device's Stream as the resource's backing;
 // - show and present: SET_SCANOUT; flush and present: TRANSFER_TO_HOST_2D,
 //   then RESOURCE_FLUSH, for each damaged rectangle;
 // - outputsChanged: the device's VIRTIO_GPU_EVENT_DISPLAY, from its
@@ -32,16 +32,18 @@ import Sys
 import Virtio
 import VirtioGPU
 
-/// An attached image: its resource, size, and the client's memory under it, the device's while this lives.
+/// An image: its resource, size, row stride, and the memory under it, the device's while this lives.
 final class Image {
   let id: UInt32
   let width: UInt32
   let height: UInt32
+  let rowBytes: UInt32
   let pages: AttachedMemory
-  init(id: UInt32, width: UInt32, height: UInt32, pages: AttachedMemory) {
+  init(id: UInt32, width: UInt32, height: UInt32, rowBytes: UInt32, pages: AttachedMemory) {
     self.id = id
     self.width = width
     self.height = height
+    self.rowBytes = rowBytes
     self.pages = pages
   }
 }
@@ -228,23 +230,27 @@ final class Shared: @unchecked Sendable {
     return e
   }
 
-  func attach(vmo: consuming Handle, width: UInt32, height: UInt32) throws(DisplayDeviceIPC.DisplayError) -> UInt32 {
+  /// The device reads any memory, through its page list, and sees the CPUs' caches: ordinary pages. Its resource is as
+  /// wide as a row of them is long, since a resource's rows are packed (§5.7.6.8); its scanout shows the image's width.
+  func makeImage(width: UInt32, height: UInt32) throws(DisplayDeviceIPC.DisplayError) -> DisplayDeviceIPC.Image {
     guard width > 0, height > 0, width <= 16384, height <= 16384 else { throw .invalid }
-    let bytes = (Int(width) * Int(height) * 4 + 4095) & ~4095
-    let pages: AttachedMemory
+    let row = imageRowBytes(width: width)
+    let count = (UInt64(row) * UInt64(height) + 4095) / 4096
+    let pages: AttachedMemory, given: Handle
     let to = Handle(raw: stream)  // borrowed
     do throws(Status) {
-      pages = try AttachedMemory(vmo, pages: UInt64(bytes / 4096), stream: to)
+      pages = try AttachedMemory(try Memory.create(pages: count), pages: count, stream: to)
+      given = try pages.memory.duplicate(.grant | .inspect | .mapRead | .mapWrite)
       _ = to.release()
     } catch {
       _ = to.release()
-      throw error == .invalid ? .invalid : .unavailable
+      throw .unavailable
     }
-    let image = Image(id: nextID, width: width, height: height, pages: pages)
+    let image = Image(id: nextID, width: width, height: height, rowBytes: row, pages: pages)
     let id = nextID
     nextID += 1
     do throws(DisplayDeviceIPC.DisplayError) {
-      try command(GPU.createResource(id: id, width: width, height: height))
+      try command(GPU.createResource(id: id, width: row / 4, height: height))
       try command(GPU.attachBacking(resource: id, pages: pages.addresses, page: 4096))
     } catch {
       guard release(id) else {
@@ -255,7 +261,7 @@ final class Shared: @unchecked Sendable {
       throw error
     }
     images.append(image)
-    return id
+    return DisplayDeviceIPC.Image(id: id, memory: given, rowBytes: row)
   }
 
   func detach(image: UInt32) {
@@ -283,7 +289,7 @@ final class Shared: @unchecked Sendable {
   func flush(image: UInt32, damage: [DisplayDeviceIPC.Area]) throws(DisplayDeviceIPC.DisplayError) {
     guard let img = images.first(where: { $0.id == image }) else { throw .notFound }
     for r in clipped(img, damage) {
-      try command(GPU.transferToHost(resource: image, r, stride: img.width * 4))
+      try command(GPU.transferToHost(resource: image, r, stride: img.rowBytes))
       try command(GPU.flush(resource: image, r))
     }
     flushes += 1
@@ -295,7 +301,7 @@ final class Shared: @unchecked Sendable {
     guard Int(output) < GPU.maxScanouts else { throw .notFound }
     guard let img = images.first(where: { $0.id == image }) else { throw .notFound }
     if showing[Int(output)] == image { return try flush(image: image, damage: damage) }
-    for r in clipped(img, damage) { try command(GPU.transferToHost(resource: image, r, stride: img.width * 4)) }
+    for r in clipped(img, damage) { try command(GPU.transferToHost(resource: image, r, stride: img.rowBytes)) }
     let whole = GPU.Rect(x: 0, y: 0, width: img.width, height: img.height)
     try command(GPU.setScanout(output, resource: image, whole))
     showing[Int(output)] = image
