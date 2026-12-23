@@ -21,6 +21,10 @@ final class KernelRunner {
   /// The kernels run, in order, with their grids.
   var ran: [(kernel: TransferKernel, grid: MaliCore.Dim3)] = []
 
+  /// Whether a kernel's fault is the test's to judge (`faults`) and not an issue.
+  var mayFault = false
+  var faults: [String] = []
+
   init(_ gpu: MaliDevice, _ t: FakeTransport) {
     transport = t
     gpu.transferKernelRan = { k, root, grid, heap in self.run(k, root: root, grid: grid, heap: heap) }
@@ -46,6 +50,10 @@ final class KernelRunner {
       for r in transport.ranges {
         mem.map(r.address, size: r.size)
         mem.write(r.address, bytes: Array(UnsafeRawBufferPointer(start: r.buffer.pointer + r.offset, count: r.size)))
+      }
+      for r in transport.readOnly {
+        mem.write(r.address, bytes: Array(UnsafeRawBufferPointer(start: r.buffer.pointer, count: r.size)))
+        mem.protect(r.address, size: r.size)
       }
       let block = cs.layout.block(
         address: { _, _ in 0 }, size: { _, _ in 0 }, push: [UInt32(truncatingIfNeeded: root), UInt32(truncatingIfNeeded: root >> 32)],
@@ -80,14 +88,18 @@ final class KernelRunner {
       _ = try runDispatch(Shader(code), cfg, memory: mem)
       for b in transport.bound {
         let bytes = mem.read(b.address, count: b.buffer.size)
-        for (n, v) in bytes.enumerated() { b.buffer.pointer.storeBytes(of: v, toByteOffset: n, as: UInt8.self) }
+        bytes.withUnsafeBytes { b.buffer.pointer.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
       }
       // What the kernel wrote through a sparse resource lands in the pages bound there.
       for r in transport.ranges {
         let bytes = mem.read(r.address, count: r.size)
-        for (n, v) in bytes.enumerated() { r.buffer.pointer.storeBytes(of: v, toByteOffset: r.offset + n, as: UInt8.self) }
+        bytes.withUnsafeBytes { r.buffer.pointer.advanced(by: r.offset).copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
       }
     } catch {
+      if mayFault {
+        faults.append("\(error)")
+        return
+      }
       Issue.record("the \(k) kernel failed on the interpreter: \(error)")
     }
   }

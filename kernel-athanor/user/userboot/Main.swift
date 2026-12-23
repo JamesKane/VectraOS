@@ -55,6 +55,9 @@ struct Child { var domain: UInt64; var entry: UInt64; var me: UInt64; var sched:
 /// value is the step that failed (30 + the part).
 func spawn(_ name: StaticString, me: UInt64, sched: UInt64, faults: UInt64, authority: UInt64 = 1) -> (Child, UInt64) {
     let none = Child(domain: 0, entry: 0, me: 0, sched: sched)
+    startedName = []
+    var c = 0
+    while c < name.utf8CodeUnitCount { unsafe startedName.append(name.utf8Start[c]); c += 1 }
     if authority & 4 != 0 { rootHolders += 1 }
     guard let file = bootfsFind(name) else { return (none, 31) }
     let elf = bootBase + file.offset
@@ -87,6 +90,7 @@ func spawn(_ name: StaticString, me: UInt64, sched: UInt64, faults: UInt64, auth
     if sys(Call.vmMap, d.r1, stack.r1, 0, childStackPages * 4096, childStack, Prot.read | Prot.write).status != 0 { return (none, 38) }
     _ = sys(Call.capClose, stack.r1)
     if sys(Call.faultBind, d.r1, faults).status != 0 { return (none, 43) }
+    faultCalls = faults
     return (Child(domain: d.r1, entry: entry, me: me, sched: sched), 0)
 }
 
@@ -165,15 +169,80 @@ func exitCode(of domain: UInt64) -> UInt64 {
     return code
 }
 
+/// (A fault of a program this started is a call on `faultCalls`, whose thread waits for the answer: the launcher's too, which nobody else hears.)
 func waitExit(_ domain: UInt64) -> UInt64 {
-    if exitSet == 0 { let s = sys(Call.waitsetCreate); if s.status != 0 { return 0xdead }; exitSet = s.r1 }
+    if exitSet == 0 {
+        let s = sys(Call.waitsetCreate)
+        if s.status != 0 { return 0xdead }
+        exitSet = s.r1
+        if faultCalls != 0, sys(Call.waitsetWatch, exitSet, faultCalls, 1, faultCalls).status != 0 { return 0xdead }
+    }
     if sys(Call.waitsetWatch, exitSet, domain, 1, domain).status != 0 { return 0xdead }
     while true {
         let info = sys(Call.domainInfo, domain)
         if info.status == 0, info.r1 == 2 { _ = sys(Call.waitsetWatch, exitSet, domain, 0, 0); return info.r2 }
         _ = sys(Call.waitsetWait, exitSet, address(of: &exitEvents), 1, 0)
+        while faultCalls != 0 {
+            let got = sys(Call.ipcRecv, faultCalls, address(of: &faultWords), 8, 1)
+            if got.status != 0 { break }
+            // A program's own call, not the kernel's word of a fault: it is dropped, which tells the caller.
+            guard got.r3 == 8 | (1 << 63) else { _ = sys(Call.capClose, got.r1); continue }
+            sayFault(of: domain)
+            faultWords.0 = 0xfa17_0000_0000_0000 | faultWords.2
+            _ = sys(Call.ipcReply, got.r1, address(of: &faultWords), 1, 3)                  // KillDomain, with the code of a fault nobody handles
+        }
     }
 }
+
+/// The endpoint the faults of the programs started here are calls on, and the last one's words: thread, kind, address, pc, sp, syndrome.
+nonisolated(unsafe) var faultCalls: UInt64 = 0
+nonisolated(unsafe) var faultWords: (UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0, 0, 0, 0, 0)
+
+/// Says on the log what faulted, and where it was called from: each return address of its frame records, at most ten, as the program's own ELF
+/// file has them (a program started here runs where it was linked).
+func sayFault(of domain: UInt64) {
+    let kinds: [StaticString] = ["?", "unmapped", "protection", "bus", "illegal", "alignment", "other", "out of memory"]
+    var line: [UInt8] = []
+    func add(_ s: StaticString) { var i = 0; while i < s.utf8CodeUnitCount { line.append(unsafe s.utf8Start[i]); i += 1 } }
+    func add(_ v: UInt64) {
+        add("0x")
+        var shift = 60, begun = false
+        while shift >= 0 {
+            let d = UInt8(v >> UInt64(shift) & 15)
+            if d != 0 || begun || shift == 0 { line.append(d < 10 ? 0x30 + d : 0x57 + d); begun = true }
+            shift -= 4
+        }
+    }
+    // One started earlier and still running (a probe's server) is not `domain`: its thread isn't there, and its name isn't known.
+    let thread = sys(Call.debug, 1, domain, faultWords.0)
+    add("athanor: userboot: "); if thread.status == 0 { line += startedName } else { add("a program started before") }; add(" faulted: "); add(kinds[faultWords.1 < 8 ? Int(faultWords.1) : 0])
+    add(" at "); add(faultWords.2); add(", pc "); add(faultWords.3); add(", syndrome "); add(faultWords.5)
+    if thread.status == 0 {
+        var saved = [UInt64](repeating: 0, count: 40)
+        let got = saved.withUnsafeMutableBufferPointer { b in sys(Call.debug, 4, thread.r1, unsafe UInt64(UInt(bitPattern: b.baseAddress)), 40) }
+        #if arch(x86_64)
+            var frame = saved[6]                                                        // rbp
+        #else
+            var frame = saved[29]
+        #endif
+        var n = 0
+        if got.status == 0 { add("; called from") }
+        while got.status == 0, n < 10, frame != 0, frame & 7 == 0 {
+            var record: [UInt64] = [0, 0]                                               // the caller's frame, and the return address
+            let read = record.withUnsafeMutableBufferPointer { b in sys(Call.debug, 6, domain, frame, unsafe UInt64(UInt(bitPattern: b.baseAddress)), 2) }
+            guard read.status == 0, read.r1 == 2, record[1] != 0 else { break }
+            add(" "); add(record[1])
+            guard record[0] > frame else { break }
+            frame = record[0]; n += 1
+        }
+        if n == 0, got.status == 0 { add(" nothing") }
+        _ = sys(Call.capClose, thread.r1)
+    }
+    add("\n")
+    line.withUnsafeBufferPointer { b in _ = sys(Call.logWrite, unsafe UInt64(UInt(bitPattern: b.baseAddress)), UInt64(b.count)) }
+}
+/// The name of the program last started, for `sayFault`.
+nonisolated(unsafe) var startedName: [UInt8] = []
 
 // MARK: objects outlive their maker (design 01 section 5) and a doorbell's end is heard (02 section 5)
 

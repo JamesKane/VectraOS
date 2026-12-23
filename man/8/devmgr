@@ -37,6 +37,9 @@ All of this is done before the driver is started again:
   Then it is reset, if it has a function level reset, which takes a tenth of a second to a second, and what firmware had set in its configuration space is put back.
   One that has no such reset, still has something pending after it, or no longer answers, keeps the memory.
 - A platform device is reset, or its power cut, where the firmware's tables say how.
+The driver of an ACPI device finds `/dev/acpi/power`, which says whether its device has power, and no other device's: `on` where every power resource the firmware's tables name for it (its `_PR0`'s and those of its `_DSD`'s `power-supply`) says that it is on by `_STA`, evaluated at each read; `off` where one says it is off; and `unknown` where it has none, or one can't say.
+It is read only: a device is turned on by its driver's record (`power-up graph`, driver(6)) or by `ctl`.
+A driver whose device may be without power, and whose registers can't be read then, reads them only after an `on`.
 A driver of the `input` class gets kbdfs(4)'s `kbin` at `/dev/kbin` and mouse(4)'s `mousein` at `/dev/mousein`.
 
 A driver's device takes a name by its driver's record, numbered from 0 in the order the functions were found, whichever driver answers first: the buses in the order the firmware's MCFG table lists them, then by bus, device and function.

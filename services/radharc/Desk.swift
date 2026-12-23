@@ -719,29 +719,38 @@ func followGrants(_ state: State, _ ns: Namespace, _ kit: KeyboardKit) {
     print("radharc: no /data/Settings: grants revoked close nothing until restart")
     return
   }
+  // What changed between the first read and this watch is heard of by nobody: everything is read again.
+  settingsChanged(NodeIPC.Change(seq: 0, node: 0, kind: .overflow, name: ""), state, ns, kit)
   while let e = try? watch.nextEvent() {
     guard case .changed(let c) = e else { continue }
-    if Settings.touches(c, "Appearance") || Settings.touches(c, "Workspaces") {
-      state.lock.withLock { state.desk.ask(.theme) }
-    }
-    if Settings.touches(c, "Appearance") || Settings.touches(c, "Outputs") { settleScale(state, ns) }
-    if Settings.touches(c, "Keyboard") { kit.apply(state, ns) }
-    if Settings.touches(c, "Lock") {
-      let after = lockMinutes(Settings.read("Lock", ns)) * 60_000_000_000
-      state.lock.withLock { state.lockAfter = after }
-      state.wake()
-    }
-    guard Settings.touches(c, Grants.area) else { continue }
-    let held = state.lock.withLock { state.desk.holders.filter { $0.recorded && $0.server != 0 }.map { ($0.server, $0.client) } }
-    for (server, client) in held where Grants.recorded(client, "shortcuts", ns) != true {
-      print("radharc: \(client)'s shortcuts revoked")
-      state.dispatcher.unwatch(server)
-    }
-    let captors = state.lock.withLock { state.desk.captors.filter { $0.recorded && $0.server != 0 }.map { ($0.server, $0.client) } }
-    for (server, client) in captors where Grants.recorded(client, "capture", ns) != true {
-      print("radharc: \(client)'s capture revoked")
-      state.dispatcher.unwatch(server)
-    }
+    settingsChanged(c, state, ns, kit)
+  }
+}
+
+/// One change of Settings, or all of them (an overflow). Never inlined: on arm64 a short name that could come from either caller lost its
+/// discriminator, and the comparison faulted.
+@inline(never)
+func settingsChanged(_ c: NodeIPC.Change, _ state: State, _ ns: Namespace, _ kit: KeyboardKit) {
+  if Settings.touches(c, "Appearance") || Settings.touches(c, "Workspaces") {
+    state.lock.withLock { state.desk.ask(.theme) }
+  }
+  if Settings.touches(c, "Appearance") || Settings.touches(c, "Outputs") { settleScale(state, ns) }
+  if Settings.touches(c, "Keyboard") { kit.apply(state, ns) }
+  if Settings.touches(c, "Lock") {
+    let after = lockMinutes(Settings.read("Lock", ns)) * 60_000_000_000
+    state.lock.withLock { state.lockAfter = after }
+    state.wake()
+  }
+  guard Settings.touches(c, Grants.area) else { return }
+  let held = state.lock.withLock { state.desk.holders.filter { $0.recorded && $0.server != 0 }.map { ($0.server, $0.client) } }
+  for (server, client) in held where Grants.recorded(client, "shortcuts", ns) != true {
+    print("radharc: \(client)'s shortcuts revoked")
+    state.dispatcher.unwatch(server)
+  }
+  let captors = state.lock.withLock { state.desk.captors.filter { $0.recorded && $0.server != 0 }.map { ($0.server, $0.client) } }
+  for (server, client) in captors where Grants.recorded(client, "capture", ns) != true {
+    print("radharc: \(client)'s capture revoked")
+    state.dispatcher.unwatch(server)
   }
 }
 

@@ -132,7 +132,7 @@ let ipc: [Target] = [
   // interpreter, todhchai's; tier 0. Its tests run over a corpus of
   // firmware tables out of the tree (vx acpi).
   .target(name: "TDACPI", path: "drivers/bus/acpi/lib", swiftSettings: tier0),
-  .testTarget(name: "ACPITests", dependencies: ["HostSystem", "TDACPI"], path: "drivers/bus/acpi/tests", exclude: ["native"]),
+  .testTarget(name: "ACPITests", dependencies: ["DevMgr", "HostSystem", "TDACPI"], path: "drivers/bus/acpi/tests", exclude: ["native"]),
   // Cryptography, ours (D89): tier 0, optimized even in debug builds (every
   // Taisce block is hashed). 9front's libsec is the tests' oracle, host only.
   // TDCryptoAccel: AES in the CPU's instructions (D153).
@@ -723,7 +723,8 @@ let text: [Target] = [
 // device (D4), over its own small instruction representation (its Adapter.swift says how ValhallISA's
 // decoded instructions reach it).
 let compiler: [Target] = [
-  .target(name: "ValhallInterp", path: "graphics/compiler/valhall/interp/lib"),
+  // Host only, and it runs whole kernels: optimised in a debug build too.
+  .target(name: "ValhallInterp", path: "graphics/compiler/valhall/interp/lib", swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),
   .testTarget(name: "ValhallInterpTests", dependencies: ["ValhallInterp"],
               path: "graphics/compiler/valhall/interp/tests"),
 ]

@@ -434,7 +434,7 @@ final class MaliCore: @unchecked Sendable {
   /// A VMO over the buffer for its client to map.
   func bufferVMO(_ key: Int) -> Handle? {
     guard key >= 1, key <= buffers.count, let b = buffers[key - 1] else { return nil }
-    return try? b.attached.memory.duplicate(.grant | .inspect | .mapRead | .mapWrite)
+    return try? b.attached.memory.duplicate(.grant | .mapRead | .mapWrite)
   }
 
   func map(vm: Int, buffer: Int, offset: UInt64, size: UInt64, va: UInt64, flags: CSFMapFlags) -> Bool {

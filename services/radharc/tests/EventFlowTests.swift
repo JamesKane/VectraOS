@@ -17,6 +17,15 @@ import Testing
   #expect(!f.behind && f.unheard == EventFlow.limit - EventFlow.report)
 }
 
+@Test func aBatchThatWouldPassTheLimitIsSeenBeforeItIsWritten() {
+  var f = EventFlow()
+  #expect(!f.passes(with: Int(EventFlow.limit)) && f.passes(with: Int(EventFlow.limit) + 1))
+  for _ in 0..<EventFlow.limit - 2 { f.sent() }
+  #expect(!f.passes(with: 2) && f.passes(with: 3))
+  for _ in 0..<10 { f.sent() }
+  #expect(f.passes(with: 1) && !f.passes(with: 0))
+}
+
 @Test func aReaderThatSaysItReadWhatItHasNotGainsNothing() {
   var f = EventFlow()
   for _ in 0..<EventFlow.limit { f.sent() }

@@ -775,20 +775,20 @@ public final class MaliDevice: GPUDevice, GPUQueue {
   // MARK: Memory
 
   /// The next address of the VM for `size` bytes, a page-aligned run; inside one 4 GiB window when `window`
-  /// (workgroup memory is addressed by a 32-bit offset from its base).
-  func takeAddress(_ size: Int, window: Bool = false, alignment: UInt64 = 4096) throws(GPUError) -> UInt64 {
+  /// (workgroup memory is addressed by a 32-bit offset from its base). The `before` bytes in front of it are taken with it.
+  func takeAddress(_ size: Int, before: UInt64 = 0, window: Bool = false, alignment: UInt64 = 4096) throws(GPUError) -> UInt64 {
     // A range given back first (the first that fits), so the VM's page tables, which the driver keeps, serve again.
     let bytes = UInt64(size)
     for (k, r) in freeRanges.enumerated() {
-      var start = (r.address + alignment - 1) & ~(alignment - 1)
+      var start = (r.address + before + alignment - 1) & ~(alignment - 1)
       if window && start >> 32 != (start + bytes - 1) >> 32 { start = ((start >> 32) + 1) << 32 }
       guard start + bytes <= r.address + r.size else { continue }
       freeRanges.remove(at: k)
-      if start > r.address { giveBack(r.address, start - r.address) }
+      if start - before > r.address { giveBack(r.address, start - before - r.address) }
       if start + bytes < r.address + r.size { giveBack(start + bytes, r.address + r.size - start - bytes) }
       return start
     }
-    var at = (nextAddress + alignment - 1) & ~(alignment - 1)
+    var at = (nextAddress + before + alignment - 1) & ~(alignment - 1)
     if window && at >> 32 != (at + UInt64(size) - 1) >> 32 { at = ((at >> 32) + 1) << 32 }
     guard userRange == 0 || at + UInt64(size) <= userRange else { throw .outOfMemory("the GPU's address space") }
     nextAddress = at + UInt64(size)

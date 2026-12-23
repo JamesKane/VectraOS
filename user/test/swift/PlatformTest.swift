@@ -40,6 +40,7 @@ struct PlatformTest {
         let drivers = "/devmgr/drivers/" + service
         check(holds(text(drivers + "/status"), "filled yes"), "its device wrote its memory and interrupted")
         check(holds(text(drivers + "/status"), "firmware 20 absent"), "it reads the file its record names, and misses one the image lacks")
+        check(holds(text(drivers + "/status"), "power unknown\n"), "nothing says that a device with no power resource is on")
         // Which instance it is, so that a wait for the next sees it.
         check(holds(text(drivers + "/status"), "instance 1\n"), "it is the first of its hosts")
         guard var ctl = try? Namespace.process?.open(drivers + "/ctl") else { return check(false, "its ctl opens") }

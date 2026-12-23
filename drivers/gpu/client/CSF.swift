@@ -48,11 +48,11 @@ public final class CSFBuffer: @unchecked Sendable {
 
   /// A new handle to the buffer's Memory for another process to be given (a display's driver, which attaches it to its device and
   /// reads it as it is: that takes MAP_READ and MAP_WRITE).
-  public func exportVMO() -> Handle? { try? vmo.duplicate(.grant | .inspect | .mapRead | .mapWrite) }
+  public func exportVMO() -> Handle? { try? vmo.duplicate(.grant | .mapRead | .mapWrite) }
 
   /// A new handle to the buffer's VMO for another process to map and import (`CSFContext.importBuffer`): it may be transferred,
   /// duplicated, read, written, mapped and measured.
-  public func exportMappableVMO() -> Handle? { try? vmo.duplicate(.grant | .inspect | .mapRead | .mapWrite) }
+  public func exportMappableVMO() -> Handle? { try? vmo.duplicate(.grant | .mapRead | .mapWrite) }
 
   /// What the CPU does around the GPU's work on a buffer it maps cached. Nothing: a program can't clean the CPU's caches here, so
   /// the driver's buffers are never cached (`createBuffer`).
@@ -174,7 +174,7 @@ public final class CSFContext: @unchecked Sendable {
   /// from its start, pinned for the GPU by the driver and mapped here as the VMO's own cache policy has it.
   public func importBuffer(vmo: consuming Handle, size: Int) throws(CSFClientError) -> CSFBuffer {
     var keep: Handle?
-    do { keep = try vmo.duplicate(.grant | .inspect | .mapRead | .mapWrite) } catch { throw CSFClientError.failed(0) }
+    do { keep = try vmo.duplicate(.grant | .mapRead | .mapWrite) } catch { throw CSFClientError.failed(0) }
     var give: Handle? = vmo
     return try io.withLock { () throws(CSFClientError) in
       let length = (size + 4095) & ~4095

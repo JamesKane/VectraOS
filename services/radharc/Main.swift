@@ -350,7 +350,7 @@ final class WindowState: @unchecked Sendable {
   var directOn = false
   /// The target the last latch drew for the display to show, after the lock (`showDirect`); and whether the display
   /// refused the last, so that the CPU's path draws the next whole.
-  var directShow: Int?
+  var directShow: UInt32?
   /// Frames handed over by `capture` (D210).
   var captured = 0
   var directFailed = false
@@ -657,7 +657,7 @@ final class WindowState: @unchecked Sendable {
   /// Shows the target the latch drew, on the latch thread with the state's lock dropped. If the display refuses it,
   /// the next latch draws the whole desk on the CPU's path, as a frame that fails on the GPU is.
   func showDirect() {
-    guard let i = lock.withLock({ () -> Int? in
+    guard let i = lock.withLock({ () -> UInt32? in
       defer { directShow = nil }
       return directShow
     }), let sink = framebuffer.display
@@ -706,32 +706,25 @@ final class WindowState: @unchecked Sendable {
     samples.append(v)
   }
 
-  /// A GPU renderer for the desk: on a display that can show the GPU's own frames (one output, the desk's size, a
-  /// driver that shares its targets as the display reads them) one whose two targets are attached to the display, so a
-  /// frame is shown with no copy; else one the CPU copies the frames of.
+  /// A GPU renderer for the desk: on a display that can show the GPU's own frames (one output, the desk's size, and a
+  /// GPU driver that imports the display's images as targets) it draws into the output's two images, so a frame is shown
+  /// with no copy; else the CPU copies its frames.
   func makeGPU(width: Int, height: Int) -> GPURenderer? {
     guard let ns = gpuNamespace else { return nil }
-    let plain: GPURenderer
-    do throws(LoinnirError) { plain = try GPURenderer.opened(ns, width: width, height: height) } catch {
+    let made: GPURenderer
+    do throws(LoinnirError) { made = try GPURenderer.opened(ns, width: width, height: height) } catch {
       gpuRefusal = describe(error)
       return nil
     }
     directOn = false
-    if plain.backend.utf8.elementsEqual("mali".utf8), let sink = framebuffer.display,
-      sink.canShowDirect(width: width, height: height),
-      let shown = GPURenderer.open(ns, width: width, height: height, direct: true), sink.attachDirect(shown)
-    {
-      directOn = true
-      return shown
-    }
+    guard let sink = framebuffer.display, sink.canShowDirect(width: width, height: height) else { return made }
+    directOn = sink.drawInto(made)
     // Where the frames could have been shown as they are, say that each is copied instead: a frame then costs the GPU's
     // copy into memory the CPU reads, and the CPU's into the output's image.
-    if plain.backend.utf8.elementsEqual("mali".utf8), let sink = framebuffer.display,
-      sink.canShowDirect(width: width, height: height)
-    {
-      print("radharc: the display doesn't take the GPU's targets as they are: each frame is copied to it")
+    if !directOn, made.backend.utf8.elementsEqual("mali".utf8) {
+      print("radharc: the GPU can't draw into the display's images: each frame is copied to them")
     }
-    return plain
+    return made
   }
 
   /// The one line that says what composes the desk.
@@ -774,7 +767,6 @@ final class WindowState: @unchecked Sendable {
     directOn = false
     directShow = nil
     directFailed = false
-    framebuffer.display?.dropDirect()
     reopenDue = reopen.failed()
     if reopenDue {
       print("radharc: the GPU's frame failed (\(why)): opening a new renderer")
@@ -820,10 +812,10 @@ final class WindowState: @unchecked Sendable {
     // A frame the GPU draws into a target the display shows as it is: no copy, nothing read by the CPU. It is shown
     // after the state's lock is dropped (`showDirect`): the driver's present returns at the display's latch, up to a
     // frame later, and a window's present waits for the lock.
-    if directOn, !directFailed, let g = gpu, framebuffer.display != nil {
-      if let i = g.renderDirect(scene) {
-        framebuffer.display?.directDrawn(i, secure: trusted)
-        directShow = i
+    if directOn, !directFailed, let g = gpu, let sink = framebuffer.display, let back = sink.directBack() {
+      if g.renderDirect(scene, into: back.index) {
+        sink.directDrawn(back.image, secure: trusted)
+        directShow = back.image
         frames += 1
         reopen.drew()
         return
@@ -2046,6 +2038,8 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
           ws.keepLatest()
           return ([], [], [], [], false, [], [])
         }
+        // Many can be held before this runs (another's calls that all came first): not all of them are sent past the limit.
+        if ws.flow.passes(with: ws.pending.count + ws.scalings.count + ws.frames.count + ws.drags.count) { ws.keepLatest() }
         scaling = (ws.aware, ws.scalings, ws.lastScaling, ws.sendLast)
         defer {
           ws.pending = []
@@ -3126,14 +3120,9 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
           if state.shadowSecurity.hidesPixel(x, y, locked: state.scene.locked, panel: state.scene.promptLayout?.panel) {
             return "000000\n"
           }
-          // A frame shown as it is isn't in the shadow: the GPU copies it there for this.
-          if state.directOn, let g = state.gpu {
-            try? unsafe g.readFront(Radharc.Rect(x: 0, y: 0, width: state.scene.width, height: state.scene.height), into: state.shadow)
-          }
-          // What the output shows, read back from where the frame was copied to (never the composed copy, which a
+          // What the output shows, read back from the image it shows (never the composed copy, which a
           // frame not yet copied or lost on the way would leave right); black before the first frame is shown.
-          if !state.directOn { return hexColor(state.framebuffer.shown(x: x, y: y) ?? 0) + "\n" }
-          return hexColor(unsafe state.shadow[y * state.scene.width + x]) + "\n"
+          return hexColor(state.framebuffer.shown(x: x, y: y) ?? 0) + "\n"
         }
       }, write: { (text: String) throws(NodeError) in
         var words: [Int] = []
