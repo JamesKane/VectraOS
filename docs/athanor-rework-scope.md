@@ -1133,6 +1133,10 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - compose-test failed five counts of windows and mappings; the terminal opened its window just after the first count, which would explain them. To be confirmed.
   - The window tears when dragged, on firmware's framebuffer; linlon's flips are to end that, and haven't run on the board.
 
+- 2026-12-23, 09:24: **linlon flips on the board, and the tearing is gone** (e3bb3d1c, the owner dragging windows). Radharc composes on the Mali straight into linlon's images on
+  display4; compose-test passes 42 checks; a GPU window presented 10608 frames, none dropped or copied; the GPU halts cleanly. With the tone heard earlier, the board has shown
+  both things the owner asked for before Athanor goes to main: GPU graphics and sound. Left there: mode setting and EDID (the panel is timed 1680x1050 under a 1920x1080 layer).
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
