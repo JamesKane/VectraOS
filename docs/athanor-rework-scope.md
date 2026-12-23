@@ -962,6 +962,9 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - Still going: the shell's second set (console, vt, plumber, `posix_spawn`, then terminal), the launcher's crash records and `/proc`, apps from the volume
     and a locked volume at launch, then audio.
 
+- 2026-12-22, 19:30: **audio is ported** (virtio-snd, hda, the service; 600d0b82): its boots pass on both arches, full suites running. **What is left before
+  the exit test is listed in §12.11.**
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
@@ -1064,3 +1067,144 @@ auto-commit and `update.commit=manual`, `vx update` over `--socket`. The loader'
   Full `vx test arm64 amd64`: green (121 s, 123 s). Open: opening a document goes nowhere (the plumber's `edit` rules need `isfile`, never
   true), deskbar does not start Tracker, popups at scale 1 and inside their window (`overlayRoom` unset), no checks on the deskbar menu,
   notices drawer or capture lamp, vt's echo judged by its log not its pixels.
+
+### 12.11 What is left before the exit test (2026-12-22, at d8728bb3)
+
+Read, not run, by the desktop stream's agent. Of 39 suites, 16 are done, 3 wait to be merged, 19 are partial and 1 is missing. The streams close
+their own gaps; the GPU's kernel and interface changes (K1, K2, I1) go to the owner as one design. The exit is `vx ci`.
+
+#### 1. The exit test
+
+##### 1a. The suites in §12.2
+Test names drop `athanor-uefi-boot`; "base" is that test itself.
+
+| Suite | Athanor ctest | In Croi's, not in ours | State | Size | Stream |
+|---|---|---|---|---|---|
+| boot-smoke | base, floor (conformance 131, smpstress 90) | Croi's kernel suites; `call-statuses.txt` stands in for `syscall-statuses` | done | – | kernel |
+| lean | none; boot-release has no self-tests | a debug kernel with self-tests off | missing | S | kernel |
+| baseline, below-baseline | same names | – | done | – | – |
+| panic | panic, panic-record | a panic while another CPU holds a lock masked | partial | S | kernel |
+| stuck | stuck | the report naming what a given thread waits on (ours checks its shape) | partial | S | kernel |
+| oom | a conformance check | the OOM report and reboot | partial; owner's choice whether "refused, nothing leaked" is enough | S | kernel |
+| reboot | reboot, power | – | done | – | – |
+| entry | entry (2 boots) | Croi's has 6: list, last/first, malformed request, others' entries kept | partial | S | files |
+| release | boot-release | log level INFO checked | partial | S | kernel |
+| log | base (logprobe) | the levels: default, `debug`, per component (host-tested only) | partial | S | kernel |
+| trace, trace-collect | trace | IPC zones, flows and counters; recorded events. Ours is the sampler | partial | M | kernel |
+| launch | launch in flight (b3c416aa); base, driver, block, net cover parts | manual against trees, kbd/mouse messages, RTC, `/proc` notes, each service's memory | partial | M | files, kernel |
+| node | base (nodeget), ring, floor | `/srv`'s board, unions, batch limits | partial | S | desktop |
+| ipc | base (echocall, dispatchtest), floor | the C client (`idl_c_tests.c`) | partial | S | desktop |
+| sys | floor | – | done | – | – |
+| pci | base (hwprobe), driver | capability walk and BARs left as found, function by function | partial | S | desktop |
+| irq | base (hwprobe: wired, MSI, steering) | – | done | – | – |
+| acpi | base: devmgr's enumeration only | the AML interpreter's own checks | partial | S | desktop |
+| desktop | base (desktop-test 233) | a pass session asking the prompt through factotum | nearly done | S | desktop |
+| terminal | in flight (acf63a39) | budgets | in flight | – | shell |
+| vt | in flight (78894b0e) | – | in flight | – | shell |
+| deskbar | deskbar | budgets | done | – | – |
+| tracker | tracker | the 100k listing budget | done | – | – |
+| notices, guide, workspaces, lock | same names | – | done | – | – |
+| kit | kit | the GPU ask | done but for the GPU | – | – |
+| settings | settings | Inspector's groups (needs `/proc`) | partial | S | desktop, after kernel |
+| disk | disk | `disk-test`'s refusals (a rename while a partition is open) | partial | S | files |
+| fat | fat | – | done | – | – |
+| persist | persist | an app on the volume, found by the second boot | partial; the in-flight launch test boots one disk twice | S | files |
+| power | power | a critical thermal zone powering off (needs services/power) | partial | M | kernel |
+| cpu | base, router, import, notes, trace, warm-link | a pushed build restarted, `vx remote boot`, dial-out through the terminal, `net` restarted under a session | partial | M | kernel/link |
+| crash | in flight (1589aaaf: `-crash`, `-programs`) | held processes; a panic published to `/data/crash` | in flight | S left | kernel |
+| warmboot | warm, warm-link | – | done | – | – |
+| install | install, install-slots | Croi's D–I: the other system's own ESP, a bad target, the entry moved, an update after install | partial | M | files |
+
+##### 1b. What still goes through Croi
+**UNPORTED modules**
+
+| Module | What it is | Size |
+|---|---|---|
+| Proc | `/proc`; goes into the launcher (kernel stream) | M |
+| TraceSession | trace sessions; needs the kernel's trace categories | M |
+| Ld | the loader's `dlopen` | M |
+| Hot | hot reload | M |
+| GPUClient, VulkanDriversNative, GPUCoreMali, Loinnir, RadharcGPU, UIGPU | list 2 | – |
+
+**Stand-ins on athanor-next**
+
+| Program | Stands in for | State |
+|---|---|---|
+| plumber | services/plumber | real one in flight (f5279aca) |
+| console | services/console | real one in flight (583d96c7) |
+| vt and `user/kitplatform` | shell/terminal, shell/vt | both removed in flight (acf63a39) |
+| `user/trace` | the trace writer, switched off | stays until the kernel has categories |
+
+The other programs there are tests and probes, plus userboot. They replace nothing.
+
+**Programs no Athanor image builds**
+- **QEMU can run them:** xhci, ehci, sdhci, virtio-gpu, edu; services power, proc, ramdisk and time; shell/drive; the tests of tls, sdk, reload and devloop.
+- **Board only:** the K1 and Sky1 buses, clocks, GPIO, I2C, SPI, dptx, linlon, mali, vpu, zhouyi, scmi, rts5453 and rx8900.
+
+##### 1c. What `vx ci` itself needs
+
+| Step | State | Size |
+|---|---|---|
+| host-test (`swift test`) | fails: `TerminalWindowsTests` calls `settle`, which is gone, and still does on the shell's branch. Waived 2026-12-19 | S |
+| rc-oracle | 150 of 155 per the scope doc. Whether the other 5 fail the step on Linux needs a run there | S |
+| builds, suites, release | already Athanor's | – |
+| `vx man --check` | looks for `build/ARCH/bootfs.img`; ours is `athanor-bootfs.img`, so programs aren't checked against pages | S |
+| loc, risk | passed on my branch; theme and hardware I haven't run there | – |
+| time | 41–43 boots an arch against the 5-minute rule: measure on a quiet machine | S |
+| outside `ci` | `vx boot` uses the `run` targets, which Athanor's build returns before. bench, icount and remote test name Croi's images | M |
+
+##### 1d. Deferrals this relies on
+- **Waived in §12.2:** rv64 ("decision pending"); `syscall-statuses`; the Channel, Port, PortRing, PortRace, Counter, Vmo and Bind suites.
+- **§12.9 to §12.10:** xhci and usb-storage, sdhci, virtio-gpu 2D, rtc and setting the clock; `--taisce keep`, update without a slot, the terminal commit, encrypted volumes and unlock, the console prompt, MBR disks, `vx install`.
+- **Exit note:** GPU and Venus, TLS, SDK and hot reload, IOMMU, Noise on the link, NUMA, `Submit_Ring`, page loaning, the board, host-test.
+- **Decided 2026-12-22:** crashed programs held, crash notices, CPU and memory per program, trace categories, `profile`, uncached memory for board devices.
+- **The exit note is out of date.** `docs/athanor-exit-note.md` isn't on `athanor` or in my tree; I read an older version from git history. It still waives devmgr, NVMe, the network, 9gate, swarm, audio, per-client grants, terminal, live queries and the chooser, all since done or in flight.
+
+#### 2. The GPU stack
+
+##### 2a. Kernel and interface changes
+
+| # | Change | Why | Whose |
+|---|---|---|---|
+| K1 | A **sub-window**: a Window over part of a Window, mapped cached or write-combining, which its maker can destroy | `Context.map` gives a client one blob's part of the GPU's BAR. A driver's window can't be divided today, and windows map only as Device memory. On arm64 that can fault on unaligned access; on amd64 it is uncached, so perhaps only slow | kernel; ABI, so the owner |
+| I1 | `addSync` carries a counter's page and Signal, in `gpu.device.Context` and `gpu.csf.Context` | same as audio's Clock, but both sides write, so the page stays writable | owner; two baselines recorded again |
+| I2 | Exported handles go from 32 to 64 bits: `zx_handle_t` in our `td_vulkan.h`, `exportHandle` in GPUCore, `exportVMO` in the Venus transport | an Athanor handle has 24 bits of slot and 40 of generation, so a cut one is wrong | inside our tree, no baseline |
+| K2 | Uncached memory with cache maintenance | Mali only | waits, as agreed |
+
+K1 can improve on Croi: destroying the sub-window unmaps the client, so the driver needn't wait for it to let go.
+
+##### 2b. The parts
+
+| Part | Calls it makes | On Athanor | Interface | Size | Tested where |
+|---|---|---|---|---|---|
+| virtio-gpu, 2D | port-bound interrupt, Counter bell, `DMA.pin` of Radharc's images | InterruptThread, Counter, `Stream.attach` with its page list | none | M | this Mac: plain virtio-gpu-pci, Croi's display-test |
+| virtio-gpu, 3D | `VMO.physical`, `child`, `setCachePolicy`, zero-children; client counters | K1; Counter from two handles | K1, I1 | M | brimstone |
+| GPUClient, Venus side | `VMO.map`, Counter, a Port for wait-any | Mapping, Counter, WaitSet (63 at most) | I1 | S | brimstone |
+| GPUClient, CSF side | the same, and cache clean/invalidate | K2 | I1 | S | compiles only |
+| VulkanLoader | none; drivers are linked in, no `dlopen` | already ported | none | – | with Loinnir |
+| VulkanDriversNative | through GPUClient only | drop the mark | I2 | S | brimstone |
+| GPUCoreMali | CSF transport, MMIO | through GPUClient | I2 | M | compiles only |
+| Loinnir | `VMO.size`, exports | `Memory.info` | I2 | S | brimstone |
+| RadharcGPU | `VMO.cacheClean`, exports, a GPU priority right | cache clean is Mali's; no priority right, so medium | I2 | M | brimstone |
+| UIGPU | none | drop the mark | none | S | brimstone |
+| Mali driver | non-coherent DMA, write-combining memory, Counter, priority resource | K2, Counter | I1, K2 | L | compiles only |
+
+Loinnir's `native/Present.swift` imports GPUCoreMali. So the first frame needs that module to compile, or that import split off. I'd split it off.
+
+##### 2c. Venus on brimstone
+- **Croi's boot-venus** adds to QEMU: `virtio-gpu-gl-pci` with `blob=on,venus=on,hostmem=1G`, `-display egl-headless`, and a shared `memory-backend-memfd` as the machine's memory.
+- **`VK_DRIVER_FILES`** must name the AMD iGPU's `radeon_icd`. On the NVIDIA card, which drives the desktop, QEMU has stalled before the firmware printed anything.
+- **Ours needs** an `ATHANOR_GPU=venus` case in `check-boot-uefi.sh`. The memfd must match our `-m 6G`, not Croi's 512M.
+- **Running there** goes through `brimstone-run.sh`, which pushes the branch and takes a lock. My rules say no push and no brimstone, so that needs your word or the owner's.
+
+##### 2d. The order that draws soonest
+1. **virtio-gpu 2D** with display-test, on this Mac. No approval needed, and the 3D side builds on it.
+2. **K1 and I1** to the owner now, together.
+3. **I2, GPUClient's Venus side, VulkanDriversNative**, and Loinnir without the Mali import.
+4. **virtio-gpu 3D**, then `loinnir-test` on brimstone: a triangle, a texture and the timeline, each read back. **That is the first frame through Venus.**
+5. RadharcGPU with compose-test, then UIGPU.
+6. GPUCoreMali and the Mali driver, compiled only.
+
+**A possible shortcut, untested:** on amd64 a sub-window without a cache type may be enough for step 4, because uncached memory there doesn't fault on unaligned access. arm64 needs the cache type.
+
+**For the owner:** K1; I1; and whether rv64 and OOM stay as §12.2 has them. I recommend yes to K1 and I1. I'm stopping here.
