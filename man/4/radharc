@@ -337,7 +337,8 @@ The frame-rate meter's text is the 8 by 16 face's bitmap, so at 150% it is as at
 It is asked for through `ctl` and is not kept: a window that closes and opens again has none.
 
 
-On Athanor there is no deadline profile, so the latch thread runs as Radharc's other threads do (`latch no deadline`), and nothing says when the boot framebuffer shows a frame, so one may tear.
+On Athanor there is no deadline profile, so the latch thread runs as Radharc's other threads do (`latch no deadline`).
+On firmware's framebuffer nothing says when a frame is shown, so one may tear; a display driver that flips whole images (linlon(3)) doesn't tear.
 A present whose fence is a point on a GPU's timeline is refused by the SDK as unsupported where Radharc has no GPU.
 
 Without a volume, the theme chosen isn't kept: each start puts Platinum Indigo in force.
