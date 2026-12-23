@@ -94,7 +94,7 @@ Failures of firmware's ACPI code are warnings, a line each.
 
 # BUGS
 
-A device whose power-up needs a power domain that firmware takes only by an SMC, as the CIX Sky1's TF-A does, can't be turned on, and nothing turns a device off again.
+Nothing turns a device off again.
 A platform device that has no reset in the firmware's tables keeps an ended host's memory until its next host is ready: one that never is keeps it until the machine restarts.
 A devicetree is not read, so a machine's devices that only one describes are not found.
 No IOMMU is used: a device with DMA can reach all of memory.

@@ -56,4 +56,4 @@ A command carried out and a `cppc` register written are DEBUG (logging(2)); a co
 Only power domains' and clocks' on and off, clocks' rates, and performance domains' levels and limits are sent: no performance level descriptions or notifications, sensors, resets or the platform's own messages (the second mailbox and its notifications aren't read).
 The channels are polled, not interrupted.
 A CPPC register is written only where it is in a range this agent holds: registers in another page that no driver owns aren't reachable through it.
-An agent that takes its messages by an SMC, as the CIX Sky1's TF-A does for power domains, isn't reached: no Trap has the call (ath-lease(2)).
+An agent that takes its messages by an SMC isn't reached. The CIX Sky1's TF-A is one, for power domains, and no driver needs it: firmware leaves them on, or ACPI's power resources turn them on.
