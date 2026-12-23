@@ -58,6 +58,8 @@ QEMU's controller and codec, as boot-audio-hda adds them:
 -device ich9-intel-hda -device hda-duplex,audiodev=snd0
 ```
 
+Told by devmgr(8) to stop, it clears every stream's and both command rings' run bits, waits until they read 0, and starts none again; where one doesn't within 100 ms it says so and ends without answering that its device has stopped.
+
 # FILES
 
 The driver's tree is served in devmgr(8)'s, at `drivers/hda-<address>`.

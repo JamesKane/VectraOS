@@ -10,9 +10,11 @@ into Athanor's designs (`docs/athanor-rework-scope.md` §9, items 7 and 8). `IMP
 imported file with its source repository, commit and path. Imported files
 start out byte-identical to their source.
 
-The loader's Athanor profile (`boot/Loader/AthanorProfile.swift`, `boot/arch/arm64/enter_flat.S`) is a rewrite in Swift of
+What the loader does for the kernel (`boot/Loader/AthanorProfile.swift`, `boot/arch/arm64/enter_flat.S`) is a rewrite in Swift of
 Athanor's `boot/stub.c` (its board bring-up loader) over VectraOS's loader pieces, so it has no `IMPORTS.tsv` row: it
 reads ACPI, fills the kernel's handoff and enters the kernel flat, as the stub did, and keeps none of its C.
+`enter_flat.S`'s order (caches off, then the instruction cache, then the jump) follows the entry of Croi's loader, which is in the
+history (`docs/athanor-rework-scope.md` §13).
 
 The actions in the tables:
 

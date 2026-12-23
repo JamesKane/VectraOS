@@ -199,6 +199,5 @@ a library target in both builds if it has a `lib/`.
 `swift test`: ACPITests, PCITests, DeviceTreeTests, DevMgrTests, VirtioTests and InputTests (the match index, the
 manifest directives, q35's regions and routes, the IOMMU descriptors,
 a platform device's `_CRS` and a devicetree's devices). Natively: `bin/acpi-test` (boot-acpi),
-`bin/pci-test` (boot-pci), `bin/dt-test` (rv64's boot-devicetree-bus), and devmgr itself in boot-launch, where
-launch-test checks devmgr's status, edu's findings and a key typed
-through QEMU's monitor (qemu.sh's `qemu: sendkey`) on every arch.
+`bin/pci-test` (boot-pci), `bin/dt-test` (rv64's boot-devicetree-bus). devmgr itself, a driver
+that is killed and edu's findings are athanor-uefi-boot-driver's, and a key typed at QEMU's keyboard athanor-uefi-boot-usb's.

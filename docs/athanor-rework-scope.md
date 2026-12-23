@@ -629,3 +629,58 @@ before this only the thread ended). Not built: a Thread handle as the target, th
 server that closes its handle without destroying the endpoint leaves its faulters parked, though they stay killable). Tests: `FaultTests` (host,
 9), and userboot proves it on arm64 (a second thread reads unmapped memory; the first answers ResumeAt, then takes the thread's ordinary call
 with bit 63 clear); the thread test's boot thread answers a fault with KillThread.
+
+## 13. Deleting Croi (from 2026-12-23)
+
+Croi goes from this branch in commits of their own; what a later job needs of it is named here by commit and path, not kept in the tree.
+
+### For the kernel that loads anywhere (the owner, 2026-12-23: the first job after the switch)
+
+It reuses Croi's mechanism: a static PIE that the loader places where firmware has room, and relocates.
+
+| What | Commit | Where |
+|---|---|---|
+| Placing and relocating the image, and the order of the whole path | ac4105b8 | `boot/Loader/Main.swift`: `bootKernel` (`allocatePages` for `elf.size`, then `elf.load(from:into:runningAt:)`) |
+| The relocation: zeros, segments, then R_*_RELATIVE only | ac4105b8 | `lib/elf/Elf/ElfImage.swift`: `load`, `relocate` |
+| The jump with the handoff's address in a register | ac4105b8 | `boot/arch/{amd64,arm64}/enter.S`: `croi_arch_enter_kernel` |
+| Linking the kernel as a static PIE | 88d9b4ea | `kernel/CMakeLists.txt` (`croi_image`, which the loader's own link still uses: `cmake/CroiImage.cmake`, `ld/image.ld`) |
+| The kernel's first steps from a handoff in a register | 1c150d19 | `kernel/arch/{amd64,arm64}/start.S`, `kernel/Kernel/Main.swift` |
+| A place for a panic record the next boot finds, derived from where RAM starts | ac4105b8 | `boot/Loader/Main.swift`: `claimCrashLog`; `MemoryMap.lowestRam` |
+
+Only for a higher-half kernel with KASLR (slice 2b, undecided), at ac4105b8: `kaslrEntropy` and `CROI_KASLR_*` (`lib/handoff/include/handoff.h`),
+the boot page tables (`boot/Loader/BootPageTables.swift` over `lib/pagetables`, whose builder stays for the Mali driver),
+`croi_arch_entropy` (RDRAND, RNDR), and arm64's MAIR and TCR in `enter.S`.
+
+Things to know from it:
+- Firmware's `AllocatePages` doesn't zero; `BootServices.allocatePages` and `ElfImage.load` both do, before the relocation.
+- An image linked as ET_EXEC is refused by Croi's loader and a PIE by today's: the two change in one commit.
+- Today's warm boot copies segments to their link addresses (`kernel-athanor/kernel/core/WarmBoot.swift`) and needs the same relocation.
+- arm64 must have the relocated image cleaned to the point of coherency before the MMU goes off; the loader cleans what it knows to be the
+  kernel's, so the range moves with the image.
+
+### The panic's list of register writes (kept until the owner decides)
+
+Croi's kernel could stop devices itself on the way down (D196): devmgr registered register writes ahead of time, and a panic replayed them before
+its warm boot. Whether Athanor's kernel gets such a list, to stop the GPU's firmware for one, is open. Until it is decided these stay, though
+nothing on the device uses them: `drivers/devmgr/host/PanicList.swift` with `drivers/devmgr/tests/PanicListTests.swift` (the sets devmgr made), and
+`lib/quiesce` with its tests (the format, the checks and the replay). The kernel's side is only in the history, at 1c150d19:
+`kernel/Kernel/PanicQuiesce.swift` (the registration and the replay over the machine), its callers `Power.swift` and `WarmBoot.swift` beside it, and
+`kernel/include/power.h`, the call's layout.
+
+### The loader (the third commit)
+
+It has one path now. `croi_handoff_t` is gone: `lib/handoff` keeps the memory ranges, which the kernel reads, and the loader's own records of
+the console and the framebuffer. The options it read from the kernel's command line are gone with it (`croi.kaslr=off`,
+`loader.console=dbg2`, `croi.panic=warmboot`). rv64's part is in the board's notebook (`docs/boards/orangepi-rv2/README.md`).
+
+### The rest of userland (the fourth commit)
+
+`user/m2` and the unused `kernel-athanor/lib/supply` are gone. m2 was the only measure of the kernel's and IPC's budgets: what it measured, how, and
+the limits it held are in `docs/performance.md` ("Kernel and IPC"), for the speed pass; the source is at defc95fb. node-test stays as tier 1's.
+
+Croi's launch-test and desktop-test are gone too, compared with Athanor's suites check by check. What no suite had is in one now: keys through
+`/dev/kbin` and records through `/dev/mousein` (InputTest), an ARP conversation with the card (NetSuite), a name only dns could find and 9gate
+before it is told (NamesSuite), a commit nobody asked for, a file removed before its mapping was read, and one let go for others and read again
+(FsSuite), a pass session denied (lock-test), and what rc passes to rc (check-cpu.sh). Two have no counterpart, for want of the kernel's part:
+a mapped file's page can't be evicted, as the kernel takes none back, and a service's memory can't be read, as it counts none. One is hosted
+alone: a manual on the volume, bound before the image's. launch-test's budgets are in `docs/performance.md`, "Files, memory and ciphers".

@@ -20,10 +20,14 @@ function(athanor_audio_boot name test)
   string(TOUPPER ${name} upper)
   if(ATHANOR_QEMU)
     foreach(sound virtio hda)
+      set(stopped "")
+      if(sound STREQUAL "hda")
+        set(stopped "^hda: told to stop: its streams and command rings are stopped$")
+      endif()
       set(boot athanor-uefi-boot-${name}-${sound})
       add_test(NAME ${boot}
                COMMAND ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_${upper}_ESP} ${CROI_EDK2_DIR} 4
-                       "^${test}: passed \\([0-9]+ checks\\)$" "^athanor: launcher: ${test} ended with 0$"
+                       "^${test}: passed \\([0-9]+ checks\\)$" "^athanor: launcher: ${test} ended with 0$" ${stopped}
                        "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
       set_tests_properties(${boot} PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=120;ATHANOR_SOUND=${sound}")
     endforeach()

@@ -72,6 +72,15 @@ final class BARWindow: HDAWindow, @unchecked Sendable {
       let window = BARWindow(try resources.map(bar: 0))
       let memory = PinnedMemory(bti: bti, coherent: !noncoherent)
       let controller = try HDAController(window, memory: memory, wordOnly: platform)
+      // Before the machine goes, or its device's power; from before its first DMA. One that can't be stopped is not said to be: the
+      // host ends without an answer.
+      HostShutdown.shared.add("the streams and command rings stopped") {
+        guard controller.halt() else {
+          Log.warning("hda: told to stop: a stream or a command ring runs on")
+          Process.exit(code: 1)
+        }
+        print("hda: told to stop: its streams and command rings are stopped")
+      }
       let audio: HDAAudio
       do throws(HDAError) {
         audio = try HDAAudio(controller: controller, memory: memory, board: platform ? Sky1Board.orangePi6Plus : [])

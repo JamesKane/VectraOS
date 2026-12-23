@@ -21,12 +21,15 @@ struct Notice {
 
 final class Notices: @unchecked Sendable {
   let running = Locked<[(id: UInt64, notice: Notice)]>([])
+  /// The grants of the hosts that run and have a Stream.
+  let streams = Locked<[(id: UInt64, service: String)]>([])
   /// The machine is stopping: a host that starts gets no device.
   let stopping = Locked(false)
 
   /// The two ends of a host's in `domain`, which grant `id` starts. A host
   /// that can't be given them is ended without being asked.
-  func add(_ id: UInt64, _ service: String, to domain: UInt64, into block: inout StartupBuilder) {
+  func add(_ id: UInt64, _ service: String, stream: Bool, to domain: UInt64, into block: inout StartupBuilder) {
+    if stream { streams.withLock { $0.append((id, service)) } }
     do throws(Status) { try make(id, service, to: domain, into: &block) } catch {
       Log.warning("devmgr: \(service): it can't be told to stop its device: \(error.rawValue)")
     }
@@ -47,6 +50,7 @@ final class Notices: @unchecked Sendable {
   }
 
   func remove(_ id: UInt64) {
+    streams.withLock { list in list.removeAll { $0.id == id } }
     guard let n = running.withLock({ list in list.firstIndex { $0.id == id }.map { list.remove(at: $0).notice } }) else { return }
     _ = Handle(raw: n.ask)
     _ = Handle(raw: n.heard)
@@ -84,9 +88,16 @@ extension UInt64 { var nonzero: UInt64? { self == 0 ? nil : self } }
 struct Stopper: DeviceStopper {
   let launcher: Launcher
   let notices: Notices
+  /// How many ended hosts of a service left memory its device may use.
+  let kept: @Sendable (String) -> Int
   let bus: BusManager
   let power: DevicePower
 
+  func memory(_ service: String) -> DeviceMemory {
+    // One that ended with 0, having found no device or been told to stop, says that nothing is under way (driver(6)).
+    if kept(service) > 0 { return launcher.state(of: service).map { same($0, "exited 0") } ?? false ? .none : .left }
+    return notices.streams.withLock { list in list.contains { same($0.service, service) } } ? .held : .none
+  }
   func ask(_ service: String) -> Bool { notices.ask(service) }
   func answer(_ service: String, deadline: Int64) -> HostAnswer { notices.answer(service, deadline: deadline) }
   func end(_ service: String) { _ = try? launcher.end(service) }

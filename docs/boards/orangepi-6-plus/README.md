@@ -242,6 +242,29 @@ documentation only (provenance.md).
     1080p (2200×1125, h 88/44/148, v 4/5/36), and the output unit's
     line interrupt counts 60.0 Hz. The GCU's configuration-valid
     interrupt arrives at each flip (GSIV 356).
+  - **Mode setting on Athanor** (2026-12-23, 3b682171, images `gpumode`
+    and `gpumodeback`; the monitor an ACR AL2016W, 1680x1050 at
+    59.954 Hz preferred; Radharc composing on the Mali into linlon's
+    images; the owner watched both and saw no black screen):
+    - **Firmware already runs the monitor's timing:** 146250 kHz,
+      2240x1089 (h 280/176/104, v 3/6/30), with a 1920x1080 layer in
+      front of it and scaler 0 on. Its MSA has both syncs positive
+      (polarity 3, user sync 0xF), whatever the mode's own are.
+    - **The timing kept:** linlon changed only the path in front of it,
+      in one latch. A minute of a GPU window: 3557 frames, none dropped.
+    - **The same timing set in full, from half way:** the image's linlon
+      took the path down, set the pixel clock and ended itself before
+      `ip_reset`. The next found the GCU inactive, pulsed the reset,
+      built the path and started the stream (HBR x4). Neither latch of the taking down came, as nothing ran;
+      the new path's did. 0.22 s from the stream's stop to its start,
+      0.45 s to Radharc's reconnection; then 3571 frames, none dropped.
+      The MSA then has the mode's own polarity (2, user sync 0xE).
+    - **A scaler has one input:** a write to scaler 0's second
+      `INPUT_ID` (DPU4 + `0x1284`) is refused as an external abort
+      (`IDM: DPU4 non-secure access`), so linlon writes none.
+    - **Not shown on Athanor:** a mode with another timing than
+      firmware's, and any other monitor. (Under Croi: 1280x720, 640x480
+      and 1920x1080 on the DELL, 2026-10-29.)
   - **The IORT** names five stream ids for DPU0 (0, 1, 3, 4, 5) into
     the display SMMU, and engine *n* has 6n, 6n+1 and 6n+3 to 6n+5 (6n+2
     is its AFBC encoder's; `linlon-dpu/08 §8.2.1`). They stay in bypass,
@@ -507,12 +530,20 @@ D69 has since made this board the first (V6 since D76) and moved the Q8B to V8.
 
 Answered (2026-10-24): the ID registers (CPU, above); the GIC's
 revision (GIC-700 r2p1, so erratum 2941627 applies); the loader finds
-DBG2's COM2 by itself, no `loader.console=dbg2`; the RTL8126s are chip
+DBG2's COM2 by itself; the RTL8126s are chip
 revision RTL8126_2 (`0x64a00000`, PCI rev 1), `rge0` the cabled one.
 
 Still to read:
 - The RTL8126's PHY, against the Linux and FreeBSD drivers.
 - Whether a fan is fitted and controllable, before any thermal test.
+
+## A reset, and a jump into a new kernel
+
+- **RAM reads zero after a reset** (D191): after a PSCI SYSTEM_RESET BL2 ran again, and a minute later FreeBSD read zero through `/dev/mem`
+  where a panic record had been written (`0x8a500000`) and in each of eight MiB sampled up to `0x8a000000` + 64 MiB; the same after two
+  reboots of FreeBSD itself. So the firmware clears it, and a record in RAM isn't expected to reach the next boot. No boot of ours has
+  followed such a reset to look for one.
+- **A new kernel entered with devices running is reset about 20 ms later** (D196). With PCI bus mastering off it isn't.
 
 ## Booting VectraOS on it
 

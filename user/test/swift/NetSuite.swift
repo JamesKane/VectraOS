@@ -6,7 +6,8 @@ import Sys
 
 /// The address DHCP gave, a TCP connection out and one in, with check-net.sh
 /// at their other ends: `count` numbered lines each way, compared whole, and
-/// each side reads the end the other sent.
+/// each side reads the end the other sent. Between them, ARP asked and
+/// answered in a conversation of its own with the card.
 enum NetSuite {
     static var count: Int { 20_000 }
     static var out: String { "tcp!10.0.2.100!7000" }
@@ -18,6 +19,7 @@ enum NetSuite {
         do throws(DialError) {
             dialed(ns, try ns.dial(out))
             resolved(ns)
+            frames(ns)
             let announced = try ns.announce("tcp!*!\(port)")
             print("nettest: listening on \(port)")
             let call = try ns.listen(announced)
@@ -40,6 +42,7 @@ enum NetSuite {
         }
         check(has(given, "ip=10.0.2.15 ipmask=255.255.255.0"), "the lease's address and mask")
         check(has(ns.readText("/net/ipselftab") ?? "", "10.0.2.15"), "the address is ours")
+        check(has(ns.readText("/net/ipifc/0/status") ?? "", "device /net/ether0 "), "the interface is the card's")
     }
 
     /// The address dialed was found by ARP.
@@ -51,6 +54,43 @@ enum NetSuite {
             if has(text, "10.0.2.100"), has(text, "OK") { found = true }
         }
         check(found, "an ARP entry for the address dialed")
+    }
+
+    /// The card itself (ether(3)), beside the stack that uses it: a
+    /// conversation of our own for one type of frame, in which we ask by ARP
+    /// for the address dialed and read the reply.
+    static func frames(_ ns: Namespace) {
+        var mac: [UInt8] = []
+        var high: UInt8? = nil
+        for c in (ns.readText("/card/ether0/addr") ?? "").utf8 {
+            guard c >= 0x30 && c <= 0x39 || c >= 0x61 && c <= 0x66 else { break }
+            let digit = c <= 0x39 ? c - 0x30 : c - 0x61 + 10
+            if let h = high { mac.append(h << 4 | digit); high = nil } else { high = digit }
+        }
+        check(mac.count == 6, "the card's address")
+        guard var ctl = try? ns.open("/card/ether0/clone"), let said = try? ctl.readAll() else { return check(false, "a conversation with the card") }
+        var number = ""
+        for b in said where b != 0x20 { number += String(b - 0x30) }
+        check((try? ctl.writeText("connect 0x806")) != nil, "it takes ARP's frames")
+        guard var data = try? ns.open("/card/ether0/" + number + "/data") else { return check(false, "its data") }
+        let asked: [UInt8] = [10, 0, 2, 100]
+        var request = [UInt8](repeating: 0xFF, count: 6)
+        request += mac
+        request += [8, 6, 0, 1, 8, 0, 6, 4, 0, 1]
+        request += mac
+        request += [10, 0, 2, 15, 0, 0, 0, 0, 0, 0]
+        request += asked
+        request += [UInt8](repeating: 0, count: 60 - request.count)
+        check((try? data.write(offset: 0, request)) == 60, "a frame is sent")
+        // Others' ARP may come first; the run's limit bounds the wait.
+        while true {
+            guard let f = try? data.read(offset: 0, max: 2048), !f.isEmpty else { return check(false, "a frame is read") }
+            if f.count >= 42, f[20] == 0, f[21] == 2, f[28..<32].elementsEqual(asked), f[32..<38].elementsEqual(mac) { break }
+        }
+        let stats = ns.readText("/card/ether0/stats") ?? ""
+        check(has(stats, "link: 1\n") && !has(stats, "\nout: 0\n"), "its stats: the link up, and frames sent")
+        _ = consume data
+        _ = consume ctl
     }
 
     /// The connection out: both directions at once, then our end, which the

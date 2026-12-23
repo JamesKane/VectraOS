@@ -113,14 +113,15 @@ extension Launcher {
                 return ProcStatus(name: p.name, state: live ? "Running" : "Moribund", userMilliseconds: 0, realMilliseconds: 0, memoryKiB: 0)
             },
             kill: { [self] number in
-                guard let p = program(number), !holdsRoot(p.instance) else { return false }
+                guard let p = program(number) else { return false }
                 return p.instance.kill()
             },
+            // As the launcher's own `kill` refuses it.
+            isKept: { [self] number in program(number).map { holdsRoot($0.instance) } ?? false },
             post: { [self] (number: UInt64, note: String) throws(NodeError) in
                 // The one note the kernel can deliver: nothing takes another to a program from outside.
                 guard NodeIPC.same(note, "kill") else { throw .unsupported }
                 guard let p = program(number) else { throw .notFound }
-                guard !holdsRoot(p.instance) else { throw .denied }                    // as the launcher's own `kill` refuses it
                 guard p.instance.kill() else { throw .notFound }
             })
     }

@@ -94,7 +94,12 @@ has forks 'inner 2' && has forks 'outer 1' && has forks /data/index && has forks
 # Programs are the namespace's: none without a /bin, another tree's where one is bound there, and the image's again once it is back.
 cpu bins "@{rfork N; ls || echo no ls; echo builtin}; @{rfork n; bind /bin /data; bind /lib/man /bin; ls || echo hidden; bind /data /bin; ls -d /bin/ls}; ls -d /bin/cat"
 has bins 'no ls' && has bins builtin && has bins hidden && has bins /bin/ls && has bins /bin/cat || fail "rc's programs aren't its namespace's" "$work/bins.out"
-echo "ok: rc's attributes, rforks and sigexit, and its programs its namespace's"
+# What an rc passes one it starts, by the environment they share: lists, functions and what the other sets; and rc -e.
+cpu passed "x=(a 'b c'); fn f { echo f \$* }; rc -c 'echo count \$#x; f z; y=2; rc -c true'; rc -c 'echo shared \$y'; rc -e -c 'echo begun; ~ a b; echo never'; ~ \$status *'no match' && echo stopped"
+has passed 'count 2' && has passed 'f z' && has passed 'shared 2' && has passed begun && has passed stopped && ! has passed never || fail "what rc passes to rc" "$work/passed.out"
+cpu files 'mkdir /data/d; echo hello >/data/x; cp /data/x /data/y; mv /data/y /data/z; cp /data/z /data/d; cat /data/d/z; ls -d /data/y || echo moved; rm /data/x /data/z /data/d/z; rm /data/d; ls -d /data/x || echo removed; ls -d /data/d || echo no directory'
+has files hello && has files moved && has files removed && has files 'no directory' || fail "files on /data" "$work/files.out"
+echo "ok: rc's attributes, rforks and sigexit, its programs its namespace's, what it passes to another, and files on /data"
 
 # The plumber reads its own rules, so one that lists them has started.
 cpu push 'cp /mnt/term/root/plumber /dev/bin/plumber && echo restart plumber >/svc/launcher/ctl && while(! ~ pushed `{cat /svc/launcher/status}) sleep 1; cat /svc/launcher/status; ls /mnt/plumb; echo pushed: $status'

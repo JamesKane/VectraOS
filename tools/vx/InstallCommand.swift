@@ -141,7 +141,7 @@ func installCommand(_ args: [String]) -> Bool {
   do throws(TerminalError) { key = try TerminalKey.load(keyPath) } catch { fail("install: \(error)") }
 
   // The files to serve, apart from the build tree: the program and the manifest.
-  let stage = (ProcessInfo.processInfo.environment["TMPDIR"] ?? "/tmp") + "/vx-install-\(getpid())"
+  let stage = temporaryPath("vx-install")
   removeTree(stage)
   makeDirectory(stage)
   defer { removeTree(stage) }

@@ -9,8 +9,7 @@ import Testing
 /// The programs that read Radharc's `pixel`, and the sources that name it.
 private let screenReaders: [(program: String, sources: [String])] = [
   ("compose-test", ["services/radharc/tests/gpu/LoinnirPresent.swift", "services/radharc/tests/gpu/Main.swift"]),
-  ("desktop-test", ["services/radharc/tests/native/Main.swift", "kernel-athanor/user/programs/desktop-test/Main.swift",
-                    "kernel-athanor/user/programs/desktop-test/ScreenChecks.swift"]),
+  ("desktop-test", ["kernel-athanor/user/programs/desktop-test/Main.swift", "kernel-athanor/user/programs/desktop-test/ScreenChecks.swift"]),
   ("deskbar-test", ["shell/deskbar/tests/native/Main.swift", "shell/deskbar/tests/native/Menu.swift"]),
   ("display-test", ["drivers/display/tests/native/Main.swift"]),
   ("kit-test", ["ui/kit/tests/native/Main.swift"]),

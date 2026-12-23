@@ -70,7 +70,7 @@ private func loaderIn(_ dir: String) -> String? {
 
 /// `update --commit`, `--rollback` or `--slots` on the node (update(8)), its lines shown as they come.
 private func slotAction(_ action: String, _ host: String, _ via: Via, reboot: Bool) -> Bool {
-  let stage = (ProcessInfo.processInfo.environment["TMPDIR"] ?? "/tmp") + "/vx-update-\(getpid())"
+  let stage = temporaryPath("vx-update")
   removeTree(stage)
   makeDirectory(stage)
   defer { removeTree(stage) }
@@ -164,7 +164,7 @@ func updateCommand(_ args: [String]) -> Bool {
   }
 
   // The files to serve, as links in a directory of their own: nothing is copied but what the link carries.
-  let stage = (ProcessInfo.processInfo.environment["TMPDIR"] ?? "/tmp") + "/vx-update-\(getpid())"
+  let stage = temporaryPath("vx-update")
   removeTree(stage)
   makeDirectory(stage)
   defer { removeTree(stage) }

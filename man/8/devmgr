@@ -57,17 +57,18 @@ A driver's device takes a name by its driver's record, numbered from 0 in the or
 
 ## Shutting down
 
-Writing `quiesce` to `ctl` stops every device, and answers when that is done; devmgr binds no more:
+Writing `quiesce` to `ctl` stops every device, and answers when that is done; devmgr binds no more. The write fails, then and each time it is asked again, if a device may still be writing memory:
 
 - Every driver is told to stop its device, all at once, and they have two seconds together. A driver runs the steps it has added for that (pci(3)), answers and exits; one that hasn't answered by then is named (`<service> didn't stop its device in time: passed over`). Then each is ended, whether it answered or not.
 - The bus mastering of every PCI function but a bridge's goes off, and what each still has pending is waited for, half a second for all of them. None is reset.
 - Each platform device devmgr has turned on (`power`) and that has resets is reset, as when its driver dies.
 - The drivers those resets go through, the SCMI agent's and the clock and reset controllers', are told, waited for half a second and ended last.
+- A platform device with DMA that no reset stopped, and whose driver didn't answer that it had, or whose last driver failed and left memory still kept, is named: `<service>: its device may still be writing: no other kernel can start in this one's place`. It is for these that the write fails. `arg --may-run-on=<service>` in devmgr's manifest, for a test, excepts one.
 
 The launcher writes it before it stops the services to reboot, to power off, at a critical temperature too (power(8)), or to start another kernel (its manifest's `shutdown`).
 The traps those need of the firmware are the launcher's own, made before it gave the root lease away, so they need nothing of devmgr.
 At a reboot and a power off devmgr is not ended after `quiesce`, whether that was done in time or not: the devices keep their memory until the machine is down.
-`warmboot` is refused where devmgr didn't answer `quiesce`, since a device might still write to the memory of the next kernel.
+`warmboot` is refused where devmgr didn't answer `quiesce`, or its write failed, since a device might still write to the memory of the next kernel.
 
 ## When devmgr fails
 
@@ -123,6 +124,7 @@ At startup it says how many functions and devices it found and how many it will 
 A driver that ended is said as `<service>: ended; its device was reset`, or `the memory its device may use is kept until its next host is ready`, and then `<service>: ready; an ended host's memory is let go`, or `ready, but not well: an ended host's memory is still kept`.
 Of a PCI function the first line ends with what it said once it was silent: `no transaction was pending`, `a transaction was pending for <n> us`, `a transaction is pending still after <n> ms`, or `it can't say whether a transaction is pending`.
 A driver that can't be started or never answers is said with the reason, and its device is `failed`.
+The drivers are in /proc under devmgr's number (proc(4)): each can be ended there by its own, but not all at once by devmgr's, whose note group is refused as devmgr is.
 Failures of firmware's ACPI code are warnings, a line each.
 
 # BUGS
@@ -133,5 +135,6 @@ A device that can't be reset, a virtio one or a platform device whose reset the 
 A devicetree is not read, so a machine's devices that only one describes are not found.
 No IOMMU is used: a device with DMA can reach all of memory.
 Where devmgr fails the whole machine is reset: it is not restarted, and its drivers can't outlive it.
-A platform device whose driver didn't stop it in time, and which has no reset, may still be writing when `quiesce` answers; it is named in the log, and a `warmboot` isn't refused for it.
+A platform device that can't be reset, and whose driver failed before it had given the device any memory, counts as one that may be writing, so `warmboot` is refused for it too.
+A driver that has added no steps to stop its device answers that it is stopped all the same, and is believed.
 A driver that has not answered in 10 seconds has no name in `dev/` until it does, and a service that has already looked for it may have given up.

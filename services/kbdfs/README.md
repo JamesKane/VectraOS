@@ -18,8 +18,8 @@ Reads of `kbd` and `cons` wait until there are keys: they are Node
 streams, the server holding the call (D84).
 
 `lib/` (`Kbdfs`: `Keymap`, `Keyboard`) is the logic, tested hosted
-(`KbdfsTests`); `Main.swift` serves it. launch-test types through QEMU's
-monitor and reads both files on every arch.
+(`KbdfsTests`); `Main.swift` serves it. inputtest
+(`user/test/swift/InputTest.swift`) writes `kbin` and reads both files on every arch.
 
 Not yet, against 9front's: Alt's compose sequences, the `c` repeat at
 the repeat rate (USB keyboards repeat in software), Ctl-Alt-Del's reboot

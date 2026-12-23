@@ -18,6 +18,7 @@ enum NamesSuite {
         names(ns)
         let key = trimmed(ns.readText("/svc/9gate/key") ?? "")
         check(key.utf8.count == 64, "the node's key")
+        untold(ns)
         refused(ns)
         member(ns, key)
         imported(ns, "9P over Noise IK, a key given", ["import", address, key, "given"], "given")
@@ -32,7 +33,17 @@ enum NamesSuite {
         check(same(ask(ns, "tcp!qemu-echo!echo"), "/net/tcp/clone 10.0.2.100!7"), "cs: a name and a service")
         check(same(ask(ns, "tcp!10.0.2.100!7564"), "/net/tcp/clone 10.0.2.100!7564"), "cs: an address")
         check(ask(ns, "tcp!qemu-echo!nosuchservice") == nil, "cs: a service there isn't")
+        // A name that is in no database is dns's to find, and it has no server to ask.
+        check(ask(ns, "tcp!nowhere!echo") == nil, "cs: a name only dns could find")
         check((try? ns.open("/net/dns")) != nil, "dns: its file, after the stack's")
+        check(ask(ns, "example.com ip", of: "/net/dns") == nil, "dns: no server, no answer")
+    }
+
+    /// 9gate serves nothing until a line of its ctl says so, and takes no line it can't do.
+    static func untold(_ ns: Namespace) {
+        check(same(ns.readText("/svc/9gate/status"), ""), "9gate listens for nothing until told")
+        check(!ns.writeText("/svc/9gate/ctl", "listen") && !ns.writeText("/svc/9gate/ctl", "nonsense"), "9gate: a line it can't take")
+        check(same(ns.readText("/svc/9gate/status"), ""), "which changes nothing")
     }
 
     /// An import from a node that nothing lets in: no reply, so a failure.
@@ -118,9 +129,9 @@ enum NamesSuite {
         return nil
     }
 
-    /// cs's first answer; nil if it refuses.
-    static func ask(_ ns: Namespace, _ question: String) -> String? {
-        guard var cs = try? ns.open("/net/cs"), (try? cs.writeText(question)) != nil,
+    /// The first answer of cs, or of `file`; nil if it refuses.
+    static func ask(_ ns: Namespace, _ question: String, of file: String = "/net/cs") -> String? {
+        guard var cs = try? ns.open(file), (try? cs.writeText(question)) != nil,
               let answer = try? cs.read(offset: 0, max: 256)
         else { return nil }
         return String(decoding: answer, as: UTF8.self)

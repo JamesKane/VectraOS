@@ -35,8 +35,21 @@ struct PlatformTest {
     /// The run's limit bounds it.
     static func until(_ condition: () -> Bool) { while !condition() { sleep(until: Clock.monotonic() + 20_000_000) } }
 
+    /// A driver that never stops its device, and then a warm boot, which is refused however often it is asked for: a device that writes on would
+    /// write into the next kernel's memory. The refusals are the launcher's lines, which the host waits for.
+    static func refusedWarm() {
+        guard var ctl = try? Namespace.process?.open("/devmgr/drivers/" + service + "/ctl") else { return check(false, "its ctl opens") }
+        check((try? ctl.writeText("hang")) != nil, "it is told to hang")
+        for _ in 0..<2 {
+            guard var machine = try? Namespace.process?.open("/svc/machine/ctl") else { return check(false, "the machine's ctl opens") }
+            check((try? machine.writeText("warmboot")) != nil, "a warm boot is asked for")
+        }
+        while true { sleep(until: Clock.monotonic() + 1_000_000_000) }
+    }
+
     static func main() {
         check(holds(line(), " running dma 0x0+0x10000000000"), "it runs, and its reach is its record's")
+        for w in Startup.current.environment where NodeIPC.same(w, "platformtest.step=warm") { return refusedWarm() }
         let drivers = "/devmgr/drivers/" + service
         check(holds(text(drivers + "/status"), "filled yes"), "its device wrote its memory and interrupted")
         check(holds(text(drivers + "/status"), "firmware 20 absent"), "it reads the file its record names, and misses one the image lacks")

@@ -12,7 +12,7 @@ An exception's line is `athanor: PANIC: exception, vector <n>, esr <x>, elr <x>,
 
 @node record The record
 
-A panic keeps the last lines of the system log, which end with its own message, in one page of RAM at 112 MiB above the start of the kernel's memory, which nothing else uses and no boot clears.
+A panic keeps the last lines of the system log, which end with its own message, in one page of RAM, 64 KiB below the end of the 8 MiB the kernel is loaded in, which nothing else uses and no boot clears.
 The next boot finds it, says `athanor: THE PREVIOUS BOOT PANICKED: core N at T ms, last B bytes of its log:`, prints the lines each after `athanor: previous: `, and clears it, so a record is told once.
 The record, and its clearing, are cleaned from the CPU's caches to RAM as they are written, so a reset that drops the caches does not lose them.
 A record whose checksum fails is cleared with a line saying so.
@@ -35,4 +35,6 @@ launcher(8), intro(7), watchdog(7)
 
 A core that spins with interrupts off is reported by another (watchdog(7)) only while it has a thread to run, and only on a machine with more than one CPU; otherwise it hangs the machine without a word.
 Without `athanor.panic.reset=1` an exception halts and does not reset, so a machine left alone stays halted.
+The record survives only what leaves RAM alone, as a reset of QEMU does.
+The Orange Pi 6 Plus's reset runs its firmware again, and RAM read zero after one, so a panic there may leave only what the console said.
 Only the system log's tail is kept: no registers beyond what the message prints, and no backtrace.

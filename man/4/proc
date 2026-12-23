@@ -43,6 +43,7 @@ Each process's directory holds:
   A trailing newline is dropped.
 : `notepg`
   Takes `kill`, which ends the process's note group: it, and every program it or they started.
+  A group that devmgr(8) is in is refused whole, and none of it is ended.
 
 ## The CPUs
 
@@ -88,7 +89,8 @@ note(2), sys-domain(2), manifest(6), crash(6), launcher(4), trace(8), deskbar(4)
 
 # DIAGNOSTICS
 
-A write to `note`, `notepg` or `ctl` fails for anything but `kill`, for a process that has ended, and for devmgr(8), which holds the hardware (launcher(8)).
+A write to `note`, `notepg` or `ctl` fails for anything but `kill`, for a process that has ended, and for devmgr(8), which holds the hardware (launcher(8)), or a note group with it.
+The drivers it started are ended each by its own number, and devmgr starts them again.
 
 # BUGS
 

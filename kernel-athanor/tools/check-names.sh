@@ -8,8 +8,8 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 free() { while true; do port=$((20000 + RANDOM % 28000)); nc -z 127.0.0.1 "$port" 2>/dev/null || [ "$port" = "${1:-}" ] || break; done; echo "$port"; }
 gate="$(free)"; unlock="$(free "$gate")"
-export ATHANOR_NETDEV="user,id=net0,restrict=on,hostfwd=tcp:127.0.0.1:$gate-:564,guestfwd=tcp:10.0.2.100:7564-cmd:nc 127.0.0.1 $gate"
-ATHANOR_NETDEV+=",hostfwd=tcp:127.0.0.1:$unlock-:17021,guestfwd=tcp:10.0.2.100:17021-cmd:nc 127.0.0.1 $unlock"
+export ATHANOR_NETDEV="user,id=net0,restrict=on,hostfwd=tcp:127.0.0.1:$gate-:564,guestfwd=tcp:10.0.2.100:7564-cmd:$here/relay.sh $gate"
+ATHANOR_NETDEV+=",hostfwd=tcp:127.0.0.1:$unlock-:17021,guestfwd=tcp:10.0.2.100:17021-cmd:$here/relay.sh $unlock"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 export ATHANOR_DISK="$work/disk.img"
 echo "open sesame" | "${ATHANOR_VX:?}" disk "$ATHANOR_DISK" 64M 'taisce:*' --encrypt >"$work/make.log" 2>&1 || { cat "$work/make.log"; echo "FAIL: vx disk"; exit 1; }

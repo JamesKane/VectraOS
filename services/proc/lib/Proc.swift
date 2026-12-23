@@ -52,16 +52,19 @@ public struct ProcHost: @unchecked Sendable {
   /// Whether it was killed (false: it's gone).
   public var kill: (UInt64) -> Bool
   public var post: (UInt64, String) throws(NodeError) -> Void
+  /// Whether nobody may end it: it holds the hardware. Its note group takes no note either.
+  public var isKept: (UInt64) -> Bool
   /// A stopped process's threads' registers as text (`regs`); nil if it has none stopped.
   public var registers: (UInt64) -> String?
 
   public init(processes: @escaping () -> [ProcEntry], status: @escaping (UInt64) -> ProcStatus?,
-              kill: @escaping (UInt64) -> Bool, post: @escaping (UInt64, String) throws(NodeError) -> Void,
+              kill: @escaping (UInt64) -> Bool, isKept: @escaping (UInt64) -> Bool = { _ in false }, post: @escaping (UInt64, String) throws(NodeError) -> Void,
               registers: @escaping (UInt64) -> String? = { _ in nil }) {
     self.registers = registers
     self.processes = processes
     self.status = status
     self.kill = kill
+    self.isKept = isKept
     self.post = post
   }
 }
@@ -151,15 +154,20 @@ public final class ProcFiles: @unchecked Sendable {
     tree.text(name + "/ctl", read: { "" }, write: { (text: String) throws(NodeError) in
       let word = Proc.note(text)
       guard NodeIPC.same(word, "kill") else { throw .invalid }
+      guard !host.isKept(koid) else { throw .denied }
       guard host.kill(koid) else { throw .notFound }
     })
     tree.text(name + "/note", read: { "" }, write: { (text: String) throws(NodeError) in
+      guard !host.isKept(koid) else { throw .denied }
       try host.post(koid, Proc.note(text))
     })
     tree.text(name + "/notepg", read: { "" }, write: { (text: String) throws(NodeError) in
       let note = Proc.note(text)
+      // Refused as a whole, before any of it is ended.
+      let group = Proc.noteGroup(of: koid, in: host.processes())
+      for k in group where host.isKept(k) { throw .denied }
       var posted = 0
-      for k in Proc.noteGroup(of: koid, in: host.processes()) where (try? host.post(k, note)) != nil { posted += 1 }
+      for k in group where (try? host.post(k, note)) != nil { posted += 1 }
       guard posted > 0 else { throw .notFound }
     })
     return node
