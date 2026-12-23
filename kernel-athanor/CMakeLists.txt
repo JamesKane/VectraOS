@@ -91,7 +91,6 @@ add_custom_command(OUTPUT ${ATHANOR_BOOTFS}
   COMMENT "Making the Athanor test bootfs")
 # The kernel command line the handoff carries (\croi\cmdline; the file ends in a newline, as croi's does).
 set(ATHANOR_CMDLINE "athanor.test=handoff athanor.answer=42")
-string(LENGTH "${ATHANOR_CMDLINE}" ATHANOR_CMDLINE_BYTES)
 file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/athanor-cmdline CONTENT "${ATHANOR_CMDLINE}\n")
 set(ATHANOR_ESP ${CMAKE_BINARY_DIR}/esp-athanor)
 add_custom_target(athanor-esp ALL
@@ -267,7 +266,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "all:^athanor: userboot: threads ran on [0-9]+ of [0-9]+ cores$"
                    "^athanor: threads on 4 cores: 12 of 12 checks passed, 0 frames leaked$"
                    "^athanor:   exits 10, every core ran a thread: yes, timers armed at idle: 0$"
-                   "^athanor: cmdline ${ATHANOR_CMDLINE_BYTES} bytes: \"${ATHANOR_CMDLINE}\"$"
+                   "^athanor: cmdline [0-9]+ bytes: \"(athanor.watchdog=[0-9]+ )?${ATHANOR_CMDLINE}\"$"
                    "^athanor: call statuses: [0-9]+ calls returned$"
                    "^athanor: launcher: boot [0-9]+ of the volume: crash records go to /data/crash, [0-9]+ from earlier boots$"
                    "^athanor: launcher: the first crash record of this boot is on /data$")
