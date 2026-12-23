@@ -167,6 +167,8 @@ let storeReader = ProgramEntry { start in
   let l = try Launcher(programs: programs + [("store", lockedStore), ("waits", waitsForStore), ("readsw", readsW)], rootJob: try Job.root())
   defer { l.stop() }
   let failed = Locked<String?>("not over")
+  let lines = Locked<[String]>([])
+  l.log = { line in lines.withLock { $0.append(line) } }
   let launch = try Thread.spawn {
     do throws(LaunchError) {
       try l.start([("s.m", "service s\nprogram store\nexport\n"), ("w.m", "service w\nprogram waits\nexport\nmount /store s/store\n"),
@@ -178,6 +180,10 @@ let storeReader = ProgramEntry { start in
   #expect(eventually { l.state(of: "b") == "running" }, "\(l.status)")
   // p mounts them, so it runs, and waits at its first use; u, which uses w at /svc, is yet to start.
   #expect(l.state(of: "w") == "starting" && l.state(of: "p") == "running" && l.state(of: "u") == nil, "\(l.status)")
+  // The log says once why u isn't started, and what w is starting for.
+  let why = "u isn't started yet: it waits for w, which waits for s's store, which is locked"
+  #expect(eventually { lines.withLock { $0.filter { $0 == why }.count == 1 } }, "\(lines.withLock { $0 })")
+  #expect(l.whyHeld("w") == "s's store, which is locked" && l.whyHeld("b") == nil)
   var s = try l.open("s")
   try s.write("ctl", offset: 0, Array("unlock\n".utf8))
   #expect(eventually { l.state(of: "u") == "running" }, "\(l.status)")

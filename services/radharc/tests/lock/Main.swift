@@ -5,7 +5,9 @@
 // typed on the lock is asked again, the right one unlocks. Control-Alt-
 // Delete locks, and while locked empties what was typed. No input for
 // Settings' `Lock:Minutes` locks. Radharc killed while locked comes back
-// locked, and factotum unlocks it again. Then a pass key's session, whose
+// locked, and factotum unlocks it again. fs(4) ended, its encrypted volume is
+// locked again: Radharc asks for the passphrase, a wrong one again, and the lock
+// screen kept on the volume follows it; unlocked by another, it asks no more. Then a pass key's session, whose
 // password factotum gives only once the user says so on the prompt.
 
 import Factotum
@@ -59,6 +61,59 @@ func type(_ text: String) {
   var keys = "qemu: sendkey"
   for c in text.unicodeScalars { keys += " \(c)" }
   print(keys + " ret")
+}
+
+/// Types the volume's passphrase, `right` or not.
+func typePassphrase(right: Bool) {
+  sleep(until: Clock.monotonic() + 700_000_000)
+  print(right ? "qemu: sendkey o p e n spc s e s a m e ret" : "qemu: sendkey n o p e ret")
+}
+
+/// Radharc's `volume` line is `word`.
+func volumeSays(_ ns: Namespace, _ word: String) -> Bool {
+  lines(ns, "/svc/windows/status").contains { $0.elementsEqual(("volume " + word).utf8) }
+}
+
+/// Ends fs, whose next instance finds its volume locked.
+func lockVolume(_ ns: Namespace) {
+  let before = asked(ns)
+  if var l = try? ns.open("/svc/launcher/ctl") { _ = try? l.writeText("kill fs\n") }
+  check(within(30) { volumeSays(ns, "locked") && asked(ns) > before } && lockSays(ns, "locked"),
+        "fs started again, its volume is locked and the screen with it, and the passphrase is asked for")
+}
+
+/// `Lock:Locked` is `locked` on the volume, and on its disk: fs is ended next.
+func volumeKeeps(_ ns: Namespace, locked: Bool) {
+  let said = within(10) {
+    Settings.read("Lock", ns).contains { s in
+      if case .bool(let v) = s.value { return v == locked && s.name.utf8.elementsEqual("Lock:Locked".utf8) }
+      return false
+    }
+  }
+  if var c = try? ns.open("/svc/fs/ctl") { _ = try? c.writeText("sync\n") }
+  check(said && within(15) { lines(ns, "/svc/fs/status").contains { $0.starts(with: "sync done".utf8) } },
+        locked ? "the volume says the screen is locked" : "the volume says it is unlocked")
+}
+
+func encryptedVolume(_ ns: Namespace) {
+  // The user's lock first, kept on the volume.
+  check(ctl(ns, "lock") && within(10) { lockSays(ns, "locked") }, "the screen is locked, by the user")
+  volumeKeeps(ns, locked: true)
+  lockVolume(ns)
+  let a = asked(ns)
+  typePassphrase(right: false)
+  check(within(30) { asked(ns) >= a + 2 } && volumeSays(ns, "locked"), "a wrong passphrase is asked again")
+  typePassphrase(right: true)
+  check(within(30) { volumeSays(ns, "open") }, "the right one opens the volume")
+  check(lockSays(ns, "locked"), "the lock screen it kept follows")
+  type("hunter2")
+  check(within(15) { lockSays(ns, "unlocked") }, "which the password unlocks")
+  volumeKeeps(ns, locked: false)
+  // Someone else unlocks it: the question goes, and the screen, which no one locked, is there again.
+  lockVolume(ns)
+  if var c = try? ns.open("/svc/fs/ctl") { check((try? c.writeText("unlock open sesame")) != nil, "another unlocks the volume") }
+  check(within(30) { volumeSays(ns, "open") && lockSays(ns, "unlocked") }, "the question goes, and the desk is back")
+  check(numbers(ns, "/svc/windows/status", "prompts").first == 0, "with no question left")
 }
 
 /// Locked, the unlock question up (a new one after `before` were asked).
@@ -154,6 +209,7 @@ func passSession(_ ns: Namespace) {
     type("hunter2")
     check(within(15) { lockSays(ns, "unlocked") }, "which unlocks it")
 
+    encryptedVolume(ns)
     passSession(ns)
     Process.exit(code: finish())
   }

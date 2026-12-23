@@ -80,6 +80,9 @@ public struct PromptQuestion: Equatable, Sendable {
     /// The lock screen's (D118): a password to type, Unlock its one
     /// answer, asked only by the lock's holder.
     case unlock
+    /// Radharc's own, for an encrypted volume's passphrase: what is typed is
+    /// `Prompts.secret`'s, never the question's.
+    case volume
   }
 
   public let id: UInt64
@@ -201,13 +204,26 @@ public struct PromptQuestion: Equatable, Sendable {
     self.view = view
   }
 
+  /// Radharc's question for an encrypted volume's passphrase; `takes`: one may be typed now.
+  public init(volume text: String, id: UInt64, takes: Bool) {
+    self.id = id
+    asker = "Encrypted disk"
+    app = "Encrypted disk"
+    kind = .volume
+    shown = text
+    details = text
+    answers = takes ? [.once] : []
+    fields = takes ? [PromptField(name: "passphrase", secret: true)] : []
+    view = 0
+  }
+
   /// The answer Return gives, and the button drawn as the default: the least destructive of the likely ones. A
   /// question whose answer is a key typed or a file chosen is answered by the user's doing it: once. One that
   /// asks leave to do something is answered, if the user presses Return without reading it, by Deny.
   public var defaultAnswer: PromptAnswer {
     switch kind {
     case .confirm: .deny
-    case .key, .choose, .unlock: .once
+    case .key, .choose, .unlock, .volume: .once
     }
   }
 
@@ -217,12 +233,13 @@ public struct PromptQuestion: Equatable, Sendable {
       if a == .once { return save ? "Save" : "Open" }
       if a == .deny { return "Cancel" }
     }
-    if kind == .unlock { return "Unlock" }
+    if kind == .unlock || kind == .volume { return "Unlock" }
     return a.label
   }
 
   /// What its asker reads: the answer, and a key's fields with it.
   public func reply(_ answer: PromptAnswer) -> [UInt8] {
+    if kind == .volume { return [] }
     var line = answer.word
     if answer != .deny {
       for f in fields {
@@ -293,6 +310,7 @@ public struct PromptLayout: Equatable, Sendable {
     case .confirm: askText = "wants to use " + q.details
     case .key: askText = "needs a key: " + q.details
     case .unlock: askText = "The screen is locked. Type the password of " + q.details
+    case .volume: askText = q.details
     case .choose(let save):
       askText = (save ? "wants to save a file" : "wants to open a file") + (q.details.isEmpty ? "" : " (" + q.details + ")")
     }
@@ -378,12 +396,15 @@ public struct Prompts: Sendable {
 
   public init() {}
 
-  /// The screen is locked (D118): only an unlock question shows.
+  /// The volume's passphrase, as it is typed.
+  public let secret = SecretText()
+
+  /// The screen is locked (D118): only an unlock question shows, or the volume's.
   public var locked = false
 
   public var showing: PromptQuestion? {
     guard let q = queue.first else { return nil }
-    return !locked || q.kind == .unlock ? q : nil
+    return !locked || q.kind == .unlock || q.kind == .volume ? q : nil
   }
 
   public mutating func newID() -> UInt64 {
@@ -392,10 +413,15 @@ public struct Prompts: Sendable {
   }
 
   /// Queues `q`; true if it is now on screen.
-  /// An unlock question goes before every other.
+  /// The volume's question goes before every other, then an unlock question.
   public mutating func ask(_ q: PromptQuestion, now: Int64) -> Bool {
-    if q.kind == .unlock {
+    if q.kind == .volume {
+      secret.wipe()
       queue.insert(q, at: 0)
+    } else if q.kind == .unlock {
+      let after = queue.first?.kind == .volume ? 1 : 0
+      queue.insert(q, at: after)
+      guard after == 0 else { return false }
     } else {
       queue.append(q)
       guard queue.count == 1 else { return false }
@@ -413,7 +439,8 @@ public struct Prompts: Sendable {
 
   /// The secure attention key, locked: the field emptied.
   public mutating func clearFields() -> Outcome {
-    guard var q = showing, q.kind == .unlock else { return .none }
+    guard var q = showing, q.kind == .unlock || q.kind == .volume else { return .none }
+    if q.kind == .volume { secret.wipe() }
     for i in q.fields.indices { q.fields[i].value = [] }
     queue[0] = q
     field = 0
@@ -470,7 +497,7 @@ public struct Prompts: Sendable {
   public mutating func release(_ x: Int, _ y: Int, _ layout: PromptLayout) -> Outcome {
     guard let q = showing, let i = pressed else { return .none }
     pressed = nil
-    guard layout.buttons[i].contains(x, y) else { return .redraw }
+    guard layout.buttons[i].contains(x, y), q.kind != .volume || secret.count > 0 else { return .redraw }
     return .answered(id: q.id, reply: q.reply(q.answers[i]))
   }
 
@@ -478,6 +505,7 @@ public struct Prompts: Sendable {
   /// field's text, backspace, tab to the next field and return for once.
   public mutating func typed(_ rune: UInt32, now: Int64) -> Outcome {
     guard var q = showing else { return .none }
+    if q.kind == .volume { return typedSecret(rune, now: now, &q) }
     let typing = q.kind == .key || q.kind == .unlock
     // (Escape clears an unlock's field: there is nothing to deny.)
     if rune == 0x1B && q.kind == .unlock { return clearFields() }
@@ -500,6 +528,28 @@ public struct Prompts: Sendable {
       guard rune >= 0x20, q.fields[field].value.count < 128 else { return .none }
       q.fields[field].value.append(rune)
     }
+    queue[0] = q
+    return .redraw
+  }
+}
+
+extension Prompts {
+  /// A rune of the volume's passphrase: the question has only how many
+  /// marks to draw.
+  mutating func typedSecret(_ rune: UInt32, now: Int64, _ q: inout PromptQuestion) -> Outcome {
+    guard !q.fields.isEmpty else { return .none }  // one is being checked
+    switch rune {
+    case 0x1B: return clearFields()
+    case 0x0A, 0x0D:
+      guard armed(now) else {
+        ignored += 1
+        return .none
+      }
+      return secret.count > 0 ? .answered(id: q.id, reply: []) : .none
+    case 0x08, 0x7F: guard secret.removeLast() else { return .none }
+    default: guard rune >= 0x20, secret.append(rune) else { return .none }
+    }
+    q.fields[0].value = [UInt32](repeating: 0x2022, count: secret.count)
     queue[0] = q
     return .redraw
   }
@@ -577,7 +627,7 @@ extension PromptLayout {
     }
     // The screen beneath, dimmed but for the panel; locked, black.
     let s = screen.intersection(r)
-    if !s.isEmpty { list.quads.append(q.kind == .unlock ? Quad(s, kind: Quad.fill, color: 0) : Quad(s, kind: Quad.dim)) }
+    if !s.isEmpty { list.quads.append(q.kind == .unlock || q.kind == .volume ? Quad(s, kind: Quad.fill, color: 0) : Quad(s, kind: Quad.dim)) }
     let p = panel
     bevel(p, sunk: false)
     // The strip: black, its heading in white.
@@ -588,7 +638,7 @@ extension PromptLayout {
     case .confirm: "Approval"
     case .key: "Key"
     case .choose(let save): save ? "Save file" : "Open file"
-    case .unlock: "Locked"
+    case .unlock, .volume: "Locked"
     }
     text(heading, p.x + 12 * k, p.y + 4 * k, Trusted.heading, until: p.maxX - 12 * k)
     // The seal.
