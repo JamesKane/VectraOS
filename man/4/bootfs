@@ -1,7 +1,7 @@
 page bootfs 4
 summary the boot image as a tree of read only files
 src services/bootfs/Main.swift
-keys boot image programs libraries bin etc lib
+keys boot image programs libraries bin etc lib dlopen executable runnable
 
 # DESCRIPTION
 
@@ -10,6 +10,8 @@ Each file of the image is there at its path in the image: the programs in `bin/`
 A file of no length is an empty file.
 A read copies the bytes out of the image, which is in memory once for all its readers.
 Node gives a file as memory (`memory`), which a process maps: a copy of the file, made for the first that asks and kept for the rest, which can't be written or run.
+A file in `lib/` is given as memory that runs to a program that asks for that (`executable`), which is how `dlopen` loads a library with no right of its own to make code (dlfcn(2)); any other file asked for so is refused with `denied`.
+That memory is a copy of its own, one for all who ask, and what protects it is the handles to it: bootfs closes the one that could write it before it gives any out, and each it gives can map it to read and to run and be given on, no more.
 The launcher starts the image's programs from the image itself (launcher(4)).
 
 A manifest (manifest(6)) mounts the tree's `bin/` at `/bin`, so that a process starts a program by finding it there, and its `lib/` at `/lib`, where a program that needs libraries finds them (linkmap(6)):
@@ -26,10 +28,12 @@ Its own manifest is
 service bootfs
 program bootfs
 bootfs
+programs
 export
 restart on-failure
 ```
 
+Its `programs` is the right to make memory runnable (manifest(6)).
 
 # FILES
 
@@ -46,4 +50,4 @@ restart on-failure
 
 # SEE ALSO
 
-manifest(6), launcher(8), driver(6), intro(4)
+dlfcn(2), manifest(6), launcher(8), driver(6), intro(4)

@@ -270,6 +270,9 @@ function(croi_user_program output)
   set(_whole_end)
   if(U_EXPORT_DYNAMIC)
     set(_link --image-base=0x1000000 --export-dynamic ${_exclude} --no-dynamic-linker)
+    if(U_PIE)
+      set(_link -pie --export-dynamic ${_exclude} --no-dynamic-linker -ztext)
+    endif()
     set(_dynamic_commands
         COMMAND ${CMAKE_C_COMPILER} --target=${CROI_CLANG_TRIPLE} -c -x c /dev/null -o ${_dir}/empty.o
         COMMAND ${CMAKE_LINKER} -shared -soname=libempty.so ${_dir}/empty.o -o ${_dir}/libempty.so)
@@ -339,8 +342,9 @@ endfunction()
 # A shared object for bootfs's lib/, which dlopen (system/ld) loads or a
 # program is linked against (D124): position-independent code linked with
 # only its own sources, its TLS reached by initial-exec (static TLS, all a
-# loaded set has). What it uses of the libc, the floor and (SYS) Sys it
-# takes from the program it's loaded into, an EXPORT_DYNAMIC or NEEDS one.
+# loaded set has). What it uses of the libc and the floor it takes from the
+# program it's loaded into, an EXPORT_DYNAMIC or NEEDS one; what it uses of
+# Sys and other modules (SYS) it has itself, the kernel calls among it.
 # Its Swift module is named after it. IPC: the
 # macros (@HotState's, hotreload(2)); DEFINES: compilation conditions;
 # ONONE: unoptimized, as a hot image is (a development build, rebuilt
@@ -360,9 +364,11 @@ function(croi_user_library output)
   set(_dir ${_out_dir}/${_name}.dir)
   set(_sys_flags)
   set(_sys_depends)
+  set(_sys_archives)
   if(U_SYS)
     croi_user_imports(_modules "${U_SWIFT}")
     croi_user_module_flags(_sys_flags _sys_depends "Sys;${_modules}")
+    set(_sys_archives ${_sys_depends})
   endif()
   if(U_IPC)
     list(APPEND _sys_flags -load-plugin-executable "${CROI_IPC_PLUGIN}\#IPCMacros")
@@ -401,7 +407,7 @@ function(croi_user_library output)
     COMMAND ${CMAKE_COMMAND} -E make_directory ${_dir}
     ${_commands}
     COMMAND ${CMAKE_LINKER} -shared -soname=${_name}.so -zseparate-loadable-segments -zmax-page-size=4096
-            -znoexecstack -ztext --gc-sections --build-id=sha1 ${_objects} ${U_NEEDS} -o ${output}
+            -znoexecstack -ztext --gc-sections --build-id=sha1 --exclude-libs=ALL ${_objects} ${_sys_archives} ${U_NEEDS} -o ${output}
     COMMAND ${CMAKE_COMMAND} -DIMAGE=${output} -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoPlaceholder.cmake
     DEPENDS ${U_SOURCES} ${U_SWIFT} ${_sys_depends} ${U_NEEDS} ${_note_depends} ${PROJECT_SOURCE_DIR}/cmake/CheckNoPlaceholder.cmake
             ${PROJECT_SOURCE_DIR}/user/include/module.modulemap
@@ -591,7 +597,7 @@ function(croi_user_sys)
   croi_user_module(Guide SWIFT system/guide/lib)
   croi_user_module(NdbFile SWIFT system/ndb/lib)
   croi_user_module(Loader UNMARKED SWIFT lib/elf/Elf system/ld/lib user/lib/loader)
-  croi_user_module(Ld UNPORTED SWIFT system/ld/native)
+  croi_user_module(Ld UNMARKED SWIFT system/ld/native)
   # Drivers: the driver host and the bus manager's PCI (D74), virtio, and the device classes.
   croi_user_module(DriverHost UNMARKED SWIFT drivers/host/Device.swift drivers/host/DMA.swift drivers/host/DMAMemory.swift drivers/host/Granted.swift
                    drivers/host/PCI.swift drivers/host/Providers.swift drivers/host/Registers.swift drivers/host/HostShutdown.swift drivers/host/Notice.swift)

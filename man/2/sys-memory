@@ -1,6 +1,6 @@
 page sys-memory 2
 summary Sys memory: making, mapping and measuring Memory
-names sys-memory Memory Memory.create Memory.contiguous Memory.uncached Memory.map Memory.unmap Memory.info Memory.isUncached Memory.mappings Memory.paged Memory.resize Memory.supply
+names sys-memory Memory Memory.create Memory.contiguous Memory.uncached Memory.map Memory.unmap Memory.info Memory.isUncached Memory.mappings Memory.paged Memory.resize Memory.runnable Memory.supply
 names Mapping Mapping.base Mapping.length Mapping.address Mapping.init Mapping.write Mapping.store Mapping.load
 src system/sys/api/Objects.swift
 keys pager paged resizable memory map unmap page mapping shared vm
@@ -33,6 +33,8 @@ enum Memory {
                     pager: borrowing Handle) throws(Status) -> Handle
   static func resize(_ memory: borrowing Handle,
                      pages: UInt64) throws(Status)
+  static func runnable(copying bytes: UnsafeRawPointer,
+                       length: UInt64) throws(Status) -> Handle
   static func supply(_ memory: borrowing Handle, first: UInt64,
                      from source: borrowing Handle,
                      count: UInt64) throws(Status)
@@ -61,6 +63,8 @@ A Memory is pages the kernel keeps while a handle or a mapping holds it (ath-mem
 `Memory.contiguous` makes one whose pages are one physically contiguous run, zeroed, for a device that needs that: `stream` is the device's Stream with MANAGE (sys-hardware(2)), and the run starts at a multiple of 2^`alignLog2` bytes, 0 for a page.
 The run comes from a pool set aside at boot, and `noMemory` is thrown when it has none that long; `Stream.attach` gives the pages' device addresses, which follow one another.
 `Memory.uncached` makes one that no mapping caches, for a device whose DMA does not see the CPUs' caches, and `contiguous` with `uncached` one that is both; no system call takes a buffer in it.
+`Memory.runnable` makes one that holds a copy of `length` bytes, to read, to run and to give on: the mapping it is filled through is gone and the handle that could write it is closed when it returns, so nothing can change it.
+Only a program with the MINT_EXEC authority, which a manifest's `programs` gives (manifest(6)), can make one; another's is refused with `noRights`.
 `Memory.map` maps `length` bytes of it from `offset` anywhere in the program's domain with protection `prot` (`Prot.read`, `Prot.write`, `Prot.exec`) and returns the address (`vm_map`); `Memory.unmap` takes a mapping away (`vm_unmap`).
 `Memory.map(shared:)` maps a memory another program gave: `invalid` for one that is resizable or paged, whose pages that program could take away or never supply, or that is shorter than `length`. `Mapping(shared:)` does the same.
 `Memory.info` is its size in pages now, and whether it is resizable or paged (`cap_info`); `Memory.isUncached` is whether it is one that no mapping caches.
