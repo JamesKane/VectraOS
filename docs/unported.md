@@ -16,7 +16,6 @@ sources are in the tree. Nothing compiles most of them now, so expect calls of C
 
 | Program | Arguments of `croi_user_program(OUT ...)` | Test, manifest, machine |
 |---|---|---|
-| ehci | `PIE SYS IPC SWIFT drivers/usb/ehci/Main.swift drivers/usb/ehci/lib/Controller.swift drivers/usb/bus/*.swift drivers/usb/lib/Descriptors.swift drivers/usb/lib/Mass.swift` | no boot test; QEMU has `-device usb-ehci`; the K1 has two |
 | time | `PIE SYS SWIFT services/time/Main.swift services/time/lib/RTC.swift` | TimeTests on the host; launch-test on amd64 (`system/launch/tests/native/manifests/time.manifest`), elsewhere `services/time/time-devmgr.manifest` with a clock driver. It needs a way to publish UTC: the clock every program reads is in the kernel's support page, which nothing writes after boot |
 | send | `PIE SYS IPC SWIFT services/fs/send/Main.swift` | the snapshot part of boot-cpu |
 | display-test | `PIE SYS IPC SWIFT drivers/display/tests/native/Main.swift REPORT` | `drivers/display/tests/native/display-test.manifest`, in the desktop's image |
