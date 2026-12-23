@@ -1171,6 +1171,25 @@ the assembly test programs out. Suites 73 of 73 (arm64) and 64 of 64 (amd64),
 the board's ordinary run clean: `athanor` is at e51b87a0. The real display
 driver's mode setting (a15277e3) has not run on hardware yet.
 
+**2026-12-23, the menu fix on the board, and the display driver's mode setting.**
+On the board all 32 menus came up with their rows at 100% and 150%, and the
+owner found nothing wrong: 10513 frames, none dropped or copied. The mode set
+failed there: linlon wrote a second input on a scaler, which has one, and the
+access was refused after the stream was stopped, so the screen stayed black
+until the reboot. The write is gone, and a restarted linlon brings the output
+back (not yet run on the board). Firmware's timing is already the monitor's own
+(1680x1050); only its layer is 1920x1080, so a matching timing will be kept.
+
+For the switch to main: add `tools/toolchain/patches/swift/0015-*` to the shared
+Swift sources (`.cache/toolchain/work/swift`) by hand with `git am`, once nothing
+builds Croi's tier 1 from them, and rebuild the standard library. Until then
+Athanor builds tier 1 with `VECTRAOS_TOOLCHAIN_WORK` set to sources that have it.
+amd64's tier 1 waits until after the switch: nothing before it needs it.
+
+After the migration: streams made by the launcher and lent to devmgr, so that it
+can die and be restarted; a privileged way to the GPU for Radharc's queue
+priority (the owner decides, it widens authority).
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
