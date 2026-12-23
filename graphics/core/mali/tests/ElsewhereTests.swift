@@ -54,7 +54,7 @@ private func word(_ b: FakeBuffer, _ offset: Int) -> UInt32 { b.pointer.load(fro
     gpu.free(b)
     gpu.reclaim()
     let d = try gpu.allocate(.device, bytes: 3 * 4096)
-    #expect(d.address == a.address + 4096)
+    #expect(d.address == a.address + 4096 + UInt64(MaliDevice.tailBytes))
   }
 
   @Test func aSparseBufferIsTheDummyUntilBoundAndAnUnbindIsTheDummyAgain() throws {

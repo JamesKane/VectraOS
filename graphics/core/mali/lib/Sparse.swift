@@ -56,12 +56,8 @@ extension MaliDevice {
   func reserveSparse(_ bytes: Int, page: Int, flags: SparseFlags) throws(GPUError) -> Region {
     reclaim()
     let size = (bytes + page - 1) / page * page
-    let address = try takeAddress(size, alignment: UInt64(size >= 2 << 20 ? 2 << 20 : page))
-    if flags.contains(.residency) {
-      do { try transport.bindDummy(vm: vm, address: address, size: size, gpuCacheable: true) } catch {
-        giveBack(address, UInt64(size))
-        throw error
-      }
+    let address = try placed(size, alignment: UInt64(size >= 2 << 20 ? 2 << 20 : page)) { (at: UInt64) throws(GPUError) in
+      if flags.contains(.residency) { try transport.bindDummy(vm: vm, address: at, size: size, gpuCacheable: true) }
     }
     let region = Region(buffer: SparseRange(size: size), address: address, size: size)
     region.sparse = flags

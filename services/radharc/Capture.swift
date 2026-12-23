@@ -56,9 +56,9 @@ struct CaptureSession: RadharcIPC.CaptureHandler {
       return r
     }
     switch taken {
-    case .frame(let image, let width, let height, let serial):
+    case .frame(let image, let width, let height, let stride, let serial):
       return RadharcIPC.CaptureFrame(image: Handle(raw: image), width: UInt32(width), height: UInt32(height),
-                                     stride: UInt32(width * 4), serial: serial)
+                                     stride: UInt32(stride * 4), serial: serial)
     case .refused(let why):
       throw why
     }
@@ -110,6 +110,6 @@ extension State {
       let given = try? memory.duplicate(captureRights)
     else { return .refused(.invalid) }
     unsafe map.address.copyMemory(from: shadow, byteCount: width * height * 4)
-    return .frame(image: given.release(), width: width, height: height, serial: UInt64(frames))
+    return .frame(image: given.release(), width: width, height: height, stride: width, serial: UInt64(frames))
   }
 }

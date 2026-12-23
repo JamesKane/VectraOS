@@ -2,8 +2,8 @@
 
 // The display class's protocol (D120, after todhchai's): a display's
 // driver host serves `Display`, its outputs (a scanout each), images it
-// can show (a client's VMO the device reads: 32-bit pixels, 0x00RRGGBB
-// little endian), which image each output shows, and the flush of an
+// can show (Memory the driver makes for its device to read: 32-bit pixels,
+// 0x00RRGGBB little endian), which image each output shows, and the flush of an
 // image's damage to the screen. The compositor is its client: Radharc
 // composes into an image an output and flushes the damage each frame.
 // Version 2: an output's refresh, and `outputsChanged` when a connector
@@ -11,12 +11,14 @@
 // shows an image with its damage in one go, so a client drawing into one
 // image while another is on the screen never tears. Version 4 (D146): an
 // output's modes, and one set. Version 5 (D214): when an output's last
-// frame latched.
+// frame latched. Version 6: `makeImage`, in `attach`'s place: only a
+// device's driver can make memory its device reads (contiguous where nothing
+// translates its addresses, uncached where it doesn't see the CPUs' caches).
 
 import IPC
 import Node
 
-@IPCLibrary(id: "todhchai.display.device", version: 5)
+@IPCLibrary(id: "todhchai.display.device", version: 6)
 public enum DisplayDeviceIPC {
   public enum DisplayError: Int32, IPCErrorCode, Sendable {
     case invalid = 1
@@ -69,15 +71,32 @@ public enum DisplayDeviceIPC {
     }
   }
 
+  /// An image the driver made: its number, the Memory of its pixels, and the
+  /// bytes from one row to the next (a multiple of 64, at least four a pixel).
+  /// The Memory may be mapped, read, written and given on; it lives until its
+  /// last handle and mapping go, however soon the image does.
+  public struct Image: ~Copyable {
+    public var id: UInt32
+    public var memory: Handle
+    public var rowBytes: UInt32
+    public init(id: UInt32, memory: consuming Handle, rowBytes: UInt32) {
+      self.id = id
+      self.memory = memory
+      self.rowBytes = rowBytes
+    }
+    /// Its Memory (a field of another module's ~Copyable struct can't be
+    /// consumed alone).
+    public consuming func takeMemory() -> Handle { memory }
+  }
+
   public protocol Display {
     func outputs() -> [Output]
     /// The output's EDID, if the device has one (empty otherwise).
     func edid(output: UInt32) throws(DisplayError) -> [UInt8]
-    /// `vmo` (its first `width` × `height` pixels, rows packed) as an image
-    /// the device reads; its id. The image is this connection's: another's
-    /// `detach` of it does nothing, and another's `flush`, `show` and `present`
-    /// of it fail, `notFound`.
+    /// Always `unavailable`: `makeImage` makes an image.
     func attach(vmo: consuming Handle, width: UInt32, height: UInt32) throws(DisplayError) -> UInt32
+    /// The image is let go, once the device no longer reads it; one that is
+    /// shown is taken off its output first.
     func detach(image: UInt32)
     /// The output shows the image (0: what it showed before any image,
     /// nothing or firmware's buffer). The first connection to `show`,
@@ -103,5 +122,11 @@ public enum DisplayDeviceIPC {
     /// clock, in nanoseconds: the vblank the call waited for. 0 where the
     /// device can't say.
     @since(5) func latched(output: UInt32) throws(DisplayError) -> Int64
+    /// An image of `width` × `height` pixels, zeroed, made as the device reads
+    /// it. `invalid`: a zero size, or one past the device's. `unavailable`: no
+    /// memory for it, or the connection has six already. The image is this
+    /// connection's: another's `detach` of it does nothing, and another's
+    /// `flush`, `show` and `present` of it fail, `notFound`.
+    @since(6) func makeImage(width: UInt32, height: UInt32) throws(DisplayError) -> Image
   }
 }

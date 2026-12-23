@@ -103,6 +103,35 @@ func number(_ line: String, _ name: String) -> Int? {
   return nil
 }
 
+/// A file read over and over by a thread of its own while a program writes
+/// it anew: how many reads there were, and the first that wasn't a whole
+/// status (one line, `image ... drawn <n>`; and after a refusal another).
+final class StatusReader: @unchecked Sendable {
+  let lock = Lock()
+  var reads = 0
+  var broken: String?
+  var ending = false, ended = false
+
+  static func isWhole(_ text: String) -> Bool {
+    let lines = text.utf8.split(separator: 0x0A, omittingEmptySubsequences: false)
+    guard lines.count == 2 || lines.count == 3, lines[lines.count - 1].isEmpty, lines[0].starts(with: "image ".utf8),
+      number(String(decoding: lines[0], as: UTF8.self), "drawn") != nil
+    else { return false }
+    return lines.count == 2 || lines[1].starts(with: "refused ".utf8)
+  }
+
+  func run(_ ns: Namespace, _ path: String) {
+    while !lock.withLock({ ending }) {
+      let text = ns.readText(path)
+      lock.withLock {
+        reads += 1
+        if broken == nil, text == nil || !StatusReader.isWhole(text!) { broken = text ?? "(not there)" }
+      }
+    }
+    lock.withLock { ended = true }
+  }
+}
+
 /// Hot reload of an app of the volume (hotreload(2), D195): minimal-hot
 /// runs its first image, takes the next with the frames drawn kept, and goes
 /// on with that when one comes whose state is laid out another way. The
@@ -131,8 +160,26 @@ func hotApp(_ ns: Namespace) {
   guard let second = waitLine(ns, status, "image 2 loads 2 ") else { return check(false, "it runs the second image") }
   guard let frames = number(second, "frames"), let drawn = number(second, "drawn") else { return check(false, "its status has its frames") }
   check(frames > 1 && drawn == frames, "its state was kept: every frame is counted in it")
+  // Its status while images come and go, for whoever reads it meanwhile.
+  let reader = StatusReader()
+  guard let thread = try? Thread.spawn({ reader.run(ns, status) }) else { return check(false, "a thread to read its status") }
+  for n in 3...22 {
+    let odd = n % 2 == 1
+    check(image(odd ? "libminimalframe.so" : "libminimalframe2.so"), "one image after the other")
+    check(waitLine(ns, status, odd ? "image 1 loads " : "image 2 loads ") != nil, "each is taken")
+  }
+  reader.lock.withLock { reader.ending = true }
+  while !reader.lock.withLock({ reader.ended }) { sleep(until: Clock.monotonic() + 5_000_000) }
+  _ = thread.release()
+  if let broken = reader.broken { print("swift: status read as '" + broken + "'") }
+  check(reader.broken == nil && reader.reads > 20, "a reader of its status sees the old one or the new, whole")
   check(image("libminimalframe3.so"), "an image whose state is laid out another way")
-  check(waitLine(ns, status, "refused ") != nil && waitLine(ns, status, "image 2 loads 2 ") != nil, "is refused, and the second runs on")
+  check(waitLine(ns, status, "refused ") != nil && waitLine(ns, status, "image 2 loads 22 ") != nil, "is refused, and the second runs on")
+  let said = ns.readText(status) ?? ""
+  check(image("libminimalframe3.so"), "the same once more")
+  let last = Clock.monotonic() + 10_000_000_000
+  while (ns.readText(status) ?? "").utf8.elementsEqual(said.utf8), Clock.monotonic() < last { sleep(until: Clock.monotonic() + 20_000_000) }
+  check(!(ns.readText(status) ?? "").utf8.elementsEqual(said.utf8) && waitLine(ns, status, "refused ") != nil, "is refused again, which its status shows")
   check(asked(ns, "kill vhot"), "it is killed")
   // (Refused while it still runs.)
   let deadline = Clock.monotonic() + 10_000_000_000

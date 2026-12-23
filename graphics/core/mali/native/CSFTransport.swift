@@ -117,6 +117,14 @@ public final class CSFTransport: MaliTransport {
     }
   }
 
+  public func bindTail(vm: UInt32, buffer: any MaliBuffer, size: Int, address: UInt64) throws(GPUError) {
+    do throws(CSFClientError) {
+      try context.bind(vm: vm, buffer: handle(buffer).buffer, size: UInt64(size), address: address, flags: 1)
+    } catch {
+      throw Self.core(error, "bind of the tail at 0x" + String(address, radix: 16))
+    }
+  }
+
   public func unbind(vm: UInt32, address: UInt64, size: Int) { try? context.unbind(vm: vm, address: address, size: UInt64(size)) }
 
   public func createTilerHeap(vm: UInt32, chunkBytes: UInt64, maxChunks: UInt32, targetInFlight: UInt32) -> (handle: UInt32, context: UInt64, chunk: UInt64)? {

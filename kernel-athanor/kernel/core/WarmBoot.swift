@@ -42,7 +42,7 @@ enum WarmBoot {
         let kernelPages = (kernelBytes + page - 1) / page, bootfsPages = (bootfsBytes + page - 1) / page
         // The bootfs and the control page go above everything the segments will be copied over; the kernel image is read, then dropped.
         let ram = Crucible.ramBase
-        let ceiling = ram + 0x4000_0000
+        let ceiling = ram + Handoff.layoutBytes
         guard let control = FrameTable.allocRun(1, above: ceiling) else { return (.noMemory, 0) }
         var staged = false
         defer { if !staged { FrameTable.free(control) } }
@@ -52,7 +52,7 @@ enum WarmBoot {
         defer { if !staged { var j: UInt64 = 0; while j < bootfsPages { FrameTable.free(bootfs + j * page); j += 1 } } }
         guard UserMemory.copyOut(domain, kernelVA, bytes: kernelBytes, to: image) else { return (.invalid, 0) }
         guard UserMemory.copyOut(domain, bootfsVA, bytes: bootfsBytes, to: bootfs) else { return (.invalid, 0) }
-        // The ELF: 64-bit, little-endian, a fixed-address executable; its loadable segments inside the kernel's own GiB, above the handoff.
+        // The ELF: 64-bit, little-endian, a fixed-address executable; its loadable segments inside the kernel's own layout, above the handoff and below the panic record.
         guard rd32(image) == 0x464c_457f, rd16(image + 4) == 0x0102, rd16(image + 16) == 2 else { return (.invalid, 0) }
         let entry = Crucible.readWord(image + 24), phoff = Crucible.readWord(image + 32)
         let phentsize = rd16(image + 54), phnum = rd16(image + 56)
@@ -67,7 +67,7 @@ enum WarmBoot {
             let offset = Crucible.readWord(ph + 8), vaddr = Crucible.readWord(ph + 16)
             let filesz = Crucible.readWord(ph + 32), memsz = Crucible.readWord(ph + 40)
             guard count < maxSegments, filesz <= memsz, memsz < 1 << 30, offset <= kernelSize, filesz <= kernelSize - offset,
-                  vaddr >= ram + 0x80000, vaddr + memsz <= ceiling, vaddr & 7 == 0, offset & 7 == 0 else { return (.invalid, 0) }
+                  vaddr >= ram + 0x80000, vaddr + memsz <= ram + 0x7f_0000, vaddr & 7 == 0, offset & 7 == 0 else { return (.invalid, 0) }
             if entry >= vaddr, entry < vaddr + memsz { entryInside = true }
             let at = control + segmentsAt * 8 + count * 32
             Crucible.writeWord(at, vaddr); Crucible.writeWord(at + 8, image + offset); Crucible.writeWord(at + 16, filesz); Crucible.writeWord(at + 24, memsz)

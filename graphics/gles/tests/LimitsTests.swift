@@ -8,6 +8,7 @@
 import Dispatch
 import Foundation
 import GPUCore
+import GPUCoreMali
 import Testing
 
 @testable import GLES
@@ -370,7 +371,8 @@ extension GLTests {
   }
 }
 
-@Suite(.serialized) struct ThreadStorageTests {
+// With GL's other tests, one at a time: the hooks and the current context are the process's.
+extension GLTests {
   /// With the platform's own thread storage, a GL call finds its context there; setting another or none replaces it.
   @Test func currentContextFollowsThreadStorage() {
     nonisolated(unsafe) var word: UnsafeRawPointer?
@@ -391,4 +393,9 @@ extension GLTests {
     #expect(unsafe word == nil)
     #expect(unsafe currentContext == nil)
   }
+}
+
+/// The GPU reads up to three vertices past a draw's last: vertices read in place are no further apart than the Mali backend maps for.
+@Test func verticesReadInPlaceAreNoFurtherApartThanTheBackendMapsFor() {
+  #expect(Int(VertexLayout.maxStride) <= MaliDevice.vertexBytes)
 }

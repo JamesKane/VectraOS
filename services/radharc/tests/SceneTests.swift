@@ -68,6 +68,21 @@ import Testing
   #expect(s.takeDamage().width > 0)
 }
 
+/// A dragged window stays under the pointer: after every move, whatever its size, its corner is where it was from the pointer when
+/// the drag began (away from the edges, where it snaps). A drag is a press moved by more than two pixels.
+@Test func aDraggedWindowKeepsItsPlaceUnderThePointer() {
+  let s = Scene(width: 1920, height: 1080)
+  let (w, _) = s.open(title: "dragged", width: 300, height: 200)
+  _ = s.moveTo(w.tab.x + 7, w.tab.y + 5)
+  _ = s.button(down: true)
+  let dx = w.content.x - s.pointer.x, dy = w.content.y - s.pointer.y
+  for (x, y) in [(37, 13), (1, 0), (0, 1), (-90, 41), (5, -60), (-1, -1), (120, 70), (-33, 2)] {
+    _ = s.moveBy(x, y)
+    #expect(w.content.x - s.pointer.x == dx && w.content.y - s.pointer.y == dy)
+  }
+  _ = s.button(down: false)
+}
+
 @Test func theGripAsksForANewSize() {
   let s = Scene(width: 800, height: 600)
   let (w, _) = s.open(title: "w", width: 200, height: 100)

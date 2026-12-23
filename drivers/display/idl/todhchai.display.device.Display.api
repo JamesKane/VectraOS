@@ -1,7 +1,8 @@
 # API baseline for todhchai.display.device.Display, written by idlc. Commit it; idlc checks changes against it.
-protocol todhchai.display.device.Display version 5
+protocol todhchai.display.device.Display version 6
 struct Area (UInt32,UInt32,UInt32,UInt32)
 error DisplayError (invalid=1,notFound=2,unavailable=3)
+struct Image (UInt32,Handle,UInt32)
 struct Mode (UInt32,UInt32,UInt32,UInt32)
 struct Output (UInt32,UInt32,UInt32,Bool,UInt32)
 method attach call since 1 params (Handle,UInt32,UInt32) result UInt32 throws DisplayError
@@ -9,6 +10,7 @@ method detach call since 1 params (UInt32) result - throws -
 method edid call since 1 params (UInt32) result [UInt8] throws DisplayError
 method flush call since 1 params (UInt32,[Area]) result - throws DisplayError
 method latched call since 5 params (UInt32) result Int64 throws DisplayError
+method makeImage call since 6 params (UInt32,UInt32) result Image throws DisplayError
 method modes call since 4 params (UInt32) result [Mode] throws DisplayError
 method outputs call since 1 params () result [Output] throws -
 method outputsChanged event since 2 params () result - throws -

@@ -221,12 +221,20 @@ func ended(_ ns: Namespace, _ name: String) {
   }
 }
 
-/// Waits until `ok`, or Radharc can't come to it: its service has ended, or it gave its GPU up. No time limit, as `ended`.
+/// Says what comes next, so that a run that goes no further shows where it is.
+func step(_ what: String) { print("compose-test: next: \(what)") }
+
+/// Waits until `ok`, or Radharc can't come to it: its service has ended, it settled on the CPU (`renderer cpu (why)`), or a minute
+/// has passed. Said when it is not `ok`: Radharc's own line.
 func composes(_ ns: Namespace, _ ok: () -> Bool) -> Bool {
+  step("Radharc composes on the GPU")
+  let limit = Clock.monotonic() + 60_000_000_000
   while !ok() {
     if has(ns, "/svc/launcher/status", prefix: "windows exited ") || has(ns, "/svc/launcher/status", prefix: "windows failed ")
-      || has(ns, "/svc/windows/status", prefix: "renderer cpu (the GPU failed)")
+      || has(ns, "/svc/windows/status", prefix: "renderer cpu (") || Clock.monotonic() >= limit
     {
+      let line = lines(ns, "/svc/windows/status").first { $0.starts(with: Array("renderer ".utf8)) }
+      print("compose-test: Radharc is at: \(line.map { String(decoding: $0, as: UTF8.self) } ?? "no renderer line in its status")")
       return false
     }
     sleep(until: Clock.monotonic() + 50_000_000)
@@ -286,7 +294,9 @@ func composes(_ ns: Namespace, _ ok: () -> Bool) -> Bool {
     // What windows cost Radharc, whichever renderer it has.
     if (try? ns.open("/svc/windows/status")) != nil { mappingsCheck(ns) }
     if GPUClient.GPUContext.namespace == nil { GPUClient.GPUContext.namespace = ns }
+    step("a GPU of its own")
     do throws(LoinnirError) { _ = try Loinnir.headless() } catch {
+      print("compose-test: its GPU: \(describe(error))")
       if failures == 0 { print("compose-test: no GPU that renders: nothing more judged") }
       Process.exit(code: 1)
     }
@@ -308,17 +318,23 @@ func composes(_ ns: Namespace, _ ok: () -> Bool) -> Bool {
       check(desk.map { $0.utf8.elementsEqual("3f5868\n".utf8) } ?? false,
             "a pixel of its frame is Platinum Indigo's desk (\(desk ?? "none"))")
       // Loinnir's window: a ring of GPU images given to it, presented with no CPU copy.
+      step("Loinnir's window")
       loinnirPresentCheck(ns)
     }
 
     // The same 1080p scene composed by the GPU and by the CPU's renderer.
+    step("a scene as the CPU composes it")
     matchTheCPU(ns)
     // A window's GPU frame, which the renderer samples where it lies (the native driver's import).
+    step("a window's GPU frame, imported")
     importedWindowCheck(ns)
+    step("UIGPU")
     // UICore's display list drawn by UIGPU, against the CPU renderer's (D193).
     uiGPUChecks(ns)
+    step("1080p frames")
     compose1080(ns)
 
+    step("4K frames")
     // A 4K scene in each shipped theme, composed offscreen on the GPU.
     let width = 3840, height = 2160
     // Where the driver shares the targets as a display reads them (the native one), the frame is drawn into one of two

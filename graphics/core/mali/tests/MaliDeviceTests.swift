@@ -56,7 +56,7 @@ func trianglePipeline(_ gpu: MaliDevice, _ format: PixelFormat = .rgba8) throws 
 
   @Test func theAddressSpaceEnds() throws {
     let t = FakeTransport()
-    t.userRange = 0x10_0000 + 8192
+    t.userRange = 0x10_0000 + 8192 + UInt64(MaliDevice.tailBytes)
     let gpu = try MaliDevice(transport: t)
     _ = try gpu.allocate(.upload, bytes: 8192)
     #expect(throws: GPUError.self) { try gpu.allocate(.upload, bytes: 1) }

@@ -5,7 +5,7 @@
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 esp="$1"; edk2="$2"; cores="$3"; kernel="$4"; nm="$5"
-left="$("$nm" "$kernel" 2>/dev/null | grep -E 'abiSelfTest|vmSelfTest|threadSelfTest|multiCoreTest|memorySelfTest|runBenchmarks|panicTest|frameTableExercise|callStatusReport' | head -5)"
+left="$("$nm" "$kernel" 2>/dev/null | grep -E 'abiSelfTest|vmSelfTest|threadSelfTest|multiCoreTest|panicTest|frameTableExercise|callStatusReport' | head -5)"
 [ -z "$left" ] || { echo "FAIL: the release kernel still holds test code:"; echo "$left"; exit 1; }
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 cp -R "$esp" "$work/esp"

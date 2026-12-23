@@ -84,7 +84,7 @@ Its tree, `devmgr` in a manifest's `mount`:
   `on` turns the device on again and starts its driver.
   The write returns once that has begun, and `power` says how it went; one is done at a time, and another asked meanwhile is refused.
 : `framebuffer/info`, `framebuffer/window`
-  The boot framebuffer, where the firmware left one: a line of its address, size, width, height, stride and pixel order, and a window over its pages to map; radharc(4) mounts them.
+  The boot framebuffer, where the firmware left one: a line of its address, size, width, height, stride and pixel order, and a write-combining window over its pages to map; radharc(4) mounts them. The log says which memory type the kernel holds those pages to.
 : `hosts/`
   The control tree of the launcher the drivers run under (launcher(4)): `ctl` takes `restart <service>` and the like.
 : `drivers/<service>/`

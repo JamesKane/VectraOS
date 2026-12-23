@@ -29,7 +29,7 @@ athanor_variant(compose ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_COMPOSE_ENTRIES}" ${_
 if(ATHANOR_QEMU)
   add_test(NAME athanor-uefi-boot-compose
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_COMPOSE_ESP} ${CROI_EDK2_DIR} 4
-                   "^radharc: composing on the CPU: no GPU that renders$" "^compose-test: radharc with the second eight: mappings [0-9]+ windows [0-9]+ images 1[6-9]$"
+                   "^radharc: composing on the CPU: no GPU that renders \\(.+\\)$" "^compose-test: radharc with the second eight: mappings [0-9]+ windows [0-9]+ images 1[6-9]$"
                    "^compose-test: no GPU that renders: nothing more judged$")
   set_tests_properties(athanor-uefi-boot-compose PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=180;ATHANOR_GPU=2d")
 endif()
@@ -105,7 +105,7 @@ if(CROI_ARCH STREQUAL "arm64")
                      "^gpuapp: loinnir-test: exited 1 ")
     set_tests_properties(athanor-uefi-boot-gpuloinnir PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=120")
     add_test(NAME athanor-uefi-boot-gpucompose
-             COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_GPUCOMPOSE_ESP} ${CROI_EDK2_DIR} 4 "^gpuapp: no Mali GPU$" "^gpuapp: compose-test is started$"
+             COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_GPUCOMPOSE_ESP} ${CROI_EDK2_DIR} 4 "^gpuapp: no Mali GPU$" "^gpuapp: compose-test is started$" "^radharc: composing on the CPU: no GPU that renders \\(.+\\)$"
                      "^compose-test: no GPU that renders: nothing more judged$" "^gpuapp: compose-test: exited 1 ")
     set_tests_properties(athanor-uefi-boot-gpucompose PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=180;ATHANOR_GPU=2d")
     add_test(NAME athanor-uefi-boot-gpuprobe

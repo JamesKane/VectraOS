@@ -1608,6 +1608,7 @@ final class CoreCases {
     lap("pipeline state", t)
     // The Mali backend's resources (ResourceCases.swift).
     if d.backend.utf8.elementsEqual("mali".utf8) { resourceCases() }
+    vertexEndCases()
     memoryCases()
     placedImages()
     // A check that failed without ending the run (`bad`) fails it here, on every backend, after all have run.

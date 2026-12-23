@@ -54,6 +54,13 @@ public final class FakeTransport: MaliTransport {
   public var created = 0
   public var destroyed = 0
   public var failSubmit = false
+  /// Whether the submits' signals wait for `finish`: the work is still running until then.
+  public var holdsWork = false
+  var running: [(sync: UInt32, value: UInt64)] = []
+  public func finish() {
+    for s in running { raiseSync(s.sync, to: s.value) }
+    running = []
+  }
   /// At each submit: the words of each job's stream, and of every bound buffer (the work is "done" at once, and its memory let go).
   public var streams: [[UInt64]] = []
   public var memory: [[UInt32]] = []
@@ -133,7 +140,33 @@ public final class FakeTransport: MaliTransport {
     rangeCalls.append(("dummy", address, size))
   }
 
+  /// Where the buffer that follows every range is mapped (`bindTail`).
+  public var tails: [(address: UInt64, size: Int)] = []
+  public func bindTail(vm: UInt32, buffer: any MaliBuffer, size: Int, address: UInt64) throws(GPUError) { tails.append((address, size)) }
+
+  /// Whether another process's memory can be imported; any handle then names some.
+  public var imports = false
+  public func importBuffer(vmo: UInt64, size: Int) throws(GPUError) -> any MaliBuffer {
+    guard imports else { throw .unsupported("importing memory") }
+    created += 1
+    return FakeBuffer(size: size)
+  }
+
+  /// Whether the GPU can read all of `size` bytes at `address`, or with `writing` write them.
+  public func isMapped(_ address: UInt64, _ size: Int, writing: Bool = false) -> Bool {
+    var at = address
+    let end = address + UInt64(size)
+    let all = bound.map { ($0.address, $0.address + UInt64($0.buffer.size)) }
+      + (writing ? [] : tails.map { ($0.address, $0.address + UInt64($0.size)) }) + ranges.map { ($0.address, $0.address + UInt64($0.size)) }
+    while at < end {
+      guard let next = all.first(where: { $0.0 <= at && at < $0.1 })?.1 else { return false }
+      at = next
+    }
+    return true
+  }
+
   public func unbind(vm: UInt32, address: UInt64, size: Int) {
+    tails.removeAll { $0.address >= address && $0.address < address + UInt64(size) }
     bound.removeAll { $0.address == address }
     if ranges.contains(where: { $0.address < address + UInt64(size) && address < $0.address + UInt64($0.size) }) {
       cut(address, size)
@@ -175,14 +208,16 @@ public final class FakeTransport: MaliTransport {
               signals: [(sync: UInt32, value: UInt64)]) throws(GPUError) {
     if failSubmit { throw .failed("submit", code: -1) }
     guard keepsSubmits else {
-      for s in signals { raiseSync(s.sync, to: s.value) }
+      running += signals
+      if !holdsWork { finish() }
       return
     }
     submits.append((group, jobs, waits, signals))
     boundAtSubmit = bound.map { (address: $0.address, size: $0.buffer.size) }
     for j in jobs { if let s = stream(of: j) { streams.append(s); storeTimestamps(s) } }
     for (_, b) in bound { memory.append((0..<b.size / 4).map { b.pointer.load(fromByteOffset: $0 * 4, as: UInt32.self) }) }
-    for s in signals { raiseSync(s.sync, to: s.value) }
+    running += signals
+    if !holdsWork { finish() }
   }
 
   /// The clock the device calibrates timestamps against, and the frequency the fake GPU's timestamp counter runs at.

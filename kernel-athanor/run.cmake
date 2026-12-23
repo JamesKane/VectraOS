@@ -68,7 +68,7 @@ if(CROI_DEBUG AND ATHANOR_QEMU)
   croi_user_program(${_programs}/devloop1 PIE SYS SWIFT ${_repo}/sdk/tests/install/App.swift ${_repo}/sdk/tests/install/Version1.swift)
   croi_user_program(${_programs}/devloop2 PIE SYS SWIFT ${_repo}/sdk/tests/install/App.swift ${_repo}/sdk/tests/install/Version2.swift)
   set(_devloop)
-  foreach(_p devloop1 devloop2 link-test link-stale liblinka.so liblinkb.so minimal-hot libminimalframe.so libminimalframe2.so)
+  foreach(_p devloop1 devloop2 link-test link-stale liblinka.so liblinkb.so minimal-hot libminimalframe.so libminimalframe2.so libminimalframe3.so)
     list(APPEND _devloop ${_programs}/${_p})
   endforeach()
   athanor_variant(cputest ${ATHANOR_KERNEL_IMAGE}

@@ -28,7 +28,8 @@ import Testing
     let oneTexture = live() - atStart - twoMemories - oneTarget
     let pipeline = try trianglePipeline(gpu)
     let onePipeline = live() - atStart - twoMemories - oneTarget - oneTexture
-    #expect(oneMemory == 1 && twoMemories == 2)
+    // The first brings the zeros that follow every buffer.
+    #expect(oneMemory == 2 && twoMemories == 3)
     // A target has a second beside its pixels.
     #expect(oneTexture == 1 && oneTarget == 2)
     var after: [Int] = []

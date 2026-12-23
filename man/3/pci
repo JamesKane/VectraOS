@@ -52,7 +52,8 @@ A driver opens a function as `DeviceResources` of the driver host's library (mod
   `InterruptThread` serves it on a thread of its own, and `InterruptPort` waits for it on the caller's.
 
 `confined()` checks that a driver reaches nothing else: the root lease is refused it, the configuration window is nothing to mint from, and no window maps a page past its own or divides into one.
-A `framebuffer` grant is a Window over the boot framebuffer with its size, stride and pixel format.
+A `framebuffer` grant is a write-combining Window over the boot framebuffer with its size, stride and pixel format.
+While such a window is live, a device whose BAR holds the boot framebuffer cannot be handed over: the BAR's window would be of another type, which is `busy`.
 
 When the driver's domain ends the manager ends the grant: each function's bus mastering and message interrupts are turned off and INTx masked, then the lease is severed, which destroys every window, line and stream made from it and unmaps them wherever they are mapped.
 A restarted driver is handed its devices again.

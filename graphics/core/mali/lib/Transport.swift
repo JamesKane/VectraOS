@@ -105,6 +105,9 @@ public protocol MaliTransport: AnyObject {
   /// Back `size` bytes at `address` with the client's dummy (panthor 04 section 4.8.3's SPARSE MAP), replacing what is mapped
   /// there: 2 MiB of the driver's that every such range repeats, so reads give what was last written through any of them.
   func bindDummy(vm: UInt32, address: UInt64, size: Int, gpuCacheable: Bool) throws(GPUError)
+  /// Map `size` bytes of the buffer, from its start, at `address`, read-only for the GPU (Tail.swift).
+  func bindTail(vm: UInt32, buffer: any MaliBuffer, size: Int, address: UInt64) throws(GPUError)
+  /// Whatever is mapped in the range goes.
   func unbind(vm: UInt32, address: UInt64, size: Int)
 
   /// A group over `vm` with one queue per ring size, at `priority` (0 low, 1 medium, 2 high, 3 realtime; D198), which the
