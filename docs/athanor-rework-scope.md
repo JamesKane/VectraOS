@@ -1124,6 +1124,15 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - Going back from Athanor to Croi on one volume is proved in QEMU (685404ae, `check-goback.sh`), so the board's volume can be given to Athanor and taken back.
   - The board runs the 8 MiB kernel (d9dfd615): 32491 MiB free, from 30451.
 
+- 2026-12-23: **the owner approved deleting Croi from branch `athanor`**, on the plan's six points (§12.12): rv64 keeps its devicetree code, `firmware/dts` and board notes and
+  loses its presets and Croi's loader path; `docs/kernel` goes except rules.md, rewritten; `vx bench --zircon` is retired; the syscall ceiling becomes abi.h's count on that day
+  and only goes down; programs not ported keep their sources, listed; `kernel-athanor` becomes `kernel/` last. Main keeps Croi until the switch.
+- 2026-12-23, 09:18: **three minutes of desktop on the board's Mali** (e3bb3d1c), the owner dragging windows: a GPU window's frames are sampled where they lie (8960 of 8962, none
+  copied), and the GPU halts cleanly at the end. Open:
+  - Deskbar's menu is sometimes empty when clicked (seen by the owner; cause not known).
+  - compose-test failed five counts of windows and mappings; the terminal opened its window just after the first count, which would explain them. To be confirmed.
+  - The window tears when dragged, on firmware's framebuffer; linlon's flips are to end that, and haven't run on the board.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
