@@ -278,8 +278,6 @@ vectors:
     stp     x24, x25, [sp, #192]
     stp     x26, x27, [sp, #208]
     stp     x28, x29, [sp, #224]
-    mrs     x3, cntvct_el0                   // entry time, kept in the frame's spare word (34)
-    str     x3, [sp, #272]
     mrs     x0, sp_el0
     mrs     x1, elr_el1
     mrs     x2, spsr_el1
@@ -324,41 +322,6 @@ vectors:
 LOWER_ENTRY sync_lower, kernel_sync_lower
 LOWER_ENTRY irq_lower, kernel_irq_lower
 LOWER_ENTRY serror_lower, kernel_serror_lower
-// void arch_resume(frame): continue the thread whose saved frame this is, on a fresh kernel stack
-// (the kernel keeps no per-thread stack: a frame is the whole saved state). Does not return.
-.globl arch_resume
-arch_resume:
-    mov     x30, x0
-    mrs     x1, tpidr_el1
-    adrp    x2, boot_stacks_end
-    add     x2, x2, :lo12:boot_stacks_end
-    mov     x3, #STACK_SIZE
-    msub    x2, x1, x3, x2
-    mov     sp, x2
-    // the stored frame keeps sp, elr, spsr in words 8-10 and x8-x10 in 31-33 (Sched.swift `slot`: the short frame is two lines)
-    ldr     x1, [x30, #64]
-    ldp     x2, x3, [x30, #72]
-    msr     sp_el0, x1
-    msr     elr_el1, x2
-    msr     spsr_el1, x3
-    ldp     x0, x1, [x30, #0]
-    ldp     x2, x3, [x30, #16]
-    ldp     x4, x5, [x30, #32]
-    ldp     x6, x7, [x30, #48]
-    ldp     x8, x9, [x30, #248]
-    ldr     x10, [x30, #264]
-    ldr     x11, [x30, #88]
-    ldp     x12, x13, [x30, #96]
-    ldp     x14, x15, [x30, #112]
-    ldp     x16, x17, [x30, #128]
-    ldp     x18, x19, [x30, #144]
-    ldp     x20, x21, [x30, #160]
-    ldp     x22, x23, [x30, #176]
-    ldp     x24, x25, [x30, #192]
-    ldp     x26, x27, [x30, #208]
-    ldp     x28, x29, [x30, #224]
-    ldr     x30, [x30, #240]
-    eret
 // An exception in the kernel. The report must not depend on what broke, and must not repeat silently when it breaks too: it runs on the
 // boot address space (the active root may be what is gone), and an exception taken during it goes, once, to a second report on this
 // core's whole stack, which says what the first one was about. A third stops the core.

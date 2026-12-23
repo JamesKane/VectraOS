@@ -186,11 +186,6 @@ arch_tlb_flush_all:
     dsb     ish
     isb
     ret
-.globl arch_cntvct_fast
-arch_cntvct_fast:
-    mrs     x0, cntvct_el0                   // no isb: for the kernel's own timing of itself
-    ret
-
 // ---- milestone 5: frames and faults ----
 .globl arch_zero_page
 arch_zero_page:                              // x0 = physical address of a 4 KiB page
@@ -200,16 +195,6 @@ arch_zero_page:                              // x0 = physical address of a 4 KiB
     stp     xzr, xzr, [x0], #16
     stp     xzr, xzr, [x0], #16
     cmp     x0, x1
-    b.lo    1b
-    ret
-.globl arch_copy_page
-arch_copy_page:                              // x0 = to, x1 = from
-    add     x2, x0, #4096
-1:  ldp     x3, x4, [x1], #16
-    stp     x3, x4, [x0], #16
-    ldp     x3, x4, [x1], #16
-    stp     x3, x4, [x0], #16
-    cmp     x0, x2
     b.lo    1b
     ret
 .globl arch_far

@@ -15,7 +15,7 @@ for s in start arch warm trap ap abi_test vm_test thread_test thread_mc; do "$tc
   -parse-as-library -wmo -Osize -strict-memory-safety -Werror StrictMemorySafety -Werror EmbeddedRestrictions \
   -Wwarning PerformanceHints -enforce-exclusivity=unchecked -Xfrontend -function-sections -Xfrontend -disable-stack-protector -module-name Kernel ${KERNEL_SDEFS:-} \
   -Xcc -mno-red-zone -Xcc -mno-sse -Xcc -mno-mmx -Xcc -fPIE -I "$here/kernel/include" \
-  -c "$here"/lib/ring/src/Memory.swift "$here"/lib/object/src/*.swift "$here"/lib/memory/src/*.swift "$here"/lib/stream/src/*.swift \
+  -c "$here"/lib/ring/src/Memory.swift "$here"/lib/object/src/*.swift "$here"/lib/memory/src/*.swift \
   "$here"/kernel/core/*.swift "$here"/kernel/crucible/amd64/*.swift "$here"/kernel/src-amd64/*.swift \
   "$here"/kernel/src/Console.swift "$here"/kernel/src/Log.swift "$here"/kernel/src/HandoffReport.swift "$here"/kernel/src/AbiTest.swift "$here"/kernel/src/VmTest.swift "$here"/kernel/src/Userboot.swift "$here"/kernel/src/WatchdogReport.swift "$here"/kernel/src/PanicRecord.swift ${extra[@]+"${extra[@]}"} \
   -o "$out/kernel.o"

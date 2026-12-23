@@ -20,7 +20,7 @@ for s in start arch warm rt abi_test vm_test thread_test thread_mc; do "$tc/clan
   -parse-as-library -wmo -Osize -strict-memory-safety -Werror StrictMemorySafety -Werror EmbeddedRestrictions \
   -Wwarning PerformanceHints -enforce-exclusivity=unchecked -Xfrontend -function-sections -Xfrontend -disable-stack-protector -module-name Kernel ${sdef[@]+"${sdef[@]}"} ${KERNEL_SDEFS:-} \
   -Xcc -mgeneral-regs-only $lse $lsecpu -I "$here/kernel/include" \
-  -c "$here"/lib/ring/src/Memory.swift "$here"/lib/object/src/*.swift "$here"/lib/memory/src/*.swift "$here"/lib/stream/src/*.swift "$here"/kernel/core/*.swift "$here"/kernel/crucible/arm64/*.swift "$here"/kernel/src/*.swift ${extra[@]+"${extra[@]}"} \
+  -c "$here"/lib/ring/src/Memory.swift "$here"/lib/object/src/*.swift "$here"/lib/memory/src/*.swift "$here"/kernel/core/*.swift "$here"/kernel/crucible/arm64/*.swift "$here"/kernel/src/*.swift ${extra[@]+"${extra[@]}"} \
   -o "$out/kernel.o"
 "$tc/ld.lld" -nostdlib --gc-sections --defsym=RAM_BASE=$ram -T "$here/kernel/arch/arm64/link.ld" -o "$out/athanor.elf" \
   ${KERNEL_LD_EXTRA:-} "$out/start.o" "$out/arch.o" "$out/warm.o" "$out/rt.o" "$out/abi_test.o" "$out/vm_test.o" "$out/thread_test.o" "$out/thread_mc.o" "$out/kernel.o"

@@ -96,15 +96,12 @@ void arch_invalidate_code(uint64_t from, uint64_t to, uint64_t step);
 void arch_invalidate_code_all(void);
 
 // Milestone 3.
-void arch_resume(uint64_t *frame) __attribute__((noreturn));
 void arch_set_ttbr0(uint64_t value);
 void arch_set_tpidr_el0(uint64_t value);
 void arch_fp_save(uint64_t area);     // a thread's FP/SIMD state out of, and back into, the registers
 void arch_fp_restore(uint64_t area);
 void arch_tlb_flush_all(void);
-uint64_t arch_cntvct_fast(void);
 void arch_zero_page(uint64_t physical);
-void arch_copy_page(uint64_t to, uint64_t from);
 uint64_t arch_far(void);
 void arch_dsb_ishst(void);
 void arch_tlb_flush_asid(uint64_t asid);
