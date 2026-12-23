@@ -5,6 +5,8 @@
 // WaitSet, Domain, and Counter, a Memory word and a Signal. Every call
 // throws `Status`; a handle it returns is owned (`Handle`).
 
+import Synchronization
+
 // MARK: this program
 
 public enum Process {
@@ -100,12 +102,20 @@ public enum Memory {
     public static func map(_ memory: borrowing Handle, offset: UInt64 = 0, length: UInt64, _ prot: UInt64) throws(Status) -> UInt64 {
         let r = sys(Call.vmMap, Process.own, memory.raw, offset, length, 0, prot)
         try r.check()
+        mapped.wrappingAdd(1, ordering: .relaxed)
         return r.r1
     }
 
+    /// Takes away the mapping `map` made.
     public static func unmap(_ address: UInt64, length: UInt64) throws(Status) {
         try sys(Call.vmUnmap, Process.own, address, length).check()
+        mapped.wrappingSubtract(1, ordering: .relaxed)
     }
+
+    static let mapped = Atomic<Int>(0)
+    /// How many mappings this program has made and not ended, of Memories and Windows. The domain has more: the program's segments, its
+    /// stacks and its heap.
+    public static var mappings: Int { mapped.load(ordering: .relaxed) }
 }
 
 extension Memory {
@@ -417,7 +427,11 @@ public struct Mapping: ~Copyable {
         return unsafe address.loadUnaligned(fromByteOffset: offset, as: T.self)
     }
 
-    deinit { _ = sys(Call.vmUnmap, Process.own, base, length) }
+    // (Counted off whatever the answer: a Window that ended took the mapping with it.)
+    deinit {
+        _ = sys(Call.vmUnmap, Process.own, base, length)
+        Memory.mapped.wrappingSubtract(1, ordering: .relaxed)
+    }
 }
 
 /// The two handles of a counter, to send.
