@@ -973,6 +973,14 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - Audio is on `athanor` (d8728bb3): 47 of 47, 45 of 45. The board has only shown that Radharc starts: its image reboots before the desktop's checks run, and
     the first one it reached (a window's first configure) failed. Being looked into; the image is to wait for them.
 
+- 2026-12-22, 20:20: **decided (the owner): platform devices.** No ABI change. devmgr gives one a Stream only if its record says its reach (`dma-window`,
+  `dma-bits` or `own-mmu`). A crashed driver's memory is held by the Stream's own lease, which devmgr severs only after it has reset the device; one with no
+  reset (linlon, perhaps zhouyi) is released by its next instance's ready answer. devmgr's own death still frees everything with devices live: accepted
+  until the kernel has quarantine (design 05 section 5).
+- 2026-12-22, 20:20: **decided (the owner): rc may let the boot image's `bin/vt` start programs**, as it does `bin/rc`; nothing else.
+  - The shell stream's second set (plumber, `posix_spawn`, console, terminal; 1b6e24c7) passes its boots on both arches and is being merged. The launcher keeps
+    the crash records of every program (4217767b), full suites running.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
