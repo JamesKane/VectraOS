@@ -24,6 +24,9 @@ func run(_ started: Startup) throws(Status) -> UInt64 {
   let launcher = try Launcher(image: image, log: started.take(HandleType.log), devices: root, traps: traps)
   launcher.tolerant = true
   launcher.log = { say($0) }
+  // The levels the kernel's command line asks for (croi.log=): each program's goes in its LOG, the launcher's own is taken here.
+  launcher.logSpecs = LogSpec.specs(in: started.environment)
+  if let own = LogSpec.level(in: launcher.logSpecs, for: "launcher"), let severity = LogSpec.severity(of: own) { Log.start(at: severity) }
   launcher.readied = { name in
     guard launcher.exports(name) else { return }
     say("\(name) answers")
@@ -55,7 +58,7 @@ func run(_ started: Startup) throws(Status) -> UInt64 {
   return UInt64(bitPattern: result)
 }
 
-func say(_ text: String) { Log.write("athanor: launcher: " + text + "\n") }
+func say(_ text: String) { Log.info("athanor: launcher: " + text) }
 
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {

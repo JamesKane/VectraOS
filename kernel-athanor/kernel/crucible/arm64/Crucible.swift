@@ -312,6 +312,7 @@ extension Crucible {
         return r < 0 ? (.unsupported, 0) : (.ok, UInt64(bitPattern: r))
     }
     static func setThirdArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 16, value) }
+    static func setFourthArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 24, value) }
     /// Makes a thread blocked in a call issue it again when it next runs (the instruction before the saved pc is the `svc`; arguments are intact).
     static func restartCall(_ frame: UInt64) { writeWord(frame + 32 * 8, readWord(frame + 32 * 8) &- 4) }
     /// `dc cvac` over the lines, then `dsb sy`.

@@ -1,7 +1,7 @@
 page release 7
 summary the release kernel: the same system without the self-tests
 src kernel-athanor/kernel/src/Main.swift kernel-athanor/kernel/src-amd64/Main.swift kernel-athanor/tools/check-release.sh
-keys release debug build self-test harness ATHANOR_RELEASE CROI_DEBUG
+keys athanor.selftest release debug build self-test harness ATHANOR_RELEASE CROI_DEBUG
 
 # DESCRIPTION
 
@@ -9,13 +9,15 @@ The kernel is built two ways.
 The debug build, the default, runs the kernel's own tests before it starts the system: the frame table's start-up exercise (it takes 256 frames, dirties them and gives them back), the system-call and address-space tests, the thread tests, the benchmarks, and the `athanor.panic=` test (panic(7)); their lines are on the console, and the tests' own code is in the image.
 It also notes which statuses each call returned, and lists them at the end of the boot (`athanor: call N returned ...`, ath-intro(2)).
 The release build (`CROI_DEBUG` off in CMake, the `-release` presets, which `vx ci` builds and boots) leaves all of that out: the kernel sets itself up, starts the system and stops when the system ends.
+With `athanor.selftest=0` on the kernel's command line a debug kernel starts the system without running its tests, all but the frame table's exercise, and says `athanor: self-tests: off (athanor.selftest=0)`.
+A release build's programs write no log line below INFO, whatever `croi.log=` asks (logging(2)).
 Nothing else differs: the system calls, the log, the panic record (panic(7)) and the watchdog (watchdog(7)) are in both.
 
 A release kernel's image holds no code of those tests; `vx ci` boots it to the point where its services answer and fails if the image names one of the tests' functions.
 
 # SEE ALSO
 
-panic(7), watchdog(7)
+panic(7), watchdog(7), logging(2)
 
 # BUGS
 

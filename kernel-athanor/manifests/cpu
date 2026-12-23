@@ -10,6 +10,7 @@ until
 programs
 use env
 use fs optional
+use power optional
 mount /data fs/volume create
 mount /dev devmgr/dev
 mount /bootfs bootfs

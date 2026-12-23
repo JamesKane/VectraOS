@@ -1,0 +1,4 @@
+# bin/log-test: the level the launcher gives a program from the kernel command line's croi.log=, checked in the log itself.
+service levels
+program log-test
+debuglog

@@ -1,0 +1,4 @@
+# bin/log-test again, under a name of its own, for a level of its own.
+service levels-warn
+program log-test
+debuglog
