@@ -184,7 +184,7 @@ Radharc keeps `Lock:Locked` in Settings as it locks and unlocks, and starts lock
 While an encrypted volume is locked (fs(4)) the screen is locked too, since `Lock:Locked` is on the volume: it is black but for a question of Radharc's own, before any other, which asks for the volume's passphrase.
 What is typed, up to 128 characters, is shown as marks and written to fs's `ctl` (`use fs`), and goes nowhere else; Radharc overwrites its copies once it has given it or it is emptied (Escape, Control-Alt-Delete).
 While fs checks it the question takes no key; one no slot takes is asked for again.
-For a new volume the passphrase typed is the one it is made with.
+A new volume's is typed twice, and if the two differ both are overwritten and it is asked for from the start; fs makes the volume with it once they are the same.
 Unlocked by another, a cpu(8) session or a swarm member, the question goes.
 Then the lock screen follows if `Lock:Locked` is set, else the desktop.
 At boot Radharc serves no client until the volume opens, so what uses `/svc/windows` starts after it, and the launcher's log says what it waits for (launcher(4)); fs started again while Radharc runs locks the volume, and Radharc asks again, its windows kept beneath.
@@ -332,7 +332,7 @@ sdk(2), virtio-gpu(3), mali(3), linlon(3), radharc-compositor(5), radharc-window
 # BUGS
 
 A volume's passphrase passes through memory Radharc can't overwrite: the key events it reads from kbdfs(4) and the message that takes the line to fs(4).
-It is typed with the keyboard's default settings, as `Keyboard`'s are on the volume, and a new volume's is asked for once, with no second typing to compare.
+It is typed with the keyboard's default settings, as `Keyboard`'s are on the volume.
 
 The frame-rate meter's text is the 8 by 16 face's bitmap, so at 150% it is as at 100%, small beside a window that large; it sits in the window's corner and covers what the program draws there.
 It is asked for through `ctl` and is not kept: a window that closes and opens again has none.

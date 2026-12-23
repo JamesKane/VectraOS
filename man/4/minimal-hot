@@ -24,7 +24,8 @@ It starts and ends as any app: `start minimal-hot`, written to the launcher's ct
 : `status`
   Its tree's: `image <version> loads <n> last <us> us frames <n> drawn <n>`, and `refused <why>` if the last image was refused.
 : `<status>`
-  The same, written at each load and each refusal; `<image>.status` if <status> isn't given, for a cpu session, which can't see an app's tree.
+  The same as it was at the last load or refusal: each replaces the file whole, so a reader has the old text or the new; `<image>.status` if <status> isn't given, for a cpu session, which can't see an app's tree.
+  It is a file of the volume (fs(4)), and `<status>.new` is its name while it is written.
 
 # SEE ALSO
 

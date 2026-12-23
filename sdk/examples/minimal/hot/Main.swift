@@ -9,6 +9,7 @@
 // last reload went; so does IMAGE.status beside the image, written at each
 // load or refusal, or STATUS if given, for a cpu session, which can't see the app's tree.
 
+import Fs
 import Hot
 import IPC
 import Node
@@ -18,12 +19,17 @@ import VX
 nonisolated(unsafe) var statusText = ""
 let statusLock = Lock()
 
-/// `text` as the whole of `path`, made if it isn't there.
+/// `text` as the whole of `path`, a file of the volume: written beside it and
+/// renamed over it, so that whoever reads it has the old text or the new.
 func write(_ ns: Namespace, _ path: String, _ text: String) {
-  var file: NodeIPC.NodeClient
-  if let f = try? ns.open(path) { file = f } else if let f = try? ns.create(path, kind: .file) { file = f } else { return }
-  try? file.wstat(NodeIPC.Wstat(size: 0))
-  try? file.writeText(text)
+  if var left = try? ns.open(path + ".new") { try? left.remove() }
+  guard var file = try? ns.create(path + ".new", kind: .file), (try? file.writeText(text)) != nil,
+    let from = try? ns.locate(path + ".new"), let to = try? ns.locate(path), let root = try? ns.connect(to.mount)
+  else { return print("minimal-hot: can't write \(path).new") }
+  var volume = FsIPC.DirectoryClient(channel: root)
+  if (try? volume.rename(from.rest.joined(separator: "/"), to: to.rest.joined(separator: "/"))) == nil {
+    print("minimal-hot: can't replace \(path)")
+  }
 }
 
 @main struct MinimalHot {
@@ -51,7 +57,7 @@ func write(_ ns: Namespace, _ path: String, _ text: String) {
     var frames: Int64 = 0
     var version: Int32 = 0
     var loads = 0
-    var refusal: String?
+    var refusals = 0
     if let window { loop.requestFrame(window) } else { loop.timer(at: .now, repeating: .milliseconds(16)) }
 
     func draw(_ pixels: UInt, _ width: Int, _ height: Int, _ stride: Int, target: UInt64) {
@@ -70,10 +76,9 @@ func write(_ ns: Namespace, _ path: String, _ text: String) {
       let line = "image \(version) loads \(host.loads) last \(host.lastLoad / 1000) us frames \(frames) drawn \(drawn)\n"
         + (host.refused.map { "refused \($0)\n" } ?? "")
       statusLock.withLock { statusText = line }
-      let refusedNow = host.refused != nil && host.refused?.utf8.elementsEqual((refusal ?? "").utf8) != true
-      if loaded != loads || refusedNow {
+      if loaded != loads || host.refusals != refusals {
         loads = loaded
-        refusal = host.refused
+        refusals = host.refusals
         print("minimal-hot: image \(version), load \(loads) in \(host.lastLoad / 1000) us")
         if let why = host.refused { print("minimal-hot: refused: \(why)") }
         write(ns, args.count > 2 ? args[2] : args[1] + ".status", line)

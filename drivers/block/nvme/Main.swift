@@ -59,11 +59,20 @@ import Sys
     // One partition, if the record names it (`write-partition`): found
     // once, now, before the disk is served to anyone.
     var part = ""
-    switch NvmeWritable.choose(NvmeWritable.named(Startup.current.args), sectorSize: disk.sectorSize, sectors: disk.capacity,
+    // Asked only to show it (`show-partition`), it writes none, whatever
+    // else it was asked.
+    let shown = NvmeWritable.named(Startup.current.args, show: true)
+    let named = shown.isEmpty ? NvmeWritable.named(Startup.current.args) : shown
+    switch NvmeWritable.choose(named, sectorSize: disk.sectorSize, sectors: disk.capacity,
                                { GPT.read(disk, sector: $0, count: $1) }) {
-    case .none: break
+    case .none:
+      if !shown.isEmpty { print("nvme: \(resources.function.place): it has not the partition that would be written; nothing is") }
     case .refused(let why): print("nvme: \(resources.function.place): no partition may be written: \(why)")
     case .partition(let name, let first, let last):
+      if !shown.isEmpty {
+        print("nvme: \(resources.function.place): of this disk only the partition \(name) would be written, blocks \(first) to \(last) of \(disk.sectorSize) bytes; nothing is")
+        break
+      }
       guard disk.readOnly, disk.allow(first: first, last: last) else { break }
       part = name + " " + String(first) + " " + String(last)
       print("nvme: \(resources.function.place): of this disk only the partition \(name) may be written, blocks \(first) to \(last)")

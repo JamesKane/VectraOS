@@ -163,6 +163,8 @@ public struct DriverManifest: Sendable {
   public var firmware: [String] = []
   /// `write-partition GUID`: the partitions, by their unique GUIDs, that a disk's driver may write of disks it otherwise only reads.
   public var writePartitions: [String] = []
+  /// `show-partition GUID`: those it is to say it would write, and write nothing.
+  public var showPartitions: [String] = []
   /// Where it was read, for errors: "file:line".
   public var origin: String
 
@@ -224,7 +226,7 @@ public struct DriverIndex: Sendable {
   }
 
   /// The directives a driver's manifest takes (driver(6)).
-  public static let directives: [StaticString] = ["driver", "class", "describe", "fallback", "dma-bits", "dma-window", "sd", "poweroff", "rtc", "coherence", "own-mmu", "power-up", "power-clocks", "power-resets", "power-write", "reset-pulse", "firmware", "write-partition", "leave", "reason", "match"]
+  public static let directives: [StaticString] = ["driver", "class", "describe", "fallback", "dma-bits", "dma-window", "sd", "poweroff", "rtc", "coherence", "own-mmu", "power-up", "power-clocks", "power-resets", "power-write", "reset-pulse", "firmware", "write-partition", "show-partition", "leave", "reason", "match"]
 
   /// Manifests, one after another (a driver starts at its `driver` line),
   /// read as directives (D86).
@@ -337,6 +339,9 @@ public struct DriverIndex: Sendable {
       } else if same(directive, "write-partition") {
         guard rest.count == 1, Self.isGUID(Array(rest[0].utf8)) else { throw fail("'write-partition' takes a partition's unique GUID") }
         drivers[i].writePartitions.append(rest[0])
+      } else if same(directive, "show-partition") {
+        guard rest.count == 1, Self.isGUID(Array(rest[0].utf8)) else { throw fail("'show-partition' takes a partition's unique GUID") }
+        drivers[i].showPartitions.append(rest[0])
       } else if same(directive, "match") {
         guard rest.count == 2 else { throw fail("'match' takes a kind and an id") }
         guard let rule = Self.rule(rest[0], rest[1]) else { throw fail("bad match '\(rest[0]) \(rest[1])'") }

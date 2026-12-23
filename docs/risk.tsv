@@ -204,7 +204,7 @@ services/power/	all	PowerTests	athanor-uefi-boot,athanor-uefi-boot-power	man
 shell/drive/	all	DriveTests	athanor-uefi-boot,athanor-uefi-boot-workspaces	man
 services/kbdfs/	all	KbdfsTests,RadharcTests	athanor-uefi-boot,athanor-uefi-boot-encrypt	man
 services/mouse/	all	MouseTests	athanor-uefi-boot	man
-services/radharc/	all	RadharcTests,MasterStackTests,ChordMapTests,NoticesTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-workspaces,athanor-uefi-boot-lock,athanor-uefi-boot-locked,athanor-uefi-boot-settings	man
+services/radharc/	all	RadharcTests,MasterStackTests,ChordMapTests,NoticesTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-workspaces,athanor-uefi-boot-lock,athanor-uefi-boot-locked,athanor-uefi-boot-encrypt,athanor-uefi-boot-settings	man
 sdk/	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-deskbar	man
 sdk/hot/	all	-	athanor-uefi-boot-launch	man
 sdk/examples/minimal/hot/	all	-	athanor-uefi-boot-launch	man

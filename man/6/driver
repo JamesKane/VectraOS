@@ -43,6 +43,8 @@ A device no driver serves, on purpose or for now, has a `leave` record instead (
 : `write-partition`
   `write-partition GUID`: a partition, by its unique GUID in the disk's table, that the driver of a disk it otherwise only reads may write; devmgr passes it on as `--write-partition=`<GUID>.
   nvme(3) alone takes it, and says when it believes a table; a line may repeat.
+: `show-partition`
+  `show-partition GUID`: the same, but the driver only says what it would write, and writes nothing; devmgr passes it on as `--show-partition=`<GUID>.
 : `dma-bits`
   How many bits of address its device can reach by DMA, 12 to 64.
   A PCI function's Stream reaches no memory above that.
