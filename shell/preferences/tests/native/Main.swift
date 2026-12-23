@@ -161,8 +161,51 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
     check(install("0xc0c0c0") && ctl("workspace 2") && ctl("workspace 1"), "it is written again, with pale ink")
     check(within(10) { active().contains { $0.hasPrefix("finding mine: ink on chrome") } && active().contains("theme mine") },
           "and drawn so, saying what is hard to read")
+
+    // A package with faces: the one its theme names is served to every
+    // program, whole; one cut short and one it doesn't name are not.
+    func served() -> [NodeIPC.Stat] { (try? ns.list("/svc/windows/theme/fonts")) ?? [] }
+    func put(_ bytes: [UInt8], _ dir: String, _ name: String) -> Bool {
+      guard let ch = try? ns.connect(dir) else { return false }
+      var d = FsIPC.DirectoryClient(channel: ch)
+      if (try? d.file(name)) == nil { _ = try? d.makeFile(name) }
+      guard var f = try? d.file(name) else { return false }
+      return (try? f.write(bytes)) != nil
+    }
+    func face(_ path: String) -> [UInt8] {
+      guard var f = try? ns.open("/lib/fonts/" + path) else { return [] }
+      return (try? f.readAll()) ?? []
+    }
+    let chakra = face("chakra-petch/ChakraPetch-Bold.ttf"), noto = face("noto-sans/NotoSans-Regular.ttf")
+    check(!chakra.isEmpty && !noto.isEmpty && served().isEmpty, "a theme with no faces of its own has none served")
+    if let ch = try? ns.connect(Settings.themes + "/mine") {
+      var pack = FsIPC.DirectoryClient(channel: ch)
+      _ = try? pack.makeDirectory("fonts")
+    }
+    let dir = Settings.themes + "/mine/fonts"
+    check(put(chakra, dir, "bold.ttf") && put(noto, dir, "other.ttf") && put(Array(chakra.prefix(chakra.count / 3)), dir, "cut.ttf"),
+          "three faces are put in the package")
+    check(put(Array("theme=mine inherits=platinum-indigo version=2\ntypeface=ui family=\"Chakra Petch\" weight=700\n".utf8),
+              Settings.themes + "/mine", "theme"), "and its theme names one")
+    check(ctl("workspace 2") && ctl("workspace 1") && within(10) { served().count == 1 }, "which is served")
+    if let f = served().first, let m = try? ns.memory("/svc/windows/theme/fonts/" + f.name, executable: false) {
+      var bytes: [UInt8] = []
+      if let map = try? VMO.map(m.vmo, length: (Int(m.size) + 4095) & ~4095, writable: false) {
+        bytes = map.read(at: 0, count: Int(m.size))
+      }
+      check(bytes == chakra, "whole")
+      var writes = false
+      if let map = try? VMO.map(m.vmo, length: 4096, writable: true) { writes = map.length > 0 }
+      check(!writes, "and nobody can write to it")
+    } else {
+      check(false, "it can be mapped")
+    }
+    _ = Settings.set(Settings.highContrast, .bool(true), ns)
+    check(within(10) { active().contains("contrast on") && served().isEmpty }, "high contrast has the system's faces alone")
+    _ = Settings.set(Settings.highContrast, .bool(false), ns)
+    check(within(10) { active().contains("contrast off") && served().count == 1 }, "and without it the theme has its own again")
     _ = Settings.set(Settings.theme, Settings.theme.fallback, ns)
-    check(within(10) { active().contains("theme platinum-indigo") }, "and Platinum Indigo is back")
+    check(within(10) { active().contains("theme platinum-indigo") && served().isEmpty }, "and Platinum Indigo is back, with none")
 
     Process.exit(code: finish())
   }

@@ -18,19 +18,54 @@ public enum FontError: Error, Equatable, Sendable {
   case unsupported(String)
 }
 
+/// A font's file in memory, shared by every window on it: a copy, or
+/// memory someone mapped, given back when the last window goes.
+@safe public final class FontData: @unchecked Sendable {
+  let base: UnsafeRawPointer
+  public let count: Int
+  let release: @Sendable () -> Void
+
+  /// A copy of `bytes`.
+  public init(_ bytes: [UInt8]) {
+    count = bytes.count
+    let copy = UnsafeMutableRawPointer.allocate(byteCount: max(1, bytes.count), alignment: 16)
+    unsafe bytes.withUnsafeBytes { b in
+      if let from = b.baseAddress { unsafe copy.copyMemory(from: from, byteCount: b.count) }
+    }
+    unsafe base = UnsafeRawPointer(copy)
+    let address = unsafe UInt(bitPattern: copy)
+    release = { unsafe UnsafeMutableRawPointer(bitPattern: address)?.deallocate() }
+  }
+
+  /// `count` bytes at `base`, which stay there and never change until
+  /// `release` is called.
+  @unsafe public init(mapped base: UnsafeRawPointer, count: Int, release: @escaping @Sendable () -> Void) {
+    unsafe self.base = base
+    self.count = count
+    self.release = release
+  }
+
+  deinit { release() }
+
+  /// The byte at `i`, which the caller has checked is one of them.
+  @inline(__always) subscript(i: Int) -> UInt8 { unsafe base.load(fromByteOffset: i, as: UInt8.self) }
+}
+
 /// A window on a font's bytes.
 public struct Bytes: Sendable {
-  let data: [UInt8]
+  let data: FontData
   let start: Int
   public let count: Int
 
-  public init(_ data: [UInt8]) {
+  public init(_ data: [UInt8]) { self.init(FontData(data)) }
+
+  public init(_ data: FontData) {
     self.data = data
     start = 0
     count = data.count
   }
 
-  init(_ data: [UInt8], start: Int, count: Int) {
+  init(_ data: FontData, start: Int, count: Int) {
     self.data = data
     self.start = start
     self.count = count

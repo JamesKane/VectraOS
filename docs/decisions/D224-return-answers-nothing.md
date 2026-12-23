@@ -1,0 +1,42 @@
+# D224. Return never presses a button, the action comes first and the way out last, and a setting is tried before it is kept (2026-12-23, decided by the owner; not built; amends D111, D115 and D199)
+
+The interface research weighs Be, Haiku, the Mac, Windows, GNOME 2,
+OpenStep and the Amiga, and where they disagree it follows the Amiga.
+`docs/design/hig.md` took three rules from it that go against decisions
+of ours, and put them to the owner, who took them. No study settles
+them: they are a choice, made once so that every app has the same one.
+
+## Decided
+
+- **Return never presses a button** (H-10.7). Space presses the button
+  with the keyboard, and Escape is Cancel. In a field of one line, Return
+  ends the field and presses nothing. A key pressed out of habit, or on
+  its way to another window, then answers no question.
+- **The action is at the left and the way out at the right** (H-10.1). A
+  button is a verb. A destructive one is set apart from both.
+- **Settings have Save, Use and Cancel** (H-11.6 to H-11.8). A change shows
+  at once. Use keeps it until the machine restarts, Save for good, and
+  Cancel, or closing the window, puts back what was there when it opened.
+
+## What changes
+
+- **D199:** the trusted prompt has no ringed default that Return answers.
+- **D111:** the prompt's answers go from the one that allows, at the left,
+  to Deny, at the right. Escape stays Deny, only physical input answers,
+  and the hold on the first half second stays. The key that answers a
+  question where the user types a key is a button, reached by Tab.
+- **D115:** Defaults and Revert, with each change written at once, become
+  Save, Use and Cancel. Defaults stays, as a menu's command. Grants has
+  none of them: a revoked grant is gone at once.
+
+## To settle in the building
+
+- Where a setting that is only in use is kept. Settings are attributes on
+  the volume (D113), which outlast a restart. It has to be one place that
+  every reader of Settings reads, not one of each app's.
+- A setting that can make the screen unusable goes back by itself unless
+  it is confirmed (hig.md, G5).
+
+## Pages
+
+radharc(4), factotum(4) and preferences(4) change with the code.

@@ -24,6 +24,12 @@ import Sys
 import TextLayout
 import VX
 
+/// Mapped memory a face is read from, kept while the face is.
+final class FaceMemory: @unchecked Sendable {
+  let mapping: Mapping
+  init(_ m: consuming Mapping) { mapping = m }
+}
+
 /// UICore's key for an SDK key (nil for one it doesn't act on).
 func kitKey(_ k: VX.Key) -> UICore.KeyPress? {
   let usage = k.usage, modifiers = k.modifiers
@@ -269,18 +275,46 @@ public enum GPUFrame: Sendable {
     for family in families {
       let dir = "/lib/fonts/" + family.name
       for face in (try? ns.list(dir)) ?? [] where face.name.hasSuffix(".ttf") || face.name.hasSuffix(".otf") {
-        if var f = try? ns.open(dir + "/" + face.name), let bytes = try? f.readAll(), let font = try? Font(bytes) {
-          out.append(font)
-        }
+        if let font = mapped(ns, dir + "/" + face.name) { out.append(font) }
       }
     }
     return out
   }
 
-  /// The faces `theme`'s typefaces name, from /lib/fonts (read once).
+  /// The face at `path`, read where Radharc or the image has it.
+  static func mapped(_ ns: Namespace, _ path: String) -> Font? {
+    guard let memory = try? ns.memory(path, executable: false), memory.size > 0,
+      let m = try? VMO.map(memory.vmo, length: (Int(memory.size) + 4095) & ~4095, writable: false)
+    else { return nil }
+    let kept = FaceMemory(m)
+    let data = unsafe FontData(mapped: UnsafeRawPointer(kept.mapping.address), count: Int(memory.size),
+                               release: { _ = kept.mapping.length })
+    return try? Font(data)
+  }
+
+  /// The faces that come with the theme in force, which Radharc serves in
+  /// its theme tree; one kept from before by its name, which is its own.
+  static func themeFonts() -> [Font] {
+    let dir = "/svc/windows/theme/fonts"
+    guard let ns = processNamespace(), let served = try? ns.list(dir) else { return [] }
+    var now: [(name: String, font: Font)] = []
+    for f in served {
+      if let kept = own.first(where: { $0.name == f.name }) {
+        now.append(kept)
+      } else if let font = mapped(ns, dir + "/" + f.name) {
+        now.append((f.name, font))
+      }
+    }
+    own = now
+    return now.map { $0.font }
+  }
+  static var own: [(name: String, font: Font)] = []
+
+  /// The faces `theme`'s typefaces name: those that came with it, and
+  /// /lib/fonts's (mapped once).
   static func fonts(for theme: Theme) -> Fonts {
     if installed == nil { installed = installedFonts() }
-    return Fonts(theme: theme, from: installed ?? [])
+    return Fonts(theme: theme, own: themeFonts(), from: installed ?? [])
   }
   static var installed: [Font]?
 

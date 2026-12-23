@@ -459,7 +459,7 @@ let text: [Target] = [
   .target(name: "TextLayout",
           dependencies: ["GlyphAtlas", "MSDF", "Shape", "OpenType", "TDUnicode", "Light", "PixelKernels"],
           path: "text/layout/lib", swiftSettings: tier0),
-  .testTarget(name: "TextLayoutTests", dependencies: ["TextLayout", "GlyphAtlas", "OpenType", "TDUnicode"],
+  .testTarget(name: "TextLayoutTests", dependencies: ["TextLayout", "GlyphAtlas", "OpenType", "Shape", "TDUnicode"],
               path: "text/layout/tests", swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),
   // Light (ui/light, D110): blending in linear light, through tables
   // lightgen writes from the sRGB formula (LightGen, host only); tier 0.

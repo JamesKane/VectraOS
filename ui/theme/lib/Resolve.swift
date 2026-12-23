@@ -76,6 +76,12 @@ extension Theme {
     }
   }()
 
+  /// The names of `theme`'s chain, itself first; none if it can't be read.
+  public static func chain(_ theme: String, installed: (String) -> [UInt8]?) -> [String] {
+    guard let files = try? loadChain(theme, installed: installed) else { return [] }
+    return files.reversed().map { $0.name ?? "" }
+  }
+
   /// A theme's chain, the base first.
   static func loadChain(_ name: String, installed: (String) -> [UInt8]?) throws(ThemeError) -> [ThemeFile] {
     var files: [ThemeFile] = []

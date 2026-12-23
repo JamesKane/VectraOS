@@ -30,9 +30,10 @@ main f412b7a7, not from a running desktop.
 7. **The keyboard reaches everything,** and says so on screen.
 8. **The user owns the presentation:** theme, title bar or tab, menu bar
    in the window or at the top of the screen, density.
-   An app has no say, and
-   a theme package reaches all of it (D223).
+   An app has no say, and a theme package reaches all of it (D223).
 9. **Search shows where a thing is.** It never replaces the map.
+
+Positions 3, 4 and 5 are the owner's decision (D224).
 
 Where these agree with Be or Haiku, that is because every desktop agreed.
 
@@ -115,8 +116,8 @@ and later, or a page of their own.
 
 - **Its tie-break,** the Amiga's convention wherever the guides disagree,
   is a rule for deciding, not evidence. Positions 3, 4 and 5 rest on it,
-  so they are the owner's to take or leave, and the survey found no study
-  that settles button order or the settings buttons.
+  and the survey found no study that settles button order or the settings
+  buttons. The owner took them as a choice (D224).
 - **Command on Alt** collides with Alt as a terminal's Meta. A terminal
   needs a setting for that.
 - **Settings for one session (Use)** need somewhere to live that is not

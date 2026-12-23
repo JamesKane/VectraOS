@@ -53,6 +53,13 @@ public struct ThemeControl {
   /// The names installed, the base among them.
   public var names: [String] { ["base"] + installed.map { $0.name } }
 
+  /// The theme in force and those it inherits from, nearest first.
+  public var chain: [String] { Theme.chain(name, installed: file) }
+
+  /// The faces that come with the theme are others: a new generation, so
+  /// that every program looks again.
+  public mutating func renew() { generation += 1 }
+
   /// The themes installed now. The stack in force is resolved again over
   /// them; whether that changed it. If it no longer resolves, it stays as
   /// it was drawn, and `refusal` says why.

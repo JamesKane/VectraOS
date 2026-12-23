@@ -30,6 +30,9 @@ struct Theme {
   func style(_ name: String) -> Style
   func color(_ role: String) -> UInt32
   func typeface(_ role: FontRole) -> Typeface
+  func names(family: String) -> Bool
+  static func chain(_ theme: String, installed: (String) -> [UInt8]?)
+    -> [String]
   func knob(_ name: String) -> String?
   func number(knob name: String) -> Double?
 }

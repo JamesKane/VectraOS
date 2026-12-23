@@ -1,4 +1,4 @@
-# D222. A theme may be a palette: shades of a role, bevels made from their surface, version 2 of the roles, and a check of what a surface says; four more themes ship (2026-12-23, proposed; extends D91, D109, D119)
+# D222. A theme may be a palette: shades of a role, bevels made from their surface, version 2 of the roles, and a check of what a surface says; four more themes ship (2026-12-23, accepted by the owner; extends D91, D109, D119)
 
 The owner brought in the interface research done for another experimental
 system (a human interface guide of 21 December and sixteen candidate

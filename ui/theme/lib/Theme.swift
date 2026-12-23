@@ -114,6 +114,9 @@ public struct Theme: Sendable {
   /// The typeface for a font role.
   public func typeface(_ role: FontRole) -> Typeface { faces[Int(role.rawValue)] }
 
+  /// Whether a typeface of its names a face's `family`.
+  public func names(family: String) -> Bool { faces.contains { $0.isFamily(family) } }
+
   /// A knob's value, if the theme has the knob.
   public func knob(_ name: String) -> String? { knobs.first { same($0.name, name) }?.value }
 

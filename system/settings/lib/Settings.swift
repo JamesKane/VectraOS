@@ -135,6 +135,10 @@ public enum Settings {
   /// `theme` (theme(6)).
   public static let themes = "/data/lib/theme"
 
+  /// The user's own faces, for any theme to name: files, or a directory a
+  /// family.
+  public static let fonts = "/data/lib/fonts"
+
   /// The names of the themes on the volume, in order. (Whether one reads
   /// as a theme is Radharc's to say.)
   public static func installedThemes(_ ns: Namespace) -> [String] {
@@ -223,15 +227,18 @@ public enum Settings {
     return n
   }
 
-  /// A watch on the user's themes' folder (made if need be); nil if there's
-  /// no volume.
-  public static func watchThemes(_ ns: Namespace) -> NodeIPC.NodeClient? {
+  /// A watch on the user's themes' folder, or their faces' (made if need
+  /// be); nil if there's no volume.
+  public static func watchThemes(_ ns: Namespace) -> NodeIPC.NodeClient? { watch(ns, lib: "theme") }
+  public static func watchFonts(_ ns: Namespace) -> NodeIPC.NodeClient? { watch(ns, lib: "fonts") }
+
+  static func watch(_ ns: Namespace, lib name: String) -> NodeIPC.NodeClient? {
     if let ch = try? ns.connect("/data") {
       var data = FsIPC.DirectoryClient(channel: ch)
       if (try? data.directory("lib")) == nil { _ = try? data.makeDirectory("lib") }
-      if var lib = try? data.directory("lib"), (try? lib.directory("theme")) == nil { _ = try? lib.makeDirectory("theme") }
+      if var lib = try? data.directory("lib"), (try? lib.directory(name)) == nil { _ = try? lib.makeDirectory(name) }
     }
-    guard var n = try? ns.open(themes), (try? n.watch(since: 0)) != nil else { return nil }
+    guard var n = try? ns.open("/data/lib/" + name), (try? n.watch(since: 0)) != nil else { return nil }
     return n
   }
 }

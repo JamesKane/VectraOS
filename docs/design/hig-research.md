@@ -33,7 +33,7 @@ say and must not take away.
 | H-15.17 | import base16, Catppuccin, iTerm2 | **Planned** (D223). Such a palette is a file of roles |
 | H-15.18 | depth made from each surface where a theme gives none | **Taken.** `bevelcolors=auto` |
 | H-15.19 | blur, translucency and motion each a switch | Left. There is no blur or motion to switch; glow goes with high contrast |
-| H-15.20 | a theme package: icons, pointers, sounds, all of the look | **Required by the owner** (D223). A theme or a package's theme file on the volume works; fonts, backdrop, icons and the rest follow in D223's order |
+| H-15.20 | a theme package: icons, pointers, sounds, all of the look | **Required by the owner** (D223). A package's theme file and fonts work; backdrop, icons and the rest follow in D223's order |
 | H-15.21 | a symbol set by name | **Planned,** as a part of a package (D223). The marks are drawn by the kit now |
 | H-8.10 | six radio buttons at most | **Taken** for themes: six ship. "Size of the interface" has eight and should be a pop-up; both are in two columns for now |
 | H-9.7 | a density step for each screen | Left. A `density` knob is sketched in theming.md §13.1 |

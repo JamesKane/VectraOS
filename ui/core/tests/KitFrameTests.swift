@@ -168,6 +168,25 @@ func allFonts() throws -> [Font] {
   }
 }
 
+/// D223: a family that came with the theme is the theme's own, whatever the
+/// system has by that name; one nobody has is the base theme's, so there is
+/// always a face.
+@Test func aThemesOwnFacesComeFirst() throws {
+  let all = try allFonts()
+  func file(_ name: String) throws -> Theme {
+    try Theme.resolve(ThemeStack(theme: "mine"), installed: { n in
+      Array(n.utf8) == Array("mine".utf8) ? Array("theme=mine version=2\ntypeface=ui family=\"\(name)\" weight=700\n".utf8) : nil })
+  }
+  let chakra = try file("Chakra Petch")
+  let bold = try #require(all.first { $0.familyName == "Chakra Petch" && $0.metrics.weight == 700 })
+  // The system has a Medium too; with the theme's one face, that is all there is.
+  #expect(Fonts(theme: chakra, from: all).face(.ui, 500)?.weight == 500)
+  #expect(Fonts(theme: chakra, own: [bold], from: all).face(.ui, 500)?.weight == 700)
+  #expect(chakra.names(family: "Chakra Petch") && !chakra.names(family: "Noto Sans"))
+  let nobodys = Fonts(theme: try file("Nowhere"), from: all)
+  #expect(nobodys.has(.ui) && nobodys.face(.ui, 500)?.font.familyName == Theme.base.typeface(.ui).family)
+}
+
 @Test func theKitFrameIsDrawnAsRecorded() throws {
   let path = "\(repository)/ui/core/tests/kit-frame.tsv"
   let text = (try? String(contentsOf: URL(filePath: path), encoding: .utf8)) ?? ""

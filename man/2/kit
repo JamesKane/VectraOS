@@ -104,7 +104,7 @@ Each window's fields and text areas cut, copy and paste through the clipboard, t
 An idle window's loop waits with no deadline, so it wakes for nothing; while an action's async handler runs, it waits at most 4 ms at a time and yields to it.
 
 A session with no theme named draws in the one Radharc has in force and follows it: on each change every window is drawn again in the new theme and its faces.
-With no fonts given, its faces are those the theme's typefaces name (theme(6)), chosen from `/lib/fonts` (`installedFonts`: a directory a family, a file a face), which a manifest mounts with `mount /lib/fonts bootfs/lib/fonts`; the desktop's images carry data/fonts there with their licences.
+With no fonts given, its faces are those the theme's typefaces name (theme(6)), chosen from `/lib/fonts` (`installedFonts`: a directory a family, a file a face), which a manifest mounts with `mount /lib/fonts bootfs/lib/fonts`, and from those Radharc serves with the theme (`/svc/windows/theme/fonts`, radharc(4)), which need no mount; the desktop's images carry data/fonts there with their licences.
 
 `KitSample` is board 02's live query, written with Kit, and `render` draws one frame of it, after a few frames of typing, in a window's chrome on the desk, in a theme and its faces.
 KitTests on the host draw it in each shipped theme and compare the drawing's digest (FNV-1a over its pixels) with `ui/kit/tests/kit-sample.tsv`; a drawing that differs is written to `.build/kit-sample/`, and `VX_KIT_RECORD=1` records them anew.
@@ -120,7 +120,7 @@ No Kit app is scriptable: actions are invoked by controls, keys and menus only.
 The accessibility tree is built each frame but not given to Radharc, which has no readers; there are no secure windows.
 Shifted characters come from kbdfs's built-in US map, not from a map loaded into kbdfs.
 Keys don't repeat, and the pointer leaving a window isn't heard, so the control last under it stays hot.
-Every face in `/lib/fonts` is read whole, once, at a session's start, those its theme doesn't name too.
+Every face in `/lib/fonts` is opened, once, at a session's start, those its theme doesn't name too.
 A frame's allocations are not counted on the device.
 Kit's views neither start nor take drags: a Kit app hears none of the SDK's drag events.
 A press on a window's own tab or border leaves its menu open: the focus stays, and the press is Radharc's.

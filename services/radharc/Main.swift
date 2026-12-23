@@ -845,13 +845,13 @@ final class WindowState: @unchecked Sendable {
     themeSince = nil
   }
 
-  func setTheme(_ theme: Theme, generation: UInt64) {
+  func setTheme(_ theme: Theme, generation: UInt64, own: [OpenType.Font]) {
     themeGeneration = generation
     themeSince = latches
     scene.decorations = Decorations(theme)
     guard !faces.isEmpty else { return }
     if drawer == nil { drawer = FrameDrawer(self) }
-    drawer?.use(Painter(theme: theme, fonts: Fonts(theme: theme, from: faces),
+    drawer?.use(Painter(theme: theme, fonts: Fonts(theme: theme, own: own, from: faces),
                         cache: GlyphCache(coverageSize: 512, fieldSize: 64)))
     for w in scene.windows { scene.setChrome(w.id, nil) }
     for ws in windows {
@@ -2342,13 +2342,18 @@ final class ThemeReader: @unchecked Sendable {
   var files: [(NodeTree, TreeNode)] = []
   /// One reading of the themes at a time. (Outermost, before `publishLock`.)
   let readLock = Lock()
+  let ns: Namespace
+  /// The faces that come with the theme in force; `publishLock`'s.
+  let faces: ThemeFaces
 
-  init(state: State, dispatcher: IPCDispatcher, control: ThemeControl) {
+  init(state: State, dispatcher: IPCDispatcher, control: ThemeControl, ns: Namespace) {
+    self.ns = ns
     self.state = state
     self.control = control
     names = Locked(control.names)
     tree = NodeTree(dispatcher: dispatcher)
     readOnly = NodeTree(dispatcher: dispatcher)
+    faces = ThemeFaces(trees: [tree, readOnly])
     events = fill(tree)
     readOnlyEvents = fill(readOnly)
     tree.text("ctl", read: { self.lock.withLock { self.control.refusal.map { $0 + "\n" } ?? "" } },
@@ -2372,7 +2377,7 @@ final class ThemeReader: @unchecked Sendable {
 
   /// The themes in `/lib/theme` and on the volume read again: listed, and
   /// the one in force drawn anew if it changed. Off the state's lock.
-  func reread(_ ns: Namespace) {
+  func reread() {
     readLock.lock()
     defer { readLock.unlock() }
     let now = installedThemes(ns)
@@ -2382,10 +2387,29 @@ final class ThemeReader: @unchecked Sendable {
       let listed = before.count != now.count || !zip(before, now).allSatisfy { same($0.name, $1.name) && $0.text == $1.text }
       return (listed, changed, listed ? control.refusal : nil)
     }
-    guard listed else { return }
-    showInstalled()
+    if listed { showInstalled() }
     if let refusal { print("radharc: theme: \(refusal)") }
-    if changed { publish() }
+    if changed {
+      publish()
+    } else if refreshFaces() {
+      // The same theme, in other faces.
+      lock.withLock { control.renew() }
+      publish()
+    }
+  }
+
+  /// The faces of the theme in force looked for again; whether they are
+  /// others now.
+  func refreshFaces() -> Bool {
+    publishLock.lock()
+    defer { publishLock.unlock() }
+    return lookForFaces()
+  }
+
+  /// The same, under `publishLock`.
+  func lookForFaces() -> Bool {
+    let (theme, chain, contrast) = lock.withLock { (control.theme, control.chain, control.highContrast) }
+    return faces.refresh(theme, chain: chain, highContrast: contrast, ns)
   }
 
   /// A tree's nodes but `ctl`; its `events` node.
@@ -2425,7 +2449,7 @@ final class ThemeReader: @unchecked Sendable {
 
   func command(_ text: String) throws(NodeError) {
     // A theme copied in a moment ago can be loaded.
-    if text.utf8.starts(with: "load ".utf8), let ns = state.lock.withLock({ state.desk.ns }) { reread(ns) }
+    if text.utf8.starts(with: "load ".utf8) { reread() }
     let refused = lock.withLock { () -> String? in
       do throws(ThemeCommandError) {
         _ = try control.command(text)
@@ -2469,10 +2493,11 @@ final class ThemeReader: @unchecked Sendable {
     // their own, and the older theme must not be the last written. (Outermost: nothing else takes it.)
     publishLock.lock()
     defer { publishLock.unlock() }
+    // Its faces first: a program that hears of the theme looks for them.
+    _ = lookForFaces()
     let (theme, wire, line) = lock.withLock { () -> (Theme, [UInt8]?, String) in
       let c = control
       let line = "theme \(c.name) variant \(c.variant ?? "none") generation \(c.generation)"
-      tell(line + "\n")
       return (c.theme, RadharcIPC.ResolvedTheme(c.theme, generation: c.generation).encoded(), line)
     }
     if let wire {
@@ -2494,8 +2519,13 @@ final class ThemeReader: @unchecked Sendable {
     } else {
       print("radharc: theme: the resolved theme is larger than a message")
     }
-    let generation = lock.withLock { control.generation }
-    state.lock.withLock { state.setTheme(theme, generation: generation) }
+    // Told only now: whoever hears of it maps `resolved` at once.
+    let generation = lock.withLock { () -> UInt64 in
+      tell(line + "\n")
+      return control.generation
+    }
+    let own = faces.fonts
+    state.lock.withLock { state.setTheme(theme, generation: generation, own: own) }
     state.wake()
     print("radharc: \(line)")
   }
@@ -2586,17 +2616,15 @@ final class FrameDrawer: @unchecked Sendable {
   }
 }
 
-/// The faces in /lib/fonts (a directory a family, a file a face).
+/// The faces in /lib/fonts (a directory a family, a file a face), mapped.
 func faces(_ ns: Namespace) -> [OpenType.Font] {
   guard let families = try? ns.list("/lib/fonts") else { return [] }
   var out: [OpenType.Font] = []
   for family in families {
     let dir = "/lib/fonts/" + family.name
     // (Bytes compared: tier 0 has no Unicode tables.)
-    for face in (try? ns.list(dir)) ?? []
-    where face.name.utf8.reversed().starts(with: ".ttf".utf8.reversed())
-      || face.name.utf8.reversed().starts(with: ".otf".utf8.reversed()) {
-      if var f = try? ns.open(dir + "/" + face.name), let bytes = try? f.readAll(), let font = try? OpenType.Font(bytes) {
+    for face in (try? ns.list(dir)) ?? [] where isFaceName(face.name) {
+      if let m = try? ns.memory(dir + "/" + face.name, executable: false), let font = mappedFace(m.vmo, size: Int(m.size)) {
         out.append(font)
       }
     }
@@ -2792,7 +2820,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     let themes: ThemeTree
     do throws(Status) {
       let own = try IPCDispatcher()
-      themes = ThemeTree(state: state, dispatcher: own, control: control)
+      themes = ThemeTree(state: state, dispatcher: own, control: control, ns: ns)
       _ = try Thread.spawn {
         do throws(Status) { try own.run() } catch { print("radharc: the theme tree stopped: \(error.rawValue)") }
       }.release()
@@ -2819,7 +2847,8 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     kit.apply(state, ns)
     _ = try? Thread.spawn { runRepeat(state, kit) }.release()
     _ = try? Thread.spawn { followGrants(state, ns, kit) }.release()
-    _ = try? Thread.spawn { followThemes(state, ns) }.release()
+    _ = try? Thread.spawn { if let w = Settings.watchThemes(ns) { followThemes(state, w) } }.release()
+    _ = try? Thread.spawn { if let w = Settings.watchFonts(ns) { followThemes(state, w) } }.release()
     // `prompt`, in the tree of a client granted it: each open asks one
     // question, which a read then waits to hear answered.
     func promptFile(_ tree: NodeTree, client: String, unlocks: Bool) {

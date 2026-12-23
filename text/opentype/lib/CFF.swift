@@ -39,6 +39,16 @@ struct CFF: Sendable {
     var bias: Int { count < 1240 ? 107 : count < 33900 ? 1131 : 32768 }
   }
 
+  /// A DICT's or a charstring's number as an integer: these may be any
+  /// number, or none.
+  static func whole(_ v: Double) throws(FontError) -> Int {
+    guard v.isFinite, abs(v) <= 0x7FFF_FFFF else { throw .malformed("a CFF number past an integer's") }
+    return Int(v)
+  }
+
+  /// The most subroutines and font DICTs read, over a font's private DICTs.
+  static let mostSubrs = 1 << 18, mostDicts = 256
+
   /// A DICT's operators and their operands (escaped operators as 1200 + n).
   static func dict(_ b: Bytes) throws(FontError) -> [(op: Int, operands: [Double])] {
     var out: [(op: Int, operands: [Double])] = []
@@ -124,7 +134,7 @@ struct CFF: Sendable {
       } else if c >= 0x30 && c <= 0x39 {
         let d = Double(c - 0x30)
         if inExponent {
-          exponent = exponent * 10 + Int(c - 0x30)
+          exponent = min(exponent * 10 + Int(c - 0x30), 400)
         } else if inFraction {
           scale /= 10
           mantissa += d * scale
@@ -167,18 +177,18 @@ struct CFF: Sendable {
     }
     guard (operand(1206) ?? 2) == 2 else { throw .malformed("CFF CharstringType isn't 2") }
     guard let charStringsOffset = operand(17) else { throw .malformed("CFF has no CharStrings") }
-    (charStrings, _) = try Index.read(b, Int(charStringsOffset))
+    (charStrings, _) = try Index.read(b, try CFF.whole(charStringsOffset))
     guard charStrings.count >= glyphCount else { throw .malformed("CFF has fewer charstrings than glyphs") }
 
     func readPrivate(_ dictOperands: [(op: Int, operands: [Double])]) throws(FontError) -> Private {
       guard let p = dictOperands.last(where: { $0.op == 18 }), p.operands.count == 2 else {
         return Private(subrs: Index(items: []), defaultWidth: 0, nominalWidth: 0)
       }
-      let size = Int(p.operands[0]), offset = Int(p.operands[1])
+      let size = try CFF.whole(p.operands[0]), offset = try CFF.whole(p.operands[1])
       let dict = try CFF.dict(try b.slice(offset, size, "CFF Private DICT"))
       func value(_ op: Int) -> Double? { dict.last(where: { $0.op == op })?.operands.first }
       var subrs = Index(items: [])
-      if let s = value(19) { (subrs, _) = try Index.read(b, offset + Int(s)) }
+      if let s = value(19) { (subrs, _) = try Index.read(b, offset + (try CFF.whole(s))) }
       return Private(subrs: subrs, defaultWidth: value(20) ?? 0, nominalWidth: value(21) ?? 0)
     }
 
@@ -186,12 +196,19 @@ struct CFF: Sendable {
       guard let fdArrayOffset = operand(1236), let fdSelectOffset = operand(1237) else {
         throw .malformed("a CID CFF without FDArray or FDSelect")
       }
-      let (fdArray, _) = try Index.read(b, Int(fdArrayOffset))
+      let (fdArray, _) = try Index.read(b, try CFF.whole(fdArrayOffset))
+      guard fdArray.count <= CFF.mostDicts else { throw .malformed("a CFF FDArray of more than \(CFF.mostDicts)") }
       var privates: [Private] = []
-      for fd in fdArray.items { privates.append(try readPrivate(try CFF.dict(fd))) }
+      var subrs = 0
+      for fd in fdArray.items {
+        let p = try readPrivate(try CFF.dict(fd))
+        subrs += p.subrs.count
+        guard subrs <= CFF.mostSubrs else { throw .malformed("too many CFF subroutines") }
+        privates.append(p)
+      }
       self.privates = privates
       // FDSelect: format 0 (a byte a glyph) or 3 (ranges).
-      let s = Int(fdSelectOffset)
+      let s = try CFF.whole(fdSelectOffset)
       var select = [UInt8](repeating: 0, count: glyphCount)
       switch try b.u8(s) {
       case 0:
@@ -201,7 +218,8 @@ struct CFF: Sendable {
         for r in 0..<ranges {
           let first = Int(try b.u16(s + 3 + 3 * r)), fd = try b.u8(s + 5 + 3 * r)
           let next = Int(try b.u16(s + 6 + 3 * r))
-          for g in first..<min(next, glyphCount) where g >= 0 { select[g] = fd }
+          guard first <= next else { throw .malformed("CFF FDSelect's ranges go backwards") }
+          for g in first..<max(first, min(next, glyphCount)) { select[g] = fd }
         }
       default:
         throw .malformed("CFF FDSelect's format")
@@ -247,6 +265,11 @@ struct Charstring {
   /// Whether the width (an extra first operand) has been looked for.
   var widthSeen = false
   var ended = false
+  /// The operands and operators left to it: a call may be made in a
+  /// subroutine that is called, ten deep.
+  var effort = 1 << 17
+  /// The most operands kept: ten times what the format allows.
+  static let mostOperands = 480
   var transient = [Double](repeating: 0, count: 32)
 
   init(globalSubrs: CFF.Index, localSubrs: CFF.Index) {
@@ -302,6 +325,8 @@ struct Charstring {
     guard depth < 11 else { throw .malformed("charstring subroutines nested too deep") }
     var i = 0
     while i < program.count && !ended {
+      effort -= 1
+      guard effort >= 0, stack.count <= Charstring.mostOperands else { throw .malformed("a charstring that goes on too long") }
       let b0 = Int(try program.u8(i))
       i += 1
       switch b0 {
@@ -422,7 +447,7 @@ struct Charstring {
       case 10, 29:  // callsubr, callgsubr
         guard let n = stack.popLast() else { throw .malformed("a call with no subroutine") }
         let subrs = b0 == 10 ? localSubrs : globalSubrs
-        let index = Int(n) + subrs.bias
+        let index = try CFF.whole(n) + subrs.bias
         guard index >= 0, index < subrs.count else { throw .malformed("a subroutine past the INDEX") }
         try run(subrs.items[index], depth: depth + 1)
       case 11:  // return
@@ -496,10 +521,10 @@ struct Charstring {
     case 15: let b = try pop(), a = try pop(); stack.append(a == b ? 1 : 0)  // eq
     case 18: _ = try pop()  // drop
     case 20:  // put
-      let index = Int(try pop()), v = try pop()
+      let index = try CFF.whole(try pop()), v = try pop()
       if index >= 0 && index < transient.count { transient[index] = v }
     case 21:  // get
-      let index = Int(try pop())
+      let index = try CFF.whole(try pop())
       stack.append(index >= 0 && index < transient.count ? transient[index] : 0)
     case 22:  // ifelse
       let v2 = try pop(), v1 = try pop(), s2 = try pop(), s1 = try pop()
@@ -510,11 +535,11 @@ struct Charstring {
     case 27: let a = try pop(); stack.append(a); stack.append(a)  // dup
     case 28: let b = try pop(), a = try pop(); stack.append(b); stack.append(a)  // exch
     case 29:  // index
-      let n = Int(try pop())
+      let n = try CFF.whole(try pop())
       let at = stack.count - 1 - max(0, n)
       stack.append(at >= 0 ? stack[at] : 0)
     case 30:  // roll
-      let j = Int(try pop()), n = Int(try pop())
+      let j = try CFF.whole(try pop()), n = try CFF.whole(try pop())
       guard n > 0, n <= stack.count else { break }
       var top = Array(stack.suffix(n))
       let shift = ((j % n) + n) % n

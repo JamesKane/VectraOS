@@ -1,4 +1,4 @@
-# D223. Theme packages: whose machine it is can change all of its look, by copying one thing (2026-12-23, the owner requires packages; the design proposed; extends D91, D108, D222; takes up D133)
+# D223. Theme packages: whose machine it is can change all of its look, by copying one thing (2026-12-23, accepted by the owner; extends D91, D108, D222; takes up D133)
 
 The interface research asks for theme packages (H-15.20). The first
 reading of it here put them off, and the owner overruled that: packages
@@ -66,25 +66,49 @@ D133 had the user's folder in a union at `/lib/theme`. It is read at its
 own path on the volume instead, because a union is made when Radharc
 starts, and the folder may not be there yet.
 
+## Fonts
+
+- **Radharc serves a theme's faces, beside the theme.** The faces of the
+  theme in force are files of memory in the theme tree's `fonts/`, which
+  every program with a window can read already. D133 had a union mounted
+  in each manifest instead. That would have given the volume's folder to
+  About and Guide, which are confined from it, and could name one folder
+  but not the package's, which changes with the theme.
+- **Where they come from:** the package's `fonts/`, then those of the
+  themes it inherits from, then the user's own in `/data/lib/fonts`. Only
+  families the theme names are served. A family found there is the
+  theme's, whatever the image has by that name, and one found nowhere is
+  the base theme's.
+- **They can't change under a reader.** Radharc copies a face into memory
+  of its own, and every program maps that, so a face is in memory once.
+  The image's faces are mapped too, no longer read whole by each program.
+- **High contrast draws in the image's faces alone.** A face may have
+  blank letters, and high contrast has to be the way back.
+- **A face is hostile until read.** Limits: 16 MiB a face, 32 MiB together,
+  128 files. The parser, shaper and glyph cache were gone over for it:
+  numbers that no integer holds, glyph numbers that overflow, glyphs made
+  of glyphs without end, lookups that run lookups, and glyphs of any size
+  are refused or bounded. Crafted faces test each, and damaged ones the
+  whole path.
+
 ## Next, in order
 
-1. **Fonts,** as D133 has them: mapped when first needed, with malformed
-   faces refused. Without this a package can name only our faces.
-2. **Backdrop, icons and symbols.** The desk's picture needs an image
+1. **Backdrop, icons and symbols.** The desk's picture needs an image
    reader within bounds.
-3. **The one file:** open it to install it, and Save as theme to make one
+2. **The one file:** open it to install it, and Save as theme to make one
    from what is on the screen (theming.md §13.4). A theme is tried with
    Use and kept with Save (`docs/design/hig.md`).
-4. **Pointers and sounds.** The system has no sounds of its own yet.
-5. **Palettes** from base16, Catppuccin and iTerm2, made into packages by
+3. **Pointers and sounds.** The system has no sounds of its own yet.
+4. **Palettes** from base16, Catppuccin and iTerm2, made into packages by
    a host tool.
-6. **The boot picture.** The loader draws it, before there is a volume, so
+5. **The boot picture.** The loader draws it, before there is a volume, so
    it has to be put where the loader reads.
 
 ## Costs
 
 - A theme on the volume is read by Radharc, which is trusted with the
   whole screen. A theme file is at most 256 KiB, and its parser is the one
-  that shipped themes already use. It has not been fuzzed, and should be
-  before packages are passed around.
+  that shipped themes already use. The theme file's parser has not been
+  tested with damaged files as the faces' has, and should be before
+  packages are passed around.
 - An owner can make a screen they can't read. High contrast undoes it.

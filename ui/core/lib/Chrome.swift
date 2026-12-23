@@ -63,14 +63,17 @@ public struct Fonts: Sendable {
   /// role, the faces of its family (the family's own name, or the family's
   /// name with a width after it: "Archivo SemiCondensed") at the width
   /// nearest the typeface's, every weight of them. A role whose family
-  /// isn't among them has no face of its own and falls back (`stack`).
-  public init(theme: Theme, from candidates: [Font]) {
+  /// isn't among them has the base theme's, or falls back (`stack`).
+  /// `own` are the faces that came with the theme: a family in them is
+  /// theirs, whatever `candidates` has by that name.
+  public init(theme: Theme, own: [Font] = [], from candidates: [Font]) {
     for role in [FontRole.display, .body, .mono, .ui] {
-      let t = theme.typeface(role)
-      let named = Array((t.family + " ").utf8)
-      let family = candidates.filter { f in
-        guard let name = f.familyName else { return false }
-        return name.utf8.elementsEqual(t.family.utf8) || name.utf8.starts(with: named)
+      var t = theme.typeface(role)
+      var family = Fonts.faces(of: t, own)
+      if family.isEmpty { family = Fonts.faces(of: t, candidates) }
+      if family.isEmpty {
+        t = Theme.base.typeface(role)
+        family = Fonts.faces(of: t, candidates)
       }
       var width: Int? = nil
       for f in family where width.map({ abs(f.metrics.width - t.width) < abs($0 - t.width) }) ?? true {
@@ -78,6 +81,10 @@ public struct Fonts: Sendable {
       }
       for f in family where f.metrics.width == width { add(f, role: role, weight: f.metrics.weight) }
     }
+  }
+
+  static func faces(of t: Typeface, _ fonts: [Font]) -> [Font] {
+    fonts.filter { f in f.familyName.map { t.isFamily($0) } ?? false }
   }
 
   /// Whether `role` has a face of its own.

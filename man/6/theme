@@ -11,6 +11,8 @@ keys theme look colour color role part knob variant layer high contrast typeface
 /lib/theme/NAME
 /data/lib/theme/NAME
 /data/lib/theme/NAME/theme
+/data/lib/theme/NAME/fonts/FACE.ttf
+/data/lib/fonts/FACE.ttf
 ```
 
 # DESCRIPTION
@@ -148,6 +150,13 @@ No theme reaches the trusted prompt: radharc(4) draws it in colours of its own, 
   The user's themes: a theme file, or a package, a directory whose `theme` is the file.
   Copying one there installs it, under the name `theme=` gives, and removing it is all there is to do to be rid of it; one with a shipped theme's name is used in its place.
   A file is 256 KiB at most.
+: `/data/lib/theme/NAME/fonts/`
+  A package's faces: OpenType files ending in `.ttf` or `.otf`, there or in a directory a family.
+  A typeface's family is looked for in the package, then in those of the themes it inherits from, in `/data/lib/fonts`, and in `/lib/fonts`; one found in none is the base theme's.
+  A face is 16 MiB at most, and a theme's together 32 MiB; one that is larger, isn't a face, or has no size text could be set in is left out, and radharc(4) says so in the log.
+  High contrast is drawn in the faces of `/lib/fonts` alone.
+: `/data/lib/fonts/`
+  The user's own faces, laid out the same way, for any theme to name.
 : `ui/theme/themes/`
   The shipped themes, in the tree: Platinum Indigo, the default; Graphite, Nocturne, Workstation and Cassette, which inherit it; and Neon Tab.
 
@@ -157,8 +166,8 @@ ndb(6), themes(2), vx-theme(1), radharc(4)
 
 # BUGS
 
-Only a package's `theme` is read: faces, icons and pictures put beside it are not used yet, so a theme names faces of `/lib/fonts`.
-A change to the file inside a package may not be seen until the theme is loaded again or a file is added to or removed from `/data/lib/theme`.
+Of a package, `theme` and `fonts` are read: icons and pictures put beside them are not used yet.
+A change inside a package, to its theme or its faces, may not be seen until the theme is loaded again or a file is added to or removed from `/data/lib/theme`.
 A role can't yet give an HDR peak in nits for an HDR output.
 The light is always from the top left: there is no `light.angle` yet. A gradient has two colours, not more. Radharc's own decorations are drawn flat.
 The check doesn't yet draw the kit frame at each scale or measure the theme's composition cost.

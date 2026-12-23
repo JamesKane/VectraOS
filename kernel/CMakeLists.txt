@@ -458,7 +458,7 @@ croi_user_program(${_mouse} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/mou
 set(_radharc ${CMAKE_CURRENT_BINARY_DIR}/radharc.elf)
 croi_user_program(${_radharc} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/radharc/Main.swift
   ${PROJECT_SOURCE_DIR}/services/radharc/Desk.swift ${PROJECT_SOURCE_DIR}/services/radharc/Display.swift
-  ${PROJECT_SOURCE_DIR}/services/radharc/Capture.swift
+  ${PROJECT_SOURCE_DIR}/services/radharc/Capture.swift ${PROJECT_SOURCE_DIR}/services/radharc/Faces.swift
   INCLUDES ${PROJECT_SOURCE_DIR}/graphics/vulkan/c/include ${PROJECT_SOURCE_DIR}/graphics/venus/c/include)
 # bin/tls-test (D190): the TLS 1.3 client against openssl s_server on the
 # host, the roots and the other root it is told to distrust in lib/tls (boot-tls).

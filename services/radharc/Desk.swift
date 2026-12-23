@@ -470,7 +470,7 @@ func settleTheme(_ state: State, _ ns: Namespace) {
   if case .bool(true)? = app.first(where: { same($0.name, Settings.highContrast.name) })?.value { contrast = true }
   let accent = string(app, Settings.accent.name) ?? "theme"
   // One installed since is there to be chosen.
-  themes.reread(ns)
+  themes.reread()
   themes.settle(theme: theme, highContrast: contrast, knobs: same(accent, "theme") ? [] : [("accent", "accent." + accent)])
 }
 
@@ -707,10 +707,11 @@ func gated(_ tree: NodeTree, _ service: String, client: String, _ ns: Namespace,
   }
 }
 
-/// Follows the user's themes: one copied in, written or removed is read
-/// again by the desk's worker, on the way to settling the theme.
-func followThemes(_ state: State, _ ns: Namespace) {
-  guard var watch = Settings.watchThemes(ns) else { return }
+/// Follows the user's themes, or their faces: one copied in, written or
+/// removed is read again by the desk's worker, on the way to settling the
+/// theme.
+func followThemes(_ state: State, _ watch: consuming NodeIPC.NodeClient) {
+  var watch = watch
   while let e = try? watch.nextEvent() {
     guard case .changed = e else { continue }
     state.lock.withLock { state.desk.ask(.theme) }

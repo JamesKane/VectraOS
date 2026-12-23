@@ -49,7 +49,7 @@ struct Clipboard {
 
 struct Fonts {
   init()
-  init(theme: Theme, from candidates: [Font])
+  init(theme: Theme, own: [Font] = [], from candidates: [Font])
   mutating func add(_ font: Font, role: FontRole, weight: Int)
   func has(_ role: FontRole) -> Bool
 }
@@ -103,6 +103,7 @@ Every blend is in linear light (light(2)): a shape's edge, border and glow, glyp
 
 A Painter sets text in `Fonts`, faces by role (`display`, `body`, `mono`, `ui`) and weight, the nearest weight answering; a character the role's face lacks is looked for in the others.
 `Fonts(theme:from:)` takes the faces the theme's typefaces name from those given: for each role, the faces of its family (its name, or its name and a width, as "Archivo SemiCondensed" is Archivo's) at the width nearest the typeface's, every weight of them; `has` says whether a role found one.
+A family found in `own`, the faces that came with the theme, is theirs alone, and a role whose family isn't found has the base theme's.
 Kit's programs choose this way from `/lib/fonts` (kit(2)), and UICore's tests check that the faces chosen from data/fonts draw each shipped theme's kit frame as recorded.
 
 Icons are vectors from the storyboard's sheet (iconsgen(1)), drawn at their size in an edge and an emblem colour over the desk.

@@ -121,6 +121,12 @@ public struct Typeface: Equatable, Sendable {
     self.width = width
   }
 
+  /// Whether a face of `name` is of this family: its own name, or its name
+  /// and a width ("Archivo SemiCondensed" is Archivo's).
+  public func isFamily(_ name: String) -> Bool {
+    name.utf8.elementsEqual(family.utf8) || !family.isEmpty && name.utf8.starts(with: (family + " ").utf8)
+  }
+
   public static func == (a: Typeface, b: Typeface) -> Bool {
     a.family.utf8.elementsEqual(b.family.utf8) && a.weight == b.weight && a.width == b.width
   }
