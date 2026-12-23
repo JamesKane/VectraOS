@@ -1,0 +1,3 @@
+# The rest of drivers/test/mmio-rng's record in the platform image: files of the image's, one it has and one it lacks.
+firmware test/mmio-rng.bin
+firmware test/absent.bin

@@ -1,6 +1,7 @@
 # The device manager and what it runs (devmgr(8)): its program, the drivers in the system's form (cmake/CroiUser.cmake), the keyboard and mouse
 # services their input goes to, and etc/drivers, every driver.manifest whose program is in the image. Included by both arches' files before the
 # base bootfs, whose entries it adds to: ATHANOR_DEVICE_ENTRIES in any variant with hardware, ATHANOR_DEVICE_FILES for its DEPENDS.
+# (The drivers still without a build here, and how Croi's made them: docs/unported.md.)
 include(${PROJECT_SOURCE_DIR}/cmake/CroiUser.cmake)
 croi_user_floor()
 croi_user_sys()
@@ -12,7 +13,7 @@ file(GLOB _virtio_input CONFIGURE_DEPENDS ${_repo}/drivers/input/virtio-input/li
 file(GLOB _virtio_console CONFIGURE_DEPENDS ${_repo}/drivers/serial/virtio-console/lib/*.swift)
 file(GLOB _virtio_net CONFIGURE_DEPENDS ${_repo}/drivers/net/virtio-net/lib/*.swift)
 file(GLOB _rge CONFIGURE_DEPENDS ${_repo}/drivers/net/rge/lib/*.swift)
-croi_user_program(${_programs}/devmgr PIE SYS IPC SWIFT ${_repo}/drivers/devmgr/Main.swift ${_repo}/drivers/devmgr/Power.swift)
+croi_user_program(${_programs}/devmgr PIE SYS IPC SWIFT ${_repo}/drivers/devmgr/Main.swift ${_repo}/drivers/devmgr/Power.swift ${_repo}/drivers/devmgr/Stopping.swift ${_repo}/drivers/devmgr/FirmwareFiles.swift)
 croi_user_program(${_programs}/virtio-blk PIE SYS IPC SWIFT ${_repo}/drivers/block/virtio-blk/Main.swift ${_virtio_blk})
 croi_user_program(${_programs}/nvme PIE SYS IPC SWIFT ${_repo}/drivers/block/nvme/Main.swift ${_repo}/drivers/block/nvme/Scratch.swift ${_nvme})
 croi_user_program(${_programs}/virtio-input PIE SYS IPC SWIFT ${_repo}/drivers/input/virtio-input/Main.swift ${_virtio_input})
@@ -24,8 +25,8 @@ file(GLOB _hda CONFIGURE_DEPENDS ${_repo}/drivers/audio/hda/lib/*.swift)
 croi_user_program(${_programs}/virtio-snd PIE SYS IPC SWIFT ${_repo}/drivers/audio/virtio-snd/Main.swift ${_virtio_snd})
 croi_user_program(${_programs}/hda PIE SYS IPC SWIFT ${_repo}/drivers/audio/hda/Main.swift ${_hda})
 croi_user_program(${_programs}/virtio-gpu PIE SYS IPC SWIFT ${_repo}/drivers/display/virtio-gpu/Main.swift ${_repo}/drivers/display/virtio-gpu/Context3D.swift)
-# The CIX Sky1's: its SCMI agent, and what resets and clocks its devices.
-foreach(_d power/scmi clock/sky1-reset clock/sky1-audss)
+# SD host controllers; and the CIX Sky1's: its SCMI agent, and what resets and clocks its devices.
+foreach(_d block/sdhci power/scmi clock/sky1-reset clock/sky1-audss)
   get_filename_component(_n ${_d} NAME)
   file(GLOB _lib CONFIGURE_DEPENDS ${_repo}/drivers/${_d}/lib/*.swift)
   croi_user_program(${_programs}/${_n} PIE SYS IPC SWIFT ${_repo}/drivers/${_d}/Main.swift ${_lib})
@@ -34,7 +35,7 @@ croi_user_program(${_programs}/kbdfs PIE SYS IPC SWIFT ${_repo}/services/kbdfs/M
 croi_user_program(${_programs}/power PIE SYS IPC SWIFT ${_repo}/services/power/Main.swift ${_repo}/services/power/lib/Power.swift)
 croi_user_program(${_programs}/mouse PIE SYS IPC SWIFT ${_repo}/services/mouse/Main.swift)
 
-set(_records block/virtio-blk block/nvme input/virtio-input serial/virtio-console net/virtio-net net/rge audio/virtio-snd audio/hda display/virtio-gpu power/scmi clock/sky1-reset clock/sky1-audss)
+set(_records block/virtio-blk block/nvme block/sdhci input/virtio-input serial/virtio-console net/virtio-net net/rge audio/virtio-snd audio/hda display/virtio-gpu power/scmi clock/sky1-reset clock/sky1-audss)
 set(_drivers_index ${CMAKE_BINARY_DIR}/athanor-drivers)
 set(_record_files)
 foreach(_r ${_records})
@@ -49,7 +50,7 @@ set(ATHANOR_DEVICE_ENTRIES etc/drivers=${_drivers_index} etc/manifests/devmgr.ma
     etc/manifests/kbdfs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/kbdfs etc/manifests/mouse.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/mouse
     etc/manifests/power.manifest=${_repo}/services/power/power.manifest)
 set(ATHANOR_DEVICE_FILES ${_drivers_index})
-foreach(_p devmgr virtio-blk nvme virtio-input virtio-console virtio-net rge virtio-snd hda virtio-gpu scmi sky1-reset sky1-audss kbdfs mouse power)
+foreach(_p devmgr virtio-blk nvme sdhci virtio-input virtio-console virtio-net rge virtio-snd hda virtio-gpu scmi sky1-reset sky1-audss kbdfs mouse power)
   list(APPEND ATHANOR_DEVICE_ENTRIES bin/${_p}=${_programs}/${_p})
   list(APPEND ATHANOR_DEVICE_FILES ${_programs}/${_p})
 endforeach()

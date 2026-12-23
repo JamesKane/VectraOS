@@ -24,6 +24,23 @@ var ownEpoch: UInt64 { td_startup_peek(HandleType.info(HandleType.epoch)) }
 /// Ends the program: the exit handlers, then stdout written out.
 func endProgram(_ code: UInt64) -> Never { td_exit(Int64(bitPattern: code)) }
 
+/// Ends a program that failed: `line` to its standard error, else its
+/// output, else, with neither, the log; `why` is its status (exits(3)), its
+/// code 1.
+func failProgram(_ why: String, _ line: String) -> Never {
+    var text = line
+    if unsafe td_stdio_has(2, nil) || td_stdio_has(1, nil) {
+        _ = unsafe text.withUTF8 { unsafe td_stderr_write($0.baseAddress!, $0.count) }
+    } else {
+        Log.write(line)
+    }
+    // A text that is empty or a number would be read as a code.
+    var words = false
+    for b in why.utf8 where b < 0x30 || b > 0x39 { words = true }
+    guard words else { endProgram(1) }
+    unsafe why.withCString { unsafe td_exits($0) }
+}
+
 /// The lowest severity it writes: LOG's, which the floor read.
 var logLevel: UInt8 {
     get { td_log_level() }

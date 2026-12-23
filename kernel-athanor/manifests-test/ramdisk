@@ -1,0 +1,6 @@
+# A disk of 1 MiB in memory (ramdisk(4)).
+service ramdisk
+program ramdisk
+arg 1M
+export
+restart always

@@ -7,6 +7,7 @@ croi_user_module(KitSample UNMARKED SWIFT ui/kit/sample)
 croi_user_program(${_programs}/chords PIE SYS IPC SWIFT ${_repo}/shell/chords/Main.swift ${_repo}/shell/chords/lib/ChordMap.swift)
 croi_user_program(${_programs}/master-stack PIE SYS IPC SWIFT ${_repo}/shell/layouts/master-stack/Main.swift
   ${_repo}/shell/layouts/master-stack/lib/MasterStack.swift)
+croi_user_program(${_programs}/drive PIE SYS IPC SWIFT ${_repo}/shell/drive/Main.swift ${_repo}/shell/drive/lib/Script.swift ${_repo}/shell/drive/lib/Png.swift)
 croi_user_program(${_programs}/minimal PIE SYS IPC SWIFT ${_repo}/sdk/examples/minimal/Main.swift)
 # The base image's services, without its own tests and the programs they start.
 set(_desktop_base ${ATHANOR_BOOTFS_ENTRIES})
@@ -14,20 +15,20 @@ list(FILTER _desktop_base EXCLUDE REGEX "^etc/manifests/(desktop-test|base-test|
 # The plumber with the volume, for its isfile and isdir.
 list(TRANSFORM _desktop_base REPLACE "^etc/manifests/plumber\\.manifest=.*" "etc/manifests/plumber.manifest=${_t}/plumber")
 
-#   athanor_desktop_suite(NAME SOURCE [SECONDS n] [PROGRAMS p...] [MANIFESTS name[=file]...] [ENTRIES entry...])
+#   athanor_desktop_suite(NAME SOURCE [SECONDS n] [PROGRAMS p...] [MANIFESTS name[=file]...] [ENTRIES entry...] [FILES made...])
 # Builds the suite bin/NAME-test from SOURCE and its image, and adds the test athanor-uefi-boot-NAME: the suite passes every check. PROGRAMS are
 # bin/ entries beside the base's; MANIFESTS are files of manifests-test, NAME-test's added; LINES are patterns the console must also show.
 # SECONDS caps the boot, and measures nothing. SOUND and GPU: a sound device and a virtio GPU
 # (check-boot-uefi.sh's ATHANOR_SOUND and ATHANOR_GPU).
 function(athanor_desktop_suite name source)
-  cmake_parse_arguments(D "" "SECONDS;SOUND;GPU" "PROGRAMS;MANIFESTS;ENTRIES;LINES" ${ARGN})
+  cmake_parse_arguments(D "" "SECONDS;SOUND;GPU" "PROGRAMS;MANIFESTS;ENTRIES;FILES;LINES" ${ARGN})
   if(NOT D_SECONDS)
     set(D_SECONDS 180)
   endif()
   set(program ${_programs}/${name}-test)
   croi_user_program(${program} PIE SYS IPC UNMARKED SWIFT ${_repo}/${source} ${_report})
   set(entries ${_desktop_base} bin/${name}-test=${program} ${D_ENTRIES})
-  set(files ${program})
+  set(files ${program} ${D_FILES})
   foreach(p ${D_PROGRAMS})
     list(APPEND entries bin/${p}=${_programs}/${p})
     list(APPEND files ${_programs}/${p})
@@ -48,8 +49,8 @@ function(athanor_desktop_suite name source)
   endif()
 endfunction()
 
-athanor_desktop_suite(workspaces shell/layouts/tests/native/Main.swift PROGRAMS chords master-stack
-  MANIFESTS chords master-stack master-stack-next)
+athanor_desktop_suite(workspaces shell/layouts/tests/native/Main.swift PROGRAMS chords master-stack drive
+  MANIFESTS chords master-stack master-stack-next drive LINES "^drive: on workspace 2$" "^drive: done, 9 steps in [0-9]+ ms$")
 athanor_desktop_suite(terminal shell/terminal/tests/native/Main.swift PROGRAMS crash-victim net cs dns factotum
   MANIFESTS net cs dns factotum=factotum-lock
   ENTRIES etc/manifests/terminal.manifest=${_repo}/shell/terminal/terminal.manifest lib/factotum/keys=${_repo}/services/factotum/keys
@@ -72,7 +73,15 @@ foreach(_page ${_pages})
   file(RELATIVE_PATH _name ${_repo}/man ${_page})
   list(APPEND _man_entries lib/man/${_name}=${_page})
 endforeach()
-athanor_desktop_suite(guide shell/guide/tests/native/Main.swift MANIFESTS guide ENTRIES ${_man_entries})
+# Their index, which man(1), lookman(1) and sig(1) read.
+set(_man_index ${CMAKE_BINARY_DIR}/athanor-man-index)
+add_custom_command(OUTPUT ${_man_index}
+  COMMAND ${VX} man --index ${_man_index}
+  WORKING_DIRECTORY ${_repo}
+  DEPENDS ${_pages} vx ${VX}
+  COMMENT "Indexing the manual")
+list(APPEND _man_entries lib/man/index=${_man_index})
+athanor_desktop_suite(guide shell/guide/tests/native/Main.swift MANIFESTS guide ENTRIES ${_man_entries} FILES ${_man_index})
 set(_icon_entries)
 file(GLOB _icons CONFIGURE_DEPENDS ${_repo}/ui/icons/files/*.icon)
 foreach(_icon ${_icons})

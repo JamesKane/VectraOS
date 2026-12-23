@@ -594,7 +594,7 @@ function(croi_user_sys)
   croi_user_module(Ld UNPORTED SWIFT system/ld/native)
   # Drivers: the driver host and the bus manager's PCI (D74), virtio, and the device classes.
   croi_user_module(DriverHost UNMARKED SWIFT drivers/host/Device.swift drivers/host/DMA.swift drivers/host/DMAMemory.swift drivers/host/Granted.swift
-                   drivers/host/PCI.swift drivers/host/Registers.swift)
+                   drivers/host/PCI.swift drivers/host/Providers.swift drivers/host/Registers.swift drivers/host/HostShutdown.swift drivers/host/Notice.swift)
   croi_user_module(DevMgrPCI UNMARKED SWIFT drivers/devmgr/pci/PCI.swift drivers/devmgr/pci/Ecam.swift drivers/devmgr/pci/BusManager.swift
                    drivers/devmgr/pci/RootLease.swift)
   # What the launcher serves and keeps itself: /proc and crash records (on the volume, by the fs service's protocols).

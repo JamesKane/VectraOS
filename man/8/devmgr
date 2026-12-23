@@ -1,6 +1,6 @@
 page devmgr 8
 summary the device manager, which finds devices and runs their drivers
-src drivers/devmgr/Main.swift drivers/devmgr/lib/Index.swift drivers/devmgr/lib/Schedule.swift drivers/devmgr/lib/Routing.swift drivers/devmgr/lib/Firmware.swift drivers/devmgr/lib/Devices.swift drivers/devmgr/lib/Performance.swift drivers/devmgr/native/Machine.swift drivers/devmgr/pci/BusManager.swift drivers/devmgr/pci/RootLease.swift drivers/devmgr/pci/PCI.swift drivers/devmgr/pci/Ecam.swift drivers/bus/acpi/lib/Properties.swift kernel-athanor/manifests/devmgr
+src drivers/devmgr/Main.swift drivers/devmgr/lib/Index.swift drivers/devmgr/lib/Schedule.swift drivers/devmgr/lib/Routing.swift drivers/devmgr/lib/Firmware.swift drivers/devmgr/lib/Devices.swift drivers/devmgr/lib/Performance.swift drivers/devmgr/native/Machine.swift drivers/devmgr/pci/BusManager.swift drivers/devmgr/pci/RootLease.swift drivers/devmgr/pci/PCI.swift drivers/devmgr/pci/Ecam.swift drivers/bus/acpi/lib/Properties.swift kernel-athanor/manifests/devmgr drivers/devmgr/Stopping.swift drivers/devmgr/FirmwareFiles.swift drivers/devmgr/lib/Quiesce.swift
 keys devices drivers pci acpi dma bind host status lease root quiesce framebuffer serial disk network numbers
 
 # DESCRIPTION
@@ -44,8 +44,14 @@ A driver's device takes a name by its driver's record, numbered from 0 in the or
 
 ## Shutting down
 
-Writing `quiesce` to `ctl` ends every driver, turns off the bus mastering of every function but a bridge's, and answers when that is done; devmgr binds no more.
-The launcher writes it before it stops the services to reboot, power off or start another kernel (its manifest's `shutdown`).
+Writing `quiesce` to `ctl` stops every device, and answers when that is done; devmgr binds no more:
+
+- Every driver is told to stop its device, all at once, and they have two seconds together. A driver runs the steps it has added for that (pci(3)), answers and exits; one that hasn't answered by then is named (`<service> didn't stop its device in time: passed over`). Then each is ended, whether it answered or not.
+- The bus mastering of every PCI function but a bridge's goes off.
+- Each platform device devmgr has turned on (`power`) and that has resets is reset, as when its driver dies.
+- The drivers those resets go through, the SCMI agent's and the clock and reset controllers', are told, waited for half a second and ended last.
+
+The launcher writes it before it stops the services to reboot, to power off, at a critical temperature too (power(8)), or to start another kernel (its manifest's `shutdown`).
 The traps those need of the firmware are the launcher's own, made before it gave the root lease away, so the machine still reboots and powers off where devmgr has died; only `warmboot` is refused then, since a device might still write to the memory of the next kernel.
 
 # FILES
@@ -54,6 +60,7 @@ Its tree, `devmgr` in a manifest's `mount`:
 
 : `status`
   A line for each device: its name, its ids, its class, the driver service, its state, `dma` and where its DMA goes, such as `pci-00:03.0 1af4:1042 01.00.00 virtio-blk-00:03.0 running dma passthrough: no IOMMU covers it`.
+  A PCI driver whose record has `dma-bits` (driver(6)) has where its Stream's reach ends after that: `, below 0x80000000`.
   An ACPI device's says what its Stream reaches (driver(6), `dma-window`): `0xd0c00000+0x200000 at 0x40c00000`, the physical memory and where the device has it; `all of memory: own MMU, nothing confines it`; or `none: its record gives no reach`.
   It ends `, <n> ended hosts' memory kept` while the device may still write what hosts of it that ended had given it.
   The ids are the PCI vendor and device in hexadecimal, or the ACPI hardware id or `-`; the class is the PCI class, subclass and programming interface, or `-`; the driver service is `-` where there is none.
@@ -73,7 +80,7 @@ Its tree, `devmgr` in a manifest's `mount`:
   A line for each device whose driver's record says `power-up graph` (driver(6)), which devmgr turns on before its host starts: its state (`on`, `off`, `failed` or `stuck`), its last transition and how long it took, and the step that failed.
 : `ctl`
   Takes `quiesce`, and `power <device> off` and `power <device> on` for a device of `power`, named by its service or its ACPI path.
-  `off` ends the driver, pulses the device's resets if it has any, and then undoes what turned it on, last first; the device is `stuck` where a step isn't confirmed.
+  `off` tells the driver to stop its device, ends it, pulses the device's resets if it has any, and then undoes what turned it on, last first; the device is `stuck` where a step isn't confirmed.
   `on` turns the device on again and starts its driver.
   The write returns once that has begun, and `power` says how it went; one is done at a time, and another asked meanwhile is refused.
 : `framebuffer/info`, `framebuffer/window`
@@ -97,7 +104,8 @@ Failures of firmware's ACPI code are warnings, a line each.
 
 # BUGS
 
-Nothing turns a device off again.
+A panic stops no device: the machine resets, if it does, with every device as it was, and one with a program of its own that the reset doesn't reach may write on into the next system's memory. So does a reset by the board's watchdog, and a reboot after devmgr has died.
+A driver that crashes, or that `hosts/ctl` restarts, isn't told to stop its device first.
 A platform device that has no reset in the firmware's tables keeps an ended host's memory until its next host is ready: one that never is keeps it until the machine restarts.
 A devicetree is not read, so a machine's devices that only one describes are not found.
 No IOMMU is used: a device with DMA can reach all of memory.

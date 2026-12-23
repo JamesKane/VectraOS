@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Boots the cpu image with a test's keys and is the terminal of its cpu server (cpu(8)), over TCP: `vx cpu` and `vx remote boot` from this machine.
-# In order, each once the last is done: sessions two at a time, each pair open together; a build pushed to /dev/bin runs in place of the boot image's once its service is restarted; a session dials
-# out through its terminal's /net; `net` restarted under the server comes back, and the server answers after it; `vx remote boot` hands the node to
+# In order, each once the last is done: sessions two at a time, each pair open together; each service's files are those its manual page names; the
+# manual, the scripts of /bin and rc's builtins as a session has them; a build pushed to /dev/bin runs in place of the boot image's once its service
+# is restarted; a session dials out through its terminal's /net; `net` restarted under the server comes back, and the server answers after it; `vx remote boot` hands the node to
 # this image's kernel and bootfs with another command line, and the new boot's server answers with the node's key and its volume. The guest then
 # reboots, and QEMU must end by itself. Every wait is for something the guest says or answers, under the boot's one limit.
 #   check-cpu.sh ESP-DIR EDK2-DIR CORES VX PLUMBER-ELF
@@ -34,6 +35,8 @@ has() { grep -aqxF -- "$2" "$work/$1.out"; }
 
 while up && ! said '^cpu: listening on '; do sleep 0.1; done
 said "^cpu: listening on .*, key $node" || fail "no cpu server with the image's key"
+# (QEMU takes a call before the guest has an address, and then holds it for a minute or more.)
+while up && ! said '^net: .* by DHCP$'; do sleep 0.1; done
 
 # Two at once, five times over: the first stays until the second, which starts once it is running, has written the file it waits for. (Not dialled
 # in the same instant: QEMU's forwarded port holds one call waiting.)
@@ -48,6 +51,49 @@ for i in 1 2 3 4 5; do
   has first "one saw two $i" || fail "the first of two sessions at once failed, pair $i" "$work/first.out"
 done
 echo "ok: five pairs of sessions, each open at once"
+
+# The services' files against the manual: a file a page's FILES names under /svc/SERVICE is there, for each service here, and a service named so has
+# no other, but what a page of its own (one of its name, or that says /svc/SERVICE) lists without the path. (A name with a parameter, <...>, claims nothing; one whose text says it takes a `grant` need not be there, as cpu has few.)
+cpu trees 'ls -d /svc/*; echo --; ls /svc/*'
+sed '/^--$/,$d' "$work/trees.out" | sed -n 's,^/svc/,,p' | sort >"$work/services"
+sed '1,/^--$/d' "$work/trees.out" | grep -a '^/svc/[^/]*/[^/]*$' | sort >"$work/served"
+awk 'function put(  i) { for (i in item) print item[i], (granted ? "granted" : "always"); split("", item); granted = 0 }
+     FNR == 1 { put(); on = 0 } /^# / { put(); on = ($0 == "# FILES"); next }
+     on && /^: / { put(); n = split($0, part, "`"); for (i = 2; i <= n; i += 2) if (part[i] ~ /^\/svc\/[^\/<]+\/[^<]+$/) { split(part[i], at, "/"); item[i] = "/svc/" at[3] "/" at[4] } }
+     on && /`grant / { granted = 1 } END { put() }' \
+  "$here"/../../man/[1-8]/* | sort -u | while read -r file when; do s="${file#/svc/}"; ! grep -qxF "${s%%/*}" "$work/services" || echo "$file $when"; done >"$work/claims"
+cut -d' ' -f1 "$work/claims" | sort -u >"$work/named"
+sed -n 's/ always$//p' "$work/claims" | sort -u >"$work/needed"
+[ "$(wc -l <"$work/services")" -ge 8 ] && [ -s "$work/named" ] || fail "no services' files to compare" "$work/trees.out"
+comm -23 "$work/needed" "$work/served" >"$work/absent"
+cut -d/ -f3 "$work/named" | sort -u | while read -r s; do grep "^/svc/$s/" "$work/served"; done | sort | comm -13 "$work/named" - | while read -r file; do
+  s="${file#/svc/}"; f="${s#*/}"; s="${s%%/*}"
+  grep -lE "/svc/$s([^a-z0-9]|\$)" "$here"/../../man/[1-8]/* >"$work/pages"; ls "$here"/../../man/[1-8]/"$s" >>"$work/pages" 2>/dev/null
+  xargs grep -hE "^(:|-) .*\`$f[\`/]" <"$work/pages" >/dev/null || echo "$file"
+done >"$work/unnamed"
+[ ! -s "$work/absent" ] || fail "files a manual page names, and no service has" "$work/absent"
+[ ! -s "$work/unnamed" ] || fail "files a service has, and no manual page names" "$work/unnamed"
+echo "ok: the $(wc -l <"$work/named" | tr -d ' ') files the manual names are the services'"
+
+cpu manual "man -w lookman; lookman launcher service grant; x=\`{man 6 manifest}; ~ \$x(1) 'MANIFEST(6)' && echo page"
+has manual /lib/man/1/man && has manual "man 6 manifest # the launcher's service manifests" && has manual page || fail "man and lookman" "$work/manual.out"
+echo "ok: man and lookman find a page"
+
+# What a file refuses, its writer hears; a script says how it is used; and the log is readable.
+cpu refused 'echo restart nobody >/svc/launcher/ctl || echo launcher refused; echo nonsense >/svc/machine/ctl || echo machine refused; restart || echo usage told; dd -if /dev/kprint -bs 4096 -count 1'
+has refused 'launcher refused' && has refused 'machine refused' && has refused 'usage: restart service ...' && has refused 'usage told' || fail "a refusal went unheard" "$work/refused.out"
+grep -aEq "^\[[0-9]+\.[0-9]+\] " "$work/refused.out" || fail "no line of the log" "$work/refused.out"
+echo "ok: refusals are heard, and the log is read"
+
+# rc's builtins over the services: attributes on the volume, environment groups and namespaces of its own, and sigexit.
+cpu attrs 'echo >/data/set; attr /data/set Test:Delay 250; attr /data/set Test:Delay; attr -d /data/set Test:Delay; attr /data/set Test:Delay || echo none'
+has attrs 250 && has attrs none || fail "attributes on /data" "$work/attrs.out"
+cpu forks "x=1; rfork e; rc -c 'x=2; echo inner \$x'; echo outer \$x; @{rfork n; bind /lib/man /data; ls -d /data/index}; ls -d /data/index || echo back; @{rfork N; cat /lib/man/index || echo gone}; rfork E; rc -c 'echo E \$#x'; rc -c '{rfork F; echo never}'; fn sigexit { echo bye }; echo end"
+has forks 'inner 2' && has forks 'outer 1' && has forks /data/index && has forks back && has forks gone && has forks 'E 0' && has forks end && has forks bye && ! has forks never || fail "rc's rfork and sigexit" "$work/forks.out"
+# Programs are the namespace's: none without a /bin, another tree's where one is bound there, and the image's again once it is back.
+cpu bins "@{rfork N; ls || echo no ls; echo builtin}; @{rfork n; bind /bin /data; bind /lib/man /bin; ls || echo hidden; bind /data /bin; ls -d /bin/ls}; ls -d /bin/cat"
+has bins 'no ls' && has bins builtin && has bins hidden && has bins /bin/ls && has bins /bin/cat || fail "rc's programs aren't its namespace's" "$work/bins.out"
+echo "ok: rc's attributes, rforks and sigexit, and its programs its namespace's"
 
 # The plumber reads its own rules, so one that lists them has started.
 cpu push 'cp /mnt/term/root/plumber /dev/bin/plumber && echo restart plumber >/svc/launcher/ctl && while(! ~ pushed `{cat /svc/launcher/status}) sleep 1; cat /svc/launcher/status; ls /mnt/plumb; echo pushed: $status'

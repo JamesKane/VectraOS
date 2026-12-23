@@ -1,4 +1,8 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
 import CroiRuntime
+import NineP
+import Noise
 
 /// 9gate's codec and transport (D77, D78) built as Embedded Swift and run
 /// on the target: intro(5)'s bytes for a walk, read back and refused

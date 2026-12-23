@@ -398,9 +398,17 @@ func run() throws(Status) -> UInt64 {
     events = Events()
     try WaitSet.wait(set, into: &events)
     guard events.count == 1, try Line.info(line).count == 2 else { return 12 }
+    // Cleared and raised again before the ack: the line is masked until then, so it comes after the ack and not before.
     mmioWrite32(regs + 0x64, 0x101)
+    mmioWrite32(regs + 0x60, 0x104)
+    guard try Line.info(line).count == 2 else { return 53 }
     try Line.ack(line)
-    Log.write("athanor: hwprobe: edu's interrupt came as a Line event twice, with its time\n")
+    events = Events()
+    try WaitSet.wait(set, into: &events)
+    guard events.count == 1, try Line.info(line).count > 2, mmioRead32(regs + 0x24) & 0x104 == 0x104 else { return 54 }
+    mmioWrite32(regs + 0x64, 0x104)
+    try Line.ack(line)
+    Log.write("athanor: hwprobe: edu's interrupt came as a Line event twice, with its time, and one raised before the ack came after it\n")
     // DMA: edu copies 64 bytes from a page of ours into its buffer and back into another page, through a Stream's device addresses, and says so with its interrupt.
     let stream = try Stream.make(lease, requester: edu.requester)
     let memory = try Memory.create(pages: 3, eager: true)

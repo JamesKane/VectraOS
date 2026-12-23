@@ -60,6 +60,9 @@ case "${ATHANOR_GPU:-}" in
          display=egl-headless; memory=(-object memory-backend-memfd,id=mem,size=6G,share=on -machine memory-backend=mem) ;;
   2d) devices+=(-device virtio-gpu-pci,id=gpu0,iommu_platform=on,disable-legacy=on,max_outputs=2,edid=on,xres=1024,yres=768) ;;
 esac
+# ATHANOR_SD and ATHANOR_EMMC: a raw image (its size a power of two) as an SD card or an eMMC, each in an SD host controller of its own (check-driver.sh).
+[ -z "${ATHANOR_SD:-}" ] || devices+=(-drive "if=none,format=raw,file=$ATHANOR_SD,id=sd0" -device sdhci-pci,sd-spec-version=3 -device sd-card,drive=sd0)
+[ -z "${ATHANOR_EMMC:-}" ] || devices+=(-drive "if=none,format=raw,file=$ATHANOR_EMMC,id=emmc0" -device sdhci-pci,sd-spec-version=3 -device emmc,drive=emmc0)
 # ATHANOR_MMIO_RNG=1 (arm64): virtio's entropy device in the first virtio-mmio slot, which ACPI names: a platform device with DMA.
 [ -z "${ATHANOR_MMIO_RNG:-}" ] || devices+=(-global virtio-mmio.force-legacy=false -device virtio-rng-device,bus=virtio-mmio-bus.0)
 if [ -n "${ATHANOR_NO_VIRTIO:-}" ]; then
@@ -83,7 +86,8 @@ if [ "${ATHANOR_ARCH:-arm64}" = "amd64" ]; then
     -drive "$espdrive" -device "$espdev" ${first[@]+"${first[@]}"} ${datadrive[@]+"${datadrive[@]}"} ${extra[@]+"${extra[@]}"} ${devices[@]+"${devices[@]}"})
 else
   vars="${ATHANOR_VARS:-$work/vars.raw}"; [ -e "$vars" ] || cp "$edk2/aarch64/vars-template-pflash.raw" "$vars"
-  qemu=(qemu-system-aarch64 -machine virt,acpi=on,gic-version=3,virtualization=on -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G ${memory[@]+"${memory[@]}"} \
+  # Its firmware waits five seconds for a key before it boots, unless it is told how long.
+  qemu=(qemu-system-aarch64 -machine virt,acpi=on,gic-version=3,virtualization=on -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G ${memory[@]+"${memory[@]}"} -boot menu=on,splash-time=0 \
     "${outside[@]}" -qmp "unix:$work/qmp.sock,server=on,wait=off" -qmp "unix:$work/diag.sock,server=on,wait=off" ${ATHANOR_REBOOTS:--no-reboot} \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/aarch64/QEMU_EFI-pflash.raw" -drive "if=pflash,format=raw,file=$vars" \
     -drive "$espdrive" -device "$espdev" ${first[@]+"${first[@]}"} ${datadrive[@]+"${datadrive[@]}"} ${extra[@]+"${extra[@]}"} ${devices[@]+"${devices[@]}"})
@@ -96,7 +100,11 @@ qpid=$!
 # (ATHANOR_INPUT_TWICE=1: the guest boots again in the same QEMU, a warm boot: its inputprobe is answered too.)
 inject() {
   local want="${1:-1}"
-  while in_time && [ "$(tr -d '\r' <"$log" | grep -c "^athanor: inputprobe: ready$")" -lt "$want" ]; do sleep 0.1; done
+  while in_time && [ "$(tr -d '\r' <"$log" | grep -c "^athanor: inputprobe: ready$")" -lt "$want" ]; do
+    # An image without the probes starts at the launcher.
+    [ "$want" != 1 ] || ! tr -d '\r' <"$log" | grep -q "^athanor: launcher: starting " || return
+    sleep 0.1
+  done
   [ -S "$work/qmp.sock" ] || return
   {
     echo '{"execute":"qmp_capabilities"}'; sleep 1

@@ -89,7 +89,7 @@ mod() {
 if [ -n "$devices" ]; then
   # The driver host (drivers/host; croi/ is its half for Croi's objects), with the registers' accessors as Croi's C module (user/include).
   flags+=(-I "$here/../user/include")
-  mod DriverHost drivers/host/{Device,DMA,DMAMemory,Granted,PCI,Registers}.swift
+  mod DriverHost drivers/host/{Device,DMA,DMAMemory,Granted,HostShutdown,Notice,PCI,Registers}.swift
   if [ "$devices" = manager ]; then mod DevMgrPCI drivers/devmgr/pci/{PCI,Ecam,BusManager,RootLease}.swift; fi
   case "$prog" in inputprobe) mod Virtio drivers/virtio/lib ;; esac
   case "$prog" in inputprobe) mod VirtioInput drivers/input/virtio-input/lib ;; esac

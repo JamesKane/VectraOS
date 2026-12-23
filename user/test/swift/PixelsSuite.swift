@@ -1,4 +1,8 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
 import CroiRuntime
+import Light
+import PixelKernels
 
 /// PixelKernels (D129) built as Embedded Swift and run on the target:
 /// each kernel against its scalar reference, the same bytes from the same

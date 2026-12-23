@@ -3,5 +3,6 @@ service spawn-test
 program spawn-test
 programs
 mount /bootfs bootfs
+mount /bin bootfs/bin
 until
 launcher

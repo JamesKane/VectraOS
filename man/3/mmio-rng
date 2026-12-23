@@ -10,6 +10,7 @@ keys test driver platform acpi virtio mmio entropy dma stream crash
 It is in the tests' image alone.
 
 It checks that it reaches nothing but its device, resets it, asks it for 4 KiB of random bytes, waits for its interrupt, and then answers.
+Told to stop, it resets its device, says `mmio-rng: told to stop: its device is reset` and exits.
 The host of a slot with no device in it ends at once.
 
 # FILES
@@ -17,9 +18,10 @@ The host of a slot with no device in it ends at once.
 Its tree, at `drivers/mmio-rng-acpi-<path>/` of devmgr's:
 
 : `status`
-  `filled yes` once the device has written the memory it was given, and `reach ok`.
+  `filled yes` once the device has written the memory it was given, `reach ok`, and `firmware <n> absent`: the length of `/lib/firmware/test/mmio-rng.bin` if it reads as it should, else 0, and that `test/absent.bin`, which its record names too, isn't there.
 : `ctl`
-  Any write asks the device for another 4 KiB and then faults, so the driver ends with the device still to write.
+  `hang` has it never answer when it is told to stop its device (devmgr(8)).
+  Any other write asks the device for another 4 KiB and then faults, so the driver ends with the device still to write.
 
 # SEE ALSO
 

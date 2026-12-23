@@ -41,10 +41,18 @@ public enum Process {
     /// Ends this program's domain with `code`; on the floor, once its exit handlers have run and stdout is written out.
     public static func exit(code: UInt64) -> Never { endProgram(code) }
 
-    /// Says why this program can't go on, and ends it.
+    /// Says why this program can't go on, after its name, and ends it: to
+    /// who started it with a standard error or output, which hears `why` as
+    /// its status too, else to the log.
     public static func fail(_ why: String) -> Never {
-        Log.write(why + "\n")
-        exit(code: 1)
+        // Bytes, not Characters: tier 0 has no grapheme tables.
+        var name: [UInt8] = []
+        for b in (Startup.current.args.first ?? "").utf8 { if b == 0x2f { name = [] } else { name.append(b) } }
+        name += [0x3a, 0x20]
+        let text = Array(why.utf8)
+        // One whose text says its name already isn't named twice.
+        let line = name.count == 2 || text.starts(with: name) ? text : name + text
+        failProgram(why, String(decoding: line, as: UTF8.self) + "\n")
     }
 }
 

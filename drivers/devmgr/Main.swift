@@ -102,7 +102,7 @@ final class Findings: @unchecked Sendable {
         }
         var dma = "-"
         if let driver = e.driver {
-          dma = e.function != nil ? "passthrough: no IOMMU covers it" : StreamReach.of(driver).note
+          dma = e.function != nil ? "passthrough: no IOMMU covers it" + (driver.addressBits < 52 ? ", below 0x" + String(UInt64(1) << driver.addressBits, radix: 16) : "") : StreamReach.of(driver).note
           if let service = e.service, let n = kept?(service), n > 0 { dma += ", \(n) ended hosts' memory kept" }
         }
         out += " " + (e.service ?? "-") + " " + state + " dma " + dma + "\n"
@@ -137,7 +137,7 @@ final class HostBroker: DeviceBroker, @unchecked Sendable {
   let routes: [InterruptRoute]
   /// The bus `_PRT`'s routes are of.
   let rootBus: UInt64
-  var devices: [(service: String, function: PCIFunction)] = []
+  var devices: [(service: String, function: PCIFunction, dmaBits: UInt32)] = []
   /// The platform devices, by their hosts' services.
   var platform: [(service: String, device: Device.ACPIDevice, driver: DriverManifest)] = []
   var out: [(id: UInt64, grant: DeviceGrant)] = []
@@ -145,6 +145,8 @@ final class HostBroker: DeviceBroker, @unchecked Sendable {
   /// The Streams of platform hosts that have ended. Read by `status` too.
   let kept = Locked(KeptStreams())
   var last: UInt64 = 0
+  /// What tells the hosts to stop their devices.
+  let notices = Notices()
   /// Resets a service's device, or cuts its power: whether it has stopped.
   var stop: ((String) -> Bool)?
 
@@ -168,16 +170,19 @@ final class HostBroker: DeviceBroker, @unchecked Sendable {
 
   override func grant(_ service: String, root: Bool, to domain: borrowing Handle,
                       into block: inout StartupBuilder) throws(Status) -> DeviceGranted? {
+    if notices.stopping.withLock({ $0 }) { throw .revoked }
     for d in devices where same(d.service, service) {
-      let g = try bus.grant(functions: [d.function], route: { self.route($0) }, to: domain.raw, into: &block)
+      let g = try bus.grant(functions: [d.function], route: { self.route($0) }, dmaBits: d.dmaBits, to: domain.raw, into: &block)
       last += 1
       out.append((last, g))
+      notices.add(last, service, to: domain.raw, into: &block)
       return DeviceGranted(id: last)
     }
     for p in platform where same(p.service, service) {
       let g = try bus.grant(platform: Self.described(p.device), lines: Self.lines(p.device), reach: Self.stream(p.driver), to: domain.raw, into: &block)
       last += 1
       given.append((last, service, g))
+      notices.add(last, service, to: domain.raw, into: &block)
       return DeviceGranted(id: last)
     }
     return nil
@@ -224,12 +229,15 @@ final class HostBroker: DeviceBroker, @unchecked Sendable {
   }
 
   override func end(_ granted: DeviceGranted) -> Bool {
+    notices.remove(granted.id)
     if let i = given.firstIndex(where: { $0.id == granted.id }) {
       var g = given.remove(at: i)
       // The registers first: from here nothing of the host reaches the
       // device, whose reset, if devmgr can give one, is then the last word.
       let clear = bus.endWindows(&g.grant)
       guard g.grant.stream != 0 else { return clear }
+      // As the machine stops the resets come later, all together (Quiesce.swift).
+      if notices.stopping.withLock({ $0 }) { return clear }
       let stopped = stop?(g.service) ?? false
       for lease in kept.withLock({ $0.ended(g.service, lease: g.grant.stream, stopped: stopped) }) { _ = bus.endStream(lease) }
       if !stopped { print("devmgr: \(g.service): ended; the memory its device may write is kept until its next host is ready") }
@@ -326,14 +334,16 @@ final class Answers: @unchecked Sendable {
     let broker = HostBroker(bus, routes: acpi.routes)
     for e in entries {
       guard let service = e.service, let driver = e.driver else { continue }
-      if let f = e.function { broker.devices.append((service, f)) } else if let d = e.device.acpi { broker.platform.append((service, d, driver)) }
+      if let f = e.function { broker.devices.append((service, f, driver.addressBits)) } else if let d = e.device.acpi { broker.platform.append((service, d, driver)) }
     }
     findings.lock.withLock { findings.kept = { service in broker.kept.withLock { $0.count(service) } } }
+    let firmware = FirmwareFiles(bootfs)
     let launcher: Launcher
     do throws(Status) { launcher = try Launcher(image: bootfs, log: nil, devices: broker) } catch {
       Process.fail("can't make a launcher: \(error.rawValue)")
     }
-    launcher.log = { print("devmgr: " + $0) }
+    // Not each host's end as the machine stops: `quiesced` says it for all.
+    launcher.log = { if !broker.notices.stopping.withLock({ $0 }) { print("devmgr: " + $0) } }
     // The drivers' levels (croi.log=), which the launcher that started this one handed on.
     launcher.logSpecs = LogSpec.specs(in: Startup.current.environment)
     launcher.readied = { broker.ready($0) }
@@ -344,6 +354,7 @@ final class Answers: @unchecked Sendable {
     }
     let power = DevicePower(launcher, state)
     broker.stop = { power.stop($0) }
+    power.notices = broker.notices
     power.changed = { service, state in for e in found { if let s = e.service, same(s, service) { findings.set(e, state) } } }
     tree.text("power", read: { power.text })
 
@@ -359,6 +370,7 @@ final class Answers: @unchecked Sendable {
             print("devmgr: \(service): no /dev/scmi: \(error.description)")
           }
         }
+        firmware.give(service, d, startup)
         guard same(d.deviceClass, "input") || same(d.deviceClass, "usb") else { return }
         if let kbin = try? namespace?.connect("/dev/kbin") { startup.mount(kbin, at: "/dev/kbin") }
         if let mousein = try? namespace?.connect("/dev/mousein") { startup.mount(mousein, at: "/dev/mousein") }
@@ -366,10 +378,26 @@ final class Answers: @unchecked Sendable {
       }
     }
 
-    // `quiesce`, the launcher's before it stops the services or starts
-    // another kernel: every host ended, its device quiet, and no function
-    // left that masters the bus.
+    // `quiesce`, the launcher's before it stops the services, restarts the
+    // machine or turns it off, or starts another kernel: every host told and
+    // ended, its device quiet, and no function left that masters the bus.
     let quiesced = Locked(false)
+    let stopper = Stopper(launcher: launcher, notices: broker.notices, bus: bus, power: power)
+    let quiesce: @Sendable () -> Void = {
+      broker.notices.stopping.withLock { $0 = true }
+      var hosts: [String] = [], platform: [String] = []
+      for e in found {
+        guard let s = e.service else { continue }
+        hosts.append(s)
+        if e.function == nil { platform.append(s) }
+      }
+      var providers = power.providers()
+      for e in found { if let s = e.service, let d = e.driver, same(d.deviceClass, "power") { providers.append(s) } }
+      let late = Quiesce.run(stopper, hosts: hosts, platform: platform, providers: providers, now: { Clock.monotonic() })
+      for s in late { Log.warning("devmgr: \(s) didn't stop its device in time: passed over") }
+      launcher.stop()
+      print("devmgr: quiesced")
+    }
     tree.text("ctl", read: { "" }, write: { (text: String) throws(NodeError) in
       for line in Directives.lines(text) where !line.isEmpty {
         if let command = PowerCommand.parse(line) {
@@ -379,9 +407,7 @@ final class Answers: @unchecked Sendable {
         }
         guard same(line, "quiesce") else { throw .invalid }
         if quiesced.withLock({ let was = $0; $0 = true; return was }) { continue }
-        launcher.stop()
-        bus.quiesce()
-        print("devmgr: quiesced")
+        quiesce()
       }
     })
 

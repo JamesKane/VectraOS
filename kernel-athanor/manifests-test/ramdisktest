@@ -1,0 +1,6 @@
+# The disk in memory, used and restarted (user/test/swift/RamdiskTest.swift).
+service ramdisktest
+program ramdisktest
+use ramdisk
+launcher
+until

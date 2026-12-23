@@ -47,6 +47,23 @@ func frames(_ ns: Namespace) -> [(id: Int, x: Int, y: Int, w: Int, h: Int)] {
   }
 }
 
+/// drive(1) with a script: the pointer moved, workspace 2 shown and 1 again by chords' keys, the screen saved as a PNG, and the mode
+/// switched twice.
+func drive(_ ns: Namespace) {
+  let status = "/svc/windows/status"
+  check(Grants.record("drive", "capture", true, ns), "drive may capture the screen, as if the user had said Always")
+  let script = "move 211 307\nkey super+2\nsettle\nmark on workspace 2\nkey super+1\nsettle\nshot /data/shot.png\nmodeswitch 2\nmove 212 308\n"
+  let written = (try? ns.create("/data/drive.txt", kind: .file)) != nil && ns.writeText("/data/drive.txt", script)
+  check(written && ns.writeText("/svc/launcher/ctl", "start drive"), "drive starts with a script")
+  check(within(60) { says(ns, "/svc/launcher/status", "drive exited 0") }, "it runs to its end")
+  check(numbers(ns, status, "pointer") == [212, 308], "the pointer is where it was moved last")
+  check(says(ns, "/svc/windows/workspaces", "1 space ") && says(ns, status, "workspace 1 of 4"), "workspace 1 is shown, as it was")
+  var head: [UInt8] = []
+  if var f = try? ns.open("/data/shot.png") { head = (try? f.read(offset: 0, max: 24)) ?? [] }
+  let width = head.count == 24 ? Int(head[18]) << 8 | Int(head[19]) : -1
+  check(head.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) && says(ns, status, "screen \(width)x"), "the screen is saved, as wide as it is")
+}
+
 /// A window this test holds open.
 final class Held {
   var client: RadharcIPC.WindowClient
@@ -199,6 +216,8 @@ func click(_ ns: Namespace, _ x: Int, _ y: Int) -> Bool {
     }
 
     // Revoked: Radharc closes chords' channel, and a chord does nothing.
+    drive(ns)
+
     check(Grants.revoke("chords", "shortcuts", ns), "the grant is revoked")
     check(within(10) { numbers(ns, status, "shortcuts").first == 0 }, "chords' channel is closed")
     check(within(10) { says(ns, "/svc/launcher/status", "chords exited 0") }, "chords ends")
