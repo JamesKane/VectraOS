@@ -1,0 +1,12 @@
+# The device manager (manifests/devmgr), for the test that ends with a driver that never stops its device: that device alone is left running.
+service devmgr
+describe Device manager: finds the machine's devices and starts a driver for each
+program devmgr
+arg --may-run-on=mmio-rng-acpi-_SB_.VR00
+stack 256
+resource mmio
+mount /dev/kbin kbdfs/kbin
+mount /dev/mousein mouse/mousein
+programs
+export
+shutdown ctl quiesce
