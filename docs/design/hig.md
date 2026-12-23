@@ -64,7 +64,7 @@ preference app for each area, and overlapping windows by default.
 | G1 | Done: a click in a window behind brings it forward and presses nothing in it (radharc(4)) | The first click only activates. Deskbar, the desktop and popups still take it (H-4.18) |
 | G2 | **Restart and Shut down ask nothing** and lose unsaved work (deskbar(4), BUGS) | Apps are asked to close, each unsaved document is asked about once, and the question can be cancelled (H-10.16) |
 | G3 | Done: the kit has an alert (uicore(2), kit(2)). No app asks with it yet | An alert in the kit, laid out by position 4: a title naming the app, a verb on each button, a destructive choice set apart, Escape for Cancel (H-10.1 to H-10.13) |
-| G4 | The trusted prompt opens over whatever the user is typing in and takes the keyboard. A half-second hold is its only guard | Return answers nothing (done). The prompt takes keys only once the user has clicked in it or gone to it with the system key, unless their own last action raised it (H-10.10) |
+| G4 | Done: Return answers nothing, and a question waits as a notice until the user goes to it with Super-Space or a click (D226, radharc(4)) | The prompt takes keys only once the user has clicked in it or gone to it with the system key, unless their own last action raised it (H-10.10) |
 | G5 | Done: a size of the interface, or a theme the user installed, is on trial until it is confirmed (preferences(4)) | It goes back by itself unless confirmed, and Escape does it at once (H-11.9) |
 
 ### Commands with no menu
@@ -126,7 +126,7 @@ and later, or a page of their own.
 ## Order
 
 1. **Safety:** G1, G2, G3, and the prompt's Return and button order (G4).
-   G1, G2 and G3 are built (D225 for G2); no app of ours edits a document
+   All four are built (D225 for G2, D226 for G4); no app of ours edits a document
    yet, so nothing asks Save, Discard changes or Cancel so far.
 2. **Menus:** the standard set, the window menu, and the bar's place (G6
    to G10, G19). The kit

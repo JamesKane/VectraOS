@@ -788,7 +788,9 @@ func resizableImageChecks(_ compositor: inout RadharcIPC.CompositorClient) {
     let after = ns.readText("/svc/windows/status") ?? ""
     check(holds(after, "\nkeys ") && !holds(after, "\nkeys 0 "), "Radharc counts the keys it routed")
 
-    // The trusted prompt: a question asked on `prompt` is up over every
+    // The trusted prompt: a question asked on `prompt` waits, the desk as it
+    // was and the keys the window's, until Super-Space or a click on it goes
+    // to it; then it is up over every
     // window, black to `pixel`, the rest dimmed, and no window hears a key;
     // a click on Once answers it; one closed is withdrawn and the next
     // shows; escape denies; a key's fields are typed into it; and factotum
@@ -814,6 +816,16 @@ func resizableImageChecks(_ compositor: inout RadharcIPC.CompositorClient) {
       return true
     }
     func queued(_ n: Int) -> Bool { until { numbers("prompts").first == n } }
+    /// Whether the question on screen waits (`waiting`) or has the keys (`active`).
+    func prompt(_ word: String) -> Bool {
+      until { holds(ns.readText("/svc/windows/status") ?? "", " " + word + "\nclip ") }
+    }
+    /// Super-Space, and the question on screen has the keys.
+    func go() -> Bool {
+      guard prompt("waiting") else { return false }
+      print("qemu: sendkey meta_l-spc")
+      return prompt("active")
+    }
     /// The pointer moved to (x, y) and clicked, once the question has been
     /// up long enough for a click to land.
     func click(_ x: Int, _ y: Int) -> Bool {
@@ -876,6 +888,22 @@ func resizableImageChecks(_ compositor: inout RadharcIPC.CompositorClient) {
       }
     }
     check((try? asking.writeText(confirm)) != nil && queued(1), "a question asked is up")
+    // It waits: the desk isn't dimmed, and a key is the window's.
+    check(prompt("waiting"), "it waits to be gone to")
+    if let q = try? PromptQuestion(parsing: Array(confirm.utf8), id: 0, asker: "desktop-test") {
+      let (nx, ny) = center(PromptLayout(q, area: Rect(x: 0, y: 0, width: sw, height: sh), waiting: true).panel)
+      check(until { pixel(ns, nx, ny, is: "000000") }, "the notice is black to pixel")
+      check(pixel(ns, 20, 20, is: "3f5868"), "the desk isn't dimmed")
+    }
+    print("qemu: sendkey b")
+    check(waitFor(&ring, doorbell, seconds: 20) { $0.kind == .keyDown && $0.code == 0x05 }, "a key still goes to the window")
+    print("qemu: sendkey meta_l-spc")
+    var spaced = false
+    check(waitFor(&ring, doorbell, seconds: 20) { e in
+      if e.code == 0x2C && (e.kind == .keyDown || e.kind == .keyUp) { spaced = true }
+      return e.kind == .lost
+    } && prompt("active"), "Super-Space goes to it, and the window is told that it holds nothing")
+    check(!spaced, "and never hears the space")
     let (px, py) = center(cl.panel)
     if let o = (try? c.outputs())?.first {
       // While the prompt is up there is no frame, though one asked for earlier is as it was: it was taken out of the
@@ -916,6 +944,11 @@ func resizableImageChecks(_ compositor: inout RadharcIPC.CompositorClient) {
               && queued(2), "questions queue")
       _ = consume older
       check(queued(1), "one closed is withdrawn")
+      // A press on the one that waits goes to it, and answers nothing.
+      if let q = try? PromptQuestion(parsing: Array("ask=confirm thing=second".utf8), id: 0, asker: "desktop-test") {
+        let (nx, ny) = center(PromptLayout(q, area: Rect(x: 0, y: 0, width: sw, height: sh), waiting: true).panel)
+        check(prompt("waiting") && click(nx, ny) && prompt("active"), "a click on the second goes to it")
+      }
       sleep(until: Clock.monotonic() + 700_000_000)
       print("qemu: sendkey esc")
       check(answer(&newer).utf8.elementsEqual("deny\n".utf8), "escape denies")
@@ -927,7 +960,7 @@ func resizableImageChecks(_ compositor: inout RadharcIPC.CompositorClient) {
 
     // A key typed into it: `jk`, tab, `hi`; return goes to its first button, and space presses it.
     let keyQuestion = "ask=key server=test user? !password?\n"
-    if var typing = try? ns.open("/svc/windows/prompt"), (try? typing.writeText(keyQuestion)) != nil, queued(1) {
+    if var typing = try? ns.open("/svc/windows/prompt"), (try? typing.writeText(keyQuestion)) != nil, queued(1), go() {
       sleep(until: Clock.monotonic() + 700_000_000)
       print("qemu: sendkey j k tab h i ret ret spc")
       check(answer(&typing).utf8.elementsEqual("once user=jk !password=hi\n".utf8), "a key's fields are typed into it")
@@ -954,7 +987,7 @@ func resizableImageChecks(_ compositor: inout RadharcIPC.CompositorClient) {
         check(asked, "a pass session asks the prompt, through factotum")
         if asked, let fl = layout("ask=confirm app=desktop-test proto=pass server=desktop user=jk", asker: "factotum") {
           let (fx, fy) = center(fl.buttons[0])
-          if click(fx, fy), case .answered? = try? s.nextEvent(deadline: Clock.monotonic() + 10_000_000_000) {
+          if go(), click(fx, fy), case .answered? = try? s.nextEvent(deadline: Clock.monotonic() + 10_000_000_000) {
             revealed = (try? s.next()).map { $0.kind == .done && $0.secret == Array("secret".utf8) } == true
           }
         }
@@ -1002,7 +1035,7 @@ func resizableImageChecks(_ compositor: inout RadharcIPC.CompositorClient) {
       check((try? windows.top(id: mine)) != nil && ns.readText("/svc/windows/snarf") == nil,
             "focused again, refused until it has had input")
       print("qemu: sendkey c")
-      _ = waitFor(&ring, doorbell, seconds: 20) { $0.kind == .keyDown }
+      _ = waitFor(&ring, doorbell, seconds: 20) { $0.kind == .keyDown && $0.code == 0x06 }
       check(ns.readText("/svc/windows/snarf").map { holds($0, "new!") } == true, "given a key, it reads again")
       check((numbers("clip").dropFirst().first ?? 0) >= 2, "status counts the reads refused")
       _ = consume windows

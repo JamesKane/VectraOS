@@ -236,3 +236,4 @@ in a new file, and a line in the index below.
 - [D223. Theme packages: whose machine it is can change all of its look, by copying one thing](D223-theme-packages.md) — 2026-12-23
 - [D224. Return never presses a button, the action comes first and the way out last, and a setting is tried before it is kept](D224-return-answers-nothing.md) — 2026-12-23, decided; built
 - [D225. Restart and Shut down close the windows first, one at a time, and Deskbar does it](D225-restart-closes-the-windows.md) — 2026-12-23, decided; built
+- [D226. A question waits until the user goes to it: Super-Space is Radharc's](D226-a-question-waits.md) — 2026-12-23, decided; built

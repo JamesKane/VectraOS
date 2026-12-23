@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // The trusted prompt (D111): a question is an ndb entry, refused if it
-// isn't one; questions queue, the oldest on screen; a click or a key
-// lands only once it has been up half a second; a key's fields are typed
+// isn't one; questions queue, the oldest on screen, and wait there until
+// the user goes to them; a click or a key lands only half a second after; a key's fields are typed
 // into it, a secret drawn as bullets; and it is drawn over every window
 // with the screen dimmed, in its own colours.
 
@@ -75,7 +75,8 @@ func refusal(_ text: String) -> String? {
 @Test func aClickLandsOnlyOnceItHasBeenUpHalfASecond() throws {
   let s = Scene(width: 800, height: 600)
   let q = try question("ask=confirm answers=once,always thing=x", id: s.newPromptID())
-  s.ask(q, now: 1_000)
+  s.ask(q, now: 0)
+  _ = s.goToPrompt(now: 1_000)
   let l = try #require(s.promptLayout)
   #expect(l.buttons.count == 3 && l.buttons.allSatisfy { l.panel.intersection($0) == $0 })
   let once = l.buttons[0], deny = l.buttons[2]
@@ -99,6 +100,7 @@ func refusal(_ text: String) -> String? {
   let s = Scene(width: 800, height: 600)
   let c = try question("ask=confirm thing=x", id: s.newPromptID())
   s.ask(c, now: 0)
+  _ = s.goToPrompt(now: 0)
   // Escape too soon is ignored; text answers no confirm (nor return, nor space: see PromptScaleTests).
   #expect(s.promptTyped(0x1B, now: Prompts.arming - 1) == .none && s.prompts.ignored == 1)
   #expect(s.promptTyped(0x61, now: Prompts.arming) == .none)
@@ -106,6 +108,7 @@ func refusal(_ text: String) -> String? {
 
   let k = try question("ask=key proto=pass server=news user? !password?", id: s.newPromptID())
   s.ask(k, now: 0)
+  _ = s.goToPrompt(now: 0)
   let t = Prompts.arming
   for r in "jx".unicodeScalars { #expect(s.promptTyped(r.value, now: 0) == .redraw) }  // text needs no arming
   _ = s.promptTyped(0x08, now: t)  // backspace
@@ -132,6 +135,7 @@ func refusal(_ text: String) -> String? {
   var before = [UInt32](repeating: 0, count: 640 * 480)
   before.withUnsafeMutableBufferPointer { t in s.compose(s.takeDamage(), into: t.baseAddress!, stride: 640) { _ in InlineArray(repeating: 0) } }
   s.ask(try question("ask=confirm thing=x", id: s.newPromptID()), now: 0)
+  _ = s.goToPrompt(now: 0)
   let l = try #require(s.promptLayout)
   var after = before
   after.withUnsafeMutableBufferPointer { t in s.compose(s.takeDamage(), into: t.baseAddress!, stride: 640) { _ in InlineArray(repeating: 0) } }
@@ -162,6 +166,7 @@ func refusal(_ text: String) -> String? {
   _ = s.moveTo(w.tab.x + 30, w.tab.y + 5)
   _ = s.button(down: true)
   s.ask(try question("ask=confirm thing=x", id: s.newPromptID()), now: 0)
+  _ = s.goToPrompt(now: 0)
   _ = s.moveBy(100, 100)
   #expect(w.content == at)
 }
@@ -178,6 +183,8 @@ func refusal(_ text: String) -> String? {
   let q = PromptQuestion(choosing: true, id: s.newPromptID(), asker: "editor", app: "editor", types: ["text/markdown"],
                          view: view.id)
   s.ask(q, now: 0)
+  #expect(s.promptLayout?.chooser == nil && s.isHidden(view.id))  // waiting, its view isn't shown
+  _ = s.goToPrompt(now: 0)
   guard let l = s.promptLayout, let chooser = l.chooser else {
     Issue.record("no chooser layout")
     return
@@ -233,6 +240,101 @@ func refusal(_ text: String) -> String? {
   // Unlocked, the question waiting shows, over the window dimmed again.
   s.setLocked(false, now: 1)
   #expect(s.prompts.showing?.id == confirm.id)
+}
+
+/// A question comes over whatever the user is doing, so it waits: nothing typed reaches it, a press on it only goes
+/// to it, and it shows nothing to type in.
+@Test func aQuestionWaitsUntilTheUserGoesToIt() throws {
+  let s = Scene(width: 800, height: 600)
+  let (w, _) = s.open(title: "w", width: 200, height: 100)
+  let q = try question("ask=key app=mail server=news user? !password?", id: s.newPromptID())
+  s.ask(q, now: 0)
+  let t = 10 * Prompts.arming
+  let notice = try #require(s.promptLayout)
+  #expect(notice.waiting && notice.buttons.isEmpty && notice.fields.isEmpty && notice.panel.y < 40)
+  #expect(!s.prompts.active && s.prompts.answering == nil && s.trusted)
+  // Escape, text, Tab and Space, long after it showed.
+  for r: UInt32 in [0x1B, 0x61, 0x09, 0x09, 0x09, 0x20, 0x0D] { #expect(s.promptTyped(r, now: t) == .none) }
+  #expect(s.prompts.showing == q && s.prompts.ignored == 0)
+  // The screen isn't dimmed, and says how to go to it.
+  var list = DrawList()
+  s.displayList(Rect(x: 0, y: 0, width: 800, height: 600), into: &list)
+  #expect(!list.quads.contains { $0.kind == Quad.dim } && list.quads.contains { $0.kind == Quad.seal })
+  // A window under it is moved as ever, and hears nothing through it.
+  _ = s.moveTo(w.tab.x + 30, w.tab.y + 5)
+  _ = s.button(down: true)
+  let at = w.content
+  _ = s.moveBy(20, 20)
+  #expect(w.content.x == at.x + 20)
+  _ = s.button(down: false)
+  _ = s.moveTo(700, 500)
+  #expect(s.windowsHearPointer)
+  _ = s.moveTo(notice.panel.x + 5, notice.panel.y + 5)
+  #expect(s.overNotice && !s.windowsHearPointer)
+  // Gone to, it is the prompt, and half a second starts from there.
+  #expect(s.goToPrompt(now: t) != nil && s.prompts.active && !s.overNotice)
+  let l = try #require(s.promptLayout)
+  #expect(!l.waiting && l.buttons.count == 2 && l.fields.count == 2)
+  #expect(s.goToPrompt(now: t) == nil)
+  #expect(s.promptTyped(0x6A, now: t) == .redraw && s.prompts.showing?.fields[0].value == [0x6A])
+  #expect(s.promptTyped(0x1B, now: t + 1) == .none && s.prompts.ignored == 1)
+  // Left, it waits again, and what was typed is gone.
+  #expect(s.leavePrompt(now: t) && !s.prompts.active && s.prompts.showing?.fields[0].value == [])
+  #expect(s.promptTyped(0x1B, now: 2 * t) == .none)
+  _ = s.goToPrompt(now: 2 * t)
+  #expect(s.promptTyped(0x1B, now: 3 * t) == .answered(id: q.id, reply: Array("deny\n".utf8)))
+  #expect(!s.leavePrompt(now: 3 * t) && s.goToPrompt(now: 3 * t) == nil)
+}
+
+/// What answered one question doesn't answer the next, which waits; nor does locking the screen leave one the keys.
+@Test func eachQuestionIsGoneToOfItsOwn() throws {
+  let s = Scene(width: 800, height: 600)
+  let a = try question("ask=confirm thing=a", id: s.newPromptID()), b = try question("ask=key user?", id: s.newPromptID())
+  s.ask(a, now: 0)
+  s.ask(b, now: 0)
+  _ = s.goToPrompt(now: 0)
+  #expect(s.promptTyped(0x1B, now: Prompts.arming) == .answered(id: a.id, reply: Array("deny\n".utf8)))
+  #expect(s.prompts.showing?.id == b.id && !s.prompts.active)
+  _ = s.goToPrompt(now: 0)
+  _ = s.promptTyped(0x61, now: 0)
+  s.setLocked(true, now: 1)
+  let u = try question("ask=unlock user=jk !password?", id: s.newPromptID())
+  s.ask(u, now: 1)
+  // The lock's has the keys at once, and can't be left.
+  #expect(s.prompts.active && !s.leavePrompt(now: 1) && s.promptTyped(0x70, now: 1) == .redraw)
+  s.withdraw(u.id, now: 2)
+  s.setLocked(false, now: 2)
+  #expect(s.prompts.showing == b && !s.prompts.active)
+}
+
+/// A chooser has the keys at once only when the window asking is the one the user is working in; no other question
+/// does, whoever's window that is.
+@Test func onlyAChooserTheUserAskedForHasTheKeysAtOnce() throws {
+  let s = Scene(width: 800, height: 600)
+  let (w, _) = s.open(title: "w", width: 200, height: 100)
+  func choose(from window: UInt32) -> Bool {
+    let q = PromptQuestion(choosing: false, id: s.newPromptID(), asker: "editor", app: "editor", types: [], view: 0)
+    s.ask(q, now: 0, from: window)
+    defer { s.withdraw(q.id, now: 0) }
+    return s.prompts.active
+  }
+  #expect(!choose(from: w.id))  // focused, but given nothing yet
+  s.gave(w.id)
+  #expect(choose(from: w.id) && !choose(from: w.id + 1) && !choose(from: 0))
+  s.ask(try question("ask=confirm thing=x", id: s.newPromptID(), asker: "editor"), now: 0, from: w.id)
+  #expect(!s.prompts.active)
+}
+
+/// Going to it ends a drag under way: its release would never be heard.
+@Test func goingToAQuestionEndsADrag() throws {
+  let s = Scene(width: 800, height: 600)
+  let (w, _) = s.open(title: "w", width: 200, height: 100)
+  _ = s.moveTo(w.content.x + 5, w.content.y + 5)
+  _ = s.button(down: true)
+  #expect(s.startDrag(source: w.id, types: ["text/plain"]) != nil)
+  s.ask(try question("ask=confirm thing=x", id: s.newPromptID()), now: 0)
+  #expect(s.drag != nil)
+  #expect(s.goToPrompt(now: 0)?.contains(.dragEnded(window: w.id, dropped: false)) == true && s.drag == nil)
 }
 
 // MARK: The protocol review's failing checks (wave 6 of docs/review.md)

@@ -11,7 +11,11 @@
 // drawn as bullets), `app=` the app it asks for, `answers=` the answers
 // it offers besides deny (once, session, always; once if it says none),
 // and what it asks about, shown as written. Questions queue, the oldest
-// on screen. A click lands only half a second after its question shows,
+// on screen. It waits there as a notice, with nothing to type in or press,
+// and has no keys until the user goes to it (Super-Space, or a click on
+// it), for it comes over whatever they are doing. The lock's question has
+// them at once, and a chooser the window they work in asked for. A click
+// lands only half a second after the prompt has the keys,
 // as a key that answers does (so neither aimed at what was there before
 // answers it); escape is deny. Tab goes through a key's fields and then
 // the buttons, and space presses the button it is on; none is at first,
@@ -254,6 +258,9 @@ public struct PromptLayout: Equatable, Sendable {
   public let chooser: Rect?
   /// The text's lines: the app, then what it asks about, wrapped.
   public let lines: [String]
+  /// The question waits to be gone to: a notice at the top, of its text and `hint`, with no field and no button.
+  public let waiting: Bool
+  static let hint = "Super-Space or a click to answer"
   public let seal: (x: Int, y: Int)
 
   public static func == (a: PromptLayout, b: PromptLayout) -> Bool {
@@ -265,8 +272,9 @@ public struct PromptLayout: Equatable, Sendable {
     self.init(q, area: Rect(x: 0, y: 0, width: screenWidth, height: screenHeight))
   }
 
-  /// Centred in `area`, an output of the desk, at its UI scale `ui`.
-  public init(_ q: PromptQuestion, area: Rect, ui: Int = UIScale.one) {
+  /// Centred in `area`, an output of the desk, at its UI scale `ui`; waiting, at the top of it.
+  public init(_ q: PromptQuestion, area: Rect, ui: Int = UIScale.one, waiting: Bool = false) {
+    self.waiting = waiting
     let (screenWidth, screenHeight) = (area.width, area.height)
     let k = Self.scale(ui: ui)
     scale = k
@@ -278,7 +286,7 @@ public struct PromptLayout: Equatable, Sendable {
     let widths = q.answers.map { max(72 * k, q.label($0).utf8.count * 8 * k + 24 * k) }
     let row = widths.reduce(0, +) + max(0, widths.count - 2) * buttonGap + (widths.count > 1 ? Self.denyGap * k : 0)
     let wide = max(Self.width * k, row + 2 * margin)
-    let columns = (wide - textX - margin) / (8 * k)
+    let columns = ((waiting ? Self.width * k : wide) - textX - margin) / (8 * k)
     // Who asks, as the launcher names it, on a line of its own where it isn't the app: the app's name is the
     // asker's text, and never pushes it out of sight.
     var lines = [q.app]
@@ -292,20 +300,22 @@ public struct PromptLayout: Equatable, Sendable {
       askText = (save ? "wants to save a file" : "wants to open a file") + (q.details.isEmpty ? "" : " (" + q.details + ")")
     }
     lines += Self.wrap(askText, columns, at: 5)
-    let text = lines.count * line + q.fields.count * (fieldHeight + fieldGap)
+    let shownFields = waiting ? [] : q.fields
+    let text = lines.count * line + (waiting ? fieldGap + line : shownFields.count * (fieldHeight + fieldGap))
     let header = max(2 * Self.sealRadius + 8 * k, text)
     let hasChooser: Bool
-    if case .choose = q.kind { hasChooser = true } else { hasChooser = false }
+    if case .choose = q.kind, !waiting { hasChooser = true } else { hasChooser = false }
     let body = hasChooser ? header + 8 * k + chooserHeight : header
-    let height = strip + 12 * k + body + 12 * k + buttonHeight + margin
-    let w = min(wide, screenWidth), h = min(height, screenHeight)
-    let p = Rect(x: area.x + (screenWidth - w) / 2, y: area.y + (screenHeight - h) / 2, width: w, height: h)
+    let height = strip + 12 * k + body + (waiting ? 0 : 12 * k + buttonHeight) + margin
+    let w = min(waiting ? Self.width * k : wide, screenWidth), h = min(height, screenHeight)
+    let p = Rect(x: area.x + (screenWidth - w) / 2, y: area.y + (waiting ? min(margin, screenHeight - h) : (screenHeight - h) / 2),
+                 width: w, height: h)
     panel = p
     self.lines = lines
     seal = (p.x + 44 * k, p.y + strip + 12 * k + Self.sealRadius + 4 * k)
     var y = p.y + strip + 12 * k + lines.count * line + fieldGap
     var fields: [(box: Rect, label: Int)] = []
-    for _ in q.fields {
+    for _ in shownFields {
       fields.append((Rect(x: p.x + textX + 88 * k, y: y, width: p.width - textX - 88 * k - margin, height: fieldHeight),
                      p.x + textX))
       y += fieldHeight + fieldGap
@@ -320,7 +330,7 @@ public struct PromptLayout: Equatable, Sendable {
     // The ones that allow from the left, deny at the right, apart from them.
     var x = p.x + margin
     var buttons: [Rect] = []
-    for (i, bw) in widths.enumerated() {
+    for (i, bw) in widths.enumerated() where !waiting {
       let atRight = i > 0 && i == widths.count - 1
       buttons.append(Rect(x: atRight ? p.maxX - margin - bw : x, y: p.maxY - margin - buttonHeight, width: bw,
                           height: buttonHeight))
@@ -360,7 +370,9 @@ public struct Prompts: Sendable {
   public static let arming: Int64 = 500_000_000
 
   public private(set) var queue: [PromptQuestion] = []
-  /// When the one on screen showed.
+  /// Whether the prompt has the user's keys and pointer: they went to the question on screen, or it is one that has them at once.
+  public private(set) var active = false
+  /// When it was given them.
   public private(set) var since: Int64 = 0
   /// The button pressed and not yet let go.
   public private(set) var pressed: Int?
@@ -381,21 +393,38 @@ public struct Prompts: Sendable {
     return !locked || q.kind == .unlock ? q : nil
   }
 
+  /// The one on screen, if the prompt has the keys.
+  public var answering: PromptQuestion? { active ? showing : nil }
+
+  /// The user goes to the question on screen; true if it was waiting.
+  public mutating func go(now: Int64) -> Bool {
+    guard !active, showing != nil else { return false }
+    shown(now, active: true)
+    return true
+  }
+
+  /// And leaves it to wait again, what was typed gone; not the lock's.
+  public mutating func leave(now: Int64) -> Bool {
+    guard let q = answering, q.kind != .unlock else { return false }
+    shown(now)
+    return true
+  }
+
   public mutating func newID() -> UInt64 {
     defer { nextID += 1 }
     return nextID
   }
 
-  /// Queues `q`; true if it is now on screen.
+  /// Queues `q`; true if it is now on screen, with the keys at once if `active`.
   /// An unlock question goes before every other.
-  public mutating func ask(_ q: PromptQuestion, now: Int64) -> Bool {
+  public mutating func ask(_ q: PromptQuestion, now: Int64, active: Bool = false) -> Bool {
     if q.kind == .unlock {
       queue.insert(q, at: 0)
     } else {
       queue.append(q)
       guard queue.count == 1 else { return false }
     }
-    shown(now)
+    shown(now, active: active)
     return true
   }
 
@@ -425,7 +454,12 @@ public struct Prompts: Sendable {
     return true
   }
 
-  mutating func shown(_ now: Int64) {
+  /// A question shows, or the one there waits or has the keys from now. One that waits holds nothing typed.
+  mutating func shown(_ now: Int64, active on: Bool = false) {
+    active = showing.map { on || $0.kind == .unlock } ?? false
+    if !active, !queue.isEmpty {
+      for i in queue[0].fields.indices { queue[0].fields[i].value = [] }
+    }
     since = now
     pressed = nil
     field = showing?.fields.isEmpty == false ? 0 : -1
@@ -445,7 +479,7 @@ public struct Prompts: Sendable {
 
   /// The pointer's button went down at (x, y).
   public mutating func press(_ x: Int, _ y: Int, now: Int64, _ layout: PromptLayout) -> Outcome {
-    guard showing != nil else { return .none }
+    guard answering != nil else { return .none }
     guard armed(now) else {
       ignored += 1
       return .none
@@ -463,7 +497,7 @@ public struct Prompts: Sendable {
 
   /// It came up at (x, y): over the button it went down on, that answer.
   public mutating func release(_ x: Int, _ y: Int, _ layout: PromptLayout) -> Outcome {
-    guard let q = showing, let i = pressed else { return .none }
+    guard let q = answering, let i = pressed else { return .none }
     pressed = nil
     guard layout.buttons[i].contains(x, y) else { return .redraw }
     return .answered(id: q.id, reply: q.reply(q.answers[i]))
@@ -474,7 +508,7 @@ public struct Prompts: Sendable {
   /// and backspace, and return goes on as tab does, but gives the lock its
   /// password. A chooser's keys are its view's, but for escape.
   public mutating func typed(_ rune: UInt32, now: Int64) -> Outcome {
-    guard var q = showing else { return .none }
+    guard var q = answering else { return .none }
     // (Escape clears an unlock's field: there is nothing to deny.)
     if rune == 0x1B && q.kind == .unlock { return clearFields() }
     let ends = rune == 0x0A || rune == 0x0D
@@ -585,9 +619,9 @@ extension PromptLayout {
       fill(Rect(x: b.x + k, y: b.y + k, width: b.width - 3 * k, height: b.height - 3 * k), sunk ? Trusted.shade : Trusted.light)
       fill(Rect(x: b.x + 2 * k, y: b.y + 2 * k, width: b.width - 4 * k, height: b.height - 4 * k), Trusted.face)
     }
-    // The screen beneath, dimmed but for the panel; locked, black.
+    // The screen beneath, dimmed but for the panel; locked, black. Dimmed says that the prompt has the keys.
     let s = screen.intersection(r)
-    if !s.isEmpty { list.quads.append(q.kind == .unlock ? Quad(s, kind: Quad.fill, color: 0) : Quad(s, kind: Quad.dim)) }
+    if !s.isEmpty && !waiting { list.quads.append(q.kind == .unlock ? Quad(s, kind: Quad.fill, color: 0) : Quad(s, kind: Quad.dim)) }
     let p = panel
     bevel(p, sunk: false)
     // The strip: black, its heading in white.
@@ -611,6 +645,9 @@ extension PromptLayout {
     let end = p.maxX - margin
     for (i, line) in lines.enumerated() {
       text(line, p.x + Self.textX * k, p.y + strip + 12 * k + i * Self.line * k, i == 0 ? Trusted.ink : Trusted.dim, until: end)
+    }
+    if waiting {
+      text(Self.hint, p.x + Self.textX * k, p.y + strip + 12 * k + lines.count * Self.line * k + Self.fieldGap * k, Trusted.ink, until: end)
     }
     // The fields: a label, a well, the text (a secret's as bullets).
     for (i, f) in fields.enumerated() where i < q.fields.count {

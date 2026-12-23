@@ -822,7 +822,7 @@ final class KeyboardKit: @unchecked Sendable {
   /// keys. If not it ends. Under the state's lock.
   func mayRepeat(_ state: State) -> Bool {
     let scene = state.scene
-    return repeating.permits(focused: scene.focused, taken: scene.prompts.showing != nil || scene.locked)
+    return repeating.permits(focused: scene.focused, taken: scene.prompts.active || scene.locked)
   }
 
   /// Settings' keyboard: the repeat's delay and rate, now, and the layout,

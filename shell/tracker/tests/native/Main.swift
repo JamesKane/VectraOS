@@ -50,6 +50,20 @@ func waitChosen(_ loop: inout Loop, _ wid: WindowID, seconds: Int) -> Bool? {
   return nil
 }
 
+/// Whether the question on screen comes to wait (`waiting`) or have the keys (`active`).
+func prompt(_ ns: Namespace, _ word: String) -> Bool {
+  within(10) { (ns.readText("/svc/windows/status") ?? "").contains(" \(word)\nclip ") }
+}
+
+/// Whether a key's press comes to one of the loop's windows.
+func waitKey(_ loop: inout Loop, seconds: Int64) -> Bool {
+  let end = Clock.monotonic() + seconds * 1_000_000_000
+  while Clock.monotonic() < end {
+    for e in loop.wait(until: .now + .milliseconds(100)) { if case .keyDown = e.payload { return true } }
+  }
+  return false
+}
+
 @main struct TrackerTest {
   static func main() {
     guard let ns = processNamespace() else {
@@ -94,6 +108,10 @@ func waitChosen(_ loop: inout Loop, _ wid: WindowID, seconds: Int) -> Bool? {
     check(within(10) {
       numbers(ns, "prompts").first == 1 && (ns.readText("/svc/tracker/status") ?? "").contains("chooser ")
     }, "the chooser prompt is on screen")
+    // The user hasn't done anything in this window, so it waits.
+    check(prompt(ns, "waiting"), "it waits to be gone to")
+    print("qemu: sendkey meta_l-spc")
+    check(prompt(ns, "active"), "Super-Space goes to it")
     sleep(until: Clock.monotonic() + 600_000_000)
     // `up` with no selection picks the last visible entry (`notes.md`;
     // `secret.txt` is filtered out by `text/markdown`).
@@ -119,12 +137,15 @@ func waitChosen(_ loop: inout Loop, _ wid: WindowID, seconds: Int) -> Bool? {
     }
     _ = within(10) { numbers(ns, "prompts").first == 0 }
 
-    // 2. Save file chooser (`save: true`, pre-filled name `saved.txt`).
+    // 2. Save file chooser (`save: true`, pre-filled name `saved.txt`): asked for as the user works in the window.
+    print("qemu: sendkey a")
+    check(waitKey(&loop, seconds: 10), "a key comes to the window")
     check((try? loop.choose(wid, save: true, types: ["text/plain"], name: "saved.txt")) != nil,
           "window.choose(save) starts a save prompt")
     check(within(10) {
       numbers(ns, "prompts").first == 1 && (ns.readText("/svc/tracker/status") ?? "").contains("chooser ")
     }, "the save prompt is on screen")
+    check(prompt(ns, "active"), "it has the keys at once")
     sleep(until: Clock.monotonic() + 600_000_000)
     let saveQ = PromptQuestion(choosing: true, id: 0, asker: "tracker-test", app: "", types: ["text/plain"], view: 1)
     let saveLayout = PromptLayout(saveQ, screenWidth: sw, screenHeight: sh)
@@ -146,6 +167,7 @@ func waitChosen(_ loop: inout Loop, _ wid: WindowID, seconds: Int) -> Bool? {
     check(within(10) {
       numbers(ns, "prompts").first == 1 && (ns.readText("/svc/tracker/status") ?? "").contains("chooser ")
     }, "the third prompt is on screen")
+    check(prompt(ns, "active"), "the window is still the one the user works in")
     sleep(until: Clock.monotonic() + 600_000_000)
     print("qemu: sendkey esc")
     check(waitChosen(&loop, wid, seconds: 10) == false && loop.takeChosen(wid) == nil,

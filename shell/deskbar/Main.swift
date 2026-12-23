@@ -306,9 +306,10 @@ final class Sampler: @unchecked Sendable {
     endingSize = nil
   }
 
-  /// Its alert's size, in device pixels.
+  /// Its alert's size, in device pixels, once the panel shows the one it has now.
   func endingAlert(_ w: KitWindow) -> (width: Int32, height: Int32)? {
-    guard let c = w.configuration, let a = w.runner.ui.access.first(where: { $0.role == .alert }), a.width > 0 else { return nil }
+    guard let c = w.configuration, let a = w.runner.ui.access.first(where: { $0.role == .alert }), a.width > 0,
+      a.label == ending?.alert?.spec.message else { return nil }
     let k = Float(c.scale) / 120
     return (Int32((a.width * k).rounded(.up)), Int32((a.height * k).rounded(.up)))
   }

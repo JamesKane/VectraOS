@@ -130,6 +130,8 @@ func click(_ ns: Namespace, _ x: Int, _ y: Int) -> Bool {
     let q = try? PromptQuestion(parsing: Array("ask=confirm app=chords service=shortcuts answers=session,always\n".utf8),
                                 id: 0, asker: "radharc")
     if let q {
+      print("qemu: sendkey meta_l-spc")
+      check(within(10) { lines(ns, status).contains { $0.starts(with: Array("prompts ".utf8)) && $0.suffix(7).elementsEqual(" active".utf8) } }, "Super-Space goes to it")
       let layout = PromptLayout(q, screenWidth: sw, screenHeight: sh)
       // Deny, Always, This session: Always is the second.
       let b = layout.buttons[1]

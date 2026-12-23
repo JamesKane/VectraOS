@@ -1622,7 +1622,7 @@ struct WindowSession: RadharcIPC.WindowHandler {
       let q = PromptQuestion(choosing: mode == .save, id: qid, asker: client, app: app, types: types, view: viewID)
       state.choosers.append(ChooserAsk(id: qid, window: ws.id, view: viewID))
       state.asked += 1
-      state.scene.ask(q, now: Clock.monotonic())
+      state.scene.ask(q, now: Clock.monotonic(), from: ws.id)
       state.wake()
     }
   }
@@ -2081,9 +2081,7 @@ func route(_ e: InputEvent, _ state: State) {
   let now = Clock.monotonic()
   state.input(now)
   // The prompt or the lock comes up: every window is told it holds nothing, and hears no release of what it held.
-  let taken = scene.prompts.showing != nil || scene.locked
-  if taken && !state.inputTaken { for ws in state.windows { ws.takeAway() } }
-  state.inputTaken = taken
+  takeInput(state)
   // Control-Alt-Delete (D118): Radharc's alone, always. Unlocked, it
   // locks; locked, it empties the unlock field.
   let both = InputEvent.Modifier.control | InputEvent.Modifier.alt
@@ -2095,6 +2093,23 @@ func route(_ e: InputEvent, _ state: State) {
     }
     state.wake()
     return
+  }
+  // Super-Space: Radharc's alone too, whether a question waits or not, so
+  // that no program can answer it as the prompt does. It goes to the
+  // question on screen, and leaves it again.
+  if e.kind == .keyDown || e.kind == .keyUp, e.code == 0x2C {
+    let held = state.desk.consumed.contains(e.code)
+    let chord = e.kind == .keyDown && e.modifiers & ~InputEvent.Modifier.capsLock == InputEvent.Modifier.superKey
+    if held || chord {
+      state.keys += 1
+      if e.kind == .keyUp { state.desk.released(e) } else if !held {
+        state.desk.consumed.append(e.code)
+        if !scene.leavePrompt(now: now), let effects = scene.goToPrompt(now: now) { state.apply(effects) }
+        takeInput(state)
+      }
+      state.wake()
+      return
+    }
   }
   // Locked with no question up: nothing hears anything.
   if scene.locked && scene.prompts.showing == nil {
@@ -2111,7 +2126,7 @@ func route(_ e: InputEvent, _ state: State) {
   }
   // The prompt up: the pointer moves the cursor and works it, and no
   // window hears anything (except a chooser prompt's embedded view).
-  if let q = scene.prompts.showing {
+  if let q = scene.prompts.answering {
     let view = q.view != 0 ? state.window(q.view) : nil
     let chooser = scene.promptLayout?.chooser
     switch e.kind {
@@ -2156,6 +2171,14 @@ func route(_ e: InputEvent, _ state: State) {
     state.wake()
     return
   }
+  // A press on a question that waits goes to it, and does nothing else.
+  if e.kind == .buttonDown, scene.overNotice, let effects = scene.goToPrompt(now: now) {
+    state.pointer += 1
+    state.apply(effects)
+    takeInput(state)
+    state.wake()
+    return
+  }
   switch e.kind {
   case .keyDown, .keyUp:
     state.keys += 1
@@ -2187,12 +2210,12 @@ func route(_ e: InputEvent, _ state: State) {
   case .pointerMotion:
     state.pointer += 1
     state.apply(scene.moveBy(Int(e.ax), Int(e.ay)))
-    pointerToWindow(e, state)
+    if scene.windowsHearPointer { pointerToWindow(e, state) }
   case .pointerAbsolute:
     // The mouse's pixels: the screen is the framebuffer both know.
     state.pointer += 1
     state.apply(scene.moveTo(Int(e.x), Int(e.y)))
-    pointerToWindow(e, state)
+    if scene.windowsHearPointer { pointerToWindow(e, state) }
   case .buttonDown, .buttonUp:
     state.pointer += 1
     let heard = scene.clientHears(button: e.code, down: e.kind == .buttonDown)
@@ -2204,12 +2227,20 @@ func route(_ e: InputEvent, _ state: State) {
     if heard { pointerToWindow(e, state) }
   case .wheel:
     state.pointer += 1
-    pointerToWindow(e, state)
+    if scene.windowsHearPointer { pointerToWindow(e, state) }
   case .lost:
     break
   }
   state.noteChanges()
   state.wake()
+}
+
+/// The prompt or the lock has the input, or not: as it takes it, every
+/// window is told it holds nothing, and hears no release of what it held.
+func takeInput(_ state: State) {
+  let taken = state.scene.prompts.active || state.scene.locked
+  if taken && !state.inputTaken { for ws in state.windows { ws.takeAway() } }
+  state.inputTaken = taken
 }
 
 func pointerToWindow(_ e: InputEvent, _ state: State) {
@@ -2804,14 +2835,16 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     state.kit = kit
     let keyboard = kit.decoder
     let haveKeys = reading(ns, "/dev/kbd", state) { bytes in
-      let events = keyboard.withLock { $0.decode(bytes, time: Clock.monotonic()) }
+      let (events, held) = keyboard.withLock { ($0.decode(bytes, time: Clock.monotonic()), $0.held) }
+      // What was typed before the prompt had the keys isn't for it, nor is Super-Space's space.
+      let had = state.scene.prompts.active
       for e in events {
         // The window that gets the key: none while a prompt or the lock has the keys.
-        let target = state.scene.prompts.showing == nil && !state.scene.locked ? state.scene.focused : 0
+        let target = !state.scene.prompts.active && !state.scene.locked ? state.scene.focused : 0
         route(e, state)
         kit.noted(e, window: target)
       }
-      for rune in KeyboardDecoder.typed(bytes) where state.scene.prompts.showing != nil {
+      for rune in KeyboardDecoder.typed(bytes) where had && !(rune == 0x20 && held.contains(KeyRune.mod4)) {
         state.prompted(state.scene.promptTyped(rune, now: Clock.monotonic()))
         state.wake()
       }
@@ -2932,7 +2965,8 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
             + "pointer \(state.scene.pointer.x) \(state.scene.pointer.y)\nkeys \(state.keys) pointer events \(state.pointer)\n"
             + (state.kit?.summary ?? "")
             + state.inputLosses
-            + "prompts \(state.scene.prompts.queue.count) asked \(state.asked) ignored \(state.scene.prompts.ignored)\n"
+            + "prompts \(state.scene.prompts.queue.count) asked \(state.asked) ignored \(state.scene.prompts.ignored) "
+            + (state.scene.prompts.showing == nil ? "none\n" : state.scene.prompts.active ? "active\n" : "waiting\n")
             + "clip commits \(state.clip.commits) refused \(state.clipRefused) fed \(state.clipFeed.fed)\n"
             + "drags \(state.drags) drops \(state.drops)\n"
             + "clocks \(state.scene.windows.filter { $0.clock != nil }.count) frames \(state.clockFrames)\n"

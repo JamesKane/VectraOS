@@ -55,6 +55,7 @@ func ask(_ text: String, id: UInt64 = 1, asker: String = "factotum") throws -> P
   for (tabs, reply) in [(1, "once\n"), (2, "always\n"), (3, "deny\n"), (4, "once\n")] {
     let q = try ask("ask=confirm answers=always,once thing=x", id: s.newPromptID())
     s.ask(q, now: 0)
+    _ = s.goToPrompt(now: 0)
     #expect(s.prompts.field == -1)
     for r: UInt32 in [0x0A, 0x0D, 0x20, 0x61] { #expect(s.promptTyped(r, now: t) == .none) }
     for _ in 0..<tabs { #expect(s.promptTyped(0x09, now: 0) == .redraw) }
@@ -65,5 +66,6 @@ func ask(_ text: String, id: UInt64 = 1, asker: String = "factotum") throws -> P
   // The next question starts with none again, though the last left one.
   let next = try ask("ask=confirm thing=y", id: s.newPromptID())
   s.ask(next, now: 0)
+  _ = s.goToPrompt(now: 0)
   #expect(s.promptTyped(0x20, now: t) == .none && s.prompts.showing?.id == next.id)
 }
