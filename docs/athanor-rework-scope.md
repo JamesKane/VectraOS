@@ -1025,6 +1025,14 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
     windows at 248); bootfs making the image's libraries runnable; a kernel line and a crash record that name a frame that couldn't be found; Radharc asking for
     a volume's passphrase; Trap function 5 to set UTC, for the time service.
 
+- 2026-12-23, 03:50: **the GPU stack works on Athanor through Venus, on both arches** (athanor-desktop 6c91986e, brimstone's AMD iGPU): loinnir-test passes its 87
+  checks and compose-test its 21, "radharc: composing on AMD Ryzen 7 9700X ... (vulkan)": Radharc composes a desk with a Loinnir window on it, and the
+  pixels read back are right. The desktop's image composes on a GPU where one renders, else on the CPU, with one line that says so.
+  - `athanor-next` e27db6c3 has USB (xhci: sticks, keyboards, mice) and passes 56 of 56 and 59 of 60; `-platform` failed once under load (a crashed driver's
+    next host never answered) and passes alone: being looked into.
+  - Measured, not read: a CPU-drawn window costs Radharc about 5 mappings, so the 248 holds about 40 of them, 20 with the GPU renderer, 15 to 19 GPU-drawn.
+  - Four board images wait for the power cycle: the desktop's checks, the tone, USB, and the GPU's identification.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
