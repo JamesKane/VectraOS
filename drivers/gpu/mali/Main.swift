@@ -33,6 +33,31 @@ import IPC
 import Node
 import Sys
 
+/// The GPU stopped for good, once: asked for by `ctl`, by devmgr before the machine or the power goes, or by a boot that failed.
+final class GPUStop: @unchecked Sendable {
+  private let lock = Lock()
+  private var done: (clean: Bool, line: String)?
+  private let body: () -> (clean: Bool, line: String)
+  init(_ body: @escaping () -> (clean: Bool, line: String)) { self.body = body }
+
+  func stop() -> (clean: Bool, line: String) {
+    lock.lock()
+    defer { lock.unlock() }
+    if let done { return done }
+    let r = body()
+    done = r
+    return r
+  }
+
+  /// `halted`'s text.
+  var text: String {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let done else { return "running\n" }
+    return (done.clean ? "halted: " : "not halted: ") + done.line + "\n"
+  }
+}
+
 @main struct MaliDriver {
   static func main() {
     let start = Clock.monotonic()
@@ -45,6 +70,8 @@ import Sys
     // state for the scheduler (part 5, 6).
     var memory: PinnedMemory?
     var booted: BootedFirmware?
+    // The registers, once the firmware may have been started.
+    var started: GPUWindow?
     // What the console gets on success: the GPU and the boot, one line; the whole
     // story is the status file (a run that prints it all outpaces the serial
     // console, whose last lines a reboot then cuts off).
@@ -95,6 +122,7 @@ import Sys
       let pinned = PinnedMemory(bti: bti, coherent: false)
       memory = pinned
       let window = GPUWindow(gpu)
+      started = window
       booted = try bringUp(window: window, probe: probe, rcsuHarvest: harvest, memory: pinned, noncoherent: noncoherent,
                            file: file, image: image, start: start, status: &status)
       let milliseconds = booted?.milliseconds ?? 0
@@ -103,8 +131,20 @@ import Sys
     } catch {
       status.append("FAILED at \(error.step): \(error.text)")
     }
-    let text = status.map { $0 + "\n" }.joined()
     let core: MaliCore? = booted.flatMap { b in memory.map { MaliCore(booted: b, memory: $0, noncoherent: noncoherent) } }
+    let stop = GPUStop {
+      if let core { return core.haltBeforePowerCut(timeout: 300_000_000) }
+      guard let started else { return (true, "the firmware was never started") }
+      // Its interface never answered, so nothing can ask it to halt: it is disabled and the GPU reset.
+      let problems = GPUControl(regs: started, clock: DeviceClock()).stopForGood()
+      return (problems.isEmpty, "no firmware answered; the MCU " + (problems.isEmpty ? "disabled and the GPU soft reset" : "was not stopped: " + problems))
+    }
+    if core == nil, started != nil { status.append("stopped after the failure: " + stop.stop().line) }
+    let text = status.map { $0 + "\n" }.joined()
+    HostShutdown.shared.add("halt the MCU") {
+      let r = stop.stop()
+      if r.clean { print("mali: stopped: " + r.line) } else { Log.warning("mali: not stopped: " + r.line) }
+    }
     if let booted {
       print("mali: " + headline + " firmware booted in \(booted.milliseconds) ms")
       print("budget name=gpu.mali.boot_ms value=\(booted.milliseconds) unit=ms")
@@ -140,6 +180,14 @@ import Sys
         served.lock.unlock()
         return text + more
       })
+      // `halt`: the firmware stopped for good, with no client left on it (a test's, before it reboots the machine); `halted` says how it went.
+      tree.text("ctl", read: { "" }, write: { (text: String) throws(NodeError) in
+        guard text.utf8.split(separator: 0x0A).first.map({ $0.elementsEqual("halt".utf8) }) ?? false else { throw .invalid }
+        served?.lock.lock()
+        _ = stop.stop()
+        served?.lock.unlock()
+      })
+      tree.text("halted", read: { stop.text })
       tree.text("load", read: {
         guard let served else { return "" }
         served.lock.lock()

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// compose-test's count of what windows cost Radharc: the `mappings` line of its status with no window of ours, with eight that
-// have each presented a frame drawn by the CPU, and once they are closed, when it is back where it was. Radharc's memory of a
-// closed window is let go after the close returns, so the last is waited for.
+// compose-test's count of what windows cost Radharc: the `mappings` line of its status with no window of ours, then twice over
+// with eight that have each presented a frame drawn by the CPU, and once they are closed. What the first eight leave may be kept
+// (`kept`); a leak is what the second eight leave beside it. Radharc's memory of a closed window is let go after the close
+// returns, so each count is waited for.
 
 import Node
 import Sys
@@ -36,11 +37,25 @@ func mappingsCheck(_ ns: Namespace) {
     return
   }
   say("before the windows", before)
+  // What Radharc may have gained once they are closed: the loop's connection, which stays for its next window, and an upload
+  // buffer for the frame and the image of each window that was open before, which the GPU's renderer makes when it first draws it.
+  let kept = 1 + 2 * before.windows
+  guard let first = eightWindows(ns, &loop, before, "the first eight", atMost: before.mappings + kept),
+    let second = eightWindows(ns, &loop, before, "the second eight", atMost: first)
+  else { return }
+  check(first <= before.mappings + kept, "Radharc keeps at most \(kept) mappings after the first eight (\(before.mappings) before, \(first) after)")
+  check(second <= first, "Radharc let go of all it mapped for the second eight (\(first) before, \(second) after)")
+}
+
+/// Eight windows opened, presented and closed; Radharc's mappings then, once they are `atMost` or the time is up.
+private func eightWindows(
+  _ ns: Namespace, _ loop: inout Loop, _ before: (mappings: Int, windows: Int, images: Int), _ which: String, atMost: Int
+) -> Int? {
   let count = 8
   var open: [WindowID] = []
   for n in 0..<count {
     do throws(WindowError) { open.append(try loop.openWindow("mappings-\(n)", width: 160, height: 100)) } catch {
-      check(false, "window \(n) of \(count) opens (\(error))")
+      check(false, "window \(n) of \(which) opens (\(error))")
       break
     }
   }
@@ -54,19 +69,23 @@ func mappingsCheck(_ ns: Namespace) {
       if (try? loop.present(e.window, surface, configSeq: c.configSeq)) != nil { presented.append(e.window) }
     }
   }
-  check(presented.count == count, "\(count) windows present a frame each (\(presented.count))")
+  check(presented.count == count, "\(which) present a frame each (\(presented.count))")
   if let most = counted(ns) {
-    say("with \(presented.count) windows more", most)
-    check(most.windows == before.windows + count, "its status counts them")
+    say("with \(which)", most)
+    check(most.windows == before.windows + count, "its status counts \(which)")
   }
   for w in open { loop.closeWindow(w) }
-  var after = counted(ns) ?? before
-  while after.mappings != before.mappings && Clock.monotonic() < deadline {
+  var after = counted(ns)
+  while Clock.monotonic() < deadline {
+    if let a = after, a.mappings <= atMost, a.windows == before.windows, a.images == before.images { break }
     for _ in loop.wait(until: Deadline(ns: Deadline.now.ns &+ 50_000_000)) {}
     after = counted(ns) ?? after
   }
-  say("with them closed", after)
-  check(after.windows == before.windows && after.images == before.images, "the closed windows and their images are gone")
-  // The loop's own connection may stay for its next window: one mapping, whatever the windows were.
-  check(after.mappings <= before.mappings + 1, "Radharc let go of what it mapped for them (\(before.mappings) before, \(after.mappings) after)")
+  guard let after else {
+    check(false, "Radharc's status has its mappings after \(which)")
+    return nil
+  }
+  say("with \(which) closed", after)
+  check(after.windows == before.windows && after.images == before.images, "\(which) and their images are gone")
+  return after.mappings
 }

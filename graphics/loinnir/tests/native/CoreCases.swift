@@ -16,6 +16,12 @@ final class CoreCases {
   let another: () throws(GPUError) -> any GPUDevice
   /// The memory the case under way has made and not freed: the case's end frees it, so the run holds what one case needs at once.
   var made: [GPUMemory] = []
+  /// And its images, which cost mappings of their own on a Mali. (Destroying one twice does nothing.)
+  var madeImages: [GPUImage] = []
+  /// Devices that may be lost before no other is made.
+  var mostLosses = 8
+  /// The most memory this program had mapped at a case's end, with that case's name.
+  var mapped = (count: 0, name: "")
   /// How many it made in all, and the most one case held at once, with that case's name.
   var allocations = 0
   var most = (count: 0, name: "")
@@ -105,17 +111,21 @@ final class CoreCases {
       lost = error == .lost
     }
     if made.count > most.count { most = (made.count, name) }
+    if Memory.mappings > mapped.count { mapped = (Memory.mappings, name) }
     if !lost {
+      for i in madeImages { d.destroy(i) }
+      madeImages = []
       for m in made { d.free(m) }
       made = []
       return
     }
     // What it made went with the device.
     made = []
+    madeImages = []
     losses += 1
     timeline = 0
     do throws(GPUError) {
-      guard losses < 8 else { throw .lost }
+      guard losses < mostLosses else { throw .lost }
       d = try another()
       note("loinnir-test: on a new device after \(name)")
     } catch {
@@ -268,8 +278,14 @@ final class CoreCases {
 
   func image(_ format: PixelFormat, _ width: Int32, _ height: Int32, depth: Int32 = 1, mips: UInt32 = 1, layers: UInt32 = 1,
              samples: UInt32 = 1, dimension: ImageDimension = .d2, usage: ImageUsage) throws(GPUError) -> GPUImage {
-    try d.makeImage(ImageDescriptor(format: format, width: width, height: height, depth: depth, mipLevels: mips, layers: layers,
-                                    samples: samples, dimension: dimension, usage: usage))
+    kept(try d.makeImage(ImageDescriptor(format: format, width: width, height: height, depth: depth, mipLevels: mips, layers: layers,
+                                         samples: samples, dimension: dimension, usage: usage)))
+  }
+
+  /// An image the case under way made, destroyed at its end.
+  func kept(_ image: GPUImage) -> GPUImage {
+    madeImages.append(image)
+    return image
   }
 
   func bytes(_ c: [Float]) -> [UInt8] {
@@ -1592,9 +1608,10 @@ final class CoreCases {
     lap("pipeline state", t)
     // The Mali backend's resources (ResourceCases.swift).
     if d.backend.utf8.elementsEqual("mali".utf8) { resourceCases() }
+    memoryCases()
     placedImages()
     // A check that failed without ending the run (`bad`) fails it here, on every backend, after all have run.
-    note("loinnir-test: core cases: \(allocations) buffers made, at most \(most.count) held at once (\(most.name)), \(losses) devices lost")
+    note("loinnir-test: core cases: \(allocations) buffers made, at most \(most.count) held at once (\(most.name)), at most \(mapped.count) mappings in this program at a case's end (\(mapped.name)), \(losses) devices lost")
     if softFailures != 0 { fail("\(softFailures) core checks failed") }
     note("loinnir-test: core cases: \(passed) passed, \(skipped) skipped, \((Clock.monotonic() - start) / 1_000_000) ms")
     for l in probeLines { note("loinnir-test: scissor probe: " + l) }

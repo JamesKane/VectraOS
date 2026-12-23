@@ -10,7 +10,7 @@ import Sys
 
 extension CoreCases {
   private func placedImage(_ width: Int32, _ height: Int32, _ usage: ImageUsage) throws(GPUError) -> GPUImage {
-    try d.makeImage(ImageDescriptor(format: .rgba8, width: width, height: height, usage: usage, placed: true))
+    kept(try d.makeImage(ImageDescriptor(format: .rgba8, width: width, height: height, usage: usage, placed: true)))
   }
 
   /// The texel `c` of (x, y) the CPU writes.
