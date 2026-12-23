@@ -24,13 +24,7 @@ extension ACPIState {
   func power(_ path: String, on: Bool) throws(ACPIError) {
     try lock.withLock { () throws(ACPIError) in
       guard let d = ns.lookup(Array(path.utf8)) else { throw ACPIError.notFound }
-      var nodes = [d]
-      for p in try ns.deviceProperties(d, host: host) where p.name.elementsEqual("power-supply".utf8) {
-        nodes += ns.referencedNodes(p.value)
-      }
-      nodes += npuCoreDevices(&ns, d, host: host)
-      var resources: [Int] = []
-      for n in nodes { for r in try ns.powerResources(n, host: host) where !resources.contains(r) { resources.append(r) } }
+      let resources = try devicePowerResources(&ns, d, host: host).resources
       guard !resources.isEmpty else { throw ACPIError.notFound }
       if !on { _ = try ns.childValue(d, "_PS3", host: host) }
       for r in on ? resources : resources.reversed() {
@@ -41,6 +35,14 @@ extension ACPIState {
         use = next
       }
       if on { _ = try ns.childValue(d, "_PS0", host: host) }
+    }
+  }
+
+  /// What `path`'s driver reads at `/dev/acpi/power`, evaluated now.
+  func powerState(_ path: String) -> String {
+    lock.withLock {
+      guard let d = ns.lookup(Array(path.utf8)) else { return "unknown" }
+      return devicePowerState(&ns, d, host: host)
     }
   }
 
