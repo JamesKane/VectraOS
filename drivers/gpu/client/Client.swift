@@ -17,14 +17,16 @@ public enum GPUClientError: Error {
   case failed
 }
 
-/// A blob's mapping in this process, until it is released.
-final class BlobMapping {
-  let resource: UInt32
+/// A chunk of the device's memory mapped in this process, until the last blob in it is released.
+final class ChunkMapping {
+  let id: UInt32
+  let size: UInt64
   let mapping: Mapping
-  /// The Window on it, a part of the device's memory.
+  /// The Window on it.
   let window: Handle
-  init(resource: UInt32, mapping: consuming Mapping, window: consuming Handle) {
-    self.resource = resource
+  init(id: UInt32, size: UInt64, mapping: consuming Mapping, window: consuming Handle) {
+    self.id = id
+    self.size = size
     self.mapping = mapping
     self.window = window
   }
@@ -48,7 +50,9 @@ public final class GPUContext: @unchecked Sendable {
   let state = Lock()
   public let capset: [UInt8]
   public let device: String
-  var mappings: [BlobMapping] = []
+  var chunks: [ChunkMapping] = []
+  /// The mapped blobs, and the chunk each is in.
+  var blobs: [(resource: UInt32, chunk: UInt32)] = []
   var syncs: [(id: UInt32, counter: SyncCounter)] = []
 
   /// A context on capset `capset` of the first GPU in /dev that has it.
@@ -74,9 +78,9 @@ public final class GPUContext: @unchecked Sendable {
   /// The last thing that failed, in words, for whoever gives the context up.
   public private(set) var lastFailure = ""
 
-  /// A blob that came to nothing: said, with how many this program has mapped. Under `io`.
+  /// A blob that came to nothing: said, with how many this context has mapped. Under `io`.
   func failed(_ what: String) -> GPUClientError {
-    lastFailure = what + ", with \(mappings.count) mapped"
+    lastFailure = what + ", with \(blobs.count) mapped in \(chunks.count) chunks"
     Log.warning("gpu: " + lastFailure)
     return .failed
   }
@@ -103,19 +107,26 @@ public final class GPUContext: @unchecked Sendable {
         throw failed("the driver made no blob of \(size) bytes (\(Self.code(error)))")
       }
       guard flags & 1 != 0 else { return (resource, nil) }
-      let window: Handle
-      do throws(IPCError<GPUDeviceIPC.GPUError>) { window = try client.map(resource: resource) } catch {
+      var place: GPUDeviceIPC.BlobPlace
+      do throws(IPCError<GPUDeviceIPC.GPUError>) { place = try client.map(resource: resource) } catch {
         try? client.release(resource: resource)
         throw failed("the driver mapped no blob of \(size) bytes (\(Self.code(error)))")
       }
-      let mapping: Mapping
-      do throws(Status) { mapping = try Mapping(window: window, length: UInt64(size)) } catch {
-        try? client.release(resource: resource)
-        throw failed("a blob of \(size) bytes is not mapped here (status \(error.rawValue))")
+      let id = place.chunk, offset = place.offset, whole = place.size
+      if let window = place.window.take() {
+        let mapping: Mapping
+        do throws(Status) { mapping = try Mapping(window: window, length: whole) } catch {
+          try? client.release(resource: resource)
+          throw failed("a chunk of \(whole) bytes is not mapped here (status \(error.rawValue))")
+        }
+        chunks.append(ChunkMapping(id: id, size: whole, mapping: mapping, window: window))
       }
-      let address = unsafe mapping.address
-      mappings.append(BlobMapping(resource: resource, mapping: mapping, window: window))
-      return unsafe (resource, address)
+      guard let chunk = chunks.first(where: { $0.id == id }), offset <= chunk.size, UInt64(size) <= chunk.size - offset else {
+        try? client.release(resource: resource)
+        throw failed("the driver placed a blob of \(size) bytes outside the chunks it gave")
+      }
+      blobs.append((resource, id))
+      return unsafe (resource, chunk.mapping.address + Int(offset))
     }
   }
 
@@ -123,7 +134,11 @@ public final class GPUContext: @unchecked Sendable {
   /// Unmaps a blob and lets it go.
   public func release(resource: UInt32) {
     io.withLock {
-      mappings.removeAll { $0.resource == resource }
+      if let i = blobs.firstIndex(where: { $0.resource == resource }) {
+        let chunk = blobs.remove(at: i).chunk
+        // The driver ends a chunk with the last blob in it.
+        if !blobs.contains(where: { $0.chunk == chunk }) { chunks.removeAll { $0.id == chunk } }
+      }
       try? client.release(resource: resource)
     }
   }
