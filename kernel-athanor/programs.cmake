@@ -198,7 +198,7 @@ set(ATHANOR_STDIO_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
 list(FILTER ATHANOR_STDIO_ENTRIES EXCLUDE REGEX "^etc/manifests/|^etc/rc/|^lib/(fonts|theme)/")
 list(APPEND ATHANOR_STDIO_ENTRIES bin/fdio-test=${_programs}/fdio-test bin/spawn-test=${_programs}/spawn-test bin/t-cwd=${_programs}/t-cwd etc/rc/stdio=${_repo}/user/test/rc/stdio.rc
      etc/manifests/bootfs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/bootfs)
-foreach(_t cat upper count one yes three turns err code says mkdir rm tree fault killed sleep in has)
+foreach(_t cat upper count one yes three turns err code says fails mkdir rm tree fault killed sleep in has)
   list(APPEND ATHANOR_STDIO_ENTRIES bin/t-${_t}=${_programs}/rctools)
 endforeach()
 set(_stdio_files ${_programs}/rctools ${_programs}/t-cwd ${_programs}/fdio-test ${_programs}/spawn-test ${_repo}/user/test/rc/stdio.rc)

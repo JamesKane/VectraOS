@@ -75,7 +75,8 @@ if [ "${ATHANOR_ARCH:-arm64}" = "amd64" ]; then
     -drive "$espdrive" -device "$espdev" ${first[@]+"${first[@]}"} ${datadrive[@]+"${datadrive[@]}"} ${extra[@]+"${extra[@]}"} ${devices[@]+"${devices[@]}"})
 else
   vars="${ATHANOR_VARS:-$work/vars.raw}"; [ -e "$vars" ] || cp "$edk2/aarch64/vars-template-pflash.raw" "$vars"
-  qemu=(qemu-system-aarch64 -machine virt,acpi=on,gic-version=3,virtualization=on -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G \
+  # Its firmware waits five seconds for a key before it boots, unless it is told how long.
+  qemu=(qemu-system-aarch64 -machine virt,acpi=on,gic-version=3,virtualization=on -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G -boot menu=on,splash-time=0 \
     "${outside[@]}" -qmp "unix:$work/qmp.sock,server=on,wait=off" -qmp "unix:$work/diag.sock,server=on,wait=off" ${ATHANOR_REBOOTS:--no-reboot} \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/aarch64/QEMU_EFI-pflash.raw" -drive "if=pflash,format=raw,file=$vars" \
     -drive "$espdrive" -device "$espdev" ${first[@]+"${first[@]}"} ${datadrive[@]+"${datadrive[@]}"} ${extra[@]+"${extra[@]}"} ${devices[@]+"${devices[@]}"})
@@ -88,7 +89,11 @@ qpid=$!
 # (ATHANOR_INPUT_TWICE=1: the guest boots again in the same QEMU, a warm boot: its inputprobe is answered too.)
 inject() {
   local want="${1:-1}"
-  while in_time && [ "$(tr -d '\r' <"$log" | grep -c "^athanor: inputprobe: ready$")" -lt "$want" ]; do sleep 0.1; done
+  while in_time && [ "$(tr -d '\r' <"$log" | grep -c "^athanor: inputprobe: ready$")" -lt "$want" ]; do
+    # An image without the probes starts at the launcher.
+    [ "$want" != 1 ] || ! tr -d '\r' <"$log" | grep -q "^athanor: launcher: starting " || return
+    sleep 0.1
+  done
   [ -S "$work/qmp.sock" ] || return
   {
     echo '{"execute":"qmp_capabilities"}'; sleep 1

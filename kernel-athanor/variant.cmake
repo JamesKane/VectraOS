@@ -1,6 +1,13 @@
 # A boot variant of the tests: its own bootfs (the base entries with what the test changes or adds) on an ESP of its own, `esp-athanor-NAME`.
 #   athanor_variant(NAME KERNEL-ELF "ENTRIES" [EXTRA-FILES...])    sets ATHANOR_NAME_ESP (upper case) in the caller's scope
 #
+# userboot runs the kernel's own probes before the launcher in an image that has them (athanor/hello): the base image, which athanor-uefi-boot and the
+# tests of the kernel boot, and the reboot and tone images, which are a board's. The others start at the launcher, their probes left out here.
+set(ATHANOR_PROBED_VARIANTS reboot tone)
+set(ATHANOR_PROBES hello floor status nodecat echod echocall echocount nodesrv nodeget hwprobe conformance smpstress fbprobe pageuser gfxprobe dispatchtest
+    inputprobe)
+#
+#
 # An image is given no writer of NVMe disks: the build of the nvme driver that may write the scratch disk (programs/nvme-scratch) is the
 # `scratch` variant's alone, and an image that boards boot is never made with it.
 function(athanor_writes_no_nvme name entries)
@@ -14,6 +21,10 @@ set(ATHANOR_VARIANT_ALL ALL)
 function(athanor_variant name kernel entries)
   if(NOT name STREQUAL "scratch")
     athanor_writes_no_nvme(${name} "${entries};${ARGN}")
+  endif()
+  if(NOT name IN_LIST ATHANOR_PROBED_VARIANTS)
+    list(JOIN ATHANOR_PROBES "|" probes)
+    list(FILTER entries EXCLUDE REGEX "^athanor/(${probes})=")
   endif()
   string(TOUPPER ${name} upper)
   set(bootfs ${CMAKE_BINARY_DIR}/athanor-${name}-bootfs.img)

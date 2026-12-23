@@ -388,6 +388,7 @@ kernel-athanor/files-test.cmake	all	-	athanor-uefi-boot-files	-
 kernel-athanor/manifests-test/fstest	all	-	athanor-uefi-boot-files	-
 user/test/swift/FsSuite.swift	all	-	athanor-uefi-boot-files	-
 user/test/swift/FsTest.swift	all	-	athanor-uefi-boot-files	-
+kernel-athanor/plain.cmake	all	-	athanor-uefi-boot-persist,athanor-uefi-boot-foreign,athanor-uefi-boot-disk,athanor-uefi-boot-power,athanor-uefi-boot-time,athanor-uefi-boot-trace,athanor-uefi-boot-router,athanor-uefi-boot-import,athanor-uefi-boot-notes,athanor-uefi-boot-ring	-
 kernel-athanor/installed.cmake	all	-	athanor-uefi-boot-install	-
 kernel-athanor/manifests-test/cpu-installed	all	-	athanor-uefi-boot-install	-
 kernel-athanor/launch-test.cmake	all	-	athanor-uefi-boot-launch,athanor-uefi-boot-locked,athanor-uefi-boot-encrypt	-
