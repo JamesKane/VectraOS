@@ -327,3 +327,22 @@ func aTypedValueComesBackAsTyped(_ typed: String) throws {
     #expect(s.prompts.secret.count == 0 && s.prompts.showing?.fields[0].value == [])
   }
 }
+
+/// A new volume's passphrase is typed twice: the same goes on, another starts it again, and neither is kept.
+@Test func aNewPassphraseIsTypedTwice() {
+  var twice = NewSecret()
+  func line(_ s: String) -> [UInt8] { Array(("unlock " + s).utf8) }
+  var typed = line("open sesame")
+  #expect(twice.typed(&typed) == .again && typed.isEmpty)
+  typed = line("open sesamr")
+  #expect(twice.typed(&typed) == .differ && typed.isEmpty && twice.isEmpty)
+  // Started again: what was typed before the slip counts for nothing.
+  typed = line("open sesame")
+  #expect(twice.typed(&typed) == .again && typed.isEmpty)
+  typed = line("open sesame")
+  #expect(twice.typed(&typed) == .same && typed == line("open sesame") && twice.isEmpty)
+  typed = line("x")
+  #expect(twice.typed(&typed) == .again)
+  twice.wipe()
+  #expect(twice.isEmpty)
+}

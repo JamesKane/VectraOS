@@ -80,3 +80,41 @@
   @inline(never)
   static func keep(_ p: UnsafeRawPointer?) {}
 }
+
+/// A new passphrase, typed twice, since a slip in one typed once would make
+/// something nobody can open. The first is kept here until the second has
+/// come, and is overwritten then, whatever came of it.
+public struct NewSecret {
+  var first: [UInt8] = []
+
+  public enum Step: Equatable, Sendable {
+    /// The first: to be typed again.
+    case again
+    /// The second is another: to be started again, both gone.
+    case differ
+    /// The two are the same, the caller's to use and wipe.
+    case same
+  }
+
+  public init() {}
+
+  /// No first one waits for its second.
+  public var isEmpty: Bool { first.isEmpty }
+
+  /// `line`, the next one typed: moved out of the caller's hands unless it is `same`.
+  public mutating func typed(_ line: inout [UInt8]) -> Step {
+    if first.isEmpty {
+      swap(&first, &line)
+      return .again
+    }
+    let same = first == line
+    SecretText.wipe(&first)
+    guard same else {
+      SecretText.wipe(&line)
+      return .differ
+    }
+    return .same
+  }
+
+  public mutating func wipe() { SecretText.wipe(&first) }
+}
