@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Boots the cpu image with a test's keys and is the terminal of its cpu server (cpu(8)), over TCP: `vx cpu` and `vx remote boot` from this machine.
-# In order, each once the last is done: a build pushed to /dev/bin runs in place of the boot image's once its service is restarted; a session dials
+# In order, each once the last is done: sessions two at a time, each pair open together; a build pushed to /dev/bin runs in place of the boot image's once its service is restarted; a session dials
 # out through its terminal's /net; `net` restarted under the server comes back, and the server answers after it; `vx remote boot` hands the node to
 # this image's kernel and bootfs with another command line, and the new boot's server answers with the node's key and its volume. The guest then
 # reboots, and QEMU must end by itself. Every wait is for something the guest says or answers, under the boot's one limit.
@@ -34,6 +34,20 @@ has() { grep -aqxF -- "$2" "$work/$1.out"; }
 
 while up && ! said '^cpu: listening on '; do sleep 0.1; done
 said "^cpu: listening on .*, key $node" || fail "no cpu server with the image's key"
+
+# Two at once, five times over: the first stays until the second, which starts once it is running, has written the file it waits for. (Not dialled
+# in the same instant: QEMU's forwarded port holds one call waiting.)
+for i in 1 2 3 4 5; do
+  n=$(tr -d '\r' <"$console" | grep -ac '^cpu: session from [^ ]*$')
+  cpu first "echo one $i; while(! ~ \`{cat /data/meet} $i) sleep 1; echo one saw two $i" &
+  first=$!
+  while up && [ "$(tr -d '\r' <"$console" | grep -ac '^cpu: session from [^ ]*$')" -le "$n" ]; do sleep 0.1; done
+  cpu second "echo $i >/data/meet; echo two $i"
+  wait "$first"
+  has second "two $i" || fail "the second of two sessions at once failed, pair $i" "$work/second.out"
+  has first "one saw two $i" || fail "the first of two sessions at once failed, pair $i" "$work/first.out"
+done
+echo "ok: five pairs of sessions, each open at once"
 
 # The plumber reads its own rules, so one that lists them has started.
 cpu push 'cp /mnt/term/root/plumber /dev/bin/plumber && echo restart plumber >/svc/launcher/ctl && while(! ~ pushed `{cat /svc/launcher/status}) sleep 1; cat /svc/launcher/status; ls /mnt/plumb; echo pushed: $status'

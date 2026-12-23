@@ -45,6 +45,9 @@ public final class Import: @unchecked Sendable {
   public init(_ client: NinePClient, dispatcher: IPCDispatcher) {
     self.client = client
     self.dispatcher = dispatcher
+    // Threads kept for a connection that has ended would hold its mappings.
+    let workers = workers
+    client.whenEnded { workers.end() }
   }
 
   /// A channel to the server's tree `aname`, attached as `uname`: Node

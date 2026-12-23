@@ -36,6 +36,7 @@ A program that moves a long file of `/mnt/term` attaches a ring to it (node(5)),
 
 With `-R` it announces `tcp!*!17019` through its namespace's `/net` (ip(4)), again every second if the announcement fails or the network's service is restarted, and seals each call with Noise IK (noise(2)) through factotum's `proto=noise-ik` key (factotum(4)).
 It answers the terminals whose public keys, 64 hex digits each, are the lines of `/lib/cpu/terminal`, and the swarm's members with the role `terminal`; each session is a thread of its own.
+About eleven run at once: each takes some 19 of the 248 mappings a process may have (ath-vm(2)), given back when it ends, and one that finds no room fails, the server saying why.
 
 # FILES
 

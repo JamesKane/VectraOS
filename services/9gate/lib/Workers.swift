@@ -6,7 +6,8 @@
 // request's own work. A job goes to a thread left idle by the last, or to
 // a new one when none is, so no job waits for another's end (one may wait
 // for another's result: a read for the block read ahead of it). An idle
-// thread sleeps on a futex, and ends once idle for `linger`.
+// thread sleeps on a futex, and ends once idle for `linger`, or at once
+// when the connection the threads are for has ended (`end`).
 
 import Synchronization
 import Sys
@@ -28,11 +29,28 @@ final class Workers: @unchecked Sendable {
   let lock = Lock()
   /// The threads waiting for a job, the last idle last.
   var idle: [Worker] = []
+  var ended = false
 
   init() {}
 
-  /// Runs `job` on an idle thread, or a new one.
+  /// Lets the idle threads go, and each busy one after its job; no other
+  /// job is taken.
+  func end() {
+    let waiting = lock.withLock { () -> [Worker] in
+      ended = true
+      defer { idle = [] }
+      return idle
+    }
+    // Woken with no job, a thread ends.
+    for w in waiting {
+      w.word.store(1, ordering: .releasing)
+      unsafe Futex.wake(w.address, count: 1)
+    }
+  }
+
+  /// Runs `job` on an idle thread, or a new one; `canceled` after `end`.
   func run(_ job: @escaping @Sendable () -> Void) throws(Status) {
+    guard !lock.withLock({ ended }) else { throw .canceled }
     if let w = lock.withLock({ idle.popLast() }) {
       w.job = job
       w.word.store(1, ordering: .releasing)
@@ -47,10 +65,16 @@ final class Workers: @unchecked Sendable {
   /// A thread's jobs, until it has been idle for `linger`.
   func serve(_ w: Worker) {
     while true {
-      let job = w.job
-      w.job = nil
-      job?()
-      lock.withLock { idle.append(w) }
+      do {
+        guard let job = w.job else { return }
+        w.job = nil
+        job()
+      }
+      let over = lock.withLock { () -> Bool in
+        if !ended { idle.append(w) }
+        return ended
+      }
+      if over { return }
       let deadline = Clock.monotonic() + Self.linger
       while w.word.load(ordering: .acquiring) == 0 {
         try? unsafe Futex.wait(w.address, current: 0, deadline: deadline)
