@@ -1103,6 +1103,14 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - `athanor-next` 1c150d19 passes 66 of 66 and 59 of 59. Its board run failed one check of 159 (the events queued for a window that reads nothing), so `athanor`
     stays at c7197549 until that is explained.
 
+- 2026-12-23, 08:45: **the kernel's fixed layout is 8 MiB, from 2 GiB** (f7c88887, 24a06fa5, 826d5fb3): the user block, the spike harness and S6 are gone, and `athanor-addresses`
+  refuses a fixed device address in the kernel's sources. Free RAM of an 8 GiB machine goes from 6081 to 8121 MiB (arm64). It still needs 8 MiB of RAM at 4 GiB, so a machine
+  with 1 or 2 GiB doesn't boot. Not on the board yet; cold boots only across this change, as the panic record moved.
+  - Being closed before any write to the board's disk: on PCI, devmgr turns bus mastering off and doesn't wait for transactions under way before pages go back.
+  - Radharc is given the write right on a client's GPU images, as ATTACH needs it; the Mali driver maps what is only sampled read only. A read-only ATTACH, where an IOMMU can
+    hold it, is for later.
+  - The Mali driver's host suite runs in 25 s, from 685, with nothing cut.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
