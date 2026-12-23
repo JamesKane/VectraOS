@@ -1015,6 +1015,16 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
     log line and a crash record that name it; and Radharc asking for an encrypted volume's passphrase on a desktop.
   - Deferred to the speed pass: trace events recorded by the kernel (Trap function 4 would take a set of categories).
 
+- 2026-12-23, 02:50: `athanor-next` 4f38c11c passes 58 of 58 and 54 of 54, in 7 to 8 minutes an arch on a busy Mac (13 before: no firmware wait, no kernel probes in
+  every image); its board image is staged. The next one (ca009052: ramdisk, edu, drive, sdhci) has one failure, edu on arm64.
+  - **Venus: 85 checks right on amd64 and 87 on arm64, no device lost.** The loss was a client's 248 mappings, reported wrongly. compose-test is next.
+  - **A race in the reap, found by a model and never seen in a boot:** whoever watched a killed domain could be told of its end before its exit code was stored.
+    Mended. Four models now run as host tests over the kernel's own files or its steps.
+  - Every device is told to stop before a reset, a power-off or a warm boot, and drivers get their firmware files: what Mali needs before it boots its own.
+  - Open for the owner, all recommended: GPU buffers in chunks and a domain's mappings sorted with a limit near 2000 (Radharc on the GPU holds some 16 to 22
+    windows at 248); bootfs making the image's libraries runnable; a kernel line and a crash record that name a frame that couldn't be found; Radharc asking for
+    a volume's passphrase; Trap function 5 to set UTC, for the time service.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
