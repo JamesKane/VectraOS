@@ -57,6 +57,8 @@ public struct DeviceResources: ~Copyable {
   var config: UInt64 = 0
   var line: UInt64 = 0
   var stream: UInt64 = 0
+  /// A platform device's Lines after its first.
+  var more: [UInt64] = []
 
   /// The functions this program was handed.
   public static var functions: [GrantedFunction] { GrantedFunction.all(Startup.current.names) }
@@ -79,6 +81,10 @@ public struct DeviceResources: ~Copyable {
     config = take(HandleType.info(HandleType.pciConfig, at)) ?? 0
     stream = take(HandleType.info(HandleType.pciStream, at)) ?? 0
     line = take(HandleType.info(HandleType.pciLine, at)) ?? 0
+    if !f.path.isEmpty {
+      for k in f.more.indices { more.append(take(HandleType.info(HandleType.pciLine, at | UInt32(k + 1) << 13)) ?? 0) }
+      return
+    }
     if case .wired(let number, _) = f.interrupt, line != 0 {
       SharedLines.add(number, Handle(raw: line))
       line = 0
@@ -90,6 +96,7 @@ public struct DeviceResources: ~Copyable {
     if config != 0 { close(raw: config) }
     if line != 0 { close(raw: line) }
     if stream != 0 { close(raw: stream) }
+    for l in more where l != 0 { close(raw: l) }
   }
 
   /// Whether its interrupt is a message (MSI-X or MSI): the device's own,
@@ -118,9 +125,20 @@ public struct DeviceResources: ~Copyable {
   /// `InterruptThread`: a handle of the caller's. `busy` for a pin another
   /// program was handed.
   public func interrupt() throws(Status) -> Handle {
-    if case .wired(let number, _) = function.interrupt { return try SharedLines.line(number) }
+    if case .wired(let number, _) = function.interrupt, function.path.isEmpty { return try SharedLines.line(number) }
     guard line != 0 else { throw .notFound }
     return try Self.copy(line: line)
+  }
+
+  /// How many interrupts a platform device was handed.
+  public var interruptCount: Int { line == 0 ? 0 : 1 + more.count }
+
+  /// A platform device's interrupt `index`, in its resources' order, as
+  /// `interrupt()` is the first.
+  public func interrupt(at index: Int) throws(Status) -> Handle {
+    if index == 0 { return try interrupt() }
+    guard index > 0, index <= more.count, more[index - 1] != 0 else { throw .notFound }
+    return try Self.copy(line: more[index - 1])
   }
 
   /// A handle of its own to the Line `raw`.
@@ -177,9 +195,9 @@ public struct DeviceResources: ~Copyable {
   /// function: the root lease is refused it, a window is no lease to mint
   /// one from, and none maps a page past its own.
   public func confined() -> Bool {
-    guard config != 0, sys(Call.lease, LeaseOp.root).status == UInt64(Status.noRights.rawValue),
-      sys(Call.lease, LeaseOp.window, config, 0, 4096).status != 0,
-      sys(Call.vmMap, Process.own, config, 4096, 4096, 0, Prot.read).status != 0
+    guard config != 0 || !function.path.isEmpty, sys(Call.lease, LeaseOp.root).status == UInt64(Status.noRights.rawValue),
+      config == 0 || sys(Call.lease, LeaseOp.window, config, 0, 4096).status != 0,
+      config == 0 || sys(Call.vmMap, Process.own, config, 4096, 4096, 0, Prot.read).status != 0
     else { return false }
     for w in windows {
       guard let b = try? bar(w.index) else { return false }

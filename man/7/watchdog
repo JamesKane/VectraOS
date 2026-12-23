@@ -1,28 +1,48 @@
 page watchdog 7
 summary what the kernel says when asked why the system has not ended, when a CPU stops, and the board's watchdog
 src kernel-athanor/kernel/core/Watchdog.swift kernel-athanor/kernel/src/WatchdogReport.swift
-keys watchdog stuck report hang blocked thread athanor.watchdog command line lockup stall cpu sbsa refresh reset
+keys athanor.watchdog.every watchdog stuck report hang blocked thread athanor.watchdog command line lockup stall cpu sbsa refresh reset
 
 # SYNOPSIS
 
 ```text
-athanor.watchdog=SECONDS
+athanor.watchdog=SECONDS [athanor.watchdog.every=SECONDS]
 ```
 
 # DESCRIPTION
 
 With `athanor.watchdog=SECONDS` on the kernel's command line, the first CPU's timer is also set for that many seconds after the first program starts.
-When it fires, once, the kernel writes a report to the console:
+When it fires the kernel writes a report to the console:
 
 ```text
 athanor: stuck: the system has not ended; what runs:
 athanor: stuck: core 0 runs thread 3, 0 queued, 1 waiting with a deadline
 athanor: stuck: thread 3 of domain 1: running, pc 0x200001a2c4
-athanor: stuck: thread 7 of domain 2: blocked in a call, pc 0x20000191f0
+athanor: stuck: thread 7 of domain 2: blocked in a call, number 4 of domain 5,
+  pc 0x20000191f0
 ```
 
+(The last line is wrapped here.)
+The report is made once; with `athanor.watchdog.every=SECONDS` it is made again that long after each, so two of them show what has moved.
+
 A line for each CPU says whether it is idle or runs a thread, how many threads wait for it, and how many wait on it with a deadline.
-A line for each thread that has not exited says its number and its domain's, its state (`created`, `ready`, `running`, or `blocked` with what it waits on: `on an address`, `on a signal`, `in a call`, `receiving`, `on a wait set`, `until its budget is refilled`, or `stopped by a debugger`) and the counter it will go on from.
+A line for each thread that has not exited says its number and its domain's, its state (`created`, `ready`, `running` or `blocked`) and the counter it will go on from.
+A blocked thread's line says what it waits on:
+
+: `on an address <x>`
+  A word of its domain's memory, in `addr_wait` (a lock, a thread's end, a sleep).
+: `on a signal, number N of domain D, for bits <x>`
+  `signal_wait`: the signal's number, the domain that made it, and the bits any of which would end the wait.
+: `in a call, number N of domain D`
+  `ipc_call`: the endpoint called and the domain that made it, which serves it or gave it to who does.
+: `receiving, number N of domain D`
+  `ipc_recv` on that endpoint: a server with nothing to do.
+: `on a wait set, number N of domain D`
+  `waitset_wait`: a service's loop, mostly.
+: `until its budget is refilled`, `stopped by a debugger`
+  Its scheduling context has run out, or debug(2) holds it.
+
+An object that ended meanwhile is not named, and one the kernel made is `of domain none`.
 The report is made whether the first CPU runs a thread or is idle, and it changes nothing: the machine goes on as it was.
 
 Without the word the kernel sets no timer for it.
@@ -64,12 +84,12 @@ Without such a watchdog the kernel sets no timer for it.
 
 # SEE ALSO
 
-panic(7), launcher(4)
+panic(7), launcher(4), wedge(8)
 
 # BUGS
 
-The report is made once, and from the first CPU's timer; the lists are read without a lock, so a thread that moves while they are read can be missed or shown twice.
-It does not name the threads' programs: the launcher's `status` (launcher(4)) lists the services by name, and a thread's domain number matches the task number of trace(8).
+The report is made from the first CPU's timer; the lists are read without a lock, so a thread that moves while they are read can be missed or shown twice.
+It does not name the threads' programs: the launcher's `status` (launcher(4)) lists the services by name, and a domain's number is one less than its task number in trace(8).
 The ranges are not strictly newest first: an unmap moves the last mapping into its place in the list.
 The stopped thread's pc is not reported: its registers are on the CPU that stopped. The domain's mappings are read without its lock, which the stopped CPU may hold. A CPU that runs a thread and has interrupts masked for five seconds in the kernel for anything but the end of a domain is reported the same way; one that runs no thread is looked at only while it ends a domain. With one CPU nothing looks, and the refresh goes on whatever CPU 0 runs.
 Before the first program starts, and after the system ends, nothing refreshes the board's watchdog: a boot that takes longer than its timeout there is reset.

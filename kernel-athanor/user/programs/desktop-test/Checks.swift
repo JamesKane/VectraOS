@@ -821,7 +821,7 @@ func themeChecks(_ ns: Namespace, screen: (width: Int, height: Int)) -> Theme? {
   func resolved() -> Theme? {
     let memory: NodeIPC.Memory
     do throws(NamespaceError) { memory = try ns.memory("/svc/windows/theme/resolved", executable: false) } catch {
-      print("desktop-test: theme/resolved: no memory: \(error)")
+      print("desktop-test: theme/resolved: no memory: \(error.text)")
       return nil
     }
     guard let m = try? Mapping(memory.vmo, length: memory.size, writable: false) else {

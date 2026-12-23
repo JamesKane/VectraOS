@@ -6,6 +6,7 @@ keys panic record reset athanor.panic.reset fatal exception trap halt crash kern
 # DESCRIPTION
 
 The kernel stops when it meets what it has no way through: an exception of its own (a fault in kernel code, which a program can't cause), a trap it has no use for, or a state it can't repair (`out of frames`).
+A panic takes no lock and waits for no other core, so one that happens while another core holds a lock and never lets go is told, recorded and reset as any other.
 It says `athanor: PANIC:` and why on the console, and then either turns the machine off (a state it chose to give up on) or halts every core where it is (an exception, so that what the registers held is still there to read).
 An exception's line is `athanor: PANIC: exception, vector <n>, esr <x>, elr <x>, far <x>` on arm64 and `athanor: PANIC: unexpected trap, vector <n>, error <x>, rip <x> ...` on amd64.
 
@@ -23,8 +24,8 @@ A fault in a program is not a panic: the kernel ends its domain and the launcher
 So is an SError a program's device access raised on arm64: it is a fault of the thread that ran (ath-domain(2)).
 A CPU that has stopped (watchdog(7)) is not a panic either, but its report is kept in the record as a panic's is, so the boot after the board's watchdog reset tells it.
 
-The kernel's command line (the loader's `croi/cmdline`) can ask for a panic, to show what it says: `athanor.panic=fatal` panics with a message and turns the machine off, `athanor.panic=fault` stores to an address nothing maps and so panics with an exception.
-Either happens at the end of the kernel's own start, before the first program.
+The kernel's command line (the loader's `croi/cmdline`) can ask for a panic, to show what it says: `athanor.panic=fatal` panics with a message and turns the machine off, `athanor.panic=fault` stores to an address nothing maps and so panics with an exception, `athanor.panic=masked` does that once another core holds the console's lock, its interrupts masked, for good.
+Each happens at the end of the kernel's own start, before the first program.
 
 # SEE ALSO
 

@@ -92,10 +92,11 @@ func spawn(_ name: StaticString, me: UInt64, sched: UInt64, faults: UInt64, auth
 
 /// Gives the child its startup block (its own Domain, the SchedContext, `extra` as a user0 handle that is already in its table) and starts
 /// its thread, with the block's address as the argument. Returns the step that failed, or 0.
-func launch(_ child: Child, extra: UInt64 = 0, args: [String] = ["program"], names: [String] = [], mounts: [UInt64] = [], bootfsHandle: UInt64 = 0, logHandle: UInt64 = 0,
+func launch(_ child: Child, extra: UInt64 = 0, args: [String] = ["program"], environment: [String] = [], names: [String] = [], mounts: [UInt64] = [], bootfsHandle: UInt64 = 0, logHandle: UInt64 = 0,
             devices: [String] = [], framebuffer: Bool = false, root: Bool = false) -> UInt64 {
     var block = StartupBuilder()
     block.args = args
+    block.environment = environment
     block.names = names
     var m: UInt32 = 0
     for h in mounts { block.add(HandleType.nsDir, argument: m, raw: h); m += 1 }
@@ -125,6 +126,27 @@ func launch(_ child: Child, extra: UInt64 = 0, args: [String] = ["program"], nam
     if sys(Call.threadStart, t.r1).status != 0 { return 42 }
     _ = sys(Call.capClose, t.r1)
     return 0
+}
+
+/// The `croi.log=` words of the kernel's command line (the Memory `line`, 0 without one), for the launcher's environment: it gives each program its level.
+func levelWords(_ line: UInt64, _ me: UInt64) -> [String] {
+    guard line != 0 else { return [] }
+    let map = sys(Call.vmMap, me, line, 0, 4096, 0, Prot.read)
+    guard map.status == 0 else { return [] }
+    let key: StaticString = "croi.log="
+    var words: [String] = [], word: [UInt8] = [], at: UInt64 = 0
+    while at < 4096 {
+        let c = UInt8(truncatingIfNeeded: load8(map.r1 + at))
+        at += 1
+        if c > 0x20 { word.append(c); continue }                                     // a space, the file's newline or the NUL ends a word
+        var same = word.count >= key.utf8CodeUnitCount, i = 0
+        while same, i < key.utf8CodeUnitCount { if unsafe key.utf8Start[i] != word[i] { same = false }; i += 1 }
+        if same { words.append(String(decoding: word, as: UTF8.self)) }
+        word.removeAll()
+        if c == 0 { break }
+    }
+    _ = sys(Call.vmUnmap, me, map.r1, 4096)
+    return words
 }
 
 nonisolated(unsafe) var exitSet: UInt64 = 0
@@ -190,7 +212,7 @@ func outlived(_ me: UInt64) -> Bool {
 }
 
 /// Starts the launcher, and returns when it has ended well.
-func system(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64, sched: UInt64, faults: UInt64) {
+func system(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64, sched: UInt64, faults: UInt64, commandLine: UInt64) {
     // The desktop runs under the launcher: manifests in bootfs name each service and what it is given (system/launch). It has no hardware
     // authority: it gets a root lease made here, which it gives to devmgr(8) and has no longer.
     let (lnChild, whyLn) = spawn("athanor/launcher", me: domain, sched: sched, faults: faults, authority: 3)
@@ -198,7 +220,7 @@ func system(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64, sched: UInt
     let lnBoot = sys(Call.capCopy, bootfs, (1 << 8) | rightGrant, lnChild.domain)
     let lnLog = sys(Call.capCopy, systemLog, (1 << 8) | rightGrant, lnChild.domain)
     if lnBoot.status != 0 || lnLog.status != 0 { die(0x9330, domain) }
-    if launch(lnChild, args: ["launcher"], bootfsHandle: lnBoot.r1, logHandle: lnLog.r1, root: true) != 0 { die(0x9331, domain) }
+    if launch(lnChild, args: ["launcher"], environment: levelWords(commandLine, domain), bootfsHandle: lnBoot.r1, logHandle: lnLog.r1, root: true) != 0 { die(0x9331, domain) }
     let lnExit = exitCode(of: lnChild.domain)
     if lnExit != 0 { die(0xb000 + lnExit, domain) }
 }
@@ -206,7 +228,7 @@ func system(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64, sched: UInt
 // MARK: entry
 
 @_cdecl("user_main")
-public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64) {
+public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64, _ commandLine: UInt64) {
     log("athanor: userboot runs in its own domain, loaded from bootfs\n")
     if load64(supportPage) != 1 { die(20, domain) }                              // the ABI version
     if load64(supportPage + 16) == 0 { die(21, domain) }                         // the counter's rate
@@ -262,7 +284,7 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64) {
     bootBase = whole.r1; bootSize = end
     // An image for a person holds no probes (kernel-athanor/run.cmake): the system alone.
     if bootfsFind("athanor/hello") == nil {
-        system(domain, bootfs, systemLog, sched: sched.r1, faults: ep.r1)
+        system(domain, bootfs, systemLog, sched: sched.r1, faults: ep.r1, commandLine: commandLine)
         die(Step.ok, domain)
     }
     let (hello, why) = spawn("athanor/hello", me: domain, sched: sched.r1, faults: ep.r1)
@@ -483,7 +505,7 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64) {
     log("athanor: userboot: debug stopped a thread, read and wrote its memory, and resumed it\n")
     _ = sys(Call.domainKill, spinner.domain, 0x55)
     if exitCode(of: spinner.domain) != 0x55 { die(0x910d, domain) }
-    system(domain, bootfs, systemLog, sched: sched.r1, faults: ep.r1)
+    system(domain, bootfs, systemLog, sched: sched.r1, faults: ep.r1, commandLine: commandLine)
     let (gfx, whyG) = spawn("athanor/gfxprobe", me: domain, sched: sched.r1, faults: ep.r1)
     if whyG != 0 { die(whyG + 340, domain) }
     if launch(gfx, framebuffer: true) != 0 { die(0x9201, domain) }

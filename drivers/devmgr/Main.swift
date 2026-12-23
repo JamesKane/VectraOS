@@ -14,8 +14,12 @@
 // configuration space and BARs, its stream and its interrupt, which is
 // severed when the host ends, the device quieted first (pci/BusManager.swift).
 //
-// Athanor has no lease on a platform device's DMA and no IOMMU object yet, so
-// an ACPI device a driver claims is listed and refused.
+// An ACPI device's host gets windows on its registers and a line on each of its
+// interrupts, and its Stream if its record says what its DMA reaches
+// (Streams.swift): there is no IOMMU. The Stream has a lease of its own, which
+// outlives the host until its device has stopped. A device whose record says
+// `power-up graph` is turned on first (Power.swift), and one whose links name
+// other devices waits for their hosts.
 //
 // Hosts are started without waiting for each other's answers. devmgr serves
 // its tree once each has answered or failed, or after `patience`, so what
@@ -27,6 +31,7 @@
 //   acpi               the tables, and how long loading and _STA took
 //   cpus, thermal      ACPI's performance and thermal objects (power(8))
 //   ctl                `quiesce`: every host ended and every device quiet
+//   power              each device devmgr has turned on, or failed to
 //   framebuffer/       the boot framebuffer: `info`, and `window`, its pages
 //   hosts/             the control tree of the launcher the hosts run under
 //   dev/, net/         the classes' device directories (D82), granted as /dev
@@ -35,6 +40,7 @@
 import DevMgr
 import DevMgrPCI
 import Directives
+import DriverHost
 import IPC
 import Launch
 import Node
@@ -76,6 +82,8 @@ final class Findings: @unchecked Sendable {
   /// A service's state as its launcher has it, once there is one: what a
   /// host that ended since it ran is said to be.
   var launched: (@Sendable (String) -> String?)?
+  /// How many ended hosts of a service left memory its device may write.
+  var kept: (@Sendable (String) -> Int)?
 
   var status: String {
     lock.withLock {
@@ -92,8 +100,12 @@ final class Findings: @unchecked Sendable {
           running += 1
           if let service = e.service, let now = launched?(service), !same(now, "running"), !same(now, "starting") { state = now }
         }
-        let bound = e.function != nil && e.driver != nil
-        out += " " + (e.service ?? "-") + " " + state + " dma " + (bound ? "passthrough: no IOMMU covers it" : "-") + "\n"
+        var dma = "-"
+        if let driver = e.driver {
+          dma = e.function != nil ? "passthrough: no IOMMU covers it" : StreamReach.of(driver).note
+          if let service = e.service, let n = kept?(service), n > 0 { dma += ", \(n) ended hosts' memory kept" }
+        }
+        out += " " + (e.service ?? "-") + " " + state + " dma " + dma + "\n"
       }
       if let unanswered { out += "bound \(running) unanswered \(unanswered)\n" }
       return out
@@ -109,6 +121,8 @@ final class ACPIState: @unchecked Sendable {
   let lock = Lock()
   var ns: TDACPI.Namespace
   let host: MachineHost<BusConfig>
+  /// The power resources devmgr has turned on, and for whom.
+  var use = ResourceUse()
   init(_ ns: TDACPI.Namespace, host: MachineHost<BusConfig>) {
     self.ns = ns
     self.host = host
@@ -124,8 +138,15 @@ final class HostBroker: DeviceBroker, @unchecked Sendable {
   /// The bus `_PRT`'s routes are of.
   let rootBus: UInt64
   var devices: [(service: String, function: PCIFunction)] = []
+  /// The platform devices, by their hosts' services.
+  var platform: [(service: String, device: Device.ACPIDevice, driver: DriverManifest)] = []
   var out: [(id: UInt64, grant: DeviceGrant)] = []
+  var given: [(id: UInt64, service: String, grant: PlatformGrant)] = []
+  /// The Streams of platform hosts that have ended. Read by `status` too.
+  let kept = Locked(KeptStreams())
   var last: UInt64 = 0
+  /// Resets a service's device, or cuts its power: whether it has stopped.
+  var stop: ((String) -> Bool)?
 
   init(_ bus: BusManager, routes: [InterruptRoute]) {
     self.bus = bus
@@ -153,10 +174,67 @@ final class HostBroker: DeviceBroker, @unchecked Sendable {
       out.append((last, g))
       return DeviceGranted(id: last)
     }
+    for p in platform where same(p.service, service) {
+      let g = try bus.grant(platform: Self.described(p.device), lines: Self.lines(p.device), reach: Self.stream(p.driver), to: domain.raw, into: &block)
+      last += 1
+      given.append((last, service, g))
+      return DeviceGranted(id: last)
+    }
     return nil
   }
 
+  /// What its host is told of `d`: its own ranges, then those of the devices
+  /// linked to it, as `barRoles` numbers them.
+  static func described(_ d: Device.ACPIDevice) -> GrantedFunction {
+    var f = GrantedFunction(path: d.path, hid: d.hid ?? "")
+    for r in d.resources {
+      if case .mmio(let base, let size) = r, f.bars.count < 8 { f.bars.append(GrantedFunction.Window(bar: f.bars.count, base: base, size: size)) }
+    }
+    for l in d.linked where f.bars.count < 6 { f.bars.append(GrantedFunction.Window(bar: f.bars.count, base: l.base, size: l.size)) }
+    for l in lines(d) {
+      if case .none = f.interrupt { f.interrupt = .wired(number: l.number, refusal: 0) } else { f.more.append(l.number) }
+    }
+    return f
+  }
+
+  static func lines(_ d: Device.ACPIDevice) -> [(number: UInt64, level: Bool, activeLow: Bool)] {
+    var out: [(number: UInt64, level: Bool, activeLow: Bool)] = []
+    for r in d.resources {
+      if case .interrupt(let n, let mode) = r, out.count < 8 {
+        out.append((UInt64(n), mode == .levelHigh || mode == .levelLow, mode == .levelLow || mode == .edgeLow))
+      }
+    }
+    return out
+  }
+
+  static func stream(_ driver: DriverManifest) -> PlatformStream {
+    switch StreamReach.of(driver) {
+    case .none: return .none
+    case .all: return .all
+    case .window(let w): return .window(base: w.base, size: w.size, busBase: w.busBase)
+    }
+  }
+
+  /// `service`'s host has answered, its device quieted first (driver(6)):
+  /// what earlier hosts left attached is let go.
+  func ready(_ service: String) {
+    let leases = kept.withLock { $0.ready(service) }
+    for lease in leases { _ = bus.endStream(lease) }
+    if !leases.isEmpty { print("devmgr: \(service): ready; an ended host's memory is let go") }
+  }
+
   override func end(_ granted: DeviceGranted) -> Bool {
+    if let i = given.firstIndex(where: { $0.id == granted.id }) {
+      var g = given.remove(at: i)
+      // The registers first: from here nothing of the host reaches the
+      // device, whose reset, if devmgr can give one, is then the last word.
+      let clear = bus.endWindows(&g.grant)
+      guard g.grant.stream != 0 else { return clear }
+      let stopped = stop?(g.service) ?? false
+      for lease in kept.withLock({ $0.ended(g.service, lease: g.grant.stream, stopped: stopped) }) { _ = bus.endStream(lease) }
+      if !stopped { print("devmgr: \(g.service): ended; the memory its device may write is kept until its next host is ready") }
+      return clear
+    }
     guard let i = out.firstIndex(where: { $0.id == granted.id }) else { return true }
     return bus.end(out.remove(at: i).grant)
   }
@@ -246,23 +324,41 @@ final class Answers: @unchecked Sendable {
 
     // Driver hosts, each a service of devmgr's own launcher.
     let broker = HostBroker(bus, routes: acpi.routes)
-    for e in entries { if let service = e.service, let f = e.function { broker.devices.append((service, f)) } }
+    for e in entries {
+      guard let service = e.service, let driver = e.driver else { continue }
+      if let f = e.function { broker.devices.append((service, f)) } else if let d = e.device.acpi { broker.platform.append((service, d, driver)) }
+    }
+    findings.lock.withLock { findings.kept = { service in broker.kept.withLock { $0.count(service) } } }
     let launcher: Launcher
     do throws(Status) { launcher = try Launcher(image: bootfs, log: nil, devices: broker) } catch {
       Process.fail("can't make a launcher: \(error.rawValue)")
     }
     launcher.log = { print("devmgr: " + $0) }
+    // The drivers' levels (croi.log=), which the launcher that started this one handed on.
+    launcher.logSpecs = LogSpec.specs(in: Startup.current.environment)
+    launcher.readied = { broker.ready($0) }
     findings.lock.withLock { findings.launched = { launcher.state(of: $0) } }
     tree.text("about", read: { DriverManifest.hostsAbout(launcher.about) })
     do throws(Status) { tree.mount("hosts", try launcher.controlChannel(), removeWhenGone: false) } catch {
       Log.warning("devmgr: no hosts: \(error.rawValue)")
     }
+    let power = DevicePower(launcher, state)
+    broker.stop = { power.stop($0) }
+    power.changed = { service, state in for e in found { if let s = e.service, same(s, service) { findings.set(e, state) } } }
+    tree.text("power", read: { power.text })
+
     // An input driver pushes its keys to kbdfs and its pointer's records to
     // the mouse service (D83): its own capability to each.
     let namespace = try? Namespace(start)
     launcher.extraStartup = { service, startup in
       for e in found {
         guard let s = e.service, same(s, service), let d = e.driver else { continue }
+        // The SCMI agent's tree, for a device with clocks or power of its.
+        if e.device.acpi?.usesSCMI == true, let scmi = power.agent.withLock({ $0 }), !same(scmi, service) {
+          do throws(LaunchError) { try launcher.mount(scmi, [], into: startup, at: "/dev/scmi", for: service) } catch {
+            print("devmgr: \(service): no /dev/scmi: \(error.description)")
+          }
+        }
         guard same(d.deviceClass, "input") || same(d.deviceClass, "usb") else { return }
         if let kbin = try? namespace?.connect("/dev/kbin") { startup.mount(kbin, at: "/dev/kbin") }
         if let mousein = try? namespace?.connect("/dev/mousein") { startup.mount(mousein, at: "/dev/mousein") }
@@ -276,6 +372,11 @@ final class Answers: @unchecked Sendable {
     let quiesced = Locked(false)
     tree.text("ctl", read: { "" }, write: { (text: String) throws(NodeError) in
       for line in Directives.lines(text) where !line.isEmpty {
+        if let command = PowerCommand.parse(line) {
+          guard !quiesced.withLock({ $0 }) else { throw .denied }
+          try power.transition(command)
+          continue
+        }
         guard same(line, "quiesce") else { throw .invalid }
         if quiesced.withLock({ let was = $0; $0 = true; return was }) { continue }
         launcher.stop()
@@ -291,14 +392,10 @@ final class Answers: @unchecked Sendable {
     var plan = BindPlan()
     var numbers = Numbering()
     var bound: [Entry] = []
-    for e in entries {
-      guard let driver = e.driver, let service = e.service else { continue }
-      guard e.function != nil else {
-        findings.set(e, "refused: the kernel grants no platform device")
-        print("devmgr: \(service): refused: the kernel grants no platform device")
-        continue
-      }
-      let id = plan.add(waits: [])
+    let (ordered, waits) = bindOrder(entries)
+    for (k, e) in ordered.enumerated() {
+      guard let driver = e.driver else { continue }
+      let id = plan.add(waits: waits[k])
       bound.append(e)
       numbers.add(id, driver.numberFamilies)
     }
@@ -306,7 +403,8 @@ final class Answers: @unchecked Sendable {
       guard plan.end(id, ok: serves != nil) else { return }
       numbers.answered(id, serves: serves ?? [])
     }
-    while let next = plan.take() {
+    // Starts each host that waits for no other's answer now.
+    func startReady() { while let next = plan.take() {
       let id = next.id, e = bound[id]
       guard let driver = e.driver, let service = e.service else { continue }
       if quiesced.withLock({ $0 }) {
@@ -314,8 +412,23 @@ final class Answers: @unchecked Sendable {
         settle(id, serves: nil)
         continue
       }
+      for f in next.failed { if let provider = bound[f].service { print("devmgr: \(service): \(provider) failed: bound without it") } }
+      if driver.powerUp, let d = e.device.acpi {
+        var services: [String] = []
+        for l in d.links { services.append(providerOf(entries, l.provider).flatMap { same(findings.state(entries[$0]), "running") ? entries[$0].service : nil } ?? "") }
+        if let why = power.up(service, d, driver, services: services) {
+          findings.set(e, "failed: power-up")
+          print("devmgr: \(service): not powered up: \(why)")
+          settle(id, serves: nil)
+          continue
+        }
+      }
       let said = DriverManifest.about(describe: driver.describe, deviceClass: driver.deviceClass, ids: e.device.ids)
-      let manifest = "service \(service)\nprogram \(driver.name)\nstack 64\ndescribe \(said)\nexport\nrestart on-failure\n"
+      var manifest = "service \(service)\nprogram \(driver.name)\nstack 64\ndescribe \(said)\nexport\nrestart on-failure\n"
+      if let d = e.device.acpi {
+        if !DMACoherence.choose(record: driver, firmware: d.hasCCA ? d.coherent : nil).coherent { manifest += "arg --noncoherent\n" }
+        for r in PlatformTables.barRoles(d, firmwareCall: false) { manifest += "arg --bar=\(r.index):\(r.role)\n" }
+      }
       findings.set(e, "starting")
       do throws(LaunchError) {
         try launcher.startUnawaited((path: "devmgr/\(service)", text: manifest)) { failure in answers.post(id, failure?.description) }
@@ -324,7 +437,8 @@ final class Answers: @unchecked Sendable {
         print("devmgr: \(service): \(error.description)")
         settle(id, serves: nil)
       }
-    }
+    } }
+    startReady()
     print("devmgr: \(functions) PCI functions, \(acpi.devices.count) ACPI devices; \(bound.count) to bind")
 
     // The names a host's device takes, each once every host before it that
@@ -358,6 +472,7 @@ final class Answers: @unchecked Sendable {
     let deadline = Clock.monotonic() + patience
     var saidBound = false
     while true {
+      startReady()
       mountNumbered()
       let unanswered = plan.unanswered
       findings.lock.withLock { findings.unanswered = unanswered }
@@ -391,6 +506,10 @@ final class Answers: @unchecked Sendable {
           var client = try launcher.open(service)
           serves.append((try? client.open(family.probe)) != nil)
         }
+        if e.device.acpi != nil, let d = e.driver, same(d.deviceClass, "power") {
+          power.agent.withLock { $0 = service }
+          try launcher.mount(service, [], in: tree, at: "dev/scmi")
+        }
         findings.set(e, "running")
         settle(a.id, serves: serves)
       } catch {
@@ -399,6 +518,52 @@ final class Answers: @unchecked Sendable {
         settle(a.id, serves: nil)
       }
     }
+  }
+
+  /// The entry whose host provides what a link names by `path`: the one there,
+  /// or, where that has no driver, the one that has its registers.
+  static func providerOf(_ entries: [Entry], _ path: String) -> Int? {
+    guard !path.isEmpty, let i = entries.firstIndex(where: { e in e.device.acpi.map { same($0.path, path) } ?? false }) else { return nil }
+    if entries[i].driver != nil { return i }
+    var windows: [[UInt64]] = [], served: [Bool] = []
+    for e in entries {
+      var bases: [UInt64] = []
+      for l in e.device.acpi?.linked ?? [] { bases.append(l.base) }
+      windows.append(bases)
+      served.append(e.driver != nil)
+    }
+    for o in Links.sharedOwners(windows: windows, served: served) where o.device == i { return o.owner }
+    return nil
+  }
+
+  /// The entries with drivers in the order to start them, PCI's first, each
+  /// platform device's after those its links name and after the SCMI agent
+  /// if it uses that; and, for each, the places of those it waits for.
+  static func bindOrder(_ entries: [Entry]) -> (order: [Entry], waits: [[Int]]) {
+    var chosen: [Int] = []
+    for i in entries.indices where entries[i].driver != nil { chosen.append(i) }
+    var needs: [[Int]] = []
+    for i in chosen {
+      var on: [Int] = []
+      if let d = entries[i].device.acpi {
+        for l in d.links { if let p = providerOf(entries, l.provider), p != i, let k = chosen.firstIndex(of: p), !on.contains(k) { on.append(k) } }
+        if d.usesSCMI {
+          for (k, j) in chosen.enumerated() where j != i && entries[j].device.acpi != nil && !on.contains(k) {
+            if let c = entries[j].driver?.deviceClass, same(c, "power") { on.append(k) }
+          }
+        }
+      }
+      needs.append(on)
+    }
+    let order = Links.order(needs)
+    var out: [Entry] = [], waits: [[Int]] = []
+    for k in order {
+      out.append(entries[chosen[k]])
+      var places: [Int] = []
+      for n in needs[k] { if let at = order.firstIndex(of: n) { places.append(at) } }
+      waits.append(places)
+    }
+    return (out, waits)
   }
 
   /// `d` with the driver the index has for it.

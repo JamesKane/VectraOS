@@ -353,7 +353,7 @@ extension Crucible {
         return arch_xsave_bytes() > UInt64(fpWords) * 8 ? "an XSAVE area of 832 bytes" : nil
     }
     static var frameWords: Int { 22 }
-    private static let wRax = 0, wRdx = 3, wRsi = 4, wRdi = 5, wR8 = 7, wR9 = 8, wR10 = 9, wRip = 17, wCs = 18, wFlags = 19, wRsp = 20, wSs = 21
+    private static let wRax = 0, wRcx = 2, wRdx = 3, wRsi = 4, wRdi = 5, wR8 = 7, wR9 = 8, wR10 = 9, wRip = 17, wCs = 18, wFlags = 19, wRsp = 20, wSs = 21
     /// A thread starts as if its entry had been called: rsp + 8 is 16-aligned at the first instruction (the SysV ABI, which SSE spills rely on).
     static func initFrame(_ frame: UInt64, entry: UInt64, sp: UInt64, arg: UInt64) {
         var i: UInt64 = 0
@@ -398,6 +398,7 @@ extension Crucible {
         }
     }
     static func setThirdArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + UInt64(wRdx) * 8, value) }
+    static func setFourthArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + UInt64(wRcx) * 8, value) }
     static func restartCall(_ frame: UInt64) { writeWord(frame + UInt64(wRip) * 8, readWord(frame + UInt64(wRip) * 8) &- 2) }     // `syscall` is two bytes
     /// The caches are coherent with every other agent, but a reset (INIT, a platform reset) drops them without writing back: `clflush` over the lines,
     /// then `mfence`.

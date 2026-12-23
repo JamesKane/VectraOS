@@ -49,7 +49,7 @@ func startRc(_ ns: Namespace, _ command: String, image: Image) -> CpuProgram? {
       return said.isEmpty && code != 0 ? "rc exit \(code)" : said
     })
   } catch {
-    print("cpu: can't start rc: \(error)")
+    print("cpu: can't start rc: status \(error.rawValue)")
     return nil
   }
 }

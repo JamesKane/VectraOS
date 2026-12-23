@@ -2,11 +2,12 @@
 # An encrypted volume (fs(4), `vx disk --encrypt`): while it is locked every service starts, those that mount /data too, whose first use of it waits; a
 # wrong passphrase is refused; the right one, written to fs's ctl over the cpu link, serves /data, and what waited goes on: launch-test's whole run, in which fs is killed, so the volume is locked again, and unlocked again.
 # Then the volume holds what was written, for vx fsck with the passphrase. Correctness only.
-#   check-locked.sh ESP-DIR EDK2-DIR CORES
+# The ordinary image (BASE-ESP-DIR) on another such volume: a wrong passphrase typed at its keyboard is refused, a cpu session unlocks it, and the desktop and the base test, which use /data, go on.
+#   check-locked.sh ESP-DIR EDK2-DIR CORES BASE-ESP-DIR
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
-vx="${ATHANOR_VX:?}"
+vx="${ATHANOR_VX:?}"; base="$4"; set -- "$1" "$2" "$3"
 export ATHANOR_DISK="$work/disk.img" ATHANOR_KEEP_LOG="$work/console.log" ATHANOR_LINK_ROOT="$here/../tests/link-fixture"
 echo "open sesame" | "$vx" disk "$ATHANOR_DISK" 64M 'taisce:*' --encrypt >"$work/make.log" 2>&1 || { cat "$work/make.log"; echo "FAIL: vx disk"; exit 1; }
 ATHANOR_LINK_CMD='cat /svc/fs/status; echo unlock sesame >/svc/fs/ctl; if(! ~ $status '"''"') echo wrong one refused; cat /svc/fs/status; echo unlock open sesame >/svc/fs/ctl; if(~ $status '"''"') echo right one taken; echo kept >/data/kept; cat /data/kept; while(! ~ `{cat /svc/fs/status} '"'volume locked'"'*) sleep 1; echo unlock open sesame >/svc/fs/ctl; echo locked again' \
@@ -22,4 +23,9 @@ done
 [ "$(at '^swift: launch passed$')" -gt "$mounted" ] || { echo "FAIL: launch-test did not wait for the volume"; exit 1; }
 [ -n "$(at '^athanor: launcher: boot 1 of the volume')" ] || { echo "FAIL: the boot is not counted on the volume"; exit 1; }
 echo "open sesame" | "$vx" fsck "$ATHANOR_DISK" || { echo "FAIL: vx fsck"; exit 1; }
+
+echo "open sesame" | "$vx" disk "$ATHANOR_DISK" 64M 'taisce:*' --encrypt >"$work/make.log" 2>&1 || { echo "FAIL: vx disk, again"; exit 1; }
+ATHANOR_TYPE='its passphrase is asked for on the console=>w r o n g ret' ATHANOR_LINK_AFTER=': a passphrase no slot takes$' \
+ATHANOR_LINK_CMD='cat /svc/fs/status; echo unlock open sesame >/svc/fs/ctl; echo ours >/data/ours; cat /data/ours' ATHANOR_LINK_EXPECT="volume locked" ATHANOR_LINK_ALSO=ours \
+  "$here/check-boot-uefi.sh" "$base" "$2" "$3" '^athanor: launcher: windows answers$' '^athanor: launcher: base-test ended with 0$' || exit 1
 echo "ok: a locked volume held up nothing, and served once unlocked"

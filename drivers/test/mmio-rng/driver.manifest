@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# QEMU's entropy device in one of the arm64 virt machine's virtio-mmio
+# slots, which ACPI names: a platform device with registers, an interrupt
+# and DMA, for the tests of what devmgr hands one. The host of an empty slot
+# ends at once.
+driver mmio-rng
+class test
+match acpi LNRO0005
+dma-bits 40
+power-up graph

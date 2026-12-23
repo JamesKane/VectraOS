@@ -83,6 +83,17 @@ private let modes: [Interrupt.Mode] = [.default, .edgeLow, .edgeHigh, .levelLow,
   #expect(all == [f, g])
 }
 
+/// A platform device: its ranges, and an interrupt for each `wired`.
+@Test func aPlatformDeviceIsDescribedTheSameWay() {
+  var f = GrantedFunction(path: "\\_SB_.HDA_", hid: "CIXH6020")
+  f.bars = [.init(bar: 0, base: 0x70C_0000, size: 0x1_0000), .init(bar: 6, base: 0x7_0000, size: 0x100)]
+  f.interrupt = .wired(number: 268, refusal: 0)
+  f.more = [269, 270]
+  #expect(f.text == "acpi \\_SB_.HDA_ CIXH6020 bar 0 70c0000 10000 bar 6 70000 100 wired 268 0 wired 269 0 wired 270 0")
+  #expect(GrantedFunction(text: f.text) == f)
+  #expect(GrantedFunction(text: "acpi \\_SB_.X -")?.hid == [] && GrantedFunction(text: "acpi \\_SB_.X") == nil)
+}
+
 /// A line that is cut short, or isn't a function's, is none.
 @Test(arguments: ["", "pci", "pci 8", "pci 8 id 1af4 18000", "pci 8 id 1af4:1042", "pci 8 id 1af4:1042 18000 bar 1 10",
                   "pci 8 id 1af4:1042 18000 bar 6 0 1000", "pci 8 id 1af4:1042 18000 msix 1", "pcix 8 id 1af4:1042 18000"])

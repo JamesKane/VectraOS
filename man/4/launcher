@@ -14,7 +14,7 @@ No service is given the hardware authority. The launcher is started with the roo
 Once the services have started the launcher says `athanor: launcher: hardware: the root lease is devmgr's; the launcher holds <n> traps and no lease`.
 
 A service that exports waits to be answered on its tree before anything that mounts it starts.
-A mount of a part of a service that its `status` says is locked (its first line `volume locked`: fs(4), before the passphrase) holds nothing up: what mounts it starts, and waits at its first use of the mount until the part is served.
+A mount of a part of a service that its `status` says is locked (its first line `volume locked`: fs(4), before the passphrase) holds nothing up: what mounts it starts, and waits at its first use of the mount until the part is served. A service that waits so before it answers itself (Radharc, which reads its settings from `/data` first) doesn't hold up those that mount its tree either; those that `use` it start once it answers.
 A service that ends again after five restarts within 30 seconds is left failed; calls to the endpoint of a service that ended or failed are answered as a session that has ended, so a client's mount tries once more and then reports it, rather than waiting.
 A client's session carries the service's start number (its epoch), so a restarted service refuses a former instance's sessions and a client attaches again.
 
@@ -27,7 +27,7 @@ The launcher's tree, at `/svc/launcher` in a service whose manifest says `launch
 - `apps` is a line for each app, a service whose manifest says `app LABEL`: its name, the label, `running`, `stopped` or `rebuild` (an app of the volume linked against other builds of its libraries than the boot image's), `app`, `preferences` or `test`, and its icon's file if it has one, apart by tabs.
   The launcher does not start an app with the others.
 - `about` is a line for each service that describes itself: its name, its group and the sentence, apart by tabs.
-- `trace/ctl`, `trace/kernel.trace` and `trace/procs` are the kernel's sampler (trace(8)): `ctl` takes `start [hz N] [pages N]` and `stop`; `kernel.trace` is the recording, in trace(6)'s format, and `procs` names the programs running, the services' and those they started, and where the code of each runs.
+- `trace/ctl`, `trace/kernel.trace` and `trace/procs` are the kernel's sampler (trace(8)): `ctl` takes `start [hz N] [pages N]` and `stop`; `kernel.trace` is the recording, in trace(6)'s format, and `procs` names the programs running, the services' and those they started, and where the code of each runs: its file in the boot image, or an app's on the volume (`/data/apps/<app>/bin/<program>`).
   A recording stays readable until the next `start`.
 - `crash` is this boot's faults that no thread handled, a record for each cause (crash(6)): what faulted and where, the thread's registers, its backtrace and where its code runs.
   Once fs(4) answers, the records are kept on the volume as `/data/crash/<n>`.

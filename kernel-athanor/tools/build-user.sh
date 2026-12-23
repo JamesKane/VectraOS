@@ -132,6 +132,8 @@ used+=("${mains[@]}")
 # One segment for the headers and code, one for data: loadable at 128 GiB + 64 KiB (Crucible.userBase and a little).
 "$tc/ld.lld" --error-limit=0 -nostdlib -static --gc-sections -z max-page-size=4096 -z common-page-size=4096 -z noseparate-code --no-rosegment \
   --image-base=0x2000010000 -e _start -o "$out" "$tmp/call.o" "$tmp/start.o" "$tmp/rt.o" "$tmp/words.o" "$tmp/sysabi.o" "$tmp/sys.o" ${objs[@]+"${objs[@]}"} "$tmp/main.o" $([ "$ipc" = 1 ] && echo "$tc/../lib/swift/embedded/$triple/libswiftUnicodeDataTables.a")
+# As cmake/CheckNoPlaceholder.cmake: the text a value without a description becomes.
+! grep -qa 'cannot print value in embedded Swift' "$out" || { echo "$out puts a value with no description into a String: print its rawValue or a text of its own" >&2; rm -f "$out"; exit 1; }
 # What it was made from, for ninja: each file, and each directory that has one.
 printf '%s\n' "${used[@]}" | awk -v out="$out" -v at="$PWD" '
   { path = substr($0, 1, 1) == "/" ? $0 : at "/" $0

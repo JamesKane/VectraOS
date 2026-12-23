@@ -135,6 +135,8 @@ func volumeApps(_ ns: Namespace) {
   check(waitStatus(ns, "va running restarts 0 volume"), "the app from the volume runs")
   check(waitFile(ns, "/data/va.args", "va|--fixed|one|two\n"), "the program sees its manifest's arguments, then those start gave")
   check(same(apps(), "va\tVolume Test App\trunning\tapp\n"), "the app is listed running")
+  // Its code is in the trace's map, under its file's path, so its samples have names.
+  check(holds(ns.readText("/svc/launcher/trace/procs") ?? "", " /data/apps/va/bin/launch-app\n"), "its code is in trace/procs")
 
   // The mark taken away: a program no longer allowed to run isn't started
   // again, and can't be installed again.

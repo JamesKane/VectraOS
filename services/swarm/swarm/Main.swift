@@ -55,7 +55,7 @@ final class Ready: @unchecked Sendable {
     do throws(Status) {
       guard let export = start.export() else { Process.fail("no export (its manifest's `export`)") }
       try tree.serve(export)
-    } catch { Process.fail("can't serve: \(error)") }
+    } catch { Process.fail("can't serve: status \(error.rawValue)") }
     listenForGood(log: { print("swarm: \($0)") }) { swarm.listen() }
   }
 }
