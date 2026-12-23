@@ -30,7 +30,8 @@ A driver's process is given its device and nothing else, as pci(3) describes: a 
 The interrupt pin of a function on the first root bus is routed by `_PRT`.
 When the driver ends, however it ends, the function's bus mastering and interrupts are turned off and its lease is severed, before the driver is started again.
 The driver of an ACPI device finds `/dev/acpi/power`, which says whether its device has power, and no other device's: `on` where every power resource the firmware's tables name for it (its `_PR0`'s and those of its `_DSD`'s `power-supply`) says that it is on by `_STA`, evaluated at each read; `off` where one says it is off; and `unknown` where it has none, or one can't say.
-It is read only: a device is turned on by its driver's record (`power-up graph`, driver(6)) or by `ctl`.
+Beside it are `clocks`, a line `<id> <name>` for each clock of its `CLKT`, the ids scmi(3)'s, and `links`, a line for each thing its tables name, `reset <name> <service> <index>` or `i2c - <service> <address>`, with `-` for a provider that has no driver.
+They are read only: a device is turned on by its driver's record (`power-up graph`, driver(6)) or by `ctl`.
 A driver whose device may be without power, and whose registers can't be read then, reads them only after an `on`.
 A driver of the `input` class gets kbdfs(4)'s `kbin` at `/dev/kbin` and mouse(4)'s `mousein` at `/dev/mousein`.
 

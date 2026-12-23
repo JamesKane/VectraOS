@@ -244,3 +244,12 @@ private func connectionNamespace() throws -> (ns: Namespace, rtc: Int, host: Mac
                DeviceLink(kind: "clock", name: "gpu_clk_core", provider: "", cells: [31])]
   #expect(PowerOrder.steps(links: links, services: ["", ""], clocks: [], powered: false) == [.clock(31)])
 }
+
+/// The clocks a driver may read are its CLKT's, which are the SCMI agent's: a clock another controller gives is a link.
+@Test func aDevicesClocksAreItsSCMIOnesByIdAndName() {
+  let links = [DeviceLink(kind: "clock", name: "aclk", provider: "", cells: [48]), DeviceLink(kind: "reset", name: "ip_reset", provider: "\\_SB.RST0", cells: [23]),
+               DeviceLink(kind: "clock", name: "pipeline@0", provider: "", cells: [41]), DeviceLink(kind: "clock", name: "other", provider: "\\_SB.CRU", cells: [2]),
+               DeviceLink(kind: "clock", name: "none", provider: "", cells: [])]
+  #expect(Links.clocks(links) == "48 aclk\n41 pipeline@0\n")
+  #expect(Links.clocks([]).isEmpty)
+}
