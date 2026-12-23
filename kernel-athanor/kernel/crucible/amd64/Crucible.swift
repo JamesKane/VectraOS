@@ -104,31 +104,22 @@ extension Crucible {
     /// Every other core flushes its TLB and loads its I/O ports again (`refreshPorts`), and is waited for.
     private static func askEveryOtherCore() {
         guard smpBase != 0, coresOnline > 1 else { return }
-        let me = currentCore, n = Int(coresOnline)
-        var c = 0
-        while c < n {                                                          // ask every other core, then wait for each
-            if c != me { askFlush(c) }
-            c += 1
-        }
-        c = 0
-        while c < n {
-            if c != me { while !flushed(c) { serviceFlush(); warmCheck(); arch_pause() } }
-            c += 1
-        }
+        Shootdown<Requests>.everyOther(than: currentCore, of: Int(coresOnline))
     }
-    // A core's request count and the count it has served (Smp): a request is served when `done` reaches the count the asker saw.
-    private static func askFlush(_ core: Int) {
-        _ = Smp.add(Smp.flushRequests + UInt64(core), 1)
-        kickShootdown(core)
+    /// The counts are in the page of Smp's words. The wait looks for a warm boot too.
+    private enum Requests: ShootdownWorld {
+        static func asked(_ core: Int) -> UInt64 { Smp.load(Smp.flushRequests + UInt64(core)) }
+        static func served(_ core: Int) -> UInt64 { Smp.load(Smp.flushDone + UInt64(core)) }
+        static func ask(_ core: Int) { _ = Smp.add(Smp.flushRequests + UInt64(core), 1) }
+        static func interrupt(_ core: Int) { sendIpi(apic: Handoff.word(16 + UInt64(core)), low: 0x4000 | shootdownVector) }
+        static func setServed(_ core: Int, _ count: UInt64) { Smp.store(Smp.flushDone + UInt64(core), count) }
+        static func flush() { arch_tlb_flush_all(); refreshPorts() }
+        static func pause() { warmCheck(); arch_pause() }
     }
-    private static func flushed(_ core: Int) -> Bool { Smp.load(Smp.flushDone + UInt64(core)) >= Smp.load(Smp.flushRequests + UInt64(core)) }
-    private static func kickShootdown(_ core: Int) { sendIpi(apic: Handoff.word(16 + UInt64(core)), low: 0x4000 | shootdownVector) }
-    /// This core serves what has been asked of it: one full flush answers every request counted before it.
+    /// This core serves what has been asked of it (Shootdown.swift).
     static func serviceFlush() {
         guard smpBase != 0 else { return }
-        let me = UInt64(currentCore)
-        let asked = Smp.load(Smp.flushRequests + me)
-        if Smp.load(Smp.flushDone + me) < asked { arch_tlb_flush_all(); refreshPorts(); Smp.store(Smp.flushDone + me, asked) }
+        Shootdown<Requests>.serve(currentCore)
     }
 
     static func hole(_ root: UInt64, _ va: UInt64) -> UInt64 {

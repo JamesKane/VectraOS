@@ -74,6 +74,7 @@ public struct DeviceResources: ~Copyable {
   /// for its `interrupt`: the Line comes with the first.
   public init(_ f: GrantedFunction, take: (UInt32) -> UInt64? = { Startup.current.take($0)?.release() }) {
     function = f
+    HostNotice.listen(take)
     let at = UInt32(f.index)
     for b in f.bars {
       if let h = take(HandleType.info(HandleType.pciBar, at << 3 | UInt32(b.bar))) { windows.append((b.bar, h)) }

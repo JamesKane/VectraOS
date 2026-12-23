@@ -13,7 +13,7 @@ file(GLOB _virtio_input CONFIGURE_DEPENDS ${_repo}/drivers/input/virtio-input/li
 file(GLOB _virtio_console CONFIGURE_DEPENDS ${_repo}/drivers/serial/virtio-console/lib/*.swift)
 file(GLOB _virtio_net CONFIGURE_DEPENDS ${_repo}/drivers/net/virtio-net/lib/*.swift)
 file(GLOB _rge CONFIGURE_DEPENDS ${_repo}/drivers/net/rge/lib/*.swift)
-croi_user_program(${_programs}/devmgr PIE SYS IPC SWIFT ${_repo}/drivers/devmgr/Main.swift ${_repo}/drivers/devmgr/Power.swift)
+croi_user_program(${_programs}/devmgr PIE SYS IPC SWIFT ${_repo}/drivers/devmgr/Main.swift ${_repo}/drivers/devmgr/Power.swift ${_repo}/drivers/devmgr/Stopping.swift ${_repo}/drivers/devmgr/FirmwareFiles.swift)
 croi_user_program(${_programs}/virtio-blk PIE SYS IPC SWIFT ${_repo}/drivers/block/virtio-blk/Main.swift ${_virtio_blk})
 croi_user_program(${_programs}/nvme PIE SYS IPC SWIFT ${_repo}/drivers/block/nvme/Main.swift ${_repo}/drivers/block/nvme/Scratch.swift ${_nvme})
 croi_user_program(${_programs}/virtio-input PIE SYS IPC SWIFT ${_repo}/drivers/input/virtio-input/Main.swift ${_virtio_input})

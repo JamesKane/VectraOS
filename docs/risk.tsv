@@ -67,7 +67,7 @@ lib/fdt/	all	DtAcpiTests,DtcTests,DeviceTreeTests,K1SysconTests,K1EmacTests,K1Pi
 lib/dtacpi/	all	DtAcpiTests	athanor-uefi-boot	-
 lib/fmt/	all	-	athanor-uefi-boot	-
 lib/ring/	all	RingTests,RingCheckTests	athanor-uefi-boot,athanor-uefi-boot-floor,athanor-uefi-boot-net	-
-lib/check/	all	RingCheckTests,DmaLifeCheckTests,SupplyCheckTests,MaliCheckTests,TaskLifeCheckTests,HandleLifeCheckTests,PortLifeCheckTests,ChannelLifeCheckTests,TlbLifeCheckTests,MutexLifeCheckTests	-	-
+lib/check/	all	RingCheckTests,DmaLifeCheckTests,SupplyCheckTests,MaliCheckTests,TaskLifeCheckTests,HandleLifeCheckTests,PortLifeCheckTests,ChannelLifeCheckTests,TlbLifeCheckTests,MutexLifeCheckTests,AthanorModelTests	-	-
 lib/dmalife/	all	DmaLifeCheckTests	athanor-uefi-boot	-
 lib/chunked/	all	ChunkedArrayTests	athanor-uefi-boot	-
 lib/cbs/	all	CbsRuleTests	athanor-uefi-boot	-
@@ -412,9 +412,10 @@ kernel-athanor/tools/check-panic.sh	all	-	athanor-uefi-boot-panic	-
 kernel-athanor/tools/check-panic-record.sh	all	-	athanor-uefi-boot-panic-record	-
 kernel-athanor/tools/check-controls.sh	all	-	athanor-uefi-boot	-
 kernel-athanor/tools/check-call-statuses.sh	all	-	athanor-uefi-boot	-
-kernel-athanor/kernel/core/	all	AthanorCoreTests	-	-
+kernel-athanor/kernel/core/	all	AthanorCoreTests,AthanorModelTests	-	-
 kernel-athanor/kernel/crucible/host/	all	AthanorCoreTests	-	-
 kernel-athanor/kernel/tests/	all	AthanorCoreTests	-	-
+kernel-athanor/kernel/tests/Model/	all	AthanorModelTests	-	-
 kernel-athanor/lib/memory/	all	AthanorCoreTests	-	-
 kernel-athanor/lib/object/	all	AthanorCoreTests	-	-
 kernel-athanor/kernel/tests/call-statuses.txt	all	AthanorCoreTests	athanor-uefi-boot	man

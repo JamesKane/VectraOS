@@ -6,8 +6,12 @@
 // device's host. It resets its device before it answers ready, asks for a
 // page of random bytes, which the device writes, and serves:
 //   status   `filled N`, the bytes that came; `reach ok`, that the Stream
-//            refused what its record's reach leaves out
-//   ctl      `crash`: asks for another page and faults, the device's to write
+//            refused what its record's reach leaves out; `firmware N`, the
+//            bytes of the file its record names that came right, and `absent`
+//            that another it names is not there
+//   ctl      `crash`: asks for another page and faults, the device's to write;
+//            `hang`: from now on devmgr's notice to stop is never answered
+// Told to stop, it resets its device and says so.
 // The tests' alone (kernel-athanor/platform.cmake).
 
 import DriverHost
@@ -64,8 +68,20 @@ struct Failed: Error { var what: StaticString }
 
     guard let export = Startup.current.export(), let dispatcher = try? IPCDispatcher() else { throw Failed(what: "no export") }
     let tree = NodeTree(dispatcher: dispatcher)
-    tree.text("status", read: { "filled \(filled > 0 ? "yes" : "no")\nreach ok\n" })
+    let ns = Namespace.process
+    let file = Array((ns?.readText("/lib/firmware/test/mmio-rng.bin") ?? "").utf8)
+    let wrong = file.isEmpty || !file.starts(with: Array("mmio-rng's firmware".utf8))
+    let firmware = "firmware \(wrong ? 0 : file.count)" + (ns?.readText("/lib/firmware/test/absent.bin") == nil ? " absent" : "")
+    let hang = Locked(false)
+    HostShutdown.shared.add("reset") {
+      while hang.withLock({ $0 }) { sleep(until: Clock.monotonic() + 1_000_000_000) }
+      r.store32(0x70, 0)
+      while r.load32(0x70) != 0 { sleep(until: Clock.monotonic() + 1_000_000) }
+      print("mmio-rng: told to stop: its device is reset")
+    }
+    tree.text("status", read: { "filled \(filled > 0 ? "yes" : "no")\nreach ok\n\(firmware)\n" })
     tree.text("ctl", read: { "" }, write: { (text: String) throws(NodeError) in
+      if text.utf8.starts(with: "hang".utf8) { hang.withLock { $0 = true }; return }
       ask()
       unsafe UnsafeMutablePointer<UInt32>(bitPattern: 0x10)!.pointee = 1
     })
