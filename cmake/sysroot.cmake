@@ -13,7 +13,7 @@
 # program builds against the sysroot alone.
 #
 #   cmake -DFLOOR=... -DLIBC=... -DBUILTINS=... -DHEADERS=... -DFLOOR_HEADERS=... -DCROI_HEADERS=...
-#         -DKERNEL_HEADERS=... -DOBJCOPY=... -DAR=... -DOUT=...
+#         -DKERNEL_HEADERS=... -DATHANOR_HEADERS=... -DOBJCOPY=... -DAR=... -DOUT=...
 #         -P sysroot.cmake
 
 file(MAKE_DIRECTORY ${OUT}/usr/lib ${OUT}/usr/include)
@@ -45,12 +45,13 @@ if(EXISTS "${BUILTINS}")
   file(COPY_FILE ${BUILTINS} ${OUT}/usr/lib/libclang_rt.builtins.a)
 endif()
 file(COPY ${HEADERS}/ DESTINATION ${OUT}/usr/include FILES_MATCHING PATTERN "*.h")
-file(COPY ${FLOOR_HEADERS}/td_floor.h ${FLOOR_HEADERS}/td_utc.h ${FLOOR_HEADERS}/td_stdio.h
+file(COPY ${FLOOR_HEADERS}/td_floor.h ${FLOOR_HEADERS}/td_utc.h ${FLOOR_HEADERS}/td_stdio.h ${FLOOR_HEADERS}/td_ath.h
      DESTINATION ${OUT}/usr/include)
-# td_native.h includes the kernel's shared.h beside it; here, beside
-# syscall.h.
+# The kernel's calls, which td_ath.h and Sys (SysABI) make.
+file(COPY ${ATHANOR_HEADERS}/athanor/abi.h DESTINATION ${OUT}/usr/include/athanor)
+# td_native.h includes processargs.h from kernel/include; here it is beside syscall.h.
 file(READ ${FLOOR_HEADERS}/td_native.h _native)
-string(REPLACE "#include \"shared.h\"" "#include <croi/shared.h>" _native "${_native}")
+string(REPLACE "#include <processargs.h>" "#include <croi/processargs.h>" _native "${_native}")
 write_if_different(${OUT}/usr/include/td_native.h "${_native}")
 # The ABI's headers (D45): croi/syscall.h and the kernel's headers it
 # includes, which are the CroiAbi module's in kernel/include's module map
@@ -80,6 +81,10 @@ write_if_different(${OUT}/usr/include/module.modulemap "${_map}
 // Tier 1's (cmake/sysroot.cmake): the floor's C interface and the system calls.
 module CroiAbi {
 ${_abi_headers}  export *
+}
+module AthanorAbi {
+  header \"athanor/abi.h\"
+  export *
 }
 module CroiSyscall {
   header \"croi/syscall.h\"

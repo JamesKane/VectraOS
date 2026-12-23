@@ -1,0 +1,6 @@
+# OpenGL ES and EGL (gl-test(8)): a pbuffer and a window of Radharc's, drawn into on the GPU devmgr has bound and read back.
+service gl-test
+program gl-test
+until
+use windows
+mount /dev devmgr/dev

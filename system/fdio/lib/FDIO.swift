@@ -25,7 +25,7 @@ import Sys
 
 extension Status {
   /// What a call its server doesn't know is refused with.
-#if hasFeature(Embedded)
+#if hasFeature(Embedded) || VECTRAOS
   static var unknownMethod: Status { .unsupported }
 #else
   static var unknownMethod: Status { .notSupported }
