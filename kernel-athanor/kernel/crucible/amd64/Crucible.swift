@@ -67,8 +67,10 @@ extension Crucible {
         return t + ((va >> 12) & 0x1ff) * 8
     }
 
+    /// A page the kernel keeps off, a window's or uncached RAM's, in a bit the walker ignores: `translate` says so.
+    private static let windowBit: UInt64 = 1 << 9
     private static func entry(_ pa: UInt64, _ access: Access) -> UInt64 {
-        pa | present | userBit | 0x60 | (access.isDevice ? 0x18 : 0) | (access.canWrite ? writableBit : 0) | (access.canExec ? 0 : nx)      // accessed and dirty set: the walker never writes them
+        pa | present | userBit | 0x60 | (access.isDevice ? windowBit | (access.windowType == Access.cachedWindow ? 0 : access.windowType == Access.writeCombine ? 8 : 0x18) : 0) | (access.isUncachedMemory ? windowBit : 0) | (access.canWrite ? writableBit : 0) | (access.canExec ? 0 : nx)      // accessed and dirty set: the walker never writes them
     }
 
     static func map(_ root: UInt64, _ va: UInt64, _ pa: UInt64, _ access: Access, tableFrame: () -> UInt64?) -> Bool {
@@ -145,7 +147,7 @@ extension Crucible {
         guard let s = slot(root, va & ~4095, create: false, frame: { nil }) else { return nil }
         let e = readWord(s)
         guard e & present != 0 else { return nil }
-        let bits: UInt8 = 1 | (e & writableBit != 0 ? 2 : 0) | (e & nx == 0 ? 4 : 0)
+        let bits: UInt8 = 1 | (e & writableBit != 0 ? 2 : 0) | (e & nx == 0 ? 4 : 0) | (e & windowBit != 0 ? 8 : 0)
         return ((e & addressMask) + (va & 4095), Access(bits: bits))
     }
 
@@ -208,6 +210,7 @@ extension Crucible {
     /// A spin lock's wait: another core's shootdown may be waiting for this one, which it cannot get with interrupts masked, so the wait answers it;
     /// and the lock's holder may be in that wait when a warm boot comes, parked or waiting for every core to park, so the wait looks for one too.
     static func relax() { arch_pause(); serviceFlush(); warmCheck() }
+    static func dropCached(_ physical: UInt64) {}                                       // DMA is coherent: uncached RAM is mapped as any other
     static func cleanCode(_ physical: UInt64) {}                                        // instruction fetch sees every store
     static func syncCode(only: UInt64) {}
     static var counterHz: UInt64 { tscHz }
@@ -240,6 +243,7 @@ extension Crucible {
     /// This core's LAPIC: enabled, with the timer in TSC-deadline mode on `timerVector`.
     static func startLapic() {
         arch_wrmsr(0x1b, (arch_rdmsr(0x1b) | 0x800) & ~0x400)                  // IA32_APIC_BASE: enabled, xAPIC mode
+        arch_wrmsr(0x277, 0x0007_0406_0007_0106); arch_tlb_flush_all()          // IA32_PAT: entry 1 (PWT alone), which no table used, is write-combining
         arch_mmio_write32(lapic(0x80), 0)                                       // TPR: everything
         arch_mmio_write32(lapic(0xf0), 0x1ff)                                   // SVR: enabled, spurious vector 255
         endedInService &+= endInService()                                       // what the kernel before this one left in service

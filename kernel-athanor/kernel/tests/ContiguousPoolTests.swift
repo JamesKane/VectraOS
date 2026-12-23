@@ -32,6 +32,25 @@ extension Core {
             #expect(ContiguousPool.alloc(256, alignLog2: 0) == base && FrameTable.freeFrames == 0 && FrameTable.balanced)
         }
 
+        /// A run for a device that reaches only part of RAM: from inside it, out of the middle of the free list, which stays whole.
+        @Test func aRunIsTakenFromTheRamADeviceReaches() throws {
+            Self.boot()
+            let some = try #require(FrameTable.allocRun(64, align: 8)), free = FrameTable.freeFrames
+            for i in 0..<64 as Range<UInt64> where i % 8 != 0 { #expect(FrameTable.free(some + i * 4096)) }    // seven free of every eight
+            #expect(FrameTable.take(8, from: some, to: some + 64 * 4096, align: 4096) == nil)
+            #expect(FrameTable.take(7, from: some, to: some + 64 * 4096, align: 0x8000) == nil)                  // the aligned ones are not free
+            #expect(FrameTable.take(7, from: some, to: some + 64 * 4096, align: 4096) == some + 4096)
+            #expect(FrameTable.take(4, from: some + 4 * 4096, to: some + 64 * 4096, align: 4 * 4096) == some + 12 * 4096)
+            #expect(FrameTable.freeFrames == free + 56 - 11 && FrameTable.balanced)
+            let pool = ContiguousPool.base
+            #expect(FrameTable.take(1, from: pool, to: pool + 256 * 4096, align: 4096) == nil)                  // the pool's are its own
+            var seen = Set<UInt64>()
+            while let f = FrameTable.alloc() { #expect(seen.insert(f).inserted) }
+            #expect(seen.count == Int(free + 56 - 11 - 256) && !seen.contains(some + 4096) && FrameTable.balanced)
+            for f in seen { #expect(FrameTable.free(f)) }
+            #expect(FrameTable.freeFrames == free + 56 - 11)
+        }
+
         /// A free range that cannot hold the pool aligned gives a smaller one.
         @Test func aPoolThatDoesNotFitIsHalved() {
             Self.boot(freeMiB: 8, pool: 2048)                                                       // two ranges of 4 MiB, one with the table in it
@@ -115,7 +134,7 @@ extension Core {
         @Test func theCallRefusesInOrder() {
             let (d, s, lease) = Self.setup()
             func made(_ pages: UInt64, _ flags: UInt64, _ stream: UInt64, _ align: UInt64) -> Status { HardwareTests.call(.memCreate, pages, flags, 9, 0, stream, align).status }
-            for flags in [18, 20, 24, 17 + 2, 32, 48] as [UInt64] { #expect(made(1, flags, s, 0) == .invalid) }
+            for flags in [18, 20, 24, 17 + 2, 34, 36, 40, 50, 64] as [UInt64] { #expect(made(1, flags, s, 0) == .invalid) }
             #expect(made(1, 16, 0, 0) == .badHandle && made(0, 16, d, 1) == .badHandle)               // the handle before the arguments
             let weak = HardwareTests.call(.capCopy, s, UInt64(Rights.grant.bits)).r1
             #expect(made(1, 16, weak, 0) == .noRights)

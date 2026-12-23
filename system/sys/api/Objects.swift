@@ -80,8 +80,18 @@ public enum Memory {
     /// A Memory of `pages` physically contiguous pages, zeroed, for the device behind `stream` (its handle needs MANAGE): the first page's address is
     /// a multiple of 2^`alignLog2` bytes (0: a page). It comes from the pool the kernel set aside at boot, `noMemory` when that has no such run.
     /// `Stream.attach` then gives the pages' device addresses.
-    public static func contiguous(pages: UInt64, alignLog2: UInt64 = 0, stream: borrowing Handle) throws(Status) -> Handle {
-        let r = sys(Call.memCreate, pages, 1 << 4, 0, 0, stream.raw, alignLog2)
+    /// `uncached`: as `uncached(pages:stream:)` too.
+    public static func contiguous(pages: UInt64, alignLog2: UInt64 = 0, uncached: Bool = false, stream: borrowing Handle) throws(Status) -> Handle {
+        let r = sys(Call.memCreate, pages, uncached ? 1 << 4 | 1 << 5 : 1 << 4, 0, 0, stream.raw, alignLog2)
+        try r.check()
+        return Handle(raw: r.r1)
+    }
+
+    /// A Memory of `pages` pages, zeroed and there now, that no mapping caches, in any program: what the device behind `stream` (its handle needs
+    /// MANAGE) writes is read as it is, and what is written the device reads, though it does not see the CPUs' caches. No system call takes a buffer
+    /// in it. On amd64, where devices see the caches, its mappings are cached as any other's.
+    public static func uncached(pages: UInt64, stream: borrowing Handle) throws(Status) -> Handle {
+        let r = sys(Call.memCreate, pages, 1 << 5, 0, 0, stream.raw, 0)
         try r.check()
         return Handle(raw: r.r1)
     }

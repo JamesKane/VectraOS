@@ -21,7 +21,7 @@ A mapping is never writable and executable at once.
 Code written to a memory before `vm_map` or `vm_protect` makes it executable can be run when the call returns: the kernel synchronizes the instruction cache.
 A program cannot do that itself (on arm64 the cache instructions fault in user mode).
 One that writes code through a second, writable mapping calls `vm_protect` on the executable one after the write, with the access it has already; a thread that was running in that code then needs an instruction barrier of its own.
-Mapping a Window maps its pages as device memory: never cached and never executable; the offset and length are in bytes into the window.
+Mapping a Window maps its pages with the window's memory type (ath-lease(2), WINDOW), never executable; the offset and length are in bytes into the window.
 
 `vm_unmap` removes mappings in a range, and `vm_protect` changes their protection to one the memory's rights allow.
 Both name the domain whose space they change; the caller's own domain handle is the usual one.
@@ -39,6 +39,6 @@ ath-mem(2), ath-domain(2), ath-lease(2)
 
 Each call returns one of these statuses (`ATH_OK` when it worked):
 
-- `vm_map`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_REVOKED`, `ATH_LIMIT`
+- `vm_map`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_BUSY` (a window divided into parts of another type), `ATH_REVOKED`, `ATH_LIMIT`
 - `vm_unmap`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_REVOKED`, `ATH_LIMIT`
 - `vm_protect`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_REVOKED`, `ATH_LIMIT`

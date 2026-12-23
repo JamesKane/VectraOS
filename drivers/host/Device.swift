@@ -184,7 +184,9 @@ public struct DeviceResources: ~Copyable {
     for w in windows {
       guard let b = try? bar(w.index) else { return false }
       let pages = ((b.base + b.size + 4095) & ~4095) - (b.base & ~4095)
-      guard sys(Call.vmMap, Process.own, w.handle, pages, 4096, 0, Prot.read).status != 0 else { return false }
+      guard sys(Call.vmMap, Process.own, w.handle, pages, 4096, 0, Prot.read).status != 0,
+        sys(Call.lease, LeaseOp.window, w.handle, pages, 4096).status != 0
+      else { return false }
     }
     return true
   }

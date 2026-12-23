@@ -107,7 +107,8 @@ public final class BusManager {
                 let first = base & ~4095
                 let w = sys(Call.lease, 1, lease, first, (base + size + 4095) & ~4095 - first)
                 try w.check()
-                block.add(HandleType.pciBar, argument: UInt32(at << 3 | index), raw: try Self.give(w.r1, windowRights, to: domain))
+                // The driver's to divide (`Windows.divide`): a part of it with another memory type, or for a client to map.
+                block.add(HandleType.pciBar, argument: UInt32(at << 3 | index), raw: try Self.give(w.r1, windowRights | Rights.grant | Rights.destroy, to: domain))
                 described.bars.append(GrantedFunction.Window(bar: index, base: base, size: size))
             }
             index += low & 7 == 4 ? 2 : 1                                                  // a 64-bit BAR takes two registers

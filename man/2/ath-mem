@@ -19,7 +19,10 @@ mem(op, a1 ... a5)
 Flag bit 0 makes it eager (its pages are present at once), bit 1 lets it be mapped executable (needs the MINT_EXEC authority), bit 2 makes it resizable up to `max` pages (the handle gains RESIZE), and bit 3 makes it paged, its pages filled by the server `pager`, an Endpoint or a Badge handle with CALL (the handle gains MANAGE).
 Resizable and paged memories start empty and are not eager or executable.
 Flag bit 4 makes it contiguous: its pages are one physically contiguous run, zeroed and present at once (it is eager whether or not bit 0 says so), the first at a multiple of 2^`align_log2` bytes, where 0 and 12 are a page, 1 to 11 and 64 up `ATH_INVALID`.
-A contiguous memory is not executable, resizable or paged (`ATH_INVALID`), and `stream` must be a Stream handle with MANAGE (ath-lease(2)): it is for a device's driver.
+Flag bit 5 makes it uncached, contiguous or not: no mapping of it is cached, in any domain, for a device whose DMA does not see the CPUs' caches; its pages are zeroed and present at once.
+On amd64, where every device sees the caches, its mappings are cached as others are.
+The kernel does not touch such a memory: a call given a buffer in it answers `ATH_INVALID`, and so does a SUPPLY from it.
+A contiguous or uncached memory is not executable, resizable or paged (`ATH_INVALID`), and `stream` must be a Stream handle with MANAGE (ath-lease(2)): it is for a device's driver.
 Its pages come from a pool the kernel sets aside at boot: a 32nd of the machine's free memory, rounded down to a power of two, at most 32 MiB, and none on a machine with less than 64 MiB free.
 `ATH_NO_MEMORY` says the pool has no free run of that length and alignment, though other memory may be free; the pages go back to it when the last handle, mapping or attachment lets the memory go.
 `max` and `pager` are read only with bits 2 and 3, `stream` and `align_log2` only with bit 4.
@@ -50,4 +53,4 @@ Each call returns one of these statuses (`ATH_OK` when it worked):
 # BUGS
 
 The pool's idle pages serve nothing else, and are counted among the free frames (ath-intro(2)).
-There is no limit to ask for on a contiguous memory's addresses: a device that reaches only low ones may be given pages it cannot reach.
+The RAM a device's stream reaches (ath-lease(2), REACH) is not set aside for it: other memory may have taken it all, and a contiguous memory asked for late is then `ATH_NO_MEMORY`.
