@@ -1058,6 +1058,11 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   want of keys, a pointer and a volume. In it: USB, the GPU stack through Venus, tier 1 up to gl-test, devices stopped before a reset, the wait set's, the
   lease end's and the reap's races mended, and suites of 10 to 12 minutes an arch under load. Design 04 and 05 are committed.
 
+- 2026-12-23, 05:40: **decided (the owner): on the board Athanor takes over Croi's volume**, the 64 GiB Taisce partition on the Samsung, and nothing else on either
+  NVMe disk is ever written. **Croi and Athanor aren't run side by side there: speed is judged against the benches already collected**
+  (`bench/history/sky1.tsv`, 2026-12-06 and 12-08).
+  - The driver will allow writes to that partition alone, by its unique GUID; QEMU first, the board only after the owner's word.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
