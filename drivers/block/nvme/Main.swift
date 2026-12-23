@@ -56,17 +56,29 @@ import Sys
       ack()
       disk.serviceInterrupt()
     }
+    // One partition, if the record names it (`write-partition`): found
+    // once, now, before the disk is served to anyone.
+    var part = ""
+    switch NvmeWritable.choose(NvmeWritable.named(Startup.current.args), sectorSize: disk.sectorSize, sectors: disk.capacity,
+                               { GPT.read(disk, sector: $0, count: $1) }) {
+    case .none: break
+    case .refused(let why): print("nvme: \(resources.function.place): no partition may be written: \(why)")
+    case .partition(let name, let first, let last):
+      guard disk.readOnly, disk.allow(first: first, last: last) else { break }
+      part = name + " " + String(first) + " " + String(last)
+      print("nvme: \(resources.function.place): of this disk only the partition \(name) may be written, blocks \(first) to \(last)")
+    }
     var line = resources.function.place + ", " + id.model + ", serial " + id.serial + ", firmware " + id.firmware
     line += ", NVMe " + String(id.version >> 16) + "." + String(id.version >> 8 & 0xFF)
     line += ", namespace " + String(disk.namespace) + ", " + String(disk.sectors) + " sectors of " + String(disk.sectorSize)
-    line += disk.readOnly ? ", read-only" : ", writable (the scratch disk)"
+    line += disk.readOnly ? (part.isEmpty ? ", read-only" : ", read-only but for a partition") : ", writable (the scratch disk)"
     if disk.writeCache { line += ", a write cache" }
     line += msix ? ", MSI-X" : ", INTx"
     let place = resources.function.place
     return (disk, line, {
       let (i, p) = thread.counts
       return "place \(place)\nmodel \(disk.model)\nserial \(disk.serial)\nnamespace \(disk.namespace)\nsectors \(disk.sectors)\n"
-        + "sector \(disk.sectorSize)\nread-only \(disk.readOnly)\nwrite-cache \(disk.writeCache)\ntransfer \(disk.chunk)\n"
+        + "sector \(disk.sectorSize)\nread-only \(disk.readOnly)\nwritable \(part.isEmpty ? "-" : part)\nwrite-cache \(disk.writeCache)\ntransfer \(disk.chunk)\n"
         + "interrupt \(msix ? "MSI-X" : "INTx")\nrequests \(disk.requests) failures \(disk.failures)\n"
         + "interrupts \(i) polls \(p)\n"
     })

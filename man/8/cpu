@@ -29,6 +29,7 @@ The connection then carries 9P2000 (9p(5)) the other way: the terminal serves it
 rc starts in a domain of its own with the server's mounts (below), the terminal's tree at `/mnt/term`, its `dev/cons` over `/dev/cons`, and, where the server has an environment service, a new environment group at `/env`.
 On a serial link rc reads the terminal's notes itself, from `/mnt/term/dev/cpunote`.
 When rc ends, what still waits for the terminal is flushed (Tflush), and the server writes how rc ended to the terminal's `dev/exit` (rc's exit string, empty for success; `rc exit` and the code if it failed and said nothing), which ends the session.
+Over the network the server then ends its side of the connection and lets the terminal hang up, for up to 5 seconds, before it drops it.
 
 The link carries many 9P requests at once, each answered by its tag: a read of the terminal's `dev/cons` or `dev/cpunote` waits for as long as the terminal has nothing to say, and the files of `/mnt/term` stay served meanwhile.
 A program that moves a long file of `/mnt/term` attaches a ring to it (node(5)), and the server serves the ring as 9P.

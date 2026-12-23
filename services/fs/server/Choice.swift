@@ -27,7 +27,9 @@ public enum VolumeChoice {
     /// Why nothing on it may be looked at, or nil.
     public var refusal: String? {
       guard let control else { return "its ctl can't be read" }
-      if control.readOnly { return "read-only" }
+      var name = path.utf8[...]
+      if let slash = name.lastIndex(of: 0x2F) { name = name[name.index(after: slash)...] }
+      if control.isReadOnly(String(decoding: name, as: UTF8.self)) { return "read-only" }
       // The whole of a disk that has partitions: they are what is on it.
       if path.utf8.reversed().starts(with: "/data".utf8.reversed()), control.partitions.count > 1 { return "it has partitions" }
       return nil

@@ -179,11 +179,47 @@ func contiguousMemory(_ stream: borrowing Handle) throws(Status) -> Bool {
     }
     var round = 0
     while round < 5 {                                                                    // a quarter of the largest pool each: more than it holds, were one lost
-        let r = sys(Call.memCreate, 2048, flag, 0, 0, stream.raw, 0)
+        let r = sys(Call.memCreate, 8192, flag, 0, 0, stream.raw, 0)
         guard r.status == 0, sys(Call.capClose, r.r1).status == 0 else { return false }
         round += 1
     }
     return true
+}
+
+/// Two runs of a 4K image's 8100 pages, held at once with a small one made between them, as a display engine and the drivers beside it hold them:
+/// each is one run by the addresses ATTACH lists, neither meets the other, and what is written at both ends of each stays. `false` for a wrong run;
+/// `noMemory` where the pool is too small for them (a 64 MiB one with anything else in it is).
+func twoImages(_ stream: borrowing Handle) throws(Status) -> Bool {
+    let pages: UInt64 = 8100, step: UInt64 = 512
+    guard let list = malloc(8 * 512) else { return false }
+    defer { free(list) }
+    let addresses = unsafe list.assumingMemoryBound(to: UInt64.self)
+    let first = try Memory.contiguous(pages: pages, stream: stream)
+    let small = try Memory.contiguous(pages: 5, stream: stream)
+    let second = try Memory.contiguous(pages: pages, stream: stream)
+    let a = try runStart(stream, first, pages, step, addresses), b = try runStart(stream, second, pages, step, addresses), bytes = pages * 4096
+    guard a != 0, b != 0, a + bytes <= b || b + bytes <= a else { return false }
+    let x = try Memory.map(first, length: bytes, Prot.read | Prot.write), y = try Memory.map(second, length: bytes, Prot.read | Prot.write)
+    store64(x, 1); store64(x + bytes - 8, 2); store64(y, 3); store64(y + bytes - 8, 4)
+    guard load64(x) == 1, load64(x + bytes - 8) == 2, load64(y) == 3, load64(y + bytes - 8) == 4 else { return false }
+    try Memory.unmap(x, length: bytes); try Memory.unmap(y, length: bytes)
+    _ = consume small
+    return true
+}
+
+/// Where the run of `memory`'s pages starts, by the addresses ATTACH lists `step` pages at a time; 0 when it is not one run. Leaves it detached.
+func runStart(_ stream: borrowing Handle, _ memory: borrowing Handle, _ pages: UInt64, _ step: UInt64, _ addresses: UnsafeMutablePointer<UInt64>) throws(Status) -> UInt64 {
+    var at: UInt64 = 0, base: UInt64 = 0
+    while at < pages {
+        let n = min(step, pages - at)
+        guard try Stream.attach(stream, memory, offset: at * 4096, length: n * 4096, addresses: addresses) == n else { return 0 }
+        if at == 0 { base = unsafe addresses[0] }
+        var i: UInt64 = 0
+        while i < n { guard unsafe addresses[Int(i)] == base + (at + i) * 4096 else { return 0 }; i += 1 }
+        try Stream.detach(stream, memory, offset: at * 4096, length: n * 4096)
+        at += n
+    }
+    return base
 }
 
 /// mem_create's uncached flag, alone and with the contiguous one: the pages are zero, take what is written, and are the stream's to attach; a buffer
@@ -438,6 +474,13 @@ func run() throws(Status) -> UInt64 {
     Log.write("athanor: hwprobe: edu moved 64 bytes through a Stream to its buffer and back\n")
 #endif
     guard try contiguousMemory(stream) else { return 18 }
+    do throws(Status) {
+        guard try twoImages(stream) else { return 0x36 }
+        Log.write("athanor: hwprobe: contiguous memory: two runs of 8100 pages held at once with one of 5 between, each whole and apart\n")
+    } catch {
+        guard error == .noMemory else { return 0x37 }
+        Log.write("athanor: hwprobe: contiguous memory: the pool has no room for two runs of 8100 pages\n")
+    }
     guard try uncachedMemory(stream) else { return 0x34 }
     do {
         guard let list = malloc(64) else { return 0x35 }

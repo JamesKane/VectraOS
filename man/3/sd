@@ -17,7 +17,8 @@ Each disk is a directory, as Plan 9's sd(3) has it: a disk service, or a driver 
 
 : `ctl`
   Reads as Plan 9's: `inquiry` and the disk's name, `geometry` with the number of sectors and the sector size, `alignment` with the sector size and 0, and a `part` <name> <start> <end> line for each partition, `data` first, <end> the sector after its last; then `readonly 1` for a disk that is not to be written, `readonly 0` for one that may be.
-  A program that would write reads that line first, and takes a disk without it as read-only.
+  After `readonly 1`, a line `writable` <name> for each partition that may be written all the same (nvme(3)); a write to `data` or another partition is refused, wherever it falls.
+  A program that would write reads those lines first, and takes a disk without them as read-only.
   It takes `flush`: what was written and answered before it is made durable (the device's cache flushed); on a disk with no cache, it is answered at once.
   It takes `reread`: the partition table is read again, and the partitions served are the table's now, as they are named and bounded there.
   It fails with an I/O error if the table can't be read, the partitions as they were.

@@ -457,6 +457,7 @@ final class Answers: @unchecked Sendable {
         // The SCMI agent writes the CPUs' desired-performance registers for power(8): those `cpus` lists, and no other.
         if same(driver.deviceClass, "power"), let state { for a in CPPCGrants.arguments(cpus: state.performanceText()) { manifest += "arg \(a)\n" } }
       }
+      for g in driver.writePartitions { manifest += "arg --write-partition=\(g)\n" }
       findings.set(e, "starting")
       do throws(LaunchError) {
         try launcher.startUnawaited((path: "devmgr/\(service)", text: manifest)) { failure in answers.post(id, failure?.description) }

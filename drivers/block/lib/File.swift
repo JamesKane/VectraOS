@@ -27,12 +27,21 @@ public struct SdControl: Equatable, Sendable {
   public var partitions: [SdPartition]
   /// Unless the disk says `readonly 0`, it is not to be written.
   public var readOnly: Bool
+  /// The partitions of a read-only disk that may be written all the same.
+  public var writable: [String]
+
+  /// Whether the unit's file `name` isn't to be written.
+  public func isReadOnly(_ name: String) -> Bool {
+    if !readOnly { return false }
+    for w in writable where NodeIPC.same(w, name) { return false }
+    return true
+  }
 
   /// Nil for a text with no geometry.
   public init?(_ text: String) {
     var geometry: (UInt64, Int)?
     var parts: [SdPartition] = []
-    var writable = 0, refused = false
+    var writable = 0, refused = false, named: [String] = []
     for line in Array(text.utf8).split(separator: 0x0A) {
       let w = line.split(separator: 0x20)
       guard let key = w.first else { continue }
@@ -41,6 +50,8 @@ public struct SdControl: Equatable, Sendable {
         geometry = (n, Int(s))
       } else if key.elementsEqual("part".utf8), w.count == 4, let a = Self.number(w[2]), let b = Self.number(w[3]), a <= b {
         parts.append(SdPartition(name: String(decoding: w[1], as: UTF8.self), start: a, end: b))
+      } else if key.elementsEqual("writable".utf8), w.count == 2 {
+        named.append(String(decoding: w[1], as: UTF8.self))
       } else if key.elementsEqual("readonly".utf8) {
         if w.count == 2, w[1].elementsEqual("0".utf8) { writable += 1 } else { refused = true }
       }
@@ -49,6 +60,7 @@ public struct SdControl: Equatable, Sendable {
     (sectors, sectorSize) = geometry
     partitions = parts
     readOnly = refused || writable != 1
+    self.writable = named
   }
 
   static func number(_ digits: ArraySlice<UInt8>) -> UInt64? {
@@ -132,7 +144,7 @@ public final class SdFile: @unchecked Sendable {
   public let control: SdControl
   /// Its place on the disk.
   public let partition: SdPartition
-  public var readOnly: Bool { control.readOnly }
+  public var readOnly: Bool { control.isReadOnly(partition.name) }
   public var sectorSize: Int { control.sectorSize }
   /// In bytes.
   public let size: UInt64
@@ -316,7 +328,7 @@ public final class SdFile: @unchecked Sendable {
         if let o = try? o.take() {
           // Another disk, or the table has changed: not this file.
           guard o.partition == partition, o.control.sectors == control.sectors, o.control.sectorSize == control.sectorSize,
-            o.control.readOnly == control.readOnly
+            o.control.isReadOnly(partition.name) == readOnly
           else { break }
           data = o.data
           ctl = o.ctl

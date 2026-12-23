@@ -27,6 +27,9 @@ public protocol Disk: AnyObject, Sendable {
   var sectors: UInt64 { get }
   var sectorSize: Int { get }
   var readOnly: Bool { get }
+  /// Of a disk that is read-only, the sectors that may be written all the
+  /// same, `last` included.
+  var writablePart: (first: UInt64, last: UInt64)? { get }
   /// Reads or writes `data.count / sectorSize` sectors from `sector`.
   func start(_ op: SdOp, sector: UInt64, _ data: SectorBuffer, done: @escaping @Sendable (NodeIPC.NodeError?) -> Void)
   /// Calls `done` once everything written and answered before it is
@@ -39,6 +42,7 @@ public protocol Disk: AnyObject, Sendable {
 }
 
 extension Disk {
+  public var writablePart: (first: UInt64, last: UInt64)? { nil }
   /// The sectors served: no more than a 64-bit count of bytes holds, so
   /// that `sectors * sectorSize` never overflows, whatever a device says.
   public var capacity: UInt64 { min(sectors, UInt64(Int64.max) / UInt64(max(sectorSize, 1))) }
@@ -53,6 +57,13 @@ public struct SdPartition: Equatable, Sendable {
     self.name = name
     self.start = start
     self.end = end
+  }
+
+  /// Whether it may be written on `disk`: all of it, or not at all.
+  func isWritable(on disk: Disk) -> Bool {
+    if !disk.readOnly { return true }
+    guard let part = disk.writablePart, end > start else { return false }
+    return start >= part.first && end - 1 <= part.last
   }
 }
 
@@ -142,7 +153,7 @@ extension GPT {
     return String(decoding: bytes, as: UTF8.self)
   }
 
-  static func read(_ disk: Disk, sector: UInt64, count: Int) -> [UInt8]? {
+  public static func read(_ disk: Disk, sector: UInt64, count: Int) -> [UInt8]? {
     var bytes = [UInt8](repeating: 0, count: count * disk.sectorSize)
     let failure = unsafe bytes.withUnsafeMutableBytes { b in DiskRequest.transfer(disk, .read, sector: sector, unsafe SectorBuffer(b)) }
     return failure == nil ? bytes : nil

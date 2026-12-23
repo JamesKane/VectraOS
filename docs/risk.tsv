@@ -199,7 +199,7 @@ shell/scripts/	all	-	athanor-uefi-boot,athanor-uefi-boot-power,athanor-uefi-boot
 services/	all	-	athanor-uefi-boot	man
 services/board-test/	all	-	athanor-uefi-boot	-
 services/bootfs/	all	-	athanor-uefi-boot,athanor-uefi-boot-stdio	man
-services/time/	all	RTCTests	athanor-uefi-boot	man
+services/time/	all	RTCTests	athanor-uefi-boot-driver,athanor-uefi-boot-cpu	man
 services/power/	all	PowerTests	athanor-uefi-boot,athanor-uefi-boot-power	man
 shell/drive/	all	DriveTests	athanor-uefi-boot,athanor-uefi-boot-workspaces	man
 services/kbdfs/	all	KbdfsTests,RadharcTests	athanor-uefi-boot,athanor-uefi-boot-encrypt	man
@@ -219,8 +219,8 @@ lib/quiesce/tests/	-	QuiesceTests	-	-
 kernel/Kernel/PanicQuiesce.swift	all	QuiesceTests	athanor-uefi-boot	man
 kernel/Kernel/PanicRecord.swift	all	CrashLogTests	athanor-uefi-boot	man
 kernel/Kernel/Panic.swift	all	CrashLogTests	athanor-uefi-boot	man
-sdk/tests/install/	all	-	athanor-uefi-boot	-
-tools/install/	all	InstallTests	athanor-uefi-boot	man
+sdk/tests/install/	all	-	athanor-uefi-boot-cpu	-
+tools/install/	all	InstallTests	athanor-uefi-boot-cpu	man
 services/console/	all	ConsoleTests	athanor-uefi-boot,athanor-uefi-boot-apps	man
 services/plumber/	all	PlumberTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-guide,athanor-uefi-boot-tracker	man
 services/ndb/	all	NdbTests	athanor-uefi-boot,athanor-uefi-boot-names	man
@@ -286,9 +286,9 @@ ui/gpu/	all	UIGPUTests,ValhallBackendTests,ShaderCompilerTests	athanor-uefi-boot
 services/radharc/shaders/	all	-	athanor-uefi-boot,athanor-uefi-boot-compose	man
 services/radharc/tests/gpu/	all	-	athanor-uefi-boot-compose	man
 drivers/net/	all	NetClassTests,K1EmacTests	athanor-uefi-boot,athanor-uefi-boot-net,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot	man
-drivers/block/	all	BlockTests,SdhciTests,NvmeTests,FatFsTests,FsTests,VirtioTests,USBTests,InstallPlanTests	athanor-uefi-boot,athanor-uefi-boot-persist,athanor-uefi-boot-disk,athanor-uefi-boot-novirtio,athanor-uefi-boot-install,athanor-uefi-boot-fat,athanor-uefi-boot-block,athanor-uefi-boot-scratch	man
+drivers/block/	all	BlockTests,SdhciTests,NvmeTests,FatFsTests,FsTests,VirtioTests,USBTests,InstallPlanTests	athanor-uefi-boot-volume,athanor-uefi-boot,athanor-uefi-boot-persist,athanor-uefi-boot-disk,athanor-uefi-boot-novirtio,athanor-uefi-boot-install,athanor-uefi-boot-fat,athanor-uefi-boot-block,athanor-uefi-boot-scratch	man
 drivers/block/sdhci/	all	SdhciTests,BlockTests	athanor-uefi-boot,athanor-uefi-boot-driver	man
-drivers/block/nvme/	all	NvmeTests,BlockTests	athanor-uefi-boot,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot,athanor-uefi-boot-block,athanor-uefi-boot-scratch	man
+drivers/block/nvme/	all	NvmeTests,BlockTests	athanor-uefi-boot-volume,athanor-uefi-boot,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot,athanor-uefi-boot-block,athanor-uefi-boot-scratch	man
 drivers/block/virtio-blk/	all	BlockTests,VirtioTests	athanor-uefi-boot,athanor-uefi-boot-persist,athanor-uefi-boot-disk,athanor-uefi-boot-block,athanor-uefi-boot-scratch	man
 drivers/block/disk/	all	BlockTests,InstallPlanTests	athanor-uefi-boot,athanor-uefi-boot-disk	man,loc
 drivers/audio/	all	AudioTests,AudioServiceTests,HDATests	athanor-uefi-boot,athanor-uefi-boot-audio-virtio,athanor-uefi-boot-audio-hda	man,loc
@@ -372,6 +372,7 @@ kernel-athanor/devices.cmake	all	-	athanor-boot,athanor-boot-control,athanor-uef
 kernel-athanor/shell.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-stdio,athanor-uefi-boot-disk,athanor-uefi-boot-install,athanor-uefi-boot-install-slots,athanor-uefi-boot-ring	-
 kernel-athanor/run.cmake	all	-	athanor-uefi-boot-cpu	-
 kernel-athanor/tools/run.sh	all	-	-	-
+kernel-athanor/tools/devloop.sh	all	-	athanor-uefi-boot-cpu	-
 kernel-athanor/tools/check-cpu.sh	all	-	athanor-uefi-boot-cpu	-
 kernel-athanor/desktop-tests.cmake	all	-	athanor-uefi-boot-workspaces,athanor-uefi-boot-terminal,athanor-uefi-boot-vt,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-tracker,athanor-uefi-boot-kit,athanor-uefi-boot-display	-
 kernel-athanor/desktop.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-workspaces,athanor-uefi-boot-terminal,athanor-uefi-boot-vt,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-tracker,athanor-uefi-boot-kit,athanor-uefi-boot-display	-
@@ -390,9 +391,14 @@ kernel-athanor/files-test.cmake	all	-	athanor-uefi-boot-files	-
 kernel-athanor/manifests-test/fstest	all	-	athanor-uefi-boot-files	-
 user/test/swift/FsSuite.swift	all	-	athanor-uefi-boot-files	-
 user/test/swift/FsTest.swift	all	-	athanor-uefi-boot-files	-
-kernel-athanor/plain.cmake	all	-	athanor-uefi-boot-persist,athanor-uefi-boot-foreign,athanor-uefi-boot-disk,athanor-uefi-boot-power,athanor-uefi-boot-time,athanor-uefi-boot-trace,athanor-uefi-boot-router,athanor-uefi-boot-import,athanor-uefi-boot-notes,athanor-uefi-boot-ring	-
+kernel-athanor/plain.cmake	all	-	athanor-uefi-boot-volume,athanor-uefi-boot-persist,athanor-uefi-boot-foreign,athanor-uefi-boot-disk,athanor-uefi-boot-power,athanor-uefi-boot-time,athanor-uefi-boot-trace,athanor-uefi-boot-router,athanor-uefi-boot-import,athanor-uefi-boot-notes,athanor-uefi-boot-ring	-
 kernel-athanor/installed.cmake	all	-	athanor-uefi-boot-install	-
 kernel-athanor/manifests-test/cpu-installed	all	-	athanor-uefi-boot-install	-
+kernel-athanor/volume.cmake	all	-	athanor-uefi-boot-volume	-
+kernel-athanor/records/	all	-	athanor-uefi-boot-volume	-
+kernel-athanor/manifests/fs-volume	all	-	athanor-uefi-boot-volume	-
+kernel-athanor/tools/check-volume.sh	all	-	athanor-uefi-boot-volume	-
+kernel-athanor/tools/check-writes.cmake	all	-	athanor-uefi-boot-volume	-
 kernel-athanor/launch-test.cmake	all	-	athanor-uefi-boot-launch,athanor-uefi-boot-locked,athanor-uefi-boot-encrypt	-
 kernel-athanor/tools/check-launch.sh	all	-	athanor-uefi-boot-launch	-
 kernel-athanor/tools/check-locked.sh	all	-	athanor-uefi-boot-locked	-

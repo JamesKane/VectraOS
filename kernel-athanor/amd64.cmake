@@ -138,7 +138,7 @@ if(ATHANOR_QEMU)
                    "^athanor: platform from the loader's handoff: uart 0x0*3f8, 4 cores listed, TSC [0-9]+ Hz$"
                    "^athanor: free RAM [0-9]+ MiB in [0-9]+ ranges .*, kernel layout ok$"
                    "^athanor: frame table: [0-9]+ frames, [0-9]+ free, [0-9]+ reserved, table [0-9]+ bytes at 0x[0-9a-f]+, 256 frames taken, dirtied, freed, taken zeroed and freed, balanced$"
-                   "^athanor: frame table: holds every free range of the handoff$" "^athanor: contiguous pool: [1-9][0-9]+ frames at 0x[0-9a-f]+$"
+                   "^athanor: frame table: holds every free range of the handoff$" "^athanor: contiguous pool: 32768 frames at 0x[0-9a-f]+, 128 MiB$"
                    "^athanor: lapic: 1 interrupt held in service, 1 ended at start, 0 after$"
                    "^athanor: EL0 ABI test: 17 of 17 checks passed$"
                    "^athanor: EL0 address space: 7 of 7 checks passed$"
@@ -171,6 +171,7 @@ if(ATHANOR_QEMU)
                    "^athanor: hwprobe: edu moved 64 bytes through a Stream to its buffer and back$"
                    "^athanor: power off: PM1a control port 0x0*604, value 0x0*2000$"
                    "^athanor: hwprobe: contiguous memory: 5 aligned pages in one zeroed run, refused what the pool has not, and the run made again once let go$"
+                   "^athanor: hwprobe: contiguous memory: two runs of 8100 pages held at once with one of 5 between, each whole and apart$"
                    "^athanor: hwprobe: STEER moved edu.s wired line from core [0-9]+ to core [0-9]+, where it was then taken$"
                    "^athanor: hwprobe: a Trap asked firmware for its version and was refused a reset and an off$" "^athanor: hwprobe: a resizable Memory was not shrunk while a Stream held its pages, and was after$"
                    "^athanor: hwprobe: edu.s MSI came twice as a message Line.s event, on core [0-9]+, where the kernel steered it$"
@@ -284,7 +285,7 @@ if(ATHANOR_QEMU)
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-slots.sh ${ATHANOR_SLOTS_ESP} ${CROI_EDK2_DIR} 4 ${VX} ${CROI_EFI_BOOT_NAME})
   set_tests_properties(athanor-uefi-boot-panic athanor-uefi-boot-router athanor-uefi-boot-notes athanor-uefi-boot-warm athanor-uefi-boot-warm-link athanor-uefi-boot-trace athanor-uefi-boot-stuck athanor-uefi-boot-panic-record PROPERTIES ENVIRONMENT ATHANOR_ARCH=amd64)
   set_tests_properties(athanor-uefi-boot-install-slots PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=300")
-  set_tests_properties(athanor-uefi-boot PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=60;ATHANOR_VX=${VX};ATHANOR_LINK_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/link-fixture;ATHANOR_LINK_CMD=echo athanor-cpu-hi\\; cat /mnt/term/root/hello.txt\\; cat /svc/launcher/crash;ATHANOR_LINK_EXPECT=from-the-terminal;ATHANOR_LINK_ALSO=program=crasher;ATHANOR_LINK_INPUT=echo athanor-interactive-ok;ATHANOR_LINK_EXPECT2=athanor-interactive-ok")
+  set_tests_properties(athanor-uefi-boot PROPERTIES ENVIRONMENT "ATHANOR_MEMORY=8G;ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=60;ATHANOR_VX=${VX};ATHANOR_LINK_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/link-fixture;ATHANOR_LINK_CMD=echo athanor-cpu-hi\\; cat /mnt/term/root/hello.txt\\; cat /svc/launcher/crash;ATHANOR_LINK_EXPECT=from-the-terminal;ATHANOR_LINK_ALSO=program=crasher;ATHANOR_LINK_INPUT=echo athanor-interactive-ok;ATHANOR_LINK_EXPECT2=athanor-interactive-ok")
   # What each call returned this boot, held against the table of what it can return (tools/check-call-statuses.sh).
   set_property(TEST athanor-uefi-boot APPEND PROPERTY ENVIRONMENT "ATHANOR_CALL_STATUSES=${CMAKE_CURRENT_SOURCE_DIR}/kernel/tests/call-statuses.txt")
   # The controls (a check that cannot pass must fail: wrong counts, a file that is not the bootfs, a platform the boot did not take) are replayed against

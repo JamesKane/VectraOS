@@ -62,3 +62,13 @@ import Testing
   }
   #expect(throws: IndexError.self) { try index("driver a\nmatch acpi X\nfirmware a\nfirmware a") }
 }
+
+/// `write-partition` takes a partition's unique GUID, as often as there are partitions; nothing else is one.
+@Test func aRecordNamesThePartitionsThatMayBeWritten() throws {
+  let a = "0be1a5c1-e4ef-11f1-9e3d-c0742bf94234", b = "4b7e1c5a-3d0e-9a4f-8c21-560bd739e412"
+  let i = try DriverIndex(text: "driver nvme\nmatch pci-class 01.08.02\nwrite-partition \(a)\nwrite-partition \(b)\ndriver other\nmatch pci-class 01.08.03\n", file: "t")
+  #expect(i.drivers[0].writePartitions == [a, b] && i.drivers[1].writePartitions.isEmpty)
+  for bad in ["", "taisce", "0be1a5c1", a + "0", a + " " + b, "00000000-0000-0000-0000-000000000000", "0be1a5c1-e4ef-11f1-9e3d-c0742bf9423g"] {
+    #expect(throws: IndexError.self) { try DriverIndex(text: "driver nvme\nmatch pci-class 01.08.02\nwrite-partition \(bad)\n", file: "t") }
+  }
+}

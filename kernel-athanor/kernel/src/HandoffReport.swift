@@ -52,7 +52,11 @@ func bootFrameTable() {
 #else
         putsRaw(ok ? ", 256 frames taken, dirtied, freed, taken zeroed and freed, balanced\n" : ", EXERCISE FAILED"); if !ok { putsRaw(" (zeroed "); putDecRaw(zeroed ? 1 : 0); putsRaw(", taken "); putDecRaw(taken); putsRaw(", balanced "); putDecRaw(FrameTable.balanced ? 1 : 0); putsRaw(", free "); putDecRaw(FrameTable.freeFrames); putsRaw(")\n") }
 #endif
-        putsRaw("athanor: contiguous pool: "); putDecRaw(ContiguousPool.frames); putsRaw(" frames at "); putHexRaw(ContiguousPool.base); putsRaw("\n")
+        putsRaw("athanor: contiguous pool: "); putDecRaw(ContiguousPool.frames); putsRaw(" frames at "); putHexRaw(ContiguousPool.base)
+        putsRaw(", "); putDecRaw(ContiguousPool.frames >> 8); putsRaw(" MiB")
+        let share = ContiguousPool.frames(forFree: t.frames)
+        if ContiguousPool.frames < share { putsRaw(" of the "); putDecRaw(share >> 8); putsRaw(" wanted: no aligned run of that is free") }
+        putsRaw("\n")
     }
     var i: UInt64 = 0, missing: UInt64 = 0
     while i < Handoff.rangeCount {

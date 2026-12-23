@@ -25,6 +25,8 @@ final class ModelNvme: RegisterFile {
   var serial = "test"
   /// Every admin opcode taken, and every I/O one.
   var adminOpcodes: [UInt32] = [], ioOpcodes: [UInt32] = []
+  /// The blocks of every I/O command taken.
+  var ioBlocks: [(first: UInt64, count: UInt64)] = []
   /// Its memory was let go while it was still on.
   var releasedWhileOn = false
   var asq: UInt64 = 0, acq: UInt64 = 0
@@ -78,6 +80,7 @@ final class ModelNvme: RegisterFile {
     let opcode = dw0 & 0xFF, id = UInt16(dw0 >> 16)
     guard q == 0 else {
       ioOpcodes.append(opcode)
+      ioBlocks.append((e.loadUnaligned(fromByteOffset: 40, as: UInt64.self), UInt64(e.load(fromByteOffset: 48, as: UInt32.self) & 0xFFFF) + 1))
       held.append(id)
       most = max(most, held.count)
       return

@@ -11,9 +11,9 @@ date [-n]
 
 # DESCRIPTION
 
-`date` prints the time as `2026-12-19 14:03:09 UTC`: the machine's clock, which is the UTC firmware's clock gave the loader at boot, and the counter's time since (time(4)).
+`date` prints the time as `2026-12-19 14:03:09 UTC`: the machine's clock, which firmware's clock gave at boot or the time service has set since, and the counter's time since then (time(4)).
 With `-n` it prints the seconds since 1970-01-01 UTC instead.
-A machine whose firmware has no clock counts from 1970 as its boot, and says so by the year.
+A machine whose clock nothing gave or set counts from 1970 as its boot, and says so by the year.
 
 # EXAMPLES
 
@@ -30,5 +30,6 @@ time(4), sleep(1)
 
 # BUGS
 
-The clock can't be set, and is not written back to a real-time clock: it is read once, at boot, and then runs on the counter, so it drifts as the counter does.
+It doesn't set the clock: the time service's `ctl` does (time(4)).
+Between settings the clock runs on the counter, and drifts as the counter does.
 There are no time zones, and no format words.

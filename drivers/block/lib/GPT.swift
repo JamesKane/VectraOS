@@ -231,6 +231,33 @@ public enum GPT {
                    entrySize: found.entrySize, entriesAt: at, backupEntriesAt: backup, fromBackup: primary == nil)
     }
 
+    /// The two copies as they are, each nil if it fails its checks; nil if
+    /// both do. `read` answers one, neither, so that a program that must be
+    /// sure of a table can hold one against the other.
+    public static func copies(sectorSize: Int, sectors: UInt64, _ read: (_ sector: UInt64, _ count: Int) -> [UInt8]?)
+      -> (primary: Table?, backup: Table?)?
+    {
+      guard sectorSize >= 512, sectors > 2 else { return nil }
+      let a = copy(at: 1, sectorSize: sectorSize, sectors: sectors, read)
+      let b = copy(at: sectors - 1, sectorSize: sectorSize, sectors: sectors, read)
+      guard a != nil || b != nil else { return nil }
+      func table(_ c: (header: [UInt8], raw: [UInt8], at: UInt64, tableSectors: UInt64, count: Int, entrySize: Int),
+                 backupAt: UInt64, fromBackup: Bool) -> Table {
+        Table(sectorSize: sectorSize, sectors: sectors, header: c.header, raw: c.raw, count: c.count, entrySize: c.entrySize,
+              entriesAt: c.at, backupEntriesAt: backupAt, fromBackup: fromBackup)
+      }
+      let end = b?.at ?? 0
+      return (a.map { table($0, backupAt: end, fromBackup: false) }, b.map { table($0, backupAt: end, fromBackup: true) })
+    }
+
+    /// Whether `other` is a copy of this one: the same disk's, with the same
+    /// usable sectors and entries, each saying where the other's header is.
+    public func holdsTheSame(as other: Table) -> Bool {
+      diskGUID == other.diskGUID && firstUsable == other.firstUsable && lastUsable == other.lastUsable && count == other.count
+        && entrySize == other.entrySize && raw[0..<(count * entrySize)] == other.raw[0..<(count * entrySize)]
+        && le(header, 32, 8) == le(other.header, 24, 8) && le(other.header, 32, 8) == le(header, 24, 8)
+    }
+
     /// The header at `sector`, if its signature and checksum are good.
     static func sealed(_ sector: UInt64, sectorSize: Int, _ read: (UInt64, Int) -> [UInt8]?) -> [UInt8]? {
       guard var header = read(sector, 1), header.count == sectorSize, Array(header[0..<8]) == signature else {
