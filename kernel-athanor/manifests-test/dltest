@@ -1,0 +1,7 @@
+# dlopen (user/test/swift/DlTest.swift), with no right to make memory run.
+service dltest
+program dltest
+mount /lib bootfs/lib
+mount /bin bootfs/bin
+mount /boot bootfs
+until

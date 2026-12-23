@@ -3,38 +3,30 @@
 // Hot reload's host (hotreload(2), D122): the state block, mapped at the
 // same address in every run, and the image, a file the host watches. At a
 // frame's end the host looks at the file (at most every 50 ms); if it has
-// changed it loads a fresh copy (system/ld's, made runnable with the
-// program's VMEX resource, its manifest's `reload`), and calls the new copy
-// from the next frame on. An image whose state hash isn't the block's is
+// changed it asks for it again as memory that runs, which the launcher
+// makes of an app's own images (its manifest's `hot`, at /svc/hot), links it
+// (system/ld) and calls the new copy from the next frame on. An image whose state hash isn't the block's is
 // refused, unless it exports `hot_migrate`, which is given the block and
 // the hash it holds. Old copies stay loaded.
 
-import CroiRuntime
 import Ld
 import Node
 import Sys
 
 @safe public struct HotHost {
   public enum Failure: Error {
-    case noVmex
     case block(Status)
     case image(String)
   }
 
-  /// The state block's address, the same in every run: 128 GiB, above
-  /// what the loader and the heap use.
-  public static let address: UInt = 0x20_0000_0000
-  /// The root VMAR's base (the kernel's UserLayout).
-  static let rootBase: UInt = 0x20_0000
+  /// The state block's address, the same in every run: 144 GiB, between
+  /// the first stack and what the loader places (user/lib/loader's Program).
+  public static let address: UInt = 0x24_0000_0000
   public static let blockSize = 1 << 20
 
   public let block: UnsafeMutableRawPointer
   let namespace: Namespace
   let directory: String, name: String
-  /// The right to make memory run, if the manifest's `reload` gave it (a
-  /// cpu image's program): otherwise the images come as memory that already
-  /// runs, from the launcher (the manifest's `hot`, D195).
-  let vmex: UInt32?
   /// The file as last seen, and when it was looked at.
   var seen: NodeIPC.Stat?
   var looked: Int64 = 0
@@ -54,30 +46,20 @@ import Sys
   /// A host for the image at `path` in `namespace`, its state block mapped
   /// (zeroed the first time), and the image loaded.
   public init(image path: String, namespace: Namespace) throws(Failure) {
-    vmex = Startup.current.take(HandleType.info(HandleType.resource(.system), 3))?.release()
     self.namespace = namespace
     let bytes = Array(path.utf8)
     let slash = bytes.lastIndex(of: UInt8(ascii: "/")) ?? -1
     directory = slash > 0 ? String(decoding: bytes[..<slash], as: UTF8.self) : "/"
     name = String(decoding: bytes[(slash + 1)...], as: UTF8.self)
     do throws(Status) {
-      let vmo = try VMO.create(size: Self.blockSize)
-      let mapped = unsafe try Self.map(vmo)
-      unsafe block = mapped
+      let memory = try Sys.Memory.create(pages: UInt64(Self.blockSize) / 4096)
+      try sys(Call.vmMap, Process.own, memory.raw, 0, UInt64(Self.blockSize), UInt64(Self.address), Prot.read | Prot.write).check()
+      unsafe block = UnsafeMutableRawPointer(bitPattern: Self.address)!
     } catch {
       throw .block(error)
     }
     guard let stat = Self.stat(namespace, directory, name) else { throw .image("\(path): not found") }
     try load(stat)
-  }
-
-  static func map(_ vmo: borrowing Handle) throws(Status) -> UnsafeMutableRawPointer {
-    var at: UInt64 = 0
-    let r = unsafe croi_vmar_map(td_runtime_vmar_root,
-                                 UInt32(CROI_VM_PERM_READ | CROI_VM_PERM_WRITE | CROI_VM_SPECIFIC),
-                                 UInt64(address - rootBase), vmo.raw, 0, UInt64(blockSize), &at)
-    guard r == 0 else { throw Status(rawValue: Int32(truncatingIfNeeded: r)) ?? .noMemory }
-    return unsafe UnsafeMutableRawPointer(bitPattern: UInt(at))!
   }
 
   static func stat(_ ns: Namespace, _ directory: String, _ name: String) -> NodeIPC.Stat? {
@@ -90,23 +72,12 @@ import Sys
   mutating func load(_ stat: NodeIPC.Stat) throws(Failure) {
     seen = stat
     let path = directory + "/" + name
-    // With a VMEX range the image is a copy made runnable here; without,
-    // the launcher's memory, which runs already (D195).
-    var memory: NodeIPC.Memory
-    do throws(NamespaceError) { memory = try namespace.memory(path, executable: vmex == nil) } catch {
-      throw .image("\(path): can't be read\(vmex == nil ? " as memory that runs (no `reload` or `hot` in the manifest?)" : "")")
+    let memory: NodeIPC.Memory
+    do throws(NamespaceError) { memory = try namespace.memory(path, executable: true) } catch {
+      throw .image("\(path): can't be read as memory that runs (\(error.text); no `hot` in the manifest?)")
     }
-    let opened: Int?
-    if let vmex {
-      opened = DynamicLinker.openFresh(memory.vmo.raw, size: memory.size, name: name, vmex: vmex)
-      _ = consume memory
-    } else {
-      // The linker keeps the handle it is given for good: a duplicate.
-      guard let kept = try? memory.vmo.duplicate() else { throw .image("\(name): can't be kept") }
-      opened = DynamicLinker.openRunnable(kept.release(), size: memory.size, name: name)
-      _ = consume memory
-    }
-    guard let index = opened else {
+    let length = memory.size
+    guard let index = DynamicLinker.openRunnable(memory.vmo, size: length, name: name) else {
       throw .image(DynamicLinker.takeFailure() ?? "\(name): can't be loaded")
     }
     guard let size = DynamicLinker.symbol("hot_state_size", in: index),
@@ -162,7 +133,6 @@ import Sys
 
   public static func describe(_ e: Failure) -> String {
     switch e {
-    case .noVmex: "no VMEX resource (the manifest's `reload`)"
     case .block(let s): "no state block at its address (\(s.rawValue))"
     case .image(let why): why
     }

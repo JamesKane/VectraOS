@@ -1,6 +1,8 @@
-# The boot image as files, read only (bootfs(4)): manifests mount it at /bootfs, or its bin/ at /bin.
+# The boot image as files, read only (bootfs(4)): manifests mount it at /bootfs, or its bin/ at /bin. `programs` gives it the right to make the
+# files of lib/ runnable.
 service bootfs
 program bootfs
 bootfs
+programs
 export
 restart on-failure

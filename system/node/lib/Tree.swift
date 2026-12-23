@@ -202,6 +202,9 @@ final class Remote: @unchecked Sendable {
   /// Bytes mapped here for good (`init(at:)`), and their copy.
   var isPart = false
   var copy: Handle?
+  /// Whether their copy may run, and that one: sealed, made for the first that asks to run it.
+  var runs = false
+  var code: Handle?
   let lock = Lock()
   /// A growable file's length.
   var length: UInt64
@@ -242,8 +245,9 @@ final class Remote: @unchecked Sendable {
 #if hasFeature(Embedded) || VECTRAOS
   /// Bytes that are mapped here for good, read where they are. The kernel has
   /// no memory over a part of another's, so what a client is given is a
-  /// copy, made for the first that asks and kept.
-   init(at base: UnsafeRawPointer, size: UInt64) {
+  /// copy, made for the first that asks and kept; with `runs`, one that
+  /// may run for a client that asks for that (this program's MINT_EXEC).
+   init(at base: UnsafeRawPointer, size: UInt64, runs: Bool) {
     vmo = Handle(raw: 0)
     capacity = size
     length = size
@@ -253,12 +257,18 @@ final class Remote: @unchecked Sendable {
     writable = false
     growable = false
     isPart = true
+    self.runs = runs
   }
 
   /// The copy, made if there is none yet.
-  func shareCopy() throws(Status) -> Handle {
+  func shareCopy(executable: Bool) throws(Status) -> Handle {
     lock.lock()
     defer { lock.unlock() }
+    if executable {
+      guard runs, capacity > 0 else { throw .noRights }
+      if code == nil { code = unsafe try Sys.Memory.runnable(copying: mappedBase!, length: capacity) }
+    }
+    if code != nil { return try NodeMemory.share(code!, executable: executable) }
     if copy == nil {
       let made = try NodeMemory.create(size: Swift.max(Int(capacity), 1))
       if capacity > 0 {
@@ -374,10 +384,10 @@ final class Remote: @unchecked Sendable {
   /// Another handle to it, to read and map, and to run if `executable`
   /// (only if the tree said it may, and its handle can).
   func share(executable: Bool) throws(NodeError) -> NodeIPC.Memory {
-    guard !executable || self.executable else { throw .denied }
+    guard !executable || self.executable || runs else { throw .denied }
     do throws(Status) {
 #if hasFeature(Embedded) || VECTRAOS
-      if isPart { return NodeIPC.Memory(vmo: try shareCopy(), size: size) }
+      if isPart { return NodeIPC.Memory(vmo: try shareCopy(executable: executable), size: size) }
       if isWindow { return NodeIPC.Memory(vmo: try vmo.duplicate(Rights.mapRead | Rights.mapWrite | Rights.inspect | Rights.grant), size: size) }
 #endif
       return NodeIPC.Memory(vmo: try NodeMemory.share(vmo, executable: executable), size: size)
@@ -579,10 +589,10 @@ public final class NodeTree: @unchecked Sendable {
   }
 
   /// A read-only file of `size` bytes mapped at `base` for as long as the
-  /// tree is served (a boot image's). Its memory is a copy, which can't run.
-  
-   public func memory(_ path: String, at base: UnsafeRawPointer, size: UInt64) -> TreeNode {
-    place(path, .memory(unsafe Backing(at: base, size: size)))
+  /// tree is served (a boot image's). Its memory is a copy, which can't run;
+  /// with `runs`, a client that asks to run it is given one that can, sealed.
+   public func memory(_ path: String, at base: UnsafeRawPointer, size: UInt64, runs: Bool = false) -> TreeNode {
+    place(path, .memory(unsafe Backing(at: base, size: size, runs: runs)))
   }
 #endif
 

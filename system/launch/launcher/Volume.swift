@@ -12,6 +12,10 @@
 // marked `Program:Executable` (a boolean attribute, true): bytes that
 // arrived by a copy, a send or an update are not a program until someone
 // says so. Its shared libraries are bootfs's `lib/`.
+//
+// An app that hot reloads (its manifest's `hot`, D195) is served its images,
+// the files of its own directory marked the same way, each a sealed copy the
+// launcher makes runnable: the app has no right to make code.
 
 import Directives
 import IPC
@@ -35,6 +39,12 @@ func whole(_ file: consuming NodeIPC.NodeClient, size: UInt64) throws(Status) ->
   }
   _ = consume to
   return ProgramMemory(memory, length: size)
+}
+
+/// `file`'s contents, `size` bytes, as memory that runs and that nothing can write.
+func runnable(_ file: consuming NodeIPC.NodeClient, size: UInt64) throws(Status) -> Handle {
+  let copy = try whole(file, size: size)
+  return try copy.runnable()
 }
 
 /// Whether `attributes` mark a file as allowed to run: `Program:Executable`, a
@@ -62,6 +72,7 @@ final class Volume: @unchecked Sendable {
       manifest: { [self] app throws(LaunchError) in try manifest(app) },
       program: { [self] app, program throws(LaunchError) in try self.program(app, program) },
       allowed: { [self] app, program throws(LaunchError) in _ = try allowedFile(app, program) },
+      hot: { [self] app, directory throws(LaunchError) in try hot(app, directory) },
       grants: { [self] app throws(LaunchError) in try grants(app) })
   }
 
@@ -85,6 +96,44 @@ final class Volume: @unchecked Sendable {
     var names: [String] = []
     for line in Directives.lines(bytes) { names += Directives.words(line) }
     return names
+  }
+
+  /// The trees of the apps that hot reload, by app: each is served by a
+  /// dispatcher and thread of its own, as the launcher's control tree is (a
+  /// /svc tree forwards walks to it from the launcher's dispatcher, which
+  /// can't wait on itself).
+  let hotTrees = Locked<[(app: String, tree: NodeTree, images: HotImages)]>([])
+
+  /// A new channel to the tree of app `app`'s directory `directory` of
+  /// images (D195): each file there marked `Program:Executable`, as memory
+  /// the launcher made runnable, so the app maps and links it without a
+  /// right of its own to make memory run. The directory is read again
+  /// before each walk into the tree and each listing of it, so a build
+  /// written there is the next one the app sees.
+  func hot(_ app: String, _ directory: String) throws(LaunchError) -> Handle {
+    let made = hotTrees.withLock { t in t.first { NodeIPC.same($0.app, app) }?.tree }
+    let tree: NodeTree
+    if let made {
+      tree = made
+    } else {
+      do throws(Status) {
+        let dispatcher = try IPCDispatcher()
+        tree = NodeTree(dispatcher: dispatcher)
+        let images = HotImages(volume: self, app: app, directory: directory, tree: tree)
+        tree.refresh("") { images.sync() }
+        _ = try Thread.spawn { dispatcher.run() }.release()
+        hotTrees.withLock { $0.append((app, tree, images)) }
+      } catch {
+        throw LaunchError("hot: \(error.rawValue)")
+      }
+    }
+    do throws(Status) {
+      let ends = try Channel.create()
+      try tree.serve(ends.b)
+      return ends.a
+    } catch {
+      throw LaunchError("hot: \(error.rawValue)")
+    }
   }
 
   /// The tree of the service, or why not.
@@ -179,3 +228,64 @@ final class Volume: @unchecked Sendable {
   }
 }
 
+
+/// One app's directory of images, kept as memory that runs (D195): for each
+/// file of `apps/NAME/DIR` marked `Program:Executable`, a file of the tree
+/// whose memory is a copy the launcher made runnable, made again when the
+/// file changes (its qid, size or time). A name ending in `.new` is a build
+/// still being written (vx reload writes `IMAGE.new`, marks it and renames
+/// it) and isn't offered.
+final class HotImages: @unchecked Sendable {
+  let volume: Volume
+  let app: String
+  let directory: String
+  let tree: NodeTree
+  struct Image {
+    var name: String
+    var node: TreeNode
+    var qid: NodeIPC.Qid
+    var size: UInt64
+    var modified: Int64
+  }
+  let images = Locked<[Image]>([])
+
+  init(volume: Volume, app: String, directory: String, tree: NodeTree) {
+    self.volume = volume
+    self.app = app
+    self.directory = directory
+    self.tree = tree
+  }
+
+  static func isPartial(_ name: String) -> Bool { name.utf8.reversed().starts(with: ".new".utf8.reversed()) }
+
+  /// Brings the tree up to date with the directory.
+  func sync() {
+    guard var dir = try? volume.file([app, directory]),
+      let entries = try? dir.list("", fields: NodeIPC.Fields.all)
+    else { return }
+    var present: [String] = []
+    for e in entries where e.qid.kind == .file && NodeIPC.isValidName(e.name) && !Self.isPartial(e.name) && marked(e.attributes) {
+      present.append(e.name)
+      let have = images.withLock { $0.first { NodeIPC.same($0.name, e.name) } }
+      if let have, have.qid == e.qid, have.size == e.size, have.modified == e.modified { continue }
+      guard let f = try? volume.file([app, directory, e.name]), let image = try? runnable(f, size: e.size) else { continue }
+      let node: TreeNode
+      if let have {
+        tree.setMemory(have.node, image, size: e.size, executable: true)
+        node = have.node
+      } else {
+        node = tree.memory(e.name, image, size: e.size, executable: true)
+      }
+      let now = Image(name: e.name, node: node, qid: e.qid, size: e.size, modified: e.modified)
+      images.withLock { list in
+        if let i = list.firstIndex(where: { NodeIPC.same($0.name, e.name) }) { list[i] = now } else { list.append(now) }
+      }
+    }
+    let gone = images.withLock { list -> [TreeNode] in
+      let g = list.filter { i in !present.contains { NodeIPC.same($0, i.name) } }
+      list.removeAll { i in !present.contains { NodeIPC.same($0, i.name) } }
+      return g.map { $0.node }
+    }
+    for n in gone { tree.remove(n) }
+  }
+}

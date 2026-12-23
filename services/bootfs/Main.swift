@@ -5,8 +5,10 @@
 // is read from the image's own pages, mapped here. Its memory (Node's
 // `memory`) is a copy, made for the first program that asks and shared by
 // all, since the kernel has no memory over a part of another's; it can't
-// run: the launcher starts the image's programs from the image itself. A manifest
-// mounts its bin/ at
+// run: the launcher starts the image's programs from the image itself. Only
+// a file of lib/ is given to run, for dlopen (system/ld): a copy of its
+// own, sealed (`Memory.runnable`), made for the first that asks, by the
+// right its manifest's `programs` gives. A manifest mounts its bin/ at
 // /bin (`mount /bin bootfs/bin`), and a process starts what it finds
 // there. Beside them, `status`.
 
@@ -40,7 +42,9 @@ import Sys
       }
       for f in files {
         let base = unsafe UnsafeRawPointer(bitPattern: UInt(image.base + f.offset))!
-        unsafe tree.memory(f.name, at: base, size: f.length)
+        let b = Array(f.name.utf8)
+        let library = b.count > 4 && b[0] == 0x6C && b[1] == 0x69 && b[2] == 0x62 && b[3] == 0x2F  // lib/
+        unsafe tree.memory(f.name, at: base, size: f.length, runs: library)
         // The same again, under commands/.
         if let name = command(f.name) { unsafe tree.memory("commands/" + name, at: base, size: f.length) }
       }
