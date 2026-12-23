@@ -16,7 +16,7 @@ add_custom_command(OUTPUT ${ATHANOR_ELF}
   DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel-amd64.sh
   COMMENT "Building the Athanor kernel for amd64")
 include(${CMAKE_CURRENT_LIST_DIR}/user-sources.cmake)
-set(ATHANOR_USER_PROGRAMS userboot hello crash floor status nodecat echod echocall echocount nodesrv nodeget hwprobe conformance smpstress callbench fbprobe pageuser gfxprobe dispatchtest inputprobe console launcher flaky plumber plumbprobe logprobe vt)
+set(ATHANOR_USER_PROGRAMS userboot hello crash floor status nodecat echod echocall echocount nodesrv nodeget hwprobe conformance smpstress callbench fbprobe pageuser gfxprobe dispatchtest inputprobe launcher flaky plumbprobe logprobe)
 set(ATHANOR_USER_ELFS)
 foreach(_p ${ATHANOR_USER_PROGRAMS})
   set(_elf ${CMAKE_BINARY_DIR}/athanor-${_p}.elf)
@@ -47,7 +47,7 @@ foreach(theme platinum-indigo neon-tab)
   list(APPEND ATHANOR_FONT_ARGS lib/theme/${theme}=${CMAKE_CURRENT_LIST_DIR}/../ui/theme/themes/${theme})
 endforeach()
 set(ATHANOR_BOOTFS ${CMAKE_BINARY_DIR}/athanor-bootfs.img)
-set(ATHANOR_BOOTFS_ENTRIES athanor/kernel.elf=${ATHANOR_ELF} athanor/userboot=${CMAKE_BINARY_DIR}/athanor-userboot.elf athanor/hello=${CMAKE_BINARY_DIR}/athanor-hello.elf athanor/crash=${CMAKE_BINARY_DIR}/athanor-crash.elf athanor/floor=${CMAKE_BINARY_DIR}/athanor-floor.elf athanor/status=${CMAKE_BINARY_DIR}/athanor-status.elf athanor/nodecat=${CMAKE_BINARY_DIR}/athanor-nodecat.elf athanor/echod=${CMAKE_BINARY_DIR}/athanor-echod.elf athanor/echocall=${CMAKE_BINARY_DIR}/athanor-echocall.elf athanor/echocount=${CMAKE_BINARY_DIR}/athanor-echocount.elf athanor/nodesrv=${CMAKE_BINARY_DIR}/athanor-nodesrv.elf athanor/nodeget=${CMAKE_BINARY_DIR}/athanor-nodeget.elf athanor/hwprobe=${CMAKE_BINARY_DIR}/athanor-hwprobe.elf athanor/conformance=${CMAKE_BINARY_DIR}/athanor-conformance.elf athanor/smpstress=${CMAKE_BINARY_DIR}/athanor-smpstress.elf athanor/fbprobe=${CMAKE_BINARY_DIR}/athanor-fbprobe.elf athanor/pageuser=${CMAKE_BINARY_DIR}/athanor-pageuser.elf athanor/gfxprobe=${CMAKE_BINARY_DIR}/athanor-gfxprobe.elf athanor/dispatchtest=${CMAKE_BINARY_DIR}/athanor-dispatchtest.elf athanor/inputprobe=${CMAKE_BINARY_DIR}/athanor-inputprobe.elf athanor/console=${CMAKE_BINARY_DIR}/athanor-console.elf athanor/launcher=${CMAKE_BINARY_DIR}/athanor-launcher.elf athanor/flaky=${CMAKE_BINARY_DIR}/athanor-flaky.elf etc/manifests/flaky.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/flaky etc/manifests/crasher.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/crasher etc/manifests/fs.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/fs etc/manifests/radharc.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/radharc etc/manifests/console.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/console etc/manifests/desktop-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/desktop-test etc/manifests/base-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/base-test etc/rc/base-test=${CMAKE_CURRENT_SOURCE_DIR}/scripts/base-test etc/rc/say=${CMAKE_CURRENT_SOURCE_DIR}/scripts/say athanor/plumber=${CMAKE_BINARY_DIR}/athanor-plumber.elf athanor/plumbprobe=${CMAKE_BINARY_DIR}/athanor-plumbprobe.elf etc/manifests/plumber.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/plumber etc/manifests/plumb-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/plumb-test athanor/logprobe=${CMAKE_BINARY_DIR}/athanor-logprobe.elf etc/manifests/log-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/log-test athanor/vt=${CMAKE_BINARY_DIR}/athanor-vt.elf etc/manifests/bootfs.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/bootfs etc/manifests/cpu.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/cpu ${ATHANOR_DEVICE_ENTRIES} ${ATHANOR_DESKTOP_ENTRIES} ${ATHANOR_SHELL_ENTRIES} ${ATHANOR_FONT_ARGS})
+set(ATHANOR_BOOTFS_ENTRIES athanor/kernel.elf=${ATHANOR_ELF} athanor/userboot=${CMAKE_BINARY_DIR}/athanor-userboot.elf athanor/hello=${CMAKE_BINARY_DIR}/athanor-hello.elf athanor/crash=${CMAKE_BINARY_DIR}/athanor-crash.elf athanor/floor=${CMAKE_BINARY_DIR}/athanor-floor.elf athanor/status=${CMAKE_BINARY_DIR}/athanor-status.elf athanor/nodecat=${CMAKE_BINARY_DIR}/athanor-nodecat.elf athanor/echod=${CMAKE_BINARY_DIR}/athanor-echod.elf athanor/echocall=${CMAKE_BINARY_DIR}/athanor-echocall.elf athanor/echocount=${CMAKE_BINARY_DIR}/athanor-echocount.elf athanor/nodesrv=${CMAKE_BINARY_DIR}/athanor-nodesrv.elf athanor/nodeget=${CMAKE_BINARY_DIR}/athanor-nodeget.elf athanor/hwprobe=${CMAKE_BINARY_DIR}/athanor-hwprobe.elf athanor/conformance=${CMAKE_BINARY_DIR}/athanor-conformance.elf athanor/smpstress=${CMAKE_BINARY_DIR}/athanor-smpstress.elf athanor/fbprobe=${CMAKE_BINARY_DIR}/athanor-fbprobe.elf athanor/pageuser=${CMAKE_BINARY_DIR}/athanor-pageuser.elf athanor/gfxprobe=${CMAKE_BINARY_DIR}/athanor-gfxprobe.elf athanor/dispatchtest=${CMAKE_BINARY_DIR}/athanor-dispatchtest.elf athanor/inputprobe=${CMAKE_BINARY_DIR}/athanor-inputprobe.elf athanor/launcher=${CMAKE_BINARY_DIR}/athanor-launcher.elf athanor/flaky=${CMAKE_BINARY_DIR}/athanor-flaky.elf etc/manifests/flaky.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/flaky etc/manifests/crasher.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/crasher etc/manifests/fs.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/fs etc/manifests/radharc.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/radharc etc/manifests/desktop-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/desktop-test etc/manifests/base-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/base-test etc/rc/base-test=${CMAKE_CURRENT_SOURCE_DIR}/scripts/base-test etc/rc/say=${CMAKE_CURRENT_SOURCE_DIR}/scripts/say athanor/plumbprobe=${CMAKE_BINARY_DIR}/athanor-plumbprobe.elf etc/manifests/plumb-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/plumb-test athanor/logprobe=${CMAKE_BINARY_DIR}/athanor-logprobe.elf etc/manifests/log-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/log-test etc/manifests/bootfs.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/bootfs etc/manifests/cpu.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/cpu ${ATHANOR_DEVICE_ENTRIES} ${ATHANOR_DESKTOP_ENTRIES} ${ATHANOR_SHELL_ENTRIES} ${ATHANOR_FONT_ARGS} etc/manifests/console.manifest=${PROJECT_SOURCE_DIR}/services/console/console.manifest etc/manifests/plumber.manifest=${PROJECT_SOURCE_DIR}/services/plumber/plumber.manifest)
 file(GLOB _athanor_manifests CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/manifests/* ${CMAKE_CURRENT_SOURCE_DIR}/scripts/*)
 add_custom_command(OUTPUT ${ATHANOR_BOOTFS}
   COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} ${ATHANOR_BOOTFS_ENTRIES}
@@ -72,11 +72,11 @@ list(APPEND ATHANOR_APPS_ENTRIES etc/manifests/preferences.manifest=${CMAKE_CURR
 list(APPEND ATHANOR_APPS_ENTRIES etc/manifests/guide.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/guide lib/man/1/cat=${CMAKE_CURRENT_SOURCE_DIR}/../man/1/cat lib/man/4/launcher=${CMAKE_CURRENT_SOURCE_DIR}/../man/4/launcher lib/man/4/about=${CMAKE_CURRENT_SOURCE_DIR}/../man/4/about)
 list(APPEND ATHANOR_APPS_ENTRIES etc/manifests/tracker.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/tracker)
 list(APPEND ATHANOR_APPS_ENTRIES etc/manifests/deskbar.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/deskbar)
-list(APPEND ATHANOR_APPS_ENTRIES etc/manifests/vt.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/vt)
+list(APPEND ATHANOR_APPS_ENTRIES etc/manifests/terminal.manifest=${PROJECT_SOURCE_DIR}/shell/terminal/terminal.manifest bin/crash-victim=${_programs}/crash-victim)
 list(APPEND ATHANOR_APPS_ENTRIES etc/manifests/notices.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/notices)
 list(APPEND ATHANOR_APPS_ENTRIES etc/manifests/inspector.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/inspector)
 # The plumber with the data volume, for its isfile and isdir.
-string(REPLACE "etc/manifests/plumber.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/plumber" "etc/manifests/plumber.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/plumber" ATHANOR_APPS_ENTRIES "${ATHANOR_APPS_ENTRIES}")
+string(REPLACE "etc/manifests/plumber.manifest=${PROJECT_SOURCE_DIR}/services/plumber/plumber.manifest" "etc/manifests/plumber.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/plumber" ATHANOR_APPS_ENTRIES "${ATHANOR_APPS_ENTRIES}")
 set(ATHANOR_APPS_BOOTFS ${CMAKE_BINARY_DIR}/athanor-apps-bootfs.img)
 add_custom_command(OUTPUT ${ATHANOR_APPS_BOOTFS}
   COMMAND ${VX} mkbootfs ${ATHANOR_APPS_BOOTFS} ${ATHANOR_APPS_ENTRIES}
@@ -119,6 +119,7 @@ find_program(ATHANOR_QEMU qemu-system-x86_64)
 set(ATHANOR_KERNEL_IMAGE ${ATHANOR_ELF})
 include(${CMAKE_CURRENT_LIST_DIR}/programs.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/names.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/audio.cmake)
 set(ATHANOR_DESKTOP_KERNEL ${ATHANOR_ELF})
 include(${CMAKE_CURRENT_LIST_DIR}/desktop-tests.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/programs-started.cmake)
@@ -209,7 +210,7 @@ if(ATHANOR_QEMU)
                    "^athanor: launcher: windows answers$"
                    "^athanor-base-test-one$"
                    "^athanor-base-test-two$"
-                   "^athanor: plumbprobe: 14 of 14 checks passed$"
+                   "^athanor: plumbprobe: 17 of 17 checks passed$" "^note=zclient-held$" "^(zclient)?plumber: dd ended$" "^plumber: date ended$"
                    "^athanor: logprobe: 4 of 4 checks passed$"
                    "^volume-app-ran$"
                    "^/data/bt/btcopy.txt$"
@@ -310,8 +311,7 @@ if(ATHANOR_QEMU)
   set_tests_properties(athanor-uefi-boot-ring PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=180;ATHANOR_VX=${VX};ATHANOR_LINK_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/link-fixture;ATHANOR_LINK_CMD=ringtest")
   # Apps: the shell apps' windows are drawn.
   add_test(NAME athanor-uefi-boot-apps
-           COMMAND ${_boot} ${ATHANOR_APPS_ESP} ${CROI_EDK2_DIR} 4 "^athanor: vt: screen shows athanor-vt-ok$" "^athanor: vt: screen shows athanor-typed$" "^athanor: vt: opened /data/papers/a\\.md$"
-           "^tracker: opened papers at [0-9]+ [0-9]+$" "^tracker: query Queries/Find [1-9][0-9]* matches$" "^tracker: routed papers/a\\.md$" "^athanor: apps-test: [0-9]+ checks passed$")
+           COMMAND ${_boot} ${ATHANOR_APPS_ESP} ${CROI_EDK2_DIR} 4 "^terminal: ready$" "^tracker: opened papers at [0-9]+ [0-9]+$" "^tracker: query Queries/Find [1-9][0-9]* matches$" "^tracker: routed papers/a\\.md$" "^athanor: apps-test: [0-9]+ checks passed$")
   set_tests_properties(athanor-uefi-boot-apps PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=60;ATHANOR_VX=${VX};ATHANOR_LINK_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/link-fixture;ATHANOR_LINK_CMD=start about")
 endif()
 

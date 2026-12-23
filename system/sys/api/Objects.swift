@@ -423,6 +423,20 @@ public struct Counter: ~Copyable {
         self.signal = signal
     }
 
+    /// The counter a `waiter` pair is, to read and wait on; `add` and `set` are its maker's.
+    public init(waiter memory: consuming Handle, signal: consuming Handle) throws(Status) {
+        mapping = try Mapping(shared: memory, length: 4096, writable: false)
+        self.memory = memory
+        self.signal = signal
+    }
+
+    /// A pair of handles for someone who only waits: the page read only, the Signal without RAISE. (GRANT, which a handle needs to be sent.)
+    public func waiter() throws(Status) -> CounterHandles {
+        let m = try memory.duplicate(Rights.mapRead | Rights.grant)
+        let s = try signal.duplicate(Rights.wait | Rights.grant)
+        return CounterHandles(memory: m, signal: s)
+    }
+
     /// Another pair of handles to the same counter.
     public func duplicate() throws(Status) -> CounterHandles {
         let rights = Rights.mapRead | Rights.mapWrite | Rights.grant

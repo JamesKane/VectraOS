@@ -46,6 +46,11 @@ first=(-device edu); [ "${ATHANOR_ARCH:-arm64}" = "amd64" ] || first+=(-device r
 devices=(-device virtio-keyboard-pci,id=kbd0 -device virtio-mouse-pci,id=mouse0 -device virtio-tablet-pci,id=tab0 -chardev "socket,id=link,path=$work/link.sock,server=on,wait=off" -device virtio-serial-pci,id=vser0 -device virtconsole,chardev=link)
 # ATHANOR_NETDEV: a QEMU -netdev with the id net0, and a virtio network card on it (check-net.sh); without it there is no network.
 [ -z "${ATHANOR_NETDEV:-}" ] || devices+=(-netdev "$ATHANOR_NETDEV" -device virtio-net-pci,netdev=net0,disable-legacy=on,iommu_platform=on,romfile=)
+# ATHANOR_SOUND=virtio or hda: a sound device with an output and an input, on a backend that is silent and keeps the device's time.
+case "${ATHANOR_SOUND:-}" in
+  virtio) devices+=(-audiodev none,id=snd0 -device virtio-sound-pci,audiodev=snd0,disable-legacy=on,iommu_platform=on) ;;
+  hda) devices+=(-audiodev none,id=snd0 -device ich9-intel-hda -device hda-duplex,audiodev=snd0) ;;
+esac
 if [ -n "${ATHANOR_NO_VIRTIO:-}" ]; then
   espdev="nvme,drive=esp,serial=athanor-esp"; datadrive=(); extra=(); devices=(); first=(); [ "${ATHANOR_ARCH:-arm64}" = "amd64" ] || first=(-device ramfb)
 fi

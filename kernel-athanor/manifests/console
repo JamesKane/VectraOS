@@ -1,7 +1,0 @@
-# The System log window: the kernel's log ring, drawn in a Radharc window.
-service console
-program athanor/console
-export
-stack 64
-debuglog
-use windows

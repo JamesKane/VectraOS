@@ -79,7 +79,8 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
   The launch ends when every service that says it has ended, with the first exit code of theirs that isn't 0.
   It can't go with `app` or `restart`.
 : `programs`
-  The boot image, and the right to make memory runnable, to start programs with.
+  The boot image, and the right to make memory runnable, to start programs with (spawn(2)).
+  An `rc` that has them gives them to the boot image's `rc` and vt(1) when it starts one, and terminal(1) and `vt` to the boot image's `rc`; no other program started so has them.
 : `jobs`
   The launcher's own job, which holds every service and what each starts, to see and act on them: proc(4)'s.
 : `tracing`
@@ -87,7 +88,7 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
 : `info`
   The INFO range of the launcher's system resource, which alone lets the service read the kernel's counts of each CPU: proc(4)'s, for `/proc/cpu`.
 : `profile`
-  The profile range of the launcher's system resource, the right to make scheduling profiles, which a service needs to put a thread on a deadline (radharc(4)'s latch, audio(4)'s mixer).
+  The profile range of the launcher's system resource, the right to make scheduling profiles, which a service needs to put a thread on a deadline (radharc(4)'s latch).
   It is the range alone: the service can make nothing else of the system resource.
 : `gpupriority`
   The GPU priority range of the launcher's system resource, the right to make a GPU group of high or realtime priority, which mali(3) accepts from a context and from nothing else.
@@ -107,7 +108,7 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
 : `hot`
   `hot [<dir>]`: for an app on the volume that hot reloads (hotreload(2)): `/svc/hot`, a tree of the launcher's whose files are those of `apps/<name>/<dir>` (`hot` by default, one name) marked `Program:Executable`, each as memory the launcher has made runnable.
   The app has no right to make memory run: a manifest on the volume may not say `reload`.
-  Only an app on the volume, in an image that runs apps from it, may say `hot`; elsewhere the service fails to start.
+  Only an app on the volume, in an image that runs apps from it, may say `hot`; elsewhere the service fails to start. Athanor's launcher has no hot reload, and refuses to install an app that says it (launcher(8)).
 : `bootdata`
   The firmware's boot data: the RSDP, the framebuffer, the memory map, and the devicetree on a machine whose loader made the ACPI tables from one (intro(8)).
 : `debuglog`

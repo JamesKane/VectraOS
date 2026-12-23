@@ -153,5 +153,16 @@ x=`{t-cat </tmp/n}
 wait $apid
 ~ $status *'it says why'; want 'a background command'
 
+# Only a program that may start programs can: posix_spawn in one of rc's.
+x=`{spawn-test refused}
+~ $"x 'spawn-test: refused with EPERM, and goes on'; want 'no programs from a program of rc''s'
+
+n=()
+while(! ~ $#n 3) {
+	n=($n x)
+	if(~ $#n 9) exit 'a while goes on past its end'
+}
+~ $#n 3; want 'a while that ends'
+
 if(~ $#failed 0) echo rc-test: passed
 exit $failed

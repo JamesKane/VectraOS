@@ -14,8 +14,8 @@ extern "C" {
 
 #define WNOHANG 1
 
-// A status: the exit code in bits 8 to 15; a process is never stopped or
-// killed by a signal (there are none), only exits.
+// A status: the exit code in bits 8 to 15. There are no signals: a process
+// that was killed says it exited with 137, and one that faulted 139.
 #define WIFEXITED(status) (((status) & 0x7f) == 0)
 #define WEXITSTATUS(status) (((status) >> 8) & 0xff)
 #define WIFSIGNALED(status) 0

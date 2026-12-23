@@ -1,13 +1,9 @@
-# The console (V2 item 8): the system's log on the framebuffer the boot
-# data names (a physical VMO under its MMIO resource), read from the
-# debuglog's ring (D38). Early, so it shows the boot from the start.
+# The console (console(4)): the system's log in a window of Radharc's, read from the kernel's log ring.
 service console
-describe System console: shows the system's log on the screen
+describe System console: shows the system's log in a window
 group desktop
 program console
-resource mmio
-bootdata
 debuglog
 export
-early
+use windows
 restart on-failure

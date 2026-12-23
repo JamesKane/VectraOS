@@ -1,0 +1,18 @@
+# The cpu link of manifests/cpu, with fs's own files too: its status, and its ctl, which takes the passphrase of a locked volume.
+service cpu
+program cpu
+# The link runs over the first serial device, devmgr's; two sessions.
+stack 128
+arg -L
+arg /dev/serial0
+arg 2
+until
+programs
+use env
+use fs
+mount /data fs/volume create
+mount /dev devmgr/dev
+mount /bootfs bootfs
+mount /bin bootfs/bin
+launcher
+machine

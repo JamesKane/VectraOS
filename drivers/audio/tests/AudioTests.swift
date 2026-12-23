@@ -384,11 +384,11 @@ func leaseClient(_ served: ServedAudio) throws -> AudioLeaseIPC.LeaseClient {
   #expect(model.lastBuffer[2 * 128] == 0x5A)
   #expect(model.lock.withLock { model.started } == [.output])
   #expect(model.handedSlots == [0, 1])
-  let clock = try lease.clock().takeCounter()
-  #expect(try Counter.read(clock) == 0)
+  let clock = try AudioClock(lease.clock())
+  #expect(clock.periods == 0)
   // Nothing written through data, yet it runs on, a period counted each.
   for _ in 0..<5 { served.unit.finished(.output) }
-  #expect(try Counter.read(clock) == 5)
+  #expect(clock.periods == 5)
   #expect(model.handedSlots == [0, 1, 2, 3, 4, 5, 6])
   #expect(model.lock.withLock { model.stopped }.isEmpty)
   #expect(lines(try served.text("stat")).contains("out lent runs 1 periods 5 underruns 0"))

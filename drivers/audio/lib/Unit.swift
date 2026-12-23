@@ -67,7 +67,7 @@ public final class AudioUnit: @unchecked Sendable {
   public func channel() throws(Status) -> Handle { try channel(at: 0) }
 
   func channel(at node: Int) throws(Status) -> Handle {
-    let ends = try Channel.create()
+    let ends = try (node == AudioNode.data ? data : control).pair()
     try serve(ends.b, at: node)
     return ends.a
   }
@@ -392,7 +392,7 @@ final class AudioLeaseSession: AudioLeaseIPC.LeaseHandler, @unchecked Sendable {
   }
 
   func clock() throws(AudioLeaseIPC.LeaseError) -> AudioLeaseIPC.Clock {
-    guard lock.withLock({ lent }), let c = unit.output?.clock() else { throw .notLent }
-    return AudioLeaseIPC.Clock(counter: c)
+    guard lock.withLock({ lent }), let clock = unit.output?.clock else { throw .notLent }
+    do throws(Status) { return try clock.lent() } catch { throw .io }
   }
 }

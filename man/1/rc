@@ -412,13 +412,13 @@ On a terminal, `rc` also tells the terminal its directory when that has changed,
 
 A note is a named event that comes for `rc`.
 The names are those of the functions that handle it: `sigint`, `sigquit` and `sighup`, and `sigexit`, which is not a note but comes when `rc` ends.
-In a cpu session (cpu(8)) the terminal posts notes: ^C at the terminal is `interrupt`, which the `rc` that has the terminal reads from its `dev/cpunote`, and the end of that file is `hangup`.
+In a cpu session (cpu(8)) and in a window of terminal(1) the terminal posts notes: ^C at the one, Delete at the other, is `interrupt`, which the `rc` that has the terminal reads from its `cpunote` (`/mnt/term/dev/cpunote`, or else `/dev/cpunote`), and the end of that file is `hangup`.
 A note is for a note group: that `rc`, its copies, and the programs they started and have not finished with.
 It ends each of the programs (its domain, and the domains it started), whose status is then the note, and each copy of `rc` at its next command; and it comes to `rc` as `sigint` for `interrupt`, `sighup` for `hangup` and `sigquit` for `quit`, which `rc` takes between two commands.
 A program that `rc` starts after a note came and before it has taken it is ended too, so a ^C is never too early for the command it was meant for.
 The session and its prompt stay after a ^C.
 What `&` starts is in no such group, nor is what `rc` starts after `rfork s`, nor then `rc` itself: ^C does not reach them.
-Elsewhere nothing posts a note to `rc`: what serves its `/dev/cons` (vt(1)) passes a typed Delete or ^C as a character, and kill(1) asks the launcher to end a service's domain (launcher(4)), not to post a note.
+Elsewhere nothing posts a note to `rc`: kill(1) asks the launcher to end a service's domain (launcher(4)), not to post a note.
 The functions `sigint`, `sigquit` and `sighup` are kept for a system that posts the notes; there is no alarm.
 
 When a note comes:
@@ -447,9 +447,10 @@ A path can be started if it is a file in `rc`'s namespace whose server gives its
 The system starts the interpreter with its name, the argument on the `#!` line if there is one (the first 256 bytes of the line are read), the script, and then the arguments.
 
 `/bin` is in the namespace of a program by what its manifest mounts there, not by anything in `rc`; `ls /bin` lists what is there.
-A program is an ELF file: the one at `/bin/NAME` is the boot image's `bin/NAME` if it has one, whatever is mounted there, and any other is the file at its path, on a volume say, which `rc` reads whole and loads into a domain of its own.
+A program is an ELF file: the one at `/bin/NAME` is the boot image's `bin/NAME` if it has one, whatever `/bin` is, unless something is mounted or bound on `/bin/NAME` itself, and any other is the file at its path, on a volume say, which `rc` reads whole and loads into a domain of its own.
 A program copied to `/data/bin` with `cp` is run by its path, or by its name once `$path` or a `bind` has that directory.
 Its libraries are the boot image's.
+Two programs may start others when `rc` starts them, if `rc` may itself: `rc` and vt(1), and only the boot image's own; a file of the namespace, though it is at `/bin/vt`, may start none.
 
 A program is started in a domain of its own, with `rc`'s namespace, its current directory, its descriptors, and its arguments (argument 0 as written).
 If it is not found, `rc` prints `name: not found` and sets `not found`.
@@ -459,9 +460,9 @@ The commands on the device besides the builtins are ls(1), cat(1), cp(1), mv(1),
 
 @node device On the device
 
-On the device `rc` is started by the launcher, vt(1) or the cpu link, with the mounts it is given and its arguments: `-c` and a command, a script file, or none.
+On the device `rc` is started by the launcher, terminal(1) or the cpu link, with the mounts it is given and its arguments: `-c` and a command, a script file, or none.
 Started with no descriptors and a `/dev/cons` in its namespace, `rc` opens `/dev/cons` as its terminal: it reads typed lines from it, a line a read and an empty read the end of input, and its output and its programs' go to it.
-A cpu session's `rc` is one (cpu(8), on the remote terminal's), and a vt(1) window's another (on the window's).
+A cpu session's `rc` is one (cpu(8), on the remote terminal's), and a terminal(1) window's another (on the window's).
 There is no pty: the terminal edits its lines and echoes them.
 
 Where Plan 9's rcmain would set them, `rc` sets `$home` to `/` if unset, `$path` to `. /bin`, `$prompt` to a percent sign and a space, with a tab for a continuation line, and `$ifs` to space, tab and newline.

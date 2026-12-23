@@ -44,7 +44,7 @@ Request body: empty.
 Reply body, 8 bytes inline:
 
 | Offset | Size | Field | Type |
-| 0 | 4 | `result` | Clock (inline) |
+| 0 | 8 | `result` | Clock (inline) |
 
 @node types Types
 
@@ -80,11 +80,15 @@ Moves (carries handles); aligned to 4, 28 bytes inline:
 
 The stream's counter: the periods the device has finished since the
 lease began, so period `k` is the buffer's slot `k mod periods`.
+`page` holds the count, in its first 64-bit word, and is read only;
+`signal`'s bit 0 is raised after each add, and can only be waited on.
+(Both have GRANT, which a handle needs to be sent.)
 
-Moves (carries handles); aligned to 4, 4 bytes inline:
+Moves (carries handles); aligned to 4, 8 bytes inline:
 
 | Offset | Size | Field | Type |
-| 0 | 4 | `counter` | Handle (in the handle array) |
+| 0 | 4 | `page` | Handle (in the handle array) |
+| 4 | 4 | `signal` | Handle (in the handle array) |
 
 ## errors LeaseError
 

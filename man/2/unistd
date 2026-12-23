@@ -148,5 +148,6 @@ A null path is `EINVAL`.
 There are no permissions, owners, links or times beyond the modification time.
 A file unlinked or replaced while it is open stops working, where Linux keeps it until the last close.
 There is no `dup`, `dup2`, `fcntl`, `ioctl`, `fork`, `exec`, `sleep`, `usleep`, `getuid` or `readv`.
+A program is started with `posix_spawn` (spawn(2)), only by one whose manifest says `programs`; in any other it is `EPERM`.
 
 A program built without fdio finds its file calls defined weakly to fail: a path gives `ENOENT`, a descriptor `EBADF`, `getcwd` gives the directory the program was started in, and only `write` to descriptors 1 and 2 works.
