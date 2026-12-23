@@ -15,7 +15,9 @@
 
 import Console
 import DisplayDevice
+import GPUClient
 import IPC
+import Loinnir
 import Node
 import Radharc
 import RadharcGPU
@@ -277,6 +279,11 @@ func composes(_ ns: Namespace, _ ok: () -> Bool) -> Bool {
       ended(ns, "gl-test")
       check(lines(ns, "/svc/launcher/status").contains { $0.starts(with: Array("gl-test exited 0 ".utf8)) },
             "gl-test drew through OpenGL ES into a pbuffer and a window and read back what it drew")
+    }
+    if GPUClient.GPUContext.namespace == nil { GPUClient.GPUContext.namespace = ns }
+    do throws(LoinnirError) { _ = try Loinnir.headless() } catch {
+      print("compose-test: no GPU that renders: nothing judged")
+      Process.exit(code: 1)
     }
     // Radharc runs beside this test in boot-venus, and not in the board's test image.
     let radharcUp = (try? ns.open("/svc/windows/status")) != nil

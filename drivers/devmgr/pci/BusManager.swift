@@ -74,8 +74,9 @@ public final class BusManager {
     }
 
     /// Hands it exactly `functions`. `route`, asked for a function that gets no message line, is where its interrupt pin leads as the
-    /// firmware says (ACPI's _PRT); nil: as `PCIBus.interrupt` has it.
-    public func grant(functions: [PCIFunction], framebuffer: Bool = false, route: Route = { _ in nil }, to domain: UInt64,
+    /// firmware says (ACPI's _PRT); nil: as `PCIBus.interrupt` has it. `dmaBits`: how wide the addresses are their DMA can name; their Streams
+    /// reach no memory above that.
+    public func grant(functions: [PCIFunction], framebuffer: Bool = false, route: Route = { _ in nil }, dmaBits: UInt32 = 64, to domain: UInt64,
                       into block: inout StartupBuilder) throws(Status) -> DeviceGrant {
         var g = DeviceGrant()
         g.functions = functions
@@ -84,7 +85,7 @@ public final class BusManager {
         g.lease = child.r1
         do throws(Status) {
             var wired: [UInt64] = []
-            for f in g.functions { try give(f, wired: &wired, g.lease, route, to: domain, into: &block) }
+            for f in g.functions { try give(f, wired: &wired, g.lease, route, dmaBits, to: domain, into: &block) }
             if framebuffer, let fb = try? Lease.framebuffer(raw: root) {
                 let base = fb.base & ~4095
                 let length = ((fb.base + fb.stride * fb.height * 4 + 4095) & ~4095) - base
@@ -100,7 +101,7 @@ public final class BusManager {
     }
 
     /// One function: its windows, stream and line, given to `domain`, and its description in `names`.
-    func give(_ f: PCIFunction, wired: inout [UInt64], _ lease: UInt64, _ route: Route, to domain: UInt64, into block: inout StartupBuilder) throws(Status) {
+    func give(_ f: PCIFunction, wired: inout [UInt64], _ lease: UInt64, _ route: Route, _ dmaBits: UInt32, to domain: UInt64, into block: inout StartupBuilder) throws(Status) {
         guard let pci else { throw .invalid }
         let at = block.names.count
         guard at < 8192 else { throw .limit }
@@ -126,6 +127,10 @@ public final class BusManager {
         }
         let stream = sys(Call.lease, 5, lease, f.requester)
         try stream.check()
+        if dmaBits < 52 {                                                                  // the kernel's pages have no wider address
+            let narrowed = sys(Call.lease, LeaseOp.reach, stream.r1, 0, 1 << UInt64(dmaBits), 0)
+            guard narrowed.status == 0 else { close(raw: stream.r1); throw Status(raw: narrowed.status) }
+        }
         block.add(HandleType.pciStream, argument: UInt32(at), raw: try Self.give(stream.r1, Rights.inspect | Rights.manage, to: domain))
         let lineRights = Rights.grant | Rights.inspect | Rights.destroy | Rights.wait                 // GRANT: the driver host copies it, for a thread that waits on it
         if let made = try pci.messageLine(f, vectors: 1, lease: lease) {

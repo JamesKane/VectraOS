@@ -1,0 +1,13 @@
+# drive(1), an app the workspaces' test starts with a script of its own.
+service drive
+describe Test input: runs a script of keys and pointer moves
+app Drive test
+program drive
+arg /data/drive.txt
+use mouse
+use kbdfs
+use windows
+grant windows manage
+grant windows capture
+mount /proc proc
+mount /data fs/volume create

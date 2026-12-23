@@ -57,7 +57,7 @@ import Sys
       lines.append(hc.description)
 
       // Where keys and the pointer's records go: devmgr mounted both.
-      var kbin: UInt32 = 0, mousein: UInt32 = 0
+      var kbin: UInt64 = 0, mousein: UInt64 = 0
       if let h = try? namespace?.connect("/dev/kbin") { kbin = h.release() }
       if let h = try? namespace?.connect("/dev/mousein") { mousein = h.release() }
       if kbin == 0 { lines.append("no /dev/kbin: keys go nowhere") }

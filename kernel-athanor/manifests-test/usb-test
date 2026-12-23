@@ -1,0 +1,7 @@
+# QEMU's USB sticks, pulled out and put back, a mouse and a keyboard (drivers/usb/tests/native/Main.swift).
+service usb-test
+program usb-test
+use devmgr
+mount /dev devmgr/dev
+mount /dev/kbd kbdfs/kbd
+until

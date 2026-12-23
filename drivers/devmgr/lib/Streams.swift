@@ -13,7 +13,7 @@
 public enum StreamReach: Equatable, Sendable {
   /// No Stream: the record says nothing of its DMA.
   case none
-  /// Its own page tables say (`own-mmu`): all of memory.
+  /// All of memory: its own page tables say (`own-mmu`), or its addresses are wide enough (`dma-bits 64`).
   case all
   /// The physical memory at `base`, `size` bytes, at the device's `busBase`.
   case window(DMAWindow)
@@ -31,14 +31,14 @@ public enum StreamReach: Equatable, Sendable {
       return .window(DMAWindow(base: w.base, size: min(w.size, end - w.busBase), busBase: w.busBase))
     }
     if bits < addressBits { return .window(DMAWindow(base: 0, size: UInt64(1) << bits, busBase: 0)) }
-    return d.ownMMU || bits < 64 ? .all : .none
+    return d.ownMMU || d.saysAddressBits ? .all : .none
   }
 
   /// devmgr's `status` words.
   public var note: String {
     switch self {
     case .none: return "none: its record gives no reach"
-    case .all: return "all of memory: own MMU, nothing confines it"
+    case .all: return "all of memory: nothing confines it"
     case .window(let w):
       var out = "0x" + String(w.base, radix: 16) + "+0x" + String(w.size, radix: 16)
       if w.busBase != w.base { out += " at 0x" + String(w.busBase, radix: 16) }

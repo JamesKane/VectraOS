@@ -42,7 +42,9 @@ A device no driver serves, on purpose or for now, has a `leave` record instead (
   A generic driver: any other driver's match wins over its.
 : `dma-bits`
   How many bits of address its device can reach by DMA, 12 to 64.
+  A PCI function's Stream reaches no memory above that.
   A platform device gets memory from below that, or, with a `dma-window`, from the part of the window its addresses can name.
+  `dma-bits 64` says a platform device reaches all of memory.
 : `power-write`
   A word devmgr writes in the device's power-up (`power-up graph`), last, after its resets, through its own mapping of system memory: `power-write` <address> <value>, an aligned 32-bit word, for a register page no device's tables give (the CIX Sky1's audio RCSU, which sky1-audss(3)'s record writes).
   Several are written in order; a power-off leaves them as they are.

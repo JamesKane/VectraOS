@@ -167,7 +167,7 @@ final class CardDetect: @unchecked Sendable {
         let config = try resources.mapConfig()
         config.store16(4, config.load16(4) | 0x6)
         let pci = try PCIInterrupt(resources, config: config)
-        irq = try pci.handle.duplicate()
+        irq = try resources.interrupt()
         msix = pci.msix
       }
       // A slot its card detect says is empty isn't probed.
@@ -203,8 +203,10 @@ final class CardDetect: @unchecked Sendable {
       lines += host.notes
       host.enableInterrupts()
       let thread = try InterruptThread(irq, lossy: !msix) { _, ack in
+        // A message is taken back before the cause is read, a pin once it is cleared.
+        if msix { ack() }
         disk.serviceInterrupt()
-        ack()
+        if !msix { ack() }
       }
       status = {
         let (i, p) = thread.counts
@@ -221,7 +223,7 @@ final class CardDetect: @unchecked Sendable {
       // through the interrupt thread.
       let disks = try IPCDispatcher()
       let unit = SdUnit(disk, dispatcher: disks)
-      _ = try Thread.spawn { try? disks.run() }.release()
+      _ = try Thread.spawn { disks.run() }.release()
       _ = tree.mount("sd", try unit.channel())
       lines.append("\(unit.partitions.count - 1) partition(s)")
     } catch {
@@ -236,7 +238,7 @@ final class CardDetect: @unchecked Sendable {
       tree.text("status", read: { report() })
       guard let export = start.export() else { Process.exit(code: 2) }
       try tree.serve(export)
-      try dispatcher.run()
+      dispatcher.run()
     } catch {
       Process.exit(code: 1)
     }

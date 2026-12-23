@@ -60,6 +60,7 @@ public enum Windows {
     public static func map(_ window: borrowing Handle, offset: UInt64 = 0, length: UInt64, writable: Bool = true) throws(Status) -> UInt64 {
         let r = sys(Call.vmMap, Process.own, window.raw, offset, length, 0, writable ? Prot.read | Prot.write : Prot.read)
         try r.check()
+        Memory.mapped.wrappingAdd(1, ordering: .relaxed)
         return r.r1
     }
 }

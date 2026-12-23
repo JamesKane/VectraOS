@@ -2,10 +2,11 @@
 # devices.cmake and before the base bootfs, whose entries and files it adds to: ATHANOR_DESKTOP_ENTRIES and ATHANOR_DESKTOP_FILES.
 set(_repo ${PROJECT_SOURCE_DIR})
 set(_programs ${CMAKE_BINARY_DIR}/programs)
-# Radharc (radharc(4)), composing on the CPU: the GPU stack isn't built here (services/radharc/cpu).
+# Radharc (radharc(4)), which composes on a GPU that renders where there is one, and else on the CPU.
 set(_radharc ${_repo}/services/radharc)
-croi_user_program(${_programs}/radharc PIE SYS IPC SWIFT ${_radharc}/Main.swift ${_radharc}/Desk.swift ${_radharc}/Display.swift
-  ${_radharc}/Capture.swift ${_radharc}/cpu/GPURenderer.swift)
+croi_user_program(${_programs}/radharc PIE SYS IPC MODULES VulkanDriversNative SWIFT ${_radharc}/Main.swift ${_radharc}/Desk.swift
+  ${_radharc}/Display.swift ${_radharc}/Capture.swift ${_radharc}/GPUBuild.swift
+  INCLUDES ${_repo}/graphics/vulkan/c/include ${_repo}/graphics/venus/c/include)
 set(ATHANOR_DESKTOP_ENTRIES bin/radharc=${_programs}/radharc)
 set(ATHANOR_DESKTOP_FILES ${_programs}/radharc)
 # The UI kit (kit(2)) over the SDK, and the shell's apps over it: each app's views in a module of its own, then its program.

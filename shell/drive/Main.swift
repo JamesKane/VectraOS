@@ -75,10 +75,9 @@ final class MapBox {
 /// The screen as Radharc's `capture` gives it (D210), each output's last presented image, side by side, written to `path`
 /// as a PNG. Nil, or what went wrong.
 func shot(_ ns: Namespace, _ path: String) -> (done: String?, fault: String?) {
-  guard let channel = try? ns.connect("/svc/windows/capture") else {
+  guard let capture = try? ns.connect("/svc/windows/capture"), var client = try? RadharcIPC.CaptureClient(connect: capture) else {
     return (nil, "no /svc/windows/capture (the grant is `grant windows capture`, in the namespace's manifest)")
   }
-  var client = RadharcIPC.CaptureClient(channel: channel)
   guard let outputs = try? client.outputs() else { return (nil, "capture doesn't answer") }
   guard !outputs.isEmpty else { return (nil, "the screen has no output to capture") }
   var maps: [(x: Int, width: Int, height: Int, stride: Int, map: MapBox)] = []
@@ -95,8 +94,7 @@ func shot(_ ns: Namespace, _ path: String) -> (done: String?, fault: String?) {
       case .invalid: return (nil, "output \(o.index) gave no frame")
       }
     }
-    let bytes = (Int(f.stride) * Int(f.height) + 4095) & ~4095
-    guard let m = try? VMO.map(f.image, length: bytes, writable: false) else { return (nil, "can't map output \(o.index)'s frame") }
+    guard let m = try? Mapping(shared: f.image, length: UInt64(f.stride) * UInt64(f.height), writable: false) else { return (nil, "can't map output \(o.index)'s frame") }
     maps.append((Int(o.x), Int(f.width), Int(f.height), Int(f.stride), MapBox(m)))
     serial = max(serial, f.serial)
   }

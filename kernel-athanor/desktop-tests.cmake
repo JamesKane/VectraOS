@@ -7,6 +7,7 @@ croi_user_module(KitSample UNMARKED SWIFT ui/kit/sample)
 croi_user_program(${_programs}/chords PIE SYS IPC SWIFT ${_repo}/shell/chords/Main.swift ${_repo}/shell/chords/lib/ChordMap.swift)
 croi_user_program(${_programs}/master-stack PIE SYS IPC SWIFT ${_repo}/shell/layouts/master-stack/Main.swift
   ${_repo}/shell/layouts/master-stack/lib/MasterStack.swift)
+croi_user_program(${_programs}/drive PIE SYS IPC SWIFT ${_repo}/shell/drive/Main.swift ${_repo}/shell/drive/lib/Script.swift ${_repo}/shell/drive/lib/Png.swift)
 croi_user_program(${_programs}/minimal PIE SYS IPC SWIFT ${_repo}/sdk/examples/minimal/Main.swift)
 # The base image's services, without its own tests and the programs they start.
 set(_desktop_base ${ATHANOR_BOOTFS_ENTRIES})
@@ -48,8 +49,8 @@ function(athanor_desktop_suite name source)
   endif()
 endfunction()
 
-athanor_desktop_suite(workspaces shell/layouts/tests/native/Main.swift PROGRAMS chords master-stack
-  MANIFESTS chords master-stack master-stack-next)
+athanor_desktop_suite(workspaces shell/layouts/tests/native/Main.swift PROGRAMS chords master-stack drive
+  MANIFESTS chords master-stack master-stack-next drive LINES "^drive: on workspace 2$" "^drive: done, 9 steps in [0-9]+ ms$")
 athanor_desktop_suite(terminal shell/terminal/tests/native/Main.swift PROGRAMS crash-victim net cs dns factotum
   MANIFESTS net cs dns factotum=factotum-lock
   ENTRIES etc/manifests/terminal.manifest=${_repo}/shell/terminal/terminal.manifest lib/factotum/keys=${_repo}/services/factotum/keys
