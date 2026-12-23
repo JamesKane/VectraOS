@@ -51,7 +51,7 @@ The cpu link is a service of the launcher like the rest, `cpu -L` (cpu(8), its m
 # BUGS
 
 A service's threads are not listed; only its state and restart count are.
-Programs the shell starts are named in `trace/procs` and `crash` alone, not in `status` or `about`.
+Programs the shell starts are named in `trace/procs`, `crash` and proc(4) alone, not in `status` or `about`.
 A service is ended with `kill`'s exit code (0x4b) and is not given time to finish; there is no ordered stop that waits.
 Manifests are read only from the boot image; an application on the data volume is not started.
 `ctl`'s `install` and `remove` are refused.

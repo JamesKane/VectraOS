@@ -3,7 +3,7 @@
 import Node
 import Sys
 
-/// Programs a service starts, as the launcher has them: named in
+/// Programs a service starts, as the launcher has them: in /proc and
 /// trace/procs while they run and gone once they have ended, their faults
 /// recorded, those they start themselves too; and what it refuses to take.
 enum ProgramsSuite {
@@ -15,6 +15,8 @@ enum ProgramsSuite {
         faulted(image)
         refused(image)
         pages()
+        processes(image)
+        machine()
         print("swift: programs passed")
     }
 
@@ -102,6 +104,58 @@ enum ProgramsSuite {
         let answer = (try? Endpoint.call(to, tag: tag, &m)) ?? ~0
         _ = to.release()  // borrowed
         return answer
+    }
+
+    // MARK: /proc (proc(4))
+
+    /// Whether /proc has a directory for `number`.
+    static func shown(_ number: UInt64) -> Bool {
+        guard let entries = try? Namespace.process?.list("/proc") else { return false }
+        for e in entries where e.name.utf8.elementsEqual(String(number).utf8) { return true }
+        return false
+    }
+
+    static func write(_ text: String, _ path: String) -> Bool {
+        guard var file = try? Namespace.process?.open(path) else { return false }
+        return (try? file.writeText(text)) != nil
+    }
+
+    /// A directory for each program; its files; `kill` by its `ctl`, its `note`, and its note group's.
+    static func processes(_ image: StartedProgram.Image) {
+        let own = StartedChild.number(Process.own)
+        check(shown(own), "/proc has this service")
+        check(text("/proc/\(own)/args") == "programstest", "by its name")
+        check(text("/proc/\(own)/jobs") == "\(own)\n", "at the head of its own note group")
+        guard let child = image.start("starts") else { return check(false, "a program starts") }
+        let number = child.number, said = child.says(2)
+        guard said.count == 2, let its = UInt64(said[1]) else { return check(false, "a program starts another") }
+        check(shown(number) && shown(its), "and what it started, and what that did")
+        check(text("/proc/\(its)/jobs") == "\(own) \(number) \(its)\n", "each under those above it")
+        let status = text("/proc/\(number)/status")
+        let words = status.utf8.split(separator: 0x20)
+        check(status.utf8.count == 27 + 1 + 27 + 1 + 11 + 9 * 12 + 1 && words.count == 12, "status is Plan 9's line")
+        check(words.count == 12 && words[0].elementsEqual("programstest".utf8) && words[2].elementsEqual("Running".utf8), "it says the program runs")
+        check(!write("stop", "/proc/\(number)/ctl"), "ctl takes kill alone")
+        check(!write("interrupt", "/proc/\(number)/note"), "a note but kill can't be delivered, and is refused")
+        check(shown(number), "and hurts nothing")
+        check(write("kill", "/proc/\(its)/ctl"), "ctl takes kill")
+        until { !shown(its) }
+        check(shown(number), "which ends that one alone")
+        check(write("kill\n", "/proc/\(number)/notepg"), "the note group takes the note kill")
+        _ = child.program.exitCode()
+        check(!shown(number), "and is gone")
+        check(!write("kill", "/proc/\(number)/ctl"), "a program gone can't be killed")
+        guard let last = image.start("waits") else { return check(false, "a program starts") }
+        check(write("kill", "/proc/\(last.number)/note"), "note takes kill")
+        check(last.program.exitCode() != 0, "and ends it")
+    }
+
+    /// /proc/cpu and /proc/memory.
+    static func machine() {
+        let memory = text("/proc/memory").utf8.split(separator: 0x0A)
+        check(memory.count == 2 && memory[0].starts(with: "total ".utf8) && memory[1].starts(with: "free ".utf8), "/proc/memory has the total and the free")
+        guard var cpu = try? Namespace.process?.open("/proc/cpu"), let first = try? cpu.read(offset: 0, max: 64) else { return check(false, "/proc/cpu opens") }
+        check(first.starts(with: "busy ".utf8) && first.last == 0x0A, "/proc/cpu says how busy the cores are")
     }
 
     /// The page that says what a program is: its own words back, and nothing of a page that isn't one.

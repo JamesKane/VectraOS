@@ -4,3 +4,4 @@ program programstest
 programs
 launcher
 until
+mount /proc proc

@@ -499,7 +499,7 @@ extension Manifest {
         continue
       }
       guard let target = named(g.service) else {
-        if g.optional { continue }
+        if g.optional || Launcher.isOwnTree(g.service) { continue }
         throw m.error(g.line, "no service '\(g.service)'")
       }
       guard target.exports else { throw m.error(g.line, "service '\(g.service)' exports nothing") }

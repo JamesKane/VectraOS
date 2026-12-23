@@ -14,5 +14,6 @@ mount /dev devmgr/dev
 mount /bootfs bootfs
 mount /bin bootfs/bin
 mount /dev/kprint console/kprint
+mount /proc proc
 launcher
 machine

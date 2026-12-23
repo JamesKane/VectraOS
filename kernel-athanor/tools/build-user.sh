@@ -85,7 +85,7 @@ if [ "$ipc" = 1 ]; then
     mod Ring lib/ring/Ring
     mod Node system/node/lib
     if [ "$prog" = console ] || [ "$prog" = vt ]; then mod Kbdfs services/kbdfs/lib; mod InputDevice drivers/input/lib; mod Console services/console/lib; mod Fs services/fs/lib; mod Settings system/settings/lib; mod Radharc services/radharc/lib; fi
-    if [ "$prog" = launcher ]; then mod Fs services/fs/lib; mod CrashLog lib/crashlog/CrashLog; mod CrashD services/crashd/lib; mod Launch system/launch/lib system/launch/native; fi
+    if [ "$prog" = launcher ]; then mod Proc services/proc/lib; mod Fs services/fs/lib; mod CrashLog lib/crashlog/CrashLog; mod CrashD services/crashd/lib; mod Launch system/launch/lib system/launch/native; fi
     if [ "$prog" = vt ]; then mod Kit ui/kit/lib; mod TerminalCore shell/vt/core; mod TerminalApp shell/vt/app; fi
     if [ "$fdio" = 1 ]; then
       [ -f "$tmp/Fs.swiftmodule" ] || mod Fs services/fs/lib

@@ -56,6 +56,7 @@ import TDNative
                 write(2, [98])
             }
         case "t-code": td_exit(3)
+        case "t-wait": while true { sleep(until: Clock.monotonic() + 3_600_000_000_000) }
         case "t-says": "it says why".withCString { unsafe td_exits($0) }
         // Directories made and files removed, from its own directory.
         case "t-mkdir": for a in args.dropFirst() { guard case .success = FDIO.makeDirectory(a) else { td_exit(1) } }

@@ -551,4 +551,8 @@ extension Launcher {
   /// Words every service's environment carries for its floor: a debug
   /// build's log lines wait for the console (Log).
   static var floorWords: [String] { ["log.pace=on"] }
+
+  /// None: /proc is a service of its own to the host's tests.
+  static let ownTrees: [String] = []
+  func ownTree(_ name: String) throws(Status) -> Handle { throw .notFound }
 }
