@@ -113,6 +113,8 @@ final class Backing: @unchecked Sendable {
   /// The VMO the programs' entries borrow, held for as long as they are.
   let image: Handle?
   let job: Handle
+  /// Why each reset of the machine was asked for (`resetMachine`).
+  let resets = Locked<[String]>([])
 
   init(image: consuming Handle?, rootJob: borrowing Handle) throws(Status) {
     self.image = image
@@ -325,6 +327,11 @@ extension Launcher {
   func release(_ s: Service) {}
   /// Ends every service: the launcher's job, and all under it.
   func killAll() { try? Sys.kill(backing.job) }
+
+  /// Whether `s` is one that holds the hardware, and what would reset the
+  /// machine for it: here, only kept for a test to see.
+  func holdsRoot(_ s: Service) -> Bool { !s.manifest.resources.isEmpty }
+  func resetMachine(_ why: String) { backing.resets.withLock { $0.append(why) } }
 
   /// The control tree's files beside the shared ones.
   func controlNodes(_ tree: NodeTree) -> [TreeNode] { [tree.text("memory", read: { [self] in memory })] }
