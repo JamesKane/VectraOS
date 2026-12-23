@@ -55,6 +55,8 @@ lib/portlife/	all	PortLifeCheckTests	athanor-uefi-boot	-
 lib/channellife/	all	ChannelLifeCheckTests	athanor-uefi-boot	-
 lib/mutexlife/	all	MutexLifeCheckTests	athanor-uefi-boot	-
 lib/tlblife/	all	TlbLifeCheckTests	athanor-uefi-boot	-
+cmake/CheckNoSelfTests.cmake	all	-	athanor-selftests-control	release
+cmake/CheckKernelSize.cmake	all	-	-	release
 cmake/CheckNoPlaceholder.cmake	all	-	athanor-uefi-boot	-
 cmake/CheckNoEndlessDestroy.cmake	all	-	athanor-uefi-boot	-
 crypto/	all	CryptoTests	athanor-uefi-boot,athanor-uefi-boot-floor	-

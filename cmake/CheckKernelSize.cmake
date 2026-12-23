@@ -1,7 +1,7 @@
 # Fails if a release kernel (D209) is over its size budget
 # (docs/performance.md, "Size").
 #
-#   cmake -DOBJCOPY=<llvm-objcopy> -DIMAGE=<kernel.elf> -DARCH=<arch> -P CheckKernelSize.cmake
+#   cmake -DOBJCOPY=<llvm-objcopy> -DIMAGE=<athanor.elf> -DARCH=<arch> -P CheckKernelSize.cmake
 #
 # The size is the file stripped of its symbols and debugging information
 # (llvm-objcopy -S): the code and data the image carries, without .bss.
