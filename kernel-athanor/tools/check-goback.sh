@@ -105,8 +105,9 @@ while kill -0 $boot 2>/dev/null && ! [ -s "$work/out/writing" ]; do sleep 0.1; d
 kill -0 $boot 2>/dev/null || { cat "$work/athanor1.out" "$work/athanor1.log"; fail "Athanor's first boot ended before it was writing"; }
 kill $boot; wait $boot 2>/dev/null
 said athanor1 "${kept[@]}" "$sum" "${settings[@]}" durable
-grep -Fq "launch-app was built for another system or an older one: build it again and install it again" "$work/athanor1.out" ||
-  { cat "$work/athanor1.out"; fail "Athanor does not say why Croi's program doesn't start"; }
+# (rc says `not found` to its user, and why in the log.)
+tr -d '\r' <"$work/athanor1.console" | grep -Fq "rc: /data/apps/pa/bin/launch-app was built for another system or an older one: build it again and install it again" ||
+  { grep -a "rc: " "$work/athanor1.console"; fail "Athanor does not say why Croi's program doesn't start"; }
 [ "$(outside)" = "$before" ] || fail "the disk was written outside the volume before Athanor was ended"
 echo "ok: Athanor read all of it, and was ended while it wrote"
 
