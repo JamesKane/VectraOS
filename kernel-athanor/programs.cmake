@@ -208,7 +208,7 @@ if(ATHANOR_QEMU)
                    "^edu: edu 1.0, live, 10! = 3628800, config 1234:11e8, bars 0, confined, MSI 100 taken, ${_edu_dma}$"
                    "^sdhci: SD card .*, coherent DMA; 1 partition\\(s\\)$" "^sdhci: eMMC .*, coherent DMA; 1 partition\\(s\\)$"
                    "^sd-test: passed \\([0-9]+ checks\\)$" "^athanor: launcher: sd-test ended with 0$"
-                   "^xhci: pci, MSI-X; xHCI " "^usb-test: passed \\([0-9]+ checks\\)$" "^athanor: launcher: usb-test ended with 0$"
+                   "^xhci: pci, MSI-X; xHCI " "^usb-test: passed \\([0-9]+ checks\\)$" "^athanor: launcher: usb-test ended with 0$" "^xhci: told to stop: the controller is halted$"
                    "^swift: ramdisk passed$" "^athanor: launcher: ramdisktest ended with 0$"
                    "^swift: time service passed$" "^athanor: launcher: timetest ended with 0$"
                    "^athanor: launcher: hardware: the root lease is devmgr's; the launcher holds [1-9] traps and no lease$"
