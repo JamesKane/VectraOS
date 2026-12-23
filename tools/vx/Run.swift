@@ -54,9 +54,15 @@ func run(_ arguments: [String], log: String?) -> (ok: Bool, seconds: Double) {
   return (exited && (status >> 8) & 0xff == 0, seconds)
 }
 
+/// A path for this process's temporary `name`, in TMPDIR. On some hosts /tmp
+/// is memory, so a run there names a folder on disk instead.
+func temporaryPath(_ name: String) -> String {
+  (ProcessInfo.processInfo.environment["TMPDIR"] ?? "/tmp") + "/\(name)-\(getpid())"
+}
+
 /// A command's standard output, trimmed, or nil if it failed.
 func capture(_ arguments: [String]) -> String? {
-  let path = "/tmp/vx-capture-\(getpid())"
+  let path = temporaryPath("vx-capture")
   defer { unlink(path) }
   guard run(arguments, log: path).ok, let text = try? String(contentsOfFile: path, encoding: .utf8) else {
     return nil
