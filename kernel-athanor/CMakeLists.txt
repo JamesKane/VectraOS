@@ -24,6 +24,9 @@ add_custom_command(OUTPUT ${ATHANOR_ELF}
   COMMENT "Building the Athanor kernel")
 add_custom_target(athanor-kernel ALL DEPENDS ${ATHANOR_ELF})
 
+# The kernel's sources (both arches') name no device of a board by address.
+add_test(NAME athanor-addresses COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-addresses.sh ${CMAKE_CURRENT_SOURCE_DIR}/kernel)
+
 find_program(ATHANOR_QEMU qemu-system-aarch64)
 if(ATHANOR_QEMU)
   add_test(NAME athanor-boot

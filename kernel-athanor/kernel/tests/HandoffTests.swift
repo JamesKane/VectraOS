@@ -11,17 +11,17 @@ extension Core {
     static let bootfs = ram + 0x8000_0000          // the third GiB
     static let gib: UInt64 = 0x4000_0000
 
-    /// A handoff as the loader writes it: the kernel's two GiB, bootfs's range, free RAM above and a range a hole splits.
-    /// `kernelBytes` below two GiB leaves the rest of the layout to a free range: free RAM inside the kernel's layout, in order.
-    static func build(kernelBytes: UInt64 = 2 * gib, command: String = "a=1 b=22",
+    /// A handoff as the loader writes it: the kernel's layout and the RAM after it in its GiB, bootfs's range, free RAM above and a range a hole splits.
+    /// `kernelBytes` below a GiB leaves the rest of the layout to a free range: free RAM inside the kernel's layout, in order.
+    static func build(kernelBytes: UInt64 = gib, command: String = "a=1 b=22",
                       bootfsWords: [UInt64] = [0xaaaa_bbbb_cccc_dddd, 3, 5, 0xffff_ffff_ffff_ffff], magic: UInt64 = Handoff.magic) {
         Crucible.reset()
         func put(_ i: UInt64, _ v: UInt64) { Crucible.write(Handoff.base + i * 8, v) }
         put(0, magic)
-        put(10, bootfs); put(11, UInt64(bootfsWords.count) * 8); put(12, table); put(13, kernelBytes == 2 * gib ? 4 : 5)
+        put(10, bootfs); put(11, UInt64(bootfsWords.count) * 8); put(12, table); put(13, kernelBytes == gib ? 4 : 5)
         put(14, 0x1_bcb4_3018); put(15, cmdline)
         var ranges: [(UInt64, UInt64, UInt64)] = [(ram, kernelBytes, Handoff.rangeKernel)]
-        if kernelBytes < 2 * gib { ranges.append((ram + kernelBytes, 2 * gib - kernelBytes, Handoff.rangeFree)) }
+        if kernelBytes < gib { ranges.append((ram + kernelBytes, gib - kernelBytes, Handoff.rangeFree)) }
         ranges += [(bootfs, 0x1000, Handoff.rangeBootfs), (bootfs + 0x10_0000, 0x10_0000, Handoff.rangeFree),
                    (ram + 3 * gib, 5 * gib, Handoff.rangeFree)]
         for (n, r) in ranges.enumerated() {
@@ -70,7 +70,7 @@ extension Core {
 
     // The controls: the check says "ok" only for a handoff that agrees, so it must say otherwise for ones that do not.
     @Test func freeRamOverlappingTheKernelsLayoutDisagrees() throws {
-        Self.build(kernelBytes: Self.gib)
+        Self.build(kernelBytes: Handoff.layoutBytes - 0x10_0000)
         #expect(try #require(HandoffSummary.read()).layoutAgrees == false)
     }
 
