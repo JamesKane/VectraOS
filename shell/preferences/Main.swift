@@ -79,9 +79,10 @@ func text(_ v: SettingValue) -> String {
     let rows = Float(app.isGrants ? max(app.grants.count, 4) : app.settings.count)
     let height = Int32(Theme.cqw(2) + rows * Theme.cqw(3.2) + Theme.cqw(6))
     guard (try? session.open(app, width: 420, height: height, at: testing ? (300, 200) : nil)) != nil else { fail("no window") }
-    // Another's changes: read again.
+    // Another's changes: read again, and once now, for one made since the first read.
     if let watch = Settings.watch(ns) {
       let raw = watch.takeConnection().takeChannel().release()
+      inbox.changed.withLock { $0 = true }
       let wake = session.waker
       _ = try? Thread.spawn {
         var w = NodeIPC.NodeClient(channel: Handle(raw: raw))

@@ -450,7 +450,7 @@ func keyboardRepeatChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: 
       .map { $0.reduce(0) { $0 * 10 + Int($1) - 0x30 } }  // delay, rate, repeats sent
   }
   _ = waitFor(&ring, bell, seconds: 5) { $0.kind == .keyUp }
-  // (Radharc follows Settings as they change: the delay and rate that storeChecks put back may not have reached it yet.)
+  // (Radharc follows Settings as they change: the delay that storeChecks put back, after it was seen to follow another, may not have reached it yet.)
   let settled = Clock.monotonic() + 20_000_000_000
   while keyboard().prefix(2) != [500, 30], Clock.monotonic() < settled { sleep(until: Clock.monotonic() + 20_000_000) }
   let idle = keyboard()
@@ -524,11 +524,18 @@ func keyboardRepeatChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: 
 
 /// The data volume (`\/data`) under Settings: a setting stored comes back, from the volume's attributes, and a watch on the folder hears of it.
 func storeChecks(_ ns: Namespace) {
-  guard hasVolume else { return skip(5) }
+  guard hasVolume else { return skip(6) }
   check(Settings.set(Settings.repeatDelay, .int(300), ns), "a setting is stored on /data")
   var back = false
   if case .int(300) = Settings.value(Settings.repeatDelay, ns) { back = true }
   check(back, "and read back")
+  // Radharc hears of it before the next is stored: until then its status holds the default, which is the next's value too.
+  let deadline300 = Clock.monotonic() + 60_000_000_000
+  func follows() -> Bool { holds(ns.readText("/svc/windows/status") ?? "", " repeat 300 ms ") }
+  while !follows(), Clock.monotonic() < deadline300 { sleep(until: Clock.monotonic() + 20_000_000) }
+  let followed = follows()
+  if !followed { sayRepeat(ns, "Radharc has not followed the first setting") }
+  check(followed, "Radharc follows it")
   guard var w = Settings.watch(ns) else { check(false, "a watch on the settings folder is made"); return }
   check(true, "a watch on the settings folder is made")
   check(Settings.set(Settings.repeatDelay, .int(500), ns), "the default is stored again")
