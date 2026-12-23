@@ -7,7 +7,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 export ATHANOR_DISK="$work/disk.img"
 truncate -s 64M "$ATHANOR_DISK"
-export ATHANOR_MEMORY=2G  # fs keeps files in an eighth of it, which the suite fills
+export ATHANOR_MEMORY=4G  # fs keeps files in an eighth of it, which the suite fills
 end='^athanor: userboot: its domain ended \(reaped\), exit code 0, 0 threads left, 0 frames leaked$'
 "$here/check-boot-uefi.sh" "$@" '^fs: /dev/sdF1/data: made a volume$' '^swift: files warm passed$' '^athanor: launcher: fstest ended with 0$' "$end" || exit 1
 "$here/check-boot-uefi.sh" "$@" '^fs: /dev/sdF1/data: mounted the volume$' '^swift: files cold passed$' '^athanor: launcher: fstest ended with 0$' "$end" || exit 1

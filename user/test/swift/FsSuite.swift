@@ -225,10 +225,10 @@ enum FsSuite {
     /// and read, and is not mapped now: files of holes are mapped and read
     /// until fs keeps fewer files, and it is read again from the disk.
     static func letGo(_ ns: Namespace, _ dir: inout FsIPC.DirectoryClient) {
-        let hole = 32 << 20
+        let hole = 64 << 20
         var fillers: [Filler] = []
         var gone = false
-        // (check-files.sh gives the machine 2 GiB, whose share is 256 MiB: eight of them.)
+        // (check-files.sh gives the machine 4 GiB, whose share is 512 MiB: eight of them.)
         while !gone, fillers.count < 12 {
             let before = says(ns, "files")
             guard var file = try? dir.makeFile("hole\(fillers.count)"), (try? file.resize(UInt64(hole))) != nil, let map = try? file.mapped() else {
