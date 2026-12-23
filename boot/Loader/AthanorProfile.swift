@@ -2,8 +2,8 @@
 // The Athanor profile (-DCROI_KERNEL=athanor, arm64): what the loader does for a kernel that runs flat. The kernel is a
 // fixed-address ELF (ET_EXEC, linked for `build-kernel.sh --board`: RAM_BASE 0x1_0000_0000), not a KASLR'd static PIE, and
 // it asks for no page tables and no memory map. The loader
-//   1. claims the two 1 GiB blocks of RAM the kernel's layout assumes (its image and handoff in the first, its user block in the
-//      second), before anything else is allocated, and stops with a message if firmware holds any of it;
+//   1. claims the 8 MiB of RAM the kernel's layout assumes (its image, its handoff and the panic record), before anything else is allocated, and stops
+//      with a message if firmware holds any of it;
 //   2. reads \croi\kernel.elf and copies each segment to where it is linked;
 //   3. fills the handoff (kernel-athanor/kernel/include/handoff.h, 8-byte words at RAM_BASE + 0x10000) from ACPI: the console
 //      (DBG2, then SPCR), the PSCI conduit (FADT), the GIC and its ITS (MADT), the cores' MPIDRs (MADT, this core first) and the SBSA
@@ -22,7 +22,10 @@ import Fmt
 
 /// `build-kernel.sh --board`'s RAM_BASE; the image is linked at RAM_BASE + 0x80000 and the handoff is at RAM_BASE + 0x10000.
 private let athanorRam: UInt64 = 0x1_0000_0000
-private let athanorBlock: UInt64 = 0x4000_0000
+/// The kernel's layout, from there (handoff.h, LAYOUT_BYTES). The rest of RAM is free, the pages around it too.
+private let athanorLayout: UInt64 = 0x80_0000
+/// Where the image must end: the panic record is there.
+private let athanorImageEnd: UInt64 = 0x7f_0000
 private let athanorMagic: UInt64 = 0x3152_4f4e_4854_4100  // "\0ATHNOR1"
 private let athanorMaxCores = 16
 /// The range table (handoff.h, words 12 and 13) sits in the handoff's 64 KiB, after its words: [0x11000, 0x7e000); the MCFG's allocations
@@ -222,11 +225,8 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
     if let missing = unsafe Baseline.missing(nil) { throw .baseline(missing) }
 
     // The RAM the kernel assumes, first: every allocation below could otherwise land in it.
-    for block: UInt64 in 0..<2 {
-        let at = athanorRam + block * athanorBlock
-        guard boot.claimPages(at: at, count: athanorBlock / pageSize, type: CroiMemoryType.kernel) else {
-            throw .unsupported("the 1 GiB of RAM the kernel is linked in is not free", at)
-        }
+    guard boot.claimPages(at: athanorRam, count: athanorLayout / pageSize, type: CroiMemoryType.kernel) else {
+        throw .unsupported("the 8 MiB of RAM the kernel is linked in are not free", athanorRam)
     }
 
     // The kernel's ELF, each segment at its link address (virtual = physical).
@@ -274,8 +274,8 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
         var end: UInt64 = 0
         for i in 0..<elf.segmentCount {
             let segment = elf.segments[i]
-            guard segment.vaddr >= athanorRam + 0x80000, segment.memsz <= athanorBlock,
-                  segment.vaddr + segment.memsz <= athanorRam + athanorBlock,
+            guard segment.vaddr >= athanorRam + 0x80000, segment.memsz <= athanorImageEnd,
+                  segment.vaddr + segment.memsz <= athanorRam + athanorImageEnd,
                   segment.filesz <= segment.memsz, segment.offset + segment.filesz <= UInt64(bytes.byteCount)
             else { throw .kernel("a segment is outside the RAM the kernel is linked for (build-kernel.sh --board)") }
             let destination = unsafe UnsafeMutableRawPointer(bitPattern: UInt(segment.vaddr))!

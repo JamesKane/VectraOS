@@ -4,8 +4,8 @@
 // jumps (arch/arm64/warm.S). A request can come from any core: the caller kicks the others and then checks too, so it ends as they do.
 import KernelC
 
-let warmRequestAddress: UInt64 = benchBase + 0xb00      // the control page's address once a warm boot is asked for; 0 before
-let warmStoppedAddress: UInt64 = benchBase + 0xb08      // cores that have gone off
+var warmRequestAddress: UInt64 { coreWord(3) }      // the control page's address once a warm boot is asked for; 0 before
+var warmStoppedAddress: UInt64 { coreWord(4) }      // cores that have gone off
 
 /// The machine's WARM_BOOT: does not return (the core goes off, or becomes the new kernel).
 func warmBootRequest(_ control: UInt64) -> Never {

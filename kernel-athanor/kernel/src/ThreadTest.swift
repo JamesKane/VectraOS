@@ -121,14 +121,14 @@ func threadTrap(_ frame: UnsafeMutablePointer<UInt64>, _ esr: UInt64) {
 }
 
 // MARK: several cores
-// Shared words between the boot core and the others (the bench's region, above its own).
-let mcGoAddress: UInt64 = benchBase + 0x8c0          // 1: the other cores run the scheduler (until mcDone)
-let mcDoneAddress: UInt64 = benchBase + 0x900
-let mcExitedAddress: UInt64 = benchBase + 0x940      // cores that left the loop
-let mcTimersAddress: UInt64 = benchBase + 0x980      // cores whose timer was still armed when they went idle at the end
-let mcReportedAddress: UInt64 = benchBase + 0x9c0      // the boot thread has reported (from whichever core it was on)
-let mcFramesAddress: UInt64 = benchBase + 0xa00      // each core's frame, by index (8 bytes each)
-let mcCoresAddress: UInt64 = benchBase + 0xa80      // how many cores, from core 0, run threads while mcGo is 1
+// Shared words between the boot core and the others (Cores.swift).
+var mcGoAddress: UInt64 { coreWord(5) }          // 1: the other cores run the scheduler (until mcDone)
+var mcDoneAddress: UInt64 { coreWord(6) }
+var mcExitedAddress: UInt64 { coreWord(7) }      // cores that left the loop
+var mcTimersAddress: UInt64 { coreWord(8) }      // cores whose timer was still armed when they went idle at the end
+var mcReportedAddress: UInt64 { coreWord(9) }      // the boot thread has reported (from whichever core it was on)
+var mcFramesAddress: UInt64 { coreWord(11) }      // each core's frame, by index (8 bytes each)
+var mcCoresAddress: UInt64 { coreWord(10) }      // how many cores, from core 0, run threads while mcGo is 1
 
 /// A core other than the boot core, while the multi-core test or the system runs: pick a thread, run it until it idles the core, wait to be kicked.
 /// When it idles after userboot's domain has ended it kicks the boot core, which is waiting for that to end the run.
