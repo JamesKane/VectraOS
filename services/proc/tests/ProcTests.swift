@@ -22,6 +22,7 @@ final class FakeKernel: @unchecked Sendable {
   var entries: [ProcEntry] = []
   var killed: [UInt64] = []
   var posted: [(UInt64, String)] = []
+  var kept: [UInt64] = []
 
   var host: ProcHost {
     ProcHost(
@@ -38,6 +39,7 @@ final class FakeKernel: @unchecked Sendable {
           return true
         }
       },
+      isKept: { koid in self.lock.withLock { self.kept.contains(koid) } },
       post: { (koid: UInt64, text: String) throws(NodeError) in
         try self.lock.withLock { () throws(NodeError) in
           guard self.entries.contains(where: { $0.koid == koid }) else { throw .notFound }
@@ -118,6 +120,29 @@ final class ProcService: @unchecked Sendable {
   #expect(try root.readText("8/args") == "p8")
   #expect(throws: (any Error).self) { _ = try root.readText("6/status") }
   #expect(try root.readdir(cursor: 0, max: 64).entries.map { $0.name } == ["5", "8"])
+}
+
+/// The one that holds the hardware (5, under 4) can't be ended, nor can a group
+/// it is in, in part: nobody in it is. Those under it can, each group whole.
+@Test func aGroupWithAKeptProcessIsRefusedWhole() throws {
+  let kernel = FakeKernel()
+  kernel.entries = [ProcEntry(koid: 4, jobs: [4]), ProcEntry(koid: 5, jobs: [4, 5]), ProcEntry(koid: 6, jobs: [4, 5, 6]),
+                    ProcEntry(koid: 7, jobs: [4, 5, 6, 7]), ProcEntry(koid: 8, jobs: [4, 8])]
+  kernel.kept = [5]
+  let service = try ProcService(kernel)
+  defer { service.stop() }
+  var root = try service.connect()
+  for file in ["5/ctl", "5/note", "5/notepg", "4/notepg"] {
+    var denied = false
+    do { try root.writeText("kill", file) } catch IPCError<NodeError>.remote(.denied) { denied = true }
+    #expect(denied, "\(file)")
+  }
+  #expect(kernel.lock.withLock { kernel.killed.isEmpty && kernel.posted.isEmpty })
+  try root.writeText("kill", "6/notepg")
+  #expect(kernel.lock.withLock { kernel.posted.map { $0.0 } } == [6, 7])
+  try root.writeText("kill", "6/ctl")
+  try root.writeText("kill", "8/notepg")
+  #expect(kernel.lock.withLock { kernel.killed == [6] && kernel.posted.map { $0.0 } == [6, 7, 8] })
 }
 
 /// /proc/cpu's gauge (D114): busy between two samples of the CPUs' idle
