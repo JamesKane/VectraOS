@@ -194,7 +194,7 @@ let ipc: [Target] = [
   // interrupts over Croi's objects (drivers/host/croi), as the hosted Sys has them; Device.swift and DMA.swift are
   // the same API over Athanor's, which kernel-athanor/tools/build-user.sh builds.
   .target(name: "DriverHost", dependencies: ["CroiMMIO", "Sys"], path: "drivers/host",
-          exclude: ["tests", "Device.swift", "DMA.swift"],
+          exclude: ["tests", "Device.swift", "DMA.swift", "Notice.swift"],
           swiftSettings: tier0),
   .testTarget(name: "DriverHostTests", dependencies: ["DriverHost", "Sys"], path: "drivers/host/tests"),
   // The devicetree as a bus (drivers/bus/dt, D154): devmgr's devices on a

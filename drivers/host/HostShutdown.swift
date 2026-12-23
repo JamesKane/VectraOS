@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// What a driver host does before it ends with its supplies (D170, D173): a
-// device that must be stopped while it still has power (an MCU that would
-// otherwise lose its power running) adds a step, and the thread that waits
-// for SUPPLY_ENDING runs the steps, then exits. A step is bounded by its own
-// timeout: the supply's end is not postponed for it (devmgr cuts the power
-// when its grace period is over, whatever the host does).
+// What a driver host does before its device goes (D170, D173): a device that
+// must be stopped while it still has power, or before memory is another
+// system's (an MCU with a program of its own), adds a step, and the thread
+// that waits for devmgr's notice (Notice.swift) runs the steps, answers and
+// exits. A step is bounded by its own timeout, and asks nothing of devmgr's
+// tree: devmgr goes on when its time is over, whatever the host does.
 
 import Sys
 

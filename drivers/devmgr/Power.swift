@@ -56,6 +56,8 @@ final class DevicePower: @unchecked Sendable {
   let devices = Locked<[PowerDevice]>([])
   /// Whether a transition `ctl` asked for is under way: one at a time.
   let busy = Locked(false)
+  /// What tells a host to stop its device before its power goes.
+  var notices: Notices?
   /// Told of a device turned off or on: its service, and its state.
   var changed: (@Sendable (String, String) -> Void)?
 
@@ -132,11 +134,32 @@ final class DevicePower: @unchecked Sendable {
     return reset
   }
 
+  /// The services the devices are powered and reset through.
+  func providers() -> [String] {
+    var out: [String] = []
+    for d in devices.withLock({ $0 }) {
+      for step in d.steps {
+        switch PowerOrder.off(step).target {
+        case .provider(let s): out.append(s)
+        case .scmi: if let a = agent.withLock({ $0 }) { out.append(a) }
+        default: break
+        }
+      }
+    }
+    return out
+  }
+
   /// A device's driver host, for the controller.
   struct Host: HostControl {
     let launcher: Launcher
+    let notices: Notices?
 
-    func endHost(_ service: String) { _ = try? launcher.end(service) }
+    func endHost(_ service: String) {
+      if let notices, notices.ask(service), notices.answer(service, deadline: Clock.monotonic() + PowerOrder.deadline) == .late {
+        Log.warning("devmgr: \(service) didn't stop its device in time")
+      }
+      _ = try? launcher.end(service)
+    }
 
     /// Started again: whether it answers, given 15 s to probe its device.
     func startHost(_ service: String) -> Bool {
@@ -165,7 +188,7 @@ final class DevicePower: @unchecked Sendable {
     let run: @Sendable () -> Void = { [self] in
       var one = PowerController(now: { Clock.monotonic() })
       one.devices = [device]
-      let actuator = Actuator(power: self, path: device.path), host = Host(launcher: launcher)
+      let actuator = Actuator(power: self, path: device.path), host = Host(launcher: launcher, notices: notices)
       // Until it is off the device is told as `on`, so that its host's end
       // resets it (`stop`) before its power is cut.
       _ = on ? one.restore(0, actuator, supplies: NoSupplies(), host: host) : one.powerDown(0, actuator, supplies: NoSupplies(), host: host)
