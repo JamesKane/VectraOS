@@ -196,6 +196,19 @@ to code in this tree. The rest come back with the code they concern.
   whole vectors through spans, and convert lanes by hand.
 - **A CMake option meant for Swift must be guarded in a target that has
   assembly** (`$<$<COMPILE_LANGUAGE:Swift>:...>`), or clang gets it.
+- **Embedded Swift has no text for a value without its own `description`.**
+  `"\(x)"` of an enum, struct, array or optional is always `(cannot print
+  value in embedded Swift)`, with no warning, and so is an error caught as
+  `any Error`. Never compare, store or key by such text: rc's `==` on two
+  commands did, so any two were equal and every `while` was endless.
+  Synthesized `==` is sound. Print `rawValue` or a `text` property, and
+  catch with `do throws(E)`.
+- **In Embedded Swift, a protocol extension's method called from another
+  module on an `any P` compiles to a bare trap.** Make it a requirement of
+  the protocol, or call it on a concrete type.
+- **A `~Copyable` value captured by an escaping closure crashed
+  swift-frontend 6.4** (`services/cpu`'s `ExitString`, declared with `let`
+  and set later). Keep it in a small final class and capture that.
 - **To Swift, CR LF is one Character.** `split(separator: "\n")` doesn't
   split a QEMU serial console's lines; use `split(whereSeparator:
   \.isNewline)`. Found in V0, in `vx bench`.
