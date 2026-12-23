@@ -5,8 +5,10 @@
 // typed on the lock is asked again, the right one unlocks. Control-Alt-
 // Delete locks, and while locked empties what was typed. No input for
 // Settings' `Lock:Minutes` locks. Radharc killed while locked comes back
-// locked, and factotum unlocks it again.
+// locked, and factotum unlocks it again. Then a pass key's session, whose
+// password factotum gives only once the user says so on the prompt.
 
+import Factotum
 import IPC
 import Node
 import Radharc
@@ -64,6 +66,42 @@ func questionUp(_ ns: Namespace, after before: Int) -> Bool {
   within(15) { asked(ns) > before && numbers(ns, "/svc/windows/status", "prompts").first == 1 }
 }
 
+/// A pass session as a client of factotum: it asks on the trusted prompt before it says the password.
+func passSession(_ ns: Namespace) {
+  if var keys = try? ns.open("/svc/factotum/ctl") {
+    check((try? keys.writeText("key proto=pass server=desktop user=jk !password=secret")) != nil, "factotum takes a key")
+  } else {
+    check(false, "factotum takes a key")
+  }
+  var screen: RadharcIPC.ScreenInfo?
+  if let ch = try? ns.connect("/svc/windows/compositor") {
+    var c = RadharcIPC.CompositorClient(channel: ch)
+    screen = try? c.screen()
+  }
+  guard let screen, let auth = try? ns.connect("/svc/factotum/auth"), let ends = try? Channel.create() else {
+    return check(false, "a session of factotum's")
+  }
+  var f = AuthIPC.FactotumClient(channel: auth)
+  let before = asked(ns)
+  check((try? f.startSession(pattern: "proto=pass server=desktop", role: .client, session: ends.b)) != nil, "a pass session starts")
+  var s = AuthIPC.AuthSessionClient(channel: ends.a)
+  check((try? s.next())?.kind == .needConfirm && questionUp(ns, after: before), "it asks the prompt, through factotum")
+  let entry = Array("ask=confirm app=lock-test proto=pass server=desktop user=jk\n".utf8)
+  let at = numbers(ns, "/svc/windows/status", "pointer")
+  guard let q = try? PromptQuestion(parsing: entry, id: 0, asker: "factotum"), at.count == 2,
+    let once = PromptLayout(q, screenWidth: Int(screen.width), screenHeight: Int(screen.height)).buttons.last
+  else { return check(false, "the question's layout") }
+  sleep(until: Clock.monotonic() + 700_000_000)
+  print("qemu: mouse_move \(once.x + once.width / 2 - at[0]) \(once.y + once.height / 2 - at[1])")
+  print("qemu: mouse_button 1")
+  print("qemu: mouse_button 0")
+  var revealed = false
+  if case .answered? = try? s.nextEvent(deadline: Clock.monotonic() + 15_000_000_000) {
+    revealed = (try? s.next()).map { $0.kind == .done && $0.secret == Array("secret".utf8) } == true
+  }
+  check(revealed, "once given, the session has the password")
+}
+
 @main struct LockTest {
   static func main() {
     let ns: Namespace
@@ -116,6 +154,7 @@ func questionUp(_ ns: Namespace, after before: Int) -> Bool {
     type("hunter2")
     check(within(15) { lockSays(ns, "unlocked") }, "which unlocks it")
 
+    passSession(ns)
     Process.exit(code: finish())
   }
 }
