@@ -88,15 +88,12 @@ int64_t arch_psci_call(uint64_t fn, uint64_t a1, uint64_t a2);
 uint64_t arch_entry_address(void);
 
 // Milestone 2: a user program at EL0 in the shared identity map.
-uint64_t arch_user_blob_start(void);            // the blob's load image, inside the kernel
-uint64_t arch_user_blob_end(void);
 void arch_sync_icache(uint64_t address, uint64_t length);
 uint64_t arch_ctr(void);
 void arch_code_barrier(void);
 void arch_clean_code(uint64_t from, uint64_t to, uint64_t step);
 void arch_invalidate_code(uint64_t from, uint64_t to, uint64_t step);
 void arch_invalidate_code_all(void);
-void arch_enter_user(uint64_t entry, uint64_t user_sp) __attribute__((noreturn));
 
 // Milestone 3.
 void arch_resume(uint64_t *frame) __attribute__((noreturn));

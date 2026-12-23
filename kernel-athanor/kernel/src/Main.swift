@@ -88,7 +88,8 @@ public func kernelMain(_ core: UInt64) {
     setupKernelObjects()
     memorySelfTest(cores: started)
     runBenchmarks(started: started)
-    startUser()
+    launch(0)
+    enterIdle(0)
 #endif
 }
 

@@ -126,16 +126,6 @@ arch_psci_system_off:
     psci
     b       arch_halt
 
-.globl arch_user_blob_start
-arch_user_blob_start:
-    adrp    x0, user_blob_start
-    add     x0, x0, :lo12:user_blob_start
-    ret
-.globl arch_user_blob_end
-arch_user_blob_end:
-    adrp    x0, user_blob_end
-    add     x0, x0, :lo12:user_blob_end
-    ret
 .globl arch_sync_icache
 arch_sync_icache:
     add     x1, x0, x1
@@ -182,16 +172,6 @@ arch_invalidate_code_all:
     ic      ialluis
     dsb     ish
     ret
-.globl arch_enter_user
-arch_enter_user:
-    mov     x2, #2                           // CNTKCTL_EL1.EL0VCTEN: EL0 may read the counter
-    msr     cntkctl_el1, x2
-    msr     elr_el1, x0
-    msr     sp_el0, x1
-    mov     x2, #0x80
-    msr     spsr_el1, x2                     // EL0t, IRQs masked (see el0Spsr in Sched.swift)
-    isb
-    eret
 
 // void arch_set_ttbr0(value): the domain's table and ASID. No TLB flush: ASIDs tell the entries apart.
 .globl arch_set_ttbr0

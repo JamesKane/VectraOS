@@ -1,12 +1,13 @@
 // [BM] The first calls from EL0: the boot core runs an EL0 program (arch/arm64/abi_test.S) against a capability table the core
-// built in two frames, and the kernel's lower-EL trap hands its `svc`s to the core's dispatcher (core/Syscall.swift).
+// built in two frames, in a domain that holds nothing but the program's two pages, and the kernel's lower-EL trap hands its `svc`s to the core's dispatcher (core/Syscall.swift).
 // While the test runs, `abiMode` routes the exception to `abiSyscall`; the harness's own numbers are not the ABI's.
 import KernelC
 
 nonisolated(unsafe) var abiMode: UInt64 = 0
 nonisolated(unsafe) var abiTable: UInt64 = 0
 nonisolated(unsafe) var abiArena: UInt64 = 0
-let abiUserBase: UInt64 = 0x20_0000_0000, abiUserData: UInt64 = 0x20_0010_0000      // the user window's first GiB, which start.S maps onto the user block
+/// Where the test program expects its data (abi_test.S's DATA); its code is position independent.
+let abiUserData: UInt64 = 0x20_0010_0000
 
 /// Boot core, once, after the frame table. Does nothing without one (QEMU's -kernel has no handoff, so no frames from it).
 func abiSelfTest() {
@@ -21,15 +22,32 @@ func abiSelfTest() {
     }
     Arena.destroy(arenaPage, dead.index, generation: dead.generation)                      // hd now names a dead object
     abiTable = tablePage; abiArena = arenaPage
+    // The program's memory: a page of code and a page of data, eager, as nothing answers a fault here.
+    let rx = Access(bits: 5), rw = Access(bits: 3)
     let start = arch_abi_blob_start(), bytes = arch_abi_blob_end() &- start
-    var i: UInt64 = 0
-    while i < bytes { Crucible.writeWord(abiUserBase + i, Crucible.readWord(start + i)); i += 8 }
-    Crucible.writeWord(abiUserData, h.raw); Crucible.writeWord(abiUserData + 8, hd.raw)
-    arch_sync_icache(abiUserBase, bytes)
-    abiMode = 1
-    arch_run_user(abiUserBase, abiUserBase + 0x20_0000)
-    abiMode = 0
-    FrameTable.free(arenaPage); FrameTable.free(tablePage)
+    guard bytes <= 4096, let memories = FrameTable.alloc(), Arena.format(at: memories, bytes: 4096, kind: .memory) != nil, let rec = Domain.create(),
+          let code = MemoryObject.create(memories, pages: 1, eager: true), let data = MemoryObject.create(memories, pages: 1, eager: true) else {
+        console { putsRaw("athanor: EL0 ABI test: setup failed\n") }
+        return
+    }
+    let ch = MemoryObject.header(Arena.data(memories, code.index)), dh = MemoryObject.header(Arena.data(memories, data.index))
+    let (s1, at) = Domain.map(rec, header: ch, objectPages: 1, offset: 0, pages: 1, hint: 0, access: rx, ceiling: rx, eager: true)
+    let (s2, _) = Domain.map(rec, header: dh, objectPages: 1, offset: 0, pages: 1, hint: abiUserData, access: rw, ceiling: rw, eager: true)
+    if s1 == .ok, s2 == .ok {
+        let codeFrame = UInt64(CorePages.lookup(ch, 0)) << 12, dataFrame = UInt64(CorePages.lookup(dh, 0)) << 12          // through the direct map
+        var i: UInt64 = 0
+        while i < bytes { Crucible.writeWord(codeFrame + i, Crucible.readWord(start + i)); i += 8 }
+        Crucible.writeWord(dataFrame, h.raw); Crucible.writeWord(dataFrame + 8, hd.raw)
+        arch_sync_icache(codeFrame, bytes)
+        Crucible.activate(Domain.root(rec))
+        abiMode = 1
+        arch_run_user(at, abiUserData + 4096)
+        abiMode = 0
+        Crucible.activateBoot()
+    } else { console { putsRaw("athanor: EL0 ABI test: setup failed\n") } }
+    MemoryObject.destroy(memories, code.index, generation: code.generation); MemoryObject.destroy(memories, data.index, generation: data.generation)
+    Domain.destroy(rec)
+    FrameTable.free(memories); FrameTable.free(arenaPage); FrameTable.free(tablePage)
 }
 
 /// An `svc` from the test program: number in x8, arguments x0..x2, status in x0, results x1..x3.

@@ -307,10 +307,7 @@ func setupKernelObjects() {
 
 /// A core with nothing to run: continue its idle thread (EL0, in the idle domain).
 func enterIdle(_ me: UInt64) -> Never {
-    // Core 0 ran milestone 2 through the boot table, whose user block is GLOBAL: a TLB entry for it
-    // would answer for every ASID and run that program in the idle domain (found as a sporadic EL0
-    // undefined instruction; the same bug as milestone 3's). Flush before the first domain runs.
-    arch_tlb_flush_all()
+    arch_tlb_flush_all()                                 // nothing the boot table translated stays for the first domain that runs
     wr(cb(me) + cCurrent, idleThread(me))
     arch_set_ttbr0(rd(dom(idleDomain)))
     unsafe arch_resume(unsafe w(tcb(idleThread(me))))

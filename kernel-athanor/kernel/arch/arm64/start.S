@@ -12,7 +12,7 @@
 #define STACK_SIZE 0x4000
 
 #include "handoff.h"
-// (RAM_BASE, USER_PA and the handoff words: include/handoff.h.) Without a handoff (QEMU -kernel) the core index is
+// (RAM_BASE and the handoff words: include/handoff.h.) Without a handoff (QEMU -kernel) the core index is
 // MPIDR's Aff0 and the platform is QEMU virt's.
 
 .section .text.boot, "ax", %progbits
@@ -197,10 +197,8 @@ park:
 .size _start, . - _start
 
 // Blocks: [0, 1 GiB) device (the UART, the GIC, the watchdog, before the handoff is read); the kernel's RAM block (RAM_BASE's GiB), identity,
-// normal; the user window's first GiB (VA 128 GiB, entry 128, as amd64's): EL0 read/write/execute (AP=01), never executed by the kernel
-// (PXN), backed by USER_PA, for the start-up tests that run without a domain. A domain's table takes entries 0 to 127 only, so no program sees it.
-// It is not global (nG): programs run at the same addresses, and a global translation a core still holds would answer for every ASID. QEMU's TCG
-// drops its translations when the ASID changes, so only a real CPU shows it. The boot table's ASID is 0, which no domain gets.
+// normal. Nothing is in the user window (entries 128 on): a program runs in a domain, whose table takes entries 0 to 127 from here. The boot
+// table's ASID is 0, which no domain gets.
 // Everything else, RAM below the kernel's among it, is empty here and mapped from the range table (core/DirectMap.swift). QEMU's -kernel, which has
 // no range table: all of its 3 GiB of RAM. AF, inner-shareable for normal.
 .section .data.l1_table, "aw", %progbits
@@ -214,8 +212,6 @@ l1_table:
     .quad   0x0000000080000000 | (1 << 0) | (1 << 2) | (1 << 10) | (3 << 8) | (1 << 53) | (1 << 54)
     .quad   0x00000000C0000000 | (1 << 0) | (1 << 2) | (1 << 10) | (3 << 8)
 #endif
-    .org    l1_table + 8 * 128
-    .quad   USER_PA | (1 << 0) | (1 << 2) | (1 << 6) | (1 << 10) | (1 << 11) | (3 << 8) | (1 << 53)
     .org    l1_table + 4096
 
 .section .bss.boot_stacks, "aw", %nobits

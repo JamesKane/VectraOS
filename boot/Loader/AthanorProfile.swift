@@ -2,8 +2,7 @@
 // The Athanor profile (-DCROI_KERNEL=athanor, arm64): what the loader does for a kernel that runs flat. The kernel is a
 // fixed-address ELF (ET_EXEC, linked for `build-kernel.sh --board`: RAM_BASE 0x1_0000_0000), not a KASLR'd static PIE, and
 // it asks for no page tables and no memory map. The loader
-//   1. claims the two 1 GiB blocks of RAM the kernel's layout assumes (its image and handoff in the first, its user block in the
-//      second), before anything else is allocated, and stops with a message if firmware holds any of it;
+//   1. claims the 1 GiB of RAM the kernel's layout assumes (its image, its handoff and its fixed areas), before anything else is allocated, and stops with a message if firmware holds any of it;
 //   2. reads \croi\kernel.elf and copies each segment to where it is linked;
 //   3. fills the handoff (kernel-athanor/kernel/include/handoff.h, 8-byte words at RAM_BASE + 0x10000) from ACPI: the console
 //      (DBG2, then SPCR), the PSCI conduit (FADT), the GIC and its ITS (MADT), the cores' MPIDRs (MADT, this core first) and the SBSA
@@ -222,11 +221,8 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
     if let missing = unsafe Baseline.missing(nil) { throw .baseline(missing) }
 
     // The RAM the kernel assumes, first: every allocation below could otherwise land in it.
-    for block: UInt64 in 0..<2 {
-        let at = athanorRam + block * athanorBlock
-        guard boot.claimPages(at: at, count: athanorBlock / pageSize, type: CroiMemoryType.kernel) else {
-            throw .unsupported("the 1 GiB of RAM the kernel is linked in is not free", at)
-        }
+    guard boot.claimPages(at: athanorRam, count: athanorBlock / pageSize, type: CroiMemoryType.kernel) else {
+        throw .unsupported("the 1 GiB of RAM the kernel is linked in is not free", athanorRam)
     }
 
     // The kernel's ELF, each segment at its link address (virtual = physical).

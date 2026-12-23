@@ -1,21 +1,5 @@
-// [BM] Milestone 2: run one EL0 program and take its system calls. The measurement is the program's
-// (it times its own batches with the counter); the kernel only answers the calls and reports.
+// [BM] The spikes' system calls from EL0 (Sched.swift, Faults.swift, S5.swift), and the way in for every other mode's.
 import KernelC
-
-let userBase: UInt64 = 0x20_0000_0000      // the user window's first GiB, which start.S maps onto the user block
-let userData: UInt64 = 0x20_0010_0000
-let userStackTop: UInt64 = 0x20_0020_0000
-
-func startUser() -> Never {
-    let start = arch_user_blob_start(), end = arch_user_blob_end()
-    let n = end - start
-    let src = unsafe UnsafeMutablePointer<UInt8>(bitPattern: UInt(start))!
-    let dst = unsafe UnsafeMutablePointer<UInt8>(bitPattern: UInt(userBase))!
-    var i = 0
-    while i < Int(n) { unsafe dst[i] = unsafe src[i]; i += 1 }
-    arch_sync_icache(userBase, n)
-    arch_enter_user(userBase, userStackTop)
-}
 
 /// Median, min, max of `count` words at `p` (insertion sort in place).
 func summarise(_ p: UnsafeMutablePointer<UInt64>, _ count: Int) -> (min: UInt64, median: UInt64, max: UInt64) {
@@ -26,20 +10,6 @@ func summarise(_ p: UnsafeMutablePointer<UInt64>, _ count: Int) -> (min: UInt64,
         unsafe p[j + 1] = v; i += 1
     }
     return (unsafe p[0], unsafe p[count / 2], unsafe p[count - 1])
-}
-
-func putNs(_ ticks: UInt64, calls: UInt64, freq: UInt64) {
-    let tenths = tenthsNs(ticks, calls: calls, freq: freq)      // ns x 10
-    putDecRaw(tenths / 10); putc(46); putDecRaw(tenths % 10)
-}
-
-func reportNull(_ base: UnsafeMutablePointer<UInt64>, _ batches: Int, _ name: StaticString) {
-    let s = unsafe summarise(base, batches)
-    let freq = arch_cntfrq()
-    putsRaw(name); putsRaw(": median "); putNs(s.median, calls: 100_000, freq: freq)
-    putsRaw(" ns/call  min "); putNs(s.min, calls: 100_000, freq: freq)
-    putsRaw("  max "); putNs(s.max, calls: 100_000, freq: freq)
-    putsRaw("  ("); putDecRaw(UInt64(batches)); putsRaw(" batches of 100000)\n")
 }
 
 @_cdecl("kernel_sync_lower")
@@ -64,8 +34,7 @@ public func kernelSyncLower(_ frame: UnsafeMutablePointer<UInt64>, _ esr: UInt64
     let me = arch_core_index()
     if esr >> 26 == 0x24 {}                   // (data aborts are taken above)
     switch unsafe frame[8] {                  // x8
-    case 0: unsafe frame[0] = 0               // null
-    case 2:                                   // null plus a spin of 1 us of counter ticks
+    case 2:                                   // a spin of 1 us of counter ticks
         let t = arch_cntvct()
         let ticks = arch_cntfrq() / 1_000_000
         while arch_cntvct() &- t < ticks {}
@@ -108,15 +77,6 @@ public func kernelSyncLower(_ frame: UnsafeMutablePointer<UInt64>, _ esr: UInt64
     case 10: unsafe s5Verify(me, frame)
     case 11: wr(s5Class, unsafe frame[0]); unsafe frame[0] = 0
     case 13: unsafe s5Destroy(frame)
-    case 1:
-        let batches = Int(unsafe frame[1])
-        let a = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(unsafe frame[0]))!
-        console {
-            putsRaw("null syscall   "); unsafe reportNull(a, batches, "")
-            putsRaw("null + 1 us    "); unsafe reportNull(a + 32, batches, "")
-        }
-        launch(0)
-        enterIdle(0)
     default: unsafe frame[0] = ~0
     }
 }
