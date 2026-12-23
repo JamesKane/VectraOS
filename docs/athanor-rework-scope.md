@@ -1054,6 +1054,10 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - gl-test passes its 10 checks through Venus (EGL and GLES on full Swift, arm64). compose-test's GPU frame differs from the CPU's in 2 pixels of 2073600.
   - Next on the board: Loinnir's drawing tests, then Radharc composing on the Mali.
 
+- 2026-12-23, 05:20: **`athanor` is cbcf7278: 62 of 62, 58 of 58, every check clean, and a board run with nothing failed**: 159 desktop checks passed, 75 skipped for
+  want of keys, a pointer and a volume. In it: USB, the GPU stack through Venus, tier 1 up to gl-test, devices stopped before a reset, the wait set's, the
+  lease end's and the reap's races mended, and suites of 10 to 12 minutes an arch under load. Design 04 and 05 are committed.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
