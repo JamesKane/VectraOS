@@ -39,6 +39,52 @@ import Testing
   #expect(s.focused == b.id && s.windows.last?.id == a.id)
 }
 
+/// A press in a window behind only selects it: the client hears the next.
+@Test func theFirstPressInAWindowBehindIsNotItsClients() {
+  let s = Scene(width: 800, height: 600)
+  let (a, _) = s.open(title: "a", width: 200, height: 100)
+  let (b, _) = s.open(title: "b", width: 200, height: 100)
+  /// A press and release, as Radharc routes them: what the client hears.
+  func click(_ code: UInt16 = 1) -> [Bool] {
+    let down = s.clientHears(button: code, down: true)
+    if code == 1 { _ = s.button(down: true) } else { _ = s.select() }
+    let up = s.clientHears(button: code, down: false)
+    if code == 1 { _ = s.button(down: false) }
+    return [down, up]
+  }
+  _ = s.moveTo(a.content.x + 5, a.content.y + 5)
+  #expect(click() == [false, false] && s.focused == a.id && s.windows.last?.id == a.id)
+  #expect(click() == [true, true])
+  // Another button's too; and each button is its own.
+  _ = s.moveTo(b.content.maxX - 5, b.content.maxY - 5)
+  #expect(click(2) == [false, false] && s.focused == b.id)
+  #expect(click(2) == [true, true])
+  // No drag starts from a press its client didn't hear.
+  _ = s.moveTo(a.content.x + 5, a.content.y + 5)
+  let heard = s.clientHears(button: 1, down: true)
+  _ = s.button(down: true)
+  #expect(!heard && s.focused == a.id && s.startDrag(source: a.id, types: ["text/plain"]) == nil)
+  _ = s.clientHears(button: 1, down: false)
+  _ = s.button(down: false)
+}
+
+/// Deskbar, the desktop and a menu act on the first press.
+@Test func panelsTheDesktopAndPopupsHearTheFirstPress() {
+  let s = Scene(width: 800, height: 600)
+  let (desktop, _) = s.open(title: "desktop", width: 800, height: 600)
+  _ = s.setDesktop(desktop.id, true)
+  let (panel, _) = s.open(title: "panel", width: 100, height: 600)
+  _ = s.setPanel(panel.id, true)
+  let (w, _) = s.open(title: "w", width: 200, height: 100)
+  #expect(s.focused == w.id)
+  for (x, y, id) in [(panel.content.x + 5, panel.content.y + 5, panel.id), (795, 595, desktop.id)] {
+    _ = s.moveTo(x, y)
+    #expect(s.pointerTarget()?.window == id && s.focused != id)
+    let down = s.clientHears(button: 1, down: true), up = s.clientHears(button: 1, down: false)
+    #expect(down && up)
+  }
+}
+
 @Test func anotherButtonsPressSelectsWithoutRaising() {
   let s = Scene(width: 800, height: 600)
   let (a, _) = s.open(title: "a", width: 200, height: 100)

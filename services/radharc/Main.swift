@@ -2195,12 +2195,13 @@ func route(_ e: InputEvent, _ state: State) {
     pointerToWindow(e, state)
   case .buttonDown, .buttonUp:
     state.pointer += 1
+    let heard = scene.clientHears(button: e.code, down: e.kind == .buttonDown)
     if e.code == 1 {
       state.apply(scene.button(down: e.kind == .buttonDown, at: e.time != 0 ? e.time : Clock.monotonic()))
     } else if e.kind == .buttonDown {
       state.apply(scene.select())
     }
-    pointerToWindow(e, state)
+    if heard { pointerToWindow(e, state) }
   case .wheel:
     state.pointer += 1
     pointerToWindow(e, state)

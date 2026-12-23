@@ -57,11 +57,14 @@ Every 240 frames the GPU composed, it prints the median and the most of the last
 Windows are managed as Be's were.
 A press selects a window at once, and it rises on release unless the press became a drag.
 A press of another button selects it too, but doesn't raise it.
+The press that selects a window is not its client's, nor is its release: a click in a window behind brings it forward and presses nothing in it, and the next click is the client's.
+A panel (Deskbar's), the desktop and a menu act on the first press; a window's tab, boxes and border do too, being Radharc's; and the wheel scrolls a window behind without selecting it.
+A drag from a window behind therefore takes a click in it first.
 Dragging its tab moves it, and a moved window snaps to the screen's edges within 12 logical pixels.
 The frame's border lies outside the content, never over it, and the tab sits on the border: the content starts below both.
 Pressing the border resizes the window: an edge moves that edge, and the stretch of border within a grip's length of a corner (22 logical pixels in the shipped themes) moves both edges there, so that the pointer shows a left-right, up-down or diagonal arrow over it and while it is dragged.
 The left and top edges move the content's corner when the button is let go.
-A press in the content, its corner included, is the client's.
+A press in the focused window's content, its corner included, is the client's.
 A second click on the tab within 500 ms of the first, by the pointer events' own times, hides the window, as Deskbar's Hide does; the interval is a constant of Radharc's, no preference sets it.
 The tab's close box asks the client to close the window, and its zoom box makes it as large as the screen allows, or puts it back: the screen less what a panel (Deskbar) takes of it, the larger of what lies beside the panel and what lies below or above it.
 A window may say it is not resizable, not zoomable, or how small it may be made (`setLimits`, radharc-window(5)); the border of one that is not resizable is not grabbed, and its tab has no zoom box if it is not zoomable.

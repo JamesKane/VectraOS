@@ -61,7 +61,7 @@ preference app for each area, and overlapping windows by default.
 
 | # | Now | Should be |
 |---|---|---|
-| G1 | **A click in a window behind acts in it.** Radharc focuses the window, then delivers the same press (`pointerToWindow` after `scene.button`, `services/radharc/Main.swift`), so clicking to activate can press Revoke | The first click only activates. Deskbar, the desktop and popups still take it (H-4.18) |
+| G1 | Done: a click in a window behind brings it forward and presses nothing in it (radharc(4)) | The first click only activates. Deskbar, the desktop and popups still take it (H-4.18) |
 | G2 | **Restart and Shut down ask nothing** and lose unsaved work (deskbar(4), BUGS) | Apps are asked to close, each unsaved document is asked about once, and the question can be cancelled (H-10.16) |
 | G3 | Done: the kit has an alert (uicore(2), kit(2)). No app asks with it yet | An alert in the kit, laid out by position 4: a title naming the app, a verb on each button, a destructive choice set apart, Escape for Cancel (H-10.1 to H-10.13) |
 | G4 | The trusted prompt opens over whatever the user is typing in and takes the keyboard. A half-second hold is its only guard | Return answers nothing (done). The prompt takes keys only once the user has clicked in it or gone to it with the system key, unless their own last action raised it (H-10.10) |
@@ -126,7 +126,7 @@ and later, or a page of their own.
 ## Order
 
 1. **Safety:** G1, G2, G3, and the prompt's Return and button order (G4).
-   G3, which G2 needs, is built.
+   G1 is built, and so is G3, which G2 needs.
 2. **Menus:** the standard set, the window menu, and the bar's place (G6
    to G10, G19). The kit
    supplies the standard commands, so that an app gets them by naming them.

@@ -1350,6 +1350,26 @@ public final class Scene {
     return []
   }
 
+  /// The buttons held whose press only gave a window the focus: neither
+  /// that press nor its release is the client's.
+  var activating: [UInt16] = []
+
+  /// Whether the client under the pointer hears button `code` go down or
+  /// up: asked before the press moves the focus. The first press in a
+  /// window behind only selects it, since it may be on something that acts.
+  /// Popups, panels and the desktop take it, a menu's press being its
+  /// owner's.
+  public func clientHears(button code: UInt16, down: Bool) -> Bool {
+    let held = activating.firstIndex(of: code)
+    if let held { activating.remove(at: held) }
+    guard down else { return held == nil }
+    guard let (w, part) = hit(pointer.x, pointer.y), part == .content, w.popupOf == nil, !w.panel, !w.desktop,
+      w.id != focused
+    else { return true }
+    activating.append(code)
+    return false
+  }
+
   /// Another button's press: it selects the window under the pointer as the left one does, without raising it; not
   /// while the left button holds a press.
   public func select() -> [SceneEffect] {
@@ -1406,7 +1426,9 @@ public final class Scene {
   /// pressed on its content is held. nil if it isn't; else the window
   /// under the pointer hears of it.
   public func startDrag(source: UInt32, types: [String]) -> [SceneEffect]? {
-    guard drag == nil, let p = press, p.window == source, p.part == .content, !types.isEmpty else { return nil }
+    guard drag == nil, let p = press, p.window == source, p.part == .content, !activating.contains(1), !types.isEmpty else {
+      return nil
+    }
     drag = Drag(source: source, types: types)
     add(damage: badgeRect)
     return dragMoved()
