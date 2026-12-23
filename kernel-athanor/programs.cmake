@@ -125,13 +125,31 @@ foreach(_p net nettest)
 endforeach()
 athanor_variant(net ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_NET_ENTRIES}" ${_net_files})
 
-# The driver variant: devmgr and its drivers, one of which is killed (user/test/swift/DeviceSuite.swift).
+# The driver variant: devmgr and its drivers, one of which is killed (user/test/swift/DeviceSuite.swift); QEMU's edu device and its driver; an SD card
+# and an eMMC; and a disk in memory.
 croi_user_program(${_programs}/devicetest PIE SYS IPC SWIFT ${_suites}/DeviceTest.swift ${_suites}/DeviceSuite.swift ${_suites}/Check.swift)
+croi_user_program(${_programs}/edu PIE SYS IPC SWIFT ${_repo}/drivers/test/edu/Main.swift)
+croi_user_program(${_programs}/sd-test PIE SYS IPC UNMARKED SWIFT ${_repo}/drivers/block/sdhci/tests/native/Main.swift
+  ${_repo}/user/test/native/Check.swift ${_repo}/user/test/report/Report.swift)
+croi_user_program(${_programs}/ramdisk PIE SYS IPC SWIFT ${_repo}/services/ramdisk/Main.swift)
+croi_user_program(${_programs}/ramdisktest PIE SYS IPC SWIFT ${_suites}/RamdiskTest.swift ${_suites}/Check.swift)
+set(_edu_index ${CMAKE_BINARY_DIR}/athanor-drivers-edu)
+add_custom_command(OUTPUT ${_edu_index}
+  COMMAND ${CMAKE_COMMAND} -E cat ${_drivers_index} ${_repo}/drivers/test/edu/driver.manifest > ${_edu_index}
+  DEPENDS ${_drivers_index} ${_repo}/drivers/test/edu/driver.manifest)
 set(ATHANOR_DRIVER_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
 list(FILTER ATHANOR_DRIVER_ENTRIES EXCLUDE REGEX "^etc/manifests/|^lib/(fonts|theme)/")
 list(APPEND ATHANOR_DRIVER_ENTRIES ${_device_manifests} bin/devicetest=${_programs}/devicetest
      etc/manifests/devicetest.manifest=${_manifests}/devicetest)
-athanor_variant(driver ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_DRIVER_ENTRIES}" ${_programs}/devicetest ${_manifests}/devicetest)
+set(_driver_entries ${ATHANOR_DRIVER_ENTRIES})
+list(FILTER _driver_entries EXCLUDE REGEX "^etc/drivers=")
+list(APPEND _driver_entries etc/drivers=${_edu_index} bin/edu=${_programs}/edu)
+set(_driver_files ${_edu_index} ${_programs}/edu ${_programs}/devicetest ${_manifests}/devicetest)
+foreach(_p sd-test ramdisk ramdisktest)
+  list(APPEND _driver_entries bin/${_p}=${_programs}/${_p} etc/manifests/${_p}.manifest=${_manifests}/${_p})
+  list(APPEND _driver_files ${_programs}/${_p} ${_manifests}/${_p})
+endforeach()
+athanor_variant(driver ${ATHANOR_KERNEL_IMAGE} "${_driver_entries}" ${_driver_files})
 
 # The reboot variant, which a board boots too: the base image with the network over an RTL8126, and a base test that waits for its lease, then
 # asks the launcher to reboot (the harness expects QEMU to end by itself).
@@ -151,6 +169,11 @@ athanor_variant(reboot ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_REBOOT_ENTRIES}" ${_re
 athanor_variant(bench ${ATHANOR_KERNEL_IMAGE} "athanor/userboot=${CMAKE_BINARY_DIR}/athanor-callbench.elf")
 
 if(ATHANOR_QEMU)
+  # edu's DMA names 28 bits of address, and arm64's RAM starts above them.
+  set(_edu_dma "dma 4096 bytes there and back at 0x[0-9a-f]+")
+  if(CROI_ARCH STREQUAL "arm64")
+    set(_edu_dma "no memory below 0x10000000 for its DMA")
+  endif()
   add_test(NAME athanor-uefi-boot-net
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-net.sh ${ATHANOR_NET_ESP} ${CROI_EDK2_DIR} 4
                    "^virtio-net: mac 52:54:00:12:34:56, mtu 1500, link up, MSI-X$" "^net: 10\\.0\\.2\\.15/24 by DHCP$"
@@ -158,8 +181,12 @@ if(ATHANOR_QEMU)
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
   set_tests_properties(athanor-uefi-boot-net PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")
   add_test(NAME athanor-uefi-boot-driver
-           COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_DRIVER_ESP} ${CROI_EDK2_DIR} 4
+           COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-driver.sh ${ATHANOR_DRIVER_ESP} ${CROI_EDK2_DIR} 4 ${VX}
                    "^devmgr: virtio-blk-[0-9a-f:.]+ is dev/sdF0$" "^swift: device passed$" "^athanor: launcher: devicetest ended with 0$"
+                   "^edu: edu 1.0, live, 10! = 3628800, config 1234:11e8, bars 0, confined, MSI 100 taken, ${_edu_dma}$"
+                   "^sdhci: SD card .*, coherent DMA; 1 partition\\(s\\)$" "^sdhci: eMMC .*, coherent DMA; 1 partition\\(s\\)$"
+                   "^sd-test: passed \\([0-9]+ checks\\)$" "^athanor: launcher: sd-test ended with 0$"
+                   "^swift: ramdisk passed$" "^athanor: launcher: ramdisktest ended with 0$"
                    "^athanor: launcher: hardware: the root lease is devmgr's; the launcher holds [1-9] traps and no lease$"
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
   set_tests_properties(athanor-uefi-boot-driver PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")

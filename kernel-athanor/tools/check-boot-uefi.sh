@@ -60,6 +60,9 @@ case "${ATHANOR_GPU:-}" in
          display=egl-headless; memory=(-object memory-backend-memfd,id=mem,size=6G,share=on -machine memory-backend=mem) ;;
   2d) devices+=(-device virtio-gpu-pci,id=gpu0,iommu_platform=on,disable-legacy=on,max_outputs=2,edid=on,xres=1024,yres=768) ;;
 esac
+# ATHANOR_SD and ATHANOR_EMMC: a raw image (its size a power of two) as an SD card or an eMMC, each in an SD host controller of its own (check-driver.sh).
+[ -z "${ATHANOR_SD:-}" ] || devices+=(-drive "if=none,format=raw,file=$ATHANOR_SD,id=sd0" -device sdhci-pci,sd-spec-version=3 -device sd-card,drive=sd0)
+[ -z "${ATHANOR_EMMC:-}" ] || devices+=(-drive "if=none,format=raw,file=$ATHANOR_EMMC,id=emmc0" -device sdhci-pci,sd-spec-version=3 -device emmc,drive=emmc0)
 # ATHANOR_MMIO_RNG=1 (arm64): virtio's entropy device in the first virtio-mmio slot, which ACPI names: a platform device with DMA.
 [ -z "${ATHANOR_MMIO_RNG:-}" ] || devices+=(-global virtio-mmio.force-legacy=false -device virtio-rng-device,bus=virtio-mmio-bus.0)
 if [ -n "${ATHANOR_NO_VIRTIO:-}" ]; then
