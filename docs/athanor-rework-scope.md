@@ -956,6 +956,12 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - The files stream (6660df49) passed 35 of 35 and 33 of 33 with the real install and update, and a volume Croi made opens on both. It is merged with
     the desktop in `athanor-desktop` and goes in next. Tracker's suite waits for that.
 
+- 2026-12-22, 18:25: **files are on `athanor` (2267782b)**, with the desktop on top of them: services/fs, fatfs, bootfs, the real install and update, and
+  Tracker whole (Find, live queries, the file chooser). 43 of 43, 41 of 41, and a normal board run: both NVMe disks read-only, the Taisce partition on the
+  Samsung passed over for that, no volume served. All four streams' first sets are in.
+  - Still going: the shell's second set (console, vt, plumber, `posix_spawn`, then terminal), the launcher's crash records and `/proc`, apps from the volume
+    and a locked volume at launch, then audio.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
