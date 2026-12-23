@@ -8,8 +8,8 @@ work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 export ATHANOR_DISK="$work/disk.img"
 truncate -s 64M "$ATHANOR_DISK"
 end='^athanor: userboot: its domain ended \(reaped\), exit code 0, 0 threads left, 0 frames leaked$'
-"$here/check-boot-uefi.sh" "$@" '^fs: /dev/sdF1/data: made a volume$' '^swift: launch passed$' '^athanor: launcher: launch-test ended with 0$' "$end" || exit 1
-"$here/check-boot-uefi.sh" "$@" '^fs: /dev/sdF1/data: mounted the volume$' '^athanor: launcher: va installed from the volume$' \
+"$here/check-boot-uefi.sh" "$1" "$2" "$3" '^fs: /dev/sdF1/data: made a volume$' '^swift: launch passed$' '^athanor: launcher: launch-test ended with 0$' "$end" || exit 1
+"$here/check-boot-uefi.sh" "$1" "$2" "$3" '^fs: /dev/sdF1/data: mounted the volume$' '^athanor: launcher: va installed from the volume$' \
   "^athanor: launcher: vbad not installed: .*'resource' isn't allowed in an app on the volume$" "^athanor: launcher: vtext not installed: .* isn't marked Executable$" \
   '^swift: launch kept passed$' '^athanor: launcher: launch-test ended with 0$' "$end" || exit 1
 echo "ok: an app of the volume installed, started, and found again after a reboot"

@@ -14,7 +14,7 @@ No service is given the hardware authority. The launcher is started with the roo
 Once the services have started the launcher says `athanor: launcher: hardware: the root lease is devmgr's; the launcher holds <n> traps and no lease`.
 
 A service that exports waits to be answered on its tree before anything that mounts it starts.
-A mount of a part of a service that its `status` says is locked (its first line `volume locked`: fs(4), before the passphrase) holds nothing up: what mounts it starts, and waits at its first use of the mount until the part is served.
+A mount of a part of a service that its `status` says is locked (its first line `volume locked`: fs(4), before the passphrase) holds nothing up: what mounts it starts, and waits at its first use of the mount until the part is served. A service that waits so before it answers itself (Radharc, which reads its settings from `/data` first) doesn't hold up those that mount its tree either; those that `use` it start once it answers.
 A service that ends again after five restarts within 30 seconds is left failed; calls to the endpoint of a service that ended or failed are answered as a session that has ended, so a client's mount tries once more and then reports it, rather than waiting.
 A client's session carries the service's start number (its epoch), so a restarted service refuses a former instance's sessions and a client attaches again.
 
