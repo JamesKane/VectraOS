@@ -31,6 +31,8 @@ Once they have started, it also says what its position-independent programs and 
 
 The launcher is the fault handler of every domain it starts: a fault no thread handled arrives as a call on the launcher's endpoint, with the service as the call's badge.
 It writes the fault down with the thread's registers (the `crash` node, launcher(4), kept on the data volume once it answers, crash(6)), logs it, and ends the domain with the code 0x46, so the restart policy applies as it does to any end.
+A fault of the launcher's own is userboot's to hear: it logs `athanor: userboot: athanor/launcher faulted:`, the kind, the address, the pc, the syndrome and up to ten return addresses, as the launcher's ELF file has them, and ends the launcher, and with it the system.
+No crash record is written for it, and nothing starts the launcher again.
 
 In a cpu image, whose bootfs has `etc/launcher/push`, a program can be pushed: once fs(4) answers and its volume is open, the launcher makes `bin` on the volume (`/dev/bin` in cpu(8)'s sessions), and a program copied there runs in place of the boot image's of the same name when its service is started or restarted (restart(8)).
 Its `status` line then ends in `pushed`.

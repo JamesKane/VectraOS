@@ -445,9 +445,10 @@ final class NativeHost: DeskbarHost {
       inbox.capturing.withLock { $0 = Deskbar.holders(text) }
       wake()
     }
-    // Deskbar's settings, at start and as they change.
+    // Deskbar's settings, at start and as they change: read once the watch is made, so that no change falls between.
+    let watched = Settings.watch(ns)
     readSettings()
-    if let watch = Settings.watch(ns) {
+    if let watch = watched {
       let raw = watch.takeConnection().takeChannel().release()
       _ = try Thread.spawn {
         var w = NodeIPC.NodeClient(channel: Handle(raw: raw))

@@ -2046,6 +2046,8 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
           ws.keepLatest()
           return ([], [], [], [], false, [], [])
         }
+        // Many can be held before this runs (another's calls that all came first): not all of them are sent past the limit.
+        if ws.flow.passes(with: ws.pending.count + ws.scalings.count + ws.frames.count + ws.drags.count) { ws.keepLatest() }
         scaling = (ws.aware, ws.scalings, ws.lastScaling, ws.sendLast)
         defer {
           ws.pending = []

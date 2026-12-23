@@ -58,8 +58,14 @@ func readMap(_ ns: Namespace) -> [(key: ChordKey, chord: String, action: String)
       let raw = watch.takeConnection().takeChannel().release()
       _ = try? Thread.spawn {
         var w = NodeIPC.NodeClient(channel: Handle(raw: raw))
-        while let e = try? w.nextEvent() {
-          guard case .changed(let c) = e, Settings.touches(c, ChordMap.area) else { continue }
+        // Compared once before the first event too: the map may have changed between its read and the watch.
+        var first = true
+        while true {
+          if !first {
+            guard let e = try? w.nextEvent() else { break }
+            guard case .changed(let c) = e, Settings.touches(c, ChordMap.area) else { continue }
+          }
+          first = false
           let now = readMap(ns).map { $0.chord + "=" + $0.action }
           guard now.count != shown.count || !zip(now, shown).allSatisfy({ $0.utf8.elementsEqual($1.utf8) }) else { continue }
           print("chords: the map changed")

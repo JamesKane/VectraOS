@@ -97,6 +97,7 @@ Settings is tier 0, so a service links it as an app does.
 
 `watch` makes `/data/Settings` if need be and opens a Node watch (`NodeIPC.NodeClient.watch`, node(5)) on the folder.
 Because Taisce records a file's creation, removal and attribute changes as directory changes on its parent — with `name` as `"Area"` when the file is made or removed and `"Area:Name"` when an attribute `Area:Name` on `Area` is set or removed — one watch on `/data/Settings` hears every setting and grant change.
+A program that follows a setting makes the watch first and reads the setting after: a change made between a read and a later watch is heard of by nobody.
 `touches` says whether a `NodeIPC.Change` is for `area` (`"Area"`, `"Area:..."`, or an overflow).
 
 `Grants` records the answers a user asked the trusted prompt to remember (`allow for this app`), as boolean attributes on `/data/Settings/Grants` named `Grants:APP.SERVICE` (`Grants:tile.shortcuts = true`).
