@@ -101,7 +101,7 @@ inject() {
 # ATHANOR_LINK_HOLDIN=1: the first session's input is a pipe that stays open and says nothing (a read of dev/cons waits).
 # ATHANOR_LINK_ENDS=1: the command ends the guest (reboot, poweroff), so the session's exit status is not judged. The session ends when the guest says how rc ended, so nothing here is timed.
 linkpump() {
-  while in_time && ! { tr -d '\r' <"$log" | grep -Eq "^(zclient)?cpu: ready on /dev/serial0$"; }; do sleep 0.1; done
+  while in_time && ! { tr -d '\r' <"$log" | grep -Eq "^cpu: ready on /dev/serial0$"; }; do sleep 0.1; done
   [ -S "$work/link.sock" ] || return
   [ -n "${ATHANOR_LINK_CMD:-}" ] || [ -n "${ATHANOR_LINK_VXUPDATE:-}" ] || return
   if [ -n "${ATHANOR_LINK_VXUPDATE:-}" ]; then
