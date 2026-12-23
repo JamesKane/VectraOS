@@ -274,20 +274,27 @@ final class Answers: @unchecked Sendable {
   }
 }
 
+/// Says why devmgr can't go on, and faults: an exit would free the memory the
+/// devices use while they run, and at a fault the launcher resets the machine first.
+func fail(_ why: String) -> Never {
+  Log.error("devmgr: " + why)
+  fatalError()
+}
+
 @main struct DevMgrProgram {
   /// How long the tree waits for hosts that haven't answered.
   static let patience: Int64 = 10_000_000_000
 
   static func main() {
     let start = Startup.current
-    guard let root = RootLease.taken(start) else { Process.fail("no root lease (its manifest's `resource mmio`)") }
-    guard let bootfs = start.take(HandleType.info(HandleType.bootfs)) else { Process.fail("no bootfs (its manifest's `programs`)") }
+    guard let root = RootLease.taken(start) else { fail("no root lease (its manifest's `resource mmio`)") }
+    guard let bootfs = start.take(HandleType.info(HandleType.bootfs)) else { fail("no bootfs (its manifest's `programs`)") }
     let rsdpAt = root.rsdp
     let bus = BusManager(root: root)  // devmgr's for its life
 
     let findings = Findings()
     let dispatcher: IPCDispatcher
-    do throws(Status) { dispatcher = try IPCDispatcher() } catch { Process.fail("can't make a dispatcher") }
+    do throws(Status) { dispatcher = try IPCDispatcher() } catch { fail("can't make a dispatcher") }
     let tree = NodeTree(dispatcher: dispatcher)
     tree.text("status", read: { findings.status })
     tree.text("iommus", read: { "no IOMMU: DMA is passthrough\n" })
@@ -346,7 +353,7 @@ final class Answers: @unchecked Sendable {
     let firmware = FirmwareFiles(bootfs), acpiFiles = ACPIFiles(state)
     let launcher: Launcher
     do throws(Status) { launcher = try Launcher(image: bootfs, log: nil, devices: broker) } catch {
-      Process.fail("can't make a launcher: \(error.rawValue)")
+      fail("can't make a launcher: \(error.rawValue)")
     }
     // Not each host's end as the machine stops: `quiesced` says it for all.
     launcher.log = { if !broker.notices.stopping.withLock({ $0 }) { print("devmgr: " + $0) } }
@@ -437,6 +444,7 @@ final class Answers: @unchecked Sendable {
           try power.transition(command)
           continue
         }
+        if Ending.take(line) { continue }
         guard same(line, "quiesce") else { throw .invalid }
         if quiesced.withLock({ let was = $0; $0 = true; return was }) { continue }
         quiesce()
@@ -446,7 +454,7 @@ final class Answers: @unchecked Sendable {
     // Binding (Schedule.swift): each host started without waiting for its
     // answer, which its thread puts on `answers`.
     let answers: Answers
-    do throws(Status) { answers = try Answers() } catch { Process.fail("can't make a signal") }
+    do throws(Status) { answers = try Answers() } catch { fail("can't make a signal") }
     var plan = BindPlan()
     var numbers = Numbering()
     var bound: [Entry] = []
@@ -520,7 +528,7 @@ final class Answers: @unchecked Sendable {
       }
     }
     var serving = false
-    guard let export = start.export() else { Process.fail("no export (its manifest's `export`)") }
+    guard let export = start.export() else { fail("no export (its manifest's `export`)") }
     let exportRaw = export.release()  // `serve`'s, called once
     func serve() {
       serving = true
@@ -528,7 +536,7 @@ final class Answers: @unchecked Sendable {
         try tree.serve(Handle(raw: exportRaw))
         _ = try Thread.spawn { _ = try? dispatcher.run() }.release()
       } catch {
-        Process.fail("can't serve: \(error.rawValue)")
+        fail("can't serve: \(error.rawValue)")
       }
     }
     let deadline = Clock.monotonic() + patience
@@ -665,13 +673,13 @@ final class Answers: @unchecked Sendable {
   /// bootfs's etc/drivers, as the index.
   static func drivers(_ image: borrowing Handle) -> DriverIndex {
     let bootfs: Bootfs
-    do throws(Status) { bootfs = try Bootfs.map(image.raw, me: Process.own) } catch { Process.fail("can't read bootfs") }
+    do throws(Status) { bootfs = try Bootfs.map(image.raw, me: Process.own) } catch { fail("can't read bootfs") }
     guard let file = bootfs.find("etc/drivers") else {
       Log.warning("devmgr: no etc/drivers in the boot image: no device is bound")
       return DriverIndex(drivers: [])
     }
     let text = String(decoding: bootfs.bytes(offset: file.offset, length: file.length), as: UTF8.self)
-    do throws(IndexError) { return try DriverIndex(text: text, file: "etc/drivers") } catch { Process.fail(error.description) }
+    do throws(IndexError) { return try DriverIndex(text: text, file: "etc/drivers") } catch { fail(error.description) }
   }
 
   /// `framebuffer/`, where the firmware left one: its description, and a

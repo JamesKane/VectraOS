@@ -38,3 +38,4 @@ launcher(8), manifest(6), cpu(8)
 # DIAGNOSTICS
 
 Given no service, it prints its usage and exits `usage`; for a service the launcher doesn't know, `echo: write error: file does not exist`, and its status is `write error`.
+devmgr(8), which holds the hardware, is refused, and the launcher logs why (launcher(8)): reboot(8) instead.

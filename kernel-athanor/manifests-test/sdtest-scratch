@@ -1,7 +1,13 @@
-# The disks as their clients use them (user/test/swift/SdSuite.swift), over check-block.sh's disks; it ends the drivers through devmgr.
+# The disks as their clients use them (user/test/swift/SdSuite.swift), over check-block.sh's disks; it ends the drivers through devmgr. And devmgr's own
+# end (user/test/swift/EndSuite.swift), over check-ends.sh's: for that the launcher's tree and /proc, which must refuse it, fs and the machine.
 service sdtest
 program sdtest
 arg scratch
 mount /devmgr devmgr
 mount /dev devmgr/dev
+mount /data fs/volume create
+mount /proc proc
+use fs
+launcher
+machine
 until

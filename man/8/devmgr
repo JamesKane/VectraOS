@@ -65,7 +65,15 @@ Writing `quiesce` to `ctl` stops every device, and answers when that is done; de
 - The drivers those resets go through, the SCMI agent's and the clock and reset controllers', are told, waited for half a second and ended last.
 
 The launcher writes it before it stops the services to reboot, to power off, at a critical temperature too (power(8)), or to start another kernel (its manifest's `shutdown`).
-The traps those need of the firmware are the launcher's own, made before it gave the root lease away, so the machine still reboots and powers off where devmgr has died; only `warmboot` is refused then, since a device might still write to the memory of the next kernel.
+The traps those need of the firmware are the launcher's own, made before it gave the root lease away, so they need nothing of devmgr.
+At a reboot and a power off devmgr is not ended after `quiesce`, whether that was done in time or not: the devices keep their memory until the machine is down.
+`warmboot` is refused where devmgr didn't answer `quiesce`, since a device might still write to the memory of the next kernel.
+
+## When devmgr fails
+
+devmgr's end would free the memory its drivers' devices are using while the devices run, so the machine doesn't outlive it (launcher(8)): at a fault of devmgr, running out of memory among them, the launcher resets the machine while devmgr's domain is still whole.
+devmgr itself never exits: what it can't go on from it logs, `devmgr:` and why, and then faults.
+Its drivers may end and start again as ever.
 
 # FILES
 
@@ -119,10 +127,11 @@ Failures of firmware's ACPI code are warnings, a line each.
 
 # BUGS
 
-A panic stops no device: the machine resets, if it does, with every device as it was, and one with a program of its own that the reset doesn't reach may write on into the next system's memory. So does a reset by the board's watchdog, and a reboot after devmgr has died.
+A panic stops no device: the machine resets, if it does, with every device as it was, and one with a program of its own that the reset doesn't reach may write on into the next system's memory. So does a reset by the board's watchdog, and the one that follows devmgr's own fault.
 A driver that crashes, or that `hosts/ctl` restarts, isn't told to stop its device first.
 A device that can't be reset, a virtio one or a platform device whose reset the firmware's tables don't give, keeps an ended host's memory until its next host is ready: one that never is keeps it until the machine restarts.
 A devicetree is not read, so a machine's devices that only one describes are not found.
 No IOMMU is used: a device with DMA can reach all of memory.
-Where devmgr itself dies, its drivers and their leases end with it, and the memory their devices were given is free for others while the devices, PCI's too, may still write it; it is not restarted.
+Where devmgr fails the whole machine is reset: it is not restarted, and its drivers can't outlive it.
+A platform device whose driver didn't stop it in time, and which has no reset, may still be writing when `quiesce` answers; it is named in the log, and a `warmboot` isn't refused for it.
 A driver that has not answered in 10 seconds has no name in `dev/` until it does, and a service that has already looked for it may have given up.
