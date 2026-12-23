@@ -1,0 +1,10 @@
+# The time service (time(4), D48): sets the machine's clock from a clock
+# driver's (devmgr's dev/rtc0) where there is one, and to the date its ctl
+# is written.
+service time
+describe Clock: sets the system time
+program time
+export
+clock
+mount /mnt/devmgr devmgr
+restart on-failure

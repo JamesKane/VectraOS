@@ -3,8 +3,8 @@
 # In order, each once the last is done: sessions two at a time, each pair open together; each service's files are those its manual page names; the
 # manual, the scripts of /bin and rc's builtins as a session has them; a build pushed to /dev/bin runs in place of the boot image's once its service
 # is restarted; a session dials out through its terminal's /net; `net` restarted under the server comes back, and the server answers after it; programs built here are
-# installed, replaced and hot reloaded (devloop.sh); `vx remote boot` hands the node to
-# this image's kernel and bootfs with another command line, and the new boot's server answers with the node's key and its volume. The guest then
+# installed, replaced and hot reloaded (devloop.sh); the clock is set by hand; `vx remote boot` hands the node to
+# this image's kernel and bootfs with another command line, and the new boot's server answers with the node's key, its volume and the clock as it was set. The guest then
 # reboots, and QEMU must end by itself. Every wait is for something the guest says or answers, under the boot's one limit.
 #   check-cpu.sh ESP-DIR EDK2-DIR CORES VX PLUMBER-ELF
 set -uo pipefail
@@ -118,13 +118,19 @@ echo "ok: net restarted, and the cpu server answers over it"
 
 "$here/devloop.sh" "$vx" "$port" "$work" "$programs" || fail "the developer's loop"
 
+# No driver has a clock here, so ctl sets the machine's alone.
+cpu clock 'echo set 2031-02-30T04:05:06Z >/svc/time/ctl || echo no such day; echo set 2031-02-03T04:05:06Z >/svc/time/ctl && cat /svc/time/status; date'
+has clock 'no such day' && has clock 'set by hand 2031-02-03T04:05:06Z utc 1927857906000000000' && grep -aq '^2031-02-03 04:' "$work/clock.out" || fail "the clock set by hand" "$work/clock.out"
+echo "ok: the clock is set by hand"
+
 cpu keep 'echo kept over a warm boot >/data/kept; cat /data/kept'
 has keep 'kept over a warm boot' || fail "no file written to /data" "$work/keep.out"
 "$vx" remote boot --key "$keys/terminal.key" -k "$node" --kernel "$esp/croi/kernel.elf" --bootfs "$esp/croi/bootfs.img" "127.0.0.1!$port" \
   'athanor.answer=43' </dev/null 2>&1 | tr -d '\r' >"$work/warm.out"
 grep -aq '^vx remote boot: back on cpu ' "$work/warm.out" || fail "vx remote boot didn't come back to a new boot" "$work/warm.out"
-cpu after 'cat /data/kept; reboot'
+cpu after 'cat /data/kept; cat /svc/time/status; date; reboot'
 has after 'kept over a warm boot' || fail "/data didn't keep its file over the warm boot" "$work/after.out"
-echo "ok: vx remote boot hands the node to a new kernel and bootfs, and its volume is kept"
+grep -aq '^found 2031-02-03T04:' "$work/after.out" && grep -aq '^2031-02-03 04:' "$work/after.out" || fail "the clock wasn't kept as it was set over the warm boot" "$work/after.out"
+echo "ok: vx remote boot hands the node to a new kernel and bootfs, and its volume and its clock are kept"
 wait "$boot"; status=$?; boot=""
 exit "$status"

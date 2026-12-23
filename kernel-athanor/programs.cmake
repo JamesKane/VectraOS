@@ -126,7 +126,7 @@ endforeach()
 athanor_variant(net ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_NET_ENTRIES}" ${_net_files})
 
 # The driver variant: devmgr and its drivers, one of which is killed (user/test/swift/DeviceSuite.swift); QEMU's edu device and its driver; an SD card
-# and an eMMC; and a disk in memory.
+# and an eMMC; a disk in memory; and the time service with a clock driver of the test's.
 croi_user_program(${_programs}/devicetest PIE SYS IPC SWIFT ${_suites}/DeviceTest.swift ${_suites}/DeviceSuite.swift ${_suites}/Check.swift)
 croi_user_program(${_programs}/edu PIE SYS IPC SWIFT ${_repo}/drivers/test/edu/Main.swift)
 croi_user_program(${_programs}/sd-test PIE SYS IPC UNMARKED SWIFT ${_repo}/drivers/block/sdhci/tests/native/Main.swift
@@ -135,6 +135,7 @@ croi_user_program(${_programs}/usb-test PIE SYS IPC UNMARKED SWIFT ${_repo}/driv
   ${_repo}/user/test/native/Check.swift ${_repo}/user/test/report/Report.swift)
 croi_user_program(${_programs}/ramdisk PIE SYS IPC SWIFT ${_repo}/services/ramdisk/Main.swift)
 croi_user_program(${_programs}/ramdisktest PIE SYS IPC SWIFT ${_suites}/RamdiskTest.swift ${_suites}/Check.swift)
+croi_user_program(${_programs}/timetest PIE SYS IPC SWIFT ${_suites}/TimeTest.swift ${_suites}/Check.swift ${_repo}/services/time/lib/RTC.swift)
 set(_edu_index ${CMAKE_BINARY_DIR}/athanor-drivers-edu)
 add_custom_command(OUTPUT ${_edu_index}
   COMMAND ${CMAKE_COMMAND} -E cat ${_drivers_index} ${_repo}/drivers/test/edu/driver.manifest > ${_edu_index}
@@ -147,7 +148,9 @@ set(_driver_entries ${ATHANOR_DRIVER_ENTRIES})
 list(FILTER _driver_entries EXCLUDE REGEX "^etc/drivers=")
 list(APPEND _driver_entries etc/drivers=${_edu_index} bin/edu=${_programs}/edu)
 set(_driver_files ${_edu_index} ${_programs}/edu ${_programs}/devicetest ${_manifests}/devicetest)
-foreach(_p sd-test usb-test ramdisk ramdisktest)
+list(APPEND _driver_entries etc/manifests/test-clock.manifest=${_manifests}/test-clock)
+list(APPEND _driver_files ${_manifests}/test-clock)
+foreach(_p sd-test usb-test ramdisk ramdisktest time timetest)
   list(APPEND _driver_entries bin/${_p}=${_programs}/${_p} etc/manifests/${_p}.manifest=${_manifests}/${_p})
   list(APPEND _driver_files ${_programs}/${_p} ${_manifests}/${_p})
 endforeach()
@@ -198,6 +201,7 @@ if(ATHANOR_QEMU)
                    "^sd-test: passed \\([0-9]+ checks\\)$" "^athanor: launcher: sd-test ended with 0$"
                    "^xhci: pci, MSI-X; xHCI " "^usb-test: passed \\([0-9]+ checks\\)$" "^athanor: launcher: usb-test ended with 0$"
                    "^swift: ramdisk passed$" "^athanor: launcher: ramdisktest ended with 0$"
+                   "^swift: time service passed$" "^athanor: launcher: timetest ended with 0$"
                    "^athanor: launcher: hardware: the root lease is devmgr's; the launcher holds [1-9] traps and no lease$"
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
   set_tests_properties(athanor-uefi-boot-driver PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=120")

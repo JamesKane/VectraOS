@@ -21,6 +21,9 @@ list(REMOVE_DUPLICATES _node_entries)
 foreach(_c man lookman sig)
   list(APPEND _node_entries bin/${_c}=${_programs}/commands)
 endforeach()
+# The clock, set through /svc/time/ctl or from a driver's.
+list(APPEND _node_entries bin/time=${_programs}/time etc/manifests/time.manifest=${_s}/time/time.manifest)
+list(APPEND _node_files ${_programs}/time ${_s}/time/time.manifest)
 # drive(1), a user's input from a script, for a session on a desktop.
 list(APPEND _node_entries bin/drive=${_programs}/drive)
 list(APPEND _node_files ${_programs}/drive)

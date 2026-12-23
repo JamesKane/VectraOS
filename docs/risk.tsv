@@ -199,7 +199,7 @@ shell/scripts/	all	-	athanor-uefi-boot,athanor-uefi-boot-power,athanor-uefi-boot
 services/	all	-	athanor-uefi-boot	man
 services/board-test/	all	-	athanor-uefi-boot	-
 services/bootfs/	all	-	athanor-uefi-boot,athanor-uefi-boot-stdio	man
-services/time/	all	RTCTests	athanor-uefi-boot	man
+services/time/	all	RTCTests	athanor-uefi-boot-driver,athanor-uefi-boot-cpu	man
 services/power/	all	PowerTests	athanor-uefi-boot,athanor-uefi-boot-power	man
 shell/drive/	all	DriveTests	athanor-uefi-boot,athanor-uefi-boot-workspaces	man
 services/kbdfs/	all	KbdfsTests,RadharcTests	athanor-uefi-boot,athanor-uefi-boot-encrypt	man

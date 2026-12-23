@@ -83,7 +83,7 @@ let ipc: [Target] = [
   // The power service's policy (services/power, D130): CPPC levels and thermal steps.
   .target(name: "PowerPolicy", path: "services/power/lib", swiftSettings: tier0),
   .testTarget(name: "PowerTests", dependencies: ["PowerPolicy"], path: "services/power/tests"),
-  // The time service's RTC reading (services/time, D48): its registers as UTC.
+  // The time service's dates (services/time, D48).
   .target(name: "RTC", path: "services/time/lib", swiftSettings: tier0),
   .testTarget(name: "RTCTests", dependencies: ["RTC"], path: "services/time/tests"),
   // The fs protocol and its client side (services/fs/lib): FDIO's, and the

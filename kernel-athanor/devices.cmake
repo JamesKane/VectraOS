@@ -38,6 +38,7 @@ foreach(_d xhci ehci)
 endforeach()
 croi_user_program(${_programs}/kbdfs PIE SYS IPC SWIFT ${_repo}/services/kbdfs/Main.swift)
 croi_user_program(${_programs}/power PIE SYS IPC SWIFT ${_repo}/services/power/Main.swift ${_repo}/services/power/CoreClocks.swift ${_repo}/services/power/lib/Power.swift)
+croi_user_program(${_programs}/time PIE SYS IPC SWIFT ${_repo}/services/time/Main.swift ${_repo}/services/time/lib/RTC.swift)
 croi_user_program(${_programs}/mouse PIE SYS IPC SWIFT ${_repo}/services/mouse/Main.swift)
 
 set(_records block/virtio-blk block/nvme block/sdhci input/virtio-input serial/virtio-console net/virtio-net net/rge audio/virtio-snd audio/hda display/virtio-gpu usb/xhci usb/ehci power/scmi clock/sky1-reset clock/sky1-audss)
