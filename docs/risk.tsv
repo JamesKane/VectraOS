@@ -389,6 +389,7 @@ kernel-athanor/tools/check-time.sh	all	-	athanor-uefi-boot-time	-
 kernel-athanor/tools/check-foreign.sh	all	-	athanor-uefi-boot-foreign	-
 kernel-athanor/tools/check-files.sh	all	-	athanor-uefi-boot-files	-
 kernel-athanor/files-test.cmake	all	-	athanor-uefi-boot-files	-
+kernel-athanor/manifests-test/canary-driver	all	-	athanor-uefi-boot-block,athanor-uefi-boot-scratch	-
 kernel-athanor/manifests-test/fstest	all	-	athanor-uefi-boot-files	-
 user/test/swift/FsSuite.swift	all	-	athanor-uefi-boot-files	-
 user/test/swift/FsTest.swift	all	-	athanor-uefi-boot-files	-
@@ -461,6 +462,7 @@ kernel-athanor/user/programs/callbench/	all	-	-	man
 kernel-athanor/user/programs/smpstress/	all	-	athanor-uefi-boot	man
 drivers/net/rge/lib/	all	-	athanor-uefi-boot,athanor-uefi-boot-novirtio	man
 drivers/test/edu/	all	-	athanor-uefi-boot-driver	-
+drivers/test/canary/	all	-	athanor-uefi-boot-block,athanor-uefi-boot-scratch	man
 kernel-athanor/tools/check-driver.sh	all	-	athanor-uefi-boot-driver	-
 user/test/swift/RamdiskTest.swift	all	-	athanor-uefi-boot-driver	-
 user/test/swift/UsbTest.swift	all	-	athanor-uefi-boot-usb	-
