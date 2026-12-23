@@ -40,11 +40,17 @@ struct PlatformTest {
         let drivers = "/devmgr/drivers/" + service
         check(holds(text(drivers + "/status"), "filled yes"), "its device wrote its memory and interrupted")
         check(holds(text(drivers + "/status"), "firmware 20 absent"), "it reads the file its record names, and misses one the image lacks")
+        // Which instance it is, so that a wait for the next sees it.
+        check(holds(text(drivers + "/status"), "instance 1\n"), "it is the first of its hosts")
         guard var ctl = try? Namespace.process?.open(drivers + "/ctl") else { return check(false, "its ctl opens") }
         _ = try? ctl.writeText("crash")
         // Another instance, whose device was reset before it said so.
-        until { holds(text(drivers + "/status"), "filled yes") && holds(line(), " running ") }
+        until { holds(text(drivers + "/status"), "instance 2\n") && holds(line(), " running ") }
         check(!holds(line(), "kept"), "and then nothing of the first's is kept")
+        // Another, that leaves its device's interrupt up: the next host's line has fired before the host has begun, which it must not
+        // take for its own request's.
+        if var again = try? Namespace.process?.open(drivers + "/ctl") { _ = try? again.writeText("crash standing") }
+        until { holds(text(drivers + "/status"), "instance 3\n") && holds(line(), " running ") }
         // Its power, by devmgr's ctl: off ends its host, on starts another.
         guard var manager = try? Namespace.process?.open("/devmgr/ctl") else { return check(false, "devmgr's ctl opens") }
         let power = "/devmgr/power"
