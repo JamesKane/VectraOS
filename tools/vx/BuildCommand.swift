@@ -63,19 +63,29 @@ func testRelease(_ arch: String) -> Bool {
 /// CPUs fills it. An arch's run must take under 5 minutes; a check that
 /// flakes under this load is removed, not retried. Arches still run one
 /// after another.
-func test(_ arch: String) -> Bool {
-  step("\(arch)-test", ["ctest", "--preset", arch, "-j", String(ctestJobs)])
+func test(_ arch: String, boots: Int = ctestJobs) -> Bool {
+  step("\(arch)-test", ["ctest", "--preset", arch, "-j", String(boots)])
 }
 
 /// Boots at once: one for every four of the host's CPUs, at least one.
 let ctestJobs = max(1, Int(sysconf(Int32(_SC_NPROCESSORS_ONLN))) / 4)
 
+/// `-j N` holds every step to N jobs, for a host that others use: Swift's, Ninja's
+/// (through CMake's variable) and the boots at once.
 func ci(_ args: [String]) -> Bool {
-  if let a = args.first { fail("unknown option \(a)") }
-  var ok = step("host-test", ["swift", "test"])
+  var swift = ["swift", "test"], boots = ctestJobs
+  if args.first == "-j" {
+    guard args.count == 2, let n = Int(args[1]), n > 0 else { fail("usage: vx ci [-j JOBS]") }
+    swift += ["-j", String(n)]
+    setenv("CMAKE_BUILD_PARALLEL_LEVEL", String(n), 1)
+    boots = min(ctestJobs, n)
+  } else if let a = args.first {
+    fail("unknown option \(a)")
+  }
+  var ok = step("host-test", swift)
   ok = rcOracleCommand([]) && ok  // rc against 9front's (D70)
   // Every arch builds; an arch whose suite is off by default isn't tested.
-  for arch in allArches { ok = build(arch) && (!testedArches.contains(arch) || test(arch)) && ok }
+  for arch in allArches { ok = build(arch) && (!testedArches.contains(arch) || test(arch, boots: boots)) && ok }
   // And its release, which boots (D209).
   for arch in allArches { ok = buildRelease(arch) && (!testedArches.contains(arch) || testRelease(arch)) && ok }
   for arch in allArches where !testedArches.contains(arch) { say("vx: \(arch)-test skipped: its suite is off") }

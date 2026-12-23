@@ -6,7 +6,7 @@ keys continuous integration check all
 # SYNOPSIS
 
 ```usage
-vx ci
+vx ci [-j JOBS]
 ```
 
 # DESCRIPTION
@@ -15,7 +15,7 @@ vx ci
 
 - the host tests, `swift test`;
 - `vx rc-oracle`, our rc against 9front's;
-- for each of `amd64`, `arm64` and `rv64`, the build and that arch's QEMU tests;
+- for each of `amd64` and `arm64`, the build and that arch's QEMU tests;
 - for each of them again, as much of its release build as `boot-release` boots, and that test (vx-build(1));
 - `vx loc --check`, the size budgets;
 - `vx theme check`, every shipped theme with its variants and knobs (vx-theme(1));
@@ -26,6 +26,7 @@ vx ci
 It runs no bench: a build host's timings say nothing about what ships (vx-bench(1)).
 
 It ends with `vx: ci passed` and exit status 0, or `vx: ci FAILED` and status 1.
+With `-j`, no step runs more than JOBS compilers or boots at once, for a machine that others use.
 The build and test steps are those of vx-build(1), and their logs are in `build/vx/`.
 
 # SEE ALSO
@@ -34,4 +35,4 @@ vx(1), vx-build(1), vx-bench(1), vx-loc(1), vx-man(1), vx-hardware(1), vx-rc-ora
 
 # DIAGNOSTICS
 
-`unknown option <arg>` for any argument.
+`unknown option <arg>` for any other argument; `usage: vx ci [-j JOBS]` for a JOBS that is no number above 0.
