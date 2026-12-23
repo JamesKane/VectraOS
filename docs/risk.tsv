@@ -417,7 +417,7 @@ kernel-athanor/kernel/crucible/host/	all	AthanorCoreTests	-	-
 kernel-athanor/kernel/tests/	all	AthanorCoreTests	-	-
 kernel-athanor/kernel/tests/Model/	all	AthanorModelTests	-	-
 kernel-athanor/lib/memory/	all	AthanorCoreTests	-	-
-kernel-athanor/lib/object/	all	AthanorCoreTests	-	-
+kernel-athanor/lib/object/	all	AthanorCoreTests,AthanorModelTests	-	-
 kernel-athanor/kernel/tests/call-statuses.txt	all	AthanorCoreTests	athanor-uefi-boot	man
 boot/Loader/AthanorProfile.swift	all	-	-	-
 boot/arch/arm64/enter_flat.S	all	-	-	-
