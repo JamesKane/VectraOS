@@ -78,3 +78,80 @@ import Testing
   #expect(isIpReset(index: 19) && isIpReset(index: 23))
   #expect(!isIpReset(index: 9) && !isIpReset(index: 24))
 }
+
+@Test func anEngineIsReadOnlyWhereItsPowerSaysOn() {
+  #expect(leftAlone(power: "on\n") == nil)
+  #expect(leftAlone(power: "on") == nil)
+  #expect(leftAlone(power: "off\n")?.hasPrefix("off: ") == true)
+  for text in ["", "unknown\n", "one\n", "on\noff\n", "ON\n", "on "] {
+    #expect(leftAlone(power: text)?.hasPrefix("power unknown: ") == true, "\(text)")
+  }
+}
+
+/// An engine that reads `scanned`, its registers' buffer taken over at a frame if the configuration was made valid.
+private final class FakeEngine {
+  var scanned = "the old image", register = "the old image"
+  var valid = false, latches = true
+  var status: UInt32 = 0
+  /// Interrupts of other units before the latch's.
+  var others = 0
+  var waits = 0
+
+  func frame() -> Bool {
+    waits += 1
+    if others > 0 {
+      others -= 1
+      status |= 0x10
+      return true
+    }
+    guard valid, latches else { return false }
+    scanned = register
+    valid = false
+    status |= D71.cval0
+    return true
+  }
+
+  func point(at image: String) -> Bool {
+    status &= ~D71.cval0
+    register = image
+    valid = true
+    return confirmLatch(D71.cval0, wait: frame, raw: { self.status }, clear: { s, _ in self.status &= ~s }, expired: { self.waits > 5 }).latched
+  }
+
+  /// A linlon started again: what the engine read as the old memory was let go, or nil if it never was.
+  func startAgain(_ found: Found = .live) -> String? {
+    mayAnswer(startedAgain: true, found, replace: { point(at: "black") }) ? scanned : nil
+  }
+}
+
+@Test func theOldImagesMemoryIsLetGoOnlyOnceTheEngineReadsAnother() {
+  #expect(FakeEngine().startAgain() == "black")
+  // Interrupts of other units are no latch.
+  let busy = FakeEngine()
+  busy.others = 3
+  #expect(busy.startAgain() == "black" && busy.waits == 4)
+  // No latch, said or silent: it is kept.
+  let stuck = FakeEngine()
+  stuck.latches = false
+  #expect(stuck.startAgain() == nil && stuck.scanned == "the old image")
+  let noisy = FakeEngine()
+  noisy.latches = false
+  noisy.others = 100
+  #expect(noisy.startAgain() == nil)
+  // A latch of before isn't this one's.
+  let stale = FakeEngine()
+  stale.latches = false
+  stale.status = D71.cval0
+  #expect(stale.startAgain() == nil)
+  // An engine nobody can tell of keeps it too; one that reads nothing doesn't.
+  #expect(FakeEngine().startAgain(.unknown) == nil)
+  #expect(FakeEngine().startAgain(.dark) != nil && FakeEngine().startAgain(.idle) != nil)
+}
+
+@Test func theFirstLinlonReplacesNothing() {
+  for found in [Found.dark, .idle, .unknown, .live] {
+    var asked = false
+    #expect(mayAnswer(startedAgain: false, found, replace: { asked = true; return false }))
+    #expect(!asked)
+  }
+}

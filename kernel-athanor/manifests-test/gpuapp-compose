@@ -1,8 +1,10 @@
-# compose-test beside a Radharc that composes on a board's Mali GPU, then its firmware halted and a reboot (user/test/swift/GPUApp.swift).
+# compose-test beside a Radharc that composes on a board's Mali GPU, then three minutes of the desktop with gpuwindow's window, then the firmware halted and a reboot (user/test/swift/GPUApp.swift).
 service base-test
 program gpuapp
 arg compose-test
 arg 600
+arg gpuwindow
+arg 240
 mount /dev devmgr/dev
 mount /devmgr devmgr
 launcher

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// What the GPU can reach besides what a list names (Tail.swift): the vertices after a draw's last, which the tiler shades with it, are
-// mapped behind every buffer; and that no memory goes back while work that may use it is still running.
+// What the GPU can reach besides what a list names (Tail.swift): the vertices before a draw's first and after its last that the
+// tiler shades with it are mapped around every buffer; and that no memory goes back while work that may use it is still running.
 
 import GPUCore
 import MaliFakeTransport
@@ -28,7 +28,7 @@ import Testing
 
   /// loinnir-test's incremental renders: 12288 draws of six vertices of 32 bytes, the last of which ends with its buffer, a whole
   /// number of pages. The second buffer lies before the hole a big pass's block left, where nothing else was mapped.
-  @Test(arguments: [true, false]) func theVerticesAfterADrawsLastAreMapped(few: Bool) throws {
+  @Test(arguments: [true, false]) func theVerticesAroundADrawAreMapped(few: Bool) throws {
     let t = FakeTransport()
     let gpu = try device(t, few: few)
     gpu.tilerMaxChunks = 1
@@ -46,11 +46,13 @@ import Testing
       try gpu.run(list, signal: UInt64(n))
       // Six vertices are shaded as eight.
       #expect(t.isMapped(mesh.address + UInt64(192 * (draws - 1)), 8 * 32))
+      // Where the first is vertex 3 of its group, the three before it are shaded too.
+      #expect(t.isMapped(mesh.address - 3 * 32, 3 * 32))
     }
     #expect(gpu.incrementalPasses == 2)
   }
 
-  @Test func everyKindOfRangeHasATailAndGivesItBack() throws {
+  @Test func everyKindOfRangeHasZerosAroundItAndGivesThemBack() throws {
     let t = FakeTransport()
     do {
       let gpu = try device(t)
@@ -61,19 +63,21 @@ import Testing
       let imported = try gpu.importHandle(9, intent: .shared, bytes: 8192)
       let image = try gpu.makeImage(ImageDescriptor(format: .rgba8, width: 1024, height: 1024, usage: .renderTarget | .scanout))
       for m in [big, small, given, read, sparse, imported] {
-        #expect(t.isMapped(m.address, m.size + MaliDevice.tailBytes))
+        let edge = MaliDevice.tailBytes
+        #expect(t.isMapped(m.address, m.size + edge) && t.isMapped(m.address - UInt64(edge), edge))
+        #expect(m == small || !t.isMapped(m.address - 1, 1, writing: true))
         // A slice of a shared buffer is followed by its neighbours; a write past any other range faults.
         #expect(t.isMapped(m.address, m.size, writing: true) && (m == small || !t.isMapped(m.address + UInt64(m.size), 1, writing: true)))
       }
       // No two ranges overlap, tails included.
-      let all = (t.bound.map { ($0.address, $0.address + UInt64($0.buffer.size)) } + t.tails.map { ($0.address, $0.address + UInt64($0.size)) }
+      let all = (t.bound.map { ($0.address, $0.address + UInt64($0.buffer.size)) } + t.readOnly.map { ($0.address, $0.address + UInt64($0.size)) }
         + t.ranges.map { ($0.address, $0.address + UInt64($0.size)) }).sorted { $0.0 < $1.0 }
       for i in 1..<all.count { #expect(all[i - 1].1 <= all[i].0) }
       for m in [big, small, given, read, sparse, imported] { gpu.free(m) }
       gpu.destroy(image)
-      #expect(!t.isMapped(big.address + UInt64(big.size), 1) && !t.isMapped(sparse.address + UInt64(sparse.size), 1))
+      #expect(!t.isMapped(big.address - 1, 1) && !t.isMapped(big.address + UInt64(big.size), 1) && !t.isMapped(sparse.address + UInt64(sparse.size), 1))
     }
-    #expect(t.tails.isEmpty && t.bound.isEmpty && t.created == t.destroyed)
+    #expect(t.readOnly.isEmpty && t.bound.isEmpty && t.created == t.destroyed)
   }
 
   /// Everything a running pass may use is let go of by the program, and other work asks for memory: nothing goes back until the

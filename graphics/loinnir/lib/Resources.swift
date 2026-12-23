@@ -148,6 +148,12 @@ extension Loinnir {
     guard core.limits.features.importHandle, core.limits.features.sampledImages else {
       throw .unsupported("\(core.name)'s driver (\(core.backend)) can't sample another process's image")
     }
+    return try importImage(vmo, format: format, width: width, height: height, stride: stride, usage: .sampled)
+  }
+
+  private func importImage(_ vmo: UInt64, format: TextureFormat, width: Int32, height: Int32, stride: Int32, usage: ImageUsage)
+    throws(LoinnirError) -> Texture
+  {
     guard width > 0, height > 0, stride >= width else {
       throw .unsupported("an image of \(width) by \(height) pixels with rows \(stride) pixels apart")
     }
@@ -157,10 +163,23 @@ extension Loinnir {
       throw .unsupported("an image of \(needed) bytes in a VMO of \(have)")
     }
     let image: GPUImage
-    let d = ImageDescriptor(format: format.core, width: width, height: height, usage: .sampled)
+    let d = ImageDescriptor(format: format.core, width: width, height: height, usage: usage)
     do { image = try core.importHandle(vmo, as: d, rowBytes: rowBytes) } catch { throw LoinnirError(error) }
     reclaim()
-    return try register(image, format: format, sampled: true)
+    return try register(image, format: format, sampled: usage.contains(.sampled))
+  }
+
+  /// A render target over another process's image, as `importTexture` has one to sample: a display's (`DisplayDevice`'s
+  /// `makeImage`), which is shown as it was drawn. No shader reads it, so it has no heap slot, and it can be copied out of.
+  /// `vmo` stays the caller's.
+  public func importTarget(_ vmo: UInt64, format: TextureFormat, width: Int32, height: Int32, stride: Int32) throws(LoinnirError)
+    -> Texture
+  {
+    checkThread()
+    guard core.limits.features.importHandle else {
+      throw .unsupported("\(core.name)'s driver (\(core.backend)) can't draw into another process's image")
+    }
+    return try importImage(vmo, format: format, width: width, height: height, stride: stride, usage: .copySource | .renderTarget)
   }
 
   /// Puts a made image in the table, and in the heap if it is sampled; the image is destroyed if that fails.

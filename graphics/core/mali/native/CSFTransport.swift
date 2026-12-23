@@ -77,9 +77,9 @@ public final class CSFTransport: MaliTransport {
     // The caller keeps its handle: a duplicate is this transport's, and the client makes its own of that.
     let borrowed = Handle(raw: vmo)
     let mine: Handle
-    do { mine = try borrowed.duplicate(.grant | .inspect | .mapRead | .mapWrite) } catch {
+    do throws(Status) { mine = try borrowed.duplicate(.grant | .mapRead | .mapWrite) } catch {
       _ = borrowed.release()
-      throw .invalid("a handle that can't be duplicated")
+      throw .invalid("a memory handle without the right to be given on, read and written (status \(error.rawValue))")
     }
     _ = borrowed.release()
     do throws(CSFClientError) { return CSFBufferHandle(try context.importBuffer(vmo: mine, size: size)) } catch {
@@ -117,11 +117,11 @@ public final class CSFTransport: MaliTransport {
     }
   }
 
-  public func bindTail(vm: UInt32, buffer: any MaliBuffer, size: Int, address: UInt64) throws(GPUError) {
+  public func bindReadOnly(vm: UInt32, buffer: any MaliBuffer, size: Int, address: UInt64) throws(GPUError) {
     do throws(CSFClientError) {
       try context.bind(vm: vm, buffer: handle(buffer).buffer, size: UInt64(size), address: address, flags: 1)
     } catch {
-      throw Self.core(error, "bind of the tail at 0x" + String(address, radix: 16))
+      throw Self.core(error, "read-only bind of \(size) bytes at 0x" + String(address, radix: 16))
     }
   }
 

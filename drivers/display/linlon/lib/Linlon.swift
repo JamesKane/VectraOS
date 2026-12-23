@@ -279,3 +279,46 @@ public func refresh(frames: Int, nanoseconds: Int64) -> UInt32 {
   guard frames > 0, nanoseconds > 0 else { return 0 }
   return UInt32(clamping: (Int64(frames) * 1_000_000_000_000 + nanoseconds / 2) / nanoseconds)
 }
+
+/// Why no register of the engine may be read, by what `/dev/acpi/power` says (devmgr(8)), or nil where it is on: a read
+/// of an engine without power stops the machine, so anything but a plain `on` leaves it alone.
+public func leftAlone(power text: String) -> String? {
+  var word: [UInt8] = []
+  for b in text.utf8 where b != 0x0A { word.append(b) }
+  if word == Array("on".utf8) { return nil }
+  return word == Array("off".utf8)
+    ? "off: its power resource is off, so firmware didn't light it; no register is read"
+    : "power unknown: nothing says that its power resources are on; no register is read"
+}
+
+/// What a probe found of an engine: one without power; one with no mode set, which reads no memory; one of which it
+/// can't be told whether it is scanning out; or the one that is.
+public enum Found: Sendable { case dark, idle, unknown, live }
+
+/// Whether linlon may answer its clients, after which devmgr lets the memory of the linlon before it go (devmgr(8)).
+/// Where there was one, its last image may be what the engine reads: `replace` puts another in its place, and says
+/// whether the engine has latched it. Without that, or where nobody can say what the engine reads, that memory is kept.
+public func mayAnswer(startedAgain: Bool, _ found: Found, replace: () -> Bool) -> Bool {
+  guard startedAgain else { return true }
+  switch found {
+  case .dark, .idle: return true
+  case .unknown: return false
+  case .live: return replace()
+  }
+}
+
+/// Whether the configuration just made valid has latched, by the engine's own word: `cval` in its raw status, looked at after each
+/// interrupt and once more at the deadline. `wait` is until an interrupt, and says whether one came; `clear` is given what was
+/// read, and whether an interrupt is to be acknowledged. `interrupt` is whether the latch's came.
+public func confirmLatch(_ cval: UInt32, wait: () -> Bool, raw: () -> UInt32, clear: (UInt32, Bool) -> Void, expired: () -> Bool)
+  -> (latched: Bool, interrupt: Bool)
+{
+  while true {
+    let fired = wait()
+    let status = raw()
+    clear(status, fired)
+    if status & cval != 0 { return (true, fired) }
+    // At the deadline, however often other units' interrupts fire.
+    if !fired || expired() { return (false, false) }
+  }
+}

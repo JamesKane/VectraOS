@@ -65,11 +65,6 @@ final class OutputImage {
   /// `pixel`) and the driver's id for it, detached then.
   var glass: Mapping?
   var glassAddress: UInt = 0
-  /// The GPU's target last shown, where frames are shown as they are, and whether the one drawn into each had a
-  /// trusted surface in it; and whether the shown one was handed over.
-  var directShown: Int?
-  var directSecure = [false, false]
-  var directHeld = false
   var glassVmo: Handle?
   var glassImages: [UInt32] = []
   /// The output's width in millimetres, from its EDID (0: not known), for its default UI scale (D203).
@@ -79,9 +74,16 @@ final class OutputImage {
   var addresses: [UInt]
   var mapping0: Mapping?, mapping1: Mapping?
   var buffers: Buffers
-  /// The GPU's two targets, attached as they are (the frames drawn into them are shown with nothing copied), and the
-  /// one shown last; empty where the CPU's copies are what is shown.
-  var direct: [UInt32] = []
+
+  /// What a frame handed over left on the glass has been replaced.
+  func cleared(_ client: inout DisplayDeviceIPC.DisplayClient) {
+    for id in glassImages { _ = try? client.detach(image: id) }
+    glassImages = []
+    glass = nil
+    glassAddress = 0
+    glassVmo = nil
+  }
+
   init(id: UInt32, x: Int, width: Int, height: Int, _ first: consuming MadeImage, _ second: consuming MadeImage) {
     self.id = id
     self.x = x
@@ -182,70 +184,59 @@ final class DisplaySink: @unchecked Sendable {
     outputs.count == 1 && outputs[0].x == 0 && outputs[0].width == width && outputs[0].height == height
   }
 
-  /// Attaches the GPU's two targets to the output, so that frames drawn into them are shown with no copy: the driver
-  /// pins each target's pages and reads them as they are. False (nothing attached) if it cannot.
-  func attachDirect(_ gpu: GPURenderer) -> Bool { lock.withLock { attachDirectLocked(gpu) } }
-
-  /// Target `i` of the GPU was drawn with (or without) a trusted surface in it.
-  func directDrawn(_ i: Int, secure: Bool) {
+  /// Has the GPU draw its frames into the output's two images, which are then shown with nothing copied. False, nothing
+  /// changed, where its driver can't draw into them.
+  func drawInto(_ gpu: GPURenderer) -> Bool {
     lock.withLock {
-      guard let o = outputs.first, i >= 0, i < o.directSecure.count else { return }
-      o.directSecure[i] = secure
+      guard canShowDirect(width: gpu.width, height: gpu.height) else { return false }
+      let o = outputs[0]
+      guard let first = o.vmo0?.raw, let second = o.vmo1?.raw else { return false }
+      return gpu.drawInto(first, second, stride: o.stride)
     }
   }
 
-  func attachDirectLocked(_ gpu: GPURenderer) -> Bool {
-    guard gpu.direct, canShowDirect(width: gpu.width, height: gpu.height) else { return false }
-    let o = outputs[0]
-    var ids: [UInt32] = []
-    for i in 0..<2 {
-      guard let vmo = gpu.exportTarget(i),
-        let id = try? client.attach(vmo: vmo, width: UInt32(o.width), height: UInt32(o.height))
-      else {
-        for id in ids { _ = try? client.detach(image: id) }
+  /// The image the GPU's next frame goes into: which of the two, and the driver's id for it.
+  func directBack() -> (index: Int, image: UInt32)? {
+    lock.withLock { outputs.first.map { ($0.buffers.back, $0.images[$0.buffers.back]) } }
+  }
+
+  /// The GPU drew a whole frame into `image`, with (or without) a trusted surface in it. The CPU's copies lack all of it
+  /// until it is shown.
+  func directDrawn(_ image: UInt32, secure: Bool) {
+    lock.withLock {
+      guard let o = outputs.first, o.images[o.buffers.back] == image else { return }
+      o.secure[o.buffers.back] = secure
+      o.buffers.replaced(o.buffers.back)
+    }
+  }
+
+  /// Shows `image`, which the GPU drew: nothing on the CPU touched its pixels, so the driver is told of no damage. False
+  /// where the outputs have other images by now, or the display refuses it.
+  func presentDirect(_ image: UInt32) -> Bool {
+    lock.withLock {
+      guard let o = outputs.first, o.images[o.buffers.back] == image else { return false }
+      let none = DisplayDeviceIPC.Area(x: 0, y: 0, width: 0, height: 0)
+      guard (try? client.present(output: o.id, image: image, damage: [none])) != nil else {
+        failures += 1
         return false
       }
-      ids.append(id)
-    }
-    o.glassImages += o.direct
-    o.direct = ids
-    o.directShown = nil
-    return true
-  }
-
-  /// The GPU's targets are no more (its context was lost): the next frames are the CPU's, or new targets'. The old
-  /// ones leave the driver once the next present has replaced them on the glass.
-  func dropDirect() {
-    lock.withLock {
-      for o in outputs {
-        o.glassImages += o.direct
-        o.direct = []
-        o.directShown = nil
-        o.directHeld = false
-      }
-    }
-  }
-
-  /// Shows target `i` of the GPU as it is: the driver is told of no damage, so it writes nothing back from the CPU's
-  /// caches (nothing on the CPU touched the pixels), and the frame is the GPU's, finished, in memory.
-  func presentDirect(_ i: Int) -> Bool { lock.withLock { presentDirectLocked(i) } }
-
-  func presentDirectLocked(_ i: Int) -> Bool {
-    guard let o = outputs.first, i < o.direct.count else { return false }
-    let none = DisplayDeviceIPC.Area(x: 0, y: 0, width: 0, height: 0)
-    if (try? client.present(output: o.id, image: o.direct[i], damage: [none])) != nil {
       noteLatch(o.id)
-      o.directShown = i
+      _ = o.buffers.draw(DisplayRect(x: 0, y: 0, width: UInt32(o.width), height: UInt32(o.height)))
+      o.buffers.shown()
       o.presented += 1
-      // What a frame handed over left on the glass is replaced now.
-      for id in o.glassImages { _ = try? client.detach(image: id) }
-      o.glassImages = []
-      o.directHeld = false
+      o.cleared(&client)
       flushes += 1
+      dropRetired()
       return true
     }
-    failures += 1
-    return false
+  }
+
+  /// The images before a resize, once the new are shown.
+  func dropRetired() {
+    for o in retired {
+      for i in o.images + o.glassImages { _ = try? client.detach(image: i) }
+    }
+    retired = []
   }
 
   /// Output `output` set to `mode`; no frame is presented meanwhile.
@@ -266,9 +257,6 @@ final class DisplaySink: @unchecked Sendable {
       // Nothing of the old connection is left to detach.
       for o in outputs + retired {
         o.images = [0, 0]
-        o.direct = []
-        o.directShown = nil
-        o.directHeld = false
         o.glassImages = []
       }
       remake = true
@@ -338,11 +326,6 @@ final class DisplaySink: @unchecked Sendable {
 
   func takeFrameLocked(output id: UInt32, secure: Bool, gpu: GPURenderer?) -> Taken {
     guard let o = outputs.first(where: { $0.id == id }) else { return .refused(.invalid) }
-    // Frames shown as they are by the GPU are its targets: handed over from there.
-    if !o.direct.isEmpty {
-      guard let gpu else { return .refused(.invalid) }
-      return takeDirectLocked(o, secure: secure, gpu)
-    }
     guard let front = o.buffers.front, o.presented > 0 else { return .refused(.nothing) }
     // A frame is never made of a trusted surface, nor of an image that holds one.
     guard !secure, !o.secure[front] else { return .refused(.secure) }
@@ -361,7 +344,8 @@ final class DisplaySink: @unchecked Sendable {
     let given: Handle?
     if front == 0 { given = try? o.vmo0?.duplicate(captureRights) }
     else { given = try? o.vmo1?.duplicate(captureRights) }
-    guard let given else {
+    // Where the GPU draws into the images, into the new one too.
+    guard let given, let pages = fresh.memory?.raw, gpu?.replaceImage(front, pages, stride: o.stride) ?? true else {
       _ = try? client.detach(image: image)
       return .refused(.invalid)
     }
@@ -383,30 +367,6 @@ final class DisplaySink: @unchecked Sendable {
     }
     o.buffers.replaced(front)
     o.secure[front] = false
-    return .frame(image: given.release(), width: o.width, height: o.height, stride: o.stride, serial: o.presented)
-  }
-
-  /// The GPU's target the output last showed, handed over as `takeFrameLocked` hands over an image: a new target takes
-  /// its place in the rotation, attached to the display, and the old one's id is detached once the next frame has
-  /// replaced it on the glass.
-  func takeDirectLocked(_ o: OutputImage, secure: Bool, _ gpu: GPURenderer) -> Taken {
-    guard let shown = o.directShown, o.presented > 0 else { return .refused(.nothing) }
-    guard !secure, !o.directSecure[shown] else { return .refused(.secure) }
-    if o.directHeld {
-      guard let again = gpu.exportHeld() else { return .refused(.invalid) }
-      return .frame(image: again.release(), width: o.width, height: o.height, stride: o.stride, serial: o.presented)
-    }
-    var fresh: UInt32?
-    let w = UInt32(o.width), h = UInt32(o.height)
-    let given = gpu.replaceTarget(shown) { (vmo: consuming Handle) -> Bool in
-      fresh = try? client.attach(vmo: vmo, width: w, height: h)
-      return fresh != nil
-    }
-    guard let given, let fresh else { return .refused(.invalid) }
-    o.glassImages.append(o.direct[shown])
-    o.direct[shown] = fresh
-    o.directHeld = true
-    o.directSecure[shown] = false
     return .frame(image: given.release(), width: o.width, height: o.height, stride: o.stride, serial: o.presented)
   }
 
@@ -448,22 +408,13 @@ final class DisplaySink: @unchecked Sendable {
         o.buffers.shown()
         o.presented += 1
         o.secure[back] = secure
-        // What a frame handed over left on the glass is replaced now.
-        for id in o.glassImages { _ = try? client.detach(image: id) }
-        o.glassImages = []
-        o.glass = nil
-        o.glassAddress = 0
-        o.glassVmo = nil
+        o.cleared(&client)
         flushes += 1
       } else {
         failures += 1
       }
     }
-    // The images before a resize, once the new are shown.
-    for o in retired {
-      for i in o.images + o.direct + o.glassImages { _ = try? client.detach(image: i) }
-    }
-    retired = []
+    dropRetired()
   }
 }
 

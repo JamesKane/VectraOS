@@ -337,7 +337,7 @@ final class Answers: @unchecked Sendable {
       if let f = e.function { broker.devices.append((service, f, driver.addressBits)) } else if let d = e.device.acpi { broker.platform.append((service, d, driver)) }
     }
     findings.lock.withLock { findings.kept = { service in broker.kept.withLock { $0.count(service) } } }
-    let firmware = FirmwareFiles(bootfs)
+    let firmware = FirmwareFiles(bootfs), acpiFiles = ACPIFiles(state)
     let launcher: Launcher
     do throws(Status) { launcher = try Launcher(image: bootfs, log: nil, devices: broker) } catch {
       Process.fail("can't make a launcher: \(error.rawValue)")
@@ -371,6 +371,7 @@ final class Answers: @unchecked Sendable {
           }
         }
         firmware.give(service, d, startup)
+        if let path = e.device.acpi?.path { acpiFiles.give(service, path, startup) }
         guard same(d.deviceClass, "input") || same(d.deviceClass, "usb") else { return }
         if let kbin = try? namespace?.connect("/dev/kbin") { startup.mount(kbin, at: "/dev/kbin") }
         if let mousein = try? namespace?.connect("/dev/mousein") { startup.mount(mousein, at: "/dev/mousein") }
