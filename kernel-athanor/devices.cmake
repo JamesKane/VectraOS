@@ -1,6 +1,7 @@
 # The device manager and what it runs (devmgr(8)): its program, the drivers in the system's form (cmake/CroiUser.cmake), the keyboard and mouse
 # services their input goes to, and etc/drivers, every driver.manifest whose program is in the image. Included by both arches' files before the
 # base bootfs, whose entries it adds to: ATHANOR_DEVICE_ENTRIES in any variant with hardware, ATHANOR_DEVICE_FILES for its DEPENDS.
+# (The drivers still without a build here, and how Croi's made them: docs/unported.md.)
 include(${PROJECT_SOURCE_DIR}/cmake/CroiUser.cmake)
 croi_user_floor()
 croi_user_sys()
