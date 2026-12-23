@@ -15,7 +15,6 @@ if(ATHANOR_QEMU)
 endif()
 
 # The crash variant: rc running a script that starts programs which crash (crash-victim(8)) and one that is killed.
-croi_user_program(${_programs}/crash-victim PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/crashd/victim/Main.swift)
 set(_crash_script ${PROJECT_SOURCE_DIR}/user/test/rc/crash.rc)
 set(ATHANOR_CRASH_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
 list(FILTER ATHANOR_CRASH_ENTRIES EXCLUDE REGEX "^etc/manifests/|^etc/rc/|^lib/(fonts|theme)/")

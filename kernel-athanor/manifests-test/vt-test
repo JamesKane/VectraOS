@@ -1,0 +1,8 @@
+# vt's test: terminal's tree at /mnt/wsys, its first window typed into through QEMU's keys to run vt; Radharc's list, to see vt opens no window.
+service vt-test
+program vt-test
+stack 256
+until
+use windows
+grant windows manage
+mount /mnt/wsys terminal

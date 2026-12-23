@@ -183,20 +183,21 @@ if(ATHANOR_QEMU)
   endforeach()
 endif()
 
-# The stdio variant: rc running a script of redirections and pipelines with programs of its own, and FDIO's C names over a tree
-# (system/fdio's fdio-test), over the boot image's files and a directory to write in alone.
+# The stdio variant: rc running a script of redirections and pipelines with programs of its own, FDIO's C names over a tree
+# (system/fdio's fdio-test), and posix_spawn (spawn-test, started by the launcher and by rc), over the boot image's files and a directory to write in alone.
 croi_user_program(${_programs}/rctools PIE SYS IPC SWIFT ${_suites}/RcTools.swift)
 croi_user_program(${_programs}/t-cwd PIE SOURCES ${_repo}/user/test/rc/cwd.c)
 croi_user_program(${_programs}/fdio-test PIE SYS IPC UNMARKED SWIFT ${_repo}/system/fdio/tests/native/Main.swift)
+croi_user_program(${_programs}/spawn-test PIE SYS IPC MODULES FDIO SOURCES ${_repo}/user/tier1/spawn-test.c)
 set(ATHANOR_STDIO_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
 list(FILTER ATHANOR_STDIO_ENTRIES EXCLUDE REGEX "^etc/manifests/|^etc/rc/|^lib/(fonts|theme)/")
-list(APPEND ATHANOR_STDIO_ENTRIES bin/fdio-test=${_programs}/fdio-test bin/t-cwd=${_programs}/t-cwd etc/rc/stdio=${_repo}/user/test/rc/stdio.rc
+list(APPEND ATHANOR_STDIO_ENTRIES bin/fdio-test=${_programs}/fdio-test bin/spawn-test=${_programs}/spawn-test bin/t-cwd=${_programs}/t-cwd etc/rc/stdio=${_repo}/user/test/rc/stdio.rc
      etc/manifests/bootfs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/bootfs)
-foreach(_t cat upper count one yes three turns err code says mkdir rm tree)
+foreach(_t cat upper count one yes three turns err code says mkdir rm tree fault killed sleep in has)
   list(APPEND ATHANOR_STDIO_ENTRIES bin/t-${_t}=${_programs}/rctools)
 endforeach()
-set(_stdio_files ${_programs}/rctools ${_programs}/t-cwd ${_programs}/fdio-test ${_repo}/user/test/rc/stdio.rc)
-foreach(_m t-tree rc-test fdio-test)
+set(_stdio_files ${_programs}/rctools ${_programs}/t-cwd ${_programs}/fdio-test ${_programs}/spawn-test ${_repo}/user/test/rc/stdio.rc)
+foreach(_m t-tree rc-test fdio-test spawn-test)
   list(APPEND ATHANOR_STDIO_ENTRIES etc/manifests/${_m}.manifest=${_manifests}/${_m})
   list(APPEND _stdio_files ${_manifests}/${_m})
 endforeach()
@@ -205,6 +206,7 @@ if(ATHANOR_QEMU)
   add_test(NAME athanor-uefi-boot-stdio
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_STDIO_ESP} ${CROI_EDK2_DIR} 4
                    "^fdio-test: ([0-9]+) of \\1 checks passed$" "^athanor: launcher: fdio-test ended with 0$"
+                   "^spawn-test: passed$" "^athanor: launcher: spawn-test ended with 0$"
                    "^rc-test: ok: a writer whose reader has gone$" "^rc-test: passed$" "^athanor: launcher: rc-test ended with 0$"
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
   set_tests_properties(athanor-uefi-boot-stdio PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")

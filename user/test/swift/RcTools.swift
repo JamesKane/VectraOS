@@ -58,6 +58,14 @@ import TDNative
         case "t-code": td_exit(3)
         case "t-wait": while true { sleep(until: Clock.monotonic() + 3_600_000_000_000) }
         case "t-says": "it says why".withCString { unsafe td_exits($0) }
+        // posix_spawn's (user/tier1/spawn-test.c): one that faults, one killed
+        // (the code the kernel gives a domain it ends), one that goes on, and
+        // whether its directory is DIR and whether it can open PATH.
+        case "t-fault": store8(8, 0)
+        case "t-killed": _ = sys(Call.domainKill, Process.own, 0xdead << 48)
+        case "t-sleep": while true { sleep(until: Clock.monotonic() + 1_000_000_000) }
+        case "t-in": td_exit(args.count > 1 && args[1] == FDIO.currentDirectory ? 0 : 1)
+        case "t-has": if args.count > 1, case .success = FDIO.open(args[1], flags: OpenFlags.readOnly) { td_exit(0) } else { td_exit(1) }
         // Directories made and files removed, from its own directory.
         case "t-mkdir": for a in args.dropFirst() { guard case .success = FDIO.makeDirectory(a) else { td_exit(1) } }
         case "t-rm": for a in args.dropFirst() { guard case .success = FDIO.unlink(a) else { td_exit(1) } }

@@ -1,5 +1,0 @@
-# The plumber: its tree (send, rules, a file for each port) at /mnt/plumb.
-service plumber
-program athanor/plumber
-export
-stack 64

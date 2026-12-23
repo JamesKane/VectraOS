@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// vt-test (boot-vt): vt taking over a terminal window to run a program that
-// wants xterm, which is vt-test itself, as `/boot/bin/vt-test child`.
-// - The driver types `vt /boot/bin/vt-test child` into terminal's first window, through
+// vt-test: vt taking over a terminal window to run a program that
+// wants xterm, which is vt-test itself, as `/bin/vt-test child`.
+// - The driver types `vt /bin/vt-test child` into terminal's first window, through
 //   QEMU's keys; while vt runs, Radharc lists no new window (vt draws in
 //   the window's surface), and the window's text is unchanged; it types
 //   the Up arrow and `q`.
@@ -15,19 +15,28 @@
 //   none of the alternate screen's; then rc has the window back, and
 //   `echo back` works.
 
+import FDIO
 import Node
 import Sys
+import TDFloor
+import TDNative
 import VX
-import VectraOSLibc
 
 /// Keys, as QEMU's sendkey names them.
-func type(_ text: String) {
+func keys(_ text: String) {
   var keys: [String] = []
   for c in text {
     switch c {
     case " ": keys.append("spc")
     case "-": keys.append("minus")
     case "/": keys.append("slash")
+    case "'": keys.append("apostrophe")
+    case "A"..."Z": keys.append("shift-" + String(c).lowercased())
+    case "@": keys.append("shift-2")
+    case "{": keys.append("shift-bracket_left")
+    case "}": keys.append("shift-bracket_right")
+    case ">": keys.append("shift-dot")
+    case ";": keys.append("semicolon")
     case "\n": keys.append("ret")
     default: keys.append(String(c))
     }
@@ -35,10 +44,16 @@ func type(_ text: String) {
   print("qemu: sendkey " + keys.joined(separator: " "))
 }
 
+/// Whether `text` ends in `part` (bytes).
+func ends(_ text: String, _ part: String) -> Bool {
+  let t = Array(text.utf8), p = Array(part.utf8)
+  return p.count <= t.count && t[(t.count - p.count)...].elementsEqual(p)
+}
+
 /// Written to stdout, at once.
 func out(_ s: String) {
   let b = Array(s.utf8)
-  _ = b.withUnsafeBytes { write(1, $0.baseAddress, $0.count) }
+  _ = b.withUnsafeBytes { td_stdout_write($0.baseAddress!, $0.count) && td_stdout_flush() }
 }
 
 /// The screen's size, COLUMNSxLINES, from where the cursor stops past its
@@ -47,7 +62,7 @@ func measure() -> String {
   out("\u{1B}[999;999H\u{1B}[6n")
   var reply: [UInt8] = []
   var b: UInt8 = 0
-  while reply.last != 0x52, withUnsafeMutableBytes(of: &b, { read(0, $0.baseAddress, 1) }) == 1 { reply.append(b) }
+  while reply.last != 0x52, withUnsafeMutableBytes(of: &b, { td_stdin_read($0.baseAddress!, 1) }) == 1 { reply.append(b) }
   let f = String(decoding: reply.drop { $0 != 0x5B }.dropFirst().dropLast(), as: UTF8.self).split(separator: ";")
   return f.count == 2 ? "\(f[1])x\(f[0])" : "?"
 }
@@ -73,7 +88,7 @@ func child() -> Never {
   say("alternate")
   var buffer = [UInt8](repeating: 0, count: 64)
   reading: while true {
-    let n = buffer.withUnsafeMutableBytes { read(0, $0.baseAddress, $0.count) }
+    let n = buffer.withUnsafeMutableBytes { td_stdin_read($0.baseAddress!, $0.count) }
     guard n > 0 else { break }
     for b in buffer[0..<n] {
       if b == 0x72 {
@@ -92,46 +107,63 @@ func child() -> Never {
       if b == 0x71 { break reading }
     }
   }
-  let shown = keys.map { $0 == 0x1B ? "ESC" : $0 < 0x20 ? "^" + String(UnicodeScalar($0 + 0x40)) : String(UnicodeScalar($0)) }
+  let shown = keys.map { $0 == 0x1B ? "ESC" : $0 < 0x20 ? "^" + String(decoding: [$0 + 0x40], as: UTF8.self) : String(decoding: [$0], as: UTF8.self) }
   out("\u{1B}[?1l\u{1B}[?1049l")
   out("keys \(shown.joined(separator: " "))\r\n")
   out("measured \(measured.joined(separator: " "))\r\n")
-  exit(0)
+  Process.exit(code: 0)
 }
 
 @main struct VtTest {
   static func main() {
-    if processArguments().dropFirst().first == "child" { child() }
+    if Startup.current.args.dropFirst().first == "child" { child() }
+    if Startup.current.args.dropFirst().first == "may" {
+      out(Programs.allowed || Startup.current.take(HandleType.bootfs) != nil ? "it may start programs\n" : "it may start none\n")
+      Process.exit(code: 0)
+    }
     guard let ns = processNamespace() else {
       Log.error("vt-test: FAILED: no namespace")
-      exit(1)
+      Process.exit(code: 1)
     }
     let w1 = "/mnt/wsys/wsys/1"
     func text() -> String { ns.readText(w1 + "/text") ?? "" }
+    /// A line typed at the prompt, eight keys at a time, each shown before the next: the keyboard's queue holds only so many, and QEMU
+    /// drops what doesn't fit.
+    func type(_ line: String) {
+      let bytes = Array(line.utf8.dropLast())
+      var at = 0
+      while at < bytes.count {
+        let next = min(at + 8, bytes.count)
+        keys(String(decoding: bytes[at..<next], as: UTF8.self))
+        at = next
+        if !within(60, { ends(text(), "% " + String(decoding: bytes[..<at], as: UTF8.self)) }) { break }
+      }
+      keys("\n")
+    }
     func listed() -> Int { (ns.readText("/svc/windows/list") ?? "").split(separator: "\n").count }
-    check(within(30) { text().hasSuffix("% ") }, "rc prompts in terminal's window")
+    check(within(60) { ends(text(), "% ") }, "rc prompts in terminal's window")
     let windows = listed()
-    type("vt /boot/bin/vt-test child\n")
-    check(within(10) { text().hasSuffix("% vt /boot/bin/vt-test child\n") }, "vt is run")
+    type("vt /bin/vt-test child\n")
+    check(within(60) { ends(text(), "% vt /bin/vt-test child\n") }, "vt is run")
     // The child says in the window's label that it is in its alternate screen, reading keys.
     func labelIs(_ state: String) -> Bool {
       Array((ns.readText(w1 + "/label") ?? "").utf8.filter { $0 != 0x0A }) == Array(("vt-test " + state).utf8)
     }
-    check(within(30) { labelIs("alternate") }, "the child is in its alternate screen")
+    check(within(60) { labelIs("alternate") }, "the child is in its alternate screen")
     check(listed() == windows, "vt opens no window of its own")
-    check(text().hasSuffix("% vt /boot/bin/vt-test child\n"), "the window's text is untouched while vt has it")
+    check(ends(text(), "% vt /bin/vt-test child\n"), "the window's text is untouched while vt has it")
     // The window resized while vt has it: the view takes the new size.
     check(ns.writeText(w1 + "/wctl", "resize -dx 400 -dy 260"), "the window is resized")
     print("qemu: sendkey r")
-    check(within(30) { labelIs("measured") }, "the child measured the resized screen")
+    check(within(60) { labelIs("measured") }, "the child measured the resized screen")
     print("qemu: sendkey up")
-    check(within(30) { labelIs("keys 3") }, "the child took Up's three bytes")
+    check(within(60) { labelIs("keys 3") }, "the child took Up's three bytes")
     print("qemu: sendkey q")
-    check(within(15) { text().hasSuffix("% ") }, "the program ends, and so does vt")
-    let lines = text().split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    check(within(60) { ends(text(), "% ") }, "the program ends, and so does vt")
+    let lines = text().split(separator: "\n", omittingEmptySubsequences: false).map { String($0) }
     func has(_ l: String) -> Bool {
       let ok = lines.contains(l)
-      if !ok { note("vt-test: no line \(l.debugDescription) in \(lines.suffix(10))") }
+      if !ok { note("vt-test: no line \(l)") }
       return ok
     }
     check(has("red plain"), "colours drawn, none of their sequences left")
@@ -142,15 +174,22 @@ func child() -> Never {
     check(has("keys ESC O A q"), "Up as xterm sends it in application cursor mode, and q")
     // Its size as the environment said, then smaller with the window.
     let size = lines.first { $0.hasPrefix("term ") }.map { String($0.split(separator: " ").last ?? "") } ?? ""
-    let measured = lines.first { $0.hasPrefix("measured ") }.map { $0.split(separator: " ").dropFirst().map(String.init) } ?? []
-    note("vt-test: COLUMNSxLINES \(size), measured \(measured)")
+    let measured = lines.first { $0.hasPrefix("measured ") }.map { $0.split(separator: " ").dropFirst().map { String($0) } } ?? []
+    note("vt-test: COLUMNSxLINES \(size), measured \(measured.joined(separator: " "))")
     check(measured.count == 2 && measured[0] == size, "the screen is the size the environment says")
     let dims = measured.map { $0.split(separator: "x").compactMap { Int($0) } }
     check(dims.count == 2 && dims[1].count == 2 && dims[0].count == 2 && dims[1][0] < dims[0][0] && dims[1][1] < dims[0][1],
           "and follows the window when it is resized")
     check(!lines.contains("alternate"), "the alternate screen goes with the program")
     type("echo back\n")
-    check(within(10) { text().hasSuffix("% echo back\nback\n% ") }, "rc has the window back")
-    exit(Int32(finish()))
+    check(within(60) { ends(text(), "% echo back\nback\n% ") }, "rc has the window back")
+    // vt gives a shell the right to start programs: cat, started by rc, says through the window's label what vt's environment is.
+    type("vt rc -c 'cat /env/TERM >/dev/label'\n")
+    check(within(60) { Array((ns.readText(w1 + "/label") ?? "").utf8).starts(with: "xterm-256color".utf8) }, "vt runs a shell, which starts a program")
+    check(within(60) { ends(text(), "/dev/label'\n% ") }, "and the shell's end is vt's")
+    // The right is the boot image's vt's, not the name's: another program bound there has none.
+    type("@{rfork n; bind /bin/vt-test /bin/vt; vt may}\n")
+    check(within(60) { ends(text(), "\nit may start none\n% ") }, "another program at /bin/vt may start none")
+    Process.exit(code: finish())
   }
 }

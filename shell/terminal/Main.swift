@@ -4,10 +4,11 @@
 // stays the compositor and window manager. Each window is a Kit app
 // (TerminalWindow) running rc: terminal serves the window's files (WindowFiles) in
 // its tree at wsys/N, and starts rc in a namespace of its own, terminal's with
-// those files before /dev and an environment group of its own, in a job
-// of its own under its manifest's `programs`. rc, with no descriptors,
-// takes /dev/cons as its terminal. Delete posts `interrupt` to rc's note
-// group; closing the window posts `hangup` and kills the job; when rc
+// those files before /dev and an environment group of its own, in a domain
+// of its own (its manifest's `programs`). rc, with no descriptors,
+// takes /dev/cons as its terminal, and its notes from /dev/cpunote. Delete
+// posts `interrupt` there, which ends what rc is running; closing the window
+// ends rc's domain, and what it started with it; when rc
 // ends, the window goes. wctl's verbs are done on the window's next wake:
 // moves by placing it, sizes, raising and hiding through Radharc's window
 // list (`/svc/windows/windows`), by the window's id there. terminal's own
@@ -16,58 +17,38 @@
 // (TerminalIPC.Surface) is lent to a program in it, vt: its view is embedded
 // over the window's content, sized with it, until the view closes.
 
+import FDIO
 import IPC
 import Kbdfs
 import Kit
 import KitPlatform
+import Loader
 import Node
 import Radharc
-import TerminalWindows
-import Synchronization
 import Sys
+import TerminalWindows
 import VX
-import VectraOSLibc
 
-/// A window's rc: its process and job, held until both are done with.
-final class Programs: @unchecked Sendable {
-  let process: UInt32
-  let job: UInt32
-  let pid: UInt64
-  let namespace: Namespace
+/// A window's rc: its domain, held until both are done with.
+final class RunningShell: @unchecked Sendable {
+  let program: Spawned
 
-  init(process: consuming Handle, job: consuming Handle, pid: UInt64, namespace: Namespace) {
-    self.process = process.release()
-    self.job = job.release()
-    self.pid = pid
-    self.namespace = namespace
-  }
+  init(_ program: Spawned) { self.program = program }
 
-  /// A note to its note group (the job's processes rc started with it).
-  func note(_ text: String) {
-    if var group = try? namespace.open("/proc/\(pid)/notepg") { try? group.writeText(text) }
-  }
-
-  func kill() {
-    let j = Handle(raw: job)
-    try? Sys.kill(j)
-    _ = j.release()
-  }
+  /// Ends it, and with it the programs it started.
+  func kill() { _ = sys(Call.domainKill, program.domain, 0) }
 
   /// Waits for rc to end.
-  func wait() {
-    let p = Handle(raw: process)
-    _ = try? p.wait(for: Signals.terminated)
-    _ = p.release()
-  }
+  func wait() { _ = program.exitCode() }
 
-  deinit { Sys.close(raw: [process, job]) }
+  deinit { _ = sys(Call.capClose, program.domain) }
 }
 
 /// A channel of a window's snarf: the clipboard's text read once, from
 /// its first read on; what is written, committed when it closes.
 final class SnarfChannel: Sendable {
-  let text = Mutex<[UInt8]?>(nil)
-  let written = Mutex<[UInt8]>([])
+  let text = Locked<[UInt8]?>(nil)
+  let written = Locked<[UInt8]>([])
 
   func take(_ max: Int) -> [UInt8] {
     text.withLock { t in
@@ -86,7 +67,7 @@ final class SnarfChannel: Sendable {
 
 /// The windows whose rc ended.
 final class Ended: Sendable {
-  let ids = Mutex<[Int]>([])
+  let ids = Locked<[Int]>([])
 }
 
 /// A window's streams, made after its files (whose `ready` names them).
@@ -94,20 +75,21 @@ final class Streams: @unchecked Sendable {
   var cons: TreeNode?
   var kbd: TreeNode?
   var wctl: TreeNode?
+  var note: TreeNode?
 }
 
-@MainActor final class OpenWindow {
+final class OpenWindow {
   let app: TerminalWindow
   let kit: KitWindow
   let directory: TreeNode
-  var programs: Programs?
+  var shell: RunningShell?
   var place: (x: Int32, y: Int32)
   var visible = true
   /// The keys held, as kbd's messages name them (kbdfs's runes).
   var held: [UInt32] = []
   /// The view the surface is lent to: its token until it is embedded
   /// (raw, 0: none), whether it is, and the size it was last given.
-  var surface: UInt32 = 0
+  var surface: UInt64 = 0
   var lent = false
   var embedded: (width: Int32, height: Int32)?
 
@@ -119,13 +101,13 @@ final class Streams: @unchecked Sendable {
   }
 }
 
-@MainActor final class TerminalService {
+final class TerminalService {
   let session: Session
   let namespace: Namespace
   let tree: NodeTree
   let dispatcher: IPCDispatcher
-  /// The job each window's own is made under (its manifest's `programs`).
-  let parent: UInt32
+  /// The boot image's programs, rc among them.
+  let programs: Programs
   let screen: WctlRect
   let cascade = Cascade()
   var windows: [OpenWindow] = []
@@ -136,13 +118,13 @@ final class Streams: @unchecked Sendable {
   /// Windows whose rc ended, from their waiting threads.
   let ended = Ended()
 
-  init(session: Session, namespace: Namespace, tree: NodeTree, dispatcher: IPCDispatcher, parent: UInt32,
+  init(session: Session, namespace: Namespace, tree: NodeTree, dispatcher: IPCDispatcher, programs: Programs,
        screen: WctlRect) {
     self.session = session
     self.namespace = namespace
     self.tree = tree
     self.dispatcher = dispatcher
-    self.parent = parent
+    self.programs = programs
     self.screen = screen
     top = WindowFiles(id: 0, label: "terminal", wdir: "/", screen: screen, cascade: cascade, changed: session.waker)
     tree.directory("wsys")
@@ -154,15 +136,15 @@ final class Streams: @unchecked Sendable {
       if top.command(text) != nil { throw .invalid }
     })
     session.stayOpen = true
-    session.onWake = { [unowned self] in wake() }
-    session.onClose = { [unowned self] w in if let o = window(w) { delete(o) } }
-    session.onMoved = { [unowned self] w, x, y in
+    session.onWake = { [self] in wake() }
+    session.onClose = { [self] w in if let o = window(w) { delete(o) } }
+    session.onMoved = { [self] w, x, y in
       if let o = window(w) {
         o.place = (x, y)
         report(o)
       }
     }
-    session.afterFrame = { [unowned self] w in
+    session.afterFrame = { [self] w in
       if let o = window(w) {
         report(o)
         embed(o)
@@ -170,8 +152,8 @@ final class Streams: @unchecked Sendable {
       return false
     }
     // The view the surface was lent to closed: the window's text again.
-    session.onViewGone = { [unowned self] w, _ in if let o = window(w) { takeBack(o) } }
-    session.onKey = { [unowned self] w, k, down in
+    session.onViewGone = { [self] w, _ in if let o = window(w) { takeBack(o) } }
+    session.onKey = { [self] w, k, down in
       guard let o = window(w), o.app.files.kbdOpen else { return false }
       kbd(o, k, down)
       return true
@@ -195,6 +177,7 @@ final class Streams: @unchecked Sendable {
                               case .cons: streams.cons
                               case .kbd: streams.kbd
                               case .wctl: streams.wctl
+                              case .note: streams.note
                               }
                               if let node { tree.ready(node) }
                             }, changed: session.waker)
@@ -204,25 +187,25 @@ final class Streams: @unchecked Sendable {
       kit = try session.open(app, width: Int32(rect.width), height: Int32(rect.height),
                              at: (Int32(rect.minX), Int32(rect.minY)))
     } catch {
-      print("terminal: no window: \(error)")
+      print("terminal: no window from Radharc")
       return false
     }
     let dir = "wsys/\(id)"
     let o = OpenWindow(app: app, kit: kit, directory: tree.directory(dir), place: (Int32(rect.minX), Int32(rect.minY)))
     serve(files, at: dir, streams)
-    app.changed = { [unowned self] in session.redraw(kit) }
-    app.interrupt = { [unowned o] in o.programs?.note("interrupt") }
+    app.changed = { [self] in session.redraw(kit) }
+    app.interrupt = { files.post("interrupt") }
     app.clipboard = Clipboard(read: { Snarf.read() }, write: { Snarf.write($0) })
     windows.append(o)
     if hidden { hide(o, true) }
-    guard let programs = start(command, in: directory, serving: o.directory) else {
+    guard let shell = start(command, in: directory, serving: o.directory) else {
       files.write(Array("terminal: can't start rc\n".utf8))
       return true
     }
-    o.programs = programs
+    o.shell = shell
     let ended = ended, waker = session.waker
     _ = try? Thread.spawn {
-      programs.wait()
+      shell.wait()
       ended.ids.withLock { $0.append(id) }
       waker()
     }.release()
@@ -260,6 +243,7 @@ final class Streams: @unchecked Sendable {
       }))
     tree.text(dir + "/wdir", read: { files.wdir }, write: { (text: String) throws(NodeError) in files.setWdir(text) })
     tree.text(dir + "/winid", read: { files.winid })
+    streams.note = tree.stream(dir + "/cpunote", NodeStream(take: { files.readNote($0) }))
     // The clipboard (D112), passed to terminal's own: snarf read only while the
     // window is focused and has had input since, its writes committed
     // when the channel closes; clip is Radharc's, mounted.
@@ -324,33 +308,28 @@ final class Streams: @unchecked Sendable {
 
   /// rc in a namespace of the window's: terminal's, its files before /dev, a
   /// new environment group, started in `directory`.
-  func start(_ command: String, in directory: String, serving files: TreeNode) -> Programs? {
-    do throws(Status) {
-      guard let wns = try? namespace.clone(), let rc = try? namespace.memory("/bin/rc", executable: true) else {
-        return nil
-      }
-      let ends = try Channel.create()
-      try tree.serve(ends.a, at: files)
-      guard (try? wns.mount(ends.b, at: "/dev", .before)) != nil else { return nil }
-      if let group = try? wns.connect("/svc/env/new") { try? wns.mount(group, at: "/env") }
-      var entry = ProgramEntry(image: rc.vmo.raw, offset: 0, length: Int(rc.size), name: "rc")
-      entry.libraries = namespace.libraries
-      let p = Handle(raw: parent)
-      let made = Result { () throws(Status) in try Job.create(parent: p) }
-      _ = p.release()
-      let job = try made.get()
-      let startup = Startup(args: command.isEmpty ? ["rc", "-i"] : ["rc", "-c", command])
-      startup.directory = directory
-      guard (try? startup.mount(wns)) != nil else { return nil }
-      // Its programs start in its own job: interrupts reach all of them.
-      startup.add(try job.duplicate(), info: HandleType.info(HandleType.jobDefault))
-      let process = try Process.create(job: job, name: "rc")
-      let pid = try process.info().koid
-      _ = try Process.start(process, entry: entry, startup)
-      _ = consume rc
-      return Programs(process: process, job: job, pid: pid, namespace: namespace)
+  func start(_ command: String, in directory: String, serving files: TreeNode) -> RunningShell? {
+    guard let wns = try? namespace.clone(), let ends = try? Channel.create() else { return nil }
+    let child: Spawned, rc = Programs.Place.image("bin/rc")
+    do throws(LoadFailure) { child = try programs.load(rc, in: nil, starts: Programs.starts(rc, by: .terminal)) } catch {
+      print("terminal: can't load rc: " + error.message)
+      return nil
+    }
+    let shell = RunningShell(child)
+    do {
+      try tree.serve(ends.b, at: files)
+      try wns.mount(ends.a, at: "/dev", .before)
+      if let group = try? wns.connect("/svc/env/new") { try wns.mount(group, at: "/env") }
+      var block = StartupBuilder()
+      block.args = command.isEmpty ? ["rc", "-i"] : ["rc", "-c", command]
+      block.directory = directory
+      try block.mount(wns, in: child)
+      block.add(HandleType.bootfs, raw: try child.give(programs.image.raw, rights: (Rights.mapRead | Rights.grant).bits))
+      try child.start(block)
+      return shell
     } catch {
-      print("terminal: starting rc: \(error.rawValue)")
+      print("terminal: can't start rc")
+      shell.kill()
       return nil
     }
   }
@@ -421,20 +400,19 @@ final class Streams: @unchecked Sendable {
     if list != nil { body(&list!) }
   }
 
-  /// The window closed: its programs hear `hangup`, then go.
-  func delete(_ o: OpenWindow) {
-    o.programs?.note("hangup")
-    o.programs?.kill()
-    remove(o)
-  }
+  /// The window closed: its programs go.
+  func delete(_ o: OpenWindow) { remove(o) }
 
   func remove(_ o: OpenWindow) {
     guard let i = windows.firstIndex(where: { $0 === o }) else { return }
     windows.remove(at: i)
     if o.surface != 0 { _ = Handle(raw: o.surface) }
     if let raw = o.app.files.takeLent() { _ = Handle(raw: raw) }
-    o.programs?.kill()
+    o.shell?.kill()
     o.app.files.delete()
+    // (What it was given holds the window.)
+    o.app.changed = nil
+    o.app.interrupt = nil
     tree.remove(o.directory)
     session.close(o.kit)
   }
@@ -466,7 +444,7 @@ final class Streams: @unchecked Sendable {
 struct Surface: TerminalIPC.SurfaceHandler {
   let files: WindowFiles
   func lend(view: consuming Handle) throws(TerminalIPC.SurfaceError) {
-    guard (try? view.info()) != nil else { throw .invalid }
+    guard (try? Memory.info(view)) != nil else { throw .invalid }
     let raw = view.release()
     guard files.lend(raw) else {
       _ = Handle(raw: raw)
@@ -481,18 +459,18 @@ extension String {
 }
 
 @main struct TerminalMain {
-  @MainActor static func main() async {
+  static func main() {
     let start = Startup.current
     guard let ns = processNamespace() else { Process.fail("no namespace") }
-    guard let job = start.take(HandleType.info(HandleType.jobDefault)) else {
-      Process.fail("no job to start windows' programs in (its manifest's `programs`)")
+    guard let image = start.take(HandleType.bootfs), let programs = try? Programs(image: image) else {
+      Process.fail("no boot image to start rc from (its manifest's `programs`)")
     }
     guard let export = start.export() else { Process.fail("no export (its manifest's `export`)") }
     let dispatcher: IPCDispatcher
     do throws(Status) { dispatcher = try IPCDispatcher() } catch { Process.fail("can't make a dispatcher") }
     let tree = NodeTree(dispatcher: dispatcher)
     let session: Session
-    do { session = try Session() } catch { Process.fail("no session: \(error)") }
+    do { session = try Session() } catch { Process.fail("no session") }
     session.appName = "terminal"
     // The screen, for wctl's rectangles.
     var size = (width: 1280, height: 800)
@@ -501,11 +479,11 @@ extension String {
       if let s = try? compositor.screen() { size = (Int(s.width), Int(s.height)) }
     }
     let screen = WctlRect(minX: 0, minY: 0, maxX: size.width, maxY: size.height)
-    let terminal = TerminalService(session: session, namespace: ns, tree: tree, dispatcher: dispatcher, parent: job.release(),
+    let terminal = TerminalService(session: session, namespace: ns, tree: tree, dispatcher: dispatcher, programs: programs,
                   screen: screen)
     do throws(Status) {
       try tree.serve(export)
-      _ = try Thread.spawn { try? dispatcher.run() }.release()
+      _ = try Thread.spawn { dispatcher.run() }.release()
     } catch {
       Process.fail("can't serve: \(error.rawValue)")
     }
@@ -513,7 +491,7 @@ extension String {
     else { Process.fail("no first window") }
     terminal.cascade.advance()
     print("terminal: ready")
-    await session.run()
+    session.run()
     _ = terminal
   }
 }
