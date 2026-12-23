@@ -18,10 +18,8 @@ A message goes through a shared-memory channel (SCMI's §5.1.2): its header and 
 The agent has one channel for each way of telling the platform that devmgr gave it:
 
 - `mailbox`: the first of its `_DSD`'s `shmem` ranges, told through the doorbell of the first of its `mboxes`, the CIX mailbox's `DB_ACK` register at `0x80`.
-- `smc`: the `firmware` range a board rule names, told by an SMC call to the function the rule's SMC resource covers; on the CIX Sky1, TF-A's agent, SiP function `0xc2000001` and shared memory at `0x84380000`.
 
 Each channel is asked its base protocol's version and its vendor at the start.
-Power domains go to the `smc` channel where there is one, everything else to the `mailbox`.
 
 devmgr gives the agent's tree to each driver whose device has clocks or SCMI power domains, at `/dev/scmi`; devmgr(8) powers the Sky1's GPU up through it before it starts mali(3), and cuts it the same way.
 
@@ -41,7 +39,7 @@ The tree is served in devmgr(8)'s, at `drivers/scmi-acpi-_SB_.SCMI` on the Sky1,
   A line it can't parse fails the write as invalid; a command the platform refused, or that no channel carries, fails it as an I/O error.
 : `status`
   Read only.
-  A line for each channel, `mailbox: SCMI 2.0, vendor cix` or `smc c2000001: SCMI 2.0, vendor cix`, or the channel and `FAILED:` and why; `no mailbox: …` where devmgr gave none.
+  A line for each channel, `mailbox: SCMI 2.0, vendor cix`, or the channel and `FAILED:` and why; `no mailbox: …` where devmgr gave none.
   Then the last state set for each domain and clock, `power 21 on`, `clock 31 on`, and the rate each clock was set to as read back, or read by `clock <id> rate`, `clock 41 rate 148500000`; each performance domain's level as last set or read, `perf 0 level 1000000`, and its limits as read, `perf 0 limits 72000 1000000`; the last value written to each CPPC register, `cppc 0x659009c 8192 32`, and `cppc writes refused <n>` once one was refused; `commands <n>, failed <n>`; and `last failure: <command>: <why>`, the why `status <n> (<name>)`, `timed out`, `channel error`, `short answer` or `no channel`, or for a refused `cppc` line `not a desired-performance register devmgr listed`, `value too wide` or `in no page the agent was granted`.
 
 # SEE ALSO
@@ -58,4 +56,4 @@ A command carried out and a `cppc` register written are DEBUG (logging(2)); a co
 Only power domains' and clocks' on and off, clocks' rates, and performance domains' levels and limits are sent: no performance level descriptions or notifications, sensors, resets or the platform's own messages (the second mailbox and its notifications aren't read).
 The channels are polled, not interrupted.
 A CPPC register is written only where it is in a range this agent holds: registers in another page that no driver owns aren't reachable through it.
-Firmware's SMC channel exists only by a board rule; nothing in ACPI describes it.
+An agent that takes its messages by an SMC, as the CIX Sky1's TF-A does for power domains, isn't reached: no Trap has the call (ath-lease(2)).

@@ -16,6 +16,8 @@ It works in this order.
 - It finds the PCI functions by walking the configuration space of every allocation of the MCFG table, following bridges to the buses behind them.
   A bus no allocation decodes is never read, by the walk or by ACPI's code: on the Orange Pi 6 Plus such a read never completes.
 - It reads the drivers' match records, `etc/drivers` in bootfs (driver(6)), and matches every PCI function but a bridge, and every present ACPI device, against them.
+- An ACPI device's host is handed a window on each of the device's register ranges, and on those of the devices its `_DSD` links it to, a line on each interrupt, and its Stream if the record says what its DMA reaches.
+  When it ends, the windows and lines go at once; the Stream, with the memory attached to it, goes when devmgr has reset the device or cut its power, or, where it can do neither, when the next host is ready.
   A device with no match is `unbound`; one with two drivers tied at the deciding level is `ambiguous`, and neither runs.
 - It runs each bound function's driver as a service of its own, called `<driver>-<bus>:<device>.<function>` (`rge-61:00.0`), with the manifest `export` and `restart on-failure`, so that a driver that fails is restarted.
   A tree of a driver's that devmgr mounts follows the restarts: while the driver is down its calls fail, and after one they reach the new instance.
@@ -52,6 +54,8 @@ Its tree, `devmgr` in a manifest's `mount`:
 
 : `status`
   A line for each device: its name, its ids, its class, the driver service, its state, `dma` and where its DMA goes, such as `pci-00:03.0 1af4:1042 01.00.00 virtio-blk-00:03.0 running dma passthrough: no IOMMU covers it`.
+  An ACPI device's says what its Stream reaches (driver(6), `dma-window`): `0xd0c00000+0x200000 at 0x40c00000`, the physical memory and where the device has it; `all of memory: own MMU, nothing confines it`; or `none: its record gives no reach`.
+  It ends `, <n> ended hosts' memory kept` while the device may still write what hosts of it that ended had given it.
   The ids are the PCI vendor and device in hexadecimal, or the ACPI hardware id or `-`; the class is the PCI class, subclass and programming interface, or `-`; the driver service is `-` where there is none.
   The state is `unbound`, `ambiguous:` and the drivers tied, `starting`, `running`, `failed`, `refused:` and why, or `not bound: quiesced`; a driver that has ended since it ran says how.
   Once devmgr has started what it can, the last line is `bound <n> unanswered <m>`: the drivers running, and those still to answer.
@@ -65,6 +69,8 @@ Its tree, `devmgr` in a manifest's `mount`:
   ACPI's performance and thermal objects, evaluated at each read (power(8)).
 : `iommus`
   That there is none.
+: `power`
+  A line for each device whose driver's record says `power-up graph` (driver(6)), which devmgr turns on before its host starts: its state, `on` or `failed` and at which step, and its steps.
 : `ctl`
   Takes `quiesce`.
 : `framebuffer/info`, `framebuffer/window`
@@ -88,9 +94,10 @@ Failures of firmware's ACPI code are warnings, a line each.
 
 # BUGS
 
-An ACPI device that a driver claims is `refused`: the kernel grants DMA and interrupts to PCI functions only.
+A device whose power-up needs a power domain that firmware takes only by an SMC, as the CIX Sky1's TF-A does, can't be turned on, and nothing turns a device off again.
+A platform device that has no reset in the firmware's tables keeps an ended host's memory until its next host is ready: one that never is keeps it until the machine restarts.
 A devicetree is not read, so a machine's devices that only one describes are not found.
 No IOMMU is used: a device with DMA can reach all of memory.
-Where devmgr itself dies, its drivers and their leases end with it, but their devices' bus mastering stays on; it is not restarted.
+Where devmgr itself dies, its drivers and their leases end with it, and the memory their devices were given is free for others while the devices, PCI's too, may still write it; it is not restarted.
 A driver that has not answered in 10 seconds has no name in `dev/` until it does, and a service that has already looked for it may have given up.
 A trace's list of processes (trace(8)) does not have the drivers, which are the children of devmgr and not of the launcher.
