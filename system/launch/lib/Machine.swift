@@ -74,7 +74,7 @@ extension Launcher {
       // request that ends in a refusal would have quiesced and committed for nothing.
       let power = try PowerSwitch(self, command)
       log?("\(command): telling the services")
-      announceShutdown()
+      for name in announceShutdown() { log?("\(command): \(name) didn't take its shutdown line") }
       try power.fire(command)
     } catch {
       locked { machineAsked = false }

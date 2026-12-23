@@ -56,7 +56,7 @@ restart on-failure
 Say a build is done, from rc(1) in a service that uses notices:
 
 ```rc
-echo 'title=Build body=''amd64 in 156 s'' lamp=done' >/svc/notices/post
+echo 'title=Build body="amd64 in 156 s" lamp=done' >/svc/notices/post
 ```
 
 Keep ten clips at most, from the next start:

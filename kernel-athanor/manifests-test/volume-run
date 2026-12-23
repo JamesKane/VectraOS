@@ -1,0 +1,8 @@
+# The board's run of the volume (volume-run(8)): the step the command line names, then a restart; nothing without one. It mounts the volume for its own
+# directory, and reads fs's status and the disks'.
+service volume-run
+program volume-run
+use fs optional
+mount /data fs/volume create
+mount /devmgr devmgr
+machine

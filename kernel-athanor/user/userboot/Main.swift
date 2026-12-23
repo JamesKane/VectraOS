@@ -132,20 +132,24 @@ func launch(_ child: Child, extra: UInt64 = 0, args: [String] = ["program"], env
     return 0
 }
 
-/// The `croi.log=` words of the kernel's command line (the Memory `line`, 0 without one), for the launcher's environment: it gives each program its level.
-func levelWords(_ line: UInt64, _ me: UInt64) -> [String] {
+/// The words of the kernel's command line (the Memory `line`, 0 without one) for programs, `NAME.WORD=VALUE`, all but the kernel's own (`athanor.`),
+/// for the launcher's environment: `croi.log=` gives each program its level, and the rest go to the service of that name.
+func programWords(_ line: UInt64, _ me: UInt64) -> [String] {
     guard line != 0 else { return [] }
     let map = sys(Call.vmMap, me, line, 0, 4096, 0, Prot.read)
     guard map.status == 0 else { return [] }
-    let key: StaticString = "croi.log="
+    let kernels: StaticString = "athanor."
     var words: [String] = [], word: [UInt8] = [], at: UInt64 = 0
     while at < 4096 {
         let c = UInt8(truncatingIfNeeded: load8(map.r1 + at))
         at += 1
         if c > 0x20 { word.append(c); continue }                                     // a space, the file's newline or the NUL ends a word
-        var same = word.count >= key.utf8CodeUnitCount, i = 0
-        while same, i < key.utf8CodeUnitCount { if unsafe key.utf8Start[i] != word[i] { same = false }; i += 1 }
-        if same { words.append(String(decoding: word, as: UTF8.self)) }
+        var same = word.count >= kernels.utf8CodeUnitCount, i = 0
+        while same, i < kernels.utf8CodeUnitCount { if unsafe kernels.utf8Start[i] != word[i] { same = false }; i += 1 }
+        // A dot, and an equals sign after it.
+        var dot = false, whole = false
+        for b in word { if b == 0x2E { dot = true } else if b == 0x3D { whole = dot; break } }
+        if whole, !same { words.append(String(decoding: word, as: UTF8.self)) }
         word.removeAll()
         if c == 0 { break }
     }
@@ -289,7 +293,7 @@ func system(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64, sched: UInt
     let lnBoot = sys(Call.capCopy, bootfs, (1 << 8) | rightGrant, lnChild.domain)
     let lnLog = sys(Call.capCopy, systemLog, (1 << 8) | rightGrant, lnChild.domain)
     if lnBoot.status != 0 || lnLog.status != 0 { die(0x9330, domain) }
-    if launch(lnChild, args: ["launcher"], environment: levelWords(commandLine, domain), bootfsHandle: lnBoot.r1, logHandle: lnLog.r1, root: true) != 0 { die(0x9331, domain) }
+    if launch(lnChild, args: ["launcher"], environment: programWords(commandLine, domain), bootfsHandle: lnBoot.r1, logHandle: lnLog.r1, root: true) != 0 { die(0x9331, domain) }
     let lnExit = exitCode(of: lnChild.domain)
     if lnExit != 0 { die(0xb000 + lnExit, domain) }
 }
