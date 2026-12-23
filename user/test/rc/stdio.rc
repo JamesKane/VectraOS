@@ -164,5 +164,14 @@ while(! ~ $#n 3) {
 }
 ~ $#n 3; want 'a while that ends'
 
+x=`{t-fails >[2=1]}
+~ $"x 't-fails: it can''t go on'; want 'a program that fails says why to who ran it'
+x=`{t-fails >[2]/tmp/why}
+y=`{t-cat </tmp/why}
+~ $"x^/^$"y '/t-fails: it can''t go on'; want 'on its standard error'
+t-fails >/tmp/out >[2=1]
+st=$status
+~ $st *'it can''t go on'; want 'and in its status'
+
 if(~ $#failed 0) echo rc-test: passed
 exit $failed

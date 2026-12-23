@@ -726,7 +726,16 @@ func venus_vkAllocateMemory(_ device: VkDevice?, _ pAllocateInfo: UnsafePointer<
       // Host-visible memory comes to us as a blob (§13.2).
       if hostVisible {
         let size = unsafe Int(sized.allocationSize)
-        let blob = try unsafe context.transport.createBlob(id: id, size: size, flags: VenusBlob.mappable)
+        let blob: (resource: UInt32, address: UnsafeMutableRawPointer?)
+        do throws(VenusLost) {
+          unsafe blob = try context.transport.createBlob(id: id, size: size, flags: VenusBlob.mappable)
+        } catch {
+          // The renderer has the memory and we can't reach it: given back, and none left for the application. (A transport that is gone
+          // says so at the next command.)
+          try context.send { e in unsafe Venus.vkFreeMemory(&e, reply: false, device, handle, nil) }
+          unsafe VenusHandle.free(h)
+          return VK_ERROR_OUT_OF_DEVICE_MEMORY
+        }
         memory.resource = unsafe blob.resource
         unsafe memory.address = blob.address
         memory.size = size

@@ -194,7 +194,7 @@ let ipc: [Target] = [
   // interrupts over Croi's objects (drivers/host/croi), as the hosted Sys has them; Device.swift and DMA.swift are
   // the same API over Athanor's, which kernel-athanor/tools/build-user.sh builds.
   .target(name: "DriverHost", dependencies: ["CroiMMIO", "Sys"], path: "drivers/host",
-          exclude: ["tests", "Device.swift", "DMA.swift"],
+          exclude: ["tests", "Device.swift", "DMA.swift", "Notice.swift"],
           swiftSettings: tier0),
   .testTarget(name: "DriverHostTests", dependencies: ["DriverHost", "Sys"], path: "drivers/host/tests"),
   // The devicetree as a bus (drivers/bus/dt, D154): devmgr's devices on a
@@ -324,7 +324,9 @@ let ipc: [Target] = [
   // Athanor's core and the host Crucible (K.5: the core runs unmodified on a host). The image build (kernel-athanor/tools/build-kernel.sh)
   // compiles the same core files with the arm64 Crucible; a core file that reaches for C or an architecture fails here.
   .target(name: "AthanorCore", path: "kernel-athanor", sources: ["kernel/core", "kernel/crucible/host", "lib/memory/src", "lib/object/src", "lib/ring/src/Memory.swift"], swiftSettings: tier0),
-  .testTarget(name: "AthanorCoreTests", dependencies: ["AthanorCore"], path: "kernel-athanor/kernel/tests"),
+  .testTarget(name: "AthanorCoreTests", dependencies: ["AthanorCore"], path: "kernel-athanor/kernel/tests", exclude: ["Model"]),
+  // The core's algorithms whose cores race, run by the model checker: the files the kernel compiles, over a world of the checker's.
+  .testTarget(name: "AthanorModelTests", dependencies: ["AthanorCore", "ModelCheck"], path: "kernel-athanor/kernel/tests/Model", swiftSettings: unchecked),
   // The bus manager's MCFG reader and PCI walk (drivers/devmgr/pci/Ecam.swift, pure code), compiled into its tests.
   .testTarget(name: "AthanorPCITests", path: "drivers/devmgr/pci", sources: ["Ecam.swift", "tests"]),
   // The `csf` capset's server (D173 section 7), over a backend; the driver host compiles Service.swift with its
@@ -539,11 +541,11 @@ let text: [Target] = [
           path: "graphics/vulkan/drivers/hosted", linkerSettings: [.unsafeFlags(["-Xlinker", "-z", "-Xlinker", "nodelete"], .when(platforms: [.linux]))]),  // ELF only
   // The core (D174 section 1, gpucore(2)): what a native GPU driver implements and Loinnir is written on. Tier 0,
   // no graphics API in it; its backends are graphics/core/vulkan and graphics/core/mali.
-  .target(name: "GPUCore", path: "graphics/core", sources: ["Types.swift", "Capability.swift", "Formats.swift", "Images.swift", "PipelineState.swift", "Commands.swift", "Rules.swift", "Device.swift", "Present.swift", "Sparse.swift", "Placed.swift", "Serial.swift"],
+  .target(name: "GPUCore", path: "graphics/core", sources: ["Types.swift", "Capability.swift", "Formats.swift", "Images.swift", "PipelineState.swift", "Commands.swift", "Rules.swift", "Device.swift", "Present.swift", "Sparse.swift", "Placed.swift", "Serial.swift", "Descriptions.swift"],
           swiftSettings: tier0),
   .testTarget(name: "GPUCoreTests", dependencies: ["GPUCore"], path: "graphics/core/tests"),
   // The core over Vulkan (D174 section 5): Loinnir's Vulkan code behind the core, the backend Venus is reached through.
-  .target(name: "GPUCoreVulkan", dependencies: ["GPUCore", "Vulkan"], path: "graphics/core/vulkan", swiftSettings: tier0),
+  .target(name: "GPUCoreVulkan", dependencies: ["GPUCore", "Vulkan"], path: "graphics/core/vulkan", exclude: ["native"], swiftSettings: tier0),
   // Loinnir: the SDK's GPU library, on the core.
   .target(name: "Loinnir", dependencies: ["GPUCore", "GPUCoreVulkan", "Vulkan"], path: "graphics/loinnir", sources: ["lib", "hosted"],
           swiftSettings: tier0),

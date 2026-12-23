@@ -20,7 +20,7 @@ final class UnplacedBuffer: MaliBuffer {
   func store(_ value: UInt64, at offset: Int) {}
   var cpuCached: Bool { false }
   func cleanInvalidate() {}
-  func exportVMO() -> UInt32? { nil }
+  func exportVMO() -> UInt64? { nil }
 }
 
 extension MaliDevice {

@@ -60,13 +60,13 @@ public protocol MaliBuffer: AnyObject {
   func cleanInvalidate()
   /// A new handle to the buffer's VMO, with the rights to be transferred, read and measured, for another process (a
   /// display) to pin and read; nil where it can't be made.
-  func exportVMO() -> UInt32?
+  func exportVMO() -> UInt64?
   /// A new handle to the buffer's VMO that another process may map and duplicate (to import it into its own device).
-  func exportMappableVMO() -> UInt32?
+  func exportMappableVMO() -> UInt64?
 }
 
 extension MaliBuffer {
-  public func exportMappableVMO() -> UInt32? { nil }
+  public func exportMappableVMO() -> UInt64? { nil }
 }
 
 /// A stream to run: the queue of the group, where it is in the GPU's address space, and its bytes.
@@ -93,7 +93,7 @@ public protocol MaliTransport: AnyObject {
   func destroyBuffer(_ buffer: any MaliBuffer)
   /// A buffer over the pages of `vmo`, a handle of another process's VMO that the caller still owns (this takes its own
   /// reference), `size` bytes of it, mapped here as the VMO's owner has it mapped (never cached by the CPU).
-  func importBuffer(vmo: UInt32, size: Int) throws(GPUError) -> any MaliBuffer
+  func importBuffer(vmo: UInt64, size: Int) throws(GPUError) -> any MaliBuffer
   /// Map the whole buffer at `address` of the VM.
   /// `gpuCacheable`: the GPU maps the buffer cacheable (shader atomics and occlusion counts work in its caches).
   func bind(vm: UInt32, buffer: any MaliBuffer, address: UInt64, gpuCacheable: Bool) throws(GPUError)
@@ -122,7 +122,7 @@ public protocol MaliTransport: AnyObject {
   /// Until the sync reaches `value`; false on the timeout.
   func wait(sync: UInt32, value: UInt64, timeoutNanoseconds: UInt64) -> Bool
   /// A new handle to the sync's kernel counter that its holder may read and wait on, not add to; nil where it can't be made.
-  func syncHandle(_ sync: UInt32) -> UInt32?
+  func syncHandle(_ sync: UInt32) -> UInt64?
 
   /// The system's monotonic clock, and a pause on it: what the GPU's timestamps are calibrated against (the timestamp counter
   /// runs at the system timer's frequency, which the driver does not report to its clients).
@@ -157,8 +157,8 @@ extension MaliTransport {
   public func bindDummy(vm: UInt32, address: UInt64, size: Int, gpuCacheable: Bool) throws(GPUError) {
     throw .unsupported("sparse binding")
   }
-  public func importBuffer(vmo: UInt32, size: Int) throws(GPUError) -> any MaliBuffer { throw .unsupported("importing memory") }
-  public func syncHandle(_ sync: UInt32) -> UInt32? { nil }
+  public func importBuffer(vmo: UInt64, size: Int) throws(GPUError) -> any MaliBuffer { throw .unsupported("importing memory") }
+  public func syncHandle(_ sync: UInt32) -> UInt64? { nil }
   public func createTilerHeap(vm: UInt32, chunkBytes: UInt64, maxChunks: UInt32, targetInFlight: UInt32) -> (handle: UInt32, context: UInt64, chunk: UInt64)? { nil }
   public func destroyTilerHeap(_ handle: UInt32) {}
   public func counterTicks() -> UInt64 { 0 }

@@ -18,7 +18,7 @@ import GPUCore
 
 extension MaliDevice {
   /// A new handle to the VMO behind `memory`: for another process to be given, which maps it (or imports it) as it likes.
-  public func exportHandle(_ memory: GPUMemory) -> UInt32? {
+  public func exportHandle(_ memory: GPUMemory) -> UInt64? {
     guard let region = memories[memory.handle] else { return nil }
     return region.buffer.exportMappableVMO()
   }
@@ -26,14 +26,14 @@ extension MaliDevice {
   /// A new handle to a `scanout` image's pages that another process may map and import (`importHandle(_:as:rowBytes:)`), and
   /// its row stride: a window's image (`makePresentImage`), where `exportHandle(_:)` gives the display's, which can't map them.
   /// Its rows are as every linear image's here, `width * 4` bytes rounded up to 64.
-  public func exportWindowHandle(_ image: GPUImage) -> (handle: UInt32, rowBytes: Int)? {
+  public func exportWindowHandle(_ image: GPUImage) -> (handle: UInt64, rowBytes: Int)? {
     guard let r = images[image.handle], r.descriptor.usage.contains(.scanout), r.descriptor.format.bytesPerPixel == 4,
       r.descriptor.mipLevels == 1, r.descriptor.layers == 1, let handle = r.region.buffer.exportMappableVMO()
     else { return nil }
     return (handle, r.rowStride)
   }
 
-  public func importHandle(_ vmo: UInt32, intent: MemoryIntent, bytes: Int) throws(GPUError) -> GPUMemory {
+  public func importHandle(_ vmo: UInt64, intent: MemoryIntent, bytes: Int) throws(GPUError) -> GPUMemory {
     guard bytes > 0 else { throw .invalid("an import of no bytes") }
     reclaim()
     let region = try makeImportedRegion(vmo, bytes: bytes, gpuCacheable: true)
@@ -47,7 +47,7 @@ extension MaliDevice {
   /// texture unit reads zeros from any other), and as the reference does, an import that breaks it is refused, with no copy
   /// to fall back on (R1.4). Its plane descriptors can't follow its texels (the pages are the owner's), so every view of it
   /// has an array of its own.
-  public func importHandle(_ vmo: UInt32, as d: ImageDescriptor, rowBytes: Int) throws(GPUError) -> GPUImage {
+  public func importHandle(_ vmo: UInt64, as d: ImageDescriptor, rowBytes: Int) throws(GPUError) -> GPUImage {
     guard d.dimension == .d2, d.mipLevels == 1, d.layers == 1, d.samples == 1, !d.format.isCompressed, !d.format.isDepthStencil,
       d.format.bytesPerPixel == 4
     else { throw .unsupported("an imported image that isn't one level and layer of four-byte texels") }
@@ -69,7 +69,7 @@ extension MaliDevice {
   /// The pages of `vmo` mapped here and bound in the VM. A window's image is bound write-combining, as its owner's scanout image is:
   /// the texture unit only reads it, so the L2 holding its lines buys nothing, and every process that touches the pages then maps
   /// them alike. Memory is GPU-cacheable, as a client's own is, so shader atomics work in it.
-  func makeImportedRegion(_ vmo: UInt32, bytes: Int, gpuCacheable: Bool) throws(GPUError) -> Region {
+  func makeImportedRegion(_ vmo: UInt64, bytes: Int, gpuCacheable: Bool) throws(GPUError) -> Region {
     let size = (bytes + 4095) & ~4095
     let buffer = try transport.importBuffer(vmo: vmo, size: size)
     let address: UInt64

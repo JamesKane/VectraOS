@@ -43,9 +43,11 @@ public protocol VenusTransport: AnyObject {
   func pause(nanoseconds: UInt64)
   /// A handle to a mappable blob's memory, a VMO, for another process
   /// (VK_FUCHSIA_external_memory, natively); nil where there is none (vtest).
-  func exportVMO(resource: UInt32) -> UInt32?
+  func exportVMO(resource: UInt32) -> UInt64?
   /// Whether `exportVMO` can give anything.
   var canExportVMOs: Bool { get }
+  /// The driver has given the context up, and why (nothing by default).
+  func lost(_ why: String)
   /// How many timelines the context has: 0 is the CPU's, a queue takes one of 1..<timelines.
   var timelines: UInt32 { get }
 }
@@ -53,6 +55,7 @@ public protocol VenusTransport: AnyObject {
 extension VenusTransport {
   /// The GPU class's contexts have 64 (the wire's ring index is a byte, below 64).
   public var timelines: UInt32 { 64 }
+  public func lost(_ why: String) {}
 }
 
 /// The blob flags (§1.5).
@@ -156,6 +159,13 @@ public enum VenusBlob {
   /// Gives a timeline back (its queue is gone and its work done). Under the lock.
   func releaseTimeline(_ t: UInt32) { freeTimelines.append(t) }
 
+  /// The context is lost from here on: said once, with what the renderer last wrote in the ring.
+  func lose(_ why: String) {
+    if lost { return }
+    lost = true
+    transport.lost(why + (ring.map { "; ring status \($0.status), \($0.tail &- $0.head) bytes not run" } ?? ""))
+  }
+
   /// Runs `body` under the transport's lock.
   public func locked<R>(_ body: () throws(VenusLost) -> R) throws(VenusLost) -> R {
     transport.lock()
@@ -187,7 +197,7 @@ public enum VenusBlob {
       do throws(VenusLost) {
         guard ring.wait(try ring.write(e.bytes)) else { throw VenusLost() }
       } catch {
-        lost = true
+        lose("a call got no answer")
         throw error
       }
     } else {
@@ -197,7 +207,7 @@ public enum VenusBlob {
     do throws(VenusError) {
       return try decode(&d)
     } catch {
-      lost = true  // a reply we can't read: we and the renderer disagree
+      lose("a reply can't be read")  // we and the renderer disagree
       throw VenusLost()
     }
   }
@@ -211,7 +221,7 @@ public enum VenusBlob {
         throw VenusLost()
       }
     } catch {
-      lost = true
+      lose("a stream run directly did not end")
       throw error
     }
   }
@@ -237,7 +247,7 @@ public enum VenusBlob {
       Venus.vkWaitRingSeqnoMESA(&e, reply: false, VenusRing.id, UInt64(seqno))
       try transport.submit(e.bytes, timeline: timeline, syncs: syncs)
     } catch {
-      lost = true
+      lose("a stream was not taken")
       throw error
     }
   }
@@ -246,7 +256,7 @@ public enum VenusBlob {
   func flush() throws(VenusLost) {
     if let ring {
       guard ring.wait(ring.tail) else {
-        lost = true
+        lose("the ring did not run dry")
         throw VenusLost()
       }
       return

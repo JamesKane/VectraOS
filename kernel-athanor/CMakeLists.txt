@@ -136,6 +136,7 @@ athanor_variant(fat ${ATHANOR_BOARD_ELF} "${ATHANOR_FAT_ENTRIES}" ${CMAKE_CURREN
 set(ATHANOR_KERNEL_IMAGE ${ATHANOR_BOARD_ELF})
 # The system the installer installs.
 include(${CMAKE_CURRENT_LIST_DIR}/installed.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/plain.cmake)
 # The install variant: the stick's system. Its bootfs holds the installer and, in lib/install, the system to install (the installed variant: its loader,
 # kernel, bootfs and command line); the install itself is run over the cpu link.
 file(WRITE ${CMAKE_BINARY_DIR}/athanor-install-files "loader.efi EFI/vectra/${CROI_EFI_BOOT_NAME}\nkernel.elf croi/kernel.elf\nbootfs.img croi/bootfs.img\ncmdline croi/cmdline\n")
@@ -158,6 +159,7 @@ athanor_variant(slots ${ATHANOR_BOARD_ELF} "${ATHANOR_SLOTS_ENTRIES}" ${CMAKE_CU
 include(${CMAKE_CURRENT_LIST_DIR}/programs.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/names.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/audio.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/gpu.cmake)
 set(ATHANOR_DESKTOP_KERNEL ${ATHANOR_BOARD_ELF})
 include(${CMAKE_CURRENT_LIST_DIR}/desktop-tests.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/run.cmake)
@@ -271,27 +273,27 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: launcher: the first crash record of this boot is on /data$")
   # EN-12: the checks can fail. Without a handoff the kernel says so; this expects that line and must not get it.
   add_test(NAME athanor-uefi-boot-persist
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-persist.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-persist.sh ${ATHANOR_PLAIN_ESP} ${CROI_EDK2_DIR} 4)
   set_tests_properties(athanor-uefi-boot-persist PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=60)
   # disk(1): partitions made, named and deleted beside another system's, over the link, on a disk the host made (vx disk).
   # fs passes over a disk that holds something it doesn't know, and doesn't write it.
   add_test(NAME athanor-uefi-boot-foreign
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-foreign.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX})
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-foreign.sh ${ATHANOR_PLAIN_ESP} ${CROI_EDK2_DIR} 4 ${VX})
   set_tests_properties(athanor-uefi-boot-foreign PROPERTIES ENVIRONMENT "ATHANOR_BOOT_SECONDS=60")
   add_test(NAME athanor-uefi-boot-disk
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-disk.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX})
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-disk.sh ${ATHANOR_PLAIN_ESP} ${CROI_EDK2_DIR} 4 ${VX})
   set_tests_properties(athanor-uefi-boot-disk PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=60)
   add_test(NAME athanor-uefi-boot-fat
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-fat.sh ${ATHANOR_FAT_ESP} ${CROI_EDK2_DIR} 4 ${VX})
   set_tests_properties(athanor-uefi-boot-fat PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=60)
   add_test(NAME athanor-uefi-boot-power
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-power.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX})
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-power.sh ${ATHANOR_PLAIN_ESP} ${CROI_EDK2_DIR} 4 ${VX})
   set_tests_properties(athanor-uefi-boot-power PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=60)
   add_test(NAME athanor-uefi-boot-time
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-time.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX})
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-time.sh ${ATHANOR_PLAIN_ESP} ${CROI_EDK2_DIR} 4 ${VX})
   set_tests_properties(athanor-uefi-boot-time PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=60)
   add_test(NAME athanor-uefi-boot-entry
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-entry.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${CROI_EFI_BOOT_NAME})
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-entry.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${CROI_EFI_BOOT_NAME} ${VX})
   set_tests_properties(athanor-uefi-boot-entry PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=60)
   add_test(NAME athanor-uefi-boot-install
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-install.sh ${ATHANOR_INSTALL_ESP} ${ATHANOR_INSTALLED_ESP} ${CROI_EDK2_DIR} 4 ${VX} ${CROI_EFI_BOOT_NAME})
@@ -301,16 +303,16 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
   add_test(NAME athanor-uefi-boot-warm-link
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-warm.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX} ${ATHANOR_BOARD_ELF} ${ATHANOR_BOOTFS} link)
   add_test(NAME athanor-uefi-boot-trace
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-trace.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX} arm64 ${ATHANOR_BOOTFS})
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-trace.sh ${ATHANOR_PLAIN_ESP} ${CROI_EDK2_DIR} 4 ${VX} arm64 ${ATHANOR_PLAIN_BOOTFS})
   add_test(NAME athanor-uefi-boot-router
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-router.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX} arm64)
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-router.sh ${ATHANOR_PLAIN_ESP} ${CROI_EDK2_DIR} 4 ${VX} arm64)
   add_test(NAME athanor-uefi-boot-import
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-import.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX} arm64)
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-import.sh ${ATHANOR_PLAIN_ESP} ${CROI_EDK2_DIR} 4 ${VX} arm64)
   add_test(NAME athanor-uefi-boot-notes
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-notes.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX} arm64)
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-notes.sh ${ATHANOR_PLAIN_ESP} ${CROI_EDK2_DIR} 4 ${VX} arm64)
   # Node's bulk ring (D103, design 02): ringtest, run through the cpu link, serves a tree on a thread and moves bytes through queue pairs.
   add_test(NAME athanor-uefi-boot-ring
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "^athanor: ringtest: all [0-9]+ checks passed$")
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_PLAIN_ESP} ${CROI_EDK2_DIR} 4 "^athanor: ringtest: all [0-9]+ checks passed$")
   set_tests_properties(athanor-uefi-boot-ring PROPERTIES ENVIRONMENT "ATHANOR_BOOT_SECONDS=180;ATHANOR_VX=${VX};ATHANOR_LINK_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/link-fixture;ATHANOR_LINK_CMD=ringtest")
   add_test(NAME athanor-uefi-boot-stuck
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-stuck.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)

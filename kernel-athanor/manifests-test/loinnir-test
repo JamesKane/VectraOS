@@ -1,0 +1,6 @@
+# Loinnir's draw tests on the GPU devmgr has bound (graphics/loinnir/tests/native): a triangle, a texture and the timeline, then the core's cases.
+service loinnir-test
+program loinnir-test
+stack 1024
+until
+mount /dev devmgr/dev

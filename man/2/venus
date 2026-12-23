@@ -35,7 +35,7 @@ protocol VenusTransport: AnyObject {
   func wait(_ syncs: [(id: UInt32, value: UInt64)], any: Bool,
             timeoutNanoseconds: UInt64) throws(VenusLost) -> Bool
   func pause(nanoseconds: UInt64)
-  func exportVMO(resource: UInt32) -> UInt32?
+  func exportVMO(resource: UInt32) -> UInt64?
   var canExportVMOs: Bool { get }
 }
 ```
@@ -69,7 +69,8 @@ The blob is the host's memory, so for a memory type that is not `HOST_COHERENT` 
 Which memory types a device has is the renderer's: the driver hides none.
 A memory type index past the device's, or an allocation that cannot be rounded to pages, is refused.
 
-Vulkan 1.3 and the extensions the renderer's protocol carries and its device offers are reported: `VK_EXT_custom_border_color`, `VK_EXT_extended_dynamic_state2` and `3`, and, where the transport can export a blob as a VMO, `VK_FUCHSIA_external_memory`, which the driver implements itself.
+Vulkan 1.3 and the extensions the renderer's protocol carries and its device offers are reported: `VK_EXT_custom_border_color`, `VK_EXT_extended_dynamic_state2` and `3`, and, where the transport can export a blob as a VMO (`canExportVMOs`), `VK_FUCHSIA_external_memory`, which the driver implements itself.
+The transport over the GPU class can't: a blob there is a part of the device's memory, given as a Window that ends with it.
 No instance extension or layer is offered.
 The commands, structs and encoders are written by `vkgen --venus` (vkgen(1)) from the registries in `data/venus`; `Wire.swift` is the wire format's reading and writing.
 

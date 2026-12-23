@@ -65,7 +65,7 @@ func structLayoutsMatchKhronos() throws {
   // define, and need Zircon's handle type (zircon/types.h, a stand-in here:
   // a uint32_t, as ours declares it).
   try FileManager.default.createDirectory(atPath: "\(dir)/zircon", withIntermediateDirectories: true)
-  try "#include <stdint.h>\ntypedef uint32_t zx_handle_t;\n".write(toFile: "\(dir)/zircon/types.h", atomically: true,
+  try "#include <stdint.h>\ntypedef uint64_t zx_handle_t;\n".write(toFile: "\(dir)/zircon/types.h", atomically: true,
                                                                    encoding: .utf8)
   try program("#define VK_USE_PLATFORM_FUCHSIA\n#include <vulkan/vulkan.h>")
     .write(toFile: "\(dir)/khronos.c", atomically: true, encoding: .utf8)

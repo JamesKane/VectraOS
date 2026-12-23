@@ -80,7 +80,7 @@ import Sys
   /// or exactly the clear.
   static func triangle(fragment: [UInt8], want: [UInt8], wantAlt: [UInt8], name: String) throws(LoinnirError) {
     let gpu = try Loinnir.headless()
-    note("loinnir-test: on \(gpu.gpu.name) (\(gpu.gpu.backend))")
+    if checks == 0 { Log.info("loinnir-test: on \(gpu.gpu.name) (the core's \(gpu.gpu.backend) backend)") }
     let target = try gpu.texture(.rgba8, width: 64, height: 64, renderTarget: true, sampled: false)
     let pso = try gpu.pipeline(vertex: LoinnirShaders.triangleVert, fragment: fragment, target: .rgba8)
     let verts = try gpu.alloc(.upload, bytes: 3 * 32)
@@ -189,7 +189,7 @@ import Sys
     try cmd.copy(target, to: readback)
     try gpu.wait(try gpu.submit(cmd))
     for (x, y) in [(16, 16), (1, 30)] where pixel(readback, 32, x, y) != [10, 200, 30, 255] {
-      fail("textured: (\(x), \(y)) is \(pixel(readback, 32, x, y))")
+      fail("textured: (\(x), \(y)) is \(hex(pixel(readback, 32, x, y)))")
     }
     note("loinnir-test: a texture sampled from the heap by index")
   }
@@ -250,8 +250,16 @@ import Sys
       note("loinnir-test: skip: core cases: the \(gpu.gpu.backend) backend is judged by its own tests")
       return
     }
-    CoreCases(gpu.gpu.core).runAll()
-    _ = gpu.timelineValue
+    // Each device's Loinnir is kept until the cases are done with it.
+    var held = [gpu]
+    CoreCases(gpu.gpu.core, another: { () throws(GPUError) in
+      do throws(LoinnirError) {
+        let next = try Loinnir.headless()
+        held.append(next)
+        return next.gpu.core
+      } catch { throw .noDevice(describe(error)) }
+    }).runAll()
+    for g in held { _ = g.timelineValue }
   }
 
   static func timeline() throws(LoinnirError) {

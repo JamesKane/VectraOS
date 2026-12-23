@@ -58,6 +58,7 @@ import TDNative
         case "t-code": td_exit(3)
         case "t-wait": while true { sleep(until: Clock.monotonic() + 3_600_000_000_000) }
         case "t-says": "it says why".withCString { unsafe td_exits($0) }
+        case "t-fails": Process.fail("it can't go on")
         // posix_spawn's (user/tier1/spawn-test.c): one that faults, one killed
         // (the code the kernel gives a domain it ends), one that goes on, and
         // whether its directory is DIR and whether it can open PATH.
@@ -96,7 +97,7 @@ import TDNative
             tree.directory("box", allowsCreate: true, maxClientFile: 1 << 20)
             try tree.serve(export)
             dispatcher.run()
-        } catch { Process.fail("t-tree: can't serve") }
-        Process.fail("t-tree: ended")
+        } catch { Process.fail("can't serve") }
+        Process.fail("ended")
     }
 }

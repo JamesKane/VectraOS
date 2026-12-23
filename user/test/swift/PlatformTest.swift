@@ -39,6 +39,7 @@ struct PlatformTest {
         check(holds(line(), " running dma 0x0+0x10000000000"), "it runs, and its reach is its record's")
         let drivers = "/devmgr/drivers/" + service
         check(holds(text(drivers + "/status"), "filled yes"), "its device wrote its memory and interrupted")
+        check(holds(text(drivers + "/status"), "firmware 20 absent"), "it reads the file its record names, and misses one the image lacks")
         guard var ctl = try? Namespace.process?.open(drivers + "/ctl") else { return check(false, "its ctl opens") }
         _ = try? ctl.writeText("crash")
         // Another instance, whose device was reset before it said so.
@@ -57,6 +58,8 @@ struct PlatformTest {
         until { (try? manager.writeText("power \\_SB_.VR00 on")) != nil }
         until { holds(text(power), service + " on ") && holds(line(), " running ") }
         until { holds(text(drivers + "/status"), "filled yes") }
+        // The machine stops with this test's end, and this host never answers.
+        if var ctl = try? Namespace.process?.open(drivers + "/ctl") { check((try? ctl.writeText("hang")) != nil, "it is told to hang") }
         print("swift: platform passed")
     }
 }

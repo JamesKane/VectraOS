@@ -46,27 +46,23 @@ public final class CSFBuffer: @unchecked Sendable {
     self.cpuCached = cpuCached
   }
 
-  /// A new handle to the buffer's VMO for another process to be given (a display's driver, which pins it and reads it as
-  /// it is): it may be transferred, read, mapped and measured, not written. bti_pin asks MAP of the VMO it pins, as
-  /// Zircon's does, so a handle without it can't be pinned.
-  public func exportVMO() -> Handle? { try? vmo.duplicate([.transfer, .read, .map, .getProperty]) }
+  /// A new handle to the buffer's Memory for another process to be given (a display's driver, which attaches it to its device and
+  /// reads it as it is: that takes MAP_READ and MAP_WRITE).
+  public func exportVMO() -> Handle? { try? vmo.duplicate(.grant | .inspect | .mapRead | .mapWrite) }
 
   /// A new handle to the buffer's VMO for another process to map and import (`CSFContext.importBuffer`): it may be transferred,
   /// duplicated, read, written, mapped and measured.
-  public func exportMappableVMO() -> Handle? { try? vmo.duplicate([.transfer, .duplicate, .read, .write, .map, .getProperty]) }
+  public func exportMappableVMO() -> Handle? { try? vmo.duplicate(.grant | .inspect | .mapRead | .mapWrite) }
 
-  /// Writes the cached lines of the whole buffer back and drops them: after the GPU has written it and before the CPU
-  /// reads it, and after the CPU has written memory the GPU will write. A write-combining buffer has none.
-  public func cleanInvalidate() {
-    guard cpuCached else { return }
-    try? VMO.cacheCleanInvalidate(vmo, offset: 0, length: size)
-  }
+  /// What the CPU does around the GPU's work on a buffer it maps cached. Nothing: a program can't clean the CPU's caches here, so
+  /// the driver's buffers are never cached (`createBuffer`).
+  public func cleanInvalidate() {}
 
   public func store<T: FixedWidthInteger>(_ value: T, at offset: Int) { mapping.store(value, at: offset) }
   public func load<T: FixedWidthInteger>(_: T.Type, at offset: Int) -> T { mapping.load(T.self, at: offset) }
   /// The 64-bit words of a stream written from the start, in order.
   public func write(words: [UInt64], at offset: Int) {
-    for (i, w) in words.enumerated() { mapping.store(w, at: offset + i * 8) }
+    for (i, w) in words.enumerated() { store(w, at: offset + i * 8) }
   }
 }
 
@@ -91,7 +87,7 @@ public final class CSFContext: @unchecked Sendable {
   /// each context it opens asked for the privileged priorities; a program that doesn't has low and medium. The driver checks
   /// the handle with the kernel: no claim of ours counts.
   nonisolated(unsafe) public static var priorityRight: (() -> Handle?)? = nil
-  var syncs: [(id: UInt32, counter: UInt32)] = []
+  var syncs: [(id: UInt32, counter: SyncCounter)] = []
 
   /// A context on the first GPU in /dev that offers `csf`. `GPUContext.namespace`
   /// says where /dev is.
@@ -121,10 +117,6 @@ public final class CSFContext: @unchecked Sendable {
       return
     }
     throw .noDevice
-  }
-
-  deinit {
-    for s in syncs { close(raw: s.counter) }
   }
 
   /// Whether some GPU in /dev offers `csf`, without opening a context.
@@ -158,25 +150,22 @@ public final class CSFContext: @unchecked Sendable {
     }
   }
 
-  /// A buffer of at least `size` bytes, mapped here (written by the CPU
-  /// through write-combining memory, and so not cached; with `cpuCached`, cached, for the results the CPU reads, and
-  /// then `CSFBuffer.cleanInvalidate` is the CPU's to call around the GPU's work).
+  /// A buffer of at least `size` bytes, mapped here, and not cached. (`cpuCached` asks for one the CPU reads through its caches,
+  /// which this system hasn't: it is slower to read and otherwise the same.)
   public func createBuffer(size: Int, cpuCached: Bool = false) throws(CSFClientError) -> CSFBuffer {
     try io.withLock { () throws(CSFClientError) in
       let made: GPUCSFIPC.Buffer
-      do throws(IPCError<GPUCSFIPC.GPUError>) { made = try client.createBuffer(size: UInt64(size), flags: cpuCached ? 1 : 0) } catch {
+      do throws(IPCError<GPUCSFIPC.GPUError>) { made = try client.createBuffer(size: UInt64(size), flags: 0) } catch {
         throw CSFClientError.of(error)
       }
       let length = Int(made.size)
       let id = made.id
       let vmo = made.takeVMO()
-      guard let mapping = try? VMO.map(vmo, length: length, writable: true) else {
+      guard let mapping = try? Mapping(shared: vmo, length: UInt64(length)) else {
         try? client.destroyBuffer(id: id)
         throw CSFClientError.failed(0)
       }
-      let buffer = CSFBuffer(id: id, size: length, mapping: mapping, vmo: vmo, cpuCached: cpuCached)
-      // The zeroing's lines are dirty in this CPU's cache: written back and dropped before the GPU stores to the memory.
-      buffer.cleanInvalidate()
+      let buffer = CSFBuffer(id: id, size: length, mapping: mapping, vmo: vmo)
       return buffer
     }
   }
@@ -185,7 +174,7 @@ public final class CSFContext: @unchecked Sendable {
   /// from its start, pinned for the GPU by the driver and mapped here as the VMO's own cache policy has it.
   public func importBuffer(vmo: consuming Handle, size: Int) throws(CSFClientError) -> CSFBuffer {
     var keep: Handle?
-    do { keep = try vmo.duplicate() } catch { throw CSFClientError.failed(0) }
+    do { keep = try vmo.duplicate(.grant | .inspect | .mapRead | .mapWrite) } catch { throw CSFClientError.failed(0) }
     var give: Handle? = vmo
     return try io.withLock { () throws(CSFClientError) in
       let length = (size + 4095) & ~4095
@@ -194,7 +183,7 @@ public final class CSFContext: @unchecked Sendable {
       do throws(IPCError<GPUCSFIPC.GPUError>) { id = try client.importBuffer(vmo: sent, size: UInt64(length)) } catch {
         throw CSFClientError.of(error)
       }
-      guard let mapping = try? VMO.map(mine, length: length, writable: true) else {
+      guard let mapping = try? Mapping(shared: mine, length: UInt64(length)) else {
         try? client.destroyBuffer(id: id)
         throw CSFClientError.failed(0)
       }
@@ -314,12 +303,14 @@ public final class CSFContext: @unchecked Sendable {
   /// A sync: a counter of ours at 0, which the driver raises.
   public func createSync() throws(CSFClientError) -> UInt32 {
     try io.withLock { () throws(CSFClientError) -> UInt32 in
-      guard let counter = try? Counter.create(), let theirs = try? counter.duplicate() else { throw .failed(0) }
+      guard let counter = try? SyncCounter(0), let theirs = counter.handles() else { throw .failed(0) }
       let id: UInt32
-      do throws(IPCError<GPUCSFIPC.GPUError>) { id = try client.addSync(counter: theirs) } catch {
+      do throws(IPCError<GPUCSFIPC.GPUError>) { 
+        id = try client.addSync(page: Handle(raw: theirs.page), signal: Handle(raw: theirs.signal))
+      } catch {
         throw CSFClientError.of(error)
       }
-      syncs.append((id, counter.release()))
+      syncs.append((id, counter))
       return id
     }
   }
@@ -327,50 +318,26 @@ public final class CSFContext: @unchecked Sendable {
   public func destroySync(_ id: UInt32) {
     io.withLock {
       guard let i = syncs.firstIndex(where: { $0.id == id }) else { return }
-      close(raw: syncs.remove(at: i).counter)
+      _ = syncs.remove(at: i)
       try? client.removeSync(id: id)
     }
   }
 
-  func counter(_ id: UInt32) -> UInt32? { io.withLock { syncs.first { $0.id == id }?.counter } }
+  func counter(_ id: UInt32) -> SyncCounter? { io.withLock { syncs.first { $0.id == id }?.counter } }
 
-  /// A new handle to a sync's counter that reads and waits, never adds: for another process to see the sync reach a value
-  /// (a window's acquire counter). The caller owns it.
-  public func syncHandle(_ id: UInt32) -> UInt32? {
-    guard let raw = counter(id) else { return nil }
-    let c = Handle(raw: raw)  // borrowed
-    let d = try? c.duplicate([.basic, .read])
-    _ = c.release()
-    guard let d else { return nil }
-    return d.release()
-  }
+  /// A handle for another process to see the sync reach a value (a window's acquire counter): none here. A counter is a page and a
+  /// Signal, and what asks takes one handle, so a frame is waited for before it is presented.
+  public func syncHandle(_ id: UInt32) -> UInt64? { nil }
 
-  public func readSync(_ id: UInt32) -> UInt64? {
-    guard let raw = counter(id) else { return nil }
-    let c = Handle(raw: raw)  // borrowed
-    let value = try? Counter.read(c)
-    _ = c.release()
-    return value.map { UInt64($0) }
-  }
+  public func readSync(_ id: UInt32) -> UInt64? { counter(id)?.value }
 
   /// Add to a sync's counter ourselves, as a wait of a job's would see it.
-  public func raiseSync(_ id: UInt32, to value: UInt64) {
-    guard let raw = counter(id) else { return }
-    let c = Handle(raw: raw)
-    if let now = try? Counter.read(c), UInt64(now) < value { try? Counter.add(c, Int64(value) - now) }
-    _ = c.release()
-  }
+  public func raiseSync(_ id: UInt32, to value: UInt64) { counter(id)?.raise(to: value) }
 
   /// Until the sync reaches `value`, or the timeout; false on the timeout.
   public func wait(sync id: UInt32, value: UInt64, timeoutNanoseconds: UInt64) -> Bool {
-    guard let raw = counter(id) else { return false }
-    let deadline = timeoutNanoseconds >= UInt64(Int64.max) - UInt64(Clock.monotonic()) ? infiniteDeadline
-      : Clock.monotonic() + Int64(timeoutNanoseconds)
-    let c = Handle(raw: raw)
-    let r = Result { () throws(Status) in try Counter.wait(c, until: Int64(value), deadline: deadline) }
-    _ = c.release()
-    if case .failure = r { return false }
-    return true
+    guard let c = counter(id) else { return false }
+    return SyncCounter.wait([(c, value)], any: false, deadline: deadline(after: timeoutNanoseconds))
   }
 
   /// The jobs, once each wait has reached its value; each signal is raised when the last is done, well

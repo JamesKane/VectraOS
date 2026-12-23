@@ -942,7 +942,7 @@ public final class MaliDevice: GPUDevice, GPUQueue {
 
   /// A scanout image's VMO for a display: rows of `width * 4` bytes, as the display reads them (the layer's stride is its
   /// width times four), where that is a multiple of 64 bytes.
-  public func exportHandle(_ image: GPUImage) -> UInt32? {
+  public func exportHandle(_ image: GPUImage) -> UInt64? {
     guard let r = images[image.handle], r.descriptor.usage.contains(.scanout), r.descriptor.format.bytesPerPixel == 4,
       r.rowStride == Int(r.descriptor.width) * 4
     else { return nil }
@@ -1177,7 +1177,7 @@ public final class MaliDevice: GPUDevice, GPUQueue {
 
   /// The timeline's sync is a kernel counter of the client's that the driver raises to each signalled value: a new handle to
   /// it that reads and waits.
-  public func timelineHandle() -> UInt32? { transport.syncHandle(timeline) }
+  public func timelineHandle() -> UInt64? { transport.syncHandle(timeline) }
 
   public func wait(_ value: UInt64) throws(GPUError) {
     guard value > 0 else { return }

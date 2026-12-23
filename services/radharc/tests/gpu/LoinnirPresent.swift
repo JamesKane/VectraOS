@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // Loinnir's window (compose-test, boot-venus; D174, "Presentation, as designed"): a window of Radharc's whose frames are a
-// ring of GPU images given to it as its own (the SDK's addImage), cleared by the GPU and presented, with no copy by the CPU
-// and no read-back to it. Thirty frames of a changing colour are presented, paced by Radharc's frames, and the pixel Radharc
-// composed for the last is Loinnir's colour, exactly.
+// ring of GPU images given to it as its own (the SDK's addImage), cleared by the GPU and presented. The CPU copies a
+// frame for the window under Venus alone, which is checked. Thirty frames of a changing colour are presented, paced by
+// Radharc's frames, and the pixel Radharc composed for the last is Loinnir's colour, exactly.
 
 import GPUClient
 import GPUCore
@@ -100,8 +100,11 @@ func loinnirPresentCheck(_ ns: Namespace) {
   let gotText = got.map { String(decoding: $0, as: UTF8.self) } ?? "nothing"
   print("compose-test: Radharc composed \(gotText) in Loinnir's window (the frame's colour \(String(decoding: want, as: UTF8.self)))")
   check(matches, "the pixel Radharc composed in Loinnir's window is the last frame's colour, exactly")
-  if matches && counts.presented >= 25 {
-    print("compose-test: ok: Loinnir presented to a window of Radharc's through the present ring, with no CPU copy")
+  // Under Venus the CPU copies each frame for the window; a device that shares its images (Mali) must never.
+  if gpu.gpu.backend.utf8.elementsEqual("mali".utf8) {
+    check(counts.copied == 0, "the CPU copied no frame for the window (\(counts.copied))")
+  } else {
+    check(counts.copied == counts.presented + counts.dropped, "the CPU copied each frame for the window (\(counts.copied))")
   }
   loop.closeWindow(win)
 }

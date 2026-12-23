@@ -64,11 +64,16 @@ enum Domain {
 
     /// Counted sequentially consistent, against the state: thread_create counts the thread in and then reads the state, domain_kill marks
     /// the state and then reads the count, so a thread made while the domain is being killed is seen by one of them (Syscall.threadCreate).
-    static func threadAdded(_ rec: UInt64) { _ = unsafe NativeWorld.fetchAdd(Crucible.pointer(rec + wLive * 8), 1, .seqCst) }
+    static func threadAdded(_ rec: UInt64) { DomainEnd<EndWords>.threadAdded(rec) }
     /// A thread of the domain has ended: `true` if it was the last and the domain is dying (the caller reaps it).
-    static func threadEnded(_ rec: UInt64) -> Bool {
-        let before = unsafe NativeWorld.fetchAdd(Crucible.pointer(rec + wLive * 8), UInt64.max, .seqCst)       // minus one
-        return before == 1 && state(rec) == 1
+    static func threadEnded(_ rec: UInt64) -> Bool { DomainEnd<EndWords>.threadEnded(rec) }
+    /// The record's two words, for DomainEnd.swift.
+    private enum EndWords: DomainEndWorld {
+        static func count(_ rec: UInt64, _ delta: UInt64) -> UInt64 { unsafe NativeWorld.fetchAdd(Crucible.pointer(rec + wLive * 8), delta, .seqCst) }
+        static func threads(_ rec: UInt64) -> UInt64 { Domain.liveThreads(rec) }
+        static func state(_ rec: UInt64) -> UInt64 { Domain.state(rec) }
+        static func exchangeState(_ rec: UInt64, _ v: UInt64) -> UInt64 { unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), v, .seqCst) }
+        static func raiseState(_ rec: UInt64, _ v: UInt64) -> UInt64 { unsafe NativeWorld.fetchMax(Crucible.pointer(rec + wState * 8), v, .seqCst) }
     }
     private static let wRoot: UInt64 = 0, wCount: UInt64 = 1, wLock: UInt64 = 2, wTable: UInt64 = 3, wFirst: UInt64 = 4
 
@@ -106,12 +111,10 @@ enum Domain {
     /// The kill without the reap: `true` if that is now the caller's to do, no thread being left. The killer counts itself in as a thread of
     /// the domain while it works, so no other core reaps the domain under it (nor before a second killer's mark, which would undo the reap's).
     private static func mark(_ rec: UInt64, code: UInt64) -> Bool {
-        threadAdded(rec)
-        if state(rec) == 0, unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 1, .seqCst) == 0 {          // one killer; a domain already dying or reaped stays so
+        DomainEnd<EndWords>.mark(rec) {                                      // one killer; a domain already dying or reaped stays so
             setExitCode(rec, code)
             endThreads(rec)
         }
-        return threadEnded(rec)                                              // none was left, or the last ended meanwhile: the reap is ours
     }
 
     private static func endThreads(_ rec: UInt64) {
@@ -173,8 +176,7 @@ enum Domain {
     private static func claimReap(_ rec: UInt64) -> Bool {
         // Sequentially consistent, a store before a load: `endUnheld` below reads the handle count after it, while the closing of the last handle
         // takes the count down and then reads the state (`Arena.releaseLiving`). Either could otherwise miss the other, and the slot stay for good.
-        // The maximum, one atomic step: a claim that comes late leaves a dead domain dead.
-        unsafe NativeWorld.fetchMax(Crucible.pointer(rec + wState * 8), 2, .seqCst) < 2
+        DomainEnd<EndWords>.claim(rec)
     }
 
     private static func finish(_ rec: UInt64) {
