@@ -207,6 +207,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: hwprobe: edu.s interrupt came as a Line event twice, with its time, and one raised before the ack came after it$"
                    "^athanor: hwprobe: a Stream attached and detached two pages and listed their device addresses$"
                    "^athanor: hwprobe: contiguous memory: 5 aligned pages in one zeroed run, refused what the pool has not, and the run made again once let go$"
+                   "^athanor: hwprobe: contiguous memory: two runs of 8100 pages held at once with one of 5 between, each whole and apart$"
                    "^athanor: hwprobe: STEER moved edu.s wired line from core [0-9]+ to core [0-9]+, where it was then taken$"
                    "^athanor: hwprobe: a Trap asked firmware for its version and was refused a reset and an off$" "^athanor: hwprobe: a resizable Memory was not shrunk while a Stream held its pages, and was after$"
                    "^athanor: hwprobe: edu.s MSI came twice as a message Line.s event, on core [0-9]+, where the kernel steered it$"
@@ -324,7 +325,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-slots.sh ${ATHANOR_SLOTS_ESP} ${CROI_EDK2_DIR} 4 ${VX} ${CROI_EFI_BOOT_NAME})
   set_tests_properties(athanor-uefi-boot-install-slots PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=300)
   # A boot takes about 6 s on a quiet machine; the cap is generous. The control can only fail, so it waits less.
-  set_tests_properties(athanor-uefi-boot PROPERTIES ENVIRONMENT "ATHANOR_BOOT_SECONDS=60;ATHANOR_VX=${VX};ATHANOR_LINK_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/link-fixture;ATHANOR_LINK_CMD=echo athanor-cpu-hi\\; cat /mnt/term/root/hello.txt\\; cat /svc/launcher/crash;ATHANOR_LINK_EXPECT=from-the-terminal;ATHANOR_LINK_ALSO=program=crasher;ATHANOR_LINK_INPUT=echo athanor-interactive-ok;ATHANOR_LINK_EXPECT2=athanor-interactive-ok")
+  set_tests_properties(athanor-uefi-boot PROPERTIES ENVIRONMENT "ATHANOR_MEMORY=8G;ATHANOR_BOOT_SECONDS=60;ATHANOR_VX=${VX};ATHANOR_LINK_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/link-fixture;ATHANOR_LINK_CMD=echo athanor-cpu-hi\\; cat /mnt/term/root/hello.txt\\; cat /svc/launcher/crash;ATHANOR_LINK_EXPECT=from-the-terminal;ATHANOR_LINK_ALSO=program=crasher;ATHANOR_LINK_INPUT=echo athanor-interactive-ok;ATHANOR_LINK_EXPECT2=athanor-interactive-ok")
   # What each call returned this boot, held against the table of what it can return (tools/check-call-statuses.sh).
   set_property(TEST athanor-uefi-boot APPEND PROPERTY ENVIRONMENT "ATHANOR_CALL_STATUSES=${CMAKE_CURRENT_SOURCE_DIR}/kernel/tests/call-statuses.txt")
   # The controls (a check that cannot pass must fail: wrong counts, a file that is not the bootfs, a platform the boot did not take) are replayed against

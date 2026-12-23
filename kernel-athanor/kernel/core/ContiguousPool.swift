@@ -13,7 +13,7 @@
 enum ContiguousPool {
     /// The largest pool: 2^15 frames, 128 MiB. What needs it is a display engine's images (drivers/display/linlon), up to 6 a connection: a 4K one
     /// is a run of 8100 frames, a little under 32 MiB, and two or three are held at once beside the other drivers' runs, less than 8 MiB together.
-    /// A machine gives at most 1/32 of its free RAM, as idle pool frames serve nothing else: 128 MiB of 4 GiB, 16 MiB of a little over 512 MiB.
+    /// A machine gives at most 1/32 of its free RAM, as idle pool frames serve nothing else: 128 MiB of 4 GiB, 64 MiB of a little less, 16 MiB of a little over 512 MiB.
     /// One with less than 64 MiB free has none, and one with no free run as large as its share, aligned to its size, the next power of two down.
     static let maxOrder: UInt64 = 15
     static let ramShare: UInt64 = 32, leastFrames: UInt64 = 512
