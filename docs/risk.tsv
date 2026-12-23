@@ -439,6 +439,7 @@ user/test/rc/crash.rc	all	-	athanor-uefi-boot-crash	-
 user/test/swift/ProgramsSuite.swift	all	-	athanor-uefi-boot-programs	-
 user/test/swift/ProgramsTest.swift	all	-	athanor-uefi-boot-programs	-
 kernel-athanor/tools/check-names.sh	all	-	athanor-uefi-boot-names	-
+kernel-athanor/tools/relay.sh	all	-	athanor-uefi-boot-names	-
 user/test/swift/NamesSuite.swift	all	-	athanor-uefi-boot-names	-
 user/test/swift/NamesTest.swift	all	-	athanor-uefi-boot-names	-
 kernel-athanor/user/programs/ringtest/	all	-	athanor-uefi-boot-ring	man
