@@ -15,12 +15,15 @@ public enum MemoryKind: Sendable {
   case device
   /// GPU-written, CPU-read: results to inspect.
   case readback
+  /// Memory another process may be given (`exportVMO`), which no other kind may.
+  case shared
 
   var core: MemoryIntent {
     switch self {
     case .upload: .upload
     case .device: .device
     case .readback: .readback
+    case .shared: .shared
     }
   }
 }

@@ -792,7 +792,7 @@ extension CoreCases {
   func imports() throws(GPUError) {
     guard f.importHandle else { return skip("import", "the device can't import handles") }
     // Memory: plain stores through the imported address, read through the exporter's pointer.
-    let source = try allocate(.upload, bytes: 4096)
+    let source = try allocate(.shared, bytes: 4096)
     guard let raw = d.exportHandle(source) else { throw .invalid("the device exported no handle for memory") }
     let handle = Handle(raw: raw)
     let imported = try d.importHandle(handle.raw, intent: .upload, bytes: 4096)

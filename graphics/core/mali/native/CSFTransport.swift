@@ -66,6 +66,7 @@ public final class CSFTransport: MaliTransport {
 
   public func destroyVM(_ vm: UInt32) { try? context.destroyVM(vm) }
 
+  public var buffersAreFew: Bool { true }
   public func createBuffer(size: Int, cpuCached: Bool) throws(GPUError) -> any MaliBuffer {
     do throws(CSFClientError) { return CSFBufferHandle(try context.createBuffer(size: size, cpuCached: cpuCached)) } catch {
       throw Self.core(error, "createBuffer")

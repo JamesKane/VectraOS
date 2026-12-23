@@ -65,6 +65,9 @@ public enum MemoryIntent: Sendable {
   case device
   /// GPU-written, CPU-read: results to inspect. Has a CPU pointer.
   case readback
+  /// Memory another process may be given (`exportHandle`), which no other intent's may: with pages of its own, whatever its size. Has a CPU
+  /// pointer, for either side to write.
+  case shared
 }
 
 /// GPU memory: a 64-bit address a shader can follow, and where the intent allows, a CPU pointer to the same

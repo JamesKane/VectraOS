@@ -75,7 +75,7 @@ Any other failure of a call fails the case and the program, and the cases after 
 What a case allocated is freed at its end, its images too, and a line at the run's end says how many buffers were made, the most held at once, and the most mappings the program had at a case's end.
 Each case notes how long it took, and a line says how many passed and were skipped, with the total time.
 
-Last come the checks of the memory the CPUs and the GPU share, where the device can import it: upload, readback and device memory is memory that no mapping caches, and a cached Memory is refused as an import; 16384 words written by the CPU, copied twice by the GPU and read by the CPU, 32 times over in the same memory; and as many copied by one context and read by another through an import. A failure says how many of the wrong words are the round before's, which is what a cache left behind.
+Last come the checks of the memory the CPUs and the GPU share, where the device can import it: `shared` memory is memory that no mapping caches, no other intent's is exported, and a cached Memory is refused as an import; 16384 words written by the CPU, copied twice by the GPU and read by the CPU, 32 times over in the same memory; and as many copied by one context and read by another through an import. A failure says how many of the wrong words are the round before's, which is what a cache left behind.
 
 Under Venus the chunks its blobs are mapped in (virtio-gpu(3)) are checked last, straight through the GPU class: 32 blobs of two contexts take one mapping a context, each holds what its own context wrote, a released blob's address reads nothing of the other context's, and each chunk is unmapped with its last blob.
 

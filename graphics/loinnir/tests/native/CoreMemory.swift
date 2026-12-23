@@ -16,18 +16,21 @@ extension CoreCases {
     attempt("caches across contexts") { () throws(GPUError) in try self.cachesAcrossContexts() }
   }
 
-  /// Each kind of memory the device gives is uncached, and a cached Memory is refused as one to import.
+  /// Memory the device shares is uncached, the other kinds are not shared at all, and a cached Memory is refused as one to import.
   func uncached() throws(GPUError) {
     guard f.importHandle else { return skip("uncached", "the device can't import handles") }
-    var cached = 0
+    let m = try allocate(.shared, bytes: 4096)
+    guard let raw = d.exportHandle(m) else { throw .invalid("the device exported no handle for shared memory") }
+    let handle = Handle(raw: raw)
+    let uncached = (try? Memory.isUncached(handle)) ?? false
+    if !uncached { bad("uncached: shared memory is cached") }
+    // (They may share pages with memory that is nobody else's to see.)
+    var given = 0
     for (intent, name) in [(MemoryIntent.upload, "upload"), (.readback, "readback"), (.device, "device")] {
-      let m = try allocate(intent, bytes: 4096)
-      guard let raw = d.exportHandle(m) else { throw .invalid("the device exported no handle for \(name) memory") }
-      let handle = Handle(raw: raw)
-      if !((try? Memory.isUncached(handle)) ?? false) {
-        cached += 1
-        bad("uncached: \(name) memory is cached")
-      }
+      guard let raw = d.exportHandle(try allocate(intent, bytes: 4096)) else { continue }
+      _ = Handle(raw: raw)
+      given += 1
+      bad("uncached: \(name) memory is given to another process")
     }
     let plain: Handle
     do throws(Status) { plain = try Memory.create(pages: 1, eager: true) } catch { throw .invalid("no page of this program's own") }
@@ -35,7 +38,7 @@ extension CoreCases {
     do throws(GPUError) { d.free(try d.importHandle(plain.raw, intent: .upload, bytes: 4096)) } catch { refused = error != .lost }
     _ = consume plain
     if !refused { bad("uncached: a cached Memory was imported") }
-    if cached == 0 && refused { ok("uncached: upload, readback and device memory is uncached, and a cached Memory is refused as an import") }
+    if uncached && given == 0 && refused { ok("uncached: shared memory is uncached, no other is given away, and a cached Memory is refused as an import") }
   }
 
   /// Word `i` of round `n`: another in each round, whatever the word.
@@ -82,7 +85,7 @@ extension CoreCases {
     let bytes = Self.cacheBytes, count = bytes / 4
     let other = try MaliDevice()
     let from = try allocate(.upload, bytes: bytes)
-    let shared = try allocate(.device, bytes: bytes)
+    let shared = try allocate(.shared, bytes: bytes)
     guard let raw = d.exportHandle(shared) else { throw .invalid("the device exported no handle for memory") }
     let handle = Handle(raw: raw)
     let theirs = try other.importHandle(handle.raw, intent: .device, bytes: bytes)
