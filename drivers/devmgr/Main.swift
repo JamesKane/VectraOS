@@ -454,6 +454,8 @@ final class Answers: @unchecked Sendable {
       if let d = e.device.acpi {
         if !DMACoherence.choose(record: driver, firmware: d.hasCCA ? d.coherent : nil).coherent { manifest += "arg --noncoherent\n" }
         for r in PlatformTables.barRoles(d, firmwareCall: false) { manifest += "arg --bar=\(r.index):\(r.role)\n" }
+        // The SCMI agent writes the CPUs' desired-performance registers for power(8): those `cpus` lists, and no other.
+        if same(driver.deviceClass, "power"), let state { for a in CPPCGrants.arguments(cpus: state.performanceText()) { manifest += "arg \(a)\n" } }
       }
       findings.set(e, "starting")
       do throws(LaunchError) {
