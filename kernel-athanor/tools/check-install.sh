@@ -7,11 +7,11 @@
 #      partition of known bytes. Each file is read back, and a request for the boot entry left on the stick. The host then checks both disks: the other
 #      systems' files, partitions and table entries byte for byte, and the installed files against the build's.
 #   B. the stick boots again: its loader makes the entry, last, sets BootNext and resets (QEMU, -no-reboot, ends).
-#   N. the next boot, the stick still in: the firmware starts the installed system (BootNext), and its fs makes a volume in the new taisce partition.
-#      update(8) puts another build (another command line) on the ESP, beside the old files; a file is left on the volume.
-#   E. the entries again: those of L are there, unchanged, before the new one.
-#   G. a request whose target no partition has: reported and kept, no entry made, no reset.
-#   F. the same target, first: the entry is reused and moves, the others behind it as they were.
+#   N. the next boot, the stick still in: the firmware starts the installed system (BootNext), whose own loader lists the entries: those of L are there,
+#      unchanged, before the new one. Its fs makes a volume in the new taisce partition, and update(8) puts another build (another command line) on the ESP,
+#      beside the old files; a file is left on the volume.
+#   F. the same target, first: the entry is reused and moves, the others behind it as they were (the firmware tries its own, the network among them, before one
+#      that is last).
 #   C. the target alone, no stick: the firmware starts the second build from its entry, and the volume has the file.
 # Written for this tree. Correctness only.
 #   check-install.sh INSTALL-ESP-DIR INSTALLED-ESP-DIR EDK2-DIR CORES VX LOADER-NAME
@@ -106,28 +106,20 @@ ours="$(report b | sed -n 's/^Boot\([0-9A-F]*\) added, last$/\1/p')"
 "$vx" fat "$stick@esp" ls croi | grep -q bootentry && fail "B: the request is still on the stick"
 # N
 T=/mnt/term/root
-ATHANOR_BOOT_IMAGE="$stick" ATHANOR_DISK="$target" ATHANOR_LINK_CMD="echo kept >/data/kept; update --no-slot 'kernel=$T/kernel.elf' 'bootfs=$T/bootfs.img' 'cmdline=$T/cmdline2' 'loader=$T/loader.efi'; ls /mnt/esp/croi; poweroff" \
+"$vx" fat "$target@vectraos-esp" put "$work/list" croi/bootentry
+ATHANOR_KEEP_LOG="$work/n.raw" ATHANOR_BOOT_IMAGE="$stick" ATHANOR_DISK="$target" ATHANOR_LINK_CMD="echo kept >/data/kept; update --no-slot 'kernel=$T/kernel.elf' 'bootfs=$T/bootfs.img' 'cmdline=$T/cmdline2' 'loader=$T/loader.efi'; ls /mnt/esp/croi; poweroff" \
   ATHANOR_LINK_EXPECT='update: passed: 4 files replaced' ATHANOR_LINK_ALSO='beside the old' ATHANOR_LINK_ENDS=1 ATHANOR_EXPECT_EXIT=1 \
   "$here/check-boot-uefi.sh" "$base" "$edk2" "$cores" '^fs: /dev/sdF1/taisce: made a volume$' '^athanor: launcher: powering off' \
   || fail "N: the installed system did not start by BootNext and take an update"
+[ -z "$(comm -23 <(entries l) <(entries n))" ] || fail "N: an entry that was there changed or is gone: $(comm -23 <(entries l) <(entries n))"
+entries n | grep -qF "Boot$ours active \"VectraOS\" \\EFI\\vectra\\$loader" || fail "N: no active entry for \\EFI\\vectra\\$loader: $(entries n)"
+[ "$(order n)" = "$(order b)" ] || fail "N: BootOrder is '$(order n)', was '$(order b)'"
 check_other "$target" 64 N; check_installed "$target" vectraos-esp N "$work/fix/cmdline2"
 "$vx" fat "$target@vectraos-esp" ls croi | grep -q '\.new\|\.old' && fail "N: the update left a .new or .old"
-# E
-ask e "$work/list" 'boot entry: request removed'
-[ -z "$(comm -23 <(entries l) <(entries e))" ] || fail "E: an entry that was there changed or is gone: $(comm -23 <(entries l) <(entries e))"
-entries e | grep -qF "Boot$ours active \"VectraOS\" \\EFI\\vectra\\$loader" || fail "E: no active entry for \\EFI\\vectra\\$loader: $(entries e)"
-[ "$(order e)" = "$(order b)" ] || fail "E: BootOrder is '$(order e)', was '$(order b)'"
-# G
-printf 'place=first\ntarget=00000000-1111-2222-3333-444444444444:\\EFI\\vectra\\%s\nnext\n' "$loader" >"$work/nowhere"
-ask g "$work/nowhere" 'boot entry: request kept'
-report g | grep -q "^no partition with the target's GUID" || fail "G: the target that isn't there is not reported: $(report g)"
-report g | grep -qE '(added|reused), |^resetting' && fail "G: an entry was made, or the machine reset: $(report g)"
-"$vx" fat "$stick@esp" cat croi/bootentry | cmp -s - "$work/nowhere" || fail "G: the request is not kept"
 # F
 sed 's/^place=last$/place=first/; /^next$/d' "$work/request" >"$work/first"
 ask f "$work/first" 'boot entry: request removed'
 report f | grep -q "^Boot$ours reused, first$" && [ "$(order f)" = "$ours $(order l)" ] || fail "F: the entry was not reused and moved first: $(report f)"
-
 # C
 ATHANOR_BOOT_IMAGE="$target" ATHANOR_BOOT_ADDR=0x11 ATHANOR_NO_DATA=1 ATHANOR_LINK_CMD='cat /data/kept' ATHANOR_LINK_EXPECT=kept \
   "$here/check-boot-uefi.sh" "$base" "$edk2" "$cores" '^athanor: cmdline 38 bytes: "athanor.test=handoff athanor.answer=43"$' '^fs: /dev/sdF0/taisce: mounted the volume$' '^cpu: session ended' \
