@@ -1048,6 +1048,12 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   4. **Radharc asks for an encrypted volume's passphrase** on a desktop; the screen counts as locked until then.
   5. **Trap function 5, SET_UTC**, for a service whose manifest says `clock`.
 
+- 2026-12-23, 05:04: **the board's GPU computes under Athanor.** On the Orange Pi 6 Plus, with the owner there (athanor-desktop 0c4b3f25): the Mali-G720 powered up, its firmware
+  booted (interface 3.13.0, 28 ms, ping answered), an empty job and a stream done, and a compute job whose 64 words read back right; then the MCU halted, disabled
+  and the GPU reset before the machine rebooted. The run before it had only read what the GPU is (10 cores, GPU_ID 0xc8700008).
+  - gl-test passes its 10 checks through Venus (EGL and GLES on full Swift, arm64). compose-test's GPU frame differs from the CPU's in 2 pixels of 2073600.
+  - Next on the board: Loinnir's drawing tests, then Radharc composing on the Mali.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
