@@ -650,10 +650,10 @@ enum Domain {
 
     // MARK: faults
 
-    /// What a touch came to: the page is there now (`filled`); nothing the domain may use so is mapped there, or no frame is free (`none`); it is
-    /// past the end of a resizable object, a bus error (`bus`); or it is a hole in a paged one, a request to its pager (`page`). One answer,
+    /// What a touch came to: the page is there now (`filled`); nothing the domain may use so is mapped there (`none`); no frame is free
+    /// for it or for the tables that map it (`noMemory`); it is past the end of a resizable object, a bus error (`bus`); or it is a hole in a paged one, a request to its pager (`page`). One answer,
     /// found at one moment: a hole looked at again would be another question, which a supply or a resize meanwhile answers differently.
-    enum Touch { case filled, none, bus, page(index: UInt64, generation: UInt64, badge: UInt64, page: UInt64) }
+    enum Touch { case filled, none, noMemory, bus, page(index: UInt64, generation: UInt64, badge: UInt64, page: UInt64) }
 
     /// A touch of `va` that found no page mapped (or, for a write, a page without write access): makes the page present.
     /// `want` is what the touch needs (`Access(bits: 0)`: nothing, an Eager object being mapped).
@@ -696,7 +696,7 @@ enum Domain {
         let page = va & ~(pageBytes - 1)
         if m.access.isDevice {                                                                  // a window: the device's own page, no frame of ours
             if there(rec, page, m, want) { return .filled }
-            return Crucible.map(root(rec), page, (m.offset + (page - m.va) / pageBytes) << 12, m.access, tableFrame: { FrameTable.alloc() }) ? .filled : .none
+            return Crucible.map(root(rec), page, (m.offset + (page - m.va) / pageBytes) << 12, m.access, tableFrame: { FrameTable.alloc() }) ? .filled : .noMemory
         }
         let p = m.offset + (page - m.va) / pageBytes
         switch MemoryObject.touch(m.header, p) {
@@ -704,13 +704,13 @@ enum Domain {
         case .hole:
             guard let pager = MemoryObject.pager(m.header) else { return .none }
             return .page(index: pager.index, generation: pager.generation, badge: pager.badge, page: p)
-        case .noFrame: return .none
+        case .noFrame: return .noMemory
         case .frame(let frame):
             if there(rec, page, m, want) { return .filled }                                       // another core filled it first
             if m.access.canExec {                                                                 // what was written until now, or the zeroes it is filled with, not what the frame held before
                 Crucible.cleanCode(UInt64(frame) << 12); Crucible.syncCode(only: UInt64(frame) << 12)
             }
-            guard Crucible.map(root(rec), page, UInt64(frame) << 12, m.access, tableFrame: { FrameTable.alloc() }) else { return .none }
+            guard Crucible.map(root(rec), page, UInt64(frame) << 12, m.access, tableFrame: { FrameTable.alloc() }) else { return .noMemory }
             CoreFrames.addMapRef(frame)
             return .filled
         }

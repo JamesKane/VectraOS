@@ -149,6 +149,7 @@ enum : uint64_t {
     ATH_FAULT_UNMAPPED = 1,        // kind: the page is missing (and no mapping fills it)
     ATH_FAULT_PERMISSION = 2,      // kind: the mapping does not allow the access
     ATH_FAULT_BUS = 3,             // kind: the page is past the end of a resizable memory, or its pager is gone or is this domain
+    ATH_FAULT_NO_MEMORY = 7,       // kind: the mapping allows the access, and no frame is free for the page or for the tables that map it
     ATH_TAG_PAGE = 2,              // a Paged memory's hole, as a call on its pager (kernel origin): the thread, the page, 1, flags bit 0 write; the badge names the memory. Supply, then reply RESUME
     ATH_FAULT_WRITE = 1,           // flags bit 0
     ATH_VERDICT_RESUME = 0,        // run the instruction again
@@ -175,8 +176,9 @@ enum : uint64_t {
 // The support page (owner, 2026-12-17; design 00 section 6): one read-only page the kernel maps into every domain at ATH_SUPPORT_ADDRESS
 // (the second-last page of the user window, 512 GiB - 8 KiB). Time is read here, not through a call: the clock is the CPU's own counter
 // (arm64 cntvct_el0, amd64 rdtsc), `counter_hz` ticks a second, so nanoseconds = counter * 10^9 / counter_hz (128-bit product).
-// Words (64-bit): 0 the ABI version, 1 the cores online, 2 counter_hz, 3 the counter kind, 4 the UTC seconds since 1970 that firmware's clock gave the
-// loader (0: no clock) and 5 the counter at that read (so the UTC now is word 4 + (counter - word 5) / counter_hz), 6 and 7 zero (reserved).
+// Words (64-bit): 0 the ABI version, 1 the cores online, 2 counter_hz, 3 the counter kind, 4 the UTC seconds since 1970 (0: no clock) and 5 the
+// counter when it was that time (so the UTC now is word 4 + (counter - word 5) / counter_hz): what firmware's clock gave the loader, until SET_UTC (Trap function
+// 5) sets them; 6 their sequence, odd while the kernel writes them: a reader reads the two again if it was odd or has changed; 7 zero (reserved).
 // The load words, kept by the kernel (no call): 8 the frames in all, 9 the frames free and 10 the nanoseconds they were counted at (recounted about every
 // quarter second); then, from word 16, four words for each of up to 16 cores: a sequence (odd while the core writes), the nanoseconds the core has run
 // threads up to `since`, `since`, and 1 if it was running a thread at `since` (0 idle). A reader gets a core's running time now as busy + (state ? now -
@@ -190,6 +192,7 @@ enum : uint64_t {
     ATH_SUPPORT_COUNTER_KIND = 3,
     ATH_SUPPORT_UTC_SECONDS = 4,
     ATH_SUPPORT_UTC_COUNTER = 5,
+    ATH_SUPPORT_UTC_SEQUENCE = 6,
     ATH_SUPPORT_FRAMES_TOTAL = 8,
     ATH_SUPPORT_FRAMES_FREE = 9,
     ATH_SUPPORT_FRAMES_AT = 10,

@@ -227,6 +227,7 @@ extension Crucible {
         return t / f * 1_000_000_000 + t % f * 1_000_000_000 / f
     }
     static func nanoseconds() -> UInt64 { nanoseconds(ofTicks: arch_rdtsc()) }
+    static func counter() -> UInt64 { arch_rdtsc() }
     // The LAPIC timer in TSC-deadline mode: one write of an absolute count arms it, a zero disarms it. The LAPIC's registers are at the
     // address the loader read from the MADT (handoff word 8), in the direct map's uncached gigabytes.
     static let timerVector: UInt64 = 32

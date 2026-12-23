@@ -5,4 +5,5 @@ mount /bin bootfs/bin
 mount /lib bootfs/lib
 mount /data fs/volume create
 launcher
+clock
 until

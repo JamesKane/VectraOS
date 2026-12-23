@@ -184,6 +184,7 @@ extension Crucible {
         return t / f * 1_000_000_000 + t % f * 1_000_000_000 / f
     }
     static func nanoseconds() -> UInt64 { nanoseconds(ofTicks: arch_cntvct()) }
+    static func counter() -> UInt64 { arch_cntvct() }
     static func armTimer(atNanoseconds at: UInt64) { arch_timer_arm(Deadlines.count(atNanoseconds: at, hz: arch_cntfrq())) }
     static func stopTimer() { arch_timer_stop() }
     // Interrupts: a wired line's key is its SPI id; a message line's 1024 + its ITS event (kernel/src/Its.swift), the same on every core.

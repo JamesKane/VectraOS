@@ -43,6 +43,35 @@ extension Core {
             #expect(t.words[0] == Thread.selfIndex(k.thread) | Thread.selfGeneration(k.thread) << 24)
         }
 
+        /// With no frame free, a touch the mapping allows is a fault of its own kind, and the shortage is told of once: not again for the next fault or
+        /// a call refused, but when it comes back after a time without.
+        @Test func aTouchWithNoFrameFreeSaysSoAndIsToldOnce() throws {
+            let (w, _, k, va, _) = PagerTests.world(flags: 4, pages: 4, max: 4)
+            #expect(KillTests.s(w, .faultBind, k.handle, w.badge) == 0)
+            #expect(Domain.fault(w.dom, w.base, want: .write))                                          // the server's buffer has its page
+            var held: [UInt64] = []
+            nonisolated(unsafe) var told: [UInt64] = []
+            unsafe Kernel.shortageBegins = { told.append($0) }
+            defer { unsafe Kernel.shortageBegins = nil }
+            while let f = FrameTable.alloc() { held.append(f) }
+            #expect(told.isEmpty)
+            #expect(PagerTests.touch(k, va, write: true) == .idle)
+            var t = Self.take(w)
+            #expect(t.words[1] == 7 && t.words[2] == va && t.words[7] == 1 && told == [k.rec])
+            #expect(Self.reply(w, t.token, tag: 0) == 0)                                                // resumed, and it touches again
+            Crucible.hostCore = k.core
+            #expect(Kernel.begin(core: k.core, frame: k.frame) == .resume && PagerTests.touch(k, va, write: true) == .idle)
+            #expect(KillTests.s(w, .memCreate, 1, 1) == UInt64(Status.noMemory.rawValue) && told.count == 1)
+            t = Self.take(w)
+            #expect(t.words[1] == 7)
+            unsafe Crucible.clock += FrameTable.spell
+            #expect(KillTests.s(w, .memCreate, 1, 1) == UInt64(Status.noMemory.rawValue) && told == [k.rec, w.dom])
+            FrameTable.free(held.removeLast()); for f in held { FrameTable.free(f) }
+            #expect(Self.reply(w, t.token, tag: 0) == 0)
+            Crucible.hostCore = k.core
+            #expect(Kernel.begin(core: k.core, frame: k.frame) == .resume && PagerTests.touch(k, va, write: true) == .resume)
+        }
+
         @Test func resumeLeavesTheRegistersAloneAndResumeAtChangesThreeOfThem() throws {
             let w = IpcTests.world()
             var k = Self.faulted(w)

@@ -4,7 +4,7 @@ import Synchronization
 
 enum SupportPage {
     static let address: UInt64 = 0x7f_ffff_e000
-    nonisolated(unsafe) private(set) static var frame: UInt64 = 0
+    nonisolated(unsafe) static var frame: UInt64 = 0
     private static var page: UInt64 { unsafe frame }
 
     /// Boot, once, after the frame table and before any test counts frames: allocates and fills the page.
@@ -12,6 +12,10 @@ enum SupportPage {
         guard page == 0, let f = FrameTable.alloc() else { return }
         unsafe frame = f
         refresh()
+        if Handoff.isPresent, Handoff.word(42) != 0 {                 // the wall clock: UTC seconds, and the counter they were read at
+            Crucible.writeWord(page + 32, Handoff.word(42))
+            Crucible.writeWord(page + 40, Handoff.word(43))
+        }
     }
     /// The words that change (cores online) or are known late; domain creation calls it.
     static func refresh() {
@@ -20,13 +24,35 @@ enum SupportPage {
         Crucible.writeWord(page + 8, UInt64(Crucible.coreCount))
         Crucible.writeWord(page + 16, Crucible.counterHz)
         Crucible.writeWord(page + 24, Crucible.counterKind)
-        if Handoff.isPresent, Handoff.word(42) != 0 {                 // the wall clock: UTC seconds, and the counter they were read at
-            Crucible.writeWord(page + 32, Handoff.word(42))
-            Crucible.writeWord(page + 40, Handoff.word(43))
-        }
         Crucible.writeWord(page + 64, FrameTable.total)               // the load words (below) start with the frames counted now
         Crucible.writeWord(page + 72, FrameTable.freeFrames)
     }
+    // The wall clock: words 4 and 5, the UTC seconds at a value of the counter, and 6 their sequence, odd while they are written. One writer at a
+    // time, under a lock no program can see; a reader reads again if the sequence was odd or has changed.
+    private static func lockClock() { unsafe CoreWorld.lock(Crucible.pointer(FrameTable.headerWord(FrameTable.clockLock))) }
+    private static func unlockClock() { unsafe CoreWorld.unlock(Crucible.pointer(FrameTable.headerWord(FrameTable.clockLock))) }
+
+    /// SET_UTC (Hardware.swift, Trap function 5): it was `seconds` past 1970 when the counter read `counter`, which can't be to come. A step, either way.
+    static func setUTC(seconds: UInt64, counter: UInt64) -> Status {
+        guard page != 0 else { return .unsupported }
+        guard seconds != 0, counter <= Crucible.counter() else { return .invalid }
+        lockClock()
+        let seq = Crucible.readWord(page + 48)
+        Crucible.writeWord(page + 48, seq | 1)
+        atomicMemoryFence(ordering: .releasing)                            // as in `note`
+        Crucible.writeWord(page + 32, seconds); Crucible.writeWord(page + 40, counter)
+        atomicMemoryFence(ordering: .releasing)
+        Crucible.writeWord(page + 48, (seq | 1) + 1)
+        unlockClock()
+        return .ok
+    }
+    /// The two words as they are together, for the next kernel (a warm boot).
+    static func utc() -> (seconds: UInt64, counter: UInt64)? {
+        guard page != 0 else { return nil }
+        lockClock(); defer { unlockClock() }
+        return (Crucible.readWord(page + 32), Crucible.readWord(page + 40))
+    }
+
     // The load words, which the kernel keeps and any program may read (no call): word 8 (offset 64) the frames in all, 9 the frames free, 10 the time they
     // were counted; then for each core, from offset 128, four words: a sequence (odd while it is written), the nanoseconds the core has spent running a
     // thread up to `since`, `since`, and 1 if it was running a thread at `since` (0 idle). A reader gets the core's busy time now as busy + (state ? now - since : 0),

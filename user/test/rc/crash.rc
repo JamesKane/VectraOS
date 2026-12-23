@@ -38,6 +38,15 @@ find crash-victim
 x=$pid
 ~ $#pid 0; want 'none is listed any longer'
 
+crash-victim memory
+x=$status
+! ~ $"x ''; want 'a program that has taken all the memory ends'
+x=`{t-cat </svc/launcher/crash}
+~ $"x *'exception=out-of-memory'*; want 'and its record says why'
+crash-victim ok
+x=$status
+~ $"x ''; want 'and the memory is there again'
+
 t-wait &
 find t-wait
 x=$pid

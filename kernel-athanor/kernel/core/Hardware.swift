@@ -763,11 +763,13 @@ extension Hardware {
 //     3 WARM_BOOT(request): replace the running kernel and bootfs with ones in the caller's memory (core/WarmBoot.swift); does not return when it works
 //     4 TRACE(memory, hz) -> the cores: turn the kernel's sampler on, into the Memory (trace(6)'s region; it needs MAP_READ and MAP_WRITE, every page present),
 //       at `hz` samples a second on each core; memory 0 turns it off. Both answer with the number of cores, and leave one sample, the call's own.
+//     5 SET_UTC(seconds, counter): it was so many seconds past 1970 when the counter read so (core/SupportPage.swift); `invalid` for 0 seconds or a counter
+//       to come
 //     lease op 12 TRAP(lease, mask) -> trap handle (GRANT, DESTROY, INSPECT, INVOKE); the lease needs MANAGE and to be Held
 //     lease op 13 TRAP_CALL(trap, function) -> the function's value; a function outside the mask is `noRights`, a lease past Held `revoked`
 // The arena data word is the mask; the owner word's high half the lease's index + 1, as for windows, lines and streams.
 extension Hardware {
-    static let trapFunctions: UInt64 = 5
+    static let trapFunctions: UInt64 = 6
 
     static func trap(_ table: UInt64, _ arena: (Kind) -> UInt64, domain: UInt64, op: UInt64, _ a1: UInt64, _ a2: UInt64, _ a3: UInt64, _ a4: UInt64) -> SyscallResult {
         if op == 12 {
@@ -800,6 +802,7 @@ extension Hardware {
             return SyscallResult(status: r.status, r1: r.value)
         }
         if a2 == 4 { return sampler(table, arena, memory: a3, hz: a4) }
+        if a2 == 5 { return SyscallResult(status: SupportPage.setUTC(seconds: a3, counter: a4)) }
         let r = Crucible.firmware(a2, a3, a4)
         return SyscallResult(status: r.status, r1: r.value)
     }
