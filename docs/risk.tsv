@@ -400,7 +400,7 @@ kernel-athanor/records/	all	-	athanor-uefi-boot-volume	-
 kernel-athanor/manifests/fs-volume	all	-	athanor-uefi-boot-volume	-
 kernel-athanor/tools/check-volume.sh	all	-	athanor-uefi-boot-volume	-
 kernel-athanor/tools/check-writes.cmake	all	-	athanor-uefi-boot-volume	-
-kernel-athanor/launch-test.cmake	all	-	athanor-uefi-boot-launch,athanor-uefi-boot-locked,athanor-uefi-boot-encrypt	-
+kernel-athanor/launch-test.cmake	all	-	athanor-uefi-boot-launchercrash,athanor-uefi-boot-launch,athanor-uefi-boot-locked,athanor-uefi-boot-encrypt	-
 kernel-athanor/tools/check-launch.sh	all	-	athanor-uefi-boot-launch	-
 kernel-athanor/tools/check-locked.sh	all	-	athanor-uefi-boot-locked	-
 kernel-athanor/tools/check-lock.sh	all	-	athanor-uefi-boot-lock	-
