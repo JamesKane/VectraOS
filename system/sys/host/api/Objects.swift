@@ -412,7 +412,7 @@ public enum VMO {
   public static func evictHinted(pages: Int) throws(Status) -> Int { try Kernel.evictHinted(pages) }
 }
 
-/// A pager (pager(2)): VMOs whose pages this process supplies when they
+/// A pager: VMOs whose pages this process supplies when they
 /// are needed, each need a request on a port. Hosted there is none
 /// (`notSupported`): a hosted process takes no page faults.
 public enum Pager {
@@ -702,7 +702,7 @@ public enum Power {
   public static var systemBase: UInt64 { UInt64(CROI_RSRC_SYSTEM_POWER_BASE) }
 }
 
-/// How fast the CPUs run now (cpu_set_info, system(2)): what a deadline budget is counted at.
+/// How fast the CPUs run now (cpu_set_info): what a deadline budget is counted at.
 public enum CPUScale {
   /// The system resource's base that grants saying it (the CPU resource).
   public static var systemBase: UInt64 { UInt64(CROI_RSRC_SYSTEM_CPU_BASE) }
@@ -1008,7 +1008,7 @@ public enum DMA {
   }
 }
 
-/// Supply leases (D169, supply(2)): what powers a device, held by the
+/// Supply leases (D169): what powers a device, held by the
 /// provider that controls it. A device's window (a physical VMO), its
 /// interrupts and its BTI are bound to the supplies it needs; ending one
 /// takes them from their holders before the provider cuts.

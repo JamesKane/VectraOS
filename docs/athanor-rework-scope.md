@@ -711,3 +711,10 @@ What an rv64 port of Athanor's kernel can start from:
 | The ISA from the RHCT, and the harts from the MADT | 1c150d19 | `kernel/Kernel/Acpi/{Rhct,Madt}.swift` |
 
 The devicetree code, `firmware/dts` and the board's notebook stay in the tree (`docs/boards/orangepi-rv2/README.md`, "rv64's build and tests").
+
+### Croi's calls in the manual (the seventh commit)
+
+Section 2 has no page of Croi's calls now: the 31 were last at ed40f68b (`man/2/{account,bti,channel,counter,cprng,debuglog,exception,futex,handle,
+interrupt,iommu,ioports,job,msi,null,object,pager,pmu,port,process,profile,resource,smc,supply,syscall,system,task,thread,trace,vmar,vmo}`).
+Athanor's are the ath-* pages, and the Sys over them the sys-* pages. `vx man --check` asks for a page of every call in `abi.h`, and `vx loc` counts
+those calls against a ceiling of 38 (D227).

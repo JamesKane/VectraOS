@@ -8,9 +8,9 @@ Section 2 holds the interfaces a program is written against.
 
 - Sys, the typed API in Swift through which services reach the kernel: handles and the objects behind them, channels, processes and their startup.
   Its pages are marked `lang swift`.
-- The syscalls, croi's, which Sys and the C library are built on.
-  There are 91.
-  Each is named as in `user/include/croi/syscall.h`, lower case: `channel_write`, `handle_close`.
+- The system calls, Athanor's, which Sys and the C library are built on.
+  There are 38, on domains, leases, memory, signals and IPC endpoints; ath-intro(2) says how one is made.
+  Each is named as in `athanor/abi.h`, lower case: `ipc_call`, `vm_map`; their pages are the `ath-*` ones.
 - The C library, for C programs: the functions its headers declare, as C23 and POSIX name them.
   Its pages are marked `lang c`.
 
@@ -18,8 +18,4 @@ A page documents a group of names a caller uses together, and every name in the 
 
 # SEE ALSO
 
-intro(1), intro(5)
-
-# BUGS
-
-Athanor has no ports, channels, VMOs, VMARs, jobs or handles: its calls are `ath-*`, on domains, leases, memory, signals and IPC endpoints (ath-intro(2)). The pages of this section that are not `ath-*`, `auxv` or the libc's describe interfaces Athanor does not have.
+intro(1), intro(5), ath-intro(2), sys-process(2)

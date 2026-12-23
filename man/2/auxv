@@ -65,7 +65,7 @@ It returns `ENOENT` for a type it doesn't answer and `EINVAL` for a <length> of 
 
 # SEE ALSO
 
-unistd(2), thread(2)
+unistd(2), ath-intro(2)
 
 # BUGS
 

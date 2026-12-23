@@ -220,7 +220,7 @@ extension Launcher {
     locked { backing.grantableGPUPriority = raw }
   }
 
-  /// The system resource's CPU range, which manifests may grant with `cpucontrol` (system(2)).
+  /// The system resource's CPU range, which manifests may grant with `cpucontrol`.
   public func allow(cpuControl: consuming Handle) {
     let raw = cpuControl.release()
     locked { backing.grantableCPUControl = raw }

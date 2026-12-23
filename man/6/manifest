@@ -94,13 +94,13 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
   The GPU priority range of the launcher's system resource, the right to make a GPU group of high or realtime priority, which mali(3) accepts from a context and from nothing else.
   Only radharc(4)'s manifest says it.
 : `cpucontrol`
-  The CPU range of the launcher's system resource: telling the kernel how fast each CPU runs and its idle states, and reserving CPUs for a job (system(2)). power(8)'s manifest says it.
+  The CPU range of the launcher's system resource: telling the kernel how fast each CPU runs and its idle states, and reserving CPUs for a job. power(8)'s manifest says it.
 : `power`
-  The power range of the launcher's system resource: restarting and powering off the machine, clearing the crash log and the kernel's panic on purpose (system(2)). devmgr(8)'s manifest says it.
+  The power range of the launcher's system resource: restarting and powering off the machine, clearing the crash log and the kernel's panic on purpose. devmgr(8)'s manifest says it.
 : `iommu`
-  The IOMMU range of the launcher's system resource, which names the machine's IOMMUs (iommu(2)). devmgr(8)'s manifest says it.
+  The IOMMU range of the launcher's system resource, which names the machine's IOMMUs. devmgr(8)'s manifest says it.
 : `msi`
-  The MSI range of the launcher's system resource, which allocates message-signalled interrupt vectors (msi(2)). devmgr(8)'s manifest says it.
+  The MSI range of the launcher's system resource, which allocates message-signalled interrupt vectors. devmgr(8)'s manifest says it.
   Like `profile` and `gpupriority`, each is the range alone: no manifest of bootfs gives a service the whole of the system resource (`resource system`), from which any range could be made.
 : `reload`
   The VMEX range of the launcher's system resource, which alone lets the service make memory runnable: a program that hot reloads its own code (hotreload(2)).

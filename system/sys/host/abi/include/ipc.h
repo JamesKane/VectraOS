@@ -53,7 +53,7 @@ typedef struct {
 
 // CROI_INFO_CHANNEL_PENDING: the messages this end has written that its
 // peer has not read; 0 once the peer is closed. A write that leaves more
-// than 3500 raises the policy exception (channel(2)).
+// than 3500 raises the policy exception.
 typedef struct {
   uint64_t pending;
 } croi_info_channel_pending_t;

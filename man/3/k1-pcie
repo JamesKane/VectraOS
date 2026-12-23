@@ -28,7 +28,7 @@ Then it releases the PHY, starts link training, and waits up to 900 ms for both 
 With the link up, the iATU's region 0 sends the configuration window's first 4 KiB as configuration requests to bus 1's device 0, function 0, the function in the slot, and region 1 sends the host's memory window (its node's first non-prefetchable 32-bit `ranges` entry, at the same bus addresses) as memory requests.
 It sizes the function's memory BARs with decoding off and places them in the window, the largest first, each aligned to its size, and sets the root port to forward them.
 A register that says 64-bit in the last place, with no upper half, is ignored, and a BAR whose size is no power of two (larger than the address space) fits no window.
-It serves its tree while it trains, and `pci` once it is done: devmgr reads it, makes the host's MSI block an MSI frame (msi(2)), whose vectors the function's driver allocates, and binds the function as it binds ECAM's, nvme(3) a drive's (devmgr(8)).
+It serves its tree while it trains, and `pci` once it is done: devmgr reads it, makes the host's MSI block an MSI frame, whose vectors the function's driver allocates, and binds the function as it binds ECAM's, nvme(3) a drive's (devmgr(8)).
 
 # FILES
 

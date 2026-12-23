@@ -13,9 +13,9 @@ import HostSystem
 import UnsafeCount
 
 /// The syscall ceiling. It only ever goes down (D2): lowering it is part
-/// of the change that removes the calls; raising it is a decision entry.
-/// (D169 raised it from 91 to 94: supply_create, supply_bind, supply_end.)
-let syscallCeiling = 94
+/// of the change that retires the calls; raising it is a decision entry.
+/// (D227 set it to the calls of Athanor's kernel.)
+let syscallCeiling = 38
 
 /// Libraries with a ceiling of their own: Swift lines under a directory,
 /// each set by the decision that made the library. Lowering one is part
@@ -30,16 +30,17 @@ private let languages: [(suffix: String, name: String)] = [
   (".cmake", "CMake"), ("CMakeLists.txt", "CMake"), (".ld", "ld"),
 ]
 
-/// The syscalls the C ABI defines: `CROI_SYS_<NAME> = <n>,` lines.
+/// The syscalls the kernel's ABI defines: `ATH_CALL_<NAME> = <n>,` lines,
+/// but the limit's and those of retired numbers.
 func syscallCount() -> Int {
-  guard let text = try? String(contentsOfFile: "user/include/croi/syscall.h", encoding: .utf8) else { return 0 }
+  guard let text = try? String(contentsOfFile: "kernel-athanor/kernel/include/athanor/abi.h", encoding: .utf8) else { return 0 }
   return text.split(separator: "\n").count { line in
     let t = line.drop { $0 == " " }
-    return t.hasPrefix("CROI_SYS_") && t.contains("=")
+    return t.hasPrefix("ATH_CALL_") && t.contains("=") && !t.hasPrefix("ATH_CALL_LIMIT") && !t.hasPrefix("ATH_CALL_RETIRED_")
   }
 }
 
-/// Calls made by number, not by the ABI's `CROI_SYS_` names (D45): the
+/// Calls made by number, not by the ABI's names (D45): the
 /// headers are the one source, so a hardcoded number is a second one, and
 /// todhchai's `td_syscall6` is the entry its number tables went through.
 /// Device code only: the kernel's dispatch is the numbers' other side.

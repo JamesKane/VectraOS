@@ -18,3 +18,4 @@ It needs the launcher's tree mounted and does not return when it works.
 # BUGS
 
 Services are ended, not asked to finish; a volume's last writes may be lost.
+On the Orange Pi 6 Plus a reboot now and then never reaches the firmware, and only a power cycle brings the board back; FreeBSD's fails there the same way.

@@ -46,7 +46,7 @@ croi.log=<level>[,<component>=<level>...]
 
 Every record in the debuglog has a severity, from log.h: `CROI_LOG_TRACE` (0x10), `CROI_LOG_DEBUG` (0x20), `CROI_LOG_INFO` (0x30), `CROI_LOG_WARNING` (0x40), `CROI_LOG_ERROR` (0x50) and `CROI_LOG_FATAL` (0x60).
 An ERROR is a failure someone must act on, a WARNING a degradation, an INFO a change of state that a person reading a boot wants to see, and DEBUG and TRACE detail.
-The console prints a WARNING with a `W` after the thread id, `[00012.055] 00000:00000 W> text`, and an ERROR or FATAL with an `E`; the other records keep `pid:tid> text` (debuglog(2)).
+The console prints a WARNING with a `W` after the thread id, `[00012.055] 00000:00000 W> text`, and an ERROR or FATAL with an `E`; the other records keep `pid:tid> text`.
 
 A process has a level, and a line below it is not written: it takes no slot in the ring.
 The level is INFO unless the process was given another.
@@ -102,7 +102,7 @@ Log.warning("vpu: firmware answered late (\(ms) ms)")
 
 # SEE ALSO
 
-debuglog(2), ath-log(2), stdio(2), launcher(8), log-test(8), log(1), console(4)
+ath-log(2), stdio(2), launcher(8), log-test(8), log(1), console(4)
 
 # BUGS
 

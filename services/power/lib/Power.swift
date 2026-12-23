@@ -128,7 +128,7 @@ public enum Action: Equatable, Sendable {
   case powerOff(String)
 }
 
-/// What the kernel is told of the clocks (cpu_set_info, system(2)).
+/// What the kernel is told of the clocks (CPUScale).
 public enum KernelScale {
   /// How fast the CPUs run at `step`, in 1024ths of their own speed: the least of any CPU's level against its
   /// highest, and of any tree clock's rate against its fastest, rounded down, so that the kernel is never told more

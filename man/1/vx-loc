@@ -13,7 +13,7 @@ vx loc [--check]
 
 `vx loc` counts the lines of the files git lists for the tree (tracked, and untracked but not ignored) in these languages: Swift, C (`.c`, `.h`), assembly (`.S`), Python, shell, CMake and linker scripts.
 It prints a Markdown table of lines by component (a file's first directory; `(root)` for files at the top) and language, split into first-party lines and imported lines, the latter being those of files named in `IMPORTS.tsv`.
-It then prints the number of syscalls the C ABI defines, against its ceiling, and the Swift lines of each library with a ceiling of its own, against that.
+It then prints the number of system calls the kernel's ABI defines, against its ceiling, and the Swift lines of each library with a ceiling of its own, against that.
 It then prints the lines with `unsafe` in the Swift of each driver, against the number recorded for it.
 A driver is a directory `drivers/<class>/<name>`, such as `drivers/block/nvme`, with its `lib/`; a class's shared `lib` or `client` and `drivers/devmgr` count as units of their own.
 A line counts once if it has the identifier `unsafe` on it, as the expression keyword, the attribute `@unsafe` or a modifier such as `nonisolated(unsafe)`; comments and string literals are skipped, and `@safe(unchecked)`, `unsafeBitCast` and `withUnsafeBytes` are not it.
@@ -22,7 +22,7 @@ It runs from the repository's root.
 
 With `--check` it also fails, exit status 1, if:
 
-- the syscalls, the `CROI_SYS_` names in `user/include/croi/syscall.h`, exceed the ceiling, 94;
+- the system calls, the `ATH_CALL_` names in `kernel-athanor/kernel/include/athanor/abi.h` but the limit and the retired ones, exceed the ceiling, 38;
 - a library with a ceiling has more Swift lines than it: `system/guide/lib/`, the manual's parser and renderer, has 1500, and `system/tls/lib/`, the TLS 1.3 client, 2000;
 - device code (under `user/`, `lib/`, `system/`, `services/`, `drivers/` or `shell/`) makes a call by number, as `syscall(3, ...)` or `Sys.call(` followed by a digit, instead of by the ABI's name, or mentions `td_syscall`;
 - a driver has more lines with `unsafe` than `docs/unsafe.tsv` records for it, or fewer, in which case the record is to be lowered; a driver with no row has none, so a new driver starts at zero;
@@ -34,8 +34,8 @@ Each failure is reported with its place.
 
 : `IMPORTS.tsv`
   The imported files, one a row.
-: `user/include/croi/syscall.h`
-  The syscall numbers.
+: `kernel-athanor/kernel/include/athanor/abi.h`
+  The system calls' numbers.
 : `docs/unsafe.tsv`
   The recorded count of lines with `unsafe` for each driver, one `<unit><tab><lines>` row each; it only falls.
 

@@ -102,7 +102,7 @@ dlfcn(2)'s `dl_iterate_phdr` reports the objects in the record, and `dlopen` fin
 
 # SEE ALSO
 
-dlfcn(2), sys-process(2), process(2), bootfs(4), bootfs(6), vx-steps(1)
+dlfcn(2), sys-process(2), bootfs(4), bootfs(6), vx-steps(1)
 
 # DIAGNOSTICS
 

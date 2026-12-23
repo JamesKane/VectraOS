@@ -244,7 +244,7 @@ func drain(_ end: borrowing Handle) -> Int {
 
 /// A client that reads nothing is never left more messages than a channel
 /// holds (3500): past that the kernel's policy exception kills the writer
-/// (channel(2), D213), and with it the file system. A watched directory's
+/// (D213), and with it the file system. A watched directory's
 /// changes stop at the limit with one `overflow`; a live query's matches
 /// wait, and all come to a reader that says it has read, as does the whole
 /// query again after more changes than wait.

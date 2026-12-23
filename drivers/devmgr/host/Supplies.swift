@@ -228,7 +228,7 @@ public enum Supplies {
 
 /// The supplies of one start of a host: a `SupplyLink` each, with the
 /// kernel supplies behind it. Dropping it closes them without ending
-/// them, which leaves what they bound usable (supply(2)).
+/// them, which leaves what they bound usable.
 public final class SupplySet: @unchecked Sendable {
   struct Held {
     var link: SupplyLink

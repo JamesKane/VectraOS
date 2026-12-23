@@ -366,7 +366,7 @@ What a pass draws into a placed image, and what the texture unit reads from CPU-
 
 ## The timeline
 
-A device has one timeline: a 64-bit counter that only goes up, which the GPU class's counters are (counter(2)).
+A device has one timeline: a 64-bit counter that only goes up, which the GPU class's counters are (sys-counter(2)).
 `submit` waits until the timeline reaches `wait` (0 for no wait) and sets it to `signal` when the list is done; `signal` must be greater than any value the device has signalled, and `wait` must be a value some earlier submission signalled (`TimelineRule` keeps these).
 Lists on one queue run in the order submitted.
 `completed` is the highest value reached and `wait(_:)` waits for one. `wait(_:timeoutNanoseconds:)` waits at most that long from the call and says whether the value was reached (a device with no timed wait of its own says whether it is there now). A value no submission has signalled would never come, and is `.invalid` at once; a wait on a device that is gone is `.lost`.
@@ -522,7 +522,7 @@ What it refuses, each with words and `.unsupported`: whatever needs a `DeviceFea
 
 # SEE ALSO
 
-loinnir(2), loinnir-test(8), valhallbackend(2), shadercompiler(2), mali(3), counter(2)
+loinnir(2), loinnir-test(8), valhallbackend(2), shadercompiler(2), mali(3), sys-counter(2)
 
 # BUGS
 

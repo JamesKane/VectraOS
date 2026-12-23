@@ -232,3 +232,4 @@ in a new file, and a line in the index below.
 - [D219. An audio stream has a format of its own, said by lines on the `new` file, and the graph resamples it to the device's rate](D219-audio-streams-have-formats-and-a-resampler.md) — 2026-12-09, accepted by the owner, V6h
 - [D220. A server's reply takes its next request: channel_write may end with channel_read's items](D220-a-servers-reply-takes-its-next-request.md) — 2026-12-10, rejected by the owner
 - [D221. An address space's lock is a Mutex, and the kernel Mutex has a fast path](D221-an-address-spaces-lock-is-a-mutex.md) — 2026-12-11, decided by the owner, V6h
+- [D227. The system call ceiling counts Athanor's calls: 38, and it only goes down](D227-the-call-ceiling-counts-athanors-calls.md) — 2026-12-23, decided by the owner, amends D2

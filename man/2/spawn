@@ -52,7 +52,7 @@ The `posix_spawn_file_actions_*` and `posix_spawnattr_*` initializers do nothing
 
 # SEE ALSO
 
-process(2), rc(1), unistd(2), manifest(6), linkmap(6)
+sys-process(2), rc(1), unistd(2), manifest(6), linkmap(6)
 
 # BUGS
 

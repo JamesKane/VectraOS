@@ -215,7 +215,7 @@ todhchai had no enforcement for principle 10. Here it is a budget.
 
 | Budget | Limit |
 |---|---|
-| syscall count | published; the ceiling is set at V1 and only goes down |
+| syscall count | ≤ 38, the calls of `abi.h` when Croi's went (D227; `vx loc --check`); the ceiling only goes down |
 | first-party lines per component | published by `vx loc`; growth beyond 10% in one change needs a reason in the commit |
 | the manual's parser and renderer (`system/guide/lib`) | ≤ 1,500 Swift lines (D86; `vx loc --check`) |
 | the TLS 1.3 client (`system/tls/lib`: records, handshake, X.509; its primitives are `crypto/lib`) | ≤ 2,000 Swift lines (D190; `vx loc --check`) |

@@ -3,7 +3,7 @@
 // The BTIs no IOMMU translates (the stub's: a device no unit covers, one
 // with its own MMU), of which devmgr keeps a copy for each host. A host
 // that ends with memory pinned leaves it in its BTI's quarantine, since
-// its device may still write it (bti(2)); devmgr gives it back once the
+// its device may still write it; devmgr gives it back once the
 // device is stopped. A translated BTI isn't kept: its last handle's closing
 // blocks the device and gives the pins back, and a copy would hold the
 // device against the next host.
