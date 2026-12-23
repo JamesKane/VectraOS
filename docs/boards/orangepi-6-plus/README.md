@@ -1341,26 +1341,39 @@ the board.
   below.
 
 **What would surely stop the GPU's firmware** in a reset nobody ordered, for
-an experiment later (chinese-wall's panthor 11 §11.4.2 and §11.5, sky1-soc 02
-§2.1). The candidate is a pulse of `gpu_reset`, bit 6 of the 32-bit word at
-`0x16000400` in the S5 reset controller, active low:
+an experiment after the switch, on the owner's word (chinese-wall's panthor 11
+§11.5.1 to §11.5.3 and 03 §3.3, sky1-soc 02 §2.1). The candidate goes through
+the GPU's own registers (at `0x15010000`), each wait up to 100 ms:
 
-1. Read the word, clear bit 6, write it back, read it back. No other bit may
-   change: they are the resets of the DDR controller, the GIC and the
-   interconnect.
-2. Wait 20 us.
-3. Set bit 6 the same way, and read it back. Held, the line might stay so
+1. `MCU_CONTROL` (`0x700`) 0, and `MCU_STATUS` (`0x704`) polled for 0.
+2. `INT_CLEAR` (`0x24`) `0x100`, `GPU_CMD` (`0x30`) `0x101`, the soft reset,
+   and `INT_RAWSTAT` (`0x20`) polled for bit 8. The GPU shuts its bus ports
+   first, so no transaction is left hanging.
+3. Only then, if it is still wanted, a pulse of `gpu_reset`: bit 6 of the
+   32-bit word at `0x16000400` in the S5 reset controller, active low. Read
+   the word, clear bit 6, write it back, read it back; wait 20 us; set it the
+   same way. No other bit may change: they are the resets of the DDR
+   controller, the GIC and the interconnect. Held, the line might stay so
    through the reset.
 
-It touches no GPU register, so an unpowered GPU doesn't matter to it, and
-the controller is in the always-on domain. devmgr gives the same pulse at
-every power-up and quiesce, there after the halt. Not known: whether it is
-safe while the GPU has bus transactions under way, and that the MCU stays
-stopped after it. Through the GPU's own registers (at `0x15010000`) it is
-`MCU_CONTROL` (`0x700`) 0, `MCU_STATUS` (`0x704`) polled for 0, `INT_CLEAR`
-(`0x24`) `0x100`, `GPU_CMD` (`0x30`) `0x101`, and `INT_RAWSTAT` (`0x20`) polled
-for bit 8, up to 100 ms each; with the GPU's power off the first of these is
-an SError.
+With the GPU's power off, the first of these is an SError.
+
+**The pulse alone is unproven.** It touches no GPU register, so it would do
+for an unpowered GPU, but no source says whether the line may be asserted
+while the GPU has bus transactions under way, or whether the interconnect or
+the memory then still answers; that the soft reset is safe says nothing of
+the line. Nor does any say what the MCU does after it. If the soft reset
+doesn't complete, nothing shows that the line is safer than a hard reset.
+
+**The experiment**, as the spec words it (§11.5.2): enable the MCU, stop it or
+not, pulse the line, set `PGCTRL` (the RCSU's `0x218`, bit 0), read
+`MCU_CONTROL` and `MCU_STATUS` (0 is disabled), and read them again some
+milliseconds later. First with the MCU stopped and the GPU soft reset; the
+run with the MCU left running can hang the board, and needs somebody at its
+power.
+
+devmgr pulses the line at every power-up, at a quiesce after the halt, and
+where mali has ended by itself, which can be with the GPU at work.
 
 ### What Athanor may write, 2026-12-23
 
