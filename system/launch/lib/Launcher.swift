@@ -188,6 +188,8 @@ public final class Launcher: @unchecked Sendable {
   var machine: (dispatcher: IPCDispatcher, tree: NodeTree, nodes: [TreeNode], thread: Worker)?
   /// A restart or power-off has been asked: once.
   var machineAsked = false
+  /// The machine's commands under way, and whether one was refused because a device may run on past a reset.
+  var commands = 0, staysUp = false
   let mutex = Lock()
   /// One install at a time: the check that a name is free and its service.
   let installing = Lock()
@@ -1372,37 +1374,80 @@ public final class Launcher: @unchecked Sendable {
   /// launcher, for a test to set.
   var shutdownPatience: (said: Int64, last: Int64) = (5_000_000_000, 60_000_000_000)
 
+  /// What a service made of its `shutdown` line: it took it, or not, and what
+  /// its file then says of that, "" where it says nothing or didn't answer.
+  enum ShutdownAnswer: Equatable, Sendable { case taken, not(String) }
+
   /// Writes each running service's `shutdown` line, the last started first
   /// (`stop`'s first part, and a restart's or power-off's, Machine.swift).
   /// The services that didn't take theirs in time, or refused it.
   @discardableResult
-  func announceShutdown() -> [String] {
+  func announceShutdown() -> [(service: String, says: String)] {
     let asked = locked {
       services.reversed().compactMap { s -> (service: String, file: String, text: String)? in
         guard let d = s.manifest.shutdown, s.instance != nil, s.export != nil else { return nil }
         return (s.manifest.service, d.file, d.text)
       }
     }
-    var untaken: [String] = []
+    var untaken: [(service: String, says: String)] = []
     for a in asked {
-      let taken = Locked(false), over = Locked(false)
-      let thread = try? Worker { [self] in
-        defer { over.withLock { $0 = true } }
-        guard var client = try? open(a.service) else { return }
-        if (try? client.writeText(a.text + "\n", a.file)) != nil { taken.withLock { $0 = true } }
-      }
-      if let thread {
-        let start = Clock.monotonic()
-        thread.join(deadline: start + shutdownPatience.said)
-        if !over.withLock({ $0 }) {
-          log?("waiting for \(a.service) to take its shutdown line")
-          thread.join(deadline: start + shutdownPatience.last)
-          if !over.withLock({ $0 }) { log?("\(a.service) hasn't answered its shutdown line in \(shutdownPatience.last / 1_000_000_000) s: going on without it") }
-        }
-      }
-      if !taken.withLock({ $0 }) { untaken.append(a.service) }
+      if case .not(let says) = tell(a.service, a.file, a.text, last: shutdownPatience.last) { untaken.append((a.service, says)) }
     }
     return untaken
+  }
+
+  /// Writes `text` to `service`'s `file` on a thread of its own, waited for
+  /// until it answers or ends, `last` nanoseconds at the last.
+  func tell(_ service: String, _ file: String, _ text: String, last: Int64) -> ShutdownAnswer {
+    let answer = Locked<ShutdownAnswer?>(nil)
+    let thread = try? Worker { [self] in
+      var its = ShutdownAnswer.not("")
+      if var client = try? open(service) {
+        if (try? client.writeText(text + "\n", file)) != nil { its = .taken } else if let says = try? client.readText(file) { its = .not(says) }
+      }
+      answer.withLock { $0 = its }
+    }
+    if let thread {
+      let start = Clock.monotonic()
+      thread.join(deadline: start + min(shutdownPatience.said, last))
+      if answer.withLock({ $0 == nil }), last > shutdownPatience.said {
+        log?("waiting for \(service) to take its shutdown line")
+        thread.join(deadline: start + last)
+        if answer.withLock({ $0 == nil }) { log?("\(service) hasn't answered its shutdown line in \(last / 1_000_000_000) s: going on without it") }
+      }
+    }
+    return answer.withLock { $0 } ?? .not("")
+  }
+
+  /// What the one that holds the hardware has said of its devices, by its
+  /// `shutdown` line: all quiet; some may still write memory, all of which the
+  /// machine's reset stops (each line of its file `<device> reset`); or
+  /// neither, so that one may run on past the reset.
+  enum Devices: Equatable, Sendable {
+    case quiet, resetStops, mayRunOn
+    init(_ answer: ShutdownAnswer) {
+      self = .quiet
+      guard case .not(let says) = answer else { return }
+      self = .mayRunOn
+      var any = false
+      for line in says.split(separator: "\n") {
+        guard line.utf8.count > 6, line.utf8.suffix(6).elementsEqual(" reset".utf8) else { return }
+        any = true
+      }
+      if any { self = .resetStops }
+    }
+  }
+
+  /// That, of the one that holds the hardware, once the services were told:
+  /// `untaken` those that didn't take their line. Nil where nobody does.
+  func devices(_ untaken: [(service: String, says: String)]) -> (holder: String, say: Devices)? {
+    for s in locked({ services }) where holdsRoot(s) {
+      let name = s.manifest.service
+      if locked({ s.instance == nil }) { return (name, .mayRunOn) }
+      for u in untaken where NodeIPC.same(u.service, name) { return (name, Devices(.not(u.says))) }
+      return (name, .quiet)
+    }
+    return nil
   }
 
   /// Ends every service and the launcher's threads. First, each running
@@ -1411,9 +1456,9 @@ public final class Launcher: @unchecked Sendable {
   /// each on a thread of its own, waited for as `shutdownPatience` says.
   public func stop() {
     locked { stopping = true }
-    for name in announceShutdown() {
+    for u in announceShutdown() {
       // Its devices aren't quiet: its end would free memory they use.
-      if let s = service(name), holdsRoot(s) { resetMachine("\(name) didn't take its shutdown line") }
+      if let s = service(u.service), holdsRoot(s) { resetMachine("\(u.service) didn't take its shutdown line", devices: Devices(.not(u.says))) }
     }
     stopMachineTree()
     if let statusNode { tree.remove(statusNode) }

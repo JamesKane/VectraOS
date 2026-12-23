@@ -1,0 +1,10 @@
+# fs (fs(4)) on the disk in memory (ramdisk(4)), made anew at every boot: the everyday image's, whose /data nothing keeps. No other disk is in its
+# namespace, so it can format and write none.
+service fs
+describe File storage: keeps your files in memory, until the machine restarts
+program fs
+arg --format everyday /dev/sdZ0/data
+export
+shutdown ctl sync
+mount /dev ramdisk
+restart on-failure

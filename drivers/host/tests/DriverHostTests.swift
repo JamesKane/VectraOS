@@ -62,6 +62,20 @@ private let modes: [Interrupt.Mode] = [.default, .edgeLow, .edgeHigh, .levelLow,
   #expect(log.names == ["b", "a"])
 }
 
+/// A step that says it left the device running is told of, and the others still run.
+@Test func aStepThatDidntStopTheDeviceIsToldOf() {
+  let ending = HostShutdown()
+  ending.add("b") {}
+  ending.addStop("a") { false }
+  #expect(!ending.failed)
+  #expect(ending.run() == ["a", "b"])
+  #expect(ending.failed)
+  let well = HostShutdown()
+  well.addStop("a") { true }
+  well.run()
+  #expect(!well.failed)
+}
+
 @Test func aHostWithNoStepsEndsWithNoneRun() {
   #expect(HostShutdown().run().isEmpty)
 }

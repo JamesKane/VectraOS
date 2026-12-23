@@ -129,10 +129,10 @@ final class EHCIHalt: @unchecked Sendable {
   }
 
   /// Run and both schedules off, and waited for (16 microframes, §2.3.1):
-  /// the controller has then stopped reading and writing memory.
-  func stop() {
+  /// whether the controller has then stopped reading and writing memory.
+  func stop() -> Bool {
     regs.store32(op + EHCI.command, 0)
-    _ = pollFor(100) { self.regs.load32(self.op + EHCI.status) & EHCI.Status.halted != 0 }
+    return pollFor(100) { self.regs.load32(self.op + EHCI.status) & EHCI.Status.halted != 0 }
   }
 }
 

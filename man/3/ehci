@@ -22,7 +22,7 @@ The K1's controller's clock is turned on and its reset held for 2 ms and release
 The controller is halted, unless it is a ChipIdea controller not yet a host (which never says it is halted), and reset; a ChipIdea controller is then made a host (USBMODE).
 It is given a frame list of 1024 entries and one queue head on its asynchronous schedule, its interrupts on at most every 1 ms, run with its periodic schedule on, and its ports routed to it and powered, if it switches their power.
 Everything it reads or writes is in pages below 4 GiB, through its DMA, mapped uncached where the device's DMA isn't cache coherent.
-Before the machine restarts or turns off, or the device loses its power, the driver stops the controller, which then reads and writes no memory.
+Before the machine restarts or turns off, or the device loses its power, the driver stops the controller, which then reads and writes no memory; where it doesn't halt within 100 ms, the driver ends without answering that its device has stopped.
 
 A root port is reset for 50 ms when a device connects to it.
 On a ChipIdea controller every speed is the root port's own, read from its status, and a full- or low-speed device on it is reached by split transactions through the port's own transaction translator; elsewhere a low-speed device, or one the reset leaves disabled (full speed), is a companion controller's, and is left alone.

@@ -304,7 +304,10 @@ extension Launcher {
                     // The thread waits for the verdict, so its domain lives and its devices' memory is theirs still. The machine goes down with
                     // it so: no verdict is given, not even where the reset is refused.
                     backing.crashes.written(by: Clock.monotonic() + Self.recordPatience)
-                    resetMachine("\(name) can't go on")
+                    // Its other threads may still be able to quiet the devices, unless the one that waits holds what they need.
+                    var said = Devices.mayRunOn
+                    if let d = s?.manifest.shutdown { said = Devices(tell(name, d.file, d.text, last: shutdownPatience.said)) }
+                    resetMachine("\(name) can't go on", devices: said)
                     continue
                 }
                 m.count = 1; m.handleCount = 0; m[0] = program == nil ? 0x46 : 0xfa17_0000_0000_0000 | m[2]

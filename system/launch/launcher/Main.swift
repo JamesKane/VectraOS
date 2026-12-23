@@ -64,6 +64,7 @@ func run(_ started: Startup) throws(Status) -> UInt64 {
     while true { unsafe try? Futex.wait(word, current: 0) }
   }
   let result = launcher.waitForUntil()
+  launcher.letCommandsEnd()
   launcher.stop()
   say("the launch ended with \(result)")
   return UInt64(bitPattern: result)

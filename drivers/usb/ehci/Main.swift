@@ -65,7 +65,7 @@ import Sys
       if mousein == 0 { lines.append("no /dev/mousein: the pointer goes nowhere") }
       // Before the machine goes, or its device's power: no more transfers, so no more DMA.
       let halt = EHCIHalt(try resources.map(bar: 0), op: hc.op)
-      HostShutdown.shared.add("the controller halted") { halt.stop() }
+      HostShutdown.shared.addStop("the controller halted") { halt.stop() }
       let bus = Bus(hc, counts: counts, kbin: kbin, mousein: mousein)
       _ = try Thread.spawn { bus.run() }.release()
     } catch {

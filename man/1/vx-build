@@ -44,6 +44,9 @@ The key goes to `build/<arch>/cpu/terminal`, which the image carries as `lib/cpu
 No other image has a cpu server.
 `--desktop` names what `vx boot` does without `--cpu`.
 
+The Orange Pi 6 Plus's everyday desktop is an image no `vx` command builds: `cmake --build build/arm64 --target athanor-everyday-esp` makes `build/arm64/esp-athanor-everyday`, with every app and service, the board's drivers, the GPU's firmware (vx-firmware(1)) and a cpu server for this terminal's key; the node's key is in `build/arm64/everyday/keys/node.pub`.
+It writes no disk: its `/data` is on a ramdisk(4), and is gone at a restart.
+
 `vx test --changed` runs only what a change puts at risk, on each tested arch, or on those named.
 The change is every file that differs from where the tree left <ref> (`main` by default): committed, staged, unstaged and untracked.
 Each file's row in `docs/risk.tsv` names what it risks; the longest path matching the file wins, and a file with no row risks everything.

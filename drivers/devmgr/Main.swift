@@ -423,27 +423,34 @@ func fail(_ why: String) -> Never {
     let quiesced = Locked(false)
     let stopper = Stopper(launcher: launcher, notices: broker.notices, kept: { service in broker.kept.withLock { $0.count(service) } }, bus: bus, power: power)
     // The devices that may still write once that is done, for as long as devmgr runs: whoever asks again hears of them again.
-    let writing = Locked<[String]>([])
+    let writing = Locked<[StillWriting]>([])
     let quiesce: @Sendable () -> Void = {
       broker.notices.stopping.withLock { $0 = true }
-      var hosts: [String] = [], platform: [String] = []
+      var hosts: [String] = [], platform: [String] = [], own: [String] = []
       for e in found {
         guard let s = e.service else { continue }
         hosts.append(s)
         if e.function == nil { platform.append(s) }
+        if e.function == nil, e.driver?.ownMMU ?? false { own.append(s) }
       }
       var providers = power.providers()
       for e in found { if let s = e.service, let d = e.driver, same(d.deviceClass, "power") { providers.append(s) } }
-      let done = Quiesce.run(stopper, hosts: hosts, platform: platform, providers: providers, now: { Clock.monotonic() })
+      let done = Quiesce.run(stopper, hosts: hosts, platform: platform, own: own, providers: providers, now: { Clock.monotonic() })
       for s in done.late { Log.warning("devmgr: \(s) didn't stop its device in time: passed over") }
       launcher.stop()
-      for s in done.writing where !mayRunOn(s) {
-        Log.warning("devmgr: \(s): its device may still be writing: no other kernel can start in this one's place")
-        writing.withLock { $0.append(s) }
+      for w in done.writing where !mayRunOn(w.service) {
+        Log.warning("devmgr: " + w.text)
+        writing.withLock { $0.append(w) }
       }
       print("devmgr: quiesced")
     }
-    tree.text("ctl", read: { "" }, write: { (text: String) throws(NodeError) in
+    // Read, it says which devices may still be writing, and what stops each.
+    let still: @Sendable () -> String = {
+      var out = ""
+      for w in writing.withLock({ $0 }) { out += w.line }
+      return out
+    }
+    tree.text("ctl", read: still, write: { (text: String) throws(NodeError) in
       for line in Directives.lines(text) where !line.isEmpty {
         if let command = PowerCommand.parse(line) {
           guard !quiesced.withLock({ $0 }) else { throw .denied }

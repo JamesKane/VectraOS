@@ -136,6 +136,22 @@ final class DevicePower: @unchecked Sendable {
     return reset
   }
 
+  /// Cuts the power of `service`'s device, its host gone, as the machine
+  /// stops: whether it is off. False where devmgr has no power of its to cut.
+  func cut(_ service: String) -> Bool {
+    guard let d = devices.withLock({ list in list.first { same($0.service, service) } }) else { return false }
+    if same(d.state, "off") { return true }
+    guard !d.steps.isEmpty, !busy.withLock({ let was = $0; $0 = true; return was }) else { return false }
+    var one = PowerController(now: { Clock.monotonic() })
+    one.devices = [d]
+    let off = one.powerDown(0, Actuator(power: self, path: d.path), supplies: NoSupplies(), host: Host(launcher: launcher, notices: nil))
+    let after = one.devices[0]
+    devices.withLock { list in for i in list.indices where same(list[i].service, service) { list[i] = after } }
+    busy.withLock { $0 = false }
+    print("devmgr: \(service): power \(after.state), \(after.last)" + (after.detail.isEmpty ? "" : ": " + after.detail))
+    return off
+  }
+
   /// The services the devices are powered and reset through.
   func providers() -> [String] {
     var out: [String] = []

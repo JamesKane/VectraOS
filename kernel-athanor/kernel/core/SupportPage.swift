@@ -86,7 +86,7 @@ enum SupportPage {
         Crucible.writeWord(page + 80, now)
     }
 
-    /// Maps the page read-only into a fresh address space.
+    /// Maps the page read-only into a fresh address space. It is in no list of mappings: `Domain.place` keeps every mapping off it.
     static func map(into root: UInt64) {
         guard page != 0 else { return }
         refresh()
