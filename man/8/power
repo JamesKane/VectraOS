@@ -12,15 +12,16 @@ It reads devmgr's `cpus` once devmgr has loaded ACPI's namespace, or once every 
 For each CPU whose register is in memory (SystemMemory, 8 to 64 bits at bit 0), it writes the CPU's highest level by a `cppc <address> <level> <bits>` line to the ctl of the SCMI agent, scmi(3), which owns the register's page and which devmgr mounts at `/dev/scmi`; power waits for every driver to have answered devmgr first.
 It maps no register itself.
 A register in a page the agent wasn't granted, or a machine with no SCMI agent, leaves that CPU at firmware's level: the write is refused, a register the agent refused once isn't asked for again, `status` says `registers not written` and counts the refusals, and the console says so.
-On the Orange Pi 6 Plus that is 12 CPUs whose registers are SCMI's fast channels in one page, to between 1800 and 2600 MHz, about 1.3 times firmware's level by the chain below.
-Before and after, it times a chain of five million dependent multiplies, which takes time in proportion to the clock it runs at, and says both.
+On the Orange Pi 6 Plus that is 12 CPUs whose registers are SCMI's fast channels in one page, to between 1800 and 2600 MHz, about 1.3 times firmware's level.
+Before and after, it times a chain of dependent multiplies on each core, which takes time in proportion to the clock it runs at, and says how many times firmware's clock the cores run at, the least and the most.
+A time counts only if the thread stayed on one core and had it to itself; a core on which it never did isn't among those counted.
 On a devicetree machine devmgr's `cpus` gives each CPU's operating points instead, each a rate and the voltage it needs, and the drivers of its clock and its supply (devmgr(8)).
 power takes them once every driver has answered devmgr, leaving out a CPU whose clock's driver doesn't run, whose supply's driver doesn't, or which has no points; the CPUs on one clock move together.
 A step's point is the fastest at or below the rate as far from the slowest point toward the fastest as the step is toward 8: on the Orange Pi RV2, 614.4 MHz at 0 and 1, 819.2 MHz at 2 to 4, 1228.8 MHz at 5 to 7, and 1.6 GHz at 8.
 Each move is written through the drivers' `ctl` files, in order: every supply raised to the most its CPUs then need (`voltage <regulator> <microvolts>`, p1(3)), then every clock (`clock <id> rate <hz>`, k1-syscon(3)), then every supply lowered; so a voltage is raised before the clock it lets run faster, and a clock slowed before its voltage drops.
 The first move, from firmware's point, which power doesn't know, first raises each supply to the most any point needs, unless its driver's `status` reads it there or above.
 A write a driver refuses ends the move, and the next starts again as from firmware's.
-The chain is timed around that first move too.
+The cores are timed around that first move too.
 A machine whose CPUs have neither `_CPC`, nor one with a register in memory, nor operating points keeps firmware's levels.
 
 devmgr's zones are ACPI's thermal zones and, on a devicetree machine, the tree's, read from their sensors' drivers (k1-tsensor(3)); a tree zone's first passive and first critical trip stand for `_PSV` and `_CRT`.
@@ -52,7 +53,7 @@ Its tree is served at `/svc/power`.
   Where it writes levels, `step <s> of 8: CPU <uid> at level <l> of <lowest>-<highest>, every CPU <low>-<high> MHz`, the clocks from `_CPC`'s lowest and nominal frequencies.
   For a devicetree's, `step <s> of 8: every CPU <MHz> MHz, its supply at <microvolts> uV`, or `step <s> of 8: <service> refused <command>`.
   `<n> thermal zones, read every <ms> ms:` and why the step is what it is, or `no thermal zones`; then each zone, `<path> <t> C, passive <t> C, critical <t> C` (`unread` where `_TMP` failed).
-  The chain's times, `a chain of 5M multiplies: <ms> ms at firmware's level, <ms> ms after`, and `steps taken <n>`, with `, writes refused <n>` once a driver has refused one, and `, CPPC writes refused <n>` for the CPUs whose register the SCMI agent refused in the last step.
+  How the clocks changed, `<n> cores timed on each before and after: <x> to <y> times firmware's clock, by core <core>:<x> ...`, or `none`, and `steps taken <n>`, with `, writes refused <n>` once a driver has refused one, and `, CPPC writes refused <n>` for the CPUs whose register the SCMI agent refused in the last step.
 
 # SEE ALSO
 
@@ -70,4 +71,3 @@ Active cooling (`_ACx`, fans) and `_HOT` aren't driven.
 The critical power-off is tested by a pretend zone (`ctl`), in QEMU and on the Orange Pi 6 Plus, and by the policy's host tests, not by heating a board; the steps down and back up likewise, on the Orange Pi 6 Plus.
 A `_CPC` level kept in a register, rather than given as a number, isn't read, and registers in PCC or FFixedHW space aren't written.
 A machine whose CPPC registers are in a page no driver owns runs at firmware's level: power holds no root resource, and devmgr doesn't grant it such a page.
-The chain's times depend on which core runs it.

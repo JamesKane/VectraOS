@@ -1,6 +1,6 @@
 page sys-system 2
 summary Sys system information: the cores' load, the frames free and random bytes
-names sys-system Load Load.cores Load.busyNanoseconds Load.busyTotal Load.share Load.frames Sys.random CPRNG CPRNG.draw
+names sys-system Load Load.cores Load.busyNanoseconds Load.turn Load.busyTotal Load.share Load.frames Sys.random CPRNG CPRNG.draw
 src system/sys/api/Load.swift system/sys/api/Objects.swift
 keys load cpu core busy idle memory frames free support page random entropy
 lang swift
@@ -13,6 +13,7 @@ import Sys
 enum Load {
   static var cores: Int { get }
   static func busyNanoseconds(core: Int) -> UInt64
+  static func turn(core: Int) -> (number: UInt64, since: UInt64, running: Bool)
   static func busyTotal() -> UInt64
   static func share(busy: UInt64, over elapsed: Int64, cores: Int) -> Int
   static var frames: (total: UInt64, free: UInt64) { get }
@@ -30,6 +31,7 @@ enum CPRNG {
 `Load` reads the load words the kernel keeps on the support page, with no call (ath-intro(2)).
 `cores` is how many cores it reports, at most 16.
 `busyNanoseconds` is how long one core has run threads, as of now: the kernel's count at its last change, and the time since if it was running a thread then.
+`turn` is what the core was at when that last changed: whether it runs a thread, since when, and a number that is another each time it takes up a thread or goes idle, so the same number twice means that nothing else ran there between.
 A core's words are read atomically and read again while the kernel is writing them.
 `busyTotal` is the sum over every core.
 The load over an interval is the difference of two readings over the time between them; `share` turns that into percent, 0 to 100, of `cores` cores.
