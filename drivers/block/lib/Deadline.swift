@@ -124,6 +124,7 @@ final class Watched: Disk, @unchecked Sendable {
   var sectors: UInt64 { base.sectors }
   var sectorSize: Int { base.sectorSize }
   var readOnly: Bool { base.readOnly }
+  var writablePart: (first: UInt64, last: UInt64)? { base.writablePart }
 
   func start(_ op: SdOp, sector: UInt64, _ data: SectorBuffer, done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) {
     let id = deadline.began(base, data.count)

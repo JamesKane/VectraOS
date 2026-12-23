@@ -162,6 +162,7 @@ public final class SdUnit: @unchecked Sendable {
     var text = "inquiry \(disk.name)\ngeometry \(disk.capacity) \(disk.sectorSize)\nalignment \(disk.sectorSize) 0\n"
     for p in m.partitions { text += "part \(p.name) \(p.start) \(p.end)\n" }
     text += disk.readOnly ? "readonly 1\n" : "readonly 0\n"
+    if disk.readOnly { for p in m.partitions where p.isWritable(on: disk) { text += "writable \(p.name)\n" } }
     return text
   }
 
@@ -192,7 +193,7 @@ public final class SdUnit: @unchecked Sendable {
   /// its end: the bytes written.
   func write(_ p: SdPartition, on disk: Disk, offset: UInt64, _ data: [UInt8]) throws(NodeIPC.NodeError) -> UInt32 {
     let size = UInt64(disk.sectorSize)
-    guard !disk.readOnly else { throw .denied }
+    guard p.isWritable(on: disk) else { throw .denied }
     guard offset % size == 0, UInt64(data.count) % size == 0 else { throw .invalid }
     let length = (p.end - p.start) * size
     guard offset < length, !data.isEmpty else { return 0 }
@@ -214,7 +215,7 @@ public final class SdUnit: @unchecked Sendable {
     let n = Int(Swift.min(UInt64(unsafe data.count), length - offset))
     let whole = offset % size == 0 && UInt64(n) % size == 0
     if op == NodeBulk.write {
-      guard !disk.readOnly else { return done(.failure(.denied)) }
+      guard p.isWritable(on: disk) else { return done(.failure(.denied)) }
       guard whole else { return done(.failure(.invalid)) }
       let part = unsafe UnsafeMutableRawBufferPointer(rebasing: data[0..<n])
       disk.start(.write, sector: p.start + offset / size, unsafe SectorBuffer(part)) { e in

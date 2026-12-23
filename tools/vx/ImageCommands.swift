@@ -89,7 +89,7 @@ func byteSize(_ text: String) -> UInt64? {
   return UInt64(text)
 }
 
-/// vx disk FILE SIZE [NAME:SIZE[:TYPE]|NAME:*[:TYPE] ...] (vx-disk(1)): a
+/// vx disk FILE SIZE [NAME:SIZE[:TYPE[:GUID]]|NAME:*[:TYPE[:GUID]] ...] (vx-disk(1)): a
 /// disk image of SIZE bytes, made anew, with a GUID partition table of
 /// those partitions, each a Taisce partition on a 1 MiB boundary, or of
 /// TYPE: `efi` an EFI system partition, made a FAT32 volume, or a GUID, a
@@ -118,13 +118,18 @@ func diskCommand(_ arguments: [String]) -> Bool {
   }
   guard args.count >= 2, let size = byteSize(args[1]), size % UInt64(GPT.sectorSize) == 0 else { fail(usage) }
   var parts: [GPT.Partition] = []
+  // Each partition's own GUID, where its word gives one.
+  var unique: [[UInt8]?] = []
   for spec in args.dropFirst(2) {
     let fields = spec.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
-    guard fields.count == 2 || fields.count == 3, fields.count == 2 || GPT.type(named: fields[2]) != nil else {
-      fail("disk: bad partition \(spec) (want name:size or name:size:efi, or :taisce or a type's GUID)")
+    guard (2...4).contains(fields.count), fields.count == 2 || GPT.type(named: fields[2]) != nil,
+      fields.count < 4 || GPT.guid(fields[3]) != nil
+    else {
+      fail("disk: bad partition \(spec) (want name:size or name:size:efi, or :taisce or a type's GUID, then :GUID for its own)")
     }
     let name = fields[0], amount = fields[1]
-    let type = fields.count == 3 ? GPT.type(named: fields[2])! : GPT.taisceType
+    unique.append(fields.count == 4 ? GPT.guid(fields[3]) : nil)
+    let type = fields.count >= 3 ? GPT.type(named: fields[2])! : GPT.taisceType
     if amount == "*" {
       parts.append(GPT.Partition(name: name, sectors: nil, type: type))
     } else {
@@ -136,8 +141,12 @@ func diskCommand(_ arguments: [String]) -> Bool {
   }
   let writes: [(offset: UInt64, bytes: [UInt8])]
   do throws(GPT.Failure) {
+    // The disk's GUID is asked for first, then each partition's.
+    var asked = -1
     writes = try GPT.table(parts, sectors: size / UInt64(GPT.sectorSize)) {
-      GPT.random(from: (0..<16).map { _ in UInt8.random(in: 0...255) })
+      defer { asked += 1 }
+      if asked >= 0, asked < unique.count, let own = unique[asked] { return own }
+      return GPT.random(from: (0..<16).map { _ in UInt8.random(in: 0...255) })
     }
   } catch {
     fail("disk: \(error.description)")

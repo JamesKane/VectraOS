@@ -31,11 +31,13 @@ final class RecordedDisk: Disk, @unchecked Sendable {
   let flushedEarly = Locked(false)
   let stopped = Locked(false)
   let later: Bool
+  let writablePart: (first: UInt64, last: UInt64)?
 
-  init(sectors: UInt64, later: Bool = false, readOnly: Bool = false) {
+  init(sectors: UInt64, later: Bool = false, readOnly: Bool = false, part: (first: UInt64, last: UInt64)? = nil) {
     self.readOnly = readOnly
     self.sectors = sectors
     self.later = later
+    writablePart = part
     storage = Locked([UInt8](repeating: 0, count: Int(sectors) * 512))
     if later {
       let held = self.held, stopped = self.stopped
@@ -514,4 +516,27 @@ final class SilentDisk: Disk, @unchecked Sendable {
   time.withLock { $0 = 1000_000_000_000 }
   deadline.check()
   #expect(disk.resets.withLock { $0 } == 2)
+}
+
+/// A read-only disk with a part that may be written: the partition that lies in it is, and ctl names it; the disk whole,
+/// and a partition with a sector outside, are not, wherever in them a write would fall.
+@Test func onlyAPartitionWhollyInTheWritablePartIsWritten() throws {
+  let disk = RecordedDisk(sectors: 4096, readOnly: true, part: (100, 1099))
+  writeGPT(disk, [("esp", 34, 99), ("taisce", 100, 1099), ("across", 1000, 1100), ("inner", 200, 299)])
+  let s = try Served(disk)
+  var ctl = try s.open("ctl")
+  let text = try ctl.readText()
+  #expect(text.hasSuffix("readonly 1\nwritable taisce\nwritable inner\n"))
+  let control = try #require(SdControl(text))
+  #expect(control.readOnly && !control.isReadOnly("taisce") && !control.isReadOnly("inner"))
+  #expect(control.isReadOnly("data") && control.isReadOnly("esp") && control.isReadOnly("across") && control.isReadOnly("gone"))
+  let block = [UInt8](repeating: 7, count: 512)
+  for (name, sector) in [("data", 500), ("esp", 0), ("across", 10)] {
+    var f = try s.open(name)
+    #expect(throws: (any Error).self) { try f.write(offset: UInt64(sector) * 512, block) }
+  }
+  #expect(disk.bytes(500, 512) == [UInt8](repeating: 0, count: 512) && disk.bytes(1010, 512) == [UInt8](repeating: 0, count: 512))
+  var taisce = try s.open("taisce")
+  #expect(try taisce.write(offset: 999 * 512, block) == 512)
+  #expect(disk.bytes(1099, 512) == block)
 }

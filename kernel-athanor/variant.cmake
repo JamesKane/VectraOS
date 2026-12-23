@@ -8,20 +8,36 @@ set(ATHANOR_PROBES hello floor status nodecat echod echocall echocount nodesrv n
     inputprobe)
 #
 #
-# An image is given no writer of NVMe disks: the build of the nvme driver that may write the scratch disk (programs/nvme-scratch) is the
-# `scratch` variant's alone, and an image that boards boot is never made with it.
+# No image writes an NVMe disk but two, each by its name. The `scratch` variant has the build of the nvme driver that may write QEMU's scratch disk
+# (programs/nvme-scratch). The `volume` variant (volume.cmake), a board's, has a record that names one partition which may be written
+# (`write-partition`, driver(6)). Every other, the board's test image among them, is refused either, here as the tree is configured, by the
+# files' names, and as its bootfs is made, by what its etc/drivers says (check-writes.cmake).
 function(athanor_writes_no_nvme name entries)
-  if("${entries}" MATCHES "nvme-scratch")
+  if("${entries}" MATCHES "nvme-scratch" AND NOT name STREQUAL "scratch")
     message(FATAL_ERROR "the ${name} image holds the nvme driver that writes: only the scratch variant may (drivers/block/nvme/Scratch.swift)")
   endif()
+  if("${entries}" MATCHES "write-partition|records/nvme-volume" AND NOT name STREQUAL "volume")
+    message(FATAL_ERROR "the ${name} image's drivers may write a partition of an NVMe disk: only the volume variant's may (volume.cmake)")
+  endif()
+endfunction()
+
+# The command that checks, as image NAME is made of ENTRIES, that its etc/drivers names no partition to write unless NAME is `volume`.
+function(athanor_writes_check out name entries)
+  set(index "")
+  foreach(e ${entries})
+    if(e MATCHES "^etc/drivers=(.*)$")
+      list(APPEND index ${CMAKE_MATCH_1})
+    endif()
+  endforeach()
+  list(JOIN index "," index)
+  set(${out} COMMAND ${CMAKE_COMMAND} -DNAME=${name} -DINDEX=${index} -P ${PROJECT_SOURCE_DIR}/kernel-athanor/tools/check-writes.cmake PARENT_SCOPE)
 endfunction()
 
 # ALL: a plain build makes the image; empty (run.cmake), it is made when asked for.
 set(ATHANOR_VARIANT_ALL ALL)
 function(athanor_variant name kernel entries)
-  if(NOT name STREQUAL "scratch")
-    athanor_writes_no_nvme(${name} "${entries};${ARGN}")
-  endif()
+  athanor_writes_no_nvme(${name} "${entries};${ARGN}")
+  athanor_writes_check(check ${name} "${entries}")
   if(NOT name IN_LIST ATHANOR_PROBED_VARIANTS)
     list(JOIN ATHANOR_PROBES "|" probes)
     list(FILTER entries EXCLUDE REGEX "^athanor/(${probes})=")
@@ -29,6 +45,7 @@ function(athanor_variant name kernel entries)
   string(TOUPPER ${name} upper)
   set(bootfs ${CMAKE_BINARY_DIR}/athanor-${name}-bootfs.img)
   add_custom_command(OUTPUT ${bootfs}
+    ${check}
     COMMAND ${VX} mkbootfs ${bootfs} ${entries}
     DEPENDS vx ${VX} ${kernel} ${ATHANOR_USER_ELFS} ${_athanor_manifests} ${ARGN}
     COMMENT "Making the Athanor ${name}-test bootfs")
