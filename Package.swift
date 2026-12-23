@@ -880,7 +880,8 @@ let package = Package(
     .target(name: "BootSlot", path: "lib/bootslot/BootSlot", swiftSettings: tier0),
     .testTarget(name: "BootSlotTests", dependencies: ["BootSlot"], path: "lib/bootslot/tests"),
     .target(name: "Ld", path: "system/ld", exclude: ["native", "tests"], sources: ["lib"], swiftSettings: tier0),
-    .testTarget(name: "LdTests", dependencies: ["Ld", "Elf"], path: "system/ld/tests", exclude: ["native", "linked"]),
+    .testTarget(name: "LdTests", dependencies: ["Ld", "Elf", "CroiAbi"], path: "system/ld/tests", exclude: ["native", "linked"],
+                swiftSettings: c23),
     // Firmware packages (D164): firmware/packages/*.pkg, their hashes and licences; vx firmware.
     .target(name: "FirmwarePackages", dependencies: ["Directives", "TDCrypto"], path: "tools/firmware/lib"),
     .testTarget(name: "FirmwareTests", dependencies: ["FirmwarePackages"], path: "tools/firmware/tests"),

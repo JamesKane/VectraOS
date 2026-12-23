@@ -690,5 +690,5 @@ alone: a manual on the volume, bound before the image's. launch-test's budgets a
 The 20 headers of module CroiAbi are in `system/sys/host/abi/include`, beside the hosted Sys that speaks them. The device reads three of them for
 itself: `processargs.h` (linkmap(6)'s record), `shared.h` (the processor's feature bits), and through `croi/runtime.h` what `croi/syscall.h`
 includes. Croi's ABI tests are gone with the kernel's enums they compared: SysTests checks the hosted Sys's statuses against `object.h`, and TraceTests
-the trace ring's layout against `trace.h`. The lists of every constant and field a program built earlier relied on (`facts-<arch>.txt`) are at
+the trace ring's layout against `trace.h`, and LdTests hold linkmap(6)'s record to its version. The lists of every constant and field a program built earlier relied on (`facts-<arch>.txt`) are at
 19777736; Athanor's own is `kernel-athanor/tests/abi-golden.txt`.
