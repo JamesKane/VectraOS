@@ -3,7 +3,7 @@
 // Radharc on the display class (D120): where devmgr has bound a display
 // driver (the first `/dev/display<n>` with an output: virtio-gpu's, or
 // the Sky1's lit engine's, linlon's), each enabled output gets two
-// images of its size that Radharc maps and attaches, and the desk is the
+// images of its size that the driver makes and Radharc maps, and the desk is the
 // outputs side by side, left to right in the device's order, tops
 // aligned. A frame's damage is copied from the composed desk into the
 // image of each output it touches that isn't shown, with what the last
@@ -19,8 +19,30 @@ import Node
 import Radharc
 import Sys
 
-/// What the driver may do with an image's pages: have the device read them.
-var lentRights: Rights { Rights.mapRead | Rights.mapWrite | Rights.inspect | Rights.grant }
+/// An image the driver made, mapped: its number, its pixels from one row to the next, its pages and where they are.
+struct MadeImage: ~Copyable {
+  let id: UInt32
+  let stride: Int
+  var memory: Handle?
+  var mapping: Mapping?
+  let address: UInt
+
+  /// Nil, with nothing left in the driver, where it makes none or its pages can't be mapped.
+  init?(_ client: inout DisplayDeviceIPC.DisplayClient, width: Int, height: Int) {
+    guard let made = try? client.makeImage(width: UInt32(width), height: UInt32(height)) else { return nil }
+    let id = made.id, row = Int(made.rowBytes)
+    let memory = made.takeMemory()
+    guard row >= width * 4, row & 3 == 0, let mapping = try? Mapping(shared: memory, length: UInt64(row * height)) else {
+      _ = try? client.detach(image: id)
+      return nil
+    }
+    self.id = id
+    stride = row / 4
+    address = unsafe UInt(bitPattern: mapping.address)
+    self.memory = .some(memory)
+    self.mapping = .some(mapping)
+  }
+}
 
 /// One output's two images, mapped (D146): a frame copies into the one not
 /// shown and presents it, so the driver can scan out each as it is and
@@ -30,6 +52,8 @@ final class OutputImage {
   let x: Int
   let width: Int
   let height: Int
+  /// The pixels from one row of an image to the next: every image of one size has the same.
+  let stride: Int
   /// The driver's id for each image, and the VMO behind it (kept so that a frame can be handed over: D210).
   var images: [UInt32]
   var vmo0: Handle?, vmo1: Handle?
@@ -58,18 +82,18 @@ final class OutputImage {
   /// The GPU's two targets, attached as they are (the frames drawn into them are shown with nothing copied), and the
   /// one shown last; empty where the CPU's copies are what is shown.
   var direct: [UInt32] = []
-  init(id: UInt32, x: Int, width: Int, height: Int, images: [UInt32], vmo0: consuming Handle, vmo1: consuming Handle, mapping0: consuming Mapping,
-       mapping1: consuming Mapping) {
+  init(id: UInt32, x: Int, width: Int, height: Int, _ first: consuming MadeImage, _ second: consuming MadeImage) {
     self.id = id
     self.x = x
     self.width = width
     self.height = height
-    self.images = images
-    self.vmo0 = Optional(consume vmo0)
-    self.vmo1 = Optional(consume vmo1)
-    addresses = unsafe [UInt(bitPattern: mapping0.address), UInt(bitPattern: mapping1.address)]
-    self.mapping0 = Optional(consume mapping0)
-    self.mapping1 = Optional(consume mapping1)
+    stride = first.stride
+    images = [first.id, second.id]
+    addresses = [first.address, second.address]
+    vmo0 = first.memory.take()
+    vmo1 = second.memory.take()
+    mapping0 = first.mapping.take()
+    mapping1 = second.mapping.take()
     buffers = Buffers(width: UInt32(width), height: UInt32(height))
   }
 }
@@ -87,6 +111,8 @@ final class DisplaySink: @unchecked Sendable {
   /// been presented, so the driver never shows nothing between.
   var retired: [OutputImage] = []
   var resizes = 0
+  /// The outputs' images are gone, or some are, and new ones are to be made whatever the sizes.
+  var remake = false
   var flushes = 0, failures = 0
   /// When the first output's last present latched, until taken (D214).
   var latchedAt: Int64 = 0
@@ -130,19 +156,19 @@ final class DisplaySink: @unchecked Sendable {
     var outputs: [OutputImage] = []
     var x = 0
     for o in all where o.enabled && o.width > 0 && o.height > 0 {
-      let w = Int(o.width), h = Int(o.height), bytes = (w * h * 4 + 4095) & ~4095
+      let w = Int(o.width), h = Int(o.height)
       // Two images, the first frame's presented (nothing shown before).
-      guard let vmo0 = try? Memory.create(pages: UInt64(bytes / 4096)), let mapping0 = try? Mapping(vmo0, length: UInt64(bytes)),
-        let dup0 = try? vmo0.duplicate(lentRights), let image0 = try? client.attach(vmo: dup0, width: o.width, height: o.height)
-      else { continue }
-      guard let vmo1 = try? Memory.create(pages: UInt64(bytes / 4096)), let mapping1 = try? Mapping(vmo1, length: UInt64(bytes)),
-        let dup1 = try? vmo1.duplicate(lentRights), let image1 = try? client.attach(vmo: dup1, width: o.width, height: o.height)
-      else {
-        _ = try? client.detach(image: image0)
+      guard let first = MadeImage(&client, width: w, height: h) else {
+        print("radharc: output \(o.id), \(w)x\(h): the display driver makes no image for it")
         continue
       }
-      let output = OutputImage(id: o.id, x: x, width: w, height: h, images: [image0, image1], vmo0: vmo0, vmo1: vmo1,
-                               mapping0: mapping0, mapping1: mapping1)
+      let made = first.id, stride = first.stride
+      guard let second = MadeImage(&client, width: w, height: h), second.stride == stride else {
+        print("radharc: output \(o.id), \(w)x\(h): the display driver makes no second image for it")
+        _ = try? client.detach(image: made)
+        continue
+      }
+      let output = OutputImage(id: o.id, x: x, width: w, height: h, first, second)
       output.millimetres = UIScale.edidWidthMillimetres((try? client.edid(output: o.id)) ?? [])
       output.refresh = o.refresh
       outputs.append(output)
@@ -232,6 +258,24 @@ final class DisplaySink: @unchecked Sendable {
     all.filter { $0.enabled && $0.width > 0 && $0.height > 0 }.flatMap { [Int($0.id), Int($0.width), Int($0.height)] }
   }
 
+  /// The driver has started again, and `raw` is a connection to it, which this keeps: the images were the old one's, and new ones are made. Whether the
+  /// outputs are new; where it has none yet, they are made once it says it has (`reattach`).
+  func reopened(channel raw: UInt64, _ all: [DisplayDeviceIPC.Output]) -> Bool {
+    lock.withLock {
+      client = DisplayDeviceIPC.DisplayClient(channel: Handle(raw: raw))
+      // Nothing of the old connection is left to detach.
+      for o in outputs + retired {
+        o.images = [0, 0]
+        o.direct = []
+        o.directShown = nil
+        o.directHeld = false
+        o.glassImages = []
+      }
+      remake = true
+      return reattachLocked(all)
+    }
+  }
+
   /// New images for the outputs as `all` has them, where their sizes
   /// changed; the old retired. Whether the outputs are new.
   func reattach(_ all: [DisplayDeviceIPC.Output]) -> Bool { lock.withLock { reattachLocked(all) } }
@@ -239,8 +283,12 @@ final class DisplaySink: @unchecked Sendable {
   func reattachLocked(_ all: [DisplayDeviceIPC.Output]) -> Bool {
     // A mode of the same size may have another refresh.
     for o in outputs { o.refresh = all.first { $0.id == o.id }?.refresh ?? o.refresh }
-    guard Self.sizes(all) != outputs.flatMap({ [Int($0.id), $0.width, $0.height] }) else { return false }
+    let sizes = Self.sizes(all)
+    guard !sizes.isEmpty, remake || sizes != outputs.flatMap({ [Int($0.id), $0.width, $0.height] }) else { return false }
+    // The driver keeps so many images for a connection (display-device-display(5)): those on no screen go first.
+    for o in outputs where !remake { _ = try? client.detach(image: o.images[o.buffers.back]) }
     let fresh = Self.attach(&client, all)
+    remake = fresh.isEmpty
     guard !fresh.isEmpty else { return false }
     retired += outputs
     outputs = fresh
@@ -267,17 +315,17 @@ final class DisplaySink: @unchecked Sendable {
       // A frame handed over stays on the glass in its own pages until the next present.
       guard let o = outputs.first(where: { x >= $0.x && x < $0.x + $0.width && y >= 0 && y < $0.height }) else { return nil }
       if o.glassAddress != 0 {
-        return unsafe UnsafePointer<UInt32>(bitPattern: o.glassAddress + UInt((y * o.width + x - o.x) * 4))!.pointee
+        return unsafe UnsafePointer<UInt32>(bitPattern: o.glassAddress + UInt((y * o.stride + x - o.x) * 4))!.pointee
       }
       guard let front = o.buffers.front else { return nil }
-      return unsafe UnsafePointer<UInt32>(bitPattern: o.addresses[front] + UInt((y * o.width + x - o.x) * 4))!.pointee
+      return unsafe UnsafePointer<UInt32>(bitPattern: o.addresses[front] + UInt((y * o.stride + x - o.x) * 4))!.pointee
     }
   }
 
   /// What `takeFrame` gives, or why not.
   /// The handle is a raw one, for the caller to own.
   enum Taken {
-    case frame(image: UInt64, width: Int, height: Int, serial: UInt64)
+    case frame(image: UInt64, width: Int, height: Int, stride: Int, serial: UInt64)
     case refused(RadharcIPC.CaptureError)
   }
 
@@ -301,13 +349,15 @@ final class DisplaySink: @unchecked Sendable {
     // Asked again before the next present: the same image, still on the glass.
     if o.glassAddress != 0 {
       guard let again = try? o.glassVmo?.duplicate(captureRights) else { return .refused(.invalid) }
-      return .frame(image: again.release(), width: o.width, height: o.height, serial: o.presented)
+      return .frame(image: again.release(), width: o.width, height: o.height, stride: o.stride, serial: o.presented)
     }
-    let bytes = (o.width * o.height * 4 + 4095) & ~4095
     // The replacement first: nothing changes if it can't be made.
-    guard let fresh = try? Memory.create(pages: UInt64(bytes / 4096)), let map = try? Mapping(fresh, length: UInt64(bytes)),
-      let dup = try? fresh.duplicate(lentRights), let image = try? client.attach(vmo: dup, width: UInt32(o.width), height: UInt32(o.height))
-    else { return .refused(.invalid) }
+    guard var fresh = MadeImage(&client, width: o.width, height: o.height) else { return .refused(.invalid) }
+    let image = fresh.id
+    guard fresh.stride == o.stride else {
+      _ = try? client.detach(image: image)
+      return .refused(.invalid)
+    }
     let given: Handle?
     if front == 0 { given = try? o.vmo0?.duplicate(captureRights) }
     else { given = try? o.vmo1?.duplicate(captureRights) }
@@ -318,22 +368,22 @@ final class DisplaySink: @unchecked Sendable {
     o.glassImages.append(o.images[front])
     o.glassAddress = o.addresses[front]
     o.images[front] = image
-    o.addresses[front] = unsafe UInt(bitPattern: map.address)
+    o.addresses[front] = fresh.address
     // The old pages stay mapped until they leave the glass; the new image lacks everything.
     if front == 0 {
       o.glass = o.mapping0.take()
-      o.mapping0 = Optional(consume map)
+      o.mapping0 = fresh.mapping.take()
       o.glassVmo = o.vmo0.take()
-      o.vmo0 = Optional(consume fresh)
+      o.vmo0 = fresh.memory.take()
     } else {
       o.glass = o.mapping1.take()
-      o.mapping1 = Optional(consume map)
+      o.mapping1 = fresh.mapping.take()
       o.glassVmo = o.vmo1.take()
-      o.vmo1 = Optional(consume fresh)
+      o.vmo1 = fresh.memory.take()
     }
     o.buffers.replaced(front)
     o.secure[front] = false
-    return .frame(image: given.release(), width: o.width, height: o.height, serial: o.presented)
+    return .frame(image: given.release(), width: o.width, height: o.height, stride: o.stride, serial: o.presented)
   }
 
   /// The GPU's target the output last showed, handed over as `takeFrameLocked` hands over an image: a new target takes
@@ -344,7 +394,7 @@ final class DisplaySink: @unchecked Sendable {
     guard !secure, !o.directSecure[shown] else { return .refused(.secure) }
     if o.directHeld {
       guard let again = gpu.exportHeld() else { return .refused(.invalid) }
-      return .frame(image: again.release(), width: o.width, height: o.height, serial: o.presented)
+      return .frame(image: again.release(), width: o.width, height: o.height, stride: o.stride, serial: o.presented)
     }
     var fresh: UInt32?
     let w = UInt32(o.width), h = UInt32(o.height)
@@ -357,7 +407,7 @@ final class DisplaySink: @unchecked Sendable {
     o.direct[shown] = fresh
     o.directHeld = true
     o.directSecure[shown] = false
-    return .frame(image: given.release(), width: o.width, height: o.height, serial: o.presented)
+    return .frame(image: given.release(), width: o.width, height: o.height, stride: o.stride, serial: o.presented)
   }
 
   /// `d` of the composed desk to each output it touches: copied into the
@@ -389,7 +439,7 @@ final class DisplaySink: @unchecked Sendable {
       let c = o.buffers.draw(DisplayRect(x: UInt32(r.x - o.x), y: UInt32(r.y), width: UInt32(r.width),
                                          height: UInt32(r.height)))
       for y in Int(c.y)..<Int(c.y + c.height) {
-        let dst = unsafe UnsafeMutablePointer<UInt32>(bitPattern: o.addresses[back] + UInt(y * o.width * 4))! + Int(c.x)
+        let dst = unsafe UnsafeMutablePointer<UInt32>(bitPattern: o.addresses[back] + UInt(y * o.stride * 4))! + Int(c.x)
         unsafe dst.update(from: shadow + y * width + o.x + Int(c.x), count: Int(c.width))
       }
       let area = DisplayDeviceIPC.Area(x: c.x, y: c.y, width: c.width, height: c.height)
@@ -453,11 +503,24 @@ func followOutputs(_ ns: Namespace, _ path: String, _ sink: DisplaySink, _ state
     // The outputs as they are first, for a change made before this channel
     // heard of any; then at each change.
     var told = false
-    // The channel is opened again, after waits that grow, where the driver's ends.
+    // The channel is opened again, after waits that grow, where the driver's ends; and then the desk's own with it, whose images
+    // went with the driver.
+    var reopening = false
     while true {
     var client = DisplayDeviceIPC.DisplayClient(channel: Handle(raw: raw))
     while true {
       let all = (try? client.outputs()) ?? []
+      if reopening {
+        // No answer to the desk's own connection: the driver has ended again.
+        guard let own = try? ns.connect(path) else { break }
+        let raw = own.release()
+        state.lock.withLock {
+          if sink.reopened(channel: raw, all) {
+            state.outputsReplaced(width: sink.width, height: sink.height)
+          }
+        }
+        reopening = false
+      }
       preferModes(&client, sink, all, &monitors)
       let now = all.filter { $0.enabled }.map { "\($0.id) \($0.width)x\($0.height)" }
       let resized = state.lock.withLock { () -> Bool in
@@ -495,6 +558,7 @@ func followOutputs(_ ns: Namespace, _ path: String, _ sink: DisplaySink, _ state
         break
       }
     }
+    reopening = true
     print("radharc: the display driver's events again")
     }
   }.release()

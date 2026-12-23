@@ -183,8 +183,16 @@ extension Selector {
     }
   }
 
+  /// A vertex shader keeps to its own stack: it runs in both IDVS passes, and up to arch 12 the hardware also shades vertices the draw
+  /// doesn't name, up to a multiple of four (07 section 7.8.2), so what it wrote would be written again, and for vertices there are not.
+  func checkVertexWrite(_ p: PtrVal, _ what: String) throws(BackendError) {
+    if case .stack = p.base { return }
+    if isVertex { throw BackendError.unsupported(what + " in a vertex shader: the hardware runs it more than once a vertex, and for vertices past the draw's") }
+  }
+
   mutating func selectStore(_ i: Inst) throws(BackendError) {
     let p = ptr(i.args[0])
+    try checkVertexWrite(p, "a store to memory")
     let v = i.args[1]
     let s: Scalar
     if case .scalar(let x) = f.values[v].type {

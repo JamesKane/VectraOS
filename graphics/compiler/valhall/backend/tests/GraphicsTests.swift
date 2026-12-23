@@ -135,9 +135,12 @@ private func plain(_ listing: String) -> [String] {
     #expect(c.listing.contains("LD_TEX") && c.listing.contains("LEA_BUF") && c.listing.contains("LD_CVT"))
   }
 
-  @Test func aVertexShaderThatStoresToAnImageIsRefused() throws {
-    // The shader runs in both IDVS passes: a store would run twice.
-    #expect(throws: BackendError.self) { _ = try compileShader("vertexstore") }
+  @Test(arguments: ["vertexstore", "vertexbufferstore", "vertexatomicstore"]) func aVertexShaderThatWritesMemoryIsRefused(name: String) throws {
+    // The shader runs in both IDVS passes, and for vertices past the draw's: the write would be made again.
+    do {
+      _ = try compileShader(name)
+      Issue.record("\(name) compiled")
+    } catch BackendError.unsupported(let why) { #expect(why.contains("in a vertex shader")) }
   }
 
   @Test func aShaderThatIsNotAGraphicsShaderIsRefused() throws {

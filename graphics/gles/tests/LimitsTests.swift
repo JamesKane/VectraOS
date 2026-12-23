@@ -371,7 +371,8 @@ extension GLTests {
   }
 }
 
-@Suite(.serialized) struct ThreadStorageTests {
+// With GL's other tests, one at a time: the hooks and the current context are the process's.
+extension GLTests {
   /// With the platform's own thread storage, a GL call finds its context there; setting another or none replaces it.
   @Test func currentContextFollowsThreadStorage() {
     nonisolated(unsafe) var word: UnsafeRawPointer?
