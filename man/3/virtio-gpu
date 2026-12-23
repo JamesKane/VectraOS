@@ -50,8 +50,8 @@ Its interrupt is MSI-X where devmgr gave it a vector, else INTx; the device's co
 radharc(4) is its client: it composes onto the enabled outputs.
 
 Where the device offers virgl, blob resources and context init together, the driver also serves the GPU class at `gpu` (gpu-device-device(5), gpu-device-context(5)): the device's capability sets, and a context on one (Venus's is 4) whose renderer is the host's.
-A context makes blobs, the renderer's memory for its objects or memory shared with it, and maps a mappable one at a window of the device's host-visible region, a BAR: the client gets a slice of a physical VMO over that window, cached as the host says, and the window is reused once the blob is released and no slice of it is left.
-A context runs command streams (`SUBMIT_3D`), and a stream's syncs, the client's counters, are raised to their values when the device answers a fence on the stream's timeline.
+A context makes blobs, the renderer's memory for its objects or memory shared with it, and maps a mappable one at a part of the device's host-visible region, a BAR: the client gets a Window on that part (ath-lease(2)), cached as the host says, which ends when the blob is released: a mapping of it then faults.
+A context runs command streams (`SUBMIT_3D`), and a stream's syncs, the client's counters (sys-counter(2)), are raised to their values when the device answers a fence on the stream's timeline.
 24 fences can be in flight, 16 of them one context's; a `submit` with none free for it waits a second for one and then fails, `lost`.
 The Venus client driver in loinnir(2)'s stack is its client.
 

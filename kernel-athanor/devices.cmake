@@ -23,10 +23,11 @@ file(GLOB _virtio_snd CONFIGURE_DEPENDS ${_repo}/drivers/audio/virtio-snd/lib/*.
 file(GLOB _hda CONFIGURE_DEPENDS ${_repo}/drivers/audio/hda/lib/*.swift)
 croi_user_program(${_programs}/virtio-snd PIE SYS IPC SWIFT ${_repo}/drivers/audio/virtio-snd/Main.swift ${_virtio_snd})
 croi_user_program(${_programs}/hda PIE SYS IPC SWIFT ${_repo}/drivers/audio/hda/Main.swift ${_hda})
+croi_user_program(${_programs}/virtio-gpu PIE SYS IPC SWIFT ${_repo}/drivers/display/virtio-gpu/Main.swift ${_repo}/drivers/display/virtio-gpu/Context3D.swift)
 croi_user_program(${_programs}/kbdfs PIE SYS IPC SWIFT ${_repo}/services/kbdfs/Main.swift)
 croi_user_program(${_programs}/mouse PIE SYS IPC SWIFT ${_repo}/services/mouse/Main.swift)
 
-set(_records block/virtio-blk block/nvme input/virtio-input serial/virtio-console net/virtio-net net/rge audio/virtio-snd audio/hda)
+set(_records block/virtio-blk block/nvme input/virtio-input serial/virtio-console net/virtio-net net/rge audio/virtio-snd audio/hda display/virtio-gpu)
 set(_drivers_index ${CMAKE_BINARY_DIR}/athanor-drivers)
 set(_record_files)
 foreach(_r ${_records})
@@ -40,7 +41,7 @@ add_custom_command(OUTPUT ${_drivers_index}
 set(ATHANOR_DEVICE_ENTRIES etc/drivers=${_drivers_index} etc/manifests/devmgr.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/devmgr
     etc/manifests/kbdfs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/kbdfs etc/manifests/mouse.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/mouse)
 set(ATHANOR_DEVICE_FILES ${_drivers_index})
-foreach(_p devmgr virtio-blk nvme virtio-input virtio-console virtio-net rge virtio-snd hda kbdfs mouse)
+foreach(_p devmgr virtio-blk nvme virtio-input virtio-console virtio-net rge virtio-snd hda virtio-gpu kbdfs mouse)
   list(APPEND ATHANOR_DEVICE_ENTRIES bin/${_p}=${_programs}/${_p})
   list(APPEND ATHANOR_DEVICE_FILES ${_programs}/${_p})
 endforeach()

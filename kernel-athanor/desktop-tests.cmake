@@ -17,9 +17,10 @@ list(TRANSFORM _desktop_base REPLACE "^etc/manifests/plumber\\.manifest=.*" "etc
 #   athanor_desktop_suite(NAME SOURCE [SECONDS n] [PROGRAMS p...] [MANIFESTS name[=file]...] [ENTRIES entry...])
 # Builds the suite bin/NAME-test from SOURCE and its image, and adds the test athanor-uefi-boot-NAME: the suite passes every check. PROGRAMS are
 # bin/ entries beside the base's; MANIFESTS are files of manifests-test, NAME-test's added; LINES are patterns the console must also show.
-# SECONDS caps the boot, and measures nothing. SOUND: a sound device (check-boot-uefi.sh's ATHANOR_SOUND).
+# SECONDS caps the boot, and measures nothing. SOUND and GPU: a sound device and a virtio GPU
+# (check-boot-uefi.sh's ATHANOR_SOUND and ATHANOR_GPU).
 function(athanor_desktop_suite name source)
-  cmake_parse_arguments(D "" "SECONDS;SOUND" "PROGRAMS;MANIFESTS;ENTRIES;LINES" ${ARGN})
+  cmake_parse_arguments(D "" "SECONDS;SOUND;GPU" "PROGRAMS;MANIFESTS;ENTRIES;LINES" ${ARGN})
   if(NOT D_SECONDS)
     set(D_SECONDS 180)
   endif()
@@ -43,7 +44,7 @@ function(athanor_desktop_suite name source)
     add_test(NAME athanor-uefi-boot-${name}
              COMMAND ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_${upper}_ESP} ${CROI_EDK2_DIR} 4
                      "^${name}-test: passed \\([0-9]+ checks\\)$" ${D_LINES})
-    set_tests_properties(athanor-uefi-boot-${name} PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=${D_SECONDS};ATHANOR_SOUND=${D_SOUND}")
+    set_tests_properties(athanor-uefi-boot-${name} PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=${D_SECONDS};ATHANOR_SOUND=${D_SOUND};ATHANOR_GPU=${D_GPU}")
   endif()
 endfunction()
 
@@ -83,3 +84,4 @@ athanor_desktop_suite(deskbar shell/deskbar/tests/native/Main.swift PROGRAMS min
 athanor_desktop_suite(tracker shell/tracker/tests/native/Main.swift MANIFESTS tracker
   LINES "^tracker: query Queries/Find [1-9][0-9]* matches$" "^tracker: query Queries/Find added arrival\\.md$")
 athanor_desktop_suite(kit ui/kit/tests/native/Main.swift ENTRIES lib/kit/kit-sample.tsv=${_repo}/ui/kit/tests/kit-sample.tsv)
+athanor_desktop_suite(display drivers/display/tests/native/Main.swift GPU 2d)

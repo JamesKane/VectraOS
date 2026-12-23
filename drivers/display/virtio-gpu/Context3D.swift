@@ -2,12 +2,11 @@
 
 // virtio-gpu's 3D side in its driver host (D121, after todhchai's): the GPU class
 // (`GPUDeviceIPC`) over contexts on the device's capsets. A context's blobs
-// are made by the host's renderer; a mappable one is mapped at a window of
-// the host-visible region (its own first-fit allocator): a physical VMO
-// over that window of the BAR, cached as the host says, of which the
-// client gets a slice (croi K13a). A window is reused once its blob is
-// released and the parent says it has no children: no slice is left, nor
-// any mapping of one (croi can't revoke a VMO, so the client decides).
+// are made by the host's renderer; a mappable one is mapped at a part of
+// the host-visible region (its own first-fit allocator): a Window divided
+// from the BAR's, cached as the host says, which the client is given a
+// handle of. Releasing the blob destroys that Window, which unmaps the
+// client, so its part is another's at once.
 // Fences go as empty SUBMIT_3D requests
 // on the stream's timeline; the device answers them once the work before
 // is done, and their syncs (the client's counters) are raised then.
@@ -22,15 +21,29 @@ import VirtioGPU
 final class ContextState {
   let id: UInt32
   let capset: UInt32
-  /// `watch` is the mapped one's window (WatchedWindow).
-  var blobs: [(resource: UInt32, size: UInt64, watch: UInt64?)] = []
-  var syncs: [(id: UInt32, counter: UInt32)] = []
+  var blobs: [(resource: UInt32, size: UInt64, mapped: BlobWindow?)] = []
+  var syncs: [(id: UInt32, counter: SyncCounter)] = []
   var nextSync: UInt32 = 1
   init(id: UInt32, capset: UInt32) {
     self.id = id
     self.capset = capset
   }
-  deinit { for s in syncs { close(raw: s.counter) } }
+}
+
+/// A client's sync: the counter it gave.
+final class SyncCounter {
+  let counter: Counter
+  init(_ counter: consuming Counter) { self.counter = counter }
+}
+
+/// A blob's part of the host-visible region, and the Window on it, of which the client has a handle.
+final class BlobWindow {
+  let at: (offset: UInt64, size: UInt64)
+  let window: Handle
+  init(at: (offset: UInt64, size: UInt64), window: consuming Handle) {
+    self.at = at
+    self.window = window
+  }
 }
 
 /// A fence in flight: what it raises when the device answers it.
@@ -39,26 +52,7 @@ struct FenceSlot {
   let syncs: [GPUDeviceIPC.SyncValue]
 }
 
-/// A sliced window: freed when its blob is released and its slices are gone.
-struct WatchedWindow {
-  let key: UInt64
-  let window: (offset: UInt64, size: UInt64)
-  var released = false
-  var unused = false
-}
-
 extension GPUDevice {
-  /// The window's slices are gone, or its blob was released: free it once both.
-  func windowUnused(_ key: UInt64) { settle(key) { $0.unused = true } }
-  func windowReleased(_ key: UInt64) { settle(key) { $0.released = true } }
-
-  func settle(_ key: UInt64, _ change: (inout WatchedWindow) -> Void) {
-    guard let i = watched.firstIndex(where: { $0.key == key }) else { return }
-    change(&watched[i])
-    guard watched[i].released && watched[i].unused else { return }
-    freeWindow(watched.remove(at: i).window)
-  }
-
   /// The device's host-visible memory: a window of `size` bytes for a blob.
   func allocateWindow(_ size: UInt64) -> UInt64? {
     let need = (size + 4095) & ~4095
@@ -119,12 +113,8 @@ extension GPUDevice {
     if type >= GPU.Response.errorBase { failures += 1 }
     for s in slot.syncs {
       guard let c = slot.context.syncs.first(where: { $0.id == s.id }) else { continue }
-      let counter = Handle(raw: c.counter)  // borrowed
-      // (Counters only add, D25: raised by the difference.)
-      if let now = try? Counter.read(counter), let step = GPU.counterStep(to: s.value, from: now) {
-        try? Counter.add(counter, step)
-      }
-      _ = counter.release()
+      // (The client raises it too, so by the difference.)
+      if let step = GPU.counterStep(to: s.value, from: c.counter.counter.read()) { try? c.counter.counter.add(step) }
     }
   }
 
@@ -148,9 +138,11 @@ extension GPUDevice {
   func releaseBlob(_ c: ContextState, _ resource: UInt32) {
     guard let i = c.blobs.firstIndex(where: { $0.resource == resource }) else { return }
     let b = c.blobs.remove(at: i)
-    if let key = b.watch {
+    if let m = b.mapped {
+      // The client's mapping goes first: what the host puts there next is another's.
+      try? Lease.destroy(m.window)
       try? command3D(GPU.unmapBlob(c.id, resource: resource))
-      windowReleased(key)
+      freeWindow(m.at)
     }
     try? command3D(GPU.contextDetach(c.id, resource: resource))
     try? command3D(GPU.unref(id: resource))
@@ -171,13 +163,11 @@ struct GPUDeviceSession: GPUDeviceIPC.DeviceHandler {
   func capsets() -> [UInt32] { gpu.capsets.map { $0.id } }
 
   func open(capset: UInt32) throws(GPUDeviceIPC.GPUError) -> Handle {
-    guard let ends = try? Channel.create(), let dispatcher = gpu.dispatcher else { throw .noMemory }
-    let context = try gpu.openContext(capset: capset)
-    let theirs = ends.b.release()
-    let session = ContextSession(gpu: gpu, context: context)
-    guard (try? dispatcher.add(GPUDeviceIPC.ContextServer(channel: Handle(raw: theirs), impl: session))) != nil else {
-      throw .noMemory
-    }
+    guard let dispatcher = gpu.dispatcher else { throw .noMemory }
+    let session = ContextSession(gpu: gpu, context: try gpu.openContext(capset: capset))
+    guard let ends = try? dispatcher.pair(),
+      (try? dispatcher.add(GPUDeviceIPC.ContextServer(channel: ends.b, impl: session))) != nil
+    else { throw .noMemory }
     return ends.a
   }
 }
@@ -208,7 +198,7 @@ final class ContextSession: GPUDeviceIPC.ContextHandler {
   }
 
   func map(resource: UInt32) throws(GPUDeviceIPC.GPUError) -> Handle {
-    guard let i = context.blobs.firstIndex(where: { $0.resource == resource }), context.blobs[i].watch == nil,
+    guard let i = context.blobs.firstIndex(where: { $0.resource == resource }), context.blobs[i].mapped == nil,
       let region = gpu.region
     else { throw .invalid }
     // A window the size the blob was made, in pages.
@@ -222,38 +212,18 @@ final class ContextSession: GPUDeviceIPC.ContextHandler {
       gpu.failures += 1
       throw .unavailable
     }
-    let bar = Handle(raw: gpu.barRaw)  // borrowed
-    let made = try? VMO.physical(resource: bar, address: region.base + offset, size: Int(window.size))
-    _ = bar.release()
-    guard let vmo = made else {
+    let type: WindowType = cache == GPU.MapCache.cached ? .cached : cache == GPU.MapCache.writeCombined ? .writeCombine : .device
+    guard let part = try? Windows.divide(gpu.bar, offset: region.offset + offset, length: window.size, type: type) else {
       unmap(resource, window)
       throw .noMemory
     }
-    let policy: VMO.CachePolicy = cache == GPU.MapCache.cached ? .cached : cache == GPU.MapCache.writeCombined
-      ? .writeCombining : .uncached
-    try? VMO.setCachePolicy(vmo, policy)
-    // The client's slice, and the window watched until no slice is left:
-    // without either, it gets nothing, as a window is reused.
-    guard let slice = try? VMO.child(vmo, options: VMO.ChildOptions.slice, offset: 0, size: Int(window.size)),
-      let dispatcher = gpu.dispatcher
-    else {
+    guard let theirs = try? part.duplicate(.grant | .inspect | .mapRead | .mapWrite) else {
+      try? Lease.destroy(part)
       unmap(resource, window)
       throw .noMemory
     }
-    let key = gpu.nextWatch
-    gpu.nextWatch += 1
-    gpu.watched.append(WatchedWindow(key: key, window: window))
-    let device = gpu
-    guard (try? dispatcher.watch(vmo, signals: VMO.zeroChildren, { _ in
-      device.windowUnused(key)
-      return false
-    })) != nil else {
-      gpu.watched.removeAll { $0.key == key }
-      unmap(resource, window)
-      throw .noMemory
-    }
-    context.blobs[i].watch = key
-    return slice
+    context.blobs[i].mapped = BlobWindow(at: window, window: part)
+    return theirs
   }
 
   /// A mapping that came to nothing: the blob unmapped, the window free.
@@ -268,22 +238,23 @@ final class ContextSession: GPUDeviceIPC.ContextHandler {
 
   // (A context's syncs are read by fences answered on the interrupt's
   // thread: under the device's lock.)
-  func addSync(counter: consuming Handle) throws(GPUDeviceIPC.GPUError) -> UInt32 {
-    let raw = counter.release()
+  func addSync(page: consuming Handle, signal: consuming Handle) throws(GPUDeviceIPC.GPUError) -> UInt32 {
+    guard let counter = try? Counter(memory: page, signal: signal) else { throw .invalid }
+    let sync = SyncCounter(counter)
     return gpu.lock.withLock {
       let id = context.nextSync
       context.nextSync += 1
-      context.syncs.append((id, raw))
+      context.syncs.append((id, sync))
       return id
     }
   }
 
   func removeSync(id: UInt32) {
-    let raw = gpu.lock.withLock { () -> UInt32? in
+    // (Its page is unmapped after the lock.)
+    _ = gpu.lock.withLock { () -> SyncCounter? in
       guard let i = context.syncs.firstIndex(where: { $0.id == id }) else { return nil }
       return context.syncs.remove(at: i).counter
     }
-    if let raw { close(raw: raw) }
   }
 
   func submit(timeline: UInt32, stream: [UInt8], syncs: [GPUDeviceIPC.SyncValue]) throws(GPUDeviceIPC.GPUError) {

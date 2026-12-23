@@ -38,7 +38,7 @@ call destroyGroup(group: UInt32) throws(GPUError)
 call groupState(group: UInt32) throws(GPUError) -> GroupState
 call grantPriorities(right: Handle) throws(GPUError) -> UInt32
 call groupPriority(group: UInt32) throws(GPUError) -> GroupPriority
-call addSync(counter: Handle) throws(GPUError) -> UInt32
+call addSync(page: Handle, signal: Handle) throws(GPUError) -> UInt32
 call removeSync(id: UInt32)
 call submit(
     group: UInt32,
@@ -347,7 +347,8 @@ Reply body, 8 bytes inline:
 Request body, 8 bytes inline:
 
 | Offset | Size | Field | Type |
-| 0 | 4 | `counter` | Handle (in the handle array) |
+| 0 | 4 | `page` | Handle (in the handle array) |
+| 4 | 4 | `signal` | Handle (in the handle array) |
 
 Reply body, 8 bytes inline:
 

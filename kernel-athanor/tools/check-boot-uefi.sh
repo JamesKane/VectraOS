@@ -51,6 +51,10 @@ case "${ATHANOR_SOUND:-}" in
   virtio) devices+=(-audiodev none,id=snd0 -device virtio-sound-pci,audiodev=snd0,disable-legacy=on,iommu_platform=on) ;;
   hda) devices+=(-audiodev none,id=snd0 -device ich9-intel-hda -device hda-duplex,audiodev=snd0) ;;
 esac
+# ATHANOR_GPU=2d: a virtio GPU of two outputs, one enabled at 1024x768, beside the boot's framebuffer.
+case "${ATHANOR_GPU:-}" in
+  2d) devices+=(-device virtio-gpu-pci,id=gpu0,iommu_platform=on,disable-legacy=on,max_outputs=2,edid=on,xres=1024,yres=768) ;;
+esac
 if [ -n "${ATHANOR_NO_VIRTIO:-}" ]; then
   espdev="nvme,drive=esp,serial=athanor-esp"; datadrive=(); extra=(); devices=(); first=(); [ "${ATHANOR_ARCH:-arm64}" = "amd64" ] || first=(-device ramfb)
 fi
@@ -97,7 +101,7 @@ inject() {
 # ATHANOR_LINK_HOLDIN=1: the first session's input is a pipe that stays open and says nothing (a read of dev/cons waits).
 # ATHANOR_LINK_ENDS=1: the command ends the guest (reboot, poweroff), so the session's exit status is not judged. The session ends when the guest says how rc ended, so nothing here is timed.
 linkpump() {
-  while in_time && ! { tr -d '\r' <"$log" | grep -q "^cpu: ready on /dev/serial0$"; }; do sleep 0.1; done
+  while in_time && ! { tr -d '\r' <"$log" | grep -Eq "^(zclient)?cpu: ready on /dev/serial0$"; }; do sleep 0.1; done
   [ -S "$work/link.sock" ] || return
   [ -n "${ATHANOR_LINK_CMD:-}" ] || [ -n "${ATHANOR_LINK_VXUPDATE:-}" ] || return
   if [ -n "${ATHANOR_LINK_VXUPDATE:-}" ]; then
