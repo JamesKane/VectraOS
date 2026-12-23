@@ -31,7 +31,7 @@ struct GPUWindow {
     }
 
     static func notice(_ ns: Namespace, _ title: String, _ body: String) {
-        if !ns.writeText("/svc/notices/post", "title='" + title + "' body='" + body + "' lamp=info\n") { print("gpuwindow: no notice: " + title) }
+        if !ns.writeText("/svc/notices/post", "title=\"" + title + "\" body=\"" + body + "\" lamp=info\n") { print("gpuwindow: no notice: " + title) }
     }
 
     static func show(_ ns: Namespace, _ seconds: Int64) throws(LoinnirError) {

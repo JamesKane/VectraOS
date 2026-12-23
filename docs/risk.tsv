@@ -126,12 +126,12 @@ ui/core/	all	UICoreTests,KitTests,TerminalWindowsTests,TerminalAppTests,TrackerA
 ui/access/	all	AccessTreeTests,UICoreTests,KitTests	athanor-uefi-boot	man
 ui/kit/	all	KitTests,TerminalWindowsTests,TerminalAppTests,TrackerAppTests,DeskbarAppTests,PreferencesAppTests,InspectorAppTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-kit	man
 ui/kit/gpu/	all	KitTests	athanor-uefi-boot	man
-ui/kit/platform/	all	KitTests,TerminalWindowsTests,TerminalAppTests,TrackerAppTests,DeskbarAppTests,PreferencesAppTests,InspectorAppTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-kit	man
+ui/kit/platform/	all	KitTests,TerminalWindowsTests,TerminalAppTests,TrackerAppTests,DeskbarAppTests,PreferencesAppTests,InspectorAppTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-kit,athanor-uefi-boot-menu	man
 ui/kit/tests/native-gpu/	all	-	athanor-uefi-boot	man
 shell/terminal/	all	TerminalWindowsTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-terminal	man
 shell/vt/	all	TerminalCoreTests,TerminalAppTests	athanor-uefi-boot,athanor-uefi-boot-vt	man
 shell/tracker/	all	TrackerTests,TrackerAppTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-tracker	man
-shell/deskbar/	all	DeskbarAppTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-deskbar	man
+shell/deskbar/	all	DeskbarAppTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-deskbar,athanor-uefi-boot-menu	man
 shell/preferences/	all	PreferencesAppTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-settings	man
 shell/layouts/	all	MasterStackTests	athanor-uefi-boot,athanor-uefi-boot-workspaces	man
 shell/chords/	all	ChordMapTests	athanor-uefi-boot,athanor-uefi-boot-workspaces	man
@@ -181,7 +181,7 @@ shell/drive/	all	DriveTests	athanor-uefi-boot,athanor-uefi-boot-workspaces	man
 services/kbdfs/	all	KbdfsTests,RadharcTests	athanor-uefi-boot,athanor-uefi-boot-encrypt	man
 services/mouse/	all	MouseTests	athanor-uefi-boot	man
 services/radharc/	all	RadharcTests,MasterStackTests,ChordMapTests,NoticesTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-workspaces,athanor-uefi-boot-lock,athanor-uefi-boot-locked,athanor-uefi-boot-encrypt,athanor-uefi-boot-settings	man
-sdk/	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-deskbar	man
+sdk/	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-deskbar,athanor-uefi-boot-menu	man
 sdk/hot/	all	-	athanor-uefi-boot-launch	man
 sdk/examples/minimal/hot/	all	-	athanor-uefi-boot-launch	man
 sdk/tests/hot/	all	-	athanor-uefi-boot	-
@@ -415,11 +415,12 @@ kernel-athanor/tools/check-notes.sh	all	-	athanor-uefi-boot-notes	-
 kernel-athanor/tools/check-import.sh	all	-	athanor-uefi-boot-import	-
 kernel-athanor/link.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-import,athanor-uefi-boot-ring,athanor-uefi-boot-warm-link,athanor-uefi-boot-trace,athanor-uefi-boot-novirtio	-
 kernel-athanor/names.cmake	all	-	athanor-uefi-boot-names	-
-kernel-athanor/gpu.cmake	all	-	athanor-uefi-boot-compose,athanor-uefi-boot-display,athanor-uefi-boot-gpuprobe,athanor-uefi-boot-gpufirmware,athanor-uefi-boot-gpuloinnir,athanor-uefi-boot-gpucompose	-
+kernel-athanor/gpu.cmake	all	-	athanor-uefi-boot-compose,athanor-uefi-boot-display,athanor-uefi-boot-gpuprobe,athanor-uefi-boot-gpufirmware,athanor-uefi-boot-gpuloinnir,athanor-uefi-boot-gpucompose,athanor-uefi-boot-gpumenu,athanor-uefi-boot-menu	-
 user/test/swift/GPUProbe.swift	all	-	athanor-uefi-boot-gpuprobe	-
 user/test/swift/GPUFirmware.swift	all	-	athanor-uefi-boot-gpufirmware	-
 user/test/swift/BoardGPU.swift	all	-	athanor-uefi-boot-gpufirmware,athanor-uefi-boot-gpuloinnir,athanor-uefi-boot-gpucompose	-
 user/test/swift/GPUWindow.swift	all	-	athanor-uefi-boot-gpucompose	-
+user/test/swift/MenuTest.swift	all	-	athanor-uefi-boot-menu,athanor-uefi-boot-gpumenu	-
 user/test/swift/GPUApp.swift	all	-	athanor-uefi-boot-gpuloinnir,athanor-uefi-boot-gpucompose	-
 kernel-athanor/audio.cmake	all	-	athanor-uefi-boot-audio-virtio,athanor-uefi-boot-audio-hda,athanor-uefi-boot-tone	-
 user/test/swift/ToneTest.swift	all	-	athanor-uefi-boot-tone	-
