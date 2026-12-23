@@ -1,0 +1,9 @@
+# Deskbar's menu opened and closed again and again, each time its rows looked for in what Radharc composed (user/test/swift/MenuTest.swift).
+service menutest
+program menutest
+arg 15
+until
+use windows
+grant windows capture
+use deskbar
+use mouse
