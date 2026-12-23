@@ -189,7 +189,7 @@ if(ATHANOR_QEMU)
                    # pci(3): a driver is handed its device alone, every probe's grant is severed at its end; then the root lease is devmgr's (devmgr(8)), which starts a driver a device.
                    "^athanor: userboot: hardware: [0-9]+ probes handed their devices alone, each grant severed at its end; 1 probe held the root lease \\(hwprobe\\)$"
                    "^athanor: launcher: hardware: the root lease is devmgr's; the launcher holds [1-9] traps and no lease$"
-                   "^devmgr: bound [1-9][0-9]* unanswered 0$" "^devmgr: virtio-console-[0-9a-f:.]+ is dev/serial0$" "^devmgr: virtio-blk-[0-9a-f:.]+ is dev/sdF0$"
+                   "^devmgr: bound [1-9][0-9]* unanswered 0$" "^devmgr: the boot framebuffer's pages are write-combining$" "^devmgr: virtio-console-[0-9a-f:.]+ is dev/serial0$" "^devmgr: virtio-blk-[0-9a-f:.]+ is dev/sdF0$"
                    "^fs: /dev/sdF1/data: (made a volume|mounted the volume)$"
                    "^athanor: fbprobe: [0-9]+x[0-9]+, stride [0-9]+, (RGBX|BGRX)$"
                    "^athanor: fbprobe: the framebuffer took and kept four bands$"

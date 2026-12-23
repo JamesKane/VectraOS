@@ -624,12 +624,28 @@ final class Answers: @unchecked Sendable {
   /// window over its pages.
   static func framebuffer(_ bus: BusManager, _ tree: NodeTree) {
     guard let fb = try? Lease.framebuffer(raw: bus.root) else { return }
-    let base = fb.base & ~4095
-    let length = ((fb.base + fb.stride * fb.height * 4 + 4095) & ~4095) - base
-    let made = sys(Call.lease, 1, bus.root, base, length)
-    guard made.status == 0 else { return }
+    let window: Handle
+    do throws(Status) { window = try Framebuffer.window(raw: bus.root, fb) } catch {
+      return Log.warning("devmgr: no window over the boot framebuffer: \(error.rawValue)")
+    }
+    Log.info("devmgr: the boot framebuffer's pages are \(windowType(bus.root, fb.pages.base))")
     let described = fb.described + "\n"
     tree.text("framebuffer/info", read: { described })
-    tree.memory("framebuffer/window", window: Handle(raw: made.r1), size: length)
+    tree.memory("framebuffer/window", window: window, size: fb.pages.length)
+  }
+
+  /// The memory type the kernel holds the page at `base` to, which a window is over: the one a second window there may have.
+  static func windowType(_ root: UInt64, _ base: UInt64) -> String {
+    func allows(_ type: WindowType) -> Bool {
+      let r = sys(Call.lease, 1, root, base, 4096, type.rawValue)
+      guard r.status == 0 else { return false }
+      let second = Handle(raw: r.r1)
+      try? Lease.destroy(second)
+      return true
+    }
+    let device = allows(.device), combining = allows(.writeCombine), cached = allows(.cached)
+    if combining && !device && !cached { return "write-combining" }
+    if device && !combining && !cached { return "device memory" }
+    return cached && !device && !combining ? "cached" : "of no one type"
   }
 }

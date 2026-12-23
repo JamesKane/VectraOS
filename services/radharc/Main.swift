@@ -52,6 +52,7 @@ import Console
 import GlyphAtlas
 import IPC
 import Kbdfs
+import Loinnir
 import Node
 import OpenType
 import Radharc
@@ -148,7 +149,7 @@ final class InputOut: @unchecked Sendable {
       return
     }
     for y in d.y..<d.maxY {
-      // A window of a lease is Device memory: one aligned word at a time.
+      // A window of a lease is no memory of ours: one aligned word at a time.
       let dst = UInt64(address) + UInt64((y * stride + d.x) * 4)
       let src = unsafe shadow + y * width + d.x
       for x in 0..<d.width {
@@ -156,6 +157,7 @@ final class InputOut: @unchecked Sendable {
         mmioWrite32(dst + UInt64(x * 4), swap ? (p >> 16 & 0xFF) | (p & 0xFF00) | (p & 0xFF) << 16 : p)
       }
     }
+    ath_combined_flush()  // the last rows too are on the screen now, not at some later store
   }
 }
 
@@ -350,6 +352,8 @@ final class WindowState: @unchecked Sendable {
   /// A GPU that comes after Radharc does (devmgr is still binding drivers when the display is found): tried again
   /// every half second while devmgr binds, and once when it is done. nil: none is wanted (no display driver).
   var gpuLate: (ns: Namespace, tries: Int, next: Int64)?
+  /// Why the last look for a GPU found none that renders.
+  var gpuRefusal = "none looked for"
   /// theme.switch (D119): the generation in force and the latch it came
   /// at, until every window that follows the theme shows it; the frames
   /// the last switch took, and the switches timed.
@@ -694,7 +698,12 @@ final class WindowState: @unchecked Sendable {
   /// driver that shares its targets as the display reads them) one whose two targets are attached to the display, so a
   /// frame is shown with no copy; else one the CPU copies the frames of.
   func makeGPU(width: Int, height: Int) -> GPURenderer? {
-    guard let ns = gpuNamespace, let plain = GPURenderer.open(ns, width: width, height: height) else { return nil }
+    guard let ns = gpuNamespace else { return nil }
+    let plain: GPURenderer
+    do throws(LoinnirError) { plain = try GPURenderer.opened(ns, width: width, height: height) } catch {
+      gpuRefusal = describe(error)
+      return nil
+    }
     directOn = false
     if plain.backend.utf8.elementsEqual("mali".utf8), let sink = framebuffer.display,
       sink.canShowDirect(width: width, height: height),
@@ -715,7 +724,18 @@ final class WindowState: @unchecked Sendable {
 
   /// The one line that says what composes the desk.
   func sayRenderer(_ g: GPURenderer?) {
-    if let g { print("radharc: composing on \(g.device) (\(g.backend))") } else { print("radharc: composing on the CPU: no GPU that renders") }
+    if let g {
+      print("radharc: composing on \(g.device) (\(g.backend))")
+    } else {
+      print("radharc: composing on the CPU: no GPU that renders (\(gpuRefusal))")
+    }
+  }
+
+  /// `status`'s line while the CPU composes: with a reason in brackets once no GPU is looked for any more.
+  var cpuLine: String {
+    if reopen.gaveUp { return "renderer cpu (the GPU failed)\n" }
+    if reopenDue { return "renderer cpu\n" }
+    return gpuLate.map({ $0.tries < 40 }) ?? false ? "renderer cpu\n" : "renderer cpu (no GPU that renders: \(gpuRefusal))\n"
   }
 
   /// Opens the GPU renderer if a GPU has come since Radharc started (see `gpuLate`); the whole desk is composed again
@@ -2741,13 +2761,11 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
                       dispatcher: dispatcher, work: work, bell: bell)
     if let sink {
       state.pointerSpace = (fb.width, fb.height)
-      // A GPU composes (D121; Venus's or a native driver's); else the CPU.
-      state.gpuNamespace = ns
-      state.gpu = state.makeGPU(width: state.scene.width, height: state.scene.height)
-      if let g = state.gpu { state.sayRenderer(g) } else { state.gpuLate = (ns, 0, Clock.monotonic() + 500_000_000) }
-    } else {
-      state.sayRenderer(nil)
     }
+    // A GPU composes (D121; Venus's or a native driver's), on a display driver's outputs or the boot framebuffer; else the CPU.
+    state.gpuNamespace = ns
+    state.gpu = state.makeGPU(width: state.scene.width, height: state.scene.height)
+    if let g = state.gpu { state.sayRenderer(g) } else { state.gpuLate = (ns, 0, Clock.monotonic() + 500_000_000) }
     state.lock.withLock {
       state.refreshOutputs()
       state.clock.mode(refresh: sink?.refresh ?? 0, now: Clock.monotonic())
@@ -2972,7 +2990,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
             + " most \(state.keyDraw.mostFrames) timed \(state.keyDraw.timed)\n"
             + mailboxStatus(state)
             + (state.firstShown.map { "first frame at \($0.at) \($0.title)\n" } ?? "")
-            + (state.gpu.map { "renderer gpu frames \($0.frames) last \($0.lastFrame / 1000) us on \($0.backend)\(state.directOn ? " scanout direct" : "")\nimages imported \($0.imported) uploaded \($0.uploaded)\n" } ?? (state.reopen.gaveUp ? "renderer cpu (the GPU failed)\n" : "renderer cpu\n"))
+            + (state.gpu.map { "renderer gpu frames \($0.frames) last \($0.lastFrame / 1000) us on \($0.backend)\(state.directOn ? " scanout direct" : "")\nimages imported \($0.imported) uploaded \($0.uploaded)\n" } ?? state.cpuLine)
             + (state.gpu.map { g in
               let t = g.composeTimes
               return "renderer compose median \(t.median / 1000) us most \(t.most / 1000) us of \(t.count) frames, queue priority \(g.priorityName)"
