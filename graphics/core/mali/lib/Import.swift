@@ -3,7 +3,8 @@
 // Memory and images over another process's pages (gpucore(2); panthor 04 section 4.8.3.1 and 09 section 9.6.4, 11 section
 // 11.7.1): `exportHandle` gives a handle to the VMO behind memory, `exportWindowHandle` one behind a window's image (a
 // `scanout` image, with its row stride), and `importHandle` maps the pages of such a handle into this device's VM as the owner's
-// were bound (memory GPU-cacheable, as a client's memory is; an image write-combining, as a scanout image is), and into this process, as the VMO's owner
+// were bound (memory GPU-cacheable, as a client's memory is; an image write-combining, as a scanout image is, and read-only for the GPU
+// where its usage has nothing that writes it, so no shader of this process changes another's picture), and into this process, as the VMO's owner
 // mapped them (write-combining, for what this backend exports). The pages are the other process's too, so they are
 // non-coherent for the CPU of either: nothing here takes it that a CPU write in the other process is visible without a
 // barrier the writer made; what the GPU reads is what the owner had made visible when the submission was made, and every
@@ -61,22 +62,29 @@ extension MaliDevice {
     guard let texel = d.format.texelFormat(aspect: .color) else { throw .unsupported("an imported image of \(d.format)") }
     reclaim()
     let layout = ImageLayout(format: texel, kind: .linear, width: Int(d.width), height: Int(d.height), rowStride: rowBytes)
-    let region = try makeImportedRegion(vmo, bytes: rowBytes * Int(d.height), gpuCacheable: false)
+    let region = try makeImportedRegion(vmo, bytes: rowBytes * Int(d.height), gpuCacheable: false, writable: d.usage.intersects(Self.written))
     let record = ImageRecord(region: region, descriptor: d, rowStride: rowBytes, layout: layout, planeAt: nil)
     record.planes = [AspectPlane(aspect: .color, layout: layout, offset: 0, texel: texel)]
     return GPUImage(handle: images.insert(record), descriptor: d)
   }
 
-  /// The pages of `vmo` mapped here and bound in the VM. A window's image is bound write-combining, as its owner's scanout image is:
+  /// The uses of an image in which the GPU writes it.
+  static let written: ImageUsage = .renderTarget | .storage | .copyDestination | .depthStencilTarget
+
+  /// The pages of `vmo` mapped here and bound in the VM, for the GPU to write too if `writable`. A window's image is bound write-combining, as its owner's scanout image is:
   /// the texture unit only reads it, so the L2 holding its lines buys nothing, and every process that touches the pages then maps
   /// them alike. Memory is GPU-cacheable, as a client's own is, so shader atomics work in it.
-  func makeImportedRegion(_ vmo: UInt64, bytes: Int, gpuCacheable: Bool) throws(GPUError) -> Region {
+  func makeImportedRegion(_ vmo: UInt64, bytes: Int, gpuCacheable: Bool, writable: Bool = true) throws(GPUError) -> Region {
     let size = (bytes + 4095) & ~4095
     let buffer = try transport.importBuffer(vmo: vmo, size: size)
     let address: UInt64
     do throws(GPUError) {
       address = try placed(size) { (at: UInt64) throws(GPUError) in
-        try transport.bind(vm: vm, buffer: buffer, address: at, gpuCacheable: gpuCacheable)
+        if writable {
+          try transport.bind(vm: vm, buffer: buffer, address: at, gpuCacheable: gpuCacheable)
+        } else {
+          try transport.bindReadOnly(vm: vm, buffer: buffer, size: buffer.size, address: at)
+        }
       }
     } catch {
       transport.destroyBuffer(buffer)

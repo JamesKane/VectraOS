@@ -339,6 +339,15 @@ func deafChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient
     check(false, "it places itself")
     return
   }
+  // Moves that come faster than Radharc sends are told as one, the last: so each is seen to have come before the next, until its limit is there.
+  let full = Int(EventFlow.limit), giveUp = Clock.monotonic() + 60_000_000_000
+  var filled = 0
+  while window.connection.unread < full, Clock.monotonic() < giveUp {
+    let before = window.connection.unread
+    guard moved(&windows, id, 101 + Int32(filled % 300)) else { break }
+    filled += 1
+    while window.connection.unread <= before, window.connection.unread < full, Clock.monotonic() < giveUp { sleep(until: Clock.monotonic() + 1_000_000) }
+  }
   var done = 0
   while done < 4000 && moved(&windows, id, 100 + Int32(done % 300)) { done += 1 }
   check(done == 4000, "Radharc outlives 4000 moves of a window that reads nothing")
@@ -352,7 +361,9 @@ func deafChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient
     return true
   }
   while take(0) {}
-  check(read >= Int(EventFlow.limit) && read < Int(EventFlow.limit) + 64, "no more than its limit was queued for it")
+  let limited = read >= full && read < full + 64
+  if !limited { Log.write("athanor: desktop-test: \(read) events were queued for a window that reads nothing, the limit \(full); \(filled) moves filled it\n") }
+  check(limited, "no more than its limit was queued for it")
   // What it read, reported: Radharc sends what it held, the last move (done 3999: 100 + 99).
   _ = try? window.heard(events: UInt32(read))
   let deadline = Clock.monotonic() + 20_000_000_000
@@ -439,7 +450,7 @@ func keyboardRepeatChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: 
       .map { $0.reduce(0) { $0 * 10 + Int($1) - 0x30 } }  // delay, rate, repeats sent
   }
   _ = waitFor(&ring, bell, seconds: 5) { $0.kind == .keyUp }
-  // (Radharc follows Settings as they change: the delay and rate that storeChecks put back may not have reached it yet.)
+  // (Radharc follows Settings as they change: the delay that storeChecks put back, after it was seen to follow another, may not have reached it yet.)
   let settled = Clock.monotonic() + 20_000_000_000
   while keyboard().prefix(2) != [500, 30], Clock.monotonic() < settled { sleep(until: Clock.monotonic() + 20_000_000) }
   let idle = keyboard()
@@ -513,11 +524,18 @@ func keyboardRepeatChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: 
 
 /// The data volume (`\/data`) under Settings: a setting stored comes back, from the volume's attributes, and a watch on the folder hears of it.
 func storeChecks(_ ns: Namespace) {
-  guard hasVolume else { return skip(5) }
+  guard hasVolume else { return skip(6) }
   check(Settings.set(Settings.repeatDelay, .int(300), ns), "a setting is stored on /data")
   var back = false
   if case .int(300) = Settings.value(Settings.repeatDelay, ns) { back = true }
   check(back, "and read back")
+  // Radharc hears of it before the next is stored: until then its status holds the default, which is the next's value too.
+  let deadline300 = Clock.monotonic() + 60_000_000_000
+  func follows() -> Bool { holds(ns.readText("/svc/windows/status") ?? "", " repeat 300 ms ") }
+  while !follows(), Clock.monotonic() < deadline300 { sleep(until: Clock.monotonic() + 20_000_000) }
+  let followed = follows()
+  if !followed { sayRepeat(ns, "Radharc has not followed the first setting") }
+  check(followed, "Radharc follows it")
   guard var w = Settings.watch(ns) else { check(false, "a watch on the settings folder is made"); return }
   check(true, "a watch on the settings folder is made")
   check(Settings.set(Settings.repeatDelay, .int(500), ns), "the default is stored again")

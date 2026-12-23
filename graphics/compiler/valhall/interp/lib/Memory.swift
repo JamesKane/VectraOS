@@ -12,6 +12,8 @@
 public final class GpuMemory {
   public static let pageSize = 4096
   var pages: [UInt64: [UInt8]] = [:]
+  /// Pages the shader may read and not write (`protect`): a store there faults as one to no page does.
+  var readOnly: Set<UInt64> = []
 
   public init() {}
 
@@ -26,6 +28,17 @@ public final class GpuMemory {
       if p == last { break }
       p += 1
     }
+  }
+
+  /// Makes the pages of `[base, base + size)` read-only for the shader.
+  public func protect(_ base: UInt64, size: Int) {
+    guard size > 0 else { return }
+    for p in base / 4096...(base &+ UInt64(size) &- 1) / 4096 { readOnly.insert(p) }
+  }
+
+  /// Whether a store of `size` bytes, eight at most, is into pages it may write.
+  func mayWrite(_ address: UInt64, size: Int) -> Bool {
+    readOnly.isEmpty || (!readOnly.contains(address / 4096) && !readOnly.contains((address &+ UInt64(size) &- 1) / 4096))
   }
 
   public func isMapped(_ address: UInt64, size: Int = 1) -> Bool {
@@ -64,7 +77,7 @@ public final class GpuMemory {
   /// Writes the low `size` bytes of `value`; false when any byte is unmapped (nothing is written then).
   @discardableResult
   public func writeLE(_ address: UInt64, size: Int, value: UInt64) -> Bool {
-    guard isMapped(address, size: size) else { return false }
+    guard isMapped(address, size: size), mayWrite(address, size: size) else { return false }
     for i in 0..<size { _ = setByte(address &+ UInt64(i), UInt8(truncatingIfNeeded: value >> UInt64(8 * i))) }
     return true
   }
@@ -73,7 +86,15 @@ public final class GpuMemory {
 
   public func write(_ address: UInt64, bytes: [UInt8]) {
     map(address, size: bytes.count)
-    for (i, b) in bytes.enumerated() { _ = setByte(address &+ UInt64(i), b) }
+    // A page at a time: a test gives whole buffers.
+    var i = 0
+    while i < bytes.count {
+      let at = address &+ UInt64(i), from = Int(at % 4096), n = min(bytes.count - i, 4096 - from)
+      bytes.withUnsafeBytes { b in
+        pages[at / 4096]!.withUnsafeMutableBytes { $0.baseAddress!.advanced(by: from).copyMemory(from: b.baseAddress! + i, byteCount: n) }
+      }
+      i += n
+    }
   }
 
   public func write32(_ address: UInt64, _ value: UInt32) {
@@ -101,6 +122,17 @@ public final class GpuMemory {
   public func read64(_ address: UInt64) -> UInt64 { readLE(address, size: 8) ?? 0 }
 
   public func read(_ address: UInt64, count: Int) -> [UInt8] {
-    (0..<count).map { byte(address &+ UInt64($0)) ?? 0 }
+    var out = [UInt8](repeating: 0, count: count)
+    var i = 0
+    while i < count {
+      let at = address &+ UInt64(i), from = Int(at % 4096), n = min(count - i, 4096 - from)
+      if let page = pages[at / 4096] {
+        page.withUnsafeBytes { b in
+          out.withUnsafeMutableBytes { $0.baseAddress!.advanced(by: i).copyMemory(from: b.baseAddress! + from, byteCount: n) }
+        }
+      }
+      i += n
+    }
+    return out
   }
 }

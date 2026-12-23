@@ -77,6 +77,7 @@ extension Executor {
       while mem.byte(a) != nil { a &+= 1 }
       throw Fault.unmapped(address: a)
     }
+    guard mem.mayWrite(addr, size: max(bytes.count, 1)) else { throw Fault.readOnly(address: addr) }
     for (i, b) in bytes.enumerated() { mem.writeLE(addr &+ UInt64(i), size: 1, value: UInt64(b)) }
   }
 
@@ -201,6 +202,7 @@ extension Executor {
       return
     }
     guard let oldRaw = mem.readLE(addr, size: size) else { throw Fault.unmapped(address: addr) }
+    guard mem.mayWrite(addr, size: size) else { throw Fault.readOnly(address: addr) }
     let mask = laneMask(size * 8)
     var new = oldRaw
     switch ins.op {

@@ -24,6 +24,9 @@ public struct EventFlow: Equatable, Sendable {
 
   public init() {}
 
+  /// Whether `events` more would pass the limit: a writer with that many held for one write keeps only the latest of each state.
+  public func passes(with events: Int) -> Bool { events > Int(Self.limit) - Int(Swift.min(unheard, Self.limit)) }
+
   /// An event is about to be written (counted before the write: the report of it must not come first).
   public mutating func sent() { unheard &+= 1 }
 

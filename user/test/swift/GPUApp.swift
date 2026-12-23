@@ -3,18 +3,35 @@
 import Node
 import Sys
 
-/// `gpuapp APP SECONDS`: a board's test of an app on its Mali GPU. Once the GPU's firmware has booted it has the launcher start APP, waits for its
-/// end, or for SECONDS to pass and then ends it, says how it went, and has the firmware halted before it asks for the reboot (BoardGPU.swift).
+/// `gpuapp APP SECONDS [APP SECONDS...]`: a board's test of apps on its Mali GPU, one after another. Once the GPU's firmware has booted it has the launcher start each APP, waits for its
+/// end, or for SECONDS to pass and then ends it, says how it went, and at last has the firmware halted before it asks for the reboot (BoardGPU.swift).
 /// Where there is no Mali the app is started all the same, and says what it finds.
 @main
 struct GPUApp {
     static func main() {
         guard let ns = Namespace.process else { Process.fail("no namespace") }
         let args = Array(Startup.current.args.dropFirst())
-        guard args.count == 2, let seconds = Int64(args[1]) else { Process.fail("usage: gpuapp APP SECONDS") }
+        guard args.count >= 2, args.count % 2 == 0 else { Process.fail("usage: gpuapp APP SECONDS [APP SECONDS...]") }
         let gpu = BoardGPU(ns, name: "gpuapp")
-        if gpu.booted || gpu.host.isEmpty { run(gpu, args[0], seconds) } else { gpu.say("the firmware did not boot: " + args[0] + " is not started") }
+        for i in stride(from: 0, to: args.count, by: 2) {
+            guard let seconds = Int64(args[i + 1]) else { Process.fail("no number of seconds: " + args[i + 1]) }
+            if i > 0 { desktop(gpu) }
+            if gpu.booted || gpu.host.isEmpty { run(gpu, args[i], seconds) } else { gpu.say("the firmware did not boot: " + args[i] + " is not started") }
+        }
         gpu.end()
+    }
+
+    /// Says whether the services a desktop to be used needs are running, waiting up to 30 s for them.
+    static func desktop(_ gpu: BoardGPU) {
+        let wanted = ["deskbar", "terminal", "notices"]
+        let deadline = Clock.monotonic() + 30_000_000_000
+        while true {
+            var missing = ""
+            for w in wanted where !BoardGPU.starts(state(gpu.ns, w), "running") { missing += " " + w + " (" + state(gpu.ns, w) + ")" }
+            if missing.isEmpty { return gpu.say("desktop: deskbar, terminal and notices run") }
+            if Clock.monotonic() >= deadline { return gpu.say("desktop: FAILED: not running:" + missing) }
+            sleep(until: Clock.monotonic() + 100_000_000)
+        }
     }
 
     static func run(_ gpu: BoardGPU, _ app: String, _ seconds: Int64) {

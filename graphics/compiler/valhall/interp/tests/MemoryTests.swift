@@ -330,3 +330,16 @@ private func atom(_ op: Opcode, _ width: UInt8, _ code: UInt8, d: Int = 4, w: In
     Issue.record("no fault")
   } catch let e as InterpError { #expect(e.fault == .misaligned(address: outBase + 2)) }
 }
+
+@Test func runsOfBytesCrossPagesAndReadZeroWhereNothingIsMapped() {
+  let m = GpuMemory()
+  let bytes = (0..<9000).map { UInt8(truncatingIfNeeded: $0 &* 7 &+ 1) }
+  m.write(0x10_0FF0, bytes: bytes)
+  #expect(m.read(0x10_0FF0, count: 9000) == bytes)
+  for i in [0, 15, 16, 4111, 4112, 8999] { #expect(m.byte(0x10_0FF0 + UInt64(i)) == bytes[i]) }
+  // The rest of the pages it mapped is zeros, and so is what it didn't map.
+  #expect(m.byte(0x10_0FEF) == 0 && m.byte(0x10_4000) == nil)
+  #expect(m.read(0x10_0FF0 + 8998, count: 8192) == Array(bytes[8998...]) + [UInt8](repeating: 0, count: 8190))
+  m.write(0x10_0FF0, bytes: [])
+  #expect(m.read(0x10_0FF0, count: 0).isEmpty)
+}
