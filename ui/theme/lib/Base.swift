@@ -98,6 +98,11 @@ let baseTheme = """
   part=field.focused stroke=focus
   part=field.caret fill=ink
   part=field.selection fill=selection ink=ink.on-select
+  part=alert fill=none padding=16,16,14,16
+  part=alert.frame fill=chrome stroke=control border=2 padding=2,2,2,2
+  part=alert.title fill=title ink=ink.on-title weight=600 padding=4,10,4,10
+  part=alert.message fill=none weight=700 padding=0,0,0,0
+  part=alert.detail fill=none weight=400 padding=0,0,0,0
   part=label fill=none
   part=label.dim ink=ink.dim
   part=label.link ink=link

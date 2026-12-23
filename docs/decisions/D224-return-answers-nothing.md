@@ -1,4 +1,4 @@
-# D224. Return never presses a button, the action comes first and the way out last, and a setting is tried before it is kept (2026-12-23, decided by the owner; not built; amends D111, D115 and D199)
+# D224. Return never presses a button, the action comes first and the way out last, and a setting is tried before it is kept (2026-12-23, decided by the owner; built in the kit, not yet in the prompt or Preferences; amends D111, D115 and D199)
 
 The interface research weighs Be, Haiku, the Mac, Windows, GNOME 2,
 OpenStep and the Amiga, and where they disagree it follows the Amiga.
@@ -28,6 +28,23 @@ them: they are a choice, made once so that every app has the same one.
 - **D115:** Defaults and Revert, with each change written at once, become
   Save, Use and Cancel. Defaults stays, as a menu's command. Grants has
   none of them: a revoked grant is gone at once.
+
+## The kit's alert
+
+The rules hold for every app because the kit lays the answers out: an app
+says which is the action, which destroys and which is the way out
+(`AlertSpec`), and can't choose the order, or leave out the way out.
+
+- **It is drawn in its window**, not in one of its own. It is modal to that
+  window alone, so being covered, moved and hidden with it is right, and it
+  can't be lost behind the window it blocks. Radharc needs nothing new.
+  Only an alert too big for its window goes past the edges, in a popup
+  while the window has the focus.
+- **It opens with no answer focused.** Space presses the focused answer, so
+  a focus given at the start would let the next space typed answer it.
+
+A program with no window of its own to ask in (Deskbar, for Restart) needs
+a window whose content is the question. That comes with G2.
 
 ## To settle in the building
 

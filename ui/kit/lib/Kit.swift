@@ -312,6 +312,21 @@ struct Keyed<Base: View>: View {
   func build(_ c: inout BuildContext, id: String) { base.build(&c, id: key) }
 }
 
+// MARK: Alerts
+
+/// A question over an app's window (uicore(2)'s AlertSpec) and what each
+/// answer does. The app shows it as its `alert`, and takes it away in
+/// `answered`.
+@MainActor
+public struct Alert {
+  public let spec: AlertSpec
+  public let answered: (AlertAnswer) -> Void
+  public init(_ spec: AlertSpec, answered: @escaping (AlertAnswer) -> Void) {
+    self.spec = spec
+    self.answered = answered
+  }
+}
+
 // MARK: Apps
 
 /// An action, declared once, and what it does.
@@ -330,6 +345,9 @@ public protocol App: AnyObject {
   var title: String { get }
   var actions: [ActionHandler] { get }
   @ViewBuilder var body: Group { get }
+  /// The alert over the window, if there is one: until it's answered, the
+  /// window's own controls, keys and actions' keys do nothing.
+  var alert: Alert? { get }
   /// Before each frame is built: the window's size now (logical pixels),
   /// for what depends on it (a terminal's rows and columns).
   func prepare(width: Float, height: Float)
@@ -350,6 +368,7 @@ extension App {
   public func prepare(width: Float, height: Float) {}
   public func takeInput(_ input: FrameInput) -> Bool { false }
   public var busy: Bool { false }
+  public var alert: Alert? { nil }
   public func route(subject: String) -> Route? { Route(data: subject) }
 }
 
@@ -427,7 +446,7 @@ public final class Runner {
     app.prepare(width: ui.width, height: ui.height)
     ui.title = app.title
     var input = input
-    if (!input.keys.isEmpty || !input.text.isEmpty) && app.takeInput(input) {
+    if !ui.alertShown, !input.keys.isEmpty || !input.text.isEmpty, app.takeInput(input) {
       input.keys = []
       input.text = ""
       input.sequence = []
@@ -447,6 +466,11 @@ public final class Runner {
     } else {
       app.body.build(&c, id: "body")
     }
+    var answered = false
+    if let alert = app.alert, let answer = c.ui.alert("alert", alert.spec) {
+      alert.answered(answer)
+      answered = true
+    }
     swap(&c.ui, &ui)
     var invoked = c.invoked
     // Invocations no control took: keys, scripts, assistive clients.
@@ -464,7 +488,7 @@ public final class Runner {
     // An action ran after this frame was built (its title, its texts):
     // a frame more shows what it changed.
     // So did the title (typing marks a document modified).
-    if ui.pending || app.busy || !invoked.isEmpty || app.title != ui.title { wantsFrame = true }
+    if ui.pending || app.busy || answered || !invoked.isEmpty || app.title != ui.title { wantsFrame = true }
     return ui.changed
   }
 

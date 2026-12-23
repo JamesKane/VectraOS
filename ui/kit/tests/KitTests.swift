@@ -94,6 +94,49 @@ func shipped(_ name: String) throws -> Theme {
   #expect(app.added == 1 && app.names.last == "New 1")
 }
 
+@MainActor final class Asking: App {
+  var asking = true
+  var answers: [AlertAnswer] = []
+  var saves = 0, taken = 0
+  var title: String { "Letter" }
+  var actions: [ActionHandler] {
+    [ActionHandler(Action("file.save", label: "Save", key: KeyPress(.character(0x73), control: true))) { [self] _ in saves += 1 }]
+  }
+  var alert: Alert? {
+    guard asking else { return nil }
+    return Alert(AlertSpec("Save the changes?", action: "Save", destructive: "Discard")) { [self] a in
+      answers.append(a)
+      asking = false
+    }
+  }
+  func takeInput(_ input: FrameInput) -> Bool {
+    taken += 1
+    return false
+  }
+  var body: Group { Button(action: "file.save") }
+}
+
+/// An app's alert has its window's keys, raw input and actions' keys until
+/// it's answered; then the app has them again.
+@MainActor @Test func anAppsAlertTakesItsWindowsKeys() async {
+  let app = Asking()
+  let r = kit(app)
+  r.ui.appName = "Edit"
+  r.frame(FrameInput())
+  #expect(r.ui.alertShown && r.ui.access.contains { $0.role == .alert && $0.label == "Save the changes?" })
+  let save = KeyPress(.character(0x73), control: true)
+  r.frame(FrameInput(keys: [save, KeyPress(.enter)]))
+  await r.settle()
+  #expect(app.saves == 0 && app.taken == 0 && app.answers.isEmpty)
+  r.frame(FrameInput(keys: [KeyPress(.escape)]))
+  #expect(app.answers == [.out] && r.wantsFrame)
+  r.frame(FrameInput())
+  #expect(!r.ui.alertShown && !r.ui.access.contains { $0.role == .alert })
+  r.frame(FrameInput(keys: [save]))
+  await r.settle()
+  #expect(app.saves == 1 && app.taken == 1)
+}
+
 @MainActor @Test func anAsyncActionRunsOneAtATime() async {
   let app = Songs()
   let r = kit(app)

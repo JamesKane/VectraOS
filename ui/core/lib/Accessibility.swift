@@ -67,9 +67,10 @@ extension UI {
 
   /// The node an assistive client asked to press, by key: its action's
   /// invocation for the next frame, or (with no declared action) a press
-  /// of its control, as Enter on it focused would be.
+  /// of its control, as Space on it focused would be.
   public mutating func press(_ key: UInt64) throws(PerformError) {
     guard let n = access.first(where: { $0.key == key }) else { throw .noSuchAction }
+    guard alerting.shown == 0 || focusOrder.contains(key) else { throw .alert }
     if n.action >= 0 {
       try perform(actions[Int(n.action)].name, from: .accessibility)
     } else if n.role == .button || n.role == .menuItem || n.role == .row || n.role == .toggle {

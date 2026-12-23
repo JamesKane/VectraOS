@@ -75,7 +75,7 @@ private func click(_ u: inout UI, at r: Rect, build: (inout UI) -> Void) {
   #expect(u.unreachable() == ["edit.copy"])
 }
 
-@Test func tabMovesFocusAndEnterOrSpacePresses() throws {
+@Test func tabMovesFocusSpacePressesAndReturnDoesNot() throws {
   var u = try ui()
   var clicked: [String] = []
   func build(_ u: inout UI, _ input: FrameInput) {
@@ -101,6 +101,8 @@ private func click(_ u: inout UI, at r: Rect, build: (inout UI) -> Void) {
   build(&u, FrameInput(keys: [KeyPress(.tab, shift: true)]))
   #expect(u.focus == UI.key("three", in: root))
   build(&u, FrameInput(keys: [KeyPress(.enter)]))
+  #expect(clicked.isEmpty)
+  build(&u, FrameInput(keys: [KeyPress(.space)]))
   build(&u, FrameInput(keys: [KeyPress(.tab, shift: true), KeyPress(.space)]))
   #expect(clicked == ["three", "two"])
   // The pointer hides the ring.

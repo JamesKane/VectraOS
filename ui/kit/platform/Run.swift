@@ -407,6 +407,7 @@ public enum GPUFrame: Sendable {
                                                    cache: GlyphCache(coverageSize: 1024, fieldSize: 256)),
                         width: Float(width), height: Float(height))
     runner.scrolls = scrolls
+    runner.ui.appName = appName
     runner.ui.allocationCount = KitWindow.allocationCount
     // Cut, Copy and Paste: the clipboard's text (sdk(2)'s Snarf).
     runner.ui.clipboard = Clipboard(read: { Snarf.read() }, write: { Snarf.write($0) })
@@ -452,7 +453,8 @@ public enum GPUFrame: Sendable {
   }
 
   /// After a frame of `w`: a popup over each of its open menus' levels (an
-  /// overlay each), at their place, or none.
+  /// overlay each), at their place, and over an alert its window is too small
+  /// for; or none.
   func syncPopup(_ w: KitWindow) {
     guard !w.noPopups else { return }
     // Whole points, inside the window, or inside what it allows its menus
@@ -460,6 +462,12 @@ public enum GPUFrame: Sendable {
     // a window of its own).
     let room = w.runner.ui.overlayRoom
     var areas: [(x: Int, y: Int, width: Int, height: Int)] = []
+    // An alert too big for its window goes past the edges, while the window
+    // has the focus: a popup is over every window, other programs' too.
+    if let r = w.runner.ui.alertArea, w.config?.focused == true {
+      let x = Int(r.x.rounded(.down)), y = Int(r.y.rounded(.down))
+      areas.append((x: x, y: y, width: Int(r.width.rounded(.up)), height: Int(r.height.rounded(.up))))
+    }
     for r in w.runner.ui.overlayAreas {
       let x0 = max(-Int(room.left), Int(r.x.rounded(.down))), y0 = max(-Int(room.top), Int(r.y.rounded(.down)))
       let x1 = min(Int(w.runner.ui.width + room.right), Int(r.x + r.width) + 1)
@@ -632,6 +640,7 @@ public enum GPUFrame: Sendable {
       {
         w.config = c
         w.due = true
+        if w.runner.ui.alertArea != nil { syncPopup(w) }
         return
       }
       w.config = c
@@ -673,7 +682,7 @@ public enum GPUFrame: Sendable {
       // (Shift and the wheel scroll across: the wheel's own modifiers.)
       w.input.shift = wheel.modifiers.contains(.shift)
       w.due = true
-    case .keyDown(let k) where onKey?(w, k, true) == true:
+    case .keyDown(let k) where !w.runner.ui.alertShown && onKey?(w, k, true) == true:
       w.keyAt = k.time ?? Deadline.now
     case .keyUp(let k):
       _ = onKey?(w, k, false)
@@ -692,7 +701,7 @@ public enum GPUFrame: Sendable {
       // echo) asks for one.
       var keys = FrameInput()
       (keys.keys, keys.text, keys.sequence) = (w.input.keys, w.input.text, w.input.sequence)
-      if w.runner.app.takeInput(keys) {
+      if !w.runner.ui.alertShown && w.runner.app.takeInput(keys) {
         (w.input.keys, w.input.text, w.input.sequence) = ([], "", [])
       } else {
         w.due = true
@@ -713,6 +722,8 @@ public enum GPUFrame: Sendable {
       w.target = f.target
       frame(w)
     case .close:
+      // (An alert is answered first.)
+      if w.runner.ui.alertShown { break }
       if let onClose { onClose(w) } else { close(w) }
     default: break
     }

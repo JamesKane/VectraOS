@@ -1,8 +1,8 @@
 page uicore 2
 summary the UI kit's core: immediate-mode widgets, the display list and the CPU renderer, in a theme
-names uicore UICore UI Painter Chrome KitFrame DisplayList UIQuad CPURenderer Fonts Face FrameInput Rect Size TextDocument
+names uicore UICore UI Painter Chrome KitFrame DisplayList UIQuad CPURenderer Fonts Face FrameInput Rect Size TextDocument AlertSpec AlertAnswer AlertMark
 src ui/core/lib/UI.swift ui/core/lib/Chrome.swift ui/core/lib/KitFrame.swift ui/core/lib/DisplayList.swift ui/core/lib/Render.swift
-src ui/core/lib/IconFile.swift ui/core/lib/Widgets.swift ui/core/lib/TextArea.swift ui/core/lib/Layout.swift ui/access/lib/AccessTree.swift
+src ui/core/lib/Alert.swift ui/core/lib/IconFile.swift ui/core/lib/Widgets.swift ui/core/lib/TextArea.swift ui/core/lib/Layout.swift ui/access/lib/AccessTree.swift
 keys ui kit widgets immediate mode display list quad renderer button label table menu scrollbar text field accessibility
 lang swift
 
@@ -38,9 +38,18 @@ struct UI {
   mutating func open(_ id: String, class name: String = "default",
                      width: Size = .children(), ...)
   mutating func close()
+  mutating func alert(_ id: String, _ a: AlertSpec) -> AlertAnswer?
+  var alertShown: Bool { get }
   var changed: Bool { get }
   var clipboard: Clipboard?
 }
+
+struct AlertSpec {
+  init(_ message: String, detail: String = "", mark: AlertMark = .warning,
+       action: String? = nil, others: [String] = [],
+       destructive: String? = nil, out: String = "Cancel")
+}
+enum AlertAnswer { case action, other(Int), destructive, out }
 
 struct Clipboard {
   init(read: @escaping @Sendable () -> String?,
@@ -80,6 +89,19 @@ A table's numeric columns have their headers ending where their numbers do.
 `checkbox` and `radio` draw a choice from the `check` and `radio` parts, each with its label, and say whether it was clicked, a click or Space on it; `openGroup` frames what follows, until `close`, under a legend over its top edge (`group`, `group.legend`).
 A focused field or text area takes Undo and Redo (Control-Z, Control-Shift-Z) on its own history, and Cut, Copy and Paste (`edit.cut`, `edit.copy` and `edit.paste`: Control-X, C and V) through the platform's `clipboard`, its text; a secure field never gives its text, and a field pastes a newline as a space.
 With no clipboard set, they do nothing.
+Tab moves the focus and Space presses the control that has it. Return presses none, so a key pressed out of habit answers no question.
+
+`alert`, built last in a frame, puts an `AlertSpec` over the window and gives the answer in the frame it comes: `action`, `other`, `destructive` or `out`.
+The program says what each answer is and the kit places it: the action at the left, the others after it, the way out at the right, and the one that destroys something between them, at least 24 pixels from both.
+There is always a way out (`out`, "Cancel" unless the program says otherwise), and Escape gives it.
+An answer is a verb of one to three words; "OK" is only for a notice, whose one answer is its `out`; "Cancel" is only for an answer that leaves everything as it was, and one that does not is "Stop" or "Close".
+The message says in a sentence what happened or what is asked, and the detail what can be done about it; both are broken into lines.
+Its mark is a disc for something to know, a diamond for a warning and an octagon for something that failed (`AlertMark`), and its title is `appName`.
+While it is shown (`alertShown`), what is built under it gets a frame with no pointer, keys or text, its menus close, and `perform` and `press` refuse with `alert`, a press of an answer aside.
+The focus starts on no answer and goes back where it was afterwards; `focus(on:)` meanwhile says where that is.
+An alert that does not fit its window has an area of its own, `alertArea`, for the platform to show.
+It is drawn from the theme's parts `alert.frame`, `alert.title`, `alert`, `alert.message` and `alert.detail`, and `button` and `button.danger`.
+
 `begin` takes the frame's input (the pointer, keys, wheel); `end` compares the frame's display list with the last, and `changed` is false if nothing differs, so an idle app presents nothing.
 `pending` asks for another frame: for an invocation waiting, or when the frame changed what the next one builds (the box under the pointer, a submenu opened by resting on its item), so a hover shows without the pointer moving again.
 `overlayAreas` says where each open menu level is (an area for each overlay, in the order built, the first level first), so that a platform may show each in a window of its own, and `overlayArea` the one rectangle round them all. An open menu takes the arrows, Enter and Space (kit(2) says how). A frame whose input says `deactivated` closes whatever menu is open.

@@ -39,7 +39,7 @@ In Grants, Revoke removes a recorded grant, so the app is asked again the next t
 
 A change made elsewhere, by rc's `attr` or another app, is shown as it is made: a thread waits on a watch of `/data/Settings` and wakes the window only for a change to its area.
 Nothing else wakes it.
-Tab moves between the controls and Space or Enter presses one; Control-W closes the window, and the program ends.
+Tab moves between the controls and Space presses one; Control-W closes the window, and the program ends.
 
 Keyboard's manifest; the others differ in the area and the name:
 

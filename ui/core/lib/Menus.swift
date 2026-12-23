@@ -92,7 +92,7 @@ extension UI {
       } else if openMenu != 0 && openMenu != title && s.hovered && !menuByKeys && openMenuBar == bar {
         openMenu = title  // sliding across the bar
       } else if s.clicked && !input.released && !isOpen {
-        openMenu = title  // Enter or Space on it
+        openMenu = title  // Space on it
       }
       if openMenu == title { openMenuBar = bar }
     }

@@ -24,7 +24,7 @@
 
 public enum Role: UInt8, Sendable {
   case none, window, group, label, heading, button, toggle, textField, list, columnHeader, row, cell, menu,
-       menuItem, scrollArea, image
+       menuItem, scrollArea, image, alert
 }
 
 public struct AccessStates: OptionSet, Sendable {

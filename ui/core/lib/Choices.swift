@@ -10,7 +10,7 @@
 
 extension UI {
   /// A check box: its mark and `text`; whether it was clicked this frame
-  /// (a click, or Space or Enter on it focused), when `isOn` is to flip.
+  /// (a click, or Space on it focused), when `isOn` is to flip.
   @discardableResult
   public mutating func checkbox(_ id: String, _ text: String, isOn: Bool) -> Bool {
     choice(id, text, isOn: isOn, mark: "check")
