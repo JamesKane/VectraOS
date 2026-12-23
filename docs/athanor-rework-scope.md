@@ -1156,6 +1156,21 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
     four stored closures (three of the watchdog's, one of the shortage line's) bring in `swift_release`.
   - The design documents say the pool, attachments, quarantine and the kernel's layout as built (Athanor-workspace 66ce0e7, approved by the owner).
 
+**2026-12-23, the dry run, the backup, and two rounds.** On the board, Athanor
+named only the partition `taisce` as the one it would write (blocks 707790848
+to 842008575, FreeBSD's numbers) and nothing on the other disk. The volume's
+sha256 and the disk's write counters were the same afterwards. The volume is
+backed up on the Mac: partition, stream and image have the same sha256, and
+`vx fsck` finds a copy clean. The first real write waits for one change: when
+devmgr itself ends, the launcher resets the machine, since a command rung but
+not yet fetched would otherwise be read from a freed page. No kernel change.
+
+Deskbar's menu fix passes in QEMU and on Venus on both arches (32 checks each).
+The kernel holds no Swift closure, its link checks so, and a release leaves
+the assembly test programs out. Suites 73 of 73 (arm64) and 64 of 64 (amd64),
+the board's ordinary run clean: `athanor` is at e51b87a0. The real display
+driver's mode setting (a15277e3) has not run on hardware yet.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
