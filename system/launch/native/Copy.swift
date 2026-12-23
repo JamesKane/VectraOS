@@ -17,6 +17,12 @@ public final class ProgramMemory: @unchecked Sendable {
     self.handle = handle
     self.length = length
   }
+
+  /// A copy of it that runs, sealed, by this program's right to make code.
+  public func runnable() throws(Status) -> Handle {
+    let view = try Mapping(handle, length: length, writable: false)
+    return unsafe try Memory.runnable(copying: UnsafeRawPointer(view.address), length: length)
+  }
 }
 
 extension Launcher {

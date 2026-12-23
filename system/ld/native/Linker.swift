@@ -1,51 +1,41 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// dlopen on croi (M5k): shared objects loaded into a running static
-// program. A library is bootfs's `lib/NAME`: its segments are mapped into a
-// VMAR of their own the way userboot maps a program's (user/lib/loader:
-// read-only ones straight from bootfs, writable ones as copy-on-write
-// children), it is relocated against the global scope (the program's
-// exported symbols, then the libraries loaded before it, then its own),
-// its RELRO made read-only, and its initializers run. Libraries are never
-// unloaded: a Swift library mustn't be (CLAUDE.md, "Venus"), and none of
-// ours need it; dlclose only counts.
+// dlopen: shared objects loaded into a running program. A library is a file
+// of the program's namespace, `/lib/NAME`, given as memory that already
+// runs (Node's `memory`): bootfs makes the boot image's so (bootfs(4)), and
+// this process needs no right to make memory run. Its code and read-only
+// data are mapped from that memory, one for every program that loads it, and
+// its data is this process's own (user/lib/loader's MappedLibrary); it is
+// relocated against the global scope (the program's exported symbols, then
+// the libraries loaded before it, then its own), its RELRO made read-only,
+// and its initializers run. Libraries are never unloaded: a Swift library
+// mustn't be, and none of ours need it; dlclose only counts.
 //
 // Hot reload (D122, docs/plugins.md §2) loads a fresh copy of a file's
-// image each time: copied into new memory, made runnable with the VMEX
-// resource the program was granted, at a new address, and never found by
+// image each time (`openRunnable`): at a new address, and never found by
 // name, so a rename over the file leaves the running copy as it was.
 //
 // The program exports its symbols when linked with --export-dynamic
-// (croi_user_program's EXPORT_DYNAMIC): a library takes libc, the floor
-// and Sys from it, so that there is one heap and one of everything.
+// (croi_user_program's EXPORT_DYNAMIC): a library takes libc and the floor
+// from it, so that there is one heap and one of everything.
 //
 // A program linked with libraries when it started (D124) begins with them
 // loaded: its record (td_runtime_link_map) gives the program's object and
 // each library's, which dlopen then finds by name, and which a library
 // loaded later binds against.
-//
-// V2: ELF and bootfs are croi's readers (lib/elf's ElfImage,
-// user/lib/loader's Bootfs and Segments), not todhchai's, and bootfs is
-// read through a mapping (V1 cut vmo_read, D37).
 
+import CroiAbi
 import CroiRuntime
 import Loader
+import Node
 import Sys
 
 /// A library loaded into this process.
 public struct Library: Sendable {
   public let name: String
   public let object: DynamicObject
-  /// Its VMAR's base and size.
+  /// Where it lies, and its size.
   public let base: UInt, size: Int
-}
-
-/// Where libraries come from: bootfs, mapped read only for the process's
-/// life.
-struct Source {
-  let vmo: UInt32
-  let base: UInt64
-  let size: UInt64
 }
 
 public enum DynamicLinker {
@@ -53,28 +43,8 @@ public enum DynamicLinker {
   nonisolated(unsafe) static var loaded: [(library: Library, references: Int)] = []
   nonisolated(unsafe) static var program: DynamicObject?
   nonisolated(unsafe) static var programRead = false
-  nonisolated(unsafe) static var bootfs: Source?
   /// The last failure's message (dlerror's, cleared as it's read).
   nonisolated(unsafe) static var failure: String?
-
-  static let page: UInt64 = 4096
-
-  /// Where libraries come from: bootfs, given to the process (processargs'
-  /// PA_VMO_BOOTFS, taken the first time it's needed) or set here.
-  public static func use(bootfs vmo: consuming Handle) {
-    let raw = vmo.release()
-    lock.withLock { bootfs = source(raw) }
-  }
-
-  /// `vmo` mapped read only, or nil.
-  static func source(_ vmo: UInt32) -> Source? {
-    var size: UInt64 = 0
-    var base: UInt64 = 0
-    guard unsafe croi_vmo_size(vmo, &size) == 0,
-      unsafe croi_vmar_map(td_runtime_vmar_root, UInt32(CROI_VM_PERM_READ), 0, vmo, 0, size, &base) == 0
-    else { return nil }
-    return Source(vmo: vmo, base: base, size: size)
-  }
 
   /// The program's own dynamic section, if it was linked to export symbols:
   /// at its address plus the load bias (that of the segment mapping the
@@ -117,7 +87,7 @@ public enum DynamicLinker {
     return program
   }
 
-  /// Loads `name` (bootfs's `lib/NAME`, or a path in bootfs) and what it
+  /// Loads `name` (`/lib/NAME`, or a path in the namespace) and what it
   /// needs, or finds it loaded; nil with `failure` set if it can't.
   public static func open(_ name: String) -> Int? {
     lock.withLock { () -> Int? in
@@ -132,130 +102,84 @@ public enum DynamicLinker {
 
   struct LinkFailure: Error { let message: String }
 
-  /// Where bootfs's `path` lies: bootfs's VMO (the linker's: don't
-  /// close it) and the file's offset and length; nil if there's none.
-  public static func bootfsFile(_ path: String) -> (vmo: UInt32, offset: UInt64, length: UInt64)? {
-    lock.withLock { () -> (vmo: UInt32, offset: UInt64, length: UInt64)? in
-      if bootfs == nil, let vmo = Startup.current.take(HandleType.info(HandleType.vmoBootfs))?.release() { bootfs = source(vmo) }
-      guard let source = bootfs else { return nil }
-      let image = unsafe RawSpan(_unsafeStart: UnsafeRawPointer(bitPattern: UInt(source.base))!, byteCount: Int(source.size))
-      guard let file = try? Bootfs.find(Array(path.utf8).span, in: image) else { return nil }
-      return (source.vmo, file.offset, file.length)
-    }
-  }
-
   /// Under the lock.
   static func load(_ name: String) throws(LinkFailure) -> Int {
     _ = programObject()  // a linked program's libraries first
-    let path = name.utf8.contains(UInt8(ascii: "/")) ? name : "lib/" + name
+    // Every library's name here is its path without the first `/`.
+    var pathBytes = Array(name.utf8)
+    if !pathBytes.contains(UInt8(ascii: "/")) { pathBytes = Array("lib/".utf8) + pathBytes }
+    if pathBytes.first == UInt8(ascii: "/") { pathBytes.removeFirst() }
+    let path = String(decoding: pathBytes, as: UTF8.self)
     // Names compared as bytes: String's == normalizes, which needs Unicode
     // tables only amd64's Embedded toolchain has.
-    let pathBytes = Array(path.utf8), nameBytes = Array(name.utf8)
-    if let i = loaded.firstIndex(where: {
-      Array($0.library.name.utf8) == pathBytes || $0.library.object.soname.map { Array($0.utf8) } == nameBytes
-    }) {
-      loaded[i].references += 1
-      return i
+    let nameBytes = Array(name.utf8)
+    for i in loaded.indices {
+      let known = Array(loaded[i].library.name.utf8)
+      if known == pathBytes || loaded[i].library.object.sonameBytes == nameBytes {
+        loaded[i].references += 1
+        return i
+      }
     }
-    if bootfs == nil, let vmo = Startup.current.take(HandleType.info(HandleType.vmoBootfs))?.release() {
-      bootfs = source(vmo)
-    }
-    guard let source = bootfs else { throw LinkFailure(message: "\(name): no bootfs to load from") }
-    let image = unsafe RawSpan(_unsafeStart: UnsafeRawPointer(bitPattern: UInt(source.base))!, byteCount: Int(source.size))
-    let file: Bootfs.File
-    do throws(Bootfs.Error) {
-      file = try Bootfs.find(pathBytes.span, in: image)
+    guard let namespace = Namespace.process else { throw LinkFailure(message: "\(name): no namespace to load from") }
+    let given: NodeIPC.Memory
+    do throws(NamespaceError) {
+      given = try namespace.memory("/" + path, executable: true)
     } catch {
-      throw LinkFailure(message: error == .notFound ? "\(path): not found" : "\(path): bootfs is malformed")
+      throw LinkFailure(message: "\(path): \(why(error))")
     }
-    let fileBytes = image.extracting(Int(file.offset)..<Int(file.offset + file.length))
-    return try link(path, file: file, fileBytes: fileBytes, source: source)
+    let size = given.size
+    return try link(path, given.vmo, size: size)
   }
 
-  /// Loads a fresh copy of the image in `vmo`, `size` bytes from `offset`
-  /// (page aligned), as `name`: copied into new memory, which `vmex` makes
-  /// runnable, linked against what's loaded and never unloaded. Nil with
-  /// `failure` set if it can't.
-  public static func openFresh(_ vmo: UInt32, offset: UInt64 = 0, size: UInt64, name: String, vmex: UInt32) -> Int? {
-    lock.withLock { () -> Int? in
-      do throws(LinkFailure) {
-        let source = try copy(vmo, offset: offset, size: size, name: name, vmex: vmex)
-        let image = unsafe RawSpan(_unsafeStart: UnsafeRawPointer(bitPattern: UInt(source.base))!, byteCount: Int(size))
-        fresh += 1
-        return try link("\(name)#\(fresh)", file: Bootfs.File(offset: 0, length: size), fileBytes: image,
-                        source: source)
-      } catch {
-        failure = error.message
-        return nil
-      }
+  /// Why the namespace gave no memory that runs.
+  static func why(_ error: NamespaceError) -> String {
+    if case .node(let e) = error {
+      if case .notFound = e { return "not found" }
+      if case .denied = e { return "denied: its server doesn't give it to run" }
     }
+    return error.text
   }
 
-  /// Loads the image in `vmo`, `size` bytes from its start, which is
-  /// memory that already runs (another process made it so, and gave this one
-  /// the handle: the launcher's for an app of the volume, D195): taken as
-  /// it is, with no right of this process's to make memory run, and linked
-  /// against what's loaded and never unloaded. The handle is the linker's
-  /// from here, kept mapped. Nil with `failure` set if it can't.
-  public static func openRunnable(_ vmo: UInt32, size: UInt64, name: String) -> Int? {
-    lock.withLock { () -> Int? in
-      do throws(LinkFailure) {
-        guard let source = source(vmo), size > 0, size <= source.size else {
-          throw LinkFailure(message: "\(name): can't be read")
-        }
-        let image = unsafe RawSpan(_unsafeStart: UnsafeRawPointer(bitPattern: UInt(source.base))!, byteCount: Int(size))
-        fresh += 1
-        return try link("\(name)#\(fresh)", file: Bootfs.File(offset: 0, length: size), fileBytes: image,
-                        source: source)
-      } catch {
-        failure = error.message
-        return nil
-      }
+  /// Loads the image in `memory`, `size` bytes from its start, which
+  /// already runs (another process made it so, and gave this one the handle:
+  /// the launcher's for an app of the volume, D195), as `name`: a copy of its
+  /// own, linked against what's loaded, never found by name and never
+  /// unloaded. Nil with `failure` set if it can't.
+  public static func openRunnable(_ memory: borrowing Handle, size: UInt64, name: String) -> Int? {
+    lock.lock()
+    defer { lock.unlock() }
+    do throws(LinkFailure) {
+      fresh += 1
+      return try link("\(name)#\(fresh)", memory, size: size)
+    } catch {
+      failure = error.message
+      return nil
     }
   }
 
   /// Fresh copies loaded so far.
   nonisolated(unsafe) static var fresh = 0
 
-  /// `size` bytes of `vmo` copied into a VMO of their own, made runnable
-  /// with `vmex`, and mapped read only for the process's life.
-  static func copy(_ vmo: UInt32, offset: UInt64, size: UInt64, name: String, vmex: UInt32) throws(LinkFailure) -> Source {
-    guard offset % page == 0 else { throw LinkFailure(message: "\(name): not at a page") }
-    let length = (size + page - 1) & ~(page - 1)
-    guard length > 0 else { throw LinkFailure(message: "\(name): empty") }
-    var made: UInt32 = 0
-    let created = withUnsafeMutablePointer(to: &made) { m in
-      unsafe croi_syscall(CROI_SYS_VMO_CREATE, length, 0, UInt64(UInt(bitPattern: m)), 0, 0)
+  /// Under the lock: the image in `memory`, `size` bytes from its start,
+  /// mapped, linked and initialized as `path`.
+  static func link(_ path: String, _ memory: borrowing Handle, size: UInt64) throws(LinkFailure) -> Int {
+    let view: Mapping
+    do throws(Status) { view = try mapped(memory, size) } catch {
+      throw LinkFailure(message: "\(path): can't be read (status \(error.rawValue))")
     }
-    guard created == 0 else { throw LinkFailure(message: "\(name): no memory for a copy") }
-    let root = td_runtime_vmar_root
-    var from: UInt64 = 0, to: UInt64 = 0
-    guard unsafe croi_vmar_map(root, UInt32(CROI_VM_PERM_READ), 0, vmo, offset, length, &from) == 0 else {
-      _ = croi_handle_close(made)
-      throw LinkFailure(message: "\(name): can't be read")
-    }
-    defer { _ = croi_vmar_unmap(root, from, length) }
-    guard unsafe croi_vmar_map(root, UInt32(CROI_VM_PERM_READ | CROI_VM_PERM_WRITE), 0, made, 0, length, &to) == 0 else {
-      _ = croi_handle_close(made)
-      throw LinkFailure(message: "\(name): can't be copied")
-    }
-    unsafe UnsafeMutableRawPointer(bitPattern: UInt(to))!.copyMemory(from: UnsafeRawPointer(bitPattern: UInt(from))!,
-                                                                      byteCount: Int(size))
-    _ = croi_vmar_unmap(root, to, length)
-    var runnable: UInt32 = 0
-    let r = withUnsafeMutablePointer(to: &runnable) { out in
-      unsafe croi_syscall(CROI_SYS_VMO_REPLACE_AS_EXECUTABLE, UInt64(made), UInt64(vmex), UInt64(UInt(bitPattern: out)),
-                          0, 0)
-    }
-    guard r == 0, let source = source(runnable) else {
-      throw LinkFailure(message: "\(name): can't be made runnable (\(r))")
-    }
-    return source
+    return try link(path, memory, size: size, file: view)
   }
 
-  /// Under the lock: the image `fileBytes`, `file` of `source`, mapped,
-  /// linked and initialized as `path`.
-  static func link(_ path: String, file: Bootfs.File, fileBytes: RawSpan, source: Source) throws(LinkFailure) -> Int {
+  /// Another program's memory mapped to read: it may not change under us,
+  /// and must be as long as it says.
+  static func mapped(_ memory: borrowing Handle, _ size: UInt64) throws(Status) -> Mapping {
+    guard size > 0 else { throw .invalid }
+    return try Mapping(shared: memory, length: size, writable: false)
+  }
+
+  /// The same, its file read through `file`.
+  static func link(_ path: String, _ memory: borrowing Handle, size: UInt64, file: borrowing Mapping) throws(LinkFailure) -> Int {
+    let fileBytes = unsafe RawSpan(_unsafeStart: UnsafeRawPointer(file.address), byteCount: Int(size))
     // Its headers.
     let elf: ElfImage
     do throws(ElfImage.Error) {
@@ -266,28 +190,23 @@ public enum DynamicLinker {
     guard elf.kind == .pie, let dynamic = elf.dynamic else { throw LinkFailure(message: "\(path): not a shared object") }
     guard !elf.tls else { throw LinkFailure(message: "\(path): has TLS, which loaded objects can't yet") }
 
-    // A VMAR for it, then its segments.
-    var child: UInt32 = 0
-    var base: UInt64 = 0
-    let options = UInt64(CROI_VM_CAN_MAP_READ | CROI_VM_CAN_MAP_WRITE | CROI_VM_CAN_MAP_EXECUTE)
-    // The pointers live for the call (an `inout` address returned from a
-    // function may be a temporary's).
-    let r = withUnsafeMutablePointer(to: &child) { c in
-      withUnsafeMutablePointer(to: &base) { b in
-        croi_syscall6(CROI_SYS_VMAR_ALLOCATE, UInt64(td_runtime_vmar_root) | options << 32, 0, elf.size,
-                      UInt64(UInt(bitPattern: c)), UInt64(UInt(bitPattern: b)), 0)
-      }
-    }
-    guard r == 0 else { throw LinkFailure(message: "\(path): no room for it (\(r))") }
-    defer { _ = croi_handle_close(child) }  // the mappings outlive the handle
-    let delta = base &- elf.base
+    let mapped: MappedLibrary
     do throws(LoadFailure) {
-      try Segments.map(elf, file: file, fileBytes: fileBytes, source: source.vmo, sourceBase: source.base,
-                       into: child, vmarBase: base, delta: delta, relocate: false)
+      mapped = try MappedLibrary(path, elf, bytes: fileBytes, memory: memory)
     } catch {
-      throw LinkFailure(message: "\(path): \(error.what) failed (\(error.status))")
+      throw LinkFailure(message: "\(error.message) (status \(error.status.rawValue))")
     }
+    do throws(LinkFailure) {
+      return try bind(path, elf, dynamic: dynamic, mapped)
+    } catch {
+      mapped.unmap()
+      throw error
+    }
+  }
 
+  /// Under the lock: `mapped` linked, then initialized, which can't fail.
+  static func bind(_ path: String, _ elf: borrowing ElfImage, dynamic: UInt64, _ mapped: MappedLibrary) throws(LinkFailure) -> Int {
+    let delta = mapped.delta
     // Linked: what it needs first, then it against the global scope.
     let bias = UInt(delta)
     let object: DynamicObject
@@ -310,10 +229,11 @@ public enum DynamicLinker {
       throw LinkFailure(message: "\(path): \(describe(error))\(hint)")
     }
     if let relro = elf.relro {
-      _ = croi_vmar_protect(child, UInt32(CROI_VM_PERM_READ), relro.start &+ delta, relro.end - relro.start)
+      let status = sys(Call.vmProtect, Process.own, relro.start &+ delta, relro.end - relro.start, Prot.read).status
+      guard status == 0 else { throw LinkFailure(message: "\(path): can't protect its RELRO (status \(status))") }
     }
 
-    loaded.append((Library(name: path, object: object, base: UInt(base), size: Int(elf.size)), 1))
+    loaded.append((Library(name: path, object: object, base: UInt(mapped.base), size: Int(mapped.size)), 1))
     // Its initializers, last.
     typealias Initializer = @convention(c) () -> Void
     if let f = object.initFunction { unsafe unsafeBitCast(f, to: Initializer.self)() }

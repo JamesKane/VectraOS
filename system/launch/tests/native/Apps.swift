@@ -83,6 +83,68 @@ func keptApps(_ ns: Namespace) {
   check(same(ns.readText("/svc/launcher/apps") ?? "", "va\tVolume Test App\trunning\tapp\n"), "and no other app is installed")
 }
 
+/// Waits up to 10 s for a line at `path` that holds `part`; the line.
+func waitLine(_ ns: Namespace, _ path: String, _ part: String) -> String? {
+  let deadline = Clock.monotonic() + 10_000_000_000
+  while Clock.monotonic() < deadline {
+    for l in (ns.readText(path) ?? "").utf8.split(separator: 0x0A) {
+      let line = String(decoding: l, as: UTF8.self)
+      if holds(line, part) { return line }
+    }
+    sleep(until: Clock.monotonic() + 20_000_000)
+  }
+  return nil
+}
+
+/// The number after the word `name` in `line`.
+func number(_ line: String, _ name: String) -> Int? {
+  let words = line.utf8.split(separator: 0x20)
+  for i in words.indices.dropLast() where words[i].elementsEqual(name.utf8) { return Int(String(decoding: words[i + 1], as: UTF8.self)) }
+  return nil
+}
+
+/// Hot reload of an app of the volume (hotreload(2), D195): minimal-hot
+/// runs its first image, takes the next with the frames drawn kept, and goes
+/// on with that when one comes whose state is laid out another way. The
+/// launcher makes the images runnable; the app may make no code itself.
+func hotApp(_ ns: Namespace) {
+  let app = "/data/apps/vhot", status = app + "/hot.status"
+  // As vx reload does it: beside the old one, marked, then renamed in its place.
+  func image(_ from: String) -> Bool {
+    guard var file = try? ns.open("/lib/" + from), let bytes = try? file.readAll() else { return false }
+    let to = app + "/hot/libminimalframe.so"
+    guard put(ns, to + ".new", bytes), mark(ns, to + ".new", executable: true) else { return false }
+    if var old = try? ns.open(to) { _ = try? old.remove() }
+    return (try? ns.wstat(to + ".new", NodeIPC.Wstat(name: "libminimalframe.so"))) != nil
+  }
+  guard var program = try? ns.open("/bin/minimal-hot"), let bytes = try? program.readAll() else { return check(false, "minimal-hot is in bootfs") }
+  let manifest = "service vhot\nprogram minimal-hot\napp Hot\narg /svc/hot/libminimalframe.so\narg " + status
+    + "\nhot\nmount /data fs/volume create\n"
+  check((try? ns.create(app, kind: .directory)) != nil && (try? ns.create(app + "/bin", kind: .directory)) != nil
+          && (try? ns.create(app + "/hot", kind: .directory)) != nil && put(ns, app + "/manifest", Array(manifest.utf8))
+          && put(ns, app + "/grants", Array("fs\n".utf8)) && put(ns, app + "/bin/minimal-hot", bytes)
+          && mark(ns, app + "/bin/minimal-hot", executable: true), "an app that hot reloads put on the volume")
+  check(image("libminimalframe.so"), "its first image")
+  check(asked(ns, "install vhot") && asked(ns, "start vhot"), "it is installed and started")
+  check(waitLine(ns, status, "image 1 loads 1 ") != nil, "it runs its first image")
+  check(image("libminimalframe2.so"), "the second image, over the first")
+  guard let second = waitLine(ns, status, "image 2 loads 2 ") else { return check(false, "it runs the second image") }
+  guard let frames = number(second, "frames"), let drawn = number(second, "drawn") else { return check(false, "its status has its frames") }
+  check(frames > 1 && drawn == frames, "its state was kept: every frame is counted in it")
+  check(image("libminimalframe3.so"), "an image whose state is laid out another way")
+  check(waitLine(ns, status, "refused ") != nil && waitLine(ns, status, "image 2 loads 2 ") != nil, "is refused, and the second runs on")
+  check(asked(ns, "kill vhot"), "it is killed")
+  // (Refused while it still runs.)
+  let deadline = Clock.monotonic() + 10_000_000_000
+  var out = false
+  while !out, Clock.monotonic() < deadline {
+    out = asked(ns, "remove vhot")
+    if !out { sleep(until: Clock.monotonic() + 20_000_000) }
+  }
+  check(out, "and taken out")
+  if var f = try? ns.open(app + "/manifest") { check((try? f.remove()) != nil, "and the next boot won't find it") }
+}
+
 func volumeApps(_ ns: Namespace) {
   func ctl(_ line: String) -> Bool { asked(ns, line) }
   func apps() -> String { ns.readText("/svc/launcher/apps") ?? "" }
@@ -153,10 +215,7 @@ func volumeApps(_ ns: Namespace) {
         "a file that is no program, marked to run")
   check(waitStatus(ns, "vtext failed restarts 0 volume"), "doesn't start")
   check(ctl("remove vtext") && mark(ns, "/data/apps/vtext/bin/launch-app", executable: false), "taken out")
-  // Hot reload isn't there: an app that asks for it is refused, not run without it.
-  check(app("vhot", "service vhot\nprogram launch-app\napp Hot\nhot\n")
-          && mark(ns, "/data/apps/vhot/bin/launch-app", executable: true) && !ctl("install vhot"),
-        "an app that asks for hot reload is not installed")
+  hotApp(ns)
 
   // fs restarts: what is installed stays, and starts from the new fs.
   if var f = try? ns.open("/data/va.args") { _ = try? f.remove() }

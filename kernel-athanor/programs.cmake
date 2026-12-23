@@ -240,20 +240,35 @@ if(ATHANOR_QEMU)
 endif()
 
 # The stdio variant: rc running a script of redirections and pipelines with programs of its own, FDIO's C names over a tree
-# (system/fdio's fdio-test), and posix_spawn (spawn-test, started by the launcher and by rc), over the boot image's files and a directory to write in alone.
+# (system/fdio's fdio-test), and posix_spawn (spawn-test, started by the launcher and by rc), dlopen (dltest), over the boot image's files and a directory to write in alone.
 croi_user_program(${_programs}/rctools PIE SYS IPC SWIFT ${_suites}/RcTools.swift)
 croi_user_program(${_programs}/t-cwd PIE SOURCES ${_repo}/user/test/rc/cwd.c)
 croi_user_program(${_programs}/fdio-test PIE SYS IPC UNMARKED SWIFT ${_repo}/system/fdio/tests/native/Main.swift)
 croi_user_program(${_programs}/spawn-test PIE SYS IPC MODULES FDIO SOURCES ${_repo}/user/tier1/spawn-test.c)
+# dlopen: a program that exports its runtime, and the two libraries it loads.
+croi_user_library(${_programs}/libdltest.so SOURCES ${_repo}/system/ld/tests/native/dltest.c)
+croi_user_library(${_programs}/libdlswift.so SYS SWIFT ${_repo}/system/ld/tests/native/DlSwift.swift)
+croi_user_program(${_programs}/dltest PIE EXPORT_DYNAMIC SYS SWIFT ${_suites}/DlTest.swift ${_suites}/Check.swift)
+# A program linked against two libraries, each with TLS and a constructor, which dlopen finds loaded; and one linked against a build of one of them
+# that the image doesn't have.
+set(_linking ${_repo}/system/ld/tests/native)
+croi_user_library(${_programs}/liblinkb.so SOURCES ${_linking}/linkb.c)
+croi_user_library(${_programs}/liblinka.so SOURCES ${_linking}/linka.c NEEDS ${_programs}/liblinkb.so)
+croi_user_library(${_programs}/stale/liblinkb.so SOURCES ${_linking}/linkb.c DEFINES LINKB_STALE)
+croi_user_program(${_programs}/link-test PIE SYS SWIFT ${_repo}/system/ld/tests/linked/Main.swift NEEDS ${_programs}/liblinkb.so ${_programs}/liblinka.so)
+croi_user_program(${_programs}/link-stale PIE SOURCES ${_linking}/stale.c NEEDS ${_programs}/stale/liblinkb.so)
 set(ATHANOR_STDIO_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
 list(FILTER ATHANOR_STDIO_ENTRIES EXCLUDE REGEX "^etc/manifests/|^etc/rc/|^lib/(fonts|theme)/")
-list(APPEND ATHANOR_STDIO_ENTRIES bin/fdio-test=${_programs}/fdio-test bin/spawn-test=${_programs}/spawn-test bin/t-cwd=${_programs}/t-cwd etc/rc/stdio=${_repo}/user/test/rc/stdio.rc
+list(APPEND ATHANOR_STDIO_ENTRIES bin/fdio-test=${_programs}/fdio-test bin/spawn-test=${_programs}/spawn-test bin/t-cwd=${_programs}/t-cwd bin/dltest=${_programs}/dltest
+     lib/libdltest.so=${_programs}/libdltest.so lib/libdlswift.so=${_programs}/libdlswift.so lib/liblinka.so=${_programs}/liblinka.so
+     lib/liblinkb.so=${_programs}/liblinkb.so bin/link-test=${_programs}/link-test bin/link-stale=${_programs}/link-stale etc/rc/stdio=${_repo}/user/test/rc/stdio.rc
      etc/manifests/bootfs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/bootfs)
 foreach(_t cat upper count one yes three turns err code says fails mkdir rm tree fault killed sleep in has)
   list(APPEND ATHANOR_STDIO_ENTRIES bin/t-${_t}=${_programs}/rctools)
 endforeach()
-set(_stdio_files ${_programs}/rctools ${_programs}/t-cwd ${_programs}/fdio-test ${_programs}/spawn-test ${_repo}/user/test/rc/stdio.rc)
-foreach(_m t-tree rc-test fdio-test spawn-test)
+set(_stdio_files ${_programs}/rctools ${_programs}/t-cwd ${_programs}/fdio-test ${_programs}/spawn-test ${_programs}/dltest ${_programs}/libdltest.so ${_programs}/libdlswift.so ${_programs}/liblinka.so ${_programs}/liblinkb.so ${_programs}/link-test
+    ${_programs}/link-stale ${_repo}/user/test/rc/stdio.rc)
+foreach(_m t-tree rc-test fdio-test spawn-test dltest link-test)
   list(APPEND ATHANOR_STDIO_ENTRIES etc/manifests/${_m}.manifest=${_manifests}/${_m})
   list(APPEND _stdio_files ${_manifests}/${_m})
 endforeach()
@@ -263,6 +278,8 @@ if(ATHANOR_QEMU)
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_STDIO_ESP} ${CROI_EDK2_DIR} 4
                    "^fdio-test: ([0-9]+) of \\1 checks passed$" "^athanor: launcher: fdio-test ended with 0$"
                    "^spawn-test: passed$" "^athanor: launcher: spawn-test ended with 0$"
+                   "^swift: dl passed$" "^athanor: launcher: dltest ended with 0$"
+                   "^link-test: ([0-9]+) of \\1 checks passed$" "^athanor: launcher: link-test ended with 0$"
                    "^rc-test: ok: a writer whose reader has gone$" "^rc-test: passed$" "^athanor: launcher: rc-test ended with 0$"
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
   set_tests_properties(athanor-uefi-boot-stdio PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")

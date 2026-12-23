@@ -8,7 +8,7 @@ sources are in the tree. Nothing compiles most of them now, so expect calls of C
 - **Modules:** a program names none: `cmake/CroiUser.cmake` finds what it imports. A library directory that is a module there (`drivers/block/lib`,
   as `Sd`) is imported; one that isn't (`drivers/video/lib`) is compiled in, as the sources below say.
 - **REPORT** is `user/test/native/Check.swift user/test/report/Report.swift`, the native tests' report.
-- **UNMARKED** may be needed: Croi's build didn't take the mark. A module marked UNPORTED in `CroiUser.cmake` (Ld, Hot) has to be ported before a program that imports it.
+- **UNMARKED** may be needed: Croi's build didn't take the mark.
 - **Left out:** Croi's own tests that Athanor's suites replace (m2, sys-test, ipc-test, node-test, pci-test, acpi-test, warmboot-test), and
   icount, which waits for the speed pass (`user/icount`).
 
@@ -30,14 +30,11 @@ sources are in the tree. Nothing compiles most of them now, so expect calls of C
 | launch-service | `PIE SYS SWIFT system/launch/tests/native/Service.swift system/launch/tests/TreeService.swift` | launch-test's services a and b (`system/launch/tests/native/manifests`) |
 | irq-test | `PIE SYS SWIFT drivers/bus/acpi/tests/native/irq/Main.swift drivers/bus/acpi/tests/native/Firmware.swift` | no manifest; needs an interrupt made on demand (edu's INTx, or a spare PL011 in loopback); compare with hwprobe |
 
-## Wait for dlopen and hot reload
+## Through the terminal, over a cpu session
 
 | Program | Arguments of `croi_user_program(OUT ...)` | Test, manifest, machine |
 |---|---|---|
-| dl-test | `EXPORT_DYNAMIC SYS SWIFT system/ld/tests/native/Main.swift` | needs `lib/libdltest.so` (`dltest.c`) and `lib/libdlswift.so` (SYS, `DlSwift.swift`), both beside its Main.swift |
-| link-test | `PIE SYS SWIFT system/ld/tests/linked/Main.swift NEEDS @/liblinkb.so @/liblinka.so` | libraries from `system/ld/tests/native`: liblinkb.so (`linkb.c`), liblinka.so (`linka.c`, NEEDS liblinkb.so) |
-| link-stale | `PIE SOURCES system/ld/tests/native/stale.c NEEDS @/stale/liblinkb.so` | linked with another build of liblinkb.so (`linkb.c`, DEFINES LINKB_STALE), which the image lacks; dl-test sees it refused |
-| minimal-hot | `PIE SYS IPC EXPORT_DYNAMIC SWIFT sdk/examples/minimal/hot/Main.swift` | its images, made with croi_user_library SYS IPC ONONE from `sdk/examples/minimal/hot/Frame.swift`: libminimalframe.so; libminimalframe2.so (DEFINES HOT_V2); libminimalframe3.so (HOT_LAYOUT2); libhot10k.so (HOT_10K, and 10,000 generated lines: 555 times a struct with a method, an enum and a function that switches over it). `sdk/tests/hot/boot-reload.sh` |
+| libhot10k.so | croi_user_library `SYS IPC ONONE SWIFT sdk/examples/minimal/hot/Frame.swift` and 10,000 generated lines (`kernel/CMakeLists.txt`, hot10k), DEFINES HOT_10K | `sdk/tests/hot/boot-reload.sh`, the time of a reload, for the speed pass; hot reload itself is in the launch boot |
 | devloop1, devloop2 | `PIE SYS SWIFT sdk/tests/install/App.swift sdk/tests/install/Version1.swift (or Version2.swift)` | in no image: `vx install` puts them on a node's volume (`sdk/tests/install/boot-devloop.sh`) |
 
 ## The GPU (Venus in QEMU on a Linux host, Mali on the Sky1)
