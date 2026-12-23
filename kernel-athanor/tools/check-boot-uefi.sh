@@ -51,8 +51,12 @@ case "${ATHANOR_SOUND:-}" in
   virtio) devices+=(-audiodev none,id=snd0 -device virtio-sound-pci,audiodev=snd0,disable-legacy=on,iommu_platform=on) ;;
   hda) devices+=(-audiodev none,id=snd0 -device ich9-intel-hda -device hda-duplex,audiodev=snd0) ;;
 esac
-# ATHANOR_GPU=2d: a virtio GPU of two outputs, one enabled at 1024x768, beside the boot's framebuffer.
+# ATHANOR_GPU=2d: a virtio GPU of two outputs, one enabled at 1024x768, beside the boot's framebuffer. venus: one whose contexts QEMU renders on
+# this machine's GPU (check-venus.sh); its blobs are the guest's to map, so the guest's memory is a file both have.
+display=none; memory=()
 case "${ATHANOR_GPU:-}" in
+  venus) devices+=(-device virtio-gpu-gl-pci,id=gpu0,iommu_platform=on,disable-legacy=on,blob=on,venus=on,hostmem=1G)
+         display=egl-headless; memory=(-object memory-backend-memfd,id=mem,size=6G,share=on -machine memory-backend=mem) ;;
   2d) devices+=(-device virtio-gpu-pci,id=gpu0,iommu_platform=on,disable-legacy=on,max_outputs=2,edid=on,xres=1024,yres=768) ;;
 esac
 if [ -n "${ATHANOR_NO_VIRTIO:-}" ]; then
@@ -68,14 +72,14 @@ done
 [ -z "${ATHANOR_SCREEN:-}" ] || [ "${ATHANOR_ARCH:-arm64}" != "amd64" ] || extra+=(-device "VGA,xres=${ATHANOR_SCREEN%x*},yres=${ATHANOR_SCREEN#*x}")
 if [ "${ATHANOR_ARCH:-arm64}" = "amd64" ]; then
   vars="${ATHANOR_VARS:-$work/vars.raw}"; [ -e "$vars" ] || cp "$edk2/ovmf/OVMF_VARS.fd" "$vars"
-  qemu-system-x86_64 -machine q35 -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G \
-    -display none -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -qmp "unix:$work/diag.sock,server=on,wait=off" -serial "file:$log" ${ATHANOR_REBOOTS:--no-reboot} \
+  qemu-system-x86_64 -machine q35 -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G ${memory[@]+"${memory[@]}"} \
+    -display "$display" -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -qmp "unix:$work/diag.sock,server=on,wait=off" -serial "file:$log" ${ATHANOR_REBOOTS:--no-reboot} \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/ovmf/OVMF_CODE.fd" -drive "if=pflash,format=raw,file=$vars" \
     -drive "$espdrive" -device "$espdev" ${first[@]+"${first[@]}"} ${datadrive[@]+"${datadrive[@]}"} ${extra[@]+"${extra[@]}"} ${devices[@]+"${devices[@]}"} >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
 else
   vars="${ATHANOR_VARS:-$work/vars.raw}"; [ -e "$vars" ] || cp "$edk2/aarch64/vars-template-pflash.raw" "$vars"
-  qemu-system-aarch64 -machine virt,acpi=on,gic-version=3,virtualization=on -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G \
-    -display none -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -qmp "unix:$work/diag.sock,server=on,wait=off" -serial "file:$log" ${ATHANOR_REBOOTS:--no-reboot} \
+  qemu-system-aarch64 -machine virt,acpi=on,gic-version=3,virtualization=on -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G ${memory[@]+"${memory[@]}"} \
+    -display "$display" -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -qmp "unix:$work/diag.sock,server=on,wait=off" -serial "file:$log" ${ATHANOR_REBOOTS:--no-reboot} \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/aarch64/QEMU_EFI-pflash.raw" -drive "if=pflash,format=raw,file=$vars" \
     -drive "$espdrive" -device "$espdev" ${first[@]+"${first[@]}"} ${datadrive[@]+"${datadrive[@]}"} ${extra[@]+"${extra[@]}"} ${devices[@]+"${devices[@]}"} >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
 fi

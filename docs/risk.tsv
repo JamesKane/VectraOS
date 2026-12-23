@@ -415,6 +415,7 @@ kernel-athanor/tools/check-import.sh	all	-	athanor-uefi-boot-import	-
 kernel-athanor/link.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-import,athanor-uefi-boot-ring,athanor-uefi-boot-warm-link,athanor-uefi-boot-trace,athanor-uefi-boot-novirtio	-
 kernel-athanor/names.cmake	all	-	athanor-uefi-boot-names	-
 kernel-athanor/audio.cmake	all	-	athanor-uefi-boot-audio-virtio,athanor-uefi-boot-audio-hda	-
+kernel-athanor/gpu.cmake	all	-	athanor-uefi-boot-display	-
 kernel-athanor/programs-started.cmake	all	-	athanor-uefi-boot-programs,athanor-uefi-boot-crash	-
 kernel-athanor/trace.cmake	all	-	athanor-uefi-boot-trace-collect	-
 kernel-athanor/tools/check-trace-collect.sh	all	-	athanor-uefi-boot-trace-collect	-

@@ -80,7 +80,7 @@ import Sys
   /// or exactly the clear.
   static func triangle(fragment: [UInt8], want: [UInt8], wantAlt: [UInt8], name: String) throws(LoinnirError) {
     let gpu = try Loinnir.headless()
-    note("loinnir-test: on \(gpu.gpu.name) (\(gpu.gpu.backend))")
+    if checks == 0 { Log.info("loinnir-test: on \(gpu.gpu.name) (the core's \(gpu.gpu.backend) backend)") }
     let target = try gpu.texture(.rgba8, width: 64, height: 64, renderTarget: true, sampled: false)
     let pso = try gpu.pipeline(vertex: LoinnirShaders.triangleVert, fragment: fragment, target: .rgba8)
     let verts = try gpu.alloc(.upload, bytes: 3 * 32)
