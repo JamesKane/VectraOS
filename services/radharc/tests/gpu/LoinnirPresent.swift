@@ -37,6 +37,18 @@ private func composedPixel(_ ns: Namespace, _ x: Int, _ y: Int) -> [UInt8]? {
   return text.utf8.filter { $0 != 0x0A }
 }
 
+/// `images imported 3 uploaded 8` of Radharc's status: the presents it sampled where they lay, and those it uploaded.
+private func imagesTaken(_ ns: Namespace) -> (imported: Int, uploaded: Int) {
+  for line in lines(ns, "/svc/windows/status") where line.starts(with: Array("images imported ".utf8)) {
+    let w = line.split(separator: 0x20)
+    guard w.count >= 5 else { break }
+    var n: [Int] = []
+    for k in [2, 4] { n.append(w[k].reduce(0) { $0 * 10 + Int($1) - 0x30 }) }
+    return (n[0], n[1])
+  }
+  return (0, 0)
+}
+
 func loinnirPresentCheck(_ ns: Namespace) {
   if GPUClient.GPUContext.namespace == nil { GPUClient.GPUContext.namespace = ns }
   let title = "loinnir-present"
@@ -61,6 +73,7 @@ func loinnirPresentCheck(_ ns: Namespace) {
     check(false, "Loinnir opens on the window")
     return
   }
+  let before = imagesTaken(ns)
   var drawn = 0
   var last = (r: 0, g: 0, b: 0)
   var config2 = first
@@ -103,8 +116,13 @@ func loinnirPresentCheck(_ ns: Namespace) {
   // Under Venus the CPU copies each frame for the window; a device that shares its images (Mali) must never.
   if gpu.gpu.backend.utf8.elementsEqual("mali".utf8) {
     check(counts.copied == 0, "the CPU copied no frame for the window (\(counts.copied))")
+    let after = imagesTaken(ns)
+    let imported = after.imported - before.imported, uploaded = after.uploaded - before.uploaded
+    // (What is uploaded is the windows' frames, and other windows' images, never one of these.)
+    check(imported > 0 && uploaded < imported, "Radharc sampled the window's frames where they lie (\(imported) presents imported, \(uploaded) uploaded meanwhile)")
   } else {
     check(counts.copied == counts.presented + counts.dropped, "the CPU copied each frame for the window (\(counts.copied))")
   }
+  sayMappings(ns, "with Loinnir's window")
   loop.closeWindow(win)
 }

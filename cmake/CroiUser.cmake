@@ -332,7 +332,10 @@ function(croi_user_program output)
             ${_objects} ${_sys_libs} ${_whole} ${_runtime} ${CROI_USER_LIBC} ${_whole_end} ${_dynamic_inputs} ${U_LIBS} ${_unicode}
             -o ${output}
     COMMAND ${CMAKE_COMMAND} -DIMAGE=${output} -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoPlaceholder.cmake
-    DEPENDS ${U_SOURCES} ${U_SWIFT} ${_sys_libs} ${_runtime} ${CROI_USER_LIBC} ${_ipc_depends} ${U_NEEDS} ${_note_depends} ${PROJECT_SOURCE_DIR}/cmake/CheckNoPlaceholder.cmake
+    COMMAND ${CMAKE_COMMAND} -DNM=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-nm -DOBJDUMP=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-objdump
+            -DIMAGE=${output} -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoEndlessDestroy.cmake
+    DEPENDS ${U_SOURCES} ${U_SWIFT} ${_sys_libs} ${_runtime} ${CROI_USER_LIBC} ${_ipc_depends} ${U_NEEDS} ${_note_depends}
+            ${PROJECT_SOURCE_DIR}/cmake/CheckNoPlaceholder.cmake ${PROJECT_SOURCE_DIR}/cmake/CheckNoEndlessDestroy.cmake
             ${PROJECT_SOURCE_DIR}/user/include/module.modulemap
     COMMENT "Building user program ${_name}")
 endfunction()
@@ -409,7 +412,10 @@ function(croi_user_library output)
     COMMAND ${CMAKE_LINKER} -shared -soname=${_name}.so -zseparate-loadable-segments -zmax-page-size=4096
             -znoexecstack -ztext --gc-sections --build-id=sha1 --exclude-libs=ALL ${_objects} ${_sys_archives} ${U_NEEDS} -o ${output}
     COMMAND ${CMAKE_COMMAND} -DIMAGE=${output} -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoPlaceholder.cmake
-    DEPENDS ${U_SOURCES} ${U_SWIFT} ${_sys_depends} ${U_NEEDS} ${_note_depends} ${PROJECT_SOURCE_DIR}/cmake/CheckNoPlaceholder.cmake
+    COMMAND ${CMAKE_COMMAND} -DNM=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-nm -DOBJDUMP=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-objdump
+            -DIMAGE=${output} -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoEndlessDestroy.cmake
+    DEPENDS ${U_SOURCES} ${U_SWIFT} ${_sys_depends} ${U_NEEDS} ${_note_depends}
+            ${PROJECT_SOURCE_DIR}/cmake/CheckNoPlaceholder.cmake ${PROJECT_SOURCE_DIR}/cmake/CheckNoEndlessDestroy.cmake
             ${PROJECT_SOURCE_DIR}/user/include/module.modulemap
     COMMENT "Building user library ${_name}")
 endfunction()

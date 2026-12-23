@@ -1,5 +1,6 @@
 import Ring
 import ModelCheckContext
+import Synchronization
 
 /// The model checker (D43, D166; RingCheck's and the DMA lifetimes check's):
 /// an exhaustive interleaving model checker that runs the
@@ -78,12 +79,19 @@ public final class Checker {
 
     /// Runs every order of `model`'s operations.
     public static func check(_ model: Model) -> Result {
-        let checker = Checker(model)
-        current = checker
-        defer { current = nil }
-        return checker.explore()
+        // One at a time in a process: the running checker is a global, and the suites of several test targets may share one.
+        nonisolated(unsafe) let model = model
+        nonisolated(unsafe) var result: Result!
+        oneAtATime.withLock { _ in
+            let checker = Checker(model)
+            current = checker
+            result = checker.explore()
+            current = nil
+        }
+        return result
     }
 
+    static let oneAtATime = Mutex(())
     nonisolated(unsafe) static var current: Checker?
 
     enum Op {

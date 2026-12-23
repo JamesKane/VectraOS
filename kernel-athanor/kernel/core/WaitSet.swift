@@ -237,7 +237,7 @@ enum WaitSets {
         return .blocked
     }
 
-    /// Copies the staged events out. A fault puts every bit back, so nothing is lost; a delivered DEAD registration is freed.
+    /// Copies the staged events out. A fault puts every bit back, so nothing is lost; a registration whose DEAD was delivered is freed.
     private static func deliver(set s: UInt64, events n: UInt64, buffer: UInt64, me: UInt64) -> IpcOutcome {
         let staged = Thread.messageAddress(me)
         let ok = UserMemory.write(Thread.domain(me), buffer, words: n * 4, from: staged)
@@ -245,7 +245,7 @@ enum WaitSets {
         var k: UInt64 = 0
         while k < n {
             let i = Crucible.readWord(Thread.slotWord(me, k)), r = reg(s, i)
-            let dead = Crucible.readWord(r) & fDead != 0
+            let dead = Crucible.readWord(staged + k * 32 + 16) >> 32 != 0                 // what this event told: a source that has ended since is queued to be told of
             if !ok {
                 Crucible.writeWord(r + 40, Crucible.readWord(r + 40) | Crucible.readWord(staged + k * 32 + 8))
                 if Crucible.readWord(r) & fQueued == 0 { linkFirst(s, i) }

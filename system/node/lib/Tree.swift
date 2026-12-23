@@ -136,7 +136,7 @@ final class Remote: @unchecked Sendable {
   }
 
   /// `body` on the dispatcher's thread, once the other service is gone: the watch's id.
-#if hasFeature(Embedded)
+#if hasFeature(Embedded) || VECTRAOS
   func watchEnd(on dispatcher: IPCDispatcher, _ body: @escaping () -> Bool) throws(Status) -> UInt64 {
     try client.connection.attach()
     return try dispatcher.watch(observing: client.connection.signal.raw, signals: IPCSession.ended) { _ in body() }
@@ -227,7 +227,7 @@ final class Remote: @unchecked Sendable {
     growable = false
   }
 
-#if hasFeature(Embedded)
+#if hasFeature(Embedded) || VECTRAOS
   /// A window over a device's pages: mapped by its clients only.
   init(window: consuming Handle, size: UInt64) {
     vmo = window
@@ -242,7 +242,7 @@ final class Remote: @unchecked Sendable {
   }
 #endif
 
-#if hasFeature(Embedded)
+#if hasFeature(Embedded) || VECTRAOS
   /// Bytes that are mapped here for good, read where they are. The kernel has
   /// no memory over a part of another's, so what a client is given is a
   /// copy, made for the first that asks and kept; with `runs`, one that
@@ -386,7 +386,7 @@ final class Remote: @unchecked Sendable {
   func share(executable: Bool) throws(NodeError) -> NodeIPC.Memory {
     guard !executable || self.executable || runs else { throw .denied }
     do throws(Status) {
-#if hasFeature(Embedded)
+#if hasFeature(Embedded) || VECTRAOS
       if isPart { return NodeIPC.Memory(vmo: try shareCopy(executable: executable), size: size) }
       if isWindow { return NodeIPC.Memory(vmo: try vmo.duplicate(Rights.mapRead | Rights.mapWrite | Rights.inspect | Rights.grant), size: size) }
 #endif
@@ -580,7 +580,7 @@ public final class NodeTree: @unchecked Sendable {
     place(path, .memory(Backing(vmo, size: size, executable: executable)))
   }
 
-#if hasFeature(Embedded)
+#if hasFeature(Embedded) || VECTRAOS
   /// A device's pages, `window` over them, as memory its clients map to read
   /// and write (the boot framebuffer). It has no bytes to read or write here.
   @discardableResult
@@ -797,7 +797,7 @@ public final class NodeTree: @unchecked Sendable {
   /// Serves Node on `channel`, at the root.
   public func serve(_ channel: consuming Handle) throws(Status) { try serve(channel, at: root) }
 
-#if hasFeature(Embedded)
+#if hasFeature(Embedded) || VECTRAOS
   /// Serves Node on `channel` (a service's endpoint, or a pair's serving
   /// end), at `node`: each session attached to it has a server of its own.
   public func serve(_ channel: consuming Handle, at node: TreeNode) throws(Status) {
@@ -844,7 +844,7 @@ public final class NodeTree: @unchecked Sendable {
   func server(at node: TreeNode, _ state: SessionState, channel: consuming Handle? = nil) -> NodeIPC.NodeServer<Session> {
     locked { sessions += 1 }
     let impl = Session(tree: self, node: node, state: state, end: SessionEnd(self, state))
-#if hasFeature(Embedded)
+#if hasFeature(Embedded) || VECTRAOS
     var server = NodeIPC.NodeServer(impl: impl)
 #else
     var server = NodeIPC.NodeServer(channel: channel!, impl: impl)

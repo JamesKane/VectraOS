@@ -55,7 +55,6 @@ add_custom_command(OUTPUT ${ATHANOR_BOOTFS}
   DEPENDS vx ${VX} ${ATHANOR_ELF} ${ATHANOR_USER_ELFS} ${_athanor_manifests}
   COMMENT "Making the Athanor test bootfs")
 set(ATHANOR_CMDLINE "athanor.test=handoff athanor.answer=42")
-string(LENGTH "${ATHANOR_CMDLINE}" ATHANOR_CMDLINE_BYTES)
 file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/athanor-cmdline CONTENT "${ATHANOR_CMDLINE}\n")
 set(ATHANOR_ESP ${CMAKE_BINARY_DIR}/esp-athanor)
 add_custom_target(athanor-esp ALL
@@ -125,6 +124,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/programs.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/names.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/audio.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/gpu.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/tier1.cmake)
 set(ATHANOR_DESKTOP_KERNEL ${ATHANOR_ELF})
 include(${CMAKE_CURRENT_LIST_DIR}/desktop-tests.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/run.cmake)
@@ -231,7 +231,7 @@ if(ATHANOR_QEMU)
                    "all:^athanor: userboot: threads ran on [0-9]+ of [0-9]+ cores$"
                    "^athanor: 4 cores online$"
                    "^athanor: threads on 4 cores: 12 of 12 checks passed, 0 frames leaked$"
-                   "^athanor: cmdline ${ATHANOR_CMDLINE_BYTES} bytes: \"${ATHANOR_CMDLINE}\"$"
+                   "^athanor: cmdline [0-9]+ bytes: \"(athanor.watchdog=[0-9]+ )?${ATHANOR_CMDLINE}\"$"
                    "^athanor: amd64 slice 1 done$"
                    "^athanor: call statuses: [0-9]+ calls returned$"
                    "^athanor: launcher: boot [0-9]+ of the volume: crash records go to /data/crash, [0-9]+ from earlier boots$"
@@ -285,11 +285,20 @@ if(ATHANOR_QEMU)
   set_tests_properties(athanor-uefi-boot-panic athanor-uefi-boot-router athanor-uefi-boot-notes athanor-uefi-boot-warm athanor-uefi-boot-warm-link athanor-uefi-boot-trace athanor-uefi-boot-stuck athanor-uefi-boot-panic-record PROPERTIES ENVIRONMENT ATHANOR_ARCH=amd64)
   set_tests_properties(athanor-uefi-boot-install-slots PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=300")
   set_tests_properties(athanor-uefi-boot PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=60;ATHANOR_VX=${VX};ATHANOR_LINK_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/link-fixture;ATHANOR_LINK_CMD=echo athanor-cpu-hi\\; cat /mnt/term/root/hello.txt\\; cat /svc/launcher/crash;ATHANOR_LINK_EXPECT=from-the-terminal;ATHANOR_LINK_ALSO=program=crasher;ATHANOR_LINK_INPUT=echo athanor-interactive-ok;ATHANOR_LINK_EXPECT2=athanor-interactive-ok")
-  # The controls (a check that cannot pass must fail: wrong counts, a file that is not the bootfs, a platform the boot did not take) are replayed against
-  # this boot's console log, one boot for all of them (tools/check-controls.sh).
-  set_property(TEST athanor-uefi-boot APPEND PROPERTY ENVIRONMENT "ATHANOR_CONTROLS=${ATHANOR_ELF}")
   # What each call returned this boot, held against the table of what it can return (tools/check-call-statuses.sh).
   set_property(TEST athanor-uefi-boot APPEND PROPERTY ENVIRONMENT "ATHANOR_CALL_STATUSES=${CMAKE_CURRENT_SOURCE_DIR}/kernel/tests/call-statuses.txt")
+  # The controls (a check that cannot pass must fail: wrong counts, a file that is not the bootfs, a platform the boot did not take) are replayed against
+  # the console log that boot keeps, one boot for all of them (tools/check-controls.sh): a test of their own, after it.
+  set(_boot_log ${CMAKE_BINARY_DIR}/athanor-uefi-boot.console.log)
+  get_test_property(athanor-uefi-boot ENVIRONMENT _boot_environment)
+  add_test(NAME athanor-uefi-boot-controls
+           COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-controls.sh ${_boot_log} ${ATHANOR_ELF} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
+  set_tests_properties(athanor-uefi-boot-controls PROPERTIES ENVIRONMENT "${_boot_environment}" FIXTURES_REQUIRED athanor-boot-log)
+  # And the control that needs a boot of its own.
+  add_test(NAME athanor-uefi-boot-cores COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-cores.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
+  set_tests_properties(athanor-uefi-boot-cores PROPERTIES ENVIRONMENT "${_boot_environment}")
+  set_property(TEST athanor-uefi-boot APPEND PROPERTY ENVIRONMENT "ATHANOR_KEEP_LOG=${_boot_log};ATHANOR_KEEP_BUILD=${_boot_log}.build")
+  set_tests_properties(athanor-uefi-boot PROPERTIES FIXTURES_SETUP athanor-boot-log)
   # The second boot of the persist check reads the first boot's crash records over the cpu link.
   set_property(TEST athanor-uefi-boot-persist APPEND PROPERTY ENVIRONMENT "ATHANOR_VX=${VX}")
   # Longest first when ctest has no timings of its own (a new tree): these set a run's length when they start last.

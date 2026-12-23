@@ -18,7 +18,7 @@ athanor_variant(venus ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_VENUS_ENTRIES}" ${_prog
 # Radharc's GPU renderer (radharc(4)) in an image of its own: Radharc composing on the GPU with a window of Loinnir's on it, then scenes in each
 # shipped theme composed offscreen and compared with the CPU renderer's; UIGPU's display lists too. `check-venus.sh ... compose-test` runs it.
 croi_user_program(${_programs}/compose-test PIE SYS IPC UNMARKED MODULES VulkanDriversNative SWIFT ${_repo}/services/radharc/tests/gpu/Main.swift
-  ${_repo}/services/radharc/tests/gpu/LoinnirPresent.swift ${_repo}/services/radharc/tests/gpu/ImportedWindow.swift
+  ${_repo}/services/radharc/tests/gpu/LoinnirPresent.swift ${_repo}/services/radharc/tests/gpu/ImportedWindow.swift ${_repo}/services/radharc/tests/gpu/Mappings.swift
   ${_repo}/ui/gpu/tests/native/UIGPUCheck.swift ${_repo}/user/test/native/Check.swift ${_repo}/user/test/report/Report.swift
   INCLUDES ${_repo}/graphics/vulkan/c/include ${_repo}/graphics/venus/c/include)
 set(ATHANOR_COMPOSE_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
@@ -29,7 +29,8 @@ athanor_variant(compose ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_COMPOSE_ENTRIES}" ${_
 if(ATHANOR_QEMU)
   add_test(NAME athanor-uefi-boot-compose
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_COMPOSE_ESP} ${CROI_EDK2_DIR} 4
-                   "^radharc: composing on the CPU: no GPU that renders$" "^compose-test: no GPU that renders: nothing judged$")
+                   "^radharc: composing on the CPU: no GPU that renders$" "^compose-test: radharc with the second eight: mappings [0-9]+ windows [0-9]+ images 1[6-9]$"
+                   "^compose-test: no GPU that renders: nothing more judged$")
   set_tests_properties(athanor-uefi-boot-compose PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=180;ATHANOR_GPU=2d")
 endif()
 
@@ -51,7 +52,62 @@ if(CROI_ARCH STREQUAL "arm64")
        etc/manifests/base-test.manifest=${_manifests}/gpuprobe)
   athanor_variant(gpuprobe ${ATHANOR_KERNEL_IMAGE} "${_gpuprobe_entries}" ${_mali_index} ${_programs}/mali ${_programs}/gpuprobe ${_programs}/net
                   ${_programs}/nettest ${_manifests}/gpuprobe)
+  # The gpufirmware variant: the same with the GPU's firmware, which the driver boots; three jobs, the firmware halted, and only then a reboot
+  # (user/test/swift/GPUFirmware.swift). The firmware is the package's (firmware/packages/mali-csf.pkg) from .cache/firmware (`vx firmware fetch`):
+  # without it the image is made all the same, and its driver says there is none.
+  set(_board_gpu ${_repo}/user/test/swift/BoardGPU.swift ${_repo}/drivers/gpu/mali/lib/Farewell.swift)
+  croi_user_program(${_programs}/gpufirmware PIE SYS IPC SWIFT ${_repo}/user/test/swift/GPUFirmware.swift ${_board_gpu})
+  set(_gpufirmware_entries ${ATHANOR_REBOOT_ENTRIES})
+  list(FILTER _gpufirmware_entries EXCLUDE REGEX "^etc/(drivers|manifests/base-test[.]manifest)=")
+  list(APPEND _gpufirmware_entries etc/drivers=${_mali_index} bin/mali=${_programs}/mali bin/gpufirmware=${_programs}/gpufirmware
+       etc/manifests/base-test.manifest=${_manifests}/gpufirmware)
+  file(STRINGS ${_repo}/firmware/packages/mali-csf.pkg _line REGEX "^file ")
+  string(REPLACE " " ";" _words "${_line}")
+  list(GET _words 1 _path)
+  list(GET _words 2 _sha)
+  set(_blob ${_repo}/.cache/firmware/${_path})
+  if(EXISTS ${_blob})
+    file(SHA256 ${_blob} _actual)
+    if(NOT _actual STREQUAL _sha)
+      message(FATAL_ERROR "firmware ${_blob}: SHA-256 ${_actual}, its package says ${_sha}")
+    endif()
+    set(_blob_entry lib/firmware/${_path}=${_blob})
+    list(APPEND _gpufirmware_entries ${_blob_entry})
+  else()
+    message(STATUS "firmware ${_path}: not cached (vx firmware fetch), left out of the boards' GPU images")
+    set(_blob)
+    set(_blob_entry)
+  endif()
+  athanor_variant(gpufirmware ${ATHANOR_KERNEL_IMAGE} "${_gpufirmware_entries}" ${_mali_index} ${_programs}/mali ${_programs}/gpufirmware
+                  ${_programs}/net ${_programs}/nettest ${_manifests}/gpufirmware ${_blob})
+  # The gpuloinnir variant: devmgr and its drivers, the Mali's firmware and loinnir-test, which gpuapp has the launcher start; the firmware is
+  # halted once it has ended, and only then the machine reboots (user/test/swift/GPUApp.swift). It has no fs, so nothing is written.
+  croi_user_program(${_programs}/gpuapp PIE SYS IPC SWIFT ${_repo}/user/test/swift/GPUApp.swift ${_board_gpu})
+  set(_gpuloinnir_entries ${ATHANOR_DRIVER_ENTRIES})
+  list(FILTER _gpuloinnir_entries EXCLUDE REGEX "^etc/drivers=|devicetest")
+  list(APPEND _gpuloinnir_entries etc/drivers=${_mali_index} bin/mali=${_programs}/mali bin/gpuapp=${_programs}/gpuapp bin/loinnir-test=${_programs}/loinnir-test
+       etc/manifests/base-test.manifest=${_manifests}/gpuapp-loinnir etc/manifests/loinnir-test.manifest=${_manifests}/loinnir-test-board ${_blob_entry})
+  athanor_variant(gpuloinnir ${ATHANOR_KERNEL_IMAGE} "${_gpuloinnir_entries}" ${_mali_index} ${_programs}/mali ${_programs}/gpuapp ${_programs}/loinnir-test
+                  ${_manifests}/gpuapp-loinnir ${_manifests}/loinnir-test-board ${_blob})
+  # The gpucompose variant: the compose image's desktop with the Mali and its firmware, Radharc composing on it onto the board's framebuffer.
+  set(_gpucompose_entries ${ATHANOR_COMPOSE_ENTRIES})
+  list(FILTER _gpucompose_entries EXCLUDE REGEX "^etc/(drivers|manifests/compose-test[.]manifest)=")
+  list(APPEND _gpucompose_entries etc/drivers=${_mali_index} bin/mali=${_programs}/mali bin/gpuapp=${_programs}/gpuapp
+       etc/manifests/base-test.manifest=${_manifests}/gpuapp-compose etc/manifests/compose-test.manifest=${_manifests}/compose-test-board ${_blob_entry})
+  athanor_variant(gpucompose ${ATHANOR_KERNEL_IMAGE} "${_gpucompose_entries}" ${_mali_index} ${_programs}/mali ${_programs}/gpuapp ${_programs}/compose-test
+                  ${_manifests}/gpuapp-compose ${_manifests}/compose-test-board ${_blob})
   if(ATHANOR_QEMU)
+    add_test(NAME athanor-uefi-boot-gpufirmware
+             COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_GPUFIRMWARE_ESP} ${CROI_EDK2_DIR} 4 "^gpufirmware: no Mali GPU$")
+    set_tests_properties(athanor-uefi-boot-gpufirmware PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=120")
+    add_test(NAME athanor-uefi-boot-gpuloinnir
+             COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_GPULOINNIR_ESP} ${CROI_EDK2_DIR} 4 "^gpuapp: no Mali GPU$" "^gpuapp: loinnir-test is started$"
+                     "^gpuapp: loinnir-test: exited 1 ")
+    set_tests_properties(athanor-uefi-boot-gpuloinnir PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=120")
+    add_test(NAME athanor-uefi-boot-gpucompose
+             COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_GPUCOMPOSE_ESP} ${CROI_EDK2_DIR} 4 "^gpuapp: no Mali GPU$" "^gpuapp: compose-test is started$"
+                     "^compose-test: no GPU that renders: nothing more judged$" "^gpuapp: compose-test: exited 1 ")
+    set_tests_properties(athanor-uefi-boot-gpucompose PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=180;ATHANOR_GPU=2d")
     add_test(NAME athanor-uefi-boot-gpuprobe
              COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_GPUPROBE_ESP} ${CROI_EDK2_DIR} 4 "^gpuprobe: no Mali GPU$")
     set_tests_properties(athanor-uefi-boot-gpuprobe PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=120")

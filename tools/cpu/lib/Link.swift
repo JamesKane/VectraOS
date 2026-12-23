@@ -19,12 +19,15 @@ public struct Link: Sendable {
   public let read: @Sendable (Int) -> [UInt8]
   public let write: @Sendable ([UInt8]) throws(TerminalError) -> Void
   public let close: @Sendable () -> Void
+  /// Why its bytes ended, if it wasn't by a hangup: `read` gives empty either way.
+  public let broken: @Sendable () -> String?
 
   public init(read: @escaping @Sendable (Int) -> [UInt8], write: @escaping @Sendable ([UInt8]) throws(TerminalError) -> Void,
-              close: @escaping @Sendable () -> Void) {
+              close: @escaping @Sendable () -> Void, broken: @escaping @Sendable () -> String? = { nil }) {
     self.read = read
     self.write = write
     self.close = close
+    self.broken = broken
   }
 
   /// Dials `host` (a name or address) at `port`. With a `timeout`, in
@@ -84,13 +87,14 @@ public struct Link: Sendable {
   /// A connected socket's link; closing shuts it down both ways, which
   /// ends a read waiting on it, then closes it once.
   static func descriptor(_ fd: Int32) -> Link {
-    let closed = Once()
+    let closed = Once(), broke = Broken()
     return Link(
       read: { max in
         var buffer = [UInt8](repeating: 0, count: max)
         while true {
           let n = buffer.withUnsafeMutableBytes { HostSystem.read(fd, $0.baseAddress, max) }
           if n < 0, errno == EINTR { continue }
+          if n < 0 { broke.say(String(cString: strerror(errno))) }
           return n > 0 ? Array(buffer[0..<n]) : []
         }
       },
@@ -107,8 +111,17 @@ public struct Link: Sendable {
         guard closed.first() else { return }
         shutdown(fd, Int32(SHUT_RDWR))
         HostSystem.close(fd)
-      })
+      }, broken: { broke.why })
   }
+}
+
+/// Why a socket's bytes ended, the first time that is said.
+final class Broken: @unchecked Sendable {
+  let lock = Lock()
+  var said: String?
+
+  func say(_ why: String) { lock.withLock { if said == nil { said = why } } }
+  var why: String? { lock.withLock { said } }
 }
 
 /// True the first time it is asked.

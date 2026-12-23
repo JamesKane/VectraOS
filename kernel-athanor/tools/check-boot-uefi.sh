@@ -9,7 +9,7 @@
 # Exits 0 when they all do. A control with a pattern that cannot appear must exit non-zero.
 # QEMU is waited for as the script ends, so a boot that follows on the same disk (check-persist.sh) finds the disk's lock released.
 # ATHANOR_REPLAY=LOG: judge a console log a boot kept, with no boot (what a control needs: check-controls.sh). ATHANOR_KEEP_LOG=FILE keeps this boot's log
-# there; ATHANOR_KEEP_LINK=FILE its first cpu session's output; ATHANOR_RUN=DIR: no test but a machine for a person (run.sh): this process becomes QEMU, its files in DIR. ATHANOR_LOG=FILE has the console written to it from the start, for a script that answers the guest. ATHANOR_CONTROLS=KERNEL-ELF: when the patterns all appeared, the controls are replayed against this boot's log (check-controls.sh).
+# there; ATHANOR_KEEP_LINK=FILE its first cpu session's output; ATHANOR_RUN=DIR: no test but a machine for a person (run.sh): this process becomes QEMU, its files in DIR. ATHANOR_LOG=FILE has the console written to it from the start, for a script that answers the guest. ATHANOR_KEEP_BUILD=FILE: when the boot passed, the sum of its kernel and bootfs is written there, beside the log kept.
 set -uo pipefail
 bootfs=""; rsdp=""
 while [ "${1:-}" = "--bootfs" ] || [ "${1:-}" = "--rsdp" ]; do
@@ -28,12 +28,22 @@ trap '[ -z "${ATHANOR_KEEP_LOG:-}" ] || cp "$log" "$ATHANOR_KEEP_LOG" 2>/dev/nul
 if [ -n "${ATHANOR_RUN:-}" ]; then trap - EXIT; rm -rf "$work"; work="$ATHANOR_RUN"; log="$work/console.log"; fi
 if [ -n "$replay" ]; then cp "$replay" "$log"; else
 : >"$log"
+[ -z "${ATHANOR_KEEP_BUILD:-}" ] || rm -f "$ATHANOR_KEEP_BUILD" "$ATHANOR_KEEP_LOG"
 data="${ATHANOR_DISK:-$work/data.img}"
 [ -e "$data" ] || truncate -s 16M "$data"
 # ATHANOR_BOOT_IMAGE: a raw disk image the firmware boots from, in place of the ESP directory (the installer writes back to its stick);
 # ATHANOR_BOOT_ADDR and ATHANOR_DISK_ADDR fix the PCI slots of the boot and data disks (a boot entry holds its disk's slot); ATHANOR_NO_DATA drops
 # the data disk.
-espdrive="if=none,format=raw,file=fat:rw:$esp,id=esp"; [ -z "${ATHANOR_BOOT_IMAGE:-}" ] || espdrive="if=none,format=raw,file=$ATHANOR_BOOT_IMAGE,id=esp"
+# A boot that fails should say what each thread waits on: the ESP is a copy, its command line with `athanor.watchdog=` the limit (watchdog(7)). The
+# kernel counts from its first program's start, so its report comes after the limit here, and never in a boot that is only slow; a boot that fails is
+# given the time for it (stuckreport below). Not for a command line that has the word, nor a boot from a disk image.
+espdir="$esp"
+if [ -z "${ATHANOR_BOOT_IMAGE:-}${ATHANOR_RUN:-}" ] && ! grep -q 'athanor\.watchdog=' "$esp/croi/cmdline"; then
+  espdir="$work/esp-stuck"
+  cp -Rc "$esp" "$espdir" 2>/dev/null || { rm -rf "$espdir"; cp -R "$esp" "$espdir"; }                      # -c: macOS's clones, no bytes copied
+  printf 'athanor.watchdog=%s %s\n' "$limit" "$(tr -d '\n' <"$esp/croi/cmdline")" >"$espdir/croi/cmdline"
+fi
+espdrive="if=none,format=raw,file=fat:rw:$espdir,id=esp"; [ -z "${ATHANOR_BOOT_IMAGE:-}" ] || espdrive="if=none,format=raw,file=$ATHANOR_BOOT_IMAGE,id=esp"
 # The virtio disks are modern and take the addresses of the IOMMU (the driver refuses one that does not: virtio-blk(3)).
 modern=disable-legacy=on,iommu_platform=on
 espdev="virtio-blk-pci,$modern,drive=esp${ATHANOR_BOOT_ADDR:+,addr=$ATHANOR_BOOT_ADDR}"
@@ -280,7 +290,9 @@ all_found() {
     [ "$(tr -d '\r' <"$log" | grep -Ec -- "$p")" -ge "$n" ] || return 1
   done
 }
+begun=0; began=""                                   # the kernel's first program: how many times it has started, and when it last did
 while in_time; do
+  n=$(tr -d '\r' <"$log" | grep -ac '^athanor: userboot: athanor/userboot is '); [ "$n" = "$begun" ] || { begun="$n"; began="$SECONDS"; }
   if all_found "$@"; then
     if [ -n "$rsdp" ]; then
       l=$(tr -d '\r' <"$log" | sed -n 's/^acpi: RSDP 0x\([0-9a-f]*\),.*/\1/p' | head -1)
@@ -313,9 +325,8 @@ while in_time; do
     if [ -n "${ATHANOR_CALL_STATUSES:-}" ]; then
       "$here/check-call-statuses.sh" "$log" "$ATHANOR_CALL_STATUSES" "$here/../kernel/include/athanor/abi.h" || exit 1
     fi
-    if [ -n "${ATHANOR_CONTROLS:-}" ] && [ -z "$replay" ]; then
-      cp "$log" "$work/kept.log"; "$here/check-controls.sh" "$work/kept.log" "$ATHANOR_CONTROLS" "$esp" "$edk2" "$cores" || exit 1
-    fi
+    # Which build the log kept is of, for who judges it later (check-controls.sh).
+    [ -z "${ATHANOR_KEEP_BUILD:-}" ] || cat "$esp/croi/kernel.elf" "$esp/croi/bootfs.img" | cksum >"$ATHANOR_KEEP_BUILD"
     echo "ok: $*"; exit 0
   fi
   kill -0 "$qpid" 2>/dev/null || break
@@ -371,6 +382,14 @@ cpudump() {
     echo "  $c $pc $lr $rest$where"
   done <"$work/cpus.txt"
 }
-[ -n "$replay" ] || cpudump | tee "$work/cpus.out"
+# The kernel's stuck report, due the limit's time after its first program started: waited for, but no longer than a quarter of the limit more.
+stuckreport() {
+  [ -n "$began" ] && grep -q 'athanor\.watchdog=' "$espdir/croi/cmdline" && kill -0 "$qpid" 2>/dev/null || return
+  local end=$((began + limit + 3)) most=$((deadline + (limit > 40 ? limit / 4 : 10))) head='^athanor: stuck: the system has not ended'
+  [ "$end" -le "$most" ] || { echo "stuck report: not waited for: the kernel had run for $((SECONDS - began))s of its ${limit}s"; return; }
+  while [ "$SECONDS" -lt "$end" ] && kill -0 "$qpid" 2>/dev/null && ! grep -aq "$head" "$log"; do sleep 0.5; done
+  grep -aq "$head" "$log" && sleep 1 && echo "stuck report: in the console log, $(grep -ac '^athanor: stuck: thread ' "$log") threads" || echo "stuck report: none came"
+}
+[ -n "$replay" ] || { cpudump | tee "$work/cpus.out"; stuckreport; }
 [ -n "$replay" ] || { kept="$PWD/athanor-failed-$$.console.log"; cp "$log" "$kept" 2>/dev/null && cat "$work/cpus.out" >>"$kept" 2>/dev/null; echo "console log kept: $kept"; }
 echo "console tail:"; tr -d '\r' <"$log" | tail -"${ATHANOR_TAIL:-12}"; exit 1

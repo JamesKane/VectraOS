@@ -979,7 +979,6 @@ kernel-athanor/lib/memory/src/Sizing.swift	athanor	6209e01	lib/memory/src/Sizing
 kernel-athanor/lib/object/src/Pins.swift	athanor	b74242f	lib/object/src/Pins.swift
 kernel-athanor/lib/object/src/World.swift	athanor	b74242f	lib/object/src/World.swift
 kernel-athanor/lib/ring/src/Memory.swift	athanor	6209e01	lib/ring/src/Memory.swift
-kernel-athanor/lib/ring/src/Ring.swift	athanor	6209e01	lib/ring/src/Ring.swift
 kernel-athanor/lib/stream/src/Quarantine.swift	athanor	6209e01	lib/stream/src/Quarantine.swift
 kernel-athanor/lib/supply/src/Supply.swift	athanor	6209e01	lib/supply/src/Supply.swift
 kernel-athanor/tools/build-kernel.sh	athanor	6209e01	tools/build-kernel.sh

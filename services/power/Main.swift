@@ -97,9 +97,9 @@ func answeredAll(_ status: String) -> Bool {
 }
 
 /// Writes one line to scmi's ctl (the SCMI agent's tree, devmgr's /dev/scmi):
-/// whether the agent took it.
-func writeSCMI(_ ns: Namespace, _ line: String) -> Bool {
-  guard var ctl = try? ns.open("/dev/scmi/ctl") else { return false }
+/// whether the agent took it, nil if there is no agent to ask now.
+func writeSCMI(_ ns: Namespace, _ line: String) -> Bool? {
+  guard var ctl = try? ns.open("/dev/scmi/ctl") else { return nil }
   return (try? ctl.writeText(line + "\n")) != nil
 }
 
@@ -210,13 +210,16 @@ func powerOff(_ ns: Namespace) -> Never {
       }
       return true
     }
+    // The registers the agent refused, which are asked for once.
+    var givenUp: [UInt64] = []
     func apply(_ step: Int) {
       var refused = 0
       for t in targets {
-        guard let line = t.control.cppcCommand(step, of: Policy.steps), writeSCMI(ns, line) else {
+        guard !givenUp.contains(t.address), let line = t.control.cppcCommand(step, of: Policy.steps), let taken = writeSCMI(ns, line) else {
           refused += 1
           continue
         }
+        if !taken { refused += 1; givenUp.append(t.address) }
       }
       report.lock.withLock { report.cppcRefused = refused }
       if refused < targets.count { describe(step) }

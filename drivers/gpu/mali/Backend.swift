@@ -542,6 +542,8 @@ final class MaliCore: @unchecked Sendable {
   /// the firmware's sections loaded again, the MCU started, the interface
   /// configured, and the slots all free. False if it did not come back.
   func reset(cause: String) -> Bool {
+    // Stopped for good: nothing starts the firmware again.
+    if stopped { return true }
     resets += 1
     window.store32(GPUControlRegister.irqMask, 0)
     window.store32(GPUControlRegister.jobIrqMask, 0)
@@ -565,6 +567,7 @@ final class MaliCore: @unchecked Sendable {
     let transCfg = GPUAddressSpace.transCfg(vaBits: info.vaBits, coherent: coherent)
     do throws(ControlFailure) {
       try control.programAddressSpace(slot: 0, root: mcu.tables.root, memAttr: memAttr, transCfg: transCfg)
+      if stopped { return true }
       try control.startMCU()
     } catch {
       note("reset: \(error.step): \(error.why); " + control.diagnostics())

@@ -79,6 +79,7 @@ cpu(8), vx-build(1), vx-remote(1), factotum(4), ip(4), dial(2), rc(1), gate(2), 
 # DIAGNOSTICS
 
 `vx: cpu: the node hung up` when the node holds another key or refuses this terminal, which it doesn't answer; `vx: cpu: <host>!<port>: Connection refused` when nothing listens.
+`vx: cpu: the connection broke: <why>` when the session was cut short: what the node had yet to say is lost, and `rc` there gets `hangup`.
 It exits 0 when the node ends the session, 1 otherwise.
 
 # BUGS

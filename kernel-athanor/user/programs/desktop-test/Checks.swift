@@ -1051,10 +1051,15 @@ func restartChecks(_ ns: Namespace) {
     sleep(until: Clock.monotonic() + 50_000_000)
   }
   check(second != nil && second! == first! + 1, "the same mount reaches the restarted service: the next epoch")
-  // The launcher's own tree: its status names the service and how often it restarted, and `ctl kill` ends one, to be restarted again.
-  let status = ns.readText("/svc/launcher/status") ?? ""
-  check(holds(status, "flaky running restarts \((second ?? 1) - 1)\n") && holds(status, "windows running restarts 0\n"),
-        "the launcher's status lists each service, its state and its restarts")
+  // The launcher's own tree: its status names the service and how often it restarted, and `ctl kill` ends one, to be restarted again. The service
+  // answers before the launcher, which waits for that answer, calls it running.
+  var status = ""
+  let listed = until {
+    status = ns.readText("/svc/launcher/status") ?? ""
+    return holds(status, "flaky running restarts \((second ?? 1) - 1)\n") && holds(status, "windows running restarts 0\n")
+  }
+  if !listed { print("desktop-test: the launcher's status:\n\(status)") }
+  check(listed, "the launcher's status lists each service, its state and its restarts")
   check(ns.writeText("/svc/launcher/ctl", "kill flaky"), "ctl kills a service")
   var third: Int? = nil
   let again = Clock.monotonic() + 60_000_000_000

@@ -225,6 +225,11 @@ extension Registers {
 
 /// A Line waited for with a Wait_Set of its own. Each wait ends with one
 /// firing; a pin's interrupt stays masked from then until `ack`.
+///
+/// Make it once the device is quiet, or reset: the line is bound before the
+/// driver starts, so a pin that an earlier host left standing has fired by
+/// then. That is taken back here, and nothing is lost by it: a pin the device
+/// still holds fires again.
 public struct InterruptPort: ~Copyable {
   let line: Handle
   let set: Handle
@@ -234,6 +239,7 @@ public struct InterruptPort: ~Copyable {
   public init(_ interrupt: consuming Handle) throws(Status) {
     let set = try WaitSet.create()
     let bell = try Signal.create()
+    if try !Line.detail(interrupt).message { try Line.ack(interrupt) }
     try WaitSet.watch(set, interrupt, mask: 1, cookie: 1)
     try WaitSet.watch(set, bell, mask: 1, cookie: 2)
     line = interrupt

@@ -3,6 +3,9 @@ service namestest
 program namestest
 use 9gate
 use swarm
+use fs
+launcher
+mount /volume fs/volume create
 mount /net net/net
 mount /net cs/net after
 mount /net dns/net after

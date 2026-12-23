@@ -117,7 +117,7 @@ extension Namespace {
   }
 }
 
-#if hasFeature(Embedded)
+#if hasFeature(Embedded) || VECTRAOS
 extension StartupBuilder {
   /// Gives `child` a call handle to what `node` is on, at `path` in its
   /// namespace.

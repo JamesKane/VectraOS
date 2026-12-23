@@ -54,6 +54,7 @@ func importedWindowCheck(_ ns: Namespace) {
       continue
     }
     let vmo = Handle(raw: raw)
+    check((try? Memory.isUncached(vmo)) ?? false, "the window's \(w)x\(h) frame is memory no mapping caches")
     guard let mapping = try? Mapping(shared: vmo, length: UInt64(frame.bytes), writable: false) else {
       check(false, "the window's handle maps as Radharc maps a client's image")
       client.destroy(frame)

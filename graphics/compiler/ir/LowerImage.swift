@@ -4,8 +4,8 @@
 //
 // An image, a sampler or a sampled image is not a value in a register; the lowering follows it at compile time as an
 // `Opaque`: the (set, binding) of the UniformConstant variable it came from and the element index (an i32 value, zero
-// for a variable that is not an array). OpLoad of such a variable, OpAccessChain into an array of them, OpSampledImage
-// and OpImage only move the record; the access (OpImageSampleImplicitLod, OpImageSampleExplicitLod, OpImageFetch)
+// for a variable that is not an array). OpLoad of such a variable, OpAccessChain into an array of them, OpSampledImage,
+// OpImage and OpCopyObject (what nonuniformEXT of a sampled image is) only move the record; the access (OpImageSampleImplicitLod, OpImageSampleExplicitLod, OpImageFetch)
 // becomes four `tex` instructions, one a component of the texel, which the backend merges into one message.
 //
 // What is lowered is in LowerTexture.swift (the accesses and the queries of sampled images). What is refused, by name:

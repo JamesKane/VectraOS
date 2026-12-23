@@ -363,3 +363,13 @@ public final class CSFContext: @unchecked Sendable {
     }
   }
 }
+
+extension CSFClientError: CustomStringConvertible {
+  public var description: String {
+    switch self {
+    case .noDevice: "no GPU offers command streams"
+    case .failed(let code): code == 0 ? "the driver did not answer" : "the driver's error \(code)"
+    case .lost: "the context's group ended"
+    }
+  }
+}

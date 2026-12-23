@@ -155,7 +155,7 @@ public func floorThreadEntry(_ rec: UInt64) {
     let arg = load64(rec + 8), stack = load64(rec + 16), length = load64(rec + 24)
     free(UnsafeMutableRawPointer(bitPattern: UInt(rec)))
     fn(arg)
-    ath_thread_leave(floorDomain, stack, length)                         // the stack goes with the thread: a domain has room for 248 mappings
+    ath_thread_leave(floorDomain, stack, length)                         // the stack goes with the thread: a domain has room for 2048 mappings
     while true {}
 }
 

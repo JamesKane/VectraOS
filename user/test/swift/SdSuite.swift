@@ -28,7 +28,8 @@ enum SdSuite {
         refused(ns, "/dev/" + locked, "test")
         restarted(ns, "/dev/sdF1/test", virtio[1])
         if writes { restarted(ns, "/dev/" + scratch + "/scratch", nvme[0]) }
-        inFlight(ns, "/dev/sdF2/test", virtio[2])
+        // Over the disk that is slow, which `scratch`'s boot has no need of.
+        if !writes { inFlight(ns, "/dev/sdF2/test", virtio[2]) }
         refused(ns, "/dev/" + locked, "test")
         for s in virtio + nvme { check(has(status(ns, s), " failures 0\n"), "no request failed") }
         print("swift: sd passed")

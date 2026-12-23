@@ -83,11 +83,12 @@ firmware (`firmware/packages`) and the tests' board manifests, `loinnir-test-boa
 
 ## Tier 1 (the `*-vectraos` toolchain)
 
-Their recipes stay in the tree, but no Athanor file includes them yet.
+Their recipes stay in the tree. `kernel-athanor/tier1.cmake` includes them in a build that asks (`-DATHANOR_TIER1=ON`): the sysroot, libc++, the
+Swift runtime, the libraries gl-test needs, gl-test, swift-hello and swift-async are built and booted there. The rest hasn't been tried.
 
 | Program | Recipe | Test, manifest, machine |
 |---|---|---|
-| vulkan-test, vulkan-present, gl-test | `cmake/Tier1.cmake`: `croi_tier1_c` over `user/tier1/NAME.c` and the shared Vulkan and GLES libraries | `user/tier1/NAME.manifest`, on the board `NAME-board.manifest` |
+| vulkan-test, vulkan-present | `cmake/Tier1.cmake`: `croi_tier1_c` over `user/tier1/NAME.c` and the shared Vulkan and GLES libraries | `user/tier1/NAME.manifest`, on the board `NAME-board.manifest` |
 | kit-gpu-test | `cmake/Tier1.cmake`: `croi_tier1_dynamic` over `ui/kit/tests/native-gpu/Main.swift` REPORT and KitGPU | `ui/kit/tests/native-gpu/kit-gpu-test.manifest` |
 | peer-bench, hello-linked, hello-static | `cmake/Tier1.cmake`: `tools/peer-bench/rows.c`, `hello.c` | `tools/peer-bench/peer-bench.manifest`; its budgets, on the board |
 | glmark2-es2-vectraos | `cmake/Glmark2.cmake`, `ports/glmark2` | `ports/glmark2/glmark2.manifest` |
