@@ -40,11 +40,15 @@ func deskbarRows(_ ns: Namespace, _ word: StaticString) -> [DeskbarRow] {
   return out
 }
 
-/// A click on the menu's name, and its rows once it is open.
-func openDeskbarMenu(_ ns: Namespace, _ name: DeskbarRow, again: Bool) -> [DeskbarRow] {
+/// The popups of the window `id`, as Radharc lists them.
+func popups(_ ns: Namespace, of id: UInt32) -> [[Int]] { popupLines(ns).filter { $0.count == 5 && $0[0] == Int(id) } }
+
+/// A click on the menu's name, and its rows once it is open: in Deskbar's status, and in a popup that Radharc has. (Deskbar says its rows
+/// first, and a click where the menu isn't yet falls on what is beneath.)
+func openDeskbarMenu(_ ns: Namespace, _ name: DeskbarRow, of bar: UInt32, again: Bool) -> [DeskbarRow] {
   let (x, y) = name.centre
   appsCheck(clickAt(ns, x, y), again ? "the pointer clicks Deskbar's VectraOS again" : "the pointer clicks Deskbar's VectraOS")
-  appsCheck(until { !deskbarRows(ns, "item").isEmpty }, again ? "Deskbar: its menu opens again" : "Deskbar: its menu opens")
+  appsCheck(until { !deskbarRows(ns, "item").isEmpty && !popups(ns, of: bar).isEmpty }, again ? "Deskbar: its menu opens again" : "Deskbar: its menu opens")
   return deskbarRows(ns, "item")
 }
 
@@ -86,10 +90,10 @@ func deskbarChecks(_ ns: Namespace, _ windows: inout RadharcIPC.WindowsClient) {
   appsCheck(agree, "Deskbar: its status has the panel where Radharc lists it (\(numbers(said)) and \(numbers(listed)))")
 
   // The VectraOS menu, by a click on its name: a popup of the panel's, beside it at its left, outside the panel's window.
-  let items = openDeskbarMenu(ns, name, again: false)
-  let popups = popupLines(ns).filter { $0.count == 5 && $0[0] == Int(bar.id) }
-  appsCheck(popups.count >= 1, "Deskbar: the menu is in a popup of the panel's (\(popups.count))")
-  if let p = popups.first {
+  let items = openDeskbarMenu(ns, name, of: bar.id, again: false)
+  let shown = popups(ns, of: bar.id)
+  appsCheck(shown.count >= 1, "Deskbar: the menu is in a popup of the panel's (\(shown.count))")
+  if let p = shown.first {
     // (A popup has two pixels' room round its menu for an outline, so it reaches as far into the panel.)
     appsCheck(p[1] < panel.place[0] && p[1] + p[3] <= panel.place[0] + 4,
               "Deskbar: the popup is beside the panel at its left, outside its window (popup \(numbers(p)), panel \(numbers(panel.place)))")
@@ -117,11 +121,11 @@ func deskbarChecks(_ ns: Namespace, _ windows: inout RadharcIPC.WindowsClient) {
   if let row = items.first(where: { isLabel($0.label, "Drawer") }) {
     let (x, y) = row.centre
     appsCheck(clickAt(ns, x, y), "the pointer clicks the menu's Drawer")
-    appsCheck(until { deskbarRows(ns, "item").isEmpty && popupLines(ns).filter({ $0.first == Int(bar.id) }).isEmpty },
+    appsCheck(until { deskbarRows(ns, "item").isEmpty && popups(ns, of: bar.id).isEmpty },
               "Deskbar: choosing a row closes the menu and its popup")
     appsCheck(until { drawerOpen() != wasOpen && (entry(&windows, "Drawer") != nil) != wasOpen }, "Notices: the Drawer row turns the drawer over")
   }
-  if !drawerOpen(), let again = openDeskbarMenu(ns, name, again: true).first(where: { isLabel($0.label, "Drawer") }) {
+  if !drawerOpen(), let again = openDeskbarMenu(ns, name, of: bar.id, again: true).first(where: { isLabel($0.label, "Drawer") }) {
     let (x, y) = again.centre
     appsCheck(clickAt(ns, x, y), "the pointer clicks the menu's Drawer again")
   }

@@ -17,7 +17,7 @@ export ATHANOR_NVME="other-system=$work/volume.img new-disk=$work/blank.img atha
 disk='[0-9a-f:]+\.0, QEMU NVMe Ctrl, serial'
 "$here/check-boot-uefi.sh" "$esp" "$edk2" "$cores" \
   "^athanor: hwprobe: skipped, no edu$" "^athanor: inputprobe: skipped, no virtio-input$" "^nettest: no network card$" \
-  "^nettest: rebooting$" \
+  "^athanor: desktop-test: [0-9]+ of [0-9]+ checks passed, [0-9]+ skipped: no keys or pointer, no volume$" "^nettest: rebooting$" \
   "^nvme: $disk athanor-esp, .*, read-only, " "^nvme: $disk other-system, .* 131072 sectors of 512, read-only, .*, 1 partition\(s\)$" \
   "^nvme: $disk new-disk, .* 131072 sectors of 512, read-only, .*, 1 partition\(s\)$" \
   "^nvme: $disk athanor-scratch, .* 16384 sectors of 512, read-only, .*, MSI-X, 1 partition\(s\)$" \

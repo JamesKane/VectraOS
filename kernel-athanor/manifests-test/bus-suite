@@ -1,0 +1,6 @@
+# The bus libraries over this boot's firmware tables and PCI devices (user/test/swift/BusSuite.swift).
+service bus-suite
+program bustest
+resource mmio
+stack 256
+until

@@ -16,6 +16,8 @@ struct SysTest {
             do throws(Status) { try SysPeer.serve() } catch { Process.fail("systest: can't serve: \(error.rawValue)") }
         }
         SysSuite.run()
+        NodeSuite.run()
+        IPCSuite.run()
         ChildSuite.run()
     }
 }

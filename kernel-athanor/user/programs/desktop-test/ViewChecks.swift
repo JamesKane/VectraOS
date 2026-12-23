@@ -78,8 +78,8 @@ func viewChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient
 
   // Its input is its own: a press over it comes to its ring, and the token's page is as it was.
   let mark = ath_load64(page.base)
-  check(click(ns, x, y), "the pointer clicks the view")
-  check(waitFor(&ring, bell, seconds: 20) { $0.kind == .buttonDown }, "the press comes to the view's owner")
+  checkInput(click(ns, x, y), "the pointer clicks the view")
+  checkInput(waitFor(&ring, bell, seconds: 20) { $0.kind == .buttonDown }, "the press comes to the view's owner")
   check(ath_load64(page.base) == mark && rest() == 0, "the token shows its mark, and nothing of the input")
 
   // Copied, it is still one view: the first to show it keeps it.
