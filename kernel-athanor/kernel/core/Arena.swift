@@ -41,10 +41,16 @@ enum Arena {
     static func owner(_ base: UInt64, _ index: UInt64) -> UInt64 { Crucible.readWord(slot(base, index) + ownerOffset) & 0xffff_ffff }
 
     /// A kernel tag in the owner word's high half, for kinds that do not count their handles: a window, line or stream holds its lease's index + 1,
-    /// and a lease holds its state (0 held, 1 quiescing, 2 clear). Set once, right after `allocate`.
+    /// and a lease holds its state (LeaseEnd.swift), which only `raiseTag` moves. Set once, right after `allocate`.
     static func tag(_ base: UInt64, _ index: UInt64) -> UInt64 { Crucible.readWord(slot(base, index) + ownerOffset) >> 32 }
     static func setTag(_ base: UInt64, _ index: UInt64, _ value: UInt64) {
         _ = unsafe NativeWorld.fetchAdd(ptr(base, index) + Int(ownerOffset), (value &- tag(base, index)) << 32, .acqRel)
+    }
+
+    /// Raises the tag to `value` if it is less, in one step (two cores may both mean to); what it was.
+    static func raiseTag(_ base: UInt64, _ index: UInt64, to value: UInt64) -> UInt64 {
+        let word = unsafe ptr(base, index) + Int(ownerOffset)
+        return unsafe NativeWorld.fetchMax(word, value << 32 | owner(base, index), .seqCst) >> 32
     }
 
     // The handle count lives in the owner word's high half (the owner needs 32 bits at most): an object whose kind counts its handles dies at

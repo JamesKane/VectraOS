@@ -71,10 +71,14 @@ A window is unmapped from every domain that mapped it, on every core, before the
 A window, and a lease, also end when the domain that made them ends: a lease ending so is severed as END with GONE severs it.
 
 A lease ends in order.
-Operation 9 END (needs DESTROY) begins it: the derived objects are revoked and the call answers `ATH_BUSY` until the holders are done.
+Operation 9 END (needs DESTROY) begins it: the lease is quiescing, and the call answers `ATH_BUSY`.
+Its holders keep what they have, mappings, lines and streams, to stop their devices by; nothing new is made of it and no window of it mapped anew (`ATH_REVOKED`).
 Operation 10 DONE (needs MANAGE) says a holder has finished, and operation 11 STATE reports 0 held, 1 quiescing or 2 clear, then the vectors the lease can still spend and its whole budget.
 A second END, or the GONE flag, severs the lease at once: what it made is destroyed, and its windows are unmapped from every domain.
 Severing a lease severs every lease derived from it, at any depth.
+The call returns, STATE says 2 and the `clear` bits are raised only once no domain has a mapping or a port range of the lease, or of any derived from it; until then STATE says 1.
+Two calls that sever one lease at once both return then.
+A line, a stream or a trap that another CPU is using in a call at that moment ends as that call returns.
 Anything derived from a lease past held answers `ATH_REVOKED`.
 Operation 19 NOTIFY(lease, signal, quiescing, clear) binds a Signal to the lease's end, so a holder waits for it as it waits for anything else (a Wait_Set watching the signal): the kernel raises the `quiescing` bits when END makes the lease quiescing and the `clear` bits when it is severed, by DONE, a second END, GONE, a severed parent or the end of its maker's domain.
 The lease needs INSPECT and the signal RAISE; each set of bits fits in 32 bits, and a lease already past held has its bits raised at once (both sets when it is clear).

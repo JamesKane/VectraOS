@@ -354,6 +354,98 @@ extension Core {
             _ = mapped                                                                                // a map that ran first and returned ok was severed by DESTROY
         }
 
+        /// The object a handle names, for a test that ends or looks at it past the calls.
+        static func object(_ h: UInt64, _ k: Kind) throws -> (index: UInt64, generation: UInt64) {
+            guard case .entry(let e) = CapTable.find(table, Handle(raw: h), kind: k, need: Rights(bits: 0)) else { throw Missing() }
+            return (e.index, e.objectGeneration)
+        }
+        struct Missing: Error {}
+
+        /// A lease ended on one core while the other maps its window: the map is refused, or the end took the mapping; never one left.
+        @Test func aMapRacingItsLeasesEndLeavesNoMapping() throws {
+            let d = Self.setup(authority: Domain.authorityHardware)
+            Cores.touchFreeFrames()
+            var rounds = 0, bad = 0
+            while rounds < 300, bad == 0 {
+                let lease = Self.call(.lease, 0).r1, w = Self.call(.lease, 1, lease, 0x40_0000_0000, 4096).r1
+                Cores.two { k in
+                    if k == 0 {
+                        let s = Self.call(.vmMap, d, w, 0, 4096, 0, 3).status
+                        if s != .ok, s != .revoked { Cores.count(Cores.meet + 64) }
+                    } else { _ = Self.call(.lease, 9, lease, 1) }
+                }
+                if Domain.mappingCount(Self.rec) != 0 || Self.call(.lease, 11, lease).r1 != 2 { bad += 1 }
+                let l = try Self.object(lease, .lease)
+                _ = Self.call(.capClose, w); _ = Self.call(.capClose, lease)
+                Arena.destroy(Self.arena(.lease), l.index, generation: l.generation)
+                rounds += 1
+            }
+            #expect(bad == 0 && rounds == 300 && Cores.read(Cores.meet + 64) == 0)
+        }
+
+        /// A map while the lease is quiescing is refused and takes nothing with it: what its holder has mapped is there to stop the device by.
+        @Test func aMapWhileALeaseQuiescesIsRefusedAndTheOthersStay() throws {
+            let d = Self.setup(authority: Domain.authorityHardware)
+            let lease = Self.call(.lease, 0).r1, w = Self.call(.lease, 1, lease, 0x40_0000_0000, 4096).r1
+            #expect(Self.call(.vmMap, d, w, 0, 4096, 0, 3).status == .ok)
+            #expect(Self.call(.lease, 9, lease, 0).status == .busy)
+            #expect(Self.call(.vmMap, d, w, 0, 4096, 0, 3).status == .revoked)
+            #expect(Domain.mappingCount(Self.rec) == 1)
+            #expect(Self.call(.lease, 10, lease).status == .ok && Domain.mappingCount(Self.rec) == 0)
+        }
+
+        /// A lease and one derived from it ended on two cores: whichever call returns, its lease is clear and nothing of the child is mapped.
+        @Test func aLeaseAndItsChildEndedAtOnceAreBothClear() throws {
+            let d = Self.setup(authority: Domain.authorityHardware)
+            Cores.touchFreeFrames()
+            var rounds = 0, bad = 0
+            while rounds < 300, bad == 0 {
+                let parent = Self.call(.lease, 0).r1, child = Self.call(.lease, 17, parent, 1).r1
+                let w = Self.call(.lease, 1, child, 0x40_0000_0000, 4096).r1
+                _ = Self.call(.vmMap, d, w, 0, 4096, 0, 3)
+                Crucible.writeWord(Cores.meet + 64, 0)
+                Cores.two { k in
+                    let mine = k == 0 ? parent : child
+                    let s = Self.call(.lease, 9, mine, 1).status
+                    if s != .ok || Self.call(.lease, 11, mine).r1 != 2 || Domain.mappingCount(Self.rec) != 0 { Cores.count(Cores.meet + 64) }
+                }
+                if Self.call(.lease, 11, child).r1 != 2 || Cores.read(Cores.meet + 64) != 0 { bad += 1 }
+                let p = try Self.object(parent, .lease), c = try Self.object(child, .lease)
+                for h in [w, child, parent] { _ = Self.call(.capClose, h) }
+                Arena.destroy(Self.arena(.lease), c.index, generation: c.generation); Arena.destroy(Self.arena(.lease), p.index, generation: p.generation)
+                rounds += 1
+            }
+            #expect(bad == 0 && rounds == 300)
+        }
+
+        /// A stream's attach on one core while its lease ends on the other: the attach is refused, or answered and undone by the end; the pages are
+        /// held by nobody after (a memory something holds can't shrink).
+        @Test func anAttachRacingItsLeasesEndHoldsNothing() throws {
+            let d = Self.setup(authority: Domain.authorityHardware)
+            let out = Self.vectorBuffer(d)
+            let m = Self.call(.memCreate, 3, 4, 3).r1
+            #expect(Self.call(.mem, 0, m, 3).status == .ok)
+            let header = MemoryObject.header(Arena.data(Self.arena(.memory), try Self.object(m, .memory).index))
+            Cores.touchFreeFrames()
+            Crucible.writeWord(Cores.meet + 64, 0); Crucible.writeWord(Cores.meet + 72, 0)
+            var rounds = 0, bad = 0
+            while rounds < 300, bad == 0 {
+                let lease = Self.call(.lease, 0).r1, stream = Self.call(.lease, 5, lease, 0x18).r1
+                Cores.two { k in
+                    if k == 1 { _ = Self.call(.lease, 9, lease, 1); return }
+                    let s = Self.call(.lease, 6, stream, m, 0, 3 * 4096, out).status
+                    if s == .ok { Cores.count(Cores.meet + 72) } else if s != .revoked { Cores.count(Cores.meet + 64) }
+                }
+                if MemoryObject.attachments(header) != 0 || Self.call(.lease, 6, stream, m, 0, 4096, out).status != .revoked { bad += 1 }
+                let l = try Self.object(lease, .lease)
+                _ = Self.call(.capClose, stream); _ = Self.call(.capClose, lease)
+                Arena.destroy(Self.arena(.lease), l.index, generation: l.generation)
+                rounds += 1
+            }
+            #expect(bad == 0 && rounds == 300 && Cores.read(Cores.meet + 64) == 0)
+            #expect(Self.call(.mem, 0, m, 1).status == .ok)
+        }
+
         @Test func aStreamPinsPagesAndListsTheirDeviceAddresses() throws {
             let d = Self.setup(authority: Domain.authorityHardware)
             let lease = Self.call(.lease, 0).r1

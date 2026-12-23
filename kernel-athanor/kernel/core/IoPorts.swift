@@ -79,9 +79,11 @@ enum IoPorts {
             Domain.unlockWatchers(rec)
             if was != 0 { FrameTable.free(n); f = was } else { f = n }
         }
-        var full = false
+        var full = false, over = false
         let lease = e.index + 1
         _ = write(f) {
+            over = Arena.tag(arena(.lease), e.index) != LeaseState.held              // under the lock the severing's walk takes: it finds the range, or this the end
+            if over { return false }
             let n = count(f)
             var i: UInt64 = 0
             while i < n { let r = range(f, i); if r.base == a3, r.count == a4, r.lease == lease { return false }; i += 1 }
@@ -90,10 +92,9 @@ enum IoPorts {
             Crucible.writeWord(f + wCount * 8, n + 1)
             return true
         }
+        if over { return SyscallResult(status: .revoked) }
         if full { return SyscallResult(status: .limit) }
         Crucible.portsChanged()
-        // Severed meanwhile: its severing may have walked this domain before the range was added, so the granter takes it back.
-        if Arena.tag(arena(.lease), e.index) != 0 { drop(lease: lease, domains: arena(.domain)); return SyscallResult(status: .revoked) }
         return SyscallResult(status: .ok)
     }
 
