@@ -139,7 +139,7 @@ public struct Probe: Equatable, Sendable {
 }
 
 /// The CIX Sky1's GPU (CIXH5000) after devmgr has powered it up (its record's
-/// `power-up graph`: power domain 21, `gpu_clk_core` and `gpu_clk_stacks`,
+/// `power-up graph`: `gpu_clk_core` and `gpu_clk_stacks`,
 /// the power resource, `gpu_reset` pulsed); its registers may be read only
 /// after that and the driver's own step (a read before raises an SError and
 /// the board needs a power cycle). Of its RCSU (BAR 0) only `control` and

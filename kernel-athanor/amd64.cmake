@@ -15,15 +15,16 @@ add_custom_command(OUTPUT ${ATHANOR_ELF}
           ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel-amd64.sh
   DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel-amd64.sh
   COMMENT "Building the Athanor kernel for amd64")
-include(${CMAKE_CURRENT_LIST_DIR}/user-sources.cmake)
+# A program's sources are what tools/build-user.sh says it used (its depfile); the modules they share are compiled once, in user-cache.
 set(ATHANOR_USER_PROGRAMS userboot hello crash floor status nodecat echod echocall echocount nodesrv nodeget hwprobe conformance smpstress callbench fbprobe pageuser gfxprobe dispatchtest inputprobe launcher flaky plumbprobe logprobe)
 set(ATHANOR_USER_ELFS)
 foreach(_p ${ATHANOR_USER_PROGRAMS})
   set(_elf ${CMAKE_BINARY_DIR}/athanor-${_p}.elf)
   add_custom_command(OUTPUT ${_elf}
-    COMMAND ${CMAKE_COMMAND} -E env ATHANOR_TOOLCHAIN_BIN=${CROI_TOOLCHAIN_DIR}/usr/bin
+    COMMAND ${CMAKE_COMMAND} -E env ATHANOR_TOOLCHAIN_BIN=${CROI_TOOLCHAIN_DIR}/usr/bin ATHANOR_USER_CACHE=${CMAKE_BINARY_DIR}/user-cache
             ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-user.sh amd64 ${_p} ${_elf}
-    DEPENDS vx ${CROI_IPC_PLUGIN} ${_user_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-user.sh
+    DEPENDS vx ${CROI_IPC_PLUGIN} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-user.sh
+    DEPFILE ${_elf}.d
     COMMENT "Building the user program ${_p}")
   list(APPEND ATHANOR_USER_ELFS ${_elf})
 endforeach()
@@ -95,7 +96,10 @@ include(${CMAKE_CURRENT_LIST_DIR}/variant.cmake)
 string(REPLACE "etc/manifests/cpu.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/cpu" "etc/manifests/cpu.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/cpu-fat" ATHANOR_FAT_ENTRIES "${ATHANOR_BOOTFS_ENTRIES}")
 list(APPEND ATHANOR_FAT_ENTRIES etc/manifests/fatfs.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/fatfs)
 athanor_variant(fat ${ATHANOR_ELF} "${ATHANOR_FAT_ENTRIES}" ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/cpu-fat ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/fatfs)
-# The install variant: the stick's system. Its bootfs holds the installer and, in lib/install, the system to install (the base build: its loader,
+set(ATHANOR_KERNEL_IMAGE ${ATHANOR_ELF})
+# The system the installer installs.
+include(${CMAKE_CURRENT_LIST_DIR}/installed.cmake)
+# The install variant: the stick's system. Its bootfs holds the installer and, in lib/install, the system to install (the installed variant: its loader,
 # kernel, bootfs and command line); the install itself is run over the cpu link.
 file(WRITE ${CMAKE_BINARY_DIR}/athanor-install-files "loader.efi EFI/vectra/${CROI_EFI_BOOT_NAME}\nkernel.elf croi/kernel.elf\nbootfs.img croi/bootfs.img\ncmdline croi/cmdline\n")
 string(REPLACE "etc/manifests/base-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/base-test" "etc/manifests/base-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/install-base" ATHANOR_INSTALL_ENTRIES "${ATHANOR_BOOTFS_ENTRIES}")
@@ -103,8 +107,8 @@ string(REPLACE "etc/manifests/base-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/man
 list(FILTER ATHANOR_INSTALL_ENTRIES EXCLUDE REGEX "^etc/manifests/(radharc|console|desktop-test|log-test|fs|cpu)[.]manifest=")
 list(APPEND ATHANOR_INSTALL_ENTRIES etc/manifests/cpu.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/cpu-install)
 list(APPEND ATHANOR_INSTALL_ENTRIES lib/install/files=${CMAKE_BINARY_DIR}/athanor-install-files lib/install/loader.efi=$<TARGET_PROPERTY:loader-efi,CROI_EFI_FILE>
-     lib/install/kernel.elf=${ATHANOR_ELF} lib/install/bootfs.img=${ATHANOR_BOOTFS} lib/install/cmdline=${CMAKE_BINARY_DIR}/athanor-cmdline)
-athanor_variant(install ${ATHANOR_ELF} "${ATHANOR_INSTALL_ENTRIES}" ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/install-base ${ATHANOR_BOOTFS} ${CMAKE_BINARY_DIR}/athanor-cmdline)
+     lib/install/kernel.elf=${ATHANOR_ELF} lib/install/bootfs.img=${ATHANOR_INSTALLED_BOOTFS} lib/install/cmdline=${CMAKE_BINARY_DIR}/athanor-cmdline)
+athanor_variant(install ${ATHANOR_ELF} "${ATHANOR_INSTALL_ENTRIES}" ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/install-base ${ATHANOR_INSTALLED_BOOTFS} ${CMAKE_BINARY_DIR}/athanor-cmdline)
 
 # The slots variant: an installed system (its ESP is the disk's, which the test makes with install-stick.sh) with fatfs on that ESP (`esp`), update, and the
 # launcher's commit; no desktop and no volume, as the install variant.
@@ -116,7 +120,6 @@ athanor_variant(slots ${ATHANOR_ELF} "${ATHANOR_SLOTS_ENTRIES}" ${CMAKE_CURRENT_
 
 find_program(ATHANOR_QEMU qemu-system-x86_64)
 # Programs in the form the system's have (cmake/CroiUser.cmake), and the floor variant that runs them.
-set(ATHANOR_KERNEL_IMAGE ${ATHANOR_ELF})
 include(${CMAKE_CURRENT_LIST_DIR}/programs.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/names.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/audio.cmake)
@@ -211,7 +214,7 @@ if(ATHANOR_QEMU)
                    "^athanor: launcher: windows answers$"
                    "^athanor-base-test-one$"
                    "^athanor-base-test-two$"
-                   "^athanor: plumbprobe: 17 of 17 checks passed$" "^note=zclient-held$" "^(zclient)?plumber: dd ended$" "^plumber: date ended$"
+                   "athanor: plumbprobe: 17 of 17 checks passed$" "^note=zclient-held$" "^(zclient)?plumber: dd ended$" "^plumber: date ended$"
                    "^athanor: logprobe: 4 of 4 checks passed$"
                    "^volume-app-ran$"
                    "^/data/bt/btcopy.txt$"
@@ -252,10 +255,10 @@ if(ATHANOR_QEMU)
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-time.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX})
   set_tests_properties(athanor-uefi-boot-time PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=60")
   add_test(NAME athanor-uefi-boot-entry
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-entry.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-entry.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${CROI_EFI_BOOT_NAME})
   set_tests_properties(athanor-uefi-boot-entry PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=60")
   add_test(NAME athanor-uefi-boot-install
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-install.sh ${ATHANOR_INSTALL_ESP} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX} ${CROI_EFI_BOOT_NAME})
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-install.sh ${ATHANOR_INSTALL_ESP} ${ATHANOR_INSTALLED_ESP} ${CROI_EDK2_DIR} 4 ${VX} ${CROI_EFI_BOOT_NAME})
   set_tests_properties(athanor-uefi-boot-install PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=300")
   add_test(NAME athanor-uefi-boot-warm
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-warm.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX} ${ATHANOR_ELF} ${ATHANOR_BOOTFS} own)

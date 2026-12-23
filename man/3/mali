@@ -25,9 +25,9 @@ Its `_CCA` says coherent and the GPU isn't, as CIX's own kernel treats it (the d
 `vx hardware trust cix-sky1` lists it as trusted with all of memory.
 
 The Sky1's GPU answers nothing until its power-up is done, in this order, and a read of its registers before it stops the machine (an SError, then a power cycle).
-devmgr(8) does the first four steps before it starts the driver, since the record says `power-up graph` (driver(6)), each through what owns it:
+devmgr(8) does the first four of these before it starts the driver, since the record says `power-up graph` (driver(6)), each through what owns it:
 
-1. its power domain, SCMI domain 21 (`_DSD`'s `power-domains`), turned on through scmi(3);
+1. nothing for its power domain, which is on as firmware leaves it: its `_DSD`'s `power-domains` names a DVFS domain, which nothing turns on;
 2. its clocks `gpu_clk_core` and `gpu_clk_stacks` (`CLKT`: SCMI ids 31 and 32) turned on the same way;
 3. its power resource's `_ON`, which devmgr runs;
 4. its reset, `gpu_reset` in `RSTL` (index 9 on the S5 reset controller), pulsed through the controller's driver, sky1-reset(3): held for 20 µs and let go, and given 20 µs more (the record's `reset-pulse 20`: the GPU needs the line asserted and let go, not only released).

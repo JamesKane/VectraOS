@@ -38,6 +38,17 @@ public struct DeviceGrant {
     public var framebuffer = false
 }
 
+/// The Stream a platform device is given: none, one that reaches all of memory, or one that reaches the `size` bytes at physical `base`, which
+/// the device has at `busBase`.
+public enum PlatformStream { case none, all, window(base: UInt64, size: UInt64, busBase: UInt64) }
+
+/// What a platform device's host was handed: the lease of its windows and lines, and its Stream's (0: it has none). The bus manager's handles.
+public struct PlatformGrant {
+    public var lease: UInt64 = 0
+    public var stream: UInt64 = 0
+    public init() {}
+}
+
 public final class BusManager {
     /// The root lease (raw, held for the manager's life).
     public let root: UInt64
@@ -134,6 +145,71 @@ public final class BusManager {
         block.names.append(described.text)
     }
 
+    /// Hands the program in `domain` a platform device: a Window over the pages of each of `described`'s BARs, a Line on each of `lines`, its
+    /// interrupts, and, if `reach` says so, its Stream. The windows and lines end with one lease and the Stream with another, so that what the
+    /// Stream has attached can outlive them (`endStream`). `id`: the device's in the IORT, 0 where it names none.
+    public func grant(platform described: GrantedFunction, lines: [(number: UInt64, level: Bool, activeLow: Bool)], reach: PlatformStream, id: UInt64 = 0,
+                      to domain: UInt64, into block: inout StartupBuilder) throws(Status) -> PlatformGrant {
+        let at = block.names.count
+        guard at < 8192, lines.count <= 8 else { throw .limit }
+        var g = PlatformGrant()
+        let registers = sys(Call.lease, 17, root, UInt64(lines.count), 0, 0)
+        try registers.check()
+        g.lease = registers.r1
+        do throws(Status) {
+            for b in described.bars {
+                let first = b.base & ~4095
+                let w = sys(Call.lease, 1, g.lease, first, (b.base + b.size + 4095) & ~4095 - first)
+                try w.check()
+                block.add(HandleType.pciBar, argument: UInt32(at << 3 | b.bar),
+                          raw: try Self.give(w.r1, Rights.inspect | Rights.mapRead | Rights.mapWrite | Rights.grant | Rights.destroy, to: domain))
+            }
+            var k = 0
+            while k < lines.count {
+                let l = lines[k]
+                let made = sys(Call.lease, 2, g.lease, l.number, (l.level ? 1 : 0) | (l.activeLow ? 2 : 0))
+                try made.check()
+                block.add(HandleType.pciLine, argument: UInt32(at | k << 13),
+                          raw: try Self.give(made.r1, Rights.grant | Rights.inspect | Rights.destroy | Rights.wait, to: domain))
+                k += 1
+            }
+            var wanted = true
+            if case .none = reach { wanted = false }
+            if wanted {
+                let child = sys(Call.lease, 17, root, 0, 0, 0)
+                try child.check()
+                g.stream = child.r1
+                let stream = sys(Call.lease, 5, g.stream, id)
+                try stream.check()
+                if case .window(let base, let size, let busBase) = reach {
+                    let narrowed = sys(Call.lease, LeaseOp.reach, stream.r1, base, size, busBase)
+                    guard narrowed.status == 0 else { close(raw: stream.r1); throw Status(raw: narrowed.status) }
+                }
+                block.add(HandleType.pciStream, argument: UInt32(at), raw: try Self.give(stream.r1, Rights.inspect | Rights.manage, to: domain))
+            }
+        } catch { endWindows(&g); if g.stream != 0 { endStream(g.stream) }; throw error }
+        block.names.append(described.text)
+        return g
+    }
+
+    /// Ends a platform device's windows and lines: whatever of its driver is still running touches it no more. Whether they are all gone.
+    @discardableResult
+    public func endWindows(_ g: inout PlatformGrant) -> Bool {
+        guard g.lease != 0 else { return true }
+        defer { g.lease = 0 }
+        return sever(g.lease)
+    }
+    /// Ends a Stream by its lease, and with it every pin on a Memory: only once its device writes nothing.
+    @discardableResult
+    public func endStream(_ lease: UInt64) -> Bool { sever(lease) }
+
+    private func sever(_ lease: UInt64) -> Bool {
+        _ = sys(Call.lease, 9, lease, 1)
+        let clear = sys(Call.lease, 11, lease).r1 == 2
+        _ = sys(Call.capClose, lease)
+        return clear
+    }
+
     /// A copy of `raw` in `domain` with `rights`; this domain's handle is closed (the object lives on, its maker's, until its lease is severed).
     static func give(_ raw: UInt64, _ rights: Rights, to domain: UInt64) throws(Status) -> UInt64 {
         let r = sys(Call.capCopy, raw, rights.bits, domain)
@@ -154,10 +230,7 @@ public final class BusManager {
             }
         }
         guard g.lease != 0 else { return true }
-        _ = sys(Call.lease, 9, g.lease, 1)
-        let clear = sys(Call.lease, 11, g.lease).r1 == 2
-        _ = sys(Call.capClose, g.lease)
-        return clear
+        return sever(g.lease)
     }
 
     /// Before another kernel takes the memory: every device's bus mastering off, so none writes to it. A bridge's stays, for what the next

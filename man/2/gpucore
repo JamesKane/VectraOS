@@ -171,6 +171,7 @@ A program that wants Loinnir's whole library takes `Loinnir`, which picks the ba
 Every addition to the core has a default that means what the core did without it: a new field of a descriptor, a new argument of a call, a new requirement of `GPUDevice`.
 A requirement a backend doesn't implement refuses with `.unsupported`.
 What a client wrote before an addition compiles and runs as it did.
+A `GPUError` put into a message says its words, and a `PixelFormat`, `ASTCBlock`, `MemoryIntent`, `GPUPriority` or `LogicOp` its name (`rgba8srgb`, `astc8x5`).
 
 ## What is refused, and how
 

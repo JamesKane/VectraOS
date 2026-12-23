@@ -167,7 +167,7 @@ public final class FatService: @unchecked Sendable {
 
   func fail(_ e: FatError) -> NodeError {
     failures += 1
-    lastError = "\(e)"
+    lastError = e.text
     return nodeError(e)
   }
 

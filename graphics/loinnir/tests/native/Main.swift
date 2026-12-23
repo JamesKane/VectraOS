@@ -189,7 +189,7 @@ import Sys
     try cmd.copy(target, to: readback)
     try gpu.wait(try gpu.submit(cmd))
     for (x, y) in [(16, 16), (1, 30)] where pixel(readback, 32, x, y) != [10, 200, 30, 255] {
-      fail("textured: (\(x), \(y)) is \(pixel(readback, 32, x, y))")
+      fail("textured: (\(x), \(y)) is \(hex(pixel(readback, 32, x, y)))")
     }
     note("loinnir-test: a texture sampled from the heap by index")
   }

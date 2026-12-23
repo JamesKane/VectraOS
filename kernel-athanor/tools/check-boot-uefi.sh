@@ -9,7 +9,7 @@
 # Exits 0 when they all do. A control with a pattern that cannot appear must exit non-zero.
 # QEMU is waited for as the script ends, so a boot that follows on the same disk (check-persist.sh) finds the disk's lock released.
 # ATHANOR_REPLAY=LOG: judge a console log a boot kept, with no boot (what a control needs: check-controls.sh). ATHANOR_KEEP_LOG=FILE keeps this boot's log
-# there; ATHANOR_LOG=FILE has the console written to it from the start, for a script that answers the guest. ATHANOR_CONTROLS=KERNEL-ELF: when the patterns all appeared, the controls are replayed against this boot's log (check-controls.sh).
+# there; ATHANOR_KEEP_LINK=FILE its first cpu session's output; ATHANOR_LOG=FILE has the console written to it from the start, for a script that answers the guest. ATHANOR_CONTROLS=KERNEL-ELF: when the patterns all appeared, the controls are replayed against this boot's log (check-controls.sh).
 set -uo pipefail
 bootfs=""; rsdp=""
 while [ "${1:-}" = "--bootfs" ] || [ "${1:-}" = "--rsdp" ]; do
@@ -24,7 +24,7 @@ deadline=$((SECONDS + limit))
 in_time() { [ "$SECONDS" -lt "$deadline" ]; }
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"; log="${ATHANOR_LOG:-$work/console.log}"; qpid=""; replay="${ATHANOR_REPLAY:-}"
-trap '[ -z "${ATHANOR_KEEP_LOG:-}" ] || cp "$log" "$ATHANOR_KEEP_LOG" 2>/dev/null; [ -n "$qpid" ] && { kill "$qpid" 2>/dev/null; wait "$qpid" 2>/dev/null; }; [ -n "${ipid:-}" ] && kill "$ipid" 2>/dev/null; [ -n "${lpid:-}" ] && kill "$lpid" 2>/dev/null; kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -z "${ATHANOR_KEEP_LOG:-}" ] || cp "$log" "$ATHANOR_KEEP_LOG" 2>/dev/null; [ -z "${ATHANOR_KEEP_LINK:-}" ] || cp "$work/link.out" "$ATHANOR_KEEP_LINK" 2>/dev/null; [ -n "$qpid" ] && { kill "$qpid" 2>/dev/null; wait "$qpid" 2>/dev/null; }; [ -n "${ipid:-}" ] && kill "$ipid" 2>/dev/null; [ -n "${lpid:-}" ] && kill "$lpid" 2>/dev/null; kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT
 if [ -n "$replay" ]; then cp "$replay" "$log"; else
 : >"$log"
 data="${ATHANOR_DISK:-$work/data.img}"
@@ -59,6 +59,8 @@ case "${ATHANOR_GPU:-}" in
          display=egl-headless; memory=(-object memory-backend-memfd,id=mem,size=6G,share=on -machine memory-backend=mem) ;;
   2d) devices+=(-device virtio-gpu-pci,id=gpu0,iommu_platform=on,disable-legacy=on,max_outputs=2,edid=on,xres=1024,yres=768) ;;
 esac
+# ATHANOR_MMIO_RNG=1 (arm64): virtio's entropy device in the first virtio-mmio slot, which ACPI names: a platform device with DMA.
+[ -z "${ATHANOR_MMIO_RNG:-}" ] || devices+=(-global virtio-mmio.force-legacy=false -device virtio-rng-device,bus=virtio-mmio-bus.0)
 if [ -n "${ATHANOR_NO_VIRTIO:-}" ]; then
   espdev="nvme,drive=esp,serial=athanor-esp"; datadrive=(); extra=(); devices=(); first=(); [ "${ATHANOR_ARCH:-arm64}" = "amd64" ] || first=(-device ramfb)
 fi

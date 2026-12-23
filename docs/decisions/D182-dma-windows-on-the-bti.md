@@ -68,3 +68,26 @@ get ordinary DMA memory.
   window's low end, cause unknown. Open still: the HDA's coherence (its
   `_CCA` is 0; D168's record line if observed otherwise), and a late
   allocation's room in a window this small.
+
+## Under Athanor (2026-12-22, decided by the owner)
+
+A Stream takes the BTI's place, and the decision is the same: the reach and
+the offset are the Stream's, set once by devmgr, enforced by the kernel.
+
+- `lease` op 20 REACH(stream, base, length, device base) is the window and
+  the offset in one; it narrows only, and only while nothing is attached.
+  ATTACH answers the device's addresses and refuses a page outside;
+  contiguous memory for the stream comes from inside.
+- A platform device gets a Stream if its record has `dma-window`,
+  `dma-bits` or `own-mmu`. The first two become its reach; `own-mmu` alone
+  reaches all of memory, and devmgr's `status` says so. Any other platform
+  device gets its registers and lines and no Stream.
+- The Stream has a lease apart from the windows' and lines'. When a host
+  dies devmgr severs the windows and lines, and the Stream only once the
+  device has stopped: by devmgr's reset or power-off, or, for a device with
+  neither, when the next instance answers ready, having quieted it. The
+  Stream's pins are the quarantine.
+- If devmgr itself dies, all of it is freed with devices live, PCI's too:
+  accepted until the kernel has a quarantine.
+- The carve-out's frames are found when they are asked for, so a late
+  allocation can still fail; reserving them at boot is left for later.

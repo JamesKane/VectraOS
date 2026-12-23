@@ -102,6 +102,13 @@ final class Form: App {
 /// asked for.
 enum Step { case shown, focused, typed, submitted, copied, pasted, sent, clicked, neon, platinum, accent, settle, idle, unfocused, done }
 
+/// What an error of the session's says (Embedded Swift prints no `any Error`).
+func words(_ e: any Error) -> String {
+  if let e = e as? LoopError { return e.description }
+  if let e = e as? WindowError { return e.description }
+  return "an error of another kind"
+}
+
 @main struct KitTest {
   static func main() {
     guard let ns = processNamespace() else {
@@ -112,7 +119,7 @@ enum Step { case shown, focused, typed, submitted, copied, pasted, sent, clicked
     check(installed.count == 16, "the faces in /lib/fonts are read (\(installed.count))")
     let session: Session
     do { session = try Session() } catch {
-      Log.error("kit-test: FAILED: a session: \(error)")
+      Log.error("kit-test: FAILED: a session: \(words(error))")
       Process.exit(code: 1)
     }
 
@@ -136,7 +143,7 @@ enum Step { case shown, focused, typed, submitted, copied, pasted, sent, clicked
     let form = Form()
     let window: KitWindow
     do { window = try session.open(form, width: 320, height: 160, at: (100, 100)) } catch {
-      Log.error("kit-test: FAILED: a window: \(error)")
+      Log.error("kit-test: FAILED: a window: \(words(error))")
       Process.exit(code: 1)
     }
     check(!window.drawsOnGPU, "the window is drawn on the CPU")

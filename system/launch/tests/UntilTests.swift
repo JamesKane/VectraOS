@@ -161,3 +161,46 @@ let storeReader = ProgramEntry { start in
   try l.restart("r")
   #expect(waitFor(l, "r exited 0 restarts 1"))
 }
+
+/// A service that waits for a locked part before it answers holds up what uses it, and no other: those after it in the order start.
+@Test func aServiceThatWaitsHoldsUpOnlyItsUsers() throws {
+  let l = try Launcher(programs: programs + [("store", lockedStore), ("waits", waitsForStore), ("readsw", readsW)], rootJob: try Job.root())
+  defer { l.stop() }
+  let failed = Locked<String?>("not over")
+  let launch = try Thread.spawn {
+    do throws(LaunchError) {
+      try l.start([("s.m", "service s\nprogram store\nexport\n"), ("w.m", "service w\nprogram waits\nexport\nmount /store s/store\n"),
+                   ("u.m", "service u\nprogram tree\nexport\nuse w\n"),
+                   ("p.m", "service p\nprogram readsw\nmount /w w\nmount /u u\n"), ("b.m", "service b\nprogram tree\nexport\n")])
+      failed.withLock { $0 = nil }
+    } catch { failed.withLock { $0 = error.description } }
+  }
+  #expect(eventually { l.state(of: "b") == "running" }, "\(l.status)")
+  // p mounts them, so it runs, and waits at its first use; u, which uses w at /svc, is yet to start.
+  #expect(l.state(of: "w") == "starting" && l.state(of: "p") == "running" && l.state(of: "u") == nil, "\(l.status)")
+  var s = try l.open("s")
+  try s.write("ctl", offset: 0, Array("unlock\n".utf8))
+  #expect(eventually { l.state(of: "u") == "running" }, "\(l.status)")
+  try Thread.join(launch)
+  #expect(waitFor(l, "p exited 0 restarts 0"), "\(l.status)")
+  #expect(failed.withLock { $0 } == nil)
+}
+
+/// A service that answers once it has read its /store/word.
+let waitsForStore = ProgramEntry { start in
+  guard let ns = try? Namespace(start), ns.readText("/store/word") == "open\n", let export = start.export() else { Process.exit(code: 98) }
+  do throws(Status) {
+    let dispatcher = try IPCDispatcher()
+    let tree = NodeTree(dispatcher: dispatcher)
+    tree.text("word", read: { "w\n" })
+    try tree.serve(export)
+    try dispatcher.run()
+  } catch { Process.exit(code: 97) }
+  Process.exit(code: 95)
+}
+
+/// 0 once it has read what the service that waited serves, and what its user does.
+let readsW = ProgramEntry { start in
+  guard let ns = try? Namespace(start) else { Process.exit(code: 98) }
+  Process.exit(code: ns.readText("/w/word") == "w\n" && (ns.readText("/u/svc") ?? "").hasPrefix("w") ? 0 : 1)
+}
