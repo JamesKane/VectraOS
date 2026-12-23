@@ -25,28 +25,32 @@ enum CSFCounters {
       self.counter = counter
     }
   }
-  nonisolated(unsafe) static var kept: [Kept] = []
-  nonisolated(unsafe) static var next: UInt32 = 1
+  /// Used under the server's lock alone.
+  final class Book: @unchecked Sendable {
+    var kept: [Kept] = []
+    var next: UInt32 = 1
+  }
+  static let book = Book()
 
   static func add(_ counter: consuming Counter) -> UInt32 {
-    let id = next
-    next += 1
-    kept.append(Kept(id: id, counter: counter))
+    let id = book.next
+    book.next += 1
+    book.kept.append(Kept(id: id, counter: counter))
     return id
   }
 
   static func value(_ id: UInt32) -> UInt64 {
-    guard let k = kept.first(where: { $0.id == id }) else { return 0 }
+    guard let k = book.kept.first(where: { $0.id == id }) else { return 0 }
     return UInt64(max(k.counter.read(), 0))
   }
 
   /// Raised by the difference: counters only add.
   static func raise(_ id: UInt32, to value: UInt64) {
-    guard let k = kept.first(where: { $0.id == id }), let add = CSFCounterValue.delta(now: k.counter.read(), to: value) else { return }
+    guard let k = book.kept.first(where: { $0.id == id }), let add = CSFCounterValue.delta(now: k.counter.read(), to: value) else { return }
     try? k.counter.add(add)
   }
 
-  static func close(_ id: UInt32) { kept.removeAll { $0.id == id } }
+  static func close(_ id: UInt32) { book.kept.removeAll { $0.id == id } }
 }
 
 func gpuError(_ e: CSFServiceError) -> GPUCSFIPC.GPUError {
