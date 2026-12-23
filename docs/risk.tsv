@@ -218,7 +218,7 @@ kernel/Kernel/PanicRecord.swift	all	CrashLogTests	athanor-uefi-boot	man
 kernel/Kernel/Panic.swift	all	CrashLogTests	athanor-uefi-boot	man
 sdk/tests/install/	all	-	athanor-uefi-boot	-
 tools/install/	all	InstallTests	athanor-uefi-boot	man
-services/console/	all	ConsoleTests	athanor-uefi-boot	man
+services/console/	all	ConsoleTests	athanor-uefi-boot,athanor-uefi-boot-apps	man
 services/plumber/	all	PlumberTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-guide	man
 services/ndb/	all	NdbTests	athanor-uefi-boot,athanor-uefi-boot-names	man
 services/net/	all	NetTests,IPTests,NdbTests	athanor-uefi-boot,athanor-uefi-boot-net	man

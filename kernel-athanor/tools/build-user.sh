@@ -44,8 +44,8 @@ fi
 # @IPCLibrary's plugin (system/ipc/macros), which CMake's vx target builds first.
 plugin="$here/../.build/debug/IPCMacros"
 plugargs=(-load-plugin-executable "$plugin#IPCMacros")
-gfx=0; case "$prog" in gfxprobe|console|vt) gfx=1 ;; esac
-case "$prog" in taisced|fatfs|console|bootfsd|vt) ipc=1; node=1 ;; esac
+gfx=0; case "$prog" in gfxprobe|vt) gfx=1 ;; esac
+case "$prog" in taisced|fatfs|bootfsd|vt) ipc=1; node=1 ;; esac
 # mod NAME PATH...: a module of the Swift files under each path. A file in a later path replaces one of the same name in an earlier path:
 # the original's directory comes first, then Athanor's own version of the files that reach the kernel.
 mod() {
@@ -91,7 +91,7 @@ if [ "$ipc" = 1 ]; then
   if [ "$node" = 1 ]; then
     mod Ring lib/ring/Ring
     mod Node system/node/lib
-    if [ "$prog" = console ] || [ "$prog" = vt ]; then mod Kbdfs services/kbdfs/lib; mod InputDevice drivers/input/lib; mod Console services/console/lib; mod Fs services/fs/lib; mod Settings system/settings/lib; mod Radharc services/radharc/lib; fi
+    if [ "$prog" = vt ]; then mod Kbdfs services/kbdfs/lib; mod InputDevice drivers/input/lib; mod Console services/console/lib; mod Fs services/fs/lib; mod Settings system/settings/lib; mod Radharc services/radharc/lib; fi
     if [ "$prog" = launcher ]; then mod Launch system/launch/lib system/launch/native; fi
     if [ "$prog" = vt ]; then mod Kit ui/kit/lib; mod TerminalCore shell/vt/core; mod TerminalApp shell/vt/app; fi
     if [ "$prog" = taisced ]; then mod Fs services/fs/lib; mod Sd drivers/block/lib; fi
