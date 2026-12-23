@@ -97,9 +97,7 @@ enum WarmBoot {
         }
         Crucible.writeWord(base + 15 * 8, cmdlinePut)
         Crucible.writeWord(base + 10 * 8, bootfs); Crucible.writeWord(base + 11 * 8, bootfsSize)
-        if unsafe SupportPage.frame != 0 {
-            Crucible.writeWord(base + 42 * 8, Crucible.readWord(unsafe SupportPage.frame + 32)); Crucible.writeWord(base + 43 * 8, Crucible.readWord(unsafe SupportPage.frame + 40))
-        }
+        if let clock = SupportPage.utc() { Crucible.writeWord(base + 42 * 8, clock.seconds); Crucible.writeWord(base + 43 * 8, clock.counter) }
         Crucible.writeWord(base + 44 * 8, Crucible.readWord(base + 44 * 8) &+ 1)
         Random.handOn()                                                    // words 50 to 55: the next kernel's seed, drawn here
         staged = true

@@ -4,4 +4,5 @@ program launch-test
 mount /bin bootfs/bin
 mount /data fs/volume create
 launcher
+clock
 until

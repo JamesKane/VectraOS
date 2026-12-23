@@ -134,11 +134,11 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
 : `test`
   With `app`: the program is a test or a benchmark. The launcher lists it in `apps` with the kind `test` and starts it when asked, as any app (`start`, by name); Deskbar's menu leaves it out, since a finished board has none. It can't go with `preferences`.
 : `clock`
-  The UTC page, writable: the service sets the system's time.
+  The service sets the system's time: it is given a handle, `HandleType.clock`, that does that and nothing else (`Clock.setUTC`, SET_UTC in ath-lease(2)).
+  Any process reads the time without a grant.
 
-Every process is given the UTC page to read, whether or not its manifest asks.
 A launcher that hasn't what a manifest asks for doesn't start the service, and says why with the file and the line.
-Athanor's has none of `resource`, `jobs`, `tracing`, `info`, `profile`, `gpupriority`, `cpucontrol`, `power`, `iommu`, `msi`, `reload`, `hot`, `bootdata`, `clock` and `notegroup`.
+Athanor's has none of `resource`, `jobs`, `tracing`, `info`, `profile`, `gpupriority`, `cpucontrol`, `power`, `iommu`, `msi`, `reload`, `hot`, `bootdata` and `notegroup`.
 
 # EXAMPLES
 

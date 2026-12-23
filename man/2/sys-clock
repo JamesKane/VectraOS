@@ -1,6 +1,6 @@
 page sys-clock 2
 summary Sys time: the counter, the clocks and sleeping
-names sys-clock Clock Clock.hz Clock.now Clock.monotonic Clock.realtime Clock.hasRealtime Sys.sleep
+names sys-clock Clock Clock.hz Clock.now Clock.monotonic Clock.realtime Clock.hasRealtime Clock.setUTC Sys.sleep
 src system/sys/api/Handles.swift system/sys/backend/native/words.c
 keys time clock counter monotonic realtime sleep deadline utc support page
 lang swift
@@ -16,6 +16,8 @@ enum Clock {
   static func monotonic() -> Int64
   static func realtime() -> Int64
   static var hasRealtime: Bool { get }
+  static func setUTC(_ trap: borrowing Handle, seconds: UInt64,
+                     counter: UInt64) throws(Status)
 }
 
 func sleep(until deadline: Int64)
@@ -26,11 +28,14 @@ func sleep(until deadline: Int64)
 Time is read from the support page and the CPU's counter, with no call (ath-intro(2)).
 `Clock.hz` is the counter's rate and `Clock.now` its value.
 `Clock.monotonic` is nanoseconds on the counter, the time base of every deadline a call takes.
-`Clock.realtime` is nanoseconds since 1970-01-01 UTC: the seconds the firmware's clock gave the loader, and the counter's time since that reading.
-Without a clock it counts from boot like `monotonic`; `hasRealtime` says whether the clock was read.
+`Clock.realtime` is nanoseconds since 1970-01-01 UTC: the seconds the firmware's clock gave the loader, or that the clock was set to since, and the counter's time since then.
+Without a clock it counts from boot like `monotonic`; `hasRealtime` says whether there is one.
+`Clock.setUTC` sets it for every program at once: it was `seconds` past 1970 when the counter read `counter`.
+The time steps, forwards or back; `invalid` is thrown for 0 seconds or a counter that is still to come.
+`trap` is the handle `HandleType.clock` of a service whose manifest says `clock` (manifest(6)).
 
 `sleep(until:)` waits on a word no one wakes (`addr_wait`) until the monotonic `deadline`.
 
 # SEE ALSO
 
-ath-intro(2), ath-addr(2), sys-lock(2)
+ath-intro(2), ath-addr(2), ath-lease(2), sys-lock(2), manifest(6)

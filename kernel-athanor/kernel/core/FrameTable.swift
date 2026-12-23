@@ -21,6 +21,7 @@ enum FrameTable {
     private static let wReserved: UInt64 = 4, wTotal: UInt64 = 5, wRanges: UInt64 = 6, wRecordBytes: UInt64 = 7
     private static let firstRange: UInt64 = 8       // then 3 words a range: first frame address, frame count, records address
     private static let wShort: UInt64 = 200, wShortAt: UInt64 = 201      // `alloc` found none since `shortage` was last asked; when that last was (ns)
+    static let clockLock: UInt64 = 202                                    // SupportPage's lock of the UTC words
     // Words 472 to 503 are the contiguous pool's (ContiguousPool.swift).
     private static let wLock: UInt64 = 504         // the free list's lock, alone on its cache line: a leaf lock (07 section 5.2)
 
@@ -106,7 +107,7 @@ enum FrameTable {
         unsafe header = table
         put(wMagic, magic); put(wRanges, ranges); put(wTotal, frames); put(wRecordBytes, records)
         put(wFree, 0); put(wAllocated, 0); put(wReserved, 0); put(wFreeHead, 0)
-        put(wShort, 0); put(wShortAt, 0)
+        put(wShort, 0); put(wShortAt, 0); put(clockLock, 0)
         put(wLock, 0)                                   // the table may sit in low RAM the firmware left dirty: nothing here is zero until it is written
 
         // Pass 2: the range index, then every record. Records are written in address order; the free stack is built in
