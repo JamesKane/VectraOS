@@ -984,10 +984,16 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
 - 2026-12-22, 21:51: **`athanor` is at 7595c6ba**: the launcher keeps every program's crash records and serves `/proc`, trace sessions are back, apps start from
   the volume (only files marked `Program:Executable`), and a locked encrypted volume holds up no launch: what mounts it starts, and waits at its first use.
   52 of 52, 49 of 50 (`-apps` failed two checks once, a lost click, and passed three times alone), and a normal board run.
-  - Found on the way: Embedded Swift took `==` on an enum with a payload as true for any value, so every `while` in rc looped for ever. Fixed there; the files
-    stream looks for others. virtio-input lost keys when its queue of 64 filled: fixed on the shell's branch.
+  - Found on the way: every `while` in rc looped for ever, because its `==` on two commands compared their text, and Embedded Swift prints every value without a
+    `description` as the same placeholder. (Not a miscompile, as first thought: synthesized `==` is sound.) No other `==` did so; messages that lost their
+    text are mended, and the build is to refuse a tier 0 program that holds the placeholder. virtio-input lost keys when its queue of 64 filled: fixed on the shell's branch.
   - The board's desktop check that failed assumed a scale of 100%; Radharc uses 150% at 1920x1080. The board's image is to run the desktop's checks to their end.
   - Next: the shell's second set, the desktop's exit gaps, then the four kernel commits for memory types.
+
+- 2026-12-22, 22:35: **the kernel's memory types boot on both arches** (athanor-contig 37de29bf): WINDOW with a type and a Window parent, Uncached memory, REACH, and
+  a window's page refused as a call's buffer; 274 host tests. Design 04 and 05 are written, to be committed when the code is on `athanor`. The board's RAM starts
+  at 0x80000000, so the NPU's driver sets its base there (`dma-window 0x80000000 0x80000000 0x0` in place of `dma-bits 31`).
+  - The shell's second set, with `/proc` in terminal windows and vt, is in its full suites (502e29eb).
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
