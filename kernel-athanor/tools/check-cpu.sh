@@ -90,7 +90,10 @@ cpu attrs 'echo >/data/set; attr /data/set Test:Delay 250; attr /data/set Test:D
 has attrs 250 && has attrs none || fail "attributes on /data" "$work/attrs.out"
 cpu forks "x=1; rfork e; rc -c 'x=2; echo inner \$x'; echo outer \$x; @{rfork n; bind /lib/man /data; ls -d /data/index}; ls -d /data/index || echo back; @{rfork N; cat /lib/man/index || echo gone}; rfork E; rc -c 'echo E \$#x'; rc -c '{rfork F; echo never}'; fn sigexit { echo bye }; echo end"
 has forks 'inner 2' && has forks 'outer 1' && has forks /data/index && has forks back && has forks gone && has forks 'E 0' && has forks end && has forks bye && ! has forks never || fail "rc's rfork and sigexit" "$work/forks.out"
-echo "ok: rc's attributes, rforks and sigexit"
+# Programs are the namespace's: none without a /bin, another tree's where one is bound there, and the image's again once it is back.
+cpu bins "@{rfork N; ls || echo no ls; echo builtin}; @{rfork n; bind /bin /data; bind /lib/man /bin; ls || echo hidden; bind /data /bin; ls -d /bin/ls}; ls -d /bin/cat"
+has bins 'no ls' && has bins builtin && has bins hidden && has bins /bin/ls && has bins /bin/cat || fail "rc's programs aren't its namespace's" "$work/bins.out"
+echo "ok: rc's attributes, rforks and sigexit, and its programs its namespace's"
 
 # The plumber reads its own rules, so one that lists them has started.
 cpu push 'cp /mnt/term/root/plumber /dev/bin/plumber && echo restart plumber >/svc/launcher/ctl && while(! ~ pushed `{cat /svc/launcher/status}) sleep 1; cat /svc/launcher/status; ls /mnt/plumb; echo pushed: $status'

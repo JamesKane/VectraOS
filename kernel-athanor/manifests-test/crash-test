@@ -4,6 +4,7 @@ program rc
 arg /bootfs/etc/rc/crash
 stack 128
 mount /bootfs bootfs
+mount /bin bootfs/bin
 mount /proc proc
 launcher
 programs
