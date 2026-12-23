@@ -10,7 +10,7 @@ public enum NodeMemory {
   public static let page = 4096
   public static func rounded(_ size: Int) -> Int { (size + page - 1) & ~(page - 1) }
 
-#if hasFeature(Embedded)
+#if hasFeature(Embedded) || VECTRAOS
   public static func create(size: Int) throws(Status) -> Handle { try Sys.Memory.create(pages: UInt64(rounded(size) / page)) }
 
   /// Its first `length` bytes mapped.
@@ -60,7 +60,7 @@ public struct NodeBell: ~Copyable {
 
   init(_ handle: consuming Handle) { self.handle = handle }
 
-#if hasFeature(Embedded)
+#if hasFeature(Embedded) || VECTRAOS
   /// What a watch of it, or a wait, hears.
   static var rung: UInt64 { 1 }
   static var gone: UInt64 { 2 }
@@ -127,7 +127,7 @@ public struct NodeBell: ~Copyable {
 
 /// Waits for a ring pair's completions: the client's bell, or its server's end.
 struct NodeBellWait: ~Copyable {
-#if hasFeature(Embedded)
+#if hasFeature(Embedded) || VECTRAOS
   init(_ bell: borrowing NodeBell, server: borrowing NodeIPC.NodeClient) throws(Status) {}
 
   func wait(_ bell: borrowing NodeBell, deadline: Int64) throws(Status) { try bell.wait(deadline: deadline) }
@@ -149,7 +149,7 @@ struct NodeBellWait: ~Copyable {
 }
 
 extension Status {
-#if hasFeature(Embedded)
+#if hasFeature(Embedded) || VECTRAOS
   /// The service is gone, or this session with it: another connection may be had.
   var isLost: Bool { self == .revoked || self == .stale }
   /// The call was refused before any server saw it.

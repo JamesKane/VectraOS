@@ -148,7 +148,7 @@ extension Launcher {
 
   /// Closes a pair's serving end, and tells who waits on it.
   func refuse(_ end: RawHandle) {
-#if hasFeature(Embedded)
+#if hasFeature(Embedded) || VECTRAOS
     dispatcher.refuse(Handle(raw: end))
 #else
     close(raw: end)

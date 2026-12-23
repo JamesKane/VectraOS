@@ -81,7 +81,7 @@ public final class Namespace: @unchecked Sendable {
     let clunkLock = Lock()
     var clunks: [UInt32] = []
 
-#if hasFeature(Embedded)
+#if hasFeature(Embedded) || VECTRAOS
     /// A copy of the capability it was mounted with. A service's endpoint
     /// outlives an instance of the service, so this attaches a session to the
     /// current one where a channel needs the forwarder; and a child's member
@@ -136,7 +136,7 @@ public final class Namespace: @unchecked Sendable {
     /// A new channel to the service's current instance, through the
     /// forwarder (under the lock).
     func reconnectLocked() -> Bool {
-#if hasFeature(Embedded)
+#if hasFeature(Embedded) || VECTRAOS
       guard let fresh = copy() else { return false }
       client = NodeIPC.NodeClient(channel: fresh)
       return true
@@ -161,7 +161,7 @@ public final class Namespace: @unchecked Sendable {
 
     /// A new channel to this member's node, for a child's member.
     func clone() throws(NodeIPC.NodeClient.Failure) -> Handle {
-#if hasFeature(Embedded)
+#if hasFeature(Embedded) || VECTRAOS
       if let copy = copy() { return copy }
 #endif
       return try use(idempotent: true) { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in try Self.clone(&c) }

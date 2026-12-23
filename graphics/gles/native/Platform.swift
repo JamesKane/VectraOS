@@ -89,7 +89,7 @@ final class NativePlatform: GLPlatform {
     return window
   }
 
-  func dispatch(_ events: Events) {
+  func dispatch(_ events: VX.Events) {
     for e in events { windows[e.window]?.take(e) }
   }
 }

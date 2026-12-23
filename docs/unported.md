@@ -49,8 +49,6 @@ sources are in the tree. Nothing compiles most of them now, so expect calls of C
 
 | Program | Arguments of `croi_user_program(OUT ...)` | Test, manifest, machine |
 |---|---|---|
-| loinnir-test | `PIE SYS IPC SWIFT graphics/loinnir/tests/native/*.swift graphics/loinnir/tests/native/generated/LoinnirShaders.swift REPORT INCLUDES graphics/vulkan/c/include graphics/venus/c/include` | `graphics/loinnir/tests/native/loinnir-test.manifest`, on the board `loinnir-test-board.manifest` |
-| compose-test | `PIE SYS IPC SWIFT services/radharc/tests/gpu/*.swift ui/gpu/tests/native/UIGPUCheck.swift REPORT INCLUDES graphics/vulkan/c/include graphics/venus/c/include` | `services/radharc/tests/gpu/compose-test.manifest`, on the board `compose-test-board.manifest`; the themes platinum-indigo and neon-tab |
 | gpu-test | `PIE SYS IPC SWIFT drivers/gpu/tests/native/*.swift drivers/gpu/tests/native/generated/*.swift REPORT graphics/mali/lib/*.swift graphics/compiler/spirv/*.swift graphics/compiler/ir/*.swift graphics/compiler/passes/*.swift graphics/compiler/valhall/*.swift graphics/compiler/valhall/backend/lib/*.swift STACK 1048576` | the board's: `drivers/gpu/tests/native/gpu-test.manifest`; STACK 1048576 |
 | mali | `PIE SYS IPC SWIFT drivers/gpu/mali/*.swift drivers/gpu/mali/lib/Link.swift drivers/gpu/mali/lib/MMU.swift drivers/gpu/mali/lib/Mali.swift drivers/gpu/mali/lib/Firmware.swift drivers/gpu/mali/lib/CSF.swift drivers/gpu/mali/lib/CSFHost.swift drivers/gpu/mali/lib/Ring.swift drivers/gpu/mali/lib/VARange.swift drivers/gpu/mali/lib/ASSlots.swift drivers/gpu/mali/lib/Scheduler.swift drivers/gpu/mali/lib/Control.swift drivers/gpu/mali/lib/InterfaceText.swift drivers/gpu/mali/lib/EventLog.swift drivers/gpu/mali/lib/GPUIRQ.swift lib/pagetables/PageTables/*.swift drivers/gpu/mali/lib/Retire.swift` | the board's; firmware from `firmware/packages` |
 
@@ -91,11 +89,12 @@ sources are in the tree. Nothing compiles most of them now, so expect calls of C
 
 ## Tier 1 (the `*-vectraos` toolchain)
 
-Their recipes stay in the tree, but no Athanor file includes them yet.
+Their recipes stay in the tree. `kernel-athanor/tier1.cmake` includes them in a build that asks (`-DATHANOR_TIER1=ON`): the sysroot, libc++, the
+Swift runtime, the libraries gl-test needs, gl-test, swift-hello and swift-async are built and booted there. The rest hasn't been tried.
 
 | Program | Recipe | Test, manifest, machine |
 |---|---|---|
-| vulkan-test, vulkan-present, gl-test | `cmake/Tier1.cmake`: `croi_tier1_c` over `user/tier1/NAME.c` and the shared Vulkan and GLES libraries | `user/tier1/NAME.manifest`, on the board `NAME-board.manifest` |
+| vulkan-test, vulkan-present | `cmake/Tier1.cmake`: `croi_tier1_c` over `user/tier1/NAME.c` and the shared Vulkan and GLES libraries | `user/tier1/NAME.manifest`, on the board `NAME-board.manifest` |
 | kit-gpu-test | `cmake/Tier1.cmake`: `croi_tier1_dynamic` over `ui/kit/tests/native-gpu/Main.swift` REPORT and KitGPU | `ui/kit/tests/native-gpu/kit-gpu-test.manifest` |
 | peer-bench, hello-linked, hello-static | `cmake/Tier1.cmake`: `tools/peer-bench/rows.c`, `hello.c` | `tools/peer-bench/peer-bench.manifest`; its budgets, on the board |
 | glmark2-es2-vectraos | `cmake/Glmark2.cmake`, `ports/glmark2` | `ports/glmark2/glmark2.manifest` |

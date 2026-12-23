@@ -39,7 +39,7 @@ function(croi_tier1_cxx triple sysroot)
     CMAKE_GENERATOR Ninja
     LIST_SEPARATOR |
     CMAKE_ARGS
-      -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=Generic -DCMAKE_SYSROOT=${sysroot}
+      -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=Generic -DCMAKE_SYSROOT=${sysroot} -DCMAKE_POSITION_INDEPENDENT_CODE=ON
       -DCMAKE_PROJECT_INCLUDE=${CMAKE_BINARY_DIR}/cxx-shared.cmake
       -DCMAKE_C_COMPILER=${_bin}/clang -DCMAKE_CXX_COMPILER=${_bin}/clang++ -DCMAKE_ASM_COMPILER=${_bin}/clang
       -DCMAKE_C_COMPILER_TARGET=${triple} -DCMAKE_CXX_COMPILER_TARGET=${triple} -DCMAKE_ASM_COMPILER_TARGET=${triple}

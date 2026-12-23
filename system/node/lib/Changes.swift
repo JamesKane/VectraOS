@@ -11,7 +11,7 @@
 /// be unread.
 public struct ChangeQueue: Sendable {
   /// The most changes left unread on a channel, and held here unwritten.
-#if hasFeature(Embedded)
+#if hasFeature(Embedded) || VECTRAOS
   /// As many as an event ring holds whatever their names, with an `overflow`.
   public static var cap: Int { 48 }
 #else
