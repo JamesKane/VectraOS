@@ -262,10 +262,16 @@ extension Launcher {
                 if let s { name = s.manifest.service } else if let program { name = Self.lastName(program.instance.program) }
                 // The thread waits for the verdict: its registers are saved.
                 let made = program?.instance ?? s?.place.running.withLock { $0 }
-                if let made { backing.crashes.add(Self.crash(name, made, [m[0], m[1], m[2], m[3], m[4], m[5]])) }
+                var frames = ""
+                if let made {
+                    let crash = Self.crash(name, made, [m[0], m[1], m[2], m[3], m[4], m[5]])
+                    for at in crash.backtrace.prefix(10) { frames += " " + CrashFile.locate(at, crash.objects) }
+                    backing.crashes.add(crash)
+                }
                 let kinds = ["?", "unmapped", "protection", "bus", "illegal", "alignment", "other"]
                 let kind = m[1] < UInt64(kinds.count) ? kinds[Int(m[1])] : "kind " + String(m[1])
                 note("\(name) faulted: \(kind) at \(hexText(m[2])), pc \(hexText(m[3]))")
+                if !frames.isEmpty { note("\(name) was in" + frames) }                   // for a machine with nobody to read the record
                 m.count = 1; m.handleCount = 0; m[0] = program == nil ? 0x46 : 0xfa17_0000_0000_0000 | m[2]
                 try Endpoint.reply(got.token, tag: 3, &m)                                  // end the domain with the code in word 0
             } catch { continue }                                                       // whoever it was has been ended meanwhile

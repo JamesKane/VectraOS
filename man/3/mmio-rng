@@ -1,0 +1,30 @@
+page mmio-rng 3
+summary the tests' driver for a platform device: QEMU's entropy device over virtio-mmio
+names mmio-rng
+src drivers/test/mmio-rng/Main.swift drivers/test/mmio-rng/driver.manifest
+keys test driver platform acpi virtio mmio entropy dma stream crash
+
+# DESCRIPTION
+
+`mmio-rng` drives virtio's entropy device in a virtio-mmio slot of QEMU's arm64 `virt` machine, which ACPI names (`LNRO0005`): a platform device with registers, an interrupt and DMA, for the tests of what devmgr(8) hands such a device's host and of what becomes of its memory.
+It is in the tests' image alone.
+
+It checks that it reaches nothing but its device, resets it, asks it for 4 KiB of random bytes, waits for its interrupt, and then answers.
+The host of a slot with no device in it ends at once.
+
+# FILES
+
+Its tree, at `drivers/mmio-rng-acpi-<path>/` of devmgr's:
+
+: `status`
+  `filled yes` once the device has written the memory it was given, and `reach ok`.
+: `ctl`
+  Any write asks the device for another 4 KiB and then faults, so the driver ends with the device still to write.
+
+# SEE ALSO
+
+devmgr(8), driver(6), crash-victim(8)
+
+# BUGS
+
+It doesn't serve its random bytes to anybody.
