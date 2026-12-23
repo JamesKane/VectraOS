@@ -7,6 +7,7 @@
 // Its other state (this process's Domain, environ) is td_native.h's.
 
 #pragma once
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 

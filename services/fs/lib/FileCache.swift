@@ -26,7 +26,7 @@ public final class MappedData: @unchecked Sendable {
   var held: FsIPC.FileClient?
 
   public init(_ map: consuming FsIPC.FileMap) throws(Status) {
-#if hasFeature(Embedded)
+#if hasFeature(Embedded) || VECTRAOS
     length = Int(try Memory.info(map.data).pages) * 4096
     mapping = try Mapping(map.data, length: UInt64(length), writable: false)
 #else
@@ -64,7 +64,7 @@ public final class MappedData: @unchecked Sendable {
 public final class SlotTableMapping: @unchecked Sendable {
   let mapping: Mapping
 
-#if hasFeature(Embedded)
+#if hasFeature(Embedded) || VECTRAOS
   init(mapping: consuming Mapping) { self.mapping = mapping }
 
   static func shared(_ handle: consuming Handle) throws(Status) -> SlotTableMapping {
@@ -96,7 +96,7 @@ public final class SlotTableMapping: @unchecked Sendable {
 }
 
 extension Status {
-#if hasFeature(Embedded)
+#if hasFeature(Embedded) || VECTRAOS
   static var invalidSlot: Status { .invalid }
   static var brokenProtocol: Status { .invalid }
 #else

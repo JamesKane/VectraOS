@@ -1,0 +1,3 @@
+# Full Swift on the shared runtime (user/tier1/Main.swift): its types, metadata, text, numbers and a thread.
+service swift-hello
+program swift-hello
