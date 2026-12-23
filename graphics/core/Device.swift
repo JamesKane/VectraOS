@@ -114,33 +114,37 @@ public protocol GPUDevice: AnyObject {
 
   /// A new handle (a system handle: a VMO) to `memory`'s pages, to give another process; nil where the device
   /// can't share memory that way (the default).
-  func exportHandle(_ memory: GPUMemory) -> UInt32?
+  func exportHandle(_ memory: GPUMemory) -> UInt64?
 
   /// A new handle (a VMO, with the rights to be transferred, read and measured, not mapped) to a `scanout` image's
   /// pages, for a display to show them; nil where the device can't (the default), or the image is not laid out as the
   /// display reads it.
-  func exportHandle(_ image: GPUImage) -> UInt32?
+  func exportHandle(_ image: GPUImage) -> UInt64?
 
   /// A new handle (a VMO another process may map, read and import) to a `scanout` image's own pages, for a window to be
   /// given (`makePresentImage`), and the bytes from one of its rows to the next as the device laid them out (a multiple of its
   /// linear row alignment: 64 on Mali). nil where the device can't (the default).
-  func exportWindowHandle(_ image: GPUImage) -> (handle: UInt32, rowBytes: Int)?
+  func exportWindowHandle(_ image: GPUImage) -> (handle: UInt64, rowBytes: Int)?
+
+  /// Venus's alone: a Memory of `bytes` for a window's frame that the CPU copies the frame into, since a virtual card's memory
+  /// can't be given away. nil on every other device (the default), whose frames no CPU copies.
+  func venusFrameCopy(bytes: Int) -> (any VenusFrameCopy)?
 
   /// A new handle to a kernel counter that tracks the timeline: it reads at least `v` once the timeline has reached `v`,
   /// and its holder may read it and wait on it, not add to it. A window's images take it as their acquire counter, so a
   /// present names the value the GPU's work signals and no CPU waits for it. nil where the device's timeline is no such
   /// counter (the default).
-  func timelineHandle() -> UInt32?
+  func timelineHandle() -> UInt64?
 
   /// Memory over the pages of a handle another process gave (a VMO: the other half of `exportHandle`), `bytes` of it,
   /// as the intent says it is mapped. The device doesn't take the handle: it maps its own reference to the pages.
   /// `.unsupported` where the device can't (the default; `DeviceFeatures.importHandle`).
-  func importHandle(_ vmo: UInt32, intent: MemoryIntent, bytes: Int) throws(GPUError) -> GPUMemory
+  func importHandle(_ vmo: UInt64, intent: MemoryIntent, bytes: Int) throws(GPUError) -> GPUMemory
 
   /// An image over the pages of a handle: one level of the descriptor's texels in rows `rowBytes` apart, as a window's image
   /// is (`exportWindowHandle`). `.unsupported` where the device can't (the default), or the rows break its rule for a linear
   /// plane.
-  func importHandle(_ vmo: UInt32, as descriptor: ImageDescriptor, rowBytes: Int) throws(GPUError) -> GPUImage
+  func importHandle(_ vmo: UInt64, as descriptor: ImageDescriptor, rowBytes: Int) throws(GPUError) -> GPUImage
 
   // Sparse resources (Sparse.swift; `DeviceFeatures.sparseBinding`). A device without them keeps the defaults, which refuse.
   /// A buffer of `bytes` with an address and no pages, `.device` memory a list uses like any other once its pages are bound
@@ -172,10 +176,11 @@ extension GPUDevice {
   }
 
   public func wait(_ value: UInt64, timeoutNanoseconds: UInt64) throws(GPUError) -> Bool { completed >= value }
-  public func exportHandle(_ memory: GPUMemory) -> UInt32? { nil }
-  public func exportHandle(_ image: GPUImage) -> UInt32? { nil }
-  public func exportWindowHandle(_ image: GPUImage) -> (handle: UInt32, rowBytes: Int)? { nil }
-  public func timelineHandle() -> UInt32? { nil }
+  public func exportHandle(_ memory: GPUMemory) -> UInt64? { nil }
+  public func exportHandle(_ image: GPUImage) -> UInt64? { nil }
+  public func exportWindowHandle(_ image: GPUImage) -> (handle: UInt64, rowBytes: Int)? { nil }
+  public func venusFrameCopy(bytes: Int) -> (any VenusFrameCopy)? { nil }
+  public func timelineHandle() -> UInt64? { nil }
 
   public func writeTexelBuffer(_ index: UInt32, _ view: BufferView) throws(GPUError) { throw .unsupported("uniform texel buffers") }
 
@@ -205,11 +210,11 @@ extension GPUDevice {
     return try makeComputePipeline(spirv: spirv, specialization: specialization)
   }
 
-  public func importHandle(_ vmo: UInt32, intent: MemoryIntent, bytes: Int) throws(GPUError) -> GPUMemory {
+  public func importHandle(_ vmo: UInt64, intent: MemoryIntent, bytes: Int) throws(GPUError) -> GPUMemory {
     throw .unsupported("importing a handle as memory")
   }
 
-  public func importHandle(_ vmo: UInt32, as descriptor: ImageDescriptor, rowBytes: Int) throws(GPUError) -> GPUImage {
+  public func importHandle(_ vmo: UInt64, as descriptor: ImageDescriptor, rowBytes: Int) throws(GPUError) -> GPUImage {
     throw .unsupported("importing a handle as an image")
   }
 

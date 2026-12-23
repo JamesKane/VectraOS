@@ -42,7 +42,7 @@ extension CoreCases {
     // A sample, and a fetch, of the whole array.
     let slot = textureBase + 120
     try d.writeTexture(slot, ImageView(texture, dimension: .d2Array))
-    let table = try d.allocate(.upload, bytes: 32 * 4)
+    let table = try allocate(.upload, bytes: 32 * 4)
     for k in 0..<4 { params(table, k, texture: slot, sampler: 1, w: Float(k)) }
     let sampled = try quadPipeline(LoinnirShaders.array2dFrag)
     var px = try drawTiles(sampled, table, count: 4, before: list)
@@ -55,18 +55,18 @@ extension CoreCases {
     // -1.7 and 0.4 are layer 0, 1.6 layer 2, 9.2 layer 3 (judged), and the ties 0.5, 1.5 and 2.5 are printed (Vulkan rounds them
     // to even, layers 0, 2 and 2).
     let odd: [(Float, Int)] = [(-1.7, 0), (0.4, 0), (1.6, 2), (9.2, 3)]
-    let tableOdd = try d.allocate(.upload, bytes: 32 * 4)
+    let tableOdd = try allocate(.upload, bytes: 32 * 4)
     for (k, v) in odd.enumerated() { params(tableOdd, k, texture: slot, sampler: 1, w: v.0) }
     px = try drawTiles(sampled, tableOdd, count: 4, before: GPUCommandList())
     wrong += tilesWrong("2d array sampled, layers rounded and clamped", px, 4) { t, _, _ in bytes(layers[odd[t].1]) }
-    let tableTies = try d.allocate(.upload, bytes: 32 * 3)
+    let tableTies = try allocate(.upload, bytes: 32 * 3)
     for (k, v) in [Float(0.5), 1.5, 2.5].enumerated() { params(tableTies, k, texture: slot, sampler: 1, w: v) }
     px = try drawTiles(sampled, tableTies, count: 3, before: GPUCommandList())
     _ = tilesWrong("2d array sampled, ties (probe)", px, 3) { t, _, _ in bytes(layers[[0, 2, 2][t]]) }
 
     // Each layer alone as a 2D view.
     let plain = try quadPipeline(LoinnirShaders.lodFrag)
-    let table1 = try d.allocate(.upload, bytes: 32 * 4)
+    let table1 = try allocate(.upload, bytes: 32 * 4)
     for k in 0..<4 {
       try d.writeTexture(textureBase + 121 + UInt32(k), ImageView(texture, dimension: .d2, baseLayer: UInt32(k), layerCount: 1))
       params(table1, k, texture: textureBase + 121 + UInt32(k), sampler: 1)
@@ -76,7 +76,7 @@ extension CoreCases {
 
     // A view of layers 1 and 2: its layer 0 is the texture's layer 1.
     try d.writeTexture(textureBase + 126, ImageView(texture, dimension: .d2Array, baseLayer: 1, layerCount: 2))
-    let table2 = try d.allocate(.upload, bytes: 32 * 2)
+    let table2 = try allocate(.upload, bytes: 32 * 2)
     for k in 0..<2 { params(table2, k, texture: textureBase + 126, sampler: 1, w: Float(k)) }
     px = try drawTiles(sampled, table2, count: 2, before: GPUCommandList())
     wrong += tilesWrong("2d array view of layers 1 and 2", px, 2) { t, _, _ in bytes(layers[t + 1]) }
@@ -99,7 +99,7 @@ extension CoreCases {
       }
       colors.append(row)
     }
-    let upload = try d.allocate(.upload, bytes: data.count)
+    let upload = try allocate(.upload, bytes: data.count)
     store(upload, bytes: data)
     let texture = try image(.rgba8, 8, 1, layers: 3, dimension: .d1, usage: .sampled | .copyDestination)
     var list = GPUCommandList()
@@ -111,7 +111,7 @@ extension CoreCases {
     let slot = textureBase + 127
     try d.writeTexture(slot, ImageView(texture, dimension: .d1Array))
     try d.writeSampler(1, SamplerDescriptor(filter: .nearest, addressMode: .clampToEdge, mipmapMode: .nearest))
-    let table = try d.allocate(.upload, bytes: 32 * 3)
+    let table = try allocate(.upload, bytes: 32 * 3)
     for k in 0..<3 { params(table, k, texture: slot, sampler: 1, w: Float(k)) }
     var wrong = 0
     var px = try drawTiles(try quadPipeline(LoinnirShaders.array1dFrag), table, count: 3, before: list)
@@ -119,7 +119,7 @@ extension CoreCases {
     px = try drawTiles(try quadPipeline(LoinnirShaders.array1dfetchFrag), table, count: 3, before: GPUCommandList())
     wrong += tilesWrong("1d array fetched", px, 3) { t, x, _ in colors[t][x] }
     // Each layer alone as a 1D view.
-    let table1 = try d.allocate(.upload, bytes: 32 * 3)
+    let table1 = try allocate(.upload, bytes: 32 * 3)
     for k in 0..<3 {
       try d.writeTexture(textureBase + 128 + UInt32(k), ImageView(texture, dimension: .d1, baseLayer: UInt32(k), layerCount: 1))
       params(table1, k, texture: textureBase + 128 + UInt32(k), sampler: 1)

@@ -50,7 +50,7 @@ extension CoreCases {
         }
       }
       let bpp = comps * bits / 8
-      let readback = try d.allocate(.readback, bytes: w * h * bpp)
+      let readback = try allocate(.readback, bytes: w * h * bpp)
       keep.copy(target, to: readback)
       try run(keep)
       let px = read(readback, w * h * bpp)
@@ -105,7 +105,7 @@ extension CoreCases {
       }
     }
     let level0 = w * h * slices * 4, level1 = (w / 2) * (h / 2) * (slices / 2) * 4
-    let readback = try d.allocate(.readback, bytes: level0 + level1)
+    let readback = try allocate(.readback, bytes: level0 + level1)
     list.copy(target, to: readback, regions: [
       BufferImageRegion(subresource: ImageSubresourceLayers(mip: 0), imageExtent: Extent3D(width: UInt32(w), height: UInt32(h), depth: UInt32(slices))),
       BufferImageRegion(bufferOffset: level0, subresource: ImageSubresourceLayers(mip: 1),
@@ -178,7 +178,7 @@ extension CoreCases {
           r.draw(masked, root: third.address, vertices: 6)
         }
       }
-      let readback = try d.allocate(.readback, bytes: w * h * bpp)
+      let readback = try allocate(.readback, bytes: w * h * bpp)
       keep.copy(target, to: readback)
       try run(keep)
       let px = read(readback, w * h * bpp)
@@ -281,7 +281,7 @@ extension CoreCases {
           r.draw(pso, root: rect.address, vertices: 6)
         }
         let bpp = comps * bits / 8
-        let readback = try d.allocate(.readback, bytes: w * h * bpp)
+        let readback = try allocate(.readback, bytes: w * h * bpp)
         list.copy(target, to: readback)
         try run(list)
         let px = read(readback, w * h * bpp)
@@ -350,7 +350,7 @@ extension CoreCases {
       }
       var reads: [GPUMemory] = []
       for i in 0..<3 {
-        let m = try d.allocate(.readback, bytes: w * h * 4)
+        let m = try allocate(.readback, bytes: w * h * 4)
         list.copy(targets[i], to: m)
         reads.append(m)
       }

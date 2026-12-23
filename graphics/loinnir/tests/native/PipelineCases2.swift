@@ -70,7 +70,7 @@ extension CoreCases {
       list.render(RenderingInfo(colors: attachments)) { c in c.draw(pso, root: mesh.address, vertices: 6) }
       var reads: [GPUMemory] = []
       for t in targets {
-        let m = try d.allocate(.readback, bytes: 8 * 8 * 4)
+        let m = try allocate(.readback, bytes: 8 * 8 * 4)
         list.copy(t, to: m)
         reads.append(m)
       }

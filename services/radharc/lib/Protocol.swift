@@ -47,10 +47,7 @@
 // another with the error that names it, and blends an image with alpha in
 // linear light (Light).
 //
-// The console serves `Handoff`: the compositor gives it a channel to
-// itself, and the console moves from the framebuffer into a window
-// (decided: Radharc owns the framebuffer; the console is its first client).
-//
+
 // Workspaces (D116): each is `space` (free placement) or `tile` (placed by
 // a layout), switched with `Windows`'s verbs. A layout is a process that
 // registers a `Layout` channel through `LayoutProvider` and holds no
@@ -679,10 +676,6 @@ public enum RadharcIPC {
     @since(15) func frame(output: UInt32) throws(CaptureError) -> CaptureFrame
   }
 
-  public protocol Handoff {
-    /// The console moves into a window of `compositor`.
-    func take(compositor: consuming Handle)
-  }
 
   /// A role's colour, 0xAARRGGBB.
   public struct ThemeRole: Sendable {

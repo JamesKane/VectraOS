@@ -159,6 +159,7 @@ athanor_variant(slots ${ATHANOR_BOARD_ELF} "${ATHANOR_SLOTS_ENTRIES}" ${CMAKE_CU
 include(${CMAKE_CURRENT_LIST_DIR}/programs.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/names.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/audio.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/gpu.cmake)
 set(ATHANOR_DESKTOP_KERNEL ${ATHANOR_BOARD_ELF})
 include(${CMAKE_CURRENT_LIST_DIR}/desktop-tests.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/run.cmake)

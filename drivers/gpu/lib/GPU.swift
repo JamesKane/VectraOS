@@ -50,12 +50,12 @@ public enum GPUDeviceIPC {
     /// A blob the renderer makes for the context's object `id` (0: shared
     /// memory), `flags` as virtio-gpu's (1 mappable); its resource id.
     func createBlob(id: UInt64, size: UInt64, flags: UInt32) throws(GPUError) -> UInt32
-    /// A mappable blob as a VMO over the device's memory, its cache policy
-    /// set as the host asks.
+    /// A mappable blob as a Window on the device's memory (ath-lease(2)), of the type the host asks for. It ends when the blob is
+    /// released, and a mapping of it then faults.
     func map(resource: UInt32) throws(GPUError) -> Handle
     func release(resource: UInt32)
-    /// A counter of the client's to raise for submissions; its id.
-    func addSync(counter: consuming Handle) throws(GPUError) -> UInt32
+    /// A counter of the client's to raise for submissions, its page and its Signal, both to write and raise (sys-counter(2)); its id.
+    func addSync(page: consuming Handle, signal: consuming Handle) throws(GPUError) -> UInt32
     func removeSync(id: UInt32)
     /// A command stream for the context's renderer; when the work before
     /// it on `timeline` is done, each sync is raised to its value.

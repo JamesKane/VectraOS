@@ -23,7 +23,7 @@ final class Loinnir {
                renderTarget: Bool = false,
                sampled: Bool = true,
                scanout: Bool = false) throws(LoinnirError) -> Texture
-  func importTexture(_ vmo: UInt32, format: TextureFormat, width: Int32,
+  func importTexture(_ vmo: UInt64, format: TextureFormat, width: Int32,
                      height: Int32,
                      stride: Int32) throws(LoinnirError) -> Texture
   @discardableResult func free(_ texture: Texture) -> Bool
@@ -55,8 +55,8 @@ On the dev machine, Loinnir uses the host's Vulkan, or ours over Venus and vtest
 `headless` opens the first GPU with no window, for offscreen work.
 `open(window:format:)` opens one for a window of sdk(2)'s loop (the loop is passed to `frame` and `present`), whose frames are a ring of three images of the core (gpucore(2)'s present images) that the window is given as its own with the SDK's `addImage`; their `format` is `.bgra8`, or `.bgra8srgb` for a program that blends in linear light (uigpu(2)), whose bytes are the window's sRGB pixels all the same.
 `frame` gives a texture of the window's size to draw into: one of the ring that Radharc reads no more, or nil if it reads all three (the frame is dropped; a change of size makes the ring again).
-`present` presents it once the GPU has reached the value `submit` returned: where the device presents direct (the Mali backend), the image is the window's own and nothing is copied; where it can't share the image's own pages with another process (under Venus), the GPU copies the image into the memory the window shows, in a list of its own; the CPU copies and reads no pixel either way. Where the device's timeline is a counter it gives (`timelineHandle`, the Mali backend's), the window takes it as each image's acquire counter and `present` names the value, so it does not wait; elsewhere it waits on the CPU for the GPU's work before it presents.
-A present the window has no credit for (its last present has not been shown yet) is dropped, and `presentCounts` says how many frames were presented and how many dropped.
+`present` presents it once the GPU has reached the value `submit` returned: where the device presents direct (the Mali backend), the image is the window's own and nothing is copied; where it can share memory but not the image's own pages, the GPU copies the image into the memory the window shows, in a list of its own; the CPU copies and reads no pixel but under Venus (BUGS). Where the device's timeline is a counter it gives (`timelineHandle`, the Mali backend's), the window takes it as each image's acquire counter and `present` names the value, so it does not wait; elsewhere it waits on the CPU for the GPU's work before it presents.
+A present the window has no credit for (its last present has not been shown yet) is dropped, and `presentCounts` says how many frames were presented, how many dropped and how many the CPU copied for the window.
 Where the device can share neither images nor memory, or can't share a frame of the window's size (or the window's size is no pixels), `frame` throws `.unsupported`; a ring is made whole or not at all.
 
 `alloc` gives memory of a kind: `.device` for the GPU alone, `.upload` that the CPU writes, `.readback` that the CPU reads; its `address` is what a draw's root pointer names, and its `pointer` the CPU's.
@@ -77,4 +77,5 @@ gpucore(2), loinnir-test(8), uigpu(2), sdk(2), vulkansurface(2), virtio-gpu(3), 
 # BUGS
 
 On the Mali driver a pass takes no scissor but the whole target; a pass of more than sixteen draws is refused (gpucore(2) says what the Mali backend refuses).
+Under Venus the CPU copies every frame of a window once more, from the memory the GPU copied it into to the Memory the window shows: that memory is the virtual card's and ends with its blob, so it can't be given to Radharc.
 

@@ -300,7 +300,7 @@ public enum GPUCSFIPC {
     @since(6) func groupPriority(group: UInt32) throws(GPUError) -> GroupPriority
 
     /// A counter of the client's to wait on and raise; its id.
-    func addSync(counter: consuming Handle) throws(GPUError) -> UInt32
+    func addSync(page: consuming Handle, signal: consuming Handle) throws(GPUError) -> UInt32
     func removeSync(id: UInt32)
 
     /// The jobs, each on its queue in order, once every wait has reached

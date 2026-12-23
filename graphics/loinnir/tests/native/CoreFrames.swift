@@ -229,7 +229,7 @@ final class FrameBudgets {
     try gpu.run(list, signal: signalled)
     let left = try pixel(second, 100, 300), right = try pixel(second, 700, 300)
     if left != [255, 0, 0, 255] || right != [0, 255, 0, 255] {
-      throw GPUError.invalid("GL's frame drew \(left) on the left and \(right) on the right, not red and green")
+      throw GPUError.invalid("GL's frame drew \(LoinnirTest.hex(left)) on the left and \(LoinnirTest.hex(right)) on the right, not red and green")
     }
     reportCheck(true, "frame: GL's frame (colour and depth AFBC on Mali), its depth kept and its colour sampled, exact at both halves")
     gpu.destroy(colour)
@@ -273,7 +273,7 @@ final class FrameBudgets {
       try place("clear and one draw") { l in l.render(pass(target)) { r in r.draw(pipeline, root: quads.address, vertices: 6) } }
       try stamped("clear and one draw", list)
       let p = try pixel(target, 400, 300)
-      if p != [255, 0, 0, 255] { throw GPUError.invalid("the whole-target draw left \(p) at the centre") }
+      if p != [255, 0, 0, 255] { throw GPUError.invalid("the whole-target draw left \(LoinnirTest.hex(p)) at the centre") }
     }
     attempt("100 draws") { () throws(GPUError) in
       var list = GPUCommandList()
@@ -284,8 +284,8 @@ final class FrameBudgets {
       // Quad 99 (the last row's last) covers (720 + 8 .. 792 - 8, 540 + 6 .. 594 - 6); outside every quad is the clear.
       let inside = try pixel(target, 760, 570)
       let outside = try pixel(target, 1, 1)
-      if inside != [0, 252, 255, 255] && inside != [0, 253, 255, 255] { throw GPUError.invalid("quad 99 is \(inside)") }
-      if outside != [0, 0, 0, 255] { throw GPUError.invalid("outside the quads is \(outside)") }
+      if inside != [0, 252, 255, 255] && inside != [0, 253, 255, 255] { throw GPUError.invalid("quad 99 is \(LoinnirTest.hex(inside))") }
+      if outside != [0, 0, 0, 255] { throw GPUError.invalid("outside the quads is \(LoinnirTest.hex(outside))") }
     }
     attempt("two passes") { () throws(GPUError) in
       var list = GPUCommandList()
@@ -325,7 +325,7 @@ final class FrameBudgets {
       let px = unsafe back.pointer!.assumingMemoryBound(to: UInt8.self)
       let centre = (32 * 64 + 32) * 4
       let got = [unsafe px[centre], unsafe px[centre + 1], unsafe px[centre + 2], unsafe px[centre + 3]]
-      if got != [255, 0, 0, 255] { throw GPUError.invalid("a new device's first pass after a transfer drew \(got)") }
+      if got != [255, 0, 0, 255] { throw GPUError.invalid("a new device's first pass after a transfer drew \(LoinnirTest.hex(got))") }
       reportCheck(true, "frame: a new device's first pass, after a transfer on the compute queue, drew")
     }
     attempt("GL's frame") { () throws(GPUError) in try glFrame() }
@@ -343,7 +343,7 @@ final class FrameBudgets {
       }
       try probe.stamped("clear and one draw, two queues a pass", list)
       let p = try probe.pixel(probe.target, 400, 300)
-      if p != [255, 0, 0, 255] { throw GPUError.invalid("two queues a pass left \(p) at the centre") }
+      if p != [255, 0, 0, 255] { throw GPUError.invalid("two queues a pass left \(LoinnirTest.hex(p)) at the centre") }
       try probe.glFrame("_two_queues")
     }
     note("loinnir-test: frame budgets: \(failed == 0 ? "done" : "\(failed) FAILED")")

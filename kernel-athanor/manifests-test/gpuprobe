@@ -1,0 +1,7 @@
+# A board's Mali GPU: its power-up and what its driver read of it, then a reboot (user/test/swift/GPUProbe.swift).
+service base-test
+program gpuprobe
+mount /dev devmgr/dev
+mount /devmgr devmgr
+machine
+until

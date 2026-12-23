@@ -138,7 +138,7 @@ extension Loinnir {
   /// (a window's, `GPUDevice.exportWindowHandle`): sampled where it lies, never copied. `vmo` stays the caller's (the device maps its own
   /// reference to the pages); `.unsupported` where the device can't import (`DeviceFeatures.importHandle`). `free(_:)`
   /// lets the pages go.
-  public func importTexture(_ vmo: UInt32, format: TextureFormat, width: Int32, height: Int32, stride: Int32) throws(LoinnirError)
+  public func importTexture(_ vmo: UInt64, format: TextureFormat, width: Int32, height: Int32, stride: Int32) throws(LoinnirError)
     -> Texture
   {
     checkThread()

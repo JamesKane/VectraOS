@@ -68,9 +68,9 @@ extension CoreCases {
     let a = try colorTarget(Int32(w), Int32(h))
     let b = try colorTarget(Int32(w), Int32(h))
     let c = try colorTarget(Int32(w), Int32(h))
-    let source = try d.allocate(.device, bytes: 64)
-    let moved = try d.allocate(.device, bytes: 96)
-    let back = try d.allocate(.readback, bytes: 96)
+    let source = try allocate(.device, bytes: 64)
+    let moved = try allocate(.device, bytes: 96)
+    let back = try allocate(.readback, bytes: 96)
     var list = GPUCommandList()
     list.render(RenderingInfo(colors: [Attachment(image: a, load: .clear(0, 0, 1, 1))])) { r in r.draw(pso, root: red.address, vertices: 6) }
     list.barrier(from: .fragment, to: .transfer)
@@ -127,9 +127,9 @@ extension CoreCases {
           }
         }
       }
-      let upload = try d.allocate(.upload, bytes: data.count)
+      let upload = try allocate(.upload, bytes: data.count)
       store(upload, bytes: data)
-      let readback = try d.allocate(.readback, bytes: 8 * 8 * 2 * bytes)
+      let readback = try allocate(.readback, bytes: 8 * 8 * 2 * bytes)
       let level = ImageSubresourceLayers(aspects: .color, mip: 1, baseLayer: 1, layerCount: 2)
       var list = GPUCommandList()
       list.clear(image, color: .float(0, 0, 0, 0))
@@ -166,9 +166,9 @@ extension CoreCases {
     let b = try image(.rgba8, 8, 8, layers: 2, usage: usage)
     var data: [UInt8] = []
     for l in 0..<3 { for y in 0..<8 { for x in 0..<8 { for c in 0..<4 { data.append(texelByte(x, y, l, c)) } } } }
-    let upload = try d.allocate(.upload, bytes: data.count)
+    let upload = try allocate(.upload, bytes: data.count)
     store(upload, bytes: data)
-    let readback = try d.allocate(.readback, bytes: 8 * 8 * 2 * 4)
+    let readback = try allocate(.readback, bytes: 8 * 8 * 2 * 4)
     var list = GPUCommandList()
     list.copy(upload, to: a, regions: [BufferImageRegion(subresource: ImageSubresourceLayers(aspects: .color, mip: 1, baseLayer: 0, layerCount: 3),
                                                          imageExtent: Extent3D(width: 8, height: 8))])
@@ -205,9 +205,9 @@ extension CoreCases {
       let u = try image(.rgba8, 8, 8, depth: 4, dimension: .d3, usage: usage)
       var slices: [UInt8] = []
       for z in 0..<4 { for y in 0..<8 { for x in 0..<8 { for c in 0..<4 { slices.append(texelByte(x, y, z, c)) } } } }
-      let up = try d.allocate(.upload, bytes: slices.count)
+      let up = try allocate(.upload, bytes: slices.count)
       store(up, bytes: slices)
-      let out = try d.allocate(.readback, bytes: slices.count)
+      let out = try allocate(.readback, bytes: slices.count)
       var list = GPUCommandList()
       list.copy(up, to: v, regions: [BufferImageRegion(imageExtent: Extent3D(width: 8, height: 8, depth: 4))])
       list.clear(u, color: .float(0, 0, 0, 0))
@@ -257,12 +257,12 @@ extension CoreCases {
       depthIn += [UInt8(word & 255), UInt8((word >> 8) & 255), UInt8((word >> 16) & 255), UInt8(word >> 24)]
       stencilIn.append(UInt8(k * 9 + 1))
     }
-    let depthUp = try d.allocate(.upload, bytes: 64)
+    let depthUp = try allocate(.upload, bytes: 64)
     store(depthUp, bytes: depthIn)
-    let stencilUp = try d.allocate(.upload, bytes: 16)
+    let stencilUp = try allocate(.upload, bytes: 16)
     store(stencilUp, bytes: stencilIn)
-    let depthOut = try d.allocate(.readback, bytes: 256)
-    let stencilOut = try d.allocate(.readback, bytes: 64)
+    let depthOut = try allocate(.readback, bytes: 256)
+    let stencilOut = try allocate(.readback, bytes: 64)
     let layer1 = ImageSubresourceLayers(aspects: .depth, mip: 0, baseLayer: 1, layerCount: 1)
     let stencil1 = ImageSubresourceLayers(aspects: .stencil, mip: 0, baseLayer: 1, layerCount: 1)
     var list = GPUCommandList()
@@ -346,12 +346,12 @@ extension CoreCases {
     let b = try image(cf, 16, 16, mips: 2, usage: usage)
     var blocks: [UInt8] = []
     for i in 0..<16 * 16 { blocks.append(UInt8(truncatingIfNeeded: i * 7 + 5)) }
-    let upload = try d.allocate(.upload, bytes: blocks.count)
+    let upload = try allocate(.upload, bytes: blocks.count)
     store(upload, bytes: blocks)
-    let zeros = try d.allocate(.upload, bytes: 256 + 64)
+    let zeros = try allocate(.upload, bytes: 256 + 64)
     store(zeros, bytes: [UInt8](repeating: 0, count: 320))
-    let out0 = try d.allocate(.readback, bytes: 256)
-    let out1 = try d.allocate(.readback, bytes: 64)
+    let out0 = try allocate(.readback, bytes: 256)
+    let out1 = try allocate(.readback, bytes: 64)
     var list = GPUCommandList()
     list.copy(upload, to: a, regions: [BufferImageRegion(imageExtent: Extent3D(width: 16, height: 16))])
     list.copy(zeros, to: b, regions: [BufferImageRegion(imageExtent: Extent3D(width: 16, height: 16))])
@@ -393,14 +393,14 @@ extension CoreCases {
     guard f.blitImage else { return skip("transfers: blits", "no image blits") }
     let caps = d.limits
     let usage = copyUsage()
-    let upload = try d.allocate(.upload, bytes: 256)
+    let upload = try allocate(.upload, bytes: 256)
     store(upload, bytes: patternData())
     var done: [String] = []
     if caps.formats(.rgba8).blitSource, caps.formats(.rgba16float).blitDestination, caps.formats(.rgba8).filterable {
       // 8x8 to a 12x10 rectangle at (2, 3) of a 16x16, its x corners reversed.
       let a = try image(.rgba8, 8, 8, usage: usage)
       let h = try image(.rgba16float, 16, 16, usage: usage)
-      let out = try d.allocate(.readback, bytes: 16 * 16 * 8)
+      let out = try allocate(.readback, bytes: 16 * 16 * 8)
       var list = GPUCommandList()
       list.copy(upload, to: a)
       list.clear(h, color: .float(0, 0, 0, 0))
@@ -443,7 +443,7 @@ extension CoreCases {
     if caps.formats(.rgba8uint).blitSource, caps.formats(.rgba16uint).blitDestination {
       let a = try image(.rgba8uint, 8, 8, usage: usage)
       let wide = try image(.rgba16uint, 8, 8, usage: usage)
-      let out = try d.allocate(.readback, bytes: 8 * 8 * 8)
+      let out = try allocate(.readback, bytes: 8 * 8 * 8)
       var list = GPUCommandList()
       list.copy(upload, to: a)
       list.barrier(from: .transfer, to: .transfer)
@@ -467,7 +467,7 @@ extension CoreCases {
     if caps.formats(.rgba8).blitSource, caps.formats(.rgba8srgb).blitDestination {
       let a = try image(.rgba8, 8, 8, usage: usage)
       let s = try image(.rgba8srgb, 8, 8, usage: usage)
-      let out = try d.allocate(.readback, bytes: 256)
+      let out = try allocate(.readback, bytes: 256)
       var list = GPUCommandList()
       list.copy(upload, to: a)
       list.barrier(from: .transfer, to: .transfer)
@@ -498,7 +498,7 @@ extension CoreCases {
   func transferClearRanges() throws(GPUError) {
     guard f.clearImage, f.mipmaps, f.arrayImages, f.imageRegionCopies else { return skip("transfers: clears of ranges", "no clears, mips or arrays") }
     let image = try self.image(.rgba8, 8, 8, mips: 3, layers: 4, usage: copyUsage())
-    let out = try d.allocate(.readback, bytes: 4 * (64 + 16 + 4) * 4)
+    let out = try allocate(.readback, bytes: 4 * (64 + 16 + 4) * 4)
     var list = GPUCommandList()
     list.clear(image, color: .float(0, 0, 1, 1))
     list.barrier(from: .transfer, to: .transfer)
@@ -561,16 +561,16 @@ extension CoreCases {
 
   func transferCases() {
     var t = Clock.monotonic()
-    do throws(GPUError) { try transfersInterleaved() } catch { caught("transfers: between draws", error) }
-    do throws(GPUError) { try transferRows() } catch { caught("transfers: rows", error) }
-    do throws(GPUError) { try transferImages() } catch { caught("transfers: images", error) }
+    attempt("transfers: between draws") { () throws(GPUError) in try self.transfersInterleaved() }
+    attempt("transfers: rows") { () throws(GPUError) in try self.transferRows() }
+    attempt("transfers: images") { () throws(GPUError) in try self.transferImages() }
     lap("transfers: between draws, rows and images", t)
     t = Clock.monotonic()
-    do throws(GPUError) { try transferDepthStencil() } catch { caught("transfers: depth and stencil", error) }
-    do throws(GPUError) { try transferCompressed() } catch { caught("transfers: compressed", error) }
-    do throws(GPUError) { try transferBlits() } catch { caught("transfers: blits", error) }
-    do throws(GPUError) { try transferClearRanges() } catch { caught("transfers: clears of ranges", error) }
-    do throws(GPUError) { try transferResolveRegion() } catch { caught("transfers: resolve of a region", error) }
+    attempt("transfers: depth and stencil") { () throws(GPUError) in try self.transferDepthStencil() }
+    attempt("transfers: compressed") { () throws(GPUError) in try self.transferCompressed() }
+    attempt("transfers: blits") { () throws(GPUError) in try self.transferBlits() }
+    attempt("transfers: clears of ranges") { () throws(GPUError) in try self.transferClearRanges() }
+    attempt("transfers: resolve of a region") { () throws(GPUError) in try self.transferResolveRegion() }
     lap("transfers: depth and stencil, compressed, blits, clears and resolves", t)
   }
 }

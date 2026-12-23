@@ -638,7 +638,7 @@ final class CoreChecks {
     func check(_ name: String, _ out: GPUMemory, _ grid: (UInt32, UInt32, UInt32)) throws(GPUError) {
       let groups = Int(grid.0 * grid.1 * grid.2)
       let seen = [word(out, 0), word(out, 1), word(out, 2), word(out, 3)]
-      if seen != [grid.0, grid.1, grid.2, 7] { throw failure("\(name): the shader saw the grid \(seen)") }
+      if seen != [grid.0, grid.1, grid.2, 7] { throw failure("\(name): the shader saw the grid \(seen[0]) x \(seen[1]) x \(seen[2]), then \(seen[3])") }
       for i in 0..<(groups * 4) where word(out, 4 + i) != UInt32(i / 4 + 1) {
         throw failure("\(name): word \(i) is \(word(out, 4 + i)), not \(i / 4 + 1)")
       }

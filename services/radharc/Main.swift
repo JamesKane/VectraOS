@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // bin/radharc (D107, after todhchai's M4c and desktop.md §1): the
-// compositor, CPU-composited on the boot framebuffer. It owns the
-// framebuffer: the console becomes its first client through the console's
-// `handoff`, and draws into a window from then on. It composes into a
+// compositor, CPU-composited on the boot framebuffer, which it owns: the
+// console is a client like any other. It composes into a
 // shadow in memory and copies only the damage to the write-combining
 // framebuffer (slow to read, fast to write in runs), and serves
 // RadharcIPC: windows, each its own channel, images in clients' VMOs with
@@ -1577,7 +1576,7 @@ struct WindowSession: RadharcIPC.WindowHandler {
     }
     var pixels = unsafe Pixels(unsafe: mapping.address, width: Int(width), height: Int(height), stride: Int(stride))
     // The VMO too, which the ImageState keeps, for a GPU renderer that samples the image where it lies.
-    pixels.vmo = UInt32(truncatingIfNeeded: vmo.raw)
+    pixels.vmo = vmo.raw
     pixels.source = state.lock.withLock { () -> UInt64 in
       ImageState.sources += 1
       return ImageState.sources
@@ -3137,17 +3136,8 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     guard let export = start.export() else { Process.fail("no export (its manifest's `export per-client`)") }
     do throws(Status) { try root.serve(export) } catch { Process.fail("can't serve: \(error.rawValue)") }
 
-    // The console moves into a window (decided: Radharc's first client).
-    var handedOver = false
-    if let handoff = try? ns.connect("/svc/console/handoff"), let ends = try? dispatcher.pair() {
-      if (try? dispatcher.add(RadharcIPC.CompositorServer(channel: ends.b, impl: CompositorSession(state: state, client: "console")))) != nil {
-        var client = RadharcIPC.HandoffClient(channel: handoff)
-        handedOver = (try? client.take(compositor: ends.a)) != nil
-      }
-    }
     print("radharc: \(state.scene.width)x\(state.scene.height) on "
-      + (sink.map { "\(displayName)'s outputs \($0.summary)" } ?? "the boot framebuffer") + ", \(inputs), latch \(admitted)"
-      + (handedOver ? ", the console in a window" : ", no console to take over"))
+      + (sink.map { "\(displayName)'s outputs \($0.summary)" } ?? "the boot framebuffer") + ", \(inputs), latch \(admitted)")
     // Everything, from the first frame on.
     state.lock.withLock { state.scene.damageAll() }
     state.wake()

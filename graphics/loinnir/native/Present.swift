@@ -3,8 +3,8 @@
 // Loinnir's window on the device (D121, after todhchai's; D174, "Presentation, as designed"): a window's frames are a ring
 // of three GPU images (`GPUDevice.makePresentImage`), each given to the window as one of its images with the SDK's
 // `addImage`. A frame is rendered into a free one of them and presented. Where the device presents direct (Mali), the
-// window's image is the GPU's own; where it can't (Venus), the GPU copies the frame where Radharc reads it, in the list that
-// presents it. The CPU copies no pixel and reads none back. Where the device's timeline is a counter it can hand out
+// window's image is the GPU's own and nothing is copied; where it can't (Venus), the GPU copies the frame into memory the CPU
+// reads, in the list that presents it, and the CPU copies that into the window's Memory (`copyForVenus`), which it counts. Where the device's timeline is a counter it can hand out
 // (`timelineHandle`, Mali's), that is each image's acquire counter and the present names the frame's value, so nothing
 // waits for the GPU here; elsewhere the CPU waits for the frame before presenting it.
 //
@@ -32,15 +32,16 @@ func loinnirOpenDevice() throws(GPUError) -> any GPUDevice {
   return try VulkanDevice(storageImages: true, texelBuffers: true)
 }
 
-/// The calling thread, as a number (Loinnir's debug check that an instance is used from one thread): the thread's own word (libc's record), which a thread libc did not start leaves 0, so the check passes there.
-func loinnirThreadID() -> UInt { UInt(ThreadSlot.value) }
+/// The calling thread, as a number (Loinnir's debug check that an instance is used from one thread): Sys gives a program none, so the
+/// check passes for every thread.
+func loinnirThreadID() -> UInt { 0 }
 
-/// The size of the VMO behind `vmo`, which stays the caller's; nil if it can't be asked.
-func loinnirVmoSize(_ vmo: UInt32) -> Int? {
+/// The size of the Memory behind `vmo`, which stays the caller's; nil if it can't be asked.
+func loinnirVmoSize(_ vmo: UInt64) -> Int? {
   let borrowed = Handle(raw: vmo)
-  let size = try? VMO.size(borrowed)
+  let info = try? Memory.info(borrowed)
   _ = borrowed.release()
-  return size
+  return info.map { Int($0.pages) * 4096 }
 }
 
 /// One image of a window's ring: what the GPU draws into, the texture over it, and the window's number for it.
@@ -65,6 +66,8 @@ final class NativePresentation: LoinnirPresentation {
   /// Frames presented, and frames that found no free image or no credit and were dropped.
   var presented = 0
   var dropped = 0
+  /// Frames the CPU copied for the window, which happens under Venus alone.
+  var copied = 0
   init(window: WindowID, format: TextureFormat) {
     self.window = window
     self.format = format
@@ -107,8 +110,11 @@ extension Loinnir {
   /// The window, if there is one.
   public var window: WindowID? { native?.window }
 
-  /// Frames presented and frames dropped (no free image in the ring, or no credit from Radharc) so far.
-  public var presentCounts: (presented: Int, dropped: Int) { (native?.presented ?? 0, native?.dropped ?? 0) }
+  /// Frames presented, frames dropped (no free image in the ring, or no credit from Radharc) and frames the CPU copied for the
+  /// window (under Venus, every one; elsewhere none) so far.
+  public var presentCounts: (presented: Int, dropped: Int, copied: Int) {
+    (native?.presented ?? 0, native?.dropped ?? 0, native?.copied ?? 0)
+  }
 
   /// Takes the ring's images back from the window and the device, once the GPU is done with them.
   func dropRing(_ p: NativePresentation, _ loop: inout Loop) throws(LoinnirError) {
@@ -206,6 +212,7 @@ extension Loinnir {
       drawn = try submit(cmd)
     }
     if slot.timeline { reclaim() } else { try wait(drawn) }
+    if slot.frame.copyForVenus() { p.copied += 1 }
     do {
       try loop.presentImage(p.window, image: slot.image, configSeq: config.configSeq, drawnAt: slot.timeline ? drawn : nil)
       p.presented += 1

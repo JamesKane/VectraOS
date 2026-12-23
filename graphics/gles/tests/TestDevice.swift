@@ -147,9 +147,9 @@ final class TestDevice: GPUDevice {
 
   /// A window's images are staged: the memory they are copied into is exported.
   var exports = 0
-  func exportHandle(_ memory: GPUMemory) -> UInt32? {
+  func exportHandle(_ memory: GPUMemory) -> UInt64? {
     exports += 1
-    return UInt32(100 + exports)
+    return UInt64(100 + exports)
   }
 
   // MARK: Running a list

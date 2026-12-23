@@ -275,7 +275,7 @@ drivers/phy/	all	K1PciePhyTests,K1Usb2PhyTests	athanor-uefi-boot	man
 drivers/i2c/	all	K1I2CTests,CdnsI2CTests,DeviceTreeTests	athanor-uefi-boot	man
 drivers/spi/	all	CdnsSPITests	athanor-uefi-boot	man
 drivers/thermal/	all	K1TsensorTests,DevMgrTests	athanor-uefi-boot	man
-drivers/display/	all	GPUTests,DisplayDeviceTests	athanor-uefi-boot	man
+drivers/display/	all	GPUTests,DisplayDeviceTests	athanor-uefi-boot,athanor-uefi-boot-display	man
 drivers/display/linlon/	all	LinlonTests	athanor-uefi-boot	man
 drivers/display/dptx/	all	DPTXTests	athanor-uefi-boot	man
 drivers/gpu/	all	MaliTests,MaliCheckTests	athanor-uefi-boot	man
@@ -371,10 +371,10 @@ kernel-athanor/shell.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-router,atha
 kernel-athanor/run.cmake	all	-	athanor-uefi-boot-cpu	-
 kernel-athanor/tools/run.sh	all	-	-	-
 kernel-athanor/tools/check-cpu.sh	all	-	athanor-uefi-boot-cpu	-
-kernel-athanor/desktop-tests.cmake	all	-	athanor-uefi-boot-workspaces,athanor-uefi-boot-terminal,athanor-uefi-boot-vt,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-tracker,athanor-uefi-boot-kit	-
-kernel-athanor/desktop.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-workspaces,athanor-uefi-boot-terminal,athanor-uefi-boot-vt,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-tracker,athanor-uefi-boot-kit	-
+kernel-athanor/desktop-tests.cmake	all	-	athanor-uefi-boot-workspaces,athanor-uefi-boot-terminal,athanor-uefi-boot-vt,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-tracker,athanor-uefi-boot-kit,athanor-uefi-boot-display	-
+kernel-athanor/desktop.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-workspaces,athanor-uefi-boot-terminal,athanor-uefi-boot-vt,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-tracker,athanor-uefi-boot-kit,athanor-uefi-boot-display	-
 kernel-athanor/tools/check-net.sh	all	-	athanor-uefi-boot-net	-
-kernel-athanor/manifests-test/	all	-	athanor-uefi-boot-driver,athanor-uefi-boot-floor,athanor-uefi-boot-stdio,athanor-uefi-boot-net,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot,athanor-uefi-boot-apps,athanor-uefi-boot-install,athanor-uefi-boot-block,athanor-uefi-boot-scratch,athanor-uefi-boot-workspaces,athanor-uefi-boot-terminal,athanor-uefi-boot-vt,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-tracker,athanor-uefi-boot-kit,athanor-uefi-boot-audio-virtio,athanor-uefi-boot-audio-hda	-
+kernel-athanor/manifests-test/	all	-	athanor-uefi-boot-driver,athanor-uefi-boot-floor,athanor-uefi-boot-stdio,athanor-uefi-boot-net,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot,athanor-uefi-boot-apps,athanor-uefi-boot-install,athanor-uefi-boot-block,athanor-uefi-boot-scratch,athanor-uefi-boot-workspaces,athanor-uefi-boot-terminal,athanor-uefi-boot-vt,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-tracker,athanor-uefi-boot-kit,athanor-uefi-boot-display,athanor-uefi-boot-audio-virtio,athanor-uefi-boot-audio-hda	-
 kernel-athanor/scripts/	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-install	-
 kernel-athanor/tools/check-warm.sh	all	-	athanor-uefi-boot-warm,athanor-uefi-boot-warm-link	-
 kernel-athanor/tools/check-slots.sh	all	-	athanor-uefi-boot-install-slots	-
@@ -425,6 +425,8 @@ kernel-athanor/tools/check-notes.sh	all	-	athanor-uefi-boot-notes	-
 kernel-athanor/tools/check-import.sh	all	-	athanor-uefi-boot-import	-
 kernel-athanor/link.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-import,athanor-uefi-boot-ring,athanor-uefi-boot-warm-link,athanor-uefi-boot-trace,athanor-uefi-boot-novirtio	-
 kernel-athanor/names.cmake	all	-	athanor-uefi-boot-names	-
+kernel-athanor/gpu.cmake	all	-	athanor-uefi-boot-display,athanor-uefi-boot-gpuprobe	-
+user/test/swift/GPUProbe.swift	all	-	athanor-uefi-boot-gpuprobe	-
 kernel-athanor/audio.cmake	all	-	athanor-uefi-boot-audio-virtio,athanor-uefi-boot-audio-hda,athanor-uefi-boot-tone	-
 user/test/swift/ToneTest.swift	all	-	athanor-uefi-boot-tone	-
 kernel-athanor/platform.cmake	all	-	athanor-uefi-boot-platform	-

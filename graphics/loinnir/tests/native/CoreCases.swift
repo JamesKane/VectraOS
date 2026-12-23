@@ -4,14 +4,24 @@
 // the device Loinnir opened and judges what it reads back against a CPU reference, exactly where the work is exact
 // (pixel-aligned rectangles, nearest sampling, clears, copies) and within a stated tolerance where the hardware rounds
 // (blending, an MSAA edge, a linear mip blend). A case needs the features the device reports; one the device lacks is
-// skipped, with the reason, and a case that fails ends the run. Where the device refuses a command its flags
+// skipped, with the reason; a wrong pixel ends the run, and what a call throws fails the case and the run goes on. Where the device refuses a command its flags
 // promised, the case is skipped with the device's words, which the log shows.
 
 import GPUCore
 import Sys
 
 final class CoreCases {
-  let d: any GPUDevice
+  /// The device, and what makes another once one is lost.
+  private(set) var d: any GPUDevice
+  let another: () throws(GPUError) -> any GPUDevice
+  /// The memory the case under way has made and not freed: the case's end frees it, so the run holds what one case needs at once.
+  var made: [GPUMemory] = []
+  /// How many it made in all, and the most one case held at once, with that case's name.
+  var allocations = 0
+  var most = (count: 0, name: "")
+  /// Devices lost so far, and whether there is none left.
+  var losses = 0
+  var ended = false
   let f: DeviceFeatures
   var timeline: UInt64 = 0
   var passed = 0
@@ -31,8 +41,9 @@ final class CoreCases {
   /// The heap slots the cases use, from here up (Loinnir's own table uses the first of the sampler slots and none of these).
   let textureBase: UInt32 = 100
 
-  init(_ device: any GPUDevice) {
+  init(_ device: any GPUDevice, another: @escaping () throws(GPUError) -> any GPUDevice = { () throws(GPUError) in throw .lost }) {
     d = device
+    self.another = another
     f = device.limits.features
   }
 
@@ -81,13 +92,48 @@ final class CoreCases {
   func caught(_ name: String, _ e: GPUError) {
     switch e {
     case .unsupported(let why): skip(name, "the device refuses: \(why)")
-    case .invalid(let why): fail("\(name): invalid: \(why)")
-    case .outOfMemory(let what): fail("\(name): out of memory: \(what)")
-    case .failed(let call, let code): fail("\(name): \(call) failed with \(code)")
-    case .noDevice(let why): fail("\(name): no device: \(why)")
-    case .noLoader: fail("\(name): no Vulkan loader")
-    case .lost: fail("\(name): the GPU was lost")
+    default: bad("\(name): \(e)")
     }
+  }
+
+  /// One case: what it throws is said and counted, and the run goes on with the next, on another device if this one was lost.
+  func attempt(_ name: String, _ body: () throws(GPUError) -> Void) {
+    if ended { return }
+    var lost = false
+    do throws(GPUError) { try body() } catch {
+      caught(name, error)
+      lost = error == .lost
+    }
+    if made.count > most.count { most = (made.count, name) }
+    if !lost {
+      for m in made { d.free(m) }
+      made = []
+      return
+    }
+    // What it made went with the device.
+    made = []
+    losses += 1
+    timeline = 0
+    do throws(GPUError) {
+      guard losses < 8 else { throw .lost }
+      d = try another()
+      note("loinnir-test: on a new device after \(name)")
+    } catch {
+      ended = true
+      bad("no other device after \(name) (\(error)): the cases after it did not run")
+    }
+  }
+
+  func allocate(_ intent: MemoryIntent, bytes: Int) throws(GPUError) -> GPUMemory {
+    let m = try d.allocate(intent, bytes: bytes)
+    made.append(m)
+    allocations += 1
+    return m
+  }
+
+  func free(_ m: GPUMemory) {
+    made.removeAll { $0 == m }
+    d.free(m)
   }
 
   /// A depth or stencil format's name (Embedded Swift can't print an enum's value).
@@ -263,7 +309,7 @@ final class CoreCases {
   func readBack(_ list: GPUCommandList, _ target: GPUImage) throws(GPUError) -> [UInt8] {
     var l = list
     let size = Int(target.width) * Int(target.height) * 4
-    let readback = try d.allocate(.readback, bytes: size)
+    let readback = try allocate(.readback, bytes: size)
     l.copy(target, to: readback)
     try run(l)
     return read(readback, size)
@@ -306,7 +352,7 @@ final class CoreCases {
 
   func meshBuffer(_ rects: [Rect], width: Float, height: Float) throws(GPUError) -> GPUMemory {
     let v = vertices(rects, width: width, height: height)
-    let m = try d.allocate(.upload, bytes: v.count * 4)
+    let m = try allocate(.upload, bytes: v.count * 4)
     store(m, floats: v)
     return m
   }
@@ -657,7 +703,7 @@ final class CoreCases {
         let ms = try colorTarget(Int32(w), Int32(h), samples: 4)
         let msDepth = try image(format, Int32(w), Int32(h), samples: 4, usage: .depthStencilTarget)
         let resolved = try image(format, Int32(w), Int32(h), usage: .depthStencilTarget | .copySource)
-        let readback = try d.allocate(.readback, bytes: w * h * 4)
+        let readback = try allocate(.readback, bytes: w * h * 4)
         var list = GPUCommandList()
         list.render(RenderingInfo(colors: [Attachment(image: ms, load: .clear(0, 0, 1, 1), store: .discard)],
                                   depthStencil: DepthStencilAttachment(view: ImageView(msDepth), depthStore: store, clearDepth: 1,
@@ -744,7 +790,7 @@ final class CoreCases {
   /// The texels of layer `layer` of level `mip` of `image` (`width` by `height`, rgba8) after `list`.
   func readLayer(_ list: GPUCommandList, _ image: GPUImage, layer: UInt32, mip: UInt32 = 0, _ width: Int, _ height: Int) throws(GPUError) -> [UInt8] {
     var l = list
-    let readback = try d.allocate(.readback, bytes: width * height * 4)
+    let readback = try allocate(.readback, bytes: width * height * 4)
     l.copy(image, to: readback, regions: [BufferImageRegion(subresource: ImageSubresourceLayers(mip: mip, baseLayer: layer),
                                                             imageExtent: Extent3D(width: UInt32(width), height: UInt32(height)))])
     try run(l)
@@ -1169,7 +1215,7 @@ final class CoreCases {
     try d.writeTexture(slot, ImageView(texture))
     try d.writeSampler(1, SamplerDescriptor(filter: .nearest, addressMode: .clampToEdge, mipmapMode: .nearest))
     try d.writeSampler(2, SamplerDescriptor(filter: .nearest, addressMode: .clampToEdge, mipmapMode: .linear))
-    let table = try d.allocate(.upload, bytes: 32 * 5)
+    let table = try allocate(.upload, bytes: 32 * 5)
     for i in 0..<4 { params(table, i, texture: slot, sampler: 1, lod: Float(i)) }
     params(table, 4, texture: slot, sampler: 2, lod: 1.5)
     let pso = try quadPipeline(LoinnirShaders.lodFrag)
@@ -1189,7 +1235,7 @@ final class CoreCases {
       slices.append(c)
       for _ in 0..<16 { data.append(contentsOf: c) }
     }
-    let upload = try d.allocate(.upload, bytes: data.count)
+    let upload = try allocate(.upload, bytes: data.count)
     store(upload, bytes: data)
     let texture = try image(.rgba8, 4, 4, depth: 4, dimension: .d3, usage: .sampled | .copyDestination)
     var list = GPUCommandList()
@@ -1197,7 +1243,7 @@ final class CoreCases {
     let slot = textureBase + 1
     try d.writeTexture(slot, ImageView(texture))
     try d.writeSampler(1, SamplerDescriptor(filter: .nearest, addressMode: .clampToEdge, mipmapMode: .nearest))
-    let table = try d.allocate(.upload, bytes: 32 * 4)
+    let table = try allocate(.upload, bytes: 32 * 4)
     for k in 0..<4 { params(table, k, texture: slot, sampler: 1, w: (Float(k) + 0.5) / 4) }
     let pso = try quadPipeline(LoinnirShaders.volumeFrag)
     let px = try drawTiles(pso, table, count: 4, before: list)
@@ -1220,7 +1266,7 @@ final class CoreCases {
     let slot = textureBase + 2
     try d.writeTexture(slot, ImageView(texture))
     try d.writeSampler(1, SamplerDescriptor(filter: .nearest, addressMode: .clampToEdge, mipmapMode: .nearest))
-    let table = try d.allocate(.upload, bytes: 32 * 6)
+    let table = try allocate(.upload, bytes: 32 * 6)
     for i in 0..<6 { params(table, i, texture: slot, sampler: 1, direction: directions[i]) }
     let pso = try quadPipeline(LoinnirShaders.cubeFrag)
     let px = try drawTiles(pso, table, count: 6, before: list)
@@ -1238,7 +1284,7 @@ final class CoreCases {
       colors.append(c)
       data.append(contentsOf: c)
     }
-    let upload = try d.allocate(.upload, bytes: data.count)
+    let upload = try allocate(.upload, bytes: data.count)
     store(upload, bytes: data)
     let texture = try image(.rgba8, 8, 1, dimension: .d1, usage: .sampled | .copyDestination)
     var list = GPUCommandList()
@@ -1246,7 +1292,7 @@ final class CoreCases {
     let slot = textureBase + 3
     try d.writeTexture(slot, ImageView(texture))
     try d.writeSampler(1, SamplerDescriptor(filter: .nearest, addressMode: .clampToEdge, mipmapMode: .nearest))
-    let table = try d.allocate(.upload, bytes: 32)
+    let table = try allocate(.upload, bytes: 32)
     params(table, 0, texture: slot, sampler: 1)
     let pso = try quadPipeline(LoinnirShaders.lookup1dFrag)
     let px = try drawTiles(pso, table, count: 1, before: list)
@@ -1266,7 +1312,7 @@ final class CoreCases {
         data.append(contentsOf: [c[2], c[1], c[0], c[3]])
       }
     }
-    let upload = try d.allocate(.upload, bytes: data.count)
+    let upload = try allocate(.upload, bytes: data.count)
     store(upload, bytes: data)
     let texture = try image(.bgra8, 4, 4, usage: .sampled | .copyDestination)
     var list = GPUCommandList()
@@ -1274,7 +1320,7 @@ final class CoreCases {
     let slot = textureBase + 4
     try d.writeTexture(slot, ImageView(texture, format: .rgba8, swizzle: ComponentMapping(r: .b, b: .r)))
     try d.writeSampler(1, SamplerDescriptor(filter: .nearest, addressMode: .clampToEdge, mipmapMode: .nearest))
-    let table = try d.allocate(.upload, bytes: 32)
+    let table = try allocate(.upload, bytes: 32)
     params(table, 0, texture: slot, sampler: 1)
     let pso = try quadPipeline(LoinnirShaders.lodFrag)
     let px = try drawTiles(pso, table, count: 1, before: list)
@@ -1291,7 +1337,7 @@ final class CoreCases {
     }
     var data: [UInt8] = []
     for _ in 0..<16 { data.append(contentsOf: [255, 0, 0, 255]) }
-    let upload = try d.allocate(.upload, bytes: data.count)
+    let upload = try allocate(.upload, bytes: data.count)
     store(upload, bytes: data)
     let texture = try image(.rgba8, 4, 4, usage: .sampled | .copyDestination)
     var list = GPUCommandList()
@@ -1300,7 +1346,7 @@ final class CoreCases {
     try d.writeTexture(slot, ImageView(texture))
     try d.writeSampler(1, SamplerDescriptor(filter: .nearest, addressMode: .clampToBorder, mipmapMode: .nearest,
                                             customBorderColor: .float(0.25, 0.5, 0.75, 1)))
-    let table = try d.allocate(.upload, bytes: 32)
+    let table = try allocate(.upload, bytes: 32)
     params(table, 0, texture: slot, sampler: 1)
     let pso = try quadPipeline(LoinnirShaders.borderFrag)
     let px = try drawTiles(pso, table, count: 1, before: list)
@@ -1316,8 +1362,8 @@ final class CoreCases {
     guard f.uniformTexelBuffers, f.storageTexelBuffers, c.texelBuffer, c.storageTexelBuffer, c.storageTexelBufferAtomic else {
       return skip("texel buffers", "no texel buffers of r32uint")
     }
-    let source = try d.allocate(.upload, bytes: 64)
-    let target = try d.allocate(.readback, bytes: 64)
+    let source = try allocate(.upload, bytes: 64)
+    let target = try allocate(.readback, bytes: 64)
     var words: [UInt32] = []
     for i in 0..<16 { words.append(UInt32(i * 11 + 2)) }
     let p = unsafe source.pointer!.assumingMemoryBound(to: UInt32.self)
@@ -1360,7 +1406,7 @@ final class CoreCases {
   /// `copyImage` of a region onto another image at another offset, and what it leaves alone.
   func copyRegion() throws(GPUError) {
     guard f.copyImage, f.clearImage else { return skip("copy region", "no image copies or clears") }
-    let upload = try d.allocate(.upload, bytes: 256)
+    let upload = try allocate(.upload, bytes: 256)
     store(upload, bytes: patternData())
     let a = try image(.rgba8, 8, 8, usage: copyUsage())
     let b = try image(.rgba8, 8, 8, usage: copyUsage())
@@ -1380,7 +1426,7 @@ final class CoreCases {
   /// `blitImage` at twice the size with nearest filtering, and flipped.
   func blit() throws(GPUError) {
     guard f.blitImage, d.limits.formats(.rgba8).blitSource, d.limits.formats(.rgba8).blitDestination else { return skip("blit", "no image blits") }
-    let upload = try d.allocate(.upload, bytes: 256)
+    let upload = try allocate(.upload, bytes: 256)
     store(upload, bytes: patternData())
     let a = try image(.rgba8, 8, 8, usage: copyUsage())
     let big = try image(.rgba8, 16, 16, usage: copyUsage())
@@ -1423,8 +1469,8 @@ final class CoreCases {
       skip("clears: attachments inside a pass", "no clear attachments")
     }
     if f.fillBuffer && f.updateBuffer {
-      let device = try d.allocate(.device, bytes: 64)
-      let readback = try d.allocate(.readback, bytes: 64)
+      let device = try allocate(.device, bytes: 64)
+      let readback = try allocate(.readback, bytes: 64)
       var list = GPUCommandList()
       list.fill(device, bytes: 64, value: 0xAABB_CCDD)
       // Barriers between the transfers: the core's lists order work only where they say to (D58).
@@ -1446,9 +1492,9 @@ final class CoreCases {
       // Rows of 12 texels in the buffer, a 6 by 3 region placed at (2, 1) of an 8 by 8 image, and read back with rows of 8.
       var rows: [UInt8] = []
       for y in 0..<3 { for x in 0..<12 { rows.append(contentsOf: [UInt8(x * 10), UInt8(y * 50), 7, 255]) } }
-      let upload = try d.allocate(.upload, bytes: rows.count)
+      let upload = try allocate(.upload, bytes: rows.count)
       store(upload, bytes: rows)
-      let readback = try d.allocate(.readback, bytes: 256)
+      let readback = try allocate(.readback, bytes: 256)
       let image = try image(.rgba8, 8, 8, usage: copyUsage())
       var list = GPUCommandList()
       list.clear(image, color: .float(0, 0, 0, 1))
@@ -1476,69 +1522,69 @@ final class CoreCases {
   func runAll() {
     let start = Clock.monotonic()
     describe()
-    do throws(GPUError) { try samplerHeap() } catch { caught("sampler heap", error) }
+    attempt("sampler heap") { () throws(GPUError) in try self.samplerHeap() }
     var t = Clock.monotonic()
-    do throws(GPUError) { try depth() } catch { caught("depth", error) }
+    attempt("depth") { () throws(GPUError) in try self.depth() }
     lap("depth", t)
     t = Clock.monotonic()
-    do throws(GPUError) { try stencil() } catch { caught("stencil", error) }
+    attempt("stencil") { () throws(GPUError) in try self.stencil() }
     lap("stencil", t)
     t = Clock.monotonic()
-    do throws(GPUError) { try depth(kept: true) } catch { caught("depth kept", error) }
+    attempt("depth kept") { () throws(GPUError) in try self.depth(kept: true) }
     for c in [PixelFormat.depth24stencil8, .depth32fstencil8] {
-      do throws(GPUError) { try depth(combined: c) } catch { caught("depth on \(name(c))", error) }
+      attempt("depth on \(name(c))") { () throws(GPUError) in try self.depth(combined: c) }
     }
-    do throws(GPUError) { try depthOnly() } catch { caught("depth alone", error) }
-    do throws(GPUError) { try stencil(kept: true) } catch { caught("stencil kept", error) }
+    attempt("depth alone") { () throws(GPUError) in try self.depthOnly() }
+    attempt("stencil kept") { () throws(GPUError) in try self.stencil(kept: true) }
     lap("depth and stencil kept", t)
     t = Clock.monotonic()
-    do throws(GPUError) { try msaa() } catch { caught("msaa", error) }
-    do throws(GPUError) { try maskedSamples() } catch { caught("masked samples", error) }
+    attempt("msaa") { () throws(GPUError) in try self.msaa() }
+    attempt("masked samples") { () throws(GPUError) in try self.maskedSamples() }
     lap("msaa", t)
     t = Clock.monotonic()
-    do throws(GPUError) { try integerTargets() } catch { caught("integer targets", error) }
-    do throws(GPUError) { try floatTargets() } catch { caught("float targets", error) }
-    do throws(GPUError) { try integerVolume() } catch { caught("integer volume", error) }
+    attempt("integer targets") { () throws(GPUError) in try self.integerTargets() }
+    attempt("float targets") { () throws(GPUError) in try self.floatTargets() }
+    attempt("integer volume") { () throws(GPUError) in try self.integerVolume() }
     lap("integer targets", t)
     t = Clock.monotonic()
-    do throws(GPUError) { try integerWrites() } catch { caught("integer writes", error) }
+    attempt("integer writes") { () throws(GPUError) in try self.integerWrites() }
     lap("integer writes", t)
     t = Clock.monotonic()
-    do throws(GPUError) { try packedFormats() } catch { caught("packed formats", error) }
+    attempt("packed formats") { () throws(GPUError) in try self.packedFormats() }
     lap("packed formats", t)
-    do throws(GPUError) { try clearsOfOneOfSeveral() } catch { caught("clear of one of several", error) }
+    attempt("clear of one of several") { () throws(GPUError) in try self.clearsOfOneOfSeveral() }
     t = Clock.monotonic()
-    do throws(GPUError) { try layers() } catch { caught("layers", error) }
-    do throws(GPUError) { try multiview() } catch { caught("multiview", error) }
-    do throws(GPUError) { try cull() } catch { caught("cull", error) }
+    attempt("layers") { () throws(GPUError) in try self.layers() }
+    attempt("multiview") { () throws(GPUError) in try self.multiview() }
+    attempt("cull") { () throws(GPUError) in try self.cull() }
     lap("cull", t)
     t = Clock.monotonic()
-    do throws(GPUError) { try blend() } catch { caught("blend", error) }
+    attempt("blend") { () throws(GPUError) in try self.blend() }
     lap("blend", t)
     t = Clock.monotonic()
-    do throws(GPUError) { try mips() } catch { caught("mips", error) }
+    attempt("mips") { () throws(GPUError) in try self.mips() }
     lap("mips", t)
     t = Clock.monotonic()
-    do throws(GPUError) { try volume() } catch { caught("volume", error) }
+    attempt("volume") { () throws(GPUError) in try self.volume() }
     lap("volume", t)
     t = Clock.monotonic()
-    do throws(GPUError) { try cube() } catch { caught("cube", error) }
+    attempt("cube") { () throws(GPUError) in try self.cube() }
     lap("cube", t)
     t = Clock.monotonic()
-    do throws(GPUError) { try oneDimensional() } catch { caught("1d", error) }
-    do throws(GPUError) { try array2D() } catch { caught("2d array", error) }
-    do throws(GPUError) { try array1D() } catch { caught("1d array", error) }
-    do throws(GPUError) { try swizzle() } catch { caught("swizzle", error) }
-    do throws(GPUError) { try customBorder() } catch { caught("custom border", error) }
-    do throws(GPUError) { try texelBuffers() } catch { caught("texel buffers", error) }
+    attempt("1d") { () throws(GPUError) in try self.oneDimensional() }
+    attempt("2d array") { () throws(GPUError) in try self.array2D() }
+    attempt("1d array") { () throws(GPUError) in try self.array1D() }
+    attempt("swizzle") { () throws(GPUError) in try self.swizzle() }
+    attempt("custom border") { () throws(GPUError) in try self.customBorder() }
+    attempt("texel buffers") { () throws(GPUError) in try self.texelBuffers() }
     lap("1d, swizzle, custom border and texel buffers", t)
     t = Clock.monotonic()
     elsewhereCases()
     lap("viewports and sparse resources", t)
     t = Clock.monotonic()
-    do throws(GPUError) { try copyRegion() } catch { caught("copy region", error) }
-    do throws(GPUError) { try blit() } catch { caught("blit", error) }
-    do throws(GPUError) { try clears() } catch { caught("clears", error) }
+    attempt("copy region") { () throws(GPUError) in try self.copyRegion() }
+    attempt("blit") { () throws(GPUError) in try self.blit() }
+    attempt("clears") { () throws(GPUError) in try self.clears() }
     lap("copies, blits and clears", t)
     transferCases()
     t = Clock.monotonic()
@@ -1548,6 +1594,7 @@ final class CoreCases {
     if d.backend.utf8.elementsEqual("mali".utf8) { resourceCases() }
     placedImages()
     // A check that failed without ending the run (`bad`) fails it here, on every backend, after all have run.
+    note("loinnir-test: core cases: \(allocations) buffers made, at most \(most.count) held at once (\(most.name)), \(losses) devices lost")
     if softFailures != 0 { fail("\(softFailures) core checks failed") }
     note("loinnir-test: core cases: \(passed) passed, \(skipped) skipped, \((Clock.monotonic() - start) / 1_000_000) ms")
     for l in probeLines { note("loinnir-test: scissor probe: " + l) }
