@@ -28,14 +28,19 @@ extension CoreCases {
     guard f.placedImages, d.limits.placedFormats(.rgba8).sampled, d.limits.placedFormats(.rgba8).renderTarget, rgbaTarget else {
       return skip("placed images", "no placed images")
     }
-    let offset = 256
+    // Past the start of the memory, where every image of the case may be: the device's alignment, or 256 if that is less.
+    let offset = max(256, try d.placedRequirements(try placedImage(10, 10, .sampled | .renderTarget | .copySource | .copyDestination)).alignment)
 
     // 1. Texels written through the map at the reported pitch, copied out and sampled.
     do {
-      let memory = try d.allocate(.upload, bytes: 1 << 16)
+      let memory = try d.allocate(.upload, bytes: offset + (1 << 16))
       let image = try placedImage(8, 8, .sampled | .copySource)
       let need = try d.placedRequirements(image)
-      if need.alignment > 64 || offset % need.alignment != 0 { bad("placed: alignment \(need.alignment) is not 64 or less") }
+      // Any power of two Vulkan allows; the Mali backend's own is a cache line.
+      let most = d.backend.utf8.elementsEqual("mali".utf8) ? 64 : 65536
+      if need.alignment <= 0 || need.alignment & (need.alignment - 1) != 0 || need.alignment > most {
+        bad("placed: alignment \(need.alignment) is not a power of two of at most \(most)")
+      }
       try d.place(image, in: memory, offset: offset)
       let l = try d.placedLayout(image, aspect: .color, mip: 0, layer: 0)
       if l.rowPitch % 64 != 0 || l.rowPitch < 32 { bad("placed: row pitch \(l.rowPitch) is not a multiple of 64 holding a row") }
@@ -67,7 +72,7 @@ extension CoreCases {
 
     // 2. A clear and a draw into a placed colour target, read through the map at the pitch.
     do {
-      let memory = try d.allocate(.readback, bytes: 1 << 16)
+      let memory = try d.allocate(.readback, bytes: offset + (1 << 16))
       let target = try placedImage(10, 10, .renderTarget | .copySource)
       try d.place(target, in: memory, offset: offset)
       let l = try d.placedLayout(target, aspect: .color, mip: 0, layer: 0)
@@ -100,7 +105,7 @@ extension CoreCases {
 
     // 3. Two images placed at one offset alias.
     do {
-      let memory = try d.allocate(.readback, bytes: 1 << 16)
+      let memory = try d.allocate(.readback, bytes: offset + (1 << 16))
       let a = try placedImage(8, 8, .copySource | .copyDestination)
       let b = try placedImage(8, 8, .copySource)
       try d.place(a, in: memory, offset: offset)
