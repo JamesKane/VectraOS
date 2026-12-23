@@ -15,13 +15,13 @@ list(FILTER _desktop_base EXCLUDE REGEX "^etc/manifests/(desktop-test|base-test|
 # The plumber with the volume, for its isfile and isdir.
 list(TRANSFORM _desktop_base REPLACE "^etc/manifests/plumber\\.manifest=.*" "etc/manifests/plumber.manifest=${_t}/plumber")
 
-#   athanor_desktop_suite(NAME SOURCE [SECONDS n] [PROGRAMS p...] [MANIFESTS name[=file]...] [ENTRIES entry...] [FILES made...])
+#   athanor_desktop_suite(NAME SOURCE [SOURCES more...] [SECONDS n] [PROGRAMS p...] [MANIFESTS name[=file]...] [ENTRIES entry...] [FILES made...])
 # Builds the suite bin/NAME-test from SOURCE and its image, and adds the test athanor-uefi-boot-NAME: the suite passes every check. PROGRAMS are
 # bin/ entries beside the base's; MANIFESTS are files of manifests-test, NAME-test's added; LINES are patterns the console must also show.
 # SECONDS caps the boot, and measures nothing. SOUND and GPU: a sound device and a virtio GPU
 # (check-boot-uefi.sh's ATHANOR_SOUND and ATHANOR_GPU). CHECK: the script that boots it, if not that one.
 function(athanor_desktop_suite name source)
-  cmake_parse_arguments(D "" "SECONDS;SOUND;GPU;CHECK" "PROGRAMS;MANIFESTS;ENTRIES;FILES;LINES" ${ARGN})
+  cmake_parse_arguments(D "" "SECONDS;SOUND;GPU;CHECK" "SOURCES;PROGRAMS;MANIFESTS;ENTRIES;FILES;LINES" ${ARGN})
   if(NOT D_SECONDS)
     set(D_SECONDS 180)
   endif()
@@ -29,7 +29,9 @@ function(athanor_desktop_suite name source)
     set(D_CHECK check-boot-uefi.sh)
   endif()
   set(program ${_programs}/${name}-test)
-  croi_user_program(${program} PIE SYS IPC UNMARKED SWIFT ${_repo}/${source} ${_report})
+  set(sources ${D_SOURCES})
+  list(TRANSFORM sources PREPEND ${_repo}/)
+  croi_user_program(${program} PIE SYS IPC UNMARKED SWIFT ${_repo}/${source} ${sources} ${_report})
   set(entries ${_desktop_base} bin/${name}-test=${program} ${D_ENTRIES})
   set(files ${program} ${D_FILES})
   foreach(p ${D_PROGRAMS})
@@ -96,4 +98,4 @@ athanor_desktop_suite(deskbar shell/deskbar/tests/native/Main.swift PROGRAMS min
 athanor_desktop_suite(tracker shell/tracker/tests/native/Main.swift MANIFESTS tracker
   LINES "^tracker: query Queries/Find [1-9][0-9]* matches$" "^tracker: query Queries/Find added arrival\\.md$")
 athanor_desktop_suite(kit ui/kit/tests/native/Main.swift ENTRIES lib/kit/kit-sample.tsv=${_repo}/ui/kit/tests/kit-sample.tsv)
-athanor_desktop_suite(display drivers/display/tests/native/Main.swift GPU 2d)
+athanor_desktop_suite(display drivers/display/tests/native/Main.swift SOURCES drivers/display/tests/native/Images.swift GPU 2d)

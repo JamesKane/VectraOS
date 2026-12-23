@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // One connection to a display's driver host (`DisplayDeviceIPC.Display`).
-// Its images are its own: only it detaches, flushes or shows them. The
+// Its images are its own, at most six at once: only it detaches, flushes or shows them. The
 // first connection to show, present or set a mode on an output holds that
 // output until it closes, and the others' calls that would change it are
 // refused; what only reads is open to all. Closing it detaches its images,
@@ -14,6 +14,17 @@ import IPC
 public protocol DisplayEngine: AnyObject, DisplayDeviceIPC.DisplayHandler {
   var holders: Holders { get set }
 }
+
+extension DisplayEngine {
+  /// Never called: the session answers it.
+  public func attach(vmo: consuming Handle, width: UInt32, height: UInt32) throws(DisplayDeviceIPC.DisplayError) -> UInt32 {
+    throw .unavailable
+  }
+}
+
+/// The bytes from one row of an image `width` pixels wide to the next: a
+/// multiple of 64, which every GPU that draws into it or samples it reads.
+public func imageRowBytes(width: UInt32) -> UInt32 { (width * 4 + 63) & ~63 }
 
 public final class DisplaySession<Engine: DisplayEngine>: DisplayDeviceIPC.DisplayHandler {
   public private(set) var engine: Engine
@@ -56,10 +67,21 @@ public final class DisplaySession<Engine: DisplayEngine>: DisplayDeviceIPC.Displ
     try engine.latched(output: output)
   }
 
+  /// No driver takes a client's memory.
   public func attach(vmo: consuming Handle, width: UInt32, height: UInt32) throws(DisplayDeviceIPC.DisplayError) -> UInt32 {
-    let id = try engine.attach(vmo: vmo, width: width, height: height)
-    images.append(id)
-    return id
+    throw .unavailable
+  }
+
+  /// The images a connection may have at once: two an output for three
+  /// outputs, or for one with what a frame handed over and a resize add.
+  static var imageLimit: Int { 6 }
+
+  public func makeImage(width: UInt32, height: UInt32) throws(DisplayDeviceIPC.DisplayError) -> DisplayDeviceIPC.Image {
+    guard width > 0, height > 0 else { throw .invalid }
+    guard images.count < Self.imageLimit else { throw .unavailable }
+    let made = try engine.makeImage(width: width, height: height)
+    images.append(made.id)
+    return made
   }
 
   public func detach(image: UInt32) {

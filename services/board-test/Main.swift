@@ -353,16 +353,18 @@ func displays(_ ns: Namespace, _ hosts: [String], until deadline: Int64) {
     return
   }
   // Eight bars, white to black through the primaries, as a monitor shows them.
-  let w = Int(o.width), hgt = Int(o.height), bytes = (w * hgt * 4 + 4095) & ~4095
+  let w = Int(o.width), hgt = Int(o.height)
   let colors: [UInt32] = [0xFFFFFF, 0xFFFF00, 0x00FFFF, 0x00FF00, 0xFF00FF, 0xFF0000, 0x0000FF, 0x000000]
   var shown = false
-  if let vmo = try? VMO.create(size: bytes), let m = try? VMO.map(vmo, length: bytes) {
-    for y in 0..<hgt {
-      for x in 0..<w { m.store(colors[x * 8 / w], at: (y * w + x) * 4) }
+  if let made = try? client.makeImage(width: o.width, height: o.height) {
+    let image = made.id, row = Int(made.rowBytes)
+    let vmo = made.takeMemory()
+    if let m = try? VMO.map(vmo, length: row * hgt) {
+      for y in 0..<hgt {
+        for x in 0..<w { m.store(colors[x * 8 / w], at: y * row + x * 4) }
+      }
     }
-    if let dup = try? vmo.duplicate(), let image = try? client.attach(vmo: dup, width: o.width, height: o.height),
-      (try? client.show(output: o.id, image: image)) != nil
-    {
+    if (try? client.show(output: o.id, image: image)) != nil {
       shown = (try? client.flush(image: image, damage: [])) != nil
       sleep(until: Clock.monotonic() + 2_000_000_000)
       shown = shown && (try? client.show(output: o.id, image: 0)) != nil
