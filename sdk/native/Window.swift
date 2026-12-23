@@ -937,7 +937,10 @@ extension Loop {
     let timeline = acquire != nil
     _ = consume acquire
     guard !timeline else { throw .system(code(.unsupported)) }
-    guard width > 0, height > 0, stride >= width, let mine = try? vmo.duplicate(Rights.mapRead | Rights.grant),
+    // One that no mapping caches is a GPU's, which Radharc's GPU may sample where it lies: a device is attached to memory only by a
+    // handle that may write it.
+    let rights = (try? Memory.isUncached(vmo)) ?? false ? Rights.mapRead | Rights.mapWrite | Rights.grant : Rights.mapRead | Rights.grant
+    guard width > 0, height > 0, stride >= width, let mine = try? vmo.duplicate(rights),
       let fence = try? Counter.create()
     else { throw .system(-1) }
     let image = w.nextImage

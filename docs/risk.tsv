@@ -279,10 +279,10 @@ drivers/display/	all	GPUTests,DisplayDeviceTests	athanor-uefi-boot,athanor-uefi-
 drivers/display/linlon/	all	LinlonTests	athanor-uefi-boot	man
 drivers/display/dptx/	all	DPTXTests	athanor-uefi-boot	man
 drivers/gpu/	all	MaliTests,MaliCheckTests	athanor-uefi-boot	man
-services/radharc/gpu/	all	-	athanor-uefi-boot	man
+services/radharc/gpu/	all	-	athanor-uefi-boot,athanor-uefi-boot-compose	man
 ui/gpu/	all	UIGPUTests,ValhallBackendTests,ShaderCompilerTests	athanor-uefi-boot	man
-services/radharc/shaders/	all	-	athanor-uefi-boot	man
-services/radharc/tests/gpu/	all	-	athanor-uefi-boot	man
+services/radharc/shaders/	all	-	athanor-uefi-boot,athanor-uefi-boot-compose	man
+services/radharc/tests/gpu/	all	-	athanor-uefi-boot-compose	man
 drivers/net/	all	NetClassTests,K1EmacTests	athanor-uefi-boot,athanor-uefi-boot-net,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot	man
 drivers/block/	all	BlockTests,SdhciTests,NvmeTests,FatFsTests,FsTests,VirtioTests,USBTests,InstallPlanTests	athanor-uefi-boot,athanor-uefi-boot-persist,athanor-uefi-boot-disk,athanor-uefi-boot-novirtio,athanor-uefi-boot-install,athanor-uefi-boot-fat,athanor-uefi-boot-block,athanor-uefi-boot-scratch	man
 drivers/block/sdhci/	all	SdhciTests,BlockTests	athanor-uefi-boot	man
@@ -424,7 +424,7 @@ kernel-athanor/tools/check-notes.sh	all	-	athanor-uefi-boot-notes	-
 kernel-athanor/tools/check-import.sh	all	-	athanor-uefi-boot-import	-
 kernel-athanor/link.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-import,athanor-uefi-boot-ring,athanor-uefi-boot-warm-link,athanor-uefi-boot-trace,athanor-uefi-boot-novirtio	-
 kernel-athanor/names.cmake	all	-	athanor-uefi-boot-names	-
-kernel-athanor/gpu.cmake	all	-	athanor-uefi-boot-display,athanor-uefi-boot-gpuprobe	-
+kernel-athanor/gpu.cmake	all	-	athanor-uefi-boot-compose,athanor-uefi-boot-display,athanor-uefi-boot-gpuprobe	-
 user/test/swift/GPUProbe.swift	all	-	athanor-uefi-boot-gpuprobe	-
 kernel-athanor/audio.cmake	all	-	athanor-uefi-boot-audio-virtio,athanor-uefi-boot-audio-hda,athanor-uefi-boot-tone	-
 user/test/swift/ToneTest.swift	all	-	athanor-uefi-boot-tone	-
