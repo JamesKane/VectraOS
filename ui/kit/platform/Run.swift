@@ -480,6 +480,7 @@ public final class Session {
     }
     guard let surface = loop.cpuSurface(p.id) else {
       popupTrace?("level \(n): not drawn: no buffer free")
+      loop.requestFrame(p.id)
       return
     }
     let scale = w.config.map { Float($0.scale) / 120 } ?? 1
@@ -500,13 +501,14 @@ public final class Session {
         for x in 0..<cols where unsafe row[x] & 0xFF_FFFF != ground { drawn += 1 }
       }
     }
-    // (Refused, it is drawn again with the next frame.)
+    // (Refused, the popup asks for a frame of its own, which draws it again: its owner may have nothing more to draw.)
     do throws(WindowError) {
       try loop.present(p.id, surface, configSeq: c.configSeq, damage: nil)
       w.popups[n].stale = false
       popupTrace?("level \(n): presented, \(cols)x\(rows) pixels, \(drawn) of them not the ground's")
     } catch {
       popupTrace?("level \(n): not presented: \(error.description)")
+      loop.requestFrame(p.id)
     }
   }
 
@@ -872,6 +874,11 @@ public final class Session {
         }
         w.frameTime = Deadline.now.since(began).nanoseconds
         syncPopup(w)
+      } else if changed || w.unpresented {
+        // No buffer free: what changed is kept, and drawn with the frame asked for below.
+        if changed, let damage = r.ui.damage { w.pendingDamage = KitWindow.union(w.pendingDamage, damage) }
+        w.unpresented = true
+        w.due = true
       }
       if let stop = afterFrame, stop(w) { stopped = true }
     }
