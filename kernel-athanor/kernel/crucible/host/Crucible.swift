@@ -151,6 +151,7 @@ extension Crucible {
     nonisolated(unsafe) static var clock: UInt64 = 1_000        // the host's time: a test moves it
     nonisolated(unsafe) static var timerAt: UInt64 = 0         // what the timer is set to (0: stopped)
     static func nanoseconds() -> UInt64 { unsafe clock }
+    static func counter() -> UInt64 { unsafe clock }
     static func armTimer(atNanoseconds at: UInt64) { unsafe timerAt = at }
     static func stopTimer() { unsafe timerAt = 0 }
     // Interrupts as arm64's: a wired line's key is its number; message keys 1024 + an event, the same on every core. With `perCoreKeys`, as

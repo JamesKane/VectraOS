@@ -641,6 +641,43 @@ extension Core {
             #expect(Self.call(.lease, 13, probe.r1, 0).status == .revoked)                             // the handle itself is gone after severing
         }
 
+        /// SET_UTC: by its Trap alone, absolute, either way; the words change together, and a domain made later has them as they were set.
+        @Test func theClockIsSetByItsTrapAlone() throws {
+            _ = Self.setup(authority: Domain.authorityHardware)
+            let page = try #require(FrameTable.alloc())
+            unsafe SupportPage.frame = page
+            defer { unsafe SupportPage.frame = 0 }
+            let lease = Self.call(.lease, 0).r1, now = Crucible.counter()
+            let set = Self.call(.lease, 12, lease, 1 << 5).r1, other = Self.call(.lease, 12, lease, 0b11111).r1
+            func words() -> [UInt64] { [32, 40, 48].map { Crucible.readWord(page + $0) } }
+            #expect(Self.call(.lease, 13, set, 5, 1_700_000_000, now).status == .ok && words() == [1_700_000_000, now, 2])
+            #expect(Self.call(.lease, 13, set, 5, 0, now).status == .invalid)
+            #expect(Self.call(.lease, 13, set, 5, 1, now + 1).status == .invalid)
+            #expect(Self.call(.lease, 13, other, 5, 1, now).status == .noRights && words() == [1_700_000_000, now, 2])
+            #expect(Self.call(.lease, 13, set, 5, 1_600_000_000, now - 5).status == .ok && words() == [1_600_000_000, now - 5, 4])
+            let d = try #require(Domain.create())
+            #expect(words() == [1_600_000_000, now - 5, 4] && Crucible.translate(Domain.root(d), SupportPage.address)?.pa == page)
+        }
+
+        /// Two cores set the clock as a program reads it by the page's rule: the two words it gets are always of one setting.
+        @Test func aReaderOfTheClockNeverMixesTwoSettings() throws {
+            _ = Self.setup(authority: Domain.authorityHardware)
+            let page = try #require(FrameTable.alloc())
+            unsafe SupportPage.frame = page
+            defer { unsafe SupportPage.frame = 0 }
+            _ = SupportPage.setUTC(seconds: 1, counter: 1)
+            let mixed = Cores.meet + 80, read = Cores.meet + 88
+            Crucible.writeWord(mixed, 0); Crucible.writeWord(read, 0)
+            Cores.two { k in
+                for n in 1...3000 as ClosedRange<UInt64> {
+                    if k == 0 { let v = n % 900 + 1; _ = SupportPage.setUTC(seconds: v, counter: v); continue }
+                    let s = Cores.read(page + 48), a = Cores.read(page + 32), b = Cores.read(page + 40)
+                    if s & 1 == 0, Cores.read(page + 48) == s { Cores.count(read); if a != b { Cores.count(mixed) } }
+                }
+            }
+            #expect(Cores.read(mixed) == 0 && Cores.read(read) > 0 && Crucible.readWord(page + 48) & 1 == 0)
+        }
+
         /// The Sky1's MCFG: four allocations at one base, buses 48-79, 96-127, 144-175 and 192-255.
         static let sky1: [(base: UInt64, start: UInt64, end: UInt64)] = [(0x2000_0000, 192, 255), (0x2000_0000, 144, 175), (0x2000_0000, 96, 127), (0x2000_0000, 48, 79)]
         static func refuses(_ table: [(base: UInt64, start: UInt64, end: UInt64)], _ base: UInt64, _ length: UInt64) -> Bool {

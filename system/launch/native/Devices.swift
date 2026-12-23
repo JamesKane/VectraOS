@@ -36,16 +36,16 @@ open class DeviceBroker: @unchecked Sendable {
 }
 
 /// The firmware and kernel functions the launcher asks for: a restart, a
-/// power off, a warm boot and the sampler, a Trap for each, good for that
+/// power off, a warm boot, the sampler and the clock's setting, a Trap for each, good for that
 /// function alone. Made by the launcher itself from the root lease before it
 /// gives the lease away, since the kernel ends a Trap with the domain that
 /// made it: so they work when devmgr has died.
 public final class Traps: @unchecked Sendable {
-  public static let reset: UInt64 = 2, off: UInt64 = 4, warm: UInt64 = 8, sampler: UInt64 = 16
+  public static let reset: UInt64 = 2, off: UInt64 = 4, warm: UInt64 = 8, sampler: UInt64 = 16, clock: UInt64 = 32
   var held: [(mask: UInt64, raw: UInt64)] = []
 
   public init(root: UInt64) {
-    for mask in [Self.reset, Self.off, Self.warm, Self.sampler] {
+    for mask in [Self.reset, Self.off, Self.warm, Self.sampler, Self.clock] {
       let made = sys(Call.lease, 12, root, mask)
       if made.status == 0 { held.append((mask, made.r1)) }
     }
