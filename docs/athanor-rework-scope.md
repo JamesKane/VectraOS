@@ -1097,6 +1097,12 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
     a dry run first, then the owner's word.
   - For the pass that makes it maintainable: `ath_dma_barrier` and `croi_dma_barrier` do one job; IPC's ring needs a fence between CPUs under its own name.
 
+- 2026-12-23, 08:32: **Radharc composes on the board's Mali under Athanor** (847b4d3d): both themes' 1080p frames equal the CPU's in every pixel, 4K frames and UIGPU pass, and
+  the firmware halts cleanly with Radharc holding a context. One check fails: Radharc uploads a window's GPU frames where it should sample them where they lie.
+  - `loinnir-test` passes whole there (193 checks). The lost Mali's cause is observed: a draw of vertices 0 to 5 shades 0 to 7, one of indices 9 to 14 shades 8 to 15.
+  - `athanor-next` 1c150d19 passes 66 of 66 and 59 of 59. Its board run failed one check of 159 (the events queued for a window that reads nothing), so `athanor`
+    stays at c7197549 until that is explained.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
