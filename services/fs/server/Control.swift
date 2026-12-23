@@ -36,14 +36,14 @@ extension FsService {
     let words = Self.words(line)
     let request: ControlRequest
     if words == [Array("sync".utf8)] {
-      // Waits for the commit, so a write that returns says it is on the disk;
-      // one that failed is the write's error.
+      // Waits until the commit has ended, however long that takes, so a write
+      // that returns says it is on the disk; one that failed is the write's error.
       let ticket: SyncTicket
       do throws(Status) { ticket = try SyncTicket() } catch { throw .io }
       lock.withLock { requests.append(.sync(ticket)) }
       requestBell.ring()
       do throws(Status) {
-        try ticket.done.wait(deadline: Clock.monotonic() + Self.syncPatience)
+        try ticket.done.wait()
       } catch {
         throw .io
       }

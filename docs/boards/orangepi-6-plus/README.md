@@ -1306,13 +1306,11 @@ of the Samsung (AbyssBSD, Plan R, the ESPs) and the whole of the Crucial
      from MiB 411137 on). It is put back with
      `dd ibs=64k obs=1m conv=fsync of=` that partition, on the owner's word.
   4. `open`: the mount and the check, by the image that may write. It writes
-     no file. The hash of the rest of the Samsung is what it was. The partition's
-     SHA-256 will differ from the backup's: this volume's change journal has
-     333,837 records, 268,301 more than fs keeps, and every commit drops 4096
-     of them (rehearsed on a copy, 2026-12-23: no file, attribute or index
-     changed). Under load its sync took over 4 s there, and the step failed.
-     Not to be run on the board until that is settled.
-  5. `files`, two boots: the first writes. The hash of the rest of the Samsung is
+     no file. The partition's SHA-256 is still the backup's, and the hash of the
+     rest of the Samsung is what it was.
+  5. `files`, two boots: the first writes. This volume's change journal has
+     333,837 records, 268,301 more than fs keeps, and each commit that writes
+     a change drops 4096 of them. The hash of the rest of the Samsung is
      what it was, and `vx fsck` on a new copy of the volume passes; then Croi,
      and the owner looks.
   The image has no desktop, no apps of the volume and no records of the

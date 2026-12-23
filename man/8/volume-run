@@ -28,8 +28,7 @@ The image has a cpu link (cpu(8)) where there is a serial device for one; its en
 The dry image's command line names it.
 
 `open` waits until the volume is open and has passed its check, says how many names are in `/data`, and asks fs for a `sync`.
-It writes no file, and nor does the rest of the image: a volume that was closed properly, and whose change journal holds no more than its 65,536 records, is what it was, byte for byte.
-Of a longer journal each commit, the `sync` and the restart's among them, drops the oldest 4096 records, which writes the journal, the bitmap and the superblock.
+It writes no file, and nor does the rest of the image: a volume that was closed properly is what it was, byte for byte.
 A volume that wasn't closed properly is written as it is mounted, before the check: fs puts its log in order and frees the files that were deleted while open.
 
 `files` takes two boots.

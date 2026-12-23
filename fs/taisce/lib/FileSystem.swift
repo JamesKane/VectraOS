@@ -128,10 +128,12 @@ public struct FileSystem<Device: BlockDevice>: ~Copyable, FileReading {
     }
   }
 
-  /// Makes everything so far durable, by committing the group, the change
-  /// journal cut to its last records first.
+  /// Makes everything so far durable, by committing the group. One with
+  /// something to write first cuts the change journal towards its last
+  /// records; with nothing changed, nothing is written, however long the
+  /// journal is.
   public mutating func sync() throws(TaisceError) {
-    try boundJournal()
+    if engine.hasChanges { try boundJournal() }
     try engine.commitGroup()
   }
 

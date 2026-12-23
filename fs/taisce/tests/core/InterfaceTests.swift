@@ -540,14 +540,51 @@ func withoutEnd(_ stream: [UInt8]) -> [UInt8] { Array(stream.dropLast(13)) }
     fs.journalKeep = 10
     fs.journalDrop = 8
     for i in 0..<20 { _ = try fs.create(root, n("f\(i)"), .file, mode: 0o644, now: 2) }
-    let next = fs.nextSeq  // 41: two records a file
     try fs.sync()
     #expect(try fs.journal(after: 0).first?.seq == 9)  // the cap
+    // Nothing to commit: nothing is dropped.
     for _ in 0..<5 { try fs.sync() }
+    #expect(try fs.journal(after: 0).first?.seq == 9)
+    for i in 20..<25 {
+      _ = try fs.create(root, n("f\(i)"), .file, mode: 0o644, now: 2)
+      try fs.sync()
+    }
+    let next = fs.nextSeq
     #expect(try fs.journal(after: 0).map(\.seq) == Array((next - 10)..<next))
     // All of it asked for: the newest stays.
     try fs.trimJournal(through: .max)
     #expect(try fs.journal(after: 0).map(\.seq) == [next - 1])
+  }
+
+  /// A volume whose journal is longer than a commit keeps (one filled
+  /// faster than its commits drop): opened, synced and closed, it is byte
+  /// for byte what it was; a commit with a change drops its part and no more.
+  @Test func aLongJournalAloneIsNothingToWrite() throws {
+    var fs = try newFS()
+    let f = try fs.create(root, n("f"), .file, mode: 0o644, now: 2)
+    let keep = fs.journalKeep, drop = UInt64(fs.journalDrop)
+    fs.journalKeep = .max  // none dropped while it is filled
+    // The records alone, not as many changes: past what is kept by three commits' worth.
+    while fs.nextSeq <= keep + 3 * drop {
+      var c = Changes()
+      for _ in 0..<1024 { fs.journalData(&c, f, root) }
+      try fs.applyChanges(c)
+    }
+    for _ in 0..<4 { try fs.sync() }
+    let before = fs.engine.store.volume.device.storage
+    var copy = MemoryDevice(blocks: UInt64(before.count / 4096))
+    copy.storage = before
+    var again = try FileSystem.mount(copy)
+    #expect(again.journalKeep == keep)
+    for _ in 0..<3 { try again.sync() }
+    #expect(again.engine.store.volume.device.storage == before)
+    let first = try #require(try again.journal(after: 0, limit: 1).first).seq
+    #expect(first == 1)
+    _ = try again.create(root, n("g"), .file, mode: 0o644, now: 3)
+    // The change's own commit, then those that only give its blocks back.
+    for _ in 0..<4 { try again.sync() }
+    #expect(try again.journal(after: 0, limit: 1).first?.seq == first + drop)
+    try again.check()
   }
 
   @Test func aLongQueryNotDeepIsTaken() throws {

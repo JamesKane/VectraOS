@@ -36,7 +36,8 @@ An index is declared on an attribute, with its type, and as caseless or not: fro
 A query (query(6)) is answered through an index; one no index serves is refused unless the caller asks for a scan.
 
 The change journal records each change in order, a number each: the node, its parent, its name and why.
-It keeps the last 65,536 records: a commit drops older ones, 4,096 at most, and always keeps the newest, so numbers are never used twice.
+It keeps the last 65,536 records: a commit that has a change to write drops older ones with it, 4,096 at most, and always keeps the newest, so numbers are never used twice.
+A commit with nothing changed drops none, so a longer journal alone is never a reason to write.
 Watches (node(5)) and live queries are fed from it as changes are made in memory, so they may hear of one a crash then loses; a live query whose place the journal no longer holds is run again.
 
 A snapshot keeps the volume as one commit left it: a record of that commit's root, named by the caller (fs(4) names it by its date), nothing copied.
