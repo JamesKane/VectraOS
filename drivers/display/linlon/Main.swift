@@ -31,7 +31,9 @@
 //   controller's driver, sky1-reset(3), D167); the GCU active again and the path
 //   built anew, one layer into the compositor over black, the image
 //   processor, the timing; then the stream started for the new timing,
-//   the link trained at another rate where it must be. Each step is said
+//   the link trained at another rate where it must be. Where the mode's
+//   timing is the one that runs, only the path in front of it changes, in
+//   one latch, and the picture never stops (08 §8.5). Each step is said
 //   before it is done: an access the engine refuses ends the program.
 // - Started again and finding the path down (it ended in a mode set), it
 //   sets the monitor's preferred mode over a black image of its own.
@@ -226,6 +228,8 @@ struct ModeSetting {
   var down = false
   /// Whether the last mode set's new path latched: from then on the engine reads what the layer was given, and nothing before it.
   var pathLatched = false
+  /// Whether the transmitter sends the engine's pixels, as far as this driver has had it: firmware leaves it so.
+  var streaming = true
   var modeSets = 0, lastModeSet = ""
   var images: [Image] = []
   var nextID: UInt32 = 1
@@ -359,11 +363,15 @@ struct ModeSetting {
     }
   }
 
+  /// What the pixel clock runs at now, in Hz; nil where that can't be read.
+  func pixelRate() -> UInt32? {
+    guard let setting, command(setting.ns, "/dev/scmi/ctl", "clock \(setting.pixelClock) rate") else { return nil }
+    return rateSet(setting.ns, setting.pixelClock)
+  }
+
   /// Firmware's mode, at the rate its pixel clock has now; nil where that can't be read.
   func firmwareMode() -> ModeTiming? {
-    guard let f = firmware, let setting, command(setting.ns, "/dev/scmi/ctl", "clock \(setting.pixelClock) rate"),
-      let hz = rateSet(setting.ns, setting.pixelClock), hz >= 1000
-    else { return nil }
+    guard let f = firmware, let hz = pixelRate(), hz >= 1000 else { return nil }
     return ModeTiming(hz / 1000, f.timing.h, f.timing.v, f.hPositive != invertSyncs, f.vPositive != invertSyncs)
   }
 
@@ -395,25 +403,36 @@ struct ModeSetting {
                                     vSyncEnd: m.vSyncEnd, vTotal: m.vTotal, hPositive: m.hPositive != invertSyncs,
                                     vPositive: m.vPositive != invertSyncs)
     else { return "the timing controller can't hold it" }
+    if !again {
+      if endsAt != nil && Process.epoch == 1 {
+        print("linlon: mode \(m.text): the path is taken down, as this image asks")
+      } else if let why = whyNotKept(m, bs) {
+        print("linlon: mode \(m.text): the path is taken down: \(why)")
+      } else if keep(m, cu, ips) {
+        return nil
+      }
+    }
     modeSets += 1
     var steps = Steps()
     pathLatched = false
     // Said before it is done. A write is refused after the store has gone by, so each step ends in a read of the engine
     // (`settled`), which has it refused in the step it belongs to.
-    func next(_ what: String) { print("linlon: mode " + m.text + ": " + what) }
-    next("the stream is stopped")
+    func next(_ step: ModeStep) {
+      if let endsAt, endsAt == step, Process.epoch == 1 {
+        print("linlon: mode " + m.text + ": this image's linlon ends itself here: before " + step.text)
+        Process.exit(code: 70)
+      }
+      print("linlon: mode " + m.text + ": " + step.text)
+    }
+    next(.stream)
+    streaming = false
     control.stop()
     let running = regs.load32(D71.control) & D71.modeMask != 0
 
     // Two latches (03 §3.6): the layers, the compositor's inputs and the
     // rest of the path off, then the image processor and the timing.
-    next("the layers, compositor, scalers, splitter and merger go off")
-    for l in blocks.layers { regs.store32(l + D71.control, regs.load32(l + D71.control) & ~D71.layerEnable) }
-    for n in 0..<5 {
-      regs.store32(cu + D71.inputID(n), 0)
-      regs.store32(cu + D71.cuInputControl(n), D71.cuInputOff)
-    }
-    for b in blocks.others { for at in b.off { regs.store32(at, 0) } }
+    next(.path)
+    pathOff(cu)
     settled()
     let off = running && commit()
     if off {
@@ -421,7 +440,7 @@ struct ModeSetting {
       reap()
     }
     steps.add(off || again, off ? "path off" : "path off (no latch)", "path off (no latch)")
-    next("the image processor and the timing go off")
+    next(.timing)
     regs.store32(ips + D71.inputID(0), 0)
     regs.store32(ips + D71.inputID(1), 0)
     regs.store32(ips + D71.control, 0)
@@ -432,7 +451,7 @@ struct ModeSetting {
     setGCUMode(0)
 
     // The pixel clock, gated while it changes, read back once it has.
-    next("the pixel clock is set")
+    next(.clock)
     let id = setting.pixelClock
     let ns = setting.ns
     var clock = m.clock
@@ -448,7 +467,7 @@ struct ModeSetting {
 
     // ip_reset pulsed, through its controller's driver: assert, 1 ms,
     // release, 1 ms (08 §8.4).
-    next("ip_reset is pulsed")
+    next(.reset)
     if !command(ns, "/dev/provider/\(setting.resetProvider)/ctl", "reset \(setting.resetIndex) pulse 1000") {
       steps.add(false, "", "ip_reset not pulsed")
     }
@@ -456,10 +475,96 @@ struct ModeSetting {
     // The path anew (03 §3.8): the GCU active, the latch's interrupt,
     // each layer's alpha map, then layer, compositor, image processor,
     // timing.
-    next("the path is built")
+    next(.build)
     let active = setGCUMode(pipeline == 0 ? 3 : 4)
     regs.store32(D71.irqMask, regs.load32(D71.irqMask) | cval)
     for l in blocks.layers { regs.store32(l + D71.layerAlphaMap, D71.alphaMapValue) }
+    let reads = layPath(m, cu, ips)
+    let t = blocks.timing
+    regs.store32(t + D71.activeSize, bs.activeSize)
+    regs.store32(t + D71.hIntervals, bs.hIntervals)
+    regs.store32(t + D71.vIntervals, bs.vIntervals)
+    regs.store32(t + D71.sync, bs.sync)
+    regs.store32(t + D71.progLine, blocks.lines.prog)
+    regs.store32(t + D71.prefetchLine, blocks.lines.prefetch)
+    regs.store32(t + D71.control, D71.bsEnable | D71.bsVideoMode)
+    if !active { steps.add(false, "", "gcu mode not taken") }
+    settled()
+    let on = commit()
+    pathLatched = on
+    reading.latched(reads, done: on)
+    reap()
+    steps.add(on, "path on", "path on (no latch)")
+
+    // The stream, for the clock the platform gave.
+    next(.start)
+    let why = control.start(m.link(clock: clock))
+    streaming = why == nil
+    steps.add(why == nil, "stream started", "stream not started: " + (why ?? ""))
+    changed(m, clock: clock, steps.said.joined(separator: ", "))
+    return steps.failed
+  }
+
+  /// The output is `m`'s now, at `clock` kHz, and every client is told.
+  func changed(_ m: ModeTiming, clock: UInt32, _ how: String) {
+    mode = m
+    width = m.hActive
+    height = m.vActive
+    let total = UInt64(m.hTotal) * UInt64(m.vTotal)
+    refresh = UInt32(truncatingIfNeeded: (UInt64(clock) * 1_000_000 + total / 2) / total)
+    lastModeSet = m.text + ": " + how
+    print("linlon: mode " + lastModeSet)
+    let servers = link.lock.withLock { () -> [UInt64] in
+      link.changes += 1
+      return link.clients.map { $0.server }
+    }
+    if let d = link.dispatcher { for s in servers { d.wake(s) } }
+  }
+
+  /// Why the timing that runs can't be kept for `m`, whose registers are `bs`; nil where it can.
+  func whyNotKept(_ m: ModeTiming, _ bs: (activeSize: UInt32, hIntervals: UInt32, vIntervals: UInt32, sync: UInt32)) -> String? {
+    if !streaming { return "the stream is stopped" }
+    if D71.livePipeline(gcuStatus: regs.load32(D71.status)) != pipeline { return "the global control unit isn't active" }
+    let t = blocks.timing
+    let held = HeldTiming(activeSize: regs.load32(t + D71.activeSize), hIntervals: regs.load32(t + D71.hIntervals),
+                          vIntervals: regs.load32(t + D71.vIntervals), sync: regs.load32(t + D71.sync), control: regs.load32(t + D71.control))
+    let why = held.differs(from: bs, clock: m.clock, rate: pixelRate())
+    if why == nil, !held.samePolarity(bs.sync) { print("linlon: mode " + m.text + ": the syncs run in another polarity, which is kept") }
+    return why
+  }
+
+  /// `m` set with its timing kept, which runs already: the path in front of it is the engine's own from one frame to the next, and
+  /// the stream, the clock and the reset are left alone. False where it doesn't latch, and then the path is to be taken down.
+  func keep(_ m: ModeTiming, _ cu: Int, _ ips: Int) -> Bool {
+    print("linlon: mode " + m.text + ": it runs already, so its timing is kept and the path in front of it changes")
+    pathOff(cu)
+    let reads = layPath(m, cu, ips)
+    settled()
+    pathLatched = commit()
+    reading.latched(reads, done: pathLatched)
+    reap()
+    guard pathLatched else {
+      print("linlon: mode " + m.text + ": the path didn't latch, so it is taken down")
+      return false
+    }
+    modeSets += 1
+    changed(m, clock: m.clock, "timing kept, path on")
+    return true
+  }
+
+  /// The layers, the compositor's inputs and the blocks the path leaves out off, from the next latch.
+  func pathOff(_ cu: Int) {
+    for l in blocks.layers { regs.store32(l + D71.control, regs.load32(l + D71.control) & ~D71.layerEnable) }
+    for n in 0..<5 {
+      regs.store32(cu + D71.inputID(n), 0)
+      regs.store32(cu + D71.cuInputControl(n), D71.cuInputOff)
+    }
+    for b in blocks.others { for at in b.off { regs.store32(at, 0) } }
+  }
+
+  /// One layer into the compositor over black, and the image processor, for `m`, from the next latch: the image shown, or firmware's
+  /// buffer, at its size up to the mode's. The id of what the layer then reads.
+  func layPath(_ m: ModeTiming, _ cu: Int, _ ips: Int) -> UInt32 {
     let img = images.first { $0.id == shown }
     let w = min(img?.width ?? saved.width, m.hActive), h = min(img?.height ?? saved.height, m.vActive)
     if let img {
@@ -486,40 +591,7 @@ struct ModeSetting {
     regs.store32(ips + D71.ipsSize, hvSize(m.hActive, m.vActive))
     regs.store32(ips + D71.ipsDepth, 8)
     regs.store32(ips + D71.control, 0)
-    let t = blocks.timing
-    regs.store32(t + D71.activeSize, bs.activeSize)
-    regs.store32(t + D71.hIntervals, bs.hIntervals)
-    regs.store32(t + D71.vIntervals, bs.vIntervals)
-    regs.store32(t + D71.sync, bs.sync)
-    regs.store32(t + D71.progLine, blocks.lines.prog)
-    regs.store32(t + D71.prefetchLine, blocks.lines.prefetch)
-    regs.store32(t + D71.control, D71.bsEnable | D71.bsVideoMode)
-    if !active { steps.add(false, "", "gcu mode not taken") }
-    settled()
-    let on = commit()
-    pathLatched = on
-    reading.latched(img?.id ?? 0, done: on)
-    reap()
-    steps.add(on, "path on", "path on (no latch)")
-
-    mode = m
-    width = m.hActive
-    height = m.vActive
-    let total = UInt64(m.hTotal) * UInt64(m.vTotal)
-    refresh = UInt32(truncatingIfNeeded: (UInt64(clock) * 1_000_000 + total / 2) / total)
-    // The stream, for the clock the platform gave.
-    next("the stream is started")
-    let why = control.start(m.link(clock: clock))
-    steps.add(why == nil, "stream started", "stream not started: " + (why ?? ""))
-    lastModeSet = m.text + ": " + steps.said.joined(separator: ", ")
-    print("linlon: mode " + lastModeSet)
-    // Every client told the output changed.
-    let servers = link.lock.withLock { () -> [UInt64] in
-      link.changes += 1
-      return link.clients.map { $0.server }
-    }
-    if let d = link.dispatcher { for s in servers { d.wake(s) } }
-    return steps.failed
+    return img?.id ?? 0
   }
 
   /// Every write before this has reached the engine, and one it refused is on its way to this thread.
@@ -534,7 +606,10 @@ struct ModeSetting {
       if let why = bringBack() { print("linlon: FAILED: the path wasn't set again: " + why) }
       return pathLatched
     }
-    if let control, let m = firmwareMode(), let why = control.start(m.link(clock: m.clock)) { print("linlon: the stream wasn't started again: " + why) }
+    if let control, let m = firmwareMode(), let why = control.start(m.link(clock: m.clock)) {
+      streaming = false
+      print("linlon: the stream wasn't started again: " + why)
+    }
     return true
   }
 

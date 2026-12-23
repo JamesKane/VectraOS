@@ -287,6 +287,60 @@ public struct Timing: Equatable, Sendable {
   }
 }
 
+/// What the timing controller holds: its mode's registers, and its control.
+public struct HeldTiming: Equatable, Sendable {
+  public var activeSize: UInt32, hIntervals: UInt32, vIntervals: UInt32, sync: UInt32, control: UInt32
+  public init(activeSize: UInt32, hIntervals: UInt32, vIntervals: UInt32, sync: UInt32, control: UInt32) {
+    self.activeSize = activeSize
+    self.hIntervals = hIntervals
+    self.vIntervals = vIntervals
+    self.sync = sync
+    self.control = control
+  }
+
+  static var polarity: UInt32 { D71.hSyncPositive | D71.vSyncPositive }
+
+  /// Whether the syncs run in the polarity of `other`, a sync register.
+  public func samePolarity(_ other: UInt32) -> Bool { (sync ^ other) & Self.polarity == 0 }
+
+  /// Why the timing that runs isn't the one a mode asks for, or nil where it is and may be kept (08 §8.5): `mode` is the mode's
+  /// registers (`Timing.registers`), `clock` its pixel clock in kHz, and `rate` what the pixel clock runs at in Hz, nil where that
+  /// can't be read. The size, the porches and the syncs' widths decide, and the controller must run plain: enabled, video mode, one
+  /// pixel a clock. The syncs' polarity doesn't (`samePolarity`): the engine and the transmitter agree on the one that runs, and
+  /// keeping it changes neither. The clock may be half a percent off either way: VESA's usual
+  /// tolerance, not a figure of the spec, which only has the vendor compare the size and the porches.
+  public func differs(from mode: (activeSize: UInt32, hIntervals: UInt32, vIntervals: UInt32, sync: UInt32), clock: UInt32, rate: UInt32?)
+    -> String?
+  {
+    if control != D71.bsEnable | D71.bsVideoMode { return "the timing controller doesn't run, or not plainly" }
+    if activeSize != mode.activeSize { return "another size runs" }
+    if hIntervals != mode.hIntervals || vIntervals != mode.vIntervals { return "other porches run" }
+    if (sync ^ mode.sync) & ~Self.polarity != 0 { return "other syncs run" }
+    guard let rate else { return "the pixel clock can't be read" }
+    let wanted = UInt64(clock) * 1000, has = UInt64(rate)
+    let off = has > wanted ? has - wanted : wanted - has
+    return off * 200 > wanted ? "the pixel clock runs at \(rate / 1000) kHz, for \(clock)" : nil
+  }
+}
+
+/// A mode set's steps, in their order.
+public enum ModeStep: Sendable {
+  case stream, path, timing, clock, reset, build, start
+
+  /// What is said before it is done.
+  public var text: String {
+    switch self {
+    case .stream: "the stream is stopped"
+    case .path: "the layers, compositor, scalers, splitter and merger go off"
+    case .timing: "the image processor and the timing go off"
+    case .clock: "the pixel clock is set"
+    case .reset: "ip_reset is pulsed"
+    case .build: "the path is built"
+    case .start: "the stream is started"
+    }
+  }
+}
+
 /// An `HV_SIZE`: width in 12:0, height in 28:16.
 public func hvSize(_ width: UInt32, _ height: UInt32) -> UInt32 { width & 0x1FFF | (height & 0x1FFF) << 16 }
 

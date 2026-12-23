@@ -182,3 +182,29 @@ private final class FakeEngine {
   // The board's 1680x1050, as firmware leaves it.
   #expect(Timing(activeSize: 0x041A_0690, hIntervals: 0x0068_0118, vIntervals: 0x001E_0003, sync: 0x0006_00B0).isMode)
 }
+
+@Test func aRunningTimingIsKeptOnlyWhereItIsTheModes() {
+  // The board's: the monitor's preferred 1680x1050 at 146250 kHz, which is what firmware runs.
+  let mode = Timing.registers(hActive: 1680, hSyncStart: 1960, hSyncEnd: 2136, hTotal: 2240, vActive: 1050, vSyncStart: 1053,
+                              vSyncEnd: 1059, vTotal: 1089, hPositive: false, vPositive: false)!
+  let held = HeldTiming(activeSize: 0x041A_0690, hIntervals: 0x0068_0118, vIntervals: 0x001E_0003, sync: 0x0006_00B0, control: 3)
+  func differs(_ rate: UInt32? = 146_250_000, _ change: (inout HeldTiming) -> Void = { _ in }) -> Bool {
+    var h = held
+    change(&h)
+    return h.differs(from: mode, clock: 146_250, rate: rate) != nil
+  }
+  #expect(!differs())
+  // The clock as the platform rounds it, and up to half a percent off; not past it, and not one that can't be read.
+  #expect(!differs(146_000_000) && !differs(146_981_250) && !differs(145_518_750))
+  #expect(differs(146_981_251) && differs(145_518_749) && differs(148_500_000) && differs(0) && differs(nil))
+  // Any field, but not a sync's polarity.
+  #expect(differs { $0.activeSize = 0x0438_0780 })
+  #expect(differs { $0.hIntervals += 1 } && differs { $0.vIntervals += 1 } && differs { $0.sync += 1 })
+  #expect(!differs { $0.sync |= D71.hSyncPositive } && !differs { $0.sync |= D71.vSyncPositive })
+  var other = held
+  other.sync |= D71.vSyncPositive
+  let same = held.samePolarity(mode.sync), not = other.samePolarity(mode.sync)
+  #expect(same && !not)
+  // Off, or two pixels a clock (bits 22:21).
+  #expect(differs { $0.control = 0 } && differs { $0.control = 1 } && differs { $0.control |= 1 << 21 })
+}
