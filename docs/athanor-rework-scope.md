@@ -1040,6 +1040,14 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
     restarted. The NVMe disks were read only and left alone.
   - Of what the switch to main waits for, the board's sound works; its GPU is next.
 
+- 2026-12-23, 05:00: **decided (the owner), five things.**
+  1. **A domain's mappings go from 248 to about 2000**, sorted in chunks, and GPU buffers are placed in shared chunks (Venus's `map` answers chunk and offset,
+     recorded again; Mali pools in its client library; what is presented keeps a Memory of its own).
+  2. **bootfs may make the image's `lib/` files runnable**, and nothing else, for `dlopen`; hot reload the same way from the launcher.
+  3. **When memory runs out, refusing is enough for the exit test**, with a kernel line and a fault kind of its own that name it.
+  4. **Radharc asks for an encrypted volume's passphrase** on a desktop; the screen counts as locked until then.
+  5. **Trap function 5, SET_UTC**, for a service whose manifest says `clock`.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
