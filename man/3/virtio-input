@@ -19,6 +19,7 @@ match pci 1af4:1012
 The driver asks the device for its name, ids and the types of events it sends, and names it a keyboard if it sends key events, a mouse if relative motion, a tablet if absolute motion, the last of those it finds.
 It reads the device's events from a queue of up to 64 eight-byte buffers, which the device writes by DMA.
 The device's interrupt is MSI-X where devmgr gave the driver an MSI vector, else INTx, and with INTx the driver also polls the queue every 50 ms against a lost interrupt.
+One thread reads the events and gives the buffers back, and another writes them on, so a slow reader of keys doesn't hold the device up.
 
 An event is a type, a code and a value, as Linux's evdev has them.
 The driver turns a key press or release (value 1 or 0; a held key's repeat, value 2, is ignored) into the HID usage of the same key, and ends a batch when the device sends a report event (`SYN_REPORT`).
@@ -44,4 +45,5 @@ kbdfs(4), mouse(4), devmgr(8), driver(6), intro(3)
 
 # BUGS
 
+The device drops an event that comes while all 64 buffers are full, and says nothing of it: a burst of more than 16 keys pressed and released before the driver runs loses some, and one whose release is lost stays held until it is pressed again.
 A pointer's side and extra buttons are dropped, and so is a tablet's pressure.
