@@ -91,6 +91,58 @@ private let changing = [Nvme.Opcode.write, Nvme.Opcode.writeZeroes, Nvme.Opcode.
   #expect(!model.adminOpcodes.contains(0x09))
 }
 
+/// A partition of 64 GiB far into a disk, past block 2^32, across it, and before it as the board's is, in blocks of either size, through what a write
+/// goes through: its first and last blocks are written, and one more on either side, one that only its low 32 bits put inside, and a request in
+/// pieces of which one alone lies past an end send nothing at all.
+@Test(arguments: [9, 12] as [UInt8], [1 << 32 + 8, 1 << 32 - 8, 3 << 32, 707_790_848] as [UInt64])
+func theEdgesAreThePartitionsHoweverFarIn(_ shift: UInt8, _ first: UInt64) throws {
+  let size = 1 << Int(shift), last = first + (UInt64(64 << 30) >> UInt64(shift)) - 1
+  let model = ModelNvme()
+  model.blocks = last + 100_000
+  model.blockShift = shift
+  let disk = try NvmeDisk(model, memory: NvmeMemory(model), writable: { _ in false })
+  #expect(disk.sectorSize == size && disk.sectors == last + 100_000)
+  #expect(disk.allow(first: first, last: last))
+  let answers = Answers()
+  let long = 3 * Nvme.slotBytes / size, n = UInt64(long)  // three pieces
+  var bytes = [UInt8](repeating: 0, count: long * size)
+  bytes.withUnsafeMutableBytes { b in
+    func data(_ count: Int) -> SectorBuffer { unsafe SectorBuffer(UnsafeMutableRawBufferPointer(rebasing: b[0..<(count * size)])) }
+    func write(_ sector: UInt64, _ count: Int) {
+      disk.start(.write, sector: sector, data(count)) { answers.all.append($0) }
+      model.completeAll()
+      disk.serviceInterrupt()
+    }
+    var outside = [(first - 1, 1), (last + 1, 1), (first - 1, 2), (last, 2), (last - n + 2, long), (first - 1, long), (last + 1 - n / 3, long)]
+    for low in [first & 0xFFFF_FFFF, last & 0xFFFF_FFFF] where low < first || low > last { outside.append((low, 1)) }
+    for (sector, count) in outside {
+      write(sector, count)
+      #expect(answers.all == [.denied] && model.ioOpcodes.isEmpty, "\(count) from \(sector)")
+      answers.all = []
+      // And had the check before it let it by, what one command holds of it isn't queued.
+      guard count * size <= Nvme.slotBytes else { continue }
+      let request = NvmeDisk<ModelNvme>.Request(1) { _ in }
+      let sent = disk.send(.init(opcode: 0x01, sector: sector, data: data(count), request: request), in: 0)
+      #expect(!sent && model.ioOpcodes.isEmpty)
+      _ = disk.takeRefused()
+    }
+    for (sector, count) in [(first, 1), (last, 1), (first, long), (last - n + 1, long)] {
+      write(sector, count)
+      #expect(answers.all == [nil])
+      answers.all = []
+      // What the controller was told: these blocks, each once, in order.
+      var at = sector
+      for c in model.ioBlocks {
+        #expect(c.first == at && c.first >= first && c.first + c.count - 1 <= last)
+        at += c.count
+      }
+      #expect(at == sector + UInt64(count) && model.ioBlocks.count == (count == 1 ? 1 : 3))
+      model.ioBlocks = []
+    }
+  }
+  #expect(model.ioOpcodes == [UInt32](repeating: 0x01, count: 8))
+}
+
 /// The last place: a command built wrong by all that comes before it isn't queued.
 @Test func aCommandTheGateRefusesIsNotQueued() throws {
   let model = ModelNvme()
@@ -178,6 +230,28 @@ private func put(_ t: inout [UInt8], _ at: Int, _ v: UInt64) {
   #expect(choose(Bytes([UInt8](repeating: 0, count: 1 << 20))) == .none)
 }
 
+/// A table in blocks of either size, its partition past block 2^32: the place chosen is in the disk's own blocks.
+@Test(arguments: [512, 4096]) func thePlaceIsInTheDisksBlocks(_ size: Int) throws {
+  let sectors: UInt64 = 1 << 34, before: UInt64 = 1 << 32 + 1 << 20, long = UInt64(64 << 30 / size)
+  var n: UInt8 = 0
+  let writes = try GPT.table([GPT.Partition(name: "root", sectors: before, type: GPT.efiType), GPT.Partition(name: "taisce", sectors: long)],
+                             sectors: sectors, sectorSize: size) {
+    n += 1
+    return n == 3 ? ours : [UInt8](repeating: n, count: 16)
+  }
+  let c = NvmeWritable.choose([ours], sectorSize: size, sectors: sectors) { sector, count in
+    var out = [UInt8](repeating: 0, count: count * size)
+    let from = sector * UInt64(size)
+    for w in writes {
+      let at = UInt64(w.offset)
+      for (i, b) in w.bytes.enumerated() where at + UInt64(i) >= from && at + UInt64(i) < from + UInt64(out.count) { out[Int(at + UInt64(i) - from)] = b }
+    }
+    return out
+  }
+  let first = UInt64(1 << 20 / size) + before
+  #expect(c == .partition(name: "taisce", first: first, last: first + long - 1))
+}
+
 @Test func aTableWithAnythingWrongGivesNoPartition() throws {
   let first = UInt64(2048 + 4096)
   // Its type another's.
@@ -221,5 +295,8 @@ private func put(_ t: inout [UInt8], _ at: Int, _ v: UInt64) {
 
 @Test func theNamedPartitionsComeFromTheArguments() {
   #expect(NvmeWritable.named(["nvme", "--write-partition=0be1a5c1-e4ef-11f1-9e3d-c0742bf94234", "--noncoherent"]) == [ours])
+  let both = ["--write-partition=0be1a5c1-e4ef-11f1-9e3d-c0742bf94234", "--show-partition=4b7e1c5a-3d0e-9a4f-8c21-560bd739e412"]
+  #expect(NvmeWritable.named(both) == [ours] && NvmeWritable.named(both, show: true) == [GPT.guid("4b7e1c5a-3d0e-9a4f-8c21-560bd739e412")!])
+  #expect(NvmeWritable.named([both[0]], show: true).isEmpty && NvmeWritable.named([both[1]]).isEmpty)
   #expect(NvmeWritable.named(["nvme", "--write-partition=", "--write-partition=0be1a5c1", "0be1a5c1-e4ef-11f1-9e3d-c0742bf94234"]).isEmpty)
 }

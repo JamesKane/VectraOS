@@ -65,9 +65,11 @@ public enum NvmeWritable {
     return .partition(name: e.name, first: e.first, last: e.last)
   }
 
-  /// The GUIDs `--write-partition=GUID` arguments give.
-  public static func named(_ arguments: [String]) -> [[UInt8]] {
-    let prefix = Array("--write-partition=".utf8)
+  /// The GUIDs `--write-partition=GUID` arguments give, or with `show` the
+  /// `--show-partition=GUID` ones: found and said as they would be, and not
+  /// written.
+  public static func named(_ arguments: [String], show: Bool = false) -> [[UInt8]] {
+    let prefix = Array((show ? "--show-partition=" : "--write-partition=").utf8)
     var out: [[UInt8]] = []
     for a in arguments {
       let b = Array(a.utf8)

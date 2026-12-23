@@ -456,6 +456,7 @@ final class Answers: @unchecked Sendable {
         for r in PlatformTables.barRoles(d, firmwareCall: false) { manifest += "arg --bar=\(r.index):\(r.role)\n" }
       }
       for g in driver.writePartitions { manifest += "arg --write-partition=\(g)\n" }
+      for g in driver.showPartitions { manifest += "arg --show-partition=\(g)\n" }
       findings.set(e, "starting")
       do throws(LaunchError) {
         try launcher.startUnawaited((path: "devmgr/\(service)", text: manifest)) { failure in answers.post(id, failure?.description) }

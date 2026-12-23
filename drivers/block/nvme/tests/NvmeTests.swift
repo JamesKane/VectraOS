@@ -17,6 +17,8 @@ final class ModelNvme: RegisterFile {
   /// MQES (entries less one).
   var entries: UInt64 = 64
   var mdts: UInt8 = 0
+  /// Its namespace: how many blocks, and a block's size as a power of two.
+  var blocks: UInt64 = 4096, blockShift: UInt8 = 9
   /// Identify is answered with an error status.
   var failIdentify = false
   var enables = 0
@@ -100,8 +102,8 @@ final class ModelNvme: RegisterFile {
         at(prp).storeBytes(of: 1, as: UInt32.self)  // namespace 1
       } else {
         at(prp).initializeMemory(as: UInt8.self, repeating: 0, count: 4096)
-        at(prp).storeBytes(of: UInt64(4096), as: UInt64.self)
-        at(prp).storeBytes(of: 9, toByteOffset: 130, as: UInt8.self)  // 512-byte sectors
+        at(prp).storeBytes(of: blocks, as: UInt64.self)
+        at(prp).storeBytes(of: blockShift, toByteOffset: 130, as: UInt8.self)
       }
     } else if opcode == 0x05 {
       cq[1] = prp

@@ -4,11 +4,11 @@
 # the gaps too, is a pattern, but for the partition tables. A session writes much, fs is ended with writes under way, and a second boot reads what was
 # made durable and writes again: outside the volume every byte is what it was, both copies of the table with it, and the volume is sound. Then three
 # disks on which nothing may be written though the GUID is there: two partitions have it, or it holds something else, or nothing; none is changed.
-# The ordinary image writes none of it either. Correctness only.
-#   check-volume.sh ESP-DIR EDK2-DIR CORES PLAIN-ESP-DIR
+# The ordinary image writes none of it either, nor does the dry one (DRY-ESP-DIR), which says what it would write. Correctness only.
+#   check-volume.sh ESP-DIR EDK2-DIR CORES PLAIN-ESP-DIR DRY-ESP-DIR
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-vx="${ATHANOR_VX:?}"; esp="$1"; edk2="$2"; cores="$3"; plain="$4"
+vx="${ATHANOR_VX:?}"; esp="$1"; edk2="$2"; cores="$3"; plain="$4"; dry="$5"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 named=0be1a5c1-e4ef-11f1-9e3d-c0742bf94234; ufs=516e7cb6-6ecf-11d6-8ff8-00022d09712b
 make() { "$vx" disk "$@" >>"$work/make.log" 2>&1 || { echo "FAIL: vx disk: $(tail -3 "$work/make.log")"; exit 1; }; }
@@ -39,6 +39,11 @@ only='^nvme: [0-9a-f:]+\.0: of this disk only the partition taisce may be writte
 "$here/check-boot-uefi.sh" "$plain" "$edk2" "$cores" "^fs: passed over /dev/sdN0/taisce: read-only$" "^fs: passed over /dev/sdN1/taisce: read-only$" \
   "^nvme: .* serial samsung, .*, read-only, " || exit 1
 cmp "$work/samsung.img" "$work/samsung.before" && cmp "$work/crucial.img" "$work/crucial.before" || { echo "FAIL: the ordinary image wrote an NVMe disk"; exit 1; }
+
+"$here/check-boot-uefi.sh" "$dry" "$edk2" "$cores" '^nvme: [0-9a-f:]+\.0: of this disk only the partition taisce would be written, blocks 75776 to 272383 of 512 bytes; nothing is$' \
+  '^nvme: [0-9a-f:]+\.0: it has not the partition that would be written; nothing is$' "^nvme: .* serial samsung, .*, read-only, " \
+  "^fs: passed over /dev/sdN1/taisce: read-only$" "^fs: no volume on .*, so none is served$" || exit 1
+cmp "$work/samsung.img" "$work/samsung.before" && cmp "$work/crucial.img" "$work/crucial.before" || { echo "FAIL: the dry image wrote an NVMe disk"; exit 1; }
 
 big=/bootfs/athanor/kernel.elf
 synced='echo sync >/svc/fs/ctl; while(! ~ `{cat /svc/fs/status} *'"'sync done'"'*) sleep 1'
