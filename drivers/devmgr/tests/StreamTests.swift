@@ -11,6 +11,7 @@ import Testing
   @Test func aRecordSaysWhatItsStreamReaches() throws {
     #expect(StreamReach.of(try Self.driver("")) == .none)
     #expect(StreamReach.of(try Self.driver("own-mmu\n")) == .all)
+    #expect(StreamReach.of(try Self.driver("dma-bits 64\n")) == .all)
     let hda = DMAWindow(base: 0xD0C0_0000, size: 0x20_0000, busBase: 0x40C0_0000)
     #expect(StreamReach.of(try Self.driver("dma-window 0xD0C00000 0x200000 0x40C00000\n")) == .window(hda))
     #expect(StreamReach.of(try Self.driver("dma-bits 32\n")) == .window(DMAWindow(base: 0, size: 1 << 32, busBase: 0)))
