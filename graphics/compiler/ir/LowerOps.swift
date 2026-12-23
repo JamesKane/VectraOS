@@ -146,6 +146,8 @@ extension Lowerer {
       var all: [ValueID] = []
       for t in try leafTypesOf(i.type, i) { all.append(f.undef(t)) }
       lv[Int(i.result)] = all
+    case Op.copyObject where Int(o[0]) < opaque.count && opaque[Int(o[0])] != nil:
+      opaque[Int(i.result)] = opaque[Int(o[0])]
     case Op.copyObject, Op.copyLogical:
       lv[Int(i.result)] = try leaves(o[0], i)
     case Op.sNegate, Op.fNegate, Op.not, Op.logicalNot:
