@@ -44,8 +44,7 @@ final class Ready: @unchecked Sendable {
       do throws(Status) {
         let ready = try Ready()
         _ = try Thread.spawn {
-          let failed = unlocks.listen(ready: { try? ready.bell.add(1) })
-          print("swarm: can't answer unlocks: \(failed.reason)")
+          listenForGood(log: { print("swarm: unlocks: \($0)") }) { unlocks.listen(ready: { try? ready.bell.add(1) }) }
         }.release()
         try? ready.bell.wait(until: 1)
       } catch { print("swarm: can't answer unlocks") }
@@ -57,6 +56,6 @@ final class Ready: @unchecked Sendable {
       guard let export = start.export() else { Process.fail("no export (its manifest's `export`)") }
       try tree.serve(export)
     } catch { Process.fail("can't serve: status \(error.rawValue)") }
-    Process.fail("can't listen: \(swarm.listen().reason)")
+    listenForGood(log: { print("swarm: \($0)") }) { swarm.listen() }
   }
 }

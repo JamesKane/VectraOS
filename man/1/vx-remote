@@ -1,6 +1,6 @@
 page vx-remote 1
 summary hand a node to a new kernel and bootfs, test or profile it, from the dev machine
-src tools/vx/RemoteCommand.swift tools/vx/RemoteTestCommand.swift tools/cpu/lib/Remote.swift tools/hardware/lib/Native.swift
+src tools/vx/Images.swift tools/vx/RemoteCommand.swift tools/vx/RemoteTestCommand.swift tools/cpu/lib/Remote.swift tools/hardware/lib/Native.swift
 keys remote boot warm warmboot kexec kernel bootfs cpu bring-up reload trace profile test native suite board serial budgets record
 host
 
@@ -19,15 +19,15 @@ vx remote test [arch] --serial dev [--timeout seconds] [--option word]...
 # DESCRIPTION
 
 `vx remote boot` warm-boots a node from the dev machine, in one step: it opens a cpu session (vx-cpu(1)) to <node>, runs warmboot(8) there on a kernel and bootfs from this machine, and waits until the new boot's cpu server answers.
-Without `--kernel` and `--bootfs` it first builds <arch> (`amd64` if none is given) and its cpu image, `build/<arch>/bootfs-cpu.img`, as `vx boot --cpu` would (vx-build(1)), with this terminal's key, and sends `build/<arch>/kernel/kernel.elf` and that image.
-With `--image` it builds and sends `build/<arch>/bootfs-`<name>`.img` instead: `board-cpu` is a board's, every service with a cpu server and fs on its NVMe disk, and `board-desktop` the same with the desktop (board-test(8)).
+Without `--kernel` and `--bootfs` it first builds the cpu image of <arch> (`amd64` if none is given), as `vx boot --cpu` would (vx-build(1)), with this terminal's key, and sends the kernel and bootfs in `build/<arch>/esp-athanor-cpu/croi/`.
+With `--image` it builds and sends the image <name> instead, `build/<arch>/esp-athanor-<name>/`; `board-`<name> is the same image, for a board.
 The node sees the two files, and nothing else of this machine's, at `/mnt/term/root/kernel.elf` and `/mnt/term/root/bootfs.img`, links to them in a directory of their own under `$TMPDIR`, removed afterwards.
 With both given it runs anywhere; to build, it runs from the repository root.
 The <option>s are the new boot's command line; without any it keeps the node's.
 
-warmboot copies the images, prints `warmboot: handing over` and asks devmgr for the warm boot (reboot(8)).
+warmboot copies the images, prints `warmboot: handing over` and asks the launcher for the warm boot (reboot(8)).
 Once the node has read the bootfs to its end `vx remote boot` dials it again every 200 ms, at most four dials at once, each given 1 s; if the kernel refuses, warmboot prints `warmboot: refused` after the reason, and `vx remote boot` ends.
-A node that answers is the new boot when its `/dev/warm/kernel` is empty, as only a fresh boot's is.
+A node that answers is the new boot when its `/svc/machine/warm/kernel` is empty, as only a fresh boot's is.
 Both boots answer with the node's own key, kept on its volume across the warm boot (factotum(4)), which vx knows by the host once given `-k` (vx-cpu(1)); `--key` names this terminal's key file, as for vx-cpu(1).
 
 It prints how long the copies took and how long after them the new boot's cpu server answered, with that as a budget line, `budget name=remote.warmboot` in nanoseconds, against 2 s, or for a board's image (`--image board-*`) `budget name=remote.warmboot.board`, against 5 s.
@@ -35,10 +35,10 @@ It prints how long the copies took and how long after them the new boot's cpu se
 `vx remote trace` profiles a node in one step: a cpu session runs trace(8) there for <seconds>, the <word>s its start command's (`hz <n>`, `pages <n>`, categories), copying the recording to <dir> (`build/vx/trace`, emptied first), which the node sees as `/mnt/term/root`; then it copies <arch>'s kernel and cpu bootfs from the build, or the `--kernel` and `--bootfs` given, into <dir> as `kernel.elf` and `bootfs.img`, so that a later build doesn't misname the recording, and prints the profile as `vx trace profile` (vx-trace(1)) would from them.
 It builds nothing: the node should be running that build.
 
-`vx remote test` runs the native suite on a board: what boot-smoke runs in QEMU, the kernel's self-tests, m2 and every Swift suite.
-It builds <arch>, then warm-boots <node> as `vx remote boot` does into `build/<arch>/kernel/kernel.elf` and `build/<arch>/bootfs.img`, boot-smoke's image, with `userboot.next=bin/m2 croi.test=all userboot.shutdown=reboot` and each `--option`'s <word> (`croi.console=direct`, say: debuglog(2)); the new boot has no cpu server, so it doesn't wait for one.
+`vx remote test` runs the native suite on a board: the kernel's self-tests, the calls' conformance and the desktop's checks, as the boot test athanor-uefi-boot-reboot does in QEMU.
+It builds the image `reboot` of <arch>, then warm-boots <node> into it as `vx remote boot` does, with the command line the kernel's own checks answer to and each `--option`'s <word>; the new boot has no cpu server on the network, so it doesn't wait for one.
 With `--kernel` and `--bootfs` it builds nothing and sends those instead: a build from another machine, such as the Orange Pi RV2's from one with tier 1's toolchain.
-It reads the board's console from the serial port <dev> at 115200 baud, opened before the warm boot, into `build/vx/remote-test-`<platform>`.log`, as qemu.sh reads QEMU's (vx-test(1)): the run passes at `userboot: bin/m2 exited with 0` after the new kernel's banner, and fails at a panic, another exit, or nothing on the console for <seconds> (900 by default).
+It reads the board's console from the serial port <dev> at 115200 baud, opened before the warm boot, into `build/vx/remote-test-`<platform>`.log`: the run passes when the launcher of the new kernel restarts the machine with no check failed, and fails at a panic, at a failed check once the run has ended, or at nothing on the console for <seconds> (900 by default).
 It then lists every budget line the run printed, marking those over their limits, which it reports and doesn't judge (vx-bench(1) judges budgets).
 The board reboots when the run ends, into what its firmware boots by default, or after a panic, which resets it.
 With `--record` it writes the run to `docs/hardware/runs.tsv`: the date, this tree's commit, which must be committed, <platform> (an id in `docs/hardware/support.tsv`), `pass` or `fail`, and `native` when it passed; vx-hardware(1) takes a platform's `last_pass` from these.
@@ -53,7 +53,7 @@ Boot amd64 with a cpu server, then, from another terminal, rebuild and hand the 
 
 ```rc
 % vx remote boot localhost
-vx remote boot: localhost into kernel.elf and bootfs-cpu.img
+vx remote boot: localhost into kernel.elf and bootfs.img
 warmboot: handing over
 vx remote boot: 108.6 MB copied in 0.89 s (121.9 MB/s)
 vx remote boot: back on cpu 1.63 s after the copies

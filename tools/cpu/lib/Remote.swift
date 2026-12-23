@@ -11,7 +11,7 @@
 // drains as the old boot goes on. The first session's end says nothing
 // alone: the link may drop with the old kernel, or not until a new one
 // answers it. A node that answers is the new boot if its
-// /dev/warm/kernel is empty; the old boot's holds the copy.
+// /svc/machine/warm/kernel is empty; the old boot's holds the copy.
 
 import HostSystem
 import Noise
@@ -107,7 +107,7 @@ public enum RemoteBoot {
     throw TerminalError("no new boot's cpu server on the node \(Int(patience)) s after the copies")
   }
 
-  /// Whether the node answering is a new boot (its /dev/warm/kernel
+  /// Whether the node answering is a new boot (its /svc/machine/warm/kernel
   /// empty), the old one, or nil: nothing answered.
   static func probe(host: String, port: Int, key: StaticKey, node: [UInt8], root: String) -> Bool? {
     guard let link = try? Link.tcp(host, port: port, timeout: 1) else { return nil }
@@ -116,7 +116,7 @@ public enum RemoteBoot {
     defer { quiet.end() }
     let console = Console(read: { _ in [] }, write: { got.append($0) }, note: { quiet.wait() })
     do throws(TerminalError) {
-      try CpuTerminal.run(link, key: key, node: node, command: "ls -l /dev/warm/kernel",
+      try CpuTerminal.run(link, key: key, node: node, command: "ls -l /svc/machine/warm/kernel",
                           tree: TerminalTree(root: root, console: console))
     } catch {
       return nil

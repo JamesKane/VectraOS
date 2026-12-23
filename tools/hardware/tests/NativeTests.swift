@@ -17,25 +17,23 @@ import Testing
   #expect(Budget(line: "budget name=x unit=ns") == nil)
 }
 
-@Test func aRunPassesOnItsLastLineAndFailsOnAPanic() {
+@Test func aRunPassesWhenTheMachineRestartsAndFailsOnAPanicOrACheck() {
   var run = NativeRun()
-  #expect(run.feed("userboot: bin/m2 exited with 0") == .running)  // the old boot's: before the banner
-  #expect(run.feed("croi kernel (arm64)") == .running)
+  #expect(run.feed("athanor: launcher: rebooting") == .running)  // the old boot's: before the new kernel
+  #expect(run.feed("athanor: warm boot 1") == .running)
   #expect(run.feed("  budget name=boot.loader value=1 unit=ns") == .running)
-  #expect(run.feed("[00012.901] 03046:03048> userboot: bin/m2 exited with 0") == .passed)
+  #expect(run.feed("athanor: launcher: rebooting") == .passed)
   #expect(run.budgets.count == 1 && run.lines == 3)
 
-  var warned = NativeRun()
-  _ = warned.feed("croi kernel (arm64)")
-  #expect(warned.feed("[00012.901] 03046:03048 E> userboot: bin/m2 exited with 0") == .passed)
-
   var panicked = NativeRun()
-  _ = panicked.feed("croi kernel (arm64)")
-  #expect(panicked.feed("croi kernel: PANIC: suites: a suite failed (its FAILED line is above)")
-    == .failed("croi kernel: PANIC: suites: a suite failed (its FAILED line is above)"))
-  #expect(panicked.feed("userboot: bin/m2 exited with 0") != .passed)
+  _ = panicked.feed("athanor: warm boot 2")
+  #expect(panicked.feed("athanor: PANIC: exception, vector 4") == .failed("athanor: PANIC: exception, vector 4"))
+  #expect(panicked.feed("athanor: launcher: rebooting") != .passed)
 
-  var exited = NativeRun()
-  _ = exited.feed("croi kernel (arm64)")
-  #expect(exited.feed("userboot: bin/m2 exited with 1") == .failed("bin/m2 exited with 1"))
+  // A failed check is the verdict, once the run has gone to its end.
+  var checked = NativeRun()
+  _ = checked.feed("athanor: warm boot 1")
+  #expect(checked.feed("athanor: desktop-test: FAILED: the menu opens") == .running)
+  #expect(checked.feed("athanor: desktop-test: 1 of 2 checks passed, 1 FAILED") == .running)
+  #expect(checked.feed("athanor: launcher: rebooting") == .failed("athanor: desktop-test: FAILED: the menu opens"))
 }

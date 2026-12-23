@@ -211,6 +211,20 @@ func outlived(_ me: UInt64) -> Bool {
     return sys(Call.capClose, heldMemory).status == 0 && sys(Call.capClose, heldSignal).status == 0
 }
 
+/// Starts the launcher, and returns when it has ended well.
+func system(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64, sched: UInt64, faults: UInt64, commandLine: UInt64) {
+    // The desktop runs under the launcher: manifests in bootfs name each service and what it is given (system/launch). It has no hardware
+    // authority: it gets a root lease made here, which it gives to devmgr(8) and has no longer.
+    let (lnChild, whyLn) = spawn("athanor/launcher", me: domain, sched: sched, faults: faults, authority: 3)
+    if whyLn != 0 { die(whyLn + 350, domain) }
+    let lnBoot = sys(Call.capCopy, bootfs, (1 << 8) | rightGrant, lnChild.domain)
+    let lnLog = sys(Call.capCopy, systemLog, (1 << 8) | rightGrant, lnChild.domain)
+    if lnBoot.status != 0 || lnLog.status != 0 { die(0x9330, domain) }
+    if launch(lnChild, args: ["launcher"], environment: levelWords(commandLine, domain), bootfsHandle: lnBoot.r1, logHandle: lnLog.r1, root: true) != 0 { die(0x9331, domain) }
+    let lnExit = exitCode(of: lnChild.domain)
+    if lnExit != 0 { die(0xb000 + lnExit, domain) }
+}
+
 // MARK: entry
 
 @_cdecl("user_main")
@@ -268,6 +282,11 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64, _ 
     let whole = sys(Call.vmMap, domain, bootfs, 0, ((end + 4095) >> 12) << 12, 0, Prot.read)
     if whole.status != 0 { die(52, domain) }
     bootBase = whole.r1; bootSize = end
+    // An image for a person holds no probes (kernel-athanor/run.cmake): the system alone.
+    if bootfsFind("athanor/hello") == nil {
+        system(domain, bootfs, systemLog, sched: sched.r1, faults: ep.r1, commandLine: commandLine)
+        die(Step.ok, domain)
+    }
     let (hello, why) = spawn("athanor/hello", me: domain, sched: sched.r1, faults: ep.r1)
     if why != 0 { die(why, domain) }
     let handover = sys(Call.endpointCreate)                                       // hello sends what it made here
@@ -486,16 +505,7 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64, _ 
     log("athanor: userboot: debug stopped a thread, read and wrote its memory, and resumed it\n")
     _ = sys(Call.domainKill, spinner.domain, 0x55)
     if exitCode(of: spinner.domain) != 0x55 { die(0x910d, domain) }
-    // The desktop runs under the launcher: manifests in bootfs name each service and what it is given (system/launch). It has no hardware
-    // authority: it gets a root lease made here, which it gives to devmgr(8) and has no longer.
-    let (lnChild, whyLn) = spawn("athanor/launcher", me: domain, sched: sched.r1, faults: ep.r1, authority: 3)
-    if whyLn != 0 { die(whyLn + 350, domain) }
-    let lnBoot = sys(Call.capCopy, bootfs, (1 << 8) | rightGrant, lnChild.domain)
-    let lnLog = sys(Call.capCopy, systemLog, (1 << 8) | rightGrant, lnChild.domain)
-    if lnBoot.status != 0 || lnLog.status != 0 { die(0x9330, domain) }
-    if launch(lnChild, args: ["launcher"], environment: levelWords(commandLine, domain), bootfsHandle: lnBoot.r1, logHandle: lnLog.r1, root: true) != 0 { die(0x9331, domain) }
-    let lnExit = exitCode(of: lnChild.domain)
-    if lnExit != 0 { die(0xb000 + lnExit, domain) }
+    system(domain, bootfs, systemLog, sched: sched.r1, faults: ep.r1, commandLine: commandLine)
     let (gfx, whyG) = spawn("athanor/gfxprobe", me: domain, sched: sched.r1, faults: ep.r1)
     if whyG != 0 { die(whyG + 340, domain) }
     if launch(gfx, framebuffer: true) != 0 { die(0x9201, domain) }

@@ -1,7 +1,7 @@
 page vx-build 1
 summary build, test and boot the images of each arch
 names vx-build vx-test vx-boot
-src tools/vx/main.swift tools/vx/BuildCommand.swift tools/vx/TestCommand.swift tools/vx/HostTests.swift tools/risk/lib/Risk.swift tools/vx/CpuCommand.swift
+src tools/vx/main.swift tools/vx/Images.swift tools/vx/BuildCommand.swift tools/vx/TestCommand.swift tools/vx/HostTests.swift tools/risk/lib/Risk.swift tools/vx/CpuCommand.swift
 keys cmake ninja qemu ctest image arch risk changed cpu
 
 # SYNOPSIS
@@ -33,14 +33,16 @@ With no <arch> it tests all three.
 It stops at the first arch whose build or tests fail, and exits 1.
 `--only` runs just the named `ctest` tests of each <arch>, after its build; a name an arch doesn't have is reported and skipped.
 
-`vx boot` builds one <arch> (`amd64` by default) and boots it interactively in QEMU, with edk2 firmware from `/usr/share/edk2`, by running `ninja -C build/<arch> run`.
-Ctrl-A x quits QEMU.
+`vx boot` builds the desktop's image of one <arch> (`amd64` by default) and boots it interactively in QEMU, by running `ninja -C build/<arch> run-desktop`: every service and app under its own manifest, on the machine the boot tests use (`kernel-athanor/tools/check-boot-uefi.sh`), with a window for the screen and the console on this terminal.
+Ctrl-A x quits QEMU; reboot(8) restarts the machine in the same QEMU.
+Its disk, 1 GiB and sparse, and its firmware's variables are kept in `build/<arch>/run-desktop/`; removing that directory starts afresh.
+Its network reaches nothing outside.
+`ATHANOR_DISPLAY` in the environment is QEMU's `-display`: `none` shows no window.
 More than one <arch> is refused.
-With `--cpu` it boots the cpu image instead: the launcher and every service, with a cpu server (cpu(8)) for the terminal whose public key is <key>, 64 hex digits, or this terminal's own (vx-cpu(1)) without one, and for each `--peer`'s, another node whose cpu(1) may call it.
+With `--cpu` it boots the cpu image instead, its files in `build/<arch>/run-cpu/`: the services without the desktop's apps, with a cpu server (cpu(8)) for the terminal whose public key is <key>, 64 hex digits, or this terminal's own (vx-cpu(1)) without one, and for each `--peer`'s, another node whose cpu(1) may call it.
 The key goes to `build/<arch>/cpu/terminal`, which the image carries as `lib/cpu/terminal`; the node makes its own key and prints it on the console, which `vx cpu -k` takes the first time (vx-cpu(1)); the node's port 17019 is forwarded from 17019 on 127.0.0.1, so `vx cpu localhost` reaches it.
 No other image has a cpu server.
-Where tier 1 is built, the cpu image also has the peer comparison's program, `bin/peer-bench` (`tools/peer-bench`), run from a cpu session.
-With `--desktop` it boots the desktop's image: the launcher and every service, with radharc(4) on the framebuffer, which takes the keyboard from the console's shell.
+`--desktop` names what `vx boot` does without `--cpu`.
 
 `vx test --changed` runs only what a change puts at risk, on each tested arch, or on those named.
 The change is every file that differs from where the tree left <ref> (`main` by default): committed, staged, unstaged and untracked.

@@ -8,11 +8,11 @@
 //   vx remote boot [ARCH] [--kernel FILE] [--bootfs FILE] [--image NAME] [-k NODEKEY]
 //                  [--key FILE] NODE [OPTION ...]
 //
-// By default the images are ARCH's (amd64's) kernel and cpu bootfs (or
-// bootfs-NAME.img with --image: board-cpu, the board's), built
+// By default the images are the kernel and bootfs of ARCH's (amd64's) cpu
+// image (or of NAME with --image; board-NAME is NAME on a board), built
 // first with this terminal's key; the options are the
 // new boot's command line, or the node's own if none. A board's image
-// (board-*) is judged as a board's warm boot (remote.warmboot.board,
+// (board-*) is timed as a board's warm boot (remote.warmboot.board,
 // < 5 s), any other as QEMU's (remote.warmboot, < 2 s).
 //
 //   vx remote trace [ARCH] [-k NODEKEY] [--key FILE] [--out DIR] [--kernel FILE] [--bootfs FILE]
@@ -67,18 +67,18 @@ func remoteCommand(_ args: [String]) -> Bool {
   let key: StaticKey
   do throws(TerminalError) { key = try TerminalKey.load(keyPath) } catch { fail("remote: \(error)") }
   let target = arch ?? "amd64"
+  let board = image.hasPrefix("board-")
+  let built = AthanorImage(arch: target, name: board ? String(image.dropFirst(6)) : image)
   if kernel == nil || bootfs == nil {
     guard FileManager.default.fileExists(atPath: "CMakePresets.json") else {
       fail("remote: run vx remote boot from the repository root, or give --kernel and --bootfs")
     }
     writeCpuKeys("build/\(target)/cpu", terminal: key.publicKey, command: "remote")
-    guard build(target), step("\(target)-bootfs-\(image)", ["ninja", "-C", "build/\(target)", "bootfs-\(image)"]) else {
-      return false
-    }
+    guard built.build() else { return false }
   }
   let images = [
-    ("kernel.elf", kernel ?? "build/\(target)/kernel/kernel.elf"),
-    ("bootfs.img", bootfs ?? "build/\(target)/bootfs-\(image).img"),
+    ("kernel.elf", kernel ?? built.kernel),
+    ("bootfs.img", bootfs ?? built.bootfs),
   ]
   let staged = stageImages(images)
   let root = staged.path, bytes = staged.bytes
@@ -97,7 +97,6 @@ func remoteCommand(_ args: [String]) -> Bool {
   let megabytes = Double(bytes) / 1e6
   say("vx remote boot: \(oneDecimal(megabytes)) MB copied in \(twoDecimals(timing.copy)) s (\(oneDecimal(megabytes / timing.copy)) MB/s)")
   say("vx remote boot: back on cpu \(twoDecimals(timing.back)) s after the copies")
-  let board = image.hasPrefix("board")
   say("  budget name=remote.warmboot\(board ? ".board" : "") value=\(Int(timing.back * 1e9)) unit=ns limit=\(board ? 5_000_000_000 : 2_000_000_000)")
   return true
 }
@@ -149,9 +148,8 @@ func remoteTrace(_ args: [String]) -> Bool {
   }
   // The images the node ran, kept with the recording: a later build
   // would name its addresses wrongly.
-  let target = arch ?? "amd64"
-  for (path, kept) in [(kernel ?? "build/\(target)/kernel/kernel.elf", "kernel.elf"),
-                       (bootfs ?? "build/\(target)/bootfs-cpu.img", "bootfs.img")] {
+  let image = AthanorImage(arch: arch ?? "amd64", name: "cpu")
+  for (path, kept) in [(kernel ?? image.kernel, "kernel.elf"), (bootfs ?? image.bootfs, "bootfs.img")] {
     do { try FileManager.default.copyItem(atPath: path, toPath: "\(out)/\(kept)") } catch {
       complain("remote: can't keep \(path) with the recording: \(error)")
     }

@@ -4,6 +4,7 @@
 service inspector
 describe Inspector: lists every running program
 program inspector
+stack 128
 app Inspector
 export
 use windows

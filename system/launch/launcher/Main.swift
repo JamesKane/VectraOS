@@ -3,8 +3,9 @@
 // The launcher (launcher(8)): the program userboot starts. It reads the boot
 // image's manifests, launches every service as Launch does, keeps the crash
 // records on the volume once fs has mounted it, installs the volume's apps
-// (Volume.swift), and ends when every service
-// marked `until` has, with the first nonzero code of theirs.
+// (Volume.swift), starts programs pushed to it (Push.swift), and ends when
+// every service marked `until` has, with the first nonzero code of theirs;
+// with none marked it runs for as long as the machine does.
 
 import DevMgrPCI
 import Launch
@@ -27,11 +28,15 @@ func run(_ started: Startup) throws(Status) -> UInt64 {
   // The levels the kernel's command line asks for (croi.log=): each program's goes in its LOG, the launcher's own is taken here.
   launcher.logSpecs = LogSpec.specs(in: started.environment)
   if let own = LogSpec.level(in: launcher.logSpecs, for: "launcher"), let severity = LogSpec.severity(of: own) { Log.start(at: severity) }
+  // A cpu image's: programs pushed to the volume run before the boot image's.
+  let push = launcher.file("etc/launcher/push").map { Push($0, launcher: launcher) }
+  if let push { launcher.pushed = { name in push.program(name) } }
   launcher.readied = { name in
     guard launcher.exports(name) else { return }
     say("\(name) answers")
     // Before what mounts /data starts, unless the volume is locked.
     if NodeIPC.same(name, "fs") { launcher.whenOpen(name, "volume") { launcher.keepCrashes(on: name, at: "volume") } }
+    if let push, NodeIPC.same(name, push.service) { launcher.whenOpen(name, "volume") { push.made() } }
   }
   // Apps installed on the volume, in an image that says where they are.
   let volume = launcher.file("etc/launcher/apps").map { Volume($0, launcher: launcher) }
@@ -48,9 +53,11 @@ func run(_ started: Startup) throws(Status) -> UInt64 {
   say(launcher.hardware)
   if let shared = launcher.shared { say(shared) }
   guard launcher.marksUntil else {
-    say("no service is marked until")
-    launcher.stop()
-    return 0xe013
+    // Its other threads supervise; reboot(8) and poweroff(8) end the machine.
+    // (A word nothing wakes, not a Signal: a wait on one that no one else can raise is answered at once.)
+    let word = unsafe UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+    unsafe word.initialize(to: 0)
+    while true { unsafe try? Futex.wait(word, current: 0) }
   }
   let result = launcher.waitForUntil()
   launcher.stop()

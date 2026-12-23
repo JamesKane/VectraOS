@@ -139,8 +139,8 @@ func profileCommand(_ args: [String]) -> Bool {
   func kept(_ name: String, else build: String) -> String {
     arch == nil && FileManager.default.fileExists(atPath: "\(dir)/\(name)") ? "\(dir)/\(name)" : build
   }
-  let kernelPath = kernel ?? kept("kernel.elf", else: "build/\(target)/kernel/kernel.elf")
-  let bootfsPath = bootfs ?? kept("bootfs.img", else: "build/\(target)/bootfs-cpu.img")
+  let kernelPath = kernel ?? kept("kernel.elf", else: AthanorImage(arch: target, name: "cpu").kernel)
+  let bootfsPath = bootfs ?? kept("bootfs.img", else: AthanorImage(arch: target, name: "cpu").bootfs)
   guard let procs = FileManager.default.contents(atPath: "\(dir)/procs") else { fail("can't read \(dir)/procs") }
   let trace = readTrace("\(dir)/kernel.trace")
   func bytes(_ path: String) -> [UInt8]? { FileManager.default.contents(atPath: path).map { [UInt8]($0) } }

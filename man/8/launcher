@@ -1,7 +1,7 @@
 page launcher 8
 summary the launcher as a program: what it does at boot, on a fault and at the machine's end
 names launcher
-src system/launch/launcher/Main.swift system/launch/launcher/Volume.swift system/launch/native/Copy.swift system/launch/native/Backing.swift system/launch/native/Trace.swift
+src system/launch/launcher/Main.swift system/launch/launcher/Volume.swift system/launch/native/Copy.swift system/launch/native/Backing.swift system/launch/native/Trace.swift system/launch/launcher/Push.swift
 keys boot launch until faults crash warmboot reboot poweroff shutdown supervise app install volume executable grants
 
 # DESCRIPTION
@@ -32,7 +32,12 @@ Once they have started, it also says what its position-independent programs and 
 The launcher is the fault handler of every domain it starts: a fault no thread handled arrives as a call on the launcher's endpoint, with the service as the call's badge.
 It writes the fault down with the thread's registers (the `crash` node, launcher(4), kept on the data volume once it answers, crash(6)), logs it, and ends the domain with the code 0x46, so the restart policy applies as it does to any end.
 
+In a cpu image, whose bootfs has `etc/launcher/push`, a program can be pushed: once fs(4) answers and its volume is open, the launcher makes `bin` on the volume (`/dev/bin` in cpu(8)'s sessions), and a program copied there runs in place of the boot image's of the same name when its service is started or restarted (restart(8)).
+Its `status` line then ends in `pushed`.
+A pushed program needs no mark: the image that takes one trusts what writes its volume.
+
 A service whose manifest says `until` counts toward the end of the launch: when every such service has ended, the launcher ends, and its exit code is the first nonzero one of them.
+With no such service the launch lasts as long as the machine does.
 A boot test runs a client as an `until` service and takes its end as the test's.
 
 `reboot` and `poweroff` written to the machine's `ctl` end every service, none restarting, and ask firmware to reset or power off through a Trap for that one function; `warmboot` replaces the running kernel (launcher(4)).

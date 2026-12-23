@@ -4,6 +4,7 @@
 service prefs-appearance
 describe Appearance preferences: themes, fonts and colours
 program preferences
+stack 128
 env PREFS_AREA=Appearance
 app Appearance
 preferences
