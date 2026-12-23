@@ -1033,6 +1033,13 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - Measured, not read: a CPU-drawn window costs Radharc about 5 mappings, so the 248 holds about 40 of them, 20 with the GPU renderer, 15 to 19 GPU-drawn.
   - Four board images wait for the power cycle: the desktop's checks, the tone, USB, and the GPU's identification.
 
+- 2026-12-23, 04:52: **the board: sound, USB and the desktop.** Three runs on the Orange Pi 6 Plus after its power cycle.
+  - **The owner heard the tone** (97e394c8): Athanor powers the Sky1's audio block up, gives its HDA uncached memory through the carve-out, and plays.
+  - **USB** (5005db92): ten xHCI controllers, ready, no transfer errors; the keyboard and the mouse plugged in are recognised. No key was pressed.
+  - **The desktop's checks to their end** (4f38c11c): 158 of the 159 that can run there; the one that failed asks the launcher's status once, just after a service
+    restarted. The NVMe disks were read only and left alone.
+  - Of what the switch to main waits for, the board's sound works; its GPU is next.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
