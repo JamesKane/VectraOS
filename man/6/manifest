@@ -108,7 +108,7 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
 : `hot`
   `hot [<dir>]`: for an app on the volume that hot reloads (hotreload(2)): `/svc/hot`, a tree of the launcher's whose files are those of `apps/<name>/<dir>` (`hot` by default, one name) marked `Program:Executable`, each as memory the launcher has made runnable.
   The app has no right to make memory run: a manifest on the volume may not say `reload`.
-  Only an app on the volume, in an image that runs apps from it, may say `hot`; elsewhere the service fails to start. Athanor's launcher has no hot reload, and refuses to install an app that says it (launcher(8)).
+  Only an app on the volume, in an image that runs apps from it, may say `hot`; elsewhere the service fails to start.
 : `bootdata`
   The firmware's boot data: the RSDP, the framebuffer, the memory map, and the devicetree on a machine whose loader made the ACPI tables from one (intro(8)).
 : `debuglog`
@@ -138,7 +138,7 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
   Any process reads the time without a grant.
 
 A launcher that hasn't what a manifest asks for doesn't start the service, and says why with the file and the line.
-Athanor's has none of `resource`, `jobs`, `tracing`, `info`, `profile`, `gpupriority`, `cpucontrol`, `power`, `iommu`, `msi`, `reload`, `hot`, `bootdata` and `notegroup`.
+Athanor's has none of `resource`, `jobs`, `tracing`, `info`, `profile`, `gpupriority`, `cpucontrol`, `power`, `iommu`, `msi`, `reload`, `bootdata` and `notegroup`.
 
 # EXAMPLES
 

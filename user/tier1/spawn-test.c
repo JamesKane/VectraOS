@@ -104,6 +104,7 @@ int main(int argc, char **argv) {
 
   check(posix_spawn(&pid, "/bin/no-such-program", NULL, NULL, code, environ) == ENOENT, "a missing program: ENOENT");
   check(posix_spawn(&pid, "/bootfs/etc/rc/stdio", NULL, NULL, code, environ) == ENOEXEC, "a script: ENOEXEC");
+  check(posix_spawn(&pid, "/bin/link-stale", NULL, NULL, code, environ) != 0, "a program linked against another build of a library: refused");
   posix_spawn_file_actions_t actions;
   posix_spawn_file_actions_init(&actions);
   check(posix_spawn(&pid, "/bin/t-code", &actions, NULL, code, environ) == ENOSYS, "file actions: ENOSYS");

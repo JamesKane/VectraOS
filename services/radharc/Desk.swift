@@ -516,11 +516,11 @@ func settleScale(_ state: State, _ ns: Namespace) {
 // MARK: The lock screen (D118)
 
 /// `Lock:Minutes` (10 if unset; 0 never), and `Lock:Locked`: a lock that
-/// outlives Radharc's restart. Under the lock.
-func restoreLock(_ state: State, _ ns: Namespace) {
-  let kept = Settings.read("Lock", ns)
+/// outlives Radharc's restart. `kept` is the `Lock` area. Under the lock.
+func restoreLock(_ state: State, _ kept: [(name: String, value: SettingValue)]) {
   state.lockAfter = lockMinutes(kept) * 60_000_000_000
   if case .bool(true)? = kept.first(where: { same($0.name, "Lock:Locked") })?.value {
+    state.screenLocked = true
     state.scene.setLocked(true, now: Clock.monotonic())
   }
 }

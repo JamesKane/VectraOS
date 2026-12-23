@@ -126,6 +126,7 @@ The context's other groups, and every other context, go on.
 The memory the GPU reads is memory the CPU does not cache, so nobody does cache maintenance: a buffer is an uncached Memory (sys-memory(2)) attached to the GPU's Stream a page at a time, which the client maps too.
 The doorbell, and a client's submit, follow a complete barrier (`dsb`), so stores to write-combining memory are out before the GPU is told to look.
 The driver's rings, sync objects, suspend buffers and page tables are uncached contiguous allocations of its own.
+A client's buffer is attached to the GPU's Stream (ath-lease(2)) 2 MiB at a time, and a Stream holds a fixed number of attachments, every context's together; one the system refuses is `noMemory` to the client, and the driver logs `mali: a client's buffer of ... bytes is not ...: status ...` with what is held, once for each status, and counts it (`refused`) in its status.
 Each VM's page tables grow from pages of its own, up to 4 MiB of them, and go with the VM.
 A VM takes one of the GPU's address spaces (slot 0 is the MCU's) while a group on it runs, and keeps it until another VM needs it, the one idle longest first.
 A change to the tables of a VM that holds a slot is done under LOCK of the range, a flush of the GPU's caches and UNLOCK; a VM that holds none is changed plainly, and the next group on it programs the slot.
@@ -146,7 +147,10 @@ The `event:` line that opens the reset says which: `GPU reset <n>: cause <why>`,
 A command that times out leaves it unknown whether the GPU has forgotten a translation, so from then until a reset has succeeded nothing that was mapped is freed.
 If the reset fails, nothing is known to have stopped the GPU: every signal a client waits on is raised, and the host ends without unpinning anything.
 devmgr(8) keeps what was pinned, asserts and releases the GPU's reset, gives the memory back and starts another mali; clients' contexts are gone with the old one.
-Nothing tells mali that the machine is about to reset or the GPU's supply to end, so its MCU runs until then (BUGS).
+Before the machine restarts, turns off or starts another kernel, and before the GPU's power is cut, devmgr(8) tells mali, which stops the GPU for good: it asks the MCU to halt (by the interface's version: a request bit before 4.1, a state from it) and waits up to 300 ms for it, then disables it (`MCU_CONTROL` 0, `MCU_STATUS` 0 waited for up to 100 ms) and soft resets the GPU, whether or not the MCU halted, so no firmware runs and no address space is live.
+A reset of the machine needn't reset the GPU, as the Orange Pi 6 Plus's may not, and firmware left running would go on in memory the next system takes for its own.
+`mali: stopped: ...` says how it went, or a warning, `mali: not stopped: ...`; a boot of the firmware that failed after the MCU was started is stopped the same way at once, and `status` says so.
+`halt` written to `ctl` does it on request, once no client has a context, and `halted` reads `running`, `halted: ...` or `not halted: ...`; nothing starts the firmware again until the driver itself is started again.
 
 # THE PRIORITIES
 
@@ -196,7 +200,6 @@ scmi(3), sky1-reset(3), devmgr(8), driver(6), firmware(6), intro(3), gpu-csf-con
 
 # BUGS
 
-devmgr(8) gives no driver its record's firmware: mali finds none, identifies the GPU and stops there, serving its `status` and no capset.
 The compositor's work on the GPU has no priority over other programs' (THE PRIORITIES).
 The power-up is the Sky1's alone.
 The MCU is not halted before a reboot: the firmware runs, and a reset that does not reset the GPU, as the Orange Pi 6 Plus's may not, leaves it running into the next system on memory that system takes for its own.

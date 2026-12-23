@@ -50,6 +50,7 @@ public final class FakeTransport: MaliTransport {
   public var groups: [UInt32: [UInt32]] = [:]
   public var syncs: [UInt32: UInt64] = [:]
   public var submits: [(group: UInt32, jobs: [MaliJob], waits: [(sync: UInt32, value: UInt64)], signals: [(sync: UInt32, value: UInt64)])] = []
+  public var buffersAreFew = false
   public var created = 0
   public var destroyed = 0
   public var failSubmit = false

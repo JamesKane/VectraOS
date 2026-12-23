@@ -10,7 +10,7 @@ protocol todhchai.gpu.device.Context version 1
 call capset() -> [UInt8]
 call createBlob(id: UInt64, size: UInt64, flags: UInt32)
   throws(GPUError) -> UInt32
-call map(resource: UInt32) throws(GPUError) -> Handle
+call map(resource: UInt32) throws(GPUError) -> BlobPlace
 call release(resource: UInt32)
 call addSync(page: Handle, signal: Handle) throws(GPUError) -> UInt32
 call removeSync(id: UInt32)
@@ -37,8 +37,9 @@ Protocol `todhchai.gpu.device.Context`, version 1, of library `GPUDeviceIPC`, it
   A blob the renderer makes for the context's object `id` (0: shared
   memory), `flags` as virtio-gpu's (1 mappable); its resource id.
 : `map`
-  A mappable blob as a Window on the device's memory (ath-lease(2)), of the type the host asks for. It ends when the blob is
-  released, and a mapping of it then faults.
+  A mappable blob's place in a part of the device's memory that is this context's alone, a chunk, which its blobs share: a
+  Window (ath-lease(2)) cached as the host asks for, whose handle comes with the first blob in it. The chunk ends when the last
+  of its blobs is released, and a mapping of it then faults.
 : `addSync`
   A counter of the client's to raise for submissions, its page and its Signal, both to write and raise (sys-counter(2)); its id.
 : `submit`
@@ -77,10 +78,10 @@ Request body, 8 bytes inline:
 | Offset | Size | Field | Type |
 | 0 | 4 | `resource` | UInt32 |
 
-Reply body, 8 bytes inline:
+Reply body, 32 bytes inline:
 
 | Offset | Size | Field | Type |
-| 0 | 4 | `result` | Handle (in the handle array) |
+| 0 | 32 | `result` | BlobPlace (inline) |
 
 ## release
 
@@ -135,6 +136,18 @@ aligned to 8, 16 bytes inline:
 | Offset | Size | Field | Type |
 | 0 | 4 | `id` | UInt32 |
 | 8 | 8 | `value` | UInt64 |
+
+## struct BlobPlace
+
+Where a mapped blob is: `offset` in the context's chunk `chunk`, a Window of `size` bytes, given with the chunk's first blob alone.
+
+Moves (carries handles); aligned to 8, 32 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 4 | `chunk` | UInt32 |
+| 8 | 8 | `offset` | UInt64 |
+| 16 | 8 | `size` | UInt64 |
+| 24 | 4 | `window` | Handle? (in the handle array), absent: zero |
 
 ## errors GPUError
 

@@ -1,7 +1,7 @@
 page dlfcn 2
 summary load shared libraries and find symbols
 names dlfcn dlopen dlsym dlclose dlerror dl_iterate_phdr
-src system/libc/include/dlfcn.h system/libc/include/link.h system/ld/native/Exports.swift system/ld/native/Linker.swift system/sys/floor/Posix.swift
+src system/libc/include/dlfcn.h system/libc/include/link.h system/ld/native/Exports.swift system/ld/native/Linker.swift user/lib/loader/Library.swift system/sys/floor/Posix.swift
 keys dynamic linking shared object library symbol program headers
 lang c
 
@@ -43,10 +43,12 @@ int dl_iterate_phdr(int (*callback)(struct dl_phdr_info *info, size_t size,
 # DESCRIPTION
 
 `dlopen` loads the shared object <file> and the objects it needs, and returns a handle.
-A <file> with no `/` names the file `lib/<file>` of bootfs; one with a `/` is a path in bootfs.
+A <file> with no `/` names the file `/lib/<file>` of the program's namespace, where a manifest mounts bootfs's `lib/` (`mount /lib bootfs/lib`, bootfs(4)); one with a `/` is a path in the namespace, from its root.
+The file's server gives it as memory that may run, so the program needs no right to make code; bootfs gives the files of `lib/` so.
 An object already loaded is found, not loaded again, and its reference count rises; so is a library the program was linked with, which is loaded before the program starts (linkmap(6)).
 With a null <file> it returns a handle for the program itself.
-The segments are mapped in a region of their own, the object is relocated against the program's exported symbols and the libraries loaded before it, its read-only-after-relocation segment is protected, and its initializers run.
+Its code and read-only data are that memory's, which every program that loads it shares, and its data is the program's own copy.
+The segments are mapped one after another at a random address, the object is relocated against the program's exported symbols and the libraries loaded before it, its read-only-after-relocation segment is protected, and its initializers run.
 A library `dlopen` loads may not have thread-local storage.
 It returns a null pointer on failure; `dlerror` says why.
 
@@ -76,11 +78,11 @@ stdlib(2), linkmap(6)
 
 # DIAGNOSTICS
 
-The failures `dlerror` reports include: the file is not in bootfs; it is not a shared object; it has thread-local storage, which a loaded object cannot have; there was no room to map it; a relocation type is not supported; a symbol it needs is undefined.
+The failures `dlerror` reports include: there is no such file (`not found`); its server doesn't give it to run (`denied`); it is not a shared object; it has thread-local storage, which a loaded object cannot have; there was no room to map it; a relocation type is not supported; a symbol it needs is undefined.
 For an undefined symbol the program must export its symbols, as a program built to host libraries does; the message says so otherwise.
 
 # BUGS
 
-Libraries come only from bootfs, not from the file system.
+Libraries come only from bootfs's `lib/`: fs(4) gives no file to run.
 `dl_iterate_phdr` reports the program and the libraries it was linked with, not those `dlopen` has loaded since.
 There are no `dladdr`, `dlinfo` or `dlvsym`, no lazy binding, no local scopes and no unloading.

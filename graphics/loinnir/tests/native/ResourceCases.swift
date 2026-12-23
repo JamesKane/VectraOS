@@ -792,7 +792,7 @@ extension CoreCases {
   func imports() throws(GPUError) {
     guard f.importHandle else { return skip("import", "the device can't import handles") }
     // Memory: plain stores through the imported address, read through the exporter's pointer.
-    let source = try allocate(.upload, bytes: 4096)
+    let source = try allocate(.shared, bytes: 4096)
     guard let raw = d.exportHandle(source) else { throw .invalid("the device exported no handle for memory") }
     let handle = Handle(raw: raw)
     let imported = try d.importHandle(handle.raw, intent: .upload, bytes: 4096)
@@ -821,7 +821,7 @@ extension CoreCases {
     guard let shared = d.exportWindowHandle(scan) else { throw .invalid("the device exported no window handle for a scanout image") }
     let imageHandle = Handle(raw: shared.handle)
     let imageDescriptor = ImageDescriptor(format: .rgba8, width: 16, height: 16, usage: .sampled | .copySource)
-    let twin = try d.importHandle(imageHandle.raw, as: imageDescriptor, rowBytes: shared.rowBytes)
+    let twin = kept(try d.importHandle(imageHandle.raw, as: imageDescriptor, rowBytes: shared.rowBytes))
     try d.writeTexture(textureBase + 95, ImageView(pattern8))
     try d.writeSampler(1, SamplerDescriptor(filter: .nearest, addressMode: .clampToEdge, mipmapMode: .nearest))
     let table = try allocate(.upload, bytes: 64)
@@ -922,7 +922,7 @@ extension CoreCases {
         continue
       }
       // Radharc's GPU renderer: the window's pages imported with their stride and sampled where they lie.
-      let twin = try d.importHandle(vmo.raw, as: ImageDescriptor(format: .rgba8, width: w, height: h, usage: .sampled), rowBytes: stride * 4)
+      let twin = kept(try d.importHandle(vmo.raw, as: ImageDescriptor(format: .rgba8, width: w, height: h, usage: .sampled), rowBytes: stride * 4))
       try d.writeTexture(textureBase + 98, ImageView(twin))
       params(table, 1, texture: textureBase + 98, sampler: 1)
       let copy = try colorTarget(w, h)

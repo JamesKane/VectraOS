@@ -33,7 +33,9 @@ void main() {
     return;
   }
   ivec2 at = source.xy + ivec2(floor(gl_FragCoord.xy - origin));
-  vec4 t = texelFetch(sampler2D(textures[nonuniformEXT(source.z)], linearSampler), at, 0);
+  // (Marked on the sampler too, not the index alone: one group of pixels holds instances of several textures, and the image the
+  // fetch reads is what must be known to differ. A GPU reads another instance's texture otherwise.)
+  vec4 t = texelFetch(nonuniformEXT(sampler2D(textures[nonuniformEXT(source.z)], linearSampler)), at, 0);
   if (kind == 1) {  // image: 0xAARRGGBB
     if (color == 1u) {  // premultiplied: its channels decode to light already multiplied
       if (t.a <= 0.0) discard;

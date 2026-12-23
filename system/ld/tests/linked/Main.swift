@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // bin/link-test: a program linked against two libraries (D124), started
-// by dl-test as Sys starts any program. It names lib/liblinkb.so first,
+// by the launcher as it starts any program. It names lib/liblinkb.so first,
 // then lib/liblinka.so, which needs liblinkb.so too; both have TLS and
 // constructors. Checked: they were loaded and bound before main (calls
 // through both, into this program and back), liblinkb's constructor ran
@@ -60,6 +60,7 @@ nonisolated(unsafe) var listed: [(name: [UInt8], tls: UInt)] = []
 
 /// What another thread saw.
 nonisolated(unsafe) var theirs: Seen?
+let saw = Lock()
 
 @main
 struct LinkTest {
@@ -73,9 +74,8 @@ struct LinkTest {
     unsafe linkaTLS().pointee = 6
     unsafe linkbTLS()[1] = 9
     check(linkaReadsB() == 9, "liblinka reads liblinkb's, by initial-exec")
-    if let thread = try? Thread.spawn({ theirs = look() }) {
-      _ = try? Thread.join(thread)
-    }
+    _ = try? Thread.spawn({ let seen = look(); saw.withLock { theirs = seen } })
+    while saw.withLock({ theirs == nil }) { sleep(until: Clock.monotonic() + 1_000_000) }
     check(theirs.map { $0.a == 5 && $0.b1 == 8 && $0.at != mine.at } ?? false, "another thread's own, from the images")
     check(unsafe linkaTLS().pointee == 6, "and this thread's kept")
 

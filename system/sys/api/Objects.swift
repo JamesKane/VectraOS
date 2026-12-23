@@ -106,6 +106,19 @@ public enum Memory {
         return Handle(raw: r.r1)
     }
 
+    /// A Memory of `length` bytes copied from `bytes`, to read, map, run and give on, that nothing can write: it is filled through a mapping that
+    /// ends here, and the one handle that could map it so is closed. Only a program with MINT_EXEC can make one (`noRights`).
+    public static func runnable(copying bytes: UnsafeRawPointer, length: UInt64) throws(Status) -> Handle {
+        let pages = (length + 4095) >> 12
+        let r = sys(Call.memCreate, pages, 3)                                      // eager, and executable
+        try r.check()
+        let made = Handle(raw: r.r1)
+        let view = try map(made, length: pages << 12, Prot.read | Prot.write)
+        unsafe UnsafeMutableRawPointer(bitPattern: UInt(view))!.copyMemory(from: bytes, byteCount: Int(length))
+        try unmap(view, length: pages << 12)
+        return try made.duplicate(Rights.mapRead | Rights.mapExec | Rights.inspect | Rights.grant)
+    }
+
     /// Maps `length` bytes of `memory` from `offset` into this domain, anywhere; the address.
     public static func map(_ memory: borrowing Handle, offset: UInt64 = 0, length: UInt64, _ prot: UInt64) throws(Status) -> UInt64 {
         let r = sys(Call.vmMap, Process.own, memory.raw, offset, length, 0, prot)

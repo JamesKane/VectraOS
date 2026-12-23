@@ -118,11 +118,32 @@ final class EHCIPipe {
   }
 }
 
+/// The controller's command and status registers, for the thread that stops
+/// it while another drives it.
+final class EHCIHalt: @unchecked Sendable {
+  let regs: Registers
+  let op: Int
+  init(_ regs: consuming Registers, op: Int) {
+    self.regs = regs
+    self.op = op
+  }
+
+  /// Run and both schedules off, and waited for (16 microframes, §2.3.1):
+  /// the controller has then stopped reading and writing memory.
+  func stop() {
+    regs.store32(op + EHCI.command, 0)
+    _ = pollFor(100) { self.regs.load32(self.op + EHCI.status) & EHCI.Status.halted != 0 }
+  }
+}
+
 final class EHCIHost: USBHost {
   let regs: Registers
   let op: Int
   let pages: Pages
   let interrupt: InterruptPort
+  /// Its interrupt is a message, taken back before its cause is read; a pin is
+  /// acked once its cause is cleared.
+  let message: Bool
   let ports: Int, version: UInt16
   /// A ChipIdea controller: host mode set, root ports with a translator.
   let tdi: Bool
@@ -136,7 +157,8 @@ final class EHCIHost: USBHost {
   var interrupts = 0
   var lastDetail: String?
 
-  init(_ regs: consuming Registers, memory: DMAMemory, interrupt: consuming InterruptPort, tdi: Bool) throws(Status) {
+  init(_ regs: consuming Registers, memory: DMAMemory, interrupt: consuming InterruptPort, message: Bool,
+       tdi: Bool) throws(Status) {
     let first = regs.load32(0)
     let op = Int(first & 0xFF)
     let hcs = regs.load32(EHCI.hcsParams), hcc = regs.load32(EHCI.hccParams)
@@ -182,6 +204,7 @@ final class EHCIHost: USBHost {
     ports = Int(hcs & 0xF)
     version = UInt16(first >> 16)
     self.interrupt = interrupt
+    self.message = message
     self.regs = regs
     // Every port powered, where the controller switches their power.
     if hcs & 1 << 4 != 0 {
@@ -254,9 +277,10 @@ final class EHCIHost: USBHost {
   /// and each interrupt endpoint's descriptor the controller retired.
   func events(until deadline: Int64) -> [HostEvent] {
     if (try? interrupt.wait(deadline: deadline)) != nil { interrupts += 1 }
+    if message { try? interrupt.ack() }
     let s = regs.load32(op + EHCI.status)
     regs.store32(op + EHCI.status, s & EHCI.Status.acknowledged)
-    try? interrupt.ack()
+    if !message { try? interrupt.ack() }
     if s & EHCI.Status.systemError != 0 { print("ehci: host system error (USBSTS 0x\(String(s, radix: 16)))") }
     var out: [HostEvent] = []
     for p in 1...max(ports, 1) where ports > 0 && portStatus(p) & EHCI.Port.connectChange != 0 { out.append(.port(p)) }

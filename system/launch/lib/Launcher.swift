@@ -99,8 +99,8 @@ public final class Launcher: @unchecked Sendable {
     /// The forwarders of the mounts of it, and the directory each opens,
     /// to point at the new instance after a restart.
     var mountedBy: [(tree: NodeTree, name: String, subpath: [String])] = []
-    /// How many of its instance's mounts are of a part that is locked, so that it may wait before it answers.
-    var lockedMounts = 0
+    /// The locked parts its instance's mounts are of (`fs's volume`), for which it may wait before it answers.
+    var lockedOn: [String] = []
     /// Its instance runs a pushed build.
     var pushed = false
     /// `restart` was asked for: the next end restarts it, whatever its
@@ -196,6 +196,8 @@ public final class Launcher: @unchecked Sendable {
   var left: [Manifest] = []
   /// The mounts of services that hadn't answered, given out all the same (Later.swift).
   var laterMounts: [Later] = []
+  /// The services whose waiting the log has told.
+  var saidWhy: [String] = []
   var stopping = false
   /// Whether a service that ends before it answers is only that service's
   /// failure: the launch goes on, and what uses it finds it gone. Without
@@ -336,6 +338,7 @@ public final class Launcher: @unchecked Sendable {
         }
         if !blocked { return i }
         if !held { return nil }
+        saysWhy(m)
       }
       return nil
     }
@@ -682,7 +685,7 @@ public final class Launcher: @unchecked Sendable {
       // A line, once, if it is a long while: the clock says nothing else.
       later(Self.stillWaiting) { [self] in
         let waiting = locked { s.instances == instance && s.instance != nil && NodeIPC.same(s.state, "starting") }
-        if waiting { log?("\(m.service) is starting: still waiting for it to answer") }
+        if waiting { log?("\(m.service) is starting: " + (whyHeld(m.service).map { "it waits for " + $0 } ?? "still waiting for it to answer")) }
       }
       guard export.ready() else { throw notReady("didn't answer on its export") }
       locked { export.answered = true }

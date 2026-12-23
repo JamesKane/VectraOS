@@ -50,6 +50,5 @@ launcher(4), fs(4), linkmap(6), manifest(6), crash(6), trace(8), reboot(8)
 # BUGS
 
 An ended service is not given time to finish: `kill` ends its domain at once, and `reboot` and `poweroff` do not wait for a service to commit what it holds.
-An app on the volume whose manifest says `hot` is refused: there is no hot reload of the volume's apps.
 `Program:Executable` isn't tied to the file's bytes: a file written after it was marked runs, and the install record is a file of the same volume, so whoever can write the volume can grant an app a service.
 A service's threads are not listed; only its state and restart count are.

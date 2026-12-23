@@ -40,7 +40,7 @@ func write(_ ns: Namespace, _ path: String, _ text: String) {
     if let export = start.export(), let dispatcher = try? IPCDispatcher() {
       let tree = NodeTree(dispatcher: dispatcher)
       tree.text("status", read: { statusLock.withLock { statusText } })
-      if (try? tree.serve(export)) != nil { _ = try? Thread.spawn { try? dispatcher.run() }.release() }
+      if (try? tree.serve(export)) != nil { _ = try? Thread.spawn { dispatcher.run() }.release() }
     }
 
     var loop: Loop

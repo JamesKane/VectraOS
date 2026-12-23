@@ -327,6 +327,13 @@ final class WindowState: @unchecked Sendable {
   var lockChannels: [LockChannel] = []
   var lockNodes: [(NodeTree, TreeNode)] = []
   var locks = 0, unlocks = 0, attentions = 0
+  /// The screen is locked by the user, or for want of input (D118); and because an encrypted volume is, whose question
+  /// is `volumeAsk` (Unlock.swift), a passphrase typed to it. The scene is locked for either.
+  var screenLocked = false, volumeLocked = false
+  var volumeAsk: UInt64 = 0, volumeTyped = false
+  let volumeBell: Counter
+  /// Raised once the settings can be read, or won't be.
+  let volumeOpened: Counter
   var lockAfter: Int64 = 600_000_000_000
   /// The space the mouse's absolute positions are in, where it isn't the
   /// desk's (D120: the boot framebuffer's, on a display's outputs).
@@ -389,8 +396,11 @@ final class WindowState: @unchecked Sendable {
   /// chords held, and the gated services' questions (Desk.swift).
   let desk: Desk
 
-  init(width: Int, height: Int, framebuffer: FramebufferOut, dispatcher: IPCDispatcher, work: consuming Counter, bell: consuming Counter) {
+  init(width: Int, height: Int, framebuffer: FramebufferOut, dispatcher: IPCDispatcher, work: consuming Counter, bell: consuming Counter,
+       volumeBell: consuming Counter, volumeOpened: consuming Counter) {
     self.work = work
+    self.volumeBell = volumeBell
+    self.volumeOpened = volumeOpened
     desk = Desk(bell: bell)
     scene = Scene(width: width, height: height)
     unsafe Scene.glyphRows = { c in
@@ -503,8 +513,9 @@ final class WindowState: @unchecked Sendable {
 
   /// Locks, if something can unlock; whether the screen is locked.
   func lockScreen(now: Int64) -> Bool {
-    guard !scene.locked else { return true }
+    guard !scene.locked else { return screenLocked }
     guard canUnlock else { return false }
+    screenLocked = true
     scene.setLocked(true, now: now)
     locks += 1
     desk.ask(.store(area: "Lock", name: "Lock:Locked", value: .bool(true)))
@@ -515,8 +526,9 @@ final class WindowState: @unchecked Sendable {
   }
 
   func unlockScreen(now: Int64) {
-    guard scene.locked else { return }
-    scene.setLocked(false, now: now)
+    guard screenLocked else { return }
+    screenLocked = false
+    scene.setLocked(volumeLocked, now: now)
     unlocks += 1
     desk.ask(.store(area: "Lock", name: "Lock:Locked", value: .bool(false)))
     for (t, n) in lockNodes { t.ready(n) }
@@ -1109,6 +1121,11 @@ final class WindowState: @unchecked Sendable {
   /// Under the lock.
   func prompted(_ o: Prompts.Outcome) {
     guard case .answered(let id, let reply) = o else { return }
+    if id == volumeAsk {
+      volumeTyped = true
+      try? volumeBell.add(1)
+      return
+    }
     if desk.answered(id, reply) { return }
     if let i = asks.firstIndex(where: { $0.id == id }) {
       let ask = asks.remove(at: i)
@@ -1408,7 +1425,7 @@ func lockChannel(_ state: State, client: String) -> NodeStreamChannel {
   state.lock.withLock { state.lockChannels.append(c) }
   return NodeStreamChannel(take: { (max: Int) throws(NodeError) -> [UInt8]? in
     state.lock.withLock { () -> [UInt8]? in
-      let now = state.scene.locked ? "locked\n" : "unlocked\n"
+      let now = state.screenLocked ? "locked\n" : "unlocked\n"
       guard !same(now, c.sent) else { return nil }
       c.sent = now
       return Array(now.utf8.prefix(max))
@@ -2702,11 +2719,13 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     let ns: Namespace
     do throws(NamespaceError) { ns = try Namespace(start) } catch { Process.fail("no namespace") }
     let dispatcher: IPCDispatcher
-    let work: Counter, bell: Counter
+    let work: Counter, bell: Counter, volumeBell: Counter, volumeOpened: Counter
     do throws(Status) {
       dispatcher = try IPCDispatcher()
       work = try Counter.create()
       bell = try Counter.create()
+      volumeBell = try Counter.create()
+      volumeOpened = try Counter.create()
     } catch { Process.fail("can't make a dispatcher") }
 
     // The boot framebuffer, devmgr's (devmgr(8)): what it is, and a window over its pages.
@@ -2735,10 +2754,10 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
         }
       }
     }
-    let out = unsafe FramebufferOut(UnsafeMutableRawPointer(bitPattern: UInt(first))!, stride: fb.stride, swap: boot.bgr,
+    let out = unsafe FramebufferOut(UnsafeMutableRawPointer(bitPattern: UInt(first))!, stride: fb.stride, swap: !boot.bgr,
                                     display: sink)
     let state = State(width: sink?.width ?? fb.width, height: sink?.height ?? fb.height, framebuffer: out,
-                      dispatcher: dispatcher, work: work, bell: bell)
+                      dispatcher: dispatcher, work: work, bell: bell, volumeBell: volumeBell, volumeOpened: volumeOpened)
     if let sink {
       state.pointerSpace = (fb.width, fb.height)
       // A GPU composes (D121; Venus's or a native driver's); else the CPU.
@@ -2811,25 +2830,24 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     // The mouse service keeps the pointer inside this screen; its positions come back in the same pixels.
     _ = ns.writeText("/dev/mousectl", "screen \(fb.width) \(fb.height)")
 
-    // An encrypted volume's passphrase is typed at kbdfs's cons, which hears nothing while kbd is open: until the
-    // volume opens, there are no settings to start with, and the keys are left to it.
-    _ = try? ns.open("/data")
-
     // Input: kbdfs's keys and the mouse's pointer, routed.
     guard let kit = try? KeyboardKit() else { Process.fail("can't make the keyboard's repeat") }
     state.kit = kit
     let keyboard = kit.decoder
     let haveKeys = reading(ns, "/dev/kbd", state) { bytes in
-      let events = keyboard.withLock { $0.decode(bytes, time: Clock.monotonic()) }
-      for e in events {
-        // The window that gets the key: none while a prompt or the lock has the keys.
-        let target = state.scene.prompts.showing == nil && !state.scene.locked ? state.scene.focused : 0
-        route(e, state)
-        kit.noted(e, window: target)
-      }
-      for rune in KeyboardDecoder.typed(bytes) where state.scene.prompts.showing != nil {
-        state.prompted(state.scene.promptTyped(rune, now: Clock.monotonic()))
-        state.wake()
+      // A key at a time, so that what Control-Alt-Delete empties is what was typed before it, and not after.
+      for press in KeyboardDecoder.presses(bytes) {
+        let events = keyboard.withLock { $0.decode(press, time: Clock.monotonic()) }
+        for e in events {
+          // The window that gets the key: none while a prompt or the lock has the keys.
+          let target = state.scene.prompts.showing == nil && !state.scene.locked ? state.scene.focused : 0
+          route(e, state)
+          kit.noted(e, window: target)
+        }
+        for rune in KeyboardDecoder.typed(press) where state.scene.prompts.showing != nil {
+          state.prompted(state.scene.promptTyped(rune, now: Clock.monotonic()))
+          state.wake()
+        }
       }
     }
     let mouse = Locked(MouseDecoder())
@@ -2840,6 +2858,12 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     if !haveKeys { print("radharc: no /dev/kbd: no keys") }
     if !havePointer { print("radharc: no /dev/mouse: no pointer") }
     let inputs = (haveKeys ? "keys /dev/kbd" : "no keys") + ", " + (havePointer ? "pointer /dev/mouse" : "no pointer")
+
+    // The settings are read next: an encrypted volume's passphrase is asked for first (Unlock.swift).
+    do throws(Status) {
+      _ = try Thread.spawn { VolumeUnlock.run(state, ns) }.release()
+      try state.volumeOpened.wait(until: 1)
+    } catch { Process.fail("can't watch the volume: \(error.rawValue)") }
 
     // The themes installed (/lib/theme), Platinum Indigo in force.
     var installed: [(name: String, text: [UInt8])] = []
@@ -2870,8 +2894,8 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     state.desk.ns = ns
     state.lock.withLock {
       restoreWorkspaces(state, ns)
-      restoreLock(state, ns)
     }
+    state.openVolume(Settings.read("Lock", ns))
     settleScale(state, ns)
     state.desk.themes = themes
     state.lock.withLock {
@@ -2965,6 +2989,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
             + "switch \(state.desk.switchFrames) frames switches \(state.desk.switches)\n"
             + "shortcuts \(state.desk.holders.count) chords \(state.desk.chords.count) pressed \(state.desk.chordsPressed)\n"
             + "capture \(state.desk.captors.count) holders frames \(state.captured)\n"
+            + "volume \(state.volumeLocked ? "locked" : "open")\n"
             + "lock \(state.scene.locked ? "locked" : "unlocked") ready \(state.lockChannels.filter { $0.ready }.count)"
             + " locks \(state.locks) unlocks \(state.unlocks) attentions \(state.attentions)\n"
             + "theme switch \(state.themeSwitchFrames) frames switches \(state.themeSwitches)\n"

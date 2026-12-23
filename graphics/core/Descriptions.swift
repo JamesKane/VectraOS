@@ -106,6 +106,7 @@ extension MemoryIntent: CustomStringConvertible {
     case .upload: "upload"
     case .device: "device"
     case .readback: "readback"
+    case .shared: "shared"
     }
   }
 }

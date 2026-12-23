@@ -17,9 +17,10 @@ import GPUCore
 #endif
 
 extension MaliDevice {
-  /// A new handle to the VMO behind `memory`: for another process to be given, which maps it (or imports it) as it likes.
+  /// A new handle to the VMO behind `memory`, which was allocated `shared`: for another process to be given, which maps it (or imports it) as
+  /// it likes.
   public func exportHandle(_ memory: GPUMemory) -> UInt64? {
-    guard let region = memories[memory.handle] else { return nil }
+    guard memory.intent == .shared, let region = memories[memory.handle] else { return nil }
     return region.buffer.exportMappableVMO()
   }
 

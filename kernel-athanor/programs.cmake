@@ -131,41 +131,35 @@ croi_user_program(${_programs}/devicetest PIE SYS IPC SWIFT ${_suites}/DeviceTes
 croi_user_program(${_programs}/edu PIE SYS IPC SWIFT ${_repo}/drivers/test/edu/Main.swift)
 croi_user_program(${_programs}/sd-test PIE SYS IPC UNMARKED SWIFT ${_repo}/drivers/block/sdhci/tests/native/Main.swift
   ${_repo}/user/test/native/Check.swift ${_repo}/user/test/report/Report.swift)
-file(GLOB _usb_bus CONFIGURE_DEPENDS ${_repo}/drivers/usb/bus/*.swift ${_repo}/drivers/usb/lib/*.swift ${_repo}/drivers/usb/xhci/lib/*.swift)
-croi_user_program(${_programs}/xhci PIE SYS IPC SWIFT ${_repo}/drivers/usb/xhci/Main.swift ${_usb_bus})
 croi_user_program(${_programs}/usb-test PIE SYS IPC UNMARKED SWIFT ${_repo}/drivers/usb/tests/native/Main.swift
   ${_repo}/user/test/native/Check.swift ${_repo}/user/test/report/Report.swift)
 croi_user_program(${_programs}/ramdisk PIE SYS IPC SWIFT ${_repo}/services/ramdisk/Main.swift)
 croi_user_program(${_programs}/ramdisktest PIE SYS IPC SWIFT ${_suites}/RamdiskTest.swift ${_suites}/Check.swift)
 set(_edu_index ${CMAKE_BINARY_DIR}/athanor-drivers-edu)
 add_custom_command(OUTPUT ${_edu_index}
-  COMMAND ${CMAKE_COMMAND} -E cat ${_drivers_index} ${_repo}/drivers/usb/xhci/driver.manifest ${_repo}/drivers/test/edu/driver.manifest > ${_edu_index}
-  DEPENDS ${_drivers_index} ${_repo}/drivers/usb/xhci/driver.manifest ${_repo}/drivers/test/edu/driver.manifest)
+  COMMAND ${CMAKE_COMMAND} -E cat ${_drivers_index} ${_repo}/drivers/test/edu/driver.manifest > ${_edu_index}
+  DEPENDS ${_drivers_index} ${_repo}/drivers/test/edu/driver.manifest)
 set(ATHANOR_DRIVER_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
 list(FILTER ATHANOR_DRIVER_ENTRIES EXCLUDE REGEX "^etc/manifests/|^lib/(fonts|theme)/")
 list(APPEND ATHANOR_DRIVER_ENTRIES ${_device_manifests} bin/devicetest=${_programs}/devicetest
      etc/manifests/devicetest.manifest=${_manifests}/devicetest)
 set(_driver_entries ${ATHANOR_DRIVER_ENTRIES})
 list(FILTER _driver_entries EXCLUDE REGEX "^etc/drivers=")
-list(APPEND _driver_entries etc/drivers=${_edu_index} bin/edu=${_programs}/edu bin/xhci=${_programs}/xhci)
-set(_driver_files ${_edu_index} ${_programs}/edu ${_programs}/xhci ${_programs}/devicetest ${_manifests}/devicetest)
+list(APPEND _driver_entries etc/drivers=${_edu_index} bin/edu=${_programs}/edu)
+set(_driver_files ${_edu_index} ${_programs}/edu ${_programs}/devicetest ${_manifests}/devicetest)
 foreach(_p sd-test usb-test ramdisk ramdisktest)
   list(APPEND _driver_entries bin/${_p}=${_programs}/${_p} etc/manifests/${_p}.manifest=${_manifests}/${_p})
   list(APPEND _driver_files ${_programs}/${_p} ${_manifests}/${_p})
 endforeach()
 athanor_variant(driver ${ATHANOR_KERNEL_IMAGE} "${_driver_entries}" ${_driver_files})
 
-# The usb variant, for a board: devmgr and its drivers with xhci, and usbtest, which lists what is on the USB controllers, shows what a keyboard and
+# The usb variant, for a board: devmgr and its drivers, and usbtest, which lists what is on the USB controllers, shows what a keyboard and
 # a mouse send for a while and reboots (user/test/swift/UsbTest.swift). It has no fs, so nothing is written.
 croi_user_program(${_programs}/usbtest PIE SYS IPC SWIFT ${_suites}/UsbTest.swift)
-set(_usb_index ${CMAKE_BINARY_DIR}/athanor-drivers-usb)
-add_custom_command(OUTPUT ${_usb_index}
-  COMMAND ${CMAKE_COMMAND} -E cat ${_drivers_index} ${_repo}/drivers/usb/xhci/driver.manifest > ${_usb_index}
-  DEPENDS ${_drivers_index} ${_repo}/drivers/usb/xhci/driver.manifest)
 set(_usb_entries ${ATHANOR_DRIVER_ENTRIES})
-list(FILTER _usb_entries EXCLUDE REGEX "^etc/drivers=|devicetest")
-list(APPEND _usb_entries etc/drivers=${_usb_index} bin/xhci=${_programs}/xhci bin/usbtest=${_programs}/usbtest etc/manifests/usbtest.manifest=${_manifests}/usbtest)
-athanor_variant(usb ${ATHANOR_KERNEL_IMAGE} "${_usb_entries}" ${_usb_index} ${_programs}/xhci ${_programs}/usbtest ${_manifests}/usbtest)
+list(FILTER _usb_entries EXCLUDE REGEX "devicetest")
+list(APPEND _usb_entries bin/usbtest=${_programs}/usbtest etc/manifests/usbtest.manifest=${_manifests}/usbtest)
+athanor_variant(usb ${ATHANOR_KERNEL_IMAGE} "${_usb_entries}" ${_programs}/usbtest ${_manifests}/usbtest)
 
 # The reboot variant, which a board boots too: the base image with the network over an RTL8126, and a base test that waits for its lease, then
 # asks the launcher to reboot (the harness expects QEMU to end by itself).
@@ -207,14 +201,14 @@ if(ATHANOR_QEMU)
                    "^athanor: launcher: hardware: the root lease is devmgr's; the launcher holds [1-9] traps and no lease$"
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
   set_tests_properties(athanor-uefi-boot-driver PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=120")
-  # A hub with a keyboard and a mouse, there from the start (its port 4 is root port 8, the USB 2 half); the keyboard is typed on once the test says it listens.
+  # A mouse on a hub of xhci's (port 4 is root port 8, the USB 2 half) and a keyboard on ehci, there from the start; the keyboard is typed on once the test says it listens.
   add_test(NAME athanor-uefi-boot-usb
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_USB_ESP} ${CROI_EDK2_DIR} 4
-                   "^usbtest:   port 8: [0-9a-f:]+ .* speed, slot [0-9]+: hub, [0-9]+ ports$" "^usbtest:   port 8[.]1: .*: keyboard$" "^usbtest:   port 8[.]2: .*: mouse"
-                   "^usbtest: 1 controllers, 3 devices; keys and pointer moves are shown for 15 s$" "^usbtest: key: ka$"
-                   "^usbtest: xhci-[0-9a-f:.]+: keys to kbdfs [1-9][0-9]*, refused 0$" "^usbtest: rebooting$" "athanor: launcher: rebooting$")
+                   "^usbtest:   port 8: [0-9a-f:]+ .* speed, slot [0-9]+: hub, [0-9]+ ports$" "^usbtest:   port 8[.]1: .*: mouse" "^usbtest:   EHCI 1[.]0, [0-9]+ ports$" "^usbtest:   port 1: .* high speed, slot 1: keyboard$"
+                   "^usbtest: 2 controllers, 3 devices; keys and pointer moves are shown for 15 s$" "^usbtest: key: ka$"
+                   "^usbtest: ehci-[0-9a-f:.]+: keys to kbdfs [1-9][0-9]*, refused 0$" "^usbtest: rebooting$" "athanor: launcher: rebooting$")
   set_tests_properties(athanor-uefi-boot-usb PROPERTIES ENVIRONMENT
-                       "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=120;ATHANOR_EXPECT_EXIT=1;ATHANOR_USB=1;ATHANOR_USB_INPUT=1;ATHANOR_TYPE=^usbtest: 1 controllers=>a")
+                       "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=120;ATHANOR_EXPECT_EXIT=1;ATHANOR_USB=1;ATHANOR_USB_INPUT=1;ATHANOR_TYPE=^usbtest: 2 controllers=>a")
 endif()
 
 # The nvme driver again (devices.cmake has the one every image gets), but for the constant that lets it write the scratch disk: for the scratch
@@ -246,20 +240,35 @@ if(ATHANOR_QEMU)
 endif()
 
 # The stdio variant: rc running a script of redirections and pipelines with programs of its own, FDIO's C names over a tree
-# (system/fdio's fdio-test), and posix_spawn (spawn-test, started by the launcher and by rc), over the boot image's files and a directory to write in alone.
+# (system/fdio's fdio-test), and posix_spawn (spawn-test, started by the launcher and by rc), dlopen (dltest), over the boot image's files and a directory to write in alone.
 croi_user_program(${_programs}/rctools PIE SYS IPC SWIFT ${_suites}/RcTools.swift)
 croi_user_program(${_programs}/t-cwd PIE SOURCES ${_repo}/user/test/rc/cwd.c)
 croi_user_program(${_programs}/fdio-test PIE SYS IPC UNMARKED SWIFT ${_repo}/system/fdio/tests/native/Main.swift)
 croi_user_program(${_programs}/spawn-test PIE SYS IPC MODULES FDIO SOURCES ${_repo}/user/tier1/spawn-test.c)
+# dlopen: a program that exports its runtime, and the two libraries it loads.
+croi_user_library(${_programs}/libdltest.so SOURCES ${_repo}/system/ld/tests/native/dltest.c)
+croi_user_library(${_programs}/libdlswift.so SYS SWIFT ${_repo}/system/ld/tests/native/DlSwift.swift)
+croi_user_program(${_programs}/dltest PIE EXPORT_DYNAMIC SYS SWIFT ${_suites}/DlTest.swift ${_suites}/Check.swift)
+# A program linked against two libraries, each with TLS and a constructor, which dlopen finds loaded; and one linked against a build of one of them
+# that the image doesn't have.
+set(_linking ${_repo}/system/ld/tests/native)
+croi_user_library(${_programs}/liblinkb.so SOURCES ${_linking}/linkb.c)
+croi_user_library(${_programs}/liblinka.so SOURCES ${_linking}/linka.c NEEDS ${_programs}/liblinkb.so)
+croi_user_library(${_programs}/stale/liblinkb.so SOURCES ${_linking}/linkb.c DEFINES LINKB_STALE)
+croi_user_program(${_programs}/link-test PIE SYS SWIFT ${_repo}/system/ld/tests/linked/Main.swift NEEDS ${_programs}/liblinkb.so ${_programs}/liblinka.so)
+croi_user_program(${_programs}/link-stale PIE SOURCES ${_linking}/stale.c NEEDS ${_programs}/stale/liblinkb.so)
 set(ATHANOR_STDIO_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
 list(FILTER ATHANOR_STDIO_ENTRIES EXCLUDE REGEX "^etc/manifests/|^etc/rc/|^lib/(fonts|theme)/")
-list(APPEND ATHANOR_STDIO_ENTRIES bin/fdio-test=${_programs}/fdio-test bin/spawn-test=${_programs}/spawn-test bin/t-cwd=${_programs}/t-cwd etc/rc/stdio=${_repo}/user/test/rc/stdio.rc
+list(APPEND ATHANOR_STDIO_ENTRIES bin/fdio-test=${_programs}/fdio-test bin/spawn-test=${_programs}/spawn-test bin/t-cwd=${_programs}/t-cwd bin/dltest=${_programs}/dltest
+     lib/libdltest.so=${_programs}/libdltest.so lib/libdlswift.so=${_programs}/libdlswift.so lib/liblinka.so=${_programs}/liblinka.so
+     lib/liblinkb.so=${_programs}/liblinkb.so bin/link-test=${_programs}/link-test bin/link-stale=${_programs}/link-stale etc/rc/stdio=${_repo}/user/test/rc/stdio.rc
      etc/manifests/bootfs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/bootfs)
 foreach(_t cat upper count one yes three turns err code says fails mkdir rm tree fault killed sleep in has)
   list(APPEND ATHANOR_STDIO_ENTRIES bin/t-${_t}=${_programs}/rctools)
 endforeach()
-set(_stdio_files ${_programs}/rctools ${_programs}/t-cwd ${_programs}/fdio-test ${_programs}/spawn-test ${_repo}/user/test/rc/stdio.rc)
-foreach(_m t-tree rc-test fdio-test spawn-test)
+set(_stdio_files ${_programs}/rctools ${_programs}/t-cwd ${_programs}/fdio-test ${_programs}/spawn-test ${_programs}/dltest ${_programs}/libdltest.so ${_programs}/libdlswift.so ${_programs}/liblinka.so ${_programs}/liblinkb.so ${_programs}/link-test
+    ${_programs}/link-stale ${_repo}/user/test/rc/stdio.rc)
+foreach(_m t-tree rc-test fdio-test spawn-test dltest link-test)
   list(APPEND ATHANOR_STDIO_ENTRIES etc/manifests/${_m}.manifest=${_manifests}/${_m})
   list(APPEND _stdio_files ${_manifests}/${_m})
 endforeach()
@@ -269,6 +278,8 @@ if(ATHANOR_QEMU)
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_STDIO_ESP} ${CROI_EDK2_DIR} 4
                    "^fdio-test: ([0-9]+) of \\1 checks passed$" "^athanor: launcher: fdio-test ended with 0$"
                    "^spawn-test: passed$" "^athanor: launcher: spawn-test ended with 0$"
+                   "^swift: dl passed$" "^athanor: launcher: dltest ended with 0$"
+                   "^link-test: ([0-9]+) of \\1 checks passed$" "^athanor: launcher: link-test ended with 0$"
                    "^rc-test: ok: a writer whose reader has gone$" "^rc-test: passed$" "^athanor: launcher: rc-test ended with 0$"
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
   set_tests_properties(athanor-uefi-boot-stdio PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")

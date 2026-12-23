@@ -157,8 +157,8 @@ extension CoreCases {
     let bw = Int(shape.blockShape.width), bh = Int(shape.blockShape.height)
     guard bw > 0, bh > 0, bw <= 1024, bh <= 1024 else { return skip("sparse image", "a block of \(bw) x \(bh)") }
     let w = 2 * bw, h = 2 * bh
-    let image = try d.makeImage(ImageDescriptor(format: .rgba8, width: Int32(w), height: Int32(h), mipLevels: 2, usage: usage,
-                                                sparse: .binding | .residency))
+    let image = kept(try d.makeImage(ImageDescriptor(format: .rgba8, width: Int32(w), height: Int32(h), mipLevels: 2, usage: usage,
+                                                     sparse: .binding | .residency)))
     let req = try d.sparseRequirements(image)
     let tails = try d.sparseImageRequirements(image)
     guard let colour = tails.first(where: { $0.format.aspects.contains(.color) }), colour.mipTailFirstLevel >= 1 else {
@@ -213,8 +213,8 @@ extension CoreCases {
     let bw = Int(shape.blockShape.width), bh = Int(shape.blockShape.height)
     guard bw >= 32, bh >= 32, bw <= 1024, bh <= 1024 else { return skip("sparse image drawn into", "a block of \(bw) x \(bh)") }
     let w = 2 * bw, h = 2 * bh
-    let image = try d.makeImage(ImageDescriptor(format: .rgba8, width: Int32(w), height: Int32(h), mipLevels: 2, usage: usage,
-                                                sparse: .binding | .residency))
+    let image = kept(try d.makeImage(ImageDescriptor(format: .rgba8, width: Int32(w), height: Int32(h), mipLevels: 2, usage: usage,
+                                                     sparse: .binding | .residency)))
     let page = try d.sparseRequirements(image).pageBytes
     let memory = try allocate(.device, bytes: page)
     timeline += 1

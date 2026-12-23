@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// An Embedded Swift shared object for dl-test (M5k): classes, arrays and a
+// An Embedded Swift shared object for dltest: classes, arrays and a
 // global initialized lazily, a Sys lock and the clock. Embedded Swift
 // compiles what it uses of Sys into it; the futexes, the clock and the
 // heap are the program's (the floor's, exported).

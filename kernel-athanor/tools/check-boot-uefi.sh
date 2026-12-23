@@ -77,12 +77,13 @@ case "${ATHANOR_GPU:-}" in
 esac
 # ATHANOR_USB=1: a USB controller (xHCI) with a hub on its port 4. ATHANOR_USB_STICK: a raw image, as a USB stick on it (`stick`), and ATHANOR_USB_LOCKED
 # one as the write-protected drive `stickro`, which nothing holds until a program asks (`qemu: device_add usb-storage,bus=usb.0,drive=stickro,...`):
-# both are nodes of their own, so a stick pulled out can be put back. ATHANOR_USB_INPUT=1: a keyboard and a mouse on the hub, and no other.
+# both are nodes of their own, so a stick pulled out can be put back. ATHANOR_USB_INPUT=1: a mouse on the hub and a
+# keyboard on a USB 2 controller (EHCI) of its own, and no other.
 if [ -n "${ATHANOR_USB:-}" ]; then
   devices+=(-device qemu-xhci,id=usb -device usb-hub,bus=usb.0,port=4)
   [ -z "${ATHANOR_USB_STICK:-}" ] || devices+=(-blockdev "driver=raw,node-name=stick,file.driver=file,file.filename=$ATHANOR_USB_STICK" -device usb-storage,bus=usb.0,drive=stick,id=stick)
   [ -z "${ATHANOR_USB_LOCKED:-}" ] || devices+=(-blockdev "driver=raw,node-name=stickro,read-only=on,file.driver=file,file.read-only=on,file.filename=$ATHANOR_USB_LOCKED")
-  [ -z "${ATHANOR_USB_INPUT:-}" ] || devices+=(-device usb-kbd,bus=usb.0,port=4.1 -device usb-mouse,bus=usb.0,port=4.2)
+  [ -z "${ATHANOR_USB_INPUT:-}" ] || devices+=(-device usb-mouse,bus=usb.0,port=4.1 -device usb-ehci,id=usb2 -device usb-kbd,bus=usb2.0,port=1)
 fi
 # ATHANOR_MMIO_RNG=1 (arm64): virtio's entropy device in the first virtio-mmio slot, which ACPI names: a platform device with DMA.
 [ -z "${ATHANOR_MMIO_RNG:-}" ] || devices+=(-global virtio-mmio.force-legacy=false -device virtio-rng-device,bus=virtio-mmio-bus.0)
@@ -246,7 +247,8 @@ pump() {
   done
 }
 # ATHANOR_TYPE: what a person at the keyboard types, over QEMU's other QMP socket: `PATTERN=>KEY ...` a line, each typed once the console has a line
-# matching its pattern (`2x:` as below), in order. A key is QEMU's name for it.
+# matching its pattern (`2x:` as below), in order. A key is QEMU's name for it; @FILE.ppm
+# takes the screen as it is then.
 typist() {
   local sock="$work/diag.sock" pattern keys key n
   while IFS= read -r line; do
@@ -256,6 +258,9 @@ typist() {
     while in_time && [ "$(tr -d '\r' <"$log" | grep -Ec -- "$pattern")" -lt "$n" ]; do sleep 0.1; done
     { echo '{"execute":"qmp_capabilities"}'; sleep 0.5
       for key in $keys; do
+        case "$key" in
+          @*) echo "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"${key#@}\"}}"; sleep 0.5; continue ;;
+        esac
         echo "{\"execute\":\"send-key\",\"arguments\":{\"keys\":[{\"type\":\"qcode\",\"data\":\"$key\"}]}}"; sleep 0.2
       done; sleep 0.5; } | nc -U "$sock" >/dev/null 2>&1 &
     local np=$!

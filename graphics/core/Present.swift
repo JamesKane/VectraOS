@@ -111,7 +111,7 @@ extension GPUDevice {
     // Staged: the image the GPU draws, and the memory it is copied into.
     let image = try makeImage(ImageDescriptor(format: format, width: width, height: height, usage: usage | .copySource))
     let memory: GPUMemory
-    do { memory = try allocate(.readback, bytes: Int(width) * Int(height) * 4) } catch {
+    do { memory = try allocate(.shared, bytes: Int(width) * Int(height) * 4) } catch {
       destroy(image)
       throw error
     }

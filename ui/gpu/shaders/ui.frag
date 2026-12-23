@@ -92,7 +92,7 @@ vec4 text(uint ink, float cover, float a) {
 vec4 texel(int i, int j, int w, int h) {
   uint tex = heap.y;
   ivec2 at = ivec2(int(atlas.x & 0xFFFFu) + clamp(i, 0, w - 1), int(atlas.x >> 16) + clamp(j, 0, h - 1));
-  return texelFetch(sampler2D(textures[nonuniformEXT(tex)], linearSampler), at, 0);
+  return texelFetch(nonuniformEXT(sampler2D(textures[nonuniformEXT(tex)], linearSampler)), at, 0);
 }
 
 void main() {
@@ -101,7 +101,7 @@ void main() {
   vec2 s = vec2(p) + 0.5;
   if (kind == kCoverage) {
     ivec2 at = ivec2(int(atlas.x & 0xFFFFu), int(atlas.x >> 16)) + (p - ivec2(int(box.x), int(box.y)));
-    float cover = floor(texelFetch(sampler2D(textures[nonuniformEXT(heap.x)], linearSampler), at, 0).r * 255.0 + 0.5);
+    float cover = floor(texelFetch(nonuniformEXT(sampler2D(textures[nonuniformEXT(heap.x)], linearSampler)), at, 0).r * 255.0 + 0.5);
     vec4 t = text(colors.y, cover, alphaOf(colors.y));
     if (t.a <= 0.0) discard;
     outColor = t;
@@ -126,7 +126,7 @@ void main() {
   }
   if (kind == kImage) {
     ivec2 at = ivec2(int(atlas.x & 0xFFFFu), int(atlas.x >> 16)) + (p - ivec2(int(box.x), int(box.y)));
-    vec4 t = texelFetch(sampler2D(textures[nonuniformEXT(heap.z)], linearSampler), at, 0);
+    vec4 t = texelFetch(nonuniformEXT(sampler2D(textures[nonuniformEXT(heap.z)], linearSampler)), at, 0);
     float a = floor(t.a * 255.0 + 0.5);
     float alpha = floor((a * alphaOf(colors.y) + 127.0) / 255.0 + 0.0001);
     if (alpha <= 0.0) discard;
