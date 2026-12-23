@@ -81,9 +81,7 @@ enum EduDMA {
       guard let bti = device.takeBTI() else { throw .notFound }
       config.store16(4, config.load16(4) | 0x4)
       let pinned = PinnedMemory(bti: bti)
-      var given: (pointer: UnsafeMutableRawPointer, bus: UInt64)?
-      do throws(Status) { unsafe given = try pinned.allocate(bytes: 4096) } catch { if error != .noMemory { throw error } }
-      if let (pointer, address) = unsafe given {
+      if let (pointer, address) = unsafe try? pinned.allocate(bytes: 4096) {
         let page = unsafe pointer.bindMemory(to: UInt8.self, capacity: 4096)
         for i in 0..<4096 { unsafe page[i] = UInt8(truncatingIfNeeded: i * 7 + 3) }
         func transfer(from source: UInt64, to destination: UInt64, _ command: UInt64) throws(Status) {
