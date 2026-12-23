@@ -439,7 +439,9 @@ documentation only (provenance.md).
    halts the MCU, disables it and soft resets the GPU before it exits
    (`mali: supply ending: the MCU (enabled) halted, disabled and the GPU
    soft reset`); PCI bus mastering goes off too. No power is cut, so
-   FreeBSD finds the GPU powered, as the firmware leaves it. To see where
+   FreeBSD finds the GPU powered, as the firmware leaves it; on Athanor
+   it is cut where the MCU didn't halt ("The everyday desktop on
+   Athanor"). To see where
    a hang stops, FreeBSD's kernel console would have to be put on COM2
    too (`boot_multicons`), which the board doesn't have yet.
 5. **A reset that never comes: the firmware's, not ours** (2026-12-01;
@@ -1289,6 +1291,75 @@ Samsung's table and an ESP, and later a firmware entry):
    BootOrder); `efibootmgr -n -b 000B` and a reboot start the installed
    system again. To take it away: delete `vectraos-esp` with disk(1) or
    gpart, and `efibootmgr -B -b 000B`.
+
+### The everyday desktop on Athanor, 2026-12-23
+
+`esp-athanor-everyday` (`kernel-athanor/everyday.cmake`) is what
+`esp-board-desktop` was: Radharc composing on the Mali into linlon's images
+at the monitor's preferred mode (dptx), sound on the headphone jack,
+network, USB keyboard and pointer, Deskbar with Restart and Shut down,
+Tracker, terminals with rc, the preference apps, Guide, Inspector, and the
+cpu server. No test programs, and it doesn't end by itself. Not yet run on
+the board.
+
+    vx firmware fetch
+    cmake --build build/arm64 --target athanor-everyday-esp
+
+- **It writes no disk.** `/data` is a volume made at every boot on a disk in
+  memory (1 GiB, taken as it is written), and fs has no other disk in its
+  namespace; the NVMe driver only reads. So settings, files and installed
+  programs last until the restart, and no longer.
+- **To boot it:** as any image here (above): its files on the ESP, BootNext,
+  a restart of FreeBSD. Every restart comes back to FreeBSD.
+- **From the Mac:** the image answers the terminal key of the machine it was
+  built on. `vx cpu -k <key> <address>`: the key is in
+  `build/arm64/everyday/keys/node.pub`, the same at every boot, and the
+  console says the address (`net: ... by DHCP`).
+- **Restarting:** Deskbar's Restart and Shut down, or `reboot` and `poweroff`
+  in a terminal or a session. The console then says, in this order,
+  `launcher: reboot: telling the services`, `mali: stopped: ...`,
+  `devmgr: quiesced`, `launcher: rebooting`. FreeBSD may be started only
+  after a `mali: stopped`, or the power cut.
+- **If the GPU's firmware can't be halted,** devmgr cuts the GPU's power
+  (`its power is off`); if that fails too, a restart is refused: `reboot
+  failed: devmgr hasn't quieted the devices: ...; turn the power off`. The
+  screen can't say it, since the display's driver has ended by then: it stays
+  as it was, or black. A Restart that hasn't restarted in a minute is this:
+  turn the power off. Shut down goes on in any case.
+- **After a restart nobody asked for, cut the power once** before FreeBSD
+  starts. A panic, the watchdog (it stays armed) and devmgr's own end reset
+  the board with nobody left to halt the GPU's firmware. The launcher says
+  so where it can: `a GPU's firmware may still be running after the reset:
+  turn the power off before the next system starts`. At a fault of devmgr's
+  it first tries to quiet the devices, for 5 s.
+- **With the volume at /data:** the same recipe with
+  `-DATHANOR_EVERYDAY_VOLUME=ON`, `esp-athanor-everydayvolume`. The build
+  refuses it now, as every image but `esp-athanor-volume` that would write a
+  disk (`kernel-athanor/variant.cmake`, `tools/check-writes.cmake`): both
+  have to name it first, which waits for the owner's yes and for the steps
+  below.
+
+**What would surely stop the GPU's firmware** in a reset nobody ordered, for
+an experiment later (chinese-wall's panthor 11 §11.4.2 and §11.5, sky1-soc 02
+§2.1). The candidate is a pulse of `gpu_reset`, bit 6 of the 32-bit word at
+`0x16000400` in the S5 reset controller, active low:
+
+1. Read the word, clear bit 6, write it back, read it back. No other bit may
+   change: they are the resets of the DDR controller, the GIC and the
+   interconnect.
+2. Wait 20 us.
+3. Set bit 6 the same way, and read it back. Held, the line might stay so
+   through the reset.
+
+It touches no GPU register, so an unpowered GPU doesn't matter to it, and
+the controller is in the always-on domain. devmgr gives the same pulse at
+every power-up and quiesce, there after the halt. Not known: whether it is
+safe while the GPU has bus transactions under way, and that the MCU stays
+stopped after it. Through the GPU's own registers (at `0x15010000`) it is
+`MCU_CONTROL` (`0x700`) 0, `MCU_STATUS` (`0x704`) polled for 0, `INT_CLEAR`
+(`0x24`) `0x100`, `GPU_CMD` (`0x30`) `0x101`, and `INT_RAWSTAT` (`0x20`) polled
+for bit 8, up to 100 ms each; with the GPU's power off the first of these is
+an SError.
 
 ### What Athanor may write, 2026-12-23
 
