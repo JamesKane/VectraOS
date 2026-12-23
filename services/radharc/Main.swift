@@ -671,6 +671,11 @@ final class WindowState: @unchecked Sendable {
     if lockAfter > 0, !scene.locked, canUnlock { next = min(next ?? .max, lastInput + lockAfter) }
     // The frame-rate meters' (D211).
     if let m = nextMeter { next = min(next ?? m, m) }
+    // The next look for a GPU that came late (`lateGPU`), on a desk where nothing else changes.
+    if gpu == nil, let late = gpuLate, late.tries < 40 {
+      if late.next <= vblank { return 0 }
+      next = min(next ?? late.next, late.next)
+    }
     for ws in windows where !ws.presents.queue.isEmpty {
       guard scene.isHidden(ws.id) else { return 0 }
       let at = ws.lastLatched + 1_000_000_000 - period / 2
@@ -708,6 +713,11 @@ final class WindowState: @unchecked Sendable {
     return plain
   }
 
+  /// The one line that says what composes the desk.
+  func sayRenderer(_ g: GPURenderer?) {
+    if let g { print("radharc: composing on \(g.device) (\(g.backend))") } else { print("radharc: composing on the CPU: no GPU that renders") }
+  }
+
   /// Opens the GPU renderer if a GPU has come since Radharc started (see `gpuLate`); the whole desk is composed again
   /// by it.
   func lateGPU() {
@@ -715,9 +725,12 @@ final class WindowState: @unchecked Sendable {
     let binding = devmgrBinding(late.ns)
     gpuLate = (late.ns, binding ? late.tries + 1 : 40, Clock.monotonic() + 500_000_000)
     gpu = makeGPU(width: scene.width, height: scene.height)
-    if gpu != nil {
+    if let g = gpu {
       gpuLate = nil
+      sayRenderer(g)
       scene.damageAll()
+    } else if gpuLate.map({ $0.tries >= 40 }) ?? false {
+      sayRenderer(nil)
     }
   }
 
@@ -745,7 +758,12 @@ final class WindowState: @unchecked Sendable {
     guard reopenDue else { return }
     reopenDue = false
     gpu = makeGPU(width: scene.width, height: scene.height)
-    if gpu == nil { gpuFailed("no renderer opened") } else { scene.damageAll() }
+    if let g = gpu {
+      sayRenderer(g)
+      scene.damageAll()
+    } else {
+      gpuFailed("no renderer opened")
+    }
   }
 
   /// Whether a trusted surface is up: the prompt, or the lock screen (D111, D118). A frame of the screen is never
@@ -2726,7 +2744,9 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
       // A GPU composes (D121; Venus's or a native driver's); else the CPU.
       state.gpuNamespace = ns
       state.gpu = state.makeGPU(width: state.scene.width, height: state.scene.height)
-      if state.gpu == nil { state.gpuLate = (ns, 0, Clock.monotonic() + 500_000_000) }
+      if let g = state.gpu { state.sayRenderer(g) } else { state.gpuLate = (ns, 0, Clock.monotonic() + 500_000_000) }
+    } else {
+      state.sayRenderer(nil)
     }
     state.lock.withLock {
       state.refreshOutputs()
@@ -2937,6 +2957,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
             + "clocks \(state.scene.windows.filter { $0.clock != nil }.count) frames \(state.clockFrames)\n"
             + "meters \(state.windows.filter { $0.meterOn }.count)\n"
             + (state.idle ? "idle\n" : "active\n")
+            + "mappings \(Memory.mappings) windows \(state.windows.count) images \(state.windows.reduce(0) { $0 + $1.images.count })\n"
             + "workspace \(state.scene.current) of \(state.scene.spaces.count)\n"
             + "layouts \(state.desk.layouts.isEmpty ? "-" : state.desk.layouts.joined(separator: " "))"
             + " refused \(state.desk.refused) failed \(state.desk.failed) replaced \(state.desk.replaced)\n"
@@ -2951,7 +2972,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
             + " most \(state.keyDraw.mostFrames) timed \(state.keyDraw.timed)\n"
             + mailboxStatus(state)
             + (state.firstShown.map { "first frame at \($0.at) \($0.title)\n" } ?? "")
-            + (state.gpu.map { "renderer gpu frames \($0.frames) last \($0.lastFrame / 1000) us on \($0.backend)\(state.directOn ? " scanout direct" : "")\n" } ?? (state.reopen.gaveUp ? "renderer cpu (the GPU failed)\n" : "renderer cpu\n"))
+            + (state.gpu.map { "renderer gpu frames \($0.frames) last \($0.lastFrame / 1000) us on \($0.backend)\(state.directOn ? " scanout direct" : "")\nimages imported \($0.imported) uploaded \($0.uploaded)\n" } ?? (state.reopen.gaveUp ? "renderer cpu (the GPU failed)\n" : "renderer cpu\n"))
             + (state.gpu.map { g in
               let t = g.composeTimes
               return "renderer compose median \(t.median / 1000) us most \(t.most / 1000) us of \(t.count) frames, queue priority \(g.priorityName)"
