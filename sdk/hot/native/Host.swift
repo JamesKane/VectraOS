@@ -35,7 +35,8 @@ import Sys
   public private(set) var loads = 0
   /// The last load's time, file seen changed to new code running (ns).
   public private(set) var lastLoad: Int64 = 0
-  /// Why the last image was refused, if it was.
+  /// How many images were refused, and why the last image was, if it was.
+  public private(set) var refusals = 0
   public private(set) var refused: String?
 
   typealias Size = @convention(c) () -> Int
@@ -118,6 +119,7 @@ import Sys
           refused = nil
         } catch {
           refused = Self.describe(error)
+          refusals += 1
         }
       }
     }

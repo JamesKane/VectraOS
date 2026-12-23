@@ -6,7 +6,8 @@
 #   3. What isn't taken: a manifest for another app, a name of the image's own services, a manifest that asks for `programs`, arguments without --run.
 #   4. An app linked against another build of the image's libraries is refused with the reason, in vx's words and in the launcher's status; from a
 #      build that matches it runs to its end.
-#   5. minimal-hot under its own manifest: `vx reload` puts its first image there and it runs; the second takes over, with the frames drawn kept.
+#   5. minimal-hot under its own manifest: `vx reload` puts its first image there and it runs; the second takes over, with the frames drawn kept; one whose
+#      state is laid out another way is refused, twice over, and the next good one runs.
 #   devloop.sh VX PORT WORK PROGRAMS-DIR
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -15,7 +16,7 @@ keys="$here/../../services/cpu/tests"; node="$(cat "$keys/node.pub")"
 in="$work/in"; mkdir -p "$in/v1" "$in/v2" "$in/old" "$in/new" "$in/hot"
 cp "$built/devloop1" "$in/v1/devloop-app"; cp "$built/devloop2" "$in/v2/devloop-app"
 cp "$built/link-stale" "$in/old/stale-app"; cp "$built/link-test" "$in/new/stale-app"
-cp "$built/minimal-hot" "$in/hot/"; cp "$built/libminimalframe.so" "$built/libminimalframe2.so" "$in/"
+cp "$built/minimal-hot" "$in/hot/"; cp "$built/libminimalframe.so" "$built/libminimalframe2.so" "$built/libminimalframe3.so" "$in/"
 printf 'service someone-else\nprogram devloop-app\napp Other\n' >"$in/other.manifest"
 printf 'service devloop-asks\nprogram devloop-app\napp Asks\nprograms\n' >"$in/asks.manifest"
 out=""
@@ -58,5 +59,11 @@ run hot3 reload --status "$hot" "$at" "$in/libminimalframe2.so" "$image" || fail
 has 'hot: image 2 loads 2 ' || fail "the second image isn't running"
 read -r frames drawn < <(sed -n 's/.*hot: .* frames \([0-9]*\) drawn \([0-9]*\).*/\1 \2/p' "$out")
 [ "${frames:-0}" -gt 1 ] && [ "$frames" = "$drawn" ] || fail "its state wasn't kept: ${drawn:-none} drawn of ${frames:-none} frames"
+for i in 1 2; do
+  run "hot4-$i" reload --status "$hot" "$at" "$in/libminimalframe3.so" "$image" && fail "an image whose state is laid out another way was said to run, time $i"
+  has 'hot: image 2 loads 2 .* refused ' || fail "its refusal isn't said, time $i"
+done
+run hot5 reload --status "$hot" "$at" "$in/libminimalframe.so" "$image" || fail "vx reload of an image after a refused one failed"
+has 'hot: image 1 loads 3 ' || fail "the image after the refused one isn't running"
 session end 'echo kill minimal-hot >/svc/launcher/ctl; echo kill devloop-app >/svc/launcher/ctl'
 echo "ok: an app takes a new image from here while it runs, its state kept"
