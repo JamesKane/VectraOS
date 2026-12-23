@@ -32,7 +32,7 @@ func settle(_ k: HostKernel, _ what: String, _ condition: () -> Bool) {
 
 // MARK: Channels
 
-/// kernel/Kernel/Object/Channel.swift: closing an end clears the peer's
+/// Closing an end clears the peer's
 /// WRITABLE as it sets PEER_CLOSED (a write to it can only fail).
 @Test func peerCloseClearsWritable() throws {
   let ends = try Channel.create()
@@ -59,8 +59,7 @@ func settle(_ k: HostKernel, _ what: String, _ condition: () -> Bool) {
 }
 
 /// A table with one slot free: channel_create makes both ends or neither
-/// (kernel/Kernel/User/IpcSyscalls.swift closes the first when the second
-/// can't be added).
+/// (the first is closed when the second can't be added).
 @Test func channelCreateLeavesNoHandleWhenTheTableFillsBetweenTheEnds() throws {
   let k = HostKernel()
   let filler = CounterObject(k, type: ObjectType.counter)

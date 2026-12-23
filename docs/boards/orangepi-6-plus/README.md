@@ -81,14 +81,18 @@ documentation only (provenance.md).
   r2p1** (GITS_IIDR `0x0402143b`), its ITS at `0xe050000` (GICD +
   0x40000, so its RAS records, GICT, are at `0xe030000`). Its ITS is
   not coherent with the CPUs' caches: tables and commands must be
-  cleaned to memory. MADT order puts MPIDR `0xa00` first, so that core
-  boots. **Arm erratum 2941627** applies (GIC-700 variants 0-2; it
+  cleaned to memory. Uncleaned, it read stale commands and stalled at a
+  different MAPC each boot (IMDEF_INVALID_COMMAND). MADT order puts
+  MPIDR `0xa00` first, so that core boots. **Arm erratum 2941627** applies (GIC-700 variants 0-2; it
   concerns deactivating SPIs): croi works around it as Linux does,
   keyed on GICD_IIDR (FreeBSD has none). Our distributor setup touches
   an unimplemented SPI block (`SYN_SPI_BLOCK`, block 30: harmless,
   recorded in GICT record 0).
 - **PMU:** PPI 23, level, on every core. Firmware leaves `PMCR_EL0.LP`
-  set.
+  set, and a 64-bit event counter then never overflows from a 32-bit
+  reload: write PMCR_EL0 whole on each CPU.
+- **No FEAT_RNG:** entropy is the firmware's EFI_RNG_PROTOCOL and
+  jitter.
 - **Generic timer at 1 GHz** (FreeBSD's timecounter). It **stops in
   `_LPI`'s power-down states**, and the GTDT has no memory-mapped timer.
   The always-on timer is CIX's GPT (`CIXH1007`, 25 MHz), the one Linux
@@ -101,7 +105,8 @@ documentation only (provenance.md).
   so read the PSCI state's type bit instead (AbyssBSD).
 - **SBSA watchdog** (GTDT, architecture version 1): refresh frame
   `0x16008000`, control `0x16003000`. **A write to the refresh frame does
-  not refresh it;** writing `WOR` does (AbyssBSD).
+  not refresh it;** writing `WOR` does (AbyssBSD). Firmware and FreeBSD
+  leave it off (WCS 0).
 
 ## IOMMU, PCIe and DMA
 
@@ -361,6 +366,12 @@ documentation only (provenance.md).
    honored: a claimed display stream keeps the framebuffer mapped, a
    released one goes back to bypass. A display engine's own DMA is
    translated through its named component's BTI (D146).
+   - The display unit's stream table must be sized by the named
+     components' ids too: sized by the root complexes alone it left the
+     display controllers out (C_BAD_STREAMID).
+   - The PCIe unit is coherent, but a command needs a barrier to device
+     memory (`dsb`) before the producer index moves. Without it the unit
+     read a slot of zeros, an illegal command; QEMU's never does.
 3. **The GPU's power-up order** (above): getting it wrong costs an SError
    and a power cycle. croi panics on any kernel SError and doesn't yet
    deliver one to the faulting process. mali(3)'s first probe follows
@@ -483,7 +494,7 @@ What each board needs before V3's link runs on it:
 | Console | PL011 through DBG2: in croi, tested in QEMU | Qualcomm GENI UART: written ahead in V3, model test only |
 | Serial adapter | 3.3 V | 1.8 V |
 | EL2 | ours | Qualcomm's hypervisor |
-| SMMU | board rule to take over firmware-enabled units, with RMRs | leave alone: policed by the hypervisor |
+| SMMU | board rule to take over firmware-enabled units, with RMRs | leave alone: policed by the hypervisor, which resets the SoC on a write it doesn't expect |
 | Watchdog | board rule (WOR refresh), or off | not read for this table |
 | Network | RTL8126: new driver | TC956x (XGMAC2, XPCS, QCA8081): new driver, DMA offset `0x10_0000_0000` |
 | Power and clocks | SCMI, `_CPC`, `_LPI`: standard, AML | Windows PEP, `qcom-gcc` |

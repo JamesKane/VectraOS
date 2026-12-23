@@ -1,7 +1,7 @@
 page note 2
 summary post, take and handle notes
 names note Note Note.max Note.post Note.diedOf Note.notify
-src system/sys/host/api/Objects.swift system/sys/backend/floor/Note.swift system/sys/floor/runtime.c kernel/Kernel/Object/Notes.swift
+src system/sys/host/api/Objects.swift system/sys/backend/floor/Note.swift system/sys/floor/runtime.c
 keys note interrupt notify process
 lang swift
 

@@ -191,7 +191,7 @@ let ipc: [Target] = [
   // through the runtime's accessors (CroiMMIO, croi/mmio.h).
   .systemLibrary(name: "CroiMMIO", path: "user/include"),
   .target(name: "PCI", dependencies: ["CroiMMIO"], path: "drivers/bus/pci/lib", swiftSettings: tier0),
-  .testTarget(name: "PCITests", dependencies: ["PCI", "TDACPI"], path: "drivers/bus/pci/tests", exclude: ["native"]),
+  .testTarget(name: "PCITests", dependencies: ["PCI", "TDACPI"], path: "drivers/bus/pci/tests"),
   // devmgr and the driver host (V2 item 7c, D74): its registers through CroiMMIO, and its device, DMA and
   // interrupts over Croi's objects (drivers/host/croi), as the hosted Sys has them; Device.swift and DMA.swift are
   // the same API over Athanor's, which kernel-athanor/tools/build-user.sh builds.
@@ -833,7 +833,7 @@ let package = Package(
     .target(name: "Sys", dependencies: ["SysABI", "SysHost"], path: "system/sys/host",
             exclude: ["abi", "Kernel.swift"], sources: ["api", "backend"],
             swiftSettings: tier0 + c23 + [.define("CROI_DEBUG")]),
-    .testTarget(name: "SysTests", dependencies: ["Sys", "SysHost", "HostSystem"], path: "system/sys/tests", exclude: ["native", "warmboot"],
+    .testTarget(name: "SysTests", dependencies: ["Sys", "SysHost", "HostSystem"], path: "system/sys/tests",
                 swiftSettings: c23),
     // Our libc (system/libc, V2), tier 0, tested against the host's glibc.
     // native/ exports the functions under their C names: CMake's build

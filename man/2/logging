@@ -1,7 +1,7 @@
 page logging 2
 summary log levels: Log, td_log_write, LOG and the kernel command line's croi.log=
 names logging Log Log.start Log.write td_log_pace log.pace Log.Severity Log.Severity.trace Log.Severity.debug Log.Severity.info Log.Severity.warning Log.Severity.error Log.level Log.enabled Log.error Log.warning Log.info Log.debug Log.trace td_log_level td_log_set_level td_log_enabled td_log_write croi.log LOG
-src system/sys/api/Log.swift system/sys/backend/native/Calls.swift system/sys/floor/Log.swift system/sys/floor/Stdout.swift system/sys/floor/include/td_floor.h kernel/Kernel/BootOptions.swift system/launch/lib/LogSpec.swift
+src system/sys/api/Log.swift system/sys/backend/native/Calls.swift system/sys/floor/Log.swift system/sys/floor/Stdout.swift system/sys/floor/include/td_floor.h system/launch/lib/LogSpec.swift
 keys log level severity trace debug info warning error croi.log LOG filter console
 lang swift
 
