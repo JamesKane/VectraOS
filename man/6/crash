@@ -14,7 +14,7 @@ keys crash record fault backtrace registers objects attributes Crash launcher ad
 
 A crash record is what the launcher (launcher(4)) writes down when a thread of a service, or of a program that a service or its programs started (sys-domain(2)), faults and nothing handled it.
 The launcher ends a service that faulted with the code 0x46, and the service's restart policy then applies; a program is ended with the code it would have with nobody to hear of its fault, 0xfa17 in the top 16 bits and the address below, which whoever started it reads.
-It logs `<name> faulted: <kind> at <address>, pc <pc>`, where the kind is the kernel's: `unmapped`, `protection`, `bus`, `illegal`, `alignment` or `other`.
+It logs `<name> faulted: <kind> at <address>, pc <pc>`, where the kind is the kernel's: `unmapped`, `protection`, `bus`, `illegal`, `alignment` or `other`; and `<name> was in <file>+<offset> ...`, the innermost ten of its frames.
 
 A record is a text file of the volume, `/data/crash/<n>`, its name its number, in the order the records were made, counting on from the ones there.
 Its attributes say what it is:
