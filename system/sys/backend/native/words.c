@@ -1,7 +1,7 @@
 // What Sys calls that Swift can't write: atomics on a 32-bit word at `a` (its locks, on addr_wait) and on 64-bit ones, which Swift's own
 // atomics can't do at an address, only in a typed cell; the counter the support page describes; and one access of a device register's own
 // width, which Swift cannot promise (system/sys/api/Hardware.swift, drivers/devmgr/pci), with the fence between a ring's entry and the
-// index that publishes it.
+// index that publishes it, and the drain of the write buffers behind a frame's last pixels.
 unsigned ath_cas32(unsigned long a, unsigned expected, unsigned desired) {
     __atomic_compare_exchange_n((volatile unsigned *)a, &expected, desired, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
     return expected;                         // the old value: equal to `expected` when the exchange happened
@@ -35,4 +35,20 @@ void ath_mmio_write(unsigned long a, unsigned width, unsigned long v) {
     default: *(volatile unsigned long *)a = v; break;
     }
 }
-void ath_dma_barrier(void) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
+// arm64: outer shareable. The compiler's fence is dmb ish, which leaves out a device outside the CPUs' own domain, and uncached memory is outer
+// shareable. The same instructions as croi_dma_barrier, which the drivers use (user/include/croi/mmio.h).
+void ath_dma_barrier(void) {
+#if defined(__aarch64__)
+    __asm__ volatile("dmb osh" ::: "memory");
+#else
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+#endif
+}
+// Drains the write buffers: a store to write-combining memory may stay in one for as long as nothing pushes it out.
+void ath_combined_flush(void) {
+#if defined(__aarch64__)
+    __asm__ volatile("dsb st" ::: "memory");
+#else
+    __asm__ volatile("sfence" ::: "memory");
+#endif
+}

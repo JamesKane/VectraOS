@@ -179,6 +179,8 @@ public enum Stream {
 @_extern(c, "ath_mmio_read") func ath_mmio_read(_ address: UInt64, _ width: UInt64) -> UInt64
 @_extern(c, "ath_mmio_write") func ath_mmio_write(_ address: UInt64, _ width: UInt64, _ value: UInt64)
 @_extern(c, "ath_dma_barrier") public func ath_dma_barrier()
+/// Every store made to a write-combining window before it has reached the device when it returns.
+@_extern(c, "ath_combined_flush") public func ath_combined_flush()
 
 /// One access of a device register's own width (1, 2, 4 or 8 bytes, aligned).
 public func mmioRead(_ address: UInt64, width: Int) -> UInt64 { ath_mmio_read(address, UInt64(width)) }
@@ -227,11 +229,23 @@ extension Framebuffer {
         return nil
     }
 
+    /// The pages its pixels are in: the address of the first and the bytes of them all.
+    public var pages: (base: UInt64, length: UInt64) {
+        let first = base & ~4095
+        return (first, ((base + stride * height * 4 + 4095) & ~4095) - first)
+    }
+
+    /// A window over `fb`'s pages of the lease `lease` (raw: a bus manager's), write-combining: a store waits for no store before it, and the
+    /// screen holds them all once `ath_combined_flush` returns. Every window over those pages is made here, for they have one type.
+    public static func window(raw lease: UInt64, _ fb: Framebuffer) throws(Status) -> Handle {
+        let r = sys(Call.lease, 1, lease, fb.pages.base, fb.pages.length, WindowType.writeCombine.rawValue)
+        try r.check()
+        return Handle(raw: r.r1)
+    }
+
     /// The framebuffer's pixels mapped here through its granted window: the address of its first pixel.
     public static func map(_ fb: Framebuffer, _ window: borrowing Handle) throws(Status) -> UInt64 {
-        let base = fb.base & ~4095
-        let length = ((fb.base + fb.stride * fb.height * 4 + 4095) & ~4095) - base
-        return try Windows.map(window, length: length) + (fb.base - base)
+        try Windows.map(window, length: fb.pages.length) + (fb.base - fb.pages.base)
     }
 
     /// Whether `word` is `literal`, byte for byte (String's == would compare by Unicode's rules, and pull in their tables).

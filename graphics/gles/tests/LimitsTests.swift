@@ -8,6 +8,7 @@
 import Dispatch
 import Foundation
 import GPUCore
+import GPUCoreMali
 import Testing
 
 @testable import GLES
@@ -391,4 +392,9 @@ extension GLTests {
     #expect(unsafe word == nil)
     #expect(unsafe currentContext == nil)
   }
+}
+
+/// The GPU reads up to three vertices past a draw's last: vertices read in place are no further apart than the Mali backend maps for.
+@Test func verticesReadInPlaceAreNoFurtherApartThanTheBackendMapsFor() {
+  #expect(Int(VertexLayout.maxStride) <= MaliDevice.vertexBytes)
 }

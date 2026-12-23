@@ -11,6 +11,7 @@
   import Glibc
 #endif
 import GPUCore
+import GPUCoreMali
 import Testing
 import TDVulkan
 @testable import VulkanCoreDriver
@@ -104,6 +105,8 @@ func ctsLimitFailures(_ vk: VK) -> [String] {
   min("maxVertexInputBindings", Double(l.maxVertexInputBindings), 16)
   min("maxVertexInputAttributeOffset", Double(l.maxVertexInputAttributeOffset), 2047)
   min("maxVertexInputBindingStride", Double(l.maxVertexInputBindingStride), 2048)
+  // Up to three vertices past a draw's last are read: no more than the Mali backend maps after a memory.
+  #expect(Int(l.maxVertexInputBindingStride) <= MaliDevice.vertexBytes)
   min("maxVertexOutputComponents", Double(l.maxVertexOutputComponents), 64)
   let tess = f.tessellationShader != 0
   min("maxTessellationGenerationLevel", Double(l.maxTessellationGenerationLevel), 64, unless: tess)

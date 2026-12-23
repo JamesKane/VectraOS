@@ -87,12 +87,9 @@ public final class BusManager {
             var wired: [UInt64] = []
             for f in g.functions { try give(f, wired: &wired, g.lease, route, dmaBits, to: domain, into: &block) }
             if framebuffer, let fb = try? Lease.framebuffer(raw: root) {
-                let base = fb.base & ~4095
-                let length = ((fb.base + fb.stride * fb.height * 4 + 4095) & ~4095) - base
-                let w = sys(Call.lease, 1, g.lease, base, length)
-                try w.check()
+                let window = try Framebuffer.window(raw: g.lease, fb)
                 block.add(HandleType.framebuffer, argument: UInt32(block.names.count),
-                          raw: try Self.give(w.r1, Rights.inspect | Rights.mapRead | Rights.mapWrite, to: domain))
+                          raw: try Self.give(window.release(), Rights.inspect | Rights.mapRead | Rights.mapWrite, to: domain))
                 block.names.append(fb.described)
                 g.framebuffer = true
             }

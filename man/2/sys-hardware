@@ -6,6 +6,7 @@ names Line.message Line.ack Line.steer Line.info Line.detail MessageLine Message
 names Stream Stream.make Stream.reach Stream.attach Stream.detach
 names Framebuffer Framebuffer.base Framebuffer.size Framebuffer.width Framebuffer.height Framebuffer.stride Framebuffer.bgr
 names Framebuffer.init Framebuffer.described Framebuffer.granted Framebuffer.map Framebuffer.same Framebuffer.words
+names Framebuffer.pages Framebuffer.window Sys.ath_combined_flush
 names GrantedFramebuffer GrantedFramebuffer.framebuffer GrantedFramebuffer.window GrantedFramebuffer.init
 names Sys.mmioRead32 Sys.mmioWrite32 Sys.mmioRead64 Sys.mmioWrite64 Sys.mmioRead Sys.mmioWrite
 names Sys.deviceRead8 Sys.deviceRead32 Sys.deviceRead64 Sys.ath_dma_barrier Lease.ports Lease.notify
@@ -94,6 +95,9 @@ struct Framebuffer {
   var described: String { get }
   init?(described text: String)
   static func granted(_ started: Startup) -> GrantedFramebuffer?
+  var pages: (base: UInt64, length: UInt64) { get }
+  static func window(raw lease: UInt64, _ fb: Framebuffer) throws(Status)
+                     -> Handle
   static func map(_ fb: Framebuffer, _ window: borrowing Handle)
                   throws(Status) -> UInt64
 }
@@ -113,6 +117,7 @@ func deviceRead8(_ address: UInt64) -> UInt64
 func deviceRead32(_ address: UInt64) -> UInt64
 func deviceRead64(_ address: UInt64) -> UInt64
 func ath_dma_barrier()
+func ath_combined_flush()
 
 // amd64
 func ioRead8(_ port: UInt64) -> UInt8
@@ -151,10 +156,12 @@ A register is read and written with one access of its width: `mmioRead32` and it
 `Stream.reach` says what RAM the device can address and where it finds it (ath-lease(2), REACH): `attach` then gives the device's own addresses and refuses pages elsewhere, and `Memory.contiguous` for the stream comes from there; it only narrows, and `busy` is thrown while pages are attached.
 `Stream.attach` makes pages of a Memory reachable by the device, pinned, and writes each page's device address; `Stream.detach` undoes the same range.
 `ath_dma_barrier` orders memory accesses against the device's.
+`ath_combined_flush` returns once every store made before it to a `writeCombine` window has reached the device; until then the last of them may wait in the CPU.
 
 `Lease.framebuffer` is the boot framebuffer the loader found: its pixels' address and size, its width, height and stride in pixels, and whether byte 0 is blue.
 `Framebuffer(described:)` reads a description back, as devmgr(8)'s `framebuffer/info` gives it; it is nil for any other text.
 A program the bus manager handed the framebuffer finds it with `Framebuffer.granted`, from the `framebuffer` description among its startup names (`described`) and its Window, and `Framebuffer.map` maps its pixels.
+Its Window is made by `Framebuffer.window`, over its `pages`, and is `writeCombine`: a frame is drawn with plain stores and ends with `ath_combined_flush`.
 
 # SEE ALSO
 

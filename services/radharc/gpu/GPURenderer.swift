@@ -87,8 +87,13 @@ public final class GPURenderer {
   /// A renderer for a screen of `width` by `height` on the first GPU in
   /// /dev, whichever driver it has (Venus's Vulkan, or a native one's), or nil (then the CPU renders).
   public static func open(_ ns: Namespace, width: Int, height: Int, direct: Bool = false) -> GPURenderer? {
+    try? opened(ns, width: width, height: height, direct: direct)
+  }
+
+  /// `open`, with why there is none (`describe`).
+  public static func opened(_ ns: Namespace, width: Int, height: Int, direct: Bool = false) throws(LoinnirError) -> GPURenderer {
     if GPUClient.GPUContext.namespace == nil { GPUClient.GPUContext.namespace = ns }
-    return try? GPURenderer(width: width, height: height, direct: direct)
+    return try GPURenderer(width: width, height: height, direct: direct)
   }
 
   /// With `direct`, two targets a display shows as they are (see `exportTarget`), if the driver makes them; else one.
@@ -440,7 +445,7 @@ public final class GPURenderer {
 }
 
 /// A Loinnir error in words (Embedded Swift prints no enums).
-func describe(_ e: LoinnirError) -> String {
+public func describe(_ e: LoinnirError) -> String {
   switch e {
   case .vulkan(.noLoader): return "no Vulkan loader"
   case .lost: return "the GPU was lost"

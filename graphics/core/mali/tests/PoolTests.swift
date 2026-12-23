@@ -29,7 +29,8 @@ import Testing
       m.pointer!.initializeMemory(as: UInt8.self, repeating: UInt8(i), count: 5000)
       all.append(m)
     }
-    #expect(t.created - t.destroyed - before == 1)
+    // The one, and the zeros that follow every buffer.
+    #expect(t.created - t.destroyed - before == 2)
     for i in 0..<200 {
       let first = all[i].pointer!.load(as: UInt8.self), last = all[i].pointer!.load(fromByteOffset: 4999, as: UInt8.self)
       #expect(first == UInt8(i) && last == UInt8(i) && all[i].address % 4096 == 0)

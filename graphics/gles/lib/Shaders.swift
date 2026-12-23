@@ -82,8 +82,9 @@ struct VertexLayout: Hashable {
     for (f, s) in zip(formats, strides) { append(format: f, stride: s) }
   }
 
-  /// The largest stride a layout holds: a longer one is copied tightly packed.
-  static let maxStride: UInt32 = 0xFFFF
+  /// The largest stride read in place: a longer one is copied tightly packed. The GPU reads up to three vertices past a draw's last, and
+  /// the Mali backend maps what vertices no further apart than this need (gpucore(2)).
+  static let maxStride: UInt32 = 4096
 
   mutating func append(format: UInt8, stride: UInt32) {
     let n = count
