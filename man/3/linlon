@@ -56,7 +56,10 @@ Before devmgr ends linlon to restart the machine or turn it off, linlon puts fir
 Interlaced modes are left out.
 The mode set is always one of them, last where the monitor doesn't name it.
 Where the agent's or the reset controller's `ctl` isn't given to it, no mode is set, and `status` says which is missing.
-`setMode` sets one of them, and is how a mode changes:
+`setMode` sets one of them.
+Where the timing that runs is the mode's already, as when firmware has set the monitor's preferred one and scales a larger buffer to it, the timing is kept: the layer, the compositor and the image processor are set to the mode's size and the scalers, splitter and merger left out, all in one latch, and the stream, the pixel clock and the reset are left alone, so the picture doesn't stop.
+It is the mode's where the timing controller runs in video mode at one pixel a clock with the mode's active size, porches and sync widths, the pixel clock is within half a percent of the mode's (VESA's usual tolerance, not one from the engine's specification), and the stream hasn't been stopped; the syncs' polarity isn't compared, and one that differs is kept and logged.
+Where that latch doesn't come, or the timing is another, the log says why and the mode is set in full:
 - the transmitter's stream is stopped through the link;
 - the pipeline is disabled in two latches: its layers, the compositor's inputs, scalers, splitter and merger, each block's own inputs and no other, then the image processor and the timing controller; the global control unit is made inactive;
 - the pipeline's pixel clock, the engine's `CLKT` entry named `pipeline@<n>`, is gated, set to the mode's clock and ungated through scmi(3) at `/dev/scmi`, which rounds it down and reads it back;
@@ -88,7 +91,7 @@ The tree is served in devmgr(8)'s, at `drivers/linlon-acpi-_SB_.DPU<n>`, and mou
   After the probe's lines, `following the transmitter's link` where devmgr gave one, and `modes set through pixel clock <id> and ip_reset <index> on <service>` (or why no mode can be set).
   Once ready, two more lines: `images <n>, refused <n>, showing firmware's buffer` (or `image <id>`), where `refused` counts images `makeImage` had no memory for, and `flips <n>, latched <n>, missed interrupts <n>, timeouts <n>`, where a missed interrupt is a latch seen in the raw status at the deadline.
   Following a link, one more: `link: connected, <maker> <name>, preferred <w>x<h> at <hz> Hz, changes <n>` (or `no edid`), or `link: no monitor, changes <n>`.
-  Then `modes <n>: <w>x<h> at <hz> Hz (<clock> kHz), ...`, and once a mode is set, `mode sets <n>: <mode>: <steps>`, the steps `path off`, `timing off`, `pixel clock <khz> kHz` (or `not set`), `path on` (each `(no latch)` where the latch didn't come), and `stream started` or `stream not started: <why>`.
+  Then `modes <n>: <w>x<h> at <hz> Hz (<clock> kHz), ...`, and once a mode is set, `mode sets <n>: <mode>: <steps>`, the steps `path off`, `timing off`, `pixel clock <khz> kHz` (or `not set`), `path on` (each `(no latch)` where the latch didn't come), and `stream started` or `stream not started: <why>`; or `timing kept, path on` alone.
 : `ctl`
   Takes `mode <w>x<h>` or `mode <w>x<h>@<hz>`: the first of `modes` with that size (and that refresh, rounded to whole hertz) is set; the write fails, `invalid`, where none is, or as an I/O error where a step failed.
   It fails, `denied`, while a connection holds the output, as radharc(4) does while it runs.
@@ -101,7 +104,7 @@ devmgr(8), dptx(3), sky1-reset(3), radharc(4), virtio-gpu(3), display-link-link(
 
 scmi(3)'s and sky1-reset(3)'s `ctl` take any clock, power domain or reset line of theirs, not the engine's alone: linlon could change another device's, and names only those of its own `CLKT` and `RSTL`.
 Only the output firmware lit is used, and the other engines are left dark.
-A mode set blanks the screen for a moment.
+A mode set in full blanks the screen for a moment.
 Modes come only from the EDID and the tables here; with no EDID there are none, and a mode the tables don't know (a standard timing not in DMT's common ones) is left out.
 No mode over 600 MHz is offered: two pixels a clock and side-by-side composition aren't used.
 The pixel format is XRGB8888 only, and no scaler, rotation, AFBC or second layer is used.

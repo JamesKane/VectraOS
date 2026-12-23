@@ -26,7 +26,7 @@ file(GLOB _hda CONFIGURE_DEPENDS ${_repo}/drivers/audio/hda/lib/*.swift)
 croi_user_program(${_programs}/virtio-snd PIE SYS IPC SWIFT ${_repo}/drivers/audio/virtio-snd/Main.swift ${_virtio_snd})
 croi_user_program(${_programs}/hda PIE SYS IPC SWIFT ${_repo}/drivers/audio/hda/Main.swift ${_hda})
 croi_user_program(${_programs}/virtio-gpu PIE SYS IPC SWIFT ${_repo}/drivers/display/virtio-gpu/Main.swift ${_repo}/drivers/display/virtio-gpu/Context3D.swift)
-croi_user_program(${_programs}/linlon PIE SYS IPC SWIFT ${_repo}/drivers/display/linlon/Main.swift ${_repo}/drivers/display/linlon/lib/Linlon.swift)
+croi_user_program(${_programs}/linlon PIE SYS IPC SWIFT ${_repo}/drivers/display/linlon/Main.swift ${_repo}/drivers/display/linlon/Ends.swift ${_repo}/drivers/display/linlon/lib/Linlon.swift)
 file(GLOB _dptx CONFIGURE_DEPENDS ${_repo}/drivers/display/dptx/lib/*.swift)
 croi_user_program(${_programs}/dptx PIE SYS IPC SWIFT ${_repo}/drivers/display/dptx/Main.swift ${_dptx})
 # SD host controllers; and the CIX Sky1's: its SCMI agent, and what resets and clocks its devices.
