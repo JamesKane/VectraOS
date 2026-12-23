@@ -182,7 +182,8 @@ extension Syscall {
         guard pages != 0, alignLog2 == 0 || alignLog2 >= 12 && alignLog2 < 64 else { return SyscallResult(status: .invalid) }
         let owner = CapTable.owner(table), uncached = flags & 32 != 0 ? MemoryObject.flagUncached : 0
         guard flags & 16 != 0 || alignLog2 == 0 else { return SyscallResult(status: .invalid) }
-        guard let made = flags & 16 != 0 ? MemoryObject.createContiguous(arena(.memory), pages: pages, alignLog2: alignLog2, owner: owner, flags: uncached)
+        guard let made = flags & 16 != 0 ? MemoryObject.createContiguous(arena(.memory), pages: pages, alignLog2: alignLog2, owner: owner, flags: uncached,
+                                                                                       reach: Streams.reach(Arena.data(arena(.stream), se.index)).range)
                 : MemoryObject.createUncached(arena(.memory), pages: pages, owner: owner) else { return SyscallResult(status: .noMemory) }
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.mapRead.bits | Rights.mapWrite.bits)
         guard let h = CapTable.install(table, kind: .memory, index: made.index, objectGeneration: made.generation, rights: rights) else {

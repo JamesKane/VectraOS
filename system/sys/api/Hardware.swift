@@ -152,6 +152,12 @@ public enum Stream {
         try r.check()
         return Handle(raw: r.r1)
     }
+    /// The device behind `stream` (its handle needs MANAGE) addresses the `length` bytes of RAM from physical address `base` alone, and finds the
+    /// first of them at `deviceBase`: from here on `attach` gives the device's addresses, `invalid` for a page elsewhere, and contiguous memory
+    /// for the stream comes from there. It only narrows: `invalid` outside what was set before, or at another offset; `busy` with pages attached.
+    public static func reach(_ stream: borrowing Handle, base: UInt64, length: UInt64, deviceBase: UInt64) throws(Status) {
+        try sys(Call.lease, LeaseOp.reach, stream.raw, base, length, deviceBase).check()
+    }
     /// Makes `length` bytes of `memory` from `offset` reachable by the device; writes the device address of each page to `addresses`.
     @discardableResult
     public static func attach(_ stream: borrowing Handle, _ memory: borrowing Handle, offset: UInt64 = 0, length: UInt64,

@@ -53,4 +53,4 @@ Each call returns one of these statuses (`ATH_OK` when it worked):
 # BUGS
 
 The pool's idle pages serve nothing else, and are counted among the free frames (ath-intro(2)).
-There is no limit to ask for on a contiguous memory's addresses: a device that reaches only low ones may be given pages it cannot reach.
+The RAM a device's stream reaches (ath-lease(2), REACH) is not set aside for it: other memory may have taken it all, and a contiguous memory asked for late is then `ATH_NO_MEMORY`.

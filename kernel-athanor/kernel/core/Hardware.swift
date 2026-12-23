@@ -78,7 +78,7 @@ enum Hardware {
             return LeaseNotices.notify(table, arena, a1, signal: a2, quiescing: a3, clear: a4)
         case 8:
             return platform(table, arena, lease: a1, what: a2)
-        case 5, 6, 7:
+        case 5, 6, 7, 20:
             return stream(table, arena, domain: domain, op: op, a1, a2, a3, a4, a5)
         default:
             return SyscallResult(status: .invalid)
@@ -602,7 +602,10 @@ extension Hardware {
 //     lease op 5 STREAM(lease, requester id) -> stream handle (GRANT, DESTROY, INSPECT, MANAGE)
 //     lease op 6 ATTACH(stream, memory, offset, length, buffer) -> pages attached; the memory handle needs MAP_READ and MAP_WRITE
 //     lease op 7 DETACH(stream, memory, offset, length)
-// Record: word 0 lock, word 1 requester id, words 8 on: attachments of three words (header frame + 1, first page, pages).
+//     lease op 20 REACH(stream, base, length, device base): the RAM the device can address, and where it finds the first byte of it. It only ever
+//       narrows (`invalid`: not inside the reach now, or another offset than one set before), and not once a page is attached (`busy`)
+// ATTACH answers physical addresses less the reach's offset, and refuses (`invalid`) a page outside it.
+// Record: word 0 lock, word 1 requester id, words 2 to 4 the reach (base, end, offset; end 0: all of RAM), words 8 on: attachments of three words (header frame + 1, first page, pages).
 enum Streams {
     static let maxAttachments: UInt64 = 160, maxPagesPerCall: UInt64 = 512
     private static let wLock: UInt64 = 0, wId: UInt64 = 1, wFrom: UInt64 = 8
@@ -613,12 +616,35 @@ enum Streams {
         Crucible.writeWord(s + wId * 8, requester)
         return s
     }
-    /// The device address of page `index` of `header`: a physical address (no IOMMU).
-    static func deviceAddress(_ header: UInt32, _ index: UInt64) -> UInt64 { UInt64(MemoryObject.present(header, index)) << 12 }
-
-    /// Pins and lists `pages` pages from `first`; false if the stream is full.
-    static func attach(_ s: UInt64, header: UInt32, first: UInt64, pages: UInt64) -> Bool {
+    /// The physical addresses the device reaches, and what one is more than the device's own for it (modulo 2^64).
+    struct Reach: Equatable {
+        var base: UInt64 = 0, end: UInt64 = ~0, offset: UInt64 = 0
+        var range: (base: UInt64, end: UInt64) { (base, end) }
+    }
+    static func reach(_ s: UInt64) -> Reach { lock(s); defer { unlock(s) }; return reachLocked(s) }
+    private static func reachLocked(_ s: UInt64) -> Reach {
+        let end = Crucible.readWord(s + 3 * 8)
+        return end == 0 ? Reach() : Reach(base: Crucible.readWord(s + 2 * 8), end: end, offset: Crucible.readWord(s + 4 * 8))
+    }
+    static func narrow(_ s: UInt64, to r: Reach) -> Status {
         lock(s); defer { unlock(s) }
+        let now = reachLocked(s)
+        guard r.base >= now.base, r.end <= now.end, now == Reach() || r.offset == now.offset else { return .invalid }
+        var i: UInt64 = 0
+        while i < maxAttachments { if Crucible.readWord(s + (wFrom + i * 3) * 8) != 0 { return .busy }; i += 1 }
+        Crucible.writeWord(s + 2 * 8, r.base); Crucible.writeWord(s + 3 * 8, r.end); Crucible.writeWord(s + 4 * 8, r.offset)
+        return .ok
+    }
+    /// The device address of page `index` of `header` (no IOMMU); `nil`: the device does not reach it.
+    static func deviceAddress(_ header: UInt32, _ index: UInt64, _ r: Reach) -> UInt64? {
+        let at = UInt64(MemoryObject.present(header, index)) << 12
+        return at >= r.base && at < r.end ? at &- r.offset : nil
+    }
+
+    /// Pins `pages` pages from `first`, whose device addresses were made by `reach`; false if the stream is full, or its reach is another by now.
+    static func attach(_ s: UInt64, header: UInt32, first: UInt64, pages: UInt64, reach: Reach) -> Bool {
+        lock(s); defer { unlock(s) }
+        guard reachLocked(s) == reach else { return false }
         var i: UInt64 = 0
         while i < maxAttachments {
             let at = s + (wFrom + i * 3) * 8
@@ -680,6 +706,13 @@ extension Hardware {
             guard Arena.tag(arena(.lease), e.index) == 0 else { Arena.destroy(arena(.stream), made.index, generation: made.generation); return SyscallResult(status: .revoked) }
             return SyscallResult(status: .ok, r1: h.raw)
         }
+        if op == 20 {
+            guard a2 & 4095 == 0, a3 & 4095 == 0, a4 & 4095 == 0, a3 > 0, a2 < 1 << 52, a3 <= 1 << 52 - a2, a4 <= 0 &- a3 else { return SyscallResult(status: .invalid) }
+            let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: .stream, need: .manage, arena: arena)
+            guard s == .ok, let e else { return SyscallResult(status: s) }
+            defer { Arena.unpin(arena(.stream), e.index) }
+            return SyscallResult(status: Streams.narrow(Arena.data(arena(.stream), e.index), to: Streams.Reach(base: a2, end: a2 + a3, offset: a2 &- a4)))
+        }
         // 6 and 7: a stream and a memory object
         guard a3 & 4095 == 0, a4 & 4095 == 0, a4 > 0, a4 >> 12 <= Streams.maxPagesPerCall else { return SyscallResult(status: .invalid) }
         let (ss, se) = CapTable.resolve(table, Handle(raw: a1), kind: .stream, need: .manage, arena: arena)
@@ -697,6 +730,7 @@ extension Hardware {
         guard op == 6, let list = FrameTable.alloc() else { return SyscallResult(status: op == 6 ? .noMemory : .invalid) }
         defer { FrameTable.free(list) }
         guard MemoryObject.keep(header, upTo: first + count) else { return SyscallResult(status: .invalid) }      // no shrink from here to the detach
+        let reach = Streams.reach(rec)
         var attached = false
         defer { if !attached { MemoryObject.letGo(header) } }
         var i: UInt64 = 0
@@ -706,11 +740,12 @@ extension Hardware {
             case .hole, .past: return SyscallResult(status: .invalid)                              // a hole of a paged object is its pager's to fill, not ours
             case .noFrame: return SyscallResult(status: .noMemory)
             }
-            Crucible.writeWord(list + i * 8, Streams.deviceAddress(header, first + i))
+            guard let at = Streams.deviceAddress(header, first + i, reach) else { return SyscallResult(status: .invalid) }
+            Crucible.writeWord(list + i * 8, at)
             i += 1
         }
         guard UserMemory.write(domain, a5, words: count, from: list) else { return SyscallResult(status: .invalid) }
-        guard Streams.attach(rec, header: header, first: first, pages: count) else { return SyscallResult(status: .limit) }
+        guard Streams.attach(rec, header: header, first: first, pages: count, reach: reach) else { return SyscallResult(status: .limit) }
         attached = true
         return SyscallResult(status: .ok, r1: count)
     }
@@ -857,7 +892,7 @@ extension Hardware {
         var p: UInt64 = 0
         while p < pages {
             guard MemoryObject.fill(header, p) != 0 else { return SyscallResult(status: .noMemory) }
-            frames[Int(p)] = Streams.deviceAddress(header, p)
+            frames[Int(p)] = UInt64(MemoryObject.present(header, p)) << 12
             p += 1
         }
         let gen = me.objectGeneration

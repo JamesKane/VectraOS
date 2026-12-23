@@ -127,6 +127,7 @@ public enum LeaseOp {
   public static let root: UInt64 = 0, window: UInt64 = 1, line: UInt64 = 2, ack: UInt64 = 3, info: UInt64 = 4, stream: UInt64 = 5
   public static let attach: UInt64 = 6, detach: UInt64 = 7, platform: UInt64 = 8, state: UInt64 = 11, message: UInt64 = 14
   public static let destroy: UInt64 = 15, steer: UInt64 = 16, derive: UInt64 = 17, ports: UInt64 = 18, notify: UInt64 = 19
+  public static let reach: UInt64 = 20
 }
 
 /// doorbell's operations (call 38): CREATE(signal, ring bits, gone bits), RING(doorbell).

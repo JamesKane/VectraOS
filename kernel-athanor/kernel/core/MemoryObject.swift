@@ -36,11 +36,15 @@ enum MemoryObject {
         return made
     }
 
-    /// An object of `pages` pages at consecutive physical addresses, the first a multiple of 2^`alignLog2` bytes, from the contiguous pool: every
-    /// page is there now, and each frame goes back to the pool as the last holder of the object (a handle, a mapping, a stream's pin) lets go.
+    /// An object of `pages` pages at consecutive physical addresses, the first a multiple of 2^`alignLog2` bytes, from the contiguous pool, or, for a
+    /// device that does not reach all of that, from the free RAM in `reach`: every page is there now, and each frame goes back where it was as the last holder of the object (a handle, a mapping, a stream's pin) lets go.
     /// (Nothing shares a page of an object yet; a clone of this kind will have to be given its pages, not share them, or a write moves one.)
-    static func createContiguous(_ arena: UInt64, pages: UInt64, alignLog2: UInt64, owner: UInt64, flags: UInt64 = 0) -> (index: UInt64, generation: UInt64)? {
-        guard pages > 0, pages <= maxPages, let run = ContiguousPool.alloc(pages, alignLog2: alignLog2) else { return nil }
+    static func createContiguous(_ arena: UInt64, pages: UInt64, alignLog2: UInt64, owner: UInt64, flags: UInt64 = 0,
+                                 reach: (base: UInt64, end: UInt64) = (0, ~0)) -> (index: UInt64, generation: UInt64)? {
+        guard pages > 0, pages <= maxPages else { return nil }
+        let pool = ContiguousPool.base, inPool = reach.base <= pool && reach.end >= pool + ContiguousPool.frames * 4096
+        guard let run = inPool ? ContiguousPool.alloc(pages, alignLog2: alignLog2)
+                : FrameTable.take(pages, from: reach.base, to: reach.end, align: 1 << max(alignLog2, 12)) else { return nil }
         let obj = CorePages.create(height: height(for: pages))
         var p: UInt64 = 0
         while obj != 0, p < pages, CorePages.place(obj, p, CoreFrames.adopt(run + p * 4096)) { p += 1 }

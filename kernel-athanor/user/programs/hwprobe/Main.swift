@@ -212,6 +212,31 @@ func uncachedMemory(_ stream: borrowing Handle) throws(Status) -> Bool {
     return true
 }
 
+/// REACH: a stream that addresses 64 MiB of RAM, the ones `near` is in, at an offset. Contiguous memory for it comes from there and is attached at the
+/// device's addresses; a memory from the pool, elsewhere, is refused; the reach narrows, and not while something is attached.
+func reachChecked(_ lease: borrowing Handle, near: UInt64, pool: borrowing Handle, poolAt: UInt64) throws(Status) -> Bool {
+    let size: UInt64 = 64 << 20, base = near & ~(size - 1), device: UInt64 = 0x1000_0000
+    if poolAt >= base, poolAt < base + size { return true }                                   // nothing outside to try with
+    guard let list = malloc(64) else { return false }
+    defer { free(list) }
+    let addresses = unsafe list.assumingMemoryBound(to: UInt64.self), invalid: UInt64 = 0x03
+    let stream = try Stream.make(lease, requester: 0)
+    func reach(_ b: UInt64, _ n: UInt64, _ d: UInt64) -> UInt64 { sys(Call.lease, LeaseOp.reach, stream.raw, b, n, d).status }
+    guard reach(base + 1, size, device) == invalid, reach(base, 0, device) == invalid else { return false }
+    try Stream.reach(stream, base: base, length: size, deviceBase: device)
+    guard reach(base, 2 * size, device) == invalid, reach(base, size, 0) == invalid else { return false }          // wider, and at another offset
+    guard (try? Stream.attach(stream, pool, length: 4096, addresses: addresses)) == nil else { return false }
+    let mine = try Memory.contiguous(pages: 4, stream: stream)
+    guard try Stream.attach(stream, mine, length: 4 * 4096, addresses: addresses) == 4 else { return false }
+    let first = unsafe addresses[0]
+    guard first >= device, first + 4 * 4096 <= device + size, unsafe addresses[3] == first + 3 * 4096 else { return false }
+    guard reach(base, size / 2, device) == 0x0a else { return false }                         // busy
+    try Stream.detach(stream, mine, length: 4 * 4096)
+    guard reach(base, size / 2, device) == 0 else { return false }
+    try Lease.destroy(stream)
+    return true
+}
+
 /// Call 37, twice: 32 bytes each time, not all zero, and not the same.
 func randomDiffers() -> Bool {
     let a = sys(Call.random), b = sys(Call.random)
@@ -406,6 +431,17 @@ func run() throws(Status) -> UInt64 {
 #endif
     guard try contiguousMemory(stream) else { return 18 }
     guard try uncachedMemory(stream) else { return 0x34 }
+    do {
+        guard let list = malloc(64) else { return 0x35 }
+        defer { free(list) }
+        let addresses = unsafe list.assumingMemoryBound(to: UInt64.self)
+        let plain = try Memory.create(pages: 1), pool = try Memory.contiguous(pages: 1, stream: stream)
+        try Stream.attach(stream, plain, length: 4096, addresses: addresses)
+        try Stream.attach(stream, pool, length: 4096, addresses: addresses + 1)
+        guard try unsafe reachChecked(lease, near: addresses[0], pool: pool, poolAt: addresses[1]) else { return 0x35 }
+        try Stream.detach(stream, plain, length: 4096); try Stream.detach(stream, pool, length: 4096)
+    }
+    Log.write("athanor: hwprobe: a stream's reach: device addresses at its offset, memory made inside it, a page outside refused\n")
     Log.write("athanor: hwprobe: uncached memory: zeroed, kept what was written, attached, and refused as a call's buffer\n")
     Log.write("athanor: hwprobe: contiguous memory: 5 aligned pages in one zeroed run, refused what the pool has not, and the run made again once let go\n")
     // STEER: the wired line moved to the next core, where its interrupt is then taken. An event taken before the move (a level interrupt

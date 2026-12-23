@@ -207,6 +207,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: hwprobe: a line, a window and a stream were each destroyed alone, and the line.s interrupt bound again$"
                    "^athanor: hwprobe: a lease derived with one vector bound one line, was refused a second, and gave the vector back when it ended$"
                    "^athanor: hwprobe: a window took a memory type and was divided, another type over it was refused, and its parts ended with it$"
+                   "^athanor: hwprobe: a stream's reach: device addresses at its offset, memory made inside it, a page outside refused$"
                    "^athanor: hwprobe: uncached memory: zeroed, kept what was written, attached, and refused as a call's buffer$"
                    "^athanor: hwprobe: a call given a window's address as its buffer was refused, reading and writing, and a wait on it too$"
                    "^athanor: hwprobe: a mapped window was destroyed, and a touch of its page then faulted to the fault endpoint$"

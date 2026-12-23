@@ -3,7 +3,7 @@ summary Sys hardware: leases, windows on device registers, I/O ports, interrupt 
 names sys-hardware Lease Lease.root Lease.rsdp Lease.window Lease.derive Lease.state Lease.destroy Lease.framebuffer
 names Windows Windows.map Windows.divide WindowType WindowType.device WindowType.writeCombine WindowType.cached Line Line.make Line.Vector Line.Vector.address Line.Vector.data Line.Vector.core Line.Vector.init
 names Line.message Line.ack Line.steer Line.info Line.detail MessageLine MessageLine.line MessageLine.vectors MessageLine.init
-names Stream Stream.make Stream.attach Stream.detach
+names Stream Stream.make Stream.reach Stream.attach Stream.detach
 names Framebuffer Framebuffer.base Framebuffer.size Framebuffer.width Framebuffer.height Framebuffer.stride Framebuffer.bgr
 names Framebuffer.init Framebuffer.described Framebuffer.granted Framebuffer.map Framebuffer.same Framebuffer.words
 names GrantedFramebuffer GrantedFramebuffer.framebuffer GrantedFramebuffer.window GrantedFramebuffer.init
@@ -76,6 +76,8 @@ struct MessageLine: ~Copyable {
 enum Stream {
   static func make(_ lease: borrowing Handle, requester: UInt64)
                    throws(Status) -> Handle
+  static func reach(_ stream: borrowing Handle, base: UInt64, length: UInt64,
+                    deviceBase: UInt64) throws(Status)
   static func attach(_ stream: borrowing Handle, _ memory: borrowing Handle,
                      offset: UInt64 = 0,
                      length: UInt64,
@@ -146,6 +148,7 @@ A register is read and written with one access of its width: `mmioRead32` and it
 `Line.info` is when the last interrupt came and how many have; `Line.detail` the core that took the last, whether the line is a message line, and its vectors.
 
 `Stream.make` is the DMA identity of a PCI function.
+`Stream.reach` says what RAM the device can address and where it finds it (ath-lease(2), REACH): `attach` then gives the device's own addresses and refuses pages elsewhere, and `Memory.contiguous` for the stream comes from there; it only narrows, and `busy` is thrown while pages are attached.
 `Stream.attach` makes pages of a Memory reachable by the device, pinned, and writes each page's device address; `Stream.detach` undoes the same range.
 `ath_dma_barrier` orders memory accesses against the device's.
 
