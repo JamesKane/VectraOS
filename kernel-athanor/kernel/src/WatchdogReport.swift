@@ -10,6 +10,20 @@ func watchdogStart() {
     Watchdog.arm(after: seconds) { watchdogReport() }
 }
 
+/// Whether `word` is on the command line (it may go on: `athanor.panic=masked` is found in `athanor.panic=masked2`).
+func commandLineHas(_ word: StaticString) -> Bool {
+    guard let h = HandoffSummary.read(), h.cmdline != 0 else { return false }
+    let n = UInt64(word.utf8CodeUnitCount)
+    var at: UInt64 = 0
+    while at + n <= h.cmdlineLength {
+        var k: UInt64 = 0
+        while k < n, unsafe HandoffSummary.byte(h.cmdline + at + k) == word.utf8Start[Int(k)] { k += 1 }
+        if k == n, at == 0 || HandoffSummary.byte(h.cmdline + at - 1) == UInt8(ascii: " ") { return true }
+        at += 1
+    }
+    return false
+}
+
 /// The decimal number after `key` on the command line, if the word is there.
 func commandLineNumber(_ key: StaticString) -> UInt64? {
     guard let h = HandoffSummary.read(), h.cmdline != 0 else { return nil }

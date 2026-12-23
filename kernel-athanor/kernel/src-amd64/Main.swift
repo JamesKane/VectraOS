@@ -42,6 +42,7 @@ public func kernelMain(_ core: UInt64) {
         console { putsRaw("athanor: lapic: "); putDecRaw(Crucible.endedInService); putsRaw(" interrupts the last kernel left in service were ended\n") }
     }
 #if !ATHANOR_RELEASE
+    panicBesideLock()
     lapicSelfTest()
     abiSelfTest()
     vmSelfTest()

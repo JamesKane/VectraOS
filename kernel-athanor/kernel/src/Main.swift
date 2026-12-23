@@ -66,6 +66,7 @@ public func kernelMain(_ core: UInt64) {
     panicRecordBoot()                                           // the log runs: a record the last boot left is read, and `athanor.panic=` may now panic
 #if !ATHANOR_RELEASE
     panicTest()
+    panicBesideLock()
     abiSelfTest()
     vmSelfTest()
     threadSelfTest()
