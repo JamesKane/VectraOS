@@ -1,6 +1,6 @@
 page crashlog 6
 summary the kernel's panic record: a region of RAM that holds the last panic across a reset
-src lib/crashlog/CrashLog/CrashLog.swift kernel/Kernel/PanicRecord.swift boot/Loader/Main.swift lib/handoff/include/handoff.h
+src lib/crashlog/CrashLog/CrashLog.swift boot/Loader/Main.swift lib/handoff/include/handoff.h
 keys crash panic record region reset warm checksum crc loader handoff persist survive
 
 # SYNOPSIS
