@@ -98,6 +98,8 @@ inject() {
 # ATHANOR_LINK_ENDS=1: the command ends the guest (reboot, poweroff), so the session's exit status is not judged. The session ends when the guest says how rc ended, so nothing here is timed.
 linkpump() {
   while in_time && ! { tr -d '\r' <"$log" | grep -q "^cpu: ready on /dev/serial0$"; }; do sleep 0.1; done
+  # ATHANOR_LINK_AFTER: and once the console has a line matching it.
+  [ -z "${ATHANOR_LINK_AFTER:-}" ] || while in_time && [ "$(tr -d '\r' <"$log" | grep -Ec -- "$ATHANOR_LINK_AFTER")" -lt 1 ]; do sleep 0.1; done
   [ -S "$work/link.sock" ] || return
   [ -n "${ATHANOR_LINK_CMD:-}" ] || [ -n "${ATHANOR_LINK_VXUPDATE:-}" ] || return
   if [ -n "${ATHANOR_LINK_VXUPDATE:-}" ]; then
@@ -194,6 +196,26 @@ pump() {
     sleep 0.05
   done
 }
+# ATHANOR_TYPE: what a person at the keyboard types, over QEMU's other QMP socket: `PATTERN=>KEY ...` a line, each typed once the console has a line
+# matching its pattern (`2x:` as below), in order. A key is QEMU's name for it.
+typist() {
+  local sock="$work/diag.sock" pattern keys key n
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    pattern="${line%%=>*}"; keys="${line#*=>}"; n=1
+    case "$pattern" in 2x:*) n=2; pattern="${pattern#2x:}" ;; esac
+    while in_time && [ "$(tr -d '\r' <"$log" | grep -Ec -- "$pattern")" -lt "$n" ]; do sleep 0.1; done
+    { echo '{"execute":"qmp_capabilities"}'; sleep 0.5
+      for key in $keys; do
+        echo "{\"execute\":\"send-key\",\"arguments\":{\"keys\":[{\"type\":\"qcode\",\"data\":\"$key\"}]}}"; sleep 0.2
+      done; sleep 0.5; } | nc -U "$sock" >/dev/null 2>&1 &
+    local np=$!
+    # macOS's nc doesn't end with its input: it is ended once the keys are out.
+    ( sleep $((3 + $(wc -w <<<"$keys") / 4)); kill "$np" 2>/dev/null ) >/dev/null 2>&1
+    wait "$np" 2>/dev/null
+  done <<<"$1"
+}
+[ -z "${ATHANOR_TYPE:-}" ] || typist "$ATHANOR_TYPE" &
 ( inject; [ -z "${ATHANOR_INPUT_TWICE:-}" ] || inject 2; pump ) &
 ipid=$!
 fi
