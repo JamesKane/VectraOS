@@ -6,8 +6,10 @@
 // (`Keyboard:RepeatDelay`, int64); a file or attribute that isn't there
 // means its default. Settings writes them, rc's `attr` too; whoever
 // applies one reads its area's file and watches the folder (Node's watch):
-// a change names the file or attribute. Tier 0: services read them as apps
-// do.
+// a change names the file or attribute. A value in use until the machine
+// restarts (D224) is an attribute beside the saved one, whose name ends
+// with this boot's id: after a restart it is nobody's, with nothing to
+// clear. Tier 0: services read them as apps do.
 
 import Fs
 import IPC
@@ -123,6 +125,72 @@ public struct Setting: Sendable {
   }
 }
 
+/// A setting's values: the saved one, the one in use until the machine
+/// restarts, and the one on trial until it is confirmed (nil: none).
+public struct SettingLayers: Equatable, Sendable {
+  public var saved: SettingValue?
+  public var used: SettingValue?
+  public var trying: SettingValue?
+
+  public init(saved: SettingValue? = nil, used: SettingValue? = nil, trying: SettingValue? = nil) {
+    self.saved = saved
+    self.used = used
+    self.trying = trying
+  }
+
+  /// The one in force.
+  public var value: SettingValue? { trying ?? used ?? saved }
+}
+
+/// An attribute's name taken apart: the setting's own, and for a value in
+/// use or on trial (`<name>:Use:<boot>`, `<name>:Try:<boot>`) the boot it
+/// is for.
+struct LayerName {
+  enum Kind { case saved, used, trying }
+  var name: String
+  var kind = Kind.saved
+  var boot: [UInt8] = []
+
+  static let use = ":Use:", trying = ":Try:"
+
+  init(_ full: String) {
+    let b = Array(full.utf8)
+    let at = b.count - BootID.length - 5
+    name = full
+    guard at > 0, BootID.isValid(b[(at + 5)...]) else { return }
+    if b[at..<(at + 5)].elementsEqual(LayerName.use.utf8) {
+      kind = .used
+    } else if b[at..<(at + 5)].elementsEqual(LayerName.trying.utf8) {
+      kind = .trying
+    } else {
+      return
+    }
+    name = String(decoding: b[..<at], as: UTF8.self)
+    boot = Array(b[(at + 5)...])
+  }
+}
+
+/// The boot's id: 16 hexadecimal digits the launcher draws as it starts and
+/// gives every process as `BOOT` in its /env.
+public enum BootID {
+  public static let variable = "BOOT"
+  static let length = 16
+
+  static func isValid(_ b: ArraySlice<UInt8>) -> Bool {
+    guard b.count == length else { return false }
+    for c in b where !(c >= UInt8(ascii: "0") && c <= UInt8(ascii: "9") || c >= UInt8(ascii: "a") && c <= UInt8(ascii: "f")) {
+      return false
+    }
+    return true
+  }
+
+  /// This boot's, or nil for a program the launcher didn't start.
+  public static func current(_ ns: Namespace) -> String? {
+    guard let id = ns.getenv(variable), isValid(Array(id.utf8)[...]) else { return nil }
+    return id
+  }
+}
+
 public enum Settings {
   /// Where they live, in a namespace that mounts the volume at /data.
   public static let folder = "/data/Settings"
@@ -166,8 +234,83 @@ public enum Settings {
   public static let all = [theme, highContrast, accent, scale, repeatDelay, repeatRate, layout, pointerSpeed, clock24, gauges]
   public static let areas = ["Appearance", "Keyboard", "Mouse", "Deskbar"]
 
-  /// An area's file's attributes (none if it isn't there), as values.
+  /// Whether setting `s` as `v` could leave a screen nobody can read, so
+  /// that it goes on trial first: a size of the interface other than the
+  /// default, or a theme the system doesn't ship.
+  public static func needsConfirming(_ s: Setting, _ v: SettingValue) -> Bool {
+    if same(s.name, scale.name) { return v != scale.fallback }
+    guard same(s.name, theme.name), case .string(let name) = v else { return false }
+    return !theme.choices.contains { same($0, name) }
+  }
+
+  /// An area's settings in force (none if its file isn't there): a value on
+  /// trial or in use this boot stands in for the saved one, and another
+  /// boot's is left out.
   public static func read(_ area: String, _ ns: Namespace) -> [(name: String, value: SettingValue)] {
+    let all = attributes(area, ns)
+    var layered = false
+    for a in all where LayerName(a.name).kind != .saved { layered = true }
+    return layered ? inForce(all, boot: BootID.current(ns)) : all
+  }
+
+  /// `all`, an area's attributes, as the settings in force in boot `boot`.
+  static func inForce(_ all: [(name: String, value: SettingValue)], boot: String?)
+    -> [(name: String, value: SettingValue)]
+  {
+    var out: [(name: String, value: SettingValue)] = []
+    var over: [(name: String, value: SettingValue, trying: Bool)] = []
+    for a in all {
+      let n = LayerName(a.name)
+      if n.kind == .saved {
+        out.append(a)
+      } else if let boot, n.boot.elementsEqual(boot.utf8) {
+        over.append((n.name, a.value, n.kind == .trying))
+      }
+    }
+    // The ones on trial last, over those in use.
+    for trying in [false, true] {
+      for o in over where o.trying == trying {
+        if let i = out.firstIndex(where: { same($0.name, o.name) }) {
+          out[i].value = o.value
+        } else {
+          out.append((o.name, o.value))
+        }
+      }
+    }
+    return out
+  }
+
+  /// A setting's values this boot, each apart.
+  public static func layers(_ s: Setting, _ ns: Namespace) -> SettingLayers {
+    var l = SettingLayers()
+    let boot = BootID.current(ns) ?? ""
+    for a in attributes(s.area, ns) {
+      let n = LayerName(a.name)
+      guard same(n.name, s.name) else { continue }
+      switch n.kind {
+      case .saved: l.saved = a.value
+      case .used: if n.boot.elementsEqual(boot.utf8) { l.used = a.value }
+      case .trying: if n.boot.elementsEqual(boot.utf8) { l.trying = a.value }
+      }
+    }
+    return l
+  }
+
+  /// The settings of `area` on trial this boot.
+  public static func trials(_ area: String, _ ns: Namespace) -> [(name: String, value: SettingValue)] {
+    var out: [(name: String, value: SettingValue)] = []
+    var boot: String?
+    for a in attributes(area, ns) {
+      let n = LayerName(a.name)
+      guard n.kind == .trying else { continue }
+      if boot == nil { boot = BootID.current(ns) }
+      if let boot, n.boot.elementsEqual(boot.utf8) { out.append((n.name, a.value)) }
+    }
+    return out
+  }
+
+  /// An area's file's attributes (none if it isn't there), as values.
+  static func attributes(_ area: String, _ ns: Namespace) -> [(name: String, value: SettingValue)] {
     guard var n = try? ns.open(folder + "/" + area), let st = try? n.stat(fields: NodeIPC.Fields.attributes) else {
       return []
     }
@@ -183,17 +326,75 @@ public enum Settings {
     s.accept(read(s.area, ns).first { same($0.name, s.name) }?.value)
   }
 
-  /// Sets one: its folder and file made if need be. Whether it could.
+  /// Saves one, for good: its folder and file made if need be. A value in
+  /// use or on trial goes, so the saved one is in force. Whether it could.
   public static func set(_ s: Setting, _ v: SettingValue, _ ns: Namespace) -> Bool {
-    write(s.area, s.accept(v).attribute(s.name), ns)
+    write(s.area, s.accept(v).attribute(s.name), ns) && drop(s.area, s.name, ns)
+  }
+
+  /// Uses `v` until the machine restarts, and ends a trial. nil, or the
+  /// saved value itself, leaves the saved one in force. Whether it could: a
+  /// program the launcher didn't start can't.
+  @discardableResult
+  public static func use(_ s: Setting, _ v: SettingValue?, _ ns: Namespace) -> Bool {
+    guard let v else { return drop(s.area, s.name, ns) }
+    let accepted = s.accept(v)
+    if accepted == s.accept(layers(s, ns).saved) { return drop(s.area, s.name, ns) }
+    guard let boot = BootID.current(ns) else { return false }
+    let name = s.name + LayerName.use + boot
+    return write(s.area, accepted.attribute(name), ns) && drop(s.area, s.name, except: name, ns)
+  }
+
+  /// Puts `v` on trial: in force until `use` or `set` confirms it, or it is
+  /// ended, which Radharc does if nobody confirms it. Whether it could.
+  @discardableResult
+  public static func attempt(_ s: Setting, _ v: SettingValue, _ ns: Namespace) -> Bool {
+    guard let boot = BootID.current(ns) else { return false }
+    return write(s.area, s.accept(v).attribute(s.name + LayerName.trying + boot), ns)
+  }
+
+  /// Ends every trial in `area`: what was in force before is again.
+  @discardableResult
+  public static func endTrials(_ area: String, _ ns: Namespace) -> Bool {
+    var names: [String] = []
+    for a in attributes(area, ns) where LayerName(a.name).kind == .trying { names.append(a.name) }
+    return remove(area, names, ns)
+  }
+
+  /// Removes the values in use and on trial of setting `name`, this boot's
+  /// and those left of others, but for the attribute `except`: the ones in
+  /// use first, so that one on trial covers them till the end.
+  static func drop(_ area: String, _ name: String, except: String? = nil, _ ns: Namespace) -> Bool {
+    var used: [String] = [], trying: [String] = []
+    for a in attributes(area, ns) {
+      let n = LayerName(a.name)
+      guard n.kind != .saved, same(n.name, name) else { continue }
+      if let except, same(a.name, except) { continue }
+      if n.kind == .used { used.append(a.name) } else { trying.append(a.name) }
+    }
+    return remove(area, used + trying, ns)
+  }
+
+  /// Removes attributes of area `area`'s file. Whether all could be.
+  static func remove(_ area: String, _ names: [String], _ ns: Namespace) -> Bool {
+    if names.isEmpty { return true }
+    guard let ch = try? ns.connect("/data") else { return false }
+    var data = FsIPC.DirectoryClient(channel: ch)
+    guard var dir = try? data.directory("Settings"), var f = try? dir.file(area) else { return false }
+    var all = true
+    for name in names where (try? f.removeAttribute(name)) == nil { all = false }
+    return all
   }
 
   /// Stores attribute `name` (`Area:Name`) of an area that holds more than
   /// declared settings: Radharc's `Workspaces` and `Frames`, the chord map
-  /// in `Chords` (D116). Whether it could.
+  /// in `Chords` (D116). A declared setting is saved as `set` does, so one
+  /// in use doesn't hide it. Whether it could.
   @discardableResult
   public static func store(_ area: String, _ name: String, _ v: SettingValue, _ ns: Namespace) -> Bool {
-    write(area, v.attribute(name), ns)
+    guard write(area, v.attribute(name), ns) else { return false }
+    for s in all where same(s.name, name) { return drop(area, name, ns) }
+    return true
   }
 
   /// Writes an attribute of area `area`'s file, made if need be.

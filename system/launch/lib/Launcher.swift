@@ -209,6 +209,11 @@ public final class Launcher: @unchecked Sendable {
   public let tree: NodeTree
   /// The environment groups (D81): each service's /env, and /svc/env.
   public let env: EnvGroups
+  /// The boot's id, `BOOT` in every service's /env: what is only for this
+  /// boot is marked with it (a setting in use, settings(2)). Drawn anew by
+  /// each launcher; devmgr's is given the one it was started with. Set
+  /// before `start`.
+  public var boot: String
   var statusNode: TreeNode?
   /// What `launcher` grants: `status`, and `ctl` (`kill` and `restart SERVICE`), on a
   /// dispatcher and thread of its own, made when first granted (a /svc
@@ -277,6 +282,7 @@ public final class Launcher: @unchecked Sendable {
     supervisor = try Port.create()
     board = SrvBoard(dispatcher: dispatcher)
     env = try EnvGroups()
+    boot = Self.bootID(try CPRNG.draw(count: 8))
     tree = NodeTree(dispatcher: dispatcher)
     // A strong capture (Embedded Swift has no unowned): stop() removes the
     // leaf, which ends the cycle.
@@ -291,6 +297,17 @@ public final class Launcher: @unchecked Sendable {
     ] where raw != 0 { close(raw: raw) }
     if grantableDebuglog.ring != 0 { close(raw: [grantableDebuglog.ring, grantableDebuglog.counter]) }
     if utcPage != 0 { close(raw: utcPage) }
+  }
+
+  /// Bytes as hexadecimal digits.
+  static func bootID(_ bytes: [UInt8]) -> String {
+    let digits = Array("0123456789abcdef".utf8)
+    var out: [UInt8] = []
+    for b in bytes {
+      out.append(digits[Int(b >> 4)])
+      out.append(digits[Int(b & 15)])
+    }
+    return String(decoding: out, as: UTF8.self)
   }
 
   /// A resource that manifests may grant with `resource KIND`.
@@ -776,7 +793,10 @@ public final class Launcher: @unchecked Sendable {
     // An app on the volume builds its /svc when it first starts: the
     // services it uses may not have been there when it was installed.
     if s.volume, locked({ s.svc }) == nil, m.grants.contains(where: { $0.viaSvc }) || m.hotLine != 0 { try buildSvc(s) }
-    startup.mount(try sys("its /env") { () throws(Status) in try env.channel(EnvGroups.variables(m.environment)) }, at: "/env")
+    var variables = EnvGroups.variables(m.environment)
+    variables.removeAll { $0.name.utf8.elementsEqual("BOOT".utf8) }
+    variables.append((name: "BOOT", elements: [boot]))
+    startup.mount(try sys("its /env") { () throws(Status) in try env.channel(variables) }, at: "/env")
     var export: Export?
     if m.exports {
       let ends = try sys("its export") { () throws(Status) in try Channel.create() }

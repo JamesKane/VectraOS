@@ -2,7 +2,7 @@ page settings 2
 summary settings, recorded grants and recent items on /data/Settings
 names settings Settings Setting SettingValue Grants Recent
 src system/settings/lib/Settings.swift
-keys settings preferences attributes theme grants recent watch attr data
+keys settings preferences attributes theme grants recent watch attr data use save trial boot
 lang swift
 
 # SYNOPSIS
@@ -33,6 +33,18 @@ struct Setting: Sendable {
   func accept(_ v: SettingValue?) -> SettingValue
 }
 
+struct SettingLayers: Equatable, Sendable {
+  var saved: SettingValue?
+  var used: SettingValue?
+  var trying: SettingValue?
+  var value: SettingValue? { get }
+}
+
+enum BootID {
+  static let variable: String         // "BOOT"
+  static func current(_ ns: Namespace) -> String?
+}
+
 enum Settings {
   static let folder: String           // "/data/Settings"
   static let theme: Setting           // Appearance:Theme, "platinum-indigo"
@@ -52,7 +64,14 @@ enum Settings {
   static func read(_ area: String, _ ns: Namespace)
     -> [(name: String, value: SettingValue)]
   static func value(_ s: Setting, _ ns: Namespace) -> SettingValue
+  static func layers(_ s: Setting, _ ns: Namespace) -> SettingLayers
   static func set(_ s: Setting, _ v: SettingValue, _ ns: Namespace) -> Bool
+  static func use(_ s: Setting, _ v: SettingValue?, _ ns: Namespace) -> Bool
+  static func attempt(_ s: Setting, _ v: SettingValue, _ ns: Namespace) -> Bool
+  static func trials(_ area: String, _ ns: Namespace)
+    -> [(name: String, value: SettingValue)]
+  static func endTrials(_ area: String, _ ns: Namespace) -> Bool
+  static func needsConfirming(_ s: Setting, _ v: SettingValue) -> Bool
   static func store(_ area: String, _ name: String, _ v: SettingValue,
                     _ ns: Namespace) -> Bool
   static func touches(_ c: NodeIPC.Change, _ area: String) -> Bool
@@ -98,9 +117,21 @@ Settings is tier 0, so a service links it as an app does.
 `value` reads a `Setting`'s attribute from `/data/Settings/AREA` and passes it through `accept`, which gives the setting's `fallback` when the file or the attribute is absent, holds another type, is outside `range` or is not in `choices`.
 A setting that `isOpen`, as `theme` is, takes the name of something installed as well as its `choices`: at most 64 lower-case letters, digits, dots and hyphens, not beginning with a dot.
 `installedThemes` gives the names in `/data/lib/theme`, the user's themes (theme(6)), and `watchThemes` a watch on that folder, made if need be; `watchFonts` is one on `/data/lib/fonts`, the user's faces.
-`set` makes `/data/Settings` and the area's file if they are not there yet, then writes the accepted value's attribute.
-`read` returns every int64, bool and string attribute on `/data/Settings/AREA`.
+`set` saves a setting: it makes `/data/Settings` and the area's file if they are not there yet, then writes the accepted value's attribute.
+`read` returns every int64, bool and string setting of `/data/Settings/AREA`, as it is in force.
 `store` writes any attribute of an area, as `set` does without a `Setting` to accept it: for an area whose attributes aren't declared, such as `Workspaces`, `Frames` and `Chords`.
+
+A setting can be in use without being saved, until the machine restarts.
+`use` writes its value beside the saved one, as the attribute `Area:Name:Use:<boot>`, where `<boot>` is the boot's id: 16 hexadecimal digits, `BOOT` in the `/env` of every program the launcher starts (launcher(8)), which `BootID.current` reads.
+`read` and `value` give that value in place of the saved one, so whatever follows a setting follows one in use with nothing more to do.
+After a restart the id is another, the attribute counts for nothing, and the saved value is in force again; it is removed the next time the setting is changed.
+`use` with nil, or with the saved value, leaves the saved one in force, and `set`, or `store` of a declared setting, ends one in use.
+A program that wasn't started by the launcher can't `use` a setting, and reads only the saved ones.
+
+`attempt` puts a value on trial, over one in use, as `Area:Name:Try:<boot>`.
+`use` or `set` confirms it, and `endTrials` puts back every one in an area; radharc(4) does so for `Appearance` when nobody has confirmed one in 15 seconds.
+`needsConfirming` says which values should be tried first: a `scale` other than its default, and a theme the system doesn't ship.
+`trials` lists an area's, and `layers` gives a setting's saved value, the one in use and the one on trial apart.
 
 `watch` makes `/data/Settings` if need be and opens a Node watch (`NodeIPC.NodeClient.watch`, node(5)) on the folder.
 Because Taisce records a file's creation, removal and attribute changes as directory changes on its parent — with `name` as `"Area"` when the file is made or removed and `"Area:Name"` when an attribute `Area:Name` on `Area` is set or removed — one watch on `/data/Settings` hears every setting and grant change.
@@ -142,8 +173,11 @@ Grants:tile.shortcuts true
 
 # SEE ALSO
 
-rc(1), fs(4), taisce(4), node(5), themes(2), preferences(4), radharc(4), chords(4)
+rc(1), launcher(8), fs(4), taisce(4), node(5), themes(2), preferences(4), radharc(4), chords(4)
 
 # BUGS
+
+`attr` writes the saved value alone, so while another is in use the change isn't seen until the machine restarts.
+`attr` on the area's file lists the one in use, and `attr -d` removes it.
 
 `Recent.note` reads and rewrites its attribute without a lock, so two concurrent writers can lose an item.

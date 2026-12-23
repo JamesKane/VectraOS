@@ -41,6 +41,8 @@ enum DeskJob {
   case serve(GatedAsk)
   /// The theme Settings hold for the workspace shown (D119).
   case theme
+  /// Appearance's settings on trial, not confirmed: put back.
+  case endTrials
 }
 
 /// A gated service's channel held while its question is up.
@@ -259,6 +261,14 @@ func runDesk(_ state: State, _ ns: Namespace) {
         // is read now stale; its watch event asks again.
         let pending = state.lock.withLock { state.desk.writes.holds(["Appearance", "Workspaces"]) }
         if !pending { settleTheme(state, ns) }
+      case .endTrials:
+        if Settings.endTrials("Appearance", ns) {
+          print("radharc: a setting on trial wasn't confirmed: put back")
+        } else {
+          print("radharc: can't put back a setting on trial")
+        }
+        // (The watch hears each go, and settles the theme and the scale.)
+        noteTrials(state, ns)
       }
     }
   }
@@ -472,6 +482,29 @@ func settleTheme(_ state: State, _ ns: Namespace) {
   // One installed since is there to be chosen.
   themes.reread()
   themes.settle(theme: theme, highContrast: contrast, knobs: same(accent, "theme") ? [] : [("accent", "accent." + accent)])
+}
+
+/// Appearance's settings on trial, off the lock: ended unless they are
+/// confirmed in time (`SettingTrial`).
+func noteTrials(_ state: State, _ ns: Namespace) {
+  var read: [String] = []
+  for t in Settings.trials("Appearance", ns) {
+    switch t.value {
+    case .int(let n): read.append(t.name + "=" + String(n))
+    case .bool(let b): read.append(t.name + (b ? "=true" : "=false"))
+    case .string(let s): read.append(t.name + "=" + s)
+    }
+  }
+  state.lock.withLock { state.trial.note(read, now: Clock.monotonic()) }
+  state.wake()
+}
+
+/// `trial NAME=VALUE` for each setting on trial, and how those put back
+/// ended, for `status`.
+func trialStatus(_ state: State) -> String {
+  var out = ""
+  for s in state.trial.settings { out += "trial " + s + "\n" }
+  return out + "trials escaped \(state.trial.escaped) expired \(state.trial.expired)\n"
 }
 
 // MARK: UI scale (D203)
@@ -731,6 +764,7 @@ func followGrants(_ state: State, _ ns: Namespace, _ kit: KeyboardKit) {
       state.lock.withLock { state.desk.ask(.theme) }
     }
     if Settings.touches(c, "Appearance") || Settings.touches(c, "Outputs") { settleScale(state, ns) }
+    if Settings.touches(c, "Appearance") { noteTrials(state, ns) }
     if Settings.touches(c, "Keyboard") { kit.apply(state, ns) }
     if Settings.touches(c, "Lock") {
       let after = lockMinutes(Settings.read("Lock", ns)) * 60_000_000_000

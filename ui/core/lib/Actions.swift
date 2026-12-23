@@ -224,11 +224,15 @@ extension UI {
     // A focused box that takes keys raw gets them all, as they came.
     if focus != 0, let s = slot(focus), slots[s].flags.contains(.rawKeys) { return }
     for k in input.keys {
-      // An open menu takes the arrows, Enter and Space, whatever has focus.
+      // An open menu takes the arrows, Enter, Space and Escape, whatever has focus.
       if submenus.menu != 0, !k.control, !k.alt {
         switch k.key {
         case .up, .down, .left, .right, .enter, .space:
           menuKeys.append(k)
+          continue
+        // Escape shuts it (`menu`), and is no binding's meanwhile.
+        case .escape:
+          kept.append(k)
           continue
         default: break
         }

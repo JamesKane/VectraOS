@@ -3,7 +3,7 @@
 // bin/launch-app: the program the launcher's boot test installs on the
 // volume (D188) and starts with arguments. It writes its arguments, name
 // first and `|` between, to `/data/<its name>.args`, then runs until it is
-// killed, so the test reads what it was started with from the volume and
+// killed, and `BOOT`, the boot's id, to `/data/<its name>.boot`, so the test reads what it was started with from the volume and
 // its state from the launcher's status.
 
 import IPC
@@ -22,9 +22,14 @@ import Sys
     line.append(0x0A)
     let name = start.args.first ?? "launch-app"
     // Made, or cut to nothing if an earlier start left it.
-    let path = "/data/" + name + ".args"
-    if (try? ns.create(path, kind: .file)) == nil { try? ns.wstat(path, NodeIPC.Wstat(size: 0)) }
-    guard var file = try? ns.open(path), (try? file.write(offset: 0, line)) != nil else { Process.exit(code: 97) }
+    func write(_ path: String, _ bytes: [UInt8]) -> Bool {
+      if (try? ns.create(path, kind: .file)) == nil { try? ns.wstat(path, NodeIPC.Wstat(size: 0)) }
+      guard var file = try? ns.open(path) else { return false }
+      return (try? file.write(offset: 0, bytes)) != nil
+    }
+    // The arguments last: they say the rest is written.
+    let boot = Array((ns.getenv("BOOT") ?? "none").utf8) + [0x0A]
+    guard write("/data/" + name + ".boot", boot), write("/data/" + name + ".args", line) else { Process.exit(code: 97) }
     while true { sleep(until: Int64.max) }
   }
 }

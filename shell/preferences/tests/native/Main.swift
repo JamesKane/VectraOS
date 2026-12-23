@@ -4,7 +4,9 @@
 // Keyboard's preference app shows the area's settings; another's change
 // (written here, as rc's `attr` would) is read again, and nothing else
 // wakes it. Grants' lists the recorded
-// grants, and Space on its first Revoke removes one. The Inspector lists
+// grants, and Space on its first Revoke removes one. A setting in use
+// stands in for the saved one until it is dropped or another is saved, and
+// a size of the interface on trial goes back on Escape, and by itself. The Inspector lists
 // /proc's processes once a second, stops reading while nobody is at the
 // desktop, and reads again after a key. They are plain services in this
 // image, so this test can use their trees; boot-deskbar starts an app.
@@ -57,6 +59,15 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
           "Keyboard's preferences show its settings")
     check(Settings.set(Settings.repeatRate, .int(40), ns), "Keyboard:RepeatRate set to 40 elsewhere")
     check(within(10) { says(ns, "prefs-keyboard", "Keyboard:RepeatRate 40") }, "the app reads another's change again")
+    // In use, over the saved one, which stays; one another boot left isn't.
+    let saved = SettingLayers(saved: .int(40))
+    check(Settings.use(Settings.repeatRate, .int(45), ns), "45 is put in use")
+    check(within(10) { says(ns, "prefs-keyboard", "Keyboard:RepeatRate 45") }, "and shown")
+    check(Settings.layers(Settings.repeatRate, ns) == SettingLayers(saved: .int(40), used: .int(45)), "with 40 still saved")
+    check(Settings.use(Settings.repeatRate, nil, ns) && Settings.layers(Settings.repeatRate, ns) == saved, "and dropped again")
+    check(Settings.store("Keyboard", Settings.repeatRate.name + ":Use:0000000000000000", .int(50), ns)
+            && Settings.value(Settings.repeatRate, ns) == .int(40), "one in use in another boot isn't in this one")
+    check(within(10) { says(ns, "prefs-keyboard", "Keyboard:RepeatRate 40") }, "nor shown")
     // (That it then stays asleep, its wakeups unchanged over 3 s, failed
     // two runs in three on a loaded host: removed, not retried.)
 
@@ -141,6 +152,29 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
     check(ctl("workspace 2") && within(10) { active().contains("theme neon-tab") }, "showing workspace 2 shows Neon Tab")
     check(ctl("workspace 1") && within(10) { active().contains("theme platinum-indigo") }, "and workspace 1 its own again")
     check(ctl("theme none 2"), "workspace 2's theme is taken away")
+
+    // What theme/ctl is told is saved, and in force over one in use.
+    check(Settings.use(Settings.accent, .string("cool"), ns), "the cool accent is put in use")
+    check(within(10) { active().contains("knob accent accent.cool") }, "Radharc turns the knob")
+    check(ns.writeText("/svc/windows/theme/ctl", "knob accent accent.warm"), "theme/ctl turns it to warm")
+    check(within(10) {
+      Settings.layers(Settings.accent, ns) == SettingLayers(saved: .string("warm")) && active().contains("knob accent accent.warm")
+    }, "which is saved, with none in use")
+    _ = Settings.set(Settings.accent, .string("theme"), ns)
+
+    // A size of the interface on trial: Escape puts it back, and so does no
+    // answer; confirmed, it stays.
+    func size(_ word: String) -> Bool { within(60) { says(ns, "windows", "scale " + word) } }
+    check(size("auto") && Settings.attempt(Settings.scale, .string("200"), ns) && size("200%"), "a size of 200% is on trial")
+    check(within(10) { says(ns, "windows", "trial Appearance:Scale=200") }, "Radharc says so")
+    print("qemu: sendkey esc")
+    check(size("auto") && within(10) { says(ns, "windows", "trials escaped 1 expired 0") }, "Escape puts the size back")
+    check(Settings.attempt(Settings.scale, .string("150"), ns) && size("150%"), "another is on trial")
+    check(size("auto") && within(10) { says(ns, "windows", "trials escaped 1 expired 1") }, "with no answer it goes back by itself")
+    check(Settings.attempt(Settings.scale, .string("150"), ns) && size("150%") && Settings.use(Settings.scale, .string("150"), ns)
+            && within(10) { !status(ns, "windows").contains { $0.hasPrefix("trial ") } } && says(ns, "windows", "scale 150%"),
+          "confirmed, it stays")
+    check(Settings.use(Settings.scale, nil, ns) && size("auto"), "until it is dropped")
 
     // A theme the user copies onto the volume, as a package: chosen in
     // Appearance, drawn anew when it is written again, and drawn however

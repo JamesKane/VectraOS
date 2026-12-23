@@ -1,4 +1,4 @@
-# D224. Return never presses a button, the action comes first and the way out last, and a setting is tried before it is kept (2026-12-23, decided by the owner; built in the kit and the prompt, not yet in Preferences; amends D111, D115 and D199)
+# D224. Return never presses a button, the action comes first and the way out last, and a setting is tried before it is kept (2026-12-23, decided by the owner; built; amends D113, D111, D115 and D199)
 
 The interface research weighs Be, Haiku, the Mac, Windows, GNOME 2,
 OpenStep and the Amiga, and where they disagree it follows the Amiga.
@@ -59,14 +59,38 @@ a window whose content is the question. That comes with G2.
 - The file chooser's keys are its view's (Tracker's), so Tab doesn't
   reach Open or Save, and nothing but the pointer presses them.
 
-## To settle in the building
+## Where a setting in use is kept
 
-- Where a setting that is only in use is kept. Settings are attributes on
-  the volume (D113), which outlast a restart. It has to be one place that
-  every reader of Settings reads, not one of each app's.
-- A setting that can make the screen unusable goes back by itself unless
-  it is confirmed (hig.md, G5).
+Decided by the owner, 2026-12-23. It is an attribute beside the saved one,
+on the same file (D113), whose name ends with this boot's id:
+`Appearance:Theme:Use:<boot>`. `Settings.read` gives it in place of the
+saved one, so no reader changes and there is still one watch. After a
+restart the id is another and the attribute counts for nothing.
+
+- **The id is the launcher's**: 8 random bytes, `BOOT` in each process's
+  `/env`. Nothing identified a boot before, and it needs nothing of the
+  kernel. It outlasts a crash of fs or Radharc, and not a power cut.
+- **Save writes the saved value, then removes the one in use.** What
+  theme/ctl and Radharc's `scale` are told is saved the same way.
+- **`attr` writes the saved value alone**, hidden while another is in use.
+  To have it do more, a general file command would have to know settings.
+- **Cancel leaves another program's change**: only what the window itself
+  put in use is its to undo.
+- **A preview is a setting in use.** If the preference app dies the value
+  stays until the restart, and was never saved.
+
+A setting that could leave a screen nobody can read (G5) is on trial first,
+as `:Try:<boot>`: a size of the interface, and a theme the user installed.
+Radharc puts it back after 15 seconds, or on Escape, unless it is confirmed.
+It is Radharc's to do because it outlives the app that asked.
+
+Not taken: clearing the values at boot, since a reader could apply a stale
+one first; a tree in memory, which is lost when its server dies and is the
+settings service D113 turned down; and the plain attribute as the one in
+use with the saved one aside, since `attr`'s change would then take effect
+and be lost at the restart without a word.
 
 ## Pages
 
-radharc(4), factotum(4) and preferences(4) change with the code.
+radharc(4), factotum(4), preferences(4), settings(2), launcher(8),
+manifest(6), uicore(2) and kit(2) changed with the code.

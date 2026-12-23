@@ -5,8 +5,10 @@
 # powers off; the second reads it back. The first boot also installs an app
 # on the volume (a copy of bootfs's launch-app, its manifest, marked
 # Executable: launcher(8)) and starts it with an argument; the second finds
-# it installed by the launcher itself, and starts it with another. Then vx
-# fsck checks the volume.
+# it installed by the launcher itself, and starts it with another. The app
+# writes the boot's id each time, which has to be another's in the second:
+# a setting in use is marked with it (settings(2)). Then vx fsck checks the
+# volume.
 #
 #   boot-persist.sh VX QEMU PORT ARCH ESP WORK EDK2
 
@@ -54,20 +56,26 @@ found_app() {
   call 'echo start pa two >/svc/launcher/ctl' &&
   wait_args 'pa|two'
 }
-export -f install_app wait_args found_app
-export vx key node port mark
+# A boot's id, as the app wrote it.
+boot_id() { call 'cat /data/pa.boot' | grep -xE '[0-9a-f]{16}'; }
+new_boot() {
+  local id
+  id=$(boot_id) && [ "$id" != "$(cat "$work/boot-id")" ]
+}
+export -f install_app wait_args found_app boot_id new_boot
+export vx key node port mark work
 
 "$qemu" --test "cpu: listening on" --forward "$port:17019" --disk "$disk" --timeout 120 --exits \
-  --then 'call "echo $mark >/data/persist" && install_app && sleep 2 && { call poweroff || true; }' \
+  --then 'call "echo $mark >/data/persist" && install_app && boot_id >"$work/boot-id" && sleep 2 && { call poweroff || true; }' \
   "$arch" "$esp" "$work/first" "$edk2" > "$work/first.log" 2>&1 \
   || { echo "boot-persist: the first boot failed"; tail -20 "$work/first.log"; exit 1; }
 grep -aq 'croi kernel: powering off' "$work/first/console.log" || { echo "boot-persist: the first boot didn't power off"; exit 1; }
 echo "boot-persist: the first boot wrote /data/persist, installed an app and powered off"
 
 "$qemu" --test "cpu: listening on" --forward "$port:17019" --disk "$disk" --timeout 120 \
-  --then 'call "cat /data/persist" | grep -qx "$mark" && found_app' \
+  --then 'call "cat /data/persist" | grep -qx "$mark" && found_app && new_boot' \
   "$arch" "$esp" "$work/second" "$edk2" > "$work/second.log" 2>&1 \
-  || { echo "boot-persist: the second boot didn't find /data/persist"; tail -20 "$work/second.log"; exit 1; }
-echo "boot-persist: the second boot read it back and found the app installed"
+  || { echo "boot-persist: the second boot didn't find /data/persist, or its id wasn't new"; tail -20 "$work/second.log"; exit 1; }
+echo "boot-persist: the second boot read it back, found the app installed and had an id of its own"
 
 "$vx" fsck "$disk"

@@ -36,8 +36,10 @@ func fail(_ what: String) -> Never {
     self.ns = ns
     self.testing = testing
   }
-  func value(_ s: Setting) -> SettingValue { Settings.value(s, ns) }
-  func set(_ s: Setting, _ v: SettingValue) { _ = Settings.set(s, v, ns) }
+  func layers(_ s: Setting) -> SettingLayers { Settings.layers(s, ns) }
+  func use(_ s: Setting, _ v: SettingValue?) -> Bool { Settings.use(s, v, ns) }
+  func attempt(_ s: Setting, _ v: SettingValue) -> Bool { Settings.attempt(s, v, ns) }
+  func save(_ s: Setting, _ v: SettingValue) -> Bool { Settings.set(s, v, ns) }
   func themes() -> [String] { Settings.installedThemes(ns) }
   func grants() -> [Grants.Entry] { Grants.list(ns) }
   func revoke(_ g: Grants.Entry) {
@@ -80,6 +82,8 @@ func text(_ v: SettingValue) -> String {
     session.appName = area
     let app = PreferenceApp(area: area, store: VolumeStore(ns: ns, testing: testing))
     app.onClose = { session.stop() }
+    // The close box is Cancel.
+    session.onClose = { _ in app.cancel() }
     do {
       _ = try session.open(app, width: 420, height: Int32(app.height), at: testing ? (300, 200) : nil)
     } catch {

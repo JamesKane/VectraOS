@@ -14,7 +14,8 @@ import IPC
 import Node
 import Rc
 import Sd
-import Settings
+import Launch
+@testable import Settings
 import Sys
 import Taisce
 import Testing
@@ -269,4 +270,59 @@ func runRc(_ script: String, _ ns: Namespace) -> (out: String, err: String, stat
   Recent.note(Recent.folders, "/data/f5", ns)
   let l = Recent.list(Recent.folders, ns)
   #expect(l.count == 10 && l.first == "/data/f5" && l.filter { $0 == "/data/f5" }.count == 1 && !l.contains("/data/f0"))
+}
+
+/// A value in use or on trial stands in for the saved one, this boot only.
+@Test func aSettingInUseIsForThisBootOnly() throws {
+  let rig = try Rig()
+  let ns = rig.ns
+  let env = try EnvGroups()
+  try env.start()
+  defer { env.stop() }
+  func boot(_ id: String) throws { try ns.mount(try env.channel([(name: "BOOT", elements: [id])]), at: "/env", create: true) }
+  let s = Settings.repeatRate
+  #expect(Settings.set(s, .int(20), ns))
+  // Started by no launcher: nothing can be in use.
+  #expect(!Settings.use(s, .int(25), ns) && Settings.value(s, ns) == .int(20))
+  try boot("0123456789abcdef")
+  #expect(Settings.use(s, .int(25), ns) && Settings.value(s, ns) == .int(25))
+  #expect(Settings.layers(s, ns) == SettingLayers(saved: .int(20), used: .int(25)))
+  #expect(Settings.read("Keyboard", ns).map(\.name) == ["Keyboard:RepeatRate"])
+  // Saved by attr under it: kept, and hidden till the restart.
+  #expect(runRc("attr /data/Settings/Keyboard Keyboard:RepeatRate 22", ns).status == "")
+  #expect(Settings.value(s, ns) == .int(25))
+  // On trial over it, then put back.
+  #expect(Settings.attempt(s, .int(30), ns) && Settings.value(s, ns) == .int(30))
+  #expect(Settings.trials("Keyboard", ns).map(\.name) == ["Keyboard:RepeatRate"] && Settings.trials("Mouse", ns).isEmpty)
+  #expect(Settings.endTrials("Keyboard", ns) && Settings.value(s, ns) == .int(25))
+  // On trial, then confirmed.
+  #expect(Settings.attempt(s, .int(30), ns) && Settings.use(s, .int(30), ns))
+  #expect(Settings.layers(s, ns) == SettingLayers(saved: .int(22), used: .int(30)))
+  // The machine restarts, with a trial left: the saved one, whatever is there.
+  #expect(Settings.attempt(s, .int(40), ns))
+  try boot("fedcba9876543210")
+  #expect(Settings.value(s, ns) == .int(22) && Settings.layers(s, ns) == SettingLayers(saved: .int(22)))
+  #expect(Settings.trials("Keyboard", ns).isEmpty && Settings.attributes("Keyboard", ns).count == 3)
+  // The next change clears them away.
+  #expect(Settings.use(s, .int(35), ns) && Settings.attributes("Keyboard", ns).count == 2)
+  // The saved value again is nothing in use.
+  #expect(Settings.use(s, .int(22), ns) && Settings.attributes("Keyboard", ns).count == 1)
+  // Saving, as `set` and as Radharc's `store`, ends what is in use.
+  #expect(Settings.use(s, .int(35), ns) && Settings.set(s, .int(40), ns) && Settings.layers(s, ns) == SettingLayers(saved: .int(40)))
+  #expect(Settings.use(s, .int(35), ns) && Settings.store("Keyboard", s.name, .int(41), ns) && Settings.value(s, ns) == .int(41))
+  // One with nothing saved.
+  #expect(Settings.use(Settings.clock24, .bool(false), ns) && Settings.value(Settings.clock24, ns) == .bool(false))
+  #expect(Settings.use(Settings.clock24, nil, ns) && Settings.value(Settings.clock24, ns) == .bool(true))
+}
+
+/// Only a name that ends with a boot's id is a value in use: a chord's, or
+/// any other's, is its own.
+@Test func onlyABootsIdMarksAValueInUse() {
+  let id = "0123456789abcdef"
+  let used = LayerName("Appearance:Theme:Use:" + id)
+  #expect(used.kind == .used && used.name == "Appearance:Theme" && used.boot.elementsEqual(id.utf8))
+  #expect(LayerName("Appearance:Theme:Try:" + id).kind == .trying)
+  for name in ["Appearance:Theme", "Chords:Use:x", ":Use:" + id, "A:B:Use:0123456789ABCDEF", "A:B:Use:0123", "A:B:Now:" + id] {
+    #expect(LayerName(name).kind == .saved && LayerName(name).name == name)
+  }
 }

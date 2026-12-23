@@ -14,6 +14,7 @@ userboot.next=bin/launcher [launcher.until=service] [update.commit=manual]
 
 The launcher is the program userboot starts.
 It reads every manifest in bootfs's `etc/manifests/` (manifest(6)), checks them against each other, and starts each service in a job and a process of its own, given only what its manifest grants: its arguments, its `/env`, the trees it uses at `/svc` and where it mounts them, and any hardware, boot data or debuglog its manifest asks for.
+Each process's `/env` also has `BOOT`, the boot's id: 16 hexadecimal digits the launcher draws as it starts, the same for every process, devmgr(8)'s drivers among them, and new at each boot; a manifest can't set it.
 A service starts after every service it uses has answered on its tree; services marked `early` start first.
 The launcher waits for that answer as long as it takes, with no time limit: it comes, or the service ends or closes its export, and then the instance is ended and its state is `failed`.
 A service that stays silent is `starting` in `status`, and the log says once, after 5 seconds, that it is still waited for; only the services that use it, and the end of the launch, wait for it.

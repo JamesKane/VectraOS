@@ -43,7 +43,7 @@ Where these agree with Be or Haiku, that is because every desktop agreed.
 |---|---|---|
 | Return answers with the ringed default | D199, Haiku's alerts | Return does nothing on a button; Space presses the focused one (H-10.7). Done, in the kit and the trusted prompt |
 | Deny first, at the left | D111's prompt | the positive choice left, the way out right (H-10.1). Done |
-| Settings written at once, with Defaults and Revert | D115, Be's preference apps | Save, Use, Cancel, with a live preview (H-11.6 to H-11.8) |
+| Settings written at once, with Defaults and Revert | D115, Be's preference apps | Save, Use, Cancel, with a live preview (H-11.6 to H-11.8). Done |
 | A window is minimised by a double click on its tab, and nothing says so | Be | a window menu that lists every window command with its key (H-4.15), and a visible minimise box |
 | A tab, and only a tab | D24, D199 | a title bar or a tab, the user's choice, in every theme (H-4.6) |
 | Nested squares for close and zoom | D199, Haiku's decorator | marks that say what they do: a cross, a framed box, a bar (H-4.8) |
@@ -65,7 +65,7 @@ preference app for each area, and overlapping windows by default.
 | G2 | **Restart and Shut down ask nothing** and lose unsaved work (deskbar(4), BUGS) | Apps are asked to close, each unsaved document is asked about once, and the question can be cancelled (H-10.16) |
 | G3 | Done: the kit has an alert (uicore(2), kit(2)). No app asks with it yet | An alert in the kit, laid out by position 4: a title naming the app, a verb on each button, a destructive choice set apart, Escape for Cancel (H-10.1 to H-10.13) |
 | G4 | The trusted prompt opens over whatever the user is typing in and takes the keyboard. A half-second hold is its only guard | Return answers nothing (done). The prompt takes keys only once the user has clicked in it or gone to it with the system key, unless their own last action raised it (H-10.10) |
-| G5 | A scale that makes the screen unusable stays | It goes back by itself unless confirmed, and Escape does it at once (H-11.9) |
+| G5 | Done: a size of the interface, or a theme the user installed, is on trial until it is confirmed (preferences(4)) | It goes back by itself unless confirmed, and Escape does it at once (H-11.9) |
 
 ### Commands with no menu
 
@@ -120,8 +120,8 @@ and later, or a page of their own.
   buttons. The owner took them as a choice (D224).
 - **Command on Alt** collides with Alt as a terminal's Meta. A terminal
   needs a setting for that.
-- **Settings for one session (Use)** need somewhere to live that is not
-  the volume: Radharc and the apps read Settings from `/data` alone (D113).
+- **Settings for one session (Use)** don't live off the volume, as they did
+  on the Amiga: they are marked with the boot they are for (D224).
 
 ## Order
 
@@ -135,7 +135,7 @@ and later, or a page of their own.
 4. **The frame:** title bar or tab, and the marks (positions 1 and 8).
    This reopens D24 and D199, and with them how much of Be's look the
    default theme should keep.
-5. **Settings:** Save, Use, Cancel, the overview and G5.
+5. **Settings:** the overview. Save, Use, Cancel and G5 are built.
 6. **Deskbar, edge tiling and density:** G16 to G18.
 
 Items 1 to 3 change Radharc, whose protocol the `athanor` branch also

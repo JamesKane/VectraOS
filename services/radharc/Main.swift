@@ -301,6 +301,8 @@ final class WindowState: @unchecked Sendable {
   var lockNodes: [(NodeTree, TreeNode)] = []
   var locks = 0, unlocks = 0, attentions = 0
   var lockAfter: Int64 = 600_000_000_000
+  /// Appearance's settings on trial (settings(2)), and when they go back.
+  var trial = SettingTrial()
   /// The space the mouse's absolute positions are in, where it isn't the
   /// desk's (D120: the boot framebuffer's, on a display's outputs).
   var pointerSpace: (width: Int, height: Int)?
@@ -641,6 +643,8 @@ final class WindowState: @unchecked Sendable {
     var next: Int64? = idle ? nextMinute : min(max(lastInput, lastAnimated) + idleAfter, nextMinute ?? .max)
     // The lock's (D118).
     if lockAfter > 0, !scene.locked, canUnlock { next = min(next ?? .max, lastInput + lockAfter) }
+    // A setting's on trial.
+    if let t = trial.deadline { next = min(next ?? t, t) }
     // The frame-rate meters' (D211).
     if let m = nextMeter { next = min(next ?? m, m) }
     for ws in windows where !ws.presents.queue.isEmpty {
@@ -949,6 +953,7 @@ final class WindowState: @unchecked Sendable {
       for w in watchers { w.tree.ready(w.idle) }
     }
     if lockAfter > 0, !scene.locked, now - lastInput >= lockAfter { _ = lockScreen(now: now) }
+    if trial.expire(now) { desk.ask(.endTrials) }
     guard scene.windows.contains(where: { $0.clock != nil }) else {
       nextMinute = nil
       return
@@ -2154,6 +2159,13 @@ func route(_ e: InputEvent, _ state: State) {
   switch e.kind {
   case .keyDown, .keyUp:
     state.keys += 1
+    // Escape puts back a setting on trial, which may have left a screen
+    // nobody can read, and goes no further.
+    if e.kind == .keyDown, e.code == 0x29, e.flags & InputEvent.isRepeat == 0, state.trial.escape() {
+      state.desk.consumed.append(e.code)
+      state.desk.ask(.endTrials)
+      break
+    }
     // Chords first (D116): a holder's chord goes to it and nowhere else.
     if chordTaken(e, state) { break }
     // Escape cancels a drag, and goes no further.
@@ -2837,6 +2849,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
       restoreLock(state, ns)
     }
     settleScale(state, ns)
+    noteTrials(state, ns)
     state.desk.themes = themes
     state.lock.withLock {
       state.desk.themedSpace = state.scene.current
@@ -2910,6 +2923,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
           "screen \(state.scene.width)x\(state.scene.height)\ndisplay "
             + (state.framebuffer.display.map { "\(displayName) outputs \($0.summary), resizes \($0.resizes)" } ?? display)
             + "\n" + state.scaleStatus()
+            + trialStatus(state)
             + "input \(inputs)\n"
             + timing(state, admitted)
             + "windows \(state.windows.count)\n" + popupsText(state.scene)

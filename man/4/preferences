@@ -5,7 +5,7 @@ src shell/preferences/Main.swift shell/preferences/app/Preferences.swift
 src shell/preferences/prefs-appearance.manifest shell/preferences/prefs-keyboard.manifest shell/preferences/prefs-mouse.manifest
 src shell/preferences/prefs-deskbar.manifest shell/preferences/prefs-grants.manifest
 src shell/preferences/tests/native/Main.swift
-keys preferences settings appearance keyboard mouse deskbar grants revoke defaults revert
+keys preferences settings appearance keyboard mouse deskbar grants revoke defaults save use cancel trial
 
 # SYNOPSIS
 
@@ -33,13 +33,28 @@ The areas are:
   The grants recorded at radharc(4)'s trusted prompt, each as its app, its service and its answer, Allowed or Refused.
 
 A setting shows its label and its control: − and + for a number, stepping 50 for a range wider than 300 and 1 otherwise, and stopping at the range's ends; a check box for a switch, which carries the setting's label; for a choice, radio buttons in a group under the setting's label, the chosen one marked, in two columns if there are more than four, scrolling if there are more than twelve.
-A change is written to `/data/Settings/<area>` at once.
-Defaults sets each of the area's settings to its default, and Revert to what it was when the window opened.
-In Grants, Revoke removes a recorded grant, so the app is asked again the next time; Grants has no Defaults or Revert.
+A change is in use at once, in every program.
+At the window's foot, each closing it:
+
+- Save keeps the settings in use for good, those an earlier Use left among them.
+- Use leaves them in use until the machine restarts, when the saved ones are back.
+- Cancel puts back what was in use when the window opened. Escape, Control-W and the window's close box do the same.
+
+Cancel leaves a setting that another program has changed since the window opened as that program left it.
+If the settings can't be saved an alert says so, and the window stays open with them in use.
+
+The Edit menu's Defaults puts each of the area's settings in use at its default; Last saved goes back to the saved ones, and As opened to those in use when the window opened.
+All three leave the window open, and Save, Use and Cancel mean what they did.
+
+A size of the interface other than Automatic, and a theme that isn't one of the system's, could leave a screen nobody can read, so each is on trial first: it is shown, and an alert asks whether to keep it.
+Put back, Escape, or no answer in 15 seconds puts back the one before.
+Radharc does so itself (radharc(4)), whatever has become of the window.
+
+In Grants, Revoke removes a recorded grant at once, so the app is asked again the next time; Grants has no Save, Use or Cancel, and no Edit menu.
 
 A change made elsewhere, by rc's `attr` or another app, is shown as it is made: a thread waits on a watch of `/data/Settings` and wakes the window only for a change to its area.
 Nothing else wakes it.
-Tab moves between the controls and Space presses one; Control-W closes the window, and the program ends.
+Tab moves between the controls and Space presses one; The program ends when its window closes.
 
 Keyboard's manifest; the others differ in the area and the name:
 
@@ -87,6 +102,7 @@ It exits with 1, logging `preferences: FAILED:` and why, for an unknown area, or
 
 # BUGS
 
+If the program is killed, what it had put in use stays in use until the machine restarts.
 Nothing yet reads Mouse's setting: Radharc moves the pointer at one speed.
 The layouts are `us`, `uk` and `de`, with no dead keys, and a layout is named by its code, not its country.
 Appearance has no Edit and no Save as theme: roles are set over the theme only through radharc(4)'s `theme/ctl`.

@@ -852,6 +852,8 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
     // Its namespace: kbdfs's kbin, for keyboards, and the mouse service's
     // mousein, for pointers (D83).
     let namespace = try? Namespace(start)
+    // One id for the whole boot: the one devmgr was started with.
+    if let id = namespace?.getenv("BOOT") { launcher.boot = id }
     // The buses PCI host drivers bring up (Hosted.swift): each host's
     // configuration pages, its functions' entries and its MSI block's
     // controller (a raw handle, devmgr's; 0 for none).
