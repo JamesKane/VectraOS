@@ -12,7 +12,8 @@ import Noise
 public enum CpuTerminal {
   /// Runs a session over `raw` to the node whose key is `node`: `command`
   /// for rc -c, or an interactive rc if empty; `tree` is what the node
-  /// sees at /mnt/term. Returns when the node hangs up.
+  /// sees at /mnt/term. Returns when the node hangs up; a connection that
+  /// breaks before it does is an error.
   public static func run(_ raw: Link, key: StaticKey, node: [UInt8], command: String, tree: TerminalTree,
                          random: () -> [UInt8] = { SealedLink.random(Noise.keySize) }) throws(TerminalError) {
     let link = try SealedLink(raw, key: key, remote: node, prologue: CpuProtocol.prologue, random: random)
@@ -21,7 +22,10 @@ public enum CpuTerminal {
       throw TerminalError("command longer than \(CpuProtocol.maxCommand) bytes")
     }
     try link.write(record)
-    TerminalServer(tree, link: link).serve()
+    let server = TerminalServer(tree, link: link)
+    server.serve()
+    if let failure = server.failure { throw failure }
+    if let why = raw.broken() { throw TerminalError("the connection broke: \(why)") }
   }
 }
 
