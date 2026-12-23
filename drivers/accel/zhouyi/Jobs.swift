@@ -150,12 +150,12 @@ enum JobRunner {
       return
     }
     defer { for p in pages { p.free() } }
-    for p in pages where p.bus >= 1 << 31 || p.bus == 0 {
-      lines.append("jobs: a TCB page at \(zhouyiHex(p.bus)) is outside 0 to 2 GiB")
+    for p in pages where !ZhouyiLoader.holds(p.bus, 4096) {
+      lines.append("jobs: a TCB page at \(zhouyiHex(p.bus)) is outside the unit's reach")
       counts.errors += 1
       return
     }
-    lines.append("jobs: TCB pages at " + zhouyiHex(pages[0].bus) + ", " + zhouyiHex(pages[1].bus) + ", " + zhouyiHex(pages[2].bus) + " (ASID 0 base 0)")
+    lines.append("jobs: TCB pages at " + zhouyiHex(pages[0].bus) + ", " + zhouyiHex(pages[1].bus) + ", " + zhouyiHex(pages[2].bus) + " (ASID 0 base " + zhouyiHex(ZhouyiLoader.ramBase) + ")")
 
     // 1. One job, in the layouts to try: Arm China's user-mode driver's first, then each way the hardware might differ
     // from it, one change at a time, until one completes.
@@ -178,7 +178,7 @@ enum JobRunner {
     var jobs: [ZhouyiNoopJob] = []
     for attempt in attempts where chosen == nil {
       jobs = pages.enumerated().map {
-        ZhouyiNoopJob(address: $0.element.bus, asid0Base: 0, gridID: UInt16($0.offset + 1), tasks: attempt.tasks, variant: attempt.variant)
+        ZhouyiNoopJob(address: $0.element.bus, asid0Base: ZhouyiLoader.ramBase, gridID: UInt16($0.offset + 1), tasks: attempt.tasks, variant: attempt.variant)
       }
       pages[0].write(jobs[0].image(), at: 0)
       if attempt.tick { npu.store32(ZhouyiRegister.tickControl, 0) }

@@ -1,0 +1,7 @@
+# A board's sound: a tone on the first sound device, then a reboot (user/test/swift/ToneTest.swift).
+service base-test
+program tonetest
+mount /dev devmgr/dev
+mount /devmgr devmgr
+machine
+until

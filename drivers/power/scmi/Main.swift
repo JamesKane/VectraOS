@@ -4,12 +4,10 @@
 // Firmware's power domains, clocks and performance levels are the
 // platform's, asked for in SCMI messages (lib/SCMI.swift) through shared
 // memory: devmgr grants the ranges the agent's _DSD names, its "shmem" and
-// "mboxes" (`--bar=INDEX:ROLE` says which BAR each is), and where a board
-// rule names one (the CIX Sky1's TF-A), an SMC function and the memory
-// its messages pass through (`firmware`). A message goes through the
-// first mailbox by its doorbell, or by the SMC call, and is polled until
-// the platform frees the channel; power domains go to the SMC's agent
-// where there is one, the rest to the mailbox's.
+// "mboxes" (`--bar=INDEX:ROLE` says which BAR each is). A message goes
+// through the first mailbox by its doorbell, and is polled until the
+// platform frees the channel. An agent that takes messages by an SMC, as the
+// CIX Sky1's TF-A does for power domains, isn't reached: no Trap has the call.
 //
 // Its tree, which devmgr mounts at /dev/scmi for each platform device
 // with clocks or SCMI power domains:
@@ -33,23 +31,18 @@ import Node
 import Sys
 
 /// A shared-memory channel to the platform, and how it is told a message
-/// waits: a mailbox's doorbell register, or an SMC function.
+/// waits: a mailbox's doorbell register.
 final class Transport: @unchecked Sendable {
   let name: String
   let memory: Registers
   let doorbell: Registers?
-  let smc: Handle?
-  let function: UInt32
   let lock = Lock()
   var token: UInt32 = 0
 
-  init(name: String, memory: consuming Registers, doorbell: consuming Registers?, smc: consuming Handle?,
-       function: UInt32 = 0) {
+  init(name: String, memory: consuming Registers, doorbell: consuming Registers?) {
     self.name = name
     self.memory = memory
     self.doorbell = doorbell
-    self.smc = smc
-    self.function = function
   }
 
   /// Sends a command and waits for its answer: the words after the
@@ -67,15 +60,7 @@ final class Transport: @unchecked Sendable {
       croi_dma_barrier()
       switch doorbell {
       case .some(let d): d.store32(0x80, 1)  // the CIX mailbox's DB_ACK: the doorbell
-      case .none:
-        switch smc {
-        case .some(let s):
-          let r: (UInt64, UInt64, UInt64, UInt64)
-          do throws(Status) { r = try Resource.smc(s, function: function) } catch { throw .noChannel }
-          // SMCCC's NOT_SUPPORTED: no agent behind the function.
-          if Int32(truncatingIfNeeded: r.0) == -1 { throw .noChannel }
-        case .none: throw .noChannel
-        }
+      case .none: throw .noChannel
       }
       guard waitFree() else { throw .timedOut }
       let status = memory.load32(SharedMemory.status)
@@ -216,23 +201,17 @@ final class Findings: @unchecked Sendable {
     let cppcRegisters = start.args.compactMap { CPPCRegister(argument: $0) }
 
     let findings = Findings()
-    var mailbox: Transport?, firmware: Transport?
+    var mailbox: Transport?
     if let shmem = bar("shmem"), let mbox = bar("mboxes"), let memory = mapPaged(resources, bar: shmem),
       let doorbell = mapPaged(resources, bar: mbox)
     {
-      mailbox = Transport(name: "mailbox", memory: memory, doorbell: doorbell, smc: nil)
+      mailbox = Transport(name: "mailbox", memory: memory, doorbell: doorbell)
     } else {
       findings.head.append("no mailbox: its _DSD names no shmem and mboxes")
     }
-    if let b = bar("firmware"), let memory = mapPaged(resources, bar: b), let smc = resources.takeSMC(),
-      let function = try? Resource.info(smc).base
-    {
-      firmware = Transport(name: "smc " + hex(UInt32(truncatingIfNeeded: function)), memory: memory, doorbell: nil,
-                           smc: smc, function: UInt32(truncatingIfNeeded: function))
-    }
-    for t in [mailbox, firmware].compactMap({ $0 }) { findings.head.append(t.describe()) }
+    for t in [mailbox].compactMap({ $0 }) { findings.head.append(t.describe()) }
     print("scmi: " + findings.head.joined(separator: "; "))
-    let agents = (mailbox: mailbox, firmware: firmware)
+    let agents = (mailbox: mailbox, firmware: Transport?.none)
 
     do throws(Status) {
       let dispatcher = try IPCDispatcher()
