@@ -1088,6 +1088,15 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
     most 1/32 of free RAM. Radharc is to reopen its display when the driver restarts.
   - `athanor-next` c7197549 passes 65 of 65 and 58 of 58: out-of-memory lines and their fault kind, and Venus's blobs in 16 MiB chunks.
 
+- 2026-12-23, 07:58: `athanor` is c7197549. On the board, power's line reads 1.31 to 1.37 times firmware's clock, each core timed against itself.
+  - **The Mali was lost once** in `loinnir-test` (1b502d1a): by the evidence the tiler shades vertices in fours and reads past the end of a vertex buffer, older than the
+    buffer pool that uncovered it. Every mapped range is now followed by 12 KiB of read-only zeros (847b4d3d); the board has still to confirm it.
+  - **The kernel's fixed layout takes 4 to 6 GiB** on every machine, so none with less than about 6 GiB boots. The user block (1 GiB) is being removed; the rest is being
+    measured, and loading anywhere comes to the owner as options.
+  - The NVMe driver can write one partition its record names (43b484f1, 113e4eec), judged per command as it is queued; one image has such a record. Not run on the board:
+    a dry run first, then the owner's word.
+  - For the pass that makes it maintainable: `ath_dma_barrier` and `croi_dma_barrier` do one job; IPC's ring needs a fence between CPUs under its own name.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
