@@ -231,8 +231,8 @@ drivers/bus/k1-pcie/	all	K1PcieTests	athanor-uefi-boot	man
 drivers/bus/dt/	all	DeviceTreeTests,DevMgrTests,BoardCheckTests,K1SysconTests,K1EmacTests,K1PinctrlTests	athanor-uefi-boot	man
 drivers/host/	all	SdhciTests,NvmeTests,DriverHostTests,DevMgrTests,VirtioTests,K1EmacTests,K1PinctrlTests,FixedRegulatorTests,K1PcieTests,K1GpioTests,Sky1ResetTests,RTS5453Tests	athanor-uefi-boot,athanor-uefi-boot-persist,athanor-uefi-boot-disk,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot,athanor-uefi-boot-apps,athanor-uefi-boot-ring,athanor-uefi-boot-install,athanor-uefi-boot-platform	man
 drivers/left-alone/	all	DevMgrTests,BoardCheckTests	athanor-uefi-boot	man
-drivers/devmgr/	all	DevMgrTests,ACPITests,BoardCheckTests	athanor-boot,athanor-boot-control,athanor-uefi-boot,athanor-uefi-boot-baseline,athanor-uefi-boot-apps,athanor-uefi-boot-below-baseline,athanor-uefi-boot-disk,athanor-uefi-boot-entry,athanor-uefi-boot-install,athanor-uefi-boot-install-slots,athanor-uefi-boot-panic,athanor-uefi-boot-panic-record,athanor-uefi-boot-stuck,athanor-uefi-boot-trace,athanor-uefi-boot-warm,athanor-uefi-boot-warm-link,athanor-uefi-boot-fat,athanor-uefi-boot-persist,athanor-uefi-boot-power,athanor-uefi-boot-reboot,athanor-uefi-boot-novirtio,athanor-uefi-boot-time,athanor-uefi-boot-ring,athanor-uefi-boot-import,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-net,athanor-uefi-boot-driver,athanor-uefi-boot-platform	man
-drivers/devmgr/pci/	all	AthanorPCITests	athanor-boot,athanor-boot-control,athanor-uefi-boot,athanor-uefi-boot-baseline,athanor-uefi-boot-apps,athanor-uefi-boot-below-baseline,athanor-uefi-boot-disk,athanor-uefi-boot-entry,athanor-uefi-boot-install,athanor-uefi-boot-install-slots,athanor-uefi-boot-panic,athanor-uefi-boot-panic-record,athanor-uefi-boot-stuck,athanor-uefi-boot-trace,athanor-uefi-boot-warm,athanor-uefi-boot-warm-link,athanor-uefi-boot-fat,athanor-uefi-boot-persist,athanor-uefi-boot-power,athanor-uefi-boot-reboot,athanor-uefi-boot-novirtio,athanor-uefi-boot-time,athanor-uefi-boot-ring,athanor-uefi-boot-import,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-net,athanor-uefi-boot-driver	-
+drivers/devmgr/	all	DevMgrTests,ACPITests,BoardCheckTests	athanor-boot,athanor-boot-control,athanor-uefi-boot,athanor-uefi-boot-baseline,athanor-uefi-boot-apps,athanor-uefi-boot-below-baseline,athanor-uefi-boot-disk,athanor-uefi-boot-entry,athanor-uefi-boot-install,athanor-uefi-boot-install-slots,athanor-uefi-boot-panic,athanor-uefi-boot-panic-record,athanor-uefi-boot-stuck,athanor-uefi-boot-trace,athanor-uefi-boot-warm,athanor-uefi-boot-warm-link,athanor-uefi-boot-fat,athanor-uefi-boot-persist,athanor-uefi-boot-power,athanor-uefi-boot-reboot,athanor-uefi-boot-novirtio,athanor-uefi-boot-time,athanor-uefi-boot-ring,athanor-uefi-boot-import,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-net,athanor-uefi-boot-driver,athanor-uefi-boot-platform,athanor-uefi-boot-block,athanor-uefi-boot-scratch	man
+drivers/devmgr/pci/	all	AthanorPCITests	athanor-boot,athanor-boot-control,athanor-uefi-boot,athanor-uefi-boot-baseline,athanor-uefi-boot-apps,athanor-uefi-boot-below-baseline,athanor-uefi-boot-disk,athanor-uefi-boot-entry,athanor-uefi-boot-install,athanor-uefi-boot-install-slots,athanor-uefi-boot-panic,athanor-uefi-boot-panic-record,athanor-uefi-boot-stuck,athanor-uefi-boot-trace,athanor-uefi-boot-warm,athanor-uefi-boot-warm-link,athanor-uefi-boot-fat,athanor-uefi-boot-persist,athanor-uefi-boot-power,athanor-uefi-boot-reboot,athanor-uefi-boot-novirtio,athanor-uefi-boot-time,athanor-uefi-boot-ring,athanor-uefi-boot-import,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-net,athanor-uefi-boot-driver,athanor-uefi-boot-block,athanor-uefi-boot-scratch	-
 drivers/devmgr/pci/tests/	all	AthanorPCITests	-	-
 drivers/virtio/	all	VirtioTests,GPUTests	athanor-uefi-boot,athanor-uefi-boot-persist,athanor-uefi-boot-disk,athanor-uefi-boot-apps,athanor-uefi-boot-ring,athanor-uefi-boot-install	man
 drivers/serial/virtio-console/	all	-	athanor-uefi-boot,athanor-uefi-boot-ring,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-import	man
@@ -361,6 +361,7 @@ kernel-athanor/tools/check-time.sh	all	-	athanor-uefi-boot-time	-
 kernel-athanor/tools/check-foreign.sh	all	-	athanor-uefi-boot-foreign	-
 kernel-athanor/tools/check-files.sh	all	-	athanor-uefi-boot-files	-
 kernel-athanor/files-test.cmake	all	-	athanor-uefi-boot-files	-
+kernel-athanor/manifests-test/canary-driver	all	-	athanor-uefi-boot-block,athanor-uefi-boot-scratch	-
 kernel-athanor/manifests-test/fstest	all	-	athanor-uefi-boot-files	-
 user/test/swift/FsSuite.swift	all	-	athanor-uefi-boot-files	-
 user/test/swift/FsTest.swift	all	-	athanor-uefi-boot-files	-
@@ -434,6 +435,7 @@ kernel-athanor/user/programs/callbench/	all	-	-	man
 kernel-athanor/user/programs/smpstress/	all	-	athanor-uefi-boot	man
 drivers/net/rge/lib/	all	-	athanor-uefi-boot,athanor-uefi-boot-novirtio	man
 drivers/test/edu/	all	-	athanor-uefi-boot-driver	-
+drivers/test/canary/	all	-	athanor-uefi-boot-block,athanor-uefi-boot-scratch	man
 kernel-athanor/tools/check-driver.sh	all	-	athanor-uefi-boot-driver	-
 user/test/swift/RamdiskTest.swift	all	-	athanor-uefi-boot-driver	-
 user/test/swift/UsbTest.swift	all	-	athanor-uefi-boot-usb	-

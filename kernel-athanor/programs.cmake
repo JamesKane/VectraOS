@@ -220,16 +220,23 @@ endif()
 croi_user_program(${_programs}/nvme-scratch PIE SYS IPC SWIFT ${_repo}/drivers/block/nvme/Main.swift ${_repo}/drivers/block/nvme/scratch/Scratch.swift ${_nvme})
 croi_user_program(${_programs}/sdtest PIE SYS IPC SWIFT ${_suites}/SdTest.swift ${_suites}/SdSuite.swift ${_suites}/Check.swift)
 
+# The test's driver that takes the memory another's leaves (canary(3)), which has edu's device here.
+croi_user_program(${_programs}/canary PIE SYS IPC SWIFT ${_repo}/drivers/test/canary/Main.swift)
+set(_canary_index ${CMAKE_BINARY_DIR}/athanor-drivers-canary)
+add_custom_command(OUTPUT ${_canary_index}
+  COMMAND ${CMAKE_COMMAND} -E cat ${_drivers_index} ${_manifests}/canary-driver > ${_canary_index}
+  DEPENDS ${_drivers_index} ${_manifests}/canary-driver)
+
 # The block variant: devmgr, its drivers and sdtest alone; every NVMe disk is read-only, as in any image. The scratch variant is the
 # same with the driver that may write the scratch disk.
 set(ATHANOR_BLOCK_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
-list(FILTER ATHANOR_BLOCK_ENTRIES EXCLUDE REGEX "^etc/manifests/|^lib/(fonts|theme)/")
-list(APPEND ATHANOR_BLOCK_ENTRIES bin/sdtest=${_programs}/sdtest ${_device_manifests})
+list(FILTER ATHANOR_BLOCK_ENTRIES EXCLUDE REGEX "^etc/manifests/|^etc/drivers=|^lib/(fonts|theme)/")
+list(APPEND ATHANOR_BLOCK_ENTRIES bin/sdtest=${_programs}/sdtest bin/canary=${_programs}/canary etc/drivers=${_canary_index} ${_device_manifests})
 set(ATHANOR_SCRATCH_ENTRIES ${ATHANOR_BLOCK_ENTRIES} etc/manifests/sdtest.manifest=${_manifests}/sdtest-scratch)
 list(APPEND ATHANOR_BLOCK_ENTRIES etc/manifests/sdtest.manifest=${_manifests}/sdtest)
-athanor_variant(block ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_BLOCK_ENTRIES}" ${_programs}/sdtest ${_manifests}/sdtest)
+athanor_variant(block ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_BLOCK_ENTRIES}" ${_canary_index} ${_programs}/canary ${_programs}/sdtest ${_manifests}/sdtest)
 list(TRANSFORM ATHANOR_SCRATCH_ENTRIES REPLACE "^bin/nvme=.*" "bin/nvme=${_programs}/nvme-scratch")
-athanor_variant(scratch ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_SCRATCH_ENTRIES}" ${_programs}/sdtest ${_programs}/nvme-scratch
+athanor_variant(scratch ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_SCRATCH_ENTRIES}" ${_canary_index} ${_programs}/canary ${_programs}/sdtest ${_programs}/nvme-scratch
                 ${_manifests}/sdtest-scratch)
 athanor_writes_no_nvme(base "${ATHANOR_BOOTFS_ENTRIES};${ATHANOR_USER_ELFS}")
 athanor_writes_no_nvme(device "${ATHANOR_DEVICE_ENTRIES};${ATHANOR_DEVICE_FILES}")
@@ -239,7 +246,7 @@ if(ATHANOR_QEMU)
     string(TOUPPER ${_v} _upper)
     add_test(NAME athanor-uefi-boot-${_v}
              COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-block.sh ${ATHANOR_${_upper}_ESP} ${CROI_EDK2_DIR} 4 ${VX} ${_v})
-    set_tests_properties(athanor-uefi-boot-${_v} PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")
+    set_tests_properties(athanor-uefi-boot-${_v} PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=120")
   endforeach()
 endif()
 

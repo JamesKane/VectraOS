@@ -1,6 +1,6 @@
 page pci 3
 summary the PCI bus manager on Athanor, and what it hands each driver of its devices
-src drivers/devmgr/pci/BusManager.swift drivers/devmgr/pci/PCI.swift drivers/devmgr/pci/Ecam.swift drivers/host/Granted.swift drivers/host/Device.swift drivers/host/DMA.swift system/sys/api/Hardware.swift system/sys/api/Startup.swift drivers/host/HostShutdown.swift drivers/host/Notice.swift
+src drivers/devmgr/pci/BusManager.swift drivers/devmgr/pci/FunctionStop.swift drivers/devmgr/pci/PCI.swift drivers/devmgr/pci/Ecam.swift drivers/host/Granted.swift drivers/host/Device.swift drivers/host/DMA.swift system/sys/api/Hardware.swift system/sys/api/Startup.swift drivers/host/HostShutdown.swift drivers/host/Notice.swift
 keys pci ecam mcfg bar msi msi-x line stream window lease root grant dma device framebuffer bus manager driver athanor
 
 # DESCRIPTION
@@ -14,14 +14,14 @@ A driver holds no lease. When it starts, the manager hands it, in its startup bl
 
 : a lease of its own
   Kept by the manager: derived from the root lease with one line vector a function (`DERIVE`), so a driver spends only its own budget.
-  Every handle below is made from it.
+  Every handle below is made from it, but the stream.
 : configuration
   A Window over the function's 4 KiB of configuration space. Memory decoding is on; bus mastering is the driver's to turn on.
 : BARs
   A Window over each memory BAR, as the manager sized it with decoding off; the driver does not size or place a BAR.
   It may divide it (sys-hardware(2), `Windows.divide`), into parts with another memory type or for a client to map; a BAR that was mapped can only be divided into parts of its own type.
 : stream
-  The function's Stream, for the memory its device reaches (DMA).
+  The function's Stream, for the memory its device reaches (DMA). It is made from a second lease, for it outlives the driver until the device has stopped.
 : line
   Where the function has MSI-X or MSI, a message Line of one vector, already written into the device and enabled, and INTx turned off.
   The driver waits on it and acknowledges it, and may copy the handle to do so from several threads.
@@ -55,7 +55,8 @@ A driver opens a function as `DeviceResources` of the driver host's library (mod
 A `framebuffer` grant is a write-combining Window over the boot framebuffer with its size, stride and pixel format.
 While such a window is live, a device whose BAR holds the boot framebuffer cannot be handed over: the BAR's window would be of another type, which is `busy`.
 
-When the driver's domain ends the manager ends the grant: each function's bus mastering and message interrupts are turned off and INTx masked, then the lease is severed, which destroys every window, line and stream made from it and unmaps them wherever they are mapped.
+When the driver's domain ends the manager ends the grant: the lease is severed, which destroys every window and line made from it and unmaps them wherever they are mapped, and each function is stopped: message interrupts and bus mastering off, INTx masked, what it has under way waited for, and a function level reset where it has one.
+The streams have a lease of their own, severed once every function has been reset; devmgr(8) says what becomes of one that can't be.
 A restarted driver is handed its devices again.
 
 Before the machine restarts, turns off or starts another kernel, and before a device's power goes, devmgr(8) tells the driver to stop its device.

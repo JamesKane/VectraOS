@@ -329,8 +329,9 @@ let ipc: [Target] = [
   .testTarget(name: "AthanorCoreTests", dependencies: ["AthanorCore"], path: "kernel-athanor/kernel/tests", exclude: ["Model"]),
   // The core's algorithms whose cores race, run by the model checker: the files the kernel compiles, over a world of the checker's.
   .testTarget(name: "AthanorModelTests", dependencies: ["AthanorCore", "ModelCheck"], path: "kernel-athanor/kernel/tests/Model", swiftSettings: unchecked),
-  // The bus manager's MCFG reader and PCI walk (drivers/devmgr/pci/Ecam.swift, pure code), compiled into its tests.
-  .testTarget(name: "AthanorPCITests", path: "drivers/devmgr/pci", sources: ["Ecam.swift", "tests"]),
+  // The bus manager's MCFG reader and PCI walk, and how it stops a function (drivers/devmgr/pci/Ecam.swift and FunctionStop.swift, pure code), compiled into
+  // its tests.
+  .testTarget(name: "AthanorPCITests", path: "drivers/devmgr/pci", sources: ["Ecam.swift", "FunctionStop.swift", "tests"]),
   // The `csf` capset's server (D173 section 7), over a backend; the driver host compiles Service.swift with its
   // Main.swift, and ServiceIPC.swift (the protocol's side, which needs the IPC macro's module) only there.
   .target(name: "MaliService", dependencies: ["Mali", "PageTables"], path: "drivers/gpu/mali", sources: ["Service.swift", "Blocks.swift"],
