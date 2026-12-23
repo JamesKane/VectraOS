@@ -210,68 +210,12 @@ public final class GPURenderer {
         for y in 0..<pixels.height { unsafe pixels.copyRow(y, into: into + y * pixels.width * 4) }
         try cmd.copy(staging, to: images[k].texture)
         uploaded += 1
-        if pixels.width * pixels.height <= 200_000 {
-          if uploads.count == 32 { uploads.removeFirst() }
-          uploads.append((window, image, w.presents, unsafe Self.sum(UnsafeRawPointer(into), pixels.width * pixels.height)))
-        }
       } else {
         imported += 1
       }
       images[k].presents = w.presents
     }
     return images[k].texture
-  }
-
-  /// The last uploads of windows' images of a menu's size: at which of the window's presents, and what was uploaded.
-  var uploads: [(window: UInt32, image: UInt32, presents: UInt64, sum: UInt32)] = []
-
-  /// The colours of `count` pixels, alpha left out, as one number.
-  static func sum(_ p: UnsafeRawPointer, _ count: Int) -> UInt32 {
-    var h: UInt32 = 2_166_136_261
-    for i in 0..<count { h = unsafe (h ^ (p.load(fromByteOffset: i * 4, as: UInt32.self) & 0xFF_FFFF)) &* 16_777_619 }
-    return h
-  }
-
-  /// `p`'s colours as text: `sum N`, then twelve rows of twelve samples.
-  static func text(_ name: String, _ p: UnsafeRawPointer, _ width: Int, _ height: Int) -> String {
-    let digits = Array("0123456789abcdef".utf8)
-    var out = Array("\(name): sum \(unsafe sum(p, width * height))\n".utf8)
-    for r in 0..<12 {
-      out += Array((name + ":").utf8)
-      for c in 0..<12 {
-        let v = unsafe p.load(fromByteOffset: ((height - 1) * r / 11 * width + (width - 1) * c / 11) * 4, as: UInt32.self)
-        out.append(0x20)
-        for s in stride(from: 20, through: 0, by: -4) { out.append(digits[Int(v >> UInt32(s)) & 15]) }
-      }
-      out.append(0x0A)
-    }
-    return String(decoding: out, as: UTF8.self)
-  }
-
-  /// The image window `id` shows, in the three places it is: as its client's memory has it, in the upload buffer, and in the
-  /// texture; and the uploads of the window's images kept.
-  public func imageText(_ scene: Scene, window id: UInt32) -> String {
-    guard let w = scene.window(id), let layer = w.layers.first(where: { $0.image != 0 }) else { return "window \(id) shows no image\n" }
-    var out = "window \(id) presents \(w.presents) shows image \(layer.image) of \(w.images.count)\n"
-    for u in uploads where u.window == id { out += "uploaded: image \(u.image) at present \(u.presents) sum \(u.sum)\n" }
-    guard let pixels = scene.pixels(window: id, image: layer.image) else { return out + "its pixels are gone\n" }
-    let (width, height) = (pixels.width, pixels.height)
-    let copy = UnsafeMutableRawPointer.allocate(byteCount: width * height * 4, alignment: 16)
-    defer { unsafe copy.deallocate() }
-    for y in 0..<height { unsafe pixels.copyRow(y, into: copy + y * width * 4) }
-    out += unsafe Self.text("client", UnsafeRawPointer(copy), width, height)
-    guard let k = images.firstIndex(where: { $0.window == id && $0.image == layer.image }) else { return out + "no texture of it\n" }
-    out += "texture taken at present \(images[k].presents) heap index \(images[k].texture.heapIndex)\n"
-    if let s = images[k].staging { out += unsafe Self.text("staging", UnsafeRawPointer(s.pointer!), width, height) } else { out += "imported\n" }
-    do throws(LoinnirError) {
-      let back = try gpu.alloc(.readback, bytes: width * height * 4)
-      defer { gpu.free(back) }
-      var cmd = try gpu.commands()
-      try cmd.copy(images[k].texture, to: back)
-      try gpu.wait(try gpu.submit(cmd))
-      out += unsafe Self.text("texture", UnsafeRawPointer(back.pointer!), width, height)
-    } catch { out += "texture: can't be read: " + describe(error) + "\n" }
-    return out
   }
 
   /// The client's own pages as a texture, or nil where they are to be uploaded: a CPU's, whose caches may still hold them, and a
