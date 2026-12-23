@@ -33,6 +33,7 @@ devmgr(8) does the first four of these before it starts the driver, since the re
 4. its reset, `gpu_reset` in `RSTL` (index 9 on the S5 reset controller), pulsed through the controller's driver, sky1-reset(3): held for 20 µs and let go, and given 20 µs more (the record's `reset-pulse 20`: the GPU needs the line asserted and let go, not only released).
 
 The driver starts with the GPU on and does the rest, in its own registers, in this order.
+Before its first access it prints a line that says so, which is the last one if the power-up was wrong.
 A step that fails stops it there: the steps after it are not taken, the status says which failed and why, and the GPU's fault, MCU and interrupt registers at that moment.
 The waits are polls of the raw interrupt status with every interrupt masked, each with a limit.
 

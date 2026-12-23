@@ -17,7 +17,6 @@ struct GPUProbe {
 
     static func main() {
         guard let ns = Namespace.process else { Process.fail("no namespace") }
-        print("gpuprobe: a Mali GPU is powered up and read next; if its power-up is wrong the machine stops there, and needs its power cycled")
         var host = "", status: [String] = []
         let deadline = Clock.monotonic() + 20_000_000_000
         while status.isEmpty && Clock.monotonic() < deadline {

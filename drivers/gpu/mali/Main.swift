@@ -65,6 +65,8 @@ import Sys
     }
 
     do throws(StepFailed) {
+      // Said before the first access, since what a wrong power-up does is stop the machine at it.
+      print("mali: devmgr has powered the GPU up; if that went wrong, the machine stops at the read that comes next and needs its power cycled")
       // Q-channel clock gating.
       guard let rcsu = try? resources.map(bar: 0) else { throw StepFailed(step: step, text: "no RCSU") }
       rcsu.store32(Sky1GPU.control, rcsu.load32(Sky1GPU.control) | Sky1GPU.qChannelClockGate)
