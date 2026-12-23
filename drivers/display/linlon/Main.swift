@@ -441,8 +441,7 @@ struct ModeSetting {
     }
     steps.add(off || again, off ? "path off" : "path off (no latch)", "path off (no latch)")
     next(.timing)
-    regs.store32(ips + D71.inputID(0), 0)
-    regs.store32(ips + D71.inputID(1), 0)
+    for i in BlockInfo.inputRegisters(BlockInfo.processor) { regs.store32(ips + i, 0) }
     regs.store32(ips + D71.control, 0)
     regs.store32(blocks.timing + D71.control, regs.load32(blocks.timing + D71.control) & ~D71.bsEnable)
     settled()
@@ -555,7 +554,7 @@ struct ModeSetting {
   /// The layers, the compositor's inputs and the blocks the path leaves out off, from the next latch.
   func pathOff(_ cu: Int) {
     for l in blocks.layers { regs.store32(l + D71.control, regs.load32(l + D71.control) & ~D71.layerEnable) }
-    for n in 0..<5 {
+    for n in 0..<BlockInfo.inputs(BlockInfo.compositor) {
       regs.store32(cu + D71.inputID(n), 0)
       regs.store32(cu + D71.cuInputControl(n), D71.cuInputOff)
     }
