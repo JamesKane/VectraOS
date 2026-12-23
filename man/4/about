@@ -49,8 +49,8 @@ program about
 app About VectraOS
 export
 use windows
-mount /etc bootfsd/etc
-mount /lib/fonts bootfsd/lib/fonts
+mount /etc bootfs/etc
+mount /lib/fonts bootfs/lib/fonts
 ```
 
 Where the image serves them, its manifest mounts `/proc`, `/mnt/devmgr`, `/mnt/fs` and `/net` too.

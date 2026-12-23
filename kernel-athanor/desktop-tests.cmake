@@ -16,9 +16,10 @@ list(TRANSFORM _desktop_base REPLACE "^etc/manifests/plumber\\.manifest=.*" "etc
 
 #   athanor_desktop_suite(NAME SOURCE [SECONDS n] [PROGRAMS p...] [MANIFESTS name[=file]...] [ENTRIES entry...])
 # Builds the suite bin/NAME-test from SOURCE and its image, and adds the test athanor-uefi-boot-NAME: the suite passes every check. PROGRAMS are
-# bin/ entries beside the base's; MANIFESTS are files of manifests-test, NAME-test's added. SECONDS caps the boot, and measures nothing.
+# bin/ entries beside the base's; MANIFESTS are files of manifests-test, NAME-test's added; LINES are patterns the console must also show.
+# SECONDS caps the boot, and measures nothing.
 function(athanor_desktop_suite name source)
-  cmake_parse_arguments(D "" "SECONDS" "PROGRAMS;MANIFESTS;ENTRIES" ${ARGN})
+  cmake_parse_arguments(D "" "SECONDS" "PROGRAMS;MANIFESTS;ENTRIES;LINES" ${ARGN})
   if(NOT D_SECONDS)
     set(D_SECONDS 180)
   endif()
@@ -41,7 +42,7 @@ function(athanor_desktop_suite name source)
   if(CROI_DEBUG)
     add_test(NAME athanor-uefi-boot-${name}
              COMMAND ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_${upper}_ESP} ${CROI_EDK2_DIR} 4
-                     "^${name}-test: passed \\([0-9]+ checks\\)$")
+                     "^${name}-test: passed \\([0-9]+ checks\\)$" ${D_LINES})
     set_tests_properties(athanor-uefi-boot-${name} PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=${D_SECONDS}")
   endif()
 endfunction()
@@ -69,7 +70,6 @@ foreach(_icon ${_icons})
 endforeach()
 athanor_desktop_suite(deskbar shell/deskbar/tests/native/Main.swift PROGRAMS minimal MANIFESTS notices deskbar minimal
   ENTRIES ${_icon_entries})
-# Tracker has a suite too (shell/tracker/tests/native), not built here yet: its file chooser hands out capabilities to files, which
-# taisced's stand-in answers `unsupported`. With services/fs at /data:
-#   athanor_desktop_suite(tracker shell/tracker/tests/native/Main.swift MANIFESTS tracker)
+athanor_desktop_suite(tracker shell/tracker/tests/native/Main.swift MANIFESTS tracker
+  LINES "^tracker: query Queries/Find [1-9][0-9]* matches$" "^tracker: query Queries/Find added arrival\\.md$")
 athanor_desktop_suite(kit ui/kit/tests/native/Main.swift ENTRIES lib/kit/kit-sample.tsv=${_repo}/ui/kit/tests/kit-sample.tsv)

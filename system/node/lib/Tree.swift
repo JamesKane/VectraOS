@@ -199,6 +199,9 @@ final class Remote: @unchecked Sendable {
   let growable: Bool
   /// A device's pages (`init(window:)`), given to read and write.
   var isWindow = false
+  /// Bytes mapped here for good (`init(at:)`), and their copy.
+  var isPart = false
+  var copy: Handle?
   let lock = Lock()
   /// A growable file's length.
   var length: UInt64
@@ -233,6 +236,38 @@ final class Remote: @unchecked Sendable {
     writable = false
     growable = false
     isWindow = true
+  }
+#endif
+
+#if hasFeature(Embedded)
+  /// Bytes that are mapped here for good, read where they are. The kernel has
+  /// no memory over a part of another's, so what a client is given is a
+  /// copy, made for the first that asks and kept.
+   init(at base: UnsafeRawPointer, size: UInt64) {
+    vmo = Handle(raw: 0)
+    capacity = size
+    length = size
+    executable = false
+    mapped = nil
+    unsafe mappedBase = UnsafeMutableRawPointer(mutating: base)
+    writable = false
+    growable = false
+    isPart = true
+  }
+
+  /// The copy, made if there is none yet.
+  func shareCopy() throws(Status) -> Handle {
+    lock.lock()
+    defer { lock.unlock() }
+    if copy == nil {
+      let made = try NodeMemory.create(size: Swift.max(Int(capacity), 1))
+      if capacity > 0 {
+        let m = try NodeMemory.map(made, length: Int(capacity))
+        unsafe m.address.copyMemory(from: mappedBase!, byteCount: Int(capacity))
+      }
+      copy = consume made
+    }
+    return try NodeMemory.share(copy!, executable: false)
   }
 #endif
 
@@ -342,6 +377,7 @@ final class Remote: @unchecked Sendable {
     guard !executable || self.executable else { throw .denied }
     do throws(Status) {
 #if hasFeature(Embedded)
+      if isPart { return NodeIPC.Memory(vmo: try shareCopy(), size: size) }
       if isWindow { return NodeIPC.Memory(vmo: try vmo.duplicate(Rights.mapRead | Rights.mapWrite | Rights.inspect | Rights.grant), size: size) }
 #endif
       return NodeIPC.Memory(vmo: try NodeMemory.share(vmo, executable: executable), size: size)
@@ -540,6 +576,13 @@ public final class NodeTree: @unchecked Sendable {
   @discardableResult
   public func memory(_ path: String, window: consuming Handle, size: UInt64) -> TreeNode {
     place(path, .memory(Backing(window: window, size: size)))
+  }
+
+  /// A read-only file of `size` bytes mapped at `base` for as long as the
+  /// tree is served (a boot image's). Its memory is a copy, which can't run.
+  
+   public func memory(_ path: String, at base: UnsafeRawPointer, size: UInt64) -> TreeNode {
+    place(path, .memory(unsafe Backing(at: base, size: size)))
   }
 #endif
 

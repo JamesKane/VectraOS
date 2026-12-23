@@ -10,8 +10,9 @@ until
 programs
 use env
 mount /dev devmgr/dev
-mount /bootfs bootfsd
-mount /bin bootfsd/bin
+mount /bootfs bootfs
+mount /bin bootfs/bin
 launcher
 machine
-mount /mnt/esp fatfs create
+mount /mnt/esp esp/volume create
+mount /svc/esp esp

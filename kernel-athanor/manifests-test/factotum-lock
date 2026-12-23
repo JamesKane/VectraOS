@@ -7,6 +7,6 @@ export per-client
 use windows
 grant windows prompt
 grant windows lock
-mount /lib/factotum bootfsd/lib/factotum
-mount /var/data taisced create
+mount /lib/factotum bootfs/lib/factotum
+mount /var/data fs/volume create
 restart on-failure

@@ -1,6 +1,0 @@
-# The boot image as files, read only, at /bootfs.
-service bootfsd
-program athanor/bootfsd
-export
-bootfs
-stack 128

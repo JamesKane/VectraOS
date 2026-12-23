@@ -1,6 +1,6 @@
 page update 8
 summary replace the installed system's loader, kernel, bootfs and command line on its ESP
-src kernel-athanor/user/programs/update/Main.swift kernel-athanor/user/programs/update/Update.swift system/update/lib/UpdatePlan.swift lib/bootslot/BootSlot/BootSlot.swift kernel-athanor/manifests-test/fatfs-boot kernel-athanor/manifests-test/cpu-slots kernel-athanor/manifests-test/autocommit boot/Loader/Slots.swift
+src system/update/Main.swift system/update/lib/UpdatePlan.swift lib/bootslot/BootSlot/BootSlot.swift services/fatfs/esp.manifest kernel-athanor/manifests-test/cpu-slots kernel-athanor/manifests-test/autocommit boot/Loader/Slots.swift
 keys update upgrade esp efi system partition installed loader kernel bootfs cmdline beside rename in place read back cpu vx update slot slots trial commit rollback a b boot good fallback tries
 
 # SYNOPSIS
@@ -17,8 +17,7 @@ update --slots
 
 `update` puts a new build of the installed system's files on the ESP it booted from.
 It runs in a cpu session (cpu(8)), where the ESP is at `/mnt/esp`, and the new files are the terminal's, at `/mnt/term/root`: `vx update` (vx-update(1)) is how a dev machine serves them and runs this.
-The ESP is there only in an image whose manifests start fatfs(4) with `--boot` (the partition whose volume holds `croi/bootfs.img`) and mount it at `/mnt/esp` in the cpu link's namespace; the system install(8) installs does neither (BUGS).
-What `update` says goes to the terminal's `dev/cons`, or, without a terminal, to the system log.
+The ESP is there only in an image whose manifests start the `esp` service (fatfs(4)) and mount its volume at `/mnt/esp` and its tree at `/svc/esp` in the cpu link's namespace; the system install(8) installs does neither (BUGS).
 
 Each argument is <label>`=`<source>: <label> is one file of the installer's layout (install(8)), and <source> a file to read it from (rc(1) needs the argument in quotes, its `=` being an assignment):
 
@@ -31,7 +30,7 @@ Each argument is <label>`=`<source>: <label> is one file of the installer's layo
 : `loader`
   The one file ending `.EFI` in `EFI/vectra`, the loader the boot entry names, kept under its name.
 
-Nothing else on the ESP is read or written, and a partition of another system is never opened: fatfs serves that one volume.
+Nothing else on the ESP is read or written, and a partition of another system is never opened: the esp service serves the ESP of an installed VectraOS only.
 A file named that isn't on the ESP is made, and needs room for it: it can't be written in place.
 
 ## Slots
@@ -49,7 +48,7 @@ Only then is the record changed to start the new slot, which is one write of 16 
 A trial that comes up is kept.
 The loader counts each start of a trial before it makes it, so a trial that hangs, panics or resets is started only `--tries` times; the start after the last one goes back to the last good slot, and says so (`slot: the trial of b is out of starts, falling back to a`).
 What makes a boot good is that the launcher (launcher(8)) reached the `autocommit` service in its start order, which runs `update --commit --if-trial`: that makes the slot the good one and the one it replaced the spare, and says `update: slot b committed`.
-The launcher starts `autocommit` after fatfs, which it mounts, and after the services before it in its order (each that exports having answered); the services after it are not judged.
+The launcher starts `autocommit` after `esp`, which it mounts, and after the services before it in its order (each that exports having answered); the services after it are not judged.
 `--if-trial` makes the command do nothing, and say nothing, where the running system is not a trial.
 An image without the `autocommit` manifest leaves the trial to `update --commit`, run by hand in a cpu session once the person has judged the system good; until then the slot is still a trial, and goes back when its starts are spent.
 
@@ -96,7 +95,7 @@ The last line is `update: passed`, and the new system starts at the next boot: t
   Where the ESP is served, `/mnt/esp`.
   A volume on a read-only disk is served read-only (fatfs(4)), and update stops at the first file it would write, `permission denied`.
 : `--status` <file>
-  The volume's status, <dir>`/status` (fatfs(4)), whose `clusters` and `free` lines say how much room there is.
+  The esp service's status, `/svc/esp/status` (fatfs(4)), whose `clusters` and `free` lines say how much room there is.
 : `--in-place`
   Write every file over the old one, in the slot the next boot starts, and make no slot.
 
@@ -141,7 +140,7 @@ update: passed: 1 file replaced; the new system starts at the next boot
   The slot record: 16 bytes, which the loader reads and writes before it starts a slot.
 : `/mnt/esp/croi/b`
   Slot b's kernel.elf, bootfs.img and cmdline.
-: `/mnt/esp/status`
+: `/svc/esp/status`
   Its free space.
 : `/mnt/term/root`
   The terminal's files, where `vx update` serves the new ones.
@@ -155,7 +154,7 @@ vx-update(1), install(8), intro(8), fatfs(4), cpu(8), launcher(8)
 `update: FAILED:` and one of:
 `usage: update ...`;
 `<arg>: not kernel=, bootfs=, cmdline= or loader= and a source file`, `<label> twice`, `--tries takes 1 to 9`;
-`<dir>/croi: <reason>`, for an ESP that isn't there (an image that starts no fatfs `--boot` for the cpu link, or whose disks hold no `croi/bootfs.img`, has none);
+`<dir>/croi: <reason>`, for an ESP that isn't there (an image that starts no `esp` service for the cpu link, or whose fixed disks hold no installed system, has none);
 `<dir> has <n> files ending .EFI: the update replaces the one the boot entry names`;
 `<source>: <reason>`, `<source> is empty`, `<source> ends at <n>, before its <n> bytes`;
 `<path> reads back other than it was written (...)`;
@@ -170,11 +169,11 @@ Said, not a failure: `croi/slot isn't a slot record (bad checksum or version): .
 
 # BUGS
 
-The system install(8) installs starts no fatfs on its ESP, mounts none at `/mnt/esp` for the cpu link and has no `autocommit`: `update` can't be run on it as it is installed, only on an image whose manifests add them.
+The system install(8) installs starts no `esp` service, mounts none at `/mnt/esp` for the cpu link and has no `autocommit`: `update` can't be run on it as it is installed, only on an image whose manifests add them.
 A file written in place, or by `--no-slot` where there is no room beside, is lost to a cut (above).
 An ESP the installer makes holds two slots unless `--esp-size` made it smaller; one the installer found may not, and is updated without a way back.
 The files of an update without a slot are replaced one after another and not as a set: a cut between the renames leaves a new kernel with an old bootfs, which may not start; the files of a slot are a set, since the record changes last.
-fatfs finds the ESP by the `croi/bootfs.img` on it, and the first volume that has one is the one served: two installed systems on one machine are not told apart.
+`esp` finds the ESP by the installer's files on it (fatfs(4)), and the first that has them is the one served: two installed systems on one machine are not told apart.
 The loader is shared by both slots and replaced as one file: a loader that fails to start is not rolled back, and one that doesn't read the record starts slot a whatever it says.
 A trial is judged by the boot coming up, which is the launcher having reached `autocommit` in its order: a system that starts and fails later, or a service started after `autocommit` that fails, is committed, and leaving `autocommit` out of the image is how to judge it by hand.
 The loader counts starts and nothing counts time: a trial that hangs stays on trial until something resets the machine, and then it is started again, or goes back when its starts are spent.

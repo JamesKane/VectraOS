@@ -167,6 +167,8 @@ func waitChosen(_ loop: inout Loop, _ wid: WindowID, seconds: Int) -> Bool? {
           "plumb tracker/find to find")
     check(within(10) { holds(ns.readText("/svc/windows/list") ?? "", " Find\n") },
           "Tracker opens a Find query window")
+    // (With TRACKER_TEST, Tracker writes a file once the query is answered, and logs it when the live query brings it.)
+    check(within(20) { ns.readText("/data/home/arrival.md") != nil }, "the query is answered")
 
     // A context menu goes with a press in another window: the right press that opens it on the desktop's ground
     // gives the desktop the focus, and the next press takes it away.

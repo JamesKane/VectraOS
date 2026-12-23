@@ -39,7 +39,7 @@ It answers the terminals whose public keys, 64 hex digits each, are the lines of
 
 # FILES
 
-`cpu`'s manifest mounts `/data` (taisced(4)), `/dev` (devmgr(8)), `/bootfs` and `/bin` (bootfsd(4)), `/dev/kprint` (console(4)), `/svc/launcher` and `/svc/machine` (launcher(4)), and rc has the same.
+`cpu`'s manifest mounts `/data` (fs(4)), `/dev` (devmgr(8)), `/bootfs` and `/bin` (bootfs(4)), `/dev/kprint` (console(4)), `/svc/launcher` and `/svc/machine` (launcher(4)), and rc has the same.
 
 : `/lib/cpu/terminal`
   The keys `-R` answers.

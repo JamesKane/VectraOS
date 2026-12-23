@@ -1,0 +1,15 @@
+# services/fs/fs.manifest on the test machine's disks: the volume is on the data disk (sdF1), on its `taisce` partition or on the whole of a disk
+# without partitions, or on an installed system's own disk (sdF0). Made on the first of them with nothing on it if none holds one. The NVMe disks
+# are read-only (their driver's `writable:` rule), so passed over.
+service fs
+describe File storage: keeps your files on the disk
+program fs
+arg --format athanor-data --bound /mnt/devmgr/status
+arg /dev/sdF1/taisce /dev/sdF1/data /dev/sdF0/taisce /dev/sdN0/taisce /dev/sdN1/taisce /dev/sdN2/taisce /dev/sdN3/taisce
+export
+shutdown ctl sync
+mount /dev devmgr/dev
+mount /mnt/devmgr devmgr
+mount /mnt/kbdfs kbdfs optional
+mount /net net/net optional
+restart on-failure

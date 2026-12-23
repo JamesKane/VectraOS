@@ -8,6 +8,6 @@ stack 256
 use windows
 grant windows shell
 grant windows clipboard
-mount /data taisced create
-mount /lib/fonts bootfsd/lib/fonts
+mount /data fs/volume create
+mount /lib/fonts bootfs/lib/fonts
 restart on-failure

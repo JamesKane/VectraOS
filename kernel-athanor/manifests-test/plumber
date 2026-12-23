@@ -3,5 +3,5 @@ service plumber
 program plumber
 export
 programs
-mount /bin bootfsd/bin
-mount /data taisced create
+mount /bin bootfs/bin
+mount /data fs/volume create

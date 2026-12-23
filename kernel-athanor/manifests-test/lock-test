@@ -6,4 +6,4 @@ until
 use windows
 grant windows manage
 launcher
-mount /data taisced create
+mount /data fs/volume create

@@ -1,9 +1,9 @@
 page sys-memory 2
 summary Sys memory: making, mapping and measuring Memory
-names sys-memory Memory Memory.create Memory.contiguous Memory.map Memory.unmap Memory.info
+names sys-memory Memory Memory.create Memory.contiguous Memory.map Memory.unmap Memory.info Memory.paged Memory.resize Memory.supply
 names Mapping Mapping.base Mapping.length Mapping.address Mapping.init Mapping.write
 src system/sys/api/Objects.swift
-keys memory map unmap page mapping shared vm
+keys pager paged resizable memory map unmap page mapping shared vm
 lang swift
 
 # SYNOPSIS
@@ -25,6 +25,13 @@ enum Memory {
   static func unmap(_ address: UInt64, length: UInt64) throws(Status)
   static func info(_ memory: borrowing Handle) throws(Status)
     -> (pages: UInt64, resizable: Bool, paged: Bool)
+  static func paged(pages: UInt64, max: UInt64,
+                    pager: borrowing Handle) throws(Status) -> Handle
+  static func resize(_ memory: borrowing Handle,
+                     pages: UInt64) throws(Status)
+  static func supply(_ memory: borrowing Handle, first: UInt64,
+                     from source: borrowing Handle,
+                     count: UInt64) throws(Status)
 }
 
 struct Mapping: ~Copyable {
@@ -48,6 +55,11 @@ The run comes from a pool set aside at boot, and `noMemory` is thrown when it ha
 `Memory.map` maps `length` bytes of it from `offset` anywhere in the program's domain with protection `prot` (`Prot.read`, `Prot.write`, `Prot.exec`) and returns the address (`vm_map`); `Memory.unmap` takes a mapping away (`vm_unmap`).
 `Memory.map(shared:)` maps a memory another program gave: `invalid` for one that is resizable or paged, whose pages that program could take away or never supply, or that is shorter than `length`. `Mapping(shared:)` does the same.
 `Memory.info` is its size in pages now, and whether it is resizable or paged (`cap_info`).
+
+`Memory.paged` makes one of `pages` pages that starts empty and that `resize` can take up to `max`; `pager` is an Endpoint, or a Badge of one, whose badge then names the memory (ath-mem(2)).
+A thread that touches a page that isn't there waits while the kernel calls the pager, with tag 2 and the thread, the page, 1 and whether it is a write as its words, and goes on at a reply of tag 0, by when the pager has given the page with `supply`; a program that touches a missing page of a memory it pages itself faults.
+`Memory.supply` copies `count` pages, at most 512, of `source` from its first into the memory from page `first`: a page already there stays as it is, and a page `source` has never had is zeros.
+`Memory.resize` sets a resizable memory's size; the pages past a smaller one go, from every mapping too, and are missing again if it grows back.
 
 A `Mapping` is a mapping that ends with its owner: `init` maps `length` bytes, rounded up to pages, readable and writable unless `writable` is false, and dropping it unmaps them.
 `write` stores bytes at an offset into it.

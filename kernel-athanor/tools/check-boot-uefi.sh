@@ -224,7 +224,7 @@ while in_time; do
     fi
     if [ -n "${ATHANOR_LINK_EXPECT:-}" ]; then
       while [ ! -f "$work/link.done" ] && in_time; do sleep 0.1; done
-      { [ "$(cat "$work/link.first" 2>/dev/null)" = 0 ] || [ -n "${ATHANOR_LINK_ENDS:-}" ]; } && grep -qF "$ATHANOR_LINK_EXPECT" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session over the console link did not run: $(cat "$work/link.err" 2>/dev/null | head -2) out: $(head -c 3000 "$work/link.out" 2>/dev/null)"; tr -d "\r" <"$log" | grep -E "^(cpu|athanor: (virtio-blk|nvme|taisced|fatfs|launcher|update)):" | tail -20; exit 1; }
+      { [ "$(cat "$work/link.first" 2>/dev/null)" = 0 ] || [ -n "${ATHANOR_LINK_ENDS:-}" ]; } && grep -qF "$ATHANOR_LINK_EXPECT" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session over the console link did not run: $(cat "$work/link.err" 2>/dev/null | head -2) out: $(head -c 3000 "$work/link.out" 2>/dev/null)"; tr -d "\r" <"$log" | grep -E "^(cpu|(virtio-blk|nvme|fs|fatfs|update|athanor: launcher)):" | tail -20; exit 1; }
       [ -z "${ATHANOR_LINK_ALSO:-}" ] || grep -qF "$ATHANOR_LINK_ALSO" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session's output lacks '$ATHANOR_LINK_ALSO': $(head -c 1500 "$work/link.out" | tr '\n' '|')"; exit 1; }
       [ -z "${ATHANOR_LINK_ALSO2:-}" ] || grep -qF "$ATHANOR_LINK_ALSO2" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session's output lacks '$ATHANOR_LINK_ALSO2': $(head -c 1500 "$work/link.out" | tr '\n' '|')"; exit 1; }
       if [ -n "${ATHANOR_LINK_INPUT:-}" ]; then
@@ -252,6 +252,8 @@ while in_time; do
   sleep 0.1
 done
 [ -f "$work/link.err" ] && { echo "link out: $(head -c 30000 "$work/link.out" 2>/dev/null | tr "\n" "|")"; echo "link err: $(head -c 30000 "$work/link.err" | tr "\n" "|")"; }
+# A check that failed is said first: its program ends without the line waited for, which alone reads as a boot that ran out of time.
+tr -d '\r' <"$log" | grep -aE '(^|: )FAILED: |checks? passed, [0-9]+ FAILED' | head -20 | sed 's/^/FAILED CHECK: /'
 echo "FAIL: not every pattern appeared in ${limit}s; missing (none listed: they came as the limit passed):"
 for p in "$@"; do
   case "$p" in

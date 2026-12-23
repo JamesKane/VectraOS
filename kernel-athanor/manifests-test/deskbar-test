@@ -8,4 +8,4 @@ grant windows capture
 grant windows manage
 use deskbar
 launcher
-mount /data taisced create
+mount /data fs/volume create

@@ -13,7 +13,7 @@ set(ATHANOR_NAMES_ENTRIES ${ATHANOR_NET_ENTRIES})
 list(FILTER ATHANOR_NAMES_ENTRIES EXCLUDE REGEX "nettest")
 list(APPEND ATHANOR_NAMES_ENTRIES bin/9gate=${_programs}/gate bin/t-tree=${_programs}/rctools
      lib/ndb/local=${_ndb}/local lib/ndb/common=${_ndb}/common lib/factotum/keys=${_services}/factotum/keys
-     etc/manifests/bootfsd.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/bootfsd etc/manifests/t-tree.manifest=${_manifests}/t-tree
+     etc/manifests/bootfs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/bootfs etc/manifests/t-tree.manifest=${_manifests}/t-tree
      etc/manifests/9gate.manifest=${_manifests}/9gate)
 set(_names_files ${_programs}/net ${_manifests}/net ${_programs}/gate ${_programs}/rctools ${_ndb}/local ${_ndb}/common ${_services}/factotum/keys
     ${_manifests}/t-tree ${_manifests}/9gate)

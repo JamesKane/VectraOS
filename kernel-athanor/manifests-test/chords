@@ -8,5 +8,5 @@ stack 128
 use windows
 grant windows manage
 grant windows shortcuts
-mount /data taisced create
+mount /data fs/volume create
 restart on-failure

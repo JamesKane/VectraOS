@@ -1,6 +1,6 @@
 page vx-update 1
 summary replace the installed system on a node by a build made here, over the cpu link
-src tools/vx/UpdateCommand.swift kernel-athanor/user/programs/update/Update.swift
+src tools/vx/UpdateCommand.swift system/update/Main.swift
 keys update upgrade installed system esp loader kernel bootfs cmdline cpu node reboot slot trial commit rollback way back
 host
 

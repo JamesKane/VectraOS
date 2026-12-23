@@ -11,8 +11,8 @@ grant windows manage
 grant windows shell
 use notices
 machine
-mount /data taisced create
+mount /data fs/volume create
 mount /mnt/plumb plumber
-mount /lib/fonts bootfsd/lib/fonts
-mount /lib/icons bootfsd/lib/icons optional
+mount /lib/fonts bootfs/lib/fonts
+mount /lib/icons bootfs/lib/icons optional
 restart on-failure

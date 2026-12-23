@@ -204,9 +204,9 @@ export per-client
 mount /dev/framebuffer devmgr/framebuffer
 mount /dev kbdfs
 mount /dev mouse after
-mount /lib/theme bootfsd/lib/theme
-mount /lib/fonts bootfsd/lib/fonts
-mount /data taisced create
+mount /lib/theme bootfs/lib/theme
+mount /lib/fonts bootfs/lib/fonts
+mount /data fs/volume create
 stack 128
 priority 8
 restart on-failure

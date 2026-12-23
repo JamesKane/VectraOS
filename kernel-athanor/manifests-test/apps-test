@@ -9,7 +9,7 @@ grant windows manage
 grant windows shell
 grant windows capture
 use notices
-mount /data taisced create
+mount /data fs/volume create
 mount /mnt/plumb plumber
 launcher
 mount /svc/deskbar deskbar
@@ -17,4 +17,4 @@ mount /svc/inspector inspector
 mount /svc/preferences preferences
 mount /svc/guide guide
 mount /svc/tracker tracker
-mount /lib/fonts bootfsd/lib/fonts
+mount /lib/fonts bootfs/lib/fonts

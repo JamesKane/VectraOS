@@ -2,5 +2,5 @@
 service spawn-test
 program spawn-test
 programs
-mount /bootfs bootfsd
+mount /bootfs bootfs
 until

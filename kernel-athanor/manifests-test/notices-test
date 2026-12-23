@@ -7,4 +7,4 @@ use windows
 grant windows manage
 use notices
 launcher
-mount /data taisced create
+mount /data fs/volume create

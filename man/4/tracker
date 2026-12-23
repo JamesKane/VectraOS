@@ -70,5 +70,4 @@ fs(4), taisce(4), query(6), codecs(2), settings(2), kit(2), sdk(2), radharc(4), 
 
 # BUGS
 
-Where the volume's service answers no live queries, as Athanor's `taisced` doesn't, a query's window opens and says the query failed; where it gives no capability to a file, the file chooser's Open and Save fail.
 Dragging an icon moves it within its spatial canvas, not yet between two folder windows.

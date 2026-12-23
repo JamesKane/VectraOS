@@ -14,9 +14,9 @@ keys crash record fault address pc sp syndrome kind launcher registers data volu
 
 A crash record is what the launcher (launcher(4)) writes down when a thread of a service faults and nothing handled it.
 The `crash` node holds the last 32, oldest first, apart by a blank line.
-Once the data volume answers (taisced(4)), each record is also a file of the volume, `/data/crash/BOOT-N`: the volume's boot count (its `boot-count`) and the fault's number in that boot.
+Once the data volume answers (fs(4)), each record is also a file of the volume, `/data/crash/BOOT-N`: the volume's boot count (its `boot-count`, one more each time the launcher finds the volume at a boot) and the fault's number in that boot.
 The launcher keeps the newest 32 files and removes older ones; a record made before the volume answered is written when it does.
-At start the launcher reads the records earlier boots left there, before it starts anything that mounts `/data`, and lists them first in `crash`, and says `crash records go to /data/crash, N from earlier boots`; it says `the first crash record of this boot is on /data` once one of this boot's is written.
+At start the launcher reads the records earlier boots left there, before it starts anything that mounts `/data`, and lists them first in `crash`, and says `boot B of the volume: crash records go to /data/crash, N from earlier boots`; it says `the first crash record of this boot is on /data` once one of this boot's is written.
 Each record is a text of lines:
 
 ```text
@@ -63,7 +63,7 @@ A fault in the kernel is not a crash record but a panic (panic(7)), whose last l
 
 # SEE ALSO
 
-launcher(4), panic(7), ath-debug(2), taisced(4)
+launcher(4), panic(7), ath-debug(2), fs(4)
 
 # BUGS
 

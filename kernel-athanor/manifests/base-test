@@ -4,10 +4,10 @@ program rc
 arg /bootfs/etc/rc/base-test
 until
 programs
-mount /data taisced create
+mount /data fs/volume create
 launcher
-mount /bootfs bootfsd
-mount /bin bootfsd/bin
+mount /bootfs bootfs
+mount /bin bootfs/bin
 # Two trees with a status each, beside the launcher's, for a glob over mounts.
-mount /svc/alpha bootfsd/etc/test/alpha
-mount /svc/beta bootfsd/etc/test/beta
+mount /svc/alpha bootfs/etc/test/alpha
+mount /svc/beta bootfs/etc/test/beta

@@ -13,9 +13,9 @@ grant windows lock
 grant windows chooser
 grant windows layout
 grant windows shortcuts
-mount /data taisced create
+mount /data fs/volume create
 mount /mnt/console console
 mount /mnt/flaky flaky
 launcher
-mount /bootfs bootfsd
-mount /lib/fonts bootfsd/lib/fonts
+mount /bootfs bootfs
+mount /lib/fonts bootfs/lib/fonts

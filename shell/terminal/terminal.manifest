@@ -11,13 +11,13 @@ programs
 export
 use windows
 use env
-mount /bin bootfsd/bin
-mount /lib bootfsd/lib
+mount /bin bootfs/bin
+mount /lib bootfs/lib
 mount /dev kbdfs
 mount /dev mouse after
 mount /dev devmgr/dev after
 mount /mnt/plumb plumber
 mount /dev/kprint console/kprint
-mount /data taisced create
+mount /data fs/volume create
 restart on-failure
 icon terminal.icon

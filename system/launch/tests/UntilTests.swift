@@ -93,7 +93,9 @@ let absent = ProgramEntry { _ in Process.exit(code: 3) }
   try l.start(files)
   #expect(waitFor(l, "a exited 3 restarts 0"))
   #expect(waitFor(l, "b running restarts 0"))
-  #expect(eventually { lines.withLock { $0.contains("a ended before it answered") } })
+  // Its end is seen first, or its closed export: the log says whichever it was.
+  let said = ["a ended before it answered", "a a.m:1: service 'a' didn't answer on its export"]
+  #expect(eventually { lines.withLock { $0.contains { said.contains($0) } } }, "\(lines.withLock { $0 })")
 }
 
 /// One whose policy restarts it is, up to the storm's limit.
