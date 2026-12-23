@@ -152,6 +152,7 @@ public final class SerialDevice: GPUDevice, @unchecked Sendable {
   public func exportHandle(_ memory: GPUMemory) -> UInt64? { gate.run { inner.exportHandle(memory) } }
   public func exportHandle(_ image: GPUImage) -> UInt64? { gate.run { inner.exportHandle(image) } }
   public func exportWindowHandle(_ image: GPUImage) -> (handle: UInt64, rowBytes: Int)? { gate.run { inner.exportWindowHandle(image) } }
+  public func venusFrameCopy(bytes: Int) -> (any VenusFrameCopy)? { gate.run { inner.venusFrameCopy(bytes: bytes) } }
   public func timelineHandle() -> UInt64? { gate.run { inner.timelineHandle() } }
 
   public func importHandle(_ vmo: UInt64, intent: MemoryIntent, bytes: Int) throws(GPUError) -> GPUMemory {

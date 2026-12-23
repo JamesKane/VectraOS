@@ -99,6 +99,17 @@ public final class AttachedMemory {
     return try? r.attached.memory.duplicate(.grant | .inspect | .mapRead | .mapWrite)
   }
 
+  /// Pages the device reaches one by one, each at an address of its own (`AttachedMemory.addresses`), zeroed and as coherent as this
+  /// provider's: for a device with page tables of its own. They are the caller's, given back when it lets go.
+  public func attach(pages: UInt64) throws(Status) -> AttachedMemory {
+    try AttachedMemory(coherent ? try Memory.create(pages: pages) : try Memory.uncached(pages: pages, stream: bti), pages: pages, stream: bti)
+  }
+
+  /// Another program's Memory, the same way, as `AttachedMemory.init` takes it.
+  public func attach(_ memory: consuming Handle, pages: UInt64) throws(Status) -> AttachedMemory {
+    try AttachedMemory(memory, pages: pages, stream: bti)
+  }
+
   /// Gives back the allocation at device address `bus` (what `allocate`
   /// returned): detached, unmapped and its memory freed. The caller has
   /// stopped the device using it. Nothing happens for an address that isn't

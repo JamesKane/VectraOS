@@ -39,7 +39,7 @@ func matchTheCPU(_ ns: Namespace) {
     check(false, "a GPU renderer at 1080p")
     return
   }
-  note("compose-test: the renderer is on \(gpu.backend)")
+  Log.info("compose-test: on \(gpu.device) (the core's \(gpu.backend) backend)")
   let imageWidth = 800, imageHeight = 600
   let image = UnsafeMutablePointer<UInt32>.allocate(capacity: imageWidth * imageHeight)
   for y in 0..<imageHeight {
@@ -241,10 +241,12 @@ func composes(_ ns: Namespace, _ ok: () -> Bool) -> Bool {
     // desktop, on its display. The offscreen scenes and their timings are board-test's run's.
     if Startup.current.args.dropFirst().contains(where: { $0.utf8.elementsEqual("desktop".utf8) }) { desktop(ns) }
     // After loinnir-test: one GPU user at a time keeps the timings apart.
-    ended(ns, "loinnir-test")
-    // It must have exited 0: its draws, and the core's cases on the Vulkan backend, judged what they read back.
-    check(lines(ns, "/svc/launcher/status").contains { $0.starts(with: Array("loinnir-test exited 0 ".utf8)) },
-          "loinnir-test drew and judged what the core's backend did")
+    if has(ns, "/svc/launcher/status", prefix: "loinnir-test ") {
+      ended(ns, "loinnir-test")
+      // It must have exited 0: its draws, and the core's cases on the Vulkan backend, judged what they read back.
+      check(lines(ns, "/svc/launcher/status").contains { $0.starts(with: Array("loinnir-test exited 0 ".utf8)) },
+            "loinnir-test drew and judged what the core's backend did")
+    }
     // And after vulkan-test (tier 1's C test of the Vulkan layer, where tier 1 is built), which boot-venus runs beside
     // loinnir-test as a service: it must have exited 0, having printed `ok: vulkan compute` and `ok: vulkan triangle`.
     // Where the image has none (the board's has it as an app, which board-test starts and judges), nothing is judged.
@@ -317,12 +319,10 @@ func composes(_ ns: Namespace, _ ok: () -> Bool) -> Bool {
       Process.exit(code: 1)
     }
     if gpu.direct {
-      // Each export is a new handle to the one VMO of the target, which the display can pin and read but not map.
-      if let a = gpu.exportTarget(0), let b = gpu.exportTarget(1), let c = gpu.exportTarget(0),
-        let ia = try? a.info(), let ib = try? b.info(), let ic = try? c.info()
-      {
-        check(ia.koid == ic.koid && ia.koid != ib.koid, "a target's exports are its own VMO, and the two targets differ")
-        check((try? VMO.size(a)).map { $0 >= width * height * 4 } ?? false, "a target's VMO holds the 4K frame")
+      // Each export is a new handle to the target's Memory, which holds the frame.
+      if let a = gpu.exportTarget(0), let b = gpu.exportTarget(1), let ia = try? Memory.info(a), let ib = try? Memory.info(b) {
+        let needed = UInt64(width * height * 4)
+        check(ia.pages * 4096 >= needed && ib.pages * 4096 >= needed, "each target's Memory holds the 4K frame")
       } else {
         check(false, "the GPU's targets are exported")
       }

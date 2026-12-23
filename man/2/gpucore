@@ -9,7 +9,7 @@ names DeviceLimits.formats ImageDimension ImageSubresourceLayers ImageSubresourc
 names CompareOp StencilOp StencilFaceState DepthStencilState CullMode FrontFace PolygonMode RasterizationState MultisampleState
 names BlendingFactor BlendOp ColorMask ColorBlendAttachment LogicOp BlendConstants DynamicStates StencilFaces PipelineTargets
 names SpecializationConstant AspectLoad DepthStencilAttachment RenderArea Offset3D Extent3D ImageCopyRegion ImageBlitRegion
-names BufferImageRegion ClearColor ClearAttachment ClearRect ImageDescriptor.check SamplerDescriptor.check PresentImage GPUDevice.makePresentImage
+names BufferImageRegion ClearColor ClearAttachment ClearRect ImageDescriptor.check SamplerDescriptor.check PresentImage PresentImage.copyForVenus VenusFrameCopy GPUDevice.makePresentImage
 names ComponentSwizzle ComponentMapping CustomBorderColor BufferView TexelBufferUse BufferView.check
 names GraphicsPipelineDescriptor.check ImageView.check Viewport SparseFlags SparseProperties SparseMemoryRequirements
 names SparseImageFormatProperties SparseImageRequirements SparseBufferBind SparseImageOpaqueBind SparseImageBind SparseBindings
@@ -69,6 +69,7 @@ protocol GPUDevice: AnyObject {
   func exportHandle(_ memory: GPUMemory) -> UInt64?
   func exportHandle(_ image: GPUImage) -> UInt64?
   func exportWindowHandle(_ image: GPUImage) -> (handle: UInt64, rowBytes: Int)?
+  func venusFrameCopy(bytes: Int) -> (any VenusFrameCopy)?
   func timelineHandle() -> UInt64?
   func makeSparseBuffer(bytes: Int,
     flags: SparseFlags) throws(GPUError) -> GPUMemory
@@ -201,7 +202,8 @@ The format is a four-byte colour format; Radharc reads blue first, so `bgra8` an
 There are two ways to the VMO, and the device says which it takes.
 Where it presents direct (`DeviceFeatures.presentDirect`, the Mali backend), the image is `scanout` and `isDirect`, its own pages are the window's (`exportWindowHandle(_:)`: a VMO the window maps, reads and may import, and its row stride as the device laid it out), and presenting it adds nothing; a frame the device can't share so is `.unsupported`, never staged.
 Otherwise `recordPresent(into:)` adds the GPU's copy of the image (made a copy source) into host-visible memory (`staging`, `width * height * 4` bytes, rows of `width` pixels as a copy into memory writes them) that the device exports, and the window is given that: the way of a device whose images are in a tiling of its own.
-The call throws `.unsupported` if the device exports neither.
+Under Venus the device exports neither: the frame is staged, the window is given a Memory of its own (`venusFrameCopy(bytes:)`, a `VenusFrameCopy`, nil on every other device), and the program calls the `PresentImage`'s `copyForVenus()` once the GPU is done with the frame and before it presents, which has the CPU copy it there; anywhere else that call does nothing and answers false.
+The call throws `.unsupported` if the device has none of these.
 The window shows a frame once the timeline reaches the value of the work on it: where the device has `timelineHandle()`, that counter is each window image's acquire counter and a present names the value, so nothing waits on the CPU; elsewhere the program waits for the value before it presents.
 `destroy(_ frame:)` gives the image and its staging memory back.
 

@@ -570,6 +570,7 @@ func presentImage(_ q: QueueObject, _ s: SwapchainObject, index: Int, wait: UInt
       drawn = try d.submitNext { (signal) throws(GPUError) in try d.gpu.graphicsQueue.submit(list, wait: wait, signal: signal) }
     }
     if !timeline && drawn > 0 { try d.gpu.wait(drawn) }
+    frame.copyForVenus()
     // MAILBOX: the last present drawn before this one reaches Radharc, so it replaces the one before it at once.
     if s.mailbox && s.lastDrawn > 0 { try d.gpu.wait(s.lastDrawn) }
   } catch { return vkResult(error) }

@@ -27,26 +27,15 @@ import CroiMMIO
 import DriverHost
 import Sys
 
-/// A client's buffer: a VMO made write-combining and pinned, a page to an
-/// address.
+/// A client's buffer: a Memory the GPU reaches page by page, a page to an address.
 final class ClientBuffer {
-  let vmo: Handle
-  /// One for each pin: the kernel takes at most `pinMost` bytes in one.
-  let pmts: [UInt32]
-  let pages: [UInt64]
+  let attached: AttachedMemory
   let size: Int
+  var pages: [UInt64] { attached.addresses }
 
-  static var pinMost: Int { 32768 * 4096 }
-
-  init(vmo: consuming Handle, pmts: [UInt32], pages: [UInt64], size: Int) {
-    self.vmo = vmo
-    self.pmts = pmts
-    self.pages = pages
+  init(_ attached: AttachedMemory, size: Int) {
+    self.attached = attached
     self.size = size
-  }
-
-  deinit {
-    for pmt in pmts { try? DMA.unpin(pmt: pmt) }
   }
 }
 
@@ -378,24 +367,6 @@ final class MaliCore: @unchecked Sendable {
 
   // MARK: Buffers
 
-  /// Pins the whole VMO, `ClientBuffer.pinMost` at a time, or nothing.
-  func pinAll(_ vmo: borrowing Handle, size: Int) -> (pmts: [UInt32], pages: [UInt64])? {
-    var pmts: [UInt32] = []
-    var pages: [UInt64] = []
-    var at = 0
-    while at < size {
-      let n = min(ClientBuffer.pinMost, size - at)
-      guard let pinned = try? memory.pin(vmo, offset: at, size: n) else {
-        for pmt in pmts { try? DMA.unpin(pmt: pmt) }
-        return nil
-      }
-      pmts.append(pinned.pmt)
-      pages.append(contentsOf: pinned.addresses)
-      at += n
-    }
-    return (pmts, pages)
-  }
-
   func keep(_ b: ClientBuffer) -> Int {
     for i in 0..<buffers.count where buffers[i] == nil {
       buffers[i] = b
@@ -407,23 +378,17 @@ final class MaliCore: @unchecked Sendable {
 
   func allocateBuffer(size: UInt64, cpuCached: Bool) -> Int? {
     guard size > 0, size <= 1 << 32 else { return nil }
+    // Never cached, whatever was asked: no program can clean the CPUs' caches, and the GPU doesn't see them.
     let bytes = (Int(size) + 4095) & ~4095
-    guard let vmo = try? VMO.create(size: bytes) else { return nil }
-    // Before it is pinned or mapped: the kernel cleans its cached lines (write-combining). A buffer the CPU keeps
-    // caching is cleaned by the kernel as it is pinned (bti(2)), and its client cleans and drops what it writes later
-    // (CSFContext.createBuffer).
-    if !cpuCached {
-      guard (try? VMO.setCachePolicy(vmo, .writeCombining)) != nil else { return nil }
-    }
-    guard let pinned = pinAll(vmo, size: bytes) else { return nil }
-    return keep(ClientBuffer(vmo: vmo, pmts: pinned.pmts, pages: pinned.pages, size: bytes))
+    guard let attached = try? memory.attach(pages: UInt64(bytes / 4096)) else { return nil }
+    return keep(ClientBuffer(attached, size: bytes))
   }
 
-  /// A client's VMO, pinned as a buffer: its pages as they are (the CPU mappings and their cache policy are the VMO's owner's;
-  /// the GPU maps them as the bind says). `size` bytes, a multiple of the GPU page.
+  /// A client's Memory as a buffer, `size` bytes, a multiple of the GPU page: another context's buffer, which nothing caches
+  /// (mali(3), BUGS, for one that something does).
   func importBuffer(vmo: consuming Handle, size: UInt64) -> Int? {
-    guard size > 0, size <= 1 << 32, size & 4095 == 0, let pinned = pinAll(vmo, size: Int(size)) else { return nil }
-    return keep(ClientBuffer(vmo: vmo, pmts: pinned.pmts, pages: pinned.pages, size: Int(size)))
+    guard size > 0, size <= 1 << 32, size & 4095 == 0, let attached = try? memory.attach(vmo, pages: size / 4096) else { return nil }
+    return keep(ClientBuffer(attached, size: Int(size)))
   }
 
   func freeBuffer(_ key: Int) {
@@ -437,16 +402,17 @@ final class MaliCore: @unchecked Sendable {
   /// mapped for the store and unmapped (the buffer is write-combining, so a barrier makes it visible).
   func storeBuffer(_ key: Int, offset: UInt64, value: UInt64) {
     guard key >= 1, key <= buffers.count, let b = buffers[key - 1], offset & 7 == 0, offset < UInt64(b.size),
-      let m = try? VMO.map(b.vmo, offset: Int(offset & ~4095), length: 4096)
+      let at = try? Memory.map(b.attached.memory, offset: offset & ~4095, length: 4096, Prot.read | Prot.write)
     else { return }
-    m.store(value, at: Int(offset & 4095))
+    croi_mmio_write64(at + (offset & 4095), value)
     window.barrier()
+    try? Memory.unmap(at, length: 4096)
   }
 
   /// A VMO over the buffer for its client to map.
   func bufferVMO(_ key: Int) -> Handle? {
     guard key >= 1, key <= buffers.count, let b = buffers[key - 1] else { return nil }
-    return try? b.vmo.duplicate()
+    return try? b.attached.memory.duplicate(.grant | .inspect | .mapRead | .mapWrite)
   }
 
   func map(vm: Int, buffer: Int, offset: UInt64, size: UInt64, va: UInt64, flags: CSFMapFlags) -> Bool {

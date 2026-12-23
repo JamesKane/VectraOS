@@ -225,6 +225,8 @@ public final class EGLSurfaceObject: DefaultFramebuffer {
   /// Swaps the compositor didn't take (interval 0).
   var framesDropped = 0
   var framesShown = 0
+  /// Frames the CPU copied for the window (under Venus alone).
+  var framesCopied = 0
 
   init(display: EGLDisplayObject, config: EGLConfigInfo, width: Int32, height: Int32) {
     self.display = display
@@ -319,6 +321,7 @@ public final class EGLSurfaceObject: DefaultFramebuffer {
     f.recordPresent(into: &frame.list)
     let drawn = try frame.submit()
     if !timeline && drawn > device.completed { try device.wait(drawn) }
+    if f.copyForVenus() { framesCopied += 1 }
     let outcome = w.present(windowImages[current], drawnAt: timeline ? drawn : nil, wait: swapInterval > 0)
     switch outcome {
     case .shown: framesShown += 1

@@ -13,6 +13,9 @@
 //    frame is copied by the GPU, in the list that presents it, into host-visible memory the device exports
 //    (`exportHandle(memory)`), in rows of `width` pixels as the core's copy into memory writes them, and the window's image
 //    is that memory. The copy is the GPU's; the CPU touches no pixel.
+// Under Venus neither can be shared: the memory is the virtual card's, given as a window onto it that ends with the memory. There,
+// and only there (`GPUDevice.venusFrameCopy`, which the Vulkan backend on the device alone has), the CPU copies each staged frame
+// into a Memory of its own that the window is given (`copyForVenus`). A device that presents direct never comes to it.
 // Either way the window is told the row stride (`stridePixels`, the SDK's `addImage`'s `stride`), and reads rows that far apart.
 //
 // The window's image is drawn once the timeline reaches the value of the work on it. Where the device gives a counter that
@@ -33,7 +36,11 @@ public final class PresentImage {
   /// A handle the device made while finding out whether it could export the image, kept for the first `exportHandle`.
   var first: UInt64?
 
-  init(image: GPUImage, staging: GPUMemory?, first: UInt64?, stridePixels: Int32) {
+  /// The Memory the CPU copies the frame into for the window, under Venus; nil on every other device.
+  let venus: (any VenusFrameCopy)?
+
+  init(image: GPUImage, staging: GPUMemory?, first: UInt64?, stridePixels: Int32, venus: (any VenusFrameCopy)? = nil) {
+    self.venus = venus
     self.image = image
     self.staging = staging
     self.first = first
@@ -54,6 +61,7 @@ public final class PresentImage {
       first = nil
       return f
     }
+    if let venus { return venus.handle() }
     if let staging { return device.exportHandle(staging) }
     return device.exportWindowHandle(image)?.handle
   }
@@ -62,6 +70,23 @@ public final class PresentImage {
   public func recordPresent(into list: inout GPUCommandList) {
     if let staging { list.copy(image, to: staging) }
   }
+
+  /// Venus's last step before a present: the frame, which the GPU is done with (the caller has waited), copied by the CPU into the
+  /// window's Memory. Whether it copied: false on every other device, where it does nothing.
+  @discardableResult
+  public func copyForVenus() -> Bool {
+    guard let venus, let staging, let from = unsafe staging.pointer else { return false }
+    unsafe venus.copy(from: from)
+    return true
+  }
+}
+
+/// A Memory a window is given, which the CPU copies a frame of Venus's into (`GPUDevice.venusFrameCopy`).
+public protocol VenusFrameCopy: AnyObject, Sendable {
+  /// A new handle to the Memory, to hand over.
+  func handle() -> UInt64?
+  /// The frame's bytes, all the Memory was made for.
+  func copy(from frame: UnsafeRawPointer)
 }
 
 extension GPUDevice {
@@ -91,6 +116,9 @@ extension GPUDevice {
       throw error
     }
     guard let handle = exportHandle(memory) else {
+      if let venus = venusFrameCopy(bytes: Int(width) * Int(height) * 4) {
+        return PresentImage(image: image, staging: memory, first: nil, stridePixels: width, venus: venus)
+      }
       free(memory)
       destroy(image)
       throw .unsupported("sharing a frame with a window: the device exports neither its images nor its memory")

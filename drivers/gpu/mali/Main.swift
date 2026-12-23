@@ -25,8 +25,7 @@
 // `gpu` (ServiceIPC.swift). The JOB, MMU and GPU interrupts (devmgr grants all
 // three of the device's, by index) are unmasked and each served on a thread
 // of its own, which pumps the scheduler; a line that can't be had is replaced
-// by a poll, said in status. The MCU is halted before the supply ends
-// (HostShutdown).
+// by a poll, said in status.
 
 import DriverHost
 import GPUDevice
@@ -118,31 +117,18 @@ import Sys
       var server: CSFServer<MaliDevice>?
       if let core {
         var service = CSFService(backend: MaliDevice(core: core))
-        // A context asks for low and medium; high and realtime are for one that shows the right (D198): a handle to a
-        // system resource of the GPU priority range, which the launcher made for the one program whose manifest says
-        // `gpupriority`. The kernel says what a handle is; no name or claim of the client's counts.
+        // A context asks for low and medium. High and realtime are for one that shows a right to them, a handle whose kind the
+        // kernel vouches for; this system has no such handle, so nobody is given them.
         service.allowedPriorities = 0b0011
         service.privilegedPriorities = 0b1100
         let made = CSFServer(service: service, dispatcher: dispatcher, bufferVMO: { core.bufferVMO($0) },
                               importVMO: { (vmo: consuming Handle, size: UInt64) in core.importBuffer(vmo: vmo, size: size) },
-                              holdsPriorityRight: { (right: borrowing Handle) in
-                                guard let info = try? Sys.Resource.info(right) else { return false }
-                                return PriorityRight.holds(kind: info.kind, base: info.base, size: info.size,
-                                                           systemKind: ResourceKind.system.rawValue, gpuBase: SystemResource.gpuPriority)
-                              })
+                              holdsPriorityRight: { _ in false })
         server = made
         tree.service("gpu") { (channel: consuming Handle) throws(Status) in
           try dispatcher.add(GPUDeviceIPC.DeviceServer(channel: channel, impl: made.deviceSession))
         }
         serveInterrupts(core, made, resources: &resources)
-        HostShutdown.shared.add("halt the MCU") {
-          let stop = core.haltBeforePowerCut(timeout: 300_000_000)
-          if stop.clean {
-            Log.debug("mali: supply ending: " + stop.line)
-          } else {
-            Log.warning("mali: supply ending: " + stop.line)
-          }
-        }
       }
       let served = server
       tree.text("status", read: {
@@ -187,7 +173,7 @@ func serveInterrupts(_ core: MaliCore, _ server: CSFServer<MaliDevice>, resource
   var gpuMissing = ""
   for (index, name) in [(0, "JOB"), (1, "MMU"), (2, "GPU")] {
     do throws(Status) {
-      let irq = try resources.interrupt(index: index)
+      let irq = try resources.interrupt(at: index)
       threads.append((name, try InterruptThread(irq, lossy: false, next: next, serve: { _, ack in
         server.pump()
         ack()
@@ -249,8 +235,8 @@ func hexText(_ v: UInt32) -> String {
 
 /// The firmware's image, as devmgr gave it, or no bytes.
 func readFirmware() -> [UInt8] {
-  guard let ns = try? Namespace(Startup.current), let m = try? ns.memory(FirmwareImage.path, executable: false), m.size >= 4,
-    let mapping = try? VMO.map(m.vmo, length: Int(m.size), writable: false)
-  else { return [] }
-  return mapping.read(at: 0, count: Int(m.size))
+  guard let ns = try? Namespace(Startup.current), var f = try? ns.open(FirmwareImage.path), let bytes = try? f.readAll() else {
+    return []
+  }
+  return bytes
 }

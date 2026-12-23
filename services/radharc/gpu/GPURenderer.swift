@@ -71,6 +71,8 @@ public final class GPURenderer {
   public private(set) var failure: String?
   /// The driver under it: "vulkan" (Venus, or a host's) or "mali".
   public var backend: String { gpu.gpu.backend }
+  /// The GPU's name, as its driver gives it.
+  public var device: String { gpu.gpu.name }
 
   static let quadBytes = 48, headerBytes = 16
   /// The font atlas: printable ASCII, 8x16 each, in a row.

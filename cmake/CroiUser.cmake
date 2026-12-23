@@ -679,7 +679,7 @@ function(croi_user_sys)
   croi_user_module(VenusDriver RECURSE SWIFT graphics/venus/driver)
   croi_user_module(VulkanDriversNative SWIFT graphics/vulkan/drivers/native graphics/vulkan/drivers/venus)
   croi_user_module(GPUCore SWIFT graphics/core)
-  croi_user_module(GPUCoreVulkan SWIFT graphics/core/vulkan)
+  croi_user_module(GPUCoreVulkan SWIFT graphics/core/vulkan graphics/core/vulkan/native)
   croi_user_module(GPUCoreMali SWIFT graphics/core/mali/lib graphics/core/mali/native graphics/mali/lib graphics/compiler/spirv graphics/compiler/ir
                    graphics/compiler/passes graphics/compiler/valhall graphics/compiler/valhall/backend/lib)
   croi_user_module(Loinnir SWIFT graphics/loinnir/lib graphics/loinnir/native)

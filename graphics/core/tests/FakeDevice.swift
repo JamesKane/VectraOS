@@ -298,6 +298,12 @@ final class FakeDevice: GPUDevice {
                             size: bytes, intent: intent)
   }
 
+  /// Whether memory can be given to a window, and Venus's Memory for the CPU's copy where a test sets one.
+  var exports = true
+  var venus: ((Int) -> (any VenusFrameCopy)?)?
+  func exportHandle(_ memory: GPUMemory) -> UInt64? { exports ? memory.handle : nil }
+  func venusFrameCopy(bytes: Int) -> (any VenusFrameCopy)? { venus?(bytes) }
+
   func free(_ memory: GPUMemory) { release(memory.handle) }
 
   func makeSparseBuffer(bytes: Int, flags: SparseFlags) throws(GPUError) -> GPUMemory {

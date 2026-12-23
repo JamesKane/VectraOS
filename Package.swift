@@ -543,7 +543,7 @@ let text: [Target] = [
           swiftSettings: tier0),
   .testTarget(name: "GPUCoreTests", dependencies: ["GPUCore"], path: "graphics/core/tests"),
   // The core over Vulkan (D174 section 5): Loinnir's Vulkan code behind the core, the backend Venus is reached through.
-  .target(name: "GPUCoreVulkan", dependencies: ["GPUCore", "Vulkan"], path: "graphics/core/vulkan", swiftSettings: tier0),
+  .target(name: "GPUCoreVulkan", dependencies: ["GPUCore", "Vulkan"], path: "graphics/core/vulkan", exclude: ["native"], swiftSettings: tier0),
   // Loinnir: the SDK's GPU library, on the core.
   .target(name: "Loinnir", dependencies: ["GPUCore", "GPUCoreVulkan", "Vulkan"], path: "graphics/loinnir", sources: ["lib", "hosted"],
           swiftSettings: tier0),

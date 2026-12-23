@@ -14,3 +14,44 @@ list(FILTER ATHANOR_VENUS_ENTRIES EXCLUDE REGEX "^etc/manifests/|^lib/(fonts|the
 list(APPEND ATHANOR_VENUS_ENTRIES ${_device_manifests} bin/loinnir-test=${_programs}/loinnir-test
      etc/manifests/loinnir-test.manifest=${_manifests}/loinnir-test)
 athanor_variant(venus ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_VENUS_ENTRIES}" ${_programs}/loinnir-test ${_manifests}/loinnir-test)
+
+# Radharc's GPU renderer (radharc(4)) in an image of its own: Radharc composing on the GPU with a window of Loinnir's on it, then scenes in each
+# shipped theme composed offscreen and compared with the CPU renderer's; UIGPU's display lists too. `check-venus.sh ... compose-test` runs it.
+croi_user_program(${_programs}/radharc-gpu PIE SYS IPC MODULES VulkanDriversNative SWIFT ${_radharc}/Main.swift ${_radharc}/Desk.swift
+  ${_radharc}/Display.swift ${_radharc}/Capture.swift ${_radharc}/linked/GPURenderer.swift
+  INCLUDES ${_repo}/graphics/vulkan/c/include ${_repo}/graphics/venus/c/include)
+croi_user_program(${_programs}/compose-test PIE SYS IPC UNMARKED MODULES VulkanDriversNative SWIFT ${_repo}/services/radharc/tests/gpu/Main.swift
+  ${_repo}/services/radharc/tests/gpu/LoinnirPresent.swift ${_repo}/services/radharc/tests/gpu/ImportedWindow.swift
+  ${_repo}/ui/gpu/tests/native/UIGPUCheck.swift ${_repo}/user/test/native/Check.swift ${_repo}/user/test/report/Report.swift
+  INCLUDES ${_repo}/graphics/vulkan/c/include ${_repo}/graphics/venus/c/include)
+set(ATHANOR_COMPOSE_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
+list(FILTER ATHANOR_COMPOSE_ENTRIES EXCLUDE REGEX "^(etc/manifests/|bin/radharc=)")
+list(APPEND ATHANOR_COMPOSE_ENTRIES ${_device_manifests} bin/radharc=${_programs}/radharc-gpu
+     etc/manifests/radharc.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/radharc bin/compose-test=${_programs}/compose-test
+     etc/manifests/compose-test.manifest=${_manifests}/compose-test)
+athanor_variant(compose ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_COMPOSE_ENTRIES}" ${_programs}/compose-test ${_programs}/radharc-gpu ${_manifests}/compose-test)
+
+# The gpuprobe variant, for the Sky1's board: the reboot image with the Mali GPU's driver (mali(3)) and no firmware for it, so devmgr powers the GPU
+# up, the driver reads what it is and stops there, and the machine reboots (user/test/swift/GPUProbe.swift). No other image has the driver.
+if(CROI_ARCH STREQUAL "arm64")
+  file(GLOB _mali CONFIGURE_DEPENDS ${_repo}/drivers/gpu/mali/*.swift ${_repo}/drivers/gpu/mali/lib/*.swift)
+  list(FILTER _mali EXCLUDE REGEX "/ModelFirmware[.]swift$")
+  croi_user_program(${_programs}/mali PIE SYS IPC SWIFT ${_mali} ${_repo}/lib/pagetables/PageTables/PageTableFormat.swift
+    ${_repo}/lib/pagetables/PageTables/PageTableBuilder.swift ${_repo}/lib/pagetables/PageTables/GPUPageTable.swift)
+  croi_user_program(${_programs}/gpuprobe PIE SYS IPC SWIFT ${_repo}/user/test/swift/GPUProbe.swift)
+  set(_mali_index ${CMAKE_BINARY_DIR}/athanor-drivers-mali)
+  add_custom_command(OUTPUT ${_mali_index}
+    COMMAND ${CMAKE_COMMAND} -E cat ${_drivers_index} ${_repo}/drivers/gpu/mali/driver.manifest > ${_mali_index}
+    DEPENDS ${_drivers_index} ${_repo}/drivers/gpu/mali/driver.manifest)
+  set(_gpuprobe_entries ${ATHANOR_REBOOT_ENTRIES})
+  list(FILTER _gpuprobe_entries EXCLUDE REGEX "^etc/(drivers|manifests/base-test[.]manifest)=")
+  list(APPEND _gpuprobe_entries etc/drivers=${_mali_index} bin/mali=${_programs}/mali bin/gpuprobe=${_programs}/gpuprobe
+       etc/manifests/base-test.manifest=${_manifests}/gpuprobe)
+  athanor_variant(gpuprobe ${ATHANOR_KERNEL_IMAGE} "${_gpuprobe_entries}" ${_mali_index} ${_programs}/mali ${_programs}/gpuprobe ${_programs}/net
+                  ${_programs}/nettest ${_manifests}/gpuprobe)
+  if(ATHANOR_QEMU)
+    add_test(NAME athanor-uefi-boot-gpuprobe
+             COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_GPUPROBE_ESP} ${CROI_EDK2_DIR} 4 "^gpuprobe: no Mali GPU$")
+    set_tests_properties(athanor-uefi-boot-gpuprobe PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=120")
+  endif()
+endif()
