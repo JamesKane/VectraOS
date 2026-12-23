@@ -30,7 +30,7 @@ if(ATHANOR_QEMU)
   add_test(NAME athanor-uefi-boot-compose
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_COMPOSE_ESP} ${CROI_EDK2_DIR} 4
                    "^radharc: composing on the CPU: no GPU that renders \\(.+\\)$" "^compose-test: radharc with the second eight: mappings [0-9]+ windows [0-9]+ images 1[6-9]$"
-                   "^compose-test: no GPU that renders: nothing more judged$")
+                   "^compose-test: a CPU's image goes to Radharc to be read only$" "^compose-test: no GPU that renders: nothing more judged$")
   set_tests_properties(athanor-uefi-boot-compose PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=180;ATHANOR_GPU=2d")
 endif()
 
@@ -89,13 +89,38 @@ if(CROI_ARCH STREQUAL "arm64")
        etc/manifests/base-test.manifest=${_manifests}/gpuapp-loinnir etc/manifests/loinnir-test.manifest=${_manifests}/loinnir-test-board ${_blob_entry})
   athanor_variant(gpuloinnir ${ATHANOR_KERNEL_IMAGE} "${_gpuloinnir_entries}" ${_mali_index} ${_programs}/mali ${_programs}/gpuapp ${_programs}/loinnir-test
                   ${_manifests}/gpuapp-loinnir ${_manifests}/loinnir-test-board ${_blob})
-  # The gpucompose variant: the compose image's desktop with the Mali and its firmware, Radharc composing on it onto the board's framebuffer.
+  # The gpucompose variant: the compose image's desktop with the Mali and its firmware, Radharc composing on it, and Deskbar, a terminal and the
+  # notices. After compose-test, gpuwindow (user/test/swift/GPUWindow.swift) keeps a window of Loinnir's on it for three minutes, to be used.
+  croi_user_program(${_programs}/gpuwindow PIE SYS IPC UNMARKED MODULES VulkanDriversNative SWIFT ${_repo}/user/test/swift/GPUWindow.swift
+    ${_repo}/graphics/loinnir/tests/native/generated/LoinnirShaders.swift
+    INCLUDES ${_repo}/graphics/vulkan/c/include ${_repo}/graphics/venus/c/include)
   set(_gpucompose_entries ${ATHANOR_COMPOSE_ENTRIES})
   list(FILTER _gpucompose_entries EXCLUDE REGEX "^etc/(drivers|manifests/compose-test[.]manifest)=")
-  list(APPEND _gpucompose_entries etc/drivers=${_mali_index} bin/mali=${_programs}/mali bin/gpuapp=${_programs}/gpuapp
-       etc/manifests/base-test.manifest=${_manifests}/gpuapp-compose etc/manifests/compose-test.manifest=${_manifests}/compose-test-board ${_blob_entry})
-  athanor_variant(gpucompose ${ATHANOR_KERNEL_IMAGE} "${_gpucompose_entries}" ${_mali_index} ${_programs}/mali ${_programs}/gpuapp ${_programs}/compose-test
-                  ${_manifests}/gpuapp-compose ${_manifests}/compose-test-board ${_blob})
+  file(GLOB _icons CONFIGURE_DEPENDS ${_repo}/ui/icons/files/*.icon)
+  foreach(_icon ${_icons})
+    get_filename_component(_name ${_icon} NAME)
+    list(APPEND _gpucompose_entries lib/icons/${_name}=${_icon})
+  endforeach()
+  list(APPEND _gpucompose_entries bin/mali=${_programs}/mali bin/gpuapp=${_programs}/gpuapp
+       etc/manifests/base-test.manifest=${_manifests}/gpuapp-compose etc/manifests/compose-test.manifest=${_manifests}/compose-test-board ${_blob_entry}
+       bin/gpuwindow=${_programs}/gpuwindow etc/manifests/gpuwindow.manifest=${_manifests}/gpuwindow
+       etc/manifests/deskbar.manifest=${_manifests}/deskbar-board etc/manifests/terminal.manifest=${_manifests}/terminal-board
+       etc/manifests/notices.manifest=${_repo}/shell/notices/notices.manifest)
+  # The gpudisplay variant: the same with linlon(3), so Radharc draws into the display engine's images and it flips them. No other image has its
+  # record: the display stays on firmware's buffer in every other.
+  set(_linlon_index ${CMAKE_BINARY_DIR}/athanor-drivers-linlon)
+  add_custom_command(OUTPUT ${_linlon_index}
+    COMMAND ${CMAKE_COMMAND} -E cat ${_mali_index} ${_repo}/drivers/display/linlon/driver.manifest > ${_linlon_index}
+    DEPENDS ${_mali_index} ${_repo}/drivers/display/linlon/driver.manifest)
+  foreach(_v gpucompose gpudisplay)
+    set(_index ${_mali_index})
+    if(_v STREQUAL "gpudisplay")
+      set(_index ${_linlon_index})
+    endif()
+    athanor_variant(${_v} ${ATHANOR_KERNEL_IMAGE} "${_gpucompose_entries};etc/drivers=${_index}" ${_index} ${_programs}/mali ${_programs}/gpuapp ${_programs}/compose-test
+                  ${_programs}/gpuwindow ${_manifests}/gpuapp-compose ${_manifests}/compose-test-board ${_manifests}/gpuwindow
+                  ${_manifests}/deskbar-board ${_manifests}/terminal-board ${_repo}/shell/notices/notices.manifest ${_blob})
+  endforeach()
   if(ATHANOR_QEMU)
     add_test(NAME athanor-uefi-boot-gpufirmware
              COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_GPUFIRMWARE_ESP} ${CROI_EDK2_DIR} 4 "^gpufirmware: no Mali GPU$")
@@ -106,7 +131,8 @@ if(CROI_ARCH STREQUAL "arm64")
     set_tests_properties(athanor-uefi-boot-gpuloinnir PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=120")
     add_test(NAME athanor-uefi-boot-gpucompose
              COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_GPUCOMPOSE_ESP} ${CROI_EDK2_DIR} 4 "^gpuapp: no Mali GPU$" "^gpuapp: compose-test is started$" "^radharc: composing on the CPU: no GPU that renders \\(.+\\)$"
-                     "^compose-test: no GPU that renders: nothing more judged$" "^gpuapp: compose-test: exited 1 ")
+                     "^compose-test: no GPU that renders: nothing more judged$" "^gpuapp: compose-test: exited 1 "
+                     "^gpuapp: desktop: deskbar, terminal and notices run$" "^gpuapp: gpuwindow: exited 1 ")
     set_tests_properties(athanor-uefi-boot-gpucompose PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=180;ATHANOR_GPU=2d")
     add_test(NAME athanor-uefi-boot-gpuprobe
              COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_GPUPROBE_ESP} ${CROI_EDK2_DIR} 4 "^gpuprobe: no Mali GPU$")

@@ -1,0 +1,10 @@
+# gpuwindow as an app gpuapp starts, on a board's GPU: a window of Loinnir's to drag about for three minutes.
+service gpuwindow
+program gpuwindow
+arg 180
+app gpuwindow
+test
+stack 1024
+use windows
+use notices
+mount /dev devmgr/dev
