@@ -117,6 +117,35 @@ func memory() throws(Status) {
     check(round == 8, "eager memory made and closed eight times")
 }
 
+/// The support page is every program's: nothing maps over it, by an address named or one the kernel picks, and nothing takes it away. A map that
+/// is let through is protected as it is, which gives the pages there its access, and written to, in the page's word 7, which is zero for good: any program
+/// sees whether that reached it.
+func supportPageStays() throws(Status) {
+    let m = try Memory.create(pages: 4)
+    let word = supportPage + 7 * 8
+    for (at, pages) in [(supportPage, 1), (supportPage - 4096, 2), (supportPage - 4096, 3), (supportPage, 2)] as [(UInt64, UInt64)] {
+        let r = sys(Call.vmMap, Process.own, m.raw, 0, pages * 4096, at, Prot.read | Prot.write)
+        expect(r.status, S.invalid, "a map over the support page")
+        if r.status == S.ok { _ = sys(Call.vmProtect, Process.own, at, pages * 4096, Prot.read | Prot.write); store64(word, 0x5afe); break }
+        expect(sys(Call.vmProtect, Process.own, at, pages * 4096, Prot.read | Prot.write).status, S.invalid, "a protect over the support page")
+        expect(sys(Call.vmUnmap, Process.own, at, pages * 4096).status, S.ok, "an unmap over the support page finds nothing")
+    }
+    check(load64(word) == 0 && load64(supportPage) != 0, "the support page is there, and nobody wrote to it", got: load64(word))
+    // Every address given out: ranges as long as there is room for, halved until one page finds none. (The list's room is there before: no heap meanwhile.)
+    let big = try Memory.create(pages: 1 << 26)
+    var at: [UInt64] = [], length: [UInt64] = [], pages: UInt64 = 1 << 26, over = false
+    at.reserveCapacity(256); length.reserveCapacity(256)
+    while pages > 0, at.count < 256 {
+        let r = sys(Call.vmMap, Process.own, big.raw, 0, pages * 4096, 0, Prot.read)
+        if r.status != S.ok { pages /= 2; continue }
+        at.append(r.r1); length.append(pages * 4096)
+        if r.r1 <= supportPage, r.r1 + pages * 4096 > supportPage { over = true }
+    }
+    for i in at.indices { _ = sys(Call.vmUnmap, Process.own, at[i], length[i]) }
+    check(pages == 0 && at.count > 1, "all of user space mapped and unmapped", got: UInt64(at.count))
+    check(!over && load64(supportPage) != 0, "no address given out reaches the support page")
+}
+
 /// Memory runs out: eager memories (zeroed frames) are made until the kernel refuses, with a status that says why; closed, the frames come back and
 /// as many are made again. (The kernel's own count of frames leaked is the boot's.)
 func outOfMemory() {
@@ -407,7 +436,7 @@ func everyCore() {
 }
 
 func run() throws(Status) -> UInt64 {
-    try precedence(); loadWords(); everyCore(); try memory(); outOfMemory(); try ipc(); try life(); budgets(); scheduling(); try traps(); manyTimedWaits()
+    try precedence(); loadWords(); everyCore(); try memory(); try supportPageStays(); outOfMemory(); try ipc(); try life(); budgets(); scheduling(); try traps(); manyTimedWaits()
     Log.write("athanor: conformance: " + String(passed) + " of " + String(total) + (passed == total ? " checks passed\n" : " checks FAILED\n"))
     return passed == total ? 0 : 1
 }

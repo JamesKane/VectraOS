@@ -289,8 +289,19 @@ enum Domain {
         return MappingList[list(rec), p].va < b
     }
 
-    /// The lowest free run of `bytes` from `firstMappable`.
-    private static func gap(_ rec: UInt64, bytes: UInt64) -> UInt64? { MappingList.gap(list(rec), bytes: bytes, from: firstMappable, to: Crucible.userLimit) }
+    /// Where a mapping of `pages` pages goes: at `hint` (`invalid` if something is there), or at the lowest free run if that is 0. The one place an
+    /// address is chosen. So it alone knows of the support page, which is in every domain's tables and in no list (SupportPage.swift): what is not
+    /// mapped over it can't be unmapped or protected either, and the kernel's own frame there never takes a mapping's access. The run is
+    /// looked for below that page only: above it is a single page, which a hint may still name.
+    private static func place(_ rec: UInt64, pages: UInt64, hint: UInt64) -> (Status, UInt64) {
+        let bytes = pages * pageBytes, taken = SupportPage.address
+        guard hint == 0 else {
+            guard inUserSpace(hint, pages), !overlaps(rec, hint, hint + bytes), hint >= taken + pageBytes || hint + bytes <= taken else { return (.invalid, 0) }
+            return (.ok, hint)
+        }
+        guard let at = MappingList.gap(list(rec), bytes: bytes, from: firstMappable, to: taken), at + bytes <= taken else { return (.noMemory, 0) }
+        return (.ok, at)
+    }
 
     /// Whether `pages` pages (at least one) from `va` are whole pages of user space. The caller's numbers can be anything, so nothing is added or
     /// multiplied before it is known to fit.
@@ -342,15 +353,8 @@ enum Domain {
         guard pages <= (Crucible.userLimit - firstMappable) / pageBytes else { return (.invalid, 0) }
         guard hint & (pageBytes - 1) == 0 else { return (.invalid, 0) }
         guard MappingList.reserve(list(rec), 1) else { return (.noMemory, 0) }
-        let bytes = pages * pageBytes
-        let at: UInt64
-        if hint != 0 {
-            guard inUserSpace(hint, pages), !overlaps(rec, hint, hint + bytes) else { return (.invalid, 0) }
-            at = hint
-        } else {
-            guard let g = gap(rec, bytes: bytes) else { return (.noMemory, 0) }
-            at = g
-        }
+        let (placed, at) = place(rec, pages: pages, hint: hint)
+        guard placed == .ok else { return (placed, 0) }
         let m = Mapping(va: at, pages: pages, access: access, ceiling: ceiling, header: header, offset: offset)
         MemoryObject.hold(header)
         MappingList.insert(list(rec), m)
@@ -374,15 +378,8 @@ enum Domain {
         guard state(rec) < 2, held() else { return (.revoked, 0) }                  // as `map`
         guard pages > 0, offset <= objectPages, pages <= objectPages - offset, access.bits & ~ceiling.bits == 0, access.bits != 0, !access.isWX else { return (.invalid, 0) }
         guard pages <= (Crucible.userLimit - firstMappable) / pageBytes, hint & (pageBytes - 1) == 0, MappingList.reserve(list(rec), 1) else { return (.invalid, 0) }
-        let bytes = pages * pageBytes
-        let at: UInt64
-        if hint != 0 {
-            guard inUserSpace(hint, pages), !overlaps(rec, hint, hint + bytes) else { return (.invalid, 0) }
-            at = hint
-        } else {
-            guard let g = gap(rec, bytes: bytes) else { return (.noMemory, 0) }
-            at = g
-        }
+        let (placed, at) = place(rec, pages: pages, hint: hint)
+        guard placed == .ok else { return (placed, 0) }
         MappingList.insert(list(rec), Mapping(va: at, pages: pages, access: Access(bits: access.bits | Access.window(type: type).bits), ceiling: Access(bits: ceiling.bits | Access.window(type: type).bits),
                                         header: 0, offset: firstPage + offset, lease: lease & 0xffff_ffff | window << 32))
         return (.ok, at)
