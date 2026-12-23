@@ -12,9 +12,10 @@
 // its slot. A request larger than a chunk takes several slots and ends
 // when the last does; one that finds no slot free waits, in order.
 //
-// Whether the disk may be written is its caller's to say, once Identify has
-// named the controller. Until then, and for good where it says no, the
-// controller is sent only what reads or makes queues.
+// Whether the disk may be written is its caller's to say: all of it once
+// Identify has named the controller, or later one partition (`allow`). Until
+// then, and for good where it says no, the controller is sent only what
+// reads or makes queues. Gate.swift judges each command as it is queued.
 //
 // A request past its deadline resets the controller (CC.EN off, its
 // queues made again) and fails everything outstanding. The queues' memory
@@ -51,12 +52,12 @@ enum Nvme {
     static let aqa = 0x24, asq = 0x28, acq = 0x30
   }
 
+  /// Those the driver sends, and of the others the ones Gate.swift knows: it sends no Write Zeroes, no Write
+  /// Uncorrectable and no Dataset Management.
   enum Opcode {
     static let flush: UInt8 = 0x00, write: UInt8 = 0x01, read: UInt8 = 0x02
+    static let writeUncorrectable: UInt8 = 0x04, writeZeroes: UInt8 = 0x08, datasetManagement: UInt8 = 0x09
     static let createSQ: UInt8 = 0x01, createCQ: UInt8 = 0x05, identify: UInt8 = 0x06, setFeatures: UInt8 = 0x09
-    /// The admin commands a read-only controller is sent: none changes data
-    /// or what it keeps.
-    static func onlyReads(admin: UInt8) -> Bool { admin == identify || admin == createCQ || admin == createSQ }
   }
 
   /// A submission queue and its completion queue: their memory here and
@@ -90,10 +91,15 @@ enum Nvme {
 
     func doorbell(_ stride: Int, completion: Bool) -> Int { 0x1000 + (2 * id + (completion ? 1 : 0)) * stride }
 
-    /// Writes a 64-byte command at the tail and rings the doorbell.
-    mutating func submit<R: RegisterFile>(_ regs: R, stride: Int, opcode: UInt8, id cid: UInt16, nsid: UInt32 = 0,
+    /// Writes a 64-byte command at the tail and rings the doorbell, if
+    /// `gate` permits it: false, and nothing is written, if not. The only
+    /// place a command reaches a controller from.
+    mutating func submit<R: RegisterFile>(_ regs: R, stride: Int, past gate: NvmeGate, opcode: UInt8, id cid: UInt16, nsid: UInt32 = 0,
                          prp1: UInt64 = 0, prp2: UInt64 = 0, cdw10: UInt32 = 0, cdw11: UInt32 = 0,
-                         cdw12: UInt32 = 0) {
+                         cdw12: UInt32 = 0) -> Bool {
+      let permitted = id == 0 ? gate.permits(admin: opcode)
+        : gate.permits(io: opcode, namespace: nsid, sector: UInt64(cdw11) << 32 | UInt64(cdw10), count: UInt64(cdw12 & 0xFFFF) + 1)
+      guard permitted else { return false }
       let at = unsafe UnsafeMutableRawPointer(bitPattern: submissions + UInt(tail * 64))!
       unsafe at.initializeMemory(as: UInt8.self, repeating: 0, count: 64)
       unsafe at.storeBytes(of: UInt32(opcode) | UInt32(cid) << 16, toByteOffset: 0, as: UInt32.self)
@@ -106,6 +112,7 @@ enum Nvme {
       tail = (tail + 1) % entries
       croi_dma_barrier()  // the command before the doorbell that covers it
       regs.store32(doorbell(stride, completion: false), UInt32(tail))
+      return true
     }
 
     /// The next completion, if the controller has posted it: its command
@@ -138,7 +145,7 @@ enum Nvme {
     var io: Queues
     var stride: Int
     var identity = NvmeIdentity()
-    var readOnly = true
+    var gate = NvmeGate()
     var namespace: UInt32 = 0
     var sectors: UInt64 = 0
     var sectorSize = 512
@@ -149,8 +156,9 @@ enum Nvme {
   /// An admin command, polled to its end (5 s at most).
   static func admin<R: RegisterFile>(_ regs: R, _ s: inout Setup, _ opcode: UInt8, nsid: UInt32 = 0,
                                      prp: UInt64 = 0, cdw10: UInt32 = 0, cdw11: UInt32 = 0) throws(Status) {
-    guard !s.readOnly || Opcode.onlyReads(admin: opcode) else { throw .notSupported }
-    s.admin.submit(regs, stride: s.stride, opcode: opcode, id: 0, nsid: nsid, prp1: prp, cdw10: cdw10, cdw11: cdw11)
+    guard s.admin.submit(regs, stride: s.stride, past: s.gate, opcode: opcode, id: 0, nsid: nsid, prp1: prp, cdw10: cdw10,
+                         cdw11: cdw11)
+    else { throw .notSupported }
     var result: (id: UInt16, status: UInt16)?
     let answered = wait(5_000_000_000) {
       result = s.admin.complete()
@@ -189,7 +197,7 @@ enum Nvme {
   /// One I/O queue pair, its completions interrupting on vector 0.
   static func makeQueues<R: RegisterFile>(_ regs: R, _ s: inout Setup) throws(Status) {
     let entries = s.io.entries
-    if !s.readOnly { try admin(regs, &s, Opcode.setFeatures, cdw10: 0x07, cdw11: 0) }  // Number of Queues: one each
+    if s.gate.window == .whole { try admin(regs, &s, Opcode.setFeatures, cdw10: 0x07, cdw11: 0) }  // Number of Queues: one each
     try admin(regs, &s, Opcode.createCQ, prp: s.io.completionsBus, cdw10: UInt32(entries - 1) << 16 | 1, cdw11: 2 | 1)
     try admin(regs, &s, Opcode.createSQ, prp: s.io.submissionsBus, cdw10: UInt32(entries - 1) << 16 | 1,
               cdw11: 1 << 16 | 1)
@@ -226,7 +234,7 @@ enum Nvme {
     try admin(regs, &s, Opcode.identify, prp: identifyBus, cdw10: 1)
     s.identity = NvmeIdentity(vendor: UInt16(byte(0)) | UInt16(byte(1)) << 8, model: text(24, 40), serial: text(4, 20),
                               firmware: text(64, 8), version: regs.load32(Reg.version))
-    s.readOnly = !writable(s.identity)
+    if writable(s.identity) { s.gate.window = .whole }
     // MDTS is a power of two of pages, 0 for no limit; only one smaller
     // than a slot shortens it.
     let mdts = Int(byte(77))
@@ -236,6 +244,7 @@ enum Nvme {
     try admin(regs, &s, Opcode.identify, prp: identifyBus, cdw10: 2)
     s.namespace = unsafe identify.load(fromByteOffset: 0, as: UInt32.self)
     guard s.namespace != 0 else { throw .notFound }
+    s.gate.namespace = s.namespace
     try admin(regs, &s, Opcode.identify, nsid: s.namespace, prp: identifyBus, cdw10: 0)
     s.sectors = unsafe identify.loadUnaligned(fromByteOffset: 0, as: UInt64.self)
     let lbads = byte(128 + 4 * Int(byte(26) & 0xF) + 2)
@@ -254,9 +263,16 @@ enum Nvme {
   public let name = "nvme"
   public let sectors: UInt64
   public let sectorSize: Int
-  /// Its caller's `writable` said no: a write is `denied`, and a flush has
-  /// nothing to do.
-  public let readOnly: Bool
+  /// Not all of it may be written: a write outside `writablePart` is
+  /// `denied`, and with none a flush has nothing to do.
+  public var readOnly: Bool { gate.window != .whole }
+  public var writablePart: (first: UInt64, last: UInt64)? {
+    if case .blocks(let first, let last) = gate.window { return (first, last) }
+    return nil
+  }
+  /// What the controller may be sent: `allow`'s to widen, once, before the
+  /// disk is served.
+  public private(set) var gate: NvmeGate
   public let identity: NvmeIdentity
   public var model: String { identity.model }
   public var serial: String { identity.serial }
@@ -283,6 +299,8 @@ enum Nvme {
   var freeSlots: [Int]
   var under: [Piece?]
   var waiting: [Piece] = []
+  /// Requests the gate ended, for who holds the lock to answer after it.
+  var refused: [Request] = []
 
   struct Piece {
     var opcode: UInt8
@@ -327,7 +345,7 @@ enum Nvme {
     io = s.io
     stride = s.stride
     identity = s.identity
-    readOnly = s.readOnly
+    gate = s.gate
     namespace = s.namespace
     sectors = s.sectors
     sectorSize = s.sectorSize
@@ -345,6 +363,17 @@ enum Nvme {
     if !Nvme.disable(regs) { unsafe Nvme.kept.append(memory) }
   }
 
+  /// The blocks `first` to `last` may be written from now on, and no
+  /// others: once, of a disk none of which could be. False if they aren't
+  /// blocks of it, or some may be written already.
+  public func allow(first: UInt64, last: UInt64) -> Bool {
+    lock.withLock {
+      guard gate.window == .none, first <= last, last < sectors else { return false }
+      gate.window = .blocks(first: first, last: last)
+      return true
+    }
+  }
+
   func slot(_ i: Int) -> UnsafeMutableRawPointer {
     unsafe UnsafeMutableRawPointer(bitPattern: slots[i].address)!
   }
@@ -357,7 +386,7 @@ enum Nvme {
     guard data.count % sectorSize == 0, sector <= sectors, count <= sectors - sector, count > 0 else {
       return done(data.count == 0 ? nil : .invalid)
     }
-    if op == .write && readOnly { return done(.denied) }
+    if op == .write && !gate.window.covers(sector, count) { return done(.denied) }
     let pieces = (data.count + chunk - 1) / chunk
     let request = Request(pieces, done)
     var all: [Piece] = []
@@ -368,37 +397,57 @@ enum Nvme {
       all.append(Piece(opcode: op == .read ? Nvme.Opcode.read : Nvme.Opcode.write,
                        sector: sector + UInt64(at / sectorSize), data: part, request: request))
     }
+    var over: [Request] = []
     let gone = lock.withLock { () -> Bool in
       if dead { return true }
       for piece in all { submitOrWait(piece) }
+      over = takeRefused()
       return false
     }
     if gone { done(.io) }
+    for r in over { r.done(r.failure) }
   }
 
   /// FLUSH where the controller keeps a volatile write cache; without one,
   /// a write is durable when done, and a read-only disk has none.
   public func flush(done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) {
-    guard writeCache, !readOnly else { return done(nil) }
+    guard writeCache, gate.window != .none else { return done(nil) }
     let request = Request(1, done)
+    var over: [Request] = []
     let gone = lock.withLock { () -> Bool in
       if dead { return true }
       submitOrWait(Piece(opcode: Nvme.Opcode.flush, sector: 0, data: nil, request: request))
+      over = takeRefused()
       return false
     }
     if gone { done(.io) }
+    for r in over { r.done(r.failure) }
   }
 
   func submitOrWait(_ piece: Piece) {
     guard waiting.isEmpty, let i = freeSlots.popLast() else { return waiting.append(piece) }
-    send(piece, in: i)
+    if !send(piece, in: i) { freeSlots.append(i) }
+  }
+
+  /// Under the lock: slot `i` to the next waiting, or free.
+  func reuse(_ i: Int) {
+    while !waiting.isEmpty {
+      if send(waiting.removeFirst(), in: i) { return }
+    }
+    freeSlots.append(i)
+  }
+
+  func takeRefused() -> [Request] {
+    let all = refused
+    refused = []
+    return all
   }
 
   /// Under the lock: the piece's data into slot `i` (a write), its PRPs
   /// (the slot's first page, then its second or a list of the rest), and
-  /// the command, whose id is the slot.
-  func send(_ piece: Piece, in i: Int) {
-    precondition(!readOnly || piece.opcode == Nvme.Opcode.read)
+  /// the command, whose id is the slot. False, the piece failed, if the
+  /// gate doesn't permit it.
+  func send(_ piece: Piece, in i: Int) -> Bool {
     let bus = slots[i].bus
     var prp1: UInt64 = 0, prp2: UInt64 = 0, cdw10: UInt32 = 0, cdw11: UInt32 = 0, cdw12: UInt32 = 0
     if let data = piece.data {
@@ -418,9 +467,17 @@ enum Nvme {
       cdw11 = UInt32(truncatingIfNeeded: piece.sector >> 32)
       cdw12 = UInt32(data.count / sectorSize - 1)
     }
+    guard io.submit(regs, stride: stride, past: gate, opcode: piece.opcode, id: UInt16(i), nsid: namespace, prp1: prp1,
+                    prp2: prp2, cdw10: cdw10, cdw11: cdw11, cdw12: cdw12)
+    else {
+      failures += 1
+      piece.request.failure = .denied
+      piece.request.left -= 1
+      if piece.request.left == 0 { refused.append(piece.request) }
+      return false
+    }
     under[i] = piece
-    io.submit(regs, stride: stride, opcode: piece.opcode, id: UInt16(i), nsid: namespace, prp1: prp1, prp2: prp2,
-              cdw10: cdw10, cdw11: cdw11, cdw12: cdw12)
+    return true
   }
 
   /// Ends the commands the controller has completed: a read's data copied
@@ -445,8 +502,9 @@ enum Nvme {
         }
         piece.request.left -= 1
         if piece.request.left == 0 { ended.append(piece.request) }
-        if waiting.isEmpty { freeSlots.append(i) } else { send(waiting.removeFirst(), in: i) }
+        reuse(i)
       }
+      ended += takeRefused()
       if any { regs.store32(io.doorbell(stride, completion: true), UInt32(io.head)) }
     }
     for r in ended { r.done(r.failure) }

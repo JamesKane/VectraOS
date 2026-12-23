@@ -15,10 +15,12 @@ private struct Machine {
   var places: [VolumeChoice.Place] = []
   var holds: [String: VolumeChoice.Contents] = [:]
 
-  mutating func add(_ path: String, _ contents: VolumeChoice.Contents, readOnly: Bool? = false, partitions: Int = 1) {
+  mutating func add(_ path: String, _ contents: VolumeChoice.Contents, readOnly: Bool? = false, partitions: Int = 1,
+                    writable: [String] = []) {
     var text = "geometry 131072 512\npart data 0 131072\n"
     for i in 0..<partitions { text += "part p\(i) 2048 4096\n" }
     if let readOnly { text += readOnly ? "readonly 1\n" : "readonly 0\n" }
+    for w in writable { text += "writable \(w)\n" }
     places.append(VolumeChoice.Place(path: path, control: SdControl(text)))
     holds[path] = contents
   }
@@ -108,4 +110,17 @@ private struct Machine {
   var opened = try root.batch([.walk(names: [])], open: true)
   let gave = opened.node.take() != nil
   #expect(gave)
+}
+
+/// Of read-only disks, the partition one says may be written is looked at, and no other; blank, or something else, and
+/// not to be made, nothing is chosen.
+@Test func thePartitionADiskNamesWritableIsTaken() {
+  for (contents, chosen) in [(VolumeChoice.Contents.volume, "/dev/sdN1/taisce"), (.blank, nil), (.other, nil)] as [(VolumeChoice.Contents, String?)] {
+    var m = Machine()
+    m.add("/dev/sdN0/taisce", .volume, readOnly: true)
+    m.add("/dev/sdN1/data", .volume, readOnly: true, writable: ["taisce"])
+    m.add("/dev/sdN1/taisce", contents, readOnly: true, writable: ["taisce"])
+    let c = m.choose(formatting: false)
+    #expect(c.path == chosen && !c.format && c.looked == ["/dev/sdN1/taisce"])
+  }
 }
