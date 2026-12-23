@@ -31,7 +31,7 @@ struct UsbTest {
 
     static func controllers(_ ns: Namespace) -> [(name: String, status: String)] {
         var out: [(name: String, status: String)] = []
-        for e in (try? ns.list("/devmgr/drivers")) ?? [] where e.name.utf8.starts(with: "xhci-".utf8) {
+        for e in (try? ns.list("/devmgr/drivers")) ?? [] where starts(e.name, ["xhci-", "ehci-"]) {
             out.append((e.name, ns.readText("/devmgr/drivers/" + e.name + "/status") ?? "no status"))
         }
         return out
@@ -52,7 +52,7 @@ struct UsbTest {
         var devices = 0
         for c in found {
             print("usbtest: " + c.name)
-            for l in lines(c.status) where starts(l, ["acpi", "pci", "DMA", "xHCI", "legacy", "bus", "root port", "port ", "FAILED", "transfer errors"]) {
+            for l in lines(c.status) where starts(l, ["acpi", "pci", "DMA", "xHCI", "EHCI", "legacy", "bus", "root port", "port ", "FAILED", "transfer errors"]) {
                 if starts(l, ["port "]) { devices += 1 }
                 print("usbtest:   " + l)
             }
