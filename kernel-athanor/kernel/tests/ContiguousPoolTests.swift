@@ -115,7 +115,7 @@ extension Core {
         @Test func theCallRefusesInOrder() {
             let (d, s, lease) = Self.setup()
             func made(_ pages: UInt64, _ flags: UInt64, _ stream: UInt64, _ align: UInt64) -> Status { HardwareTests.call(.memCreate, pages, flags, 9, 0, stream, align).status }
-            for flags in [18, 20, 24, 17 + 2, 32, 48] as [UInt64] { #expect(made(1, flags, s, 0) == .invalid) }
+            for flags in [18, 20, 24, 17 + 2, 34, 36, 40, 50, 64] as [UInt64] { #expect(made(1, flags, s, 0) == .invalid) }
             #expect(made(1, 16, 0, 0) == .badHandle && made(0, 16, d, 1) == .badHandle)               // the handle before the arguments
             let weak = HardwareTests.call(.capCopy, s, UInt64(Rights.grant.bits)).r1
             #expect(made(1, 16, weak, 0) == .noRights)

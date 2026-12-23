@@ -196,6 +196,8 @@ extension Crucible {
     nonisolated(unsafe) static var synced: Set<UInt64> = []
     nonisolated(unsafe) static var unsynced = 0
     nonisolated(unsafe) static var syncs = (one: 0, all: 0)
+    nonisolated(unsafe) static var dropped: [UInt64] = []
+    static func dropCached(_ physical: UInt64) { gated { unsafe dropped.append(physical & ~4095) } }
     static func cleanCode(_ physical: UInt64) { gated { _ = unsafe cleaned.insert(physical & ~4095) } }
     static func syncCode(only: UInt64) {
         gated {

@@ -81,7 +81,7 @@ extension Crucible {
         return t + ((va >> 12) & 0x1ff) * 8
     }
 
-    /// A window's page, in a bit the walker ignores: `translate` says so, and the kernel keeps off it.
+    /// A page the kernel keeps off, a window's or uncached RAM's, in a bit the walker ignores: `translate` says so.
     private static let windowBit: UInt64 = 1 << 55
     private static func descriptor(_ pa: UInt64, _ access: Access) -> UInt64 {
         let ap: UInt64 = access.canWrite ? 1 << 6 : 3 << 6                   // EL0 read/write, or read-only for both
@@ -89,6 +89,7 @@ extension Crucible {
             let type: UInt64 = access.windowType == Access.cachedWindow ? 1 << 2 | 3 << 8 : access.windowType == Access.writeCombine ? 2 << 2 | 2 << 8 : 2 << 8
             return pa | 3 | ap | type | (1 << 10) | (1 << 11) | (1 << 53) | (1 << 54) | windowBit
         }
+        if access.isUncachedMemory { return pa | 3 | (2 << 2) | ap | (2 << 8) | (1 << 10) | (1 << 11) | (1 << 53) | (1 << 54) | windowBit }
         return pa | 3 | (1 << 2) | ap | (3 << 8) | (1 << 10) | (1 << 11) | (1 << 53) | (access.canExec ? 0 : 1 << 54)   // normal, inner-shareable, AF, nG, never PXN-executable, UXN unless exec
     }
 
@@ -254,6 +255,7 @@ extension Crucible {
         if c >> 14 & 3 != 3 { unsafe codeAliases = true }
         if c & 15 < 4 || c >> 16 & 15 < 4 { unsafe codeShortLines = true }
     }
+    static func dropCached(_ physical: UInt64) { arch_dc_cvac(physical, 4096); arch_dc_ivac(physical, 4096) }
     static func cleanCode(_ physical: UInt64) {
         if unsafe codeCleans { arch_clean_code(physical, physical + 4096, unsafe codeShortLines ? 4 : 64) }
     }

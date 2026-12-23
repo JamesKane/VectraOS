@@ -41,7 +41,7 @@ enum Syscall {
             return SyscallResult(status: s, r1: n?.raw ?? 0)
         case .capInfo:
             let (s, kind, rights) = CapTable.info(table, h)
-            if s == .ok, kind == .memory {                         // a Memory also says its size (pages now) and flags (1 resizable, 2 paged, 4 contiguous)
+            if s == .ok, kind == .memory {                         // a Memory also says its size (pages now) and flags (1 resizable, 2 paged, 4 contiguous, 8 uncached)
                 let (rs, e) = CapTable.resolve(table, h, kind: .memory, need: Rights(bits: 0), arena: arena)
                 if rs == .ok, let e {
                     defer { Arena.unpin(arena(.memory), e.index) }
@@ -156,8 +156,8 @@ extension Syscall {
     /// has no execute: new code comes from MINT_EXEC (04 §3), not from here.
     static func memCreate(_ table: UInt64, _ arena: (Kind) -> UInt64, pages: UInt64, flags: UInt64, max: UInt64 = 0, pager: UInt64 = 0,
                           stream: UInt64 = 0, alignLog2: UInt64 = 0, authority: UInt64 = 0) -> SyscallResult {
-        guard flags & ~31 == 0 else { return SyscallResult(status: .invalid) }
-        if flags & 16 != 0 { return memCreateContiguous(table, arena, pages: pages, flags: flags, stream: stream, alignLog2: alignLog2) }
+        guard flags & ~63 == 0 else { return SyscallResult(status: .invalid) }
+        if flags & 48 != 0 { return memCreateForStream(table, arena, pages: pages, flags: flags, stream: stream, alignLog2: alignLog2) }
         if flags & 12 != 0 { return memCreateFlagged(table, arena, pages: pages, flags: flags, max: max, pager: pager) }
         guard pages != 0 else { return SyscallResult(status: .invalid) }
         guard flags & 2 == 0 || authority & Domain.authorityMintExec != 0 else { return SyscallResult(status: .noRights) }      // Exec: only MINT_EXEC mints it
@@ -170,16 +170,20 @@ extension Syscall {
         return SyscallResult(status: .ok, r1: h.raw)
     }
 
-    /// mem_create with bit 4 (Contiguous: one physical run, every page there now, so Eager whether or not bit 0 says so): not with Exec, Resizable or
-    /// Paged. `stream` is a Stream handle with MANAGE, the right a driver attaches memory by, which keeps the pool for drivers. `alignLog2` is the
-    /// run's alignment: 0 or 12 for a page, more for a larger power of two.
-    static func memCreateContiguous(_ table: UInt64, _ arena: (Kind) -> UInt64, pages: UInt64, flags: UInt64, stream: UInt64, alignLog2: UInt64) -> SyscallResult {
+    /// mem_create with bit 4 (Contiguous: one physical run) or bit 5 (Uncached: no mapping of it is cached, for a device that does not see the
+    /// caches), or both; every page is there now, so Eager whether or not bit 0 says so: not with Exec, Resizable or Paged. `stream` is a Stream
+    /// handle with MANAGE, the right a driver attaches memory by, which keeps both for drivers. `alignLog2` is a run's alignment: 0 or 12 for a
+    /// page, more for a larger power of two.
+    static func memCreateForStream(_ table: UInt64, _ arena: (Kind) -> UInt64, pages: UInt64, flags: UInt64, stream: UInt64, alignLog2: UInt64) -> SyscallResult {
         guard flags & 14 == 0 else { return SyscallResult(status: .invalid) }
         let (ss, se) = CapTable.resolve(table, Handle(raw: stream), kind: .stream, need: .manage, arena: arena)
         guard ss == .ok, let se else { return SyscallResult(status: ss) }
         defer { Arena.unpin(arena(.stream), se.index) }
         guard pages != 0, alignLog2 == 0 || alignLog2 >= 12 && alignLog2 < 64 else { return SyscallResult(status: .invalid) }
-        guard let made = MemoryObject.createContiguous(arena(.memory), pages: pages, alignLog2: alignLog2, owner: CapTable.owner(table)) else { return SyscallResult(status: .noMemory) }
+        let owner = CapTable.owner(table), uncached = flags & 32 != 0 ? MemoryObject.flagUncached : 0
+        guard flags & 16 != 0 || alignLog2 == 0 else { return SyscallResult(status: .invalid) }
+        guard let made = flags & 16 != 0 ? MemoryObject.createContiguous(arena(.memory), pages: pages, alignLog2: alignLog2, owner: owner, flags: uncached)
+                : MemoryObject.createUncached(arena(.memory), pages: pages, owner: owner) else { return SyscallResult(status: .noMemory) }
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.mapRead.bits | Rights.mapWrite.bits)
         guard let h = CapTable.install(table, kind: .memory, index: made.index, objectGeneration: made.generation, rights: rights) else {
             MemoryObject.destroy(arena(.memory), made.index, generation: made.generation)
@@ -232,7 +236,7 @@ extension Syscall {
             defer { Arena.unpin(arena(.memory), s.index) }
             let dst = MemoryObject.header(Arena.data(arena(.memory), d.index)), src = MemoryObject.header(Arena.data(arena(.memory), s.index))
             let srcPages = MemoryObject.pages(Arena.data(arena(.memory), s.index))
-            guard MemoryObject.flags(dst) & MemoryObject.flagPaged != 0, a5 > 0, a5 <= 512, a2 <= MemoryObject.size(dst), a5 <= MemoryObject.size(dst) - a2,
+            guard MemoryObject.flags(dst) & MemoryObject.flagPaged != 0, MemoryObject.flags(src) & MemoryObject.flagUncached == 0, a5 > 0, a5 <= 512, a2 <= MemoryObject.size(dst), a5 <= MemoryObject.size(dst) - a2,
                   a4 <= srcPages, a5 <= srcPages - a4 else { return SyscallResult(status: .invalid) }
             _ = MemoryObject.keep(src, upTo: 0)                              // a page of the source is not freed while it is copied: no shrink meanwhile
             defer { MemoryObject.letGo(src) }
@@ -273,8 +277,9 @@ extension Syscall {
         guard ms == .ok, let m else { return SyscallResult(status: ms) }
         defer { Arena.unpin(arena(.memory), m.index) }
         let data = Arena.data(arena(.memory), m.index)
+        let type: UInt8 = MemoryObject.flags(MemoryObject.header(data)) & MemoryObject.flagUncached != 0 ? Access.uncached.bits : 0
         let (st, va) = Domain.map(Arena.data(arena(.domain), d.index), header: MemoryObject.header(data), objectPages: MemoryObject.pages(data),
-                                  offset: offset / page, pages: length / page, hint: hint, access: want, ceiling: ceiling(m.rights), eager: false)
+                                  offset: offset / page, pages: length / page, hint: hint, access: Access(bits: want.bits | type), ceiling: Access(bits: ceiling(m.rights).bits | type), eager: false)
         return SyscallResult(status: st, r1: va)
     }
 }

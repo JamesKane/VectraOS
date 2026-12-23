@@ -186,6 +186,32 @@ func contiguousMemory(_ stream: borrowing Handle) throws(Status) -> Bool {
     return true
 }
 
+/// mem_create's uncached flag, alone and with the contiguous one: the pages are zero, take what is written, and are the stream's to attach; a buffer
+/// there is refused, and so is the flag without MANAGE on a stream, or with another kind's.
+func uncachedMemory(_ stream: borrowing Handle) throws(Status) -> Bool {
+    guard let list = malloc(64) else { return false }
+    defer { free(list) }
+    let flag: UInt64 = 1 << 5, addresses = unsafe list.assumingMemoryBound(to: UInt64.self)
+    for bad in [flag | 2, flag | 4, flag | 8] as [UInt64] { guard sys(Call.memCreate, 1, bad, 0, 0, stream.raw, 0).status == 3 else { return false } }
+    guard sys(Call.memCreate, 1, flag, 0, 0, 0, 0).status == 1, sys(Call.memCreate, 0, flag, 0, 0, stream.raw, 0).status == 3 else { return false }
+    var round = 0
+    while round < 2 {
+        let memory = round == 0 ? try Memory.uncached(pages: 3, stream: stream) : try Memory.contiguous(pages: 3, uncached: true, stream: stream)
+        guard sys(Call.capInfo, memory.raw).r3 == 3 | (round == 0 ? 8 : 12) << 60 else { return false }
+        let at = try Memory.map(memory, length: 3 * 4096, Prot.read | Prot.write)
+        var k: UInt64 = 0
+        while k < 3 * 4096 { if load64(at + k) != 0 { return false }; store64(at + k, ~k); k += 8 }
+        k = 0
+        while k < 3 * 4096 { if load64(at + k) != ~k { return false }; k += 8 }
+        guard sys(Call.logWrite, at, 8).status == 3 else { return false }
+        guard try Stream.attach(stream, memory, length: 3 * 4096, addresses: addresses) == 3 else { return false }
+        try Memory.unmap(at, length: 3 * 4096)
+        try Stream.detach(stream, memory, length: 3 * 4096)
+        round += 1
+    }
+    return true
+}
+
 /// Call 37, twice: 32 bytes each time, not all zero, and not the same.
 func randomDiffers() -> Bool {
     let a = sys(Call.random), b = sys(Call.random)
@@ -379,6 +405,8 @@ func run() throws(Status) -> UInt64 {
     Log.write("athanor: hwprobe: edu moved 64 bytes through a Stream to its buffer and back\n")
 #endif
     guard try contiguousMemory(stream) else { return 18 }
+    guard try uncachedMemory(stream) else { return 0x34 }
+    Log.write("athanor: hwprobe: uncached memory: zeroed, kept what was written, attached, and refused as a call's buffer\n")
     Log.write("athanor: hwprobe: contiguous memory: 5 aligned pages in one zeroed run, refused what the pool has not, and the run made again once let go\n")
     // STEER: the wired line moved to the next core, where its interrupt is then taken. An event taken before the move (a level interrupt
     // delivered once more) is acknowledged and waited past: edu's cause stays raised, so the next delivery follows the new route.

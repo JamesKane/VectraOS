@@ -117,6 +117,28 @@ extension Core {
             #expect(Self.call(.lease, 1, lease, device, 4 * 4096, 1).status == .ok)                         // nothing of them is left
         }
 
+        @Test func uncachedMemoryIsNeverMappedCachedNorUsedByTheKernel() throws {
+            let d = Self.setup(authority: Domain.authorityHardware)
+            let lease = Self.call(.lease, 0).r1, stream = Self.call(.lease, 5, lease, 0).r1
+            #expect(Self.call(.memCreate, 2, 32, 0, 0, 0, 0).status == .badHandle && Self.call(.memCreate, 2, 32 | 4, 4, 0, stream).status == .invalid)
+            Crucible.dropped = []
+            let m = Self.call(.memCreate, 2, 32, 0, 0, stream)
+            #expect(m.status == .ok && Crucible.dropped.count == 2)                                         // nothing of its zeroing is left in a cache
+            #expect(Self.call(.capInfo, m.r1).r3 == UInt64(2) | UInt64(8) << 60)
+            let at = Self.call(.vmMap, d, m.r1, 0, 2 * 4096, 0, 3).r1
+            #expect(Domain.fault(Self.rec, at, want: .write))
+            let t = try #require(Crucible.translate(Domain.root(Self.rec), at))
+            #expect(t.access.isUncachedMemory && !t.access.isDevice && Crucible.dropped.contains(t.pa))
+            #expect(!UserMemory.write(Self.rec, at, words: 1, from: Self.table) && !UserMemory.read(Self.rec, at + 4096, words: 1, to: Self.table))
+            #expect(Self.call(.vmProtect, d, at, 4096, 1).status == .ok)
+            #expect(try #require(Crucible.translate(Domain.root(Self.rec), at)).access == Access(bits: 1 | Access.uncached.bits))
+            #expect(Self.call(.vmUnmap, d, at, 2 * 4096).status == .ok)
+            Crucible.dropped = []
+            guard case .entry(let e) = CapTable.find(Self.table, Handle(raw: m.r1), kind: .memory, need: Rights(bits: 0)) else { Issue.record("no memory"); return }
+            MemoryObject.destroy(Self.arena(.memory), e.index, generation: e.objectGeneration)
+            #expect(Crucible.dropped.count == 2)                 // nor anything read ahead, for whoever has them next
+        }
+
         @Test func aLeasesEndTakesItsWindowsPartsToo() {
             let d = Self.setup(authority: Domain.authorityHardware)
             let root = Self.call(.lease, 0).r1, lease = Self.call(.lease, 17, root).r1, device: UInt64 = 0x40_0000_0000

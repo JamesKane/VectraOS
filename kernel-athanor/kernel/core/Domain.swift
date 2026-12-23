@@ -585,7 +585,7 @@ enum Domain {
             guard a < m.end && b > m.va else { i += 1; continue }
             let lo = max(a, m.va), hi = min(b, m.end)
             var mid = m; mid.va = lo; mid.pages = (hi - lo) / pageBytes; mid.offset = m.offset + (lo - m.va) / pageBytes
-            mid.access = m.access.isDevice ? Access(bits: access.bits | m.access.bits & ~7) : access              // its type stays
+            mid.access = Access(bits: access.bits | m.access.bits & ~7)                        // its memory type stays
             if lo > m.va {
                 var l = m; l.pages = (lo - m.va) / pageBytes
                 store(rec, i, l); if !m.access.isDevice { MemoryObject.hold(m.header) }; append(rec, mid)
@@ -712,7 +712,7 @@ enum Domain {
     /// Runs `body` with the physical address of `va`, its page made present first if a touch would. `false`: nothing there allows `want`. Under the
     /// domain's lock, which an unmap and a shrink take before a page's frame can be freed: what `body` reads or writes is the domain's page, not
     /// one somebody else was given meanwhile. `body` stays inside the page and takes no lock. A window's page is refused: it is a device's, which
-    /// the kernel would reach by a cached alias, or by an address its direct map does not have.
+    /// the kernel would reach by a cached alias, or by an address its direct map does not have. So is uncached RAM's, for the alias.
     static func withPage(_ rec: UInt64, _ va: UInt64, want: Access, _ body: (UInt64) -> Void) -> Bool {
         lock(rec); defer { unlock(rec) }
         guard root(rec) != 0 else { return false }                                              // reaped
@@ -721,7 +721,7 @@ enum Domain {
             guard faultLocked(rec, va & ~(pageBytes - 1), want: want) else { return false }
             t = Crucible.translate(root(rec), va)
         }
-        guard let t, t.access.bits & want.bits == want.bits, !t.access.isDevice else { return false }
+        guard let t, t.access.bits & want.bits == want.bits, t.access.isKernels else { return false }
         body(t.pa)
         return true
     }

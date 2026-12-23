@@ -67,10 +67,10 @@ extension Crucible {
         return t + ((va >> 12) & 0x1ff) * 8
     }
 
-    /// A window's page, in a bit the walker ignores: `translate` says so, and the kernel keeps off it.
+    /// A page the kernel keeps off, a window's or uncached RAM's, in a bit the walker ignores: `translate` says so.
     private static let windowBit: UInt64 = 1 << 9
     private static func entry(_ pa: UInt64, _ access: Access) -> UInt64 {
-        pa | present | userBit | 0x60 | (access.isDevice ? windowBit | (access.windowType == Access.cachedWindow ? 0 : access.windowType == Access.writeCombine ? 8 : 0x18) : 0) | (access.canWrite ? writableBit : 0) | (access.canExec ? 0 : nx)      // accessed and dirty set: the walker never writes them
+        pa | present | userBit | 0x60 | (access.isDevice ? windowBit | (access.windowType == Access.cachedWindow ? 0 : access.windowType == Access.writeCombine ? 8 : 0x18) : 0) | (access.isUncachedMemory ? windowBit : 0) | (access.canWrite ? writableBit : 0) | (access.canExec ? 0 : nx)      // accessed and dirty set: the walker never writes them
     }
 
     static func map(_ root: UInt64, _ va: UInt64, _ pa: UInt64, _ access: Access, tableFrame: () -> UInt64?) -> Bool {
@@ -210,6 +210,7 @@ extension Crucible {
     /// A spin lock's wait: another core's shootdown may be waiting for this one, which it cannot get with interrupts masked, so the wait answers it;
     /// and the lock's holder may be in that wait when a warm boot comes, parked or waiting for every core to park, so the wait looks for one too.
     static func relax() { arch_pause(); serviceFlush(); warmCheck() }
+    static func dropCached(_ physical: UInt64) {}                                       // DMA is coherent: uncached RAM is mapped as any other
     static func cleanCode(_ physical: UInt64) {}                                        // instruction fetch sees every store
     static func syncCode(only: UInt64) {}
     static var counterHz: UInt64 { tscHz }

@@ -851,7 +851,7 @@ extension Hardware {
         defer { Arena.unpin(arena(.memory), me.index) }
         let data = Arena.data(arena(.memory), me.index)
         let header = MemoryObject.header(data), pages = MemoryObject.pages(data)
-        guard MemoryObject.flags(header) & (MemoryObject.flagResizable | MemoryObject.flagPaged) == 0 else { return SyscallResult(status: .invalid) }   // its frames are kept by address: they must stay
+        guard MemoryObject.flags(header) & (MemoryObject.flagResizable | MemoryObject.flagPaged | MemoryObject.flagUncached) == 0 else { return SyscallResult(status: .invalid) }   // its frames are kept by address: they must stay
         guard pages <= Sample.maxPages, !Sample.on else { return SyscallResult(status: .invalid) }
         var frames = InlineArray<512, UInt64>(repeating: 0)
         var p: UInt64 = 0
