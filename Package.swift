@@ -324,7 +324,9 @@ let ipc: [Target] = [
   // Athanor's core and the host Crucible (K.5: the core runs unmodified on a host). The image build (kernel-athanor/tools/build-kernel.sh)
   // compiles the same core files with the arm64 Crucible; a core file that reaches for C or an architecture fails here.
   .target(name: "AthanorCore", path: "kernel-athanor", sources: ["kernel/core", "kernel/crucible/host", "lib/memory/src", "lib/object/src", "lib/ring/src/Memory.swift"], swiftSettings: tier0),
-  .testTarget(name: "AthanorCoreTests", dependencies: ["AthanorCore"], path: "kernel-athanor/kernel/tests"),
+  .testTarget(name: "AthanorCoreTests", dependencies: ["AthanorCore"], path: "kernel-athanor/kernel/tests", exclude: ["Model"]),
+  // The core's algorithms whose cores race, run by the model checker: the files the kernel compiles, over a world of the checker's.
+  .testTarget(name: "AthanorModelTests", dependencies: ["AthanorCore", "ModelCheck"], path: "kernel-athanor/kernel/tests/Model", swiftSettings: unchecked),
   // The bus manager's MCFG reader and PCI walk (drivers/devmgr/pci/Ecam.swift, pure code), compiled into its tests.
   .testTarget(name: "AthanorPCITests", path: "drivers/devmgr/pci", sources: ["Ecam.swift", "tests"]),
   // The `csf` capset's server (D173 section 7), over a backend; the driver host compiles Service.swift with its
