@@ -70,9 +70,12 @@ Its tree, `devmgr` in a manifest's `mount`:
 : `iommus`
   That there is none.
 : `power`
-  A line for each device whose driver's record says `power-up graph` (driver(6)), which devmgr turns on before its host starts: its state, `on` or `failed` and at which step, and its steps.
+  A line for each device whose driver's record says `power-up graph` (driver(6)), which devmgr turns on before its host starts: its state (`on`, `off`, `failed` or `stuck`), its last transition and how long it took, and the step that failed.
 : `ctl`
-  Takes `quiesce`.
+  Takes `quiesce`, and `power <device> off` and `power <device> on` for a device of `power`, named by its service or its ACPI path.
+  `off` ends the driver, pulses the device's resets if it has any, and then undoes what turned it on, last first; the device is `stuck` where a step isn't confirmed.
+  `on` turns the device on again and starts its driver.
+  The write returns once that has begun, and `power` says how it went; one is done at a time, and another asked meanwhile is refused.
 : `framebuffer/info`, `framebuffer/window`
   The boot framebuffer, where the firmware left one: a line of its address, size, width, height, stride and pixel order, and a window over its pages to map; radharc(4) mounts them.
 : `hosts/`

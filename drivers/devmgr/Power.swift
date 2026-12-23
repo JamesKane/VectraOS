@@ -5,7 +5,9 @@
 // links' order (DevMgr's PowerOrder.swift), each step by what owns it: the
 // SCMI agent's `ctl`, a clock or reset controller's driver's, or ACPI's
 // power resources and a word of the record's, which are devmgr's own. And
-// its resets, pulsed once its host has ended, stop it.
+// its resets, pulsed once its host has ended, stop it. devmgr's `ctl` turns
+// such a device off and on again (`power DEVICE off`): its host ended and
+// the steps undone, last first; then the steps run and its host started.
 
 import DevMgr
 import Launch
@@ -52,6 +54,10 @@ final class DevicePower: @unchecked Sendable {
   /// The SCMI agent's service, once it runs.
   let agent = Locked<String?>(nil)
   let devices = Locked<[PowerDevice]>([])
+  /// Whether a transition `ctl` asked for is under way: one at a time.
+  let busy = Locked(false)
+  /// Told of a device turned off or on: its service, and its state.
+  var changed: (@Sendable (String, String) -> Void)?
 
   init(_ launcher: Launcher, _ acpi: ACPIState?) {
     self.launcher = launcher
@@ -124,6 +130,56 @@ final class DevicePower: @unchecked Sendable {
       reset = true
     }
     return reset
+  }
+
+  /// A device's driver host, for the controller.
+  struct Host: HostControl {
+    let launcher: Launcher
+
+    func endHost(_ service: String) { _ = try? launcher.end(service) }
+
+    /// Started again: whether it answers, given 15 s to probe its device.
+    func startHost(_ service: String) -> Bool {
+      do throws(LaunchError) { try launcher.restart(service) } catch { return false }
+      let deadline = Clock.monotonic() + 15_000_000_000
+      while Clock.monotonic() < deadline {
+        guard let state = launcher.state(of: service) else { return false }
+        if same(state, "running") { return true }
+        if state.utf8.starts(with: "failed".utf8) { return false }
+        sleep(until: Clock.monotonic() + 20_000_000)
+      }
+      return false
+    }
+  }
+
+  /// `power DEVICE off|on`, DEVICE a service or its ACPI path: begun, on a
+  /// thread of its own, since the host's start and end call devmgr back.
+  func transition(_ command: PowerCommand) throws(NodeError) {
+    let name: String, on: Bool
+    switch command {
+    case .on(let n): (name, on) = (n, true)
+    case .off(let n): (name, on) = (n, false)
+    }
+    guard let device = devices.withLock({ list in list.first { same($0.service, name) || same($0.path, name) } }) else { throw .notFound }
+    guard !busy.withLock({ let was = $0; $0 = true; return was }) else { throw .denied }
+    let run: @Sendable () -> Void = { [self] in
+      var one = PowerController(now: { Clock.monotonic() })
+      one.devices = [device]
+      let actuator = Actuator(power: self, path: device.path), host = Host(launcher: launcher)
+      // Until it is off the device is told as `on`, so that its host's end
+      // resets it (`stop`) before its power is cut.
+      _ = on ? one.restore(0, actuator, supplies: NoSupplies(), host: host) : one.powerDown(0, actuator, supplies: NoSupplies(), host: host)
+      let after = one.devices[0]
+      devices.withLock { list in for i in list.indices where same(list[i].service, after.service) { list[i] = after } }
+      changed?(after.service, same(after.state, "on") ? "running" : same(after.state, "off") ? "powered off" : "failed: power")
+      print("devmgr: \(after.service): power \(after.state)" + (after.last.isEmpty ? "" : ", " + after.last) + (after.detail.isEmpty ? "" : ": " + after.detail))
+      busy.withLock { $0 = false }
+    }
+    guard let thread = try? Thread.spawn(run) else {
+      busy.withLock { $0 = false }
+      throw .io
+    }
+    _ = thread.release()
   }
 
   /// devmgr's `power`: a line a device.

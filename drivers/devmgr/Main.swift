@@ -344,6 +344,7 @@ final class Answers: @unchecked Sendable {
     }
     let power = DevicePower(launcher, state)
     broker.stop = { power.stop($0) }
+    power.changed = { service, state in for e in found { if let s = e.service, same(s, service) { findings.set(e, state) } } }
     tree.text("power", read: { power.text })
 
     // An input driver pushes its keys to kbdfs and its pointer's records to
@@ -371,6 +372,11 @@ final class Answers: @unchecked Sendable {
     let quiesced = Locked(false)
     tree.text("ctl", read: { "" }, write: { (text: String) throws(NodeError) in
       for line in Directives.lines(text) where !line.isEmpty {
+        if let command = PowerCommand.parse(line) {
+          guard !quiesced.withLock({ $0 }) else { throw .denied }
+          try power.transition(command)
+          continue
+        }
         guard same(line, "quiesce") else { throw .invalid }
         if quiesced.withLock({ let was = $0; $0 = true; return was }) { continue }
         launcher.stop()
