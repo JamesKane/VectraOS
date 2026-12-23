@@ -13,3 +13,22 @@ if(ATHANOR_QEMU)
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
   set_tests_properties(athanor-uefi-boot-programs PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")
 endif()
+
+# The crash variant: rc running a script that starts programs which crash (crash-victim(8)).
+croi_user_program(${_programs}/crash-victim PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/crashd/victim/Main.swift)
+set(_crash_script ${PROJECT_SOURCE_DIR}/user/test/rc/crash.rc)
+set(ATHANOR_CRASH_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
+list(FILTER ATHANOR_CRASH_ENTRIES EXCLUDE REGEX "^etc/manifests/|^etc/rc/|^lib/(fonts|theme)/")
+list(APPEND ATHANOR_CRASH_ENTRIES bin/t-cat=${_programs}/rctools
+     bin/crash-victim=${_programs}/crash-victim etc/rc/crash=${_crash_script}
+     etc/manifests/bootfs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/bootfs etc/manifests/crash-test.manifest=${_manifests}/crash-test)
+athanor_variant(crash ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_CRASH_ENTRIES}" ${_programs}/rc ${_programs}/rctools ${_programs}/crash-victim ${_crash_script}
+                ${_manifests}/crash-test)
+if(ATHANOR_QEMU)
+  add_test(NAME athanor-uefi-boot-crash
+           COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_CRASH_ESP} ${CROI_EDK2_DIR} 4
+                   "^athanor: launcher: crash-victim faulted: (unmapped|protection) at 0x10, pc 0x[0-9a-f]+$" "^crash-test: passed$"
+                   "^athanor: launcher: crash-test ended with 0$"
+                   "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
+  set_tests_properties(athanor-uefi-boot-crash PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=60")
+endif()

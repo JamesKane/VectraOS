@@ -595,6 +595,10 @@ function(croi_user_sys)
                    drivers/host/PCI.swift drivers/host/Registers.swift)
   croi_user_module(DevMgrPCI UNMARKED SWIFT drivers/devmgr/pci/PCI.swift drivers/devmgr/pci/Ecam.swift drivers/devmgr/pci/BusManager.swift
                    drivers/devmgr/pci/RootLease.swift)
+  # What the launcher keeps itself: crash records (on the volume, by the fs service's protocols).
+  croi_user_module(CrashLog SWIFT lib/crashlog/CrashLog)
+  croi_user_module(CrashD SWIFT services/crashd/lib)
+  croi_user_module(Fs IPC SWIFT services/fs/lib)
   croi_user_module(Launch IPC UNMARKED SWIFT system/launch/lib system/launch/native)
   croi_user_module(PCI SWIFT drivers/bus/pci/lib)
   croi_user_module(TDACPI SWIFT drivers/bus/acpi/lib)
@@ -621,7 +625,6 @@ function(croi_user_sys)
   croi_user_module(Noise SWIFT services/9gate/noise)
   croi_user_module(TLS SWIFT system/tls/lib)
   croi_user_module(Factotum IPC SWIFT services/factotum/lib)
-  croi_user_module(Fs IPC SWIFT services/fs/lib)
   # POSIX's files over the namespace, with the C names (posix_spawn, in Spawn.swift, still calls Croi's API), and the shell's language.
   croi_user_module(FDIO UNMARKED SWIFT system/fdio/lib system/fdio/native/Startup.swift system/fdio/native/Exports.swift system/fdio/native/Fts.swift
                    SOURCES system/fdio/native/open.c system/fdio/native/nftw.c)
@@ -652,15 +655,13 @@ function(croi_user_sys)
   croi_user_module(AccessTree SWIFT ui/access/lib)
   croi_user_module(UICore RECURSE SWIFT ui/core/lib)
   croi_user_module(Settings SWIFT system/settings/lib)
-  # Services: the keyboard, mouse, audio graph, Radharc's protocol, the console, the plumber, /proc and crash records.
+  # Services: the keyboard, mouse, audio graph, Radharc's protocol, the console, the plumber and /proc.
   croi_user_module(Kbdfs SWIFT services/kbdfs/lib)
   croi_user_module(Mouse SWIFT services/mouse/lib)
   croi_user_module(AudioMix SWIFT services/audio/lib)
   croi_user_module(Radharc IPC SWIFT services/radharc/lib)
   croi_user_module(Console RECURSE SWIFT services/console/lib)
   croi_user_module(Plumber SWIFT services/plumber/lib)
-  croi_user_module(CrashLog SWIFT lib/crashlog/CrashLog)
-  croi_user_module(CrashD SWIFT services/crashd/lib)
   croi_user_module(Proc UNPORTED SWIFT services/proc/lib)
   # The SDK's core (sdk(2)), hot reload (D122) and the codecs.
   croi_user_module(VX UNMARKED SWIFT sdk/core sdk/native)

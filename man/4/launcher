@@ -28,8 +28,8 @@ The launcher's tree, at `/svc/launcher` in a service whose manifest says `launch
 - `about` is a line for each service that describes itself: its name, its group and the sentence, apart by tabs.
 - `trace/ctl`, `trace/kernel.trace` and `trace/procs` are the kernel's sampler (trace(8)): `ctl` takes `start [hz N] [pages N]` and `stop`; `kernel.trace` is the recording, in trace(6)'s format, and `procs` names the programs running, the services' and those they started, and where the code of each runs.
   A recording stays readable until the next `start`.
-- `crash` is the faults no thread handled, the last 32, one record each (crash(6)): `crash <n>`, `boot`, then the lines `service` and `start`, or `program` and `pid`, then `thread`, `kind` (`unmapped`, `protection`, `bus`, `illegal`, `alignment` or `other`), `address`, `pc`, `sp`, `syndrome`, the flags and the thread's registers.
-  Once fs(4) answers, the records are kept on the volume as `/data/crash/BOOT-N`, and those of earlier boots are listed first.
+- `crash` is this boot's faults that no thread handled, a record for each cause (crash(6)): what faulted and where, the thread's registers, its backtrace and where its code runs.
+  Once fs(4) answers, the records are kept on the volume as `/data/crash/<n>`.
   The launcher ends the faulting domain with the code 0x46, and the restart policy then applies; it logs `<service> faulted: <kind> at <address>, pc <pc>`.
 - `ctl` takes one command a write.
   `kill SERVICE` ends the service's domain, and its restart policy then applies.

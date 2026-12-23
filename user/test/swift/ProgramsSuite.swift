@@ -61,7 +61,9 @@ enum ProgramsSuite {
         guard let child = image.start("faults") else { return check(false, "a program starts") }
         let number = child.number
         check(child.program.exitCode() == 0xfa17_0000_0000_0010, "a fault ends it with the code its starter knows")
-        check(has(text("/svc/launcher/crash"), "pid \(number)"), "and is recorded")
+        var recorded = false
+        for w in text("/svc/launcher/crash").utf8.split(separator: 0x20) where w.elementsEqual("pid=\(number)".utf8) { recorded = true }
+        check(recorded, "and is recorded")
         check(!named(number), "it is named no longer")
         // The endpoint goes on taking both kinds of call.
         guard let next = image.start("waits") else { return check(false, "a program starts after it") }

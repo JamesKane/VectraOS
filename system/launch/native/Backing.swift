@@ -283,7 +283,7 @@ final class Backing: @unchecked Sendable {
   let lock = Lock()
   /// The endpoint every service's faults are calls on, and every program's that one starts; and that each calls to tell of what it starts.
   let faults: Handle
-  let crashes = CrashLog()
+  let crashes = CrashRecords()
   /// The programs the services have started.
   let started = StartedPrograms()
   let sampler = Sampler()
