@@ -1,0 +1,33 @@
+#!/bin/rc
+# Programs rc starts, as the launcher has them: a crash's record
+# (crash(6)).
+failed=()
+fn want {
+	if(~ $status '') echo crash-test: ok: $1
+	if not {
+		echo crash-test: FAILED: $1, with $"x read last
+		failed=($failed $1)
+	}
+}
+
+crash-victim null
+x=$status
+! ~ $"x ''; want 'a crash is no success'
+x=`{t-cat </svc/launcher/crash}
+~ $"x *'program=crash-victim'*; want 'it is recorded by its name'
+~ $"x *'exception=fatal-page-fault'*; want 'with the fault'
+~ $"x *'address=0x10'*; want 'and its address'
+frames=()
+for(w in $x) if(~ $w bin/crash-victim+0x*) frames=($frames $w)
+~ $#frames [3-9]; want 'its backtrace has the three callers'
+~ $"x *' bin/crash-victim'*; want 'and it says where the program was'
+~ $"x *'count=1'*; want 'it happened once'
+crash-victim null
+x=`{t-cat </svc/launcher/crash}
+~ $"x *'count=2'*; want 'the same crash again is the same record'
+crash-victim jump
+x=`{t-cat </svc/launcher/crash}
+~ $"x *' pc=0x20 '*; want 'another is another'
+
+if(! ~ $#failed 0) exit $"failed
+echo crash-test: passed

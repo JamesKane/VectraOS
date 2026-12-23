@@ -121,8 +121,11 @@ public enum Program {
             let record = images.count > 1 ? handover(set, images) : []
             let pages = max(stackPages, ((images[0].elf.stackSize ?? 0) + pageSize - 1) / pageSize)
             let stack = try makeStack(name, in: domain, pages: pages, record: record, threadArea: set.threadArea)
-            return Spawned(domain: domain, entry: images[0].elf.entry &+ images[0].delta, me: me, sched: sched,
-                           stackTop: stack.top, tls: stack.tls, linkMap: stack.record)
+            var spawned = Spawned(domain: domain, entry: images[0].elf.entry &+ images[0].delta, me: me, sched: sched,
+                                  stackTop: stack.top, tls: stack.tls, linkMap: stack.record)
+            spawned.path = ProgramCall.bytes(name)
+            for k in images.indices { spawned.code += images[k].loaded(k == 0 ? name : "lib/" + images[k].name) }
+            return spawned
         } catch {
             _ = sys(Call.domainKill, domain, 0)
             close(raw: domain)

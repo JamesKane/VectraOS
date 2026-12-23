@@ -31,7 +31,7 @@ A second panic inside the writing of the first is dropped.
 A CPU that panics while another already does stops itself, so a panic makes one report and one record.
 
 At the next boot the kernel prints a record it finds on the console (its message, registers, backtrace and the end of the log) and marks it shown, which the CRC leaves out, so that the next boot after that doesn't print it again.
-It puts a copy in the boot data, as an item of type `CROI_ZBI_TYPE_CRASHLOG`, which crashd(8) reads and publishes to `/data/crash`.
+It puts a copy in the boot data, as an item of type `CROI_ZBI_TYPE_CRASHLOG`, which a crash service reads and publishes to `/data/crash`.
 Only then does `system_powerctl` with `CROI_SYSTEM_POWERCTL_CLEAR_CRASHLOG` clear the region, so that a boot that dies before the record is on the disk still has it.
 A new panic replaces whatever is there.
 
@@ -40,15 +40,15 @@ A warm boot (warmboot(8)) keeps the region, and the record in it.
 ## After a panic: a warm boot
 
 A machine whose reset clears RAM, as the Orange Pi 6 Plus's does, loses the record with the reset.
-With `croi.panic=warmboot` on the kernel's command line the panic goes into a new kernel instead, without a reset: RAM stays, and the new kernel prints the record, hands it to crashd(8) and carries on.
+With `croi.panic=warmboot` on the kernel's command line the panic goes into a new kernel instead, without a reset: RAM stays, and the new kernel prints the record, hands it to a crash service and carries on.
 Reset stays the default.
 It needs the loader to keep the kernel's file (`croi.panic=warmboot` is read by the loader too, which keeps a copy of the ELF in `CROI_MEM_KERNEL_FILE` pages), and amd64 or arm64.
 
 User space has started and the kernel has built the next kernel ahead of the panic: its image loaded at a new random base, its handoff and page tables, and this boot's bootfs where it is, unchanged.
 That costs about 20 MiB of RAM: the kept ELF, the next image (each about 9 MiB) and the handoff run with its tables, and none for the bootfs.
 When a panic comes it stops the other CPUs (arm64: turns them off), writes the record, turns off the interrupt controller's tables and the IOMMUs, as a warm boot does, and jumps.
-The panic resets the machine as before if it can't: the kernel isn't armed, a second panic comes while it jumps, a CPU doesn't stop, the panic is on amd64's other-than-boot CPU, or the record from the last panic is still waiting in the region, which is so until crashd(8) has published it: a panic that repeats before then resets, so a loop of panics can't become a loop of warm boots that never reaches crashd.
-After crashd clears the record the kernel builds the next one again.
+The panic resets the machine as before if it can't: the kernel isn't armed, a second panic comes while it jumps, a CPU doesn't stop, the panic is on amd64's other-than-boot CPU, or the record from the last panic is still waiting in the region, which is so until a crash service has published it: a panic that repeats before then resets, so a loop of panics can't become a loop of warm boots that never reaches it.
+After it clears the record the kernel builds the next one again.
 
 The devices aren't stopped by devmgr(8): nothing in a panic can ask it to.
 devmgr hands the kernel the writes that stop them ahead of time (system_powerctl(2) `QUIESCE_SET`): for each PCI function it finds, the write that turns off its bus mastering.
@@ -58,7 +58,7 @@ The Orange Pi 6 Plus needs it: with devices running, the hardware resets within 
 
 # SEE ALSO
 
-crash(6), crashd(8), system_powerctl(2), reboot(8)
+crash(6), system_powerctl(2), reboot(8)
 
 # BUGS
 
