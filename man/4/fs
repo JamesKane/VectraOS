@@ -116,7 +116,7 @@ The volume has no modes; the attribute is a typed one, set and removed like any 
 Every change is in memory at once.
 A transaction group commits a second after the first change since the last, sooner when many blocks or pages written behind wait, and at once on a directory's sync; a file's sync writes the intent log instead.
 Either writes back every file's pages first.
-With nothing changed since the last commit there is nothing to write, and a `sync` leaves the volume as it is, byte for byte; a change journal longer than its 65,536 records is shortened, by 4096 at most, only in a commit that writes a change (taisce(4)).
+With nothing changed since the last commit there is nothing to write, and a `sync` leaves the volume as it is, byte for byte; a change journal longer than its 65,536 records is shortened only in a commit that writes a change (taisce(4)).
 Watchers and live queries hear of a change as it is made in memory, so they may hear of one a crash then loses.
 A watcher that stops reading is left at most 1024 changes and one `overflow` (node(5)).
 

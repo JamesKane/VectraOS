@@ -49,10 +49,13 @@ public struct FileSystem<Device: BlockDevice>: ~Copyable, FileReading {
   /// The snapshots streams read, sending or receiving: not deleted
   /// meanwhile.
   var sendHolds: [SendHold] = []
-  /// How many journal records a commit keeps, and how many it drops at
-  /// most.
+  /// How many journal records a commit keeps, and how many it may drop
+  /// however few it adds.
   var journalKeep: UInt64 = 65_536
   var journalDrop = 4096
+  /// `nextSeq` when the journal was last cut: what came since, a commit
+  /// may drop as many of.
+  var journalCutAt: UInt64 = 1
 
   public static var root: UInt64 { FSKey.rootDirectory }
   public static var maxName: Int { 255 }
@@ -102,6 +105,7 @@ public struct FileSystem<Device: BlockDevice>: ~Copyable, FileReading {
     for (key, value) in try fs.engine.scan(registry, from: []) { fs.indices.append(try IndexInfo.decode(key, value)) }
     if let (last, _) = try fs.engine.floor(journal, [UInt8](repeating: 0xFF, count: 8)) {
       fs.nextSeq = FSKey.readU64(last, at: 0) + 1
+      fs.journalCutAt = fs.nextSeq
     }
     for (key, _) in try fs.engine.scan(orphans, from: []) {
       try fs.destroy(FSKey.readU64(key, at: 0))
@@ -137,16 +141,20 @@ public struct FileSystem<Device: BlockDevice>: ~Copyable, FileReading {
     try engine.commitGroup()
   }
 
-  /// Drops the journal's oldest records past `journalKeep`, `journalDrop`
-  /// at most.
+  /// Drops the journal's oldest records past `journalKeep`: at most
+  /// `journalDrop`, or as many as were added since it was last cut if that
+  /// is more. So no load outruns it, and what it adds to a commit is
+  /// bounded by what the commit's own changes wrote.
   mutating func boundJournal() throws(TaisceError) {
-    guard nextSeq > journalKeep else { return }
-    let old = try engine.scan(Self.journal, from: [], to: FSKey.u64(nextSeq - journalKeep), limit: journalDrop)
-    guard !old.isEmpty else { return }
-    // A full volume keeps them until there's room.
-    do throws(TaisceError) {
-      try engine.apply(old.map { .delete(tree: Self.journal, key: $0.key) })
-    } catch .noSpace {}
+    if nextSeq > journalKeep {
+      let most = max(journalDrop, Int(nextSeq - journalCutAt))
+      let old = try engine.scan(Self.journal, from: [], to: FSKey.u64(nextSeq - journalKeep), limit: most)
+      // A full volume keeps them until there's room.
+      do throws(TaisceError) {
+        if !old.isEmpty { try engine.apply(old.map { .delete(tree: Self.journal, key: $0.key) }) }
+      } catch .noSpace { return }
+    }
+    journalCutAt = nextSeq
   }
 
   /// An encrypted volume's keybag (nil for a plain one).

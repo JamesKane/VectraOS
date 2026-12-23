@@ -541,15 +541,8 @@ func withoutEnd(_ stream: [UInt8]) -> [UInt8] { Array(stream.dropLast(13)) }
     fs.journalDrop = 8
     for i in 0..<20 { _ = try fs.create(root, n("f\(i)"), .file, mode: 0o644, now: 2) }
     try fs.sync()
-    #expect(try fs.journal(after: 0).first?.seq == 9)  // the cap
-    // Nothing to commit: nothing is dropped.
-    for _ in 0..<5 { try fs.sync() }
-    #expect(try fs.journal(after: 0).first?.seq == 9)
-    for i in 20..<25 {
-      _ = try fs.create(root, n("f\(i)"), .file, mode: 0o644, now: 2)
-      try fs.sync()
-    }
-    let next = fs.nextSeq
+    let next = fs.nextSeq  // 41: two records a file
+    #expect(try fs.journal(after: 0).first?.seq == next - 10)
     #expect(try fs.journal(after: 0).map(\.seq) == Array((next - 10)..<next))
     // All of it asked for: the newest stays.
     try fs.trimJournal(through: .max)
@@ -584,6 +577,48 @@ func withoutEnd(_ stream: [UInt8]) -> [UInt8] { Array(stream.dropLast(13)) }
     // The change's own commit, then those that only give its blocks back.
     for _ in 0..<4 { try again.sync() }
     #expect(try again.journal(after: 0, limit: 1).first?.seq == first + drop)
+    try again.check()
+  }
+
+  /// Groups that each add several times `journalDrop`: a journal as long
+  /// as it may be grows by none of them, and one longer (a backlog) stays
+  /// as long as it was, until small commits work it off.
+  @Test func aLoadDoesNotOutrunTheJournalsCut() throws {
+    var fs = try newFS()
+    fs.journalDrop = 8
+    var made = 0
+    func load(_ fs: inout FileSystem<MemoryDevice>, _ files: Int) throws {
+      for _ in 0..<files {
+        _ = try fs.create(root, n("f\(made)"), .file, mode: 0o644, now: 2)
+        made += 1
+      }
+      try fs.sync()
+    }
+    func length(_ fs: inout FileSystem<MemoryDevice>) throws -> Int { try fs.journal(after: 0).count }
+    fs.journalKeep = .max
+    try load(&fs, 100)
+    fs.journalKeep = 50
+    var before = try length(&fs)
+    #expect(before == 200)
+    for files in [30, 60, 5, 30] {  // the third adds 10 records, just over 8
+      try load(&fs, files)
+      #expect(try length(&fs) == before)
+    }
+    for _ in 0..<3 {  // two records in, eight out
+      try load(&fs, 1)
+      #expect(try length(&fs) == before - 6)
+      before -= 6
+    }
+    // A mount knows nothing of the groups before it.
+    var again = try FileSystem.mount(fs.engine.store.volume.device)
+    (again.journalKeep, again.journalDrop) = (50, 8)
+    try load(&again, 1)
+    #expect(try length(&again) == before - 6)
+    while try length(&again) > 50 { try load(&again, 1) }
+    for _ in 0..<3 {
+      try load(&again, 40)
+      #expect(try length(&again) == 50)
+    }
     try again.check()
   }
 
