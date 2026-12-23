@@ -109,30 +109,30 @@ func popupChecks(_ ns: Namespace) {
   check(popupLines(ns).isEmpty && PopupWorld.popups == 0, "no menu is open, so there is no popup")
 
   // A click on the menu's title opens the menu, in a popup of its own over its window.
-  check(click(ns, area[0] + 14, area[1] + 10), "the pointer clicks the menu's title")
-  check(until { popupLines(ns).count == 1 }, "the menu opens in a popup that Radharc lists")
-  check(until { PopupWorld.popups == 1 }, "the client holds one popup for its one menu level")
+  checkInput(click(ns, area[0] + 14, area[1] + 10), "the pointer clicks the menu's title")
+  checkInput(until { popupLines(ns).count == 1 }, "the menu opens in a popup that Radharc lists")
+  checkInput(until { PopupWorld.popups == 1 }, "the client holds one popup for its one menu level")
   let a = popupArea(ns, area)
-  check(popupLines(ns).first?.first == Int(id) && a.x >= 0 && a.y > 0 && a.width > 0 && a.height > 0,
+  checkInput(popupLines(ns).first?.first == Int(id) && a.x >= 0 && a.y > 0 && a.width > 0 && a.height > 0,
         "the popup is the window's, below its menu bar")
 
   // The wheel and the secondary button over the popup come to the window through the popup's own input ring.
   let centre = (area[0] + a.x + a.width / 2, area[1] + a.y + a.height / 2)
-  check(pointTo(ns, centre.0, centre.1), "the pointer moves over the popup")
+  checkInput(pointTo(ns, centre.0, centre.1), "the pointer moves over the popup")
   print("qemu: mouse_wheel down")
-  check(until { PopupWorld.wheels >= 1 }, "a wheel notch over the popup reaches its window")
+  checkInput(until { PopupWorld.wheels >= 1 }, "a wheel notch over the popup reaches its window")
   print("qemu: mouse_right down")
   print("qemu: mouse_right up")
-  check(until { PopupWorld.secondaries >= 1 }, "a secondary press over the popup reaches its window")
+  checkInput(until { PopupWorld.secondaries >= 1 }, "a secondary press over the popup reaches its window")
 
   // Escape closes the menu, and its popup goes.
   print("qemu: sendkey esc")
-  check(until { popupLines(ns).isEmpty && PopupWorld.popups == 0 }, "Escape closes the menu and its popup")
+  checkInput(until { popupLines(ns).isEmpty && PopupWorld.popups == 0 }, "Escape closes the menu and its popup")
 
   // A press in another window takes the focus, and the menu closes with it.
-  check(click(ns, area[0] + 14, area[1] + 10) && until { popupLines(ns).count == 1 }, "the menu opens again")
+  checkInput(click(ns, area[0] + 14, area[1] + 10) && until { popupLines(ns).count == 1 }, "the menu opens again")
   if let other = listedArea(ns, "desktop-test") {
-    check(click(ns, other[0] + other[2] / 2, other[1] + other[3] / 2) && until { popupLines(ns).isEmpty && PopupWorld.popups == 0 },
+    checkInput(click(ns, other[0] + other[2] / 2, other[1] + other[3] / 2) && until { popupLines(ns).isEmpty && PopupWorld.popups == 0 },
           "a press in another window closes the menu and its popup")
   } else {
     check(false, "the other window is listed")
@@ -160,27 +160,27 @@ func popupChecks(_ ns: Namespace) {
     if let at = listedArea(ns, "popup-test"), until({ statusNumbers(ns, "focused").first == Int(id) }) {
       let framesBefore = PopupWorld.frames
       let opened = click(ns, at[0] + 21, at[1] + 15) && until { popupLines(ns).count == 1 && PopupWorld.popups == 1 }
-      if !opened {
+      if !opened, hasInput {
         Log.write("athanor: desktop-test: at 150%: window \(at[0]) \(at[1]) \(at[2]) \(at[3]), pointer \(statusNumbers(ns, "pointer").first ?? -1) \(statusNumbers(ns, "pointer").last ?? -1), popups \(popupLines(ns).count) held \(PopupWorld.popups), frames \(framesBefore) to \(PopupWorld.frames), focused \(statusNumbers(ns, "focused").first ?? -1) id \(id)\n")
       }
-      check(opened, "at 150% the menu opens in its popup")
+      checkInput(opened, "at 150% the menu opens in its popup")
       let s = popupArea(ns, at)
-      check(abs(s.width - width100 * 3 / 2) <= 4 && abs(s.height - height100 * 3 / 2) <= 4,
+      checkInput(abs(s.width - width100 * 3 / 2) <= 4 && abs(s.height - height100 * 3 / 2) <= 4,
             "the popup is the menu's area in device pixels at 150%")
-      check(abs(s.x - a.x * 3 / 2) <= 4 && abs(s.y - a.y * 3 / 2) <= 4, "Radharc places the popup where the client asked, in device pixels")
+      checkInput(abs(s.x - a.x * 3 / 2) <= 4 && abs(s.y - a.y * 3 / 2) <= 4, "Radharc places the popup where the client asked, in device pixels")
       print("qemu: sendkey esc")
-      check(until { popupLines(ns).isEmpty && PopupWorld.popups == 0 }, "Escape closes the menu at 150%")
+      checkInput(until { popupLines(ns).isEmpty && PopupWorld.popups == 0 }, "Escape closes the menu at 150%")
     } else {
       check(false, "the window is listed and raised at 150%")
     }
-    check((try? ctl.writeText("scale auto\n")) != nil && until { PopupWorld.scale == 120 && PopupWorld.size == (300, 230) },
-          "the scale given back to the output, the window draws at 300 by 230 again")
+    check((try? ctl.writeText("scale 100\n")) != nil && until { PopupWorld.scale == 120 && PopupWorld.size == (300, 230) },
+          "at 100% again, the window draws at 300 by 230")
   } else {
     check(false, "the windows ctl opens")
   }
 
   // A menu open when its window goes: the popup goes with it.
-  check(click(ns, area[0] + 14, area[1] + 10) && until { popupLines(ns).count == 1 }, "the menu opens once more")
+  checkInput(click(ns, area[0] + 14, area[1] + 10) && until { popupLines(ns).count == 1 }, "the menu opens once more")
   PopupWorld.closing = true
   PopupWorld.wake()
   check(until { PopupWorld.finished }, "the session ends with its last window")
@@ -196,6 +196,7 @@ func popupArea(_ ns: Namespace, _ window: [Int]) -> (x: Int, y: Int, width: Int,
 
 /// Moves the pointer to (x, y): whether it got there.
 func pointTo(_ ns: Namespace, _ x: Int, _ y: Int) -> Bool {
+  guard hasInput else { return false }
   let p = statusNumbers(ns, "pointer")
   guard p.count == 2 else { return false }
   if p == [x, y] { return true }

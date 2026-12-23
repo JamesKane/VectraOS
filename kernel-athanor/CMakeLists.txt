@@ -331,13 +331,13 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
   set_tests_properties(athanor-uefi-boot-below-baseline PROPERTIES ENVIRONMENT "ATHANOR_CPU=cortex-a72;ATHANOR_BOOT_SECONDS=60")
   # Reboot: the launcher ends its services and asks firmware to reset through a Trap; QEMU (-no-reboot) must then end by itself.
   add_test(NAME athanor-uefi-boot-reboot
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_REBOOT_ESP} ${CROI_EDK2_DIR} 4 "^athanor: launcher: rebooting$")
-  set_tests_properties(athanor-uefi-boot-reboot PROPERTIES ENVIRONMENT "ATHANOR_EXPECT_EXIT=1;ATHANOR_BOOT_SECONDS=60")
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_REBOOT_ESP} ${CROI_EDK2_DIR} 4 "^athanor: desktop-test: [0-9]+ of [0-9]+ checks passed, [0-9]+ skipped: no keys or pointer$" "^athanor: launcher: rebooting$")
+  set_tests_properties(athanor-uefi-boot-reboot PROPERTIES ENVIRONMENT "ATHANOR_EXPECT_EXIT=1;ATHANOR_NO_INPUT=1;ATHANOR_SCREEN=1920x1080;ATHANOR_BOOT_SECONDS=150")
   # A machine without QEMU's devices, as the boards are (booted from NVMe; no edu, no virtio disk, input or console): each probe of a device says
   # it skipped, the NVMe disks are read-only and hold what they held, and the reboot image still reaches the launcher's reboot.
   add_test(NAME athanor-uefi-boot-novirtio
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-novirtio.sh ${ATHANOR_REBOOT_ESP} ${CROI_EDK2_DIR} 4 ${VX})
-  set_tests_properties(athanor-uefi-boot-novirtio PROPERTIES ENVIRONMENT "ATHANOR_BOOT_SECONDS=60")
+  set_tests_properties(athanor-uefi-boot-novirtio PROPERTIES ENVIRONMENT "ATHANOR_BOOT_SECONDS=150")
   # Apps: the shell apps' windows are drawn.
   add_test(NAME athanor-uefi-boot-apps
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_APPS_ESP} ${CROI_EDK2_DIR} 4 "^athanor: vt: screen shows athanor-vt-ok$" "^athanor: vt: screen shows athanor-typed$" "^athanor: vt: opened /data/papers/a\\.md$"

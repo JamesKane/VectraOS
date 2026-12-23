@@ -60,6 +60,8 @@ n=0
 for spec in ${ATHANOR_NVME:-}; do
   extra+=(-drive "if=none,format=raw,file=${spec#*=},id=nvme$n" -device "nvme,drive=nvme$n,serial=${spec%%=*}"); n=$((n + 1))
 done
+# ATHANOR_SCREEN=1920x1080: the framebuffer's size, which only amd64's VGA lets the firmware be told (arm64's is 800x600).
+[ -z "${ATHANOR_SCREEN:-}" ] || [ "${ATHANOR_ARCH:-arm64}" != "amd64" ] || extra+=(-device "VGA,xres=${ATHANOR_SCREEN%x*},yres=${ATHANOR_SCREEN#*x}")
 if [ "${ATHANOR_ARCH:-arm64}" = "amd64" ]; then
   vars="${ATHANOR_VARS:-$work/vars.raw}"; [ -e "$vars" ] || cp "$edk2/ovmf/OVMF_VARS.fd" "$vars"
   qemu-system-x86_64 -machine q35 -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G \
@@ -147,6 +149,7 @@ lpid=$!
 # turned into QMP events as it appears. Nothing here is timed: a command is sent when its line has been read, in order.
 pump() {
   local sock="$work/qmp.sock"
+  [ -z "${ATHANOR_NO_INPUT:-}" ] || return                                                   # ATHANOR_NO_INPUT: nobody at the keys, as at a board
   while in_time && ! { tr -d '\r' <"$log" | grep -q "^radharc: [0-9]*x[0-9]* on "; }; do sleep 0.1; done
   [ -S "$sock" ] || return
   mkfifo "$work/q"

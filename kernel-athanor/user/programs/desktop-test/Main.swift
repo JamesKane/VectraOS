@@ -81,6 +81,10 @@ func run(_ started: Startup) throws(Status) {
   var compositor = RadharcIPC.CompositorClient(channel: cap)
   let screen = try? compositor.screen()
   check(screen.map { $0.width >= 640 && $0.height >= 480 } == true, "the screen is the framebuffer's")
+  // The checks are in the pixels of a scale of 100%, which a big screen's own scale isn't (1920 by 1080's is 150%, radharc(4)).
+  check(ns.writeText("/svc/windows/ctl", "scale 100\n") && until { holds(ns.readText("/svc/windows/status") ?? "", "\nscale 100%\n") },
+        "ctl sets the UI scale to 100%")
+  findNeeds(ns)
   let (w, h) = (200, 120)
   guard let opened = try? compositor.open(title: "desktop-test", width: UInt32(w), height: UInt32(h)) else {
     Process.fail("desktop-test: FAILED: a window opens")
@@ -89,7 +93,11 @@ func run(_ started: Startup) throws(Status) {
   let first = opened.take(window: &windowCap, input: &inputMemory, doorbell: &doorbell)
   guard let wcap = windowCap else { Process.fail("desktop-test: FAILED: its window's session") }
   var window = RadharcIPC.WindowClient(channel: wcap)
-  check(first.width == UInt32(w) && first.height == UInt32(h) && first.focused, "its first configure: its size, focused")
+  let configured = first.width == UInt32(w) && first.height == UInt32(h) && first.focused
+  if !configured {
+    Log.write("athanor: desktop-test: its first configure is \(first.width) by \(first.height), " + (first.focused ? "focused" : "not focused") + "\n")
+  }
+  check(configured, "its first configure: its size, focused")
   check((try? window.place(x: 100, y: 100)) != nil, "it places itself")
   // An image of 40 by 20, its first row red, the rest green.
   let image = addImage(&window, id: 1, width: 40, height: 20) { $0 < 40 ? 0x00FF_0000 : 0x0000_FF00 }
@@ -139,7 +147,7 @@ func run(_ started: Startup) throws(Status) {
     if e.kind == .keyDown { key = e }
     return e.kind == .keyDown
   }
-  check(typed && key?.code == 0x04 && key?.character == 0x61, "a key typed comes to the focused window: a, usage 4")
+  checkInput(typed && key?.code == 0x04 && key?.character == 0x61, "a key typed comes to the focused window: a, usage 4")
   storeChecks(ns)
   keyboardRepeatChecks(ns, &ring, bell)
   pointerChecks(ns, &ring, bell)
@@ -158,7 +166,7 @@ func run(_ started: Startup) throws(Status) {
   scaleChecks(ns, &compositor, theme: theme, screen: scr)
   popupChecks(ns)
   _ = consume window
-  Log.write(failures == 0 ? "athanor: desktop-test: \(checks) of \(checks) checks passed\n" : "athanor: desktop-test: \(checks - failures) of \(checks) checks passed, \(failures) FAILED\n")
+  Log.write(summary())
   Process.exit(code: failures == 0 ? 0 : 1)
 }
 
