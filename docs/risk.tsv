@@ -219,8 +219,8 @@ lib/quiesce/tests/	-	QuiesceTests	-	-
 kernel/Kernel/PanicQuiesce.swift	all	QuiesceTests	athanor-uefi-boot	man
 kernel/Kernel/PanicRecord.swift	all	CrashLogTests	athanor-uefi-boot	man
 kernel/Kernel/Panic.swift	all	CrashLogTests	athanor-uefi-boot	man
-sdk/tests/install/	all	-	athanor-uefi-boot	-
-tools/install/	all	InstallTests	athanor-uefi-boot	man
+sdk/tests/install/	all	-	athanor-uefi-boot-cpu	-
+tools/install/	all	InstallTests	athanor-uefi-boot-cpu	man
 services/console/	all	ConsoleTests	athanor-uefi-boot,athanor-uefi-boot-apps	man
 services/plumber/	all	PlumberTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-guide,athanor-uefi-boot-tracker	man
 services/ndb/	all	NdbTests	athanor-uefi-boot,athanor-uefi-boot-names	man
@@ -372,6 +372,7 @@ kernel-athanor/devices.cmake	all	-	athanor-boot,athanor-boot-control,athanor-uef
 kernel-athanor/shell.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-stdio,athanor-uefi-boot-disk,athanor-uefi-boot-install,athanor-uefi-boot-install-slots,athanor-uefi-boot-ring	-
 kernel-athanor/run.cmake	all	-	athanor-uefi-boot-cpu	-
 kernel-athanor/tools/run.sh	all	-	-	-
+kernel-athanor/tools/devloop.sh	all	-	athanor-uefi-boot-cpu	-
 kernel-athanor/tools/check-cpu.sh	all	-	athanor-uefi-boot-cpu	-
 kernel-athanor/desktop-tests.cmake	all	-	athanor-uefi-boot-workspaces,athanor-uefi-boot-terminal,athanor-uefi-boot-vt,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-tracker,athanor-uefi-boot-kit,athanor-uefi-boot-display	-
 kernel-athanor/desktop.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-workspaces,athanor-uefi-boot-terminal,athanor-uefi-boot-vt,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-tracker,athanor-uefi-boot-kit,athanor-uefi-boot-display	-

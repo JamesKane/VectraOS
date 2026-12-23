@@ -2,13 +2,14 @@
 # Boots the cpu image with a test's keys and is the terminal of its cpu server (cpu(8)), over TCP: `vx cpu` and `vx remote boot` from this machine.
 # In order, each once the last is done: sessions two at a time, each pair open together; each service's files are those its manual page names; the
 # manual, the scripts of /bin and rc's builtins as a session has them; a build pushed to /dev/bin runs in place of the boot image's once its service
-# is restarted; a session dials out through its terminal's /net; `net` restarted under the server comes back, and the server answers after it; `vx remote boot` hands the node to
+# is restarted; a session dials out through its terminal's /net; `net` restarted under the server comes back, and the server answers after it; programs built here are
+# installed, replaced and hot reloaded (devloop.sh); `vx remote boot` hands the node to
 # this image's kernel and bootfs with another command line, and the new boot's server answers with the node's key and its volume. The guest then
 # reboots, and QEMU must end by itself. Every wait is for something the guest says or answers, under the boot's one limit.
 #   check-cpu.sh ESP-DIR EDK2-DIR CORES VX PLUMBER-ELF
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-esp="$1"; edk2="$2"; cores="$3"; vx="$4"; plumber="$5"
+esp="$1"; edk2="$2"; cores="$3"; vx="$4"; plumber="$5"; programs="$(dirname "$plumber")"
 keys="$here/../../services/cpu/tests"
 limit="${ATHANOR_BOOT_SECONDS:-240}"
 work="$(mktemp -d)"; boot=""
@@ -114,6 +115,8 @@ while up; do cpu status 'cat /svc/launcher/status'; has status 'net running rest
 has status 'net running restarts 1' || fail "net didn't come back under the cpu server" "$work/status.out"
 has status 'cpu running restarts 0' || fail "the cpu server didn't outlive net's restart" "$work/status.out"
 echo "ok: net restarted, and the cpu server answers over it"
+
+"$here/devloop.sh" "$vx" "$port" "$work" "$programs" || fail "the developer's loop"
 
 cpu keep 'echo kept over a warm boot >/data/kept; cat /data/kept'
 has keep 'kept over a warm boot' || fail "no file written to /data" "$work/keep.out"

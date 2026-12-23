@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// bin/devloop-t1, tier 1 (boot-devloop): a full Swift program, linked
+// bin/devloop-t1, tier 1: a full Swift program, linked
 // against bootfs's shared libraries (D124, linkmap(6)), which `vx install`
 // puts on a node's volume. It logs its version and arguments as
 // devloop-app does, then runs until it is stopped.

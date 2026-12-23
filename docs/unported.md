@@ -35,7 +35,6 @@ sources are in the tree. Nothing compiles most of them now, so expect calls of C
 | Program | Arguments of `croi_user_program(OUT ...)` | Test, manifest, machine |
 |---|---|---|
 | libhot10k.so | croi_user_library `SYS IPC ONONE SWIFT sdk/examples/minimal/hot/Frame.swift` and 10,000 generated lines (`kernel/CMakeLists.txt`, hot10k), DEFINES HOT_10K | `sdk/tests/hot/boot-reload.sh`, the time of a reload, for the speed pass; hot reload itself is in the launch boot |
-| devloop1, devloop2 | `PIE SYS SWIFT sdk/tests/install/App.swift sdk/tests/install/Version1.swift (or Version2.swift)` | in no image: `vx install` puts them on a node's volume (`sdk/tests/install/boot-devloop.sh`) |
 
 ## The GPU (Venus in QEMU on a Linux host, Mali on the Sky1)
 
