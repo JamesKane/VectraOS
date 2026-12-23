@@ -1,0 +1,10 @@
+# The desktop in the mode linlon(3) sets for the board's monitor: a minute of gpuwindow's window, then the firmware halted and a reboot, which gives firmware's mode back (user/test/swift/GPUApp.swift).
+service base-test
+program gpuapp
+arg gpuwindow
+arg 90
+mount /dev devmgr/dev
+mount /devmgr devmgr
+launcher
+machine
+until

@@ -144,7 +144,21 @@ if(CROI_ARCH STREQUAL "arm64")
   athanor_variant(gpumenu ${ATHANOR_KERNEL_IMAGE} "${_gpumenu_entries};etc/manifests/base-test.manifest=${_manifests}/gpuapp-menu;etc/drivers=${_mali_index}"
                   ${_mali_index} ${_programs}/mali ${_programs}/gpuapp ${_programs}/gpuwindow ${_programs}/menutest ${_manifests}/menutest ${_manifests}/gpuapp-menu
                   ${_manifests}/gpuwindow ${_manifests}/deskbar-board ${_manifests}/terminal-board ${_repo}/shell/notices/notices.manifest ${_blob})
+  # The gpumode variant: gpudisplay's desktop with dptx(3) too, so linlon(3) has the monitor's modes and Radharc sets the preferred one as it
+  # starts. A minute of gpuwindow's window and a reboot, which gives firmware's mode back whatever the screen shows.
+  set(_dptx_index ${CMAKE_BINARY_DIR}/athanor-drivers-dptx)
+  add_custom_command(OUTPUT ${_dptx_index}
+    COMMAND ${CMAKE_COMMAND} -E cat ${_linlon_index} ${_repo}/drivers/display/dptx/driver.manifest > ${_dptx_index}
+    DEPENDS ${_linlon_index} ${_repo}/drivers/display/dptx/driver.manifest)
+  set(_gpumode_entries ${_gpucompose_entries})
+  list(FILTER _gpumode_entries EXCLUDE REGEX "^etc/manifests/(base-test|gpuwindow|menutest|compose-test)[.]manifest=")
+  athanor_variant(gpumode ${ATHANOR_KERNEL_IMAGE} "${_gpumode_entries};etc/manifests/base-test.manifest=${_manifests}/gpuapp-mode;etc/manifests/gpuwindow.manifest=${_manifests}/gpuwindow-minute;etc/drivers=${_dptx_index}"
+                  ${_dptx_index} ${_programs}/mali ${_programs}/gpuapp ${_programs}/gpuwindow ${_programs}/dptx ${_programs}/linlon ${_manifests}/gpuapp-mode
+                  ${_manifests}/gpuwindow-minute ${_manifests}/deskbar-board ${_manifests}/terminal-board ${_repo}/shell/notices/notices.manifest ${_blob})
   if(ATHANOR_QEMU)
+    add_test(NAME athanor-uefi-boot-gpumode
+             COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_GPUMODE_ESP} ${CROI_EDK2_DIR} 4 "^gpuapp: desktop: deskbar, terminal and notices run$" "^gpuapp: gpuwindow: exited 1 ")
+    set_tests_properties(athanor-uefi-boot-gpumode PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=180;ATHANOR_GPU=2d")
     add_test(NAME athanor-uefi-boot-gpufirmware
              COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_GPUFIRMWARE_ESP} ${CROI_EDK2_DIR} 4 "^gpufirmware: no Mali GPU$")
     set_tests_properties(athanor-uefi-boot-gpufirmware PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=120")
