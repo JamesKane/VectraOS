@@ -49,15 +49,16 @@ add_custom_command(OUTPUT ${ATHANOR_BOARD_ELF}
           ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh --board
   DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh
   COMMENT "Building the Athanor kernel for the board's layout")
-include(${CMAKE_CURRENT_LIST_DIR}/user-sources.cmake)
+# A program's sources are what tools/build-user.sh says it used (its depfile); the modules they share are compiled once, in user-cache.
 set(ATHANOR_USER_PROGRAMS userboot hello crash floor status nodecat echod echocall echocount nodesrv nodeget hwprobe conformance smpstress callbench fbprobe pageuser gfxprobe dispatchtest inputprobe launcher flaky plumbprobe logprobe)
 set(ATHANOR_USER_ELFS)
 foreach(_p ${ATHANOR_USER_PROGRAMS})
   set(_elf ${CMAKE_BINARY_DIR}/athanor-${_p}.elf)
   add_custom_command(OUTPUT ${_elf}
-    COMMAND ${CMAKE_COMMAND} -E env ATHANOR_TOOLCHAIN_BIN=${CROI_TOOLCHAIN_DIR}/usr/bin
+    COMMAND ${CMAKE_COMMAND} -E env ATHANOR_TOOLCHAIN_BIN=${CROI_TOOLCHAIN_DIR}/usr/bin ATHANOR_USER_CACHE=${CMAKE_BINARY_DIR}/user-cache
             ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-user.sh arm64 ${_p} ${_elf}
-    DEPENDS vx ${CROI_IPC_PLUGIN} ${_user_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-user.sh
+    DEPENDS vx ${CROI_IPC_PLUGIN} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-user.sh
+    DEPFILE ${_elf}.d
     COMMENT "Building the user program ${_p}")
   list(APPEND ATHANOR_USER_ELFS ${_elf})
 endforeach()
