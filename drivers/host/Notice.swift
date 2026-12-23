@@ -12,7 +12,7 @@ import Sys
 public enum HostNotice {
   /// The Signal devmgr raises bit 1 of.
   public static let ask = HandleType.info(HandleType.pciConfig, 0x8000)
-  /// The doorbell that rings once the device has stopped.
+  /// The doorbell that rings once the device has stopped, and not if a step says it hasn't.
   public static let answer = HandleType.info(HandleType.pciConfig, 0x8001)
   /// The bits devmgr hears of it: the device has stopped, the host has gone.
   public static let stopped: UInt64 = 1, gone: UInt64 = 2
@@ -24,7 +24,8 @@ public enum HostNotice {
       let bell = Handle(raw: ask), done = Handle(raw: answer)
       guard (try? Signal.wait(bell, mask: 1)) != nil else { return }  // devmgr has ended
       HostShutdown.shared.run()
-      try? Doorbell.ring(done)
+      // Unrung, its end tells devmgr that the device wasn't stopped.
+      if !HostShutdown.shared.failed { try? Doorbell.ring(done) }
       Process.exit(code: 0)
     }.release()
   }

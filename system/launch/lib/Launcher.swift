@@ -1365,6 +1365,9 @@ public final class Launcher: @unchecked Sendable {
   /// How long `stop` waits to see every service end.
   public static let endPatience: Int64 = 2_000_000_000
 
+  /// How much longer a restart waits for the one that holds the hardware.
+  public static let quietPatience: Int64 = 30_000_000_000
+
   /// How long `stop` waits for each service's `shutdown` line.
   public static let shutdownPatience: Int64 = 5_000_000_000
 
@@ -1380,16 +1383,40 @@ public final class Launcher: @unchecked Sendable {
       }
     }
     var untaken: [String] = []
-    for a in asked {
-      let taken = Locked(false)
-      let thread = try? Worker { [self] in
-        guard var client = try? open(a.service) else { return }
-        if (try? client.writeText(a.text + "\n", a.file)) != nil { taken.withLock { $0 = true } }
-      }
-      thread?.join(deadline: Clock.monotonic() + Launcher.shutdownPatience)
-      if !taken.withLock({ $0 }) { untaken.append(a.service) }
-    }
+    for a in asked where !tell(a.service, a.file, a.text, patience: Launcher.shutdownPatience) { untaken.append(a.service) }
     return untaken
+  }
+
+  /// Writes `text` to `service`'s `file` on a thread of its own: whether it was taken within `patience`.
+  func tell(_ service: String, _ file: String, _ text: String, patience: Int64) -> Bool {
+    let taken = Locked(false)
+    let thread = try? Worker { [self] in
+      guard var client = try? open(service) else { return }
+      if (try? client.writeText(text + "\n", file)) != nil { taken.withLock { $0 = true } }
+    }
+    thread?.join(deadline: Clock.monotonic() + patience)
+    return taken.withLock { $0 }
+  }
+
+  /// Whether `s`, which holds the hardware, says that its devices are quiet
+  /// within `patience`, by its `shutdown` line; one told before says how that ended.
+  func quiets(_ s: Service, patience: Int64) -> Bool {
+    guard let d = s.manifest.shutdown, locked({ s.instance != nil && s.export != nil }) else { return false }
+    return tell(s.manifest.service, d.file, d.text, patience: patience)
+  }
+
+  /// Why the machine mustn't be handed to another system once its services
+  /// were told, `untaken` those that didn't take their line: the one that
+  /// holds the hardware has gone, or doesn't say that its devices are quiet,
+  /// asked once more. Nil where nothing is against it.
+  func unquiet(_ untaken: [String]) -> String? {
+    for s in locked({ services }) where holdsRoot(s) {
+      let name = s.manifest.service
+      if locked({ s.instance == nil }) { return "\(name) has ended" }
+      guard untaken.contains(where: { NodeIPC.same($0, name) }) else { continue }
+      if !quiets(s, patience: Launcher.quietPatience) { return "\(name) hasn't quieted the devices" }
+    }
+    return nil
   }
 
   /// Ends every service and the launcher's threads. First, each running

@@ -61,7 +61,8 @@ extension Launcher {
 
   /// Tells the services, then restarts (`reboot`) or powers off
   /// (`poweroff`) the machine; returns only if the machine refused, or
-  /// one was asked already.
+  /// one was asked already. A restart is refused where a device may not have
+  /// stopped, such as a GPU whose firmware a reset doesn't reach.
   public func powerDown(_ word: String) throws(LaunchError) {
     guard let command = Self.powerCommand(word) else { throw LaunchError("no command '\(word)'") }
     let first = locked { () -> Bool in
@@ -74,7 +75,12 @@ extension Launcher {
       // request that ends in a refusal would have quiesced and committed for nothing.
       let power = try PowerSwitch(self, command)
       log?("\(command): telling the services")
-      for name in announceShutdown() { log?("\(command): \(name) didn't take its shutdown line") }
+      let untaken = announceShutdown()
+      for name in untaken { log?("\(command): \(name) didn't take its shutdown line") }
+      // Off, no next system finds a device at work; after a restart it might.
+      if NodeIPC.same(command, "reboot"), let why = unquiet(untaken) {
+        throw LaunchError("\(why): one may run on in the next system's memory; turn the power off")
+      }
       try power.fire(command)
     } catch {
       locked { machineAsked = false }

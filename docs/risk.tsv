@@ -428,9 +428,10 @@ user/test/swift/MenuTest.swift	all	-	athanor-uefi-boot-menu,athanor-uefi-boot-gp
 user/test/swift/GPUApp.swift	all	-	athanor-uefi-boot-gpuloinnir,athanor-uefi-boot-gpucompose	-
 kernel-athanor/audio.cmake	all	-	athanor-uefi-boot-audio-virtio,athanor-uefi-boot-audio-hda,athanor-uefi-boot-tone	-
 user/test/swift/ToneTest.swift	all	-	athanor-uefi-boot-tone	-
-kernel-athanor/platform.cmake	all	-	athanor-uefi-boot-platform	-
-drivers/test/mmio-rng/	all	-	athanor-uefi-boot-platform	-
-user/test/swift/PlatformTest.swift	all	-	athanor-uefi-boot-platform	-
+kernel-athanor/platform.cmake	all	-	athanor-uefi-boot-platform,athanor-uefi-boot-platformown	-
+kernel-athanor/manifests-test/mmio-rng-own	all	-	athanor-uefi-boot-platformown	-
+drivers/test/mmio-rng/	all	-	athanor-uefi-boot-platform,athanor-uefi-boot-platformown	-
+user/test/swift/PlatformTest.swift	all	-	athanor-uefi-boot-platform,athanor-uefi-boot-platformown	-
 kernel-athanor/programs-started.cmake	all	-	athanor-uefi-boot-programs,athanor-uefi-boot-crash	-
 kernel-athanor/trace.cmake	all	-	athanor-uefi-boot-trace-collect	-
 kernel-athanor/tools/check-trace-collect.sh	all	-	athanor-uefi-boot-trace-collect	-

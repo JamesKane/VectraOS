@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # devmgr's end while its disks are written (user/test/swift/EndSuite.swift, in the scratch image): a fault, an exit, and every way there is to ask for it,
 # which are refused before the machine is rebooted. Two NVMe disks are at work, one slow and written raw, one a volume of fs's. At a fault and an exit the
-# launcher resets the machine: devmgr's end is never said, nor is anything waited for. After each the slow disk's partition holds only what it held and
+# launcher resets the machine: devmgr's end is never said; at a fault it is first asked, for 5 s at most, to quiet its devices, and at an exit nothing is waited for. After each the slow disk's partition holds only what it held and
 # what was written, the bytes outside it are as they were, vx fsck passes, and the next boot finds the volume sound.
 #   check-ends.sh ESP-DIR EDK2-DIR CORES VX
 set -uo pipefail
@@ -33,15 +33,17 @@ ours() {
   "$vx" fsck "$work/volume.img" </dev/null >"$work/fsck.log" 2>&1 || { cat "$work/fsck.log"; fail "$1: vx fsck"; }
 }
 quiet="devmgr: quiesced"; busy="^sdtest: two disks are being written$"; resets=": resetting the machine, which stops its devices$"
-# An ordered reboot: devmgr has quieted the devices, or, on a host so busy that its time was up first, is passed over and reset with them. Never ended.
+# An ordered reboot: devmgr has quieted the devices, or, on a host so busy that its time was up first, is waited for longer. Never ended.
 orderly="^(athanor: launcher: reboot: devmgr didn't take its shutdown line|devmgr: quiesced)$"
+# After a reset nothing was quieted before, the person is told what may still run.
+told="^athanor: launcher: a GPU's firmware may still be running after the reset: turn the power off before the next system starts$"
 
 boot fault "$busy" "^athanor: launcher: devmgr faulted: " "^athanor: launcher: devmgr was in " "^athanor: launcher: the first crash record of this boot is on /data$" \
   "^athanor: launcher: devmgr can't go on$resets"
-never "$quiet|devmgr (exited|ended)|launcher: rebooting|refused the reset" "fault: the machine wasn't reset at the fault"; ours fault
+never "devmgr (exited|ended)|launcher: rebooting|refused the reset" "fault: the machine wasn't reset at the fault"; ours fault
 boot look "^athanor: launcher: boot 2 of the volume: crash records go to /data/crash, 1 from earlier boots$" "$orderly" "^athanor: launcher: rebooting$"
 
-boot exit "$busy" "^athanor: launcher: devmgr ended$resets"
+boot exit "$busy" "^athanor: launcher: devmgr ended$resets" "$told"
 never "$quiet|devmgr exited|launcher: rebooting|refused the reset" "exit: the machine wasn't reset at once"; ours exit
 boot look "$orderly" "^athanor: launcher: rebooting$"
 

@@ -420,22 +420,26 @@ func fail(_ why: String) -> Never {
     // `quiesce`, the launcher's before it stops the services, restarts the
     // machine or turns it off, or starts another kernel: every host told and
     // ended, its device quiet, and no function left that masters the bus.
-    let quiesced = Locked(false)
+    // What came of it is the answer to every later one too: whether no device is left that a reset may not stop.
+    let quiesced = Locked(false), quiet = Locked(false)
     let stopper = Stopper(launcher: launcher, notices: broker.notices, bus: bus, power: power)
     let quiesce: @Sendable () -> Void = {
       broker.notices.stopping.withLock { $0 = true }
-      var hosts: [String] = [], platform: [String] = []
+      var hosts: [String] = [], platform: [String] = [], own: [String] = []
       for e in found {
         guard let s = e.service else { continue }
         hosts.append(s)
         if e.function == nil { platform.append(s) }
+        if e.function == nil, e.driver?.ownMMU ?? false, launcher.state(of: s) != nil { own.append(s) }
       }
       var providers = power.providers()
       for e in found { if let s = e.service, let d = e.driver, same(d.deviceClass, "power") { providers.append(s) } }
-      let late = Quiesce.run(stopper, hosts: hosts, platform: platform, providers: providers, now: { Clock.monotonic() })
-      for s in late { Log.warning("devmgr: \(s) didn't stop its device in time: passed over") }
+      let came = Quiesce.run(stopper, hosts: hosts, platform: platform, own: own, providers: providers, now: { Clock.monotonic() })
+      for s in came.late { Log.warning("devmgr: \(s) didn't stop its device in time: passed over") }
       launcher.stop()
-      print("devmgr: quiesced")
+      for s in came.running { Log.error("devmgr: \(s): its device may still be running: it was neither stopped nor turned off") }
+      quiet.withLock { $0 = came.running.isEmpty }
+      if came.running.isEmpty { print("devmgr: quiesced") }
     }
     tree.text("ctl", read: { "" }, write: { (text: String) throws(NodeError) in
       for line in Directives.lines(text) where !line.isEmpty {
@@ -446,8 +450,8 @@ func fail(_ why: String) -> Never {
         }
         if Ending.take(line) { continue }
         guard same(line, "quiesce") else { throw .invalid }
-        if quiesced.withLock({ let was = $0; $0 = true; return was }) { continue }
-        quiesce()
+        if !quiesced.withLock({ let was = $0; $0 = true; return was }) { quiesce() }
+        guard quiet.withLock({ $0 }) else { throw .io }
       }
     })
 

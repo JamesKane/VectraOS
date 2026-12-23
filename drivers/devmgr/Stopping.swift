@@ -46,7 +46,9 @@ final class Notices: @unchecked Sendable {
     running.withLock { $0.append((id, notice)) }
   }
 
+  /// As the machine stops they are kept: an answer is read after its host's end.
   func remove(_ id: UInt64) {
+    if stopping.withLock({ $0 }) { return }
     guard let n = running.withLock({ list in list.firstIndex { $0.id == id }.map { list.remove(at: $0).notice } }) else { return }
     _ = Handle(raw: n.ask)
     _ = Handle(raw: n.heard)
@@ -92,4 +94,9 @@ struct Stopper: DeviceStopper {
   func end(_ service: String) { _ = try? launcher.end(service) }
   func stopMastering() { bus.quiesce() }
   func reset(_ service: String) -> Bool { power.stop(service) }
+  func cut(_ service: String) -> Bool {
+    let off = power.cut(service)
+    if off { Log.warning("devmgr: \(service) didn't say that its device stopped: its power is off") }
+    return off
+  }
 }

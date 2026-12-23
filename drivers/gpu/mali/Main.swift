@@ -70,6 +70,8 @@ final class GPUStop: @unchecked Sendable {
     // state for the scheduler (part 5, 6).
     var memory: PinnedMemory?
     var booted: BootedFirmware?
+    // Until the step that halts the MCU is added.
+    let starting = Locked(true)
     // The registers, once the firmware may have been started.
     var started: GPUWindow?
     // What the console gets on success: the GPU and the boot, one line; the whole
@@ -123,6 +125,12 @@ final class GPUStop: @unchecked Sendable {
       memory = pinned
       let window = GPUWindow(gpu)
       started = window
+      // Told to stop while the firmware starts, the step that can stop it isn't there yet.
+      HostShutdown.shared.addStop("the firmware's start") {
+        let r = starting.withLock { $0 }
+        if r { Log.warning("mali: not stopped: the firmware was being started") }
+        return !r
+      }
       booted = try bringUp(window: window, probe: probe, rcsuHarvest: harvest, memory: pinned, noncoherent: noncoherent,
                            file: file, image: image, start: start, status: &status)
       let milliseconds = booted?.milliseconds ?? 0
@@ -141,10 +149,12 @@ final class GPUStop: @unchecked Sendable {
     }
     if core == nil, started != nil { status.append("stopped after the failure: " + stop.stop().line) }
     let text = status.map { $0 + "\n" }.joined()
-    HostShutdown.shared.add("halt the MCU") {
+    HostShutdown.shared.addStop("halt the MCU") {
       let r = stop.stop()
       if r.clean { print("mali: stopped: " + r.line) } else { Log.warning("mali: not stopped: " + r.line) }
+      return r.clean
     }
+    starting.withLock { $0 = false }
     if let booted {
       print("mali: " + headline + " firmware booted in \(booted.milliseconds) ms")
       print("budget name=gpu.mali.boot_ms value=\(booted.milliseconds) unit=ms")

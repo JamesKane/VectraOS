@@ -20,12 +20,14 @@ warmboot [kernel bootfs [option ...]]
 `warmboot` copies a file it is given to the machine's `warm/kernel` or `warm/bootfs`, prints `warmboot: handing over`, and writes `warmboot` and the options to `ctl`.
 
 The launcher first tells the services whose manifests have a `shutdown` line (manifest(6)), the last started first, and waits up to five seconds for each: fs(4) commits its volume, and then devmgr(8) ends the disks' and the other devices' drivers and turns bus mastering off.
-One that doesn't take its line is named in the log, and the restart goes on.
+One that doesn't take its line is named in the log, and the restart goes on, unless it is devmgr(8).
+`reboot` and `warmboot` need devmgr's word that every device is quiet: a GPU's firmware can outlive a reset, and would run on in the next system's memory. devmgr is waited for up to thirty seconds more, and where it has ended, doesn't answer or says that a device may still run, the restart is refused: `reboot failed: devmgr hasn't quieted the devices: one may run on in the next system's memory; turn the power off`.
+The devices' drivers have ended by then, the display's and the keyboard's too, so only the log says it, and the power is to be turned off by hand. `poweroff` goes on in any case: off, the machine leaves nothing running.
 So a file written before the command is kept, however late; what a program holds in memory and has not written is lost.
 The launcher then ends every service, the last started first, and none restarts.
-`reboot` and `poweroff` then ask firmware through a Trap for the one function, which the launcher has held since it started, and do not return when it works; devmgr(8) need not be running.
+`reboot` and `poweroff` then ask firmware through a Trap for the one function, which the launcher has held since it started, and do not return when it works.
 
-`warmboot` first copies the kernel and the boot image into memory of its own and asks the kernel, through a Trap for the warm boot function, to check them. Where devmgr(8) has died or did not quiesce the devices, the warm boot is refused: one of them might still write to memory.
+`warmboot` first copies the kernel and the boot image into memory of its own and asks the kernel, through a Trap for the warm boot function, to check them.
 The kernel refuses, before anything stops, a kernel that is not a fixed-address ELF whose segments lie in the kernel's own gigabyte, and memory too short for the copies; the launcher says `warm boot refused` and the system goes on, its services ended.
 Otherwise the launcher turns bus mastering off on every PCI function, so no device writes into memory the new kernel will use, and the kernel stops the other cores (PSCI `CPU_OFF` on arm64, and it waits until firmware reports each one off; on amd64 each core jumps to a few bytes the copy does not touch, says it is there and halts with interrupts off, and it waits until each has said so; neither wait has a time limit), masks the interrupts it had wired, copies each segment of the new kernel to the address it is linked at, over itself, and enters it as the loader does.
 The new kernel boots as after a reset, with the firmware's tables, the memory map and the framebuffer the loader left, a new boot image, the command line given, and the clock the old one kept; it says `warm boot` and the count of them.

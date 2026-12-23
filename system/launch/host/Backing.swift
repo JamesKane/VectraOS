@@ -331,7 +331,7 @@ extension Launcher {
   /// Whether `s` is one that holds the hardware, and what would reset the
   /// machine for it: here, only kept for a test to see.
   func holdsRoot(_ s: Service) -> Bool { !s.manifest.resources.isEmpty }
-  func resetMachine(_ why: String) { backing.resets.withLock { $0.append(why) } }
+  func resetMachine(_ why: String, quieted: Bool = false) { backing.resets.withLock { $0.append(why) } }
 
   /// The control tree's files beside the shared ones.
   func controlNodes(_ tree: NodeTree) -> [TreeNode] { [tree.text("memory", read: { [self] in memory })] }
