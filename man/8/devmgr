@@ -123,6 +123,7 @@ At startup it says how many functions and devices it found and how many it will 
 A driver that ended is said as `<service>: ended; its device was reset`, or `the memory its device may use is kept until its next host is ready`, and then `<service>: ready; an ended host's memory is let go`, or `ready, but not well: an ended host's memory is still kept`.
 Of a PCI function the first line ends with what it said once it was silent: `no transaction was pending`, `a transaction was pending for <n> us`, `a transaction is pending still after <n> ms`, or `it can't say whether a transaction is pending`.
 A driver that can't be started or never answers is said with the reason, and its device is `failed`.
+The drivers are in /proc under devmgr's number (proc(4)): each can be ended there by its own, but not all at once by devmgr's, whose note group is refused as devmgr is.
 Failures of firmware's ACPI code are warnings, a line each.
 
 # BUGS

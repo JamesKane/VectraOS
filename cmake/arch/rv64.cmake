@@ -9,5 +9,3 @@ set(CROI_ARCH_CFLAGS -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany)
 # run time.
 set(CROI_USER_CFLAGS -march=rva22u64 -mabi=lp64d -mcmodel=medany)
 set(CROI_EFI_BOOT_NAME BOOTRISCV64.EFI)
-# Link address of the kernel image (a PIE; the loader may relocate it).
-set(CROI_KERNEL_BASE 0xffffffff80000000)

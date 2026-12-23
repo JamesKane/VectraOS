@@ -1,17 +1,14 @@
-#if ATHANOR
-// The Athanor profile (arm64 and amd64): what the loader does for a kernel that runs flat. The kernel is a
-// fixed-address ELF (ET_EXEC, linked for `build-kernel.sh --board`: RAM_BASE 0x1_0000_0000), not a KASLR'd static PIE, and
-// it asks for no page tables and no memory map. The loader
+// What the loader does for Athanor's kernel (arm64 and amd64), which runs flat: a fixed-address ELF (ET_EXEC, linked for
+// `build-kernel.sh --board`: RAM_BASE 0x1_0000_0000) that makes its own page tables. The loader
 //   1. claims the 8 MiB of RAM the kernel's layout assumes (its image, its handoff and the panic record), before anything else is allocated, and stops
 //      with a message if firmware holds any of it;
-//   2. reads \croi\kernel.elf and copies each segment to where it is linked;
+//   2. reads the slot's kernel.elf, bootfs.img and cmdline (Slots.swift), and copies each segment of the kernel to where it is linked;
 //   3. fills the handoff (kernel-athanor/kernel/include/handoff.h, 8-byte words at RAM_BASE + 0x10000) from ACPI: the console
 //      (DBG2, then SPCR), the PSCI conduit (FADT), the GIC and its ITS (MADT), the cores' MPIDRs (MADT, this core first) and the SBSA
 //      watchdog (GTDT);
-//   4. cleans the image to the point of coherency, exits boot services, arms the watchdog, and enters the kernel with the
-//      MMU and caches off (croi_arch_enter_flat), at the level firmware used.
-// The steps follow ../Athanor-workspace's boot/stub.c, the board bring-up's loader, which this replaces. The kernel opens no
-// volume, no command line and no bootfs yet; KASLR and the croi handoff are not part of it.
+//   4. exits boot services, writes the memory map's range table, cleans what the kernel reads to the point of coherency, arms the
+//      watchdog, and enters the kernel (croi_arch_enter_flat): on arm64 with the MMU and caches off, at the level firmware used.
+// The steps follow ../Athanor-workspace's boot/stub.c, the board bring-up's loader, which this replaces.
 import AcpiRoot
 import BootSlot
 import CEFI
@@ -214,7 +211,7 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
 }
 #endif
 
-/// The Athanor profile's body, called from `croi_loader_main` in place of the croi `bootKernel`. Only returns by throwing.
+/// Loads the kernel, fills its handoff, exits boot services and jumps. Only returns by throwing.
 @unsafe func athanorBoot(
     image: EFI_HANDLE?, systemTable: UnsafeMutablePointer<EFI_SYSTEM_TABLE>, console: Console
 ) throws(LoaderError) -> Never {
@@ -450,4 +447,3 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
     rawPut(uart.base, "[jump]\n")
     croi_arch_enter_flat(entry)
 }
-#endif

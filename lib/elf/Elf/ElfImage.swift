@@ -1,8 +1,7 @@
-/// An ELF64 image for this architecture, little endian, as croi loads
-/// them: the loader (the kernel, a static PIE), the kernel (userboot, a
-/// static executable), userboot (programs from bootfs) and dlopen (shared
-/// objects from bootfs, system/ld: their segments and dynamic section;
-/// Ld relocates them). Page-aligned PT_LOAD segments, sorted and not
+/// An ELF64 image for this architecture, little endian, as this system
+/// loads them: the UEFI loader (the kernel, a fixed-address executable),
+/// user/lib/loader (programs) and dlopen (shared objects, system/ld: their
+/// segments and dynamic section; Ld relocates them). Page-aligned PT_LOAD segments, sorted and not
 /// overlapping, never writable and executable; static PIEs may carry
 /// R_*_RELATIVE relocations only. PT_GNU_RELRO must lie in one writable
 /// PT_LOAD; loaders make its pages read only once they have written the
@@ -242,29 +241,6 @@ public struct ElfImage {
         }
     }
 
-    /// Copies the segments into `image` (zeroed, `size` bytes) and applies
-    /// relocations for running at virtual address `runAddress`.
-    public func load(from file: RawSpan, into image: inout MutableRawSpan, runningAt runAddress: UInt64) throws(Error) {
-        guard UInt64(image.byteCount) >= size else { throw Error("image buffer too small") }
-        // Zeros first: each segment's bytes past its file's (.bss), and the
-        // gaps between segments. The memory isn't zeroed for us: firmware's
-        // AllocatePages and the PMM's runs hold what they last held.
-        image.withUnsafeMutableBytes { dst in
-            unsafe dst.baseAddress!.initializeMemory(as: UInt8.self, repeating: 0, count: Int(size))
-        }
-        for i in 0..<segmentCount {
-            let segment = segments[i]
-            let destination = Int(segment.vaddr - base)
-            image.withUnsafeMutableBytes { dst in
-                file.withUnsafeBytes { src in
-                    unsafe (dst.baseAddress! + destination).copyMemory(
-                        from: src.baseAddress! + Int(segment.offset), byteCount: Int(segment.filesz))
-                }
-            }
-        }
-        try relocate(&image, runAddress: runAddress)
-    }
-
     /// The file offset of link-time address `vaddr` (within a segment's
     /// file bytes), or nil.
     public func fileOffset(of vaddr: UInt64, length: UInt64 = 1) -> UInt64? {
@@ -350,51 +326,6 @@ public struct ElfImage {
             throw Error("unsupported relocation tables")
         }
         if kind != .pie, rela != nil, relaSize > 0 { throw Error("an executable with relocations") }
-    }
-
-    private func relocate(_ image: inout MutableRawSpan, runAddress: UInt64) throws(Error) {
-        guard let dynamic else { return }
-        let bad = Error("bad dynamic section")
-
-        var rela: UInt64?
-        var relaSize: UInt64 = 0
-        var relaEntry: UInt64 = 24
-        var other = Self.OtherRelocations()
-        guard dynamic >= base else { throw bad }
-        var offset = dynamic - base
-        while true {
-            let tag = try image.bytes.elfRead(UInt64.self, at: offset, else: bad)
-            let value = try image.bytes.elfRead(UInt64.self, at: offset + 8, else: bad)
-            switch tag {
-            case 0: break               // DT_NULL
-            case 7: rela = value        // DT_RELA
-            case 8: relaSize = value    // DT_RELASZ
-            case 9: relaEntry = value   // DT_RELAENT
-            default: other.note(tag, value)
-            }
-            if tag == 0 { break }
-            offset += 16
-        }
-        try checkDynamic(rela: rela, relaSize: relaSize, other)
-        guard kind == .pie, let rela, relaEntry >= 24 else { return }
-        guard rela >= base, relaEntry <= max(relaSize, 24) else { throw bad }
-
-        let badReloc = Error("relocation out of bounds")
-        var entryOffset = rela - base
-        let end = entryOffset &+ relaSize
-        while entryOffset < end {
-            let target = try image.bytes.elfRead(UInt64.self, at: entryOffset, else: badReloc)
-            let info = try image.bytes.elfRead(UInt64.self, at: entryOffset + 8, else: badReloc)
-            let addend = try image.bytes.elfRead(UInt64.self, at: entryOffset + 16, else: badReloc)
-            entryOffset += relaEntry
-
-            let type = UInt32(truncatingIfNeeded: info)
-            if type == 0 { continue }
-            guard type == relativeRelocation else { throw Error("unsupported relocation type") }
-            guard target >= base, target - base <= size - 8 else { throw badReloc }
-            image.storeBytes(of: (runAddress &- base &+ addend).littleEndian,
-                             toByteOffset: Int(target - base), as: UInt64.self)
-        }
     }
 }
 

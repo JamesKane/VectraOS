@@ -10,7 +10,8 @@ enum IdentityMap: PhysicalReader {
 }
 
 /// The ACPI tables the loader needs: where the RSDP is (for the kernel) and
-/// the console's, SPCR or DBG2 (for the kernel's early console).
+/// the platform's: the console (DBG2 or SPCR), the cores, the interrupt
+/// controller, the watchdog, the bus windows.
 struct Acpi {
     let root: AcpiRoot<IdentityMap>
     /// Physical address of the ACPI 2.0+ RSDP.

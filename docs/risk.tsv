@@ -26,7 +26,7 @@ boot/Loader/Devicetree.swift	-	-	-	-
 tools/qemu.sh	all	-	athanor-uefi-boot	-
 tools/peer-bench/	all	-	-	-
 lib/handoff/	all	-	athanor-uefi-boot	-
-lib/pagetables/	all	-	athanor-uefi-boot	-
+lib/pagetables/	all	MaliTests	athanor-uefi-boot	man
 lib/acpi/	all	AcpiRootTests	athanor-uefi-boot	-
 lib/rt/	all	-	athanor-uefi-boot	-
 user/include/	all	AbiTests	athanor-uefi-boot	-
@@ -184,7 +184,7 @@ sdk/	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-deskbar,at
 sdk/hot/	all	-	athanor-uefi-boot-launch	man
 sdk/examples/minimal/hot/	all	-	athanor-uefi-boot-launch	man
 sdk/tests/hot/	all	-	athanor-uefi-boot	-
-services/proc/	all	ProcTests	athanor-uefi-boot,athanor-uefi-boot-programs	man
+services/proc/	all	ProcTests	athanor-uefi-boot,athanor-uefi-boot-ends,athanor-uefi-boot-programs	man
 services/crashd/	all	CrashDTests,CrashLogTests	athanor-uefi-boot,athanor-uefi-boot-crash,athanor-uefi-boot-persist	man
 services/crashd/tests/	all	CrashDTests	-	-
 lib/crashlog/	all	CrashLogTests	athanor-uefi-boot	man
@@ -413,8 +413,6 @@ kernel-athanor/kernel/tests/Model/	all	AthanorModelTests	-	-
 kernel-athanor/lib/memory/	all	AthanorCoreTests	-	-
 kernel-athanor/lib/object/	all	AthanorCoreTests,AthanorModelTests	-	-
 kernel-athanor/kernel/tests/call-statuses.txt	all	AthanorCoreTests	athanor-uefi-boot	man
-boot/Loader/AthanorProfile.swift	all	-	-	-
-boot/arch/arm64/enter_flat.S	all	-	-	-
 kernel-athanor/tools/check-router.sh	all	-	athanor-uefi-boot-router	-
 kernel-athanor/tools/check-notes.sh	all	-	athanor-uefi-boot-notes	-
 kernel-athanor/tools/check-import.sh	all	-	athanor-uefi-boot-import	-

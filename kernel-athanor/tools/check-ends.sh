@@ -47,6 +47,6 @@ boot look "$orderly" "^athanor: launcher: rebooting$"
 
 boot kill "$busy" "^athanor: launcher: devmgr: kill refused: it holds the hardware; reboot instead$" "^athanor: launcher: devmgr: restart refused: " "^sdtest: devmgr can't be ended$" \
   "^athanor: launcher: reboot: telling the services$" "$orderly" "^athanor: launcher: rebooting$"
-never "devmgr (exited|ended)" "kill: devmgr ended"; ours kill
+never "devmgr (exited|ended)|^devmgr: [^ ]+: ended; " "kill: devmgr or a driver of its ended"; ours kill
 boot look "$orderly" "^athanor: launcher: rebooting$"
 echo "ok: devmgr's end resets the machine before its devices' memory is another's, and the disks are sound"

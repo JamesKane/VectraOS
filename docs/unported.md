@@ -131,7 +131,7 @@ A check that Athanor's boots or its kernel's self-tests make in their own way is
 |---|---|---|
 | boot-amd-iommu, boot-amd-iommu-xt, boot-intremap-off, and the IOMMU suite in every boot | DMA and interrupts behind VT-d, AMD-Vi (32- and 128-bit remapping entries) and SMMUv3, and interrupts with remapping off | Athanor has no IOMMU: a device's stream takes physical addresses |
 | boot-oom | the kernel's watermarks: out of memory is signalled, then the machine reboots | no such boot |
-| boot-dbg2-console | the loader's console from DBG2 when SPCR names one too (`loader.console=dbg2`) | Athanor's loader asks DBG2 first; nothing judges it |
+| boot-dbg2-console | the loader's console from DBG2 when SPCR names one too (`loader.console=dbg2`) | the loader asks DBG2 first, then SPCR, and has no option; nothing judges it |
 | boot-panic-early | a panic before the log exists is in the next boot's record | `athanor.panic=` panics once the log runs, no earlier |
 | boot-panic-masked | a panic while another CPU runs masked holding a lock | no such boot |
 | boot-swarm-unlock | an encrypted volume unlocked by a swarm member, nothing typed (`services/swarm/lib/Unlock.swift`): two nodes, the member's port 17021 relayed to the node | nothing: no host test has `UnlockAnswerer` either |

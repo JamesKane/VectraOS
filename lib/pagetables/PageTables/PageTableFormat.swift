@@ -107,7 +107,7 @@ public enum PageTableFormat {
 
     #elseif arch(arm64)
     // Stage 1, 4 KiB granule, 48-bit VAs in both TTBR0 and TTBR1.
-    // 1 GiB and 2 MiB blocks, 4 KiB pages. MAIR (boot/arch/arm64/enter.S):
+    // 1 GiB and 2 MiB blocks, 4 KiB pages. MAIR, as whoever turns the MMU on sets it (0x004404ff):
     // 0 Normal WB, 1 Device-nGnRE, 2 Normal non-cacheable, 3 Device-nGnRnE.
     @inlinable public static var levels: Int { 4 }
     @inlinable public static var identityLimit: UInt64 { 1 << 48 }

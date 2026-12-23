@@ -241,13 +241,6 @@ struct EFI_FILE_PROTOCOL {
 #define EFI_FILE_MODE_READ UINT64_C(1)
 #define EFI_FILE_MODE_WRITE UINT64_C(2)
 
-// CCD15FEC-6F73-4EEC-8395-3E69E4B940BF
-typedef struct RISCV_EFI_BOOT_PROTOCOL RISCV_EFI_BOOT_PROTOCOL;
-struct RISCV_EFI_BOOT_PROTOCOL {
-  uint64_t Revision;
-  EFI_STATUS (EFIAPI *GetBootHartId)(RISCV_EFI_BOOT_PROTOCOL *self, UINTN *hart_id);
-};
-
 // 964E5B22-6459-11D2-8E39-00A0C969723B
 typedef struct EFI_SIMPLE_FILE_SYSTEM_PROTOCOL EFI_SIMPLE_FILE_SYSTEM_PROTOCOL;
 struct EFI_SIMPLE_FILE_SYSTEM_PROTOCOL {
@@ -412,10 +405,6 @@ static inline EFI_STATUS croi_efi_get_rng(EFI_RNG_PROTOCOL *protocol, UINTN leng
 
 static inline EFI_STATUS croi_efi_stall(EFI_BOOT_SERVICES *bs, UINTN microseconds) {
   return bs->Stall(microseconds);
-}
-
-static inline EFI_STATUS croi_efi_boot_hart_id(RISCV_EFI_BOOT_PROTOCOL *protocol, UINTN *hart_id) {
-  return protocol->GetBootHartId(protocol, hart_id);
 }
 
 static inline EFI_STATUS croi_efi_open_volume(EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *fs, EFI_FILE_PROTOCOL **root) {
