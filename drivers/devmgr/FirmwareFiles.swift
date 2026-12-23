@@ -2,8 +2,8 @@
 
 // The files of the boot image's lib/firmware/ that a driver's record names
 // (`firmware PATH`, driver(6)), read only at its host's /lib/firmware: a tree of
-// the device's own, so a host reads no other's. A file is a Memory of the
-// image's bytes, which the host may map or read.
+// the device's own, so a host reads no other's. A file is a Memory with a copy of
+// the image's bytes, made once, which the host may map or read.
 
 import DevMgr
 import IPC
@@ -35,16 +35,27 @@ final class FirmwareFiles: @unchecked Sendable {
     startup.mount(ends.a, at: "/lib/firmware")
   }
 
+  private static func copy(_ image: Bootfs, _ file: (offset: UInt64, length: UInt64)) throws(Status) -> Handle {
+    let memory = try Memory.create(pages: max((file.length + 4095) >> 12, 1))
+    let to = try Mapping(memory, length: max(file.length, 1)), from = image.base + file.offset
+    var i: UInt64 = 0
+    while i + 8 <= file.length { store64(to.base + i, load64(from + i)); i += 8 }
+    while i < file.length { store8(to.base + i, load8(from + i)); i += 1 }
+    return memory
+  }
+
   private func tree(_ service: String, _ d: DriverManifest) -> NodeTree? {
     if let made = kept.withLock({ list in list.first { same($0.service, service) }?.tree }) { return made }
     guard let image, let dispatcher else { return nil }
     let tree = NodeTree(dispatcher: dispatcher)
     for path in d.firmware {
-      guard let file = image.find("lib/firmware/" + path), let at = unsafe UnsafeRawPointer(bitPattern: UInt(image.base + file.offset)) else {
+      guard let file = image.find("lib/firmware/" + path) else {
         print("devmgr: \(service): no firmware \(path)")
         continue
       }
-      unsafe tree.memory(path, at: at, size: file.length)
+      do throws(Status) { tree.memory(path, try Self.copy(image, file), size: file.length, executable: false) } catch {
+        Log.warning("devmgr: \(service): firmware \(path): \(error.rawValue)")
+      }
     }
     kept.withLock { $0.append((service, tree)) }
     return tree
