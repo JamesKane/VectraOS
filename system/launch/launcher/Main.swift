@@ -2,7 +2,8 @@
 
 // The launcher (launcher(8)): the program userboot starts. It reads the boot
 // image's manifests, launches every service as Launch does, keeps the crash
-// records on the volume once fs has mounted it, and ends when every service
+// records on the volume once fs has mounted it, installs the volume's apps
+// (Volume.swift), and ends when every service
 // marked `until` has, with the first nonzero code of theirs.
 
 import DevMgrPCI
@@ -26,8 +27,12 @@ func run(_ started: Startup) throws(Status) -> UInt64 {
   launcher.readied = { name in
     guard launcher.exports(name) else { return }
     say("\(name) answers")
-    if NodeIPC.same(name, "fs") { launcher.keepCrashes(on: name, at: "volume") }  // before what mounts /data starts
+    // Before what mounts /data starts, unless the volume is locked.
+    if NodeIPC.same(name, "fs") { launcher.whenOpen(name, "volume") { launcher.keepCrashes(on: name, at: "volume") } }
   }
+  // Apps installed on the volume, in an image that says where they are.
+  let volume = launcher.file("etc/launcher/apps").map { Volume($0, launcher: launcher) }
+  launcher.volume = volume?.source
   let manifests = launcher.manifests()
   say("starting \(manifests.count) services")
   do throws(LaunchError) { try launcher.start(manifests) } catch {
@@ -35,6 +40,7 @@ func run(_ started: Startup) throws(Status) -> UInt64 {
     launcher.stop()
     return 0xe010
   }
+  volume?.scan()
   root?.close()
   say(launcher.hardware)
   if let shared = launcher.shared { say(shared) }

@@ -212,3 +212,6 @@ endif()
 
 # fs(4)'s files, mapped by a client.
 include(${CMAKE_CURRENT_LIST_DIR}/files-test.cmake)
+
+# The launcher's apps on the volume, and a volume that is locked.
+include(${CMAKE_CURRENT_LIST_DIR}/launch-test.cmake)

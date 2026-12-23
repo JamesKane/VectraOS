@@ -24,10 +24,14 @@ public enum ResourceKind: Sendable {
   }
 }
 
-/// A program of the boot image: its file there.
+/// A program: its file in the boot image, or, with `memory`, a copy of another file, `path` its name.
 public struct ProgramEntry: Sendable {
   public let path: String
-  public init(path: String) { self.path = path }
+  public let memory: ProgramMemory?
+  public init(path: String, memory: ProgramMemory? = nil) {
+    self.path = path
+    self.memory = memory
+  }
 }
 
 /// A handle held for as long as something refers to this.
@@ -432,9 +436,10 @@ extension Launcher {
 
   /// The program loaded into a new domain, not yet started.
   private func load(_ entry: ProgramEntry, _ m: Manifest, sched: UInt64) throws(LaunchError) -> Spawned {
+    let authority: UInt64 = m.mintsCode ? 3 : 1
+    if let memory = entry.memory { return try load(memory, entry.path, m, sched: sched, authority: authority) }
     let bootfs = backing.bootfs
     guard let file = bootfs.find(entry.path) else { throw LaunchError("no program '\(entry.path)'") }
-    let authority: UInt64 = m.mintsCode ? 3 : 1
     let bytes = unsafe RawSpan(_unsafeStart: UnsafeRawPointer(bitPattern: UInt(bootfs.base + file.offset))!, byteCount: Int(file.length))
     if Program.isPIE(bytes) {
       do throws(LoadFailure) {
