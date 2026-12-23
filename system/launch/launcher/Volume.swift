@@ -141,7 +141,7 @@ final class Volume: @unchecked Sendable {
     do throws(NodeIPC.NodeClient.Failure) { size = try f.stat(fields: NodeIPC.Fields.size).size } catch {
       throw LaunchError("\(at): \(NamespaceError(error).text)", kind: .notFound)
     }
-    do throws(Status) { return ProgramEntry(path: at, memory: try whole(f, size: size)) } catch {
+    do throws(Status) { return ProgramEntry(path: "/data/" + at, memory: try whole(f, size: size)) } catch {
       throw LaunchError("\(at) can't be read whole (status \(error.rawValue))")
     }
   }

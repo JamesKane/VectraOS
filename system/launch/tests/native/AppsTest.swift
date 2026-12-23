@@ -26,6 +26,17 @@ func hasLine(_ text: String, _ line: StaticString) -> Bool {
   return false
 }
 
+/// Whether `text` holds `part` anywhere (bytes: Embedded String has no contains).
+func holds(_ text: String, _ part: String) -> Bool {
+  let t = Array(text.utf8), p = Array(part.utf8)
+  var i = 0
+  while i + p.count <= t.count {
+    if t[i..<(i + p.count)].elementsEqual(p) { return true }
+    i += 1
+  }
+  return false
+}
+
 @main struct AppsTest {
   static func main() {
     guard let ns = try? Namespace(Startup.current) else { return check(false, "a namespace") }
