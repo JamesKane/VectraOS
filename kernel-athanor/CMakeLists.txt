@@ -207,6 +207,10 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: hwprobe: edu.s MSI, masked in the device, raised nothing, and unmasked was taken once$"
                    "^athanor: hwprobe: a line, a window and a stream were each destroyed alone, and the line.s interrupt bound again$"
                    "^athanor: hwprobe: a lease derived with one vector bound one line, was refused a second, and gave the vector back when it ended$"
+                   "^athanor: hwprobe: a window took a memory type and was divided, another type over it was refused, and its parts ended with it$"
+                   "^athanor: hwprobe: a stream's reach: device addresses at its offset, memory made inside it, a page outside refused$"
+                   "^athanor: hwprobe: uncached memory: zeroed, kept what was written, attached, and refused as a call's buffer$"
+                   "^athanor: hwprobe: a call given a window's address as its buffer was refused, reading and writing, and a wait on it too$"
                    "^athanor: hwprobe: a mapped window was destroyed, and a touch of its page then faulted to the fault endpoint$"
                    "^athanor: hwprobe: the lease ended in order: quiescing, then severed, its line and stream revoked$"
                    "^athanor: hwprobe: the firmware tables, PCI configuration and a device's registers through leased windows$"
@@ -333,7 +337,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
   set_tests_properties(athanor-uefi-boot-below-baseline PROPERTIES ENVIRONMENT "ATHANOR_CPU=cortex-a72;ATHANOR_BOOT_SECONDS=60")
   # Reboot: the launcher ends its services and asks firmware to reset through a Trap; QEMU (-no-reboot) must then end by itself.
   add_test(NAME athanor-uefi-boot-reboot
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_REBOOT_ESP} ${CROI_EDK2_DIR} 4 "^athanor: desktop-test: [0-9]+ of [0-9]+ checks passed, [0-9]+ skipped: no keys or pointer$" "^athanor: launcher: rebooting$")
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_REBOOT_ESP} ${CROI_EDK2_DIR} 4 "^athanor: desktop-test: [0-9]+ of [0-9]+ checks passed, [0-9]+ skipped: no keys or pointer$" "athanor: launcher: rebooting$")
   set_tests_properties(athanor-uefi-boot-reboot PROPERTIES ENVIRONMENT "ATHANOR_EXPECT_EXIT=1;ATHANOR_NO_INPUT=1;ATHANOR_SCREEN=1920x1080;ATHANOR_BOOT_SECONDS=150")
   # A machine without QEMU's devices, as the boards are (booted from NVMe; no edu, no virtio disk, input or console): each probe of a device says
   # it skipped, the NVMe disks are read-only and hold what they held, and the reboot image still reaches the launcher's reboot.

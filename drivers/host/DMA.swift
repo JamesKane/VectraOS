@@ -8,9 +8,9 @@ import Sys
 
 /// Memory a device reaches through its Stream: each allocation pages at
 /// consecutive device addresses, mapped here and attached for the device,
-/// kept for this provider's life. The kernel maps memory cached, so a
-/// device whose DMA isn't coherent can't be given any (`coherent: false`:
-/// `allocate` is `notSupported`).
+/// kept for this provider's life. For a device that doesn't see the CPUs'
+/// caches (`coherent: false`) it is memory no mapping caches, which no
+/// system call takes a buffer in.
 @safe public final class PinnedMemory: DMAMemory {
   /// Pages one ATTACH takes.
   static let attachPages: UInt64 = 512
@@ -25,10 +25,10 @@ import Sys
     /// The first page's device address; the others follow it.
     var bus: UInt64 = 0
 
-    init(stream: borrowing Handle, pages: UInt64) throws(Status) {
+    init(stream: borrowing Handle, pages: UInt64, coherent: Bool) throws(Status) {
       self.stream = stream.raw
       self.pages = pages
-      memory = try Memory.contiguous(pages: pages, stream: stream)
+      memory = try Memory.contiguous(pages: pages, uncached: !coherent, stream: stream)
       mapping = try Mapping(memory, length: pages * 4096)
     }
 
@@ -80,8 +80,7 @@ import Sys
   deinit { regions = [] }  // while the Stream is still open
 
   public func allocate(bytes: Int) throws(Status) -> (pointer: UnsafeMutableRawPointer, bus: UInt64) {
-    guard coherent else { throw .notSupported }
-    let r = try Region(stream: bti, pages: UInt64(max((bytes + 4095) / 4096, 1)))
+    let r = try Region(stream: bti, pages: UInt64(max((bytes + 4095) / 4096, 1)), coherent: coherent)
     try r.attach()
     regions.append(r)
     return unsafe (r.mapping.address, r.bus)
