@@ -153,6 +153,10 @@ enum MemoryObject {
         _ = unsafe NativeWorld.fetchAdd(word(h, 5), 1, .acqRel)
         return true
     }
+    /// `keep` once more, for who has one: the pages can't have gone.
+    static func keepAgain(_ h: UInt32) {
+        if flags(h) & flagResizable != 0 { _ = unsafe NativeWorld.fetchAdd(word(h, 5), 1, .acqRel) }
+    }
     /// One atomic add, no lock: a stream can end where no lock may be taken (`CoreWorld.scrub`).
     static func letGo(_ h: UInt32) {
         if flags(h) & flagResizable != 0 { _ = unsafe NativeWorld.fetchAdd(word(h, 5), 0 &- 1, .acqRel) }
