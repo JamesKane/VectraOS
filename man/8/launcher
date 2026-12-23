@@ -21,7 +21,7 @@ Installing reads the manifest and checks it as the boot image's are, against the
 It refuses a name that isn't an app's directory name, a service the boot image's manifests have, and a program that isn't a file marked `Program:Executable`.
 The volume has no owners or modes; a file runs only if its boolean attribute `Program:Executable` is true (`attr <file> Program:Executable true` in rc(1)), so bytes that were copied, received or restored aren't a program until that is said.
 Each start checks the mark again and reads the program from the volume into memory of the launcher's own, from which its code is made, so a later write to the file doesn't change what runs. Its libraries are the boot image's.
-An app linked against other builds of them isn't started: its state in `status` is `rebuild needed: libraries changed`, and the log says so.
+An app linked against other builds of them, or built for another kernel interface or another system (linkmap(6)'s stamp), isn't started: its state in `status` is `rebuild needed: built for another system`, and the log says `<name> was built for another system or an older one: build it again and install it again`.
 An installed app survives fs restarting: it starts from the new fs.
 
 A service that ends before it answers doesn't stop the launch: the log says so, its restart policy applies, and a service that uses it starts without waiting for it, its calls on that tree answered `stale`.
@@ -31,6 +31,15 @@ Once they have started, it also says what its position-independent programs and 
 
 The launcher is the fault handler of every domain it starts: a fault no thread handled arrives as a call on the launcher's endpoint, with the service as the call's badge.
 It writes the fault down with the thread's registers (the `crash` node, launcher(4), kept on the data volume once it answers, crash(6)), logs it, and ends the domain with the code 0x46, so the restart policy applies as it does to any end.
+
+The service that holds the hardware (`resource mmio`, devmgr(8)) is never just ended, since its end frees the memory the machine's devices are using while they run:
+
+- At a fault of it the launcher gives no verdict, so the thread waits and the domain lives, with everything its devices use. It logs the fault, waits up to a second for the crash record to be on the volume (none is made of a fault for want of memory), says `<service> can't go on: resetting the machine, which stops its devices` and has firmware reset it. If firmware refuses, the domain stays as it is.
+- `kill` and `restart` of it are refused, by the launcher's `ctl` and by proc(4), and the log says `<service>: kill refused: it holds the hardware; reboot instead`. A new build of it comes with a boot image, never by a push.
+- If it exits, or ends in any other way, the machine is reset as soon as the launcher is told. The same goes for one that never comes to answer, and, where the launch ends, for one that doesn't take its `shutdown` line in time.
+
+Nothing else is told before such a reset: what a program holds and has not written is lost, and the volume is as its last commit left it.
+One marked `until` may exit: its end is the launch's.
 A fault of the launcher's own is userboot's to hear: it logs `athanor: userboot: athanor/launcher faulted:`, the kind, the address, the pc, the syndrome and up to ten return addresses, as the launcher's ELF file has them, and ends the launcher, and with it the system.
 No crash record is written for it, and nothing starts the launcher again.
 
@@ -44,7 +53,7 @@ A boot test runs a client as an `until` service and takes its end as the test's.
 
 The words of the kernel's command line that begin with a boot image's service's name and a dot, `<service>.<word>=<value>`, are in that service's environment, whole; a service the volume holds gets none, and those that begin `athanor.` are the kernel's.
 
-`reboot` and `poweroff` written to the machine's `ctl` write each `shutdown` line (manifest(6)), the last started service's first, waiting up to five seconds for each and naming in the log one that didn't take its own, then end every service, none restarting, and ask firmware to reset or power off through a Trap for that one function; `warmboot` replaces the running kernel (launcher(4)).
+`reboot` and `poweroff` written to the machine's `ctl` write each `shutdown` line (manifest(6)), the last started service's first, waiting up to five seconds for each and naming in the log one that didn't take its own, then end every service but the one that holds the hardware, none restarting, and ask firmware to reset or power off through a Trap for that one function, so that a device devmgr(8) could not quiet has its memory until the machine is down; `warmboot` replaces the running kernel (launcher(4)).
 fs(4) commits its volume so; what a program holds and has not written is lost.
 
 # SEE ALSO
@@ -53,6 +62,8 @@ launcher(4), fs(4), linkmap(6), manifest(6), crash(6), trace(8), reboot(8)
 
 # BUGS
 
+Where the service that holds the hardware exits, its devices run on for the moment between its end and the reset, with memory that is already free: another program that is given a page of it meanwhile can find it written, or its bytes read by a device. A fault of it, a reboot and a power off have no such moment.
+A fault of the launcher's own has one too, and no reset follows: userboot ends the launcher, and every service with it, devmgr(8) among them.
 An ended service is not given time to finish: `kill` ends its domain at once, and `reboot` and `poweroff` wait only for the services with a `shutdown` line.
 `Program:Executable` isn't tied to the file's bytes: a file written after it was marked runs, and the install record is a file of the same volume, so whoever can write the volume can grant an app a service.
 A service's threads are not listed; only its state and restart count are.

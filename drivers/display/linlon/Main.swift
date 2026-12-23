@@ -31,7 +31,10 @@
 //   controller's driver, sky1-reset(3), D167); the GCU active again and the path
 //   built anew, one layer into the compositor over black, the image
 //   processor, the timing; then the stream started for the new timing,
-//   the link trained at another rate where it must be.
+//   the link trained at another rate where it must be. Each step is said
+//   before it is done: an access the engine refuses ends the program.
+// - Started again and finding the path down (it ended in a mode set), it
+//   sets the monitor's preferred mode over a black image of its own.
 //
 // Its tree: `status`, `ctl` (`mode WxH[@HZ]`), and `display`.
 
@@ -105,7 +108,7 @@ struct Blocks {
   var layers: [Int]
   var compositor: Int?, processor: Int?, timing: Int, outputUnit: Int
   /// Scalers, splitter and merger: off once a mode is set.
-  var others: [Int]
+  var others: [Bypassed]
   /// The timing controller's programmed and prefetch lines, firmware's.
   var lines: (prog: UInt32, prefetch: UInt32) = (4, 5)
 }
@@ -137,6 +140,7 @@ final class LinkControl: @unchecked Sendable {
   /// The transmitter's driver started again.
   func reconnect() { lock.withLock { connect() } }
 
+  func edid() -> [UInt8] { lock.withLock { (try? client?.edid()) ?? [] } }
   func capacity() -> UInt32 { lock.withLock { (try? client?.capacity()) ?? 0 } }
   func stop() { lock.withLock { _ = try? client?.stop() } }
   /// Nil if it started, else why not.
@@ -156,6 +160,15 @@ final class LinkControl: @unchecked Sendable {
         }
       }
     }
+  }
+}
+
+extension ModeTiming {
+  /// It as the transmitter takes it, at `clock` kHz.
+  func link(clock: UInt32) -> DisplayLinkIPC.Timing {
+    DisplayLinkIPC.Timing(clock: clock, hActive: hActive, hSyncStart: hSyncStart, hSyncEnd: hSyncEnd, hTotal: hTotal,
+                          vActive: vActive, vSyncStart: vSyncStart, vSyncEnd: vSyncEnd, vTotal: vTotal,
+                          flags: (hPositive ? 1 : 0) | (vPositive ? 2 : 0))
   }
 }
 
@@ -209,6 +222,10 @@ struct ModeSetting {
   var mode: ModeTiming?
   /// The timing firmware left, and its syncs as driven: the mode to go back to before one is set.
   var firmware: (timing: Timing, hPositive: Bool, vPositive: Bool)?
+  /// The linlon before ended with the path taken down.
+  var down = false
+  /// Whether the last mode set's new path latched: from then on the engine reads what the layer was given, and nothing before it.
+  var pathLatched = false
   var modeSets = 0, lastModeSet = ""
   var images: [Image] = []
   var nextID: UInt32 = 1
@@ -369,7 +386,8 @@ struct ModeSetting {
 
   /// The sequence in the header. Nil if every step was done, else the first
   /// that wasn't.
-  func apply(_ m: ModeTiming) -> String? {
+  /// With `again`, the path is one that another linlon took down, in part or whole: its latches may never come, and that is no failure.
+  func apply(_ m: ModeTiming, again: Bool = false) -> String? {
     guard let setting, let control else { return "no pixel clock, reset or link to set a mode with" }
     guard let cu = blocks.compositor, let ips = blocks.processor else { return "no compositor or image processor" }
     guard let bs = Timing.registers(hActive: m.hActive, hSyncStart: m.hSyncStart, hSyncEnd: m.hSyncEnd,
@@ -379,34 +397,42 @@ struct ModeSetting {
     else { return "the timing controller can't hold it" }
     modeSets += 1
     var steps = Steps()
+    pathLatched = false
+    // Said before it is done. A write is refused after the store has gone by, so each step ends in a read of the engine
+    // (`settled`), which has it refused in the step it belongs to.
+    func next(_ what: String) { print("linlon: mode " + m.text + ": " + what) }
+    next("the stream is stopped")
     control.stop()
+    let running = regs.load32(D71.control) & D71.modeMask != 0
 
     // Two latches (03 §3.6): the layers, the compositor's inputs and the
     // rest of the path off, then the image processor and the timing.
+    next("the layers, compositor, scalers, splitter and merger go off")
     for l in blocks.layers { regs.store32(l + D71.control, regs.load32(l + D71.control) & ~D71.layerEnable) }
     for n in 0..<5 {
       regs.store32(cu + D71.inputID(n), 0)
       regs.store32(cu + D71.cuInputControl(n), D71.cuInputOff)
     }
-    for b in blocks.others {
-      regs.store32(b + D71.control, 0)
-      regs.store32(b + D71.inputID(0), 0)
-      regs.store32(b + D71.inputID(1), 0)
-    }
-    let off = commit()
+    for b in blocks.others { for at in b.off { regs.store32(at, 0) } }
+    settled()
+    let off = running && commit()
     if off {
       reading.stopped()
       reap()
     }
-    steps.add(off, "path off", "path off (no latch)")
+    steps.add(off || again, off ? "path off" : "path off (no latch)", "path off (no latch)")
+    next("the image processor and the timing go off")
     regs.store32(ips + D71.inputID(0), 0)
     regs.store32(ips + D71.inputID(1), 0)
     regs.store32(ips + D71.control, 0)
     regs.store32(blocks.timing + D71.control, regs.load32(blocks.timing + D71.control) & ~D71.bsEnable)
-    steps.add(commit(), "timing off", "timing off (no latch)")
+    settled()
+    let still = running && commit()
+    steps.add(still || again, still ? "timing off" : "timing off (no latch)", "timing off (no latch)")
     setGCUMode(0)
 
     // The pixel clock, gated while it changes, read back once it has.
+    next("the pixel clock is set")
     let id = setting.pixelClock
     let ns = setting.ns
     var clock = m.clock
@@ -422,6 +448,7 @@ struct ModeSetting {
 
     // ip_reset pulsed, through its controller's driver: assert, 1 ms,
     // release, 1 ms (08 §8.4).
+    next("ip_reset is pulsed")
     if !command(ns, "/dev/provider/\(setting.resetProvider)/ctl", "reset \(setting.resetIndex) pulse 1000") {
       steps.add(false, "", "ip_reset not pulsed")
     }
@@ -429,6 +456,7 @@ struct ModeSetting {
     // The path anew (03 §3.8): the GCU active, the latch's interrupt,
     // each layer's alpha map, then layer, compositor, image processor,
     // timing.
+    next("the path is built")
     let active = setGCUMode(pipeline == 0 ? 3 : 4)
     regs.store32(D71.irqMask, regs.load32(D71.irqMask) | cval)
     for l in blocks.layers { regs.store32(l + D71.layerAlphaMap, D71.alphaMapValue) }
@@ -467,7 +495,9 @@ struct ModeSetting {
     regs.store32(t + D71.prefetchLine, blocks.lines.prefetch)
     regs.store32(t + D71.control, D71.bsEnable | D71.bsVideoMode)
     if !active { steps.add(false, "", "gcu mode not taken") }
+    settled()
     let on = commit()
+    pathLatched = on
     reading.latched(img?.id ?? 0, done: on)
     reap()
     steps.add(on, "path on", "path on (no latch)")
@@ -478,10 +508,8 @@ struct ModeSetting {
     let total = UInt64(m.hTotal) * UInt64(m.vTotal)
     refresh = UInt32(truncatingIfNeeded: (UInt64(clock) * 1_000_000 + total / 2) / total)
     // The stream, for the clock the platform gave.
-    let why = control.start(DisplayLinkIPC.Timing(
-      clock: clock, hActive: m.hActive, hSyncStart: m.hSyncStart, hSyncEnd: m.hSyncEnd, hTotal: m.hTotal,
-      vActive: m.vActive, vSyncStart: m.vSyncStart, vSyncEnd: m.vSyncEnd, vTotal: m.vTotal,
-      flags: (m.hPositive ? 1 : 0) | (m.vPositive ? 2 : 0)))
+    next("the stream is started")
+    let why = control.start(m.link(clock: clock))
     steps.add(why == nil, "stream started", "stream not started: " + (why ?? ""))
     lastModeSet = m.text + ": " + steps.said.joined(separator: ", ")
     print("linlon: mode " + lastModeSet)
@@ -492,6 +520,43 @@ struct ModeSetting {
     }
     if let d = link.dispatcher { for s in servers { d.wake(s) } }
     return steps.failed
+  }
+
+  /// Every write before this has reached the engine, and one it refused is on its way to this thread.
+  func settled() { _ = regs.load32(D71.status) }
+
+  /// Started again with a path that looks whole: black on it, and the stream started for its timing, since the linlon before may
+  /// have ended with it stopped; where the black doesn't latch, the path was half built, and is set again whole. Whether the
+  /// engine reads this one's memory.
+  func resume() -> Bool {
+    guard rest() else {
+      print("linlon: black didn't latch: the path is set again")
+      if let why = bringBack() { print("linlon: FAILED: the path wasn't set again: " + why) }
+      return pathLatched
+    }
+    if let control, let m = firmwareMode(), let why = control.start(m.link(clock: m.clock)) { print("linlon: the stream wasn't started again: " + why) }
+    return true
+  }
+
+  /// The path another linlon took down and didn't build again (it ended in a mode set) set again, black, in the mode the
+  /// monitor asks for first; where its EDID gives none, in the one the timing controller still holds. Nil if it runs, else why not.
+  func bringBack() -> String? {
+    guard take() else { return "the driver is stopping" }
+    defer { give() }
+    guard let control else { return "no link to its transmitter" }
+    let edid = control.edid()
+    link.lock.withLock { link.edid = edid }
+    guard let m = monitorTimings().first ?? firmwareMode() else { return "the monitor gives no mode, and the engine holds none" }
+    let row = imageRowBytes(width: m.hActive)
+    guard let black = try? scannable(rowBytes: row, height: m.vActive) else { return "no memory for a black image" }
+    saved = Saved(low: UInt32(truncatingIfNeeded: black.addresses[0]), high: UInt32(truncatingIfNeeded: black.addresses[0] >> 32),
+                  stride: row, format: D71.xrgb8888, width: m.hActive, height: m.vActive)
+    // (One that `rest` pointed at and that didn't latch may still: kept until this path has.)
+    let before = resting
+    resting = black
+    let why = apply(m, again: true)
+    _ = before
+    return why
   }
 
   /// The GCU's operating mode asked for and read back (03 §3.3: up to
@@ -652,7 +717,7 @@ func pathText(_ regs: borrowing Registers, _ b: Blocks) -> [String] {
       + "control \(h(regs.load32(ips + D71.control))), size \(h(regs.load32(ips + D71.ipsSize))), depth "
       + "\(regs.load32(ips + D71.ipsDepth))")
   }
-  let others = b.others.map { h(regs.load32($0 + D71.control)) }.joined(separator: " ")
+  let others = b.others.map { h(regs.load32($0.offset + D71.control)) }.joined(separator: " ")
   out.append("scalers, splitter and merger control \(others)")
   let t = b.timing
   out.append("timing control \(h(regs.load32(t + D71.control))), sync \(h(regs.load32(t + D71.sync))), "
@@ -662,7 +727,8 @@ func pathText(_ regs: borrowing Registers, _ b: Blocks) -> [String] {
 }
 
 /// The probe: the lines it says, and the engine if it is the live one.
-func probe(_ ns: Namespace, _ resources: inout DeviceResources) -> (lines: [String], engine: Engine?, found: Found) {
+/// `again`: another linlon had it before, and may have ended with the path down.
+func probe(_ ns: Namespace, _ resources: inout DeviceResources, again: Bool) -> (lines: [String], engine: Engine?, found: Found) {
   var lines: [String] = []
   do throws(ProbeStop) {
     // Firmware's power: an engine unpowered faults on its first read.
@@ -681,13 +747,15 @@ func probe(_ ns: Namespace, _ resources: inout DeviceResources) -> (lines: [Stri
       + "\(pipelines) pipelines, \(blocks) blocks")
     let gcu = regs.load32(D71.status)
     lines.append("GCU: \(D71.modeName(gcu)) (status \(hexText(UInt64(gcu))))")
-    guard let pipe = D71.livePipeline(gcuStatus: gcu), pipe < pipelines else {
+    let live = D71.livePipeline(gcuStatus: gcu)
+    // (Firmware and a mode set use pipeline 0 where the unit no longer says which.)
+    guard let pipe = live ?? (again ? 0 : nil), pipe < pipelines else {
       throw ProbeStop(text: "idle: firmware left it not scanning out", found: .idle)
     }
     let layout = Layout.scan(blocks: blocks) { regs.load32($0) }
-    guard let layer = layout.layers.first(where: {
-      $0.pipeline == pipe && regs.load32($0.offset + D71.control) & D71.layerEnable != 0
-    }) else {
+    let lit = layout.layers.first(where: { $0.pipeline == pipe && regs.load32($0.offset + D71.control) & D71.layerEnable != 0 })
+    let down = live == nil || lit == nil
+    guard let layer = lit ?? (again ? layout.layers.first(where: { $0.pipeline == pipe }) : nil) else {
       throw ProbeStop(text: "FAILED: pipeline \(pipe) has no enabled layer")
     }
     guard let bs = layout.timing[pipe], let dou = layout.outputUnits[pipe] else {
@@ -707,6 +775,18 @@ func probe(_ ns: Namespace, _ resources: inout DeviceResources) -> (lines: [Stri
     let t = Timing(activeSize: regs.load32(bs + D71.activeSize), hIntervals: regs.load32(bs + D71.hIntervals),
                    vIntervals: regs.load32(bs + D71.vIntervals), sync: regs.load32(bs + D71.sync))
     lines.append("timing \(t.text)")
+    if down {
+      lines.append("the path is down: the linlon before ended in a mode set")
+      guard let handle = try? resources.interrupt(), let irq = try? InterruptPort(handle), let stream = resources.takeBTI() else {
+        throw ProbeStop(text: "FAILED: no interrupt or Stream")
+      }
+      let sync = regs.load32(bs + D71.sync)
+      let engine = Engine(regs: regs, irq: irq, blocks: path, width: t.width, height: t.height, refresh: 60_000, saved: saved,
+                          stream: stream)
+      if t.isMode { engine.firmware = (t, sync & D71.hSyncPositive != 0, sync & D71.vSyncPositive != 0) }
+      engine.down = true
+      return (lines, engine, live == nil ? .idle : .live)
+    }
     lines += pathText(regs, path)
     guard w > 0, h > 0 else { throw ProbeStop(text: "FAILED: the layer is \(w)x\(h)") }
     // Where firmware scales the layer to the mode, the scaler stays as it is.
@@ -782,16 +862,10 @@ func modeSetting(_ ns: Namespace, pipeline: Int) -> (ModeSetting?, String) {
     var resources = DeviceResources(take: { start.take($0)?.release() })
     var probed: (lines: [String], engine: Engine?, found: Found) = (["FAILED: no namespace"], nil, .unknown)
     let ns = try? Namespace(start)
-    if let ns { probed = probe(ns, &resources) }
-    var lines = probed.lines
-    let engine = probed.engine
     let again = Process.epoch > 1
-    guard mayAnswer(startedAgain: again, probed.found, replace: { engine?.rest() ?? false }) else {
-      print("linlon: " + lines.joined(separator: "; "))
-      print("linlon: FAILED: started again, and the engine may still read the last image: its memory is kept")
-      Process.exit(code: 1)
-    }
-    if again && engine != nil { lines.append("started again: black in the place of the last image") }
+    if let ns { probed = probe(ns, &resources, again: again) }
+    var lines = probed.lines
+    var engine = probed.engine
     // The transmitter's link, where devmgr gave one (/dev/link, D146): a
     // channel to follow it, and one to call it.
     var linkChannel: UInt64 = 0
@@ -805,20 +879,37 @@ func modeSetting(_ ns: Namespace, pipeline: Int) -> (ModeSetting?, String) {
       engine.setting = setting
       lines.append(line)
     }
+    if let e = engine, e.down {
+      // What it does is said as it goes, after what was found.
+      print("linlon: " + lines.joined(separator: "; "))
+      let why = e.bringBack()
+      lines.append(why.map { "FAILED: the path wasn't set again: " + $0 } ?? "set again: black, \(e.width)x\(e.height)")
+    }
+    // Once it has built a path, the engine may read this one's memory, whatever it did before.
+    let found = engine.map { $0.down && $0.modeSets > 0 } ?? false ? Found.live : probed.found
+    guard mayAnswer(startedAgain: again, found, replace: { engine.map { $0.down ? $0.pathLatched : $0.resume() } ?? false }) else {
+      print("linlon: " + lines.joined(separator: "; "))
+      print("linlon: FAILED: started again, and the engine may still read the last image: its memory is kept")
+      Process.exit(code: 1)
+    }
+    if again, let engine, !engine.down { lines.append("started again: black in the place of the last image") }
+    // A path that never latched shows nothing: no output.
+    if let e = engine, e.down, !e.pathLatched { engine = nil }
+    let live = engine
     print("linlon: " + lines.joined(separator: "; "))
-    if let engine { HostShutdown.shared.add("put firmware's buffer back") { engine.stop() } }
+    if let engine = live { HostShutdown.shared.add("put firmware's buffer back") { engine.stop() } }
 
     do throws(Status) {
       let dispatcher = try IPCDispatcher()
-      if let engine, let ns, let control = engine.control, linkChannel != 0 {
+      if let engine = live, let ns, let control = engine.control, linkChannel != 0 {
         let raw = linkChannel
         _ = try? Thread.spawn { follow(raw, ns, engine.link, control, dispatcher) }.release()
       }
-      engine?.link.dispatcher = dispatcher
+      live?.link.dispatcher = dispatcher
       let tree = NodeTree(dispatcher: dispatcher)
       let status = lines.map { $0 + "\n" }.joined()
       tree.text("status", read: {
-        guard let e = engine else { return status }
+        guard let e = live else { return status }
         let link = e.link.lock.withLock { () -> String in
           guard e.link.followed else { return "" }
           let monitor = e.link.edid.isEmpty ? "no edid" : (EDID(e.link.edid).map { $0.text } ?? "edid not valid")
@@ -832,7 +923,7 @@ func modeSetting(_ ns: Namespace, pipeline: Int) -> (ModeSetting?, String) {
       })
       // `mode WxH[@HZ]`: the first of the modes with that size (and refresh).
       tree.text("ctl", read: { "" }, write: { (text: String) throws(NodeError) in
-        guard let e = engine else { throw .io }
+        guard let e = live else { throw .io }
         for l in textLines(text) {
           let w = words(l)
           guard w.count == 2, w[0] == Array("mode".utf8) else { throw .invalid }
@@ -851,7 +942,7 @@ func modeSetting(_ ns: Namespace, pipeline: Int) -> (ModeSetting?, String) {
       // The display class: no outputs where the engine isn't live. Each
       // client is told of the link's changes by its server's thread.
       tree.service("display") { (channel: consuming Handle) throws(Status) in
-        if let engine {
+        if let engine = live {
           let link = engine.link
           let session = DisplaySession(engine) { client in
             link.lock.withLock { link.clients.removeAll { $0.client == client } }

@@ -36,6 +36,7 @@ What it offers is a sealed copy: nothing can change it once it is given, and a l
 `frame` calls the running image, then, at most every 50 ms, looks at the image's file (its qid, size and time); if it has changed, it loads a fresh copy: the image as it is now, linked against the program's exports (it must be linked to export them) and placed at an address of its own.
 The new copy runs from the next frame.
 Old copies are never unloaded, so a string or a function an old image left in the state still works.
+An image built for another system or kernel interface (linkmap(6)'s stamp) is refused before it is mapped to run: `NAME was built for another system or an older one: build it again and install it again`.
 An image whose state hash isn't the block's is refused, and the old one runs on, unless it exports `hot_migrate(state, hash)`, which is given the block and the hash it holds and returns whether it took it.
 `loads`, `lastLoad` (from the change seen to the new code ready), `refused` (why the last image was, nil if it was taken) and `refusals` (how many were) say how it went.
 

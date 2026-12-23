@@ -223,3 +223,27 @@ let aboutText = """
   a.selected = 1031
   #expect(a.details == ["a name past its twenty-seven columns", "Listed under Other"])
 }
+
+@MainActor @Test func aClickOnAHeadingFoldsItsGroupAndTheButtonShowsAPlainList() throws {
+  let a = grouped()
+  let r = Runner(app: a, painter: Painter(theme: try shipped("neon-tab"), fonts: try fonts(), scale: 2,
+                                          cache: GlyphCache(coverageSize: 1024, fieldSize: 128)),
+                 width: 640, height: 420)
+  func click(_ x: Float, _ y: Float) {
+    r.frame(FrameInput(pointerX: x, pointerY: y))
+    r.frame(FrameInput(pointerX: x, pointerY: y, down: true, pressed: true))
+    r.frame(FrameInput(pointerX: x, pointerY: y, released: true))
+    r.frame(FrameInput())
+  }
+  r.frame(FrameInput())
+  // The first row is Apps' heading, just below the columns' headers.
+  let header = try #require(r.ui.access.first { $0.role == .columnHeader && $0.label == "Name" })
+  let row = (header.x + header.width / 2, header.y + header.height * 1.5)
+  click(row.0, row.1)
+  #expect(a.collapsed == [.apps] && a.selected == nil)
+  click(row.0, row.1)
+  #expect(a.collapsed.isEmpty)
+  let button = try #require(r.ui.access.first { $0.role == .button && $0.label == "Plain list" })
+  click(button.x + button.width / 2, button.y + button.height / 2)
+  #expect(!a.grouped && r.ui.access.contains { $0.role == .button && $0.label == "Groups" })
+}

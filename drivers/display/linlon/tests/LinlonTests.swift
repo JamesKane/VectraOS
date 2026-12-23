@@ -84,7 +84,7 @@ import Testing
   for (i, b) in blocks.enumerated() { window[(i + 1) * D71.blockSize] = b }
   let layout = Layout.scan(blocks: blocks.count + 1) { window[$0] ?? 0xFF00 }
   #expect(layout.compositors[0] == 0x400 && layout.processors[0] == 0xE00 && layout.timing[0] == 0x1000)
-  #expect(layout.scalers[0] == [0x600, 0x800] && layout.others[0] == [0xA00, 0xC00])
+  #expect(layout.scalers[0].map { $0.offset } == [0x600, 0x800] && layout.others[0].map { $0.offset } == [0xA00, 0xC00])
   #expect(D71.asInput(0x1001) == 0x1000)
   // RSTL's ip_reset for the engines are indices 19 to 23.
   #expect(isIpReset(index: 19) && isIpReset(index: 23))
@@ -166,4 +166,19 @@ private final class FakeEngine {
     #expect(mayAnswer(startedAgain: false, found, replace: { asked = true; return false }))
     #expect(!asked)
   }
+}
+
+@Test func aModeSetTurnsOffOnlyTheInputsABlockHas() {
+  // The Sky1's pipeline 0 (02 §2.17): the splitter at 0x1000, the scalers at 0x1200 and 0x1400, the merger at 0x1600.
+  let window: [Int: UInt32] = [0x1000: 0x2000, 0x1200: 0x2100, 0x1400: 0x2110, 0x1600: 0x2200]
+  let layout = Layout.scan(blocks: 39) { window[$0] ?? 0xFF00 }
+  let writes = (layout.scalers[0] + layout.others[0]).flatMap { $0.off }
+  // Scaler 0's 0x1284, a second input it doesn't have, is refused by the interconnect.
+  #expect(writes == [0x12D0, 0x1280, 0x14D0, 0x1480, 0x10D0, 0x1080, 0x16D0, 0x1680, 0x1684])
+}
+
+@Test func aTimingControllerThatWasResetHoldsNoMode() {
+  #expect(!Timing(activeSize: 0, hIntervals: 0, vIntervals: 0, sync: 0).isMode)
+  // The board's 1680x1050, as firmware leaves it.
+  #expect(Timing(activeSize: 0x041A_0690, hIntervals: 0x0068_0118, vIntervals: 0x001E_0003, sync: 0x0006_00B0).isMode)
 }

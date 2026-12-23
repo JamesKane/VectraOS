@@ -139,8 +139,13 @@ final class StatusReader: @unchecked Sendable {
 func hotApp(_ ns: Namespace) {
   let app = "/data/apps/vhot", status = app + "/hot.status"
   // As vx reload does it: beside the old one, marked, then renamed in its place.
-  func image(_ from: String) -> Bool {
-    guard var file = try? ns.open("/lib/" + from), let bytes = try? file.readAll() else { return false }
+  // With `other`, its stamp another's.
+  func image(_ from: String, other: Bool = false) -> Bool {
+    guard var file = try? ns.open("/lib/" + from), var bytes = try? file.readAll() else { return false }
+    if other {
+      guard let at = stampNote(bytes) else { return false }
+      bytes[at + 27] ^= 0x80
+    }
     let to = app + "/hot/libminimalframe.so"
     guard put(ns, to + ".new", bytes), mark(ns, to + ".new", executable: true) else { return false }
     if var old = try? ns.open(to) { _ = try? old.remove() }
@@ -180,6 +185,9 @@ func hotApp(_ ns: Namespace) {
   let last = Clock.monotonic() + 10_000_000_000
   while (ns.readText(status) ?? "").utf8.elementsEqual(said.utf8), Clock.monotonic() < last { sleep(until: Clock.monotonic() + 20_000_000) }
   check(!(ns.readText(status) ?? "").utf8.elementsEqual(said.utf8) && waitLine(ns, status, "refused ") != nil, "is refused again, which its status shows")
+  check(image("libminimalframe.so", other: true), "an image built for another system")
+  check(waitLine(ns, status, "refused libminimalframe.so was built for another system or an older one") != nil && waitLine(ns, status, "image 2 loads 22 ") != nil,
+        "is refused, saying so, and the second runs on")
   check(asked(ns, "kill vhot"), "it is killed")
   // (Refused while it still runs.)
   let deadline = Clock.monotonic() + 10_000_000_000
@@ -190,6 +198,37 @@ func hotApp(_ ns: Namespace) {
   }
   check(out, "and taken out")
   if var f = try? ns.open(app + "/manifest") { check((try? f.remove()) != nil, "and the next boot won't find it") }
+}
+
+/// Where the stamp's note (linkmap(6)) is in the program `bytes`: its header, two sizes of 8 and type 0x101, then its owner.
+func stampNote(_ bytes: [UInt8]) -> Int? {
+  let head: [UInt8] = [8, 0, 0, 0, 8, 0, 0, 0, 1, 1, 0, 0, 0x61, 0x74, 0x68, 0x61, 0x6E, 0x6F, 0x72, 0]
+  var at = 0
+  while at + head.count + 8 <= bytes.count {
+    var i = 0
+    while i < head.count, bytes[at + i] == head[i] { i += 1 }
+    if i == head.count { return at }
+    at += 4
+  }
+  return nil
+}
+
+/// The app that runs, but its stamp another's, and with no stamp: each is installed, and refused when it is started.
+func staleApps(_ ns: Namespace, _ program: [UInt8], _ app: (String, String, String) -> Bool) {
+  guard let at = stampNote(program) else { return check(false, "the program carries the stamp") }
+  func refused(_ name: String, _ line: StaticString, _ byte: Int, _ why: StaticString) {
+    var other = program
+    other[at + byte] ^= 0x80
+    let file = "/data/apps/" + name + "/bin/launch-app"
+    check(app(name, "service " + name + "\nprogram launch-app\napp Stale\nmount /data fs/volume create\n", "/data/apps/") && put(ns, file, other)
+            && mark(ns, file, executable: true) && asked(ns, "install " + name) && asked(ns, "start " + name), why)
+    check(waitStatus(ns, line), "is refused, and its status says to build it again")
+    check(holds(ns.readText("/svc/launcher/apps") ?? "", name + "\tStale\trebuild\tapp\n"), "and so does the apps' list")
+    check((try? ns.open("/data/" + name + ".args")) == nil, "it never ran")
+    check(asked(ns, "remove " + name) && mark(ns, file, executable: false), "taken out")
+  }
+  refused("vstamp", "vstamp rebuild needed: built for another system restarts 0 volume", 27, "an app with another stamp")
+  refused("vnone", "vnone rebuild needed: built for another system restarts 0 volume", 9, "an app with none, its note another type")
 }
 
 func volumeApps(_ ns: Namespace) {
@@ -262,6 +301,7 @@ func volumeApps(_ ns: Namespace) {
         "a file that is no program, marked to run")
   check(waitStatus(ns, "vtext failed restarts 0 volume"), "doesn't start")
   check(ctl("remove vtext") && mark(ns, "/data/apps/vtext/bin/launch-app", executable: false), "taken out")
+  staleApps(ns, program, app)
   hotApp(ns)
 
   // fs restarts: what is installed stays, and starts from the new fs.

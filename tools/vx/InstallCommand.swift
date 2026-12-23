@@ -16,6 +16,7 @@ import CpuProtocol
 import CpuTerminal
 import HostSystem
 import AppInstall
+import ImageFormats
 import Noise
 import Synchronization
 
@@ -56,6 +57,15 @@ private struct Node {
       return nil
     }
     return String(decoding: captured.bytes.withLock { $0 }, as: UTF8.self).filter { $0 != "\r" }
+  }
+}
+
+/// Ends `vx COMMAND` if the ELF file at `path` lacks the stamp of the kernel's interface, or has another than this tree's (when run in one).
+func checkInterface(_ path: String, as name: String, _ command: String) {
+  guard let file = FileManager.default.contents(atPath: path).map({ Array($0) }), file.starts(with: [0x7F, 0x45, 0x4C, 0x46]) else { return }
+  let expected = FileManager.default.contents(atPath: "kernel-athanor/tests/abi-golden.txt").map { interfaceStamp(golden: Array($0)) }
+  guard let stamp = (try? interfaceStamp(file)) ?? nil, expected == nil || stamp == expected else {
+    fail("\(command): \(name) was built for another system or an older one: build it again and install it again")
   }
 }
 
@@ -108,6 +118,8 @@ func installCommand(_ args: [String]) -> Bool {
   guard stat(programPath, &st) == 0, UInt32(st.st_mode) & UInt32(S_IFMT) != UInt32(S_IFDIR) else {
     fail("install: \(programPath): not a file")
   }
+  // Built for another kernel interface than this tree's, or for another system: the node would refuse to start it (linkmap(6)).
+  checkInterface(programPath, as: program, "install")
   var manifest: String?, icon: (name: String, path: String)?
   if let manifestPath {
     guard let text = try? String(contentsOfFile: manifestPath, encoding: .utf8) else { fail("install: can't read \(manifestPath)") }
@@ -210,7 +222,7 @@ func installCommand(_ args: [String]) -> Bool {
   let final = node.session("cat \(status)").flatMap { Install.status(of: app, in: $0) } ?? after
   print("install: \(app): \(final.line)")
   if Install.needsRebuild(final) {
-    complain("install: \(app): rebuild needed: the node's libraries changed since \(program) was linked; build it against this node's build and install it again (vx-install(1), launcher(8))")
+    complain("install: \(app): rebuild needed: \(program) was built for another system than the node's or an older one; build it against this node's build and install it again (vx-install(1), launcher(8))")
     return false
   }
   return final.state == "running" || final.state.hasPrefix("exited 0")

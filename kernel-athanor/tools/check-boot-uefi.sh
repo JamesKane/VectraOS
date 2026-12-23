@@ -57,7 +57,8 @@ extra=(); [ -z "${ATHANOR_DISK2:-}" ] || extra=(-drive "if=none,format=raw,file=
 first=(-device edu); [ "${ATHANOR_ARCH:-arm64}" = "amd64" ] || first+=(-device ramfb)
 # ATHANOR_USB_INPUT=1 leaves out virtio's input: QEMU gives a key to one keyboard, the last a driver started, and that would be virtio's.
 devices=(); [ -n "${ATHANOR_USB_INPUT:-}" ] || devices=(-device virtio-keyboard-pci,id=kbd0 -device virtio-mouse-pci,id=mouse0 -device virtio-tablet-pci,id=tab0)
-devices+=(-chardev "socket,id=link,path=$work/link.sock,server=on,wait=off" -device virtio-serial-pci,id=vser0 -device virtconsole,chardev=link)
+# ATHANOR_NO_LINK=1 leaves out the serial device the cpu link runs over, as a board has none.
+[ -n "${ATHANOR_NO_LINK:-}" ] || devices+=(-chardev "socket,id=link,path=$work/link.sock,server=on,wait=off" -device virtio-serial-pci,id=vser0 -device virtconsole,chardev=link)
 # ATHANOR_NETDEV: a QEMU -netdev with the id net0, and a virtio network card on it (check-net.sh); without it there is no network.
 [ -z "${ATHANOR_NETDEV:-}" ] || devices+=(-netdev "$ATHANOR_NETDEV" -device virtio-net-pci,netdev=net0,disable-legacy=on,iommu_platform=on,romfile=)
 # ATHANOR_SOUND=virtio or hda: a sound device with an output and an input, on a backend that is silent and keeps the device's time.

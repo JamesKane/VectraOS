@@ -88,3 +88,5 @@ td_port_out:
   ret
 2:out %ax, %dx
   ret
+
+#include "stamp.S"

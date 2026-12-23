@@ -144,13 +144,15 @@ public enum DynamicLinker {
   /// already runs (another process made it so, and gave this one the handle:
   /// the launcher's for an app of the volume, D195), as `name`: a copy of its
   /// own, linked against what's loaded, never found by name and never
-  /// unloaded. Nil with `failure` set if it can't.
+  /// unloaded. It is no file of the boot image's, so it must carry the stamp of
+  /// this program's kernel interface (linkmap(6)). Nil with `failure` set if
+  /// it can't.
   public static func openRunnable(_ memory: borrowing Handle, size: UInt64, name: String) -> Int? {
     lock.lock()
     defer { lock.unlock() }
     do throws(LinkFailure) {
       fresh += 1
-      return try link("\(name)#\(fresh)", memory, size: size)
+      return try link("\(name)#\(fresh)", memory, size: size, stamped: name)
     } catch {
       failure = error.message
       return nil
@@ -161,11 +163,16 @@ public enum DynamicLinker {
   nonisolated(unsafe) static var fresh = 0
 
   /// Under the lock: the image in `memory`, `size` bytes from its start,
-  /// mapped, linked and initialized as `path`.
-  static func link(_ path: String, _ memory: borrowing Handle, size: UInt64) throws(LinkFailure) -> Int {
+  /// mapped, linked and initialized as `path`; with `stamped`, a name to
+  /// say, only if it carries this program's stamp.
+  static func link(_ path: String, _ memory: borrowing Handle, size: UInt64, stamped: String? = nil) throws(LinkFailure) -> Int {
     let view: Mapping
     do throws(Status) { view = try mapped(memory, size) } catch {
       throw LinkFailure(message: "\(path): can't be read (status \(error.rawValue))")
+    }
+    if let stamped {
+      let bytes = unsafe RawSpan(_unsafeStart: UnsafeRawPointer(view.address), byteCount: Int(size))
+      do throws(LoadFailure) { try Program.checkInterface(stamped, bytes) } catch { throw LinkFailure(message: error.message) }
     }
     return try link(path, memory, size: size, file: view)
   }

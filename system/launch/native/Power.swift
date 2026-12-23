@@ -72,11 +72,13 @@ final class PowerSwitch {
     }
   }
 
-  /// Ends every service, then asks. Returns only if firmware refused.
+  /// Ends every service, then asks. Returns only if firmware refused. The
+  /// one that holds the hardware runs on: whether it quieted every device or
+  /// not, their memory is theirs until the machine is down.
   func fire(_ command: String) throws(LaunchError) {
     let off = NodeIPC.same(command, "poweroff")
     note(off ? "powering off" : "rebooting")
-    launcher.killAll()
+    launcher.killAll(sparingRoot: true)
     let r = sys(Call.lease, 13, trapped, off ? 2 : 1)
     throw LaunchError("firmware refused (status \(r.status))")
   }

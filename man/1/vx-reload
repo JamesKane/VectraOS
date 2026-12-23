@@ -23,6 +23,7 @@ The app then loads it from `/svc/hot` (hotreload(2)); a name for <to> is the fil
 With `--status`, <file> is the program's status line, `image <v> loads <n> ...` (minimal-hot(4)'s `<status>`): the session waits until the program has written another, which it does at each load and each refusal, and prints `hot:` and the line.
 The wait has no limit: if the program isn't running, it lasts until it is started, or until vx is interrupted.
 vx then says how long it took from its start, the build included, to the new code running, as `reload.module_10k`, and fails if the image was refused or not taken.
+An image without the stamp of this tree's kernel interface (linkmap(6)) is refused before the node is called.
 
 `-k` and `--key` are vx-cpu(1)'s.
 

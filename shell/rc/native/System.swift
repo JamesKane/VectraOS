@@ -300,7 +300,7 @@ final class AthanorSystem: RcSystem {
   /// started; an rc may start programs too.
   func load(_ file: Programs.Place, starts: Bool) -> Spawned? {
     do throws(LoadFailure) { return try shared.programs.load(file, in: namespace, starts: starts) } catch {
-      Log.warning("rc: can't load " + error.message)
+      Log.warning((error.status == .stale ? "rc: " : "rc: can't load ") + error.message)
       return nil
     }
   }

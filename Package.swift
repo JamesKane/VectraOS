@@ -205,7 +205,7 @@ let ipc: [Target] = [
   .testTarget(name: "DeviceTreeTests", dependencies: ["DeviceTreeBus", "Dtc", "Fdt"], path: "drivers/bus/dt/tests",
               exclude: ["native"]),
   .target(name: "DevMgr", dependencies: ["CroiMMIO", "DeviceTreeBus", "Directives", "DriverHost", "PCI", "Sys", "TDACPI"], path: "drivers/devmgr",
-          exclude: ["Main.swift", "devmgr.manifest.in", "native", "pci", "tests"], sources: ["lib", "host"], swiftSettings: tier0),
+          exclude: ["Main.swift", "Ending.swift", "devmgr.manifest.in", "ending", "native", "pci", "tests"], sources: ["lib", "host"], swiftSettings: tier0),
   .testTarget(name: "DevMgrTests", dependencies: ["DevMgr", "DeviceTreeBus", "PCI", "Launch", "TDACPI"], path: "drivers/devmgr/tests"),
   // virtio over PCI (V2 item 7d, D74): the modern transport and split
   // queues, todhchai's; virtio-blk's request format, which its tests'
@@ -921,7 +921,7 @@ let package = Package(
       .product(name: "SwiftSyntax", package: "swift-syntax"),
     ], path: "tools/man/lib"),
     .testTarget(name: "ManualTests", dependencies: ["Manual", "Guide"], path: "tools/man/tests"),
-    .executableTarget(name: "vx", dependencies: ["Bench", "BoardCheck", "CpuTerminal", "Dtc", "DeviceTreeBus", "DevMgr", "Fdt", "FirmwarePackages", "Guide", "Hardware", "HostSystem", "ImageFormats", "AppInstall", "Manual", "Mutate", "NPUSamples", "Risk", "Sd", "TDACPI", "UnsafeCount", "Zhouyi",
+    .executableTarget(name: "vx", dependencies: ["Bench", "BoardCheck", "CpuTerminal", "Dtc", "DeviceTreeBus", "DevMgr", "Fdt", "FirmwarePackages", "Guide", "Hardware", "HostSystem", "ImageFormats", "AppInstall", "TDCrypto", "Manual", "Mutate", "NPUSamples", "Risk", "Sd", "TDACPI", "UnsafeCount", "Zhouyi",
                                                  "Fat32", "Fat32Host", "Taisce", "TaisceHost", "Themes", "TraceFormat", "TraceReader"], path: "tools/vx"),
   ] + ipc + text + compiler,
   cLanguageStandard: .gnu2x

@@ -20,6 +20,8 @@ volume-run is a service of the two board images whose NVMe driver looks for one 
 The words on the kernel's command line (the ESP's `croi/cmdline`) name one step; the launcher gives them to it (launcher(8)).
 With no step it does nothing, and the image goes on running.
 Otherwise it does the step, says in the log what each disk's driver and fs(4) report, says `volume-run: <step>: passed` or `FAILED`, and restarts the machine through `/svc/machine/ctl`, which has fs commit and the devices stopped first (reboot(8)).
+So a run that ended well says, in this order, `volume-run: <step>: passed`, `launcher: reboot: telling the services`, `fs: committed, txg <n>` (no such line from `dry`), `devmgr: quiesced` and `launcher: rebooting`.
+The image has a cpu link (cpu(8)) where there is a serial device for one; its end does not end the run.
 
 `dry` waits until fs says it has no volume, and passes if there is an NVMe disk and no disk may be written.
 The dry image's command line names it.

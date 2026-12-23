@@ -88,7 +88,7 @@ note(2), sys-domain(2), manifest(6), crash(6), launcher(4), trace(8), deskbar(4)
 
 # DIAGNOSTICS
 
-A write to `note`, `notepg` or `ctl` fails for anything but `kill`, and for a process that has ended.
+A write to `note`, `notepg` or `ctl` fails for anything but `kill`, for a process that has ended, and for devmgr(8), which holds the hardware (launcher(8)).
 
 # BUGS
 

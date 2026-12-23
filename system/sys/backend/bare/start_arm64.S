@@ -4,3 +4,5 @@
 _start:
     bl      user_main                    // x0: the domain's handle; the stack is the kernel's
 1:  b       1b
+
+#include "../../floor/entry/stamp.S"

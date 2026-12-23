@@ -126,6 +126,8 @@ extension FsService {
       case .sync(let ticket):
         let failed: TaisceError? = { do throws(TaisceError) { try commit(); return nil } catch { return error } }()
         noteRequest(failed == nil ? "sync done" : "sync failed: " + Self.words(failed!))
+        // Asked for, as the launcher does before a restart: the log says what the disk has.
+        if failed == nil { print("fs: committed, txg \(lock.withLock { shown.txg })") }
         lock.withLock { ticket.failed = failed != nil }
         ticket.done.ring()
       case .snap:

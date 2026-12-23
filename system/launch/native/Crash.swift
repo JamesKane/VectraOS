@@ -35,6 +35,7 @@ let frameRegister = 6, linkRegister = -1
 func faultName(kind: UInt64, syndrome: UInt64) -> String {
     if kind == 7 { return "out-of-memory" }                              // a page fault too, by the syndrome
     #if arch(arm64)
+    if CrashFile.isExternalAbort(syndrome: syndrome) { return "external-abort" }
     let why = syndrome >> 26 & 0x3f
     if why == 0x3c { return "sw-breakpoint" }
     if why == 0x00 || why == 0x0e { return "undefined-instruction" }
@@ -170,6 +171,19 @@ final class CrashRecords: @unchecked Sendable {
         if let bell { try? Signal.raise(bell.handle, 1) }
     }
 
+    /// Waits until the volume has every record, `deadline` at most; at once where none are kept.
+    func written(by deadline: Int64) {
+        while Clock.monotonic() < deadline {
+            let waits = state.withLock { s -> Bool in
+                guard s.keeping else { return false }
+                for r in s.records where !r.written || r.counted != r.crash.count { return true }
+                return false
+            }
+            guard waits else { return }
+            sleep(until: Clock.monotonic() + 5_000_000)
+        }
+    }
+
     /// The `crash` file: this boot's records as their files are, apart by a blank line, with how often each has happened by now.
     func text() -> String {
         let records = state.withLock { $0.records }
@@ -237,6 +251,9 @@ extension Launcher {
         backing.crashes.keep(on: channel, at: path)
     }
 
+    /// How long the reset after a fault of the one that holds the hardware waits for its record to be on the volume.
+    static var recordPatience: Int64 { 1_000_000_000 }
+
     /// The faults no thread handled, as calls: each is written down (`crash`) and its
     /// domain ended, a service's with the code 0x46, when the supervision does what the manifest says, a program's with the one the kernel gives a
     /// fault nobody hears of, which its starter reads. The same endpoint takes what programs tell of those they start.
@@ -263,16 +280,33 @@ extension Launcher {
                 if let s { name = s.manifest.service } else if let program { name = Self.lastName(program.instance.program) }
                 // The thread waits for the verdict: its registers are saved.
                 let made = program?.instance ?? s?.place.running.withLock { $0 }
+                let kinds = ["?", "unmapped", "protection", "bus", "illegal", "alignment", "other", "out of memory"]
+                let kind = m[1] < UInt64(kinds.count) ? kinds[Int(m[1])] : "kind " + String(m[1])
+                var what = "\(kind) at \(hexText(m[2]))"
+                #if arch(arm64)
+                if CrashFile.isExternalAbort(syndrome: m[5]) {
+                    // An SError comes some instructions after the access, and says no address.
+                    what = "external abort, " + (m[5] >> 26 & 0x3f == 0x2f ? "an access before this pc was refused" : "refused at \(hexText(m[2]))")
+                        + ", syndrome \(hexText(m[5]))"
+                }
+                #endif
+                note("\(name) faulted: \(what), pc \(hexText(m[3]))")
+                let root = program == nil && s.map { holdsRoot($0) } ?? false
                 var frames = ""
-                if let made {
+                // Out of memory, a record of the one that holds the hardware would only be more to ask for.
+                if let made, !(root && m[1] == 7) {
                     let crash = Self.crash(name, made, [m[0], m[1], m[2], m[3], m[4], m[5]])
                     for at in crash.backtrace.prefix(10) { frames += " " + CrashFile.locate(at, crash.objects) }
                     backing.crashes.add(crash)
                 }
-                let kinds = ["?", "unmapped", "protection", "bus", "illegal", "alignment", "other", "out of memory"]
-                let kind = m[1] < UInt64(kinds.count) ? kinds[Int(m[1])] : "kind " + String(m[1])
-                note("\(name) faulted: \(kind) at \(hexText(m[2])), pc \(hexText(m[3]))")
                 if !frames.isEmpty { note("\(name) was in" + frames) }                   // for a machine with nobody to read the record
+                if root {
+                    // The thread waits for the verdict, so its domain lives and its devices' memory is theirs still. The machine goes down with
+                    // it so: no verdict is given, not even where the reset is refused.
+                    backing.crashes.written(by: Clock.monotonic() + Self.recordPatience)
+                    resetMachine("\(name) can't go on")
+                    continue
+                }
                 m.count = 1; m.handleCount = 0; m[0] = program == nil ? 0x46 : 0xfa17_0000_0000_0000 | m[2]
                 try Endpoint.reply(got.token, tag: 3, &m)                                  // end the domain with the code in word 0
             } catch { continue }                                                       // whoever it was has been ended meanwhile

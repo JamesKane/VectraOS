@@ -35,7 +35,7 @@ The node starts the new system at its next boot; `--reboot` restarts it then, ru
 
 `--commit`, `--rollback` and `--slots` take no files: they run `update --commit`, `--rollback` and `--slots` on the node (update(8)), which declare the running trial good, go back to the system before it (or give up or cancel a trial), and print the slot record.
 
-If the node has apps on its volume, it says so: an app linked against bootfs's libraries (linkmap(6)) is refused by a system whose libraries differ, and the launcher's status then reads `rebuild needed: libraries changed` for it, as Deskbar's menu does; building it again and `vx install` (vx-install(1)) is the way on.
+If the node has apps on its volume, it says so: an app linked against bootfs's libraries (linkmap(6)) is refused by a system whose libraries differ, as is any app built for another kernel interface, and the launcher's status then reads `rebuild needed: built for another system` for it, as Deskbar's menu does; building it again and `vx install` (vx-install(1)) is the way on.
 
 : `--from` <espdir>
   A built ESP's directory.

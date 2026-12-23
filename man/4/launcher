@@ -25,7 +25,7 @@ It keeps at most 248 at once, each until it ends; one more runs without the laun
 The launcher's tree, at `/svc/launcher` in a service whose manifest says `launcher`:
 
 - `status` is a line for each service, `NAME STATE restarts N`: the state is `starting`, `running`, `exited CODE`, `failed (restarted 5 times in 30 s)`, or `idle` (an app not started), and N counts how many times it has been restarted; an app installed from the volume (launcher(8)) has `volume` after it.
-- `apps` is a line for each app, a service whose manifest says `app LABEL`: its name, the label, `running`, `stopped` or `rebuild` (an app of the volume linked against other builds of its libraries than the boot image's), `app`, `preferences` or `test`, and its icon's file if it has one, apart by tabs.
+- `apps` is a line for each app, a service whose manifest says `app LABEL`: its name, the label, `running`, `stopped` or `rebuild` (an app of the volume built for another system than the one that runs: linked against other builds of its libraries, or with another stamp, linkmap(6)), `app`, `preferences` or `test`, and its icon's file if it has one, apart by tabs.
   The launcher does not start an app with the others.
 - `about` is a line for each service that describes itself: its name, its group and the sentence, apart by tabs.
 - `trace/ctl`, `trace/kernel.trace` and `trace/procs` are the kernel's sampler (trace(8)): `ctl` takes `start [hz N] [pages N]` and `stop`; `kernel.trace` is the recording, in trace(6)'s format, and `procs` names the programs running, the services' and those they started, and where the code of each runs: its file in the boot image, or an app's on the volume (`/data/apps/<app>/bin/<program>`).
@@ -34,7 +34,7 @@ The launcher's tree, at `/svc/launcher` in a service whose manifest says `launch
   Once fs(4) answers, the records are kept on the volume as `/data/crash/<n>`.
   The launcher ends the faulting domain with the code 0x46, and the restart policy then applies; it logs `<service> faulted: <kind> at <address>, pc <pc>`.
 - `ctl` takes one command a write.
-  `kill SERVICE` ends the service's domain, and its restart policy then applies.
+  `kill SERVICE` ends the service's domain, and its restart policy then applies. It and `restart` are refused for the service that holds the hardware, devmgr(8) (launcher(8)).
   `restart SERVICE` ends it and starts it again whatever its policy.
   `start APP [ARGS]` starts an app that is not running, ARGS after its manifest's own.
   `install NAME` makes the app `apps/NAME` of the volume startable, or reads it again if it isn't running, and `remove NAME` takes a stopped one out of `apps` and `status`; its files stay (launcher(8)).
