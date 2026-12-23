@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Boots a GPU image with QEMU's GL virtio GPU: loinnir-test, or compose-test or gl-test (tier1.cmake) in an image of its own, draws through Venus on this machine's
+# Boots a GPU image with QEMU's GL virtio GPU: loinnir-test, or compose-test, menutest (Deskbar's menu) or gl-test (tier1.cmake) in an image of its own, draws through Venus on this machine's
 # GPU and judges the pixels read back. Linux only: QEMU needs virtio-gpu-gl-pci with Venus, egl-headless and memfd memory (6 GiB).
 # VK_DRIVER_FILES names the Vulkan driver QEMU renders on (any of the machine's without it).
-#   check-venus.sh BUILD-DIR EDK2-DIR ARCH [loinnir-test | compose-test | gl-test]
+#   check-venus.sh BUILD-DIR EDK2-DIR ARCH [loinnir-test | compose-test | menutest | gl-test]
 # Its first line says which GPU and driver the test ran on. Exits 0 only if the test passed, 1 if not, 2 where this QEMU can't run it.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 build="$1"; edk2="$2"; arch="$3"; name="${4:-loinnir-test}"; on="$name: on "
-case "$name" in loinnir-test) image=venus ;; compose-test) image=compose ;; gl-test) image=gl; on='gles: OpenGL ES over the core'"'"'s [a-z]* backend, on ' ;; *) echo "check-venus: no test $name"; exit 2 ;; esac
+case "$name" in loinnir-test) image=venus ;; compose-test) image=compose ;; menutest) image=menu; on='menutest: on renderer gpu ' ;; gl-test) image=gl; on='gles: OpenGL ES over the core'"'"'s [a-z]* backend, on ' ;; *) echo "check-venus: no test $name"; exit 2 ;; esac
 qemu=qemu-system-aarch64; [ "$arch" != amd64 ] || qemu=qemu-system-x86_64
 devices="$("$qemu" -device help 2>/dev/null)"
 case "$devices" in *'"virtio-gpu-gl-pci"'*) ;; *) echo "check-venus: no GPU: this $qemu has no virtio-gpu-gl-pci"; exit 2 ;; esac

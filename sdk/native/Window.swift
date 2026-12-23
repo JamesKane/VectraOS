@@ -116,6 +116,7 @@ func code(_ s: Status) -> Int32 { Int32(bitPattern: s.rawValue) }
 
 /// What Radharc is given of the memory of a window's image: to map it for reading, no more. Only for memory that no mapping caches, a GPU's,
 /// is it given the right to write too: Radharc's GPU samples that where it lies, and a device is attached to memory only by a handle that may write it.
+/// Public only for compose-test's check of it (the build has no package names); `addImage` applies it, and no program needs to.
 public func windowImageRights(_ memory: borrowing Handle) -> Rights {
   (try? Memory.isUncached(memory)) ?? false ? Rights.mapRead | Rights.mapWrite | Rights.grant : Rights.mapRead | Rights.grant
 }
@@ -148,8 +149,10 @@ final class NativeWindow {
   /// Its session has ended (Radharc closed it, or went), and the loop hasn't acted on it yet.
   var ended = false
   var config: Configure
-  /// The scale Radharc last told of (`scaling`), which the next configure of its sequence takes (D203).
-  var scaling: RadharcIPC.Scaling?
+  /// The configure in force and the scale Radharc last told of (D203): `config` is what they come to.
+  var units: WindowUnits
+  /// The program has been given a configure (it is among the loop's events): one that changes is given again.
+  var told = false
   var buffers: [NativeBuffer] = []
   /// Images the program drew elsewhere and gave (`Loop.addImage`), by their image number.
   var external: [NativeBuffer] = []
@@ -193,14 +196,15 @@ final class NativeWindow {
   var heldButtons: [UInt16] = []
 
   init(id: WindowID, slot: Int, title: String, client: consuming RadharcIPC.WindowClient, input: NativeInput,
-       config: Configure)
+       units: WindowUnits)
   {
     self.id = id
     self.slot = slot
     self.title = title
     self.client = client
     self.input = input
-    self.config = config
+    self.units = units
+    config = configure(units)
   }
 
   /// Has the loop's Wait_Set watch its session and its doorbell, and says
@@ -287,11 +291,11 @@ final class CompositorLink {
 }
 
 /// What the SDK makes of a configure: logical points and the scale where Radharc told them (D203: the `scaling`
-/// before it, for its sequence), else the buffer's pixels at 1×, as a Radharc before 14 configures.
-func configure(_ c: RadharcIPC.Configure, _ s: RadharcIPC.Scaling? = nil) -> Configure {
-  let u = c.units(s)
+/// for its sequence), else the buffer's pixels at 1×, as a Radharc before 14 configures.
+func configure(_ w: WindowUnits) -> Configure {
+  let u = w.units
   return Configure(width: Int32(u.width), height: Int32(u.height), pixelWidth: Int32(u.pixelWidth),
-                   pixelHeight: Int32(u.pixelHeight), scale: UInt32(u.scale), configSeq: c.seq, focused: c.focused)
+                   pixelHeight: Int32(u.pixelHeight), scale: UInt32(u.scale), configSeq: w.configure.seq, focused: w.configure.focused)
 }
 
 extension NativeWindow {
@@ -325,9 +329,10 @@ final class WindowSystem {
     return w
   }
 
-  /// A window opened in Radharc, in a free slot, bound to the loop.
-  func adopt(_ opened: consuming RadharcIPC.Opened, title: String, popup: Bool, loop: inout Loop) throws(WindowError)
-    -> WindowID
+  /// A window opened in Radharc, in a free slot, bound to the loop. `owned`: a popup's size in points and its owner's scale,
+  /// which is its own.
+  func adopt(_ opened: consuming RadharcIPC.Opened, title: String, popup: Bool, owned: (width: UInt32, height: UInt32, scale: UInt32)? = nil,
+             loop: inout Loop) throws(WindowError) -> WindowID
   {
     var window: Handle?, memory: Handle?, bell: Handle?
     let first = opened.take(window: &window, input: &memory, doorbell: &bell)
@@ -339,14 +344,16 @@ final class WindowSystem {
     if slot == slots.count { slots.append(nil) }
     generation &+= 1
     let id = WindowID(index: UInt32(slot + 1), generation: generation)
-    let w = NativeWindow(id: id, slot: slot, title: title, client: client, input: input, config: configure(first))
+    let w = NativeWindow(id: id, slot: slot, title: title, client: client, input: input,
+                         units: WindowUnits(first, scale: owned?.scale, width: owned?.width ?? 0, height: owned?.height ?? 0))
     w.isPopup = popup
     slots[slot] = w
-    // Draw at the output's scale (D203): the scaling of this first configure comes back before the call does. A
-    // Radharc before 14 refuses it, and the window is configured in pixels as it was.
+    // Draw at the output's scale (D203): the scaling of this first configure is an event, which may come after the call does;
+    // then the program is given the configure again. A Radharc before 14 refuses it, and the window is configured in pixels as it was.
     try? w.client.acceptScaling()
     drainEvents(w, loop: &loop)
     loop.append(.configure(w.config), window: id)
+    w.told = true
     do throws(Status) { try w.bind(loop: &loop) } catch {
       // Past what the loop can wait for: said, not a window that hears nothing.
       slots[slot] = nil
@@ -508,11 +515,13 @@ final class WindowSystem {
       }
     }
     if !w.inFlight && w.frameRequested { w.frameDue = Deadline.now } else if w.inFlight { w.frameDue = nil }
-    w.config = configure(first)
-    w.scaling = nil
+    w.units = WindowUnits(first)
+    w.config = configure(w.units)
+    w.told = false
     try? w.client.acceptScaling()
     drainEvents(w, loop: &loop)
     loop.append(.configure(w.config), window: w.id)
+    w.told = true
     guard (try? w.bind(loop: &loop)) != nil else {
       w.connected = false
       return false
@@ -535,15 +544,14 @@ final class WindowSystem {
       if let n = w.reader.read() { try? w.client.heard(events: n) }
       switch e {
       case .scaling(let s):
-        // Before its configure; or, answering `acceptScaling`, the one in force: it is changed in place, for the
-        // configure not yet given to the program.
-        w.scaling = s
-        if s.seq == w.config.configSeq {
-          w.config = configure(RadharcIPC.Configure(seq: s.seq, width: UInt32(w.config.pixelWidth),
-                                                    height: UInt32(w.config.pixelHeight), focused: w.config.focused), s)
+        // Before its configure; or, answering `acceptScaling`, the one in force, which the program may have been given already.
+        if w.units.take(s) {
+          w.config = configure(w.units)
+          if w.told { loop.append(.configure(w.config), window: w.id) }
         }
       case .configure(let c):
-        w.config = configure(c, w.scaling)
+        w.units.take(c)
+        w.config = configure(w.units)
         loop.append(.configure(w.config), window: w.id)
       case .closeRequested:
         // Its close box: the program decides.
@@ -655,7 +663,8 @@ extension Loop {
       if case .remote(let e) = error { throw .unavailable("the compositor refused the popup (\(e.rawValue))") }
       throw .unavailable("the compositor failed")
     }
-    return try system.adopt(opened, title: title, popup: true, loop: &self)
+    return try system.adopt(opened, title: title, popup: true,
+                            owned: (UInt32(max(width, 0)), UInt32(max(height, 0)), o.config.scale), loop: &self)
   }
 
   /// Opens a view `width` by `height` points: a window shown only where

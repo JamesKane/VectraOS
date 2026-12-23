@@ -2,7 +2,7 @@
 # One volume under both kernels, there and back: what lets the board return to Croi. Croi (a build of main, in a checkout of its own, which this only
 # reads) makes the volume, fills it, installs an app and changes settings; the board's Athanor image (volume.cmake) mounts it on an NVMe disk laid out
 # as the board's, finds all of it, writes, and is ended with writes under way; it boots again, finds what was durable, and writes; Croi mounts it,
-# finds both kernels' files, runs its app, and writes; then Athanor once more. `vx fsck` of both checkouts passes after every boot but the one ended,
+# finds both kernels' files, runs its app, and writes; then Athanor once more; then the image's own run (volume-run(8)) and Croi, twice. `vx fsck` of both checkouts passes after every boot but the one ended,
 # and no byte outside the volume changes. Not a ctest: this tree builds no Croi. Correctness only.
 #   check-goback.sh CROI-CHECKOUT CROI-ARCH-BUILD ESP-DIR EDK2-DIR     (as: VectraOS VectraOS/build/arm64 build/arm64/esp-athanor-volume /usr/share/edk2)
 # ATHANOR_VX: this tree's vx. ATHANOR_ARCH: arm64 (the default) or amd64. GOBACK_KEEP=DIR: the logs and the disks are left there.
@@ -40,8 +40,8 @@ cat >"$work/sessions" <<EOF
 while IFS= read -r line; do
   timeout 60 "$croivx" cpu --key "$key" -k "$node" -r "$work/out" -c "\$line" "127.0.0.1!$port" </dev/null 2>&1 | tr -d '\r'
 done <"\$1" >"\$2"
-# Croi's poweroff command commits nothing, and what was written in the last moments would be lost: its fs commits a group by itself first.
-sleep 5
+# Croi's poweroff command has its fs commit nothing: a sync does, and answers once it is on the disk.
+timeout 60 "$croivx" cpu --key "$key" -k "$node" -c 'echo sync >/svc/fs/ctl && echo croi synced' "127.0.0.1!$port" </dev/null 2>&1 | tr -d '\r' >>"\$2"
 timeout 60 "$croivx" cpu --key "$key" -k "$node" -c poweroff "127.0.0.1!$port" </dev/null >/dev/null 2>&1
 exit 0
 EOF
@@ -50,7 +50,8 @@ croi() {
   VX="$croivx" "$croi/tools/qemu.sh" --test "cpu: listening on" --forward "$port:17019" --disk "$disk" --timeout 300 --exits \
     --then "$work/sessions $work/$1.do $work/$1.out" "$arch" "$work/croi-esp" "$work/$1" "$edk2" >"$work/$1.log" 2>&1 ||
     { tail -20 "$work/$1.log"; cat "$work/$1.out" 2>/dev/null; fail "Croi's boot $1"; }
-  grep -aq 'croi kernel: powering off' "$work/$1/console.log" || { tail -20 "$work/$1/console.log"; fail "Croi's boot $1 did not power off"; }
+  grep -Fxq 'croi synced' "$work/$1.out" || { cat "$work/$1.out"; fail "Croi's boot $1: its sync"; }
+  grep -aEq 'croi kernel: (powering off|PSCI SYSTEM_OFF)' "$work/$1/console.log" || { tail -20 "$work/$1/console.log"; fail "Croi's boot $1 did not power off"; }
 }
 # said FILE LINE...: the session printed each line, whole.
 said() { local f="$work/$1.out" l; shift; for l in "$@"; do grep -Fxq -- "$l" "$f" || { cat "$f"; fail "no line \"$l\""; }; done; }
@@ -132,4 +133,32 @@ sound "Croi found both kernels' files, ran its app, and wrote"
 athanor athanor3 "$theirs; cksum /data/old/big; cat /data/new /data/again; $(whole a.2 c.1); echo last >/data/last; $sync; echo session over"
 said athanor3 "${kept[@]}" "$sum" "${settings[@]}" "from athanor" "croi again" "a.2 is whole" "c.1 is whole"
 sound "Athanor found it as Croi left it"
-echo "ok: one volume, Croi, Athanor ended while it wrote, Athanor, Croi and Athanor, and nothing was lost"
+
+# 6. The board's own run (volume-run(8)) writes its files, its machine ended as it does and booted until they are durable; Croi reads them; the next run
+# of Athanor's finds and removes them, and Croi has the volume as it was.
+rm -rf "$work/files"; "$here/volume-step.sh" "$esp" "$work/files" files || fail "volume-step.sh"
+"$here/check-boot-uefi.sh" "$work/files" "$edk2" 4 "^volume-run: writing /data/volume-run/5$" >"$work/run0.log" 2>&1 || { cat "$work/run0.log"; fail "Athanor's run did not begin"; }
+run() { # NAME PATTERN
+  ATHANOR_EXPECT_EXIT=1 ATHANOR_KEEP_LOG="$work/$1.console" "$here/check-boot-uefi.sh" "$work/files" "$edk2" 4 "$2" "^volume-run: files: passed$" "^athanor: launcher: rebooting$" >"$work/$1.log" 2>&1 ||
+    { cat "$work/$1.log"; fail "Athanor's run $1"; }
+}
+run run1 "^volume-run: files: durable; the next boot looks for them$"
+sound "Athanor's own run, ended once as it wrote, wrote its files"
+cat >"$work/croi3.do" <<EOF
+$theirs
+cat /data/new /data/again /data/last; ls /data/volume-run; cat /data/volume-run/last; echo; for(f in 1 2 3 4 5) cp /data/volume-run/\$f /mnt/term/root/run.\$f
+EOF
+croi croi3
+said croi3 "${kept[@]}" "${settings[@]}" "from athanor" "croi again" "last" "/data/volume-run/complete"
+i=0
+for size in 1 4096 100001 1048576 6291456; do
+  i=$((i + 1)); [ "$(wc -c <"$work/out/run.$i" | tr -d ' ')" = "$size" ] || fail "Croi reads file $i of Athanor's run at another size"
+done
+sound "Croi read what Athanor's own run wrote"
+run run2 "^volume-run: files: all 5 are what an earlier boot wrote$"
+printf '%s\n' "$theirs" 'cat /data/new /data/again /data/last; ls /data; echo croi done' >"$work/croi4.do"
+croi croi4
+said croi4 "${kept[@]}" "${settings[@]}" "from athanor" "croi again" "last" "croi done"
+! grep -q volume-run "$work/croi4.out" || fail "the run's directory is still there"
+sound "Croi has it as it was before that run"
+echo "ok: one volume, Croi, Athanor ended while it wrote, Athanor, Croi, Athanor and Croi, and nothing was lost"

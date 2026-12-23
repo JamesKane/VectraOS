@@ -778,6 +778,18 @@ func launchError(_ files: [(String, String)]) -> String {
   defer { bare.stop() }
   try bare.start([("a.m", "service a\nprogram tree\nexport\n")])
   #expect(try read(bare, "a", "log") == "log.pace=on\n")
+  // The command line's words for one service go to it, and to no other whose name begins the same.
+  let words = try launcher()
+  defer { words.stop() }
+  words.bootWords = ["a.step=one", "ab.step=two", "croi.log=info", "a.b.c=3"]
+  try words.start([
+    ("a.m", "service a\nprogram tree\nexport\n"),
+    ("ab.m", "service ab\nprogram tree\nexport\n"),
+    ("c.m", "service c\nprogram tree\nexport\n"),
+  ])
+  #expect(try read(words, "a", "log") == "log.pace=on a.step=one a.b.c=3\n")
+  #expect(try read(words, "ab", "log") == "log.pace=on ab.step=two\n")
+  #expect(try read(words, "c", "log") == "log.pace=on\n")
 }
 
 /// `stop` sees every service end before it returns, and says each end its own kill made as detail.

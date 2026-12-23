@@ -7,6 +7,10 @@ list(FILTER _volume_records EXCLUDE REGEX "block/nvme/driver.manifest$")
 # A debug kernel whose userboot doesn't start runs its test harness, which on the board resets the Samsung's controller and reads that disk itself
 # (kernel/src/S6.swift): not in an image for that disk.
 file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/athanor-volume-cmdline CONTENT "${ATHANOR_CMDLINE} athanor.selftest=0\n")
+file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/athanor-volumedry-cmdline CONTENT "${ATHANOR_CMDLINE} athanor.selftest=0 volume-run.step=dry\n")
+# What runs there with nobody to ask, and ends by itself (volume-run(8)): `volume-run.step=` on the command line names the step. The dry image names
+# its own; the volume image names none, and does nothing, until its croi/cmdline is given one (tools/volume-step.sh).
+croi_user_program(${_programs}/volume-run PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/user/test/swift/VolumeRun.swift)
 foreach(_v volume volumedry)
   string(TOUPPER ${_v} _upper)
   set(_record ${CMAKE_CURRENT_LIST_DIR}/records/nvme-volume)
@@ -21,12 +25,15 @@ foreach(_v volume volumedry)
     COMMENT "Making etc/drivers, with the partition that ${_v} names")
   set(_entries ${ATHANOR_PLAIN_ENTRIES})
   list(FILTER _entries EXCLUDE REGEX "^etc/drivers=|^etc/manifests/(fs|crasher)\\.manifest=")
-  list(APPEND _entries etc/drivers=${_index} etc/manifests/fs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/fs-volume)
-  set(ATHANOR_${_upper}_CMDLINE ${CMAKE_BINARY_DIR}/athanor-volume-cmdline)
-  athanor_variant(${_v} ${ATHANOR_KERNEL_IMAGE} "${_entries}" ${_index} ${CMAKE_CURRENT_LIST_DIR}/manifests/fs-volume)
+  list(APPEND _entries etc/drivers=${_index} etc/manifests/fs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/fs-volume
+       bin/volume-run=${_programs}/volume-run etc/manifests/volume-run.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/volume-run)
+  set(ATHANOR_${_upper}_CMDLINE ${CMAKE_BINARY_DIR}/athanor-${_v}-cmdline)
+  athanor_variant(${_v} ${ATHANOR_KERNEL_IMAGE} "${_entries}" ${_index} ${CMAKE_CURRENT_LIST_DIR}/manifests/fs-volume
+                  ${_programs}/volume-run ${CMAKE_CURRENT_LIST_DIR}/manifests-test/volume-run)
 endforeach()
 if(ATHANOR_QEMU)
   add_test(NAME athanor-uefi-boot-volume
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-volume.sh ${ATHANOR_VOLUME_ESP} ${CROI_EDK2_DIR} 4 ${ATHANOR_PLAIN_ESP} ${ATHANOR_VOLUMEDRY_ESP})
-  set_tests_properties(athanor-uefi-boot-volume PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=120;ATHANOR_VX=${VX}")
+  add_test(NAME athanor-uefi-boot-volume-run COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-volume-run.sh ${ATHANOR_VOLUME_ESP} ${CROI_EDK2_DIR} 4)
+  set_tests_properties(athanor-uefi-boot-volume athanor-uefi-boot-volume-run PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=120;ATHANOR_VX=${VX}")
 endif()
