@@ -12,6 +12,9 @@ vx icount [--no-build] --attribute id [--top n]
 
 # DESCRIPTION
 
+`vx icount` says there is no image for it, and does nothing else: its workloads (`user/icount`) call the kernel before Athanor.
+What follows is what it does with an image that has them.
+
 `vx icount` measures what a change to the kernel does to the cost of a system call, in instructions executed, on any machine.
 The counts come from QEMU's TCG, and the same code gives the same count wherever it runs, so one boot is enough and no load on the host shows in it.
 They are counts, not time: an instruction is not a cycle, and what the cache and the pipeline do to the time on hardware is not in them.

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// The native suite on a board (D66, vx remote test): what boot-smoke runs
-// in QEMU, the kernel's self-tests, m2 and every Swift suite
-// (`croi.test=all`), judged from the board's console as qemu.sh judges
-// QEMU's, with the budget lines scraped as vx bench reads them.
+// The native suite on a board (D66, vx remote test): the base boot test's
+// image, whose last program has the launcher restart the machine, judged
+// from the board's console, with the budget lines scraped as vx bench reads
+// them.
 
 /// A `budget name=N value=V unit=U [limit=L] [target=T]` line.
 public struct Budget: Equatable, Sendable {
@@ -46,17 +46,19 @@ public struct NativeRun: Sendable {
     case failed(String)
   }
 
-  /// The program the suite's boot runs, and the line that ends it well.
-  public static let program = "bin/m2"
-  public static let options = ["userboot.next=bin/m2", "croi.test=all", "userboot.shutdown=reboot"]
+  /// The new boot's command line: what the kernel's handoff check answers.
+  public static let options = ["athanor.test=handoff", "athanor.answer=42"]
 
   public private(set) var verdict = Verdict.running
   public private(set) var budgets: [Budget] = []
-  /// Lines seen since the new kernel started (`croi kernel (`).
+  /// Lines seen since the new kernel started (`athanor: warm boot `).
   public private(set) var lines = 0
   /// The new kernel's banner has been seen: earlier lines are the old
   /// boot's, warm-booting.
   public private(set) var started = false
+
+  /// The first check that failed, if one has: the run goes on, to its end.
+  public private(set) var failed: String?
 
   public init() {}
 
@@ -64,19 +66,22 @@ public struct NativeRun: Sendable {
   public mutating func feed(_ line: String) -> Verdict {
     guard verdict == .running else { return verdict }
     if !started {
-      guard line.contains("croi kernel (") else { return verdict }
+      guard line.contains("athanor: warm boot ") else { return verdict }
       started = true
     }
     lines += 1
     if let b = Budget(line: line) { budgets.append(b) }
-    if line.contains("croi kernel: PANIC") {
-      verdict = .failed(String(line.drop { $0 == " " || $0 == "\n" }))
-    } else if let rest = Self.after("userboot: \(Self.program) exited with ", in: line) {
-      let code = rest.prefix { !$0.isWhitespace }
-      verdict = code == "0" ? .passed : .failed("\(Self.program) exited with \(code)")
+    if line.contains("athanor: PANIC") {
+      verdict = .failed(Self.trimmed(line))
+    } else if line.contains("athanor: launcher: rebooting") {
+      verdict = failed.map { .failed($0) } ?? .passed
+    } else if failed == nil, Self.after(" FAILED", in: line) != nil {
+      failed = Self.trimmed(line)
     }
     return verdict
   }
+
+  static func trimmed(_ line: String) -> String { String(line.drop { $0 == " " || $0 == "\n" }) }
 
   /// What follows `marker`'s first appearance in `line`.
   static func after(_ marker: String, in line: String) -> Substring? {

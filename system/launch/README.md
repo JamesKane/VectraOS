@@ -50,7 +50,7 @@ the path again reaches the new one.
 `athanor/launcher` (`system/launch/launcher`) is the program userboot starts:
 its programs are bootfs's `bin/NAME`, or a file by its path, its manifests
 bootfs's `etc/manifests/*.manifest`, and it exits once every service whose
-manifest says `until` has ended. It is a fixed-address program: userboot
+manifest says `until` has ended, or, with none that does, never. It is a fixed-address program: userboot
 loads no other kind. The kernel gives it no command line.
 The bootfs service (`services/bootfs`, D71) serves the image as a tree; a
 manifest that starts programs mounts its bin/ at /bin (`mount /bin
@@ -58,15 +58,12 @@ bootfs/bin`), and starts what it finds there.
 
 ## Apps on the volume (D188)
 
-The native launcher doesn't build this part yet, nor `launcher/Push.swift`
-(a cpu image's programs from the dev machine): the loader reads a program
-from the boot image only, so `install` is refused there.
-
 An image whose bootfs has `etc/launcher/apps` (`fs volume/apps`) installs
 apps from fs's volume: `apps/NAME/manifest` and `apps/NAME/bin/PROGRAM`.
-`launcher/Volume.swift` reads them through fs's tree and makes the
-program runnable with the VMEX range push and run holds (a copy, named
-`app:NAME`); `Launcher.install`, `remove` and `start` with arguments,
+`launcher/Volume.swift` reads them through fs's tree into memory of the
+launcher's own, from which the loader makes their code; `launcher/Push.swift`
+does the same for a cpu image's programs from the dev machine
+(`etc/launcher/push`). `Launcher.install`, `remove` and `start` with arguments,
 and `Manifest.volumeProblem`'s list of what such a manifest may not ask
 for, are in the library and tested hosted (`VolumeTests`). A file runs only
 if its boolean attribute `Program:Executable` is true. A tier 1 program finds

@@ -22,7 +22,7 @@ vx update [-k nodekey] [--key file | --socket path]
 It uses cpu sessions (vx-cpu(1)) and no other way in; `--socket` reaches a node over its virtio console, in the clear and with no <node> argument (a test node or a board's serial link; anyone who holds the socket can replace the system); the node's cpu server, its Noise key and `-k` and `--key` are as vx-cpu(1) describes.
 
 The files are the build's loader, kernel, bootfs and command line.
-`--from` takes a built ESP's directory (`build/arm64/esp-board-desktop`): `croi/kernel.elf`, `croi/bootfs.img`, `croi/cmdline` and the `.EFI` file of `EFI/BOOT`.
+`--from` takes a built ESP's directory (`build/arm64/esp-athanor-desktop`): `croi/kernel.elf`, `croi/bootfs.img`, `croi/cmdline` and the `.EFI` file of `EFI/BOOT`.
 `--loader`, `--kernel`, `--bootfs` and `--cmdline` name a file each, and replace the one `--from` gives; only the files named are put.
 They are served to the node as links in a directory of their own under `$TMPDIR`, removed afterwards, so a bootfs of 145 MB isn't copied here first.
 
@@ -58,7 +58,7 @@ Put the board's build on the installed system, and start it:
 
 ```rc
 % vx build arm64
-% vx update --from build/arm64/esp-board-desktop --reboot \
+% vx update --from build/arm64/esp-athanor-desktop --reboot \
       -k 5c3f... opi6plus
 update: slot b is the one not running: its new system is 150000000 bytes ...
 update: croi/b/kernel.elf: 5201880 bytes, written and read back whole

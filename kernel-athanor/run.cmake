@@ -1,0 +1,53 @@
+# The images vx boots by hand (vx-build(1), vx-remote(1)): `desktop`, the desktop a person uses, its services under their own manifests; and `cpu`,
+# the services with a cpu server for the terminals build/<arch>/cpu/terminal names (vx writes it). They are made when asked for, not by a plain
+# build. Included by both arches' files after desktop-tests.cmake, whose lists it uses.
+set(_s ${_repo}/services)
+set(_node_entries ${_desktop_base})
+list(FILTER _node_entries EXCLUDE REGEX "^etc/manifests/cpu\\.manifest=")
+# Without the probes that userboot runs before the launcher (one waits for a key), and their images.
+set(_kept ${_node_entries})
+list(FILTER _kept INCLUDE REGEX "^athanor/(kernel\\.elf|userboot|launcher)=")
+list(FILTER _node_entries EXCLUDE REGEX "^athanor/")
+list(APPEND _node_entries ${_kept})
+set(_node_files)
+foreach(_m audio/audio ndb/cs/cs ndb/dns/dns net/net factotum/factotum)
+  get_filename_component(_name ${_m} NAME)
+  list(APPEND _node_entries bin/${_name}=${_programs}/${_name} etc/manifests/${_name}.manifest=${_s}/${_m}.manifest)
+  list(APPEND _node_files ${_programs}/${_name} ${_s}/${_m}.manifest)
+endforeach()
+list(REMOVE_DUPLICATES _node_entries)
+list(APPEND _node_entries ${_man_entries} lib/ndb/local=${_s}/ndb/db/local lib/ndb/common=${_s}/ndb/db/common)
+
+set(_entries ${_node_entries} ${_icon_entries} lib/factotum/keys=${_s}/factotum/keys)
+set(_files ${_node_files})
+foreach(_m about/about guide/guide inspector/inspector notices/notices tracker/tracker deskbar/deskbar terminal/terminal
+        preferences/prefs-appearance preferences/prefs-deskbar preferences/prefs-grants preferences/prefs-keyboard preferences/prefs-mouse)
+  get_filename_component(_name ${_m} NAME)
+  list(APPEND _entries etc/manifests/${_name}.manifest=${_repo}/shell/${_m}.manifest)
+  list(APPEND _files ${_repo}/shell/${_m}.manifest)
+endforeach()
+set(ATHANOR_VARIANT_ALL "")
+athanor_variant(desktop ${ATHANOR_KERNEL_IMAGE} "${_entries}" ${_files})
+
+list(APPEND _node_entries bin/9gate=${_programs}/gate bin/swarm=${_programs}/swarm etc/manifests/9gate.manifest=${_s}/9gate/9gate/9gate.manifest
+     etc/manifests/swarm.manifest=${_s}/swarm/swarm/swarm.manifest etc/manifests/cpu.manifest=${_s}/cpu/cpu.manifest)
+list(APPEND _node_files ${_programs}/gate ${_programs}/swarm ${_s}/9gate/9gate/9gate.manifest ${_s}/swarm/swarm/swarm.manifest
+     ${_s}/cpu/cpu.manifest)
+# Programs pushed to /dev/bin run in place of the boot image's (launcher(8)).
+list(APPEND _node_entries etc/launcher/push=${_repo}/system/launch/launcher/push)
+list(APPEND _node_files ${_repo}/system/launch/launcher/push)
+set(_terminal ${CMAKE_BINARY_DIR}/cpu/terminal)
+if(NOT EXISTS ${_terminal})
+  file(WRITE ${_terminal} "")
+endif()
+athanor_variant(cpu ${ATHANOR_KERNEL_IMAGE}
+                "${_node_entries};lib/cpu/terminal=${_terminal};lib/factotum/keys=${_s}/factotum/keys" ${_node_files} ${_terminal})
+set(ATHANOR_VARIANT_ALL ALL)
+
+set(_run ${CMAKE_CURRENT_LIST_DIR}/tools/run.sh ${CROI_ARCH})
+add_custom_target(run-desktop COMMAND ${_run} ${ATHANOR_DESKTOP_ESP} ${CROI_EDK2_DIR} ${CMAKE_BINARY_DIR}/run-desktop
+                  DEPENDS athanor-desktop-esp USES_TERMINAL)
+add_custom_target(run DEPENDS run-desktop)
+add_custom_target(run-cpu COMMAND ${_run} ${ATHANOR_CPU_ESP} ${CROI_EDK2_DIR} ${CMAKE_BINARY_DIR}/run-cpu 17019:17019
+                  DEPENDS athanor-cpu-esp USES_TERMINAL)
+

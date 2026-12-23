@@ -213,6 +213,8 @@ private func attribute(_ id: String, top: Int, plugin: String, edk2: String) -> 
 }
 
 func icountCommand(_ args: [String]) -> Bool {
+  // (Its workloads, user/icount, are the calls of the kernel before Athanor: no image has them.)
+  fail("icount: no image has its workloads: they call the kernel before Athanor; vx bench has what Athanor's calls cost on the board")
   var building = true
   var boots = 1
   var workload: String?

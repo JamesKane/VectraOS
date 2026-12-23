@@ -4,6 +4,7 @@
 service about
 describe About This Machine: shows what this computer is and what it is doing
 program about
+stack 128
 app About VectraOS
 export
 use windows
