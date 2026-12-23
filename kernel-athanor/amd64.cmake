@@ -6,10 +6,11 @@ file(GLOB_RECURSE _athanor_sources CONFIGURE_DEPENDS
      ${CMAKE_CURRENT_SOURCE_DIR}/kernel/*.h ${CMAKE_CURRENT_SOURCE_DIR}/kernel/*.ld
      ${CMAKE_CURRENT_SOURCE_DIR}/lib/*.swift)
 set(ATHANOR_KERNEL_ENV)
-set(ATHANOR_KERNEL_CHECKS)
+set(ATHANOR_KERNEL_CHECKS                          # every kernel: nothing in it counts references
+    COMMAND ${CMAKE_COMMAND} -DNM=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-nm -DIMAGE=${ATHANOR_ELF} -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoArc.cmake)
 if(NOT CROI_DEBUG)                                  # the release build (D209): the self-tests and the harness are not in the kernel
   set(ATHANOR_KERNEL_ENV KERNEL_SDEFS=-DATHANOR_RELEASE)
-  set(ATHANOR_KERNEL_CHECKS
+  list(APPEND ATHANOR_KERNEL_CHECKS
       COMMAND ${CMAKE_COMMAND} -DNM=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-nm -DIMAGE=${ATHANOR_ELF} -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoSelfTests.cmake
       COMMAND ${CMAKE_COMMAND} -DOBJCOPY=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-objcopy -DIMAGE=${ATHANOR_ELF} -DARCH=${CROI_ARCH} -P ${PROJECT_SOURCE_DIR}/cmake/CheckKernelSize.cmake)
 endif()
@@ -18,7 +19,7 @@ add_custom_command(OUTPUT ${ATHANOR_ELF}
           ATHANOR_TOOLCHAIN_BIN=${CROI_TOOLCHAIN_DIR}/usr/bin ATHANOR_OUT=${CMAKE_BINARY_DIR}/athanor-amd64
           ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel-amd64.sh
   ${ATHANOR_KERNEL_CHECKS}
-  DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel-amd64.sh ${PROJECT_SOURCE_DIR}/cmake/CheckNoSelfTests.cmake ${PROJECT_SOURCE_DIR}/cmake/CheckKernelSize.cmake
+  DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel-amd64.sh ${PROJECT_SOURCE_DIR}/cmake/CheckNoArc.cmake ${PROJECT_SOURCE_DIR}/cmake/CheckNoSelfTests.cmake ${PROJECT_SOURCE_DIR}/cmake/CheckKernelSize.cmake
   COMMENT "Building the Athanor kernel for amd64")
 # A program's sources are what tools/build-user.sh says it used (its depfile); the modules they share are compiled once, in user-cache.
 set(ATHANOR_USER_PROGRAMS userboot hello crash floor status nodecat echod echocall echocount nodesrv nodeget hwprobe conformance smpstress callbench fbprobe pageuser gfxprobe dispatchtest inputprobe launcher flaky plumbprobe logprobe)

@@ -338,16 +338,6 @@ arch_leave_user:                              // from the exception's kernel sta
     ldr     x3, [x2, #96]
     mov     sp, x3
     ret
-.globl arch_abi_blob_start
-arch_abi_blob_start:
-    adrp    x0, abi_blob_start
-    add     x0, x0, :lo12:abi_blob_start
-    ret
-.globl arch_abi_blob_end
-arch_abi_blob_end:
-    adrp    x0, abi_blob_end
-    add     x0, x0, :lo12:abi_blob_end
-    ret
 .section .bss.user_save, "aw", %nobits
 .balign 16
 user_save:
@@ -359,16 +349,6 @@ arch_tlbi_va:                                 // x0 = VA[55:12] | ASID << 48: on
     tlbi    vae1is, x0
     dsb     ish
     isb
-    ret
-.globl arch_vm_blob_start
-arch_vm_blob_start:
-    adrp    x0, vm_blob_start
-    add     x0, x0, :lo12:vm_blob_start
-    ret
-.globl arch_vm_blob_end
-arch_vm_blob_end:
-    adrp    x0, vm_blob_end
-    add     x0, x0, :lo12:vm_blob_end
     ret
 
 // void arch_run_frame(frame): enters EL0 on a saved frame (x0-x30, sp, elr, spsr: 34 words) and RETURNS to this call's caller when the
@@ -429,16 +409,6 @@ arch_timer_stop:
     msr     cntv_ctl_el0, xzr
     isb
     ret
-.globl arch_thr_blob_start
-arch_thr_blob_start:
-    adrp    x0, thr_blob_start
-    add     x0, x0, :lo12:thr_blob_start
-    ret
-.globl arch_thr_blob_end
-arch_thr_blob_end:
-    adrp    x0, thr_blob_end
-    add     x0, x0, :lo12:thr_blob_end
-    ret
 
 .globl arch_timer_enabled
 arch_timer_enabled:                          // 1 while this core's virtual timer is armed
@@ -450,16 +420,6 @@ arch_timer_due:                              // 1 while this core's virtual time
     isb
     mrs     x0, cntv_ctl_el0
     ubfx    x0, x0, #2, #1
-    ret
-.globl arch_mc_blob_start
-arch_mc_blob_start:
-    adrp    x0, mc_blob_start
-    add     x0, x0, :lo12:mc_blob_start
-    ret
-.globl arch_mc_blob_end
-arch_mc_blob_end:
-    adrp    x0, mc_blob_end
-    add     x0, x0, :lo12:mc_blob_end
     ret
 
 // EL0 may read the counter (CNTKCTL_EL1.EL0VCTEN and EL0PCTEN): a user program reads time without a call.

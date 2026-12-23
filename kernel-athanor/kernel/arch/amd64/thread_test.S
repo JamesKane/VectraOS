@@ -121,3 +121,14 @@ faulter:
     mov     (%rax), %rax
 7:  jmp     7b
 thr_blob_end:
+
+// Where it is, for the test: with it here, a kernel whose tests are off links none of this file.
+.section .text
+.globl arch_thr_blob_start
+arch_thr_blob_start:
+    lea     thr_blob_start(%rip), %rax
+    ret
+.globl arch_thr_blob_end
+arch_thr_blob_end:
+    lea     thr_blob_end(%rip), %rax
+    ret
