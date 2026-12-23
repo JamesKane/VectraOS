@@ -316,6 +316,17 @@ func utf8Rune(_ r: UInt32) -> [UInt8] { Array(String(Character(Unicode.Scalar(r)
   #expect(f.lend(9))
 }
 
+@Test func notesWaitForTheirReaderAndAnInterruptOnlyOnce() {
+  let f = WindowFiles(id: 1, label: "rc", wdir: "/")
+  #expect(f.readNote(100) == nil)
+  f.post("interrupt")
+  f.post("interrupt")
+  #expect(f.readNote(100) == Array("interrupt".utf8))
+  #expect(f.readNote(100) == nil)
+  f.delete()
+  #expect(f.readNote(100) == [])
+}
+
 /// A clipboard for the tests: one string.
 final class Board: @unchecked Sendable {
   var text: String?
@@ -339,7 +350,7 @@ final class Board: @unchecked Sendable {
   #expect(t.send("ls") == [line("ls\n")])
 }
 
-@MainActor @Test func theMenuCutsPastesSnarfsAndSends() async throws {
+@Test func theMenuCutsPastesSnarfsAndSends() throws {
   let files = WindowFiles(id: 1, label: "rc", wdir: "/")
   let w = TerminalWindow(files: files)
   let board = Board()
@@ -351,20 +362,19 @@ final class Board: @unchecked Sendable {
   r.frame(FrameInput(text: "echo hi"))
   w.text.document.anchor = TextPosition(line: 0, column: 2)
   w.text.document.caret = w.text.end
-  func menu(_ name: String) async throws {
+  func menu(_ name: String) throws {
     try r.ui.perform(name)
     r.frame(FrameInput())
-    await r.settle()
   }
-  try await menu("terminal.snarf")
+  try menu("terminal.snarf")
   #expect(board.text == "echo hi")
-  try await menu("terminal.cut")
+  try menu("terminal.cut")
   #expect(w.text.typed.isEmpty)
-  try await menu("terminal.paste")
+  try menu("terminal.paste")
   #expect(w.text.typed == scalars("echo hi"))
   board.text = "date"
   w.text.document.anchor = w.text.document.caret
-  try await menu("terminal.send")
+  try menu("terminal.send")
   #expect(files.readCons(100) == Array("echo hidate\n".utf8))
 }
 

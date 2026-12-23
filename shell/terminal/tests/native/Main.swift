@@ -17,7 +17,7 @@ import Sys
 import VX
 
 /// Keys, as QEMU's sendkey names them: a word's letters, `spc` between.
-func type(_ text: String) {
+func keys(_ text: String) {
   var keys: [String] = []
   for c in text {
     switch c {
@@ -62,6 +62,19 @@ func wctl(_ ns: Namespace, _ w: Int) -> [Substring] {
     let w1 = "/mnt/wsys/wsys/1"
     check(within(60) { ns.readText(w1 + "/winid") == "          1 " }, "terminal's first window, winid 1")
     func text() -> String { ns.readText(w1 + "/text") ?? "" }
+    /// A line typed at the prompt, eight keys at a time, each shown before the next: the keyboard's queue holds only so many, and QEMU
+    /// drops what doesn't fit.
+    func type(_ line: String) {
+      let bytes = Array(line.utf8.dropLast())
+      var at = 0
+      while at < bytes.count {
+        let next = min(at + 8, bytes.count)
+        keys(String(decoding: bytes[at..<next], as: UTF8.self))
+        at = next
+        if !within(60, { ends(text(), "% " + String(decoding: bytes[..<at], as: UTF8.self)) }) { break }
+      }
+      keys("\n")
+    }
     /// A check on the window's text, which a failure shows the end of.
     func checkText(_ ok: Bool, _ what: String) {
       check(ok, what)
@@ -78,8 +91,10 @@ func wctl(_ ns: Namespace, _ w: Int) -> [Substring] {
 
     // The clipboard, through the window's /dev/snarf, read on rc's line.
     type("echo snarfed >/dev/snarf\n")
+    // (The prompt first: typed ahead of it, the next line would be shown before it.)
+    checkText(within(60) { ends(text(), "% echo snarfed >/dev/snarf\n% ") }, "rc writes /dev/snarf")
     type("cat /dev/snarf\n")
-    check(within(60) { ends(text(), "% cat /dev/snarf\nsnarfed\n% ") }, "rc writes /dev/snarf and reads it back")
+    checkText(within(60) { ends(text(), "% cat /dev/snarf\nsnarfed\n% ") }, "and reads it back")
 
     // Its /bin holds the commands a person types.
     type("ls /bin\n")
@@ -93,7 +108,7 @@ func wctl(_ ns: Namespace, _ w: Int) -> [Substring] {
 
     // (`going` comes once rc runs the line; a program it starts after the note ends too.)
     type("echo going; sleep 100; echo slept\n")
-    check(within(60) { ends(text(), "echo slept\ngoing\n") }, "rc runs a line with a long sleep")
+    checkText(within(60) { ends(text(), "echo slept\ngoing\n") }, "rc runs a line with a long sleep")
     print("qemu: sendkey delete")
     checkText(within(60) { ends(text(), "\ngoing\n% ") }, "Delete interrupts it, and the rest of its line isn't run")
 

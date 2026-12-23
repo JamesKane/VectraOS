@@ -19,6 +19,10 @@ func appsChecks(_ ns: Namespace) -> Never {
   appsCheck(ns.writeText("/svc/notices/post", "title=checking lamp=warn\n"), "Notices: takes a warning of the test's")
   appsCheck(until { statusHas(ns, "notices", " warn checking\n") }, "Notices: shows the slip, its lamp and its title")
   appsCheck(until { statusHas(ns, "notices", "\nclipboard open\n") }, "Notices: follows the clipboard")
+  // The terminal shows only rc's prompt, too little ink to judge: some text for its window, through its `text` file.
+  var lines = ""
+  for _ in 0..<8 { lines += "the quick brown fox jumps over the lazy dog and back again\n" }
+  appsCheck(until { ns.writeText("/mnt/wsys/wsys/1/text", lines) }, "Terminal: its window takes text written to its file")
   statusChecks(ns)
   trackerChecks(ns, &windows)
   let titles = ["About VectraOS", "Inspector", "Keyboard", "Taisce", "Guide", "Terminal", "System log", "Deskbar", "Notices"]
