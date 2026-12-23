@@ -185,7 +185,7 @@ final class Bus<Host: USBHost> {
   let sink: MassSink?
   var sticks: [(device: Device, unit: MassUnit<Host>)] = []
 
-  init(_ host: Host, counts: BusCounts, kbin: UInt32, mousein: UInt32, sink: MassSink? = nil) {
+  init(_ host: Host, counts: BusCounts, kbin: UInt64, mousein: UInt64, sink: MassSink? = nil) {
     self.host = host
     self.counts = counts
     self.sink = sink

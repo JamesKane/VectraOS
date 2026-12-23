@@ -14,6 +14,7 @@ class usb
 match pci-class 0c.03.30
 match acpi PNP0D10
 match dt spacemit,k1-dwc3
+dma-bits 64
 sd U
 ```
 

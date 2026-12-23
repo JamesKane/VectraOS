@@ -17,19 +17,21 @@ athanor_variant(venus ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_VENUS_ENTRIES}" ${_prog
 
 # Radharc's GPU renderer (radharc(4)) in an image of its own: Radharc composing on the GPU with a window of Loinnir's on it, then scenes in each
 # shipped theme composed offscreen and compared with the CPU renderer's; UIGPU's display lists too. `check-venus.sh ... compose-test` runs it.
-croi_user_program(${_programs}/radharc-gpu PIE SYS IPC MODULES VulkanDriversNative SWIFT ${_radharc}/Main.swift ${_radharc}/Desk.swift
-  ${_radharc}/Display.swift ${_radharc}/Capture.swift ${_radharc}/linked/GPURenderer.swift
-  INCLUDES ${_repo}/graphics/vulkan/c/include ${_repo}/graphics/venus/c/include)
 croi_user_program(${_programs}/compose-test PIE SYS IPC UNMARKED MODULES VulkanDriversNative SWIFT ${_repo}/services/radharc/tests/gpu/Main.swift
   ${_repo}/services/radharc/tests/gpu/LoinnirPresent.swift ${_repo}/services/radharc/tests/gpu/ImportedWindow.swift
   ${_repo}/ui/gpu/tests/native/UIGPUCheck.swift ${_repo}/user/test/native/Check.swift ${_repo}/user/test/report/Report.swift
   INCLUDES ${_repo}/graphics/vulkan/c/include ${_repo}/graphics/venus/c/include)
 set(ATHANOR_COMPOSE_ENTRIES ${ATHANOR_BOOTFS_ENTRIES})
-list(FILTER ATHANOR_COMPOSE_ENTRIES EXCLUDE REGEX "^(etc/manifests/|bin/radharc=)")
-list(APPEND ATHANOR_COMPOSE_ENTRIES ${_device_manifests} bin/radharc=${_programs}/radharc-gpu
-     etc/manifests/radharc.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/radharc bin/compose-test=${_programs}/compose-test
-     etc/manifests/compose-test.manifest=${_manifests}/compose-test)
-athanor_variant(compose ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_COMPOSE_ENTRIES}" ${_programs}/compose-test ${_programs}/radharc-gpu ${_manifests}/compose-test)
+list(FILTER ATHANOR_COMPOSE_ENTRIES EXCLUDE REGEX "^etc/manifests/(desktop-test|base-test|log-test|plumb-test|crasher|flaky|levels|levels-warn|wedge)\\.manifest=")
+list(APPEND ATHANOR_COMPOSE_ENTRIES bin/compose-test=${_programs}/compose-test etc/manifests/compose-test.manifest=${_manifests}/compose-test)
+athanor_variant(compose ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_COMPOSE_ENTRIES}" ${_programs}/compose-test ${_manifests}/compose-test)
+# Without a GPU that renders, on QEMU's 2D virtio GPU: the image starts, Radharc says what composes, and the test says there is nothing for it.
+if(ATHANOR_QEMU)
+  add_test(NAME athanor-uefi-boot-compose
+           COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_COMPOSE_ESP} ${CROI_EDK2_DIR} 4
+                   "^radharc: composing on the CPU: no GPU that renders$" "^compose-test: no GPU that renders: nothing judged$")
+  set_tests_properties(athanor-uefi-boot-compose PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=180;ATHANOR_GPU=2d")
+endif()
 
 # The gpuprobe variant, for the Sky1's board: the reboot image with the Mali GPU's driver (mali(3)) and no firmware for it, so devmgr powers the GPU
 # up, the driver reads what it is and stops there, and the machine reboots (user/test/swift/GPUProbe.swift). No other image has the driver.

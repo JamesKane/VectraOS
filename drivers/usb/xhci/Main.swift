@@ -5,7 +5,7 @@
 // SpacemiT K1's), whose clocks, resets, supply and PHYs it turns on
 // through their providers and whose core it makes a host (DWC3.swift)
 // before its xHCI is touched. It takes the controller from
-// firmware (Controller.swift) in memory its BTI reaches, uncached when
+// firmware (Controller.swift) in memory its Stream reaches, uncached when
 // devmgr says its DMA isn't coherent (`--noncoherent`, from _CCA), on its
 // interrupt (MSI-X where it has it, else its INTx or GSI), and runs the
 // USB bus on a thread of its own (drivers/usb/bus, over Host.swift): hubs, and HID's boot keyboards
@@ -44,6 +44,7 @@ import Sys
       guard let bti = resources.takeBTI() else { throw Status.notFound }
       let regs: Registers
       let interrupt: Handle
+      var message = false
       if let ns = namespace, let links {
         interrupt = try resources.interrupt()
         lines.append("dt, interrupt \(try resources.interruptNumber())")
@@ -55,7 +56,8 @@ import Sys
         // turned bus mastering off, D101).
         config.store16(4, config.load16(4) | 0x6)
         let irq = try PCIInterrupt(resources, config: config)
-        interrupt = try irq.handle.duplicate()
+        interrupt = try resources.interrupt()
+        message = irq.msix
         lines.append("pci, \(irq.msix ? "MSI-X" : "INTx")")
         regs = try resources.map(bar: 0)
       } else {
@@ -65,12 +67,12 @@ import Sys
       }
       if noncoherent { lines.append("DMA not cache coherent: its memory uncached") }
       let hc = try Controller(regs, memory: PinnedMemory(bti: bti, coherent: !noncoherent),
-                              interrupt: try InterruptPort(interrupt))
+                              interrupt: try InterruptPort(interrupt), message: message)
       lines.append(hc.description)
       lines.append("legacy handoff: \(hc.handoff)")
 
       // Where keys and the pointer's records go: devmgr mounted both.
-      var kbin: UInt32 = 0, mousein: UInt32 = 0
+      var kbin: UInt64 = 0, mousein: UInt64 = 0
       if let h = try? namespace?.connect("/dev/kbin") { kbin = h.release() }
       if let h = try? namespace?.connect("/dev/mousein") { mousein = h.release() }
       if kbin == 0 { lines.append("no /dev/kbin: keys go nowhere") }
@@ -79,11 +81,14 @@ import Sys
       // the tree waits on its thread for a mount's answers.
       let disks = try IPCDispatcher()
       let unit = SdUnit(dispatcher: disks)
-      _ = try Thread.spawn { try? disks.run() }.release()
+      _ = try Thread.spawn { disks.run() }.release()
       _ = tree.mount("sd", try unit.channel())
       let slot = StickSlot(unit)
       sticks = slot
       hc.poll = pollSetting
+      // Before the machine goes, or its device's power: no more transfers, so no more DMA.
+      let halt = Halt(try resources.map(bar: 0), op: hc.op)
+      HostShutdown.shared.add("the controller halted") { halt.stop() }
       let bus = Bus(XHCIHost(hc), counts: counts, kbin: kbin, mousein: mousein, sink: slot)
       _ = try Thread.spawn { bus.run() }.release()
     } catch {
@@ -115,7 +120,7 @@ import Sys
       })
       guard let export = start.export() else { Process.exit(code: 2) }
       try tree.serve(export)
-      try dispatcher.run()
+      dispatcher.run()
     } catch {
       Process.exit(code: 1)
     }

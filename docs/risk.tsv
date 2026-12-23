@@ -136,7 +136,7 @@ system/ipc/	all	IPCWireTests,IPCMacrosTests,IDLTests,IPCTests,RadharcTests	athan
 system/ipc/host/	all	IPCTests,NodeTests,FsTests,SettingsTests,FDIOTests,GateTests,RadharcTests	-	man
 system/ipc/macros/HotStateMacro.swift	all	IPCMacrosTests	athanor-uefi-boot	man
 system/node/	all	NodeTests,IDLTests,IPTests,NdbTests,CpuTests,FsTests,SettingsTests,FDIOTests,CommandsTests,GateTests,RadharcTests,VideoTests	athanor-uefi-boot,athanor-uefi-boot-floor,athanor-uefi-boot-net	man
-system/fdio/	all	FDIOTests	athanor-uefi-boot,athanor-uefi-boot-stdio	man
+system/fdio/	all	FDIOTests	athanor-uefi-boot,athanor-uefi-boot-stdio,athanor-uefi-boot-cpu	man
 system/launch/	all	LaunchTests,DevMgrTests	athanor-uefi-boot,athanor-uefi-boot-floor,athanor-uefi-boot-persist,athanor-uefi-boot-apps,athanor-uefi-boot-router,athanor-uefi-boot-install,athanor-uefi-boot-reboot,athanor-uefi-boot-warm,athanor-uefi-boot-disk,athanor-uefi-boot-novirtio,athanor-uefi-boot-trace,athanor-uefi-boot-programs,athanor-uefi-boot-crash,athanor-uefi-boot-launch,athanor-uefi-boot-locked,athanor-uefi-boot-cpu	man
 system/directives/	all	DirectivesTests,LaunchTests,DevMgrTests,GuideTests,ManualTests	athanor-uefi-boot	man
 system/guide/	all	GuideTests,ManualTests,GuideViewerTests	athanor-uefi-boot	man
@@ -199,7 +199,7 @@ services/board-test/	all	-	athanor-uefi-boot	-
 services/bootfs/	all	-	athanor-uefi-boot	man
 services/time/	all	RTCTests	athanor-uefi-boot	man
 services/power/	all	PowerTests	athanor-uefi-boot,athanor-uefi-boot-power	man
-shell/drive/	all	DriveTests	athanor-uefi-boot	man
+shell/drive/	all	DriveTests	athanor-uefi-boot,athanor-uefi-boot-workspaces	man
 services/kbdfs/	all	KbdfsTests,RadharcTests	athanor-uefi-boot,athanor-uefi-boot-encrypt	man
 services/mouse/	all	MouseTests	athanor-uefi-boot	man
 services/radharc/	all	RadharcTests,MasterStackTests,ChordMapTests,NoticesTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-workspaces,athanor-uefi-boot-lock,athanor-uefi-boot-locked,athanor-uefi-boot-settings	man
@@ -229,7 +229,7 @@ services/factotum/tests/	-	FactotumTests	-	-
 services/fs/	all	FsTests,SettingsTests,TrackerTests,TrackerAppTests,BlockTests,FDIOTests,CommandsTests	athanor-uefi-boot,athanor-uefi-boot-persist,athanor-uefi-boot-launch,athanor-uefi-boot-locked,athanor-uefi-boot-encrypt,athanor-uefi-boot-novirtio,athanor-uefi-boot-foreign,athanor-uefi-boot-files,athanor-uefi-boot-power,athanor-uefi-boot-import,athanor-uefi-boot-apps,athanor-uefi-boot-install	man
 services/fs/tests/	-	FsTests	-	-
 services/fs/crash-test/	all	CrashPlanTests	-	man
-services/ramdisk/	all	BlockTests	athanor-uefi-boot	man
+services/ramdisk/	all	BlockTests	athanor-uefi-boot,athanor-uefi-boot-driver	man
 fs/fat32/	all	Fat32Tests,FatFsTests	athanor-uefi-boot	man
 fs/fat32/tests/	-	Fat32Tests	-	-
 services/fatfs/	all	Fat32Tests,FatFsTests	athanor-uefi-boot,athanor-uefi-boot-fat,athanor-uefi-boot-install,athanor-uefi-boot-install-slots	man
@@ -262,7 +262,7 @@ drivers/devmgr/pci/tests/	all	AthanorPCITests	-	-
 drivers/virtio/	all	VirtioTests,GPUTests	athanor-uefi-boot,athanor-uefi-boot-persist,athanor-uefi-boot-disk,athanor-uefi-boot-apps,athanor-uefi-boot-ring,athanor-uefi-boot-install	man
 drivers/serial/virtio-console/	all	-	athanor-uefi-boot,athanor-uefi-boot-ring,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-import	man
 drivers/input/	all	InputTests	athanor-uefi-boot,athanor-uefi-boot-apps	man
-drivers/usb/	all	USBTests,InputTests,DevMgrTests,BlockTests	athanor-uefi-boot	man,loc
+drivers/usb/	all	USBTests,InputTests,DevMgrTests,BlockTests	athanor-uefi-boot-driver,athanor-uefi-boot-usb	man,loc
 drivers/power/	all	SCMITests,FixedRegulatorTests,P1Tests	athanor-uefi-boot	man
 drivers/rtc/	all	RX8900Tests	athanor-uefi-boot	man
 drivers/typec/	all	RTS5453Tests	athanor-uefi-boot	man
@@ -279,13 +279,13 @@ drivers/display/	all	GPUTests,DisplayDeviceTests	athanor-uefi-boot,athanor-uefi-
 drivers/display/linlon/	all	LinlonTests	athanor-uefi-boot	man
 drivers/display/dptx/	all	DPTXTests	athanor-uefi-boot	man
 drivers/gpu/	all	MaliTests,MaliCheckTests	athanor-uefi-boot	man
-services/radharc/gpu/	all	-	athanor-uefi-boot	man
+services/radharc/gpu/	all	-	athanor-uefi-boot,athanor-uefi-boot-compose	man
 ui/gpu/	all	UIGPUTests,ValhallBackendTests,ShaderCompilerTests	athanor-uefi-boot	man
-services/radharc/shaders/	all	-	athanor-uefi-boot	man
-services/radharc/tests/gpu/	all	-	athanor-uefi-boot	man
+services/radharc/shaders/	all	-	athanor-uefi-boot,athanor-uefi-boot-compose	man
+services/radharc/tests/gpu/	all	-	athanor-uefi-boot-compose	man
 drivers/net/	all	NetClassTests,K1EmacTests	athanor-uefi-boot,athanor-uefi-boot-net,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot	man
 drivers/block/	all	BlockTests,SdhciTests,NvmeTests,FatFsTests,FsTests,VirtioTests,USBTests,InstallPlanTests	athanor-uefi-boot,athanor-uefi-boot-persist,athanor-uefi-boot-disk,athanor-uefi-boot-novirtio,athanor-uefi-boot-install,athanor-uefi-boot-fat,athanor-uefi-boot-block,athanor-uefi-boot-scratch	man
-drivers/block/sdhci/	all	SdhciTests,BlockTests	athanor-uefi-boot	man
+drivers/block/sdhci/	all	SdhciTests,BlockTests	athanor-uefi-boot,athanor-uefi-boot-driver	man
 drivers/block/nvme/	all	NvmeTests,BlockTests	athanor-uefi-boot,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot,athanor-uefi-boot-block,athanor-uefi-boot-scratch	man
 drivers/block/virtio-blk/	all	BlockTests,VirtioTests	athanor-uefi-boot,athanor-uefi-boot-persist,athanor-uefi-boot-disk,athanor-uefi-boot-block,athanor-uefi-boot-scratch	man
 drivers/block/disk/	all	BlockTests,InstallPlanTests	athanor-uefi-boot,athanor-uefi-boot-disk	man,loc
@@ -426,7 +426,7 @@ kernel-athanor/tools/check-notes.sh	all	-	athanor-uefi-boot-notes	-
 kernel-athanor/tools/check-import.sh	all	-	athanor-uefi-boot-import	-
 kernel-athanor/link.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-import,athanor-uefi-boot-ring,athanor-uefi-boot-warm-link,athanor-uefi-boot-trace,athanor-uefi-boot-novirtio	-
 kernel-athanor/names.cmake	all	-	athanor-uefi-boot-names	-
-kernel-athanor/gpu.cmake	all	-	athanor-uefi-boot-display,athanor-uefi-boot-gpuprobe	-
+kernel-athanor/gpu.cmake	all	-	athanor-uefi-boot-compose,athanor-uefi-boot-display,athanor-uefi-boot-gpuprobe	-
 user/test/swift/GPUProbe.swift	all	-	athanor-uefi-boot-gpuprobe	-
 kernel-athanor/audio.cmake	all	-	athanor-uefi-boot-audio-virtio,athanor-uefi-boot-audio-hda,athanor-uefi-boot-tone	-
 user/test/swift/ToneTest.swift	all	-	athanor-uefi-boot-tone	-
@@ -446,3 +446,7 @@ kernel-athanor/user/programs/ringtest/	all	-	athanor-uefi-boot-ring	man
 kernel-athanor/user/programs/callbench/	all	-	-	man
 kernel-athanor/user/programs/smpstress/	all	-	athanor-uefi-boot	man
 drivers/net/rge/lib/	all	-	athanor-uefi-boot,athanor-uefi-boot-novirtio	man
+drivers/test/edu/	all	-	athanor-uefi-boot-driver	-
+kernel-athanor/tools/check-driver.sh	all	-	athanor-uefi-boot-driver	-
+user/test/swift/RamdiskTest.swift	all	-	athanor-uefi-boot-driver	-
+user/test/swift/UsbTest.swift	all	-	athanor-uefi-boot-usb	-
