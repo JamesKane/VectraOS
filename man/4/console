@@ -1,17 +1,17 @@
 page console 4
-summary the framebuffer console, showing the system log
-src kernel-athanor/user/programs/console/Main.swift services/console/Main.swift services/console/lib/Console.swift services/console/lib/Font.swift
-keys screen framebuffer log text terminal display
+summary the system log, in a window
+src services/console/Main.swift services/console/console.manifest services/console/lib/Console.swift services/console/lib/Font.swift
+keys screen window log text terminal display
 
 # DESCRIPTION
 
 The console shows the system log in a window of Radharc's, titled System log: it takes no keys.
-It maps the kernel's log, a ring of 512 records of 64 bytes (a sequence, a time, a core, a length and up to 40 bytes of text), read only, reads it from the oldest record kept, and draws each record as a line of text.
-A manifest mounts its tree at `/mnt/console` and Radharc's at `/svc/windows`; it exits if it cannot open the window.
+It maps the kernel's log, a ring of 512 records of 64 bytes (a sequence, a time, a core, a length and up to 40 bytes of what the kernel's console was written), read only, and reads it from the oldest record kept, ten times a second.
+A manifest mounts its tree at `/mnt/console` and Radharc's at `/svc/windows`; it exits, saying why, if it cannot open the window or its window goes, and the launcher starts it again.
 
-Text is a grid of cells of the font, Spleen, 8 by 16 pixels, as many as fit the window.
-Each log record is drawn as the kernel's console prints it, `[sssss.mmm] ppppp:ttttt> text`, the time in seconds and milliseconds since the kernel started and the process and thread that logged it.
-A warning's text has a `W` after the thread id and an error's an `E`, as on the serial console (logging(2)).
+Text is a grid of cells of the font, Spleen, 8 by 16 pixels, or 16 by 32 on a screen at least 2560 pixels wide.
+The window is as many cells as fit the lower part of the screen, at most 100 by 30.
+Each line of the log is drawn with its time before it, `[sssss.mmm] text`, in seconds and milliseconds since the kernel started, in the terminal's green; what is written to `write` is drawn in the theme's ink.
 
 If the console falls behind, the ring overwrites records it has not read, and `status` counts them as dropped.
 It keeps the last 64 KiB of the log's lines as text, for `kprint`, in the console's tree, where `log` (log(1)) reads it.
@@ -26,14 +26,16 @@ Its manifest:
 
 ```text
 service console
-program athanor/console
+describe System console: shows the system's log in a window
+group desktop
+program console
+debuglog
 export
-stack 64
-log
-mount /svc/windows radharc
+use windows
+restart on-failure
 ```
 
-`log` gives it the kernel's log ring.
+`debuglog` gives it the kernel's log ring.
 
 # FILES
 
@@ -42,8 +44,11 @@ mount /svc/windows radharc
 : `/mnt/console/screen`
   Read only.
   The grid's text, a line for each row, trailing spaces dropped.
+: `/mnt/console/write`
+  Text written here is shown.
+  A read returns nothing.
 : `/mnt/console/kprint`
-  The log as text, each record's line as the screen shows it: a reader starts at the oldest line kept and, once it has read all there is, waits for the next.
+  The log as text, each line as the screen shows it: a reader starts at the oldest line kept and, once it has read all there is, waits for the next.
   Each open file on it reads on its own; one that falls more than 64 KiB behind skips to the oldest line kept.
 
 # SEE ALSO
@@ -53,4 +58,5 @@ log(1), vt(1), radharc(4), manifest(6), launcher(4), intro(4)
 # BUGS
 
 There is no scrollback: the screen holds the last rows only, and there is no console on the bare framebuffer: with no Radharc there is no window to draw in.
-In a window, the console keeps its size: it doesn't follow a resize.
+The console keeps its size: it doesn't follow its window's resize.
+A record doesn't say how severe it is, nor which program logged it, so an error looks like any other line.

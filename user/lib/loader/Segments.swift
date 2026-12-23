@@ -8,7 +8,7 @@ public struct LoadFailure: Error {
     public let message: String
     public let status: Status
 
-    init(_ message: String, _ status: Status = .invalid) {
+    public init(_ message: String, _ status: Status = .invalid) {
         self.message = message
         self.status = status
     }

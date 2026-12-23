@@ -1,0 +1,7 @@
+# posix_spawn and waitpid (user/tier1/spawn-test.c), in a program that may start others.
+service spawn-test
+program spawn-test
+programs
+mount /bootfs bootfs
+until
+launcher

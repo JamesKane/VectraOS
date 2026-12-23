@@ -1,0 +1,9 @@
+# terminal's test: terminal's tree at /mnt/wsys, its windows typed into through QEMU's keys; Radharc's list, for the windows' titles and places.
+service terminal-test
+program terminal-test
+stack 256
+until
+use windows
+grant windows manage
+mount /mnt/wsys terminal
+launcher

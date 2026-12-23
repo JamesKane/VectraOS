@@ -15,7 +15,7 @@ esac
 ipc=0; echo=0; node=0; fdio=0; devices=""
 # devices: the PCI devices' side of a program: `manager` (it holds the root lease, and hands functions out) or `driver` (it is handed them).
 case "$prog" in userboot|hwprobe|launcher) devices=manager ;; inputprobe) devices=driver ;; esac
-case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1; echo=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; plumbprobe|logprobe|vt) ipc=1; node=1; fdio=1 ;; esac
+case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1; echo=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; plumbprobe|logprobe) ipc=1; node=1; fdio=1 ;; esac
 case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; launcher) mains=("$here"/../system/launch/launcher/{Main,Root,Volume}.swift) ;; inputprobe) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
 # A driver's parts that are a program's own files where it is built for Croi (drivers/net/rge), and the input devices' hub, radharc's.
 sys="$here/../system/sys"
@@ -36,8 +36,7 @@ fi
 # @IPCLibrary's plugin (system/ipc/macros), which CMake's vx target builds first.
 plugin="$here/../.build/debug/IPCMacros"
 plugargs=(-load-plugin-executable "$plugin#IPCMacros")
-gfx=0; case "$prog" in gfxprobe|console|vt) gfx=1 ;; esac
-case "$prog" in console|plumber|vt) ipc=1; node=1 ;; esac
+gfx=0; case "$prog" in gfxprobe) gfx=1 ;; esac
 # mod NAME PATH...: a module of the Swift files under each path. A file in a later path replaces one of the same name in an earlier path:
 # the original's directory comes first, then Athanor's own version of the files that reach the kernel.
 mod() {
@@ -68,10 +67,9 @@ if [ "$gfx" = 1 ]; then
   mod GlyphAtlas text/atlas/lib; mod Light ui/light/lib; mod PixelKernels ui/kernels/lib; mod TextLayout text/layout/lib; mod NdbFile system/ndb/lib
   mod Themes ui/theme/lib; mod AccessTree ui/access/lib; mod UICore ui/core/lib
 fi
-if [ "$prog" = launcher ] || [ "$prog" = plumber ]; then mod Directives system/directives/lib; fi
+if [ "$prog" = launcher ]; then mod Directives system/directives/lib; fi
 # The loader of PIEs and their libraries (user/lib/loader), with system/ld's linker; CroiAbi (kernel/include) has linkmap(6)'s record.
-if [ "$prog" = launcher ] || [ "$prog" = vt ]; then flags+=(-Xcc -I"$here/../kernel/include"); mod Loader lib/elf/Elf system/ld/lib user/lib/loader; fi
-if [ "$prog" = plumber ]; then mod Plumber services/plumber/lib; fi
+if [ "$prog" = launcher ]; then flags+=(-Xcc -I"$here/../kernel/include"); mod Loader lib/elf/Elf system/ld/lib user/lib/loader; fi
 if [ "$ipc" = 1 ]; then
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name Trace -emit-module -emit-module-path "$tmp/Trace.swiftmodule" -c "$here"/user/trace/*.swift -o "$tmp/trace.o"
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name IPCWire -emit-module -emit-module-path "$tmp/IPCWire.swiftmodule" -c "$here"/../system/ipc/wire/*.swift -o "$tmp/ipcwire.o"
@@ -84,14 +82,11 @@ if [ "$ipc" = 1 ]; then
   if [ "$node" = 1 ]; then
     mod Ring lib/ring/Ring
     mod Node system/node/lib
-    if [ "$prog" = console ] || [ "$prog" = vt ]; then mod Kbdfs services/kbdfs/lib; mod InputDevice drivers/input/lib; mod Console services/console/lib; mod Fs services/fs/lib; mod Settings system/settings/lib; mod Radharc services/radharc/lib; fi
     if [ "$prog" = launcher ]; then mod Proc services/proc/lib; mod Fs services/fs/lib; mod CrashLog lib/crashlog/CrashLog; mod CrashD services/crashd/lib; mod Launch system/launch/lib system/launch/native; fi
-    if [ "$prog" = vt ]; then mod Kit ui/kit/lib; mod TerminalCore shell/vt/core; mod TerminalApp shell/vt/app; fi
     if [ "$fdio" = 1 ]; then
       [ -f "$tmp/Fs.swiftmodule" ] || mod Fs services/fs/lib
       mod FDIO system/fdio/lib system/fdio/native/Startup.swift
     fi
-    if [ "$prog" = vt ]; then mod KitPlatform kernel-athanor/user/kitplatform/lib; fi
   fi
 fi
 "$tc/swiftc" "${flags[@]}" -module-name "User_${prog//-/_}" -I "$tmp" -I "$here/../crypto/accel/include" -c "${mains[@]}" -o "$tmp/main.o"

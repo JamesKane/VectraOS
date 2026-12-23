@@ -995,8 +995,12 @@ func scaleChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
 func consoleChecks(_ ns: Namespace) {
   let status = ns.readText("/mnt/console/status") ?? ""
   check(holds(status, "grid ") && holds(status, "records "), "the system log's window serves its status")
-  let screen = ns.readText("/mnt/console/screen") ?? ""
-  check(holds(screen, "athanor") || holds(screen, "radharc") || holds(screen, "desktop-test"), "the system log shows the kernel's lines")
+  // (Its screen holds the last lines alone, which may be this test's own.)
+  func records() -> Int {
+    let line = Array((ns.readText("/mnt/console/status") ?? "").utf8).split(separator: 0x0A).first { $0.starts(with: "records ".utf8) } ?? []
+    return line.dropFirst(8).prefix { $0 >= 0x30 && $0 <= 0x39 }.reduce(0) { $0 * 10 + Int($1) - 0x30 }
+  }
+  check(until { records() >= 100 }, "the system log has read the boot's lines")
   Log.write("athanor: desktop-test: system-log probe\n")
   check(until { holds(ns.readText("/mnt/console/screen") ?? "", "system-log probe") }, "a line logged now comes to the system log")
   check(holds(ns.readText("/svc/windows/list") ?? "", "System log"), "the system log is a window of Radharc's")

@@ -7,7 +7,9 @@
 // device reaches through its BTI and, woken by its interrupt (MSI-X where
 // devmgr gave one, else INTx with a 50 ms poll), reads each
 // virtio_input_event (le16 type, le16 code, le32 value: evdev's codes) and
-// posts the buffer again. A keyboard's keys go to kbdfs as HID usages
+// posts the buffer again. The device drops what comes while no buffer is
+// posted, so the interrupt's thread does no more than that: another writes
+// the events on. A keyboard's keys go to kbdfs as HID usages
 // (D83): each batch, up to the device's SYN_REPORT, one write to the
 // /dev/kbin devmgr mounted for it. A mouse's or tablet's motion, wheel
 // and buttons go to the mouse service the same way, each batch's
@@ -34,7 +36,34 @@ final class Counts: @unchecked Sendable {
   var refused = 0
 }
 
-/// Where the events go, and what of them is still gathered: the interrupt
+/// The events read from the device and not yet written on, from the
+/// interrupt's thread to the one that writes them.
+final class Pending: @unchecked Sendable {
+  let events = Locked<[InputEvent]>([])
+  let bell: Handle
+
+  init() throws(Status) { bell = try Signal.create() }
+
+  func add(_ more: [InputEvent]) {
+    guard !more.isEmpty else { return }
+    events.withLock { $0 += more }
+    try? Signal.raise(bell, 1)
+  }
+
+  /// The events that have come, waiting until some have.
+  func take() -> [InputEvent] {
+    while true {
+      let got = events.withLock { e -> [InputEvent] in
+        defer { e = [] }
+        return e
+      }
+      if !got.isEmpty { return got }
+      _ = try? Signal.wait(bell, mask: 1)
+    }
+  }
+}
+
+/// Where the events go, and what of them is still gathered: the writing
 /// thread's alone.
 final class Sink: @unchecked Sendable {
   let hasKbin: Bool, hasMousein: Bool
@@ -125,16 +154,18 @@ final class Sink: @unchecked Sendable {
       try input.start()
       lines.append("event queue \(input.size) buffers")
 
-      // Its events, on the interrupt's thread, whose state this is. On INTx a
+      // Its events, read on the interrupt's thread. On INTx a
       // lost interrupt costs a 50 ms poll, not a stuck device; MSI-X's
       // aren't lost, and an idle desktop takes no wakeups.
       let sink = Sink(kbin: kbinRaw, mousein: mouseinRaw, pointer: PointerReport(rangeX: ranges.x, rangeY: ranges.y))
+      let pending = try Pending()
+      _ = try Thread.spawn { while true { for event in pending.take() { sink.take(event, counts) } } }.release()
       let msix = irq.msix
       _ = try InterruptThread(irq.handle, lossy: !msix) { interrupted, ack in
         counts.lock.withLock { if interrupted { counts.interrupts += 1 } else { counts.polls += 1 } }
         input.clearCause()
         ack()
-        for event in input.drain() { sink.take(event, counts) }
+        pending.add(input.drain())
       }
     } catch {
       lines.append("FAILED: status \(error.rawValue)")

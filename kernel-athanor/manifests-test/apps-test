@@ -12,6 +12,7 @@ use notices
 mount /data fs/volume create
 mount /mnt/plumb plumber
 launcher
+mount /mnt/wsys terminal
 mount /svc/deskbar deskbar
 mount /svc/inspector inspector
 mount /svc/preferences preferences

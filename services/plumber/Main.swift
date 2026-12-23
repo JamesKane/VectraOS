@@ -7,63 +7,125 @@
 //   PORT     one for each port the rules name (`plumb to`): a read waits
 //            for the next message (D84), each channel open on it its own copy
 // With no reader on a message's port, a ruleset's `plumb client` starts
-// its program (from /bin, under the job `programs` grants), the message
+// its program (the boot image's bin/NAME, as `programs` allows), the message
 // held until the program opens the port, and `plumb start` starts it and
 // drops the message; with neither, the write to send fails. A program it
 // starts gets its tree at /mnt/plumb and its /bin. What it routes and
 // refuses goes to its log.
 
 import IPC
+import Loader
 import Node
 import Plumber
 import Sys
 
+/// The boot image, whose programs the rules may start, and their code.
+final class Programs {
+  let bootfs: Bootfs
+  let code: SharedCode
+  /// The plumber's own tree, to give to what it starts.
+  let tree: NodeTree
+
+  init(image: consuming Handle, tree: NodeTree) throws(Status) {
+    self.tree = tree
+    bootfs = try Bootfs.map(image.raw, me: Process.own)
+    code = try SharedCode(image: image.raw)
+  }
+
+  /// Starts bin/`argv[0]` in `wdir`, with the plumber's tree at
+  /// /mnt/plumb and `namespace`'s /bin; nil, or why not.
+  func start(_ argv: [String], _ wdir: String, _ namespace: Namespace) -> String? {
+    let name = argv[0]
+    guard bootfs.find("bin/" + name) != nil else { return "no /bin/" + name }
+    let child: Spawned
+    do throws(LoadFailure) {
+      child = try Program.load(bootfs, "bin/" + name, shared: code, me: Process.own, sched: Process.sched, authority: 1, stackPages: 4)
+    } catch { return error.message }
+    var block = StartupBuilder()
+    let said: ExitString
+    do throws(Status) { said = try ExitString(for: child, in: &block) } catch {
+      _ = sys(Call.domainKill, child.domain, 0)
+      _ = sys(Call.capClose, child.domain)
+      return "no page for its exit string"
+    }
+    let reaper = Reaped(child, said, name)
+    do {
+      block.args = argv
+      block.directory = wdir
+      let theirs = Namespace()
+      let ends = try Channel.create()
+      try tree.serve(ends.b)
+      try theirs.mount(ends.a, at: "/mnt/plumb", create: true)
+      if let bin = try? namespace.connect("/bin") { try theirs.mount(bin, at: "/bin") }
+      try block.mount(theirs, in: child)
+      // Waits for its end, to say how it went and let its domain go.
+      _ = try Thread.spawn { reaper.wait() }
+      try child.start(block)
+      print("plumber: started \(argv.joined(separator: " ")) in \(wdir)")
+      return nil
+    } catch {
+      // A domain with no thread ends only if it is ended (the
+      // reaper lets it go).
+      _ = sys(Call.domainKill, child.domain, 0)
+      return "can't start " + name
+    }
+  }
+}
+
+/// A started program, until it ends.
+final class Reaped: @unchecked Sendable {
+  let child: Spawned
+  let said: ExitString
+  let name: String
+
+  init(_ child: Spawned, _ said: consuming ExitString, _ name: String) {
+    self.child = child
+    self.said = said
+    self.name = name
+  }
+
+  deinit { _ = sys(Call.capClose, child.domain) }
+
+  func wait() {
+    let code = child.exitCode()
+    var why = said.read()
+    if why.isEmpty, code != 0 { why = String(code) }
+    print("plumber: \(name) ended" + (why.isEmpty ? "" : ": " + why))
+  }
+}
+
 @main struct PlumberService {
   static func main() {
     let start = Startup.current
-    // The job `programs` grants, kept for the programs it starts.
-    final class Owned { let job: Handle; init(_ job: consuming Handle) { self.job = job } }
-    var job: Owned?
-    if let j = start.take(HandleType.info(HandleType.jobDefault)) { job = Owned(j) }
-    let owned = job
     let namespace: Namespace
     do throws(NamespaceError) { namespace = try Namespace(start) } catch { Process.fail("no namespace") }
     let dispatcher: IPCDispatcher
     do throws(Status) { dispatcher = try IPCDispatcher() } catch { Process.fail("can't make a dispatcher") }
     let tree = NodeTree(dispatcher: dispatcher)
+    guard let export = start.export() else { Process.fail("no export (its manifest's `export`)") }
+    var allowed: Programs? = nil
+    if let image = start.take(HandleType.bootfs) { allowed = try? Programs(image: image, tree: tree) }
+    let programs = allowed
 
-    /// Starts `argv[0]` from /bin with the rest as its arguments.
+    /// Starts `argv[0]` with the rest as its arguments.
     func run(_ argv: [String], _ wdir: String) -> String? {
-      guard let owned else { return "no job to start programs in (its manifest's `programs`)" }
-      do throws(Status) {
-        let memory: NodeIPC.Memory
-        do throws(NamespaceError) {
-          memory = try namespace.memory("/bin/" + argv[0], executable: true)
-        } catch {
-          return "no /bin/\(argv[0])"
-        }
-        let process = try Process.create(job: owned.job, name: argv[0])
-        let startup = Startup(args: argv)
-        startup.directory = wdir
-        let ends = try Channel.create()
-        try tree.serve(ends.b)
-        startup.mount(ends.a, at: "/mnt/plumb")
-        if let bin = try? namespace.connect("/bin") { startup.mount(bin, at: "/bin") }
-        if let lib = try? namespace.connect("/lib") { startup.mount(lib, at: "/lib") }
-        var entry = ProgramEntry(image: memory.vmo.raw, offset: 0, length: Int(memory.size), name: argv[0])
-        entry.libraries = namespace.libraries
-        _ = try Process.start(process, entry: entry, startup)
-        _ = consume memory  // its VMO, until the program is loaded from it
-        print("plumber: started \(argv.joined(separator: " ")) in \(wdir)")
-        return nil
-      } catch {
-        return "status \(error.rawValue)"
+      guard let programs else { return "no boot image to start programs from (its manifest's `programs`)" }
+      return programs.start(argv, wdir, namespace)
+    }
+    /// What a path names in the plumber's namespace, for isfile and isdir:
+    /// nil if nothing, or a service.
+    func kind(_ path: String) -> Rules.FileKind? {
+      guard var node = try? namespace.open(path), let s = try? node.stat(fields: 0) else { return nil }
+      return switch s.qid.kind {
+      case .file: .file
+      case .directory: .directory
+      case .service: nil
       }
     }
 
     let plumber: Plumber
     do throws(RuleError) {
-      plumber = try Plumber(rules: Rules.defaults, host: PlumberHost(start: run))
+      plumber = try Plumber(rules: Rules.defaults, host: PlumberHost(files: kind, start: run))
     } catch {
       Process.fail("its own rules: \(error.description)")
     }
@@ -106,10 +168,9 @@ import Sys
       }
     })
 
-    guard let export = start.export() else { Process.fail("no export (its manifest's `export`)") }
     do throws(Status) {
       try tree.serve(export)
-      try dispatcher.run()
+      dispatcher.run()
     } catch {
       Process.fail("can't serve: \(error.rawValue)")
     }

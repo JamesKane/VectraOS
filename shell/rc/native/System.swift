@@ -149,8 +149,8 @@ enum Numbers {
 /// rc knows as /bin/NAME, as $path is Plan 9's `(. /bin)`; or an ELF file at
 /// its path in the namespace, read whole and loaded from there. A file starting
 /// `#!` runs as a kernel's exec runs one: its interpreter, an argument if the
-/// line has one, the file, then the rest. A child that is rc (a script's
-/// interpreter, or rc run by name) is given the boot image and the right to
+/// line has one, the file, then the rest. A child that is the boot image's rc (a
+/// script's interpreter, or rc run by name) or vt (Programs.starts) is given the boot image and the right to
 /// make memory runnable, as this one was, to start its own; no other is.
 ///
 /// Where 9front forks (a backquote, a subshell, a pipeline's earlier
@@ -159,22 +159,14 @@ enum Numbers {
 /// fork's are. Paths are resolved here against them, and FDIO given them
 /// absolute (its directory and namespace are the process's).
 final class AthanorSystem: RcSystem {
-  /// What rc and its forks share: the boot image and the code of the
-  /// programs started from it, and the streams numbered for <{} and >{}.
+  /// What rc and its forks share: the programs it starts (fdio's
+  /// Programs), and the streams numbered for <{} and >{}.
   final class Shared: @unchecked Sendable {
-    let image: Handle
-    let bootfs: Bootfs
+    let programs: Programs
     let lock = Lock()
-    /// One copy of each program's code; used by one thread at a time.
-    let code: SharedCode
-    let loading = Lock()
     var numbered: [Int32: RcStream] = [:]
     var nextNumber: Int32 = 32
-    init(image: consuming Handle) throws(Status) {
-      bootfs = try Bootfs.map(image.raw, me: Process.own)
-      code = try SharedCode(image: image.raw)
-      self.image = image
-    }
+    init(image: consuming Handle) throws(Status) { programs = try Programs(image: image) }
   }
   let shared: Shared
   /// This rc's directory and namespace.
@@ -272,56 +264,11 @@ final class AthanorSystem: RcSystem {
     return (n, "/dev/fd/\(n)")
   }
 
-  /// Where a program's file is: in the boot image, by its name there, or in
-  /// the namespace, by its path.
-  enum Place {
-    case image(String)
-    case file(String)
-    /// Its name, the last of its path.
-    var name: String {
-      let path = switch self { case .image(let p), .file(let p): p }
-      return path.split(separator: "/").last.map { String($0) } ?? path
-    }
-  }
-  static let elf: [UInt8] = [0x7F, 0x45, 0x4C, 0x46]
-
   /// The program at `path`, if there is one: an ELF file (one starting `#!`
   /// is a script, which `interpreter` reads), the boot image's first.
-  func program(_ path: String) -> Place? {
+  func program(_ path: String) -> Programs.Place? {
     guard let p = full(path) else { return nil }
-    let names = p.split(separator: "/")
-    if names.count == 2, names[0] == "bin" {
-      let name = "bin/" + String(names[1])
-      if let file = shared.bootfs.find(name), file.length >= 4,
-        shared.bootfs.bytes(offset: file.offset, length: 4) == Self.elf
-      { return .image(name) }
-    }
-    guard let ns = namespace, var file = try? ns.open(p), let head = try? file.read(offset: 0, max: 4), head == Self.elf else {
-      return nil
-    }
-    return .file(p)
-  }
-
-  /// The bytes of the program at `path`, in a Memory of rc's own, and how
-  /// many they are.
-  func contents(_ path: String) throws(Status) -> LoadedFile {
-    guard let ns = namespace, var c = try? ns.open(path), let size = try? c.stat(fields: NodeIPC.Fields.all).size, size > 0 else {
-      throw .invalid
-    }
-    let memory = try Memory.create(pages: (size + 4095) / 4096)
-    let to = try Mapping(memory, length: size)
-    var file = NodeFile(c)
-    var at: UInt64 = 0
-    while at < size {
-      guard let bytes = try? file.read(offset: at, max: NodeFile.preferredIO), !bytes.isEmpty, UInt64(bytes.count) <= size - at else {
-        throw .invalid
-      }
-      bytes.withUnsafeBytes { from in
-        (to.address + Int(at)).copyMemory(from: from.baseAddress!, byteCount: from.count)
-      }
-      at += UInt64(bytes.count)
-    }
-    return LoadedFile(memory: memory, length: size)
+    return shared.programs.find(p, in: namespace)
   }
 
   /// A script's `#!` line: its interpreter and the argument after it, if
@@ -351,27 +298,10 @@ final class AthanorSystem: RcSystem {
 
   /// The program `file` loaded into a new domain, not yet
   /// started; an rc may start programs too.
-  func load(_ file: Place, starts: Bool) -> Spawned? {
-    let authority: UInt64 = starts ? 3 : 1  // LOG, and MINT_EXEC
-    return shared.loading.withLock {
-      do throws(LoadFailure) {
-        switch file {
-        case .image(let name):
-          return try Program.load(shared.bootfs, name, shared: shared.code, me: Process.own, sched: Process.sched,
-                                  authority: authority, stackPages: 4)
-        case .file(let path):
-          let whole: LoadedFile
-          do throws(Status) { whole = try contents(path) } catch {
-            Log.warning("rc: can't read the whole of " + path)
-            return nil
-          }
-          return try Program.load(copy: whole.memory, length: whole.length, path, shared.bootfs, shared: shared.code,
-                                  me: Process.own, sched: Process.sched, authority: authority, stackPages: 4)
-        }
-      } catch {
-        Log.warning("rc: can't load " + error.message)
-        return nil
-      }
+  func load(_ file: Programs.Place, starts: Bool) -> Spawned? {
+    do throws(LoadFailure) { return try shared.programs.load(file, in: namespace, starts: starts) } catch {
+      Log.warning("rc: can't load " + error.message)
+      return nil
     }
   }
 
@@ -388,7 +318,7 @@ final class AthanorSystem: RcSystem {
       do throws(NamespaceError) { try block.mount(ns, in: child) } catch { Log.warning("rc: a mount isn't passed on: " + error.text) }
     }
     if starts {
-      block.add(HandleType.bootfs, raw: try child.give(shared.image.raw, rights: (Rights.mapRead | Rights.grant).bits))
+      block.add(HandleType.bootfs, raw: try child.give(shared.programs.image.raw, rights: (Rights.mapRead | Rights.grant).bits))
     }
     // Each of its descriptors, as many as a child takes: one it reads
     // if its stream is a source (or it is fd 0), one it writes if not.
@@ -397,10 +327,9 @@ final class AthanorSystem: RcSystem {
   }
 
   /// Starts the program `file`. Only the boot image's rc may start programs.
-  func start(program file: Place, _ argv: [String], fds: [Int32: RcStream]) -> RcJob? {
+  func start(program file: Programs.Place, _ argv: [String], fds: [Int32: RcStream]) -> RcJob? {
     let name = file.name
-    var starts = false
-    if case .image("bin/rc") = file { starts = true }
+    let starts = Programs.starts(file, by: .shell)
     // Its environment is rc's group, at the /env of rc's namespace (D81),
     // rc's variables written there already.
     let given = Rc.given(fds, below: Int32(TD_STDIO_FD_LIMIT), most: Int(TD_STDIO_FDS))
@@ -606,11 +535,6 @@ final class AthanorSystem: RcSystem {
   }
 }
 
-/// The file of a program that isn't the boot image's.
-struct LoadedFile: ~Copyable {
-  let memory: Handle
-  let length: UInt64
-}
 
 /// rc's notes (D87), as 9front's notifyf takes them: a note starting with
 /// one of syssigname's is kept for rc as its trap's name (`interrupt` as
@@ -649,10 +573,11 @@ final class NoteQueue: @unchecked Sendable {
   }
 
   /// Reads the terminal's notes, on a thread, till it is gone: each read of
-  /// dev/cpunote waits for one, and an empty one is the terminal's hangup.
+  /// cpunote waits for one, and an empty one is the terminal's hangup. It is
+  /// a cpu session's terminal's, or the window's rc runs in (terminal(4)).
   /// False if there is no such file.
   func listen(_ ns: Namespace) -> Bool {
-    guard let file = try? ns.open("/mnt/term/dev/cpunote") else { return false }
+    guard let file = (try? ns.open("/mnt/term/dev/cpunote")) ?? (try? ns.open("/dev/cpunote")) else { return false }
     let raw = file.takeChannel().release()
     let thread = try? Thread.spawn { [self] in
       var notes = NodeIPC.NodeClient(channel: Handle(raw: raw))
