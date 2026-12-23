@@ -198,7 +198,7 @@ services/	all	-	athanor-uefi-boot	man
 services/board-test/	all	-	athanor-uefi-boot	-
 services/bootfs/	all	-	athanor-uefi-boot	man
 services/time/	all	RTCTests	athanor-uefi-boot	man
-services/power/	all	PowerTests	athanor-uefi-boot	man
+services/power/	all	PowerTests	athanor-uefi-boot,athanor-uefi-boot-power	man
 shell/drive/	all	DriveTests	athanor-uefi-boot	man
 services/kbdfs/	all	KbdfsTests,RadharcTests	athanor-uefi-boot	man
 services/mouse/	all	MouseTests	athanor-uefi-boot	man
