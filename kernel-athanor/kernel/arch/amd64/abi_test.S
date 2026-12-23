@@ -97,3 +97,14 @@ abi_blob_start:
     syscall
 1:  jmp     1b
 abi_blob_end:
+
+// Where it is, for the test: with it here, a kernel whose tests are off links none of this file.
+.section .text
+.globl arch_abi_blob_start
+arch_abi_blob_start:
+    lea     abi_blob_start(%rip), %rax
+    ret
+.globl arch_abi_blob_end
+arch_abi_blob_end:
+    lea     abi_blob_end(%rip), %rax
+    ret

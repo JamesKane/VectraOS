@@ -205,10 +205,15 @@ public final class BusManager {
     }
     /// Stops a PCI grant's functions, its windows ended: whether every one was reset, so that nothing the driver asked of it is left. One that
     /// can't be is silent, and its Stream to be kept until its next driver has reset it.
-    public func stop(_ g: DeviceGrant) -> Bool {
-        var reset = true
-        for f in g.functions where FunctionStop.stop(f, sleep: Self.sleep) != .reset { reset = false }
-        return reset
+    /// `said`: what each says was pending.
+    public func stop(_ g: DeviceGrant) -> (reset: Bool, said: String) {
+        var reset = true, said = ""
+        for f in g.functions {
+            let s = FunctionStop.stop(f, now: { Clock.monotonic() }, sleep: Self.sleep)
+            if s.state != .reset { reset = false }
+            said += "; " + s.pending.text
+        }
+        return (reset, said)
     }
     /// Only turns off their messages and bus mastering: nothing had been asked of them, or `quiesce` is to come.
     public func silence(_ g: DeviceGrant) { for f in g.functions { FunctionStop.silence(f) } }
@@ -247,7 +252,7 @@ public final class BusManager {
     public func end(_ grant: DeviceGrant) -> Bool {
         var g = grant
         let clear = endWindows(&g)
-        guard stop(g), g.stream != 0 else { return clear }
+        guard stop(g).reset, g.stream != 0 else { return clear }
         return endStream(g.stream) && clear
     }
 
@@ -258,7 +263,7 @@ public final class BusManager {
         for f in pci.functions where f.header == 0 { FunctionStop.silence(f, interrupts: false) }
         var left = 2 * FunctionStop.patience
         for f in pci.functions where f.header == 0 {
-            _ = FunctionStop.stop(f, resetting: false, patience: min(left, FunctionStop.patience)) { left -= $0; Self.sleep($0) }
+            _ = FunctionStop.stop(f, resetting: false, patience: min(left, FunctionStop.patience), now: { Clock.monotonic() }) { left -= $0; Self.sleep($0) }
         }
     }
 }

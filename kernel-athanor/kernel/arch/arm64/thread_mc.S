@@ -293,3 +293,16 @@ worker:
 8:  b       8b
 .ltorg
 mc_blob_end:
+
+// Where it is, for the test: with it here, a kernel whose tests are off links none of this file.
+.section .text
+.globl arch_mc_blob_start
+arch_mc_blob_start:
+    adrp    x0, mc_blob_start
+    add     x0, x0, :lo12:mc_blob_start
+    ret
+.globl arch_mc_blob_end
+arch_mc_blob_end:
+    adrp    x0, mc_blob_end
+    add     x0, x0, :lo12:mc_blob_end
+    ret

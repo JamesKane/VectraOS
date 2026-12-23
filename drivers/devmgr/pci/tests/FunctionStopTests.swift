@@ -65,7 +65,10 @@ final class FakeFunction: FunctionConfig {
         if let p = pendingFor { pendingFor = max(0, p - ms) }
         if asleep, let s = silentFor { silentFor = max(0, s - ms); if s <= ms { asleep = false } }
     }
-    func stop(resetting: Bool = true) -> FunctionStop.State { FunctionStop.stop(self, resetting: resetting) { self.sleep($0) } }
+    func stop(resetting: Bool = true) -> FunctionStop.State { outcome(resetting: resetting).state }
+    func outcome(resetting: Bool = true) -> (state: FunctionStop.State, pending: FunctionStop.Pending) {
+        FunctionStop.stop(self, resetting: resetting, now: { Int64(self.slept) * 1_000_000 }) { self.sleep($0) }
+    }
 }
 
 @Suite struct FunctionStopTests {
@@ -76,7 +79,7 @@ final class FakeFunction: FunctionConfig {
         // Mastering off, read back (which delivers its writes), then the wait, then the reset.
         let w = f.log.firstIndex(of: "w4")!, flush = f.log[w...].firstIndex(of: "r4")!, wait = f.log.firstIndex(of: "pending")!, reset = f.log.firstIndex(of: "reset")!
         #expect(w < flush && flush < wait && wait < reset)
-        #expect(f.log[..<reset].filter { $0 == "pending" }.count == 21)
+        #expect(f.log[..<reset].filter { $0 == "pending" }.count == 121)
         #expect(f.log[reset...].contains("pending"))                 // and asked again after it
     }
 
@@ -122,6 +125,17 @@ final class FakeFunction: FunctionConfig {
         #expect(slow.stop() == .reset)
         let retried = FakeFunction(.express(reset: true)); retried.silentFor = 400; retried.retries = true
         #expect(retried.stop() == .reset && retried.get(0x10, 4) == 0xfe00_0004)
+    }
+
+    @Test func whatWasPendingIsSaid() {
+        for (ms, kind, want) in [(0, FakeFunction.Kind.express(reset: true), "no transaction was pending"),
+                                 (20, .express(reset: true), "a transaction was pending for 20000 us"),
+                                 (7, .advanced(reset: false), "a transaction was pending for 7000 us"),
+                                 (nil, .express(reset: true), "a transaction is pending still after 250 ms"),
+                                 (5, .plain, "it can't say whether a transaction is pending")] as [(Int?, FakeFunction.Kind, String)] {
+            let f = FakeFunction(kind); f.pendingFor = ms
+            #expect(f.outcome().pending.text == want)
+        }
     }
 
     @Test func aStoppingMachineResetsNothing() {

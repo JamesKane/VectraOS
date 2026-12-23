@@ -82,3 +82,16 @@ public struct KeptStreams: Sendable {
     return out
   }
 }
+
+extension DriverManifest {
+  /// Whether a driver's `status` says that it failed (driver(6)).
+  public static func failed(_ status: String) -> Bool {
+    let word = Array("FAILED".utf8)
+    var matched = 0
+    for b in status.utf8 {
+      if b == word[matched] { matched += 1 } else { matched = b == 0x46 ? 1 : 0 }
+      if matched == word.count { return true }
+    }
+    return false
+  }
+}

@@ -40,7 +40,8 @@ func userbootCores() -> UInt64 {
 nonisolated(unsafe) var userbootDomain: UInt64 = 0
 func userbootEnded() -> Bool { userbootDomain != 0 && (Domain.state(userbootDomain) >= 2 || Domain.liveThreads(userbootDomain) == 0) }
 
-func userbootSelfTest() {
+/// Starts userboot, the first program, from the bootfs, and runs the system until userboot ends.
+func runUserboot() {
     guard hasLoader(), let h = HandoffSummary.read(), h.hasBootfs else { return }
     let free0 = FrameTable.freeFrames
     func fail(_ why: StaticString) { console { putsRaw("athanor: userboot: failed: "); putsRaw(why); putsRaw("\n") } }

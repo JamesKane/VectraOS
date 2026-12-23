@@ -169,7 +169,7 @@ enum Kernel {
     }
 
     /// Told of the first call or fault of a shortage of frames, with the record of the domain it came from: the kernel's own code says it on the console.
-    nonisolated(unsafe) static var shortageBegins: ((UInt64) -> Void)?
+    nonisolated(unsafe) static var shortageBegins: (@convention(c) (UInt64) -> Void)?
     private static func tellShortage(_ domain: UInt64) {
         if FrameTable.shortage(now: Crucible.nanoseconds()) { unsafe shortageBegins?(domain) }
     }

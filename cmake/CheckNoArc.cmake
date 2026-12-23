@@ -2,11 +2,9 @@
 #
 #   cmake -DNM=<llvm-nm> -DIMAGE=<kernel.elf> -P CheckNoArc.cmake
 #
-# Embedded Swift treats objects at addresses with bit 63 set (all of the
-# kernel's higher half) as immortal: retain/release are no-ops, so class
-# instances, boxes and Array/String/Dictionary storage would never be
-# freed. The kernel is ownership-only (see CLAUDE.md); after --gc-sections
-# these symbols are only present if something uses them.
+# The kernel has no heap and counts no references (see CLAUDE.md): a class,
+# a box, a stored Swift closure or an Array would. After --gc-sections these
+# symbols are only present if something uses them.
 
 execute_process(COMMAND ${NM} --defined-only ${IMAGE}
                 OUTPUT_VARIABLE symbols RESULT_VARIABLE rc)
@@ -21,8 +19,8 @@ if(found)
   string(REGEX REPLACE "[ \t\n]+" " " found "${found}")
   message(FATAL_ERROR
     "${IMAGE} uses the Swift refcounting runtime:${found}\n"
-    "Classes, closures that capture, existentials and copy-on-write collections\n"
-    "(Array, String, Dictionary, Set) leak in the kernel. Use ~Copyable types,\n"
-    "UniqueBox/UniqueArray and intrusive counts. Find the user with:\n"
+    "Classes, stored closures, existentials and copy-on-write collections (Array,\n"
+    "String, Dictionary, Set) have no place in the kernel. Use ~Copyable types,\n"
+    "@convention(c) functions and counts kept in words. Find the user with:\n"
     "  ld.lld --why-live=<symbol> ...")
 endif()

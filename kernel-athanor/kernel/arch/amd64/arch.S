@@ -89,23 +89,6 @@ arch_boot_pml4:
 arch_sync_icache:
     ret
 
-.globl arch_abi_blob_start
-arch_abi_blob_start:
-    lea     abi_blob_start(%rip), %rax
-    ret
-.globl arch_abi_blob_end
-arch_abi_blob_end:
-    lea     abi_blob_end(%rip), %rax
-    ret
-.globl arch_vm_blob_start
-arch_vm_blob_start:
-    lea     vm_blob_start(%rip), %rax
-    ret
-.globl arch_vm_blob_end
-arch_vm_blob_end:
-    lea     vm_blob_end(%rip), %rax
-    ret
-
 .globl arch_cr2
 arch_cr2:
     mov     %cr2, %rax
@@ -142,14 +125,6 @@ arch_cpuid_ecx1:                             // CPUID.1:ECX
     cpuid
     mov     %ecx, %eax
     pop     %rbx
-    ret
-.globl arch_thr_blob_start
-arch_thr_blob_start:
-    lea     thr_blob_start(%rip), %rax
-    ret
-.globl arch_thr_blob_end
-arch_thr_blob_end:
-    lea     thr_blob_end(%rip), %rax
     ret
 
 // xstate_on: this core's CR4.OSXSAVE, and XCR0 = 7 (x87, SSE and AVX), which lets programs run AVX and xsave cover its registers. The boot core

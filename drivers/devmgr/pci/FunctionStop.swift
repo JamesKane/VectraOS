@@ -98,38 +98,58 @@ public enum FunctionStop {
         return f.read(command, width: 2) & busMaster == 0 && answers(f)
     }
 
-    /// Step 3: whether nothing is under way, as far as it can say. `sleep`: for so many ms.
-    static func settled(_ f: some FunctionConfig, _ means: Means, patience: Int, sleep: (Int) -> Void) -> Bool {
-        if let p = means.pending {
-            var waited = 0
-            while f.read(p.at, width: p.width) & p.bit != 0 {
-                guard waited < patience else { return false }
-                sleep(1); waited += 1
+    /// Whether its reads of memory were still under way once it was silent.
+    public enum Pending: Equatable, Sendable {
+        case unknown, never
+        /// For so many nanoseconds, or still when they had gone by.
+        case cleared(Int64), still(Int64)
+        public var text: String {
+            switch self {
+            case .unknown: return "it can't say whether a transaction is pending"
+            case .never: return "no transaction was pending"
+            case .cleared(let ns): return "a transaction was pending for \(ns / 1000) us"
+            case .still(let ns): return "a transaction is pending still after \(ns / 1_000_000) ms"
             }
         }
+    }
+
+    /// Step 3: whether nothing is under way, as far as it can say. `sleep`: for so many ms; `now`: the time in ns.
+    static func settled(_ f: some FunctionConfig, _ means: Means, patience: Int, now: () -> Int64, sleep: (Int) -> Void) -> (Bool, Pending) {
+        var pending = means.pending == nil ? Pending.unknown : .never
+        if let p = means.pending {
+            let since = now()
+            var waited = 0, looks = 0
+            while f.read(p.at, width: p.width) & p.bit != 0 {
+                guard waited < patience else { return (false, .still(now() - since)) }
+                looks += 1
+                if looks > 100 { sleep(1); waited += 1 }                     // most are over within microseconds
+            }
+            if looks > 0 { pending = .cleared(now() - since) }
+        }
         // What it wrote while it was waited for has arrived too, as in step 2.
-        return f.read(command, width: 2) & busMaster == 0 && answers(f)
+        return (f.read(command, width: 2) & busMaster == 0 && answers(f), pending)
     }
 
     /// All of it, or without the reset (`resetting` false: the machine is stopping, and nobody is given the memory;
     /// its interrupts stay as they are, for a kernel that starts without firmware finds them so).
-    /// `patience`: the longest wait for its transactions, in ms.
-    public static func stop(_ f: some FunctionConfig, resetting: Bool = true, patience: Int = patience, sleep: (Int) -> Void) -> State {
-        guard silence(f, interrupts: resetting) else { return .unsure }
+    /// `patience`: the longest wait for its transactions, in ms. What is said to be pending is what was before a reset.
+    public static func stop(_ f: some FunctionConfig, resetting: Bool = true, patience: Int = patience, now: () -> Int64,
+                            sleep: (Int) -> Void) -> (state: State, pending: Pending) {
+        guard silence(f, interrupts: resetting) else { return (.unsure, .unknown) }
         let means = Means(f)
-        let quiet = settled(f, means, patience: patience, sleep: sleep)
+        let (quiet, pending) = settled(f, means, patience: patience, now: now, sleep: sleep)
         // One whose transactions never end is reset all the same, and asked again.
-        guard resetting, let r = means.reset else { return quiet ? .silent : .unsure }
+        guard resetting, let r = means.reset else { return (quiet ? .silent : .unsure, pending) }
         let kept = Saved(f, express: means.express)
         f.write(r.at, width: r.width, f.read(r.at, width: r.width) | r.bit)
         sleep(settling)
         var waited = settling
         while !answers(f) {
-            guard waited < answering else { return .unsure }
+            guard waited < answering else { return (.unsure, pending) }
             sleep(10); waited += 10
         }
         kept.restore(f)
-        return settled(f, means, patience: patience, sleep: sleep) ? .reset : .unsure
+        return (settled(f, means, patience: patience, now: now, sleep: sleep).0 ? .reset : .unsure, pending)
     }
 
     /// What firmware set that a reset loses: the header, and of PCI Express the controls, the latencies it tolerates and the L1 substates.
