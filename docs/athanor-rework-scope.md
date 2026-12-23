@@ -1003,6 +1003,10 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - `vx boot ARCH` starts the Athanor desktop. Two cpu sessions at once fail about 3 times in 10: being measured.
   - Open for the owner: whether bootfs may make the image's libraries runnable, for `dlopen` (recommended, as on Croi).
 
+- 2026-12-23, 01:15: the next round (ec395813: `vx boot`, the cpu suite, the kernel's and the files stream's exit gaps) is in its full suites. Two cpu sessions at
+  once failed because a session's idle 9P threads outlived it by 2 s and used up the server's 248 mappings: they end with it now, and the limit stays.
+  **The plan for deleting Croi's kernel is in §12.12**; it is not started, and its questions are the owner's.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
@@ -1246,3 +1250,151 @@ Loinnir's `native/Present.swift` imports GPUCoreMali. So the first frame needs t
 **A possible shortcut, untested:** on amd64 a sub-window without a cache type may be enough for step 4, because uncached memory there doesn't fault on unaligned access. arm64 needs the cache type.
 
 **For the owner:** K1; I1; and whether rv64 and OOM stay as §12.2 has them. I recommend yes to K1 and I1. I'm stopping here.
+
+### 12.12 Deleting Croi from the branch: the plan (2026-12-23, read at 18ff9c91)
+
+Not started. Sizes are counted, "builds and passes" is expected and not seen.
+
+#### Slice 8: deleting Croi from the branch (plan, nothing built)
+
+- **Read at:** athanor-next `18ff9c91`. athanor-stdio `c579556f` isn't in it; where that matters, the text says so.
+- **How:** `git grep` and `git ls-tree` at that commit; Package.swift's target paths read from its text; what Athanor compiles from
+  athanor-stdio's `build.ninja` and dependency files, both arches, then checked against 18ff9c91's CMake text.
+- **Not run:** no build, no test. "Builds and passes" below is what I expect, not what I saw.
+- **Every file that goes:** `deletion-files.txt`, beside this file.
+- **§12.8 of the scope doc isn't the deletion** (it is the Kit port). §7 only says "Then Croi is deleted".
+
+##### 0. Summary
+
+| | Files | Lines |
+|---|---:|---:|
+| Goes, whole files | 341 | 86,007 |
+| Goes, parts of files that stay: `CMakeLists.txt` (about 800), `boot/Loader/Main.swift` (about 370), `enter.S` on amd64 and arm64 (about 210) | 4 edited | about 1,380 |
+| **Total out** | **341** | **about 87,400** |
+| The owner's: `docs/kernel` except rules.md | 12 | 7,018 |
+| The owner's: `vx bench --zircon` | 5 | 761 |
+| Waits for the speed pass: icount (9 files, 1,785) and `tools/qemu.sh` (443) | 10 | 2,228 |
+| Moves: the ABI headers the hosted Sys needs | 20 | 2,541 |
+
+172 rows leave IMPORTS.tsv; 47 rows leave risk.tsv.
+
+**Two findings to settle first**
+1. **`kernel/CMakeLists.txt` (1,592 lines) is also the userland's recipe.** 72 of its and the tier 1 files' program names appear in no
+   Athanor CMake file. Some are tests that go or names done another way; the rest are the K1 and Sky1 drivers, mali, vpu, zhouyi,
+   virtio-gpu, xhci, ehci, sdhci, the GPU tests and the ports. Their sources stay; how they are built would be gone from the branch.
+2. **`-DCROI_KERNEL=croi` can't build here any more.** Its CMake names `user/lib/loader/Bootfs.swift` and
+   `drivers/devmgr/devmgr.manifest`, which are gone. So deleting it loses no working build, only the recipe.
+
+##### 1. What goes
+
+Referrers leave out the group itself, `docs/` history, IMPORTS and risk.
+
+| # | Group | Files | Lines | Imports rows | Who still refers to it |
+|---|---|---:|---:|---:|---|
+| 1 | `kernel/`: Kernel, arch, CMakeLists | 194 | 54,875 | 143 | the root CMake's Croi half; Risk.swift's `buildFiles`; comments in `tools/bench`, `system/sys/tests/ReviewTests.swift`; `.claude/agents/clean-room-implementer.md`; RiskTests' sample rows (text only) |
+| 2 | `kernel/include`'s private headers (module CKernel) | 13 | 758 | 12 | only `kernel/` |
+| 3 | `user/userboot`, `user/m2`, `user/vdso`, `user/lib/image` | 10 | 1,977 | 8 | `kernel/CMakeLists.txt`; m2 by name in `tools/hardware/lib/Native.swift`, `RemoteTestCommand.swift`, `ZirconCommand.swift`, `vx-remote(1)` |
+| 4 | `usertest.c`, `user.ld`, the swift-test program and 23 files of Croi suites | 26 | 9,810 | 3 | `kernel/CMakeLists.txt`, `CheckNoSelfTests.cmake`, CLAUDE.md |
+| 5 | `tests/syscall-statuses`, `CheckSyscallStatuses.cmake` | 4 | 369 | 0 | root CMake; Athanor has `call-statuses.txt` |
+| 6 | `cmake/`: CheckAtomicsAreAmos, CheckKernelSize, CheckNoArc, CheckNoOptionSet, CheckNoSelfTests, WriteRelease | 6 | 143 | 2 | `kernel/CMakeLists.txt`; performance.md, rules.md |
+| 7 | `boot/tests/*.sh`, `services/cpu/tests/boot-*.sh` | 10 | 1,412 | 0 | root CMake; `install-check(8)` |
+| 8 | `lib/`: cbs, channellife, chunked, clock, dmalife, handletable, mutexlife, portlife, quiesce, supplylife, tasklife, tlblife | 30 | 6,100 | 0 | `kernel/`; Package.swift (12 libraries and their tests) |
+| 9 | `man/2`: Croi's calls | 31 | 2,928 | 0 | SEE ALSO in hda(3), k1-pcie(3), manifest(6), linkmap(6), logging(2), gpucore(2), spawn(2), auxv(2), vx-remote(1) |
+| 10 | Native tests with an Athanor suite: sys-test, warmboot-test, ipc-test, node-test, pci-test, acpi-test | 6 | 1,559 | 0 | `kernel/CMakeLists.txt`; SwiftPM excludes in Package.swift |
+| 11 | Athanor's own dead files: nodeprobe, `lib/supply/src/Supply.swift`, `lib/ring/src/Ring.swift` | 3 | 461 | 2 | `build-user.sh`'s program lists |
+| 12 | The loader's Croi path: `BootPageTables.swift` | 1 | 47 | 1 | `boot/CMakeLists.txt`, `Main.swift`'s `bootKernel` |
+| 13 | `kernel/tests` (AbiTests, and three files of ABI facts), `kernel/include/module.modulemap` | 7 | 5,568 | 1 | Package.swift; risk rows of `user/include/`, `system/sys/host/` |
+
+Parts of files:
+- **`CMakeLists.txt`:** everything after Athanor's `return()`, with `CROI_KERNEL`, `CROI_TESTS`, `CROI_USERBOOT_*` and `CROI_QEMU`.
+- **`boot/Loader/Main.swift`:** `bootKernel`, `kaslrEntropy`, `mapping`, `commandLine`, `claimCrashLog`. `findFramebuffer` stays. See the rv64 question.
+- **`boot/arch/{amd64,arm64}/enter.S`:** `croi_arch_enter_kernel` and `croi_arch_entropy`. The files stay: Athanor's path calls their other helpers.
+- **`cmake/CroiUser.cmake`:** `croi_user_binary`, called only by `kernel/CMakeLists.txt`.
+
+**system/sys has no other Croi half left.** `api`, `backend`, `floor` and `abi` are Athanor's; `host/` stays by decision. What goes there is
+the two native tests in group 10. `floor/entry/rv64.S` goes with the rv64 answer.
+
+**Stand-ins:** none left but `kernel-athanor/user/trace` (18 lines, still compiled by `build-user.sh`). Every probe except nodeprobe is started by
+userboot, a manifest or a ctest. callbench has no ctest on purpose: it is read on a board.
+
+**Held back from group 4: port, don't delete.** CryptoSuite, GateSuite and PixelsSuite (454 lines) make no Croi call: they run our crypto,
+Noise and pixel kernels on the target. They need Athanor's harness (`Check.swift`) in place of `Suite.swift`.
+
+**Not judged:** `system/launch/tests/native/Main.swift` (1,626 lines) and irq-test (294) use Croi's calls. The launch suite and hwprobe
+cover parts of them; compare check by check first. They aren't in the count.
+
+##### 2. What stays though it looks like Croi's
+
+| What | Why |
+|---|---|
+| `kernel/include`: the 20 headers of module CroiAbi (2,541 lines) | The hosted Sys (`system/sys/host/abi`) imports them, and every host test imports that |
+| ... of which `shared.h`, `processargs.h` | Also on the device: `crypto/accel/aes.c` (CROI_FEATURE_AES), the floor's `td_native.h` and `user/lib/loader/Linked.swift` (linkmap(6)'s record) |
+| `user/include/croi/mmio.h`, `runtime.h` | Drivers' registers (CroiMMIO), programs' C interface (CroiRuntime) |
+| `user/include/croi/syscall.h` | `runtime.h` includes it, and so does `td_wire.h`, the C IPC client, which IDLTests compiles. It can go once that client speaks Athanor's calls |
+| `system/ipc/host`, `drivers/host/croi`, `drivers/devmgr/host` | The hosts' transport and devices |
+| `boot/` otherwise | Athanor's loader; it also uses `croi_mem_range_t` from `lib/handoff` |
+| `lib/`: rt, handoff, fmt, pagetables, acpi, fdt, dtacpi, bootentry, bootslot, elf | Linked into the loader; pagetables is also mali's |
+| `lib/ring`, `lib/crashlog`, `lib/check` | Node's ring; crashd's record; the model checker of RingCheckTests and MaliCheckTests |
+| `ld/image.ld`, `cmake/CroiImage.cmake`, `CroiUser.cmake`, `Edk2.cmake`, `cmake/arch/` | The loader's link and every Athanor program |
+| `cmake/Tier1`, `sysroot`, `cxx`, `Glmark2`, `Vkmark`, `VkCts` | No Athanor file includes them yet, but they are the only recipe for tier 1 and the GPU ports. `sysroot.cmake` reads the ABI headers, so it changes when they move |
+| The root CMake's devicetree block | Only the rv64 board uses it; goes or stays with rv64 |
+| `services/fatfs/tests/make-disk.sh`, `check-disk.sh`, `tools/install-stick.sh` | Athanor's fat, install and slots checks |
+| `boot-tls.sh`, `boot-reload.sh`, `boot-devloop.sh` | Croi's scripts, but the only description of three suites still to port |
+| `tools/qemu.sh` | `vx icount` and `ports/vk-cts/shards.sh` run it; `vx boot` and `vx bench` don't on athanor-stdio |
+| Decisions | Ten cite `kernel/` or `docs/kernel` (D45, 57, 68, 126, 136, 154, 166, 182, 209, 221). Decisions are history: leave the text, say once in provenance.md at which commit the paths can be read |
+| `docs/kernel/rules.md` | CLAUDE.md includes it. Must be rewritten for Athanor in the same commit, or every session reads rules for a kernel that isn't there |
+
+##### 3. What moves
+
+**ABI headers** (needed): `kernel/include`'s 20 to `system/sys/host/abi/include`, with their module map. Touches Package.swift (CroiAbi's path,
+`abiHeaders`), CroiUser.cmake (8 lines), `build-user.sh` (3), `sysroot.cmake`, 2 risk rows.
+
+**kernel-athanor** (recommended: becomes `kernel/`, last, in a commit of renames only):
+
+| Touches | How many |
+|---|---|
+| Mentions outside it in code and CMake | 38 lines (CroiUser.cmake 8, Package.swift 6, rest one or two each) |
+| Man pages' `src` lines | 35 |
+| risk.tsv / IMPORTS.tsv | 60 / 32 lines |
+| Inside it | almost none: its scripts find themselves by `$here`, and the depth stays the same |
+
+- `kernel-athanor/kernel/*` would become `kernel/kernel/*`. Flattening it clashes on `tests/` only, but changes `$here`'s depth. I would leave it nested.
+- It conflicts with every open branch, so all agents' branches go in first.
+- The names `CROI_*`, `croi_user_*` and the ESP's `\croi\` stay. The last is on installed disks.
+
+##### 4. The order
+
+Each commit takes its own IMPORTS and risk rows and its Package.swift targets: `vx loc --check` fails on a row whose file is gone, `vx test --check` on a
+risk row or test name that is.
+
+| # | Commit | What it could break |
+|---|---|---|
+| 0 | **Before anything:** a table of the programs no Athanor image builds, each with its sources and flags from `kernel/CMakeLists.txt` | nothing |
+| 1 | Port CryptoSuite, GateSuite, PixelsSuite into an existing boot | that boot's time |
+| 2 | Build: root CMake's Croi half, `kernel/CMakeLists.txt`, groups 5, 6, 7, `croi_user_binary` | `boot/CMakeLists.txt` and Risk.swift's `buildFiles` still name what went; release presets (`boot-release` must remain); `install-check(8)` |
+| 3 | Loader: group 12 and `Main.swift`'s Croi path; `-D ATHANOR` goes | every boot, on both arches. rv64's loader stops linking |
+| 4 | Userland: groups 3, 4, 10, 11 | `Native.swift` and NativeTests judge m2's lines: `vx remote test` must already judge Athanor's image |
+| 5 | Move the ABI headers; group 13. Keep AbiTests' trace-ring check, the only one that isn't about the kernel | every host test (CroiAbi's path); every program (include paths); `sysroot.cmake` |
+| 6 | `kernel/` and the 12 libraries (groups 1, 2, 8) | Package.swift only, if 2 to 5 are right; ten model-check suites end |
+| 7 | Manual: group 9; `Requirements.swift` stops asking for `CROI_SYS_*` pages; `vx loc` counts `ATH_CALL_*` | `vx man --check` unless pages and requirement go together; ManualTests; dangling SEE ALSO; the syscall ceiling (owner) |
+| 8 | Docs: rules.md rewritten, CLAUDE.md, architecture §2, syscall-audit, provenance, README, the clean-room agent's brief; `docs/kernel` as the owner says | CLAUDE.md's include of rules.md |
+| 9 | Rename `kernel-athanor` | open branches; paths in the agents' own scripts |
+
+- **After each:** both arches build, the host tests pass, `vx man`, `test` and `loc --check`, the base boot. After 3 and 5: all boots.
+- **Commit 6 is the big one but the safest**, since nothing builds it by then.
+- **Not before:** the exit run. The coordinator's round on c579556f and the branches still open go in first.
+- **At the switch:** a change main made to `kernel/` since the branch opened will conflict as "modified here, deleted there": take the deletion.
+
+**For the kernel agent before commit 6:** ten model-check suites cover Croi's own algorithms (handles, tasks, ports, channels, DMA, supplies, TLB
+shootdown, mutex). Is each property that Athanor also needs covered by AthanorCoreTests? I didn't compare them.
+
+##### 5. The owner's questions
+
+| # | Question | Recommendation |
+|---|---|---|
+| 1 | **rv64.** Athanor has none. Keep its loader entry, CMake arch file, presets, devicetree code and board notes, or delete them too? | Keep the devicetree code, `firmware/dts` and notes, which are tested on the host or cost nothing. Drop the presets and the Croi loader path: nothing can boot them |
+| 2 | **`docs/kernel`** (12 files, 7,018 lines): delete, or keep as history? | Delete all but rules.md; main's history keeps them. zircon-divergences.md is replaced by §10's short ledger |
+| 3 | **`vx bench --zircon`** (761 lines): retire? Zircon is no longer the reference (§10) | Retire |
+| 4 | **The syscall ceiling** (D2: 94, "only goes down") counts Croi's calls. What replaces it? | Set it to abi.h's count on that day (38 now), in a decision entry |
+| 5 | **Programs with no Athanor build** (drivers, GPU, ports): keep their sources unbuilt until each is ported? | Keep, with commit 0's table. Nothing checks them meanwhile |
+| 6 | **`kernel-athanor` becomes `kernel/`?** | Yes, as the last commit |
