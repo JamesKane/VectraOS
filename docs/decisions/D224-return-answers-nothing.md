@@ -1,4 +1,4 @@
-# D224. Return never presses a button, the action comes first and the way out last, and a setting is tried before it is kept (2026-12-23, decided by the owner; built in the kit, not yet in the prompt or Preferences; amends D111, D115 and D199)
+# D224. Return never presses a button, the action comes first and the way out last, and a setting is tried before it is kept (2026-12-23, decided by the owner; built in the kit and the prompt, not yet in Preferences; amends D111, D115 and D199)
 
 The interface research weighs Be, Haiku, the Mac, Windows, GNOME 2,
 OpenStep and the Amiga, and where they disagree it follows the Amiga.
@@ -45,6 +45,19 @@ says which is the action, which destroys and which is the way out
 
 A program with no window of its own to ask in (Deskbar, for Restart) needs
 a window whose content is the question. That comes with G2.
+
+## The trusted prompt
+
+- Its answers are Allow once, Allow this session, Always allow, then Deny
+  at the right. All four were wider than the panel, which now grows.
+- No button has the focus as the question shows. Tab goes to the first,
+  and the half second's hold covers Space as it does a click.
+- Return in a field goes on to the next field, then to the first button.
+- **The lock screen keeps Return.** It is no choice between answers: the
+  password is the answer, and a key pressed out of habit gives a wrong
+  one. Unlock is a button too.
+- The file chooser's keys are its view's (Tracker's), so Tab doesn't
+  reach Open or Save, and nothing but the pointer presses them.
 
 ## To settle in the building
 

@@ -896,7 +896,7 @@ func resizableImageChecks(_ compositor: inout RadharcIPC.CompositorClient) {
     check(until { (numbers("keys").first ?? 0) > keysBefore }
             && !waitFor(&ring, doorbell, seconds: 1) { $0.kind == .keyDown || $0.kind == .keyUp },
           "while it is up, a key reaches no window")
-    let (ox, oy) = center(cl.buttons[cl.buttons.count - 1])
+    let (ox, oy) = center(cl.buttons[0])
     check(click(ox, oy) && answer(&asking).utf8.elementsEqual("once\n".utf8), "a click on Once answers once")
     check(queued(0) && until { pixel(ns, 20, 20, is: "3f5868") }, "answered, it goes, and the desk is as it was")
     if let o = (try? c.outputs())?.first {
@@ -925,11 +925,11 @@ func resizableImageChecks(_ compositor: inout RadharcIPC.CompositorClient) {
     }
     _ = queued(0)
 
-    // A key typed into it: `jk`, tab, `hi`, return.
+    // A key typed into it: `jk`, tab, `hi`; return goes to its first button, and space presses it.
     let keyQuestion = "ask=key server=test user? !password?\n"
     if var typing = try? ns.open("/svc/windows/prompt"), (try? typing.writeText(keyQuestion)) != nil, queued(1) {
       sleep(until: Clock.monotonic() + 700_000_000)
-      print("qemu: sendkey j k tab h i ret")
+      print("qemu: sendkey j k tab h i ret ret spc")
       check(answer(&typing).utf8.elementsEqual("once user=jk !password=hi\n".utf8), "a key's fields are typed into it")
       _ = consume typing
     } else {
@@ -953,7 +953,7 @@ func resizableImageChecks(_ compositor: inout RadharcIPC.CompositorClient) {
         let asked = (try? s.next())?.kind == .needConfirm && queued(1)
         check(asked, "a pass session asks the prompt, through factotum")
         if asked, let fl = layout("ask=confirm app=desktop-test proto=pass server=desktop user=jk", asker: "factotum") {
-          let (fx, fy) = center(fl.buttons[fl.buttons.count - 1])
+          let (fx, fy) = center(fl.buttons[0])
           if click(fx, fy), case .answered? = try? s.nextEvent(deadline: Clock.monotonic() + 10_000_000_000) {
             revealed = (try? s.next()).map { $0.kind == .done && $0.secret == Array("secret".utf8) } == true
           }

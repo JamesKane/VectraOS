@@ -28,11 +28,11 @@ func refusal(_ text: String) -> String? {
 @Test func aQuestionIsAnNdbEntry() throws {
   let q = try question("ask=confirm app=mail proto=pass server=mail user=jk\n")
   #expect(q.kind == .confirm && q.app == "mail" && q.asker == "factotum")
-  #expect(q.shown == "proto=pass server=mail user=jk" && q.answers == [.deny, .once] && q.fields.isEmpty)
+  #expect(q.shown == "proto=pass server=mail user=jk" && q.answers == [.once, .deny] && q.fields.isEmpty)
   #expect(q.reply(.once) == Array("once\n".utf8) && q.reply(.deny) == Array("deny\n".utf8))
   // Its own name if it names no app; the answers it offers, in order.
   let all = try question("ask=confirm answers=always,once,session verb=delete", asker: "ghost")
-  #expect(all.app == "ghost" && all.answers == [.deny, .always, .session, .once])
+  #expect(all.app == "ghost" && all.answers == [.once, .session, .always, .deny])
   // A key's: its fields, a secret's marked; what was typed comes back.
   var key = try question("ask=key app=mail proto=pass server=mail user? !password?")
   #expect(key.kind == .key && key.shown == "proto=pass server=mail")
@@ -78,14 +78,14 @@ func refusal(_ text: String) -> String? {
   s.ask(q, now: 1_000)
   let l = try #require(s.promptLayout)
   #expect(l.buttons.count == 3 && l.buttons.allSatisfy { l.panel.intersection($0) == $0 })
-  let once = l.buttons[2], deny = l.buttons[0]
+  let once = l.buttons[0], deny = l.buttons[2]
   _ = s.moveTo(once.x + 4, once.y + 4)
   // Too soon: ignored, and its release answers nothing.
   #expect(s.promptButton(down: true, now: 1_000 + Prompts.arming - 1) == .none && s.prompts.ignored == 1)
   #expect(s.promptButton(down: false, now: 1_000 + Prompts.arming) == .none && s.prompts.showing != nil)
   // Pressed on Once and let go off it: nothing.
   let armed: Int64 = 1_000 + Prompts.arming
-  #expect(s.promptButton(down: true, now: armed) == .redraw && s.prompts.pressed == 2)
+  #expect(s.promptButton(down: true, now: armed) == .redraw && s.prompts.pressed == 0)
   _ = s.moveTo(deny.x + 4, deny.y + 4)
   #expect(s.promptButton(down: false, now: armed) == .redraw && s.prompts.showing != nil)
   // On Once, down and up: once.
@@ -99,7 +99,7 @@ func refusal(_ text: String) -> String? {
   let s = Scene(width: 800, height: 600)
   let c = try question("ask=confirm thing=x", id: s.newPromptID())
   s.ask(c, now: 0)
-  // Escape too soon is ignored; text answers no confirm (return gives its default, deny: see PromptScaleTests).
+  // Escape too soon is ignored; text answers no confirm (nor return, nor space: see PromptScaleTests).
   #expect(s.promptTyped(0x1B, now: Prompts.arming - 1) == .none && s.prompts.ignored == 1)
   #expect(s.promptTyped(0x61, now: Prompts.arming) == .none)
   #expect(s.promptTyped(0x1B, now: Prompts.arming) == .answered(id: c.id, reply: Array("deny\n".utf8)))
@@ -118,7 +118,10 @@ func refusal(_ text: String) -> String? {
   s.displayList(Rect(x: 0, y: 0, width: 800, height: 600), into: &list)
   let glyphs = list.quads.filter { $0.kind == Quad.glyph }.map { $0.texture }
   #expect(glyphs.filter { $0 == 0x2022 }.count == 3 && !glyphs.contains(0x48) && glyphs.contains(0x6A))
-  #expect(s.promptTyped(0x0D, now: t) == .answered(id: k.id, reply: Array("once user=jk !password=Hi!\n".utf8)))
+  // Return in a field goes on, here to the first button, and presses nothing; text there is nobody's.
+  #expect(s.promptTyped(0x0D, now: t) == .redraw && s.prompts.field == 2)
+  #expect(s.promptTyped(0x0D, now: t) == .none && s.promptTyped(0x61, now: t) == .none)
+  #expect(s.promptTyped(0x20, now: t) == .answered(id: k.id, reply: Array("once user=jk !password=Hi!\n".utf8)))
 }
 
 @Test func itIsDrawnOverEveryWindowTheScreenDimmed() throws {

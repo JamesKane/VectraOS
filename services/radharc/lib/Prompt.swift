@@ -13,8 +13,11 @@
 // and what it asks about, shown as written. Questions queue, the oldest
 // on screen. A click lands only half a second after its question shows,
 // as a key that answers does (so neither aimed at what was there before
-// answers it); escape is deny, and in a key's question return is once
-// and tab the next field.
+// answers it); escape is deny. Tab goes through a key's fields and then
+// the buttons, and space presses the button it is on; none is at first,
+// and return presses none (it ends a field, going on as tab does), so a
+// key typed for what was there before allows nothing. The lock's password
+// is the exception: return gives it, there being nothing to choose.
 //
 // It is drawn in no theme's colours: a black strip, a gunmetal seal, a
 // panel of its own, the rest of the screen dimmed around it.
@@ -92,7 +95,7 @@ public struct PromptQuestion: Equatable, Sendable {
   public let shown: String
   /// What it asks about as the prompt says it: `service=x` as the service's name, the rest as `name: value`.
   public let details: String
-  /// Its buttons, left to right: deny first, once last.
+  /// Its buttons, left to right: the ones that allow, once first, then deny.
   public let answers: [PromptAnswer]
   public var fields: [PromptField]
   /// For a `.choose` question, the scene id of Tracker's chooser view.
@@ -179,8 +182,8 @@ public struct PromptQuestion: Equatable, Sendable {
     self.kind = kind
     self.shown = text
     self.details = details.joined(separator: ", ")
-    // Left to right: deny, then always, session, once; Unlock alone.
-    answers = kind == .unlock ? [.once] : [.deny] + [PromptAnswer.always, .session, .once].filter { offered.contains($0) }
+    // Left to right: once, session, always, then deny; Unlock alone.
+    answers = kind == .unlock ? [.once] : [PromptAnswer.once, .session, .always].filter { offered.contains($0) } + [.deny]
     self.fields = fields
     self.view = 0
   }
@@ -196,19 +199,9 @@ public struct PromptQuestion: Equatable, Sendable {
     let joined = types.joined(separator: ", ")
     self.shown = String(decoding: joined.utf8.prefix(Self.maxShown), as: UTF8.self)
     self.details = self.shown
-    self.answers = [.deny, .once]
+    self.answers = [.once, .deny]
     self.fields = []
     self.view = view
-  }
-
-  /// The answer Return gives, and the button drawn as the default: the least destructive of the likely ones. A
-  /// question whose answer is a key typed or a file chosen is answered by the user's doing it: once. One that
-  /// asks leave to do something is answered, if the user presses Return without reading it, by Deny.
-  public var defaultAnswer: PromptAnswer {
-    switch kind {
-    case .confirm: .deny
-    case .key, .choose, .unlock: .once
-    }
   }
 
   /// The label on button `a` for this question.
@@ -240,7 +233,7 @@ public struct PromptQuestion: Equatable, Sendable {
 /// the text), and the seal, a picture, keeps its size.
 public struct PromptLayout: Equatable, Sendable {
   public static let width = 448, strip = 24, margin = 16, line = 18, fieldHeight = 22, fieldGap = 6
-  public static let buttonHeight = 28, buttonGap = 8, sealRadius = 30, chooserHeight = 200
+  public static let buttonHeight = 28, buttonGap = 8, denyGap = 24, sealRadius = 30, chooserHeight = 200
   /// The text column: right of the seal.
   public static let textX = 88
 
@@ -251,8 +244,6 @@ public struct PromptLayout: Equatable, Sendable {
 
   /// The scale this layout is made at.
   public let scale: Int
-  /// The button the Return key answers, if there is one.
-  public let defaultButton: Int?
 
   public let panel: Rect
   /// Each answer's button, left to right as the question's `answers`.
@@ -283,7 +274,11 @@ public struct PromptLayout: Equatable, Sendable {
                                                      Self.fieldGap * k)
     let (buttonHeight, buttonGap, textX, chooserHeight) = (Self.buttonHeight * k, Self.buttonGap * k, Self.textX * k,
                                                           Self.chooserHeight * k)
-    let columns = (Self.width * k - textX - margin) / (8 * k)
+    // A button is as wide as its label and 12 cells' worth of room; the panel as wide as its buttons need.
+    let widths = q.answers.map { max(72 * k, q.label($0).utf8.count * 8 * k + 24 * k) }
+    let row = widths.reduce(0, +) + max(0, widths.count - 2) * buttonGap + (widths.count > 1 ? Self.denyGap * k : 0)
+    let wide = max(Self.width * k, row + 2 * margin)
+    let columns = (wide - textX - margin) / (8 * k)
     // Who asks, as the launcher names it, on a line of its own where it isn't the app: the app's name is the
     // asker's text, and never pushes it out of sight.
     var lines = [q.app]
@@ -303,7 +298,7 @@ public struct PromptLayout: Equatable, Sendable {
     if case .choose = q.kind { hasChooser = true } else { hasChooser = false }
     let body = hasChooser ? header + 8 * k + chooserHeight : header
     let height = strip + 12 * k + body + 12 * k + buttonHeight + margin
-    let w = min(Self.width * k, screenWidth), h = min(height, screenHeight)
+    let w = min(wide, screenWidth), h = min(height, screenHeight)
     let p = Rect(x: area.x + (screenWidth - w) / 2, y: area.y + (screenHeight - h) / 2, width: w, height: h)
     panel = p
     self.lines = lines
@@ -322,17 +317,16 @@ public struct PromptLayout: Equatable, Sendable {
     } else {
       chooser = nil
     }
-    // Right aligned, once rightmost; a button as wide as its label and 12 cells' worth of room.
-    var x = p.maxX - margin
+    // The ones that allow from the left, deny at the right, apart from them.
+    var x = p.x + margin
     var buttons: [Rect] = []
-    for a in q.answers.reversed() {
-      let bw = max(72 * k, q.label(a).utf8.count * 8 * k + 24 * k)
-      x -= bw
-      buttons.insert(Rect(x: x, y: p.maxY - margin - buttonHeight, width: bw, height: buttonHeight), at: 0)
-      x -= buttonGap
+    for (i, bw) in widths.enumerated() {
+      let atRight = i > 0 && i == widths.count - 1
+      buttons.append(Rect(x: atRight ? p.maxX - margin - bw : x, y: p.maxY - margin - buttonHeight, width: bw,
+                          height: buttonHeight))
+      x += bw + buttonGap
     }
     self.buttons = buttons
-    defaultButton = q.answers.firstIndex(of: q.defaultAnswer)
   }
 
   /// `text` in lines of `columns`, broken at spaces where it can be, at
@@ -370,7 +364,8 @@ public struct Prompts: Sendable {
   public private(set) var since: Int64 = 0
   /// The button pressed and not yet let go.
   public private(set) var pressed: Int?
-  /// The field typed into.
+  /// Where Tab is: a field, typed into, or past them the button space presses; -1, nowhere (a question with
+  /// nothing to type, as it shows).
   public private(set) var field = 0
   /// Clicks and keys that came before the question was armed.
   public private(set) var ignored = 0
@@ -433,7 +428,7 @@ public struct Prompts: Sendable {
   mutating func shown(_ now: Int64) {
     since = now
     pressed = nil
-    field = 0
+    field = showing?.fields.isEmpty == false ? 0 : -1
   }
 
   func armed(_ now: Int64) -> Bool { now - since >= Self.arming }
@@ -474,25 +469,40 @@ public struct Prompts: Sendable {
     return .answered(id: q.id, reply: q.reply(q.answers[i]))
   }
 
-  /// A rune typed (kbdfs's `c`): escape denies; in a key's question, the
-  /// field's text, backspace, tab to the next field and return for once.
+  /// A rune typed (kbdfs's `c`): escape denies; tab goes on to the next
+  /// field or button; on a button, space presses it; in a field, its text
+  /// and backspace, and return goes on as tab does, but gives the lock its
+  /// password. A chooser's keys are its view's, but for escape.
   public mutating func typed(_ rune: UInt32, now: Int64) -> Outcome {
     guard var q = showing else { return .none }
-    let typing = q.kind == .key || q.kind == .unlock
     // (Escape clears an unlock's field: there is nothing to deny.)
     if rune == 0x1B && q.kind == .unlock { return clearFields() }
-    let confirming = q.kind == .confirm && (rune == 0x0A || rune == 0x0D)
-    let answering = rune == 0x1B || (rune == 0x0A || rune == 0x0D) && typing || confirming
-    if answering && !armed(now) {
-      ignored += 1
+    let ends = rune == 0x0A || rune == 0x0D
+    let inField = q.fields.indices.contains(field)
+    let button = field - q.fields.count
+    var answer: PromptAnswer?
+    if rune == 0x1B {
+      answer = .deny
+    } else if case .choose = q.kind {
       return .none
+    } else if ends && inField && q.kind == .unlock {
+      answer = .once
+    } else if rune == 0x20 && q.answers.indices.contains(button) {
+      answer = q.answers[button]
     }
-    if rune == 0x1B { return .answered(id: q.id, reply: q.reply(.deny)) }
-    if confirming { return .answered(id: q.id, reply: q.reply(q.defaultAnswer)) }
-    guard typing else { return .none }
+    if let answer {
+      guard armed(now) else {
+        ignored += 1
+        return .none
+      }
+      return .answered(id: q.id, reply: q.reply(answer))
+    }
+    if rune == 0x09 || ends && inField {
+      field = (field + 1) % (q.fields.count + q.answers.count)
+      return .redraw
+    }
+    guard inField else { return .none }
     switch rune {
-    case 0x0A, 0x0D: return .answered(id: q.id, reply: q.reply(.once))
-    case 0x09: field = (field + 1) % q.fields.count
     case 0x08, 0x7F:
       guard !q.fields[field].value.isEmpty else { return .none }
       q.fields[field].value.removeLast()
@@ -623,9 +633,9 @@ extension PromptLayout {
       fill(Rect(x: c.x - k, y: c.y - k, width: c.width + 2 * k, height: c.height + 2 * k), Trusted.edge)
       fill(c, Trusted.well)
     }
-    // The buttons; the default one, the answer Return gives, in a ring of its own.
+    // The buttons; the one Tab is on, which space presses, in a ring of its own.
     for (i, b) in buttons.enumerated() where i < q.answers.count {
-      if i == defaultButton { fill(Rect(x: b.x - 2 * k, y: b.y - 2 * k, width: b.width + 4 * k, height: b.height + 4 * k), Trusted.edge) }
+      if i == field - q.fields.count { fill(Rect(x: b.x - 2 * k, y: b.y - 2 * k, width: b.width + 4 * k, height: b.height + 4 * k), Trusted.edge) }
       bevel(b, sunk: pressed == i)
       let label = q.label(q.answers[i])
       let shift = pressed == i ? k : 0

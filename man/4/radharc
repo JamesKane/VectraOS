@@ -114,12 +114,14 @@ Questions wait in turn, the oldest on screen.
 The prompt is a panel over every window, the rest of the screen dimmed to a quarter of its light, drawn in colours of its own that no theme reaches: a black strip, a seal, and its buttons.
 Its lengths and its text are a whole number of times the face's 8 by 16 cells: as many times as the UI scale of the output it is on (the one the pointer was on when it was asked) comes to, to the nearest whole number, halves down, so 1 up to 150%, 2 up to 250% and 3 past it; the seal keeps its size.
 It names the app it asks for, as the question gives it (32 bytes at most, no blank or control byte), and, where the client that asked (as the launcher names it) is not that app, the client on a line of its own, `mail` then `from factotum`; then what it asks for in words, `wants to use shortcuts`.
-The buttons are verbs: Deny, Always allow, Allow this session, Allow once.
-The default button, ringed, is the answer the Return key gives: Deny for a question that asks leave to do something, the one answer for a key to type or a file to choose.
+The buttons are verbs, those that allow at the left and the way out at the right: Allow once, Allow this session, Always allow, and apart from them Deny.
+Tab goes to each button in turn, ringing it, and space presses the one it is on; none is as the question shows.
+Return presses none, so a key typed for the window beneath allows nothing.
 While it is up, no window gets a key, a click or the pointer; the pointer moves only the cursor.
 A click lands on a button only if the button went down and came up on it, half a second at least after the question showed, so that a click aimed at what was there before doesn't answer it; a key that answers waits the same half second.
 Escape is deny.
-A key's question has fields to type, a secret's drawn as bullets; tab goes to the next field, and return answers once.
+A key's question has fields to type, a secret's drawn as bullets; tab, or return, goes to the next field and after the last to the buttons.
+The lock screen's password is given by return, or by its button, Unlock.
 Its text is what `/dev/kbd` says was typed, shifted as typed.
 The prompt also frames the file chooser when a window calls `choose` (radharc-window(5)): a client whose manifest says `grant windows chooser` (tracker(4)) registers a `Chooser` channel at `chooser` (radharc-chooserprovider(5), radharc-chooser(5)), Radharc opens a view for it inside the prompt's panel and forwards keys, pointer and wheel to the view while the prompt's Cancel and Open or Save buttons stay under the half-second rule, and on confirm passes the confined file handle from `Chooser.confirm` back to the calling window (`chosen`).
 `pixel` reads the panel as black, so that what a client reads from the screen never holds it: where it was too, until the next frame is composed without it, and every pixel while the lock screen is up or was in the last frame composed; the desk beneath a prompt reads as it is, dimmed.
@@ -340,6 +342,7 @@ Apps can't have themes of their own, and there is no output's layer: one resolve
 The frame's edges are made from a small one's, so a body whose gradient or pattern changes along an edge has its middle repeated there.
 Every face in `/lib/fonts` is opened when Radharc starts, those the theme doesn't name too.
 While Radharc reads `/dev/kbd`, the console's shell hears no keys, and nothing else shows its text.
+The file chooser's Open, Save and Cancel are pressed with the pointer: tab stays in Tracker's view, though escape cancels.
 A repeat goes to the focused window only: the trusted prompt's text, typed from kbdfs's `c` messages, doesn't repeat.
 The keyboard has three layouts, with no dead keys, so accents are typed only where a layout has a key for them; a kbdfs that restarts goes back to US while Radharc believes the layout it chose, until the setting changes again.
 Only an image's alpha, and a frame's, are blended: a solid layer is opaque, a window has no opacity of its own, and the cursor is drawn in a one-bit shape, so nothing at its edges is blended.

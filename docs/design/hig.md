@@ -41,8 +41,8 @@ Where these agree with Be or Haiku, that is because every desktop agreed.
 
 | Taken | From | Instead |
 |---|---|---|
-| Return answers with the ringed default | D199, Haiku's alerts | Return does nothing on a button; Space presses the focused one (H-10.7). Done in the kit; the trusted prompt still has its default |
-| Deny first, at the left | D111's prompt | the positive choice left, the way out right (H-10.1) |
+| Return answers with the ringed default | D199, Haiku's alerts | Return does nothing on a button; Space presses the focused one (H-10.7). Done, in the kit and the trusted prompt |
+| Deny first, at the left | D111's prompt | the positive choice left, the way out right (H-10.1). Done |
 | Settings written at once, with Defaults and Revert | D115, Be's preference apps | Save, Use, Cancel, with a live preview (H-11.6 to H-11.8) |
 | A window is minimised by a double click on its tab, and nothing says so | Be | a window menu that lists every window command with its key (H-4.15), and a visible minimise box |
 | A tab, and only a tab | D24, D199 | a title bar or a tab, the user's choice, in every theme (H-4.6) |
@@ -64,7 +64,7 @@ preference app for each area, and overlapping windows by default.
 | G1 | **A click in a window behind acts in it.** Radharc focuses the window, then delivers the same press (`pointerToWindow` after `scene.button`, `services/radharc/Main.swift`), so clicking to activate can press Revoke | The first click only activates. Deskbar, the desktop and popups still take it (H-4.18) |
 | G2 | **Restart and Shut down ask nothing** and lose unsaved work (deskbar(4), BUGS) | Apps are asked to close, each unsaved document is asked about once, and the question can be cancelled (H-10.16) |
 | G3 | Done: the kit has an alert (uicore(2), kit(2)). No app asks with it yet | An alert in the kit, laid out by position 4: a title naming the app, a verb on each button, a destructive choice set apart, Escape for Cancel (H-10.1 to H-10.13) |
-| G4 | The trusted prompt opens over whatever the user is typing in and takes the keyboard. A half-second hold is its only guard | Return answers nothing. The prompt takes keys only once the user has clicked in it or gone to it with the system key, unless their own last action raised it (H-10.10) |
+| G4 | The trusted prompt opens over whatever the user is typing in and takes the keyboard. A half-second hold is its only guard | Return answers nothing (done). The prompt takes keys only once the user has clicked in it or gone to it with the system key, unless their own last action raised it (H-10.10) |
 | G5 | A scale that makes the screen unusable stays | It goes back by itself unless confirmed, and Escape does it at once (H-11.9) |
 
 ### Commands with no menu

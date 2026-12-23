@@ -101,7 +101,7 @@ func waitChosen(_ loop: inout Loop, _ wid: WindowID, seconds: Int) -> Bool? {
     sleep(until: Clock.monotonic() + 200_000_000)
     let openQ = PromptQuestion(choosing: false, id: 0, asker: "tracker-test", app: "", types: ["text/markdown"], view: 1)
     let openLayout = PromptLayout(openQ, screenWidth: sw, screenHeight: sh)
-    let openBtn = openLayout.buttons[openLayout.buttons.count - 1]
+    let openBtn = openLayout.buttons[0]
     check(click(ns, openBtn.x + openBtn.width / 2, openBtn.y + openBtn.height / 2), "click Open on the prompt")
     let openOk = waitChosen(&loop, wid, seconds: 10)
     check(openOk == true, "the window hears chosen(true)")
@@ -128,7 +128,7 @@ func waitChosen(_ loop: inout Loop, _ wid: WindowID, seconds: Int) -> Bool? {
     sleep(until: Clock.monotonic() + 600_000_000)
     let saveQ = PromptQuestion(choosing: true, id: 0, asker: "tracker-test", app: "", types: ["text/plain"], view: 1)
     let saveLayout = PromptLayout(saveQ, screenWidth: sw, screenHeight: sh)
-    let saveBtn = saveLayout.buttons[saveLayout.buttons.count - 1]
+    let saveBtn = saveLayout.buttons[0]
     check(click(ns, saveBtn.x + saveBtn.width / 2, saveBtn.y + saveBtn.height / 2), "click Save on the prompt")
     let saveOk = waitChosen(&loop, wid, seconds: 10)
     check(saveOk == true, "the window hears chosen(true) for save")
