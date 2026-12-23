@@ -3,6 +3,8 @@ build/
 __pycache__/
 /.cache
 bench/out/
+# The console of a boot that failed its check (kernel-athanor/tools/check-boot-uefi.sh).
+athanor-failed-*.console.log
 .build
 bench/history/*.local.tsv
 # .claude/ holds agent worktrees and local settings; the project's skills,
