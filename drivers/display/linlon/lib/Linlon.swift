@@ -239,6 +239,10 @@ public struct Timing: Equatable, Sendable {
   public var hTotal: UInt32 { width + hFrontPorch + hSync + hBackPorch }
   public var vTotal: UInt32 { height + vFrontPorch + vSync + vBackPorch }
 
+  /// The mode's edges, as an EDID's timing gives them: active, sync start, sync end, total.
+  public var h: (UInt32, UInt32, UInt32, UInt32) { (width, width + hFrontPorch, width + hFrontPorch + hSync, hTotal) }
+  public var v: (UInt32, UInt32, UInt32, UInt32) { (height, height + vFrontPorch, height + vFrontPorch + vSync, vTotal) }
+
   public var text: String {
     "\(width)x\(height), total \(hTotal)x\(vTotal) (h \(hFrontPorch)/\(hSync)/\(hBackPorch), "
       + "v \(vFrontPorch)/\(vSync)/\(vBackPorch))"

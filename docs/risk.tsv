@@ -415,7 +415,7 @@ kernel-athanor/tools/check-notes.sh	all	-	athanor-uefi-boot-notes	-
 kernel-athanor/tools/check-import.sh	all	-	athanor-uefi-boot-import	-
 kernel-athanor/link.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-import,athanor-uefi-boot-ring,athanor-uefi-boot-warm-link,athanor-uefi-boot-trace,athanor-uefi-boot-novirtio	-
 kernel-athanor/names.cmake	all	-	athanor-uefi-boot-names	-
-kernel-athanor/gpu.cmake	all	-	athanor-uefi-boot-compose,athanor-uefi-boot-display,athanor-uefi-boot-gpuprobe,athanor-uefi-boot-gpufirmware,athanor-uefi-boot-gpuloinnir,athanor-uefi-boot-gpucompose,athanor-uefi-boot-gpumenu,athanor-uefi-boot-menu	-
+kernel-athanor/gpu.cmake	all	-	athanor-uefi-boot-compose,athanor-uefi-boot-display,athanor-uefi-boot-gpuprobe,athanor-uefi-boot-gpufirmware,athanor-uefi-boot-gpuloinnir,athanor-uefi-boot-gpucompose,athanor-uefi-boot-gpumenu,athanor-uefi-boot-gpumode,athanor-uefi-boot-menu	-
 user/test/swift/GPUProbe.swift	all	-	athanor-uefi-boot-gpuprobe	-
 user/test/swift/GPUFirmware.swift	all	-	athanor-uefi-boot-gpufirmware	-
 user/test/swift/BoardGPU.swift	all	-	athanor-uefi-boot-gpufirmware,athanor-uefi-boot-gpuloinnir,athanor-uefi-boot-gpucompose	-

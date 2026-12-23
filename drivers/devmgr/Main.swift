@@ -371,8 +371,9 @@ final class Answers: @unchecked Sendable {
     // An input driver pushes its keys to kbdfs and its pointer's records to
     // the mouse service (D83): its own capability to each.
     let namespace = try? Namespace(start)
+    let units = displayPairs(found)
     launcher.extraStartup = { service, startup in
-      for e in found {
+      for (i, e) in found.enumerated() {
         guard let s = e.service, same(s, service), let d = e.driver else { continue }
         // The SCMI agent's tree, for a device with clocks or power of its.
         if e.device.acpi?.usesSCMI == true, let scmi = power.agent.withLock({ $0 }), !same(scmi, service) {
@@ -381,7 +382,27 @@ final class Answers: @unchecked Sendable {
           }
         }
         firmware.give(service, d, startup)
-        if let path = e.device.acpi?.path { acpiFiles.give(service, path, startup) }
+        let provider = { @Sendable (path: String) -> String? in providerOf(found, path).flatMap { found[$0].service } }
+        if let d = e.device.acpi { acpiFiles.give(service, d, startup, provider: provider) }
+        // Its providers' trees (Links.swift), each started before it; a display engine's transmitter's; and a transmitter's engine's
+        // files, as its registers can be read only while the engine is on.
+        func reach(_ other: String, _ at: String) {
+          do throws(LaunchError) { try launcher.mount(other, [], into: startup, at: at, for: service) } catch {
+            print("devmgr: \(service): no \(at): \(error.description)")
+          }
+        }
+        var mounted: [String] = []
+        for l in e.device.acpi?.links ?? [] {
+          guard let p = provider(l.provider), !same(p, service), !mounted.contains(where: { same($0, p) }) else { continue }
+          mounted.append(p)
+          reach(p, "/dev/provider/" + p)
+        }
+        for u in units {
+          if u.engine == i, let link = found[u.link].service { reach(link, "/dev/link") }
+          if u.link == i, let engine = found[u.engine].service, let d = found[u.engine].device.acpi {
+            acpiFiles.give(engine, d, startup, at: "/dev/engine", provider: provider)
+          }
+        }
         guard same(d.deviceClass, "input") || same(d.deviceClass, "usb") else { return }
         if let kbin = try? namespace?.connect("/dev/kbin") { startup.mount(kbin, at: "/dev/kbin") }
         if let mousein = try? namespace?.connect("/dev/mousein") { startup.mount(mousein, at: "/dev/mousein") }
@@ -577,13 +598,32 @@ final class Answers: @unchecked Sendable {
     return nil
   }
 
+  /// Each display engine with a driver and its transmitter with one, by their places in `entries`.
+  static func displayPairs(_ entries: [Entry]) -> [(engine: Int, link: Int)] {
+    func bases(_ of: String) -> (at: [Int], base: [UInt64]) {
+      var out: (at: [Int], base: [UInt64]) = ([], [])
+      for (i, e) in entries.enumerated() {
+        guard let d = e.device.acpi, let c = e.driver?.deviceClass, same(c, of) else { continue }
+        out.at.append(i)
+        out.base.append(PlatformTables.firstBase(d) ?? 0)
+      }
+      return out
+    }
+    let engines = bases("display"), links = bases("link")
+    var out: [(engine: Int, link: Int)] = []
+    for p in PlatformTables.pairs(engines: engines.base, links: links.base) { out.append((engines.at[p.engine], links.at[p.link])) }
+    return out
+  }
+
   /// The entries with drivers in the order to start them, PCI's first, each
-  /// platform device's after those its links name and after the SCMI agent
-  /// if it uses that; and, for each, the places of those it waits for.
+  /// platform device's after those its links name, after the SCMI agent
+  /// if it uses that, and a display engine's after its transmitter's; and,
+  /// for each, the places of those it waits for.
   static func bindOrder(_ entries: [Entry]) -> (order: [Entry], waits: [[Int]]) {
     var chosen: [Int] = []
     for i in entries.indices where entries[i].driver != nil { chosen.append(i) }
     var needs: [[Int]] = []
+    let units = displayPairs(entries)
     for i in chosen {
       var on: [Int] = []
       if let d = entries[i].device.acpi {
@@ -594,6 +634,7 @@ final class Answers: @unchecked Sendable {
           }
         }
       }
+      for u in units where u.engine == i { if let k = chosen.firstIndex(of: u.link), !on.contains(k) { on.append(k) } }
       needs.append(on)
     }
     let order = Links.order(needs)

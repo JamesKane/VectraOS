@@ -29,6 +29,18 @@ import Testing
   #expect(D71.productName(coreID: 0x0055_0000) == nil)
 }
 
+/// Firmware's timing, read from the registers, can be set again: its edges give the same registers.
+@Test func firmwaresTimingGoesBackToItsRegisters() throws {
+  // 1680x1050 at 60 Hz as VESA has it: 1680 1784 1960 2240, 1050 1053 1059 1089.
+  let r = try #require(Timing.registers(hActive: 1680, hSyncStart: 1784, hSyncEnd: 1960, hTotal: 2240, vActive: 1050, vSyncStart: 1053,
+                                        vSyncEnd: 1059, vTotal: 1089, hPositive: true, vPositive: false))
+  let t = Timing(activeSize: r.activeSize, hIntervals: r.hIntervals, vIntervals: r.vIntervals, sync: r.sync)
+  #expect(t.h == (1680, 1784, 1960, 2240) && t.v == (1050, 1053, 1059, 1089))
+  let again = try #require(Timing.registers(hActive: t.h.0, hSyncStart: t.h.1, hSyncEnd: t.h.2, hTotal: t.h.3, vActive: t.v.0,
+                                            vSyncStart: t.v.1, vSyncEnd: t.v.2, vTotal: t.v.3, hPositive: true, vPositive: false))
+  #expect(again == r)
+}
+
 @Test func theLivePipelineIsTheGCUsActiveOutput() {
   #expect(D71.livePipeline(gcuStatus: 0x8000_0003) == 0)
   #expect(D71.livePipeline(gcuStatus: 4) == 1)

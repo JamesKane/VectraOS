@@ -54,6 +54,8 @@ Before devmgr ends linlon to restart the machine or turn it off, linlon puts fir
 
 `modes` gives the monitor's modes, from the EDID the link last gave (its detailed timings, those of its CTA-861 extension, and its established and standard timings and CTA video codes that a table of common VESA DMT and CTA-861 modes holds), the preferred one first, then the largest and fastest: those that one pixel a clock carries (up to 600 MHz), whose timing fits the timing controller's fields, and that the link carries (its `capacity`).
 Interlaced modes are left out.
+The mode set is always one of them, last where the monitor doesn't name it.
+Where the agent's or the reset controller's `ctl` isn't given to it, no mode is set, and `status` says which is missing.
 `setMode` sets one of them, and is how a mode changes:
 - the transmitter's stream is stopped through the link;
 - the pipeline is disabled in two latches: its layers, the compositor's inputs, scalers, splitter and merger, then the image processor and the timing controller; the global control unit is made inactive;
@@ -62,7 +64,9 @@ Interlaced modes are left out.
 - the global control unit is made active for the pipeline, the latch's interrupt unmasked, and the data path built anew: each layer's alpha map; the layer, the shown image (or firmware's buffer) at its size up to the mode's; the compositor's input 0, opaque, over a black background the mode's size; the image processor, RGB at 8 bits a component; the timing controller, its syncs driven inverted as firmware drives them, and firmware's programmed and prefetch lines; then a latch;
 - the stream is started through the link for the mode at the clock the platform gave, which trains the link at another rate where it must (dptx(3)).
 Every client is then told `outputsChanged`, and the output is the mode's size and refresh.
-Where a step fails once the path is torn down (a latch missed, the clock not set, `ip_reset` not pulsed, the unit's mode not taken, the stream not started), `setMode` fails, `unavailable`, and the mode set before is set again; before a first mode set there is none to go back to, and the output stays as the failed one left it.
+Where a step fails once the path is torn down (a latch missed, the clock not set, `ip_reset` not pulsed, the unit's mode not taken, the stream not started), `setMode` fails, `unavailable`, and the mode set before is set again, which before a first mode set is firmware's timing at the rate its pixel clock had, read before the path is torn down; where that rate can't be read no mode is set.
+Where setting it again fails too, the output stays dark until the machine starts again.
+Firmware's timing set again is shown without firmware's scaler, so the output is then the timing's size.
 Once a mode is set, the pipeline is linlon's own: an image of any size is shown, from the top left, over black where it is smaller than the mode and cut where it is larger.
 Before that, in firmware's path, `present` takes only an image the output's size.
 
@@ -90,6 +94,7 @@ devmgr(8), dptx(3), sky1-reset(3), radharc(4), virtio-gpu(3), display-link-link(
 
 # BUGS
 
+scmi(3)'s and sky1-reset(3)'s `ctl` take any clock, power domain or reset line of theirs, not the engine's alone: linlon could change another device's, and names only those of its own `CLKT` and `RSTL`.
 Only the output firmware lit is used, and the other engines are left dark.
 A mode set blanks the screen for a moment.
 Modes come only from the EDID and the tables here; with no EDID there are none, and a mode the tables don't know (a standard timing not in DMT's common ones) is left out.
