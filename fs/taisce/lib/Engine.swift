@@ -451,6 +451,15 @@ public struct Engine<Device: BlockDevice>: ~Copyable {
   /// Blocks the next commit will write (an estimate: the catalog may add a few).
   public var pendingBlocks: Int { store.dirtyCount * Layout.nodeBlocks }
 
+  /// Whether anything was changed since the last commit. (With nothing
+  /// changed a commit may still write a superblock, for the blocks the last
+  /// one let go.)
+  var hasChanges: Bool {
+    let sb = store.volume.superblock
+    return store.dirtyCount > 0 || dataWritten || catalog.root != sb.catalogRoot || nextInode != sb.nextInode
+      || trees.contains { $0.changed }
+  }
+
   /// Makes every applied transaction durable, by superblock flip. Each
   /// changed tree is written bottom-up to its new blocks (its nodes taking
   /// checksums), its root pointer goes into the catalog, and the catalog is

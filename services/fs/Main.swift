@@ -76,14 +76,14 @@ func unit(_ path: String) -> String {
   path.utf8.lastIndex(of: 0x2F).map { String(decoding: path.utf8[..<$0], as: UTF8.self) } ?? "."
 }
 
-/// Stays up with no volume to serve, as for one that won't mount: `status` says `why`, `ctl` refuses, and calls in `volume`, where `/data`
+/// Stays up with no volume to serve, as for one that won't mount: `status` says `why`, `ctl` takes a `sync` alone, and calls in `volume`, where `/data`
 /// is mounted, fail (Unmounted.swift).
 func serveNone(_ start: Startup, _ why: String) -> Never {
   do throws(Status) {
     let dispatcher = try IPCDispatcher()
     let tree = NodeTree(dispatcher: dispatcher)
     tree.text("status", read: { "volume failed\ndevice none\nerror \(why)\n" })
-    tree.text("ctl", read: { "" }, write: { (_: String) throws(NodeError) in throw .unsupported })
+    tree.text("ctl", read: { "" }, write: { (line: String) throws(NodeError) in try FsService.controlWithoutVolume(line) })
     let volume = try IPCDispatcher()
     for name in ["volume", "snap", "send", "receive"] {
       let ends = try Channel.create()
