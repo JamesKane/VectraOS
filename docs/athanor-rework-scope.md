@@ -1190,6 +1190,31 @@ After the migration: streams made by the launcher and lent to devmgr, so that it
 can die and be restarted; a privileged way to the GPU for Radharc's queue
 priority (the owner decides, it widens authority).
 
+**2026-12-23, `athanor` at b6e78199: a machine that goes down before its memory is
+reused, and three deletions.** devmgr's end resets the machine, a kill of its note
+group is refused whole, a program or library of a volume carries the kernel
+interface's stamp, and Croi's half of the build and the loader is gone. The round
+ran on brimstone for the first time: 75 of 76 and 65 of 66, the one being the names
+test, whose `nc` is another program there (it passes on the Mac at this commit).
+The board's ordinary run is clean.
+
+On the board the desktop runs at the monitor's own 1680x1050 with firmware's timing
+kept, and a linlon that ended itself halfway through a full mode set was replaced by
+one that brought the output back in 0.45 s.
+
+A rehearsal on a copy of the owner's volume: the dry run left it as it was, but
+opening it wrote. fs trims its change journal (333,837 records there, 65,536 kept)
+at every commit, even one with nothing else to write. It will trim only with
+something else to write, and a sync waits for its commit. The board's first write
+waits for a clean rehearsal.
+
+What a daily user would miss (by reading; S under a day, M one to three, L more):
+
+- Before the switch: 1 everyday board desktop image (M, being built); 2 nothing kept across a reboot until the first real write (S after it); 4 Restart/Shut down ask nothing, unsaved work ends (S, owner).
+- After, first: 3 an installed system can't be updated: no esp service, no autocommit, no desktop in `installed` (M); 5 no volume/mute/gauge (M), HDMI sound (L); 7 clock UTC only, not from the network, no driver for the board's clock chip (S,S,M); 8 USB sticks untried on the board, nothing mounts one in the desktop image (M).
+- Then: 6 Tracker opens no document, no editor/viewer/player (M); 9 no display settings, hotplug needs a Radharc restart, only HDMI (M); 10 screen never sleeps, CPUs at full speed (M); 11 mouse speed setting read by nothing (S); 12 keyboards: 3 layouts, no dead keys (M); 13 no screenshots with the Mali on one output (S-M); 14 vt: no interactive rc, no resize; `start` fails in a window (M).
+- Later: 15 video (L); 16 NPU (L); 17 tier 1 beyond swift-hello/async/gl-test (M); 18 notices' history, Do not disturb, Inspector ends a program (S each); 19 IOMMU (L).
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
