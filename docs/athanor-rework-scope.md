@@ -995,6 +995,14 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   at 0x80000000, so the NPU's driver sets its base there (`dma-window 0x80000000 0x80000000 0x0` in place of `dma-bits 31`).
   - The shell's second set, with `/proc` in terminal windows and vt, is in its full suites (502e29eb).
 
+- 2026-12-23, 00:15: `athanor` is a1fae484 (the shell's second set, passed on the board). **`athanor-next` (b746b3c7) passes 54 of 54 and 51 of 51** with the
+  kernel's memory types, platform devices, the desktop's checks run to their end on a board, and the entry, install and disk suites' gaps closed. Its board
+  run waits: the board hung between boots after 22:16 and needs a power cycle. An image that plays a tone through the Sky1's HDA is ready too.
+  - All host tests pass at a1fae484: 4316 tests. The waiver of 2026-12-19 isn't needed any more.
+  - virtio-gpu draws in 2D on both arches (`-display`); 3D compiles. No Sky1 device needs a power domain through TF-A, so no Trap for it.
+  - `vx boot ARCH` starts the Athanor desktop. Two cpu sessions at once fail about 3 times in 10: being measured.
+  - Open for the owner: whether bootfs may make the image's libraries runnable, for `dlopen` (recommended, as on Croi).
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
