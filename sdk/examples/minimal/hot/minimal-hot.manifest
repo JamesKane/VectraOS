@@ -5,6 +5,7 @@ program minimal-hot
 arg /svc/hot/libminimalframe.so
 arg /data/apps/minimal-hot/hot.status
 app MinimalHot
+test
 hot
 mount /data fs/volume create
 use windows optional
