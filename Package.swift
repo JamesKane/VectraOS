@@ -440,10 +440,6 @@ let ipc: [Target] = [
   // kernel's panic before a warm boot.
   .target(name: "Quiesce", path: "lib/quiesce/Quiesce", swiftSettings: tier0),
   .testTarget(name: "QuiesceTests", dependencies: ["Quiesce"], path: "lib/quiesce/tests"),
-  // The kernel's growable array of single pages: ChunkedArray.swift is also the kernel's
-  // (kernel/CMakeLists.txt); its tests give it memory that fails on demand.
-  .target(name: "ChunkedArray", path: "lib/chunked", exclude: ["tests"], swiftSettings: tier0),
-  .testTarget(name: "ChunkedArrayTests", dependencies: ["ChunkedArray"], path: "lib/chunked/tests"),
   .target(name: "CrashD", dependencies: ["CrashLog"], path: "services/crashd/lib", swiftSettings: tier0),
   .testTarget(name: "CrashDTests", dependencies: ["CrashD", "CrashLog", "Notices"], path: "services/crashd/tests"),
   // The console (V2 item 8): its text grid and renderer, and fontgen,
@@ -781,36 +777,6 @@ let package = Package(
                 swiftSettings: [.unsafeFlags(["-Xcc", "-std=gnu23"])]),
     .testTarget(name: "RingCheckTests", dependencies: ["Ring", "ModelCheck", "CRingChecked"],
                 path: "lib/ring/tests/Model", swiftSettings: explored + [.unsafeFlags(["-Xcc", "-std=gnu23"])]),
-    // A BTI's and its PMTs' lifetimes (D166): DmaLife.swift is also the kernel's (kernel/CMakeLists.txt);
-    // its check explores them on the model checker, so it has no exclusivity checks either.
-    .target(name: "DmaLife", path: "lib/dmalife", exclude: ["tests"], swiftSettings: unchecked),
-    .testTarget(name: "DmaLifeCheckTests", dependencies: ["DmaLife", "ModelCheck"],
-                path: "lib/dmalife/tests/Model", swiftSettings: unchecked),
-    // A supply and what is bound to it (D169): SupplyLife.swift is also the kernel's (kernel/CMakeLists.txt);
-    // its check explores it on the model checker, as DmaLife's.
-    .target(name: "SupplyLife", path: "lib/supplylife", exclude: ["tests"], swiftSettings: unchecked),
-    .testTarget(name: "SupplyCheckTests", dependencies: ["SupplyLife", "ModelCheck"],
-                path: "lib/supplylife/tests/Model", swiftSettings: unchecked),
-    // Thread suspension, handles, port bindings and packets, channels and TLB maintenance: each
-    // file is also the kernel's (kernel/CMakeLists.txt) and its check explores it as DmaLife's.
-    .target(name: "TaskLife", path: "lib/tasklife", exclude: ["tests"], swiftSettings: unchecked),
-    .testTarget(name: "TaskLifeCheckTests", dependencies: ["TaskLife", "ModelCheck"],
-                path: "lib/tasklife/tests/Model", swiftSettings: unchecked),
-    .target(name: "HandleLife", path: "lib/handletable", exclude: ["tests"], swiftSettings: unchecked),
-    .testTarget(name: "HandleLifeCheckTests", dependencies: ["HandleLife", "ModelCheck"],
-                path: "lib/handletable/tests/Model", swiftSettings: unchecked),
-    .target(name: "PortLife", path: "lib/portlife", exclude: ["tests"], swiftSettings: unchecked),
-    .testTarget(name: "PortLifeCheckTests", dependencies: ["PortLife", "ModelCheck"],
-                path: "lib/portlife/tests/Model", swiftSettings: unchecked),
-    .target(name: "ChannelLife", path: "lib/channellife", exclude: ["tests"], swiftSettings: unchecked),
-    .testTarget(name: "ChannelLifeCheckTests", dependencies: ["ChannelLife", "ModelCheck"],
-                path: "lib/channellife/tests/Model", swiftSettings: unchecked),
-    .target(name: "MutexLife", path: "lib/mutexlife", exclude: ["tests"], swiftSettings: unchecked),
-    .testTarget(name: "MutexLifeCheckTests", dependencies: ["MutexLife", "ModelCheck"],
-                path: "lib/mutexlife/tests/Model", swiftSettings: unchecked),
-    .target(name: "TlbLife", path: "lib/tlblife", exclude: ["tests"], swiftSettings: unchecked),
-    .testTarget(name: "TlbLifeCheckTests", dependencies: ["TlbLife", "ModelCheck", "Ring"],
-                path: "lib/tlblife/tests/Model", swiftSettings: unchecked),
     // The hosted Sys's ABI headers (D45): object.h is the one source of
     // its statuses, rights and object types. On the device, linkmap(6)'s
     // record (processargs.h), the processor's feature bits (shared.h) and
@@ -870,12 +836,6 @@ let package = Package(
     // option and BootOrder, as bytes.
     .target(name: "BootEntry", path: "lib/bootentry/BootEntry", swiftSettings: tier0),
     .testTarget(name: "BootEntryTests", dependencies: ["BootEntry"], path: "lib/bootentry/tests"),
-    // The CBS wakeup rule (lib/cbs): the kernel scheduler's, judged here with given times.
-    .target(name: "Cbs", path: "lib/cbs/Cbs", swiftSettings: tier0),
-    .testTarget(name: "CbsRuleTests", dependencies: ["Cbs"], path: "lib/cbs/tests"),
-    // The clock's tick and nanosecond conversions (lib/clock): the kernel's Clock, judged over any frequency and uptime.
-    .target(name: "ClockMath", path: "lib/clock/ClockMath", swiftSettings: tier0),
-    .testTarget(name: "ClockMathTests", dependencies: ["ClockMath"], path: "lib/clock/tests"),
     // The ESP's slot record (lib/bootslot, D204): which copy of the system starts, the trial's tries and the way back.
     .target(name: "BootSlot", path: "lib/bootslot/BootSlot", swiftSettings: tier0),
     .testTarget(name: "BootSlotTests", dependencies: ["BootSlot"], path: "lib/bootslot/tests"),

@@ -437,7 +437,7 @@ public final class Checker {
     }
 
     /// A point where the checker may switch threads, for a model whose
-    /// shared state is plain code (DmaLifeCheckTests): the thread stops
+    /// shared state is plain code (AthanorModelTests): the thread stops
     /// before `label`'s operation, which it then runs alone, up to its next
     /// step. Outside a model thread it does nothing.
     public static func step(_ label: @autoclosure () -> String) {

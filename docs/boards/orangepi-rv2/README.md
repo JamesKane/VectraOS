@@ -172,6 +172,7 @@ The build has no rv64 now: Athanor has no kernel for it. What stays in the tree:
 (`tools/toolchain/riscv64.md`). `esp-...`, `bootfs-...` and `build/rv64` below are Croi's build, last at commit 8e587ef6.
 The loader's devicetree half stays too (`boot/Loader/Devicetree.swift`, `BoardEeprom.swift`, `Baseline.swift`'s RVA22 check,
 `boot/arch/rv64/enter.S`'s SBI calls), but nothing calls it and the loader has no entry for rv64.
+Croi's kernel for rv64 is listed by commit and path in `docs/athanor-rework-scope.md` (§13, "The rest of `kernel/` and its libraries").
 What it did around them is in commit ac4105b8:
 
 - **Order** (`boot/Loader/Main.swift`, `bootKernel`): `Acpi.chooseDevicetree` while the ESP is open, `Acpi.fromDevicetree` when firmware gives

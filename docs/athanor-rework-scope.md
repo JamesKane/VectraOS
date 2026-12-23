@@ -692,3 +692,22 @@ itself: `processargs.h` (linkmap(6)'s record), `shared.h` (the processor's featu
 includes. Croi's ABI tests are gone with the kernel's enums they compared: SysTests checks the hosted Sys's statuses against `object.h`, and TraceTests
 the trace ring's layout against `trace.h`, and LdTests hold linkmap(6)'s record to its version. The lists of every constant and field a program built earlier relied on (`facts-<arch>.txt`) are at
 19777736; Athanor's own is `kernel-athanor/tests/abi-golden.txt`.
+
+### The rest of `kernel/` and its libraries (the sixth commit)
+
+Nothing built them. Eleven libraries held the protocols of Croi's kernel, which its model checks explored: `lib/{cbs,channellife,chunked,clock,
+dmalife,handletable,mutexlife,portlife,supplylife,tasklife,tlblife}`, last at cad61867. Athanor's kernel has its own models of the like
+(`kernel-athanor/kernel/tests/Model`: leases, pins, a domain's end, the shootdown, sleeping, stopping), on the same checker (`lib/check`).
+
+What an rv64 port of Athanor's kernel can start from:
+
+| What | Commit | Where |
+|---|---|---|
+| CSRs and instructions: interrupts, Sv39 and ASIDs, Sstc, Zicbom, AIA's registers, V's state, the PMU, SBI calls, entering a new kernel | cad61867 | `kernel/arch/rv64/cpu.S`, their C declarations in `kernel/include/{kernel,aspace,cache,xstate,user}.h` |
+| The trap entry, with the emergency stack; the context switch; user access with its fixups | cad61867 | `kernel/arch/rv64/{exceptions,thread,usercopy}.S`, `kernel/include/{stack,thread,usercopy}.h` |
+| The first entry, and a hart that starts with its MMU off | cad61867 | `kernel/arch/rv64/{start,smp}.S`, `kernel/include/smp.h` |
+| The interrupt controllers, timers, page tables, extended state and SBI's use of them | 1c150d19 | `kernel/Kernel/Irq/{Aia,Interrupts,Ipi}.swift`, `Time/{Clock,Timers}.swift`, `Vm/ArchAspace.swift`, `Sched/ExtendedState.swift`, `Smp.swift`, `Power.swift` |
+| The RISC-V IOMMU | 1c150d19 | `kernel/Kernel/Iommu/RiscvIommu.swift` |
+| The ISA from the RHCT, and the harts from the MADT | 1c150d19 | `kernel/Kernel/Acpi/{Rhct,Madt}.swift` |
+
+The devicetree code, `firmware/dts` and the board's notebook stay in the tree (`docs/boards/orangepi-rv2/README.md`, "rv64's build and tests").
