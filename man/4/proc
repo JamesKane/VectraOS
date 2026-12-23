@@ -1,8 +1,8 @@
 page proc 4
-summary running processes, their notes, the kernel's trace, and how busy the CPUs are
+summary running processes, how to end them, how busy the CPUs are, and the memory in use
 names proc
-src services/proc/Main.swift services/proc/lib/Proc.swift services/proc/lib/Trace.swift services/proc/lib/CPU.swift system/trace/session/Session.swift
-keys process status note kill ps trace profile sample cpu load busy sysstat wakeups interrupts idle
+src system/launch/native/Proc.swift system/launch/native/Programs.swift services/proc/lib/Proc.swift services/proc/lib/CPU.swift
+keys process status note kill ps cpu load busy memory
 
 # SYNOPSIS
 
@@ -13,84 +13,52 @@ keys process status note kill ps trace profile sample cpu load busy sysstat wake
 /proc/<pid>/ctl
 /proc/<pid>/note
 /proc/<pid>/notepg
-/proc/trace/ctl
-/proc/trace/kernel.trace
-/proc/trace/procs
+/proc/<pid>/jobs
 /proc/cpu
+/proc/memory
 ```
 
 # DESCRIPTION
 
-The proc service serves a directory for each process under the job its manifest grants with `jobs` (manifest(6)): the launcher's, which holds every service and everything each one starts.
-A directory is named by the process's koid, its pid here, and the tree is brought up to date as it is walked or listed, so a process that has ended is gone from it.
-Manifests mount it at `/proc`.
+launcher(8) serves a directory for each program running: the services, and every program one of them starts, or that such a program starts (sys-domain(2)).
+A directory is named by the number of the process's domain, its pid here, and the tree is brought up to date as it is walked or listed, so a process that has ended is gone from it.
+A manifest mounts it with `mount /proc proc`: `proc` names the launcher's tree where no service has that name.
 
 Each process's directory holds:
 
 : `status`
   One line, as Plan 9's: the process's name, its user and its state, padded to 27, 27 and 11 columns, then nine numbers of 11: milliseconds in user mode, in the system and in real time, the same three for its children, its memory in KiB, and its base and current priority.
-  The state is `New` before it starts, `Running` while it runs, and `Broken` while a thread of it is stopped in an exception, which the launcher holds a crashed process in while it makes its record (crash(6)).
-  The memory is what the process alone holds plus its share of what it shares.
+  The state is `Running`, and `Moribund` as it ends.
 : `jobs`
-  The koids of the jobs above the process, outermost first, in one line: its service's job, and under it each job down to the one it runs in.
-  launcher(8)'s and devmgr(8)'s `about` name those jobs.
+  The numbers of the processes above it, outermost first, and its own, in one line: its service's, then each program's down to it.
+  The launcher's `about` (launcher(4)) names the services by those numbers.
 : `args`
-  Its name.
+  Its name, the last of its file's path; a service's is the service's.
 : `regs`
-  The general registers of each of its threads that is stopped, in an exception or suspended, as `thread <koid>` and then a line `<name> <value>` for each register, named for the architecture (`pc`, `sp`, `x0` and on for arm64; `rip`, `rsp`, `rax` for amd64; `pc`, `ra`, `sp` for rv64).
-  Empty when none is stopped.
+  Empty.
 : `ctl`
   Takes `kill`, which ends the process.
 : `note`
-  A note written here is posted to the process (note(2)): a process that takes its notes gets it, and one that doesn't dies of it.
-  A trailing newline is dropped, so `echo interrupt` posts `interrupt`.
+  Takes `kill`, which ends the process, as `ctl` does; any other note is refused.
+  A trailing newline is dropped.
 : `notepg`
-  A note written here is posted to the process's note group: every process in its job and in the jobs under that.
-
-## The trace
-
-Given the tracing resource (its manifest's `tracing`), the service also serves `trace`, after Plan 9's `/proc/trace`: the kernel's trace (trace(6)) with its samples of what each CPU runs, and what a reader needs to name the samples' addresses.
-trace(8) records through it, and vx-trace(1)'s `profile` reads what it copies.
-
-: `trace/ctl`
-  Takes `start [hz <n>] [pages <n>] [<category> ...]` and `stop`.
-  `start` records the kernel's samples, <n> a second (1000 by default, at most 100000), each a thread's PC and up to 16 return addresses, and the records of each <category> named: `sched`, `irq`, `vm`, `ipc`, `futex`, `syscall`.
-  Each CPU keeps <pages> × 128 records (512 by default, at most 4096); once its ring is full it keeps none, and counts those it drops.
-  A sample takes a record, and one more for each two return addresses.
-  A `start` while it records ends that recording first, and empties the files below; `stop` without one is refused.
-  Reading it says `idle`, `recording hz <n>` and the categories, or `stopped hz <n>`.
-: `trace/kernel.trace`
-  Once stopped, the recording: every CPU's ring, in trace(6)'s format.
-  Empty before.
-: `trace/procs`
-  Once stopped, every process seen from the start to the stop, those ended meanwhile too, as text (while it records, the service holds a job debugger channel, sys-process(2), so each process that starts waits at its start while the service notes it): `sampling <hz>`, then for each process `process <pid> <task> <name>` and, for each of its mappings that may run, `map <pid> <base> <size> <offset> <name>`, the numbers after the pid in hexadecimal.
-  <task> is what a sample's thread id says of its process (its high 20 bits; sys-process(2)'s `Thread.traceID`), <offset> where the mapping starts in its memory, and <name> that memory's: `bootfs`, a file of bootfs(4), or `push:<name>` (launcher(8)).
+  Takes `kill`, which ends the process's note group: it, and every program it or they started.
 
 ## The CPUs
 
-Given the system resource's INFO range (its manifest's `info`), the service also serves `cpu`: `busy <n>`, the percentage of the online CPUs' time that wasn't idle over the last second.
+The tree has `cpu`: `busy <n>`, the percentage of the CPUs' time that threads ran over the last second.
 Each channel opened at it reads the line at once; after that, a read waits until the percentage has changed from what that channel read last, so `cat /proc/cpu` prints a line at each change.
-The service samples the CPUs once a second while a channel is open at the file, and not at all while none is: deskbar(4)'s gauge holds it open only while someone is at the desktop.
+The CPUs are sampled once a second while a channel is open at the file, and not at all while none is: deskbar(4)'s gauge holds it open only while someone is at the desktop.
 
-It also serves `sysstat`, each CPU's counts since boot read as it is opened, a line a CPU: `cpu <n> online|offline wakeups <n> interrupts <n> timer <n> resched <n> generic <n> switches <n> idle <ms>`, the device interrupts, timer interrupts, rescheduling and other IPIs (which add up to its wakeups), its context switches, and its milliseconds idle.
-On an idle machine every interrupt a CPU takes wakes it, so two reads some seconds apart count an idle desktop's wakeups, by CPU and by kind.
-
-It also serves `memory`, the kernel's memory statistics as they are when it is opened, in bytes, a line each: `total`, `free`, `wired`, `heap`, `vmo`, `mmu`, `ipc` and `other`.
-`total` less `free` is what is in use; `wired` is the kernel's own, and `heap`, `vmo`, `mmu` and `ipc` say what it is spent on.
+It also has `memory`, in bytes, a line each: `total` and `free`, as the kernel last counted them, about every quarter second.
+`total` less `free` is what is in use.
 
 # EXAMPLES
 
-Interrupt process 5636:
+End process 56:
 
 ```rc
-echo interrupt >/proc/5636/note
-```
-
-Profile the node for a second, at 10 kHz:
-
-```rc
-echo start hz 10000 >/proc/trace/ctl; sleep 1; echo stop >/proc/trace/ctl
-cp /proc/trace/kernel.trace /proc/trace/procs /mnt/term/root
+echo kill >/proc/56/note
 ```
 
 # FILES
@@ -100,41 +68,35 @@ cp /proc/trace/kernel.trace /proc/trace/procs /mnt/term/root
 : `/proc/<pid>/args`
   Its name.
 : `/proc/<pid>/regs`
-  The registers of its stopped threads.
+  Empty.
 : `/proc/<pid>/ctl`
   Commands: `kill`.
 : `/proc/<pid>/note`
-  Notes for the process.
+  `kill`, for the process.
 : `/proc/<pid>/notepg`
-  Notes for its note group.
-: `/proc/trace/ctl`
-  The kernel's trace: `start`, `stop`.
-: `/proc/trace/kernel.trace`, `/proc/trace/procs`
-  The last recording, and the processes it saw.
+  `kill`, for its note group.
+: `/proc/<pid>/jobs`
+  The numbers of the processes above it.
 : `/proc/cpu`
   `busy <n>`, read when it changes.
 : `/proc/memory`
-  The memory statistics, `total <bytes>` and the rest, read as it is opened.
-
-Without the tracing resource there is no `trace`, and without the INFO range no `cpu`, `sysstat` or `memory`.
+  `total <bytes>` and `free <bytes>`.
 
 # SEE ALSO
 
-note(2), manifest(6), intro(4), launcher(4), crash(6), trace(8), vx-trace(1), trace(6), deskbar(4), inspector(4)
+note(2), sys-domain(2), manifest(6), crash(6), launcher(4), trace(8), deskbar(4), inspector(4)
 
 # DIAGNOSTICS
 
-A write to `note` fails when five notes already wait, or the process has ended; a write to `ctl` fails for any command but `kill`.
-A write to `trace/ctl` fails for anything else than its two commands, a number out of range or an unknown category, and for `stop` with nothing recording; a `start` the kernel can't make rings for fails with an I/O error, and leaves it idle.
+A write to `note`, `notepg` or `ctl` fails for anything but `kill`, and for a process that has ended.
 
 # BUGS
 
-Athanor has no proc: there is no `/proc/<pid>/*`, `/proc/cpu` or `/proc/memory`. The launcher's tree lists the services (launcher(4)), and ps(1) and kill(1) use it.
-Plan 9's `ns`, `fd`, `wait` and `mem` aren't served, and `regs` is read only: a debugger reads memory with process_read_memory(2) and writes registers with thread_write_state(2) through handles of its own, and `ctl` takes neither `stop` nor `start`: a process's namespace and descriptors live in the process, and the kernel keeps neither its children nor its start time, so real time reads 0, as do system time and the priorities.
+The kernel counts neither a process's time nor its memory, so those numbers of `status` are 0, as are the priorities; and no process is `Broken` or has `regs`: one that faults is ended, and its registers are in its record (crash(6)).
+There is no way to give a running program a note from outside, so `interrupt` and `hangup` are refused; rc(1) ends what it started when its own terminal is interrupted.
+A process's number is given to another once it has ended and nothing holds its domain.
+Processes that the launcher isn't told of (sys-domain(2)) are not here, nor is the launcher.
+Plan 9's `ns`, `fd`, `wait` and `mem` aren't served, and `ctl` takes neither `stop` nor `start`: a process's namespace and descriptors live in the process.
 `args` is the name alone, for the same reason.
 
-`trace/procs` describes a process when it first sees it: code mapped after that, such as a library loaded at run time, is unnamed.
 A channel just opened at `cpu` reads the last percentage shown, which may be from before it was last closed, until the next sample a second later.
-
-A sample is taken where the CPU next takes interrupts, so code that runs with them masked shows at its end; a stack is followed by its frame pointers, at most 16 frames.
-There is one recording at a time, for whoever writes `ctl`.

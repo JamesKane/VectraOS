@@ -56,6 +56,7 @@ import TDNative
                 write(2, [98])
             }
         case "t-code": td_exit(3)
+        case "t-wait": while true { sleep(until: Clock.monotonic() + 3_600_000_000_000) }
         case "t-says": "it says why".withCString { unsafe td_exits($0) }
         // posix_spawn's (user/tier1/spawn-test.c): one that faults, one killed
         // (the code the kernel gives a domain it ends), one that goes on, and

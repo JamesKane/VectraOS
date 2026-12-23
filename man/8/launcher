@@ -1,8 +1,8 @@
 page launcher 8
 summary the launcher as a program: what it does at boot, on a fault and at the machine's end
 names launcher
-src system/launch/launcher/Main.swift system/launch/launcher/Bus.swift system/launch/native/Backing.swift system/launch/native/Trace.swift
-keys boot launch until faults crash warmboot reboot poweroff shutdown supervise
+src system/launch/launcher/Main.swift system/launch/launcher/Volume.swift system/launch/native/Copy.swift system/launch/native/Backing.swift system/launch/native/Trace.swift
+keys boot launch until faults crash warmboot reboot poweroff shutdown supervise app install volume executable grants
 
 # DESCRIPTION
 
@@ -12,6 +12,17 @@ The launcher is the first program the boot starts after its own checks.
 It reads every manifest in the boot image's `etc/manifests/` and checks them against each other: a manifest with a line it does not know, a service named twice, or a `use` or `mount` of a service that exports no tree stops the launch, with the file and line in the log.
 It then starts each service in a domain of its own, a service after the services it mounts have answered on their trees.
 An app (a manifest's `app`) is not started with the others: `ctl`'s `start` starts it.
+
+While fs(4)'s volume is locked the launch goes on without it: every service is started, those that mount `/data` wait at their first use of it, and the crash records and the volume's apps are taken up once it is unlocked.
+
+In an image whose boot image has `etc/launcher/apps`, apps can be installed on fs(4)'s volume: `apps/<name>/manifest`, a manifest (manifest(6)) whose `service` is `<name>` and which has `app`, and the program it names, `apps/<name>/bin/<program>`.
+Once fs answers the launcher makes `apps` there if the volume has none, and installs each app it finds, so that a reboot keeps them, saying `<name> installed from the volume`, or `not installed:` and why; `install <name>`, written to its `ctl` (launcher(4)), installs one, or installs it again from what the volume holds now.
+Installing reads the manifest and checks it as the boot image's are, against the services the image has, and for what an app on the volume may ask: not hardware, the boot image, the log, the launcher's or the machine's tree, the right to start programs or make code, a priority or `until`; and of the services whose trees it uses or mounts only those its install record grants, the words of `apps/<name>/grants`, and never `esp`.
+It refuses a name that isn't an app's directory name, a service the boot image's manifests have, and a program that isn't a file marked `Program:Executable`.
+The volume has no owners or modes; a file runs only if its boolean attribute `Program:Executable` is true (`attr <file> Program:Executable true` in rc(1)), so bytes that were copied, received or restored aren't a program until that is said.
+Each start checks the mark again and reads the program from the volume into memory of the launcher's own, from which its code is made, so a later write to the file doesn't change what runs. Its libraries are the boot image's.
+An app linked against other builds of them isn't started: its state in `status` is `rebuild needed: libraries changed`, and the log says so.
+An installed app survives fs restarting: it starts from the new fs.
 
 A service that ends before it answers doesn't stop the launch: the log says so, its restart policy applies, and a service that uses it starts without waiting for it, its calls on that tree answered `stale`.
 A service that ends is restarted as its manifest's `restart` says; one that ends again after five restarts within 30 seconds is left `failed`.
@@ -29,10 +40,11 @@ No service is told first: what a program holds unsaved is lost.
 
 # SEE ALSO
 
-launcher(4), linkmap(6), manifest(6), crash(6), trace(8), reboot(8)
+launcher(4), fs(4), linkmap(6), manifest(6), crash(6), trace(8), reboot(8)
 
 # BUGS
 
 An ended service is not given time to finish: `kill` ends its domain at once, and `reboot` and `poweroff` do not wait for a service to commit what it holds.
-Manifests are read only from the boot image: an application on the data volume is not started.
+An app on the volume whose manifest says `hot` is refused: there is no hot reload of the volume's apps.
+`Program:Executable` isn't tied to the file's bytes: a file written after it was marked runs, and the install record is a file of the same volume, so whoever can write the volume can grant an app a service.
 A service's threads are not listed; only its state and restart count are.

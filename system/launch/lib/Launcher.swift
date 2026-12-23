@@ -422,6 +422,12 @@ public final class Launcher: @unchecked Sendable {
     startBacking()
   }
 
+  /// Whether `name` names a tree of the launcher's own, which a manifest mounts as it does a service's.
+  static func isOwnTree(_ name: String) -> Bool {
+    for t in ownTrees where NodeIPC.same(t, name) { return true }
+    return false
+  }
+
   /// The service a manifest names.
   func service(_ name: String) -> Service? { locked { services.first { NodeIPC.same($0.manifest.service, name) } } }
 
@@ -438,6 +444,12 @@ public final class Launcher: @unchecked Sendable {
   func buildSvc(_ s: Service) throws(LaunchError) {
     let svc = NodeTree(dispatcher: dispatcher)
     for g in s.manifest.grants where g.viaSvc && !NodeIPC.same(g.service, "env") {
+      if service(g.service) == nil && Self.isOwnTree(g.service) {
+        do throws(Status) { svc.mount(g.name, try ownTree(g.service), removeWhenGone: false) } catch {
+          throw s.manifest.error(g.line, "can't serve /svc/\(g.name): \(error.rawValue)")
+        }
+        continue
+      }
       guard let target = service(g.service), let export = locked({ target.export }) else {
         if g.optional {
           note("\(s.manifest.service): /svc/\(g.name) left out, no service '\(g.service)' running")
@@ -658,7 +670,7 @@ public final class Launcher: @unchecked Sendable {
       }
       for (tree, name, subpath) in locked({ s.mountedBy }) {
         do throws(NodeIPC.NodeClient.Failure) {
-          tree.mount(name, try export.open(subpath), removeWhenGone: false)
+          try point(tree, name, at: subpath, of: s, export)
         } catch {
           // A path its new build dropped isn't the instance's fault.
           if case .transport = error { throw notReady("stopped answering on its export") }
@@ -687,6 +699,13 @@ public final class Launcher: @unchecked Sendable {
     }
     let forwarders = self.forwarders(of: s)
     for (i, g) in m.grants.enumerated() where !g.viaSvc {
+      if service(g.service) == nil && Self.isOwnTree(g.service) {
+        guard g.subpath.isEmpty else { throw m.error(g.line, "'\(g.service)' is mounted whole") }
+        do throws(Status) { startup.mount(try ownTree(g.service), at: g.path, g.placement, create: g.create) } catch {
+          throw m.error(g.line, "can't serve \(g.path): \(error.rawValue)")
+        }
+        continue
+      }
       if g.optional && service(g.service) == nil {
         note("\(m.service): \(g.path) left out, no service '\(g.service)'")
         continue
@@ -700,9 +719,8 @@ public final class Launcher: @unchecked Sendable {
       let name = "\(i)"
       // Why an open failed (timed out, not found...) goes in the error.
       if forwarders.node(name) == nil {
-        let channel: Handle
         do throws(NodeIPC.NodeClient.Failure) {
-          channel = try export.open(g.subpath)
+          try point(forwarders, name, at: g.subpath, of: target, export)
         } catch {
           if g.optional {
             note("\(m.service): \(g.path) left out, \(what): \(NamespaceError(error).text)")
@@ -710,7 +728,6 @@ public final class Launcher: @unchecked Sendable {
           }
           throw m.error(g.line, what + ": " + NamespaceError(error).text)
         }
-        forwarders.mount(name, channel, removeWhenGone: false)
         locked { target.mountedBy.append((forwarders, name, g.subpath)) }
       }
       guard let node = forwarders.node(name), let forwarder = try? served(forwarders, at: node) else {
@@ -1188,6 +1205,9 @@ public final class Launcher: @unchecked Sendable {
     defer { installing.unlock() }
     let m = try Manifest(file: "apps/\(name)/manifest", text: text)
     if let problem = m.volumeProblem(app: name, granted: granted) { throw problem }
+    if m.hotLine != 0, let volume, volume.hot == nil {
+      throw LaunchError("\(m.file):\(m.hotLine): 'hot': this system doesn't hot reload the volume's apps", kind: .denied)
+    }
     // The services there are now: not those a boot has yet to start, and
     // never another app on the volume that isn't installed.
     try m.checkUses { n in self.locked { self.services.first { !$0.removed && NodeIPC.same($0.manifest.service, n) }?.manifest } }

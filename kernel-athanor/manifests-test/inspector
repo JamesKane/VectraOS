@@ -1,4 +1,4 @@
-# The Inspector (inspector(4)). Nothing serves /proc yet, so it lists the launcher's services.
+# The Inspector (inspector(4)).
 service inspector
 describe Inspector: lists every running program
 program inspector
@@ -6,4 +6,5 @@ export
 stack 128
 use windows
 launcher
+mount /proc proc
 mount /lib/fonts bootfs/lib/fonts

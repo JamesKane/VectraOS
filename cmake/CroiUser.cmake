@@ -575,11 +575,11 @@ function(croi_user_sys)
   croi_user_module(Ring UNMARKED SWIFT lib/ring/Ring)
   croi_user_module(Sys UNMARKED SWIFT system/sys/api system/sys/backend/native system/sys/backend/floor
                    SOURCES system/sys/backend/native/words.c system/sys/backend/native/call_${CROI_ARCH}.S)
-  # The trace's calls, which do nothing until Athanor has one to write to (system/trace is Croi's: its format and
-  # session); IPC (system/ipc: the wire, and the runtime @IPCLibrary's code calls), and Node (the protocol, NodeTree, namespaces and /srv).
-  croi_user_module(Trace SWIFT kernel-athanor/user/trace)
+  # The trace points (system/trace: its format, the writer, and a session that gives programs regions to write); IPC (system/ipc: the wire,
+  # and the runtime @IPCLibrary's code calls), and Node (the protocol, NodeTree, namespaces and /srv).
   croi_user_module(TraceFormat SWIFT system/trace/format)
-  croi_user_module(TraceSession UNPORTED SWIFT system/trace/session)
+  croi_user_module(Trace SWIFT system/trace/writer/Trace.swift system/trace/writer/native/Region.swift INCLUDES system/trace/c/include)
+  croi_user_module(TraceSession SWIFT system/trace/session)
   croi_user_module(IPCWire UNMARKED SWIFT system/ipc/wire)
   croi_user_module(IPC IPC UNMARKED SWIFT system/ipc/runtime)
   croi_user_module(Node IPC UNMARKED SWIFT system/node/lib)
@@ -595,7 +595,8 @@ function(croi_user_sys)
                    drivers/host/PCI.swift drivers/host/Registers.swift)
   croi_user_module(DevMgrPCI UNMARKED SWIFT drivers/devmgr/pci/PCI.swift drivers/devmgr/pci/Ecam.swift drivers/devmgr/pci/BusManager.swift
                    drivers/devmgr/pci/RootLease.swift)
-  # What the launcher keeps itself: crash records (on the volume, by the fs service's protocols).
+  # What the launcher serves and keeps itself: /proc and crash records (on the volume, by the fs service's protocols).
+  croi_user_module(Proc SWIFT services/proc/lib)
   croi_user_module(CrashLog SWIFT lib/crashlog/CrashLog)
   croi_user_module(CrashD SWIFT services/crashd/lib)
   croi_user_module(Fs IPC SWIFT services/fs/lib)
@@ -656,14 +657,13 @@ function(croi_user_sys)
   croi_user_module(AccessTree SWIFT ui/access/lib)
   croi_user_module(UICore RECURSE SWIFT ui/core/lib)
   croi_user_module(Settings SWIFT system/settings/lib)
-  # Services: the keyboard, mouse, audio graph, Radharc's protocol, the console, the plumber and /proc.
+  # Services: the keyboard, mouse, audio graph, Radharc's protocol, the console and the plumber.
   croi_user_module(Kbdfs SWIFT services/kbdfs/lib)
   croi_user_module(Mouse SWIFT services/mouse/lib)
   croi_user_module(AudioMix SWIFT services/audio/lib)
   croi_user_module(Radharc IPC SWIFT services/radharc/lib)
   croi_user_module(Console RECURSE SWIFT services/console/lib)
   croi_user_module(Plumber SWIFT services/plumber/lib)
-  croi_user_module(Proc UNPORTED SWIFT services/proc/lib)
   # The SDK's core (sdk(2)), hot reload (D122) and the codecs.
   croi_user_module(VX UNMARKED SWIFT sdk/core sdk/native)
   croi_user_module(Hot UNPORTED IPC SWIFT sdk/hot sdk/hot/native)

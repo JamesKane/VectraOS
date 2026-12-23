@@ -13,3 +13,6 @@ foreach(_p ${_files})
   list(APPEND ATHANOR_DEVICE_ENTRIES bin/${_p}=${_programs}/${_p})
 endforeach()
 list(APPEND ATHANOR_DEVICE_FILES ${_elfs})
+# Where the volume's apps are (launcher(8)).
+list(APPEND ATHANOR_DEVICE_ENTRIES etc/launcher/apps=${_repo}/system/launch/launcher/apps)
+list(APPEND ATHANOR_DEVICE_FILES ${_repo}/system/launch/launcher/apps)

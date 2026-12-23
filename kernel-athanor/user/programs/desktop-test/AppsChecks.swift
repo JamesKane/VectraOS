@@ -54,7 +54,7 @@ func statusHas(_ ns: Namespace, _ app: String, _ text: String) -> Bool {
 func statusChecks(_ ns: Namespace) {
   // About is an app: it starts only when asked, and no manifest may mount an app's tree, so its window and Deskbar's row speak for it.
   appsCheck(ns.writeText("/svc/launcher/ctl", "start about"), "About: the launcher starts it when asked")
-  appsCheck(until { statusHas(ns, "inspector", "\nready\n") && statusHas(ns, "inspector", "\nprocess 1 ") }, "Inspector: shows its rows")
+  appsCheck(until { statusHas(ns, "inspector", "\nready\n") && statusHas(ns, "inspector", " inspector\n") }, "Inspector: shows its rows, itself among them")
   appsCheck(until { statusHas(ns, "preferences", "\narea Keyboard\nready\n") && statusHas(ns, "preferences", "\n" + Settings.all.filter { $0.area == "Keyboard" }[0].name + " ") },
             "Preferences: shows the Keyboard's settings")
   appsCheck(until { statusHas(ns, "guide", "\nplace contents\n") && !statusHas(ns, "guide", "\npages 0\n") }, "Guide: shows its Contents")

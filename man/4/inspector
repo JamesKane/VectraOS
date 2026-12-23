@@ -14,7 +14,7 @@ inspector
 
 `inspector` shows every process proc(4) serves, which is every service and what each started, as a table that sorts and searches: its name, its state, its share of the CPUs over the last second, its memory and its pid.
 It is what ps(1) lists, kept current.
-Where nothing serves /proc, as on Athanor, it lists the launcher's services from `/svc/launcher/status` instead: each one's name and state, and its place in that list for a pid, with no CPU share or memory.
+Where nothing serves /proc, it lists the launcher's services from `/svc/launcher/status` instead: each one's name and state, and its place in that list for a pid, with no CPU share or memory.
 A click selects a row, and the selection stays with the process through the updates, a sort and a search that hides it.
 A click on a column's header sorts by it, ascending (CPU and Memory begin with the biggest), and a second click on the sorted column reverses it; an arrow in the header shows which.
 Equal rows go by pid.
