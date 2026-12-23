@@ -68,7 +68,7 @@ The lines are the GPU's own, wired and level-triggered, and are not polled.
 
 mali is a GPU class driver (class `gpu`): devmgr(8) mounts its tree at `/dev/gpu<n>`, and its `gpu` service is the class's Device (gpu-device-device(5)), which offers one capset, `csf` (0x1000).
 `open` on it returns a channel that speaks `todhchai.gpu.csf.Context` (gpu-csf-context(5)), one context to a client, closed with the channel: a context's groups end and its VMs, buffers and counters go.
-`info` reports the GPU's registers and the firmware's interface; `limits` reports the thread registers a user-side driver sizes its work from (THREAD_MAX_THREADS, THREAD_MAX_WORKGROUP_SIZE, THREAD_MAX_BARRIER_SIZE and THREAD_FEATURES, as read); `textureFeatures` reports TEXTURE_FEATURES[0], a bit for each compressed texture format the GPU has, which the backend reads to say which compressed formats it offers; `importBuffer` pins the pages of a VMO the client gives (the client keeps its own handle) as a buffer, to be bound like a created one, and changes nothing of how the CPU maps them; it fails, without waiting, for a pager's VMO with a page not yet there.
+`info` reports the GPU's registers and the firmware's interface; `limits` reports the thread registers a user-side driver sizes its work from (THREAD_MAX_THREADS, THREAD_MAX_WORKGROUP_SIZE, THREAD_MAX_BARRIER_SIZE and THREAD_FEATURES, as read); `textureFeatures` reports TEXTURE_FEATURES[0], a bit for each compressed texture format the GPU has, which the backend reads to say which compressed formats it offers; `importBuffer` takes a Memory the client gives (the client keeps its own handle) as a buffer, to be bound like a created one; it fails for one that is resizable or paged, and for one the CPUs' mappings cache (sys-memory(2)'s `isUncached`), whose data the GPU might not see.
 A connection to the device may have 16 contexts open and the device 256; `open` past either gives `unavailable`.
 The objects and their limits are panthor's, the Linux driver's, without its ioctls:
 
@@ -196,7 +196,6 @@ scmi(3), sky1-reset(3), devmgr(8), driver(6), firmware(6), intro(3), gpu-csf-con
 # BUGS
 
 devmgr(8) gives no driver its record's firmware: mali finds none, identifies the GPU and stops there, serving its `status` and no capset.
-An imported Memory that its owner's mappings cache is read as RAM has it, without what the CPUs' caches still hold: the system doesn't say whether a Memory is cached, so mali can't refuse one. A buffer another context of mali's gave is never cached.
 The compositor's work on the GPU has no priority over other programs' (THE PRIORITIES).
 The power-up is the Sky1's alone.
 The MCU is not halted before a reboot: the firmware runs, and a reset that does not reset the GPU, as the Orange Pi 6 Plus's may not, leaves it running into the next system on memory that system takes for its own.

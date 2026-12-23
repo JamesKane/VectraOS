@@ -384,10 +384,11 @@ final class MaliCore: @unchecked Sendable {
     return keep(ClientBuffer(attached, size: bytes))
   }
 
-  /// A client's Memory as a buffer, `size` bytes, a multiple of the GPU page: another context's buffer, which nothing caches
-  /// (mali(3), BUGS, for one that something does).
+  /// A client's Memory as a buffer, `size` bytes, a multiple of the GPU page: another context's buffer, or any that no mapping caches.
+  /// One that is cached is refused: the GPU would read RAM without what the CPUs' caches still hold, and nobody can clean them.
   func importBuffer(vmo: consuming Handle, size: UInt64) -> Int? {
-    guard size > 0, size <= 1 << 32, size & 4095 == 0, let attached = try? memory.attach(vmo, pages: size / 4096) else { return nil }
+    guard size > 0, size <= 1 << 32, size & 4095 == 0, (try? Memory.isUncached(vmo)) ?? false,
+      let attached = try? memory.attach(vmo, pages: size / 4096) else { return nil }
     return keep(ClientBuffer(attached, size: Int(size)))
   }
 

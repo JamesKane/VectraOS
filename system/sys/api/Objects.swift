@@ -117,6 +117,14 @@ extension Memory {
         return (r.r3 & 0x0fff_ffff_ffff_ffff, r.r3 >> 60 & 1 != 0, r.r3 >> 60 & 2 != 0)
     }
 
+    /// Whether no mapping of a Memory caches it (`uncached`, and `contiguous` with it).
+    public static func isUncached(_ memory: borrowing Handle) throws(Status) -> Bool {
+        let r = sys(Call.capInfo, memory.raw)
+        try r.check()
+        guard r.r1 == 4 else { throw .invalid }
+        return r.r3 >> 60 & 8 != 0
+    }
+
     /// A Memory of `pages` pages that `resize` can take up to `max`, whose pages `pager` (an Endpoint or a Badge of one, with CALL) is asked for: a
     /// touch of one that isn't there is a call from the kernel on it, tag 2, of the thread, the page, 1 and whether it is a write, and the thread goes
     /// on at a reply of tag 0, which the pager gives once it has supplied the page (`supply`). The badge names the Memory.
