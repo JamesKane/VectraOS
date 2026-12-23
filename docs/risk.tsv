@@ -191,9 +191,9 @@ graphics/gles/tests/	-	GLESTests	-	-
 tools/iconsgen/	-	UICoreTests	-	man
 tools/lightgen/	-	LightTests	-	man
 docs/design/shell-storyboard.html	-	UICoreTests	-	-
-shell/rc/	all	RcTests,SettingsTests	athanor-uefi-boot,athanor-uefi-boot-stdio,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-terminal	man,rc-oracle
-shell/commands/	all	CommandsTests	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes	man
-shell/scripts/	all	-	athanor-uefi-boot,athanor-uefi-boot-power,athanor-uefi-boot-warm-link,athanor-uefi-boot-trace	man
+shell/rc/	all	RcTests,SettingsTests	athanor-uefi-boot,athanor-uefi-boot-stdio,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-terminal,athanor-uefi-boot-cpu	man,rc-oracle
+shell/commands/	all	CommandsTests	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-cpu	man
+shell/scripts/	all	-	athanor-uefi-boot,athanor-uefi-boot-power,athanor-uefi-boot-warm-link,athanor-uefi-boot-trace,athanor-uefi-boot-cpu	man
 services/	all	-	athanor-uefi-boot	man
 services/board-test/	all	-	athanor-uefi-boot	-
 services/bootfs/	all	-	athanor-uefi-boot	man
@@ -223,7 +223,7 @@ services/console/	all	ConsoleTests	athanor-uefi-boot,athanor-uefi-boot-apps	man
 services/plumber/	all	PlumberTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-guide,athanor-uefi-boot-tracker	man
 services/ndb/	all	NdbTests	athanor-uefi-boot,athanor-uefi-boot-names	man
 services/net/	all	NetTests,IPTests,NdbTests	athanor-uefi-boot,athanor-uefi-boot-net,athanor-uefi-boot-cpu	man
-services/9gate/	all	GateTests,CpuTests	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-import,athanor-uefi-boot-ring,athanor-uefi-boot-warm-link,athanor-uefi-boot-trace,athanor-uefi-boot-novirtio,athanor-uefi-boot-names,athanor-uefi-boot-floor	man
+services/9gate/	all	GateTests,CpuTests	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-import,athanor-uefi-boot-ring,athanor-uefi-boot-warm-link,athanor-uefi-boot-trace,athanor-uefi-boot-novirtio,athanor-uefi-boot-names,athanor-uefi-boot-floor,athanor-uefi-boot-cpu	man
 services/factotum/	all	FactotumTests,GateTests,CpuTests	athanor-uefi-boot,athanor-uefi-boot-lock,athanor-uefi-boot-names	man
 services/factotum/tests/	-	FactotumTests	-	-
 services/fs/	all	FsTests,SettingsTests,TrackerTests,TrackerAppTests,BlockTests,FDIOTests,CommandsTests	athanor-uefi-boot,athanor-uefi-boot-persist,athanor-uefi-boot-launch,athanor-uefi-boot-locked,athanor-uefi-boot-encrypt,athanor-uefi-boot-novirtio,athanor-uefi-boot-foreign,athanor-uefi-boot-files,athanor-uefi-boot-power,athanor-uefi-boot-import,athanor-uefi-boot-apps,athanor-uefi-boot-install	man

@@ -202,7 +202,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: hwprobe: a derived lease.s end raised its holder.s signal, seen by a Wait_Set: quiescing, then clear$"
                    "^athanor: hwprobe: PORTS is unsupported: no I/O ports here$"
                    "^athanor: hwprobe: every ECAM bus up to the last is decoded: no window to refuse$"
-                   "^athanor: hwprobe: edu.s interrupt came as a Line event twice, with its time$"
+                   "^athanor: hwprobe: edu.s interrupt came as a Line event twice, with its time, and one raised before the ack came after it$"
                    "^athanor: hwprobe: a Stream attached and detached two pages and listed their device addresses$"
                    "^athanor: hwprobe: contiguous memory: 5 aligned pages in one zeroed run, refused what the pool has not, and the run made again once let go$"
                    "^athanor: hwprobe: STEER moved edu.s wired line from core [0-9]+ to core [0-9]+, where it was then taken$"

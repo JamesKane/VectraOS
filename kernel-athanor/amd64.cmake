@@ -165,7 +165,7 @@ if(ATHANOR_QEMU)
                    "^athanor: hwprobe: a derived lease.s end raised its holder.s signal, seen by a Wait_Set: quiescing, then clear$"
                    "^athanor: hwprobe: the CMOS clock.s seconds \\(0x[0-9a-f]+\\) read through the ports 0x70-0x71 a lease gave, the console.s refused, and an in on 0x61 faulted to the fault endpoint$"
                    "^athanor: hwprobe: every ECAM bus up to the last is decoded: no window to refuse$"
-                   "^athanor: hwprobe: edu.s interrupt came as a Line event twice, with its time$"
+                   "^athanor: hwprobe: edu.s interrupt came as a Line event twice, with its time, and one raised before the ack came after it$"
                    "^athanor: hwprobe: edu moved 64 bytes through a Stream to its buffer and back$"
                    "^athanor: power off: PM1a control port 0x0*604, value 0x0*2000$"
                    "^athanor: hwprobe: contiguous memory: 5 aligned pages in one zeroed run, refused what the pool has not, and the run made again once let go$"
