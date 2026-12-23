@@ -32,13 +32,13 @@ extension Launcher {
             if words.isEmpty { continue }
             guard PowerSwitch.present(self) else { throw .notFound }
             if let run = machineCommand(words) {
-              _ = try? Worker(run)
+              command(run)
               continue
             }
-            guard words.count == 1, let command = Self.powerCommand(words[0]) else { throw .invalid }
+            guard words.count == 1, let word = Self.powerCommand(words[0]) else { throw .invalid }
             // Off this thread: the request ends with the machine.
-            _ = try? Worker { [self] in
-              do throws(LaunchError) { try powerDown(command) } catch { log?("\(command) failed: \(error.description)") }
+            self.command { [self] in
+              do throws(LaunchError) { try powerDown(word) } catch { log?("\(word) failed: \(error.description)") }
             }
           }
         })
@@ -50,6 +50,27 @@ extension Launcher {
     let ends = try serving.pair()
     try tree.serve(ends.b)
     return ends.a
+  }
+
+  /// Carries a command out on a thread of its own, counted from here.
+  func command(_ body: @escaping @Sendable () -> Void) {
+    locked { commands += 1 }
+    let thread = try? Worker { [self] in
+      body()
+      locked { commands -= 1 }
+    }
+    if thread == nil { locked { commands -= 1 } }
+  }
+
+  /// Before the launch's end stops the services: a command under way takes the
+  /// machine down itself, telling them once. Where one was refused because a
+  /// device may run on past a reset, the machine stays up, since a launch that
+  /// ends with such a device has it reset: this doesn't return.
+  public func letCommandsEnd() {
+    while locked({ commands > 0 }) { sleep(until: Clock.monotonic() + 10_000_000) }
+    guard locked({ staysUp }) else { return }
+    log?("the launch has ended, and the machine stays up: turn the power off")
+    while true { sleep(until: Clock.monotonic() + 3_600_000_000_000) }
   }
 
   /// `reboot` or `poweroff`, as PowerSwitch takes them.
@@ -76,10 +97,11 @@ extension Launcher {
       let power = try PowerSwitch(self, command)
       log?("\(command): telling the services")
       let untaken = announceShutdown()
-      for name in untaken { log?("\(command): \(name) didn't take its shutdown line") }
-      // Off, no next system finds a device at work; after a restart it might.
-      if NodeIPC.same(command, "reboot"), let why = unquiet(untaken) {
-        throw LaunchError("\(why): one may run on in the next system's memory; turn the power off")
+      for u in untaken { log?("\(command): \(u.service) didn't take its shutdown line") }
+      // Off, nothing runs on, and a reset stops any device but a GPU, whose firmware would run on in the next system's memory.
+      if NodeIPC.same(command, "reboot"), let d = devices(untaken), d.say == .mayRunOn {
+        locked { staysUp = true }
+        throw LaunchError("\(d.holder) hasn't quieted the devices: a GPU may run on in the next system's memory; turn the power off")
       }
       try power.fire(command)
     } catch {

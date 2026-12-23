@@ -124,20 +124,30 @@ final class PollSetting: @unchecked Sendable {
 }
 
 /// The controller's command and status registers, for the thread that stops
-/// it while another drives it.
+/// it while another drives it, or has yet to start it.
 final class Halt: @unchecked Sendable {
   let regs: Registers
   let op: Int
-  init(_ regs: consuming Registers, op: Int) {
+  /// Stopped for good: not started again.
+  let stopped = Locked(false)
+  init(_ regs: consuming Registers) {
+    op = Int(regs.load32(0) & 0xFF)
     self.regs = regs
-    self.op = op
+  }
+
+  /// Run and interrupts on, but for one that is stopped.
+  func start() {
+    stopped.withLock { if !$0 { regs.store32(op, 1 | 1 << 2) } }
   }
 
   /// Run off, and waited for (16 ms by the book, §5.4.1.1): the controller
-  /// has then stopped reading and writing memory.
-  func stop() {
-    regs.store32(op, regs.load32(op) & ~1)
-    _ = Controller.waitFor(100) { self.regs.load32(self.op + 4) & 1 != 0 }
+  /// has stopped reading and writing memory once HCHalted is set. Whether it is.
+  func stop() -> Bool {
+    stopped.withLock {
+      $0 = true
+      regs.store32(op, regs.load32(op) & ~1)
+    }
+    return Controller.waitFor(100) { self.regs.load32(self.op + 4) & 1 != 0 }
   }
 }
 
@@ -180,7 +190,7 @@ final class Controller {
     static let resetChange: UInt32 = 1 << 21
   }
 
-  init(_ regs: consuming Registers, memory: DMAMemory, interrupt: consuming InterruptPort, message: Bool) throws(Status) {
+  init(_ regs: consuming Registers, memory: DMAMemory, interrupt: consuming InterruptPort, message: Bool, halt: Halt) throws(Status) {
     // CAPLENGTH and HCIVERSION in one word: some controllers (QEMU's) answer
     // only 32-bit reads of their capability registers.
     let first = regs.load32(0), capLength = Int(first & 0xFF)
@@ -270,7 +280,7 @@ final class Controller {
     self.message = message
     self.regs = regs
 
-    self.regs.store32(op + Op.command, 1 | 1 << 2)  // run, interrupts on
+    halt.start()
     guard Controller.waitFor(1_000, { self.regs.load32(op + Op.status) & 1 == 0 }) else { throw Status.timedOut }
     // Every port powered, where the controller switches their power.
     if hcc1 & 1 << 3 != 0 {

@@ -16,8 +16,8 @@ stream, the server holding the call (D84).
 
 `lib/` (`Mouse`) is the logic, tested hosted (`MouseTests`); `Main.swift`
 serves it. virtio-input writes its pointer's reports, gathered by
-`drivers/input/lib`'s `PointerReport`; launch-test moves QEMU's mouse
-through the monitor and reads `/dev/mouse` on every arch.
+`drivers/input/lib`'s `PointerReport`; inputtest
+(`user/test/swift/InputTest.swift`) writes `mousein` and reads `mouse` on every arch.
 
 Against devmouse: each channel open at `mouse` reads its own messages
 (devmouse refuses a second open); the wheel's buttons (8 and 16, up and

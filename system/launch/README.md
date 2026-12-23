@@ -76,12 +76,7 @@ is granted, unions, restarts and reconnecting through `/svc`, the
 launcher's own tree, restart policies and `/srv`, with
 `TreeService.swift`'s service. Natively, every athanor-uefi-boot test starts
 its services through the launcher; desktop-test kills and restarts one and
-reads `/svc/launcher`. Croi's boot-launch test boots the
-launcher with `tests/native/manifests` (services `a` and `b`, which are
-`bin/launch-service`, the same service) until `bin/launch-test` ends:
-it reads every `/svc/*/status`, reaches `a` through `b`, kills `a` through
-`/svc/launcher/ctl` and reaches its next instance by the same paths.
-`tests/native/Apps.swift` puts `bin/launch-app` on the volume and installs
+reads `/svc/launcher`. `tests/native/Apps.swift`, in `bin/launch-test`, puts `bin/launch-app` on the volume and installs
 it, starts it with arguments, restarts it across fs's restart and checks
 what is refused; boot-persist installs one in a cpu session and finds it
 after a power-off.

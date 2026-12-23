@@ -58,6 +58,8 @@ func theClock() {
     theClock()
     // Its first use of the volume, which waits while that is locked.
     if (try? ns.open("/data/apps/va")) == nil {
+      // Programs are pushed to a cpu image alone (etc/launcher/push): here the launcher made no place for them.
+      check((try? ns.open("/data/bin")) == nil, "no /dev/bin to push to in an image that takes none")
       volumeApps(ns)
       print("swift: launch passed")
     } else {

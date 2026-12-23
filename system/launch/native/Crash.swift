@@ -305,8 +305,9 @@ extension Launcher {
                     // it so: no verdict is given, not even where the reset is refused.
                     backing.crashes.written(by: Clock.monotonic() + Self.recordPatience)
                     // Its other threads may still be able to quiet the devices, unless the one that waits holds what they need.
-                    let quieted = s.map { quiets($0, patience: Self.shutdownPatience) } ?? false
-                    resetMachine("\(name) can't go on", quieted: quieted)
+                    var said = Devices.mayRunOn
+                    if let d = s?.manifest.shutdown { said = Devices(tell(name, d.file, d.text, last: shutdownPatience.said)) }
+                    resetMachine("\(name) can't go on", devices: said)
                     continue
                 }
                 m.count = 1; m.handleCount = 0; m[0] = program == nil ? 0x46 : 0xfa17_0000_0000_0000 | m[2]

@@ -402,13 +402,30 @@ private func waitsAsRunning(_ l: Launcher) -> Bool {
   for _ in 0..<2 {
     var said = ""
     do throws(LaunchError) { try l.powerDown("reboot") } catch { said = error.description }
-    #expect(said == "devmgr hasn't quieted the devices: one may run on in the next system's memory; turn the power off")
+    #expect(said == "devmgr hasn't quieted the devices: a GPU may run on in the next system's memory; turn the power off")
   }
   // The command itself was tried: the tree of this one has no such file.
   var said = ""
   do throws(LaunchError) { try l.powerDown("poweroff") } catch { said = error.description }
   #expect(said == "devmgr refused poweroff")
   #expect(l.backing.resets.withLock { $0.isEmpty })
+}
+
+/// A device that a reset stops holds up no restart: the file that the line was
+/// refused by says so of each, and anything else counts as one that may run on.
+@Test func aRestartGoesOnOverADeviceThatAResetStops() throws {
+  for (says, refused) in [("disk reset", false), ("gpu power", true)] {
+    let l = try launcher()
+    defer { l.stop() }
+    l.allow(resource: .mmio, try Counter.create())
+    try l.start([(path: "devmgr.m", text: "service devmgr\nprogram unquiet\narg \(says)\nresource mmio\nexport\nshutdown ctl quiesce\n")])
+    var said = ""
+    do throws(LaunchError) { try l.powerDown("reboot") } catch { said = error.description }
+    #expect(said == (refused ? "devmgr hasn't quieted the devices: a GPU may run on in the next system's memory; turn the power off" : "devmgr refused reboot"))
+  }
+  #expect(Launcher.Devices(.taken) == .quiet)
+  #expect(Launcher.Devices(.not("a reset\nb reset\n")) == .resetStops)
+  for says in ["", "a reset\nb power\n", " reset\n", "reset\n", "areset\n"] { #expect(Launcher.Devices(.not(says)) == .mayRunOn, "\(says)") }
 }
 
 @Test func theOneThatHoldsTheHardwareEndsByItself() throws {

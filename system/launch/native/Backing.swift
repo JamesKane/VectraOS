@@ -528,10 +528,10 @@ extension Launcher {
 
   /// Restarts the machine now, telling nobody: firmware's reset, which stops
   /// the devices too. Returns only if that is refused, or there is no Trap for it.
-  /// `quieted`: the one that holds the hardware has said that its devices are quiet.
-  func resetMachine(_ why: String, quieted: Bool = false) {
+  /// `devices`: what the one that holds the hardware has said of them.
+  func resetMachine(_ why: String, devices: Devices = .mayRunOn) {
     note(why + ": resetting the machine, which stops its devices")
-    if !quieted { note("a GPU's firmware may still be running after the reset: turn the power off before the next system starts") }
+    if devices == .mayRunOn { note("a GPU's firmware may still be running after the reset: turn the power off before the next system starts") }
     guard let trapped = try? backing.trap(Traps.reset) else { return note("no trap to reset it with") }
     let r = sys(Call.lease, 13, trapped, 1)
     note("firmware refused the reset (status \(r.status))")

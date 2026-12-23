@@ -57,19 +57,19 @@ A driver's device takes a name by its driver's record, numbered from 0 in the or
 
 ## Shutting down
 
-Writing `quiesce` to `ctl` stops every device, and answers when that is done; devmgr binds no more:
+Writing `quiesce` to `ctl` stops every device, and answers when that is done; devmgr binds no more. The write fails, then and each time it is asked again, if a device may still be writing memory:
 
 - Every driver is told to stop its device, all at once, and they have two seconds together. A driver runs the steps it has added for that (pci(3)), answers and exits, without an answer if a step says that the device didn't stop; one that hasn't answered by then is named (`<service> didn't stop its device in time: passed over`). Then each is ended, whether it answered or not.
 - The bus mastering of every PCI function but a bridge's goes off, and what each still has pending is waited for, half a second for all of them. None is reset.
 - Each platform device devmgr has turned on (`power`) and that has resets is reset, as when its driver dies.
-- A platform device that runs a program of its own with an MMU of its own (`own-mmu`, driver(6)), as a GPU, needn't stop at the machine's reset. Where its driver didn't say that it stopped, or had ended before, its power is cut instead (`<service> didn't say that its device stopped: its power is off`).
-  If that fails too, devmgr says `<service>: its device may still be running: it was neither stopped nor turned off`, and `quiesce` fails, then and whenever it is written again.
+- A platform device that runs a program of its own with an MMU of its own (`own-mmu`, driver(6)), as a GPU, needn't stop at a reset. Where its driver didn't say that it stopped, or had ended before, its power is cut instead of its reset (`<service> didn't say that its device stopped: its power is off`).
 - The drivers those resets go through, the SCMI agent's and the clock and reset controllers', are told, waited for half a second and ended last.
+- A platform device with DMA that neither a reset nor the loss of its power stopped, and whose driver didn't answer that it had, or whose last driver failed and left memory still kept, is named: `<service>: <why>, so its device may still be writing: no other kernel can start in this one's place`, or, of one with `own-mmu`, `...: a reset needn't stop it: turn the power off before another system starts`. Why is `its driver didn't answer in time`, `its driver ended without saying that it stopped` or `an earlier driver of it failed`. It is for these that the write fails. Reading `ctl` then gives a line for each, `<service> reset` or `<service> power`: what stops it for sure. `arg --may-run-on=<service>` in devmgr's manifest, for a test, excepts one.
 
 The launcher writes it before it stops the services to reboot, to power off, at a critical temperature too (power(8)), or to start another kernel (its manifest's `shutdown`).
 The traps those need of the firmware are the launcher's own, made before it gave the root lease away, so they need nothing of devmgr.
-At a reboot and a power off devmgr is not ended after `quiesce`: the devices keep their memory until the machine is down.
-`reboot` and `warmboot` are refused where `quiesce` failed or wasn't answered (reboot(8)), since a device might still write to the memory of the next system; `poweroff` goes on.
+At a reboot and a power off devmgr is not ended after `quiesce`, whether that was done in time or not: the devices keep their memory until the machine is down.
+Where the write failed, `warmboot` is refused, since a device might still write to the memory of the next kernel; `reboot` is refused only where a device's line says `power`, or devmgr doesn't answer, since the machine's reset stops the others; and `poweroff` goes on (reboot(8)).
 
 ## When devmgr fails
 
@@ -137,5 +137,6 @@ A device that can't be reset, a virtio one or a platform device whose reset the 
 A devicetree is not read, so a machine's devices that only one describes are not found.
 No IOMMU is used: a device with DMA can reach all of memory.
 Where devmgr fails the whole machine is reset: it is not restarted, and its drivers can't outlive it.
-A platform device whose driver didn't stop it in time, and which has neither a reset nor `own-mmu`, may still be writing when `quiesce` answers; it is named in the log, and neither a `reboot` nor a `warmboot` is refused for it.
+A platform device that can't be reset, and whose driver failed before it had given the device any memory, counts as one that may be writing, so `warmboot` is refused for it too.
+A driver that has added no steps to stop its device answers that it is stopped all the same, and is believed.
 A driver that has not answered in 10 seconds has no name in `dev/` until it does, and a service that has already looked for it may have given up.

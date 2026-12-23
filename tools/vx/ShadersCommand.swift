@@ -39,7 +39,7 @@ let shaderHeaders = [
 func shadersCommand(_ args: [String]) -> Bool {
   let check = args.contains("--check")
   var ok = true
-  let scratch = "/tmp/vx-shaders-\(getpid())"
+  let scratch = temporaryPath("vx-shaders")
   makeDirectory(scratch)
   defer { removeTree(scratch) }
   for source in shaderSources() {

@@ -12,7 +12,26 @@ if(CROI_ARCH STREQUAL "arm64")
   list(APPEND ATHANOR_PLATFORM_ENTRIES etc/drivers=${_platform_index} bin/mmio-rng=${_programs}/mmio-rng
        lib/firmware/test/mmio-rng.bin=${_manifests}/mmio-rng.bin bin/platformtest=${_programs}/platformtest
        etc/manifests/platformtest.manifest=${_manifests}/platformtest)
+  # The passedover variant: the same with every image's devmgr manifest and one step, a driver that never stops its device and then a restart; and
+  # passedoverown, whose record says that the device runs a program of its own (`own-mmu`), which a reset needn't stop. It has no power to cut.
+  set(_own_index ${CMAKE_BINARY_DIR}/athanor-drivers-passedoverown)
+  add_custom_command(OUTPUT ${_own_index}
+    COMMAND ${CMAKE_COMMAND} -E cat ${_platform_index} ${_manifests}/mmio-rng-own > ${_own_index}
+    DEPENDS ${_platform_index} ${_manifests}/mmio-rng-own)
+  set(ATHANOR_PASSEDOVER_ENTRIES ${ATHANOR_PLATFORM_ENTRIES})
+  set(ATHANOR_PASSEDOVEROWN_ENTRIES ${ATHANOR_PLATFORM_ENTRIES})
+  list(TRANSFORM ATHANOR_PASSEDOVEROWN_ENTRIES REPLACE "^etc/drivers=.*" "etc/drivers=${_own_index}")
+  foreach(_step reboot warm)
+    file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/athanor-passedover-${_step}-cmdline CONTENT "${ATHANOR_CMDLINE} platformtest.step=${_step}\n")
+  endforeach()
+  set(ATHANOR_PASSEDOVER_CMDLINE ${CMAKE_BINARY_DIR}/athanor-passedover-reboot-cmdline)
+  set(ATHANOR_PASSEDOVEROWN_CMDLINE ${CMAKE_BINARY_DIR}/athanor-passedover-warm-cmdline)
+  list(TRANSFORM ATHANOR_PLATFORM_ENTRIES REPLACE "^etc/manifests/devmgr[.]manifest=.*" "etc/manifests/devmgr.manifest=${_manifests}/devmgr-platform")
   athanor_variant(platform ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_PLATFORM_ENTRIES}" ${_platform_index} ${_programs}/mmio-rng ${_programs}/platformtest
+                  ${_manifests}/platformtest ${_manifests}/mmio-rng.bin ${_manifests}/devmgr-platform)
+  athanor_variant(passedover ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_PASSEDOVER_ENTRIES}" ${_platform_index} ${_programs}/mmio-rng ${_programs}/platformtest
+                  ${_manifests}/platformtest ${_manifests}/mmio-rng.bin)
+  athanor_variant(passedoverown ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_PASSEDOVEROWN_ENTRIES}" ${_own_index} ${_programs}/mmio-rng ${_programs}/platformtest
                   ${_manifests}/platformtest ${_manifests}/mmio-rng.bin)
   if(ATHANOR_QEMU)
     add_test(NAME athanor-uefi-boot-platform
@@ -23,24 +42,9 @@ if(CROI_ARCH STREQUAL "arm64")
                      "^W> devmgr: mmio-rng-acpi-_SB_.VR00 didn't stop its device in time: passed over$" "^devmgr: quiesced$"
                      "^athanor: launcher: platformtest ended with 0$"
                      "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
+    add_test(NAME athanor-uefi-boot-passedover
+             COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-passedover.sh ${ATHANOR_PASSEDOVER_ESP} ${ATHANOR_PASSEDOVEROWN_ESP} ${CROI_EDK2_DIR} 4)
+    set_tests_properties(athanor-uefi-boot-passedover PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=60;ATHANOR_MMIO_RNG=1")
     set_tests_properties(athanor-uefi-boot-platform PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=60;ATHANOR_MMIO_RNG=1")
-  endif()
-  # The same with a record that says the device runs a program of its own (`own-mmu`): its host never answers and it has no power to cut, so
-  # devmgr doesn't say that the devices are quiet, and the launcher says what may run on.
-  set(_own_index ${CMAKE_BINARY_DIR}/athanor-drivers-platformown)
-  add_custom_command(OUTPUT ${_own_index}
-    COMMAND ${CMAKE_COMMAND} -E cat ${_platform_index} ${_manifests}/mmio-rng-own > ${_own_index}
-    DEPENDS ${_platform_index} ${_manifests}/mmio-rng-own)
-  set(_own_entries ${ATHANOR_PLATFORM_ENTRIES})
-  list(FILTER _own_entries EXCLUDE REGEX "^etc/drivers=")
-  athanor_variant(platformown ${ATHANOR_KERNEL_IMAGE} "${_own_entries};etc/drivers=${_own_index}" ${_own_index} ${_programs}/mmio-rng ${_programs}/platformtest
-                  ${_manifests}/platformtest ${_manifests}/mmio-rng.bin)
-  if(ATHANOR_QEMU)
-    add_test(NAME athanor-uefi-boot-platformown
-             COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_PLATFORMOWN_ESP} ${CROI_EDK2_DIR} 4
-                     "^swift: platform passed$" "^E> devmgr: mmio-rng-acpi-_SB_.VR00: its device may still be running: it was neither stopped nor turned off$"
-                     "^athanor: launcher: devmgr didn't take its shutdown line: resetting the machine, which stops its devices$"
-                     "^athanor: launcher: a GPU's firmware may still be running after the reset: turn the power off before the next system starts$")
-    set_tests_properties(athanor-uefi-boot-platformown PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=60;ATHANOR_MMIO_RNG=1;ATHANOR_EXPECT_EXIT=1")
   endif()
 endif()

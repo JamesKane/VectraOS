@@ -66,8 +66,19 @@ import Sys
         regs = try resources.map(bar: 0)
       }
       if noncoherent { lines.append("DMA not cache coherent: its memory uncached") }
+      // Before the machine goes, or its device's power: no more transfers, so no more DMA. From before the controller is touched, which
+      // firmware may have left running. One that doesn't halt is not said to have.
+      let halt = Halt(try resources.map(bar: 0))
+      HostShutdown.shared.addStop("the controller halted") {
+        guard halt.stop() else {
+          Log.warning("xhci: told to stop: the controller runs on")
+          return false
+        }
+        print("xhci: told to stop: the controller is halted")
+        return true
+      }
       let hc = try Controller(regs, memory: PinnedMemory(bti: bti, coherent: !noncoherent),
-                              interrupt: try InterruptPort(interrupt), message: message)
+                              interrupt: try InterruptPort(interrupt), message: message, halt: halt)
       lines.append(hc.description)
       lines.append("legacy handoff: \(hc.handoff)")
 
@@ -86,9 +97,6 @@ import Sys
       let slot = StickSlot(unit)
       sticks = slot
       hc.poll = pollSetting
-      // Before the machine goes, or its device's power: no more transfers, so no more DMA.
-      let halt = Halt(try resources.map(bar: 0), op: hc.op)
-      HostShutdown.shared.add("the controller halted") { halt.stop() }
       let bus = Bus(XHCIHost(hc), counts: counts, kbin: kbin, mousein: mousein, sink: slot)
       _ = try Thread.spawn { bus.run() }.release()
     } catch {

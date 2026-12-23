@@ -9,7 +9,8 @@ import Sys
 /// they are touched. It runs in two boots of one disk: the first makes the
 /// files and reads them while fs has their pages, the second reads them cold,
 /// so that each page comes by this program's own fault. And its queries: an
-/// index made in the first boot is there in the second.
+/// index made in the first boot is there in the second. fs's own word on it
+/// (its `status`) says when it has committed, and what it keeps in memory.
 enum FsSuite {
     static let size = 3 << 20
     static let small = 1 << 20
@@ -22,11 +23,14 @@ enum FsSuite {
             var dir = made
             cold(&dir)
             cut(&dir)
+            letGo(ns, &dir)
+            removed(&dir)
             kept(&data)
             print("swift: files cold passed")
         } else {
             guard var dir = try? data.makeDirectory("fstest") else { return check(false, "a directory is made") }
             warm(&dir)
+            committed(ns, &data)
             queries(&data)
             print("swift: files warm passed")
         }
@@ -72,6 +76,10 @@ enum FsSuite {
         for i in 8190..<8193 { back.append(byte(i, 1)) }
         check((try? big.write(back, at: 8190)) != nil, "the bytes written back")
         check((try? big.sync()) != nil && (try? other.sync()) != nil, "both are synced")
+        // For the second boot, which removes it before it has read any of it.
+        guard var unread = try? dir.makeFile("unread") else { return check(false, "another file is made") }
+        check((try? unread.write(pattern(300_000, 4))) != nil && (try? unread.sync()) != nil, "it is written and synced")
+        _ = consume unread
 
         // Removed while it is mapped: the mapping says so, and its pages stay.
         guard var gone = try? dir.makeFile("gone") else { return check(false, "a third file is made") }
@@ -86,6 +94,25 @@ enum FsSuite {
         _ = consume big
         _ = consume other
         _ = consume gone
+    }
+
+    /// The number after `word` on the line of fs's status that starts with it.
+    static func says(_ ns: Namespace, _ word: String) -> Int {
+        for line in (ns.readText("/svc/fs/status") ?? "").utf8.split(separator: 0x0A) {
+            let words = line.split(separator: 0x20)
+            if words.count > 1, words[0].elementsEqual(word.utf8) { return Int(String(decoding: Array(words[1]), as: UTF8.self)) ?? -1 }
+        }
+        return -1
+    }
+
+    /// What is written is on the disk without being asked for: fs commits by itself. (The run's limit bounds the wait.)
+    static func committed(_ ns: Namespace, _ data: inout FsIPC.DirectoryClient) {
+        check((try? data.sync()) != nil, "all so far is synced")
+        let before = says(ns, "commits")
+        guard var file = try? data.makeFile("left"), (try? file.write(pattern(5000, 5))) != nil else { return check(false, "a file is written and left") }
+        check(before >= 0, "status counts the commits")
+        while says(ns, "commits") <= before { sleep(until: Clock.monotonic() + 50_000_000) }
+        _ = consume file
     }
 
     static let year = "Test:Year"
@@ -173,5 +200,63 @@ enum FsSuite {
         check((try? file.write(pattern(4096, 2), at: 0)) != nil && (try? file.sync()) != nil, "it is written and synced")
         check(holds(map.read(offset: 0, count: 4096), at: 0, count: 4096, 2), "and read")
         _ = consume file
+    }
+
+    /// Removed while it is mapped and before any of it was read: its
+    /// pages still come from the disk as they are touched,
+    /// for as long as the file is open.
+    static func removed(_ dir: inout FsIPC.DirectoryClient) {
+        guard var file = try? dir.file("unread"), let map = try? file.map(), let mapping = try? Mapping(map.data, length: 300_000, writable: false),
+            let again = try? dir.walk(to: "unread")
+        else { return check(false, "a third file is mapped cold") }
+        var node = NodeIPC.NodeClient(channel: again)
+        check((try? node.remove()) != nil, "it is removed")
+        check((try? dir.file("unread")) == nil, "its name is gone")
+        var whole = true
+        for i in 0..<300_000 where mapping.load(UInt8.self, at: i) != byte(i, 4) { whole = false; break }
+        check(whole, "a removed file's mapping still reads, from the disk")
+        _ = consume node
+        _ = consume file
+    }
+
+    /// The kernel takes no page of a mapped file back, so what fs lets go,
+    /// once its files hold more than their share of the machine's memory, is
+    /// whole files that nobody maps, the least used first. `big` was mapped
+    /// and read, and is not mapped now: files of holes are mapped and read
+    /// until fs keeps fewer files, and it is read again from the disk.
+    static func letGo(_ ns: Namespace, _ dir: inout FsIPC.DirectoryClient) {
+        let hole = 64 << 20
+        var fillers: [Filler] = []
+        var gone = false
+        // (check-files.sh gives the machine 4 GiB, whose share is 512 MiB: eight of them.)
+        while !gone, fillers.count < 12 {
+            let before = says(ns, "files")
+            guard var file = try? dir.makeFile("hole\(fillers.count)"), (try? file.resize(UInt64(hole))) != nil, let map = try? file.mapped() else {
+                return check(false, "a file of holes is mapped")
+            }
+            // A page in each sixteen: fs brings no fewer at once.
+            var at = 0
+            while at < hole {
+                check(map.read(offset: UInt64(at), count: 1) == [0], "a hole reads as zeros")
+                at += 16 * 4096
+            }
+            // fs looks at what it holds as it writes. This file is one more; any fewer, and others went.
+            check((try? file.write([1], at: 0)) != nil, "and is written")
+            fillers.append(Filler(file, map))
+            check((try? dir.sync()) != nil, "and synced")
+            gone = says(ns, "files") <= before
+        }
+        check(gone, "files not in use are let go")
+        guard var big = try? dir.file("big"), let map = try? big.mapped() else { return check(false, "a file let go is mapped again") }
+        check(holds(map.read(offset: 0, count: size), at: 0, count: size, 1), "and read again, whole")
+        _ = consume big
+        _ = consume fillers
+    }
+
+    /// A file held open and mapped. (An array holds no ~Copyable value.)
+    final class Filler {
+        let file: FsIPC.FileClient
+        let map: MappedData
+        init(_ file: consuming FsIPC.FileClient, _ map: MappedData) { self.file = file; self.map = map }
     }
 }

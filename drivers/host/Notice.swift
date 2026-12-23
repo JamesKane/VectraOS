@@ -25,8 +25,9 @@ public enum HostNotice {
       guard (try? Signal.wait(bell, mask: 1)) != nil else { return }  // devmgr has ended
       HostShutdown.shared.run()
       // Unrung, its end tells devmgr that the device wasn't stopped.
-      if !HostShutdown.shared.failed { try? Doorbell.ring(done) }
-      Process.exit(code: 0)
+      let failed = HostShutdown.shared.failed
+      if !failed { try? Doorbell.ring(done) }
+      Process.exit(code: failed ? 1 : 0)
     }.release()
   }
 }

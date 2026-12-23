@@ -1322,10 +1322,11 @@ the board.
   after a `mali: stopped`, or the power cut.
 - **If the GPU's firmware can't be halted,** devmgr cuts the GPU's power
   (`its power is off`); if that fails too, a restart is refused: `reboot
-  failed: devmgr hasn't quieted the devices: ...; turn the power off`. The
-  screen can't say it, since the display's driver has ended by then: it stays
-  as it was, or black. A Restart that hasn't restarted in a minute is this:
-  turn the power off. Shut down goes on in any case.
+  failed: devmgr hasn't quieted the devices: a GPU may run on ...; turn the
+  power off`. The screen can't say it, since the display's driver has ended by
+  then: it stays as it was, or black. A Restart that hasn't restarted in two
+  minutes is this (fs and devmgr each have one to answer): turn the power
+  off. Shut down goes on in any case.
 - **After a restart nobody asked for, cut the power once** before FreeBSD
   starts. A panic, the watchdog (it stays armed) and devmgr's own end reset
   the board with nobody left to halt the GPU's firmware. The launcher says

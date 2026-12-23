@@ -2,4 +2,5 @@
 service platformtest
 program platformtest
 mount /devmgr devmgr
+machine
 until

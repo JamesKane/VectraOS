@@ -177,14 +177,14 @@ final class HostBroker: DeviceBroker, @unchecked Sendable {
       let g = try bus.grant(functions: [d.function], route: { self.route($0) }, dmaBits: d.dmaBits, to: domain.raw, into: &block)
       last += 1
       given.append((last, service, g))
-      notices.add(last, service, to: domain.raw, into: &block)
+      notices.add(last, service, stream: g.stream != 0, to: domain.raw, into: &block)
       return DeviceGranted(id: last)
     }
     for p in platform where same(p.service, service) {
       let g = try bus.grant(platform: Self.described(p.device), lines: Self.lines(p.device), reach: Self.stream(p.driver), to: domain.raw, into: &block)
       last += 1
       given.append((last, service, g))
-      notices.add(last, service, to: domain.raw, into: &block)
+      notices.add(last, service, stream: g.stream != 0, to: domain.raw, into: &block)
       return DeviceGranted(id: last)
     }
     return nil
@@ -420,9 +420,10 @@ func fail(_ why: String) -> Never {
     // `quiesce`, the launcher's before it stops the services, restarts the
     // machine or turns it off, or starts another kernel: every host told and
     // ended, its device quiet, and no function left that masters the bus.
-    // What came of it is the answer to every later one too: whether no device is left that a reset may not stop.
-    let quiesced = Locked(false), quiet = Locked(false)
-    let stopper = Stopper(launcher: launcher, notices: broker.notices, bus: bus, power: power)
+    let quiesced = Locked(false)
+    let stopper = Stopper(launcher: launcher, notices: broker.notices, kept: { service in broker.kept.withLock { $0.count(service) } }, bus: bus, power: power)
+    // The devices that may still write once that is done, for as long as devmgr runs: whoever asks again hears of them again.
+    let writing = Locked<[StillWriting]>([])
     let quiesce: @Sendable () -> Void = {
       broker.notices.stopping.withLock { $0 = true }
       var hosts: [String] = [], platform: [String] = [], own: [String] = []
@@ -430,18 +431,26 @@ func fail(_ why: String) -> Never {
         guard let s = e.service else { continue }
         hosts.append(s)
         if e.function == nil { platform.append(s) }
-        if e.function == nil, e.driver?.ownMMU ?? false, launcher.state(of: s) != nil { own.append(s) }
+        if e.function == nil, e.driver?.ownMMU ?? false { own.append(s) }
       }
       var providers = power.providers()
       for e in found { if let s = e.service, let d = e.driver, same(d.deviceClass, "power") { providers.append(s) } }
-      let came = Quiesce.run(stopper, hosts: hosts, platform: platform, own: own, providers: providers, now: { Clock.monotonic() })
-      for s in came.late { Log.warning("devmgr: \(s) didn't stop its device in time: passed over") }
+      let done = Quiesce.run(stopper, hosts: hosts, platform: platform, own: own, providers: providers, now: { Clock.monotonic() })
+      for s in done.late { Log.warning("devmgr: \(s) didn't stop its device in time: passed over") }
       launcher.stop()
-      for s in came.running { Log.error("devmgr: \(s): its device may still be running: it was neither stopped nor turned off") }
-      quiet.withLock { $0 = came.running.isEmpty }
-      if came.running.isEmpty { print("devmgr: quiesced") }
+      for w in done.writing where !mayRunOn(w.service) {
+        Log.warning("devmgr: " + w.text)
+        writing.withLock { $0.append(w) }
+      }
+      print("devmgr: quiesced")
     }
-    tree.text("ctl", read: { "" }, write: { (text: String) throws(NodeError) in
+    // Read, it says which devices may still be writing, and what stops each.
+    let still: @Sendable () -> String = {
+      var out = ""
+      for w in writing.withLock({ $0 }) { out += w.line }
+      return out
+    }
+    tree.text("ctl", read: still, write: { (text: String) throws(NodeError) in
       for line in Directives.lines(text) where !line.isEmpty {
         if let command = PowerCommand.parse(line) {
           guard !quiesced.withLock({ $0 }) else { throw .denied }
@@ -450,8 +459,9 @@ func fail(_ why: String) -> Never {
         }
         if Ending.take(line) { continue }
         guard same(line, "quiesce") else { throw .invalid }
+        // The tree has one thread, so one who asks meanwhile waits for how it went.
         if !quiesced.withLock({ let was = $0; $0 = true; return was }) { quiesce() }
-        guard quiet.withLock({ $0 }) else { throw .io }
+        guard writing.withLock({ $0.isEmpty }) else { throw .io }
       }
     })
 
@@ -592,6 +602,13 @@ func fail(_ why: String) -> Never {
         settle(a.id, serves: nil)
       }
     }
+  }
+
+  /// Whether devmgr's manifest says (`arg --may-run-on=<service>`) that it is no
+  /// failure to leave `service`'s device running: for a test of just that.
+  static func mayRunOn(_ service: String) -> Bool {
+    for a in Startup.current.args where same(a, "--may-run-on=" + service) { return true }
+    return false
   }
 
   /// The entry whose host provides what a link names by `path`: the one there,

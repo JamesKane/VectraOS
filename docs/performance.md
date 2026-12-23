@@ -59,8 +59,48 @@ against croi.
 | uncontended futex | 0 syscalls |
 | IRQ → driver thread | < 5 µs |
 | real-time wake error, p99 | < 100 µs |
-| On arm64, until these are met, m2 enforces the Orange Pi 6 Plus's figures as it ships plus ~15%, with the budgets above as targets (the owner, 2026-12-10): null syscall 155 ns, `channel_call` 2.45 µs, port wake 3.3 µs, counter wake 2.95 µs, `ring.round_trip` 410 ns | |
+| On arm64, until these are met, the limits are the Orange Pi 6 Plus's figures as it shipped with Croi plus ~15%, with the budgets above as targets (the owner, 2026-12-10): null syscall 155 ns, `channel_call` 2.45 µs, port wake 3.3 µs, counter wake 2.95 µs, `ring.round_trip` 410 ns | |
 | ring throughput, 64-byte slots, cross-core, each side letting go every 64 slots (`ring.per_1000_slots`, D159) *(new)* | ≥ 100 M slots/s |
+
+**No running check judges these on Athanor yet.** On Croi `bin/m2` measured them, and the spawn → main and idle wakeups below; it is in the
+history (`user/m2` at defc95fb). callbench(8) prints what Athanor's calls cost, under names of its own and without limits. The speed pass
+brings the rest back. How m2 measured each, for figures that compare:
+
+| Budget | How | Limit it held | On Athanor |
+|---|---|---|---|
+| `syscall.null` | the null call itself | 100 ns; arm64 155 | callbench's `call.addr_wake` is a real call, not the null one |
+| `ipc.channel_call` | a server on one port, its channel bound once and read until it blocks; client and server on one core, deadline donation | 1,600 ns, target 1,000; arm64 2,450 | callbench's `ipc.round_trip.same_core` |
+| `port.wake_median`, `port.wake_p99` | from `counter_add`'s entry on one CPU to `port_wait`'s exit on another, by the trace, bound once a round | median 2,000 ns; arm64 3,300 | callbench's `signal.round_trip.other_core` is two wakes, there and back |
+| `counter.wake_median`, `counter.wake_p99` | the same, with a ring's doorbell binding (every change, persistent) | median 2,000 ns; arm64 2,950 | nothing |
+| `timer.wake_error_p99` | a deadline thread sleeping to absolute deadlines: how late it runs by the clock they come from, not by trace times | 100,000 ns | nothing |
+| `ring.per_1000_slots` | 4 million slots of 64 bytes through a ring of 256, two CPUs, 64 slots at most between publishes and between releases, 50 µs of spinning before a side sleeps; every slot's first and last word checked | 10,000 ns | nothing: ringtest judges the ring, not its time |
+| `ring.round_trip` | the mean of 100,000, after 1,000 left out: one slot there and one back through two rings of 64, both sides spinning | 300 ns; arm64 410, target 300 | nothing |
+| `ring.kicks` | the doorbells either side rang in the ring runs | 0 on hardware, by history under a hypervisor | nothing |
+| `process.spawn_to_main` | userboot's clock before it made the process (`croi.spawn_ns=`) to main's first line | 200,000 ns | nothing |
+| `idle.wakeups` | every CPU's interrupts and IPIs while m2 slept 500 ms, less the one that woke it, once the log was drained and its buffers were faulted in; the quietest of three windows | 0, enforced on every boot | nothing |
+
+It ran each on the two CPUs of most capacity but CPU 0: on the Sky1, CPU 2 is a small core, where a wake and a slot took twice as long.
+
+### Files, memory and ciphers
+
+**No running check judges these on Athanor yet either.** Croi's launch-test measured them (`system/launch/tests/native/Main.swift` at 9b43285f), the
+files' on fs(4)'s volume at `/data`. On the board, D131's came from a session of its cpu image (`launch-test page-cache`), and the desktop's memory
+from an image of its own (desktop-memory(8)).
+
+| Budget | How | Limit it held | On Athanor |
+|---|---|---|---|
+| `services.rss` | the launcher's `memory`: the private and scaled bytes of every service but the test, after its checks had used them | 33,554,432 bytes | the kernel doesn't count what a domain holds, so launcher(4) has no `memory` |
+| `desktop.rss` | the same, 45 s after the kernel's entry with nobody at the desk; the window server, Tracker and Deskbar must each hold some | 268,435,456 bytes | the same |
+| `node.file_copy` | 64 MiB between two files in memory of a tree of its own, through NodeFile at its preferred size, on rings, `finish` included | 256,000,000 ns, target 64,000,000 | nothing |
+| `crypto.aes_xts_4k` | the median of 1,000 blocks of 4 KiB, AES-256-XTS | 10,000 ns with the CPU's instructions, none without | nothing |
+| `fs.read_4k` | the median of 2,000 reads through FileCache of a file that is mapped and in memory | 5,000 ns | nothing |
+| `fs.refault_4k` (D131) | the median of 200: a page evicted, then copied from the mapping | 100,000 ns | the kernel takes no page of a mapped file back: a first touch is the nearest, of a file fs let go or has not read |
+| `fs.seq_read_64m` (D131) | 64 MiB written, synced and evicted, then read through Node on its ring | none | nothing |
+| `fs.live_update` | the median of 20: from an attribute being set to its live query's event | 1,000,000 ns | nothing |
+| `fs.fsync_p99` | the p99 of 100: one byte written, then the file synced | none | nothing |
+| `fs.commit_64_p99` | the p99 of 20: 64 files of 512 bytes written, then the directory synced | 20,000,000 ns | nothing |
+| `fs.readers_4_x100` | four threads' 100,000 reads of 4 KiB each from a mapped file against one thread's, times 100 | 151 | nothing |
+| `fs.list_100k` | a directory of 100,000 entries listed whole a second time, on hardware and under KVM only | 100,000,000 ns | nothing |
 
 ### Boot and processes (V0–V2)
 

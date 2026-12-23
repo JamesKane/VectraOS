@@ -89,5 +89,6 @@ There is no bulk ring (`attach` fails with `unsupported`, and clients move bytes
 Case is folded for ASCII only, so `É` and `é` are two names; short names' bytes above 0x7F read as Latin-1, whatever code page wrote them.
 A file name can't be moved to another directory, only renamed in its own.
 A volume mounted dirty keeps its lost clusters (it never repairs them), and counts its free space on the first `status`, which on a big volume takes a while.
+A reboot or a power off doesn't wait for a batch in progress: it can be cut as a power cut would cut it.
 A volume is not unmounted: sessions end with the service, and a stick pulled while it is mounted fails every operation with `i/o error`.
 There are no attributes (hidden, system, read-only) to set, and none are listed; an entry's are kept as other systems made them.

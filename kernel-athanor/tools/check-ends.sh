@@ -33,8 +33,8 @@ ours() {
   "$vx" fsck "$work/volume.img" </dev/null >"$work/fsck.log" 2>&1 || { cat "$work/fsck.log"; fail "$1: vx fsck"; }
 }
 quiet="devmgr: quiesced"; busy="^sdtest: two disks are being written$"; resets=": resetting the machine, which stops its devices$"
-# An ordered reboot: devmgr has quieted the devices, or, on a host so busy that its time was up first, is waited for longer. Never ended.
-orderly="^(athanor: launcher: reboot: devmgr didn't take its shutdown line|devmgr: quiesced)$"
+# An ordered reboot: devmgr has quieted the devices. Never ended.
+orderly="^devmgr: quiesced$"
 # After a reset nothing was quieted before, the person is told what may still run.
 told="^athanor: launcher: a GPU's firmware may still be running after the reset: turn the power off before the next system starts$"
 
