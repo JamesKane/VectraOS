@@ -168,6 +168,28 @@ func aDefinedDynamicSymbolIsFound() throws {
   #expect(try !definesDynamicSymbol(uses, symbol))
 }
 
+/// A program with one PT_NOTE of `notes`, at 128.
+private func program(notes: [UInt8]) -> [UInt8] {
+  var elf = [UInt8](repeating: 0, count: 128)
+  elf.put32(0x20, 64)
+  elf.put16(0x36, 56)
+  elf.put16(0x38, 1)
+  elf.put32(64, 4)
+  elf.put32(64 + 8, 128)
+  elf.put32(64 + 32, UInt32(notes.count))
+  return elf + notes
+}
+
+@Test func theStampIsTheNoteOfItsOwnerAndType() throws {
+  func note(_ type: UInt8, _ owner: String) -> [UInt8] { [8, 0, 0, 0, 8, 0, 0, 0, type, 1, 0, 0] + Array(owner.utf8) + [1, 2, 3, 4, 5, 6, 7, 8] }
+  let libraries = libraryNotes([(Array("liba.so".utf8), [1, 2, 3])])
+  #expect(try interfaceStamp(program(notes: libraries + note(1, "athanor\0"))) == 0x0807_0605_0403_0201)
+  #expect(try interfaceStamp(program(notes: libraries)) == nil)
+  #expect(try interfaceStamp(program(notes: note(0, "athanor\0"))) == nil)
+  #expect(try interfaceStamp(program(notes: note(1, "someone\0"))) == nil)
+  #expect(throws: FormatError.self) { try interfaceStamp(program(notes: Array(note(1, "athanor\0").dropLast(4)))) }
+}
+
 @Test func theNoteHoldsEachLibrarysBuildIDAndSoname() {
   let notes = libraryNotes([(Array("liba.so".utf8), [1, 2, 3]), (Array("libbb.so".utf8), [9])])
   // namesz 5, descsz 4 + 3 + 7, type 0x100, "croi\0" padded to 8.

@@ -378,3 +378,5 @@ if(NOT CROI_DEBUG)
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-release.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${ATHANOR_BOARD_ELF} ${ATHANOR_NM})
   set_tests_properties(boot-release PROPERTIES ENVIRONMENT "ATHANOR_BOOT_SECONDS=100" TIMEOUT 150)
 endif()
+
+include(${CMAKE_CURRENT_LIST_DIR}/stamp.cmake)

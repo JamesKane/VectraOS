@@ -55,6 +55,7 @@
 //   vx elf2efi IN.elf OUT.efi                 (ImageCommands.swift)
 //   vx mkbootfs OUT.img NAME=FILE...
 //   vx library-note OUT.c LIB.so...           a program's note of its libraries' builds (D124)
+//   vx abi-stamp GOLDEN PROGRAM...            that each program has the stamp of the kernel's interface
 //   vx disk FILE SIZE [NAME:SIZE|NAME:* ...]  a disk image with a GPT and Taisce volumes (vx-disk(1))
 //   vx fsck FILE [PARTITION]                  checks an image's Taisce volume
 //   vx fat IMAGE[@PARTITION] ls|cat|put|mkdir|rm|format  a FAT32 volume in an image (vx-fat(1))
@@ -86,6 +87,7 @@ switch command {
 case "elf2efi": exit(elf2efiCommand(args) ? 0 : 1)
 case "mkbootfs": exit(mkbootfsCommand(args) ? 0 : 1)
 case "library-note": exit(libraryNoteCommand(args) ? 0 : 1)
+case "abi-stamp": exit(abiStampCommand(args) ? 0 : 1)
 case "disk": exit(diskCommand(args) ? 0 : 1)
 case "fat": exit(fatCommand(args) ? 0 : 1)
 case "fsck": exit(fsckCommand(args) ? 0 : 1)

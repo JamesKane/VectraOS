@@ -49,7 +49,7 @@ Its commands are:
 | `theme` | check themes and the layers over them | vx-theme(1) |
 | `shaders` | compile the shaders to SPIR-V and the arrays made of them | vx-shaders(1) |
 | `ci` | everything above that checks, in order | vx-ci(1) |
-| `elf2efi`, `mkbootfs`, `library-note`, `cpu-keys`, `qemu-monitor`, `mathgen` | build steps | vx-steps(1) |
+| `elf2efi`, `mkbootfs`, `library-note`, `abi-stamp`, `cpu-keys`, `qemu-monitor`, `mathgen` | build steps | vx-steps(1) |
 
 An <arch> is `amd64`, `arm64` or `rv64`.
 Any other word is refused with the three names.

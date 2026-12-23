@@ -203,8 +203,8 @@ func updateCommand(_ args: [String]) -> Bool {
     print("update: \(host): the new system starts at the node's next boot")
   }
   if !volumeApps.isEmpty {
-    print("update: apps of the node's volume linked against its libraries (\(volumeApps.joined(separator: ", "))) are refused after the boot if the libraries changed: "
-      + "the launcher's status says `rebuild needed: libraries changed`, and `vx install` of a build made against the new system starts them again (vx-install(1))")
+    print("update: apps of the node's volume linked against its libraries (\(volumeApps.joined(separator: ", "))) are refused after the boot if the libraries or the kernel's interface changed: "
+      + "the launcher's status says `rebuild needed: built for another system`, and `vx install` of a build made against the new system starts them again (vx-install(1))")
   }
   guard reboot else { return true }
   _ = session(via, root: stage, "reboot")

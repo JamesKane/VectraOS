@@ -16,6 +16,7 @@ import CpuProtocol
 import CpuTerminal
 import HostSystem
 import AppInstall
+import ImageFormats
 import Noise
 import Synchronization
 
@@ -107,6 +108,16 @@ func installCommand(_ args: [String]) -> Bool {
   // stat(2): FoundationEssentials, vx's on Linux, has no fileExists(atPath:isDirectory:).
   guard stat(programPath, &st) == 0, UInt32(st.st_mode) & UInt32(S_IFMT) != UInt32(S_IFDIR) else {
     fail("install: \(programPath): not a file")
+  }
+  // Built for another kernel interface than this tree's, or for another system: the node would refuse to start it (linkmap(6)).
+  if let file = FileManager.default.contents(atPath: programPath).map({ Array($0) }), file.starts(with: [0x7F, 0x45, 0x4C, 0x46]) {
+    var expected: UInt64?
+    if let golden = FileManager.default.contents(atPath: "kernel-athanor/tests/abi-golden.txt") {
+      expected = interfaceStamp(golden: Array(golden))
+    }
+    guard let stamp = (try? interfaceStamp(file)) ?? nil, expected == nil || stamp == expected else {
+      fail("install: \(program) was built for another system or an older one: build it again and install it again")
+    }
   }
   var manifest: String?, icon: (name: String, path: String)?
   if let manifestPath {
@@ -210,7 +221,7 @@ func installCommand(_ args: [String]) -> Bool {
   let final = node.session("cat \(status)").flatMap { Install.status(of: app, in: $0) } ?? after
   print("install: \(app): \(final.line)")
   if Install.needsRebuild(final) {
-    complain("install: \(app): rebuild needed: the node's libraries changed since \(program) was linked; build it against this node's build and install it again (vx-install(1), launcher(8))")
+    complain("install: \(app): rebuild needed: \(program) was built for another system than the node's or an older one; build it against this node's build and install it again (vx-install(1), launcher(8))")
     return false
   }
   return final.state == "running" || final.state.hasPrefix("exited 0")

@@ -22,7 +22,8 @@ import Sys
 ///
 /// The program itself may instead be a file this process holds in a Memory
 /// of its own (`load(copy:)`): one of a volume. Its libraries are still
-/// bootfs's.
+/// bootfs's. Unlike the boot image's programs it can be of another build
+/// than the kernel, so the stamp it carries must be this program's own.
 ///
 /// A fixed-address program (ET_EXEC) is Sys's `Spawn.load`'s.
 public enum Program {
@@ -55,6 +56,7 @@ public enum Program {
             own = try SharedCode(image: copy.raw)
             mapping = try Mapping(copy, length: length, writable: false)
         } catch { throw LoadFailure("\(name): can't map its file", error) }
+        try checkInterface(name, unsafe RawSpan(_unsafeStart: UnsafeRawPointer(bitPattern: UInt(mapping.base))!, byteCount: Int(length)))
         let made = try load(name, at: mapping.base, length: length, offset: 0, code: own,
                         bootfs, shared: shared, me: me, sched: sched, authority: authority, stackPages: stackPages)
         _ = consume mapping

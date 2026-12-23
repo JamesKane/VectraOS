@@ -3,6 +3,9 @@
 import CroiAbi
 import Sys
 
+/// This program's own stamp of the kernel's interface (system/sys/floor/entry/stamp.S), which programs without the floor have too.
+@_extern(c, "td_abi_stamp") func ownInterface() -> UInt64
+
 // The record a program's runtime reads of the objects it was linked with
 // (linkmap(6)), and the notes that say which build of each library an
 // object was linked against.
@@ -56,9 +59,11 @@ extension Program {
 
     /// An object's GNU build ID (NT_GNU_BUILD_ID), and the libraries it was
     /// linked against with theirs (croi's notes, type 0x100: the build ID's
-    /// length, the build ID, the soname), from its PT_NOTE segments.
+    /// length, the build ID, the soname), from its PT_NOTE segments; and the
+    /// stamp of the kernel interface it was built for (athanor's, 0x101).
     struct Notes {
         var buildID: [UInt8] = []
+        var interface: UInt64? = nil
         var linked: [(soname: [UInt8], buildID: [UInt8])] = []
     }
 
@@ -88,6 +93,11 @@ extension Program {
                     let idLength = Int(d[0]) | Int(d[1]) << 8 | Int(d[2]) << 16 | Int(d[3]) << 24
                     if idLength <= d.count - 4 { out.linked.append((Array(d[(4 + idLength)...]), Array(d[4..<(4 + idLength)]))) }
                 }
+                if type == 0x101, owner == Array("athanor\0".utf8), d.count == 8 {
+                    var stamp: UInt64 = 0
+                    for b in 0..<8 { stamp |= UInt64(d[b]) << UInt64(8 * b) }
+                    out.interface = stamp
+                }
                 n = desc + (UInt64(descsz) + 3) & ~3
             }
         }
@@ -99,6 +109,15 @@ extension Program {
     static func stale(_ object: [UInt8], _ library: [UInt8]) -> LoadFailure {
         let o = String(decoding: object, as: UTF8.self), l = String(decoding: library, as: UTF8.self)
         return LoadFailure(o + " was linked against another build of " + l, .stale)
+    }
+
+    /// Refuses an ELF `file` that wasn't built for this program's kernel
+    /// interface: a stamp that differs, or none, as another system's has.
+    /// Its system calls would mean something else here.
+    static func checkInterface(_ name: String, _ file: RawSpan) throws(LoadFailure) {
+        guard (try? file.elfRead(UInt32.self, at: 0, else: ElfImage.Error("magic"))) == 0x464C_457F else { return }
+        if let stamp = notes(file).interface, stamp == ownInterface() { return }
+        throw LoadFailure(name + " was built for another system or an older one: build it again and install it again", .stale)
     }
 
     static func describe(_ e: LinkError) -> String {

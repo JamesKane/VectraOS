@@ -77,6 +77,11 @@ set(CROI_USER_COMMON_CFLAGS --target=${CROI_CLANG_TRIPLE} ${CROI_USER_CFLAGS} -s
 function(croi_user_floor)
   set(_dir ${CMAKE_BINARY_DIR}/user-floor)
   set(_libc ${PROJECT_SOURCE_DIR}/system/libc)
+  # The stamp every program carries of the kernel's interface (entry/stamp.S, linkmap(6)): it changes when abi-golden.txt does.
+  set(_golden ${PROJECT_SOURCE_DIR}/kernel-athanor/tests/abi-golden.txt)
+  file(SHA256 ${_golden} _stamp)
+  string(SUBSTRING ${_stamp} 0 16 _stamp)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_golden})
   set(_c_sources
     ${CROI_FLOOR_DIR}/runtime.c
     ${CROI_FLOOR_DIR}/stdio.c
@@ -154,7 +159,7 @@ function(croi_user_floor)
       if(_name STREQUAL stack_protector)
         set(_protect -fno-stack-protector)
       endif()
-      list(APPEND _commands COMMAND ${CMAKE_C_COMPILER} ${CROI_USER_COMMON_CFLAGS} ${_code} ${_protect}
+      list(APPEND _commands COMMAND ${CMAKE_C_COMPILER} ${CROI_USER_COMMON_CFLAGS} ${_code} ${_protect} -DATH_ABI_STAMP=0x${_stamp}
                                     -c ${_source} -o ${_object})
       list(APPEND _objects ${_object})
     endforeach()
@@ -176,7 +181,7 @@ function(croi_user_floor)
       ${_commands}
       COMMAND ${CMAKE_COMMAND} -E rm -f ${_dir}/libfloor${_flavor}.a
       COMMAND ${CMAKE_AR} rcs ${_dir}/libfloor${_flavor}.a ${_objects}
-      DEPENDS ${_c_sources} ${_entry} ${_swift_sources} ${_headers} ${_dir}/LibC.swiftmodule
+      DEPENDS ${_c_sources} ${_entry} ${CROI_FLOOR_DIR}/entry/stamp.S ${_swift_sources} ${_headers} ${_dir}/LibC.swiftmodule
       COMMENT "Building the floor${_flavor}")
   endforeach()
 
@@ -223,6 +228,8 @@ function(croi_user_program output)
     set(_link -static -pie --no-dynamic-linker -ztext)
     set(_runtime ${CROI_USER_FLOOR_PIE})
   endif()
+  # What `vx abi-stamp` checks (kernel-athanor/stamp.cmake).
+  set_property(GLOBAL APPEND PROPERTY CROI_USER_PROGRAMS ${output})
   if(NOT U_STACK)
     set(U_STACK 262144)
   endif()

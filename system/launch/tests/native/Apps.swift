@@ -192,6 +192,37 @@ func hotApp(_ ns: Namespace) {
   if var f = try? ns.open(app + "/manifest") { check((try? f.remove()) != nil, "and the next boot won't find it") }
 }
 
+/// Where the stamp's note (linkmap(6)) is in the program `bytes`: its header, two sizes of 8 and type 0x101, then its owner.
+func stampNote(_ bytes: [UInt8]) -> Int? {
+  let head: [UInt8] = [8, 0, 0, 0, 8, 0, 0, 0, 1, 1, 0, 0, 0x61, 0x74, 0x68, 0x61, 0x6E, 0x6F, 0x72, 0]
+  var at = 0
+  while at + head.count + 8 <= bytes.count {
+    var i = 0
+    while i < head.count, bytes[at + i] == head[i] { i += 1 }
+    if i == head.count { return at }
+    at += 4
+  }
+  return nil
+}
+
+/// The app that runs, but its stamp another's, and with no stamp: each is installed, and refused when it is started.
+func staleApps(_ ns: Namespace, _ program: [UInt8], _ app: (String, String, String) -> Bool) {
+  guard let at = stampNote(program) else { return check(false, "the program carries the stamp") }
+  func refused(_ name: String, _ line: StaticString, _ byte: Int, _ why: StaticString) {
+    var other = program
+    other[at + byte] ^= 0x80
+    let file = "/data/apps/" + name + "/bin/launch-app"
+    check(app(name, "service " + name + "\nprogram launch-app\napp Stale\nmount /data fs/volume create\n", "/data/apps/") && put(ns, file, other)
+            && mark(ns, file, executable: true) && asked(ns, "install " + name) && asked(ns, "start " + name), why)
+    check(waitStatus(ns, line), "is refused, and its status says to build it again")
+    check(holds(ns.readText("/svc/launcher/apps") ?? "", name + "\tStale\trebuild\tapp\n"), "and so does the apps' list")
+    check((try? ns.open("/data/" + name + ".args")) == nil, "it never ran")
+    check(asked(ns, "remove " + name) && mark(ns, file, executable: false), "taken out")
+  }
+  refused("vstamp", "vstamp rebuild needed: built for another system restarts 0 volume", 27, "an app with another stamp")
+  refused("vnone", "vnone rebuild needed: built for another system restarts 0 volume", 9, "an app with none, its note another type")
+}
+
 func volumeApps(_ ns: Namespace) {
   func ctl(_ line: String) -> Bool { asked(ns, line) }
   func apps() -> String { ns.readText("/svc/launcher/apps") ?? "" }
@@ -262,6 +293,7 @@ func volumeApps(_ ns: Namespace) {
         "a file that is no program, marked to run")
   check(waitStatus(ns, "vtext failed restarts 0 volume"), "doesn't start")
   check(ctl("remove vtext") && mark(ns, "/data/apps/vtext/bin/launch-app", executable: false), "taken out")
+  staleApps(ns, program, app)
   hotApp(ns)
 
   // fs restarts: what is installed stays, and starts from the new fs.

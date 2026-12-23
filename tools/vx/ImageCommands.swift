@@ -5,9 +5,11 @@
 //   vx elf2efi IN.elf OUT.efi                 the loader as a PE32+ EFI application
 //   vx mkbootfs OUT.img NAME=FILE...          a bootfs image
 //   vx library-note OUT.c LIB.so...           the libraries' build IDs, as a note to link with (D124)
+//   vx abi-stamp GOLDEN PROGRAM...            that each program carries the stamp of the kernel's interface (linkmap(6))
 
 import HostSystem
 import ImageFormats
+import TDCrypto
 import Manual
 import enum Sd.GPT
 import Taisce
@@ -55,6 +57,25 @@ func libraryNoteCommand(_ args: [String]) -> Bool {
   }
   writeBytes(Array(libraryNoteSource(libraries).utf8), to: args[0])
   return true
+}
+
+/// The stamp of the kernel's interface that the text `golden` describes: the first 64 bits of its SHA-256, as cmake/CroiUser.cmake has it.
+func interfaceStamp(golden: [UInt8]) -> UInt64 { SHA256.hash(golden).prefix(8).reduce(0) { $0 << 8 | UInt64($1) } }
+
+func abiStampCommand(_ args: [String]) -> Bool {
+  guard args.count >= 2 else { fail("usage: vx abi-stamp GOLDEN PROGRAM...") }
+  let expected = interfaceStamp(golden: readBytes(args[0]))
+  var wrong = 0
+  for path in args.dropFirst() {
+    do {
+      let stamp = try interfaceStamp(readBytes(path))
+      if stamp == expected { continue }
+      complain("abi-stamp: \(path): \(stamp == nil ? "no stamp" : "another stamp")")
+    } catch { complain("abi-stamp: \(path): \(error)") }
+    wrong += 1
+  }
+  print("abi-stamp: \(args.count - 1) programs, \(wrong) without the stamp \(String(expected, radix: 16))")
+  return wrong == 0
 }
 
 func mkbootfsCommand(_ args: [String]) -> Bool {

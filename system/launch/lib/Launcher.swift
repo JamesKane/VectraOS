@@ -138,8 +138,8 @@ public final class Launcher: @unchecked Sendable {
   /// service is left down.
   public static let maxRestarts = 5
   /// The state of an app of the volume that the loader refused for the libraries it was linked
-  /// against (D202): the status line says it, and `apps` marks it `rebuild`.
-  public static let rebuildState = "rebuild needed: libraries changed"
+  /// against (D202) or the kernel interface it was built for: the status line says it, and `apps` marks it `rebuild`.
+  public static let rebuildState = "rebuild needed: built for another system"
   public static let restartWindow: Int64 = 30_000_000_000
   /// How long a call to a service that has answered waits for its reply.
   public static let exportTimeout: Int64 = 5_000_000_000
@@ -630,7 +630,7 @@ public final class Launcher: @unchecked Sendable {
     do throws(LaunchError) { made = try spawn(s, entry, startup) } catch {
       if s.volume, error.kind == .rebuild {
         locked { s.state = Self.rebuildState }
-        log?("\(m.service): rebuild needed: its libraries changed since it was linked; build it again and `vx install` it")
+        log?("\(m.service) was built for another system or an older one: build it again and install it again")
         throw LaunchError("\(m.file):\(m.serviceLine): can't start '\(m.service)': \(Self.rebuildState)")
       }
       throw failed(error.description)

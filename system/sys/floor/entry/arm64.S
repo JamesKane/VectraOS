@@ -51,3 +51,5 @@ td_thread_leave:
   mov x8, #12
   svc #0
   b 2b
+
+#include "stamp.S"

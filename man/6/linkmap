@@ -1,6 +1,6 @@
 page linkmap 6
 summary a linked program's record of its libraries, and how it is loaded
-src kernel/include/processargs.h user/lib/loader/Program.swift user/lib/loader/Segments.swift user/lib/loader/SharedCode.swift user/lib/loader/Linked.swift system/ld/lib/Link.swift system/ld/lib/Dynamic.swift system/sys/api/Startup.swift system/sys/floor/Start.swift system/sys/floor/Thread.swift
+src kernel/include/processargs.h user/lib/loader/Program.swift user/lib/loader/Segments.swift user/lib/loader/SharedCode.swift user/lib/loader/Linked.swift system/ld/lib/Link.swift system/ld/lib/Dynamic.swift system/sys/api/Startup.swift system/sys/floor/Start.swift system/sys/floor/Thread.swift system/sys/floor/entry/stamp.S kernel-athanor/tests/abi-golden.txt
 keys shared library dynamic linking DT_NEEDED link map TLS initial-exec handover loader
 lang c
 
@@ -66,6 +66,12 @@ A program with a thread pointer has it set when its first thread is made.
 
 The libraries make no promise of a stable interface from one build to the next, so each object linked against libraries carries a note of each one's GNU build ID (vx-steps(1)'s `library-note`), and a library whose build ID differs from the one noted is refused before anything is bound.
 
+Every program also carries a stamp of the kernel's interface it was built for: an ELF note of owner `athanor`, type 0x101 and 8 bytes, little-endian, the first 64 bits of the SHA-256 of `kernel-athanor/tests/abi-golden.txt`, which lists every constant of the interface.
+The build puts it in each program (the section `.note.athanor.abi`), so it changes when the interface does.
+A program that is not the boot image's, one of a volume or of another machine's tree, is started only if its stamp is its starter's own.
+One with another stamp, or with none, as a program of another system has, is refused before any of it is mapped to run.
+The boot image's programs are built with its kernel and aren't checked.
+
 Every relocation is applied before the program runs; there is no lazy binding.
 A name resolves to its first definition in load order: the program's, then each library's.
 So the program's definitions win, and so does its copy of a library's data, which a copy relocation makes.
@@ -100,12 +106,15 @@ dlfcn(2), sys-process(2), process(2), bootfs(4), bootfs(6), vx-steps(1)
 # DIAGNOSTICS
 
 When a program can't be linked, `Process.start` throws, and the starter prints `process start:` and why, naming the object: a library bootfs's `lib/` doesn't have, another build of a library than the one an object was linked against (`NAME was linked against another build of LIB`), an undefined symbol, a relocation type that isn't supported, or general-dynamic TLS.
+One that isn't the boot image's and has another stamp, or none, is `NAME was built for another system or an older one: build it again and install it again`.
 
 # BUGS
 
-An object linked without the note is not checked.
+An object linked without the note of its libraries is not checked.
+A library loaded from a volume while the program runs (dlfcn(2), hotreload(2)) is not checked for the stamp, though it may make system calls of its own.
+The stamp follows the interface's constants: a call that keeps its number and changes what it does is noticed only if `ATH_ABI_VERSION` is raised.
 A program pushed to the launcher (vx-reload(1)) can't need libraries: it is in neither a bootfs image nor a namespace.
-An app installed on the volume (launcher(8)) finds bootfs's `lib/` only, and its builds' IDs must match, so a system update that changes the libraries leaves it refused: the launcher marks it `rebuild needed: libraries changed` and it is built again against the new system and installed again (vx-install(1)). It carries no libraries of its own, and nothing rebuilds it for the user.
+An app installed on the volume (launcher(8)) finds bootfs's `lib/` only, and its builds' IDs must match, so a system update that changes the libraries leaves it refused: the launcher marks it `rebuild needed: built for another system` and it is built again against the new system and installed again (vx-install(1)). It carries no libraries of its own, and nothing rebuilds it for the user.
 Every library is relocated again at each start, its writable pages copied: starting a Kit app takes milliseconds, a static program's tens of microseconds.
 Only processes with the same starter share code: two starters each have a copy.
 A program at fixed addresses (launcher(4)) shares nothing: each process has a copy of all of it.

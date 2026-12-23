@@ -3,7 +3,8 @@
 # apps with `vx install` and started there, and a hot image with `vx reload`. In order:
 #   1. A program with the manifest vx writes, installed and started with two arguments: its own line of the log and its status are shown.
 #   2. A changed build over the running one: replaced, with another argument; the new build's line, not the old one's.
-#   3. What isn't taken: a manifest for another app, a name of the image's own services, a manifest that asks for `programs`, arguments without --run.
+#   3. What isn't taken: a manifest for another app, a name of the image's own services, a manifest that asks for `programs`, arguments without --run, a file without the stamp of the
+#      kernel's interface.
 #   4. An app linked against another build of the image's libraries is refused with the reason, in vx's words and in the launcher's status; from a
 #      build that matches it runs to its end.
 #   5. minimal-hot under its own manifest: `vx reload` puts its first image there and it runs; the second takes over, with the frames drawn kept; one whose
@@ -41,11 +42,13 @@ run bad2 install -n fs "$at" "$in/v1/devloop-app" && fail "the name of a service
 run bad3 install -n devloop-asks -m "$in/asks.manifest" "$at" "$in/v1/devloop-app" && fail "an app that asks to make code was taken"
 has 'refused devloop-asks' || fail "the launcher's refusal isn't said"
 run bad4 install "$at" "$in/v1/devloop-app" with args && fail "arguments without --run were taken"
-echo "ok: another app's manifest, a service's name, the right to make code and stray arguments are refused"
+run bad5 install -n none "$at" "$in/libminimalframe.so" && fail "a file without the stamp of the kernel's interface was taken"
+has 'libminimalframe.so was built for another system or an older one: build it again and install it again$' || fail "why it is refused isn't said"
+echo "ok: another app's manifest, a service's name, the right to make code, stray arguments and another system's file are refused"
 
 run stale1 install --run "$at" "$in/old/stale-app" && fail "an app linked against other libraries was said to run"
-has 'install: stale-app: stale-app rebuild needed: libraries changed restarts 0 volume' || fail "its status isn't the rebuild one"
-has "rebuild needed: the node.s libraries changed since stale-app was linked" || fail "vx doesn't say to rebuild"
+has 'install: stale-app: stale-app rebuild needed: built for another system restarts 0 volume' || fail "its status isn't the rebuild one"
+has "rebuild needed: stale-app was built for another system than the node.s or an older one" || fail "vx doesn't say to rebuild"
 run stale2 install --run "$at" "$in/new/stale-app" || fail "the rebuilt app didn't start"
 has 'stale-app exited 0 restarts 0 volume' || fail "the rebuilt app didn't run to its end"
 echo "ok: an app linked against other libraries is refused until it is built again"
