@@ -1,6 +1,6 @@
 page trace 6
 summary the trace format: regions of rings of 32-byte records
-src system/trace/format/Format.swift system/trace/reader system/trace/session/Session.swift docs/trace-format.md
+src system/trace/format/Format.swift system/trace/reader system/trace/session/Session.swift system/trace/writer/native/Region.swift docs/trace-format.md
 keys trace zone flow mark counter ring region td-trace record category
 
 # SYNOPSIS
@@ -131,10 +131,10 @@ A recording on the host is a file, `<pid>.trace`, in the directory the environme
 `TODHCHAI_TRACE_CATEGORIES` (a comma separated list of the names above) and `TODHCHAI_TRACE_CIRCULAR` (set for circular) choose what and how.
 
 On Athanor the launcher makes the region as a Memory (`start` written to its `trace/ctl`, launcher(4)) and the kernel fills it; the Memory's bytes are `kernel.trace`, read at `trace/kernel.trace`, and nothing is exported through the log.
-Where a Croi trace session runs, it makes the region and gives the process a VMO of it.
-Its process id is `0xF0000` plus its number in the session.
-When it ends, the session writes each region compacted (the strings used, and each ring's records in order from sequence 0) and the kernel's rings as `kernel.trace` (process 0, a ring a CPU, no strings).
-The files leave through the debuglog, in lines:
+A trace session (TraceSession, in system/trace) makes a region for each process it records, and gives the process a handle to it in its startup block, of the type `HandleType.traceRegion` (sys-startup(2)); the process's first trace name maps it, and its trace points record from then on.
+A region's process id is `0xF0000` plus its number in the session.
+When it ends, the session writes each region compacted (the strings used, and each ring's records in order from sequence 0), named `<number>-<process>`.
+The files leave through the log, in lines:
 
 ```text
 td-trace NAME OFFSET BASE64
@@ -143,16 +143,18 @@ td-trace NAME end SIZE
 ```
 
 A BASE64 line carries up to 120 bytes at OFFSET; a `zero` line a run of COUNT zero bytes at OFFSET, used for runs of 120 or more; the `end` line gives the file's size.
-Lines are paced to the console's rate, and the debuglog drops records if its console falls behind, which `vx trace collect` reports as a missing piece.
+Lines are paced to the console's rate; one the console doesn't get to is reported by `vx trace collect` as a missing piece.
 
 # SEE ALSO
 
-vx-trace(1), wire(6)
+vx-trace(1), trace(8), sys-startup(2), wire(6)
 
 # DIAGNOSTICS
 
 A reader refuses a file with the wrong magic (`notATrace`), a version other than 2 (`unsupportedVersion`), a zero `counter_hz`, a string table or rings that run past the end, or a ring that is not a trace ring.
 
 # BUGS
+
+No calls between programs are recorded as flows: only a program's own trace points write any.
 
 User and kernel records join through flow ids and not thread ids, because user space cannot read the kernel's thread names.

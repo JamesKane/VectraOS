@@ -24,7 +24,7 @@ Its attributes say what it is:
 : `Crash:Program`
   The service's name, or the last name of the program's file.
 : `Crash:Pid`
-  The number of its domain.
+  The number of its domain, its directory in proc(4) while it ran.
 : `Crash:Time`
   Seconds since the epoch, UTC.
 : `Crash:Fault`
@@ -72,7 +72,7 @@ cat /svc/launcher/crash
 
 # SEE ALSO
 
-launcher(4), crash-victim(8), panic(7), ndb(6), linkmap(6), sys-domain(2), ath-debug(2), fs(4)
+launcher(4), proc(4), crash-victim(8), panic(7), ndb(6), linkmap(6), sys-domain(2), ath-debug(2), fs(4)
 
 # DIAGNOSTICS
 

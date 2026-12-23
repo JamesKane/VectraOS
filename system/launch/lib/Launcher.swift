@@ -422,6 +422,12 @@ public final class Launcher: @unchecked Sendable {
     startBacking()
   }
 
+  /// Whether `name` names a tree of the launcher's own, which a manifest mounts as it does a service's.
+  static func isOwnTree(_ name: String) -> Bool {
+    for t in ownTrees where NodeIPC.same(t, name) { return true }
+    return false
+  }
+
   /// The service a manifest names.
   func service(_ name: String) -> Service? { locked { services.first { NodeIPC.same($0.manifest.service, name) } } }
 
@@ -438,6 +444,12 @@ public final class Launcher: @unchecked Sendable {
   func buildSvc(_ s: Service) throws(LaunchError) {
     let svc = NodeTree(dispatcher: dispatcher)
     for g in s.manifest.grants where g.viaSvc && !NodeIPC.same(g.service, "env") {
+      if service(g.service) == nil && Self.isOwnTree(g.service) {
+        do throws(Status) { svc.mount(g.name, try ownTree(g.service), removeWhenGone: false) } catch {
+          throw s.manifest.error(g.line, "can't serve /svc/\(g.name): \(error.rawValue)")
+        }
+        continue
+      }
       guard let target = service(g.service), let export = locked({ target.export }) else {
         if g.optional {
           note("\(s.manifest.service): /svc/\(g.name) left out, no service '\(g.service)' running")
@@ -687,6 +699,13 @@ public final class Launcher: @unchecked Sendable {
     }
     let forwarders = self.forwarders(of: s)
     for (i, g) in m.grants.enumerated() where !g.viaSvc {
+      if service(g.service) == nil && Self.isOwnTree(g.service) {
+        guard g.subpath.isEmpty else { throw m.error(g.line, "'\(g.service)' is mounted whole") }
+        do throws(Status) { startup.mount(try ownTree(g.service), at: g.path, g.placement, create: g.create) } catch {
+          throw m.error(g.line, "can't serve \(g.path): \(error.rawValue)")
+        }
+        continue
+      }
       if g.optional && service(g.service) == nil {
         note("\(m.service): \(g.path) left out, no service '\(g.service)'")
         continue

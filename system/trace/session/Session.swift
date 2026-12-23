@@ -1,138 +1,107 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// A recording on croi (M3f): croi's kernel rings and a region per traced
-// process, read back as one trace. The session starts croi's kernel trace
-// (trace_configure, with the tracing or root resource), makes each
-// process's region (a VMO with the header written, given to the process
-// as processargs' PA_TRACE_REGION: `region(for:)`), and when the recording
-// ends writes every region and the kernel's rings out as `.trace` files
-// (docs/trace-format.md), compacted to what was written.
+// A recording of processes (M3f): a region per traced process, read back
+// as trace files. The session makes each process's region (a Memory with
+// the header written, given to the process in its startup block as
+// `HandleType.traceRegion`: `region(for:)`), and when the recording ends
+// writes every region out as a `.trace` file (docs/trace-format.md),
+// compacted to what was written. (The kernel's samples are the launcher's
+// to record: trace(8).)
 //
-// Getting them out of the guest: croi has no device to the host before
-// virtio, so `export` prints each file in base64 over the debuglog, one
-// line a record:
+// `export` prints each file in base64 over the log, one line a record:
 //
 //     td-trace NAME OFFSET BASE64     (120 bytes a line)
 //     td-trace NAME OFFSET zero COUNT (a run of zeros)
 //     td-trace NAME end SIZE
 //
 // paced to the console (see `perLine`), and `vx trace collect` reassembles
-// them from the console. Slow (paced to the console, below), but the
-// recordings are small and it needs nothing croi doesn't have. The
-// kernel's file is `kernel.trace`: process 0, a ring a CPU, no names.
+// them from the console. Slow, but the recordings are small and it needs
+// no device to the host.
 //
-// Thread ids: croi names a thread by its process's internal task id and
-// index, which user space can't read yet, so a region's process id is
-// 0xF0000 + its number here; records join the kernel's through flow ids.
+// A region's process id is 0xF0000 + its number here.
 //
-// V2 (D50): every ring is a trace ring, a header then a one ring, read
-// through Ring.swift; the regions and the kernel's rings are read through
-// mappings (V1 cut vmo_read and vmo_write, D37).
+// Every ring is a trace ring, a header then a one ring (D50), read
+// through Ring.swift.
 
-import CroiSyscall
 import Ring
 import Sys
 import TraceFormat
 
 public final class TraceSession {
-  /// croi's kernel categories (trace.h).
-  public enum Kernel {
-    public static var sched: UInt32 { CROI_TRACE_SCHED }
-    public static var irq: UInt32 { CROI_TRACE_IRQ }
-    public static var vm: UInt32 { CROI_TRACE_VM }
-    public static var ipc: UInt32 { CROI_TRACE_IPC }
-    public static var futex: UInt32 { CROI_TRACE_FUTEX }
-    public static var syscall: UInt32 { CROI_TRACE_SYSCALL }
-    /// Samples of what each CPU runs, `sampleHz` a second, with their
-    /// stacks.
-    public static var sample: UInt32 { CROI_TRACE_SAMPLE }
-  }
-
   static let stringsSize = 64 * 1024
   static let rings = 16
   static let recordsPerRing = 8192
+  static let ringSize = TraceFormat.ringHeaderSize + RingLayout.size(slotSize: TraceFormat.slotSize, count: recordsPerRing)!
+  static let ringsOffset = TraceFormat.headerSize + stringsSize
 
-  let resource: UInt32
   let categories: TraceCategory
   public let counterHz: UInt64
   public let start: UInt64
-  /// A mapping the session keeps (arrays can't hold a `Mapping`).
-  final class Mapped {
-    let mapping: Mapping
-    init(_ mapping: consuming Mapping) { self.mapping = mapping }
+  /// The session's own mapping of a region, for as long as the session is.
+  @safe final class Region {
+    let address: UnsafeMutableRawPointer
+    let length: UInt64
+    @unsafe init(_ address: UnsafeMutableRawPointer, length: UInt64) {
+      unsafe self.address = unsafe address
+      self.length = length
+    }
+    deinit { try? Memory.unmap(unsafe UInt64(UInt(bitPattern: address)), length: length) }
+
+    func load<T: BitwiseCopyable>(_ type: T.Type, at offset: Int) -> T {
+      unsafe address.load(fromByteOffset: offset, as: type)
+    }
+    func store<T: BitwiseCopyable>(_ value: T, at offset: Int) {
+      unsafe address.storeBytes(of: value, toByteOffset: offset, as: T.self)
+    }
+    func read(at offset: Int, count: Int) -> [UInt8] {
+      unsafe [UInt8](UnsafeRawBufferPointer(start: address + offset, count: count))
+    }
   }
 
-  /// Each CPU's ring, mapped read only.
-  var kernelRings: [Mapped] = []
   /// Each region made, its owner's name, and the session's mapping of it.
-  var regions: [(name: String, region: Mapped)] = []
+  var regions: [(name: String, region: Region)] = []
   var stopped = false
 
-  /// Starts croi's kernel trace (`kernel`, a mask of `Kernel` categories,
-  /// `pagesPerCPU` × 128 records a CPU, oneshot; samples, if asked for,
-  /// `sampleHz` a second, 0 for the kernel's default) and a session whose
-  /// regions record `categories`. `resource`: the tracing or root resource,
-  /// borrowed.
-  public init(resource: UInt32, categories: TraceCategory, kernel: UInt32, pagesPerCPU: Int = 256,
-              sampleHz: UInt64 = 0) throws(Status) {
-    self.resource = resource
+  /// A session whose regions record `categories`.
+  public init(categories: TraceCategory) {
     self.categories = categories
-    try Self.check(croi_syscall6(CROI_SYS_TRACE_CONFIGURE, UInt64(resource), CROI_TRACE_OP_START, UInt64(kernel),
-                                 UInt64(pagesPerCPU), UInt64(CROI_TRACE_ONESHOT), sampleHz))
-    var handles = InlineArray<64, UInt32>(repeating: 0)
-    let count = unsafe withUnsafeMutablePointer(to: &handles) { p in
-      unsafe croi_syscall6(CROI_SYS_TRACE_CONFIGURE, UInt64(resource), CROI_TRACE_OP_RINGS,
-                           UInt64(UInt(bitPattern: p)), 64, 0, 0)
-    }
-    try Self.check(count)
-    for i in 0..<Int(count) {
-      let vmo = Handle(raw: handles[i])
-      kernelRings.append(Mapped(try VMO.map(vmo, length: try VMO.size(vmo), writable: false)))
-    }
-    guard let first = kernelRings.first else { throw .badState }
-    counterHz = first.mapping.load(UInt64.self, at: TraceFormat.ringFrequency)
-    start = first.mapping.load(UInt64.self, at: TraceFormat.ringSession)
+    counterHz = Clock.hz
+    start = Clock.now()
   }
 
-  static func check(_ r: Int64) throws(Status) {
-    if r < 0 { throw Status(result: r) }
-  }
-
-  /// A new region for the process `name`: a handle to move into it, with
-  /// its processargs info word. The session keeps its own mapping.
-  public func region(for name: String) -> (info: UInt32, handle: UInt32)? {
+  /// A new region for the process `name`: a handle to put into its startup
+  /// block (it needs MAP_READ and MAP_WRITE of it). The session keeps its
+  /// own mapping.
+  public func region(for name: String) -> Handle? {
     guard !stopped else { return nil }
-    let ringSize = TraceFormat.ringHeaderSize + RingLayout.size(slotSize: TraceFormat.slotSize,
-                                                                 count: Self.recordsPerRing)!
-    let size = TraceFormat.headerSize + Self.stringsSize + Self.rings * ringSize
-    do throws(Status) {
-      let vmo = try VMO.create(size: size)
-      let m = try VMO.map(vmo, length: size)
-      m.store(TraceFormat.regionMagic, at: 0)
-      m.store(TraceFormat.version, at: 4)
-      m.store(counterHz, at: TraceFormat.counterHz)
-      m.store(start, at: TraceFormat.start)
-      m.store(UInt32(0xF0000 + regions.count + 1), at: TraceFormat.processID)
-      m.store(UInt32(Self.rings), at: TraceFormat.ringCount)
-      m.store(UInt64(ringSize), at: TraceFormat.ringSize)
-      m.store(UInt64(TraceFormat.headerSize), at: TraceFormat.stringsOffset)
-      m.store(UInt64(Self.stringsSize), at: TraceFormat.stringsSize)
-      m.store(UInt64(TraceFormat.headerSize + Self.stringsSize), at: TraceFormat.ringsOffset)
-      m.store(categories.rawValue, at: TraceFormat.categories)
-      regions.append((name, Mapped(m)))
-      return (HandleType.info(HandleType.traceRegion), vmo.release())
-    } catch {
-      return nil
-    }
+    let size = UInt64(Self.ringsOffset + Self.rings * Self.ringSize + 4095) & ~4095
+    guard let memory = try? Memory.create(pages: size >> 12),
+      let at = try? Memory.map(shared: memory, length: size, Prot.read | Prot.write),
+      let p = unsafe UnsafeMutableRawPointer(bitPattern: UInt(at))
+    else { return nil }
+    let m = unsafe Region(p, length: size)
+    m.store(TraceFormat.regionMagic, at: 0)
+    m.store(TraceFormat.version, at: 4)
+    m.store(counterHz, at: TraceFormat.counterHz)
+    m.store(start, at: TraceFormat.start)
+    m.store(UInt32(0xF0000 + regions.count + 1), at: TraceFormat.processID)
+    m.store(UInt32(Self.rings), at: TraceFormat.ringCount)
+    m.store(UInt64(Self.ringSize), at: TraceFormat.ringSize)
+    m.store(UInt64(TraceFormat.headerSize), at: TraceFormat.stringsOffset)
+    m.store(UInt64(Self.stringsSize), at: TraceFormat.stringsSize)
+    m.store(UInt64(Self.ringsOffset), at: TraceFormat.ringsOffset)
+    m.store(categories.rawValue, at: TraceFormat.categories)
+    regions.append((name, m))
+    return memory
   }
 
-  /// Ends the recording: the kernel's, and the regions' (their categories
-  /// cleared, so processes still running stop writing).
+  /// Ends the recording: the regions' categories are cleared. (A process
+  /// reads them once, as it starts recording, so one still running goes on
+  /// writing its own rings.)
   public func stop() {
     guard !stopped else { return }
     stopped = true
-    _ = croi_syscall6(CROI_SYS_TRACE_CONFIGURE, UInt64(resource), CROI_TRACE_OP_STOP, 0, 0, 0, 0)
-    for r in regions { r.region.mapping.store(UInt64(0), at: TraceFormat.categories) }
+    for r in regions { r.region.store(UInt64(0), at: TraceFormat.categories) }
   }
 
   /// The recording of the region given to `name` (its last), as a trace
@@ -140,11 +109,8 @@ public final class TraceSession {
   public func file(of name: String) -> [UInt8]? {
     let wanted = Array(name.utf8)
     guard let r = regions.last(where: { Array($0.name.utf8) == wanted }) else { return nil }
-    return regionFile(r.region.mapping)
+    return regionFile(r.region)
   }
-
-  /// The kernel's recording, as a trace file. (Stop first.)
-  public func kernelTrace() -> [UInt8] { kernelFile() }
 
   // MARK: Export
 
@@ -152,23 +118,13 @@ public final class TraceSession {
   public func export(_ line: (String) -> Void) {
     stop()
     var files: [(name: String, bytes: [UInt8])] = []
-    files.append(("kernel", kernelFile()))
-    for (i, r) in regions.enumerated() { files.append(("\(i + 1)-\(r.name)", regionFile(r.region.mapping))) }
+    for (i, r) in regions.enumerated() { files.append(("\(i + 1)-\(r.name)", regionFile(r.region))) }
     for f in files { emit(f.name, f.bytes, line) }
-    // The console drains slower than this paces under load, and croi's
-    // power-off waits only 100 ms for it (K10e): until it has caught up.
-    Debuglog.waitForConsole(deadline: Clock.monotonic() + Self.drain)
   }
 
-  /// How long the export waits at most at its end for the console.
-  static let drain: Int64 = 5_000_000_000
-
-  /// The time a line is given: croi's debuglog has no flow control, and
-  /// drops records when its console dumper falls 512 behind ("dlog: N
-  /// records dropped"). The console drains about half a line a millisecond
-  /// under KVM (each byte to the UART is an exit; M3f measured ~110 KB/s),
-  /// so the export goes slower than that, and a dropped line shows in `vx
-  /// trace collect` as a missing piece. Keep recordings small.
+  /// The time a line is given: the log has no flow control, and a line the
+  /// console doesn't get to shows in `vx trace collect` as a missing piece.
+  /// Keep recordings small.
   static let perLine: Int64 = 2_500_000
 
   func emit(_ name: String, _ bytes: [UInt8], _ line: (String) -> Void) {
@@ -192,39 +148,21 @@ public final class TraceSession {
   }
 
   /// A process's region, compacted: the strings used, and each claimed ring
-  /// with its records in order from the start.
-  func regionFile(_ m: borrowing Mapping) -> [UInt8] {
+  /// with its records in order from the start. The process could write any of
+  /// it, so where things are is what this session laid out.
+  func regionFile(_ m: Region) -> [UInt8] {
     let header = m.read(at: 0, count: TraceFormat.headerSize)
-    let used = min(Int(m.load(UInt64.self, at: TraceFormat.stringsUsed)), Self.stringsSize)
-    let strings = m.read(at: Int(m.load(UInt64.self, at: TraceFormat.stringsOffset)), count: used)
-    let claimed = min(Int(m.load(UInt32.self, at: TraceFormat.ringsClaimed)),
-                      Int(m.load(UInt32.self, at: TraceFormat.ringCount)))
-    let ringsAt = Int(m.load(UInt64.self, at: TraceFormat.ringsOffset))
-    let ringSize = Int(m.load(UInt64.self, at: TraceFormat.ringSize))
+    let used = Int(min(m.load(UInt64.self, at: TraceFormat.stringsUsed), UInt64(Self.stringsSize)))
+    let strings = m.read(at: TraceFormat.headerSize, count: used)
+    let claimed = min(Int(m.load(UInt32.self, at: TraceFormat.ringsClaimed)), Self.rings)
     var rings: [(header: [UInt8], slots: [UInt8])] = []
     for i in 0..<claimed {
-      let at = ringsAt + i * ringSize
+      let at = Self.ringsOffset + i * Self.ringSize
       rings.append((m.read(at: at, count: TraceFormat.ringHeaderSize),
-                    unsafe Self.slots(m.address + at + TraceFormat.ringHeaderSize, size: ringSize - TraceFormat.ringHeaderSize)))
+                    unsafe Self.slots(m.address + at + TraceFormat.ringHeaderSize, size: Self.ringSize - TraceFormat.ringHeaderSize)))
     }
     var file = header
     return Self.assemble(&file, strings: strings, rings: rings)
-  }
-
-  /// The kernel's rings as a region: process 0, no strings, a ring a CPU.
-  func kernelFile() -> [UInt8] {
-    var rings: [(header: [UInt8], slots: [UInt8])] = []
-    for r in kernelRings {
-      rings.append((r.mapping.read(at: 0, count: TraceFormat.ringHeaderSize),
-                    unsafe Self.slots(r.mapping.address + TraceFormat.ringHeaderSize,
-                                      size: r.mapping.length - TraceFormat.ringHeaderSize)))
-    }
-    var file = [UInt8](repeating: 0, count: TraceFormat.headerSize)
-    Self.put(&file, TraceFormat.regionMagic, 0)
-    Self.put(&file, TraceFormat.version, 4)
-    Self.put(&file, counterHz, TraceFormat.counterHz)
-    Self.put(&file, start, TraceFormat.start)
-    return Self.assemble(&file, strings: [], rings: rings)
   }
 
   /// The slots a ring at `ring` (`size` bytes) holds, oldest first, read

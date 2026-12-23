@@ -286,6 +286,8 @@ final class Backing: @unchecked Sendable {
   let crashes = CrashRecords()
   /// The programs the services have started.
   let started = StartedPrograms()
+  /// /proc, once a manifest has asked for it.
+  let proc = Locked<ProcTree?>(nil)
   let sampler = Sampler()
   let uploads = WarmImages()
 

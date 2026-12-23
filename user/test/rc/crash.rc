@@ -1,6 +1,6 @@
 #!/bin/rc
-# Programs rc starts, as the launcher has them: a crash's record
-# (crash(6)).
+# Programs rc starts, as the launcher has them: a crash's record, and
+# /proc's listing and ending of them (proc(4), crash(6)).
 failed=()
 fn want {
 	if(~ $status '') echo crash-test: ok: $1
@@ -8,6 +8,12 @@ fn want {
 		echo crash-test: FAILED: $1, with $"x read last
 		failed=($failed $1)
 	}
+}
+
+# find name: pid is the numbers of the processes named so.
+fn find {
+	pid=()
+	for(p in /proc/[0-9]*) if(~ `{t-cat <$p/args} $1) pid=($pid $p)
 }
 
 crash-victim null
@@ -28,6 +34,27 @@ x=`{t-cat </svc/launcher/crash}
 crash-victim jump
 x=`{t-cat </svc/launcher/crash}
 ~ $"x *' pc=0x20 '*; want 'another is another'
+find crash-victim
+x=$pid
+~ $#pid 0; want 'none is listed any longer'
+
+t-wait &
+find t-wait
+x=$pid
+~ $#pid 1; want 'a program running is listed'
+x=`{t-cat <$pid/status}
+~ $x(3) Running; want 'as running'
+x=`{ps}
+~ $"x *' t-wait'*; want 'ps lists it'
+x=`{kill t-wait}
+~ $#x [1-9]*; want 'kill finds it'
+kill t-wait | rc
+wait
+find t-wait
+x=$pid
+~ $#pid 0; want 'and no longer once it is killed'
+x=`{ps}
+! ~ $"x *t-wait*; want 'nor by ps'
 
 if(! ~ $#failed 0) exit $"failed
 echo crash-test: passed

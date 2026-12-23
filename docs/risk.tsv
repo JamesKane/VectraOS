@@ -129,7 +129,7 @@ system/sys/tests/	all	SysTests	-	-
 system/sys/floor/	all	PThreadTests,LibCTests	athanor-uefi-boot-floor,athanor-uefi-boot-stdio	man
 system/libc/	all	LibCTests,PThreadTests	athanor-uefi-boot,athanor-uefi-boot-floor,athanor-uefi-boot-stdio	man
 system/ld/	all	LdTests	athanor-uefi-boot,athanor-uefi-boot-floor	man
-system/trace/	all	TraceTests	athanor-uefi-boot	man
+system/trace/	all	TraceTests	athanor-uefi-boot,athanor-uefi-boot-trace-collect	man
 system/ipc/	all	IPCWireTests,IPCMacrosTests,IDLTests,IPCTests,RadharcTests	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-ring,athanor-uefi-boot-notes,athanor-uefi-boot-import,athanor-uefi-boot-persist,athanor-uefi-boot-apps,athanor-uefi-boot-floor,athanor-uefi-boot-net	man
 system/ipc/host/	all	IPCTests,NodeTests,FsTests,SettingsTests,FDIOTests,GateTests,RadharcTests	-	man
 system/ipc/macros/HotStateMacro.swift	all	IPCMacrosTests	athanor-uefi-boot	man
@@ -205,7 +205,7 @@ sdk/	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-deskbar	ma
 sdk/hot/	all	-	athanor-uefi-boot	man
 sdk/examples/minimal/hot/	all	-	athanor-uefi-boot	man
 sdk/tests/hot/	all	-	athanor-uefi-boot	-
-services/proc/	all	ProcTests	athanor-uefi-boot	man
+services/proc/	all	ProcTests	athanor-uefi-boot,athanor-uefi-boot-programs	man
 services/crashd/	all	CrashDTests,CrashLogTests	athanor-uefi-boot,athanor-uefi-boot-crash,athanor-uefi-boot-persist	man
 services/crashd/tests/	all	CrashDTests	-	-
 lib/crashlog/	all	CrashLogTests	athanor-uefi-boot	man
@@ -409,6 +409,8 @@ kernel-athanor/link.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-router,athan
 kernel-athanor/names.cmake	all	-	athanor-uefi-boot-names	-
 kernel-athanor/audio.cmake	all	-	athanor-uefi-boot-audio-virtio,athanor-uefi-boot-audio-hda,athanor-uefi-boot-mixer-virtio,athanor-uefi-boot-mixer-hda	-
 kernel-athanor/programs-started.cmake	all	-	athanor-uefi-boot-programs,athanor-uefi-boot-crash	-
+kernel-athanor/trace.cmake	all	-	athanor-uefi-boot-trace-collect	-
+kernel-athanor/tools/check-trace-collect.sh	all	-	athanor-uefi-boot-trace-collect	-
 user/test/rc/crash.rc	all	-	athanor-uefi-boot-crash	-
 user/test/swift/ProgramsSuite.swift	all	-	athanor-uefi-boot-programs	-
 user/test/swift/ProgramsTest.swift	all	-	athanor-uefi-boot-programs	-
