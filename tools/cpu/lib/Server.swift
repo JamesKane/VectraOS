@@ -43,6 +43,8 @@ public final class TerminalServer: @unchecked Sendable {
   /// Set when the node writes dev/exit: how rc ended; the serving stops.
   public private(set) var exitStatus: String?
   var finished = false
+  /// Why the serving stopped, if the node neither hung up nor wrote dev/exit.
+  public private(set) var failure: TerminalError?
 
   public init(_ tree: TerminalTree, read: @escaping @Sendable (Int) throws(TerminalError) -> [UInt8],
               write: @escaping @Sendable ([UInt8]) throws(TerminalError) -> Void) {
@@ -62,18 +64,27 @@ public final class TerminalServer: @unchecked Sendable {
     defer { lock.withLock { for (_, f) in fids { close(f) }; fids = [:] } }
     while true {
       if buffer.count >= 4 {
-        guard let size = Message.size(Array(buffer.prefix(4))), size <= Int(Self.msize) else { return }
+        guard let size = Message.size(Array(buffer.prefix(4))), size <= Int(Self.msize) else {
+          failure = TerminalError("the node sent what is no message")
+          return
+        }
         if buffer.count >= size {
           let bytes = Array(buffer.prefix(size))
           buffer.removeFirst(size)
-          guard let m = Message.decode(bytes), m.fcall.isRequest else { return }
+          guard let m = Message.decode(bytes), m.fcall.isRequest else {
+            failure = TerminalError("the node sent what is no request")
+            return
+          }
           handle(m)
           if lock.withLock({ finished }) { return }
           continue
         }
       }
       let more: [UInt8]
-      do throws(TerminalError) { more = try read(Int(Self.msize)) } catch { return }
+      do throws(TerminalError) { more = try read(Int(Self.msize)) } catch {
+        failure = error
+        return
+      }
       guard !more.isEmpty else { return }
       buffer += more
     }

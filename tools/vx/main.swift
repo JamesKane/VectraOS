@@ -41,7 +41,7 @@
 //   vx acpi import|fetch-qemu|list  the AML interpreter's corpus (ACPICommand.swift, D74)
 //   vx theme check [THEME|FILE]... [--layer FILE]...
 //                             theme check: the floor, every variant and knob (ThemeCommand.swift, D109)
-//   vx ci                     host tests, rc against 9front's, every arch's
+//   vx ci [-j JOBS]           host tests, rc against 9front's, every arch's
 //                             build and tests, the size budgets and the
 //                             manual's check; no bench
 //

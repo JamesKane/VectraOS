@@ -23,6 +23,7 @@ enum NamesSuite {
         imported(ns, "9P over Noise IK, a key given", ["import", address, key, "given"], "given")
         // Without a key, 9gate asks cs for the member's.
         imported(ns, "9P over Noise IK, the member's key", ["import", "tcp!self!7564", "named"], "named")
+        unlocked(ns)
         print("swift: names passed")
     }
 
@@ -63,6 +64,44 @@ enum NamesSuite {
         let here = ns.readText("/net/ndb"), there = ns.readText("/svc/9gate/n/\(at)/ndb")
         check(here != nil && same(there, here ?? ""), name)
         check((try? ns.open("/svc/9gate/n/\(at)/nosuchfile")) == nil, name)
+    }
+
+    /// An encrypted volume unlocked by a swarm member, nothing typed: this
+    /// node's own swarm service is the member, at the address the host sends
+    /// back. The passphrase opens the volume once, for its swarm slot; fs is
+    /// ended, so the volume is locked again, and asks the member.
+    static func unlocked(_ ns: Namespace) {
+        check(starts(ns.readText("/svc/fs/status") ?? "", "volume locked"), "the encrypted volume is locked")
+        guard let (key, before) = unlocks(ns) else { return check(false, "the member's unlock key, in its status") }
+        command(ns, "/svc/fs/ctl", "unlock open sesame")
+        let slot = "tcp!10.0.2.100!17021"
+        // Its first use waits until the volume is mounted.
+        check((try? ns.list("/volume")) != nil, "the passphrase opened it")
+        command(ns, "/svc/fs/ctl", "slot add swarm \(slot) \(key)")
+        check(has(ns.readText("/svc/fs/status") ?? "", "swarm=" + slot), "a slot for the member")
+        check((try? ns.create("/volume/kept", kind: .file)) != nil && ns.writeText("/volume/kept", "kept"), "a file on the volume")
+        command(ns, "/svc/fs/ctl", "sync")
+        command(ns, "/svc/launcher/ctl", "kill fs")
+        // Of the fs that ended, the file fails; of the next, it waits for the member.
+        let deadline = Clock.monotonic() + 60_000_000_000
+        while !same(ns.readText("/volume/kept"), "kept") || same(unlocks(ns)?.answered, before), Clock.monotonic() < deadline {
+            sleep(until: Clock.monotonic() + 20_000_000)
+        }
+        check(same(ns.readText("/volume/kept"), "kept"), "the file, once the member has unlocked the volume")
+        check(!same(unlocks(ns)?.answered, before), "the member counts its answer")
+        check(has(ns.readText("/svc/launcher/status") ?? "", "fs running restarts 1"), "by the next fs")
+    }
+
+    /// The swarm service's unlock key and how often it has answered: its
+    /// status's `unlock KEY answered N`.
+    static func unlocks(_ ns: Namespace) -> (key: String, answered: String)? {
+        for line in (ns.readText("/svc/swarm/status") ?? "").utf8.split(separator: 0x0a) {
+            let w = line.split(separator: 0x20)
+            if w.count == 4, w[0].elementsEqual("unlock".utf8), w[1].count == 64 {
+                return (String(decoding: Array(w[1]), as: UTF8.self), String(decoding: Array(w[3]), as: UTF8.self))
+            }
+        }
+        return nil
     }
 
     /// cs's first answer; nil if it refuses.

@@ -61,7 +61,7 @@ Its tree, `devmgr` in a manifest's `mount`:
 : `status`
   A line for each device: its name, its ids, its class, the driver service, its state, `dma` and where its DMA goes, such as `pci-00:03.0 1af4:1042 01.00.00 virtio-blk-00:03.0 running dma passthrough: no IOMMU covers it`.
   A PCI driver whose record has `dma-bits` (driver(6)) has where its Stream's reach ends after that: `, below 0x80000000`.
-  An ACPI device's says what its Stream reaches (driver(6), `dma-window`): `0xd0c00000+0x200000 at 0x40c00000`, the physical memory and where the device has it; `all of memory: own MMU, nothing confines it`; or `none: its record gives no reach`.
+  An ACPI device's says what its Stream reaches (driver(6), `dma-window`): `0xd0c00000+0x200000 at 0x40c00000`, the physical memory and where the device has it; `all of memory: nothing confines it`; or `none: its record gives no reach`.
   It ends `, <n> ended hosts' memory kept` while the device may still write what hosts of it that ended had given it.
   The ids are the PCI vendor and device in hexadecimal, or the ACPI hardware id or `-`; the class is the PCI class, subclass and programming interface, or `-`; the driver service is `-` where there is none.
   The state is `unbound`, `ambiguous:` and the drivers tied, `starting`, `running`, `failed`, `refused:` and why, or `not bound: quiesced`; a driver that has ended since it ran says how.

@@ -64,7 +64,9 @@ enum EduDMA {
       ok = ok && confined
       findings.append(confined ? "confined" : "not confined")
 
-      // The interrupt, its cause cleared before a pin's ack and after a message's.
+      // The interrupt, its cause cleared before a pin's ack and after a message's,
+      // which is a write of the device's own: bus mastering on.
+      config.store16(4, config.load16(4) | 0x4)
       let pin = try PCIInterrupt(device, config: config)
       let irq = try InterruptPort(try device.interrupt())
       for _ in 0..<100 {
@@ -77,9 +79,8 @@ enum EduDMA {
       }
       findings.append(pin.msix ? "MSI 100 taken" : "irq \(try device.interruptNumber()) 100 taken")
 
-      // DMA: bus mastering on, then 4 KiB to the device and back.
+      // DMA: 4 KiB to the device and back.
       guard let bti = device.takeBTI() else { throw .notFound }
-      config.store16(4, config.load16(4) | 0x4)
       let pinned = PinnedMemory(bti: bti)
       if let (pointer, address) = unsafe try? pinned.allocate(bytes: 4096) {
         let page = unsafe pointer.bindMemory(to: UInt8.self, capacity: 4096)

@@ -8,8 +8,7 @@ sources are in the tree. Nothing compiles most of them now, so expect calls of C
 - **Modules:** a program names none: `cmake/CroiUser.cmake` finds what it imports. A library directory that is a module there (`drivers/block/lib`,
   as `Sd`) is imported; one that isn't (`drivers/video/lib`) is compiled in, as the sources below say.
 - **REPORT** is `user/test/native/Check.swift user/test/report/Report.swift`, the native tests' report.
-- **UNMARKED** may be needed: Croi's build didn't take the mark. A module marked UNPORTED in `CroiUser.cmake` (Ld, Hot, GPUClient,
-  VulkanDriversNative, GPUCoreMali, Loinnir, RadharcGPU, UIGPU) has to be ported before a program that imports it.
+- **UNMARKED** may be needed: Croi's build didn't take the mark. A module marked UNPORTED in `CroiUser.cmake` (Ld, Hot) has to be ported before a program that imports it.
 - **Left out:** Croi's own tests that Athanor's suites replace (m2, sys-test, ipc-test, node-test, pci-test, acpi-test, warmboot-test), and
   icount, which waits for the speed pass (`user/icount`).
 
@@ -17,12 +16,9 @@ sources are in the tree. Nothing compiles most of them now, so expect calls of C
 
 | Program | Arguments of `croi_user_program(OUT ...)` | Test, manifest, machine |
 |---|---|---|
-| xhci | `PIE SYS IPC SWIFT drivers/usb/xhci/Main.swift drivers/usb/xhci/lib/*.swift drivers/usb/bus/*.swift drivers/usb/lib/*.swift` | usb-test. QEMU: `-device qemu-xhci,id=usb` |
-| usb-test | `PIE SYS IPC SWIFT drivers/usb/tests/native/Main.swift REPORT` | `drivers/usb/tests/native/usb-test.manifest`. QEMU: the stick and a write-protected copy as `-blockdev` nodes `stick` and `stickro`, `-device usb-storage,bus=usb.0,drive=stick,id=stick`; the test pulls it out and puts it back through the monitor |
 | ehci | `PIE SYS IPC SWIFT drivers/usb/ehci/Main.swift drivers/usb/ehci/lib/Controller.swift drivers/usb/bus/*.swift drivers/usb/lib/Descriptors.swift drivers/usb/lib/Mass.swift` | no boot test; QEMU has `-device usb-ehci`; the K1 has two |
 | time | `PIE SYS SWIFT services/time/Main.swift services/time/lib/RTC.swift` | TimeTests on the host; launch-test on amd64 (`system/launch/tests/native/manifests/time.manifest`), elsewhere `services/time/time-devmgr.manifest` with a clock driver. It needs a way to publish UTC: the clock every program reads is in the kernel's support page, which nothing writes after boot |
 | send | `PIE SYS IPC SWIFT services/fs/send/Main.swift` | the snapshot part of boot-cpu |
-| virtio-gpu | `PIE SYS IPC SWIFT drivers/display/virtio-gpu/*.swift` | display-test (2D), the GPU rows (3D). QEMU, 2D: `-device virtio-gpu-pci,max_outputs=2,edid=on,xres=1024,yres=768` |
 | display-test | `PIE SYS IPC SWIFT drivers/display/tests/native/Main.swift REPORT` | `drivers/display/tests/native/display-test.manifest`, in the desktop's image |
 | video-soft | `PIE SYS IPC SWIFT drivers/video/soft/Main.swift drivers/video/lib/*.swift` | `drivers/video/soft/video-soft.manifest`; video-test |
 | video-test | `PIE SYS IPC SWIFT drivers/video/soft/tests/native/Main.swift drivers/video/lib/*.swift REPORT` | `drivers/video/soft/tests/native/video-test.manifest` |
@@ -47,10 +43,12 @@ sources are in the tree. Nothing compiles most of them now, so expect calls of C
 
 ## The GPU (Venus in QEMU on a Linux host, Mali on the Sky1)
 
+loinnir-test, compose-test and mali are built (`kernel-athanor/gpu.cmake`). Not yet: an image for the board that has all three with Mali's
+firmware (`firmware/packages`) and the tests' board manifests, `loinnir-test-board.manifest` and `compose-test-board.manifest`.
+
 | Program | Arguments of `croi_user_program(OUT ...)` | Test, manifest, machine |
 |---|---|---|
 | gpu-test | `PIE SYS IPC SWIFT drivers/gpu/tests/native/*.swift drivers/gpu/tests/native/generated/*.swift REPORT graphics/mali/lib/*.swift graphics/compiler/spirv/*.swift graphics/compiler/ir/*.swift graphics/compiler/passes/*.swift graphics/compiler/valhall/*.swift graphics/compiler/valhall/backend/lib/*.swift STACK 1048576` | the board's: `drivers/gpu/tests/native/gpu-test.manifest`; STACK 1048576 |
-| mali | `PIE SYS IPC SWIFT drivers/gpu/mali/*.swift drivers/gpu/mali/lib/Link.swift drivers/gpu/mali/lib/MMU.swift drivers/gpu/mali/lib/Mali.swift drivers/gpu/mali/lib/Firmware.swift drivers/gpu/mali/lib/CSF.swift drivers/gpu/mali/lib/CSFHost.swift drivers/gpu/mali/lib/Ring.swift drivers/gpu/mali/lib/VARange.swift drivers/gpu/mali/lib/ASSlots.swift drivers/gpu/mali/lib/Scheduler.swift drivers/gpu/mali/lib/Control.swift drivers/gpu/mali/lib/InterfaceText.swift drivers/gpu/mali/lib/EventLog.swift drivers/gpu/mali/lib/GPUIRQ.swift lib/pagetables/PageTables/*.swift drivers/gpu/mali/lib/Retire.swift` | the board's; firmware from `firmware/packages` |
 
 ## The Sky1 (Orange Pi 6 Plus)
 

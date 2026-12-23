@@ -69,7 +69,7 @@ enum LeaseNotices {
         Crucible.writeWord(at(e.index), w0); Crucible.writeWord(at(e.index) + 8, a3 | a4 << 32)
         unlock()
         let state = Arena.tag(arena(.lease), e.index)                    // read after the binding is written: an end meanwhile is seen here or there
-        if state == 1 { raise(w0, a3) } else if state == 2 { raise(w0, a4) }
+        if state == LeaseState.clear { raise(w0, a4) } else if state != LeaseState.held { raise(w0, a3) }
         return SyscallResult(status: .ok)
     }
 }

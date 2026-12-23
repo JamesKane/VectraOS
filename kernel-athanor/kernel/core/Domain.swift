@@ -218,8 +218,10 @@ enum Domain {
     }
 
     private static func destroyOwned(_ me: UInt64, _ line: inout Line) {
-        for k in [Kind.domain, .thread, .waitSet, .line, .stream, .trap, .window, .lease, .doorbell, .signal, .endpoint, .schedContext, .memory] {
-            let base = Kernel.arena(k)
+        // Not an array: whether the compiler drops its storage's release, which the kernel has no runtime for, depends on what is inlined here.
+        let kinds: InlineArray<13, Kind> = [.domain, .thread, .waitSet, .line, .stream, .trap, .window, .lease, .doorbell, .signal, .endpoint, .schedContext, .memory]
+        for n in kinds.indices {
+            let k = kinds[n], base = Kernel.arena(k)
             var i: UInt64 = 0
             while i < Arena.capacity(base) { destroyIfOwned(k, base, i, by: me, &line); i += 1 }
             Watchdog.step()
@@ -425,11 +427,13 @@ enum Domain {
     }
 
     /// Maps `pages` pages of a window (physical pages from `firstPage`, `objectPages` of them) from page `offset`, with the window's memory type: present when
-    /// touched, no object held, no frame counted.
+    /// touched, no object held, no frame counted. `held`, asked under the lock, says the window and its lease have not ended: their end is stored before
+    /// its walk takes this lock (`severDevice`), so the walk finds the mapping or the mapping is refused.
     static func mapDevice(_ rec: UInt64, firstPage: UInt64, objectPages: UInt64, offset: UInt64, pages: UInt64, hint: UInt64,
-                          access: Access, ceiling: Access, type: UInt64 = 0, lease: UInt64 = 0, window: UInt64 = 0) -> (Status, UInt64) {
+                          access: Access, ceiling: Access, type: UInt64 = 0, lease: UInt64 = 0, window: UInt64 = 0,
+                          whileHeld held: () -> Bool = { true }) -> (Status, UInt64) {
         lock(rec); defer { unlock(rec) }
-        guard state(rec) < 2 else { return (.revoked, 0) }                  // as `map`
+        guard state(rec) < 2, held() else { return (.revoked, 0) }                  // as `map`
         guard pages > 0, offset <= objectPages, pages <= objectPages - offset, access.bits & ~ceiling.bits == 0, access.bits != 0, !access.isWX else { return (.invalid, 0) }
         guard pages <= (Crucible.userLimit - firstMappable) / pageBytes, hint & (pageBytes - 1) == 0, room(rec) else { return (.invalid, 0) }
         let bytes = pages * pageBytes

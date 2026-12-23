@@ -122,8 +122,10 @@ public struct DriverManifest: Sendable {
   public var describe = ""
   public var rules: [MatchRule] = []
   public var fallback = false
-  /// The device's DMA address width: its BTI is narrowed to it.
+  /// The device's DMA address width: its Stream is narrowed to it.
   public var addressBits: UInt32 = 64
+  /// Whether the record says it (`dma-bits`): a platform device whose record says nothing of its DMA has none.
+  public var saysAddressBits = false
   /// The physical memory its device reaches without an IOMMU, and the bus
   /// address of that memory's first byte (`dma-window CPU-BASE SIZE
   /// BUS-BASE`, D182): its passthrough BTI's window and bus offset.
@@ -279,6 +281,7 @@ public struct DriverIndex: Sendable {
           throw fail("'dma-bits' takes 12 to 64")
         }
         drivers[i].addressBits = bits
+        drivers[i].saysAddressBits = true
       } else if same(directive, "power-write") {
         guard rest.count == 2, let a = Self.wide(rest[0]), let v = Self.wide(rest[1]), a & 3 == 0, v <= 0xFFFF_FFFF else {
           throw fail("'power-write' takes a word's address and its value")

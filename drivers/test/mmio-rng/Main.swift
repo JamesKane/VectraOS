@@ -10,6 +10,7 @@
 //            bytes of the file its record names that came right, and `absent`
 //            that another it names is not there
 //   ctl      `crash`: asks for another page and faults, the device's to write;
+//            `crash standing`: the same, its interrupt up and not taken;
 //            `hang`: from now on devmgr's notice to stop is never answered
 // Told to stop, it resets its device and says so.
 // The tests' alone (kernel-athanor/platform.cmake).
@@ -22,6 +23,17 @@ import Virtio
 
 struct Failed: Error { var what: StaticString }
 
+/// The device's registers, in a class for the closures that use them. Swift
+/// 6.4 gives a closure's box that holds another module's `~Copyable` value
+/// itself a destroy function that calls itself, so letting go of it never
+/// ends: a driver that failed would spin, and never say why.
+final class Device: Sendable {
+  let registers: Registers
+  init(_ r: consuming Registers) { registers = r }
+  func load32(_ o: Int) -> UInt32 { registers.load32(o) }
+  func store32(_ o: Int, _ v: UInt32) { registers.store32(o, v) }
+}
+
 @main struct MMIORng {
   static func main() {
     var resources = DeviceResources(take: { Startup.current.take($0)?.release() })
@@ -33,9 +45,10 @@ struct Failed: Error { var what: StaticString }
 
   static func run(_ resources: inout DeviceResources) throws(Failed) {
     guard resources.confined() else { throw Failed(what: "it reaches more than its device") }
-    guard let r = try? resources.map(bar: 0) else { throw Failed(what: "no registers") }
+    guard let window = try? resources.map(bar: 0) else { throw Failed(what: "no registers") }
+    let r = Device(window)
     guard r.load32(0) == 0x7472_6976 else { throw Failed(what: "not virtio-mmio") }
-    if r.load32(8) == 0 { Process.exit(code: 0) }  // no device in the slot
+    if r.load32(8) == 0 { return }  // no device in the slot
     guard r.load32(4) == 2, r.load32(8) == 4 else { throw Failed(what: "not a modern entropy device") }
     // Reset: nothing an earlier host asked for is under way after it (§4.2.3.1).
     r.store32(0x70, 0)
@@ -45,6 +58,8 @@ struct Failed: Error { var what: StaticString }
     r.store32(0x70, 11)  // FEATURES_OK
     guard r.load32(0x70) & 8 != 0 else { throw Failed(what: "its features were refused") }
     guard let irq = try? resources.interrupt(), let port = try? InterruptPort(irq) else { throw Failed(what: "no interrupt") }
+    // What an earlier host's request raised was over with the reset.
+    guard (try? port.wait(deadline: Clock.monotonic())) == nil else { throw Failed(what: "an interrupt from before the reset") }
     guard let stream = resources.takeBTI() else { throw Failed(what: "no Stream") }
     // Its reach only narrows, so it can't be made to take in all of memory.
     guard sys(Call.lease, LeaseOp.reach, stream.raw, 0, 1 << 44, 0).status != 0 else { throw Failed(what: "its reach widened") }
@@ -79,10 +94,12 @@ struct Failed: Error { var what: StaticString }
       while r.load32(0x70) != 0 { sleep(until: Clock.monotonic() + 1_000_000) }
       print("mmio-rng: told to stop: its device is reset")
     }
-    tree.text("status", read: { "filled \(filled > 0 ? "yes" : "no")\nreach ok\n\(firmware)\n" })
+    tree.text("status", read: { "filled \(filled > 0 ? "yes" : "no")\nreach ok\n\(firmware)\ninstance \(Process.epoch)\n" })
     tree.text("ctl", read: { "" }, write: { (text: String) throws(NodeError) in
       if text.utf8.starts(with: "hang".utf8) { hang.withLock { $0 = true }; return }
       ask()
+      // `crash standing`: once the device has answered, its interrupt up for the next host to find.
+      if text.utf8.starts(with: "crash standing".utf8) { while r.load32(0x60) == 0 { sleep(until: Clock.monotonic() + 1_000_000) } }
       unsafe UnsafeMutablePointer<UInt32>(bitPattern: 0x10)!.pointee = 1
     })
     guard (try? tree.serve(export)) != nil else { throw Failed(what: "can't serve") }

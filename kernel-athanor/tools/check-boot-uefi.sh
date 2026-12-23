@@ -9,7 +9,7 @@
 # Exits 0 when they all do. A control with a pattern that cannot appear must exit non-zero.
 # QEMU is waited for as the script ends, so a boot that follows on the same disk (check-persist.sh) finds the disk's lock released.
 # ATHANOR_REPLAY=LOG: judge a console log a boot kept, with no boot (what a control needs: check-controls.sh). ATHANOR_KEEP_LOG=FILE keeps this boot's log
-# there; ATHANOR_KEEP_LINK=FILE its first cpu session's output; ATHANOR_RUN=DIR: no test but a machine for a person (run.sh): this process becomes QEMU, its files in DIR. ATHANOR_LOG=FILE has the console written to it from the start, for a script that answers the guest. ATHANOR_CONTROLS=KERNEL-ELF: when the patterns all appeared, the controls are replayed against this boot's log (check-controls.sh).
+# there; ATHANOR_KEEP_LINK=FILE its first cpu session's output; ATHANOR_RUN=DIR: no test but a machine for a person (run.sh): this process becomes QEMU, its files in DIR. ATHANOR_LOG=FILE has the console written to it from the start, for a script that answers the guest. ATHANOR_KEEP_BUILD=FILE: when the boot passed, the sum of its kernel and bootfs is written there, beside the log kept.
 set -uo pipefail
 bootfs=""; rsdp=""
 while [ "${1:-}" = "--bootfs" ] || [ "${1:-}" = "--rsdp" ]; do
@@ -28,6 +28,7 @@ trap '[ -z "${ATHANOR_KEEP_LOG:-}" ] || cp "$log" "$ATHANOR_KEEP_LOG" 2>/dev/nul
 if [ -n "${ATHANOR_RUN:-}" ]; then trap - EXIT; rm -rf "$work"; work="$ATHANOR_RUN"; log="$work/console.log"; fi
 if [ -n "$replay" ]; then cp "$replay" "$log"; else
 : >"$log"
+[ -z "${ATHANOR_KEEP_BUILD:-}" ] || rm -f "$ATHANOR_KEEP_BUILD" "$ATHANOR_KEEP_LOG"
 data="${ATHANOR_DISK:-$work/data.img}"
 [ -e "$data" ] || truncate -s 16M "$data"
 # ATHANOR_BOOT_IMAGE: a raw disk image the firmware boots from, in place of the ESP directory (the installer writes back to its stick);
@@ -44,7 +45,9 @@ extra=(); [ -z "${ATHANOR_DISK2:-}" ] || extra=(-drive "if=none,format=raw,file=
 # The QEMU devices the probes and services drive (edu, virtio input and the console link); ATHANOR_NO_VIRTIO=1 leaves them out with the data
 # disk, and boots from an NVMe disk, as the board does: every probe and service of a virtio or edu device must then say it skips.
 first=(-device edu); [ "${ATHANOR_ARCH:-arm64}" = "amd64" ] || first+=(-device ramfb)
-devices=(-device virtio-keyboard-pci,id=kbd0 -device virtio-mouse-pci,id=mouse0 -device virtio-tablet-pci,id=tab0 -chardev "socket,id=link,path=$work/link.sock,server=on,wait=off" -device virtio-serial-pci,id=vser0 -device virtconsole,chardev=link)
+# ATHANOR_USB_INPUT=1 leaves out virtio's input: QEMU gives a key to one keyboard, the last a driver started, and that would be virtio's.
+devices=(); [ -n "${ATHANOR_USB_INPUT:-}" ] || devices=(-device virtio-keyboard-pci,id=kbd0 -device virtio-mouse-pci,id=mouse0 -device virtio-tablet-pci,id=tab0)
+devices+=(-chardev "socket,id=link,path=$work/link.sock,server=on,wait=off" -device virtio-serial-pci,id=vser0 -device virtconsole,chardev=link)
 # ATHANOR_NETDEV: a QEMU -netdev with the id net0, and a virtio network card on it (check-net.sh); without it there is no network.
 [ -z "${ATHANOR_NETDEV:-}" ] || devices+=(-netdev "$ATHANOR_NETDEV" -device virtio-net-pci,netdev=net0,disable-legacy=on,iommu_platform=on,romfile=)
 # ATHANOR_SOUND=virtio or hda: a sound device with an output and an input, on a backend that is silent and keeps the device's time.
@@ -52,6 +55,9 @@ case "${ATHANOR_SOUND:-}" in
   virtio) devices+=(-audiodev none,id=snd0 -device virtio-sound-pci,audiodev=snd0,disable-legacy=on,iommu_platform=on) ;;
   hda) devices+=(-audiodev none,id=snd0 -device ich9-intel-hda -device hda-duplex,audiodev=snd0) ;;
 esac
+# ATHANOR_SD and ATHANOR_EMMC: a raw image (its size a power of two) as an SD card or an eMMC, each in an SD host controller of its own (check-driver.sh).
+[ -z "${ATHANOR_SD:-}" ] || devices+=(-drive "if=none,format=raw,file=$ATHANOR_SD,id=sd0" -device sdhci-pci,sd-spec-version=3 -device sd-card,drive=sd0)
+[ -z "${ATHANOR_EMMC:-}" ] || devices+=(-drive "if=none,format=raw,file=$ATHANOR_EMMC,id=emmc0" -device sdhci-pci,sd-spec-version=3 -device emmc,drive=emmc0)
 # ATHANOR_GPU=2d: a virtio GPU of two outputs, one enabled at 1024x768, beside the boot's framebuffer. venus: one whose contexts QEMU renders on
 # this machine's GPU (check-venus.sh); its blobs are the guest's to map, so the guest's memory is a file both have.
 display=none; memory=()
@@ -60,9 +66,15 @@ case "${ATHANOR_GPU:-}" in
          display=egl-headless; memory=(-object memory-backend-memfd,id=mem,size=6G,share=on -machine memory-backend=mem) ;;
   2d) devices+=(-device virtio-gpu-pci,id=gpu0,iommu_platform=on,disable-legacy=on,max_outputs=2,edid=on,xres=1024,yres=768) ;;
 esac
-# ATHANOR_SD and ATHANOR_EMMC: a raw image (its size a power of two) as an SD card or an eMMC, each in an SD host controller of its own (check-driver.sh).
-[ -z "${ATHANOR_SD:-}" ] || devices+=(-drive "if=none,format=raw,file=$ATHANOR_SD,id=sd0" -device sdhci-pci,sd-spec-version=3 -device sd-card,drive=sd0)
-[ -z "${ATHANOR_EMMC:-}" ] || devices+=(-drive "if=none,format=raw,file=$ATHANOR_EMMC,id=emmc0" -device sdhci-pci,sd-spec-version=3 -device emmc,drive=emmc0)
+# ATHANOR_USB=1: a USB controller (xHCI) with a hub on its port 4. ATHANOR_USB_STICK: a raw image, as a USB stick on it (`stick`), and ATHANOR_USB_LOCKED
+# one as the write-protected drive `stickro`, which nothing holds until a program asks (`qemu: device_add usb-storage,bus=usb.0,drive=stickro,...`):
+# both are nodes of their own, so a stick pulled out can be put back. ATHANOR_USB_INPUT=1: a keyboard and a mouse on the hub, and no other.
+if [ -n "${ATHANOR_USB:-}" ]; then
+  devices+=(-device qemu-xhci,id=usb -device usb-hub,bus=usb.0,port=4)
+  [ -z "${ATHANOR_USB_STICK:-}" ] || devices+=(-blockdev "driver=raw,node-name=stick,file.driver=file,file.filename=$ATHANOR_USB_STICK" -device usb-storage,bus=usb.0,drive=stick,id=stick)
+  [ -z "${ATHANOR_USB_LOCKED:-}" ] || devices+=(-blockdev "driver=raw,node-name=stickro,read-only=on,file.driver=file,file.read-only=on,file.filename=$ATHANOR_USB_LOCKED")
+  [ -z "${ATHANOR_USB_INPUT:-}" ] || devices+=(-device usb-kbd,bus=usb.0,port=4.1 -device usb-mouse,bus=usb.0,port=4.2)
+fi
 # ATHANOR_MMIO_RNG=1 (arm64): virtio's entropy device in the first virtio-mmio slot, which ACPI names: a platform device with DMA.
 [ -z "${ATHANOR_MMIO_RNG:-}" ] || devices+=(-global virtio-mmio.force-legacy=false -device virtio-rng-device,bus=virtio-mmio-bus.0)
 if [ -n "${ATHANOR_NO_VIRTIO:-}" ]; then
@@ -175,7 +187,7 @@ lpid=$!
 pump() {
   local sock="$work/qmp.sock"
   [ -z "${ATHANOR_NO_INPUT:-}" ] || return                                                   # ATHANOR_NO_INPUT: nobody at the keys, as at a board
-  while in_time && ! { tr -d '\r' <"$log" | grep -q "^radharc: [0-9]*x[0-9]* on "; }; do sleep 0.1; done
+  while in_time && ! { tr -d '\r' <"$log" | grep -q "^radharc: [0-9]*x[0-9]* on \|^qemu: "; }; do sleep 0.1; done
   [ -S "$sock" ] || return
   mkfifo "$work/q"
   nc -U "$sock" <"$work/q" >/dev/null 2>&1 &
@@ -210,6 +222,11 @@ pump() {
         # `mouse_right down` or `up`: the secondary button; `mouse_wheel up` or `down`: one notch of the wheel.
         mouse_right) if [ "$1" = down ]; then arg=true; else arg=false; fi
           echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"btn\",\"data\":{\"down\":$arg,\"button\":\"right\"}}]}}" >&7 ;;
+        # `device_add DRIVER,PROPERTY=VALUE,...` and `device_del ID`: a device plugged in, and pulled out.
+        device_add) arg="\"driver\":\"${1%%,*}\""
+          for key in $(echo "${1#*,}" | tr , " "); do arg="$arg,\"${key%%=*}\":\"${key#*=}\""; done
+          echo "{\"execute\":\"device_add\",\"arguments\":{$arg}}" >&7 ;;
+        device_del) echo "{\"execute\":\"device_del\",\"arguments\":{\"id\":\"$1\"}}" >&7 ;;
         mouse_wheel) b="wheel-$1"
           echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"btn\",\"data\":{\"down\":true,\"button\":\"$b\"}}]}}" >&7
           echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"btn\",\"data\":{\"down\":false,\"button\":\"$b\"}}]}}" >&7 ;;
@@ -296,9 +313,8 @@ while in_time; do
     if [ -n "${ATHANOR_CALL_STATUSES:-}" ]; then
       "$here/check-call-statuses.sh" "$log" "$ATHANOR_CALL_STATUSES" "$here/../kernel/include/athanor/abi.h" || exit 1
     fi
-    if [ -n "${ATHANOR_CONTROLS:-}" ] && [ -z "$replay" ]; then
-      cp "$log" "$work/kept.log"; "$here/check-controls.sh" "$work/kept.log" "$ATHANOR_CONTROLS" "$esp" "$edk2" "$cores" || exit 1
-    fi
+    # Which build the log kept is of, for who judges it later (check-controls.sh).
+    [ -z "${ATHANOR_KEEP_BUILD:-}" ] || cat "$esp/croi/kernel.elf" "$esp/croi/bootfs.img" | cksum >"$ATHANOR_KEEP_BUILD"
     echo "ok: $*"; exit 0
   fi
   kill -0 "$qpid" 2>/dev/null || break

@@ -127,12 +127,8 @@ enum Hardware {
         guard let type = WindowTable.typeToMap(w.index) else { return SyscallResult(status: .busy) }
         let owner = Arena.tag(arena(.window), w.index)
         let (st, va) = Domain.mapDevice(Arena.data(arena(.domain), d.index), firstPage: page(data), objectPages: pages(data), offset: offset / 4096,
-                                        pages: length / 4096, hint: hint, access: want, ceiling: Syscall.ceiling(w.rights), type: type, lease: owner, window: w.index + 1)
-        // Ended meanwhile, on another core: its ender's walk may have passed this domain before the mapping was added, so the mapper severs it.
-        // Read after the domain's lock dropped: an ender that took that lock after the mapping was added had already ended the object.
-        if st == .ok, owner != 0, Arena.tag(arena(.lease), owner - 1) != 0 { Domain.severDevice(lease: owner, domains: arena(.domain)); return SyscallResult(status: .revoked) }
-        if st == .ok, Arena.liveGeneration(arena(.window), w.index) != w.objectGeneration {
-            Domain.severDevice(window: w.index + 1, domains: arena(.domain)); return SyscallResult(status: .revoked)
+                                        pages: length / 4096, hint: hint, access: want, ceiling: Syscall.ceiling(w.rights), type: type, lease: owner, window: w.index + 1) {
+            (owner == 0 || Arena.tag(arena(.lease), owner - 1) == LeaseState.held) && Arena.liveGeneration(arena(.window), w.index) == w.objectGeneration
         }
         return SyscallResult(status: st, r1: va)
     }
@@ -258,17 +254,24 @@ enum Lines {
         }
         setBudget(lease, 0)
     }
-    /// A lease whose budget is live and whose parent's is not (its parent was severed): it is severed in turn.
-    static func orphan() -> UInt64? {
-        guard table != 0 else { return nil }
+    /// A lease whose budget is live and whose parent's is not (its parent was severed): it is severed in turn, by the core that takes it here
+    /// (LeaseEnd.swift). It is alive while its budget is, which ends under this lock, so it is pinned before it can go.
+    static func orphan(_ leases: UInt64) -> LeaseOrphan {
+        guard table != 0 else { return .none }
         lock(); defer { unlock() }
-        var i: UInt64 = 0
+        var i: UInt64 = 0, taken = false
         while i < maxLeases {
             let w = budget(i), parent = w >> 32 & 0xffff
-            if w & live != 0, parent != 0, parent > maxLeases || budget(parent - 1) & live == 0 { return i }
+            if w & live != 0, parent != 0, parent > maxLeases || budget(parent - 1) & live == 0, let g = Arena.liveGeneration(leases, i) {
+                if Arena.tag(leases, i) < LeaseState.severing, case .pinned = Arena.pin(leases, i, generation: g) {
+                    if Arena.raiseTag(leases, i, to: LeaseState.severing) < LeaseState.severing { return .claimed(i) }
+                    Arena.unpin(leases, i)                                                    // another core named it meanwhile; not its last pin, as it is alive
+                }
+                taken = true
+            }
             i += 1
         }
-        return nil
+        return taken ? .taken : .none
     }
     /// STATE's figures: what the lease can still spend, and its total (0, 0 with no budget).
     static func budgetOf(_ lease: (index: UInt64, generation: UInt64)) -> (spendable: UInt64, total: UInt64) {
@@ -767,9 +770,9 @@ extension Hardware {
         switch op {
         case 11:
             let b = Lines.budgetOf((e.index, e.objectGeneration))
-            return SyscallResult(status: .ok, r1: state, r2: b.spendable, r3: b.total)
+            return SyscallResult(status: .ok, r1: LeaseState.told(state), r2: b.spendable, r3: b.total)
         case 9:
-            if state == 0, a2 & 1 == 0 { Arena.setTag(arena(.lease), e.index, 1); LeaseNotices.moved(lease: e.index, to: 1); return SyscallResult(status: .busy) }
+            if a2 & 1 == 0, LeaseEnd<Parts>.quiesce(arena, e.index) { return SyscallResult(status: .busy) }
             sever(arena, lease: e.index)
             return SyscallResult(status: .ok)
         default:
@@ -779,29 +782,33 @@ extension Hardware {
         }
     }
 
-    /// Severs a lease, then every lease derived from it, at any depth: a child whose parent's budget has ended is an orphan, severed in turn
-    /// (one at a time, from a scan of the bounded budget table, so the depth costs no stack).
-    static func sever(_ arena: (Kind) -> UInt64, lease: UInt64) {
-        severOne(arena, lease: lease)
-        while let o = Lines.orphan() { severOne(arena, lease: o) }
-    }
+    /// Severs a lease, which the caller pins, and every lease derived from it, at any depth (LeaseEnd.swift): both are clear when it returns.
+    static func sever(_ arena: (Kind) -> UInt64, lease: UInt64) { LeaseEnd<Parts>.sever(arena, lease) }
 
-    private static func severOne(_ arena: (Kind) -> UInt64, lease: UInt64) {
-        Arena.setTag(arena(.lease), lease, 2)
-        Lines.endBudget(lease: lease)                                   // its whole budget back to its parent; its children are orphans now
-        WindowTable.severing(arena(.window), lease: lease)
-        for kind in [Kind.line, .stream, .trap] {
-            let base = arena(kind)
-            var i: UInt64 = 0
-            while i < Arena.capacity(base) {
-                if let g = Arena.liveGeneration(base, i), Arena.tag(base, i) == lease + 1 { Arena.destroy(base, i, generation: g) }      // by the generation seen: a handle's DESTROY may end it meanwhile
-                i += 1
+    /// What a lease is made of, and where its state and budget are.
+    enum Parts: LeaseEndWorld {
+        static func state(_ arena: (Kind) -> UInt64, _ lease: UInt64) -> UInt64 { Arena.tag(arena(.lease), lease) }
+        static func raise(_ arena: (Kind) -> UInt64, _ lease: UInt64, to v: UInt64) -> UInt64 { Arena.raiseTag(arena(.lease), lease, to: v) }
+        static func takeApart(_ arena: (Kind) -> UInt64, _ lease: UInt64) {
+            WindowTable.severing(arena(.window), lease: lease)
+            let kinds: InlineArray<3, Kind> = [.line, .stream, .trap]
+            for n in kinds.indices {
+                let base = arena(kinds[n])
+                var i: UInt64 = 0
+                while i < Arena.capacity(base) {
+                    if let g = Arena.liveGeneration(base, i), Arena.tag(base, i) == lease + 1 { Arena.destroy(base, i, generation: g) }      // by the generation seen: a handle's DESTROY may end it meanwhile
+                    i += 1
+                }
             }
+            Domain.severDevice(lease: lease + 1, domains: arena(.domain))
+            WindowTable.severed(arena(.window))
+            IoPorts.drop(lease: lease + 1, domains: arena(.domain))          // its port ranges closed on every core
         }
-        Domain.severDevice(lease: lease + 1, domains: arena(.domain))
-        WindowTable.severed(arena(.window))
-        IoPorts.drop(lease: lease + 1, domains: arena(.domain))          // its port ranges closed on every core
-        LeaseNotices.moved(lease: lease, to: 2)                         // clear: its holder is told after everything derived is gone
+        static func endBudget(_ lease: UInt64) { Lines.endBudget(lease: lease) }
+        static func orphan(_ arena: (Kind) -> UInt64) -> LeaseOrphan { Lines.orphan(arena(.lease)) }
+        static func unpin(_ arena: (Kind) -> UInt64, _ lease: UInt64) { Arena.unpin(arena(.lease), lease) }
+        static func tell(_ lease: UInt64, _ told: UInt64) { LeaseNotices.moved(lease: lease, to: told) }
+        static func pause() { Crucible.relax() }
     }
 
     /// lease op 17 DERIVE(lease, vectors, base, length) -> a child lease (GRANT, DESTROY, INSPECT, MANAGE) over the parent's pages, with `vectors` of the
@@ -820,12 +827,14 @@ extension Hardware {
         guard carved == .ok else { Arena.destroy(arena(.lease), made.index, generation: made.generation); return SyscallResult(status: carved) }
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits)
         guard let h = CapTable.install(table, kind: .lease, index: made.index, objectGeneration: made.generation, rights: rights) else {
-            Lines.endBudget(lease: made.index)
-            Arena.destroy(arena(.lease), made.index, generation: made.generation)
+            endHeld(.lease, arena, made.index, generation: made.generation)       // its parent's end on another core may be at it: waited for
             return SyscallResult(status: .noMemory)
         }
-        // The parent severed meanwhile: its severing may have scanned before the child's budget was written, so the deriver severs the child.
-        guard Arena.tag(arena(.lease), e.index) == 0 else { sever(arena, lease: made.index); return SyscallResult(status: .revoked) }
+        // The parent's end meanwhile finds the child, by its budget: the maker is refused rather than handed a lease that has ended or will.
+        guard Arena.tag(arena(.lease), e.index) == 0 else {
+            if case .pinned = Arena.pin(arena(.lease), made.index, generation: made.generation) { sever(arena, lease: made.index); Arena.unpin(arena(.lease), made.index) }
+            return SyscallResult(status: .revoked)
+        }
         return SyscallResult(status: .ok, r1: h.raw)
     }
 }
