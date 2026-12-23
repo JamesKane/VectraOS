@@ -663,3 +663,9 @@ Things to know from it:
 It has one path now. `croi_handoff_t` is gone: `lib/handoff` keeps the memory ranges, which the kernel reads, and the loader's own records of
 the console and the framebuffer. The options it read from the kernel's command line are gone with it (`croi.kaslr=off`,
 `loader.console=dbg2`, `croi.panic=warmboot`). rv64's part is in the board's notebook (`docs/boards/orangepi-rv2/README.md`).
+
+### The rest of userland (the fourth commit)
+
+`user/m2` and the unused `kernel-athanor/lib/supply` are gone. m2 was the only measure of the kernel's and IPC's budgets: what it measured, how, and
+the limits it held are in `docs/performance.md` ("Kernel and IPC"), for the speed pass; the source is at defc95fb. Croi's launch-test and
+desktop-test stay, uncompiled, until their checks are compared with Athanor's one by one (`docs/unported.md`); node-test stays as tier 1's.

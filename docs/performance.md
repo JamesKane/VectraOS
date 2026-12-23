@@ -59,8 +59,27 @@ against croi.
 | uncontended futex | 0 syscalls |
 | IRQ → driver thread | < 5 µs |
 | real-time wake error, p99 | < 100 µs |
-| On arm64, until these are met, m2 enforces the Orange Pi 6 Plus's figures as it ships plus ~15%, with the budgets above as targets (the owner, 2026-12-10): null syscall 155 ns, `channel_call` 2.45 µs, port wake 3.3 µs, counter wake 2.95 µs, `ring.round_trip` 410 ns | |
+| On arm64, until these are met, the limits are the Orange Pi 6 Plus's figures as it shipped with Croi plus ~15%, with the budgets above as targets (the owner, 2026-12-10): null syscall 155 ns, `channel_call` 2.45 µs, port wake 3.3 µs, counter wake 2.95 µs, `ring.round_trip` 410 ns | |
 | ring throughput, 64-byte slots, cross-core, each side letting go every 64 slots (`ring.per_1000_slots`, D159) *(new)* | ≥ 100 M slots/s |
+
+**No running check judges these on Athanor yet.** On Croi `bin/m2` measured them, and the spawn → main and idle wakeups below; it is in the
+history (`user/m2` at defc95fb). callbench(8) prints what Athanor's calls cost, under names of its own and without limits. The speed pass
+brings the rest back. How m2 measured each, for figures that compare:
+
+| Budget | How | Limit it held | On Athanor |
+|---|---|---|---|
+| `syscall.null` | the null call itself | 100 ns; arm64 155 | callbench's `call.addr_wake` is a real call, not the null one |
+| `ipc.channel_call` | a server on one port, its channel bound once and read until it blocks; client and server on one core, deadline donation | 1,600 ns, target 1,000; arm64 2,450 | callbench's `ipc.round_trip.same_core` |
+| `port.wake_median`, `port.wake_p99` | from `counter_add`'s entry on one CPU to `port_wait`'s exit on another, by the trace, bound once a round | median 2,000 ns; arm64 3,300 | callbench's `signal.round_trip.other_core` is two wakes, there and back |
+| `counter.wake_median`, `counter.wake_p99` | the same, with a ring's doorbell binding (every change, persistent) | median 2,000 ns; arm64 2,950 | nothing |
+| `timer.wake_error_p99` | a deadline thread sleeping to absolute deadlines: how late it runs by the clock they come from, not by trace times | 100,000 ns | nothing |
+| `ring.per_1000_slots` | 4 million slots of 64 bytes through a ring of 256, two CPUs, 64 slots at most between publishes and between releases, 50 µs of spinning before a side sleeps; every slot's first and last word checked | 10,000 ns | nothing: ringtest judges the ring, not its time |
+| `ring.round_trip` | the mean of 100,000, after 1,000 left out: one slot there and one back through two rings of 64, both sides spinning | 300 ns; arm64 410, target 300 | nothing |
+| `ring.kicks` | the doorbells either side rang in the ring runs | 0 on hardware, by history under a hypervisor | nothing |
+| `process.spawn_to_main` | userboot's clock before it made the process (`croi.spawn_ns=`) to main's first line | 200,000 ns | nothing |
+| `idle.wakeups` | every CPU's interrupts and IPIs while m2 slept 500 ms, less the one that woke it, once the log was drained and its buffers were faulted in; the quietest of three windows | 0, enforced on every boot | nothing |
+
+It ran each on the two CPUs of most capacity but CPU 0: on the Sky1, CPU 2 is a small core, where a wake and a slot took twice as long.
 
 ### Boot and processes (V0–V2)
 

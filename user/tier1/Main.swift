@@ -9,7 +9,7 @@
 // and parsed, hashing (seeded from croi's CPRNG), CommandLine and the
 // environment, and a thread through the platform module. Exits 0 if all
 // held. It is linked against the shared runtime (D124), and reports its
-// spawn to main beside m2's for a static program: from userboot's
+// spawn to main: from userboot's
 // croi.spawn_ns= to its first line, the loading, binding and the
 // libraries' initializers between (process.spawn_to_main.linked).
 

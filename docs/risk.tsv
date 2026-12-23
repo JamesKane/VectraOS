@@ -72,7 +72,6 @@ data/blake3/	-	CryptoTests	-	-
 data/nist-cavp/	-	CryptoTests	-	-
 data/wycheproof/	-	CryptoTests	-	-
 data/noise/	-	GateTests	-	-
-user/m2/	all	-	athanor-uefi-boot	-
 user/test/native/	all	TestReportTests	athanor-uefi-boot,athanor-uefi-boot-notices	man
 user/test/report/	all	TestReportTests	athanor-uefi-boot,athanor-uefi-boot-notices	man
 user/test/	all	-	athanor-uefi-boot	-

@@ -10,8 +10,9 @@ end, the images and the checks that went.
   as `Sd`) is imported; one that isn't (`drivers/video/lib`) is compiled in, as the sources below say.
 - **REPORT** is `user/test/native/Check.swift user/test/report/Report.swift`, the native tests' report.
 - **UNMARKED** may be needed: Croi's build didn't take the mark.
-- **Left out:** Croi's own tests that Athanor's suites replace (m2, sys-test, ipc-test, node-test, pci-test, acpi-test, warmboot-test), and
-  icount, which waits for the speed pass (`user/icount`).
+- **Gone:** Croi's own tests that Athanor's suites replace (sys-test, ipc-test, node-test, pci-test, acpi-test, warmboot-test), and m2, whose
+  budgets nothing judges now (`docs/performance.md`, "Kernel and IPC").
+- **Left out:** icount, which waits for the speed pass (`user/icount`; its image is below).
 
 ## Run in QEMU
 
@@ -29,6 +30,8 @@ end, the images and the checks that went.
 | install-check | `PIE SYS IPC SWIFT system/install/tests/native/Main.swift REPORT` | `system/install/tests/native/install-check.manifest`; compare with `check-install.sh` before porting |
 | launch-service | `PIE SYS SWIFT system/launch/tests/native/Service.swift system/launch/tests/TreeService.swift` | launch-test's services a and b (`system/launch/tests/native/manifests`) |
 | irq-test | `PIE SYS SWIFT drivers/bus/acpi/tests/native/irq/Main.swift drivers/bus/acpi/tests/native/Firmware.swift` | no manifest; needs an interrupt made on demand (edu's INTx, or a spare PL011 in loopback); compare with hwprobe |
+| launch-test (Croi's) | `PIE SYS IPC SWIFT system/launch/tests/native/Main.swift` and the `Apps.swift` of 8e587ef6 | `system/launch/tests/native/manifests/launch-test.manifest.in`; not today's bin/launch-test (`Apps.swift`, `AppsTest.swift`). It asks about the whole system. Two things a search finds in no test of Athanor's: keys written to `/dev/kbin`, and a mapped file's pages evicted and read again. Nor are its budgets measured: files, page cache (D131), ciphers, `services.rss`, and `desktop.rss` as desktop-memory(8). Compare check by check before it goes |
+| desktop-test (Croi's) | `PIE SYS IPC SWIFT services/radharc/tests/native/Main.swift` | today's bin/desktop-test (`kernel-athanor/user/programs/desktop-test`) makes most of its checks. Not found there: factotum asking the prompt for a pass session, and the password given only on a yes. Port those before it goes |
 
 ## Through the terminal, over a cpu session
 
@@ -38,8 +41,8 @@ end, the images and the checks that went.
 
 ## The GPU (Venus in QEMU on a Linux host, Mali on the Sky1)
 
-loinnir-test, compose-test and mali are built (`kernel-athanor/gpu.cmake`). Not yet: an image for the board that has all three with Mali's
-firmware (`firmware/packages`) and the tests' board manifests, `loinnir-test-board.manifest` and `compose-test-board.manifest`.
+loinnir-test, compose-test and mali are built, and the board's images with Mali's firmware (`kernel-athanor/gpu.cmake`). compose-test's
+`desktop` mode, started from a cpu session (`services/radharc/tests/gpu/compose-test-desktop.manifest`), is in no image.
 
 | Program | Arguments of `croi_user_program(OUT ...)` | Test, manifest, machine |
 |---|---|---|
@@ -51,8 +54,7 @@ firmware (`firmware/packages`) and the tests' board manifests, `loinnir-test-boa
 |---|---|---|
 | board-test | `PIE SYS IPC SWIFT services/board-test/Main.swift REPORT` | `services/board-test/board-test.manifest` |
 | twenty | `PIE SYS IPC SWIFT shell/layouts/tests/board/Main.swift` | `shell/layouts/tests/board/twenty.manifest`, drive(1)'s modeswitch |
-| linlon | `PIE SYS IPC SWIFT drivers/display/linlon/Main.swift drivers/display/linlon/lib/Linlon.swift` | its `driver.manifest` |
-| dptx | `PIE SYS IPC SWIFT drivers/display/dptx/Main.swift drivers/display/dptx/lib/*.swift` | its `driver.manifest` |
+| crash-test | `PIE SYS IPC SWIFT services/fs/crash-test/Main.swift services/fs/crash-test/lib/CrashPlan.swift` | crash-test(8), by hand from a cpu session, the power cut between its two runs; it writes to `/data`. Not the service crash-test of the crash boot, which is rc's script |
 | cdns-gpio | `PIE SYS IPC SWIFT drivers/gpio/cdns-gpio/Main.swift drivers/gpio/cdns-gpio/lib/CdnsGpio.swift` | its `driver.manifest` |
 | cdns-i2c | `PIE SYS IPC SWIFT drivers/i2c/cdns-i2c/Main.swift drivers/i2c/cdns-i2c/lib/CdnsI2C.swift` | its `driver.manifest` |
 | cdns-spi | `PIE SYS IPC SWIFT drivers/spi/cdns-spi/Main.swift drivers/spi/cdns-spi/lib/CdnsSPI.swift` | its `driver.manifest` |
@@ -87,6 +89,8 @@ Swift runtime, the libraries gl-test needs, gl-test, swift-hello and swift-async
 
 | Program | Recipe | Test, manifest, machine |
 |---|---|---|
+| node-test-t1, fdio-test (tier 0's runs in a boot), foundation-test, swift-start, floor-hello, cxx-hello | `cmake/Tier1.cmake`: `system/node/tests/native/Main.swift`, `system/fdio/tests/native/Main.swift`, `user/tier1/{Foundation,Start}.swift`, `floor-hello.c`, `cxx-hello.cpp` | no manifest; each exits 0 if its checks held |
+| devloop-t1 | `cmake/Tier1.cmake`: `croi_tier1_dynamic` over `sdk/tests/install/Tier1.swift`, in two versions | `vx install` puts it on a node's volume |
 | vulkan-test, vulkan-present | `cmake/Tier1.cmake`: `croi_tier1_c` over `user/tier1/NAME.c` and the shared Vulkan and GLES libraries | `user/tier1/NAME.manifest`, on the board `NAME-board.manifest` |
 | kit-gpu-test | `cmake/Tier1.cmake`: `croi_tier1_dynamic` over `ui/kit/tests/native-gpu/Main.swift` REPORT and KitGPU | `ui/kit/tests/native-gpu/kit-gpu-test.manifest` |
 | peer-bench, hello-linked, hello-static | `cmake/Tier1.cmake`: `tools/peer-bench/rows.c`, `hello.c` | `tools/peer-bench/peer-bench.manifest`; its budgets, on the board |

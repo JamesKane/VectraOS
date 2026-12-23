@@ -3,11 +3,11 @@
 // VectraOS's rule table (docs/performance.md): which rule each measurement
 // is judged by. The mechanism is Judge.swift (todhchai's); the names here
 // are this tree's. A budget's limit comes from whoever reports it (the
-// kernel's and m2's `budget ... limit=` lines), so the rules here only set
+// boot's `budget ... limit=` lines), so the rules here only set
 // how much noise a measurement may show before it counts as a regression.
 
 extension Rule {
-  /// The kernel's and m2's boot budgets (croi's tools/bench.py RULES,
+  /// The kernel and IPC budgets (croi's tools/bench.py RULES,
   /// sized from what the same tree measured under KVM on a shared
   /// machine, 2026-10-10: channel_call 1.39-1.42 µs quiet, 1.8-2.2 µs with
   /// a build running). Floors in seconds, or in the count or bytes.
@@ -39,7 +39,7 @@ extension Rule {
     "ring.per_1000_slots": (0.25, 2e-6),
     "ring.round_trip": (0.25, 50e-9),
     // Under KVM, the host's stalls of a side past its 50 µs spin: 0-11 in
-    // a boot, the same at 01b3437 (2026-10-18). On hardware m2 limits it to 0.
+    // a boot, the same at 01b3437 (2026-10-18). On hardware the limit is 0.
     "ring.kicks": (0.50, 8),
   ]
 

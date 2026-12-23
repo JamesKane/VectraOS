@@ -107,7 +107,7 @@ static uint64_t percentile(uint64_t *v, size_t n, double p) {
 
 // syscall_null (best column): the cheapest real kernel entry: getppid on
 // the peers; on VectraOS, which has no parent ids, getpid, an
-// object_get_info its libc doesn't cache (heavier than getppid; m2's
+// object_get_info its libc doesn't cache (heavier than getppid; the
 // syscall.null budget is the null call itself); on Fuchsia, whose getppid
 // makes no call, closing the invalid handle (its benchmarks' null call).
 static void row_syscall_null(void) {
