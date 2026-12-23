@@ -5,7 +5,7 @@
 // /srv. bin/launch-test checks the same natively.
 
 import IPC
-import Launch
+@testable import Launch
 import Node
 import Testing
 
@@ -76,7 +76,23 @@ let recorder = ProgramEntry { start in
   }
 }
 
-let programs = [("tree", treeProgram), ("exiter", exiter), ("per-client", perClient), ("recorder", recorder)]
+/// A service whose `ctl` never answers a write.
+let stuck = ProgramEntry { start in
+  do throws(Status) {
+    let dispatcher = try IPCDispatcher()
+    let tree = NodeTree(dispatcher: dispatcher)
+    tree.text("ctl", read: { "" }, write: { (_: String) throws(NodeError) in
+      while true { sleep(until: Clock.monotonic() + 1_000_000_000) }
+    })
+    guard let export = start.export() else { Process.exit(code: 98) }
+    try tree.serve(export)
+    try dispatcher.run()
+  } catch {
+    Process.exit(code: 99)
+  }
+}
+
+let programs = [("stuck", stuck), ("tree", treeProgram), ("exiter", exiter), ("per-client", perClient), ("recorder", recorder)]
 
 func launcher() throws -> Launcher { try Launcher(programs: programs, rootJob: try Job.root()) }
 
@@ -144,6 +160,22 @@ func launchError(_ files: [(String, String)]) -> String {
   // (Only a's and b's lines: another test's services write to the same record.)
   let lines = written.lock.withLock { written.lines }.filter { $0.hasPrefix("a: ") || $0.hasPrefix("b: ") }
   #expect(lines == ["b: quiesce now\n", "a: quiesce\n"])
+}
+
+/// One that takes its line but never answers is waited for, which the log says,
+/// and passed over at the last: `stop` returns.
+@Test func aServiceStuckAtItsShutdownLineIsPassedOver() throws {
+  let l = try launcher()
+  l.shutdownPatience = (said: 1_000_000, last: 2_000_000)
+  let said = Written()
+  l.log = { line in said.lock.withLock { said.lines.append(line) } }
+  try l.start([
+    ("a.m", "service stuck\nprogram stuck\nexport\nshutdown ctl sync\n"),
+  ])
+  l.stop()
+  let lines = said.lock.withLock { said.lines }
+  #expect(lines.contains("waiting for stuck to take its shutdown line"))
+  #expect(lines.contains("stuck hasn't answered its shutdown line in 0 s: going on without it"))
 }
 
 @Test func aRestartTellsTheServicesLastStartedFirstThenAsksDevmgrOnce() throws {

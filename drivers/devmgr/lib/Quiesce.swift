@@ -46,7 +46,7 @@ public protocol DeviceStopper {
 
 public enum Quiesce {
   /// What all the hosts have together, in nanoseconds, and the providers after
-  /// them: the launcher waits 5 s for the whole.
+  /// them: the launcher says after 5 s that it waits.
   public static let patience: Int64 = 2_000_000_000, providersPatience: Int64 = 500_000_000
 
   /// `platform` are the hosts of the devices that aren't PCI's, `providers` those

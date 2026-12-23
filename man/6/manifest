@@ -66,7 +66,7 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
   `notegroup <service>`: the service's job is made under that service's, which starts first, so a note posted to that service's note group (proc(4)'s `notepg`) reaches it and what it starts too.
   The console's shell is in kbdfs(4)'s, whose Delete interrupts it.
 : `shutdown`
-  `shutdown <file> <text>`: when the launcher stops (launcher(8)), before it ends any service, or the machine is restarted or powered off through `machine`, it writes <text> and a newline to <file> in this service's tree, and waits for the write, 5 s at most. Services with it are asked the last started first. It needs `export`. devmgr(8)'s is `shutdown ctl quiesce`, which stops the devices before the machine resets (reboot(8)), and fs(4)'s is `shutdown ctl sync`, which commits the volume first.
+  `shutdown <file> <text>`: when the launcher stops (launcher(8)), before it ends any service, or the machine is restarted or powered off through `machine`, it writes <text> and a newline to <file> in this service's tree, and waits for the write until it is answered or the service ends, a minute at the last. Services with it are asked the last started first. It needs `export`. devmgr(8)'s is `shutdown ctl quiesce`, which stops the devices before the machine resets (reboot(8)), and fs(4)'s is `shutdown ctl sync`, which commits the volume first.
 : `resource`
   One kind of hardware: `mmio`, `irq`, `ioport`, `smc` or `system`, a range of the launcher's own root resource of that kind.
   On Athanor only `mmio` can be given, and to one service, devmgr(8): it is the root lease (ath-lease(2)), whole.
