@@ -10,9 +10,6 @@ import Sys
 extension CoreCases {
   func vertexEndCases() {
     attempt("vertex end") { () throws(GPUError) in try self.vertexEnd() }
-    if d.backend.utf8.elementsEqual("mali".utf8) {
-      attempt("vertices shaded") { () throws(GPUError) in try self.verticesShaded() }
-    }
   }
 
   /// A rectangle of six vertices that end where their 2 MiB do, with the addresses after them let go of just before; drawn from the
@@ -50,30 +47,5 @@ extension CoreCases {
       }
     }
     ok("vertex end: six vertices that end with their memory, in order and by indices, \(judged) pixels exact (\(hole ? "nothing of the program's" : "another allocation") after them)")
-  }
-
-  /// Which vertices of six the hardware shades, and how often: said, not judged. The shader writes, which no program's vertex shader may
-  /// count on (`vertexPipelineStoresAndAtomics` is false).
-  func verticesShaded() throws(GPUError) {
-    let pso = try meshPipeline(vertex: LoinnirShaders.shadedVert)
-    let target = try colorTarget(32, 32)
-    let indices = try allocate(.upload, bytes: 12)
-    for i in 0..<6 { unsafe indices.pointer!.storeBytes(of: UInt16(i + 9), toByteOffset: 2 * i, as: UInt16.self) }
-    for indexed in [false, true] {
-      let shaded = try allocate(.readback, bytes: 256)
-      unsafe shaded.pointer!.initializeMemory(as: UInt8.self, repeating: 0, count: 256)
-      var list = GPUCommandList()
-      list.render(RenderingInfo(colors: [Attachment(image: target, load: .clear(0, 0, 0, 1))])) { r in
-        if indexed { r.drawIndexed(pso, root: shaded.address, indices: indices, indexType: .uint16, count: 6) }
-        else { r.draw(pso, root: shaded.address, vertices: 6) }
-      }
-      try run(list)
-      var said = ""
-      for i in 0..<64 {
-        let n = unsafe shaded.pointer!.load(fromByteOffset: 4 * i, as: UInt32.self)
-        if n > 0 { said += " \(i):\(n)" }
-      }
-      note("loinnir-test: vertices shaded of \(indexed ? "indices 9 to 14" : "vertices 0 to 5") (vertex:times):\(said)")
-    }
   }
 }
