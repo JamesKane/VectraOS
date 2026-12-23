@@ -32,6 +32,7 @@ enum SysSuite {
         threads()
         do throws(Status) { try calls() } catch { check(Int64(error.rawValue), is: 0, "calls between threads") }
         do throws(Status) { try tree() } catch { check(Int64(error.rawValue), is: 0, "a tree of its own") }
+        do throws(Status) { try timers() } catch { check(Int64(error.rawValue), is: 0, "a dispatcher's timers") }
         peer()
         print("swift: sys passed")
     }
@@ -148,6 +149,40 @@ enum SysSuite {
             _ = try Signal.wait(done, mask: 1)
             check(heard.withLock { $0 } == (served ? "something" : nil), served ? "and is answered once it is served" : "and hears it refused")
         }
+    }
+
+    /// Timers that are due when they are added, from another thread than the dispatcher's: its wait is a poll when it sees one before the
+    /// bell for it, which must not end it. Each round waits for its body, so the dispatcher is about to sleep when the next one is added.
+    static func timers() throws(Status) {
+        let rounds = 8_000
+        let dispatcher = try IPCDispatcher()
+        let tree = NodeTree(dispatcher: dispatcher)
+        tree.text("here", read: { "yes" })
+        let ran = try Signal.create(), answered = try Signal.create()
+        let ranRaw = ran.raw, answeredRaw = answered.raw
+        _ = try Thread.spawn { dispatcher.run() }
+        let started = Clock.monotonic()
+        var lost = -1
+        for i in 0..<rounds {
+            dispatcher.after(1) { _ = sys(Call.signalRaise, ranRaw, 1) }
+            do throws(Status) { _ = try Signal.wait(ran, mask: 1, deadline: UInt64(Clock.monotonic() + 5_000_000_000)) } catch {
+                lost = i
+                break
+            }
+        }
+        if lost >= 0 { print("swift: a dispatcher ended at a timer already due, in round \(lost)") }
+        check(lost < 0, "a dispatcher goes on past timers already due")
+        print("swift: \(rounds) timers already due in \((Clock.monotonic() - started) / 1_000_000) ms")
+        let ends = try dispatcher.pair()
+        try tree.serve(ends.b)
+        let ns = Namespace()
+        check((try? ns.mount(ends.a, at: "/after")) != nil, "a mount after them")
+        _ = try Thread.spawn {
+            if ns.readText("/after/here") == "yes" { _ = sys(Call.signalRaise, answeredRaw, 1) }
+        }
+        let heard = (try? Signal.wait(answered, mask: 1, deadline: UInt64(Clock.monotonic() + 5_000_000_000))) != nil
+        check(heard, "and answers a call")
+        dispatcher.stop()
     }
 
     /// The other service's tree, through the namespace the launcher gave.

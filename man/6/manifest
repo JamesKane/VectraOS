@@ -86,7 +86,7 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
 : `info`
   The INFO range of the launcher's system resource, which alone lets the service read the kernel's counts of each CPU: proc(4)'s, for `/proc/cpu`.
 : `profile`
-  The profile range of the launcher's system resource, the right to make scheduling profiles, which a service needs to put a thread on a deadline (radharc(4)'s latch, audio(4)'s mixer).
+  The profile range of the launcher's system resource, the right to make scheduling profiles, which a service needs to put a thread on a deadline (radharc(4)'s latch).
   It is the range alone: the service can make nothing else of the system resource.
 : `gpupriority`
   The GPU priority range of the launcher's system resource, the right to make a GPU group of high or realtime priority, which mali(3) accepts from a context and from nothing else.
@@ -94,7 +94,7 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
 : `cpucontrol`
   The CPU range of the launcher's system resource: telling the kernel how fast each CPU runs and its idle states, and reserving CPUs for a job (system(2)). power(8)'s manifest says it.
 : `power`
-  The power range of the launcher's system resource: restarting and powering off the machine, clearing the crash log and the kernel's panic on purpose (system(2)). crashd(8)'s and devmgr(8)'s manifests say it.
+  The power range of the launcher's system resource: restarting and powering off the machine, clearing the crash log and the kernel's panic on purpose (system(2)). devmgr(8)'s manifest says it.
 : `iommu`
   The IOMMU range of the launcher's system resource, which names the machine's IOMMUs (iommu(2)). devmgr(8)'s manifest says it.
 : `msi`

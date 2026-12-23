@@ -106,29 +106,36 @@ extension Launcher {
 
     /// proc's `procs` file of the sampler: what `vx trace profile` needs to name a sample's thread and its counter.
     func traceProcesses() -> String {
-        let bootfs = backing.bootfs
         let hz = backing.sampler.lock.withLock { backing.sampler.hz }
         var out = "sampling \(hz)\n"
-        let held = locked { services.compactMap { $0.instance } }                          // held: their domains' numbers stay theirs
-        var domains: [(domain: UInt64, program: String)] = [(Process.own, "athanor/launcher")]
-        for i in held where !i.ended { domains.append((i.domain.raw, i.program)) }
-        for d in domains {
-            let task = Self.task(d.domain)
-            guard task != 0 else { continue }
-            var name = ""
-            for b in d.program.utf8 { if b == 0x2f { name = "" } else { name.append(Character(Unicode.Scalar(b))) } }
-            out += "process \(task) \(task) " + name + "\n"
-            guard let file = bootfs.find(d.program) else { continue }
-            let elf = bootfs.base + file.offset
-            guard le(elf, 4) == 0x464c_457f else { continue }
-            let phoff = le(elf + 32, 8), phentsize = le(elf + 54, 2), phnum = le(elf + 56, 2)
-            var p: UInt64 = 0
-            while p < phnum {
-                let ph = elf + phoff + p * phentsize
-                p += 1
-                guard le(ph, 4) == 1, le(ph + 4, 4) & 1 != 0 else { continue }          // an executable PT_LOAD
-                out += "map \(task) " + hexText(le(ph + 16, 8)) + " \(le(ph + 40, 8)) \(le(ph + 8, 8)) " + d.program + "\n"
-            }
+        let own = Self.task(Process.own)
+        out += "process \(own) \(own) launcher\n" + maps(own, launcherCode())
+        for p in runningPrograms() where p.number != 0 {                                          // each held: its domain's number stays its own
+            out += "process \(p.number) \(p.number) " + Self.lastName(p.instance.program) + "\n" + maps(p.number, p.instance.code)
+        }
+        return out
+    }
+
+    func maps(_ task: UInt64, _ code: [LoadedCode]) -> String {
+        var out = ""
+        for c in code { out += "map \(task) " + hexText(c.base) + " \(c.size) \(c.offset) " + c.name + "\n" }
+        return out
+    }
+
+    /// The launcher's own code, at its link-time addresses: userboot loads it, and tells it nothing.
+    func launcherCode() -> [LoadedCode] {
+        let path = "athanor/launcher"
+        guard let file = backing.bootfs.find(path) else { return [] }
+        let elf = backing.bootfs.base + file.offset
+        guard le(elf, 4) == 0x464c_457f else { return [] }
+        let phoff = le(elf + 32, 8), phentsize = le(elf + 54, 2), phnum = le(elf + 56, 2)
+        var out: [LoadedCode] = []
+        var p: UInt64 = 0
+        while p < phnum {
+            let ph = elf + phoff + p * phentsize
+            p += 1
+            guard le(ph, 4) == 1, le(ph + 4, 4) & 1 != 0 else { continue }              // an executable PT_LOAD
+            out.append(LoadedCode(base: le(ph + 16, 8), size: le(ph + 40, 8), offset: le(ph + 8, 8), name: path))
         }
         return out
     }

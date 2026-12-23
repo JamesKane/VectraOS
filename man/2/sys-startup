@@ -4,9 +4,9 @@ names sys-startup Startup Startup.args Startup.names Startup.directory Startup.e
 names Startup.init Startup.add Startup.infos Startup.run Startup.service HandleType HandleType.fd HandleType.nsDir HandleType.bootfs
 names HandleType.status HandleType.user0 HandleType.domainSelf HandleType.schedContext HandleType.log
 names HandleType.epoch HandleType.pciConfig HandleType.pciBar HandleType.pciLine HandleType.pciStream
-names HandleType.framebuffer HandleType.linkMap HandleType.nsReconnect HandleType.export HandleType.srvBoard HandleType.info StartupBuilder StartupBuilder.args StartupBuilder.environment
+names HandleType.framebuffer HandleType.linkMap HandleType.nsReconnect HandleType.export HandleType.srvBoard HandleType.launcher HandleType.info StartupBuilder StartupBuilder.args StartupBuilder.environment
 names StartupBuilder.names StartupBuilder.directory StartupBuilder.init StartupBuilder.add StartupBuilder.mount StartupBuilder.bytes
-names StartupBuilder.install
+names StartupBuilder.install StartupBuilder.has
 src system/sys/api/Startup.swift system/sys/backend/floor/Runtime.swift system/sys/backend/bare/Block.swift
 keys startup arguments argv environment handles bootstrap names namespace block
 lang swift
@@ -36,7 +36,7 @@ enum HandleType {
       epoch: UInt32
   static let pciConfig, pciBar, pciLine, pciStream, framebuffer,
       linkMap: UInt32
-  static let nsReconnect, export, srvBoard: UInt32
+  static let nsReconnect, export, srvBoard, launcher: UInt32
   static func info(_ type: UInt32, _ argument: UInt32 = 0) -> UInt32
 }
 
@@ -47,6 +47,7 @@ struct StartupBuilder {
   var directory: String
   init()
   mutating func add(_ type: UInt32, argument: UInt32 = 0, raw: UInt64)
+  func has(_ type: UInt32) -> Bool
   mutating func mount(_ path: String, raw: UInt64)
   func bytes() -> [UInt8]
   func install(into child: UInt64, from me: UInt64) throws(Status) -> UInt64
@@ -70,6 +71,8 @@ It is a name and nothing has checked it: if it is not there, the program's first
 An `nsDir` handle is a service that serves Node, mounted at the path its argument indexes in `names`: the program's namespace, which `Namespace.process` is.
 An `fd` is part of a descriptor and `status` the page the program says why it ended on; the parent adds both with `ChildStdio` and `ExitString` (sys-stdio(2)), and the floor takes them.
 An `export` is the end the program serves its own tree on, a `srvBoard` its session's board, and an `nsReconnect` where a mount is opened again once its service has restarted.
+A `launcher` is what the program tells the launcher on of the programs it starts (sys-domain(2)).
+A builder `has` a type once a handle of it has been added.
 `Startup()` is an empty one, which `add` puts handles in.
 The `pci` handle types and `framebuffer` are what the bus manager hands a driver (pci(3), sys-hardware(2)).
 `epoch` and `linkMap` are entries whose value is a number and not a handle, so `take` never returns them: `linkMap`'s is the address of the record of the shared libraries the program was linked with (linkmap(6)).

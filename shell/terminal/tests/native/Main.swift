@@ -112,6 +112,12 @@ func wctl(_ ns: Namespace, _ w: Int) -> [Substring] {
     print("qemu: sendkey delete")
     checkText(within(60) { ends(text(), "\ngoing\n% ") }, "Delete interrupts it, and the rest of its line isn't run")
 
+    // What a window runs, the launcher knows: its rc by name, and a program of rc's that crashes by its record.
+    check(holds(ns.readText("/svc/launcher/trace/procs") ?? "", " rc\n"), "the launcher lists the window's rc")
+    type("crash-victim null\n")
+    checkText(within(60) { holds(text(), "% crash-victim null\n") && ends(text(), "\n% ") }, "a program crashes in the window, and rc goes on")
+    check(within(60) { holds(ns.readText("/svc/launcher/crash") ?? "", "program=crash-victim") }, "and the launcher has its record")
+
     print("qemu: sendkey esc")
     type("echo held\n")
     _ = within(60) { ends(text(), "% echo held\n") }

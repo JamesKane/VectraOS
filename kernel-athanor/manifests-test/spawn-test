@@ -4,3 +4,4 @@ program spawn-test
 programs
 mount /bootfs bootfs
 until
+launcher

@@ -427,9 +427,7 @@ croi_user_program(${_edu} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/test/e
 # bin/proc (V3, D79): /proc, a directory a process, every arch.
 set(_proc ${CMAKE_CURRENT_BINARY_DIR}/proc.elf)
 croi_user_program(${_proc} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/proc/Main.swift)
-# bin/crashd (D191): crash records, and bin/crash-victim, which crashes for its tests; every arch.
-set(_crashd_service ${CMAKE_CURRENT_BINARY_DIR}/crashd.elf)
-croi_user_program(${_crashd_service} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/crashd/Main.swift)
+# bin/crash-victim, which crashes for crash records' tests; every arch.
 set(_crash_victim ${CMAKE_CURRENT_BINARY_DIR}/crashvictim.elf)
 croi_user_program(${_crash_victim} PIE SYS SWIFT ${PROJECT_SOURCE_DIR}/services/crashd/victim/Main.swift)
 # bin/plumber (V2 item 8, D85): plumber(4)'s files, every arch.
@@ -903,7 +901,6 @@ set(_bootfs_entries bin/m2=${_m2} bin/sys-test=${_sys_test} bin/dl-test=${_dl_te
           bin/plumber=${_plumber} etc/manifests/plumber.manifest=${PROJECT_SOURCE_DIR}/services/plumber/plumber.manifest
           ${_man_bootfs} lib/man/index=${_man_index}
           bin/proc=${_proc} etc/manifests/proc.manifest=${PROJECT_SOURCE_DIR}/services/proc/proc.manifest
-          bin/crashd=${_crashd_service} etc/manifests/crashd.manifest=${PROJECT_SOURCE_DIR}/services/crashd/crashd.manifest
           bin/crash-victim=${_crash_victim}
           bin/net=${_net} etc/manifests/net.manifest=${PROJECT_SOURCE_DIR}/services/net/net.manifest
           bin/cs=${_cs} etc/manifests/cs.manifest=${_ndb}/cs/cs.manifest

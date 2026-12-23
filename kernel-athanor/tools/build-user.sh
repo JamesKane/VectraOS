@@ -82,7 +82,7 @@ if [ "$ipc" = 1 ]; then
   if [ "$node" = 1 ]; then
     mod Ring lib/ring/Ring
     mod Node system/node/lib
-    if [ "$prog" = launcher ]; then mod Launch system/launch/lib system/launch/native; fi
+    if [ "$prog" = launcher ]; then mod Fs services/fs/lib; mod CrashLog lib/crashlog/CrashLog; mod CrashD services/crashd/lib; mod Launch system/launch/lib system/launch/native; fi
     if [ "$fdio" = 1 ]; then
       [ -f "$tmp/Fs.swiftmodule" ] || mod Fs services/fs/lib
       mod FDIO system/fdio/lib system/fdio/native/Startup.swift

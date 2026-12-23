@@ -2,7 +2,7 @@
 
 // Starting a program: its ELF from a bootfs image, loaded into a new domain, then a startup block (Startup.swift) and a thread.
 // `Spawn.load` makes the domain and maps the image; the caller copies the handles it wants the program to have (`Spawned.give`), builds
-// a block and calls `start`. The program's stack is at `stackBase`, 4 pages unless asked for more (lazily filled); its first fault, with no fault endpoint bound, ends its domain.
+// a block and calls `start`, which tells the launcher of it if it can (Programs.swift). The program's stack is at `stackBase`, 4 pages unless asked for more (lazily filled); its first fault, with no fault endpoint bound, ends its domain.
 
 /// A bootfs image mapped in this domain (the Memory the kernel gave userboot, passed on).
 public struct Bootfs {
@@ -63,6 +63,9 @@ public struct Spawned {
     let tls: UInt64
     /// The record of the libraries the program was linked with, in its memory (linkmap(6)); 0 for none.
     let linkMap: UInt64
+    /// The program's file, and its code and its libraries' where they run: what the launcher is told of it.
+    public var path: [UInt8] = []
+    public var code: [LoadedCode] = []
 
     public static let stackBase: UInt64 = 0x21_0000_0000
 
@@ -78,11 +81,19 @@ public struct Spawned {
         return r.r1
     }
 
-    /// Starts the program with `block` as its startup (its own Domain and the SchedContext are added).
+    /// Starts the program with `block` as its startup (its own Domain and the SchedContext are added). The launcher is told of it
+    /// first, unless the block has a handle for that already: its faults are then crash records (crash(6)), and proc(4) lists it.
     public func start(_ block: StartupBuilder) throws(Status) {
         var block = block
         block.add(HandleType.domainSelf, raw: try give(domain, rights: Rights.kill.bits | Rights.inspect.bits | Rights.manage.bits))
         block.add(HandleType.schedContext, raw: try give(sched, rights: Rights.call.bits | Rights.grant.bits))
+        if !block.has(HandleType.launcher) {
+            var told = path
+            if told.isEmpty, let first = block.args.first { told = ProgramCall.bytes(first) }
+            if let its = ProgramCall.tell(domain, told, code), sys(Call.faultBind, domain, its.raw).status == 0 {
+                block.add(HandleType.launcher, raw: try give(its.raw, rights: Rights.call.bits))
+            }
+        }
         if linkMap != 0 { block.add(HandleType.linkMap, raw: linkMap) }
         let at = try block.install(into: domain, from: me)
         let t = sys(Call.threadCreate, domain, sched, entry, stackTop, at, tls)
@@ -97,7 +108,11 @@ public enum Spawn {
     /// Loads the program `name` of `bootfs` into a new domain that holds `authority` (1 log, 2 mint-executable, as `domain_create`).
     public static func load(_ bootfs: Bootfs, _ name: String, me: UInt64, sched: UInt64, authority: UInt64, stackPages: UInt64 = 4) throws(Status) -> Spawned {
         guard let file = bootfs.find(name) else { throw Status.invalid }
-        return try load(elfAt: bootfs.base + file.offset, me: me, sched: sched, authority: authority, stackPages: stackPages)
+        var made = try load(elfAt: bootfs.base + file.offset, me: me, sched: sched, authority: authority, stackPages: stackPages)
+        made.path = ProgramCall.bytes(name)
+        var i = 0
+        while i < made.code.count { made.code[i].path = made.path; i += 1 }
+        return made
     }
 
     /// Loads the ELF program that is in this domain's memory at `elf` (a bootfs file, or a file read from a volume) into a new domain.
@@ -106,6 +121,7 @@ public enum Spawn {
         let entry = load64(elf + 0x18), phoff = load64(elf + 0x20), phnum = load8(elf + 0x38) | load8(elf + 0x39) << 8
         let d = sys(Call.domainCreate, authority)
         try d.check()
+        var code: [LoadedCode] = []
         do throws(Status) {
             var p: UInt64 = 0
             while p < phnum {
@@ -115,6 +131,7 @@ public enum Spawn {
                 let flags = ld32(ph + 4), offset = load64(ph + 8), vaddr = load64(ph + 16), filesz = load64(ph + 32), memsz = load64(ph + 40)
                 let lead = vaddr & 4095, pages = (lead + memsz + 4095) >> 12, length = pages << 12
                 let wantsExec = flags & 1 != 0
+                if wantsExec { code.append(LoadedCode(base: vaddr, size: memsz, offset: offset, path: [])) }
                 let prot = (flags & 4 != 0 ? Prot.read : 0) | (flags & 2 != 0 ? Prot.write : 0) | (wantsExec ? Prot.exec : 0)
                 let mem = sys(Call.memCreate, pages, wantsExec ? 3 : 1)
                 try mem.check()
@@ -137,7 +154,9 @@ public enum Spawn {
             _ = sys(Call.capClose, d.r1)
             throw error
         }
-        return Spawned(domain: d.r1, entry: entry, me: me, sched: sched, stackTop: Spawned.stackBase + stackPages * 4096)
+        var made = Spawned(domain: d.r1, entry: entry, me: me, sched: sched, stackTop: Spawned.stackBase + stackPages * 4096)
+        made.code = code
+        return made
     }
 }
 

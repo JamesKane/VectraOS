@@ -6,6 +6,7 @@
 // C's interface.
 
 #include <errno.h>
+#include <fcntl.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <string.h>
@@ -32,6 +33,20 @@ static int run(const char *name, const char *argument) {
   return WEXITSTATUS(status);
 }
 
+// Whether the launcher's file `path` holds `first`, and `then` after it.
+static int launcher(const char *path, const char *first, const char *then) {
+  static char text[65536];
+  size_t length = 0;
+  int fd = open(path, O_RDONLY);
+  if (fd < 0) return 0;
+  ssize_t n;
+  while (length < sizeof text - 1 && (n = read(fd, text + length, sizeof text - 1 - length)) > 0) length += (size_t)n;
+  close(fd);
+  text[length] = 0;
+  const char *at = strstr(text, first);
+  return at && strstr(at, then);
+}
+
 static int refused(void) {
   char *argv[] = {"t-code", NULL};
   pid_t pid = 77;
@@ -55,7 +70,12 @@ int main(int argc, char **argv) {
   check(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 3, "waitpid: exited 3");
   check(waitpid(pid, &status, 0) == -1 && errno == ECHILD, "waitpid again: ECHILD");
   check(run("t-cwd", NULL) == 0, "exited 0");
-  check(run("t-fault", NULL) == 139, "a fault: 139");
+  char *fault[] = {"t-fault", NULL};
+  char line[64];
+  check(posix_spawnp(&pid, "t-fault", NULL, NULL, fault, environ) == 0 && waitpid(pid, &status, 0) == pid && WEXITSTATUS(status) == 139,
+        "a fault: 139");
+  snprintf(line, sizeof line, "crash=user pid=%d ", (int)pid);
+  check(launcher("/svc/launcher/crash", line, "program=t-fault"), "the launcher has the fault's record, by its pid");
   check(run("t-killed", NULL) == 137, "killed: 137");
 
   // Its directory and its namespace are the caller's.
@@ -77,6 +97,8 @@ int main(int argc, char **argv) {
   char *slow[] = {"t-sleep", NULL};
   check(posix_spawnp(&first, "t-sleep", NULL, NULL, slow, environ) == 0, "a program that goes on");
   check(waitpid(first, &status, WNOHANG) == 0, "WNOHANG: 0 while it does");
+  snprintf(line, sizeof line, "process %d ", (int)first);
+  check(launcher("/svc/launcher/trace/procs", line, " t-sleep\n"), "the launcher lists it");
   check(posix_spawnp(&second, "t-code", NULL, NULL, code, environ) == 0 && second != first, "two at once");
   check(waitpid(second, &status, 0) == second && WEXITSTATUS(status) == 3, "the second waited for first");
 

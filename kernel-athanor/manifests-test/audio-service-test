@@ -1,0 +1,7 @@
+# Push streams through the audio service, and the device it leases (services/audio/tests/native).
+service audio-service-test
+program audio-service-test
+until
+use audio
+use devmgr
+mount /dev devmgr/dev

@@ -1,7 +1,7 @@
 page launcher 4
 summary starts the system's services from manifests, keeps them running, and stops the machine
 names launcher
-src system/launch/lib/Launcher.swift system/launch/lib/Machine.swift system/launch/native/Crash.swift system/launch/native/Power.swift kernel-athanor/manifests kernel-athanor/manifests-test
+src system/launch/lib/Launcher.swift system/launch/lib/Machine.swift system/launch/native/Crash.swift system/launch/native/Power.swift system/launch/native/Programs.swift kernel-athanor/manifests kernel-athanor/manifests-test
 keys service manifest restart supervise epoch status ctl reboot off power until launch app apps start priority
 
 # DESCRIPTION
@@ -17,16 +17,19 @@ A service that exports waits to be answered on its tree before anything that mou
 A service that ends again after five restarts within 30 seconds is left failed; calls to the endpoint of a service that ended or failed are answered as a session that has ended, so a client's mount tries once more and then reports it, rather than waiting.
 A client's session carries the service's start number (its epoch), so a restarted service refuses a former instance's sessions and a client attaches again.
 
+The launcher knows the programs that services start, too, and those that they start: each is told of as it starts (sys-domain(2)), with a handle that lets the launcher end it, look into it and hear of its end, and no more.
+It keeps at most 248 at once, each until it ends; one more runs without the launcher knowing.
+
 The launcher's tree, at `/svc/launcher` in a service whose manifest says `launcher`:
 
 - `status` is a line for each service, `NAME STATE restarts N`: the state is `starting`, `running`, `exited CODE`, `failed (restarted 5 times in 30 s)`, or `idle` (an app not started), and N counts how many times it has been restarted.
 - `apps` is a line for each app, a service whose manifest says `app LABEL`: its name, the label, `running` or `stopped`, `app`, `preferences` or `test`, and its icon's file if it has one, apart by tabs.
   The launcher does not start an app with the others.
 - `about` is a line for each service that describes itself: its name, its group and the sentence, apart by tabs.
-- `trace/ctl`, `trace/kernel.trace` and `trace/procs` are the kernel's sampler (trace(8)): `ctl` takes `start [hz N] [pages N]` and `stop`; `kernel.trace` is the recording, in trace(6)'s format, and `procs` names the programs the launcher started and where their code is mapped in the boot image.
+- `trace/ctl`, `trace/kernel.trace` and `trace/procs` are the kernel's sampler (trace(8)): `ctl` takes `start [hz N] [pages N]` and `stop`; `kernel.trace` is the recording, in trace(6)'s format, and `procs` names the programs running, the services' and those they started, and where the code of each runs.
   A recording stays readable until the next `start`.
-- `crash` is the faults no thread handled, the last 32, one record each (crash(6)): `crash <n>`, `boot`, then the lines `service`, `start`, `thread`, `kind` (`unmapped`, `protection`, `bus`, `illegal`, `alignment` or `other`), `address`, `pc`, `sp`, `syndrome`, the flags and the thread's registers.
-  Once fs(4) answers, the records are kept on the volume as `/data/crash/BOOT-N`, and those of earlier boots are listed first.
+- `crash` is this boot's faults that no thread handled, a record for each cause (crash(6)): what faulted and where, the thread's registers, its backtrace and where its code runs.
+  Once fs(4) answers, the records are kept on the volume as `/data/crash/<n>`.
   The launcher ends the faulting domain with the code 0x46, and the restart policy then applies; it logs `<service> faulted: <kind> at <address>, pc <pc>`.
 - `ctl` takes one command a write.
   `kill SERVICE` ends the service's domain, and its restart policy then applies.
@@ -48,7 +51,7 @@ The cpu link is a service of the launcher like the rest, `cpu -L` (cpu(8), its m
 # BUGS
 
 A service's threads are not listed; only its state and restart count are.
-Programs the shell starts are not in the tree.
+Programs the shell starts are named in `trace/procs` and `crash` alone, not in `status` or `about`.
 A service is ended with `kill`'s exit code (0x4b) and is not given time to finish; there is no ordered stop that waits.
 Manifests are read only from the boot image; an application on the data volume is not started.
 `ctl`'s `install` and `remove` are refused.

@@ -1,6 +1,6 @@
 page sys-counter 2
 summary Sys counters: a shared word and a Signal, for fences and doorbells
-names sys-counter Counter Counter.create Counter.init Counter.duplicate Counter.read Counter.add Counter.set Counter.wait
+names sys-counter Counter Counter.create Counter.init Counter.waiter Counter.duplicate Counter.read Counter.add Counter.set Counter.wait
 names CounterHandles CounterHandles.memory CounterHandles.signal CounterHandles.init CounterHandles.take
 src system/sys/api/Objects.swift
 keys counter fence doorbell signal shared word wait add
@@ -14,6 +14,8 @@ import Sys
 struct Counter: ~Copyable {
   static func create() throws(Status) -> Counter
   init(memory: consuming Handle, signal: consuming Handle) throws(Status)
+  init(waiter memory: consuming Handle, signal: consuming Handle) throws(Status)
+  func waiter() throws(Status) -> CounterHandles
   func duplicate() throws(Status) -> CounterHandles
   func read(_ index: Int = 0) -> Int64
   func add(_ n: Int64, index: Int = 0) throws(Status)
@@ -36,6 +38,7 @@ A `Counter` is not a kernel object: it is one page of Memory holding eight 64-bi
 Fences and doorbells are counters; a fence uses two words, acquire (0) and release (1).
 `create` makes one at 0; `init(memory:signal:)` makes one from the two handles another side sent.
 `duplicate` gives another pair of handles to the same counter, to send; `CounterHandles.take` takes the two out.
+`waiter` gives a pair for someone who only waits: its page can't be written nor its Signal raised. `Counter(waiter:signal:)` makes the counter of it, whose `read` and `wait` work; `add` and `set` are not for it (they write the page, and fault).
 
 `read` is word `index`, read atomically.
 `add` adds to it atomically and raises its bit; `set` stores it, for a writer that is the only one, and raises its bit.

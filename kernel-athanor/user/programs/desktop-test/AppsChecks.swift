@@ -80,6 +80,10 @@ func trackerChecks(_ ns: Namespace, _ windows: inout RadharcIPC.WindowsClient) {
     // (Refused until the port's reader is there.)
     return until { if var f = try? ns.open("/mnt/plumb/send") { (try? f.write(offset: 0, m.packed)) != nil } else { false } }
   }
+  // A program the plumber starts is the launcher's to know: one that crashes leaves its record.
+  appsCheck(ns.writeText("/mnt/plumb/rules", "type is text\ndata matches 'zcrash'\nplumb to zcrash\nplumb start crash-victim null\n") && plumb("text", "zcrash"),
+            "Plumber: a rule starts a program that crashes")
+  appsCheck(until { holds(ns.readText("/svc/launcher/crash") ?? "", "program=crash-victim") }, "Plumber: and the launcher has its record")
   appsCheck(until { statusHas(ns, "tracker", "\nready\n") }, "Tracker: its desktop has listed the volume")
   appsCheck(entry(&windows, "Taisce")?.desktop == true, "Tracker: its window of the volume's root is the desktop")
   var made = false

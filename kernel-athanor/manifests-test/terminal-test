@@ -6,3 +6,4 @@ until
 use windows
 grant windows manage
 mount /mnt/wsys terminal
+launcher

@@ -49,7 +49,7 @@ endfunction()
 
 athanor_desktop_suite(workspaces shell/layouts/tests/native/Main.swift PROGRAMS chords master-stack
   MANIFESTS chords master-stack master-stack-next)
-athanor_desktop_suite(terminal shell/terminal/tests/native/Main.swift
+athanor_desktop_suite(terminal shell/terminal/tests/native/Main.swift PROGRAMS crash-victim
   ENTRIES etc/manifests/terminal.manifest=${_repo}/shell/terminal/terminal.manifest)
 athanor_desktop_suite(settings shell/preferences/tests/native/Main.swift MANIFESTS prefs-keyboard prefs-grants inspector about=about-tree)
 athanor_desktop_suite(notices shell/notices/tests/native/Main.swift MANIFESTS notices)

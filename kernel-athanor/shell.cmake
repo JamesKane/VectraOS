@@ -14,11 +14,13 @@ croi_user_program(${_programs}/install PIE SYS IPC SWIFT ${_repo}/system/install
 croi_user_program(${_programs}/update PIE SYS IPC SWIFT ${_repo}/system/update/Main.swift)
 croi_user_program(${_programs}/plumber PIE SYS IPC SWIFT ${_repo}/services/plumber/Main.swift)
 croi_user_program(${_programs}/console PIE SYS IPC SWIFT ${_repo}/services/console/Main.swift)
+# crash-victim(8), for the images whose tests crash a program.
+croi_user_program(${_programs}/crash-victim PIE SYS IPC SWIFT ${_repo}/services/crashd/victim/Main.swift)
 croi_user_program(${_programs}/ringtest PIE SYS IPC UNMARKED SWIFT ${_athanor}/programs/ringtest/Main.swift)
 
 set(ATHANOR_SHELL_ENTRIES)
 set(ATHANOR_SHELL_FILES)
-foreach(_p rc commands disk install update plumber console ringtest)
+foreach(_p rc commands disk install update plumber console crash-victim ringtest)
   list(APPEND ATHANOR_SHELL_FILES ${_programs}/${_p})
 endforeach()
 foreach(_p rc disk install update plumber console ringtest)

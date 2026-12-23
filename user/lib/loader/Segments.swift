@@ -134,6 +134,16 @@ struct Image {
         for p in pieces { _ = sys(Call.vmUnmap, Process.own, place + p.at, p.length) }
     }
 
+    /// Its executable segments where they run in the new domain, from the file `path`.
+    func loaded(_ path: String) -> [LoadedCode] {
+        var out: [LoadedCode] = []
+        for i in 0..<elf.segmentCount where elf.segments[i].executable {
+            let s = elf.segments[i]
+            out.append(LoadedCode(base: s.vaddr &+ delta, size: s.memsz, offset: s.offset, name: path))
+        }
+        return out
+    }
+
     /// Maps its segments into `domain`, once linked, each with its own
     /// access and through a handle that allows no more, so the program can
     /// never make its data executable or its code writable; its RELRO then

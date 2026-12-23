@@ -21,6 +21,8 @@ public enum HandleType {
     public static let linkMap: UInt32 = 15
     /// Node's: a mount's forwarder, the end to serve the program's own tree on, and the session's board.
     public static let nsReconnect: UInt32 = 16, export: UInt32 = 17, srvBoard: UInt32 = 18
+    /// What the program tells the launcher of the programs it starts on (Programs.swift).
+    public static let launcher: UInt32 = 19
     public static func info(_ type: UInt32, _ argument: UInt32 = 0) -> UInt32 { type & 0xffff | argument << 16 }
 }
 
@@ -40,6 +42,12 @@ public struct StartupBuilder {
     /// Adds a handle that is already in the new domain's table (`cap_copy(..., domain)` returned `raw`).
     public mutating func add(_ type: UInt32, argument: UInt32 = 0, raw: UInt64) {
         infos.append(HandleType.info(type, argument)); raws.append(raw)
+    }
+
+    /// Whether a handle of `type` has been added.
+    public func has(_ type: UInt32) -> Bool {
+        for i in infos where i & 0xffff == type { return true }
+        return false
     }
 
     /// Adds a namespace entry: a service handle (already in the new domain) that serves Node at `path` in the program's namespace; with

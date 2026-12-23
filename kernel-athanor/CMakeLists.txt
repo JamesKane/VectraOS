@@ -109,7 +109,7 @@ list(APPEND ATHANOR_APPS_ENTRIES etc/manifests/preferences.manifest=${CMAKE_CURR
 list(APPEND ATHANOR_APPS_ENTRIES etc/manifests/guide.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/guide lib/man/1/cat=${CMAKE_CURRENT_SOURCE_DIR}/../man/1/cat lib/man/4/launcher=${CMAKE_CURRENT_SOURCE_DIR}/../man/4/launcher lib/man/4/about=${CMAKE_CURRENT_SOURCE_DIR}/../man/4/about)
 list(APPEND ATHANOR_APPS_ENTRIES etc/manifests/tracker.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/tracker)
 list(APPEND ATHANOR_APPS_ENTRIES etc/manifests/deskbar.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/deskbar)
-list(APPEND ATHANOR_APPS_ENTRIES etc/manifests/terminal.manifest=${PROJECT_SOURCE_DIR}/shell/terminal/terminal.manifest)
+list(APPEND ATHANOR_APPS_ENTRIES etc/manifests/terminal.manifest=${PROJECT_SOURCE_DIR}/shell/terminal/terminal.manifest bin/crash-victim=${_programs}/crash-victim)
 list(APPEND ATHANOR_APPS_ENTRIES etc/manifests/notices.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/notices)
 list(APPEND ATHANOR_APPS_ENTRIES etc/manifests/inspector.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/inspector)
 # The plumber with the data volume, for its isfile and isdir.
@@ -154,8 +154,10 @@ athanor_variant(slots ${ATHANOR_BOARD_ELF} "${ATHANOR_SLOTS_ENTRIES}" ${CMAKE_CU
 set(ATHANOR_KERNEL_IMAGE ${ATHANOR_BOARD_ELF})
 include(${CMAKE_CURRENT_LIST_DIR}/programs.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/names.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/audio.cmake)
 set(ATHANOR_DESKTOP_KERNEL ${ATHANOR_BOARD_ELF})
 include(${CMAKE_CURRENT_LIST_DIR}/desktop-tests.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/programs-started.cmake)
 
 if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
   # The handoff was read: the kernel says which platform it took (it falls back to QEMU virt's without a handoff).
@@ -310,7 +312,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-slots.sh ${ATHANOR_SLOTS_ESP} ${CROI_EDK2_DIR} 4 ${VX} ${CROI_EFI_BOOT_NAME})
   set_tests_properties(athanor-uefi-boot-install-slots PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=300)
   # A boot takes about 6 s on a quiet machine; the cap is generous. The control can only fail, so it waits less.
-  set_tests_properties(athanor-uefi-boot PROPERTIES ENVIRONMENT "ATHANOR_BOOT_SECONDS=60;ATHANOR_VX=${VX};ATHANOR_LINK_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/link-fixture;ATHANOR_LINK_CMD=echo athanor-cpu-hi\\; cat /mnt/term/root/hello.txt\\; cat /svc/launcher/crash;ATHANOR_LINK_EXPECT=from-the-terminal;ATHANOR_LINK_ALSO=service crasher;ATHANOR_LINK_INPUT=echo athanor-interactive-ok;ATHANOR_LINK_EXPECT2=athanor-interactive-ok")
+  set_tests_properties(athanor-uefi-boot PROPERTIES ENVIRONMENT "ATHANOR_BOOT_SECONDS=60;ATHANOR_VX=${VX};ATHANOR_LINK_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/link-fixture;ATHANOR_LINK_CMD=echo athanor-cpu-hi\\; cat /mnt/term/root/hello.txt\\; cat /svc/launcher/crash;ATHANOR_LINK_EXPECT=from-the-terminal;ATHANOR_LINK_ALSO=program=crasher;ATHANOR_LINK_INPUT=echo athanor-interactive-ok;ATHANOR_LINK_EXPECT2=athanor-interactive-ok")
   # The controls (a check that cannot pass must fail: wrong counts, a file that is not the bootfs, a platform the boot did not take) are replayed against
   # this boot's console log, one boot for all of them (tools/check-controls.sh).
   set_property(TEST athanor-uefi-boot APPEND PROPERTY ENVIRONMENT "ATHANOR_CONTROLS=${ATHANOR_BOARD_ELF}")

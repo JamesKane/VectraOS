@@ -1,0 +1,32 @@
+# The audio boots: the sound drivers (virtio-snd(3), hda(3)) and the audio service (audio(4)) with their tests, each once over QEMU's virtio
+# sound device and once over its HD Audio controller, both on a silent backend that takes and gives frames at the device's rate. An image is
+# devmgr, what it runs and the test. Included by both arches' files after programs.cmake.
+set(_repo ${PROJECT_SOURCE_DIR})
+set(_manifests ${CMAKE_CURRENT_LIST_DIR}/manifests-test)
+set(_report ${_repo}/user/test/native/Check.swift ${_repo}/user/test/report/Report.swift)
+croi_user_program(${_programs}/audio-test PIE SYS IPC UNMARKED SWIFT ${_repo}/drivers/audio/virtio-snd/tests/native/Main.swift ${_report})
+croi_user_program(${_programs}/audio-service-test PIE SYS IPC UNMARKED SWIFT ${_repo}/services/audio/tests/native/Main.swift ${_report})
+function(athanor_audio_boot name test)
+  set(entries ${ATHANOR_BOOTFS_ENTRIES})
+  list(FILTER entries EXCLUDE REGEX "^etc/manifests/|^lib/(fonts|theme)/")
+  list(APPEND entries ${_device_manifests} bin/${test}=${_programs}/${test} etc/manifests/${test}.manifest=${_manifests}/${test})
+  set(files ${_programs}/${test} ${_manifests}/${test})
+  foreach(m ${ARGN})
+    list(APPEND entries etc/manifests/${m}.manifest=${_manifests}/${m})
+    list(APPEND files ${_manifests}/${m})
+  endforeach()
+  athanor_variant(${name} ${ATHANOR_KERNEL_IMAGE} "${entries}" ${files})
+  string(TOUPPER ${name} upper)
+  if(ATHANOR_QEMU)
+    foreach(sound virtio hda)
+      set(boot athanor-uefi-boot-${name}-${sound})
+      add_test(NAME ${boot}
+               COMMAND ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_${upper}_ESP} ${CROI_EDK2_DIR} 4
+                       "^${test}: passed \\([0-9]+ checks\\)$" "^athanor: launcher: ${test} ended with 0$"
+                       "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$")
+      set_tests_properties(${boot} PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=120;ATHANOR_SOUND=${sound}")
+    endforeach()
+  endif()
+endfunction()
+athanor_audio_boot(audio audio-test)
+athanor_audio_boot(mixer audio-service-test audio)
