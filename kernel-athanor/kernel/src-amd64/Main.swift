@@ -43,15 +43,19 @@ public func kernelMain(_ core: UInt64) {
     }
 #if !ATHANOR_RELEASE
     panicBesideLock()
-    lapicSelfTest()
-    abiSelfTest()
-    vmSelfTest()
-    threadSelfTest()
+    let testing = commandLineNumber("athanor.selftest=") != 0
+    if testing {
+        lapicSelfTest()
+        abiSelfTest()
+        vmSelfTest()
+        threadSelfTest()
+    } else { console { putsRaw("athanor: self-tests: off (athanor.selftest=0)\n") } }
 #endif
     userbootSelfTest()                                          // the system itself: userboot runs until the machine is turned off or reset
 #if ATHANOR_RELEASE
     arch_halt()
 #else
+    guard testing else { arch_halt() }
     multiCoreTest(started: coresOnline)
     console { putsRaw("athanor: amd64 slice 1 done\n") }
     arch_halt()

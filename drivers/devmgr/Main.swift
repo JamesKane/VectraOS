@@ -334,6 +334,8 @@ final class Answers: @unchecked Sendable {
       Process.fail("can't make a launcher: \(error.rawValue)")
     }
     launcher.log = { print("devmgr: " + $0) }
+    // The drivers' levels (croi.log=), which the launcher that started this one handed on.
+    launcher.logSpecs = LogSpec.specs(in: Startup.current.environment)
     launcher.readied = { broker.ready($0) }
     findings.lock.withLock { findings.launched = { launcher.state(of: $0) } }
     tree.text("about", read: { DriverManifest.hostsAbout(launcher.about) })

@@ -1,4 +1,5 @@
-// [BM] The stuck report (core/Watchdog.swift): `athanor.watchdog=SECONDS` on the command line starts it; when it is due every thread that has not
+// [BM] The stuck report (core/Watchdog.swift): `athanor.watchdog=SECONDS` on the command line starts it
+// (`athanor.watchdog.every=SECONDS` has it made again, that long after each); when it is due every thread that has not
 // exited is listed on the console with its state, what it waits on and its counter, and each core with what it runs.
 
 func watchdogStart() {
@@ -75,11 +76,11 @@ func watchdogReport() {
                     default:
                         putsRaw(": blocked")
                         switch Thread.waitKind(t) {
-                        case .address: putsRaw(" on an address")
-                        case .signal: putsRaw(" on a signal")
-                        case .call: putsRaw(" in a call")
-                        case .receive: putsRaw(" receiving")
-                        case .waitSet: putsRaw(" on a wait set")
+                        case .address: putsRaw(" on an address "); putHexRaw(Thread.blockedOn(t) & ~(3 << 62))
+                        case .signal: putsRaw(" on a signal"); waitedObject(t, .signal); putsRaw(", for bits "); putHexRaw(Thread.waitMask(t))
+                        case .call: putsRaw(" in a call"); waitedObject(t, .endpoint)
+                        case .receive: putsRaw(" receiving"); waitedObject(t, .endpoint)
+                        case .waitSet: putsRaw(" on a wait set"); waitedObject(t, .waitSet)
                         case .throttle: putsRaw(" until its budget is refilled")
                         case .none: putsRaw(Thread.blockedOn(t) == Scheduler.parked ? ", stopped by a debugger" : " (other)")
                         }
@@ -90,6 +91,15 @@ func watchdogReport() {
         }
         i += 1
     }
+    if let every = commandLineNumber("athanor.watchdog.every="), every > 0 { Watchdog.arm(after: every) { watchdogReport() } }
+}
+
+/// Which object the blocked thread waits on: its number, and the domain that made it (0: the kernel). One that ended meanwhile is not named.
+private func waitedObject(_ t: UInt64, _ kind: Kind) {
+    let base = Kernel.arena(kind), i = Thread.waitIndex(t)
+    guard i < Arena.capacity(base), !Arena.isFree(base, i) else { return }
+    let owner = Arena.owner(base, i)
+    putsRaw(", number "); putDecRaw(i); putsRaw(" of domain "); if owner == 0 { putsRaw("none") } else { putDecRaw(owner - 1) }
 }
 
 /// A core has stopped (core/Watchdog.swift): what it runs, the domain it is ending if it is at that (then it mostly runs no thread, `t` 0), and the

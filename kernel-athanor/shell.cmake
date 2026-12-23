@@ -16,11 +16,14 @@ croi_user_program(${_programs}/plumber PIE SYS IPC SWIFT ${_repo}/services/plumb
 croi_user_program(${_programs}/console PIE SYS IPC SWIFT ${_repo}/services/console/Main.swift)
 # crash-victim(8), for the images whose tests crash a program.
 croi_user_program(${_programs}/crash-victim PIE SYS IPC SWIFT ${_repo}/services/crashd/victim/Main.swift)
+# log-test(8), which two services run, and wedge(8), for the stuck boot: in the base image.
+croi_user_program(${_programs}/log-test PIE SYS IPC SWIFT ${_repo}/system/launch/tests/native/LogTest.swift)
+croi_user_program(${_programs}/wedge PIE SYS SWIFT ${_repo}/services/board-test/wedge/Main.swift)
 croi_user_program(${_programs}/ringtest PIE SYS IPC UNMARKED SWIFT ${_athanor}/programs/ringtest/Main.swift)
 
 set(ATHANOR_SHELL_ENTRIES)
 set(ATHANOR_SHELL_FILES)
-foreach(_p rc commands disk install update plumber console crash-victim ringtest)
+foreach(_p rc commands disk install update plumber console crash-victim ringtest log-test wedge)
   list(APPEND ATHANOR_SHELL_FILES ${_programs}/${_p})
 endforeach()
 foreach(_p rc disk install update plumber console ringtest)

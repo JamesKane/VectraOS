@@ -22,6 +22,15 @@ public enum Log {
         set { logLevel = newValue }
     }
 
+    /// Sets the level a program starts at: a release build has nothing below INFO.
+    public static func start(at severity: UInt8) {
+        #if CROI_DEBUG
+        level = severity
+        #else
+        level = max(severity, Severity.info)
+        #endif
+    }
+
     /// Whether a line of `severity` is written.
     public static func enabled(_ severity: UInt8) -> Bool { severity >= level }
 

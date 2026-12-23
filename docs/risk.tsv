@@ -392,6 +392,7 @@ kernel-athanor/tools/check-locked.sh	all	-	athanor-uefi-boot-locked	-
 kernel-athanor/manifests-test/launch-test	all	-	athanor-uefi-boot-launch,athanor-uefi-boot-locked	-
 kernel-athanor/manifests-test/cpu-locked	all	-	athanor-uefi-boot-locked	-
 system/launch/tests/native/	all	-	athanor-uefi-boot-launch,athanor-uefi-boot-locked	-
+system/launch/tests/native/LogTest.swift	all	-	athanor-uefi-boot,athanor-uefi-boot-stuck	-
 kernel-athanor/files.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-persist,athanor-uefi-boot-novirtio,athanor-uefi-boot-foreign	-
 kernel-athanor/tools/check-disk.sh	all	-	athanor-uefi-boot-disk	-
 kernel-athanor/tools/check-block.sh	all	-	athanor-uefi-boot-block,athanor-uefi-boot-scratch	-

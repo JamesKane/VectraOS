@@ -254,6 +254,7 @@ extension Crucible {
         return fn == 0 ? (.ok, 0x1_0001) : (fn <= 2 ? (.ok, 0) : (.invalid, 0))
     }
     static func setThirdArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 16, value) }
+    static func setFourthArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 24, value) }
     static func restartCall(_ frame: UInt64) { writeWord(frame + 32 * 8, readWord(frame + 32 * 8) &- 4) }
     static func cleanToMemory(_ address: UInt64, _ length: UInt64) {}
     static func activateBoot() { unsafe activeRoots[hostCore] = 0 }
