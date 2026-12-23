@@ -370,7 +370,13 @@ func fail(_ why: String) -> Never {
       Log.warning("devmgr: no hosts: \(error.rawValue)")
     }
     let power = DevicePower(launcher, state)
-    broker.stop = { power.stop($0) }
+    // A device that runs a program of its own (a GPU's MCU) isn't known to have stopped by the pulse: its memory is kept until
+    // its next host, which stops it through its registers, is ready.
+    broker.stop = { service in
+      let reset = power.stop(service)
+      for e in found where e.driver?.ownMMU ?? false { if let s = e.service, same(s, service) { return false } }
+      return reset
+    }
     power.notices = broker.notices
     power.changed = { service, state in for e in found { if let s = e.service, same(s, service) { findings.set(e, state) } } }
     tree.text("power", read: { power.text })

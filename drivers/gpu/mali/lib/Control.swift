@@ -316,6 +316,18 @@ public struct GPUControl<R: GPURegisterFile, C: GPUClock> {
     regs.store32(GPUControlRegister.jobIrqClear, JobInterrupt.global)
   }
 
+  /// The MCU disabled (05 section 5.7.2): the JOB block masked, MCU_CONTROL 0 and MCU_STATUS 0 waited for, 100 ms at most. Before every
+  /// soft reset, a recovery's (03 section 3.9.2) and a driver's first, which can find it running: the GPU's power-up pulse isn't known to
+  /// stop it (11 section 11.5.2). What it said if it didn't stop, else an empty string: the reset is commanded all the same.
+  public func disableMCU() -> String {
+    regs.store32(GPUControlRegister.jobIrqMask, 0)
+    regs.store32(GPUControlRegister.mcuControl, 0)
+    let disabled = wait(timeout: ControlTimeout.mcuDisable, interval: ControlTimeout.mcuDisableInterval) {
+      regs.load32(GPUControlRegister.mcuStatus) == 0
+    }
+    return disabled ? "" : "MCU_STATUS \(MCU.statusName(regs.load32(GPUControlRegister.mcuStatus))) after 100 ms"
+  }
+
   /// The GPU stopped for good, after the MCU's halt was asked for (03
   /// section 3.7.1 steps 2 to 4, with no fast restart to come): the JOB
   /// block masked, MCU_CONTROL 0 and MCU_STATUS 0 waited for (100 ms), then a
@@ -324,12 +336,8 @@ public struct GPUControl<R: GPURegisterFile, C: GPUClock> {
   /// reset is commanded even if the MCU didn't stop. Returns what didn't
   /// happen, or an empty string.
   public func stopForGood() -> String {
-    regs.store32(GPUControlRegister.jobIrqMask, 0)
-    regs.store32(GPUControlRegister.mcuControl, 0)
-    let disabled = wait(timeout: ControlTimeout.mcuDisable, interval: ControlTimeout.mcuDisableInterval) {
-      regs.load32(GPUControlRegister.mcuStatus) == 0
-    }
-    var problems = disabled ? "" : "MCU_STATUS \(MCU.statusName(regs.load32(GPUControlRegister.mcuStatus))) after 100 ms; "
+    let running = disableMCU()
+    var problems = running.isEmpty ? "" : running + "; "
     do throws(ControlFailure) { try softReset() } catch { problems += error.why }
     return problems
   }
