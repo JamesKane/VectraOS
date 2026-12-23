@@ -13,7 +13,7 @@ asked='^fs: /dev/sdF1/taisce: encrypted; its passphrase is asked for on the cons
 export ATHANOR_TYPE="$asked=>o p e n spc s e s a m e ret
 2x:$asked=>w r o n g ret
 ^fs: /dev/sdF1/taisce: a passphrase no slot takes\$=>o p e n spc s e s a m e ret"
-ATHANOR_LINK_CMD='cat /svc/fs/status; echo kept >/data/kept; echo sync >/svc/fs/ctl; echo kill fs >/svc/launcher/ctl; while(! ~ `{cat /svc/fs/status} '"'volume locked'"'*) sleep 1; echo locked again; cat /data/kept; echo read again' \
+ATHANOR_LINK_CMD='cat /svc/fs/status; echo kept >/data/kept; echo sync >/svc/fs/ctl; while(! ~ `{cat /svc/fs/status} *'"'sync done'"'*) sleep 1; echo kill fs >/svc/launcher/ctl; while(! ~ `{cat /svc/fs/status} '"'volume locked'"'*) sleep 1; echo locked again; cat /data/kept; echo read again' \
 ATHANOR_LINK_EXPECT='volume locked, new' ATHANOR_LINK_ALSO='locked again' ATHANOR_LINK_ALSO2='read again' ATHANOR_KEEP_LINK="$work/link.out" \
   "$here/check-boot-uefi.sh" "$1" "$2" "$3" "2x:$asked" '^fs: /dev/sdF1/taisce: made a volume$' '^fs: /dev/sdF1/taisce: a passphrase no slot takes$' \
   '^fs: /dev/sdF1/taisce: mounted the volume$' '^cpu: session ended' || exit 1

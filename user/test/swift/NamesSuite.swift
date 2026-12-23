@@ -78,9 +78,10 @@ enum NamesSuite {
         // Its first use waits until the volume is mounted.
         check((try? ns.list("/volume")) != nil, "the passphrase opened it")
         command(ns, "/svc/fs/ctl", "slot add swarm \(slot) \(key)")
-        check(has(ns.readText("/svc/fs/status") ?? "", "swarm=" + slot), "a slot for the member")
+        status(ns, "swarm=" + slot, "a slot for the member")
         check((try? ns.create("/volume/kept", kind: .file)) != nil && ns.writeText("/volume/kept", "kept"), "a file on the volume")
         command(ns, "/svc/fs/ctl", "sync")
+        status(ns, "sync done", "the file on the disk")
         command(ns, "/svc/launcher/ctl", "kill fs")
         // Of the fs that ended, the file fails; of the next, it waits for the member.
         let deadline = Clock.monotonic() + 60_000_000_000
@@ -90,6 +91,19 @@ enum NamesSuite {
         check(same(ns.readText("/volume/kept"), "kept"), "the file, once the member has unlocked the volume")
         check(!same(unlocks(ns)?.answered, before), "the member counts its answer")
         check(has(ns.readText("/svc/launcher/status") ?? "", "fs running restarts 1"), "by the next fs")
+    }
+
+    /// Waits until fs's status has `part`: its ctl takes a request, and its
+    /// volume's thread does it.
+    static func status(_ ns: Namespace, _ part: String, _ name: StaticString) {
+        let deadline = Clock.monotonic() + 60_000_000_000
+        var seen = ns.readText("/svc/fs/status") ?? ""
+        while !has(seen, part), Clock.monotonic() < deadline {
+            sleep(until: Clock.monotonic() + 20_000_000)
+            seen = ns.readText("/svc/fs/status") ?? ""
+        }
+        if !has(seen, part) { print("namestest: fs: \(seen)") }
+        check(has(seen, part), name)
     }
 
     /// The swarm service's unlock key and how often it has answered: its
