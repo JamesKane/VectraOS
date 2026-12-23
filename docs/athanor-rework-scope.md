@@ -1137,6 +1137,12 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   display4; compose-test passes 42 checks; a GPU window presented 10608 frames, none dropped or copied; the GPU halts cleanly. With the tone heard earlier, the board has shown
   both things the owner asked for before Athanor goes to main: GPU graphics and sound. Left there: mode setting and EDID (the panel is timed 1680x1050 under a 1920x1080 layer).
 
+- 2026-12-23: **the owner approved a stamp of the kernel's interface in every program**: an ELF note (type 0x101, owner `athanor`) with a hash of `abi-golden.txt`. An app on a
+  volume without it, or with another, is refused as `.stale` before it runs; the boot image's programs aren't checked. An app built for Croi starts and crashes until then.
+- 2026-12-23, 09:55: nx26 (9a80a523) passes 68 of 68 on arm64 and 60 of 60 on amd64: Radharc's and Settings' event fixes, Radharc drawing into the display driver's images,
+  linlon's flips, and the launcher's own fault logged. Deskbar's empty menu, seen by the owner most of the time on the board, never came in QEMU on the CPU's renderer; a test
+  that opens it by itself goes to the board and to Venus.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
