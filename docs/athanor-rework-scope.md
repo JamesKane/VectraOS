@@ -1215,6 +1215,22 @@ What a daily user would miss (by reading; S under a day, M one to three, L more)
 - Then: 6 Tracker opens no document, no editor/viewer/player (M); 9 no display settings, hotplug needs a Radharc restart, only HDMI (M); 10 screen never sleeps, CPUs at full speed (M); 11 mouse speed setting read by nothing (S); 12 keyboards: 3 layouts, no dead keys (M); 13 no screenshots with the Mali on one output (S-M); 14 vt: no interactive rc, no resize; `start` fails in a window (M).
 - Later: 15 video (L); 16 NPU (L); 17 tier 1 beyond swift-hello/async/gl-test (M); 18 notices' history, Do not disturb, Inspector ends a program (S each); 19 IOMMU (L).
 
+**2026-12-23, `athanor` at 994fecfd: an everyday desktop for the board, and a
+kernel hole closed.** 82 of 82 on arm64 (the Mac), 69 of 69 on amd64 (brimstone, one
+arch at a time from now on), and the board's ordinary run is clean.
+
+- **The hole:** any program could map over the support page and, by vm_protect, write
+  what every program reads its clock and load from. Found by the Cortland session,
+  proven on both arches, fixed in one place (`Domain.place`).
+- **A device that may still be writing** has one rule: a reboot goes on where the reset
+  stops the device, and is refused for a GPU whose firmware can be neither halted nor
+  cut off. The board showed answers lost where hosts ended quickly; fixed, and confirmed
+  there.
+- **The GPU's MCU** is stopped before every soft reset, and mali's memory is kept until
+  its next host has done so (chinese-wall f351f87).
+- **The owner's volume:** opening it writes nothing now; the whole rehearsal passed on a
+  copy at 02701083, Croi reading everything after it.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
