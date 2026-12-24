@@ -1255,8 +1255,13 @@ After it only the Inspector changed, retested on both arches.
 **2026-12-24, `athanor` at 00015fcf: official.** The ordinary run on the Orange Pi 6 Plus
 is clean: conformance 156 of 156, smpstress 97 of 97 (with the arenas filled: 4087 domains,
 8175 threads, 15,456 handles in one domain), desktop-test 159 checks with 77 skipped (no keys
-or pointer, no volume), then the launcher's reboot. Next on the board, with the owner at the
-switch: the everyday desktop with glmark2, vkmark and the frame's fix on the Mali.
+or pointer, no volume), then the launcher's reboot. The
+everyday desktop then ran on the Mali for about nine minutes with the owner using it: the
+frame follows a resize, Spinning Square and the other windows drew, vkmark ran whole (score
+3137 in a window; not a bench), and Restart ended in order, the GPU's MCU halted before
+devmgr's quiesce. After that halt Radharc still tries one frame, which fails and does no
+harm. The owner did not run glmark2, so on the board it is still not shown. Next: the volume
+images at this version, rehearsed on a copy, then the dry run on the board.
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
