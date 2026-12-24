@@ -1274,8 +1274,19 @@ write after the last sync with them, and removed. After it, all 378 nodes are th
 for the root's mtime, ctime and version, `vx fsck` is clean (txg 1410), 13 of the partition's
 16,384 pieces of 4 MiB differ, and the rest of the disk and the backup are as they were. The
 Samsung's write counters (nvmecontrol, log page 2) did not move for these writes either, so
-they are no evidence that nothing was written: judge by the bytes. Next: the everyday desktop
-on the volume, rehearsed on a copy first.
+they are no evidence that nothing was written: judge by the bytes.
+
+**2026-12-24: the everyday desktop runs on the owner's volume** (`everydayvolume`, 9887d537;
+their yes). Its driver list was the volume image's, without network, sound and SD: found by
+the rehearsal on a copy, which then passed whole: use and restart, a power cut while files
+were being copied, and Croi reading all 355 files after. On the board, two sessions on the
+Mali: the theme set in the first was there in the second, and a folder made in the second is
+on the disk. After each, `vx fsck` is clean (txg 1421, 1425), and beside that folder and the
+boot count only three Settings entries differ from the backup. glmark2 ran whole on the Mali
+(2988; 15 of Croi's budgets missed, for the speed pass). The second session's restart is not
+in the console's record: board-run.sh listened for 15 minutes whatever the deadline (fixed),
+so its order is shown by the first session only. Not tried on the board: a power cut. Next:
+the exit run.
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
