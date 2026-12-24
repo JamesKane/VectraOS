@@ -1265,8 +1265,17 @@ images at this version passed the rehearsal on a copy of the volume (dry run and
 nothing; files written and removed leave only the root's times and version, and a shorter
 change journal; Croi reads all 354 files after), and **the dry run on the board is clean**:
 Athanor names the one partition it would write, both disks stay read-only, and the partition's
-hash and the Samsung's own write counters are the same after. Next: the first real write, on
-the owner's separate yes.
+hash is the same after.
+
+**2026-12-24: Athanor has written the owner's volume on the board** (their yes; 00015fcf).
+Three boots, the partition compared with the backup after each: `open` changed not a byte;
+`files` wrote five files and its markers, which the next boot read back from the disk, the
+write after the last sync with them, and removed. After it, all 378 nodes are the backup's but
+for the root's mtime, ctime and version, `vx fsck` is clean (txg 1410), 13 of the partition's
+16,384 pieces of 4 MiB differ, and the rest of the disk and the backup are as they were. The
+Samsung's write counters (nvmecontrol, log page 2) did not move for these writes either, so
+they are no evidence that nothing was written: judge by the bytes. Next: the everyday desktop
+on the volume, rehearsed on a copy first.
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
