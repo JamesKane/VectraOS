@@ -345,7 +345,7 @@ arch_ioport_state:
     add     %rdx, %rax
     ret
 
-.section .rodata
+.section .data.rel.ro, "aw", @progbits      // addresses, which the loader relocates
 .balign 8
 isr_table:
 .irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49
@@ -373,10 +373,15 @@ gdt:
 gdt_tss:
     .skip   16 * MAX_CORES                   // 0x30 + 16 * core: that core's TSS
 gdt_end:
+// A descriptor is a 2-byte limit and an address, which is 8-aligned: a warm boot relocates no other word.
+.balign 8
+    .skip   6
 .globl gdt_descriptor
 gdt_descriptor:
     .word   gdt_end - gdt - 1
     .quad   gdt
+.balign 8
+    .skip   6
 idt_descriptor:
     .word   256 * 16 - 1
     .quad   idt

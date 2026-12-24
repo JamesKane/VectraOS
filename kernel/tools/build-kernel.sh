@@ -22,6 +22,8 @@ for s in start arch warm rt abi_test vm_test thread_test thread_mc; do "$tc/clan
   -Xcc -mgeneral-regs-only $lse $lsecpu -I "$here/kernel/include" \
   -c "$here"/lib/ring/src/Memory.swift "$here"/lib/object/src/*.swift "$here"/lib/memory/src/*.swift "$here"/kernel/core/*.swift "$here"/kernel/crucible/arm64/*.swift "$here"/kernel/src/*.swift ${extra[@]+"${extra[@]}"} \
   -o "$out/kernel.o"
-"$tc/ld.lld" -nostdlib --gc-sections --defsym=LINK_BASE=$ram -T "$here/kernel/arch/arm64/link.ld" -o "$out/athanor.elf" \
+# A static PIE, linked at 4 GiB, for the loader to put anywhere; QEMU's -kernel relocates nothing, so its image is linked for its place.
+kind=(); [ -z "$board" ] || kind=(-pie --no-dynamic-linker -z max-page-size=4096 -z norelro)
+"$tc/ld.lld" -nostdlib --gc-sections ${kind[@]+"${kind[@]}"} --defsym=LINK_BASE=$ram -T "$here/kernel/arch/arm64/link.ld" -o "$out/athanor.elf" \
   ${KERNEL_LD_EXTRA:-} "$out/start.o" "$out/arch.o" "$out/warm.o" "$out/rt.o" "$out/abi_test.o" "$out/vm_test.o" "$out/thread_test.o" "$out/thread_mc.o" "$out/kernel.o"
 echo "built $out/athanor.elf"

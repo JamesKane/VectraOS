@@ -149,13 +149,15 @@ _start:
     b       1b
 4:
 #ifdef BOARD
-    // The kernel's layout in the boot table (l1_table, below): its GiB's entry names layout_l2, whose first entries are the layout's 2 MiB blocks.
+    // The kernel's layout in the boot table (l1_table, below): its GiB's entry names layout_l2, which has the layout's 2 MiB blocks.
     adrp    x4, layout_base
     adrp    x5, l1_table
     adrp    x6, layout_l2
     add     x7, x6, #3
     lsr     x8, x4, #30
     str     x7, [x5, x8, lsl #3]
+    ubfx    x8, x4, #21, #9
+    add     x6, x6, x8, lsl #3               // the layout's first block in its GiB
     mov     x7, #((1 << 0) | (1 << 2) | (1 << 10) | (3 << 8))
     orr     x7, x7, x4
     mov     x8, #(LAYOUT_BYTES >> 21)

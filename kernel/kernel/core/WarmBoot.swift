@@ -40,14 +40,13 @@ enum WarmBoot {
         let page: UInt64 = 4096
         let kernelBytes = (kernelSize + 7) & ~7, bootfsBytes = (bootfsSize + 7) & ~7
         let kernelPages = (kernelBytes + page - 1) / page, bootfsPages = (bootfsBytes + page - 1) / page
-        // The bootfs and the control page go above everything the segments will be copied over; the kernel image is read, then dropped.
-        let ceiling = Crucible.ramBase + Handoff.layoutBytes
-        guard let control = FrameTable.allocRun(1, above: ceiling) else { return (.noMemory, 0) }
+        // None of these is in the layout, which the segments will be copied over: no free frame is.
+        guard let control = room(1) else { return (.noMemory, 0) }
         var staged = false
         defer { if !staged { FrameTable.free(control) } }
-        guard let image = FrameTable.allocRun(kernelPages, above: ceiling) else { return (.noMemory, 0) }
+        guard let image = room(kernelPages) else { return (.noMemory, 0) }
         defer { if !staged { var j: UInt64 = 0; while j < kernelPages { FrameTable.free(image + j * page); j += 1 } } }
-        guard let bootfs = FrameTable.allocRun(bootfsPages, above: ceiling) else { return (.noMemory, 0) }
+        guard let bootfs = room(bootfsPages) else { return (.noMemory, 0) }
         defer { if !staged { var j: UInt64 = 0; while j < bootfsPages { FrameTable.free(bootfs + j * page); j += 1 } } }
         guard UserMemory.copyOut(domain, kernelVA, bytes: kernelBytes, to: image) else { return (.invalid, 0) }
         guard UserMemory.copyOut(domain, bootfsVA, bytes: bootfsBytes, to: bootfs) else { return (.invalid, 0) }
@@ -81,6 +80,12 @@ enum WarmBoot {
         Random.handOn()                                                    // words 50 to 55: the next kernel's seed, drawn here
         staged = true
         return (.ok, control)
+    }
+
+    /// `pages` free frames in a row: past the kernel where there are such, or else before it (a kernel near the end of RAM has little after it), but
+    /// never in the first 16 MiB, where the next kernel may need a page of its own (amd64's other cores start there).
+    static func room(_ pages: UInt64) -> UInt64? {
+        FrameTable.allocRun(pages, above: Crucible.ramBase + Handoff.layoutBytes) ?? FrameTable.allocRun(pages, above: 16 << 20)
     }
 
     /// The kernel ELF of `size` bytes staged at `image`, checked and made ready for this kernel's place: 64-bit, little-endian, its loadable segments
