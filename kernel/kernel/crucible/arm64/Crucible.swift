@@ -4,11 +4,8 @@
 import KernelC
 
 enum Crucible: CrucibleSurface, CrucibleTranslation, CrucibleCpu, CrucibleContext {
-    #if BOARD
-    static var ramBase: UInt64 { 0x1_0000_0000 }   // where the kernel is linked and the loader puts it; RAM below it is the frame table's like any other
-    #else
-    static var ramBase: UInt64 { 0x4000_0000 }
-    #endif
+    static var ramBase: UInt64 { arch_layout_base() }   // the kernel's layout; RAM below it is the frame table's like any other
+    static var relativeRelocation: UInt64 { 1027 }
 
     @inline(__always) static func readWord(_ address: UInt64) -> UInt64 {
         unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(address))!.pointee

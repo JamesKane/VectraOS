@@ -37,7 +37,7 @@ public func kernelMain(_ core: UInt64) {
     panicTest()
 #endif
     coresOnline = startCores()
-    console { putsRaw("athanor: "); putDecRaw(coresOnline); putsRaw(" cores online\n") }
+    console { putsRaw("athanor: "); putDecRaw(coresOnline); putsRaw(" cores online\nathanor:"); putKernelPlace(); putsRaw("\n") }
     if Crucible.endedInService != 0 {                                           // a warm boot taken in a trap (Crucible.endInService)
         console { putsRaw("athanor: lapic: "); putDecRaw(Crucible.endedInService); putsRaw(" interrupts the last kernel left in service were ended\n") }
     }

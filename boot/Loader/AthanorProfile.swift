@@ -1,9 +1,9 @@
-// What the loader does for Athanor's kernel (arm64 and amd64), which runs flat: a fixed-address ELF (ET_EXEC, linked for
-// `build-kernel.sh --board`: RAM_BASE 0x1_0000_0000) that makes its own page tables. The loader
-//   1. claims the 8 MiB of RAM the kernel's layout assumes (its image, its handoff and the panic record), before anything else is allocated, and stops
-//      with a message if firmware holds any of it;
-//   2. reads the slot's kernel.elf, bootfs.img and cmdline (Slots.swift), and copies each segment of the kernel to where it is linked;
-//   3. fills the handoff (kernel/kernel/include/handoff.h, 8-byte words at RAM_BASE + 0x10000) from ACPI: the console
+// What the loader does for Athanor's kernel (arm64 and amd64), which runs flat and makes its own page tables. The loader
+//   1. chooses the 8 MiB of RAM for the kernel's layout (its image, its handoff and the panic record) by lib/kernelplace's rule, and claims it before
+//      anything else is allocated; it stops with a message if there is no such place;
+//   2. reads the slot's kernel.elf, bootfs.img and cmdline (Slots.swift), and copies each segment of the kernel there: a static PIE is relocated, an
+//      ET_EXEC has to be linked for that very place;
+//   3. fills the handoff (kernel/kernel/include/handoff.h, 8-byte words at the layout + 0x10000) from ACPI: the console
 //      (DBG2, then SPCR), the PSCI conduit (FADT), the GIC and its ITS (MADT), the cores' MPIDRs (MADT, this core first) and the SBSA
 //      watchdog (GTDT);
 //   4. exits boot services, writes the memory map's range table, cleans what the kernel reads to the point of coherency, arms the
@@ -16,11 +16,10 @@ import CHandoff
 import CLoader
 import Elf
 import Fmt
+import KernelPlace
 
-/// `build-kernel.sh --board`'s RAM_BASE; the image is linked at RAM_BASE + 0x80000 and the handoff is at RAM_BASE + 0x10000.
-private let athanorRam: UInt64 = 0x1_0000_0000
-/// The kernel's layout, from there (handoff.h, LAYOUT_BYTES). The rest of RAM is free, the pages around it too.
-private let athanorLayout: UInt64 = 0x80_0000
+/// The kernel's image, from the start of its layout (handoff.h); the handoff is at 0x10000. The rest of RAM is free, the pages around the layout too.
+private let athanorImageAt: UInt64 = 0x8_0000
 /// Where the image must end: the panic record is there.
 private let athanorImageEnd: UInt64 = 0x7f_0000
 private let athanorMagic: UInt64 = 0x3152_4f4e_4854_4100  // "\0ATHNOR1"
@@ -211,6 +210,24 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
 }
 #endif
 
+/// Chooses the kernel's place from the firmware's map and claims it.
+private func placeKernel(_ boot: BootServices) throws(LoaderError) -> UInt64 {
+#if arch(arm64)
+    var place = KernelPlace(low: .arm64)
+#else
+    var place = KernelPlace(low: .amd64)
+#endif
+    let map = try MemoryMap(boot: boot)
+    map.forEach { (type: UInt32, base: UInt64, size: UInt64) in
+        if type == EfiConventionalMemory { place.offer(base, size) }
+    }
+    guard let base = place.base else { throw .unsupported("no 8 MiB of free RAM where the kernel can run", 0) }
+    guard boot.claimPages(at: base, count: KernelPlace.bytes / pageSize, type: CroiMemoryType.kernel) else {
+        throw .unsupported("firmware keeps the RAM it calls free", base)
+    }
+    return base
+}
+
 /// Loads the kernel, fills its handoff, exits boot services and jumps. Only returns by throwing.
 @unsafe func athanorBoot(
     image: EFI_HANDLE?, systemTable: UnsafeMutablePointer<EFI_SYSTEM_TABLE>, console: Console
@@ -221,12 +238,10 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
     // A CPU below the baseline (D51-D53) is refused, naming what it lacks, before anything runs that assumes it.
     if let missing = unsafe Baseline.missing(nil) { throw .baseline(missing) }
 
-    // The RAM the kernel assumes, first: every allocation below could otherwise land in it.
-    guard boot.claimPages(at: athanorRam, count: athanorLayout / pageSize, type: CroiMemoryType.kernel) else {
-        throw .unsupported("the 8 MiB of RAM the kernel is linked in are not free", athanorRam)
-    }
+    // The kernel's place, first: every allocation below could otherwise land in it.
+    let athanorRam = try placeKernel(boot)
 
-    // The kernel's ELF, each segment at its link address (virtual = physical).
+    // The kernel's ELF, each segment at its place (virtual = physical).
     let volume = try unsafe BootVolume(image: image, boot: boot)
     // The boot entry, when the volume holds a request for one (D187, D192): another system's entry is made the next boot's, and the machine resets.
     if unsafe BootEntryRequest.run(image: image, systemTable: systemTable, boot: boot, volume: volume, console: console) {
@@ -267,21 +282,33 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
         } catch {
             throw .kernel(error.reason)
         }
-        guard elf.kind == .executable else { throw .kernel("not a fixed-address executable (ET_EXEC)") }
+        // Where it is linked: its first segment is the image's start. What is added to each of its addresses is 0 for one that cannot move.
+        guard elf.base >= athanorImageAt, (elf.base - athanorImageAt) % (2 << 20) == 0 else { throw .kernel("not linked for the kernel's layout (link.ld)") }
+        let moved = athanorRam &- (elf.base - athanorImageAt)
+        guard elf.kind == .pie || moved == 0 else { throw .kernel("it is linked for one address (ET_EXEC), and the RAM there is not free") }
         var end: UInt64 = 0
         for i in 0..<elf.segmentCount {
             let segment = elf.segments[i]
-            guard segment.vaddr >= athanorRam + 0x80000, segment.memsz <= athanorImageEnd,
-                  segment.vaddr + segment.memsz <= athanorRam + athanorImageEnd,
+            let at = segment.vaddr &+ moved
+            guard at >= athanorRam + athanorImageAt, segment.memsz <= athanorImageEnd,
+                  at + segment.memsz <= athanorRam + athanorImageEnd,
                   segment.filesz <= segment.memsz, segment.offset + segment.filesz <= UInt64(bytes.byteCount)
-            else { throw .kernel("a segment is outside the RAM the kernel is linked for (build-kernel.sh --board)") }
-            let destination = unsafe UnsafeMutableRawPointer(bitPattern: UInt(segment.vaddr))!
+            else { throw .kernel("a segment is outside the kernel's layout") }
+            let destination = unsafe UnsafeMutableRawPointer(bitPattern: UInt(at))!
             unsafe destination.copyMemory(from: file.buffer + Int(segment.offset), byteCount: Int(segment.filesz))
             unsafe (destination + Int(segment.filesz)).initializeMemory(
                 as: UInt8.self, repeating: 0, count: Int(segment.memsz - segment.filesz))
-            end = max(end, segment.vaddr + segment.memsz)
+            end = max(end, at + segment.memsz)
         }
-        return (elf.entry, end)
+        // Nothing for one that is linked for its place; for a static PIE each target lies in the image (ElfImage checks it).
+        do throws(ElfImage.Error) {
+            try elf.forEachRelocation(in: bytes) { (target, addend) throws(ElfImage.Error) in
+                unsafe UnsafeMutableRawPointer(bitPattern: UInt(target &+ moved))!.storeBytes(of: addend &+ moved, as: UInt64.self)
+            }
+        } catch {
+            throw .kernel(error.reason)
+        }
+        return (elf.entry &+ moved, end)
     }
     unsafe boot.freePool(file.buffer)
     console.write("bootfs: ")
@@ -289,7 +316,9 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
     console.write(" bytes at ")
     console.write(hex: bootfsSize > 0 ? bootfsAt : 0)
     console.write("\n")
-    console.write("kernel: image to ")
+    console.write("kernel: layout at ")
+    console.write(hex: athanorRam)
+    console.write(", image to ")
     console.write(hex: imageEnd)
     console.write(", entry ")
     console.write(hex: entry)
@@ -360,7 +389,7 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
         wor = min(15 * frequency, cap)
     }
 
-    // The handoff: words at RAM_BASE + 0x10000 (handoff.h); the magic last.
+    // The handoff: words at the layout + 0x10000 (handoff.h); the magic last.
     let handoff = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(athanorRam + 0x10000))!
     for i in 0..<Int((athanorCmdlineAt - 0x10000) / 8) { unsafe handoff[i] = 0 }        // every word, up to the command line
     if framebuffer.format != CROI_PIXEL_NONE {                              // words 32 to 37: the boot framebuffer (handoff.h)

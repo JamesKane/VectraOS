@@ -44,8 +44,9 @@ endif()
 # started from an ESP by the UEFI loader under edk2, as on the Orange Pi 6 Plus. The ESP holds the loader and the kernel only.
 set(ATHANOR_BOARD_ELF ${CMAKE_BINARY_DIR}/athanor-board/athanor.elf)
 set(ATHANOR_KERNEL_ENV)
-set(ATHANOR_KERNEL_CHECKS                          # every kernel: nothing in it counts references
-    COMMAND ${CMAKE_COMMAND} -DNM=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-nm -DIMAGE=${ATHANOR_BOARD_ELF} -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoArc.cmake)
+set(ATHANOR_KERNEL_CHECKS                          # every kernel: nothing in it counts references, and it can be moved
+    COMMAND ${CMAKE_COMMAND} -DNM=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-nm -DIMAGE=${ATHANOR_BOARD_ELF} -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoArc.cmake
+    COMMAND ${CMAKE_COMMAND} -DOBJDUMP=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-objdump -DIMAGE=${ATHANOR_BOARD_ELF} -P ${PROJECT_SOURCE_DIR}/cmake/CheckKernelMoves.cmake)
 if(NOT CROI_DEBUG)                                  # the release build (D209): the self-tests and the harness are not in the kernel
   set(ATHANOR_KERNEL_ENV KERNEL_SDEFS=-DATHANOR_RELEASE)
   list(APPEND ATHANOR_KERNEL_CHECKS
@@ -57,7 +58,7 @@ add_custom_command(OUTPUT ${ATHANOR_BOARD_ELF}
           ATHANOR_TOOLCHAIN_BIN=${CROI_TOOLCHAIN_DIR}/usr/bin ATHANOR_OUT=${CMAKE_BINARY_DIR}/athanor-board
           ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh --board
   ${ATHANOR_KERNEL_CHECKS}
-  DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh ${PROJECT_SOURCE_DIR}/cmake/CheckNoArc.cmake ${PROJECT_SOURCE_DIR}/cmake/CheckNoSelfTests.cmake ${PROJECT_SOURCE_DIR}/cmake/CheckKernelSize.cmake
+  DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh ${PROJECT_SOURCE_DIR}/cmake/CheckNoArc.cmake ${PROJECT_SOURCE_DIR}/cmake/CheckKernelMoves.cmake ${PROJECT_SOURCE_DIR}/cmake/CheckNoSelfTests.cmake ${PROJECT_SOURCE_DIR}/cmake/CheckKernelSize.cmake
   COMMENT "Building the Athanor kernel for the board's layout")
 # A program's sources are what tools/build-user.sh says it used (its depfile); the modules they share are compiled once, in user-cache.
 set(ATHANOR_USER_PROGRAMS userboot hello crash floor status nodecat echod echocall echocount nodesrv nodeget hwprobe conformance smpstress callbench fbprobe pageuser gfxprobe dispatchtest inputprobe launcher flaky plumbprobe logprobe)
@@ -311,6 +312,8 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-warm.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX} ${ATHANOR_BOARD_ELF} ${ATHANOR_BOOTFS} own)
   add_test(NAME athanor-uefi-boot-warm-link
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-warm.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX} ${ATHANOR_BOARD_ELF} ${ATHANOR_BOOTFS} link)
+  add_test(NAME athanor-uefi-boot-moved
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-moved.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX} ${ATHANOR_BOARD_ELF} ${ATHANOR_BOOTFS})
   add_test(NAME athanor-uefi-boot-trace
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-trace.sh ${ATHANOR_PLAIN_ESP} ${CROI_EDK2_DIR} 4 ${VX} arm64 ${ATHANOR_PLAIN_BOOTFS})
   add_test(NAME athanor-uefi-boot-router
@@ -344,14 +347,14 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-controls.sh ${_boot_log} ${ATHANOR_BOARD_ELF} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
   set_tests_properties(athanor-uefi-boot-controls PROPERTIES ENVIRONMENT "${_boot_environment}" FIXTURES_REQUIRED athanor-boot-log)
   # And the control that needs a boot of its own.
-  add_test(NAME athanor-uefi-boot-cores COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-cores.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
-  set_tests_properties(athanor-uefi-boot-cores PROPERTIES ENVIRONMENT "${_boot_environment}")
+  add_test(NAME athanor-uefi-boot-cores COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-cores.sh ${ATHANOR_PLAIN_ESP} ${CROI_EDK2_DIR} 4)
+  set_tests_properties(athanor-uefi-boot-cores PROPERTIES ENVIRONMENT "${_boot_environment};ATHANOR_LINK_CMD=echo athanor-cpu-hi;ATHANOR_LINK_EXPECT=athanor-cpu-hi;ATHANOR_LINK_ALSO=")
   set_property(TEST athanor-uefi-boot APPEND PROPERTY ENVIRONMENT "ATHANOR_KEEP_LOG=${_boot_log};ATHANOR_KEEP_BUILD=${_boot_log}.build")
   set_tests_properties(athanor-uefi-boot PROPERTIES FIXTURES_SETUP athanor-boot-log)
   # The second boot of the persist check reads the first boot's crash records over the cpu link.
   set_property(TEST athanor-uefi-boot-persist APPEND PROPERTY ENVIRONMENT "ATHANOR_VX=${VX}")
   # Longest first when ctest has no timings of its own (a new tree): these set a run's length when they start last.
-  set_tests_properties(athanor-uefi-boot-warm athanor-uefi-boot-warm-link athanor-uefi-boot-install-slots athanor-uefi-boot-entry athanor-uefi-boot-install athanor-uefi-boot-power PROPERTIES COST 100)
+  set_tests_properties(athanor-uefi-boot-warm athanor-uefi-boot-moved athanor-uefi-boot-warm-link athanor-uefi-boot-install-slots athanor-uefi-boot-entry athanor-uefi-boot-install athanor-uefi-boot-power PROPERTIES COST 100)
   set_tests_properties(athanor-uefi-boot PROPERTIES COST 90)
   # The baseline (D51-D53): a CPU at it boots to the launcher, and the loader refuses one below it, naming what is missing.
   add_test(NAME athanor-uefi-boot-baseline

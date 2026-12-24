@@ -2,8 +2,8 @@
 // overwrites the kernel it was called from. Core 0 only (the new kernel takes whichever core enters for the boot core), every other core halted with
 // interrupts off (src-amd64/WarmStop.swift).
 //
-// `arch_warm_enter(control)` builds identity page tables for the first 512 GiB (1 GiB pages, writable, executable) at RAM_BASE + 0x4000 and 0x5000,
-// copies the trampoline below to RAM_BASE + 0x2000 (RAM's first 64 KiB are the handoff's: the kernel's own image starts at +0x80000) and jumps there.
+// `arch_warm_enter(control)` builds identity page tables for the first 512 GiB (1 GiB pages, writable, executable) at layout_base + 0x4000 and 0x5000,
+// copies the trampoline below to layout_base + 0x2000 (the layout's first 64 KiB are the handoff's: the kernel's own image starts at +0x80000) and jumps there.
 // The old kernel's tables are in the image about to be overwritten; these are not. The trampoline loads them, then copies each segment of the new image
 // to its link address and zeroes what the file does not hold (`control` words 4 + 4 i: destination, source, file bytes, memory bytes; the loader's work
 // for a cold boot: start.S does not clear .bss), and enters at `entry` with rdi = 0, interrupts off, as the loader's entry does.
@@ -16,7 +16,7 @@ arch_warm_enter:
     cli
     cld
     mov     %rdi, %r12                          // the control page
-    movabs  $(RAM_BASE + 0x4000), %r8           // the PML4; its PDPT follows a page on
+    lea     layout_base + 0x4000(%rip), %r8     // the PML4; its PDPT follows a page on
     mov     %r8, %rdi
     xor     %eax, %eax
     mov     $1024, %ecx
@@ -36,7 +36,7 @@ arch_warm_enter:
     lea     warm_blob_start(%rip), %rsi
     lea     warm_blob_end(%rip), %rcx
     sub     %rsi, %rcx
-    movabs  $(RAM_BASE + 0x2000), %rdi
+    lea     layout_base + 0x2000(%rip), %rdi
     mov     %rdi, %rbx
     rep movsb
     mov     %r12, %rdi
@@ -74,7 +74,7 @@ warm_blob_start:
 warm_blob_end:
 .size arch_warm_enter, . - arch_warm_enter
 
-// The other cores' end. `arch_warm_park_install()` (core 0, before it asks the others) copies the park blob to RAM_BASE + 0x3000, between the trampoline
+// The other cores' end. `arch_warm_park_install()` (core 0, before it asks the others) copies the park blob to layout_base + 0x3000, between the trampoline
 // and its tables, which neither the copy nor the new kernel writes before it starts the cores again with INIT and SIPI. `arch_warm_park(word)` (every
 // other core) serializes (a write to CR3: the blob's bytes were written by another core), turns interrupts off and jumps there; the blob's first
 // instruction sets `word` to 1 and the rest is `hlt` in a loop, so once core 0 reads 1 the core runs nothing the copy can overwrite.
@@ -85,7 +85,7 @@ arch_warm_park_install:
     lea     park_blob_start(%rip), %rsi
     lea     park_blob_end(%rip), %rcx
     sub     %rsi, %rcx
-    movabs  $(RAM_BASE + 0x3000), %rdi
+    lea     layout_base + 0x3000(%rip), %rdi
     rep movsb
     mfence
     ret
@@ -97,7 +97,7 @@ arch_warm_park:
     cli
     mov     %cr3, %rax
     mov     %rax, %cr3
-    movabs  $(RAM_BASE + 0x3000), %rax
+    lea     layout_base + 0x3000(%rip), %rax
     jmp     *%rax
 park_blob_start:
     movq    $1, (%rdi)

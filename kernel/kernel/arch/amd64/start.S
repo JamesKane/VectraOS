@@ -2,10 +2,11 @@
 // identity map, interrupts off, rdi = 0. Written for Athanor; assembly because it loads the GDT and CR3 and sets control bits,
 // which Swift cannot say. The kernel keeps no firmware table: the first thing it does is stand on its own (GDT, page tables, stack).
 //
-// Memory layout (include/handoff.h): RAM_BASE 0x1_0000_0000 holds the image at +0x80000, the handoff at +0x10000.
+// Memory layout (include/handoff.h): layout_base holds the image at +0x80000, the handoff at +0x10000. It is in no GiB but one of RAM.
 // Page tables: PML4[0] -> one PDPT of 1 GiB pages. GiB 0 and 1 (low RAM) write-back,
-// GiB 2 and 3 (the PCI and APIC holes) uncached, the kernel's layout (handoff.h: the first LAYOUT_BYTES of GiB 4, in 2 MiB pages, executable) write-back, GiB 5 and 6 write-back, never executable.
-// Everything else, the rest of GiB 4 among it, is mapped by the Crucible's mapDirect from the range table.
+// GiB 2 and 3 (the PCI and APIC holes) uncached, GiB 4 to 6 write-back, never executable. The layout's GiB has a table
+// of its own, layout_pd: LAYOUT_BYTES in 2 MiB pages, executable, and in GiB 0 or 1 the rest of that GiB as before.
+// Everything else, the rest of a later GiB with the layout among it, is mapped by the Crucible's mapDirect from the range table.
 
 #include "handoff.h"
 #define STACK_SIZE 0x10000
@@ -35,10 +36,26 @@ _start:
     inc     %ecx
     cmp     $7, %ecx
     jb      1b
-    lea     layout_pd(%rip), %rsi            // GiB 4's own table: the layout, and nothing after it yet
-    lea     3(%rsi), %rax                    // present, writable
-    mov     %rax, 4 * 8(%rdi)
-    movabs  $(RAM_BASE + 0x83), %rax         // present, writable, page size (2 MiB)
+    lea     layout_pd(%rip), %rsi            // the layout's GiB has its own table
+    lea     layout_base(%rip), %r8
+    mov     %r8, %rcx
+    shr     $30, %rcx
+    mov     (%rdi,%rcx,8), %rax              // the 1 GiB page it replaces, with the same bits as 2 MiB pages
+    lea     3(%rsi), %r9                     // present, writable
+    mov     %r9, (%rdi,%rcx,8)
+    cmp     $2, %ecx
+    jae     7f                               // past GiB 1 nothing but the layout is mapped in it yet
+    xor     %ecx, %ecx
+6:  mov     %rax, (%rsi,%rcx,8)
+    add     $0x200000, %rax
+    inc     %ecx
+    cmp     $512, %ecx
+    jb      6b
+7:  mov     %r8, %rcx
+    shr     $21, %rcx
+    and     $511, %ecx
+    lea     (%rsi,%rcx,8), %rsi              // the layout's first entry
+    lea     0x83(%r8), %rax                  // present, writable, page size (2 MiB)
     xor     %ecx, %ecx
 5:  mov     %rax, (%rsi,%rcx,8)
     add     $0x200000, %rax
