@@ -148,6 +148,8 @@ extension Crucible {
     nonisolated(unsafe) static var hostCore = 0
     nonisolated(unsafe) static var kicks: [Int] = []
     static var currentCore: Int { unsafe hostCore }
+    nonisolated(unsafe) static var slowCores: Set<Int> = []
+    static var isSlowCore: Bool { unsafe slowCores.contains(hostCore) }
     /// What a test makes happen at the next kick (on the machine: what another core does meanwhile). Runs once.
     nonisolated(unsafe) static var duringKick: (() -> Void)? = nil
     static func kick(_ core: Int) {

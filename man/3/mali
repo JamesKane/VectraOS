@@ -158,6 +158,8 @@ A group has a priority, 0 low, 1 medium, 2 high or 3 realtime, the one `createGr
 The firmware arbitrates the groups that hold a slot by a 4-bit priority of the slot (`CSG_EP_REQ`, 15 the highest).
 On each pass the scheduler gives the groups it has chosen 15, 14, 13 and so on, those of higher priority first and, among equals, in the order they were chosen, and it rewrites a running group's slot priority when its place changes (the firmware says when it has taken it).
 A realtime group with new work gets its pass at once and is never taken off its slot in the middle of a time slice; high, medium and low groups share the slots in the 10 ms turns the scheduler takes, and a group with nothing to run gives its slot up.
+A turn is 10 ms from the last one's end, however many passes run in it.
+A group whose work ran out goes behind its equals that have some, even if its client has given it more by the time of the pass: a client that sends one short job after another doesn't keep the others waiting.
 So a realtime group's work runs ahead of the others' and they get what its small share leaves.
 A job already running on the GPU's cores finishes the work it has begun before the firmware hands them over; how long that takes is the firmware's and is not bounded here.
 

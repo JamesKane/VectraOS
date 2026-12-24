@@ -53,16 +53,25 @@ struct GPUApp {
             let now = Self.state(gpu.ns, app)
             let took = (Clock.monotonic() - start) / 1_000_000
             if BoardGPU.starts(now, "exited ") || BoardGPU.starts(now, "failed ") || BoardGPU.starts(now, "not in ") {
-                return gpu.say(app + ": " + now + " after \(took) ms")
+                gpu.say(app + ": " + now + " after \(took) ms")
+                if !BoardGPU.starts(now, "exited 0") { driver(gpu) }
+                return
             }
             if took >= seconds * 1000 {
                 gpu.say(app + ": FAILED: not done in \(seconds) s: it is ended")
+                driver(gpu)
                 _ = gpu.ns.writeText(ctl, "kill " + app + "\n")
                 sleep(until: Clock.monotonic() + 2_000_000_000)
                 return gpu.say(app + ": " + Self.state(gpu.ns, app))
             }
             sleep(until: Clock.monotonic() + 100_000_000)
         }
+    }
+
+    /// What the GPU's driver says once an app has failed: its groups, its events and the firmware's last requests.
+    static func driver(_ gpu: BoardGPU) {
+        guard !gpu.host.isEmpty else { return }
+        for l in BoardGPU.lines(gpu.ns.readText("/devmgr/drivers/" + gpu.host + "/status")) { gpu.say("driver: " + l) }
     }
 
     /// What the launcher's status says of `app` past its name: `exited 0 restarts 0`.

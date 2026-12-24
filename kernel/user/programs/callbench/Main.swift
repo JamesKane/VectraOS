@@ -343,14 +343,14 @@ func measureAll() {
 }
 
 func measureProgram() -> Never {
-    let sched = sys(Call.schedCreate, 0, 5, 2, 0, 0)                       // userboot's: fixed, priority 5, a slice of 2 ms
+    let sched = sys(Call.schedCreate, 1, 5, 2, 0, 0)                       // userboot's: ordinary, priority 5, a slice of 2 ms
     if sched.status != 0 { Process.exit(code: 4) }
     Process.use(own: domain, sched: sched.r1)
     Log.write("callbench: measuring; no figure here has a limit\n")
     holders = max(1, min(load64(supportPage + ATH_SUPPORT_CORES * 8), 128))
     let page = need(sys(Call.memCreate, 1, 1), "a page")
     speeds = need(sys(Call.vmMap, domain, page, 0, pageBytes, 0, rw), "a page")
-    let held = need(sys(Call.schedCreate, 0, 5, 2_000, 0, 0), "a scheduling context")                  // slices of 2 seconds
+    let held = need(sys(Call.schedCreate, 1, 5, 2_000, 0, 0), "a scheduling context")                  // slices of 2 seconds
     var h: UInt64 = 0
     while h < holders { if startThread(holder, h, pages: 16, sched: held) == 0 { fail("a thread starts") }; h += 1 }
     while ath_load32(address(of: &over)) == 0 { _ = sys(Call.addrWait, address(of: &over), 0, 0, 0) }        // this thread sleeps meanwhile

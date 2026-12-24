@@ -174,6 +174,11 @@ extension Crucible {
 extension Crucible {
     static var coreCount: Int { Int(coresOnline) }
     static var currentCore: Int { Int(arch_core_index()) }
+    /// Arm's small designs, by MIDR_EL1's implementer and part: Cortex-A53, A55, A510 and A520. Any other is taken for a fast one.
+    static var isSlowCore: Bool {
+        let midr = arch_midr(), part = midr >> 4 & 0xfff
+        return midr >> 24 & 0xff == 0x41 && (part == 0xd03 || part == 0xd05 || part == 0xd46 || part == 0xd80)
+    }
     static func kick(_ core: Int) { athanor_kick(UInt64(core)) }
 
     // Time: the virtual counter, in nanoseconds (the product is done in two parts: a counter times 10^9 does not fit 64, and the kernel has no 128-bit divide).

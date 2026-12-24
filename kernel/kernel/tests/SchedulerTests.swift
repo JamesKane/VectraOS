@@ -6,7 +6,7 @@ extension Core {
     @Suite struct SchedulerTests {
         static func world() -> UInt64 {            // the domain record the threads belong to
             FrameTableTests.handoff(FrameTableTests.machine(freeMiB: 16)); _ = FrameTable.boot()
-            Crucible.hostCore = 0
+            Crucible.slowCores = []; Crucible.hostCore = 0
             #expect(Scheduler.boot(cores: Crucible.coreCount))
             return Domain.create()!
         }
@@ -80,6 +80,75 @@ extension Core {
             #expect(Crucible.kicks == [2])                                             // core 0 is the one enqueuing; 2 is the first idle core
             Crucible.hostCore = 2
             #expect(Scheduler.pickNext(2) == queued && Scheduler.stolen(1) == 1)
+        }
+
+        /// Cores 0 to 2 are slow, 3 is fast.
+        static func unequal() -> UInt64 {
+            let d = world()
+            Crucible.slowCores = [0, 1, 2]
+            for c in 0..<Crucible.coreCount { Crucible.hostCore = c; Scheduler.join(c) }
+            Crucible.hostCore = 0; Crucible.slowCores = []
+            return d
+        }
+        static func context(_ kind: SchedKind, priority: UInt64 = 10) -> UInt64 { SchedContext.create(kind: kind, priority: priority, quantum: 5, budget: 0, period: 0)! }
+
+        @Test func aThreadLeavesAnIdleSlowCoreForAnIdleFastOne() throws {
+            let d = Self.unequal(), t = Self.thread(d, sched: Self.context(.timeshare))
+            Thread.setLastCore(t, 1)
+            #expect(Scheduler.place(t) == 3)
+            Thread.setLastCore(t, 3)
+            #expect(Scheduler.place(t) == 3)
+            let busy = Self.thread(d, sched: Self.context(.timeshare))                 // the fast core runs something: an idle slow one is better
+            Scheduler.enqueue(busy, on: 3); Crucible.hostCore = 3; #expect(Scheduler.pickNext(3) == busy); Crucible.hostCore = 0
+            #expect(Scheduler.place(t) == 0)
+            Thread.setLastCore(t, 1)
+            #expect(Scheduler.place(t) == 1)                                           // and its last one of those
+        }
+
+        @Test func aRealTimeThreadGoesToTheFastCoreHoweverBusy() throws {
+            let d = Self.unequal(), busy = Self.thread(d, sched: Self.context(.timeshare, priority: 5))
+            Scheduler.enqueue(busy, on: 3); Crucible.hostCore = 3; #expect(Scheduler.pickNext(3) == busy); Crucible.hostCore = 0
+            let t = Self.thread(d, sched: Self.context(.fixed, priority: 5))
+            Thread.setLastCore(t, 1); Crucible.kicks = []
+            #expect(Scheduler.place(t) == 3)
+            Scheduler.enqueue(t, on: 3)
+            #expect(Crucible.kicks == [])                                              // no slow core is told of it
+            Crucible.hostCore = 1
+            #expect(Scheduler.pickNext(1) == nil && Scheduler.stolen(3) == 0)          // or takes it
+            let ordinary = Self.thread(d, sched: Self.context(.timeshare, priority: 3))
+            Crucible.hostCore = 0
+            Scheduler.enqueue(ordinary, on: 3)
+            #expect(Crucible.kicks == [1])
+            Crucible.hostCore = 1
+            #expect(Scheduler.pickNext(1) == ordinary)                                 // the one below it, it takes
+        }
+
+        @Test func aSliceEndMovesAThreadOffASlowCore() throws {
+            let d = Self.unequal(), t = Self.thread(d, sched: Self.context(.timeshare)), other = Self.thread(d, sched: Self.context(.timeshare))
+            Scheduler.enqueue(t, on: 1); Crucible.hostCore = 1; #expect(Scheduler.pickNext(1) == t)
+            Scheduler.leave(1, requeue: true, ticks: 5)
+            #expect(Thread.lastCore(t) == 3 && Scheduler.queued(1) == 0)               // the fast core was idle
+            Crucible.hostCore = 3; #expect(Scheduler.pickNext(3) == t)
+            Scheduler.enqueue(other, on: 1); Crucible.hostCore = 1; #expect(Scheduler.pickNext(1) == other)
+            Scheduler.leave(1, requeue: true, ticks: 5)
+            #expect(Thread.lastCore(other) == 1)                                       // it isn't now, and an ordinary thread stays
+            #expect(Scheduler.pickNext(1) == other)
+            Scheduler.bind(other, to: Self.context(.fixed))
+            Scheduler.leave(1, requeue: true, ticks: 5)
+            #expect(Thread.lastCore(other) == 3)                                       // a real-time one doesn't
+        }
+
+        @Test func aMachineOfSlowCoresRunsRealTimeThreads() throws {
+            let d = Self.world()
+            Crucible.slowCores = [0, 1, 2, 3]
+            for c in 0..<Crucible.coreCount { Crucible.hostCore = c; Scheduler.join(c) }
+            Crucible.hostCore = 0; Crucible.slowCores = []
+            let t = Self.thread(d, sched: Self.context(.fixed))
+            Thread.setLastCore(t, 2)
+            #expect(Scheduler.place(t) == 2)
+            Scheduler.enqueue(t, on: 2); Crucible.hostCore = 2; #expect(Scheduler.pickNext(2) == t)
+            Scheduler.leave(2, requeue: true, ticks: 5)
+            #expect(Thread.lastCore(t) == 2)
         }
 
         @Test func placementSpreadsNewThreads() throws {

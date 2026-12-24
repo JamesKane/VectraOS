@@ -256,7 +256,17 @@ func openAndClose(_ ns: Namespace, _ times: Int, at x: Int, _ when: String) {
       check(scale("150") && within(15) { numbers(ns, "panel").count == 4 && numbers(ns, "panel")[2] > panel[2] }, "Deskbar's panel is at 150%")
       let large = numbers(ns, "panel")
       if large.count == 4 { openAndClose(ns, 30, at: large[0] + 40, "at 150%") }
-      check(scale("100") && within(15) { numbers(ns, "panel") == panel }, "and at 100% again")
+      // Its place and its width, which a resize sets with the height: that one is what the panel shows, which changes as programs come and go.
+      func isAt(_ place: [Int]) -> Bool { let n = numbers(ns, "panel"); return n.count == 4 && n[0..<3] == place[0..<3] }
+      let back = scale("100") && within(15) { isAt(panel) }
+      if !back {
+        func words(_ n: [Int]) -> String { n.map { "\($0)" }.joined(separator: " ") }
+        Log.error("deskbar-test: the panel was at \(words(panel)), at 150% at \(words(large)); Deskbar says now:")
+        for l in status(ns) { Log.error("deskbar-test:   " + l) }
+        Log.error("deskbar-test: and Radharc:")
+        for l in (ns.readText("/svc/windows/status") ?? "").split(separator: "\n") { Log.error("deskbar-test:   " + l) }
+      }
+      check(back, "and at 100% again")
     }
 
     // Nobody at the desktop: idle, and no gauge read.

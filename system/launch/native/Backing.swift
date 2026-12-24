@@ -194,7 +194,7 @@ final class Place: @unchecked Sendable {
   init(exports: Bool, priority: UInt64?, faults: borrowing Handle, number: UInt64) throws(Status) {
     endpoint = exports ? Kept(try Endpoint.create()) : nil
     if let priority {
-      // Fixed, a quantum of 2 ticks, unlimited: as the launcher's own.
+      // Real-time (kind 0), a quantum of 2 ticks, unlimited; the launcher's own is ordinary (kind 1).
       let made = sys(Call.schedCreate, 0, priority, 2, 0, 0)
       try made.check()
       context = Kept(Handle(raw: made.r1))

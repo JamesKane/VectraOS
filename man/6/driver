@@ -50,6 +50,9 @@ One that ends by itself with 0, as where it finds no device, says by it that its
   nvme(3) alone takes it, and says when it believes a table; a line may repeat.
 : `show-partition`
   `show-partition GUID`: the same, but the driver only says what it would write, and writes nothing; devmgr passes it on as `--show-partition=`<GUID>.
+: `priority`
+  `priority N`, 0 to 255: its process's threads are real-time, at priority N, as a service's with the same line are (manifest(6)).
+  It is for a device that what is on the screen waits for; without it a driver's threads are ordinary, at priority 5.
 : `dma-bits`
   How many bits of address its device can reach by DMA, 12 to 64.
   A PCI function's Stream reaches no memory above that.
