@@ -1252,6 +1252,12 @@ After it only the Inspector changed, retested on both arches.
 - **Not brought over** (`docs/unported.md`): the VPU's and the NPU's drivers, the small
   buses, `send`, crashd.
 
+**2026-12-24, `athanor` at 00015fcf: official.** The ordinary run on the Orange Pi 6 Plus
+is clean: conformance 156 of 156, smpstress 97 of 97 (with the arenas filled: 4087 domains,
+8175 threads, 15,456 handles in one domain), desktop-test 159 checks with 77 skipped (no keys
+or pointer, no volume), then the launcher's reboot. Next on the board, with the owner at the
+switch: the everyday desktop with glmark2, vkmark and the frame's fix on the Mali.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
