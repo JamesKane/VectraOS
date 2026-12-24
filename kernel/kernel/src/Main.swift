@@ -42,6 +42,7 @@ public func kernelMain(_ core: UInt64) {
     while unsafe NativeWorld.load(counterPointer(), .acquire) < started { arch_wfe() }
     console {
         putsRaw("athanor: "); putDecRaw(started); putsRaw(" cores online\n")
+        putsRaw("athanor:"); putKernelPlace(); putsRaw("\n")
     }
     console {
         if hasLoader() {
@@ -95,7 +96,7 @@ public func kernelMain(_ core: UInt64) {
 public func kernelExceptionAgain(_ vector: UInt64, _ esr: UInt64, _ elr: UInt64, _ far: UInt64, _ firstEsr: UInt64, _ firstElr: UInt64, _ firstFar: UInt64) {
     putsRaw("\nathanor: PANIC: exception in a panic, first esr "); putHexRaw(firstEsr); putsRaw(" elr "); putHexRaw(firstElr); putsRaw(" far "); putHexRaw(firstFar)
     putsRaw(", then vector "); putDecRaw(vector); putsRaw(" esr "); putHexRaw(esr); putsRaw(" elr "); putHexRaw(elr); putsRaw(" far "); putHexRaw(far)
-    putsRaw("\n")
+    putKernelPlace(); putsRaw("\n")
     arch_halt()
 }
 
@@ -111,7 +112,7 @@ public func kernelException(_ vector: UInt64, _ esr: UInt64, _ elr: UInt64, _ fa
         putsRaw(n == 0 ? " frames " : " "); putHexRaw(ret)
         f = unsafe UnsafePointer<UInt64>(bitPattern: UInt(f))!.pointee; n += 1
     }
-    putsRaw("\n")
+    putKernelPlace(); putsRaw("\n")
     PanicRecord.end()
     arch_halt()
 }

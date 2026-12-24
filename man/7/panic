@@ -9,6 +9,7 @@ The kernel stops when it meets what it has no way through: an exception of its o
 A panic takes no lock and waits for no other core, so one that happens while another core holds a lock and never lets go is told, recorded and reset as any other.
 It says `athanor: PANIC:` and why on the console, and then either turns the machine off (a state it chose to give up on) or halts every core where it is (an exception, so that what the registers held is still there to read).
 An exception's line is `athanor: PANIC: exception, vector <n>, esr <x>, elr <x>, far <x>` on arm64 and `athanor: PANIC: unexpected trap, vector <n>, error <x>, rip <x> ...` on amd64.
+It ends with `kernel at <a>, linked at <b>`, which the kernel also says as it starts: the loader puts it where RAM is free, so a kernel address in the line, less <a> and plus <b>, is the one the kernel's symbols have.
 
 @node record The record
 

@@ -1300,6 +1300,17 @@ own, and `docs/unported.md` lists the programs not moved yet. Next, in the owner
 kernel that loads anywhere (§13), then speed against `bench/history/sky1.tsv`, then
 maintainability.
 
+**2026-12-24: the kernel loads anywhere.** It is a static PIE linked at 4 GiB; the loader puts its
+8 MiB in the lowest free RAM from there up, or the highest below (`lib/kernelplace`), and relocates
+it; a warm boot relocates the next one for the same place; a panic, the start and the boot check's
+CPU report say how far it moved. The panic record moves with it (the owner was told, not asked: no
+handoff change). `athanor-uefi-boot-moved` boots, warm boots and panics with 2 GiB of RAM on both
+architectures, and found three faults of the way there: arm64's layout blocks at the start of their
+GiB, a warm boot that looked for frames only past the kernel, and two unaligned pointers in amd64's
+descriptors. `vx ci -j 4` passes (70 and 83 boots), and the board's ordinary run, at 4 GiB as before.
+Left: ET_EXEC goes from the loader and the warm boot a release later, since the two slots share one
+loader. Next: the speed pass.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
@@ -1697,6 +1708,8 @@ shootdown, mutex). Is each property that Athanor also needs covered by AthanorCo
 Croi goes from this branch in commits of their own; what a later job needs of it is named here by commit and path, not kept in the tree.
 
 ### For the kernel that loads anywhere (the owner, 2026-12-23: the first job after the switch)
+
+**Done, 2026-12-24** (§12.5), in Athanor's own way; what follows is where Croi's was.
 
 It reuses Croi's mechanism: a static PIE that the loader places where firmware has room, and relocates.
 

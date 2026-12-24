@@ -7,8 +7,10 @@
 // manager, Time and Interrupts with the scheduler); each addition lands with its use, in every Crucible.
 
 protocol CrucibleSurface {
-    /// Where RAM starts: the build's: the kernel's own, not the machine's lowest.
+    /// Where the kernel's layout starts (include/handoff.h): the kernel's own RAM, not the machine's lowest.
     static var ramBase: UInt64 { get }
+    /// The ELF relocation type a static PIE of this machine has (R_*_RELATIVE), the only one a kernel may have (WarmBoot).
+    static var relativeRelocation: UInt64 { get }
     /// One aligned 64-bit word of memory the kernel can read: the loader's handoff, a range table, bootfs.
     static func readWord(_ address: UInt64) -> UInt64
     /// One aligned 64-bit word of memory the kernel can write.

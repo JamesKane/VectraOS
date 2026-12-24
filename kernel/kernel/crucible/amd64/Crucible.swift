@@ -4,7 +4,8 @@
 import KernelC
 
 enum Crucible: CrucibleSurface, CrucibleTranslation, CrucibleCpu, CrucibleContext {
-    static var ramBase: UInt64 { 0x1_0000_0000 }
+    static var ramBase: UInt64 { arch_layout_base() }
+    static var relativeRelocation: UInt64 { 8 }
 
     @inline(__always) static func readWord(_ address: UInt64) -> UInt64 {
         unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(address))!.pointee

@@ -4,6 +4,7 @@
 
 enum Crucible: CrucibleSurface, CrucibleTranslation, CrucibleCpu, CrucibleContext {
     static var ramBase: UInt64 { 0x4000_0000 }
+    static var relativeRelocation: UInt64 { 1027 }
 
     nonisolated(unsafe) static var pages: [UInt64: UnsafeMutableRawPointer] = unsafe [:]
     nonisolated(unsafe) static var strayReads = 0

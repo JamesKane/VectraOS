@@ -49,7 +49,7 @@ set(CROI_LINK_FLAGS
 
 # The loader (boot/Loader/AthanorProfile.swift) and the libraries it links, then the kernel, the programs and their images.
 include(cmake/CroiImage.cmake)
-foreach(_lib rt handoff fmt acpi fdt dtacpi bootentry bootslot elf)
+foreach(_lib rt handoff fmt acpi fdt dtacpi bootentry bootslot kernelplace elf)
   add_subdirectory(lib/${_lib})
 endforeach()
 add_subdirectory(boot)

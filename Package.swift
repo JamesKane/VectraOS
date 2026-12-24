@@ -839,6 +839,9 @@ let package = Package(
     // The ESP's slot record (lib/bootslot, D204): which copy of the system starts, the trial's tries and the way back.
     .target(name: "BootSlot", path: "lib/bootslot/BootSlot", swiftSettings: tier0),
     .testTarget(name: "BootSlotTests", dependencies: ["BootSlot"], path: "lib/bootslot/tests"),
+    // Where the loader puts the kernel's layout.
+    .target(name: "KernelPlace", path: "lib/kernelplace/KernelPlace", swiftSettings: tier0),
+    .testTarget(name: "KernelPlaceTests", dependencies: ["KernelPlace"], path: "lib/kernelplace/tests"),
     .target(name: "Ld", path: "system/ld", exclude: ["native", "tests"], sources: ["lib"], swiftSettings: tier0),
     .testTarget(name: "LdTests", dependencies: ["Ld", "Elf", "CroiAbi"], path: "system/ld/tests", exclude: ["native", "linked"],
                 swiftSettings: c23),
