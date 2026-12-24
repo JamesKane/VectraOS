@@ -1191,6 +1191,27 @@ func resizableImageChecks(_ compositor: inout RadharcIPC.CompositorClient) {
         bottom = pixel(ns, 200, 280 + 7, is: outline)
         if !(right && ownBorder && bottom) { sleep(until: Clock.monotonic() + 20_000_000) }
       }
+      if !(right && ownBorder && bottom) {
+        // What is there: the row across the right border, the border down its length, the column under the bottom one,
+        // and the windows that may lie over it.
+        func read(_ x: Int, _ y: Int) -> String { composedPixel(ns, x, y).map { hex6($0) } ?? "?" }
+        func say(_ what: String, _ line: String) { print("desktop-test: border: \(what): \(line)") }
+        say("outline", outline)
+        say("y 150, x 396 to 411", (396..<412).map { read($0, 150) }.joined(separator: " "))
+        for x in [406, 407] {
+          say("x \(x), y 80 to 290 by 10", stride(from: 80, through: 290, by: 10).map { read(x, $0) }.joined(separator: " "))
+        }
+        say("x 200, y 278 to 291", (278..<292).map { read(200, $0) }.joined(separator: " "))
+        for l in Array((ns.readText("/svc/windows/list") ?? "").utf8).split(separator: 0x0A) { say("window", String(decoding: l, as: UTF8.self)) }
+        for l in Array((ns.readText("/svc/windows/status") ?? "").utf8).split(separator: 0x0A) {
+          let words: [StaticString] = ["theme ", "scale ", "output ", "pointer ", "popup", "prompts ", "frames ", "meters ", "focused "]
+          for word in words where l.starts(with: Array("\(word)".utf8)) {
+            say("status", String(decoding: l, as: UTF8.self))
+          }
+        }
+        sleep(until: Clock.monotonic() + 1_000_000_000)
+        say("a second later, y 150", (396..<412).map { read($0, 150) }.joined(separator: " "))
+      }
       check(right, "the right border's outline is 2 pixels at its outer edge, 8 pixels from the content")
       check(ownBorder, "the border is the frame's")
       check(bottom, "the bottom border's outer pixel is the outline, 8 pixels down")
