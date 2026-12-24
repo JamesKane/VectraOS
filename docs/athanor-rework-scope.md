@@ -1311,6 +1311,18 @@ descriptors. `vx ci -j 4` passes (70 and 83 boots), and the board's ordinary run
 Left: ET_EXEC goes from the loader and the warm boot a release later, since the two slots share one
 loader. Next: the speed pass.
 
+**2026-12-24: the speed pass, small GPU jobs.** The owner's rule: GPU work runs on real-time threads, and
+those go to the fast cores. A core says whether it is slow (the Sky1's four A520s); a context of kind 0 runs
+on fast cores alone, others prefer them. From the owner's XNU notes: a thread goes where it runs at once, a
+core keeps its only thread, and a slow core looks past a queue of real-time threads. On the board (medians
+of 20): a small frame 70 us (112 before, Croi 74), clear and draw 85 (128, Croi 90), a GL frame 96 (139,
+Croi 101), and the worst within a few us of them. The GPU still starts 40 us after a submit returns (76
+before). It uncovered a fault of mali's: a client of short jobs kept its place ahead of another's for ever
+(loinnir-test's copy beside another context failed 20 of 20; now passes 20 of 20): a slice was measured from
+the last pass of any kind, and the firmware's idle event was judged by rings the client had filled again.
+`vx ci` passes (host 436 s, amd64 335 s, arm64 391 s), and the board's ordinary run. Next: interrupts on
+fast cores only, a short wait for a fast core, the call path's locks, and suites under 5 minutes.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
