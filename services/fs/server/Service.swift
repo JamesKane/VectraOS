@@ -62,6 +62,8 @@ public final class FsService: @unchecked Sendable {
   /// (Control.swift).
   var requests: [ControlRequest] = []
   let requestBell: NodeBell
+  /// A ticket no `sync` waits with, made at the start: the volume is committed where the machine has no room for a new one (reboot(8)).
+  var spareTicket: SyncTicket?
   /// An encrypted volume's key, which a new slot wraps; nil for a plain one.
   let volumeKey: VolumeKey?
   static let residentEvery: Int64 = 1_000_000_000
@@ -109,6 +111,7 @@ public final class FsService: @unchecked Sendable {
     journalSeen = self.fs.nextSeq - 1
     committer = try Committer(delay: Self.commitDelay)
     requestBell = try NodeBell.create()
+    spareTicket = try SyncTicket()
     // A strong capture (no weak references in tier 0): the service lasts
     // as long as its process.
     try committer.bell.watch(dispatcher) { [self] in

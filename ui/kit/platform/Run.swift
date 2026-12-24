@@ -122,7 +122,7 @@ public final class KitWindow {
   /// moved by their place), one for each overlay, so that a cascaded menu's
   /// levels are windows of their own, the first level first and each above
   /// the one before it: the popup, its area in points, its configure, and
-  /// whether it shows what's drawn. `noPopups`: the platform has none (hosted).
+  /// whether it shows what's drawn. `unopened`: the last popup asked for could not be opened, which has been said.
   struct Popup {
     var id: WindowID
     var area: (x: Int, y: Int, width: Int, height: Int)
@@ -130,7 +130,7 @@ public final class KitWindow {
     var stale: Bool
   }
   var popups: [Popup] = []
-  var noPopups = false
+  var unopened = false
   var input = FrameInput()
   /// A frame to build.
   var due = true
@@ -232,6 +232,8 @@ public final class Session {
   /// Whether a popup's present is refused as Radharc refuses one whose last isn't shown yet: a test's, given whether the popup's own
   /// frame draws it.
   public var popupRefused: ((_ ownFrame: Bool) -> Bool)?
+  /// Whether a popup can't be opened: a test's.
+  public var popupUnopened: (() -> Bool)?
   /// The app every window it opens belongs to ("Tracker"), for the
   /// window list (Deskbar's running apps); "" says nothing. Its routes'
   /// `src`.
@@ -428,7 +430,6 @@ public final class Session {
   /// After a frame of `w`: a popup over each of its open menus' levels (an
   /// overlay each), at their place, or none.
   func syncPopup(_ w: KitWindow) {
-    guard !w.noPopups else { return }
     // Whole points, inside the window, or inside what it allows its menus
     // past its edges (`overlayRoom`: a menu beside it, a menu's popup is
     // a window of its own).
@@ -446,7 +447,7 @@ public final class Session {
       loop.closeWindow(w.popups.removeLast().id)
       popupTrace?("level \(w.popups.count): closed, \(Int(Deadline.now.ns / 1_000_000)) ms")
     }
-    for (n, area) in areas.enumerated() {
+    levels: for (n, area) in areas.enumerated() {
       if n < w.popups.count {
         if w.popups[n].area != area {
           loop.setPopupArea(w.popups[n].id, x: Int32(area.x), y: Int32(area.y), width: Int32(area.width),
@@ -455,16 +456,19 @@ public final class Session {
         }
         w.popups[n].stale = true
       } else {
-        do {
+        do throws(WindowError) {
+          if popupUnopened?() == true { throw .system(0) }
           let id = try loop.openPopup(w.id, w.runner.app.title, x: Int32(area.x), y: Int32(area.y),
                                       width: Int32(area.width), height: Int32(area.height))
           w.popups.append(KitWindow.Popup(id: id, area: area, config: nil, stale: true))
+          w.unopened = false
           popupTrace?("level \(n): opened \(area.width)x\(area.height) at \(area.x), \(area.y), \(Int(Deadline.now.ns / 1_000_000)) ms")
         } catch {
-          w.noPopups = true
-          for p in w.popups { loop.closeWindow(p.id) }
-          w.popups = []
-          return
+          // The levels that have one keep it; this one is tried again with the window's next frame, or as the menu opens again.
+          if !w.unopened { Log.error("\(w.runner.app.title): a menu's popup can't be opened: \(error.description)") }
+          w.unopened = true
+          popupTrace?("level \(n): not opened: \(error.description)")
+          break levels
         }
       }
     }

@@ -266,9 +266,9 @@ final class AthanorSystem: RcSystem {
 
   /// The program at `path`, if there is one: an ELF file (one starting `#!`
   /// is a script, which `interpreter` reads), the boot image's first.
-  func program(_ path: String) -> Programs.Place? {
+  func program(_ path: String) throws(RcRefusal) -> Programs.Place? {
     guard let p = full(path) else { return nil }
-    return shared.programs.find(p, in: namespace)
+    do throws(LoadFailure) { return try shared.programs.find(p, in: namespace) } catch { throw RcRefusal(error.message) }
   }
 
   /// A script's `#!` line: its interpreter and the argument after it, if
@@ -283,25 +283,24 @@ final class AthanorSystem: RcSystem {
     return (first, words.count > 1 ? words.dropFirst().joined(separator: " ") : nil)
   }
 
-  func executable(_ path: String) -> Bool {
-    if program(path) != nil { return true }
+  func executable(_ path: String) throws(RcRefusal) -> Bool {
+    if try program(path) != nil { return true }
     guard let i = interpreter(path) else { return false }
-    return program(i.path) != nil
+    return try program(i.path) != nil
   }
 
-  func start(_ path: String, _ argv: [String], fds: [Int32: RcStream], environment: [String]) -> RcJob? {
-    if let p = program(path) { return start(program: p, argv, fds: fds) }
-    guard let i = interpreter(path), let p = program(i.path) else { return nil }
+  func start(_ path: String, _ argv: [String], fds: [Int32: RcStream], environment: [String]) throws(RcRefusal) -> RcJob? {
+    if let p = try program(path) { return try start(program: p, argv, fds: fds) }
+    guard let i = interpreter(path), let p = try program(i.path) else { return nil }
     let args = [i.path] + (i.argument.map { [$0] } ?? []) + [path] + argv.dropFirst()
-    return start(program: p, args, fds: fds)
+    return try start(program: p, args, fds: fds)
   }
 
   /// The program `file` loaded into a new domain, not yet
   /// started; an rc may start programs too.
-  func load(_ file: Programs.Place, starts: Bool) -> Spawned? {
+  func load(_ file: Programs.Place, starts: Bool) throws(RcRefusal) -> Spawned {
     do throws(LoadFailure) { return try shared.programs.load(file, in: namespace, starts: starts) } catch {
-      Log.warning((error.status == .stale ? "rc: " : "rc: can't load ") + error.message)
-      return nil
+      throw RcRefusal(error.status == .noMemory ? error.message + ": " + NamespaceError.transport(.noMemory).text : error.message)
     }
   }
 
@@ -327,13 +326,13 @@ final class AthanorSystem: RcSystem {
   }
 
   /// Starts the program `file`. Only the boot image's rc may start programs.
-  func start(program file: Programs.Place, _ argv: [String], fds: [Int32: RcStream]) -> RcJob? {
+  func start(program file: Programs.Place, _ argv: [String], fds: [Int32: RcStream]) throws(RcRefusal) -> RcJob {
     let name = file.name
     let starts = Programs.starts(file, by: .shell)
     // Its environment is rc's group, at the /env of rc's namespace (D81),
     // rc's variables written there already.
     let given = Rc.given(fds, below: Int32(TD_STDIO_FD_LIMIT), most: Int(TD_STDIO_FDS))
-    guard let child = load(file, starts: starts) else { return nil }
+    let child = try load(file, starts: starts)
     do throws(Status) {
       var block = StartupBuilder()
       let stdio = try prepare(child, argv, starts: starts, given: given, &block)
@@ -397,7 +396,7 @@ final class AthanorSystem: RcSystem {
       // A domain with no thread ends only if it is ended.
       _ = sys(Call.domainKill, child.domain, 0)
       close(raw: child.domain)
-      return nil
+      throw RcRefusal(NamespaceError.transport(error).text)
     }
   }
 

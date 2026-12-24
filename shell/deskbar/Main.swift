@@ -54,17 +54,29 @@ final class Inbox: Sendable {
   let status = Locked("")
 }
 
+/// How long a thread waits before it tries again what the machine had no room for.
+let again: Int64 = 1_000_000_000
+
 /// Reads a file answered on change (D114) for good on a thread of its own,
-/// giving each answer to `body`; ends when the file does.
-func follow(_ ns: Namespace, _ path: String, _ body: @escaping @Sendable (String) -> Void) -> Bool {
-  guard let f = try? ns.open(path) else { return false }
-  let raw = f.takeConnection().takeChannel().release()
-  return (try? Thread.spawn {
-    var file = NodeIPC.NodeClient(channel: Handle(raw: raw))
-    while let bytes = try? file.read(offset: 0, max: 256), !bytes.isEmpty {
-      body(String(decoding: bytes, as: UTF8.self))
+/// giving each answer to `body`; ends when the file does. A file that can't be
+/// read for now, the machine having run out of something, is read again after a while.
+func follow(_ ns: Namespace, _ path: String, _ body: @escaping @Sendable (String) -> Void) {
+  _ = try? Thread.spawn {
+    while true {
+      do throws(NamespaceError) {
+        var file = try ns.open(path)
+        while true {
+          let bytes: [UInt8]
+          do throws(NodeIPC.NodeClient.Failure) { bytes = try file.read(offset: 0, max: 256) } catch { throw NamespaceError(error) }
+          if bytes.isEmpty { return }
+          body(String(decoding: bytes, as: UTF8.self))
+        }
+      } catch {
+        guard case .transport(let status) = error, status != .revoked else { return }
+        sleep(until: Clock.monotonic() + again)
+      }
     }
-  })?.release() != nil
+  }.release()
 }
 
 /// Each second, the shares of the last second the processor's cores ran threads (the support page's busy times) and the GPU had jobs in
@@ -208,8 +220,16 @@ final class NativeHost: DeskbarHost {
   /// launcher's `machine` tree, which tells the services first.
   func restart() { power("reboot") }
   func powerOff() { power("poweroff") }
+  /// Its `ctl`, held open since the start: a machine with no room for one more session can still be restarted.
+  var machine: NodeIPC.NodeClient?
+  func openMachine() -> NodeIPC.NodeClient? {
+    guard var ctl = try? ns.open("/svc/machine/ctl"), (try? ctl.stat(fields: 0)) != nil else { return nil }
+    return ctl
+  }
   func power(_ command: String) {
-    guard var ctl = try? ns.open("/svc/machine/ctl"), (try? ctl.writeText(command)) != nil else {
+    if machine == nil { machine = openMachine() }
+    guard (try? machine?.writeText(command)) != nil else {
+      Log.error("deskbar: \(command): the launcher didn't take it")
       say("\(command): refused")
       return
     }
@@ -251,8 +271,9 @@ final class NativeHost: DeskbarHost {
     for a in bar.apps where !a.icon.isEmpty && !wanted.contains(a.icon) { wanted.append(a.icon) }
     for path in wanted {
       var shape: IconShape?
-      var why = ""
+      var why = "", read = false
       if var f = try? ns.open(path), let bytes = try? f.readAll() {
+        read = true
         shape = try? IconShape(file: bytes)
         why = "not an icon file"
       } else {
@@ -262,7 +283,8 @@ final class NativeHost: DeskbarHost {
         badIcons.append(path)
         say("icon \(path): \(why)")
       }
-      bar.setIcon(path, shape)
+      // (One that can't be read now keeps the icon it had.)
+      if shape != nil || read { bar.setIcon(path, shape) }
     }
     for old in bar.icons.map { $0.path } where !wanted.contains(old) { bar.setIcon(old, nil) }
   }
@@ -411,6 +433,7 @@ final class NativeHost: DeskbarHost {
     var compositor = RadharcIPC.CompositorClient(channel: cch)
     if let info = try? compositor.screen() { screen = (Int32(info.width), Int32(info.height)) }
     windows = RadharcIPC.WindowsClient(channel: wch)
+    machine = openMachine()
     readApps()
     // Flush in the corner (Fitts's law: a corner is the easiest place to hit).
     let width = Int32(Theme.cqw(15))
@@ -424,18 +447,24 @@ final class NativeHost: DeskbarHost {
     _ = try Thread.spawn {
       var w = RadharcIPC.WindowsClient(channel: Handle(raw: feedRaw))
       // Asked before the list is read, and again before each reading, so no change is missed.
-      try? w.watch()
-      if let e = try? w.entries() { inbox.list.withLock { $0 = NativeHost.items(e, hidden: (try? w.hidden()) ?? []) } }
-      if let s = try? w.workspaces() { inbox.spaces.withLock { $0 = NativeHost.items(s) } }
-      wake()
-      while let event = try? w.nextEvent() {
-        guard case .changed = event else { continue }
-        try? w.watch()
-        guard let e = try? w.entries() else { continue }
-        let hidden = (try? w.hidden()) ?? []
-        inbox.list.withLock { $0 = NativeHost.items(e, hidden: hidden) }
-        if let s = try? w.workspaces() { inbox.spaces.withLock { $0 = NativeHost.items(s) } }
-        wake()
+      while true {
+        do throws(IPCError<Never>) {
+          try w.watch()
+          let e = try w.entries()
+          let hidden = (try? w.hidden()) ?? []
+          inbox.list.withLock { $0 = NativeHost.items(e, hidden: hidden) }
+          if let s = try? w.workspaces() { inbox.spaces.withLock { $0 = NativeHost.items(s) } }
+          wake()
+        } catch {
+          guard case .transport(let status) = error, status != .revoked else { return }
+          // The machine has run out of something: asked again after a while.
+          sleep(until: Clock.monotonic() + again)
+          continue
+        }
+        while true {
+          guard let event = try? w.nextEvent() else { return }
+          if case .changed = event { break }
+        }
       }
     }.release()
     // The gauges, while someone is at the desktop: the CPU's, and the GPU's share and the memory in use, sampled once a second.
@@ -446,7 +475,7 @@ final class NativeHost: DeskbarHost {
       wake()
     }
     self.sampler = sampler
-    _ = follow(ns, "/svc/windows/idle") { text in
+    follow(ns, "/svc/windows/idle") { text in
       let idle = text.hasPrefix("idle")
 
       sampler?.set(active: !idle)
@@ -454,7 +483,7 @@ final class NativeHost: DeskbarHost {
       wake()
     }
     // Who holds `capture`, as it changes: the lamp (D175).
-    _ = follow(ns, "/svc/windows/capturing") { text in
+    follow(ns, "/svc/windows/capturing") { text in
       inbox.capturing.withLock { $0 = Deskbar.holders(text) }
       wake()
     }

@@ -65,10 +65,17 @@ public final class Programs: @unchecked Sendable {
   /// ELF file there: the boot image's, if it is /bin/NAME, the image has a
   /// program of that size and build ID, and nothing is mounted on the path
   /// itself. (A build ID is a hash of what the linker wrote, by which the
-  /// loader knows a library too.)
-  public func find(_ path: String, in ns: Namespace?) -> Place? {
-    guard let ns, var file = try? ns.open(path), let head = try? file.read(offset: 0, max: UInt32(Self.headSize)),
-          head.starts(with: Self.elf) else { return nil }
+  /// loader knows a library too.) Nil where there is none, and why where it
+  /// can't tell: the file could not be asked for.
+  public func find(_ path: String, in ns: Namespace?) throws(LoadFailure) -> Place? {
+    guard let ns else { return nil }
+    var file: NodeIPC.NodeClient
+    do throws(NamespaceError) { file = try ns.open(path) } catch { return try Self.unknown(error) }
+    let head: [UInt8]
+    do throws(NodeIPC.NodeClient.Failure) { head = try file.read(offset: 0, max: UInt32(Self.headSize)) } catch {
+      return try Self.unknown(NamespaceError(error))
+    }
+    guard head.starts(with: Self.elf) else { return nil }
     let names = path.split(separator: "/")
     if names.count == 2, names[0] == "bin", !Self.mounted(names, in: ns) {
       let name = "bin/" + String(names[1])
@@ -80,6 +87,11 @@ public final class Programs: @unchecked Sendable {
       }
     }
     return .file(path)
+  }
+  /// No program, unless the answer is that nothing could be asked.
+  static func unknown(_ e: NamespaceError) throws(LoadFailure) -> Place? {
+    guard case .transport(let status) = e else { return nil }
+    throw LoadFailure(e.text, status)
   }
   /// How much of a file is read to know it: its headers and first notes.
   static let headSize = 4096

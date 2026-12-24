@@ -456,6 +456,7 @@ Two programs may start others when `rc` starts them, if `rc` may itself: `rc` an
 
 A program is started in a domain of its own, with `rc`'s namespace, its current directory, its descriptors, and its arguments (argument 0 as written).
 If it is not found, `rc` prints `name: not found` and sets `not found`.
+If it can't be started, or `rc` can't tell whether it is there, because the machine is out of memory or of kernel objects for example, `rc` prints `name: can't start: ` and the reason and sets `can't start`; a script goes on, as after a program that is not found.
 When it ends, its exit string is the status (see `$status`).
 
 The commands on the device besides the builtins are ls(1), cat(1), cp(1), mv(1), rm(1), mkdir(1), touch(1), dd(1), cksum(1), date(1), sleep(1) and plumb(1), one program in the boot image under each name, and the scripts ps(1), kill(1), start(1), restart(8), reboot(1), poweroff(1), log(1) and trace(8).
@@ -463,7 +464,7 @@ The commands on the device besides the builtins are ls(1), cat(1), cp(1), mv(1),
 @node device On the device
 
 On the device `rc` is started by the launcher, terminal(1) or the cpu link, with the mounts it is given and its arguments: `-c` and a command, a script file, or none.
-Started with no descriptors and a `/dev/cons` in its namespace, `rc` opens `/dev/cons` as its terminal: it reads typed lines from it, a line a read and an empty read the end of input, and its output and its programs' go to it.
+Started with no descriptors and a `/dev/cons` in its namespace, `rc` opens `/dev/cons` as its terminal: it reads typed lines from it, a line a read and an empty read the end of input, and its output and its programs' go to it. One that is there and can't be opened, the machine being out of memory or of kernel objects, ends `rc`, whose exit string says why.
 A cpu session's `rc` is one (cpu(8), on the remote terminal's), and a terminal(1) window's another (on the window's).
 There is no pty: the terminal edits its lines and echoes them.
 
@@ -507,6 +508,7 @@ ls(1), cat(1), cp(1), mkdir(1), mv(1), rm(1), touch(1), settings(2)
 Errors are printed on standard error and begin `rc: `, such as `rc: can't open x` and `rc: null list in concatenation`, and a syntax error `rc: syntax error: ` and what was expected.
 A runtime error stops a script, or abandons the line typed, and sets `error`.
 A program that is not found is `name: not found`, status `not found`.
+A program that can't be started is `name: can't start: ` and the reason, status `can't start`.
 The status of `rc` is its exit string, as above.
 
 # BUGS

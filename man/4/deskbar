@@ -41,7 +41,7 @@ Deskbar wakes only when something it shows changes.
 The launcher's apps are read again whenever the menu opens, so an app installed since the desk came up is in it.
 While any program holds `capture` (radharc-capture(5)), a row under the tray shows a red lamp and `Capturing:` with the holders' names, from Radharc's `capturing` file; the row goes with the last holder, and `status` says `capturing` and their names.
 
-Each source is a file whose reads are answered when its value changes, read on a thread of its own: Radharc's window list (its `changed` event, asked for again after each), `idle`, `capturing`, and a watch on `/data/Settings`; the gauges are the exception: a thread takes a reading once a second, on a timed wait, while the desktop is active and the gauges are on, and works out each share from two readings. The processors' busy time and the free memory come from the page the kernel keeps for every program (sys-system(2)), and the GPU's from `/mnt/devmgr/dev/gpu0/load`, the Mali driver's, two lines: `busy N`, the nanoseconds jobs have been on its rings awaiting completion, and `at N`, the driver's clock when it was read; the share is the rise in `busy` over the rise in `at`.
+Each source is a file whose reads are answered when its value changes, read on a thread of its own: Radharc's window list (its `changed` event, asked for again after each), `idle`, `capturing`, and a watch on `/data/Settings`, and one that can't be read because the machine has run out of something is read again a second later; the gauges are the exception: a thread takes a reading once a second, on a timed wait, while the desktop is active and the gauges are on, and works out each share from two readings. The processors' busy time and the free memory come from the page the kernel keeps for every program (sys-system(2)), and the GPU's from `/mnt/devmgr/dev/gpu0/load`, the Mali driver's, two lines: `busy N`, the nanoseconds jobs have been on its rings awaiting completion, and `at N`, the driver's clock when it was read; the share is the rise in `busy` over the rise in `at`.
 The desktop is active while Radharc's `idle` reads `active`, someone having used the keyboard or pointer, or a window having animated, in the last 10 seconds; with nobody at the desktop nothing wakes Deskbar, and that thread waits for the desktop to come back, with no timer.
 The clock is Radharc's to change each minute, not Deskbar's.
 
@@ -88,6 +88,7 @@ tracker(4), icon(6), radharc(4), radharc-window(5), radharc-windows(5), sys-syst
 
 # BUGS
 
+Where the machine has run out of memory or of kernel objects, the menu's popup may not open, so that Restart, whose session with `/svc/machine/ctl` is kept open for such a case, can't be reached.
 There is no audio gauge. The GPU's gauge counts the time jobs are in flight, not how much of the GPU's shader cores they use, so a job that uses few of them reads as busy as one that uses all.
 Only the last gauge, Memory, is named to assistive clients: the gauges are drawn as one box.
 The tray has no replicants, and the VectraOS menu has no About row: about(4) is an app, listed with the others.

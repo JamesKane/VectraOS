@@ -46,7 +46,9 @@ public enum NamespaceError: Error, Equatable, Sendable {
     case .unionFull: "union full"
     case .cantCreate: "can't create"
     case .node(let n): "node error \(n.rawValue)"
-    case .transport(let s): s == .timedOut ? "timed out" : "transport status \(s.rawValue)"
+    case .transport(.timedOut): "timed out"
+    case .transport(.noMemory): "the machine is out of memory or of kernel objects"
+    case .transport(let s): "transport status \(s.rawValue)"
     case .wire: "protocol error"
     }
   }

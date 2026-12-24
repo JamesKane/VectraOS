@@ -158,13 +158,13 @@ class Machine: RcSystem {
 
   static let programs = ["cat", "upper", "wc", "false", "env", "notify", "one", "yes", "rc"]
   /// Its programs are /bin's.
-  func executable(_ path: String) -> Bool { path.hasPrefix("/bin/") && Machine.programs.contains(String(path.dropFirst(5))) }
+  func executable(_ path: String) throws(RcRefusal) -> Bool { path.hasPrefix("/bin/") && Machine.programs.contains(String(path.dropFirst(5))) }
 
   /// The descriptors the last program would be given where each is a ring.
   var given: [(fd: Int32, stream: RcStream)] = []
 
-  func start(_ path: String, _ argv: [String], fds: [Int32: RcStream], environment: [String]) -> RcJob? {
-    guard executable(path) else { return nil }
+  func start(_ path: String, _ argv: [String], fds: [Int32: RcStream], environment: [String]) throws(RcRefusal) -> RcJob? {
+    guard try executable(path) else { return nil }
     given = Rc.given(fds, below: 64, most: 16)
     let program = String(path.dropFirst(5)), at = cwd
     starts.add(program + " " + at)
@@ -597,8 +597,11 @@ final class Threaded: Machine, @unchecked Sendable {
 
   override func pipe() -> (RcStream, RcStream) { PipeStream.pair() }
 
-  override func start(_ path: String, _ argv: [String], fds: [Int32: RcStream], environment: [String]) -> RcJob? {
-    guard let job = Self.starting.withLock({ super.start(path, argv, fds: fds, environment: environment) }) else { return nil }
+  override func start(_ path: String, _ argv: [String], fds: [Int32: RcStream], environment: [String]) throws(RcRefusal) -> RcJob? {
+    Self.starting.lock()
+    let started = Result { () throws(RcRefusal) in try super.start(path, argv, fds: fds, environment: environment) }
+    Self.starting.unlock()
+    guard let job = try started.get() else { return nil }
     let work = Unchecked((job, fds.values.filter { $0.hold() }))
     return Beside {
       defer { for s in work.value.1 { s.close() } }
@@ -702,4 +705,35 @@ let much = "s=0123456789abcde; for(i in 1 2 3 4 5 6) s=$s^x^$s; "
   #expect(started("@{cd src; cat f}; cat src/f").starts == ["cat /home", "cat /home/src"])
   #expect(started("cd src; rc -c pwd").out == "/home/src\n")
   #expect(started("cd src; rc -c 'cd /home; cat src/f'").starts == ["cat /home", "rc /home/src"])
+}
+
+/// A machine that has run out of something: `cat` can't be looked for, and `wc`, which is there, can't be started.
+final class Spent: Machine {
+  override func executable(_ path: String) throws(RcRefusal) -> Bool {
+    if path == "/bin/cat" { throw RcRefusal("out of objects") }
+    return try super.executable(path)
+  }
+  override func start(_ path: String, _ argv: [String], fds: [Int32: RcStream], environment: [String]) throws(RcRefusal) -> RcJob? {
+    if path == "/bin/wc" { throw RcRefusal("no memory") }
+    return try super.start(path, argv, fds: fds, environment: environment)
+  }
+}
+
+/// A command that can't start says why, once, wherever it stands; it isn't `not found`.
+@Test func aCommandThatCantStartSaysWhy() {
+  func spent(_ script: String) -> (out: String, err: String, rc: Rc) { rc(script, Spent()) }
+  let cat = "cat: can't start: out of objects\n", wc = "wc: can't start: no memory\n"
+  #expect(spent("cat").err == cat)
+  #expect(spent("wc").err == wc)
+  #expect(spent("wc; echo $status").out == "can't start\n")
+  #expect(spent("exec wc").err == wc)
+  #expect(spent("wc &").err == wc)
+  let piped = spent("echo a | wc; echo $status")
+  #expect(piped.err == wc)
+  #expect(piped.out == "can't start\n")
+  #expect(spent("wc | upper; echo $status").out == "can't start|\n")
+  #expect(spent("whatis cat").err == "cat: can't look for it: out of objects\n")
+  // The rest of $path is still looked in, and a name that is nowhere is still not found.
+  #expect(spent("path=(/bin /usr); nonesuch").err == "nonesuch: not found\n")
+  #expect(spent("echo a | upper").out == "A\n")
 }

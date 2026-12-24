@@ -132,6 +132,12 @@ func lateMenus(_ ns: Namespace, _ times: Int) {
     if !own { refused += 1 }
     return !own
   }
+  // The first menu's popup can't be opened with its first frame, as where the machine has run out of something: the next frame opens it.
+  var unopened = 0
+  session.popupUnopened = {
+    unopened += 1
+    return unopened == 1
+  }
   let waker = session.waker
   session.afterFrame = { _ in
     if !app.open {
@@ -161,6 +167,7 @@ func lateMenus(_ ns: Namespace, _ times: Int) {
   }
   session.run()
   print("kit-test: \(times) menus, \(refused) presents of theirs refused")
+  check(unopened == times + 1, "a popup that couldn't be opened is opened with the next frame (\(unopened) asked for)")
   check(refused >= times, "the popup's presents were refused (\(refused))")
   check(shown == times, "a menu's rows that come a frame after it are shown each time (\(shown) of \(times))")
 }

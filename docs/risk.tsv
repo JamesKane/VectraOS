@@ -185,7 +185,7 @@ services/net/	all	NetTests,IPTests,NdbTests	athanor-uefi-boot,athanor-uefi-boot-
 services/9gate/	all	GateTests,CpuTests	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-import,athanor-uefi-boot-ring,athanor-uefi-boot-warm-link,athanor-uefi-boot-trace,athanor-uefi-boot-novirtio,athanor-uefi-boot-names,athanor-uefi-boot-floor,athanor-uefi-boot-cpu	man
 services/factotum/	all	FactotumTests,GateTests,CpuTests	athanor-uefi-boot,athanor-uefi-boot-lock,athanor-uefi-boot-names	man
 services/factotum/tests/	-	FactotumTests	-	-
-services/fs/	all	FsTests,SettingsTests,TrackerTests,TrackerAppTests,BlockTests,FDIOTests,CommandsTests	athanor-uefi-boot,athanor-uefi-boot-persist,athanor-uefi-boot-launch,athanor-uefi-boot-locked,athanor-uefi-boot-encrypt,athanor-uefi-boot-novirtio,athanor-uefi-boot-foreign,athanor-uefi-boot-files,athanor-uefi-boot-power,athanor-uefi-boot-import,athanor-uefi-boot-apps,athanor-uefi-boot-install,athanor-uefi-boot-names	man
+services/fs/	all	FsTests,SettingsTests,TrackerTests,TrackerAppTests,BlockTests,FDIOTests,CommandsTests	athanor-uefi-boot,athanor-uefi-boot-ends,athanor-uefi-boot-persist,athanor-uefi-boot-launch,athanor-uefi-boot-locked,athanor-uefi-boot-encrypt,athanor-uefi-boot-novirtio,athanor-uefi-boot-foreign,athanor-uefi-boot-files,athanor-uefi-boot-power,athanor-uefi-boot-import,athanor-uefi-boot-apps,athanor-uefi-boot-install,athanor-uefi-boot-names	man
 services/fs/tests/	-	FsTests	-	-
 services/fs/crash-test/	all	CrashPlanTests	-	man
 services/ramdisk/	all	BlockTests	athanor-uefi-boot,athanor-uefi-boot-driver	man

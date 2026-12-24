@@ -20,6 +20,7 @@ warmboot [kernel bootfs [option ...]]
 `warmboot` copies a file it is given to the machine's `warm/kernel` or `warm/bootfs`, prints `warmboot: handing over`, and writes `warmboot` and the options to `ctl`.
 
 The launcher first tells the services whose manifests have a `shutdown` line (manifest(6)), the last started first, and waits for each until it answers or ends, a minute at the last: fs(4) commits its volume, and then devmgr(8) ends the disks' and the other devices' drivers and turns bus mastering off.
+What this needs, a thread and a session with each of those services, is made as they start and kept, so a machine that can make no more sessions can still be restarted or turned off, by a program that has had `ctl` open since before.
 One that doesn't take its line is named in the log, and the restart goes on, unless it is devmgr(8), whose answer decides, by what each command does to a device that may still be writing memory:
 
 - `poweroff` goes on in any case: off, the machine leaves nothing running.
@@ -77,6 +78,8 @@ The launcher's lines in the log (`athanor: launcher: ...`):
 
 # BUGS
 
+Where no memory at all can be made, a service told may end instead, fs(4) with its commit undone, for a program whose heap has to grow then ends.
+Where the machine has run out of memory or of kernel objects, `reboot` and `poweroff` typed at rc(1) fail: they are scripts, and there is no room to start one, nor for a new session with `ctl`.
 An app is ended, not told: its unsaved state is lost.
 What a program writes to the volume between fs's commit and its own end may be lost.
 Only PCI devices are stopped; a platform device that writes memory goes on doing so.
