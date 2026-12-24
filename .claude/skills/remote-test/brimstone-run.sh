@@ -22,6 +22,9 @@
 # test logs are copied to build/vx/brimstone/, the slot goes back to
 # main and the lock is released.
 #
+# Temporary files go to the checkout's build/tmp, on disk. Never /tmp:
+# there it is memory, and filling it takes the machine down.
+#
 # The last line is always `BRIM EXIT <status>`: the command's exit code,
 # or one of push-failed, no-slot, no-workspace, low-disk.
 set -u
@@ -85,7 +88,7 @@ release() {
   mkdir -p build/vx/brimstone
   scp -q -o HostKeyAlias=brimstone -o BatchMode=yes \
     "$H:Projects/OS/$dir/build/vx/*-test.log" build/vx/brimstone/ 2>/dev/null
-  "${ssh_[@]}" "cd ~/Projects/OS/$dir && $back; rm -rf ~/$lock"
+  "${ssh_[@]}" "cd ~/Projects/OS/$dir && $back; rm -rf build/tmp ~/$lock"
   done_
 }
 trap release EXIT
@@ -99,6 +102,6 @@ fi
 
 # pipefail: a vx that didn't build ends the run, instead of a stale one
 # testing the branch.
-"${ssh_[@]}" "zsh -lic 'setopt pipefail; cd ~/Projects/OS/$dir && git checkout -q --detach $b && swift build --product vx 2>&1 | tail -1 && $cmd'" 2>&1 | grep -v zle
+"${ssh_[@]}" "zsh -lic 'setopt pipefail; cd ~/Projects/OS/$dir && git checkout -q --detach $b && mkdir -p build/tmp && export TMPDIR=\$PWD/build/tmp && swift build --product vx 2>&1 | tail -1 && $cmd'" 2>&1 | grep -v zle
 status=${PIPESTATUS[0]}
 exit "$status"

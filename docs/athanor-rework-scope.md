@@ -1149,6 +1149,88 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - **A PCI device's memory goes back only when the device has been reset** (c73b3887), or else when its next driver is ready. With the old order a test put another program's
     bytes on the disk. In round nx27; to be seen on the board before any write to its disk.
 
+- 2026-12-23, 10:35: **branch `athanor` is at 3f32c794**: a PCI device's memory goes back only after its reset, clean in the suites (68 and 60) and in the board's ordinary run.
+  Not yet seen on the board: a driver killed there.
+  - **Deletion, commit 1** (8e587ef6, on athanor-next, round nx28 running): 239 files, about 65,400 lines; the hardware facts that only they told are in the board's notebook.
+  - A release kernel's link now fails over self-tests or its size (312,136 bytes on arm64, 259,224 on amd64, of 819,200). The check against reference counting isn't on yet:
+    four stored closures (three of the watchdog's, one of the shortage line's) bring in `swift_release`.
+  - The design documents say the pool, attachments, quarantine and the kernel's layout as built (Athanor-workspace 66ce0e7, approved by the owner).
+
+**2026-12-23, the dry run, the backup, and two rounds.** On the board, Athanor
+named only the partition `taisce` as the one it would write (blocks 707790848
+to 842008575, FreeBSD's numbers) and nothing on the other disk. The volume's
+sha256 and the disk's write counters were the same afterwards. The volume is
+backed up on the Mac: partition, stream and image have the same sha256, and
+`vx fsck` finds a copy clean. The first real write waits for one change: when
+devmgr itself ends, the launcher resets the machine, since a command rung but
+not yet fetched would otherwise be read from a freed page. No kernel change.
+
+Deskbar's menu fix passes in QEMU and on Venus on both arches (32 checks each).
+The kernel holds no Swift closure, its link checks so, and a release leaves
+the assembly test programs out. Suites 73 of 73 (arm64) and 64 of 64 (amd64),
+the board's ordinary run clean: `athanor` is at e51b87a0. The real display
+driver's mode setting (a15277e3) has not run on hardware yet.
+
+**2026-12-23, the menu fix on the board, and the display driver's mode setting.**
+On the board all 32 menus came up with their rows at 100% and 150%, and the
+owner found nothing wrong: 10513 frames, none dropped or copied. The mode set
+failed there: linlon wrote a second input on a scaler, which has one, and the
+access was refused after the stream was stopped, so the screen stayed black
+until the reboot. The write is gone, and a restarted linlon brings the output
+back (not yet run on the board). Firmware's timing is already the monitor's own
+(1680x1050); only its layer is 1920x1080, so a matching timing will be kept.
+
+For the switch to main: add `tools/toolchain/patches/swift/0015-*` to the shared
+Swift sources (`.cache/toolchain/work/swift`) by hand with `git am`, once nothing
+builds Croi's tier 1 from them, and rebuild the standard library. Until then
+Athanor builds tier 1 with `VECTRAOS_TOOLCHAIN_WORK` set to sources that have it.
+amd64's tier 1 waits until after the switch: nothing before it needs it.
+
+After the migration: streams made by the launcher and lent to devmgr, so that it
+can die and be restarted; a privileged way to the GPU for Radharc's queue
+priority (the owner decides, it widens authority).
+
+**2026-12-23, `athanor` at b6e78199: a machine that goes down before its memory is
+reused, and three deletions.** devmgr's end resets the machine, a kill of its note
+group is refused whole, a program or library of a volume carries the kernel
+interface's stamp, and Croi's half of the build and the loader is gone. The round
+ran on brimstone for the first time: 75 of 76 and 65 of 66, the one being the names
+test, whose `nc` is another program there (it passes on the Mac at this commit).
+The board's ordinary run is clean.
+
+On the board the desktop runs at the monitor's own 1680x1050 with firmware's timing
+kept, and a linlon that ended itself halfway through a full mode set was replaced by
+one that brought the output back in 0.45 s.
+
+A rehearsal on a copy of the owner's volume: the dry run left it as it was, but
+opening it wrote. fs trims its change journal (333,837 records there, 65,536 kept)
+at every commit, even one with nothing else to write. It will trim only with
+something else to write, and a sync waits for its commit. The board's first write
+waits for a clean rehearsal.
+
+What a daily user would miss (by reading; S under a day, M one to three, L more):
+
+- Before the switch: 1 everyday board desktop image (M, being built); 2 nothing kept across a reboot until the first real write (S after it); 4 Restart/Shut down ask nothing, unsaved work ends (S, owner).
+- After, first: 3 an installed system can't be updated: no esp service, no autocommit, no desktop in `installed` (M); 5 no volume/mute/gauge (M), HDMI sound (L); 7 clock UTC only, not from the network, no driver for the board's clock chip (S,S,M); 8 USB sticks untried on the board, nothing mounts one in the desktop image (M).
+- Then: 6 Tracker opens no document, no editor/viewer/player (M); 9 no display settings, hotplug needs a Radharc restart, only HDMI (M); 10 screen never sleeps, CPUs at full speed (M); 11 mouse speed setting read by nothing (S); 12 keyboards: 3 layouts, no dead keys (M); 13 no screenshots with the Mali on one output (S-M); 14 vt: no interactive rc, no resize; `start` fails in a window (M).
+- Later: 15 video (L); 16 NPU (L); 17 tier 1 beyond swift-hello/async/gl-test (M); 18 notices' history, Do not disturb, Inspector ends a program (S each); 19 IOMMU (L).
+
+**2026-12-23, `athanor` at 994fecfd: an everyday desktop for the board, and a
+kernel hole closed.** 82 of 82 on arm64 (the Mac), 69 of 69 on amd64 (brimstone, one
+arch at a time from now on), and the board's ordinary run is clean.
+
+- **The hole:** any program could map over the support page and, by vm_protect, write
+  what every program reads its clock and load from. Found by the Cortland session,
+  proven on both arches, fixed in one place (`Domain.place`).
+- **A device that may still be writing** has one rule: a reboot goes on where the reset
+  stops the device, and is refused for a GPU whose firmware can be neither halted nor
+  cut off. The board showed answers lost where hosts ended quickly; fixed, and confirmed
+  there.
+- **The GPU's MCU** is stopped before every soft reset, and mali's memory is kept until
+  its next host has done so (chinese-wall f351f87).
+- **The owner's volume:** opening it writes nothing now; the whole rehearsal passed on a
+  copy at 02701083, Croi reading everything after it.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
