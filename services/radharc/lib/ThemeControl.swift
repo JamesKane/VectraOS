@@ -126,6 +126,19 @@ public struct ThemeControl {
     return nil
   }
 
+  /// The areas of Settings a theme is read from.
+  public static var areas: [String] { ["Appearance", "Workspaces"] }
+
+  /// What Settings held when `writes` was at `readAt`, as `settle` below;
+  /// nil, and nothing changes, if a write to them was asked or stored
+  /// since, or is pending: what was read is older than it.
+  public mutating func settle(readAt: Int, writes: PendingWrites, theme: String, highContrast: Bool,
+                              knobs: [(name: String, value: String)]) throws(ThemeCommandError) -> Bool?
+  {
+    guard writes.allows(readAt: readAt, of: Self.areas) else { return nil }
+    return try settle(theme: theme, highContrast: highContrast, knobs: knobs)
+  }
+
   /// The theme, high contrast and knobs Settings hold (D119), in force if
   /// they resolve; the reason if not. Nothing changes if they're as they
   /// are: false then.

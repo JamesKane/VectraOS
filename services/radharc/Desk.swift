@@ -257,10 +257,7 @@ func runDesk(_ state: State, _ ns: Namespace) {
       case .serve(let a):
         a.serve(a.raw, a.recorded)
       case .theme:
-        // A write to Appearance or Workspaces queued or running would make what
-        // is read now stale; its watch event asks again.
-        let pending = state.lock.withLock { state.desk.writes.holds(["Appearance", "Workspaces"]) }
-        if !pending { settleTheme(state, ns) }
+        settleTheme(state, ns)
       case .endTrials:
         if Settings.endTrials("Appearance", ns) {
           print("radharc: a setting on trial wasn't confirmed: put back")
@@ -469,7 +466,12 @@ func restoreWorkspaces(_ state: State, _ ns: Namespace) {
 /// volume, the theme stays as `ctl` left it.
 func settleTheme(_ state: State, _ ns: Namespace) {
   guard let themes = state.desk.themes, (try? ns.open("/data")) != nil else { return }
-  let n = state.lock.withLock { state.scene.current }
+  // What is read while a write to these areas is pending, or across one, is older than the write: the write's own
+  // watch event settles again.
+  let (n, readAt) = state.lock.withLock { () -> (Int, Int?) in
+    (state.scene.current, state.desk.writes.holds(ThemeControl.areas) ? nil : state.desk.writes.generation)
+  }
+  guard let readAt else { return }
   let app = Settings.read("Appearance", ns), spaces = Settings.read("Workspaces", ns)
   func string(_ kept: [(name: String, value: SettingValue)], _ name: String) -> String? {
     guard case .string(let s)? = kept.first(where: { same($0.name, name) })?.value, !s.isEmpty else { return nil }
@@ -481,7 +483,8 @@ func settleTheme(_ state: State, _ ns: Namespace) {
   let accent = string(app, Settings.accent.name) ?? "theme"
   // One installed since is there to be chosen.
   themes.reread()
-  themes.settle(theme: theme, highContrast: contrast, knobs: same(accent, "theme") ? [] : [("accent", "accent." + accent)])
+  themes.settle(readAt: readAt, theme: theme, highContrast: contrast,
+                knobs: same(accent, "theme") ? [] : [("accent", "accent." + accent)])
 }
 
 /// Appearance's settings on trial, off the lock: ended unless they are

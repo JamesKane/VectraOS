@@ -2478,15 +2478,23 @@ final class ThemeReader: @unchecked Sendable {
   /// Whether `name` is a theme it can load (any thread, any lock).
   func installed(_ name: String) -> Bool { names.withLock { $0.contains { same($0, name) } } }
 
-  /// The theme Settings hold (D119): in force if it changed.
-  func settle(theme: String, highContrast: Bool, knobs: [(name: String, value: String)]) {
+  /// The theme Settings held at `readAt` (D119): in force if it changed.
+  /// A `ctl` write since then is newer, and stays: `command` changes the
+  /// theme and asks for its write under the same lock.
+  func settle(readAt: Int, theme: String, highContrast: Bool, knobs: [(name: String, value: String)]) {
     let changed = lock.withLock { () -> Bool in
+      let writes = state.lock.withLock { state.desk.writes }
       do throws(ThemeCommandError) {
-        return try control.settle(theme: theme, highContrast: highContrast, knobs: knobs)
+        if let changed = try control.settle(readAt: readAt, writes: writes, theme: theme, highContrast: highContrast, knobs: knobs) {
+          return changed
+        }
       } catch {
         print("radharc: theme: \(error.reason)")
         return false
       }
+      // Too old to apply. A write still pending has an event of its own to come; one that has finished may not.
+      if !writes.holds(ThemeControl.areas) { state.lock.withLock { state.desk.ask(.theme) } }
+      return false
     }
     if changed { publish() }
   }
@@ -2587,8 +2595,7 @@ final class FrameDrawer: @unchecked Sendable {
   }
   let lock = Lock()
   var painter: Painter?
-  var generation = 0
-  var jobs: [Job] = []
+  var jobs = DrawJobs<Job>()
   let bell: UInt32
   var rung: Int64 = 0
 
@@ -2600,8 +2607,8 @@ final class FrameDrawer: @unchecked Sendable {
       var seen: Int64 = 0
       while true {
         let next = lock.withLock { () -> (Int, Job, Painter)? in
-          guard !jobs.isEmpty, let p = painter else { return nil }
-          return (generation, jobs.removeFirst(), p)
+          guard let p = painter, let (g, job) = jobs.next() else { return nil }
+          return (g, job, p)
         }
         guard let (g, job, p) = next else {
           let counter = Handle(raw: bell)
@@ -2614,42 +2621,43 @@ final class FrameDrawer: @unchecked Sendable {
         switch job {
         case .frame(let window, let title, let focused, let zoomable, let scale):
           let t = FrameTemplate(&painter, title: title, focused: focused, zoomable: zoomable, scale: scale)
-          if keep(g, painter) { state.lock.withLock { state.drawn(t, window: window) } }
+          keep(g, painter)
+          // A theme is put in force under the state's lock (`setTheme`), so none is between the question and the answer.
+          state.lock.withLock { if wants(g) { state.drawn(t, window: window) } }
         case .clock(let window, let text, let width, let height, let scale):
           let f = ClockFace(&painter, text: text, width: width, height: height, scale: scale)
-          if keep(g, painter) { state.lock.withLock { state.drawn(f, window: window) } }
+          keep(g, painter)
+          state.lock.withLock { if wants(g) { state.drawn(f, window: window) } }
         }
       }
     }.release()
   }
 
-  /// Its glyphs kept for the next, unless the theme changed meanwhile:
-  /// whether what was drawn is still wanted.
-  func keep(_ g: Int, _ p: Painter) -> Bool {
-    lock.withLock { () -> Bool in
-      guard g == generation else { return false }
-      painter = p
-      return true
-    }
+  /// Its glyphs kept for the next, unless the theme changed meanwhile.
+  func keep(_ g: Int, _ p: Painter) {
+    lock.withLock { if jobs.wants(g) { painter = p } }
   }
+
+  /// Whether what was drawn for `g` is in the theme in force (under the
+  /// state's lock).
+  func wants(_ g: Int) -> Bool { lock.withLock { jobs.wants(g) } }
 
   /// The theme's painter from now on; what was asked before is dropped.
   func use(_ p: Painter) {
     lock.withLock {
       painter = p
-      generation += 1
-      jobs = []
+      jobs.themeChanged()
     }
     ring()
   }
 
   func ask(window: UInt32, title: String, focused: Bool, zoomable: Bool, scale: Int) {
-    lock.withLock { jobs.append(.frame(window: window, title: title, focused: focused, zoomable: zoomable, scale: scale)) }
+    lock.withLock { jobs.ask(.frame(window: window, title: title, focused: focused, zoomable: zoomable, scale: scale)) }
     ring()
   }
 
   func ask(clock window: UInt32, text: String, width: Int, height: Int, scale: Int) {
-    lock.withLock { jobs.append(.clock(window: window, text: text, width: width, height: height, scale: scale)) }
+    lock.withLock { jobs.ask(.clock(window: window, text: text, width: width, height: height, scale: scale)) }
     ring()
   }
 
