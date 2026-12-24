@@ -173,7 +173,7 @@ func outOfMemory() {
 }
 
 /// More objects of a kind at once than a small machine's 510: Memories, Signals, Doorbells and Endpoints, 600 of each, each kind's handles in a domain
-/// of its own (a domain has 1022), which never runs. Those ended, every frame is back; and as many are made once more.
+/// of its own (a domain has 15,456), which never runs. Those ended, every frame is back; and as many are made once more.
 func manyObjects() {
     /// The frames free: the kernel counts them again when a domain is made.
     func free() -> UInt64 {

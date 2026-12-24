@@ -124,7 +124,7 @@ extension Core {
             let made = fill(), once = [[0, me, CapTable.owner(table)]]
             #expect(CapTable.used(table) == CapTable.limit && (unsafe Self.told) == once)
             #expect(Self.s(w, .capCopy, one, rights) != 0 && (unsafe Self.told) == once)
-            for h in made.suffix(200) { #expect(Self.s(w, .capClose, h) == 0) }
+            for h in made.suffix(Int(CapTable.limit / 8 + 1)) { #expect(Self.s(w, .capClose, h) == 0) }
             _ = fill()
             #expect(unsafe Self.told == once + once)
         }

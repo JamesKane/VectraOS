@@ -58,7 +58,7 @@ extension Core {
             Badges.free(dir)
         }
 
-        /// Through badge_mint: one endpoint holds far more than 256 sessions (a domain's table, 1022 handles, is the bound here).
+        /// Through badge_mint: one endpoint holds far more than 256 sessions (a domain's table, 15,456 handles, is the bound here).
         @Test func anEndpointHoldsAThousandSessions() throws {
             let (d, fs) = KernelTests.boot()
             _ = KernelTests.makeOn0(d, arg: 1)

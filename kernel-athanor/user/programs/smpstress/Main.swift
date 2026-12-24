@@ -428,12 +428,12 @@ func manyInTurn() {
 }
 
 /// How many more domains, threads and Memories the kernel takes now: each is made until it is refused, by the kernel's room for its kind or by this
-/// program's 1022 handles, whichever is less, and then they are ended. The same numbers
+/// program's 15,456 handles, whichever is less, and then they are ended. The same numbers
 /// before and after others came and went say that those left nothing behind.
 func room() -> (domains: UInt64, threads: UInt64, memories: UInt64) {
     func fill(_ make: () -> (status: UInt64, handle: UInt64), _ what: StaticString) -> [UInt64] {
         var made: [UInt64] = [], last: UInt64 = 0
-        while made.count < 1100 {                                                   // past the 1022 handles this program may hold
+        while made.count < 16_000 {                                                 // past the 15,456 handles this program may hold
             let r = make()
             if r.status != 0 { last = r.status; break }
             made.append(r.handle)

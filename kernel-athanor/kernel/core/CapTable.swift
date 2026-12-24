@@ -10,9 +10,9 @@
 // client's core while the server's threads use it on theirs. What a slot's object counts (a Badge's reference, a counted handle's
 // retain and release) is done outside it.
 //
-// The slots are in chunks of 128, each a whole frame taken singly (01 §2 A.2, K.1). The table's first frame is its root: the 128-byte
-// header (words 0 to 6 as above, words 7 to 15 the chunks' addresses) and then the first 124 slots, so it is chunk 0 counted from the
-// root's start: slot `i` is at `chunk((i + 4) / 128) + (i + 4) % 128 * 32`. A domain's table starts as its root alone; `install` adds a
+// The slots are in chunks of 128, each a whole frame taken singly (01 §2 A.2, K.1). The table's first frame is its root: the 1024-byte
+// header (words 0 to 6 as above, words 7 to 127 the chunks' addresses) and then the first 96 slots, so it is chunk 0 counted from the
+// root's start: slot `i` is at `chunk((i + 32) / 128) + (i + 32) % 128 * 32`. A domain's table starts as its root alone; `install` adds a
 // chunk when the bump reaches one not yet there, taking the frame with the lock dropped. Every slot below the bump is in a chunk that
 // exists, so `find` checks the bump and then loads the chunk's address: one load more than a flat table. A table formatted over memory
 // already there (`format(at:bytes:)`) has every chunk at once, `root + c * 4096`, which is the flat layout.
@@ -22,10 +22,10 @@
 // slice 4) and needs GRANT; `cap_close` works on a slot whose object is already dead (it takes no pin).
 
 enum CapTable {
-    static let headerBytes: UInt64 = 128, slotBytes: UInt64 = 32
-    /// A domain's table holds 1022 handles (01 §2), in at most 9 chunks (the root's 124 slots, then 128 a chunk).
-    static let limit: UInt64 = 1022
-    static let chunkSlots: UInt64 = 128, maxChunks: UInt64 = 9
+    static let headerBytes: UInt64 = 1024, slotBytes: UInt64 = 32
+    /// A domain's table holds 15,456 handles, in at most 121 chunks (the root's 96 slots, then 128 a chunk).
+    static let limit: UInt64 = 15_456
+    static let chunkSlots: UInt64 = 128, maxChunks: UInt64 = 121
     private static let headerSlots: UInt64 = headerBytes / slotBytes
     private static let wCapacity: UInt64 = 0, wFreeHead: UInt64 = 1, wUsed: UInt64 = 2, wBump: UInt64 = 3, wLock: UInt64 = 6, wChunks: UInt64 = 7
     private static func lock(_ base: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(base + wLock * 8)) }

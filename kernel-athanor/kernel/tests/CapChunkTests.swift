@@ -1,5 +1,5 @@
 // [BM] A domain's capability table in chunks (01 §2 A.2, K.1): its root frame first, a frame taken singly each time the table fills a
-// chunk, up to 1022 handles; handles in later chunks behave as any other; every chunk goes back; a domain is made with no run of free
+// chunk, up to 15,456 handles; handles in later chunks behave as any other; every chunk goes back; a domain is made with no run of free
 // frames; and two cores installing across a chunk's edge add it once.
 import Testing
 @testable import AthanorCore
@@ -17,8 +17,8 @@ extension Core {
         static func install(_ table: UInt64, _ o: (arena: UInt64, index: UInt64, generation: UInt64)) -> Handle? {
             CapTable.install(table, kind: .endpoint, index: o.index, objectGeneration: o.generation, rights: Rights(bits: Rights.grant.bits | Rights.inspect.bits))
         }
-        /// The chunks a table holding `n` slots needs: the root's 124, then 128 each.
-        static func chunks(_ n: UInt64) -> UInt64 { n <= 124 ? 1 : 1 + (n - 124 + 127) / 128 }
+        /// The chunks a table holding `n` slots needs: the root's 96, then 128 each.
+        static func chunks(_ n: UInt64) -> UInt64 { n <= 96 ? 1 : 1 + (n - 96 + 127) / 128 }
 
         @Test func aTableGrowsAChunkAtATimeToItsLimitAndNoFurther() throws {
             let o = Self.world()
@@ -28,22 +28,22 @@ extension Core {
             var handles: [Handle] = []
             while let h = Self.install(root, o) {
                 handles.append(h)
-                if UInt64(handles.count) == 124 || UInt64(handles.count) == 125 { #expect(free0 - FrameTable.freeFrames == Self.chunks(UInt64(handles.count)) - 1) }
+                if UInt64(handles.count) == 96 || UInt64(handles.count) == 97 { #expect(free0 - FrameTable.freeFrames == Self.chunks(UInt64(handles.count)) - 1) }
             }
-            #expect(UInt64(handles.count) == CapTable.limit && CapTable.limit == 1022)
-            #expect(free0 - FrameTable.freeFrames == CapTable.maxChunks - 1)                                     // eight frames beside the root, each taken singly
+            #expect(UInt64(handles.count) == CapTable.limit && CapTable.limit == 15_456)
+            #expect(free0 - FrameTable.freeFrames == CapTable.maxChunks - 1)                                     // 120 frames beside the root, each taken singly
             #expect(Self.install(root, o) == nil)                                                                // full: refused, and nothing taken
             #expect(free0 - FrameTable.freeFrames == CapTable.maxChunks - 1)
-            for h in [handles[0], handles[123], handles[124], handles[500], handles[1021]] {                    // every chunk's handles resolve
+            for h in [handles[0], handles[95], handles[96], handles[500], handles[15_455]] {                    // every chunk's handles resolve
                 guard case .entry(let e) = CapTable.find(root, h, kind: .endpoint, need: .inspect) else { Issue.record("slot \(h.slot)"); continue }
                 #expect(e.index == o.index && e.objectGeneration == o.generation)
             }
-            let late = handles[900]
+            let late = handles[9000]
             #expect(CapTable.attenuate(root, late, keep: .inspect) == .ok)
             #expect(CapTable.info(root, late).2.bits == Rights.inspect.bits)
             guard case .status(let s) = CapTable.find(root, late, kind: .endpoint, need: .grant) else { Issue.record("grant kept"); return }
             #expect(s == .noRights)
-            #expect(CapTable.close(root, late) == .ok && CapTable.used(root) == 1021)
+            #expect(CapTable.close(root, late) == .ok && CapTable.used(root) == 15_455)
             #expect(CapTable.info(root, late).0 == .revoked)                                                     // its slot moved on
             let again = try #require(Self.install(root, o))                                                     // the freed slot is reused, in its chunk
             #expect(again.slot == late.slot && again.generation == late.generation + 1)
@@ -56,13 +56,13 @@ extension Core {
             let allocated0 = FrameTable.allocatedFrames
             let root = try #require(FrameTable.alloc())
             CapTable.format(root: root)
-            for _ in 0..<124 { _ = try #require(Self.install(root, o)) }                                       // the root is full
+            for _ in 0..<96 { _ = try #require(Self.install(root, o)) }                                       // the root is full
             var held: [UInt64] = []
             while let f = FrameTable.alloc() { held.append(f) }
-            #expect(Self.install(root, o) == nil && CapTable.used(root) == 124 && CapTable.bumped(root) == 124) // as a full table: nothing changed
+            #expect(Self.install(root, o) == nil && CapTable.used(root) == 96 && CapTable.bumped(root) == 96) // as a full table: nothing changed
             FrameTable.free(held.removeLast())
             let h = try #require(Self.install(root, o))                                                         // the frame becomes the next chunk
-            #expect(h.slot == 124 && FrameTable.freeFrames == 0)
+            #expect(h.slot == 96 && FrameTable.freeFrames == 0)
             for f in held { FrameTable.free(f) }
             CapTable.releaseChunks(root)
             FrameTable.free(root)
@@ -113,7 +113,7 @@ extension Core {
             while round < 300 {
                 let root = try #require(FrameTable.alloc())
                 CapTable.format(root: root)
-                for _ in 0..<122 { _ = try #require(Self.install(root, o)) }
+                for _ in 0..<94 { _ = try #require(Self.install(root, o)) }
                 let got: UInt64 = 0x3f00_2000                                                                   // each core's handles, 4 words apiece
                 Crucible.writeWord(got, 0)                                                                         // its page exists before the threads use it
                 Cores.two { k in
@@ -129,8 +129,8 @@ extension Core {
                     if case .entry(let e) = CapTable.find(root, h, kind: .endpoint, need: .grant), e.index == o.index {} else { Cores.count(errors) }
                     slots.append(h.slot)
                 }
-                #expect(Set(slots).count == 8 && slots.allSatisfy { $0 >= 122 && $0 < 130 })
-                #expect(CapTable.used(root) == 130 && free0 - FrameTable.freeFrames == 2)                         // the root and one chunk
+                #expect(Set(slots).count == 8 && slots.allSatisfy { $0 >= 94 && $0 < 102 })
+                #expect(CapTable.used(root) == 102 && free0 - FrameTable.freeFrames == 2)                         // the root and one chunk
                 CapTable.releaseChunks(root)
                 FrameTable.free(root)
                 round += 1
