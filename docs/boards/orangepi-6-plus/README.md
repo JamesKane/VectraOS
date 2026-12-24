@@ -1342,11 +1342,11 @@ the board.
   turn the power off before the next system starts`. At a fault of devmgr's
   it first tries to quiet the devices, for 5 s.
 - **With the volume at /data:** the same recipe with
-  `-DATHANOR_EVERYDAY_VOLUME=ON`, `esp-athanor-everydayvolume`. The build
-  refuses it now, as every image but `esp-athanor-volume` that would write a
-  disk (`kernel/variant.cmake`, `tools/check-writes.cmake`): both
-  have to name it first, which waits for the owner's yes and for the steps
-  below.
+  `-DATHANOR_EVERYDAY_VOLUME=ON`, `esp-athanor-everydayvolume`. It
+  writes the `taisce` partition all the while it runs, and no other: the build
+  lets it and `esp-athanor-volume` alone name a partition to write
+  (`kernel/variant.cmake`, `tools/check-writes.cmake`). It runs on the board
+  only on the owner's yes.
 
 **What would surely stop the GPU's firmware** in a reset nobody ordered, for
 an experiment after the switch, on the owner's word (chinese-wall's panthor 11

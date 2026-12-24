@@ -41,11 +41,14 @@ athanor_variant(everyday ${ATHANOR_KERNEL_IMAGE}
 if(NOT _blob)
   add_custom_command(TARGET athanor-everyday-esp POST_BUILD COMMAND ${CMAKE_COMMAND} -E echo "** everyday: ${ATHANOR_NO_FIRMWARE}" VERBATIM)
 endif()
-# The same with the board's volume at /data: its drivers may write that one partition (records/nvme-volume). Off, and refused if it is turned on:
-# variant.cmake and tools/check-writes.cmake allow a partition to write to the `volume` image alone, until both name this one too.
+# The same with the board's volume at /data: its drivers may write that one partition (records/nvme-volume). Off, so that no tree makes it
+# unasked: made by `athanor-everydayvolume-esp` where the option is on. Its fs makes no volume, and what the desktop keeps is kept there.
 option(ATHANOR_EVERYDAY_VOLUME "Make the everyday image that writes the board's volume" OFF)
 if(ATHANOR_EVERYDAY_VOLUME)
-  set(_records ${_volume_records} ${CMAKE_CURRENT_LIST_DIR}/records/nvme-volume ${_repo}/drivers/gpu/mali/driver.manifest
+  # Every driver of the everyday image; only nvme's record is another.
+  set(_records ${_record_files})
+  list(FILTER _records EXCLUDE REGEX "block/nvme/driver.manifest$")
+  list(APPEND _records ${CMAKE_CURRENT_LIST_DIR}/records/nvme-volume ${_repo}/drivers/gpu/mali/driver.manifest
       ${_repo}/drivers/display/linlon/driver.manifest ${_repo}/drivers/display/dptx/driver.manifest)
   add_custom_command(OUTPUT ${_e}/drivers-write-partition
     COMMAND ${CMAKE_COMMAND} -E cat ${_records} > ${_e}/drivers-write-partition
