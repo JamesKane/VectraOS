@@ -35,7 +35,7 @@ for s in fs ramdisk windows chords master-stack deskbar tracker terminal notices
 done
 ! grep -aE '^[^ ]+ (exited|failed|refused)' "$work/status.out" || fail "a service ended" "$work/status.out"
 has status mine && has status 'device /dev/sdZ0/data' || fail "/data isn't in memory" "$work/status.out"
-! grep -aE '(^|/)[a-z0-9-]*-test$' "$work/status.out" || fail "a test program is in the image" "$work/status.out"
+! grep -axE '(desktop|log)-test|wedge|ringtest|drive' "$work/status.out" || fail "the test image's programs are in it" "$work/status.out"
 # ATHANOR_EVERYDAY_APPS: the apps the image has besides, in a tree with tier 1.
 # Each app that Deskbar's menu lists (the launcher's `apps`, but for its tests), started as the menu does: its window is on the desktop, or, for one that draws
 # on a GPU, it ends saying there is none, as here.
@@ -68,6 +68,22 @@ while true; do
   [ -n "$waits" ] || break
   up || fail "no window of:$waits" "$work/windows.out"
 done
+# The checks that Deskbar's menu leaves out are started by name: each ends saying there is no GPU, but for the CPU's.
+run() { cpu "$1" "$2; echo status \$status"; }
+ends() { while up && ! said "^athanor: launcher: $1 exited $2"; do sleep 0.1; done; said "^athanor: launcher: $1 exited $2" || fail "$1 didn't end with $2"; }
+for t in 'loinnir-test 1' 'compose-cpu 0' ${ATHANOR_EVERYDAY_APPS:+'gl-test 1' 'vulkan-test 1' 'vulkan-present 1' 'compose-test 1'}; do
+  run "$t" "start ${t% *}"
+  ends $t
+done
+run twenty 'start twenty'
+n=0; while up && [ "$n" -lt 20 ]; do cpu windows 'cat /svc/windows/list'; n="$(grep -acE -- ' (focused|-) w[0-9]+$' "$work/windows.out")"; done
+[ "$n" = 20 ] || fail "twenty has $n windows" "$work/windows.out"
+if [ -n "${ATHANOR_EVERYDAY_APPS:-}" ]; then
+  for t in swift-hello swift-async foundation-test; do
+    run "$t" "$t"
+    grep -aqE '^status *$' "$work/$t.out" || fail "$t from a terminal" "$work/$t.out"
+  done
+fi
 cpu down reboot
 wait "$boot"; status=$?; boot=""
 [ "$status" = 0 ] || exit "$status"

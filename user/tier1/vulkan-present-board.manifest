@@ -3,6 +3,7 @@
 # once Radharc is up: a swapchain on the native Mali driver, presented to a window of the Radharc on the display.
 service vulkan-present
 program vulkan-present
+stack 256
 app vulkan-present
 test
 use windows

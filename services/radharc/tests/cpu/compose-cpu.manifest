@@ -3,6 +3,7 @@
 # terminal-test starts it once its own budgets are done.
 service compose-cpu
 program compose-cpu
+stack 256
 app ComposeCPU
 test
 mount /lib/theme bootfs/lib/theme

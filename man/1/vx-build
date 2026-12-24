@@ -47,6 +47,7 @@ No other image has a cpu server.
 The Orange Pi 6 Plus's everyday desktop is an image no `vx` command builds: `cmake --build build/arm64 --target athanor-everyday-esp` makes `build/arm64/esp-athanor-everyday`, with every app and service, the board's drivers, the GPU's firmware (vx-firmware(1)) and a cpu server for this terminal's key; the node's key is in `build/arm64/everyday/keys/node.pub`.
 It has the desktop's shortcuts (chords(4)) and its tiling layout (master-stack(4)), and two programs to look at in Deskbar's menu: Minimal, the SDK's smallest window (sdk(2)), and Spinning Square, which the GPU draws and which ends at once where no GPU renders.
 With tier 1 (`tools/toolchain/README.md`) and the ports' sources (`ports/glmark2/README.md`, `ports/vkmark/README.md`) its menu has the benchmarks glmark2(8) and vkmark(8) too: `cmake --preset arm64 -B build/tier1-arm64 -DATHANOR_TIER1=ON`, then the same target there.
+Checks and loads that the menu leaves out are started by name (start(1)): twenty, compose-cpu and loinnir-test(8), and with tier 1 gl-test(8), vulkan-test(8), vulkan-present(8) and compose-test.
 It writes no disk: its `/data` is on a ramdisk(4), and is gone at a restart.
 So Radharc asks at every boot whether chords may take its keys (radharc(4)): `Always` lasts until the restart.
 

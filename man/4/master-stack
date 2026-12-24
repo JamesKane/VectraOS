@@ -50,7 +50,7 @@ grant windows layout
 restart on-failure
 ```
 
-The board's desktop image has an app, `twenty`, that opens twenty empty windows on the shown workspace and holds them until the launcher ends it, for drive(1)'s `modeswitch` to time the switch between tile and space with as many windows as boot-workspaces does.
+The board's everyday image has an app, `twenty`, that opens twenty empty windows on the shown workspace and holds them until the launcher ends it, for drive(1)'s `modeswitch` to time the switch between tile and space with as many windows as boot-workspaces does.
 
 # SEE ALSO
 

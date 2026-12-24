@@ -24,7 +24,6 @@ end, the images and the checks that went.
 | video-test | `PIE SYS IPC SWIFT drivers/video/soft/tests/native/Main.swift drivers/video/lib/*.swift REPORT` | `drivers/video/soft/tests/native/video-test.manifest` |
 | tls-test | `PIE SYS IPC SWIFT system/tls/tests/native/Main.swift REPORT` | `system/tls/tests/native/tls-test.manifest`, `lib/tls/roots.pem` and `other-root.pem` from `system/tls/tests/pki`; `system/tls/tests/boot-tls.sh` starts openssl on the host |
 | sdk-test | `PIE SYS IPC SWIFT sdk/tests/native/Main.swift` | `sdk/tests/native/sdk-test.manifest`, minimal beside it, in the desktop's image |
-| compose-cpu | `PIE SYS IPC SWIFT services/radharc/tests/cpu/Main.swift REPORT` | `services/radharc/tests/cpu/compose-cpu.manifest`, in terminal-test's image; a budget |
 | fat-test | `PIE SYS IPC SWIFT services/fatfs/tests/native/Main.swift REPORT` | `services/fatfs/tests/native/fat-test.manifest`; compare with `check-fat.sh` before porting |
 | disk-test | `PIE SYS IPC SWIFT drivers/block/disk/tests/native/Main.swift drivers/block/disk/lib/DiskTool.swift REPORT` | `drivers/block/disk/tests/native/disk-test.manifest`; compare with `check-disk.sh` before porting |
 | install-check | `PIE SYS IPC SWIFT system/install/tests/native/Main.swift REPORT` | `system/install/tests/native/install-check.manifest`; compare with `check-install.sh` before porting |
@@ -39,18 +38,17 @@ end, the images and the checks that went.
 ## The GPU (Venus in QEMU on a Linux host, Mali on the Sky1)
 
 loinnir-test, compose-test and mali are built, and the board's images with Mali's firmware (`kernel/gpu.cmake`). compose-test's
-`desktop` mode, started from a cpu session (`services/radharc/tests/gpu/compose-test-desktop.manifest`), is in no image.
+`desktop` mode (`services/radharc/tests/gpu/compose-test-desktop.manifest`) is in the everyday image of a tree with tier 1.
 
 | Program | Arguments of `croi_user_program(OUT ...)` | Test, manifest, machine |
 |---|---|---|
-| gpu-test | `PIE SYS IPC SWIFT drivers/gpu/tests/native/*.swift drivers/gpu/tests/native/generated/*.swift REPORT graphics/mali/lib/*.swift graphics/compiler/spirv/*.swift graphics/compiler/ir/*.swift graphics/compiler/passes/*.swift graphics/compiler/valhall/*.swift graphics/compiler/valhall/backend/lib/*.swift STACK 1048576` | the board's: `drivers/gpu/tests/native/gpu-test.manifest`; STACK 1048576 |
+| gpu-test | `PIE SYS IPC SWIFT drivers/gpu/tests/native/*.swift drivers/gpu/tests/native/generated/*.swift REPORT graphics/mali/lib/*.swift graphics/compiler/spirv/*.swift graphics/compiler/ir/*.swift graphics/compiler/passes/*.swift graphics/compiler/valhall/*.swift graphics/compiler/valhall/backend/lib/*.swift STACK 1048576` | the board's: `drivers/gpu/tests/native/gpu-test.manifest`; STACK 1048576. It compiles, and `cmake/CheckNoPlaceholder.cmake` refuses it: a value with no text of its own is in a String |
 
 ## The Sky1 (Orange Pi 6 Plus)
 
 | Program | Arguments of `croi_user_program(OUT ...)` | Test, manifest, machine |
 |---|---|---|
 | board-test | `PIE SYS IPC SWIFT services/board-test/Main.swift REPORT` | `services/board-test/board-test.manifest` |
-| twenty | `PIE SYS IPC SWIFT shell/layouts/tests/board/Main.swift` | `shell/layouts/tests/board/twenty.manifest`, drive(1)'s modeswitch |
 | crash-test | `PIE SYS IPC SWIFT services/fs/crash-test/Main.swift services/fs/crash-test/lib/CrashPlan.swift` | crash-test(8), by hand from a cpu session, the power cut between its two runs; it writes to `/data`. Not the service crash-test of the crash boot, which is rc's script |
 | cdns-gpio | `PIE SYS IPC SWIFT drivers/gpio/cdns-gpio/Main.swift drivers/gpio/cdns-gpio/lib/CdnsGpio.swift` | its `driver.manifest` |
 | cdns-i2c | `PIE SYS IPC SWIFT drivers/i2c/cdns-i2c/Main.swift drivers/i2c/cdns-i2c/lib/CdnsI2C.swift` | its `driver.manifest` |
@@ -82,15 +80,14 @@ loinnir-test, compose-test and mali are built, and the board's images with Mali'
 ## Tier 1 (the `*-vectraos` toolchain)
 
 Their recipes stay in the tree. `kernel/tier1.cmake` includes them in a build that asks (`-DATHANOR_TIER1=ON`): the sysroot, libc++, the
-Swift runtime, the libraries gl-test needs, gl-test, swift-hello and swift-async are built and booted there, and glmark2 and vkmark are in its everyday image. The rest hasn't been tried.
+Swift runtime, the libraries gl-test needs, gl-test, swift-hello and swift-async are built and booted there, and glmark2, vkmark, vulkan-test, vulkan-present and foundation-test are in its everyday image. The rest hasn't been tried.
 
 | Program | Recipe | Test, manifest, machine |
 |---|---|---|
-| node-test-t1, fdio-test (tier 0's runs in a boot), foundation-test, swift-start, floor-hello, cxx-hello | `cmake/Tier1.cmake`: `system/node/tests/native/Main.swift`, `system/fdio/tests/native/Main.swift`, `user/tier1/{Foundation,Start}.swift`, `floor-hello.c`, `cxx-hello.cpp` | no manifest; each exits 0 if its checks held |
+| node-test-t1 (calls `Thread.join`, which Athanor's Sys hasn't), fdio-test (links; tier 0's runs in a boot), swift-start, floor-hello, cxx-hello (these three link at a fixed address, where Athanor runs none) | `cmake/Tier1.cmake`: `system/node/tests/native/Main.swift`, `system/fdio/tests/native/Main.swift`, `user/tier1/Start.swift`, `floor-hello.c`, `cxx-hello.cpp` | no manifest; each exits 0 if its checks held |
 | devloop-t1 | `cmake/Tier1.cmake`: `croi_tier1_dynamic` over `sdk/tests/install/Tier1.swift`, in two versions | `vx install` puts it on a node's volume |
-| vulkan-test, vulkan-present | `cmake/Tier1.cmake`: `croi_tier1_c` over `user/tier1/NAME.c` and the shared Vulkan and GLES libraries | `user/tier1/NAME.manifest`, on the board `NAME-board.manifest` |
 | kit-gpu-test | `cmake/Tier1.cmake`: `croi_tier1_dynamic` over `ui/kit/tests/native-gpu/Main.swift` REPORT and KitGPU | `ui/kit/tests/native-gpu/kit-gpu-test.manifest` |
-| peer-bench, hello-linked, hello-static | `cmake/Tier1.cmake`: `tools/peer-bench/rows.c`, `hello.c` | `tools/peer-bench/peer-bench.manifest`; its budgets, on the board |
+| peer-bench, hello-linked, hello-static (no target asks for them) | `cmake/Tier1.cmake`: `tools/peer-bench/rows.c`, `hello.c` | `tools/peer-bench/peer-bench.manifest`; its budgets, on the board |
 | deqp-vk, vkcts-run | `cmake/VkCts.cmake`, `ports/vk-cts` | `ports/vk-cts/vkcts.manifest`, `lib/vk-cts/shard`; `ports/vk-cts/shards.sh` |
 
 ## What goes with them
