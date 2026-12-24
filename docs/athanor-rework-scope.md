@@ -1260,8 +1260,13 @@ everyday desktop then ran on the Mali for about nine minutes with the owner usin
 frame follows a resize, Spinning Square and the other windows drew, vkmark ran whole (score
 3137 in a window; not a bench), and Restart ended in order, the GPU's MCU halted before
 devmgr's quiesce. After that halt Radharc still tries one frame, which fails and does no
-harm. The owner did not run glmark2, so on the board it is still not shown. Next: the volume
-images at this version, rehearsed on a copy, then the dry run on the board.
+harm. The owner did not run glmark2, so on the board it is still not shown. The volume
+images at this version passed the rehearsal on a copy of the volume (dry run and open change
+nothing; files written and removed leave only the root's times and version, and a shorter
+change journal; Croi reads all 354 files after), and **the dry run on the board is clean**:
+Athanor names the one partition it would write, both disks stay read-only, and the partition's
+hash and the Samsung's own write counters are the same after. Next: the first real write, on
+the owner's separate yes.
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
