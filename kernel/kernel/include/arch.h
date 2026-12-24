@@ -134,7 +134,7 @@ uint64_t arch_vm_blob_end(void);
 void arch_run_frame(uint64_t frame);
 void arch_timer_arm(uint64_t count);             // fires when the virtual counter reaches `count`
 void arch_timer_stop(void);
-void arch_el0_counter(void);                    // lets EL0 read the counter (this core)
+uint64_t arch_el0_waits(void);                  // 1 while this core lets EL0 run wfe, with the event stream on, and traps its wfi (el0.h)
 uint64_t arch_thr_blob_start(void);
 uint64_t arch_thr_blob_end(void);
 uint64_t arch_timer_enabled(void);

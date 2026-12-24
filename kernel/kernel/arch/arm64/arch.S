@@ -1,6 +1,7 @@
 // What Swift cannot say. Declared in kernel/include/arch.h.
 .text
 #include "handoff.h"
+#include "el0.h"
 .globl arch_core_index
 arch_core_index:
     mrs     x0, tpidr_el1                    // set by _start: the dense index
@@ -315,8 +316,6 @@ arch_run_user:
     stp     x29, x30, [x2, #80]
     mov     x3, sp
     str     x3, [x2, #96]
-    mov     x2, #2                           // CNTKCTL_EL1.EL0VCTEN
-    msr     cntkctl_el1, x2
     msr     elr_el1, x0
     msr     sp_el0, x1
     mov     x2, #0x80
@@ -367,8 +366,6 @@ arch_run_frame:
     stp     x29, x30, [x2, #80]
     mov     x3, sp
     str     x3, [x2, #96]
-    mov     x2, #2                           // CNTKCTL_EL1.EL0VCTEN
-    msr     cntkctl_el1, x2
     mov     x30, x0
     ldr     x1, [x30, #248]
     msr     sp_el0, x1
@@ -422,12 +419,18 @@ arch_timer_due:                              // 1 while this core's virtual time
     ubfx    x0, x0, #2, #1
     ret
 
-// EL0 may read the counter (CNTKCTL_EL1.EL0VCTEN and EL0PCTEN): a user program reads time without a call.
-.globl arch_el0_counter
-arch_el0_counter:
-    mrs     x0, cntkctl_el1
-    orr     x0, x0, #3
-    msr     cntkctl_el1, x0
+// uint64_t arch_el0_waits(void): 1 while this core lets EL0 run `wfe`, traps its `wfi` and has the event stream on, all as start.S set it (el0.h).
+.globl arch_el0_waits
+arch_el0_waits:
+    mrs     x1, cntkctl_el1
+    mov     x2, #EL0_CNTKCTL
+    cmp     x1, x2
+    cset    x0, eq
+    mrs     x1, sctlr_el1
+    mov     x2, #(SCTLR_NTWE | SCTLR_NTWI)
+    and     x1, x1, x2
+    cmp     x1, #SCTLR_NTWE
+    csel    x0, x0, xzr, eq
     ret
 
 .globl arch_set_tpidr_el0
