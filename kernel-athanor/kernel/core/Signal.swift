@@ -3,18 +3,19 @@
 // under the signal's lock, so two waiters never share one raise and a raise is never lost. Not yet: timeline mode, poison, watchers
 // (Wait_Set), a deadline (needs the per-core timer queue, slice 5f).
 //
-// Record (one frame): word 0 lock, 1 bits, 2 first waiter, 3 last waiter (thread records, linked by `callNext`), 4 waiters.
+// Record (one frame): word 0 lock, 1 bits, 2 first waiter, 3 last waiter (thread records: ThreadList.swift), 4 waiters.
 // A waiter's mask is in its record (`Thread.waitMask`).
 
 enum Signals {
     static let raiseRight = Rights.raise, waitRight = Rights.waitFor
-    private static let wLock: UInt64 = 0, wBits: UInt64 = 1, wFirst: UInt64 = 2, wLast: UInt64 = 3, wWaiters: UInt64 = 4
+    private static let wLock: UInt64 = 0, wBits: UInt64 = 1, wFirst: UInt64 = 2, wWaiters: UInt64 = 4
 
     static func create() -> UInt64? { FrameTable.alloc() }
     private static func lock(_ s: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(s + wLock * 8)) }
     private static func unlock(_ s: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(s + wLock * 8)) }
     private static func get(_ s: UInt64, _ w: UInt64) -> UInt64 { Crucible.readWord(s + w * 8) }
     private static func put(_ s: UInt64, _ w: UInt64, _ v: UInt64) { Crucible.writeWord(s + w * 8, v) }
+    private static func list(_ s: UInt64) -> UInt64 { s + wFirst * 8 }
     static func bits(_ s: UInt64) -> UInt64 { get(s, wBits) }
     static func lockRecord(_ s: UInt64) { lock(s) }
     static func unlockRecord(_ s: UInt64) { unlock(s) }
@@ -26,18 +27,16 @@ enum Signals {
         lock(s)
         put(s, wBits, get(s, wBits) | raised)
         let told = WaitSets.post(s, bits: raised)
-        var prev: UInt64 = 0, t = get(s, wFirst)
+        var t = ThreadList.first(list(s))
         while t != 0 {
-            let next = Thread.callNext(t)
+            let next = ThreadList.next(t)
             let take = get(s, wBits) & Thread.waitMask(t)
             if take != 0 {
                 put(s, wBits, get(s, wBits) & ~take)
                 Crucible.setResult(Thread.registers(t), 0, 0); Crucible.setResult(Thread.registers(t), 1, take)
-                if prev == 0 { put(s, wFirst, next) } else { Thread.setCallNext(prev, next) }
-                if next == 0 { put(s, wLast, prev) }
-                put(s, wWaiters, get(s, wWaiters) - 1)
+                ThreadList.remove(list(s), t); put(s, wWaiters, get(s, wWaiters) - 1)
                 Thread.setCallNext(t, woken); woken = t                                   // collected; woken after the lock drops
-            } else { prev = t }
+            }
             t = next
         }
         unlock(s)
@@ -58,9 +57,7 @@ enum Signals {
         guard deadline == 0 || deadline > now else { unlock(s); return .result(status: deadline == 1 ? .wouldBlock : .timedOut, r1: 0, r2: 0, r3: 0, r4: 0) }
         if deadline != 0 { Deadlines.add(core, me, deadline: deadline, kind: .signal, index: index, generation: generation) }
         Thread.setWaitMask(me, mask)
-        Thread.setCallNext(me, 0)
-        if get(s, wLast) == 0 { put(s, wFirst, me) } else { Thread.setCallNext(get(s, wLast), me) }
-        put(s, wLast, me); put(s, wWaiters, get(s, wWaiters) + 1)
+        ThreadList.push(list(s), me); put(s, wWaiters, get(s, wWaiters) + 1)
         Thread.setWaitObject(me, kind: .signal, index: index, generation: generation)
         Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)
         let ends = Thread.killed(me) && takeOut(s, me)                                       // killed as it went to sleep: out again (ThreadKill.swift)
@@ -76,32 +73,21 @@ enum Signals {
         return takeOut(s, t)
     }
     private static func takeOut(_ s: UInt64, _ t: UInt64) -> Bool {
-        var prev: UInt64 = 0, w = get(s, wFirst)
-        while w != 0 {
-            let next = Thread.callNext(w)
-            if w == t {
-                if prev == 0 { put(s, wFirst, next) } else { Thread.setCallNext(prev, next) }
-                if next == 0 { put(s, wLast, prev) }
-                put(s, wWaiters, get(s, wWaiters) - 1); Thread.setCallNext(t, 0)
-                return true
-            }
-            prev = w; w = next
-        }
-        return false
+        guard ThreadList.holds(list(s), t) else { return false }
+        ThreadList.remove(list(s), t); put(s, wWaiters, get(s, wWaiters) - 1)
+        return true
     }
 
     /// Part 2 of the signal's destroy: every waiter fails `Revoked`.
     static func close(_ s: UInt64) {
         lock(s)
-        var t = get(s, wFirst)
-        put(s, wFirst, 0); put(s, wLast, 0); put(s, wWaiters, 0)
         let told = WaitSets.sourceEnds(s)
         unlock(s)
         WaitSets.told(told)
-        while t != 0 {
-            let n = Thread.callNext(t); Thread.setCallNext(t, 0)
+        while true {                                                                         // no lock: no pin is left, as at an endpoint's end (Ipc.close)
+            let t = ThreadList.pop(list(s))
+            if t == 0 { break }
             Crucible.setResult(Thread.registers(t), 0, UInt64(Status.revoked.rawValue)); _ = Scheduler.wake(t)
-            t = n
         }
         FrameTable.free(s)
     }

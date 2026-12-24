@@ -9,6 +9,7 @@
 //   domains, threads
 //           more domains, and more threads of this program, than the kernel has slots or address-space ids for, one after another: each domain
 //           checks what its own memory holds (Child.S). The kernel has room for as many domains, threads and Memories after them as before
+//   queue   more threads than fit in a page of anything call one endpoint and wait: all are served, and when it ends all are told
 //   unmap, protect, shrink
 //           four threads touch eight pages while another unmaps them, makes them read only, or shrinks their Memory to two pages: each thread
 //           faults once, on this program's own fault endpoint, and is resumed elsewhere (unmap: it ends; protect: it reads the pages on, and
@@ -454,6 +455,58 @@ func room() -> (domains: UInt64, threads: UInt64, memories: UInt64) {
     return (UInt64(domains.count), UInt64(threads.count), UInt64(memories.count))
 }
 
+// MARK: many threads waiting on one object
+
+@_extern(c, "smp_waiter") func smpWaiter()
+/// What the waiting threads read and count in (Child.S), page aligned.
+nonisolated(unsafe) var waitBlock: UInt64 = 0
+let manyWaiters = 1000
+
+/// Threads that each make `call` once, all asleep in it when this returns; the count of them, and their handles. `want` is what the call is to answer.
+func waitTogether(_ call: UInt64, _ args: [UInt64], want: Status) -> [UInt64] {
+    store64(waitBlock, call)
+    var k: UInt64 = 1
+    for a in args { store64(waitBlock + k * 8, a); k += 1 }
+    while k < 7 { store64(waitBlock + k * 8, 0); k += 1 }
+    store64(waitBlock + 56, UInt64(want.rawValue)); store64(waitBlock + 64, 0); store64(waitBlock + 72, 0)
+    let entry = UInt64(unsafe unsafeBitCast(smpWaiter as @convention(c) () -> Void, to: UInt.self))
+    var made: [UInt64] = []
+    while made.count < manyWaiters {
+        let t = sys(Call.threadCreate, Process.own, Process.sched, entry, waitBlock, 0, 0)
+        if t.status != 0 { break }
+        made.append(t.r1)
+        if sys(Call.threadStart, t.r1).status != 0 { break }
+    }
+    for t in made { while sys(Call.threadInfo, t).r1 < 3 { yieldSlice() } }                              // blocked, or ended with a wrong answer
+    return made
+}
+
+func manyWait() {
+    let m = sys(Call.memCreate, 1, 0), at = sys(Call.vmMap, Process.own, m.r1, 0, pageBytes, 0, rw)
+    check(at.status == 0, "a page for the waiting threads")
+    guard at.status == 0 else { return }
+    waitBlock = at.r1
+    let buf = callBuffer()
+    defer { freeBuffer(buf) }
+    // Answered: every one is in the queue before the first is taken.
+    var ep = sys(Call.endpointCreate).r1
+    var made = waitTogether(Call.ipcCall, [ep, buf, 0, 7, 0], want: .ok), served = 0
+    check(made.count == manyWaiters, "many threads call one endpoint", got: UInt64(made.count))
+    while true {
+        let r = sys(Call.ipcRecv, ep, buf, 8, 1)                                                    // a poll: it stops when the queue is empty
+        if r.status != 0 { break }
+        if r.r2 == 7, sys(Call.ipcReply, r.r1, buf, 0, 0).status == 0 { served += 1 }
+    }
+    for t in made { join(t) }
+    check(served == made.count && load64(waitBlock + 64) == UInt64(made.count), "every queued call is served", got: load64(waitBlock + 64))
+    // The endpoint ends under them.
+    made = waitTogether(Call.ipcCall, [ep, buf, 0, 7, 0], want: .revoked)
+    _ = sys(Call.capClose, ep); ep = 0
+    for t in made { join(t) }
+    check(made.count == manyWaiters && load64(waitBlock + 64) == UInt64(made.count), "every queued call is told that the endpoint ended", got: load64(waitBlock + 64))
+    _ = sys(Call.vmUnmap, Process.own, waitBlock, pageBytes); _ = sys(Call.capClose, m.r1)
+}
+
 func oneAfterAnother() {
     let before = room()
     check(before.domains >= 240, "at least 240 domains at once", got: before.domains)       // 255 with 8-bit ids, else as many as handles, less those there
@@ -781,6 +834,7 @@ func run(_ s: Startup) -> UInt64 {
         check(false, "the bootfs image is mapped")
     }
     oneAfterAnother()
+    manyWait()
     takenFromUnder(Scenario.unmap); takenFromUnder(Scenario.protect); takenFromUnder(Scenario.shrink)
     codeAgain()
     let buf = callBuffer()

@@ -5,7 +5,7 @@
 // 6 blockedOn (what it waits on: kind | index | generation), 7 waitSerial, 8 saved (10 §6.1: whether the registers are the thread's
 // own to read), 9 slice (ticks left of the slice it was given), 10 the core it runs on, 11 exit code, 16.. registers; 144..149 the deadline
 // queue's links, the run queue's level and the slice's context (below); 150 the wake claim, 151 the stop count's lock, 152 the call's lock,
-// 153 the address it waits on (Wait.swift).
+// 153 the address it waits on (Wait.swift), 154 and 155 with 12 the list it waits in (ThreadList.swift).
 
 enum ThreadState: UInt64 { case created = 0, ready, running, blocked, exited }
 

@@ -34,6 +34,7 @@ A service that minted one badge for each file, or for each forwarded request, wo
 
 `ipc_call` sends a message of up to 32 words and a tag, waits for the reply, and returns its tag and words.
 Its deadline (absolute nanoseconds, 0 for none) bounds only the wait in the endpoint's queue: the call ends with `ATH_TIMED_OUT` if no server has taken it by then.
+The queue holds every thread there can be, so a call is never refused because others are waiting; `ATH_BUSY` is kept for an endpoint with a bound of its own, and no call sets one.
 Once a server takes it, the call waits for the reply however long it takes, and a call a waiting server takes at once never times out, as with `ipc_recv`.
 A message may end with up to 3 handles, each needing GRANT; the sender gives their count in bits 8 and 9 of the words argument, the handles being the last words.
 The receiver finds the new handles, in its own table, in the last words of the buffer and the count in bits 32 and up of the words value.

@@ -7,7 +7,7 @@
 // its request can reply before the caller has finished blocking and still find it blocked. A receiver likewise. The user copies
 // happen outside the lock (they take a domain's lock, which comes first in the order: 07 §5.2).
 //
-// The endpoint record (one frame): word 0 lock, 1 and 2 first and last queued call (client thread records, linked by `callNext`),
+// The endpoint record (one frame): word 0 lock, 1 and 2 first and last queued call (client thread records: ThreadList.swift),
 // 3 queued count, 4 queue limit, 5 and 6 first and last waiting receiver, 7 state (1 ended).
 // A reply token is a capability (kind ReplyToken) in the server's table naming the caller's thread slot and generation, with the
 // call's serial in the extra word: one-shot (the reply closes it), never grantable (no GRANT right), dead when the call dies.
@@ -19,9 +19,8 @@ enum IpcOutcome {
 
 enum Ipc {
     static let callRight = Rights(bits: 1 << 8), replyRight = Rights(bits: 1 << 9)
-    static let defaultLimit: UInt64 = 64
-    private static let wLock: UInt64 = 0, wFirstCall: UInt64 = 1, wLastCall: UInt64 = 2, wCalls: UInt64 = 3, wLimit: UInt64 = 4
-    private static let wFirstRecv: UInt64 = 5, wLastRecv: UInt64 = 6, wState: UInt64 = 7
+    private static let wLock: UInt64 = 0, wFirstCall: UInt64 = 1, wCalls: UInt64 = 3, wLimit: UInt64 = 4
+    private static let wFirstRecv: UInt64 = 5, wState: UInt64 = 7
     // Badge accounting (the BADGE_GONE notice): the values live on the endpoint, each with its count of live handles, in an extendible hash
     // (Badges, below) whose directory is a frame (word 8 holds its address). A value whose last handle closed keeps its entry, marked pending
     // (never lost; the entry is free again once the server has been told); word 112 counts the pending ones. A notice reaches the server as a
@@ -46,7 +45,7 @@ enum Ipc {
         guard let ep = FrameTable.alloc() else { return nil }
         guard let badges = FrameTable.alloc() else { FrameTable.free(ep); return nil }
         Crucible.writeWord(ep + wBadgeFrame * 8, badges)
-        Crucible.writeWord(ep + wLimit * 8, defaultLimit)
+        Crucible.writeWord(ep + wLimit * 8, Arena.capacity(Kernel.arena(.thread)))              // every thread there can be: each waits in one queue at most
         return ep
     }
     private static func lock(_ ep: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(ep + wLock * 8)) }
@@ -60,20 +59,9 @@ enum Ipc {
     /// How many calls may wait on the endpoint (the owner of it chooses; `endpoint_configure` will).
     static func setLimit(_ ep: UInt64, _ n: UInt64) { put(ep, wLimit, n) }
 
-    /// Appends `t` to the list headed by words `first` and `last` (linked through `callNext`).
-    private static func push(_ ep: UInt64, _ first: UInt64, _ last: UInt64, _ t: UInt64) {
-        Thread.setCallNext(t, 0)
-        if get(ep, last) == 0 { put(ep, first, t) } else { Thread.setCallNext(get(ep, last), t) }
-        put(ep, last, t)
-    }
-    private static func pop(_ ep: UInt64, _ first: UInt64, _ last: UInt64) -> UInt64 {
-        let t = get(ep, first)
-        guard t != 0 else { return 0 }
-        put(ep, first, Thread.callNext(t))
-        if Thread.callNext(t) == 0 { put(ep, last, 0) }
-        Thread.setCallNext(t, 0)
-        return t
-    }
+    /// The queued calls' threads, and the waiting receivers (ThreadList.swift).
+    private static func callers(_ ep: UInt64) -> UInt64 { ep + wFirstCall * 8 }
+    private static func receivers(_ ep: UInt64) -> UInt64 { ep + wFirstRecv * 8 }
 
     /// The endpoint a handle names (an Endpoint handle, or a Badge: whose value is then the caller's identity), pinned. The caller unpins.
     static func resolve(_ table: UInt64, _ h: Handle, need: Rights) -> (Status, UInt64, UInt64, UInt64, UInt64)? {   // status, record, badge, index, (generation)
@@ -157,12 +145,12 @@ enum Ipc {
     private static func submit(_ ep: UInt64, index: UInt64, generation: UInt64, deadline: UInt64, me: UInt64, core: Int, bypass: Bool = false) -> IpcOutcome? {
         lock(ep)
         if get(ep, wState) != 0 { unlock(ep); return .result(status: .revoked, r1: 0, r2: 0, r3: 0, r4: 0) }
-        let server = pop(ep, wFirstRecv, wLastRecv)
+        let server = ThreadList.pop(receivers(ep))
         if server == 0 {
             guard bypass || get(ep, wCalls) < get(ep, wLimit) else { unlock(ep); return .result(status: .busy, r1: 0, r2: 0, r3: 0, r4: 0) }
             if deadline != 0 { guard deadline > Crucible.nanoseconds() else { unlock(ep); return .result(status: .timedOut, r1: 0, r2: 0, r3: 0, r4: 0) }
                 Deadlines.add(core, me, deadline: deadline, kind: .call, index: index, generation: generation) }
-            push(ep, wFirstCall, wLastCall, me); put(ep, wCalls, get(ep, wCalls) + 1)
+            ThreadList.push(callers(ep), me); put(ep, wCalls, get(ep, wCalls) + 1)
             let told = WaitSets.post(ep, bits: 1)
             Thread.setCallState(me, Thread.callQueued)
             Thread.setWaitObject(me, kind: .call, index: index, generation: generation)
@@ -223,12 +211,12 @@ enum Ipc {
             unlock(ep)
             return .result(status: .ok, r1: 0, r2: badgeGoneTag, r3: kernelOrigin, r4: value)
         }
-        let client = pop(ep, wFirstCall, wLastCall)
+        let client = ThreadList.pop(callers(ep))
         if client == 0 {
             if deadline == 1 { unlock(ep); return .result(status: .wouldBlock, r1: 0, r2: 0, r3: 0, r4: 0) }      // a poll: nothing queued, nobody left waiting
             if deadline != 0 { guard deadline > Crucible.nanoseconds() else { unlock(ep); return .result(status: .timedOut, r1: 0, r2: 0, r3: 0, r4: 0) }
                 Deadlines.add(core, me, deadline: deadline, kind: .receive, index: index, generation: generation) }
-            push(ep, wFirstRecv, wLastRecv, me)
+            ThreadList.push(receivers(ep), me)
             Thread.setWaitObject(me, kind: .receive, index: index, generation: generation)
             Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)
             let ends = Thread.killed(me) && takeOut(ep, me, receiving: true)
@@ -277,7 +265,7 @@ enum Ipc {
             }
         } else if let left = Badges.drop(badges(ep), value, keep: get(ep, wState) == 0), left == 0, get(ep, wState) == 0 {
             put(ep, wNoticeCount, get(ep, wNoticeCount) + 1)                                         // kept until the server is told: never dropped
-            server = pop(ep, wFirstRecv, wLastRecv)
+            server = ThreadList.pop(receivers(ep))
             if server != 0 {
                 let v = takeNotice(ep), r = Thread.registers(server)
                 Crucible.setResult(r, 0, 0); Crucible.setResult(r, 1, 0); Crucible.setResult(r, 2, badgeGoneTag); Crucible.setResult(r, 3, kernelOrigin); Crucible.setResult(r, 4, v)
@@ -363,40 +351,27 @@ enum Ipc {
         return takeOut(ep, t, receiving: receiving)
     }
     private static func takeOut(_ ep: UInt64, _ t: UInt64, receiving: Bool) -> Bool {
-        let first = receiving ? wFirstRecv : wFirstCall, last = receiving ? wLastRecv : wLastCall
-        var prev: UInt64 = 0, w = get(ep, first)
-        while w != 0 {
-            let next = Thread.callNext(w)
-            if w == t {
-                if prev == 0 { put(ep, first, next) } else { Thread.setCallNext(prev, next) }
-                if next == 0 { put(ep, last, prev) }
-                if !receiving { put(ep, wCalls, get(ep, wCalls) - 1); Thread.setCallState(t, 0) }
-                Thread.setCallNext(t, 0)
-                return true
-            }
-            prev = w; w = next
-        }
-        return false
+        let l = receiving ? receivers(ep) : callers(ep)
+        guard ThreadList.holds(l, t) else { return false }
+        ThreadList.remove(l, t)
+        if !receiving { put(ep, wCalls, get(ep, wCalls) - 1); Thread.setCallState(t, 0) }
+        return true
     }
 
     /// The endpoint ends (part 2 of its destroy): every queued caller fails `Revoked`, every waiting receiver too.
     static func close(_ ep: UInt64) {
         lock(ep)
         put(ep, wState, 1)
-        var callers: UInt64 = 0, receivers: UInt64 = 0
-        var t = get(ep, wFirstCall)
-        while t != 0 { let n = Thread.callNext(t); Thread.setCallNext(t, callers); callers = t; t = n }
-        t = get(ep, wFirstRecv)
-        while t != 0 { let n = Thread.callNext(t); Thread.setCallNext(t, receivers); receivers = t; t = n }
-        put(ep, wFirstCall, 0); put(ep, wLastCall, 0); put(ep, wFirstRecv, 0); put(ep, wLastRecv, 0); put(ep, wCalls, 0)
         let told = WaitSets.sourceEnds(ep)
         unlock(ep)
         WaitSets.told(told)
-        while callers != 0 { let n = Thread.callNext(callers); fail(callers, .revoked); callers = n }
-        while receivers != 0 {
-            let n = Thread.callNext(receivers)
-            Crucible.setResult(Thread.registers(receivers), 0, UInt64(Status.revoked.rawValue)); _ = Scheduler.wake(receivers)
-            receivers = n
+        // No lock from here: no pin is left, so nobody else can take a thread out of the queues (a kill or a deadline that would finds the endpoint
+        // gone, and leaves the thread to this), or put one in.
+        while true { let t = ThreadList.pop(callers(ep)); if t == 0 { break }; fail(t, .revoked) }
+        while true {
+            let t = ThreadList.pop(receivers(ep))
+            if t == 0 { break }
+            Crucible.setResult(Thread.registers(t), 0, UInt64(Status.revoked.rawValue)); _ = Scheduler.wake(t)
         }
         Badges.free(get(ep, wBadgeFrame))
         FrameTable.free(ep)

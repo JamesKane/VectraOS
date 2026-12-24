@@ -103,6 +103,28 @@ extension Core {
             #expect(Self.server(w, .ipcRecv, w.endpoint, w.base + 0x400, 8) == .resume && Crucible.readWord(w.fs + 16) == 200)
         }
 
+        /// Many callers queue at once, as many as there are threads; those that leave the queue, from its ends and its middle, are not served, and the
+        /// others are, in order. When the endpoint ends, those still there fail.
+        @Test func anyNumberOfThreadsQueues() throws {
+            let w = Self.world(), base = Kernel.arena(.endpoint), index = Handle(raw: w.endpoint).slot, ep = Arena.data(base, index)
+            var callers: [UInt64] = []
+            for k in 0..<400 as Range<UInt64> {
+                let t = k == 0 ? w.client : Thread.create(domain: w.dom, sched: Thread.sched(w.server), entry: 0x10000, sp: 0, arg: k, core: 1)!
+                if k != 0 { #expect(Kernel.register(t)); Scheduler.enqueue(t, on: 1); Crucible.hostCore = 1; #expect(Kernel.begin(core: 1, frame: w.fc) == .resume) }
+                callers.append(t)
+                #expect(Self.client(w, .ipcCall, w.badge, w.base, 0, 1000 + k, 0) == .idle && Thread.state(t) == .blocked)
+            }
+            #expect(Ipc.queued(ep) == 400)
+            let gone = [0, 1, 200, 398, 399]
+            for g in gone { #expect(Ipc.cancel(ep, callers[g], receiving: false) && !Ipc.cancel(ep, callers[g], receiving: false)) }
+            #expect(!Ipc.cancel(ep, callers[5], receiving: true) && Ipc.queued(ep) == 395)
+            var tags: [UInt64] = []
+            for _ in 0..<100 { #expect(Self.server(w, .ipcRecv, w.endpoint, w.base + 0x400, 8) == .resume); tags.append(Crucible.readWord(w.fs + 16)) }
+            #expect(tags == Array(1002..<1102))
+            #expect(Arena.destroy(base, index, generation: Arena.liveGeneration(base, index)!))
+            #expect((102..<400).allSatisfy { gone.contains($0) || Thread.state(callers[$0]) == .ready && Crucible.readWord(Thread.registers(callers[$0])) == UInt64(Status.revoked.rawValue) })
+        }
+
         @Test func aCapabilityTravelsWithTheCallAndTheReply() throws {
             let w = Self.world()
             let table = Domain.capTable(w.dom)

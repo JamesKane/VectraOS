@@ -6,6 +6,10 @@
 //
 // And smp_code_barrier, which a thread of smpstress calls before it runs instructions that were written while it ran: assembly because the
 // barrier is an instruction (arm64 isb; amd64 a serializing one, cpuid).
+//
+// And smp_waiter, a thread that makes one call and ends, with no stack of its own, so that thousands need only their records: assembly because its
+// stack pointer is a block of words they all read. Word 0 the call's number, 1 to 6 its arguments, 7 the status it is to answer, 8 how many were
+// answered so, 9 how many otherwise.
     .text
 #if defined(__aarch64__)
     .balign 4
@@ -62,6 +66,28 @@ smp_child_copy:
 smp_code_barrier:
     isb
     ret
+
+    .arch_extension lse
+    .globl smp_waiter
+smp_waiter:
+    mov     x9, sp
+    ldr     x8, [x9]
+    ldp     x0, x1, [x9, #8]
+    ldp     x2, x3, [x9, #24]
+    ldp     x4, x5, [x9, #40]
+    svc     #0
+    mov     x9, sp
+    ldr     x10, [x9, #56]
+    cmp     x0, x10
+    cset    w11, ne
+    add     x11, x9, x11, lsl #3
+    add     x11, x11, #64
+    mov     x12, #1
+    ldadd   x12, xzr, [x11]
+    mov     x0, #0
+    mov     x8, #12                          // thread_exit(0)
+    svc     #0
+6:  b       6b
 #else
 child_start:
     mov     %edi, %r12d                      // the number
@@ -120,4 +146,24 @@ smp_code_barrier:
     cpuid
     pop     %rbx
     ret
+
+    .globl smp_waiter
+smp_waiter:
+    add     $8, %rsp                         // a thread starts as if called: 8 below the stack it was given
+    mov     (%rsp), %rax
+    mov     8(%rsp), %rdi
+    mov     16(%rsp), %rsi
+    mov     24(%rsp), %rdx
+    mov     32(%rsp), %r10
+    mov     40(%rsp), %r8
+    mov     48(%rsp), %r9
+    syscall
+    xor     %ecx, %ecx
+    cmp     56(%rsp), %rax
+    setne   %cl
+    lock incq 64(%rsp,%rcx,8)
+    xor     %edi, %edi
+    mov     $12, %eax                        // thread_exit(0)
+    syscall
+6:  jmp     6b
 #endif
