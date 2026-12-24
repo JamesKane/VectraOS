@@ -209,6 +209,25 @@ public final class Deskbar: App {
     if let at { icons[at] = entry } else { icons.append(entry) }
   }
 
+  /// The icon files the apps name, each read with `read` (nil: it can't be read now): an app whose file isn't an icon has
+  /// the cube, one whose file can't be read keeps the icon it had, and an icon no app names any more goes. The files
+  /// that gave none, and why.
+  public func readIcons(_ read: (String) -> [UInt8]?) -> [(path: String, why: String)] {
+    var wanted: [String] = [], bad: [(path: String, why: String)] = []
+    for a in apps where !a.icon.isEmpty && !wanted.contains(a.icon) { wanted.append(a.icon) }
+    for path in wanted {
+      guard let bytes = read(path) else {
+        bad.append((path, "can't read it"))
+        continue
+      }
+      let shape = try? IconShape(file: bytes)
+      if shape == nil { bad.append((path, "not an icon file")) }
+      setIcon(path, shape)
+    }
+    for old in icons.map({ $0.path }) where !wanted.contains(old) { setIcon(old, nil) }
+    return bad
+  }
+
   /// The entry whose windows are called `name`: an app of that name, else the app or service of that name or
   /// service name in any case (Tracker's windows are "Tracker", its service `tracker`).
   func entry(forApp name: String) -> AppEntry? {

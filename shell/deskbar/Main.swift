@@ -54,26 +54,29 @@ final class Inbox: Sendable {
   let status = Locked("")
 }
 
-/// How long a thread waits before it tries again what the machine had no room for.
-let again: Int64 = 1_000_000_000
+/// The wait before a thread tries again what the machine had no room for.
+@Sendable func pause() { sleep(until: Clock.monotonic() + 1_000_000_000) }
+
+/// How a turn ended whose call was answered `status`: with no more turns where what it asked has ended.
+func failed(_ status: Status) -> Turn { status == .revoked ? .over : .failed }
 
 /// Reads a file answered on change (D114) for good on a thread of its own,
 /// giving each answer to `body`; ends when the file does. A file that can't be
 /// read for now, the machine having run out of something, is read again after a while.
 func follow(_ ns: Namespace, _ path: String, _ body: @escaping @Sendable (String) -> Void) {
   _ = try? Thread.spawn {
-    while true {
+    persist(pause: pause) {
       do throws(NamespaceError) {
         var file = try ns.open(path)
         while true {
           let bytes: [UInt8]
           do throws(NodeIPC.NodeClient.Failure) { bytes = try file.read(offset: 0, max: 256) } catch { throw NamespaceError(error) }
-          if bytes.isEmpty { return }
+          if bytes.isEmpty { return .over }
           body(String(decoding: bytes, as: UTF8.self))
         }
       } catch {
-        guard case .transport(let status) = error, status != .revoked else { return }
-        sleep(until: Clock.monotonic() + again)
+        guard case .transport(let status) = error else { return .over }
+        return failed(status)
       }
     }
   }.release()
@@ -264,29 +267,17 @@ final class NativeHost: DeskbarHost {
     readIcons()
   }
 
-  /// Each app's icon file, read again with the list (an app installed since, or whose file changed): one that
-  /// can't be read or isn't an icon leaves the app its cube, and is said once in a test.
+  /// The apps' icon files, read again with the list (an app installed since, or whose file changed). A bad one is
+  /// said once in a test.
   func readIcons() {
-    var wanted: [String] = []
-    for a in bar.apps where !a.icon.isEmpty && !wanted.contains(a.icon) { wanted.append(a.icon) }
-    for path in wanted {
-      var shape: IconShape?
-      var why = "", read = false
-      if var f = try? ns.open(path), let bytes = try? f.readAll() {
-        read = true
-        shape = try? IconShape(file: bytes)
-        why = "not an icon file"
-      } else {
-        why = "can't read it"
-      }
-      if shape == nil, !badIcons.contains(path) {
-        badIcons.append(path)
-        say("icon \(path): \(why)")
-      }
-      // (One that can't be read now keeps the icon it had.)
-      if shape != nil || read { bar.setIcon(path, shape) }
+    let bad = bar.readIcons { path in
+      guard var f = try? ns.open(path) else { return nil }
+      return try? f.readAll()
     }
-    for old in bar.icons.map { $0.path } where !wanted.contains(old) { bar.setIcon(old, nil) }
+    for (path, why) in bad where !badIcons.contains(path) {
+      badIcons.append(path)
+      say("icon \(path): \(why)")
+    }
   }
 
   func readSettings() {
@@ -447,7 +438,7 @@ final class NativeHost: DeskbarHost {
     _ = try Thread.spawn {
       var w = RadharcIPC.WindowsClient(channel: Handle(raw: feedRaw))
       // Asked before the list is read, and again before each reading, so no change is missed.
-      while true {
+      persist(pause: pause) {
         do throws(IPCError<Never>) {
           try w.watch()
           let e = try w.entries()
@@ -456,14 +447,12 @@ final class NativeHost: DeskbarHost {
           if let s = try? w.workspaces() { inbox.spaces.withLock { $0 = NativeHost.items(s) } }
           wake()
         } catch {
-          guard case .transport(let status) = error, status != .revoked else { return }
-          // The machine has run out of something: asked again after a while.
-          sleep(until: Clock.monotonic() + again)
-          continue
+          guard case .transport(let status) = error else { return .over }
+          return failed(status)
         }
         while true {
-          guard let event = try? w.nextEvent() else { return }
-          if case .changed = event { break }
+          guard let event = try? w.nextEvent() else { return .over }
+          if case .changed = event { return .done }
         }
       }
     }.release()
