@@ -53,7 +53,10 @@ final class BesideLoad: @unchecked Sendable {
         }
         while stop.load(ordering: .acquiring) == 0 {
           signalled += 1
-          do throws(GPUError) { try device.run(list, signal: signalled) } catch { break }
+          do throws(GPUError) { try device.run(list, signal: signalled) } catch {
+            Log.error("loinnir-test: beside: the other context's frame \(signalled): " + BesideBudgets.words(error))
+            break
+          }
           frames.add(1, ordering: .relaxed)
         }
         ended.unlock()
@@ -72,6 +75,21 @@ final class BesideLoad: @unchecked Sendable {
 }
 
 final class BesideBudgets {
+  /// An error of the GPU's in words.
+  static func words(_ error: GPUError) -> String {
+    switch error {
+    case .unsupported(let why): "unsupported: " + why
+    case .invalid(let why): "invalid: " + why
+    case .outOfMemory(let what): "out of memory: " + what
+    case .failed(let call, let code): "\(call) failed with \(code)"
+    case .noDevice(let why): "no device: " + why
+    case .noLoader: "no loader"
+    case .lost: "the device is lost"
+    }
+  }
+  /// What is being done, for a failure's line.
+  var step = "images filled"
+
   let gpu: MaliDevice
   var signalled: UInt64 = 0
   static let rounds = 11
@@ -177,10 +195,12 @@ final class BesideBudgets {
       pass(&both)
       pass(&onlyPass)
       memory.copy(from, fromOffset: 0, to: to, toOffset: 0, bytes: Self.mebibytes << 20)
+      step = "the copies alone"
       let aloneCopy = try measure(copy)
       let aloneMemory = try measure(memory)
       print("budget name=gpu.mali.copy_800x600_us value=\(aloneCopy) unit=us")
       print("budget name=gpu.mali.copy_8mib_us value=\(aloneMemory) unit=us")
+      step = "the other context is made"
       let load = try BesideLoad()
       load.start()
       var settle = 0
@@ -189,8 +209,11 @@ final class BesideBudgets {
         settle += 1
       }
       let before = load.frames.load(ordering: .relaxed)
+      step = "a copy beside \(before) frames"
       let besideCopy = try measure(copy)
+      step = "a copy and a pass beside"
       let besideBoth = try measure(both)
+      step = "a pass beside"
       let besidePass = try measure(onlyPass)
       let ran = load.frames.load(ordering: .relaxed) - before
       load.finish()
@@ -200,7 +223,7 @@ final class BesideBudgets {
       judge("gpu.mali.beside_copy_pass_us", besideBoth, limit: 3500)
     } catch {
       failed += 1
-      Log.error("loinnir-test: FAILED: beside: the GPU failed")
+      Log.error("loinnir-test: FAILED: beside: " + step + ": " + Self.words(error))
     }
     return failed
   }

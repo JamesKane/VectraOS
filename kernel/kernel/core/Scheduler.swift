@@ -145,8 +145,10 @@ enum Scheduler {
         let me = Crucible.currentCore, realTime = isRealTime(t)
         var c = 0, slow = -1
         while c < coreCount {
-            if c != busy, c != me, isSlow(c) { if slow < 0, !realTime, isIdle(c) { slow = c } }
-            else if c != busy, c != me, unsafe NativeWorld.fetchAdd(Crucible.pointer(rec(c) + wIdle * 8), 0, .seqCst) != 0 { Crucible.kick(c); return }
+            if c != busy, c != me, unsafe NativeWorld.fetchAdd(Crucible.pointer(rec(c) + wIdle * 8), 0, .seqCst) != 0 {
+                if !isSlow(c) { Crucible.kick(c); return }
+                if slow < 0, !realTime { slow = c }
+            }
             c += 1
         }
         if slow >= 0 { Crucible.kick(slow) }
