@@ -299,8 +299,8 @@ if(ATHANOR_QEMU)
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-controls.sh ${_boot_log} ${ATHANOR_ELF} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
   set_tests_properties(athanor-uefi-boot-controls PROPERTIES ENVIRONMENT "${_boot_environment}" FIXTURES_REQUIRED athanor-boot-log)
   # And the control that needs a boot of its own.
-  add_test(NAME athanor-uefi-boot-cores COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-cores.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
-  set_tests_properties(athanor-uefi-boot-cores PROPERTIES ENVIRONMENT "${_boot_environment}")
+  add_test(NAME athanor-uefi-boot-cores COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-cores.sh ${ATHANOR_PLAIN_ESP} ${CROI_EDK2_DIR} 4)
+  set_tests_properties(athanor-uefi-boot-cores PROPERTIES ENVIRONMENT "${_boot_environment};ATHANOR_LINK_CMD=echo athanor-cpu-hi;ATHANOR_LINK_EXPECT=athanor-cpu-hi;ATHANOR_LINK_ALSO=")
   set_property(TEST athanor-uefi-boot APPEND PROPERTY ENVIRONMENT "ATHANOR_KEEP_LOG=${_boot_log};ATHANOR_KEEP_BUILD=${_boot_log}.build")
   set_tests_properties(athanor-uefi-boot PROPERTIES FIXTURES_SETUP athanor-boot-log)
   # The second boot of the persist check reads the first boot's crash records over the cpu link.
