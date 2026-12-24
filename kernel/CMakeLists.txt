@@ -2,6 +2,7 @@
 # in amd64.cmake. Lifted from ../Athanor-workspace (IMPORTS.tsv): one Embedded Swift
 # module plus assembly, built by tools/build-kernel.sh with this build's toolchain. It runs
 # on QEMU virt (AArch64) through `-kernel`, and through the loader (below).
+include(${CMAKE_CURRENT_LIST_DIR}/image-files.cmake)
 if(CROI_ARCH STREQUAL "amd64")
   include(${CMAKE_CURRENT_LIST_DIR}/amd64.cmake)
   return()
@@ -94,9 +95,10 @@ endforeach()
 set(ATHANOR_BOOTFS ${CMAKE_BINARY_DIR}/athanor-bootfs.img)
 set(ATHANOR_BOOTFS_ENTRIES athanor/kernel.elf=${ATHANOR_BOARD_ELF} athanor/userboot=${CMAKE_BINARY_DIR}/athanor-userboot.elf athanor/hello=${CMAKE_BINARY_DIR}/athanor-hello.elf athanor/crash=${CMAKE_BINARY_DIR}/athanor-crash.elf athanor/floor=${CMAKE_BINARY_DIR}/athanor-floor.elf athanor/status=${CMAKE_BINARY_DIR}/athanor-status.elf athanor/nodecat=${CMAKE_BINARY_DIR}/athanor-nodecat.elf athanor/echod=${CMAKE_BINARY_DIR}/athanor-echod.elf athanor/echocall=${CMAKE_BINARY_DIR}/athanor-echocall.elf athanor/echocount=${CMAKE_BINARY_DIR}/athanor-echocount.elf athanor/nodesrv=${CMAKE_BINARY_DIR}/athanor-nodesrv.elf athanor/nodeget=${CMAKE_BINARY_DIR}/athanor-nodeget.elf athanor/hwprobe=${CMAKE_BINARY_DIR}/athanor-hwprobe.elf athanor/conformance=${CMAKE_BINARY_DIR}/athanor-conformance.elf athanor/smpstress=${CMAKE_BINARY_DIR}/athanor-smpstress.elf athanor/fbprobe=${CMAKE_BINARY_DIR}/athanor-fbprobe.elf athanor/pageuser=${CMAKE_BINARY_DIR}/athanor-pageuser.elf athanor/gfxprobe=${CMAKE_BINARY_DIR}/athanor-gfxprobe.elf athanor/dispatchtest=${CMAKE_BINARY_DIR}/athanor-dispatchtest.elf athanor/inputprobe=${CMAKE_BINARY_DIR}/athanor-inputprobe.elf athanor/launcher=${CMAKE_BINARY_DIR}/athanor-launcher.elf athanor/flaky=${CMAKE_BINARY_DIR}/athanor-flaky.elf etc/manifests/flaky.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/flaky etc/manifests/crasher.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/crasher etc/manifests/fs.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/fs etc/manifests/radharc.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/radharc etc/manifests/desktop-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/desktop-test etc/manifests/base-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/base-test etc/rc/base-test=${CMAKE_CURRENT_SOURCE_DIR}/scripts/base-test etc/rc/say=${CMAKE_CURRENT_SOURCE_DIR}/scripts/say athanor/plumbprobe=${CMAKE_BINARY_DIR}/athanor-plumbprobe.elf etc/manifests/plumb-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/plumb-test athanor/logprobe=${CMAKE_BINARY_DIR}/athanor-logprobe.elf etc/manifests/log-test.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/log-test bin/log-test=${_programs}/log-test bin/wedge=${_programs}/wedge etc/manifests/levels.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/levels etc/manifests/levels-warn.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/levels-warn etc/manifests/wedge.manifest=${PROJECT_SOURCE_DIR}/services/board-test/wedge/wedge.manifest etc/manifests/bootfs.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/bootfs etc/manifests/cpu.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests/cpu ${ATHANOR_DEVICE_ENTRIES} ${ATHANOR_DESKTOP_ENTRIES} ${ATHANOR_SHELL_ENTRIES} ${ATHANOR_FONT_ARGS} etc/manifests/console.manifest=${PROJECT_SOURCE_DIR}/services/console/console.manifest etc/manifests/plumber.manifest=${PROJECT_SOURCE_DIR}/services/plumber/plumber.manifest)
 file(GLOB _athanor_manifests CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/manifests/* ${CMAKE_CURRENT_SOURCE_DIR}/scripts/*)
+athanor_image_files(_base_files ${ATHANOR_BOOTFS_ENTRIES})
 add_custom_command(OUTPUT ${ATHANOR_BOOTFS}
   COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} ${ATHANOR_BOOTFS_ENTRIES}
-  DEPENDS vx ${VX} ${ATHANOR_BOARD_ELF} ${ATHANOR_USER_ELFS} ${_athanor_manifests}
+  DEPENDS vx ${VX} ${ATHANOR_BOARD_ELF} ${ATHANOR_USER_ELFS} ${_athanor_manifests} ${_base_files}
   COMMENT "Making the Athanor test bootfs")
 # The kernel command line the handoff carries (\croi\cmdline; the file ends in a newline, as croi's does).
 set(ATHANOR_CMDLINE "athanor.test=handoff athanor.answer=42")
@@ -124,9 +126,10 @@ list(APPEND ATHANOR_APPS_ENTRIES etc/manifests/inspector.manifest=${CMAKE_CURREN
 # The plumber with the data volume, for its isfile and isdir.
 string(REPLACE "etc/manifests/plumber.manifest=${PROJECT_SOURCE_DIR}/services/plumber/plumber.manifest" "etc/manifests/plumber.manifest=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/plumber" ATHANOR_APPS_ENTRIES "${ATHANOR_APPS_ENTRIES}")
 set(ATHANOR_APPS_BOOTFS ${CMAKE_BINARY_DIR}/athanor-apps-bootfs.img)
+athanor_image_files(_apps_files ${ATHANOR_APPS_ENTRIES})
 add_custom_command(OUTPUT ${ATHANOR_APPS_BOOTFS}
   COMMAND ${VX} mkbootfs ${ATHANOR_APPS_BOOTFS} ${ATHANOR_APPS_ENTRIES}
-  DEPENDS vx ${VX} ${ATHANOR_BOARD_ELF} ${ATHANOR_USER_ELFS} ${_athanor_manifests} ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/about ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/apps-test
+  DEPENDS vx ${VX} ${ATHANOR_BOARD_ELF} ${ATHANOR_USER_ELFS} ${_athanor_manifests} ${_apps_files} ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/about ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/apps-test
   COMMENT "Making the Athanor apps-test bootfs")
 set(ATHANOR_APPS_ESP ${CMAKE_BINARY_DIR}/esp-athanor-apps)
 add_custom_target(athanor-apps-esp ALL

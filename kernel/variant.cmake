@@ -42,12 +42,13 @@ function(athanor_variant name kernel entries)
     list(JOIN ATHANOR_PROBES "|" probes)
     list(FILTER entries EXCLUDE REGEX "^athanor/(${probes})=")
   endif()
+  athanor_image_files(files ${entries})
   string(TOUPPER ${name} upper)
   set(bootfs ${CMAKE_BINARY_DIR}/athanor-${name}-bootfs.img)
   add_custom_command(OUTPUT ${bootfs}
     ${check}
     COMMAND ${VX} mkbootfs ${bootfs} ${entries}
-    DEPENDS vx ${VX} ${kernel} ${ATHANOR_USER_ELFS} ${_athanor_manifests} ${ARGN}
+    DEPENDS vx ${VX} ${kernel} ${ATHANOR_USER_ELFS} ${_athanor_manifests} ${files} ${ARGN}
     COMMENT "Making the Athanor ${name}-test bootfs")
   set(esp ${CMAKE_BINARY_DIR}/esp-athanor-${name})
   # ATHANOR_<NAME>_CMDLINE: a command line of its own, else every image's.
