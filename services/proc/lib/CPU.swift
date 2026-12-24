@@ -4,10 +4,8 @@
 // `busy N`, is the percentage of the online CPUs' time not idle between
 // two samples of their idle times, and changes whenever that moves a
 // point, so a reader waiting on it (Node's `changing`) sees what the
-// machine does, a few percent included. proc samples once a second, and
+// machine does, a few percent included. Its host samples once a second, and
 // only while a channel is open at the file.
-
-import Sys
 
 /// The busy percentage shown, from samples of each CPU's idle time.
 public struct CPUGauge: Sendable {
@@ -39,34 +37,8 @@ public struct CPUGauge: Sendable {
   public mutating func reset() { last = nil }
 }
 
-/// /proc/memory: the kernel's memory statistics (KMEM_STATS), in bytes, a line
-/// each: `total`, `free`, `wired`, `heap`, `vmo`, `mmu`, `ipc` and `other`.
-/// `total - free` is what is in use.
+/// /proc/memory: the machine's memory, in bytes, a line each: `total` and
+/// `free`. `total - free` is what is in use.
 public enum MemoryStat {
-  public static func text(total: UInt64, free: UInt64, wired: UInt64, heap: UInt64, vmo: UInt64, mmu: UInt64,
-                          ipc: UInt64, other: UInt64) -> String {
-    "total \(total)\nfree \(free)\nwired \(wired)\nheap \(heap)\nvmo \(vmo)\nmmu \(mmu)\nipc \(ipc)\nother \(other)\n"
-  }
-}
-
-/// /proc/sysstat: each CPU's counts since boot, a line a CPU, read afresh
-/// at each open: `cpu <n> online|offline wakeups <n> interrupts <n> timer
-/// <n> resched <n> generic <n> switches <n> idle <ms>`. On an idle machine
-/// every interrupt a CPU takes is a wakeup (CPUStats.wakeups): two reads
-/// some seconds apart count the desktop's idle wakeups by CPU and kind.
-public enum SysStat {
-  public static func line(cpu: UInt32, online: Bool, interrupts: UInt64, timer: UInt64, resched: UInt64,
-                          generic: UInt64, switches: UInt64, idleNanoseconds: Int64) -> String {
-    "cpu \(cpu) \(online ? "online" : "offline") wakeups \(interrupts + timer + resched + generic) "
-      + "interrupts \(interrupts) timer \(timer) resched \(resched) generic \(generic) switches \(switches) "
-      + "idle \(idleNanoseconds / 1_000_000)\n"
-  }
-
-  public static func text(_ stats: [CPUStats]) -> String {
-    stats.map {
-      line(cpu: $0.cpu, online: $0.online, interrupts: $0.interrupts, timer: $0.timerInterrupts,
-           resched: $0.rescheduleIPIs, generic: $0.genericIPIs, switches: $0.contextSwitches,
-           idleNanoseconds: $0.idleTime)
-    }.joined()
-  }
+  public static func text(total: UInt64, free: UInt64) -> String { "total \(total)\nfree \(free)\n" }
 }

@@ -1,0 +1,21 @@
+# The apps' screen and input checks: the desktop-test program in its apps mode, beside the shell's apps. Its end ends the launch.
+service desktop-test
+program desktop-test
+arg apps
+stack 64
+until
+use windows
+grant windows manage
+grant windows shell
+grant windows capture
+use notices
+mount /data fs/volume create
+mount /mnt/plumb plumber
+launcher
+mount /mnt/wsys terminal
+mount /svc/deskbar deskbar
+mount /svc/inspector inspector
+mount /svc/preferences preferences
+mount /svc/guide guide
+mount /svc/tracker tracker
+mount /lib/fonts bootfs/lib/fonts

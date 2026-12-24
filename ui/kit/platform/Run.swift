@@ -8,10 +8,9 @@
 // followed as it changes (the SDK's `followTheme`), unless the program
 // names one; the fonts are the faces its typefaces name, from /lib/fonts.
 //
-// An idle app waits in the SDK's loop: no wakeups. While an action's
-// async handler runs (on the main actor, as the app's model is), the loop
-// waits at most 4 ms at a time and yields, so the handler's tasks run;
-// a handler that ends asks for a frame.
+// An idle app waits in the SDK's loop: no wakeups. An action's handler
+// runs on the loop's thread, within the frame that took it, and asks for
+// a frame as it ends.
 
 import GlyphAtlas
 import Kbdfs
@@ -93,7 +92,7 @@ public enum GPUFrame: Sendable {
 
 /// A GPU that draws a window's frames in place of the CPU (UIGPU, in KitGPU: D193; a program links it and asks with
 /// `Session.drawOnGPU`). It takes the painter as `UI.end` left it, whole, and presents the frame itself.
-@MainActor public protocol WindowGPU: AnyObject {
+public protocol WindowGPU: AnyObject {
   /// Draws `painter`'s display list into the window's next frame, `size` pixels, over `background` (0x00RRGGBB), and
   /// presents it.
   func draw(_ painter: Painter, size: (width: Int, height: Int), background: UInt32, config: Configure,
@@ -102,7 +101,7 @@ public enum GPUFrame: Sendable {
 
 /// One window of a session: its app, the runner building its frames, and
 /// what its next frame takes.
-@MainActor public final class KitWindow {
+public final class KitWindow {
   public let id: WindowID
   public let app: any App
   public let runner: Runner
@@ -129,7 +128,7 @@ public enum GPUFrame: Sendable {
   /// moved by their place), one for each overlay, so that a cascaded menu's
   /// levels are windows of their own, the first level first and each above
   /// the one before it: the popup, its area in points, its configure, and
-  /// whether it shows what's drawn. `noPopups`: the platform has none (hosted).
+  /// whether it shows what's drawn. `unopened`: the last popup asked for could not be opened, which has been said.
   struct Popup {
     var id: WindowID
     var area: (x: Int, y: Int, width: Int, height: Int)
@@ -137,7 +136,7 @@ public enum GPUFrame: Sendable {
     var stale: Bool
   }
   var popups: [Popup] = []
-  var noPopups = false
+  var unopened = false
   var input = FrameInput()
   /// A frame to build.
   var due = true
@@ -197,7 +196,7 @@ public enum GPUFrame: Sendable {
   }
 
   /// What counts allocations (none yet).
-  public static var allocationCount: (@Sendable () -> UInt64)?
+  nonisolated(unsafe) public static var allocationCount: (@Sendable () -> UInt64)?
   init(id: WindowID, app: any App, runner: Runner) {
     self.id = id
     self.app = app
@@ -211,7 +210,7 @@ public enum GPUFrame: Sendable {
 /// (`at`: then `onMoved` says where the user moves it) or as the desktop;
 /// apps open and close windows from their handlers too. `run` returns when
 /// the last window closes, or `stop` is called.
-@MainActor public final class Session {
+public final class Session {
   public private(set) var fonts: Fonts
   public private(set) var theme: Theme
   /// The theme is Radharc's, followed (none was named); the fonts are
@@ -234,6 +233,14 @@ public enum GPUFrame: Sendable {
   public var beforeFrame: ((KitWindow) -> Void)? = nil
   /// Each event and frame, as a line.
   public var trace: ((String) -> Void)? = nil
+  /// Hears each menu's popup: opened, configured, presented or not and why (with no effect on when the loop wakes).
+  public var popupTrace: ((String) -> Void)?
+
+  /// Whether a popup's present is refused as Radharc refuses one whose last isn't shown yet: a test's, given whether the popup's own
+  /// frame draws it.
+  public var popupRefused: ((_ ownFrame: Bool) -> Bool)?
+  /// Whether a popup can't be opened: a test's.
+  public var popupUnopened: (() -> Bool)?
   /// The app every window it opens belongs to ("Tracker"), for the
   /// window list (Deskbar's running apps); "" says nothing. Its routes'
   /// `src`.
@@ -285,7 +292,7 @@ public enum GPUFrame: Sendable {
   /// The face at `path`, read where Radharc or the image has it.
   static func mapped(_ ns: Namespace, _ path: String) -> Font? {
     guard let memory = try? ns.memory(path, executable: false), memory.size > 0,
-      let m = try? VMO.map(memory.vmo, length: (Int(memory.size) + 4095) & ~4095, writable: false)
+      let m = try? Mapping(shared: memory.vmo, length: memory.size, writable: false)
     else { return nil }
     let kept = FaceMemory(m)
     let data = unsafe FontData(mapped: UnsafeRawPointer(kept.mapping.address), count: Int(memory.size),
@@ -309,7 +316,7 @@ public enum GPUFrame: Sendable {
     own = now
     return now.map { $0.font }
   }
-  static var own: [(name: String, font: Font)] = []
+  nonisolated(unsafe) static var own: [(name: String, font: Font)] = []
 
   /// The faces `theme`'s typefaces name: those that came with it, and
   /// /lib/fonts's (mapped once).
@@ -317,7 +324,7 @@ public enum GPUFrame: Sendable {
     if installed == nil { installed = installedFonts() }
     return Fonts(theme: theme, own: themeFonts(), from: installed ?? [])
   }
-  static var installed: [Font]?
+  nonisolated(unsafe) static var installed: [Font]?
 
   /// The loop's waits that blocked (the SDK's `wakeups`).
   public var wakeups: UInt64 { loop.wakeups }
@@ -380,7 +387,7 @@ public enum GPUFrame: Sendable {
     loop.showClock(w.id, x: x, y: y, width: width, height: height, hours24: hours24)
   }
 
-  /// View `w`'s token, for the window that shows it (once).
+  /// View `w`'s token, for the window that shows it.
   public func viewToken(_ w: KitWindow) -> Handle? { loop.viewToken(w.id) }
 
   /// Shows a view in window `host`'s content at `x`, `y`, `width` by
@@ -413,7 +420,8 @@ public enum GPUFrame: Sendable {
     // Cut, Copy and Paste: the clipboard's text (sdk(2)'s Snarf).
     runner.ui.clipboard = Clipboard(read: { Snarf.read() }, write: { Snarf.write($0) })
     runner.wake = { remote.wake() }
-    runner.router = { [weak self] r in _ = try? self?.route(r) }
+    // (Held until the window closes, as the session holds the window.)
+    runner.router = { r in _ = try? self.route(r) }
     let w = KitWindow(id: wid, app: app, runner: runner)
     if let makeGPU = gpu { w.gpu = makeGPU(wid, &loop) }
     windows.append(w)
@@ -425,6 +433,7 @@ public enum GPUFrame: Sendable {
   public func close(_ w: KitWindow) {
     guard let i = windows.firstIndex(where: { $0 === w }) else { return }
     windows.remove(at: i)
+    w.runner.router = nil
     for p in w.popups { loop.closeWindow(p.id) }
     loop.closeWindow(w.id)
   }
@@ -439,9 +448,10 @@ public enum GPUFrame: Sendable {
     case .configure(let c):
       w.popups[n].config = c
       w.popups[n].stale = true
+      popupTrace?("level \(n): configure \(c.configSeq): \(c.width)x\(c.height), \(c.pixelWidth)x\(c.pixelHeight) pixels")
       presentPopup(w, n)
     case .frame:
-      presentPopup(w, n)
+      presentPopup(w, n, ownFrame: true)
     case .pointer(var e):
       let scale = w.config.map { Double($0.scale) / 120 } ?? 1
       e.x += Double(p.area.x) * scale
@@ -457,7 +467,6 @@ public enum GPUFrame: Sendable {
   /// overlay each), at their place, and over an alert its window is too small
   /// for; or none.
   func syncPopup(_ w: KitWindow) {
-    guard !w.noPopups else { return }
     // Whole points, inside the window, or inside what it allows its menus
     // past its edges (`overlayRoom`: a menu beside it, a menu's popup is
     // a window of its own).
@@ -477,8 +486,11 @@ public enum GPUFrame: Sendable {
       areas.append((x: x0, y: y0, width: x1 - x0, height: y1 - y0))
     }
     // The levels no longer open go, last first.
-    while w.popups.count > areas.count { loop.closeWindow(w.popups.removeLast().id) }
-    for (n, area) in areas.enumerated() {
+    while w.popups.count > areas.count {
+      loop.closeWindow(w.popups.removeLast().id)
+      popupTrace?("level \(w.popups.count): closed, \(Int(Deadline.now.ns / 1_000_000)) ms")
+    }
+    levels: for (n, area) in areas.enumerated() {
       if n < w.popups.count {
         if w.popups[n].area != area {
           loop.setPopupArea(w.popups[n].id, x: Int32(area.x), y: Int32(area.y), width: Int32(area.width),
@@ -487,15 +499,19 @@ public enum GPUFrame: Sendable {
         }
         w.popups[n].stale = true
       } else {
-        do {
+        do throws(WindowError) {
+          if popupUnopened?() == true { throw .system(0) }
           let id = try loop.openPopup(w.id, w.runner.app.title, x: Int32(area.x), y: Int32(area.y),
                                       width: Int32(area.width), height: Int32(area.height))
           w.popups.append(KitWindow.Popup(id: id, area: area, config: nil, stale: true))
+          w.unopened = false
+          popupTrace?("level \(n): opened \(area.width)x\(area.height) at \(area.x), \(area.y), \(Int(Deadline.now.ns / 1_000_000)) ms")
         } catch {
-          w.noPopups = true
-          for p in w.popups { loop.closeWindow(p.id) }
-          w.popups = []
-          return
+          // The levels that have one keep it; this one is tried again with the window's next frame, or as the menu opens again.
+          if !w.unopened { Log.error("\(w.runner.app.title): a menu's popup can't be opened: \(error.description)") }
+          w.unopened = true
+          popupTrace?("level \(n): not opened: \(error.description)")
+          break levels
         }
       }
     }
@@ -506,11 +522,18 @@ public enum GPUFrame: Sendable {
   /// over the popup's area, straight into the popup's buffer. An area of
   /// a new size waits for its configure: Radharc shows the popup where it
   /// was until it presents for where it is.
-  func presentPopup(_ w: KitWindow, _ n: Int) {
+  func presentPopup(_ w: KitWindow, _ n: Int, ownFrame: Bool = false) {
     let p = w.popups[n]
-    guard p.stale, let c = p.config, Int(c.width) == p.area.width, Int(c.height) == p.area.height,
-      let surface = loop.cpuSurface(p.id)
-    else { return }
+    guard p.stale, let c = p.config else { return }
+    guard Int(c.width) == p.area.width, Int(c.height) == p.area.height else {
+      popupTrace?("level \(n): not drawn: configured \(c.width)x\(c.height), its area \(p.area.width)x\(p.area.height)")
+      return
+    }
+    guard let surface = loop.cpuSurface(p.id) else {
+      popupTrace?("level \(n): not drawn: no buffer free")
+      loop.requestFrame(p.id)
+      return
+    }
     let scale = w.config.map { Float($0.scale) / 120 } ?? 1
     let sx = Int(Float(p.area.x) * scale), sy = Int(Float(p.area.y) * scale)
     // (A popup may reach past the window: the whole of its surface is drawn, from the display list.)
@@ -521,8 +544,24 @@ public enum GPUFrame: Sendable {
       view.fill(x0: sx, y0: sy, x1: sx + cols, y1: sy + rows, theme.color("chrome") & 0xFF_FFFF)
       w.runner.ui.painter.render(into: &view, region: (sx, sy, sx + cols, sy + rows))
     }
-    // (Refused, it is drawn again with the next frame.)
-    w.popups[n].stale = (try? loop.present(p.id, surface, configSeq: c.configSeq, damage: nil)) == nil
+    var drawn = 0
+    if popupTrace != nil {
+      let ground = unsafe surface.pixels.load(fromByteOffset: min(rows - 1, 5) * Int(surface.stride) + 4 * min(cols - 1, 5), as: UInt32.self) & 0xFF_FFFF
+      for y in 0..<rows {
+        let row = unsafe surface.pixels.baseAddress!.advanced(by: y * Int(surface.stride)).assumingMemoryBound(to: UInt32.self)
+        for x in 0..<cols where unsafe row[x] & 0xFF_FFFF != ground { drawn += 1 }
+      }
+    }
+    // (Refused, the popup asks for a frame of its own, which draws it again: its owner may have nothing more to draw.)
+    do throws(WindowError) {
+      if popupRefused?(ownFrame) == true { throw .noCredit }
+      try loop.present(p.id, surface, configSeq: c.configSeq, damage: nil)
+      w.popups[n].stale = false
+      popupTrace?("level \(n): presented, \(cols)x\(rows) pixels, \(drawn) of them not the ground's")
+    } catch {
+      popupTrace?("level \(n): not presented: \(error.description)")
+      loop.requestFrame(p.id)
+    }
   }
 
   /// Listens on the plumber's port `port`: its messages come to `onRouted`.
@@ -537,7 +576,7 @@ public enum GPUFrame: Sendable {
       trace?("routed \(r.data)")
       onRouteResult?(r, nil)
     } catch {
-      trace?("route \(r.data): \(error)")
+      trace?("route \(r.data): \(error.description)")
       onRouteResult?(r, error)
       throw error
     }
@@ -583,15 +622,39 @@ public enum GPUFrame: Sendable {
     }
   }
 
-  public func run() async {
+  /// An event's name, for `trace`.
+  static func name(_ p: Event.Payload) -> String {
+    switch p {
+    case .timer: "timer"
+    case .message: "message"
+    case .wake: "wake"
+    case .configure: "configure"
+    case .close: "close"
+    case .frame: "frame"
+    case .keyDown: "keyDown"
+    case .keyUp: "keyUp"
+    case .pointer(let p):
+      switch p.action {
+      case .down(let b): b == .left ? "press" : b == .right ? "secondary press" : "other press"
+      case .up: "release"
+      default: "pointer"
+      }
+    case .wheel: "wheel"
+    case .moved: "moved"
+    case .viewGone: "viewGone"
+    case .routed: "routed"
+    case .themeChanged: "themeChanged"
+    default: "drag or chosen"
+    }
+  }
+
+  public func run() {
     main: while !stopped && (stayOpen || !windows.isEmpty) {
-      let busy = windows.contains { !$0.runner.running.isEmpty }
       // (Tracing wakes once a second, to show the loop is alive.)
-      let events = busy ? loop.wait(until: .now + .milliseconds(4))
-        : trace != nil ? loop.wait(until: .now + .seconds(1)) : loop.wait()
+      let events = trace != nil ? loop.wait(until: .now + .seconds(1)) : loop.wait()
       if events.isEmpty { trace?("idle") }
       for e in events {
-        trace?("event \(e.payload)")
+        trace?("event " + Session.name(e.payload))
         switch e.payload {
         case .themeChanged:
           if following, let t = loop.theme() { retheme(t) }
@@ -620,20 +683,20 @@ public enum GPUFrame: Sendable {
         handle(e.payload, w)
         if stopped { break main }
       }
-      // Input asks for the next frame; a running handler gets its turn.
+      // Input asks for the next frame.
       for w in windows where w.due { loop.requestFrame(w.id) }
-      if busy { await Task.yield() }
     }
-    for w in windows { await w.runner.settle() }
-    for w in windows { loop.closeWindow(w.id) }
-    windows.removeAll()
+    while let w = windows.last { close(w) }
   }
 
   func handle(_ payload: Event.Payload, _ w: KitWindow) {
     switch payload {
     case .configure(let c):
       // The focus gone: whatever press took it went to another window, which this one never hears of.
-      if w.config?.focused == true && !c.focused { w.input.deactivated = true }
+      if w.config?.focused == true && !c.focused {
+        w.input.deactivated = true
+        popupTrace?("the window lost the focus")
+      }
       // Focus alone (the same size): nothing to draw again, but a frame,
       // so what follows a frame hears it.
       if let old = w.config, old.width == c.width, old.height == c.height, old.pixelWidth == c.pixelWidth, old.scale == c.scale,
@@ -666,6 +729,8 @@ public enum GPUFrame: Sendable {
       // seen, then a release).
       if case .down = p.action { frame(w, force: true) }
       if case .up(.left) = p.action, w.input.pressed { frame(w, force: true) }
+      if let popupTrace, case .down = p.action { popupTrace("press at \(Int(w.input.pointerX)), \(Int(w.input.pointerY)), \(Int(Deadline.now.ns / 1_000_000)) ms") }
+      if let popupTrace, case .up = p.action { popupTrace("release at \(Int(w.input.pointerX)), \(Int(w.input.pointerY)), \(Int(Deadline.now.ns / 1_000_000)) ms") }
       switch p.action {
       case .down(.left):
         w.input.down = true
@@ -725,7 +790,7 @@ public enum GPUFrame: Sendable {
     case .close:
       // (An alert is answered first.)
       if w.runner.ui.alertShown { break }
-      w.runner.askToClose { [unowned self] in
+      w.runner.askToClose { [self] in
         if let onClose { onClose(w) } else { close(w) }
       }
       w.due = true
@@ -867,6 +932,11 @@ public enum GPUFrame: Sendable {
         }
         w.frameTime = Deadline.now.since(began).nanoseconds
         syncPopup(w)
+      } else if changed || w.unpresented {
+        // No buffer free: what changed is kept, and drawn with the frame asked for below.
+        if changed, let damage = r.ui.damage { w.pendingDamage = KitWindow.union(w.pendingDamage, damage) }
+        w.unpresented = true
+        w.due = true
       }
       if let stop = afterFrame, stop(w) { stopped = true }
     }

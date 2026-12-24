@@ -81,7 +81,8 @@ Descriptor 0 reads standard input.
 A <count> of 0 returns 0 without looking at the descriptor.
 
 `write` writes <count> bytes at the descriptor's offset, or at the end of the file if it was opened with `O_APPEND`, and returns the number written, which is less than <count> only after a partial failure.
-Descriptors 1 and 2 are the process's standard output and error: the write never fails, and standard output is gathered by line as stdio(2) says.
+Descriptors 1 and 2 are the process's standard output and error, and standard output is gathered by line as stdio(2) says.
+A write to any descriptor that is a ring, whose reader has gone, ends the process with the note `sys: write on closed pipe` (note(2)); in a process whose note handler takes the note it fails with `EPIPE`.
 `pwrite` writes at <offset>.
 
 `lseek` sets the offset to <offset> from the start (`SEEK_SET`), the current offset (`SEEK_CUR`) or the end of the file (`SEEK_END`), and returns the new offset.
@@ -92,12 +93,12 @@ The descriptors 0 to 2 cannot be seeked (`EBADF`).
 Closing a descriptor the process was started with above 2 writes its end, if the process writes it.
 
 `pipe` makes a pipe: one byte-stream ring of 8 KiB (D46, as a parent gives a child its descriptors), read as <fds>[0] and written as <fds>[1], two numbers no file holds, below 64.
-A write sleeps while the ring is full and a read until some bytes come; once the write end is closed, a read returns what is left and then 0, and once the read end is closed, writes go nowhere and succeed.
-It fails with `EMFILE` when there are no two free numbers, and `ENFILE` when the pipe can't be made (no memory, or 16 descriptors of this kind open already, those the process was started with among them).
+A write sleeps while the ring is full and a read until some bytes come; once the write end is closed, a read returns what is left and then 0, and once the read end is closed, a write finds its reader gone, as above.
+It fails with `EMFILE` when there are no two free numbers, and `ENFILE` when the pipe can't be made (no memory, or 32 descriptors of this kind open already, two for each pipe and those the process was started with among them).
 `close` of either end never waits: the other end reads what is in the ring and then sees the stream end, and a descriptor number is reused only after its close.
 The descriptors are safe to use from several threads: each one takes a lock per call, so a write is not split by another thread's write to the same descriptor.
 `fsync` makes what was written durable; `ftruncate` sets the file's size, and fails with `EINVAL` if the file was not opened for writing or is a directory.
-These two, like `O_TRUNC`, need the file's server to speak the fs protocol; one that does not answers with its own error.
+`fsync` needs the file's server to speak the fs protocol, and `ftruncate`, like `O_TRUNC`, needs one that resizes the file, by fs or by Node's `wstat` (node(5)); another answers with its own error.
 `isatty` always returns 0 with `errno` set to `ENOTTY`.
 
 ## Names
@@ -106,19 +107,22 @@ These two, like `O_TRUNC`, need the file's server to speak the fs protocol; one 
 `access` succeeds if the path exists, whatever the <mode> (a <mode> outside `F_OK`, `R_OK`, `W_OK` and `X_OK` is `EINVAL`): there are no permissions.
 `getcwd` writes the current directory into <buffer> of <size> bytes and returns it; it fails with `ERANGE` if it does not fit and `EINVAL` if <size> is 0.
 With a null <buffer> it returns memory from `malloc`, whatever <size>.
-The directory is `/` at first.
+The directory is at first the one the program was started in, which nobody has checked: if it is not there, the first relative path fails.
 `chdir` makes a directory the current one; it fails with `ENOTDIR` for a file.
+It changes the calling program's alone; a program it starts afterwards starts there.
+The directory is kept as a name, so relative paths fail once it is renamed, removed or unmounted.
 
 The namespace has no links.
 `readlink` fails with `EINVAL` for a path that exists, since it is not a link, and `ENOENT` for one that does not; `symlink` and `link` fail with `EPERM`.
 
 ## The system
 
-`sysconf` answers `_SC_PAGESIZE` and `_SC_PAGE_SIZE` (4096), `_SC_NPROCESSORS_CONF` and `_SC_NPROCESSORS_ONLN` (the processors croi runs, all online), and `_SC_PHYS_PAGES` (the pages of RAM croi manages, from the vDSO's topology page); for any other name it returns -1 with `errno` `EINVAL`.
+`sysconf` answers `_SC_PAGESIZE` and `_SC_PAGE_SIZE` (4096), `_SC_NPROCESSORS_CONF` and `_SC_NPROCESSORS_ONLN` (the CPUs the kernel runs, all online), and `_SC_PHYS_PAGES` (the pages of RAM the kernel manages); for any other name it returns -1 with `errno` `EINVAL`.
 `getpagesize` returns 4096.
 `gethostname` writes `localhost` and a NUL into <name>; it fails with `ENAMETOOLONG` if <size> is 9 or less.
-`getpid` returns the low 32 bits of the process's koid, which croi never reuses (1 if the kernel cannot say).
-`getentropy` fills <buffer> with <length> bytes, at most 256, from croi's random number generator; more, or a negative <length>, fails with `EINVAL`, and a <buffer> the process can't write with `EFAULT`.
+`getpid` returns 1 in every process: the kernel gives a program no number of its own.
+`getentropy` fills <buffer> with <length> bytes, at most 256, from the kernel's random number generator (ath-random(2)); more, or a negative <length>, fails with `EINVAL`.
+A <buffer> the process can't write is a fault, which ends it.
 `arc4random_buf` fills it from the same generator, any length, and can't fail; Embedded Swift's hasher seeds itself from it.
 
 ## Relative to a directory, and limits
@@ -143,6 +147,7 @@ A null path is `EINVAL`.
 
 There are no permissions, owners, links or times beyond the modification time.
 A file unlinked or replaced while it is open stops working, where Linux keeps it until the last close.
-There is no `dup`, `dup2`, `pipe`, `fcntl`, `ioctl`, `fork`, `exec`, `sleep`, `usleep`, `getuid` or `readv`.
+There is no `dup`, `dup2`, `fcntl`, `ioctl`, `fork`, `exec`, `sleep`, `usleep`, `getuid` or `readv`.
+A program is started with `posix_spawn` (spawn(2)), only by one whose manifest says `programs`; in any other it is `EPERM`.
 
-A program built without fdio finds its file calls defined weakly to fail: a path gives `ENOENT`, a descriptor `EBADF`, `getcwd` gives `/`, and only `write` to descriptors 1 and 2 works.
+A program built without fdio finds its file calls defined weakly to fail: a path gives `ENOENT`, a descriptor `EBADF`, `getcwd` gives the directory the program was started in, and only `write` to descriptors 1 and 2 works.

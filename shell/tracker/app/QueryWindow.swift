@@ -13,14 +13,14 @@
 
 import Fs
 import Kit
-import Synchronization
+import Sys
 import Tracker
 import UICore
 
-@MainActor public final class QueryWindow: App {
+public final class QueryWindow: App {
   public let path: String
   public let volume: Volume
-  public weak var host: TrackerHost?
+  public var host: TrackerHost?
   /// The query bar's text, and the text running.
   public var text: String
   public private(set) var running: String
@@ -28,9 +28,9 @@ import UICore
   public var state: FolderState
   /// Which run's changes are wanted (the host's are tagged with it).
   public private(set) var generation: UInt64 = 1
-  let inbox = Mutex<[(UInt64, [FsIPC.QueryChange])]>([])
+  let inbox = Locked<[(UInt64, [FsIPC.QueryChange])]>([])
   /// A run that couldn't start (its text doesn't parse).
-  let failure = Mutex<(UInt64, TrackerError)?>(nil)
+  let failure = Locked<(UInt64, TrackerError)?>(nil)
   /// When the run began, and how long its first matches took (ns).
   var began: Int64 = 0
   public private(set) var elapsed: Int64?
@@ -138,7 +138,7 @@ import UICore
       },
       ActionHandler(Action("window.close", label: "Close", key: ctrl("w"))) { [self] _ in host?.close(self) },
       ActionHandler(Action("tracker.quit", label: "Quit Tracker", key: ctrl("q"))) { [self] _ in host?.quit() },
-      routeAction(volume, { [weak self] in self?.host }) { [weak self] m in self?.message = m },
+      routeAction(volume, { [self] in self.host }) { [self] m in self.message = m },
     ]
   }
 
@@ -182,7 +182,7 @@ import UICore
       HStack(class: "query", width: .percent(1)) {
         Text("Query", class: "query.label")
         Spacer(c(0.6))
-        TextField("Query", text: Binding(self, \.text)) { [self] _ in run() }.id("query")
+        TextField("Query", text: Binding(get: { [self] in self.text }, set: { [self] in self.text = $0 })) { [self] _ in run() }.id("query")
       }
       QueryContent(window: self)
       HStack(class: "status", width: .percent(1)) {
@@ -210,7 +210,7 @@ import UICore
 struct QueryContent: View {
   let window: QueryWindow
 
-  @MainActor func build(_ c: inout BuildContext, id: String) {
+  func build(_ c: inout BuildContext, id: String) {
     let w = window
     let input = c.ui.frameInput
     if c.ui.focus == 0 {

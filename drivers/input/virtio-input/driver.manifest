@@ -4,3 +4,4 @@ driver virtio-input
 describe Keyboard, mouse or tablet for virtual machines
 class input
 match pci 1af4:1052
+match pci 1af4:1012

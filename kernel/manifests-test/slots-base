@@ -1,0 +1,9 @@
+# The installed system's done-test: it only says the system is up; the updates are run over the cpu link.
+service base-test
+program rc
+arg /bootfs/etc/rc/say athanor-slots-up
+until
+programs
+launcher
+mount /bootfs bootfs
+mount /bin bootfs/bin

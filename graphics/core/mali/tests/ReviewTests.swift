@@ -28,6 +28,9 @@ private final class FailingTransport: MaliTransport {
   func bind(vm: UInt32, buffer: any MaliBuffer, address: UInt64, gpuCacheable: Bool) throws(GPUError) {
     try t.bind(vm: vm, buffer: buffer, address: address, gpuCacheable: gpuCacheable)
   }
+  func bindReadOnly(vm: UInt32, buffer: any MaliBuffer, size: Int, address: UInt64) throws(GPUError) {
+    try t.bindReadOnly(vm: vm, buffer: buffer, size: size, address: address)
+  }
   func unbind(vm: UInt32, address: UInt64, size: Int) { t.unbind(vm: vm, address: address, size: size) }
   func createGroup(vm: UInt32, ringSizes: [UInt32], priority: UInt32) throws(GPUError) -> UInt32 {
     try t.createGroup(vm: vm, ringSizes: ringSizes, priority: priority)
@@ -192,7 +195,7 @@ private func copying(_ from: GPUMemory, _ to: GPUMemory) -> GPUCommandList {
     t.failCreate = true
     #expect(throws: GPUError.self) { try gpu.allocate(.upload, bytes: 4096) }
     let next = try gpu.allocate(.upload, bytes: 4096)
-    #expect(next.address == first.address + 4096, "the failed allocation's range is lost")
+    #expect(next.address == first.address + 4096 + 2 * UInt64(MaliDevice.tailBytes), "the failed allocation's range is lost")
   }
 
   /// gpucore(2): a frame loop makes no buffer. A sampler written again as it was is no change to the heap.

@@ -3,7 +3,7 @@
 // Conveniences for fs clients: paths, files made and opened, whole reads
 // and writes, and typed attribute values.
 //
-//     var data = FsIPC.DirectoryClient(channel: try namespace.connect("/data"))
+//     var data = try FsIPC.DirectoryClient(connect: try namespace.connect("/data"))
 //     var song = try data.makeFile("song.flac")
 //     try song.write(bytes)
 //     try song.setAttribute(.int64("Audio:Year", 1993))
@@ -11,34 +11,45 @@
 import IPC
 import Node
 
+extension IPCClient where Self: ~Copyable {
+  /// A client of the node `capability` names.
+  static func connected(to capability: consuming Handle) throws(NodeIPC.NodeClient.Failure) -> Self {
+    do throws(Status) { return try Self(connect: capability) } catch { throw .transport(error) }
+  }
+}
+
 extension FsIPC.DirectoryClient {
   public typealias NodeFailure = NodeIPC.NodeClient.Failure
 
-  /// A channel to the node at `path` below this directory.
+  /// A capability for the node at `path` below this directory.
   public mutating func walk(to path: String) throws(NodeFailure) -> Handle {
-    try node { (c: inout NodeIPC.NodeClient) throws(NodeFailure) in try c.open(path).takeChannel() }
+    try node { (c: inout NodeIPC.NodeClient) throws(NodeFailure) in
+      try c.run(NodeIPC.NodeClient.walks(path), open: true).takeNode()
+    }
   }
 
   public mutating func directory(_ path: String) throws(NodeFailure) -> FsIPC.DirectoryClient {
-    FsIPC.DirectoryClient(channel: try walk(to: path))
+    try .connected(to: try walk(to: path))
   }
 
   public mutating func file(_ path: String) throws(NodeFailure) -> FsIPC.FileClient {
-    FsIPC.FileClient(channel: try walk(to: path))
+    try .connected(to: try walk(to: path))
   }
 
   /// A new, empty file `name` here.
   public mutating func makeFile(_ name: String) throws(NodeFailure) -> FsIPC.FileClient {
-    FsIPC.FileClient(channel: try make(name, .file))
+    try .connected(to: try make(name, .file))
   }
 
   /// A new, empty directory `name` here.
   public mutating func makeDirectory(_ name: String) throws(NodeFailure) -> FsIPC.DirectoryClient {
-    FsIPC.DirectoryClient(channel: try make(name, .directory))
+    try .connected(to: try make(name, .directory))
   }
 
   mutating func make(_ name: String, _ kind: NodeIPC.NodeKind) throws(NodeFailure) -> Handle {
-    try node { (c: inout NodeIPC.NodeClient) throws(NodeFailure) in try c.create(name, kind: kind).takeChannel() }
+    try node { (c: inout NodeIPC.NodeClient) throws(NodeFailure) in
+      try c.run([.create(name: name, kind: kind)], open: true).takeNode()
+    }
   }
 
   /// Every entry, with the attributes named.
@@ -55,6 +66,9 @@ extension FsIPC.DirectoryClient {
 }
 
 extension FsIPC.FileClient {
+  /// The channel, for another protocol (a file's speaks Node too).
+  public consuming func takeChannel() -> Handle { connection.takeChannel() }
+
   public typealias NodeFailure = NodeIPC.NodeClient.Failure
 
   /// The whole file.

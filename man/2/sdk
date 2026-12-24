@@ -1,6 +1,6 @@
 page sdk 2
 summary the SDK's core, VX: one loop for a program's timers, windows and plumbed messages
-names sdk VX Snarf Drag Loop LoopRemote LoopError Loop.ImageAlpha Event Events WindowID WindowError TimerID Configure CPUSurface Key KeyUsage Modifiers Pointer PointerButton Wheel Deadline ListenID RouteError processNamespace processArguments minimal
+names sdk VX Snarf Drag Loop LoopRemote LoopError Loop.ImageAlpha Event WindowID WindowError TimerID Configure CPUSurface Key KeyUsage Modifiers Pointer PointerButton Wheel Deadline ListenID RouteError processNamespace processArguments minimal
 src sdk/native/Snarf.swift sdk/native/Loop.swift sdk/native/Window.swift sdk/native/Route.swift sdk/native/Theme.swift sdk/native/Process.swift
 src sdk/native/Clock.swift
 src sdk/core/Event.swift sdk/core/Input.swift sdk/core/KeyUsage.swift sdk/core/Surface.swift sdk/core/Time.swift sdk/core/Routes.swift
@@ -109,14 +109,16 @@ Timers and frames are the port wait's deadline, so a loop with nothing due waits
 
 `openWindow` opens a window of Radharc's (radharc(4)) at `/svc/windows/compositor`, which a manifest reaches with `use windows`; its first `.configure` comes as an event, with its size in points and in pixels, its scale (120 is 1×), whether it has focus, and the `configSeq` to present for.
 The size asked for is in points, and a point is as many pixels as the scale of the output the window opens on makes of it (150% on a 1920 by 1080 screen unless set otherwise: 120 is 100%, 180 is 150%); a window asks Radharc to tell it the scale (`acceptScaling`, radharc-window(5)) when it opens, and a Radharc that cannot leaves it at 120 with its pixels as its points.
+The scale comes as an event of its own, so a window can hear its first `.configure` at 120 and at once the same `configSeq` again at its scale: draw for the last one heard. A popup is at its owner's scale from the first.
 A popup's and a view's areas, the clock's area and an embedding's are in the window's points, and the SDK gives Radharc their pixels at its scale; `placeWindow`, where the window is on the screen, is in screen pixels.
 `requestFrame` asks for one `.frame`: Radharc's answer to the present in flight, or, with none in flight, the loop's own at once (`estimated`), aimed at the next vblank it can still make.
 A present takes in what Radharc has sent already, an answer to the last one included, so Radharc's answer to a present is the frame asked for before it; one asked for after may find the answer taken and get the loop's own.
 A frame's `target` is when the next present should reach the screen, `presentedAt` when the last did, and `refresh` the period.
 `cpuSurface` gives one of the window's two buffers at its configured size (nil while both are being read), 0x00RRGGBB in sRGB, with `age`, the presents since it was last shown, for a partial redraw; `present` shows it at the next vblank, and refuses one drawn for another configure (`staleConfig`), which is never stretched, and one beyond Radharc's credit for the window (one present not yet answered, unless it asked for more), which leaves the window as it was, the answer to its last present still to come.
 
-A program that draws its pixels elsewhere (a GPU: Loinnir's window, a Vulkan swapchain) gives the window images of its own instead: `addImage` gives the window an image of `width` by `height` pixels (0x00RRGGBB words, sRGB, `stride` pixels a row) in a VMO the program made, and returns its number; the SDK keeps a reference of its own to the VMO and never reads or writes the pixels, and `alpha` says how Radharc reads their top byte (`.opaque` unless the image says otherwise).
-`addImage`'s `acquire` is a counter the program's GPU raises as its timeline (gpucore(2)'s `timelineHandle`), which the window takes as the image's acquire counter; without it the SDK keeps one of its own.
+A program that draws its pixels elsewhere (a GPU: Loinnir's window, a Vulkan swapchain) gives the window images of its own instead: `addImage` gives the window an image of `width` by `height` pixels (0x00RRGGBB words, sRGB, `stride` pixels a row) in a Memory the program made (sys-memory(2)), which must be neither resizable nor paged and hold the whole image, and returns its number; Radharc is given a handle that maps it for reading, and that may write it too only where no mapping caches the memory, a GPU's frame (radharc(4) says why); the SDK keeps a capability of its own to it and never reads or writes the pixels, and `alpha` says how Radharc reads their top byte (`.opaque` unless the image says otherwise).
+`addImage`'s `acquire` is a counter the program's GPU raises as its timeline (gpucore(2)'s `timelineHandle`), which the window takes as the image's acquire counter; without it the SDK keeps one of its own, a page of memory and a Signal.
+Radharc takes no GPU's timeline here: an `addImage` that names one, or a `presentImage` with a `drawnAt`, fails with `unsupported`, so a program waits for its GPU before it presents.
 `presentImage` shows it at the first vblank at which it is drawn: at once for an image with the SDK's counter (the program has waited for the GPU), and once the timeline reaches `drawnAt` for one given the GPU's (which must name it; the program does not wait), with the same rules as `present`: `staleConfig` for another configure, and `noCredit` where Radharc has not yet answered the window's last present; `canPresent` says whether it would be taken now.
 `setPresentMode` makes the window's presents `.fifo`, as it starts, or `.mailbox` (radharc(4)): a present of a mailbox window doesn't wait for the last one's answer, and a present drawn replaces the one Radharc hasn't shown yet, whose image is free when the present returns; `canPresent` is then always true, and Radharc shows the newest drawn at each vblank. A restarted Radharc is told it again.
 `imageIsFree` says whether Radharc reads the image no more, which is true until it is first presented and again once a later present has been shown or has replaced it, and `removeImage` takes it back from the window.
@@ -126,12 +128,12 @@ The close box is `.close`, and the program decides; so is a popup's owner closin
 A window that placed itself hears `.moved`.
 `listID` is the window's id in Radharc's window list (radharc-windows(5)), whose verbs take it; nil while Radharc is gone, and new once it is back.
 `openView` opens a view: a window shown only where another window embeds it, its input the pointer over it there (keys stay with the focused window).
-`viewToken` gives its token, once, to pass to the program whose window will show it; that one's `embed` shows it at an area of its content, as its embedding `id`, configuring the view for the area's size, and takes the token whole, since a token can't be duplicated; `placeEmbedding` moves or sizes it after, and `unembed` stops showing it.
+`viewToken` gives its token (nil for a window that isn't a view), to pass to the program whose window will show it, which learns nothing of the view's input from it; that one's `embed` shows it at an area of its content, as its embedding `id`, configuring the view for the area's size, and takes the token whole; `placeEmbedding` moves or sizes it after, and `unembed` stops showing it.
 The host hears `.viewGone` with the embedding's id when the view closes.
 A view is not opened again when Radharc restarts: it closes, as a popup does.
 
 If Radharc ends, the program carries on: its presents are kept, its frames come from the loop's estimate, and every 20 ms the loop tries the compositor again.
-Once the launcher has restarted it, each window is opened again with its title, its place and its role, its images added and its last present shown, and the program hears one `.configure`; a popup is closed instead.
+Once the launcher has restarted it, each window is opened again with its title, its place and its role, its images added and its last present shown, and the program hears `.configure` as when it opened; a popup is closed instead.
 
 `route` sends a `RouteMessage` (the fields of plumber(4)'s messages) to the plumber at `/mnt/plumb`, whose rules choose its port; `refused` if none takes it.
 `listen` opens one of the plumber's ports, and what is sent there comes as `.routed` events, from then until the program ends.
@@ -170,4 +172,5 @@ radharc(4), radharc-window(5), radharc-chooser(5), tracker(4), plumber(4), uicor
 A port listened on stays open, and its thread blocked in a read, until the program ends: there is no `stopListening`.
 Secure surfaces, accessibility trees and a program's own buffers are not in the SDK yet, and neither are audio, threads with intents, or drag and drop.
 A repeat is a `.keyDown` again: an app that acts once on a press (a shortcut) ignores those with `isRepeat`.
+A program can have 31 windows open, its views and popups counted, since its loop can watch no more (ath-lease(2) and sys-signal(2) say what a wait takes).
 Every window is at 1×.

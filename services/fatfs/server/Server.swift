@@ -11,15 +11,13 @@
 // that is open or has been walked to, shared by every channel on it, so
 // that one channel's write shows in another's size.
 
-#if canImport(Fat32)
 import Fat32
-#endif
 import IPC
 import Node
 import Sys
 
 /// A directory or file of the volume, shared by the channels on it.
-final class FatNode {
+public final class FatNode {
   var entry: Entry
   let parent: FatNode?
   var gone = false
@@ -68,13 +66,13 @@ func nodeError(_ e: FatError) -> NodeIPC.NodeError {
   }
 }
 
-final class FatService: @unchecked Sendable {
+public final class FatService: @unchecked Sendable {
   var volume: Volume<NodeFatDevice>
   let dispatcher: IPCDispatcher
   let writable: Bool
   let device: String
   var nodes: [FatNode] = []
-  var root: FatNode!
+  public internal(set) var root: FatNode!
   var sessions = 0
   var writes = 0
   var failures = 0
@@ -82,7 +80,7 @@ final class FatService: @unchecked Sendable {
   let lock = Lock()
   var shown = ""
 
-  init(_ volume: consuming Volume<NodeFatDevice>, device: String, dispatcher: IPCDispatcher, writable: Bool) {
+  public init(_ volume: consuming Volume<NodeFatDevice>, device: String, dispatcher: IPCDispatcher, writable: Bool) {
     self.volume = volume
     self.dispatcher = dispatcher
     self.writable = writable
@@ -96,7 +94,7 @@ final class FatService: @unchecked Sendable {
   static func now() -> FatTime { FatTime(unixNanoseconds: Clock.realtime()) }
 
   /// The status file: the volume and what has happened to it.
-  var status: String { lock.withLock { shown } }
+  public var status: String { lock.withLock { shown } }
 
   func render() {
     let label = String(decoding: volume.label, as: UTF8.self)
@@ -132,17 +130,31 @@ final class FatService: @unchecked Sendable {
   }
 
   /// Serves `node` on `channel`.
-  func serve(_ channel: consuming Handle, at node: FatNode) throws(Status) {
+#if hasFeature(Embedded)
+  public func serve(_ channel: consuming Handle, at node: FatNode) throws(Status) {
+    try dispatcher.listen(channel) { [self] in node.gone ? nil : served(node) }
+  }
+
+  func served(_ node: FatNode) -> IPCServed {
+    dispatcher.serving(NodeIPC.NodeServer(impl: FatSession(service: self, node: node, end: FatSessionEnd(self))))
+  }
+#else
+  public func serve(_ channel: consuming Handle, at node: FatNode) throws(Status) {
     let session = FatSession(service: self, node: node, end: FatSessionEnd(self))
     try dispatcher.add(NodeIPC.NodeServer(channel: channel, impl: session))
   }
+#endif
 
   /// A channel to `node`.
   func open(_ node: FatNode) throws(NodeError) -> Handle {
     do throws(Status) {
+#if hasFeature(Embedded)
+      return try dispatcher.connect(served(node)) { [self] in node.gone ? nil : served(node) }
+#else
       let ends = try Channel.create()
       try serve(ends.b, at: node)
       return ends.a
+#endif
     } catch {
       throw .io
     }
@@ -155,7 +167,7 @@ final class FatService: @unchecked Sendable {
 
   func fail(_ e: FatError) -> NodeError {
     failures += 1
-    lastError = "\(e)"
+    lastError = e.text
     return nodeError(e)
   }
 

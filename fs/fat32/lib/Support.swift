@@ -29,6 +29,25 @@ public enum FatError: Error, Equatable, Sendable {
   case readOnly
   /// A partition too small for FAT32's 65525 clusters.
   case tooSmall
+
+  /// What went wrong, for a log line and fatfs(4)'s `status`.
+  public var text: String {
+    switch self {
+    case .io: "i/o error"
+    case .notFat32: "not a FAT32 volume"
+    case .corrupt: "corrupt"
+    case .notFound: "not found"
+    case .exists: "exists"
+    case .notDirectory: "not a directory"
+    case .isDirectory: "is a directory"
+    case .notEmpty: "directory not empty"
+    case .badName: "bad name"
+    case .noSpace: "no space"
+    case .tooBig: "too big"
+    case .readOnly: "read-only"
+    case .tooSmall: "too small"
+    }
+  }
 }
 
 /// The bytes a volume lives on: a partition, from byte 0. Reads and writes

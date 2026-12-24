@@ -14,7 +14,7 @@ in a new file, and a line in the index below.
 ## Index
 
 - [D1. Languages: Embedded Swift first, C23 where necessary](D001-languages-swift-first-c23.md) — 2026-10-15, decided
-- [D2. The kernel: lift croi, then slim it](D002-kernel-lift-croi-slim.md) — 2026-10-15, decided
+- [D2. The kernel: lift croi, then slim it](D002-kernel-lift-croi-slim.md) — 2026-10-15, superseded by D228
 - [D3. The control plane: todhchai's Node protocol locally, 9P2000.L only at the network edge](D003-control-plane-node-protocol.md) — 2026-10-15, decided
 - [D4. Third-party code: first-party on the device, heavy tools only on the host](D004-third-party-code-on-device.md) — 2026-10-15, decided
 - [D5. First hardware: Radxa Dragon Q8B](D005-first-hardware-radxa-q8b.md) — 2026-10-15, decided
@@ -237,3 +237,5 @@ in a new file, and a line in the index below.
 - [D224. Return never presses a button, the action comes first and the way out last, and a setting is tried before it is kept](D224-return-answers-nothing.md) — 2026-12-23, decided; built
 - [D225. Restart and Shut down close the windows first, one at a time, and Deskbar does it](D225-restart-closes-the-windows.md) — 2026-12-23, decided; built
 - [D226. A question waits until the user goes to it: Super-Space is Radharc's](D226-a-question-waits.md) — 2026-12-23, decided; built
+- [D227. The system call ceiling counts Athanor's calls: 38, and it only goes down](D227-the-call-ceiling-counts-athanors-calls.md) — 2026-12-23, decided by the owner, amends D2
+- [D228. The kernel is Athanor, and Croi goes](D228-the-kernel-is-athanor.md) — 2026-12-23, decided by the owner, supersedes D2

@@ -32,6 +32,18 @@ by how far along the work feels.
 These are levels, not tiers. Tier 0 and tier 1 are the toolchain's
 (D47); the `tier1` column says where tier 1's programs run.
 
+## While Athanor replaces Croi
+
+On the branch that replaces the kernel, a row says what has run on Athanor
+and where. One that hasn't starts its notes with `untested on Athanor`: it
+is `planned` where Athanor has no code for it and `development` where the
+driver is in the tree, and what Croi showed on it follows `under Croi:`. A
+board's boots there are judged by hand from the serial console, so they are
+named in the components' `evidence` and not in `runs.tsv`; the platform's
+`last_pass` stays the last run that `vx remote test` recorded. Athanor drives
+no IOMMU yet, so there no device's DMA is confined, whether `trust.tsv` lists
+its driver or not.
+
 ## The columns
 
 | Column | Holds |

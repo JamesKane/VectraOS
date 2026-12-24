@@ -121,10 +121,10 @@ public enum Format {
       u += 1
     }
     if v < 10 {
-      let tenths = Int((v * 10).rounded())
+      let tenths = Int(roundedHalfUp(v * 10))
       if tenths < 100 { return "\(tenths / 10).\(tenths % 10) \(units[u])" }
     }
-    let whole = Int(v.rounded())
+    let whole = Int(roundedHalfUp(v))
     // 1023.6 KiB is 1.0 MiB, not 1024 KiB.
     if whole >= 1024 && u < units.count - 1 { return "1.0 \(units[u + 1])" }
     return "\(whole) \(units[u])"
@@ -132,7 +132,8 @@ public enum Format {
 
   /// The day, in UTC, as ISO 8601 writes it ("2026-10-10").
   public static func date(_ ns: Int64) -> String {
-    let days = Int64((Double(ns) / 86_400e9).rounded(.down))
+    let day: Int64 = 86_400_000_000_000
+    let days = ns >= 0 ? ns / day : -((-ns + day - 1) / day)
     let (y, m, d) = civil(days)
     func two(_ v: Int64) -> String { v < 10 ? "0\(v)" : "\(v)" }
     return "\(y)-\(two(m))-\(two(d))"
@@ -155,7 +156,7 @@ public enum Format {
   /// A number with at most three decimals, trailing zeros dropped.
   public static func decimal(_ v: Double) -> String {
     guard v.isFinite else { return v.isNaN ? "nan" : v < 0 ? "-inf" : "inf" }
-    let thousandths = Int64((abs(v) * 1000).rounded())
+    let thousandths = Int64(roundedHalfUp(abs(v) * 1000))
     var s = (v < 0 && thousandths != 0 ? "-" : "") + String(thousandths / 1000)
     var frac = thousandths % 1000
     if frac != 0 {
@@ -173,3 +174,7 @@ public enum Format {
     return la != lb ? la < lb : a < b
   }
 }
+
+/// `v` to the nearest whole number, halves away from zero, without libm.
+public func roundedHalfUp(_ v: Double) -> Double { v >= 0 ? Double(Int64(v + 0.5)) : -Double(Int64(-v + 0.5)) }
+public func roundedHalfUp(_ v: Float) -> Float { v >= 0 ? Float(Int64(v + 0.5)) : -Float(Int64(-v + 0.5)) }

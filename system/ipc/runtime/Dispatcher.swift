@@ -1,435 +1,355 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-/// A generated server: what a dispatcher drives.
-public protocol IPCServing: ~Copyable {
-  var connection: IPCServerConnection { get set }
-  /// Serves one message already read from its channel.
-  mutating func handle(_ message: IPCMessage) throws(IPCError<Never>)
-}
+// One thread serving many things: servers, endpoints (calls), signals, timers and wakes from other threads, over one Wait_Set. An
+// endpoint's READABLE event is a hint: the dispatcher takes calls with polls (`ipc_recv`, deadline 1) until `wouldBlock`. Handlers run on
+// the dispatcher's thread. Its calls may come from any thread. Don't block in `ipc_recv` on an endpoint a dispatcher watches: the receiver
+// takes the call and the set hears nothing.
+//
+// A Wait_Set watches 63 things, so a program that serves many connections doesn't give each an endpoint: `connect` makes them badges on
+// one endpoint of the dispatcher's own.
 
-/// The replies and events the servers send while the dispatcher serves
-/// them, written together in one array (channel_write, D41). Only the
-/// dispatcher's thread touches it.
-final class IPCOutbox {
-  /// The entry being served, whose messages these are.
-  var key: UInt64 = 0
-  var keys: [UInt64] = []
-  var items: [Channel.Outgoing] = []
+import Sys
 
-  func append(_ message: IPCMessage, to channel: UInt32) {
-    keys.append(key)
-    items.append(Channel.Outgoing(channel: channel, bytes: message.bytes, handles: message.handles))
-  }
-
-  /// Drops entry `key`'s messages and those for `channel` sent for no
-  /// entry (from a watch's handler), closing their handles: before its
-  /// channel closes, whose number may be reused.
-  func discard(_ key: UInt64, channel: UInt32?) {
-    var i = 0
-    while i < keys.count {
-      if keys[i] == key || (keys[i] == 0 && items[i].channel == channel) {
-        for h in items[i].handles { Sys.close(raw: h) }
-        keys.remove(at: i)
-        items.remove(at: i)
-      } else {
-        i += 1
-      }
-    }
-  }
-
-  /// Writes them all; the keys of the entries whose writes failed.
-  func flush() -> [UInt64] {
-    guard !items.isEmpty else { return [] }
-    var failed: [UInt64] = []
-    if (try? Channel.write(&items)) == nil {
-      failed = keys  // nothing went (the call refused the array)
-    } else {
-      for i in items.indices where items[i].status != .ok { failed.append(keys[i]) }
-    }
-    keys.removeAll(keepingCapacity: true)
-    items.removeAll(keepingCapacity: true)
-    return failed
-  }
-}
-
-/// Serves many channels from one thread. Each channel is bound to the
-/// dispatcher's port once, PERSISTENT (object_bind): a packet comes when it
-/// becomes readable or its peer closes, so the dispatcher reads it until it
-/// would block. A wakeup takes up to CROI_PORT_MAX_PACKETS packets, reads
-/// one message from every ready channel in one channel_read array, has
-/// their servers handle them, and writes every reply and event in one
-/// channel_write array, round after round until no channel has more. Another
-/// thread may ask it to do something for a server (`wake`, such as sending
-/// queued events), so each server is only ever touched by the dispatcher's
-/// thread. A channel whose reader has stopped taking what it is sent is
-/// closed (`backlogLimit`). It can watch other objects too (`watch`: a
-/// ring's counter), on the same thread.
-///
-/// `add`, `watch`, `unwatch`, `wake` and `stop` may be called from any thread.
 public final class IPCDispatcher: @unchecked Sendable {
   final class Entry: @unchecked Sendable {
-    /// The channel or watched object, which the entry's closures own.
-    let object: UInt32
-    let signals: UInt32
-    /// A server's: serves one message read from its channel.
-    let handle: ((IPCMessage) throws(IPCError<Never>) -> Void)?
-    /// A watch's: given the signals observed; false when it is done.
-    let observe: ((UInt32) -> Bool)?
-    let wake: () throws(IPCError<Never>) -> Void
-    /// A wake packet is queued for it and not yet taken (under the
-    /// entries' lock): another `wake` meanwhile queues nothing.
+    let id: UInt64
+    let object: UInt64                              // a handle number the caller keeps open for the watch's life
+    let call: ((consuming Received, inout Message) -> Void)?
+    let signal: ((UInt64) -> Bool)?                 // given the bits taken; false ends the watch
+    let mask: UInt64                                // the signal's bits it takes
+    let wake: (() -> Void)?
+    /// A server (no object of its own: its connections' endpoint has the entry that watches), or the connections of an endpoint.
+    var served: IPCServed?
+    var connections: IPCConnections?
+    var owned: Owned?
     var woken = false
-    /// A server's: what has been written to its channel since the kernel
-    /// was last asked how much of it is unread (the dispatcher's thread).
-    var written = 0
-
-    init(server object: UInt32, handle: @escaping (IPCMessage) throws(IPCError<Never>) -> Void,
-         wake: @escaping () throws(IPCError<Never>) -> Void) {
-      self.object = object
-      signals = Signals.readable | Signals.peerClosed
-      self.handle = handle
-      observe = nil
-      self.wake = wake
-    }
-
-    init(watch object: UInt32, signals: UInt32, observe: @escaping (UInt32) -> Bool) {
-      self.object = object
-      self.signals = signals
-      handle = nil
-      self.observe = observe
-      wake = {}
+    init(id: UInt64, object: UInt64 = 0, call: ((consuming Received, inout Message) -> Void)? = nil, signal: ((UInt64) -> Bool)? = nil,
+         mask: UInt64 = ~0, wake: (() -> Void)? = nil) {
+      self.id = id; self.object = object; self.call = call; self.signal = signal; self.mask = mask; self.wake = wake
     }
   }
-
-  /// A watched object, owned by its entry.
+  /// A handle an entry keeps open.
   final class Owned {
     let handle: Handle
     init(_ handle: consuming Handle) { self.handle = handle }
   }
-
-  /// A server, kept where the entry's closures can reach it.
-  final class Box<S: IPCServing & ~Copyable> {
-    var server: S
-    init(_ server: consuming S) { self.server = server }
-  }
-
-  /// Entries by id, in an array sorted by id: ids only grow, so a new one
-  /// goes at the end. (No hashed collections in tier 0: Embedded Swift's
-  /// need libm and a random seed.)
-  struct Entries {
-    var ids: [UInt64] = []
-    var all: [Entry] = []
-    var lastID: UInt64 = 0
-
-    var count: Int { ids.count }
+  struct Timer { var id: UInt64; var at: UInt64; var run: () -> Void }
+  struct State {
+    /// By id, which only grows: a new one goes at the end.
+    var entries: [Entry] = []
 
     func index(_ id: UInt64) -> Int? {
-      var low = 0, high = ids.count
+      var low = 0, high = entries.count
       while low < high {
         let mid = (low + high) / 2
-        if ids[mid] < id { low = mid + 1 } else { high = mid }
+        if entries[mid].id < id { low = mid + 1 } else { high = mid }
       }
-      return low < ids.count && ids[low] == id ? low : nil
+      return low < entries.count && entries[low].id == id ? low : nil
     }
-
-    subscript(id: UInt64) -> Entry? { index(id).map { all[$0] } }
-
-    mutating func append(_ id: UInt64, _ entry: Entry) {
-      ids.append(id)
-      all.append(entry)
-    }
-
-    mutating func remove(_ id: UInt64) -> Entry? {
-      guard let i = index(id) else { return nil }
-      ids.remove(at: i)
-      return all.remove(at: i)
-    }
-  }
-
-  /// What `stop` and `unwatch` ask when the port had no room for their packet:
-  /// `run` looks at it each time it wakes (the port holds packets then).
-  struct Requests {
-    var stop = false
+    func entry(_ id: UInt64) -> Entry? { index(id).map { entries[$0] } }
+    var timers: [Timer] = []
+    var wakes: [UInt64] = []
     var removals: [UInt64] = []
+    var last: UInt64 = 0
+    var stopping = false
   }
 
-  /// How many messages a wakeup serves from one channel before it goes back
-  /// to the port: a channel that never runs dry doesn't keep the others,
-  /// `stop` or `unwatch` waiting.
-  static var roundsPerWakeup: Int { 8 }
+  let set: Handle
+  let doorbell: Handle
+  let state = Locked(State())
+  /// The connections made on an endpoint of its own (`connect`).
+  var shared: IPCConnections?
+  let sharedLock = Lock()
+  /// The serving ends `pair` gave, not served yet.
+  let pairs = Locked<[(end: RawHandle, grant: IPCGrant)]>([])
+  static var doorbellCookie: UInt64 { 0 }
 
-  /// A channel whose reader has this many messages unread is closed: it has
-  /// stopped reading, and the kernel ends a process that writes to a channel
-  /// past `kernelLimit` unread.
-  static var backlogLimit: Int { 1024 }
-  static var kernelLimit: Int { 3500 }
-  /// The kernel is asked once in this many writes to a channel.
-  static var writesPerCount: Int { 512 }
+  public init() throws(Status) {
+    set = try WaitSet.create()
+    doorbell = try Signal.create()
+    try WaitSet.watch(set, doorbell, mask: 1, cookie: Self.doorbellCookie)
+  }
 
-  let port: Handle
-  let entries = Locked(Entries())
-  let requests = Locked(Requests())
-  let outbox = IPCOutbox()
-  /// Channels that had more to serve when a wakeup ended (the dispatcher's
-  /// thread only): served first by the next, which doesn't wait for them.
-  var carried: [UInt64] = []
+  func ring() { try? Signal.raise(doorbell, 1) }
 
-  public init() throws(Status) { port = try Port.create() }
+  /// Adds an entry, and watches its object.
+  func insert(_ make: (UInt64) -> Entry) throws(Status) -> UInt64 {
+    let entry = state.withLock { s -> Entry in
+      s.last += 1
+      let e = make(s.last)
+      s.entries.append(e)
+      return e
+    }
+    guard entry.object != 0 else { return entry.id }
+    let h = Handle(raw: entry.object)
+    var failure: Status?
+    do throws(Status) { try WaitSet.watch(set, h, mask: entry.call != nil ? 1 : entry.mask, cookie: entry.id) } catch { failure = error }
+    _ = h.release()
+    if let failure { state.withLock { s in if let i = s.index(entry.id) { s.entries.remove(at: i) } }; throw failure }
+    return entry.id
+  }
 
-  /// How many channels it serves and objects it watches.
-  public var count: Int { entries.withLock { $0.count } }
+  // MARK: servers
 
-  /// Serves `server`'s channel until its client closes it. `wake` runs on
-  /// the dispatcher's thread for each `wake(id)`, with the server. Returns
-  /// the server's id.
+  /// Serves `server`, made with a channel (`init(channel:impl:)`), until its client is gone: the capability's copies and the sessions made
+  /// through them have closed. It serves one session at a time. `wake` runs on the dispatcher's thread for each `wake(id)`, with the server.
+  /// Returns the server's id.
   @discardableResult
   public func add<S: IPCServing & ~Copyable>(
     _ server: consuming S, wake: @escaping (inout S) throws(IPCError<Never>) -> Void = { _ in }
   ) throws(Status) -> UInt64 {
-    server.connection.outbox = outbox
-    let box = Box(server)
-    let entry = Entry(
-      server: box.server.connection.channel.raw,
-      handle: { (message: IPCMessage) throws(IPCError<Never>) in try box.server.handle(message) },
-      wake: { () throws(IPCError<Never>) in try wake(&box.server) })
-    return try insert(entry)
+    var server = server
+    guard let endpoint = server.connection.endpoint.take() else { throw .invalid }
+    let served = serving(server, wake: wake)
+    if let grant = reserved(endpoint) {
+      settle(grant, endpoint) { grant.ready = served }
+      return served.id
+    }
+    do throws(Status) { _ = try listen(endpoint, IPCGrant(ready: served, more: nil)) } catch { drop(served); throw error }
+    return served.id
   }
 
-  /// Calls `handler` on the dispatcher's thread with the signals observed
-  /// each time one of `signals` rises on `object` (a PERSISTENT binding:
-  /// one that stays asserted calls it no more, so the handler clears what
-  /// it was told of, as a reader drains a channel), until it returns false
-  /// or `unwatch`. The dispatcher owns `object` meanwhile. Returns the
-  /// watch's id.
+  /// `server`, made without a channel, as a connection's (`connect`, `listen`).
+  public func serving<S: IPCServing & ~Copyable>(
+    _ server: consuming S, wake: @escaping (inout S) throws(IPCError<Never>) -> Void = { _ in }
+  ) -> IPCServed {
+    let served = IPCServed(server, wake: wake)
+    served.id = state.withLock { s -> UInt64 in
+      s.last += 1
+      let e = Entry(id: s.last)
+      e.served = served
+      s.entries.append(e)
+      return s.last
+    }
+    return served
+  }
+
+  /// A connection on the dispatcher's own endpoint: the capability to give a client. Its first session has `served`; each one after it a
+  /// server `more` makes, or with none, `served` once it is free.
+  public func connect(_ served: IPCServed, more: (() -> IPCServed?)? = nil) throws(Status) -> Handle {
+    do throws(Status) { return try connect(IPCGrant(ready: served, more: more)) } catch { drop(served); throw error }
+  }
+
+  func connect(_ grant: IPCGrant) throws(Status) -> Handle {
+    sharedLock.lock(); defer { sharedLock.unlock() }
+    if let shared { return try shared.connect(grant) }
+    let endpoint = try Endpoint.create()
+    let made = connections(endpoint, own: nil) {}
+    _ = try watch(made)
+    shared = made
+    return try made.connect(grant)
+  }
+
+  /// A connection's two ends, as `Channel.create`'s, on the dispatcher's own endpoint: `b` may only be served by this dispatcher (`add`,
+  /// `listen`). Who attaches to `a` before that waits for it. Dropped, `b` refuses who attaches from then on; `refuse` tells those who wait
+  /// too.
+  public func pair() throws(Status) -> Channel.Ends {
+    let grant = IPCGrant(ready: nil, more: nil)
+    let a = try connect(grant)
+    let b = try a.duplicate(Rights.call)
+    grant.unserved = b.raw
+    pairs.withLock { all in
+      all.removeAll { !Handle.isOpen(raw: $0.end) }
+      all.append((b.raw, grant))
+    }
+    return Channel.Ends(a: a, b: b)
+  }
+
+  /// Closes a `pair`'s serving end: nothing will serve it.
+  public func refuse(_ end: consuming Handle) {
+    if let grant = reserved(end) { settle(grant, end) {} }
+  }
+
+  /// A pair's connection is served or refused on the dispatcher's thread, where its attaches come. The end stays open until then: closed, it
+  /// would refuse them.
+  func settle(_ grant: IPCGrant, _ end: consuming Handle, _ make: @escaping () -> Void) {
+    let kept = Owned(end)
+    after(1) { [self] in
+      make()
+      shared?.settled(grant)
+      _ = kept
+    }
+  }
+
+  /// The connection a `pair`'s serving end stands for.
+  func reserved(_ end: borrowing Handle) -> IPCGrant? {
+    let raw = end.raw
+    return pairs.withLock { all in
+      guard let i = all.firstIndex(where: { $0.end == raw }) else { return nil }
+      return all.remove(at: i).grant
+    }
+  }
+
+  /// Serves every session attached to `endpoint` with a server `more` makes for it (nil refuses it). Returns the endpoint's id.
   @discardableResult
-  public func watch(_ object: consuming Handle, signals: UInt32, _ handler: @escaping (UInt32) -> Bool) throws(Status)
-    -> UInt64
-  {
-    let owned = Owned(object)
-    let entry = Entry(watch: owned.handle.raw, signals: signals) { (observed: UInt32) -> Bool in
-      withExtendedLifetime(owned) { handler(observed) }
+  public func listen(_ endpoint: consuming Handle, _ more: @escaping () -> IPCServed?) throws(Status) -> UInt64 {
+    if let grant = reserved(endpoint) {
+      settle(grant, endpoint) { grant.more = more }
+      return 0
     }
-    return try insert(entry)
+    return try listen(endpoint, IPCGrant(ready: nil, more: more))
   }
 
-  /// As `watch`, of an object someone else owns (`object`, a handle's number):
-  /// the dispatcher binds it and closes nothing. The caller keeps it open for as
-  /// long as the watch lasts, and `unwatch`es it before it closes it, if the
-  /// watch has not ended: a closed handle's number may be another object's.
+  func listen(_ endpoint: consuming Handle, _ grant: IPCGrant) throws(Status) -> UInt64 {
+    let id = Locked<UInt64>(0)
+    let made = connections(endpoint, own: grant) { [self] in unwatch(id.withLock { $0 }) }
+    let given = try watch(made)
+    id.withLock { $0 = given }
+    return given
+  }
+
+  func connections(_ endpoint: consuming Handle, own: IPCGrant?, finished: @escaping () -> Void) -> IPCConnections {
+    IPCConnections(endpoint: endpoint, own: own, ended: { [self] served in forget(served.id) }, finished: finished)
+  }
+
+  func watch(_ connections: IPCConnections) throws(Status) -> UInt64 {
+    try insert { id in
+      let e = Entry(id: id, object: connections.endpoint.raw, call: { got, m in connections.take(got, &m) })
+      e.connections = connections
+      return e
+    }
+  }
+
+  /// A server that never served.
+  func drop(_ served: IPCServed) { served.close(); forget(served.id) }
+  func forget(_ id: UInt64) { state.withLock { s in if let i = s.index(id) { s.entries.remove(at: i) } } }
+
+  // MARK: endpoints and signals
+
+  /// Serves calls arriving on `endpoint` (a handle the caller keeps open; it needs REPLY): `handler` gets each and must reply to it.
   @discardableResult
-  public func watch(observing object: UInt32, signals: UInt32, _ handler: @escaping (UInt32) -> Bool) throws(Status)
-    -> UInt64
-  {
-    try insert(Entry(watch: object, signals: signals, observe: handler))
+  public func add(endpoint: borrowing Handle, wake: (() -> Void)? = nil, _ handler: @escaping (consuming Received, inout Message) -> Void) throws(Status) -> UInt64 {
+    let raw = endpoint.raw
+    return try insert { Entry(id: $0, object: raw, call: handler, wake: wake) }
   }
 
-  /// Stops a watch (dropping its object) or a server (closing its
-  /// channel): the dispatcher does it on its thread, as it does a wake,
-  /// so no server is closed while it serves one.
-  public func unwatch(_ id: UInt64) {
-    do throws(Status) {
-      try Port.queue(port, Packet(key: id, payload: (Self.removal, 0, 0, 0)))
-    } catch {
-      requests.withLock { $0.removals.append(id) }  // the port is full: it wakes anyway
+  /// Calls `handler` with the bits taken each time one of the signal's bits is raised, until it returns false or `unwatch`.
+  @discardableResult
+  public func watch(signal: borrowing Handle, _ handler: @escaping (UInt64) -> Bool) throws(Status) -> UInt64 {
+    try watch(observing: signal.raw, signals: ~0, handler)
+  }
+
+  /// As `watch(signal:)` for the bits `signals`, of a Signal the dispatcher owns meanwhile.
+  @discardableResult
+  public func watch(_ signal: consuming Handle, signals: UInt64, _ handler: @escaping (UInt64) -> Bool) throws(Status) -> UInt64 {
+    let owned = Owned(signal)
+    return try insert { id in
+      let e = Entry(id: id, object: owned.handle.raw, signal: handler, mask: signals)
+      e.owned = owned
+      return e
     }
   }
 
-  /// A user packet's payload.0 that asks for its key's removal.
-  static var removal: UInt64 { 1 }
+  /// As `watch(signal:)` for the bits `signals`, of a Signal (its handle's number) the caller keeps open and `unwatch`es before it closes it.
+  @discardableResult
+  public func watch(observing signal: RawHandle, signals: UInt64, _ handler: @escaping (UInt64) -> Bool) throws(Status) -> UInt64 {
+    try insert { Entry(id: $0, object: signal, signal: handler, mask: signals) }
+  }
 
-  /// Adds an entry and binds its object, once and for good.
-  func insert(_ entry: Entry) throws(Status) -> UInt64 {
-    let id = entries.withLock { e in
-      e.lastID += 1
-      e.append(e.lastID, entry)
-      return e.lastID
+  /// How many servers, endpoints and signals it has.
+  public var count: Int { state.withLock { $0.entries.count } }
+
+  /// Drops every server, endpoint and watch: for a service that is done, once `run` has returned.
+  public func removeAll() {
+    let all = state.withLock { s -> [UInt64] in s.entries.map { $0.id } }
+    for id in all { remove(id) }
+    sharedLock.lock(); shared = nil; sharedLock.unlock()
+  }
+
+  /// Stops serving entry `id` (a server's client is told), on the dispatcher's thread.
+  public func unwatch(_ id: UInt64) { state.withLock { $0.removals.append(id) }; ring() }
+
+  /// Asks the dispatcher to run entry `id`'s wake once (however often it is asked before it runs).
+  public func wake(_ id: UInt64) {
+    let ask = state.withLock { s -> Bool in
+      guard let e = s.entry(id), !e.woken else { return false }
+      e.woken = true; s.wakes.append(id); return true
     }
-    // The entry owns the object: borrow its number, then give it back.
-    let object = Handle(raw: entry.object)
-    var failure: Status?
-    do throws(Status) {
-      try object.bind(port: port, key: id, signals: entry.signals, persistent: true)
-    } catch {
-      failure = error
-    }
-    _ = object.release()
-    if let failure {
-      _ = entries.withLock { $0.remove(id) }
-      throw failure
-    }
+    if ask { ring() }
+  }
+
+  /// Runs `body` on the dispatcher's thread at or after `at` (absolute ns).
+  @discardableResult
+  public func after(_ at: UInt64, _ body: @escaping () -> Void) -> UInt64 {
+    let id = state.withLock { s -> UInt64 in s.last += 1; s.timers.append(Timer(id: s.last, at: at, run: body)); return s.last }
+    ring()
     return id
   }
 
-  /// Asks the dispatcher to run server `id`'s wake, once however often
-  /// it is asked before the dispatcher takes it: a wake says "look
-  /// again", and a stream readied for every waiting session each time a
-  /// service settles (net's, per frame) otherwise queued packets faster
-  /// than one thread takes them, past the port's limit, which kills.
-  public func wake(_ id: UInt64) {
-    let queue = entries.withLock { e -> Bool in
-      guard let entry = e[id], !entry.woken else { return false }
-      entry.woken = true
-      return true
-    }
-    guard queue else { return }
-    do throws(Status) {
-      try Port.queue(port, Packet(key: id))
-    } catch {
-      entries.withLock { e in e[id]?.woken = false }
+  public func stop() { state.withLock { $0.stopping = true }; ring() }
+
+  func drain(_ e: Entry) {
+    guard let call = e.call else { return }
+    var m = Message()
+    while true {
+      let got: Received
+      let h = Handle(raw: e.object)
+      let r = Result.poll(h, &m)
+      _ = h.release()
+      guard let got = r else { return }
+      call(got, &m)
+      m = Message()
     }
   }
 
-  /// Makes `run` return, once it has served what it was woken for.
-  public func stop() {
-    do throws(Status) {
-      try Port.queue(port, Packet(key: 0))
-    } catch {
-      requests.withLock { $0.stop = true }  // the port is full: it wakes anyway
+  func remove(_ id: UInt64) {
+    let e = state.withLock { s -> Entry? in
+      guard let i = s.index(id) else { return nil }
+      return s.entries.remove(at: i)
     }
-  }
-
-  /// Drops every server, closing their channels: for a service that is
-  /// done, once `run` has returned.
-  public func removeAll() {
-    // Moved out, then dropped outside the lock: a server's deinit may
-    // unwatch. (A copy isn't enough: the optimizer may release the
-    // original's storage last, under the lock.)
-    var all = Entries()
-    entries.withLock { e in
-      all.lastID = e.lastID
-      swap(&all, &e)
-    }
-    withExtendedLifetime(all.all) {}
+    guard let e else { return }
+    if e.object != 0 { let h = Handle(raw: e.object); try? WaitSet.watch(set, h, mask: 0, cookie: id); _ = h.release() }
+    e.served?.close()
   }
 
   /// Serves until `stop`.
-  public func run() throws(Status) {
+  public func run() {
+    var events = Events()
     while true {
-      var packets: [Packet] = []
-      do throws(Status) {
-        // Channels left over from the last wakeup are served without waiting.
-        packets = try Port.wait(port, deadline: carried.isEmpty ? infiniteDeadline : 0,
-                                max: Int(CROI_PORT_MAX_PACKETS))
-      } catch {
-        if error != .timedOut || carried.isEmpty { throw error }
+      let next = state.withLock { s -> UInt64 in var t: UInt64 = 0; for x in s.timers where t == 0 || x.at < t { t = x.at }; return t }
+      // (A timer already due, at 1, makes the wait a poll, which says `wouldBlock`.)
+      do { try WaitSet.wait(set, into: &events, deadline: next) } catch {
+        guard error == .timedOut || error == .wouldBlock else { return }
+        events.count = 0
       }
-      var stopping = false
-      var ready = carried
-      carried = []
-      for packet in packets {
-        if packet.type == CROI_PKT_TYPE_USER {
-          if packet.key == 0 {
-            stopping = true
-          } else if packet.payload.0 == Self.removal {
-            remove(packet.key)
-          } else if let entry = entries.withLock({ e -> Entry? in
-            // Taken: a wake asked for from here on is queued again.
-            e[packet.key]?.woken = false
-            return e[packet.key]
-          }) {
-            outbox.key = packet.key
-            do throws(IPCError<Never>) { try entry.wake() } catch { remove(packet.key) }
-            outbox.key = 0
-          }
-          continue
-        }
-        guard let entry = entries.withLock({ $0[packet.key] }) else { continue }  // removed meanwhile
-        if let observe = entry.observe {
-          if !observe(packet.observed) { remove(packet.key) }
-        } else if !ready.contains(packet.key) {
-          ready.append(packet.key)
+      for i in 0..<events.count {
+        let cookie = events.cookie(i)
+        if cookie == Self.doorbellCookie { _ = try? Signal.wait(doorbell, mask: 1, deadline: 1); continue }
+        guard let e = state.withLock({ s in s.entry(cookie) }) else { continue }
+        if events.died(i) { remove(cookie); continue }
+        if e.call != nil { drain(e) } else if let sig = e.signal {
+          let h = Handle(raw: e.object)
+          let bits = (try? Signal.wait(h, mask: e.mask, deadline: 1)) ?? 0
+          _ = h.release()
+          if bits != 0 && !sig(bits) { remove(cookie) }
         }
       }
-      let asked = requests.withLock { r -> Requests in
-        defer { r = Requests() }
+      let now = Clock.monotonic()
+      let work = state.withLock { s -> (stop: Bool, removals: [UInt64], wakes: [UInt64], due: [Timer]) in
+        var due: [Timer] = []
+        var i = 0
+        while i < s.timers.count { if UInt64(bitPattern: now) >= s.timers[i].at { due.append(s.timers.remove(at: i)) } else { i += 1 } }
+        let r = (s.stopping, s.removals, s.wakes, due)
+        s.removals = []; s.wakes = []
+        for id in r.2 { s.entry(id)?.woken = false }
         return r
       }
-      for id in asked.removals { remove(id) }
-      try serve(ready)
-      if stopping || asked.stop { return }
+      for id in work.removals { remove(id) }
+      for id in work.wakes {
+        guard let e = state.withLock({ s in s.entry(id) }) else { continue }
+        e.wake?()
+        guard let served = e.served, let wake = served.wake else { continue }
+        do throws(IPCError<Never>) { try wake() } catch { drop(served) }
+      }
+      for t in work.due { t.run() }
+      if work.stop { return }
     }
   }
+}
 
-  /// Reads the ready channels in arrays until each would block, its
-  /// server handling each message, and writes their replies and events
-  /// after each round. A channel whose client has gone, or whose server
-  /// fails, is dropped with its server.
-  func serve(_ ready: [UInt64]) throws(Status) {
-    var ready = ready
-    var rounds = 0
-    while true {
-      dropBehind()
-      for key in outbox.flush() { remove(key) }
-      guard !ready.isEmpty else { return }
-      if rounds == Self.roundsPerWakeup {
-        carried = ready
-        return
-      }
-      rounds += 1
-      let round = entries.withLock { e in ready.compactMap { key in e[key].map { (key, $0) } } }
-      var reads = round.map { Channel.Incoming(channel: $0.1.object) }
-      try Channel.read(&reads)
-      ready.removeAll(keepingCapacity: true)
-      for (i, (key, entry)) in round.enumerated() {
-        switch reads[i].status {
-        case .ok:
-          guard let m = reads[i].message, let handle = entry.handle else { continue }
-          outbox.key = key
-          do throws(IPCError<Never>) {
-            try handle(IPCMessage(bytes: m.bytes, handles: m.handles))
-            ready.append(key)  // it may have more
-          } catch {
-            remove(key)
-          }
-          outbox.key = 0
-        case .shouldWait:
-          break  // drained: the next message brings a packet
-        default:
-          remove(key)  // peerClosed: the client has gone
-        }
-      }
-    }
-  }
-
-  /// Closes the channels whose readers are too far behind, before what is
-  /// held for them is written.
-  func dropBehind() {
-    var behind: [UInt64] = []
-    var i = 0
-    while i < outbox.keys.count {
-      // A run of one entry's messages.
-      let key = outbox.keys[i], channel = outbox.items[i].channel
-      var n = 1
-      while i + n < outbox.keys.count && outbox.keys[i + n] == key && outbox.items[i + n].channel == channel { n += 1 }
-      i += n
-      let found = entries.withLock { e -> (UInt64, Entry)? in
-        if let entry = e[key] { return (key, entry) }
-        for (id, entry) in zip(e.ids, e.all) where entry.handle != nil && entry.object == channel { return (id, entry) }
-        return nil
-      }
-      guard let (id, entry) = found, !behind.contains(id) else { continue }
-      entry.written += n
-      guard entry.written >= Self.writesPerCount else { continue }
-      let end = Handle(raw: channel)  // borrowed: its server owns it
-      // An end that can't be asked (no INSPECT: its client made it so) is
-      // closed too, or it would be written to until the kernel ends us.
-      let unread = try? Channel.pending(end)
-      _ = end.release()
-      if let unread, unread <= Self.backlogLimit, unread + n <= Self.kernelLimit {
-        entry.written = n  // not yet in the kernel's count
-      } else {
-        behind.append(id)
-      }
-    }
-    for id in behind { remove(id) }
-  }
-
-  /// Drops an entry and its unsent messages: a server closes its channel,
-  /// a watch its object, either ending its binding (outside the lock: a
-  /// server's deinit may unwatch).
-  func remove(_ key: UInt64) {
-    let removed = entries.withLock { $0.remove(key) }
-    outbox.discard(key, channel: removed?.handle != nil ? removed?.object : nil)
-    _ = removed
+enum Result {
+  /// One queued call or notice on `endpoint`, or nil when there is none (or it ended).
+  static func poll(_ endpoint: borrowing Handle, _ m: inout Message) -> Received? {
+    do throws(Status) { return try Endpoint.receive(endpoint, into: &m, deadline: 1) } catch { return nil }
   }
 }

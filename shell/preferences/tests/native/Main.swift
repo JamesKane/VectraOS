@@ -7,7 +7,7 @@
 // grants, and Space on its first Revoke removes one. A setting in use
 // stands in for the saved one until it is dropped or another is saved, and
 // a size of the interface on trial goes back on Escape, and by itself. The Inspector lists
-// /proc's processes once a second, stops reading while nobody is at the
+// /proc's processes, in their groups, once a second, stops reading while nobody is at the
 // desktop, and reads again after a key. They are plain services in this
 // image, so this test can use their trees; boot-deskbar starts an app.
 
@@ -18,7 +18,6 @@ import Radharc
 import Settings
 import Sys
 import VX
-import VectraOSLibc
 
 func status(_ ns: Namespace, _ service: String) -> [String] {
   (ns.readText("/svc/\(service)/status") ?? "").split(separator: "\n").map(String.init)
@@ -93,19 +92,44 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
     check(within(30) { says(ns, "inspector", "ready") && (number(ns, "inspector", "processes") ?? 0) >= 5 },
           "the Inspector lists /proc's processes")
     let names = status(ns, "inspector").filter { $0.hasPrefix("process ") }.compactMap { $0.split(separator: " ").last }
-    check(names.contains("inspector") && names.contains("proc") && names.contains("settings-test"),
-          "among them the Inspector, proc and this test (\(names.joined(separator: " ")))")
-    // Each process is in a group by the manifests (D218): this test's Inspector says it is Desktop, and proc, which says what
-    // it is, a system service; none is left with no line.
+    check(names.contains("inspector") && names.contains("windows") && names.contains("settings-test"),
+          "among them the Inspector, the window system and this test")
+    // Each process is in a group by the manifests (D218): the launcher's `about` and devmgr's name every program of this image.
     let lines = status(ns, "inspector")
-    func group(of name: String) -> String? {
-      guard let p = lines.first(where: { $0.hasPrefix("process ") && $0.hasSuffix(" " + name) })?.split(separator: " ")[1] else { return nil }
-      return lines.first(where: { $0.hasPrefix("group \(p) ") })?.split(separator: " ").last.map(String.init)
-    }
-    check(group(of: "inspector") == "desktop" && group(of: "proc") == "system",
-          "the Inspector says its own process is Desktop and proc's a system service (\(group(of: "inspector") ?? "none"), \(group(of: "proc") ?? "none"))")
     check(lines.filter { $0.hasPrefix("group ") }.count == lines.filter { $0.hasPrefix("process ") }.count,
           "each process has a group")
+    func group(of name: String) -> String {
+      for l in lines where l.hasPrefix("process ") {
+        let w = l.split(separator: " ")
+        guard w.count == 3, w[2] == name else { continue }
+        for g in lines where g.hasPrefix("group \(w[1]) ") { return g.split(separator: " ").last.map(String.init) ?? "none" }
+      }
+      return "none"
+    }
+    for (name, want) in [("inspector", "desktop"), ("windows", "desktop"), ("devmgr", "system"), ("settings-test", "system")] {
+      let got = group(of: name)
+      check(got == want, "\(name) is listed under \(want) (\(got))")
+    }
+    let headings = lines.filter { $0.hasPrefix("heading ") }
+    print("settings-test: " + headings.joined(separator: ", "))
+    check(headings.contains { $0.hasPrefix("heading drivers ") }, "devmgr's driver hosts are listed under drivers")
+    // The Inspector lists only what was running when it read the manifests' groups, so one reading is enough.
+    var unnamed = ""
+    for l in lines where l.hasPrefix("group ") && l.hasSuffix(" other") {
+      let pid = l.split(separator: " ")[1]
+      for p in lines where p.hasPrefix("process \(pid) ") { unnamed += (unnamed.isEmpty ? "" : ", ") + p }
+    }
+    check(unnamed.isEmpty && !headings.contains { $0.hasPrefix("heading other ") }, "and no process is under Other (\(unnamed.isEmpty ? "none" : unnamed))")
+    // Its Plain list button turns the groups off, and a new start has them again: the view isn't kept.
+    check(says(ns, "inspector", "view groups"), "it begins grouped")
+    check(within(10) { focus(ns, "Inspector") }, "its window has the keyboard")
+    // Past the menu and the Search field.
+    print("qemu: sendkey tab tab tab spc")
+    check(within(10) { says(ns, "inspector", "view list") && !status(ns, "inspector").contains { $0.hasPrefix("heading ") } },
+          "Plain list shows no headings")
+    check(ns.writeText("/svc/launcher/ctl", "restart inspector"), "the Inspector is started again")
+    check(within(30) { says(ns, "inspector", "ready") && says(ns, "inspector", "view groups") && (number(ns, "inspector", "processes") ?? 0) >= 5 },
+          "and it is grouped again")
     let r0 = number(ns, "inspector", "reads") ?? 0
     check(within(10) { (number(ns, "inspector", "reads") ?? 0) >= r0 + 2 }, "it reads again each second")
     // With no input the desktop goes idle and the reader parks: it waits on its counter with no deadline, so it reads
@@ -224,12 +248,12 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
     check(ctl("workspace 2") && ctl("workspace 1") && within(10) { served().count == 1 }, "which is served")
     if let f = served().first, let m = try? ns.memory("/svc/windows/theme/fonts/" + f.name, executable: false) {
       var bytes: [UInt8] = []
-      if let map = try? VMO.map(m.vmo, length: (Int(m.size) + 4095) & ~4095, writable: false) {
-        bytes = map.read(at: 0, count: Int(m.size))
+      if let map = try? Mapping(shared: m.vmo, length: m.size, writable: false) {
+        for i in 0..<Int(m.size) { bytes.append(map.load(UInt8.self, at: i)) }
       }
       check(bytes == chakra, "whole")
       var writes = false
-      if let map = try? VMO.map(m.vmo, length: 4096, writable: true) { writes = map.length > 0 }
+      if let map = try? Mapping(m.vmo, length: 4096) { writes = map.length > 0 }
       check(!writes, "and nobody can write to it")
     } else {
       check(false, "it can be mapped")

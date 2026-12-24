@@ -12,9 +12,9 @@ import SwiftSyntax
 /// The boot's own tests: programs, services and drivers that check the
 /// system rather than serve it. They need no page.
 public let tests = [
-  "m2", "sys-test", "dl-test", "link-test", "link-stale", "trace-test", "ipc-test", "node-test", "acpi-test", "irq-test", "pci-test", "launch-service", "launch-app",
-  "launch-test", "a", "b", "edu", "floor-hello", "cxx-hello", "swift-hello", "swift-start", "swift-async",
-  "foundation-test", "node-test-t1", "fdio-test", "spawn-test", "warmboot-test", "desktop-test", "sdk-test", "minimal", "kit-test",
+  "dl-test", "link-test", "link-stale", "trace-test", "irq-test", "launch-app",
+  "launch-test", "edu", "floor-hello", "cxx-hello", "swift-hello", "swift-start", "swift-async",
+  "foundation-test", "node-test-t1", "fdio-test", "spawn-test", "desktop-test", "sdk-test", "minimal", "kit-test",
   "terminal-test", "vt-test", "tracker-test", "peer-bench", "hello-static", "hello-linked", "tls-test", "fat-test",
 ]
 
@@ -49,7 +49,7 @@ public enum Requirements {
       for n in names where n.hasPrefix("bin/") { add(Requirement(.program, String(n.dropFirst(4)))) }
     }
     for n in hostTools(root: root) { add(Requirement(.host, n)) }
-    for n in syscalls(read(root, "user/include/croi/syscall.h")) { add(Requirement(.syscall, n)) }
+    for n in syscalls(read(root, "kernel/kernel/include/athanor/abi.h")) { add(Requirement(.syscall, n)) }
     for f in files where f.hasPrefix("system/sys/api/") && f.hasSuffix(".swift") {
       // A top-level function or variable is named as `Sys.close`: libc's
       // close shares section 2.
@@ -106,14 +106,14 @@ public enum Requirements {
     return out
   }
 
-  /// The calls syscall.h numbers, `CROI_SYS_NAME = N,`, as `name`.
+  /// The calls abi.h numbers, `ATH_CALL_NAME = N,` (not the limit, nor a retired one), as `name`.
   static func syscalls(_ header: String) -> [String] {
     var out: [String] = []
     for line in header.split(separator: "\n") {
       let t = line.drop { $0 == " " }
-      guard t.hasPrefix("CROI_SYS_"), t.contains("=") else { continue }
-      let name = t.dropFirst(9).prefix { $0 != " " && $0 != "=" }
-      out.append(name.lowercased())
+      guard t.hasPrefix("ATH_CALL_"), t.contains("="), !t.hasPrefix("ATH_CALL_LIMIT"),
+            !t.hasPrefix("ATH_CALL_RETIRED_") else { continue }
+      out.append(t.dropFirst(9).prefix { $0 != " " && $0 != "=" }.lowercased())
     }
     return out
   }

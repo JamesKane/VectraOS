@@ -6,7 +6,8 @@ The protocol every service serves, and the namespace.
 
 `system/node/lib` is the Node protocol every service serves (architecture §4)
 and `NodeTree`, the helper that publishes an in-memory tree with text
-leaves (`status`, `ctl`). A service serves all its channels from one
+leaves (`status`, `ctl`), memory, streams, and devices, whose bytes the service holds
+elsewhere (`device`). A service serves all its channels from one
 thread with `IPCDispatcher` (system/ipc/runtime); change the tree from any
 thread and watchers hear. A process's `Namespace` (system/node/lib) maps paths
 to unions of Node channels, resolved in the client; `SrvBoard` is the
@@ -31,8 +32,8 @@ each take a path and make one batch of it.
 ## Bulk
 
 Past a batch's 32 KiB, a client attaches a ring pair to a node (D67,
-`Bulk.swift`): one VMO it makes, holding an SQ ring, a CQ ring and a data
-area, with a doorbell counter each way, handed over with Node's `attach`.
+`Bulk.swift`): one VMO it makes (a Memory on Athanor), holding an SQ ring, a CQ ring and a data
+area, with a doorbell each way (a counter; a Signal on Athanor), handed over with Node's `attach`.
 An SQ entry reads or writes a range of the node into or out of a range of
 the data area; its CQ entry gives the status and bytes moved. NodeTree
 serves it on its dispatcher (watching the doorbell), through the same
@@ -100,9 +101,9 @@ shrink or discard it, or never supply its pages, under the server.
 
 ## Tests
 
-`swift test` runs `tests/` hosted; `bin/node-test` (`tests/native`, the
-boot-node test) runs batches, mounts, watches, namespaces and `/srv` on
-each arch.
+`swift test` runs `tests/` hosted; `user/test/swift/NodeSuite.swift` runs Node over
+the kernel in a boot. `tests/native` is the same check as a tier 1 program
+(`node-test-t1`, `cmake/Tier1.cmake`).
 
 ## Streams
 

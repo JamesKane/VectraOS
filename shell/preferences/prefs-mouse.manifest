@@ -4,6 +4,7 @@
 service prefs-mouse
 describe Mouse preferences: speed and buttons
 program preferences
+stack 128
 env PREFS_AREA=Mouse
 app Mouse
 preferences

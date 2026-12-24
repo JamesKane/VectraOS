@@ -1,0 +1,12 @@
+# Every key, with a login key in its bootfs, so it unlocks the window system's lock screen, the password typed on the trusted prompt.
+service factotum
+describe Key keeper: holds passwords and keys and signs in for other programs
+program factotum
+stack 128
+export per-client
+use windows
+grant windows prompt
+grant windows lock
+mount /lib/factotum bootfs/lib/factotum
+mount /var/data fs/volume create
+restart on-failure

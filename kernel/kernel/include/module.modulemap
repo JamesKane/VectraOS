@@ -1,0 +1,4 @@
+module KernelC {
+    header "arch.h"
+    export *
+}

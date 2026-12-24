@@ -11,7 +11,7 @@
 // (statvfs, utimes, fdopendir); and gettimeofday, the realtime clock.
 //
 // A path names nothing (ENOENT), a descriptor is none of a file's
-// (EBADF), and the working directory is "/", where fdio starts one.
+// (EBADF), and the working directory is the one the program was started in.
 
 #include <dirent.h>
 #include <errno.h>
@@ -19,10 +19,13 @@
 #include <fts.h>
 #include <stdarg.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/time.h>
 #include <unistd.h>
+
+#include "td_floor.h"
 
 #define WEAK __attribute__((weak))
 
@@ -108,13 +111,13 @@ WEAK char *mktemp(char *template_) {
 }
 
 WEAK char *getcwd(char *buffer, size_t size) {
-  if (size < 2) {
+  const char *directory = td_startup_directory();
+  size_t length = strlen(directory) + 1;
+  if (size < length) {
     errno = size == 0 ? EINVAL : ERANGE;
     return 0;
   }
-  buffer[0] = '/';
-  buffer[1] = 0;
-  return buffer;
+  return memcpy(buffer, directory, length);
 }
 
 WEAK ssize_t read(int fd, void *buffer, size_t count) {

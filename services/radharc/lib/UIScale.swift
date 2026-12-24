@@ -97,3 +97,31 @@ extension RadharcIPC.Configure {
     return (Int(width), Int(height), Int(width), Int(height), UIScale.one)
   }
 }
+
+/// What a client has been told of its window's size: the configure in force and the scale last heard of (D203). The two are
+/// events of their own, so a configure may be read before the scale it is at.
+public struct WindowUnits: Sendable {
+  public private(set) var configure: RadharcIPC.Configure
+  public private(set) var scaling: RadharcIPC.Scaling?
+
+  /// A window's first configure. A popup's is known before Radharc says its scale: it is its owner's (`scale`, in 120ths), and
+  /// its size the points asked for.
+  public init(_ first: RadharcIPC.Configure, scale: UInt32? = nil, width: UInt32 = 0, height: UInt32 = 0) {
+    configure = first
+    if let scale { scaling = RadharcIPC.Scaling(seq: first.seq, width: width, height: height, scale: scale) }
+  }
+
+  public mutating func take(_ c: RadharcIPC.Configure) { configure = c }
+
+  /// Takes a scale. True if it makes another size or scale of the configure in force: a program that was given that one is
+  /// given it again.
+  public mutating func take(_ s: RadharcIPC.Scaling) -> Bool {
+    let before = units
+    let ofThis = s.seq == configure.seq
+    scaling = s
+    return ofThis && units != before
+  }
+
+  /// The configure in force as `Configure.units` has it.
+  public var units: (width: Int, height: Int, pixelWidth: Int, pixelHeight: Int, scale: Int) { configure.units(scaling) }
+}

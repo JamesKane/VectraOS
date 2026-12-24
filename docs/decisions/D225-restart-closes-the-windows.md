@@ -19,7 +19,7 @@ app asked, each document asked about once, and a way to cancel.
 - **Only the menu's.** power(8)'s critical trip, a cpu(8) session's
   `reboot` and `vx update` go at once, as before.
 - **A terminal with a command running asks**, at its close box too: a
-  command is unsaved work. A command is anything in the window's job but
+  command is unsaved work. A command is anything the window runs but
   the `rc` it started with.
 
 ## The question is Kit's

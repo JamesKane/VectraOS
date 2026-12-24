@@ -1,7 +1,8 @@
 page log 1
 summary the system's log, as it comes
+names log
 src shell/scripts/log services/console/Main.swift
-keys log debuglog kprint follow kernel messages
+keys log kprint follow kernel messages
 
 # SYNOPSIS
 
@@ -11,11 +12,11 @@ log [-f]
 
 # DESCRIPTION
 
-`log` prints the system's log: the kernel's and every process's records, a line each as the console shows them, `[seconds.ms] pid:tid> text`, with a `W` after the thread id for a warning and an `E` for an error (logging(2)).
+`log` prints the system's log: the kernel's and every process's records, a line each as the console shows them, `[seconds.ms] text`, the time since the kernel started.
 It starts from the oldest line console(4) keeps, the last 64 KiB, and then prints each record as it comes, until it is interrupted.
 `-f` is accepted and changes nothing: the log always follows.
 
-It is an rc script, `cat /dev/kprint`.
+It reads `/dev/kprint`, where a manifest mounts `kprint` of the console's tree (console(4)).
 
 # EXAMPLES
 

@@ -58,4 +58,5 @@ guide(6), intro(1), vx-man(1) on the dev machine
 
 # BUGS
 
+Only the images `vx boot` makes, the desktop's and the cpu server's, have `man` and the pages (vx-build(1)).
 The width is always 80 columns: the terminal's own isn't known.

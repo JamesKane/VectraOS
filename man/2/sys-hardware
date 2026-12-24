@@ -1,0 +1,168 @@
+page sys-hardware 2
+summary Sys hardware: leases, windows on device registers, I/O ports, interrupt lines, DMA streams, the boot framebuffer
+names sys-hardware Lease Lease.root Lease.rsdp Lease.window Lease.derive Lease.state Lease.destroy Lease.framebuffer
+names Windows Windows.map Windows.divide WindowType WindowType.device WindowType.writeCombine WindowType.cached Line Line.make Line.Vector Line.Vector.address Line.Vector.data Line.Vector.core Line.Vector.init
+names Line.message Line.ack Line.steer Line.info Line.detail MessageLine MessageLine.line MessageLine.vectors MessageLine.init
+names Stream Stream.make Stream.reach Stream.attach Stream.detach
+names Framebuffer Framebuffer.base Framebuffer.size Framebuffer.width Framebuffer.height Framebuffer.stride Framebuffer.bgr
+names Framebuffer.init Framebuffer.described Framebuffer.granted Framebuffer.map Framebuffer.same Framebuffer.words
+names Framebuffer.pages Framebuffer.window Sys.ath_combined_flush
+names GrantedFramebuffer GrantedFramebuffer.framebuffer GrantedFramebuffer.window GrantedFramebuffer.init
+names Sys.mmioRead32 Sys.mmioWrite32 Sys.mmioRead64 Sys.mmioWrite64 Sys.mmioRead Sys.mmioWrite
+names Sys.deviceRead8 Sys.deviceRead32 Sys.deviceRead64 Sys.ath_dma_barrier Lease.ports Lease.notify
+names Sys.ioRead8 Sys.ioWrite8 Sys.ioRead16 Sys.ioWrite16 Sys.ioRead32 Sys.ioWrite32
+src system/sys/api/Hardware.swift system/sys/backend/native/words.c
+keys hardware lease window mmio register interrupt line msi msix stream dma iommu framebuffer device
+lang swift
+
+# SYNOPSIS
+
+```swift
+import Sys
+
+enum Lease {
+  static func root() throws(Status) -> Handle
+  static func rsdp() throws(Status) -> UInt64
+  static func window(_ lease: borrowing Handle, base: UInt64,
+                     length: UInt64,
+                     type: WindowType = .device) throws(Status) -> Handle
+  static func derive(_ lease: borrowing Handle, vectors: UInt64 = 0,
+                     base: UInt64 = 0,
+                     length: UInt64 = 0) throws(Status) -> Handle
+  static func state(_ lease: borrowing Handle) throws(Status)
+                    -> (state: UInt64, vectors: UInt64, budget: UInt64)
+  static func destroy(_ object: borrowing Handle) throws(Status)
+  static func ports(_ lease: borrowing Handle, domain: UInt64, base: UInt64,
+                    count: UInt64) throws(Status)
+  static func notify(_ lease: borrowing Handle, signal: borrowing Handle,
+                     quiescing: UInt64, clear: UInt64) throws(Status)
+  static func framebuffer(_ lease: borrowing Handle) throws(Status)
+                          -> Framebuffer
+  static func framebuffer(raw lease: UInt64) throws(Status) -> Framebuffer
+}
+
+enum WindowType: UInt64 { case device, writeCombine, cached }
+
+enum Windows {
+  static func divide(_ window: borrowing Handle, offset: UInt64,
+                     length: UInt64, type: WindowType) throws(Status) -> Handle
+  static func map(_ window: borrowing Handle, offset: UInt64 = 0,
+                  length: UInt64,
+                  writable: Bool = true) throws(Status) -> UInt64
+}
+
+enum Line {
+  struct Vector { var address: UInt64, data: UInt64, core: UInt64 }
+  static func make(_ lease: borrowing Handle, number: UInt64,
+                   level: Bool = true,
+                   activeLow: Bool = false) throws(Status) -> Handle
+  static func message(_ lease: borrowing Handle, requester: UInt64, msix: Bool,
+                      count: Int) throws(Status) -> MessageLine
+  static func message(raw lease: UInt64, requester: UInt64, msix: Bool,
+                      count: Int) throws(Status) -> MessageLine
+  static func ack(_ line: borrowing Handle, bits: UInt64 = 0) throws(Status)
+  static func steer(_ line: borrowing Handle, bit: UInt64 = 0,
+                    core: UInt64) throws(Status) -> Vector
+  static func info(_ line: borrowing Handle) throws(Status) -> (time: UInt64,
+                   count: UInt64)
+  static func detail(_ line: borrowing Handle) throws(Status) -> (core: UInt64,
+                     message: Bool, vectors: UInt64)
+}
+
+struct MessageLine: ~Copyable {
+  var line: Handle
+  var vectors: [Line.Vector]
+}
+
+enum Stream {
+  static func make(_ lease: borrowing Handle, requester: UInt64)
+                   throws(Status) -> Handle
+  static func reach(_ stream: borrowing Handle, base: UInt64, length: UInt64,
+                    deviceBase: UInt64) throws(Status)
+  static func attach(_ stream: borrowing Handle, _ memory: borrowing Handle,
+                     offset: UInt64 = 0,
+                     length: UInt64,
+                         addresses: UnsafeMutablePointer<UInt64>)
+                         throws(Status) -> UInt64
+  static func detach(_ stream: borrowing Handle, _ memory: borrowing Handle,
+                     offset: UInt64 = 0,
+                     length: UInt64) throws(Status)
+}
+
+struct Framebuffer {
+  var base: UInt64, size: UInt64, width: UInt64, height: UInt64, stride: UInt64
+  var bgr: Bool
+  var described: String { get }
+  init?(described text: String)
+  static func granted(_ started: Startup) -> GrantedFramebuffer?
+  var pages: (base: UInt64, length: UInt64) { get }
+  static func window(raw lease: UInt64, _ fb: Framebuffer) throws(Status)
+                     -> Handle
+  static func map(_ fb: Framebuffer, _ window: borrowing Handle)
+                  throws(Status) -> UInt64
+}
+
+struct GrantedFramebuffer: ~Copyable {
+  var framebuffer: Framebuffer
+  var window: Handle
+}
+
+func mmioRead32(_ address: UInt64) -> UInt32
+func mmioWrite32(_ address: UInt64, _ value: UInt32)
+func mmioRead64(_ address: UInt64) -> UInt64
+func mmioWrite64(_ address: UInt64, _ value: UInt64)
+func mmioRead(_ address: UInt64, width: Int) -> UInt64
+func mmioWrite(_ address: UInt64, width: Int, _ value: UInt64)
+func deviceRead8(_ address: UInt64) -> UInt64
+func deviceRead32(_ address: UInt64) -> UInt64
+func deviceRead64(_ address: UInt64) -> UInt64
+func ath_dma_barrier()
+func ath_combined_flush()
+
+// amd64
+func ioRead8(_ port: UInt64) -> UInt8
+func ioWrite8(_ port: UInt64, _ value: UInt8)
+func ioRead16(_ port: UInt64) -> UInt16
+func ioWrite16(_ port: UInt64, _ value: UInt16)
+func ioRead32(_ port: UInt64) -> UInt32
+func ioWrite32(_ port: UInt64, _ value: UInt32)
+```
+
+# DESCRIPTION
+
+Hardware is reached through leases (ath-lease(2)).
+`Lease.root` is the root lease, for a domain with the HARDWARE authority; `Lease.rsdp` is the firmware's RSDP address it reports, 0 if none.
+`Lease.derive` makes a child lease with `vectors` interrupt vectors carved out of the parent's budget; severing a lease severs its children, and a severed child's budget goes back.
+`Lease.state` is the lease's state (0 held, 1 quiescing, 2 clear), the vectors it can still spend and its whole budget.
+`Lease.destroy` ends one Window, Line or Stream: every handle to it is then `revoked`.
+`Lease.notify` raises `quiescing` on a Signal when the lease starts quiescing, its holder asked to let go, and `clear` once it is clear, so a WaitSet hears the lease's end.
+
+On amd64, `Lease.ports` lets a domain, this one's being `Process.own`, use the I/O ports `[base, base + count)` the lease holds (`noRights` for others); `ioRead8`, `ioWrite8` and the 16- and 32-bit forms reach them, and any other port faults to the domain's fault endpoint.
+arm64 has no ports: `Lease.ports` throws `unsupported`, and the `io` functions are not there.
+
+`Lease.window` makes a Window on pages of the lease that are not memory; `Windows.map` maps it, never executable.
+A window has one memory type, and every mapping of it has that one: `device`, for registers, each access made as written and none joined; `writeCombine`, whose writes may be joined and reordered and are never cached, for pixels; `cached`, as memory is.
+`Windows.divide` makes a window of pages of another, given to whoever is to have only those: it ends with the one it was made of.
+A page has one type at a time: a window over a page that a live window of another type covers is `busy`, but for a window never mapped that is divided, which can then be mapped no more.
+A register is read and written with one access of its width: `mmioRead32` and its kin, and `mmioRead` and `mmioWrite` for 1, 2, 4 or 8 bytes.
+`deviceRead8`, `deviceRead32` and `deviceRead64` read a table in Device memory at any alignment, as aligned 32-bit reads.
+
+`Line.make` makes a Line on a wired interrupt of the controller: a WaitSet watches it (bit 0, sys-signal(2)), and `ack` takes each event back and unmasks it, once the device's own cause is cleared.
+`Line.message` makes a message Line of `count` MSI or MSI-X vectors for the PCI function `requester`, and returns each vector's address, data and core, which the caller writes into the device; acknowledge before reading the device.
+`Line.steer` moves a vector to another core and returns what the device must write from then on.
+`Line.info` is when the last interrupt came and how many have; `Line.detail` the core that took the last, whether the line is a message line, and its vectors.
+
+`Stream.make` is the DMA identity of a PCI function.
+`Stream.reach` says what RAM the device can address and where it finds it (ath-lease(2), REACH): `attach` then gives the device's own addresses and refuses pages elsewhere, and `Memory.contiguous` for the stream comes from there; it only narrows, and `busy` is thrown while pages are attached.
+`Stream.attach` makes pages of a Memory reachable by the device, pinned, and writes each page's device address; `Stream.detach` undoes the same range.
+`ath_dma_barrier` orders memory accesses against the device's.
+`ath_combined_flush` returns once every store made before it to a `writeCombine` window has reached the device; until then the last of them may wait in the CPU.
+
+`Lease.framebuffer` is the boot framebuffer the loader found: its pixels' address and size, its width, height and stride in pixels, and whether byte 0 is blue.
+`Framebuffer(described:)` reads a description back, as devmgr(8)'s `framebuffer/info` gives it; it is nil for any other text.
+A program the bus manager handed the framebuffer finds it with `Framebuffer.granted`, from the `framebuffer` description among its startup names (`described`) and its Window, and `Framebuffer.map` maps its pixels.
+Its Window is made by `Framebuffer.window`, over its `pages`, and is `writeCombine`: a frame is drawn with plain stores and ends with `ath_combined_flush`.
+
+# SEE ALSO
+
+ath-lease(2), pci(3), sys-signal(2), sys-startup(2)

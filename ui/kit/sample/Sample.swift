@@ -10,7 +10,7 @@ import GlyphAtlas
 import Kit
 import TextLayout
 
-@MainActor public final class SampleApp: App {
+public final class SampleApp: App {
   public var query = "Audio:Genre ~= \"trip-hop\" && Audio:Year in 1990..<2000"
   public var selection: Int? = 3
   public var saved = 0
@@ -44,11 +44,11 @@ import TextLayout
       HStack(class: "query", width: .percent(1)) {
         Text("Query", class: "query.label")
         Spacer(c(0.6))
-        TextField("Query", text: Binding(self, \.query)).id("query")
+        TextField("Query", text: Binding(get: { [self] in self.query }, set: { [self] in self.query = $0 })).id("query")
       }
       List("Results", count: rows.count, columns: ["Name", "Audio:Artist", "Audio:Year", "Length", "sys:origin-app"],
            widths: [c(26), c(12), c(7), c(6), c(10)], numeric: [false, false, true, true, false],
-           selection: Binding(self, \.selection), state: { rows[$0].4 == "browser" ? "new" : "" }) { r in
+           selection: Binding(get: { [self] in self.selection }, set: { [self] in self.selection = $0 }), state: { rows[$0].4 == "browser" ? "new" : "" }) { r in
         [rows[r].0, rows[r].1, rows[r].2, rows[r].3, rows[r].4]
       }
       HStack(class: "status", width: .percent(1)) {
@@ -65,7 +65,7 @@ public enum KitSample {
   /// in `theme` and `fonts`: the desk, the window's chrome, and the app's
   /// frame after a few frames of input (Tab to the query, the end of it, a
   /// word typed).
-  @MainActor public static func render(width: Int, height: Int, theme: Theme, fonts: Fonts) -> Canvas {
+  public static func render(width: Int, height: Int, theme: Theme, fonts: Fonts) -> Canvas {
     var chrome = Painter(theme: theme, fonts: fonts, cache: GlyphCache(coverageSize: 1024, fieldSize: 256))
     let w = Float(width), h = Float(height)
     let (ww, wh) = (min(w - 80, 1000), min(h - 120, 520))

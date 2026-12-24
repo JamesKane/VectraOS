@@ -1,0 +1,12 @@
+# Deskbar's menu opened again and again beside a Radharc that composes on a board's Mali GPU, then three minutes of the desktop with gpuwindow's window, then the firmware halted and a reboot (user/test/swift/GPUApp.swift).
+service base-test
+program gpuapp
+arg menutest
+arg 180
+arg gpuwindow
+arg 240
+mount /dev devmgr/dev
+mount /devmgr devmgr
+launcher
+machine
+until

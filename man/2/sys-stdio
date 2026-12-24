@@ -1,0 +1,100 @@
+page sys-stdio 2
+summary a child's descriptors and exit string, from its parent's side: ChildStdio, ChildStream, ExitString
+names sys-stdio ChildStdio ChildStdio.streams ChildStdio.init ChildStdio.stream ChildStdio.gone ChildStdio.write ChildStdio.closeInput ChildStdio.read ChildStdio.readAll
+names ChildStream ChildStream.fd ChildStream.childReads ChildStream.gone ChildStream.childSleeps ChildStream.write ChildStream.closeInput ChildStream.read ChildStream.readAll ChildStream.hangUp
+names ExitString ExitString.max ExitString.init ExitString.read
+src system/sys/backend/floor/Stdio.swift system/sys/api/Startup.swift system/sys/floor/include/td_stdio.h system/sys/floor/stdio.c
+keys stdin stdout stderr descriptor child pipe ring exit status string redirect eof
+lang swift
+
+# SYNOPSIS
+
+```swift
+import Sys
+
+final class ChildStdio: @unchecked Sendable {
+  let streams: [ChildStream]
+  init(for child: Spawned, in block: inout StartupBuilder,
+       descriptors: [(fd: Int32, childReads: Bool)] = [(0, true), (1, false)])
+       throws(Status)
+  func stream(_ fd: Int32) -> ChildStream?
+  var gone: Bool { get }
+  func write(_ bytes: [UInt8], deadline: Int64 = .max) throws(Status)
+  func closeInput(deadline: Int64 = .max) throws(Status)
+  func read(max: Int = 4096, deadline: Int64 = .max) throws(Status) -> [UInt8]
+  func readAll(deadline: Int64 = .max) throws(Status) -> [UInt8]
+}
+
+final class ChildStream: @unchecked Sendable {
+  let fd: Int32
+  let childReads: Bool
+  var gone: Bool { get }
+  var childSleeps: Bool { get }
+  func write(_ bytes: [UInt8], deadline: Int64 = .max) throws(Status)
+  func closeInput(deadline: Int64 = .max) throws(Status)
+  func read(max: Int = 4096, deadline: Int64 = .max) throws(Status) -> [UInt8]
+  func readAll(deadline: Int64 = .max) throws(Status) -> [UInt8]
+  func hangUp()
+}
+
+struct ExitString: ~Copyable {
+  static var max: Int { get }
+  init(for child: Spawned, in block: inout StartupBuilder) throws(Status)
+  func read() -> String
+}
+```
+
+# DESCRIPTION
+
+A program has the descriptors its parent gives it: each one a ring of 16 slots of 248 bytes, carrying bytes one way, with one writer and one reader.
+A program given none has an empty standard input, and its standard output is the console (stdio(2)).
+
+`ChildStdio` makes descriptors for `child`, a program that is loaded and not yet started (sys-domain(2)), and adds them to `block`, the startup block it will be started with.
+`descriptors` lists them by number, in any order, each with whether the child reads it; by default 0, which it reads, and 1, which it writes.
+It throws `invalid` for more than 16 of them, a number that is negative or above 63, or one given twice.
+A child given no 2 writes its standard error to 1.
+`stream` is one of them by number, and `write`, `closeInput`, `read` and `readAll` are those of 0 and 1.
+`gone` is 1's, or the first's when there is no 1.
+
+A `ChildStream` is the parent's side of one descriptor, for one thread at a time.
+`write` writes all of the bytes, sleeping while the ring is full, and throws `revoked` once the child has ended or closed the descriptor.
+`closeInput` writes the end: the child reads what was written, then its end of input.
+`read` returns what the child has written, up to `max` bytes, sleeping until some comes; it returns nothing at the child's end, or once the child has gone and everything it wrote has been read.
+`readAll` reads to that end.
+Each takes a deadline in nanoseconds of the monotonic clock, and throws `timedOut` when it passes.
+`gone` is whether the child has ended or closed the descriptor, as the last use of the stream found, and `childSleeps` whether the child is asleep on it, waiting to be written to or read.
+`hangUp` lets the parent's side go, as dropping the last reference does: a child reading reads its end after what was written, and a child writing finds its reader gone.
+
+A child that writes to a descriptor whose reader has gone is sent the note `sys: write on closed pipe`, which ends it unless it handles notes (note(2)).
+What it wrote before that is no error, read or not.
+
+`ExitString` is a page a child says why it ended on: what it gave `td_exits`, or the note it died of.
+It is made as `ChildStdio` is, and `read` once the child has ended; it is empty for a child that ended with a code alone.
+It is at most `max` bytes, 128, with its NUL.
+
+# EXAMPLES
+
+```swift
+var block = StartupBuilder()
+block.args = ["wc"]
+let stdio = try ChildStdio(for: child, in: &block)
+let said = try ExitString(for: child, in: &block)
+try child.start(block)
+try stdio.write(Array("one line\n".utf8))
+try stdio.closeInput()
+let out = try stdio.readAll()
+let code = child.exitCode(), why = said.read()
+```
+
+# SEE ALSO
+
+sys-domain(2), sys-startup(2), note(2), stdio(2), rc(1)
+
+# BUGS
+
+Every `write` asks the kernel once whether the child has gone, even when the ring has room.
+A parent that writes to a child and reads from it on one thread can sleep on a full ring while the child sleeps on another.
+Each descriptor has a ring of its own, so what a child writes to two of them is in no set order between them, even where the parent puts both in one place.
+A parent that wants stderr in order with stdout gives the child no 2: its stderr then goes into its stdout's ring.
+Such a child that closes its stdout has closed its stderr with it.
+Only a program on the floor has these: one built without it has neither descriptors nor a `ChildStdio`.

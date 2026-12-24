@@ -27,8 +27,12 @@ Its commands are:
 | `test [arch ...]` | build, then run each arch's QEMU tests, or only what a change risks | vx-build(1) |
 | `boot [arch] [--cpu [key] \| --desktop]` | build and boot interactively, with a cpu server or the desktop if asked | vx-build(1) |
 | `cpu` | rc on a node, with this terminal | vx-cpu(1) |
+| `remote` | warm-boot a node into a new build, test or profile it | vx-remote(1) |
+| `disk` | make a disk image with a GUID partition table and Taisce volumes | vx-disk(1) |
 | `fat` | list, read, write and make FAT32 volumes in an image | vx-fat(1) |
+| `fsck` | check the Taisce volume in a disk image | vx-fsck(1) |
 | `install` | put a program built here on a node's volume as an app, start it, replace it | vx-install(1) |
+| `update` | replace the installed system on a node by a build made here | vx-update(1) |
 | `reload` | put a hot image on a node and time it running | vx-reload(1) |
 | `bench` | the budgets, judged on the Orange Pi 6 Plus against its history | vx-bench(1) |
 | `icount` | the kernel's instructions per operation under QEMU's TCG, and two commits compared | vx-icount(1) |
@@ -38,15 +42,18 @@ Its commands are:
 | `man` | read and check the manual | vx-man(1) |
 | `hardware` | the hardware support list | vx-hardware(1) |
 | `firmware` | the device firmware packages and their cache | vx-firmware(1) |
+| `npu` | what a compiled NPU graph holds, and its model container | vx-npu(1) |
 | `rc-oracle` | our rc against 9front's | vx-rc-oracle(1) |
 | `acpi` | the corpus of firmware tables | vx-acpi(1) |
 | `dtc` | compile a devicetree source | vx-dtc(1) |
+| `theme` | check themes and the layers over them | vx-theme(1) |
+| `shaders` | compile the shaders to SPIR-V and the arrays made of them | vx-shaders(1) |
 | `ci` | everything above that checks, in order | vx-ci(1) |
-| `elf2efi`, `mkbootfs`, `qemu-monitor`, `mathgen` | build steps | vx-steps(1) |
+| `elf2efi`, `mkbootfs`, `library-note`, `abi-stamp`, `cpu-keys`, `qemu-monitor`, `mathgen` | build steps | vx-steps(1) |
 
-An <arch> is `amd64`, `arm64` or `rv64`.
-Any other word is refused with the three names.
-The build steps, `trace` and `cpu` run from any directory; every other command refuses to run unless the current directory holds `Package.swift` and `CMakePresets.json`.
+An <arch> is `amd64` or `arm64`.
+Any other word is refused with the two names.
+The build steps, `disk`, `fat`, `fsck`, `dtc`, `trace`, `cpu`, `remote`, `reload`, `install` and `update` run from any directory (`remote` and `dtc --check` need the root for what they build or read); every other command refuses to run unless the current directory holds `Package.swift` and `CMakePresets.json`.
 
 A step that `vx` runs for you writes its output to `build/vx/<step>.log` and shows only the last 30 lines if it fails.
 After each step `vx` prints a line such as `vx: amd64-build ok (41 s)`.

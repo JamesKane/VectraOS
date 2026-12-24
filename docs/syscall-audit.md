@@ -1,5 +1,9 @@
 # V1 syscall audit
 
+> This audits Croi, the kernel before Athanor, and stays as it was written.
+> Athanor's calls are in ath-intro(2) and the other ath-* pages, and D227 has
+> their ceiling.
+
 This is the V1 audit of croi's system calls against principle 4 (the kernel
 is a setup engine) and principle 1 (one mechanism per job). It covers the
 154 calls in `user/include/croi/syscall.h` at `f18fe3f`.

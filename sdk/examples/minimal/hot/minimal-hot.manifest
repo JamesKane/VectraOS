@@ -1,12 +1,12 @@
-# minimal, hot reloading its frame (hotreload(2)), in the cpu images: an
-# app, started by the launcher's ctl, drawing what /data/hot's image says;
-# vx reload puts a new image there.
+# minimal, hot reloading its frame (hotreload(2)), as an app on the volume:
+# `vx install -m` puts it there, and `vx reload` a new image in its `hot`.
 service minimal-hot
 program minimal-hot
-arg /data/hot/libminimalframe.so
+arg /svc/hot/libminimalframe.so
+arg /data/apps/minimal-hot/hot.status
 app MinimalHot
 test
-reload
-mount /data fs/volume
+hot
+mount /data fs/volume create
 use windows optional
 export

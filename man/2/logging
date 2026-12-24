@@ -1,7 +1,7 @@
 page logging 2
 summary log levels: Log, td_log_write, LOG and the kernel command line's croi.log=
-names logging Log Log.pace td_log_pace log.pace Log.Severity Log.Severity.trace Log.Severity.debug Log.Severity.info Log.Severity.warning Log.Severity.error Log.level Log.enabled Log.error Log.warning Log.info Log.debug Log.trace td_log_level td_log_set_level td_log_enabled td_log_write croi.log LOG
-src system/sys/api/Log.swift system/sys/floor/Log.swift system/sys/floor/Stdout.swift system/sys/floor/include/td_floor.h kernel/Kernel/BootOptions.swift system/launch/lib/LogSpec.swift
+names logging Log Log.start Log.write td_log_pace log.pace Log.Severity Log.Severity.trace Log.Severity.debug Log.Severity.info Log.Severity.warning Log.Severity.error Log.level Log.enabled Log.error Log.warning Log.info Log.debug Log.trace td_log_level td_log_set_level td_log_enabled td_log_write croi.log LOG
+src system/sys/api/Log.swift system/sys/backend/native/Calls.swift system/sys/floor/Log.swift system/sys/floor/Stdout.swift system/sys/floor/include/td_floor.h system/launch/lib/LogSpec.swift
 keys log level severity trace debug info warning error croi.log LOG filter console
 lang swift
 
@@ -16,7 +16,9 @@ enum Log {
     static let warning: UInt8, error: UInt8
   }
   static var level: UInt8
-  static func pace()
+  static func start(at severity: UInt8)
+  static func write(_ text: StaticString)
+  static func write(_ text: String)
   static func enabled(_ severity: UInt8) -> Bool
   static func error(_ text: @autoclosure () -> String)
   static func warning(_ text: @autoclosure () -> String)
@@ -44,7 +46,7 @@ croi.log=<level>[,<component>=<level>...]
 
 Every record in the debuglog has a severity, from log.h: `CROI_LOG_TRACE` (0x10), `CROI_LOG_DEBUG` (0x20), `CROI_LOG_INFO` (0x30), `CROI_LOG_WARNING` (0x40), `CROI_LOG_ERROR` (0x50) and `CROI_LOG_FATAL` (0x60).
 An ERROR is a failure someone must act on, a WARNING a degradation, an INFO a change of state that a person reading a boot wants to see, and DEBUG and TRACE detail.
-The console prints a WARNING with a `W` after the thread id, `[00012.055] 00000:00000 W> text`, and an ERROR or FATAL with an `E`; the other records keep `pid:tid> text` (debuglog(2)).
+The console prints a WARNING with a `W` after the thread id, `[00012.055] 00000:00000 W> text`, and an ERROR or FATAL with an `E`; the other records keep `pid:tid> text`.
 
 A process has a level, and a line below it is not written: it takes no slot in the ring.
 The level is INFO unless the process was given another.
@@ -52,12 +54,17 @@ The level is INFO unless the process was given another.
 The line is an autoclosure, so one below the level is never built.
 `print` writes INFO lines, which a level of WARNING or ERROR also drops.
 A longer line than a record holds (216 bytes) is split into records of the same severity.
-A process with a stdout ring (stdio(2)) has no severity per line: a ring carries bytes, so its `Log` lines go into it as `print`'s do, those below its level left out.
+A process with a stdout ring (stdio(2)) prints into that, whatever its level: a ring carries bytes, with no severity.
+A line written with a severity goes to the log all the same.
 `Log.level` is the level as a severity (`Log.Severity` has the values), `Log.enabled` asks whether a severity is written.
+`Log.start(at:)` sets the level a program begins at, which a release build keeps at INFO or above.
+`Log.write` writes bytes as they are, with no severity and no newline of its own, to the console in calls of at most 256 bytes (`log_write`, ath-log(2)); the domain needs the LOG authority.
+A longer text is cut at a line end where one fits, so lines of several programs do not run into each other; a single line over 256 bytes may be cut inside.
+Sys's other `Log` functions go the same way: a WARNING line starts `W> `, an ERROR line `E> `.
 `td_log_level`, `td_log_set_level`, `td_log_enabled` and `td_log_write` are the floor's functions under them, for C and for tier 1's programs: `td_log_write` writes one line of <n> bytes of <text> if its severity is enabled.
 
 The console can fall behind: a serial port carries less than processes can write, and the ring overwrites what it hasn't printed.
-In a debug build, a paced process, one started with `log.pace=on` in its environment or one that called `Log.pace` (`td_log_pace`), looks every 32 records at how far the console is behind, and waits while 384 or more are unprinted.
+In a debug build, a paced process, one started with `log.pace=on` in its environment or one that called `td_log_pace`, looks every 32 records at how far the console is behind, and waits while 384 or more are unprinted.
 If the console prints nothing for a second, the process stops waiting until it moves again.
 The kernel never waits, and neither does a write to a stdout ring.
 The launcher paces itself and every program it starts (launcher(8)), and says at its end how many records the console dropped.
@@ -65,14 +72,13 @@ The launcher paces itself and every program it starts (launcher(8)), and says at
 The level of a process comes from the kernel's command line.
 `croi.log=` names a default level and a level for each component: `croi.log=info,vpu=debug,kernel=trace`.
 A level is `trace`, `debug`, `info`, `warning` or `error`.
-A release build (vx-build(1)) has nothing below INFO: `Log.debug` and `Log.trace` write nothing and never build their lines, a process whose `LOG` says `debug` or `trace` starts at `info`, the kernel takes the same of its own level and says at boot that it did, and nothing paces (`Log.pace` and `log.pace=on` do nothing).
+A release build (vx-build(1)) has nothing below INFO: `Log.debug` and `Log.trace` write nothing and never build their lines, a process whose `LOG` says `debug` or `trace` starts at `info`, and nothing paces (`log.pace=on` does nothing).
 A component is a service's name in its manifest, the name of the program it runs, or `kernel`: `vpu` names the driver devmgr(8) starts as `vpu-acpi-_SB_.VPU0`.
 A service's own name beats its program's.
 A bare level is the default of every program; a component's own level beats it; if a component is named twice the last counts, and so does the last default.
 An item that is neither a level nor `component=level` with a level is ignored.
 The default is `info`.
 
-The kernel's records below the kernel's level are not written.
 The launcher gives each program it starts its level in the environment, `LOG=<level>`, as `croi.log=` names it, and nothing when it names none; the floor reads it as the program starts (launcher(8)).
 A program that may start others (`programs`, manifest(6)) is given the `croi.log=` words too, and devmgr(8) gives each driver its level from them.
 The launcher's own level is read the same way, under the name `launcher`.
@@ -81,10 +87,10 @@ A process the launcher did not start, such as userboot's programs and the kernel
 
 # EXAMPLES
 
-A driver's detail while the rest of the boot stays at INFO, and the kernel's too:
+A driver's detail while the rest of the boot stays at INFO:
 
 ```text
-croi.log=info,vpu=debug,kernel=debug
+croi.log=info,vpu=debug
 ```
 
 A line that costs something to build:
@@ -96,7 +102,7 @@ Log.warning("vpu: firmware answered late (\(ms) ms)")
 
 # SEE ALSO
 
-debuglog(2), stdio(2), launcher(8), log-test(8), log(1), console(4)
+ath-log(2), stdio(2), launcher(8), log-test(8), log(1), console(4)
 
 # BUGS
 
@@ -104,5 +110,7 @@ Pacing is per process: many processes writing at once, each between two looks at
 A process the launcher did not start isn't paced, and a paced one waits holding its output's lock, so its other threads' output waits with it.
 A level cannot be changed in a running process, only at its start.
 `Log` is Sys's, which tier 1's programs, built with the full Swift, do not import; they use `td_log_write` or `print`.
-The kernel has no TRACE or DEBUG records yet, so `kernel=` below `info` changes nothing.
+The kernel's own lines have no severity, so `kernel=` changes nothing.
 A line with a level below INFO is not shown on the console at the default level, and neither is it in the ring, so `log`(1) cannot show it either.
+A program without the floor (the launcher's own test programs, userboot's) reads no `LOG`: its level is INFO until it sets `Log.level`, as the launcher does.
+The lines of Sys's `Log` reach the console with their mark, not as records with a severity.

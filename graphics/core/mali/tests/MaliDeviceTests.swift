@@ -40,6 +40,18 @@ func trianglePipeline(_ gpu: MaliDevice, _ format: PixelFormat = .rgba8) throws 
     vertex: bytes(try assemble(Corpus.varyingVertex)), fragment: bytes(try assemble(Corpus.varyingFragment)), colorFormats: [format]))
 }
 
+/// Whether a render target descriptor the driver wrote names `address`, its rows `rowBytes` apart (08 section 8.4.4, words 8 and 10).
+private func names(_ t: FakeTransport, _ address: UInt64, rowBytes: UInt32) -> Bool {
+  for words in t.memory where words.count > 10 {
+    var i = 0
+    while i + 10 < words.count {
+      if words[i + 8] == UInt32(truncatingIfNeeded: address), words[i + 10] & 0x7FF_FFFF == rowBytes { return true }
+      i += 16
+    }
+  }
+  return false
+}
+
 @Suite struct MaliDeviceTests {
   @Test func memoryIsBoundAtAddressesOfTheVMAndMappedWhereTheIntentAllows() throws {
     let (gpu, t) = try device()
@@ -56,7 +68,7 @@ func trianglePipeline(_ gpu: MaliDevice, _ format: PixelFormat = .rgba8) throws 
 
   @Test func theAddressSpaceEnds() throws {
     let t = FakeTransport()
-    t.userRange = 0x10_0000 + 8192
+    t.userRange = 0x10_0000 + 8192 + 2 * UInt64(MaliDevice.tailBytes)
     let gpu = try MaliDevice(transport: t)
     _ = try gpu.allocate(.upload, bytes: 8192)
     #expect(throws: GPUError.self) { try gpu.allocate(.upload, bytes: 1) }
@@ -345,6 +357,50 @@ func trianglePipeline(_ gpu: MaliDevice, _ format: PixelFormat = .rgba8) throws 
     #expect((gpu.images[odd.handle]!.region.buffer as! FakeBuffer).mappableExports == 1)
   }
 
+  @Test func aPassDrawsIntoAnImageTheDisplaysDriverMadeWhereItLies() throws {
+    let (gpu, t) = try device()
+    t.imports = true
+    let image = try gpu.importHandle(5, as: ImageDescriptor(format: .bgra8srgb, width: 100, height: 30, usage: .copySource | .renderTarget), rowBytes: 448)
+    let record = gpu.images[image.handle]!
+    // The image's pages alone, all of them the GPU's to write.
+    #expect(t.bound.contains { $0.address == record.region.address && $0.buffer === record.region.buffer })
+    #expect(t.isMapped(record.region.address, 448 * 30, writing: true))
+    let pipeline = try trianglePipeline(gpu, .bgra8srgb)
+    let verts = try gpu.allocate(.upload, bytes: 96)
+    var draw = GPUCommandList()
+    draw.render(RenderingInfo(colors: [Attachment(image: image, load: .clear(0, 0, 1, 1))])) { r in
+      r.draw(pipeline, root: verts.address, vertices: 3)
+    }
+    try gpu.graphicsQueue.submit(draw, wait: 0, signal: 1)
+    #expect(names(t, record.region.address, rowBytes: 448), "a render target at the image's address with rows of 448 bytes")
+    gpu.destroy(image)
+  }
+
+  /// Radharc's import of a window's frame: its texture unit and its shaders read it, and a store into it faults.
+  @Test func anImportedImageThatIsOnlyReadCantBeWrittenByTheGPU() throws {
+    let (gpu, t, runner) = try kernelDevice()
+    t.imports = true
+    let image = try gpu.importHandle(5, as: ImageDescriptor(format: .bgra8, width: 128, height: 8, usage: .sampled), rowBytes: 512)
+    let region = gpu.images[image.handle]!.region
+    #expect(t.isMapped(region.address, 4096) && !t.isMapped(region.address, 1, writing: true))
+    (region.buffer as! FakeBuffer).pointer.initializeMemory(as: UInt8.self, repeating: 0x5A, count: 4096)
+    // The address as a program's pointer: a kernel reads the frame through it, and another that stores there faults and changes nothing.
+    let back = try gpu.allocate(.readback, bytes: 4096)
+    let theirs = unsafe GPUMemory(handle: gpu.memories.insert(region), address: region.address, pointer: nil, size: 4096, intent: .device)
+    var read = GPUCommandList()
+    read.copy(theirs, to: back, bytes: 4096)
+    try gpu.graphicsQueue.submit(read, wait: 0, signal: 1)
+    #expect(back.pointer!.load(as: UInt32.self) == 0x5A5A_5A5A)
+    runner.mayFault = true
+    var write = GPUCommandList()
+    write.fill(theirs, bytes: 4096, value: 0)
+    try gpu.graphicsQueue.submit(write, wait: 0, signal: 2)
+    #expect(runner.faults.count == 1, "\(runner.faults)")
+    #expect(region.buffer.pointer.load(as: UInt32.self) == 0x5A5A_5A5A)
+    gpu.destroy(image)
+    #expect(!t.isMapped(region.address, 1))
+  }
+
   @Test func aWindowsFrameIsTheGPUsOwnImageWithItsPaddedRows() throws {
     let (gpu, t) = try device()
     #expect(gpu.limits.features.presentDirect)
@@ -366,15 +422,7 @@ func trianglePipeline(_ gpu: MaliDevice, _ format: PixelFormat = .rgba8) throws 
       r.draw(pipeline, root: verts.address, vertices: 3)
     }
     try gpu.graphicsQueue.submit(draw, wait: 0, signal: 1)
-    var found = false
-    for words in t.memory where words.count > 10 {
-      var i = 0
-      while i + 10 < words.count {
-        if words[i + 8] == UInt32(truncatingIfNeeded: record.region.address), words[i + 10] & 0x7FF_FFFF == 448 { found = true }
-        i += 16
-      }
-    }
-    #expect(found, "a render target at the image's address with rows of 448 bytes")
+    #expect(names(t, record.region.address, rowBytes: 448), "a render target at the image's address with rows of 448 bytes")
     // An import of rows 400 bytes apart is refused (05 section 5.5.5, R1.4), and one of rows too short for the width; the
     // window's own 448 is checked as far as the transport (the fake imports nothing).
     #expect(throws: GPUError.unsupported("an imported image of rows 400 bytes apart: a linear plane's rows are a multiple of 64 bytes, at least its width")) {

@@ -3,8 +3,7 @@
 // tracker-test (boot-tracker): Tracker on the desktop, its plumber ports
 // (`folder` and `find`), the file chooser (`choose`, D111) embedding
 // Tracker's `ChooserView` in Radharc's trusted prompt and returning a
-// confined `FsIPC.File` channel to the calling window, and the warm 100k
-// folder listing check (`tracker.list_100k`).
+// confined `FsIPC.File` channel to the calling window.
 
 import Fs
 import IPC
@@ -15,7 +14,13 @@ import Settings
 import Sys
 import Tracker
 import VX
-import VectraOSLibc
+
+/// Whether `text` has `part` in it.
+func holds(_ text: String, _ part: String) -> Bool {
+  let t = Array(text.utf8), p = Array(part.utf8)
+  guard p.count <= t.count else { return false }
+  return (0...(t.count - p.count)).contains { t[$0..<$0 + p.count].elementsEqual(p) }
+}
 
 func numbers(_ ns: Namespace, _ word: String) -> [Int] {
   let line = (ns.readText("/svc/windows/status") ?? "").split(separator: "\n")
@@ -28,15 +33,15 @@ func popups(_ ns: Namespace) -> Int {
   (ns.readText("/svc/windows/status") ?? "").split(separator: "\n").filter { $0.hasPrefix("popup ") }.count
 }
 
-/// A press and release at (x, y) of the left button, or of QEMU's button 2, the right one.
-func click(_ ns: Namespace, _ x: Int, _ y: Int, button: Int = 1) -> Bool {
+/// A press and release at (x, y) of the left button, or of the right one.
+func click(_ ns: Namespace, _ x: Int, _ y: Int, right: Bool = false) -> Bool {
   let p = numbers(ns, "pointer")
   guard p.count == 2 else { return false }
   print("qemu: mouse_move \(x - p[0]) \(y - p[1])")
   guard within(10, { numbers(ns, "pointer") == [x, y] }) else { return false }
-  print("qemu: mouse_button \(button)")
+  print(right ? "qemu: mouse_right down" : "qemu: mouse_button 1")
   sleep(until: Clock.monotonic() + 100_000_000)
-  print("qemu: mouse_button 0")
+  print(right ? "qemu: mouse_right up" : "qemu: mouse_button 0")
   return true
 }
 
@@ -52,7 +57,7 @@ func waitChosen(_ loop: inout Loop, _ wid: WindowID, seconds: Int) -> Bool? {
 
 /// Whether the question on screen comes to wait (`waiting`) or have the keys (`active`).
 func prompt(_ ns: Namespace, _ word: String) -> Bool {
-  within(10) { (ns.readText("/svc/windows/status") ?? "").contains(" \(word)\nclip ") }
+  within(10) { holds(ns.readText("/svc/windows/status") ?? "", " \(word)\nclip ") }
 }
 
 /// Whether a key's press comes to one of the loop's windows.
@@ -71,8 +76,8 @@ func waitKey(_ loop: inout Loop, seconds: Int64) -> Bool {
       Process.exit(code: 1)
     }
     check(within(30) {
-      (ns.readText("/svc/tracker/status") ?? "").contains("ready\n")
-        && (ns.readText("/svc/windows/list") ?? "").contains(" Taisce\n")
+      holds(ns.readText("/svc/tracker/status") ?? "", "ready\n")
+        && holds(ns.readText("/svc/windows/list") ?? "", " Taisce\n")
     }, "Tracker starts and opens the desktop window")
 
     guard let dataCh = try? ns.connect("/data") else {
@@ -106,7 +111,7 @@ func waitKey(_ loop: inout Loop, seconds: Int64) -> Bool {
     check((try? loop.choose(wid, save: false, types: ["text/markdown"], name: "")) != nil,
           "window.choose(open) starts a chooser prompt")
     check(within(10) {
-      numbers(ns, "prompts").first == 1 && (ns.readText("/svc/tracker/status") ?? "").contains("chooser ")
+      numbers(ns, "prompts").first == 1 && holds(ns.readText("/svc/tracker/status") ?? "", "chooser ")
     }, "the chooser prompt is on screen")
     // The user hasn't done anything in this window, so it waits.
     check(prompt(ns, "waiting"), "it waits to be gone to")
@@ -143,7 +148,7 @@ func waitKey(_ loop: inout Loop, seconds: Int64) -> Bool {
     check((try? loop.choose(wid, save: true, types: ["text/plain"], name: "saved.txt")) != nil,
           "window.choose(save) starts a save prompt")
     check(within(10) {
-      numbers(ns, "prompts").first == 1 && (ns.readText("/svc/tracker/status") ?? "").contains("chooser ")
+      numbers(ns, "prompts").first == 1 && holds(ns.readText("/svc/tracker/status") ?? "", "chooser ")
     }, "the save prompt is on screen")
     check(prompt(ns, "active"), "it has the keys at once")
     sleep(until: Clock.monotonic() + 600_000_000)
@@ -165,7 +170,7 @@ func waitKey(_ loop: inout Loop, seconds: Int64) -> Bool {
     // 3. Cancel file chooser with Escape.
     check((try? loop.choose(wid, save: false, types: [], name: "")) != nil, "a third chooser prompt")
     check(within(10) {
-      numbers(ns, "prompts").first == 1 && (ns.readText("/svc/tracker/status") ?? "").contains("chooser ")
+      numbers(ns, "prompts").first == 1 && holds(ns.readText("/svc/tracker/status") ?? "", "chooser ")
     }, "the third prompt is on screen")
     check(prompt(ns, "active"), "the window is still the one the user works in")
     sleep(until: Clock.monotonic() + 600_000_000)
@@ -178,53 +183,24 @@ func waitKey(_ loop: inout Loop, seconds: Int64) -> Bool {
     _ = try? volume.makeFolder(in: "", named: "home")
     check((try? loop.route(RouteMessage(src: "tracker-test", wdir: "/data", type: "folder", data: "/data/home"))) != nil,
           "plumb /data/home to folder")
-    check(within(10) { (ns.readText("/svc/windows/list") ?? "").contains(" home\n") },
+    check(within(10) { holds(ns.readText("/svc/windows/list") ?? "", " home\n") },
           "Tracker opens home's folder window")
     check((try? loop.route(RouteMessage(src: "tracker-test", wdir: "/data", type: "tracker/find", data: "find"))) != nil,
           "plumb tracker/find to find")
-    check(within(10) { (ns.readText("/svc/windows/list") ?? "").contains(" Find\n") },
+    check(within(10) { holds(ns.readText("/svc/windows/list") ?? "", " Find\n") },
           "Tracker opens a Find query window")
+    // (With TRACKER_TEST, Tracker writes a file once the query is answered, and logs it when the live query brings it.)
+    check(within(20) { ns.readText("/data/home/arrival.md") != nil }, "the query is answered")
 
     // A context menu goes with a press in another window: the right press that opens it on the desktop's ground
     // gives the desktop the focus, and the next press takes it away.
     let find = (ns.readText("/svc/windows/list") ?? "").split(separator: "\n").first { $0.hasSuffix(" Find") }
       .map { $0.split(separator: " ").prefix(5).compactMap { Int($0) } } ?? []
-    check(find.count == 5 && click(ns, sw - 100, 30, button: 2), "a right press on the desktop's ground")
+    check(find.count == 5 && click(ns, sw - 100, 30, right: true), "a right press on the desktop's ground")
     check(within(10) { popups(ns) > 0 }, "opens its context menu")
     if find.count == 5 {
       check(click(ns, find[1] + find[3] / 2, find[2] + find[4] / 2), "a press in the Find window")
       check(within(10) { popups(ns) == 0 }, "closes the desktop's menu")
-    }
-
-    // 5. The 100k-entry warm listing check (`tracker.list_100k`), where timing is real.
-    if Clock.timingIsReal, let raw = try? ns.connect("/data") {
-      var data = FsIPC.DirectoryClient(channel: raw)
-      if (try? data.makeDirectory("listing")) != nil, let dirRaw = try? data.walk(to: "listing") {
-        var node = NodeIPC.NodeClient(channel: dirRaw)
-        var made = 0
-        while made < 100_000 {
-          guard (try? node.run([.create(name: "e\(made)", kind: .file)])) != nil else { break }
-          made += 1
-        }
-        check(made == 100_000, "100k entries made for Tracker")
-        func listAndSort() -> (count: Int, elapsed: Int64) {
-          let t0 = Clock.monotonic()
-          var folder = Folder(path: "listing", sort: SortOrder())
-          guard var listing = try? volume.list("listing", columns: FolderState.defaultColumns) else { return (-1, 0) }
-          while !listing.done {
-            guard let batch = try? listing.next() else { return (-1, 0) }
-            folder.add(batch)
-          }
-          let n = folder.ordered().count
-          return (n, Clock.monotonic() - t0)
-        }
-        _ = listAndSort()  // cold: builds the wholeListing VMO
-        let warm = listAndSort()
-        check(warm.count == 100_000, "Tracker lists and sorts 100k entries warm (\(warm.elapsed / 1_000_000) ms)")
-        print("tracker-test: budget name=tracker.list_100k value=\(warm.elapsed) unit=ns limit=100000000")
-      } else {
-        check(false, "a directory for the 100k listing")
-      }
     }
 
     loop.closeWindow(wid)

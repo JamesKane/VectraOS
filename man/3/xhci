@@ -14,6 +14,7 @@ class usb
 match pci-class 0c.03.30
 match acpi PNP0D10
 match dt spacemit,k1-dwc3
+dma-bits 64
 sd U
 ```
 
@@ -23,6 +24,7 @@ Its core's id is checked, its port made a host's, and its PHY interfaces set as 
 Then it is driven as any xHCI, on the interrupt its node names.
 
 The driver takes the controller from firmware (the legacy handoff, where the controller has the capability), halts and resets it, and gives it a slot table with the scratchpad pages it asks for, a command ring, and one event ring on its first interrupter, at most an interrupt every 250 µs.
+Before the machine restarts or turns off, or the device loses its power, it stops the controller, which reads and writes no memory once its status says it is halted, and does not start it again; where it doesn't halt within 100 ms, the driver says so and ends without answering that its device has stopped.
 Its interrupt is MSI-X where devmgr gave it a vector, else its INTx or, as an ACPI device, the interrupt its `_CRS` names.
 Everything the controller reads or writes is in pages it reaches through its DMA; where firmware says that DMA isn't cache coherent (`_CCA` 0, which devmgr passes on as `--noncoherent`), they are mapped uncached (Normal non-cacheable on arm64).
 The controller's ports are powered, if it switches them.

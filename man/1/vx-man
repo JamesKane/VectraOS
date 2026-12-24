@@ -11,6 +11,7 @@ vx man [-w] [section] title [node]
 vx man --check
 vx man --missing
 vx man --index file
+vx man --usage
 ```
 
 # DESCRIPTION
@@ -28,6 +29,8 @@ With `-w` it prints the page's path instead.
   Prints rows for what needs a page and has neither a page nor a row in `man/missing`.
 : `--index`
   Writes the index to <file>.
+: `--usage`
+  Writes each generated file of usage messages, the shell's commands' `shell/commands/lib/Usage.swift`, from the usage fences of their pages' SYNOPSIS.
 
 ## What the check checks
 
@@ -39,6 +42,7 @@ With `-w` it prints the page's path instead.
   The boot's own test programs need none.
 - A format with a directive table, such as manifest(6), defines every directive in it.
 - `man/missing` lists only what needs a page and has none.
+- Each generated file of usage messages is what the pages say.
 
 ## The backlog
 

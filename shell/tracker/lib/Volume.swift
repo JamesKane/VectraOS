@@ -158,7 +158,11 @@ public final class Volume {
     var client: NodeIPC.NodeClient
 
     /// Its channel, to wait on (readable: changes to take).
+#if hasFeature(Embedded)
+    public func withChannel<R>(_ body: (borrowing Handle) -> R) -> R { body(client.connection.signal) }
+#else
     public func withChannel<R>(_ body: (borrowing Handle) -> R) -> R { body(client.connection.channel) }
+#endif
 
     /// The changes that have come (none if none), waiting until
     /// `deadline` for the first.
@@ -434,9 +438,8 @@ extension Volume.Listing {
   /// What `next` reads first: the whole listing from wholeListing's VMO, or
   /// nil (an older service, or no memory for it).
   mutating func whole() -> [Entry]? {
-    guard let vmo = try? directory.wholeListing(attributes: attributes), let size = try? VMO.size(vmo),
-      size > 0, let m = try? VMO.map(vmo, length: (size + 4095) & ~4095, writable: false),
-      let r = ListingVMO.Reader(m.read(at: 0, count: size))
+    guard let memory = try? directory.wholeListing(attributes: attributes), let bytes = Self.bytes(of: memory),
+      let r = ListingVMO.Reader(bytes)
     else { return nil }
     let names = r.names
     var out: [Entry] = []
@@ -452,5 +455,22 @@ extension Volume.Listing {
                        size: e.size, modified: e.modified, attributes: attributes))
     }
     return out
+  }
+
+  /// The bytes of a memory the service gave.
+  static func bytes(of memory: borrowing Handle) -> [UInt8]? {
+#if hasFeature(Embedded)
+    guard let pages = try? Memory.info(memory).pages, pages > 0, pages < 1 << 32,
+      let m = try? Mapping(shared: memory, length: pages * 4096, writable: false)
+    else { return nil }
+    let bytes = unsafe [UInt8](UnsafeRawBufferPointer(start: m.address, count: Int(m.length)))
+    _ = consume m
+    return bytes
+#else
+    guard let size = try? VMO.size(memory), size > 0,
+      let m = try? VMO.map(memory, length: (size + 4095) & ~4095, writable: false)
+    else { return nil }
+    return m.read(at: 0, count: size)
+#endif
   }
 }

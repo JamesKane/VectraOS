@@ -73,7 +73,7 @@
 #define VK_TRUE 1
 #define VK_UUID_SIZE 16
 #define VK_WHOLE_SIZE (~0ULL)
-typedef uint32_t zx_handle_t;
+typedef uint64_t zx_handle_t;
 
 // Base types.
 typedef uint32_t VkSampleMask;

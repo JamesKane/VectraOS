@@ -114,6 +114,21 @@ import Testing
   #expect(s.takeDamage().width > 0)
 }
 
+/// A dragged window stays under the pointer: after every move, whatever its size, its corner is where it was from the pointer when
+/// the drag began (away from the edges, where it snaps). A drag is a press moved by more than two pixels.
+@Test func aDraggedWindowKeepsItsPlaceUnderThePointer() {
+  let s = Scene(width: 1920, height: 1080)
+  let (w, _) = s.open(title: "dragged", width: 300, height: 200)
+  _ = s.moveTo(w.tab.x + 7, w.tab.y + 5)
+  _ = s.button(down: true)
+  let dx = w.content.x - s.pointer.x, dy = w.content.y - s.pointer.y
+  for (x, y) in [(37, 13), (1, 0), (0, 1), (-90, 41), (5, -60), (-1, -1), (120, 70), (-33, 2)] {
+    _ = s.moveBy(x, y)
+    #expect(w.content.x - s.pointer.x == dx && w.content.y - s.pointer.y == dy)
+  }
+  _ = s.button(down: false)
+}
+
 @Test func theGripAsksForANewSize() {
   let s = Scene(width: 800, height: 600)
   let (w, _) = s.open(title: "w", width: 200, height: 100)
@@ -175,6 +190,54 @@ import Testing
   _ = s.button(down: false)
   #expect(w.content == Rect(x: d.x, y: d.y + 30, width: 335, height: 170))
 }
+
+/// While an edge is dragged the content, and so the frame, takes each size its client has drawn, and no other; what is
+/// listed to draw is a frame of that size.
+@Test func theFrameFollowsAResizeAsTheClientDrawsIt() throws {
+  let s = Scene(width: 800, height: 600)
+  let (w, _) = s.open(title: "w", width: 300, height: 200)
+  let c = w.content, b = w.border, my = c.y + 100
+  /// The area of what is painted of the window: its quads' bounds.
+  func painted() -> Rect {
+    var list = DrawList()
+    s.displayList(Rect(x: 0, y: 0, width: 800, height: 600), into: &list)
+    let own = list.quads.filter { $0.kind == Quad.fill && $0.color == s.decorations.edgeFocused }
+    let x = own.map { Int($0.x) }.min() ?? 0, y = own.map { Int($0.y) }.min() ?? 0
+    return Rect(x: x, y: y, width: (own.map { Int($0.x + $0.width) }.max() ?? 0) - x, height: (own.map { Int($0.y + $0.height) }.max() ?? 0) - y)
+  }
+  func bordered(_ r: Rect) -> Rect { Rect(x: r.x - b, y: r.y - b, width: r.width + 2 * b, height: r.height + 2 * b) }
+  func seq(_ e: [SceneEffect]) throws -> UInt64 {
+    guard case .configure(_, _, _, let n, _)? = e.first else { throw NoConfigure() }
+    return n
+  }
+  // The left edge, whose drag moves the content's corner too.
+  _ = s.moveTo(c.x - 1, my)
+  _ = s.button(down: true)
+  let first = try seq(s.moveBy(-20, 0)), second = try seq(s.moveBy(-20, 0)), third = try seq(s.moveBy(-20, 0))
+  #expect(w.content == c && painted() == bordered(c))
+  // The second is drawn, the third asked for since: the frame is the second's.
+  _ = s.takeDamage()
+  s.present(w.id, seq: second, size: (340, 200), layers: [], damage: Rect(x: 0, y: 0, width: 1, height: 1))
+  let at = Rect(x: c.x - 40, y: c.y, width: 340, height: 200)
+  #expect(w.content == at && painted() == bordered(at) && w.frame.width == 340 + 2 * b)
+  let d = s.takeDamage()
+  #expect(d.x <= at.x - b && d.maxX >= at.maxX + b)
+  // One drawn for an older size, or not at the size its number was given for, changes nothing.
+  s.present(w.id, seq: first, size: (320, 200), layers: [], damage: nil)
+  s.present(w.id, seq: third, size: (500, 200), layers: [], damage: nil)
+  #expect(w.content == at)
+  s.present(w.id, seq: third, size: (360, 200), layers: [], damage: nil)
+  #expect(w.content == Rect(x: c.x - 60, y: c.y, width: 360, height: 200) && w.content.maxX == c.maxX)
+  // Let go: the last size asked for, drawn or not, and a late present of an older one changes nothing.
+  let fourth = try seq(s.moveBy(20, 0)), fifth = try seq(s.moveBy(20, 0))
+  _ = s.button(down: false)
+  let last = Rect(x: c.x - 20, y: c.y, width: 320, height: 200)
+  #expect(w.content == last && painted() == bordered(last))
+  s.present(w.id, seq: fourth, size: (340, 200), layers: [], damage: nil)
+  s.present(w.id, seq: fifth, size: (320, 200), layers: [], damage: nil)
+  #expect(w.content == last)
+}
+struct NoConfigure: Error {}
 
 /// A second click on the tab within the double-click time hides the window; a slower one, or one on another window, doesn't.
 /// The clicks carry their own times, so nothing here waits.
@@ -491,6 +554,15 @@ import Testing
   #expect(p.contains { if case .configure(let id, 16, 12, _, _) = $0 { id == v.id } else { false } })
   #expect(s.screenRect(v) == Rect(x: 150, y: 120, width: 16, height: 12))
   #expect(s.placeEmbedding(host: host.id, id: 9, area: Rect(x: 0, y: 0, width: 5, height: 5)) == nil)
+  // Shown already, no other embedding takes it; let go, it is embedded again.
+  let (rival, _) = s.open(title: "rival", width: 60, height: 60)
+  #expect(s.embed(host: rival.id, view: v.id, id: 1, area: Rect(x: 0, y: 0, width: 5, height: 5)) == nil)
+  #expect(s.embed(host: host.id, view: v.id, id: 9, area: Rect(x: 0, y: 0, width: 5, height: 5)) == nil)
+  #expect(v.embedding?.host == host.id && v.embedding?.id == 7)
+  s.unembed(host: host.id, id: 7)
+  #expect(s.embed(host: rival.id, view: v.id, id: 1, area: Rect(x: 0, y: 0, width: 5, height: 5)) != nil)
+  _ = s.close(rival.id)
+  #expect(s.embed(host: host.id, view: v.id, id: 7, area: Rect(x: 0, y: 0, width: 16, height: 12)) != nil)
   // Gone: its host hears; the host gone, it's shown nowhere.
   let (w, _) = s.openView(title: "other", width: 10, height: 10)
   _ = s.embed(host: host.id, view: w.id, id: 8, area: Rect(x: 0, y: 0, width: 10, height: 10))

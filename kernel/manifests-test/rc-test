@@ -1,0 +1,10 @@
+# rc with redirections and pipelines (user/test/rc/stdio.rc).
+service rc-test
+program rc
+arg /bootfs/etc/rc/stdio
+stack 128
+mount /bootfs bootfs
+mount /bin bootfs/bin
+mount /tmp t-tree/box create
+programs
+until

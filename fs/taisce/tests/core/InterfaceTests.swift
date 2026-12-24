@@ -540,14 +540,86 @@ func withoutEnd(_ stream: [UInt8]) -> [UInt8] { Array(stream.dropLast(13)) }
     fs.journalKeep = 10
     fs.journalDrop = 8
     for i in 0..<20 { _ = try fs.create(root, n("f\(i)"), .file, mode: 0o644, now: 2) }
-    let next = fs.nextSeq  // 41: two records a file
     try fs.sync()
-    #expect(try fs.journal(after: 0).first?.seq == 9)  // the cap
-    for _ in 0..<5 { try fs.sync() }
+    let next = fs.nextSeq  // 41: two records a file
+    #expect(try fs.journal(after: 0).first?.seq == next - 10)
     #expect(try fs.journal(after: 0).map(\.seq) == Array((next - 10)..<next))
     // All of it asked for: the newest stays.
     try fs.trimJournal(through: .max)
     #expect(try fs.journal(after: 0).map(\.seq) == [next - 1])
+  }
+
+  /// A volume whose journal is longer than a commit keeps (one filled
+  /// faster than its commits drop): opened, synced and closed, it is byte
+  /// for byte what it was; a commit with a change drops its part and no more.
+  @Test func aLongJournalAloneIsNothingToWrite() throws {
+    var fs = try newFS()
+    let f = try fs.create(root, n("f"), .file, mode: 0o644, now: 2)
+    let keep = fs.journalKeep, drop = UInt64(fs.journalDrop)
+    fs.journalKeep = .max  // none dropped while it is filled
+    // The records alone, not as many changes: past what is kept by three commits' worth.
+    while fs.nextSeq <= keep + 3 * drop {
+      var c = Changes()
+      for _ in 0..<1024 { fs.journalData(&c, f, root) }
+      try fs.applyChanges(c)
+    }
+    for _ in 0..<4 { try fs.sync() }
+    let before = fs.engine.store.volume.device.storage
+    var copy = MemoryDevice(blocks: UInt64(before.count / 4096))
+    copy.storage = before
+    var again = try FileSystem.mount(copy)
+    #expect(again.journalKeep == keep)
+    for _ in 0..<3 { try again.sync() }
+    #expect(again.engine.store.volume.device.storage == before)
+    let first = try #require(try again.journal(after: 0, limit: 1).first).seq
+    #expect(first == 1)
+    _ = try again.create(root, n("g"), .file, mode: 0o644, now: 3)
+    // The change's own commit, then those that only give its blocks back.
+    for _ in 0..<4 { try again.sync() }
+    #expect(try again.journal(after: 0, limit: 1).first?.seq == first + drop)
+    try again.check()
+  }
+
+  /// Groups that each add several times `journalDrop`: a journal as long
+  /// as it may be grows by none of them, and one longer (a backlog) stays
+  /// as long as it was, until small commits work it off.
+  @Test func aLoadDoesNotOutrunTheJournalsCut() throws {
+    var fs = try newFS()
+    fs.journalDrop = 8
+    var made = 0
+    func load(_ fs: inout FileSystem<MemoryDevice>, _ files: Int) throws {
+      for _ in 0..<files {
+        _ = try fs.create(root, n("f\(made)"), .file, mode: 0o644, now: 2)
+        made += 1
+      }
+      try fs.sync()
+    }
+    func length(_ fs: inout FileSystem<MemoryDevice>) throws -> Int { try fs.journal(after: 0).count }
+    fs.journalKeep = .max
+    try load(&fs, 100)
+    fs.journalKeep = 50
+    var before = try length(&fs)
+    #expect(before == 200)
+    for files in [30, 60, 5, 30] {  // the third adds 10 records, just over 8
+      try load(&fs, files)
+      #expect(try length(&fs) == before)
+    }
+    for _ in 0..<3 {  // two records in, eight out
+      try load(&fs, 1)
+      #expect(try length(&fs) == before - 6)
+      before -= 6
+    }
+    // A mount knows nothing of the groups before it.
+    var again = try FileSystem.mount(fs.engine.store.volume.device)
+    (again.journalKeep, again.journalDrop) = (50, 8)
+    try load(&again, 1)
+    #expect(try length(&again) == before - 6)
+    while try length(&again) > 50 { try load(&again, 1) }
+    for _ in 0..<3 {
+      try load(&again, 40)
+      #expect(try length(&again) == 50)
+    }
+    try again.check()
   }
 
   @Test func aLongQueryNotDeepIsTaken() throws {

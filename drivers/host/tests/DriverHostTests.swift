@@ -62,6 +62,53 @@ private let modes: [Interrupt.Mode] = [.default, .edgeLow, .edgeHigh, .levelLow,
   #expect(log.names == ["b", "a"])
 }
 
+/// A step that says it left the device running is told of, and the others still run.
+@Test func aStepThatDidntStopTheDeviceIsToldOf() {
+  let ending = HostShutdown()
+  ending.add("b") {}
+  ending.addStop("a") { false }
+  #expect(!ending.failed)
+  #expect(ending.run() == ["a", "b"])
+  #expect(ending.failed)
+  let well = HostShutdown()
+  well.addStop("a") { true }
+  well.run()
+  #expect(!well.failed)
+}
+
 @Test func aHostWithNoStepsEndsWithNoneRun() {
   #expect(HostShutdown().run().isEmpty)
 }
+
+/// The bus manager's description of a function reads back as it was
+/// written, among a program's other names.
+@Test func aGrantedFunctionReadsBack() {
+  var f = GrantedFunction(requester: 0x1_0208, vendor: 0x1AF4, device: 0x1042, classCode: 0x01_80_00)
+  f.bars = [GrantedFunction.Window(bar: 1, base: 0x1000_0000, size: 0x1000),
+            GrantedFunction.Window(bar: 4, base: 0x80_0000_0000, size: 0x4000)]
+  f.interrupt = .message(msix: true, vectors: 1, core: 3)
+  #expect(f.text == "pci 10208 id 1af4:1042 18000 bar 1 10000000 1000 bar 4 8000000000 4000 msix 1 3")
+  #expect(f.place == "02:1.0")
+  var g = GrantedFunction(requester: 0x18, vendor: 0x10EC, device: 0x8126, classCode: 0x02_00_00)
+  g.interrupt = .wired(number: 38, refusal: 7)
+  let all = GrantedFunction.all(["/dev", f.text, "framebuffer 0 0 1 1 1 bgr", g.text])
+  f.index = 1
+  g.index = 3
+  #expect(all == [f, g])
+}
+
+/// A platform device: its ranges, and an interrupt for each `wired`.
+@Test func aPlatformDeviceIsDescribedTheSameWay() {
+  var f = GrantedFunction(path: "\\_SB_.HDA_", hid: "CIXH6020")
+  f.bars = [.init(bar: 0, base: 0x70C_0000, size: 0x1_0000), .init(bar: 6, base: 0x7_0000, size: 0x100)]
+  f.interrupt = .wired(number: 268, refusal: 0)
+  f.more = [269, 270]
+  #expect(f.text == "acpi \\_SB_.HDA_ CIXH6020 bar 0 70c0000 10000 bar 6 70000 100 wired 268 0 wired 269 0 wired 270 0")
+  #expect(GrantedFunction(text: f.text) == f)
+  #expect(GrantedFunction(text: "acpi \\_SB_.X -")?.hid == [] && GrantedFunction(text: "acpi \\_SB_.X") == nil)
+}
+
+/// A line that is cut short, or isn't a function's, is none.
+@Test(arguments: ["", "pci", "pci 8", "pci 8 id 1af4 18000", "pci 8 id 1af4:1042", "pci 8 id 1af4:1042 18000 bar 1 10",
+                  "pci 8 id 1af4:1042 18000 bar 6 0 1000", "pci 8 id 1af4:1042 18000 msix 1", "pcix 8 id 1af4:1042 18000"])
+func aBadDescriptionIsNoFunction(_ text: String) { #expect(GrantedFunction(text: text) == nil) }

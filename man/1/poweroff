@@ -1,0 +1,20 @@
+page poweroff 1
+summary turn the machine off
+names poweroff
+src shell/scripts/poweroff
+keys off power launcher
+
+# SYNOPSIS
+
+```usage
+poweroff
+```
+
+# DESCRIPTION
+
+`poweroff` asks the launcher (launcher(4)) to end every service and ask firmware to power the machine off.
+It needs the launcher's tree mounted and does not return when it works.
+
+# BUGS
+
+Services are ended, not asked to finish; a volume's last writes may be lost.

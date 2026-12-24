@@ -181,7 +181,7 @@ public struct FolderState: Equatable, Sendable {
 
   /// Its attributes, as text.
   public var encoded: [(name: String, value: AttributeValue)] {
-    var out: [(String, AttributeValue)] = []
+    var out: [(name: String, value: AttributeValue)] = []
     if let f = frame { out.append((Self.frameAttribute, .string("\(f.x) \(f.y) \(f.width) \(f.height)"))) }
     out.append((Self.viewAttribute, .string(view.rawValue)))
     out.append((Self.columnsAttribute, .string(columns.joined(separator: " "))))
@@ -190,8 +190,15 @@ public struct FolderState: Equatable, Sendable {
   }
 
   public static func == (a: FolderState, b: FolderState) -> Bool {
-    a.frame.map { [$0.x, $0.y, $0.width, $0.height] } == b.frame.map { [$0.x, $0.y, $0.width, $0.height] }
-      && a.view == b.view && a.columns == b.columns && a.sort == b.sort
+    sameFrame(a.frame, b.frame) && a.view == b.view && a.columns == b.columns && a.sort == b.sort
+  }
+
+  static func sameFrame(_ a: (x: Int32, y: Int32, width: Int32, height: Int32)?, _ b: (x: Int32, y: Int32, width: Int32, height: Int32)?) -> Bool {
+    switch (a, b) {
+    case (nil, nil): return true
+    case (let p?, let q?): return p.x == q.x && p.y == q.y && p.width == q.width && p.height == q.height
+    default: return false
+    }
   }
 
   /// Numbers in `s`, apart by spaces.

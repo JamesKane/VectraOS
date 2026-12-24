@@ -12,19 +12,21 @@
 // before any table is written); then the table; then the files; then,
 // last, the request, which is what makes the installed system start.
 
+import DiskTool
+import Fat32
+import FatFsServer
 import IPC
+import InstallPlan
 import Node
 import Sd
 import Sys
-#if canImport(Fat32)
-import Fat32
-#endif
 
 /// A disk the installer has looked at.
 struct FoundDisk {
   let path: String
   let sectors: UInt64
   let sectorSize: Int
+  let readOnly: Bool
   /// Nil for a disk with no table, or one that fails its checks.
   let table: GPT.Table?
 }
@@ -40,6 +42,10 @@ struct PayloadFile {
 
 enum Installer {
   static let payloadDirectory = "/lib/install"
+
+  static func random(_ count: Int) throws(InstallFailure) -> [UInt8] {
+    do throws(Status) { return try CPRNG.draw(count: count) } catch { throw InstallFailure("no random numbers for a GUID") }
+  }
 
   static func say(_ text: String) { print("install: " + text) }
 
@@ -136,7 +142,7 @@ enum Installer {
       let path = "/dev/" + s.name
       guard var d = try? DiskTool.open(path, in: ns), d.sectors > 0 else { continue }
       let table = try? DiskTool.table(&d, path)
-      found.append(FoundDisk(path: path, sectors: d.sectors, sectorSize: d.sectorSize, table: table))
+      found.append(FoundDisk(path: path, sectors: d.sectors, sectorSize: d.sectorSize, readOnly: d.readOnly, table: table))
     }
     return found
   }
@@ -155,36 +161,31 @@ enum Installer {
 
   static func fatNow() -> FatTime { FatTime(unixNanoseconds: Clock.realtime()) }
 
-  static func device(_ partition: String, _ disk: String, sectorSize: Int, _ ns: Namespace) throws(InstallFailure) -> NodeFatDevice {
-    guard let channel = try? ns.open(partition).takeChannel() else { throw InstallFailure("can't open \(partition)") }
-    let ctl = try? ns.open(disk + "/ctl").takeChannel()
-    do throws(FatError) {
-      return try NodeFatDevice(channel, ctl: ctl, sectorSize: sectorSize)
-    } catch {
-      throw InstallFailure("\(partition): \(words(error))")
+  static func device(_ partition: String, _ ns: Namespace) throws(InstallFailure) -> NodeFatDevice {
+    do throws(NamespaceError) { return NodeFatDevice(try SdFile(partition, in: ns)) } catch {
+      throw InstallFailure("can't open \(partition)")
     }
   }
 
-  static func mount(_ partition: String, _ disk: String, sectorSize: Int, _ ns: Namespace) throws(InstallFailure) -> Volume<NodeFatDevice> {
-    let d = try device(partition, disk, sectorSize: sectorSize, ns)
-    do throws(FatError) { return try Volume(d) } catch {
+  static func mount(_ partition: String, _ ns: Namespace) throws(InstallFailure) -> Volume<NodeFatDevice> {
+    let d = try device(partition, ns)
+    do throws(FatError) { return try Volume(d, readOnly: d.readOnly) } catch {
       throw InstallFailure("\(partition) holds no FAT32 volume (\(words(error))); the installer formats a partition it makes, never one that is there")
     }
   }
 
   /// A new FAT32 volume on `partition`, mounted.
   static func format(
-    _ partition: String, _ disk: String, sectorSize: Int, first: UInt64, _ ns: Namespace
+    _ partition: String, first: UInt64, _ ns: Namespace
   ) throws(InstallFailure) -> Volume<NodeFatDevice> {
-    var d = try device(partition, disk, sectorSize: sectorSize, ns)
-    let id: [UInt8]
-    do throws(Status) { id = try CPRNG.draw(count: 4) } catch { throw InstallFailure("no random numbers for a volume's serial number") }
+    var d = try device(partition, ns)
+    let id = try random(4)
     let serial = UInt32(id[0]) | UInt32(id[1]) << 8 | UInt32(id[2]) << 16 | UInt32(id[3]) << 24
     try fat("can't format \(partition)") { () throws(FatError) in
       try Volume<NodeFatDevice>.format(
         &d, label: Array("VECTRAOS".utf8), volumeID: serial, now: fatNow(), hiddenSectors: UInt32(truncatingIfNeeded: first))
     }
-    return try mount(partition, disk, sectorSize: sectorSize, ns)
+    return try mount(partition, ns)
   }
 
   /// The directory `path` of the volume, each part made if it isn't there.
@@ -290,7 +291,7 @@ enum Installer {
       guard let t = d.table else { continue }
       for e in t.used where e.type == GPT.efiType {
         guard let path = try? partitionPath(d.path, e, ns),
-              var v = try? mount(path, d.path, sectorSize: d.sectorSize, ns)
+              var v = try? mount(path, ns)
         else { continue }
         let root = v.root
         guard let croi = (try? v.lookup(root, Array("croi".utf8))) ?? nil, croi.isDirectory,
@@ -305,7 +306,7 @@ enum Installer {
   /// The stick's `\croi\install`, if it has one: the words that answer what the installer asks.
   static func answers(on stick: (disk: FoundDisk, esp: GPT.Entry), _ ns: Namespace) -> [UInt8]? {
     guard let path = try? partitionPath(stick.disk.path, stick.esp, ns),
-          var v = try? mount(path, stick.disk.path, sectorSize: stick.disk.sectorSize, ns)
+          var v = try? mount(path, ns)
     else { return nil }
     let root = v.root
     guard let croi = (try? v.lookup(root, Array("croi".utf8))) ?? nil,
@@ -353,6 +354,7 @@ enum Installer {
     for d in all {
       var tag = ""
       if let stick, NodeIPC.same(stick.disk.path, d.path) { tag = " (the stick this booted from)" }
+      if d.readOnly { tag += " (read-only)" }
       if let t = d.table {
         DiskTool.list(t, d.path) { line in say(starts(line, with: "disk") ? line + tag : line) }
       } else {
@@ -360,7 +362,7 @@ enum Installer {
       }
     }
     let candidates = all.filter { d in
-      guard let t = d.table, !t.free().isEmpty else { return false }
+      guard !d.readOnly, let t = d.table, !t.free().isEmpty else { return false }
       if let stick { return !NodeIPC.same(stick.disk.path, d.path) }
       return true
     }
@@ -381,6 +383,10 @@ enum Installer {
       throw InstallFailure("no disk \(wanted)")
     }
     if let stick, NodeIPC.same(stick.disk.path, target.path) { throw InstallFailure("\(target.path) is the stick this booted from") }
+    guard !target.readOnly else { throw InstallFailure("\(target.path) is read-only: nothing was changed") }
+    if let stick, stick.disk.readOnly {
+      throw InstallFailure("the stick \(stick.disk.path) is read-only, so the boot entry's request couldn't be left on it: nothing was changed")
+    }
     guard var table = target.table else {
       throw InstallFailure("\(target.path) has no GUID partition table, or its checksums are wrong: it won't be given one")
     }
@@ -410,7 +416,7 @@ enum Installer {
     // An existing ESP is checked before anything is written, and let go:
     // sd(3) reads the new table only while no partition is open.
     if case .existing(let e) = plan.esp {
-      var v = try mount(try partitionPath(target.path, e, ns), target.path, sectorSize: target.sectorSize, ns)
+      var v = try mount(try partitionPath(target.path, e, ns), ns)
       let (free, replaced) = try room(&v, files)
       guard free + replaced >= total else {
         throw InstallFailure("the ESP '\(e.name)' has \(GPT.sizeText(free + replaced)) for the files (\(GPT.sizeText(total))): not enough")
@@ -419,13 +425,12 @@ enum Installer {
     }
 
     // The table: the partitions, in free space.
-    let random: [UInt8]
-    do throws(Status) { random = try CPRNG.draw(count: 64) } catch { throw InstallFailure("no random numbers for GUIDs") }
+    let drawnBytes = try random(64)
     var drawn = 0
     let (espEntry, taisce) = try plan.apply(&table) {
       let at = 16 * (drawn % 4)
       drawn += 1
-      return GPT.random(from: Array(random[at..<(at + 16)]))
+      return GPT.random(from: Array(drawnBytes[at..<(at + 16)]))
     }
     do throws(DiskFailure) {
       if plan.changesTable {
@@ -461,11 +466,10 @@ enum Installer {
     // The ESP: made and formatted, or the one that is there; then the files.
     var volume: Volume<NodeFatDevice>
     if case .made = plan.esp {
-      volume = try format(try partitionPath(target.path, espEntry, ns), target.path, sectorSize: target.sectorSize,
-                          first: espEntry.first, ns)
+      volume = try format(try partitionPath(target.path, espEntry, ns), first: espEntry.first, ns)
       say("formatted the ESP as FAT32")
     } else {
-      volume = try mount(try partitionPath(target.path, espEntry, ns), target.path, sectorSize: target.sectorSize, ns)
+      volume = try mount(try partitionPath(target.path, espEntry, ns), ns)
     }
     for f in files {
       let dir = try directory(&volume, f.directory)
@@ -482,7 +486,7 @@ enum Installer {
       if noStick { return }
       throw InstallFailure("installed, but the boot entry's request has nowhere to go (--stick SD names the stick, `--stick none` says there is none)")
     }
-    var sv = try mount(try partitionPath(stick.disk.path, stick.esp, ns), stick.disk.path, sectorSize: stick.disk.sectorSize, ns)
+    var sv = try mount(try partitionPath(stick.disk.path, stick.esp, ns), ns)
     let croi = try directory(&sv, ["croi"])
     try putText(&sv, request, in: croi, name: "bootentry")
     say("request on the stick, \\croi\\bootentry: place=\(place), the entry for \(loader) on \(espGUID), next")

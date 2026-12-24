@@ -6,12 +6,14 @@
 # CMake re-reads this file for every try_compile, so the cache variables we
 # depend on are forwarded via CMAKE_TRY_COMPILE_PLATFORM_VARIABLES.
 
-set(CROI_ARCH "" CACHE STRING "Target architecture: amd64, arm64 or rv64")
+set(CROI_ARCH "" CACHE STRING "Target architecture: amd64 or arm64")
 set(CROI_TOOLCHAIN_DIR "" CACHE PATH "Swift 6.4 toolchain root (contains usr/bin/swiftc)")
 list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES CROI_ARCH CROI_TOOLCHAIN_DIR)
 
-if(NOT CROI_ARCH MATCHES "^(amd64|arm64|rv64)$")
-  message(FATAL_ERROR "CROI_ARCH must be amd64, arm64 or rv64 (got '${CROI_ARCH}')")
+if(CROI_ARCH STREQUAL "rv64")
+  message(FATAL_ERROR "rv64 has no kernel (docs/boards/orangepi-rv2/README.md)")
+elseif(NOT CROI_ARCH MATCHES "^(amd64|arm64)$")
+  message(FATAL_ERROR "CROI_ARCH must be amd64 or arm64 (got '${CROI_ARCH}')")
 endif()
 
 # Find the toolchain pinned by .swift-version via swiftly, unless given.

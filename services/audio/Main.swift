@@ -12,8 +12,8 @@
 //            and its format
 // The service holds no device while nothing plays. At a stream's first
 // frames it leases /dev/audio/0's playback stream (its buffer and its
-// counter), and on its own thread, with an admitted deadline lent by the
-// counter, mixes a quantum (a period) of every stream into the buffer
+// counter), and on its own thread mixes a quantum (a period) of every
+// stream into the buffer
 // for each period the device finishes, `ahead` periods past those the
 // device holds. Once nothing has played for a second it gives the lease
 // back, and the device stops.
@@ -35,17 +35,19 @@ final class Service: @unchecked Sendable {
   var cycles: UInt64 = 0
   var late: UInt64 = 0
   var failure = ""
-  var admission = "none (no system resource)"
-  /// Added to by each write, so an idle mixer wakes (its raw handle).
-  var workRaw: UInt32 = 0
+  /// Added to by each write, so an idle mixer wakes.
+  let work: Counter
   var ready: @Sendable () -> Void = {}
+
+  init() throws(Status) { work = try Counter.create() }
 
   func set(_ body: () -> Void) { lock.withLock { body() } }
 
   var status: String {
     lock.withLock {
       var s = "device /dev/audio/0\nstate \(state)\nformat \(format)\nquantum \(quantum)\nahead \(Mixer.ahead)\n"
-      s += "leases \(leases) cycles \(cycles) late \(late)\nprofile \(admission)\n"
+      // (Athanor gives a program no profile yet: the mixer runs as any thread does.)
+      s += "leases \(leases) cycles \(cycles) late \(late)\nprofile none\n"
       if !failure.isEmpty { s += "failed \(failure)\n" }
       let streams = graph.all
       s += "streams \(streams.count) quanta \(graph.quanta) audible \(graph.audible)\n"
@@ -67,19 +69,18 @@ enum Mixer {
   /// Waits for a stream with frames, plays while there are any, and does
   /// it again, for good.
   static func run(_ ns: Namespace, _ svc: Service) {
-    let work = Handle(raw: svc.workRaw)
     while true {
       while !svc.graph.pending {
-        let seen = (try? Counter.read(work)) ?? 0
+        let seen = svc.work.read()
         if svc.graph.pending { break }
-        try? Counter.wait(work, until: seen + 1)
+        try? svc.work.wait(until: seen + 1)
       }
-      play(ns, svc, profile: profileRaw.load())
+      play(ns, svc)
     }
   }
 
   /// One lease: from the first frames to a second of silence.
-  static func play(_ ns: Namespace, _ svc: Service, profile: UInt32) {
+  static func play(_ ns: Namespace, _ svc: Service) {
     func fail(_ why: String) {
       svc.set {
         svc.state = "idle"
@@ -106,12 +107,9 @@ enum Mixer {
     } catch {
       return fail("the device refused the lease")
     }
-    let clock: Handle
-    do throws(IPCError<AudioLeaseIPC.LeaseError>) {
-      clock = try lease.clock().takeCounter()
-    } catch {
-      return fail("no clock for the lease")
-    }
+    let clock: AudioClock
+    guard let given = try? lease.clock() else { return fail("no clock for the lease") }
+    do throws(Status) { clock = try AudioClock(given) } catch { return fail("the lease's clock isn't one") }
     guard let format = DeviceFormat(sampleIndex: layout.sample, channels: layout.channels) else {
       return fail("the device's format isn't one the graph writes")
     }
@@ -120,14 +118,9 @@ enum Mixer {
     let size = (Int(periods) * periodBytes + 4095) & ~4095
     let mapping: Mapping
     do throws(Status) {
-      mapping = try VMO.map(vmo, length: size)
+      mapping = try Mapping(shared: vmo, length: UInt64(size))
     } catch {
       return fail("can't map the lent buffer")
-    }
-    if profile != 0 {
-      let p = Handle(raw: profile)
-      try? Profile.lend(p, from: clock)
-      _ = p.release()
     }
     let names = ["s16", "s32", "f32"]
     svc.set {
@@ -156,12 +149,12 @@ enum Mixer {
     var seen: Int64 = 0
     while true {
       do throws(Status) {
-        try Counter.wait(clock, until: seen + 1, deadline: Clock.monotonic() + 1_000_000_000)
+        try clock.wait(until: seen + 1, deadline: Clock.monotonic() + 1_000_000_000)
       } catch {
         svc.set { svc.failure = "the device stopped taking periods" }
         break
       }
-      seen = (try? Counter.read(clock)) ?? (seen + 1)
+      seen = clock.periods
       let done = UInt64(seen)
       // The device holds done..<done+lead; any of those not written were
       // played as whatever the slot held: the service was late.
@@ -188,20 +181,13 @@ enum Mixer {
     let dispatcher: IPCDispatcher
     do throws(Status) { dispatcher = try IPCDispatcher() } catch { Process.fail("can't make a dispatcher") }
     let tree = NodeTree(dispatcher: dispatcher)
-    let svc = Service()
-    do throws(Status) {
-      svc.workRaw = try Counter.create().release()
-    } catch {
-      Process.fail("can't make a counter")
-    }
-    let workRaw = svc.workRaw
+    let svc: Service
+    do throws(Status) { svc = try Service() } catch { Process.fail("can't make a counter") }
     let graph = svc.graph
     /// A write to a stream: its bytes queued and the mixer woken, or nil, the write waiting for room.
     func push(_ stream: PushStream, _ data: [UInt8]) -> UInt32? {
       guard let n = stream.write(data) else { return nil }
-      let work = Handle(raw: workRaw)
-      try? Counter.add(work, 1)
-      _ = work.release()
+      try? svc.work.add(1)
       return n
     }
     let node = tree.stream("audio", NodeStream(perChannel: {
@@ -243,27 +229,12 @@ enum Mixer {
     svc.ready = { tree.ready(node) }
     tree.text("status", read: { svc.status })
 
-    // The mixer, and its deadline: a quantum's work in each quantum (at
-    // 44.1 kHz, 256 frames are 5.8 ms), admitted under the system resource.
     let mixer: Handle
     do throws(Status) {
       mixer = try Thread.spawn { Mixer.run(ns, svc) }
     } catch {
       Process.fail("can't start the mixer")
     }
-    if let r = start.take(HandleType.info(HandleType.resource(.system), 4)) {
-      let period: Int64 = 5_804_988
-      if let profile = try? Profile.deadline(resource: r, capacity: 1_000_000, deadline: period, period: period)
-      {
-        let refusal = (try? Profile.apply(profile, to: mixer)) ?? 0xFFFF
-        let admitted = refusal == 0
-        svc.set { svc.admission = admitted ? "deadline 1 ms of each 5.8 ms, admitted" : "refused (\(refusal))" }
-        if admitted { profileRaw.store(profile.release()) }
-      } else {
-        svc.set { svc.admission = "none (no profile)" }
-      }
-    }
-
     guard let export = start.export() else { Process.fail("no export (its manifest's `export`)") }
     do throws(Status) {
       try tree.serve(export)
@@ -281,15 +252,4 @@ final class NewStream: @unchecked Sendable {
   var format = StreamFormat.standard
   var line: [UInt8] = []
   var stream: PushStream?
-}
-
-/// The admitted profile's raw handle, once there is one: the mixer lends
-/// it from each lease's counter.
-let profileRaw = RawCell()
-
-final class RawCell: @unchecked Sendable {
-  let lock = Lock()
-  var raw: UInt32 = 0
-  func load() -> UInt32 { lock.withLock { raw } }
-  func store(_ r: UInt32) { lock.withLock { raw = r } }
 }

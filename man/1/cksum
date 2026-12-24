@@ -1,0 +1,34 @@
+page cksum 1
+summary print a file's checksum and size
+src shell/commands/lib/Commands.swift
+keys checksum crc cksum size verify compare
+
+# SYNOPSIS
+
+```usage
+cksum file ...
+```
+
+# DESCRIPTION
+
+`cksum` reads each <file> whole and prints `crc size file`: the CRC of POSIX cksum(1) (polynomial 0x04C11DB7, the length folded in, complemented) in decimal, the size in bytes, and the name as given.
+Its sums are the ones the host's `cksum` prints, so a file of the terminal's tree (`/mnt/term`, cpu(8)) can be compared with its original.
+A file longer than one message is read over a ring when its server serves one (node(5)), and by messages otherwise.
+
+# EXAMPLES
+
+```rc
+% cksum /mnt/term/root/hello.txt
+```
+
+# SEE ALSO
+
+cat(1), cp(1), cpu(8)
+
+# DIAGNOSTICS
+
+`cksum: file: file does not exist` and the exit status 1 for a file that can't be read; the others are still summed.
+
+# BUGS
+
+A file is held whole in memory while it is summed.

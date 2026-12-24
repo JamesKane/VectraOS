@@ -17,7 +17,7 @@ import Testing
 import TextLayout
 import UICore
 
-@MainActor final class Store: SettingsStore {
+final class Store: SettingsStore {
   var kept: [String: SettingLayers] = [:]
   var recorded: [Grants.Entry] = []
   /// The volume takes nothing.

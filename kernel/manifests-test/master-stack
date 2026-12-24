@@ -1,0 +1,9 @@
+# The first layout for `tile` workspaces: master-stack arranges them when Radharc asks. It ends if Radharc does, and starts again.
+service master-stack
+describe Tiling layout: arranges windows as one large and several small
+group desktop
+program master-stack
+stack 128
+use windows
+grant windows layout
+restart on-failure

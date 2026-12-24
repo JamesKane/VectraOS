@@ -1231,6 +1231,75 @@ arch at a time from now on), and the board's ordinary run is clean.
 - **The owner's volume:** opening it writes nothing now; the whole rehearsal passed on a
   copy at 02701083, Croi reading everything after it.
 
+**2026-12-23, night: 00015fcf is ready but for the board's ordinary run** (the board is
+held by the owner; `athanor` stays at 994fecfd until that run is clean). The full rounds
+were at 1661717d: arm64 82 of 82 on the Mac, amd64 69 of 69 on brimstone, 934 host tests.
+After it only the Inspector changed, retested on both arches.
+
+- **The everyday desktop on the board** (3161831f, on the Mali): 981 cpu sessions and
+  about 39,000 programs in eight minutes, no arena full, and Restart from Deskbar in
+  order, the GPU's MCU halted before devmgr's quiesce. The first session had stopped after
+  five minutes with 511 Signals in use; the arenas are now sized by RAM.
+- **`kernel-athanor/` is `kernel/`**, and Croi is deleted there.
+- **TLB shootdowns on amd64:** one for each hold of a domain's lock, none for a reap,
+  where each page had its own (30,576 to 2,201 in smpstress).
+- **arm64 user mode runs `wfe`** with the event stream on.
+- **The everyday image has what Croi's board desktop had**, glmark2 and vkmark with it
+  (they need `-DATHANOR_TIER1=ON`). Both draw, end and close on Venus; on the board not yet.
+- **Fixed from the owner's use:** a window's frame follows the drag of its border (Croi
+  has the same fault); the launcher starts nothing once the machine goes down; the
+  Inspector no longer shows an ended process under Other.
+- **Not brought over** (`docs/unported.md`): the VPU's and the NPU's drivers, the small
+  buses, `send`, crashd.
+
+**2026-12-24, `athanor` at 00015fcf: official.** The ordinary run on the Orange Pi 6 Plus
+is clean: conformance 156 of 156, smpstress 97 of 97 (with the arenas filled: 4087 domains,
+8175 threads, 15,456 handles in one domain), desktop-test 159 checks with 77 skipped (no keys
+or pointer, no volume), then the launcher's reboot. The
+everyday desktop then ran on the Mali for about nine minutes with the owner using it: the
+frame follows a resize, Spinning Square and the other windows drew, vkmark ran whole (score
+3137 in a window; not a bench), and Restart ended in order, the GPU's MCU halted before
+devmgr's quiesce. After that halt Radharc still tries one frame, which fails and does no
+harm. The owner did not run glmark2, so on the board it is still not shown. The volume
+images at this version passed the rehearsal on a copy of the volume (dry run and open change
+nothing; files written and removed leave only the root's times and version, and a shorter
+change journal; Croi reads all 354 files after), and **the dry run on the board is clean**:
+Athanor names the one partition it would write, both disks stay read-only, and the partition's
+hash is the same after.
+
+**2026-12-24: Athanor has written the owner's volume on the board** (their yes; 00015fcf).
+Three boots, the partition compared with the backup after each: `open` changed not a byte;
+`files` wrote five files and its markers, which the next boot read back from the disk, the
+write after the last sync with them, and removed. After it, all 378 nodes are the backup's but
+for the root's mtime, ctime and version, `vx fsck` is clean (txg 1410), 13 of the partition's
+16,384 pieces of 4 MiB differ, and the rest of the disk and the backup are as they were. The
+Samsung's write counters (nvmecontrol, log page 2) did not move for these writes either, so
+they are no evidence that nothing was written: judge by the bytes.
+
+**2026-12-24: the everyday desktop runs on the owner's volume** (`everydayvolume`, 9887d537;
+their yes). Its driver list was the volume image's, without network, sound and SD: found by
+the rehearsal on a copy, which then passed whole: use and restart, a power cut while files
+were being copied, and Croi reading all 355 files after. On the board, two sessions on the
+Mali: the theme set in the first was there in the second, and a folder made in the second is
+on the disk. After each, `vx fsck` is clean (txg 1421, 1425), and beside that folder and the
+boot count only three Settings entries differ from the backup. glmark2 ran whole on the Mali
+(2988; 15 of Croi's budgets missed, for the speed pass). The second session's restart is not
+in the console's record: board-run.sh listened for 15 minutes whatever the deadline (fixed),
+so its order is shown by the first session only. Not tried on the board: a power cut. Next:
+the exit run.
+
+**2026-12-24: the exit run passed whole at a018108b**: `vx ci -j 4` on this Mac in about 35
+minutes: host tests, rc-oracle 150 of 155 with its 5 known differences, amd64 69 of 69 and
+arm64 82 of 82 boots, both release builds and their boots, loc, theme, man, hardware and risk.
+The boots took 344 s and 403 s, over the 5 minutes the rule allows. The switch to main waits
+for the owner's word.
+
+**2026-12-24: main is Athanor** (the owner's yes). `croi-final` is the tag of the last main on
+Croi. The `athanor` branches merged as they were at the exit run; rv64 waits for the kernel's
+own, and `docs/unported.md` lists the programs not moved yet. Next, in the owner's order: the
+kernel that loads anywhere (§13), then speed against `bench/history/sky1.tsv`, then
+maintainability.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
@@ -1622,3 +1691,108 @@ shootdown, mutex). Is each property that Athanor also needs covered by AthanorCo
 | 4 | **The syscall ceiling** (D2: 94, "only goes down") counts Croi's calls. What replaces it? | Set it to abi.h's count on that day (38 now), in a decision entry |
 | 5 | **Programs with no Athanor build** (drivers, GPU, ports): keep their sources unbuilt until each is ported? | Keep, with commit 0's table. Nothing checks them meanwhile |
 | 6 | **`kernel-athanor` becomes `kernel/`?** | Yes, as the last commit |
+
+## 13. Deleting Croi (from 2026-12-23)
+
+Croi goes from this branch in commits of their own; what a later job needs of it is named here by commit and path, not kept in the tree.
+
+### For the kernel that loads anywhere (the owner, 2026-12-23: the first job after the switch)
+
+It reuses Croi's mechanism: a static PIE that the loader places where firmware has room, and relocates.
+
+| What | Commit | Where |
+|---|---|---|
+| Placing and relocating the image, and the order of the whole path | ac4105b8 | `boot/Loader/Main.swift`: `bootKernel` (`allocatePages` for `elf.size`, then `elf.load(from:into:runningAt:)`) |
+| The relocation: zeros, segments, then R_*_RELATIVE only | ac4105b8 | `lib/elf/Elf/ElfImage.swift`: `load`, `relocate` |
+| The jump with the handoff's address in a register | ac4105b8 | `boot/arch/{amd64,arm64}/enter.S`: `croi_arch_enter_kernel` |
+| Linking the kernel as a static PIE | 88d9b4ea | `kernel/CMakeLists.txt` (`croi_image`, which the loader's own link still uses: `cmake/CroiImage.cmake`, `ld/image.ld`) |
+| The kernel's first steps from a handoff in a register | 1c150d19 | `kernel/arch/{amd64,arm64}/start.S`, `kernel/Kernel/Main.swift` |
+| A place for a panic record the next boot finds, derived from where RAM starts | ac4105b8 | `boot/Loader/Main.swift`: `claimCrashLog`; `MemoryMap.lowestRam` |
+
+Only for a higher-half kernel with KASLR (slice 2b, undecided), at ac4105b8: `kaslrEntropy` and `CROI_KASLR_*` (`lib/handoff/include/handoff.h`),
+the boot page tables (`boot/Loader/BootPageTables.swift` over `lib/pagetables`, whose builder stays for the Mali driver),
+`croi_arch_entropy` (RDRAND, RNDR), and arm64's MAIR and TCR in `enter.S`.
+
+Things to know from it:
+- Firmware's `AllocatePages` doesn't zero; `BootServices.allocatePages` and `ElfImage.load` both do, before the relocation.
+- An image linked as ET_EXEC is refused by Croi's loader and a PIE by today's: the two change in one commit.
+- Today's warm boot copies segments to their link addresses (`kernel/kernel/core/WarmBoot.swift`) and needs the same relocation.
+- arm64 must have the relocated image cleaned to the point of coherency before the MMU goes off; the loader cleans what it knows to be the
+  kernel's, so the range moves with the image.
+
+### The panic's list of register writes (kept until the owner decides)
+
+Croi's kernel could stop devices itself on the way down (D196): devmgr registered register writes ahead of time, and a panic replayed them before
+its warm boot. Whether Athanor's kernel gets such a list, to stop the GPU's firmware for one, is open. Until it is decided these stay, though
+nothing on the device uses them: `drivers/devmgr/host/PanicList.swift` with `drivers/devmgr/tests/PanicListTests.swift` (the sets devmgr made), and
+`lib/quiesce` with its tests (the format, the checks and the replay). The call's layout is in
+`system/sys/host/abi/include/power.h`. The kernel's side is only in the history, at 1c150d19:
+`kernel/Kernel/PanicQuiesce.swift` (the registration and the replay over the machine), and its callers `Power.swift` and `WarmBoot.swift` beside it.
+
+### The loader (the third commit)
+
+It has one path now. `croi_handoff_t` is gone: `lib/handoff` keeps the memory ranges, which the kernel reads, and the loader's own records of
+the console and the framebuffer. The options it read from the kernel's command line are gone with it (`croi.kaslr=off`,
+`loader.console=dbg2`, `croi.panic=warmboot`). rv64's part is in the board's notebook (`docs/boards/orangepi-rv2/README.md`).
+
+### The rest of userland (the fourth commit)
+
+`user/m2` and the unused `kernel-athanor/lib/supply` are gone. m2 was the only measure of the kernel's and IPC's budgets: what it measured, how, and
+the limits it held are in `docs/performance.md` ("Kernel and IPC"), for the speed pass; the source is at defc95fb. node-test stays as tier 1's.
+
+Croi's launch-test and desktop-test are gone too, compared with Athanor's suites check by check. What no suite had is in one now: keys through
+`/dev/kbin` and records through `/dev/mousein` (InputTest), an ARP conversation with the card (NetSuite), a name only dns could find and 9gate
+before it is told (NamesSuite), a commit nobody asked for, a file removed before its mapping was read, and one let go for others and read again
+(FsSuite), a pass session denied (lock-test), and what rc passes to rc (check-cpu.sh). Two have no counterpart, for want of the kernel's part:
+a mapped file's page can't be evicted, as the kernel takes none back, and a service's memory can't be read, as it counts none. One is hosted
+alone: a manual on the volume, bound before the image's. launch-test's budgets are in `docs/performance.md`, "Files, memory and ciphers".
+
+### The ABI headers (the fifth commit)
+
+The 20 headers of module CroiAbi are in `system/sys/host/abi/include`, beside the hosted Sys that speaks them. The device reads three of them for
+itself: `processargs.h` (linkmap(6)'s record), `shared.h` (the processor's feature bits), and through `croi/runtime.h` what `croi/syscall.h`
+includes. Croi's ABI tests are gone with the kernel's enums they compared: SysTests checks the hosted Sys's statuses against `object.h`, and TraceTests
+the trace ring's layout against `trace.h`, and LdTests hold linkmap(6)'s record to its version. The lists of every constant and field a program built earlier relied on (`facts-<arch>.txt`) are at
+19777736; Athanor's own is `kernel/tests/abi-golden.txt`.
+
+### The rest of `kernel/` and its libraries (the sixth commit)
+
+Nothing built them. Eleven libraries held the protocols of Croi's kernel, which its model checks explored: `lib/{cbs,channellife,chunked,clock,
+dmalife,handletable,mutexlife,portlife,supplylife,tasklife,tlblife}`, last at cad61867. Athanor's kernel has its own models of the like
+(`kernel/kernel/tests/Model`: leases, pins, a domain's end, the shootdown, sleeping, stopping), on the same checker (`lib/check`).
+
+What an rv64 port of Athanor's kernel can start from:
+
+| What | Commit | Where |
+|---|---|---|
+| CSRs and instructions: interrupts, Sv39 and ASIDs, Sstc, Zicbom, AIA's registers, V's state, the PMU, SBI calls, entering a new kernel | cad61867 | `kernel/arch/rv64/cpu.S`, their C declarations in `kernel/include/{kernel,aspace,cache,xstate,user}.h` |
+| The trap entry, with the emergency stack; the context switch; user access with its fixups | cad61867 | `kernel/arch/rv64/{exceptions,thread,usercopy}.S`, `kernel/include/{stack,thread,usercopy}.h` |
+| The first entry, and a hart that starts with its MMU off | cad61867 | `kernel/arch/rv64/{start,smp}.S`, `kernel/include/smp.h` |
+| The interrupt controllers, timers, page tables, extended state and SBI's use of them | 1c150d19 | `kernel/Kernel/Irq/{Aia,Interrupts,Ipi}.swift`, `Time/{Clock,Timers}.swift`, `Vm/ArchAspace.swift`, `Sched/ExtendedState.swift`, `Smp.swift`, `Power.swift` |
+| The RISC-V IOMMU | 1c150d19 | `kernel/Kernel/Iommu/RiscvIommu.swift` |
+| The ISA from the RHCT, and the harts from the MADT | 1c150d19 | `kernel/Kernel/Acpi/{Rhct,Madt}.swift` |
+
+The devicetree code, `firmware/dts` and the board's notebook stay in the tree (`docs/boards/orangepi-rv2/README.md`, "rv64's build and tests").
+
+### Croi's calls in the manual (the seventh commit)
+
+Section 2 has no page of Croi's calls now: the 31 were last at ed40f68b (`man/2/{account,bti,channel,counter,cprng,debuglog,exception,futex,handle,
+interrupt,iommu,ioports,job,msi,null,object,pager,pmu,port,process,profile,resource,smc,supply,syscall,system,task,thread,trace,vmar,vmo}`).
+Athanor's are the ath-* pages, and the Sys over them the sys-* pages. `vx man --check` asks for a page of every call in `abi.h`, and `vx loc` counts
+those calls against a ceiling of 38 (D227).
+
+### Croi's documents (the eighth commit)
+
+`docs/kernel` holds only `rules.md` now, rewritten for Athanor. Croi's design notes were last at 2ac66a8f: `docs/kernel/README.md`, `roadmap.md`,
+`zircon-divergences.md` and `design/{boot,cpu,debugging,drivers,hardening,iommu,memory,objects,user}.md`. A decision, a notebook or a source comment that names
+one means it there. The board facts that only they had are in the boards' notebooks (the Radxa Dragon Q8B's is new). What a later piece of the kernel may want from them:
+
+| For | Read, at 2ac66a8f |
+|---|---|
+| Driving an IOMMU: VT-d, AMD-Vi, SMMUv3 and v2, the RISC-V IOMMU; what QEMU's models do and don't | `docs/kernel/design/iommu.md`; the code is `kernel/Kernel/Iommu` at 1c150d19 |
+| Pointer authentication, branch targets, SMEP and SMAP, KASLR | `docs/kernel/design/hardening.md`, `docs/kernel/roadmap.md` (K14j to K14s) |
+| Timers under KVM: a TSC deadline runs on the host's clock, about 30 ppm off, and one past about 6000 s wraps | `docs/kernel/design/cpu.md` |
+| Idle states, and a wake timer for those that stop a core's own | `docs/kernel/roadmap.md` (K15c), `docs/kernel/design/cpu.md` |
+| Eviction and reclaim | `docs/kernel/roadmap.md` (K14a, K14f), `docs/kernel/design/memory.md` |
+
+QEMU's arm64 `virt` has only the console's PL011: a second one crashed edk2 before the loader ran.

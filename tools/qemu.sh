@@ -26,7 +26,7 @@
 # In test mode the guest may type: a console line holding `qemu: sendkey
 # KEYS` sends each of KEYS (QEMU's key names, separated by spaces) through
 # the monitor's sendkey, to the keyboard the guest's driver last activated
-# (V2 7d: launch-test's key through virtio-input); one holding `qemu:
+# (V2 7d); one holding `qemu:
 # keydown KEY` presses KEY and one holding `qemu: keyup KEY` releases it
 # (QMP's input-send-event, for key repeat); one holding `qemu:
 # mouse_move DX DY` or `qemu: mouse_button N` runs that command, for the

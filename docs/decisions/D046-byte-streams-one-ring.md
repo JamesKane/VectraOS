@@ -43,3 +43,32 @@ descriptors (Sys's StreamParts). One client, as a ring has one writer:
 rc on a pty relays the terminal to its foreground program, from one
 reader of its stdin. ^D is an event for a controller that takes it
 (Control.takeEnds), as a ring's end can't be taken back.
+
+**On Athanor (2026-12-22).** The same rings, numbers and argument shape,
+with Athanor's objects for the rest. Each descriptor's ring is alone in a
+Memory. The counters, port and channel become one Signal a side, on which
+a descriptor has two bits, and a Doorbell a descriptor on the other side's
+Signal: ringing it raises the first bit, and its last handle's close, by
+hand or by the domain's end, raises the second, which is peer death. The
+maker closes its own copy, or the end is never raised. A pipe has both
+ends in one process and needs no Doorbell: it raises the process's own
+Signal, and a word says that an end has closed.
+
+**A reader that has gone is Plan 9's (2026-12-22, owner).** The write
+raises the note `sys: write on closed pipe` on the writing program itself,
+which ends by it unless its note handler takes it; then the write fails.
+There is no flag and no variable for it. The note is raised in the floor's
+write path, so C, Swift and FDIO programs behave alike, and the text
+reaches the parent on the status page. Finding out takes a poll of the
+Signal at each write, a kernel entry even when the ring has room: without
+it a small write would succeed into a ring nobody reads.
+
+**One stream, one ring for 1 and 2 (2026-12-22, owner).** A ring each
+loses the order between a program's stdout and stderr where `>[2=1]` sends
+both to one place, which Plan 9, with one open file behind both, keeps. So
+where a child's 1 and 2 name the same stream, rc gives it no 2, and the
+floor puts its stderr into its stdout's ring, as for any child given none:
+one ring, one producer, one relay. Two of rc's own descriptors are the same
+stream when they go by the same ring, so 2 is 1 in an rc given no 2 itself,
+and the order holds through an rc started by rc. The same stream on
+descriptors above 2 still has a ring for each, in no order between them.

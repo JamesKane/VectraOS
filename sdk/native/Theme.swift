@@ -20,8 +20,8 @@ extension Loop {
   public func theme() -> Theme? {
     guard let ns = NativeProcess.namespace,
       let memory = try? ns.memory(Self.themePath + "/resolved", executable: false),
-      let m = try? VMO.map(memory.vmo, length: (Int(memory.size) + 4095) & ~4095, writable: false),
-      let wire = RadharcIPC.ResolvedTheme(decoding: m.read(at: 0, count: Int(memory.size)))
+      let m = try? Mapping(shared: memory.vmo, length: memory.size, writable: false),
+      let wire = RadharcIPC.ResolvedTheme(decoding: unsafe [UInt8](UnsafeRawBufferPointer(start: m.address, count: Int(memory.size))))
     else { return nil }
     return Theme(wire)
   }

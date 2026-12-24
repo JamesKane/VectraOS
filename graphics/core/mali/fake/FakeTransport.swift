@@ -19,15 +19,15 @@ public final class FakeBuffer: MaliBuffer {
   public func cleanInvalidate() { maintenance += 1 }
   /// How many handles were exported.
   public var exports = 0
-  public func exportVMO() -> UInt32? {
+  public func exportVMO() -> UInt64? {
     exports += 1
-    return UInt32(1000 + exports)
+    return UInt64(1000 + exports)
   }
   /// How many mappable handles were exported (a window's image, memory).
   public var mappableExports = 0
-  public func exportMappableVMO() -> UInt32? {
+  public func exportMappableVMO() -> UInt64? {
     mappableExports += 1
-    return UInt32(2000 + mappableExports)
+    return UInt64(2000 + mappableExports)
   }
   public init(size: Int, cpuCached: Bool = false) {
     self.cpuCached = cpuCached
@@ -50,9 +50,17 @@ public final class FakeTransport: MaliTransport {
   public var groups: [UInt32: [UInt32]] = [:]
   public var syncs: [UInt32: UInt64] = [:]
   public var submits: [(group: UInt32, jobs: [MaliJob], waits: [(sync: UInt32, value: UInt64)], signals: [(sync: UInt32, value: UInt64)])] = []
+  public var buffersAreFew = false
   public var created = 0
   public var destroyed = 0
   public var failSubmit = false
+  /// Whether the submits' signals wait for `finish`: the work is still running until then.
+  public var holdsWork = false
+  var running: [(sync: UInt32, value: UInt64)] = []
+  public func finish() {
+    for s in running { raiseSync(s.sync, to: s.value) }
+    running = []
+  }
   /// At each submit: the words of each job's stream, and of every bound buffer (the work is "done" at once, and its memory let go).
   public var streams: [[UInt64]] = []
   public var memory: [[UInt32]] = []
@@ -132,8 +140,36 @@ public final class FakeTransport: MaliTransport {
     rangeCalls.append(("dummy", address, size))
   }
 
+  /// What is mapped read-only (`bindReadOnly`): the zeros around every range, and other processes' images that are only read.
+  public var readOnly: [(address: UInt64, buffer: FakeBuffer, size: Int)] = []
+  public func bindReadOnly(vm: UInt32, buffer: any MaliBuffer, size: Int, address: UInt64) throws(GPUError) {
+    readOnly.append((address, buffer as! FakeBuffer, size))
+  }
+
+  /// Whether another process's memory can be imported; any handle then names some.
+  public var imports = false
+  public func importBuffer(vmo: UInt64, size: Int) throws(GPUError) -> any MaliBuffer {
+    guard imports else { throw .unsupported("importing memory") }
+    created += 1
+    return FakeBuffer(size: size)
+  }
+
+  /// Whether the GPU can read all of `size` bytes at `address`, or with `writing` write them.
+  public func isMapped(_ address: UInt64, _ size: Int, writing: Bool = false) -> Bool {
+    var at = address
+    let end = address + UInt64(size)
+    let all = bound.map { ($0.address, $0.address + UInt64($0.buffer.size)) }
+      + (writing ? [] : readOnly.map { ($0.address, $0.address + UInt64($0.size)) }) + ranges.map { ($0.address, $0.address + UInt64($0.size)) }
+    while at < end {
+      guard let next = all.first(where: { $0.0 <= at && at < $0.1 })?.1 else { return false }
+      at = next
+    }
+    return true
+  }
+
   public func unbind(vm: UInt32, address: UInt64, size: Int) {
-    bound.removeAll { $0.address == address }
+    readOnly.removeAll { $0.address >= address && $0.address < address + UInt64(size) }
+    bound.removeAll { $0.address >= address && $0.address < address + UInt64(size) }
     if ranges.contains(where: { $0.address < address + UInt64(size) && address < $0.address + UInt64($0.size) }) {
       cut(address, size)
       rangeCalls.append(("unmap", address, size))
@@ -168,20 +204,22 @@ public final class FakeTransport: MaliTransport {
   public func raiseSync(_ sync: UInt32, to value: UInt64) { if (syncs[sync] ?? 0) < value { syncs[sync] = value } }
   public func wait(sync: UInt32, value: UInt64, timeoutNanoseconds: UInt64) -> Bool { (syncs[sync] ?? 0) >= value }
   /// A sync's handle: its id plus 7000, for a test to see which sync it names.
-  public func syncHandle(_ sync: UInt32) -> UInt32? { syncs[sync] == nil ? nil : 7000 + sync }
+  public func syncHandle(_ sync: UInt32) -> UInt64? { syncs[sync] == nil ? nil : 7000 + UInt64(sync) }
 
   public func submit(group: UInt32, jobs: [MaliJob], waits: [(sync: UInt32, value: UInt64)],
               signals: [(sync: UInt32, value: UInt64)]) throws(GPUError) {
     if failSubmit { throw .failed("submit", code: -1) }
     guard keepsSubmits else {
-      for s in signals { raiseSync(s.sync, to: s.value) }
+      running += signals
+      if !holdsWork { finish() }
       return
     }
     submits.append((group, jobs, waits, signals))
     boundAtSubmit = bound.map { (address: $0.address, size: $0.buffer.size) }
     for j in jobs { if let s = stream(of: j) { streams.append(s); storeTimestamps(s) } }
     for (_, b) in bound { memory.append((0..<b.size / 4).map { b.pointer.load(fromByteOffset: $0 * 4, as: UInt32.self) }) }
-    for s in signals { raiseSync(s.sync, to: s.value) }
+    running += signals
+    if !holdsWork { finish() }
   }
 
   /// The clock the device calibrates timestamps against, and the frequency the fake GPU's timestamp counter runs at.

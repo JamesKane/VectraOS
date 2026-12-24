@@ -1,0 +1,9 @@
+# The Grants preferences as a plain service, so a test may read its tree.
+service prefs-grants
+program preferences
+env PREFS_AREA=Grants
+export
+stack 128
+use windows
+mount /data fs/volume create
+mount /lib/fonts bootfs/lib/fonts

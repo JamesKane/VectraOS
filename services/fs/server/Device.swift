@@ -9,9 +9,12 @@
 // answered, so the flush makes them all durable. Given a second channel to
 // the partition, it reads concurrently on that one's ring (S1f): the file
 // cache's pager thread's reads (D131), which never wait for the writer's.
+// Over sd's client (`SdFile`), as fs itself has it, the disk's driver may end
+// and be started again under the volume, and a read-only disk isn't written.
 
 import IPC
 import Node
+import Sd
 import Sys
 import Taisce
 
@@ -33,12 +36,25 @@ final class Partition {
 }
 
 public struct NodeDevice: ConcurrentReadable, @unchecked Sendable {
-  let partition: Partition
+  /// The partition by its channel, or as sd's client has it.
+  let channel: Partition?
+  let file: SdFile?
   /// The second channel, for reads from other threads, one at a time.
   let reader: Partition?
+  let second: SdFile?
   let readerLock = Lock()
   public let blockSize = Layout.blockSize
   public let blockCount: UInt64
+
+  /// A device over `file`, a disk's or a partition's, and `reader`, the same
+  /// again for reads from other threads.
+  public init(_ file: SdFile, reader: SdFile? = nil) {
+    channel = nil
+    self.reader = nil
+    self.file = file
+    second = reader
+    blockCount = file.size / UInt64(Layout.blockSize)
+  }
 
   /// A device over `channel`, a partition's file, flushed through `ctl`,
   /// its unit's (none: a disk with nothing to flush).
@@ -56,7 +72,9 @@ public struct NodeDevice: ConcurrentReadable, @unchecked Sendable {
     case .some(let h): control = NodeIPC.NodeClient(channel: h)
     case .none: control = nil
     }
-    partition = Partition(client, ctl: control)
+    file = nil
+    second = nil
+    self.channel = Partition(client, ctl: control)
     switch consume reader {
     case .some(let h): self.reader = Partition(NodeIPC.NodeClient(channel: h), ctl: nil)
     case .none: self.reader = nil
@@ -85,11 +103,12 @@ public struct NodeDevice: ConcurrentReadable, @unchecked Sendable {
   }
 
   func run(_ ops: [NodeIPC.Op]) throws(TaisceError) -> [NodeIPC.Outcome] {
-    do throws(NodeIPC.NodeClient.Failure) { return try partition.client.run(ops).results } catch { throw .io(5) }
+    do throws(NodeIPC.NodeClient.Failure) { return try channel!.client.run(ops).results } catch { throw .io(5) }
   }
 
   public mutating func read(_ block: UInt64, count: Int) throws(TaisceError) -> [UInt8] {
-    if partition.ring != nil { return try Self.read(partition, block, count: count, of: blockCount) }
+    if let file { return try Self.read(file, block, count: count, of: blockCount) }
+    if let channel, channel.ring != nil { return try Self.read(channel, block, count: count, of: blockCount) }
     var out: [UInt8] = []
     out.reserveCapacity(count * blockSize)
     try pieces(block, count: count) { (batch) throws(TaisceError) in
@@ -100,6 +119,12 @@ public struct NodeDevice: ConcurrentReadable, @unchecked Sendable {
       }
     }
     return out
+  }
+
+  static func read(_ file: SdFile, _ block: UInt64, count: Int, of blockCount: UInt64) throws(TaisceError) -> [UInt8] {
+    let size = Layout.blockSize
+    guard count >= 0, block <= blockCount, UInt64(count) <= blockCount - block else { throw .outOfRange }
+    do throws(NodeError) { return try file.read(at: block * UInt64(size), count: count * size) } catch { throw .io(5) }
   }
 
   /// `count` blocks from `block` on `p`'s ring.
@@ -118,6 +143,7 @@ public struct NodeDevice: ConcurrentReadable, @unchecked Sendable {
   /// A read from another thread than the writer's, on the second channel
   /// (`ioError` without one).
   public func readConcurrently(_ block: UInt64, count: Int) throws(TaisceError) -> [UInt8] {
+    if let second { return try Self.read(second, block, count: count, of: blockCount) }
     guard let reader, readsConcurrently else { throw .io(5) }
     readerLock.lock()
     defer { readerLock.unlock() }
@@ -126,17 +152,24 @@ public struct NodeDevice: ConcurrentReadable, @unchecked Sendable {
 
   /// Whether reads from other threads have a channel.
   public var readsConcurrently: Bool {
+    if second != nil { return true }
     guard let reader else { return false }
     return reader.ring != nil
   }
 
   public mutating func write(_ block: UInt64, _ bytes: [UInt8]) throws(TaisceError) {
     guard bytes.count % blockSize == 0 else { throw .outOfRange }
-    if partition.ring != nil {
+    if let file {
+      let count = UInt64(bytes.count / blockSize)
+      guard block <= blockCount, count <= blockCount - block else { throw .outOfRange }
+      do throws(NodeError) { try file.write(at: block * UInt64(blockSize), bytes) } catch { throw .io(5) }
+      return
+    }
+    if let channel, channel.ring != nil {
       let count = bytes.count / blockSize
       guard block <= blockCount, UInt64(count) <= blockCount - block else { throw .outOfRange }
       let n: Int
-      do throws(NodeBulkChannel.Failure) { n = try partition.ring!.write(at: block * UInt64(blockSize), bytes) } catch {
+      do throws(NodeBulkChannel.Failure) { n = try channel.ring!.write(at: block * UInt64(blockSize), bytes) } catch {
         throw .io(5)
       }
       guard n == bytes.count else { throw .io(5) }
@@ -159,8 +192,12 @@ public struct NodeDevice: ConcurrentReadable, @unchecked Sendable {
   /// The unit's `flush`: the writes before it, each answered already,
   /// made durable.
   public mutating func flush() throws(TaisceError) {
+    if let file {
+      do throws(NodeError) { try file.flush() } catch { throw .io(5) }
+      return
+    }
     do throws(NodeIPC.NodeClient.Failure) {
-      _ = try partition.ctl?.write(offset: 0, Array("flush".utf8))
+      _ = try channel?.ctl?.write(offset: 0, Array("flush".utf8))
     } catch {
       throw .io(5)  // EIO
     }

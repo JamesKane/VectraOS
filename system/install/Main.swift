@@ -5,6 +5,7 @@
 // the installer image carries, in free space on a disk, beside the systems
 // already there. The plan is Plan.swift's, the work Installer.swift's.
 
+import InstallPlan
 import Node
 import Sys
 

@@ -23,7 +23,7 @@ final class RecordedDisk: Disk, @unchecked Sendable {
   let name = "test0"
   let sectors: UInt64
   let sectorSize = 512
-  let readOnly = false
+  let readOnly: Bool
   let storage: Locked<[UInt8]>
   let log = Locked<[String]>([])
   let held = Locked<[() -> Void]>([])
@@ -31,10 +31,13 @@ final class RecordedDisk: Disk, @unchecked Sendable {
   let flushedEarly = Locked(false)
   let stopped = Locked(false)
   let later: Bool
+  let writablePart: (first: UInt64, last: UInt64)?
 
-  init(sectors: UInt64, later: Bool = false) {
+  init(sectors: UInt64, later: Bool = false, readOnly: Bool = false, part: (first: UInt64, last: UInt64)? = nil) {
+    self.readOnly = readOnly
     self.sectors = sectors
     self.later = later
+    writablePart = part
     storage = Locked([UInt8](repeating: 0, count: Int(sectors) * 512))
     if later {
       let held = self.held, stopped = self.stopped
@@ -87,12 +90,41 @@ final class RecordedDisk: Disk, @unchecked Sendable {
 final class Served: @unchecked Sendable {
   let unit: SdUnit
   let dispatcher: IPCDispatcher
+  let running: Bool
+  let over = DispatchSemaphore(value: 0)
+  let wedged = Locked(false)
 
-  init(_ disk: Disk) throws {
+  /// Not `running`: it takes requests and never serves one.
+  init(_ disk: Disk, running: Bool = true) throws {
+    self.running = running
     dispatcher = try IPCDispatcher()
     unit = SdUnit(disk, dispatcher: dispatcher)
     let d = dispatcher
-    _ = try Sys.Thread.spawn { try? d.run() }.release()
+    guard running else { return }
+    let over = self.over, wedged = self.wedged
+    _ = try Sys.Thread.spawn {
+      try? d.run()
+      if !wedged.withLock({ $0 }) { d.removeAll() }
+      over.signal()
+    }.release()
+  }
+
+  /// Ends it as its program's end does: every channel it served is closed.
+  func end() {
+    if running {
+      dispatcher.stop()
+      over.wait()
+      over.signal()
+    }
+    dispatcher.removeAll()
+  }
+
+  /// It takes nothing more, and its channels stay open.
+  func wedge() {
+    wedged.withLock { $0 = true }
+    dispatcher.stop()
+    over.wait()
+    over.signal()
   }
 
   func open(_ name: String) throws -> NodeIPC.NodeClient {
@@ -142,7 +174,7 @@ func writeGPT(_ disk: RecordedDisk, _ parts: [(String, UInt64, UInt64)]) {
   let s = try Served(RecordedDisk(sectors: 2048))
   #expect(try s.names() == ["ctl", "data"])
   var ctl = try s.open("ctl")
-  #expect(try ctl.readText() == "inquiry test0\ngeometry 2048 512\nalignment 512 0\npart data 0 2048\n")
+  #expect(try ctl.readText() == "inquiry test0\ngeometry 2048 512\nalignment 512 0\npart data 0 2048\nreadonly 0\n")
   var data = try s.open("data")
   #expect(try data.stat(fields: NodeIPC.Fields.size).size == 2048 * 512)
 }
@@ -162,6 +194,7 @@ func writeGPT(_ disk: RecordedDisk, _ parts: [(String, UInt64, UInt64)]) {
     part taisce 100 1100
     part data3 1100 1200
     part part4 1200 1300
+    readonly 0
 
     """)
   var taisce = try s.open("taisce")
@@ -483,4 +516,27 @@ final class SilentDisk: Disk, @unchecked Sendable {
   time.withLock { $0 = 1000_000_000_000 }
   deadline.check()
   #expect(disk.resets.withLock { $0 } == 2)
+}
+
+/// A read-only disk with a part that may be written: the partition that lies in it is, and ctl names it; the disk whole,
+/// and a partition with a sector outside, are not, wherever in them a write would fall.
+@Test func onlyAPartitionWhollyInTheWritablePartIsWritten() throws {
+  let disk = RecordedDisk(sectors: 4096, readOnly: true, part: (100, 1099))
+  writeGPT(disk, [("esp", 34, 99), ("taisce", 100, 1099), ("across", 1000, 1100), ("inner", 200, 299)])
+  let s = try Served(disk)
+  var ctl = try s.open("ctl")
+  let text = try ctl.readText()
+  #expect(text.hasSuffix("readonly 1\nwritable taisce\nwritable inner\n"))
+  let control = try #require(SdControl(text))
+  #expect(control.readOnly && !control.isReadOnly("taisce") && !control.isReadOnly("inner"))
+  #expect(control.isReadOnly("data") && control.isReadOnly("esp") && control.isReadOnly("across") && control.isReadOnly("gone"))
+  let block = [UInt8](repeating: 7, count: 512)
+  for (name, sector) in [("data", 500), ("esp", 0), ("across", 10)] {
+    var f = try s.open(name)
+    #expect(throws: (any Error).self) { try f.write(offset: UInt64(sector) * 512, block) }
+  }
+  #expect(disk.bytes(500, 512) == [UInt8](repeating: 0, count: 512) && disk.bytes(1010, 512) == [UInt8](repeating: 0, count: 512))
+  var taisce = try s.open("taisce")
+  #expect(try taisce.write(offset: 999 * 512, block) == 512)
+  #expect(disk.bytes(1099, 512) == block)
 }

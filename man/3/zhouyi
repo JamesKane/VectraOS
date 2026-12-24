@@ -22,7 +22,7 @@ The unit has no clock and no reset in firmware's tables, and its one SCMI power 
 Its power is ACPI's: the unit's power resource `PPRS` and, for each of the three core devices below it (`CRE0` to `CRE2`, `CIXH4010`), `PRS0` to `PRS2`.
 devmgr runs them as the unit's own (`power-up graph`, driver(6)): each sets a gate word in the unit's RCSU, at 0x14250000, and repairs the memories of the top or of the core.
 The driver is given the unit's register window, its interrupt (SPI 327) and a BTI: the unit's one stream, 0x1E, is behind the display SMMU, so its addresses are IOVAs.
-Its addresses are 32-bit offsets from a base, and no mapping may use the top gigabyte of a 4 GiB window, so `dma-bits 31` keeps everything below 2 GiB and ASID 0's base is 0.
+Its addresses are 32-bit offsets from a base, and no mapping may use the top gigabyte of a 4 GiB window, so everything is kept within 2 GiB of where the CIX Sky1's RAM starts, 0x80000000, which is ASID 0's base and its record's `dma-window`.
 Before it reads a register the driver reads `/dev/acpi/power` and refuses to go on unless every power resource says on.
 
 What it does, in order, each step reading before it writes:
@@ -34,7 +34,7 @@ What it does, in order, each step reading before it writes:
 5. Two chained jobs: the pool is created, job A dispatched with a new head, job B linked behind A's hold TCB (A's `next` written, then a barrier) and dispatched as a continuation; both completions are awaited and matched.
 6. An abort of the idle pool, and its destroy.
 
-A job is a chain of TCBs: an init TCB (type 0: its `next`, the grid's id, and ASID 0 at base 0 with read and write enabled and size code 0), a group of four task TCBs (one for each TEC of a core, the layout of Arm China's user-mode driver) whose last also enables the core-level and cluster-level interrupts, and the hold TCB, a copy of the last task TCB with only its `next`, flag, `spc` and `tcbp` changed, which ends the chain.
+A job is a chain of TCBs: an init TCB (type 0: its `next`, the grid's id, and ASID 0 at that base with read and write enabled and size code 0), a group of four task TCBs (one for each TEC of a core, the layout of Arm China's user-mode driver) whose last also enables the core-level and cluster-level interrupts, and the hold TCB, a copy of the last task TCB with only its `next`, flag, `spc` and `tcbp` changed, which ends the chain.
 Every task TCB's `spc` is the stub of NPU code in the hold TCB's buffer (the 16 bytes the spec gives, at offset 256), so a task runs the stub and ends.
 The TSM raises one done interrupt for a job's last task TCB (pool status `0x201`, the TCB pointer the task's `tcbp`) and a second for the hold TCB; the driver ends the job at the first.
 A step that fails stops it there; a pool that does not complete is aborted and destroyed.
@@ -50,12 +50,12 @@ The device reads that container in place and never the compiler's FlatBuffer or 
 A session's `load` runs the container's graph through these steps:
 
 1. The container is read in place, and refused where the reader refuses it (not a `.vxm`, a payload or backend that isn't this one's, a target that is not `X2_1204`, a table that doesn't hold together) and where this loader does not run the graph (more than one feature map list, subgraphs with private buffers, a segment MMU configuration of its own, constant data of its own, a dependency other than none, the previous groups or all before, more than four inputs or outputs, an input or output that no word of the graph holds the start of).
-2. Two pinned regions are allocated below 2 GiB, the weights and the work region, which holds on pages, in order, the text, the rodata, the descriptor, the TCBs, the hold TCB, the printf area (a page for each subgraph), the stacks, the tasks' private data and the reuse sections.
-The unit has no global memory, so every section is in memory, and ASID 0 and ASID 1 both have base 0.
+2. Two pinned regions are allocated in that reach, the weights and the work region, which holds on pages, in order, the text, the rodata, the descriptor, the TCBs, the hold TCB, the printf area (a page for each subgraph), the stacks, the tasks' private data and the reuse sections.
+The unit has no global memory, so every section is in memory, and ASID 0 and ASID 1 both have that base.
 3. Every address the graph says is written into its word, `(address & mask) | (old & ~mask)`: a reuse section's base and the offset in it, or a weight section's, and the remap entries, which put the base of one of the rodata, the descriptor or the text into another.
 4. The chain is built as the graph's own groups say: an init TCB (ASID 0 and ASID 1), the segment MMU TCBs (as for the no-op jobs), and for each subgraph a group of one task for each TEC, on the cores in turn, each with its code, its rodata, its stack, its private data and its printf area; a group that waits for all before it has the dependency flag, and shares the stacks and private data of the groups before it, in order; the last task of each group ends the group, the last of all ends the grid and enables the cluster-level interrupt, and the hold TCB follows it.
 
-A client's tensor buffer is pinned for the unit when it is attached: its pages must follow each other below 2 GiB (the unit reads a tensor as one range), and an attach whose pages don't is refused with `unsupported` and a `pin:` line in `status`.
+A client's tensor buffer is pinned for the unit when it is attached: its pages must follow each other in that reach (the unit reads a tensor as one range), and an attach whose pages don't is refused with `unsupported` and a `pin:` line in `status`.
 A job then moves the tensors to the client's buffers: the graph's words that hold an input's or an output's address (those of its reuse section whose offset is the tensor's or lies inside it, as a layer that writes the upper part of an output has one) are written again, each with the buffer's address plus the word's distance into the tensor, under its mask.
 The unit writes into the task TCBs it runs (their stack and `pp` pointers, core ID and TEC ID; it leaves the hold TCB, the rodata and the descriptor as they were), so before each job the TCBs are written again from the copy made at load.
 The pool is created, the chain dispatched and the completion of the last task awaited (up to 5 s, in slices of 2 ms, looking at whether `abort` or `close` raised the job's flag), as for a no-op job; a job that does not end has its pool aborted, and the pool is destroyed after every job.
@@ -93,7 +93,7 @@ accel(3), vxm(5), devmgr(8), driver(6), scmi(3), vpu(3), mali(3), npu-test(8), b
 
 The driver runs one job at a time, on command pool 0, and loads a model into memory it holds until `unload`: two sessions' models are both resident, and the device's memory budget (512 MiB) bounds them.
 A model is checked against the unit only for its target; the global memory, a graph's private buffers and its profiler are not used, and a tensor is a type, a size and a quantisation (the compiled graph has no shape).
-A tensor buffer must be one range below 2 GiB for the unit: what the board's pins give for a client's VMO decides whether an attach is accepted, and a refused one says why in `status`.
+A tensor buffer must be one range in the unit's reach: what the board's pins give for a client's VMO decides whether an attach is accepted, and a refused one says why in `status`.
 The unit's own output, read by a client, is judged here only by the top class of one picture (class 62 with the value 127 on the board, in about 2.3 ms): that is all that has been shown of what it computes.
 A job takes the segment MMU TCBs behind its init TCB only as the user-mode driver writes them for the cluster's three cores: two TCBs (cores 0 and 1 in the first, core 2 in the second, each slot's control word 0x31) and `[20:16]` of the init TCB's flag 0x3; the TSM reports an error at the dispatch for one TCB with `[20:16]` 0x1 (as for one core) or for `[20:16]` 0x7, and takes `[20:16]` 0 with no such TCB, which is how jobs are built by default.
 The unit's frequency (SCMI performance domain 8) is left as firmware set it.

@@ -44,6 +44,9 @@ public final class SdDeadline: @unchecked Sendable {
     self.watches = watches
   }
 
+  /// `disk`, its requests held to the deadline.
+  public func watched(_ disk: Disk) -> Disk { Watched(disk, self) }
+
   /// A request of `size` bytes on `disk` starts: its number.
   func began(_ disk: Disk, _ size: Int) -> UInt64 {
     let at = now()
@@ -57,7 +60,7 @@ public final class SdDeadline: @unchecked Sendable {
       return (last, due < sleeping, start)
     }
     if start {
-      if (try? Thread.spawn { [self] in watch() }.release()) == nil { lock.withLock { watching = false } }
+      do throws(Status) { _ = try Thread.spawn { [self] in watch() } } catch { lock.withLock { watching = false } }
     } else if wake {
       word.move()
     }
@@ -102,7 +105,7 @@ public final class SdDeadline: @unchecked Sendable {
         check()
         continue
       }
-      word.sleep(seen, deadline: due == .max ? infiniteDeadline : due)
+      word.sleep(seen, deadline: due == .max ? nil : due)
     }
   }
 }
@@ -121,6 +124,7 @@ final class Watched: Disk, @unchecked Sendable {
   var sectors: UInt64 { base.sectors }
   var sectorSize: Int { base.sectorSize }
   var readOnly: Bool { base.readOnly }
+  var writablePart: (first: UInt64, last: UInt64)? { base.writablePart }
 
   func start(_ op: SdOp, sector: UInt64, _ data: SectorBuffer, done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) {
     let id = deadline.began(base, data.count)

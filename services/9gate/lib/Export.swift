@@ -126,6 +126,7 @@ public final class Export: @unchecked Sendable {
     let e = Export(stream, namespace: namespace, root: root, owner: owner, msize: msize, extended: extended,
                    attached: attached)
     let why = e.run()
+    e.workers.end()
     stream.close()
     return why
   }
@@ -137,12 +138,12 @@ public final class Export: @unchecked Sendable {
       guard case .tversion(let msize, let version) = m.fcall,
             let agreed = Version.answer(version, msize: msize, ours: messages.msize, extended: extended)
       else { throw .protocolError("expected Tversion") }
-      try messages.send(Message(tag: m.tag, .rversion(msize: agreed.msize, version: agreed.version)))
+      try messages.send(NineMessage(tag: m.tag, .rversion(msize: agreed.msize, version: agreed.version)))
       messages.msize = agreed.msize
       vx = agreed.version.utf8.elementsEqual(NineP.extendedVersion.utf8)
     } catch { return error }
     while true {
-      let m: Message
+      let m: NineMessage
       do throws(GateError) { m = try messages.receive() } catch { return error }
       switch m.fcall {
       case .tread, .twrite, .tflush:
@@ -165,9 +166,9 @@ public final class Export: @unchecked Sendable {
     }
   }
 
-  func reply(_ tag: UInt16, _ f: Fcall) { try? messages.send(Message(tag: tag, f)) }
+  func reply(_ tag: UInt16, _ f: Fcall) { try? messages.send(NineMessage(tag: tag, f)) }
 
-  func answer(_ m: Message) {
+  func answer(_ m: NineMessage) {
     do throws(Refusal) {
       reply(m.tag, try handle(m))
     } catch {
@@ -278,7 +279,7 @@ public final class Export: @unchecked Sendable {
 
   var iounit: UInt32 { min(messages.msize - NineP.ioHeader, UInt32(NodeIPC.maxIO)) }
 
-  func handle(_ m: Message) throws(Refusal) -> Fcall {
+  func handle(_ m: NineMessage) throws(Refusal) -> Fcall {
     switch m.fcall {
     case .tauth: throw Refusal("authentication not required")
     case .tattach(let fid, _, let uname, let aname):

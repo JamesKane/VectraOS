@@ -8,9 +8,12 @@
 #pragma once
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 #include <td_floor.h>
 
 enum { REPORT_LINES = 128, REPORT_WIDTH = 256 };
+// td_log_write's severities (td_floor.h).
+enum { REPORT_DEBUG = 0x20, REPORT_INFO = 0x30, REPORT_ERROR = 0x50 };
 
 static const char *report_program;
 static char report_held[REPORT_LINES][REPORT_WIDTH];
@@ -34,8 +37,8 @@ __attribute__((format(printf, 2, 0))) static const char *report_keep(const char 
 }
 
 static void report_detail(const char *line) {
-  if (td_log_enabled(CROI_LOG_DEBUG)) report_say(CROI_LOG_DEBUG, line);
-  else if (report_failures) report_say(CROI_LOG_ERROR, line);
+  if (td_log_enabled(REPORT_DEBUG)) report_say(REPORT_DEBUG, line);
+  else if (report_failures) report_say(REPORT_ERROR, line);
 }
 
 /// A line of detail.
@@ -63,12 +66,12 @@ __attribute__((format(printf, 1, 2))) static void failed(const char *format, ...
   vsnprintf(what, sizeof what, format, ap);
   va_end(ap);
   report_checks++;
-  if (!report_failures && !td_log_enabled(CROI_LOG_DEBUG))
+  if (!report_failures && !td_log_enabled(REPORT_DEBUG))
     for (int i = report_count; i > 0; i--)
-      report_say(CROI_LOG_ERROR, report_held[(report_next + REPORT_LINES - i) % REPORT_LINES]);
+      report_say(REPORT_ERROR, report_held[(report_next + REPORT_LINES - i) % REPORT_LINES]);
   report_failures++;
   snprintf(line, sizeof line, "%s: FAILED: %s", report_program, what);
-  report_say(CROI_LOG_ERROR, line);
+  report_say(REPORT_ERROR, line);
 }
 
 /// The program's last line, and its exit code.
@@ -78,6 +81,6 @@ static int report_finish(void) {
     snprintf(line, sizeof line, "%s: FAILED, %d checks", report_program, report_failures);
   else
     snprintf(line, sizeof line, "%s: passed (%d checks)", report_program, report_checks);
-  report_say(report_failures ? CROI_LOG_ERROR : CROI_LOG_INFO, line);
+  report_say(report_failures ? REPORT_ERROR : REPORT_INFO, line);
   return report_failures ? 1 : 0;
 }

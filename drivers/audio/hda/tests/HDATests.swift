@@ -10,7 +10,7 @@
 
 import AudioDevice
 import DriverHost
-import HDA
+@testable import HDA
 import Sys
 import Testing
 
@@ -98,6 +98,8 @@ final class ModelHDA: HDAWindow {
   /// Whether responses come back through the RIRB: the Sky1's fetches
   /// commands from the CORB but writes no response.
   let ringsAnswer: Bool
+  /// Descriptors whose RUN never reads 0 again.
+  var stuck: [Int] = []
 
   init(announce: Announce = .afterReset, ringsAnswer: Bool = true) {
     self.announce = announce
@@ -145,6 +147,7 @@ final class ModelHDA: HDAWindow {
   /// A write of register `o` (`width` bytes): its effects.
   func write(_ o: Int, _ width: Int, _ v: UInt32) {
     let old = raw(o, width)
+    if width == 2, v & Reg.run == 0, old & Reg.run != 0, stuck.contains(where: { Reg.sd($0) == o }) { return put(o, 2, v | Reg.run) }
     switch o {
     case 0x08:
       put(o, 4, v)
@@ -464,6 +467,41 @@ private func alc269() -> CodecGraph {
     Widget(node: 20, caps: caps(4, list | outAmp), connections: [12, 13], pinCaps: 0x10014, config: PinConfig(0x9017_0110)),
     Widget(node: 21, caps: caps(4, list | outAmp), connections: [12, 13], pinCaps: 0x1001C, config: PinConfig(0x0421_101F)),
   ])
+}
+
+/// Told to stop: a playing stream and both rings are off, and nothing starts
+/// them again; one that runs on is said to.
+@Test(arguments: [false, true])
+func haltedTheControllerStaysStopped(wordOnly: Bool) throws {
+  let m = ModelHDA(), memory = HostMemory()
+  let c = try controller(m, memory, wordOnly: wordOnly)
+  let audio = try HDAAudio(controller: c, memory: memory)
+  _ = try audio.prepare(.output, .plan9, periodBytes: 1024, periods: 8)
+  try audio.start(.output)
+  audio.hand(.output, slot: 0)
+  let sd = Reg.sd(1)
+  #expect(m.raw(sd, 4) & Reg.run != 0 && m.raw(0x4C, 1) == 2 && m.raw(0x5C, 1) == 2)
+  func still() -> Bool { m.raw(sd, 4) & Reg.run == 0 && m.raw(0x4C, 1) & 2 == 0 && m.raw(0x5C, 1) & 2 == 0 }
+  let halted = c.halt()
+  #expect(halted && still() && m.raw(Reg.intctl, 4) == 0)
+  c.run(sd: 1)
+  c.setUpRings(corb: 0, rirb: 0)
+  audio.serviceInterrupt()
+  audio.stop(.output)
+  #expect(throws: (any Error).self) { _ = try audio.prepare(.output, .plan9, periodBytes: 1024, periods: 8) }
+  #expect(throws: HDAError.noResponse(0)) { try c.send(0) }
+  #expect(still())
+  #expect(keptToItsAccesses(m, wordOnly: wordOnly))
+}
+
+@Test func aStreamThatRunsOnIsNotSaidToHaveStopped() throws {
+  let m = ModelHDA(), memory = HostMemory()
+  let c = try controller(m, memory)
+  try c.start()
+  c.run(sd: 0)
+  m.stuck = [0]
+  let halted = c.halt()
+  #expect(!halted)
 }
 
 @Test func theHeadphoneJackSharesTheSpeakersDACAndSwitchesByPlug() {

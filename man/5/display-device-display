@@ -6,7 +6,7 @@ src drivers/display/lib/Display.swift
 # SYNOPSIS
 
 ```text
-protocol todhchai.display.device.Display version 5
+protocol todhchai.display.device.Display version 6
 call outputs() -> [Output]
 call edid(output: UInt32) throws(DisplayError) -> [UInt8]
 call attach(vmo: Handle, width: UInt32, height: UInt32)
@@ -19,11 +19,12 @@ event outputsChanged()
 call modes(output: UInt32) throws(DisplayError) -> [Mode]
 call setMode(output: UInt32, mode: Mode) throws(DisplayError)
 call latched(output: UInt32) throws(DisplayError) -> Int64
+call makeImage(width: UInt32, height: UInt32) throws(DisplayError) -> Image
 ```
 
 # DESCRIPTION
 
-Protocol `todhchai.display.device.Display`, version 5, of library `DisplayDeviceIPC`, its messages in the one wire format (wire(6)).
+Protocol `todhchai.display.device.Display`, version 6, of library `DisplayDeviceIPC`, its messages in the one wire format (wire(6)).
 
 | Method | Kind | Since | Ordinal |
 | `outputs` | call | 1 | `0x75dfb05129d3f797` |
@@ -37,14 +38,15 @@ Protocol `todhchai.display.device.Display`, version 5, of library `DisplayDevice
 | `modes` | call | 4 | `0x743e78fbd8bc94cd` |
 | `setMode` | call | 4 | `0x5f8532f279761f7e` |
 | `latched` | call | 5 | `0x318727c5f7993162` |
+| `makeImage` | call | 6 | `0xd6df58803899506` |
 
 : `edid`
   The output's EDID, if the device has one (empty otherwise).
 : `attach`
-  `vmo` (its first `width` × `height` pixels, rows packed) as an image
-  the device reads; its id. The image is this connection's: another's
-  `detach` of it does nothing, and another's `flush`, `show` and `present`
-  of it fail, `notFound`.
+  Always `unavailable`: `makeImage` makes an image.
+: `detach`
+  The image is let go, once the device no longer reads it; one that is
+  shown is taken off its output first.
 : `show`
   The output shows the image (0: what it showed before any image,
   nothing or firmware's buffer). The first connection to `show`,
@@ -69,6 +71,12 @@ Protocol `todhchai.display.device.Display`, version 5, of library `DisplayDevice
   When the output's last flush or present latched, on the monotonic
   clock, in nanoseconds: the vblank the call waited for. 0 where the
   device can't say.
+: `makeImage`
+  An image of `width` × `height` pixels, zeroed, made as the device reads
+  it. `invalid`: a zero size, or one past the device's. `unavailable`: no
+  memory for it, or the connection has six already. The image is this
+  connection's: another's `detach` of it does nothing, and another's
+  `flush`, `show` and `present` of it fail, `notFound`.
 
 @node layouts Message layouts
 
@@ -185,6 +193,19 @@ Reply body, 8 bytes inline:
 | Offset | Size | Field | Type |
 | 0 | 8 | `result` | Int64 |
 
+## makeImage
+
+Request body, 8 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 4 | `width` | UInt32 |
+| 4 | 4 | `height` | UInt32 |
+
+Reply body, 16 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 12 | `result` | Image (inline) |
+
 @node types Types
 
 ## struct Area
@@ -223,6 +244,20 @@ aligned to 4, 16 bytes inline:
 | 4 | 4 | `height` | UInt32 |
 | 8 | 4 | `refresh` | UInt32 |
 | 12 | 4 | `clock` | UInt32 |
+
+## struct Image
+
+An image the driver made: its number, the Memory of its pixels, and the
+bytes from one row to the next (a multiple of 64, at least four a pixel).
+The Memory may be mapped, read, written and given on; it lives until its
+last handle and mapping go, however soon the image does.
+
+Moves (carries handles); aligned to 4, 12 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 4 | `id` | UInt32 |
+| 4 | 4 | `memory` | Handle (in the handle array) |
+| 8 | 4 | `rowBytes` | UInt32 |
 
 ## errors DisplayError
 

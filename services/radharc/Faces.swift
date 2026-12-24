@@ -25,10 +25,10 @@ final class FaceMemory: @unchecked Sendable {
   init(_ m: consuming Mapping) { mapping = m }
 }
 
-/// The face in a VMO's first `size` bytes, read where it is; nil if it
+/// The face in a Memory's first `size` bytes, read where it is; nil if it
 /// isn't one.
 func mappedFace(_ vmo: borrowing Handle, size: Int) -> OpenType.Font? {
-  guard size > 0, let m = try? VMO.map(vmo, length: (size + 4095) & ~4095, writable: false) else { return nil }
+  guard size > 0, let m = try? Mapping(shared: vmo, length: UInt64(size), writable: false) else { return nil }
   let kept = FaceMemory(m)
   let data = unsafe FontData(mapped: UnsafeRawPointer(kept.mapping.address), count: size, release: { _ = kept.mapping.length })
   return try? OpenType.Font(data)
@@ -173,9 +173,9 @@ final class ThemeFaces: @unchecked Sendable {
     guard stat.size <= ThemeFaces.largest else { return refuse("a face larger than \(ThemeFaces.largest >> 20) MiB") }
     guard var file = try? ns.open(path), let bytes = try? file.readAll(), !bytes.isEmpty,
       UInt64(bytes.count) == stat.size else { return refuse("can't read it") }
-    guard let vmo = try? VMO.create(size: bytes.count) else { return refuse("no memory for it") }
+    guard let vmo = try? Memory.create(pages: UInt64((bytes.count + 4095) / 4096)) else { return refuse("no memory for it") }
     do throws(Status) {
-      let m = try VMO.map(vmo, length: (bytes.count + 4095) & ~4095)
+      let m = try Mapping(vmo, length: UInt64(bytes.count))
       m.write(bytes, at: 0)
     } catch { return refuse("no memory for it") }
     guard let font = mappedFace(vmo, size: bytes.count) else { return refuse("not a face it can read") }
@@ -193,7 +193,7 @@ final class ThemeFaces: @unchecked Sendable {
     guard let vmo = pending.take() else { return }
     serial += 1
     for t in trees {
-      guard let d = try? vmo.duplicate() else { continue }
+      guard let d = try? vmo.duplicate(Rights.mapRead | Rights.inspect | Rights.grant) else { continue }
       e.nodes.append((t, t.memory("fonts/\(serial)", d, size: e.size, executable: false)))
     }
   }

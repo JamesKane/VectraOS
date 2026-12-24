@@ -1,6 +1,6 @@
 page linkmap 6
 summary a linked program's record of its libraries, and how it is loaded
-src kernel/include/processargs.h user/lib/loader/Linked.swift system/ld/lib/Link.swift system/ld/lib/Dynamic.swift system/sys/floor/Thread.swift system/sys/floor/runtime.c
+src system/sys/host/abi/include/processargs.h user/lib/loader/Program.swift user/lib/loader/Segments.swift user/lib/loader/SharedCode.swift user/lib/loader/Linked.swift system/ld/lib/Link.swift system/ld/lib/Dynamic.swift system/sys/api/Startup.swift system/sys/floor/Start.swift system/sys/floor/Thread.swift system/sys/floor/entry/stamp.S kernel/tests/abi-golden.txt
 keys shared library dynamic linking DT_NEEDED link map TLS initial-exec handover loader
 lang c
 
@@ -39,7 +39,7 @@ typedef struct {
 
 A program that names libraries it needs, with `DT_NEEDED` entries in its dynamic section, is loaded and linked by the process that starts it (sys-process(2)'s `Process.start`), before it runs.
 There is no interpreter: a program has no `PT_INTERP`.
-userboot links a program it starts the same way.
+On Athanor the launcher (launcher(8)) starts its services this way.
 
 bootfs's `lib/` holds the Swift runtime, standard library and FoundationEssentials as shared libraries (`libswiftCore.so`, `libswift_Concurrency.so`, `libFoundationEssentials.so` and the rest), so a full Swift program linked against them carries only its own code.
 They take what they use of the floor, the libc and libc++ from the program, which links those statically.
@@ -47,13 +47,31 @@ They take what they use of the floor, the libc and libc++ from the program, whic
 ## Loading
 
 The program comes first, then each name it or a library needs, breadth first, each object once.
-A name `NAME` is the file `/lib/NAME` in the starter's namespace (for an app the launcher starts from the volume, bootfs's `lib/NAME`), which the starter gives as the program's entry's `libraries` (Node's `Namespace.libraries`, sys-process(2)); without it, `lib/NAME` in the bootfs image the program came from, as for the launcher's services and userboot's program.
+A name `NAME` is the file `/lib/NAME` in the starter's namespace (for an app the launcher starts from the volume, bootfs's `lib/NAME`), which the starter gives as the program's entry's `libraries` (Node's `Namespace.libraries`, sys-process(2)); without it, `lib/NAME` in the bootfs image the program came from, as for the launcher's services.
 There is no search path.
 A namespace keeps each library it has opened, as bootfs's don't change, so a shell starting program after program opens each once.
-Each object is mapped into a region of its own at a random place in the new process: its read-only segments straight from bootfs, so that every process using a library shares those pages, and its writable ones as copy-on-write copies.
-A program linked at a fixed address goes where it was linked.
+Each object goes to a random place in the new process, each segment with the access its program header gives: none is both writable and executable.
+The processes one starter loads from the boot image share what they never write:
+
+- An object's code, a program's or a library's, is one Memory (mem_create, ath-mem(2)), filled the first time the object is loaded and mapped read and execute into every process that runs it.
+  Before any process runs it, the starter unmaps the view it filled it through and closes the handle that could write it; it keeps one that maps the code read and execute only, and gives the process none.
+  No process, the starter among them, can make the code writable again: `vm_protect` and `vm_map` refuse it with `ATH_NO_RIGHTS` (ath-vm(2)).
+  The starter keeps the code for as long as it runs, by the file's place in the image and its build ID.
+- An object's other read-only segments are the boot image's own pages, mapped read only.
+- From an object's first writable segment on, each process has a copy of its own, which cannot be mapped executable: its data, and what relocation writes.
+
+An object is refused if its code lies after its data, if a read-only segment is longer than its bytes in the file, or if a relocation would write outside the pages that are the process's own.
+Once its services have started the launcher logs how much is shared (launcher(8)).
+A program with a thread pointer has it set when its first thread is made.
 
 The libraries make no promise of a stable interface from one build to the next, so each object linked against libraries carries a note of each one's GNU build ID (vx-steps(1)'s `library-note`), and a library whose build ID differs from the one noted is refused before anything is bound.
+
+Every program also carries a stamp of the kernel's interface it was built for: an ELF note of owner `athanor`, type 0x101 and 8 bytes, little-endian, the first 64 bits of the SHA-256 of `kernel/tests/abi-golden.txt`, which lists every constant of the interface.
+The build puts it in each program (the section `.note.athanor.abi`), so it changes when the interface does.
+A program that is not the boot image's, one of a volume or of another machine's tree, is started only if its stamp is its starter's own.
+One with another stamp, or with none, as a program of another system has, is refused before any of it is mapped to run.
+The boot image's programs are built with its kernel and aren't checked.
+A library carries the note too, and an image that hot reload loads (hotreload(2)) is held to it in the same way; `dlopen` (dlfcn(2)) loads only what a server gives to run, the boot image's libraries, which aren't checked.
 
 Every relocation is applied before the program runs; there is no lazy binding.
 A name resolves to its first definition in load order: the program's, then each library's.
@@ -72,8 +90,8 @@ A library that uses general- or local-dynamic TLS, which needs `__tls_get_addr` 
 
 ## The record
 
-The starter writes a `croi_link_map_t`, then a `croi_link_object_t` for each object in load order, then the objects' names, on the top of the program's first stack, and gives its address to the first thread in its second argument register (process_start(2)'s <arg2>).
-A static program gets 0.
+The starter writes a `croi_link_map_t`, then a `croi_link_object_t` for each object in load order, then the objects' names, on the top of the program's first stack, and gives its address in the startup block (sys-startup(2)) as the entry of type 15, whose value is the address and not a handle.
+A static program's block has no such entry.
 Every address in it is where the program sees it.
 The program's own entry has its path as its name; each library's is its `DT_NEEDED` name.
 
@@ -84,15 +102,20 @@ dlfcn(2)'s `dl_iterate_phdr` reports the objects in the record, and `dlopen` fin
 
 # SEE ALSO
 
-dlfcn(2), sys-process(2), process(2), bootfs(4), bootfs(6), vx-steps(1)
+dlfcn(2), sys-process(2), bootfs(4), bootfs(6), vx-steps(1)
 
 # DIAGNOSTICS
 
 When a program can't be linked, `Process.start` throws, and the starter prints `process start:` and why, naming the object: a library bootfs's `lib/` doesn't have, another build of a library than the one an object was linked against (`NAME was linked against another build of LIB`), an undefined symbol, a relocation type that isn't supported, or general-dynamic TLS.
+One that isn't the boot image's and has another stamp, or none, is `NAME was built for another system or an older one: build it again and install it again`.
 
 # BUGS
 
-An object linked without the note is not checked.
+An object linked without the note of its libraries is not checked.
+The stamp follows the interface's constants: a call that keeps its number and changes what it does is noticed only if `ATH_ABI_VERSION` is raised.
 A program pushed to the launcher (vx-reload(1)) can't need libraries: it is in neither a bootfs image nor a namespace.
-An app installed on the volume (launcher(8)) finds bootfs's `lib/` only, and its builds' IDs must match, so a system update that changes the libraries leaves it refused: the launcher marks it `rebuild needed: libraries changed` and it is built again against the new system and installed again (vx-install(1)). It carries no libraries of its own, and nothing rebuilds it for the user.
-Every library is loaded and relocated again at each start, its writable pages copied: starting a Kit app takes milliseconds, a static program's tens of microseconds.
+An app installed on the volume (launcher(8)) finds bootfs's `lib/` only, and its builds' IDs must match, so a system update that changes the libraries leaves it refused: the launcher marks it `rebuild needed: built for another system` and it is built again against the new system and installed again (vx-install(1)). It carries no libraries of its own, and nothing rebuilds it for the user.
+Every library is relocated again at each start, its writable pages copied: starting a Kit app takes milliseconds, a static program's tens of microseconds.
+Only processes with the same starter share code: two starters each have a copy.
+A program at fixed addresses (launcher(4)) shares nothing: each process has a copy of all of it.
+A process has at most 2048 mappings, and an object takes about four, so a program with more than about 500 libraries can't be loaded.

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // vx icount: the kernel's instructions per operation, counted under QEMU's TCG
-// (docs/kernel/design/user.md, "Instructions per operation"), where nothing
-// depends on the machine it runs on.
+// (vx-icount(1)), where nothing depends on the machine it runs on.
 //
 // It boots the arm64 release tree's esp-icount image, which starts bin/icount
 // (user/icount) alone, at -smp 1 with a plugin (tools/icount/insn.c) that
@@ -213,6 +212,8 @@ private func attribute(_ id: String, top: Int, plugin: String, edk2: String) -> 
 }
 
 func icountCommand(_ args: [String]) -> Bool {
+  // (Its workloads, user/icount, are the calls of the kernel before Athanor: no image has them.)
+  fail("icount: no image has its workloads: they call the kernel before Athanor; vx bench has what Athanor's calls cost on the board")
   var building = true
   var boots = 1
   var workload: String?

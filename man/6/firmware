@@ -67,3 +67,7 @@ vx-firmware(1), driver(6), devmgr(8)
 # DIAGNOSTICS
 
 Errors name the file and the line: `'file' takes PATH SHA256 SIZE [from PATH]`, `'a' twice`, `'package' must come first`, or a package with no `arch`, `licence`, `source` or `file`.
+
+# BUGS
+
+Athanor has no devmgr and no `/lib/firmware`.

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Writes an image's etc/release (about(4)): an ndb record of what the build is,
 # only if it changed, so an unchanged image isn't rebuilt. Run with
-# -DOUT= -DSRC= (the source tree) -DARCH= -DMACHINE= and -DSOC= (may be empty).
+# -DOUT= -DSRC= (the source tree) -DARCH= and, for an image made for one
+# machine, -DMACHINE= and -DSOC= (each may be left out).
 execute_process(COMMAND git rev-parse --short=10 HEAD WORKING_DIRECTORY ${SRC}
                 OUTPUT_VARIABLE _commit OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
 execute_process(COMMAND git log -1 --format=%cs WORKING_DIRECTORY ${SRC}
@@ -12,8 +13,11 @@ endif()
 if(_date STREQUAL "")
   set(_date unknown)
 endif()
-set(_text "name=VectraOS commit=${_commit} date=${_date} kernel=croi arch=${ARCH} machine='${MACHINE}'")
-if(NOT SOC STREQUAL "")
+set(_text "name=VectraOS commit=${_commit} date=${_date} kernel=athanor arch=${ARCH}")
+if(NOT "${MACHINE}" STREQUAL "")
+  string(APPEND _text " machine='${MACHINE}'")
+endif()
+if(NOT "${SOC}" STREQUAL "")
   string(APPEND _text " soc='${SOC}'")
 endif()
 string(APPEND _text "\n")

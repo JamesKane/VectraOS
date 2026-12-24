@@ -1,0 +1,61 @@
+page launcher 4
+summary starts the system's services from manifests, keeps them running, and stops the machine
+names launcher
+src system/launch/lib/Launcher.swift system/launch/lib/Later.swift system/launch/lib/Machine.swift system/launch/native/Crash.swift system/launch/native/Power.swift system/launch/native/Programs.swift kernel/manifests kernel/manifests-test
+keys service manifest restart supervise epoch status ctl reboot off power until launch app apps start priority install remove volume locked
+
+# DESCRIPTION
+
+The launcher is the first program the boot's userboot starts after its own checks.
+It reads every manifest in the boot image's `etc/manifests/` (manifest(6)), orders the services by the trees they use, and starts each in a domain of its own with only what its manifest gives it.
+The endpoint a service serves its tree on is made once and kept, so what others hold stays valid across the service's restarts.
+No service is given the hardware authority. The launcher is started with the root lease (ath-lease(2)), which it gives to the one service whose manifest says `resource mmio`, devmgr(8), and has no longer; a second service that asks is refused. It keeps the traps that `reboot`, `poweroff`, `warmboot` and the sampler need, and can make nothing else of the hardware.
+
+Once the services have started the launcher says `athanor: launcher: hardware: the root lease is devmgr's; the launcher holds <n> traps and no lease`.
+
+A service that exports waits to be answered on its tree before anything that mounts it starts.
+A mount of a part of a service that its `status` says is locked (its first line `volume locked`: fs(4), before the passphrase) holds nothing up: what mounts it starts, and waits at its first use of the mount until the part is served. A service that waits so before it answers itself (Radharc, which reads its settings from `/data` first) doesn't hold up those that mount its tree either; those that `use` it start once it answers.
+The log says so, once for each: `<service> isn't started yet: it waits for windows, which waits for fs's volume, which is locked`, and of one that has started and hasn't answered for 5 seconds, `<service> is starting: it waits for fs's volume, which is locked`.
+A service that ends again after five restarts within 30 seconds is left failed; calls to the endpoint of a service that ended or failed are answered as a session that has ended, so a client's mount tries once more and then reports it, rather than waiting.
+A client's session carries the service's start number (its epoch), so a restarted service refuses a former instance's sessions and a client attaches again.
+
+The launcher knows the programs that services start, too, and those that they start: each is told of as it starts (sys-domain(2)), with a handle that lets the launcher end it, look into it and hear of its end, and no more.
+It keeps at most 496 at once, each until it ends; one more runs without the launcher knowing.
+
+The launcher's tree, at `/svc/launcher` in a service whose manifest says `launcher`:
+
+- `status` is a line for each service, `NAME STATE restarts N`: the state is `starting`, `running`, `exited CODE`, `failed (restarted 5 times in 30 s)`, or `idle` (an app not started), and N counts how many times it has been restarted; an app installed from the volume (launcher(8)) has `volume` after it.
+- `apps` is a line for each app, a service whose manifest says `app LABEL`: its name, the label, `running`, `stopped` or `rebuild` (an app of the volume built for another system than the one that runs: linked against other builds of its libraries, or with another stamp, linkmap(6)), `app`, `preferences` or `test`, and its icon's file if it has one, apart by tabs.
+  The launcher does not start an app with the others.
+- `about` is a line for each service that describes itself: its name, its group and the sentence, apart by tabs.
+- `trace/ctl`, `trace/kernel.trace` and `trace/procs` are the kernel's sampler (trace(8)): `ctl` takes `start [hz N] [pages N]` and `stop`; `kernel.trace` is the recording, in trace(6)'s format, and `procs` names the programs running, the services' and those they started, and where the code of each runs: its file in the boot image, or an app's on the volume (`/data/apps/<app>/bin/<program>`).
+  A recording stays readable until the next `start`.
+- `crash` is this boot's faults that no thread handled, a record for each cause (crash(6)): what faulted and where, the thread's registers, its backtrace and where its code runs.
+  Once fs(4) answers, the records are kept on the volume as `/data/crash/<n>`.
+  The launcher ends the faulting domain with the code 0x46, and the restart policy then applies; it logs `<service> faulted: <kind> at <address>, pc <pc>`.
+- `ctl` takes one command a write.
+  `kill SERVICE` ends the service's domain, and its restart policy then applies. It and `restart` are refused for the service that holds the hardware, devmgr(8) (launcher(8)).
+  `restart SERVICE` ends it and starts it again whatever its policy.
+  `start APP [ARGS]` starts an app that is not running, ARGS after its manifest's own.
+  `install NAME` makes the app `apps/NAME` of the volume startable, or reads it again if it isn't running, and `remove NAME` takes a stopped one out of `apps` and `status`; its files stay (launcher(8)).
+  An unknown service or command is refused, and so is an app that may not run.
+
+The machine's tree, at `/svc/machine` in a service whose manifest says `machine`:
+
+- `warm/kernel` and `warm/bootfs` take a kernel and a boot image written to them, for `warmboot` (below).
+- `ctl` takes one command a write.
+  `warmboot [COMMAND LINE]` replaces the running kernel and boot image with the ones uploaded to `warm/` (else this boot image's own) and boots them with the command line given; the kernel checks them first, so a refusal leaves the system as it was, and a start that works does not return.
+  `reboot` and `poweroff` end every service (none restarts) and ask firmware to reset or power the machine off, through a Trap for that one function, made when the launcher started; they do not return when firmware does it.
+
+`ps` prints `status`, `kill` writes `kill SERVICE`, `start` writes `start APP`, and `reboot`, `poweroff` and `warmboot` write the machine's.
+
+The cpu link is a service of the launcher like the rest, `cpu -L` (cpu(8), its manifest is `cpu`): it takes the first serial device (`/dev/serial0`, devmgr(8)), reads a session's command record from the host, and starts `rc` with its own mounts and the host's tree at `/mnt/term` (vx-cpu(1), `--socket`).
+
+# BUGS
+
+A service's threads are not listed; only its state and restart count are.
+Programs the shell starts are named in `trace/procs`, `crash` and proc(4) alone, not in `status` or `about`.
+A service is ended with `kill`'s exit code (0x4b) and is not given time to finish; there is no ordered stop that waits.
+There is no `memory` file: the kernel doesn't count what a domain holds.
+A call on a service's tree has no time limit, so a service that answers no calls can hold up a restart of one that uses it.
+The launcher watches at most 62 running services.

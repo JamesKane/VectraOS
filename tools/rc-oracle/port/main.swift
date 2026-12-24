@@ -237,7 +237,7 @@ final class LinuxSystem: RcSystem {
       cEnv.forEach { free($0) }
     }
     var pid: pid_t = 0
-    let rcode = posix_spawn(&pid, absolute(path), &actions, &attr, cArgs, cEnv)
+    let rcode = spawning.withLock { posix_spawn(&pid, absolute(path), &actions, &attr, cArgs, cEnv) }
     for fd in parentClose { _ = HostSystem.close(fd) }
     if rcode != 0 { return nil }
     let job = Job(pid: pid)
@@ -325,7 +325,14 @@ struct Main {
   }
 }
 
+/// Held while a pipe is made and marked close-on-exec, and while a program is
+/// started: one started between the two (another stage's thread's) would
+/// keep the pipe open.
+let spawning = NSLock()
+
 func cloexecPipe(_ p: inout [Int32]) {
+  spawning.lock()
+  defer { spawning.unlock() }
   _ = p.withUnsafeMutableBufferPointer { HostSystem.pipe($0.baseAddress!) }
   _ = fcntl(p[0], F_SETFD, FD_CLOEXEC)
   _ = fcntl(p[1], F_SETFD, FD_CLOEXEC)

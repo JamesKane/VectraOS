@@ -1,0 +1,7 @@
+# The plumber in the apps image: its tree, and the data volume, where its rules' isfile and isdir look (a document Tracker opens is a path there).
+service plumber
+program plumber
+export
+programs
+mount /bin bootfs/bin
+mount /data fs/volume create

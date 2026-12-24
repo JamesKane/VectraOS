@@ -36,9 +36,8 @@ a file tree, `/env`, one per environment group.
 - Node's `Namespace` reads (`environment`, `getenv`) and writes
   (`setEnvironment`) `/env`'s files.
 - rc reads `/env` at start and, before each program, writes what changed
-  (plan9.c's Vinit and Updenv); its programs share its group, and it
-  writes `$PWD` there before each, since its forks have directories of
-  their own. `rfork e` and `E` mount a new group from `/svc/env/new`
+  (plan9.c's Vinit and Updenv); its programs share its group.
+  `rfork e` and `E` mount a new group from `/svc/env/new`
   in a copy of rc's namespace, so they make the namespace rc's own as
   `rfork n` does. The Unix encoding stays where there is no `/env`.
 - Tier 1's `getenv` reads `/env`, but for `SWIFT_*`: the Swift runtime
@@ -51,3 +50,13 @@ a file tree, `/env`, one per environment group.
   filled on first use, and filling it at start costs what this decision
   avoids. It stays the boot options' (empty for a launched process)
   until a program needs it.
+
+**A directory is not in the environment** (the owner, 2026-12-22): a
+program's directory is a path in its startup block (`StartupBuilder.directory`,
+the header's word at 44), its parent's unless the parent says otherwise.
+rc wrote it to `/env/PWD`, which its forks share, so two programs started at
+one moment from different directories could take each other's, and a file
+command then worked in the wrong one. `/env/PWD` and `$PWD` are gone. As
+Plan 9's dot, the directory belongs to the process; unlike it, it is a
+name, resolved at each use and not checked at start. Races between rc's
+forks on other variables stay, as Plan 9's without `rfork e`.

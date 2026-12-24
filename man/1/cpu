@@ -43,7 +43,7 @@ An rc there, which reads this node's files:
 
 # SEE ALSO
 
-cpu(8), vx-cpu(1), rc(1), terminal(1), gate(2), dial(2), noise(2), factotum(4), shell(8)
+cpu(8), vx-cpu(1), rc(1), gate(2), dial(2), noise(2), factotum(4)
 
 # DIAGNOSTICS
 
@@ -53,3 +53,5 @@ cpu exits with `cpu:` <node>`:` and why it couldn't start: the dial's error, `co
 
 A node not in the swarm file needs its key given.
 rc's exit string isn't returned: cpu ends without it.
+
+No image of Athanor carries the client yet: its node is reached from the dev machine with vx-cpu(1)'s `--socket`.

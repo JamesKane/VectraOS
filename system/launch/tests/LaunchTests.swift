@@ -2,10 +2,10 @@
 
 // The launcher (N0e): manifests and their errors, processes with only what
 // their manifests grant (their Startup, D65), restarts and reconnecting,
-// /srv. bin/launch-test checks the same natively.
+// /srv. Natively, every boot starts its services through it.
 
 import IPC
-import Launch
+@testable import Launch
 import Node
 import Testing
 
@@ -76,7 +76,38 @@ let recorder = ProgramEntry { start in
   }
 }
 
-let programs = [("tree", treeProgram), ("exiter", exiter), ("per-client", perClient), ("recorder", recorder)]
+/// A service whose `ctl` never answers a write.
+let stuck = ProgramEntry { start in
+  do throws(Status) {
+    let dispatcher = try IPCDispatcher()
+    let tree = NodeTree(dispatcher: dispatcher)
+    tree.text("ctl", read: { "" }, write: { (_: String) throws(NodeError) in
+      while true { sleep(until: Clock.monotonic() + 1_000_000_000) }
+    })
+    guard let export = start.export() else { Process.exit(code: 98) }
+    try tree.serve(export)
+    try dispatcher.run()
+  } catch {
+    Process.exit(code: 99)
+  }
+}
+
+/// A service whose `ctl` refuses every write, and says its arguments.
+let unquiet = ProgramEntry { start in
+  do throws(Status) {
+    let dispatcher = try IPCDispatcher()
+    let tree = NodeTree(dispatcher: dispatcher)
+    let says = start.args.dropFirst().joined(separator: " ") + "\n"
+    tree.text("ctl", read: { says }, write: { (_: String) throws(NodeError) in throw .io })
+    guard let export = start.export() else { Process.exit(code: 98) }
+    try tree.serve(export)
+    try dispatcher.run()
+  } catch {
+    Process.exit(code: 99)
+  }
+}
+
+let programs = [("unquiet", unquiet), ("stuck", stuck), ("tree", treeProgram), ("exiter", exiter), ("per-client", perClient), ("recorder", recorder)]
 
 func launcher() throws -> Launcher { try Launcher(programs: programs, rootJob: try Job.root()) }
 
@@ -146,6 +177,22 @@ func launchError(_ files: [(String, String)]) -> String {
   #expect(lines == ["b: quiesce now\n", "a: quiesce\n"])
 }
 
+/// One that takes its line but never answers is waited for, which the log says,
+/// and passed over at the last: `stop` returns.
+@Test func aServiceStuckAtItsShutdownLineIsPassedOver() throws {
+  let l = try launcher()
+  l.shutdownPatience = (said: 1_000_000, last: 2_000_000)
+  let said = Written()
+  l.log = { line in said.lock.withLock { said.lines.append(line) } }
+  try l.start([
+    ("a.m", "service stuck\nprogram stuck\nexport\nshutdown ctl sync\n"),
+  ])
+  l.stop()
+  let lines = said.lock.withLock { said.lines }
+  #expect(lines.contains("waiting for stuck to take its shutdown line"))
+  #expect(lines.contains("stuck hasn't answered its shutdown line in 0 s: going on without it"))
+}
+
 @Test func aRestartTellsTheServicesLastStartedFirstThenAsksDevmgrOnce() throws {
   // Only fs's and devmgr's lines: another test's services write to the same record.
   func mine() -> [String] {
@@ -168,6 +215,56 @@ func launchError(_ files: [(String, String)]) -> String {
   // One request: a second does nothing.
   try l.powerDown("poweroff")
   #expect(mine().count == before + 3)
+}
+
+/// Once the services are told that the machine goes down, one that ends isn't started again, whatever its policy, and
+/// neither is one that is asked for.
+@Test func nothingIsStartedOnceTheMachineGoesDown() throws {
+  let l = try launcher()
+  defer { l.stop() }
+  let said = Written()
+  l.log = { line in said.lock.withLock { said.lines.append(line) } }
+  try l.start([
+    ("devmgr.m", "service devmgr\nprogram recorder\narg going\nexport\nshutdown dev/reboot quiesce\n"),
+    ("net.m", "service net\nprogram tree\nexport\nrestart always\nshutdown ctl exit 1\n"),
+    ("late.m", "service late\nprogram tree\nexport\nrestart always\n"),
+    ("app.m", "service app\nprogram tree\nexport\napp App\n"),
+  ])
+  try l.powerDown("reboot")
+  #expect(waitFor(l, "net exited 1 restarts 0"))
+  // One that ends after devmgr has quieted the devices.
+  var late = try l.open("late")
+  var ctl = try late.open("ctl")
+  try? ctl.writeText("exit 1")
+  #expect(waitFor(l, "late exited 1 restarts 0"))
+  // Asked for: the supervisor takes them in order, so the second start's answer is after the others were passed over.
+  try l.restart("net")
+  try l.start("app")
+  for name in ["net", "late", "app"] {
+    let s = try #require(l.service(name))
+    #expect(throws: LaunchError.self) { try l.launch(s) }
+  }
+  #expect(l.status == "devmgr running restarts 0\nnet failed restarts 0\nlate failed restarts 0\napp failed restarts 0\n")
+  let lines = said.lock.withLock { said.lines }
+  #expect(!lines.contains { $0.hasSuffix("restarted") || $0.hasSuffix(" started") })
+}
+
+/// A start under way as the machine begins to go down makes no instance.
+@Test func aStartUnderWayEndsAsTheMachineGoesDown() throws {
+  let l = try launcher()
+  defer { l.stop() }
+  try l.start([
+    ("devmgr.m", "service devmgr\nprogram recorder\narg going\nexport\nshutdown dev/reboot quiesce\n"),
+    ("app.m", "service app\nprogram tree\nexport\napp App\n"),
+  ])
+  // Asked while the program is looked for, which is after the start was decided on.
+  l.pushed = { [unowned l] _ in
+    try? l.powerDown("reboot")
+    return nil
+  }
+  let app = try #require(l.service("app"))
+  #expect(throws: LaunchError.self) { try l.launch(app) }
+  #expect(l.status == "devmgr running restarts 0\napp failed restarts 0\n")
 }
 
 @Test func machineIsAManifestGrantAndNotAServiceName() throws {
@@ -792,6 +889,18 @@ func launchError(_ files: [(String, String)]) -> String {
   defer { bare.stop() }
   try bare.start([("a.m", "service a\nprogram tree\nexport\n")])
   #expect(try read(bare, "a", "log") == "log.pace=on\n")
+  // The command line's words for one service go to it, and to no other whose name begins the same.
+  let words = try launcher()
+  defer { words.stop() }
+  words.bootWords = ["a.step=one", "ab.step=two", "croi.log=info", "a.b.c=3"]
+  try words.start([
+    ("a.m", "service a\nprogram tree\nexport\n"),
+    ("ab.m", "service ab\nprogram tree\nexport\n"),
+    ("c.m", "service c\nprogram tree\nexport\n"),
+  ])
+  #expect(try read(words, "a", "log") == "log.pace=on a.step=one a.b.c=3\n")
+  #expect(try read(words, "ab", "log") == "log.pace=on ab.step=two\n")
+  #expect(try read(words, "c", "log") == "log.pace=on\n")
 }
 
 /// `stop` sees every service end before it returns, and says each end its own kill made as detail.

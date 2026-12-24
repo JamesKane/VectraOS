@@ -1,0 +1,17 @@
+# The base services' check: writes, appends, reads, copies, moves and removes on the volume, a program run from it, and the launcher's status.
+echo athanor-base-test-one > /data/base-test.txt
+echo athanor-base-test-two >> /data/base-test.txt
+cat /data/base-test.txt
+rm -r /data/bt
+mkdir /data/bt
+cp /data/base-test.txt /data/bt/btcopy.txt
+ls /data/bt
+mv /data/bt/btcopy.txt /data/bt/btmoved.txt
+ls /data/bt
+rm -r /data/bt
+rm -r /data/bin
+mkdir /data/bin
+cp /bootfs/bin/cat /data/bin/cat
+echo volume-app-ran > /data/vol.txt
+/data/bin/cat /data/vol.txt
+cat /svc/*/status

@@ -1,0 +1,12 @@
+# The lock screen's test: a wrong and the right password, Control-Alt-Delete, a minute without input, Radharc killed while locked, fs ended with its volume encrypted, and a pass session's question.
+service lock-test
+program lock-test
+stack 128
+until
+use windows
+use fs
+grant windows manage
+use factotum
+grant factotum admin
+launcher
+mount /data fs/volume create

@@ -42,7 +42,7 @@ The program exits 1 if any did, after destroying what it made, and prints `vulka
 In boot-venus's image it is a service that runs beside vulkan-test(8) and Radharc; compose-test waits for it, and fails if it did not exit with code 0.
 The window is closed when it exits.
 
-On the Orange Pi 6 Plus it is an app of the desktop image (`user/tier1/vulkan-present-board.manifest`), which compose-test starts in its `desktop` mode with the desktop's Radharc on the display; there the swapchain is the Mali backend's, its frames its images' own pages, sampled in place by Radharc's GPU renderer.
+On the Orange Pi 6 Plus it is an app of the everyday image of a tree with tier 1 (vx-build(1), `user/tier1/vulkan-present-board.manifest`), which compose-test starts in its `desktop` mode with the desktop's Radharc on the display; there the swapchain is the Mali backend's, its frames its images' own pages, sampled in place by Radharc's GPU renderer.
 
 # FILES
 

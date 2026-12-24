@@ -123,12 +123,43 @@ final class PollSetting: @unchecked Sendable {
   var nanoseconds: Int64 { lock.withLock { Int64(ms) * 1_000_000 } }
 }
 
+/// The controller's command and status registers, for the thread that stops
+/// it while another drives it, or has yet to start it.
+final class Halt: @unchecked Sendable {
+  let regs: Registers
+  let op: Int
+  /// Stopped for good: not started again.
+  let stopped = Locked(false)
+  init(_ regs: consuming Registers) {
+    op = Int(regs.load32(0) & 0xFF)
+    self.regs = regs
+  }
+
+  /// Run and interrupts on, but for one that is stopped.
+  func start() {
+    stopped.withLock { if !$0 { regs.store32(op, 1 | 1 << 2) } }
+  }
+
+  /// Run off, and waited for (16 ms by the book, §5.4.1.1): the controller
+  /// has stopped reading and writing memory once HCHalted is set. Whether it is.
+  func stop() -> Bool {
+    stopped.withLock {
+      $0 = true
+      regs.store32(op, regs.load32(op) & ~1)
+    }
+    return Controller.waitFor(100) { self.regs.load32(self.op + 4) & 1 != 0 }
+  }
+}
+
 /// The controller.
 final class Controller {
   var poll = PollSetting()
   let regs: Registers
   let pages: Pages
   let interrupt: InterruptPort
+  /// Its interrupt is a message, taken back before the ring is read (one that
+  /// comes meanwhile raises it again); a pin is acked once its cause is cleared.
+  let message: Bool
   /// The operational, runtime and doorbell registers' offsets.
   let op: Int, runtime: Int, doorbells: Int
   let contextSize: Int
@@ -159,7 +190,7 @@ final class Controller {
     static let resetChange: UInt32 = 1 << 21
   }
 
-  init(_ regs: consuming Registers, memory: DMAMemory, interrupt: consuming InterruptPort) throws(Status) {
+  init(_ regs: consuming Registers, memory: DMAMemory, interrupt: consuming InterruptPort, message: Bool, halt: Halt) throws(Status) {
     // CAPLENGTH and HCIVERSION in one word: some controllers (QEMU's) answer
     // only 32-bit reads of their capability registers.
     let first = regs.load32(0), capLength = Int(first & 0xFF)
@@ -204,6 +235,12 @@ final class Controller {
           Controller.waitFor(1_000, { regs.load32(op + Op.status) & 1 << 11 == 0 }) else { throw Status.timedOut }
     guard regs.load32(op + Op.pageSize) & 1 != 0 else { throw Status.notSupported }  // 4 KiB pages
 
+    // One that names 32 bits of address (HCCPARAMS1's AC64) can't be given pages above them.
+    if hcc1 & 1 == 0, try pages.reach() > 1 << 32 {
+      print("xhci: the controller addresses 32 bits, and its memory is above them")
+      throw Status.notSupported
+    }
+
     // The slot table, its first entry the scratchpad pages' list.
     let slotTable = try pages.take()
     let scratchpads = Int((hcs2 >> 27) & 0x1F | ((hcs2 >> 21) & 0x1F) << 5)
@@ -240,9 +277,10 @@ final class Controller {
     (self.pages, self.portMajor, self.handoff) = (pages, portMajor, handoff)
     (self.slotTable, self.commands, self.events) = (slotTable, commands, events)
     self.interrupt = interrupt
+    self.message = message
     self.regs = regs
 
-    self.regs.store32(op + Op.command, 1 | 1 << 2)  // run, interrupts on
+    halt.start()
     guard Controller.waitFor(1_000, { self.regs.load32(op + Op.status) & 1 == 0 }) else { throw Status.timedOut }
     // Every port powered, where the controller switches their power.
     if hcc1 & 1 << 3 != 0 {
@@ -340,8 +378,9 @@ final class Controller {
     if !out.isEmpty { return out }
     let key = try? interrupt.waitKey(deadline: poll > 0 ? min(deadline, Clock.monotonic() + poll) : deadline)
     if key == 1 { interrupts += 1 }
+    if message { try? interrupt.ack() }
     out = drain()
-    try? interrupt.ack()
+    if !message { try? interrupt.ack() }
     if key == nil, !out.isEmpty { polled += 1 }
     return out
   }

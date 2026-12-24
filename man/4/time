@@ -1,77 +1,59 @@
 page time 4
-summary the time service, UTC from the real-time clock
-src services/time/Main.swift services/time/lib/RTC.swift services/time/time-devmgr.manifest
-keys clock utc rtc cmos date devicetree pmic set
+summary the time service, which sets the machine's clock
+src services/time/Main.swift services/time/lib/RTC.swift services/time/time.manifest
+keys clock utc rtc date set driver support page firmware loader warm boot
 
 # DESCRIPTION
 
-The time service sets the system's UTC.
-On amd64 it reads the PC's real-time clock once, as it starts, and publishes that time in the UTC page the launcher gave it to write; every process maps the page, and `clock_gettime(CLOCK_REALTIME)` reads it.
-On arm64 and rv64 the clock is a driver's: devmgr(8) mounts a driver whose tree has an `rtc` at `dev/rtc0`, such as rx8900(3)'s, the Orange Pi 6 Plus's clock, or p1(3)'s, the Orange Pi RV2's PMIC.
-The service waits for it on a thread of its own, up to 20 s, while its tree already answers, then publishes the date it reads there.
-Without a clock UTC stays at the launcher's starting value; QEMU's arm64 machine has none that a driver reads.
+The machine's clock is UTC, and one for every program: the kernel keeps a whole second and the counter as it was then in the support page that every process maps, and `Clock.realtime` (sys-clock(2)) is that second plus the counter's time since, with no call.
+date(1) prints it, and files that carry a time (fatfs(4)) take it.
+It starts as firmware's clock, which the loader reads once at boot.
+A machine whose firmware has no clock, or none that answers, counts from 1970 as its boot until its clock is set.
 
-The clock is read through the CMOS ports 0x70 and 0x71.
-The service waits out an update in progress, then reads the registers again until two readings agree (at most six).
-It takes the registers as the clock's status register says they are kept, binary or BCD and a 24-hour or 12-hour clock, and the year from the century register, 0x32, where there is one and as 20YY where there is not.
-The machine's clock is taken to be UTC.
-The time is published with an error of one second, the clock's resolution.
-A reading that is no date (a month 13, a 30th of February) is refused.
-
-The manifest (manifest(6)) of a machine that has the clock:
-
-```text
-service time
-program time
-export
-early
-clock
-resource ioport
-```
-
-`early` starts it before the services that read the time, `clock` gives it the UTC page to write and `resource ioport` the ports.
-The manifest of an arm64 or rv64 machine uses devmgr's tree instead, and isn't `early`, as devmgr starts its drivers first:
-
-```text
-service time
-program time
-export
-clock
-use devmgr
-mount /mnt/devmgr devmgr
-```
+The time service sets it.
+As it starts, it looks for a clock driver's clock at devmgr's `dev/rtc0`, such as rx8900(3)'s, for up to 20 s, and sets the machine's clock from it once it is there; its own tree answers meanwhile.
+After that the clock is set when `ctl` is written, and at no other time.
+Setting is a step, forwards or back, that every running program sees at once.
+The monotonic clock, and with it every timer and sleep, is not changed.
 
 A driver's clock reads and is written as one line, `YYYY-MM-DDThh:mm:ssZ`, UTC.
-The service prints a line to the log when it has set the time, and exits with an error, saying why, if it has no page, no ports, a clock that says no date, or cannot write the page.
+
+A warm boot (vx-remote(1)) hands the clock to the next kernel as it was set.
+A cold one starts from firmware's again.
+
+The service's manifest has `clock`, which gives it the handle that sets the clock and does nothing else (manifest(6)).
+It prints a line to the log each time it sets the clock, and exits with an error, saying why, without that handle.
 
 # EXAMPLES
 
-On a machine whose clock reads 9:15:30 on 12 October 2026, reading `/svc/time/status` gives a line like this:
+On a machine without a clock driver:
 
 ```rc
+% echo set 2026-10-12T09:15:30Z >/svc/time/ctl
 % cat /svc/time/status
-set from rtc 2026-10-12T09:15:30Z utc 1791796530000000000
+set by hand 2026-10-12T09:15:30Z utc 1791796530000000000
 ```
 
 # FILES
 
 : `/svc/time/status`
-  What the service did: on amd64, `set from rtc `, the date it read as `YYYY-MM-DDThh:mm:ssZ`, ` utc ` and the same time as nanoseconds since 1970; on arm64 and rv64 `set from /mnt/devmgr/dev/rtc0/rtc ` and the same; `no rtc` without a clock.
-  A line, ended by a newline.
+  What set the clock last, the date it was set to as `YYYY-MM-DDThh:mm:ssZ`, ` utc ` and the same time as nanoseconds since 1970, on one line.
+  It begins `set from /mnt/devmgr/dev/rtc0/rtc` for a driver's clock and `set by hand` for `ctl`'s date; `found` is the clock as it was when the service started, not set since.
+  `no clock` is a machine whose clock nothing has given or set.
 : `/svc/time/ctl`
-  `set YYYY-MM-DDThh:mm:ssZ`: a driver's clock set to that date, then UTC published from it, as when the service started.
-  A date that isn't one, a machine whose clock isn't a driver's (amd64's), or a clock that refuses it fails the write as invalid.
-  A cpu(8) session has the time service at `/svc/time`, so the terminal can set the board's clock: `echo set 2026-11-02T02:17:10Z >/svc/time/ctl`.
+  `set YYYY-MM-DDThh:mm:ssZ` sets the clock to that date.
+  Where a driver has a clock, the driver's is set first and the machine's from it.
+  The write fails as invalid, and the machine's clock stays as it was, for a date that isn't one, 1970's first second, or a date the driver refuses.
+  A cpu(8) session has the file too, so a terminal can set a board's clock.
 
 # SEE ALSO
 
-manifest(6), launcher(8), devmgr(8), rx8900(3), p1(3), cpu(8), cat(1)
+date(1), sys-clock(2), manifest(6), launcher(8), devmgr(8), rx8900(3), p1(3), cpu(8)
 
 # BUGS
 
-It reads the clock once, and again only after a `set`.
-UTC drifts from the clock afterwards, and the service never writes the clock back on its own.
-Nothing sets the clock from the network: `ctl`'s `set` is the only way.
-On the Orange Pi RV2 the clock loses its time with the board unplugged (p1(3)): UTC after such a boot is the year 2000's until a `set`.
-On a machine where no driver has a clock (QEMU's arm64 machine), `status` says `no rtc`.
-The amd64 clock can't be set through `ctl`.
+The clock is set to a whole second, so it is up to a second behind a driver's.
+Between settings it runs on the counter, and drifts as the counter does.
+Firmware's clock is never written: a machine without a clock driver forgets a date set by hand at its next cold boot.
+Nothing sets the clock from the network.
+A driver's clock is believed as it is: on the Orange Pi RV2, whose clock loses its time with the board unplugged (p1(3)), that is the year 2000's until a `set`.

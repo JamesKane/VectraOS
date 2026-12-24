@@ -1,6 +1,6 @@
 page disk 1
 summary list a disk's partitions and free space, and make, delete and name partitions
-src drivers/block/disk/Main.swift drivers/block/disk/lib/DiskTool.swift drivers/block/lib/GPT.swift
+src kernel/user/programs/disk/Main.swift drivers/block/disk/lib/DiskTool.swift drivers/block/lib/GPT.swift
 names disk
 keys disk partition gpt free space create delete name rename esp taisce guid sd block table install
 
@@ -15,7 +15,8 @@ disk sd name name newname
 
 # DESCRIPTION
 
-disk edits a disk's GUID partition table through the sd(3) directory <sd> that serves it (`/dev/sdN0`): it reads the table from `data`, changes it, writes it back through `data`, one copy and then the other, has `ctl` flush after each, reads it again to see that the disk holds what was meant, and tells `ctl` to `reread`, so that sd(3) serves the partitions as they now are.
+disk edits a disk's GUID partition table through the sd(3) directory <sd> that serves it (`/dev/sdN`): it reads the table from `data`, changes it, writes it back through `data`, one copy and then the other, has `ctl` flush after each, reads it again to see that the disk holds what was meant, and tells `ctl` to `reread`, so that sd(3) serves the partitions as they now are.
+A read-only disk (`readonly 1` in its `ctl`, or no `readonly` line) is listed, and an edit of it is refused before anything is written.
 It makes no table; a disk with none, or whose checksums are wrong, is refused, as is one whose primary copy fails its checks and is readable only from the backup.
 It never moves or resizes a partition and writes no sector but the table's (the protective MBR, the primary header and entries, the backup entries and the backup header at the disk's last sector), so another system's partitions, and the entries it doesn't change, keep every byte: their types, unique GUIDs and attributes too.
 It won't edit a table whose backup header isn't at the disk's last sector, as after a disk was cloned onto a larger one.
@@ -50,8 +51,8 @@ A name that two partitions have is found by its number only.
 What is on a disk, and the free space beside it:
 
 ```rc
-% disk /dev/sdN0
-disk /dev/sdN0 1953525168 sectors of 512 bytes
+% disk /dev/sdN
+disk /dev/sdN 1953525168 sectors of 512 bytes
 part 1 esp 2048 1050623 512M EFI System Partition
 part 2 6a898cc3-1dd2-11b2-99a6-080020736631 1050624 1200000000 572G freebsd-ufs
 free 1200001024 1953523711 358G
@@ -60,15 +61,15 @@ free 1200001024 1953523711 358G
 A Taisce partition in the rest of it, and the other system untouched:
 
 ```rc
-% disk /dev/sdN0 create taisce taisce rest
+% disk /dev/sdN create taisce taisce rest
 part 3 taisce 1200001024 1953525134 358G taisce
 ```
 
 # FILES
 
-: `/dev/sdN0/data`
+: `/dev/sdN/data`
   The disk, whose table sectors it reads and writes.
-: `/dev/sdN0/ctl`
+: `/dev/sdN/ctl`
   Where `flush` and `reread` go, and the disk's geometry is read.
 
 # SEE ALSO
@@ -86,7 +87,7 @@ sd(3), taisce(4), vx-disk(1), disk-test(8), install(8)
 `there is a partition named '<name>' already`;
 `no partition '<name>'`, `more than one partition is named '<name>': use #N`;
 `a size is a number of bytes, a whole number of <n>-byte sectors`;
-`permission denied` from a disk that is read-only.
+`<sd> is read-only: nothing was written`.
 `table written, but <sd> can't read it while a partition is open` means that the table is changed on the disk and sd(3) still serves the partitions as they were; close the partitions and write `reread` to `ctl`.
 `the table may be half written` after a write failed: the copy not being written is whole, and the other is checked by the next reader.
 

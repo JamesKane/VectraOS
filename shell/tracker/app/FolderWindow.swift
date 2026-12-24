@@ -17,13 +17,13 @@
 
 import Kit
 import Node
-import Synchronization
+import Sys
 import Tracker
 import UICore
 
 /// What a folder's window asks of Tracker (its program: the native host,
 /// or a test's).
-@MainActor public protocol TrackerHost: AnyObject {
+public protocol TrackerHost: AnyObject {
   /// Opens `path`'s window, or brings it forward if it's open.
   func open(folder path: String)
   /// Opens a query file's window (3d).
@@ -49,8 +49,8 @@ import UICore
 /// The files copied or cut (M6l, Be's Copy, Cut and Paste of files):
 /// every window of Tracker's shares it; a paste of a cut moves them, and
 /// empties it.
-@MainActor public final class FileClipboard {
-  public static let shared = FileClipboard()
+public final class FileClipboard {
+  nonisolated(unsafe) public static let shared = FileClipboard()
   /// Paths from the volume's root.
   public var paths: [String] = []
   public var cut = false
@@ -67,8 +67,8 @@ extension TrackerHost {
 
 /// Route, the context menu's first item, handled by Tracker itself: its
 /// subject is a path from the volume's root, sent with the entry's type.
-@MainActor func routeAction(_ volume: Volume, _ host: @escaping @MainActor () -> TrackerHost?,
-                            _ said: @escaping @MainActor (String?) -> Void) -> ActionHandler
+func routeAction(_ volume: Volume, _ host: @escaping () -> TrackerHost?,
+                            _ said: @escaping (String?) -> Void) -> ActionHandler
 {
   ActionHandler(Action("route.open", label: "Route", arguments: [ActionArgument("subject", .string)],
                        gesture: "a right-click's context menu")) { i in
@@ -77,14 +77,14 @@ extension TrackerHost {
   }
 }
 
-@MainActor public final class FolderWindow: App {
+public final class FolderWindow: App {
   public let path: String
   /// The desktop (3e): the folder's icons over the storyboard's grid,
   /// down the screen's left as Be's desktop had them; no menu bar or
   /// status line, and no frame of its own to keep.
   public let desktop: Bool
   public let volume: Volume
-  public weak var host: TrackerHost?
+  public var host: TrackerHost?
   public var folder: Folder
   public var state: FolderState
   /// The listing still coming, a batch a frame.
@@ -94,7 +94,7 @@ extension TrackerHost {
   }
   var pending: Pending?
   /// Changes from the watch, delivered on the host's thread.
-  let inbox = Mutex<[NodeIPC.Change]>([])
+  let inbox = Locked<[NodeIPC.Change]>([])
   /// Files still to type, by name.
   var untyped: [String] = []
   /// The volumes, the desktop's (M6l, Be's): shown before its icons; the
@@ -245,7 +245,7 @@ extension TrackerHost {
         if !desktop { host?.close(self) }
       },
       ActionHandler(Action("tracker.quit", label: "Quit Tracker", key: ctrl("q"))) { [self] _ in host?.quit() },
-      routeAction(volume, { [weak self] in self?.host }) { [weak self] m in self?.message = m },
+      routeAction(volume, { [self] in self.host }) { [self] m in self.message = m },
     ]
   }
 
@@ -583,7 +583,7 @@ extension TrackerHost {
   }
 
   /// A row (an icon) the pointer did something to.
-  func pointed(_ e: Entry, _ s: Signal, input: FrameInput, ui: inout UI) {
+  func pointed(_ e: Entry, _ s: UICore.Signal, input: FrameInput, ui: inout UI) {
     if s.secondaryPressed {
       if !folder.selection.contains(e.node) { folder.select(e.node) }
       ui.openContextMenu("entry", subject: Path.join(path, e.name))
@@ -634,7 +634,7 @@ extension TrackerHost {
 struct FolderContent: View {
   let window: FolderWindow
 
-  @MainActor func build(_ c: inout BuildContext, id: String) {
+  func build(_ c: inout BuildContext, id: String) {
     let w = window
     let input = c.ui.frameInput
     w.now = input.time
@@ -740,7 +740,7 @@ struct FolderContent: View {
 /// theme that has one, and the folder's icons over it.
 struct Desktop: View {
   let window: FolderWindow
-  @MainActor func build(_ c: inout BuildContext, id: String) {
+  func build(_ c: inout BuildContext, id: String) {
     let (width, height) = (c.ui.width, c.ui.height)
     c.ui.open("desktop", class: "desktop", width: .percent(1), height: .percent(1), axis: .vertical, flags: [.background])
     c.ui.custom("grid", width: .pixels(0), height: .pixels(0), at: (0, 0)) { p, _ in
@@ -774,7 +774,7 @@ public enum IconGrid {
     let left = Theme.cqw(1.5), top = Theme.cqw(2), step = Theme.cqw(6.5), column = Theme.cqw(8)
     let rows = max(1, Int((height - top) / step))
     func index(_ x: Float, _ y: Float) -> Int {
-      Int(((x - left) / column).rounded()) * rows + min(rows - 1, max(0, Int(((y - top) / step).rounded())))
+      Int(roundedHalfUp((x - left) / column)) * rows + min(rows - 1, max(0, Int(roundedHalfUp((y - top) / step))))
     }
     // The first `reserved` cells are the volumes' (M6l).
     var taken = Array(0..<reserved) + entries.compactMap { $0.place.map { index($0.x, $0.y) } }
@@ -808,7 +808,7 @@ public enum IconGrid {
     let columns = max(1, Int((width - margin) / cell.w))
     var taken: [Int] = []
     func index(_ x: Float, _ y: Float) -> Int {
-      Int(((y - margin) / cell.h).rounded()) * columns + min(columns - 1, max(0, Int(((x - margin) / cell.w).rounded())))
+      Int(roundedHalfUp((y - margin) / cell.h)) * columns + min(columns - 1, max(0, Int(roundedHalfUp((x - margin) / cell.w))))
     }
     for e in entries { if let p = e.place { taken.append(index(p.x, p.y)) } }
     var next = 0

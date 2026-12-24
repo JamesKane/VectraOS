@@ -512,7 +512,7 @@ func probe(_ ns: Namespace, _ resources: inout DeviceResources, roles: [(index: 
 }
 
 /// HPD's events: each, the sink read again.
-func watch(_ interrupt: UInt32, _ core: Core, _ sink: Sink) {
+func watch(_ interrupt: UInt64, _ core: Core, _ sink: Sink) {
   guard let irq = try? InterruptPort(Handle(raw: interrupt)) else { return }
   while (try? irq.wait()) != nil {
     let cause = core.regs.load32(DPTXRegisters.interruptCause)  // once: clear on read

@@ -1,0 +1,40 @@
+page panic 7
+summary what the kernel does when it can't go on
+src kernel/kernel/src/PanicRecord.swift kernel/kernel/src/Sched.swift kernel/kernel/src/Main.swift kernel/kernel/src-amd64/Trap.swift kernel/kernel/src/HandoffReport.swift
+keys panic record reset athanor.panic.reset fatal exception trap halt crash kernel fault athanor.panic command line
+
+# DESCRIPTION
+
+The kernel stops when it meets what it has no way through: an exception of its own (a fault in kernel code, which a program can't cause), a trap it has no use for, or a state it can't repair (`out of frames`).
+A panic takes no lock and waits for no other core, so one that happens while another core holds a lock and never lets go is told, recorded and reset as any other.
+It says `athanor: PANIC:` and why on the console, and then either turns the machine off (a state it chose to give up on) or halts every core where it is (an exception, so that what the registers held is still there to read).
+An exception's line is `athanor: PANIC: exception, vector <n>, esr <x>, elr <x>, far <x>` on arm64 and `athanor: PANIC: unexpected trap, vector <n>, error <x>, rip <x> ...` on amd64.
+
+@node record The record
+
+A panic keeps the last lines of the system log, which end with its own message, in one page of RAM, 64 KiB below the end of the 8 MiB the kernel is loaded in, which nothing else uses and no boot clears.
+The next boot finds it, says `athanor: THE PREVIOUS BOOT PANICKED: core N at T ms, last B bytes of its log:`, prints the lines each after `athanor: previous: `, and clears it, so a record is told once.
+The record, and its clearing, are cleaned from the CPU's caches to RAM as they are written, so a reset that drops the caches does not lose them.
+A record whose checksum fails is cleared with a line saying so.
+
+With `athanor.panic.reset=1` on the command line a panic then asks firmware to reset the machine, so that it comes back by itself and tells; without it the machine halts or turns off as above.
+A boot that finds a record doesn't run the `athanor.panic=` test again, which is how that test ends in one reset and not a loop.
+
+A fault in a program is not a panic: the kernel ends its domain and the launcher (launcher(8)) records it.
+So is an SError a program's device access raised on arm64: it is a fault of the thread that ran (ath-domain(2)).
+A CPU that has stopped (watchdog(7)) is not a panic either, but its report is kept in the record as a panic's is, so the boot after the board's watchdog reset tells it.
+
+The kernel's command line (the loader's `croi/cmdline`) can ask for a panic, to show what it says: `athanor.panic=fatal` panics with a message and turns the machine off, `athanor.panic=fault` stores to an address nothing maps and so panics with an exception, `athanor.panic=masked` does that once another core holds the console's lock, its interrupts masked, for good.
+Each happens at the end of the kernel's own start, before the first program.
+
+# SEE ALSO
+
+launcher(8), intro(7), watchdog(7)
+
+# BUGS
+
+A core that spins with interrupts off is reported by another (watchdog(7)) only while it has a thread to run, and only on a machine with more than one CPU; otherwise it hangs the machine without a word.
+Without `athanor.panic.reset=1` an exception halts and does not reset, so a machine left alone stays halted.
+The record survives only what leaves RAM alone, as a reset of QEMU does.
+The Orange Pi 6 Plus's reset runs its firmware again, and RAM read zero after one, so a panic there may leave only what the console said.
+Only the system log's tail is kept: no registers beyond what the message prints, and no backtrace.

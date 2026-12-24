@@ -1,0 +1,87 @@
+page pci 3
+summary the PCI bus manager on Athanor, and what it hands each driver of its devices
+src drivers/devmgr/pci/BusManager.swift drivers/devmgr/pci/FunctionStop.swift drivers/devmgr/pci/PCI.swift drivers/devmgr/pci/Ecam.swift drivers/host/Granted.swift drivers/host/Device.swift drivers/host/DMA.swift system/sys/api/Hardware.swift system/sys/api/Startup.swift drivers/host/HostShutdown.swift drivers/host/Notice.swift
+keys pci ecam mcfg bar msi msi-x line stream window lease root grant dma device framebuffer bus manager driver athanor
+
+# DESCRIPTION
+
+On Athanor one program at a time walks the PCI bus: the bus manager, the holder of the root lease (ath-lease(2)).
+Before the launcher it is userboot, for the probes it starts; after, devmgr(8), for its drivers.
+The root lease reaches devmgr through the launcher, which keeps none.
+It reads every allocation of the firmware's MCFG table, follows bridges to the buses behind them, and never reads a bus no allocation decodes.
+
+A driver holds no lease. When it starts, the manager hands it, in its startup block, its PCI function (a probe, each one it asks for), and nothing else:
+
+: a lease of its own
+  Kept by the manager: derived from the root lease with one line vector a function (`DERIVE`), so a driver spends only its own budget.
+  Every handle below is made from it, but the stream.
+: configuration
+  A Window over the function's 4 KiB of configuration space. Memory decoding is on; bus mastering is the driver's to turn on.
+: BARs
+  A Window over each memory BAR, as the manager sized it with decoding off; the driver does not size or place a BAR.
+  It may divide it (sys-hardware(2), `Windows.divide`), into parts with another memory type or for a client to map; a BAR that was mapped can only be divided into parts of its own type.
+: stream
+  The function's Stream, for the memory its device reaches (DMA). It is made from a second lease, for it outlives the driver until the device has stopped.
+: line
+  Where the function has MSI-X or MSI, a message Line of one vector, already written into the device and enabled, and INTx turned off.
+  The driver waits on it and acknowledges it, and may copy the handle to do so from several threads.
+  Otherwise its wired interrupt's Line; functions handed to one program that share an interrupt share its Line, and an interrupt another program holds is handed to none (the driver polls).
+
+Each function has a line in the startup block's names, whose place there is the argument of its handles:
+
+```text
+pci <requester> id <vendor>:<device> <class> [<bar>]... <interrupt>
+
+<bar>        bar <n> <base> <size>
+<interrupt>  msix|msi <vectors> <core>
+             wired <number> <refusal>
+```
+
+The requester (its segment in bits 16 to 31), ids, class, bases and sizes are hexadecimal; `<core>` is where the kernel steered the message, and `<refusal>` the status it refused a message line with, or 0.
+
+A driver opens a function as `DeviceResources` of the driver host's library (module DriverHost), the same for every driver:
+
+: `DeviceResources.functions`
+  The functions this program was handed. `DeviceResources(take:)` takes the first one's handles, and `DeviceResources(f)` those of `f`.
+: `mapConfig()`, `map(bar:)`
+  The configuration space and a BAR, mapped as `Registers`.
+: `takeBTI()`
+  The Stream, which `PinnedMemory` takes. `PinnedMemory.allocate(bytes:)` gives zeroed memory whose pages have consecutive device addresses.
+: `PCIInterrupt(resources, config:)`
+  The function's Line: the message's, else its pin's, turned on. It is `busy` if another program holds the pin.
+  `InterruptThread` serves it on a thread of its own, and `InterruptPort` waits for it on the caller's.
+
+`confined()` checks that a driver reaches nothing else: the root lease is refused it, the configuration window is nothing to mint from, and no window maps a page past its own or divides into one.
+A `framebuffer` grant is a write-combining Window over the boot framebuffer with its size, stride and pixel format.
+While such a window is live, a device whose BAR holds the boot framebuffer cannot be handed over: the BAR's window would be of another type, which is `busy`.
+
+When the driver's domain ends the manager ends the grant: the lease is severed, which destroys every window and line made from it and unmaps them wherever they are mapped, and each function is stopped: message interrupts and bus mastering off, INTx masked, what it has under way waited for, and a function level reset where it has one.
+The streams have a lease of their own, severed once every function has been reset; devmgr(8) says what becomes of one that can't be.
+A restarted driver is handed its devices again.
+
+Before the machine restarts, turns off or starts another kernel, and before a device's power goes, devmgr(8) tells the driver to stop its device.
+A driver whose device must be stopped, one that runs a program of its own say, adds what does it:
+
+```swift
+HostShutdown.shared.add("halt the MCU") { mcu.halt() }
+```
+
+The library waits for the notice on a thread of its own, runs the steps, the last added first, answers, and ends the program; with no step added it answers at once.
+A step added with `addStop` returns whether the device stopped: where one returns false the program ends without an answer, and devmgr takes the device as still running (devmgr(8)).
+A step bounds its own waits, to well under two seconds, and must not use devmgr's tree, which doesn't answer meanwhile.
+
+The one program besides the managers that holds the root lease is hwprobe, which tests the lease's operations themselves and reports how firmware left each SMMUv3.
+userboot says `athanor: userboot: hardware: <n> probes handed their devices alone, each grant severed at its end; 1 probe held the root lease (hwprobe)`.
+
+# SEE ALSO
+
+ath-lease(2), launcher(4), virtio-blk(3), nvme(3), radharc(4), devmgr(8)
+
+# BUGS
+
+A driver writes its own function's configuration space, so it can still move its own BARs or turn its decoding off.
+A BAR smaller than a page is handed as the whole page, with whatever else the firmware placed in it.
+A function is given one message vector.
+Two programs cannot share a wired interrupt: the second is handed none.
+`PinnedMemory` allocates from the kernel's pool of contiguous memory (ath-mem(2)), which all drivers share: `allocate` throws `noMemory` when it has no run that long, though other memory is free.
+Memory a device reaches is mapped cached only: a device whose DMA is not coherent can be given none.

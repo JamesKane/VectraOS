@@ -77,6 +77,20 @@ public enum InspectorRow: Equatable, Sendable {
 }
 
 extension Inspector {
+  /// A reading of /proc and of the `about` files that belong together: `list` gives the pids there, `line` a process's lines,
+  /// `about` what each service's job is. They are read one after another, and a process may end between any two of them; it
+  /// would then be listed with no job, or with one its launcher names no more, and so in a wrong group. So /proc is listed again
+  /// after `about`, and a process that has gone from it is left out: each one kept was running when `about` was read.
+  public static func reading(list: () -> [UInt64]?, line: (UInt64) -> ProcLine?, about: () -> [AboutEntry]) -> ([ProcLine], [AboutEntry]) {
+    var lines: [ProcLine] = []
+    for pid in list() ?? [] {
+      if let p = line(pid) { lines.append(p) }
+    }
+    let entries = about()
+    guard let still = list() else { return (lines, entries) }
+    return (lines.filter { p in still.contains(p.pid) }, entries)
+  }
+
   /// What says what `p` is: the entry of the deepest job above it that one names.
   public func entry(of p: ProcLine) -> AboutEntry? {
     for job in p.jobs.reversed() {

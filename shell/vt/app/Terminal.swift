@@ -14,7 +14,13 @@
 // `main.swift:42:7:` opens the editor at the line (M6k; Edit since M6m).
 
 import Kit
+#if hasFeature(Embedded)
+import Sys
+#else
 import Synchronization
+/// The host builds this too (its tests): there a lock is the standard library's.
+typealias Locked<Value: ~Copyable> = Mutex<Value>
+#endif
 import TerminalCore
 
 /// Where the terminal's bytes go: the program's stdin, and its size.
@@ -33,17 +39,17 @@ public struct CellMetrics: Sendable {
   }
 }
 
-@MainActor public final class TerminalModel: App {
+public final class TerminalModel: App {
   public var screen: Screen
   let link: TerminalLink
   let palette: TerminalPalette
   public let cell: CellMetrics
   let style: Style
   /// Bytes from the pty, delivered on a reader's thread.
-  let incoming = Mutex<[UInt8]>([])
+  let incoming = Locked<[UInt8]>([])
   /// Keys from terminal's raw cons, as runes in UTF-8, delivered on a reader's
   /// thread.
-  let keysIn = Mutex<[UInt8]>([])
+  let keysIn = Locked<[UInt8]>([])
   /// Lines scrolled back into the scrollback (0: the live screen).
   public var scrolledBack = 0
   /// The program's gone: what it last showed stays.

@@ -3,7 +3,7 @@ summary the virtio GPU driver: the display class over virtio-gpu's 2D commands, 
 names virtio-gpu DisplayDeviceIPC GPU
 src drivers/display/virtio-gpu/Main.swift drivers/display/virtio-gpu/Context3D.swift drivers/display/virtio-gpu/driver.manifest
 src drivers/display/virtio-gpu/lib/GPU.swift drivers/display/virtio-gpu/lib/GPU3D.swift drivers/display/lib/Display.swift
-src drivers/display/virtio-gpu/lib/Waiting.swift drivers/display/lib/Owner.swift drivers/display/lib/Session.swift
+src drivers/display/virtio-gpu/lib/Chunks.swift drivers/display/virtio-gpu/lib/Waiting.swift drivers/display/lib/Owner.swift drivers/display/lib/Session.swift
 src drivers/gpu/lib/GPU.swift drivers/gpu/client/Client.swift
 keys display gpu virtio scanout output edid hotplug framebuffer venus 3d blob context capset
 
@@ -29,9 +29,10 @@ Its interrupt is MSI-X where devmgr gave it a vector, else INTx; the device's co
   The device's scanouts (`GET_DISPLAY_INFO`): each enabled one, and the first always, with its size; the refresh is 60 Hz, as QEMU's is.
 : `edid`
   An output's EDID (`GET_EDID`), or nothing if the device has no EDID.
+: `makeImage`
+  An image of at most 16384 by 16384 pixels, in ordinary memory the driver makes for it: its pages are attached to the device's Stream and are the backing of a 2D resource as wide as its rows are apart.
 : `attach`
-  A client's memory, at least `width` by `height` 32-bit pixels, rows packed, becomes a 2D resource the device reads: its pages are pinned through the device's BTI and given as the resource's backing.
-  A pager's VMO with a page not yet there is refused, `unavailable`, without waiting for the pager.
+  Always `unavailable`.
 : `detach`
   The scanouts that show it show nothing, the resource goes, and its pages are unpinned once the device has answered that it is gone; until then they stay pinned.
 : `show`
@@ -50,8 +51,11 @@ Its interrupt is MSI-X where devmgr gave it a vector, else INTx; the device's co
 radharc(4) is its client: it composes onto the enabled outputs.
 
 Where the device offers virgl, blob resources and context init together, the driver also serves the GPU class at `gpu` (gpu-device-device(5), gpu-device-context(5)): the device's capability sets, and a context on one (Venus's is 4) whose renderer is the host's.
-A context makes blobs, the renderer's memory for its objects or memory shared with it, and maps a mappable one at a window of the device's host-visible region, a BAR: the client gets a slice of a physical VMO over that window, cached as the host says, and the window is reused once the blob is released and no slice of it is left.
-A context runs command streams (`SUBMIT_3D`), and a stream's syncs, the client's counters, are raised to their values when the device answers a fence on the stream's timeline.
+A context makes blobs, the renderer's memory for its objects or memory shared with it, and maps a mappable one in the device's host-visible region, a BAR.
+A context is given that region in chunks of 16 MiB, or a whole number of them in one piece for a larger blob, each its own alone, and its blobs share them: `map` answers the chunk, the blob's offset in it, and with a chunk's first blob a handle to the Window on it (ath-lease(2)), cached as the host says; a blob the host caches another way goes to another chunk.
+So a client maps chunks, not blobs. A chunk ends when the last blob in it is released or the context closes, and a mapping of it then faults; until then, where a released blob was, the client finds nothing or a later blob of its own.
+A region with no 16 MiB left in one piece is out of memory, which Vulkan calls out of device memory.
+A context runs command streams (`SUBMIT_3D`), and a stream's syncs, the client's counters (sys-counter(2)), are raised to their values when the device answers a fence on the stream's timeline.
 24 fences can be in flight, 16 of them one context's; a `submit` with none free for it waits a second for one and then fails, `lost`.
 The Venus client driver in loinnir(2)'s stack is its client.
 
@@ -60,7 +64,7 @@ The Venus client driver in loinnir(2)'s stack is its client.
 : `/dev/display<n>/display`
   The service.
 : `/dev/display<n>/status`
-  Read only: `interrupt MSI-X` or `INTx`; `scanouts <n>`, `edid` if it has it, and the enabled ones' sizes; with 3D, `3D: capsets <id>... , host-visible <n> MiB at BAR <n>`; then `images <n> flushes <n> failures <n>`, the images attached, the flushes done and the requests the device refused, `display events <n> interrupts <n>`, and with 3D `contexts <n> blobs <n> submits <n>`.
+  Read only: `interrupt MSI-X` or `INTx`; `scanouts <n>`, `edid` if it has it, and the enabled ones' sizes; with 3D, `3D: capsets <id>... , host-visible <n> MiB at BAR <n>`; then `images <n> flushes <n> failures <n>`, the images there are, the flushes done and the requests the device refused, `display events <n> interrupts <n>`, and with 3D `contexts <n> blobs <n> submits <n>`.
 : `/dev/display<n>/gpu`
   With 3D: the GPU class's service.
   If setup failed, `FAILED: status <n>`, with a line before it saying why when the device bypasses the IOMMU.

@@ -1,0 +1,11 @@
+# glmark2's one short scene in a window, which marktest starts: a scene the default run hasn't, so it has no budget.
+service glmark2
+program glmark2-es2-vectraos
+arg -b
+arg build:model=bunny:duration=3
+stack 256
+app glmark2
+test
+use windows
+mount /dev devmgr/dev
+mount /lib/glmark2 bootfs/lib/glmark2

@@ -102,7 +102,7 @@ public struct RunningApp: Equatable, Sendable {
 }
 
 /// What Deskbar asks of its host.
-@MainActor public protocol DeskbarHost: AnyObject {
+public protocol DeskbarHost: AnyObject {
   /// Starts an app (the launcher's `start SERVICE`).
   func start(_ service: String)
   /// Raises and focuses a window (a hidden one shows again).
@@ -134,8 +134,8 @@ public enum RecentKind: String, Sendable {
   case documents, folders, apps
 }
 
-@MainActor public final class Deskbar: App {
-  public weak var host: DeskbarHost?
+public final class Deskbar: App {
+  public var host: DeskbarHost?
   public var apps: [AppEntry] = []
   /// The icons read from the apps' icon files, by the path in `AppEntry.icon`, each with the number that names
   /// it in the atlas (a changed file has a new one).
@@ -208,6 +208,25 @@ public enum RecentKind: String, Sendable {
     nextIcon += 1
     let entry = (path: path, shape: shape, id: nextIcon)
     if let at { icons[at] = entry } else { icons.append(entry) }
+  }
+
+  /// The icon files the apps name, each read with `read` (nil: it can't be read now): an app whose file isn't an icon has
+  /// the cube, one whose file can't be read keeps the icon it had, and an icon no app names any more goes. The files
+  /// that gave none, and why.
+  public func readIcons(_ read: (String) -> [UInt8]?) -> [(path: String, why: String)] {
+    var wanted: [String] = [], bad: [(path: String, why: String)] = []
+    for a in apps where !a.icon.isEmpty && !wanted.contains(a.icon) { wanted.append(a.icon) }
+    for path in wanted {
+      guard let bytes = read(path) else {
+        bad.append((path, "can't read it"))
+        continue
+      }
+      let shape = try? IconShape(file: bytes)
+      if shape == nil { bad.append((path, "not an icon file")) }
+      setIcon(path, shape)
+    }
+    for old in icons.map({ $0.path }) where !wanted.contains(old) { setIcon(old, nil) }
+    return bad
   }
 
   /// The entry whose windows are called `name`: an app of that name, else the app or service of that name or
@@ -457,7 +476,7 @@ public enum RecentKind: String, Sendable {
 struct DeskbarView: View {
   let bar: Deskbar
 
-  @MainActor func build(_ c: inout BuildContext, id: String) {
+  func build(_ c: inout BuildContext, id: String) {
     let b = bar
     let theme = c.ui.theme
     let cq = Theme.cqw

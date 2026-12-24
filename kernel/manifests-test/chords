@@ -1,0 +1,12 @@
+# The desktop's chords: Radharc's gated `shortcuts` (the user is asked on the trusted prompt, and the answer kept in Grants), each writing its
+# action to the window system's ctl. The map is Settings' `Chords`.
+service chords
+describe Shortcuts: runs the desktop's key combinations
+group desktop
+program chords
+stack 128
+use windows
+grant windows manage
+grant windows shortcuts
+mount /data fs/volume create
+restart on-failure

@@ -1,0 +1,177 @@
+#!/bin/rc
+# rc's redirections, pipelines and statuses with programs of its own
+# (user/test/swift/RcTools.swift). /tmp is a directory to make files in.
+failed=()
+# want name: whether the match before it was true.
+fn want {
+	if(~ $status '') echo rc-test: ok: $1
+	if not {
+		echo rc-test: FAILED: $1, with $"x read last
+		failed=($failed $1)
+	}
+}
+
+# The judge itself: a match that is false is a failure.
+~ a b; want control >/tmp/f
+if(! ~ $"failed control) exit 'the judge passes what is false'
+failed=()
+
+x=`{echo one two | t-cat}
+~ $"x 'one two'; want backquote
+echo hello | t-cat | t-upper >/tmp/f
+st=$status
+~ $st ''; want 'a pipeline''s status'
+x=`{t-cat </tmp/f}
+~ $"x HELLO; want pipeline
+
+t-upper >/tmp/f <<END
+first
+END
+t-upper >>/tmp/f <<END
+second
+END
+x=`{t-cat </tmp/f}
+~ $"x 'FIRST SECOND'; want 'files and here documents'
+t-count <<END | t-cat >/tmp/f
+a b
+c
+END
+x=`{t-cat </tmp/f}
+~ $"x '6 2'; want 'a here document into a pipeline'
+
+t-err >/tmp/out >[2]/tmp/err
+x=`{t-cat </tmp/out}
+~ $"x out; want 'its output'
+x=`{t-cat </tmp/err}
+~ $"x err; want 'its error output'
+x=`{t-err >[2=1] | t-upper}
+~ $"x 'OUT ERR'; want 'both in one pipe'
+# 1 and 2 in one place keep the order they were written in: 1000 turns.
+ab=ab
+for(i in 1 2 3) ab=$ab$ab$ab$ab$ab$ab$ab$ab$ab$ab
+t-turns >/tmp/turns >[2=1]
+x=`{t-cat </tmp/turns}
+~ $"x $ab; want 'both in one file, in order'
+x=`{t-turns >[2=1]}
+~ $"x $ab; want 'both in a backquote, in order'
+rc -c t-turns >/tmp/turns >[2=1]
+x=`{t-cat </tmp/turns}
+~ $"x $ab; want 'both of a program of another rc, in order'
+t-three >[3]/tmp/three
+x=`{t-cat </tmp/three}
+~ $"x three; want 'a third descriptor'
+x=`{t-cat <{echo inner | t-upper}}
+~ $"x INNER; want 'a pipe as a file'
+
+t-code
+~ $status 't-code '*': 3'; want 'an exit code'
+t-says
+~ $status 't-says '*': it says why'; want 'an exit string'
+no-such-program >[2]/tmp/err
+~ $status 'not found'; want 'no program'
+
+# A writer with no end ends with its reader, by the note.
+t-yes | t-one >/tmp/y
+~ $status 't-yes '*': sys: write on closed pipe|'; want 'a writer whose reader has gone'
+x=`{t-cat </tmp/y}
+~ $"x y; want 'what its reader had'
+t-yes | t-cat | t-one >/tmp/y
+~ $status 't-yes '*': sys: write on closed pipe|t-cat '*': sys: write on closed pipe|'; want 'through a program between'
+{while(~ a a) echo y} | t-one >/tmp/y
+~ $status 'sys: write on closed pipe|'; want 'a loop of rc''s own'
+rc -c 'while(~ a a) echo y' | t-one >/tmp/y
+~ $status 'rc '*': sys: write on closed pipe|'; want 'another rc'
+rc -c t-yes | t-one >/tmp/y
+~ $status 'rc '*': t-yes '*': sys: write on closed pipe|'; want 'a program of another rc'
+
+{while(~ a a) echo y} | {t-one} >/tmp/y
+~ $status 'sys: write on closed pipe|'; want 'a loop of rc''s own into another stage of rc''s'
+x=`{t-cat </tmp/y}
+~ $"x y; want 'what that reader had'
+{while(~ a a) echo y} | {t-cat} | t-one >/tmp/y
+~ $status 'sys: write on closed pipe|t-cat '*': sys: write on closed pipe|'; want 'a loop of rc''s own through a program'
+
+# What a stage changes is its own, but for the last.
+x=1 y=1
+~ a b
+{x=2; cd /tmp} | {y=$status}
+~ $"x^' '^$"y '1 no match'; want 'what stages change'
+~ `{pwd} /; want 'the directory a stage left'
+{~ a b} | {~ a a} | {~ a b}
+~ $status 'no match||no match'; want 'the statuses of rc''s own stages'
+{t-code} & a=$apid
+{~ a a} | {~ a a}
+~ $apid $a; want 'a pipeline leaves $apid'
+wait $a
+~ $status *': 3'; want 'and what it started'
+
+# A program starts in the directory of the rc that starts it.
+@{cd /tmp; t-mkdir a b env; echo a >a/f; echo b >b/f}
+x=`{t-cwd}
+~ $x /; want 'the first directory'
+x=`{cd /tmp/a; t-cwd}
+~ $x /tmp/a; want 'a directory changed to'
+x=`{cd /tmp/a; rc -c t-cwd}
+~ $x /tmp/a; want 'through another rc'
+x=`{cd /tmp/a; rc -c 'cd ../b; t-cwd'}
+~ $x /tmp/b; want 'and one it changed to'
+x=`{cd /tmp/a; echo t-cwd | rc}
+~ $x /tmp/a; want 'an rc that reads its commands'
+{cd /tmp/a; t-yes} | {cd /tmp/b; t-rm f; t-one} >/tmp/y
+x=(/tmp/*/f)
+~ $"x /tmp/a/f; want 'a file removed beside a stage in another directory'
+@{rfork n; bind -c /tmp/env /env; y=2; cd /tmp/a; t-cwd >/tmp/y}
+x=`{t-cat </tmp/y}
+~ $x /tmp/a; want 'with an environment'
+x=(/tmp/env/*)
+if(~ /tmp/env/y $x && ! ~ /tmp/env/PWD $x) ~ a a
+if not ~ a b
+want 'which does not hold it'
+
+# More than any ring or pipe holds: from rc into a program, a program into
+# rc, and from rc to rc.
+s=0123456789abcdef
+for(i in 1 2 3 4 5 6 7 8 9 10) s=$s$s
+x=`{echo $s | t-count}
+~ $"x '16385 1'; want 'much, into a program'
+x=`{echo $s | t-cat}
+~ $x $s; want 'much, out of one'
+x=`{{echo $s} | {t-count}}
+~ $"x '16385 1'; want 'much, between stages of rc'
+
+x=`{{for(i in 1 2 3 4 5 6 7 8) echo $s} | {t-count}}
+~ $"x '131080 8'; want 'much more, between stages of rc'
+x=`{{for(i in 1 2 3 4 5 6 7 8) echo $s} | {t-cat} | {t-cat} | {t-count}}
+~ $"x '131080 8'; want 'much more, through two of them'
+
+rc -c 'echo nested | t-upper' >/tmp/n
+st=$status
+~ $st ''; want 'rc started by rc'
+x=`{t-cat </tmp/n}
+~ $"x NESTED; want 'what it wrote'
+{t-says} &
+wait $apid
+~ $status *'it says why'; want 'a background command'
+
+# Only a program that may start programs can: posix_spawn in one of rc's.
+x=`{spawn-test refused}
+~ $"x 'spawn-test: refused with EPERM, and goes on'; want 'no programs from a program of rc''s'
+
+n=()
+while(! ~ $#n 3) {
+	n=($n x)
+	if(~ $#n 9) exit 'a while goes on past its end'
+}
+~ $#n 3; want 'a while that ends'
+
+x=`{t-fails >[2=1]}
+~ $"x 't-fails: it can''t go on'; want 'a program that fails says why to who ran it'
+x=`{t-fails >[2]/tmp/why}
+y=`{t-cat </tmp/why}
+~ $"x^/^$"y '/t-fails: it can''t go on'; want 'on its standard error'
+t-fails >/tmp/out >[2=1]
+st=$status
+~ $st *'it can''t go on'; want 'and in its status'
+
+if(~ $#failed 0) echo rc-test: passed
+exit $failed

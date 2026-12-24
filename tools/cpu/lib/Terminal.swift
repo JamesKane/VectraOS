@@ -12,7 +12,8 @@ import Noise
 public enum CpuTerminal {
   /// Runs a session over `raw` to the node whose key is `node`: `command`
   /// for rc -c, or an interactive rc if empty; `tree` is what the node
-  /// sees at /mnt/term. Returns when the node hangs up.
+  /// sees at /mnt/term. Returns when the node hangs up; a connection that
+  /// breaks before it does is an error.
   public static func run(_ raw: Link, key: StaticKey, node: [UInt8], command: String, tree: TerminalTree,
                          random: () -> [UInt8] = { SealedLink.random(Noise.keySize) }) throws(TerminalError) {
     let link = try SealedLink(raw, key: key, remote: node, prologue: CpuProtocol.prologue, random: random)
@@ -21,7 +22,27 @@ public enum CpuTerminal {
       throw TerminalError("command longer than \(CpuProtocol.maxCommand) bytes")
     }
     try link.write(record)
-    TerminalServer(tree, link: link).serve()
+    let server = TerminalServer(tree, link: link)
+    server.serve()
+    if let failure = server.failure { throw failure }
+    if let why = raw.broken() { throw TerminalError("the connection broke: \(why)") }
+  }
+}
+
+extension CpuTerminal {
+  /// A session in the clear over `raw` (a virtio console's socket, no Noise): the command record, then the terminal's tree until the node writes
+  /// dev/exit. Returns how rc ended (its exit string; empty if it succeeded).
+  public static func runClear(_ raw: Link, command: String, tree: TerminalTree) throws(TerminalError) -> String {
+    defer { raw.close() }
+    guard let record = CpuProtocol.record(Array(command.utf8)) else {
+      throw TerminalError("command longer than \(CpuProtocol.maxCommand) bytes")
+    }
+    try raw.write(record)
+    let server = TerminalServer(tree, read: { (n: Int) throws(TerminalError) in raw.read(n) },
+                                write: { (b: [UInt8]) throws(TerminalError) in try raw.write(b) })
+    server.serve()
+    guard let status = server.exitStatus else { throw TerminalError("the node hung up") }
+    return status
   }
 }
 

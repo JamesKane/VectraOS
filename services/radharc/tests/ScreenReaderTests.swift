@@ -9,11 +9,12 @@ import Testing
 /// The programs that read Radharc's `pixel`, and the sources that name it.
 private let screenReaders: [(program: String, sources: [String])] = [
   ("compose-test", ["services/radharc/tests/gpu/LoinnirPresent.swift", "services/radharc/tests/gpu/Main.swift"]),
-  ("desktop-test", ["services/radharc/tests/native/Main.swift"]),
-  ("deskbar-test", ["shell/deskbar/tests/native/Main.swift"]),
+  ("desktop-test", ["kernel/user/programs/desktop-test/Main.swift", "kernel/user/programs/desktop-test/ScreenChecks.swift"]),
+  ("deskbar-test", ["shell/deskbar/tests/native/Main.swift", "shell/deskbar/tests/native/Menu.swift"]),
   ("display-test", ["drivers/display/tests/native/Main.swift"]),
   ("kit-test", ["ui/kit/tests/native/Main.swift"]),
   ("kit-gpu-test", ["ui/kit/tests/native-gpu/Main.swift"]),
+  ("menutest", ["user/test/swift/MenuTest.swift"]),
   ("sdk-test", ["sdk/tests/native/Main.swift"]),
   ("vulkan-present", ["user/tier1/vulkan-present.c"]),
 ]
@@ -32,7 +33,8 @@ private let screenReaders: [(program: String, sources: [String])] = [
       continue
     }
     let source = (path.hasSuffix(".swift") || path.hasSuffix(".c")) && !path.hasSuffix("/ScreenReaderTests.swift")
-    guard source || path.hasSuffix(".manifest"), let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+    let manifest = path.hasSuffix(".manifest") || path.hasPrefix("kernel/manifests-test/")
+    guard source || manifest, let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
     if source {
       if text.contains("svc/windows/pixel") { named.append(path) }
     } else {

@@ -36,14 +36,16 @@ function(croi_tier1 bootfs_var depends_var)
   file(GLOB _libc_headers CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/system/libc/include/*.h
        ${PROJECT_SOURCE_DIR}/system/libc/include/*/*.h ${PROJECT_SOURCE_DIR}/system/libc/include/module.modulemap)
 
-  # The sysroot: the floor (fixed-address, as tier 1 links ET_EXEC), the libc.
+  # The sysroot: the floor, position-independent as every program on Athanor is (its addresses start at 128 GiB), and the libc.
   add_custom_command(OUTPUT ${_sysroot}/usr/lib/libsys.a ${_sysroot}/usr/lib/libc.a
-    COMMAND ${CMAKE_COMMAND} -DFLOOR=${CROI_USER_FLOOR} -DLIBC=${CROI_USER_LIBC} -DBUILTINS=${_builtins}
+    COMMAND ${CMAKE_COMMAND} -DFLOOR=${CROI_USER_FLOOR_PIE} -DLIBC=${CROI_USER_LIBC} -DBUILTINS=${_builtins}
             -DHEADERS=${PROJECT_SOURCE_DIR}/system/libc/include -DFLOOR_HEADERS=${_floor_include}
-            -DCROI_HEADERS=${PROJECT_SOURCE_DIR}/user/include/croi -DKERNEL_HEADERS=${PROJECT_SOURCE_DIR}/kernel/include
+            -DCROI_HEADERS=${PROJECT_SOURCE_DIR}/user/include/croi -DKERNEL_HEADERS=${PROJECT_SOURCE_DIR}/system/sys/host/abi/include
+            -DATHANOR_HEADERS=${PROJECT_SOURCE_DIR}/kernel/kernel/include
             -DOBJCOPY=${CMAKE_OBJCOPY} -DAR=${CMAKE_AR} -DOUT=${_sysroot} -P ${PROJECT_SOURCE_DIR}/cmake/sysroot.cmake
-    DEPENDS ${CROI_USER_FLOOR} ${CROI_USER_LIBC} ${_builtins} ${PROJECT_SOURCE_DIR}/cmake/sysroot.cmake ${_libc_headers}
-            ${PROJECT_SOURCE_DIR}/user/include/croi/syscall.h ${PROJECT_SOURCE_DIR}/kernel/include/module.modulemap
+    DEPENDS ${CROI_USER_FLOOR_PIE} ${CROI_USER_LIBC} ${_builtins} ${PROJECT_SOURCE_DIR}/cmake/sysroot.cmake ${_libc_headers}
+            ${PROJECT_SOURCE_DIR}/user/include/croi/syscall.h ${PROJECT_SOURCE_DIR}/system/sys/host/abi/include/module.modulemap
+            ${PROJECT_SOURCE_DIR}/kernel/kernel/include/athanor/abi.h ${_floor_include}/td_ath.h
             ${_floor_include}/td_floor.h ${_floor_include}/td_native.h ${_floor_include}/td_utc.h
             ${_floor_include}/td_stdio.h ${PROJECT_SOURCE_DIR}/user/include/croi/runtime.h
             ${PROJECT_SOURCE_DIR}/user/include/croi/mmio.h
@@ -76,7 +78,7 @@ function(croi_tier1 bootfs_var depends_var)
     DEPENDS cxx
     COMMENT "Tier 1's Swift runtime and standard library (tools/toolchain/build_stdlib.sh)")
   set(_swiftc ${_toolchain_bin}/swiftc -target ${_triple} -sdk ${_sysroot}
-      -resource-dir ${_sysroot}/usr/lib/swift_static -O ${CROI_DEBUG_SWIFT})
+      -resource-dir ${_sysroot}/usr/lib/swift_static -O ${CROI_DEBUG_SWIFT} -Xcc -std=c23)
   # The shared runtime (D124): the archives above linked into lib<name>.so
   # (tools/toolchain/link_shared.sh), after FoundationEssentials, below.
   set(_shared ${_out}/shared)
@@ -110,7 +112,7 @@ function(croi_tier1 bootfs_var depends_var)
       COMMAND ${VX} library-note ${_o}/libraries.c ${D_LIBS} ${_shared_libs}
       COMMAND ${_clang} -c ${_o}/libraries.c -o ${_o}/libraries.o
       COMMAND ${_toolchain_bin}/ld.lld --build-id=sha1 -z max-page-size=0x1000 -z noexecstack -z now --eh-frame-hdr
-              --no-dynamic-linker -e _start --image-base=0x1000000 -z separate-loadable-segments -z stack-size=262144
+              -pie --no-dynamic-linker -e _start -z separate-loadable-segments -z stack-size=262144
               --gc-sections --as-needed ${_static}/swiftrt.o ${_o}/${name}.o ${_o}/libraries.o ${D_LINK} ${D_LIBS}
               -L${_shared} @${_o}/autolink -L${_builtins_dir} -L${_sysroot}/usr/lib
               -lc++ -lc++abi -lunwind --start-group -lsys -lc -lm --end-group -lclang_rt.builtins -o ${_out}/${name}
@@ -180,9 +182,9 @@ function(croi_tier1 bootfs_var depends_var)
     list(TRANSFORM _uses APPEND .swiftmodule)
     add_custom_command(OUTPUT ${_lib}/lib${name}.a ${_lib}/${name}.swiftmodule
       COMMAND ${CMAKE_COMMAND} -E make_directory ${_lib}
-      COMMAND ${_swiftc} -parse-as-library -wmo -strict-memory-safety -enable-experimental-feature Lifetimes
+      COMMAND ${_swiftc} -parse-as-library -wmo -strict-memory-safety -enable-experimental-feature Lifetimes -enable-experimental-feature Extern
               -enforce-exclusivity=unchecked
-              -I ${_lib} ${T_INCLUDES} -load-plugin-executable "${CROI_IPC_PLUGIN}\#IPCMacros"
+              -D VECTRAOS -I ${_lib} ${T_INCLUDES} -load-plugin-executable "${CROI_IPC_PLUGIN}\#IPCMacros"
               -emit-library -static -emit-module -module-name ${name} -emit-module-path ${_lib}/${name}.swiftmodule
               -o ${_lib}/lib${name}.a ${T_SOURCES}
       ${_c_steps}
@@ -210,16 +212,15 @@ function(croi_tier1 bootfs_var depends_var)
   endfunction()
   set(_sys system/sys)
   croi_tier1_library(SysABI SOURCES ${_sys}/abi/Values.swift)
-  croi_tier1_library(Loader SOURCES lib/elf/Elf/ElfImage.swift user/lib/loader/Bootfs.swift
-                                    user/lib/loader/Segments.swift user/lib/loader/Program.swift
-                                    system/ld/lib/Dynamic.swift system/ld/lib/Link.swift
-                                    user/lib/loader/Linked.swift)
+  file(GLOB _loader_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/lib/elf/Elf/*.swift
+       ${PROJECT_SOURCE_DIR}/system/ld/lib/*.swift ${PROJECT_SOURCE_DIR}/user/lib/loader/*.swift)
   croi_tier1_library(Ring SOURCES lib/ring/Ring/Ring.swift lib/ring/Ring/RingMemory.swift)
-  croi_tier1_library(Sys SOURCES ${_sys}/api/Handles.swift ${_sys}/api/Lock.swift ${_sys}/api/Log.swift ${_sys}/api/Objects.swift
-                                 ${_sys}/api/Startup.swift ${_sys}/backend/native/Kernel.swift
-                                 ${_sys}/backend/native/Loader.swift ${_sys}/backend/native/UTC.swift
-                                 ${_sys}/backend/native/Stdio.swift
-                     USES SysABI Loader Ring)
+  # Sys on the floor, as the system modules have it (croi_user_sys).
+  file(GLOB _sys_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/${_sys}/api/*.swift
+       ${PROJECT_SOURCE_DIR}/${_sys}/backend/native/*.swift ${PROJECT_SOURCE_DIR}/${_sys}/backend/floor/*.swift)
+  croi_tier1_library(Sys SOURCES ${_sys_t1} CSOURCES ${_sys}/backend/native/words.c ${_sys}/backend/native/call_${CROI_ARCH}.S
+                     USES SysABI Ring)
+  croi_tier1_library(Loader SOURCES ${_loader_t1} USES Sys)
   croi_tier1_library(TraceFormat SOURCES system/trace/format/Format.swift)
   croi_tier1_library(Trace SOURCES system/trace/writer/Trace.swift system/trace/writer/native/Region.swift
                      USES TraceFormat Ring Sys INCLUDES system/trace/c/include)
@@ -227,12 +228,10 @@ function(croi_tier1 bootfs_var depends_var)
   file(GLOB _ipc_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/system/ipc/runtime/*.swift)
   file(GLOB _node_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/system/node/lib/*.swift)
   file(GLOB _directives_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/system/directives/lib/*.swift)
-  file(GLOB _launch_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/system/launch/lib/*.swift)
   croi_tier1_library(IPCWire SOURCES ${_ipc_wire_t1})
   croi_tier1_library(IPC SOURCES ${_ipc_t1} USES IPCWire Sys Trace INCLUDES system/trace/c/include)
   croi_tier1_library(Node SOURCES ${_node_t1} USES IPC Ring INCLUDES system/trace/c/include)
   croi_tier1_library(Directives SOURCES ${_directives_t1})
-  croi_tier1_library(Launch SOURCES ${_launch_t1} USES Directives Node INCLUDES system/trace/c/include)
   # FDIO (system/fdio): POSIX's files over the namespace, the fs protocol's
   # client side with it (services/fs).
   croi_tier1_library(Fs SOURCES services/fs/lib/Fs.swift services/fs/lib/Client.swift services/fs/lib/Listing.swift
@@ -242,11 +241,12 @@ function(croi_tier1 bootfs_var depends_var)
                      USES Fs IPC Node Sys INCLUDES system/trace/c/include)
   croi_tier1_library(FDIO SOURCES system/fdio/lib/FDIO.swift system/fdio/lib/Walk.swift
                                   system/fdio/native/Startup.swift system/fdio/native/Exports.swift
-                                  system/fdio/native/Fts.swift system/fdio/native/Spawn.swift
+                                  system/fdio/native/Fts.swift system/fdio/native/Programs.swift
+                                  system/fdio/native/Spawn.swift
                      CSOURCES system/fdio/native/open.c system/fdio/native/nftw.c
                      USES Fs Node INCLUDES system/trace/c/include)
   # dlopen (dlfcn(2), system/ld/native): tier 0's, for tier 1's programs that load libraries while they run.
-  croi_tier1_library(Ld SOURCES system/ld/native/Linker.swift system/ld/native/Exports.swift USES Loader Sys)
+  croi_tier1_library(Ld SOURCES system/ld/native/Linker.swift system/ld/native/Exports.swift USES Loader Sys INCLUDES system/trace/c/include)
   # The desktop's libraries (D107): the text stack, the theme, UICore,
   # Radharc's protocol, the plumber's messages and the SDK, from the same
   # sources as tier 0's; then Kit, its platform and its sample.
@@ -303,7 +303,8 @@ function(croi_tier1 bootfs_var depends_var)
   file(GLOB _venus_client_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/graphics/vulkan/drivers/venus/*.swift)
   file(GLOB _vulkan_drivers_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/graphics/vulkan/drivers/native/*.swift)
   file(GLOB _gpu_core_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/graphics/core/*.swift)
-  file(GLOB _gpu_core_vulkan_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/graphics/core/vulkan/*.swift)
+  file(GLOB _gpu_core_vulkan_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/graphics/core/vulkan/*.swift
+       ${PROJECT_SOURCE_DIR}/graphics/core/vulkan/native/*.swift)
   file(GLOB _shader_compiler_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/graphics/compiler/spirv/*.swift
        ${PROJECT_SOURCE_DIR}/graphics/compiler/ir/*.swift ${PROJECT_SOURCE_DIR}/graphics/compiler/passes/*.swift)
   file(GLOB _valhall_isa_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/graphics/compiler/valhall/*.swift)
@@ -325,7 +326,7 @@ function(croi_tier1 bootfs_var depends_var)
   croi_tier1_library(VulkanDriversNative SOURCES ${_vulkan_drivers_t1} USES VenusClient Venus VenusDriver
                      INCLUDES ${_gpu_c_includes} system/trace/c/include)
   croi_tier1_library(GPUCore SOURCES ${_gpu_core_t1})
-  croi_tier1_library(GPUCoreVulkan SOURCES ${_gpu_core_vulkan_t1} USES GPUCore Vulkan VulkanLoader INCLUDES ${_gpu_c_includes})
+  croi_tier1_library(GPUCoreVulkan SOURCES ${_gpu_core_vulkan_t1} USES GPUCore Vulkan VulkanLoader Sys INCLUDES ${_gpu_c_includes})
   croi_tier1_library(ShaderCompiler SOURCES ${_shader_compiler_t1})
   croi_tier1_library(ValhallISA SOURCES ${_valhall_isa_t1})
   croi_tier1_library(MaliCore SOURCES ${_mali_core_t1})
@@ -399,7 +400,7 @@ function(croi_tier1 bootfs_var depends_var)
   set_property(GLOBAL APPEND PROPERTY CROI_TIER1_SHARED lib/libGLESv2.so.2=${_lib}/libGLESv2.so lib/libEGL.so.1=${_lib}/libEGL.so)
   set(_gpu_libs VulkanLowering GPUCoreMali ValhallBackend MaliCore ValhallISA ShaderCompiler GPUCoreVulkan GPUCore
                 VulkanDriversNative VenusClient VenusDriver Venus Vulkan VulkanLoader GPUClient GPUDevice)
-  set(_t1_libs SysABI Loader Ring Sys TraceFormat Trace IPCWire IPC Node Directives Codecs Launch Fs Settings FDIO)
+  set(_t1_libs SysABI Loader Ring Sys TraceFormat Trace IPCWire IPC Node Directives Codecs Fs Settings FDIO)
   # Tier 1's libraries shared (D124): what its programs link against, all
   # in bootfs's lib/. But FDIO: it gives the libc's file calls (write,
   # read, fstat...), whose weak defaults in the floor and the libc it
@@ -413,7 +414,7 @@ function(croi_tier1 bootfs_var depends_var)
   set(_t1_so ${_t1_shared_libs})
   list(TRANSFORM _t1_so PREPEND ${_lib}/lib)
   list(TRANSFORM _t1_so APPEND .so)
-  # node-test, as full Swift: what bin/node-test checks, on tier 1's
+  # node-test-t1: Node over the kernel, as full Swift, on tier 1's
   # builds of Sys, IPC (its macro's code), Node and the rings.
   set(_t1_flags -I ${_lib} -I ${PROJECT_SOURCE_DIR}/system/trace/c/include -load-plugin-executable "${CROI_IPC_PLUGIN}\#IPCMacros")
   croi_tier1_dynamic(node-test-t1 SOURCES ${PROJECT_SOURCE_DIR}/system/node/tests/native/Main.swift
@@ -423,8 +424,7 @@ function(croi_tier1 bootfs_var depends_var)
   croi_tier1_dynamic(fdio-test SOURCES ${PROJECT_SOURCE_DIR}/system/fdio/tests/native/Main.swift
                      FLAGS -parse-as-library -enable-experimental-feature Extern ${_t1_flags} LIBS ${_t1_so} ${_fdio})
   # rc, the shell (shell/rc), and its file commands (shell/commands): one
-  # program, each command its name in bootfs. No boot tests of their own:
-  # the launcher's (bin/launch-test) runs rc.
+  # program, each command its name in bootfs.
   file(GLOB _rc_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/shell/rc/lib/*.swift)
   croi_tier1_library(Rc SOURCES ${_rc_t1})
   file(GLOB _guide_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/system/guide/lib/*.swift)
@@ -463,12 +463,12 @@ function(croi_tier1 bootfs_var depends_var)
     endforeach()
     add_custom_command(OUTPUT ${_out}/${name}
       COMMAND ${CMAKE_COMMAND} -E make_directory ${_o}
-      COMMAND ${CMAKE_COMMAND} -E chdir ${_o} ${_clang} ${_c_includes} -c ${C_SOURCES}
+      COMMAND ${CMAKE_COMMAND} -E chdir ${_o} ${_clang} -fPIE ${_c_includes} -c ${C_SOURCES}
       COMMAND ${_toolchain_bin}/swift-autolink-extract ${_lib}/libFDIO.a -o ${_o}/autolink
       COMMAND ${VX} library-note ${_o}/libraries.c ${C_NEEDED} ${C_LIBS} ${_t1_so} ${_shared_libs}
       COMMAND ${_toolchain_bin}/clang --target=${_triple} -c ${_o}/libraries.c -o ${_o}/libraries.o
       COMMAND ${_toolchain_bin}/ld.lld --build-id=sha1 -z max-page-size=0x1000 -z noexecstack -z now --eh-frame-hdr
-              --no-dynamic-linker -e _start --image-base=0x1000000 -z separate-loadable-segments -z stack-size=262144
+              -pie --no-dynamic-linker -e _start -z separate-loadable-segments -z stack-size=262144
               --gc-sections --no-as-needed ${C_NEEDED} --as-needed ${_static}/swiftrt.o ${_objects} ${_o}/libraries.o
               ${_lib}/libFDIO.a ${C_LIBS} ${_t1_so} -L${_shared} @${_o}/autolink -L${_builtins_dir} -L${_sysroot}/usr/lib
               -lc++ -lc++abi -lunwind --start-group -lsys -lc -lm --end-group -lclang_rt.builtins -o ${_out}/${name}
@@ -543,7 +543,7 @@ function(croi_tier1 bootfs_var depends_var)
   list(APPEND _files ${_shared_libs})
   list(APPEND _files ${_out}/rc ${_out}/commands ${PROJECT_SOURCE_DIR}/shell/rc/shell.manifest)
   # Kit (ui/kit, kit(2)): its views, its platform over the SDK, its sample;
-  # and kit-test, which boot-kit boots in the desktop (kernel/CMakeLists.txt).
+  # and kit-test, which needs the desktop.
   croi_tier1_library(Kit SOURCES ui/kit/lib/Kit.swift USES UICore AccessTree)
   croi_tier1_library(KitSample SOURCES ui/kit/sample/Sample.swift USES Kit)
   croi_tier1_library(KitPlatform SOURCES ui/kit/platform/Run.swift USES Kit VX Kbdfs Node Sys INCLUDES system/trace/c/include)
@@ -571,7 +571,7 @@ function(croi_tier1 bootfs_var depends_var)
                      FLAGS -parse-as-library ${_t1_flags} ${_kitgpu_flags} LINK ${_kitgpu_link} LIBS ${_kitgpu_so} ${_kit_so} ${_t1_so} ${_fdio})
   set_property(GLOBAL PROPERTY CROI_TIER1_KIT_GPU_TEST ${_out}/kit-gpu-test)
   # terminal (shell/terminal, terminal(1)): text windows in Radharc running rc, in the
-  # desktop's images (kernel/CMakeLists.txt); terminal-test, which boot-terminal boots.
+  # desktop's images; and terminal-test.
   # vt (shell/vt, vt(1)): TerminalCore and its screen as a Kit app, in a
   # terminal window's surface; vt-test, which boot-vt boots.
   file(GLOB _terminal_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/shell/terminal/lib/*.swift)

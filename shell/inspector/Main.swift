@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// bin/inspector (inspector(4), D115): the Inspector on croi, an app in
+// bin/inspector (inspector(4), D115): the Inspector an app in
 // Deskbar's menu (its manifest's `app Inspector`). A thread reads /proc
 // (proc(4): each process's status line) once a second while someone is at
 // the desktop and hands the lines to the window. While nobody is
@@ -9,19 +9,20 @@
 //
 // Its tree's `status` says what it shows, for its boot test: `ready`,
 // `processes N`, `reads N`, `desktop idle` or `active`, a line a process
-// (`process PID NAME`), `wakeups N` and `wake pending|none` (whether its loop's next wait ends at a deadline), and
+// (`process PID NAME`), a line for each one's group (`group PID GROUP`), `view groups` or `view list`, a line a heading (`heading GROUP N open` or `folded`), `wakeups N` and `wake pending|none` (whether its loop's next wait ends at a deadline), and
 // `reader parked|reading N`, the thread that reads /proc and the reads it has made. With INSPECTOR_TEST
 // in its environment it logs `processes` and `desktop` as they change.
+//
+// Where nothing serves /proc, its list is the launcher's services (`/svc/launcher/status`), numbered in order, with no
+// times or memory.
 
 import IPC
 import InspectorApp
 import Kit
 import KitPlatform
 import Node
-import Synchronization
 import Sys
 import VX
-import VectraOSLibc
 
 func fail(_ what: String) -> Never {
   print("inspector: FAILED: \(what)")
@@ -29,13 +30,19 @@ func fail(_ what: String) -> Never {
 }
 
 /// What the threads bring the main thread, and what `status` says.
-final class Inbox: Sendable {
-  let lines = Mutex<([ProcLine], Int64, [AboutEntry])?>(nil)
-  let idle = Mutex<Bool?>(nil)
-  let status = Mutex("")
+final class Inbox: @unchecked Sendable {
+  let lines = Locked<([ProcLine], Int64, [AboutEntry])?>(nil)
+  /// Whether the desktop is idle, when that changed.
+  let idle = Locked<Bool?>(nil)
+  /// Whether it is now, for the reader.
+  let resting = Locked(false)
+  let status = Locked("")
   /// The reader's /proc reads made, and whether it waits for the desk to be busy again.
-  let performed = Atomic<Int>(0)
-  let parked = Atomic<Bool>(false)
+  let performed = Locked(0)
+  let parked = Locked(false)
+  /// Rung each time someone comes to the desktop or leaves it.
+  let bell: Counter
+  init(bell: consuming Counter) { self.bell = bell }
 }
 
 /// What the launcher and devmgr say each service's job is (D218): their `about` files, devmgr's only where it runs.
@@ -48,79 +55,89 @@ func readAbout(_ ns: Namespace) -> [AboutEntry] {
   return out
 }
 
-/// Every process's status line under /proc.
-func readProc(_ ns: Namespace) -> [ProcLine] {
-  guard let entries = try? ns.list("/proc") else { return [] }
+/// The launcher's services, a line of its `status` each (`name state ...`), as the process list.
+func readServices(_ ns: Namespace) -> [ProcLine] {
+  guard let text = ns.readText("/svc/launcher/status") else { return [] }
   var out: [ProcLine] = []
-  for e in entries {
-    guard let pid = UInt64(e.name), var f = try? ns.open("/proc/\(pid)/status"), let text = try? f.readText(),
-      var p = ProcLine.parse(pid: pid, text)
-    else { continue }
-    if var j = try? ns.open("/proc/\(pid)/jobs"), let jt = try? j.readText() {
-      p.jobs = jt.split(whereSeparator: { $0 == " " || $0.isNewline }).compactMap { UInt64($0) }
-    }
-    out.append(p)
+  for line in text.split(whereSeparator: { $0.isNewline }) {
+    let w = line.split(separator: " ")
+    guard w.count >= 2 else { continue }
+    out.append(ProcLine(pid: UInt64(out.count + 1), name: String(w[0]), state: String(w[1]), milliseconds: 0, kib: 0))
   }
   return out
 }
 
+/// The pids under /proc; nil if it doesn't answer.
+func readPids(_ ns: Namespace) -> [UInt64]? {
+  guard let entries = try? ns.list("/proc") else { return nil }
+  return entries.compactMap { UInt64($0.name) }
+}
+
+/// A process's status line and jobs under /proc.
+func readProcess(_ ns: Namespace, _ pid: UInt64) -> ProcLine? {
+  guard var f = try? ns.open("/proc/\(pid)/status"), let text = try? f.readText(), var p = ProcLine.parse(pid: pid, text) else { return nil }
+  if var j = try? ns.open("/proc/\(pid)/jobs"), let jt = try? j.readText() {
+    p.jobs = jt.split(whereSeparator: { $0 == " " || $0.isNewline }).compactMap { UInt64($0) }
+  }
+  return p
+}
+
 @main struct InspectorMain {
-  @MainActor static func main() async {
+  static func main() {
     let start = Startup.current
     guard let ns = processNamespace() else { fail("no namespace") }
     let testing = ns.getenv("INSPECTOR_TEST") != nil
-    let inbox = Inbox()
+    guard let counter = try? Counter.create() else { fail("no counter") }
+    let inbox = Inbox(bell: counter)
     if let export = start.export(), let dispatcher = try? IPCDispatcher() {
       let tree = NodeTree(dispatcher: dispatcher)
       tree.text("status", read: {
-        inbox.status.withLock { $0 } + "reader \(inbox.parked.load(ordering: .sequentiallyConsistent) ? "parked" : "reading") \(inbox.performed.load(ordering: .sequentiallyConsistent))\n"
+        inbox.status.withLock { $0 } + "reader \(inbox.parked.withLock { $0 } ? "parked" : "reading") \(inbox.performed.withLock { $0 })\n"
       })
-      if (try? tree.serve(export)) != nil { _ = try? Thread.spawn { try? dispatcher.run() }.release() }
+      if (try? tree.serve(export)) != nil { _ = try? Thread.spawn { dispatcher.run() }.release() }
     }
-    guard (try? ns.list("/proc")) != nil else { fail("no /proc (its manifest's `mount /proc proc`)") }
-    guard let bell = try? Counter.create(), let bellCopy = try? bell.duplicate() else { fail("no counter") }
-    let session: Session
-    do { session = try Session() } catch { fail("no session: \(error)") }
+    let proc = (try? ns.list("/proc")) != nil
+    guard proc || ns.readText("/svc/launcher/status") != nil else {
+      fail("no /proc and no launcher (its manifest's `mount /proc proc` or `launcher`)")
+    }
+    guard let session = try? Session() else { fail("no session") }
     session.appName = "Inspector"
     let app = Inspector()
     app.onQuit = { session.stop() }
-    do { _ = try session.open(app, width: 640, height: 420) } catch { fail("no window: \(error)") }
+    guard (try? session.open(app, width: 640, height: 420)) != nil else { fail("no window") }
     let wake = session.waker
     // Whether someone is at the desktop: each change rings the reader's bell.
-    let idle = Atomic(false)
     if let f = try? ns.open("/svc/windows/idle") {
-      let raw = f.takeChannel().release(), bellRaw = bellCopy.release()
+      let raw = f.takeConnection().takeChannel().release()
       _ = try? Thread.spawn {
         var file = NodeIPC.NodeClient(channel: Handle(raw: raw))
-        let bell = Handle(raw: bellRaw)
         while let bytes = try? file.read(offset: 0, max: 64), !bytes.isEmpty {
           let now = bytes.starts(with: Array("idle".utf8))
-          idle.store(now, ordering: .sequentiallyConsistent)
-          try? Counter.add(bell, 1)
+          inbox.resting.withLock { $0 = now }
+          try? inbox.bell.add(1)
           inbox.idle.withLock { $0 = now }
           wake()
         }
       }.release()
     }
     // /proc, once a second while someone is there.
-    let bellRaw = bell.release()
     _ = try? Thread.spawn {
-      let bell = Handle(raw: bellRaw)
-      var seen = (try? Counter.read(bell)) ?? 0
+      var seen = inbox.bell.read()
       while true {
-        if idle.load(ordering: .sequentiallyConsistent) {
-          inbox.parked.store(true, ordering: .sequentiallyConsistent)
-          try? Counter.wait(bell, until: seen + 1)
-          inbox.parked.store(false, ordering: .sequentiallyConsistent)
+        if inbox.resting.withLock({ $0 }) {
+          inbox.parked.withLock { $0 = true }
+          try? inbox.bell.wait(until: seen + 1)
+          inbox.parked.withLock { $0 = false }
         } else {
-          let lines = readProc(ns)
-          let about = readAbout(ns)
-          inbox.performed.wrappingAdd(1, ordering: .sequentiallyConsistent)
+          let (lines, about) = proc
+            ? Inspector.reading(list: { readPids(ns) }, line: { readProcess(ns, $0) }, about: { readAbout(ns) })
+            : (readServices(ns), readAbout(ns))
+          inbox.performed.withLock { $0 += 1 }
           inbox.lines.withLock { $0 = (lines, Clock.monotonic(), about) }
           wake()
-          try? Counter.wait(bell, until: seen + 1, deadline: Clock.monotonic() + 1_000_000_000)
+          try? inbox.bell.wait(until: seen + 1, deadline: Clock.monotonic() + 1_000_000_000)
         }
-        seen = (try? Counter.read(bell)) ?? seen
+        seen = inbox.bell.read()
       }
     }.release()
     var ready = false, reads = 0, desktopIdle = false
@@ -140,6 +157,12 @@ func readProc(_ ns: Namespace) -> [ProcLine] {
       for p in app.processes { lines.append("process \(p.pid) \(p.name)") }
       // Where each is listed (D218), by the launcher's and devmgr's `about`.
       for p in app.processes { lines.append("group \(p.pid) \(app.group(of: p).word)") }
+      // The view, as the window has it: grouped or one plain list, and each heading shown.
+      lines.append("view " + (app.grouped ? "groups" : "list"))
+      for r in app.rows {
+        guard case .heading(let g, let count, _, let folded) = r else { continue }
+        lines.append("heading \(g.word) \(count) " + (folded ? "folded" : "open"))
+      }
       let wakeups = session.wakeups
       let wake = session.hasDeadline ? "pending" : "none"
       inbox.status.withLock { $0 = lines.joined(separator: "\n") + "\nwakeups \(wakeups)\nwake \(wake)\n" }
@@ -160,7 +183,7 @@ func readProc(_ ns: Namespace) -> [ProcLine] {
       return false
     }
     session.onWake = { report() }
-    await session.run()
+    session.run()
     Process.exit(code: 0)
   }
 }

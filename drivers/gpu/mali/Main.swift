@@ -25,14 +25,38 @@
 // `gpu` (ServiceIPC.swift). The JOB, MMU and GPU interrupts (devmgr grants all
 // three of the device's, by index) are unmasked and each served on a thread
 // of its own, which pumps the scheduler; a line that can't be had is replaced
-// by a poll, said in status. The MCU is halted before the supply ends
-// (HostShutdown).
+// by a poll, said in status.
 
 import DriverHost
 import GPUDevice
 import IPC
 import Node
 import Sys
+
+/// The GPU stopped for good, once: asked for by `ctl`, by devmgr before the machine or the power goes, or by a boot that failed.
+final class GPUStop: @unchecked Sendable {
+  private let lock = Lock()
+  private var done: (clean: Bool, line: String)?
+  private let body: () -> (clean: Bool, line: String)
+  init(_ body: @escaping () -> (clean: Bool, line: String)) { self.body = body }
+
+  func stop() -> (clean: Bool, line: String) {
+    lock.lock()
+    defer { lock.unlock() }
+    if let done { return done }
+    let r = body()
+    done = r
+    return r
+  }
+
+  /// `halted`'s text.
+  var text: String {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let done else { return "running\n" }
+    return (done.clean ? "halted: " : "not halted: ") + done.line + "\n"
+  }
+}
 
 @main struct MaliDriver {
   static func main() {
@@ -46,6 +70,10 @@ import Sys
     // state for the scheduler (part 5, 6).
     var memory: PinnedMemory?
     var booted: BootedFirmware?
+    // Until the step that halts the MCU is added.
+    let starting = Locked(true)
+    // The registers, once the firmware may have been started.
+    var started: GPUWindow?
     // What the console gets on success: the GPU and the boot, one line; the whole
     // story is the status file (a run that prints it all outpaces the serial
     // console, whose last lines a reboot then cuts off).
@@ -66,6 +94,8 @@ import Sys
     }
 
     do throws(StepFailed) {
+      // Said before the first access, since what a wrong power-up does is stop the machine at it.
+      print("mali: devmgr has powered the GPU up; if that went wrong, the machine stops at the read that comes next and needs its power cycled")
       // Q-channel clock gating.
       guard let rcsu = try? resources.map(bar: 0) else { throw StepFailed(step: step, text: "no RCSU") }
       rcsu.store32(Sky1GPU.control, rcsu.load32(Sky1GPU.control) | Sky1GPU.qChannelClockGate)
@@ -94,6 +124,13 @@ import Sys
       let pinned = PinnedMemory(bti: bti, coherent: false)
       memory = pinned
       let window = GPUWindow(gpu)
+      started = window
+      // Told to stop while the firmware starts, the step that can stop it isn't there yet.
+      HostShutdown.shared.addStop("the firmware's start") {
+        let r = starting.withLock { $0 }
+        if r { Log.warning("mali: not stopped: the firmware was being started") }
+        return !r
+      }
       booted = try bringUp(window: window, probe: probe, rcsuHarvest: harvest, memory: pinned, noncoherent: noncoherent,
                            file: file, image: image, start: start, status: &status)
       let milliseconds = booted?.milliseconds ?? 0
@@ -102,8 +139,22 @@ import Sys
     } catch {
       status.append("FAILED at \(error.step): \(error.text)")
     }
-    let text = status.map { $0 + "\n" }.joined()
     let core: MaliCore? = booted.flatMap { b in memory.map { MaliCore(booted: b, memory: $0, noncoherent: noncoherent) } }
+    let stop = GPUStop {
+      if let core { return core.haltBeforePowerCut(timeout: 300_000_000) }
+      guard let started else { return (true, "the firmware was never started") }
+      // Its interface never answered, so nothing can ask it to halt: it is disabled and the GPU reset.
+      let problems = GPUControl(regs: started, clock: DeviceClock()).stopForGood()
+      return (problems.isEmpty, "no firmware answered; the MCU " + (problems.isEmpty ? "disabled and the GPU soft reset" : "was not stopped: " + problems))
+    }
+    if core == nil, started != nil { status.append("stopped after the failure: " + stop.stop().line) }
+    let text = status.map { $0 + "\n" }.joined()
+    HostShutdown.shared.addStop("halt the MCU") {
+      let r = stop.stop()
+      if r.clean { print("mali: stopped: " + r.line) } else { Log.warning("mali: not stopped: " + r.line) }
+      return r.clean
+    }
+    starting.withLock { $0 = false }
     if let booted {
       print("mali: " + headline + " firmware booted in \(booted.milliseconds) ms")
       print("budget name=gpu.mali.boot_ms value=\(booted.milliseconds) unit=ms")
@@ -118,31 +169,18 @@ import Sys
       var server: CSFServer<MaliDevice>?
       if let core {
         var service = CSFService(backend: MaliDevice(core: core))
-        // A context asks for low and medium; high and realtime are for one that shows the right (D198): a handle to a
-        // system resource of the GPU priority range, which the launcher made for the one program whose manifest says
-        // `gpupriority`. The kernel says what a handle is; no name or claim of the client's counts.
+        // A context asks for low and medium. High and realtime are for one that shows a right to them, a handle whose kind the
+        // kernel vouches for; this system has no such handle, so nobody is given them.
         service.allowedPriorities = 0b0011
         service.privilegedPriorities = 0b1100
         let made = CSFServer(service: service, dispatcher: dispatcher, bufferVMO: { core.bufferVMO($0) },
                               importVMO: { (vmo: consuming Handle, size: UInt64) in core.importBuffer(vmo: vmo, size: size) },
-                              holdsPriorityRight: { (right: borrowing Handle) in
-                                guard let info = try? Sys.Resource.info(right) else { return false }
-                                return PriorityRight.holds(kind: info.kind, base: info.base, size: info.size,
-                                                           systemKind: ResourceKind.system.rawValue, gpuBase: SystemResource.gpuPriority)
-                              })
+                              holdsPriorityRight: { _ in false })
         server = made
         tree.service("gpu") { (channel: consuming Handle) throws(Status) in
           try dispatcher.add(GPUDeviceIPC.DeviceServer(channel: channel, impl: made.deviceSession))
         }
         serveInterrupts(core, made, resources: &resources)
-        HostShutdown.shared.add("halt the MCU") {
-          let stop = core.haltBeforePowerCut(timeout: 300_000_000)
-          if stop.clean {
-            Log.debug("mali: supply ending: " + stop.line)
-          } else {
-            Log.warning("mali: supply ending: " + stop.line)
-          }
-        }
       }
       let served = server
       tree.text("status", read: {
@@ -152,6 +190,14 @@ import Sys
         served.lock.unlock()
         return text + more
       })
+      // `halt`: the firmware stopped for good, with no client left on it (a test's, before it reboots the machine); `halted` says how it went.
+      tree.text("ctl", read: { "" }, write: { (text: String) throws(NodeError) in
+        guard text.utf8.split(separator: 0x0A).first.map({ $0.elementsEqual("halt".utf8) }) ?? false else { throw .invalid }
+        served?.lock.lock()
+        _ = stop.stop()
+        served?.lock.unlock()
+      })
+      tree.text("halted", read: { stop.text })
       tree.text("load", read: {
         guard let served else { return "" }
         served.lock.lock()
@@ -187,7 +233,7 @@ func serveInterrupts(_ core: MaliCore, _ server: CSFServer<MaliDevice>, resource
   var gpuMissing = ""
   for (index, name) in [(0, "JOB"), (1, "MMU"), (2, "GPU")] {
     do throws(Status) {
-      let irq = try resources.interrupt(index: index)
+      let irq = try resources.interrupt(at: index)
       threads.append((name, try InterruptThread(irq, lossy: false, next: next, serve: { _, ack in
         server.pump()
         ack()
@@ -249,8 +295,8 @@ func hexText(_ v: UInt32) -> String {
 
 /// The firmware's image, as devmgr gave it, or no bytes.
 func readFirmware() -> [UInt8] {
-  guard let ns = try? Namespace(Startup.current), let m = try? ns.memory(FirmwareImage.path, executable: false), m.size >= 4,
-    let mapping = try? VMO.map(m.vmo, length: Int(m.size), writable: false)
-  else { return [] }
-  return mapping.read(at: 0, count: Int(m.size))
+  guard let ns = try? Namespace(Startup.current), var f = try? ns.open(FirmwareImage.path), let bytes = try? f.readAll() else {
+    return []
+  }
+  return bytes
 }

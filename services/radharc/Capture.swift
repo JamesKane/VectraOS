@@ -13,6 +13,9 @@ import Sys
 /// The frames one channel may take: Radharc can't see when a holder lets go of one, so a channel has a few.
 let captureFramesPerChannel = 8
 
+/// What a holder may do with a frame's pages: read them, and lend them on.
+var captureRights: Rights { Rights.mapRead | Rights.inspect | Rights.grant }
+
 /// A channel's count, shared with its server.
 final class CaptureTally: @unchecked Sendable {
   var taken = 0
@@ -53,9 +56,9 @@ struct CaptureSession: RadharcIPC.CaptureHandler {
       return r
     }
     switch taken {
-    case .frame(let image, let width, let height, let serial):
+    case .frame(let image, let width, let height, let stride, let serial):
       return RadharcIPC.CaptureFrame(image: Handle(raw: image), width: UInt32(width), height: UInt32(height),
-                                     stride: UInt32(width * 4), serial: serial)
+                                     stride: UInt32(stride * 4), serial: serial)
     case .refused(let why):
       throw why
     }
@@ -63,7 +66,7 @@ struct CaptureSession: RadharcIPC.CaptureHandler {
 }
 
 /// Serves `capture` on channel `raw` for `client` (off the lock).
-func serveCapture(_ raw: UInt32, _ client: String, recorded: Bool, _ state: State) {
+func serveCapture(_ raw: UInt64, _ client: String, recorded: Bool, _ state: State) {
   let key = state.lock.withLock { () -> UInt64 in
     state.nextSubscriber += 1
     return state.nextSubscriber
@@ -102,11 +105,11 @@ extension State {
     guard shadowSecurity.mayRead(trusted: trusted) else { return .refused(.secure) }
     guard frames > 0 else { return .refused(.nothing) }
     let width = scene.width, height = scene.height
-    let bytes = (width * height * 4 + 4095) & ~4095
-    guard let vmo = try? VMO.create(size: bytes), let map = try? VMO.map(vmo, length: bytes),
-      let given = try? vmo.duplicate([.read, .map, .transfer, .inspect])
+    let bytes = UInt64(width * height * 4)
+    guard let memory = try? Memory.create(pages: (bytes + 4095) / 4096), let map = try? Mapping(memory, length: bytes),
+      let given = try? memory.duplicate(captureRights)
     else { return .refused(.invalid) }
     unsafe map.address.copyMemory(from: shadow, byteCount: width * height * 4)
-    return .frame(image: given.release(), width: width, height: height, serial: UInt64(frames))
+    return .frame(image: given.release(), width: width, height: height, stride: width, serial: UInt64(frames))
   }
 }

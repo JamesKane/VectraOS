@@ -2,7 +2,7 @@
 
 // bin/ramdisk SIZE (ramdisk(4)): a disk in memory, served as sd(3)'s
 // directory for its kind by the block class (D82, D106), as 9front's
-// sdram names it, sdZ0: a VMO of SIZE bytes (K, M or G: binary) in
+// sdram names it, sdZ0: a Memory of SIZE bytes (K, M or G: binary) in
 // 4096-byte sectors, its pages taken as they are first written. The disk
 // lasts as long as the service: fs(4)'s restarts find their volume, a
 // reboot doesn't.
@@ -37,22 +37,22 @@ func size(_ text: String) -> UInt64? {
     do throws(Status) {
       let dispatcher = try IPCDispatcher()
       let tree = NodeTree(dispatcher: dispatcher)
-      let disk = try MemoryDisk(name: "ramdisk0", try VMO.create(size: Int(bytes)), sectors: sectors,
+      let disk = try MemoryDisk(name: "ramdisk0", try Memory.create(pages: bytes / 4096), sectors: sectors,
                                 sectorSize: Int(sector))
       // The unit on a dispatcher of its own: the tree waits on its thread
       // for a mount's answers.
       let disks = try IPCDispatcher()
       let unit = SdUnit(disk, dispatcher: disks)
       _ = try Thread.spawn {
-        do throws(Status) { try disks.run() } catch { Process.fail("the disk's dispatcher: \(error)") }
+        disks.run()
       }.release()
       _ = tree.mount("sdZ0", try unit.channel())
       tree.text("status", read: { "ramdisk0 sdZ0 \(bytes) bytes\n" })
       guard let export = start.export() else { Process.fail("no export (its manifest's `export`)") }
       try tree.serve(export)
-      try dispatcher.run()
+      dispatcher.run()
     } catch {
-      Process.fail("can't serve: \(error)")
+      Process.fail("can't serve: status \(error.rawValue)")
     }
   }
 }

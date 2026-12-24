@@ -97,10 +97,10 @@ private final class FakeEngine: DisplayEngine, @unchecked Sendable {
   func edid(output: UInt32) throws(DisplayDeviceIPC.DisplayError) -> [UInt8] { [] }
   func modes(output: UInt32) throws(DisplayDeviceIPC.DisplayError) -> [DisplayDeviceIPC.Mode] { [] }
   func latched(output: UInt32) throws(DisplayDeviceIPC.DisplayError) -> Int64 { 0 }
-  func attach(vmo: consuming Handle, width: UInt32, height: UInt32) throws(DisplayDeviceIPC.DisplayError) -> UInt32 {
+  func makeImage(width: UInt32, height: UInt32) throws(DisplayDeviceIPC.DisplayError) -> DisplayDeviceIPC.Image {
     defer { next += 1 }
     attached.append(next)
-    return next
+    return DisplayDeviceIPC.Image(id: next, memory: Handle(raw: 0), rowBytes: imageRowBytes(width: width))
   }
   func detach(image: UInt32) { attached.removeAll { $0 == image } }
   func setMode(output: UInt32, mode: DisplayDeviceIPC.Mode) throws(DisplayDeviceIPC.DisplayError) { calls.append("mode") }
@@ -127,9 +127,9 @@ private let mode = DisplayDeviceIPC.Mode(width: 1, height: 1, refresh: 1, clock:
   var closed: [UInt32] = []
   var owner: DisplaySession<FakeEngine>? = DisplaySession(engine) { closed.append($0) }
   let other = DisplaySession(engine)
-  let mine = try owner!.attach(vmo: Handle(raw: 0), width: 1, height: 1)
-  let theirs = try other.attach(vmo: Handle(raw: 0), width: 1, height: 1)
-  // Attaching takes no output.
+  let mine = try owner!.makeImage(width: 1, height: 1).id
+  let theirs = try other.makeImage(width: 1, height: 1).id
+  // Making an image takes no output.
   #expect(!engine.holders.held(0))
   try owner!.present(output: 0, image: mine, damage: [])
   #expect(refused { () throws(DisplayDeviceIPC.DisplayError) in try other.present(output: 0, image: theirs, damage: []) }
@@ -147,6 +147,24 @@ private let mode = DisplayDeviceIPC.Mode(width: 1, height: 1, refresh: 1, clock:
   owner = nil
   #expect(engine.attached == [theirs] && closed == [client] && !engine.holders.held(0))
   try other.present(output: 0, image: theirs, damage: [])
+}
+
+/// Six images a connection, each let go making room for another; none of no size, nor of the client's own memory.
+@Test func aConnectionHasSixImages() throws {
+  let engine = FakeEngine()
+  let one = DisplaySession(engine), other = DisplaySession(engine)
+  func make(_ s: DisplaySession<FakeEngine>, _ w: UInt32, _ h: UInt32) -> DisplayDeviceIPC.DisplayError? {
+    refused { () throws(DisplayDeviceIPC.DisplayError) in _ = try s.makeImage(width: w, height: h) }
+  }
+  #expect(make(one, 0, 1) == .invalid && make(one, 1, 0) == .invalid)
+  for _ in 0..<6 { #expect(make(one, 1, 1) == nil) }
+  #expect(make(one, 1, 1) == .unavailable && make(other, 1, 1) == nil)
+  one.detach(image: engine.attached[0])
+  #expect(make(one, 1, 1) == nil && engine.attached.count == 7)
+  #expect(refused { () throws(DisplayDeviceIPC.DisplayError) in _ = try one.attach(vmo: Handle(raw: 0), width: 1, height: 1) }
+    == .unavailable)
+  let rows = [1, 16, 17, 1366].map { imageRowBytes(width: $0) }
+  #expect(rows == [64, 64, 128, 5504])
 }
 
 @Test func anOutputThatIsNotThereIsNobodys() {

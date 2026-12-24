@@ -2,7 +2,8 @@
 
 // <spawn.h> (POSIX XSH): posix_spawn and posix_spawnp, a program started
 // as a process of its own (natively FDIO's, system/fdio/native/Spawn.swift:
-// Process.start, D80; there is no fork). C's only, as <ftw.h> is: the
+// D80; there is no fork). Only a program that may start others can: EPERM
+// in any other (spawn(2)). C's only, as <ftw.h> is: the
 // libc's module map is left as the toolchain's stdlib was built against
 // it. No file actions or attributes yet: posix_spawn refuses any.
 

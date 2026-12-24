@@ -12,3 +12,7 @@ A driver serves its device as files, Plan 9's way: control and small reads and w
 # SEE ALSO
 
 ether(3), driver(6), devmgr(8), intro(4)
+
+# BUGS
+
+On Athanor devmgr(8) runs the drivers of PCI functions whose programs are in the image: virtio-blk(3), nvme(3), virtio-input, virtio-console, virtio-net and rge. The other pages of this section describe drivers it does not run.

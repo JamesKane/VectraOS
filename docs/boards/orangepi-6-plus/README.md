@@ -17,7 +17,7 @@ documentation only (provenance.md).
 | Source | Commit or date | Paths |
 |---|---|---|
 | AbyssBSD (`../AbyssBSD-workspace/AbyssBSD`) | `bfc0b05` (2026-10-09) | `docs/boards/orangepi-6-plus/README.md`, `gpu.md`, `npu.md`, `vpu.md` |
-| croi's notes (this tree) | — | `docs/kernel/roadmap.md` "Review: board requirements (2026-10-09)", `design/boot.md` "Bring-up aids", `design/iommu.md` |
+| croi's notes (this tree's history) | `2ac66a8f` | `docs/kernel/roadmap.md` "Review: board requirements (2026-10-09)", `docs/kernel/design/boot.md` "Bring-up aids", `docs/kernel/design/iommu.md`. Where this page names `boot.md`, `cpu.md` or another alone, it is one of those |
 
 ## The short version
 
@@ -53,7 +53,14 @@ documentation only (provenance.md).
   power-down). croi saves SVE and SME state with per-thread vector lengths
   (cpu.md, K3).
 - **Capacity:** croi takes a core-type default until the power service sets
-  it from `_CPC` (roadmap's review: AML stays in user space).
+  it from `_CPC` (roadmap's review: AML stays in user space). It matters: with
+  placement that ignored capacity, fs ran on the A520s (capacity 280) for
+  about 61% of a small-file benchmark, and its system calls took 5 to 10
+  times as long there as on an A720 (Croi, `cpu.md`).
+- **Waking onto another A720 costs little, wandering costs more:** a client
+  whose idle CPU stole the server it had just woken moved both over the eight
+  A720s with cold caches (2,635 of fs's 2,659 migrations in a second of small
+  reads). A core is to steal only from one with a thread to spare (D139).
 
 ## Firmware and boot
 
@@ -81,14 +88,18 @@ documentation only (provenance.md).
   r2p1** (GITS_IIDR `0x0402143b`), its ITS at `0xe050000` (GICD +
   0x40000, so its RAS records, GICT, are at `0xe030000`). Its ITS is
   not coherent with the CPUs' caches: tables and commands must be
-  cleaned to memory. MADT order puts MPIDR `0xa00` first, so that core
-  boots. **Arm erratum 2941627** applies (GIC-700 variants 0-2; it
+  cleaned to memory. Uncleaned, it read stale commands and stalled at a
+  different MAPC each boot (IMDEF_INVALID_COMMAND). MADT order puts
+  MPIDR `0xa00` first, so that core boots. **Arm erratum 2941627** applies (GIC-700 variants 0-2; it
   concerns deactivating SPIs): croi works around it as Linux does,
   keyed on GICD_IIDR (FreeBSD has none). Our distributor setup touches
   an unimplemented SPI block (`SYN_SPI_BLOCK`, block 30: harmless,
   recorded in GICT record 0).
 - **PMU:** PPI 23, level, on every core. Firmware leaves `PMCR_EL0.LP`
-  set.
+  set, and a 64-bit event counter then never overflows from a 32-bit
+  reload: write PMCR_EL0 whole on each CPU.
+- **No FEAT_RNG:** entropy is the firmware's EFI_RNG_PROTOCOL and
+  jitter.
 - **Generic timer at 1 GHz** (FreeBSD's timecounter). It **stops in
   `_LPI`'s power-down states**, and the GTDT has no memory-mapped timer.
   The always-on timer is CIX's GPT (`CIXH1007`, 25 MHz), the one Linux
@@ -101,7 +112,8 @@ documentation only (provenance.md).
   so read the PSCI state's type bit instead (AbyssBSD).
 - **SBSA watchdog** (GTDT, architecture version 1): refresh frame
   `0x16008000`, control `0x16003000`. **A write to the refresh frame does
-  not refresh it;** writing `WOR` does (AbyssBSD).
+  not refresh it;** writing `WOR` does (AbyssBSD). Firmware and FreeBSD
+  leave it off (WCS 0).
 
 ## IOMMU, PCIe and DMA
 
@@ -146,7 +158,8 @@ documentation only (provenance.md).
   domains, every register in mailbox 6's page, 1800-2600 MHz at their
   highest levels. Firmware's own level isn't the lowest: power's chain
   of dependent multiplies runs 1.28 times faster at the highest (5.5 ms
-  to 4.3 ms). KP's frequency floor and a governor are still to come.
+  to 4.3 ms); a big core left at firmware's level measured 1.8 GHz, not
+  2.3, so a timing says whether power(8) ran. KP's frequency floor and a governor are still to come.
 - **Thermal:** 13 ACPI thermal zones (`_TMP`), about 42 °C idle, passive
   from 85 °C, critical at 98 °C. The little cluster has no zone
   (AbyssBSD). Critical shutdown is tested with a pretend zone
@@ -237,6 +250,29 @@ documentation only (provenance.md).
     1080p (2200×1125, h 88/44/148, v 4/5/36), and the output unit's
     line interrupt counts 60.0 Hz. The GCU's configuration-valid
     interrupt arrives at each flip (GSIV 356).
+  - **Mode setting on Athanor** (2026-12-23, 3b682171, images `gpumode`
+    and `gpumodeback`; the monitor an ACR AL2016W, 1680x1050 at
+    59.954 Hz preferred; Radharc composing on the Mali into linlon's
+    images; the owner watched both and saw no black screen):
+    - **Firmware already runs the monitor's timing:** 146250 kHz,
+      2240x1089 (h 280/176/104, v 3/6/30), with a 1920x1080 layer in
+      front of it and scaler 0 on. Its MSA has both syncs positive
+      (polarity 3, user sync 0xF), whatever the mode's own are.
+    - **The timing kept:** linlon changed only the path in front of it,
+      in one latch. A minute of a GPU window: 3557 frames, none dropped.
+    - **The same timing set in full, from half way:** the image's linlon
+      took the path down, set the pixel clock and ended itself before
+      `ip_reset`. The next found the GCU inactive, pulsed the reset,
+      built the path and started the stream (HBR x4). Neither latch of the taking down came, as nothing ran;
+      the new path's did. 0.22 s from the stream's stop to its start,
+      0.45 s to Radharc's reconnection; then 3571 frames, none dropped.
+      The MSA then has the mode's own polarity (2, user sync 0xE).
+    - **A scaler has one input:** a write to scaler 0's second
+      `INPUT_ID` (DPU4 + `0x1284`) is refused as an external abort
+      (`IDM: DPU4 non-secure access`), so linlon writes none.
+    - **Not shown on Athanor:** a mode with another timing than
+      firmware's, and any other monitor. (Under Croi: 1280x720, 640x480
+      and 1920x1080 on the DELL, 2026-10-29.)
   - **The IORT** names five stream ids for DPU0 (0, 1, 3, 4, 5) into
     the display SMMU, and engine *n* has 6n, 6n+1 and 6n+3 to 6n+5 (6n+2
     is its AFBC encoder's; `linlon-dpu/08 §8.2.1`). They stay in bypass,
@@ -361,6 +397,12 @@ documentation only (provenance.md).
    honored: a claimed display stream keeps the framebuffer mapped, a
    released one goes back to bypass. A display engine's own DMA is
    translated through its named component's BTI (D146).
+   - The display unit's stream table must be sized by the named
+     components' ids too: sized by the root complexes alone it left the
+     display controllers out (C_BAD_STREAMID).
+   - The PCIe unit is coherent, but a command needs a barrier to device
+     memory (`dsb`) before the producer index moves. Without it the unit
+     read a slot of zeros, an illegal command; QEMU's never does.
 3. **The GPU's power-up order** (above): getting it wrong costs an SError
    and a power cycle. croi panics on any kernel SError and doesn't yet
    deliver one to the faulting process. mali(3)'s first probe follows
@@ -405,7 +447,9 @@ documentation only (provenance.md).
    halts the MCU, disables it and soft resets the GPU before it exits
    (`mali: supply ending: the MCU (enabled) halted, disabled and the GPU
    soft reset`); PCI bus mastering goes off too. No power is cut, so
-   FreeBSD finds the GPU powered, as the firmware leaves it. To see where
+   FreeBSD finds the GPU powered, as the firmware leaves it; on Athanor
+   it is cut where the MCU didn't halt ("The everyday desktop on
+   Athanor"). To see where
    a hang stops, FreeBSD's kernel console would have to be put on COM2
    too (`boot_multicons`), which the board doesn't have yet.
 5. **A reset that never comes: the firmware's, not ours** (2026-12-01;
@@ -483,7 +527,7 @@ What each board needs before V3's link runs on it:
 | Console | PL011 through DBG2: in croi, tested in QEMU | Qualcomm GENI UART: written ahead in V3, model test only |
 | Serial adapter | 3.3 V | 1.8 V |
 | EL2 | ours | Qualcomm's hypervisor |
-| SMMU | board rule to take over firmware-enabled units, with RMRs | leave alone: policed by the hypervisor |
+| SMMU | board rule to take over firmware-enabled units, with RMRs | leave alone: policed by the hypervisor, which resets the SoC on a write it doesn't expect |
 | Watchdog | board rule (WOR refresh), or off | not read for this table |
 | Network | RTL8126: new driver | TC956x (XGMAC2, XPCS, QCA8081): new driver, DMA offset `0x10_0000_0000` |
 | Power and clocks | SCMI, `_CPC`, `_LPI`: standard, AML | Windows PEP, `qcom-gcc` |
@@ -496,12 +540,20 @@ D69 has since made this board the first (V6 since D76) and moved the Q8B to V8.
 
 Answered (2026-10-24): the ID registers (CPU, above); the GIC's
 revision (GIC-700 r2p1, so erratum 2941627 applies); the loader finds
-DBG2's COM2 by itself, no `loader.console=dbg2`; the RTL8126s are chip
+DBG2's COM2 by itself; the RTL8126s are chip
 revision RTL8126_2 (`0x64a00000`, PCI rev 1), `rge0` the cabled one.
 
 Still to read:
 - The RTL8126's PHY, against the Linux and FreeBSD drivers.
 - Whether a fan is fitted and controllable, before any thermal test.
+
+## A reset, and a jump into a new kernel
+
+- **RAM reads zero after a reset** (D191): after a PSCI SYSTEM_RESET BL2 ran again, and a minute later FreeBSD read zero through `/dev/mem`
+  where a panic record had been written (`0x8a500000`) and in each of eight MiB sampled up to `0x8a000000` + 64 MiB; the same after two
+  reboots of FreeBSD itself. So the firmware clears it, and a record in RAM isn't expected to reach the next boot. No boot of ours has
+  followed such a reset to look for one.
+- **A new kernel entered with devices running is reset about 20 ms later** (D196). With PCI bus mastering off it isn't.
 
 ## Booting VectraOS on it
 
@@ -1247,6 +1299,159 @@ Samsung's table and an ESP, and later a firmware entry):
    BootOrder); `efibootmgr -n -b 000B` and a reboot start the installed
    system again. To take it away: delete `vectraos-esp` with disk(1) or
    gpart, and `efibootmgr -B -b 000B`.
+
+### The everyday desktop on Athanor, 2026-12-23
+
+`esp-athanor-everyday` (`kernel/everyday.cmake`) is what
+`esp-board-desktop` was: Radharc composing on the Mali into linlon's images
+at the monitor's preferred mode (dptx), sound on the headphone jack,
+network, USB keyboard and pointer, Deskbar with Restart and Shut down,
+Tracker, terminals with rc, the preference apps, Guide, Inspector, and the
+cpu server. No test programs, and it doesn't end by itself. Not yet run on
+the board.
+
+    vx firmware fetch
+    cmake --build build/arm64 --target athanor-everyday-esp
+
+- **It writes no disk.** `/data` is a volume made at every boot on a disk in
+  memory (1 GiB, taken as it is written), and fs has no other disk in its
+  namespace; the NVMe driver only reads. So settings, files and installed
+  programs last until the restart, and no longer.
+- **To boot it:** as any image here (above): its files on the ESP, BootNext,
+  a restart of FreeBSD. Every restart comes back to FreeBSD.
+- **From the Mac:** the image answers the terminal key of the machine it was
+  built on. `vx cpu -k <key> <address>`: the key is in
+  `build/arm64/everyday/keys/node.pub`, the same at every boot, and the
+  console says the address (`net: ... by DHCP`).
+- **Restarting:** Deskbar's Restart and Shut down, or `reboot` and `poweroff`
+  in a terminal or a session. The console then says, in this order,
+  `launcher: reboot: telling the services`, `mali: stopped: ...`,
+  `devmgr: quiesced`, `launcher: rebooting`. FreeBSD may be started only
+  after a `mali: stopped`, or the power cut.
+- **If the GPU's firmware can't be halted,** devmgr cuts the GPU's power
+  (`its power is off`); if that fails too, a restart is refused: `reboot
+  failed: devmgr hasn't quieted the devices: a GPU may run on ...; turn the
+  power off`. The screen can't say it, since the display's driver has ended by
+  then: it stays as it was, or black. A Restart that hasn't restarted in two
+  minutes is this (fs and devmgr each have one to answer): turn the power
+  off. Shut down goes on in any case.
+- **After a restart nobody asked for, cut the power once** before FreeBSD
+  starts. A panic, the watchdog (it stays armed) and devmgr's own end reset
+  the board with nobody left to halt the GPU's firmware. The launcher says
+  so where it can: `a GPU's firmware may still be running after the reset:
+  turn the power off before the next system starts`. At a fault of devmgr's
+  it first tries to quiet the devices, for 5 s.
+- **With the volume at /data:** the same recipe with
+  `-DATHANOR_EVERYDAY_VOLUME=ON`, `esp-athanor-everydayvolume`. It
+  writes the `taisce` partition all the while it runs, and no other: the build
+  lets it and `esp-athanor-volume` alone name a partition to write
+  (`kernel/variant.cmake`, `tools/check-writes.cmake`). It runs on the board
+  only on the owner's yes.
+
+**What would surely stop the GPU's firmware** in a reset nobody ordered, for
+an experiment after the switch, on the owner's word (chinese-wall's panthor 11
+§11.5.1 to §11.5.3 and 03 §3.3, sky1-soc 02 §2.1). The candidate goes through
+the GPU's own registers (at `0x15010000`), each wait up to 100 ms:
+
+1. `MCU_CONTROL` (`0x700`) 0, and `MCU_STATUS` (`0x704`) polled for 0.
+2. `INT_CLEAR` (`0x24`) `0x100`, `GPU_CMD` (`0x30`) `0x101`, the soft reset,
+   and `INT_RAWSTAT` (`0x20`) polled for bit 8. The GPU shuts its bus ports
+   first, so no transaction is left hanging.
+3. Only then, if it is still wanted, a pulse of `gpu_reset`: bit 6 of the
+   32-bit word at `0x16000400` in the S5 reset controller, active low. Read
+   the word, clear bit 6, write it back, read it back; wait 20 us; set it the
+   same way. No other bit may change: they are the resets of the DDR
+   controller, the GIC and the interconnect. Held, the line might stay so
+   through the reset.
+
+With the GPU's power off, the first of these is an SError.
+
+**The pulse alone is unproven.** It touches no GPU register, so it would do
+for an unpowered GPU, but no source says whether the line may be asserted
+while the GPU has bus transactions under way, or whether the interconnect or
+the memory then still answers; that the soft reset is safe says nothing of
+the line. Nor does any say what the MCU does after it. If the soft reset
+doesn't complete, nothing shows that the line is safer than a hard reset.
+
+**The experiment**, as the spec words it (§11.5.2): enable the MCU, stop it or
+not, pulse the line, set `PGCTRL` (the RCSU's `0x218`, bit 0), read
+`MCU_CONTROL` and `MCU_STATUS` (0 is disabled), and read them again some
+milliseconds later. First with the MCU stopped and the GPU soft reset; the
+run with the MCU left running can hang the board, and needs somebody at its
+power.
+
+devmgr pulses the line at every power-up, at a quiesce after the halt, and
+where mali has ended by itself, which can be with the GPU at work.
+
+### What Athanor may write, 2026-12-23
+
+The owner's decision: Athanor takes over Croi's volume, and may write
+nothing else on the board. That is p7 of the Samsung, by its unique GUID
+`0be1a5c1-e4ef-11f1-9e3d-c0742bf94234` and Taisce's type
+(`4b7e1c5a-3d0e-9a4f-8c21-560bd739e412`), label `taisce`, 64 GiB. The rest
+of the Samsung (AbyssBSD, Plan R, the ESPs) and the whole of the Crucial
+(FreeBSD, Linux) are never written.
+
+- The GUID is in one record, `kernel/records/nvme-volume`, and one
+  image has it: `esp-athanor-volume` (`kernel/volume.cmake`). The
+  build refuses it to every other image. nvme(3) says what the driver checks.
+- Its fs has no `--format`: it mounts the volume as it is, or says why it
+  can't and leaves it alone.
+- `athanor-uefi-boot-volume` runs that image on QEMU disks laid out so.
+- `esp-athanor-volumedry` is the same image with `show-partition` in the
+  record's place: its driver only reads, and says on the console which
+  partition and blocks it would write. It is to run first. Both images turn
+  the kernel's self-tests off (`athanor.selftest=0`): a debug kernel whose
+  userboot doesn't start would else run its harness, which resets the
+  Samsung's controller and reads that disk (it sends no write).
+- `gpart list` shows the Samsung twice (`nda1` and `diskid/DISK-…`): count
+  the GUID by disk.
+- Both images end by themselves (volume-run(8)): `esp-athanor-volumedry`'s
+  command line names the step `dry`; `esp-athanor-volume`'s names none until
+  `kernel/tools/volume-step.sh` makes a copy with `open` or `files`.
+  They restart as `reboot` does: fs commits, devmgr quiets the disks, and
+  FreeBSD, first in BootOrder, comes back. A kernel whose watchdog is left to
+  run out (`limitpatch`) is not for a run that may write: its reset is a power
+  cut.
+- **The order**, each step only if the one before it held:
+  1. The owner, in Croi: save and close every app, `echo sync >/svc/fs/ctl`
+     (it answers once the commit is on the disk), then Restart from Deskbar.
+     Croi is not started again until the end, or 3 is done again.
+  2. FreeBSD, reading only: the checks below, the Samsung's "Host write
+     commands" and "Data units written" (`nvmecontrol logpage -p 2`), and the
+     SHA-256 of `/dev/gptid/0be1a5c1-e4ef-11f1-9e3d-c0742bf94234`. Then the
+     dry image: `volume-run: dry: passed`, one disk whose driver would write
+     blocks 707790848 to 842008575 (by the sizes above; `gpart show` says) and
+     one that has not the partition. Back in FreeBSD both counters and the
+     hash are what they were.
+  3. The backup, to the Mac: `kernel/tools/volume-backup.sh`, 64 GiB,
+     then `vx fsck` on a clone of the image (fsck changes what it checks), and
+     one SHA-256 of the Samsung outside the volume (its first 345601 MiB, and
+     from MiB 411137 on). It is put back with
+     `dd ibs=64k obs=1m conv=fsync of=` that partition, on the owner's word.
+  4. `open`: the mount and the check, by the image that may write. It writes
+     no file. The partition's SHA-256 is still the backup's, and the hash of the
+     rest of the Samsung is what it was.
+  5. `files`, two boots: the first writes. This volume's change journal has
+     333,837 records, 268,301 more than fs keeps, and each commit that writes
+     a change drops 4096 of them. The hash of the rest of the Samsung is
+     what it was, and `vx fsck` on a new copy of the volume passes; then Croi,
+     and the owner looks.
+  The image has no desktop, no apps of the volume and no records of the
+  launcher's, so `/data/volume-run` is all that is made on it, and all of that
+  is removed again.
+- Neither has run on the board. Before one does, on FreeBSD: `gpart list`
+  must show that GUID (`rawuuid`) on the Samsung's `taisce` and nowhere
+  else, and `gpart show` a table without `CORRUPT`, or the driver writes
+  nothing. The blocks the dry image names must be that partition's in `gpart
+  show`: first, and first + size - 1. A copy of the volume before the first
+  write is the way back if anything goes wrong inside it.
+- The files the image boots from must have no `\croi\slot` or
+  `\croi\bootentry` beside them: the loader writes the one and deletes the
+  other, through the firmware, on the ESP it was started from.
+- Croi can still mount the volume afterwards: both have the same `fs/taisce`,
+  which writes format 7. A Croi from before 2026-10-30 reads only up to
+  format 5 or 6, and could not.
 
 ### Installed on the 990 PRO (V6g item 6), 2026-11-29
 

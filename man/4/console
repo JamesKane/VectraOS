@@ -1,75 +1,62 @@
 page console 4
-summary the framebuffer console, showing the system log
-src services/console/Main.swift services/console/lib/Console.swift services/console/lib/Font.swift
-keys screen framebuffer log text terminal display
+summary the system log, in a window
+src services/console/Main.swift services/console/console.manifest services/console/lib/Console.swift services/console/lib/Font.swift
+keys screen window log text terminal display
 
 # DESCRIPTION
 
-The console shows the system log on the screen.
-It maps the framebuffer that the firmware gave the boot (written with write combining), reads the log as it is written, and draws each record as a line of text.
-A manifest mounts its tree at `/mnt/console`.
+The console shows the system log in a window of Radharc's, titled System log: it takes no keys.
+It maps the kernel's log, a ring of 512 records of 64 bytes (a sequence, a time, a core, a length and up to 40 bytes of what the kernel's console was written), read only, and reads it from the oldest record kept, ten times a second.
+A manifest mounts its tree at `/mnt/console` and Radharc's at `/svc/windows`; it exits, saying why, if it cannot open the window or its window goes, and the launcher starts it again.
 
-Text is a grid of cells.
-The font is Spleen, 16 by 32 pixels on a screen 2560 pixels wide or more and 8 by 16 on a smaller one, and the grid is as many cells as fit.
-The first line it draws names the screen and the grid.
-It clears the screen once, and draws a row again only when it changed, and not when it was blank and is blank still.
-Once that is on the screen it logs `console: first frame at <ms> ms` and a budget line, `budget name=boot.console` in nanoseconds since the kernel started, against 100 ms: power-on to the console is firmware's time and the loader's, which the kernel reports (`boot.firmware`, `boot.loader`), and this.
-Each log record is drawn as the kernel's console prints it, `[sssss.mmm] ppppp:ttttt> text`, the time in seconds and milliseconds since the kernel started and the process and thread that logged it.
-The line is amber for a warning and magenta for an error, and green otherwise; a warning's text has a `W` after the thread id and an error's an `E`, as on the serial console (logging(2)).
+Text is a grid of cells of the font, Spleen, 8 by 16 pixels, or 16 by 32 on a screen at least 2560 pixels wide.
+The window is as many cells as fit the lower part of the screen, at most 100 by 30.
+Each line of the log is drawn with its time before it, `[sssss.mmm] text`, in seconds and milliseconds since the kernel started, in the terminal's green; what is written to `write` is drawn in the theme's ink.
 
-The log is a ring of 512 records of 256 bytes, read from the oldest kept.
 If the console falls behind, the ring overwrites records it has not read, and `status` counts them as dropped.
-kbdfs(4) writes what is typed, and what is written to its `cons`, to `write`, so the console is the terminal of the shell on it, `rc` (rc(1)), and its programs; their text and the log share the screen.
-It keeps the last 64 KiB of the log's lines as text, for `kprint`, which manifests mount at `/dev/kprint` (log(1)).
-
-Where radharc(4) runs, it takes the framebuffer from the console through `handoff` (radharc-handoff(5)).
-The console stops drawing to the framebuffer and opens a window of Radharc's, titled System log because it shows the log and takes no keys (a terminal is terminal(1)'s), as many cells of the font as fit the screen less a margin, up to 100 by 30; it moves the grid's text into the window's grid and draws there from then on, presenting the rows that changed.
+It keeps the last 64 KiB of the log's lines as text, for `kprint`, in the console's tree, where `log` (log(1)) reads it.
+Nothing types to it: what is typed in a window goes to that window's program (vt(1)).
 
 A grid takes UTF-8.
 It writes a printable character at the cursor, wrapping at the right edge, and scrolls when the cursor leaves the bottom.
 A newline, a carriage return and a tab (to the next multiple of eight columns) move the cursor, and a backspace erases the character before it; other control characters and ANSI escape sequences (`ESC [` to its final byte) are dropped.
 A byte that is not UTF-8 is drawn as U+FFFD, and a character the font lacks, Spleen having no U+FFFD, as a question mark.
 
-The manifest asks for what the console needs:
+Its manifest:
 
 ```text
 service console
+describe System console: shows the system's log in a window
+group desktop
 program console
-resource mmio
-bootdata
 debuglog
 export
-early
+use windows
 restart on-failure
 ```
 
-`resource mmio` and `bootdata` give it the framebuffer, which the boot data names, and `debuglog` the log's ring and its doorbell.
-It starts early, to show the boot from its start.
-Without a linear framebuffer of 32-bit pixels in the boot data it exits with a message; without the log it runs, and the log is not shown.
+`debuglog` gives it the kernel's log ring.
 
 # FILES
 
 : `/mnt/console/status`
-  Read only.
-  The framebuffer (`framebuffer <w>x<h> stride <s> <format>`, the stride in pixels and the format `rgbx888` or `bgr888x`), the font (`font spleen <w>x<h>`), when the first frame was drawn (`first frame <n> ns`, on the monotonic clock, which starts with the kernel), the grid (`grid <columns>x<rows>`), the records shown and dropped (`records <n> dropped <n>`) and the frames drawn and the time spent drawing them (`frames <n> drawing <n> us`), a line each.
-  Then, once Radharc has taken the framebuffer, `handed over` until the window is open, and `window <w>x<h> presents <n> frames <n>` after.
+  Read only, a line each: the grid (`grid <columns>x<rows>`), the font (`font spleen <w>x<h>`), the records shown and dropped (`records <n> dropped <n>`), the frames drawn and presented (`frames <n> presents <n>`) and the window (`window <w>x<h>`).
 : `/mnt/console/screen`
   Read only.
   The grid's text, a line for each row, trailing spaces dropped.
 : `/mnt/console/write`
-  Text written here is shown at the cursor, in the ink color, a pale blue, and drawn as soon as it is written.
-  Reads give nothing.
+  Text written here is shown.
+  A read returns nothing.
 : `/mnt/console/kprint`
-  The log as text, each record's line as the screen shows it: a reader starts at the oldest line kept and, once it has read all there is, waits for the next.
-  Each channel opened on it reads on its own; one that falls more than 64 KiB behind skips to the oldest line kept.
-: `/mnt/console/handoff`
-  A service, radharc-handoff(5): the compositor takes the framebuffer, and the console moves into a window of its.
+  The log as text, each line as the screen shows it: a reader starts at the oldest line kept and, once it has read all there is, waits for the next.
+  Each open file on it reads on its own; one that falls more than 64 KiB behind skips to the oldest line kept.
 
 # SEE ALSO
 
-kbdfs(4), log(1), rc(1), radharc(4), radharc-handoff(5), manifest(6), launcher(8), intro(4)
+log(1), vt(1), radharc(4), manifest(6), launcher(4), intro(4)
 
 # BUGS
 
-There is no scrollback: the screen holds the last rows only.
-In a window, the console keeps its size: it doesn't follow a resize.
+There is no scrollback: the screen holds the last rows only, and there is no console on the bare framebuffer: with no Radharc there is no window to draw in.
+The console keeps its size: it doesn't follow its window's resize.
+A record doesn't say how severe it is, nor which program logged it, so an error looks like any other line.

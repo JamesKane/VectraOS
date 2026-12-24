@@ -1,6 +1,6 @@
 page vx-install 1
 summary put a program built here on a node's volume as an app, start it, and replace it by a new build
-src tools/vx/InstallCommand.swift tools/install/lib/Install.swift sdk/tests/install/boot-devloop.sh
+src tools/vx/InstallCommand.swift tools/install/lib/Install.swift kernel/tools/devloop.sh
 keys install app program volume apps start run arguments replace reinstall developer loop cpu launcher executable manifest
 host
 
@@ -25,6 +25,8 @@ A program that draws in a window or uses a service needs a manifest with the `us
 
 With `--run`, the arguments after <program> are given to the app as `start <name> <argument>...` gives them: its name, the manifest's `arg` lines, then these.
 They are words: none may have a space, a quote or a newline in it.
+A program that doesn't carry the stamp of this tree's kernel interface (linkmap(6)) is refused before the node is called: `<program> was built for another system or an older one: build it again and install it again`.
+Run outside the tree, `vx install` only sees that it has a stamp.
 Without `--run` arguments are refused, and the app is installed and left stopped, to be started from Deskbar (deskbar(4)), from rc (`echo start <name> ... >/svc/launcher/ctl`) or by the next `vx install --run`.
 
 Installing again is how the loop goes round.
@@ -81,7 +83,7 @@ It exits 1 for a bad word on its command line, a manifest that isn't the app's (
 
 # BUGS
 
-An app is made runnable with the program as it was installed: a tier 1 program is checked, when it starts, against the shared libraries in the node's bootfs (linkmap(6)), so one built against another build of `lib/` than the node's, as after `vx update` (vx-update(1)), is refused until it is rebuilt and installed again: the launcher's status says `rebuild needed: libraries changed`, and `--run` ends with that and exit 1.
+An app is made runnable with the program as it was installed: a tier 1 program is checked, when it starts, against the shared libraries in the node's bootfs (linkmap(6)), so one built against another build of `lib/` than the node's, as after `vx update` (vx-update(1)), is refused until it is rebuilt and installed again: the launcher's status says `rebuild needed: built for another system`, and `--run` ends with that and exit 1.
 The log shown is the node's, not the app's alone.
 An app that prints more than the log's last 64 KiB between its start and the read loses its first lines.
 `--run` reads the log twice and polls the status through sessions of their own, each of which calls the node again: on a slow link it takes seconds.

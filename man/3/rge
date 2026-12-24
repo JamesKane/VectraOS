@@ -25,7 +25,7 @@ It takes the frames sent to that address, broadcasts, and every multicast.
 
 Its receive and transmit rings each have 256 descriptors with a 2 KiB buffer each, in memory the chip reaches through its own DMA, which the IOMMU translates.
 A frame of more than 1514 bytes, without its FCS, is neither sent nor taken: one that arrives spanning buffers is dropped.
-The chip's interrupt is MSI-X where devmgr gave the driver an MSI vector, else INTx; with INTx the driver also polls the rings every 50 ms against a lost interrupt.
+The chip's interrupt is MSI-X where the driver was given a message line, else INTx; with INTx the driver also polls the rings every 50 ms against a lost interrupt.
 It reads the link's state when the chip says it changed, and says so on the console: `rge: <address> link up, <speed> Mb/s` or `link down`.
 A frame written when every transmit descriptor is with the chip is not sent, and counts as an output error.
 

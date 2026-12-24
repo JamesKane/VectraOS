@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// A service for the launcher's tests, hosted (LaunchTests' `tree`) and
-// natively (bin/launch-service), that serves a tree about itself:
+// A service for the launcher's hosted tests (LaunchTests' `tree`) that
+// serves a tree about itself:
 // - `status`: its arguments, its name first;
 // - `ns`: its namespace's mount points;
 // - `svc`: what its /svc lists;

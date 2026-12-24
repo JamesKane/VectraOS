@@ -61,6 +61,26 @@ private func loinnir(_ limits: DeviceLimits = FakeDevice.fullLimits()) throws ->
     #expect(r8.format == .r8)
   }
 
+  /// loinnir(2): `importTarget` is drawn into where it lies, by no heap slot, and is another process's memory to the end.
+  @Test func anImportedTargetIsDrawnIntoWithoutAHeapSlot() throws {
+    let (gpu, fake) = try loinnir()
+    let t = try gpu.importTarget(7, format: .bgra8srgb, width: 100, height: 8, stride: 112)
+    #expect(!t.isSampled && fake.imported.count == 1)
+    let d = try #require(gpu.textures.image(t)).descriptor
+    #expect(d.usage.contains(.renderTarget) && !d.usage.contains(.sampled) && d.width == 100)
+    var cmd = try gpu.commands()
+    try cmd.render(to: .texture(t)) { _ in }
+    _ = try gpu.submit(cmd)
+    #expect(try gpu.texture(.rgba8, width: 8, height: 8).heapIndex == 0)
+    #expect(gpu.free(t))
+    #expect(throws: LoinnirError.self) { _ = try gpu.importTarget(7, format: .bgra8srgb, width: 100, height: 8, stride: 99) }
+    var l = FakeDevice.fullLimits()
+    l.features.importHandle = false
+    let (none, asked) = try loinnir(l)
+    #expect(throws: LoinnirError.self) { _ = try none.importTarget(7, format: .bgra8srgb, width: 100, height: 8, stride: 112) }
+    #expect(asked.imported.isEmpty)
+  }
+
   /// Gpucontext.swift LoinnirError.init: device loss and running out of memory become `.unsupported` strings, so a caller
   /// cannot tell "this GPU can't" (fall back) from "this GPU is gone" (rebuild everything) or "out of memory" (free and retry).
   @Test func deviceLossAndOutOfMemoryAreNotReportedAsUnsupported() {

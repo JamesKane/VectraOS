@@ -220,6 +220,7 @@ A function call with a vector argument is refused (`a vector operand of call is 
 A subgroup reduction or scan costs 16 permutes; vector 8 and 16-bit arithmetic is scalarised, not paired in the half-register forms.
 Derivatives in a compute shader, of 16-bit floats and of a cube image's explicit gradients are refused; the spec leaves open what the cube's four derivative words mean (12b.5.8).
 A fragment shader's Layer is read from the frame argument, where the driver must write it; a vertex shader's PointSize is accepted and not stored.
+A vertex shader that writes memory, by a store to a buffer, an atomic or an image store, is refused (`unsupported`): the hardware runs it more than once a vertex, and for vertices past the draw's, so the write would be made again.
 Row-major matrices, the Determinant and MatrixInverse extended instructions, ClipDistance and CullDistance, geometry and tessellation, subgroup operations at a scope other than Subgroup, group operations other than Reduce, InclusiveScan, ExclusiveScan and ClusteredReduce are refused.
 The bit, extended-arithmetic, float-remainder and pack instructions are refused for 8, 16 and 64-bit operands.
 Functions are not inlined by the compiler; a function with a vector or aggregate parameter or result is refused by the scalarisation or the lowering (the Valhall backend inlines first).

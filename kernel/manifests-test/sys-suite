@@ -1,0 +1,7 @@
+# Sys, IPC and Node in a program on the floor (user/test/swift/SysSuite.swift).
+service sys-suite
+program systest
+arg suite
+mount /peer sys-serve
+programs
+until

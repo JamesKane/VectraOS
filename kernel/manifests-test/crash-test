@@ -1,0 +1,11 @@
+# rc starting programs that crash and are killed (user/test/rc/crash.rc).
+service crash-test
+program rc
+arg /bootfs/etc/rc/crash
+stack 128
+mount /bootfs bootfs
+mount /bin bootfs/bin
+mount /proc proc
+launcher
+programs
+until

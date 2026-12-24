@@ -12,7 +12,7 @@ import Notices
 import UICore
 
 /// What the windows ask of their host.
-@MainActor public protocol NoticesHost: AnyObject {
+public protocol NoticesHost: AnyObject {
   /// Slip `id` clicked.
   func dismiss(_ id: Int)
   /// Clip `number` chosen: the clipboard's entry again.
@@ -33,8 +33,8 @@ public func lampRole(_ lamp: Lamp) -> String {
   }
 }
 
-@MainActor public final class Slips: App {
-  public weak var host: NoticesHost?
+public final class Slips: App {
+  public var host: NoticesHost?
   /// The slips shown, newest first.
   public var notices: [Notice] = []
 
@@ -79,7 +79,7 @@ public func lampRole(_ lamp: Lamp) -> String {
 struct SlipsView: View {
   let slips: Slips
 
-  @MainActor func build(_ c: inout BuildContext, id: String) {
+  func build(_ c: inout BuildContext, id: String) {
     let cq = Theme.cqw
     let theme = c.ui.theme
     c.ui.open("slips", width: .percent(1), height: .children(), axis: .vertical)
@@ -104,8 +104,8 @@ struct SlipsView: View {
   }
 }
 
-@MainActor public final class Drawer: App {
-  public weak var host: NoticesHost?
+public final class Drawer: App {
+  public var host: NoticesHost?
   /// The clips, newest first, and the notices posted, newest first.
   public var clips: [Clip] = []
   public var notices: [Notice] = []
@@ -136,7 +136,7 @@ struct SlipsView: View {
 struct DrawerView: View {
   let drawer: Drawer
 
-  @MainActor func build(_ c: inout BuildContext, id: String) {
+  func build(_ c: inout BuildContext, id: String) {
     let cq = Theme.cqw
     let theme = c.ui.theme
     let d = drawer

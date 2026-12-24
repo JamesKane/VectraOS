@@ -72,6 +72,7 @@ vulkan-test(8), gl-test(8), loinnir-test(8), launcher(8), devmgr(8), power(8), i
 
 # BUGS
 
+Nothing builds the board image, its cpu and desktop images or the wedged one: the paths above are what they were.
 The stuck report names the object a thread's handle names only for port_wait and channel_call; a thread in another syscall shows the syscall's number and its first argument.
 It is a snapshot of threads that may still be running: a thread can end, or move, between its lines.
 If the debuglog's dumper doesn't print for two seconds, the report's lines also go straight to the console.

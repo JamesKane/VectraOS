@@ -1,13 +1,13 @@
 page glmark2 8
 summary the OpenGL ES 2.0 benchmark glmark2, ported: its scenes' frames a second over our GLES library
-names glmark2 glmark2-es2-vectraos glmark2-offscreen glmark2-window
-src ports/glmark2/README.md ports/glmark2/fetch.sh ports/glmark2/apply-patches.sh ports/glmark2/patches ports/glmark2/glmark2.manifest ports/glmark2/glmark2-offscreen.manifest ports/glmark2/glmark2-window.manifest cmake/Glmark2.cmake
+names glmark2 glmark2-es2-vectraos glmark2-offscreen glmark2-window glmark2-test marktest
+src ports/glmark2/README.md ports/glmark2/fetch.sh ports/glmark2/apply-patches.sh ports/glmark2/patches ports/glmark2/glmark2.manifest ports/glmark2/glmark2-offscreen.manifest ports/glmark2/glmark2-window.manifest cmake/Glmark2.cmake user/test/swift/MarkTest.swift
 keys gles opengl egl benchmark score frames fps glmark2 port gpu mali panfrost tier 1 budget limit reference
 
 # SYNOPSIS
 
 ```text
-echo start glmark2 >/svc/launcher/ctl
+start glmark2
 glmark2-es2-vectraos [--off-screen] [--size WxH] [-b BENCHMARK]...
                      [--run-forever] [-l] [-d]
 ```
@@ -24,13 +24,13 @@ Its display is EGL's default one, and its window a window of Radharc's of the si
 `--off-screen` draws to a framebuffer of its own instead, waiting for each frame (`glFinish`); its window is then a headless one (egl(2)), which needs no compositor.
 
 Its models, shaders and textures are `/lib/glmark2` (glmark2's `GLMARK_DATA_PATH`), bootfs's `lib/glmark2` mounted there by its manifest.
+Closing the window ends the run, with the budgets of the scenes that ran.
 It carries libpng, libjpeg-turbo and zlib, compiled into it alone (ports/glmark2/README.md says which releases).
 
-On the Orange Pi 6 Plus it is an app of the desktop image, started by the launcher (`echo start glmark2 >/svc/launcher/ctl`) once Radharc is up.
-On the board, `esp-board-glmark2` (built on request) runs it off-screen at 800 by 600 with the board image's drivers and no desktop, until it ends, then reboots: the run the reference on AbyssBSD is compared with (docs/boards/orangepi-6-plus/gl.md), and the run that judges its budgets (below).
-`esp-board-glmark2-window` runs it the same way in a window of Radharc's on the display: the GPU application the compositor's composing is measured against, whose time Radharc reports as `budget name=radharc.gpu_compose_median` and `radharc.gpu_compose_most` (microseconds, every 240 frames; radharc(4)).
-The launcher exits with its code (`launcher: glmark2-offscreen exited with <code>`).
-In QEMU, `esp-glmark2` (built on request: `ninja -C build/arm64 esp-glmark2`) has userboot start it with no arguments; with no manifest there is no `/lib/glmark2`, so it says it can't open the models and textures directories, and with no GPU's EGL it stops at loading the EGL library.
+On the Orange Pi 6 Plus it is an app of the everyday image (vx-build(1)) where the tree is configured with tier 1 and has the port's source: `glmark2` in Deskbar's menu, or `start glmark2`.
+Where no GPU renders it says so, as DIAGNOSTICS has it, and ends.
+A build with `ATHANOR_TIER1` on also makes the `glmark2` image, whose `glmark2-test` has it draw one short scene and end, then closes the window of a run without an end; `kernel/tools/check-venus.sh BUILD EDK2 ARCH glmark2-test` boots it on a Linux host whose QEMU has a GL virtio GPU.
+`glmark2-offscreen.manifest` (off-screen, 800 by 600) and `glmark2-window.manifest` (a window of that size) are services that run it once, for an image that ends when it does.
 
 # BUDGETS
 
@@ -47,7 +47,7 @@ A scene of the default run that is unsupported or fails to set up misses its bud
 Once every scene of the default run has run, the score is a budget too, after glmark2's score line: `gl.glmark2.score`, one second over the score, against a frame at 98% of the reference's score (3064).
 The last line is `glmark2: budgets met`, or `glmark2: <n> budget(s) over:` and their names; with any over, glmark2 exits with 1.
 A run of other scenes (`-b`) judges those of the default run's that it ran, says how many of them ran, and has no score budget; scenes with other options have none.
-The limits are the Orange Pi 6 Plus's, whatever GPU glmark2 runs on: `esp-board-glmark2`'s run is the one they judge, its verdict its last line.
+The limits are the Orange Pi 6 Plus's, whatever GPU glmark2 runs on: the off-screen run is the one they judge, its verdict its last line.
 
 # FILES
 
@@ -68,7 +68,7 @@ A budget missed in the default run makes it exit with 1 (see BUDGETS).
 
 # BUGS
 
+No image is built with `glmark2-offscreen` or `glmark2-window`, so nothing judges the budgets.
 There is no full screen: `--fullscreen` prints `Error: VectraOS has no full screen window: give --size` and exits.
-Closing the window doesn't end a run: EGL gives the program no window events.
 `--results-file` and `--validate`'s screenshots are written through the file library, so only to a namespace with somewhere to write.
 Each scene's idle and system time, which glmark2 reads from `/proc/uptime` and getrusage(2), are not shown: there is no `/proc/uptime`, and all of the CPU time is user time.

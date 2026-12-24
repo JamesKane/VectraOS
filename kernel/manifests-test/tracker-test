@@ -1,0 +1,10 @@
+# Tracker's test: its plumber ports, its context menu and the file chooser.
+service tracker-test
+program tracker-test
+stack 256
+until
+use windows
+grant windows manage
+use tracker
+mount /data fs/volume create
+mount /mnt/plumb plumber

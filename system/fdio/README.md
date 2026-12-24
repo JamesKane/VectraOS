@@ -2,12 +2,19 @@
 
 POSIX descriptors over Node and the fs protocol.
 
+`lib/Whole.swift` moves whole files (`contents`, `write`, `tell`, `names`), for
+programs that move one at a time. Programs on Athanor have no floor: there
+`native/Console.swift` (`ProgramConsole`) is their terminal, dev/cons of /mnt/term, or
+the system log.
+
 ## Files: fdio
 
 Tier 1 reaches files through POSIX's descriptors (M6g, decided
 2026-10-12): `system/fdio` (`FDIO`, after Fuchsia's fdio) keeps the
 process's descriptors (a channel to a node of its namespace, an offset,
-the open flags) and current directory, and does `open`, `read`, `write`,
+the open flags), resolves relative paths from the current directory (which
+is Sys's, `Process.directory`, the one the process was started in until
+`chdir`), and does `open`, `read`, `write`,
 `pread`, `pwrite`, `lseek`, `fstat`, `ftruncate`, `fsync`, `stat`,
 `mkdir`, `unlink`, `rmdir`, `rename`, `access`, `chdir`, `getcwd`,
 `realpath`, `opendir`/`readdir`, BSD's `fts` (`Walk.swift`, compared
@@ -30,6 +37,6 @@ syncing) works where the server speaks it, fs(4)'s volume, and fails
 elsewhere.
 `FDIOTests` checks it hosted over a NodeTree; todhchai's comparison with
 Linux over a volume isn't lifted yet. Natively `bin/fdio-test` checks
-the C names (boot-fdio-test, amd64 and arm64). Tier 1 modules are built
+the C names (athanor-uefi-boot-stdio). Tier 1 modules are built
 by `croi_tier1_library` (`cmake/Tier1.cmake`, `CSOURCES` for C). The
 libc has no FILE streams over files yet (`fopen`).

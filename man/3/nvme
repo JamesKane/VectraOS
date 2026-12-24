@@ -1,7 +1,7 @@
 page nvme 3
 summary the NVMe block driver
-src drivers/block/nvme/Main.swift drivers/block/nvme/lib/Controller.swift drivers/block/nvme/driver.manifest
-keys disk block storage nvme ssd sd flush
+src drivers/block/nvme/Main.swift drivers/block/lib/Program.swift drivers/block/nvme/lib/Writable.swift drivers/block/nvme/lib/Gate.swift drivers/block/nvme/lib/Controller.swift drivers/block/nvme/driver.manifest
+keys readonly read-only writable partition guid write-partition show-partition dry scratch serial disk block storage nvme ssd sd flush
 
 # DESCRIPTION
 
@@ -24,17 +24,36 @@ A request past its deadline (sd(3)) resets the controller: what it has completed
 A controller that won't come back fails every later request.
 It is also turned off before the driver lets go of the memory it was given, as when its setup fails.
 The controller's interrupt is MSI-X where devmgr gave the driver an MSI vector, else INTx, and with INTx the driver also polls the queue every 50 ms against a lost interrupt.
+Every disk is read-only but for two things.
+One is a partition the driver's record names: `write-partition` <GUID> (driver(6)), which devmgr gives the driver as `--write-partition=`<GUID>.
+It may be written if its unique GUID in the table is that one and its type is Taisce's; the rest of the disk may not: not the partition table, another partition, or the space between them.
+Its place is read once, as the driver binds, from a table with nothing wrong: both copies pass their checks and hold the same, a second reading finds what the first did, every partition lies within the usable blocks, no two overlap, and no other partition has a named GUID.
+Otherwise nothing of the disk may be written, and the driver says why: `nvme: <place>: no partition may be written:` and the reason.
+When one may, it says `nvme: <place>: of this disk only the partition <name> may be written, blocks <first> to <last>`.
+Only the image made for it has a record that names one, and the build of any other fails with such a record.
+With `show-partition` <GUID> in the record instead, passed on as `--show-partition=`<GUID>, the driver looks for the partition in the same way and writes nothing: it says `nvme: <place>: of this disk only the partition <name> would be written, blocks <first> to <last> of <size> bytes; nothing is`, or why none could be, or `it has not the partition that would be written; nothing is`.
+It wins if the record has both.
+The other is QEMU's scratch disk, wholly, in the build of the driver made for one test's image: the disk of a controller whose PCI vendor, on the function and in Identify, is QEMU's (1b36) and whose serial number is `athanor-scratch`.
+The build of any other image fails if it holds that driver.
+
+Each command is judged at the one place that puts commands in the controller's queues, from the command's own words.
+A Write, and a Write Zeroes, a Write Uncorrectable or a trim if there were one, must lie wholly in the partition, in the disk's namespace; a flush is sent only where something may be written.
+Of the admin commands only Identify and the two that make the queues are sent, and one that sets a feature, the number of queues, on the scratch disk alone; no Format NVM, Sanitize or firmware command is, on any disk.
+The driver makes no command of its own that changes a disk but Write and Flush.
+A write that isn't permitted is refused with `permission denied`, by message or on a ring, before a command is made; on a disk none of which may be written, a flush is answered at once and not sent.
+A reset changes none of it.
 It turns the function's relaxed ordering off, as FreeBSD does on the CIX Sky1 behind its IOMMU's translation.
 
 # FILES
 
-The driver's tree is served in devmgr(8)'s, at `drivers/nvme-<address>`.
+devmgr(8) starts one process for each controller and serves its tree in its own, at `drivers/nvme-<address>`; the process logs a line, `nvme: <place>, ...`, with the disk's size and whether it is read-only, or `nvme: FAILED: status <n>`.
+A disk that would not start has no `sd`, and devmgr gives it no name.
 
 : `sd`
   The disk's sd(3) directory, which devmgr binds at `/dev/sdN`<n>; `ctl`'s `inquiry` is `nvme`.
 : `status`
   Read only.
-  `model`, `serial`, `namespace`, `sectors`, `sector` (its size), `write-cache` (`true` or `false`), `transfer` (a slot's bytes) and `interrupt` (`MSI-X` or `INTx`), a line each; then the counts: `requests <n> failures <n>`, a request being a slot's part, and `interrupts <n> polls <n>`.
+  `place` (bus:device.function), `model`, `serial`, `namespace`, `sectors`, `sector` (its size), `read-only` (`true` or `false`: whether it isn't to be written as a whole), `writable` (the partition that may be, with its first and last blocks, or `-`), `write-cache` (`true` or `false`), `transfer` (a slot's bytes) and `interrupt` (`MSI-X` or `INTx`), a line each; then the counts: `requests <n> failures <n>`, a request being a slot's part, and `interrupts <n> polls <n>`.
   If setup failed, `FAILED: status <n>`.
 
 # SEE ALSO
@@ -44,5 +63,7 @@ sd(3), virtio-blk(3), devmgr(8), driver(6), intro(3)
 # BUGS
 
 Only the first active namespace is served, through one I/O queue.
+A partition that may be written is one of Taisce's type, and a disk has one at most.
+The place of the partition is the one the table gave as the driver bound: if another system on the disk could change the table meanwhile, the driver wouldn't learn of it until it starts again.
 The data is copied between the client's ring and the slots' memory: the controller doesn't reach the client's memory itself.
 A controller that asks for a host memory buffer, as DRAM-less drives do, isn't given one, and runs slower without it.

@@ -1,0 +1,22 @@
+# The desktop's done-test: its exit ends the launch.
+service desktop-test
+program desktop-test
+stack 64
+until
+use windows
+grant windows manage
+grant windows shell
+grant windows prompt
+grant windows capture
+grant windows clipboard
+grant windows lock
+grant windows chooser
+grant windows layout
+grant windows shortcuts
+mount /data fs/volume create
+mount /mnt/console console
+mount /mnt/flaky flaky
+mount /mnt/devmgr devmgr
+launcher
+mount /bootfs bootfs
+mount /lib/fonts bootfs/lib/fonts

@@ -1,0 +1,7 @@
+# The everyday image's disk in memory (ramdisk(4)), which its /data is on. Its pages are taken as they are written.
+service ramdisk
+describe Memory disk: holds your files until the machine restarts
+program ramdisk
+arg 1G
+export
+restart on-failure

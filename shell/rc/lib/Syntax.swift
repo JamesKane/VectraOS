@@ -81,14 +81,19 @@ public indirect enum Command: Equatable, Sendable {
   case whileDo(condition: Command, body: Command)
   /// Each case's commands, and for each the gap before it (after the case
   /// line, for the first): whether a newline was in it.
-  case switchOn(Word, cases: [(patterns: [Word], body: [Command], newlines: [Bool])])
+  case switchOn(Word, cases: [Case])
   /// ~ subject patterns...
   case match(Word, [Word])
   /// fn name { body }, or fn name (deleting it).
   case function(String, body: Command?)
   case empty
 
-  public static func == (a: Command, b: Command) -> Bool { "\(a)" == "\(b)" }
+  /// A `case` of a switch.
+  public struct Case: Equatable, Sendable {
+    public var patterns: [Word]
+    public var body: [Command]
+    public var newlines: [Bool]
+  }
 }
 
 public struct RcSyntaxError: Error, Equatable, Sendable, CustomStringConvertible {
@@ -115,6 +120,29 @@ enum Token: Equatable {
   /// A here document's body, read after its line: `Lexer.bodies`' index.
   case hereBody(Int)
   case end
+
+  /// What an error calls it.
+  var name: String {
+    switch self {
+    case .word: return "word"
+    case .semicolon: return ";"
+    case .newline: return "newline"
+    case .ampersand: return "&"
+    case .pipe: return "|"
+    case .andAnd: return "&&"
+    case .orOr: return "||"
+    case .caret: return "^"
+    case .leftBrace: return "{"
+    case .rightBrace: return "}"
+    case .leftParen: return "("
+    case .rightParen: return ")"
+    case .equals: return "="
+    case .backquote: return "`"
+    case .redirect: return "redirection"
+    case .hereBody: return "here document"
+    case .end: return "end"
+    }
+  }
 }
 
 struct Lexer {
@@ -487,7 +515,7 @@ public struct Parser {
       // `a & b`: another command may follow a & on its line.
       if background { continue }
       guard peek == .semicolon || peek == .newline || peek == .ampersand || stops.contains(peek) else {
-        throw RcSyntaxError(message: "unexpected \(peek)")
+        throw RcSyntaxError(message: "unexpected \(peek.name)")
       }
     }
     return commands.count == 1 ? commands[0] : commands.isEmpty ? .empty : .sequence(commands, newlines: newlines)
@@ -720,7 +748,7 @@ public struct Parser {
       try expect(.rightParen, ")")
       skipNewlines()
       try expect(.leftBrace, "{ after switch")
-      var cases: [(patterns: [Word], body: [Command], newlines: [Bool])] = []
+      var cases: [Command.Case] = []
       while true {
         while peek == .newline || peek == .semicolon { at += 1 }
         if peek == .rightBrace { break }
@@ -746,9 +774,9 @@ public struct Parser {
           }
           body.append(c)
           guard peek == .semicolon || peek == .newline || peek == .rightBrace || keyword("case")
-          else { throw RcSyntaxError(message: "unexpected \(peek)") }
+          else { throw RcSyntaxError(message: "unexpected \(peek.name)") }
         }
-        cases.append((patterns, body, newlines))
+        cases.append(Command.Case(patterns: patterns, body: body, newlines: newlines))
       }
       at += 1
       return .switchOn(subject, cases: cases)

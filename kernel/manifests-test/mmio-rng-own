@@ -1,0 +1,2 @@
+# The device as one that runs a program of its own (drivers/test/mmio-rng, in the passedoverown image).
+own-mmu

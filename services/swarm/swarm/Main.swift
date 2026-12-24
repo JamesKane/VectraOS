@@ -15,7 +15,7 @@ import Sys
 
 /// A counter one thread adds to and another waits on.
 final class Ready: @unchecked Sendable {
-  let bell: Handle
+  let bell: Counter
   init() throws(Status) { bell = try Counter.create() }
 }
 
@@ -44,10 +44,9 @@ final class Ready: @unchecked Sendable {
       do throws(Status) {
         let ready = try Ready()
         _ = try Thread.spawn {
-          let failed = unlocks.listen(ready: { try? Counter.add(ready.bell, 1) })
-          print("swarm: can't answer unlocks: \(failed.reason)")
+          listenForGood(log: { print("swarm: unlocks: \($0)") }) { unlocks.listen(ready: { try? ready.bell.add(1) }) }
         }.release()
-        try? Counter.wait(ready.bell, until: 1)
+        try? ready.bell.wait(until: 1)
       } catch { print("swarm: can't answer unlocks") }
     } else {
       print("swarm: no mcr key from factotum: answering no unlocks")
@@ -56,7 +55,7 @@ final class Ready: @unchecked Sendable {
     do throws(Status) {
       guard let export = start.export() else { Process.fail("no export (its manifest's `export`)") }
       try tree.serve(export)
-    } catch { Process.fail("can't serve: \(error)") }
-    Process.fail("can't listen: \(swarm.listen().reason)")
+    } catch { Process.fail("can't serve: status \(error.rawValue)") }
+    listenForGood(log: { print("swarm: \($0)") }) { swarm.listen() }
   }
 }

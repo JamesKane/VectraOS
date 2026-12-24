@@ -145,6 +145,7 @@ public struct BlockInfo: Equatable, Sendable {
   public var id: Int { Int(raw >> 4 & 0xF) }
 
   public static let layer: UInt32 = 0x10
+  public static let writeback: UInt32 = 0x11
   public static let compositor: UInt32 = 0x02
   public static let outputUnit: UInt32 = 0x03
   public static let splitter: UInt32 = 0x20
@@ -153,6 +154,32 @@ public struct BlockInfo: Equatable, Sendable {
   public static let processor: UInt32 = 0x30
   public static let timing: UInt32 = 0x31
   public static let reserved: UInt32 = 0xFF
+
+  /// How many INPUT_ID registers a block has, which its type fixes (02 §2.2): not the count in its PIPELINE_INFO, which is of the
+  /// sources one may select. The engine refuses an access to one a block doesn't have, which ends the driver that made it.
+  public static func inputs(_ type: UInt32) -> Int {
+    switch type {
+    case compositor: 5
+    case merger, processor: 2
+    case writeback, scaler, splitter: 1
+    default: 0
+    }
+  }
+  /// Their registers' offsets in the block.
+  public static func inputRegisters(_ type: UInt32) -> [Int] { (0..<inputs(type)).map { D71.inputID($0) } }
+}
+
+/// A block that a mode set's path leaves out: a scaler, the splitter or the merger.
+public struct Bypassed: Equatable, Sendable {
+  public var offset: Int
+  public var type: UInt32
+  public init(offset: Int, type: UInt32) {
+    self.offset = offset
+    self.type = type
+  }
+
+  /// What turns it off: its control and each of its inputs 0.
+  public var off: [Int] { [offset + D71.control] + BlockInfo.inputRegisters(type).map { offset + $0 } }
 }
 
 /// Where the blocks a flip needs are, by pipeline.
@@ -166,8 +193,8 @@ public struct Layout: Equatable, Sendable {
   public var compositors: [Int?] = [nil, nil]
   public var processors: [Int?] = [nil, nil]
   /// Each pipeline's scalers, splitter and merger: off in a mode set's path.
-  public var scalers: [[Int]] = [[], []]
-  public var others: [[Int]] = [[], []]
+  public var scalers: [[Bypassed]] = [[], []]
+  public var others: [[Bypassed]] = [[], []]
 
   public struct Layer: Equatable, Sendable {
     public var pipeline: Int
@@ -205,9 +232,9 @@ public struct Layout: Equatable, Sendable {
         out.processors[info.id] = offset
       case BlockInfo.scaler where info.id < 4:
         // Two a pipeline: ids 0-1 pipeline 0's.
-        out.scalers[info.id / 2].append(offset)
+        out.scalers[info.id / 2].append(Bypassed(offset: offset, type: info.type))
       case BlockInfo.splitter where info.id < 2, BlockInfo.merger where info.id < 2:
-        out.others[info.id].append(offset)
+        out.others[info.id].append(Bypassed(offset: offset, type: info.type))
       default:
         break
       }
@@ -236,8 +263,15 @@ public struct Timing: Equatable, Sendable {
     vSync = sync >> 16 & 0xFF
   }
 
+  /// Whether these can be a mode's: every part of it is there, as in registers that were set and not reset since.
+  public var isMode: Bool { width > 0 && height > 0 && hFrontPorch > 0 && hSync > 0 && vFrontPorch > 0 && vSync > 0 }
+
   public var hTotal: UInt32 { width + hFrontPorch + hSync + hBackPorch }
   public var vTotal: UInt32 { height + vFrontPorch + vSync + vBackPorch }
+
+  /// The mode's edges, as an EDID's timing gives them: active, sync start, sync end, total.
+  public var h: (UInt32, UInt32, UInt32, UInt32) { (width, width + hFrontPorch, width + hFrontPorch + hSync, hTotal) }
+  public var v: (UInt32, UInt32, UInt32, UInt32) { (height, height + vFrontPorch, height + vFrontPorch + vSync, vTotal) }
 
   public var text: String {
     "\(width)x\(height), total \(hTotal)x\(vTotal) (h \(hFrontPorch)/\(hSync)/\(hBackPorch), "
@@ -266,6 +300,60 @@ public struct Timing: Equatable, Sendable {
   }
 }
 
+/// What the timing controller holds: its mode's registers, and its control.
+public struct HeldTiming: Equatable, Sendable {
+  public var activeSize: UInt32, hIntervals: UInt32, vIntervals: UInt32, sync: UInt32, control: UInt32
+  public init(activeSize: UInt32, hIntervals: UInt32, vIntervals: UInt32, sync: UInt32, control: UInt32) {
+    self.activeSize = activeSize
+    self.hIntervals = hIntervals
+    self.vIntervals = vIntervals
+    self.sync = sync
+    self.control = control
+  }
+
+  static var polarity: UInt32 { D71.hSyncPositive | D71.vSyncPositive }
+
+  /// Whether the syncs run in the polarity of `other`, a sync register.
+  public func samePolarity(_ other: UInt32) -> Bool { (sync ^ other) & Self.polarity == 0 }
+
+  /// Why the timing that runs isn't the one a mode asks for, or nil where it is and may be kept (08 §8.5): `mode` is the mode's
+  /// registers (`Timing.registers`), `clock` its pixel clock in kHz, and `rate` what the pixel clock runs at in Hz, nil where that
+  /// can't be read. The size, the porches and the syncs' widths decide, and the controller must run plain: enabled, video mode, one
+  /// pixel a clock. The syncs' polarity doesn't (`samePolarity`): the engine and the transmitter agree on the one that runs, and
+  /// keeping it changes neither. The clock may be half a percent off either way: VESA's usual
+  /// tolerance, not a figure of the spec, which only has the vendor compare the size and the porches.
+  public func differs(from mode: (activeSize: UInt32, hIntervals: UInt32, vIntervals: UInt32, sync: UInt32), clock: UInt32, rate: UInt32?)
+    -> String?
+  {
+    if control != D71.bsEnable | D71.bsVideoMode { return "the timing controller doesn't run, or not plainly" }
+    if activeSize != mode.activeSize { return "another size runs" }
+    if hIntervals != mode.hIntervals || vIntervals != mode.vIntervals { return "other porches run" }
+    if (sync ^ mode.sync) & ~Self.polarity != 0 { return "other syncs run" }
+    guard let rate else { return "the pixel clock can't be read" }
+    let wanted = UInt64(clock) * 1000, has = UInt64(rate)
+    let off = has > wanted ? has - wanted : wanted - has
+    return off * 200 > wanted ? "the pixel clock runs at \(rate / 1000) kHz, for \(clock)" : nil
+  }
+}
+
+/// A mode set's steps, in their order.
+public enum ModeStep: Sendable {
+  case stream, path, timing, clock, reset, build, start
+
+  /// What is said before it is done.
+  public var text: String {
+    switch self {
+    case .stream: "the stream is stopped"
+    case .path: "the layers, compositor, scalers, splitter and merger go off"
+    case .timing: "the image processor and the timing go off"
+    case .clock: "the pixel clock is set"
+    case .reset: "ip_reset is pulsed"
+    case .build: "the path is built"
+    case .start: "the stream is started"
+    }
+  }
+}
+
 /// An `HV_SIZE`: width in 12:0, height in 28:16.
 public func hvSize(_ width: UInt32, _ height: UInt32) -> UInt32 { width & 0x1FFF | (height & 0x1FFF) << 16 }
 
@@ -278,4 +366,47 @@ public func isIpReset(index: UInt32) -> Bool { (19...23).contains(index) }
 public func refresh(frames: Int, nanoseconds: Int64) -> UInt32 {
   guard frames > 0, nanoseconds > 0 else { return 0 }
   return UInt32(clamping: (Int64(frames) * 1_000_000_000_000 + nanoseconds / 2) / nanoseconds)
+}
+
+/// Why no register of the engine may be read, by what `/dev/acpi/power` says (devmgr(8)), or nil where it is on: a read
+/// of an engine without power stops the machine, so anything but a plain `on` leaves it alone.
+public func leftAlone(power text: String) -> String? {
+  var word: [UInt8] = []
+  for b in text.utf8 where b != 0x0A { word.append(b) }
+  if word == Array("on".utf8) { return nil }
+  return word == Array("off".utf8)
+    ? "off: its power resource is off, so firmware didn't light it; no register is read"
+    : "power unknown: nothing says that its power resources are on; no register is read"
+}
+
+/// What a probe found of an engine: one without power; one with no mode set, which reads no memory; one of which it
+/// can't be told whether it is scanning out; or the one that is.
+public enum Found: Sendable { case dark, idle, unknown, live }
+
+/// Whether linlon may answer its clients, after which devmgr lets the memory of the linlon before it go (devmgr(8)).
+/// Where there was one, its last image may be what the engine reads: `replace` puts another in its place, and says
+/// whether the engine has latched it. Without that, or where nobody can say what the engine reads, that memory is kept.
+public func mayAnswer(startedAgain: Bool, _ found: Found, replace: () -> Bool) -> Bool {
+  guard startedAgain else { return true }
+  switch found {
+  case .dark, .idle: return true
+  case .unknown: return false
+  case .live: return replace()
+  }
+}
+
+/// Whether the configuration just made valid has latched, by the engine's own word: `cval` in its raw status, looked at after each
+/// interrupt and once more at the deadline. `wait` is until an interrupt, and says whether one came; `clear` is given what was
+/// read, and whether an interrupt is to be acknowledged. `interrupt` is whether the latch's came.
+public func confirmLatch(_ cval: UInt32, wait: () -> Bool, raw: () -> UInt32, clear: (UInt32, Bool) -> Void, expired: () -> Bool)
+  -> (latched: Bool, interrupt: Bool)
+{
+  while true {
+    let fired = wait()
+    let status = raw()
+    clear(status, fired)
+    if status & cval != 0 { return (true, fired) }
+    // At the deadline, however often other units' interrupts fire.
+    if !fired || expired() { return (false, false) }
+  }
 }

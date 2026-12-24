@@ -1,98 +1,25 @@
 page sys-system 2
-summary Sys system information: memory and CPU counts, power, the debuglog, random bytes
-names sys-system KMemStats KMemStats.total KMemStats.free KMemStats.wired KMemStats.heap
-names KMemStats.heapFree KMemStats.vmo KMemStats.mmu KMemStats.ipc
-names KMemStats.other KMemStats.init KMemStats.used KMemStats.read KMemStats.physical
-names CPUStats CPUStats.cpu CPUStats.online CPUStats.idleTime
-names CPUStats.contextSwitches CPUStats.interrupts CPUStats.timerInterrupts
-names CPUStats.timers CPUStats.syscalls CPUStats.rescheduleIPIs
-names CPUStats.genericIPIs CPUStats.systemBase CPUStats.read CPUStats.wakeups
-names CPUScale CPUScale.systemBase CPUScale.one CPUScale.set
-names Power Power.reboot Power.poweroff Power.warmboot Power.systemBase Power.clearCrashLog
-names Power.panicOnPurpose Power.quiesceSet Power.QuiesceStep Power.QuiesceStep.Kind Power.QuiesceStep.kind
-names Power.QuiesceStep.width Power.QuiesceStep.address Power.QuiesceStep.mask Power.QuiesceStep.value
-names Power.QuiesceStep.timeoutMicros Power.QuiesceStep.init BootCrashLog BootCrashLog.read Debuglog Debuglog.dropped Debuglog.waitForConsole
-names CPRNG CPRNG.draw
-src system/sys/api/Objects.swift system/sys/backend/native/Kernel.swift
-keys memory stats cpu reboot poweroff power debuglog random entropy cprng wakeups
+summary Sys system information: the cores' load, the frames free and random bytes
+names sys-system Load Load.cores Load.busyNanoseconds Load.turn Load.busyTotal Load.share Load.frames Sys.random CPRNG CPRNG.draw
+src system/sys/api/Load.swift system/sys/api/Objects.swift
+keys load cpu core busy idle memory frames free support page random entropy
 lang swift
 
 # SYNOPSIS
 
 ```swift
-struct KMemStats: Equatable, Sendable {
-  var total: UInt64
-  var free: UInt64
-  var wired: UInt64
-  var heap: UInt64
-  var heapFree: UInt64
-  var vmo: UInt64
-  var mmu: UInt64
-  var ipc: UInt64
-  var other: UInt64
-  init(total: UInt64, free: UInt64, wired: UInt64, heap: UInt64,
-       heapFree: UInt64, vmo: UInt64, mmu: UInt64, ipc: UInt64,
-       other: UInt64)
-  var used: UInt64 { get }
-  static func read(_ resource: borrowing Handle) throws(Status) -> KMemStats
-  static var physical: UInt64 { get }
+import Sys
+
+enum Load {
+  static var cores: Int { get }
+  static func busyNanoseconds(core: Int) -> UInt64
+  static func turn(core: Int) -> (number: UInt64, since: UInt64, running: Bool)
+  static func busyTotal() -> UInt64
+  static func share(busy: UInt64, over elapsed: Int64, cores: Int) -> Int
+  static var frames: (total: UInt64, free: UInt64) { get }
 }
 
-struct CPUStats: Equatable, Sendable {
-  var cpu: UInt32
-  var online: Bool
-  var idleTime: Int64
-  var contextSwitches: UInt64
-  var interrupts: UInt64
-  var timerInterrupts: UInt64
-  var timers: UInt64
-  var syscalls: UInt64
-  var rescheduleIPIs: UInt64
-  var genericIPIs: UInt64
-  static var systemBase: UInt64 { get }
-  static func read(_ resource: borrowing Handle, max: Int = 64)
-    throws(Status) -> [CPUStats]
-  var wakeups: UInt64 { get }
-}
-
-enum CPUScale {
-  static var systemBase: UInt64 { get }
-  static var one: UInt32 { get }
-  static func set(_ resource: borrowing Handle, _ scale: UInt32)
-    throws(Status)
-}
-
-enum Power {
-  static func reboot(_ resource: borrowing Handle) throws(Status)
-  static func poweroff(_ resource: borrowing Handle,
-                       sleepTypes: (UInt8, UInt8)?) throws(Status)
-  static func warmboot(_ resource: borrowing Handle, kernel: borrowing Handle,
-                       bootfs: borrowing Handle,
-                       cmdline: borrowing Handle) throws(Status)
-  static func warmboot(_ resource: borrowing Handle, kernel: borrowing Handle,
-                       bootfs: borrowing Handle) throws(Status)
-  static func quiesceSet(_ resource: borrowing Handle, key: UInt32,
-                         mmio: borrowing Handle,
-                         steps: [QuiesceStep]) throws(Status)
-  struct QuiesceStep: Equatable, Sendable {
-    enum Kind: UInt8, Sendable { case write = 1, update = 2, poll = 3 }
-    var kind: Kind
-    var width: UInt8
-    var address: UInt64
-    var mask: UInt64
-    var value: UInt64
-    var timeoutMicros: UInt32
-    init(_ kind: Kind, width: UInt8, address: UInt64, mask: UInt64 = 0,
-         value: UInt64, timeoutMicros: UInt32 = 0)
-  }
-  static var systemBase: UInt64 { get }
-}
-
-enum Debuglog {
-  static func dropped() -> UInt64?
-  @discardableResult
-  static func waitForConsole(deadline: Int64) -> Bool
-}
+func random() throws(Status) -> [UInt8]
 
 enum CPRNG {
   static func draw(count: Int) throws(Status) -> [UInt8]
@@ -101,52 +28,18 @@ enum CPRNG {
 
 # DESCRIPTION
 
-## Memory
+`Load` reads the load words the kernel keeps on the support page, with no call (ath-intro(2)).
+`cores` is how many cores it reports, at most 16.
+`busyNanoseconds` is how long one core has run threads, as of now: the kernel's count at its last change, and the time since if it was running a thread then.
+`turn` is what the core was at when that last changed: whether it runs a thread, since when, and a number that is another each time it takes up a thread or goes idle, so the same number twice means that nothing else ran there between.
+A core's words are read atomically and read again while the kernel is writing them.
+`busyTotal` is the sum over every core.
+The load over an interval is the difference of two readings over the time between them; `share` turns that into percent, 0 to 100, of `cores` cores.
+`frames` is the frames of memory in all and free, as the kernel last counted them, about every quarter second.
 
-`KMemStats.read` returns a snapshot of the kernel's memory, in bytes, from `object_get_info(2)` on the resource passed.
-That is the system resource that grants information (see `CPUStats.systemBase`).
-`total` and `free` are the RAM the kernel manages and what is free of it; `wired`, `vmo`, `mmu`, `ipc` and `other` are bytes in use by kind, and `heap` and `heapFree` are the kernel heap's total and free bytes.
-`used` is `total - free`, or 0 if `free` is larger.
-`KMemStats.physical` is `total` without a resource or a scan, from the vDSO's topology page, for sizing a cache as a share of the RAM; it is 0 where the page doesn't say.
-
-## CPUs
-
-`CPUStats.read` returns one record for each CPU, up to `max`, from the same resource.
-`systemBase` is the base of the system resource that grants reading them.
-A record holds the CPU's number, whether it is online, the nanoseconds it has been idle, and counts since boot: context switches, device and other interrupts, timer interrupts, timer callbacks run, system calls, and reschedule and generic inter-processor interrupts.
-`wakeups` is the sum of the four interrupt counts, which on an idle machine are the times the CPU woke.
-
-## Power
-
-`Power.reboot` restarts the machine, given the power system resource.
-`Power.poweroff` turns it off: on amd64 with ACPI's `\_S5` sleep types, `sleepTypes`, which an AML interpreter evaluates (devmgr(8)), failing with `notSupported` without them; on arm64 and rv64 through the firmware, needing none.
-`Power.warmboot` hands the machine to another kernel without the firmware: the kernel ELF in `kernel` and the bootfs in `bootfs`, each as long as its content size (`VMO.setContentSize`, sys-vmo(2)), with the command line in `cmdline`, or this boot's without one.
-The kernel checks and copies both, loads the new kernel at a new random base, builds the boot page tables and handoff the loader would, and only then stops: the other CPUs, the IOMMUs, interrupts. The new kernel then boots as from the loader.
-A bad ELF, or too little memory for the copies, is refused with nothing stopped; a device still doing DMA must be stopped first (devmgr(8) clears bus mastering).
-It runs on amd64 and arm64; on rv64 it is `notSupported`.
-None of these returns if it succeeds.
-All are `system_powerctl(2)`.
-`Power.clearCrashLog` forgets the last kernel panic's record once it is published, and `Power.panicOnPurpose` panics the kernel (notSupported unless the kernel runs with `croi.debug_syscalls=on`); these two return.
-A release build (vx-build(1)) refuses the panic however it is booted.
-`Power.quiesceSet` makes `key`'s panic quiesce set `steps`, or removes it with none: the register writes and polls that the kernel's panic replays before a warm boot (crashlog(6)), each address inside the resource `mmio`, which the kernel checks (`system_powerctl(2)`, `QUIESCE_SET`, which says the limits).
-A `write` stores `value`; an `update` stores `(old & ~mask) | (value & mask)`; a `poll` reads until `(read & mask) == value`, at most `timeoutMicros`.
-`Power.systemBase` is the system resource's base for the power resource, to make one from the system resource (sys-resource(2)).
-
-`BootCrashLog.read` takes the boot data (a manifest's `bootdata`) and returns the record of the last kernel panic that the kernel found in the crash log region at boot, whole, or nil (crashlog(6)).
-
-## Debuglog
-
-The debuglog is the kernel's log, a ring that every process's standard output writes to.
-`dropped` is how many records the console has dropped since the boot, overwritten before it printed them, or nil if there is no console to ask.
-`waitForConsole` waits until the console has printed every record written up to the time of the call, or until the monotonic `deadline` (see sys-clock(2)).
-It returns true once caught up, and false if the deadline came first, or if there is no console to ask.
-It polls every 10 ms.
-
-## Random bytes
-
-`CPRNG.draw` returns `count` bytes from the kernel's cryptographic random number generator, for keys, nonces and the like.
-It draws in pieces of at most 256 bytes, the limit of `cprng_draw(2)`, and throws the first failure.
+`random` is 32 bytes from the kernel's generator (ath-random(2)), for keys and seeds.
+`CPRNG.draw` is `count` bytes of them, drawn 32 a call: keys, nonces, the GUIDs disk(1) and install(8) make.
 
 # SEE ALSO
 
-sys-resource(2), sys-clock(2), object_get_info(2), system_powerctl(2), cprng_draw(2)
+ath-intro(2), ath-random(2), sys-clock(2)

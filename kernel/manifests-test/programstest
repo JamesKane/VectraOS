@@ -1,0 +1,7 @@
+# What the launcher knows of the programs a service starts (user/test/swift/ProgramsSuite.swift).
+service programstest
+program programstest
+programs
+launcher
+until
+mount /proc proc

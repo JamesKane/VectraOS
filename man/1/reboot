@@ -1,0 +1,21 @@
+page reboot 1
+summary restart the machine
+names reboot
+src shell/scripts/reboot
+keys reset restart power launcher
+
+# SYNOPSIS
+
+```usage
+reboot
+```
+
+# DESCRIPTION
+
+`reboot` asks the launcher (launcher(4)) to end every service and ask firmware to reset the machine.
+It needs the launcher's tree mounted and does not return when it works.
+
+# BUGS
+
+Services are ended, not asked to finish; a volume's last writes may be lost.
+On the Orange Pi 6 Plus a reboot now and then never reaches the firmware, and only a power cycle brings the board back; FreeBSD's fails there the same way.

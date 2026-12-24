@@ -262,7 +262,7 @@ public struct AboutSection: Equatable, Sendable {
   public var rows: [AboutRow]
 }
 
-@MainActor public final class About: App {
+public final class About: App {
   public private(set) var reading: AboutReading?
 
   public init() {}
@@ -352,7 +352,7 @@ public struct AboutSection: Equatable, Sendable {
 struct AboutColumns: View {
   let sections: [AboutSection]
 
-  @MainActor func build(_ c: inout BuildContext, id: String) {
+  func build(_ c: inout BuildContext, id: String) {
     let cq = Theme.cqw
     c.ui.open(id, class: "default", width: .percent(1), height: .percent(1), axis: .horizontal)
     for column in 0..<2 {
@@ -369,7 +369,7 @@ struct AboutColumns: View {
 struct AboutSectionView: View {
   let section: AboutSection
 
-  @MainActor func build(_ c: inout BuildContext, id: String) {
+  func build(_ c: inout BuildContext, id: String) {
     c.ui.open(id, class: "default", width: .percent(1), height: .children(), axis: .vertical)
     c.ui.label("title", section.title, class: "heading")
     for (i, row) in section.rows.enumerated() {

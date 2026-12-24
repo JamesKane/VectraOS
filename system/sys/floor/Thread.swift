@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // Each thread's block and its ELF TLS, found through the thread pointer
-// (croi 869cb83's user TLS: FS's base on amd64, set through
-// object_set_property; TPIDR_EL0 on arm64 and tp on rv64, set directly).
+// (FS's base on amd64, TPIDR_EL0 on arm64). The kernel loads it with
+// thread_create's last argument each time the thread runs, so a thread's
+// creator chooses it and nothing sets it later.
 // Tier 0 has no thread-local variables, only the block's slots; C, Zig
 // and Odin code has `_Thread_local` (M5k), whose initial image is the
 // program's PT_TLS segment, copied into each thread's area here.
@@ -23,25 +24,22 @@
 //   0   self (amd64 reads %fs:0)
 //   8   the thread's trace ring (system/trace), 0 until it claims one
 //   16  Sys.ThreadSlot's word (libc's pthread record)
-//   24  a floor thread's own handle (FloorThreads, for its exit)
-//   32  the thread's port (Waits.swift), 0 until its first wait
+//   24  1 while the thread is in the note handler (runtime.c)
 //   40  the stack a floor thread unmaps as it exits (FloorThreads), or 0
-//   48  reserved, to 64
+//   48  the word that is 1 once a floor thread runs no more (FloorThreads)
+//   56  reserved, to 64
 //
-// The main thread's block is static until the heap is up, then moves to
-// an area with its TLS (if the program has any); another thread's area
-// sits at the top of its stack (system/sys/backend/native), prepared by
-// its creator and installed first thing as it starts.
+// The first thread's area is at the top of its stack, below the record of
+// its libraries if it has one: the loader (user/lib/loader) leaves room
+// there and gives the thread its pointer, and the floor's start lays it
+// out. Another thread's is at the top of its stack, laid out by its
+// creator.
 
-import CroiSyscall
 import TDNative
 
 public enum ThreadBlock {
   public static let size = 64
   static let traceRing = 8
-  static let portSlot = 32
-
-  nonisolated(unsafe) static var main = InlineArray<8, UInt64>(repeating: 0)
 
   /// The program's TLS segment (PT_TLS): where its initial image is, how
   /// much of it is in the file, its size and alignment; size 0 if none.
@@ -59,8 +57,7 @@ public enum ThreadBlock {
   /// first segment: `__ehdr_start`). Its image's address is p_vaddr plus
   /// the load bias, which the segment mapping the header (file offset 0)
   /// gives: 0 for a fixed-address program, the random base for a static
-  /// PIE (V2: the floor took p_vaddr alone, so a PIE's first initialized
-  /// `_Thread_local` faulted every thread start).
+  /// PIE.
   static func findTLS() {
     guard let header = unsafe td_image_header() else { return }
     let phoff = unsafe Int(header.load(fromByteOffset: 32, as: UInt64.self))
@@ -146,18 +143,27 @@ public enum ThreadBlock {
   /// Lays out a thread's block and TLS in `area` (`areaSize` bytes, any
   /// alignment): each TLS block from its image, the block zero. Returns
   /// the block.
-  public static func prepare(_ area: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
+  static func prepare(_ area: UInt) -> UnsafeMutableRawPointer { unsafe layOut(pointer(in: area)) }
+
+  /// The thread pointer of an area at `start`.
+  static func pointer(in start: UInt) -> UInt {
     let l = layout
-    let start = UInt(bitPattern: area)
     let a = UInt(l.align)
     func up(_ v: UInt, _ to: UInt) -> UInt { (v + to - 1) & ~(to - 1) }
     #if arch(x86_64)
-      let tp = up(start + UInt(l.below), a)
+      return up(start + UInt(l.below), a)
     #else
-      let tp = up(start + UInt(size), a)
+      return up(start + UInt(size), a)
     #endif
+  }
+
+  /// The block and the TLS around the thread pointer `tp`: the block zero
+  /// but for its own address, each TLS block from its image. Returns the
+  /// block.
+  static func layOut(_ tp: UInt) -> UnsafeMutableRawPointer {
     let block = unsafe UnsafeMutableRawPointer(bitPattern: blockAddress(tp))!
     unsafe block.initializeMemory(as: UInt8.self, repeating: 0, count: size)
+    unsafe block.storeBytes(of: UInt64(UInt(bitPattern: block)), as: UInt64.self)
     forEachBlock { image, fileSize, size, offset in
       let to = unsafe UnsafeMutableRawPointer(bitPattern: UInt(bitPattern: Int(bitPattern: tp) + offset))!
       unsafe to.copyMemory(from: UnsafeRawPointer(bitPattern: image)!, byteCount: fileSize)
@@ -175,10 +181,6 @@ public enum ThreadBlock {
     #endif
   }
 
-  /// Whether the calling thread has a block: one started outside the floor (a
-  /// raw thread_create) has no thread pointer, and `current` is then nonsense.
-  static var exists: Bool { threadPointer != 0 }
-
   /// The block of the thread whose thread pointer is `tp`, and back.
   @inline(__always) static func blockAddress(_ tp: UInt) -> UInt {
     #if arch(x86_64)
@@ -188,48 +190,16 @@ public enum ThreadBlock {
     #endif
   }
 
-  /// Makes `block` (`size` bytes, zeroed or prepared, living as long as the
-  /// thread) the calling thread's; `thread` is its own handle (amd64 needs
-  /// it).
-  public static func install(_ block: UnsafeMutableRawPointer, thread: UInt32) {
-    unsafe block.storeBytes(of: UInt64(UInt(bitPattern: block)), as: UInt64.self)
-    #if arch(x86_64)
-      var value = UInt64(UInt(bitPattern: block))
-      _ = withUnsafeMutablePointer(to: &value) { p in
-        croi_syscall(CROI_SYS_OBJECT_SET_PROPERTY, UInt64(thread), UInt64(CROI_PROP_REGISTER_FS),
-                     UInt64(UInt(bitPattern: p)), 8, 0)
-      }
-    #else
-      unsafe td_set_thread_pointer(block + size)
-    #endif
-  }
-
-  /// The main thread's, from td_start: the static block, with no TLS yet.
-  static func installMain(thread: UInt32) {
-    withUnsafeMutablePointer(to: &main) { p in unsafe install(UnsafeMutableRawPointer(p), thread: thread) }
-  }
-
-  /// Once the heap is up: the main thread's TLS, if the program has any,
-  /// in an area of its own, keeping what its static block held.
-  static func installMainTLS(thread: UInt32) {
+  /// The first thread's block and TLS, from td_start: where its thread
+  /// pointer, which the loader gave it, says.
+  static func layOutMain() {
     findTLS()
-    var any = tls.size > 0
-    for i in 0..<objectCount where object(i).tls_size > 0 { any = true }
-    guard any, let area = unsafe malloc(areaSize) else { return }
-    let block = unsafe prepare(area)
-    unsafe block.copyMemory(from: current, byteCount: size)
-    unsafe install(block, thread: thread)
+    _ = unsafe layOut(threadPointer)
   }
 
   /// The calling thread's block.
   @inline(__always)
-  public static var current: UnsafeMutableRawPointer { unsafe td_thread_block()! }
-
-  /// The calling thread's port (td_thread_port), 0 until made.
-  static var port: UInt32 {
-    get { unsafe UInt32(truncatingIfNeeded: current.load(fromByteOffset: portSlot, as: UInt64.self)) }
-    set { unsafe current.storeBytes(of: UInt64(newValue), toByteOffset: portSlot, as: UInt64.self) }
-  }
+  public static var current: UnsafeMutableRawPointer { unsafe UnsafeMutableRawPointer(bitPattern: td_thread_block())! }
 }
 
 /// The trace writer's per-thread ring (system/trace's td_trace_cpu.h).

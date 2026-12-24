@@ -2,7 +2,8 @@
 
 // The pages a USB host controller shares with its driver (xhci's rings
 // and contexts, ehci's schedules and transfer descriptors): 4 KiB each,
-// through its BTI, given back when a device leaves and handed to the
+// through its Stream, taken sixteen at a time (each allocation is a mapping,
+// of which a program has a few hundred), given back when a device leaves and handed to the
 // next.
 
 import DriverHost
@@ -36,20 +37,31 @@ struct Page {
 /// Pages handed out and taken back, so a device that leaves gives its
 /// pages to the next.
 final class Pages {
+  static let run = 16
   let memory: DMAMemory
   var free: [Page] = []
   private(set) var count = 0
 
   init(_ memory: DMAMemory) { self.memory = memory }
 
+  /// Where the pages end that it has: above every address the controller is given now.
+  func reach() throws(Status) -> UInt64 {
+    try fill()
+    return free.reduce(0) { max($0, $1.bus + 4096) }
+  }
+
   func take() throws(Status) -> Page {
-    if let p = free.popLast() {
-      p.zero()
-      return p
-    }
-    let a = try unsafe memory.allocate(bytes: 4096)
+    try fill()
     count += 1
-    return unsafe Page(address: UInt(bitPattern: a.pointer), bus: a.bus)
+    let p = free.removeLast()
+    p.zero()
+    return p
+  }
+
+  private func fill() throws(Status) {
+    guard free.isEmpty else { return }
+    let a = try unsafe memory.allocate(bytes: Self.run * 4096)
+    for i in (0..<Self.run).reversed() { unsafe free.append(Page(address: UInt(bitPattern: a.pointer) + UInt(i * 4096), bus: a.bus + UInt64(i * 4096))) }
   }
 
   func give(_ p: Page) { free.append(p) }

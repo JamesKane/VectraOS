@@ -11,7 +11,7 @@
 // (setup_job_buffers, setup_reuse_buffer, setup_sg_common_buffer), job_base.cpp (setup_rodata, setup_remap) and
 // zhouyi_v3/job_v3.cpp (setup_tcb_chain, setup_task_tcb, config_tcb_smmu) at commit 2868d53 (4.3.0). The code is our
 // own, written from those files' structures; it copies none of it. Where we differ: one memory region holds
-// everything but the weights, all of it below 2 GiB with ASID 0 and ASID 1 at base 0 (zhouyi-npu 02 section 2.8), no
+// everything but the weights, all of it within 2 GiB of the base ASID 0 and ASID 1 have (zhouyi-npu 02 section 2.8), no
 // global memory (the Sky1 has none, 03 section 3.6), and the hold TCB is the driver's (zhouyi-npu 02 section 2.5.2).
 
 public enum ZhouyiPage {
@@ -146,13 +146,22 @@ public struct ZhouyiPlaced: Sendable {
 }
 
 public enum ZhouyiLoader {
-  /// The base of the ASIDs 0 and 1 (zhouyi(3)): 0, and every address is its own offset.
-  public static let asidBase: UInt64 = 0
+  /// The base the driver gives the ASIDs 0 and 1 (zhouyi(3)): the CIX Sky1's RAM starts there, and the unit's offsets from it reach 2 GiB on.
+  public static let ramBase: UInt64 = 0x8000_0000
+  /// How far from its base the driver places anything.
+  public static let reach: UInt64 = 1 << 31
+
+  /// Whether `size` bytes at device address `address` are a place for the unit's memory: on a page, inside the reach, and not at its base, whose
+  /// offset, 0, means none.
+  public static func holds(_ address: UInt64, _ size: UInt64) -> Bool {
+    address > ramBase && address & 0xFFF == 0 && address - ramBase <= reach && size <= reach - (address - ramBase)
+  }
 
   /// `graph`'s text, rodata and descriptor with every address written (`setup_rodata`, `setup_remap`), and the TCB
   /// chain, for a work region at device address `work` and a weight region at `weights`. `file` is the graph's file.
   public static func place(
-    _ graph: ZhouyiGraph, file: ZhouyiBytes, layout: ZhouyiLayout, work: UInt64, weights: UInt64, gridID: UInt16 = 1
+    _ graph: ZhouyiGraph, file: ZhouyiBytes, layout: ZhouyiLayout, work: UInt64, weights: UInt64, gridID: UInt16 = 1,
+    asidBase: UInt64 = 0
   ) throws(ZhouyiGraphError) -> ZhouyiPlaced {
     guard let textBytes = file.bytes(graph.text.offset, graph.text.size), var rodata = file.bytes(graph.rodata.offset, graph.rodata.size),
       var descriptor = file.bytes(graph.descriptor.offset, graph.descriptor.size)
@@ -371,7 +380,7 @@ extension ZhouyiLoader {
   /// `addressWords` takes the address plus its distance into the tensor, under its mask, the bits outside the mask
   /// as they were placed.
   public static func patches(
-    _ graph: ZhouyiGraph, layout: ZhouyiLayout, placed: ZhouyiPlaced, tensor: ZhouyiTensor, address: UInt64
+    _ graph: ZhouyiGraph, layout: ZhouyiLayout, placed: ZhouyiPlaced, tensor: ZhouyiTensor, address: UInt64, asidBase: UInt64 = 0
   ) -> [ZhouyiWordPatch] {
     var out: [ZhouyiWordPatch] = []
     for p in addressWords(graph, tensor) {

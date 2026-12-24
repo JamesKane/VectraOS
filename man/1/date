@@ -1,0 +1,35 @@
+page date 1
+summary print the date and time, UTC
+src shell/commands/lib/Commands.swift
+keys date time clock utc seconds epoch
+
+# SYNOPSIS
+
+```usage
+date [-n]
+```
+
+# DESCRIPTION
+
+`date` prints the time as `2026-12-19 14:03:09 UTC`: the machine's clock, which firmware's clock gave at boot or the time service has set since, and the counter's time since then (time(4)).
+With `-n` it prints the seconds since 1970-01-01 UTC instead.
+A machine whose clock nothing gave or set counts from 1970 as its boot, and says so by the year.
+
+# EXAMPLES
+
+```rc
+% date
+2026-12-19 14:09:49 UTC
+% date -n
+1797689389
+```
+
+# SEE ALSO
+
+time(4), sleep(1)
+
+# BUGS
+
+It doesn't set the clock: the time service's `ctl` does (time(4)).
+Between settings the clock runs on the counter, and drifts as the counter does.
+There are no time zones, and no format words.

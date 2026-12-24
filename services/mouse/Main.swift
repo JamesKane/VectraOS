@@ -7,8 +7,10 @@
 //             changes (a read waits, D84); each channel reads its own
 //   mousein   records from drivers, `m dx dy b`, `A x y b`, `a x y b`;
 //             a read gives the state without waiting
-//   mousectl  `buttonmap`, `swap`, `scrollswap`, `accelerated`, `linear`, `reset`
-// The screen the pointer stays inside is the boot framebuffer's.
+//   mousectl  `buttonmap`, `swap`, `scrollswap`, `accelerated`, `linear`, `reset`,
+//             `screen`
+// The screen the pointer stays inside is what the window system last wrote to
+// mousectl, `screen WIDTH HEIGHT`; 1024 by 768 until then.
 // Everything runs on its dispatcher's thread, the Mouse's state with it.
 
 import IPC
@@ -22,12 +24,7 @@ func msec() -> UInt32 { UInt32(truncatingIfNeeded: Clock.monotonic() / 1_000_000
 @main struct MouseService {
   static func main() {
     let start = Startup.current
-    // The screen: the boot framebuffer's size (1024x768 if there's none).
-    var width = 1024, height = 768
-    if let bootData = start.take(HandleType.info(HandleType.vmoBootData)), let fb = BootFramebuffer(bootData: bootData) {
-      (width, height) = (fb.width, fb.height)
-    }
-    let mouse = Mouse(width: Int32(width), height: Int32(height))
+    let mouse = Mouse(width: 1024, height: 768)  // until `screen` says
     let dispatcher: IPCDispatcher
     do throws(Status) { dispatcher = try IPCDispatcher() } catch { Process.fail("can't make a dispatcher") }
     let tree = NodeTree(dispatcher: dispatcher)

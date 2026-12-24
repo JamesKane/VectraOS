@@ -28,6 +28,7 @@ public struct ImageUsage: Sendable, Equatable {
   public static let depthStencilTarget = ImageUsage(rawValue: 64)
 
   public func contains(_ other: ImageUsage) -> Bool { rawValue & other.rawValue == other.rawValue }
+  public func intersects(_ other: ImageUsage) -> Bool { rawValue & other.rawValue != 0 }
   public static func | (a: ImageUsage, b: ImageUsage) -> ImageUsage { ImageUsage(rawValue: a.rawValue | b.rawValue) }
 }
 

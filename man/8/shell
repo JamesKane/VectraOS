@@ -60,6 +60,7 @@ rc(1), kbdfs(4), console(4), fs(4), proc(4), manifest(6), launcher(8)
 
 # BUGS
 
+Athanor has no `shell` service, no console keyboard and no kbdfs: its shells are rc in a terminal(1) window and rc in a cpu session (cpu(8)).
 The log and the shell share the screen: a log record is drawn where the cursor is, in the middle of a line being typed.
 Lines typed while a program has the terminal are that program's, whether it reads them or not.
 There is no scrollback.

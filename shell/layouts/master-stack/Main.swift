@@ -46,16 +46,23 @@ struct LayoutSession: RadharcIPC.LayoutHandler {
     guard let ch = try? ns.connect("/svc/windows/layout") else {
       Process.fail("no /svc/windows/layout (its manifest's `grant windows layout`)")
     }
-    guard let pair = try? Channel.create() else { Process.fail("no channel") }
-    var provider = RadharcIPC.LayoutProviderClient(channel: ch)
-    do throws(IPCError<Never>) { try provider.register(layout: pair.a) } catch { Process.fail("Radharc refused it") }
-    print("master-stack: registered")
-    var server = RadharcIPC.LayoutServer(channel: pair.b, impl: LayoutSession())
-    try? server.serve()
-    if retired {
-      print("master-stack: retired")
-      Process.exit(code: 0)
+    // The layout's channel is a capability to an endpoint of this program's; Radharc's end of it closing ends the program.
+    guard let endpoint = try? Endpoint.create() else { Process.fail("no endpoint") }
+    let service = IPCService(endpoint: endpoint)
+    guard let layout = try? service.mint(node: 1) else { Process.fail("no channel") }
+    ipcOnGone = { _, _ in
+      guard ipcLiveSessions == 0 else { return }
+      if retired {
+        print("master-stack: retired")
+        Process.exit(code: 0)
+      }
+      Process.fail("Radharc closed its channel")
     }
-    Process.fail("Radharc closed its channel")
+    var provider = RadharcIPC.LayoutProviderClient(channel: ch)
+    do throws(IPCError<Never>) { try provider.register(layout: layout) } catch { Process.fail("Radharc refused it") }
+    print("master-stack: registered")
+    var server = RadharcIPC.LayoutServer(impl: LayoutSession())
+    try? service.serve(&server)
+    Process.fail("its endpoint ended")
   }
 }

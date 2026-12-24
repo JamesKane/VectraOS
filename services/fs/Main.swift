@@ -2,13 +2,14 @@
 
 // bin/fs [--format LABEL] [--encrypt] [--check] [--daily HH:MM] [--bound STATUS]
 // PARTITION ... (fs(4)): a Taisce volume on a disk's partition in its
-// namespace, the first of those named to be there (`/dev/sdZ0/data`,
+// namespace, the first of those named that holds one (`/dev/sdZ0/data`,
 // ramdisk(4)'s), or with --bound, the first named once devmgr's STATUS
 // says it has bound its devices, so a disk bound later still wins; served
 // at `volume` in its tree, beside its snapshots at `snap`, `send` and
-// `receive` (S2, D153), `ctl` and `status`. With --format, a partition that
-// holds no volume gets one labelled LABEL, its UUID from the kernel's
-// CPRNG; with --encrypt, an encrypted one (D153 §3), made when the first
+// `receive` (S2, D153), `ctl` and `status`. With --format, if none
+// does, the first with nothing on it gets one labelled LABEL, its UUID from
+// the kernel's CPRNG (Choice.swift: a partition on a read-only disk, or one that
+// holds something else, is passed over, and never written); with --encrypt, an encrypted one (D153 §3), made when the first
 // `unlock` on `ctl` gives its passphrase, and a plain volume is refused. A
 // volume that can't be mounted is said why in `status`, and fs stays up. An
 // encrypted volume is
@@ -28,6 +29,7 @@ import Fs
 import FsServer
 import IPC
 import Node
+import Sd
 import Sys
 import Taisce
 
@@ -69,6 +71,35 @@ func untilNext(_ at: Int64) -> Int64 {
   return wait == 0 ? day : wait
 }
 
+/// The disk a partition's file is on: `/dev/sdF0` of `/dev/sdF0/taisce`.
+func unit(_ path: String) -> String {
+  path.utf8.lastIndex(of: 0x2F).map { String(decoding: path.utf8[..<$0], as: UTF8.self) } ?? "."
+}
+
+/// Stays up with no volume to serve, as for one that won't mount: `status` says `why`, `ctl` takes a `sync` alone, and calls in `volume`, where `/data`
+/// is mounted, fail (Unmounted.swift).
+func serveNone(_ start: Startup, _ why: String) -> Never {
+  do throws(Status) {
+    let dispatcher = try IPCDispatcher()
+    let tree = NodeTree(dispatcher: dispatcher)
+    tree.text("status", read: { "volume failed\ndevice none\nerror \(why)\n" })
+    tree.text("ctl", read: { "" }, write: { (line: String) throws(NodeError) in try FsService.controlWithoutVolume(line) })
+    let volume = try IPCDispatcher()
+    for name in ["volume", "snap", "send", "receive"] {
+      let ends = try Channel.create()
+      try Unmounted.serve(ends.b, on: volume)
+      tree.mount(name, ends.a, removeWhenGone: false)
+    }
+    _ = try Thread.spawn { volume.run() }.release()
+    guard let export = start.export() else { Process.fail("no export (its manifest's `export`)") }
+    try tree.serve(export)
+    dispatcher.run()
+  } catch {
+    Process.fail("can't serve: \(error.rawValue)")
+  }
+  Process.fail("the dispatcher ended")
+}
+
 @main struct FsProgram {
   static func main() {
     let start = Startup.current
@@ -99,37 +130,43 @@ func untilNext(_ at: Int64) -> Int64 {
     // for, up to 10 s, and the first there is the volume's. With --bound,
     // devmgr's status is waited for first, until its last line says it has
     // bound its devices, so the order named decides, not the order bound.
-    var opened: Handle?, path = paths[0]
+    // Then the partitions that are there are asked for their disks' ctl, and
+    // one is chosen; with none, fs says so and serves no volume.
     let giveUp = Clock.monotonic() + 10_000_000_000
+    var bus = false
     if let bound {
-      while Clock.monotonic() < giveUp {
+      while !bus, Clock.monotonic() < giveUp {
         let lines = (ns.readText(bound) ?? "").utf8.split(separator: 0x0A)
         // `bound N unanswered 0`: every driver has answered.
         if let last = lines.last, last.starts(with: "bound ".utf8), last.reversed().starts(with: " unanswered 0".utf8.reversed()) {
-          break
+          bus = true
+        } else {
+          sleep(until: Clock.monotonic() + 10_000_000)
         }
-        sleep(until: Clock.monotonic() + 10_000_000)
       }
     }
-    while opened == nil {
-      for p in paths where opened == nil {
-        opened = try? ns.open(p).takeChannel()
-        if opened != nil { path = p }
+    var places: [VolumeChoice.Place] = []
+    while true {
+      for p in paths where (try? ns.open(p)) != nil {
+        places.append(VolumeChoice.Place(path: p, control: SdControl.read(unit(p), in: ns)))
       }
-      if opened == nil {
-        guard Clock.monotonic() < giveUp else { Process.fail("no partition \(paths.joined(separator: " or "))") }
-        sleep(until: Clock.monotonic() + 10_000_000)
-      }
+      if !places.isEmpty || bus || Clock.monotonic() >= giveUp { break }
+      sleep(until: Clock.monotonic() + 10_000_000)
     }
-    let channel = opened!
-    // The unit's ctl beside it, where its barriers go as `flush` (D106).
-    let unit = path.utf8.lastIndex(of: 0x2F).map { String(decoding: path.utf8[..<$0], as: UTF8.self) } ?? "."
-    let ctl = try? ns.open(unit + "/ctl").takeChannel()
-    // The partition again, for the file cache's pager thread (D131).
-    let second = try? ns.open(path).takeChannel()
+    let chosen = VolumeChoice.choose(places, formatting: label != nil, contents: { path in
+      guard let file = try? SdFile(path, in: ns) else { return .other }
+      return VolumeChoice.contents(of: file)
+    }, passed: { path, why in print("fs: passed over \(path): \(why)") })
+    guard let chosen else {
+      let named = paths.joined(separator: " or ")
+      print("fs: no volume on \(named), so none is served")
+      serveNone(start, "no volume on " + named)
+    }
+    let path = chosen.path
+    // The partition twice: the second for the file cache's pager (D131).
     let partition: NodeDevice
-    do throws(TaisceError) { partition = try NodeDevice(channel, ctl: ctl, reader: second) } catch {
-      Process.fail("no volume on \(path)")
+    do throws(NamespaceError) { partition = NodeDevice(try SdFile(path, in: ns), reader: try SdFile(path, in: ns)) } catch {
+      Process.fail("can't open \(path)")
     }
     // The newest superblock, read before any key is known: whether there
     // is a volume, and whether it is encrypted. A failure is said, and fs
@@ -137,9 +174,8 @@ func untilNext(_ at: Int64) -> Int64 {
     var probe = VolumeDevice(partition)
     var found: Superblock? = nil
     var unmountable: String? = nil
-    do throws(TaisceError) { found = try Volume.newestSuperblock(&probe) } catch .notAVolume where label != nil {
-    } catch {
-      unmountable = "no volume: " + words(error)
+    if !chosen.format {
+      do throws(TaisceError) { found = try Volume.newestSuperblock(&probe) } catch { unmountable = "no volume: " + words(error) }
     }
     unmountable = unmountable ?? Opening.refusal(found: found, encrypt: encrypt)
     let encrypted = unmountable == nil && (found.map { $0.keybag != nil } ?? encrypt)
@@ -174,7 +210,8 @@ func untilNext(_ at: Int64) -> Int64 {
       let ends = (root.b.release(), snap.b.release(), send.b.release(), receive.b.release())
       if let why = unmountable {
         opening.failed(why)
-        for end in [ends.0, ends.1, ends.2, ends.3] { close(raw: end) }
+        for end in [ends.0, ends.1, ends.2, ends.3] { try Unmounted.serve(Handle(raw: end), on: volume) }
+        _ = try Thread.spawn { volume.run() }.release()
       } else {
       _ = try Thread.spawn {
         var key: VolumeKey? = nil, keybag: Keybag? = nil
@@ -182,10 +219,10 @@ func untilNext(_ at: Int64) -> Int64 {
         // The volume's nodes are cached up to a 64th of the RAM (as FreeBSD
         // sizes its vnodes and ZFS its cache from it), and never below the
         // store's default.
-        let cacheBytes = Swift.max(Store<VolumeDevice>.defaultCacheBytes, Int(KMemStats.physical / 64))
+        let cacheBytes = Swift.max(Store<VolumeDevice>.defaultCacheBytes, Int(Load.frames.total * 4096 / 64))
         let device = { VolumeDevice(partition, sealing: key.map { Sealing($0) }) }
         var made: FileSystem<VolumeDevice>? = nil
-        if found == nil {
+        if chosen.format {
           guard let uuid = try? CPRNG.draw(count: 16) else { Process.fail("no random bytes") }
           do throws(TaisceError) {
             made = try FileSystem.format(device(), label: Array(volumeLabel.utf8), uuid: uuid, now: FsService.now,
@@ -197,7 +234,8 @@ func untilNext(_ at: Int64) -> Int64 {
           made = opening.mount(device, cacheBytes: cacheBytes, words: words)
         }
         guard let fs = made.take() else {
-          for end in [ends.0, ends.1, ends.2, ends.3] { close(raw: end) }
+          for end in [ends.0, ends.1, ends.2, ends.3] { try? Unmounted.serve(Handle(raw: end), on: volume) }
+          volume.run()
           return
         }
         let service: FsService
@@ -209,9 +247,10 @@ func untilNext(_ at: Int64) -> Int64 {
           try service.serveSend(Handle(raw: ends.2))
           try service.serveReceive(Handle(raw: ends.3))
         } catch {
-          Process.fail("can't serve: \(error)")
+          Process.fail("can't serve: \(error.rawValue)")
         }
         opening.serving(service)
+        print("fs: \(name): " + (chosen.format ? "made a volume" : "mounted the volume"))
         if let daily {
           _ = try? Thread.spawn {
             while true {
@@ -230,7 +269,8 @@ func untilNext(_ at: Int64) -> Int64 {
           service.setChecked(checked)
           print("fs: \(name): \(checked)")
         }
-        do throws(Status) { try volume.run() } catch { Process.fail("the volume's dispatcher: \(error)") }
+        volume.run()
+        Process.fail("the volume's dispatcher ended")
       }.release()
       }
       let dispatcher = try IPCDispatcher()
@@ -243,9 +283,9 @@ func untilNext(_ at: Int64) -> Int64 {
       tree.mount("receive", receive.a, removeWhenGone: false)
       guard let export = start.export() else { Process.fail("no export (its manifest's `export`)") }
       try tree.serve(export)
-      try dispatcher.run()
+      dispatcher.run()
     } catch {
-      Process.fail("can't serve: \(error)")
+      Process.fail("can't serve: \(error.rawValue)")
     }
   }
 }

@@ -14,11 +14,11 @@ import Node
 import Sd
 import Sys
 
-struct DiskFailure: Error {
-  let text: String
+public struct DiskFailure: Error {
+  public let text: String
 }
 
-enum DiskTool {
+public enum DiskTool {
   static let usage = """
     usage: disk SD [create NAME TYPE SIZE | delete NAME | name NAME NEWNAME]
     """
@@ -38,18 +38,6 @@ enum DiskTool {
     }
   }
 
-  /// A decimal number.
-  static func number(_ text: String) -> UInt64? {
-    let digits = Array(text.utf8)
-    guard !digits.isEmpty, digits.count <= 18 else { return nil }
-    var n: UInt64 = 0
-    for d in digits {
-      guard d >= 0x30, d <= 0x39 else { return nil }
-      n = n * 10 + UInt64(d - 0x30)
-    }
-    return n
-  }
-
   /// A size of bytes: digits, then `K`, `M`, `G` or `T` (binary), or none.
   static func bytes(_ text: String) -> UInt64? { GPT.bytes(text) }
 
@@ -57,11 +45,13 @@ enum DiskTool {
   static func size(_ n: UInt64) -> String { GPT.sizeText(n) }
 
   /// A disk's files, and what its `ctl` says of its geometry.
-  struct Device: ~Copyable {
-    var data: NodeIPC.NodeClient
-    var ctl: NodeIPC.NodeClient
-    let sectors: UInt64
-    let sectorSize: Int
+  public struct Device: ~Copyable {
+    public var data: NodeIPC.NodeClient
+    public var ctl: NodeIPC.NodeClient
+    public let sectors: UInt64
+    public let sectorSize: Int
+    /// Its `ctl` doesn't say that it may be written.
+    public let readOnly: Bool
   }
 
   static func node(_ path: String, in ns: Namespace) throws(DiskFailure) -> NodeIPC.NodeClient {
@@ -70,7 +60,7 @@ enum DiskTool {
     }
   }
 
-  static func open(_ dir: String, in ns: Namespace) throws(DiskFailure) -> Device {
+  public static func open(_ dir: String, in ns: Namespace) throws(DiskFailure) -> Device {
     var trimmed = Array(dir.utf8)
     while trimmed.count > 1, trimmed.last == 0x2F { trimmed.removeLast() }
     let path = String(decoding: trimmed, as: UTF8.self)
@@ -80,19 +70,12 @@ enum DiskTool {
     do throws(NodeIPC.NodeClient.Failure) { text = try ctl.readText() } catch {
       throw DiskFailure(text: "reading \(path)/ctl: \(words(error))")
     }
-    for line in text.utf8.split(separator: 0x0A) {
-      let w = line.split(separator: 0x20).map { String(decoding: $0, as: UTF8.self) }
-      if w.count == 3, NodeIPC.same(w[0], "geometry"), let n = number(w[1]), let s = number(w[2]), s >= 512,
-        s <= 65536, n > 0
-      {
-        return Device(data: data, ctl: ctl, sectors: n, sectorSize: Int(s))
-      }
-    }
-    throw DiskFailure(text: "\(path)/ctl has no geometry")
+    guard let c = SdControl(text), c.sectors > 0 else { throw DiskFailure(text: "\(path)/ctl has no geometry") }
+    return Device(data: data, ctl: ctl, sectors: c.sectors, sectorSize: c.sectorSize, readOnly: c.readOnly)
   }
 
   /// The disk's table, read through `data`.
-  static func table(_ d: inout Device, _ dir: String) throws(DiskFailure) -> GPT.Table {
+  public static func table(_ d: inout Device, _ dir: String) throws(DiskFailure) -> GPT.Table {
     let size = UInt64(d.sectorSize)
     let sectorSize = d.sectorSize
     let table = GPT.Table.read(sectorSize: sectorSize, sectors: d.sectors) { sector, count -> [UInt8]? in
@@ -118,21 +101,22 @@ enum DiskTool {
   }
 
   /// The listing: the disk's geometry, each partition and each free run.
-  static func list(_ t: GPT.Table, _ dir: String, say: (String) -> Void) {
+  public static func list(_ t: GPT.Table, _ dir: String, say: (String) -> Void) {
     let size = UInt64(t.sectorSize)
     say("disk \(dir) \(t.sectors) sectors of \(t.sectorSize) bytes")
     for e in t.used { say(line(e, size)) }
     for x in t.free() { say("free \(x.first) \(x.last) \(DiskTool.size(GPT.byteCount(x.sectors, size)))") }
   }
 
-  static func line(_ e: GPT.Entry, _ size: UInt64) -> String {
+  public static func line(_ e: GPT.Entry, _ size: UInt64) -> String {
     "part \(e.index + 1) \(GPT.name(ofType: e.type)) \(e.first) \(e.last) \(DiskTool.size(GPT.byteCount(e.sectors, size))) \(e.name)"
   }
 
   /// Writes the table's changes through `data`, flushing after the backup
   /// copy and after the primary, reads the table
   /// back to see it is what was meant, and has sd read it again.
-  static func commit(_ d: inout Device, _ t: GPT.Table, _ dir: String) throws(DiskFailure) {
+  public static func commit(_ d: inout Device, _ t: GPT.Table, _ dir: String) throws(DiskFailure) {
+    guard !d.readOnly else { throw DiskFailure(text: "\(dir) is read-only: nothing was written") }
     let step = NodeIPC.maxIO / d.sectorSize * d.sectorSize
     for copy in t.writes() {
       for w in copy {
@@ -196,7 +180,7 @@ enum DiskTool {
   }
 
   /// Runs one command: `args` are the disk's directory and what to do.
-  static func run(_ args: [String], in ns: Namespace, say: (String) -> Void) throws(DiskFailure) {
+  public static func run(_ args: [String], in ns: Namespace, say: (String) -> Void) throws(DiskFailure) {
     guard let dir = args.first else { throw DiskFailure(text: usage) }
     var d = try open(dir, in: ns)
     var t = try table(&d, dir)

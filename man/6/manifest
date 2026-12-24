@@ -1,6 +1,6 @@
 page manifest 6
 summary the launcher's service manifests
-src system/launch/lib/Manifest.swift system/launch/lib/Launcher.swift
+src system/launch/lib/Manifest.swift system/launch/lib/Launcher.swift system/launch/native/Backing.swift system/launch/native/Devices.swift
 keys launcher service grant namespace app
 
 # SYNOPSIS
@@ -27,7 +27,7 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
 : `service`
   The service's name, one word, unique among the manifests.
 : `program`
-  What runs: bootfs's `bin/<name>`; for an app on the volume, its directory's `bin/<name>`, which must be marked `Program:Executable` (launcher(8)).
+  What runs: bootfs's `bin/<name>`, or the file itself where the name has a `/` (`athanor/console`); for an app on the volume, its directory's `bin/<name>`, which must be marked `Program:Executable` (launcher(8)).
 : `arg`
   Arguments for the program, in order; each `arg` line adds its words.
 : `env`
@@ -48,6 +48,7 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
   A directory the launcher can't open stops the service starting, with the manifest's line and why (`can't open 'devmgr/net': timed out`, `not found`); with `optional`, it is left out instead, and the launcher says so: the volume's manual, before one is put there.
   With `optional`, a mount of a service the image doesn't have is left out the same way: fs(4)'s volume, on a board with no disk.
   It reconnects to the service when it restarts (launcher(8)).
+  `proc`, where no service has that name, is the launcher's own tree of the programs running (proc(4)), whole; `use proc` takes it too.
 : `srv`
   The session's board, at `/srv`, to post to and find others by.
 : `restart`
@@ -66,11 +67,21 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
   `notegroup <service>`: the service's job is made under that service's, which starts first, so a note posted to that service's note group (proc(4)'s `notepg`) reaches it and what it starts too.
   The console's shell is in kbdfs(4)'s, whose Delete interrupts it.
 : `shutdown`
-  `shutdown <file> <text>`: when the launcher stops (launcher(8)), before it ends any service, or the machine is restarted or powered off through `machine`, it writes <text> and a newline to <file> in this service's tree, and waits for the write, 5 s at most. Services with it are asked the last started first. It needs `export`. devmgr(8)'s is `shutdown dev/reboot quiesce`, which stops the devices before the machine resets (reboot(8)), and fs(4)'s is `shutdown ctl sync`, which commits the volume first.
+  `shutdown <file> <text>`: when the launcher stops (launcher(8)), before it ends any service, or the machine is restarted or powered off through `machine`, it writes <text> and a newline to <file> in this service's tree, and waits for the write until it is answered or the service ends, a minute at the last. Services with it are asked the last started first. It needs `export`. devmgr(8)'s is `shutdown ctl quiesce`, which stops the devices before the machine resets (reboot(8)), and fs(4)'s is `shutdown ctl sync`, which commits the volume first.
 : `resource`
   One kind of hardware: `mmio`, `irq`, `ioport`, `smc` or `system`, a range of the launcher's own root resource of that kind.
+  On Athanor only `mmio` can be given, and to one service, devmgr(8): it is the root lease (ath-lease(2)), whole.
+: `priority`
+  `priority N`, 0 to 255: the service's threads run at priority N, on a scheduling context of its own that the launcher keeps across restarts (a 2 ms quantum, no budget); without it a service shares the launcher's context, at priority 5.
+  The service can bind its threads to it but can't change it (ath-thread(2)).
+: `stack`
+  `stack PAGES`: the first thread's stack, 4 to 1024 pages, 4 by default.
+: `until`
+  The launch ends when every service that says it has ended, with the first exit code of theirs that isn't 0.
+  It can't go with `app` or `restart`.
 : `programs`
-  bootfs with a job, to start programs from.
+  The boot image, and the right to make memory runnable, to start programs with (spawn(2)).
+  An `rc` that has them gives them to the boot image's `rc` and vt(1) when it starts one, and terminal(1) and `vt` to the boot image's `rc`; no other program started so has them.
 : `jobs`
   The launcher's own job, which holds every service and what each starts, to see and act on them: proc(4)'s.
 : `tracing`
@@ -78,19 +89,19 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
 : `info`
   The INFO range of the launcher's system resource, which alone lets the service read the kernel's counts of each CPU: proc(4)'s, for `/proc/cpu`.
 : `profile`
-  The profile range of the launcher's system resource, the right to make scheduling profiles, which a service needs to put a thread on a deadline (radharc(4)'s latch, audio(4)'s mixer).
+  The profile range of the launcher's system resource, the right to make scheduling profiles, which a service needs to put a thread on a deadline (radharc(4)'s latch).
   It is the range alone: the service can make nothing else of the system resource.
 : `gpupriority`
   The GPU priority range of the launcher's system resource, the right to make a GPU group of high or realtime priority, which mali(3) accepts from a context and from nothing else.
   Only radharc(4)'s manifest says it.
 : `cpucontrol`
-  The CPU range of the launcher's system resource: telling the kernel how fast each CPU runs and its idle states, and reserving CPUs for a job (system(2)). power(8)'s manifest says it.
+  The CPU range of the launcher's system resource: telling the kernel how fast each CPU runs and its idle states, and reserving CPUs for a job. power(8)'s manifest says it.
 : `power`
-  The power range of the launcher's system resource: restarting and powering off the machine, clearing the crash log and the kernel's panic on purpose (system(2)). crashd(8)'s and devmgr(8)'s manifests say it.
+  The power range of the launcher's system resource: restarting and powering off the machine, clearing the crash log and the kernel's panic on purpose. devmgr(8)'s manifest says it.
 : `iommu`
-  The IOMMU range of the launcher's system resource, which names the machine's IOMMUs (iommu(2)). devmgr(8)'s manifest says it.
+  The IOMMU range of the launcher's system resource, which names the machine's IOMMUs. devmgr(8)'s manifest says it.
 : `msi`
-  The MSI range of the launcher's system resource, which allocates message-signalled interrupt vectors (msi(2)). devmgr(8)'s manifest says it.
+  The MSI range of the launcher's system resource, which allocates message-signalled interrupt vectors. devmgr(8)'s manifest says it.
   Like `profile` and `gpupriority`, each is the range alone: no manifest of bootfs gives a service the whole of the system resource (`resource system`), from which any range could be made.
 : `reload`
   The VMEX range of the launcher's system resource, which alone lets the service make memory runnable: a program that hot reloads its own code (hotreload(2)).
@@ -124,10 +135,11 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
 : `test`
   With `app`: the program is a test or a benchmark. The launcher lists it in `apps` with the kind `test` and starts it when asked, as any app (`start`, by name); Deskbar's menu leaves it out, since a finished board has none. It can't go with `preferences`.
 : `clock`
-  The UTC page, writable: the service sets the system's time.
+  The service sets the system's time: it is given a handle, `HandleType.clock`, that does that and nothing else (`Clock.setUTC`, SET_UTC in ath-lease(2)).
+  Any process reads the time without a grant.
 
-Every process is given the UTC page to read, whether or not its manifest asks.
-A launcher with no resource, bootfs, boot data or tracing resource to give refuses a manifest that asks for one.
+A launcher that hasn't what a manifest asks for doesn't start the service, and says why with the file and the line.
+Athanor's has none of `resource`, `jobs`, `tracing`, `info`, `profile`, `gpupriority`, `cpucontrol`, `power`, `iommu`, `msi`, `reload`, `bootdata` and `notegroup`.
 
 # EXAMPLES
 

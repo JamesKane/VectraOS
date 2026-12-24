@@ -17,7 +17,7 @@ public enum MachineEnd: String, Sendable {
   case shutDown = "shutdown"
 }
 
-@MainActor public final class Ending: App {
+public final class Ending: App {
   public let end: MachineEnd
   /// The window asked to close, still open.
   public private(set) var waiting: WindowItem?

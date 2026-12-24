@@ -22,8 +22,8 @@ The tree already uses most of 6.4's ownership work (`UniqueArray`,
 | 7 | `borrow`/`mutate` accessors for the kernel's pointer wrappers | 44 | Don't |
 | 8 | Everything else in the release notes | | Nothing to change |
 
-Three lines of `docs/kernel/rules.md` and `CLAUDE.md` no longer match the
-compiler; see the last section.
+Three lines of Croi's `docs/kernel/rules.md` and of `CLAUDE.md` no longer
+matched the compiler; see the last section.
 
 ## 1. `RawSpan.load` replaces the unsafe loads (SE-0525)
 

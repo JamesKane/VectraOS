@@ -3,7 +3,7 @@
 Tier 1's toolchain (D47; todhchai's M6, its triple renamed `*-vectraos`):
 LLVM (clang and lld) and the Swift compiler and driver, built from the
 pinned Swift 6.4.0 sources with a patch series that teaches them the
-`*-unknown-vectraos` triple, VectraOS's tier 1 on croi, for x86_64,
+`*-unknown-vectraos` triple, VectraOS's tier 1, for x86_64,
 aarch64 and riscv64. The full Swift runtime, its C and C++ floors and
 FoundationEssentials are built with it in M6c to M6g: libc++, libc++abi
 and libunwind by each arch's CMake tree (`cmake/cxx.cmake`, M6d).
@@ -153,5 +153,6 @@ the series' diff and commit it.
 | swift 0012 | Observation over our pthreads (Glibc's pthread mutex path), for FoundationEssentials' ProgressManager (M6g) |
 | swift 0013 | `VectraOSLibc`: `POSIXErrorCode` (`POSIXError.swift`'s Linux numbers, which our libc has) and the rest of the `S_IF` types and mode bits |
 | swift 0014 | One timer sleeper in the global executor (croi's suggestion): a deadline wakes one idle thread, not all; a deadline set from a pool thread wakes none |
+| swift 0015 | The global executor sleeps on the floor's word waits (`td_futex_wait`), where it slept on a croi port: Athanor has none; 0010's port waiters go with it. A sources tree that already has the series doesn't get this by itself (`apply-patches.sh` leaves one alone), and `build_stdlib.sh` stops without it: set `VECTRAOS_TOOLCHAIN_WORK` to sources that have it, or `git am` it where no other branch builds |
 | swift-foundation 0001 | FoundationEssentials for `*-vectraos` (M6g): essentials only (swift-on-vectra's switch, no ICU), `VectraOSLibc` branches, VectraOS joining WASI where both lack something (users, xattrs, statvfs, sendfile, fchown), no mmap or setting times yet, UUIDs from `getentropy`, a UUID parsed and `Date.description` computed without `sscanf`, `gmtime_r` or `strftime` |
 | swift-driver 0001 | swift-driver learns the triple, links statically by default, DWARF 5 |

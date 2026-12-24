@@ -49,8 +49,8 @@ import Testing
 }
 
 @Test func syscallsAndDirectives() {
-  #expect(Requirements.syscalls("  CROI_SYS_NULL = 0,\n  CROI_SYS_HANDLE_CLOSE = 10,  // (handles)\n#define X 1\n")
-          == ["null", "handle_close"])
+  #expect(Requirements.syscalls("  ATH_CALL_CAP_CLOSE = 1,\n  ATH_CALL_RETIRED_2 = 2,\n  ATH_CALL_VM_MAP = 6,  // (domain)\n  ATH_CALL_LIMIT = 64,\n")
+          == ["cap_close", "vm_map"])
   #expect(Requirements.directives("""
     struct M {
       public static let directives: [StaticString] = ["service", "program", "early"]

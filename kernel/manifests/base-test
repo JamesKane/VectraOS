@@ -1,0 +1,13 @@
+# The base services' done-test (an `until` beside the desktop's): rc writes, appends and reads a file on /data through redirections.
+service base-test
+program rc
+arg /bootfs/etc/rc/base-test
+until
+programs
+mount /data fs/volume create
+launcher
+mount /bootfs bootfs
+mount /bin bootfs/bin
+# Two trees with a status each, beside the launcher's, for a glob over mounts.
+mount /svc/alpha bootfs/etc/test/alpha
+mount /svc/beta bootfs/etc/test/beta

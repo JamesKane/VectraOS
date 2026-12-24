@@ -22,28 +22,19 @@ import Node
 import Radharc
 import Sys
 
-/// The handle of the right to the compositor's GPU priority, kept for the contexts' opening to duplicate (a handle given to
-/// the driver is gone from this process).
-public final class PriorityRightHolder: @unchecked Sendable {
-  public let handle: Handle
-  public init(_ handle: consuming Handle) { self.handle = handle }
-  /// A new handle to the same resource, with the rights to be transferred and inspected.
-  public func fresh() -> Handle? { try? handle.duplicate([.transfer, .inspect]) }
-}
 
 public final class GPURenderer {
   let gpu: Loinnir
   let pipeline: Pipeline
   public let width: Int, height: Int
-  /// The frame's targets: one, copied out of for the CPU; or, for a display that shows them as they are (`direct`), two,
-  /// drawn into in turn and shown, which nothing on the CPU reads or copies.
-  var targets: [Texture]
-  /// Targets handed over by `capture` (D210), kept for the GPU's memory to outlive the holders' mappings, and the one
-  /// that is still on the glass, for `pixel`.
-  var held: [Texture] = []
-  var frontHeld: Texture?
-  public let direct: Bool
-  var front = 0
+  /// The renderer's own target, copied out of for the CPU.
+  let target: Texture
+  /// A display's two images, which its driver made: frames are drawn into them and shown with nothing copied. None where
+  /// this device can't draw into them.
+  var shown: [Texture] = []
+  public var direct: Bool { !shown.isEmpty }
+  /// What the last frame was drawn into.
+  var last: Texture
   /// The memory the CPU reads a frame from, where it does (the CPU renderer's shadow, `pixel`, the tests).
   let readback: GPUAllocation
   let atlas: Texture
@@ -64,8 +55,9 @@ public final class GPURenderer {
   var failed: [(window: UInt32, image: UInt32, source: UInt64, presents: UInt64)] = []
   /// The widest and tallest image this device takes.
   public var maxImageDimension: Int { Int(gpu.gpu.core.limits.maxImageDimension) }
-  /// Presents of windows' images sampled where they lie, with nothing uploaded.
+  /// Presents of windows' images sampled where they lie, with nothing uploaded, and of those uploaded from the CPU's mapping.
   public private(set) var imported = 0
+  public private(set) var uploaded = 0
   public private(set) var frames = 0
   /// The last frame's GPU time, submit to done (ns), the copy into host-visible memory included; and where it went:
   /// the uploads and the draw, the copy of the frame into the buffer the CPU reads, and (not in `lastFrame`) the CPU's
@@ -77,33 +69,35 @@ public final class GPURenderer {
   public private(set) var priority = GPUPriority.medium
   public private(set) var priorityRefusal: String?
   public private(set) var lastDraw: Int64 = 0
+  /// What came before it on the CPU: the list, the uploads and the commands.
+  public private(set) var lastBuild: Int64 = 0
   public private(set) var lastReadback: Int64 = 0
   public private(set) var lastShadowCopy: Int64 = 0
   /// Why the last frame the GPU couldn't draw failed.
   public private(set) var failure: String?
   /// The driver under it: "vulkan" (Venus, or a host's) or "mali".
   public var backend: String { gpu.gpu.backend }
+  /// The GPU's name, as its driver gives it.
+  public var device: String { gpu.gpu.name }
 
   static let quadBytes = 48, headerBytes = 16
   /// The font atlas: printable ASCII, 8x16 each, in a row.
   static let first: UInt32 = 0x20, glyphs = 95
 
-  /// Gives the GPU driver the right to the compositor's priority (D198) for every context this process opens from now on:
-  /// a handle to a system resource of the GPU priority range, which the program holds by its manifest's `gpupriority`. The
-  /// driver checks it with the kernel; a process without one composes at medium.
-  public static func offerPriorityRight(_ holder: PriorityRightHolder) {
-    CSFContext.priorityRight = { holder.fresh() }
-  }
 
   /// A renderer for a screen of `width` by `height` on the first GPU in
   /// /dev, whichever driver it has (Venus's Vulkan, or a native one's), or nil (then the CPU renders).
-  public static func open(_ ns: Namespace, width: Int, height: Int, direct: Bool = false) -> GPURenderer? {
-    if GPUClient.GPUContext.namespace == nil { GPUClient.GPUContext.namespace = ns }
-    return try? GPURenderer(width: width, height: height, direct: direct)
+  public static func open(_ ns: Namespace, width: Int, height: Int) -> GPURenderer? {
+    try? opened(ns, width: width, height: height)
   }
 
-  /// With `direct`, two targets a display shows as they are (see `exportTarget`), if the driver makes them; else one.
-  public init(width: Int, height: Int, direct: Bool = false) throws(LoinnirError) {
+  /// `open`, with why there is none (`describe`).
+  public static func opened(_ ns: Namespace, width: Int, height: Int) throws(LoinnirError) -> GPURenderer {
+    if GPUClient.GPUContext.namespace == nil { GPUClient.GPUContext.namespace = ns }
+    return try GPURenderer(width: width, height: height)
+  }
+
+  public init(width: Int, height: Int) throws(LoinnirError) {
     gpu = try Loinnir.headless()
     // The compositor's queue runs ahead of applications' (D198): realtime, a right this process holds by its manifest's
     // `gpupriority`. Without it the desk is composed at medium, as before.
@@ -118,13 +112,8 @@ public final class GPURenderer {
     pipeline = try gpu.pipeline(vertex: RadharcShaders.composeVert, fragment: RadharcShaders.composeFrag,
                                 target: .bgra8srgb)
     // The target is drawn into and copied out of: no shader reads it, so it takes no heap slot.
-    var made: [Texture] = []
-    for _ in 0..<(direct ? 2 : 1) {
-      made.append(try gpu.texture(.bgra8srgb, width: Int32(width), height: Int32(height), renderTarget: true,
-                                  sampled: false, scanout: direct))
-    }
-    targets = made
-    self.direct = direct
+    target = try gpu.texture(.bgra8srgb, width: Int32(width), height: Int32(height), renderTarget: true, sampled: false)
+    last = target
     readback = try gpu.alloc(.readback, bytes: width * height * 4)
     capacity = 1024
     quads = try gpu.alloc(.upload, bytes: Self.headerBytes + capacity * Self.quadBytes)
@@ -183,11 +172,10 @@ public final class GPURenderer {
   /// if its window has presented since.
   ///
   /// A client that draws on the GPU (Loinnir's window, a Vulkan swapchain) gives pages the GPU wrote, and `Pixels.vmo` is
-  /// their VMO. Where this renderer's device imports it (`importTexture`, `DeviceFeatures.importHandle`: Mali's), the texture
-  /// is that image and nothing is uploaded, the client's acquire counter having said it is drawn; the CPU's caches are
-  /// cleaned over it when its window presents, for a client that drew it with the CPU in memory it maps cached. Under Venus
-  /// there is no import, and where the device refuses one (rows its texture unit can't read, as a CPU client's may be) the pixels
-  /// are uploaded from the mapping, here.
+  /// their Memory. Where this renderer's device imports it (`importTexture`, `DeviceFeatures.importHandle`: Mali's), the texture
+  /// is that image and nothing is uploaded, the client's acquire counter having said it is drawn. Mali's driver takes only memory that
+  /// no mapping caches, which a GPU's frame is: a CPU client's image may still be in the CPUs' caches, which nobody can clean. That one,
+  /// rows its texture unit can't read, and every image under Venus are uploaded from the mapping, here.
   func texture(_ scene: Scene, window: UInt32, image: UInt32, _ cmd: inout CommandList) throws(LoinnirError) -> Texture? {
     guard let w = scene.window(window), let pixels = scene.pixels(window: window, image: image) else { return nil }
     var i = images.firstIndex { $0.window == window && $0.image == image }
@@ -200,13 +188,9 @@ public final class GPURenderer {
       i = nil
     }
     if i == nil {
-      if pixels.vmo != 0, !importRefused.contains(pixels.source),
-        let t = try? gpu.importTexture(pixels.vmo, format: .bgra8, width: Int32(pixels.width), height: Int32(pixels.height),
-                                       stride: Int32(pixels.stride))
-      {
+      if let t = whereItLies(pixels) {
         images.append((window, image, t, nil, UInt64.max, pixels.source))
       } else {
-        if pixels.vmo != 0 { importRefused.append(pixels.source) }
         let t = try gpu.texture(.bgra8, width: Int32(pixels.width), height: Int32(pixels.height))
         let s: GPUAllocation
         do { s = try gpu.alloc(.upload, bytes: pixels.width * pixels.height * 4) } catch {
@@ -227,15 +211,32 @@ public final class GPURenderer {
         let into = unsafe staging.pointer!
         for y in 0..<pixels.height { unsafe pixels.copyRow(y, into: into + y * pixels.width * 4) }
         try cmd.copy(staging, to: images[k].texture)
+        uploaded += 1
       } else {
-        let vmo = Handle(raw: pixels.vmo)  // borrowed: the ImageState keeps it
-        try? VMO.cacheClean(vmo, offset: 0, length: pixels.stride * pixels.height * 4)
-        _ = vmo.release()
         imported += 1
       }
       images[k].presents = w.presents
     }
     return images[k].texture
+  }
+
+  /// The client's own pages as a texture, or nil where they are to be uploaded: a CPU's, whose caches may still hold them, and a
+  /// GPU's that this device would not import, which is said once an image, since every present of it is then copied.
+  func whereItLies(_ pixels: Pixels) -> Texture? {
+    guard pixels.vmo != 0, gpu.gpu.core.limits.features.importHandle, !importRefused.contains(pixels.source) else { return nil }
+    let memory = Handle(raw: pixels.vmo)
+    let uncached = (try? Memory.isUncached(memory)) ?? false
+    _ = memory.release()  // the scene's
+    guard uncached else { return nil }
+    do throws(LoinnirError) {
+      return try gpu.importTexture(pixels.vmo, format: .bgra8, width: Int32(pixels.width), height: Int32(pixels.height),
+                                   stride: Int32(pixels.stride))
+    } catch {
+      importRefused.append(pixels.source)
+      print("radharc: a window's \(pixels.width)x\(pixels.height) GPU image, rows of \(pixels.stride * 4) bytes, is copied at each present: "
+        + describe(error))
+      return nil
+    }
   }
 
   static let noImage = UInt32.max
@@ -268,6 +269,7 @@ public final class GPURenderer {
   /// Draws the scene whole into `target` and waits for the GPU (`lastDraw`): the uploads of what changed, then one pass
   /// that ends with the GPU's caches cleaned, so the pixels are in memory a display reads.
   func draw(_ scene: Scene, to target: Texture) throws(LoinnirError) {
+      let began = Clock.monotonic()
       scene.displayList(Rect(x: 0, y: 0, width: width, height: height), into: &list)
       var cmd = try gpu.commands()
       try cursorTexture(scene, &cmd)
@@ -331,6 +333,7 @@ public final class GPURenderer {
         }
       }
       let submitted = Clock.monotonic()
+      lastBuild = submitted - began
       try gpu.wait(try gpu.submit(cmd))
       lastDraw = Clock.monotonic() - submitted
       for a in spent { gpu.free(a) }
@@ -370,8 +373,8 @@ public final class GPURenderer {
   /// draws).
   public func render(_ scene: Scene, damage: Rect, into shadow: UnsafeMutablePointer<UInt32>) -> Bool {
     do throws(LoinnirError) {
-      try draw(scene, to: targets[0])
-      front = 0
+      try draw(scene, to: target)
+      last = target
       lastReadback = 0
       lastShadowCopy = 0
       try unsafe readFront(damage, into: shadow)
@@ -385,62 +388,74 @@ public final class GPURenderer {
     }
   }
 
-  /// Draws the scene whole into the target not shown, for a display that shows the targets as they are, and gives its
-  /// index: nothing is copied, nothing on the CPU reads a pixel. Nil if the GPU failed.
-  public func renderDirect(_ scene: Scene) -> Int? {
-    guard direct else { return nil }
-    let into = 1 - front
+  /// Draws the scene whole into the display's image `i` (`drawInto`), or with nil into the renderer's own target: nothing
+  /// is copied, and nothing on the CPU reads a pixel. False if the GPU failed.
+  public func renderDirect(_ scene: Scene, into i: Int?) -> Bool {
+    let into: Texture
+    if let i {
+      guard i >= 0, i < shown.count else { return false }
+      into = shown[i]
+    } else {
+      into = target
+    }
     do throws(LoinnirError) {
-      try draw(scene, to: targets[into])
-      front = into
-      frontHeld = nil
+      try draw(scene, to: into)
+      last = into
       lastFrame = lastDraw
       note(lastFrame)
       lastReadback = 0
       lastShadowCopy = 0
       frames += 1
-      return into
+      return true
     } catch {
       failure = describe(error)
-      return nil
+      return false
     }
   }
 
-  /// A new handle to target `i`'s VMO, for the display to attach: nil where the driver can't share it as it is (the
-  /// rows are not `width * 4` bytes), or this renderer is not `direct`.
-  public func exportTarget(_ i: Int) -> Handle? {
-    guard direct, i >= 0, i < targets.count else { return nil }
-    return gpu.exportVMO(targets[i])
+  /// A display's image as a target: this renderer's size, `stride` pixels from one row to the next, over its driver's
+  /// memory, whose handle stays the caller's.
+  func imported(_ memory: UInt64, stride: Int) -> Texture? {
+    try? gpu.importTarget(memory, format: .bgra8srgb, width: Int32(width), height: Int32(height), stride: Int32(stride))
   }
 
-  /// The most targets `capture` may have taken out of the rotation: their memory is the GPU's for the process's life.
-  public static let mostHeld = 16
-
-  /// Takes target `i`, which the display shows, out of the rotation (D210): a new target is made, `attach` gives it to
-  /// the display, and only if that succeeds does it take the old one's place. Gives a handle to the old target's VMO,
-  /// read and map only. Nil, nothing changed, if it can't.
-  public func replaceTarget(_ i: Int, attach: (consuming Handle) -> Bool) -> Handle? {
-    guard direct, i >= 0, i < targets.count, held.count < Self.mostHeld, let given = gpu.exportVMO(targets[i]),
-      let fresh = try? gpu.texture(.bgra8srgb, width: Int32(width), height: Int32(height), renderTarget: true,
-                                   sampled: false, scanout: true),
-      let export = gpu.exportVMO(fresh), attach(export)
-    else { return nil }
-    held.append(targets[i])
-    if i == front { frontHeld = targets[i] }
-    targets[i] = fresh
-    return given
+  /// From now on frames may be drawn into these two images of a display's (`renderDirect`). False, and nothing changed,
+  /// where the device can't draw into them.
+  public func drawInto(_ first: UInt64, _ second: UInt64, stride: Int) -> Bool {
+    guard let a = imported(first, stride: stride) else { return false }
+    guard let b = imported(second, stride: stride) else {
+      gpu.free(a)
+      return false
+    }
+    forget(shown)
+    shown = [a, b]
+    return true
   }
 
-  /// Another handle to the target last taken out, for a second request before the next frame.
-  public func exportHeld() -> Handle? { held.last.flatMap { gpu.exportVMO($0) } }
+  /// The display's image `i` was replaced by another (a frame of `capture`'s was handed over). False, and nothing
+  /// changed, where the device can't draw into the new one.
+  public func replaceImage(_ i: Int, _ memory: UInt64, stride: Int) -> Bool {
+    guard i >= 0, i < shown.count, let fresh = imported(memory, stride: stride) else { return false }
+    forget([shown[i]])
+    shown[i] = fresh
+    return true
+  }
+
+  /// Lets go of images, once the GPU is past the frames drawn into them.
+  func forget(_ gone: [Texture]) {
+    for t in gone {
+      if t == last { last = target }
+      gpu.free(t)
+    }
+  }
 
   /// The frame last drawn, copied by the GPU into the memory the CPU reads (`lastReadback`) and from there, `damage` of
-  /// it, into `shadow` (`lastShadowCopy`): on the CPU renderer's path, and when something wants a pixel of a frame that
-  /// is shown as it is.
+  /// it, into `shadow` (`lastShadowCopy`): on the CPU renderer's path, and when something wants a pixel of a frame drawn
+  /// with nothing copied.
   public func readFront(_ damage: Rect, into shadow: UnsafeMutablePointer<UInt32>) throws(LoinnirError) {
     let start = Clock.monotonic()
     var back = try gpu.commands()
-    try back.copy(frontHeld ?? targets[front], to: readback)
+    try back.copy(last, to: readback)
     try gpu.wait(try gpu.submit(back))
     let read = Clock.monotonic()
     lastReadback = read - start
@@ -454,7 +469,7 @@ public final class GPURenderer {
 }
 
 /// A Loinnir error in words (Embedded Swift prints no enums).
-func describe(_ e: LoinnirError) -> String {
+public func describe(_ e: LoinnirError) -> String {
   switch e {
   case .vulkan(.noLoader): return "no Vulkan loader"
   case .lost: return "the GPU was lost"

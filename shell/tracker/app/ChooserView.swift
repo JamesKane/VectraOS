@@ -8,7 +8,6 @@
 
 import Kit
 import Node
-import Synchronization
 import Sys
 import Tracker
 import UICore
@@ -23,7 +22,7 @@ import UICore
   public consuming func takeHandle() -> Handle { handle }
 }
 
-@MainActor public final class ChooserView: App {
+public final class ChooserView: App {
   public private(set) var path: String
   public let volume: Volume
   public let save: Bool
@@ -36,7 +35,7 @@ import UICore
     init(_ l: consuming Volume.Listing) { listing = l }
   }
   var pending: Pending?
-  let inbox = Mutex<[NodeIPC.Change]>([])
+  let inbox = Locked<[NodeIPC.Change]>([])
   var untyped: [String] = []
   public var message: String?
   var reveal: Int?
@@ -189,7 +188,7 @@ import UICore
         HStack(class: "query", width: .percent(1)) {
           Text("Name", class: "query.label")
           Spacer(c(0.5))
-          TextField("File name", text: Binding(self, \.fileName)).id("name")
+          TextField("File name", text: Binding(get: { [self] in self.fileName }, set: { [self] in self.fileName = $0 })).id("name")
         }
       }
     }
@@ -199,7 +198,7 @@ import UICore
 struct ChooserContent: View {
   let view: ChooserView
 
-  @MainActor func build(_ c: inout BuildContext, id: String) {
+  func build(_ c: inout BuildContext, id: String) {
     let v = view
     let input = c.ui.frameInput
     let visible = v.visibleEntries()

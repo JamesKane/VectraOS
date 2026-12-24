@@ -2,7 +2,7 @@
 
 // bin/link-stale (D124): a program linked against a build of liblinkb.so
 // that bootfs doesn't have (its build ID differs), so the process that
-// starts it must refuse it; dl-test checks that. Were it started, it would
+// starts it must refuse it; spawn-test checks that. Were it started, it would
 // exit 1.
 
 extern int linkb_add(int a);

@@ -14,7 +14,7 @@ import CpuTerminal
 import HostSystem
 import Noise
 
-private let usage = "usage: vx cpu [-k NODEKEY] [-r ROOT] [-c COMMAND] [--key FILE] NODE | vx cpu --show-key [--key FILE]"
+private let usage = "usage: vx cpu [-k NODEKEY] [-r ROOT] [-c COMMAND] [--key FILE] NODE | vx cpu --socket PATH [-r ROOT] [-c COMMAND] | vx cpu --show-key [--key FILE]"
 
 /// NODE's host and port.
 func cpuAddress(_ node: String) -> (host: String, port: Int)? {
@@ -45,6 +45,7 @@ func cpuCommand(_ args: [String]) -> Bool {
   var given: String?
   var root = "/", command = "", keyPath = TerminalKey.defaultPath
   var showKey = false
+  var socket: String?
   var node: String?
   var rest = args[...]
   while let a = rest.popFirst() {
@@ -61,11 +62,27 @@ func cpuCommand(_ args: [String]) -> Bool {
     case "--key":
       guard let p = rest.popFirst() else { fail(usage) }
       keyPath = p
+    case "--socket":
+      guard let p = rest.popFirst() else { fail(usage) }
+      socket = p
     case "--show-key":
       showKey = true
     default:
       guard node == nil, !a.hasPrefix("-") else { fail(usage) }
       node = a
+    }
+  }
+  if let socket {
+    // A node reached over its virtio console, in the clear (no Noise, no key): the session ends when the node says how rc ended.
+    guard let d = opendir(root) else { fail("cpu: \(root): not a directory") }
+    closedir(d)
+    do throws(TerminalError) {
+      let status = try CpuTerminal.runClear(try Link.unix(socket), command: command, tree: TerminalTree(root: root, console: .standard()))
+      if !status.isEmpty { complain("cpu: \(status)"); return false }
+      return true
+    } catch {
+      complain("cpu: \(error)")
+      return false
     }
   }
   let key: StaticKey
@@ -157,11 +174,11 @@ func writeCpuKeys(_ dir: String, terminal: [UInt8], peers: [[UInt8]] = [], comma
 }
 
 /// vx boot [ARCH] [--cpu [KEY] [--peer KEY]... | --desktop]: builds the
-/// arch and boots it. With --cpu, the cpu image (bootfs-cpu.img, D77)
-/// boots the launcher with a cpu server for the terminal whose key is KEY
+/// arch's desktop image (--desktop says so in words) and boots it, its
+/// console on this terminal. With --cpu, the cpu image (D77), the services
+/// with a cpu server for the terminal whose key is KEY
 /// (this terminal's by default) and for each --peer, another node (D75),
-/// its port 17019 forwarded from localhost's; the node makes its own key. With --desktop, the desktop's image (bootfs-desktop.img,
-/// D107) boots the launcher with Radharc.
+/// its port 17019 forwarded from localhost's; the node makes its own key.
 func bootCommand(_ args: [String]) -> Bool {
   let usage = "usage: vx boot [ARCH] [--cpu [KEY] [--peer KEY]... | --desktop]"
   var rest = args[...], arch: String?, cpu: [UInt8]?, peers: [[UInt8]] = [], desktop = false
@@ -185,10 +202,11 @@ func bootCommand(_ args: [String]) -> Bool {
   }
   guard !(desktop && cpu != nil), peers.isEmpty || cpu != nil else { fail(usage) }
   let target = arch ?? "amd64"
-  guard build(target) else { return false }
-  if desktop { return run(["ninja", "-C", "build/\(target)", "run-desktop"], log: nil).ok }
-  guard let cpu else { return run(["ninja", "-C", "build/\(target)", "run"], log: nil).ok }
+  guard let cpu else {
+    return AthanorImage(arch: target, name: "desktop").build() && run(["ninja", "-C", "build/\(target)", "run-desktop"], log: nil).ok
+  }
   writeCpuKeys("build/\(target)/cpu", terminal: cpu, peers: peers, command: "boot")
+  guard AthanorImage(arch: target, name: "cpu").build() else { return false }
   say("vx boot: a cpu server for \(hex(cpu)); its console prints its key: vx cpu -k KEY localhost, once")
   return run(["ninja", "-C", "build/\(target)", "run-cpu"], log: nil).ok
 }

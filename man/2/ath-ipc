@@ -1,0 +1,70 @@
+page ath-ipc 2
+summary Athanor calls between domains: endpoints, badges, call, receive, reply
+names ath-ipc ipc_call ipc_recv ipc_reply ipc_reply_recv endpoint_create badge_mint
+src kernel/kernel/include/athanor/abi.h
+keys athanor ipc endpoint badge call receive reply short frame handle message
+lang c
+
+# SYNOPSIS
+
+```c
+endpoint_create() -> handle
+badge_mint(endpoint, value) -> handle
+ipc_call(endpoint, buffer, words, tag, reply_words, deadline)
+    -> reply tag, reply words
+ipc_recv(endpoint, buffer, capacity, deadline)
+    -> token, tag, words, badge
+ipc_reply(token, buffer, words, tag)
+ipc_reply_recv(endpoint, token, buffer, words, tag, recv_buffer)
+    -> as ipc_recv
+```
+
+# DESCRIPTION
+
+An Endpoint is where calls arrive.
+`endpoint_create` makes one.
+An endpoint lives while some handle to it can receive (REPLY), in whatever domain; when the last is gone, by close, by `cap_attenuate` or by the end of the domain holding it, the endpoint ends: queued callers and waiting receivers get `ATH_REVOKED`, and so does every later use of a handle or badge that could only call it.
+`badge_mint` makes a Badge handle to an endpoint, with CALL and GRANT, carrying a value the server reads on each call; it needs MANAGE on the endpoint.
+Handles with the same value are one session; when the last of them closes, the server's next `ipc_recv` returns the notice described below.
+At most 4096 badge values are live per endpoint, counting those whose notice the server has not yet taken; `badge_mint`, or a copy that would add a value, answers `ATH_NO_MEMORY` past that.
+The endpoint's table grows a page at a time: a few sessions cost one page, 4096 at most 32.
+
+A badge is a session, not a file: a server keeps its per-file state in fids inside the session (as 9P does), so a client with many open files holds one badge.
+A service that minted one badge for each file, or for each forwarded request, would reach the limit; one badge for each client and fids within it never does.
+
+`ipc_call` sends a message of up to 32 words and a tag, waits for the reply, and returns its tag and words.
+Its deadline (absolute nanoseconds, 0 for none) bounds only the wait in the endpoint's queue: the call ends with `ATH_TIMED_OUT` if no server has taken it by then.
+The queue holds every thread there can be, so a call is never refused because others are waiting; `ATH_BUSY` is kept for an endpoint with a bound of its own, and no call sets one.
+Once a server takes it, the call waits for the reply however long it takes, and a call a waiting server takes at once never times out, as with `ipc_recv`.
+A message may end with up to 3 handles, each needing GRANT; the sender gives their count in bits 8 and 9 of the words argument, the handles being the last words.
+The receiver finds the new handles, in its own table, in the last words of the buffer and the count in bits 32 and up of the words value.
+A full table fails the call with `ATH_NO_MEMORY` for both sides.
+
+`ipc_recv` takes the next call (it needs REPLY) and returns a reply token, the tag, the words and the badge.
+The deadline is absolute nanoseconds, 0 for none; 1 is a poll, answering `ATH_WOULD_BLOCK` when nothing is queued.
+A message from the kernel has bit 63 of the words value set and no token: a fault on a domain's fault endpoint, or the notice that a badge's last handle closed (tag 1, the value as the badge).
+`ipc_reply` answers with a tag and words and spends the token.
+`ipc_reply_recv` does both in one call.
+
+ipc_call, ipc_recv and ipc_reply_recv take the short frame: they may clobber the callee-saved registers.
+A Wait_Set watching an endpoint says it is readable as a hint, coalesced and possibly stale; take calls with polls until the endpoint answers `ATH_WOULD_BLOCK`.
+
+# SEE ALSO
+
+ath-signal(2), ath-cap(2), ath-domain(2)
+
+# DIAGNOSTICS
+
+Each call returns one of these statuses (`ATH_OK` when it worked):
+
+- `ipc_call`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_BUSY`, `ATH_TIMED_OUT`, `ATH_REVOKED`, `ATH_CANCELED`, `ATH_LIMIT`
+- `ipc_recv`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_WOULD_BLOCK`, `ATH_NO_MEMORY`, `ATH_TIMED_OUT`, `ATH_REVOKED`, `ATH_LIMIT`
+- `ipc_reply`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_REVOKED`, `ATH_LIMIT`
+- `ipc_reply_recv`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_REVOKED`, `ATH_LIMIT`
+- `endpoint_create`: `ATH_OK`, `ATH_NO_MEMORY`
+- `badge_mint`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_NO_MEMORY`, `ATH_REVOKED`, `ATH_LIMIT`
+
+# BUGS
+
+The values a server chooses are hashed into 32 pages of 255 entries; values that all hash into one page stop at 255, before the limit.
+A full badge table answers `ATH_NO_MEMORY`, as a full handle table does, not `ATH_LIMIT`.

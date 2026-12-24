@@ -2,9 +2,19 @@
 
 Where each part of VectraOS comes from, and how it gets here. All three
 source repositories are BSD-3-Clause by the same author, so code moves
-between them freely. `IMPORTS.tsv` at the repository root lists every
+between them freely. On the `athanor` branch a fourth source joins them:
+`../Athanor-workspace` (repo `athanor` in `IMPORTS.tsv`), whose kernel and
+Embedded libraries are lifted into `kernel/` at the same relative
+paths. This repository builds that kernel and writes what it learns back
+into Athanor's designs (`docs/athanor-rework-scope.md` §9, items 7 and 8). `IMPORTS.tsv` at the repository root lists every
 imported file with its source repository, commit and path. Imported files
 start out byte-identical to their source.
+
+What the loader does for the kernel (`boot/Loader/AthanorProfile.swift`, `boot/arch/arm64/enter_flat.S`) is a rewrite in Swift of
+Athanor's `boot/stub.c` (its board bring-up loader) over VectraOS's loader pieces, so it has no `IMPORTS.tsv` row: it
+reads ACPI, fills the kernel's handoff and enters the kernel flat, as the stub did, and keeps none of its C.
+`enter_flat.S`'s order (caches off, then the instruction cache, then the jump) follows the entry of Croi's loader, which is in the
+history (`docs/athanor-rework-scope.md` §13).
 
 The actions in the tables:
 
@@ -18,18 +28,22 @@ The actions in the tables:
 
 ## croi (Embedded Swift + C23 kernel)
 
+Its kernel is no longer in the tree: Athanor's replaced it. This table is what was lifted from it, and a path of its kernel, its ABI's tests or
+its design notes that a page or a decision here names is read in the history (`git show COMMIT:PATH`). `docs/athanor-rework-scope.md` §13 says at
+which commit each part was last.
+
 | Part | Action | Milestone | Notes |
 |---|---|---|---|
 | `boot/` UEFI loader | Lift | V0 | Swift loader |
 | `kernel/` (about 38k lines) and `kernel/arch/*` | Lift | V0 | The whole object model comes first. Slimmed in V1 (D2). |
-| `kernel/include/` ABI headers | Lift | V0 | Become VectraOS's C23 ABI |
+| `kernel/include/` ABI headers | Lift | V0 | Now `system/sys/host/abi/include/`: what the hosted Sys speaks. The device's ABI is Athanor's `abi.h` |
 | `lib/{handoff,elf,pagetables,fmt,rt}` | Lift | V0 | |
 | `cmake/` toolchain, `CheckNoArc`, `CheckNoOptionSet`, `ld/image.ld` | Lift | V0 | One build graph (D11) |
 | `user/userboot`, `user/vdso`, `user/test/usertest.c` | Lift | V0 | usertest is the kernel's regression suite |
 | `tools/bench.py` | Port | V0 | Became `vx bench`, judged by todhchai's Judge; removed |
 | `tools/{elf2efi,mkbootfs,check-pixels,qemu-monitor,todhchai-check}.py`, `zircon-bench/compare.py` | Rewrite | V0 | `vx` subcommands over `tools/image/lib` (ImageFormats); outputs checked byte-identical before the Python was removed |
 | `tools/qemu.sh`, `tools/zircon-bench/run.sh` | Lift | V0 | Still bash |
-| `docs/design/*`, `zircon-divergences.md`, the `CLAUDE.md` pitfalls | Lift | V0 | Under `docs/kernel/` |
+| `docs/design/*`, `zircon-divergences.md`, the `CLAUDE.md` pitfalls | Lift | V0 | Were under `docs/kernel/`; the pitfalls are in this tree's `CLAUDE.md` |
 | sockets, streams, FIFOs, eventpairs | Drop (candidates) | V1 | Rings replace them; each drop gets a decision entry |
 
 ## todhchai (Swift userland on croi)

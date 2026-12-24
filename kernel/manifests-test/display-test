@@ -1,0 +1,11 @@
+# The display class through virtio-gpu(3): Radharc on the GPU's output, a window's colour there, the images the driver makes, and the driver's and
+# Radharc's ends (drivers/display/tests/native).
+service display-test
+program display-test
+stack 128
+until
+use windows
+grant windows capture
+mount /dev devmgr/dev
+mount /devmgr devmgr
+launcher

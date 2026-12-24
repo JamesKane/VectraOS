@@ -122,8 +122,10 @@ public struct DriverManifest: Sendable {
   public var describe = ""
   public var rules: [MatchRule] = []
   public var fallback = false
-  /// The device's DMA address width: its BTI is narrowed to it.
+  /// The device's DMA address width: its Stream is narrowed to it.
   public var addressBits: UInt32 = 64
+  /// Whether the record says it (`dma-bits`): a platform device whose record says nothing of its DMA has none.
+  public var saysAddressBits = false
   /// The physical memory its device reaches without an IOMMU, and the bus
   /// address of that memory's first byte (`dma-window CPU-BASE SIZE
   /// BUS-BASE`, D182): its passthrough BTI's window and bus offset.
@@ -159,6 +161,10 @@ public struct DriverManifest: Sendable {
   /// `firmware PATH`: the files of bootfs's `lib/firmware/` its driver may read,
   /// mounted read only at the host's /lib/firmware (D164).
   public var firmware: [String] = []
+  /// `write-partition GUID`: the partitions, by their unique GUIDs, that a disk's driver may write of disks it otherwise only reads.
+  public var writePartitions: [String] = []
+  /// `show-partition GUID`: those it is to say it would write, and write nothing.
+  public var showPartitions: [String] = []
   /// Where it was read, for errors: "file:line".
   public var origin: String
 
@@ -220,7 +226,7 @@ public struct DriverIndex: Sendable {
   }
 
   /// The directives a driver's manifest takes (driver(6)).
-  public static let directives: [StaticString] = ["driver", "class", "describe", "fallback", "dma-bits", "dma-window", "sd", "poweroff", "rtc", "coherence", "own-mmu", "power-up", "power-clocks", "power-resets", "power-write", "reset-pulse", "firmware", "leave", "reason", "match"]
+  public static let directives: [StaticString] = ["driver", "class", "describe", "fallback", "dma-bits", "dma-window", "sd", "poweroff", "rtc", "coherence", "own-mmu", "power-up", "power-clocks", "power-resets", "power-write", "reset-pulse", "firmware", "write-partition", "show-partition", "leave", "reason", "match"]
 
   /// Manifests, one after another (a driver starts at its `driver` line),
   /// read as directives (D86).
@@ -279,6 +285,7 @@ public struct DriverIndex: Sendable {
           throw fail("'dma-bits' takes 12 to 64")
         }
         drivers[i].addressBits = bits
+        drivers[i].saysAddressBits = true
       } else if same(directive, "power-write") {
         guard rest.count == 2, let a = Self.wide(rest[0]), let v = Self.wide(rest[1]), a & 3 == 0, v <= 0xFFFF_FFFF else {
           throw fail("'power-write' takes a word's address and its value")
@@ -329,6 +336,12 @@ public struct DriverIndex: Sendable {
         guard rest.count == 1, Self.firmwarePath(Array(rest[0].utf8)) else { throw fail("'firmware' takes a path under lib/firmware") }
         guard !drivers[i].firmware.contains(where: { same($0, rest[0]) }) else { throw fail("'firmware \(rest[0])' twice") }
         drivers[i].firmware.append(rest[0])
+      } else if same(directive, "write-partition") {
+        guard rest.count == 1, Self.isGUID(Array(rest[0].utf8)) else { throw fail("'write-partition' takes a partition's unique GUID") }
+        drivers[i].writePartitions.append(rest[0])
+      } else if same(directive, "show-partition") {
+        guard rest.count == 1, Self.isGUID(Array(rest[0].utf8)) else { throw fail("'show-partition' takes a partition's unique GUID") }
+        drivers[i].showPartitions.append(rest[0])
       } else if same(directive, "match") {
         guard rest.count == 2 else { throw fail("'match' takes a kind and an id") }
         guard let rule = Self.rule(rest[0], rest[1]) else { throw fail("bad match '\(rest[0]) \(rest[1])'") }
@@ -344,6 +357,21 @@ public struct DriverIndex: Sendable {
       if l.rules.isEmpty { throw IndexError("\(l.origin): 'leave \(l.name)' matches nothing") }
       if l.reason.isEmpty { throw IndexError("\(l.origin): 'leave \(l.name)' gives no reason") }
     }
+  }
+
+  /// A GUID's text (8-4-4-4-12 hexadecimal digits) that isn't all zeros.
+  static func isGUID(_ t: [UInt8]) -> Bool {
+    guard t.count == 36 else { return false }
+    var some = false
+    for (i, c) in t.enumerated() {
+      if i == 8 || i == 13 || i == 18 || i == 23 {
+        guard c == 0x2D else { return false }
+        continue
+      }
+      guard c >= 0x30 && c <= 0x39 || c >= 0x61 && c <= 0x66 || c >= 0x41 && c <= 0x46 else { return false }
+      if c != 0x30 { some = true }
+    }
+    return some
   }
 
   /// A path under a directory, as bytes: no leading slash, no empty, `.` or `..` part.

@@ -1,0 +1,4 @@
+# Crypto, 9P, Noise and the pixel kernels as compiled for the device (user/test/swift/LibTest.swift).
+service lib-suite
+program libtest
+until

@@ -6,7 +6,7 @@
 // listings, writes, creates, removes, renames, errors as Node's, and a
 // read that waits while other channels are served.
 
-import Gate
+@testable import Gate
 import IPC
 @testable import NineP
 import Node
@@ -254,6 +254,27 @@ func importMountsTheTree(sealed: Bool) throws {
   _ = try notes.write(offset: 0, Array("noted".utf8))
   var local = try i.exported.namespace.open("/notes")
   #expect(try local.readText() == "noted")
+}
+
+/// Once its connection has ended, a gate keeps no idle thread, gets back
+/// one that was busy when its job is done, and starts no other.
+@Test func workersEndWithTheirConnection() throws {
+  let workers = Workers()
+  let started = Lock(), go = Lock(), done = Lock()
+  started.lock()
+  go.lock()
+  done.lock()
+  try workers.run {
+    started.unlock()
+    go.lock()
+    done.unlock()
+  }
+  started.lock()
+  workers.end()
+  go.unlock()
+  done.lock()
+  #expect(workers.lock.withLock { workers.idle.isEmpty })
+  #expect(throws: Status.canceled) { try workers.run {} }
 }
 
 /// A request's thread lets its handle go: reads through the import leave

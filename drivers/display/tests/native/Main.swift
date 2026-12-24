@@ -57,8 +57,13 @@ func numbers(_ ns: Namespace, _ path: String, _ word: String) -> [Int] {
       check(false, "a window opens")
       Process.exit(code: 1)
     }
-    let first = opened.first
-    var window = RadharcIPC.WindowClient(channel: opened.takeWindow())
+    var session: Handle?, input: Handle?, doorbell: Handle?
+    let first = opened.take(window: &session, input: &input, doorbell: &doorbell)
+    guard let session = session.take() else {
+      check(false, "the window's session")
+      Process.exit(code: 1)
+    }
+    var window = RadharcIPC.WindowClient(channel: session)
     check((try? window.place(x: 100, y: 100)) != nil, "it places itself")
     let flushes = numbers(ns, gpu, "images").dropFirst().first ?? 0
     let all = RadharcIPC.Area(x: 0, y: 0, width: Int32(w), height: Int32(h))
@@ -69,14 +74,28 @@ func numbers(_ ns: Namespace, _ path: String, _ word: String) -> [Int] {
     check((numbers(ns, gpu, "images").dropFirst(2).first ?? 1) == 0, "with no request failed")
     // What the output shows, read back through Radharc's `pixel` from the image the driver was last given: the window's
     // colour at (150, 150) and Platinum Indigo's desk at (20, 20), once the frame is copied and presented.
-    func shows(_ x: Int, _ y: Int, _ rgb: String) -> Bool {
+    func pixel(_ x: Int, _ y: Int) -> [UInt8] {
       guard var p = try? ns.open("/svc/windows/pixel"), (try? p.writeText("\(x) \(y)")) != nil,
         let text = try? p.readText()
-      else { return false }
-      return text.utf8.filter { $0 != 0x0A }.elementsEqual(rgb.utf8)
+      else { return [] }
+      return text.utf8.filter { $0 != 0x0A }
     }
+    func shows(_ x: Int, _ y: Int, _ rgb: String) -> Bool { pixel(x, y).elementsEqual(rgb.utf8) }
     check(within(10) { shows(150, 150, "cc3366") && shows(20, 20, "3f5868") },
           "the output shows the window's colour on the desk")
+    imageChecks(ns, gpu)
+    var number: Int64 = 1
+    driverEnds(ns, gpu, present: { color in
+      number += 1
+      _ = try? window.present(seq: first.seq, width: UInt32(w), height: UInt32(h),
+                              layers: [RadharcIPC.Layer(image: 0, color: color, area: all)], damage: [], acquire: 0, number: number)
+    }, shows: { color in
+      let digits = Array("0123456789abcdef".utf8)
+      var want: [UInt8] = []
+      for shift in [20, 16, 12, 8, 4, 0] { want.append(digits[Int(color >> UInt32(shift) & 0xF)]) }
+      return pixel(150, 150) == want
+    })
+    radharcEnds(ns, gpu)
     _ = consume window
     Process.exit(code: finish())
   }

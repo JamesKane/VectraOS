@@ -1,0 +1,7 @@
+# A trial system that came up is committed: the record on the ESP says the running slot is good. Nothing happens for a system that isn't a trial.
+service autocommit
+program update
+arg --commit
+arg --if-trial
+mount /mnt/esp esp/volume create
+mount /svc/esp esp

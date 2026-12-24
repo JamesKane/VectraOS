@@ -204,6 +204,16 @@ final class Failing: @unchecked Sendable {
   #expect(service.status.contains("sync failed"))
 }
 
+/// With no volume there is nothing to sync, so a restart's `shutdown` line
+/// is taken; every other command is refused.
+@Test func withoutAVolumeOnlySyncIsTaken() throws {
+  try FsService.controlWithoutVolume("sync")
+  try FsService.controlWithoutVolume("sync\n")
+  for line in ["", "sync now", "syncs", "snap", "unsnap 2026/1030", "unlock words", "rebuild-bitmap", "slot remove 1"] {
+    #expect(throws: NodeError.unsupported) { try FsService.controlWithoutVolume(line) }
+  }
+}
+
 /// A `clone` the service can't serve leaves the file's open count as it
 /// was: an open file still outlives its name.
 @Test func aCloneThatCannotBeServedLeavesTheFileOpen() throws {
@@ -234,7 +244,7 @@ func drain(_ end: borrowing Handle) -> Int {
 
 /// A client that reads nothing is never left more messages than a channel
 /// holds (3500): past that the kernel's policy exception kills the writer
-/// (channel(2), D213), and with it the file system. A watched directory's
+/// (D213), and with it the file system. A watched directory's
 /// changes stop at the limit with one `overflow`; a live query's matches
 /// wait, and all come to a reader that says it has read, as does the whole
 /// query again after more changes than wait.
@@ -293,6 +303,35 @@ func drain(_ end: borrowing Handle) -> Int {
   #expect(reset != nil)
   if let reset { #expect(after[reset...].filter { $0.kind == .added }.count >= 5700) }
   #expect(after.last?.kind == .current)
+}
+
+/// Two sets of an attribute close together (Settings' delay set and put
+/// back): each is its own change to a watcher of the folder, none folded
+/// into one already sent, so a follower that reads the value after every
+/// change ends with the last.
+@Test func everySetOfAnAttributeReachesAWatcher() throws {
+  let v = try Volume(try Disk())
+  var root = FsIPC.DirectoryClient(channel: try v.root())
+  var file = try root.makeFile("Keyboard")
+  try root.sync()
+  var watcher = NodeIPC.NodeClient(channel: try v.root())
+  _ = try watcher.run([.watch(since: 0)])
+  func value(_ n: UInt8) -> FsIPC.Attribute { FsIPC.Attribute(name: "Keyboard:RepeatDelay", kind: 2, value: [n, 0, 0, 0, 0, 0, 0, 0]) }
+  for round in 0..<200 {
+    try file.setAttribute(value(30))
+    try file.setAttribute(value(50))
+    var read: [UInt8] = []
+    for _ in 0..<2 {
+      // (The deadline only ends a check that would hang.)
+      guard case .changed(let c)? = try? watcher.nextEvent(deadline: Clock.monotonic() + 30_000_000_000) else {
+        Issue.record("round \(round): a set was never announced")
+        return
+      }
+      #expect(c.kind == .modified)
+      read = try file.getAttribute("Keyboard:RepeatDelay").value
+    }
+    #expect(read.first == 50)
+  }
 }
 
 /// What one channel's clients may hold open is bounded, and the rest of the

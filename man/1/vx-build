@@ -1,7 +1,7 @@
 page vx-build 1
 summary build, test and boot the images of each arch
 names vx-build vx-test vx-boot
-src tools/vx/main.swift tools/vx/BuildCommand.swift tools/vx/TestCommand.swift tools/vx/HostTests.swift tools/risk/lib/Risk.swift tools/vx/CpuCommand.swift
+src tools/vx/main.swift tools/vx/Images.swift tools/vx/BuildCommand.swift tools/vx/TestCommand.swift tools/vx/HostTests.swift tools/risk/lib/Risk.swift tools/vx/CpuCommand.swift
 keys cmake ninja qemu ctest image arch risk changed cpu
 
 # SYNOPSIS
@@ -18,34 +18,43 @@ vx boot [arch] [--cpu [key] [--peer key]... | --desktop]
 # DESCRIPTION
 
 These commands drive CMake's per-arch trees, `build/<arch>/`, which the presets in `CMakePresets.json` configure.
-An <arch> is `amd64`, `arm64` or `rv64`.
+An <arch> is `amd64` or `arm64`.
 Each also has a release preset, `<arch>-release`, whose tree is `build/<arch>-release/`: the same optimised build with `CROI_DEBUG` off, which leaves out the log lines below INFO and pacing (logging(2)), the kernel's self-tests and the test programs it carries (`croi.test=` is ignored, and said to be), the debugging syscalls and the test hooks behind them, whatever the command line says, and zhouyi(3)'s `ctl`.
 A release kernel that still holds a self-test fails to link.
 `cmake --preset <arch>-release` configures it and `cmake --build --preset <arch>-release` builds it; its one test is `boot-release`, which asks for `croi.log=debug` and must run at INFO, and for the debugging syscalls, which it must allow.
 
 `vx build` configures each <arch> given, once, and builds it.
-With none it builds all three.
+With none it builds both.
 A tree is configured when it has no `build.ninja`; after that only the build runs.
 
 `vx test` builds each <arch>, then runs that arch's QEMU tests with `ctest`, one arch after another, each arch's boots several at once: one for every four of the host's CPUs (each QEMU has four vCPUs), at least one.
 No arch's run should take more than 5 minutes; a check that flakes under this load is removed, not retried.
-With no <arch> it tests all three.
+With no <arch> it tests both.
 It stops at the first arch whose build or tests fail, and exits 1.
 `--only` runs just the named `ctest` tests of each <arch>, after its build; a name an arch doesn't have is reported and skipped.
 
-`vx boot` builds one <arch> (`amd64` by default) and boots it interactively in QEMU, with edk2 firmware from `/usr/share/edk2`, by running `ninja -C build/<arch> run`.
-Ctrl-A x quits QEMU.
+`vx boot` builds the desktop's image of one <arch> (`amd64` by default) and boots it interactively in QEMU, by running `ninja -C build/<arch> run-desktop`: every service and app under its own manifest, on the machine the boot tests use (`kernel/tools/check-boot-uefi.sh`), with a window for the screen and the console on this terminal.
+Ctrl-A x quits QEMU; reboot(8) restarts the machine in the same QEMU.
+Its disk, 1 GiB and sparse, and its firmware's variables are kept in `build/<arch>/run-desktop/`; removing that directory starts afresh.
+Its network reaches nothing outside.
+`ATHANOR_DISPLAY` in the environment is QEMU's `-display`: `none` shows no window.
 More than one <arch> is refused.
-With `--cpu` it boots the cpu image instead: the launcher and every service, with a cpu server (cpu(8)) for the terminal whose public key is <key>, 64 hex digits, or this terminal's own (vx-cpu(1)) without one, and for each `--peer`'s, another node whose cpu(1) may call it.
+With `--cpu` it boots the cpu image instead, its files in `build/<arch>/run-cpu/`: the services without the desktop's apps, with a cpu server (cpu(8)) for the terminal whose public key is <key>, 64 hex digits, or this terminal's own (vx-cpu(1)) without one, and for each `--peer`'s, another node whose cpu(1) may call it.
 The key goes to `build/<arch>/cpu/terminal`, which the image carries as `lib/cpu/terminal`; the node makes its own key and prints it on the console, which `vx cpu -k` takes the first time (vx-cpu(1)); the node's port 17019 is forwarded from 17019 on 127.0.0.1, so `vx cpu localhost` reaches it.
 No other image has a cpu server.
-Where tier 1 is built, the cpu image also has the peer comparison's program, `bin/peer-bench` (`tools/peer-bench`), run from a cpu session.
-With `--desktop` it boots the desktop's image: the launcher and every service, with radharc(4) on the framebuffer, which takes the keyboard from the console's shell.
+`--desktop` names what `vx boot` does without `--cpu`.
+
+The Orange Pi 6 Plus's everyday desktop is an image no `vx` command builds: `cmake --build build/arm64 --target athanor-everyday-esp` makes `build/arm64/esp-athanor-everyday`, with every app and service, the board's drivers, the GPU's firmware (vx-firmware(1)) and a cpu server for this terminal's key; the node's key is in `build/arm64/everyday/keys/node.pub`.
+It has the desktop's shortcuts (chords(4)) and its tiling layout (master-stack(4)), and two programs to look at in Deskbar's menu: Minimal, the SDK's smallest window (sdk(2)), and Spinning Square, which the GPU draws and which ends at once where no GPU renders.
+With tier 1 (`tools/toolchain/README.md`) and the ports' sources (`ports/glmark2/README.md`, `ports/vkmark/README.md`) its menu has the benchmarks glmark2(8) and vkmark(8) too: `cmake --preset arm64 -B build/tier1-arm64 -DATHANOR_TIER1=ON`, then the same target there.
+Checks and loads that the menu leaves out are started by name (start(1)): twenty, compose-cpu and loinnir-test(8), and with tier 1 gl-test(8), vulkan-test(8), vulkan-present(8) and compose-test.
+It writes no disk: its `/data` is on a ramdisk(4), and is gone at a restart.
+So Radharc asks at every boot whether chords may take its keys (radharc(4)): `Always` lasts until the restart.
 
 `vx test --changed` runs only what a change puts at risk, on each tested arch, or on those named.
 The change is every file that differs from where the tree left <ref> (`main` by default): committed, staged, unstaged and untracked.
 Each file's row in `docs/risk.tsv` names what it risks; the longest path matching the file wins, and a file with no row risks everything.
-A build file (`CMakeLists.txt`, `kernel/CMakeLists.txt`, `cmake/CroiUser.cmake`, `cmake/Tier1.cmake`) is read for what its changed lines name: the sources under `${PROJECT_SOURCE_DIR}/` or `${CMAKE_SOURCE_DIR}/`, directly or through one of the file's own `_name` variables set to them, stand in for it, and the tests named (`boot-...`, `...-pixels`) run on each tested arch.
+A build file (`CMakeLists.txt`, `cmake/CroiUser.cmake`, `cmake/Tier1.cmake`) is read for what its changed lines name: the sources under `${PROJECT_SOURCE_DIR}/` or `${CMAKE_SOURCE_DIR}/`, directly or through one of the file's own `_name` variables set to them, stand in for it, and the tests named (`boot-...`, `...-pixels`) run on each tested arch.
 A changed line that names neither, the build's own machinery, also runs the file's row, a small canary set; a global such as `CROI_QEMU` isn't followed.
 The plan is the union of the rows: the SwiftPM test targets, run by one `swift test --filter`; each arch to build, with its `ctest` tests or its whole suite; and the checks among `vx man --check`, `vx loc --check`, `vx hardware --check`, `vx rc-oracle`, `vx test --check` and the release builds' `boot-release`.
 `vx` prints the plan, then runs it, and exits 1 if any part fails.
@@ -55,6 +64,7 @@ This is the test run for work in progress; the full suite, `vx ci`, is the one t
 
 `vx test --check` checks `docs/risk.tsv` against the tree: every path in it exists, every test target is in `Package.swift`, every test name is one of its arches' `ctest` tests, and every test target and every test of `amd64` and `arm64` is named by some row (a row of `all` names nothing).
 An arch whose tree isn't configured has its names left unchecked, and says so.
+The test names are the configured trees': with any problem it also prints the `cmake --preset` commands that configure them again, since a tree configured before a test was added or removed gives the old names.
 `vx ci` runs it.
 
 It also checks each mutants file (vx-mutate(1)): its `suite` is a test target, and each file its edits name is in the tree.
@@ -92,7 +102,7 @@ vx(1), vx-ci(1), vx-bench(1)
 
 # DIAGNOSTICS
 
-`unknown arch <name>; vx knows amd64, arm64, rv64` for any other word.
+`unknown arch <name>; vx knows amd64, arm64` for any other word.
 `<file> has no row in docs/risk.tsv: everything runs` for each changed file the map doesn't cover.
 `vx test --check` prints `docs/risk.tsv:<line>: <path>: ` and the problem for each, then `vx: risk: <n> problems`.
 A failed step prints `vx: <step> FAILED` and the tail of its log.

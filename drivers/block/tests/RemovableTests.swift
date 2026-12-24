@@ -19,7 +19,7 @@ import Testing
   // The one channel a mount holds, kept across the media.
   var dir = NodeIPC.NodeClient(channel: try unit.channel())
   var ctl = try dir.open("ctl")
-  #expect(try ctl.readText() == "inquiry none\ngeometry 0 512\nalignment 512 0\npart data 0 0\n")
+  #expect(try ctl.readText() == "inquiry none\ngeometry 0 512\nalignment 512 0\npart data 0 0\nreadonly 1\n")
   var empty = try dir.open("data")
   #expect(try empty.read(offset: 0, max: 16).isEmpty)
   #expect(throws: (any Error).self) { try empty.write(offset: 0, [UInt8](repeating: 1, count: 512)) }
@@ -48,5 +48,5 @@ import Testing
   // It goes: no medium again.
   unit.change(to: nil)
   var gone = try dir.open("ctl")
-  #expect(try gone.readText() == "inquiry none\ngeometry 0 512\nalignment 512 0\npart data 0 0\n")
+  #expect(try gone.readText() == "inquiry none\ngeometry 0 512\nalignment 512 0\npart data 0 0\nreadonly 1\n")
 }

@@ -44,6 +44,7 @@ The objects are `src`, `dst`, `wdir`, `type`, `data`, `attr` and `arg`.
   Its groups are `$1` to `$9`, and the whole match `$0`.
 : `isfile`, `isdir`
   The argument, taken against `wdir` if it is not an absolute path, names a file or a directory.
+  The plumber looks it up in its own namespace, the mounts its manifest gives it; a path outside them is neither.
   It is then `$file` or `$dir`.
 : `set`
   The field becomes the argument.
@@ -59,40 +60,41 @@ The actions:
   The message goes to the port.
   A ruleset needs one.
 : `plumb client APP ARG ...`
-  If no one reads the port, start APP with the arguments and hold the message until the port is opened.
+  If no one reads the port, starts APP with the arguments, and holds the message until the port is opened.
+  APP is a program of the boot image, by its name in `/bin`.
 : `plumb start APP ARG ...`
-  If no one reads the port, start APP and drop the message.
+  If no one reads the port, starts APP in the same way, and drops the message.
 
-The rules in force when the plumber starts send a compiler's `file:line` and a text file's name to `edit` (the first adds an `addr` attribute), a page of the manual, `name(N)`, to `man`, which guide(4) reads, a URL to `web`, a `mailto:` address to `mail`, and an `image/` type to `image`.
+The rules in force when the plumber starts send a compiler's `file:line`, a text file's name, and a `text/` type whose data is a file (a document tracker(4) opens, as `text/markdown`), to `edit` as the file's whole path (the first adds an `addr` attribute), a page of the manual, `name(N)`, to `man`, a URL to `web`, a `mailto:` address to `mail`, and an `image/` type to `image`.
+Programs add their own by writing `rules`: tracker(4) adds rules that send a folder (type `folder`, or text that is a path under `/data` without a dot) to `folder` and type `tracker/find` to `find`, and reads both ports; no program of the system reads `edit`.
 
 ## Ports
 
 A port is a file for each `plumb to` in the rules, made when the rules are read and never taken away.
-Each channel open on a port gets its own copy of every message sent to it after the open.
+Each open file on a port gets its own copy of every message sent to it after the open.
 A read returns one message, or as much of it as the read asks for, the rest on the next read, and waits if there is none.
 
-When a message is sent to a port nobody has open, `plumb client` starts the program and holds the message for the first channel to open the port; at most 32 are held, the oldest dropped.
-`plumb start` starts the program and drops the message.
-With neither, the write to `send` fails.
-A program is started from `/bin`, never through a shell, and is given the plumber's tree at `/mnt/plumb` and the plumber's `/bin`.
-The plumber logs each message it routes or refuses, and each program it starts.
+When a message is sent to a port nobody has open, and its ruleset starts no program or the program can't be started, the write to `send` fails.
+The plumber logs each message it routes or refuses.
+
+A program the plumber starts has the message's `wdir` as its directory, the plumber's tree at `/mnt/plumb` and the boot image's programs at `/bin`, and nothing else in its namespace.
+What it prints goes to the system's log, and the plumber logs its start and its end, with its exit string if it had one.
 
 # EXAMPLES
 
-A ruleset to write to `rules`: text beginning `hello` goes to a port `greet`, and if no one reads it `cat` is started to read it.
+A ruleset to write to `rules`: text beginning `hello` goes to a port `greet`.
 
 ```text
 type is text
 data matches 'hello .*'
 plumb to greet
-plumb client cat /mnt/plumb/greet
 ```
 
 # FILES
 
 : `/mnt/plumb/send`
   Write a message here to have it routed.
-  The write is refused with `invalid` if the bytes are not a message, `notFound` if no ruleset takes it, and `io` if the port has no reader and the ruleset starts nothing, or the program could not be started.
+  The write is refused with `invalid` if the bytes are not a message, `notFound` if no ruleset takes it, and `io` if the port has no reader and nothing was started.
   Reads give nothing.
 : `/mnt/plumb/rules`
   Reads give the rules in force.
@@ -109,7 +111,7 @@ plumb client cat /mnt/plumb/greet
 
 # SEE ALSO
 
-manifest(6), launcher(8), intro(4)
+manifest(6), launcher(8), intro(4), tracker(4)
 
 # DIAGNOSTICS
 
@@ -117,7 +119,9 @@ A rule that is wrong is refused, and the plumber's log says why with the line, s
 
 # BUGS
 
-`isfile` and `isdir` never hold: the plumber is not told what files there are.
-A message is never taken by a ruleset that needs a file, which includes the first two of the rules it starts with.
+A program the plumber starts sees no volume, so it can't open a file under `/data` that a message names, and it can start no programs itself; a script can't be started.
+The programs the plumber started end when it does, so a restart of the plumber ends them.
+A document reaches a program only if one is running with the port open: no program of the system opens `edit`, so a document opened in Tracker is refused.
+`isfile` and `isdir` see only what the plumber's manifest mounts: in the images whose plumber mounts no `/data`, they never hold.
 
 A write to `rules` cannot remove a rule.

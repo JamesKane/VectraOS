@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// rc's machine on croi (M6j part 2c; V2: on rings, D46): its programs are
-// its namespace's (D71: /bin, the bootfs service's), started in a job of its own, each with its descriptors
-// (Sys's ChildStdio: a ring per descriptor, one way) and rc's namespace in
-// its Startup (D65). A child gets each descriptor rc's table has for it,
-// fd 2 and any above it too (up to td_stdio.h's limits); one writer per
+// rc's machine: its programs are the boot image's (bin/NAME, which /bin/NAME
+// names) and any other ELF file its namespace names, a volume's say, each started in a domain of its own with its descriptors (Sys's
+// ChildStdio: a ring per descriptor, one way, D46) and rc's namespace in
+// its startup (D65). A child gets each descriptor rc's table has for it,
+// fd 2 (unless it is 1's stream: Rc.given) and any above it too (up to
+// td_stdio.h's limits); one writer per
 // ring: rc relays, a thread a descriptor, between a child's ring and the
 // stream rc's descriptor names (a pipe, a file, a backquote's capture,
-// rc's own). A pipe is a channel pair of rc's own, its writer's closing
-// its reader's end. A child given rc's own stdin reads an empty one, since
+// rc's own). Both ends of a pipe are therefore rc's: it is a queue (Pipe.swift),
+// its writer's closing its reader's end. When what a program writes into has
+// no reader left, its relay lets the ring go, and the program's next write
+// ends it with a note (note(2)): so a pipeline's reader ends its writers.
+// A child given rc's own stdin reads an empty one, since
 // a relay would take the terminal's next line from rc (rc on a /dev/cons
 // shares its terminal: Terminal.swift, which lends it to the program
 // instead). <{} and >{} name a pipe's end /dev/fd/N, N one
@@ -17,85 +21,35 @@
 import FDIO
 import Fs
 import IPC
+import Loader
 import Node
 import Rc
 import Sys
 import TDNative
 
-/// A handle a class keeps: lent out by `with`, closed by `close` (or its
-/// end). Its number is kept, not a `Handle?`: a class's noncopyable
-/// optional can't be unwrapped without moving it.
-final class Owned: @unchecked Sendable {
-  private(set) var raw: UInt32
-  init(_ h: consuming Handle) { raw = h.release() }
-  deinit { close() }
-  func close() {
-    if raw != 0 { _ = Handle(raw: raw) }  // dropped: closed
-    raw = 0
-  }
-  /// `body` with the handle, borrowed; nil once it's closed.
-  func with<R>(_ body: (borrowing Handle) -> R) -> R? {
-    guard raw != 0 else { return nil }
-    let h = Handle(raw: raw)
-    let r = body(h)
-    _ = h.release()
-    return r
-  }
-}
+/// A thread of rc's that can be waited for: a Signal says that it has
+/// ended, since a thread's end can't itself be waited for.
+final class Relay: @unchecked Sendable {
+  let done: Handle
 
-/// One end of a pipe: a channel end of rc's own. Writes go as messages,
-/// reads wait for one; the other end's closing is the end. Its holders are
-/// counted: rc, which drops its hold once the program writing the pipe is
-/// started, and that program's relay, which writes on until the program's
-/// output ends. The channel end closes with the last (a channel handle
-/// can't be duplicated: an endpoint has one reader, as in Zircon).
-final class PipeStream: RcStream, @unchecked Sendable {
-  let owned: Owned
-  let lock = Lock()
-  var holders = 1
-  /// Its reading end (a program given it reads it).
-  let source: Bool?
-  init(_ h: consuming Handle, reads: Bool) {
-    owned = Owned(h)
-    source = reads
-  }
-
-  /// One more holder, which will `close` it once.
-  func hold() { lock.withLock { holders += 1 } }
-
-  func write(_ bytes: [UInt8]) {
-    var at = 0
-    while at < bytes.count {
-      let n = min(32_768, bytes.count - at)
-      let ok = owned.with { h in (try? Channel.write(h, bytes: Array(bytes[at..<(at + n)]))) != nil } ?? false
-      if !ok { return }  // the reader has gone
-      at += n
-    }
-  }
-
-  func read() -> [UInt8]? {
-    owned.with { h -> [UInt8]? in
-      while true {
-        do throws(Status) {
-          let m = try Channel.read(h)
-          if !m.bytes.isEmpty { return m.bytes }
-        } catch .shouldWait {
-          _ = try? h.wait(for: Signals.readable | Signals.peerClosed)
-        } catch {
-          return nil  // the writer closed: the end
-        }
+  init(_ body: @escaping @Sendable () -> Void) throws(Status) {
+    done = try Signal.create()
+    let its = try done.duplicate(Rights.raise).release()
+    do throws(Status) {
+      _ = try Thread.spawn {
+        body()
+        let signal = Handle(raw: its)
+        try? Signal.raise(signal, 1)
+        _ = consume signal
       }
-    } ?? nil
+    } catch {
+      close(raw: its)
+      throw error
+    }
   }
 
-  /// Drops a hold: the last closes the channel end.
-  func close() {
-    let last = lock.withLock { () -> Bool in
-      holders -= 1
-      return holders == 0
-    }
-    if last { owned.close() }
-  }
+  /// Waits until it has ended: once, by one thread.
+  func join() { _ = try? Signal.wait(done, mask: 1) }
 }
 
 /// One of fdio's files.
@@ -112,6 +66,7 @@ final class FileStream: RcStream {
     guard fd >= 0 else { return Errno.badDescriptor.text }
     var done = 0
     while done < bytes.count {
+      let fd = self.fd
       let r = bytes[done...].withUnsafeBytes { b in FDIO.write(fd, b) }
       switch r {
       case .success(let n) where n > 0: done += n
@@ -133,93 +88,118 @@ final class FileStream: RcStream {
   }
 }
 
-/// A started program, its stdio, the threads relaying it, and its exit
-/// string's page (D72).
+/// A started program, its descriptors, the threads relaying them, and its
+/// exit string's page (D72).
 final class Job: RcJob {
-  let process: Owned
+  let program: Spawned
   let stdio: ChildStdio
-  var relays: [Owned]
+  var relays: [Relay]
   let said: ExitString
+  /// The exit code of a program a note ended.
+  static let killed: UInt64 = 130
+  /// The note that ended it (NoteQueue's, with its lock).
+  var note: String? = nil
   /// Its name, as Plan 9's kernel keeps a process's text.
   let name: String
-  /// Its process's koid ($apid).
+  /// Its number ($apid).
   let id: UInt64
   /// Its stdin, while it has the terminal (Terminal.swift).
   var lent: ChildStream? = nil
-  init(process: consuming Handle, name: String, stdio: ChildStdio, relays: [Owned], said: consuming ExitString) {
-    id = (try? process.info().koid) ?? 0
-    self.process = Owned(process)
+  init(_ program: Spawned, name: String, stdio: ChildStdio, relays: [Relay], said: consuming ExitString) {
+    id = Numbers.next()
+    self.program = program
     self.name = name
     self.stdio = stdio
     self.relays = relays
     self.said = said
   }
+  /// An ended program's domain goes with its last handle.
+  deinit { close(raw: program.domain) }
+
   /// Its status as Plan 9's wait message gives it: "" if it succeeded,
-  /// else `name pid: why`, why its exit string (or, if it said none, its
-  /// code, or `killed`).
+  /// else `name pid: why`, why its exit string or the note it died of
+  /// (or, if it said nothing, its code).
   func wait() -> String {
-    let code = process.with { p -> Int64 in
-      _ = try? p.wait(for: Signals.terminated)
-      return (try? Process.info(p).returnCode) ?? 0
-    } ?? 0
+    let code = Int64(bitPattern: program.exitCode())
+    let note = NoteQueue.shared.done(self)
     if let lent { Terminal.current?.reclaim(lent) }
     lent = nil
-    for t in relays { t.with { h in try? Thread.join(h) } }
+    for r in relays { r.join() }
     relays.removeAll()
     var why = said.read()
-    if why.isEmpty && code != 0 { why = code == -1024 ? "killed" : String(code) }  // TASK_RETCODE_SYSCALL_KILL
+    if why.isEmpty, code == Int64(Self.killed), let note { why = note }
+    if why.isEmpty && code != 0 { why = String(code) }
     return why.isEmpty ? "" : name + " " + String(id) + ": " + why
   }
 }
 
-/// rc's machine. A program is a file of its namespace that gives memory to
-/// run (Node's `memory`, D71): /bin's, the bootfs service's, as $path is
-/// Plan 9's `(. /bin)`. A file starting `#!` runs as a kernel's exec runs
-/// one: its interpreter, an argument if the line has one, the file, then
-/// the rest. A child that is rc (a script's interpreter, or rc run by
-/// name) is given a job under rc's, to start its own.
+/// The numbers rc gives what it starts ($apid), from 2: threads of its own
+/// as well as programs, so not the kernel's.
+enum Numbers {
+  static let last = Locked<UInt64>(1)
+  static func next() -> UInt64 {
+    last.withLock { n in
+      n += 1
+      return n
+    }
+  }
+}
+
+/// rc's machine. A program is a file of the boot image, `bin/NAME`, which
+/// rc knows as /bin/NAME, as $path is Plan 9's `(. /bin)`; or an ELF file at
+/// its path in the namespace, read whole and loaded from there. A file starting
+/// `#!` runs as a kernel's exec runs one: its interpreter, an argument if the
+/// line has one, the file, then the rest. A child that is the boot image's rc (a
+/// script's interpreter, or rc run by name) or vt (Programs.starts) is given the boot image and the right to
+/// make memory runnable, as this one was, to start its own; no other is.
 ///
 /// Where 9front forks (a backquote, a subshell, a pipeline's earlier
 /// stage, `&`, <{}), rc runs a copy of itself on a fork of this: its own
 /// directory, and its namespace shared until it does `rfork n`, as a Plan 9
 /// fork's are. Paths are resolved here against them, and FDIO given them
 /// absolute (its directory and namespace are the process's).
-final class CroiSystem: RcSystem {
-  /// What rc and its forks share: the job programs start in, the jobs
-  /// `rfork s` made (kept while rc lives), and the streams numbered for
-  /// <{} and >{}.
+final class AthanorSystem: RcSystem {
+  /// What rc and its forks share: the programs it starts (fdio's
+  /// Programs), and the streams numbered for <{} and >{}.
   final class Shared: @unchecked Sendable {
-    let job: Handle
-    var groups: [UInt32] = []
+    let programs: Programs
     let lock = Lock()
     var numbered: [Int32: RcStream] = [:]
     var nextNumber: Int32 = 32
-    init(job: consuming Handle) { self.job = job }
+    init(image: consuming Handle) throws(Status) { programs = try Programs(image: image) }
   }
   let shared: Shared
-  /// This rc's directory and namespace, and the job its programs start in:
-  /// its note group (proc(4)'s notepg), a new one after `rfork s`.
+  /// This rc's directory and namespace.
   var cwd: String
   var namespace: Namespace?
-  var job: UInt32
+  /// Whether it is in the note group rc was started in, whose notes come to
+  /// what it starts (NoteQueue); not after `rfork s`.
+  var grouped = true
+  /// Whether it is rc's own, not a fork's; and for a fork the notes that
+  /// had come when it was made.
+  let own: Bool
+  let noted: Int
 
-  init(job: consuming Handle) {
-    shared = Shared(job: job)
+  init(image: consuming Handle) throws(Status) {
+    shared = try Shared(image: image)
     cwd = FDIO.currentDirectory
     namespace = FDIO.namespace
-    self.job = shared.job.raw
+    own = true
+    noted = 0
   }
 
-  init(_ shared: Shared, cwd: String, namespace: Namespace?, job: UInt32) {
-    self.shared = shared
-    self.cwd = cwd
-    self.namespace = namespace
-    self.job = job
+  init(forking s: AthanorSystem) {
+    shared = s.shared
+    cwd = s.cwd
+    namespace = s.namespace
+    grouped = s.grouped
+    own = false
+    noted = NoteQueue.shared.count
   }
 
   /// A fork's: the same namespace (until it forks its own), its own
   /// directory.
-  func fork() -> RcSystem { CroiSystem(shared, cwd: cwd, namespace: namespace, job: job) }
+  func fork() -> RcSystem { AthanorSystem(forking: self) }
 
   func bind(_ new: String, _ old: String, _ how: RcBind, create: Bool) -> String? {
     guard let namespace else { return "no namespace to bind in" }
@@ -270,12 +250,7 @@ final class CroiSystem: RcSystem {
     return FileStream(fd, reads: mode == .read ? true : mode == .readWrite ? nil : false)
   }
 
-  func pipe() -> (RcStream, RcStream) {
-    guard let ends = try? Channel.create() else {
-      return (PipeStream(Handle(raw: 0), reads: true), PipeStream(Handle(raw: 0), reads: false))
-    }
-    return (PipeStream(ends.a, reads: true), PipeStream(ends.b, reads: false))
-  }
+  func pipe() -> (RcStream, RcStream) { PipeStream.pair() }
 
   /// A number for `s` (32 to 63, round again: below td_stdio.h's limit
   /// and above what a script names), its path /dev/fd/N.
@@ -289,11 +264,11 @@ final class CroiSystem: RcSystem {
     return (n, "/dev/fd/\(n)")
   }
 
-  /// The program at `path`: its file's memory, to run, if the namespace's
-  /// server gives it.
-  func program(_ path: String) -> NodeIPC.Memory? {
-    guard let namespace, let p = full(path) else { return nil }
-    return try? namespace.memory(p, executable: true)
+  /// The program at `path`, if there is one: an ELF file (one starting `#!`
+  /// is a script, which `interpreter` reads), the boot image's first.
+  func program(_ path: String) throws(RcRefusal) -> Programs.Place? {
+    guard let p = full(path) else { return nil }
+    do throws(LoadFailure) { return try shared.programs.find(p, in: namespace) } catch { throw RcRefusal(error.message) }
   }
 
   /// A script's `#!` line: its interpreter and the argument after it, if
@@ -308,125 +283,120 @@ final class CroiSystem: RcSystem {
     return (first, words.count > 1 ? words.dropFirst().joined(separator: " ") : nil)
   }
 
-  /// Whether a program's memory is a script (`#!`), which a server that
-  /// gives every file to run (bootfs's bin) gives as it does a binary.
-  static func script(_ memory: borrowing NodeIPC.Memory) -> Bool {
-    guard memory.size >= 2, let m = try? VMO.map(memory.vmo, length: 4096, writable: false) else { return false }
-    return m.read(at: 0, count: 2) == Array("#!".utf8)
-  }
-
-  func executable(_ path: String) -> Bool {
-    if let m = program(path), !Self.script(m) { return true }  // (its memory closed)
+  func executable(_ path: String) throws(RcRefusal) -> Bool {
+    if try program(path) != nil { return true }
     guard let i = interpreter(path) else { return false }
-    return program(i.path) != nil
+    return try program(i.path) != nil
   }
 
-  /// A thread relaying `body`, kept to be joined.
-  static func relay(_ body: @escaping @Sendable () -> Void) -> Owned? {
-    guard let thread = try? Thread.spawn(body) else { return nil }
-    return Owned(thread)
-  }
-
-  func start(_ path: String, _ argv: [String], fds: [Int32: RcStream], environment: [String]) -> RcJob? {
-    if let m = program(path), !Self.script(m) { return start(path, m, argv, fds: fds, environment: environment) }
-    guard let i = interpreter(path), let m = program(i.path) else { return nil }
+  func start(_ path: String, _ argv: [String], fds: [Int32: RcStream], environment: [String]) throws(RcRefusal) -> RcJob? {
+    if let p = try program(path) { return try start(program: p, argv, fds: fds) }
+    guard let i = interpreter(path), let p = try program(i.path) else { return nil }
     let args = [i.path] + (i.argument.map { [$0] } ?? []) + [path] + argv.dropFirst()
-    return start(i.path, m, args, fds: fds, environment: environment)
+    return try start(program: p, args, fds: fds)
   }
 
-  /// Starts the program at `path`, from its memory.
-  func start(_ path: String, _ memory: borrowing NodeIPC.Memory, _ argv: [String], fds: [Int32: RcStream],
-             environment: [String]) -> RcJob?
+  /// The program `file` loaded into a new domain, not yet
+  /// started; an rc may start programs too.
+  func load(_ file: Programs.Place, starts: Bool) throws(RcRefusal) -> Spawned {
+    do throws(LoadFailure) { return try shared.programs.load(file, in: namespace, starts: starts) } catch {
+      throw RcRefusal(error.status == .noMemory ? error.message + ": " + NamespaceError.transport(.noMemory).text : error.message)
+    }
+  }
+
+  /// What a program of rc's is to be started with, or why not.
+  func prepare(_ child: Spawned, _ argv: [String], starts: Bool, given: [(fd: Int32, stream: RcStream)],
+               _ block: inout StartupBuilder) throws(Status) -> ChildStdio
   {
-    let name = String(path.split(separator: "/").last ?? Substring(path))
-    var entry = ProgramEntry(image: memory.vmo.raw, offset: 0, length: Int(memory.size), name: name)
-    entry.libraries = namespace?.libraries
-    // Its environment is rc's group, at the /env of rc's namespace (D81),
-    // rc's variables written there already; its directory there as $PWD
-    // (M6m: the file commands' paths are rc's), written each time, since
-    // rc's forks share the group with their own directories.
-    try? namespace?.setEnvironment("PWD", Array(cwd.utf8) + [0])
-    let startup = Startup(args: argv)
+    block.args = argv
+    // This copy of rc's directory: its forks have their own.
+    block.directory = cwd
     // rc's namespace whole: each union's members in their order, those
     // marked for creating so marked, sealed if it is.
-    if let ns = namespace { try? startup.mount(ns) }
+    if let ns = namespace {
+      do throws(NamespaceError) { try block.mount(ns, in: child) } catch { Log.warning("rc: a mount isn't passed on: " + error.text) }
+    }
+    if starts {
+      block.add(HandleType.bootfs, raw: try child.give(shared.programs.image.raw, rights: (Rights.mapRead | Rights.grant).bits))
+    }
+    // Each of its descriptors, as many as a child takes: one it reads
+    // if its stream is a source (or it is fd 0), one it writes if not.
+    return try ChildStdio(for: child, in: &block,
+                          descriptors: given.map { (fd: $0.fd, childReads: $0.stream.source ?? ($0.fd == 0)) })
+  }
+
+  /// Starts the program `file`. Only the boot image's rc may start programs.
+  func start(program file: Programs.Place, _ argv: [String], fds: [Int32: RcStream]) throws(RcRefusal) -> RcJob {
+    let name = file.name
+    let starts = Programs.starts(file, by: .shell)
+    // Its environment is rc's group, at the /env of rc's namespace (D81),
+    // rc's variables written there already.
+    let given = Rc.given(fds, below: Int32(TD_STDIO_FD_LIMIT), most: Int(TD_STDIO_FDS))
+    let child = try load(file, starts: starts)
     do throws(Status) {
-      // A job of its own under rc's to start programs in (rc's, or vt's).
-      startup.add(try withJob { (j: borrowing Handle) throws(Status) in try Sys.Job.create(parent: j) },
-                  info: HandleType.info(HandleType.jobDefault))
-      // Each of its descriptors, as many as a child takes: one it reads
-      // if its stream is a source (or it is fd 0), one it writes if not.
-      let given = fds.filter { $0.key >= 0 && $0.key < Int32(TD_STDIO_FD_LIMIT) }.sorted { $0.key < $1.key }
-        .prefix(Int(TD_STDIO_FDS))
-      let stdio = try ChildStdio(for: startup, descriptors: given.map { ($0.key, $0.value.source ?? ($0.key == 0)) })
-      let said = try ExitString(for: startup)
-      let process = try withJob { (j: borrowing Handle) throws(Status) in try Process.create(job: j, name: name) }
-      // rc's own stdin on a terminal is lent before the program starts: an
-      // interrupt typed while it is loaded (a linked program is bound
-      // first, D124) is its, not rc's.
+      var block = StartupBuilder()
+      let stdio = try prepare(child, argv, starts: starts, given: given, &block)
+      let said = try ExitString(for: child, in: &block)
+      // rc's own stdin on a terminal is lent before the program starts: what
+      // is typed while it is loaded is its, not rc's.
       var lend: ChildStream? = nil
-      if Terminal.current != nil, let s = given.first(where: { $0.key == 0 }), (s.value as? Standard)?.fd == 0 {
-        lend = stdio.stream(0)
-      }
-      if let lend { Terminal.current?.lend(lend, process: Owned(try process.duplicate())) }
+      if Terminal.current != nil, fds[0]?.standard == 0 { lend = stdio.stream(0) }
+      if let lend { Terminal.current?.lend(lend) }
       do throws(Status) {
-        _ = try Process.start(process, entry: entry, startup)
+        try child.start(block)
       } catch {
         if let lend { Terminal.current?.reclaim(lend) }
         throw error
       }
-      /// A relay's stream: a pipe held for as long as the relay runs (rc
-      /// drops its own hold once the program is started), anything else
-      /// rc's.
-      final class Box: @unchecked Sendable {
-        let ring: ChildStream
-        let stream: RcStream?
-        let own: Bool
-        init(_ ring: ChildStream, _ r: RcStream?) {
-          self.ring = ring
-          if let pipe = r as? PipeStream {
-            pipe.hold()
-            stream = pipe
-            own = true
-          } else {
-            stream = r
-            own = false
-          }
-        }
-        func done() { if own { stream?.close() } }
-      }
-      var relays: [Owned] = []
+      var relays: [Relay] = []
       for (fd, stream) in given {
         guard let ring = stdio.stream(fd) else { continue }
         // rc's own stdin on a terminal: lent already (no relay).
-        if fd == 0, (stream as? Standard)?.fd == 0, Terminal.current != nil { continue }
+        if fd == 0, stream.standard == 0, Terminal.current != nil { continue }
+        // A pipe is held for as long as the relay runs (rc drops its own hold
+        // once the program is started); anything else is rc's.
+        let pipe = stream.hold()
+        let held = Unchecked((ring, stream, pipe))
+        let relay: Relay?
         if ring.childReads {
-          // Into the child: the stream, then the end (none for rc's own
-          // stdin).
-          let input = Box(ring, (stream as? Standard)?.fd == 0 ? nil : stream)
-          if let r = Self.relay({
-            defer { input.done() }
-            if let s = input.stream {
-              while let bytes = s.read() {
-                if (try? input.ring.write(bytes)) == nil { return }
+          // Into the child: the stream, then the end (none for rc's own stdin).
+          relay = try? Relay {
+            let (ring, stream, pipe) = held.value
+            defer { if pipe { stream.close() } }
+            if stream.standard != 0 {
+              while let bytes = stream.read() {
+                if (try? ring.write(bytes)) == nil { return }
               }
             }
-            try? input.ring.closeInput()
-          }) { relays.append(r) }
+            try? ring.closeInput()
+          }
         } else {
-          // Out of it, into the stream, to its end.
-          let output = Box(ring, stream)
-          if let r = Self.relay({
-            defer { output.done() }
-            while let bytes = try? output.ring.read(), !bytes.isEmpty { output.stream?.write(bytes) }
-          }) { relays.append(r) }
+          // Out of it, into the stream, to its end; or until nobody reads the
+          // stream, when the program is to find its reader gone.
+          relay = try? Relay {
+            let (ring, stream, pipe) = held.value
+            defer { if pipe { stream.close() } }
+            while let bytes = try? ring.read(), !bytes.isEmpty {
+              if !stream.relay(bytes) { return ring.hangUp() }
+            }
+          }
+        }
+        if let relay {
+          relays.append(relay)
+        } else {
+          if pipe { stream.close() }
+          ring.hangUp()
         }
       }
-      let job = Job(process: process, name: name, stdio: stdio, relays: relays, said: said)
+      let job = Job(child, name: name, stdio: stdio, relays: relays, said: said)
       job.lent = lend
+      if grouped { NoteQueue.shared.started(job) }
       return job
     } catch {
-      return nil
+      // A domain with no thread ends only if it is ended.
+      _ = sys(Call.domainKill, child.domain, 0)
+      close(raw: child.domain)
+      throw RcRefusal(NamespaceError.transport(error).text)
     }
   }
 
@@ -441,28 +411,15 @@ final class CroiSystem: RcSystem {
   /// The notes posted to rc (NoteQueue, D87).
   func takeNotes() -> [String] { NoteQueue.shared.take() }
 
-  /// `body` given this rc's job, which stays rc's (Shared's).
-  func withJob(_ body: (borrowing Handle) throws(Status) -> Handle) throws(Status) -> Handle {
-    let j = Handle(raw: job)
-    let made: Handle
-    do throws(Status) {
-      made = try body(j)
-    } catch {
-      _ = j.release()
-      throw error
-    }
-    _ = j.release()
-    return made
-  }
+  /// Whether a note came to its group since this fork was made, or, where
+  /// rc runs a subshell itself, that it hasn't taken.
+  var noteCame: Bool { grouped && NoteQueue.shared.came(since: own ? nil : noted) }
 
-  /// rfork s: what rc starts from now on starts in a new job under the
-  /// one it used, a note group of its own.
+  /// rfork s: a note group of its own, which nothing posts to, since only
+  /// the terminal of the group rc was started in posts notes.
   func forkNoteGroup() -> Bool {
-    guard let group = try? withJob({ (j: borrowing Handle) throws(Status) in try Sys.Job.create(parent: j) }) else {
-      return false
-    }
-    job = group.release()
-    shared.lock.withLock { shared.groups.append(job) }
+    grouped = false
+    if own { NoteQueue.shared.leave() }
     return true
   }
 
@@ -509,29 +466,27 @@ final class CroiSystem: RcSystem {
     return true
   }
 
-  /// A thread of rc's, joined by its job, its status what it returned;
-  /// its koid is $apid.
+  /// A thread of rc's, joined by its job, its status what it returned.
   final class ThreadJob: RcJob, @unchecked Sendable {
-    var thread: Owned? = nil
-    var id: UInt64 = 0
+    var thread: Relay? = nil
+    let id = Numbers.next()
     var status = ""
     func wait() -> String {
-      thread?.with { h in try? Thread.join(h) }
-      thread?.close()
+      thread?.join()
+      thread = nil
       return status
     }
   }
 
   func spawn(_ body: @escaping @Sendable () -> String) -> RcJob? {
     let job = ThreadJob()
-    guard let thread = Self.relay({ job.status = body() }) else { return nil }
-    job.id = thread.with { h in (try? h.info().koid) ?? 0 } ?? 0
+    guard let thread = try? Relay({ job.status = body() }) else { return nil }
     job.thread = thread
     return job
   }
 
-  /// rc's koid, which croi never reuses.
-  var processID: UInt64 { (try? Process.current().info().koid) ?? 1 }
+  /// Its domain's number, the one a trace names it by (cap_info).
+  var processID: UInt64 { sys(Call.capInfo, Process.own).r3 }
   var nanoseconds: UInt64 { UInt64(truncatingIfNeeded: Clock.monotonic()) }
 
   // Attributes, through the fs service (M6j, `attr`): Node's stat lists
@@ -579,10 +534,17 @@ final class CroiSystem: RcSystem {
   }
 }
 
+
 /// rc's notes (D87), as 9front's notifyf takes them: a note starting with
 /// one of syssigname's is kept for rc as its trap's name (`interrupt` as
 /// `sigint`), an interrupt only if none waits already; any other ends rc,
 /// a note's default.
+///
+/// And the note group rc was started in, whose notes a cpu session's
+/// terminal posts (`listen`): each is for rc, for its forks and for the
+/// programs they started and wait for. A program can't be given a note, so
+/// it ends as by the note's default. One started before rc has taken a
+/// note ends too, since the note was for the command that started it.
 final class NoteQueue: @unchecked Sendable {
   static let shared = NoteQueue()
   static let traps: [(note: String, trap: String)] = [
@@ -591,6 +553,13 @@ final class NoteQueue: @unchecked Sendable {
   ]
   let lock = Lock()
   var pending: [String] = []
+  /// The programs a note ends, and how many notes the terminal has posted.
+  var running: [Job] = []
+  var posted = 0
+  /// The terminal's last note that rc hasn't taken.
+  var untaken: String? = nil
+  /// Whether rc itself is in the group (not after its `rfork s`).
+  var member = true
 
   /// From now on rc takes its notes.
   func start() {
@@ -602,12 +571,75 @@ final class NoteQueue: @unchecked Sendable {
     }
   }
 
+  /// Reads the terminal's notes, on a thread, till it is gone: each read of
+  /// cpunote waits for one, and an empty one is the terminal's hangup. It is
+  /// a cpu session's terminal's, or the window's rc runs in (terminal(4)).
+  /// False if there is no such file.
+  func listen(_ ns: Namespace) -> Bool {
+    guard let file = (try? ns.open("/mnt/term/dev/cpunote")) ?? (try? ns.open("/dev/cpunote")) else { return false }
+    let raw = file.takeChannel().release()
+    let thread = try? Thread.spawn { [self] in
+      var notes = NodeIPC.NodeClient(channel: Handle(raw: raw))
+      while let bytes = try? notes.read(offset: 0, max: 128) {
+        guard !bytes.isEmpty else { return post("hangup") }
+        post(String(decoding: bytes, as: UTF8.self))
+      }
+    }
+    return thread != nil
+  }
+
+  /// `note` to the group.
+  func post(_ note: String) {
+    let trap = Self.traps.first { note.hasPrefix($0.note) }?.trap ?? note
+    lock.withLock {
+      posted += 1
+      for job in running { end(job, note) }
+      guard member else { return }
+      untaken = note
+      if trap != "sigint" || !pending.contains("sigint") { pending.append(trap) }
+    }
+    Terminal.current?.bump()
+  }
+
+  /// With the lock, which its `done` takes before its domain's handle goes.
+  func end(_ job: Job, _ note: String) {
+    guard sys(Call.domainKill, job.program.domain, Job.killed).status == 0, job.note == nil else { return }
+    job.note = note
+  }
+
+  /// `job` runs, in the group.
+  func started(_ job: Job) {
+    lock.withLock {
+      running.append(job)
+      if let note = untaken { end(job, note) }
+    }
+  }
+
+  /// `job` has ended: the note that did it, if one did.
+  func done(_ job: Job) -> String? {
+    lock.withLock {
+      running.removeAll { $0 === job }
+      return job.note
+    }
+  }
+
+  /// rc itself leaves the group.
+  func leave() {
+    lock.withLock {
+      member = false
+      untaken = nil
+    }
+  }
+
+  var count: Int { lock.withLock { posted } }
+  func came(since count: Int?) -> Bool { lock.withLock { untaken != nil || (count ?? posted) != posted } }
+
   /// Whether notes wait to be taken.
   var waiting: Bool { lock.withLock { !pending.isEmpty } }
 
   func take() -> [String] {
     lock.withLock {
-      defer { pending = [] }
+      defer { (pending, untaken) = ([], nil) }
       return pending
     }
   }

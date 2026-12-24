@@ -1,0 +1,48 @@
+page ringtest 8
+summary check Node's bulk ring: a served tree, queue pairs on its files, reads in flight, writes behind
+src kernel/user/programs/ringtest/Main.swift system/node/lib/Bulk.swift system/node/lib/File.swift system/fdio/lib/Whole.swift
+keys node ring bulk pair attach NodeFile NodeBulkChannel FDIO descriptor doorbell counter sq cq data test
+
+# SYNOPSIS
+
+```text
+ringtest
+```
+
+# DESCRIPTION
+
+ringtest serves a tree on a dispatcher in a thread of its own, and is its client.
+The tree has a text file, a megabyte of memory, a device that is written and fails past its end, a file that clients write, a stream and a directory.
+It is started from the cpu link (cpu(8)) by `athanor-uefi-boot-ring`, which expects its last line.
+
+A file's bytes move on a ring pair that the client attaches to the file's channel with `attach` (node(5)): one memory both sides map, with a submission ring, a completion ring and a data area, and a bell each side sleeps on.
+Every call that is not a read or write of file data stays a call.
+A server that does not serve rings answers `attach` with `unsupported`, and the client stays on messages.
+The tree's dispatcher serves the pair; it ends with the channel's session.
+
+ringtest checks:
+
+: a pair
+  Bytes written and read back through it, past a message's 32 KiB; a batch seeing what the ring wrote and the ring what a batch wrote; a read that stops at the end of the node; a write the node refuses, answered in that entry's completion, the pair going on.
+: a pair that does not hold together
+  A data area past its memory or whose end wraps, rings that overlap the data, a slot count that is not a power of two, a memory that can be resized, rings nobody made: each is `invalid`, and a good pair is taken after them.
+  A second pair on a channel is `exists`, and a directory's reads are `isDirectory`.
+: a file's reads and writes
+  The first full read is a message and the second attaches; reads ahead run to the end of the file and stop there; writes go behind and are all there at `finish`; a read after writes sees them; a write that fails is said once, by a later call or by `finish`, after the writes sent before it are done, and the file goes on; a file whose channel already has a pair stays on messages; a stream stays on messages.
+: descriptors
+  The tree mounted in FDIO's namespace: a long file and a short one read whole, a stream's bytes, and a long file written whole, added to and written again.
+: ending
+  The pairs are gone once their sessions are, waited for as long as that takes (the boot's limit is the only bound).
+
+Every check that fails is a line, `ringtest: FAILED` and its name.
+The last line is `ringtest: all <n> checks passed`, or `ringtest: <k> of <n> checks FAILED`.
+It exits 0 if every check passed.
+
+# SEE ALSO
+
+node(5), wire(6), cpu(8)
+
+# BUGS
+
+A ring's memory is not sealed (the kernel has no call for it): the server checks the client's (not resizable, not paged, as large as it says) before mapping it, but both sides can write all of it, and a client may destroy it while it is mapped.
+A client waits for its entries for as long as its server takes, as a call waits for its reply, or until the server ends.

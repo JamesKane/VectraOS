@@ -23,6 +23,20 @@ public struct DialError: Error, Equatable, Sendable {
   public init(_ reason: String) { self.reason = reason }
 }
 
+/// Listens for good: `listen` serves an announcement until it fails, and is
+/// called again a second later, since the network can end and come back (its
+/// service restarted) under a server that has nothing else to do. `log` is
+/// told why, once for as long as the reason is the same.
+public func listenForGood(log: (String) -> Void, _ listen: () -> DialError) -> Never {
+  var last = DialError("")
+  while true {
+    let why = listen()
+    if !NodeIPC.same(why.reason, last.reason) { log("not listening: \(why.reason)") }
+    last = why
+    sleep(until: Clock.monotonic() + 1_000_000_000)
+  }
+}
+
 /// A conversation: its ctl and data channels, and its directory
 /// (`/net/tcp/4`).
 public struct NetConnection: ~Copyable {
@@ -38,8 +52,8 @@ public struct NetAnnouncement: ~Copyable {
   public let dir: String
 }
 
-/// A call that `listen` gave: the new conversation's ctl (listen's
-/// channel, which holds it) and directory.
+/// A call that `listen` gave: listen's channel, which holds the new
+/// conversation and takes no words, and its directory.
 public struct NetCall: ~Copyable {
   public var ctl: NodeIPC.NodeClient
   public let dir: String
@@ -103,11 +117,14 @@ extension Namespace {
     return NetCall(ctl: listen, dir: String(decoding: announced.dir.utf8[..<slash], as: UTF8.self) + "/" + number)
   }
 
-  /// Takes `call`: its data opened.
+  /// Takes `call`: its own ctl and data opened, which hold it from then on;
+  /// the listen channel, which takes no words, is let go only after.
   public func accept(_ call: consuming NetCall) throws(DialError) -> NetConnection {
-    let data = try netOpen(call.dir + "/data")
     let dir = call.dir
-    return NetConnection(ctl: call.ctl, data: data, dir: dir)
+    let ctl = try netOpen(dir + "/ctl")
+    let data = try netOpen(dir + "/data")
+    _ = consume call
+    return NetConnection(ctl: ctl, data: data, dir: dir)
   }
 
   /// Refuses `call`: hung up, as Plan 9's reject does.

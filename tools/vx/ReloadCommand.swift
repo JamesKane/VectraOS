@@ -5,7 +5,7 @@
 // is built already), then copied through a cpu session's /mnt/term to a
 // temporary name beside TO and renamed into place, which the program's
 // HotHost sees. With --status, the session waits for the program's status
-// to show another load (or a refusal), and vx says how long it all took.
+// to be another (a load, or a refusal), and vx says how long it all took.
 //
 //   vx reload [-k NODEKEY] [--key FILE] [--build DIR TARGET] [--status FILE] NODE IMAGE TO
 
@@ -64,14 +64,18 @@ func reloadCommand(_ args: [String]) -> Bool {
   let slash = image.lastIndex(of: "/")
   let root = slash.map { String(image[..<$0]) } ?? "."
   let name = slash.map { String(image[image.index(after: $0)...]) } ?? image
+  checkInterface(image, as: name, "reload")
   let key: StaticKey
   do throws(TerminalError) { key = try TerminalKey.load(keyPath) } catch { fail("reload: \(error)") }
-  // The copy and the rename; then, with --status, a wait of up to 3 s for
-  // its fourth word (`loads N`'s N) to change or a refusal.
+  // The copy and the rename; then, with --status, a wait until the status is
+  // another: the program writes it at each load and each refusal, and no two
+  // are the same (its frames go up). What isn't a status, a file that isn't
+  // there yet or can't be read just now, is no answer. No limit of its own:
+  // the program may be slow, or not started yet.
   var command = Install.reloadCommand(name: name, to: to)
   if let status {
-    command = "s=`{cat \(status)}; n=$s(4); \(command) && { i=(); t=$s; "
-      + "while(~ $t(4) $n && ! ~ $t refused && ! ~ $#i 300){ sleep 0.01; i=($i x); t=`{cat \(status)} }; echo hot: $t }"
+    command = "s=`{cat \(status) >[2=1]}; \(command) && { t=$s; "
+      + "while(! ~ $t(1) image || ~ $\"t $\"s){ sleep 0.01; t=`{cat \(status) >[2=1]} }; echo hot: $t }"
   }
   let captured = Captured()
   let console = Console(read: { _ in [] },

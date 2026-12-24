@@ -1,0 +1,170 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: James Kane <jkane@tds.net>
+Date: Wed, 23 Dec 2026 04:32:35 -0600
+Subject: [PATCH] [VectraOS] the global executor sleeps on word waits
+
+Each queue's threads sleep on a word that counts the wakes added and not yet
+taken (the floor's td_futex_wait and td_futex_wake), where they slept on one
+of croi's ports: Athanor has none. A wake added before its sleeper gets there
+is kept, as a packet was. No waiter's packet is fired there any more; nothing
+queued one but Sys on croi.
+---
+ .../PlatformExecutorVectraOS.swift            |  4 +-
+ .../Concurrency/VectraOSGlobalExecutor.cpp    | 71 +++++++++----------
+ 2 files changed, 34 insertions(+), 41 deletions(-)
+
+diff --git a/stdlib/public/Concurrency/PlatformExecutorVectraOS.swift b/stdlib/public/Concurrency/PlatformExecutorVectraOS.swift
+index ad16dc93..cdf7dd1e 100644
+--- a/stdlib/public/Concurrency/PlatformExecutorVectraOS.swift
++++ b/stdlib/public/Concurrency/PlatformExecutorVectraOS.swift
+@@ -1,9 +1,9 @@
+ //===--- PlatformExecutorVectraOS.swift -----------------------------------===//
+ //
+ // VectraOS's executors (SWIFT_CONCURRENCY_GLOBAL_EXECUTOR=vectraos): the
+-// default executor runs jobs on one thread per CPU croi runs, the main
++// default executor runs jobs on one thread per CPU the kernel runs, the main
+ // executor on the main thread, both over VectraOSGlobalExecutor.cpp, whose
+-// threads sleep on croi ports. Adapted from swift-on-vectra's.
++// threads sleep on word waits. Adapted from swift-on-vectra's.
+ //
+ //===----------------------------------------------------------------------===//
+ 
+diff --git a/stdlib/public/Concurrency/VectraOSGlobalExecutor.cpp b/stdlib/public/Concurrency/VectraOSGlobalExecutor.cpp
+index 678bfeac..0ebe8b21 100644
+--- a/stdlib/public/Concurrency/VectraOSGlobalExecutor.cpp
++++ b/stdlib/public/Concurrency/VectraOSGlobalExecutor.cpp
+@@ -7,15 +7,12 @@
+ // jobs whose deadline has passed; the main thread runs the main queue once
+ // the program's async main hands it over. There is no libdispatch.
+ //
+-// Each queue's threads sleep on a croi port (the floor's td_floor.h), one of
+-// them (the timer sleeper) until the soonest deadline, the rest until a
+-// packet: enqueueing a job queues a wake packet
+-// when a sleeper has none coming, and a port, unlike a condition variable,
+-// keeps a wake queued before its sleeper got there. Its lock is our
+-// pthreads' mutex, over croi's futexes. The global queue's port is the
+-// process's executor port (td_executor_port): a packet on it whose key is
+-// a td_port_waiter's is fired on the thread that took it, so an async wait
+-// on a handle resumes its task with no thread blocked on it.
++// Each queue's threads sleep on a word that counts the wakes no sleeper has
++// taken (the floor's td_futex_wait, td_floor.h), one of them (the timer
++// sleeper) until the soonest deadline, the rest until a wake: enqueueing a
++// job adds a wake when a sleeper has none coming, and the word, unlike a
++// condition variable, keeps one added before its sleeper got there. Its lock
++// is our pthreads' mutex.
+ //
+ // A job's schedulerPrivate holds the next job in its queue ([0]) and, for a
+ // delayed one, its deadline on the monotonic clock in nanoseconds ([1]). The
+@@ -31,6 +28,7 @@
+ #include "Error.h"
+ #include "ExecutorImpl.h"
+ 
++#include <atomic>
+ #include <pthread.h>
+ #include <stdint.h>
+ #include <td_floor.h>
+@@ -82,14 +80,13 @@ int64_t monotonicNow() {
+ }
+ 
+ // Ready jobs by priority bucket and delayed jobs by deadline, under one
+-// lock, and the port its threads sleep on.
++// lock, and the word its threads sleep on.
+ struct Queue {
+   pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+-  uint32_t port = 0;
+-  unsigned sleeping = 0; // threads in td_port_wait, or about to be
+-  unsigned wakes = 0;    // wake packets queued and not yet taken
++  std::atomic<uint32_t> wakes{0}; // wakes added and not yet taken
++  unsigned sleeping = 0;          // threads in sleep, or about to be
+   // One sleeper waits for the soonest deadline (the timer sleeper), the
+-  // rest for a packet alone, so a deadline wakes one thread, not all of
++  // rest for a wake alone, so a deadline wakes one thread, not all of
+   // them (each a migration in croi, then contention here). `timerGen`
+   // names the current holder; bumping it revokes the role (a sooner
+   // deadline came, and a woken sleeper takes the role up with it).
+@@ -98,13 +95,22 @@ struct Queue {
+   JobList ready[Buckets];
+   SwiftJob *delayed = nullptr; // sorted by deadline, soonest first
+ 
+-  void init(bool executorPort) {
+-    if (executorPort)
+-      port = td_executor_port();
+-    else if (td_port_create(&port) != 0)
+-      port = 0;
+-    if (port == 0)
+-      fail("cannot make the executor's port");
++  // Until a wake is there to take, or the deadline passes.
++  void sleep(int64_t deadline) {
++    for (;;) {
++      uint32_t count = wakes.load(std::memory_order_acquire);
++      while (count > 0)
++        if (wakes.compare_exchange_weak(count, count - 1,
++                                        std::memory_order_acq_rel))
++          return;
++      // 0 woken, -20 the word had changed: look again. -21: the deadline.
++      int32_t status = td_futex_wait(reinterpret_cast<uint32_t *>(&wakes), 0,
++                                     deadline);
++      if (status == -21)
++        return;
++      if (status != 0 && status != -20)
++        fail("cannot sleep in the executor");
++    }
+   }
+ 
+   // With the lock held: a sooner deadline. A holder of the timer role
+@@ -124,12 +130,10 @@ struct Queue {
+   // With the lock held: a sleeper woken, if every sleeper's wake isn't
+   // already queued.
+   void wakeOne() {
+-    if (sleeping <= wakes)
++    if (sleeping <= wakes.load(std::memory_order_acquire))
+       return;
+-    td_port_packet_t packet = {};
+-    if (td_port_queue(port, &packet) != 0)
+-      fail("cannot wake the executor's threads");
+-    wakes++;
++    wakes.fetch_add(1, std::memory_order_acq_rel);
++    td_futex_wake(reinterpret_cast<uint32_t *>(&wakes), 1);
+   }
+ 
+   // With the lock held.
+@@ -166,7 +170,7 @@ struct Queue {
+             wakeOne();
+           return job;
+         }
+-      // The timer sleeper, if no one is; else wait for a packet alone.
++      // The timer sleeper, if no one is; else wait for a wake alone.
+       int64_t deadline = INT64_MAX;
+       uint64_t gen = 0;
+       if (delayed && !timerHeld) {
+@@ -176,20 +180,11 @@ struct Queue {
+       }
+       sleeping++;
+       pthread_mutex_unlock(&lock);
+-      td_port_packet_t packet;
+-      int32_t status = td_port_wait(port, deadline, &packet);
+-      // A waiter's packet: fired here, unlocked (it resumes a task, which
+-      // enqueues).
+-      if (status == 0 && packet.key != 0) {
+-        auto waiter = reinterpret_cast<td_port_waiter_t *>(uintptr_t(packet.key));
+-        waiter->fire(waiter, &packet);
+-      }
++      sleep(deadline);
+       pthread_mutex_lock(&lock);
+       sleeping--;
+       if (gen != 0 && gen == timerGen)
+         timerHeld = false;  // still ours: given up, to be taken again
+-      if (status == 0 && packet.type == 0 && packet.key == 0 && wakes > 0)
+-        wakes--;
+     }
+   }
+ };
+@@ -214,8 +209,6 @@ void *worker(void *) {
+ }
+ 
+ void start() {
+-  globalQueue.init(true);
+-  mainQueue.init(false);
+   size_t cpus = td_cpu_count();
+   if (cpus == 0)
+     cpus = 1;

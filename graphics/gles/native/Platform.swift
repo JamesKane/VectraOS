@@ -89,7 +89,7 @@ final class NativePlatform: GLPlatform {
     return window
   }
 
-  func dispatch(_ events: Events) {
+  func dispatch(_ events: VX.Events) {
     for e in events { windows[e.window]?.take(e) }
   }
 }
@@ -132,7 +132,7 @@ final class NativeWindow: GLWindow {
     platform.dispatch(loop.loop.wait(until: Deadline(ns: Deadline.now.ns &+ nanoseconds)))
   }
 
-  func addImage(vmo: UInt32, width: Int32, height: Int32, stride: Int32, acquire: UInt32?) -> UInt32? {
+  func addImage(vmo: UInt64, width: Int32, height: Int32, stride: Int32, acquire: UInt64?) -> UInt32? {
     let handle = Handle(raw: vmo)
     guard let acquire else { return try? loop.loop.addImage(id, vmo: handle, width: width, height: height, stride: stride) }
     return try? loop.loop.addImage(id, vmo: handle, width: width, height: height, stride: stride, acquire: Handle(raw: acquire))

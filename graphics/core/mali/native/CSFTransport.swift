@@ -19,8 +19,8 @@ final class CSFBufferHandle: MaliBuffer {
   func store(_ value: UInt64, at offset: Int) { buffer.store(value, at: offset) }
   var cpuCached: Bool { buffer.cpuCached }
   func cleanInvalidate() { buffer.cleanInvalidate() }
-  func exportVMO() -> UInt32? { buffer.exportVMO()?.release() }
-  func exportMappableVMO() -> UInt32? { buffer.exportMappableVMO()?.release() }
+  func exportVMO() -> UInt64? { buffer.exportVMO()?.release() }
+  func exportMappableVMO() -> UInt64? { buffer.exportMappableVMO()?.release() }
 }
 
 public final class CSFTransport: MaliTransport {
@@ -66,19 +66,20 @@ public final class CSFTransport: MaliTransport {
 
   public func destroyVM(_ vm: UInt32) { try? context.destroyVM(vm) }
 
+  public var buffersAreFew: Bool { true }
   public func createBuffer(size: Int, cpuCached: Bool) throws(GPUError) -> any MaliBuffer {
     do throws(CSFClientError) { return CSFBufferHandle(try context.createBuffer(size: size, cpuCached: cpuCached)) } catch {
       throw Self.core(error, "createBuffer")
     }
   }
 
-  public func importBuffer(vmo: UInt32, size: Int) throws(GPUError) -> any MaliBuffer {
+  public func importBuffer(vmo: UInt64, size: Int) throws(GPUError) -> any MaliBuffer {
     // The caller keeps its handle: a duplicate is this transport's, and the client makes its own of that.
     let borrowed = Handle(raw: vmo)
     let mine: Handle
-    do { mine = try borrowed.duplicate() } catch {
+    do throws(Status) { mine = try borrowed.duplicate(.grant | .mapRead | .mapWrite) } catch {
       _ = borrowed.release()
-      throw .invalid("a handle that can't be duplicated")
+      throw .invalid("a memory handle without the right to be given on, read and written (status \(error.rawValue))")
     }
     _ = borrowed.release()
     do throws(CSFClientError) { return CSFBufferHandle(try context.importBuffer(vmo: mine, size: size)) } catch {
@@ -116,6 +117,14 @@ public final class CSFTransport: MaliTransport {
     }
   }
 
+  public func bindReadOnly(vm: UInt32, buffer: any MaliBuffer, size: Int, address: UInt64) throws(GPUError) {
+    do throws(CSFClientError) {
+      try context.bind(vm: vm, buffer: handle(buffer).buffer, size: UInt64(size), address: address, flags: 1)
+    } catch {
+      throw Self.core(error, "read-only bind of \(size) bytes at 0x" + String(address, radix: 16))
+    }
+  }
+
   public func unbind(vm: UInt32, address: UInt64, size: Int) { try? context.unbind(vm: vm, address: address, size: UInt64(size)) }
 
   public func createTilerHeap(vm: UInt32, chunkBytes: UInt64, maxChunks: UInt32, targetInFlight: UInt32) -> (handle: UInt32, context: UInt64, chunk: UInt64)? {
@@ -150,7 +159,7 @@ public final class CSFTransport: MaliTransport {
 
   public func raiseSync(_ sync: UInt32, to value: UInt64) { context.raiseSync(sync, to: value) }
 
-  public func syncHandle(_ sync: UInt32) -> UInt32? { context.syncHandle(sync) }
+  public func syncHandle(_ sync: UInt32) -> UInt64? { context.syncHandle(sync) }
 
   public func wait(sync: UInt32, value: UInt64, timeoutNanoseconds: UInt64) -> Bool {
     context.wait(sync: sync, value: value, timeoutNanoseconds: timeoutNanoseconds)

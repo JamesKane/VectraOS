@@ -29,7 +29,7 @@ import Sys
       guard let bti = resources.takeBTI() else { throw Status.notFound }
       let regs: Registers
       let interrupt: Handle
-      var tdi = false
+      var tdi = false, message = false
       if let ns = namespace, let links {
         interrupt = try resources.interrupt()
         lines.append("dt, interrupt \(try resources.interruptNumber())")
@@ -46,22 +46,26 @@ import Sys
         // turned bus mastering off, D101).
         config.store16(4, config.load16(4) | 0x6)
         let irq = try PCIInterrupt(resources, config: config)
-        interrupt = try irq.handle.duplicate()
+        interrupt = try resources.interrupt()
+        message = irq.msix
         lines.append("pci, \(irq.msix ? "MSI-X" : "INTx")")
         regs = try resources.map(bar: 0)
         lines.append("legacy handoff: " + handoff(regs, config))
       }
       if noncoherent { lines.append("DMA not cache coherent: its memory uncached") }
       let hc = try EHCIHost(regs, memory: PinnedMemory(bti: bti, coherent: !noncoherent),
-                            interrupt: try InterruptPort(interrupt), tdi: tdi)
+                            interrupt: try InterruptPort(interrupt), message: message, tdi: tdi)
       lines.append(hc.description)
 
       // Where keys and the pointer's records go: devmgr mounted both.
-      var kbin: UInt32 = 0, mousein: UInt32 = 0
+      var kbin: UInt64 = 0, mousein: UInt64 = 0
       if let h = try? namespace?.connect("/dev/kbin") { kbin = h.release() }
       if let h = try? namespace?.connect("/dev/mousein") { mousein = h.release() }
       if kbin == 0 { lines.append("no /dev/kbin: keys go nowhere") }
       if mousein == 0 { lines.append("no /dev/mousein: the pointer goes nowhere") }
+      // Before the machine goes, or its device's power: no more transfers, so no more DMA.
+      let halt = EHCIHalt(try resources.map(bar: 0), op: hc.op)
+      HostShutdown.shared.addStop("the controller halted") { halt.stop() }
       let bus = Bus(hc, counts: counts, kbin: kbin, mousein: mousein)
       _ = try Thread.spawn { bus.run() }.release()
     } catch {
@@ -84,7 +88,7 @@ import Sys
       })
       guard let export = start.export() else { Process.exit(code: 2) }
       try tree.serve(export)
-      try dispatcher.run()
+      dispatcher.run()
     } catch {
       Process.exit(code: 1)
     }

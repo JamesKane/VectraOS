@@ -1,28 +1,23 @@
 page vx-bench 1
-summary boot the board image on the Orange Pi 6 Plus and judge its budgets against the board's history
-src tools/vx/BenchCommand.swift tools/vx/ZirconCommand.swift tools/bench/lib/Rules.swift
+summary boot the bench image on the Orange Pi 6 Plus and judge its budgets against the board's history
+src tools/vx/BenchCommand.swift tools/bench/lib/Rules.swift
 keys budget performance history regression board sky1 compare
 
 # SYNOPSIS
 
 ```usage
 vx bench [--runs n] [--record [--accept]] [--enforce] [--compare ref]
-vx bench --zircon [--rounds n] [--only config,...] [--logs dir]
 ```
 
 # DESCRIPTION
 
-`vx bench` measures the budgets the board's boot prints as `budget name=... value=... unit=... [limit=...] [target=...]` lines, and judges them.
-Performance is judged on test hardware, which today is the Orange Pi 6 Plus, and nowhere else: a build host's or an emulator's timings say nothing about what ships, so `vx bench` boots no QEMU and `vx ci` runs no bench.
+`vx bench` measures the budgets the bench's boot prints as `budget name=... value=... unit=... [limit=...] [target=...]` lines, and judges them.
+Performance is judged on test hardware, which today is the Orange Pi 6 Plus, and nowhere else: a build host's or an emulator's timings say nothing about what ships, so `vx bench` boots no QEMU, and `vx ci` runs no bench.
 
-It builds the `esp-board` image of `arm64`'s debug build (`build/arm64/`, vx-build(1)), the one board-test runs in, since its tests use test hooks a release refuses (a release image can't pass it), then boots it on the board <n> times (3 by default) with `.claude/skills/board-run/board-run.sh`: it takes the board's lock, captures the console, copies the image onto the board's ESP, boots it once and waits for `board-test: passed` and for the board's own OS to come back.
+It builds the `bench` image of `arm64` (`build/arm64/esp-athanor-bench`, vx-build(1)), callbench(8) alone on the kernel, then boots it on the board <n> times (3 by default) with `.claude/skills/board-run/board-run.sh`: it takes the board's lock, captures the console, copies the image onto the board's ESP, boots it once and waits for `board-test: passed` and for the board's own OS to come back.
 A run that doesn't pass, or that lost debuglog records, fails the bench (with `--compare`, it is left out and said).
 The board has to be free and answering (board-run's own rules).
-From each console it takes the budget lines board-test's run prints: the loader's and kernel's boot, the GPU's, the compositor's and the power path's.
-`boot.firmware` is left out: it counts from the power-on, and every run here is a reset.
-After those boots it builds `esp-board-idle`, the board's desktop, boots it once and takes one budget from it, `desktop.rss`: the resident memory of every service, read 45 s after the kernel's entry, after which the board restarts.
-A boot that doesn't report it fails the bench.
-`--compare` doesn't boot it.
+From each console it takes the budget lines: what the kernel's calls cost.
 Times in `us` and `ms` are read as seconds, a rate as itself (higher is better), and a setting (a level, a clock in MHz) is not judged.
 The serial console drops lines, so a budget may come from fewer boots than asked.
 For each budget it takes the median and judges it against the median of the last five runs recorded in `bench/history/sky1.tsv`.
@@ -47,10 +42,6 @@ By default the bench is advisory and exits 0 whatever it finds.
   A boot of either tree that doesn't pass is left out, and said so, rather than ending the comparison.
   It prints a table of the median of each budget in both, the change, and the spread over this tree's runs, and writes it to `bench/out/compare.md`.
   Nothing is judged or recorded.
-: `--zircon`
-  Boot the kernel's `m2` budgets in four configurations interleaved, in rounds (`--rounds`, 6 by default; `--only` names the configurations, comma separated; `--logs` is a directory for the consoles): `croi`, `croi-nopoll` (idle CPUs halt at once), `zircon` and `zircon-nomitig`.
-  The Zircon ones run the parity bench of `tools/zircon-bench`, which needs a Fuchsia tree (`tools/zircon-bench/README.md`).
-  The result is each budget's median over the rounds with its range.
 
 # FILES
 

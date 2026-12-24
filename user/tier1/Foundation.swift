@@ -85,7 +85,7 @@ struct Song: Codable, Equatable {
     // ProcessInfo.
     let info = ProcessInfo.processInfo
     check(info.processIdentifier > 0, "processIdentifier")
-    check(info.arguments.first == "bin/foundation-test", "arguments: \(info.arguments)")
+    check(info.arguments.first?.hasSuffix("foundation-test") == true, "arguments: \(info.arguments)")
     check(info.hostName == "localhost", "hostName")
     check(info.activeProcessorCount >= 1, "activeProcessorCount")
 

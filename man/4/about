@@ -1,7 +1,7 @@
 page about 4
 summary About VectraOS: the machine and what it is doing now, in a window
 names about About AboutApp AboutParse AboutReading AboutSection
-src shell/about/Main.swift shell/about/app/About.swift shell/about/about.manifest
+src shell/about/Main.swift shell/about/app/About.swift shell/about/about.manifest kernel/manifests-test/about
 keys about machine system processor cores memory storage graphics gpu renderer scanout display network theme uptime release fastfetch
 
 # SYNOPSIS
@@ -33,7 +33,7 @@ It shows only what it has read; a row whose file isn't served isn't there.
 : Desktop
   Theme: the theme in force.
 
-All of it is read from the system; nothing is typed into it but the release record, which the build writes (`etc/release`, an ndb record: `commit`, `date`, `kernel`, `arch`, `machine` and `soc`).
+All of it is read from the system; nothing is typed into it but the release record, which the build writes (`etc/release`, an ndb record: `commit`, `date`, `kernel`, `arch` and, in an image made for one machine, `machine` and `soc`).
 It shows no frame rate: a program's is shown over its own window by radharc(4), and a capture of the desktop (drive(1)'s `shot`) holds both.
 
 A thread reads the files once a second (the release, the CPUs and the GPU once) while someone is at the desktop, radharc(4)'s `idle` reading `active`.
@@ -50,12 +50,10 @@ app About VectraOS
 export
 use windows
 mount /etc bootfs/etc
-mount /proc proc optional
-mount /mnt/devmgr devmgr optional
-mount /mnt/fs fs optional
-mount /net net/net optional
 mount /lib/fonts bootfs/lib/fonts
 ```
+
+Where the image serves them, its manifest mounts `/proc`, `/mnt/devmgr`, `/mnt/fs` and `/net` too.
 
 # FILES
 

@@ -1,8 +1,7 @@
-/// An ELF64 image for this architecture, little endian, as croi loads
-/// them: the loader (the kernel, a static PIE), the kernel (userboot, a
-/// static executable), userboot (programs from bootfs) and dlopen (shared
-/// objects from bootfs, system/ld: their segments and dynamic section;
-/// Ld relocates them). Page-aligned PT_LOAD segments, sorted and not
+/// An ELF64 image for this architecture, little endian, as this system
+/// loads them: the UEFI loader (the kernel, a fixed-address executable),
+/// user/lib/loader (programs) and dlopen (shared objects, system/ld: their
+/// segments and dynamic section; Ld relocates them). Page-aligned PT_LOAD segments, sorted and not
 /// overlapping, never writable and executable; static PIEs may carry
 /// R_*_RELATIVE relocations only. PT_GNU_RELRO must lie in one writable
 /// PT_LOAD; loaders make its pages read only once they have written the
@@ -242,29 +241,6 @@ public struct ElfImage {
         }
     }
 
-    /// Copies the segments into `image` (zeroed, `size` bytes) and applies
-    /// relocations for running at virtual address `runAddress`.
-    public func load(from file: RawSpan, into image: inout MutableRawSpan, runningAt runAddress: UInt64) throws(Error) {
-        guard UInt64(image.byteCount) >= size else { throw Error("image buffer too small") }
-        // Zeros first: each segment's bytes past its file's (.bss), and the
-        // gaps between segments. The memory isn't zeroed for us: firmware's
-        // AllocatePages and the PMM's runs hold what they last held.
-        image.withUnsafeMutableBytes { dst in
-            unsafe dst.baseAddress!.initializeMemory(as: UInt8.self, repeating: 0, count: Int(size))
-        }
-        for i in 0..<segmentCount {
-            let segment = segments[i]
-            let destination = Int(segment.vaddr - base)
-            image.withUnsafeMutableBytes { dst in
-                file.withUnsafeBytes { src in
-                    unsafe (dst.baseAddress! + destination).copyMemory(
-                        from: src.baseAddress! + Int(segment.offset), byteCount: Int(segment.filesz))
-                }
-            }
-        }
-        try relocate(&image, runAddress: runAddress)
-    }
-
     /// The file offset of link-time address `vaddr` (within a segment's
     /// file bytes), or nil.
     public func fileOffset(of vaddr: UInt64, length: UInt64 = 1) -> UInt64? {
@@ -351,51 +327,57 @@ public struct ElfImage {
         }
         if kind != .pie, rela != nil, relaSize > 0 { throw Error("an executable with relocations") }
     }
+}
 
-    private func relocate(_ image: inout MutableRawSpan, runAddress: UInt64) throws(Error) {
-        guard let dynamic else { return }
-        let bad = Error("bad dynamic section")
-
-        var rela: UInt64?
-        var relaSize: UInt64 = 0
-        var relaEntry: UInt64 = 24
-        var other = Self.OtherRelocations()
-        guard dynamic >= base else { throw bad }
-        var offset = dynamic - base
-        while true {
-            let tag = try image.bytes.elfRead(UInt64.self, at: offset, else: bad)
-            let value = try image.bytes.elfRead(UInt64.self, at: offset + 8, else: bad)
-            switch tag {
-            case 0: break               // DT_NULL
-            case 7: rela = value        // DT_RELA
-            case 8: relaSize = value    // DT_RELASZ
-            case 9: relaEntry = value   // DT_RELAENT
-            default: other.note(tag, value)
-            }
-            if tag == 0 { break }
-            offset += 16
-        }
-        try checkDynamic(rela: rela, relaSize: relaSize, other)
-        guard kind == .pie, let rela, relaEntry >= 24 else { return }
-        guard rela >= base, relaEntry <= max(relaSize, 24) else { throw bad }
-
-        let badReloc = Error("relocation out of bounds")
-        var entryOffset = rela - base
-        let end = entryOffset &+ relaSize
-        while entryOffset < end {
-            let target = try image.bytes.elfRead(UInt64.self, at: entryOffset, else: badReloc)
-            let info = try image.bytes.elfRead(UInt64.self, at: entryOffset + 8, else: badReloc)
-            let addend = try image.bytes.elfRead(UInt64.self, at: entryOffset + 16, else: badReloc)
-            entryOffset += relaEntry
-
-            let type = UInt32(truncatingIfNeeded: info)
-            if type == 0 { continue }
-            guard type == relativeRelocation else { throw Error("unsupported relocation type") }
-            guard target >= base, target - base <= size - 8 else { throw badReloc }
-            image.storeBytes(of: (runAddress &- base &+ addend).littleEndian,
-                             toByteOffset: Int(target - base), as: UInt64.self)
-        }
+/// Which of an object's pages the processes that run it can share: a
+/// loader that starts programs keeps one copy of an object's code, and
+/// maps its other read-only segments from the file (user/lib/loader).
+extension ElfImage {
+    /// Where a segment's pages come from in a process.
+    public enum Pages: Equatable {
+        /// The file's own pages: read only, and nothing writes them.
+        case file
+        /// The one copy of the object's code, from this byte of it.
+        case code(UInt64)
+        /// The process's own copy: writable, or past what is (RELRO lies in
+        /// a writable segment, so what relocation writes is here).
+        case own
     }
+
+    /// The link-time address from which each process has its own pages, to
+    /// the image's end: the first writable segment's; the end if none is.
+    public var ownStart: UInt64 {
+        for i in 0..<segmentCount where segments[i].writable && segments[i].memsz > 0 { return segments[i].vaddr }
+        return base + size
+    }
+
+    /// The bytes of the object's code, its executable segments' pages one
+    /// after another.
+    public var codeSize: UInt64 {
+        var bytes: UInt64 = 0
+        for i in 0..<segmentCount where segments[i].executable { bytes += Self.wholePages(segments[i].memsz) }
+        return bytes
+    }
+
+    /// Where segment `i`'s pages come from. The processes' own pages are one
+    /// run at the image's end, as every linker lays an object out; code
+    /// after data is refused, and so is a read-only segment longer than its
+    /// bytes in the file, which has no zeros to give it.
+    public func pages(of i: Int) throws(Error) -> Pages {
+        let s = segments[i]
+        if s.executable {
+            guard s.vaddr < ownStart else { throw Error("code after its data") }
+            var at: UInt64 = 0
+            for j in 0..<i where segments[j].executable { at += Self.wholePages(segments[j].memsz) }
+            return .code(at)
+        }
+        if s.vaddr >= ownStart { return .own }
+        guard s.filesz == s.memsz else { throw Error("a read-only segment with zeros past its file's bytes") }
+        return .file
+    }
+
+    /// `bytes` rounded up to whole pages.
+    public static func wholePages(_ bytes: UInt64) -> UInt64 { (bytes + pageSize - 1) & ~(pageSize - 1) }
 }
 
 extension RawSpan {

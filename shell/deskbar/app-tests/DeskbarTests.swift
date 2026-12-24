@@ -15,7 +15,7 @@ import Testing
 import TextLayout
 import UICore
 
-@MainActor final class Host: DeskbarHost {
+final class Host: DeskbarHost {
   var started: [String] = []
   var raised: [UInt32] = []
   var hidden: [UInt32] = [], shown: [UInt32] = [], closed: [UInt32] = []
@@ -88,7 +88,6 @@ let windows = [
   r.frame(FrameInput(pointerX: at.0, pointerY: at.1))
   r.frame(FrameInput(pointerX: at.0, pointerY: at.1, down: true, pressed: true))
   r.frame(FrameInput(pointerX: at.0, pointerY: at.1, released: true))
-  await r.settle()
   r.frame(FrameInput())
 }
 
@@ -599,4 +598,41 @@ func atlas(_ quads: [UIQuad]) -> [[UInt16]] { quads.map { [$0.atlasX, $0.atlasY]
   #expect(r.ui.access.contains { $0.role == .alert && $0.label == "The machine couldn't be restarted." })
   r.frame(FrameInput(keys: [KeyPress(.escape)]))
   #expect(cancelled == 2)
+}
+
+@MainActor @Test func anIconThatCantBeReadStaysAsItWas() throws {
+  let (bar, _, _) = try deskbar()
+  let folder = [UInt8](try Data(contentsOf: URL(filePath: "\(repository)/ui/icons/files/folder.icon")))
+  bar.apps = AppEntry.parse("a\tA\tstopped\tapp\t\t/a.icon\nb\tB\tstopped\tapp\t\t/b.icon\nc\tC\tstopped\tapp\t\t/a.icon\nd\tD\tstopped\tapp\n")
+  // One file can't be read yet: its app has the cube. A file two apps name is read once.
+  var asked: [String] = []
+  var bad = bar.readIcons { path in
+    asked.append(path)
+    return path == "/a.icon" ? folder : nil
+  }
+  #expect(asked == ["/a.icon", "/b.icon"] && bad.map(\.path) == ["/b.icon"] && bad.map(\.why) == ["can't read it"])
+  #expect(bar.hasIcon(forApp: "A") && bar.hasIcon(forApp: "C") && !bar.hasIcon(forApp: "B") && !bar.hasIcon(forApp: "D"))
+  // Read once, it can't be read now: the same icon stays, with its number. The other one is there now.
+  let id = bar.icons[0].id
+  bad = bar.readIcons { $0 == "/b.icon" ? folder : nil }
+  #expect(bad.map(\.path) == ["/a.icon"] && bar.icons.map(\.path) == ["/a.icon", "/b.icon"] && bar.icons[0].id == id)
+  // Read, but no longer an icon: the cube.
+  bad = bar.readIcons { $0 == "/b.icon" ? folder : [1, 2, 3] }
+  #expect(bad.map(\.why) == ["not an icon file"] && !bar.hasIcon(forApp: "A") && bar.hasIcon(forApp: "B"))
+  // An icon no app names any more goes.
+  bar.apps = []
+  #expect(bar.readIcons { _ in folder }.isEmpty && bar.icons.isEmpty)
+}
+
+// What Deskbar's reading threads do about a read that failed.
+
+@Test func aReadThatFailedIsTriedAgainUntilWhatItReadsIsGone() {
+  // Twice no room, two answers, no room again, then its end: a pause after each failure and none after an answer.
+  let ends: [Turn] = [.failed, .failed, .done, .done, .failed, .over]
+  var turns = 0, pausedAfter: [Int] = []
+  persist(pause: { pausedAfter.append(turns) }) {
+    turns += 1
+    return ends[turns - 1]
+  }
+  #expect(turns == 6 && pausedAfter == [1, 2, 5])
 }

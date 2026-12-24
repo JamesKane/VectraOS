@@ -4,6 +4,7 @@
 service prefs-keyboard
 describe Keyboard preferences: layout and key repeat
 program preferences
+stack 128
 env PREFS_AREA=Keyboard
 app Keyboard
 preferences

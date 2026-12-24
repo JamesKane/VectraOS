@@ -4,6 +4,7 @@
 service prefs-grants
 describe Grants: lists what programs were allowed to do, and takes it back
 program preferences
+stack 128
 env PREFS_AREA=Grants
 app Grants
 preferences

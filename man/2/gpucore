@@ -9,7 +9,7 @@ names DeviceLimits.formats ImageDimension ImageSubresourceLayers ImageSubresourc
 names CompareOp StencilOp StencilFaceState DepthStencilState CullMode FrontFace PolygonMode RasterizationState MultisampleState
 names BlendingFactor BlendOp ColorMask ColorBlendAttachment LogicOp BlendConstants DynamicStates StencilFaces PipelineTargets
 names SpecializationConstant AspectLoad DepthStencilAttachment RenderArea Offset3D Extent3D ImageCopyRegion ImageBlitRegion
-names BufferImageRegion ClearColor ClearAttachment ClearRect ImageDescriptor.check SamplerDescriptor.check PresentImage GPUDevice.makePresentImage
+names BufferImageRegion ClearColor ClearAttachment ClearRect ImageDescriptor.check SamplerDescriptor.check PresentImage PresentImage.copyForVenus VenusFrameCopy GPUDevice.makePresentImage
 names ComponentSwizzle ComponentMapping CustomBorderColor BufferView TexelBufferUse BufferView.check
 names GraphicsPipelineDescriptor.check ImageView.check Viewport SparseFlags SparseProperties SparseMemoryRequirements
 names SparseImageFormatProperties SparseImageRequirements SparseBufferBind SparseImageOpaqueBind SparseImageBind SparseBindings
@@ -22,7 +22,7 @@ src graphics/core/Commands.swift graphics/core/Rules.swift graphics/core/Device.
 src graphics/core/vulkan/VulkanDevice.swift graphics/core/vulkan/Resources.swift graphics/core/vulkan/Pipelines.swift
 src graphics/core/vulkan/Capabilities.swift graphics/core/vulkan/Mapping.swift
 src graphics/core/vulkan/Replay.swift graphics/core/mali/lib/Transport.swift graphics/core/mali/lib/MaliDevice.swift
-src graphics/core/mali/lib/PipelineMapping.swift graphics/core/mali/lib/Execute.swift graphics/core/mali/lib/ClearAttachments.swift graphics/core/mali/shaders/clear.vert graphics/core/mali/native/CSFTransport.swift
+src graphics/core/mali/lib/PipelineMapping.swift graphics/core/mali/lib/Tail.swift graphics/core/mali/lib/Execute.swift graphics/core/mali/lib/ClearAttachments.swift graphics/core/mali/shaders/clear.vert graphics/core/mali/native/CSFTransport.swift
 keys gpu core driver vulkan mali queue timeline heap pipeline command render compute bindless
 lang swift
 
@@ -66,10 +66,11 @@ protocol GPUDevice: AnyObject {
   var completed: UInt64 { get }
   func wait(_ value: UInt64) throws(GPUError)
   func wait(_ v: UInt64, timeoutNanoseconds: UInt64) throws(GPUError) -> Bool
-  func exportHandle(_ memory: GPUMemory) -> UInt32?
-  func exportHandle(_ image: GPUImage) -> UInt32?
-  func exportWindowHandle(_ image: GPUImage) -> (handle: UInt32, rowBytes: Int)?
-  func timelineHandle() -> UInt32?
+  func exportHandle(_ memory: GPUMemory) -> UInt64?
+  func exportHandle(_ image: GPUImage) -> UInt64?
+  func exportWindowHandle(_ image: GPUImage) -> (handle: UInt64, rowBytes: Int)?
+  func venusFrameCopy(bytes: Int) -> (any VenusFrameCopy)?
+  func timelineHandle() -> UInt64?
   func makeSparseBuffer(bytes: Int,
     flags: SparseFlags) throws(GPUError) -> GPUMemory
   func sparseRequirements(_ buffer: GPUMemory)
@@ -86,9 +87,9 @@ protocol GPUDevice: AnyObject {
     layer: UInt32) throws(GPUError) -> PlacedLayout
   func place(_ image: GPUImage, in memory: GPUMemory,
     offset: Int) throws(GPUError)
-  func importHandle(_ vmo: UInt32, intent: MemoryIntent,
+  func importHandle(_ vmo: UInt64, intent: MemoryIntent,
                     bytes: Int) throws(GPUError) -> GPUMemory
-  func importHandle(_ vmo: UInt32,
+  func importHandle(_ vmo: UInt64,
                     as d: ImageDescriptor,
                     rowBytes: Int) throws(GPUError) -> GPUImage
 }
@@ -171,6 +172,7 @@ A program that wants Loinnir's whole library takes `Loinnir`, which picks the ba
 Every addition to the core has a default that means what the core did without it: a new field of a descriptor, a new argument of a call, a new requirement of `GPUDevice`.
 A requirement a backend doesn't implement refuses with `.unsupported`.
 What a client wrote before an addition compiles and runs as it did.
+A `GPUError` put into a message says its words, and a `PixelFormat`, `ASTCBlock`, `MemoryIntent`, `GPUPriority` or `LogicOp` its name (`rgba8srgb`, `astc8x5`).
 
 ## What is refused, and how
 
@@ -185,8 +187,9 @@ The rules are written once, in the core, and every backend calls them: `GPUComma
 
 ## Memory
 
-`allocate` gives memory by what it is for: `.upload` is written by the CPU and read by the GPU, `.device` is the GPU's alone, `.readback` is written by the GPU and read by the CPU.
-A `GPUMemory` has a 64-bit GPU `address`, which shaders follow, and for `.upload` and `.readback` a CPU `pointer` to the same bytes.
+`allocate` gives memory by what it is for: `.upload` is written by the CPU and read by the GPU, `.device` is the GPU's alone, `.readback` is written by the GPU and read by the CPU, and `.shared` is what another process may be given, for either side to write.
+Only `.shared` memory can be exported: `exportHandle(_ memory:)` is nil for any other, which may lie in pages with other memory of the program's.
+A `GPUMemory` has a 64-bit GPU `address`, which shaders follow, and for all but `.device` a CPU `pointer` to the same bytes.
 An image with the `scanout` usage (a render target) is one a display or a window shows as it is: `exportHandle(_ image:)` gives a new handle to its VMO, for a display to pin and read (the rights to transfer, read, map and measure it: pinning asks MAP), where its rows are `width * 4` bytes; `exportWindowHandle(_ image:)` one a window may map, read and import, likewise; the Mali backend maps it as the GPU and its reader share it, and does no cache maintenance over it.
 On the Mali backend `.readback` memory, and an image that is drawn into and copied out of and never copied into, are mapped cached by the CPU, so reading them is as fast as memory; the backend cleans and invalidates their caches when `wait(_:)` or `completed` first shows the value of the submission that wrote them, so what the CPU reads after either is what the GPU wrote.
 `free` and every `destroy` are safe at any time: the device keeps the resource until the work submitted before the call has finished.
@@ -199,8 +202,9 @@ A window's frames, drawn by one process and composed by another, move this way: 
 The format is a four-byte colour format; Radharc reads blue first, so `bgra8` and `bgra8srgb` are the ones that show right.
 There are two ways to the VMO, and the device says which it takes.
 Where it presents direct (`DeviceFeatures.presentDirect`, the Mali backend), the image is `scanout` and `isDirect`, its own pages are the window's (`exportWindowHandle(_:)`: a VMO the window maps, reads and may import, and its row stride as the device laid it out), and presenting it adds nothing; a frame the device can't share so is `.unsupported`, never staged.
-Otherwise `recordPresent(into:)` adds the GPU's copy of the image (made a copy source) into host-visible memory (`staging`, `width * height * 4` bytes, rows of `width` pixels as a copy into memory writes them) that the device exports, and the window is given that: the way under Venus, where an image's pages are the host's, in its tiling.
-The call throws `.unsupported` if the device exports neither.
+Otherwise `recordPresent(into:)` adds the GPU's copy of the image (made a copy source) into host-visible memory (`staging`, `width * height * 4` bytes, rows of `width` pixels as a copy into memory writes them) that the device exports, and the window is given that: the way of a device whose images are in a tiling of its own.
+Under Venus the device exports neither: the frame is staged, the window is given a Memory of its own (`venusFrameCopy(bytes:)`, a `VenusFrameCopy`, nil on every other device), and the program calls the `PresentImage`'s `copyForVenus()` once the GPU is done with the frame and before it presents, which has the CPU copy it there; anywhere else that call does nothing and answers false.
+The call throws `.unsupported` if the device has none of these.
 The window shows a frame once the timeline reaches the value of the work on it: where the device has `timelineHandle()`, that counter is each window image's acquire counter and a present names the value, so nothing waits on the CPU; elsewhere the program waits for the value before it presents.
 `destroy(_ frame:)` gives the image and its staging memory back.
 
@@ -362,7 +366,7 @@ What a pass draws into a placed image, and what the texture unit reads from CPU-
 
 ## The timeline
 
-A device has one timeline: a 64-bit counter that only goes up, which the GPU class's counters are (counter(2)).
+A device has one timeline: a 64-bit counter that only goes up, which the GPU class's counters are (sys-counter(2)).
 `submit` waits until the timeline reaches `wait` (0 for no wait) and sets it to `signal` when the list is done; `signal` must be greater than any value the device has signalled, and `wait` must be a value some earlier submission signalled (`TimelineRule` keeps these).
 Lists on one queue run in the order submitted.
 `completed` is the highest value reached and `wait(_:)` waits for one. `wait(_:timeoutNanoseconds:)` waits at most that long from the call and says whether the value was reached (a device with no timed wait of its own says whether it is there now). A value no submission has signalled would never come, and is `.invalid` at once; a wait on a device that is gone is `.lost`.
@@ -388,7 +392,7 @@ The features the core names are asked of the device (the 1.0 set, and the 1.1, 1
 A flag for what Vulkan 1.3 requires of every device (the backend's device needs 1.3's dynamic rendering) is set when the device reports 1.3 or later, and one for an optional feature when the device has it: independent and dual-source blending, logic operations, the non-fill polygon modes, wide lines, depth clamp, depth bounds, geometry and tessellation shaders, sample shading, anisotropy, the compressed families (ASTC, ETC2, BC), multiview, counted draws, pipeline statistics, the 8-, 16- and 64-bit shader types, 64-bit atomics, and the shader capabilities the rest of the flags name.
 The states of `DynamicStates.extended` the device takes are Vulkan 1.3's (the cull mode to the stencil operations, rasterizer discard, depth bias enable and primitive restart: `DynamicStates.state1` and `state2`) and, where the device has `VK_EXT_extended_dynamic_state2` and `VK_EXT_extended_dynamic_state3` and the feature of each, the logic operation and its enable, the polygon mode, depth clamp, sample mask, alpha to coverage, and each colour target's blend enable, equation and write mask. A replay sends what a pipeline leaves to commands when it binds the pipeline and when a command changed one, as the host leaves state no command set undefined and drops it after a pipeline that fixed it: the commands of Vulkan 1.3, and the extensions' where the pipeline names their states; a sample mask is as many words as the pipeline's samples need.
 `depth` and `stencil` are set when some depth or stencil format is a depth target, `multisample` when the device has colour attachments of more than one sample, `arrayImages` and `volumeImages` from the limits of layers and of a 3D side, and the transfer commands (image copies, blits, resolves, regions, fills, updates, clears) when the queue the backend uses does graphics.
-`alphaToOne`, `depthStencilResolve` and `importHandle` are false: the backend doesn't enable alpha to one or resolve a depth attachment, and Venus implements only the exporting side of memory sharing (`exportHandle` works), so an import is `.unsupported`.
+`alphaToOne`, `depthStencilResolve` and `importHandle` are false: the backend doesn't enable alpha to one or resolve a depth attachment, and Venus has no memory sharing: an import is `.unsupported`, and `exportHandle` is nil, since a host-visible blob is a part of the GPU's own memory that the driver takes back with the blob.
 `formats(_:)` is filled from the device's own format properties and sample counts, one entry for each format the device can sample, draw into, store to, blit or use as a depth target.
 A list is replayed into a command buffer with each image's layout tracked from the commands that use it.
 A pass is a dynamic rendering pass, with a depth and stencil attachment, a resolve for each colour attachment, layers and a view mask.
@@ -413,6 +417,7 @@ A submission is one submit to the driver: its steps are streams on the queues of
 After the wait, a step's streams clean and invalidate the shader cores' caches (the LSC, the texture unit's and the tile readers'), so it reads what the step before wrote; the L2 stays.
 A submission is laid out while the one before it runs, and waits for the one before that: at most two are on the GPU.
 What a submission lays out (its steps' blocks and streams, a transfer's parameters, the frame shaders' heaps, thread and workgroup storage) is carved from chunks of 4 MiB, made and bound once in one 4 GiB window and used again once the timeline has passed every submission that used them: a frame loop makes no buffer and calls the driver once a frame. Workgroup storage is mapped cacheable for the GPU, as a storage image's memory is: an atomic on memory that is not does nothing (it returns 0).
+The tiler shades vertices four at a time, so a draw of six reads where a seventh and an eighth would be, and an unmapped page there would end the group: 12 KiB of zeros, read-only for the GPU and shared by the whole device, lie before and after every range the backend maps. A shader that reads its vertices through a pointer may so have them up to 4 KiB apart; a read further past the end of memory, and any write past it, is still a fault, which loses the device of the program that made it and no other.
 `wait` for a value above the last submitted is `.invalid` at once. A fault that ends the group is found when the submission's value, or a later one, is waited for (the steps that never ran added nothing to the sync object). The device is lost with the group, as it is when the driver ends the context for a reset: the driver makes no group for it again, so `wait` and every later `submit` throw `.lost`, a `submit` still setting the timeline to its `signal` so nothing waits on it for ever. A program that goes on makes a new device. `completed` shows the values of work that ended, run or not.
 `MaliTransport` is what it needs of the GPU's streams interface; `CSFTransport` is that interface over the `csf` capset's client, and a test can give another.
 What it does: memory by intent; images (their formats, layouts and views below), which a render pass writes and the texture unit reads; the heap's textures, samplers, storage images and texel buffers; compute pipelines and dispatches, direct and indirect; graphics pipelines and passes of any number of draws, direct, indexed, from a first vertex or instance, and indirect (a draw count of the command, its arguments read from memory by the stream when it runs), whose attachments are cleared, `dontCare` or kept at their start; occlusion and timestamp queries.
@@ -507,8 +512,9 @@ A submission's streams of one queue are one job, a stream that CALLs each in ord
 Every pass points at one table of the sample patterns, which the device keeps. Every job begins with the driver's clean and invalidate of the GPU's caches, so the GPU reads what the CPU wrote between submissions.
 
 Every linear image the backend lays out has rows of `width` times the texel's bytes rounded up to 64, render targets and `scanout` images included, as valhall 05 §5.5.5 (R1.1) has a linear plane's row stride: a multiple of 64 bytes, or the texture unit reads zeros.
-`exportHandle(_ memory:)` gives a new handle to the VMO behind memory, which another process may map and duplicate; `exportWindowHandle(_ image:)` the same for a `scanout` image, with its row stride; `exportHandle(_ image:)` gives the display's, which can't map, and only where the rows are `width * 4` bytes.
-`importHandle` maps the pages of such a handle into the device's VM (memory cacheable for the GPU, as a client's memory is; an image write-combining, as the owner's `scanout` image is), and as the owner mapped them for the CPU; an imported image is one level of four-byte texels from the start of the VMO in rows `rowBytes` apart, which must be a multiple of 64 and at least the width's bytes, else the import is `.unsupported`, with no copy to fall back on; its views have arrays of their own.
+Each buffer of the driver's is a mapping of its own in the program, which can hold only so many, so small regions share them: one of up to 1 MiB (memory, an image, a descriptor array, a checksum table) is a slice of a 4 MiB buffer, in whole pages and zeroed each time it is given, with others that are mapped and cached as it is. `.shared` memory and `scanout` images have a buffer of their own, whatever their size. A shared buffer goes with the last slice in it, but one of each kind is kept.
+`exportHandle(_ memory:)` gives a new handle to the VMO behind `.shared` memory, which another process may map and duplicate; `exportWindowHandle(_ image:)` the same for a `scanout` image, with its row stride; `exportHandle(_ image:)` gives the display's, which can't map, and only where the rows are `width * 4` bytes.
+`importHandle` maps the pages of such a handle into the device's VM (memory cacheable for the GPU, as a client's memory is; an image write-combining, as the owner's `scanout` image is, and read-only unless its usage has the GPU write it (`renderTarget`, `storage`, `copyDestination`): a shader's store there faults), and as the owner mapped them for the CPU; an imported image is one level of four-byte texels from the start of the VMO in rows `rowBytes` apart, which must be a multiple of 64 and at least the width's bytes, else the import is `.unsupported`, with no copy to fall back on; its views have arrays of their own.
 `timelineHandle()` is a new handle to the timeline's sync, a counter of the client's that the driver raises, with the rights to read and wait on it.
 
 Its `DeviceFeatures` are `sampledImages`, `multipleDrawsPerPass`, `indexedDraw`, `indirectDraw`, `indirectDispatch`, `loadAttachments`, `storageImages`, `shaderAtomic32`, `shaderImageAtomics`, `uniformTexelBuffers`, `storageTexelBuffers`, `timestampQueries`, `occlusionQueries`, `imageViews`, `imageSwizzle`, `images1D`, `attachments1D`, `mipmaps`, `arrayImages`, `cubeImages`, `volumeImages`, `depth`, `stencil`, `compressedASTC`, `compressedETC2` and `compressedBC` (each of the three compressed families where the GPU's TEXTURE_FEATURES[0] has every bit of it), `samplerAnisotropy`, `samplerCompare`, `samplerBorder`, `customBorderColor`, `unnormalizedCoordinates`, `samplerAxisAddressModes`, `samplerMirrorClampToEdge`, `copyImage`, `blitImage`, `imageRegionCopies`, `fillBuffer`, `updateBuffer`, `clearImage`, `clearAttachments`, `multisample`, `resolveAttachments`, `resolveImage`, `depthStencilResolve`, `shaderViewportIndexLayer`, `multiview`, `sparseBinding`, `sparseResidencyBuffer`, `sparseResidencyImage2D`, `sparseResidencyImage3D`, `sampleShading`, `shaderSampleRateShading`, `alphaToCoverage`, `alphaToOne`, `importHandle` and `presentDirect`, and every other flag is false, but the pipeline's; its formats are `rgba8` and `bgra8` (sampled, filtered, drawn into, blended and storage), `bgra8srgb` (the same but for storage), `r8` (sampled, filtered and storage), every other uncompressed colour format the core names (sampled, filtered unless an integer, and a blit's source and destination; the one-channel 8 and 16-bit integers also storage, and the one-channel 32-bit integers storage with atomics; the one, two and four-component 8, 16 and 32-bit integers, signed and unsigned, and the one, two and four-component 32-bit floats, also colour attachments, but never blended), the five depth and stencil formats (sampled, a depth's compared, a blit's source and destination; `depth16`, `depth32f` and `stencil8` also attachments) and the compressed ones the GPU has.
@@ -516,7 +522,7 @@ What it refuses, each with words and `.unsupported`: whatever needs a `DeviceFea
 
 # SEE ALSO
 
-loinnir(2), loinnir-test(8), valhallbackend(2), shadercompiler(2), mali(3), counter(2)
+loinnir(2), loinnir-test(8), valhallbackend(2), shadercompiler(2), mali(3), sys-counter(2)
 
 # BUGS
 

@@ -5,6 +5,9 @@
 // through the sd(3) directory SD that serves it. The work is DiskTool's
 // (lib/DiskTool.swift), which bin/disk-test runs too.
 
+#if canImport(DiskTool)
+import DiskTool
+#endif
 import Node
 import Sys
 
@@ -16,7 +19,7 @@ import Sys
     do throws(DiskFailure) {
       try DiskTool.run(Array(start.args.dropFirst()), in: ns) { print($0) }
     } catch {
-      Process.fail("disk: " + error.text)
+      Process.fail(error.text)
     }
   }
 }

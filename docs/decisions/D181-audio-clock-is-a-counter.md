@@ -47,3 +47,16 @@ on the device's counter".
   ahead, a few quanta; audio(4) states it.
 - Capture is lent the same way when a client needs it, the counter
   counting periods recorded.
+
+## Amended for Athanor (the owner, 2026-12-22)
+
+Athanor has no counter object: Sys's `Counter` is a page of Memory with
+the count and a Signal raised after each add. So the lease's `Clock`
+carries the two, the page then the Signal, and
+`vectraos.audio.lease.Lease.api` is recorded again. The lessee gets the
+page read only and the Signal to wait on: only the driver counts.
+
+The deadline is left out: Athanor gives a program no profile yet, so the
+mixer runs as an ordinary thread, and audio's `status` says `profile
+none`. The Sky1's controller waits for uncached contiguous memory from
+the kernel; until then hda says it can't run there.

@@ -393,3 +393,61 @@ func aTypedValueComesBackAsTyped(_ typed: String) throws {
     #expect(l.buttons.allSatisfy { $0.y >= low }, "buttons overlap fields at \(w)x\(h)")
   }
 }
+
+/// An encrypted volume's question: before an unlock question, on a black screen, marks for what is typed and the
+/// text in one place, given once and gone; one being checked takes nothing; Escape and the attention key empty it.
+@Test func aVolumesPassphraseIsAskedFirstAndKeptNowhere() throws {
+  let s = Scene(width: 640, height: 480)
+  s.setLocked(true, now: 0)
+  let lock = try question("ask=unlock user=jk !password?", id: s.newPromptID())
+  s.ask(lock, now: 0)
+  let q = PromptQuestion(volume: "The disk is locked. Type its passphrase.", id: s.newPromptID(), takes: true)
+  s.ask(q, now: 0)
+  #expect(s.prompts.showing?.id == q.id && q.answers == [.once] && q.label(.once) == "Unlock")
+  // Another unlock question waits behind it.
+  s.ask(try question("ask=unlock user=ab !password?", id: s.newPromptID()), now: 0)
+  #expect(s.prompts.showing?.id == q.id)
+  #expect(s.promptTyped(0x0D, now: Prompts.arming) == .none)  // nothing typed
+  for r in "pä€😀x".unicodeScalars { #expect(s.promptTyped(r.value, now: 0) == .redraw) }
+  #expect(s.promptTyped(0x08, now: 0) == .redraw)
+  let shown = try #require(s.prompts.showing)
+  #expect(shown.fields[0].value == [UInt32](repeating: 0x2022, count: 4) && shown.reply(.once) == [])
+  #expect(s.promptTyped(0x0D, now: Prompts.arming) == .answered(id: q.id, reply: []))
+  var line = s.takeVolumeSecret(after: "unlock ")
+  #expect(line == Array("unlock pä€😀".utf8))
+  #expect(s.prompts.secret.count == 0 && s.takeVolumeSecret(after: "") == [])
+  SecretText.wipe(&line)
+  #expect(line.isEmpty)
+  // Being checked: no field, no button, no key.
+  s.ask(PromptQuestion(volume: "Checking the passphrase.", id: s.newPromptID(), takes: false), now: 1)
+  let l = try #require(s.promptLayout)
+  #expect(l.buttons.isEmpty && l.fields.isEmpty)
+  #expect(s.promptTyped(0x78, now: Prompts.arming + 1) == .none && s.promptTyped(0x0D, now: Prompts.arming + 1) == .none)
+  // Asked again, emptied by Escape and by the attention key.
+  s.ask(PromptQuestion(volume: "Again.", id: s.newPromptID(), takes: true), now: 2)
+  for key in [true, false] {
+    _ = s.promptTyped(0x78, now: 2)
+    #expect(s.prompts.secret.count == 1)
+    if key { _ = s.promptTyped(0x1B, now: 2) } else { s.clearUnlock(now: 2) }
+    #expect(s.prompts.secret.count == 0 && s.prompts.showing?.fields[0].value == [])
+  }
+}
+
+/// A new volume's passphrase is typed twice: the same goes on, another starts it again, and neither is kept.
+@Test func aNewPassphraseIsTypedTwice() {
+  var twice = NewSecret()
+  func line(_ s: String) -> [UInt8] { Array(("unlock " + s).utf8) }
+  var typed = line("open sesame")
+  #expect(twice.typed(&typed) == .again && typed.isEmpty)
+  typed = line("open sesamr")
+  #expect(twice.typed(&typed) == .differ && typed.isEmpty && twice.isEmpty)
+  // Started again: what was typed before the slip counts for nothing.
+  typed = line("open sesame")
+  #expect(twice.typed(&typed) == .again && typed.isEmpty)
+  typed = line("open sesame")
+  #expect(twice.typed(&typed) == .same && typed == line("open sesame") && twice.isEmpty)
+  typed = line("x")
+  #expect(twice.typed(&typed) == .again)
+  twice.wipe()
+  #expect(twice.isEmpty)
+}

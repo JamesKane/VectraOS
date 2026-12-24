@@ -263,6 +263,13 @@ extension NodeSession {
     }
   }
 
+  /// `bytes` in memory of their own, to give a client to read and map.
+  static func shared(_ bytes: [UInt8]) throws(Status) -> Handle {
+    let memory = try NodeMemory.create(size: Swift.max(bytes.count, 1))
+    if !bytes.isEmpty { try NodeMemory.map(memory, length: bytes.count).write(bytes, at: 0) }
+    return try NodeMemory.share(memory, executable: false)
+  }
+
   /// The file's bytes copied into a VMO, which can't run.
   func memory(executable: Bool) throws(NodeError) -> NodeIPC.Memory {
     guard !executable else { throw .denied }
@@ -274,12 +281,7 @@ extension NodeSession {
       return try s.readCached(ino, offset: 0, count: Int(inode.size), inode)
     }
     do throws(Status) {
-      let vmo = try VMO.create(size: Swift.max(bytes.count, 1))
-      if !bytes.isEmpty {
-        let m = try VMO.map(vmo, length: (bytes.count + 4095) & ~4095)
-        m.write(bytes, at: 0)
-      }
-      return NodeIPC.Memory(vmo: try vmo.replace([.basic, .read, .map, .getProperty]), size: UInt64(bytes.count))
+      return NodeIPC.Memory(vmo: try Self.shared(bytes), size: UInt64(bytes.count))
     } catch {
       throw .io
     }
@@ -448,7 +450,7 @@ struct FileSession: NodeSession, FsIPC.FileHandler {
     service.changed()
   }
 
-  mutating func map() throws(FsIPC.FsError) -> FsIPC.FileMap { try service.mapFile(ino, for: session.grant) }
+  mutating func map() throws(FsIPC.FsError) -> FsIPC.FileMap { try service.mapFile(ino, for: session) }
 
   mutating func capability(writable: Bool) throws(FsIPC.FsError) -> Handle {
     guard !writable || session.writable else { throw .readOnly }
@@ -611,11 +613,9 @@ extension FsService {
                 attributes: attributes)
         }
         let bytes = b.finish()
-        let vmo = try VMO.create(size: Swift.max(bytes.count, 1))
-        if !bytes.isEmpty { try VMO.map(vmo, length: (bytes.count + 4095) & ~4095).write(bytes, at: 0) }
-        listings[i].vmo = KeptVMO(vmo)
+        listings[i].vmo = KeptVMO(try DirectorySession.shared(bytes))
       }
-      return try listings[i].vmo!.vmo.duplicate([.transfer, .duplicate, .wait, .inspect, .read, .map, .getProperty])
+      return try NodeMemory.share(listings[i].vmo!.vmo, executable: false)
     } catch {
       throw .noSpace
     }

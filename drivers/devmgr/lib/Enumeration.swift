@@ -194,3 +194,39 @@ public func mmioRanges<C: ConfigSpace>(_ ns: inout TDACPI.Namespace, _ n: Int, h
   }
   return out
 }
+
+/// The power resources that put device `d` in D0: those its `_PR0` names, its `_DSD` power-supply's, and an NPU's cores'.
+/// `whole` is false where a `_PR0` names something that isn't one, or that the namespace hasn't.
+public func devicePowerResources<H: ACPIHost>(_ ns: inout TDACPI.Namespace, _ d: Int, host: H) throws(ACPIError)
+  -> (resources: [Int], whole: Bool)
+{
+  var nodes = [d]
+  for p in try ns.deviceProperties(d, host: host) where p.name.elementsEqual("power-supply".utf8) {
+    nodes += ns.referencedNodes(p.value)
+  }
+  nodes += npuCoreDevices(&ns, d, host: host)
+  var resources: [Int] = [], whole = true
+  for n in nodes {
+    guard let named = try ns.childValue(n, "_PR0", host: host) else { continue }
+    let these = try ns.powerResources(n, host: host)
+    if case .package(let p) = named { whole = whole && p.elements.count == these.count } else { whole = false }
+    for r in these where !resources.contains(r) { resources.append(r) }
+  }
+  return (resources, whole)
+}
+
+/// Whether device `d` has power, by its resources' `_STA`s (ACPI 6.5 §7.2.4), as the driver's `/dev/acpi/power` says it:
+/// `off` where one is off, `on` only where all of them say on, and `unknown` where it has none or one can't say.
+/// Nothing is turned on, and no register of the device is read.
+public func devicePowerState<H: ACPIHost>(_ ns: inout TDACPI.Namespace, _ d: Int, host: H) -> String {
+  guard let (resources, whole) = try? devicePowerResources(&ns, d, host: host), !resources.isEmpty else { return "unknown" }
+  var known = whole
+  for r in resources {
+    guard let v = try? ns.childValue(r, "_STA", host: host), let state = v.integer else {
+      known = false
+      continue
+    }
+    if state & 1 == 0 { return "off" }
+  }
+  return known ? "on" : "unknown"
+}

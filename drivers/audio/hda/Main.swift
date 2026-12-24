@@ -60,7 +60,7 @@ final class BARWindow: HDAWindow, @unchecked Sendable {
       if let config = try? resources.mapConfig() {
         config.store16(4, config.load16(4) | 0x6)
         let pci = try PCIInterrupt(resources, config: config)
-        irq = try pci.handle.duplicate()
+        irq = try pci.handle.duplicate(.grant | .inspect | .wait)
         msix = pci.msix
       } else {
         irq = try resources.interrupt()
@@ -72,6 +72,15 @@ final class BARWindow: HDAWindow, @unchecked Sendable {
       let window = BARWindow(try resources.map(bar: 0))
       let memory = PinnedMemory(bti: bti, coherent: !noncoherent)
       let controller = try HDAController(window, memory: memory, wordOnly: platform)
+      // Before the machine goes, or its device's power; from before its first DMA. One that can't be stopped is not said to be.
+      HostShutdown.shared.addStop("the streams and command rings stopped") {
+        guard controller.halt() else {
+          Log.warning("hda: told to stop: a stream or a command ring runs on")
+          return false
+        }
+        print("hda: told to stop: its streams and command rings are stopped")
+        return true
+      }
       let audio: HDAAudio
       do throws(HDAError) {
         audio = try HDAAudio(controller: controller, memory: memory, board: platform ? Sky1Board.orangePi6Plus : [])

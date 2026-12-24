@@ -15,8 +15,6 @@
 // at firmware's level; one with no thermal zones runs at its highest;
 // one whose zones don't read, at its lowest. CPUs whose registers no
 // driver's page holds keep firmware's level, which status says.
-// The kernel is told how fast the CPUs run (cpu_set_info), so that
-// deadline budgets last longer on a slowed CPU.
 // Its tree: `status`, and `ctl`, which takes a pretend zone (`test-zone`).
 
 import IPC
@@ -36,8 +34,6 @@ final class Report: @unchecked Sendable {
   /// Writes of a CPU's register the agent refused or couldn't take.
   var cppcRefused = 0
   var level = ""
-  /// What the kernel was last told of the clocks, or why it wasn't.
-  var kernel = "kernel told nothing"
   var thermal = "no thermal zones"
   var zones: [Zone] = []
   /// The pretend zone ctl was last given.
@@ -51,7 +47,6 @@ final class Report: @unchecked Sendable {
     lock.withLock {
       var out = cppc + "\n"
       if !level.isEmpty { out += level + "\n" }
-      out += kernel + "\n"
       out += thermal + "\n"
       for z in zones {
         let t = z.temperature.map { Zone.celsius($0) + " C" } ?? "unread"
@@ -80,19 +75,6 @@ func megahertz(_ hz: UInt64) -> String {
   return x
 }
 
-/// The chain's time in microseconds, the best of three.
-func loopMicroseconds() -> Int64 {
-  var best = Int64.max
-  for _ in 0..<3 {
-    let t0 = Clock.monotonic()
-    let x = chain(5_000_000, UInt64(truncatingIfNeeded: t0) | 1)
-    let t = (Clock.monotonic() - t0) / 1000
-    if x == 0 { print("power: the chain came to 0") }
-    best = min(best, t)
-  }
-  return best
-}
-
 /// Whether devmgr's status says every driver has answered or failed
 /// (`bound N unanswered 0`).
 func answeredAll(_ status: String) -> Bool {
@@ -102,22 +84,21 @@ func answeredAll(_ status: String) -> Bool {
 }
 
 /// Writes one line to scmi's ctl (the SCMI agent's tree, devmgr's /dev/scmi):
-/// whether the agent took it.
-func writeSCMI(_ ns: Namespace, _ line: String) -> Bool {
-  guard var ctl = try? ns.open("/dev/scmi/ctl") else { return false }
+/// whether the agent took it, nil if there is no agent to ask now.
+func writeSCMI(_ ns: Namespace, _ line: String) -> Bool? {
+  guard var ctl = try? ns.open("/dev/scmi/ctl") else { return nil }
   return (try? ctl.writeText(line + "\n")) != nil
 }
 
 /// Turns the machine off: asks the launcher's Shut down (`machine`), which has fs commit and devmgr quiesce first, from
-/// its own thread so that nothing there can hold this one; if the machine is still on 5 s later, writes devmgr's
-/// /dev/reboot directly.
-func powerOff(_ ns: Namespace) {
+/// its own thread so that nothing there can hold this one. If the machine is still on 10 s later this program fails, is
+/// started again, finds the zone as it was and asks again.
+func powerOff(_ ns: Namespace) -> Never {
   _ = try? Thread.spawn {
     if var machine = try? ns.open("/svc/machine/ctl") { _ = try? machine.writeText("poweroff\n") }
   }.release()
-  Sys.sleep(until: Clock.monotonic() + 5_000_000_000)
-  print("power: still on 5 s after asking for Shut down: powering off directly")
-  if var reboot = try? ns.open("/dev/reboot") { _ = try? reboot.writeText("poweroff") }
+  Sys.sleep(until: Clock.monotonic() + 10_000_000_000)
+  Process.fail("power: still on 10 s after asking for Shut down")
 }
 
 @main struct PowerService {
@@ -216,39 +197,20 @@ func powerOff(_ ns: Namespace) {
       }
       return true
     }
-    // The kernel is told how fast the CPUs run, never more than they do: before a step down is written, and after a
-    // step up only once every write was taken. Unknown at first (a restarted service finds what the last one said).
-    let cpuControl = start.take(HandleType.info(HandleType.resource(.system), 9))
-    var told: UInt32? = nil
-    func tell(_ scale: UInt32) {
-      switch cpuControl {
-      case .none:
-        report.lock.withLock { report.kernel = "kernel told nothing: no CPU resource" }
-      case .some(let resource):
-        do throws(Status) {
-          try CPUScale.set(resource, scale)
-          told = scale
-          report.lock.withLock { report.kernel = "kernel told the CPUs run at \(scale)/1024 of their speed" }
-        } catch {
-          print("power: the kernel wasn't told the CPUs' speed: \(error.rawValue)")
-          report.lock.withLock { report.kernel = "kernel told nothing: \(error.rawValue)" }
-        }
-      }
-    }
+    // The registers the agent refused, which are asked for once.
+    var givenUp: [UInt64] = []
     func apply(_ step: Int) {
-      let scale = KernelScale.at(step, of: Policy.steps, controls: targets.map { $0.control }, domains: clockDomains)
-      if KernelScale.before(scale, told: told) { tell(scale) }
       var refused = 0
       for t in targets {
-        guard let line = t.control.cppcCommand(step, of: Policy.steps), writeSCMI(ns, line) else {
+        guard !givenUp.contains(t.address), let line = t.control.cppcCommand(step, of: Policy.steps), let taken = writeSCMI(ns, line) else {
           refused += 1
           continue
         }
+        if !taken { refused += 1; givenUp.append(t.address) }
       }
       report.lock.withLock { report.cppcRefused = refused }
       if refused < targets.count { describe(step) }
-      let treeDone = applyTree(step)
-      if KernelScale.after(scale, told: told, allTaken: refused == 0 && treeDone) { tell(scale) }
+      _ = applyTree(step)
     }
     func describe(_ step: Int) {
       guard let first = targets.first else { return }
@@ -270,12 +232,12 @@ func powerOff(_ ns: Namespace) {
     let pages = pageList.count
     let treeCount = clockDomains.map { $0.harts.count }.reduce(0, +)
     if !targets.isEmpty || !clockDomains.isEmpty {
-      let before = loopMicroseconds()
+      let before = CoreTimes.take(for: 30_000_000)
       apply(policy.step)
       Sys.sleep(until: Clock.monotonic() + 50_000_000)
-      let after = loopMicroseconds()
-      let line = "a chain of 5M multiplies: \(before / 1000).\(before % 1000 / 100) ms at firmware's level, "
-        + "\(after / 1000).\(after % 1000 / 100) ms after"
+      let change = CoreTimes.take(for: 30_000_000).against(before)
+      let line = "\(change.cores) cores timed on each before and after: "
+        + (change.cores == 0 ? "none" : "\(change.least) to \(change.most) times firmware's clock")
       var supplies: [TreeCPUControl.Supply] = []
       for s in clockDomains.compactMap({ $0.cpu.supply }) where !supplies.contains(where: { $0.isSame(s) }) {
         supplies.append(s)
@@ -288,7 +250,7 @@ func powerOff(_ ns: Namespace) {
         : "cppc \(targets.count - unwritten) of \(controls.count) CPUs, \(domains) domains, \(pages) register pages"
       report.lock.withLock {
         report.cppc = summary
-        report.loop = line
+        report.loop = line + (change.cores == 0 ? "" : ", by core" + change.each)
       }
       print("power: \(targets.isEmpty ? treeCount : targets.count - unwritten) CPUs asked for their highest level; \(line)")
       if unwritten > 0 { print("power: \(unwritten) CPUs' registers not written: firmware's level") }
@@ -299,9 +261,6 @@ func powerOff(_ ns: Namespace) {
         report.cppc = "opp \(treeCPUs.count) CPUs, none whose clock's and supply's drivers run, or with points"
       }
     }
-
-    // With no clock to set, the CPUs are at their own speed: said once, which also tries the resource.
-    if targets.isEmpty && clockDomains.isEmpty { apply(policy.step) }
 
     // The zones, at their period, for good.
     while true {
@@ -322,7 +281,6 @@ func powerOff(_ ns: Namespace) {
       case .powerOff:
         print("power: powering off: \(policy.reason)")
         powerOff(ns)
-        Process.fail("still running after asking for power-off")
       }
       Sys.sleep(until: Clock.monotonic() + Int64(Policy.period(zones, step: policy.step)) * 100_000_000)
     }

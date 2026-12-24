@@ -99,9 +99,9 @@ final class AudioStream: @unchecked Sendable {
   var playedBytes: UInt64 = 0
   var failure: NodeIPC.NodeError?
   /// Lent (D181): the lessee writes the buffer, and the counter the class
-  /// adds 1 to at each period finished (its raw handle, the stream's).
+  /// adds 1 to at each period finished.
   var leased = false
-  var clockRaw: UInt32 = 0
+  var ticking: AudioClock?
   /// Bumped (and woken) at each period finished and each stop: a blocked
   /// writer or reader waits on it.
   let progress = Atomic<UInt32>(0)
@@ -201,11 +201,7 @@ final class AudioStream: @unchecked Sendable {
       if state == .running || state == .winding {
         played += 1
         playedBytes += UInt64(c.periodBytes)
-        if leased, clockRaw != 0 {
-          let clock = Handle(raw: clockRaw)
-          try? Counter.add(clock, 1)
-          _ = clock.release()
-        }
+        if leased { ticking?.tick() }
       }
       switch state {
       case .running:
@@ -327,7 +323,7 @@ final class AudioStream: @unchecked Sendable {
   /// counter made, and started. The buffer's VMO.
   func lend() throws(NodeIPC.NodeError) -> Handle {
     stop()
-    let raw = try lock.withLock { () throws(NodeIPC.NodeError) -> UInt32 in
+    let raw = try lock.withLock { () throws(NodeIPC.NodeError) -> RawHandle in
       guard !leased, state == .stopped else { throw .exists }
       cycle = nil
       buffer = nil
@@ -335,20 +331,13 @@ final class AudioStream: @unchecked Sendable {
       let vmo = try hardware.lend(direction)
       let silence = format.sample.silence
       buffer!.fill(0..<c.bufferBytes, with: silence)
-      let clock: Handle
-      do throws(Status) {
-        clock = try Counter.create()
-      } catch {
-        throw .io
-      }
-      clockRaw = clock.release()
+      do throws(Status) { ticking = try AudioClock() } catch { throw .io }
       leased = true
       do throws(NodeIPC.NodeError) {
         try startLocked()
       } catch {
         leased = false
-        _ = Handle(raw: clockRaw)  // closed
-        clockRaw = 0
+        ticking = nil
         throw error
       }
       return vmo.release()
@@ -356,17 +345,8 @@ final class AudioStream: @unchecked Sendable {
     return Handle(raw: raw)
   }
 
-  /// A handle of the lent stream's counter, nil if it isn't lent.
-  func clock() -> Handle? {
-    let raw = lock.withLock { () -> UInt32 in
-      guard leased, clockRaw != 0 else { return 0 }
-      let c = Handle(raw: clockRaw)
-      let copy = (try? c.duplicate())?.release() ?? 0
-      _ = c.release()
-      return copy
-    }
-    return raw == 0 ? nil : Handle(raw: raw)
-  }
+  /// The lent stream's counter, nil if it isn't lent.
+  var clock: AudioClock? { lock.withLock { leased ? ticking : nil } }
 
   /// The lease ends: the stream stopped, its counter closed.
   func endLease() {
@@ -374,8 +354,7 @@ final class AudioStream: @unchecked Sendable {
     stop()
     lock.withLock {
       leased = false
-      if clockRaw != 0 { _ = Handle(raw: clockRaw) }
-      clockRaw = 0
+      ticking = nil
     }
   }
 

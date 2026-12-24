@@ -14,7 +14,7 @@
 # vkGetInstanceProcAddr alone (vulkan.hpp's dynamic dispatcher), linked as
 # vulkan-present is: against the Vulkan layer's registry, which opens
 # windows through the SDK. Its data are lib/vkmark in the images that run it
-# (VKMARK_DATA_DIR, kernel/CMakeLists.txt).
+# (VKMARK_DATA_DIR).
 #
 # Included by croi_tier1 (cmake/Tier1.cmake) when the port's source is
 # present and the layer is built; uses its variables (_clang, _lib, _core_so...).
@@ -78,7 +78,7 @@ function(croi_tier1_vkmark)
     COMMAND ${VX} library-note ${_o}/libraries.c ${_lib}/libVulkanCoreRegistry.so ${_core_so} ${_t1_so} ${_shared_libs}
     COMMAND ${_toolchain_bin}/clang --target=${_triple} -c ${_o}/libraries.c -o ${_o}/libraries.o
     COMMAND ${_toolchain_bin}/ld.lld --build-id=sha1 -z max-page-size=0x1000 -z noexecstack -z now --eh-frame-hdr
-            --no-dynamic-linker -e _start --image-base=0x1000000 -z separate-loadable-segments -z stack-size=1048576
+            -pie --no-dynamic-linker -e _start -z separate-loadable-segments -z stack-size=1048576
             --gc-sections --no-as-needed ${_lib}/libVulkanCoreRegistry.so --as-needed
             ${_static}/swiftrt.o ${_objects} ${_o}/libraries.o ${_lib}/libFDIO.a ${_core_so} ${_t1_so}
             -L${_shared} @${_o}/autolink -L${_builtins_dir} -L${_sysroot}/usr/lib

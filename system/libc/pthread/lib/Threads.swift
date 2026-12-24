@@ -106,7 +106,7 @@ public func pthread_create(_ thread: UnsafeMutablePointer<UInt>, _ attr: UnsafeR
     unsafe Record.free(r)
     return Errno.EAGAIN
   }
-  if !detached { unsafe r.storeBytes(of: handle, toByteOffset: Record.handle, as: UInt32.self) }
+  if !detached { unsafe r.storeBytes(of: handle, toByteOffset: Record.handle, as: Platform.ThreadHandle.self) }
   // The stack, then the word that says it's there (an atomic store after it).
   unsafe r.storeBytes(of: stack, toByteOffset: Record.stack, as: UInt.self)
   unsafe Word(r, Record.stackSet).value = 1
@@ -141,7 +141,7 @@ let threadEntry: @convention(c) (UInt) -> Void = { address in
 public func pthread_join(_ thread: UInt, _ result: UnsafeMutablePointer<UnsafeMutableRawPointer?>?) -> Int32 {
   guard let r = unsafe UnsafeMutableRawPointer(bitPattern: thread) else { return Errno.ESRCH }
   if thread == Platform.slot { return Errno.EDEADLK }
-  let handle = unsafe r.load(fromByteOffset: Record.handle, as: UInt32.self)
+  let handle = unsafe r.load(fromByteOffset: Record.handle, as: Platform.ThreadHandle.self)
   guard handle != 0, unsafe Word(r, Record.state).value != Record.detached else { return Errno.EINVAL }
   unsafe Platform.join(handle, stackOf(r), stackSize: Record.stackSizeOf(r))
   if let result = unsafe result { unsafe result.pointee = unsafe r.load(fromByteOffset: Record.result, as: UnsafeMutableRawPointer?.self) }
@@ -152,11 +152,11 @@ public func pthread_join(_ thread: UInt, _ result: UnsafeMutablePointer<UnsafeMu
 /// Lets `thread` free itself when it ends.
 public func pthread_detach(_ thread: UInt) -> Int32 {
   guard let r = unsafe UnsafeMutableRawPointer(bitPattern: thread) else { return Errno.ESRCH }
-  let handle = unsafe r.load(fromByteOffset: Record.handle, as: UInt32.self)
+  let handle = unsafe r.load(fromByteOffset: Record.handle, as: Platform.ThreadHandle.self)
   guard handle != 0 else { return Errno.EINVAL }
   let word = unsafe Word(r, Record.state)
   if word.value == Record.detached { return Errno.EINVAL }
-  unsafe r.storeBytes(of: UInt32(0), toByteOffset: Record.handle, as: UInt32.self)
+  unsafe r.storeBytes(of: Platform.ThreadHandle(0), toByteOffset: Record.handle, as: Platform.ThreadHandle.self)
   if word.cas(Record.running, Record.detached) {
     // Running: it frees its record and stack as it ends.
     Platform.detach(handle)
@@ -177,7 +177,7 @@ public func pthread_setaffinity_np(_ thread: UInt, _ size: Int, _ set: UnsafeRaw
   let mask = unsafe set.load(as: UInt64.self)
   if thread == pthread_self() { return Platform.setCPUs(nil, mask) }
   guard let r = unsafe UnsafeMutableRawPointer(bitPattern: thread) else { return Errno.ESRCH }
-  let handle = unsafe r.load(fromByteOffset: Record.handle, as: UInt32.self)
+  let handle = unsafe r.load(fromByteOffset: Record.handle, as: Platform.ThreadHandle.self)
   guard handle != 0 else { return Errno.ESRCH }
   return Platform.setCPUs(handle, mask)
 }

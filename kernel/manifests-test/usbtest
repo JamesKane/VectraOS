@@ -1,0 +1,9 @@
+# A board's USB: its controllers, their devices, what a keyboard and a mouse send, then a reboot (user/test/swift/UsbTest.swift). All on the serial console: nothing is drawn.
+service usbtest
+program usbtest
+mount /devmgr devmgr
+mount /dev devmgr/dev
+mount /dev/kbd kbdfs/kbd
+mount /dev/mouse mouse/mouse
+machine
+until

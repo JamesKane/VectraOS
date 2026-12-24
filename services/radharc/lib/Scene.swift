@@ -86,7 +86,7 @@ public struct Rect: Equatable, Sendable {
   public var alpha = RadharcIPC.PixelAlpha.opaque
   /// The VMO the pixels are mapped from, a handle the image's owner keeps (Radharc's `ImageState`), for a renderer that
   /// samples the image where it lies (`importTexture`); 0 for none.
-  public var vmo: UInt32 = 0
+  public var vmo: UInt64 = 0
   /// Which pages they are: a number new for each image added, so a renderer that keeps an import knows an image added
   /// again under the same id (whose handle may have the same value) for another.
   public var source: UInt64 = 0
@@ -160,6 +160,9 @@ public final class SceneWindow {
   /// Where a resize under way puts the content's top left: its own place until the press, then what dragging an edge on
   /// the left or top gives it.
   var askedAt = (x: 0, y: 0)
+  /// What a resize under way has asked, oldest first, each with its configure's number: the content takes the area of the
+  /// one its client has drawn, so the frame goes with what is in it. At most `Scene.asksKept`.
+  var asks: [(seq: UInt64, area: Rect)] = []
   public var layers: [Layer] = []
   public var images: [(id: UInt32, pixels: Pixels)] = []
   /// Its frame as the theme draws it (UICore's Chrome, Frames.swift): its
@@ -468,6 +471,9 @@ public final class Scene {
     return outputs.min { abs(($0.area.x + $0.area.width / 2) - cx) < abs(($1.area.x + $1.area.width / 2) - cx) } ?? best
   }
 
+  /// The most sizes of a drag kept for a client that has not drawn them.
+  static let asksKept = 64
+
   /// The scale of the output the pointer is on.
   public var pointerScale: Int { output(holding: Rect(x: pointer.x, y: pointer.y, width: 1, height: 1)).scale }
 
@@ -490,7 +496,7 @@ public final class Scene {
     for w in windows where !w.isView {
       let owner = w.popupOf.flatMap { window($0) }
       let now = owner?.scale ?? (w.desktop || w.fullscreen ? output(holding: w.content).scale : output(holding: w.frame).scale)
-      guard now != w.scale else { continue }
+      guard now != w.scale, !isResizing(w) else { continue }
       effects += rescale(w, to: now)
     }
     // A view shown by a window is at its scale.
@@ -500,6 +506,12 @@ public final class Scene {
       effects.append(configure(v))
     }
     return effects
+  }
+
+  /// Whether the pointer is dragging an edge of `w`.
+  func isResizing(_ w: SceneWindow) -> Bool {
+    guard let p = press, p.window == w.id, p.dragged, case .resize = p.part else { return false }
+    return true
   }
 
   func rescale(_ w: SceneWindow, to now: Int) -> [SceneEffect] {
@@ -807,8 +819,14 @@ public final class Scene {
 
   /// Window `host` shows view `view` as its embedding `id` at `area` (in
   /// its content); a configure for the area's size if it changed. nil if
-  /// either isn't there, or `view` isn't a view.
+  /// either isn't there, `view` isn't a view, or a window shows it already
+  /// (its token may have been copied: the first to embed it keeps it).
   public func embed(host: UInt32, view: UInt32, id: UInt32, area: Rect) -> [SceneEffect]? {
+    guard let v = window(view), v.embedding == nil else { return nil }
+    return place(host: host, view: view, id: id, area: area)
+  }
+
+  private func place(host: UInt32, view: UInt32, id: UInt32, area: Rect) -> [SceneEffect]? {
     guard let h = window(host), !h.isView, let v = window(view), v.isView else { return nil }
     if let r = screenRect(v) { add(damage: r) }
     // Another view embedded as `id` is replaced.
@@ -831,7 +849,7 @@ public final class Scene {
   /// Window `host`'s embedding `id` to `area`; nil if it has none.
   public func placeEmbedding(host: UInt32, id: UInt32, area: Rect) -> [SceneEffect]? {
     guard let v = windows.first(where: { $0.embedding?.host == host && $0.embedding?.id == id }) else { return nil }
-    return embed(host: host, view: v.id, id: id, area: area)
+    return place(host: host, view: v.id, id: id, area: area)
   }
 
   /// Window `host` stops showing its embedding `id`.
@@ -1188,6 +1206,13 @@ public final class Scene {
       w.popupNext = nil
       add(damage: w.painted)
     }
+    // Drawn at a size its edge was dragged to: the window has it from now on, its frame with it.
+    if isResizing(w), let i = w.asks.firstIndex(where: { $0.seq == seq }), size == (w.asks[i].area.width, w.asks[i].area.height) {
+      add(damage: w.painted)
+      w.content = w.asks[i].area
+      w.asks.removeSubrange(...i)
+      add(damage: w.painted)
+    }
     // A view shown nowhere damages nothing.
     guard let content = screenRect(w) else { return }
     if w.isView, let e = w.embedding, let h = window(e.host) {
@@ -1247,7 +1272,13 @@ public final class Scene {
       let sized = (r.width, r.height) != w.asked
       w.asked = (r.width, r.height)
       w.askedAt = (r.x, r.y)
-      return sized ? [configure(w)] : []
+      guard sized else { return [] }
+      let asking = configure(w)
+      if case .configure(_, _, _, let seq, _) = asking {
+        if w.asks.count == Scene.asksKept { w.asks.removeFirst() }
+        w.asks.append((seq, r))
+      }
+      return [asking]
     case .content, .close, .zoom:
       return []
     }
@@ -1314,6 +1345,7 @@ public final class Scene {
       }
       press = (w.id, part, pointer.x, pointer.y, w.content, false)
       w.askedAt = (w.content.x, w.content.y)
+      w.asks = []
       updateCursor()
       return focus(w.popupOf ?? w.id)  // press selects (a popup's, its owner)
     }
@@ -1339,7 +1371,9 @@ public final class Scene {
     if p.dragged && p.part == .tab, let w = window(p.window), w.placed {
       return [.moved(window: w.id, x: w.content.x, y: w.content.y)]
     }
+    // The last size asked for, whether its client has drawn it or not.
     if case .resize = p.part, let w = window(p.window), p.dragged {
+      w.asks = []
       add(damage: w.painted)
       w.content = Rect(x: w.askedAt.x, y: w.askedAt.y, width: w.asked.width, height: w.asked.height)
       add(damage: w.painted)
@@ -1523,6 +1557,10 @@ public final class Scene {
 
   /// The secure attention key while locked: the unlock field emptied.
   public func clearUnlock(now: Int64) { _ = settle(prompts.clearFields(), now) }
+
+  /// The volume's passphrase as typed, after `word`, the caller's to wipe; and thrown away.
+  public func takeVolumeSecret(after word: String) -> [UInt8] { prompts.secret.take(after: word) }
+  public func clearVolumeSecret() { prompts.secret.wipe() }
 
   /// Queues `q`. On screen it waits for the user to go to it, unless it is
   /// a chooser that `window` asked for as the user worked in it: then it

@@ -44,12 +44,13 @@ Its manifest:
 ```text
 service master-stack
 program master-stack
+stack 128
 use windows
 grant windows layout
 restart on-failure
 ```
 
-The board's desktop image has an app, `twenty`, that opens twenty empty windows on the shown workspace and holds them until the launcher ends it, for drive(1)'s `modeswitch` to time the switch between tile and space with as many windows as boot-workspaces does.
+The board's everyday image has an app, `twenty`, that opens twenty empty windows on the shown workspace and holds them until the launcher ends it, for drive(1)'s `modeswitch` to time the switch between tile and space with as many windows as boot-workspaces does.
 
 # SEE ALSO
 
@@ -57,5 +58,6 @@ radharc(4), radharc-layout(5), radharc-layoutprovider(5), chords(4), drive(1)
 
 # BUGS
 
+Athanor's images have no layout service, so no master-stack.
 It places windows by count only: it knows no window's smallest size, and a window too small for its content shows it cropped.
 There are no gaps between windows and no room kept for panels.

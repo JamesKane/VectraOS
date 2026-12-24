@@ -3,7 +3,7 @@
 The compositor (D107), lifted from todhchai's `services/radharc` (its
 M4c to M6m) and ported onto this system. radharc(4) is its page; the
 protocol's are radharc-compositor(5), radharc-window(5),
-radharc-windows(5), radharc-handoff(5) and radharc-themefile(5).
+radharc-windows(5) and radharc-themefile(5).
 
 ```
 services/radharc/
@@ -15,7 +15,7 @@ services/radharc/
     Scene.swift         windows, stacking, focus, window management,
                         the display list and the CPU renderer (lifted)
     Decorations.swift   the decorations' colours, from a resolved theme
-    Protocol.swift      RadharcIPC: Compositor, Window, Windows, Handoff,
+    Protocol.swift      RadharcIPC: Compositor, Window, Windows,
                         ThemeFile (the resolved theme's message)
     ThemeControl.swift  the theme in force and ctl's commands
     ThemeWire.swift     a Theme to its message and back
@@ -36,7 +36,8 @@ services/radharc/
   adding the difference.
 - **A window's input is on the one ring** (D43), its doorbell a counter,
   in place of todhchai's own `TDIR` ring and an eventpair's kick.
-- **View tokens are channel ends** (D107), whose peer Radharc keeps.
+- **A view's token is a page of its own** (D107): it holds only the mark
+  Radharc knows the view by, so who embeds a view reads none of its input.
 - **Input is kbdfs's `/dev/kbd` and the mouse's `/dev/mouse`** (D83), in
   place of the input service's focus ring: a key's usage comes back from
   the keymap, and the pointer is absolute in the screen's pixels.

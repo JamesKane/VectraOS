@@ -11,5 +11,3 @@ set(CROI_ARCH_SWIFT_CFLAGS -mno-red-zone -mno-sse -mno-mmx)
 # (boot/Loader/Baseline.swift). -Xcc carries it to Swift's code too.
 set(CROI_USER_CFLAGS -march=ivybridge)
 set(CROI_EFI_BOOT_NAME BOOTX64.EFI)
-# Link address of the kernel image (a PIE; the loader may relocate it).
-set(CROI_KERNEL_BASE 0xffffffff80000000)

@@ -102,10 +102,10 @@ extension CoreCases {
     let partly = f.sparseResidencyBuffer
     let probe = try d.makeSparseBuffer(bytes: 1, flags: .binding)
     let page = try d.sparseRequirements(probe).pageBytes
-    d.free(probe)
+    free(probe)
     guard page > 0, page % 4 == 0, page <= 1 << 20 else { return skip("sparse buffer", "a page of \(page) bytes") }
     let buffer = try d.makeSparseBuffer(bytes: 3 * page, flags: partly ? .binding | .residency : .binding)
-    let memory = try d.allocate(.device, bytes: 3 * page)
+    let memory = try allocate(.device, bytes: 3 * page)
     func bind(_ p: Int, _ m: Int?) -> SparseBufferBind {
       SparseBufferBind(buffer: buffer, offset: p * page, size: page, memory: m == nil ? nil : memory, memoryOffset: (m ?? 0) * page)
     }
@@ -123,7 +123,7 @@ extension CoreCases {
     let want: [UInt32?] = partly ? [nil, words[0], words[2]] : [words[2], words[1], words[0]]
     timeline += 1
     try d.graphicsQueue.bindSparse(SparseBindings(buffers: second), wait: 0, signal: timeline)
-    let out = try d.allocate(.readback, bytes: 3 * page)
+    let out = try allocate(.readback, bytes: 3 * page)
     var copy = GPUCommandList()
     copy.copy(buffer, to: out, bytes: 3 * page)
     try run(copy)
@@ -157,22 +157,22 @@ extension CoreCases {
     let bw = Int(shape.blockShape.width), bh = Int(shape.blockShape.height)
     guard bw > 0, bh > 0, bw <= 1024, bh <= 1024 else { return skip("sparse image", "a block of \(bw) x \(bh)") }
     let w = 2 * bw, h = 2 * bh
-    let image = try d.makeImage(ImageDescriptor(format: .rgba8, width: Int32(w), height: Int32(h), mipLevels: 2, usage: usage,
-                                                sparse: .binding | .residency))
+    let image = kept(try d.makeImage(ImageDescriptor(format: .rgba8, width: Int32(w), height: Int32(h), mipLevels: 2, usage: usage,
+                                                     sparse: .binding | .residency)))
     let req = try d.sparseRequirements(image)
     let tails = try d.sparseImageRequirements(image)
     guard let colour = tails.first(where: { $0.format.aspects.contains(.color) }), colour.mipTailFirstLevel >= 1 else {
       return skip("sparse image", "level 0 of a \(w) x \(h) image is in its mip tail")
     }
     let page = req.pageBytes
-    let memory = try d.allocate(.device, bytes: 2 * page)
+    let memory = try allocate(.device, bytes: 2 * page)
     let binds = [SparseImageBind(image: image, offset: Offset3D(), extent: Extent3D(width: UInt32(bw), height: UInt32(bh)), memory: memory),
                  SparseImageBind(image: image, offset: Offset3D(x: Int32(bw), y: Int32(bh)), extent: Extent3D(width: UInt32(bw), height: UInt32(bh)),
                                  memory: memory, memoryOffset: page)]
     timeline += 1
     try d.graphicsQueue.bindSparse(SparseBindings(images: binds), wait: 0, signal: timeline)
     // A block of red, and a block of green, copied into the two bound blocks.
-    let upload = try d.allocate(.upload, bytes: 2 * bw * bh * 4)
+    let upload = try allocate(.upload, bytes: 2 * bw * bh * 4)
     let u = unsafe upload.pointer!.assumingMemoryBound(to: UInt32.self)
     for i in 0..<(bw * bh) {
       unsafe u[i] = 0xFF00_00FF  // red, alpha 1 (little-endian rgba)
@@ -186,7 +186,7 @@ extension CoreCases {
     let slot = textureBase + 6
     try d.writeTexture(slot, ImageView(image))
     try d.writeSampler(3, SamplerDescriptor(filter: .nearest, addressMode: .clampToEdge))
-    let table = try d.allocate(.upload, bytes: 32)
+    let table = try allocate(.upload, bytes: 32)
     params(table, 0, texture: slot, sampler: 3)
     let pso = try quadPipeline(LoinnirShaders.lodFrag)
     let px = try drawTiles(pso, table, count: 1, before: list)
@@ -213,10 +213,10 @@ extension CoreCases {
     let bw = Int(shape.blockShape.width), bh = Int(shape.blockShape.height)
     guard bw >= 32, bh >= 32, bw <= 1024, bh <= 1024 else { return skip("sparse image drawn into", "a block of \(bw) x \(bh)") }
     let w = 2 * bw, h = 2 * bh
-    let image = try d.makeImage(ImageDescriptor(format: .rgba8, width: Int32(w), height: Int32(h), mipLevels: 2, usage: usage,
-                                                sparse: .binding | .residency))
+    let image = kept(try d.makeImage(ImageDescriptor(format: .rgba8, width: Int32(w), height: Int32(h), mipLevels: 2, usage: usage,
+                                                     sparse: .binding | .residency)))
     let page = try d.sparseRequirements(image).pageBytes
-    let memory = try d.allocate(.device, bytes: page)
+    let memory = try allocate(.device, bytes: page)
     timeline += 1
     try d.graphicsQueue.bindSparse(SparseBindings(images: [SparseImageBind(image: image, offset: Offset3D(x: Int32(bw)),
                                                                             extent: Extent3D(width: UInt32(bw), height: UInt32(bh)), memory: memory)]),
@@ -224,7 +224,7 @@ extension CoreCases {
     let x0 = bw + 8, y0 = 4, x1 = bw + 24, y1 = 20
     let mesh = try meshBuffer([Rect(x0: Float(x0), y0: Float(y0), x1: Float(x1), y1: Float(y1), color: [1, 0, 0, 1])], width: Float(w), height: Float(h))
     let pso = try meshPipeline()
-    let out = try d.allocate(.readback, bytes: bw * bh * 4)
+    let out = try allocate(.readback, bytes: bw * bh * 4)
     var list = GPUCommandList()
     list.render(RenderingInfo(colors: [Attachment(view: ImageView(image, mipCount: 1), load: .clear(0, 0, 1, 1))])) { r in
       r.draw(pso, root: mesh.address, vertices: 6)
@@ -303,11 +303,11 @@ extension CoreCases {
   }
 
   func elsewhereCases() {
-    do throws(GPUError) { try scissorProbe() } catch { caught("scissor probe", error) }
-    do throws(GPUError) { try viewports() } catch { caught("viewports", error) }
-    do throws(GPUError) { try viewportsAtTheMost() } catch { caught("viewports at the most", error) }
-    do throws(GPUError) { try sparseBuffer() } catch { caught("sparse buffer", error) }
-    do throws(GPUError) { try sparseImage() } catch { caught("sparse image", error) }
-    do throws(GPUError) { try sparseImageDrawnInto() } catch { caught("sparse image drawn into", error) }
+    attempt("scissor probe") { () throws(GPUError) in try self.scissorProbe() }
+    attempt("viewports") { () throws(GPUError) in try self.viewports() }
+    attempt("viewports at the most") { () throws(GPUError) in try self.viewportsAtTheMost() }
+    attempt("sparse buffer") { () throws(GPUError) in try self.sparseBuffer() }
+    attempt("sparse image") { () throws(GPUError) in try self.sparseImage() }
+    attempt("sparse image drawn into") { () throws(GPUError) in try self.sparseImageDrawnInto() }
   }
 }

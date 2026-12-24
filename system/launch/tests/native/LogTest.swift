@@ -1,82 +1,73 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // bin/log-test: the launcher gives a program the level `croi.log=` names for
-// it (D209). The launcher starts it (manifests/log-test.manifest); the floor
-// has read the level from LOG; it writes a line at each severity and one
-// with print, reads the debuglog's ring (its manifest's `debuglog`) and
-// checks that each line is there exactly when its severity reaches the
-// level, with that severity. Then it says which level it ran at, as a
-// WARNING, so the line shows at every level the boot tests give it:
-// `log-test: passed at warning`. The boot tests (boot-log, boot-log-debug,
-// boot-log-component) match that line. It exits 0 if every line was as it
-// should be.
+// it. It writes a line at each severity and one with print, reads the kernel's
+// log ring (its manifest's `debuglog`) and checks that each line is there
+// exactly when its severity reaches the level the program runs at, with the
+// mark of its severity. Then it says which level that is, as a WARNING, so
+// the line shows at every level the boots give it: `<service>: passed at
+// warning`. Two services run it (levels and levels-warn), so that one command
+// line shows a default level and a component's.
 
-import CroiSyscall
 import Ring
 import Sys
+
+/// The kernel's log ring (services/console).
+let slotSize = 64, slots = 512
+let format: UInt64 = 0x4c4f_4701
 
 @main struct LogTest {
   static func main() {
     let start = Startup.current
-    guard let ringVMO = start.take(HandleType.info(HandleType.vmoDebuglog)) else {
-      Process.fail("log-test: no debuglog (its manifest's `debuglog`)")
-    }
-    let slotSize = 256, slots = 512
-    let ringSize = RingLayout.size(slotSize: slotSize, count: slots)!
-    let mapped = (ringSize + 4095) & ~4095
-    guard let mapping = try? VMO.map(ringVMO, length: mapped, writable: false),
-      var ring = unsafe NativeRing(attaching: unsafe mapping.address, size: ringSize, producer: false, slotSize: slotSize,
-                                   format: 0x474F_4C44, flags: RingLayout.overwrite)
-    else {
-      Process.fail("log-test: the debuglog isn't a ring of its kind")
-    }
+    run(start, start.args.first ?? "log-test")
+  }
 
-    Log.trace("log-test: trace line")
-    Log.debug("log-test: debug line")
-    print("log-test: print line")
-    Log.info("log-test: info line")
-    Log.warning("log-test: warning line")
-    Log.error("log-test: error line")
+  /// Given its name: one read in the function that makes texts of it came out
+  /// corrupt on arm64 (a short String's last byte).
+  @inline(never) static func run(_ start: Startup, _ name: String) {
+    guard let log = start.take(HandleType.log) else { Process.fail("no log (its manifest's `debuglog`)") }
+    let size = RingLayout.size(slotSize: slotSize, count: slots)!
+    guard let mapping = try? Mapping(log, length: UInt64(size), writable: false),
+      var ring = unsafe NativeRing(attaching: mapping.address, size: size, producer: false, slotSize: slotSize,
+                                   format: format, flags: RingLayout.overwrite)
+    else { Process.fail("the log isn't a ring of its kind") }
 
-    // The record of each line, if the ring has it: its severity, else 0.
-    var seen = [UInt8](repeating: 0, count: 6)
+    Log.trace("\(name): trace line")
+    Log.debug("\(name): debug line")
+    print("\(name): print line")
+    Log.info("\(name): info line")
+    Log.warning("\(name): warning line")
+    Log.error("\(name): error line")
+
+    // Each line as the console has it, and whether the ring does.
+    let lines = ["\(name): trace line", "\(name): debug line", "\(name): print line", "\(name): info line",
+                 "W> \(name): warning line", "E> \(name): error line"]
+    let severities = [Log.Severity.trace, Log.Severity.debug, Log.Severity.info, Log.Severity.info, Log.Severity.warning, Log.Severity.error]
+    var seen = [Bool](repeating: false, count: 6)
     var slot = [UInt8](repeating: 0, count: slotSize)
     var dropped: UInt64 = 0
     while unsafe slot.withUnsafeMutableBytes({ unsafe ring.read(to: $0.baseAddress!, dropped: &dropped) }) {
-      let length = Int(slot[12]) | Int(slot[13]) << 8
-      let text = String(decoding: slot[40..<min(40 + length, slotSize)], as: UTF8.self)
-      for (n, line) in ["trace", "debug", "print", "info", "warning", "error"].enumerated()
-      where same(text, "log-test: \(line) line") { seen[n] = slot[14] }
+      let length = min(Int(slot[18]) | Int(slot[19]) << 8, slotSize - 24)
+      for n in 0..<6 where holds(slot, length, lines[n]) { seen[n] = true }
     }
-    // What each should be at the level this process runs at.
-    let severities: [UInt8] = [0x10, 0x20, 0x30, 0x30, 0x40, 0x50]
     var right = true
-    for n in 0..<6 { right = right && seen[n] == (severities[n] >= Log.level ? severities[n] : 0) }
+    for n in 0..<6 where seen[n] != (severities[n] >= Log.level) { right = false }
     guard right else {
-      Log.error("log-test: FAILED at level \(Log.level)")
-      for n in 0..<6 { Log.error("log-test:   line \(n) has severity \(seen[n]), wanted \(severities[n])") }
+      Log.error("\(name): FAILED at level \(Log.level)")
+      for n in 0..<6 { Log.error("\(name):   line \(n) \(seen[n] ? "was" : "wasn't") written") }
       Process.exit(code: 1)
     }
-    // A release allows the debugging syscalls as a debug build does, where the command line asks (D209);
-    // these boots all do.
-    guard debugWriteWorks() else { Process.fail("log-test: FAILED: the debugging memory write") }
-    let name = ["trace", "debug", "info", "warning", "error"][Int(Log.level >> 4) - 1]
-    Log.warning("log-test: passed at \(name)")
+    let level = ["trace", "debug", "info", "warning", "error"][Int(Log.level >> 4) - 1]
+    Log.warning("\(name): passed at \(level)")
     withExtendedLifetime(mapping) {}
     Process.exit(code: 0)
   }
-}
 
-func same(_ a: String, _ b: String) -> Bool { a.utf8.elementsEqual(b.utf8) }
-
-/// Whether process_write_memory, which needs `croi.debug_syscalls=on`, writes a byte of this process's own.
-func debugWriteWorks() -> Bool {
-  guard let me = try? Process.current() else { return false }
-  let bytes = UnsafeMutablePointer<UInt8>.allocate(capacity: 2)
-  defer { unsafe bytes.deallocate() }
-  unsafe bytes[0] = 0x41
-  unsafe bytes[1] = 0x42
-  let wrote = unsafe croi_syscall(CROI_SYS_PROCESS_WRITE_MEMORY, UInt64(me.raw), UInt64(UInt(bitPattern: bytes)),
-                                  UInt64(UInt(bitPattern: bytes + 1)), 1, 0)
-  return unsafe wrote == 0 && bytes[0] == 0x42
+  /// Whether the record in `slot`, of `length` bytes, is `line` and its newline.
+  static func holds(_ slot: [UInt8], _ length: Int, _ line: String) -> Bool {
+    let want = Array(line.utf8)
+    guard length == want.count + 1, slot[24 + want.count] == 0x0a else { return false }
+    for i in 0..<want.count where slot[24 + i] != want[i] { return false }
+    return true
+  }
 }

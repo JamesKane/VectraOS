@@ -1,0 +1,18 @@
+# Deskbar (deskbar(4)): the menu, the running apps, the gauges and the clock's place, which Radharc draws in. On a board, which may serve no volume.
+service deskbar
+describe Deskbar: the menu, running programs and gauges at the edge of the screen
+group desktop
+program deskbar
+export
+stack 256
+launcher
+use windows
+grant windows manage
+grant windows shell
+use notices
+machine
+mount /data fs/volume create optional
+mount /mnt/plumb plumber
+mount /lib/fonts bootfs/lib/fonts
+mount /lib/icons bootfs/lib/icons optional
+restart on-failure

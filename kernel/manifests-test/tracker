@@ -1,0 +1,17 @@
+# Tracker (tracker(4)): the desktop and the folders' windows, its plumber ports, and the file chooser.
+service tracker
+describe Tracker: shows your files and folders, and draws the desktop background
+group desktop
+program tracker
+env TRACKER_TEST=1
+export
+stack 256
+launcher
+use windows
+grant windows shell
+grant windows chooser
+use fs
+mount /data fs/volume create
+mount /mnt/plumb plumber
+mount /lib/fonts bootfs/lib/fonts
+restart on-failure

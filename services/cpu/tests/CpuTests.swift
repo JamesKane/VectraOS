@@ -120,9 +120,12 @@ final class Session: @unchecked Sendable {
   }
 
   /// Runs a session to its end: what the terminal saw, or why it failed.
-  func run(_ command: String, key: StaticKey? = nil) throws -> String {
-    let ends = try Channel.create()
-    let node = ByteStream.channel(ends.b), terminal = ByteStream.channel(ends.a)
+  func run(_ command: String, key: StaticKey? = nil, over: (node: ByteStream, terminal: ByteStream)? = nil) throws -> String {
+    let node: ByteStream, terminal: ByteStream
+    if let over { (node, terminal) = over } else {
+      let ends = try Channel.create()
+      (node, terminal) = (.channel(ends.b), .channel(ends.a))
+    }
     let s = server!
     _ = try Thread.spawn { s.session(node, from: "test") }.release()
     var m: UInt8 = 100
@@ -182,6 +185,51 @@ func line(_ ns: Namespace) -> String? {
   return String(decoding: b, as: UTF8.self)
 }
 
+/// One direction of a connection, which ends on its own, as TCP's do.
+final class OneWay: @unchecked Sendable {
+  let changed = NSCondition()
+  var bytes: [UInt8] = [], ended = false
+
+  func write(_ b: [UInt8]) { changed.withLock { bytes += b; changed.broadcast() } }
+  func end() { changed.withLock { ended = true; changed.broadcast() } }
+  /// At least a byte and at most `max`; none at the end.
+  func read(_ max: Int) -> [UInt8] {
+    changed.withLock {
+      while bytes.isEmpty, !ended { changed.wait() }
+      defer { bytes.removeFirst(min(max, bytes.count)) }
+      return Array(bytes.prefix(max))
+    }
+  }
+}
+
+/// The node says it is done and lets the terminal hang up before it drops the connection, which would reset it with a reply on the way.
+@Test func anEndedSessionIsTheTerminalsToHangUp() throws {
+  let s = try Session { ns, _ in
+    say(ns, "done\n")
+    return ""
+  }
+  let events = Locked<[String]>([]), dropped = DispatchSemaphore(value: 0)
+  let toNode = OneWay(), toTerminal = OneWay()
+  var node = ByteStream(read: { n in toNode.read(n) }, write: { b in toTerminal.write(b) }, close: {
+    events.withLock { $0.append("dropped") }
+    toTerminal.end()
+    toNode.end()
+    dropped.signal()
+  })
+  node.finish = {
+    events.withLock { $0.append("finished") }
+    toTerminal.end()
+  }
+  let terminal = ByteStream(read: { n in toTerminal.read(n) }, write: { b in toNode.write(b) }, close: {
+    events.withLock { $0.append("hung up") }
+    toNode.end()
+  })
+  let shown = try s.run("true", over: (node, terminal))
+  #expect(shown == "done\n")
+  dropped.wait()
+  #expect(events.withLock { $0 } == ["finished", "hung up", "dropped"])
+}
+
 @Test func aSessionRunsWithTheTerminalsConsoleAndFiles() throws {
   let s = try Session { ns, command in
     say(ns, "command: \(command)\n")
@@ -205,7 +253,7 @@ func line(_ ns: Namespace) -> String? {
     you said: ls
     from the dev machine
     motd out
-    cons cpunote
+    cons cpunote exit
 
     """)
   #expect(try String(contentsOfFile: s.root + "/out", encoding: .utf8) == "made")
@@ -464,4 +512,89 @@ func swarmNamespace(_ d: IPCDispatcher, _ swarm: String) throws -> (Namespace, C
   #expect(throws: TerminalError.self) { _ = try s.run("", key: fileNode) }
   #expect(s.log.withLock { $0 }.last == "refused test: caller refused")
   withExtendedLifetime(cs) {}
+}
+
+/// Two sessions of a serial link (CpuLink), which has no end between them:
+/// the first leaves a read of the terminal's dev/cpunote waiting, which is
+/// flushed, and its exit string is the terminal's; the second starts with
+/// what came after it.
+@Test func linkSessions() throws {
+  let root = NSTemporaryDirectory() + "cpu-link-\(UUID().uuidString)"
+  try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(atPath: root) }
+  try Data("from the dev machine\n".utf8).write(to: URL(fileURLWithPath: root + "/motd"))
+  let ends = try Channel.create()
+  let node = ByteStream.channel(ends.b), terminal = ByteStream.channel(ends.a)
+  let imports = try IPCDispatcher()
+  _ = try Thread.spawn { try? imports.run() }.release()
+  defer { imports.stop() }
+  let log = Locked<[String]>([]), left = Queue<String>(), waiting = Queue<String>()
+  let server = CpuLink(namespace: Namespace(), link: node, imports: imports, log: { line in
+    log.withLock { $0.append(line) }
+    if line == "a read of dev/cpunote waits" { waiting.put(line) }
+  }) { ns, command in
+    guard command == "first" else {
+      return CpuProgram(wait: {
+        say(ns, text(ns, "/mnt/term/root/motd"))
+        return ""
+      })
+    }
+    Thread.detachNewThread {
+      guard var f = try? ns.open("/mnt/term/dev/cpunote") else { return left.put("no cpunote") }
+      left.put((try? f.read(offset: 0, max: 64)) == nil ? "failed" : "read")
+    }
+    return CpuProgram(wait: {
+      _ = waiting.take()
+      say(ns, "first ends\n")
+      return "boom"
+    })
+  }
+  let served = Queue<String>()
+  Thread.detachNewThread {
+    server.serve(2)
+    served.put("ended")
+  }
+  let notes = Queue<String>(), shown = Locked<[UInt8]>([])
+  let console = Console(read: { _ in [] }, write: { b in shown.withLock { $0 += b } }, note: { notes.take() })
+  // The link goes on after a session.
+  let whole = link(terminal), wire = Link(read: whole.read, write: whole.write, close: {})
+  let first = try CpuTerminal.runClear(wire, command: "first", tree: TerminalTree(root: root, console: console))
+  let second = try CpuTerminal.runClear(wire, command: "second", tree: TerminalTree(root: root, console: console))
+  #expect(first == "boom")
+  #expect(second == "")
+  #expect(left.take() == "failed")
+  #expect(served.take() == "ended")
+  notes.close()
+  #expect(String(decoding: shown.withLock { $0 }, as: UTF8.self) == "first ends\nfrom the dev machine\n")
+  let lines = log.withLock { $0 }
+  #expect(lines.contains("session ended: boom"))
+  #expect(lines.last == "session ended")
+}
+
+/// A link says why its bytes ended when the connection broke, and nothing when the other end hung up: a session cut short isn't one that ended.
+@Test func aLinkSaysWhenItBreaks() throws {
+  for breaks in [true, false] {
+    let listener = openSocket(AF_INET, streamSocket, 0)
+    defer { HostSystem.close(listener) }
+    var address = sockaddr_in()
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_addr.s_addr = UInt32(0x7F00_0001).bigEndian
+    var size = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let bound = withUnsafeMutablePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        HostSystem.bind(listener, $0, size) == 0 && HostSystem.listen(listener, 1) == 0 && getsockname(listener, $0, &size) == 0
+      }
+    }
+    #expect(bound)
+    let near = try Link.tcp("127.0.0.1", port: Int(UInt16(bigEndian: address.sin_port)))
+    let far = HostSystem.accept(listener, nil, nil)
+    #expect(far >= 0)
+    // Closed with no time to linger, the connection is reset.
+    var now = linger(l_onoff: breaks ? 1 : 0, l_linger: 0)
+    setsockopt(far, SOL_SOCKET, SO_LINGER, &now, socklen_t(MemoryLayout<linger>.size))
+    HostSystem.close(far)
+    #expect(near.read(16).isEmpty)
+    #expect((near.broken() != nil) == breaks)
+    near.close()
+  }
 }

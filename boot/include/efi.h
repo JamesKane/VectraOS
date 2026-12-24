@@ -241,13 +241,6 @@ struct EFI_FILE_PROTOCOL {
 #define EFI_FILE_MODE_READ UINT64_C(1)
 #define EFI_FILE_MODE_WRITE UINT64_C(2)
 
-// CCD15FEC-6F73-4EEC-8395-3E69E4B940BF
-typedef struct RISCV_EFI_BOOT_PROTOCOL RISCV_EFI_BOOT_PROTOCOL;
-struct RISCV_EFI_BOOT_PROTOCOL {
-  uint64_t Revision;
-  EFI_STATUS (EFIAPI *GetBootHartId)(RISCV_EFI_BOOT_PROTOCOL *self, UINTN *hart_id);
-};
-
 // 964E5B22-6459-11D2-8E39-00A0C969723B
 typedef struct EFI_SIMPLE_FILE_SYSTEM_PROTOCOL EFI_SIMPLE_FILE_SYSTEM_PROTOCOL;
 struct EFI_SIMPLE_FILE_SYSTEM_PROTOCOL {
@@ -360,6 +353,33 @@ static inline EFI_STATUS croi_efi_locate_handles(EFI_BOOT_SERVICES *bs, const EF
   __builtin_unreachable();
 }
 
+// The firmware's clock (UEFI 2.10, 8.3), as seconds since 1970-01-01 UTC; 0 if it can't be read or isn't a date. A zone it knows is applied.
+static inline uint64_t croi_efi_unix_seconds(EFI_RUNTIME_SERVICES *rt) {
+  struct {
+    uint16_t year;
+    uint8_t month, day, hour, minute, second, pad1;
+    uint32_t nanosecond;
+    int16_t zone;
+    uint8_t daylight, pad2;
+  } t = {};
+  struct {
+    uint32_t resolution, accuracy;
+    uint8_t sets;
+  } caps = {};
+  if (rt->GetTime == nullptr) return 0;
+  if (((EFI_STATUS (EFIAPI *)(void *, void *))rt->GetTime)(&t, &caps) != EFI_SUCCESS) return 0;
+  if (t.year < 1970 || t.month < 1 || t.month > 12 || t.day < 1 || t.day > 31 || t.hour > 23 || t.minute > 59 || t.second > 59) return 0;
+  int64_t y = t.year, m = t.month;
+  y -= m <= 2;
+  int64_t era = y / 400, yoe = y - era * 400;
+  int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + t.day - 1;
+  int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  int64_t days = era * 146097 + doe - 719468;
+  int64_t seconds = days * 86400 + t.hour * 3600 + t.minute * 60 + t.second;
+  if (t.zone != 2047 && t.zone >= -1440 && t.zone <= 1440) seconds += (int64_t)t.zone * 60;
+  return seconds > 0 ? (uint64_t)seconds : 0;
+}
+
 // Variable services (UEFI 2.10, 8.2): the whole name is UCS-2 and NUL-terminated.
 static inline EFI_STATUS croi_efi_get_variable(EFI_RUNTIME_SERVICES *rt, CHAR16 *name, EFI_GUID *vendor,
                                                uint32_t *attributes, UINTN *size, void *data) {
@@ -385,10 +405,6 @@ static inline EFI_STATUS croi_efi_get_rng(EFI_RNG_PROTOCOL *protocol, UINTN leng
 
 static inline EFI_STATUS croi_efi_stall(EFI_BOOT_SERVICES *bs, UINTN microseconds) {
   return bs->Stall(microseconds);
-}
-
-static inline EFI_STATUS croi_efi_boot_hart_id(RISCV_EFI_BOOT_PROTOCOL *protocol, UINTN *hart_id) {
-  return protocol->GetBootHartId(protocol, hart_id);
 }
 
 static inline EFI_STATUS croi_efi_open_volume(EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *fs, EFI_FILE_PROTOCOL **root) {

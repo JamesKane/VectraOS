@@ -1,0 +1,7 @@
+# The plumber's check: sends, reads and adds a rule on two connections to it.
+service plumb-test
+program athanor/plumbprobe
+stack 64
+until
+mount /mnt/plumb plumber
+mount /mnt/plumb2 plumber

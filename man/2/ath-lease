@@ -1,0 +1,129 @@
+page ath-lease 2
+summary Athanor hardware: leases, windows, lines, streams, traps
+names ath-lease lease
+src kernel/kernel/include/athanor/abi.h
+keys athanor hardware lease window line stream trap interrupt dma firmware
+lang c
+
+# SYNOPSIS
+
+```c
+lease(op, a1, a2, a3, a4, a5) -> ...
+```
+
+# DESCRIPTION
+
+One call serves all the hardware.
+A Lease is authority over a range of the machine; the others are made from it.
+Operation 0 ROOT returns the root lease and the RSDP address (the caller's domain needs HARDWARE).
+Operation 1 WINDOW(parent, base, length, type) returns a Window over pages that are not memory, with a memory type that all its mappings have: 0 Device, 1 WriteCombine, 2 Cached.
+The parent is a Lease (the handle needs MANAGE), or a Window (DESTROY, so its holder's), which is divided so; `base` is an offset into it, and a lease begins at address 0.
+A window over a page of a live window of another type is `ATH_BUSY`, with one exception: its own parent, if that was never mapped, and mapping the parent is `ATH_BUSY` from then on, so it stands in no other window's way.
+A window made of another ends when that ends, at any depth.
+A mapping is never executable.
+The kernel does not touch a window's pages: a call given an address in one as a buffer, or as the word of `addr_wait` (ath-addr(2)), answers `ATH_INVALID`, as for an address with nothing mapped.
+A window never reaches a PCI bus the firmware's ECAM does not decode: for each base in the MCFG, which the loader reads, its configuration space runs from the base to the end of the highest bus any allocation at that base decodes, and a window that touches it must touch only buses an allocation at that base decodes (a configuration read of another may never complete, and stall the CPU that makes it).
+A window on memory, or on such a bus, is `ATH_NO_RIGHTS`.
+Operation 2 LINE(lease, number, flags) returns a Line, one wired interrupt of the controller (flag bit 0 level, bit 1 active low), or `ATH_BUSY` if another holds it; a Wait_Set watches it (bit 0), and the kernel masks it as it takes it.
+Operation 14 MESSAGE(lease, requester id, flags, count, buffer) returns a Line for the message interrupts of a PCI function: MSI (flags 0, one vector) or MSI-X (flag bit 0, 1 to 32 vectors), vector i raising bit i.
+The requester id is `bus << 8 | device << 3 | function`, with the function's PCI segment in bits 16 to 31.
+It writes three words a vector to the buffer: the address and the data the device must write, and the core the vector reaches.
+The caller writes them into the device's MSI capability or MSI-X table and enables it; the kernel does not touch the device.
+The kernel never masks a message vector: a driver acknowledges before it reads the device's state, so what comes after the acknowledgement raises the bit again, and a driver that polls the device, or takes it down, masks its own vectors in the device (the MSI-X entry's Vector Control bit, MSI's per-vector mask bit, or MSI enable as a whole where the function has no per-vector masks; the PCI library's `maskVector` does it).
+A wired line is masked by the kernel alone: from its interrupt until ACK, so a driver that polls leaves it unacknowledged.
+There is no operation that masks a line.
+Every line is steered to one core when it is made, the cores taken in turn, and its interrupts are taken there; on arm64 message vectors go through the GIC ITS, on amd64 straight to the core's local APIC.
+On arm64 the kernel finds the ITS DeviceID the function's messages carry in the firmware's IORT, which the loader reads: the root complex's ID mappings for that segment, to an ITS group, directly or through an SMMU whose own mappings carry the ids on (the SMMU is not programmed).
+A range that covers the requester id gives its DeviceID; failing one, the segment's single mapping does.
+A requester id the IORT maps to no ITS, or to an ITS other than the one the kernel drives, answers `ATH_UNSUPPORTED`.
+With no IORT, or no root complex in it, the DeviceID is the requester id as given.
+Operation 16 STEER(line, bit, core) moves vector `bit` of a line (a wired line: 0) to another core, where its interrupts are taken from then on; the line needs DESTROY, so only its holder moves it.
+For a message vector it returns the address and data the device must write from now on, which the driver writes into the MSI capability or MSI-X entry: on amd64 the new core's address and a vector of that core, on arm64 what the device writes already (the ITS moves the event).
+On amd64 the old vector still reaches the line until the vector moves again or the line ends, so a message sent before the device was told is not lost.
+A wired line keeps its mask: one the kernel took stays masked until it is acknowledged.
+A core not started, or one the controller cannot reach, is `ATH_INVALID`; a bit the line has not, `ATH_INVALID`; on amd64 a level interrupt the I/O APIC still holds in service is `ATH_BUSY`, and no vector left on the core `ATH_LIMIT`.
+Operation 3 ACK(line, bits) clears those bits of the event (0 clears all of the line's) and unmasks a wired line.
+Operation 4 INFO(line) returns the time of the last interrupt, how many came, and a word: the number or requester id in bits 0 to 31, the core that took the last interrupt in bits 32 to 39, bit 40 set for a message line and its vector count in bits 48 to 55.
+Operation 5 STREAM(lease, requester id) returns a PCI function's DMA identity.
+Operation 6 ATTACH(stream, memory, offset, length, buffer) pins pages (at most 512) and writes each one's device address to the buffer; operation 7 DETACH undoes it.
+The kernel counts how often each page is attached: a page attached twice stays the device's until it is detached twice.
+DETACH may name a part of what one ATTACH did, or what several did side by side; if any page of its range is not attached it is `ATH_INVALID` and nothing changes.
+A stream has room for 2048 records, `ATH_LIMIT` past that; pages of one memory that follow on and are attached as often are one record, so a buffer is one however many calls it took.
+Only the first 16 TiB of a memory can be attached.
+Operation 20 REACH(stream, base, length, device base) says what RAM the device can address, for one that does not reach all of it or finds it elsewhere (the stream needs MANAGE): the pages at `base`, the first of them at the device's own address `device base`.
+ATTACH then writes the device's addresses, and answers `ATH_INVALID` for a page outside; contiguous memory made for the stream (ath-mem(2)) comes from inside.
+A reach only narrows: one that is not inside the reach set before, or that has another difference between the two bases, is `ATH_INVALID`; while pages are attached it is `ATH_BUSY`.
+On resizable memory the range must lie within the current size, and while any of its pages are attached the memory cannot shrink.
+A page of paged memory must be there: a hole, which is its pager's to fill, is `ATH_INVALID`, and nothing is attached.
+Operation 8 PLATFORM(lease, what) returns the boot framebuffer (what 0).
+Operation 12 TRAP(lease, mask) makes a Trap, a closed set of firmware functions fixed by the mask (bit 0 probe, bit 1 reset, bit 2 power off, bit 3 warm boot, bit 4 trace, bit 5 set the clock); operation 13 TRAP_CALL(trap, function) calls one.
+Function 5 of a Trap, SET_UTC(seconds, counter), sets the UTC words of the support page (ath-intro(2)) for every program: it was so many seconds past 1970 when the counter read `counter`.
+The time steps, either way; 0 seconds, or a counter still to come, is `ATH_INVALID`.
+Function 4, TRACE(memory, hz), turns the kernel's sampler on into a Memory (every page present, with MAP_READ and MAP_WRITE) at `hz` samples a second on each CPU, and answers the number of CPUs; memory 0 turns it off and answers the same.
+A recording is laid out as trace(6) says, and the kernel holds the Memory until it is turned off.
+
+Each lease has a budget of line vectors: the root lease has all of the machine's 252.
+Operation 17 DERIVE(lease, vectors, base, length) returns a child lease over the same pages, with `vectors` of them carved out of the parent's budget; the parent needs MANAGE and to be held.
+`base` and `length` name the child's range: 0 and 0, or both left out, give it the parent's whole range, and any other range answers `ATH_INVALID`.
+A count of 0, or one left out, gives the child none, so a child that is to bind lines is given them by name and nothing drains its parent by omission.
+More than the parent's whole budget is `ATH_INVALID`, and more than it can spend now (its budget less what it carved out for its children and what its lines hold) `ATH_LIMIT`.
+A wired line spends one vector of the lease it is made from and a message line one a vector; past the budget LINE and MESSAGE answer `ATH_LIMIT`.
+A line's vectors come back when it is destroyed or its lease ends, and a child's whole budget comes back to its parent when the child is severed.
+The budget also bounds what a lease takes of arm64's ITS events and devices, each of which needs a vector.
+
+Operation 15 DESTROY(handle) ends one Window, Line or Stream before its lease ends (the handle needs DESTROY; any other kind is `ATH_INVALID`).
+Every handle to the object, in every domain, then answers `ATH_REVOKED`; a line's interrupt is released, so it can be bound again, and a stream's pins are dropped.
+A window is unmapped from every domain that mapped it, on every core, before the call returns, so a later touch of those pages is a page fault; a map of the window that races the call answers `ATH_REVOKED` and leaves nothing mapped; the windows made of it end too.
+A window, and a lease, also end when the domain that made them ends: a lease ending so is severed as END with GONE severs it.
+
+A lease ends in order.
+Operation 9 END (needs DESTROY) begins it: the lease is quiescing, and the call answers `ATH_BUSY`.
+Its holders keep what they have, mappings, lines and streams, to stop their devices by; nothing new is made of it and no window of it mapped anew (`ATH_REVOKED`).
+Operation 10 DONE (needs MANAGE) says a holder has finished, and operation 11 STATE reports 0 held, 1 quiescing or 2 clear, then the vectors the lease can still spend and its whole budget.
+A second END, or the GONE flag, severs the lease at once: what it made is destroyed, and its windows are unmapped from every domain.
+Severing a lease severs every lease derived from it, at any depth.
+The call returns, STATE says 2 and the `clear` bits are raised only once no domain has a mapping or a port range of the lease, or of any derived from it; until then STATE says 1.
+Two calls that sever one lease at once both return then.
+A line, a stream or a trap that another CPU is using in a call at that moment ends as that call returns.
+Anything derived from a lease past held answers `ATH_REVOKED`.
+Operation 19 NOTIFY(lease, signal, quiescing, clear) binds a Signal to the lease's end, so a holder waits for it as it waits for anything else (a Wait_Set watching the signal): the kernel raises the `quiescing` bits when END makes the lease quiescing and the `clear` bits when it is severed, by DONE, a second END, GONE, a severed parent or the end of its maker's domain.
+The lease needs INSPECT and the signal RAISE; each set of bits fits in 32 bits, and a lease already past held has its bits raised at once (both sets when it is clear).
+A lease has one binding, which a second NOTIFY replaces; signal 0 removes it.
+The kernel holds no reference to the signal: one closed before the lease ends is not raised.
+
+Operation 18 PORTS(lease, domain, base, count) gives a domain the I/O ports `base` to `base + count - 1`, for `in` and `out` in user mode (amd64; the lease needs MANAGE and to be held, the domain handle MANAGE).
+Any other port is closed to the domain: an `in` or `out` on it is a general-protection fault, reported to its fault endpoint as a permission fault at the instruction, with vector 13 in bits 32 and up of the syndrome.
+The ports the kernel drives itself, the console's UART, the ACPI PM1a control block and the reset register 0xCF9, answer `ATH_NO_RIGHTS`; a count of 0, or a range past port 65535, `ATH_INVALID`.
+A domain holds at most 16 ranges (`ATH_LIMIT` past them); a range it holds already is granted again without a second.
+When the lease is severed its ranges are taken from every domain, on every core, before the call that severs it returns; they also end with the domain.
+
+# SEE ALSO
+
+ath-vm(2), ath-signal(2)
+
+# DIAGNOSTICS
+
+Each call returns one of these statuses (`ATH_OK` when it worked):
+
+- `lease`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_UNSUPPORTED`, `ATH_BUSY`, `ATH_REVOKED`, `ATH_LIMIT`
+
+WINDOW answers `ATH_NO_RIGHTS` for a range that touches memory or an ECAM bus no MCFG allocation decodes; DERIVE answers `ATH_INVALID` for any range but 0, 0.
+NOTIFY answers `ATH_INVALID` for a set of bits past 32, `ATH_NO_MEMORY` when the kernel has no page for its bindings, and `ATH_LIMIT` when a lease slot has been reused 2^48 times; PORTS answers `ATH_UNSUPPORTED` on arm64, which has no I/O ports, and `ATH_REVOKED` for a lease past held or a domain that has ended.
+MESSAGE answers `ATH_UNSUPPORTED` where the machine has no message interrupts, and on arm64 for a requester id the IORT maps to no ITS the kernel drives.
+An operation number the call does not have answers `ATH_INVALID`; there is none that masks a line, wired or message.
+
+# BUGS
+
+There is no interrupt remapping: a device with MSI enabled can write any vector, to any core, so a message line confines nothing; nor does the kernel check that the requester id it is given is the function's.
+On arm64 the kernel drives one ITS, the MADT's first; functions whose IORT mappings reach another have no message interrupts.
+The loader keeps at most 128 root complex mappings, an SMMU between a root complex and its ITS group is followed one level deep, and an IORT that is malformed is read only as far as it is sound.
+The machine has 252 vectors for lines, wired and message together, and `ATH_LIMIT` answers past them; every root lease has all of them, so holders of the root share one pool, and only derived leases are bounded; on arm64 there are 256 ITS events, and device ids below 65536 or the ITS's own limit if lower (its flat device table).
+MSI takes one vector; a function that needs several uses MSI-X.
+A function whose MSI has no per-vector mask bits is masked by turning MSI off, and a message it raises meanwhile is lost, not held pending: its driver reads the device after unmasking.
+A line moves only when its holder steers it: the kernel neither follows the thread that waits on it nor balances lines across the cores.
+On amd64 a moved vector holds a vector of its old core as well, until it moves again or the line ends.
+Ending a window walks every domain's mappings, so its cost grows with the domains in the machine.
+A lease ends with its maker's domain, not with the domain of a holder it was granted to.
+A derived lease covers its parent's pages: only the vectors are divided, and DERIVE refuses a narrower range.
+A lease grants any port but the kernel's own: ports are not part of its range, and a derived lease grants the same ports as its parent.
+The loader keeps at most 64 MCFG allocations; a bus that only a later one decodes is refused a window. Past the highest bus at a base nothing is guarded, so a window there is granted whatever answers.

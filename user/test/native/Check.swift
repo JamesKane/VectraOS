@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // A native test program's report (D209), compiled into each with
-// user/test/report/Report.swift (kernel/CMakeLists.txt, cmake/Tier1.cmake):
+// user/test/report/Report.swift (kernel/*.cmake, cmake/Tier1.cmake):
 // `check` says a check, `ok:` at DEBUG and `FAILED:` at ERROR, `note` keeps
 // a line of detail (DEBUG; the last 128 are printed at ERROR on the first
 // failure), `finish` prints the one INFO summary line and gives the exit
@@ -47,6 +47,11 @@ nonisolated(unsafe) var checkTag = ""
 
 func check(_ ok: Bool, _ what: String) { reportCheck(ok, what) }
 
+/// With the argument `aloud` every line is said, the checks that pass and the detail too: for a board, where the run may be all there is.
+func aloudIfAsked() {
+  for a in Startup.current.args.dropFirst() where a.utf8.elementsEqual("aloud".utf8) { Log.level = Log.Severity.debug }
+}
+
 /// `check`, for a type that has a method of that name.
 func reportCheck(_ ok: Bool, _ what: String) {
   testReport.check(ok, checkTag + what, program: program, debugShown: Log.enabled(Log.Severity.debug), reportLine)
@@ -58,7 +63,7 @@ func note(_ line: String) {
 }
 
 /// The program's last line (INFO): `<name>: passed (N checks)` or `<name>: FAILED, N checks`. The exit code.
-func finish() -> Int64 { testReport.summary(program: program, reportLine) }
+func finish() -> UInt64 { UInt64(testReport.summary(program: program, reportLine)) }
 
 /// Until `ok`, or `seconds`: whether it came, looked at every 50 ms.
 func within(_ seconds: Int, _ ok: () -> Bool) -> Bool {

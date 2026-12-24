@@ -1,0 +1,9 @@
+# The installer image's done-test, in place of base-test: it only says the image is up; the install itself is run over the cpu link.
+service base-test
+program rc
+arg /bootfs/etc/rc/say athanor-install-image-up
+until
+programs
+launcher
+mount /bootfs bootfs
+mount /bin bootfs/bin

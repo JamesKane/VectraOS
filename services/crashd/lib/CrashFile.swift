@@ -74,6 +74,15 @@ public enum CrashFile {
     #endif
   }
 
+  /// Whether an arm64 fault's `syndrome` (ESR_EL1) is an external abort: what was accessed, or the interconnect on the way to it,
+  /// refused the access. An SError (class 0x2F) is told after the access, and has no address; a data or instruction abort
+  /// whose status is 0x10 to 0x17 is told at it.
+  public static func isExternalAbort(syndrome: UInt64) -> Bool {
+    let why = syndrome >> 26 & 0x3f, status = syndrome & 0x3f
+    if why == 0x2f { return true }
+    return (why == 0x20 || why == 0x24) && status >= 0x10 && status <= 0x17
+  }
+
   public static func hex(_ value: UInt64) -> String {
     var digits: [UInt8] = []
     var v = value

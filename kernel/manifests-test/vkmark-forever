@@ -1,0 +1,12 @@
+# vkmark drawing one scene without an end, until its window is closed, which marktest does.
+service vkmark-forever
+program vkmark
+arg --run-forever
+arg -b
+arg cube:duration=3
+stack 256
+app vkmark-forever
+test
+use windows
+mount /dev devmgr/dev
+mount /lib/vkmark bootfs/lib/vkmark

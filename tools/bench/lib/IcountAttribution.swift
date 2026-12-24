@@ -5,7 +5,7 @@
 // workload), the kernel's line saying where it put its image (KASLR), the image's symbols, and
 // the functions and instructions per operation they come to.
 
-/// The symbol whose first instruction every entry from user space executes (kernel/arch/arm64/exceptions.S).
+/// The symbol whose first instruction every entry from user space executes.
 public let icountEntrySymbol = "exception_common_user"
 /// The mangled prefix of the system call dispatcher (Kernel.Syscalls.dispatch), entered once per system call.
 public let icountDispatchPrefix = "$e6Kernel8SyscallsO8dispatch"

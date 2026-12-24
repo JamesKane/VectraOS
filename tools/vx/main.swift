@@ -19,10 +19,8 @@
 //   vx update [-k NODEKEY] [--from ESPDIR] [--loader F] [--kernel F] [--bootfs F] [--cmdline F] [--in-place] [--reboot] NODE
 //                             a program onto a node's volume as an app, started there (InstallCommand.swift, D188)
 //   vx bench [--runs N] [--record [--accept]] [--enforce] [--compare REF]
-//                             the boot budgets under KVM, judged against
-//                             this machine's history (BenchCommand.swift)
-//   vx bench --zircon [--rounds N] [--only CONFIG,...] [--logs DIR]
-//                             the same budgets against Zircon's (ZirconCommand.swift)
+//                             the bench image's budgets on the Orange Pi 6 Plus,
+//                             judged against its history (BenchCommand.swift)
 //   vx icount [--no-build] [--boots N] [--workload ID] [--record] [--compare REF]
 //   vx icount [--no-build] --attribute ID [--top N]
 //                             the kernel's instructions per operation under QEMU's TCG,
@@ -41,20 +39,21 @@
 //   vx acpi import|fetch-qemu|list  the AML interpreter's corpus (ACPICommand.swift, D74)
 //   vx theme check [THEME|FILE]... [--layer FILE]...
 //                             theme check: the floor, every variant and knob (ThemeCommand.swift, D109)
-//   vx ci                     host tests, rc against 9front's, every arch's
+//   vx ci [-j JOBS]           host tests, rc against 9front's, every arch's
 //                             build and tests, the size budgets and the
 //                             manual's check; no bench
 //
-// ARCH is amd64, arm64 or rv64; none means all three (amd64 for boot).
+// ARCH is amd64 or arm64; none means both (amd64 for boot).
 // Run these from the repository root. Build vx first and run its binary,
 // so the builds it starts don't wait on SwiftPM's lock:
 //   swift build --product vx && .build/debug/vx ci
 //
-// Build steps, which CMake and tools/qemu.sh run from anywhere:
+// Build steps, which CMake and the boot scripts run from anywhere:
 //
 //   vx elf2efi IN.elf OUT.efi                 (ImageCommands.swift)
 //   vx mkbootfs OUT.img NAME=FILE...
 //   vx library-note OUT.c LIB.so...           a program's note of its libraries' builds (D124)
+//   vx abi-stamp GOLDEN PROGRAM...            that each program has the stamp of the kernel's interface
 //   vx disk FILE SIZE [NAME:SIZE|NAME:* ...]  a disk image with a GPT and Taisce volumes (vx-disk(1))
 //   vx fsck FILE [PARTITION]                  checks an image's Taisce volume
 //   vx fat IMAGE[@PARTITION] ls|cat|put|mkdir|rm|format  a FAT32 volume in an image (vx-fat(1))
@@ -64,10 +63,10 @@
 
 import HostSystem
 
-let allArches = ["amd64", "arm64", "rv64"]
-/// The arches whose QEMU suites `vx test` and `vx ci` run by default: all
-/// three since tier 1 runs on rv64 (2026-10-25). An arch left out would
-/// still build, and `vx test ARCH` would run it.
+// rv64 has no kernel (docs/boards/orangepi-rv2/README.md).
+let allArches = ["amd64", "arm64"]
+/// The arches whose QEMU suites `vx test` and `vx ci` run by default. An
+/// arch left out would still build, and `vx test ARCH` would run it.
 let testedArches = allArches
 
 func arches(_ args: [String]) -> [String] {
@@ -85,6 +84,7 @@ switch command {
 case "elf2efi": exit(elf2efiCommand(args) ? 0 : 1)
 case "mkbootfs": exit(mkbootfsCommand(args) ? 0 : 1)
 case "library-note": exit(libraryNoteCommand(args) ? 0 : 1)
+case "abi-stamp": exit(abiStampCommand(args) ? 0 : 1)
 case "disk": exit(diskCommand(args) ? 0 : 1)
 case "fat": exit(fatCommand(args) ? 0 : 1)
 case "fsck": exit(fsckCommand(args) ? 0 : 1)

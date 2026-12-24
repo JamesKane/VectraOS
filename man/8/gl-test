@@ -17,7 +17,7 @@ echo start gl-test >/svc/launcher/ctl
 
 gl-test is a program of tier 1, in C: OpenGL ES 2.0 and EGL as a port uses them, linked against `libEGL.so` and `libGLESv2.so` (gles(2), egl(2)).
 It exists only in images whose build had the tier 1 toolchain.
-boot-venus starts it as a service after Radharc, and compose-test judges its exit code; the board's images have it as an app, which board-test starts and judges on a GPU that offers the `csf` capset.
+A build with `ATHANOR_TIER1` on makes the `gl` image, where it runs after Radharc, and `kernel/tools/check-venus.sh BUILD EDK2 ARCH gl-test` boots that image on a Linux host whose QEMU has a GL virtio GPU; the board's images have it as an app, which board-test starts and judges on a GPU that offers the `csf` capset.
 
 It initializes the default display, chooses an RGBA8888 config with 24 bits of depth for a pbuffer, checks that a GL ES 3 context is refused, and makes a 64 by 64 pbuffer and a GL ES 2.0 context current, noting the EGL version and `GL_RENDERER`.
 Its programs are GLSL ES 1.00 compiled by the library's front end (glsl(2)), each attribute bound with `glBindAttribLocation`.

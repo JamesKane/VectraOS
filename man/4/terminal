@@ -40,6 +40,9 @@ A read that waits returns as soon as there is something; once the window has clo
   `rc` writes it at a prompt after its directory changes.
 : `winid`
   The window's id in `terminal`, right aligned in 11 columns and followed by a space.
+: `cpunote`
+  A read waits for the next note for the window's programs, `interrupt` at a Delete, and returns it; once the window has closed it returns nothing.
+  The window's `rc` reads it, as it reads a cpu session's terminal's (rc(1)).
 : `snarf`
   The clipboard's text, terminal's own window's (Radharc's `snarf`, radharc(4)).
   A read succeeds only while the window is focused and has had a key or a press since, as Radharc's rule for its windows; otherwise it fails as denied.

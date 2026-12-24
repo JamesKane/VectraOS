@@ -1,6 +1,6 @@
 page vx-steps 1
 summary the build steps CMake runs
-names vx-steps vx-elf2efi vx-mkbootfs vx-library-note vx-qemu-monitor vx-mathgen vx-cpu-keys
+names vx-steps vx-elf2efi vx-mkbootfs vx-library-note vx-abi-stamp vx-qemu-monitor vx-mathgen vx-cpu-keys
 src tools/vx/ImageCommands.swift tools/vx/MonitorCommand.swift tools/vx/MathgenCommand.swift tools/vx/CpuCommand.swift tools/image/lib
 keys efi pe bootfs image monitor libm constants shared library build id note
 
@@ -10,6 +10,7 @@ keys efi pe bootfs image monitor libm constants shared library build id note
 vx elf2efi in.elf out.efi
 vx mkbootfs out.img name=file ...
 vx library-note out.c lib.so ...
+vx abi-stamp golden program ...
 vx qemu-monitor socket command ...
 vx mathgen [out.swift]
 vx cpu-keys dir [key ...]
@@ -18,7 +19,7 @@ vx cpu-keys dir [key ...]
 # DESCRIPTION
 
 These commands are steps of the build.
-CMake and `tools/qemu.sh` run them, from any directory; each reads and writes only the paths it is given.
+CMake and the boot scripts run them, from any directory; each reads and writes only the paths it is given.
 
 ## elf2efi
 
@@ -43,13 +44,16 @@ It reads each library's `DT_SONAME` and GNU build ID and writes, in <out.c>, a b
 The build compiles it into anything linked against libraries.
 A library without a build ID (one not linked with `--build-id`) or a soname is refused.
 
+## abi-stamp
+
+`vx abi-stamp` checks that each <program> carries the stamp of the kernel interface that <golden>, `kernel/tests/abi-golden.txt`, lists (linkmap(6)).
+It names each that has none or another's, says how many it looked at, and exits 1 if there is one.
+
 ## cpu-keys
 
-`vx cpu-keys` writes the two files a cpu image takes into <dir>, as `vx boot --cpu` and vx-remote(1) do before they build one: `terminal`, the public key of this terminal's default key file (vx-cpu(1)) and then each <key>, another node's that the image's cpu server answers too (cpu(8)), a line each. A node's own key is no image's: it makes it on first boot (factotum(4)).
-It also makes `node.keys` once and keeps it: a node key in factotum's `key` line, for the image of a node with no volume to keep its own, rv64's `bootfs-board-cpu.img` for the Orange Pi RV2 until it has a disk, so its boots and warm boots answer as one node; and `node.pub`, that key's public half in hex, for vx-cpu(1)'s `-k`.
-The board's images take their <key>s from CMake's `CROI_CPU_PEERS`, `;`-separated.
+`vx cpu-keys` writes the file a cpu image takes into <dir>, as `vx boot --cpu` and vx-remote(1) do before they build one: `terminal`, the public key of this terminal's default key file (vx-cpu(1)) and then each <key>, another node's that the image's cpu server answers too (cpu(8)), a line each. A node's own key is no image's: it makes it on first boot (factotum(4)).
+It also makes `node.keys` once and keeps it: a node key in factotum's `key` line, for the image of a node with no volume to keep its own, so its boots and warm boots answer as one node; and `node.pub`, that key's public half in hex, for vx-cpu(1)'s `-k`.
 Each is written only if it changed, so the image isn't rebuilt.
-The board's cpu and desktop images, `bootfs-board-cpu.img` and `bootfs-board-desktop.img`, are built with them.
 
 ## qemu-monitor
 
@@ -60,7 +64,7 @@ The commands `keydown <key>` and `keyup <key>` are its own too: one key event, a
 
 The command `backtrace [start end link]` is its own.
 For every CPU it prints the program counter and the return addresses along the frame-pointer chain (rbp on amd64, x29 on arm64), at most 24 deep, read through the monitor with that CPU's page tables.
-With the kernel's randomised placement, give <start> and <end> of the kernel image and its <link> address (the numbers of the kernel's `kaslr:` console line, in hex): addresses inside the image are then printed as link addresses, which `llvm-symbolizer` can read against `build/<arch>/kernel/kernel.elf`.
+With the kernel's randomised placement, give <start> and <end> of the kernel image and its <link> address (the numbers of the kernel's `kaslr:` console line, in hex): addresses inside the image are then printed as link addresses, which `llvm-symbolizer` can read against the kernel, `croi/kernel.elf` in the image's ESP.
 On arm64 the pointer-authentication bits of a return address are cleared first.
 
 ## mathgen

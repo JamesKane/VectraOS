@@ -1,0 +1,6 @@
+# The network stack over the first network card devmgr found, its address by DHCP (services/net).
+service net
+program net
+arg /net/ether0
+export
+mount /net devmgr/net

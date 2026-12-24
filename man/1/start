@@ -1,0 +1,23 @@
+page start 1
+summary start an app
+names start
+src shell/scripts/start
+keys process service app start launcher
+
+# SYNOPSIS
+
+```usage
+start service ...
+```
+
+# DESCRIPTION
+
+`start` asks the launcher (launcher(4)) to start each named app: a service whose manifest says `app LABEL`, which the launcher does not start with the others.
+Deskbar's menu does the same.
+It reports a name that is not an app, or that is running already.
+Its status is then the last such name, and true if every app was started.
+
+# BUGS
+
+It takes service names only, and no flags.
+An app that ended is started again, but its windows' places are not kept.

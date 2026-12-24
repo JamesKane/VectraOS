@@ -1,80 +1,90 @@
 page sys-startup 2
-summary Sys startup: what a process starts with, its exit string, and the boot framebuffer
-names sys-startup Startup Startup.args Startup.names Startup.environment Startup.init Startup.current
-names Startup.add Startup.take Startup.infos ExitString ExitString.max
-names ExitString.init ExitString.read BootFramebuffer BootFramebuffer.base BootFramebuffer.width
-names BootFramebuffer.height BootFramebuffer.stride BootFramebuffer.format BootFramebuffer.init
-names BootOptions BootOptions.strings BootOptions.value
-src system/sys/api/Startup.swift system/sys/backend/native/Kernel.swift system/sys/backend/native/Loader.swift
-keys startup arguments argv handles bootstrap processargs exits status framebuffer bootdata
+summary Sys startup: the block a program starts with, and the parent's side that writes it
+names sys-startup Startup Startup.args Startup.names Startup.directory Startup.environment Startup.current Startup.take
+names Startup.init Startup.add Startup.infos Startup.run Startup.service HandleType HandleType.fd HandleType.nsDir HandleType.bootfs
+names HandleType.status HandleType.user0 HandleType.domainSelf HandleType.schedContext HandleType.log
+names HandleType.epoch HandleType.pciConfig HandleType.pciBar HandleType.pciLine HandleType.pciStream
+names HandleType.framebuffer HandleType.linkMap HandleType.nsReconnect HandleType.export HandleType.srvBoard HandleType.launcher HandleType.traceRegion HandleType.clock HandleType.info StartupBuilder StartupBuilder.args StartupBuilder.environment
+names StartupBuilder.names StartupBuilder.directory StartupBuilder.init StartupBuilder.add StartupBuilder.mount StartupBuilder.bytes
+names StartupBuilder.install StartupBuilder.has
+src system/sys/api/Startup.swift system/sys/backend/floor/Runtime.swift system/sys/backend/bare/Block.swift
+keys startup arguments argv environment handles bootstrap names namespace block
 lang swift
 
 # SYNOPSIS
 
 ```swift
+import Sys
+
 final class Startup: @unchecked Sendable {
   var args: [String]
-  var names: [String]
   var environment: [String]
-  init(args: [String] = [], names: [String] = [])
+  var names: [String]
+  var directory: String
   static var current: Startup { get }
-  func add(_ handle: consuming Handle, info: UInt32)
-  func add(raw: UInt32, info: UInt32)
+  init()
+  static func run(at address: UInt64) throws(Status) -> Startup
+  static func service(at address: UInt64) throws(Status) -> Handle
   func take(_ info: UInt32) -> Handle?
+  func take(_ type: UInt32, argument: UInt32) -> Handle?
+  func add(_ handle: consuming Handle, info: UInt32)
   var infos: [UInt32] { get }
 }
 
-enum BootOptions {
-  static var strings: [String] { get }
-  static func value(_ name: String) -> String?
+enum HandleType {
+  static let fd, nsDir, bootfs, status, user0, domainSelf, schedContext, log,
+      epoch: UInt32
+  static let pciConfig, pciBar, pciLine, pciStream, framebuffer,
+      linkMap: UInt32
+  static let nsReconnect, export, srvBoard, launcher, traceRegion, clock: UInt32
+  static func info(_ type: UInt32, _ argument: UInt32 = 0) -> UInt32
 }
 
-struct ExitString: ~Copyable {
-  static let max: Int
-  init(for startup: Startup) throws(Status)
-  func read() -> String
-}
-
-struct BootFramebuffer: Sendable {
-  let base: UInt64
-  let width: Int, height: Int, stride: Int
-  let format: UInt32
-  init?(bootData: borrowing Handle)
+struct StartupBuilder {
+  var args: [String]
+  var environment: [String]
+  var names: [String]
+  var directory: String
+  init()
+  mutating func add(_ type: UInt32, argument: UInt32 = 0, raw: UInt64)
+  func has(_ type: UInt32) -> Bool
+  mutating func mount(_ path: String, raw: UInt64)
+  func bytes() -> [UInt8]
+  func install(into child: UInt64, from me: UInt64) throws(Status) -> UInt64
 }
 ```
 
 # DESCRIPTION
 
-A `Startup` is what a process starts with, one message: its arguments, with the program's name first; its handles, each with an info word, which is a handle type and an argument; and a table of names.
-A parent builds one and passes it to `Process.start`, which moves it into the new process; see sys-process(2).
-A process's environment is the tree at its `/env`; what a `Startup` carries as `environment` is only what the process's floor reads itself, `LOG=<level>` (logging(2)), which the launcher sets.
+A program starts with one argument, the address of its startup block, which its parent wrote, mapped read-only into the program's domain.
+The kernel never reads it.
+The block holds the program's arguments, its name first, its environment strings, a names table, the directory it starts in, and a table of the handles the parent put in its domain, each with an info word: a `HandleType` in the low 16 bits and an argument in the high 16 (`HandleType.info`).
 
-`args` are the arguments.
-`names` is the names table that the argument of a namespace-directory handle indexes; it makes up the process's namespace.
-`environment` is the strings, `NAME=value`, a parent gives the new process in its processargs message; the process's own `current` has none, its floor having read them.
-`init` makes a `Startup` with the arguments and names given and no handles.
+`Startup.current` is what the block says.
+A program on the floor has it from its first instruction in `main`: the floor reads the block before that, and keeps the handles until they are taken, here or through its C interface.
+A program built without the floor calls `Startup.run` first, which reads the block and sets its own Domain and scheduling context (sys-process(2)) and its `epoch`; `current` is empty before it.
+`directory` is the directory the program was started in, an absolute path; `Process.directory` is where it is now (sys-process(2)), and C reads the first with `td_startup_directory`.
+It is a name and nothing has checked it: if it is not there, the program's first use of it fails.
+`Startup.service` runs `run` for a program started with one handle of its own, `user0`, and returns that handle.
+`take` returns the handle given with an info word, the caller's from then on, or nil if there was none or it was taken; a type alone names argument 0.
+`infos` lists the info words of the handles not yet taken.
+An `nsDir` handle is a service that serves Node, mounted at the path its argument indexes in `names`: the program's namespace, which `Namespace.process` is.
+An `fd` is part of a descriptor and `status` the page the program says why it ended on; the parent adds both with `ChildStdio` and `ExitString` (sys-stdio(2)), and the floor takes them.
+An `export` is the end the program serves its own tree on, a `srvBoard` its session's board, and an `nsReconnect` where a mount is opened again once its service has restarted.
+A `launcher` is what the program tells the launcher on of the programs it starts (sys-domain(2)), and a `traceRegion` the region its trace points write (trace(6)); a `clock` sets the time (`Clock.setUTC`, sys-clock(2)).
+A builder `has` a type once a handle of it has been added.
+`Startup()` is an empty one, which `add` puts handles in.
+The `pci` handle types and `framebuffer` are what the bus manager hands a driver (pci(3), sys-hardware(2)).
+`epoch` and `linkMap` are entries whose value is a number and not a handle, so `take` never returns them: `linkMap`'s is the address of the record of the shared libraries the program was linked with (linkmap(6)).
 
-`add(_:info:)` moves a handle in to go with `info`; `add(raw:info:)` does the same for a raw handle that the caller no longer owns.
-`take` returns the handle that was given with `info`, owned by the caller from then on, or nil if there was none or it has been taken.
-`infos` lists the info words of the handles not yet taken, in order.
+A parent fills a `StartupBuilder`.
+`add` lists a handle that is already in the new domain's table (`Spawned.give`, sys-domain(2)); `mount` adds a namespace entry.
+`directory` is the parent's own current directory unless it is set; what is not an absolute path is `/`.
+`bytes` is the block; `install` writes it into a Memory, maps that read-only in the child and returns its address there.
 
-`current` is the calling process's own `Startup`: what it was started with.
-Its handles are the process's handle table, and `take` and `infos` read it.
-
-An `ExitString` is a child's exit string, as Plan 9's `exits`: a page of memory the parent gives the child in its `Startup`, which the child writes as it ends, NUL-terminated.
-`init(for:)` makes the page and adds a duplicate to `startup`.
-`read` returns what the child said, or "" if it said nothing or has not finished; call it once the child has ended.
-A child that ends with the exit string "0" has succeeded: it exits 0 and says nothing, so `read` returns ""; any other number below 256 is its exit code and is said too, and a string that is not a number exits 1.
-`max` is the longest string, 128 bytes with the NUL.
-
-`BootOptions` are the kernel's boot options, `name=value` strings, which userboot gives the program it starts (the launcher, or a self-test) as its environment: `strings` lists them and `value` gives the first one's value for `name`.
-Any other process has none; hosted, there are none.
-
-A `BootFramebuffer` is the framebuffer the boot data names, as the firmware left it: what the console draws on, and the screen mouse(4) keeps the pointer inside.
-`init(bootData:)` reads it from the boot data, the handle a manifest's `bootdata` gives (manifest(6)), through a mapping; it is nil if the boot data names none.
-Only the items inside the container, as its header's length counts them, are read; the rest of the page the VMO is rounded up to is not boot data.
-`base` is its physical address; `width` and `height` are in pixels and `stride` in pixels a row; `format` is the boot data's pixel format.
+The block is little-endian: a header of twelve 32-bit words (the magic `ATHS`, version 1, its size, the handles' count and offset, and the count and offset of the arguments, the environment and the names, and the directory), 16 bytes for each handle (the info word, 0, the handle), then the strings, each ending in NUL.
+The directory's word is 1 more than its index in the names, where it comes last, or 0 for `/`.
 
 # SEE ALSO
 
-sys-process(2), sys-handle(2), sys-vmo(2), logging(2), manifest(6), mouse(4)
+sys-process(2), sys-domain(2), sys-stdio(2), sys-hardware(2), pci(3)

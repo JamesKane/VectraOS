@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// bin/node-test: Node over the kernel (V2), what NodeTests and
+// bin/node-test-t1, tier 1: Node over the kernel (V2), what NodeTests and
 // NamespaceTests check hosted, natively: batches on a current node (walk,
 // stat, read and open in one call; the first failure and its index; the
 // operation limit; create, write, read and remove), ctl leaves, a mount
 // that takes the rest of a batch and goes with its service, watches set
 // by a batch, namespaces and their unions, /srv's board, and bulk reads
 // and writes on a ring pair (D67). Services run on dispatcher threads of
-// their own. userboot starts it (userboot.next=bin/node-test, the
-// boot-node test); it exits 0 if every check passed.
+// their own. It exits 0 if every check passed.
 
 import IPC
 import Node

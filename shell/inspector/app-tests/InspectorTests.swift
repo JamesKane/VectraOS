@@ -223,3 +223,85 @@ let aboutText = """
   a.selected = 1031
   #expect(a.details == ["a name past its twenty-seven columns", "Listed under Other"])
 }
+
+@MainActor @Test func aClickOnAHeadingFoldsItsGroupAndTheButtonShowsAPlainList() throws {
+  let a = grouped()
+  let r = Runner(app: a, painter: Painter(theme: try shipped("neon-tab"), fonts: try fonts(), scale: 2,
+                                          cache: GlyphCache(coverageSize: 1024, fieldSize: 128)),
+                 width: 640, height: 420)
+  func click(_ x: Float, _ y: Float) {
+    r.frame(FrameInput(pointerX: x, pointerY: y))
+    r.frame(FrameInput(pointerX: x, pointerY: y, down: true, pressed: true))
+    r.frame(FrameInput(pointerX: x, pointerY: y, released: true))
+    r.frame(FrameInput())
+  }
+  r.frame(FrameInput())
+  // The first row is Apps' heading, just below the columns' headers.
+  let header = try #require(r.ui.access.first { $0.role == .columnHeader && $0.label == "Name" })
+  let row = (header.x + header.width / 2, header.y + header.height * 1.5)
+  click(row.0, row.1)
+  #expect(a.collapsed == [.apps] && a.selected == nil)
+  click(row.0, row.1)
+  #expect(a.collapsed.isEmpty)
+  let button = try #require(r.ui.access.first { $0.role == .button && $0.label == "Plain list" })
+  click(button.x + button.width / 2, button.y + button.height / 2)
+  #expect(!a.grouped && r.ui.access.contains { $0.role == .button && $0.label == "Groups" })
+}
+
+/// Two services, a driver host under the first and a program no manifest names, of which `ends` ends just before step `at` of a reading.
+final class Machine {
+  var running: [UInt64: [UInt64]] = [10: [10], 11: [11], 12: [10, 12], 40: [40]]
+  let ends: UInt64, at: Int
+  var step = 0
+  init(ends: UInt64, at: Int) { self.ends = ends; self.at = at }
+
+  func next() {
+    if step == at { running[ends] = nil }
+    step += 1
+  }
+
+  func read() -> ([ProcLine], [AboutEntry]) {
+    Inspector.reading(
+      list: { self.next(); return self.running.keys.sorted() },
+      line: { pid in
+        self.next()
+        guard self.running[pid] != nil else { return nil }
+        // Its status is read, then its jobs.
+        self.next()
+        return ProcLine(pid: pid, name: "p\(pid)", state: "Running", milliseconds: 0, kib: 0, jobs: self.running[pid] ?? [])
+      },
+      about: {
+        self.next()
+        let all = [AboutEntry(job: 10, group: .system, service: "devmgr", describe: "", uses: []),
+                   AboutEntry(job: 11, group: .desktop, service: "windows", describe: "", uses: []),
+                   AboutEntry(job: 12, group: .drivers, service: "blk", describe: "", uses: [])]
+        return all.filter { self.running[$0.job] != nil }
+      })
+  }
+}
+
+@MainActor @Test func aProcessThatEndsDuringAReadingIsNeverInAWrongGroup() {
+  let want: [UInt64: ProcessGroup] = [10: .system, 11: .desktop, 12: .drivers, 40: .other]
+  for ends in [UInt64(11), 12] {
+    var gone = 0
+    // Every step there is, and one past the last: nothing ends then.
+    for at in 0...12 {
+      let m = Machine(ends: ends, at: at)
+      let (lines, about) = m.read()
+      let a = Inspector()
+      a.update(lines, at: 1, about: about)
+      for p in a.processes { #expect(a.group(of: p) == want[p.pid], "\(p.name), when \(ends) ends before step \(at)") }
+      #expect([10, 40].allSatisfy { pid in a.processes.contains { $0.pid == pid } })
+      if !a.processes.contains(where: { $0.pid == ends }) { gone += 1 }
+    }
+    #expect(gone > 0 && gone < 13)
+  }
+}
+
+@MainActor @Test func aListThatDoesNotAnswerTheSecondTimeLosesNothing() {
+  var asked = 0
+  let (lines, _) = Inspector.reading(
+    list: { asked += 1; return asked == 1 ? [10] : nil },
+    line: { ProcLine(pid: $0, name: "p", state: "Running", milliseconds: 0, kib: 0, jobs: [$0]) }, about: { [] })
+  #expect(lines.map { $0.pid } == [10])
+}

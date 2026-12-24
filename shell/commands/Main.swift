@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// bin/ls, cat, mkdir, rm, mv, cp, touch (M6m part m5) and man, lookman and
+// bin/ls, cat, mkdir, rm, mv, cp, touch, dd, cksum, date, sleep, plumb (M6m part m5) and man, lookman and
 // sig (D86): the shell's commands, one program each from this file, its command its name (rc's
-// argv[0]); the work is Commands' (lib/Commands.swift), from rc's
-// directory (PWD), in the namespace its Startup gives (D65). Output goes
+// argv[0]); the work is Commands' (lib/Commands.swift), from the
+// directory and in the namespace its Startup gives (D65). Output goes
 // to stdout as it comes, complaints to stderr, and its exit string is
 // the command's (td_exits, D72). Tier 1, as rc is.
 
@@ -12,7 +12,7 @@ import Node
 import Sys
 import TDFloor
 import TDNative
-import VectraOSLibc
+import SwiftVectraOSLibc
 
 @main struct Command {
   static func main() {
@@ -42,8 +42,7 @@ import VectraOSLibc
       let n = unsafe buffer.withUnsafeMutableBytes { unsafe td_stdio_read_fd(fd, $0.baseAddress!, UInt64($0.count)) }
       return n > 0 ? Array(buffer[..<Int(n)]) : nil
     })
-    // Its directory: rc's $PWD, in /env (D81).
-    let status = Commands.run(name, Array(start.args.dropFirst()), pwd: ns.getenv("PWD") ?? "/", in: ns, io)
+    let status = Commands.run(name, Array(start.args.dropFirst()), pwd: start.directory, in: ns, io)
     unsafe status.withCString { unsafe td_exits($0) }
   }
 }

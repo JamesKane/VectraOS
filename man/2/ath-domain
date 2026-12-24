@@ -1,0 +1,55 @@
+page ath-domain 2
+summary Athanor domains: create, kill, fault binding, info
+names ath-domain domain_create domain_kill fault_bind domain_info
+src kernel/kernel/include/athanor/abi.h
+keys athanor domain process kill fault bind info authority
+lang c
+
+# SYNOPSIS
+
+```c
+domain_create(flags) -> handle
+domain_kill(domain, code)
+fault_bind(domain, endpoint)
+domain_info(domain) -> state, exit code, live threads
+```
+
+# DESCRIPTION
+
+A Domain is an address space and a table of handles.
+`domain_create` makes one; its flags are authorities: bit 0 LOG, bit 1 MINT_EXEC, bit 2 HARDWARE.
+Authorities the caller does not hold are dropped.
+The handle has GRANT, DESTROY, INSPECT, MANAGE and KILL.
+At most 4087 domains exist at once (fewer on a machine with less than 4 GB of memory; ath-cap(2)), or 255 on an arm64 CPU whose address-space ids are 8 bits wide; one more is refused with `ATH_NO_MEMORY`.
+`domain_kill` ends a domain with an exit code; it needs KILL.
+
+`fault_bind` names an Endpoint or a Badge with CALL to which the domain's unfillable faults become calls (kind 1 a missing page, 2 a permission fault, 3 a bus error, 7 no memory free for the page); 0 unbinds.
+The call has tag 0 and eight words (thread, kind, address, pc, sp, two syndrome words, flags).
+Any other exception a thread takes in user mode (a Swift trap, an undefined instruction, a divide error, a register, port or debug access it may not make, a misaligned pc or sp) is a fault too: kind 2, the address its pc, and the machine's word for it in the first syndrome word, on arm64 ESR_EL1 (class 0x3C is a trap), on amd64 the vector from bit 32 up with the error code below.
+The arm64 instructions that wait are none: `wfe` waits for an event, one of which comes every 4096 ticks of the counter if nothing else sends one, and `wfi` returns at once.
+On arm64 an SError from user mode is such a fault of the thread that ran: kind 2, address 0, the syndrome's exception class 0x2F. With RAS each entry to the kernel synchronises a pending SError first, so it is charged to the thread whose accesses raised it, and a call it interrupted is made again if the thread is resumed.
+The reply's tag is the verdict: 0 runs the instruction again, 1 resumes at a given pc, 2 ends the thread and 3 ends the domain with the code in the first reply word.
+A fault with no endpoint ends the domain.
+While the call waits for its verdict the faulting thread's registers can be read with `debug` REGS_GET (ath-debug(2)); the launcher keeps them in its crash records (crash(6)).
+
+`domain_info` returns the state (0 live, 1 dying, 2 dead), the exit code and the live threads.
+A domain that is ended (by `domain_kill`, a fault, or the end of the domain that made it) is dying until its last thread has ended and the kernel has given back what it had; then it is dead.
+When it reads as dead no thread of it is left, its mappings are gone, its handles are closed, and what it made and nobody else holds has ended.
+The domains it made are killed with it, but one with threads still running may be dying yet when its maker is dead.
+A Wait_Set that watches it is told then, not before (ath-signal(2)).
+The exit code is the domain's only once it is dead; before that the word may hold anything.
+A domain whose threads have all ended, and that nobody ended, is live still, and closing the last handle to a domain does not end it.
+A dead domain counts against the limit until the last handle to it is closed, so a program that starts others closes each one's handle once it has read how it ended.
+
+# SEE ALSO
+
+ath-thread(2), ath-ipc(2), ath-debug(2)
+
+# DIAGNOSTICS
+
+Each call returns one of these statuses (`ATH_OK` when it worked):
+
+- `domain_create`: `ATH_OK`, `ATH_NO_MEMORY`
+- `domain_kill`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_REVOKED`, `ATH_LIMIT`
+- `fault_bind`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_REVOKED`, `ATH_LIMIT`
+- `domain_info`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_REVOKED`, `ATH_LIMIT`

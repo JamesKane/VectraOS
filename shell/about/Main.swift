@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// bin/about (about(4), D211): About VectraOS on croi, an app in Deskbar's menu
+// bin/about (about(4), D211): About VectraOS, an app in Deskbar's menu
 // (its manifest's `app About`). A thread reads the files About shows once a
 // second while someone is at the desktop and hands the texts to the window;
 // the ones that never change (the release, the CPUs, the GPU, the NPU) are read once. While nobody is (Radharc's `idle`, D114), it waits on a
@@ -15,10 +15,8 @@ import IPC
 import Kit
 import KitPlatform
 import Node
-import Synchronization
 import Sys
 import VX
-import VectraOSLibc
 
 func fail(_ what: String) -> Never {
   print("about: FAILED: \(what)")
@@ -26,11 +24,17 @@ func fail(_ what: String) -> Never {
 }
 
 /// What the threads bring the main thread, and what `status` says.
-final class Inbox: Sendable {
-  let reading = Mutex<AboutReading?>(nil)
-  let idle = Mutex<Bool?>(nil)
-  let status = Mutex("")
-  let performed = Atomic<Int>(0)
+final class Inbox: @unchecked Sendable {
+  let reading = Locked<AboutReading?>(nil)
+  /// Whether the desktop is idle, when that changed.
+  let idle = Locked<Bool?>(nil)
+  /// Whether it is now, for the reader.
+  let resting = Locked(false)
+  let status = Locked("")
+  let performed = Locked(0)
+  /// Rung each time someone comes to the desktop or leaves it.
+  let bell: Counter
+  init(bell: consuming Counter) { self.bell = bell }
 }
 
 /// A file's text; empty if it isn't served or can't be read.
@@ -40,48 +44,43 @@ func text(_ ns: Namespace, _ path: String) -> String {
 }
 
 @main struct AboutMain {
-  @MainActor static func main() async {
+  static func main() {
     let start = Startup.current
     guard let ns = processNamespace() else { fail("no namespace") }
-    let inbox = Inbox()
+    guard let counter = try? Counter.create() else { fail("no counter") }
+    let inbox = Inbox(bell: counter)
     if let export = start.export(), let dispatcher = try? IPCDispatcher() {
       let tree = NodeTree(dispatcher: dispatcher)
       tree.text("status", read: { inbox.status.withLock { $0 } })
-      if (try? tree.serve(export)) != nil { _ = try? Thread.spawn { try? dispatcher.run() }.release() }
+      if (try? tree.serve(export)) != nil { _ = try? Thread.spawn { dispatcher.run() }.release() }
     }
-    guard let bell = try? Counter.create(), let bellCopy = try? bell.duplicate() else { fail("no counter") }
-    let session: Session
-    do { session = try Session() } catch { fail("no session: \(error)") }
+    guard let session = try? Session() else { fail("no session") }
     session.appName = "About"
     let app = About()
     app.onQuit = { session.stop() }
-    do { _ = try session.open(app, width: 540, height: 370) } catch { fail("no window: \(error)") }
+    guard (try? session.open(app, width: 540, height: 370)) != nil else { fail("no window") }
     let wake = session.waker
     // Whether someone is at the desktop: each change rings the reader's bell.
-    let idle = Atomic(false)
     if let f = try? ns.open("/svc/windows/idle") {
-      let raw = f.takeChannel().release(), bellRaw = bellCopy.release()
+      let raw = f.takeConnection().takeChannel().release()
       _ = try? Thread.spawn {
         var file = NodeIPC.NodeClient(channel: Handle(raw: raw))
-        let bell = Handle(raw: bellRaw)
         while let bytes = try? file.read(offset: 0, max: 64), !bytes.isEmpty {
           let now = bytes.starts(with: Array("idle".utf8))
-          idle.store(now, ordering: .sequentiallyConsistent)
-          try? Counter.add(bell, 1)
+          inbox.resting.withLock { $0 = now }
+          try? inbox.bell.add(1)
           inbox.idle.withLock { $0 = now }
           wake()
         }
       }.release()
     }
     // The files, once a second while someone is there.
-    let bellRaw = bell.release()
     _ = try? Thread.spawn {
-      let bell = Handle(raw: bellRaw)
-      var seen = (try? Counter.read(bell)) ?? 0
+      var seen = inbox.bell.read()
       var fixed = AboutReading()
       while true {
-        if idle.load(ordering: .sequentiallyConsistent) {
-          try? Counter.wait(bell, until: seen + 1)
+        if inbox.resting.withLock({ $0 }) {
+          try? inbox.bell.wait(until: seen + 1)
         } else {
           if fixed.release.isEmpty { fixed.release = text(ns, "/etc/release") }
           if fixed.cpus.isEmpty { fixed.cpus = text(ns, "/mnt/devmgr/cpus") }
@@ -93,12 +92,12 @@ func text(_ ns: Namespace, _ path: String) -> String {
           r.network = text(ns, "/net/ipifc/0/status")
           r.windows = text(ns, "/svc/windows/status")
           r.uptime = Clock.monotonic()
-          inbox.performed.wrappingAdd(1, ordering: .sequentiallyConsistent)
+          inbox.performed.withLock { $0 += 1 }
           inbox.reading.withLock { $0 = r }
           wake()
-          try? Counter.wait(bell, until: seen + 1, deadline: Clock.monotonic() + 1_000_000_000)
+          try? inbox.bell.wait(until: seen + 1, deadline: Clock.monotonic() + 1_000_000_000)
         }
-        seen = (try? Counter.read(bell)) ?? seen
+        seen = inbox.bell.read()
       }
     }.release()
     var ready = false, desktopIdle = false
@@ -106,7 +105,7 @@ func text(_ ns: Namespace, _ path: String) -> String {
       var lines: [String] = []
       if ready { lines.append("ready") }
       lines.append("desktop " + (desktopIdle ? "idle" : "active"))
-      lines.append("reads \(inbox.performed.load(ordering: .sequentiallyConsistent))")
+      lines.append("reads \(inbox.performed.withLock { $0 })")
       for s in app.sections {
         lines.append("section \(s.title)")
         for row in s.rows { lines.append("row \(row.label): \(row.value)") }
@@ -123,7 +122,7 @@ func text(_ ns: Namespace, _ path: String) -> String {
       return false
     }
     session.onWake = { report() }
-    await session.run()
+    session.run()
     Process.exit(code: 0)
   }
 }

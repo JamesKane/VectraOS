@@ -1,0 +1,4 @@
+# A fixture: a program that faults at once, restarted on failure, then left failed.
+service crasher
+program athanor/crash
+restart on-failure

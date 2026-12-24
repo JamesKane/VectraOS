@@ -1,0 +1,84 @@
+page sys-memory 2
+summary Sys memory: making, mapping and measuring Memory
+names sys-memory Memory Memory.create Memory.contiguous Memory.uncached Memory.map Memory.unmap Memory.info Memory.isUncached Memory.mappings Memory.paged Memory.resize Memory.runnable Memory.supply
+names Mapping Mapping.base Mapping.length Mapping.address Mapping.init Mapping.write Mapping.store Mapping.load
+src system/sys/api/Objects.swift
+keys pager paged resizable memory map unmap page mapping shared vm
+lang swift
+
+# SYNOPSIS
+
+```swift
+import Sys
+
+enum Memory {
+  static func create(pages: UInt64, eager: Bool = false) throws(Status)
+                     -> Handle
+  static func contiguous(pages: UInt64, alignLog2: UInt64 = 0,
+                         uncached: Bool = false,
+                         stream: borrowing Handle) throws(Status) -> Handle
+  static func uncached(pages: UInt64,
+                       stream: borrowing Handle) throws(Status) -> Handle
+  static func map(_ memory: borrowing Handle, offset: UInt64 = 0,
+                  length: UInt64,
+                  _ prot: UInt64) throws(Status) -> UInt64
+  static func map(shared memory: borrowing Handle, length: UInt64,
+                  _ prot: UInt64) throws(Status) -> UInt64
+  static func unmap(_ address: UInt64, length: UInt64) throws(Status)
+  static func info(_ memory: borrowing Handle) throws(Status)
+    -> (pages: UInt64, resizable: Bool, paged: Bool)
+  static var mappings: Int { get }
+  static func isUncached(_ memory: borrowing Handle) throws(Status) -> Bool
+  static func paged(pages: UInt64, max: UInt64,
+                    pager: borrowing Handle) throws(Status) -> Handle
+  static func resize(_ memory: borrowing Handle,
+                     pages: UInt64) throws(Status)
+  static func runnable(copying bytes: UnsafeRawPointer,
+                       length: UInt64) throws(Status) -> Handle
+  static func supply(_ memory: borrowing Handle, first: UInt64,
+                     from source: borrowing Handle,
+                     count: UInt64) throws(Status)
+}
+
+struct Mapping: ~Copyable {
+  let base: UInt64
+  let length: UInt64
+  var address: UnsafeMutableRawPointer { get }
+  init(_ memory: borrowing Handle, length: UInt64,
+       writable: Bool = true) throws(Status)
+  init(shared memory: borrowing Handle, length: UInt64,
+       writable: Bool = true) throws(Status)
+  init(window: borrowing Handle, length: UInt64,
+       writable: Bool = true) throws(Status)
+  func write(_ bytes: [UInt8], at offset: Int)
+  func store<T: FixedWidthInteger>(_ value: T, at offset: Int)
+  func load<T: FixedWidthInteger>(_: T.Type, at offset: Int) -> T
+}
+```
+
+# DESCRIPTION
+
+A Memory is pages the kernel keeps while a handle or a mapping holds it (ath-mem(2)): one sent to a server outlives the client that made it, until the server closes it.
+`Memory.create` makes one of `pages` pages, zero-filled as they are first touched, or all at once with `eager`; the handle has MAP_READ, MAP_WRITE and GRANT, so it may be mapped, granted and sent.
+`Memory.contiguous` makes one whose pages are one physically contiguous run, zeroed, for a device that needs that: `stream` is the device's Stream with MANAGE (sys-hardware(2)), and the run starts at a multiple of 2^`alignLog2` bytes, 0 for a page.
+The run comes from a pool set aside at boot, and `noMemory` is thrown when it has none that long; `Stream.attach` gives the pages' device addresses, which follow one another.
+`Memory.uncached` makes one that no mapping caches, for a device whose DMA does not see the CPUs' caches, and `contiguous` with `uncached` one that is both; no system call takes a buffer in it.
+`Memory.runnable` makes one that holds a copy of `length` bytes, to read, to run and to give on: the mapping it is filled through is gone and the handle that could write it is closed when it returns, so nothing can change it.
+Only a program with the MINT_EXEC authority, which a manifest's `programs` gives (manifest(6)), can make one; another's is refused with `noRights`.
+`Memory.map` maps `length` bytes of it from `offset` anywhere in the program's domain with protection `prot` (`Prot.read`, `Prot.write`, `Prot.exec`) and returns the address (`vm_map`); `Memory.unmap` takes a mapping away (`vm_unmap`).
+`Memory.map(shared:)` maps a memory another program gave: `invalid` for one that is resizable or paged, whose pages that program could take away or never supply, or that is shorter than `length`. `Mapping(shared:)` does the same.
+`Memory.info` is its size in pages now, and whether it is resizable or paged (`cap_info`); `Memory.isUncached` is whether it is one that no mapping caches.
+`Memory.mappings` is how many mappings the program has made here and with `Windows.map` and not ended; its segments, its stacks and its heap are more, and a domain holds 2048 in all.
+
+`Memory.paged` makes one of `pages` pages that starts empty and that `resize` can take up to `max`; `pager` is an Endpoint, or a Badge of one, whose badge then names the memory (ath-mem(2)).
+A thread that touches a page that isn't there waits while the kernel calls the pager, with tag 2 and the thread, the page, 1 and whether it is a write as its words, and goes on at a reply of tag 0, by when the pager has given the page with `supply`; a program that touches a missing page of a memory it pages itself faults.
+`Memory.supply` copies `count` pages, at most 512, of `source` from its first into the memory from page `first`: a page already there stays as it is, and a page `source` has never had is zeros.
+`Memory.resize` sets a resizable memory's size; the pages past a smaller one go, from every mapping too, and are missing again if it grows back.
+
+A `Mapping` is a mapping that ends with its owner: `init` maps `length` bytes, rounded up to pages, readable and writable unless `writable` is false, and dropping it unmaps them.
+`Mapping(window:)` maps a Window (sys-hardware(2)) with the window's own type; the pages go from it when the Window ends, as when its maker destroys it, and a touch after that faults.
+`write` stores bytes at an offset into it, `store` an integer and `load` reads one, aligned or not; an offset past the mapping ends the program.
+
+# SEE ALSO
+
+ath-mem(2), ath-vm(2), sys-hardware(2), sys-counter(2)

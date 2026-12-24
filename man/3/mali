@@ -20,26 +20,27 @@ reset-pulse 20
 firmware arm/mali/arch12.8/mali_csffw.bin
 ```
 
-The GPU translates through page tables mali writes, so `own-mmu` gives it the BTI of a device behind no IOMMU whatever the IORT names, and the kernel warns of it.
+The GPU translates through page tables mali writes, so `own-mmu` gives it a Stream that no IOMMU confines, whatever the IORT names, and that reaches all of memory.
 Its `_CCA` says coherent and the GPU isn't, as CIX's own kernel treats it (the display controller doesn't snoop), so the record's `coherence` wins and mali is started with `--noncoherent`.
 `vx hardware trust cix-sky1` lists it as trusted with all of memory.
 
 The Sky1's GPU answers nothing until its power-up is done, in this order, and a read of its registers before it stops the machine (an SError, then a power cycle).
-devmgr(8) does the first four steps before it starts the driver, since the record says `power-up graph` (driver(6)), each through what owns it:
+devmgr(8) does the first four of these before it starts the driver, since the record says `power-up graph` (driver(6)), each through what owns it:
 
-1. its power domain, SCMI domain 21 (`_DSD`'s `power-domains`), turned on through scmi(3);
+1. nothing for its power domain, which is on as firmware leaves it: its `_DSD`'s `power-domains` names a DVFS domain, which nothing turns on;
 2. its clocks `gpu_clk_core` and `gpu_clk_stacks` (`CLKT`: SCMI ids 31 and 32) turned on the same way;
 3. its power resource's `_ON`, which devmgr runs;
 4. its reset, `gpu_reset` in `RSTL` (index 9 on the S5 reset controller), pulsed through the controller's driver, sky1-reset(3): held for 20 µs and let go, and given 20 µs more (the record's `reset-pulse 20`: the GPU needs the line asserted and let go, not only released).
 
 The driver starts with the GPU on and does the rest, in its own registers, in this order.
+Before its first access it prints a line that says so, which is the last one if the power-up was wrong.
 A step that fails stops it there: the steps after it are not taken, the status says which failed and why, and the GPU's fault, MCU and interrupt registers at that moment.
 The waits are polls of the raw interrupt status with every interrupt masked, each with a limit.
 
 5. Q-channel clock gating turned on, bit 0 of its RCSU's (its first range's) register `0x218`.
 6. The probe, from its second range: GPU_ID, the L2, tiler, memory and MMU features, the address spaces, the CSF id, GPU_FEATURES, the thread limits (THREAD_MAX_THREADS, THREAD_MAX_WORKGROUP_SIZE, THREAD_MAX_BARRIER_SIZE and THREAD_FEATURES, whose registers-per-core and tasks-per-core fields are said in the status) and the shader core, tiler and L2 present masks, and the GPU's name as Arm gives it (`Mali-G720-Immortalis`: architecture 12, product 0, ten cores or more, with ray intersection). A GPU_ID of 0 or all ones, or before the 10th architecture, is no GPU.
 7. The harvest: the RCSU's word at `0x304` says which shader cores are fused off, and the shader mask is the GPU's own `SHADER_PRESENT` less those (of the part's ten cores, at bits 0, 2, 4, 6, 8, 10, 16, 18, 20 and 22). Every later mask is the reduced one.
-8. A soft reset, then every interrupt block masked and cleared; RESET_COMPLETED within 100 ms.
+8. The MCU disabled (`MCU_CONTROL` 0, `MCU_STATUS` 0 within 100 ms), since a driver before may have left it running and the pulse isn't known to stop it; then, whether it stopped or not, a soft reset, and every interrupt block masked and cleared; RESET_COMPLETED within 100 ms.
 9. COHERENCY_PROTOCOL set to ACE-Lite, and read back, with the shareable-cache bit where COHERENCY_FEATURES has it.
 10. The system cache's values: SYSC_PBHA_OVERRIDE3 `0x22000000` and SYSC_ALLOC0 to SYSC_ALLOC7.
 11. The L2 powered on, slice 0 only (the firmware powers the shader cores and tilers), L2_READY within 20 ms.
@@ -68,7 +69,7 @@ The lines are the GPU's own, wired and level-triggered, and are not polled.
 
 mali is a GPU class driver (class `gpu`): devmgr(8) mounts its tree at `/dev/gpu<n>`, and its `gpu` service is the class's Device (gpu-device-device(5)), which offers one capset, `csf` (0x1000).
 `open` on it returns a channel that speaks `todhchai.gpu.csf.Context` (gpu-csf-context(5)), one context to a client, closed with the channel: a context's groups end and its VMs, buffers and counters go.
-`info` reports the GPU's registers and the firmware's interface; `limits` reports the thread registers a user-side driver sizes its work from (THREAD_MAX_THREADS, THREAD_MAX_WORKGROUP_SIZE, THREAD_MAX_BARRIER_SIZE and THREAD_FEATURES, as read); `textureFeatures` reports TEXTURE_FEATURES[0], a bit for each compressed texture format the GPU has, which the backend reads to say which compressed formats it offers; `importBuffer` pins the pages of a VMO the client gives (the client keeps its own handle) as a buffer, to be bound like a created one, and changes nothing of how the CPU maps them; it fails, without waiting, for a pager's VMO with a page not yet there.
+`info` reports the GPU's registers and the firmware's interface; `limits` reports the thread registers a user-side driver sizes its work from (THREAD_MAX_THREADS, THREAD_MAX_WORKGROUP_SIZE, THREAD_MAX_BARRIER_SIZE and THREAD_FEATURES, as read); `textureFeatures` reports TEXTURE_FEATURES[0], a bit for each compressed texture format the GPU has, which the backend reads to say which compressed formats it offers; `importBuffer` takes a Memory the client gives (the client keeps its own handle) as a buffer, to be bound like a created one; it fails for one that is resizable or paged, and for one the CPUs' mappings cache (sys-memory(2)'s `isUncached`), whose data the GPU might not see.
 A connection to the device may have 16 contexts open and the device 256; `open` past either gives `unavailable`.
 The objects and their limits are panthor's, the Linux driver's, without its ioctls:
 
@@ -76,11 +77,10 @@ The objects and their limits are panthor's, the Linux driver's, without its ioct
   A GPU address space: 32 to a context, handles 1 to 32.
   The client owns the addresses below the `userRange` `createVM` returns, and the driver keeps the rest for its rings and sync objects.
 : Buffer
-  Pinned memory, up to 4 GiB: write-combining, or, made with the `cpuCached` flag (1), mapped cached by the client for results it reads.
+  Memory the GPU reaches, up to 4 GiB, that no mapping caches in any program; the `cpuCached` flag (1) is taken and changes nothing.
   All that the driver holds pinned for a context is at most 4 GiB: its buffers, the dummy of its sparse binds, its VMs' tiler heaps and pools, and its groups' rings, control areas and suspend buffers; past it `createBuffer`, `importBuffer`, `createGroup` and a sparse `bind` give `unavailable` and `createHeap` `noMemory`.
-  A buffer's VMO can be given to another process, such as a display's driver (`CSFBuffer.exportVMO`): a new handle with the rights to be transferred, read, mapped and measured, not to be written (the display's bti_pin asks MAP of a VMO, as Zircon's does), to pages the GPU wrote and the display reads as they are, since both are non-coherent with the CPU and neither needs its caches.
-  A cached buffer is the GPU's non-cacheable memory all the same, which does not see the CPU's caches: its client cleans and invalidates the range (`VMO.cacheCleanInvalidate`) after the GPU has written it and before the CPU reads it, and after the CPU has written memory the GPU will write.
-  The client maps its VMO; the driver binds ranges of it into a VM (4 KiB pages, 2 MiB where aligned; read-only, no-execute, uncached and cacheable flags).
+  A buffer's Memory can be given to another process, such as a display's driver (`CSFBuffer.exportVMO`): a new handle to be mapped, attached to a device and sent on, to pages the GPU wrote and the other reads as they are, since nothing caches them.
+  The client maps its Memory; the driver binds ranges of it into a VM (4 KiB pages, 2 MiB where aligned; read-only, no-execute, uncached and cacheable flags).
   A range bound with the cacheable flag (8) is write-back in the GPU's caches (the address space's MEMATTR index 1), where the others are write-combining; shader atomics and the occlusion counter work in the GPU's caches, and an atomic on a range that is not cacheable raises GPU_CACHEABILITY_FAULT and changes nothing.
   The client cleans the GPU's caches (a stream's tail does) before the CPU reads what the GPU wrote there.
   A bind replaces what it overlaps, splitting it.
@@ -123,17 +123,18 @@ A group ends when a command stream faults fatally, the GPU's MMU faults on its V
 A client posts its submissions (`post`, one-way: the call returns once the request is sent, and the driver's rings and doorbells run while the client goes on); a posted submission the driver refuses (a lost group, a bad job, an unknown sync) has its signals raised and sets bit 3 of its group's `groupState`, from then on.
 The context's other groups, and every other context, go on.
 
-The memory the GPU reads is pinned memory the CPU does not cache, so it does no cache maintenance: a buffer is a VMO set write-combining and pinned a page at a time (the client maps the same VMO); one made `cpuCached` keeps the CPU's cache (the kernel cleans and invalidates it as it pins it) and its client maintains it, as above.
-The doorbell, and a client's submit, follow a complete barrier (`dsb`), so stores to write-combining memory are out before the GPU is told to look. and the driver's rings, sync objects, suspend buffers and page tables are pinned allocations of its own.
+The memory the GPU reads is memory the CPU does not cache, so nobody does cache maintenance: a buffer is an uncached Memory (sys-memory(2)) attached to the GPU's Stream a page at a time, which the client maps too.
+The doorbell, and a client's submit, follow a complete barrier (`dsb`), so stores to write-combining memory are out before the GPU is told to look.
+The driver's rings, sync objects, suspend buffers and page tables are uncached contiguous allocations of its own.
+A client's buffer is attached to the GPU's Stream (ath-lease(2)) 2 MiB at a time, and a Stream holds a fixed number of attachments, every context's together; one the system refuses is `noMemory` to the client, and the driver logs `mali: a client's buffer of ... bytes is not ...: status ...` with what is held, once for each status, and counts it (`refused`) in its status.
 Each VM's page tables grow from pages of its own, up to 4 MiB of them, and go with the VM.
-A buffer past 128 MiB is pinned in pieces of that size.
 A VM takes one of the GPU's address spaces (slot 0 is the MCU's) while a group on it runs, and keeps it until another VM needs it, the one idle longest first.
 A change to the tables of a VM that holds a slot is done under LOCK of the range, a flush of the GPU's caches and UNLOCK; a VM that holds none is changed plainly, and the next group on it programs the slot.
 Each group has, in the MCU's address space, the two suspend buffers the firmware asks for and each queue's 8 KiB control area, and in its VM's own kernel region the queues' rings and their sync objects.
 
 An MMU fault in a slot is read (the exception, the access, the address and the source are in `status` and logged as a warning), cleared, and the slot disabled so that everything running on it faults; the group on it ends as above and the others go on.
 A fatal error that stays with its stream (a bus fault on a call to an address nothing maps, say) and the MMU fault that goes with it end only that group and reset nothing.
-These reset the whole GPU, the firmware loaded and booted again, groups that were suspended in time resuming and the rest ending:
+These reset the whole GPU, the MCU disabled first, the firmware loaded and booted again, groups that were suspended in time resuming and the rest ending:
 
 - a ping not answered in 200 ms;
 - a command-stream error of the kind `CS_UNRECOVERABLE`, after which the firmware's state can't be trusted;
@@ -145,8 +146,11 @@ These reset the whole GPU, the firmware loaded and booted again, groups that wer
 The `event:` line that opens the reset says which: `GPU reset <n>: cause <why>`, the reasons of every request that was merged into it in the order they came, joined by `; `.
 A command that times out leaves it unknown whether the GPU has forgotten a translation, so from then until a reset has succeeded nothing that was mapped is freed.
 If the reset fails, nothing is known to have stopped the GPU: every signal a client waits on is raised, and the host ends without unpinning anything.
-devmgr(8) keeps what was pinned, asserts and releases the GPU's reset, gives the memory back and starts another mali; clients' contexts are gone with the old one.
-When devmgr(8) ends the GPU's supply, for a power cut or the quiesce before the machine resets (reboot(8)), mali first asks the MCU to halt (by the interface's version: a request bit before 4.1, a state from it), waits up to 300 ms for it, then disables it (`MCU_CONTROL` 0, `MCU_STATUS` 0 waited for up to 100 ms) and soft resets the GPU, whether or not the MCU halted, so no firmware runs and no address space is live: the power is not cut under a running MCU, and where a reset doesn't reset the GPU, as the Orange Pi 6 Plus's may not, the firmware does not run on into the next system from memory that system reuses. The line `mali: supply ending: ...` says how it went: the MCU's state before, whether it halted, and the time; it is DEBUG (logging(2)) where the MCU halted and the GPU stopped without a problem, and a warning otherwise.
+devmgr(8) keeps what was pinned, asserts and releases the GPU's reset and starts another mali, and gives the memory back once that one has disabled the MCU, soft reset the GPU and answered without a `FAILED`; clients' contexts are gone with the old one.
+Before the machine restarts, turns off or starts another kernel, and before the GPU's power is cut, devmgr(8) tells mali, which stops the GPU for good: it asks the MCU to halt (by the interface's version: a request bit before 4.1, a state from it) and waits up to 300 ms for it, then disables it (`MCU_CONTROL` 0, `MCU_STATUS` 0 waited for up to 100 ms) and soft resets the GPU, whether or not the MCU halted, so no firmware runs and no address space is live.
+A reset of the machine needn't reset the GPU, as the Orange Pi 6 Plus's may not, and firmware left running would go on in memory the next system takes for its own.
+`mali: stopped: ...` says how it went, or a warning, `mali: not stopped: ...`; a boot of the firmware that failed after the MCU was started is stopped the same way at once, and `status` says so.
+`halt` written to `ctl` does it on request, once no client has a context, and `halted` reads `running`, `halted: ...` or `not halted: ...`; nothing starts the firmware again until the driver itself is started again.
 
 # THE PRIORITIES
 
@@ -158,7 +162,7 @@ So a realtime group's work runs ahead of the others' and they get what its small
 A job already running on the GPU's cores finishes the work it has begun before the firmware hands them over; how long that takes is the firmware's and is not bounded here.
 
 Low and medium are any context's.
-High and realtime are for a context that has shown the right, with `grantPriorities`: a handle to a system resource of the GPU priority range, which the launcher makes for the one program whose bootfs manifest says `gpupriority` (manifest(6)), the compositor's; an app on the volume can't, and neither can the audio service, which has the profile range and no more.
+High and realtime are for a context that has shown a right to them, with `grantPriorities`; the system has no such right to give, so every context has low and medium and `grantPriorities` answers `notPermitted`.
 mali asks the kernel what the handle is and accepts a system resource of that range of size 1 or more, and no other (the system resource's ranged root and the other ranges are refused); it keeps nothing of the handle.
 The grant is the context's alone and ends with it.
 A group asked for above what its context may have is refused with `notPermitted`, and so is a handle that isn't the right, which changes nothing.
@@ -176,7 +180,7 @@ The tree is served in devmgr(8)'s, at `drivers/mali-acpi-_SB_.GPU_`.
   Then a line or more for each step done, in the order above, of these kinds:
   `Q-channel clock gating on, RCSU control <hex> harvest <hex>`;
   the GPU's name and GPU_ID and its fields (`Mali-G720-Immortalis, GPU_ID 0xc8700008: architecture 12.8.7, r0p0 status 8`), its cores (`shader cores 10 (0x00550555), tiler 0x00000001, L2 0x00000001`), the feature registers, and `probed`;
-  `harvest: ...`, `soft reset: ...`, `coherency: ...`, `system cache: ...`, `L2 powered: ...`, `MCU VM: ...`, `firmware loaded: ...`, `address space 0: ...` and `MCU booted: ...`, each with the values it wrote or waited for;
+  `harvest: ...`, `MCU disabled`, `soft reset: ...`, `coherency: ...`, `system cache: ...`, `L2 powered: ...`, `MCU VM: ...`, `firmware loaded: ...`, `address space 0: ...` and `MCU booted: ...`, each with the values it wrote or waited for;
   the firmware's interface: `firmware interface <major>.<minor>.<patch>, GLB_FEATURES <hex>`, then its slots: `<n> CSG slots (...), <m> CS slots each (CS_FEATURES <hex>: <r> work registers, <s> scoreboards, <kinds>)`;
   `GPU_TIMESTAMP counts at <hz> Hz`, `global interface configured: ...` and `ping answered, GLB_ACK <hex>`.
   On success the last lines are `budget name=gpu.mali.boot_ms value=<ms> unit=ms`, the time from the host's start to the firmware's answer to the ping, and `firmware booted`.
@@ -196,8 +200,9 @@ scmi(3), sky1-reset(3), devmgr(8), driver(6), firmware(6), intro(3), gpu-csf-con
 
 # BUGS
 
+The compositor's work on the GPU has no priority over other programs' (THE PRIORITIES).
 The power-up is the Sky1's alone.
-`power DEVICE off` and `on` in devmgr's `ctl` (devmgr(8)) cut the GPU and bring it back, each time with a new host that probes it, resets it and boots the firmware again; the halt before the cut is bounded at 300 ms and the host does not wait for the scheduler's lock, so a request in flight while it halts can be lost.
+A reset nobody ordered, a panic's, the watchdog's or the one after devmgr's end (devmgr(8)), halts nothing: the firmware may run on, since the reset needn't reach the GPU on the Orange Pi 6 Plus, in memory the next system takes for its own. Turn the power off once after one.
 The GPU block's power-change events are not served: power is polled.
 The firmware's power-off of the shader cores fails now and then, at the hysteresis the generic order uses (10 ms): in about one pass in twenty of a run that starts GPU clients and ends them one after another, the MCU's status went to 3 (fatal, `GLB_HALT_STATUS` 0, no fault anywhere) about 10 ms after the last job ended, or the GPU stopped with the MCU still enabled, an address-space command never finishing and the soft reset failing too; either way every request after went unanswered and the reset's cause was the first of them.
 The same run with the timer out of reach had no failure in 219 passes, so the timer is 30 minutes (the cores stay powered while the GPU is: a little idle power) and a power-off is still possible after a long idle.
@@ -212,10 +217,10 @@ A tiler heap's chunks and pool are mapped like every GPU buffer, write-combining
 The grant policy is the one the heap's limits make: a render that needs more memory than its heap's most chunks, or more passes in flight than its target, is left to its own incremental rendering, and a stream that has none ends with its job.
 A chunk is made when the request is served, so a request waits for the memory to be pinned.
 Every section and every buffer is mapped write-combining and uncached for the GPU, the MCU's code included, which is slower than the cached mapping the image asks for.
-A section, a ring, a control area and a suspend buffer are each one contiguous allocation, so a very large one can fail for want of contiguous memory (`FAILED at firmware load`, or `createGroup` failing with `noMemory`); a client's buffer is pinned a page to an address and has no such limit.
+A section, a ring, a control area and a suspend buffer are each one contiguous allocation, so a very large one can fail for want of contiguous memory (`FAILED at firmware load`, or `createGroup` failing with `noMemory`); a client's buffer is attached a page to an address and has no such limit.
 Both suspend buffers are made for every group, though protected mode isn't used.
-A buffer pinned for the GPU stays pinned until the last bind of it and its handle are gone.
+A buffer stays attached to the GPU until the last bind of it and its handle are gone.
 No thread is woken when a client raises a counter, so a submission that waits on one the CPU raises may start up to 50 ms late.
 The memory a context pins is the driver's own, charged to no account of the client's, and a client that connects again gets another 16 contexts, up to the device's 256, which one client can use up.
 The firmware's timers are in GPU_TIMESTAMP ticks, whose rate is measured, not read from the system timer (the CPU's counter register, CNTFRQ_EL0, gives the same rate to a client).
-The GPU's own DMA, through the stub's BTI, reaches all of memory: nothing confines it beyond its own page tables.
+The GPU's own DMA reaches all of memory: nothing confines it beyond its own page tables.

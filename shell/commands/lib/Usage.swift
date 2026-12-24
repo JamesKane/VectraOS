@@ -20,4 +20,6 @@ enum Usage {
   static let sleep = ["usage: sleep time"]
   static let plumb = ["usage: plumb [-d port] [-t type] [-a attributes] [-w directory] data ..."]
   static let dd = ["usage: dd [-option value] ..."]
+  static let cksum = ["usage: cksum file ..."]
+  static let date = ["usage: date [-n]"]
 }

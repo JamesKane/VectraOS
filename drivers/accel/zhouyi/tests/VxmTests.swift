@@ -86,6 +86,25 @@ func vxmRefusal(_ bytes: [UInt8]) -> String? {
   #expect(copied && Array(weights[0..<64]) == Array(spec.weight[0..<64]) && Array(weights[64..<164]) == Array(spec.weight[64..<164]))
 }
 
+/// The ASIDs' base moved with everything placed: every offset is the same, and
+/// only what the unit takes as an address of its own moves.
+@Test func placedFromAnotherBaseEveryOffsetIsTheSame() throws {
+  let (g, file, _) = try vxm(GraphSpec())
+  let layout = try ZhouyiLayout.make(g, tecs: 4, cores: 3), base = ZhouyiLoader.ramBase
+  let low = try placed(g, file: file)
+  let high = try file.withUnsafeBytes {
+    try ZhouyiLoader.place(g, file: unsafe ZhouyiBytes(base: $0.baseAddress, count: $0.count), layout: layout, work: base + 0x0100_0000,
+                           weights: base + 0x0200_0000, asidBase: base)
+  }
+  #expect(high.text == low.text && high.rodata == low.rodata && high.descriptor == low.descriptor)
+  #expect(high.head == low.head + base && high.lastTaskPointer == low.lastTaskPointer && high.holdAddress == low.holdAddress + base)
+  #expect(high.tcbs != low.tcbs)
+  let at = ZhouyiLoader.patches(g, layout: layout, placed: high, tensor: g.outputs[0], address: base + 0x0123_4000, asidBase: base)
+  #expect(at == ZhouyiLoader.patches(g, layout: layout, placed: low, tensor: g.outputs[0], address: 0x0123_4000))
+  #expect(ZhouyiLoader.holds(base + 0x1000, 0x1000) && !ZhouyiLoader.holds(base, 0x1000) && !ZhouyiLoader.holds(0x1000, 0x1000))
+  #expect(ZhouyiLoader.holds(base + 0x7FFF_F000, 0x1000) && !ZhouyiLoader.holds(base + 0x7FFF_F000, 0x2000))
+}
+
 @Test func aModelForAnotherPayloadOrBackendOrTargetIsRefusedWithTheReason() throws {
   var bytes = try vxm(GraphSpec()).vxm
   // The payload kind, at body offset 4.

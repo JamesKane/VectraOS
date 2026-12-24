@@ -1,0 +1,5 @@
+# The tree sys-suite reads from another process (user/test/swift/SysTest.swift).
+service sys-serve
+program systest
+arg serve
+export

@@ -1,0 +1,67 @@
+page ath-mem 2
+summary Athanor memory: create, resize and supply
+names ath-mem mem_create mem
+src kernel/kernel/include/athanor/abi.h
+keys athanor memory create resize paged pager supply exec eager contiguous physical alignment dma pool
+lang c
+
+# SYNOPSIS
+
+```c
+mem_create(pages, flags, max, pager, stream, align_log2)
+  -> handle
+mem(op, a1 ... a5)
+```
+
+# DESCRIPTION
+
+`mem_create` makes a Memory of `pages` pages.
+Flag bit 0 makes it eager (its pages are present at once), bit 1 lets it be mapped executable (needs the MINT_EXEC authority), bit 2 makes it resizable up to `max` pages (the handle gains RESIZE), and bit 3 makes it paged, its pages filled by the server `pager`, an Endpoint or a Badge handle with CALL (the handle gains MANAGE).
+Resizable and paged memories start empty and are not eager or executable.
+Flag bit 4 makes it contiguous: its pages are one physically contiguous run, zeroed and present at once (it is eager whether or not bit 0 says so), the first at a multiple of 2^`align_log2` bytes, where 0 and 12 are a page, 1 to 11 and 64 up `ATH_INVALID`.
+Flag bit 5 makes it uncached, contiguous or not: no mapping of it is cached, in any domain, for a device whose DMA does not see the CPUs' caches; its pages are zeroed and present at once.
+On amd64, where every device sees the caches, its mappings are cached as others are.
+The kernel does not touch such a memory: a call given a buffer in it answers `ATH_INVALID`, and so does a SUPPLY from it.
+A contiguous or uncached memory is not executable, resizable or paged (`ATH_INVALID`), and `stream` must be a Stream handle with MANAGE (ath-lease(2)): it is for a device's driver.
+Its pages come from a pool the kernel sets aside at boot: a 32nd of the machine's free memory, rounded down to a power of two, at most 128 MiB, and none on a machine with less than 64 MiB free.
+Where no free run of that size starts at a multiple of it, the pool is the next power of two that fits; the kernel's line `contiguous pool` at boot says its size.
+`ATH_NO_MEMORY` says the pool has no free run of that length and alignment, though other memory may be free; the pages go back to it when the last handle, mapping or attachment lets the memory go.
+`max` and `pager` are read only with bits 2 and 3, `stream` and `align_log2` only with bit 4.
+Pages past the size, or mapped beyond it, fault as a bus error.
+The handle has read and write mapping rights; execute is only minted with MINT_EXEC.
+
+`mem` takes an operation.
+Operation 0, RESIZE(memory, pages), changes the size and returns the old one; it needs RESIZE, and a shrink takes the pages away from every mapping first.
+A shrink is refused with `ATH_BUSY` while a stream has pages of the memory attached (ath-lease(2), ATTACH), whichever pages they are, and while a SUPPLY copies from it.
+Resizes of one memory run one at a time: a second one while the first runs is refused with `ATH_BUSY` and changes nothing, so ask again.
+A shrink that ran out of memory (`ATH_NO_MEMORY`) has already set the new size; called again with that size, RESIZE finishes it.
+Operation 1, SUPPLY(paged memory, first page, source memory, source page, count), copies up to 512 pages of the source into the holes of a paged memory and returns how many it filled; it needs MANAGE on the first and MAP_READ on the source.
+A hole in the source supplies zeros, and pages already present are left alone.
+`ATH_INVALID` with a count says the paged memory was shrunk meanwhile: the count is what was filled before the new end.
+Operations 2 and 3 are reserved.
+
+## When memory runs out
+
+A memory that isn't eager takes its frames as its pages are first touched, and the kernel sets nothing aside for it: `mem_create` promises more than the machine may have.
+With no free frame, a call that needs one is refused with `ATH_NO_MEMORY` and changes nothing but what its page says, and the program goes on.
+A touch of a page that has no frame yet can't be refused: it is a fault of a kind of its own, `ATH_FAULT_NO_MEMORY` (ath-domain(2)), so a program with no fault endpoint of its own ends, and the launcher records it as `out-of-memory` (crash(6)).
+Whoever touches next is the one that ends, not whoever took the memory.
+What a domain held is free again once it has ended.
+The kernel says so on the console, `athanor: out of memory: no frame of <n> is free for domain <d>`, when a call or a touch first comes to nothing for want of a frame, and not again until ten seconds have gone by without another.
+
+# SEE ALSO
+
+ath-vm(2), ath-cap(2), ath-lease(2)
+
+# DIAGNOSTICS
+
+Each call returns one of these statuses (`ATH_OK` when it worked):
+
+- `mem_create`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_REVOKED`, `ATH_LIMIT`
+- `mem`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_UNSUPPORTED`, `ATH_BUSY`, `ATH_REVOKED`, `ATH_LIMIT`
+
+# BUGS
+
+The kernel tells no program that memory is short and takes no page back, and no domain has a limit on what it may take.
+The pool's idle pages serve nothing else, and are counted among the free frames (ath-intro(2)).
+The RAM a device's stream reaches (ath-lease(2), REACH) is not set aside for it: other memory may have taken it all, and a contiguous memory asked for late is then `ATH_NO_MEMORY`.

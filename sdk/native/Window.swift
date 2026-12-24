@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // Windows, surfaces and frames (sdk(2)): a client of Radharc (RadharcIPC).
-// Each window is its own channel; its configures and frames arrive there
-// as events, its input on a ring of its own with a counter for its
-// doorbell, both bound to the loop's port. A CPU surface is one of two
-// images in VMOs Radharc reads, each with an acquire counter the SDK
-// raises at present and a release counter Radharc raises once a later
-// present stops reading it. Frames: Radharc answers each latched present
+// Each window is its own session; its configures and frames arrive there
+// as events, its input on a ring of its own with a Signal for its
+// doorbell, both watched by the loop's Wait_Set. A CPU surface is one of
+// two images in Memory Radharc reads, each with a fence: an acquire
+// counter the SDK raises at present and a release counter Radharc raises
+// once a later present stops reading it. Frames: Radharc answers each latched present
 // with a `frame` (when it was shown, the next vblank); a frame asked for
 // with no present in flight is the loop's own, at the next vblank it
 // estimates from the last (at once, before the first).
@@ -51,11 +51,8 @@ extension WindowError: CustomStringConvertible {
   }
 }
 
-/// Raises a counter to `value` (counters only add, D25).
-func raise(_ counter: borrowing Handle, to value: Int64) {
-  let now = (try? Counter.read(counter)) ?? value
-  if value > now { try? Counter.add(counter, value - now) }
-}
+/// A Status as the SDK's errors carry it.
+func code(_ s: Status) -> Int32 { Int32(bitPattern: s.rawValue) }
 
 /// A buffer: an image Radharc knows by `image`.
 @safe final class NativeBuffer {
@@ -67,13 +64,9 @@ func raise(_ counter: borrowing Handle, to value: Int64) {
   let address: UnsafeMutableRawPointer?
   /// How Radharc reads the pixels' top byte, if not as opaque (`tagImage`).
   var alpha: RadharcIPC.PixelAlpha = .opaque
-  /// The counter Radharc reads to see the image drawn: the SDK's own, which it raises to the present's number; or, where the
-  /// program gave one (`addImage`'s `acquire`, a GPU's timeline), that, which the GPU raises and the SDK never touches.
-  let acquire: Handle
-  let timelineAcquire: Bool
-  /// The value `acquire` reaches once the last present's image is drawn: what that present (and its replay) names.
-  var acquireValue: Int64 = 0
-  let release: Handle
+  /// Word 0 the acquire counter, which the SDK raises to the present's number once the image is drawn; word 1 the release
+  /// counter, which Radharc raises once it reads the image no more.
+  let fence: Counter
   let width: Int
   let height: Int
   let stride: Int
@@ -82,48 +75,60 @@ func raise(_ counter: borrowing Handle, to value: Int64) {
   var number: Int64 = 0
   var presented: UInt32 = 0
 
-  init(image: UInt32, vmo: consuming Handle, mapping: consuming Mapping?, acquire: consuming Handle,
-       release: consuming Handle, width: Int, height: Int, stride: Int, timelineAcquire: Bool = false)
+  init(image: UInt32, vmo: consuming Handle, mapping: consuming Mapping?, fence: consuming Counter, width: Int, height: Int,
+       stride: Int)
   {
     self.image = image
     self.vmo = vmo
     unsafe self.address = mapping?.address
     self.mapping = mapping
-    self.acquire = acquire
-    self.timelineAcquire = timelineAcquire
-    self.release = release
+    self.fence = fence
     self.width = width
     self.height = height
     self.stride = stride
   }
 
   /// Radharc reads it no more.
-  var free: Bool { number == 0 || ((try? Counter.read(release)) ?? 0) >= number }
+  var free: Bool { number == 0 || fence.read(1) >= number }
+
+  /// Raises word `index` of the fence to `value` (counters only add, D25).
+  func raise(_ index: Int, to value: Int64) {
+    let now = fence.read(index)
+    if value > now { try? fence.add(value - now, index: index) }
+  }
 
   /// Gives it to a window of Radharc's under its id.
   func add(to client: inout RadharcIPC.WindowClient) -> Bool {
-    guard let v = try? vmo.duplicate(), let a = try? acquire.duplicate(), let r = try? release.duplicate() else {
-      return false
-    }
-    guard (try? client.addImage(id: image, vmo: v, width: UInt32(width), height: UInt32(height),
-                                stride: UInt32(stride / 4), acquire: a, release: r)) != nil
+    guard let v = try? vmo.duplicate(windowImageRights(vmo)), let theirs = try? fence.duplicate() else { return false }
+    var memory: Handle?, signal: Handle?
+    theirs.take(memory: &memory, signal: &signal)
+    guard let m = memory.take(), let s = signal.take(),
+      (try? client.addImage(id: image, vmo: v, width: UInt32(width), height: UInt32(height), stride: UInt32(stride / 4),
+                            fence: m, signal: s)) != nil
     else { return false }
     if alpha != .opaque { try? client.tagImage(id: image, tag: RadharcIPC.PixelTag(alpha: alpha)) }
     return true
   }
 
   /// Nothing reads it (Radharc went, or never had it).
-  func markFree() { if number != 0 { raise(release, to: number) } }
+  func markFree() { if number != 0 { raise(1, to: number) } }
 }
 
-/// A window's input ring, mapped, and its doorbell.
+/// What Radharc is given of the memory of a window's image: to map it for reading, no more. Only for memory that no mapping caches, a GPU's,
+/// is it given the right to write too: Radharc's GPU samples that where it lies, and a device is attached to memory only by a handle that may write it.
+/// Public only for compose-test's check of it (the build has no package names); `addImage` applies it, and no program needs to.
+public func windowImageRights(_ memory: borrowing Handle) -> Rights {
+  (try? Memory.isUncached(memory)) ?? false ? Rights.mapRead | Rights.mapWrite | Rights.grant : Rights.mapRead | Rights.grant
+}
+
+/// A window's input ring, mapped (its Memory's handle closes with that), and its doorbell.
 final class NativeInput {
   let mapping: Mapping
   var ring: InputConsumer
   let doorbell: Handle
-  init?(vmo: borrowing Handle, doorbell: consuming Handle) {
-    guard let size = try? VMO.size(vmo), let mapping = try? VMO.map(vmo, length: size),
-      let ring = unsafe InputConsumer(attaching: mapping.address, size: size)
+  init?(memory: consuming Handle, doorbell: consuming Handle) {
+    guard let mapping = try? Mapping(shared: memory, length: UInt64(WindowInput.memoryBytes)),
+      let ring = unsafe InputConsumer(attaching: mapping.address, size: WindowInput.size)
     else { return nil }
     self.mapping = mapping
     self.ring = ring
@@ -141,9 +146,13 @@ final class NativeWindow {
   var input: NativeInput
   /// Open in the current compositor (false while it's gone).
   var connected = true
+  /// Its session has ended (Radharc closed it, or went), and the loop hasn't acted on it yet.
+  var ended = false
   var config: Configure
-  /// The scale Radharc last told of (`scaling`), which the next configure of its sequence takes (D203).
-  var scaling: RadharcIPC.Scaling?
+  /// The configure in force and the scale Radharc last told of (D203): `config` is what they come to.
+  var units: WindowUnits
+  /// The program has been given a configure (it is among the loop's events): one that changes is given again.
+  var told = false
   var buffers: [NativeBuffer] = []
   /// Images the program drew elsewhere and gave (`Loop.addImage`), by their image number.
   var external: [NativeBuffer] = []
@@ -174,8 +183,7 @@ final class NativeWindow {
   /// A popup of another window: not reopened with a restarted compositor
   /// (its owner's is new); its program opens another.
   var isPopup = false
-  /// A view's token, until the program takes it (raw; 0: none).
-  var viewToken: UInt32 = 0
+
   /// The target of the last frame event, and of the present drawn for it
   /// (its number): the frame error is when that present reached the glass
   /// against it.
@@ -188,29 +196,34 @@ final class NativeWindow {
   var heldButtons: [UInt16] = []
 
   init(id: WindowID, slot: Int, title: String, client: consuming RadharcIPC.WindowClient, input: NativeInput,
-       config: Configure)
+       units: WindowUnits)
   {
     self.id = id
     self.slot = slot
     self.title = title
     self.client = client
     self.input = input
-    self.config = config
+    self.units = units
+    config = configure(units)
   }
 
-  /// Binds its channel and its doorbell to the loop's port, and says on
-  /// the ring that it sleeps, so that Radharc rings (taking what came
+  /// Has the loop's Wait_Set watch its session and its doorbell, and says
+  /// on the ring that it sleeps, so that Radharc rings (taking what came
   /// before).
-  func bind(loop: inout Loop) {
-    try? client.connection.channel.bind(port: loop.port, key: Loop.channelKeys + UInt64(slot),
-                                        signals: Signals.readable | Signals.peerClosed, persistent: true)
-    try? Port.bind(loop.port, Binding.changes(input.doorbell.raw, key: Loop.inputKeys + UInt64(slot)))
+  func bind(loop: inout Loop) throws(Status) {
+    try client.connection.attach()
+    try WaitSet.watch(loop.set, client.connection.signal, mask: IPCSession.readable | IPCSession.ended,
+                      cookie: Loop.channelKeys + UInt64(slot))
+    do throws(Status) { try WaitSet.watch(loop.set, input.doorbell, mask: 1, cookie: Loop.inputKeys + UInt64(slot)) } catch {
+      unbind(loop.set)
+      throw error
+    }
     drainInput(loop: &loop)
   }
 
-  func unbind(_ port: borrowing Handle) {
-    try? Port.cancel(port, source: client.connection.channel, key: Loop.channelKeys + UInt64(slot))
-    try? Port.cancel(port, source: input.doorbell, key: Loop.inputKeys + UInt64(slot))
+  func unbind(_ set: borrowing Handle) {
+    try? WaitSet.watch(set, client.connection.signal, mask: 0, cookie: Loop.channelKeys + UInt64(slot))
+    try? WaitSet.watch(set, input.doorbell, mask: 0, cookie: Loop.inputKeys + UInt64(slot))
   }
 
   /// Everything on the ring, until it is empty with the sleep said.
@@ -273,15 +286,16 @@ final class NativeWindow {
 final class CompositorLink {
   var client: RadharcIPC.CompositorClient
   init(_ client: consuming RadharcIPC.CompositorClient) { self.client = client }
-  var closed: Bool { (try? client.connection.channel.wait(for: Signals.peerClosed, deadline: 0)) != nil }
+  /// Whether the compositor is gone: it answers no call.
+  var closed: Bool { (try? client.screen()) == nil }
 }
 
 /// What the SDK makes of a configure: logical points and the scale where Radharc told them (D203: the `scaling`
-/// before it, for its sequence), else the buffer's pixels at 1×, as a Radharc before 14 configures.
-func configure(_ c: RadharcIPC.Configure, _ s: RadharcIPC.Scaling? = nil) -> Configure {
-  let u = c.units(s)
+/// for its sequence), else the buffer's pixels at 1×, as a Radharc before 14 configures.
+func configure(_ w: WindowUnits) -> Configure {
+  let u = w.units
   return Configure(width: Int32(u.width), height: Int32(u.height), pixelWidth: Int32(u.pixelWidth),
-                   pixelHeight: Int32(u.pixelHeight), scale: UInt32(u.scale), configSeq: c.seq, focused: c.focused)
+                   pixelHeight: Int32(u.pixelHeight), scale: UInt32(u.scale), configSeq: w.configure.seq, focused: w.configure.focused)
 }
 
 extension NativeWindow {
@@ -315,27 +329,36 @@ final class WindowSystem {
     return w
   }
 
-  /// A window opened in Radharc, in a free slot, bound to the loop.
-  func adopt(_ opened: consuming RadharcIPC.Opened, title: String, popup: Bool, loop: inout Loop) throws(WindowError)
-    -> WindowID
+  /// A window opened in Radharc, in a free slot, bound to the loop. `owned`: a popup's size in points and its owner's scale,
+  /// which is its own.
+  func adopt(_ opened: consuming RadharcIPC.Opened, title: String, popup: Bool, owned: (width: UInt32, height: UInt32, scale: UInt32)? = nil,
+             loop: inout Loop) throws(WindowError) -> WindowID
   {
-    guard let doorbell = try? opened.doorbell.duplicate(), let input = NativeInput(vmo: opened.input, doorbell: doorbell)
-    else { throw .system(Status.noMemory.rawValue) }
-    let first = opened.first
-    let client = RadharcIPC.WindowClient(channel: opened.takeWindow())
+    var window: Handle?, memory: Handle?, bell: Handle?
+    let first = opened.take(window: &window, input: &memory, doorbell: &bell)
+    guard let channel = window.take(), let ring = memory.take(), let doorbell = bell.take(),
+      let input = NativeInput(memory: ring, doorbell: doorbell)
+    else { throw .system(code(.noMemory)) }
+    let client = RadharcIPC.WindowClient(channel: channel)
     let slot = slots.firstIndex { $0 == nil } ?? slots.count
     if slot == slots.count { slots.append(nil) }
     generation &+= 1
     let id = WindowID(index: UInt32(slot + 1), generation: generation)
-    let w = NativeWindow(id: id, slot: slot, title: title, client: client, input: input, config: configure(first))
+    let w = NativeWindow(id: id, slot: slot, title: title, client: client, input: input,
+                         units: WindowUnits(first, scale: owned?.scale, width: owned?.width ?? 0, height: owned?.height ?? 0))
     w.isPopup = popup
     slots[slot] = w
-    // Draw at the output's scale (D203): the scaling of this first configure comes back before the call does. A
-    // Radharc before 14 refuses it, and the window is configured in pixels as it was.
+    // Draw at the output's scale (D203): the scaling of this first configure is an event, which may come after the call does;
+    // then the program is given the configure again. A Radharc before 14 refuses it, and the window is configured in pixels as it was.
     try? w.client.acceptScaling()
     drainEvents(w, loop: &loop)
     loop.append(.configure(w.config), window: id)
-    w.bind(loop: &loop)
+    w.told = true
+    do throws(Status) { try w.bind(loop: &loop) } catch {
+      // Past what the loop can wait for: said, not a window that hears nothing.
+      slots[slot] = nil
+      throw .system(code(error))
+    }
     return id
   }
 
@@ -384,25 +407,32 @@ final class WindowSystem {
     return Deadline(ns: UInt64(v + n * p))
   }
 
-  /// The window's channel is readable or closed.
+  /// The window's session has events, or has ended.
   func channelReady(slot: Int, loop: inout Loop) {
     guard slot < slots.count, let w = slots[slot], w.connected else { return }
     drainEvents(w, loop: &loop)
-    guard (try? w.client.connection.channel.wait(for: Signals.peerClosed, deadline: 0)) != nil else { return }
-    // The compositor went with it: carry on, and open it again later.
-    if link?.closed ?? true {
-      lose(loop: &loop)
-      return
+    takeEnded(loop: &loop)
+  }
+
+  /// The windows whose sessions have ended.
+  func takeEnded(loop: inout Loop) {
+    for case let w? in slots where w.connected && w.ended {
+      // The compositor went with it: carry on, and open it again later.
+      if link?.closed ?? true {
+        lose(loop: &loop)
+        return
+      }
+      // Radharc closed it (its owner's, for a popup).
+      w.unbind(loop.set)
+      w.connected = false
+      loop.append(.close, window: w.id)
     }
-    // Radharc closed it (its owner's, for a popup).
-    w.unbind(loop.port)
-    w.connected = false
-    loop.append(.close, window: w.id)
   }
 
   /// Its doorbell rang.
   func inputReady(slot: Int, loop: inout Loop) {
     guard slot < slots.count, let w = slots[slot], w.connected else { return }
+    _ = try? Signal.wait(w.input.doorbell, mask: 1, deadline: 1)
     w.input.ring.endSleep()
     w.drainInput(loop: &loop)
   }
@@ -417,7 +447,7 @@ final class WindowSystem {
     retryAt = Deadline(ns: Deadline.now.ns + Self.retry)
     for case let w? in slots where w.connected {
       w.connected = false
-      w.unbind(loop.port)
+      w.unbind(loop.set)
       for b in w.buffers + w.external where b !== w.shown { b.markFree() }
       w.inFlight = false
       // (While the compositor's away the loop paces frames by the vblank
@@ -452,10 +482,12 @@ final class WindowSystem {
     } catch {
       return false
     }
-    guard let doorbell = try? opened.doorbell.duplicate(), let input = NativeInput(vmo: opened.input, doorbell: doorbell)
+    var window: Handle?, memory: Handle?, bell: Handle?
+    let first = opened.take(window: &window, input: &memory, doorbell: &bell)
+    guard let channel = window.take(), let ring = memory.take(), let doorbell = bell.take(),
+      let input = NativeInput(memory: ring, doorbell: doorbell)
     else { return false }
-    let first = opened.first
-    var client = RadharcIPC.WindowClient(channel: opened.takeWindow())
+    var client = RadharcIPC.WindowClient(channel: channel)
     for b in w.buffers + w.external {
       guard b.add(to: &client) else { return false }
     }
@@ -470,44 +502,56 @@ final class WindowSystem {
     w.client = client
     w.input = input
     w.connected = true
+    w.ended = false
     // Its last present again, for the new configure: shown at its own size.
     w.inFlight = false
     if let b = w.shown {
       let all = RadharcIPC.Area(x: 0, y: 0, width: Int32(b.width), height: Int32(b.height))
       if (try? w.client.present(seq: first.seq, width: UInt32(b.width), height: UInt32(b.height),
                                 layers: [RadharcIPC.Layer(image: b.image, color: 0, area: all)], damage: [],
-                                acquire: b.acquireValue, number: b.number)) != nil
+                                acquire: b.number, number: b.number)) != nil
       {
         w.inFlight = b.number == w.number
       }
     }
     if !w.inFlight && w.frameRequested { w.frameDue = Deadline.now } else if w.inFlight { w.frameDue = nil }
-    w.config = configure(first)
-    w.scaling = nil
+    w.units = WindowUnits(first)
+    w.config = configure(w.units)
+    w.told = false
     try? w.client.acceptScaling()
     drainEvents(w, loop: &loop)
     loop.append(.configure(w.config), window: w.id)
-    w.bind(loop: &loop)
+    w.told = true
+    guard (try? w.bind(loop: &loop)) != nil else {
+      w.connected = false
+      return false
+    }
     return true
   }
 
   /// The window's configures and frames, including those its own calls
-  /// queued in the connection (where the channel's readable signal no
-  /// longer shows them).
+  /// brought (whose signal is then taken). Notes whether the session has
+  /// ended.
   func drainEvents(_ w: NativeWindow, loop: inout Loop) {
-    while let e = try? w.client.nextEvent(deadline: 0) {
+    while true {
+      let e: RadharcIPC.WindowEvent
+      do throws(IPCError<Never>) { e = try w.client.nextEvent(deadline: 0) } catch {
+        // (An event that can't be read is dropped.)
+        guard case .transport(let s) = error else { continue }
+        if s != .timedOut { w.ended = true }
+        return
+      }
       if let n = w.reader.read() { try? w.client.heard(events: n) }
       switch e {
       case .scaling(let s):
-        // Before its configure; or, answering `acceptScaling`, the one in force: it is changed in place, for the
-        // configure not yet given to the program.
-        w.scaling = s
-        if s.seq == w.config.configSeq {
-          w.config = configure(RadharcIPC.Configure(seq: s.seq, width: UInt32(w.config.pixelWidth),
-                                                    height: UInt32(w.config.pixelHeight), focused: w.config.focused), s)
+        // Before its configure; or, answering `acceptScaling`, the one in force, which the program may have been given already.
+        if w.units.take(s) {
+          w.config = configure(w.units)
+          if w.told { loop.append(.configure(w.config), window: w.id) }
         }
       case .configure(let c):
-        w.config = configure(c, w.scaling)
+        w.units.take(c)
+        w.config = configure(w.units)
         loop.append(.configure(w.config), window: w.id)
       case .closeRequested:
         // Its close box: the program decides.
@@ -554,18 +598,17 @@ final class WindowSystem {
     for _ in 0..<2 {
       do throws(Status) {
         let bytes = width * height * 4
-        let vmo = try VMO.create(size: bytes)
-        let mapping = try VMO.map(vmo, length: (bytes + 4095) & ~4095)
+        let vmo = try Memory.create(pages: UInt64((bytes + 4095) / 4096))
+        let mapping = try Mapping(vmo, length: UInt64(bytes))
         // Each page written once now: their faults come here, at the
         // window's first frame, not in a later frame's latency (a key's).
         for page in stride(from: 0, to: bytes, by: 4096) {
           unsafe mapping.address.storeBytes(of: 0, toByteOffset: page, as: UInt8.self)
         }
-        let acquire = try Counter.create(), release = try Counter.create()
+        let fence = try Counter.create()
         let image = w.nextImage
         w.nextImage += 1
-        let b = NativeBuffer(image: image, vmo: vmo, mapping: mapping, acquire: acquire, release: release,
-                             width: width, height: height, stride: width * 4)
+        let b = NativeBuffer(image: image, vmo: vmo, mapping: mapping, fence: fence, width: width, height: height, stride: width * 4)
         guard b.add(to: &w.client) else { return false }
         w.buffers.append(b)
       } catch {
@@ -620,7 +663,8 @@ extension Loop {
       if case .remote(let e) = error { throw .unavailable("the compositor refused the popup (\(e.rawValue))") }
       throw .unavailable("the compositor failed")
     }
-    return try system.adopt(opened, title: title, popup: true, loop: &self)
+    return try system.adopt(opened, title: title, popup: true,
+                            owned: (UInt32(max(width, 0)), UInt32(max(height, 0)), o.config.scale), loop: &self)
   }
 
   /// Opens a view `width` by `height` points: a window shown only where
@@ -631,34 +675,25 @@ extension Loop {
   public mutating func openView(_ title: String, width: Int32, height: Int32) throws(WindowError) -> WindowID {
     let system = try windowSystem()
     guard let link = system.link, !system.lost else { throw .unavailable("the compositor is restarting") }
-    let v: RadharcIPC.OpenedView
+    let v: RadharcIPC.Opened
     do { v = try link.client.openView(title: title, width: UInt32(width), height: UInt32(height)) } catch {
       if case .remote(let e) = error { throw .unavailable("the compositor refused the view (\(e.rawValue))") }
       throw .unavailable("the compositor failed")
     }
-    let first = v.first
-    guard let input = try? v.input.duplicate(), let doorbell = try? v.doorbell.duplicate() else {
-      throw .system(Status.noMemory.rawValue)
-    }
-    var token: Handle? = nil
-    let window = v.takeWindow(token: &token)
-    let id = try system.adopt(RadharcIPC.Opened(window: window, input: input, doorbell: doorbell, first: first),
-                              title: title, popup: true, loop: &self)
-    system.window(id)?.viewToken = token.take()?.release() ?? 0
-    return id
+    return try system.adopt(v, title: title, popup: true, loop: &self)
   }
 
-  /// View `id`'s token, for the window that will show it (once).
+  /// View `id`'s token, for the window that will show it; nil for a window
+  /// that isn't a view. It tells its holder nothing of the view's input.
   public mutating func viewToken(_ id: WindowID) -> Handle? {
-    guard let system = windows, let w = system.window(id), w.viewToken != 0 else { return nil }
-    defer { w.viewToken = 0 }
-    return Handle(raw: w.viewToken)
+    guard let system = windows, let w = system.window(id), w.connected else { return nil }
+    defer { system.drainEvents(w, loop: &self) }
+    return try? w.client.viewToken()
   }
 
   /// Shows the view whose token this is in window `host`'s content at
   /// (x, y), `width` by `height` points, as its embedding `id`; the view
-  /// is configured for the area. The token goes whole (it can't be
-  /// duplicated): `placeEmbedding` moves or sizes it after.
+  /// is configured for the area. `placeEmbedding` moves or sizes it after.
   public mutating func embed(_ host: WindowID, token: consuming Handle, id: UInt32, x: Int32, y: Int32, width: Int32,
                              height: Int32) throws(WindowError)
   {
@@ -736,7 +771,7 @@ extension Loop {
 
   public mutating func closeWindow(_ id: WindowID) {
     guard let system = windows, let w = system.window(id) else { return }
-    if w.connected { w.unbind(port) }
+    if w.connected { w.unbind(set) }
     system.slots[w.slot] = nil
   }
 
@@ -852,19 +887,12 @@ extension Loop {
 
   /// A present of `b` (one of the window's images), at the next vblank.
   mutating func presentBuffer(_ system: WindowSystem, _ w: NativeWindow, _ b: NativeBuffer, configSeq: UInt64,
-                              damage: (x: Int32, y: Int32, width: Int32, height: Int32)?, drawnAt: UInt64? = nil)
+                              damage: (x: Int32, y: Int32, width: Int32, height: Int32)?)
     throws(WindowError)
   {
     let number = w.number + 1
-    // The image is drawn: the SDK says so on its own counter, or the GPU will on its timeline at `drawnAt`.
-    let acquireValue: Int64
-    if b.timelineAcquire {
-      guard let drawnAt, drawnAt <= UInt64(Int64.max) else { throw .system(-1) }
-      acquireValue = Int64(drawnAt)
-    } else {
-      raise(b.acquire, to: number)
-      acquireValue = number
-    }
+    // The image is drawn: the SDK says so on its fence.
+    b.raise(0, to: number)
     // Counted once Radharc takes it: one it refuses (no credit, when two
     // frames were asked for before either was drawn) leaves the window as
     // it was, its last present's frame still to come.
@@ -875,9 +903,9 @@ extension Loop {
         try w.client.present(seq: configSeq, width: UInt32(b.width), height: UInt32(b.height),
                              layers: [RadharcIPC.Layer(image: b.image, color: 0, area: all)],
                              damage: damage.map { [RadharcIPC.Area(x: $0.x, y: $0.y, width: $0.width, height: $0.height)] } ?? [],
-                             acquire: acquireValue, number: number)
+                             acquire: number, number: number)
       } catch {
-        if case .remote(let e) = error { throw e == .noCredit ? .noCredit : .system(e.rawValue) }
+        if case .remote(let e) = error { throw e == .noCredit ? .noCredit : .system(Int32(truncatingIfNeeded: e.rawValue)) }
         lost = true
       }
     }
@@ -886,7 +914,6 @@ extension Loop {
     if let t = w.lastTarget { w.presentTarget = (w.number, t) }
     b.number = w.number
     b.presented = w.presents
-    b.acquireValue = acquireValue
     let previous = w.shown
     w.shown = b
     if w.connected && !lost {
@@ -916,31 +943,22 @@ extension Loop {
   /// Gives window `id` an image of `width` by `height` pixels (0x00RRGGBB words, sRGB), `stride` pixels a row, in `vmo`:
   /// pages the program (or its GPU) draws, which the SDK never reads or writes; it keeps a reference of its own to the
   /// VMO. Returns the image's number, for `presentImage`. The pages stay Radharc's to read until the image is `imageIsFree`.
-  /// `acquire`: a counter the GPU raises as its timeline (`GPUDevice.timelineHandle`), taken as the image's acquire counter,
-  /// so a present names the value the GPU's work on it signals (`presentImage`'s `drawnAt`) and nothing waits for it here;
-  /// nil, and the SDK keeps a counter of its own, raised as the image is presented.
+  /// `acquire`: a GPU's timeline as the image's acquire counter; there is no such counter yet, so one given is refused.
+  /// The SDK's own is raised as the image is presented.
   public mutating func addImage(_ id: WindowID, vmo: borrowing Handle, width: Int32, height: Int32, stride: Int32,
                                 alpha: ImageAlpha = .opaque, acquire: consuming Handle? = nil) throws(WindowError) -> UInt32
   {
     guard let system = windows, let w = system.window(id) else { throw .unknownWindow }
-    guard width > 0, height > 0, stride >= width, let mine = try? vmo.duplicate(), let release = try? Counter.create() else {
-      throw .system(-1)
-    }
-    let timeline: Bool
-    let counter: Handle
-    switch consume acquire {
-    case .some(let given):
-      timeline = true
-      counter = given
-    case .none:
-      guard let made = try? Counter.create() else { throw .system(-1) }
-      timeline = false
-      counter = made
-    }
+    let timeline = acquire != nil
+    _ = consume acquire
+    guard !timeline else { throw .system(code(.unsupported)) }
+    guard width > 0, height > 0, stride >= width, let mine = try? vmo.duplicate(windowImageRights(vmo)),
+      let fence = try? Counter.create()
+    else { throw .system(-1) }
     let image = w.nextImage
     w.nextImage += 1
-    let b = NativeBuffer(image: image, vmo: mine, mapping: nil, acquire: counter, release: release,
-                         width: Int(width), height: Int(height), stride: Int(stride) * 4, timelineAcquire: timeline)
+    let b = NativeBuffer(image: image, vmo: mine, mapping: nil, fence: fence, width: Int(width), height: Int(height),
+                         stride: Int(stride) * 4)
     b.alpha = switch alpha {
     case .opaque: .opaque
     case .premultiplied: .premultiplied
@@ -1011,9 +1029,8 @@ extension Loop {
     system.drainEvents(w, loop: &self)
   }
 
-  /// Shows image `image` (drawn for `configSeq`) at the next vblank at which it is drawn: now, for an image with the SDK's
-  /// own acquire counter (the GPU's work on it must be done); once its acquire counter reaches `drawnAt`, for one given the
-  /// GPU's timeline (`addImage`'s `acquire`), which must name it. Throws `noCredit` if the window's last present has not been
+  /// Shows image `image` (drawn for `configSeq`) at the next vblank: the work drawing it must be done. `drawnAt` names a
+  /// value of a GPU's timeline (`addImage`'s `acquire`), so it is refused. Throws `noCredit` if the window's last present has not been
   /// shown yet.
   public mutating func presentImage(_ id: WindowID, image: UInt32, configSeq: UInt64,
                                     damage: (x: Int32, y: Int32, width: Int32, height: Int32)? = nil, drawnAt: UInt64? = nil)
@@ -1022,7 +1039,8 @@ extension Loop {
     guard let system = windows, let w = system.window(id) else { throw .unknownWindow }
     guard configSeq == w.config.configSeq else { throw .staleConfig }
     guard let b = w.external.first(where: { $0.image == image }) else { throw .unknownWindow }
-    try presentBuffer(system, w, b, configSeq: configSeq, damage: damage, drawnAt: drawnAt)
+    guard drawnAt == nil else { throw .system(code(.unsupported)) }
+    try presentBuffer(system, w, b, configSeq: configSeq, damage: damage)
   }
 
   /// The window's current configuration (the last `configure` the loop gave).

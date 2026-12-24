@@ -86,10 +86,11 @@ extension CoreChecks {
     let one = Float(1).bitPattern
     var exact = 0
     var mismatches: [String] = []
+    func hexes(_ words: [UInt32]) -> String { words.map { String($0, radix: 16) }.joined(separator: " ") }
     func judgeChannels(_ name: String, _ k: Int, _ want: (Int) -> [UInt32]) {
       var bad = 0
       for i in 0..<count where channels(k, i) != want(i) {
-        if bad == 0 { mismatches.append("\(name) texel \(i): read \(channels(k, i).map { String($0, radix: 16) }), expected \(want(i).map { String($0, radix: 16) })") }
+        if bad == 0 { mismatches.append("\(name) texel \(i): read \(hexes(channels(k, i))), expected \(hexes(want(i)))") }
         bad += 1
       }
       exact += count - bad

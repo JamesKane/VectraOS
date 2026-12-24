@@ -13,6 +13,8 @@
 #
 #   tools/toolchain/build_stdlib.sh [ARCH]      # x86_64 (default)
 #
+# VECTRAOS_TOOLCHAIN_WORK names the sources where this branch's patches aren't the shared ones' (README.md).
+#
 # Writes build/stdlib-<arch>/ (the tree's own: it is configured for this
 # tree's sysroot, and worktrees share .cache/toolchain) and installs the runtime
 # into the sysroot's usr/lib/swift_static (modules, archives, swiftrt.o and
@@ -42,6 +44,16 @@ BUILD_LLVM="$CACHE/build-llvm"
 [[ -f "$SYSROOT/usr/lib/libc++.a" && -f "$SYSROOT/usr/include/module.modulemap" ]] ||
     die "no sysroot with libc++ at $SYSROOT: build the tree (cmake --build build/$NATIVE)"
 [[ -x "$HOST_SWIFT_BIN/swiftc" ]] && export PATH="$HOST_SWIFT_BIN:$PATH"
+
+# The sources are shared by worktrees whose patches may differ, and apply-patches.sh leaves a tree that has some of them alone: the newest patch of
+# this branch must be in them, or the runtime is another branch's.
+series=("$PATCHES"/swift/*.patch)
+newest="${series[${#series[@]} - 1]}"
+subject="$(awk '/^Subject: /{ s = substr($0, 10); on = 1; next } on && /^[ \t]/{ sub(/^[ \t]+/, " "); s = s $0; next } on { exit } END { sub(/^\[PATCH[^]]*\] /, "", s); print s }' "$newest")"
+[[ -n "$subject" ]] || die "no subject in $newest"
+subjects="$(git -C "$WORK/swift" log --format=%s vectraos-base..HEAD)" || die "no Swift sources with a vectraos-base at $WORK/swift: run fetch-upstream.sh"
+grep -Fxq -- "$subject" <<<"$subjects" ||
+    die "the Swift sources at $WORK/swift don't have this branch's newest patch, $(basename "$newest"): set VECTRAOS_TOOLCHAIN_WORK to sources that do, or, if no other branch builds from these, git am it there"
 
 target_cmake_args "$SYSROOT"
 mkdir -p "$BUILD"

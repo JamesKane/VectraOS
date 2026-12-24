@@ -2,7 +2,7 @@
 
 // bin/zhouyi's models (zhouyi(3), accel(3)): the backend of the accelerator class. A model container (a `.vxm`, vxm(5))
 // is read in place, its graph placed in pinned memory, chained and kept; a job patches the addresses of its tensors to
-// the client's buffers (pinned for the unit, contiguous, below 2 GiB with ASID 0 and ASID 1 at base 0), runs the
+// the client's buffers (pinned for the unit, contiguous, within 2 GiB of the RAM's start, the base of ASID 0 and ASID 1), runs the
 // chain on command pool 0 and waits for it, and the pool is destroyed.
 
 import CroiMMIO
@@ -68,12 +68,12 @@ final class ZhouyiBackend: AccelBackend, @unchecked Sendable {
     guard let engine, size > 0, size % 4096 == 0, let pinned = try? engine.memory.pin(vmo, size: size),
       pinned.addresses.count == size / 4096
     else { return nil }
-    // The unit reads a tensor as one range: its pages must follow each other, below 2 GiB.
-    var contiguous = pinned.addresses[0] != 0 && pinned.addresses[0] & 0xFFF == 0 && pinned.addresses[0] + UInt64(size) <= 1 << 31
+    // The unit reads a tensor as one range: its pages must follow each other, in the unit's reach.
+    var contiguous = ZhouyiLoader.holds(pinned.addresses[0], UInt64(size))
     for i in 1..<max(1, pinned.addresses.count) where pinned.addresses[i] != pinned.addresses[i - 1] + 4096 { contiguous = false }
     guard contiguous else {
       try? DMA.unpin(pmt: pinned.pmt)
-      log.add("pin: refused a buffer of \(size) bytes at \(zhouyiHex(pinned.addresses[0])): its pages are not one range below 2 GiB")
+      log.add("pin: refused a buffer of \(size) bytes at \(zhouyiHex(pinned.addresses[0])): its pages are not one range in the unit's reach")
       return nil
     }
     return PinnedBuffer(token: pinned.pmt, base: pinned.addresses[0])
@@ -139,13 +139,13 @@ final class ZhouyiLoadedModel: AccelModel, @unchecked Sendable {
       // The tensors go where the client's buffers are: the words that hold their addresses are written again.
       var patched = 0
       for (i, t) in graph.inputs.enumerated() {
-        for p in ZhouyiLoader.patches(graph, layout: layout, placed: placed, tensor: t, address: addresses[i]) {
+        for p in ZhouyiLoader.patches(graph, layout: layout, placed: placed, tensor: t, address: addresses[i], asidBase: ZhouyiLoader.ramBase) {
           unsafe (work.pointer + p.workOffset).storeBytes(of: p.value, as: UInt32.self)
           patched += 1
         }
       }
       for (i, t) in graph.outputs.enumerated() {
-        for p in ZhouyiLoader.patches(graph, layout: layout, placed: placed, tensor: t, address: outputAddresses[i]) {
+        for p in ZhouyiLoader.patches(graph, layout: layout, placed: placed, tensor: t, address: outputAddresses[i], asidBase: ZhouyiLoader.ramBase) {
           unsafe (work.pointer + p.workOffset).storeBytes(of: p.value, as: UInt32.self)
           patched += 1
         }
@@ -221,9 +221,9 @@ extension Engine {
         guard let (p, bus) = try? unsafe memory.allocate(bytes: bytes) else {
           throw AccelError(AccelCode.budget, "no memory for the \(what) (\(bytes) bytes)")
         }
-        if bus == 0 || bus & 0xFFF != 0 || bus + UInt64(bytes) > 1 << 31 {
+        if !ZhouyiLoader.holds(bus, UInt64(bytes)) {
           memory.release(bus: bus)
-          throw AccelError(AccelCode.unsupported, "the \(what) is at \(zhouyiHex(bus)), outside 0 to 2 GiB or not on a page")
+          throw AccelError(AccelCode.unsupported, "the \(what) is at \(zhouyiHex(bus)), outside the unit's reach or not on a page")
         }
         return unsafe Region(pointer: p, bus: bus, size: bytes)
       }
@@ -239,7 +239,7 @@ extension Engine {
       }
       let placed: ZhouyiPlaced
       do throws(ZhouyiGraphError) {
-        placed = try ZhouyiLoader.place(graph, file: file, layout: layout, work: work.bus, weights: weights.bus)
+        placed = try ZhouyiLoader.place(graph, file: file, layout: layout, work: work.bus, weights: weights.bus, asidBase: ZhouyiLoader.ramBase)
       } catch {
         undo()
         throw AccelError(AccelCode.unsupported, "placing: \(error)")

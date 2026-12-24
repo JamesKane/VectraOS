@@ -8,7 +8,7 @@
 /// copies nothing.
 public struct Decoder: ~Copyable, ~Escapable {
   let bytes: RawSpan
-  let handles: Span<UInt32>
+  let handles: Span<RawHandle>
   public let header: MessageHeader
   var nextHandle = 0
   var bodyStart = MessageHeader.size
@@ -20,7 +20,7 @@ public struct Decoder: ~Copyable, ~Escapable {
   public var handlesTaken: Int { nextHandle }
 
   @_lifetime(copy bytes, copy handles)
-  public init(bytes: RawSpan, handles: Span<UInt32>) throws(WireError) {
+  public init(bytes: RawSpan, handles: Span<RawHandle>) throws(WireError) {
     guard bytes.byteCount <= maxMessageBytes, bytes.byteCount % wireAlignment == 0 else {
       throw bytes.byteCount > maxMessageBytes ? .tooLarge : .truncated
     }
@@ -115,7 +115,7 @@ public struct Decoder: ~Copyable, ~Escapable {
   /// The handle whose presence marker is at `offset`: the next one in the
   /// side array, or `nil` when the marker says absent.
   @_lifetime(self: copy self)
-  public mutating func loadHandle(at offset: Int) throws(WireError) -> UInt32? {
+  public mutating func loadHandle(at offset: Int) throws(WireError) -> RawHandle? {
     switch try load(UInt32.self, at: offset) {
     case 0: return nil
     case UInt32.max:

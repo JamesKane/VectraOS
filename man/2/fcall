@@ -1,6 +1,6 @@
 page fcall 2
 summary read and write 9P2000 messages and stats
-names fcall Message Fcall FcallType Qid QidType OpenMode Dir DirMode Version NineP
+names fcall Fcall FcallType Qid QidType OpenMode Dir DirMode Version NineP
 src services/9gate/p9/Fcall.swift services/9gate/p9/Dir.swift services/9gate/p9/Version.swift
 keys 9p 9p2000 message stat qid version codec protocol
 lang swift

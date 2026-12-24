@@ -2,7 +2,7 @@ page kit 2
 summary Kit: an app's views written with result builders over UICore, bound to its model, in a window over the SDK
 names kit Kit KitPlatform KitSample View ViewBuilder Binding VStack HStack Stack Spacer Button TextField Drawing ScrollBar MenuBar ForEach ActionHandler Alert App Runner KitWindow kit-test
 src ui/kit/lib/Kit.swift ui/kit/platform/Run.swift ui/kit/sample/Sample.swift ui/kit/tests/native/Main.swift
-keys kit view result builder binding action async app window session theme fonts typeface sample
+keys kit view result builder binding action app window session theme fonts typeface sample
 lang swift
 
 # SYNOPSIS
@@ -11,7 +11,7 @@ lang swift
 import Kit          // UICore, which it re-exports
 import KitPlatform  // on the device: a Kit app in a window
 
-@MainActor protocol App: AnyObject {
+protocol App: AnyObject {
   var title: String { get }
   var actions: [ActionHandler] { get }
   @ViewBuilder var body: Group { get }
@@ -24,11 +24,9 @@ import KitPlatform  // on the device: a Kit app in a window
 }
 
 struct ActionHandler {
-  init(_ action: Action, run: @escaping @MainActor (Invocation) async -> Void)
+  init(_ action: Action, run: @escaping (Invocation) -> Void)
 }
 struct Binding<Value> {
-  init<Model: AnyObject>(_ model: Model,
-                         _ path: ReferenceWritableKeyPath<Model, Value>)
   init(get: @escaping () -> Value, set: @escaping (Value) -> Void)
 }
 struct Alert {
@@ -42,19 +40,19 @@ struct ClosingLoss {
 // Views: Text, VStack, HStack, Window, Spacer, Button, TextField, List,
 // Drawing, ScrollBar, MenuBar, Icon, ForEach; .id(_:)
 
-@MainActor final class Runner {
+final class Runner {
   init(app: any App, painter: Painter, width: Float, height: Float)
   func frame(_ input: FrameInput) -> Bool
   var wantsFrame: Bool { get }
   var running: [String] { get }
 }
 
-@MainActor final class Session {
+final class Session {
   init(fonts: Fonts? = nil, theme: Theme? = nil) throws
   func open(_ app: any App, width: Int32, height: Int32,
             at place: (x: Int32, y: Int32)? = nil,
             desktop: Bool = false, panel: Bool = false) throws -> KitWindow
-  func run() async
+  func run()
   var theme: Theme { get }
   var fonts: Fonts { get }
   func retheme(_ t: Theme)
@@ -88,7 +86,7 @@ struct ClosingLoss {
 Kit is a way of writing UICore's immediate mode (uicore(2)), not a second toolkit.
 An app is a class on the main actor: its `body` is evaluated again each frame, and its views build UICore's boxes, each keyed by its place among its siblings or by `.id`, so what lives underneath (scroll offsets, carets, focus) keeps across frames.
 A view reads the app's model as it is built, and a `Binding` writes back into it: a text field's text, a list's selection.
-An app declares its actions once, each with its handler, and controls, keys and menus invoke them; a handler runs on the main actor, as a task if it is async, and while one runs, more invocations of the same action wait for it.
+An app declares its actions once, each with its handler, and controls, keys and menus invoke them; a handler runs to its end where it is called, on the thread that runs the session, and the next frame is built after it: work that waits belongs on a thread of its own, which wakes the session (`waker`).
 When a handler ends, the runner asks for a frame.
 A window whose content does not fit scrolls with bars; a panel or the desktop does not.
 An app asks a question by giving an `alert`: an `AlertSpec` (uicore(2)) and what each answer does. It is shown over the window for as long as the app gives it, so `answered` takes it away.
@@ -106,6 +104,7 @@ What changed is the rectangle around each quad of the display list in one frame 
 A window may let its menus go past its edges (`overlayRoom`, in points): the popup is then placed where the menu is, outside the window, and the menu's pixels are drawn into it from the frame's display list; Deskbar's menu opens beside its panel this way (deskbar(4)).
 An alert is drawn in its window, and covered and hidden as the window is; one that does not fit goes past the window's edges in a popup, while the window has the focus.
 Each level of an open menu is a popup of its own, the first level first and each above the one before it, so that what lies between two levels, beside a submenu above its top or below its bottom, is the owner's window or the desk and not the chrome; a level's popup goes when its level does.
+A level whose popup can't be opened (the machine has run out of memory or of kernel objects, say) is not shown, the levels before it stay, and it is tried again with the window's next frame; the system log says so once until one opens again.
 A menu closes on a choice, on Escape, on a press in its window outside it, and when its window loses the focus, which is how a press anywhere else reaches it: Kit tells the frame so (uicore(2)'s `FrameInput.deactivated`).
 Tab moves the focus between controls and Space presses the one that has it; Return never does.
 In a one-line field Return gives the text to `onSubmit`, and presses nothing.
@@ -118,7 +117,7 @@ A configure that changes only the focus (another window opened or pressed) build
 `showClock` is the SDK's too: Radharc draws the time in the window, as deskbar(4)'s.
 Each window's fields and text areas cut, copy and paste through the clipboard, the SDK's `Snarf` (sdk(2)).
 `onKey` hears each key down and up as the SDK gives it, before the app does, and takes it by returning true (terminal(1)'s `kbd`); a window's `configuration` is its last configure, and `listID` its id in Radharc's window list.
-An idle window's loop waits with no deadline, so it wakes for nothing; while an action's async handler runs, it waits at most 4 ms at a time and yields to it.
+An idle window's loop waits with no deadline, so it wakes for nothing.
 
 A session with no theme named draws in the one Radharc has in force and follows it: on each change every window is drawn again in the new theme and its faces.
 With no fonts given, its faces are those the theme's typefaces name (theme(6)), chosen from `/lib/fonts` (`installedFonts`: a directory a family, a file a face), which a manifest mounts with `mount /lib/fonts bootfs/lib/fonts`, and from those Radharc serves with the theme (`/svc/windows/theme/fonts`, radharc(4)), which need no mount; the desktop's images carry data/fonts there with their licences.
@@ -133,6 +132,7 @@ uicore(2), uigpu(2), sdk(2), themes(2), theme(6), radharc(4), kbdfs(4), plumber(
 
 # BUGS
 
+A Kit app's action handlers run to their end where they are called: none can wait, and the next frame is built after it.
 No Kit app is scriptable: actions are invoked by controls, keys and menus only.
 The accessibility tree is built each frame but not given to Radharc, which has no readers; there are no secure windows.
 Shifted characters come from kbdfs's built-in US map, not from a map loaded into kbdfs.

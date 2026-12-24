@@ -1,36 +1,23 @@
 page usb-test 8
-summary check that xhci serves a USB stick as an sd disk: reads, writes, flush, pulling it out and putting it back, and a write protected one
-src drivers/usb/tests/native/Main.swift drivers/usb/tests/native/usb-test.manifest
-keys usb stick storage mass xhci test devmgr disk sd qemu usb-storage qemu-xhci hotplug write protect
-
-# SYNOPSIS
-
-```text
-userboot.next=bin/launcher launcher.until=usb-test
-```
+summary check USB sticks, a mouse and a keyboard through xhci: a stick read, written, pulled out and put back, and a key typed
+src drivers/usb/tests/native/Main.swift kernel/manifests-test/usb-test kernel/tools/check-driver.sh
+keys usb keyboard mouse hub stick storage mass xhci test devmgr disk sd qemu usb-storage qemu-xhci hotplug write protect
 
 # DESCRIPTION
 
-usb-test is the last service of the USB storage image, `bootfs-usb-storage-test.img`, which holds devmgr(8) with its drivers and the services its manifest mounts.
-The boot-usb-storage test boots it in QEMU with a stick, a `usb-storage` drive on a `qemu-xhci` controller (`tools/qemu.sh --usb-storage`), 64 MiB, made by vx-disk(1) with a taisce partition, anew each run, and a write protected copy of it that the test plugs in later.
-The launcher runs until usb-test ends and exits with its code (launcher(8)).
+usb-test is a service of the drivers' boot, `athanor-uefi-boot-driver` (test(6)), whose image holds devmgr(8) with its drivers and xhci(3).
+The boot has a `qemu-xhci` controller with a hub, a stick of 64 MiB, made by vx-disk(1) with a taisce partition, anew each run, and a write protected copy of it that the test plugs in later.
 
 It waits up to a minute for the stick's disk at `/dev/sdU0` (xhci(3), sd(3)) to have its `taisce` partition, and keeps its `ctl` and xhci's `status` as detail (DEBUG), a line each.
 It checks that `ctl` names the device and has READ CAPACITY's geometry, that the protective MBR's signature and the GPT's header read back from `data` as vx-disk(1) wrote them, and that the first bytes of the partition are the disk's at the partition's first sector.
 It writes 160 KiB of random bytes to the partition 64 KiB in, and checks that they read back the same through the partition and through `data`, that 100 bytes read at an offset no sector starts at are the bytes written there, that a write that isn't whole sectors fails, that `flush` in `ctl` is answered, and that the driver counted the requests and none failed.
-It then prints `qemu: device_del stick`, which qemu.sh passes to QEMU's monitor, and checks that the disk is empty (`inquiry none`, `geometry 0 512`), that a file opened on the stick before fails, and that the driver says there is no stick; then `qemu: device_add usb-storage,...` puts it back, and it checks that the disk is the stick again, that what was written reads back, and that the file opened on the first plug still fails.
+It then prints `qemu: device_del stick`, which the boot's script passes to QEMU, and checks that the disk is empty (`inquiry none`, `geometry 0 512`), that a file opened on the stick before fails, and that the driver says there is no stick; then `qemu: device_add usb-storage,...` puts it back, and it checks that the disk is the stick again, that what was written reads back, and that the file opened on the first plug still fails.
 It pulls the stick out again while it reads 32 KiB at a time from the partition, and checks that a read fails and the disk is empty.
 Last it plugs in the write protected one, and checks that its table reads, that the driver says it is read only, and that a write to its partition is refused.
-Then it pulls that one out too, plugs in a `usb-mouse` on the port the sticks were on (`qemu: device_add usb-mouse,...`), checks that xhci's status says it is a mouse, and has QEMU move the pointer (`qemu: mouse_move`, repeated until a report is counted) to check that its reports reach the driver.
+Then it pulls that one out too, plugs a `usb-mouse` into the hub (`qemu: device_add usb-mouse,...`), checks that xhci's status says it is a mouse, and has QEMU move the pointer (`qemu: mouse_move`, repeated until a report is counted) to check that its reports reach the driver.
+It plugs a `usb-kbd` into the hub, has QEMU press and let go a key, and checks that `/dev/kbd` (kbdfs(4)) has it held, typed and let go, that the driver counted the two records, and that the keyboard is gone once it is pulled out.
 A check that passes is a DEBUG line, `usb-test: ok:` and what it checks, which the console shows at `croi.log=debug`; a check that fails is an ERROR line, `usb-test: FAILED:` and what it checks, after the last 128 lines of detail it kept (test(6)); its last line is `usb-test: passed (<n> checks)` or `usb-test: FAILED, <n> checks`.
 It exits 0 if every check passed.
-
-# FILES
-
-: `build/<arch>/esp-usb-storage-test`
-  The ESP boot-usb-storage boots: the loader, the kernel, the USB storage image and a command line that powers off when usb-test ends.
-: `build/<arch>/qemu-usb-storage/stick.img`, `stick.ro.img`
-  The stick, and the write protected one.
 
 # SEE ALSO
 

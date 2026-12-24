@@ -28,6 +28,7 @@ video(3), video-test(8), vpu(3), launcher(8), manifest(6)
 
 # BUGS
 
+Athanor has no video class or service.
 A decode or encode runs on the dispatcher thread that serves every session and file, so one that takes long holds the rest up.
 The budget is a count, not memory a kernel account holds.
 It is not bound by devmgr, since no device is behind it.

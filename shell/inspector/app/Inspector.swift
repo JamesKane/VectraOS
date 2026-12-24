@@ -54,7 +54,7 @@ public struct ProcLine: Equatable, Sendable {
   }
 }
 
-@MainActor public final class Inspector: App {
+public final class Inspector: App {
   public private(set) var processes: [ProcLine] = []
   /// Each process's CPU share over the last interval (0 to 1, all CPUs'
   /// time counting as one), by pid.
@@ -191,7 +191,7 @@ public struct ProcLine: Equatable, Sendable {
       HStack(class: "query", width: .percent(1)) {
         Text("Search", class: "query.label")
         Spacer(Theme.cqw(0.6))
-        TextField("Search processes", text: Binding(self, \.search)).id("search")
+        TextField("Search processes", text: Binding(get: { [self] in self.search }, set: { [self] in self.search = $0 })).id("search")
         Spacer(Theme.cqw(0.6))
         Button(grouped ? "Plain list" : "Groups") { [self] in grouped.toggle() }.id("grouping")
       }
@@ -213,7 +213,7 @@ public struct ProcLine: Equatable, Sendable {
 struct InspectorTable: View {
   let app: Inspector
 
-  @MainActor func build(_ c: inout BuildContext, id: String) {
+  func build(_ c: inout BuildContext, id: String) {
     let a = app
     let rows = a.rows
     let cq = Theme.cqw

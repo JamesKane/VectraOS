@@ -1,0 +1,6 @@
+# A platform device's driver, which crashes with its device still to write (user/test/swift/PlatformTest.swift).
+service platformtest
+program platformtest
+mount /devmgr devmgr
+machine
+until

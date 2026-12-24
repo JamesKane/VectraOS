@@ -91,5 +91,6 @@ dial(2), ip(4), ndb(8), swarm(4)
 
 # BUGS
 
+Athanor has no network stack and so no ndb files.
 There are no hash files: every lookup reads the entries in order, which suits a database of tens of entries, not thousands.
 The files are in bootfs, so changing them means a new boot image.

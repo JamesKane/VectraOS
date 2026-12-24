@@ -4,7 +4,7 @@
 // and fs protocols, after Fuchsia's fdio. A descriptor is a channel to a
 // node of the process's namespace, an offset and the flags it was opened
 // with; paths are cleaned as the namespace cleans them (Plan 9's way), from
-// a current directory fdio keeps. Natively (tier 1, system/fdio/native)
+// the process's current directory. Natively (tier 1, system/fdio/native)
 // they're exported under their C names, so C, C++ and Swift (Foundation's
 // POSIX branches) all reach files this way; hosted, the suites compare
 // each call with Linux's on the same scenario.
@@ -23,6 +23,15 @@ import Node
 import Fs
 import Sys
 
+extension Status {
+  /// What a call its server doesn't know is refused with.
+#if hasFeature(Embedded) || VECTRAOS
+  static var unknownMethod: Status { .unsupported }
+#else
+  static var unknownMethod: Status { .notSupported }
+#endif
+}
+
 /// An errno value fdio returns (Linux's numbers).
 public struct Errno: Error, Equatable, Sendable {
   public let code: Int32
@@ -39,6 +48,7 @@ public struct Errno: Error, Equatable, Sendable {
     case 21: "file is a directory"
     case 22: "bad arg in system call"
     case 28: "file system full"
+    case 32: "write on closed pipe"
     case 30: "file system read only"
     case 36: "file name too long"
     case 39: "directory not empty"
@@ -60,6 +70,7 @@ public struct Errno: Error, Equatable, Sendable {
   public static let tooMany = Errno(24)  // EMFILE
   public static let noSpace = Errno(28)  // ENOSPC
   public static let readOnly = Errno(30)  // EROFS
+  public static let brokenPipe = Errno(32)  // EPIPE
   public static let nameTooLong = Errno(36)  // ENAMETOOLONG
   public static let notEmpty = Errno(39)  // ENOTEMPTY
   public static let notSupported = Errno(95)  // EOPNOTSUPP
@@ -233,6 +244,26 @@ final class Description: @unchecked Sendable {
     return r
   }
 
+  /// Its file cut or grown to `size`: fs's resize, or Node's wstat of a
+  /// server that speaks only Node.
+  func resize(_ size: UInt64) -> Result<Void, Errno> {
+    var known = true
+    let resized = channel { (f: inout FsIPC.FileClient) -> Result<Void, Errno> in
+      do throws(IPCError<FsIPC.FsError>) {
+        return .success(try f.resize(size))
+      } catch {
+        if case .transport(.unknownMethod) = error { known = false }
+        return .failure(Errno.of(error))
+      }
+    }
+    guard !known, let f = file.take() else { return resized }
+    var node = NodeIPC.NodeClient(channel: f.takeChannel())
+    var result = Result<Void, Errno>.success(())
+    do throws(NodeIPC.NodeClient.Failure) { try node.wstat(NodeIPC.Wstat(size: size)) } catch { result = .failure(Errno.of(error)) }
+    file = FsIPC.FileClient(channel: node.takeChannel())
+    return result
+  }
+
   /// `ops` from its fid's node; nil if it has no fid.
   func onFid(_ ops: [NodeIPC.Op]) -> Result<NodeIPC.Outcome, Errno>? {
     guard let fid else { return nil }
@@ -364,12 +395,11 @@ public final class DirectoryStream: @unchecked Sendable {
 }
 
 public enum FDIO {
-  /// The process's: its namespace, its descriptors (0 to 2 the
-  /// process's own), its current directory.
+  /// The process's: its namespace and its descriptors (0 to 2 the
+  /// process's own). Its current directory is Sys's, `Process.directory`.
   struct State {
     var installed: Namespace? = nil
     var table: [Description?] = [nil, nil, nil]
-    var cwd = "/"
     /// Writes and cuts made through any descriptor: a description's bytes
     /// read ahead are good while this hasn't moved.
     var writes: UInt64 = 0
@@ -389,12 +419,10 @@ public enum FDIO {
   public static let maxDescriptors = 1024
 
   /// Makes `namespace` the one paths resolve in (natively, the process's
-  /// Startup's, found on first use when none was installed).
+  /// Startup's, found on first use when none was installed), from `/`.
   public static func install(_ namespace: Namespace) {
-    state.withLock { s in
-      s.installed = namespace
-      s.cwd = "/"
-    }
+    state.withLock { $0.installed = namespace }
+    Process.directory = "/"
   }
 
   /// Makes `namespace` the one paths resolve in from now on, the current
@@ -418,7 +446,7 @@ public enum FDIO {
     guard !path.isEmpty else { return .failure(Errno.noEntry) }
     guard !path.utf8.contains(0) else { return .failure(Errno.invalid) }
     if path.utf8.first == 0x2F { return .success(path) }
-    let base = state.withLock { $0.cwd }
+    let base = Process.directory
     return .success(base == "/" ? "/" + path : base + "/" + path)
   }
 
@@ -630,13 +658,7 @@ public enum FDIO {
     }
     if flags & OpenFlags.truncate != 0 && access != OpenFlags.readOnly && !info.isDirectory && info.size > 0 {
       writing()
-      let cut = d.channel { (f: inout FsIPC.FileClient) -> Result<Void, Errno> in
-        do throws(IPCError<FsIPC.FsError>) {
-          return .success(try f.resize(0))
-        } catch {
-          return .failure(Errno.of(error))
-        }
-      }
+      let cut = d.resize(0)
       if case .failure(let e) = cut { return .failure(e) }
     }
     return add(d)
@@ -793,13 +815,7 @@ public enum FDIO {
     return d.lock.withLock {
       if case .failure(let e) = d.finish() { return .failure(e) }
       writing()
-      return d.channel { (f: inout FsIPC.FileClient) -> Result<Void, Errno> in
-        do throws(IPCError<FsIPC.FsError>) {
-          return .success(try f.resize(UInt64(size)))
-        } catch {
-          return .failure(Errno.of(error))
-        }
-      }
+      return d.resize(UInt64(size))
     }
   }
 
@@ -835,10 +851,14 @@ public enum FDIO {
 
   // MARK: Paths' calls
 
-  /// stat (and lstat: there are no symbolic links).
+  /// stat (and lstat: there are no symbolic links). A path nothing
+  /// serves with something mounted below it is a directory, as the
+  /// namespace lists it.
   public static func status(_ path: String) -> Result<FileStatus, Errno> {
     switch open(node: path) {
-    case .failure(let e): return .failure(e)
+    case .failure(let e):
+      guard e == Errno.noEntry, case .success(let (ns, p)) = resolve(path), ns.merges(p) else { return .failure(e) }
+      return .success(FileStatus(isDirectory: true, size: 0, modified: 0, id: 0))
     case .success(var c): return status(of: &c)
     }
   }
@@ -944,7 +964,7 @@ public enum FDIO {
   public static func access(_ path: String) -> Result<Void, Errno> { status(path).map { _ in () } }
 
   /// getcwd.
-  public static var currentDirectory: String { state.withLock { $0.cwd } }
+  public static var currentDirectory: String { Process.directory }
 
   /// chdir.
   public static func changeDirectory(_ path: String) -> Result<Void, Errno> {
@@ -955,7 +975,7 @@ public enum FDIO {
       case .failure(let e): return .failure(e)
       case .success(let s):
         guard s.isDirectory else { return .failure(Errno.notDirectory) }
-        state.withLock { $0.cwd = p }
+        Process.directory = p
         return .success(())
       }
     }

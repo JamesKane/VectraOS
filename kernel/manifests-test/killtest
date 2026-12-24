@@ -1,0 +1,7 @@
+# A board's PCI drivers, each killed once while it works, then a reboot (user/test/swift/KillTest.swift). It reads the disks and writes none.
+service killtest
+program killtest
+mount /devmgr devmgr
+mount /dev devmgr/dev
+machine
+until

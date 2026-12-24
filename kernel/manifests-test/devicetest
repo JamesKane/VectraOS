@@ -1,0 +1,6 @@
+# A driver killed, and its device back (user/test/swift/DeviceSuite.swift).
+service devicetest
+program devicetest
+mount /devmgr devmgr
+mount /dev devmgr/dev
+until

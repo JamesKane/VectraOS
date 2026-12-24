@@ -1,0 +1,47 @@
+page ath-vm 2
+summary Athanor address spaces: map, unmap, protect
+names ath-vm vm_map vm_unmap vm_protect
+src kernel/kernel/include/athanor/abi.h
+keys athanor map unmap protect address space memory window
+lang c
+
+# SYNOPSIS
+
+```c
+vm_map(domain, memory, offset, len, hint, prot) -> address
+vm_unmap(domain, address, len)
+vm_protect(domain, address, len, prot)
+```
+
+# DESCRIPTION
+
+`vm_map` maps a range of a Memory into a domain's address space and returns where.
+The range must be allowed by the memory handle's mapping rights.
+`hint` is the address wanted, or 0 for the lowest free range that is long enough.
+A range where something is mapped is `ATH_INVALID`, and so is one with the support page in it (ath-intro(2)), which every domain has and no call maps over, unmaps or protects.
+A mapping is never writable and executable at once.
+Code written to a memory before `vm_map` or `vm_protect` makes it executable can be run when the call returns: the kernel synchronizes the instruction cache.
+A program cannot do that itself (on arm64 the cache instructions fault in user mode).
+One that writes code through a second, writable mapping calls `vm_protect` on the executable one after the write, with the access it has already; a thread that was running in that code then needs an instruction barrier of its own.
+Mapping a Window maps its pages with the window's memory type (ath-lease(2), WINDOW), never executable; the offset and length are in bytes into the window.
+
+`vm_unmap` removes mappings in a range, and `vm_protect` changes their protection to one the memory's rights allow.
+Both name the domain whose space they change; the caller's own domain handle is the usual one.
+A domain that has ended maps nothing: `vm_map` into it is `ATH_REVOKED`.
+One that has its 8192 mappings maps no more: `ATH_NO_MEMORY`.
+A range that does not lie wholly in user space is `ATH_INVALID`.
+Either call takes time for the pages that are there, not for the length of the range.
+A long range is done a piece at a time: until the call returns, another thread that touches it may find a page as it was before or as it will be after, and `vm_map` may already use the addresses `vm_unmap` has freed.
+Unmapping the middle of a mapping leaves two; a domain holds at most 8192 mappings, and if there is no room for the second, that is `ATH_NO_MEMORY` and nothing changes.
+
+# SEE ALSO
+
+ath-mem(2), ath-domain(2), ath-lease(2)
+
+# DIAGNOSTICS
+
+Each call returns one of these statuses (`ATH_OK` when it worked):
+
+- `vm_map`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_BUSY` (a window divided into parts of another type), `ATH_REVOKED`, `ATH_LIMIT`
+- `vm_unmap`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_REVOKED`, `ATH_LIMIT`
+- `vm_protect`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_REVOKED`, `ATH_LIMIT`

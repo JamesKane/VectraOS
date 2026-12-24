@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// bin/usb-test: a USB mass storage stick through bin/xhci, run by the
-// launcher (launcher.until=usb-test) in boot-usb-storage, where QEMU's
+// bin/usb-test: USB sticks, a mouse and a keyboard through bin/xhci, in the
+// drivers' boot (kernel/tools/check-driver.sh), where QEMU's
 // qemu-xhci holds a usb-storage drive made by `vx disk` with a taisce
 // partition. It waits for the stick's disk at /dev/sdU0 and checks that it
 // answers with its geometry and its GPT's partition, that the protective
@@ -11,8 +11,9 @@
 // and that flush works. It then has QEMU pull the stick out: the disk is
 // empty and a file opened on the stick fails. The stick put back has what
 // was written. A read-only stick put in after it is read only: its writes
-// are refused. It prints the driver's status, and exits 0 if every check
-// passed.
+// are refused. A mouse plugged in where the sticks were moves the pointer,
+// and a keyboard on a hub types: its key comes out of /dev/kbd. It prints
+// the driver's status, and exits 0 if every check passed.
 
 import Node
 import Sys
@@ -86,6 +87,38 @@ func pointerReports(_ text: String) -> Int {
     var total = 0
     for w in l.utf8.split(whereSeparator: { $0 < 0x30 || $0 > 0x39 }) { total += Int(String(decoding: w, as: UTF8.self)) ?? 0 }
     return total
+  }
+  return 0
+}
+
+/// A keyboard on the hub: a key pressed and let go is `k`, `c` and `K` on
+/// /dev/kbd, which kbdfs makes of what the driver wrote.
+func keyboard(_ ns: Namespace) {
+  guard var kbd = try? ns.open("/dev/kbd") else { return check(false, "/dev/kbd opens") }
+  let before = keysSent(driverStatus(ns))
+  print("qemu: device_add usb-kbd,bus=usb.0,port=4.1,id=keys1")
+  let plugged = waitFor(ns, driverPath(ns)) { holds($0, ": keyboard") }
+  check(holds(plugged, " hub, ") && holds(plugged, ": keyboard"), "a keyboard plugged into the hub is a keyboard")
+  if !holds(plugged, ": keyboard") { for l in lines(plugged) { print("usb-test: xhci: " + l) } }
+  print("qemu: sendkey a")
+  // What is held and what was typed; a read waits for its keys.
+  let typed = Array("ka\0ca\0K\0".utf8)
+  func seen(_ b: [UInt8]) -> Bool {
+    b.count >= typed.count && (0...(b.count - typed.count)).contains { Array(b[$0..<$0 + typed.count]) == typed }
+  }
+  var bytes: [UInt8] = []
+  while !seen(bytes), bytes.count < 64, let more = try? kbd.read(offset: 0, max: 64), !more.isEmpty { bytes += more }
+  check(seen(bytes), "its key is typed at /dev/kbd: held, typed, let go")
+  check(keysSent(driverStatus(ns)) == before + 2, "the driver sent it, pressed and let go")
+  print("qemu: device_del keys1")
+  check(!holds(waitFor(ns, driverPath(ns)) { !holds($0, ": keyboard") }, ": keyboard"), "pulled out, it is gone")
+}
+
+/// The number in a status line `keys to kbdfs <n>, refused <m>`.
+func keysSent(_ text: String) -> Int {
+  for l in lines(text) where l.utf8.starts(with: "keys to kbdfs ".utf8) {
+    let words = l.utf8.split(whereSeparator: { $0 < 0x30 || $0 > 0x39 })
+    return words.first.flatMap { Int(String(decoding: $0, as: UTF8.self)) } ?? 0
   }
   return 0
 }
@@ -186,11 +219,10 @@ func pointerReports(_ text: String) -> Int {
     check(!write(ns, "\(disk)/taisce", at: 0, [UInt8](repeating: 1, count: 512)), "a write to it is refused")
 
     // A mouse plugged in where sticks were: its endpoint is armed, and the
-    // pointer's reports reach the driver (mousein has no reader in this
-    // image, so they are counted refused).
+    // pointer's reports reach the driver.
     print("qemu: device_del stickro")
     check(holds(waitFor(ns, driverPath(ns)) { holds($0, "disk: no stick") }, "disk: no stick"), "the last stick is pulled out")
-    print("qemu: device_add usb-mouse,bus=usb.0,id=mouse1")
+    print("qemu: device_add usb-mouse,bus=usb.0,port=4.2,id=mouse1")
     let plugged = waitFor(ns, driverPath(ns)) { holds($0, ": mouse") }
     check(holds(plugged, ": mouse"), "a mouse plugged in after the sticks is a mouse")
     let before = pointerReports(plugged)
@@ -202,6 +234,7 @@ func pointerReports(_ text: String) -> Int {
       tries += 1
     }
     check(moved != before, "its reports reach the driver")
+    keyboard(ns)
 
     Process.exit(code: finish())
   }

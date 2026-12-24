@@ -1,0 +1,34 @@
+page ath-debug 2
+summary Athanor debugging: threads, stopping, registers, memory of another domain
+names ath-debug debug
+src kernel/kernel/include/athanor/abi.h
+keys athanor debug thread stop resume registers memory inspect
+lang c
+
+# SYNOPSIS
+
+```c
+debug(op, a1 ... a4)
+```
+
+# DESCRIPTION
+
+`debug` inspects and stops another domain's threads; it needs INSPECT, and DEBUG to change anything (domain_create and thread_create give both).
+Operation 0 THREADS(domain, cursor, out, max) lists thread ids from an arena slot and returns how many and the next cursor.
+Operation 1 OPEN(domain, id) returns a thread handle with INSPECT and DEBUG.
+Operations 2 STOP(thread) and 3 RESUME(thread) return the stop count; a thread with a count is parked, one running on another core at its next entry to the kernel.
+The caller's own thread cannot be stopped.
+Operation 4 REGS_GET(thread, out, words) and 5 REGS_SET(thread, in, words) read and write a parked thread's registers, answering `ATH_BUSY` while it runs.
+The registers are the thread's saved frame, one word each: on arm64 34 words, x0 to x30, sp, pc and pstate; on amd64 22 words, rax, rbx, rcx, rdx, rsi, rdi, rbp, r8 to r15, the trap's vector and error code, rip, cs, rflags, rsp and ss. REGS_GET returns how many it wrote and how many the frame has.
+A thread blocked in a call (a fault's call on its fault endpoint among them) is not running, so its registers can be read while it waits.
+Operations 6 MEM_READ(domain, address, out, words) and 7 MEM_WRITE(domain, address, in, words) move at most 32 words through the target's mappings that allow the access.
+
+# SEE ALSO
+
+ath-domain(2), ath-thread(2)
+
+# DIAGNOSTICS
+
+Each call returns one of these statuses (`ATH_OK` when it worked):
+
+- `debug`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_BUSY`, `ATH_REVOKED`, `ATH_LIMIT`

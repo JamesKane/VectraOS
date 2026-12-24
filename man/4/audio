@@ -39,11 +39,10 @@ The mix is summed as 32-bit floats and clipped to the device's format: `s16`, `s
 A stream with less than a quantum queued gives what it has, and the rest of that quantum is silence: an underrun of that stream, counted, which no other stream hears.
 After a second in which nothing plays, the service gives the lease back, and the device stops.
 
-The mixing thread runs on a deadline, 1 ms of each 5.8 ms, admitted under the profile range of the system resource its manifest asks for (`profile`), which is the right to scheduling profiles and nothing else: it has no right to the GPU's priorities, and lent by the device's counter as it wakes the thread.
-Without the resource, or refused admission, it runs as an ordinary thread.
+The mixing thread runs as an ordinary thread, with no deadline of its own.
 
 : `status`
-  Read only, a line each: `device` and its path; `state` (`idle` or `playing`); `format`, the device's sample format, channels and `speed`; `quantum` in frames; `ahead`, the periods written past the device's; `leases` (taken so far), `cycles` (the mixer's wakes) and `late` (periods the device took before the mixer had written them); `profile`, the deadline's admission; a `failed` line saying why the last lease couldn't be taken, if it couldn't; `streams` (open now), `quanta` (mixed) and `audible` (those in which some stream gave frames); then for each stream, `stream` and its number, `frames` (mixed, at the device's rate), `buffered` (bytes queued), `underruns`, `format` (its sample format, channels and `speed`, as `format` above) and `closing` once its channel has closed.
+  Read only, a line each: `device` and its path; `state` (`idle` or `playing`); `format`, the device's sample format, channels and `speed`; `quantum` in frames; `ahead`, the periods written past the device's; `leases` (taken so far), `cycles` (the mixer's wakes) and `late` (periods the device took before the mixer had written them); `profile`, the mixing thread's deadline, always `none`; a `failed` line saying why the last lease couldn't be taken, if it couldn't; `streams` (open now), `quanta` (mixed) and `audible` (those in which some stream gave frames); then for each stream, `stream` and its number, `frames` (mixed, at the device's rate), `buffered` (bytes queued), `underruns`, `format` (its sample format, channels and `speed`, as `format` above) and `closing` once its channel has closed.
 
 # EXAMPLES
 
@@ -64,7 +63,7 @@ format s16 2 speed 44100
 quantum 256
 ahead 2
 leases 1 cycles 163 late 0
-profile deadline 1 ms of each 5.8 ms, admitted
+profile none
 streams 0 quanta 260 audible 87
 ```
 
@@ -82,6 +81,7 @@ audio(3), audio-lease-lease(5), virtio-snd(3), audio-service-test(8)
 
 # BUGS
 
+The mixing thread has no deadline: on a busy machine it can be late, and `late` counts the periods it missed.
 A stream's rate changes by a fixed ratio only: there is no adaptive resampler between two devices' clocks, and a stream's format can't change once it has said `data`.
 There is no channel layout for more than two channels (the first two are played).
 Only the first device is used, and only for playback; there is no capture, no volume, and no usage or link.

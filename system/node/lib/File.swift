@@ -48,7 +48,7 @@ extension NodeBulkChannel {
       next += UInt64(chunk)
       asked += 1
     }
-    if asked > 0, sq.publish(UInt64(asked)) { try? Counter.add(serverBell, 1) }
+    if asked > 0, sq.publish(UInt64(asked)) { serverBell.ring() }
     while ahead.first?.done == nil { try reapFile(wait: true) }
     let first = ahead[0]
     if let failed = first.failed {
@@ -105,7 +105,7 @@ extension NodeBulkChannel {
       unsafe slot.storeBytes(of: UInt64(length).littleEndian, toByteOffset: 24, as: UInt64.self)
       unsafe slot.storeBytes(of: UInt64(c! * chunk).littleEndian, toByteOffset: 32, as: UInt64.self)
       behind.append((tag, c!, length))
-      if sq.publish(1) { try? Counter.add(serverBell, 1) }
+      if sq.publish(1) { serverBell.ring() }
       done += length
     }
   }
@@ -150,17 +150,7 @@ extension NodeBulkChannel {
       if cq.broken { throw .wire(.invalidValue) }
       if ready == 0 {
         guard wait else { return }
-        if cq.prepareSleep() {
-          if rungMeanwhile(clientBell) {
-            cq.endSleep()
-            continue
-          }
-          let packet: Packet
-          do throws(Status) { packet = try Port.wait(port, deadline: deadline) } catch { throw .transport(error) }
-          if packet.key == 2 { throw .transport(.peerClosed) }
-          if let rung = try? Counter.read(clientBell), rung > 0 { try? Counter.add(clientBell, -rung) }
-          cq.endSleep()
-        }
+        try sleep(deadline)
         continue
       }
       for i in 0..<ready {
@@ -180,7 +170,7 @@ extension NodeBulkChannel {
           throw .wire(.invalidValue)  // not one of ours, or out of range
         }
       }
-      if cq.release(ready) { try? Counter.add(serverBell, 1) }
+      if cq.release(ready) { serverBell.ring() }
       return
     }
   }

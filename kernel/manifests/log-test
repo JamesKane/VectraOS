@@ -1,0 +1,7 @@
+# The log's check: console(4)'s kprint, read on two connections.
+service log-test
+program athanor/logprobe
+stack 64
+until
+mount /mnt/console console
+mount /mnt/console2 console

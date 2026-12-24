@@ -1,0 +1,71 @@
+page ath-cap 2
+summary Athanor handles: close, attenuate, copy, inspect
+names ath-cap cap_close cap_attenuate cap_copy cap_info
+src kernel/kernel/include/athanor/abi.h
+keys athanor handle capability rights close attenuate copy info
+lang c
+
+# SYNOPSIS
+
+```c
+cap_close(handle)
+cap_attenuate(handle, rights)
+cap_copy(handle, rights[, domain]) -> handle
+cap_info(handle) -> kind, rights
+```
+
+# DESCRIPTION
+
+`cap_close` drops a handle.
+A Memory, a Signal, a Wait_Set and a Doorbell end when their last handle closes, in whatever domain holds it; one that another domain holds outlives the domain that made it.
+An Endpoint ends when its last handle with REPLY closes: nobody is left to serve it, and every handle and badge that could only call it is revoked.
+`cap_attenuate` that takes REPLY away counts as such a close.
+A Domain or a Thread is not ended by closing its handles; once it has ended, its place in the kernel is freed when the last handle to it closes.
+A domain that ends closes every handle in its table; what it made that no other domain holds ends with it, and so does every Domain, Thread, Sched_Context and Lease it made (a Window, Line, Stream or Trap ends with its lease).
+A mapping keeps a Memory's pages after the Memory ends, until it is unmapped.
+When the last handle to a badge value on an endpoint closes, the endpoint's next receive returns a notice that the badge is gone.
+
+`cap_attenuate` takes rights away from a handle, in place: the handle keeps its number and loses what is not in the set given.
+Asking for a right the handle lacks is `ATH_NO_RIGHTS`.
+
+`cap_copy` makes another handle to the same object with the rights asked for, which must be a subset; the handle must have GRANT.
+Given a Domain handle that has MANAGE as the third argument, the copy goes into that domain's table instead.
+
+A domain's table holds 15,456 handles.
+It takes memory a frame at a time as it fills, so when no frame is free a call that makes a handle can fail before the table holds that many, as it fails on a full table (`ATH_NO_MEMORY` for `cap_copy`).
+
+The whole machine holds a number of objects of each kind that is fixed at boot by its memory; one more is refused with `ATH_NO_MEMORY`.
+These are the numbers for 1, 4 and 32 GB; a machine with less than 128 MB holds 510 of each kind.
+
+| Kind | 1 GB | 4 GB | 32 GB |
+|---|---|---|---|
+| Memory, Signal, Doorbell, Endpoint | 4087 | 16351 | 65407 |
+| Wait_Set | 4087 | 16351 | 16351 |
+| Thread, Sched_Context | 2043 | 8175 | 8175 |
+| Domain | 1021 | 4087 | 4087 |
+| Lease, Window, Line, Stream, Trap | 510 | 510 | 510 |
+
+A machine whose memory is in pieces too short for a kind's table holds fewer; the kernel's line `athanor: room for` at boot says how many it has.
+When a kind or a domain's table is full the kernel says so on the console once, and again only after an eighth of it has been free:
+
+```
+athanor: full: all 510 leases are in use (domain 9 asked for one more)
+```
+
+A full table's line is `athanor: full: domain 4 holds all its 15456 handles (domain 9 asked for one more)`.
+
+`cap_info` returns the handle's kind and rights; for a Memory also its size in pages (flags above), and for a Domain which it is: its number plus one, the task of a trace thread id (trace(8)).
+For a Memory it also returns the size in pages (bits 0 to 59 of the third result) and flags (bits 60 to 63: 1 resizable, 2 paged, 4 contiguous, 8 uncached).
+
+# SEE ALSO
+
+ath-intro(2), ath-mem(2)
+
+# DIAGNOSTICS
+
+Each call returns one of these statuses (`ATH_OK` when it worked):
+
+- `cap_close`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_REVOKED`
+- `cap_attenuate`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_REVOKED`
+- `cap_copy`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_REVOKED`, `ATH_LIMIT`
+- `cap_info`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_REVOKED`

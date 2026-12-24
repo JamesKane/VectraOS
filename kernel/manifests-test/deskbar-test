@@ -1,0 +1,11 @@
+# The Deskbar's test: its panel, menus, gauges and the list of running apps.
+service deskbar-test
+program deskbar-test
+stack 128
+until
+use windows
+grant windows capture
+grant windows manage
+use deskbar
+launcher
+mount /data fs/volume create

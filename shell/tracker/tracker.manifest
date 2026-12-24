@@ -6,6 +6,7 @@ service tracker
 describe Tracker: shows your files and folders, and draws the desktop background
 group desktop
 program tracker
+stack 256
 export
 launcher
 use windows

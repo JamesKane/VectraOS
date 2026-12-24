@@ -157,6 +157,18 @@ before the step that needs it, not all at the start.
     size it: Radharc's Window protocol gained `placeEmbedding`. The
     screen moved in with one fix, to a resize under the alternate
     screen.
+  - Amended (the owner, 2026-12-22): a view's token is a page of memory
+    of its own, which the view asks for (Window's `viewToken`, version
+    18) and hands to its embedder read-only. It holds only the mark by
+    which Radharc knows the view, a random value it writes afresh at each
+    `embed` and reads back through the token. On Athanor a channel has no
+    peer to know a token by, and the first port used a read-only copy of
+    the view's input memory, which let whoever embedded a view read its
+    keys and pointer events; an embedder is another program and must not.
+    Nobody but Radharc can write the page, and the mark can't be guessed,
+    so another memory doesn't pass for it. A token can be copied now, so
+    a view shown by one window is refused to another until the first lets
+    it go; a token whose view has gone is refused.
 - **The clipboard is Radharc's `snarf`.** It is one file of text in
   each window's namespace, as rio has it, plus a directory of typed
   entries (NeoVectra's typed snarf). Radharc holds a copy, so the

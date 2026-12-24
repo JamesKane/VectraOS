@@ -19,7 +19,7 @@ import UICore
 
 /// Where settings are read and written (the volume's, natively; tests'
 /// own).
-@MainActor public protocol SettingsStore: AnyObject {
+public protocol SettingsStore: AnyObject {
   func layers(_ s: Setting) -> SettingLayers
   /// In use until the machine restarts (nil: the saved one is), which ends
   /// a trial; on trial; saved for good. Whether it could.
@@ -33,7 +33,7 @@ import UICore
   func revoke(_ g: Grants.Entry)
 }
 
-@MainActor public final class PreferenceApp: App {
+public final class PreferenceApp: App {
   public let area: String
   public private(set) var settings: [Setting]
   let store: SettingsStore
@@ -274,7 +274,7 @@ struct SettingRow: View {
   let app: PreferenceApp
   let index: Int
 
-  @MainActor func build(_ c: inout BuildContext, id: String) {
+  func build(_ c: inout BuildContext, id: String) {
     let s = app.settings[index]
     let v = app.values[index]
     let i = index
@@ -328,7 +328,7 @@ struct GrantRow: View {
   let app: PreferenceApp
   let index: Int
 
-  @MainActor func build(_ c: inout BuildContext, id: String) {
+  func build(_ c: inout BuildContext, id: String) {
     // (A Revoke earlier in this frame shortens the list; the next frame's
     // rows are the new list's.)
     guard index < app.grants.count else { return }

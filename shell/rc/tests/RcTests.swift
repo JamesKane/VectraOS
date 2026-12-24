@@ -6,12 +6,14 @@
 // switch, ~; fn and $*; redirections and >[2=1]; pipelines and their
 // statuses; backquotes; globbing; && || !; local assignment; exit.
 
+import Dispatch
+import HostSystem
 import Rc
 import Testing
 
 /// A machine: files in memory, and programs that run when waited for
 /// (cat, upper, wc, false), so a pipeline's order is the interpreter's.
-final class Machine: RcSystem {
+class Machine: RcSystem {
   var files: [String: [UInt8]] = [:]
   var cwd = "/home"
   /// Files' attributes, by path (M6j's `attr`).
@@ -77,6 +79,10 @@ final class Machine: RcSystem {
     }
   }
 
+  /// No threads, and nothing of its own for a fork (Threaded has both).
+  func spawn(_ body: @escaping @Sendable () -> String) -> RcJob? { nil }
+  func fork() -> RcSystem { self }
+
   func pipe() -> (RcStream, RcStream) {
     let m = MemoryStream()
     return (m, m)
@@ -132,14 +138,36 @@ final class Machine: RcSystem {
     defer { notes = [] }
     return notes
   }
+  /// Whether a note has come to its forks' note group (`notify fork`), and
+  /// how many times one left it.
+  var noteCame = false
+  var left = 0
+  func forkNoteGroup() -> Bool {
+    left += 1
+    return true
+  }
 
-  static let programs = ["cat", "upper", "wc", "false", "env", "notify"]
+  /// Each program started and the directory it was given, its forks' too.
+  final class Starts: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [String] = []
+    func add(_ s: String) { lock.withLock { list.append(s) } }
+    var sorted: [String] { lock.withLock { list.sorted() } }
+  }
+  var starts = Starts()
+
+  static let programs = ["cat", "upper", "wc", "false", "env", "notify", "one", "yes", "rc"]
   /// Its programs are /bin's.
-  func executable(_ path: String) -> Bool { path.hasPrefix("/bin/") && Machine.programs.contains(String(path.dropFirst(5))) }
+  func executable(_ path: String) throws(RcRefusal) -> Bool { path.hasPrefix("/bin/") && Machine.programs.contains(String(path.dropFirst(5))) }
 
-  func start(_ path: String, _ argv: [String], fds: [Int32: RcStream], environment: [String]) -> RcJob? {
-    guard executable(path) else { return nil }
-    let program = String(path.dropFirst(5))
+  /// The descriptors the last program would be given where each is a ring.
+  var given: [(fd: Int32, stream: RcStream)] = []
+
+  func start(_ path: String, _ argv: [String], fds: [Int32: RcStream], environment: [String]) throws(RcRefusal) -> RcJob? {
+    guard try executable(path) else { return nil }
+    given = Rc.given(fds, below: 64, most: 16)
+    let program = String(path.dropFirst(5)), at = cwd
+    starts.add(program + " " + at)
     return Job { [self] in
       func input() -> [UInt8] {
         if argv.count > 1 {
@@ -155,7 +183,21 @@ final class Machine: RcSystem {
       case "wc": fds[1]?.write(Array("\(input().filter { $0 == 0x0A }.count)\n".utf8))
       case "false": return "1"
       case "env": fds[1]?.write(Array(environment.map { $0 + "\n" }.joined().utf8))
-      case "notify": notes += argv.dropFirst()
+      case "one":
+        // The first line, and no more.
+        var line: [UInt8] = []
+        while !line.contains(0x0A), let b = fds[0]?.read() { line += b }
+        fds[1]?.write(Array(line.prefix { $0 != 0x0A }) + [0x0A])
+      case "yes":
+        // No end but its reader's.
+        while fds[1]?.relay(Array("y\n".utf8)) == true {}
+        return "no reader"
+      case "rc":
+        // rc -c, in the directory it was started in.
+        let child = Threaded()
+        (child.files, child.cwd, child.starts) = (files, at, starts)
+        Rc(system: child, arguments: []).run(argv[2], fds: fds)
+      case "notify": if argv.last == "fork" { noteCame = true } else { notes += argv.dropFirst() }
       default: break
       }
       return ""
@@ -388,6 +430,13 @@ func files(_ paths: [String]) -> Machine {
   // the function's status stands.
   let forked = rc("fn sigint { echo caught; status=handler }; @{ notify sigint; echo in; exit 3 }; echo $status", m)
   #expect(forked.out == "in\ncaught\nhandler\n")
+  // One that comes to a fork's note group ends the fork at its next command.
+  let ended = rc("@{ echo in; notify fork; echo never }; echo $status", m)
+  #expect(ended.out == "in\ninterrupted\n")
+  m.noteCame = false
+  // What `&` starts, a program or anything else, is out of rc's group.
+  _ = rc("cat & {cat; cat} &", m)
+  #expect(m.left == 2)
 }
 
 /// sigexit as rc's input ends (a main calls `end`), once.
@@ -445,4 +494,246 @@ final class RefusingStream: RcStream {
   shell.run("echo restart nobody >[1=3]; echo $status", fds: [0: MemoryStream(), 1: out, 2: err, 3: RefusingStream()])
   #expect(out.text == "write error\n")
   #expect(err.text == "echo: write error: file does not exist\n")
+}
+
+/// A pipe's writing end whose reader has gone.
+final class ClosedPipe: RcStream {
+  var writes = 0
+  var broken: Bool { writes > 0 }
+  func write(_ bytes: [UInt8]) { writes += 1 }
+  func read() -> [UInt8]? { nil }
+  func close() {}
+}
+
+/// A builtin's write whose reader has gone ends what wrote it, as Plan 9
+/// ends a program: rc, or the copy of rc it ran in, with the note's text.
+@Test func aWriteToAClosedPipeEndsItsWriter() {
+  let shell = Rc(system: Machine(), arguments: [])
+  let out = ClosedPipe(), err = MemoryStream()
+  let fds: [Int32: RcStream] = [0: MemoryStream(), 1: MemoryStream(), 2: err, 3: out]
+  #expect(shell.run("@{while(~ a a) echo y >[1=3]}", fds: fds))
+  #expect(shell.status == "sys: write on closed pipe" && out.writes == 1)
+  #expect(!shell.run("while(~ a a) echo y >[1=3]", fds: fds))
+  #expect(shell.status == "sys: write on closed pipe" && out.writes == 2)
+  #expect(err.text.isEmpty)
+}
+
+/// One of rc's own descriptors, as the process has it: `standard` its number.
+final class Own: RcStream {
+  let standard: Int32?
+  init(_ fd: Int32) { standard = fd }
+  func write(_ bytes: [UInt8]) {}
+  func read() -> [UInt8]? { nil }
+  func close() {}
+}
+
+/// Which of rc's descriptors a program is given a ring for: no 2 where it
+/// names 1's stream, and its stderr then follows its stdout.
+@Test func aProgramsStderrSharesItsStdoutsRing() {
+  /// The numbers `script`'s last program is given, and where its 1 goes.
+  func given(_ script: String, _ fds: [Int32: RcStream]? = nil) -> (fds: [Int32], out: RcStream?) {
+    let m = Machine()
+    Rc(system: m).run(script, fds: fds ?? [0: MemoryStream(), 1: MemoryStream(), 2: MemoryStream()])
+    return (m.given.map(\.fd), m.given.first { $0.fd == 1 }?.stream)
+  }
+  #expect(given("false").fds == [0, 1, 2])
+  #expect(given("false >[2=1]").fds == [0, 1])
+  #expect(given("false >[1=2]").fds == [0, 1])
+  // Left to right: both to the file, or only 1.
+  #expect(given("false >f >[2=1]").fds == [0, 1])
+  #expect(given("false >[2=1] >f").fds == [0, 1, 2])
+  // Two openings of one file are two streams.
+  #expect(given("false >f >[2]f").fds == [0, 1, 2])
+  // Into a pipe, by the stage's redirection or a brace's around it.
+  #expect(given("false >[2=1] | ~ a a").fds == [0, 1])
+  #expect(given("false | ~ a a").fds == [0, 1, 2])
+  #expect(given("{ false } >[2=1] | ~ a a").fds == [0, 1])
+  // Into a backquote's capture.
+  #expect(given("x=`{false >[2=1]}").fds == [0, 1])
+  // rc's own: distinct, or 2 going by 1 where rc was given no 2.
+  let own: [Int32: RcStream] = [0: Own(0), 1: Own(1), 2: Own(2)]
+  #expect(given("false", own).fds == [0, 1, 2])
+  #expect(given("false >[2=1]", own).fds == [0, 1])
+  #expect(given("false", [0: Own(0), 1: Own(1), 2: Own(1)]).fds == [0, 1])
+  #expect(given("false >f", [0: Own(0), 1: Own(1), 2: Own(1)]).fds == [0, 1, 2])
+  // A 1 closed, or one that is read, leaves 2 its own; above 2 all have theirs.
+  #expect(given("false >[1=]").fds == [0, 2])
+  #expect(given("false >[2=1] >[3=1]").fds == [0, 1, 3])
+  let source = MemoryStream(source: true)
+  #expect(Rc.given([1: source, 2: source], below: 64, most: 16).map(\.fd) == [1, 2])
+  // The limits.
+  let many = Dictionary(uniqueKeysWithValues: (0..<70).map { (Int32($0), Own(Int32($0)) as RcStream) })
+  #expect(Rc.given(many, below: 64, most: 16).map(\.fd) == Array(0..<16))
+}
+
+/// The machine with the device's pipes and threads: a program runs from its
+/// start, holding its streams, and rc's forks run beside it (`threads` false:
+/// the system has no thread for them).
+final class Threaded: Machine, @unchecked Sendable {
+  var threads = true
+  static let starting = NSLock()
+  nonisolated(unsafe) static var last: UInt64 = 1000
+
+  final class Beside: RcJob, @unchecked Sendable {
+    let id: UInt64
+    let done = DispatchSemaphore(value: 0)
+    nonisolated(unsafe) var status = ""
+    init(_ body: @escaping @Sendable () -> String) {
+      id = Threaded.starting.withLock {
+        Threaded.last += 1
+        return Threaded.last
+      }
+      _ = startThread(stackSize: 1 << 20) { [self] in
+        status = body()
+        done.signal()
+      }
+    }
+    func wait() -> String {
+      done.wait()
+      done.signal()
+      return status
+    }
+  }
+
+  override func pipe() -> (RcStream, RcStream) { PipeStream.pair() }
+
+  override func start(_ path: String, _ argv: [String], fds: [Int32: RcStream], environment: [String]) throws(RcRefusal) -> RcJob? {
+    Self.starting.lock()
+    let started = Result { () throws(RcRefusal) in try super.start(path, argv, fds: fds, environment: environment) }
+    Self.starting.unlock()
+    guard let job = try started.get() else { return nil }
+    let work = Unchecked((job, fds.values.filter { $0.hold() }))
+    return Beside {
+      defer { for s in work.value.1 { s.close() } }
+      return work.value.0.wait()
+    }
+  }
+
+  override func spawn(_ body: @escaping @Sendable () -> String) -> RcJob? { threads ? Beside(body) : nil }
+
+  /// A fork's directory is its own.
+  override func fork() -> RcSystem {
+    let copy = Threaded()
+    (copy.files, copy.cwd, copy.threads, copy.starts) = (files, cwd, threads, starts)
+    return copy
+  }
+}
+
+/// More than a pipe holds before its writer waits: 64 KiB in lines of 1 KiB.
+let much = "s=0123456789abcde; for(i in 1 2 3 4 5 6) s=$s^x^$s; "
+  + "fn much { for(i in 1 2 3 4 5 6 7 8) for(j in 1 2 3 4 5 6 7 8) echo $s }; "
+
+/// A pipeline's builtin stages run beside their readers.
+@Test(.timeLimit(.minutes(1))) func aBuiltinStageRunsBesideItsReader() {
+  func threaded(_ script: String) -> (out: String, err: String, rc: Rc) { rc(script, Threaded()) }
+  // A stage with no end ends with its reader, by the note: a program's, a
+  // brace's in rc, and through a stage between.
+  let ended = "y\nsys: write on closed pipe|\n"
+  #expect(threaded("{while(~ a a) echo y} | one; echo $status").out == ended)
+  #expect(threaded("{while(~ a a) echo y} | {one}; echo $status").out == ended)
+  #expect(threaded("fn f {while(~ a a) echo y}; f | one; echo $status").out == ended)
+  #expect(threaded("yes | {one}; echo $status").out == "y\nno reader|\n")
+  #expect(threaded("{yes} | one; echo $status").out == "y\nno reader|\n")
+  // More than the pipe holds, whole, into a program, a brace, a second pipe
+  // and a backquote; and with a stage that hasn't the threads.
+  for threads in [true, false] {
+    let m = Threaded()
+    m.threads = threads
+    #expect(rc(much + "much | wc", m).out == "64\n")
+    #expect(rc(much + "{much} | {wc}", m).out == "64\n")
+    #expect(rc(much + "{much} | {cat} | {upper} | wc", m).out == "64\n")
+    #expect(rc(much + "x=`{{much} | {cat}}; echo $#x", m).out == "64\n")
+    #expect(rc(much + "{{much} | {cat}} | {wc}", m).out == "64\n")
+    #expect(rc(much + "much | ~ a a; echo done", m).out == "done\n")
+  }
+  // What a stage leaves running holds the pipe, as a fork's descriptors do.
+  #expect(threaded(much + "{much &} | wc").out == "64\n")
+}
+
+/// What a pipeline's stages say and change is the same beside each other as
+/// one after the other, and as Plan 9's forks: statuses joined, each stage
+/// seeing the $status there was before the pipeline, its changes its own but
+/// the last's, and $apid only a background command's.
+@Test(.timeLimit(.minutes(1))) func stagesSayAndChangeTheSameEitherWay() {
+  func both(_ script: String, _ out: String, _ err: String = "") {
+    for threads in [true, false] {
+      let m = Threaded()
+      m.threads = threads
+      m.files["/home/src/a"] = []
+      let r = rc(script, m)
+      #expect(r.out == out && r.err == err, "\(script), \(threads)")
+    }
+  }
+  both("{~ a b} | {~ a a}; echo $status", "no match|\n")
+  both("{~ a b} | {~ a a} | {~ a b}; echo $status", "no match||no match\n")
+  both("{exit 3} | {~ a a}; echo $status", "3|\n")
+  both("~ a b; {~ a a} | {~ a a} | echo $status", "no match\n")
+  both("x=1; {x=2; cd src; fn f {}} | {y=3; cat}; echo $x $y; pwd; whatis f; echo $status", "1 3\n/home\nnot found\n")
+  both("cd src | cat; pwd; {~ a a} | cd src; pwd", "/home\n/home/src\n")
+  both("fn f {z=2; cd src}; f | f | cat; echo $#z; pwd", "0\n/home\n")
+  both("{~ a a} | {~ a a}; echo $#apid", "0\n")
+  // A stage's errors are its own, and said.
+  both("a=(1 2) b=(1 2 3); echo $a^$b | cat; echo after", "after\n", "rc: mismatched list lengths in concatenation\n")
+  let eval = rc("{eval 'echo )'} | cat; echo after $status", Threaded())
+  #expect(eval.out == "after syntax error|\n" && !eval.err.isEmpty)
+  // The last stage's exit is rc's.
+  both("{~ a a} | exit 3; echo never", "")
+  // & and wait: a pipeline between them changes neither.
+  let r = rc("{~ a b} & a=$apid; {~ a a} | {~ a a}; ~ $apid $a && echo same; wait $a; echo $status", Threaded())
+  #expect(r.out == "same\nno match\n")
+  let background = rc("{{~ a b} | {~ a a}} & wait $apid; echo $status", Threaded())
+  #expect(background.out == "no match|\n")
+}
+
+/// A program starts in the directory of the copy of rc that starts it, and
+/// no variable says which.
+@Test(.timeLimit(.minutes(1))) func aProgramStartsInItsRcsDirectory() {
+  func started(_ script: String) -> (out: String, starts: [String], machine: Machine) {
+    let m = Threaded()
+    m.files["/home/src/f"] = Array("f\n".utf8)
+    m.envGroup = "/env"
+    let shell = Rc(system: m, arguments: []), out = MemoryStream()
+    _ = shell.takeEnvironmentFiles()
+    shell.run(script, fds: [0: MemoryStream(), 1: out, 2: MemoryStream()])
+    return (out.text, m.starts.sorted, m)
+  }
+  let one = started("x=1; cd src; cat f; echo $#PWD")
+  #expect(one.out == "f\n0\n" && one.starts == ["cat /home/src"])
+  #expect(one.machine.files["/env/x"] != nil && one.machine.files["/env/PWD"] == nil)
+  #expect(started("{cd src; cat f} | upper").starts == ["cat /home/src", "upper /home"])
+  #expect(started("cat src/f | {cd src; upper}").starts == ["cat /home", "upper /home/src"])
+  #expect(started("@{cd src; cat f}; cat src/f").starts == ["cat /home", "cat /home/src"])
+  #expect(started("cd src; rc -c pwd").out == "/home/src\n")
+  #expect(started("cd src; rc -c 'cd /home; cat src/f'").starts == ["cat /home", "rc /home/src"])
+}
+
+/// A machine that has run out of something: `cat` can't be looked for, and `wc`, which is there, can't be started.
+final class Spent: Machine {
+  override func executable(_ path: String) throws(RcRefusal) -> Bool {
+    if path == "/bin/cat" { throw RcRefusal("out of objects") }
+    return try super.executable(path)
+  }
+  override func start(_ path: String, _ argv: [String], fds: [Int32: RcStream], environment: [String]) throws(RcRefusal) -> RcJob? {
+    if path == "/bin/wc" { throw RcRefusal("no memory") }
+    return try super.start(path, argv, fds: fds, environment: environment)
+  }
+}
+
+/// A command that can't start says why, once, wherever it stands; it isn't `not found`.
+@Test func aCommandThatCantStartSaysWhy() {
+  func spent(_ script: String) -> (out: String, err: String, rc: Rc) { rc(script, Spent()) }
+  let cat = "cat: can't start: out of objects\n", wc = "wc: can't start: no memory\n"
+  #expect(spent("cat").err == cat)
+  #expect(spent("wc").err == wc)
+  #expect(spent("wc; echo $status").out == "can't start\n")
+  #expect(spent("exec wc").err == wc)
+  #expect(spent("wc &").err == wc)
+  let piped = spent("echo a | wc; echo $status")
+  #expect(piped.err == wc)
+  #expect(piped.out == "can't start\n")
+  #expect(spent("wc | upper; echo $status").out == "can't start|\n")
+  #expect(spent("whatis cat").err == "cat: can't look for it: out of objects\n")
+  // The rest of $path is still looked in, and a name that is nowhere is still not found.
+  #expect(spent("path=(/bin /usr); nonesuch").err == "nonesuch: not found\n")
+  #expect(spent("echo a | upper").out == "A\n")
 }

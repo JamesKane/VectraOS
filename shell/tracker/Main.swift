@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// bin/tracker (D107, after todhchai's M6j): Tracker on croi, in full Swift:
+// bin/tracker (D107, after todhchai's M6j): Tracker:
 // the desktop (the volume's root at /data, its icons over the storyboard's
 // grid, beneath every window), a window per folder or query opened from it
 // (each at its `Tracker:Frame`, fed by a thread of its own in Feed.swift),
@@ -22,13 +22,11 @@ import KitPlatform
 import Node
 import Radharc
 import Settings
-import Synchronization
 import Sys
 import Tracker
 import TrackerApp
 import UICore
 import VX
-import VectraOSLibc
 
 func fail(_ what: String) -> Never {
   print("tracker: FAILED: \(what)")
@@ -55,26 +53,24 @@ final class PendingBegin: @unchecked Sendable {
   }
 }
 
-/// Shared state between the `ChooserServer` thread and `@MainActor`.
+/// Shared state between the `ChooserServer`'s thread and the main one.
 final class ChooserBridge: @unchecked Sendable {
   struct Inner {
     var begins: [PendingBegin] = []
     var cancels: [UInt64] = []
     var confirmID: UInt64?
-    var confirmResult: Result<UInt32, RadharcIPC.WindowError>?
+    var confirmResult: Result<UInt64, RadharcIPC.WindowError>?
     var bellSeq: Int64 = 0
     var ready = false
     var activeChoosers: [UInt64] = []
   }
-  let state = Mutex(Inner())
-  let bell: UInt32
+  let state = Locked(Inner())
+  let bell: Counter
   var waker: (@Sendable () -> Void)?
 
   init() throws(Status) {
-    bell = try Counter.create().release()
+    bell = try Counter.create()
   }
-
-  deinit { _ = Handle(raw: bell) }
 
   func enqueueBegin(_ b: PendingBegin) {
     state.withLock { $0.begins.append(b) }
@@ -93,10 +89,8 @@ final class ChooserBridge: @unchecked Sendable {
       return s.bellSeq + 1
     }
     waker?()
-    let c = Handle(raw: bell)
-    _ = try? Counter.wait(c, until: target)
-    _ = c.release()
-    let res = state.withLock { s -> Result<UInt32, RadharcIPC.WindowError> in
+    try? bell.wait(until: target)
+    let res = state.withLock { s -> Result<UInt64, RadharcIPC.WindowError> in
       defer { s.confirmResult = nil }
       return s.confirmResult ?? .failure(.invalid)
     }
@@ -106,15 +100,13 @@ final class ChooserBridge: @unchecked Sendable {
     }
   }
 
-  func finishConfirm(_ result: Result<UInt32, RadharcIPC.WindowError>) {
+  func finishConfirm(_ result: Result<UInt64, RadharcIPC.WindowError>) {
     state.withLock { s in
       s.confirmID = nil
       s.confirmResult = result
       s.bellSeq += 1
     }
-    let c = Handle(raw: bell)
-    try? Counter.add(c, 1)
-    _ = c.release()
+    try? bell.add(1)
   }
 }
 
@@ -136,7 +128,7 @@ struct ChooserHandler: RadharcIPC.ChooserHandler {
   }
 }
 
-@MainActor final class NativeHost: TrackerHost {
+final class NativeHost: TrackerHost {
   let session: Session
   let ns: Namespace
   let bridge: ChooserBridge
@@ -145,7 +137,7 @@ struct ChooserHandler: RadharcIPC.ChooserHandler {
   var queries: [(path: String, window: KitWindow, app: QueryWindow, feed: Feed)] = []
   var choosers: [(id: UInt64, window: KitWindow, app: ChooserView, clientApp: String)] = []
   var desktop: (window: KitWindow, app: FolderWindow, feed: Feed)?
-  var said: Set<String> = []
+  var said: [String] = []
   var wrote = false
 
   init(session: Session, ns: Namespace, bridge: ChooserBridge, testing: Bool) {
@@ -274,8 +266,8 @@ struct ChooserHandler: RadharcIPC.ChooserHandler {
       say("routed \(path)")
       return nil
     } catch {
-      say("route \(path): \(error)")
-      return error == .refused ? "Nothing opens \(type)" : "Can't route: \(error)"
+      say("route \(path): \(error.description)")
+      return error == .refused ? "Nothing opens \(type)" : "Can't route: \(error.description)"
     }
   }
 
@@ -306,7 +298,7 @@ struct ChooserHandler: RadharcIPC.ChooserHandler {
   }
 
   /// Processes queued chooser requests (`begin`, `cancel`, `confirm`) on
-  /// `@MainActor`.
+  /// the main thread.
   func woken() {
     let (begins, cancels, confirmID) = bridge.state.withLock { s -> ([PendingBegin], [UInt64], UInt64?) in
       let b = s.begins
@@ -380,7 +372,7 @@ struct ChooserHandler: RadharcIPC.ChooserHandler {
 
   func once(_ line: String) {
     guard !said.contains(line) else { return }
-    said.insert(line)
+    said.append(line)
     say(line)
   }
 
@@ -401,14 +393,18 @@ struct ChooserHandler: RadharcIPC.ChooserHandler {
   }
 }
 
+/// Whether the rules' text has the plumber's folder rule.
+func hasFolderRule(_ rules: String) -> Bool {
+  rules.split(separator: "\n").contains { $0.utf8.elementsEqual("plumb to folder".utf8) }
+}
+
 @main struct TrackerMain {
-  @MainActor static func main() async {
+  static func main() {
     let start = Startup.current
     guard let ns = processNamespace() else { fail("no namespace") }
     let bridge: ChooserBridge
     do throws(Status) { bridge = try ChooserBridge() } catch { fail("no chooser bridge: \(error.rawValue)") }
-    let session: Session
-    do { session = try Session() } catch { fail("no session: \(error)") }
+    guard let session = try? Session() else { fail("no session") }
     session.appName = "Tracker"
     bridge.waker = session.waker
 
@@ -422,7 +418,7 @@ struct ChooserHandler: RadharcIPC.ChooserHandler {
         return out
       })
       if (try? tree.serve(export)) != nil {
-        _ = try? Thread.spawn { try? dispatcher.run() }.release()
+        _ = try? Thread.spawn { dispatcher.run() }.release()
       }
     }
 
@@ -431,7 +427,7 @@ struct ChooserHandler: RadharcIPC.ChooserHandler {
     session.onWake = { host.woken() }
     session.onMoved = { w, x, y in host.moved(w, x, y) }
     if var rules = try? ns.open("/mnt/plumb/rules"), let current = try? rules.readText(),
-      !current.contains("plumb to folder")
+      !hasFolderRule(current)
     {
       try? rules.writeText(
         "type is folder\nplumb to folder\n\ntype is text\ndata matches '/data(/[^.]*)?'\nplumb to folder\n\n"
@@ -446,19 +442,18 @@ struct ChooserHandler: RadharcIPC.ChooserHandler {
       return false
     }
     // Register the file chooser with Radharc (`/svc/windows/chooser`).
-    if let ch = try? ns.connect("/svc/windows/chooser"), let pair = try? Channel.create() {
+    // (A dispatcher of its own: `confirm` waits for the main thread.)
+    if let ch = try? ns.connect("/svc/windows/chooser"), let choosing = try? IPCDispatcher(), let pair = try? choosing.pair() {
       var provider = RadharcIPC.ChooserProviderClient(channel: ch)
-      try? provider.register(chooser: pair.a)
-      let serverRaw = pair.b.release()
-      _ = try? Thread.spawn {
-        var server = RadharcIPC.ChooserServer(channel: Handle(raw: serverRaw), impl: ChooserHandler(bridge: bridge))
-        try? server.serve()
-      }.release()
+      if (try? choosing.add(RadharcIPC.ChooserServer(channel: pair.b, impl: ChooserHandler(bridge: bridge)))) != nil {
+        _ = try? Thread.spawn { choosing.run() }.release()
+        try? provider.register(chooser: pair.a)
+      }
     }
 
-    do { try host.openDesktop() } catch { fail("no desktop: \(error)") }
+    guard (try? host.openDesktop()) != nil else { fail("no desktop") }
 
-    await session.run()
+    session.run()
     print("tracker: ended")
     Process.exit(code: 0)
   }

@@ -364,3 +364,78 @@ private func waitsAsRunning(_ l: Launcher) -> Bool {
   // The forwarder was pointed at the new instance.
   #expect(eventually { (try? client.open("drivers/s")) != nil })
 }
+
+/// The service that holds the hardware isn't ended while the machine runs: a
+/// command to end it is refused, and where it ends all the same, or the
+/// launcher would have to end it before its devices are quiet, the machine
+/// is reset, once and before anything else is done about it.
+@Test func theEndOfTheOneThatHoldsTheHardwareResetsTheMachine() throws {
+  let l = try launcher()
+  var stopped = false
+  defer { if !stopped { l.stop() } }
+  l.allow(resource: .mmio, try Counter.create())
+  try l.start([
+    (path: "d.m", text: "service d\nprogram tree\nresource mmio\nexport\nshutdown nothing quiesce\n"),
+    (path: "o.m", text: "service o\nprogram tree\nexport\nshutdown nothing sync\n"),
+  ])
+  let resets = { l.backing.resets.withLock { $0 } }
+  var kinds: [LaunchError.Kind] = []
+  do throws(LaunchError) { try l.kill("d") } catch { kinds.append(error.kind) }
+  do throws(LaunchError) { try l.restart("d") } catch { kinds.append(error.kind) }
+  #expect(kinds == [.denied, .denied])
+  #expect(l.status.hasPrefix("d running restarts 0\n") && resets().isEmpty)
+  // Any other may end, or not take its line, and the machine runs on.
+  try l.kill("o")
+  #expect(waitForPrefix(l, "o exited") && resets().isEmpty)
+  l.stop()
+  stopped = true
+  #expect(resets() == ["d didn't take its shutdown line"])
+}
+
+/// Where the one that holds the hardware doesn't say that its devices are
+/// quiet, a restart is refused, again when it is asked again, and a power-off goes on.
+@Test func aRestartIsRefusedWhileADeviceMayRunOnAndAPowerOffIsNot() throws {
+  let l = try launcher()
+  defer { l.stop() }
+  l.allow(resource: .mmio, try Counter.create())
+  try l.start([(path: "devmgr.m", text: "service devmgr\nprogram tree\nresource mmio\nexport\nshutdown nothing quiesce\n")])
+  for _ in 0..<2 {
+    var said = ""
+    do throws(LaunchError) { try l.powerDown("reboot") } catch { said = error.description }
+    #expect(said == "devmgr hasn't quieted the devices: a GPU may run on in the next system's memory; turn the power off")
+  }
+  // The command itself was tried: the tree of this one has no such file.
+  var said = ""
+  do throws(LaunchError) { try l.powerDown("poweroff") } catch { said = error.description }
+  #expect(said == "devmgr refused poweroff")
+  #expect(l.backing.resets.withLock { $0.isEmpty })
+}
+
+/// A device that a reset stops holds up no restart: the file that the line was
+/// refused by says so of each, and anything else counts as one that may run on.
+@Test func aRestartGoesOnOverADeviceThatAResetStops() throws {
+  for (says, refused) in [("disk reset", false), ("gpu power", true)] {
+    let l = try launcher()
+    defer { l.stop() }
+    l.allow(resource: .mmio, try Counter.create())
+    try l.start([(path: "devmgr.m", text: "service devmgr\nprogram unquiet\narg \(says)\nresource mmio\nexport\nshutdown ctl quiesce\n")])
+    var said = ""
+    do throws(LaunchError) { try l.powerDown("reboot") } catch { said = error.description }
+    #expect(said == (refused ? "devmgr hasn't quieted the devices: a GPU may run on in the next system's memory; turn the power off" : "devmgr refused reboot"))
+  }
+  #expect(Launcher.Devices(.taken) == .quiet)
+  #expect(Launcher.Devices(.not("a reset\nb reset\n")) == .resetStops)
+  for says in ["", "a reset\nb power\n", " reset\n", "reset\n", "areset\n"] { #expect(Launcher.Devices(.not(says)) == .mayRunOn, "\(says)") }
+}
+
+@Test func theOneThatHoldsTheHardwareEndsByItself() throws {
+  let l = try launcher()
+  defer { l.stop() }
+  l.allow(resource: .mmio, try Counter.create())
+  try l.start([(path: "d.m", text: "service d\nprogram tree\nresource mmio\nexport\n")])
+  var d = try l.open("d")
+  var ctl = try d.open("ctl")
+  try? ctl.writeText("exit 3")
+  #expect(waitFor(l, "d exited 3 restarts 0"))
+  #expect(l.backing.resets.withLock { $0 } == ["d ended"])
+}

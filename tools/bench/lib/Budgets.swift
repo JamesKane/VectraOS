@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// The budget lines a boot prints (kernel/Kernel/Trace/Budgets.swift, m2),
-// read into Judge's units.
+// The budget lines a boot prints, read into Judge's units.
 
 /// One budget line from a boot, in Judge's units: seconds, the count, or bytes.
 public struct Reported: Equatable {

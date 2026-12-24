@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// kit-test (boot-kit): Kit on the device, in full Swift over tier 1's
-// builds of the text stack, UICore and the SDK.
+// kit-test (boot-kit): Kit on the device.
 // - The faces in /lib/fonts, and those Platinum Indigo's typefaces name.
 // - The sample drawn as the host draws it (ui/kit/tests/kit-sample.tsv,
 //   at /lib/kit), in the theme in force.
 // - A form in a window of Radharc's, placed at 100, 100: its background
 //   on the screen; Tab to its field, "Hi" typed (Shift from kbdfs's
-//   keymap), Enter submitting it, Control-S running an async action; a
+//   keymap), Enter submitting it, Control-S running an action; a
 //   click on a button (qemu.sh's `qemu: sendkey`, `qemu: mouse_move`,
 //   `qemu: mouse_button`).
 // - An alert wider than that window: on the screen past the window's edge,
@@ -15,20 +14,19 @@
 //   answer; then its popup gone and the form typed in again.
 // - Neon Tab loaded through theme/ctl: the window redrawn in it, the
 //   sample drawn as recorded in it and its own faces; then Platinum Indigo.
-// - A session asked to draw on the GPU, with none to draw on: the CPU draws, and everything above is as
-//   without the ask.
+
 // - An idle Kit window: its loop wakes only for a wake.
+// - A menu whose rows come a frame after it, opened again and again: they
+//   are shown though Radharc refused a frame of its popup's.
 // - A second window opened: the first, losing the focus, isn't drawn
 //   again.
 
 import Kit
-import KitGPU
 import KitPlatform
 import KitSample
 import Node
 import Sys
 import VX
-import VectraOSLibc
 
 /// The screen's pixel at x, y (Radharc's `pixel`), as six hex digits.
 func pixel(_ ns: Namespace, _ x: Int, _ y: Int) -> String {
@@ -82,7 +80,7 @@ func shows(_ ns: Namespace, _ x: Int, _ y: Int, _ want: String) -> Bool {
   return false
 }
 
-@MainActor final class Form: App {
+final class Form: App {
   var name = ""
   var submitted: String?
   var sent: String?
@@ -100,15 +98,13 @@ func shows(_ ns: Namespace, _ x: Int, _ y: Int, _ want: String) -> Bool {
   var title: String { "Form" }
   var actions: [ActionHandler] {
     [ActionHandler(Action("form.send", label: "Send", key: KeyPress(.character(0x73), control: true))) { [self] _ in
-       // As a handler awaiting work would.
-       for _ in 0..<3 { await Task.yield() }
        sent = name
      }]
   }
   var body: Group {
     VStack {
       Text("Name")
-      TextField("Name", text: Binding(self, \.name), width: .pixels(200)) { [self] in submitted = $0 }
+      TextField("Name", text: Binding(get: { [self] in name }, set: { [self] in name = $0 }), width: .pixels(200)) { [self] in submitted = $0 }
       HStack {
         Button(action: "form.send")
         Button("Count") { [self] in counted += 1 }
@@ -117,25 +113,134 @@ func shows(_ ns: Namespace, _ x: Int, _ y: Int, _ want: String) -> Bool {
   }
 }
 
+/// A menu whose rows come a frame after it opens, as Deskbar's do once it has read the apps: nothing else is drawn after them.
+final class LateMenu: App {
+  var open = false
+  /// Frames built since it opened, and how many rows it has.
+  var built = 0
+  var rows: Int { built < 2 ? 1 : 6 }
+  var title: String { "Late" }
+  var actions: [ActionHandler] { [ActionHandler(Action("late.row", label: "Row")) { _ in }] }
+  var body: Group { LateMenuView(app: self) }
+}
+
+struct LateMenuView: View {
+  let app: LateMenu
+  func build(_ c: inout BuildContext, id: String) {
+    if app.open { app.built += 1 }
+    var entries: [MenuItem] = []
+    for n in 0..<app.rows { entries.append(MenuItem("late.row", label: "Row \(n)")) }
+    _ = c.ui.menu("late", shown: app.open, at: (10, 10), entries: entries, hasDefault: false)
+  }
+}
+
+/// Opens the menu `times` over: its last rows are in its popup's pixels each time, though Radharc refuses each present its owner's frames make.
+func lateMenus(_ ns: Namespace, _ times: Int) {
+  guard let session = try? Session() else { return check(false, "a session for the menu") }
+  let app = LateMenu()
+  guard let w = try? session.open(app, width: 200, height: 260, at: (100, 100)) else { return check(false, "a window for the menu") }
+  var refused = 0, shown = 0, opened = 0, looking = false
+  // Every present of the popup but its own frames' is refused, so its rows come only if it asks for one.
+  session.popupRefused = { own in
+    if !own { refused += 1 }
+    return !own
+  }
+  // The first menu's popup can't be opened with its first frame, as where the machine has run out of something: the next frame opens it.
+  var unopened = 0
+  session.popupUnopened = {
+    unopened += 1
+    return unopened == 1
+  }
+  let waker = session.waker
+  session.afterFrame = { _ in
+    if !app.open {
+      if opened == times { return true }
+      app.open = true
+      app.built = 0
+      opened += 1
+      session.redraw(w)
+    } else if app.built < 2 {
+      session.redraw(w)
+    } else if !looking {
+      looking = true
+      // Looked for by a thread of its own, so that the window's loop draws only what it asks for itself.
+      _ = try? Sys.Thread.spawn {
+        let found = rowsShown(ns, 6)
+        sleep(until: .now + .milliseconds(1))
+        lateFound.withLock { $0 = found }
+        waker()
+      }
+    } else if let found = lateFound.withLock({ f in defer { f = nil }; return f }) {
+      if found { shown += 1 }
+      looking = false
+      app.open = false
+      session.redraw(w)
+    }
+    return false
+  }
+  session.run()
+  print("kit-test: \(times) menus, \(refused) presents of theirs refused")
+  check(unopened == times + 1, "a popup that couldn't be opened is opened with the next frame (\(unopened) asked for)")
+  check(refused >= times, "the popup's presents were refused (\(refused))")
+  check(shown == times, "a menu's rows that come a frame after it are shown each time (\(shown) of \(times))")
+}
+
+let lateFound = Locked<Bool?>(nil)
+
+/// Whether Radharc's one popup comes to show `rows` rows: ink in each of as many equal bands of it, within 5 s.
+func rowsShown(_ ns: Namespace, _ rows: Int) -> Bool {
+  let end = Clock.monotonic() + 5_000_000_000
+  while Clock.monotonic() < end {
+    sleep(until: .now + .milliseconds(20))
+    var place: [Int] = []
+    for l in (ns.readText("/svc/windows/status") ?? "").split(separator: "\n") where l.hasPrefix("popup ") {
+      place = l.split(separator: " ").dropFirst().compactMap { Int($0) }
+    }
+    guard place.count == 5, place[4] > 20 * rows, var p = try? ns.open("/svc/windows/pixel"),
+      (try? p.writeText("\(place[1] + 6) \(place[2] + 6) \(place[3] - 12) \(place[4] - 12) 60 60")) != nil, let text = try? p.readText()
+    else { continue }
+    let lines = text.split(separator: "\n").dropFirst().map { Array($0.utf8) }
+    guard lines.count == 60 else { continue }
+    var bands = 0
+    for b in 0..<rows {
+      var ink = false
+      for l in lines[(b * 10)..<(b * 10 + 10)] {
+        for i in stride(from: 0, to: l.count - 5, by: 6) {
+          for k in 0..<6 where l[i + k] != lines[0][k] { ink = true }
+        }
+      }
+      if ink { bands += 1 }
+    }
+    if bands == rows { return true }
+  }
+  return false
+}
+
 /// The steps after the window's frames, each waiting for what the last
 /// asked for.
-enum Step { case shown, focused, typed, submitted, pasted, sent, clicked, asked, answered, resumed, neon, platinum, accent, settle, idle, unfocused, done }
+enum Step { case shown, focused, typed, submitted, copied, pasted, sent, clicked, asked, answered, resumed, neon, platinum, accent, settle, idle, unfocused, done }
+
+/// What an error of the session's says (Embedded Swift prints no `any Error`).
+func words(_ e: any Error) -> String {
+  if let e = e as? LoopError { return e.description }
+  if let e = e as? WindowError { return e.description }
+  return "an error of another kind"
+}
 
 @main struct KitTest {
-  @MainActor static func main() async {
+  static func main() {
     guard let ns = processNamespace() else {
       Log.error("kit-test: FAILED: no namespace")
-      exit(1)
+      Process.exit(code: 1)
     }
     let installed = Session.installedFonts()
     check(installed.count == 16, "the faces in /lib/fonts are read (\(installed.count))")
     let session: Session
     do { session = try Session() } catch {
-      Log.error("kit-test: FAILED: a session: \(error)")
-      exit(1)
+      Log.error("kit-test: FAILED: a session: \(words(error))")
+      Process.exit(code: 1)
     }
-    // Asked to draw on the GPU, with none in /dev (this manifest mounts none): the CPU draws the windows.
-    session.drawOnGPU()
+
     check(session.theme.name == "platinum-indigo", "the session is in the theme in force, Platinum Indigo")
     check([FontRole.display, .body, .mono, .ui].allSatisfy { session.fonts.has($0) },
           "its typefaces name a face for each role")
@@ -156,10 +261,10 @@ enum Step { case shown, focused, typed, submitted, pasted, sent, clicked, asked,
     let form = Form()
     let window: KitWindow
     do { window = try session.open(form, width: 320, height: 160, at: (100, 100)) } catch {
-      Log.error("kit-test: FAILED: a window: \(error)")
-      exit(1)
+      Log.error("kit-test: FAILED: a window: \(words(error))")
+      Process.exit(code: 1)
     }
-    check(!window.drawsOnGPU, "a window asked to draw on the GPU, with none, is drawn on the CPU")
+    check(!window.drawsOnGPU, "the window is drawn on the CPU")
     // A point of the window's background, on the screen.
     let (bx, by) = (100 + 316, 100 + 156)
     var step = Step.shown
@@ -209,16 +314,25 @@ enum Step { case shown, focused, typed, submitted, pasted, sent, clicked, asked,
         step = .submitted
       case .submitted where form.submitted != nil:
         check(form.submitted == "Hi", "Enter submits it")
-        // Select all, copy, and paste at the end, through Radharc's clipboard.
-        print("qemu: sendkey ctrl-a ctrl-c end ctrl-v")
+        // Select all, copy, and paste at the end, through Radharc's clipboard: the paste once the copy is in, as a frame that hears
+        // all the keys at once copies after the last of them.
+        print("qemu: sendkey ctrl-a ctrl-c")
+        step = .copied
+        later(100)
+      case .copied:
+        guard Snarf.read() == "Hi" else {
+          later(100)
+          break
+        }
+        check(true, "Control-C copies the field's text, read by the focused window's program")
+        print("qemu: sendkey end ctrl-v")
         step = .pasted
       case .pasted where form.name == "HiHi":
-        check(true, "Control-C copies the field's text, Control-V pastes it")
-        check(Snarf.read() == "Hi", "the clipboard has it, read by the focused window's program")
+        check(true, "Control-V pastes it")
         print("qemu: sendkey ctrl-s")
         step = .sent
       case .sent where form.sent != nil && w.runner.running.isEmpty:
-        check(form.sent == "HiHi", "Control-S runs the async action")
+        check(form.sent == "HiHi", "Control-S runs the action")
         check(click("Count", in: w), "the pointer is sent to Count")
         step = .clicked
       case .clicked where form.counted > 0:
@@ -247,7 +361,7 @@ enum Step { case shown, focused, typed, submitted, pasted, sent, clicked, asked,
         print("qemu: sendkey tab")
         step = .resumed
       case .resumed where !w.runner.ui.alertShown && w.runner.ui.focus != 0:
-        check(!(ns.readText("/svc/windows/status") ?? "").contains("\npopup "), "the alert's popup is gone")
+        check(!(ns.readText("/svc/windows/status") ?? "").split(separator: "\n").contains { $0.hasPrefix("popup ") }, "the alert's popup is gone")
         guard var ctl = try? ns.open("/svc/windows/theme/ctl"), (try? ctl.writeText("load neon-tab\n")) != nil else {
           check(false, "Neon Tab is loaded")
           return true
@@ -308,10 +422,11 @@ enum Step { case shown, focused, typed, submitted, pasted, sent, clicked, asked,
       }
       return false
     }
-    await session.run()
+    session.run()
     _ = window
     _ = other
     check(step == .done, "every step is taken")
-    exit(Int32(finish()))
+    lateMenus(ns, 20)
+    Process.exit(code: finish())
   }
 }

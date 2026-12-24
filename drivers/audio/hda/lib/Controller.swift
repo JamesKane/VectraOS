@@ -40,7 +40,14 @@ public enum HDAError: Error, Equatable, Sendable {
 @safe public final class HDAController: @unchecked Sendable {
   public let regs: HDARegisters
   let memory: DMAMemory
+  /// The command rings' and the immediate interface's.
   let lock = Lock()
+  /// The stream descriptors': a word access writes a descriptor's control with
+  /// its status, so two at once could set a RUN again that one has cleared.
+  /// Taken before `lock` where both are.
+  let streamLock = Lock()
+  /// Stopped for good: written with both locks held, read with either.
+  var halted = false
   public let inputStreams: Int
   public let outputStreams: Int
   public private(set) var codecs: UInt16 = 0
@@ -153,8 +160,11 @@ public enum HDAError: Error, Equatable, Sendable {
     regs.store16(Reg.rirbWP, 0x8000)
     regs.store16(Reg.rintCnt, 0xFF)
     rirbRP = 0
-    regs.store8(Reg.corbCtl, 0x02)
-    regs.store8(Reg.rirbCtl, 0x02, clearMask: HDARegisters.rirbStsMask)
+    lock.withLock {
+      guard !halted else { return }
+      regs.store8(Reg.corbCtl, 0x02)
+      regs.store8(Reg.rirbCtl, 0x02, clearMask: HDARegisters.rirbStsMask)
+    }
   }
 
   /// RIRBSTS's flags cleared: a controller that counts responses toward
@@ -173,6 +183,7 @@ public enum HDAError: Error, Equatable, Sendable {
       return r
     }
     return try lock.withLock { () throws(HDAError) -> UInt32 in
+      guard !halted else { throw .noResponse(command) }
       let codec = Int(command >> 28)
       corbWP = (corbWP + 1) & 0xFF
       corb.store32(4 * Int(corbWP), command)
@@ -210,6 +221,9 @@ public enum HDAError: Error, Equatable, Sendable {
   /// stream `tag`, `format`: reset first, its interrupt on each period.
   public func setUp(sd: Int, tag: Int, buffer: UInt64, periods: Int, periodBytes: Int, bdl: Region,
                     format: UInt16) throws(HDAError) {
+    streamLock.lock()
+    defer { streamLock.unlock() }
+    guard !halted else { throw .noStream }
     try reset(sd: sd)
     for i in 0..<periods {
       bdl.store64(16 * i, buffer + UInt64(i * periodBytes))
@@ -232,6 +246,9 @@ public enum HDAError: Error, Equatable, Sendable {
   /// Sets descriptor `sd` running, its SSYNC bit cleared first (a set bit
   /// holds a stream that RUN has started).
   public func run(sd: Int) {
+    streamLock.lock()
+    defer { streamLock.unlock() }
+    guard !halted else { return }
     let sync = regs.load32(Reg.ssync)
     if sync & (1 << UInt32(sd)) != 0 { regs.store32(Reg.ssync, sync & ~(1 << UInt32(sd))) }
     regs.setSdCtl(sd, regs.sdCtl(sd) | Reg.run)
@@ -251,6 +268,9 @@ public enum HDAError: Error, Equatable, Sendable {
 
   /// Stops stream descriptor `sd` and resets it.
   public func stop(sd: Int) throws(HDAError) {
+    streamLock.lock()
+    defer { streamLock.unlock() }
+    guard !halted else { return }
     regs.setSdCtl(sd, regs.sdCtl(sd) & ~(Reg.run | Reg.ioce))
     _ = wait({ regs.sdCtl(sd) & Reg.run == 0 }, for: 10_000_000)
     regs.store32(Reg.intctl, regs.load32(Reg.intctl) & ~(1 << UInt32(sd)))
@@ -272,6 +292,9 @@ public enum HDAError: Error, Equatable, Sendable {
   /// The stream descriptors that raised an interrupt, each's status
   /// cleared: their indexes.
   public func serviceInterrupt() -> [Int] {
+    streamLock.lock()
+    defer { streamLock.unlock() }
+    guard !halted else { return [] }
     let sts = regs.load32(Reg.intsts)
     var out: [Int] = []
     for sd in 0..<(inputStreams + outputStreams) where sts & (1 << UInt32(sd)) != 0 {
@@ -302,6 +325,27 @@ extension HDAController {
     regs.store8(Reg.corbCtl, 0)
     regs.store8(Reg.rirbCtl, 0, clearMask: HDARegisters.rirbStsMask)
     _ = wait({ regs.load8(Reg.corbCtl) & 2 == 0 && regs.load8(Reg.rirbCtl) & 2 == 0 }, for: 10_000_000)
+  }
+
+  /// Every stream and both command rings stopped for good, and waited for: a
+  /// DMA engine has stopped once its run bit reads 0 (§3.3). Whether
+  /// they all have.
+  public func halt() -> Bool {
+    streamLock.lock()
+    lock.lock()
+    defer {
+      lock.unlock()
+      streamLock.unlock()
+    }
+    halted = true
+    let count = inputStreams + outputStreams
+    for sd in 0..<count { regs.setSdCtl(sd, regs.sdCtl(sd) & ~(Reg.run | Reg.ioce)) }
+    regs.store32(Reg.intctl, 0)
+    stopRings()
+    return wait({
+      for sd in 0..<count where regs.sdCtl(sd) & Reg.run != 0 { return false }
+      return regs.load8(Reg.corbCtl) & 2 == 0 && regs.load8(Reg.rirbCtl) & 2 == 0
+    }, for: 100_000_000)
   }
 
   /// `command` through the immediate command interface, which needs no

@@ -11,6 +11,8 @@ import CompilerPluginSupport
 import PackageDescription
 
 let unchecked: [SwiftSetting] = [.unsafeFlags(["-enforce-exclusivity=unchecked"])]
+// The model checker and its two largest models, which run a hundred thousand executions and more: optimised in a debug build too.
+let explored: [SwiftSetting] = unchecked + [.unsafeFlags(["-O"], .when(configuration: .debug))]
 let c23: [SwiftSetting] = [.unsafeFlags(["-Xcc", "-std=gnu23"])]
 // The flags device code is held to everywhere (cmake/CroiUser.cmake's).
 let tier0: [SwiftSetting] = [
@@ -19,10 +21,10 @@ let tier0: [SwiftSetting] = [
   .unsafeFlags(["-Werror", "StrictMemorySafety"]),
 ]
 
-// What C reaches V1's calls through: croi/syscall.h, and the kernel's ABI
-// headers it includes by quoted names.
+// What C reaches V1's calls through: croi/syscall.h, and the ABI headers
+// (module CroiAbi) it includes by quoted names.
 let abiHeaders = CSetting.unsafeFlags([
-  "-I", "\(Context.packageDirectory)/user/include", "-iquote", "\(Context.packageDirectory)/kernel/include",
+  "-I", "\(Context.packageDirectory)/user/include", "-iquote", "\(Context.packageDirectory)/system/sys/host/abi/include",
 ])
 
 // A target list of its own: one literal of them all is too much for the
@@ -52,10 +54,14 @@ let ipc: [Target] = [
     "IPCModel", .product(name: "SwiftParser", package: "swift-syntax"),
   ], path: "system/ipc/idl"),
   .executableTarget(name: "idlc", dependencies: ["IDL"], path: "tools/idlc"),
-  .target(name: "IPC", dependencies: ["IPCWire", "Sys", "Trace", "IPCMacros"], path: "system/ipc/runtime",
+  // Hosted, its transport is channels (system/ipc/host: Croi's, over system/sys/host); the native one, sessions on endpoints, is
+  // built by kernel/tools/build-user.sh.
+  .target(name: "IPC", dependencies: ["IPCWire", "Sys", "Trace", "IPCMacros"], path: "system/ipc",
+          exclude: ["README.md", "c", "idl", "macros", "model", "tests", "wire"],
+          sources: ["host", "runtime/Codec.swift", "runtime/Errors.swift", "runtime/Generated.swift", "runtime/Macros.swift"],
           swiftSettings: tier0),
   // td_wire.h: the wire format in C, over V1's calls (croi/syscall.h, whose
-  // quoted includes find the kernel's ABI headers; -iquote keeps its
+  // quoted includes find the ABI headers; -iquote keeps its
   // time.h from the host's <time.h>). Hosted, only the codec runs: the C
   // client's calls run natively.
   .target(name: "TDWire", path: "system/ipc/c",
@@ -79,7 +85,7 @@ let ipc: [Target] = [
   // The power service's policy (services/power, D130): CPPC levels and thermal steps.
   .target(name: "PowerPolicy", path: "services/power/lib", swiftSettings: tier0),
   .testTarget(name: "PowerTests", dependencies: ["PowerPolicy"], path: "services/power/tests"),
-  // The time service's RTC reading (services/time, D48): its registers as UTC.
+  // The time service's dates (services/time, D48).
   .target(name: "RTC", path: "services/time/lib", swiftSettings: tier0),
   .testTarget(name: "RTCTests", dependencies: ["RTC"], path: "services/time/tests"),
   // The fs protocol and its client side (services/fs/lib): FDIO's, and the
@@ -95,8 +101,8 @@ let ipc: [Target] = [
                     swiftSettings: [.swiftLanguageMode(.v5)]),
   // rc, the shell (shell/rc, V2: tier 1 natively): its grammar and
   // evaluation, over a system.
-  .target(name: "Rc", path: "shell/rc/lib"),
-  .testTarget(name: "RcTests", dependencies: ["Rc"], path: "shell/rc/tests"),
+  .target(name: "Rc", dependencies: ["Sys"], path: "shell/rc/lib"),
+  .testTarget(name: "RcTests", dependencies: ["HostSystem", "Rc"], path: "shell/rc/tests"),
   // drive(1)'s scripts (shell/drive): a user's input, and what it cost.
   .target(name: "Drive", path: "shell/drive/lib", swiftSettings: tier0),
   .testTarget(name: "DriveTests", dependencies: ["Drive"], path: "shell/drive/tests"),
@@ -115,16 +121,18 @@ let ipc: [Target] = [
   // a terminal; the one reader of pages.
   .target(name: "Guide", dependencies: ["Directives"], path: "system/guide/lib", swiftSettings: tier0),
   .testTarget(name: "GuideTests", dependencies: ["Guide"], path: "system/guide/tests"),
-  // The launcher (system/launch, V2): manifests, a job and a process per
-  // service, each process's namespace as its Startup (D65), restarts.
-  .target(name: "Launch", dependencies: ["Directives", "Node", "IPC"], path: "system/launch/lib", swiftSettings: tier0),
+  // The launcher (system/launch, V2): manifests, each service's
+  // namespace as its Startup (D65), restarts; here over the Croi Sys (host),
+  // on the system over Athanor (native, built by build-user.sh).
+  .target(name: "Launch", dependencies: ["Directives", "Node", "IPC"], path: "system/launch",
+          exclude: ["native", "launcher", "tests", "README.md"], sources: ["lib", "host"], swiftSettings: tier0),
   .testTarget(name: "LaunchTests", dependencies: ["Launch", "Node", "IPC"], path: "system/launch/tests",
               exclude: ["native"], swiftSettings: [.enableExperimentalFeature("Lifetimes")]),
   // ACPI (drivers/bus/acpi, V2 item 7a, D74): its tables and our AML
   // interpreter, todhchai's; tier 0. Its tests run over a corpus of
   // firmware tables out of the tree (vx acpi).
   .target(name: "TDACPI", path: "drivers/bus/acpi/lib", swiftSettings: tier0),
-  .testTarget(name: "ACPITests", dependencies: ["HostSystem", "TDACPI"], path: "drivers/bus/acpi/tests", exclude: ["native"]),
+  .testTarget(name: "ACPITests", dependencies: ["DevMgr", "HostSystem", "TDACPI"], path: "drivers/bus/acpi/tests", exclude: ["native"]),
   // Cryptography, ours (D89): tier 0, optimized even in debug builds (every
   // Taisce block is hashed). 9front's libsec is the tests' oracle, host only.
   // TDCryptoAccel: AES in the CPU's instructions (D153).
@@ -159,14 +167,14 @@ let ipc: [Target] = [
   .testTarget(name: "Fat32Tests", dependencies: ["Fat32", "Fat32Host"], path: "fs/fat32/tests",
               exclude: ["fixtures"]),
   // The fatfs service's volume (services/fatfs, fatfs(4)): Fat32 on a disk's partition, served as Node.
-  .target(name: "FatFsServer", dependencies: ["Fat32", "IPC", "Node", "Sys"], path: "services/fatfs/server",
+  .target(name: "FatFsServer", dependencies: ["Fat32", "IPC", "Node", "Sd", "Sys"], path: "services/fatfs/server",
           swiftSettings: tier0),
   .testTarget(name: "FatFsTests", dependencies: ["FatFsServer", "Fat32", "Sd", "Node", "IPC", "Sys"],
               path: "services/fatfs/tests/host"),
   // The fs service's volume (services/fs/server, fs(4)): Taisce on a
   // disk's partition over Node, served as the fs protocol's Directory and
   // File.
-  .target(name: "FsServer", dependencies: ["Fs", "IPC", "Node", "Sys", "Taisce"], path: "services/fs/server",
+  .target(name: "FsServer", dependencies: ["Fs", "IPC", "Node", "Sd", "Sys", "Taisce"], path: "services/fs/server",
           swiftSettings: tier0),
   .testTarget(name: "FsTests",
               dependencies: ["FDIO", "Fs", "FsServer", "IPC", "Node", "Sd", "Sys", "Taisce", "TDCrypto"],
@@ -183,10 +191,12 @@ let ipc: [Target] = [
   // through the runtime's accessors (CroiMMIO, croi/mmio.h).
   .systemLibrary(name: "CroiMMIO", path: "user/include"),
   .target(name: "PCI", dependencies: ["CroiMMIO"], path: "drivers/bus/pci/lib", swiftSettings: tier0),
-  .testTarget(name: "PCITests", dependencies: ["PCI", "TDACPI"], path: "drivers/bus/pci/tests", exclude: ["native"]),
-  // devmgr and the driver host (V2 item 7c, D74): todhchai's, its BTIs on
-  // the machine's IOMMUs and its registers through CroiMMIO.
-  .target(name: "DriverHost", dependencies: ["CroiMMIO", "Sys"], path: "drivers/host", exclude: ["tests"],
+  .testTarget(name: "PCITests", dependencies: ["PCI", "TDACPI"], path: "drivers/bus/pci/tests"),
+  // devmgr and the driver host (V2 item 7c, D74): its registers through CroiMMIO, and its device, DMA and
+  // interrupts over Croi's objects (drivers/host/croi), as the hosted Sys has them; Device.swift and DMA.swift are
+  // the same API over Athanor's, which kernel/tools/build-user.sh builds.
+  .target(name: "DriverHost", dependencies: ["CroiMMIO", "Sys"], path: "drivers/host",
+          exclude: ["tests", "Device.swift", "DMA.swift", "Notice.swift"],
           swiftSettings: tier0),
   .testTarget(name: "DriverHostTests", dependencies: ["DriverHost", "Sys"], path: "drivers/host/tests"),
   // The devicetree as a bus (drivers/bus/dt, D154): devmgr's devices on a
@@ -194,8 +204,8 @@ let ipc: [Target] = [
   .target(name: "DeviceTreeBus", dependencies: ["Fdt"], path: "drivers/bus/dt/lib", swiftSettings: tier0),
   .testTarget(name: "DeviceTreeTests", dependencies: ["DeviceTreeBus", "Dtc", "Fdt"], path: "drivers/bus/dt/tests",
               exclude: ["native"]),
-  .target(name: "DevMgr", dependencies: ["CroiMMIO", "DeviceTreeBus", "Directives", "DriverHost", "PCI", "Sys", "TDACPI"], path: "drivers/devmgr/lib",
-          swiftSettings: tier0),
+  .target(name: "DevMgr", dependencies: ["CroiMMIO", "DeviceTreeBus", "Directives", "DriverHost", "PCI", "Sys", "TDACPI"], path: "drivers/devmgr",
+          exclude: ["Main.swift", "Ending.swift", "devmgr.manifest.in", "ending", "native", "pci", "tests"], sources: ["lib", "host"], swiftSettings: tier0),
   .testTarget(name: "DevMgrTests", dependencies: ["DevMgr", "DeviceTreeBus", "PCI", "Launch", "TDACPI"], path: "drivers/devmgr/tests"),
   // virtio over PCI (V2 item 7d, D74): the modern transport and split
   // queues, todhchai's; virtio-blk's request format, which its tests'
@@ -204,7 +214,10 @@ let ipc: [Target] = [
           swiftSettings: tier0),
   .target(name: "VirtioBlk", dependencies: ["Virtio", "DriverHost", "Node", "Sd", "Sys"],
           path: "drivers/block/virtio-blk/lib", swiftSettings: tier0),
-  .testTarget(name: "VirtioTests", dependencies: ["Virtio", "VirtioBlk", "Node", "Sd"], path: "drivers/virtio/tests"),
+  .target(name: "VirtioInput", dependencies: ["Virtio", "DriverHost", "Sys"], path: "drivers/input/virtio-input/lib", swiftSettings: tier0),
+  .target(name: "VirtioConsole", dependencies: ["Virtio", "DriverHost", "Sys"], path: "drivers/serial/virtio-console/lib",
+          swiftSettings: tier0),
+  .testTarget(name: "VirtioTests", dependencies: ["Virtio", "VirtioBlk", "VirtioConsole", "VirtioInput", "Node", "Sd"], path: "drivers/virtio/tests"),
   // The input class (V2 item 7d, D83): the usages keyboards push to kbdfs, the
   // records pointers write to the mouse service.
   .target(name: "InputDevice", path: "drivers/input/lib", swiftSettings: tier0),
@@ -310,6 +323,15 @@ let ipc: [Target] = [
   .testTarget(name: "VideoTests", dependencies: ["HostSystem", "VideoClass", "VideoStreams", "Node", "IPC", "Sys"], path: "drivers/video/tests"),
   // The page-table formats the loader and kernel build with (their CMake builds it too) and the GPU's.
   .target(name: "PageTables", path: "lib/pagetables/PageTables"),
+  // Athanor's core and the host Crucible (K.5: the core runs unmodified on a host). The image build (kernel/tools/build-kernel.sh)
+  // compiles the same core files with the arm64 Crucible; a core file that reaches for C or an architecture fails here.
+  .target(name: "AthanorCore", path: "kernel", sources: ["kernel/core", "kernel/crucible/host", "lib/memory/src", "lib/object/src", "lib/ring/src/Memory.swift"], swiftSettings: tier0),
+  .testTarget(name: "AthanorCoreTests", dependencies: ["AthanorCore"], path: "kernel/kernel/tests", exclude: ["Model"]),
+  // The core's algorithms whose cores race, run by the model checker: the files the kernel compiles, over a world of the checker's.
+  .testTarget(name: "AthanorModelTests", dependencies: ["AthanorCore", "ModelCheck"], path: "kernel/kernel/tests/Model", swiftSettings: unchecked),
+  // The bus manager's MCFG reader and PCI walk, and how it stops a function (drivers/devmgr/pci/Ecam.swift and FunctionStop.swift, pure code), compiled into
+  // its tests.
+  .testTarget(name: "AthanorPCITests", path: "drivers/devmgr/pci", sources: ["Ecam.swift", "FunctionStop.swift", "tests"]),
   // The `csf` capset's server (D173 section 7), over a backend; the driver host compiles Service.swift with its
   // Main.swift, and ServiceIPC.swift (the protocol's side, which needs the IPC macro's module) only there.
   .target(name: "MaliService", dependencies: ["Mali", "PageTables"], path: "drivers/gpu/mali", sources: ["Service.swift", "Blocks.swift"],
@@ -318,7 +340,7 @@ let ipc: [Target] = [
               exclude: ["Model"]),
   // The CSF request/acknowledge protocol on the model checker (D173, D166).
   .testTarget(name: "MaliCheckTests", dependencies: ["Mali", "ModelCheck"], path: "drivers/gpu/mali/tests/Model",
-              swiftSettings: unchecked),
+              swiftSettings: explored),
   // The user side of the Mali GPU (D174): the command-stream builder, the compute descriptors and the dispatch recipe.
   .target(name: "MaliCore", path: "graphics/mali/lib", swiftSettings: tier0),
   .testTarget(name: "MaliCoreTests", dependencies: ["MaliCore", "Mali", "ValhallISA"], path: "graphics/mali/tests"),
@@ -418,10 +440,6 @@ let ipc: [Target] = [
   // kernel's panic before a warm boot.
   .target(name: "Quiesce", path: "lib/quiesce/Quiesce", swiftSettings: tier0),
   .testTarget(name: "QuiesceTests", dependencies: ["Quiesce"], path: "lib/quiesce/tests"),
-  // The kernel's growable array of single pages: ChunkedArray.swift is also the kernel's
-  // (kernel/CMakeLists.txt); its tests give it memory that fails on demand.
-  .target(name: "ChunkedArray", path: "lib/chunked", exclude: ["tests"], swiftSettings: tier0),
-  .testTarget(name: "ChunkedArrayTests", dependencies: ["ChunkedArray"], path: "lib/chunked/tests"),
   .target(name: "CrashD", dependencies: ["CrashLog"], path: "services/crashd/lib", swiftSettings: tier0),
   .testTarget(name: "CrashDTests", dependencies: ["CrashD", "CrashLog", "Notices"], path: "services/crashd/tests"),
   // The console (V2 item 8): its text grid and renderer, and fontgen,
@@ -522,11 +540,11 @@ let text: [Target] = [
           path: "graphics/vulkan/drivers/hosted", linkerSettings: [.unsafeFlags(["-Xlinker", "-z", "-Xlinker", "nodelete"], .when(platforms: [.linux]))]),  // ELF only
   // The core (D174 section 1, gpucore(2)): what a native GPU driver implements and Loinnir is written on. Tier 0,
   // no graphics API in it; its backends are graphics/core/vulkan and graphics/core/mali.
-  .target(name: "GPUCore", path: "graphics/core", sources: ["Types.swift", "Capability.swift", "Formats.swift", "Images.swift", "PipelineState.swift", "Commands.swift", "Rules.swift", "Device.swift", "Present.swift", "Sparse.swift", "Placed.swift", "Serial.swift"],
+  .target(name: "GPUCore", path: "graphics/core", sources: ["Types.swift", "Capability.swift", "Formats.swift", "Images.swift", "PipelineState.swift", "Commands.swift", "Rules.swift", "Device.swift", "Present.swift", "Sparse.swift", "Placed.swift", "Serial.swift", "Descriptions.swift"],
           swiftSettings: tier0),
   .testTarget(name: "GPUCoreTests", dependencies: ["GPUCore"], path: "graphics/core/tests"),
   // The core over Vulkan (D174 section 5): Loinnir's Vulkan code behind the core, the backend Venus is reached through.
-  .target(name: "GPUCoreVulkan", dependencies: ["GPUCore", "Vulkan"], path: "graphics/core/vulkan", swiftSettings: tier0),
+  .target(name: "GPUCoreVulkan", dependencies: ["GPUCore", "Vulkan"], path: "graphics/core/vulkan", exclude: ["native"], swiftSettings: tier0),
   // Loinnir: the SDK's GPU library, on the core.
   .target(name: "Loinnir", dependencies: ["GPUCore", "GPUCoreVulkan", "Vulkan"], path: "graphics/loinnir", sources: ["lib", "hosted"],
           swiftSettings: tier0),
@@ -701,7 +719,8 @@ let text: [Target] = [
 // device (D4), over its own small instruction representation (its Adapter.swift says how ValhallISA's
 // decoded instructions reach it).
 let compiler: [Target] = [
-  .target(name: "ValhallInterp", path: "graphics/compiler/valhall/interp/lib"),
+  // Host only, and it runs whole kernels: optimised in a debug build too.
+  .target(name: "ValhallInterp", path: "graphics/compiler/valhall/interp/lib", swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),
   .testTarget(name: "ValhallInterpTests", dependencies: ["ValhallInterp"],
               path: "graphics/compiler/valhall/interp/tests"),
 ]
@@ -733,8 +752,8 @@ let package = Package(
     .target(name: "TDTraceCPU", path: "system/trace/c"),
     .target(name: "Trace", dependencies: ["TraceFormat", "Ring", "TDTraceCPU"], path: "system/trace/writer",
             exclude: ["native"], swiftSettings: [.enableExperimentalFeature("Lifetimes")]),
-    .testTarget(name: "TraceTests", dependencies: ["Trace", "TraceReader", "HostSystem"], path: "system/trace/tests",
-                exclude: ["native"]),
+    .testTarget(name: "TraceTests", dependencies: ["Trace", "TraceFormat", "TraceReader", "HostSystem", "CroiAbi"], path: "system/trace/tests",
+                exclude: ["native"], swiftSettings: c23),
     .target(name: "Bench", path: "tools/bench/lib"),
     .testTarget(name: "BenchTests", dependencies: ["Bench"], path: "tools/bench/tests"),
     .target(name: "ImageFormats", path: "tools/image/lib"),
@@ -748,67 +767,35 @@ let package = Package(
     // checks: their record of accesses is a list in stack order, which
     // switching stacks breaks.
     .target(name: "Ring", path: "lib/ring/Ring", swiftSettings: unchecked),
-    .target(name: "ModelCheckContext", path: "lib/check/context"),
+    .target(name: "ModelCheckContext", path: "lib/check/context",
+            cSettings: [.define("_XOPEN_SOURCE", to: "700", .when(platforms: [.macOS])), .define("_DARWIN_C_SOURCE", .when(platforms: [.macOS]))]),
     .target(name: "ModelCheck", dependencies: ["Ring", "ModelCheckContext"], path: "lib/check/Checker",
-            swiftSettings: unchecked),
+            swiftSettings: explored),
     .target(name: "CRing", path: "lib/ring/tests/CRing"),
     .target(name: "CRingChecked", path: "lib/ring/tests/CRingChecked"),
     .testTarget(name: "RingTests", dependencies: ["Ring", "CRing"], path: "lib/ring/tests/Native",
                 swiftSettings: [.unsafeFlags(["-Xcc", "-std=gnu23"])]),
     .testTarget(name: "RingCheckTests", dependencies: ["Ring", "ModelCheck", "CRingChecked"],
-                path: "lib/ring/tests/Model", swiftSettings: unchecked + [.unsafeFlags(["-Xcc", "-std=gnu23"])]),
-    // A BTI's and its PMTs' lifetimes (D166): DmaLife.swift is also the kernel's (kernel/CMakeLists.txt);
-    // its check explores them on the model checker, so it has no exclusivity checks either.
-    .target(name: "DmaLife", path: "lib/dmalife", exclude: ["tests"], swiftSettings: unchecked),
-    .testTarget(name: "DmaLifeCheckTests", dependencies: ["DmaLife", "ModelCheck"],
-                path: "lib/dmalife/tests/Model", swiftSettings: unchecked),
-    // A supply and what is bound to it (D169): SupplyLife.swift is also the kernel's (kernel/CMakeLists.txt);
-    // its check explores it on the model checker, as DmaLife's.
-    .target(name: "SupplyLife", path: "lib/supplylife", exclude: ["tests"], swiftSettings: unchecked),
-    .testTarget(name: "SupplyCheckTests", dependencies: ["SupplyLife", "ModelCheck"],
-                path: "lib/supplylife/tests/Model", swiftSettings: unchecked),
-    // Thread suspension, handles, port bindings and packets, channels and TLB maintenance: each
-    // file is also the kernel's (kernel/CMakeLists.txt) and its check explores it as DmaLife's.
-    .target(name: "TaskLife", path: "lib/tasklife", exclude: ["tests"], swiftSettings: unchecked),
-    .testTarget(name: "TaskLifeCheckTests", dependencies: ["TaskLife", "ModelCheck"],
-                path: "lib/tasklife/tests/Model", swiftSettings: unchecked),
-    .target(name: "HandleLife", path: "lib/handletable", exclude: ["tests"], swiftSettings: unchecked),
-    .testTarget(name: "HandleLifeCheckTests", dependencies: ["HandleLife", "ModelCheck"],
-                path: "lib/handletable/tests/Model", swiftSettings: unchecked),
-    .target(name: "PortLife", path: "lib/portlife", exclude: ["tests"], swiftSettings: unchecked),
-    .testTarget(name: "PortLifeCheckTests", dependencies: ["PortLife", "ModelCheck"],
-                path: "lib/portlife/tests/Model", swiftSettings: unchecked),
-    .target(name: "ChannelLife", path: "lib/channellife", exclude: ["tests"], swiftSettings: unchecked),
-    .testTarget(name: "ChannelLifeCheckTests", dependencies: ["ChannelLife", "ModelCheck"],
-                path: "lib/channellife/tests/Model", swiftSettings: unchecked),
-    .target(name: "MutexLife", path: "lib/mutexlife", exclude: ["tests"], swiftSettings: unchecked),
-    .testTarget(name: "MutexLifeCheckTests", dependencies: ["MutexLife", "ModelCheck"],
-                path: "lib/mutexlife/tests/Model", swiftSettings: unchecked),
-    .target(name: "TlbLife", path: "lib/tlblife", exclude: ["tests"], swiftSettings: unchecked),
-    .testTarget(name: "TlbLifeCheckTests", dependencies: ["TlbLife", "ModelCheck", "Ring"],
-                path: "lib/tlblife/tests/Model", swiftSettings: unchecked),
-    // The ABI headers (D45): object.h is the one source of statuses, rights
-    // and object types; the kernel's Swift enums, which need literals, are
-    // checked against it.
-    .systemLibrary(name: "CroiAbi", path: "kernel/include"),
-    // KernelAbi is Status.swift alone, through a link.
-    .target(name: "KernelAbi", dependencies: ["CroiAbi"], path: "kernel/tests/Abi/KernelAbi",
-            swiftSettings: c23),
-    .testTarget(name: "AbiTests", dependencies: ["KernelAbi", "CroiAbi", "TraceFormat"], path: "kernel/tests/Abi/Tests",
-                swiftSettings: c23),
-    // Sys (system/sys, V2): what services use to reach the kernel. SysABI
-    // is the ABI's values as Sys's types (from CroiAbi, D45); SysHost the
-    // hosted kernel (one Linux process, a handle table per hosted process),
-    // on V1's model; Sys the typed API over it, natively over the kernel
-    // (CMake). SysHost has no dynamic exclusivity checks: a thread's end is
+                path: "lib/ring/tests/Model", swiftSettings: explored + [.unsafeFlags(["-Xcc", "-std=gnu23"])]),
+    // The hosted Sys's ABI headers (D45): object.h is the one source of
+    // its statuses, rights and object types. On the device, linkmap(6)'s
+    // record (processargs.h), the processor's feature bits (shared.h) and
+    // what croi/runtime.h includes come from them.
+    .systemLibrary(name: "CroiAbi", path: "system/sys/host/abi/include"),
+    // Sys hosted (system/sys/host): Croi's API (V1's object model) over a
+    // hosted kernel, for vx and the host tests; the native Sys (system/sys:
+    // api, abi, backend/native) speaks Athanor's ABI and is built by
+    // kernel/tools/build-user.sh. SysABI is the ABI's values as
+    // Sys's types (from CroiAbi, D45); SysHost the hosted kernel (one Linux
+    // process, a handle table per hosted process). SysHost has no dynamic exclusivity checks: a thread's end is
     // accounted in a pthread key destructor, which may run after the Swift
     // runtime's thread-local access set is gone; its lock serializes it.
-    .target(name: "SysABI", dependencies: ["CroiAbi"], path: "system/sys/abi", swiftSettings: tier0 + c23),
-    .target(name: "SysHost", dependencies: ["SysABI"], path: "system/sys/host", swiftSettings: unchecked + c23),
-    .target(name: "Sys", dependencies: ["SysABI", "SysHost"], path: "system/sys",
-            exclude: ["abi", "host", "tests", "floor", "native", "backend/native"], sources: ["api", "backend/host"],
+    .target(name: "SysABI", dependencies: ["CroiAbi"], path: "system/sys/host/abi", exclude: ["include"], swiftSettings: tier0 + c23),
+    .target(name: "SysHost", dependencies: ["SysABI"], path: "system/sys/host", exclude: ["abi", "api", "backend"], swiftSettings: unchecked + c23),
+    .target(name: "Sys", dependencies: ["SysABI", "SysHost"], path: "system/sys/host",
+            exclude: ["abi", "Kernel.swift"], sources: ["api", "backend"],
             swiftSettings: tier0 + c23 + [.define("CROI_DEBUG")]),
-    .testTarget(name: "SysTests", dependencies: ["Sys", "SysHost", "HostSystem"], path: "system/sys/tests", exclude: ["native", "warmboot"],
+    .testTarget(name: "SysTests", dependencies: ["Sys", "SysHost", "HostSystem"], path: "system/sys/tests",
                 swiftSettings: c23),
     // Our libc (system/libc, V2), tier 0, tested against the host's glibc.
     // native/ exports the functions under their C names: CMake's build
@@ -836,6 +823,10 @@ let package = Package(
     // The flattened devicetree, read in place (lib/fdt, D154): the
     // loader's, and DtAcpi's.
     .target(name: "Fdt", path: "lib/fdt/Fdt", swiftSettings: tier0),
+    // The ACPI root and the IORT walk (lib/acpi): the loader's, which
+    // passes the kernel the ITS DeviceIDs of PCI requester ids.
+    .target(name: "AcpiRoot", path: "lib/acpi/AcpiRoot", swiftSettings: tier0),
+    .testTarget(name: "AcpiRootTests", dependencies: ["AcpiRoot"], path: "lib/acpi/tests"),
     // ACPI tables from a devicetree (lib/dtacpi, D51): the loader's, for
     // RISC-V firmware that gives only a DT. Its tests walk the tables
     // with the ACPI bus driver's parser.
@@ -845,17 +836,12 @@ let package = Package(
     // option and BootOrder, as bytes.
     .target(name: "BootEntry", path: "lib/bootentry/BootEntry", swiftSettings: tier0),
     .testTarget(name: "BootEntryTests", dependencies: ["BootEntry"], path: "lib/bootentry/tests"),
-    // The CBS wakeup rule (lib/cbs): the kernel scheduler's, judged here with given times.
-    .target(name: "Cbs", path: "lib/cbs/Cbs", swiftSettings: tier0),
-    .testTarget(name: "CbsRuleTests", dependencies: ["Cbs"], path: "lib/cbs/tests"),
-    // The clock's tick and nanosecond conversions (lib/clock): the kernel's Clock, judged over any frequency and uptime.
-    .target(name: "ClockMath", path: "lib/clock/ClockMath", swiftSettings: tier0),
-    .testTarget(name: "ClockMathTests", dependencies: ["ClockMath"], path: "lib/clock/tests"),
     // The ESP's slot record (lib/bootslot, D204): which copy of the system starts, the trial's tries and the way back.
     .target(name: "BootSlot", path: "lib/bootslot/BootSlot", swiftSettings: tier0),
     .testTarget(name: "BootSlotTests", dependencies: ["BootSlot"], path: "lib/bootslot/tests"),
     .target(name: "Ld", path: "system/ld", exclude: ["native", "tests"], sources: ["lib"], swiftSettings: tier0),
-    .testTarget(name: "LdTests", dependencies: ["Ld", "Elf"], path: "system/ld/tests", exclude: ["native", "linked"]),
+    .testTarget(name: "LdTests", dependencies: ["Ld", "Elf", "CroiAbi"], path: "system/ld/tests", exclude: ["native", "linked"],
+                swiftSettings: c23),
     // Firmware packages (D164): firmware/packages/*.pkg, their hashes and licences; vx firmware.
     .target(name: "FirmwarePackages", dependencies: ["Directives", "TDCrypto"], path: "tools/firmware/lib"),
     .testTarget(name: "FirmwareTests", dependencies: ["FirmwarePackages"], path: "tools/firmware/tests"),
@@ -892,7 +878,7 @@ let package = Package(
       .product(name: "SwiftSyntax", package: "swift-syntax"),
     ], path: "tools/man/lib"),
     .testTarget(name: "ManualTests", dependencies: ["Manual", "Guide"], path: "tools/man/tests"),
-    .executableTarget(name: "vx", dependencies: ["Bench", "BoardCheck", "CpuTerminal", "Dtc", "DeviceTreeBus", "DevMgr", "Fdt", "FirmwarePackages", "Guide", "Hardware", "HostSystem", "ImageFormats", "AppInstall", "Manual", "Mutate", "NPUSamples", "Risk", "Sd", "TDACPI", "UnsafeCount", "Zhouyi",
+    .executableTarget(name: "vx", dependencies: ["Bench", "BoardCheck", "CpuTerminal", "Dtc", "DeviceTreeBus", "DevMgr", "Fdt", "FirmwarePackages", "Guide", "Hardware", "HostSystem", "ImageFormats", "AppInstall", "TDCrypto", "Manual", "Mutate", "NPUSamples", "Risk", "Sd", "TDACPI", "UnsafeCount", "Zhouyi",
                                                  "Fat32", "Fat32Host", "Taisce", "TaisceHost", "Themes", "TraceFormat", "TraceReader"], path: "tools/vx"),
   ] + ipc + text + compiler,
   cLanguageStandard: .gnu2x

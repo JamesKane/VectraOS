@@ -5,9 +5,11 @@
 // tablets. It asks the configuration for the device's name, ids and event
 // types, then fills the event queue with 8-byte buffers in memory the
 // device reaches through its BTI and, woken by its interrupt (MSI-X where
-// the kernel has MSIs, else INTx with a 50 ms poll), reads each
+// devmgr gave one, else INTx with a 50 ms poll), reads each
 // virtio_input_event (le16 type, le16 code, le32 value: evdev's codes) and
-// posts the buffer again. A keyboard's keys go to kbdfs as HID usages
+// posts the buffer again. The device drops what comes while no buffer is
+// posted, so the interrupt's thread does no more than that: another writes
+// the events on. A keyboard's keys go to kbdfs as HID usages
 // (D83): each batch, up to the device's SYN_REPORT, one write to the
 // /dev/kbin devmgr mounted for it. A mouse's or tablet's motion, wheel
 // and buttons go to the mouse service the same way, each batch's
@@ -34,53 +36,112 @@ final class Counts: @unchecked Sendable {
   var refused = 0
 }
 
-@main struct VirtioInput {
-  static let buffers = 64
+/// The events read from the device and not yet written on, from the
+/// interrupt's thread to the one that writes them.
+final class Pending: @unchecked Sendable {
+  let events = Locked<[InputEvent]>([])
+  let bell: Handle
 
+  init() throws(Status) { bell = try Signal.create() }
+
+  func add(_ more: [InputEvent]) {
+    guard !more.isEmpty else { return }
+    events.withLock { $0 += more }
+    try? Signal.raise(bell, 1)
+  }
+
+  /// The events that have come, waiting until some have.
+  func take() -> [InputEvent] {
+    while true {
+      let got = events.withLock { e -> [InputEvent] in
+        defer { e = [] }
+        return e
+      }
+      if !got.isEmpty { return got }
+      _ = try? Signal.wait(bell, mask: 1)
+    }
+  }
+}
+
+/// Where the events go, and what of them is still gathered: the writing
+/// thread's alone.
+final class Sink: @unchecked Sendable {
+  let hasKbin: Bool, hasMousein: Bool
+  var kbin: NodeIPC.NodeClient
+  var mousein: NodeIPC.NodeClient
+  var batch: [UInt8] = []
+  var pointer: PointerReport
+
+  /// Raw handles, now this one's; 0 for none.
+  init(kbin: UInt64, mousein: UInt64, pointer: PointerReport) {
+    hasKbin = kbin != 0
+    hasMousein = mousein != 0
+    self.kbin = NodeIPC.NodeClient(channel: Handle(raw: kbin))
+    self.mousein = NodeIPC.NodeClient(channel: Handle(raw: mousein))
+    self.pointer = pointer
+  }
+
+  func take(_ event: InputEvent, _ counts: Counts) {
+    let (type, code, value) = (event.type, event.code, event.value)
+    counts.lock.withLock { counts.events += 1 }
+    // EV_KEY pressed (1) or released (0); a held key's repeats (2)
+    // aren't presses.
+    if type == 1, value == 0 || value == 1, !PointerReport.isButton(code) {
+      let usage = KeyboardUsage.of(evdev: code)
+      if usage != 0 { batch += KeyboardUsage.record(usage, down: value == 1) }
+    }
+    // A pointer's: its records at the SYN_REPORT, one write.
+    if hasMousein {
+      let records = pointer.take(type: type, code: code, value: value)
+      if !records.isEmpty {
+        let wrote = (try? mousein.write(offset: 0, records)) != nil
+        counts.lock.withLock { if wrote { counts.reports += 1 } else { counts.reportsRefused += 1 } }
+      }
+    }
+    // SYN_REPORT ends the batch: one write.
+    if type == 0, code == 0, !batch.isEmpty {
+      let n = batch.count / 2
+      let wrote = hasKbin && (try? kbin.write(offset: 0, batch)) != nil
+      counts.lock.withLock {
+        counts.batches += 1
+        if wrote { counts.keys += n } else { counts.refused += n }
+      }
+      batch = []
+    }
+  }
+}
+
+@main struct VirtioInputDriver {
   static func main() {
     let start = Startup.current
     var resources = DeviceResources(take: { start.take($0)?.release() })
     var lines: [String] = []
     let counts = Counts()
     do throws(Status) {
-      guard let bti = resources.takeBTI() else { throw Status.notFound }
-      let pci = try PCIDevice(resources)
+      let input = try VirtioInput(&resources)
       // MSI-X where devmgr granted it and the kernel can, else INTx.
-      let irq = try pci.interrupt(resources)
+      guard let irq = input.interrupt else { throw input.interruptFailure ?? Status.notFound }
       lines.append("interrupt \(irq.msix ? "MSI-X" : "INTx")")
-      lines.append("capabilities \(pci.summary)")
-      let device = pci.device
-      let features: UInt64
-      do throws(VirtioError) {
-        features = try device.negotiate(0)
-      } catch {
-        throw Status.notSupported
-      }
-      // Its addresses are the BTI's: a device that takes them as physical
-      // would read and write the wrong memory.
-      guard features & Feature.accessPlatform != 0 else {
-        lines.append("the device bypasses the IOMMU (no ACCESS_PLATFORM)")
-        throw Status.notSupported
-      }
-      let id = Input.identity(device)
-      let kind: UInt8 = id.eventTypes.contains(3) ? 3 : id.eventTypes.contains(2) ? 2 : id.eventTypes.contains(1) ? 1 : 0
+      lines.append("capabilities \(input.pci.summary)")
+      let id = input.identity
+      let kind = input.isTablet ? 3 : input.isPointer ? 2 : input.isKeyboard ? 1 : 0
       lines.append("name \(id.name)")
-      lines.append("kind \(["other", "keyboard", "mouse", "tablet"][Int(kind)])")
+      lines.append("kind \(["other", "keyboard", "mouse", "tablet"][kind])")
       lines.append("events \(id.eventTypes.map { "\($0)" }.joined(separator: ","))")
 
       // Where a keyboard's keys go, kbdfs's kbin, and a pointer's reports,
       // the mouse service's mousein: devmgr mounted both. One namespace:
       // making it takes the startup's mounts.
       let namespace = try? Namespace(start)
-      var kbinRaw: UInt32 = 0
+      var kbinRaw: UInt64 = 0
       if let kbin = try? namespace?.connect("/dev/kbin") {
         kbinRaw = kbin.release()
         lines.append("keys to /dev/kbin")
       } else {
         lines.append("no /dev/kbin: keys go nowhere")
       }
-      var mouseinRaw: UInt32 = 0
-      let ranges = (x: Input.absRange(device, axis: 0), y: Input.absRange(device, axis: 1))
+      var mouseinRaw: UInt64 = 0
+      let ranges = (x: input.xRange, y: input.yRange)
       if kind == 2 || kind == 3 {
         if let mousein = try? namespace?.connect("/dev/mousein") {
           mouseinRaw = mousein.release()
@@ -90,89 +151,22 @@ final class Counts: @unchecked Sendable {
         }
       }
 
-      // The event queue, every buffer posted.
-      guard pci.notify != nil, let isr = pci.isr else { throw Status.notSupported }
-      let memory = PinnedMemory(bti: bti)
-      let size = device.queueSize(most: buffers, [0])
-      let (queue, offset) = try device.makeQueue(0, size: size, memory: memory, vector: irq.vector)
-      let events = try unsafe memory.allocate(bytes: 8 * size)
-      let eventsAddress = unsafe UInt(bitPattern: events.pointer), eventsBus = unsafe events.bus
-      for i in 0..<size {
-        guard queue.submit([Buffer(address: eventsBus + UInt64(8 * i), length: 8, deviceWrites: true)]) != nil else {
-          throw Status.noResources
-        }
-      }
-      device.set(status: device.status | DeviceStatus.driverOK)
-      pci.notify(queue: 0, offset: offset)
-      lines.append("event queue \(size) buffers")
+      try input.start()
+      lines.append("event queue \(input.size) buffers")
 
-      // Its events, on a thread of their own.
-      let port = try Port.create(bindToInterrupt: true)
-      try Interrupt.bind(irq.handle, port: port, key: 1)
-      let portRaw = port.release()
-      let kbinChannel = kbinRaw, mouseinChannel = mouseinRaw
-      _ = try Thread.spawn {
-        let port = Handle(raw: portRaw)
-        var kbin = NodeIPC.NodeClient(channel: Handle(raw: kbinChannel))
-        var mousein = NodeIPC.NodeClient(channel: Handle(raw: mouseinChannel))
-        var batch: [UInt8] = []
-        var pointer = PointerReport(rangeX: ranges.x, rangeY: ranges.y)
-        while true {
-          // On INTx, a lost interrupt costs a 50 ms poll, not a stuck
-          // device; MSI-X's aren't lost, and an idle desktop takes no
-          // wakeups (M6m: the poll was 20 a second for each device).
-          let deadline = irq.msix ? infiniteDeadline : Clock.monotonic() + 50_000_000
-          if (try? Port.wait(port, deadline: deadline)) != nil {
-            counts.lock.withLock { counts.interrupts += 1 }
-          } else {
-            counts.lock.withLock { counts.polls += 1 }
-          }
-          if !irq.msix { _ = isr.read(0, width: 1) }  // lowers INTx
-          try? Interrupt.ack(irq.handle)
-          // Each completion's buffer, by its address (SplitQueue.completed).
-          var slots: [Int] = []
-          for done in queue.completed() {
-            let slot = Int((done.address &- eventsBus) / 8)
-            guard slot >= 0, slot < size else { continue }
-            slots.append(slot)
-            let at = unsafe UnsafeRawPointer(bitPattern: eventsAddress + UInt(8 * slot))!
-            let type = UInt16(littleEndian: unsafe at.loadUnaligned(as: UInt16.self))
-            let code = UInt16(littleEndian: unsafe at.loadUnaligned(fromByteOffset: 2, as: UInt16.self))
-            let value = Int32(littleEndian: unsafe at.loadUnaligned(fromByteOffset: 4, as: Int32.self))
-            counts.lock.withLock { counts.events += 1 }
-            // EV_KEY pressed (1) or released (0); a held key's repeats (2)
-            // aren't presses.
-            if type == 1, value == 0 || value == 1, !PointerReport.isButton(code) {
-              let usage = KeyboardUsage.of(evdev: code)
-              if usage != 0 { batch += KeyboardUsage.record(usage, down: value == 1) }
-            }
-            // A pointer's: its records at the SYN_REPORT, one write.
-            if mouseinChannel != 0 {
-              let records = pointer.take(type: type, code: code, value: value)
-              if !records.isEmpty {
-                let wrote = (try? mousein.write(offset: 0, records)) != nil
-                counts.lock.withLock { if wrote { counts.reports += 1 } else { counts.reportsRefused += 1 } }
-              }
-            }
-            // SYN_REPORT ends the batch: one write.
-            if type == 0, code == 0, !batch.isEmpty {
-              let n = batch.count / 2
-              let wrote = kbinChannel != 0 && (try? kbin.write(offset: 0, batch)) != nil
-              counts.lock.withLock {
-                counts.batches += 1
-                if wrote { counts.keys += n } else { counts.refused += n }
-              }
-              batch = []
-            }
-          }
-          for slot in slots {
-            _ = queue.submit([Buffer(address: eventsBus + UInt64(8 * slot), length: 8, deviceWrites: true)])
-          }
-          if !slots.isEmpty { pci.notify(queue: 0, offset: offset) }
-          // The rings and buffers live as long as the device uses them.
-          withExtendedLifetime(memory) {}
-        }
-      }.release()
+      // Its events, read on the interrupt's thread. On INTx a
+      // lost interrupt costs a 50 ms poll, not a stuck device; MSI-X's
+      // aren't lost, and an idle desktop takes no wakeups.
+      let sink = Sink(kbin: kbinRaw, mousein: mouseinRaw, pointer: PointerReport(rangeX: ranges.x, rangeY: ranges.y))
+      let pending = try Pending()
+      _ = try Thread.spawn { while true { for event in pending.take() { sink.take(event, counts) } } }.release()
+      let msix = irq.msix
+      _ = try InterruptThread(irq.handle, lossy: !msix) { interrupted, ack in
+        counts.lock.withLock { if interrupted { counts.interrupts += 1 } else { counts.polls += 1 } }
+        input.clearCause()
+        ack()
+        pending.add(input.drain())
+      }
     } catch {
       lines.append("FAILED: status \(error.rawValue)")
     }

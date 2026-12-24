@@ -72,6 +72,27 @@ public func sonameAndBuildID(_ elf: [UInt8]) throws(FormatError) -> (soname: [UI
   return (name, buildID)
 }
 
+/// The stamp of the kernel interface a program was built for (linkmap(6)): the note of owner "athanor", type 0x101. nil if it has none.
+public func interfaceStamp(_ elf: [UInt8]) throws(FormatError) -> UInt64? {
+  try elf.checked(0, 64)
+  let phoff = Int(elf.u64(0x20)), phentsize = Int(elf.u16(0x36)), phnum = Int(elf.u16(0x38))
+  for i in 0..<phnum {
+    let at = phoff + i * phentsize
+    try elf.checked(at, 56)
+    guard elf.u32(at) == 4 else { continue }  // PT_NOTE
+    let offset = Int(elf.u64(at + 8)), size = Int(elf.u64(at + 32))
+    try elf.checked(offset, size)
+    var n = offset
+    while n + 12 <= offset + size {
+      let namesz = Int(elf.u32(n)), descsz = Int(elf.u32(n + 4)), name = n + 12, desc = name + (namesz + 3) & ~3
+      try elf.checked(desc, descsz)
+      if elf.u32(n + 8) == 0x101, descsz == 8, elf[name..<name + namesz].elementsEqual("athanor\0".utf8) { return elf.u64(desc) }
+      n = desc + (descsz + 3) & ~3
+    }
+  }
+  return nil
+}
+
 /// The notes' bytes, one per library: its soname and build ID.
 public func libraryNotes(_ libraries: [(soname: [UInt8], buildID: [UInt8])]) -> [UInt8] {
   var out: [UInt8] = []

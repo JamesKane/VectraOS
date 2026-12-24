@@ -7,6 +7,11 @@ is the contract. Records share croi's kernel trace layout (croi
 requirement 18; NeoVectra ADR-0049, studied), so kernel and user records
 merge into one timeline.
 
+Croi was the kernel before Athanor, and what this file says of croi's own
+records, flow ids and calls is for reading its traces. Athanor's kernel writes
+one kind of record, a sample (64); trace(6) and trace(8) say how it is recorded
+now.
+
 ## Records
 
 Every record is 32 bytes, little-endian:
@@ -111,7 +116,7 @@ entry's offset within the table. Entries are appended and never change.
 ring the first time it writes. Each is a *trace ring* (version 2, D50): a
 128-byte trace header, then a one ring (architecture §3, `lib/ring`) in
 the rest of the ring's bytes. The kernel's rings are the same, one a CPU
-(croi's `croi_trace_ring_t`, `kernel/include/trace.h`), so one reader
+(croi's `croi_trace_ring_t`, `system/sys/host/abi/include/trace.h`), so one reader
 handles kernel and user rings.
 
 The trace header:
@@ -160,7 +165,7 @@ choose what and how): the hosted writer, `system/trace/writer/host`, which
 name: counts and percentiles) and `vx trace diff` (two traces compared)
 read the files.
 
-## Recording on croi (M3f; V2)
+## Recording on croi (M3f; V2), as it was
 
 Natively a process doesn't make its region: whoever traces it does
 (`TraceSession`, `system/trace/session`), and hands it to the process as a

@@ -6,7 +6,7 @@
 // desk's colour; then a 1080p scene of twelve windows in each shipped theme
 // is composed by the GPU and by the CPU's renderer, and the two frames are
 // compared (on the native Mali driver they must agree within 3 steps in every
-// channel; under Venus the difference is reported); and a 4K scene of twelve
+// channel; under Venus the difference is printed); and a 4K scene of twelve
 // windows is composed on the GPU offscreen, its pixels checked, and its
 // frame time reported as `theme.compose.4k` (theming.md §8: under 1.5 ms of
 // GPU time on the reference GPU; the bench's to judge; on the native Mali driver, which aims at 1080p, the 4K time is
@@ -15,12 +15,15 @@
 
 import Console
 import DisplayDevice
+import GPUClient
 import IPC
+import Loinnir
 import Node
 import Radharc
 import RadharcGPU
 import Sys
 import Themes
+import VX
 
 func lines(_ ns: Namespace, _ path: String) -> [[UInt8]] {
   guard var f = try? ns.open(path), let b = try? f.readAll() else { return [] }
@@ -39,7 +42,7 @@ func matchTheCPU(_ ns: Namespace) {
     check(false, "a GPU renderer at 1080p")
     return
   }
-  note("compose-test: the renderer is on \(gpu.backend)")
+  Log.info("compose-test: on \(gpu.device) (the core's \(gpu.backend) backend)")
   let imageWidth = 800, imageHeight = 600
   let image = UnsafeMutablePointer<UInt32>.allocate(capacity: imageWidth * imageHeight)
   for y in 0..<imageHeight {
@@ -84,7 +87,7 @@ func matchTheCPU(_ ns: Namespace) {
       for k in 0..<width * height where unsafe again[k] != fromGPU[k] { changed += 1 }
     }
     unsafe again.deallocate()
-    note("compose-test: \(name): a second GPU frame of the same scene differs from the first in \(changed) pixels")
+    print("compose-test: \(name): a second GPU frame of the same scene differs from the first in \(changed) pixels")
     scene.damageAll()
     unsafe scene.compose(scene.takeDamage(), into: fromCPU, stride: width) { c in
       var rows = InlineArray<16, UInt8>(repeating: 0)
@@ -113,11 +116,11 @@ func matchTheCPU(_ ns: Namespace) {
         at = k
       }
     }
-    note("compose-test: \(name): the GPU's 1080p frame differs from the CPU's by at most \(most) steps (at \(at % width), "
+    print("compose-test: \(name): the GPU's 1080p frame differs from the CPU's by at most \(most) steps (at \(at % width), "
       + "\(at / width): \(unsafe fromGPU[at]) against \(unsafe fromCPU[at])), \(beyondOne) pixels by more than 1, "
       + "\(beyondThree) by more than 3 of \(width * height)")
     if beyondThree > 0 {
-      note("compose-test: \(name): the pixels that differ lie in x \(box.x0)...\(box.x1), y \(box.y0)...\(box.y1), the first:\(samples)")
+      print("compose-test: \(name): the pixels that differ lie in x \(box.x0)...\(box.x1), y \(box.y0)...\(box.y1), the first:\(samples)")
       // What the display list draws over the first of them, in order: kind (0 fill, 1 image, 2 glyph, 3 cursor, 4 dim,
       // 5 seal), the rectangle, the source and the colour.
       var list = DrawList()
@@ -128,9 +131,11 @@ func matchTheCPU(_ ns: Namespace) {
           + "\(Int(q.width)) x \(Int(q.height)) from \(q.sx), \(q.sy) texture \(q.texture) color \(q.color)")
       }
     }
-    // The native driver's blender and sRGB conversion are the contract; Venus's host GPU rounds as it likes.
+    // The Mali's blender and sRGB conversion may round 3 steps off; a host's GPU under Venus one.
     if gpu.backend.utf8.elementsEqual("mali".utf8) {
       check(beyondThree == 0, "\(name): the GPU's frame matches the CPU's within 3 steps (\(beyondThree) pixels do not)")
+    } else {
+      check(beyondOne == 0, "\(name): the GPU's frame matches the CPU's within 1 step (\(beyondOne) pixels do not)")
     }
   }
   unsafe image.deallocate()
@@ -138,40 +143,48 @@ func matchTheCPU(_ ns: Namespace) {
   unsafe fromCPU.deallocate()
 }
 
-/// The native driver's budget: a 1080p scene of twelve windows in each shipped theme drawn into a target shown as it is
-/// (nothing copied), the draw's submit to done, the median of five frames after a warm-up, `theme.compose.1080p`.
-/// The first display driver with an enabled output (/dev/display<n>, as Radharc finds it) attaches both of the GPU's
-/// targets, as Radharc's scanout direct does: the driver pins each through its BTI. A target it can't pin leaves Radharc
-/// composing every frame into a copy the CPU reads, at a fraction of the display's rate. Nothing is shown.
-func displayPinsTargets(_ ns: Namespace, _ gpu: GPURenderer) {
-  var n = 0
-  while (try? ns.list("/dev/display\(n)")) != nil {
-    defer { n += 1 }
-    guard let ch = try? ns.connect("/dev/display\(n)/display") else { continue }
-    var client = DisplayDeviceIPC.DisplayClient(channel: ch)
-    guard let all = try? client.outputs(), all.contains(where: { $0.enabled && $0.width > 0 && $0.height > 0 }) else {
-      continue
+/// Two images of the first display with an enabled output (/dev/display<n>, as Radharc finds it), which the GPU is to draw
+/// into as Radharc's scanout direct does: a driver that can't leaves Radharc composing every frame into a copy the CPU
+/// reads, at a fraction of the display's rate. Nothing is shown. The images last as long as this.
+final class DisplayImages {
+  var client: DisplayDeviceIPC.DisplayClient
+  let first: Handle, second: Handle
+
+  init?(_ ns: Namespace, _ gpu: GPURenderer) {
+    var n = 0
+    while (try? ns.list("/dev/display\(n)")) != nil {
+      defer { n += 1 }
+      guard let ch = try? ns.connect("/dev/display\(n)/display") else { continue }
+      var c = DisplayDeviceIPC.DisplayClient(channel: ch)
+      guard let all = try? c.outputs(), all.contains(where: { $0.enabled && $0.width > 0 && $0.height > 0 }) else { continue }
+      let a = try? c.makeImage(width: UInt32(gpu.width), height: UInt32(gpu.height))
+      let b = try? c.makeImage(width: UInt32(gpu.width), height: UInt32(gpu.height))
+      guard let a, let b else {
+        check(false, "display\(n) makes two images of \(gpu.width)x\(gpu.height)")
+        return nil
+      }
+      let row = Int(a.rowBytes)
+      let first = a.takeMemory(), second = b.takeMemory()
+      let taken = gpu.drawInto(first.raw, second.raw, stride: row / 4)
+      check(taken, "the GPU draws into both of display\(n)'s images (Radharc's scanout direct)")
+      guard taken else { return nil }
+      client = c
+      self.first = first
+      self.second = second
+      return
     }
-    var attached = 0
-    for i in 0..<2 {
-      guard let vmo = gpu.exportTarget(i),
-        let id = try? client.attach(vmo: vmo, width: UInt32(gpu.width), height: UInt32(gpu.height))
-      else { continue }
-      attached += 1
-      _ = try? client.detach(image: id)
-    }
-    check(attached == 2, "display\(n) pins both of the GPU's 1080p targets (Radharc's scanout direct)")
-    return
+    note("compose-test: no display with an output: drawing into its images isn't checked")
+    return nil
   }
-  note("compose-test: no display with an output: the targets' pins aren't checked")
 }
 
+/// The native driver's budget: a 1080p scene of twelve windows in each shipped theme drawn into a target shown as it is
+/// (nothing copied), the draw's submit to done, the median of five frames after a warm-up, `theme.compose.1080p`.
 func compose1080(_ ns: Namespace) {
   let width = 1920, height = 1080
-  var opened = GPURenderer.open(ns, width: width, height: height, direct: true)
-  if let o = opened, o.exportTarget(0) == nil || o.exportTarget(1) == nil { opened = nil }
-  guard let gpu = opened, gpu.backend.utf8.elementsEqual("mali".utf8) else { return }
-  displayPinsTargets(ns, gpu)
+  guard let gpu = GPURenderer.open(ns, width: width, height: height), gpu.backend.utf8.elementsEqual("mali".utf8) else { return }
+  let images = DisplayImages(ns, gpu)
+  defer { _ = consume images }
   for name in ["platinum-indigo", "neon-tab"] {
     let theme: Theme
     do {
@@ -195,7 +208,7 @@ func compose1080(_ ns: Namespace) {
     for frame in 0..<6 {
       scene.damageAll()
       _ = scene.takeDamage()
-      guard gpu.renderDirect(scene) != nil else {
+      guard gpu.renderDirect(scene, into: gpu.direct ? frame & 1 : nil) else {
         check(false, "\(name): a 1080p frame composes on the GPU (\(gpu.failure ?? "?"))")
         break
       }
@@ -217,12 +230,32 @@ func ended(_ ns: Namespace, _ name: String) {
   }
 }
 
-/// Waits until `ok`, or Radharc can't come to it: its service has ended, or it gave its GPU up. No time limit, as `ended`.
+/// What the SDK gives Radharc of an image the CPU draws: its handle maps for reading, and for writing never. (A GPU's, which no mapping
+/// caches and only a GPU's driver may make, is importedWindowCheck's.)
+func imageRightsCheck() {
+  guard let mine = try? Memory.create(pages: 16), let theirs = try? mine.duplicate(windowImageRights(mine)),
+    let again = try? mine.duplicate(windowImageRights(mine))
+  else { return check(false, "memory for a CPU's image") }
+  let read = (try? Mapping(shared: theirs, length: 65536, writable: false)) != nil
+  let write = (try? Mapping(shared: again, length: 65536)) != nil
+  check(read && !write, "Radharc may read an image the CPU draws, and can't map it for writing")
+  if read && !write { print("compose-test: a CPU's image goes to Radharc to be read only") }
+}
+
+/// Says what comes next, so that a run that goes no further shows where it is.
+func step(_ what: String) { print("compose-test: next: \(what)") }
+
+/// Waits until `ok`, or Radharc can't come to it: its service has ended, it settled on the CPU (`renderer cpu (why)`), or a minute
+/// has passed. Said when it is not `ok`: Radharc's own line.
 func composes(_ ns: Namespace, _ ok: () -> Bool) -> Bool {
+  step("Radharc composes on the GPU")
+  let limit = Clock.monotonic() + 60_000_000_000
   while !ok() {
     if has(ns, "/svc/launcher/status", prefix: "windows exited ") || has(ns, "/svc/launcher/status", prefix: "windows failed ")
-      || has(ns, "/svc/windows/status", prefix: "renderer cpu (the GPU failed)")
+      || has(ns, "/svc/windows/status", prefix: "renderer cpu (") || Clock.monotonic() >= limit
     {
+      let line = lines(ns, "/svc/windows/status").first { $0.starts(with: Array("renderer ".utf8)) }
+      print("compose-test: Radharc is at: \(line.map { String(decoding: $0, as: UTF8.self) } ?? "no renderer line in its status")")
       return false
     }
     sleep(until: Clock.monotonic() + 50_000_000)
@@ -232,19 +265,23 @@ func composes(_ ns: Namespace, _ ok: () -> Bool) -> Bool {
 
 @main struct ComposeTest {
   static func main() {
+    aloudIfAsked()
     // The process's namespace, which the SDK (Loinnir's window) shares: a Startup's handles are taken once.
     guard let ns = Namespace.process else {
       Log.error("compose-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
+    imageRightsCheck()
     // `compose-test desktop` (the board's desktop image): the frames of programs shown by the Radharc that runs the
     // desktop, on its display. The offscreen scenes and their timings are board-test's run's.
     if Startup.current.args.dropFirst().contains(where: { $0.utf8.elementsEqual("desktop".utf8) }) { desktop(ns) }
     // After loinnir-test: one GPU user at a time keeps the timings apart.
-    ended(ns, "loinnir-test")
-    // It must have exited 0: its draws, and the core's cases on the Vulkan backend, judged what they read back.
-    check(lines(ns, "/svc/launcher/status").contains { $0.starts(with: Array("loinnir-test exited 0 ".utf8)) },
-          "loinnir-test drew and judged what the core's backend did")
+    if has(ns, "/svc/launcher/status", prefix: "loinnir-test ") {
+      ended(ns, "loinnir-test")
+      // It must have exited 0: its draws, and the core's cases on the Vulkan backend, judged what they read back.
+      check(lines(ns, "/svc/launcher/status").contains { $0.starts(with: Array("loinnir-test exited 0 ".utf8)) },
+            "loinnir-test drew and judged what the core's backend did")
+    }
     // And after vulkan-test (tier 1's C test of the Vulkan layer, where tier 1 is built), which boot-venus runs beside
     // loinnir-test as a service: it must have exited 0, having printed `ok: vulkan compute` and `ok: vulkan triangle`.
     // Where the image has none (the board's has it as an app, which board-test starts and judges), nothing is judged.
@@ -276,6 +313,15 @@ func composes(_ ns: Namespace, _ ok: () -> Bool) -> Bool {
       check(lines(ns, "/svc/launcher/status").contains { $0.starts(with: Array("gl-test exited 0 ".utf8)) },
             "gl-test drew through OpenGL ES into a pbuffer and a window and read back what it drew")
     }
+    // What windows cost Radharc, whichever renderer it has.
+    if (try? ns.open("/svc/windows/status")) != nil { mappingsCheck(ns) }
+    if GPUClient.GPUContext.namespace == nil { GPUClient.GPUContext.namespace = ns }
+    step("a GPU of its own")
+    do throws(LoinnirError) { _ = try Loinnir.headless() } catch {
+      print("compose-test: its GPU: \(describe(error))")
+      if failures == 0 { print("compose-test: no GPU that renders: nothing more judged") }
+      Process.exit(code: 1)
+    }
     // Radharc runs beside this test in boot-venus, and not in the board's test image.
     let radharcUp = (try? ns.open("/svc/windows/status")) != nil
     // `renderer gpu frames N last T us`: frames the GPU drew, not the CPU.
@@ -294,40 +340,32 @@ func composes(_ ns: Namespace, _ ok: () -> Bool) -> Bool {
       check(desk.map { $0.utf8.elementsEqual("3f5868\n".utf8) } ?? false,
             "a pixel of its frame is Platinum Indigo's desk (\(desk ?? "none"))")
       // Loinnir's window: a ring of GPU images given to it, presented with no CPU copy.
+      step("Loinnir's window")
       loinnirPresentCheck(ns)
     }
 
     // The same 1080p scene composed by the GPU and by the CPU's renderer.
+    step("a scene as the CPU composes it")
     matchTheCPU(ns)
     // A window's GPU frame, which the renderer samples where it lies (the native driver's import).
+    step("a window's GPU frame, imported")
     importedWindowCheck(ns)
+    step("UIGPU")
     // UICore's display list drawn by UIGPU, against the CPU renderer's (D193).
     uiGPUChecks(ns)
+    step("1080p frames")
     compose1080(ns)
 
+    step("4K frames")
     // A 4K scene in each shipped theme, composed offscreen on the GPU.
     let width = 3840, height = 2160
-    // Where the driver shares the targets as a display reads them (the native one), the frame is drawn into one of two
-    // targets that are shown as they are, and the budget is the draw's alone: nothing is copied for it. The CPU's
-    // read of the frame, for the checks below, is a step of the test and is said apart.
-    var opened = GPURenderer.open(ns, width: width, height: height, direct: true)
-    if let o = opened, o.exportTarget(0) == nil || o.exportTarget(1) == nil { opened = nil }
-    guard let gpu = opened ?? GPURenderer.open(ns, width: width, height: height) else {
+    // On the native driver the budget is the draw's alone, as where a display shows what was drawn: nothing is copied for it.
+    // The CPU's read of the frame, for the checks below, is a step of the test and is said apart.
+    guard let gpu = GPURenderer.open(ns, width: width, height: height) else {
       check(false, "a GPU renderer at 4K")
       Process.exit(code: 1)
     }
-    if gpu.direct {
-      // Each export is a new handle to the one VMO of the target, which the display can pin and read but not map.
-      if let a = gpu.exportTarget(0), let b = gpu.exportTarget(1), let c = gpu.exportTarget(0),
-        let ia = try? a.info(), let ib = try? b.info(), let ic = try? c.info()
-      {
-        check(ia.koid == ic.koid && ia.koid != ib.koid, "a target's exports are its own VMO, and the two targets differ")
-        check((try? VMO.size(a)).map { $0 >= width * height * 4 } ?? false, "a target's VMO holds the 4K frame")
-      } else {
-        check(false, "the GPU's targets are exported")
-      }
-      note("compose-test: the 4K frames are drawn into targets shown as they are (scanout direct)")
-    }
+    let drawOnly = gpu.backend.utf8.elementsEqual("mali".utf8)
     let shadow = UnsafeMutablePointer<UInt32>.allocate(capacity: width * height)
     for name in ["platinum-indigo", "neon-tab"] {
       let theme: Theme
@@ -353,10 +391,10 @@ func composes(_ ns: Namespace, _ ok: () -> Bool) -> Bool {
       var times: [Int64] = [], draws: [Int64] = [], reads: [Int64] = [], copies: [Int64] = []
       for _ in 0..<10 {
         scene.damageAll()
-        if gpu.direct {
+        if drawOnly {
           scene.damageAll()
           _ = scene.takeDamage()
-          guard gpu.renderDirect(scene) != nil else {
+          guard gpu.renderDirect(scene, into: nil) else {
             check(false, "\(name): a 4K frame composes on the GPU (\(gpu.failure ?? "?"))")
             break
           }
@@ -371,7 +409,7 @@ func composes(_ ns: Namespace, _ ok: () -> Bool) -> Bool {
         reads.append(gpu.lastReadback)
         copies.append(gpu.lastShadowCopy)
       }
-      if gpu.direct && !times.isEmpty {
+      if drawOnly && !times.isEmpty {
         // The last frame read back for the checks: the GPU's copy into memory the CPU reads, then the CPU's copy of it.
         try? unsafe gpu.readFront(Rect(x: 0, y: 0, width: width, height: height), into: shadow)
         note("compose-test: \(name): 4K frame read back, for the checks only (not in the budget): copy \(gpu.lastReadback) ns, "
@@ -396,7 +434,7 @@ func composes(_ ns: Namespace, _ ok: () -> Bool) -> Bool {
       }
       guard !times.isEmpty else { continue }
       times.sort()
-      // (Submit to done of the draw. Without targets a display shows as they are, the copy into host-visible
+      // (Submit to done of the draw. Under Venus, the copy into host-visible
       // memory is in it. The median of ten frames.)
       // Reported on the native driver, which aims at 1080p (the 1080p budget below judges it); judged under Venus.
       let native = gpu.backend.utf8.elementsEqual("mali".utf8)
@@ -404,6 +442,7 @@ func composes(_ ns: Namespace, _ ok: () -> Bool) -> Bool {
         + (native ? "" : " target=1500000"))
     }
     unsafe shadow.deallocate()
+    sayMappings(ns, "at the end")
     if failures == 0 { check(true, "Radharc's GPU renderer composed on \(gpu.backend)") }
     Process.exit(code: finish())
   }

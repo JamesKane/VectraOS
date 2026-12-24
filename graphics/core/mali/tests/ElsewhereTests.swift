@@ -54,7 +54,7 @@ private func word(_ b: FakeBuffer, _ offset: Int) -> UInt32 { b.pointer.load(fro
     gpu.free(b)
     gpu.reclaim()
     let d = try gpu.allocate(.device, bytes: 3 * 4096)
-    #expect(d.address == a.address + 4096)
+    #expect(d.address == a.address + 4096 + 2 * UInt64(MaliDevice.tailBytes))
   }
 
   @Test func aSparseBufferIsTheDummyUntilBoundAndAnUnbindIsTheDummyAgain() throws {
@@ -103,7 +103,7 @@ private func word(_ b: FakeBuffer, _ offset: Int) -> UInt32 { b.pointer.load(fro
     gpu.free(b)
     try gpu.wait(4)
     gpu.reclaim()
-    #expect(t.rangeCalls.last?.kind == "unmap" && t.rangeCalls.last?.address == b.address)
+    #expect(t.rangeCalls.last?.kind == "unmap" && t.rangeCalls.last?.address == b.address - UInt64(MaliDevice.tailBytes))
   }
 
   @Test func aSparseImageIsInTheTiledLayoutBoundByTilesWithItsLastLevelTheTail() throws {

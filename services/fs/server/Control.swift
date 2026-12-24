@@ -25,9 +25,9 @@ enum ControlRequest {
 
 /// One `sync`'s answer: whether its commit failed, set before `done` rings.
 final class SyncTicket: @unchecked Sendable {
-  let done: Handle
+  let done: NodeBell
   var failed = false
-  init(_ done: consuming Handle) { self.done = done }
+  init() throws(Status) { done = try NodeBell.create() }
 }
 
 extension FsService {
@@ -36,18 +36,23 @@ extension FsService {
     let words = Self.words(line)
     let request: ControlRequest
     if words == [Array("sync".utf8)] {
-      // Waits for the commit, so a write that returns says it is on the disk;
-      // one that failed is the write's error.
+      // Waits until the commit has ended, however long that takes, so a write
+      // that returns says it is on the disk; one that failed is the write's error.
       let ticket: SyncTicket
-      do throws(Status) { ticket = SyncTicket(try Counter.create()) } catch { throw .io }
+      let spare = lock.withLock { () -> SyncTicket? in defer { spareTicket = nil }; return spareTicket }
+      do throws(Status) { if let spare { ticket = spare } else { ticket = try SyncTicket() } } catch { throw .io }
       lock.withLock { requests.append(.sync(ticket)) }
-      try? Counter.add(requestBell, 1)
+      requestBell.ring()
       do throws(Status) {
-        try Counter.wait(ticket.done, until: 1, deadline: Clock.monotonic() + Self.syncPatience)
+        try ticket.done.wait()
       } catch {
         throw .io
       }
-      if lock.withLock({ ticket.failed }) { throw .io }
+      let failed = lock.withLock { () -> Bool in
+        spareTicket = ticket
+        return ticket.failed
+      }
+      if failed { throw .io }
       return
     } else if words == [Array("snap".utf8)] {
       request = .snap
@@ -76,7 +81,13 @@ extension FsService {
       throw .invalid
     }
     lock.withLock { requests.append(request) }
-    try? Counter.add(requestBell, 1)
+    requestBell.ring()
+  }
+
+  /// A `ctl` line with no volume served: `sync` has nothing to write, so
+  /// all there is is on the disk; nothing else can be done.
+  public static func controlWithoutVolume(_ line: String) throws(NodeError) {
+    guard words(line) == [Array("sync".utf8)] else { throw .unsupported }
   }
 
   static func words(_ line: String) -> [[UInt8]] {
@@ -126,8 +137,10 @@ extension FsService {
       case .sync(let ticket):
         let failed: TaisceError? = { do throws(TaisceError) { try commit(); return nil } catch { return error } }()
         noteRequest(failed == nil ? "sync done" : "sync failed: " + Self.words(failed!))
+        // Asked for, as the launcher does before a restart: the log says what the disk has.
+        if failed == nil { print("fs: committed, txg \(lock.withLock { shown.txg })") }
         lock.withLock { ticket.failed = failed != nil }
-        try? Counter.add(ticket.done, 1)
+        ticket.done.ring()
       case .snap:
         // Writes behind first: a snapshot is what's committed.
         let failed = writeBackAll()

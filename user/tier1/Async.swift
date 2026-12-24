@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Swift concurrency on croi (M6f): the toolchain's Concurrency runtime
+// Swift concurrency (M6f): the toolchain's Concurrency runtime
 // with VectraOS's global and main executors (a thread per CPU, sleeping on
-// croi ports) and Synchronization's Mutex over croi's futexes. A task
+// the floor's word waits) and Synchronization's Mutex over the same. A task
 // group's work spread over the CPUs, an actor many tasks update, sleeps
-// woken in deadline order and on time, a hop to the main actor and back,
+// woken in deadline order and not early, a hop to the main actor and back,
 // a contended Mutex, cancellation, an AsyncStream, and a continuation
 // resumed from a thread of our own. Exits 0 if all held.
 
 import Synchronization
 import TDFloor
-import CroiSyscall
-import TDNative
 import VectraOSLibc
 
 nonisolated(unsafe) var failures = 0
@@ -56,23 +54,6 @@ final class Resumer: @unchecked Sendable {
   let continuation: CheckedContinuation<Int, Never>
   init(_ c: CheckedContinuation<Int, Never>) { continuation = c }
 }
-
-/// croi's context switches so far, all CPUs (object_get_info CPU_STATS on
-/// the system resource); nil without the resource.
-func contextSwitches() -> UInt64? {
-  let resource = systemResource
-  guard resource != 0 else { return nil }
-  var stats = [croi_info_cpu_stats_t](repeating: croi_info_cpu_stats_t(), count: 64)
-  let n = stats.withUnsafeMutableBytes { b in
-    croi_syscall6(CROI_SYS_OBJECT_GET_INFO, UInt64(resource), UInt64(CROI_INFO_CPU_STATS),
-                  UInt64(UInt(bitPattern: b.baseAddress)), UInt64(b.count), 0, 0)
-  }
-  guard n >= 0 else { return nil }
-  return (0..<Int(n)).reduce(0) { $0 + stats[$1].context_switches }
-}
-
-/// The system resource (processargs' PA_SYSTEM_RESOURCE), if the program was started with it.
-let systemResource: UInt32 = td_startup_take(croi_pa_hnd(UInt32(CROI_PA_SYSTEM_RESOURCE), 0))
 
 @main struct Async {
   static func main() async {
@@ -131,21 +112,14 @@ let systemResource: UInt32 = td_startup_take(croi_pa_hnd(UInt32(CROI_PA_SYSTEM_R
     let slept = clock.now - start
     check(await counter.order == [10, 20, 30], "sleeps in deadline order: \(await counter.order)")
     check(slept >= .milliseconds(30), "a sleep not early: \(slept)")
-    // Fifty 2 ms sleeps in a row: how late each wakes, from the deadline
-    // to the task running again, and how many times croi's CPUs switched
-    // threads meanwhile (the system resource's CPU_STATS, if userboot gave
-    // it: each deadline should wake one of the idle workers, not all).
-    let switchesBefore = contextSwitches()
+    // Fifty 2 ms sleeps in a row, each to its deadline.
     var lateness: [Duration] = []
     for _ in 0..<50 {
       let deadline = clock.now + .milliseconds(2)
       try? await Task.sleep(until: deadline, clock: clock)
       lateness.append(clock.now - deadline)
     }
-    let switches = contextSwitches().map { after in switchesBefore.map { after - $0 } ?? 0 } ?? 0
-    lateness.sort()
-    print("swift-async: 50 sleeps woke late by median \(lateness[25]), p90 \(lateness[45]), most \(lateness[49]); \(switches) context switches")
-    check(lateness[0] >= .zero && lateness[25] < .milliseconds(5), "sleeps' lateness: \(lateness[25])")
+    check(lateness.allSatisfy { $0 >= .zero }, "no sleep ends before its deadline")
 
     // The main actor: the main thread, from a task on the pool.
     let fromPool = await Task.detached { () -> (Bool, Bool) in

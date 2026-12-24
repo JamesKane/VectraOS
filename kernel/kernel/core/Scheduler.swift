@@ -1,0 +1,350 @@
+// [BM] The per-core run queues (design 06 §4): each core has its own record (a frame) with a lock, a 256-level queue and the thread it
+// runs. There is no global lock. A wake places a thread on a core's queue under THAT core's lock and kicks the core if it must look
+// (idle, or running something less important); cores' locks are taken one at a time, never nested, so there is no order to break.
+// (The design's mailbox is a way to spare the waker the target's lock; this slice takes the lock, which is the simpler thing that
+// is sound, and the mailbox can replace it without changing a caller.) Priorities are per core (owner, 2026-12-20): a core runs its own
+// highest, and a wake that outranks what its target core runs kicks that core (`Cause.kick`), which switches at once. A core whose queue
+// is empty steals from the busiest core (`steal`), one lock at a time. A thread is queued by whoever wins its claim (Thread.claim).
+//
+// Core record words: 0 lock (alone in its line), 8..11 bitmap of non-empty levels, 12 the running thread, 13 queued threads, 14 idle,
+// 15 ticks run, 16 switches, 17 threads stolen from it; 64..319 each level's first thread (circular lists through the threads' next and prev).
+
+enum Scheduler {
+    private static let wLock: UInt64 = 0, wBitmap: UInt64 = 8, wCurrent: UInt64 = 12, wQueued: UInt64 = 13, wIdle: UInt64 = 14
+    private static let wTicks: UInt64 = 15, wSwitches: UInt64 = 16, wSteals: UInt64 = 17, wHeads: UInt64 = 64
+    nonisolated(unsafe) fileprivate static var cores: UInt64 = 0           // the frame of core records' addresses
+    nonisolated(unsafe) private static var count = 0
+    nonisolated(unsafe) private static var spread: UInt64 = 0
+
+    /// One record per core. `false` if a frame is missing.
+    static func boot(cores n: Int) -> Bool {
+        guard n > 0, n <= 512, let table = FrameTable.alloc() else { return false }
+        var i = 0
+        while i < n {
+            guard let rec = FrameTable.alloc() else { return false }
+            Crucible.writeWord(rec + wIdle * 8, 1)
+            Crucible.writeWord(table + UInt64(i) * 8, rec)
+            i += 1
+        }
+        unsafe cores = table; unsafe count = n; unsafe spread = 0
+        return true
+    }
+    static var coreCount: Int { unsafe count }
+    static func rec(_ core: Int) -> UInt64 { Crucible.readWord(unsafe cores + UInt64(core) * 8) }
+    private static func lock(_ r: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(r + wLock * 8)) }
+    private static func unlock(_ r: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(r + wLock * 8)) }
+    private static func head(_ r: UInt64, _ level: UInt64) -> UInt64 { Crucible.readWord(r + (wHeads + level) * 8) }
+    private static func setHead(_ r: UInt64, _ level: UInt64, _ t: UInt64) { Crucible.writeWord(r + (wHeads + level) * 8, t) }
+    private static func bit(_ r: UInt64, _ level: UInt64) -> Bool { Crucible.readWord(r + (wBitmap + level >> 6) * 8) >> (level & 63) & 1 != 0 }
+    private static func setBit(_ r: UInt64, _ level: UInt64, _ on: Bool) {
+        let a = r + (wBitmap + level >> 6) * 8
+        let m = UInt64(1) << (level & 63)
+        Crucible.writeWord(a, on ? Crucible.readWord(a) | m : Crucible.readWord(a) & ~m)
+    }
+
+    static func current(_ core: Int) -> UInt64 { Crucible.readWord(rec(core) + wCurrent * 8) }
+    static func queued(_ core: Int) -> UInt64 { Crucible.readWord(rec(core) + wQueued * 8) }
+    static func switches(_ core: Int) -> UInt64 { Crucible.readWord(rec(core) + wSwitches * 8) }
+    static func isIdle(_ core: Int) -> Bool { Crucible.readWord(rec(core) + wIdle * 8) != 0 }
+
+    /// Below `levels` even if a BIND on another core has just taken the thread off the context read here, whose record may be gone (`bind` puts
+    /// a queued thread on its new context's level).
+    private static func level(_ t: UInt64) -> UInt64 { SchedContext.priority(Thread.sched(t)) & (SchedContext.levels - 1) }
+
+    /// Appends `t` to its level's list (under the core's lock); the level is kept in the thread, so a context reconfigured meanwhile
+    /// cannot lose it.
+    private static func link(_ r: UInt64, _ t: UInt64) {
+        let l = level(t), h = head(r, l)
+        Thread.setQueuedLevel(t, l)
+        if h == 0 { Thread.setNext(t, t); Thread.setPrev(t, t); setHead(r, l, t); setBit(r, l, true) }
+        else {
+            let last = Thread.prev(h)
+            Thread.setNext(last, t); Thread.setPrev(t, last); Thread.setNext(t, h); Thread.setPrev(h, t)
+        }
+        Crucible.writeWord(r + wQueued * 8, Crucible.readWord(r + wQueued * 8) + 1)
+    }
+    private static func unlinkFirst(_ r: UInt64, _ l: UInt64) -> UInt64 {
+        let t = head(r, l)
+        unlink(r, t)
+        return t
+    }
+    /// Takes `t` off the level it was linked at (under the core's lock; `t` is queued there).
+    private static func unlink(_ r: UInt64, _ t: UInt64) {
+        let l = Thread.queuedLevel(t)
+        if Thread.next(t) == t { setHead(r, l, 0); setBit(r, l, false) }
+        else {
+            let n = Thread.next(t), p = Thread.prev(t)
+            Thread.setNext(p, n); Thread.setPrev(n, p)
+            if head(r, l) == t { setHead(r, l, n) }
+        }
+        Crucible.writeWord(r + wQueued * 8, Crucible.readWord(r + wQueued * 8) - 1)
+        Thread.setNext(t, 0); Thread.setPrev(t, 0)
+    }
+    private static func highest(_ r: UInt64) -> UInt64? {
+        var w: UInt64 = 3
+        while true {
+            let v = Crucible.readWord(r + (wBitmap + w) * 8)
+            if v != 0 { return w * 64 + UInt64(63 - v.leadingZeroBitCount) }
+            if w == 0 { return nil }
+            w -= 1
+        }
+    }
+
+    /// Where a thread should go: its last core while that is idle, else the core with the fewest queued threads (this core first).
+    static func place(_ t: UInt64) -> Int {
+        let last = Thread.lastCore(t)
+        if last < coreCount, isIdle(last), queued(last) == 0 { return last }
+        var best = Crucible.currentCore < coreCount ? Crucible.currentCore : 0
+        var c = 0
+        while c < coreCount { if queued(c) + (isIdle(c) ? 0 : 1) < queued(best) + (isIdle(best) ? 0 : 1) { best = c }; c += 1 }
+        return best
+    }
+
+    /// Makes `t` runnable on `core` (a new thread, or a woken one). Kicks `core` if it is another one and idle or running less.
+    static func enqueue(_ t: UInt64, on core: Int) {
+        let r = rec(core)
+        lock(r)
+        Thread.setState(t, .ready); Thread.setLastCore(t, core)
+        link(r, t)
+        let cur = Crucible.readWord(r + wCurrent * 8)
+        let needsLook = Crucible.readWord(r + wIdle * 8) != 0 || (cur != 0 && level(cur) < level(t))
+        unlock(r)
+        if needsLook { if core != Crucible.currentCore { Crucible.kick(core) } } else { kickAnIdleCore(but: core) }
+    }
+
+    /// `t` waits behind a running thread: an idle core, if there is one, is kicked to steal it. An idle core arms no timer, so without the
+    /// kick it would stay idle while work queues elsewhere (the steal it made on going idle can miss this thread: it marks itself idle
+    /// FIRST, then looks, and this side links first, then reads the marks; each step a full barrier, so one of the two sees the other).
+    private static func kickAnIdleCore(but busy: Int) {
+        guard coreCount > 1 else { return }
+        let me = Crucible.currentCore
+        var c = 0
+        while c < coreCount {
+            if c != busy, c != me, unsafe NativeWorld.fetchAdd(Crucible.pointer(rec(c) + wIdle * 8), 0, .seqCst) != 0 { Crucible.kick(c); return }
+            c += 1
+        }
+    }
+
+    /// thread_start: places and queues a created thread. A start and a kill of the same created thread (or two starts) on two cores race
+    /// for the thread's claim: one acts, the other finds it taken.
+    static func start(_ t: UInt64) -> Bool {
+        guard Thread.state(t) == .created, Thread.claim(t) else { return false }
+        enqueue(t, on: place(t))
+        return true
+    }
+
+    /// The core picks what to run: the head of its highest non-empty level, with a fresh slice (the context's `beginRun`; a throttled
+    /// thread is parked off the queue as blocked until the refill). When its own queue is empty it steals once (`steal`). `nil`: nothing
+    /// to run, the core goes idle.
+    static func pickNext(_ core: Int) -> UInt64? {
+        let r = rec(core)
+        var stole = false
+        lock(r)
+        while true {
+            guard let l = highest(r) else {
+                if stole || coreCount == 1 { break }
+                stole = true
+                _ = unsafe NativeWorld.exchange(Crucible.pointer(r + wIdle * 8), 1, .seqCst)    // idle before it looks: a thread queued elsewhere after the look kicks it
+                unlock(r)                                                                 // never two cores' locks at once
+                let t = steal(into: core)
+                lock(r)
+                if t != 0 { link(r, t); Thread.setLastCore(t, core) }                     // through the loop like any other: killed, stopped, throttled
+                continue
+            }
+            let t = unlinkFirst(r, l)
+            Thread.setState(t, .running)                                                  // stored before the mark is read: a kill after this kicks the core
+            if Thread.killed(t) {                                                         // ended by a kill while it waited its turn: never runs
+                Thread.setState(t, .exited); unlock(r)
+                Threads.ended(t)
+                lock(r); continue
+            }
+            if Thread.stopCount(t) > 0 {                                                  // a debugger holds it: parked until the last resume
+                Thread.lockStop(t)                                                        // against a resume ending the last stop now (Debug)
+                let held = Thread.stopCount(t) > 0
+                if held { Thread.unclaim(t); Thread.setBlockedOn(t, parked); Thread.setState(t, .blocked) }
+                let ends = held && Thread.killed(t) && Thread.claim(t)                    // killed since the look above: nobody would wake it
+                Thread.unlockStop(t)
+                if ends { Thread.setState(t, .exited); unlock(r); Threads.ended(t); lock(r) }
+                if held { continue }
+            }
+            let now = Crucible.nanoseconds(), s = Thread.sched(t)
+            guard let slice = SchedContext.beginRun(s, now: now) else {                  // throttled: it waits for the refill on a deadline
+                Thread.unclaim(t); Thread.setBlockedOn(t, throttled)
+                Deadlines.add(core, t, deadline: SchedContext.refillTime(s), kind: .throttle, index: 0, generation: 0)
+                Thread.setState(t, .blocked)
+                continue
+            }
+            Thread.setSlice(t, slice); Thread.setSliceSched(t, s); SchedContext.retain(s)     // given back in `leave`
+            Crucible.writeWord(r + wCurrent * 8, t); Crucible.writeWord(r + wIdle * 8, 0)
+            Crucible.writeWord(r + wSwitches * 8, Crucible.readWord(r + wSwitches * 8) + 1)
+            unlock(r)
+            return t
+        }
+        Crucible.writeWord(r + wCurrent * 8, 0); Crucible.writeWord(r + wIdle * 8, 1)
+        unlock(r)
+        return nil
+    }
+
+    /// `lastCore` of a thread between two queues (a steal): `bind` waits for it to land, everything else treats it as no core.
+    static let inTransit = 0xffff
+
+    /// Work stealing (06 §4, owner 2026-12-20): `core`'s queue is empty, so it takes the tail of the highest level of the core with the
+    /// most queued threads that is running one (the thread that would run there last; an idle core with a queue was kicked and
+    /// takes it itself, so stealing from it would only move the work back and forth). The counts are read without locks, as hints; only the victim's lock is
+    /// taken, and the caller holds none. 0: nothing to take. The thread comes back ready, linked nowhere, its last core `inTransit`.
+    static func steal(into core: Int) -> UInt64 {
+        var victim = -1, most: UInt64 = 0, c = 0
+        while c < coreCount {
+            if c != core, !isIdle(c) { let q = queued(c); if q > most { most = q; victim = c } }      // an idle core was kicked: it runs its own
+            c += 1
+        }
+        guard victim >= 0 else { return 0 }
+        let r = rec(victim)
+        lock(r)
+        guard let l = highest(r) else { unlock(r); return 0 }
+        let t = Thread.prev(head(r, l))
+        unlink(r, t)
+        Thread.setLastCore(t, inTransit)
+        Crucible.writeWord(r + wSteals * 8, Crucible.readWord(r + wSteals * 8) + 1)
+        unlock(r)
+        return t
+    }
+    /// Threads other cores took from this core's queue.
+    static func stolen(_ core: Int) -> UInt64 { Crucible.readWord(rec(core) + wSteals * 8) }
+
+    /// Whether `core`'s queue holds something more important than what it runs (a kick asks this; the bitmap is read without the lock,
+    /// a hint the next pick settles).
+    static func outranked(_ core: Int) -> Bool {
+        let r = rec(core)
+        let cur = Crucible.readWord(r + wCurrent * 8)
+        guard cur != 0, let top = highest(r) else { return false }
+        return top > level(cur)
+    }
+    static let throttled: UInt64 = 1 << 63                       // blockedOn: waiting for a budget refill, not on an object
+    static let parked: UInt64 = 1 << 62                          // blockedOn: held by a debugger's stop (core/Debug.swift)
+
+    /// The running thread leaves the core: `ticks` of its slice were used. It goes back on the queue (`requeue`), blocks, or exits.
+    /// Once its state or the queue shows that, it is anyone's: another core may run it, or kill it, discard it as its domain's last and reap the
+    /// domain, before this core takes its next step. So the core is done with everything of the thread's first: its FP registers are saved, what
+    /// it did not use of its slice is given back to the context the slice came from (a BIND may have moved the thread), and the core is on the
+    /// boot address space, since the reap frees the domain's root and the kernel itself is mapped through the active one.
+    static func leave(_ core: Int, requeue: Bool, as end: ThreadState = .blocked, ticks: UInt64) {
+        let r = rec(core)
+        let t = Crucible.readWord(r + wCurrent * 8)                                       // only this core changes it
+        if t != 0 {
+            Crucible.activateBoot()
+            if end != .exited { Crucible.saveFP(Thread.fpArea(t)) }                       // the registers are still the thread's: the kernel uses none
+            let from = Thread.sliceSched(t)
+            if from != 0 { SchedContext.endRun(from, slice: Thread.slice(t), used: ticks); Thread.setSliceSched(t, 0); SchedContext.release(from) }
+        }
+        lock(r)
+        Crucible.writeWord(r + wCurrent * 8, 0)
+        Crucible.writeWord(r + wTicks * 8, Crucible.readWord(r + wTicks * 8) + ticks)
+        if t != 0, !requeue {                                     // under the lock, so a wake that follows sees it
+            if end == .blocked { Thread.nextWait(t); Thread.unclaim(t) }              // the claim is free before the state says blocked: one waker takes it
+            Thread.setState(t, end)
+        }
+        unlock(r)
+        if t != 0, requeue { enqueue(t, on: core) }
+    }
+
+    /// Wakes a blocked thread: it queues where `place` says. Anything else is refused (`false`): a wake never makes a thread run twice.
+    /// Two cores may wake one thread at once (its waker, and a kill or a resume that cannot know the waker took it out first): the
+    /// thread's claim decides, so it is queued once.
+    static func wake(_ t: UInt64) -> Bool {
+        guard Thread.state(t) == .blocked, Thread.claim(t) else { return false }
+        Deadlines.remove(t)
+        Thread.setBlockedOn(t, 0)
+        enqueue(t, on: place(t))
+        return true
+    }
+
+    /// The refill released a throttled thread: the same as a wake, for threads parked by `pickNext`.
+    static func releaseThrottled(_ t: UInt64) -> Bool {
+        guard Thread.state(t) == .blocked, Thread.blockedOn(t) == throttled else { return false }
+        return wake(t)
+    }
+}
+
+// MARK: sched(op): a context's new level, a thread's new context, a yield (call 36)
+extension Scheduler {
+    /// sched CONFIGURE changed `ctx`'s priority from `old`: its queued threads move to the new level. The thread arena is walked with no lock held, and
+    /// each of them settled under its core's lock, one at a time, so they come to the new level in the arena's order. A core running a thread of `ctx` is
+    /// kicked, so it looks again if something now outranks it. Two reconfigures of one context at once each walk after their own change, and a
+    /// thread goes to the level the context has as it is settled, so the last to settle it leaves it at the last one.
+    static func relevel(_ ctx: UInt64, from old: UInt64) {
+        guard SchedContext.priority(ctx) != old else { return }
+        let base = Kernel.arena(.thread)
+        var at = Arena.next(base, 0)
+        while let i = at {
+            if Arena.pinPresent(base, i) {
+                let t = Arena.data(base, i)
+                if Thread.sched(t) == ctx { _ = settle(t) }
+                Arena.unpin(base, i)
+            }
+            at = Arena.next(base, i + 1)
+        }
+        var c = 0
+        while c < coreCount {
+            let r = rec(c)
+            lock(r)
+            let cur = Crucible.readWord(r + wCurrent * 8), kick = cur != 0 && Thread.sched(cur) == ctx
+            unlock(r)
+            if kick && c != Crucible.currentCore { Crucible.kick(c) }
+            c += 1
+        }
+    }
+
+    /// Puts `t` at its context's level if it is queued at another: its context, or that one's priority, has just changed. `true`: it is not queued but
+    /// throttled, and this took its deadline, so the caller releases it if it likes.
+    ///
+    /// It ends at the new level, once, whatever else happens to it. Its state, its core and its place in a queue change together under that core's
+    /// lock, but for a steal, which leaves it `inTransit` between two of them: so under the lock of the core it says, a ready thread is
+    /// in that core's queue. One queued after this looked reads the new level, as `link` reads it after the state was stored, and this reads the
+    /// state after the level was (each sequentially consistent: one of the two sees the other). One already running reads it when it is queued again.
+    @discardableResult private static func settle(_ t: UInt64, release: Bool = false) -> Bool {
+        while true {
+            let c = Thread.lastCore(t)
+            if c == inTransit { Crucible.relax(); continue }                                     // being stolen: it lands on a queue in a few steps
+            guard c < coreCount else { return false }
+            let r = rec(c)
+            lock(r)
+            let s = Thread.state(t)
+            if Thread.lastCore(t) != c { unlock(r); continue }                                // queued on another core meanwhile: look there
+            if s == .ready, Thread.queuedLevel(t) != level(t) { unlink(r, t); link(r, t) }
+            let took = release && s == .blocked && Thread.blockedOn(t) == throttled && Deadlines.take(t)
+            unlock(r)
+            return took
+        }
+    }
+
+    /// sched BIND: `t` is scheduled by `ctx` from now on. A queued thread moves to `ctx`'s level under its core's lock; a running one keeps
+    /// the slice it has (given back to the context it came from) and takes its next from `ctx`; a thread throttled under its old context is
+    /// released, for `ctx`'s budget to decide. The old context's reference goes at the end: a core that was picking `t` as this began may have
+    /// read the old one, and it is done with it (or counts its slice) once this has had that core's lock.
+    static func bind(_ t: UInt64, to ctx: UInt64) {
+        SchedContext.retain(ctx)
+        let old = Thread.exchangeSched(t, ctx)
+        defer { SchedContext.release(old) }
+        if settle(t, release: true) { Thread.setWait(t, kind: .none, index: 0, generation: 0, core: 0); _ = releaseThrottled(t) }
+    }
+
+    /// sched YIELD: the running thread on `core` gives up the rest of its slice and goes to the back of its level (what it used is
+    /// charged, the rest goes back to its budget). Nothing is timed: no deadline is entered.
+    static func yield(_ core: Int, now: UInt64) {
+        let t = current(core)
+        guard t != 0 else { return }
+        let end = Deadlines.sliceEnd(core), slice = Thread.slice(t)
+        let left = end > now ? (end - now) / Deadlines.sliceNanoseconds : 0
+        leave(core, requeue: true, ticks: left < slice ? slice - left : 0)
+    }
+}
+
+extension Scheduler {
+    /// Gives the core records back (test teardown).
+    static func shutdown() {
+        var i = 0
+        while i < coreCount { FrameTable.free(rec(i)); i += 1 }
+        FrameTable.free(unsafe cores)
+    }
+}

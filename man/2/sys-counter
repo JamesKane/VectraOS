@@ -1,57 +1,50 @@
 page sys-counter 2
-summary Sys counters: values that holders add to and wait on
-names sys-counter Counter Counter.packetType Counter.changePacketType Counter.create
-names Counter.add Counter.read Counter.wait
-src system/sys/api/Objects.swift system/sys/backend/native/Kernel.swift
-keys counter fence doorbell add wait
+summary Sys counters: a shared word and a Signal, for fences and doorbells
+names sys-counter Counter Counter.create Counter.init Counter.waiter Counter.duplicate Counter.read Counter.add Counter.set Counter.wait
+names CounterHandles CounterHandles.memory CounterHandles.signal CounterHandles.init CounterHandles.take
+src system/sys/api/Objects.swift
+keys counter fence doorbell signal shared word wait add
 lang swift
 
 # SYNOPSIS
 
 ```swift
-enum Counter {
-  static var packetType: UInt32 { get }
-  static var changePacketType: UInt32 { get }
+import Sys
 
-  static func create() throws(Status) -> Handle
+struct Counter: ~Copyable {
+  static func create() throws(Status) -> Counter
+  init(memory: consuming Handle, signal: consuming Handle) throws(Status)
+  init(waiter memory: consuming Handle, signal: consuming Handle) throws(Status)
+  func waiter() throws(Status) -> CounterHandles
+  func duplicate() throws(Status) -> CounterHandles
+  func read(_ index: Int = 0) -> Int64
+  func add(_ n: Int64, index: Int = 0) throws(Status)
+  func set(_ n: Int64, index: Int = 0) throws(Status)
+  func wait(until value: Int64, index: Int = 0, deadline: Int64 = 0)
+            throws(Status)
+}
 
-  @discardableResult
-  static func add(_ items: inout [CounterAdd]) throws(Status) -> Int
-  static func add(_ counter: borrowing Handle, _ amount: Int64)
-    throws(Status)
-
-  static func read(_ counter: borrowing Handle) throws(Status) -> Int64
-
-  static func wait(_ counter: borrowing Handle, until value: Int64,
-                   deadline: Int64 = infiniteDeadline) throws(Status)
+struct CounterHandles: ~Copyable {
+  var memory: Handle
+  var signal: Handle
+  init(memory: consuming Handle, signal: consuming Handle)
+  consuming func take(memory m: inout Handle?, signal s: inout Handle?)
 }
 ```
 
 # DESCRIPTION
 
-A counter is a signed 64-bit value that its holders add to.
-It asserts `Signals.positive` or `Signals.nonPositive` according to its sign.
-It is waited on at a value, as a fence, or at every add, as a doorbell.
+A `Counter` is not a kernel object: it is one page of Memory holding eight 64-bit words, mapped by each side, and a Signal whose bit i is raised after each change to word i.
+Fences and doorbells are counters; a fence uses two words, acquire (0) and release (1).
+`create` makes one at 0; `init(memory:signal:)` makes one from the two handles another side sent.
+`duplicate` gives another pair of handles to the same counter, to send; `CounterHandles.take` takes the two out.
+`waiter` gives a pair for someone who only waits: its page can't be written nor its Signal raised. `Counter(waiter:signal:)` makes the counter of it, whose `read` and `wait` work; `add` and `set` are not for it (they write the page, and fault).
 
-`create` returns a counter.
-It is `counter_create(2)`.
-
-`add` adds an amount to a counter.
-With an array of `CounterAdd`, each item holds a counter handle and an amount; the call goes on past an item that fails, writes each item's status back, and returns how many succeeded.
-A service rings the doorbells of all its clients in one call this way.
-With one counter and an amount, it throws the item's status if the add failed; `outOfRange` means the sum would overflow, and the value is unchanged.
-It is `counter_add(2)`.
-
-`read` returns the current value (`counter_read(2)`).
-
-`wait(until:)` returns once the value is at least `value`, or throws `timedOut` at the monotonic `deadline`.
-It is a binding on the calling thread's own port.
-
-To receive packets instead of blocking, bind the counter to a port with `Binding` (see sys-port(2)).
-A packet of type `packetType` reports a counter reaching a value: `payload.0` is the value waited for, `payload.1` the value reached and `payload.2` the time.
-A packet of type `changePacketType` reports adds: `payload.1` is the value, `payload.2` the number of adds coalesced and `payload.3` the time.
-A counter can lend a scheduling profile to the threads it wakes; see sys-profile(2).
+`read` is word `index`, read atomically.
+`add` adds to it atomically and raises its bit; `set` stores it, for a writer that is the only one, and raises its bit.
+`wait` returns once the word is at least `value`: it reads the word and sleeps on the Signal while it is short, so an add after the read wakes it.
+`deadline` is monotonic nanoseconds, 0 for none; past it, `timedOut`.
 
 # SEE ALSO
 
-sys-port(2), sys-profile(2), sys-handle(2), counter_create(2), counter_add(2), counter_read(2)
+sys-memory(2), sys-signal(2)

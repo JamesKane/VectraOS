@@ -123,14 +123,17 @@ final class Timers: @unchecked Sendable {
       Process.fail("no \(device)")
     }
     var ctl = clone()
-    func must<R: ~Copyable, E: Error>(_ body: () throws(E) -> R) -> R {
-      do throws(E) { return try body() } catch { Process.fail("can't open \(device): \(error)") }
+    func must<R: ~Copyable>(_ body: () throws(NamespaceError) -> R) -> R {
+      do throws(NamespaceError) { return try body() } catch { Process.fail("can't open \(device): \(error.text)") }
     }
-    let number = String(decoding: must { () throws(NodeIPC.NodeClient.Failure) in try ctl.readAll() }.filter { $0 != 0x20 },
+    func talk<R: ~Copyable>(_ body: () throws(NodeIPC.NodeClient.Failure) -> R) -> R {
+      do throws(NodeIPC.NodeClient.Failure) { return try body() } catch { Process.fail("can't open \(device): \(NamespaceError(error).text)") }
+    }
+    let number = String(decoding: talk { () throws(NodeIPC.NodeClient.Failure) in try ctl.readAll() }.filter { $0 != 0x20 },
                         as: UTF8.self)
-    must { () throws(NodeIPC.NodeClient.Failure) in try ctl.writeText("connect -1") }
+    talk { () throws(NodeIPC.NodeClient.Failure) in try ctl.writeText("connect -1") }
     var addr = must { () throws(NamespaceError) in try ns.open(device + "/addr") }
-    let hex = must { () throws(NodeIPC.NodeClient.Failure) in try addr.readAll() }
+    let hex = talk { () throws(NodeIPC.NodeClient.Failure) in try addr.readAll() }
     guard hex.count >= 12, let value = UInt64(String(decoding: hex[..<12], as: UTF8.self), radix: 16) else {
       Process.fail("\(device)/addr isn't an address")
     }
@@ -144,7 +147,7 @@ final class Timers: @unchecked Sendable {
       transmitter = Transmitter(try NodeBulkChannel(out, slots: 32, dataSize: 32 * 2048))
       receive = try NodeBulkChannel(inbound, slots: 64, dataSize: 64 * 2048)
     } catch {
-      Process.fail("can't attach a ring to \(data): \(error)")
+      Process.fail("can't attach a ring to \(data): \(NamespaceError(error).text)")
     }
 
     var stack = NetStack(mac: mac, tcpConnections: 16, tcpBuffer: 256 * 1024)
@@ -206,7 +209,7 @@ final class Timers: @unchecked Sendable {
       try tree.serve(export)
       try dispatcher.run()
     } catch {
-      Process.fail("can't serve: \(error)")
+      Process.fail("can't serve: status \(error.rawValue)")
     }
     _ = consume ctl
   }

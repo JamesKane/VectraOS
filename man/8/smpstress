@@ -1,0 +1,81 @@
+page smpstress 8
+summary check the calls that cross between threads, run by several threads at once
+src kernel/user/programs/smpstress/Main.swift
+keys smp cores threads ipc signal addr_wait futex lock domain_kill unmap protect resize shrink fault test instruction cache code vm_protect
+
+# SYNOPSIS
+
+```text
+smpstress
+```
+
+# DESCRIPTION
+
+smpstress runs the calls that one thread makes and another answers or sees, from several threads at once, so that on a machine with more than one core they run on different cores at the same moment.
+userboot starts it in the main boot test, after the conformance suite, with the bootfs image and the LOG and MINT_EXEC authorities.
+Every result is a count held against what it must be, and every wait but the code check's lasts as long as it takes: nothing is timed, and the boot's limit is the only bound.
+The checks hold on one core too, where they test the same rules without the parallelism.
+
+smpstress checks:
+
+: ipc
+  Two servers and four clients on one endpoint, 500 calls from each client: every reply is the one its call asked for, and every call is served once.
+: signal
+  Two threads hand a bit back and forth through two Signals, 500 rounds, every raise and wait answering ok.
+: addr
+  Two threads hand a turn back and forth through `addr_wait` and `addr_wake`, 500 rounds each; a plain count that only the turn's holder adds to is never lost.
+: lock
+  Four threads add to a plain count 2000 times each under the floor's futex lock; no add is lost.
+: kill
+  A child domain (smpstress again, as `smpstress spin`) runs three threads that count in a page it shares, while its first thread makes threads that end at once.
+  Once every counter has moved, `domain_kill` ends it: it ends with the code it was given, with no thread left, and none of its counters moves after.
+  This is done three times.
+: domains, threads
+  2200 domains are started one after another, four there at a time.
+  Each has five to eight pages that say whose they are; it checks them, writes to each, checks that, and ends itself with a code that says so, and smpstress looks at what it wrote.
+  Then 40 more, each the only holder of 16 MiB and of the receiving end of an endpoint, are asked for their state until they read as dead (ath-domain(2)): at that moment the memory is free, looked at for every second one, or a call to the endpoint is answered `ATH_REVOKED`, for the others.
+  Then 2200 threads of smpstress start and end, one after another.
+  Before and after, domains, threads and Memories are made until the kernel answers `ATH_NO_MEMORY`, and then ended: it has room for no fewer of each after than before (looked at up to five times, since an ended domain can still be giving up its slot), and for at least 240 domains.
+  A line gives the numbers.
+: wait
+  As many threads as the kernel has room for, less 64, wait at once, five times over.
+  They call one endpoint, and are all in its queue before the first is taken: every one is served.
+  They call it again, and it ends: each call answers `ATH_REVOKED`.
+  They wait for a bit of one signal: 200 raises of another bit wake none, 200 of theirs one each, and when the signal ends the rest are told.
+  They wait at one address: a wake for 100 takes 100, and one for all takes the others.
+  They wait with the same deadline: each answers `ATH_TIMED_OUT`.
+  A line gives their number.
+: unmap, protect, shrink
+  Four threads write their mark into their word of each of eight pages, over and over.
+  Once each has written every page, smpstress unmaps the pages, makes them read only, or shrinks their resizable Memory to two pages.
+  Each thread then faults once, on smpstress's own fault endpoint (fault_bind, ath-domain(2)), with the fault's kind (missing page, permission, bus error) and an address in the pages.
+  An unmapped thread is resumed at a function that ends it; a thread whose pages became read only is resumed at one that reads its word of every page until told to stop, and each holds its mark; a thread whose pages were shrunk away is ended by the fault's verdict.
+  The shrunk Memory then has two pages.
+: code
+  As many threads as there are cores (two at least, 16 at most) run 64 small functions in two pages, which are written again before each of 600 rounds.
+  Each function returns a number written into its instructions, a new one every round; a round starts when every thread has come to it, and no thread sleeps between rounds, so each core runs the functions and holds them in its instruction cache when they are next written.
+  For 200 rounds the pages are made writable, written, and made executable again with `vm_protect`.
+  For 200 they are written through a second mapping that stays writable, and `vm_protect` then gives the executable one the access it has already (ath-vm(2)).
+  For 200 each round's functions are in new memory, made when the last round's has been unmapped and closed, so that its frames held the older functions.
+  Every function must return the number written last.
+  A thread that faults there ends smpstress as any unexpected fault does; if one doesn't come back at all, the others give up after 60 seconds, the check fails, and smpstress ends its domain with 0xb005.
+  A line gives the threads, the cores, and in how many rounds every core was running a thread as the round began.
+
+A fault anywhere else ends smpstress's domain with 0xfa00 and the fault's kind.
+Frames are counted by the kernel when userboot's domain ends (`0 frames leaked`).
+
+Every check that fails is a line, `athanor: smpstress: FAILED:` and its name.
+The last line is `athanor: smpstress: <n> of <n> checks passed`, or `<k> of <n> checks FAILED`.
+It exits 0 if every check passed.
+
+# SEE ALSO
+
+ath-ipc(2), ath-signal(2), ath-addr(2), ath-domain(2), ath-vm(2), ath-mem(2), cores(7)
+
+# BUGS
+
+An emulator that keeps no stale instructions (QEMU's TCG) passes the code check whatever the kernel does: it can fail on hardware only.
+
+The code check has no thread for a core past the sixteenth.
+
+A thread that never faults, because the kernel let it write pages it no longer maps, makes smpstress wait until the boot's limit.

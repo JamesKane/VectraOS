@@ -66,7 +66,7 @@ app Keyboard
 preferences
 export
 use windows
-mount /data fs/volume
+mount /data fs/volume create
 mount /lib/fonts bootfs/lib/fonts
 ```
 
