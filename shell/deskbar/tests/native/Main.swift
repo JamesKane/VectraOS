@@ -210,8 +210,8 @@ func ending(_ ns: Namespace, panel: [Int]) {
       check(click(ns, panel[0] + 40, 12) && within(10, { popups(ns).count == 1 }), "the menu opens with a window beside it")
       if let p = popups(ns).first, p.count == 5 {
         check(click(ns, p[1] + p[3] / 2, p[2] + p[4] * 45 / 100), "a press on a Recent item, in the menu's popup")
-        sleep(until: Clock.monotonic() + 500_000_000)
-        check(popups(ns).count == 2 && numbers(ns, "menu open").count == 4, "a press in the menu keeps it open, its submenu out")
+        check(within(10) { popups(ns).count == 2 && numbers(ns, "menu open").count == 4 },
+              "a press in the menu keeps it open, its submenu out")
       }
       check(click(ns, at[1] + at[3] / 2, at[2] + at[4] / 2), "a press in the other window")
       check(within(10) { popups(ns).isEmpty && numbers(ns, "menu open").isEmpty }, "a press elsewhere closes the menu")

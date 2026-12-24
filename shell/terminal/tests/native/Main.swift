@@ -193,9 +193,14 @@ func closing(_ ns: Namespace) {
     check(within(10) { ns.readText(w1 + "/wdir") == "/lib" }, "rc tells wdir its directory")
 
     // The clipboard, through the window's /dev/snarf, read on rc's line.
+    // The second line waits for the first's prompt: a line entered before the prompt is shown before it. Each key is a
+    // call of QEMU's monitor, a fifth of a second on a busy host, so a line's wait is long enough for its keys.
     type("echo snarfed >/dev/snarf\n")
+    let wrote = within(20) { text().hasSuffix("% echo snarfed >/dev/snarf\n% ") }
     type("cat /dev/snarf\n")
-    check(within(10) { text().hasSuffix("% cat /dev/snarf\nsnarfed\n% ") }, "rc writes /dev/snarf and reads it back")
+    let snarfed = wrote && within(20) { text().hasSuffix("% cat /dev/snarf\nsnarfed\n% ") }
+    if !snarfed { note("terminal-test: the text ends: \(String(text().suffix(80)).debugDescription)") }
+    check(snarfed, "rc writes /dev/snarf and reads it back")
 
     // Its /bin holds the commands a person types (programs with a page in
     // the manual's section 1), not the system's drivers, services and tests.
