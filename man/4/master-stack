@@ -44,6 +44,7 @@ Its manifest:
 ```text
 service master-stack
 program master-stack
+stack 128
 use windows
 grant windows layout
 restart on-failure

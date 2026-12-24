@@ -117,8 +117,8 @@ shell/vt/	all	TerminalCoreTests,TerminalAppTests	athanor-uefi-boot,athanor-uefi-
 shell/tracker/	all	TrackerTests,TrackerAppTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-tracker	man
 shell/deskbar/	all	DeskbarAppTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-deskbar,athanor-uefi-boot-menu	man
 shell/preferences/	all	PreferencesAppTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-settings	man
-shell/layouts/	all	MasterStackTests	athanor-uefi-boot,athanor-uefi-boot-workspaces	man
-shell/chords/	all	ChordMapTests	athanor-uefi-boot,athanor-uefi-boot-workspaces	man
+shell/layouts/	all	MasterStackTests	athanor-uefi-boot,athanor-uefi-boot-workspaces,athanor-uefi-boot-everyday	man
+shell/chords/	all	ChordMapTests	athanor-uefi-boot,athanor-uefi-boot-workspaces,athanor-uefi-boot-everyday	man
 shell/notices/	all	NoticesTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-notices	man
 shell/guide/	all	GuideViewerTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-guide	man
 shell/inspector/	all	InspectorAppTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-settings	man
@@ -327,6 +327,9 @@ kernel/devices.cmake	all	-	athanor-boot,athanor-boot-control,athanor-uefi-boot,a
 kernel/shell.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-stdio,athanor-uefi-boot-disk,athanor-uefi-boot-install,athanor-uefi-boot-install-slots,athanor-uefi-boot-ring	-
 kernel/run.cmake	all	-	athanor-uefi-boot-cpu	-
 kernel/everyday.cmake	all	-	athanor-uefi-boot-everyday	-
+kernel/everyday-apps.cmake	all	-	athanor-uefi-boot-everyday	-
+kernel/manifests/minimal	all	-	athanor-uefi-boot-everyday	-
+kernel/manifests/gpuwindow	all	-	athanor-uefi-boot-everyday	-
 kernel/tools/check-everyday.sh	all	-	athanor-uefi-boot-everyday	-
 kernel/tools/run.sh	all	-	-	-
 kernel/tools/devloop.sh	all	-	athanor-uefi-boot-cpu	-
@@ -414,7 +417,7 @@ user/test/swift/LinlonEnds.swift	all	-	athanor-uefi-boot-gpumodeback	-
 user/test/swift/GPUProbe.swift	all	-	athanor-uefi-boot-gpuprobe	-
 user/test/swift/GPUFirmware.swift	all	-	athanor-uefi-boot-gpufirmware	-
 user/test/swift/BoardGPU.swift	all	-	athanor-uefi-boot-gpufirmware,athanor-uefi-boot-gpuloinnir,athanor-uefi-boot-gpucompose	-
-user/test/swift/GPUWindow.swift	all	-	athanor-uefi-boot-gpucompose	-
+user/test/swift/GPUWindow.swift	all	-	athanor-uefi-boot-gpucompose,athanor-uefi-boot-everyday	-
 user/test/swift/MenuTest.swift	all	-	athanor-uefi-boot-menu,athanor-uefi-boot-gpumenu	-
 user/test/swift/GPUApp.swift	all	-	athanor-uefi-boot-gpuloinnir,athanor-uefi-boot-gpucompose	-
 kernel/audio.cmake	all	-	athanor-uefi-boot-audio-virtio,athanor-uefi-boot-audio-hda,athanor-uefi-boot-tone	-

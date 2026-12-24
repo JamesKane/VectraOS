@@ -30,12 +30,42 @@ while up && ! said '^net: .* by DHCP$'; do sleep 0.1; done
 # The launcher says who holds the hardware once every service has been started.
 while up && ! said '^athanor: launcher: hardware: '; do sleep 0.1; done
 cpu status 'cat /svc/launcher/status; cat /svc/fs/status; echo mine >/data/file; cat /data/file; ls /bin'
-for s in fs ramdisk windows deskbar tracker terminal notices audio net factotum power cpu; do
+for s in fs ramdisk windows chords master-stack deskbar tracker terminal notices audio net factotum power cpu; do
   grep -aq "^$s running restarts 0" "$work/status.out" || fail "$s doesn't run" "$work/status.out"
 done
 ! grep -aE '^[^ ]+ (exited|failed|refused)' "$work/status.out" || fail "a service ended" "$work/status.out"
 has status mine && has status 'device /dev/sdZ0/data' || fail "/data isn't in memory" "$work/status.out"
 ! grep -aE '(^|/)[a-z0-9-]*-test$' "$work/status.out" || fail "a test program is in the image" "$work/status.out"
+# Each app that Deskbar's menu lists (the launcher's `apps`, but for its tests), started as the menu does: its window is on the desktop, or, for one that draws
+# on a GPU, it ends saying there is none, as here.
+cpu apps 'cat /svc/launcher/apps'
+apps="$(awk -F'\t' '$4 == "app" || $4 == "preferences" { print $1 }' "$work/apps.out")"
+for a in about guide inspector minimal gpuwindow prefs-appearance prefs-deskbar prefs-grants prefs-keyboard prefs-mouse; do
+  grep -qx "$a" <<<"$apps" || fail "the app $a isn't in the launcher's list" "$work/apps.out"
+done
+shows() {
+  case "$1" in
+    about) echo 'About VectraOS' ;; guide) echo Guide ;; inspector) echo Inspector ;; minimal) echo minimal ;;
+    prefs-appearance) echo Appearance ;; prefs-deskbar) echo Deskbar ;; prefs-grants) echo Grants ;; prefs-keyboard) echo Keyboard ;;
+    prefs-mouse) echo Mouse ;; gpuwindow) echo '! gpuwindow: the window ended early: ' ;;
+    *) return 1 ;;
+  esac
+}
+for a in $apps; do shows "$a" >/dev/null || fail "no word here of what the app $a shows"; done
+cpu start "start $(echo $apps); echo started \$status"
+grep -aqE '^started *$' "$work/start.out" || fail "an app wasn't started" "$work/start.out"
+while true; do
+  cpu windows 'cat /svc/windows/list'
+  waits=""
+  for a in $apps; do
+    what="$(shows "$a")"
+    # Deskbar's panel has the title of its preferences' window.
+    n=1; [ "$a" != prefs-deskbar ] || n=2
+    case "$what" in "! "*) said "^${what#! }" ;; *) [ "$(grep -acE -- " (focused|-) $what\$" "$work/windows.out")" -ge "$n" ] ;; esac || waits="$waits $a"
+  done
+  [ -n "$waits" ] || break
+  up || fail "no window of:$waits" "$work/windows.out"
+done
 cpu down reboot
 wait "$boot"; status=$?; boot=""
 [ "$status" = 0 ] || exit "$status"

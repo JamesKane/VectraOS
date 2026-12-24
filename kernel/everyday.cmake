@@ -13,6 +13,7 @@ foreach(_m about/about guide/guide inspector/inspector notices/notices tracker/t
 endforeach()
 list(APPEND _everyday bin/mali=${_programs}/mali ${_blob_entry})
 list(APPEND _everyday_files ${_programs}/mali ${_programs}/linlon ${_programs}/dptx ${_blob})
+include(${CMAKE_CURRENT_LIST_DIR}/everyday-apps.cmake)
 
 add_custom_command(OUTPUT ${_e}/release
   COMMAND ${CMAKE_COMMAND} -DOUT=${_e}/release -DSRC=${_repo} -DARCH=arm64 "-DMACHINE=Orange Pi 6 Plus" -P ${_repo}/cmake/WriteRelease.cmake

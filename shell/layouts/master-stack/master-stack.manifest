@@ -5,6 +5,7 @@ service master-stack
 describe Tiling layout: arranges windows as one large and several small
 group desktop
 program master-stack
+stack 128
 use windows
 grant windows layout
 restart on-failure

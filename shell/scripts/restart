@@ -9,3 +9,4 @@ if (~ $#* 0) {
 failed=()
 for (s) echo restart $s >/svc/launcher/ctl || failed=$s
 if (! ~ $#failed 0) exit $failed
+exit ''
