@@ -20,7 +20,7 @@ A service that ends again after five restarts within 30 seconds is left failed; 
 A client's session carries the service's start number (its epoch), so a restarted service refuses a former instance's sessions and a client attaches again.
 
 The launcher knows the programs that services start, too, and those that they start: each is told of as it starts (sys-domain(2)), with a handle that lets the launcher end it, look into it and hear of its end, and no more.
-It keeps at most 248 at once, each until it ends; one more runs without the launcher knowing.
+It keeps at most 496 at once, each until it ends; one more runs without the launcher knowing.
 
 The launcher's tree, at `/svc/launcher` in a service whose manifest says `launcher`:
 

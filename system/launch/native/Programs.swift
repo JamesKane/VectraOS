@@ -23,7 +23,7 @@ final class Started: @unchecked Sendable {
 
 /// The programs running, at most `most`. A thread for each 62 hears of their ends.
 final class StartedPrograms: @unchecked Sendable {
-    static let shelfHolds = 62, shelvesMost = 4
+    static let shelfHolds = 62, shelvesMost = 8
     static var most: Int { shelfHolds * shelvesMost }
     /// The first badge of a program's; the services' are below it.
     static let firstBadge: UInt64 = 1 << 32
