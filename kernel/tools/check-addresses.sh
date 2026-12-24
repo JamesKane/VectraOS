@@ -9,7 +9,6 @@ allowed="$(cat <<'LIST' | sed 's/ .*//' | sort -u
 80000000 a mask, and QEMU -kernel's second GiB of RAM
 c0000000 QEMU -kernel's third GiB of RAM
 40000000 QEMU -kernel's RAM, and the distance from userboot's code to its stack
-100000000 RAM_BASE
 84000000 PSCI's function numbers
 f0000000 a mask of the flags
 ffff0000 a mask

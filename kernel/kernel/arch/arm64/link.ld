@@ -1,8 +1,9 @@
-/* Athanor kernel image: RAM_BASE + 0x80000 (QEMU virt: 0x40080000), identity mapped (MMU on, block map). RAM_BASE: --defsym. */
+/* Athanor kernel image: LINK_BASE + 0x80000 (QEMU virt: 0x40080000), identity mapped (MMU on, block map). LINK_BASE: --defsym.
+   layout_base is the kernel's layout (include/handoff.h): the kernel knows where it is by this symbol alone. */
 ENTRY(_start)
 SECTIONS {
-  . = RAM_BASE + 0x80000;
-  .text   : { *(.text.boot) *(.text.vectors) *(.text .text.*) }
+  . = LINK_BASE + 0x80000;
+  .text   : { layout_base = . - 0x80000; *(.text.boot) *(.text.vectors) *(.text .text.*) }
   . = ALIGN(0x1000);
   .rodata : { *(.rodata.user) *(.rodata .rodata.* .srodata .srodata.*) }
   . = ALIGN(0x1000);

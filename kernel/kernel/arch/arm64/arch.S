@@ -82,6 +82,10 @@ arch_halt:
     msr     daifset, #0xf
 1:  wfe
     b       1b
+.globl arch_layout_base
+arch_layout_base:
+    adrp    x0, layout_base
+    ret
 .globl arch_entry_address
 arch_entry_address:
     adrp    x0, _start
@@ -89,7 +93,8 @@ arch_entry_address:
     ret
 // PSCI: the conduit is the firmware's (the FADT's flag, in the handoff): QEMU virt without EL2 takes hvc, the board smc.
 .macro psci
-    ldr     x9, =HANDOFF
+    adrp    x9, layout_base
+    add     x9, x9, #HANDOFF_AT
     ldr     x10, [x9]
     ldr     x11, =HANDOFF_MAGIC
     cmp     x10, x11

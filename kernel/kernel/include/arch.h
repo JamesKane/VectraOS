@@ -3,6 +3,8 @@
 #pragma once
 #include <stdint.h>
 
+uint64_t arch_layout_base(void);                // where the kernel's layout is (handoff.h), from the kernel's own position
+
 #if defined(__x86_64__)
 // amd64's machine helpers (kernel/arch/amd64/arch.S).
 void arch_outb(uint16_t port, uint8_t value);

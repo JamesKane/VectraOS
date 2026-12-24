@@ -30,6 +30,11 @@ arch_zero_page:
     rep stosq
     ret
 
+.globl arch_layout_base
+arch_layout_base:
+    lea     layout_base(%rip), %rax
+    ret
+
 .globl arch_boot_pdpt
 arch_boot_pdpt:
     lea     boot_pdpt(%rip), %rax

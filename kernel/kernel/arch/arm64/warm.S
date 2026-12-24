@@ -1,10 +1,10 @@
 // Warm boot, AArch64: the last instructions of a kernel that is replaced. Written for Athanor; assembly because it turns the MMU and caches off
 // and runs code that overwrites the kernel it was called from. Core 0 only, every other core off, interrupts masked (src/WarmStop.swift).
 //
-// `arch_warm_enter(control)` copies the trampoline below to RAM_BASE + 0x2000 (RAM's first 64 KiB are the handoff's and the kernel's own
+// `arch_warm_enter(control)` copies the trampoline below to layout_base + 0x2000 (the layout's first 64 KiB are the handoff's and the kernel's own
 // image starts at +0x80000) and branches there. The trampoline:
 //   1. (MMU and caches on) cleans and invalidates every range it will read or write: the segments' sources, their destinations, the control
-//      page, and RAM's first 512 KiB (the handoff, the range table, itself), so no dirty line of the old kernel can land on the new one and
+//      page, and the layout's first 512 KiB (the handoff, the range table, itself), so no dirty line of the old kernel can land on the new one and
 //      nothing it reads is still only in a cache;
 //   2. turns the MMU and caches off: the page tables of the old kernel are in the image it is about to overwrite;
 //   3. copies each segment of the new image to its link address and zeroes what the file does not hold (`control` words 4 + 4 i: destination,
@@ -12,13 +12,16 @@
 //      at the exception level the kernel runs at, which `_start` takes from there as it takes the loader's entry.
 // The control page is core/WarmBoot.swift's.
 
+#define WARM_AT 0x2000
+
 .section .text.warm, "ax", %progbits
 .balign 16
 .globl arch_warm_enter
 .type arch_warm_enter, %function
 arch_warm_enter:
     msr     daifset, #0xf
-    ldr     x10, =(RAM_BASE + 0x2000)
+    adrp    x10, layout_base
+    add     x10, x10, #WARM_AT
     adr     x11, warm_blob_start
     adr     x12, warm_blob_end
     mov     x13, x10
@@ -65,7 +68,8 @@ warm_blob_start:
     add     x3, x3, #32
     sub     x4, x4, #1
     b       10b
-13: ldr     x10, =RAM_BASE
+13: adr     x10, warm_blob_start             // this runs in the copy, so its own place says where the layout is
+    sub     x10, x10, #WARM_AT
     add     x8, x10, #0x80000
 14: dc      civac, x10
     add     x10, x10, #64

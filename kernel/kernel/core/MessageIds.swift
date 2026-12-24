@@ -4,7 +4,7 @@
 // run's ITS group lists the ITS the kernel drives (the MADT's first). Portable: it reads memory only through `Crucible`; the host's tests
 // build tables by hand.
 enum MessageIds {
-    /// Entries the loader may write: one 4 KiB page at RAM_BASE + 0x7f000 (include/handoff.h).
+    /// Entries the loader may write: one 4 KiB page at Crucible.ramBase + 0x7f000 (include/handoff.h).
     static let maxEntries: UInt64 = 128
 
     /// The mapping table's entries (0: no IORT, or no root complex in it).

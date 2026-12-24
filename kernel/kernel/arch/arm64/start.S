@@ -13,7 +13,7 @@
 
 #include "handoff.h"
 #include "el0.h"
-// (RAM_BASE and the handoff words: include/handoff.h.) Without a handoff (QEMU -kernel) the core index is
+// (The layout and the handoff words: include/handoff.h.) Without a handoff (QEMU -kernel) the core index is
 // MPIDR's Aff0 and the platform is QEMU virt's.
 
 .section .text.boot, "ax", %progbits
@@ -103,7 +103,8 @@ _start:
 
 .Lat_el1:
     // The core's index (dense, the boot core 0), kept in TPIDR_EL1 for arch_core_index.
-    ldr     x9, =HANDOFF
+    adrp    x9, layout_base
+    add     x9, x9, #HANDOFF_AT
     ldr     x10, [x9]
     ldr     x11, =HANDOFF_MAGIC
     cmp     x10, x11
@@ -143,9 +144,35 @@ _start:
     adrp    x5, __bss_end
     add     x5, x5, :lo12:__bss_end
 1:  cmp     x4, x5
-    b.hs    2f
+    b.hs    4f
     str     xzr, [x4], #8
     b       1b
+4:
+#ifdef BOARD
+    // The kernel's layout in the boot table (l1_table, below): its GiB's entry names layout_l2, whose first entries are the layout's 2 MiB blocks.
+    adrp    x4, layout_base
+    adrp    x5, l1_table
+    adrp    x6, layout_l2
+    add     x7, x6, #3
+    lsr     x8, x4, #30
+    str     x7, [x5, x8, lsl #3]
+    mov     x7, #((1 << 0) | (1 << 2) | (1 << 10) | (3 << 8))
+    orr     x7, x7, x4
+    mov     x8, #(LAYOUT_BYTES >> 21)
+5:  str     x7, [x6], #8
+    add     x7, x7, #0x200, lsl #12          // 2 MiB
+    subs    x8, x8, #1
+    b.ne    5b
+    // Written past the cache (the MMU is off), and read through it by the table walks: a line of the two tables fetched since the loader, or the
+    // kernel before a warm boot, cleaned them would hide the words above. Such a line is clean, so dropping it loses nothing.
+    dsb     sy
+    add     x6, x5, #8192                    // l1_table, then layout_l2
+6:  dc      ivac, x5
+    add     x5, x5, #64
+    cmp     x5, x6
+    b.lo    6b
+    dsb     sy
+#endif
 2:
     // FP/SIMD: enabled (the Swift is built without it, but the compiler may still touch the registers)
     mov     x4, #(3 << 20)
@@ -208,23 +235,15 @@ park:
 .balign 4096
 l1_table:
     .quad   0x0000000000000000 | (1 << 0) | (0 << 2) | (1 << 10) | (2 << 8) | (1 << 53) | (1 << 54)
-    .org    l1_table + 8 * (RAM_BASE >> 30)
-#ifdef BOARD
-    .quad   layout_l2 + 3
-#else
-    .quad   (RAM_BASE & ~0x3fffffff) | (1 << 0) | (1 << 2) | (1 << 10) | (3 << 8)
+#ifndef BOARD
+    .quad   0x0000000040000000 | (1 << 0) | (1 << 2) | (1 << 10) | (3 << 8)
     .quad   0x0000000080000000 | (1 << 0) | (1 << 2) | (1 << 10) | (3 << 8) | (1 << 53) | (1 << 54)
     .quad   0x00000000C0000000 | (1 << 0) | (1 << 2) | (1 << 10) | (3 << 8)
 #endif
     .org    l1_table + 4096
 #ifdef BOARD
-layout_l2:
-    .set    at, RAM_BASE
-    .rept   LAYOUT_BYTES >> 21
-    .quad   at | (1 << 0) | (1 << 2) | (1 << 10) | (3 << 8)
-    .set    at, at + 0x200000
-    .endr
-    .org    layout_l2 + 4096
+layout_l2:                                   // filled by the boot core before its MMU goes on, as the layout's entry above is
+    .skip   4096
 #endif
 
 .section .bss.boot_stacks, "aw", %nobits
