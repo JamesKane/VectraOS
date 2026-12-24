@@ -5,15 +5,14 @@
 //   - Memory, Signal, Doorbell, Endpoint, Wait_Set: a frame for every 16 MiB of RAM (a slot for every 256 KiB). A session has several of these, and a
 //     server many sessions. At most 1024 frames, 65,407 objects, reached at 16 GiB: a lease's notice names its signal in 16 bits (LeaseNotices).
 //     Wait_Set stops at 256 frames, 16,351: a thread waits on one at a time.
-//   - Thread, Sched_Context: a frame for every 32 MiB, at most 32 frames, 2043 threads. Lists of threads are walked under a spin lock with
-//     interrupts masked (a core's deadlines, a priority level's queue when a context is reconfigured, a signal's
-//     waiters, an address's), so this number is
-//     the bound on that work. (The sampler's thread number has 12 bits, too: 4095 would be its end.)
-//   - Domain: a frame for every 64 MiB, at most 16 frames, 1021 domains. There are twice as many address-space ids (AddressSpaceIds); a machine
+//   - Thread, Sched_Context: a frame for every 32 MiB, at most 128 frames, 8175 threads, reached at 4 GiB. No lock is held for a walk of them all
+//     (Deadlines, Wait, Signals.raise, Scheduler.relevel), but some calls do walk them all, with interrupts masked: this number bounds that.
+//     The sampler's thread number has 12 bits, so two threads of one domain can have the same there (trace(6)).
+//   - Domain: a frame for every 64 MiB, at most 64 frames, 4087 domains. There are twice as many address-space ids (AddressSpaceIds); a machine
 //     with 8-bit ones has 255.
 //   - Lease, Window, Line, Stream, Trap: always the floor. Windows and leases are looked through whole under their tables' locks, whose tables have
 //     511 entries (WindowTable, LeaseNotices; Lines has 512 budgets), and there are 252 vectors for lines.
-// The cost, slots only (an object's own record is a frame, taken when it is made): 1.7 MiB with 1 GiB of RAM, 5.5 MiB with 4, 17.5 MiB with 16 or more.
+// The cost, slots only (an object's own record is a frame, taken when it is made): 1.7 MiB with 1 GiB of RAM, 6.4 MiB with 4, 18.4 MiB with 16 or more.
 //
 // Nothing walks the slots that are not taken: each arena has a bit for every slot (Arena), 1022 words of them at most.
 
@@ -27,8 +26,8 @@ enum ArenaSizes {
         switch kind {
         case .memory, .signal, .doorbell, .endpoint: per = 4096; most = 1024
         case .waitSet: per = 4096; most = 256
-        case .thread, .schedContext: per = 8192; most = 32
-        case .domain: per = 16384; most = 16
+        case .thread, .schedContext: per = 8192; most = 128
+        case .domain: per = 16384; most = 64
         default: return floor
         }
         return min(max((ram + per - 1) / per, floor), most)

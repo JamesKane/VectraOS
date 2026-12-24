@@ -5,7 +5,8 @@
 // 6 blockedOn (what it waits on: kind | index | generation), 7 waitSerial, 8 saved (10 §6.1: whether the registers are the thread's
 // own to read), 9 slice (ticks left of the slice it was given), 10 the core it runs on, 11 exit code, 16.. registers; 144..149 the deadline
 // queue's links, the run queue's level and the slice's context (below); 150 the wake claim, 151 the stop count's lock, 152 the call's lock,
-// 153 the address it waits on (Wait.swift), 154 and 155 with 12 the list it waits in (ThreadList.swift).
+// 153 the address it waits on (Wait.swift), 154 and 155 with 12 the list it waits in (ThreadList.swift), 156 the raise that last looked at it (Signal.swift),
+// 160 to 164 its place among a core's deadlines and 168 to 172 among an address's waiters (ThreadTree.swift), 173 its turn there (Wait.swift).
 
 enum ThreadState: UInt64 { case created = 0, ready, running, blocked, exited }
 
@@ -51,7 +52,8 @@ enum Thread {
     static func claimed(_ t: UInt64) -> Bool { Crucible.readWord(t + wClaim * 8) != 0 }
     private static let wClaim: UInt64 = 150, wStopLock: UInt64 = 151, wCallLock: UInt64 = 152
     static func domain(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wDomain * 8) }
-    static func sched(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wSched * 8) }
+    /// Sequentially consistent, against the state: Scheduler.settle.
+    static func sched(_ t: UInt64) -> UInt64 { unsafe NativeWorld.load(Crucible.pointer(t + wSched * 8), .seqCst) }
     /// sched BIND: the thread's context from now on; returns the one before (Scheduler.bind counts both and moves a queued thread).
     static func exchangeSched(_ t: UInt64, _ s: UInt64) -> UInt64 { unsafe NativeWorld.exchange(Crucible.pointer(t + wSched * 8), s, .seqCst) }
     static func next(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wNext * 8) }
@@ -64,7 +66,7 @@ enum Thread {
     static func setSlice(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wSlice * 8, v) }
     static func blockedOn(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wBlockedOn * 8) }
     static func setBlockedOn(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wBlockedOn * 8, v) }
-    /// The address whose list the thread is in (Wait.swift), 0 for none: written under that list's lock.
+    /// The address whose tree the thread is in (Wait.swift), 0 for none: written under that tree's lock.
     static func waitAddress(_ t: UInt64) -> UInt64 { unsafe NativeWorld.load(Crucible.pointer(t + 153 * 8), .acquire) }
     static func setWaitAddress(_ t: UInt64, _ v: UInt64) { unsafe NativeWorld.store(Crucible.pointer(t + 153 * 8), v, .release) }
     /// Counts the thread's waits on objects: `Scheduler.leave` adds one as the thread blocks, under the object's lock. A deadline that
@@ -86,16 +88,11 @@ enum Thread {
     private static let wTls: UInt64 = 140
     private static let wStop: UInt64 = 142
     private static let wPendingCall: UInt64 = 143
-    // The deadline queue's links (core/Deadlines.swift), under that core's deadline lock: 144 the deadline, 145 next, 146 prev, 147 the core
+    // The deadline queue's links (core/Deadlines.swift), under that core's deadline lock: 160 to 164 (ThreadTree.swift), and 147 the core
     // whose queue holds it (+ 1, 0 none). 148 the level the run queue linked it at, 149 the context its current slice came from.
-    private static let wDeadline: UInt64 = 144, wDNext: UInt64 = 145, wDPrev: UInt64 = 146, wDQueue: UInt64 = 147
+    private static let wDQueue: UInt64 = 147
     private static let wLevel: UInt64 = 148, wSliceSched: UInt64 = 149
-    static func deadline(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wDeadline * 8) }
-    static func setDeadline(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wDeadline * 8, v) }
-    static func deadlineNext(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wDNext * 8) }
-    static func setDeadlineNext(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wDNext * 8, v) }
-    static func deadlinePrev(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wDPrev * 8) }
-    static func setDeadlinePrev(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wDPrev * 8, v) }
+    static func deadline(_ t: UInt64) -> UInt64 { ThreadTree.byDeadline.key(t).0 }
     static func deadlineQueue(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wDQueue * 8) }
     static func setDeadlineQueue(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wDQueue * 8, v) }
     static func queuedLevel(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wLevel * 8) }
@@ -174,6 +171,12 @@ enum Thread {
         Crucible.writeWord(b, UInt64(e.kind.rawValue)); Crucible.writeWord(b + 8, e.index); Crucible.writeWord(b + 16, e.objectGeneration)
         Crucible.writeWord(b + 24, UInt64(e.rights.bits)); Crucible.writeWord(b + 32, e.extra)
     }
+    /// The raise of the signal it waits on that last looked at it, or was the last as it came (Signal.swift).
+    static func seenRaise(_ t: UInt64) -> UInt64 { Crucible.readWord(t + 156 * 8) }
+    static func setSeenRaise(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + 156 * 8, v) }
+    /// Its turn among the waiters of its address's tree (Wait.swift).
+    static func waitTurn(_ t: UInt64) -> UInt64 { Crucible.readWord(t + 173 * 8) }
+    static func setWaitTurn(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + 173 * 8, v) }
     static func callNext(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wCallNext * 8) }
     static func setCallNext(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wCallNext * 8, v) }
     /// The thread's own arena slot (set when it is registered), which a reply token names.

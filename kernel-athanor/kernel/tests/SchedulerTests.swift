@@ -111,17 +111,47 @@ extension Core {
 
         /// sched CONFIGURE: a queued thread moves to its context's new level, under its core's lock, ahead of what it was behind.
         @Test func configureMovesAQueuedThreadToItsNewLevel() throws {
-            let d = Self.world()
+            let (d, _) = KernelTests.boot()
             let low = SchedContext.create(kind: .fixed, priority: 3, quantum: 5, budget: 0, period: 0)!
             let a = Self.thread(d, sched: low), b = Self.thread(d, priority: 9), c = Self.thread(d, sched: low)
             for t in [a, b, c] { Scheduler.enqueue(t, on: 0) }
             let old = SchedContext.configure(low, kind: .timeshare, priority: 20, quantum: 5, budget: 0, period: 0)
             #expect(old == 3)
-            Scheduler.relevel(low, from: 3); SchedContext.unlockConfigure(low)
+            SchedContext.unlockConfigure(low); for t in [a, b, c] { #expect(Kernel.register(t)) }; Scheduler.relevel(low, from: 3)
             #expect(Scheduler.queued(0) == 3)
             #expect(Scheduler.pickNext(0) == a); Scheduler.leave(0, requeue: false, ticks: 1)       // both moved, in their order
             #expect(Scheduler.pickNext(0) == c); Scheduler.leave(0, requeue: false, ticks: 1)
             #expect(Scheduler.pickNext(0) == b)
+        }
+
+        /// One core reconfigures a context, over and over, as the other runs its threads, blocks and wakes them and steals them from core to core: each ends at
+        /// the last level, queued once.
+        @Test func aReconfigureMeetsThreadsThatMove() throws {
+            let (d, _) = KernelTests.boot()
+            let s = SchedContext.create(kind: .fixed, priority: 3, quantum: 1, budget: 0, period: 0)!, n = 90
+            let threads = (0..<n).map { _ in Self.thread(d, sched: s) }
+            for (i, t) in threads.enumerated() { #expect(Kernel.register(t)); Scheduler.enqueue(t, on: i % 3) }
+            Cores.touchFreeFrames()
+            for round in 0..<30 {
+                Cores.two { k in
+                    for i in 0..<100 {
+                        if k == 0 {
+                            let old = SchedContext.configure(s, kind: .fixed, priority: UInt64(3 + (i + round) % 5), quantum: 1, budget: 0, period: 0)!
+                            SchedContext.unlockConfigure(s); Scheduler.relevel(s, from: old)
+                        } else {
+                            let c = i % Scheduler.coreCount
+                            guard let t = Scheduler.pickNext(c) else { continue }
+                            Scheduler.leave(c, requeue: i % 3 != 0, ticks: 0)
+                            if i % 3 == 0 { _ = Scheduler.wake(t) }
+                        }
+                    }
+                }
+                #expect((0..<Scheduler.coreCount).reduce(0) { $0 + Scheduler.queued($1) } == UInt64(n))
+                #expect(threads.allSatisfy { Thread.state($0) == .ready && Thread.queuedLevel($0) == SchedContext.priority(s) })
+            }
+            var seen: [UInt64] = []
+            for c in 0..<Scheduler.coreCount { while seen.count <= n, let t = Scheduler.pickNext(c) { seen.append(t); Scheduler.leave(c, requeue: false, ticks: 0) } }
+            #expect(seen.count == n && Set(seen) == Set(threads))
         }
 
         /// CONFIGURE never refills: a larger budget keeps what remains, a smaller one cuts it; an unlimited context starts its new budget whole.

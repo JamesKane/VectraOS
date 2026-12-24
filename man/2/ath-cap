@@ -41,8 +41,8 @@ These are the numbers for 1, 4 and 32 GB; a machine with less than 128 MB holds 
 |---|---|---|---|
 | Memory, Signal, Doorbell, Endpoint | 4087 | 16351 | 65407 |
 | Wait_Set | 4087 | 16351 | 16351 |
-| Thread, Sched_Context | 2043 | 2043 | 2043 |
-| Domain | 1021 | 1021 | 1021 |
+| Thread, Sched_Context | 2043 | 8175 | 8175 |
+| Domain | 1021 | 4087 | 4087 |
 | Lease, Window, Line, Stream, Trap | 510 | 510 | 510 |
 
 A machine whose memory is in pieces too short for a kind's table holds fewer; the kernel's line `athanor: room for` at boot says how many it has.
@@ -50,8 +50,9 @@ When a kind or a domain's table is full the kernel says so on the console once, 
 
 ```
 athanor: full: all 510 leases are in use (domain 9 asked for one more)
-athanor: full: domain 4 holds all its 15456 handles (domain 9 asked for one more)
 ```
+
+A full table's line is `athanor: full: domain 4 holds all its 15456 handles (domain 9 asked for one more)`.
 
 `cap_info` returns the handle's kind and rights; for a Memory also its size in pages (flags above), and for a Domain which it is: its number plus one, the task of a trace thread id (trace(8)).
 For a Memory it also returns the size in pages (bits 0 to 59 of the third result) and flags (bits 60 to 63: 1 resizable, 2 paged, 4 contiguous, 8 uncached).

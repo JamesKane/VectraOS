@@ -37,7 +37,8 @@ enum SchedContext {
     static func retain(_ rec: UInt64) { _ = unsafe CoreWorld.fetchAdd(word(rec, wReferences), 1, .relaxed) }
     static func release(_ rec: UInt64) { if unsafe CoreWorld.fetchAdd(word(rec, wReferences), UInt64.max, .acqRel) == 1 { FrameTable.free(rec) } }
 
-    static func priority(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wPriority * 8) }
+    /// Sequentially consistent, against a thread's state: Scheduler.settle.
+    static func priority(_ rec: UInt64) -> UInt64 { unsafe NativeWorld.load(Crucible.pointer(rec + wPriority * 8), .seqCst) }
     static func quantum(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wQuantum * 8) }
     static func budget(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wBudget * 8) }
     static func remaining(_ rec: UInt64) -> Int64 { Int64(bitPattern: Crucible.readWord(rec + wRemaining * 8)) }
@@ -91,7 +92,7 @@ enum SchedContext {
     /// remaining budget is cut to the new budget if that is smaller, and kept otherwise; the period in progress ends when it would have.
     /// A context that was unlimited has no budget to refill, so it starts with the new budget whole and its first run starts the period.
     /// A slice taken before and given back after may leave the remaining budget above a smaller new budget by what that slice did not use,
-    /// until the next refill. The caller moves queued threads to the new priority (Scheduler.relevel) and gets the old one back.
+    /// until the next refill. The caller gets the old priority back, unlocks (`unlockConfigure`) and moves queued threads to the new one (Scheduler.relevel).
     static func configure(_ rec: UInt64, kind: SchedKind, priority: UInt64, quantum: UInt64, budget: UInt64, period: UInt64) -> UInt64? {
         guard valid(priority: priority, quantum: quantum, budget: budget, period: period) else { return nil }
         unsafe CoreWorld.lock(word(rec, wLock))
@@ -109,7 +110,7 @@ enum SchedContext {
             let left = remaining(rec)
             if left > Int64(budget) { _ = unsafe CoreWorld.fetchAdd(word(rec, wRemaining), UInt64(bitPattern: Int64(budget) - left), .acqRel) }   // relative: slices taken meanwhile still count
         }
-        unsafe CoreWorld.store(word(rec, wPriority), priority, .release)
+        unsafe NativeWorld.store(Crucible.pointer(rec + wPriority * 8), priority, .seqCst)
         return old
     }
     static func unlockConfigure(_ rec: UInt64) { unsafe CoreWorld.unlock(word(rec, wLock)) }

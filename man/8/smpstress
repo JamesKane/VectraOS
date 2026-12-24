@@ -37,9 +37,14 @@ smpstress checks:
   Then 2200 threads of smpstress start and end, one after another.
   Before and after, domains, threads and Memories are made until the kernel answers `ATH_NO_MEMORY`, and then ended: it has room for no fewer of each after than before (looked at up to five times, since an ended domain can still be giving up its slot), and for at least 240 domains.
   A line gives the numbers.
-: queue
-  1000 threads call one endpoint and are all asleep in its queue before the first is taken; then every one is served.
-  1000 more call it, and it ends: each call answers `ATH_REVOKED`.
+: wait
+  As many threads as the kernel has room for, less 64, wait at once, five times over.
+  They call one endpoint, and are all in its queue before the first is taken: every one is served.
+  They call it again, and it ends: each call answers `ATH_REVOKED`.
+  They wait for a bit of one signal: 200 raises of another bit wake none, 200 of theirs one each, and when the signal ends the rest are told.
+  They wait at one address: a wake for 100 takes 100, and one for all takes the others.
+  They wait with the same deadline: each answers `ATH_TIMED_OUT`.
+  A line gives their number.
 : unmap, protect, shrink
   Four threads write their mark into their word of each of eight pages, over and over.
   Once each has written every page, smpstress unmaps the pages, makes them read only, or shrinks their resizable Memory to two pages.

@@ -15,11 +15,11 @@ extension Core {
             func table(_ ram: UInt64) -> [UInt64] { [Kind.memory, .signal, .doorbell, .endpoint, .waitSet, .thread, .schedContext, .domain, .lease, .window, .line, .stream, .trap].map { ArenaSizes.frames($0, ram: ram) } }
             #expect(table(4096) == Array(repeating: 8, count: 13))                                         // 16 MiB: the floor
             #expect(table(Self.gib) == [64, 64, 64, 64, 64, 32, 32, 16, 8, 8, 8, 8, 8])
-            #expect(table(4 * Self.gib) == [256, 256, 256, 256, 256, 32, 32, 16, 8, 8, 8, 8, 8])
-            #expect(table(32 * Self.gib) == [1024, 1024, 1024, 1024, 256, 32, 32, 16, 8, 8, 8, 8, 8])
+            #expect(table(4 * Self.gib) == [256, 256, 256, 256, 256, 128, 128, 64, 8, 8, 8, 8, 8])
+            #expect(table(32 * Self.gib) == [1024, 1024, 1024, 1024, 256, 128, 128, 64, 8, 8, 8, 8, 8])
             let kib = [1, 4, 32].map { table($0 * Self.gib).reduce(0, +) * 4 }
-            #expect(kib == [1760, 5600, 17888])                                                           // what they cost
-            #expect([8, 16, 32, 64, 256, 1024].map(Self.slots) == [510, 1021, 2043, 4087, 16351, 65407])
+            #expect(kib == [1760, 6560, 18848])                                                           // what they cost
+            #expect([8, 16, 32, 64, 128, 256, 1024].map(Self.slots) == [510, 1021, 2043, 4087, 8175, 16351, 65407])
         }
 
         /// Everything kept for each object of a kind elsewhere has room for the largest arena of it.
@@ -29,7 +29,6 @@ extension Core {
             #expect(Self.most(.signal) <= 0xffff)                              // a lease's notice names index + 1 in 16 bits
             #expect(Self.most(.window) <= 0xffff && Self.most(.lease) <= 0xffff)
             #expect(Self.most(.domain) + 512 < AddressSpaceIds.capacity)
-            #expect(Self.most(.thread) <= 0xfff)                               // the sampler's thread number
             #expect(Self.kinds.allSatisfy { Self.most($0) < 1 << 24 })         // an index in a note of a full arena, a thread id's
         }
 

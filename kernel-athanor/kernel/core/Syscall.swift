@@ -321,8 +321,8 @@ extension Syscall {
             guard let old = SchedContext.configure(rec, kind: k, priority: a2 >> 8 & 0xff, quantum: a2 >> 32, budget: a3 & 0xffff_ffff, period: a3 >> 32) else {
                 return SyscallResult(status: .invalid)
             }
-            Scheduler.relevel(rec, from: old)
             SchedContext.unlockConfigure(rec)
+            Scheduler.relevel(rec, from: old)
             return SyscallResult(status: .ok)
         case 2:
             let (ts, t) = CapTable.resolve(table, Handle(raw: a1), kind: .thread, need: .manage, arena: arena)

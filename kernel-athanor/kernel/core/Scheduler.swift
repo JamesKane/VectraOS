@@ -268,30 +268,53 @@ enum Scheduler {
 
 // MARK: sched(op): a context's new level, a thread's new context, a yield (call 36)
 extension Scheduler {
-    /// sched CONFIGURE changed `ctx`'s priority from `old`: on each core, the threads of `ctx` queued at `old` move to the new level, under
-    /// that core's lock. A thread linked meanwhile read the new priority already. The walk is of one level's list, which holds at most every
-    /// thread (the thread arena caps it). A core running a thread of `ctx` is kicked, so it looks again if something now outranks it.
+    /// sched CONFIGURE changed `ctx`'s priority from `old`: its queued threads move to the new level. The thread arena is walked with no lock held, and
+    /// each of them settled under its core's lock, one at a time, so they come to the new level in the arena's order. A core running a thread of `ctx` is
+    /// kicked, so it looks again if something now outranks it. Two reconfigures of one context at once each walk after their own change, and a
+    /// thread goes to the level the context has as it is settled, so the last to settle it leaves it at the last one.
     static func relevel(_ ctx: UInt64, from old: UInt64) {
-        let new = SchedContext.priority(ctx)
-        guard new != old else { return }
+        guard SchedContext.priority(ctx) != old else { return }
+        let base = Kernel.arena(.thread)
+        var at = Arena.next(base, 0)
+        while let i = at {
+            if Arena.pinPresent(base, i) {
+                let t = Arena.data(base, i)
+                if Thread.sched(t) == ctx { _ = settle(t) }
+                Arena.unpin(base, i)
+            }
+            at = Arena.next(base, i + 1)
+        }
         var c = 0
         while c < coreCount {
             let r = rec(c)
             lock(r)
-            var steps = Crucible.readWord(r + wQueued * 8)                                // the walk never passes the queued count
-            var t = head(r, old)
-            let stop = t == 0 ? 0 : Thread.prev(t)                                       // the level's last thread as the walk starts
-            while t != 0, steps > 0 {
-                let next = Thread.next(t), wasLast = t == stop
-                if Thread.sched(t) == ctx { unlink(r, t); link(r, t) }                    // to the tail of the new level, another list
-                if wasLast { break }
-                t = next; steps -= 1
-            }
-            let cur = Crucible.readWord(r + wCurrent * 8)
-            let kick = cur != 0 && Thread.sched(cur) == ctx
+            let cur = Crucible.readWord(r + wCurrent * 8), kick = cur != 0 && Thread.sched(cur) == ctx
             unlock(r)
             if kick && c != Crucible.currentCore { Crucible.kick(c) }
             c += 1
+        }
+    }
+
+    /// Puts `t` at its context's level if it is queued at another: its context, or that one's priority, has just changed. `true`: it is not queued but
+    /// throttled, and this took its deadline, so the caller releases it if it likes.
+    ///
+    /// It ends at the new level, once, whatever else happens to it. Its state, its core and its place in a queue change together under that core's
+    /// lock, but for a steal, which leaves it `inTransit` between two of them: so under the lock of the core it says, a ready thread is
+    /// in that core's queue. One queued after this looked reads the new level, as `link` reads it after the state was stored, and this reads the
+    /// state after the level was (each sequentially consistent: one of the two sees the other). One already running reads it when it is queued again.
+    @discardableResult private static func settle(_ t: UInt64, release: Bool = false) -> Bool {
+        while true {
+            let c = Thread.lastCore(t)
+            if c == inTransit { Crucible.relax(); continue }                                     // being stolen: it lands on a queue in a few steps
+            guard c < coreCount else { return false }
+            let r = rec(c)
+            lock(r)
+            let s = Thread.state(t)
+            if Thread.lastCore(t) != c { unlock(r); continue }                                // queued on another core meanwhile: look there
+            if s == .ready, Thread.queuedLevel(t) != level(t) { unlink(r, t); link(r, t) }
+            let took = release && s == .blocked && Thread.blockedOn(t) == throttled && Deadlines.take(t)
+            unlock(r)
+            return took
         }
     }
 
@@ -303,20 +326,7 @@ extension Scheduler {
         SchedContext.retain(ctx)
         let old = Thread.exchangeSched(t, ctx)
         defer { SchedContext.release(old) }
-        while true {
-            let c = Thread.lastCore(t)
-            if c == inTransit { Crucible.relax(); continue }                                     // being stolen: it lands on a queue in a few steps
-            guard c < coreCount else { return }
-            let r = rec(c)
-            lock(r)
-            let s = Thread.state(t)
-            if Thread.lastCore(t) != c { unlock(r); continue }                                // queued on another core meanwhile: look there
-            if s == .ready, Thread.queuedLevel(t) != level(t) { unlink(r, t); link(r, t) }
-            let release = s == .blocked && Thread.blockedOn(t) == throttled && Deadlines.take(t)   // the throttle's deadline is ours to end
-            unlock(r)
-            if release { Thread.setWait(t, kind: .none, index: 0, generation: 0, core: 0); _ = releaseThrottled(t) }
-            return
-        }
+        if settle(t, release: true) { Thread.setWait(t, kind: .none, index: 0, generation: 0, core: 0); _ = releaseThrottled(t) }
     }
 
     /// sched YIELD: the running thread on `core` gives up the rest of its slice and goes to the back of its level (what it used is

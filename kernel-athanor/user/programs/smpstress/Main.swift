@@ -9,7 +9,8 @@
 //   domains, threads
 //           more domains, and more threads of this program, than the kernel has slots or address-space ids for, one after another: each domain
 //           checks what its own memory holds (Child.S). The kernel has room for as many domains, threads and Memories after them as before
-//   queue   more threads than fit in a page of anything call one endpoint and wait: all are served, and when it ends all are told
+//   wait    all the threads the kernel has room for wait at once on one endpoint, one signal, one address and one deadline: each is served, woken
+//           or told of the end, once
 //   unmap, protect, shrink
 //           four threads touch eight pages while another unmaps them, makes them read only, or shrinks their Memory to two pages: each thread
 //           faults once, on this program's own fault endpoint, and is resumed elsewhere (unmap: it ends; protect: it reads the pages on, and
@@ -460,7 +461,7 @@ func room() -> (domains: UInt64, threads: UInt64, memories: UInt64) {
 @_extern(c, "smp_waiter") func smpWaiter()
 /// What the waiting threads read and count in (Child.S), page aligned.
 nonisolated(unsafe) var waitBlock: UInt64 = 0
-let manyWaiters = 1000
+nonisolated(unsafe) var manyWaiters = 1000
 
 /// Threads that each make `call` once, all asleep in it when this returns; the count of them, and their handles. `want` is what the call is to answer.
 func waitTogether(_ call: UInt64, _ args: [UInt64], want: Status) -> [UInt64] {
@@ -481,15 +482,19 @@ func waitTogether(_ call: UInt64, _ args: [UInt64], want: Status) -> [UInt64] {
     return made
 }
 
-func manyWait() {
+/// `room`: the threads the kernel had room for. Some are left for the programs beside this one.
+func manyWait(_ room: UInt64) {
+    manyWaiters = Int(room) - 64
     let m = sys(Call.memCreate, 1, 0), at = sys(Call.vmMap, Process.own, m.r1, 0, pageBytes, 0, rw)
     check(at.status == 0, "a page for the waiting threads")
     guard at.status == 0 else { return }
     waitBlock = at.r1
     let buf = callBuffer()
     defer { freeBuffer(buf) }
+    let word = waitBlock + 2048
+    func ended(_ made: [UInt64]) -> (as: UInt64, otherwise: UInt64) { for t in made { join(t) }; return (load64(waitBlock + 64), load64(waitBlock + 72)) }
     // Answered: every one is in the queue before the first is taken.
-    var ep = sys(Call.endpointCreate).r1
+    let ep = sys(Call.endpointCreate).r1
     var made = waitTogether(Call.ipcCall, [ep, buf, 0, 7, 0], want: .ok), served = 0
     check(made.count == manyWaiters, "many threads call one endpoint", got: UInt64(made.count))
     while true {
@@ -497,17 +502,36 @@ func manyWait() {
         if r.status != 0 { break }
         if r.r2 == 7, sys(Call.ipcReply, r.r1, buf, 0, 0).status == 0 { served += 1 }
     }
-    for t in made { join(t) }
-    check(served == made.count && load64(waitBlock + 64) == UInt64(made.count), "every queued call is served", got: load64(waitBlock + 64))
+    let all = UInt64(made.count)
+    var got = ended(made)
+    check(served == made.count && got.as == all, "every queued call is served", got: got.as)
     // The endpoint ends under them.
     made = waitTogether(Call.ipcCall, [ep, buf, 0, 7, 0], want: .revoked)
-    _ = sys(Call.capClose, ep); ep = 0
-    for t in made { join(t) }
-    check(made.count == manyWaiters && load64(waitBlock + 64) == UInt64(made.count), "every queued call is told that the endpoint ended", got: load64(waitBlock + 64))
+    _ = sys(Call.capClose, ep)
+    got = ended(made)
+    check(got.as == all, "every queued call is told that the endpoint ended", got: got.as)
+    // One signal: a bit nobody wants wakes nobody, each raise of the one they want wakes one, and the end tells the rest.
+    let signal = sys(Call.signalCreate).r1
+    made = waitTogether(Call.signalWait, [signal, 2, 0], want: .ok)
+    var k = 0
+    while k < 200 { _ = sys(Call.signalRaise, signal, 1); _ = sys(Call.signalRaise, signal, 2); k += 1 }
+    _ = sys(Call.capClose, signal)
+    got = ended(made)
+    check(got.as == 200 && got.otherwise == all - 200, "200 raises wake 200 of many waiters", got: got.as)
+    // One address: as many as asked for, then all the others.
+    made = waitTogether(Call.addrWait, [word, 0, 0, 0], want: .ok)
+    let some = sys(Call.addrWake, word, 100).r1, rest = sys(Call.addrWake, word, ~0).r1
+    got = ended(made)
+    check(some == 100 && some + rest == all && got.as == all, "a wake takes as many as it asks for, or all", got: some + rest)
+    // One deadline for all of them.
+    made = waitTogether(Call.addrWait, [word, 0, UInt64(Clock.monotonic()) + 500_000_000, 0], want: .timedOut)
+    got = ended(made)
+    check(got.as == all, "every one of many waits times out", got: got.as)
+    Log.write("athanor: smpstress: " + String(all) + " threads waited together on one endpoint, signal, address and deadline\n")
     _ = sys(Call.vmUnmap, Process.own, waitBlock, pageBytes); _ = sys(Call.capClose, m.r1)
 }
 
-func oneAfterAnother() {
+func oneAfterAnother() -> UInt64 {
     let before = room()
     check(before.domains >= 240, "at least 240 domains at once", got: before.domains)       // 255 with 8-bit ids, else as many as handles, less those there
     manyInTurn()
@@ -521,6 +545,7 @@ func oneAfterAnother() {
     }
     check(enough(), "the kernel has room for as much as before")
     Log.write("athanor: smpstress: room for " + text(before) + "; after " + String(manyDomains) + " domains and threads, " + text(after) + "\n")
+    return after.threads
 }
 
 // MARK: memory taken from under threads that touch it
@@ -833,8 +858,7 @@ func run(_ s: Startup) -> UInt64 {
     } else {
         check(false, "the bootfs image is mapped")
     }
-    oneAfterAnother()
-    manyWait()
+    manyWait(oneAfterAnother())
     takenFromUnder(Scenario.unmap); takenFromUnder(Scenario.protect); takenFromUnder(Scenario.shrink)
     codeAgain()
     let buf = callBuffer()

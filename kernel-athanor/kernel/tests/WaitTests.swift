@@ -82,6 +82,30 @@ extension Core {
             #expect((0..<300).filter { Thread.state(waiters[$0]) == .ready } == (0..<300).filter { $0 % 4 == 1 && $0 != 5 } && Wait.waiting == 225)
         }
 
+        /// Two cores wake one address as a third of its waiters is taken out: each waiter is taken once, by one of them.
+        @Test func wakesAndTimeoutsMeetOnTwoCores() throws {
+            let w = Self.world()
+            var waiters: [UInt64] = []
+            Crucible.hostCore = 0
+            for k in 0..<300 as Range<UInt64> {
+                let t = k == 0 ? w.a : KernelTests.makeOn0(w.dom, arg: 10 + k)
+                if k != 0 { #expect(Kernel.begin(core: 0, frame: w.fa) == .resume) }
+                waiters.append(t)
+                KernelTests.call(w.fa, .addrWait, w.word, 0, 0, 0)
+                #expect(Kernel.enter(core: 0, cause: .call, frame: w.fa) == .idle)
+            }
+            let word = Cores.meet + 128
+            Crucible.writeWord(word, 0)
+            Cores.two { k in
+                if k == 0 { while true { let n = Wait.wake(domain: w.dom, address: w.word, count: 50); for _ in 0..<n { Cores.count(word) }; if n < 50 { break } } }
+                else {
+                    for i in stride(from: 0, to: 300, by: 3) where Wait.cancel(waiters[i]) { Cores.count(word); _ = Scheduler.wake(waiters[i]) }
+                    for _ in 0..<Wait.wake(domain: w.dom, address: w.word, count: ~0) { Cores.count(word) }
+                }
+            }
+            #expect(Cores.read(word) == 300 && Wait.waiting == 0 && waiters.allSatisfy { Thread.state($0) == .ready })
+        }
+
         @Test func badArgumentsAreRefused() throws {
             let w = Self.world()
             Crucible.hostCore = 0

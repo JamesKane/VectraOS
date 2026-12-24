@@ -8,17 +8,14 @@
 // words 117..119), so an object that ends meanwhile is never read after it is freed; its own end then wakes the thread.
 //
 // The queue lives in the core's scheduler record: word 340 the lock (alone in its line: 344 on), 345 the count, 346 the slice's end
-// (nanoseconds, 0 none), 347 the first (earliest) thread, 348 the last. The entries are the waiting threads themselves, a doubly linked
-// list through their records (Thread words 144..147), sorted by deadline, equal deadlines in the order they came. So the queue has no
-// capacity and a wait never fails for want of room. Taking an entry off is O(1), and the earliest is the first. Entering one walks back
-// from the last entry to its place: one step when its deadline is the latest (the usual case: waits made now with similar timeouts),
-// and at worst one step per waiting thread, which the thread arena caps (ArenaSizes: 2043 threads), so the work under the
-// lock has a hard cap (docs/kernel/rules.md).
+// (nanoseconds, 0 none), 347 the first (earliest) thread, 348 the top of the tree. The entries are the waiting threads themselves, in a balanced tree
+// by deadline (ThreadTree.swift), equal deadlines in the order they came, so the queue has no capacity and a wait never fails for want of room. The
+// earliest is read in one step; entering one and taking one off are at most about 19 steps with the 8175 threads of the largest arena.
 
 enum WaitKind: UInt64 { case none = 0, address = 1, signal = 2, call = 3, receive = 4, waitSet = 5, throttle = 6 }
 
 enum Deadlines {
-    private static let wLock: UInt64 = 340, wCount: UInt64 = 345, wSliceEnd: UInt64 = 346, wFirst: UInt64 = 347, wLast: UInt64 = 348
+    private static let wLock: UInt64 = 340, wCount: UInt64 = 345, wSliceEnd: UInt64 = 346, wFirst: UInt64 = 347, wTop: UInt64 = 348
     /// A slice tick is a millisecond.
     static let sliceNanoseconds: UInt64 = 1_000_000
 
@@ -34,12 +31,9 @@ enum Deadlines {
         let r = Scheduler.rec(core)
         Thread.setWait(t, kind: kind, index: index, generation: generation, core: core + 1)
         lock(r)
-        var after = get(r, wLast)
-        while after != 0, Thread.deadline(after) > deadline { after = Thread.deadlinePrev(after) }     // bounded by the thread arena
-        let before = after == 0 ? get(r, wFirst) : Thread.deadlineNext(after)
-        Thread.setDeadline(t, deadline); Thread.setDeadlinePrev(t, after); Thread.setDeadlineNext(t, before)
-        if after == 0 { put(r, wFirst, t) } else { Thread.setDeadlineNext(after, t) }
-        if before == 0 { put(r, wLast, t) } else { Thread.setDeadlinePrev(before, t) }
+        let first = get(r, wFirst)
+        ThreadTree.byDeadline.insert(r + wTop * 8, t, (deadline, 0))
+        if first == 0 || deadline < Thread.deadline(first) { put(r, wFirst, t) }                 // an equal one stays first: it came first
         Thread.setDeadlineQueue(t, UInt64(core) + 1)
         put(r, wCount, get(r, wCount) + 1)
         unlock(r)
@@ -47,10 +41,9 @@ enum Deadlines {
 
     /// Unlinks `t` from `r`'s queue (under its lock; `t` is on it).
     private static func unlink(_ r: UInt64, _ t: UInt64) {
-        let p = Thread.deadlinePrev(t), n = Thread.deadlineNext(t)
-        if p == 0 { put(r, wFirst, n) } else { Thread.setDeadlineNext(p, n) }
-        if n == 0 { put(r, wLast, p) } else { Thread.setDeadlinePrev(n, p) }
-        Thread.setDeadlinePrev(t, 0); Thread.setDeadlineNext(t, 0); Thread.setDeadlineQueue(t, 0)
+        if get(r, wFirst) == t { put(r, wFirst, ThreadTree.byDeadline.next(t)) }
+        ThreadTree.byDeadline.remove(r + wTop * 8, t)
+        Thread.setDeadlineQueue(t, 0)
         put(r, wCount, get(r, wCount) - 1)
     }
 

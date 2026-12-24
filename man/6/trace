@@ -155,6 +155,8 @@ A reader refuses a file with the wrong magic (`notATrace`), a version other than
 
 # BUGS
 
+A thread id has the low 12 bits of the thread's number in the kernel: two threads of one domain whose numbers are 4096 apart have the same id, and their samples count as one thread's. It takes more than 4096 threads on the machine at once.
+
 No calls between programs are recorded as flows: only a program's own trace points write any.
 
 User and kernel records join through flow ids and not thread ids, because user space cannot read the kernel's thread names.

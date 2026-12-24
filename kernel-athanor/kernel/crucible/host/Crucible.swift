@@ -65,7 +65,7 @@ extension Crucible {
     nonisolated(unsafe) static var tableFrames: [UInt64: [UInt64]] = [:]
     nonisolated(unsafe) static var regions: [UInt64: Set<UInt64>] = [:]
 
-    /// The three dictionaries above change shape as they are used, which the machine's tables do not: one lock for them, so that two host threads
+    /// The three dictionaries above, and the kicks, change shape as they are used, which the machine's tables do not: one lock for them, so that two host threads
     /// can stand for two cores (tests/Cores.swift). It guards the dictionaries only; what the core's own locks must guard is still theirs.
     nonisolated(unsafe) private static let gate: UnsafeMutableRawPointer = {
         let p = UnsafeMutableRawPointer.allocate(byteCount: 8, alignment: 8)
@@ -145,7 +145,7 @@ extension Crucible {
     /// What a test makes happen at the next kick (on the machine: what another core does meanwhile). Runs once.
     nonisolated(unsafe) static var duringKick: (() -> Void)? = nil
     static func kick(_ core: Int) {
-        unsafe kicks.append(core)
+        gated { unsafe kicks.append(core) }                    // two host threads may kick at once
         if let f = unsafe duringKick { unsafe duringKick = nil; f() }
     }
     nonisolated(unsafe) static var clock: UInt64 = 1_000        // the host's time: a test moves it
