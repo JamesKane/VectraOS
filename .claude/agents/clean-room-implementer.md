@@ -99,12 +99,13 @@ confirm.
 
       .build/debug/vx man --check && .build/debug/vx test --check && .build/debug/vx loc --check
 
-- **Host tests** need Glibc and don't run under `swift test` on macOS.
-  Build them in a scratch SwiftPM package in your scratchpad that
-  symlinks the target's `lib` and `tests`, as earlier agents did.
+- **Host tests** run on macOS and Linux:
+  `.build/debug/vx test --host <target>`, one target built and run alone.
+  Import `Glibc` or `Darwin` by `canImport`; `vx test --check` refuses a
+  bare `import Glibc`.
 - **The Embedded build** is the real compile check. If configuring or
   building takes over about 10 minutes, stop and report instead.
-  - Configure: `cmake --preset arm64 -DCROI_EDK2_DIR=$HOME/.local/share/vectraos-edk2`.
+  - Configure: `cmake --preset arm64`. It finds Homebrew QEMU's edk2 itself.
   - Build: `cmake --build build/arm64 --target <program>`.
 - **QEMU tests** run only through `vx test --changed`, or the ctest names
   the prompt gives. Estimate the time first (the runtime-budget skill).
@@ -119,7 +120,8 @@ system now does, ending with the Co-Authored-By line for your model. Run
 `git status` before you finish: nothing of yours may be left
 uncommitted.
 
-The final report, under 400 words:
+The final report goes to the parent, who decides the merge from it. Give
+only:
 
 - branch and commits;
 - files;

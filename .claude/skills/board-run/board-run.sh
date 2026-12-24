@@ -131,7 +131,8 @@ locked=yes
 # nothing.
 : > "$log"
 : > "$log.times"
-BOARD_TTY=$tty python3 "$here/listen.py" "$log" 900 &
+# To the deadline and past the reset after it (9 minutes, as the usual 6 have).
+BOARD_TTY=$tty python3 "$here/listen.py" "$log" $((${BOARD_DEADLINE:-360} + 540)) &
 cat_pid=$!
 
 # The image onto the ESP.

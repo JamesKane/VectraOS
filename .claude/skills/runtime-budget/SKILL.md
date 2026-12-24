@@ -39,8 +39,8 @@ budget.
 
 ## Waiting
 
-- Wait on a pid (`while kill -0 $pid`), on a log's last line, or with
-  `run_in_background`.
+- Run a long command with `run_in_background` and wait for its completion
+  notification, with no polling loop beside it.
 - Never wait with `until ! pgrep -f PATTERN`. The waiting shell's own
   command line contains PATTERN, so the wait never ends. 21 such loops
   were once found 2 to 3.5 hours old.

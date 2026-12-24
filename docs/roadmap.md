@@ -5,9 +5,9 @@ under `vx ci` and every budget it introduces has a running check
 (principle 13). This file looks ahead: a finished milestone keeps a brief
 here, and its history, step by step, is in git and `docs/decisions/`.
 
-## Where things stand (2026-12-09)
+## Where things stand (2026-12-24)
 
-- **The kernel is Athanor** (2026-12-23), on amd64 and arm64: it replaced
+- **The kernel is Athanor** (2026-12-24), on amd64 and arm64: it replaced
   Croi, whose code, calls and design notes are in the history
   (`docs/athanor-rework-scope.md` §13 names the commits). What this page says
   of the kernel below, and the `docs/kernel` pages it names, are Croi's
