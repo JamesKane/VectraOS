@@ -35,6 +35,11 @@ arch_layout_base:
     lea     layout_base(%rip), %rax
     ret
 
+.globl arch_link_base
+arch_link_base:
+    movabs  $LINK_BASE, %rax
+    ret
+
 .globl arch_boot_pdpt
 arch_boot_pdpt:
     lea     boot_pdpt(%rip), %rax

@@ -355,6 +355,7 @@ done
 # CPU's registers, and each CPU's PC, LR, SP and level are added to the kept log, the kernel's addresses symbolized (`kernel.elf` beside the ESP's
 # bootfs, llvm-symbolizer on PATH or ATHANOR_SYMBOLIZER). Every step has an end: macOS `nc -U` does not exit when its input does, so it is killed
 # after 5 s, whether QEMU answered or not.
+unmoved() { case "$1" in ''|*[!0-9a-fA-F]*) echo "0x$1" ;; *) printf '0x%x\n' $((0x$1 - moved)) ;; esac; }        # an address, as the symbols have it (cpudump's `moved`)
 cpudump() {
   local sock="$work/diag.sock" raw="$work/cpus.raw" np kp
   [ -n "$qpid" ] && kill -0 "$qpid" 2>/dev/null && [ -S "$sock" ] || { echo "cpus: QEMU is not running"; return; }
@@ -379,12 +380,15 @@ cpudump() {
       } }
     END { out() }' >"$work/cpus.txt"
   echo "cpus (QEMU, as the boot timed out):"
-  local c pc lr rest where
+  local c pc lr rest where moved=0 place
+  # The kernel says where it is and where its symbols have it (`athanor: kernel at A, linked at B`): the last one, after a warm boot.
+  place="$(tr -d '\r' <"$log" | LC_ALL=C sed -nE 's/^athanor: kernel at (0x[0-9a-f]+), linked at (0x[0-9a-f]+)$/\1 - \2/p' | tail -1)"
+  [ -z "$place" ] || moved=$((place))
   while read -r c pc lr rest; do
     where=""
     case "$rest" in *EL0*|*CPL=3*) where=" | a program (EL0)";; esac
     if [ -z "$where" ] && [ -n "$sym" ] && [ -f "$elf" ] && [ "${pc#pc=}" != "?" ]; then
-      where=" | $("$sym" --obj="$elf" --functions=linkage --no-inlines "0x${pc#pc=}" "0x${lr#lr=}" 2>/dev/null | awk 'NF { n++; if (n % 2) f = $0; else { sub(/.*\//, "", $0); printf "%s%s (%s)", s, f, $0; s = " <- " } }' | cut -c1-400)"
+      where=" | $("$sym" --obj="$elf" --functions=linkage --no-inlines "$(unmoved "${pc#pc=}")" "$(unmoved "${lr#lr=}")" 2>/dev/null | awk 'NF { n++; if (n % 2) f = $0; else { sub(/.*\//, "", $0); printf "%s%s (%s)", s, f, $0; s = " <- " } }' | cut -c1-400)"
     fi
     echo "  $c $pc $lr $rest$where"
   done <"$work/cpus.txt"

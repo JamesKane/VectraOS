@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 uint64_t arch_layout_base(void);                // where the kernel's layout is (handoff.h), from the kernel's own position
+uint64_t arch_link_base(void);                  // and where it is in the addresses of the kernel's symbols (LINK_BASE)
 
 #if defined(__x86_64__)
 // amd64's machine helpers (kernel/arch/amd64/arch.S).

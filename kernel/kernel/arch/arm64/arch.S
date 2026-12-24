@@ -86,6 +86,10 @@ arch_halt:
 arch_layout_base:
     adrp    x0, layout_base
     ret
+.globl arch_link_base
+arch_link_base:
+    ldr     x0, =LINK_BASE
+    ret
 .globl arch_entry_address
 arch_entry_address:
     adrp    x0, _start
