@@ -4,21 +4,29 @@
 //
 // A slot starts free, dead, at generation 0. `allocate` claims a free slot with one exchange (so two cores cannot claim one),
 // and `create` hands out its generation; `destroy` is part 1 of the two-part destroy, and part 2 (the last unpin, or destroy
-// itself) frees the slot again. The scan for a free slot starts at a rotating hint and is bounded by the arena's size.
+// itself) frees the slot again.
+//
+// After the slots comes a bit for each: set from just before an object is made in it until its part 2 (`CoreWorld.scrub`), so that a search for a free
+// slot, and a walk over the objects (`next`), read a word for every 64 slots and not every slot. The slot's own `free` word still decides who gets
+// it: a bit is set by the one that claimed the slot, and cleared by the one that ends the object, before the slot can be claimed again, so each
+// change is one atomic add. The search starts at a rotating hint. A slot's kind word says where its bit is, for
+// `left`: the kind in bits 0 to 7, the hold (below) bit 8, the bit's number in its word 9 to 14, and that word's address / 8 from bit 15 up.
 
 enum Arena {
     typealias Pins = CountedSlot<CoreWorld, SoundPins>
     static let slotBytes = UInt64(SlotWord.size)
     static let headerBytes: UInt64 = 64
     private static let wCapacity: UInt64 = 0, wKind: UInt64 = 1, wHint: UInt64 = 2, wMagic: UInt64 = 3
+    private static let wTold: UInt64 = 4, wFrames: UInt64 = 5             // its being full has been told of (`Full`); the frames it was made in
     static let magic: UInt64 = 0x4152_454e_4100_0001
 
     /// Lays an arena out in `bytes` at `base` (64-byte aligned). Returns its capacity, or `nil` if not even one slot fits.
     static func format(at base: UInt64, bytes: UInt64, kind: Kind) -> UInt64? {
-        guard base & 63 == 0, bytes >= headerBytes + slotBytes else { return nil }
-        let capacity = (bytes - headerBytes) / slotBytes
+        guard base & 63 == 0, bytes >= Self.bytes(slots: 1) else { return nil }
+        let lines = bytes / slotBytes - 1, capacity = lines - (lines + 512) / 513          // a line of bits for every 512 slots
         Crucible.writeWord(base + wCapacity * 8, capacity); Crucible.writeWord(base + wKind * 8, UInt64(kind.rawValue))
         Crucible.writeWord(base + wHint * 8, 0); Crucible.writeWord(base + wMagic * 8, magic)
+        Crucible.writeWord(base + wTold * 8, 0); Crucible.writeWord(base + wFrames * 8, (bytes + 4095) / 4096)
         var i: UInt64 = 0
         while i < capacity {
             let s = slot(base, i)
@@ -28,14 +36,51 @@ enum Arena {
             Crucible.writeWord(s + UInt64(SlotWord.claim), 0)
             Crucible.writeWord(s + UInt64(SlotWord.waiters), 0)
             Crucible.writeWord(s + UInt64(SlotWord.lock), 0)
-            Crucible.writeWord(s + UInt64(CoreWorld.kindWord), UInt64(kind.rawValue))
+            Crucible.writeWord(s + UInt64(CoreWorld.kindWord), UInt64(kind.rawValue) | (i & 63) << 9 | ((bits(base, capacity) + i / 64 * 8) >> 3) << 15)
             i += 1
         }
+        var w: UInt64 = 0
+        while w < words(capacity) { Crucible.writeWord(bits(base, capacity) + w * 8, 0); w += 1 }
+        if capacity & 63 != 0 { Crucible.writeWord(bits(base, capacity) + (w - 1) * 8, ~0 << (capacity & 63)) }      // no slots there: taken
         return capacity
     }
 
     /// How many frames the arena spans.
-    static func frames(_ base: UInt64) -> UInt64 { (headerBytes + capacity(base) * slotBytes + 4095) / 4096 }
+    static func frames(_ base: UInt64) -> UInt64 { Crucible.readWord(base + wFrames * 8) }
+    /// The bytes an arena of `slots` slots takes.
+    static func bytes(slots: UInt64) -> UInt64 { headerBytes + slots * slotBytes + (slots + 511) / 512 * 64 }
+
+    private static func words(_ capacity: UInt64) -> UInt64 { (capacity + 63) / 64 }
+    private static func bits(_ base: UInt64, _ capacity: UInt64) -> UInt64 { base + headerBytes + capacity * slotBytes }
+    private static func taken(_ base: UInt64, _ capacity: UInt64, _ word: UInt64) -> UInt64 {
+        unsafe NativeWorld.load(Crucible.pointer(bits(base, capacity) + word * 8), .seqCst)
+    }
+
+    /// The first slot from `from` on that holds an object, or had one that is not over yet; `nil` past the last. It may be over by the time it is
+    /// looked at. An object that is made meanwhile may be missed, as in a walk over the slots themselves.
+    static func next(_ base: UInt64, _ from: UInt64) -> UInt64? {
+        let cap = capacity(base)
+        guard from < cap else { return nil }
+        var w = from / 64, set = taken(base, cap, w) & ~0 << (from & 63)
+        while set == 0 {
+            w += 1
+            guard w < words(cap) else { return nil }
+            set = taken(base, cap, w)
+        }
+        let i = w * 64 + UInt64(set.trailingZeroBitCount)
+        return i < cap ? i : nil
+    }
+
+    /// The slots that are not taken.
+    static func room(_ base: UInt64) -> UInt64 {
+        let cap = capacity(base)
+        var w: UInt64 = 0, n: UInt64 = 0
+        while w < words(cap) { n += UInt64((~taken(base, cap, w)).nonzeroBitCount); w += 1 }
+        return n
+    }
+
+    /// The object in the slot whose kind word is `k` is over (`CoreWorld.scrub`, once an object, before the slot is free): its bit goes.
+    static func left(_ k: UInt64) { _ = unsafe NativeWorld.fetchAdd(Crucible.pointer((k >> 15) << 3), 0 &- 1 << (k >> 9 & 63), .acqRel) }
     /// The word of a slot that names the domain that made the object (its arena index + 1; 0 none): a kill destroys what a domain made.
     static let ownerOffset: UInt64 = 56
     static func owner(_ base: UInt64, _ index: UInt64) -> UInt64 { Crucible.readWord(slot(base, index) + ownerOffset) & 0xffff_ffff }
@@ -104,20 +149,29 @@ enum Arena {
 
     /// Claims a free slot and makes the object: returns its index and generation, or `nil` when the arena is full.
     static func allocate(_ base: UInt64, data: UInt64, owner: UInt64 = 0) -> (index: UInt64, generation: UInt64)? {
-        let cap = capacity(base)
-        let start = Crucible.readWord(base + wHint * 8)
+        let cap = capacity(base), all = words(cap), start = Crucible.readWord(base + wHint * 8)
         var n: UInt64 = 0
-        while n < cap {
-            let i = (start + n) % cap
-            let p = unsafe ptr(base, i)
-            if unsafe NativeWorld.load(p + SlotWord.free, .relaxed) == 1,
-               unsafe NativeWorld.exchange(p + SlotWord.free, 0, .acqRel) == 1 {          // one claimer wins
+        while n <= all {                                                               // the hint's word twice: from the hint on, and last what is before it
+            let w = (start / 64 + n) % all
+            var open = ~taken(base, cap, w)
+            if n == 0 { open &= ~0 << (start & 63) }
+            while open != 0 {
+                let i = w * 64 + UInt64(open.trailingZeroBitCount), p = unsafe ptr(base, i)
+                open &= open - 1
+                guard unsafe NativeWorld.load(p + SlotWord.free, .relaxed) == 1,
+                      unsafe NativeWorld.exchange(p + SlotWord.free, 0, .acqRel) == 1 else { continue }          // one claimer wins
+                _ = unsafe NativeWorld.fetchAdd(Crucible.pointer(bits(base, cap) + w * 8), 1 << (i & 63), .seqCst)      // before the object is there: a walk finds it
                 Crucible.writeWord(slot(base, i) + ownerOffset, owner)                     // before create publishes it: a sweep that sees the object alive sees its owner
                 let g = unsafe Pins.create(p, data: data)
                 Crucible.writeWord(base + wHint * 8, (i + 1) % cap)
+                if Crucible.readWord(base + wTold * 8) != 0, room(base) >= cap / 8 { Crucible.writeWord(base + wTold * 8, 0) }
                 return (i, g)
             }
             n += 1
+        }
+        if Crucible.readWord(base + wTold * 8) == 0, let k = Kind(rawValue: UInt32(truncatingIfNeeded: Crucible.readWord(base + wKind * 8))),
+           Kernel.arena(k) == base, Full.note(kind: k) {                                 // not a test's own arena
+            Crucible.writeWord(base + wTold * 8, 1)
         }
         return nil
     }
@@ -157,10 +211,10 @@ enum Arena {
     static func unpin(_ base: UInt64, _ index: UInt64) { unsafe Pins.unpin(ptr(base, index)) }
 
     // A hold: the pin a Domain keeps on its own slot until its reap is done, and a Thread until it has ended, since both go on after their slot
-    // is destroyed (the domain that made them ends first). It is marked in the slot (bit 32 of its kind word, under the slot's lock), so a
+    // is destroyed (the domain that made them ends first). It is marked in the slot (bit 8 of its kind word, under the slot's lock), so a
     // walk that must find every living domain or thread finds the destroyed ones too: a pin by generation refuses them, and a count seen on
     // a dead slot could be a refused pin's.
-    private static let heldBit: UInt64 = 1 << 32
+    private static let heldBit: UInt64 = 1 << 8
     private static func kindAddress(_ base: UInt64, _ index: UInt64) -> UInt64 { slot(base, index) + UInt64(CoreWorld.kindWord) }
     /// Takes the hold of an object just allocated. `false`: it is not alive.
     static func hold(_ base: UInt64, _ index: UInt64, generation: UInt64) -> Bool {

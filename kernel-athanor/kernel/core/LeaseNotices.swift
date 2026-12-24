@@ -11,7 +11,8 @@
 
 enum LeaseNotices {
     static let opNotify: UInt64 = 19
-    /// Lease slots the frame holds: the lease arena's 511.
+    /// Lease slots the frame holds: at least the lease arena's, the same on every machine (ArenaSizes.swift). A signal's index + 1 has 16 bits here, which
+    /// caps the signal arena.
     static let slots: UInt64 = 511
     nonisolated(unsafe) private static var stored: UInt64 = 0
     private static var table: UInt64 { unsafe stored }

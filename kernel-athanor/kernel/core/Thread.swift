@@ -4,7 +4,8 @@
 // Words: 0 state, 1 domain record, 2 scheduling-context record, 3 next and 4 prev (the run queue's circular links), 5 last core,
 // 6 blockedOn (what it waits on: kind | index | generation), 7 waitSerial, 8 saved (10 §6.1: whether the registers are the thread's
 // own to read), 9 slice (ticks left of the slice it was given), 10 the core it runs on, 11 exit code, 16.. registers; 144..149 the deadline
-// queue's links, the run queue's level and the slice's context (below); 150 the wake claim, 151 the stop count's lock, 152 the call's lock.
+// queue's links, the run queue's level and the slice's context (below); 150 the wake claim, 151 the stop count's lock, 152 the call's lock,
+// 153 the address it waits on (Wait.swift).
 
 enum ThreadState: UInt64 { case created = 0, ready, running, blocked, exited }
 
@@ -63,6 +64,9 @@ enum Thread {
     static func setSlice(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wSlice * 8, v) }
     static func blockedOn(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wBlockedOn * 8) }
     static func setBlockedOn(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wBlockedOn * 8, v) }
+    /// The address whose list the thread is in (Wait.swift), 0 for none: written under that list's lock.
+    static func waitAddress(_ t: UInt64) -> UInt64 { unsafe NativeWorld.load(Crucible.pointer(t + 153 * 8), .acquire) }
+    static func setWaitAddress(_ t: UInt64, _ v: UInt64) { unsafe NativeWorld.store(Crucible.pointer(t + 153 * 8), v, .release) }
     /// Counts the thread's waits on objects: `Scheduler.leave` adds one as the thread blocks, under the object's lock. A deadline that
     /// comes due reads it with the entry, and the object ends the wait only if it is still that one (`Deadlines.end`): the thread may have
     /// been woken meanwhile and be waiting again, on the same object or another.

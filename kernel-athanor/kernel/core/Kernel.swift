@@ -28,9 +28,7 @@ enum Kernel {
     /// A Badge is a capability on an Endpoint, so it pins in the Endpoint's arena.
     static func arena(_ k: Kind) -> UInt64 { Crucible.readWord(unsafe arenaTable + UInt64((k == .badge ? Kind.endpoint : k).rawValue) * 8) }
 
-    /// Makes an arena for each kind that has objects so far. `false` when a frame is missing.
-    /// Frames an arena spans: 8 frames hold 511 objects of a kind.
-    static let arenaFrames: UInt64 = 8
+    /// Makes an arena for each kind that has objects so far, sized by the machine (ArenaSizes.swift). `false` when a frame is missing.
     /// The exit code of a thread that a kill ended.
     static let killedExit: UInt64 = 0xdead << 48
 
@@ -39,7 +37,8 @@ enum Kernel {
         guard Wait.boot() else { return false }
         guard Lines.boot() else { return false }
         for k in [Kind.domain, .memory, .thread, .schedContext, .endpoint, .signal, .waitSet, .doorbell, .lease, .window, .line, .stream, .trap] {
-            guard let f = FrameTable.allocRun(arenaFrames), Arena.format(at: f, bytes: arenaFrames * 4096, kind: k) != nil else { return false }
+            let f = ArenaSizes.make(k, ram: FrameTable.total)
+            guard f != 0 else { return false }
             Crucible.writeWord(t + UInt64(k.rawValue) * 8, f)
         }
         unsafe arenaTable = t
@@ -77,6 +76,11 @@ enum Kernel {
     static func expire(_ core: Int) { Watchdog.tick(core); Deadlines.expire(core, now: Crucible.nanoseconds()) }
 
     static func enter(core: Int, cause: Cause, frame: UInt64) -> Resume {
+        let r = handle(core, cause, frame)
+        Full.tell(core)                                                                                  // no lock is held here
+        return r
+    }
+    private static func handle(_ core: Int, _ cause: Cause, _ frame: UInt64) -> Resume {
         let cur = Scheduler.current(core)
         if case .tick = cause {
             if core == 0 { SupportPage.updateMemory(now: Crucible.nanoseconds()) }
@@ -201,18 +205,17 @@ extension Kernel {
     static func teardown() {
         for k in [Kind.thread, .waitSet, .doorbell, .signal, .endpoint, .schedContext, .memory, .lease, .window, .line, .stream, .trap, .domain] {
             let base = arena(k)
-            var i: UInt64 = 0
-            while i < Arena.capacity(base) {
-                if !Arena.isFree(base, i) {
-                    let data = Arena.data(base, i)
-                    if k == .thread { Thread.setState(data, .exited); Arena.endHold(base, i, data: data) }       // a thread that ran is not freed otherwise
-                    if k == .domain { Domain.reap(data) }
-                    if let g = Arena.liveGeneration(base, i) { Arena.destroy(base, i, generation: g) }
-                }
-                i += 1
+            var next = Arena.next(base, 0)
+            while let i = next {
+                let data = Arena.data(base, i)
+                if k == .thread { Thread.setState(data, .exited); Arena.endHold(base, i, data: data) }       // a thread that ran is not freed otherwise
+                if k == .domain { Domain.reap(data) }
+                if let g = Arena.liveGeneration(base, i) { Arena.destroy(base, i, generation: g) }
+                next = Arena.next(base, i + 1)
             }
+            let frames = Arena.frames(base)
             var fr: UInt64 = 0
-            while fr < Arena.frames(base) { FrameTable.free(base + fr * 4096); fr += 1 }
+            while fr < frames { FrameTable.free(base + fr * 4096); fr += 1 }
         }
         CallStatuses.shutdown()
         FrameTable.free(unsafe arenaTable)

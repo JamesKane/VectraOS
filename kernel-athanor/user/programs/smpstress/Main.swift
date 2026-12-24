@@ -312,8 +312,8 @@ func childSpin(_ s: Startup) -> Never {
 
 @_extern(c, "smp_child_copy") func smpChildCopy(_ to: UInt64) -> UInt64
 
-/// Past the domain arena's 511 slots, the thread arena's, and the 1023 address-space ids the kernel gives out.
-let manyDomains: UInt64 = 1100
+/// Past the domain arena's 1021 slots, the thread arena's 2043, and the 2047 address-space ids the kernel gives out.
+let manyDomains: UInt64 = 2200
 /// How many are there at a time, started and not yet looked at: they run on other cores, and end while the next are made.
 let domainsAtOnce = 4
 let childCode: UInt64 = 0x20_0001_0000, childData: UInt64 = 0x21_0000_0000
@@ -426,12 +426,13 @@ func manyInTurn() {
     check(made == manyDomains, "many threads started and ended", got: made)
 }
 
-/// How many more domains, threads and Memories the kernel takes now: each is made until it is refused, and then they are ended. The same numbers
+/// How many more domains, threads and Memories the kernel takes now: each is made until it is refused, by the kernel's room for its kind or by this
+/// program's 1022 handles, whichever is less, and then they are ended. The same numbers
 /// before and after others came and went say that those left nothing behind.
 func room() -> (domains: UInt64, threads: UInt64, memories: UInt64) {
     func fill(_ make: () -> (status: UInt64, handle: UInt64), _ what: StaticString) -> [UInt64] {
         var made: [UInt64] = [], last: UInt64 = 0
-        while made.count < 1000 {                                                   // below the 1022 handles this program may hold
+        while made.count < 1100 {                                                   // past the 1022 handles this program may hold
             let r = make()
             if r.status != 0 { last = r.status; break }
             made.append(r.handle)
@@ -455,7 +456,7 @@ func room() -> (domains: UInt64, threads: UInt64, memories: UInt64) {
 
 func oneAfterAnother() {
     let before = room()
-    check(before.domains >= 240, "at least 240 domains at once", got: before.domains)       // 255 with 8-bit ids, 511 the arena's all, less those there
+    check(before.domains >= 240, "at least 240 domains at once", got: before.domains)       // 255 with 8-bit ids, else as many as handles, less those there
     manyInTurn()
     // An ended domain says so before its reap is done, and holds its slot until then: one that another core is still finishing (this program's last
     // child, or one from before it) is counted again. One that never goes is still missing at the last look.

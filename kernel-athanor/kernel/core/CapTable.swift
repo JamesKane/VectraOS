@@ -121,8 +121,10 @@ enum CapTable {
 
     /// Whether the table's handles are counted, so that an object of a counted kind ends at its last one closed (header word 5). Set for the
     /// first program's domain, and inherited by the domains it makes: a table of a test that makes arenas of its own is not counted.
-    static func counting(_ base: UInt64) -> Bool { Crucible.readWord(base + 40) != 0 }
+    /// Word 5: bit 0 this, bit 1 that its being full has been told of (`Full`), under the lock.
+    static func counting(_ base: UInt64) -> Bool { Crucible.readWord(base + 40) & 1 != 0 }
     static func setCounting(_ base: UInt64, _ on: Bool) { Crucible.writeWord(base + 40, on ? 1 : 0) }
+    private static let told: UInt64 = 2
 
     /// Whether a handle of `kind` with `rights` is one of its object's references (design 01 section 5): the object ends when the last is closed,
     /// in whatever domain, and outlives the domain that made it while another holds one. Memory, Signal, Wait_Set and Doorbell count every handle.
@@ -153,6 +155,7 @@ enum CapTable {
         let counted = counting(base) && (counts(kind, rights) || living(kind))
         if counted, !Arena.retain(Kernel.arena(kind), index, generation: objectGeneration) { return nil }
         var i: UInt64
+        var noFrame = false
         var spare: UInt64 = 0                                                         // a frame taken for a chunk, with the lock dropped
         lock(base)
         while true {
@@ -171,11 +174,14 @@ enum CapTable {
                     spare = FrameTable.alloc() ?? 0
                     lock(base)
                     if spare != 0 { continue }                                            // look again: another core may have added it
-                    i = capacity(base)                                                    // no frame: answered as a full table
-
+                    i = capacity(base); noFrame = true                                    // no frame: answered as a full table
                 }
             }
             guard i < capacity(base) else {
+                if !noFrame, capacity(base) != 0, Crucible.readWord(base + 40) == 1,             // counting, and not told of yet
+                    Full.note(kind: .none, table: owner(base)) {
+                    Crucible.writeWord(base + 40, Crucible.readWord(base + 40) | told)
+                }
                 unlock(base)
                 if spare != 0 { FrameTable.free(spare) }
                 if kind == .badge { _ = Ipc.badgeRef(index: index, generation: objectGeneration, value: extra, made: false) }
@@ -193,6 +199,7 @@ enum CapTable {
         Crucible.writeWord(s + 16, objectGeneration)
         Crucible.writeWord(s + 24, extra)                                               // word 3 is free while the slot is full
         Crucible.writeWord(base + wUsed * 8, used(base) + 1)
+        if Crucible.readWord(base + 40) & told != 0, used(base) <= capacity(base) - capacity(base) / 8 { Crucible.writeWord(base + 40, Crucible.readWord(base + 40) & ~told) }
         unlock(base)
         if spare != 0 { FrameTable.free(spare) }                                       // another core added the chunk, or freed a slot, meanwhile
         return Handle(slot: i, generation: gen)

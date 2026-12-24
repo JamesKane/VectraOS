@@ -101,14 +101,14 @@ enum IoPorts {
     /// Every range granted from lease `lease` (index + 1) goes, in every domain (a lease severed), and every core loads its ports again.
     static func drop(lease: UInt64, domains base: UInt64) {
         guard Crucible.hasPorts else { return }
-        var any = false, i: UInt64 = 0
-        while i < Arena.capacity(base) {
+        var any = false, next = Arena.next(base, 0)
+        while let i = next {
             if Arena.pinPresent(base, i) {
                 let f = frame(Arena.data(base, i))
                 if f != 0, write(f, { remove(f, where: { $0 == lease }) }) { any = true }
                 Arena.unpin(base, i)
             }
-            i += 1
+            next = Arena.next(base, i + 1)
         }
         if any { Crucible.portsChanged() }
     }

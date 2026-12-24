@@ -712,10 +712,10 @@ extension Hardware {
             let kinds: InlineArray<3, Kind> = [.line, .stream, .trap]
             for n in kinds.indices {
                 let base = arena(kinds[n])
-                var i: UInt64 = 0
-                while i < Arena.capacity(base) {
+                var next = Arena.next(base, 0)
+                while let i = next {
                     if let g = Arena.liveGeneration(base, i), Arena.tag(base, i) == lease + 1 { Arena.destroy(base, i, generation: g) }      // by the generation seen: a handle's DESTROY may end it meanwhile
-                    i += 1
+                    next = Arena.next(base, i + 1)
                 }
             }
             Domain.severDevice(lease: lease + 1, domains: arena(.domain))

@@ -12,7 +12,7 @@
 // list through their records (Thread words 144..147), sorted by deadline, equal deadlines in the order they came. So the queue has no
 // capacity and a wait never fails for want of room. Taking an entry off is O(1), and the earliest is the first. Entering one walks back
 // from the last entry to its place: one step when its deadline is the latest (the usual case: waits made now with similar timeouts),
-// and at worst one step per waiting thread, which the thread arena caps (Kernel.arenaFrames frames, 511 threads), so the work under the
+// and at worst one step per waiting thread, which the thread arena caps (ArenaSizes: 2043 threads), so the work under the
 // lock has a hard cap (docs/kernel/rules.md).
 
 enum WaitKind: UInt64 { case none = 0, address = 1, signal = 2, call = 3, receive = 4, waitSet = 5, throttle = 6 }

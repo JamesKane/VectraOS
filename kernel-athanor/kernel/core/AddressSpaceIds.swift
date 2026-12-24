@@ -18,13 +18,13 @@
 // The record is `words` words, zero to start with: the lock (a leaf), then a bit for each id that is out. Tests: kernel/tests/AddressSpaceIdsTests.swift.
 
 struct AddressSpaceIds {
-    /// Twice what the domain arena holds (511, `Kernel.arenaFrames`), for the address spaces being made or ended beside it.
-    static let capacity: UInt64 = 1024
-    private static let maps = 16
+    /// Twice what the largest domain arena holds (1021, ArenaSizes), for the address spaces being made or ended beside it.
+    static let capacity: UInt64 = 2048
+    private static let maps = 32
     static let words = 1 + maps
-    var storage = InlineArray<17, UInt64>(repeating: 0)
+    var storage = InlineArray<33, UInt64>(repeating: 0)
 
-    /// An id from 1 up (0 is the boot tables'), below `limit`, the ids the machine has; `nil` when all are out. At most 16 words are read.
+    /// An id from 1 up (0 is the boot tables'), below `limit`, the ids the machine has; `nil` when all are out. At most 32 words are read.
     static func take(_ at: UnsafeMutableRawPointer, limit: UInt64) -> UInt64? {
         unsafe CoreWorld.lock(at)
         defer { unsafe CoreWorld.unlock(at) }

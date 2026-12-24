@@ -20,7 +20,7 @@ A Domain is an address space and a table of handles.
 `domain_create` makes one; its flags are authorities: bit 0 LOG, bit 1 MINT_EXEC, bit 2 HARDWARE.
 Authorities the caller does not hold are dropped.
 The handle has GRANT, DESTROY, INSPECT, MANAGE and KILL.
-At most 511 domains exist at once, or 255 on an arm64 CPU whose address-space ids are 8 bits wide; one more is refused with `ATH_NO_MEMORY`.
+At most 1021 domains exist at once (fewer on a machine with less than 1 GB of memory; ath-cap(2)), or 255 on an arm64 CPU whose address-space ids are 8 bits wide; one more is refused with `ATH_NO_MEMORY`.
 `domain_kill` ends a domain with an exit code; it needs KILL.
 
 `fault_bind` names an Endpoint or a Badge with CALL to which the domain's unfillable faults become calls (kind 1 a missing page, 2 a permission fault, 3 a bus error, 7 no memory free for the page); 0 unbinds.

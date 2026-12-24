@@ -55,7 +55,9 @@ enum Debug {
         let base = arena(.thread)
         let stage = Thread.messageAddress(caller)
         var n: UInt64 = 0, i = cursor
-        while i < Arena.capacity(base), n < Swift.min(max, maxWords) {
+        while n < Swift.min(max, maxWords) {
+            i = Arena.next(base, i) ?? Swift.max(cursor, Arena.capacity(base))                            // past the last: the cursor says so
+            guard i < Arena.capacity(base) else { break }
             if !Arena.isFree(base, i) {
                 let t = Arena.data(base, i)
                 if Thread.domain(t) == rec, Thread.state(t) != .exited { Crucible.writeWord(stage + n * 8, Thread.selfIndex(t) | Thread.selfGeneration(t) << 24); n += 1 }

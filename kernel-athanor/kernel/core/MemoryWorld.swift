@@ -56,7 +56,7 @@ enum CoreWorld: World {
 
     static var kindWord: Int { 48 }
     static func scrub(_ slot: UnsafeMutableRawPointer) {
-        let kind = unsafe NativeWorld.load(slot + kindWord, .relaxed) & 0xffff_ffff                    // above it: Arena's hold
+        let word = unsafe NativeWorld.load(slot + kindWord, .relaxed), kind = word & 0xff              // above it: Arena's hold, and where the slot's bit is
         let data = unsafe NativeWorld.load(slot + SlotWord.data, .relaxed)
         if kind == UInt64(Kind.memory.rawValue) { MemoryObject.release(MemoryObject.header(data)) }
         if kind == UInt64(Kind.thread.rawValue) { Thread.release(data) }
@@ -68,5 +68,6 @@ enum CoreWorld: World {
         if kind == UInt64(Kind.waitSet.rawValue) { WaitSets.close(data) }
         if kind == UInt64(Kind.domain.rawValue) { Domain.release(data) }
         if kind == UInt64(Kind.schedContext.rawValue) { SchedContext.release(data) }
+        Arena.left(word)
     }
 }

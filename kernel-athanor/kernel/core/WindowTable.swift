@@ -6,7 +6,8 @@
 // The table (four frames, an entry a slot of the window arena, four words): the pages (as the arena's data word; 0: free), flags (the type, divided,
 // mapped, claimed, the core severing its lease + 1, the lease's index + 1), the parent (index + 1 | generation << 16; 0: a lease made it) and the
 // window's own generation. The lock is in the words past the last entry. An entry outlives its window until the mappings are gone from every domain,
-// so a window of another type cannot be made over a page that some core can still reach by the old one. Every scan is of the 511 entries.
+// so a window of another type cannot be made over a page that some core can still reach by the old one. Every scan is of the 511 entries, under the lock: so the window arena has
+// no more, on any machine (ArenaSizes.swift).
 
 enum WindowTable {
     static let slots: UInt64 = 511, frames: UInt64 = 4
@@ -98,12 +99,12 @@ enum WindowTable {
     /// mappings of them all, and `severed` lets them go. (A core severs one lease at a time: nothing interrupts a call.)
     static func severing(_ base: UInt64, lease: UInt64) {
         let core = UInt64(Crucible.currentCore) + 1
-        var i: UInt64 = 0
-        while i < Arena.capacity(base) {
+        var next = Arena.next(base, 0)
+        while let i = next {
             if let g = Arena.liveGeneration(base, i), Arena.tag(base, i) == lease + 1, case .pinned = Arena.pin(base, i, generation: g) {
                 if Arena.destroy(base, i, generation: g) { lock(); put(i, 1, get(i, 1) & ~0xff_0000 | claimed | core << 16); unlock() } else { Arena.unpin(base, i) }
             }
-            i += 1
+            next = Arena.next(base, i + 1)
         }
     }
     static func severed(_ base: UInt64) {

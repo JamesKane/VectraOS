@@ -34,6 +34,25 @@ Given a Domain handle that has MANAGE as the third argument, the copy goes into 
 A domain's table holds 1022 handles.
 It takes memory a frame at a time as it fills, so when no frame is free a call that makes a handle can fail before the table holds 1022, as it fails on a full table (`ATH_NO_MEMORY` for `cap_copy`).
 
+The whole machine holds a number of objects of each kind that is fixed at boot by its memory; one more is refused with `ATH_NO_MEMORY`.
+These are the numbers for 1, 4 and 32 GB; a machine with less than 128 MB holds 510 of each kind.
+
+| Kind | 1 GB | 4 GB | 32 GB |
+|---|---|---|---|
+| Memory, Signal, Doorbell, Endpoint | 4087 | 16351 | 65407 |
+| Wait_Set | 4087 | 16351 | 16351 |
+| Thread, Sched_Context | 2043 | 2043 | 2043 |
+| Domain | 1021 | 1021 | 1021 |
+| Lease, Window, Line, Stream, Trap | 510 | 510 | 510 |
+
+A machine whose memory is in pieces too short for a kind's table holds fewer; the kernel's line `athanor: room for` at boot says how many it has.
+When a kind or a domain's table is full the kernel says so on the console once, and again only after an eighth of it has been free:
+
+```
+athanor: full: all 510 leases are in use (domain 9 asked for one more)
+athanor: full: domain 4 holds all its 1022 handles (domain 9 asked for one more)
+```
+
 `cap_info` returns the handle's kind and rights; for a Memory also its size in pages (flags above), and for a Domain which it is: its number plus one, the task of a trace thread id (trace(8)).
 For a Memory it also returns the size in pages (bits 0 to 59 of the third result) and flags (bits 60 to 63: 1 resizable, 2 paged, 4 contiguous, 8 uncached).
 

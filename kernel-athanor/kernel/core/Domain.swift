@@ -116,14 +116,14 @@ enum Domain {
 
     private static func endThreads(_ rec: UInt64) {
         let base = Kernel.arena(.thread)
-        var i: UInt64 = 0
-        while i < Arena.capacity(base) {                                     // each thread pinned while it is looked at: another core may end it meanwhile
+        var next = Arena.next(base, 0)
+        while let i = next {                                     // each thread pinned while it is looked at: another core may end it meanwhile
             if Arena.pinPresent(base, i) {
                 let t = Arena.data(base, i)
                 if Thread.domain(t) == rec { Threads.kill(t) }
                 Arena.unpin(base, i)
             }
-            i += 1
+            next = Arena.next(base, i + 1)
         }
     }
 
@@ -219,8 +219,8 @@ enum Domain {
         let kinds: InlineArray<13, Kind> = [.domain, .thread, .waitSet, .line, .stream, .trap, .window, .lease, .doorbell, .signal, .endpoint, .schedContext, .memory]
         for n in kinds.indices {
             let k = kinds[n], base = Kernel.arena(k)
-            var i: UInt64 = 0
-            while i < Arena.capacity(base) { destroyIfOwned(k, base, i, by: me, &line); i += 1 }
+            var next = Arena.next(base, 0)
+            while let i = next { destroyIfOwned(k, base, i, by: me, &line); next = Arena.next(base, i + 1) }
             Watchdog.step()
         }
     }
@@ -597,8 +597,8 @@ enum Domain {
     /// of it still runs (`Arena.pinPresent`).
     static func sever(header: UInt32, from: UInt64) {
         let base = Kernel.arena(.domain)
-        var i: UInt64 = 0
-        while i < Arena.capacity(base) {
+        var next = Arena.next(base, 0)
+        while let i = next {
             if Arena.pinPresent(base, i) {                                             // pinned: another core may end the domain and free its record meanwhile
                 let rec = Arena.data(base, i)
                 var at = firstMappable                                                 // nothing below it has a page past the end, nor can again: a touch asks the size
@@ -614,7 +614,7 @@ enum Domain {
                 }
                 Arena.unpin(base, i)
             }
-            i += 1
+            next = Arena.next(base, i + 1)
         }
     }
 
@@ -623,8 +623,8 @@ enum Domain {
     /// an ordinary page fault. The walk is over the mappings that exist, each domain's under its lock. A window is severed while its ender holds
     /// a pin on it, so its slot, and the index its mappings name, is not reused meanwhile.
     static func severDevice(lease: UInt64 = 0, window: UInt64 = 0, domains base: UInt64) {
-        var i: UInt64 = 0
-        while i < Arena.capacity(base) {
+        var next = Arena.next(base, 0)
+        while let i = next {
             if Arena.pinPresent(base, i) {                                             // pinned, as in `sever`
                 let rec = Arena.data(base, i)
                 var at = firstMappable                                                 // the bottom of a mapping goes with its pages, as in an unmap
@@ -641,7 +641,7 @@ enum Domain {
                 }
                 Arena.unpin(base, i)
             }
-            i += 1
+            next = Arena.next(base, i + 1)
         }
     }
 

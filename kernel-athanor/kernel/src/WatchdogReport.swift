@@ -8,12 +8,59 @@ func watchdogStart() {
             putsRaw("athanor: out of memory: no frame of "); putDecRaw(FrameTable.total); putsRaw(" is free for domain "); putDecRaw(Domain.selfIndex(domain)); putsRaw("\n")
         }
     }
+    unsafe Full.begins = { kind, domain, table in sayFull(kind, domain: domain, table: table) }
 #if arch(arm64)
     if watchdogArmed() { Watchdog.refreshing { kickWatchdog() } }                              // a machine with no SBSA watchdog wakes for nothing
 #endif
     Watchdog.watchLockups { core, thread, ending, late in lockupReport(core: core, thread: thread, ending: ending, late: late) }
     guard let seconds = commandLineNumber("athanor.watchdog=") else { return }
     Watchdog.arm(after: seconds) { watchdogReport() }
+}
+
+/// An arena or a handle table is full (core/ArenaSizes.swift).
+private func sayFull(_ kind: UInt32, domain: UInt64, table: UInt64) {
+    console {
+        putsRaw("athanor: full: ")
+        let k = Kind(rawValue: kind) ?? .none
+        if k == .none { putsRaw("domain "); putDecRaw(table); putsRaw(" holds all its "); putDecRaw(CapTable.limit); putsRaw(" handles") }
+        else { putsRaw("all "); putDecRaw(Arena.capacity(Kernel.arena(k))); putsRaw(" "); putsRaw(plural(k)); putsRaw(" are in use") }
+        putsRaw(" ("); if domain == 0 { putsRaw("the kernel") } else { putsRaw("domain "); putDecRaw(domain) }; putsRaw(" asked for one more)\n")
+    }
+}
+
+/// The objects of a kind, in a line of the console.
+private func plural(_ k: Kind) -> StaticString {
+    switch k {
+    case .domain: return "domains"
+    case .thread: return "threads"
+    case .schedContext: return "scheduling contexts"
+    case .memory: return "Memories"
+    case .endpoint: return "endpoints"
+    case .signal: return "signals"
+    case .waitSet: return "wait sets"
+    case .doorbell: return "doorbells"
+    case .window: return "windows"
+    case .line: return "lines"
+    case .stream: return "streams"
+    case .trap: return "traps"
+    case .lease: return "leases"
+    default: return "objects"
+    }
+}
+
+/// How many objects of each kind the machine can hold, once the arenas are made.
+func reportArenas() {
+    console {
+        var frames: UInt64 = 0
+        putsRaw("athanor: room for ")
+        let kinds: InlineArray<13, Kind> = [.memory, .signal, .doorbell, .endpoint, .waitSet, .thread, .schedContext, .domain, .lease, .window, .line, .stream, .trap]
+        for n in kinds.indices {
+            let a = Kernel.arena(kinds[n])
+            if n != 0 { putsRaw(", ") }
+            putDecRaw(Arena.capacity(a)); putsRaw(" "); putsRaw(plural(kinds[n])); frames += Arena.frames(a)
+        }
+        putsRaw(" ("); putDecRaw(frames * 4); putsRaw(" KiB)\n")
+    }
 }
 
 /// Whether `word` is on the command line (it may go on: `athanor.panic=masked` is found in `athanor.panic=masked2`).

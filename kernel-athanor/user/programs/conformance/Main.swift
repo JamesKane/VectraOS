@@ -172,6 +172,47 @@ func outOfMemory() {
     for h in made { _ = sys(Call.capClose, h) }
 }
 
+/// More objects of a kind at once than a small machine's 510: Memories, Signals, Doorbells and Endpoints, 600 of each, each kind's handles in a domain
+/// of its own (a domain has 1022), which never runs. Those ended, every frame is back; and as many are made once more.
+func manyObjects() {
+    /// The frames free: the kernel counts them again when a domain is made.
+    func free() -> UInt64 {
+        let d = sys(Call.domainCreate, 0), n = load64(supportPage + 9 * 8)
+        _ = sys(Call.domainKill, d.r1, 0); _ = sys(Call.capClose, d.r1)
+        return n
+    }
+    let each: UInt64 = 600, bell = sys(Call.signalCreate).r1, before = free()
+    var round = 0
+    while round < 2 {
+        var holders: [UInt64] = [], made: UInt64 = 0, kind = 0
+        while kind < 4 {
+            let holder = sys(Call.domainCreate, 0)
+            guard holder.status == S.ok else { break }
+            holders.append(holder.r1)
+            var n: UInt64 = 0
+            while n < each {
+                let o = kind == 0 ? sys(Call.memCreate, 1, 0) : kind == 1 ? sys(Call.signalCreate) : kind == 2 ? sys(Call.doorbell, DoorbellOp.create, bell, 1, 2) : sys(Call.endpointCreate)
+                guard o.status == S.ok else { break }
+                let kept = sys(Call.capCopy, o.r1, sys(Call.capInfo, o.r1).r2, holder.r1)
+                _ = sys(Call.capClose, o.r1)
+                guard kept.status == S.ok else { break }
+                n += 1
+            }
+            made += n
+            kind += 1
+        }
+        expect(made, 4 * each, "600 Memories, Signals, Doorbells and Endpoints at once")
+        let during = free()
+        check(during + 4 * each <= before, "each of them has a frame", got: before - during)
+        for d in holders { _ = sys(Call.domainKill, d, 0); _ = sys(Call.capClose, d) }
+        var after = free(), looks = 1
+        while after < before, looks < 5 { after = free(); looks += 1 }                                  // another program may be starting or ending beside this one
+        check(after >= before, "their frames are back", got: before &- after)
+        round += 1
+    }
+    _ = sys(Call.capClose, bell)
+}
+
 func ipc() throws(Status) {
     let ep = try Endpoint.create()
     var m = Message()
@@ -436,7 +477,7 @@ func everyCore() {
 }
 
 func run() throws(Status) -> UInt64 {
-    try precedence(); loadWords(); everyCore(); try memory(); try supportPageStays(); outOfMemory(); try ipc(); try life(); budgets(); scheduling(); try traps(); manyTimedWaits()
+    try precedence(); loadWords(); everyCore(); try memory(); try supportPageStays(); outOfMemory(); manyObjects(); try ipc(); try life(); budgets(); scheduling(); try traps(); manyTimedWaits()
     Log.write("athanor: conformance: " + String(passed) + " of " + String(total) + (passed == total ? " checks passed\n" : " checks FAILED\n"))
     return passed == total ? 0 : 1
 }

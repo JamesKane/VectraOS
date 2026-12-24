@@ -52,6 +52,7 @@ func runUserboot() {
     let cores = userbootCores()                                                                  // the cores the threads run on
     guard Scheduler.boot(cores: Int(cores)) else { fail("scheduler"); return }
     guard Kernel.boot() else { fail("arenas"); return }
+    reportArenas()
     guard let dom = Domain.create(), let dobj = Arena.allocate(Kernel.arena(.domain), data: dom) else { fail("domain"); return }
     CapTable.setCounting(Domain.capTable(dom), true)                                              // its handles end their objects at the last one
     Domain.setIdentity(dom, index: dobj.index, parent: 0)

@@ -62,6 +62,26 @@ extension Core {
             #expect(Crucible.readWord(w.fb + 8) == 0 && Thread.state(w.a) == .blocked)
         }
 
+        /// More threads wait at once than one frame of records would hold, at four addresses: none is refused, a wake takes those of its address only, the
+        /// oldest first, as many as it asks for; one whose wait is cancelled is not woken.
+        @Test func anyNumberOfThreadsWaits() throws {
+            let w = Self.world()
+            var waiters: [UInt64] = []
+            Crucible.hostCore = 0
+            for k in 0..<300 as Range<UInt64> {
+                let t = k == 0 ? w.a : KernelTests.makeOn0(w.dom, arg: 10 + k)
+                if k != 0 { #expect(Kernel.begin(core: 0, frame: w.fa) == .resume && Scheduler.current(0) == t) }
+                waiters.append(t)
+                KernelTests.call(w.fa, .addrWait, w.word + k % 4 * 4, 0, 0, 0)
+                #expect(Kernel.enter(core: 0, cause: .call, frame: w.fa) == .idle && Thread.state(t) == .blocked)
+            }
+            #expect(Wait.waiting == 300 && Wait.cancel(waiters[5]) && !Wait.cancel(waiters[5]) && Wait.waiting == 299)
+            #expect(Wait.wake(domain: w.dom, address: w.word + 4, count: 2) == 2)
+            #expect((0..<300).filter { Thread.state(waiters[$0]) == .ready } == [1, 9])
+            #expect(Wait.wake(domain: w.dom, address: w.word + 4, count: ~0) == 72 && Wait.wake(domain: w.dom, address: w.word + 4, count: 1) == 0)
+            #expect((0..<300).filter { Thread.state(waiters[$0]) == .ready } == (0..<300).filter { $0 % 4 == 1 && $0 != 5 } && Wait.waiting == 225)
+        }
+
         @Test func badArgumentsAreRefused() throws {
             let w = Self.world()
             Crucible.hostCore = 0
