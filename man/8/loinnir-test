@@ -85,7 +85,7 @@ With `once` no other device is made after one is lost: the cases after it do not
 Its first line names the GPU and the core's backend: `loinnir-test: on <name> (the core's <backend> backend)`.
 Its last line is `loinnir-test: passed (<n> checks)` and it exits 0 if nothing failed; otherwise it is `loinnir-test: FAILED, <n> checks`, and the exit code is 1.
 
-The `venus` image starts it once the GPU is offered, and `kernel-athanor/tools/check-venus.sh` boots that image on a Linux host whose QEMU has a GL virtio GPU: its first line names the GPU and driver the test ran on, and it exits 0 only if the test passed; board-test(8) starts it.
+The `venus` image starts it once the GPU is offered, and `kernel/tools/check-venus.sh` boots that image on a Linux host whose QEMU has a GL virtio GPU: its first line names the GPU and driver the test ran on, and it exits 0 only if the test passed; board-test(8) starts it.
 The `gpuloinnir` image starts it with `aloud` and `once` on a board's Mali GPU, has the firmware halted once it has ended (mali(3)), and then reboots.
 
 # SEE ALSO

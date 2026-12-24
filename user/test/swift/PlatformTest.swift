@@ -4,7 +4,7 @@ import Node
 import Sys
 
 /// What devmgr hands an ACPI device's driver, and what becomes of its
-/// memory when the driver crashes (kernel-athanor/platform.cmake): over
+/// memory when the driver crashes (kernel/platform.cmake): over
 /// drivers/test/mmio-rng, on QEMU's virtio-mmio entropy device.
 @main
 struct PlatformTest {
@@ -36,7 +36,7 @@ struct PlatformTest {
     static func until(_ condition: () -> Bool) { while !condition() { sleep(until: Clock.monotonic() + 20_000_000) } }
 
     /// A driver that never stops its device, and then each of `commands` for the machine: what is refused, however often it is asked for, and what
-    /// goes on are the launcher's lines, which the host waits for, and this one's end, which ends the launch, changes neither (kernel-athanor/tools/check-passedover.sh).
+    /// goes on are the launcher's lines, which the host waits for, and this one's end, which ends the launch, changes neither (kernel/tools/check-passedover.sh).
     static func passedOver(_ commands: [String]) {
         guard var ctl = try? Namespace.process?.open("/devmgr/drivers/" + service + "/ctl") else { return check(false, "its ctl opens") }
         check((try? ctl.writeText("hang")) != nil, "it is told to hang")

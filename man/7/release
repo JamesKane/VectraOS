@@ -1,6 +1,6 @@
 page release 7
 summary the release kernel: the same system without the self-tests
-src kernel-athanor/kernel/src/Main.swift kernel-athanor/kernel/src-amd64/Main.swift kernel-athanor/tools/check-release.sh
+src kernel/kernel/src/Main.swift kernel/kernel/src-amd64/Main.swift kernel/tools/check-release.sh
 keys athanor.selftest release debug build self-test harness ATHANOR_RELEASE CROI_DEBUG
 
 # DESCRIPTION

@@ -82,7 +82,7 @@ confirm.
   Swift Testing, named checks.
 - **Wiring:**
   - `Package.swift` target and test target;
-  - the program in `kernel-athanor/devices.cmake` (`croi_user_program`), its
+  - the program in `kernel/devices.cmake` (`croi_user_program`), its
     `driver.manifest` in `_records` there;
   - the `docs/risk.tsv` row for the new test target;
   - `docs/hardware/support.tsv` for a new component;

@@ -1,7 +1,7 @@
 page ath-domain 2
 summary Athanor domains: create, kill, fault binding, info
 names ath-domain domain_create domain_kill fault_bind domain_info
-src kernel-athanor/kernel/include/athanor/abi.h
+src kernel/kernel/include/athanor/abi.h
 keys athanor domain process kill fault bind info authority
 lang c
 

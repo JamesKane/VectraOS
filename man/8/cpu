@@ -1,6 +1,6 @@
 page cpu 8
 summary the cpu server: rc for a terminal, over a serial link or the network
-src services/cpu/Main.swift services/cpu/lib/Link.swift services/cpu/lib/Server.swift services/cpu/protocol/Protocol.swift kernel-athanor/manifests/cpu
+src services/cpu/Main.swift services/cpu/lib/Link.swift services/cpu/lib/Server.swift services/cpu/protocol/Protocol.swift kernel/manifests/cpu
 names cpu
 keys cpu remote session shell terminal mnt term link console virtio listen noise bring-up 17019
 

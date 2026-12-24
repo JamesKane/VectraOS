@@ -55,7 +55,7 @@ let ipc: [Target] = [
   ], path: "system/ipc/idl"),
   .executableTarget(name: "idlc", dependencies: ["IDL"], path: "tools/idlc"),
   // Hosted, its transport is channels (system/ipc/host: Croi's, over system/sys/host); the native one, sessions on endpoints, is
-  // built by kernel-athanor/tools/build-user.sh.
+  // built by kernel/tools/build-user.sh.
   .target(name: "IPC", dependencies: ["IPCWire", "Sys", "Trace", "IPCMacros"], path: "system/ipc",
           exclude: ["README.md", "c", "idl", "macros", "model", "tests", "wire"],
           sources: ["host", "runtime/Codec.swift", "runtime/Errors.swift", "runtime/Generated.swift", "runtime/Macros.swift"],
@@ -194,7 +194,7 @@ let ipc: [Target] = [
   .testTarget(name: "PCITests", dependencies: ["PCI", "TDACPI"], path: "drivers/bus/pci/tests"),
   // devmgr and the driver host (V2 item 7c, D74): its registers through CroiMMIO, and its device, DMA and
   // interrupts over Croi's objects (drivers/host/croi), as the hosted Sys has them; Device.swift and DMA.swift are
-  // the same API over Athanor's, which kernel-athanor/tools/build-user.sh builds.
+  // the same API over Athanor's, which kernel/tools/build-user.sh builds.
   .target(name: "DriverHost", dependencies: ["CroiMMIO", "Sys"], path: "drivers/host",
           exclude: ["tests", "Device.swift", "DMA.swift", "Notice.swift"],
           swiftSettings: tier0),
@@ -323,12 +323,12 @@ let ipc: [Target] = [
   .testTarget(name: "VideoTests", dependencies: ["HostSystem", "VideoClass", "VideoStreams", "Node", "IPC", "Sys"], path: "drivers/video/tests"),
   // The page-table formats the loader and kernel build with (their CMake builds it too) and the GPU's.
   .target(name: "PageTables", path: "lib/pagetables/PageTables"),
-  // Athanor's core and the host Crucible (K.5: the core runs unmodified on a host). The image build (kernel-athanor/tools/build-kernel.sh)
+  // Athanor's core and the host Crucible (K.5: the core runs unmodified on a host). The image build (kernel/tools/build-kernel.sh)
   // compiles the same core files with the arm64 Crucible; a core file that reaches for C or an architecture fails here.
-  .target(name: "AthanorCore", path: "kernel-athanor", sources: ["kernel/core", "kernel/crucible/host", "lib/memory/src", "lib/object/src", "lib/ring/src/Memory.swift"], swiftSettings: tier0),
-  .testTarget(name: "AthanorCoreTests", dependencies: ["AthanorCore"], path: "kernel-athanor/kernel/tests", exclude: ["Model"]),
+  .target(name: "AthanorCore", path: "kernel", sources: ["kernel/core", "kernel/crucible/host", "lib/memory/src", "lib/object/src", "lib/ring/src/Memory.swift"], swiftSettings: tier0),
+  .testTarget(name: "AthanorCoreTests", dependencies: ["AthanorCore"], path: "kernel/kernel/tests", exclude: ["Model"]),
   // The core's algorithms whose cores race, run by the model checker: the files the kernel compiles, over a world of the checker's.
-  .testTarget(name: "AthanorModelTests", dependencies: ["AthanorCore", "ModelCheck"], path: "kernel-athanor/kernel/tests/Model", swiftSettings: unchecked),
+  .testTarget(name: "AthanorModelTests", dependencies: ["AthanorCore", "ModelCheck"], path: "kernel/kernel/tests/Model", swiftSettings: unchecked),
   // The bus manager's MCFG reader and PCI walk, and how it stops a function (drivers/devmgr/pci/Ecam.swift and FunctionStop.swift, pure code), compiled into
   // its tests.
   .testTarget(name: "AthanorPCITests", path: "drivers/devmgr/pci", sources: ["Ecam.swift", "FunctionStop.swift", "tests"]),
@@ -785,7 +785,7 @@ let package = Package(
     // Sys hosted (system/sys/host): Croi's API (V1's object model) over a
     // hosted kernel, for vx and the host tests; the native Sys (system/sys:
     // api, abi, backend/native) speaks Athanor's ABI and is built by
-    // kernel-athanor/tools/build-user.sh. SysABI is the ABI's values as
+    // kernel/tools/build-user.sh. SysABI is the ABI's values as
     // Sys's types (from CroiAbi, D45); SysHost the hosted kernel (one Linux
     // process, a handle table per hosted process). SysHost has no dynamic exclusivity checks: a thread's end is
     // accounted in a pthread key destructor, which may run after the Swift

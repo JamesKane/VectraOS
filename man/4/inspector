@@ -1,7 +1,7 @@
 page inspector 4
 summary every process or service, its state, CPU and memory, kept current
 names inspector Inspector InspectorApp ProcLine InspectorTable ProcessGroup AboutEntry
-src shell/inspector/Main.swift shell/inspector/app/Inspector.swift shell/inspector/app/Groups.swift shell/inspector/inspector.manifest kernel-athanor/manifests-test/inspector
+src shell/inspector/Main.swift shell/inspector/app/Inspector.swift shell/inspector/app/Groups.swift shell/inspector/inspector.manifest kernel/manifests-test/inspector
 keys inspector processes cpu memory proc ps monitor idle group groups describe description
 
 # SYNOPSIS

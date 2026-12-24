@@ -29,7 +29,7 @@ anything that a decision covers.
   is in git and `docs/`.
 - **New tests are Embedded Swift** (D20): a suite file in `user/test/swift/`
   with named checks (`Check.swift`), in a program that an image starts, and
-  a ctest that reads its lines (`kernel-athanor/tools/check-*.sh`). What
+  a ctest that reads its lines (`kernel/tools/check-*.sh`). What
   needs no machine is a host test.
 
 ## Toolchain

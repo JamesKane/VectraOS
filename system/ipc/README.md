@@ -34,7 +34,7 @@ with how one is made and served.
   `PClient(session:)` or `PClient(connect: capability)` calls on it,
   `IPCService.serve` gives each request to a server with the reply token to
   answer it with, and `IPCDispatcher` watches endpoints, signals and timers
-  from one thread. `kernel-athanor/tools/build-user.sh` builds it into
+  from one thread. `kernel/tools/build-user.sh` builds it into
   every program that uses IPC.
 - **`host/`, for `vx` and the host tests: channels**, over the hosted
   kernel, which has Croi's API (`system/sys/host`). It is frozen: it goes when

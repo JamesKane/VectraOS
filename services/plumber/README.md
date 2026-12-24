@@ -23,7 +23,7 @@ then ndata, then that many bytes of data.
 `lib/` (`Plumber`: `Rules` and `Regex` from todhchai's router, ported to
 bytes for tier 0; `Message`, the format; `Plumber`, the ports and
 starts; `Defaults`, the rules it starts with) is tested hosted
-(`PlumberTests`); `Main.swift` serves it. plumb-test (`kernel-athanor/user/programs/plumbprobe`) sends a URL to
+(`PlumberTests`); `Main.swift` serves it. plumb-test (`kernel/user/programs/plumbprobe`) sends a URL to
 `web`'s reader, and appends a rule whose client reads the held message.
 
 Not yet: plumber(4)'s rules file under a user's lib and `include`, and

@@ -383,7 +383,7 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64, _ 
     let whole = sys(Call.vmMap, domain, bootfs, 0, ((end + 4095) >> 12) << 12, 0, Prot.read)
     if whole.status != 0 { die(52, domain) }
     bootBase = whole.r1; bootSize = end
-    // An image for a person holds no probes (kernel-athanor/run.cmake): the system alone.
+    // An image for a person holds no probes (kernel/run.cmake): the system alone.
     if bootfsFind("athanor/hello") == nil {
         system(domain, bootfs, systemLog, sched: sched.r1, faults: ep.r1, commandLine: commandLine)
         die(Step.ok, domain)

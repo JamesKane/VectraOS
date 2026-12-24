@@ -4,7 +4,7 @@ import CroiRuntime
 import Node
 import Sys
 
-/// devmgr's end while its disks are written (kernel-athanor/tools/check-ends.sh,
+/// devmgr's end while its disks are written (kernel/tools/check-ends.sh,
 /// which names the step on the command line as `sdtest.end=`): `fault` and
 /// `exit` have the build of devmgr this image has do that, `kill` asks for
 /// its end in every way there is, is refused, and has the machine rebooted;

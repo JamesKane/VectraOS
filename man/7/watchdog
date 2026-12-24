@@ -1,6 +1,6 @@
 page watchdog 7
 summary what the kernel says when asked why the system has not ended, when a CPU stops, and the board's watchdog
-src kernel-athanor/kernel/core/Watchdog.swift kernel-athanor/kernel/src/WatchdogReport.swift
+src kernel/kernel/core/Watchdog.swift kernel/kernel/src/WatchdogReport.swift
 keys athanor.watchdog.every watchdog stuck report hang blocked thread athanor.watchdog command line lockup stall cpu sbsa refresh reset
 
 # SYNOPSIS

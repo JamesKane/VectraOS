@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// The images CMake builds (kernel-athanor/variant.cmake, run.cmake): each is
+// The images CMake builds (kernel/variant.cmake, run.cmake): each is
 // an ESP, build/<arch>/esp-athanor-NAME, that the target athanor-NAME-esp
 // makes, with the kernel and bootfs in its croi/.
 

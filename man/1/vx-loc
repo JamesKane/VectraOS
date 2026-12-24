@@ -22,7 +22,7 @@ It runs from the repository's root.
 
 With `--check` it also fails, exit status 1, if:
 
-- the system calls, the `ATH_CALL_` names in `kernel-athanor/kernel/include/athanor/abi.h` but the limit and the retired ones, exceed the ceiling, 38;
+- the system calls, the `ATH_CALL_` names in `kernel/kernel/include/athanor/abi.h` but the limit and the retired ones, exceed the ceiling, 38;
 - a library with a ceiling has more Swift lines than it: `system/guide/lib/`, the manual's parser and renderer, has 1500, and `system/tls/lib/`, the TLS 1.3 client, 2000;
 - device code (under `user/`, `lib/`, `system/`, `services/`, `drivers/` or `shell/`) makes a call by number, as `syscall(3, ...)` or `Sys.call(` followed by a digit, instead of by the ABI's name, or mentions `td_syscall`;
 - a driver has more lines with `unsafe` than `docs/unsafe.tsv` records for it, or fewer, in which case the record is to be lowered; a driver with no row has none, so a new driver starts at zero;
@@ -34,7 +34,7 @@ Each failure is reported with its place.
 
 : `IMPORTS.tsv`
   The imported files, one a row.
-: `kernel-athanor/kernel/include/athanor/abi.h`
+: `kernel/kernel/include/athanor/abi.h`
   The system calls' numbers.
 : `docs/unsafe.tsv`
   The recorded count of lines with `unsafe` for each driver, one `<unit><tab><lines>` row each; it only falls.

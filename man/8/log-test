@@ -1,6 +1,6 @@
 page log-test 8
 summary check the level the launcher gives a program from the kernel command line's croi.log=
-src system/launch/tests/native/LogTest.swift kernel-athanor/manifests/levels kernel-athanor/manifests/levels-warn
+src system/launch/tests/native/LogTest.swift kernel/manifests/levels kernel/manifests/levels-warn
 keys log level severity croi.log LOG test debuglog ring levels levels-warn
 
 # SYNOPSIS

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // bin/usb-test: USB sticks, a mouse and a keyboard through bin/xhci, in the
-// drivers' boot (kernel-athanor/tools/check-driver.sh), where QEMU's
+// drivers' boot (kernel/tools/check-driver.sh), where QEMU's
 // qemu-xhci holds a usb-storage drive made by `vx disk` with a taisce
 // partition. It waits for the stick's disk at /dev/sdU0 and checks that it
 // answers with its geometry and its GPT's partition, that the protective

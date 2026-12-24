@@ -1,7 +1,7 @@
 page ath-random 2
 summary Athanor's random bytes: a generator the kernel keys at boot
 names ath-random random
-src kernel-athanor/kernel/include/athanor/abi.h
+src kernel/kernel/include/athanor/abi.h
 keys athanor random entropy rdrand rdseed rndr efi rng chacha20 seed
 lang c
 

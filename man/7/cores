@@ -1,6 +1,6 @@
 page cores 7
 summary which CPUs run the system's threads, and how to limit them
-src kernel-athanor/kernel/src/Userboot.swift kernel-athanor/kernel/src/ThreadTest.swift kernel-athanor/kernel/src-amd64/MultiCore.swift
+src kernel/kernel/src/Userboot.swift kernel/kernel/src/ThreadTest.swift kernel/kernel/src-amd64/MultiCore.swift
 keys cores cpus smp multicore athanor.cores command line scheduler kick
 
 # SYNOPSIS

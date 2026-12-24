@@ -1,7 +1,7 @@
 page canary 3
 summary the tests' driver that fills the memory other drivers leave and sees whether a device spoils it
 names canary
-src drivers/test/canary/Main.swift kernel-athanor/manifests-test/canary-driver
+src drivers/test/canary/Main.swift kernel/manifests-test/canary-driver
 keys test driver dma stream pool memory pci restart
 
 # DESCRIPTION

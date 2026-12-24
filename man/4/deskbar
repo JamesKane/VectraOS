@@ -1,7 +1,7 @@
 page deskbar 4
 summary the desktop's panel: the system menu, the running apps, the gauges and the clock
 names deskbar deskbar-test Deskbar DeskbarApp Gauges Gauge AppEntry WindowItem RunningApp
-src shell/deskbar/Main.swift shell/deskbar/deskbar.manifest kernel-athanor/manifests-test/deskbar
+src shell/deskbar/Main.swift shell/deskbar/deskbar.manifest kernel/manifests-test/deskbar
 src shell/deskbar/app/Deskbar.swift shell/deskbar/app/Gauges.swift
 src shell/deskbar/tests/native/Main.swift
 keys deskbar panel menu launcher apps running windows gauge cpu gpu clock idle recent preferences workspace

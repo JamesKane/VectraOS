@@ -14,7 +14,7 @@
 //            `crash standing`: the same, its interrupt up and not taken;
 //            `hang`: from now on devmgr's notice to stop is never answered
 // Told to stop, it resets its device and says so.
-// The tests' alone (kernel-athanor/platform.cmake).
+// The tests' alone (kernel/platform.cmake).
 
 import DriverHost
 import IPC

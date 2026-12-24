@@ -2,7 +2,7 @@
 #
 #   cmake -DNM=<llvm-nm> -DIMAGE=<athanor.elf> -P CheckNoSelfTests.cmake
 #
-# A test is behind `#if !ATHANOR_RELEASE` in kernel-athanor/kernel/src and
+# A test is behind `#if !ATHANOR_RELEASE` in kernel/kernel/src and
 # src-amd64. A symbol of a function named ...SelfTest, or of one of the
 # harness's others below, is here only if something in the release still
 # reaches it. So is one of a test program's (arch/*/abi_test.S and the like:

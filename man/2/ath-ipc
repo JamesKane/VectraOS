@@ -1,7 +1,7 @@
 page ath-ipc 2
 summary Athanor calls between domains: endpoints, badges, call, receive, reply
 names ath-ipc ipc_call ipc_recv ipc_reply ipc_reply_recv endpoint_create badge_mint
-src kernel-athanor/kernel/include/athanor/abi.h
+src kernel/kernel/include/athanor/abi.h
 keys athanor ipc endpoint badge call receive reply short frame handle message
 lang c
 

@@ -654,7 +654,7 @@ the boot page tables (`boot/Loader/BootPageTables.swift` over `lib/pagetables`, 
 Things to know from it:
 - Firmware's `AllocatePages` doesn't zero; `BootServices.allocatePages` and `ElfImage.load` both do, before the relocation.
 - An image linked as ET_EXEC is refused by Croi's loader and a PIE by today's: the two change in one commit.
-- Today's warm boot copies segments to their link addresses (`kernel-athanor/kernel/core/WarmBoot.swift`) and needs the same relocation.
+- Today's warm boot copies segments to their link addresses (`kernel/kernel/core/WarmBoot.swift`) and needs the same relocation.
 - arm64 must have the relocated image cleaned to the point of coherency before the MMU goes off; the loader cleans what it knows to be the
   kernel's, so the range moves with the image.
 
@@ -691,13 +691,13 @@ The 20 headers of module CroiAbi are in `system/sys/host/abi/include`, beside th
 itself: `processargs.h` (linkmap(6)'s record), `shared.h` (the processor's feature bits), and through `croi/runtime.h` what `croi/syscall.h`
 includes. Croi's ABI tests are gone with the kernel's enums they compared: SysTests checks the hosted Sys's statuses against `object.h`, and TraceTests
 the trace ring's layout against `trace.h`, and LdTests hold linkmap(6)'s record to its version. The lists of every constant and field a program built earlier relied on (`facts-<arch>.txt`) are at
-19777736; Athanor's own is `kernel-athanor/tests/abi-golden.txt`.
+19777736; Athanor's own is `kernel/tests/abi-golden.txt`.
 
 ### The rest of `kernel/` and its libraries (the sixth commit)
 
 Nothing built them. Eleven libraries held the protocols of Croi's kernel, which its model checks explored: `lib/{cbs,channellife,chunked,clock,
 dmalife,handletable,mutexlife,portlife,supplylife,tasklife,tlblife}`, last at cad61867. Athanor's kernel has its own models of the like
-(`kernel-athanor/kernel/tests/Model`: leases, pins, a domain's end, the shootdown, sleeping, stopping), on the same checker (`lib/check`).
+(`kernel/kernel/tests/Model`: leases, pins, a domain's end, the shootdown, sleeping, stopping), on the same checker (`lib/check`).
 
 What an rv64 port of Athanor's kernel can start from:
 

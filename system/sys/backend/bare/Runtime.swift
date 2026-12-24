@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // What Sys stands on in a program linked without the floor (system/sys/floor):
-// userboot, the launcher and what kernel-athanor/tools/build-user.sh builds.
+// userboot, the launcher and what kernel/tools/build-user.sh builds.
 // A heap over vm_map and threads. `Startup.run` calls `floorInit` with the
 // handles the parent sent (the program's own Domain and a SchedContext);
 // the heap works before that from a static area. backend/floor gives Sys the
