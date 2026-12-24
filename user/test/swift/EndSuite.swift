@@ -47,7 +47,8 @@ enum EndSuite {
         check(false, "the machine runs on after devmgr's end")
     }
 
-    /// Every Signal there is, held here, so that no program can make a session, or a thread it waits for. (Not every Memory: a program whose heap
+    /// Every Signal there is, held here, so that no program can make a session, or a thread it waits for. The boot has little enough
+    /// memory that there are fewer of them than the handles this program may hold (check-ends.sh). (Not every Memory: a program whose heap
     /// has to grow ends without one.)
     static func full(_ ns: Namespace) {
         guard var ctl = try? ns.open("/svc/machine/ctl"), (try? ctl.stat(fields: 0)) != nil else { return check(false, "the machine's ctl") }

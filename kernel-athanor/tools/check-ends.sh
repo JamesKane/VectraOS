@@ -52,9 +52,12 @@ boot kill "$busy" "^athanor: launcher: devmgr: kill refused: it holds the hardwa
 never "devmgr (exited|ended)|^devmgr: [^ ]+: ended; " "kill: devmgr or a driver of its ended"; ours kill
 boot look "$orderly" "^athanor: launcher: rebooting$"
 
-# The machine has no kernel object left to make a session or a thread of: what the way down needs was made before.
-boot full "$busy" "^sdtest: the kernel has no signal left$" "^athanor: launcher: reboot: telling the services$" \
+# The machine has no kernel object left to make a session or a thread of: what the way down needs was made before. With 3200 MiB the
+# kernel has about 12,800 signals, fewer than the 15,456 handles one program holds: it is the kernel that has no more, and says so. (With 3 GiB or less
+# there is no RAM on arm64 where the kernel is linked, at 4 GiB.)
+ATHANOR_MEMORY=3200M boot full "$busy" "^athanor: full: all [0-9]+ signals are in use " "^sdtest: the kernel has no signal left$" "^athanor: launcher: reboot: telling the services$" \
   "$orderly" "^athanor: launcher: rebooting$"
+never "holds all its [0-9]+ handles" "full: a program's handles ran out before the kernel's signals"
 never "take its shutdown line|can't be told" "full: a service wasn't told"; ours full
 boot look "$orderly" "^athanor: launcher: rebooting$"
 echo "ok: devmgr's end resets the machine before its devices' memory is another's, and the disks are sound"
