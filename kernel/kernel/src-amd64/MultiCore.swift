@@ -22,6 +22,7 @@ func secondaryLoop(_ core: UInt64) {
 /// When a core other than the boot core idles after userboot's domain has ended it kicks the boot core, which is waiting for that to end the run.
 func athanorCoreLoop(_ core: UInt64, until end: UInt64 = Smp.done) {
     let frame = Smp.load(Smp.frames + core)
+    Scheduler.join(Int(core))
     while Smp.load(end) == 0 {
         if Kernel.begin(core: Int(core), frame: frame) == .resume {
             armSlice(Int(core))
@@ -86,7 +87,7 @@ func multiCoreTest(started: UInt64) {
     Crucible.writeWord(frame + arch_mc_hz_offset(), loaderWord(7))                    // the TSC's rate, for the program's deadline
     guard let dobj = Arena.allocate(Kernel.arena(.domain), data: dom),
           let dhandle = CapTable.install(Domain.capTable(dom), kind: .domain, index: dobj.index, objectGeneration: dobj.generation, rights: .manage),
-          let sched = SchedContext.create(kind: .fixed, priority: 5, quantum: 2, budget: 0, period: 0),
+          let sched = SchedContext.create(kind: .timeshare, priority: 5, quantum: 2, budget: 0, period: 0),
           let boot = Thread.create(domain: dom, sched: sched, entry: at, sp: 0, arg: dhandle.raw, core: 0), Kernel.register(boot) else { fail("boot thread"); return }
     var c: UInt64 = 0
     while c < started {                                      // a frame for each core's trap

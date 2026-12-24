@@ -181,6 +181,8 @@ extension Crucible {
 extension Crucible {
     static var coreCount: Int { Int(coresOnline) }
     static var currentCore: Int { Int(arch_core_index()) }
+    /// CPUID leaf 0x1a's core type 0x20: the small cores of a hybrid processor. 0 where there is no such leaf.
+    static var isSlowCore: Bool { arch_cpuid_eax1a() >> 24 == 0x20 }
     static let kickVector: UInt64 = 48, shootdownVector: UInt64 = 49
     /// A fixed interrupt to the core: it leaves `hlt`, and the handler (Trap.swift) returns at once; what woke it is in memory.
     static func kick(_ core: Int) { sendIpi(apic: Handoff.word(16 + UInt64(core)), low: 0x4000 | kickVector) }

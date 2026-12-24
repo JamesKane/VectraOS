@@ -336,7 +336,7 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64, _ 
     let ep = sys(Call.endpointCreate)
     if ep.status != 0 { die(1, domain) }
     if sys(Call.faultBind, domain, ep.r1).status != 0 { die(2, domain) }
-    let sched = sys(Call.schedCreate, 0, 5, 2, 0, 0)
+    let sched = sys(Call.schedCreate, 1, 5, 2, 0, 0)
     if sched.status != 0 { die(3, domain) }
     // Stage 1: a thread of this domain, on a stack made with mem_create and vm_map.
     let mem = sys(Call.memCreate, 1, 0)

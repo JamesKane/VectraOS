@@ -71,7 +71,8 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
   One kind of hardware: `mmio`, `irq`, `ioport`, `smc` or `system`, a range of the launcher's own root resource of that kind.
   On Athanor only `mmio` can be given, and to one service, devmgr(8): it is the root lease (ath-lease(2)), whole.
 : `priority`
-  `priority N`, 0 to 255: the service's threads run at priority N, on a scheduling context of its own that the launcher keeps across restarts (a 2 ms quantum, no budget); without it a service shares the launcher's context, at priority 5.
+  `priority N`, 0 to 255: the service's threads run at priority N, on a scheduling context of its own that the launcher keeps across restarts (a 2 ms quantum, no budget); without it a service shares the launcher's context, which is ordinary, at priority 5.
+  Its threads are real-time: on a machine with fast and slow CPUs they run on the fast ones alone (cores(7)).
   The service can bind its threads to it but can't change it (ath-thread(2)).
 : `stack`
   `stack PAGES`: the first thread's stack, 4 to 1024 pages, 4 by default.

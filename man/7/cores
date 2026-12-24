@@ -12,6 +12,12 @@ athanor.cores=N
 # DESCRIPTION
 
 Every CPU the firmware starts runs the system's threads: each has its own run queue and runs its own highest-priority thread, and a thread is placed on the CPU it last ran on while that one is idle, otherwise on the one with the fewest threads queued and running.
+
+On a machine whose CPUs are of fast and slow designs, a thread goes to a fast one of those with as few threads, and leaves an idle slow one for an idle fast one, when it wakes or its slice ends.
+A real-time thread, one of a scheduling context of kind 0 (ath-thread(2)), which a service or a driver with a `priority` line has (manifest(6), driver(6)), runs on the fast CPUs alone: it waits for one, or takes one from a thread of lower priority, while slow ones are idle.
+A context that becomes real-time while its thread is on a slow CPU leaves it there until the end of that slice.
+A CPU says itself which it is: on arm64 a Cortex-A53, A55, A510 or A520 is slow, on amd64 a small core of a hybrid processor, and any other is fast.
+
 A CPU whose queue is empty takes a thread from the busiest other CPU's queue.
 Priorities are per CPU: a wake of a higher-priority thread interrupts the CPU it is queued on, which then runs it, but a CPU never runs another CPU's thread ahead of its own because of priority.
 A CPU interrupted while it runs a thread (another CPU kicking it, for a kill, a stop or a wake, or a device interrupt that may have woken a thread queued there) enters the kernel, which looks again at what that CPU should run, and runs a woken thread at once if it outranks the one that was running.
@@ -38,4 +44,6 @@ ath-thread(2), watchdog(7), smpstress(8)
 # BUGS
 
 The first CPU alone updates the memory watchdog's words and takes the stuck report's timer.
-There are no CPU classes or affinity: a thread may run on any CPU that runs threads, big or little.
+A CPU is fast or slow and nothing between, however far apart the speeds are, and a budget counts time on both alike.
+A program can't choose a CPU.
+Any program can make a scheduling context of kind 0 at any priority.

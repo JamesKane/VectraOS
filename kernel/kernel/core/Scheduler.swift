@@ -4,14 +4,16 @@
 // (The design's mailbox is a way to spare the waker the target's lock; this slice takes the lock, which is the simpler thing that
 // is sound, and the mailbox can replace it without changing a caller.) Priorities are per core (owner, 2026-12-20): a core runs its own
 // highest, and a wake that outranks what its target core runs kicks that core (`Cause.kick`), which switches at once. A core whose queue
-// is empty steals from the busiest core (`steal`), one lock at a time. A thread is queued by whoever wins its claim (Thread.claim).
+// is empty steals from the busiest core (`steal`), one lock at a time. Where some cores are small, slow ones (`Crucible.isSlowCore`), a thread
+// goes to a fast one of those equally loaded, and one of a real-time context (`SchedKind.fixed`) to a fast one always: a slow core that
+// has one, since its context has just become real-time, gives it up at the end of its slice. A thread is queued by whoever wins its claim (Thread.claim).
 //
 // Core record words: 0 lock (alone in its line), 8..11 bitmap of non-empty levels, 12 the running thread, 13 queued threads, 14 idle,
-// 15 ticks run, 16 switches, 17 threads stolen from it; 64..319 each level's first thread (circular lists through the threads' next and prev).
+// 15 ticks run, 16 switches, 17 threads stolen from it, 18 whether it is a slow core; 64..319 each level's first thread (circular lists through the threads' next and prev).
 
 enum Scheduler {
     private static let wLock: UInt64 = 0, wBitmap: UInt64 = 8, wCurrent: UInt64 = 12, wQueued: UInt64 = 13, wIdle: UInt64 = 14
-    private static let wTicks: UInt64 = 15, wSwitches: UInt64 = 16, wSteals: UInt64 = 17, wHeads: UInt64 = 64
+    private static let wTicks: UInt64 = 15, wSwitches: UInt64 = 16, wSteals: UInt64 = 17, wSlow: UInt64 = 18, wHeads: UInt64 = 64
     nonisolated(unsafe) fileprivate static var cores: UInt64 = 0           // the frame of core records' addresses
     nonisolated(unsafe) private static var count = 0
     nonisolated(unsafe) private static var spread: UInt64 = 0
@@ -90,14 +92,36 @@ enum Scheduler {
         }
     }
 
-    /// Where a thread should go: its last core while that is idle, else the core with the fewest queued threads (this core first).
+    /// A core says what it is, once, before it runs its first thread.
+    static func join(_ core: Int) { Crucible.writeWord(rec(core) + wSlow * 8, Crucible.isSlowCore ? 1 : 0) }
+    static func isSlow(_ core: Int) -> Bool { Crucible.readWord(rec(core) + wSlow * 8) != 0 }
+    /// As with `level`, the context may be gone if a BIND has just taken the thread off it: the thread is then placed by one of the two.
+    private static func isRealTime(_ t: UInt64) -> Bool { SchedContext.kind(Thread.sched(t)) == SchedKind.fixed.rawValue }
+    private static func hasRoom(_ core: Int) -> Bool { isIdle(core) && queued(core) == 0 }
+
+    /// Where a thread should go: its last core while that is idle, else the core with the fewest queued threads (this core first); of cores with
+    /// as few, a fast one. A real-time thread goes to a fast core whatever is queued there, if the machine has one.
     static func place(_ t: UInt64) -> Int {
         let last = Thread.lastCore(t)
-        if last < coreCount, isIdle(last), queued(last) == 0 { return last }
-        var best = Crucible.currentCore < coreCount ? Crucible.currentCore : 0
-        var c = 0
-        while c < coreCount { if queued(c) + (isIdle(c) ? 0 : 1) < queued(best) + (isIdle(best) ? 0 : 1) { best = c }; c += 1 }
+        let stays = last < coreCount && hasRoom(last)
+        if stays, !isSlow(last) { return last }
+        let realTime = isRealTime(t)
+        func cost(_ c: Int) -> UInt64 {
+            let slow: UInt64 = isSlow(c) ? 1 : 0
+            return (queued(c) + (isIdle(c) ? 0 : 1)) * 2 + slow + (realTime ? slow << 32 : 0)
+        }
+        var best = stays ? last : Crucible.currentCore < coreCount ? Crucible.currentCore : 0
+        var least = cost(best), c = 0
+        while c < coreCount { let of = cost(c); if of < least { best = c; least = of }; c += 1 }
         return best
+    }
+
+    /// Where a thread whose slice has ended on `core` is queued again: there, but one on a slow core moves to a fast one that is idle, and a
+    /// real-time one to a fast one in any case.
+    private static func again(_ t: UInt64, on core: Int) -> Int {
+        guard isSlow(core) else { return core }
+        let p = place(t)
+        return isSlow(p) || !(isRealTime(t) || hasRoom(p)) ? core : p
     }
 
     /// Makes `t` runnable on `core` (a new thread, or a woken one). Kicks `core` if it is another one and idle or running less.
@@ -109,20 +133,23 @@ enum Scheduler {
         let cur = Crucible.readWord(r + wCurrent * 8)
         let needsLook = Crucible.readWord(r + wIdle * 8) != 0 || (cur != 0 && level(cur) < level(t))
         unlock(r)
-        if needsLook { if core != Crucible.currentCore { Crucible.kick(core) } } else { kickAnIdleCore(but: core) }
+        if needsLook { if core != Crucible.currentCore { Crucible.kick(core) } } else { kickAnIdleCore(but: core, for: t) }
     }
 
     /// `t` waits behind a running thread: an idle core, if there is one, is kicked to steal it. An idle core arms no timer, so without the
     /// kick it would stay idle while work queues elsewhere (the steal it made on going idle can miss this thread: it marks itself idle
     /// FIRST, then looks, and this side links first, then reads the marks; each step a full barrier, so one of the two sees the other).
-    private static func kickAnIdleCore(but busy: Int) {
+    /// A fast core first; for a real-time thread no slow one, which would not take it.
+    private static func kickAnIdleCore(but busy: Int, for t: UInt64) {
         guard coreCount > 1 else { return }
-        let me = Crucible.currentCore
-        var c = 0
+        let me = Crucible.currentCore, realTime = isRealTime(t)
+        var c = 0, slow = -1
         while c < coreCount {
-            if c != busy, c != me, unsafe NativeWorld.fetchAdd(Crucible.pointer(rec(c) + wIdle * 8), 0, .seqCst) != 0 { Crucible.kick(c); return }
+            if c != busy, c != me, isSlow(c) { if slow < 0, !realTime, isIdle(c) { slow = c } }
+            else if c != busy, c != me, unsafe NativeWorld.fetchAdd(Crucible.pointer(rec(c) + wIdle * 8), 0, .seqCst) != 0 { Crucible.kick(c); return }
             c += 1
         }
+        if slow >= 0 { Crucible.kick(slow) }
     }
 
     /// thread_start: places and queues a created thread. A start and a kill of the same created thread (or two starts) on two cores race
@@ -191,7 +218,8 @@ enum Scheduler {
     /// Work stealing (06 §4, owner 2026-12-20): `core`'s queue is empty, so it takes the tail of the highest level of the core with the
     /// most queued threads that is running one (the thread that would run there last; an idle core with a queue was kicked and
     /// takes it itself, so stealing from it would only move the work back and forth). The counts are read without locks, as hints; only the victim's lock is
-    /// taken, and the caller holds none. 0: nothing to take. The thread comes back ready, linked nowhere, its last core `inTransit`.
+    /// taken, and the caller holds none. A slow core takes no real-time thread: it takes the last of the highest level whose last thread is none.
+    /// 0: nothing to take. The thread comes back ready, linked nowhere, its last core `inTransit`.
     static func steal(into core: Int) -> UInt64 {
         var victim = -1, most: UInt64 = 0, c = 0
         while c < coreCount {
@@ -201,13 +229,21 @@ enum Scheduler {
         guard victim >= 0 else { return 0 }
         let r = rec(victim)
         lock(r)
-        guard let l = highest(r) else { unlock(r); return 0 }
-        let t = Thread.prev(head(r, l))
+        guard let t = last(r, realTimeToo: !isSlow(core)) else { unlock(r); return 0 }
         unlink(r, t)
         Thread.setLastCore(t, inTransit)
         Crucible.writeWord(r + wSteals * 8, Crucible.readWord(r + wSteals * 8) + 1)
         unlock(r)
         return t
+    }
+    /// The last thread of the highest level that has one a core may take (at most one look a level).
+    private static func last(_ r: UInt64, realTimeToo: Bool) -> UInt64? {
+        guard var l = highest(r) else { return nil }
+        while true {
+            if bit(r, l) { let t = Thread.prev(head(r, l)); if realTimeToo || !isRealTime(t) { return t } }
+            if l == 0 { return nil }
+            l -= 1
+        }
     }
     /// Threads other cores took from this core's queue.
     static func stolen(_ core: Int) -> UInt64 { Crucible.readWord(rec(core) + wSteals * 8) }
@@ -245,7 +281,7 @@ enum Scheduler {
             Thread.setState(t, end)
         }
         unlock(r)
-        if t != 0, requeue { enqueue(t, on: core) }
+        if t != 0, requeue { enqueue(t, on: again(t, on: core)) }
     }
 
     /// Wakes a blocked thread: it queues where `place` says. Anything else is refused (`false`): a wake never makes a thread run twice.

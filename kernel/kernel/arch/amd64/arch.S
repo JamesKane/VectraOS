@@ -235,6 +235,22 @@ arch_rdseed:
 2:  mov     %rax, (%rdi)
     mov     $1, %eax
     ret
+// uint32_t arch_cpuid_eax1a(void): CPUID.(1Ah,0):EAX, 0 without that leaf.
+.globl arch_cpuid_eax1a
+arch_cpuid_eax1a:
+    push    %rbx
+    xor     %eax, %eax
+    cpuid
+    cmp     $0x1a, %eax
+    jb      1f
+    mov     $0x1a, %eax
+    xor     %ecx, %ecx
+    cpuid
+    pop     %rbx
+    ret
+1:  xor     %eax, %eax
+    pop     %rbx
+    ret
 .globl arch_cpuid_ebx7
 arch_cpuid_ebx7:
     push    %rbx

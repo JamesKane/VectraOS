@@ -73,6 +73,8 @@ func bound(_ i: DriverIndex, _ d: Device) -> String {
   #expect(error("driver a\nmatch pci 8086\n") == "t:2: bad match 'pci 8086'")
   #expect(error("driver a\nmatch usb 1:2\n") == "t:2: bad match 'usb 1:2'")
   #expect(error("driver a\nbind x\n") == "t:2: unknown directive 'bind'")
+  #expect(error("driver a\npriority 256\nmatch pci 1234:5678\n") == "t:2: 'priority' takes 0 to 255")
+  #expect(try DriverIndex(text: "driver a\npriority 9\nmatch pci 1234:5678\n", file: "t").drivers[0].priority == 9)
   #expect(error("driver a\ndma-bits 8\nmatch pci 1234:5678\n") == "t:2: 'dma-bits' takes 12 to 64")
   #expect(error("driver a\nclass audio\n") == "t:1: driver 'a' matches nothing")
   #expect(error("driver a\nsd f\nmatch pci 1234:5678\n") == "t:2: 'sd' takes a capital letter")

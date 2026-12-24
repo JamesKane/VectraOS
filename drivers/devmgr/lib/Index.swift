@@ -122,6 +122,8 @@ public struct DriverManifest: Sendable {
   public var describe = ""
   public var rules: [MatchRule] = []
   public var fallback = false
+  /// `priority N`: its process's threads are real-time, at N; nil for ordinary ones.
+  public var priority: UInt32?
   /// The device's DMA address width: its Stream is narrowed to it.
   public var addressBits: UInt32 = 64
   /// Whether the record says it (`dma-bits`): a platform device whose record says nothing of its DMA has none.
@@ -226,7 +228,7 @@ public struct DriverIndex: Sendable {
   }
 
   /// The directives a driver's manifest takes (driver(6)).
-  public static let directives: [StaticString] = ["driver", "class", "describe", "fallback", "dma-bits", "dma-window", "sd", "poweroff", "rtc", "coherence", "own-mmu", "power-up", "power-clocks", "power-resets", "power-write", "reset-pulse", "firmware", "write-partition", "show-partition", "leave", "reason", "match"]
+  public static let directives: [StaticString] = ["driver", "class", "describe", "fallback", "priority", "dma-bits", "dma-window", "sd", "poweroff", "rtc", "coherence", "own-mmu", "power-up", "power-clocks", "power-resets", "power-write", "reset-pulse", "firmware", "write-partition", "show-partition", "leave", "reason", "match"]
 
   /// Manifests, one after another (a driver starts at its `driver` line),
   /// read as directives (D86).
@@ -280,6 +282,9 @@ public struct DriverIndex: Sendable {
       } else if same(directive, "fallback") {
         guard rest.isEmpty else { throw fail("'fallback' takes nothing") }
         drivers[i].fallback = true
+      } else if same(directive, "priority") {
+        guard rest.count == 1, let n = Self.number(Array(rest[0].utf8), radix: 10), n <= 255 else { throw fail("'priority' takes 0 to 255") }
+        drivers[i].priority = n
       } else if same(directive, "dma-bits") {
         guard rest.count == 1, let bits = Self.number(Array(rest[0].utf8), radix: 10), bits >= 12, bits <= 64 else {
           throw fail("'dma-bits' takes 12 to 64")
