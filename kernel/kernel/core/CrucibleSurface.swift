@@ -60,10 +60,12 @@ protocol CrucibleTranslation {
     static func newRoot(tableFrame: () -> UInt64?) -> UInt64?
     /// Maps one page. `false` when a table frame is needed and none is left, or the page is already mapped.
     static func map(_ root: UInt64, _ va: UInt64, _ pa: UInt64, _ access: Access, tableFrame: () -> UInt64?) -> Bool
-    /// Unmaps one page and invalidates it on every core. The page's physical address, or `nil` when it was not mapped.
+    /// Unmaps one page. The page's physical address, or `nil` when it was not mapped. Another core may use the old translation until `settle`.
     static func unmap(_ root: UInt64, _ va: UInt64) -> UInt64?
-    /// Changes one mapped page's access. `false` when it is not mapped.
+    /// Changes one mapped page's access. `false` when it is not mapped. Another core may use the old one until `settle`.
     static func protect(_ root: UInt64, _ va: UInt64, _ access: Access) -> Bool
+    /// Once it returns no core uses a translation that an `unmap` or a `protect` before it, by this core, took back. One call does for many pages.
+    static func settle()
     /// The page at `va` and what it allows, `Access.device` with it for one the kernel keeps off: a window's, or uncached RAM.
     static func translate(_ root: UInt64, _ va: UInt64) -> (pa: UInt64, access: Access)?
     /// 0 when a page is mapped at `va`; else the size of the aligned piece of address space around it that has none (a page, or all that a

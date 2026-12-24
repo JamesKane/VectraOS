@@ -117,6 +117,7 @@ extension Crucible {
         return true
     }
 
+    static func settle() {}                                                             // `invalidate` reached every core, and waited
     static func hole(_ root: UInt64, _ va: UInt64) -> UInt64 {
         guard va >= userBase, va < userLimit else { return 4096 }
         var t = table(root), shift: UInt64 = 30

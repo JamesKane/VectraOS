@@ -108,9 +108,9 @@ enum Domain {
     /// The kill without the reap: `true` if that is now the caller's to do, no thread being left. The killer counts itself in as a thread of
     /// the domain while it works, so no other core reaps the domain under it (nor before a second killer's mark, which would undo the reap's).
     private static func mark(_ rec: UInt64, code: UInt64) -> Bool {
-        DomainEnd<EndWords>.mark(rec) {                                      // one killer; a domain already dying or reaped stays so
+        DomainEnd<EndWords>.mark(rec) { threads in                           // one killer; a domain already dying or reaped stays so
             setExitCode(rec, code)
-            endThreads(rec)
+            if threads { endThreads(rec) }
         }
     }
 
@@ -211,7 +211,7 @@ enum Domain {
             s += 1
         }
         let me = selfIndex(rec)
-        if me != 0 { destroyOwned(me, &line) }
+        if me != 0, CapTable.bumped(table) > 0 { destroyOwned(me, &line) }    // what it made it had a handle to: without one, ever, it made nothing
     }
 
     private static func destroyOwned(_ me: UInt64, _ line: inout Line) {
@@ -393,23 +393,30 @@ enum Domain {
     // mapped, and it can be mapped anew, which the walk, past it, leaves alone; the part to come is still the old mapping, whose pages come
     // when touched and go when the walk gets there. (docs/kernel/rules.md: work under a spin lock.)
 
-    /// What one hold of the lock may do: `pages` changed (each shot down on every core), and so many `looks` at the tables or the list.
+    /// What one hold of the lock may do: `pages` changed (every core drops them, `Crucible.settle`), and so many `looks` at the tables or the list.
     struct Hold { var pages = 64, looks = 2048; var left: Bool { pages > 0 && looks > 0 } }
 
-    /// Takes `m`'s pages in `[lo, hi)` out, from the bottom (from the top if `down`), while the hold lasts: the machine unmaps each, its frame's
-    /// mapping count drops. Where it stopped: everything passed has no page.
+    /// Takes `m`'s pages in `[lo, hi)` out, from the bottom (from the top if `down`), while the hold lasts: the machine unmaps each, every core
+    /// drops their translations, once for them all, and only then does each frame's mapping count drop. Where it stopped: everything passed has no
+    /// page. No other core is asked for a domain whose reap has begun: its threads have ended, each core left its address space before it counted
+    /// its thread out (`Scheduler.leave`), and leaving dropped the translations (amd64 keeps none across a root; arm64's `unmap` reaches every core).
     private static func clear(_ rec: UInt64, _ m: Mapping, from lo: UInt64, to hi: UInt64, down: Bool, _ h: inout Hold) -> UInt64 {
-        var v = down ? hi : lo
+        var v = down ? hi : lo, frames = InlineArray<64, UInt32>(repeating: 0), n = 0, gone = false      // as many as a hold has pages
         while down ? v > lo : v < hi, h.left {
             let at = down ? v - pageBytes : v, gap = Crucible.hole(root(rec), at)
             h.looks -= 1
             if gap == 0 {
-                if let pa = Crucible.unmap(root(rec), at), !m.access.isDevice { CoreFrames.dropMapRef(UInt32(truncatingIfNeeded: pa >> 12)) }
+                if let pa = Crucible.unmap(root(rec), at) {
+                    gone = true
+                    if !m.access.isDevice { frames[n] = UInt32(truncatingIfNeeded: pa >> 12); n += 1 }
+                }
                 h.pages -= 1
             }
             let step = max(gap, pageBytes), start = at & ~(step - 1)
             v = down ? start : start + step
         }
+        if gone, state(rec) < 2 { Crucible.settle() }
+        while n > 0 { n -= 1; CoreFrames.dropMapRef(frames[n]) }
         return down ? max(v, lo) : min(v, hi)
     }
 
@@ -551,7 +558,7 @@ enum Domain {
     /// code through a mapping it keeps asks for it by a vm_protect of the executable one, whose access it may leave as it is.
     private static func give(_ rec: UInt64, _ page: UInt64, _ access: Access) {
         if access.canExec, let t = Crucible.translate(root(rec), page) { Crucible.cleanCode(t.pa); Crucible.syncCode(only: t.pa) }
-        _ = Crucible.protect(root(rec), page, access)
+        if Crucible.protect(root(rec), page, access) { Crucible.settle() }
     }
 
     /// `give` for the pages there in `[at, end)`, all of one mapping, while the hold lasts; where it stopped. With `access` to execute they are
@@ -577,7 +584,9 @@ enum Domain {
             }
             if cleaned > 0 { Crucible.syncCode(only: cleaned == 1 ? only : 0) }
         }
-        return each(&h) { _ = Crucible.protect(root(rec), $0, access) }
+        let before = h.pages, stopped = each(&h) { _ = Crucible.protect(root(rec), $0, access) }
+        if h.pages < before { Crucible.settle() }                              // once for them all, before the lock is free
+        return stopped
     }
 
     /// The pages there in `[a, b)` take the access of the mapping each is in NOW (another call may have changed it since): one hold's worth. Where
@@ -619,7 +628,7 @@ enum Domain {
     }
 
     /// The end of device access: every mapping of a lease's windows (`lease`, its index + 1) or of one window (`window`, its index + 1), in every
-    /// domain, is unmapped (a domain that has no device's mappings is passed over; the machine shoots the pages down on every core) and its record removed, so a touch afterwards finds no mapping and is
+    /// domain, is unmapped (a domain that has no device's mappings is passed over; every core drops the pages' translations) and its record removed, so a touch afterwards finds no mapping and is
     /// an ordinary page fault. The walk is over the mappings that exist, each domain's under its lock. A window is severed while its ender holds
     /// a pin on it, so its slot, and the index its mappings name, is not reused meanwhile.
     static func severDevice(lease: UInt64 = 0, window: UInt64 = 0, domains base: UInt64) {
