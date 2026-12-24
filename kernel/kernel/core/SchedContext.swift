@@ -13,6 +13,7 @@
 // has no capacity, so a throttled thread always waits for its refill and a context never overruns its budget by more than a slice.
 // Quantum, budget and period are below 2^32 ticks.
 
+/// Fixed is real-time: its threads run on fast cores alone, where the machine has slow ones too (core/Scheduler.swift).
 enum SchedKind: UInt64 { case fixed = 0, timeshare = 1 }
 
 enum SchedContext {

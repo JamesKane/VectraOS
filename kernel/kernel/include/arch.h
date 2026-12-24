@@ -61,6 +61,7 @@ void arch_leave_user(void) __attribute__((noreturn));
 // The random source (core/Random.swift): 1 with a value stored in *out, 0 if the instruction gave none.
 uint64_t arch_rdrand(uint64_t *out);
 uint64_t arch_rdseed(uint64_t *out);
+uint32_t arch_cpuid_eax1a(void);                 // CPUID.(1Ah,0):EAX (0 without leaf 1Ah): this core's type in bits 31:24
 uint32_t arch_cpuid_ebx7(void);                  // CPUID.(7,0):EBX (0 without leaf 7)
 uint64_t arch_tss(uint64_t core);              // that core's TSS, with its I/O permission bitmap at +104 (core/IoPorts.swift)
 uint64_t arch_ioport_state(uint64_t core);     // that core's 64 bytes of I/O port state

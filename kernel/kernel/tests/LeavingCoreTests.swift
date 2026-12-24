@@ -21,9 +21,12 @@ extension Core {
         /// The thread blocks (its fault went to a server, say) or its slice ends; before core 0 does anything else, core 1 kills the domain
         /// and discards the thread, the last: the reap frees the root.
         @Test(arguments: [false, true]) func aThreadThatLeavesACoreTakesItsAddressSpaceWithIt(requeue: Bool) throws {
-            let (_, c, _) = try Self.running()
+            let (maker, c, _) = try Self.running()
             let root = Domain.root(c.rec)
-            if requeue { Scheduler.leave(0, requeue: true, ticks: 0) }
+            if requeue {                                                                    // one more waits there: a thief leaves a core its only thread
+                Scheduler.enqueue(SchedulerTests.thread(maker.rec), on: 0)
+                Scheduler.leave(0, requeue: true, ticks: 0)
+            }
             else {                                                                          // asleep on a signal: a kill takes it out and wakes it
                 let sig = try #require(Signals.create()), at = try #require(Arena.allocate(Kernel.arena(.signal), data: sig))
                 if case .blocked = Signals.wait(sig, index: at.index, generation: at.generation, mask: 1, deadline: 0, me: c.thread, core: 0) {} else { Issue.record("not asleep") }

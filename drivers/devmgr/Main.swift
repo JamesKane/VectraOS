@@ -511,6 +511,7 @@ func fail(_ why: String) -> Never {
       }
       let said = DriverManifest.about(describe: driver.describe, deviceClass: driver.deviceClass, ids: e.device.ids)
       var manifest = "service \(service)\nprogram \(driver.name)\nstack 64\ndescribe \(said)\nexport\nrestart on-failure\n"
+      if let n = driver.priority { manifest += "priority \(n)\n" }
       if let d = e.device.acpi {
         if !DMACoherence.choose(record: driver, firmware: d.hasCCA ? d.coherent : nil).coherent { manifest += "arg --noncoherent\n" }
         for r in PlatformTables.barRoles(d, firmwareCall: false) { manifest += "arg --bar=\(r.index):\(r.role)\n" }

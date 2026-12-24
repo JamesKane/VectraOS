@@ -32,7 +32,7 @@ func threadSelfTest() {
     // The boot thread's capability to its own domain, and the thread itself: priority 5, started on the boot core.
     guard let dobj = Arena.allocate(Kernel.arena(.domain), data: dom),
           let dhandle = CapTable.install(Domain.capTable(dom), kind: .domain, index: dobj.index, objectGeneration: dobj.generation, rights: .manage),
-          let sched = SchedContext.create(kind: .fixed, priority: 5, quantum: 2, budget: 0, period: 0),
+          let sched = SchedContext.create(kind: .timeshare, priority: 5, quantum: 2, budget: 0, period: 0),
           let boot = Thread.create(domain: dom, sched: sched, entry: at, sp: 0, arg: dhandle.raw, core: 0) else { fail("boot thread"); return }
     Scheduler.enqueue(boot, on: 0)
     threadUnitTicks = arch_cntfrq() / 1000                   // a slice tick is a millisecond
@@ -143,6 +143,7 @@ var mcCoresAddress: UInt64 { coreWord(10) }      // how many cores, from core 0,
 func athanorCoreLoop(_ core: UInt64, until end: UInt64 = mcDoneAddress) {
     gicEnableTimer(core)
     let frame = unsafe NativeWorld.load(ptr(mcFramesAddress + core * 8), .acquire)
+    Scheduler.join(Int(core))
     while unsafe NativeWorld.load(ptr(end), .acquire) == 0 {
         if Kernel.begin(core: Int(core), frame: frame) == .resume {
             armSlice(Int(core))
@@ -233,7 +234,7 @@ func multiCoreTest(started: UInt64) {
     arch_sync_icache(frame, bytes)
     guard let dobj = Arena.allocate(Kernel.arena(.domain), data: dom),
           let dhandle = CapTable.install(Domain.capTable(dom), kind: .domain, index: dobj.index, objectGeneration: dobj.generation, rights: .manage),
-          let sched = SchedContext.create(kind: .fixed, priority: 5, quantum: 2, budget: 0, period: 0),
+          let sched = SchedContext.create(kind: .timeshare, priority: 5, quantum: 2, budget: 0, period: 0),
           let boot = Thread.create(domain: dom, sched: sched, entry: at, sp: 0, arg: dhandle.raw, core: 0), Kernel.register(boot) else { fail("boot thread"); return }
     var c: UInt64 = 0
     while c < started {                                      // a frame for each core's trap

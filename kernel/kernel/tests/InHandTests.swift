@@ -163,14 +163,14 @@ extension Core {
                     if k == 1 {
                         var d = turn % 64; while d > 0 { d -= 1; Crucible.relax() }; 
                         Domain.kill(c.rec, code: 5)
-                        for core in 1...3 { if let t = Scheduler.pickNext(core) { precondition(t == server.thread); Scheduler.leave(core, requeue: true, ticks: 0) } }      // discards what the kill woke
+                        for core in 1...3 { if let t = Scheduler.pickNext(core) { precondition(t == server.thread); Self.toCoreZero(t, from: core) } }      // discards what the kill woke
                         return
                     }
                     if replying { Cores.count(Ipc.reply(me: server.thread, token: token, buffer: server.page, words: 1 | 1 << 8, tag: 0) == .ok ? served : missed); return }
                     if case .blocked = Ipc.call(me: server.thread, core: 0, handle: server.endpoint, buffer: server.page, words: 1 | 1 << 8, tag: 0, replyWords: 0, deadline: 1) { Cores.count(served) }
                     else { Cores.count(missed) }
                 }
-                for core in [1, 2, 3, 1] { Crucible.hostCore = core; if let t = Scheduler.pickNext(core) { #expect(t == server.thread); Scheduler.leave(core, requeue: true, ticks: 0) } }
+                for core in [1, 2, 3, 1] { Crucible.hostCore = core; if let t = Scheduler.pickNext(core) { #expect(t == server.thread); Self.toCoreZero(t, from: core) } }
                 Crucible.hostCore = 0
                 if Scheduler.current(0) == 0 { #expect(Scheduler.pickNext(0) == s.thread) }
                 #expect(Domain.state(c.rec) == 3 && Arena.handles(signals, s.signalIndex) == held)
@@ -181,6 +181,8 @@ extension Core {
             }
             #expect(Crucible.rootsFreedInUse == 0)
         }
+        /// The core gives the server's thread up to core 0. (Requeued on a core that never picks again it would wait for ever: a thief leaves a core its only thread.)
+        static func toCoreZero(_ t: UInt64, from core: Int) { Scheduler.leave(core, requeue: false, ticks: 0); if Thread.claim(t) { Scheduler.enqueue(t, on: 0) } }
         static func word(_ v: UInt64, _ at: UInt64) -> UInt64 { Crucible.writeWord(at, v); return at }
     }
 }

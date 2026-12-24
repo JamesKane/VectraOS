@@ -237,6 +237,8 @@ struct GroupRecord: Sendable {
   var priority = 0
   var queues: [QueueState] = []
   var state = GroupState.created
+  /// The firmware said it had nothing to run, since the last pass.
+  var ranDry = false
   var exists = false
   var destroyed = false
   var timedOut = false
@@ -294,6 +296,7 @@ public struct GroupScheduler<Link: FirmwareLink> {
   var maxResident: Int
   var stampCounter: UInt64 = 0
   var now: UInt64 = 0
+  /// The last full tick: a slice is measured from it, whatever passes ran since.
   var lastTick: UInt64?
   var ticking = false
   var tickRequested = false
@@ -572,7 +575,10 @@ public struct GroupScheduler<Link: FirmwareLink> {
     switch e {
     case .syncUpdate(let csg):
       if let g = groupAt(csg: csg) { collect(g) }
-    case .idle, .globalIdle:
+    case .idle(let csg):
+      if let g = groupAt(csg: csg) { groups[g].ranDry = true }
+      tickRequested = true
+    case .globalIdle:
       tickRequested = true
     case .progressTimeout(let csg):
       if let g = groupAt(csg: csg) {
@@ -755,10 +761,21 @@ public struct GroupScheduler<Link: FirmwareLink> {
     return out
   }
 
+  /// `ids` in their order, those that ran dry since the last pass after the others. [POLICY] Such a group has had its turn, though by now its
+  /// client may have given it more: judged by its rings alone it would keep its place ahead of a group that is still waiting for one.
+  private func dryLast(_ ids: [Int]) -> [Int] {
+    var out: [Int] = []
+    for g in ids where !groups[g].ranDry { out.append(g) }
+    for g in ids where groups[g].ranDry { out.append(g) }
+    return out
+  }
+
   private mutating func tick() {
     tickRequested = false
+    // [POLICY] The spec measures a slice from the last pass of any kind. A client of short jobs asks for a pass with each (its group runs
+    // dry), so no slice would end while it goes on, and a group behind it would run out of time: the slice is the last full pass's.
     let full = lastTick == nil || now &- lastTick! >= config.tickPeriod
-    lastTick = now
+    if full { lastTick = now }
     if !refresh() { return }
 
     var sel = Selection(maxGroups: maxResident, maxVMs: max(1, asSlots.userSlots))
@@ -769,7 +786,7 @@ public struct GroupScheduler<Link: FirmwareLink> {
     if !full {
       var p = 3
       while p >= 0 {
-        for g in prev[p] where groups[g].canRun && !groups[g].isIdle { _ = sel.tryAdd(g, vm: groups[g].vm) }
+        for g in dryLast(prev[p]) where groups[g].canRun && !groups[g].isIdle { _ = sel.tryAdd(g, vm: groups[g].vm) }
         if p == 3 {
           for g in waiting(priority: 3, idle: false) { _ = sel.tryAdd(g, vm: groups[g].vm) }
         }
@@ -784,7 +801,7 @@ public struct GroupScheduler<Link: FirmwareLink> {
       // The resident group of highest CSG priority is the rotation candidate:
       // it goes behind the others, so it gets the lowest priority next.
       let candidate = full && !running.isEmpty ? running[0] : -1
-      for g in running where g != candidate { _ = sel.tryAdd(g, vm: groups[g].vm) }
+      for g in dryLast(running) where g != candidate { _ = sel.tryAdd(g, vm: groups[g].vm) }
       for g in waiting(priority: p, idle: false) { _ = sel.tryAdd(g, vm: groups[g].vm) }
       if candidate >= 0 { _ = sel.tryAdd(candidate, vm: groups[candidate].vm) }
       p -= 1
@@ -796,6 +813,8 @@ public struct GroupScheduler<Link: FirmwareLink> {
       for g in waiting(priority: p, idle: true) { _ = sel.tryAdd(g, vm: groups[g].vm) }
       p -= 1
     }
+
+    for g in 0..<groups.count { groups[g].ranDry = false }
 
     // CSG priorities: by userspace priority, then selection order; 15 down.
     var order: [Int] = []

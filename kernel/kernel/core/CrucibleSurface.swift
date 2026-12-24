@@ -83,6 +83,8 @@ protocol CrucibleTranslation {
 protocol CrucibleCpu {
     static var coreCount: Int { get }
     static var currentCore: Int { get }
+    /// Whether the core running this code is of a design made small to save power, beside faster ones on some machines (core/Scheduler.swift).
+    static var isSlowCore: Bool { get }
     static func kick(_ core: Int)
     /// Time (07 §2): monotonic nanoseconds, and this core's one-shot timer, set to an absolute time (a time past fires at once) or stopped.
     static func nanoseconds() -> UInt64

@@ -87,7 +87,7 @@ func runUserboot() {
     let sh = MemoryObject.header(Arena.data(Kernel.arena(.memory), stk.index)), rw = Access(bits: 3)
     let stackBase: UInt64 = Crucible.userBase + 0x4000_0000                                    // userBase + 1 GiB
     guard Domain.map(dom, header: sh, objectPages: 4, offset: 0, pages: 4, hint: stackBase, access: rw, ceiling: rw, eager: false).0 == .ok else { fail("stack map"); return }
-    guard let sched = SchedContext.create(kind: .fixed, priority: 5, quantum: 2, budget: 0, period: 0),
+    guard let sched = SchedContext.create(kind: .timeshare, priority: 5, quantum: 2, budget: 0, period: 0),
           let dhandle = CapTable.install(Domain.capTable(dom), kind: .domain, index: dobj.index, objectGeneration: dobj.generation,
                                          rights: Rights(bits: Rights.manage.bits | Syscall.killRight.bits | Rights.inspect.bits)),
           let t = Thread.create(domain: dom, sched: sched, entry: entry, sp: stackBase + 4 * 4096, arg: dhandle.raw, core: 0),

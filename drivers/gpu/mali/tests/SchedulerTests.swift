@@ -335,6 +335,40 @@ private func drive(_ s: inout GroupScheduler<FakeLink>, from start: UInt64 = 0, 
   #expect(s.nextTick == 20 * ms)
 }
 
+/// `a` draws one short job after another, and has the next on its ring each time the driver looks; `b` has a longer one, still running.
+/// A pass a tenth of a millisecond, `how` asked for: the first at which `b` is ahead.
+private func passesUntilTheOtherIsAhead(_ how: (Int) -> LinkEvent) throws -> Int? {
+  var s = make(csgSlots: 8, asPresent: 0xFF)
+  let a = try addGroup(&s), b = try addGroup(&s)
+  try job(&s, a, at: 0)
+  s.run(now: 0)
+  try job(&s, b, at: 0)
+  s.link.queues[FakeLink.key(b, 0)]?.hang = true
+  s.run(now: 0)
+  let slot = try #require(s.info(a)?.csg)
+  #expect(s.info(b)?.csg != nil && s.info(a)!.csgPriority > s.info(b)!.csgPriority)
+  for i in 1...400 {
+    let t = UInt64(i) * ms / 10
+    s.link.advance()
+    s.link.events.removeAll { if case .idle = $0 { return true } else { return false } }
+    s.link.events.append(how(slot))
+    try job(&s, a, at: t)
+    s.run(now: t)
+    if s.info(b)!.csgPriority > s.info(a)!.csgPriority { return i }
+  }
+  return nil
+}
+
+@Test func aSliceEndsHoweverManyPassesRunInIt() throws {
+  // The passes come with the whole GPU's idle event, which names no group.
+  let at = try #require(try passesUntilTheOtherIsAhead { _ in .globalIdle })
+  #expect(at <= 101)
+}
+
+@Test func aGroupThatRanDryGoesBehindOneWithWorkThoughItHasMoreByNow() throws {
+  #expect(try passesUntilTheOtherIsAhead { .idle(csg: $0) } == 1)
+}
+
 @Test func aFatalErrorEndsOnlyItsGroup() throws {
   var s = make(csgSlots: 8, asPresent: 0xFF)
   let bad = try addGroup(&s, queues: 2)

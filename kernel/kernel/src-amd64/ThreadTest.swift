@@ -27,7 +27,7 @@ func threadSelfTest() {
     while i < bytes { Crucible.writeWord(frame + i, Crucible.readWord(start + i)); i += 8 }
     guard let dobj = Arena.allocate(Kernel.arena(.domain), data: dom),
           let dhandle = CapTable.install(Domain.capTable(dom), kind: .domain, index: dobj.index, objectGeneration: dobj.generation, rights: .manage),
-          let sched = SchedContext.create(kind: .fixed, priority: 5, quantum: 2, budget: 0, period: 0),
+          let sched = SchedContext.create(kind: .timeshare, priority: 5, quantum: 2, budget: 0, period: 0),
           let boot = Thread.create(domain: dom, sched: sched, entry: at, sp: 0, arg: dhandle.raw, core: 0) else { fail("boot thread"); return }
     Scheduler.enqueue(boot, on: 0)
     guard let frameMem = FrameTable.alloc() else { fail("frame"); return }
