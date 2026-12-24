@@ -85,6 +85,12 @@ public enum RcBind: Sendable {
   case replace, before, after
 }
 
+/// Why a program can't be started, or looked for, though it may well be there.
+public struct RcRefusal: Error {
+  public let why: String
+  public init(_ why: String) { self.why = why }
+}
+
 /// What rc needs of the machine.
 public protocol RcSystem: AnyObject {
   func open(_ path: String, _ mode: RcOpen) -> RcStream?
@@ -93,12 +99,13 @@ public protocol RcSystem: AnyObject {
   /// Starts the program at `path` (where rc's $path search found it, or
   /// as written), its arguments `argv` (argv[0] as written), with
   /// descriptors `fds` and the environment `environment` (Environment.swift:
-  /// to pass as they are); nil if it can't. A script starting `#!` is the
-  /// system's to run, as a kernel's exec does.
-  func start(_ path: String, _ argv: [String], fds: [Int32: RcStream], environment: [String]) -> RcJob?
+  /// to pass as they are); nil if there is none to start, and why where one
+  /// that is there can't be. A script starting `#!` is the system's to run,
+  /// as a kernel's exec does.
+  func start(_ path: String, _ argv: [String], fds: [Int32: RcStream], environment: [String]) throws(RcRefusal) -> RcJob?
   /// Whether `path` names a program the system can start (9front's
-  /// Executable).
-  func executable(_ path: String) -> Bool
+  /// Executable); why where it can't tell.
+  func executable(_ path: String) throws(RcRefusal) -> Bool
   /// The number and path of a pipe's end `s`, for <{} and >{} (Linux's
   /// /dev/fd/N); nil if the system has no such paths.
   func descriptor(_ s: RcStream) -> (fd: Int32, path: String)?
@@ -1012,7 +1019,7 @@ public final class Rc {
         // foreground's.
         let apart = system.fork()
         _ = apart.forkNoteGroup()
-        if let job = apart.start(path, argv, fds: io, environment: environmentForStart()) {
+        if let job = launch(first, at: path, argv, io, by: apart) {
           background.append(Closing(job, opened, then: sides))
           variables["apid"] = [String(job.id)]
         } else {
@@ -1118,7 +1125,35 @@ public final class Rc {
   /// makepath): a name starting /, ./ or ../ (or one of . and ..) as
   /// written, any other along $path (an empty element: as written); the
   /// first the system can start.
-  func resolve(_ name: String) -> String? { candidates(name).first { system.executable($0) } }
+  func resolve(_ name: String) -> String? { (try? find(name)) ?? nil }
+
+  /// The same, or why it can't tell: none was found, and one of the places
+  /// couldn't be looked in.
+  func find(_ name: String) throws(RcRefusal) -> String? {
+    var refusal: RcRefusal?
+    for path in candidates(name) {
+      do throws(RcRefusal) { if try system.executable(path) { return path } } catch { if refusal == nil { refusal = error } }
+    }
+    if let refusal { throw refusal }
+    return nil
+  }
+
+  /// Starts what `find` finds for `name`, at `path` where it has been found
+  /// already, by `system` (a fork's, or rc's own); nil where it can't, which
+  /// is said on descriptor 2, `$status` set.
+  func launch(_ name: String, at path: String? = nil, _ argv: [String], _ fds: [Int32: RcStream], by system: RcSystem) -> RcJob? {
+    do throws(RcRefusal) {
+      var place = path
+      if place == nil { place = try find(name) }
+      if let place, let job = try system.start(place, argv, fds: fds, environment: environmentForStart()) { return job }
+      fds[2]?.write(Array((name + ": not found\n").utf8))
+      setStatus("not found")
+    } catch {
+      fds[2]?.write(Array((name + ": can't start: " + error.why + "\n").utf8))
+      setStatus("can't start")
+    }
+    return nil
+  }
 
   /// The paths `name` is looked for at, in order (searchpath, makepath).
   func candidates(_ name: String) -> [String] {
@@ -1140,12 +1175,7 @@ public final class Rc {
       for (_, stream) in fds where stream.broken { throw RcExit(status: "sys: write on closed pipe") }
       return nil
     }
-    guard let path = resolve(name), let job = system.start(path, argv, fds: fds, environment: environmentForStart()) else {
-      fds[2]?.write(Array((name + ": not found\n").utf8))
-      setStatus("not found")
-      return nil
-    }
-    return job
+    return launch(name, argv, fds, by: system)
   }
 
   func pipeline(_ stages: [Command], _ pipeFds: [Int32], _ fds: [Int32: RcStream]) throws {
@@ -1174,6 +1204,7 @@ public final class Rc {
     // below as it is, to say so.
     var jobs: [RcJob?] = Array(repeating: nil, count: stages.count)
     var started = Array(repeating: false, count: stages.count)
+    var statuses: [String] = Array(repeating: "", count: stages.count)
     var prepared: [(argv: [String], io: [Int32: RcStream], opened: [RcStream], sides: [RcJob])?] =
       Array(repeating: nil, count: stages.count)
     for (k, stage) in stages.enumerated() {
@@ -1188,8 +1219,11 @@ public final class Rc {
       let sides = takePipes(&io, &opened)
       if functions[first] == nil, Rc.builtins[first] == nil, first != "builtin", let path = resolve(first) {
         trace(argv, io)
-        jobs[k] = system.start(path, argv, fds: io, environment: environmentForStart()).map { Closing($0, opened, then: sides) }
-        if jobs[k] == nil { finish(opened, sides) }
+        jobs[k] = launch(first, at: path, argv, io, by: system).map { Closing($0, opened, then: sides) }
+        if jobs[k] == nil {
+          statuses[k] = status
+          finish(opened, sides)
+        }
         started[k] = true
         if k < pipes.count { pipes[k].1.paced() }
         ends[k].letGo()
@@ -1197,7 +1231,6 @@ public final class Rc {
         prepared[k] = (argv, io, opened, sides)
       }
     }
-    var statuses: [String] = Array(repeating: "", count: stages.count)
     // 9front's Xpipe: the last stage runs in rc (what it sets stays, an
     // exit or error is rc's), each before it in a fork, beside the rest: a
     // stage and its reader run at once, so neither the bytes between them nor
@@ -1394,10 +1427,17 @@ public final class Rc {
           fds[1]?.write(Array((Rc.text(.function(name, body: body), 0) + "\n").utf8))
         } else if builtins[name] != nil {
           fds[1]?.write(Array(("builtin " + name + "\n").utf8))
-        } else if let path = rc.resolve(name) {
-          fds[1]?.write(Array((path + "\n").utf8))
-        } else if v == nil {
-          rc.setStatus("not found")
+        } else {
+          do throws(RcRefusal) {
+            if let path = try rc.find(name) {
+              fds[1]?.write(Array((path + "\n").utf8))
+            } else if v == nil {
+              rc.setStatus("not found")
+            }
+          } catch {
+            fds[2]?.write(Array((name + ": can't look for it: " + error.why + "\n").utf8))
+            rc.setStatus("not found")
+          }
         }
       }
     },
@@ -1418,11 +1458,8 @@ public final class Rc {
       let name = argv[1], args = Array(argv.dropFirst())
       if let builtin = Rc.builtins[name] {
         try builtin(rc, args, fds)
-      } else if let path = rc.resolve(name), let job = rc.system.start(path, args, fds: fds, environment: rc.environmentForStart()) {
+      } else if let job = rc.launch(name, args, fds, by: rc.system) {
         rc.setStatus(job.wait())
-      } else {
-        fds[2]?.write(Array((name + ": not found\n").utf8))
-        rc.setStatus("not found")
       }
       throw RcExit(status: rc.status)
     },

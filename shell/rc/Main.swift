@@ -18,6 +18,7 @@
 // a terminal window routes from (as 9front's rc writes it).
 
 import FDIO
+import Node
 import Rc
 import Sys
 import TDFloor
@@ -98,6 +99,11 @@ final class Standard: RcStream {
       if let ns = FDIO.namespace { _ = NoteQueue.shared.listen(ns) }
       let screen = FileStream(output, reads: false)
       (fds[1], fds[2]) = (screen, screen)
+    } else if !td_stdio_has(0, nil) && !td_stdio_has(1, nil), let ns = FDIO.namespace {
+      // One that is there and can't be opened: nothing rc says or runs would reach its terminal. Its status says so (cpu(8)'s log has it).
+      do throws(NamespaceError) { _ = try ns.open("/dev/cons") } catch {
+        if case .transport = error { Process.fail("rc: can't open its terminal, /dev/cons: " + error.text) }
+      }
     }
     let shell = Rc(system: system, arguments: a.rest)
     shell.take(a, name: argv.first ?? "rc")

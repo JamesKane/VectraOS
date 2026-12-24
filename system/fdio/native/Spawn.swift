@@ -56,7 +56,11 @@ func spawn(_ programs: Programs, _ path: String, _ args: [String]) -> Result<Int
   case .failure(let e): return .failure(e)
   case .success(let found): (ns, absolute) = found
   }
-  guard let place = programs.find(absolute, in: ns) else {
+  let found: Programs.Place?
+  do throws(LoadFailure) { found = try programs.find(absolute, in: ns) } catch {
+    return .failure(error.status == .noMemory ? Errno(12) : Errno.io)  // ENOMEM: it can't tell what is there
+  }
+  guard let place = found else {
     // There, but no ELF file: a directory, a script.
     if (try? ns.open(absolute)) != nil { return .failure(Errno(8)) }  // ENOEXEC
     return .failure(FDIO.missing(ns, absolute))

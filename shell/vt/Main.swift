@@ -55,9 +55,13 @@ final class LaterLink: TerminalLink, @unchecked Sendable {
     }
     let bytes = Array(args[0].utf8)
     let path = bytes.first == 0x2F ? args[0] : bytes.starts(with: [0x2E, 0x2F]) ? Process.directory + "/" + args[0] : "/bin/" + args[0]
-    guard let names = try? Namespace.clean(path), let place = programs.find("/" + names.joined(separator: "/"), in: ns) else {
-      Process.fail(args[0] + ": not found")
+    var found: Programs.Place?
+    if let names = try? Namespace.clean(path) {
+      do throws(LoadFailure) { found = try programs.find("/" + names.joined(separator: "/"), in: ns) } catch {
+        Process.fail(args[0] + ": can't start: " + error.message)
+      }
     }
+    guard let place = found else { Process.fail(args[0] + ": not found") }
 
     // The window's size, from its wctl's first read.
     var size = (width: Int32(640), height: Int32(400))
