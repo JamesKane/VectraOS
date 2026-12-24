@@ -101,7 +101,13 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
     let headings = lines.filter { $0.hasPrefix("heading ") }
     print("settings-test: " + headings.joined(separator: ", "))
     check(headings.contains { $0.hasPrefix("heading drivers ") }, "devmgr's driver hosts are listed under drivers")
-    check(!headings.contains { $0.hasPrefix("heading other ") }, "and no process is under Other")
+    // The Inspector lists only what was running when it read the manifests' groups, so one reading is enough.
+    var unnamed = ""
+    for l in lines where l.hasPrefix("group ") && l.hasSuffix(" other") {
+      let pid = l.split(separator: " ")[1]
+      for p in lines where p.hasPrefix("process \(pid) ") { unnamed += (unnamed.isEmpty ? "" : ", ") + p }
+    }
+    check(unnamed.isEmpty && !headings.contains { $0.hasPrefix("heading other ") }, "and no process is under Other (\(unnamed.isEmpty ? "none" : unnamed))")
     // Its Plain list button turns the groups off, and a new start has them again: the view isn't kept.
     check(says(ns, "inspector", "view groups"), "it begins grouped")
     check(within(10) { focus(ns, "Inspector") }, "its window has the keyboard")

@@ -67,20 +67,19 @@ func readServices(_ ns: Namespace) -> [ProcLine] {
   return out
 }
 
-/// Every process's status line under /proc.
-func readProc(_ ns: Namespace) -> [ProcLine] {
-  guard let entries = try? ns.list("/proc") else { return [] }
-  var out: [ProcLine] = []
-  for e in entries {
-    guard let pid = UInt64(e.name), var f = try? ns.open("/proc/\(pid)/status"), let text = try? f.readText(),
-      var p = ProcLine.parse(pid: pid, text)
-    else { continue }
-    if var j = try? ns.open("/proc/\(pid)/jobs"), let jt = try? j.readText() {
-      p.jobs = jt.split(whereSeparator: { $0 == " " || $0.isNewline }).compactMap { UInt64($0) }
-    }
-    out.append(p)
+/// The pids under /proc; nil if it doesn't answer.
+func readPids(_ ns: Namespace) -> [UInt64]? {
+  guard let entries = try? ns.list("/proc") else { return nil }
+  return entries.compactMap { UInt64($0.name) }
+}
+
+/// A process's status line and jobs under /proc.
+func readProcess(_ ns: Namespace, _ pid: UInt64) -> ProcLine? {
+  guard var f = try? ns.open("/proc/\(pid)/status"), let text = try? f.readText(), var p = ProcLine.parse(pid: pid, text) else { return nil }
+  if var j = try? ns.open("/proc/\(pid)/jobs"), let jt = try? j.readText() {
+    p.jobs = jt.split(whereSeparator: { $0 == " " || $0.isNewline }).compactMap { UInt64($0) }
   }
-  return out
+  return p
 }
 
 @main struct InspectorMain {
@@ -130,8 +129,9 @@ func readProc(_ ns: Namespace) -> [ProcLine] {
           try? inbox.bell.wait(until: seen + 1)
           inbox.parked.withLock { $0 = false }
         } else {
-          let lines = proc ? readProc(ns) : readServices(ns)
-          let about = readAbout(ns)
+          let (lines, about) = proc
+            ? Inspector.reading(list: { readPids(ns) }, line: { readProcess(ns, $0) }, about: { readAbout(ns) })
+            : (readServices(ns), readAbout(ns))
           inbox.performed.withLock { $0 += 1 }
           inbox.lines.withLock { $0 = (lines, Clock.monotonic(), about) }
           wake()

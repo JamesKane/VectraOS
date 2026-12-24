@@ -21,6 +21,7 @@ Equal rows go by pid.
 It begins sorted by pid.
 The list is grouped under headings, each with its count, its CPU share and its memory, and a click on a heading folds it away: Apps (what was started from Deskbar's menu), Desktop (the window system, Deskbar, the console and the like), Drivers (a row for each device a driver runs for), System services (every other service) and Other (a process no manifest names).
 What a process is comes from the manifests: launcher(8)'s and devmgr(8)'s `about` give each service's job, its group and its `describe` sentence (manifest(6), driver(6)), and proc(4)'s `jobs` says which job a process is under; the deepest one that is named decides.
+A process that ends while the list is being read is left out of it.
 The sort works within a group, the search across them, and a group with none that match is hidden.
 The button beside the Search field, Plain list or Groups, and the program's Group or list processes menu entry, switch between the grouped view and one plain list.
 Selecting a process shows below the list what it is: its name and sentence, the group it is listed under, the services it uses and those that use it.
