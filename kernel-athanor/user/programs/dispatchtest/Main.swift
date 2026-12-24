@@ -185,8 +185,8 @@ func unsteady(_ d: IPCDispatcher) -> UInt64 {
     } catch { return 0x300 | UInt64(error.rawValue) }
 }
 
-/// The room a desktop needs: 200 Memories held and mapped at once (a handle table of 1022 slots), one of them mapped until the
-/// domain has all its 2048 mappings, each reached and the slots had again once they go, 600 badge values live on
+/// The room a desktop needs: 200 Memories held and mapped at once, one of them mapped until the
+/// domain has all its 8192 mappings, each reached and the slots had again once they go, 600 badge values live on
 /// one endpoint, and a Memory told its size and flags.
 func limits() throws(Status) -> UInt64 {
     final class Held { let h: Handle; init(_ h: consuming Handle) { self.h = h } }
@@ -203,11 +203,11 @@ func limits() throws(Status) -> UInt64 {
     k = 0
     while k < 200 { if load8(addresses[k]) != UInt64(k & 0xff) { return 0x200 } ; k += 1 }
     var more: [UInt64] = []
-    more.reserveCapacity(2048)
-    while more.count < 2048, let a = try? Memory.map(mems[0].h, length: 4096, Prot.read | Prot.write) { more.append(a) }
+    more.reserveCapacity(8192)
+    while more.count < 8192, let a = try? Memory.map(mems[0].h, length: 4096, Prot.read | Prot.write) { more.append(a) }
     k = 0
     while k < more.count { store8(more[k], UInt64(k & 0xff)); if load8(addresses[0]) != UInt64(k & 0xff) { return 0x203 }; k += 1 }
-    guard more.count > 1700, more.count < 1848 else { return 0x204 }                           // the 200, the program's own and these are all there are
+    guard more.count > 7800, more.count < 7992 else { return 0x204 }                           // the 200, the program's own and these are all there are
     for a in more { try Memory.unmap(a, length: 4096) }
     try Memory.unmap(try Memory.map(mems[0].h, length: 4096, Prot.read), length: 4096)
     let ep = try Endpoint.create()

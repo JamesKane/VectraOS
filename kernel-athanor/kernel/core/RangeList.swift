@@ -4,8 +4,10 @@
 // how many of them are marked (a device's mappings), and the largest free run between two of them; so to find a position or a free run looks at the
 // root and one chunk, and to look for marked entries passes over the chunks, and the lists, that have none.
 //
-// Sorted and without overlaps, the entries are sorted by their ends too. An insertion moves at most one chunk's entries, unless the root is full or no
-// frame is free: then every chunk up to the nearest with room gives its neighbour one, so all `capacity` slots are always reachable. What may need a
+// Sorted and without overlaps, the entries are sorted by their ends too. An insertion moves at most half a chunk's entries, unless the root is full or no
+// frame is free: then every chunk up to the nearest with room gives its neighbour one, so all `capacity` slots are always reachable. A chunk is a
+// ring, whose first entry may be in any slot (its line says which), so that to give one on and take one in writes that one entry. A chunk is read
+// through then only if the run that went with the entry was its largest. What may need a
 // frame is `reserve`, asked before anything changes; `insert` after it cannot fail. A chunk that empties gives its frame back.
 //
 // `l` is the root's address in the record. Everything here is called under the owner's lock. The stuck report alone reads a domain's list without it,
@@ -67,24 +69,30 @@ enum RangeList<E: RangeEntry> {
     private static func frame(_ l: UInt64, _ c: UInt64) -> UInt64 { Crucible.readWord(line(l, c)) }
     private static func low(_ l: UInt64, _ c: UInt64) -> UInt64 { Crucible.readWord(line(l, c) + 8) }
     private static func high(_ l: UInt64, _ c: UInt64) -> UInt64 { Crucible.readWord(line(l, c) + 16) }
-    private static func held(_ l: UInt64, _ c: UInt64) -> UInt64 { min(Crucible.readWord(line(l, c) + 24) & 0xffff_ffff, perChunk) }
+    /// A line's word 3: the entries (bits 0 to 15), the slot the first is in (16 to 31), and the marked ones (32 and up).
+    private static func held(_ l: UInt64, _ c: UInt64) -> UInt64 { min(Crucible.readWord(line(l, c) + 24) & 0xffff, perChunk) }
+    private static func first(_ l: UInt64, _ c: UInt64) -> UInt64 { Crucible.readWord(line(l, c) + 24) >> 16 & 0xffff }
+    private static func setFirst(_ l: UInt64, _ c: UInt64, _ s: UInt64) {
+        let at = line(l, c) + 24
+        Crucible.writeWord(at, Crucible.readWord(at) & ~0xffff_0000 | (s & (perChunk - 1)) << 16)
+    }
     private static func marked(_ l: UInt64, _ c: UInt64) -> UInt64 { Crucible.readWord(line(l, c) + 24) >> 32 }
     private static func run(_ l: UInt64, _ c: UInt64) -> UInt64 { Crucible.readWord(line(l, c) + 32) }
 
     /// Chunk `c` holds `n` entries now: its line is read off them again, and the list's counts follow.
     private static func settle(_ l: UInt64, _ c: UInt64, _ n: UInt64) {
-        let at = line(l, c), f = frame(l, c)
-        var i: UInt64 = 0, marks: UInt64 = 0, run: UInt64 = 0, end: UInt64 = 0, first: UInt64 = 0
+        let at = line(l, c)
+        var i: UInt64 = 0, marks: UInt64 = 0, run: UInt64 = 0, end: UInt64 = 0, lowest: UInt64 = 0
         while i < n {
-            let m = read(f, i)
-            if i == 0 { first = m.low } else { run = max(run, m.low - end) }
+            let m = read(l, c, i)
+            if i == 0 { lowest = m.low } else { run = max(run, m.low - end) }
             end = m.end
             if m.marked { marks += 1 }
             i += 1
         }
         Crucible.writeWord(l + wCount * 8, count(l) - held(l, c) + n)
         Crucible.writeWord(l + wMarked * 8, marked(l) - marked(l, c) + marks)
-        Crucible.writeWord(at + 8, first); Crucible.writeWord(at + 16, end); Crucible.writeWord(at + 24, n | marks << 32); Crucible.writeWord(at + 32, run)
+        Crucible.writeWord(at + 8, lowest); Crucible.writeWord(at + 16, end); Crucible.writeWord(at + 24, n | first(l, c) << 16 | marks << 32); Crucible.writeWord(at + 32, run)
     }
 
     /// A line for a chunk in `f`, empty, as the root's number `c`; those from `c` on move up one.
@@ -109,14 +117,35 @@ enum RangeList<E: RangeEntry> {
 
     // MARK: a chunk's entries
 
-    private static func read(_ f: UInt64, _ i: UInt64) -> E { E.read(f + i * 32) }
-    private static func write(_ f: UInt64, _ i: UInt64, _ e: E) { e.write(f + i * 32) }
-    /// `n` entries from slot `i` of `f` to slot `j` of `g`, which may be the same frame and overlap.
-    private static func move(_ f: UInt64, _ i: UInt64, to g: UInt64, _ j: UInt64, _ n: UInt64) {
-        let words = n * 4, from = f + i * 32, to = g + j * 32
+    /// Entry `i` of chunk `c`, counted from its first.
+    private static func place(_ l: UInt64, _ c: UInt64, _ i: UInt64) -> UInt64 { frame(l, c) + ((first(l, c) + i) & (perChunk - 1)) * 32 }
+    private static func read(_ l: UInt64, _ c: UInt64, _ i: UInt64) -> E { E.read(place(l, c, i)) }
+    private static func write(_ l: UInt64, _ c: UInt64, _ i: UInt64, _ e: E) { e.write(place(l, c, i)) }
+    private static func copy(_ from: UInt64, _ to: UInt64) {
         var w: UInt64 = 0
-        if to <= from { while w < words { Crucible.writeWord(to + w * 8, Crucible.readWord(from + w * 8)); w += 1 } }
-        else { w = words; while w > 0 { w -= 1; Crucible.writeWord(to + w * 8, Crucible.readWord(from + w * 8)) } }
+        while w < 4 { Crucible.writeWord(to + w * 8, Crucible.readWord(from + w * 8)); w += 1 }
+    }
+    /// Makes a hole at entry `i` of chunk `c`, which holds `n` and has room, by moving the shorter side of it out by one.
+    private static func part(_ l: UInt64, _ c: UInt64, _ i: UInt64, of n: UInt64) {
+        if i < n - i {
+            setFirst(l, c, first(l, c) &- 1)
+            var k: UInt64 = 0
+            while k < i { copy(place(l, c, k + 1), place(l, c, k)); k += 1 }
+        } else {
+            var k = n
+            while k > i { k -= 1; copy(place(l, c, k), place(l, c, k + 1)) }
+        }
+    }
+    /// Closes entry `i` of chunk `c`, which holds `n`, over, from its shorter side.
+    private static func close(_ l: UInt64, _ c: UInt64, _ i: UInt64, of n: UInt64) {
+        if i < n - 1 - i {
+            var k = i
+            while k > 0 { k -= 1; copy(place(l, c, k), place(l, c, k + 1)) }
+            setFirst(l, c, first(l, c) + 1)
+        } else {
+            var k = i
+            while k + 1 < n { copy(place(l, c, k + 1), place(l, c, k)); k += 1 }
+        }
     }
 
     // MARK: looking
@@ -124,12 +153,11 @@ enum RangeList<E: RangeEntry> {
     /// The lowest entry that ends above `x`: the one that holds it, or the next.
     static func from(_ l: UInt64, _ x: UInt64) -> Place? {
         let n = used(l)
-        var c: UInt64 = 0
-        while c < n, high(l, c) <= x { c += 1 }
+        var c: UInt64 = 0, z = n
+        while c < z { let k = (c + z) / 2; if high(l, k) > x { z = k } else { c = k + 1 } }
         guard c < n else { return nil }
-        let f = frame(l, c)
         var a: UInt64 = 0, b = held(l, c) - 1                                                 // the last one's end is above it
-        while a < b { let k = (a + b) / 2; if read(f, k).end > x { b = k } else { a = k + 1 } }
+        while a < b { let k = (a + b) / 2; if read(l, c, k).end > x { b = k } else { a = k + 1 } }
         return Place(chunk: c, slot: a)
     }
     /// The highest entry that begins below `x`.
@@ -143,7 +171,7 @@ enum RangeList<E: RangeEntry> {
         guard let p = from(l, x), self[l, p].low <= x else { return nil }
         return p
     }
-    static subscript(_ l: UInt64, _ p: Place) -> E { read(frame(l, p.chunk), p.slot) }
+    static subscript(_ l: UInt64, _ p: Place) -> E { read(l, p.chunk, p.slot) }
     /// The next one up, of the chunks that hold a marked one if `only`.
     static func after(_ l: UInt64, _ p: Place, marked only: Bool = false) -> Place? {
         if p.slot + 1 < held(l, p.chunk) { return Place(chunk: p.chunk, slot: p.slot + 1) }
@@ -160,7 +188,7 @@ enum RangeList<E: RangeEntry> {
         var i = i, c: UInt64 = 0
         while c < used(l) {
             let n = held(l, c), f = frame(l, c)
-            if i < n { return f == 0 ? nil : read(f, i) }
+            if i < n { return f == 0 ? nil : E.read(f + ((first(l, c) + i) & (perChunk - 1)) * 32) }
             i -= n; c += 1
         }
         return nil
@@ -173,9 +201,8 @@ enum RangeList<E: RangeEntry> {
         while c < used(l) {
             if low(l, c) - at >= bytes { return at }
             if run(l, c) >= bytes {
-                let f = frame(l, c)
                 var i: UInt64 = 1
-                while i < held(l, c) { let end = read(f, i - 1).end; if read(f, i).low - end >= bytes { return end }; i += 1 }
+                while i < held(l, c) { let end = read(l, c, i - 1).end; if read(l, c, i).low - end >= bytes { return end }; i += 1 }
             }
             at = high(l, c)
             c += 1
@@ -207,24 +234,24 @@ enum RangeList<E: RangeEntry> {
             at = Place(chunk: 0, slot: 0)
         }
         if held(l, at.chunk) == perChunk { at = makeRoom(l, at) }
-        let f = frame(l, at.chunk), n = held(l, at.chunk)
-        move(f, at.slot, to: f, at.slot + 1, n - at.slot)
-        write(f, at.slot, e)
+        let n = held(l, at.chunk)
+        part(l, at.chunk, at.slot, of: n)
+        write(l, at.chunk, at.slot, e)
         settle(l, at.chunk, n + 1)
     }
 
     /// Another entry in place `p`, between the same neighbours.
     static func replace(_ l: UInt64, _ p: Place, _ e: E) {
-        write(frame(l, p.chunk), p.slot, e)
+        write(l, p.chunk, p.slot, e)
         settle(l, p.chunk, held(l, p.chunk))
     }
     /// Another entry in place `p` over the same range, marked or not as it was: nothing the root says changes.
-    static func update(_ l: UInt64, _ p: Place, _ e: E) { write(frame(l, p.chunk), p.slot, e) }
+    static func update(_ l: UInt64, _ p: Place, _ e: E) { write(l, p.chunk, p.slot, e) }
 
     static func remove(_ l: UInt64, _ p: Place) {
-        let f = frame(l, p.chunk), n = held(l, p.chunk)
+        let n = held(l, p.chunk)
         guard n > 1 else { return drop(l, p.chunk) }
-        move(f, p.slot + 1, to: f, p.slot, n - p.slot - 1)
+        close(l, p.chunk, p.slot, of: n)
         settle(l, p.chunk, n - 1)
     }
 
@@ -242,7 +269,8 @@ enum RangeList<E: RangeEntry> {
             open(l, c + 1, frame: new)
             if at.slot == perChunk { return Place(chunk: c + 1, slot: 0) }
             let half = perChunk / 2
-            move(frame(l, c), half, to: new, 0, perChunk - half)
+            var k = half
+            while k < perChunk { copy(place(l, c, k), new + (k - half) * 32); k += 1 }
             settle(l, c, half); settle(l, c + 1, perChunk - half)
             return at.slot <= half ? at : Place(chunk: c + 1, slot: at.slot - half)
         }
@@ -250,23 +278,53 @@ enum RangeList<E: RangeEntry> {
         while up < used(l), held(l, up) == perChunk { up += 1 }
         while down > 0, held(l, down - 1) == perChunk { down -= 1 }                             // `down - 1` has room, or there is none below
         if up < used(l), down == 0 || up - c <= c - down + 1 {
-            while up > c { giveUp(l, up - 1); up -= 1 }
+            shiftUp(l, from: c, to: up)
             return at                                                                             // its last went, so `at` is no further than the end
         }
-        var goal = c, slot = at.slot, k = down - 1
+        var goal = c, slot = at.slot
         if slot == 0 { goal -= 1; slot = perChunk }                                                  // the end of the full one below (`insert` takes one with room)
-        while k < goal { giveDown(l, k + 1); k += 1 }
+        shiftDown(l, from: goal, to: down - 1)
         return Place(chunk: goal, slot: slot - 1)
     }
-    /// Chunk `c`'s last entry becomes the first of the one above; its first the last of the one below.
-    private static func giveUp(_ l: UInt64, _ c: UInt64) {
-        let f = frame(l, c), g = frame(l, c + 1), n = held(l, c), k = held(l, c + 1)
-        move(g, 0, to: g, 1, k); move(f, n - 1, to: g, 0, 1)
-        settle(l, c, n - 1); settle(l, c + 1, k + 1)
+    /// Chunk `c`'s last entry goes to the front of the next, that one's last to the next again, up to chunk `d`, which has room: all between are full.
+    private static func shiftUp(_ l: UInt64, from c: UInt64, to d: UInt64) {
+        var e = read(l, c, perChunk - 1), k = c + 1
+        settle(l, c, perChunk - 1)
+        while k < d {
+            let last = read(l, k, perChunk - 1), gone = last.low - read(l, k, perChunk - 2).end, new = low(l, k) - e.end
+            setFirst(l, k, first(l, k) &- 1)                                                          // the slot its last had is now its first
+            write(l, k, 0, e)
+            exchanged(l, k, in: e, out: last, gone: gone, new: new)
+            e = last; k += 1
+        }
+        let n = held(l, d)
+        setFirst(l, d, first(l, d) &- 1); write(l, d, 0, e)
+        settle(l, d, n + 1)
     }
-    private static func giveDown(_ l: UInt64, _ c: UInt64) {
-        let f = frame(l, c), g = frame(l, c - 1), n = held(l, c), k = held(l, c - 1)
-        move(f, 0, to: g, k, 1); move(f, 1, to: f, 0, n - 1)
-        settle(l, c - 1, k + 1); settle(l, c, n - 1)
+    /// The same downwards: chunk `c`'s first goes to the end of the one below, down to chunk `d`.
+    private static func shiftDown(_ l: UInt64, from c: UInt64, to d: UInt64) {
+        var e = read(l, c, 0), k = c
+        setFirst(l, c, first(l, c) + 1)
+        settle(l, c, perChunk - 1)
+        while k > d + 1 {
+            k -= 1
+            let out = read(l, k, 0), gone = read(l, k, 1).low - out.end, new = e.low - high(l, k)
+            setFirst(l, k, first(l, k) + 1)
+            write(l, k, perChunk - 1, e)
+            exchanged(l, k, in: e, out: out, gone: gone, new: new)
+            e = out
+        }
+        let n = held(l, d)
+        write(l, d, n, e)
+        settle(l, d, n + 1)
+    }
+    /// The line of full chunk `c`, which took `e` in at one end and gave `out` from the other: with them came the free run `new`, and went `gone`.
+    private static func exchanged(_ l: UInt64, _ c: UInt64, in e: E, out: E, gone: UInt64, new: UInt64) {
+        if gone == run(l, c), new < gone { return settle(l, c, perChunk) }                            // it may have been the largest
+        let at = line(l, c), more: UInt64 = e.marked ? 1 : 0, less: UInt64 = out.marked ? 1 : 0
+        Crucible.writeWord(at + 8, read(l, c, 0).low); Crucible.writeWord(at + 16, read(l, c, perChunk - 1).end)
+        Crucible.writeWord(at + 24, Crucible.readWord(at + 24) + (more << 32) - (less << 32))
+        Crucible.writeWord(at + 32, max(run(l, c), new))
+        Crucible.writeWord(l + wMarked * 8, marked(l) + more - less)
     }
 }

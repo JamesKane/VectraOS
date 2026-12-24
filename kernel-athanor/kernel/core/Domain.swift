@@ -715,7 +715,7 @@ enum Domain {
 }
 
 extension Domain.Mapping: RangeEntry {
-    static var chunks: UInt64 { 16 }
+    static var chunks: UInt64 { 64 }
     var low: UInt64 { va }
     var marked: Bool { access.isDevice }
     static func read(_ at: UInt64) -> Self {

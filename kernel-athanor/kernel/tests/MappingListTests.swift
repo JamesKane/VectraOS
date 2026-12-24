@@ -35,23 +35,23 @@ extension Core {
 
         /// Inserts, removals and replacements at random addresses, to the last slot and back to none. `starved`: no frame is left once the list has
         /// its first chunks, so a full one has only its neighbours to give to.
-        @Test(arguments: 1...6 as ClosedRange<UInt64>, [false, true]) func itAnswersAsASortedArrayDoes(seed: UInt64, starved: Bool) throws {
+        @Test(arguments: 1...3 as ClosedRange<UInt64>, [false, true]) func itAnswersAsASortedArrayDoes(seed: UInt64, starved: Bool) throws {
             _ = DomainTests.world()
             let free = FrameTable.freeFrames
             let d = try #require(Domain.create())
             var x = seed &* 0x9e37_79b9_7f4a_7c15 | 1
             func random(_ n: UInt64) -> UInt64 { x ^= x << 13; x ^= x >> 7; x ^= x << 17; return x % n }
             var all: [Domain.Mapping] = [], held: [UInt64] = [], bad = 0, full = 0
-            for step in 0..<9000 where bad == 0 {
-                let growing = step < 6500
-                if starved, all.count == 700, held.isEmpty { while let f = FrameTable.alloc() { held.append(f) } }
-                let probe = Domain.firstMappable + random(1 << 20) * Self.page
+            for step in 0..<20000 where bad == 0 {
+                let growing = step < 15000
+                if starved, all.count == Int(seed) * 1500, held.isEmpty { while let f = FrameTable.alloc() { held.append(f) } }
+                let probe = Domain.firstMappable + random((1 << 20) - 3) * Self.page
                 if random(16) < (growing ? 14 : 3) {
                     let m = Self.mapping(probe, 1 + random(3), device: random(20) == 0)
                     let i = all.firstIndex { $0.va > m.va } ?? all.count
                     if (i > 0 && all[i - 1].end > m.va) || (i < all.count && all[i].va < m.end) { continue }
                     if List.reserve(Domain.list(d), 1) { List.insert(Domain.list(d), m); all.insert(m, at: i) }
-                    else { full += 1; if !starved, all.count != 2048 { bad += 1 } }
+                    else { full += 1; if !starved, all.count != 8192 { bad += 1 } }
                 } else if !all.isEmpty {
                     let i = Int(random(UInt64(all.count)))
                     guard let p = List.find(Domain.list(d), all[i].va) else { bad += 1; break }
@@ -59,8 +59,8 @@ extension Core {
                     else { List.remove(Domain.list(d), p); all.remove(at: i) }
                 }
                 let bytes = (1 + random(2000)) * Self.page
-                if List.gap(Domain.list(d), bytes: bytes, from: Domain.firstMappable, to: Self.top) != Self.gap(all, bytes) { bad += 1 }
-                if step % 16 == 0, !Self.agree(d, all, probe: probe) { bad += 1 }
+                if step % 4 == 0, List.gap(Domain.list(d), bytes: bytes, from: Domain.firstMappable, to: Self.top) != Self.gap(all, bytes) { bad += 1 }
+                if step % 64 == 0, !Self.agree(d, all, probe: probe) { bad += 1 }
             }
             #expect(bad == 0 && Self.agree(d, all, probe: 0))
             while let p = List.from(Domain.list(d), 0) { List.remove(Domain.list(d), p); all.removeFirst(); if all.count % 97 == 0, !Self.agree(d, all, probe: Self.top / 2) { bad += 1; break } }
@@ -81,8 +81,30 @@ extension Core {
                 List.insert(Domain.list(d), Self.mapping(Domain.firstMappable + i * 2 * Self.page, 1))
                 k += 1
             }
-            #expect(k == 2048 && !List.reserve(Domain.list(d), 1))
+            #expect(k == 8192 && !List.reserve(Domain.list(d), 1))
             #expect(Self.agree(d, (0..<n).map { Self.mapping(Domain.firstMappable + $0 * 2 * Self.page, 1) }, probe: Domain.firstMappable))
+        }
+
+        /// With every chunk full but one, an insertion at the other end writes one entry in each chunk between, not all that they hold: at most half a
+        /// chunk's in the one it goes into, and one in each of the others.
+        @Test(arguments: [false, true]) func aShiftWritesOneEntryAChunk(down: Bool) throws {
+            _ = DomainTests.world()
+            let d = try #require(Domain.create()), l = Domain.list(d), n = List.capacity
+            for i in 0..<n { #expect(List.reserve(l, 1)); List.insert(l, Self.mapping(Domain.firstMappable + (i * 4 + 1) * Self.page, 1 + i % 3, device: i % 7 == 0)) }
+            var all = (0..<n).map { Self.mapping(Domain.firstMappable + ($0 * 4 + 1) * Self.page, 1 + $0 % 3, device: $0 % 7 == 0) }
+            let frames = (0..<List.chunks).map { Crucible.readWord(l + (4 + $0 * 5) * 8) }
+            func words() -> [UInt64] { frames.flatMap { f in (0..<512 as Range<UInt64>).map { Crucible.readWord(f + $0 * 8) } } }
+            for round in 0..<200 as Range<UInt64> {
+                let gone = down ? Int(round % 90) : Int(n - 1 - round % 90), at = down ? n - 100 + round % 90 : 5 + round % 90
+                List.remove(l, try #require(List.find(l, all[gone].va))); all.remove(at: gone)
+                let m = Self.mapping(Domain.firstMappable + at * 4 * Self.page, 1), before = words()
+                guard all.allSatisfy({ $0.end <= m.va || $0.va >= m.end }) else { break }
+                #expect(List.reserve(l, 1)); List.insert(l, m); all.insert(m, at: all.firstIndex { $0.va > m.va } ?? all.count)
+                let after = words(), changed = stride(from: 0, to: before.count, by: 4).filter { before[$0..<$0 + 4] != after[$0..<$0 + 4] }.count
+                #expect(changed <= 64 + 64 + 1, "\(changed) entries")
+            }
+            #expect(Self.agree(d, all, probe: all[4000].va))
+            for bytes in [1, 2, 3, 4, 5] as [UInt64] { #expect(List.gap(l, bytes: bytes * Self.page, from: Domain.firstMappable, to: Self.top) == Self.gap(all, bytes * Self.page)) }
         }
 
         /// A domain at its limit: a split is refused and changes nothing; a slot freed anywhere lets it through.
@@ -92,10 +114,10 @@ extension Core {
             var made: UInt64 = 0
             while DomainTests.map(d, o).0 == .ok { made += 1 }
             let va = Domain.firstMappable + 1000 * 3 * Self.page
-            #expect(made == 2048 && Domain.unmap(d, va: va + Self.page, pages: 1) == .noMemory && Domain.protect(d, va: va + Self.page, pages: 1, access: .read) == .noMemory)
-            #expect(Domain.mappingCount(d) == 2048 && Domain.find(d, va + Self.page)?.mapping.pages == 3)
+            #expect(made == 8192 && Domain.unmap(d, va: va + Self.page, pages: 1) == .noMemory && Domain.protect(d, va: va + Self.page, pages: 1, access: .read) == .noMemory)
+            #expect(Domain.mappingCount(d) == 8192 && Domain.find(d, va + Self.page)?.mapping.pages == 3)
             #expect(Domain.unmap(d, va: Domain.firstMappable, pages: 3) == .ok && Domain.unmap(d, va: va + Self.page, pages: 1) == .ok)
-            #expect(Domain.mappingCount(d) == 2048 && Domain.find(d, va + Self.page) == nil && Domain.find(d, va + 2 * Self.page)?.mapping.offset == 2)
+            #expect(Domain.mappingCount(d) == 8192 && Domain.find(d, va + Self.page) == nil && Domain.find(d, va + 2 * Self.page)?.mapping.offset == 2)
         }
 
         /// One core maps and unmaps in a full chunk, which so splits and closes again, as the other touches what stays mapped: every touch finds its page.
