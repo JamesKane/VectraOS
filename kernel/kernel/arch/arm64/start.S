@@ -12,6 +12,7 @@
 #define STACK_SIZE 0x4000
 
 #include "handoff.h"
+#include "el0.h"
 // (RAM_BASE and the handoff words: include/handoff.h.) Without a handoff (QEMU -kernel) the core index is
 // MPIDR's Aff0 and the platform is QEMU virt's.
 
@@ -149,7 +150,7 @@ _start:
     // FP/SIMD: enabled (the Swift is built without it, but the compiler may still touch the registers)
     mov     x4, #(3 << 20)
     msr     cpacr_el1, x4
-    mov     x4, #2                           // CNTKCTL_EL1.EL0VCTEN: EL0 may read the counter, on every core
+    mov     x4, #EL0_CNTKCTL                 // EL0 may read the counter, and the event stream is on (el0.h). Every core, and a warm boot, comes through here
     msr     cntkctl_el1, x4
     msr     mdscr_el1, xzr                   // no software step, breakpoint or watchpoint left on by firmware: its reset value is unknown, and EL0 would take them
     adrp    x4, vectors
@@ -181,10 +182,11 @@ _start:
     tlbi    vmalle1
     dsb     nsh
     isb
-    // SCTLR: M, C, I; SA, SA0 (stack alignment); everything else off
+    // SCTLR: M, C, I; SA, SA0 (stack alignment); nTWE, and not nTWI (el0.h); everything else off
     mrs     x4, sctlr_el1
-    ldr     x5, =((1 << 0) | (1 << 2) | (1 << 12) | (1 << 3) | (1 << 4))
+    ldr     x5, =((1 << 0) | (1 << 2) | (1 << 12) | (1 << 3) | (1 << 4) | SCTLR_NTWE)
     orr     x4, x4, x5
+    bic     x4, x4, #SCTLR_NTWI              // an EL1 entry keeps what firmware left
     msr     sctlr_el1, x4
     isb
 

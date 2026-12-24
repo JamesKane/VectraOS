@@ -26,6 +26,7 @@ At most 4087 domains exist at once (fewer on a machine with less than 4 GB of me
 `fault_bind` names an Endpoint or a Badge with CALL to which the domain's unfillable faults become calls (kind 1 a missing page, 2 a permission fault, 3 a bus error, 7 no memory free for the page); 0 unbinds.
 The call has tag 0 and eight words (thread, kind, address, pc, sp, two syndrome words, flags).
 Any other exception a thread takes in user mode (a Swift trap, an undefined instruction, a divide error, a register, port or debug access it may not make, a misaligned pc or sp) is a fault too: kind 2, the address its pc, and the machine's word for it in the first syndrome word, on arm64 ESR_EL1 (class 0x3C is a trap), on amd64 the vector from bit 32 up with the error code below.
+The arm64 instructions that wait are none: `wfe` waits for an event, one of which comes every 4096 ticks of the counter if nothing else sends one, and `wfi` returns at once.
 On arm64 an SError from user mode is such a fault of the thread that ran: kind 2, address 0, the syndrome's exception class 0x2F. With RAS each entry to the kernel synchronises a pending SError first, so it is charged to the thread whose accesses raised it, and a call it interrupted is made again if the thread is resumed.
 The reply's tag is the verdict: 0 runs the instruction again, 1 resumes at a given pc, 2 ends the thread and 3 ends the domain with the code in the first reply word.
 A fault with no endpoint ends the domain.

@@ -108,7 +108,11 @@ func threadTrap(_ frame: UnsafeMutablePointer<UInt64>, _ esr: UInt64) {
     case 0x15: cause = .call
     case 0x20, 0x24:                                       // an instruction abort (its syndrome has no write bit), a data abort
         cause = .fault(address: arch_far(), write: esr >> 26 == 0x24 && esr & (1 << 6) != 0, translation: dfsc >= 4 && dfsc <= 7, syndrome: esr)
-    case 0x01: unsafe frame[32] &+= 4; return             // wfe or wfi, where the machine traps them: hints, which may end at once
+    case 0x01:                                             // a wfi: a hint, which may end at once. (Not a wfe, bit 0 of the syndrome: EL0 runs it, el0.h.)
+#if !ATHANOR_RELEASE
+        if esr & 1 != 0 { _ = unsafe NativeWorld.fetchAdd(ptr(trappedWaitsAddress), 1, .relaxed) }
+#endif
+        unsafe frame[32] &+= 4; return
     default:
         // Any other exception is the thread's fault, never the kernel's: a brk (a Swift trap), an undefined instruction, a system register, vector or
         // debug access EL0 may not make, a misaligned pc or sp, an illegal state. A permission fault at its pc, the ESR its syndrome. (Only an abort
@@ -128,6 +132,10 @@ var mcExitedAddress: UInt64 { coreWord(7) }      // cores that left the loop
 var mcTimersAddress: UInt64 { coreWord(8) }      // cores whose timer was still armed when they went idle at the end
 var mcReportedAddress: UInt64 { coreWord(9) }      // the boot thread has reported (from whichever core it was on)
 var mcFramesAddress: UInt64 { coreWord(11) }      // each core's frame, by index (8 bytes each)
+#if !ATHANOR_RELEASE
+var userWaitsAddress: UInt64 { coreWord(12) }     // cores that let EL0 run `wfe`, as each stops running threads (`arch_el0_waits`)
+var trappedWaitsAddress: UInt64 { coreWord(13) }  // `wfe`s of EL0 that trapped all the same
+#endif
 var mcCoresAddress: UInt64 { coreWord(10) }      // how many cores, from core 0, run threads while mcGo is 1
 
 /// A core other than the boot core, while the multi-core test or the system runs: pick a thread, run it until it idles the core, wait to be kicked.
@@ -151,6 +159,9 @@ func athanorCoreLoop(_ core: UInt64, until end: UInt64 = mcDoneAddress) {
     _ = unsafe NativeWorld.fetchAdd(ptr(mcTimersAddress), arch_timer_enabled(), .acqRel)
     arch_timer_stop()
     if end == mcDoneAddress {
+#if !ATHANOR_RELEASE
+        _ = unsafe NativeWorld.fetchAdd(ptr(userWaitsAddress), arch_el0_waits(), .acqRel)
+#endif
         _ = unsafe NativeWorld.fetchAdd(ptr(mcExitedAddress), 1, .acqRel)
         arch_sev()
     }
@@ -167,6 +178,9 @@ func userCoresStart(_ cores: UInt64) -> Bool {
     }
     unsafe NativeWorld.store(ptr(mcDoneAddress), 0, .relaxed); unsafe NativeWorld.store(ptr(mcExitedAddress), 0, .relaxed)
     unsafe NativeWorld.store(ptr(mcTimersAddress), 0, .relaxed)
+#if !ATHANOR_RELEASE
+    unsafe NativeWorld.store(ptr(userWaitsAddress), 0, .relaxed)
+#endif
     unsafe NativeWorld.store(ptr(mcCoresAddress), cores, .relaxed)
     unsafe NativeWorld.store(ptr(mcGoAddress), 1, .release)
     kickAll(0)
@@ -186,6 +200,19 @@ func userCoresStop(_ cores: UInt64) {
     c = 1
     while c < cores { FrameTable.free(unsafe NativeWorld.load(ptr(mcFramesAddress + c * 8), .relaxed)); c += 1 }
 }
+
+#if !ATHANOR_RELEASE
+/// After userboot's run (its other cores have stopped): on how many of its cores EL0 could wait for an event, read from each core's own registers at the
+/// end, and how many `wfe`s trapped.
+func userWaitsReport(_ cores: UInt64) {
+    let others = cores > 1 ? unsafe NativeWorld.load(ptr(userWaitsAddress), .acquire) : 0
+    let trapped = unsafe NativeWorld.load(ptr(trappedWaitsAddress), .acquire)
+    console {
+        putsRaw("athanor: user mode waits with wfe, the event stream on, on "); putDecRaw(others + arch_el0_waits()); putsRaw(" of "); putDecRaw(cores)
+        putsRaw(" cores; "); putDecRaw(trapped); putsRaw(" trapped\n")
+    }
+}
+#endif
 
 func multiCoreTest(started: UInt64) {
     guard hasLoader(), started > 1 else { return }

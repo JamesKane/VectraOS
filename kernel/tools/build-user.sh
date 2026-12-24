@@ -73,6 +73,9 @@ objs=()
 if [ "$prog" = smpstress ]; then
   object "$here/user/programs/smpstress/Child.S" "$tmp/child.o"
   objs+=("$tmp/child.o")
+elif [ "$prog" = conformance ]; then
+  object "$here/user/programs/conformance/Wait.S" "$tmp/wait.o"
+  objs+=("$tmp/wait.o")
 fi
 # @IPCLibrary's plugin (system/ipc/macros), which CMake's vx target builds first.
 plugin="$here/../.build/debug/IPCMacros"

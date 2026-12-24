@@ -2,8 +2,7 @@
 // kernel conformance suite for the calls: every handle-taking call refuses a null, a stale and a wrong-kind handle in the order bad handle, no rights,
 // invalid; memory (map, protect, unmap, resize, limits) leaks no frame it can see; endpoints, signals and wait sets poll and time out; address waits
 // refuse a changed word; domains end with their code; a trap is its thread's fault; scheduling contexts are configured, read and bound, and a thread yields; every core that
-// runs threads runs one while a spinner for each core reported spins. Nothing here
-// is timed.
+// runs threads runs one while a spinner for each core reported spins, waiting for events as it does. Nothing here is timed.
 import Sys
 
 nonisolated(unsafe) var passed = 0
@@ -434,6 +433,10 @@ nonisolated(unsafe) var spinnersDone: UInt32 = 0
 nonisolated(unsafe) var spinnersSatisfied: UInt32 = 0
 nonisolated(unsafe) var spinnersStarted: UInt32 = 0xffff_ffff       // set once every spinner has started
 nonisolated(unsafe) var runningCores: UInt64 = 0                 // a bit for each core judged
+nonisolated(unsafe) var waitsReturned: UInt32 = 0
+@_extern(c, "conf_wait_hints") func confWaitHints()
+/// Each also waits as a contended lock of Swift's does (Wait.S), over and over while it spins, so on whichever cores it runs: a wait that faulted would
+/// end this program, and one that nothing ended would leave it spinning.
 func spinUntilEveryCoreRan(_ unused: UInt64) {
     let n = Load.cores, mask = runningCores
     var began = InlineArray<16, UInt64>(repeating: 0)
@@ -442,10 +445,12 @@ func spinUntilEveryCoreRan(_ unused: UInt64) {
     var all = false
     while !all {
         all = true
+        confWaitHints()
         c = 0
         while c < n { if mask >> UInt64(c) & 1 != 0, Load.busyNanoseconds(core: c) <= began[c] { all = false }; c += 1 }
     }
     // It spins on until every spinner has seen every core move: one that ended first could leave a core idle that a later one still waits for.
+    _ = ath_add32(address(of: &waitsReturned), 1)
     _ = ath_add32(address(of: &spinnersSatisfied), 1)
     while ath_load32(address(of: &spinnersSatisfied)) < ath_load32(address(of: &spinnersStarted)) {}
     _ = ath_add32(address(of: &spinnersDone), 1)
@@ -469,6 +474,7 @@ func everyCore() {
         _ = sys(Call.addrWait, address(of: &spinnersDone), UInt64(done), 0, 0)
     }
     check(true, "every core that runs threads ran one while the spinners spun")
+    check(Int(ath_load32(address(of: &waitsReturned))) == threads.count, "each spinner's waits for an event came back", got: UInt64(ath_load32(address(of: &waitsReturned))))
     for t in threads {
         var state = sys(Call.threadInfo, t)
         while state.status == S.ok, state.r1 != 4 { yieldSlice(); state = sys(Call.threadInfo, t) }

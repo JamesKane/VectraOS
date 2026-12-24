@@ -206,6 +206,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^beta: ok$"
                    "^athanor: conformance: [0-9]+ of [0-9]+ checks passed$"
                    "^athanor: smpstress: [0-9]+ of [0-9]+ checks passed$"
+                   "^athanor: user mode waits with wfe, the event stream on, on 4 of 4 cores; 0 trapped$"
                    "^athanor: random: seeded from .+$"
                    "^athanor: hwprobe: random answered 32 bytes twice, and they differ$"
                    "^athanor: hwprobe: a derived lease.s end raised its holder.s signal, seen by a Wait_Set: quiescing, then clear$"

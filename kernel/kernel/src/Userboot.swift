@@ -187,6 +187,9 @@ func runUserboot() {
     SchedContext.release(sched)
 #if !ATHANOR_RELEASE
     callStatusReport()
+#if arch(arm64)
+    userWaitsReport(cores)
+#endif
 #endif
     Kernel.teardown()
     Scheduler.shutdown()
