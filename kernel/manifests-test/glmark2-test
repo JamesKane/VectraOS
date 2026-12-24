@@ -1,0 +1,10 @@
+# marktest (user/test/swift/MarkTest.swift) with glmark2: its short run, and the closing of its window.
+service glmark2-test
+program marktest
+arg glmark2
+arg glmark2-forever
+stack 128
+until
+launcher
+use windows
+grant windows manage

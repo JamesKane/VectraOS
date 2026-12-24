@@ -1,5 +1,5 @@
 # Tier 1 (cmake/Tier1.cmake: C, C++ and full Swift by the *-vectraos toolchain), where it is asked for: its runtime and standard library take a
-# quarter of an hour to build, and no other image needs them. Two images: full Swift's own checks, and gl-test (gl-test(8)) on the desktop, which
+# quarter of an hour to build, and only the everyday image takes more of it than its own two (everyday-apps.cmake: glmark2, vkmark). Those two: full Swift's own checks, and gl-test (gl-test(8)) on the desktop, which
 # needs a GPU that renders (tools/check-venus.sh). Included by both arches' files after gpu.cmake.
 #   cmake --preset arm64 -B build/tier1-arm64 -DATHANOR_TIER1=ON && cmake --build build/tier1-arm64 --target athanor-swift-esp athanor-gl-esp
 option(ATHANOR_TIER1 "Build tier 1's programs with the *-vectraos toolchain" OFF)
@@ -43,6 +43,33 @@ if(ATHANOR_TIER1)
   athanor_tier1_libraries(_gl_entries ${_swift_libs} ${_gl_libs})
   list(APPEND _gl_entries bin/gl-test=${_t1}/gl-test etc/manifests/gl-test.manifest=${_manifests}/gl-test)
   athanor_variant(gl ${ATHANOR_KERNEL_IMAGE} "${_gl_entries}" ${_swift_libs} ${_gl_libs} ${_t1}/gl-test ${_manifests}/gl-test)
+  # What glmark2 and vkmark are bound to: the Swift runtime with Foundation, and the libraries of the system and the GPU.
+  get_property(_mark_libs GLOBAL PROPERTY CROI_TIER1_SHARED)
+  list(FILTER _mark_libs EXCLUDE REGEX "^lib/lib(Kit.*|.*App|Rc|Commands|Guide.*|Terminal.*|Tracker|Notices)\\.so=")
+  set(_mark_swift ${_swift_libs})
+  foreach(_n _FoundationCShims _FoundationCollections FoundationEssentials)
+    list(APPEND _mark_swift ${_t1}/shared/lib${_n}.so)
+  endforeach()
+  athanor_tier1_libraries(_mark_libs ${_mark_swift})
+  list(REMOVE_DUPLICATES _mark_libs)
+  # Each on the desktop, for a GPU that renders (tools/check-venus.sh ... glmark2-test, vkmark-test): one short scene, and a run without an end
+  # whose window is asked to close (user/test/swift/MarkTest.swift).
+  croi_user_program(${_programs}/marktest PIE SYS IPC SWIFT ${_repo}/user/test/swift/MarkTest.swift ${_repo}/user/test/swift/BoardGPU.swift ${_repo}/drivers/gpu/mali/lib/Farewell.swift)
+  foreach(_a glmark2 vkmark)
+    string(TOUPPER ${_a} _upper)
+    get_property(_program GLOBAL PROPERTY CROI_TIER1_${_upper})
+    get_property(_data GLOBAL PROPERTY CROI_TIER1_${_upper}_DATA)
+    if(_program)
+      get_filename_component(_name ${_program} NAME)
+      set(_mark_entries ${ATHANOR_BOOTFS_ENTRIES})
+      list(FILTER _mark_entries EXCLUDE REGEX "^etc/manifests/(desktop-test|base-test|log-test|plumb-test|crasher|flaky|levels|levels-warn|wedge)\\.manifest=")
+      list(APPEND _mark_entries ${_mark_libs} bin/${_name}=${_program} ${_data} bin/marktest=${_programs}/marktest)
+      foreach(_m ${_a} ${_a}-forever ${_a}-test)
+        list(APPEND _mark_entries etc/manifests/${_m}.manifest=${_manifests}/${_m})
+      endforeach()
+      athanor_variant(${_a} ${ATHANOR_KERNEL_IMAGE} "${_mark_entries}")
+    endif()
+  endforeach()
   if(ATHANOR_QEMU)
     add_test(NAME athanor-uefi-boot-swift
              COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_SWIFT_ESP} ${CROI_EDK2_DIR} 4

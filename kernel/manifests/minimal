@@ -1,0 +1,7 @@
+# The SDK's reference app (sdk(2)) as an app of the everyday image: it draws until it is closed.
+service minimal
+describe The SDK's smallest example program: a window that changes colour
+program minimal
+stack 128
+app Minimal
+use windows

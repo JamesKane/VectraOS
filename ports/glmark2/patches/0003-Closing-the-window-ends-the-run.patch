@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VectraOS port <port@vectraos.invalid>
+Date: Wed, 23 Dec 2026 12:00:00 +0000
+Subject: [PATCH] [VectraOS] Closing the window ends the run
+
+NativeStateVectraOS asks EGL, after each swap and before each frame, whether
+the last one failed with EGL_BAD_NATIVE_WINDOW, as a swap to a closed window
+does, and then tells the main loop to quit.
+
+diff --git a/src/native-state-vectraos.cpp b/src/native-state-vectraos.cpp
+index 4bb9fee..ad15c1e 100644
+--- a/src/native-state-vectraos.cpp
++++ b/src/native-state-vectraos.cpp
+@@ -15,7 +15,14 @@
+ #include "log.h"
+ #include "options.h"
+ 
+-NativeStateVectraOS::NativeStateVectraOS()
++/* libEGL's, which the program is linked with; glad's header would rename it. */
++extern "C" int32_t eglGetError(void);
++
++namespace {
++const int32_t bad_native_window = 0x300B; /* EGL_BAD_NATIVE_WINDOW */
++}
++
++NativeStateVectraOS::NativeStateVectraOS() : closed_(false)
+ {
+     std::memset(&window_, 0, sizeof(window_));
+ }
+@@ -69,11 +76,20 @@ NativeStateVectraOS::visible(bool /*v*/)
+ bool
+ NativeStateVectraOS::should_quit()
+ {
+-    /* EGL gives no window events: a run ends when its benchmarks do. */
+-    return false;
++    look();
++    return closed_;
+ }
+ 
+ void
+ NativeStateVectraOS::flip()
+ {
++    look();
++}
++
++/* A swap to a window that was closed fails with EGL_BAD_NATIVE_WINDOW, which is all EGL says of it. */
++void
++NativeStateVectraOS::look()
++{
++    if (!closed_ && eglGetError() == bad_native_window)
++        closed_ = true;
+ }
+diff --git a/src/native-state-vectraos.h b/src/native-state-vectraos.h
+index 1ea6698..9f3b6b9 100644
+--- a/src/native-state-vectraos.h
++++ b/src/native-state-vectraos.h
+@@ -47,7 +47,10 @@ public:
+     void flip();
+ 
+ private:
++    void look();
++
+     struct vectra_egl_window window_;
++    bool closed_;
+     WindowProperties properties_;
+ };
+ 

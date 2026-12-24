@@ -246,7 +246,7 @@ function(croi_tier1 bootfs_var depends_var)
                      CSOURCES system/fdio/native/open.c system/fdio/native/nftw.c
                      USES Fs Node INCLUDES system/trace/c/include)
   # dlopen (dlfcn(2), system/ld/native): tier 0's, for tier 1's programs that load libraries while they run.
-  croi_tier1_library(Ld SOURCES system/ld/native/Linker.swift system/ld/native/Exports.swift USES Loader Sys)
+  croi_tier1_library(Ld SOURCES system/ld/native/Linker.swift system/ld/native/Exports.swift USES Loader Sys INCLUDES system/trace/c/include)
   # The desktop's libraries (D107): the text stack, the theme, UICore,
   # Radharc's protocol, the plumber's messages and the SDK, from the same
   # sources as tier 0's; then Kit, its platform and its sample.

@@ -6,16 +6,14 @@ import Node
 import Sys
 import VX
 
-/// `gpuwindow SECONDS`: a window of Loinnir's to drag about on a board's desktop: upright bars, on which a window composed in pieces shows a
-/// step, and a turning square. Its title counts the time left, and the desktop's notices say when it begins and when it is about to end. Then
-/// it says what it presented and whether Radharc sampled its frames where they lie, and exits: gpuapp (user/test/swift/GPUApp.swift) stops the GPU
-/// after it.
+/// `gpuwindow [SECONDS]`: a window of Loinnir's to drag about on a board's desktop: upright bars, on which a window composed in pieces shows a
+/// step, and a turning square. It ends when it is closed, or after SECONDS, which its title counts and the desktop's notices announce. Then it says
+/// what it presented and whether Radharc sampled its frames where they lie: gpuapp (user/test/swift/GPUApp.swift) stops the GPU after it.
 @main
 struct GPUWindow {
     static func main() {
-        guard let ns = Namespace.process, let seconds = Startup.current.args.dropFirst().first.flatMap({ Int64($0) }) else {
-            Process.fail("usage: gpuwindow SECONDS")
-        }
+        let arg = Startup.current.args.dropFirst().first, seconds = arg.flatMap { Int64($0) }
+        guard let ns = Namespace.process, arg == nil || seconds != nil else { Process.fail("usage: gpuwindow [SECONDS]") }
         if GPUClient.GPUContext.namespace == nil { GPUClient.GPUContext.namespace = ns }
         do throws(LoinnirError) { try show(ns, seconds) } catch { Process.fail("the window ended early: " + text(error)) }
     }
@@ -26,6 +24,7 @@ struct GPUWindow {
         case .outOfMemory(let what): return "out of memory for " + what
         case .lost: return "the device is lost"
         case .window(let why): return "the window: " + why
+        case .vulkan(.failed(let call, let code)): return "no GPU that renders, or it failed: " + call + " gave \(code.rawValue)"
         default: return "a call of the GPU's failed"
         }
     }
@@ -34,7 +33,7 @@ struct GPUWindow {
         if !ns.writeText("/svc/notices/post", "title=\"" + title + "\" body=\"" + body + "\" lamp=info\n") { print("gpuwindow: no notice: " + title) }
     }
 
-    static func show(_ ns: Namespace, _ seconds: Int64) throws(LoinnirError) {
+    static func show(_ ns: Namespace, _ seconds: Int64?) throws(LoinnirError) {
         guard var loop = try? Loop() else { throw .unsupported("no event loop") }
         let win: WindowID
         do throws(WindowError) { win = try loop.openWindow("Loinnir", width: 480, height: 320) } catch { throw .window("Radharc opens none") }
@@ -46,13 +45,15 @@ struct GPUWindow {
         for _ in 0..<4 { buffers.append(try gpu.alloc(.upload, bytes: 4096)) }
         var done: [UInt64] = [0, 0, 0, 0]
         let before = sampled(ns)
-        let end = Clock.monotonic() + seconds * 1_000_000_000
-        notice(ns, "The desktop is yours", "Drag the windows. It ends in " + spoken(seconds) + ", when the machine restarts.")
-        var warned = seconds <= 30, config: Configure?, titled: Int64 = -1, n = 0
+        let end = seconds.map { Clock.monotonic() + $0 * 1_000_000_000 } ?? .max / 2
+        if let seconds {
+            notice(ns, "The desktop is yours", "Drag the windows. It ends in " + spoken(seconds) + ", when the machine restarts.")
+        }
+        var warned = (seconds ?? 0) <= 30, open = true, config: Configure?, titled: Int64 = -1, n = 0
         var turn: (c: Float, s: Float) = (1, 0)
-        while Clock.monotonic() < end {
+        while open && Clock.monotonic() < end {
             let left = (end - Clock.monotonic() + 999_999_999) / 1_000_000_000
-            if left != titled {
+            if seconds != nil && left != titled {
                 titled = left
                 loop.setTitle(win, "Loinnir: ends in " + spoken(left))
             }
@@ -62,7 +63,11 @@ struct GPUWindow {
             }
             loop.requestFrame(win)
             for e in loop.wait(until: Deadline(ns: Deadline.now.ns &+ 25_000_000)) where e.window == win {
-                if case .configure(let c) = e.payload { config = c }
+                switch e.payload {
+                case .configure(let c): config = c
+                case .close: open = false
+                default: break
+                }
             }
             guard let config, loop.canPresent(win), let target = try gpu.frame(&loop, config) else { continue }
             let k = n % buffers.count

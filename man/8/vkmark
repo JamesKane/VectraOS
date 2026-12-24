@@ -1,13 +1,13 @@
 page vkmark 8
 summary the Vulkan benchmark vkmark, ported: its scenes' frames a second over our Vulkan layer, in a window of Radharc's or headless
-names vkmark vkmark-offscreen vkmark-window vkmark-second
+names vkmark vkmark-offscreen vkmark-window vkmark-second vkmark-test
 src ports/vkmark/README.md ports/vkmark/fetch.sh ports/vkmark/apply-patches.sh ports/vkmark/patches ports/vkmark/vkmark.manifest ports/vkmark/vkmark-offscreen.manifest ports/vkmark/vkmark-window.manifest ports/vkmark/vkmark-second.manifest cmake/Vkmark.cmake
 keys vulkan benchmark score frames fps vkmark port gpu mali swapchain headless surface window radharc tier 1
 
 # SYNOPSIS
 
 ```text
-echo start vkmark >/svc/launcher/ctl
+start vkmark
 vkmark [--winsys headless|vectraos] [-s WxH] [--fullscreen]
        [-p fifo|mailbox|immediate] [-b BENCHMARK]...
        [--run-forever] [-l] [-d]
@@ -46,9 +46,10 @@ A pause of `VKMARK_DUMP_PACE_US` (25000 by default) follows each line, so that a
 With `VKMARK_DUMP_DIR`, the frame is also written there in full as a PPM.
 With `VKMARK_GPU_TIME=K:E`, K frames of each scene, every E-th, are each timed alone with two timestamp queries, the queue idle before and after it, and a `vkg` line gives their median, least and most in microseconds and the time of an empty pair; the waits slow the scene a little.
 
-On the Orange Pi 6 Plus it is an app of the desktop image, started by the launcher (`echo start vkmark >/svc/launcher/ctl`) once Radharc is up.
-Three images run it on the board until it ends, then reboot, built on request: `esp-board-vkmark`, the board image's drivers with no desktop, runs it headless at 800 by 600 (`vkmark-offscreen.manifest`); `esp-board-vkmark-window` adds Radharc on the display and runs it in a window of 800 by 600 (`vkmark-window.manifest`); `esp-board-vkmark-two` runs a second vkmark beside it, paced by the display (`-p fifo`, `vkmark-second.manifest`), so each scene is two GPU applications at once and the score is the first's, at the rate the other leaves it.
-docs/boards/orangepi-6-plus/vk.md has what they measured.
+On the Orange Pi 6 Plus it is an app of the everyday image (vx-build(1)) where the tree is configured with tier 1 and has the port's source: `vkmark` in Deskbar's menu, or `start vkmark`.
+Where no GPU renders it says so, as DIAGNOSTICS has it, and ends.
+A build with `ATHANOR_TIER1` on also makes the `vkmark` image, whose `vkmark-test` has it draw one short scene and end, then closes the window of a run without an end; `kernel/tools/check-venus.sh BUILD EDK2 ARCH vkmark-test` boots it on a Linux host whose QEMU has a GL virtio GPU.
+`vkmark-offscreen.manifest` (headless), `vkmark-window.manifest` and `vkmark-second.manifest` (a second vkmark beside it, paced by the display) are services that run it once at 800 by 600, for an image that ends when it does; docs/boards/orangepi-6-plus/vk.md has what such runs measured.
 
 # FILES
 
@@ -65,7 +66,7 @@ A failure is vkmark's message, `Error:` and what failed, and the exit code 1: fo
 
 # BUGS
 
-Nothing builds the port or the board images that run it.
+No image is built with `vkmark-offscreen`, `vkmark-window` or `vkmark-second`.
 There is no IMMEDIATE in a window: Radharc composes at its vblank, so `-p immediate` fails there.
 On a headless surface a finite acquire timeout is not kept: an acquire always returns at once, with a fence and semaphore that the GPU signals.
 A window doesn't follow a resize: vkmark makes its swapchain once.

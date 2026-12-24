@@ -1,0 +1,12 @@
+# glmark2 drawing one scene without an end, until its window is closed, which marktest does.
+service glmark2-forever
+program glmark2-es2-vectraos
+arg --run-forever
+arg -b
+arg build:model=bunny:duration=3
+stack 256
+app glmark2-forever
+test
+use windows
+mount /dev devmgr/dev
+mount /lib/glmark2 bootfs/lib/glmark2

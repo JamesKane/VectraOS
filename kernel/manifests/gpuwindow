@@ -1,0 +1,9 @@
+# gpuwindow (user/test/swift/GPUWindow.swift) as an app of the everyday image: a window drawn by the GPU, until it is closed.
+service gpuwindow
+describe Spinning square: a window drawn by the graphics processor
+program gpuwindow
+stack 1024
+app Spinning Square
+use windows
+use notices
+mount /dev devmgr/dev

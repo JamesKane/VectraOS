@@ -5,6 +5,7 @@
 # triangle`.
 service vulkan-test
 program vulkan-test
+stack 256
 app vulkan-test
 test
 mount /dev devmgr/dev

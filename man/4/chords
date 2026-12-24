@@ -41,7 +41,9 @@ Its manifest:
 ```text
 service chords
 program chords
+stack 128
 use windows
+grant windows manage
 grant windows shortcuts
 mount /data fs/volume optional
 restart on-failure

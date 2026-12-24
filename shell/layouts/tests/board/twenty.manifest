@@ -3,6 +3,7 @@
 # starts when asked and ends with `kill twenty`.
 service twenty
 program twenty
+stack 128
 use windows
 app Twenty
 test

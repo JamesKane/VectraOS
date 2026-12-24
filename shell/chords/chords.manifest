@@ -5,6 +5,7 @@ service chords
 describe Shortcuts: runs the desktop's key combinations
 group desktop
 program chords
+stack 128
 use windows
 grant windows manage
 grant windows shortcuts

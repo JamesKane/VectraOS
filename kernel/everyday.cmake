@@ -13,6 +13,7 @@ foreach(_m about/about guide/guide inspector/inspector notices/notices tracker/t
 endforeach()
 list(APPEND _everyday bin/mali=${_programs}/mali ${_blob_entry})
 list(APPEND _everyday_files ${_programs}/mali ${_programs}/linlon ${_programs}/dptx ${_blob})
+include(${CMAKE_CURRENT_LIST_DIR}/everyday-apps.cmake)
 
 add_custom_command(OUTPUT ${_e}/release
   COMMAND ${CMAKE_COMMAND} -DOUT=${_e}/release -DSRC=${_repo} -DARCH=arm64 "-DMACHINE=Orange Pi 6 Plus" -P ${_repo}/cmake/WriteRelease.cmake
@@ -61,5 +62,5 @@ if(CROI_DEBUG AND ATHANOR_QEMU)
                   ${_everyday_files} ${_memory_files} ${_s}/cpu/tests/terminal.pub ${_s}/cpu/tests/node.keys)
   add_test(NAME athanor-uefi-boot-everyday
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-everyday.sh ${ATHANOR_EVERYDAYTEST_ESP} ${CROI_EDK2_DIR} 4 ${VX})
-  set_tests_properties(athanor-uefi-boot-everyday PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=240;ATHANOR_GPU=2d;ATHANOR_SOUND=hda")
+  set_tests_properties(athanor-uefi-boot-everyday PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=240;ATHANOR_GPU=2d;ATHANOR_SOUND=hda;ATHANOR_EVERYDAY_APPS=${_everyday_apps}")
 endif()
