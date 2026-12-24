@@ -104,8 +104,11 @@ final class Instance: @unchecked Sendable {
 
   /// Waits until it has ended.
   func waitForEnd() throws(Status) {
-    let set = try WaitSet.create()
-    try WaitSet.watch(set, domain, mask: 1, cookie: 1)
+    guard let set = try? WaitSet.create(), (try? WaitSet.watch(set, domain, mask: 1, cookie: 1)) != nil else {
+      // No room for a set to wait on: its devices are still not to be touched before it has ended.
+      while !ended { sleep(until: Clock.monotonic() + 1_000_000) }
+      return
+    }
     var events = Events()
     while !ended { try WaitSet.wait(set, into: &events) }
   }

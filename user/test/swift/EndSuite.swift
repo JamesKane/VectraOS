@@ -8,6 +8,7 @@ import Sys
 /// which names the step on the command line as `sdtest.end=`): `fault` and
 /// `exit` have the build of devmgr this image has do that, `kill` asks for
 /// its end in every way there is, is refused, and has the machine rebooted;
+/// `full` takes every Signal the kernel can make and has the machine rebooted by a session it had before;
 /// each with writes to two NVMe disks under way, one raw and slow, one
 /// through fs. `look` is the boot after one of them. The host judges the disks.
 enum EndSuite {
@@ -38,6 +39,7 @@ enum EndSuite {
             print("sdtest: devmgr can't be ended")
             return reboot(ns)
         }
+        if step.elementsEqual("full".utf8) { return full(ns) }
         // No answer comes to this: it is asked on a thread of its own, or this one would wait with it.
         let asked = String(decoding: step, as: UTF8.self)
         do throws(Status) { _ = try Thread.spawn { _ = ns.writeText("/devmgr/ctl", asked) } } catch { return check(false, "a thread") }
@@ -45,7 +47,35 @@ enum EndSuite {
         check(false, "the machine runs on after devmgr's end")
     }
 
-    static func refused(_ ns: Namespace) {
+    /// Every Signal there is, held here, so that no program can make a session, or a thread it waits for. (Not every Memory: a program whose heap
+    /// has to grow ends without one.)
+    static func full(_ ns: Namespace) {
+        guard var ctl = try? ns.open("/svc/machine/ctl"), (try? ctl.stat(fields: 0)) != nil else { return check(false, "the machine's ctl") }
+        var held = Held()
+        let signals = held.fill { () throws(Status) in try Signal.create() }
+        print("sdtest: \(signals.count) signals, then status \(signals.end.rawValue)")
+        check(signals.end == .noMemory && signals.count > 0, "the kernel has no Signal left")
+        print("sdtest: the kernel has no signal left")
+        check((try? ctl.writeText("reboot")) != nil, "the machine is asked to reboot")
+        sleep(until: Clock.monotonic() + 30_000_000_000)
+        _ = consume held
+        check(false, "the machine reboots")
+    }
+
+    struct Held: ~Copyable {
+        var raw: [UInt64] = []
+        /// Makes them until it is refused: how many, and why not one more.
+        mutating func fill(_ make: () throws(Status) -> Handle) -> (count: Int, end: Status) {
+            var count = 0
+            while true {
+                do throws(Status) { raw.append(try make().release()) } catch { return (count, error) }
+                count += 1
+            }
+        }
+    }
+
+    static func refused(
+_ ns: Namespace) {
         check(!ns.writeText("/svc/launcher/ctl", "kill devmgr"), "the launcher's kill")
         check(!ns.writeText("/svc/launcher/ctl", "restart devmgr"), "the launcher's restart")
         var found = 0

@@ -39,7 +39,8 @@ extension FsService {
       // Waits until the commit has ended, however long that takes, so a write
       // that returns says it is on the disk; one that failed is the write's error.
       let ticket: SyncTicket
-      do throws(Status) { ticket = try SyncTicket() } catch { throw .io }
+      let spare = lock.withLock { () -> SyncTicket? in defer { spareTicket = nil }; return spareTicket }
+      do throws(Status) { if let spare { ticket = spare } else { ticket = try SyncTicket() } } catch { throw .io }
       lock.withLock { requests.append(.sync(ticket)) }
       requestBell.ring()
       do throws(Status) {
@@ -47,7 +48,11 @@ extension FsService {
       } catch {
         throw .io
       }
-      if lock.withLock({ ticket.failed }) { throw .io }
+      let failed = lock.withLock { () -> Bool in
+        spareTicket = ticket
+        return ticket.failed
+      }
+      if failed { throw .io }
       return
     } else if words == [Array("snap".utf8)] {
       request = .snap

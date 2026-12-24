@@ -86,6 +86,8 @@ public final class Launcher: @unchecked Sendable {
     /// The current instance; nil once its end has been seen.
     var instance: Instance?
     var export: Export?
+    /// What stands by to write its `shutdown` line (Standby.swift).
+    var teller: Teller?
     /// Its /svc tree, if it uses any service.
     var svc: NodeTree?
     /// The /svc trees of the services that use it, and its name there, to
@@ -190,6 +192,9 @@ public final class Launcher: @unchecked Sendable {
   var machineAsked = false
   /// The machine's commands under way, and whether one was refused because a device may run on past a reset.
   var commands = 0, staysUp = false
+  /// The thread that stands by for a command, and what it was given (Standby.swift).
+  var commandHand: Standby?
+  var commandGiven: (@Sendable () -> Void)?
   let mutex = Lock()
   /// One install at a time: the check that a name is free and its service.
   let installing = Lock()
@@ -739,6 +744,7 @@ public final class Launcher: @unchecked Sendable {
       s.starting = false
       if s.instance != nil { s.state = "running" }
     }
+    standBy(s)
   }
 
   /// The namespace a manifest grants, in order: /svc (the services it uses),
@@ -973,6 +979,8 @@ public final class Launcher: @unchecked Sendable {
       code = made.returnCode ?? -1
       s.instance = nil
       s.export?.ended()
+      s.teller?.standby.leave()
+      s.teller = nil
       s.state = "exited \(code)"
       guard !stopping else { return false }
       // The launch's own end is made of these: never restarted.
@@ -1399,15 +1407,19 @@ public final class Launcher: @unchecked Sendable {
   /// Writes `text` to `service`'s `file` on a thread of its own, waited for
   /// until it answers or ends, `last` nanoseconds at the last.
   func tell(_ service: String, _ file: String, _ text: String, last: Int64) -> ShutdownAnswer {
-    let answer = Locked<ShutdownAnswer?>(nil)
-    let thread = try? Worker { [self] in
-      var its = ShutdownAnswer.not("")
-      if var client = try? open(service) {
-        if (try? client.writeText(text + "\n", file)) != nil { its = .taken } else if let says = try? client.readText(file) { its = .not(says) }
-      }
-      answer.withLock { $0 = its }
+    // The one that stands by; told already, or for a service that has none, another.
+    let kept = locked { () -> Teller? in
+      guard let s = services.first(where: { NodeIPC.same($0.manifest.service, service) && !$0.removed }) else { return nil }
+      defer { s.teller = nil }
+      return s.teller
     }
-    if let thread {
+    guard let teller = kept ?? (try? Teller(self, service, file, text)) else {
+      log?("\(service) can't be told its shutdown line: no thread to do it")
+      return .not("")
+    }
+    let answer = teller.answer, thread = teller.standby.thread
+    teller.standby.go()
+    do {
       let start = Clock.monotonic()
       thread.join(deadline: start + min(shutdownPatience.said, last))
       if answer.withLock({ $0 == nil }), last > shutdownPatience.said {
@@ -1416,7 +1428,9 @@ public final class Launcher: @unchecked Sendable {
         if answer.withLock({ $0 == nil }) { log?("\(service) hasn't answered its shutdown line in \(last / 1_000_000_000) s: going on without it") }
       }
     }
-    return answer.withLock { $0 } ?? .not("")
+    guard let its = answer.withLock({ $0 }) else { return .not("") }
+    if let s = self.service(service) { standBy(s) }
+    return its
   }
 
   /// What the one that holds the hardware has said of its devices, by its
@@ -1461,6 +1475,7 @@ public final class Launcher: @unchecked Sendable {
       if let s = service(u.service), holdsRoot(s) { resetMachine("\(u.service) didn't take its shutdown line", devices: Devices(.not(u.says))) }
     }
     stopMachineTree()
+    dismiss()
     if let statusNode { tree.remove(statusNode) }
     statusNode = nil
     if let c = locked({ control }) {

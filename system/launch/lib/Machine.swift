@@ -45,6 +45,7 @@ extension Launcher {
       ] + machineNodes(tree)
       let thread = try Worker { _ = try? dispatcher.run() }
       locked { machine = (dispatcher, tree, nodes, thread) }
+      standByForCommand()
     }
     guard let serving = locked({ machine?.dispatcher }) else { throw .badHandle }
     let ends = try serving.pair()
@@ -59,7 +60,10 @@ extension Launcher {
       body()
       locked { commands -= 1 }
     }
-    if thread == nil { locked { commands -= 1 } }
+    if thread == nil, !handOver(body) {
+      locked { commands -= 1 }
+      log?("a command can't be carried out: no thread to do it")
+    }
   }
 
   /// Before the launch's end stops the services: a command under way takes the

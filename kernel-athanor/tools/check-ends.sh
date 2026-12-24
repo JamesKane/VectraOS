@@ -16,7 +16,7 @@ cp "$work/raw.img" "$work/raw.before"
 export ATHANOR_NVME="athanor-scratch=$work/raw.img,throttling.iops-total=8 athanor-scratch=$work/volume.img"
 export ATHANOR_KEEP_LOG="$log" ATHANOR_EXPECT_EXIT=1
 # The image with each step on its command line.
-for s in fault exit kill look; do
+for s in fault exit kill full look; do
   cp -R "$esp" "$work/$s" || fail "a copy of the image"
   printf '%s sdtest.end=%s\n' "$(tr -d '\n' <"$esp/croi/cmdline")" "$s" >"$work/$s/croi/cmdline"
 done
@@ -50,5 +50,11 @@ boot look "$orderly" "^athanor: launcher: rebooting$"
 boot kill "$busy" "^athanor: launcher: devmgr: kill refused: it holds the hardware; reboot instead$" "^athanor: launcher: devmgr: restart refused: " "^sdtest: devmgr can't be ended$" \
   "^athanor: launcher: reboot: telling the services$" "$orderly" "^athanor: launcher: rebooting$"
 never "devmgr (exited|ended)|^devmgr: [^ ]+: ended; " "kill: devmgr or a driver of its ended"; ours kill
+boot look "$orderly" "^athanor: launcher: rebooting$"
+
+# The machine has no kernel object left to make a session or a thread of: what the way down needs was made before.
+boot full "$busy" "^sdtest: the kernel has no signal left$" "^athanor: launcher: reboot: telling the services$" \
+  "$orderly" "^athanor: launcher: rebooting$"
+never "take its shutdown line|can't be told" "full: a service wasn't told"; ours full
 boot look "$orderly" "^athanor: launcher: rebooting$"
 echo "ok: devmgr's end resets the machine before its devices' memory is another's, and the disks are sound"
