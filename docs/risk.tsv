@@ -22,6 +22,7 @@ boot/Loader/BootEntryRequest.swift	all	-	athanor-uefi-boot	man
 lib/bootentry/	all	BootEntryTests	athanor-uefi-boot	man
 boot/Loader/Slots.swift	all	-	athanor-uefi-boot	man
 lib/bootslot/	all	BootSlotTests	athanor-uefi-boot,athanor-uefi-boot-install-slots	man,loc
+lib/kernelplace/	all	KernelPlaceTests	athanor-uefi-boot,athanor-uefi-boot-baseline	man,loc
 boot/Loader/Devicetree.swift	-	-	-	-
 tools/qemu.sh	all	-	athanor-uefi-boot	-
 tools/peer-bench/	all	-	-	-
