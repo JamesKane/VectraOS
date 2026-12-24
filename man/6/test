@@ -48,4 +48,4 @@ logging(2), ath-log(2), launcher(8)
 # BUGS
 
 A program started with a stdout ring (stdio(2)) writes its lines to the ring, which holds no severities: every line of it is a line, whatever the level.
-The test programs of Athanor's images do not use these functions: each writes its own lines to the console with `Log.write` (`athanor: <name>: ...`), and the boot's check script (`kernel-athanor/tools/check-boot-uefi.sh`) matches them by pattern. Athanor's log has no severities, so there is no level to raise.
+The test programs of Athanor's images do not use these functions: each writes its own lines to the console with `Log.write` (`athanor: <name>: ...`), and the boot's check script (`kernel/tools/check-boot-uefi.sh`) matches them by pattern. Athanor's log has no severities, so there is no level to raise.

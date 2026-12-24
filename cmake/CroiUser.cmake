@@ -9,7 +9,7 @@ set(CROI_USER_COMMON_CFLAGS --target=${CROI_CLANG_TRIPLE} ${CROI_USER_CFLAGS} -s
     -fno-omit-frame-pointer -ffunction-sections -fdata-sections -fno-pic -fno-pie
     -I${PROJECT_SOURCE_DIR}/user/include -I${PROJECT_SOURCE_DIR}/system/libc/include
     -I${PROJECT_SOURCE_DIR}/system/sys/host/abi/include
-               -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include -I${CROI_FLOOR_DIR}/include -I${PROJECT_SOURCE_DIR}/lib/ring)
+               -I${PROJECT_SOURCE_DIR}/kernel/kernel/include -I${CROI_FLOOR_DIR}/include -I${PROJECT_SOURCE_DIR}/lib/ring)
 
 # croi_user_floor(): builds the floor and the libc once per tree:
 # ${CROI_USER_FLOOR} (libfloor.a) and ${CROI_USER_LIBC} (libc.a, its
@@ -23,7 +23,7 @@ function(croi_user_floor)
   set(_dir ${CMAKE_BINARY_DIR}/user-floor)
   set(_libc ${PROJECT_SOURCE_DIR}/system/libc)
   # The stamp every program carries of the kernel's interface (entry/stamp.S, linkmap(6)): it changes when abi-golden.txt does.
-  set(_golden ${PROJECT_SOURCE_DIR}/kernel-athanor/tests/abi-golden.txt)
+  set(_golden ${PROJECT_SOURCE_DIR}/kernel/tests/abi-golden.txt)
   file(SHA256 ${_golden} _stamp)
   string(SUBSTRING ${_stamp} 0 16 _stamp)
   set(CROI_ABI_STAMP 0x${_stamp} PARENT_SCOPE)
@@ -65,7 +65,7 @@ function(croi_user_floor)
   # The libc: PIE code, its module beside the floor's.
   set(_xcc)
   foreach(_f ${CROI_USER_CFLAGS} -fPIE -std=c23 -fno-omit-frame-pointer -I${_libc}/native/include
-             -I${_libc}/pthread/c/include -I${PROJECT_SOURCE_DIR}/user/include -I${PROJECT_SOURCE_DIR}/system/sys/host/abi/include -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include
+             -I${_libc}/pthread/c/include -I${PROJECT_SOURCE_DIR}/user/include -I${PROJECT_SOURCE_DIR}/system/sys/host/abi/include -I${PROJECT_SOURCE_DIR}/kernel/kernel/include
              -I${CROI_FLOOR_DIR}/include)
     list(APPEND _xcc -Xcc ${_f})
   endforeach()
@@ -112,7 +112,7 @@ function(croi_user_floor)
     set(_xcc)
     foreach(_f ${CROI_USER_CFLAGS} ${_code} -std=c23 -fno-omit-frame-pointer -I${_libc}/native/include -I${PROJECT_SOURCE_DIR}/user/include
                -I${PROJECT_SOURCE_DIR}/system/sys/host/abi/include
-               -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include -I${CROI_FLOOR_DIR}/include)
+               -I${PROJECT_SOURCE_DIR}/kernel/kernel/include -I${CROI_FLOOR_DIR}/include)
       list(APPEND _xcc -Xcc ${_f})
     endforeach()
     list(APPEND _commands COMMAND ${_swiftc} ${_xcc} -module-name Floor ${_module}
@@ -135,7 +135,7 @@ function(croi_user_floor)
   set(_xcc)
   foreach(_f ${CROI_USER_CFLAGS} -fPIE -std=c23 -fno-omit-frame-pointer -I${_libc}/pthread/c/include -I${_libc}/native/include
              -I${PROJECT_SOURCE_DIR}/user/include -I${PROJECT_SOURCE_DIR}/system/sys/host/abi/include
-               -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include -I${CROI_FLOOR_DIR}/include)
+               -I${PROJECT_SOURCE_DIR}/kernel/kernel/include -I${CROI_FLOOR_DIR}/include)
     list(APPEND _xcc -Xcc ${_f})
   endforeach()
   add_custom_command(OUTPUT ${_dir}/libc.a
@@ -174,7 +174,7 @@ function(croi_user_program output)
     set(_link -static -pie --no-dynamic-linker -ztext)
     set(_runtime ${CROI_USER_FLOOR_PIE})
   endif()
-  # What `vx abi-stamp` checks (kernel-athanor/stamp.cmake).
+  # What `vx abi-stamp` checks (kernel/stamp.cmake).
   set_property(GLOBAL APPEND PROPERTY CROI_USER_PROGRAMS ${output})
   if(NOT U_STACK)
     set(U_STACK 262144)
@@ -262,7 +262,7 @@ function(croi_user_program output)
     foreach(_f ${CROI_USER_CFLAGS} ${_cpie} -std=c23 -fno-omit-frame-pointer -I${PROJECT_SOURCE_DIR}/user/include
                -I${PROJECT_SOURCE_DIR}/system/libc/include
                -I${PROJECT_SOURCE_DIR}/system/sys/host/abi/include
-               -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include -I${CROI_FLOOR_DIR}/include ${_includes})
+               -I${PROJECT_SOURCE_DIR}/kernel/kernel/include -I${CROI_FLOOR_DIR}/include ${_includes})
       list(APPEND _xcc -Xcc ${_f})
     endforeach()
     set(_strict -strict-memory-safety -Werror StrictMemorySafety)
@@ -353,7 +353,7 @@ function(croi_user_library output)
     foreach(_f ${CROI_USER_CFLAGS} -fPIC -ftls-model=initial-exec -std=c23 -fno-omit-frame-pointer
                -I${PROJECT_SOURCE_DIR}/user/include -I${PROJECT_SOURCE_DIR}/system/libc/include
                -I${PROJECT_SOURCE_DIR}/system/sys/host/abi/include
-               -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include -I${CROI_FLOOR_DIR}/include)
+               -I${PROJECT_SOURCE_DIR}/kernel/kernel/include -I${CROI_FLOOR_DIR}/include)
       list(APPEND _xcc -Xcc ${_f})
     endforeach()
     list(APPEND _commands COMMAND ${CMAKE_Swift_COMPILER} -target ${CROI_SWIFT_TRIPLE}
@@ -434,7 +434,7 @@ function(croi_user_module name)
   set(_xcc)
   foreach(_f ${CROI_USER_CFLAGS} -fPIE -std=c23 -fno-omit-frame-pointer -I${PROJECT_SOURCE_DIR}/user/include
              -I${PROJECT_SOURCE_DIR}/system/libc/include -I${PROJECT_SOURCE_DIR}/system/sys/host/abi/include
-             -I${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include -I${CROI_FLOOR_DIR}/include)
+             -I${PROJECT_SOURCE_DIR}/kernel/kernel/include -I${CROI_FLOOR_DIR}/include)
     list(APPEND _xcc -Xcc ${_f})
   endforeach()
   set(_strict -strict-memory-safety -Werror StrictMemorySafety)
@@ -460,7 +460,7 @@ function(croi_user_module name)
     list(APPEND _depends ${PROJECT_SOURCE_DIR}/${_source})
   endforeach()
   file(GLOB_RECURSE _headers ${CROI_FLOOR_DIR}/include/* ${PROJECT_SOURCE_DIR}/user/include/* ${PROJECT_SOURCE_DIR}/system/sys/host/abi/include/*.h
-       ${PROJECT_SOURCE_DIR}/kernel-athanor/kernel/include/athanor/*.h ${PROJECT_SOURCE_DIR}/system/sys/abi/include/*)
+       ${PROJECT_SOURCE_DIR}/kernel/kernel/include/athanor/*.h ${PROJECT_SOURCE_DIR}/system/sys/abi/include/*)
   foreach(_i ${_includes})
     file(GLOB_RECURSE _more ${_i}/*)
     list(APPEND _headers ${_more})

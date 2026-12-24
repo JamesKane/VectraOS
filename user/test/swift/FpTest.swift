@@ -2,7 +2,7 @@
 
 import CroiRuntime
 
-/// The floating-point suite, a program of its own (kernel-athanor/
+/// The floating-point suite, a program of its own (kernel/
 /// programs.cmake's fptest): its first check is of the state its first
 /// thread was started with.
 @main

@@ -63,7 +63,7 @@ private struct Node {
 /// Ends `vx COMMAND` if the ELF file at `path` lacks the stamp of the kernel's interface, or has another than this tree's (when run in one).
 func checkInterface(_ path: String, as name: String, _ command: String) {
   guard let file = FileManager.default.contents(atPath: path).map({ Array($0) }), file.starts(with: [0x7F, 0x45, 0x4C, 0x46]) else { return }
-  let expected = FileManager.default.contents(atPath: "kernel-athanor/tests/abi-golden.txt").map { interfaceStamp(golden: Array($0)) }
+  let expected = FileManager.default.contents(atPath: "kernel/tests/abi-golden.txt").map { interfaceStamp(golden: Array($0)) }
   guard let stamp = (try? interfaceStamp(file)) ?? nil, expected == nil || stamp == expected else {
     fail("\(command): \(name) was built for another system or an older one: build it again and install it again")
   }

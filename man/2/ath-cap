@@ -1,7 +1,7 @@
 page ath-cap 2
 summary Athanor handles: close, attenuate, copy, inspect
 names ath-cap cap_close cap_attenuate cap_copy cap_info
-src kernel-athanor/kernel/include/athanor/abi.h
+src kernel/kernel/include/athanor/abi.h
 keys athanor handle capability rights close attenuate copy info
 lang c
 

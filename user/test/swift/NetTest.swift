@@ -3,8 +3,8 @@
 import Sys
 
 /// The network stack as its clients use it, over /net
-/// (kernel-athanor/programs.cmake's nettest). `nettest suite` has its other
-/// half on the host, kernel-athanor/tools/check-net.sh; `nettest lease` waits
+/// (kernel/programs.cmake's nettest). `nettest suite` has its other
+/// half on the host, kernel/tools/check-net.sh; `nettest lease` waits
 /// for a board's lease, says what it is and reboots.
 @main
 struct NetTest {

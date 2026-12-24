@@ -1,10 +1,11 @@
 # Kernel rules
 
 The kernel is Athanor, in Embedded Swift 6.4, with assembly only where Swift can't reach. amd64 and arm64.
-It is one Swift module (`kernel-athanor/tools/build-kernel.sh`, `build-kernel-amd64.sh`) and assembly. Its design is
+It is one Swift module (`kernel/tools/build-kernel.sh`, `build-kernel-amd64.sh`) and assembly. Its design is
 Athanor's; where a comment says "design 07 §5", it means that workspace's documents.
 
-Paths below that begin with `kernel/`, `core/`, `lib/` or `tools/` are under `kernel-athanor/`; `cmake/`, `man/` and `drivers/` are the repository's.
+Paths below that begin with `kernel/`, `core/`, `lib/`, `tests/` or `tools/` are inside the repository's `kernel/` (its `kernel/core` is `kernel/kernel/core`);
+`cmake/`, `man/` and `drivers/` are the repository's.
 
 ## Scope
 
@@ -23,7 +24,7 @@ Paths below that begin with `kernel/`, `core/`, `lib/` or `tools/` are under `ke
 - `kernel/crucible/{arm64,amd64,host}`: one `Crucible` for each machine and one for the host's tests. A new member lands with its first use, in all three.
 - `kernel/src`, `kernel/src-amd64`, `kernel/arch`: the entry, traps, interrupt controllers, console, and the self-tests.
 - `lib/memory`, `lib/object`, `lib/ring`: compiled into the kernel, and run by the model checker as they are.
-- `kernel/include/athanor/abi.h` is the ABI's source. `core/Abi.swift` is held to it by a host test, and it to `kernel-athanor/tests/abi-golden.txt`:
+- `kernel/include/athanor/abi.h` is the ABI's source. `core/Abi.swift` is held to it by a host test, and it to `tests/abi-golden.txt`:
   that file is regenerated on purpose, and its difference read.
 
 ## Concurrency
@@ -61,7 +62,7 @@ Paths below that begin with `kernel/`, `core/`, `lib/` or `tools/` are under `ke
 - No mapping is writable and executable, and an access never rises above the ceiling its mapper's right allowed.
 - A frame is zeroed before it is handed out.
 - A generation is never reused: a slot, a capability table's or an arena's, that reaches the last one is retired.
-- Every status a call can return is in its page (`man/2/ath-*`) and in `kernel-athanor/kernel/tests/call-statuses.txt`.
+- Every status a call can return is in its page (`man/2/ath-*`) and in `kernel/tests/call-statuses.txt`.
 - The kernel calls no UEFI service, boot or runtime: what it needs of them the loader asks before ExitBootServices and hands on, and nothing in the loader calls one
   after it, deinits included. On arm64 the kernel does call PSCI.
 

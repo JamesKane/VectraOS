@@ -1,7 +1,7 @@
 page ath-lease 2
 summary Athanor hardware: leases, windows, lines, streams, traps
 names ath-lease lease
-src kernel-athanor/kernel/include/athanor/abi.h
+src kernel/kernel/include/athanor/abi.h
 keys athanor hardware lease window line stream trap interrupt dma firmware
 lang c
 

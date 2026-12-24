@@ -12,7 +12,7 @@ extension Core {
 
         /// name -> (number, statuses)
         static func table() throws -> [String: (UInt64, [String])] {
-            let text = try String(contentsOfFile: root + "/kernel-athanor/kernel/tests/call-statuses.txt", encoding: .utf8)
+            let text = try String(contentsOfFile: root + "/kernel/kernel/tests/call-statuses.txt", encoding: .utf8)
             var out: [String: (UInt64, [String])] = [:]
             for line in text.split(whereSeparator: \.isNewline) where !line.hasPrefix("#") {
                 let w = line.split(separator: " ").map(String.init)

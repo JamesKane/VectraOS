@@ -1,6 +1,6 @@
 page panic 7
 summary what the kernel does when it can't go on
-src kernel-athanor/kernel/src/PanicRecord.swift kernel-athanor/kernel/src/Sched.swift kernel-athanor/kernel/src/Main.swift kernel-athanor/kernel/src-amd64/Trap.swift kernel-athanor/kernel/src/HandoffReport.swift
+src kernel/kernel/src/PanicRecord.swift kernel/kernel/src/Sched.swift kernel/kernel/src/Main.swift kernel/kernel/src-amd64/Trap.swift kernel/kernel/src/HandoffReport.swift
 keys panic record reset athanor.panic.reset fatal exception trap halt crash kernel fault athanor.panic command line
 
 # DESCRIPTION

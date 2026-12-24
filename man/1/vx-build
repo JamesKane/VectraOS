@@ -33,7 +33,7 @@ With no <arch> it tests both.
 It stops at the first arch whose build or tests fail, and exits 1.
 `--only` runs just the named `ctest` tests of each <arch>, after its build; a name an arch doesn't have is reported and skipped.
 
-`vx boot` builds the desktop's image of one <arch> (`amd64` by default) and boots it interactively in QEMU, by running `ninja -C build/<arch> run-desktop`: every service and app under its own manifest, on the machine the boot tests use (`kernel-athanor/tools/check-boot-uefi.sh`), with a window for the screen and the console on this terminal.
+`vx boot` builds the desktop's image of one <arch> (`amd64` by default) and boots it interactively in QEMU, by running `ninja -C build/<arch> run-desktop`: every service and app under its own manifest, on the machine the boot tests use (`kernel/tools/check-boot-uefi.sh`), with a window for the screen and the console on this terminal.
 Ctrl-A x quits QEMU; reboot(8) restarts the machine in the same QEMU.
 Its disk, 1 GiB and sparse, and its firmware's variables are kept in `build/<arch>/run-desktop/`; removing that directory starts afresh.
 Its network reaches nothing outside.

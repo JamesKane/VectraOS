@@ -1,6 +1,6 @@
 page ringtest 8
 summary check Node's bulk ring: a served tree, queue pairs on its files, reads in flight, writes behind
-src kernel-athanor/user/programs/ringtest/Main.swift system/node/lib/Bulk.swift system/node/lib/File.swift system/fdio/lib/Whole.swift
+src kernel/user/programs/ringtest/Main.swift system/node/lib/Bulk.swift system/node/lib/File.swift system/fdio/lib/Whole.swift
 keys node ring bulk pair attach NodeFile NodeBulkChannel FDIO descriptor doorbell counter sq cq data test
 
 # SYNOPSIS

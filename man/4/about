@@ -1,7 +1,7 @@
 page about 4
 summary About VectraOS: the machine and what it is doing now, in a window
 names about About AboutApp AboutParse AboutReading AboutSection
-src shell/about/Main.swift shell/about/app/About.swift shell/about/about.manifest kernel-athanor/manifests-test/about
+src shell/about/Main.swift shell/about/app/About.swift shell/about/about.manifest kernel/manifests-test/about
 keys about machine system processor cores memory storage graphics gpu renderer scanout display network theme uptime release fastfetch
 
 # SYNOPSIS

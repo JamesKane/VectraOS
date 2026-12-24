@@ -30,7 +30,7 @@ function(athanor_writes_check out name entries)
     endif()
   endforeach()
   list(JOIN index "," index)
-  set(${out} COMMAND ${CMAKE_COMMAND} -DNAME=${name} -DINDEX=${index} -P ${PROJECT_SOURCE_DIR}/kernel-athanor/tools/check-writes.cmake PARENT_SCOPE)
+  set(${out} COMMAND ${CMAKE_COMMAND} -DNAME=${name} -DINDEX=${index} -P ${PROJECT_SOURCE_DIR}/kernel/tools/check-writes.cmake PARENT_SCOPE)
 endfunction()
 
 # ALL: a plain build makes the image; empty (run.cmake), it is made when asked for.

@@ -1,5 +1,5 @@
 // The Athanor ABI header as a Clang module, for SysABI (Values.swift): the header is the one source of the numbers.
 module AthanorAbi [system] {
-  header "../../../../kernel-athanor/kernel/include/athanor/abi.h"
+  header "../../../../kernel/kernel/include/athanor/abi.h"
   export *
 }

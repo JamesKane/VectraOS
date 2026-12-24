@@ -3,7 +3,7 @@
 //   1. claims the 8 MiB of RAM the kernel's layout assumes (its image, its handoff and the panic record), before anything else is allocated, and stops
 //      with a message if firmware holds any of it;
 //   2. reads the slot's kernel.elf, bootfs.img and cmdline (Slots.swift), and copies each segment of the kernel to where it is linked;
-//   3. fills the handoff (kernel-athanor/kernel/include/handoff.h, 8-byte words at RAM_BASE + 0x10000) from ACPI: the console
+//   3. fills the handoff (kernel/kernel/include/handoff.h, 8-byte words at RAM_BASE + 0x10000) from ACPI: the console
 //      (DBG2, then SPCR), the PSCI conduit (FADT), the GIC and its ITS (MADT), the cores' MPIDRs (MADT, this core first) and the SBSA
 //      watchdog (GTDT);
 //   4. exits boot services, writes the memory map's range table, cleans what the kernel reads to the point of coherency, arms the

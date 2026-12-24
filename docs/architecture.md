@@ -28,7 +28,7 @@ The two code tiers come from todhchai:
 
 ## 2. Kernel
 
-The kernel is Athanor (`kernel-athanor/`), in Embedded Swift, on amd64 and
+The kernel is Athanor (`kernel/`), in Embedded Swift, on amd64 and
 arm64. It replaced Croi (`docs/athanor-rework-scope.md`). Its role is
 principle 4: a setup engine. Its rules are in `docs/kernel/rules.md`, and
 its calls in the manual, from ath-intro(2) on.
@@ -265,7 +265,7 @@ device: /dev/accel/<dev>  ctl node: load .vxm, bind rings, query caps
 
 ```
 boot/       UEFI loader                         ← croi/boot
-kernel-athanor/  the kernel, its libraries and images ← Athanor
+kernel/     the kernel, its libraries and images ← Athanor
 lib/        handoff, elf, pagetables, fmt, rt, ring
 system/     ipc, node, ns, launch, trace, libc   ← todhchai/system
 services/   radharc, plumber, net, 9gate, accel

@@ -1,6 +1,6 @@
 page install 8
 summary install the system a stick carries into free space on a disk, beside the systems already there
-src system/install/Main.swift system/install/Installer.swift system/install/lib/Plan.swift services/fatfs/server/NodeFatDevice.swift drivers/block/disk/lib/DiskTool.swift kernel-athanor/manifests-test/install-base kernel-athanor/manifests-test/cpu-install boot/Loader/BootEntryRequest.swift
+src system/install/Main.swift system/install/Installer.swift system/install/lib/Plan.swift services/fatfs/server/NodeFatDevice.swift drivers/block/disk/lib/DiskTool.swift kernel/manifests-test/install-base kernel/manifests-test/cpu-install boot/Loader/BootEntryRequest.swift
 keys install installer stick usb esp efi system partition taisce free space boot entry bootentry first last bootnext partition gpt virtio
 
 # SYNOPSIS

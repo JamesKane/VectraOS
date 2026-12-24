@@ -6,7 +6,7 @@ import Sys
 
 /// ramdisk(4) as fs uses a disk: what it says it is, sectors written and
 /// read back at both ends, writes it refuses, and empty again once its
-/// service has been started anew (kernel-athanor/programs.cmake's
+/// service has been started anew (kernel/programs.cmake's
 /// ramdisktest).
 @main
 struct RamdiskTest {

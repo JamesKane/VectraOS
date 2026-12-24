@@ -3,7 +3,7 @@
 import Node
 import Sys
 
-/// Sys, IPC and Node in a program on the floor (kernel-athanor/programs.cmake's
+/// Sys, IPC and Node in a program on the floor (kernel/programs.cmake's
 /// systest), as two services: `serve` exports a small tree, and `suite`,
 /// which mounts it at /peer, runs the checks. `child` is a program the
 /// suite starts with descriptors (ChildSuite.swift).

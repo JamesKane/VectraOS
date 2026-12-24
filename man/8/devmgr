@@ -1,6 +1,6 @@
 page devmgr 8
 summary the device manager, which finds devices and runs their drivers
-src drivers/devmgr/Main.swift drivers/devmgr/lib/Index.swift drivers/devmgr/lib/Schedule.swift drivers/devmgr/lib/Routing.swift drivers/devmgr/lib/Firmware.swift drivers/devmgr/lib/Devices.swift drivers/devmgr/lib/Performance.swift drivers/devmgr/native/Machine.swift drivers/devmgr/pci/BusManager.swift drivers/devmgr/pci/FunctionStop.swift drivers/devmgr/lib/Streams.swift drivers/devmgr/pci/RootLease.swift drivers/devmgr/pci/PCI.swift drivers/devmgr/pci/Ecam.swift drivers/bus/acpi/lib/Properties.swift kernel-athanor/manifests/devmgr drivers/devmgr/Stopping.swift drivers/devmgr/FirmwareFiles.swift drivers/devmgr/lib/Quiesce.swift
+src drivers/devmgr/Main.swift drivers/devmgr/lib/Index.swift drivers/devmgr/lib/Schedule.swift drivers/devmgr/lib/Routing.swift drivers/devmgr/lib/Firmware.swift drivers/devmgr/lib/Devices.swift drivers/devmgr/lib/Performance.swift drivers/devmgr/native/Machine.swift drivers/devmgr/pci/BusManager.swift drivers/devmgr/pci/FunctionStop.swift drivers/devmgr/lib/Streams.swift drivers/devmgr/pci/RootLease.swift drivers/devmgr/pci/PCI.swift drivers/devmgr/pci/Ecam.swift drivers/bus/acpi/lib/Properties.swift kernel/manifests/devmgr drivers/devmgr/Stopping.swift drivers/devmgr/FirmwareFiles.swift drivers/devmgr/lib/Quiesce.swift
 keys devices drivers pci acpi dma bind host status lease root quiesce framebuffer serial disk network numbers
 
 # DESCRIPTION

@@ -49,7 +49,7 @@ public enum Requirements {
       for n in names where n.hasPrefix("bin/") { add(Requirement(.program, String(n.dropFirst(4)))) }
     }
     for n in hostTools(root: root) { add(Requirement(.host, n)) }
-    for n in syscalls(read(root, "kernel-athanor/kernel/include/athanor/abi.h")) { add(Requirement(.syscall, n)) }
+    for n in syscalls(read(root, "kernel/kernel/include/athanor/abi.h")) { add(Requirement(.syscall, n)) }
     for f in files where f.hasPrefix("system/sys/api/") && f.hasSuffix(".swift") {
       // A top-level function or variable is named as `Sys.close`: libc's
       // close shares section 2.

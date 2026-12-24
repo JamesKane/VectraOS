@@ -72,7 +72,7 @@ struct Shared {
     }
 }
 
-/// The system log (the kernel's ring, kernel-athanor/kernel/src/Log.swift: 512
+/// The system log (the kernel's ring, kernel/kernel/src/Log.swift: 512
 /// slots of 64 bytes from 384, each its sequence, a time, the text's length
 /// in bits 16 to 31 of the third word, and up to 40 bytes of text), read
 /// from its oldest record as one text.
