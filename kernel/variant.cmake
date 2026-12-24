@@ -8,20 +8,20 @@ set(ATHANOR_PROBES hello floor status nodecat echod echocall echocount nodesrv n
     inputprobe)
 #
 #
-# No image writes an NVMe disk but two, each by its name. The `scratch` variant has the build of the nvme driver that may write QEMU's scratch disk
+# No image writes an NVMe disk but three, each by its name. The `scratch` variant has the build of the nvme driver that may write QEMU's scratch disk
 # (programs/nvme-scratch). The `volume` variant (volume.cmake), a board's, has a record that names one partition which may be written
-# (`write-partition`, driver(6)). Every other, the board's test image among them, is refused either, here as the tree is configured, by the
+# (`write-partition`, driver(6)), and so has `everydayvolume` (everyday.cmake), the board's desktop on it. Every other, the board's test image among them, is refused either, here as the tree is configured, by the
 # files' names, and as its bootfs is made, by what its etc/drivers says (check-writes.cmake).
 function(athanor_writes_no_nvme name entries)
   if("${entries}" MATCHES "nvme-scratch" AND NOT name STREQUAL "scratch")
     message(FATAL_ERROR "the ${name} image holds the nvme driver that writes: only the scratch variant may (drivers/block/nvme/Scratch.swift)")
   endif()
-  if("${entries}" MATCHES "write-partition|records/nvme-volume" AND NOT name STREQUAL "volume")
-    message(FATAL_ERROR "the ${name} image's drivers may write a partition of an NVMe disk: only the volume variant's may (volume.cmake)")
+  if("${entries}" MATCHES "write-partition|records/nvme-volume" AND NOT name MATCHES "^(volume|everydayvolume)$")
+    message(FATAL_ERROR "the ${name} image's drivers may write a partition of an NVMe disk: only the volume and everydayvolume variants' may (volume.cmake, everyday.cmake)")
   endif()
 endfunction()
 
-# The command that checks, as image NAME is made of ENTRIES, that its etc/drivers names no partition to write unless NAME is `volume`.
+# The command that checks, as image NAME is made of ENTRIES, that its etc/drivers names no partition to write unless NAME is `volume` or `everydayvolume`.
 function(athanor_writes_check out name entries)
   set(index "")
   foreach(e ${entries})
