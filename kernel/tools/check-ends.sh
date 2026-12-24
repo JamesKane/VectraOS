@@ -57,6 +57,7 @@ boot look "$orderly" "^athanor: launcher: rebooting$"
 # there is no RAM on arm64 where the kernel is linked, at 4 GiB.)
 ATHANOR_MEMORY=3200M boot full "$busy" "^athanor: full: all [0-9]+ signals are in use " "^sdtest: the kernel has no signal left$" "^athanor: launcher: reboot: telling the services$" \
   "$orderly" "^athanor: launcher: rebooting$"
+never "^athanor: launcher: .*(restarted$|didn't restart:)" "full: a service was started again on the way down"
 never "holds all its [0-9]+ handles" "full: a program's handles ran out before the kernel's signals"
 never "take its shutdown line|can't be told" "full: a service wasn't told"; ours full
 boot look "$orderly" "^athanor: launcher: rebooting$"

@@ -27,7 +27,7 @@ An app linked against other builds of them, or built for another kernel interfac
 An installed app survives fs restarting: it starts from the new fs.
 
 A service that ends before it answers doesn't stop the launch: the log says so, its restart policy applies, and a service that uses it starts without waiting for it, its calls on that tree answered `stale`.
-A service that ends is restarted as its manifest's `restart` says; one that ends again after five restarts within 30 seconds is left `failed`.
+A service that ends is restarted as its manifest's `restart` says; one that ends again after five restarts within 30 seconds is left `failed`. Once the machine is to be restarted, turned off or warm booted (reboot(8)), nothing is started again.
 The launcher says each start, end and refusal in the log, a line starting with the service's name.
 Once they have started, it also says what its position-independent programs and their libraries share (linkmap(6)): `shared: the code of N objects (P pages) mapped M times into K programs, R read-only pages from the image, F frames spared; sealed`, where F is the frames that copies in each process would take besides, and `NOT SEALED` would mean that the kernel lets the launcher write code that programs run.
 

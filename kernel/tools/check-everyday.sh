@@ -39,5 +39,7 @@ has status mine && has status 'device /dev/sdZ0/data' || fail "/data isn't in me
 cpu down reboot
 wait "$boot"; status=$?; boot=""
 [ "$status" = 0 ] || exit "$status"
+# Nothing is started once the machine goes down, though services end as their devices do.
+! tr -d '\r' <"$console" | sed -n '/launcher: reboot: telling/,$p' | grep -aE "^athanor: launcher: .*(started|restart:|answers)" || fail "a service was started on the way down"
 cmp "$work/nvme.img" "$work/nvme.before" || fail "the NVMe disk was written"
 echo "ok: the everyday desktop runs, is reached, writes no disk, and restarts with its devices quiet"

@@ -99,6 +99,7 @@ extension Launcher {
       // Refused before any service is told: with nothing to take it, a
       // request that ends in a refusal would have quiesced and committed for nothing.
       let power = try PowerSwitch(self, command)
+      locked { goingDown = true }
       log?("\(command): telling the services")
       let untaken = announceShutdown()
       for u in untaken { log?("\(command): \(u.service) didn't take its shutdown line") }

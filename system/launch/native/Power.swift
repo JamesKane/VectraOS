@@ -151,6 +151,7 @@ extension Launcher {
     store64(at + 24, given.bootfs.size > 0 ? given.bootfs.size : bootfs.size)
     store64(at + 32, cmdAt)
     store64(at + 40, UInt64(cmdline.count))
+    locked { goingDown = true }
     note("warm boot")
     if let d = devices(announceShutdown()), d.say != .quiet {
       if d.say == .mayRunOn { locked { staysUp = true } }
