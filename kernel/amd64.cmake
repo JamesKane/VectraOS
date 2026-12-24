@@ -35,6 +35,8 @@ foreach(_p ${ATHANOR_USER_PROGRAMS})
   list(APPEND ATHANOR_USER_ELFS ${_elf})
 endforeach()
 set(ATHANOR_USERBOOT ${CMAKE_BINARY_DIR}/athanor-userboot.elf)
+# Before any file that adds tests where there is a QEMU.
+find_program(ATHANOR_QEMU qemu-system-x86_64)
 include(${CMAKE_CURRENT_LIST_DIR}/devices.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/files.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/desktop.cmake)
@@ -120,7 +122,6 @@ athanor_variant(install ${ATHANOR_ELF} "${ATHANOR_INSTALL_ENTRIES}" ${CMAKE_CURR
 
 include(${CMAKE_CURRENT_LIST_DIR}/slots.cmake)
 
-find_program(ATHANOR_QEMU qemu-system-x86_64)
 # Programs in the form the system's have (cmake/CroiUser.cmake), and the floor variant that runs them.
 include(${CMAKE_CURRENT_LIST_DIR}/programs.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/names.cmake)
