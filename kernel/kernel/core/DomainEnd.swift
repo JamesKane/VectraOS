@@ -24,10 +24,12 @@ enum DomainEnd<W: DomainEndWorld> {
     /// `true`: it was the last and the domain is dying, so the caller reaps it.
     static func threadEnded(_ domain: UInt64) -> Bool { W.count(domain, UInt64.max) == 1 && W.state(domain) == 1 && W.threads(domain) == 0 }
 
-    /// A kill: `first` runs for one killer alone (the exit code, and an end to each thread). `true`: no thread is left, and the caller reaps.
-    static func mark(_ domain: UInt64, first: () -> Void) -> Bool {
+    /// A kill: `first` runs for one killer alone (the exit code, and an end to each thread). It is told whether there may be threads: counted after
+    /// the state says dying, so one that is not counted yet has a maker that will see the state; another killer counts as one.
+    /// `true`: no thread is left, and the caller reaps.
+    static func mark(_ domain: UInt64, first: (_ threads: Bool) -> Void) -> Bool {
         threadAdded(domain)
-        if W.state(domain) == 0, W.exchangeState(domain, 1) == 0 { first() }
+        if W.state(domain) == 0, W.exchangeState(domain, 1) == 0 { first(W.threads(domain) > 1) }
         return threadEnded(domain)
     }
 

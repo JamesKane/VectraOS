@@ -96,7 +96,7 @@ extension Crucible {
         return true
     } }
 
-    /// What a test makes happen while a page is being unmapped (on the machine: what another core does while this one waits for its shootdown). Runs once.
+    /// What a test makes happen while a page is being unmapped (on the machine: what another core does while this one is in the middle of an unmap). Runs once.
     nonisolated(unsafe) static var duringUnmap: (() -> Void)? = nil
     static func unmap(_ root: UInt64, _ va: UInt64) -> UInt64? {
         if let f = unsafe duringUnmap { unsafe duringUnmap = nil; f() }
@@ -106,6 +106,11 @@ extension Crucible {
             return e.0
         }
     }
+
+    /// How often the cores were made to drop what they hold, and what a test looks at as they are.
+    nonisolated(unsafe) static var settles = 0
+    nonisolated(unsafe) static var atSettle: (() -> Void)? = nil
+    static func settle() { gated { unsafe settles += 1 }; if let f = unsafe atSettle { f() } }
 
     static func protect(_ root: UInt64, _ va: UInt64, _ access: Access) -> Bool { gated {
         guard let e = unsafe spaces[root]?[va] else { return false }

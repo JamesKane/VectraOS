@@ -83,25 +83,22 @@ extension Crucible {
         guard let s = slot(root, va, create: false, frame: { nil }), readWord(s) & present != 0 else { return nil }
         let pa = readWord(s) & addressMask
         writeWord(s, 0)
-        shootdown(va)
+        arch_invlpg(va)
         return pa
     }
 
     static func protect(_ root: UInt64, _ va: UInt64, _ access: Access) -> Bool {
         guard let s = slot(root, va, create: false, frame: { nil }), readWord(s) & present != 0 else { return false }
         writeWord(s, entry(readWord(s) & addressMask, access))
-        shootdown(va)
+        arch_invlpg(va)
         return true
     }
 
-    /// Every core that may hold the page's translation drops it: each other core is asked by IPI and waited for. The wait serves this core's own
-    /// requests (two cores may ask each other at once, each with its interrupts off) and looks for a warm boot: a core parked for one never
-    /// answers, so the waiter parks too (or, on core 0, goes on into the new kernel).
-    private static func shootdown(_ va: UInt64) {
-        arch_invlpg(va)
-        askEveryOtherCore()
-    }
-    /// Every other core flushes its TLB and loads its I/O ports again (`refreshPorts`), and is waited for.
+    /// Every other core that may hold a translation `unmap` or `protect` changed drops it. It drops all it has, so one call does for any number of pages.
+    static func settle() { askEveryOtherCore() }
+    /// Every other core flushes its TLB and loads its I/O ports again (`refreshPorts`): each is asked by IPI and waited for. The wait serves this
+    /// core's own requests (two cores may ask each other at once, each with its interrupts off) and looks for a warm boot: a core parked for one
+    /// never answers, so the waiter parks too (or, on core 0, goes on into the new kernel).
     private static func askEveryOtherCore() {
         guard smpBase != 0, coresOnline > 1 else { return }
         Shootdown<Requests>.everyOther(than: currentCore, of: Int(coresOnline))

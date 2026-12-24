@@ -314,7 +314,7 @@ func childSpin(_ s: Startup) -> Never {
 
 @_extern(c, "smp_child_copy") func smpChildCopy(_ to: UInt64) -> UInt64
 
-/// Past the domain arena's 1021 slots, the thread arena's 2043, and the 2047 address-space ids the kernel gives out.
+/// Each a slot, an address-space id and frames that an earlier one had: with those `room` makes before and after, more than there are of any.
 let manyDomains: UInt64 = 2200
 /// How many are there at a time, started and not yet looked at: they run on other cores, and end while the next are made.
 let domainsAtOnce = 4

@@ -31,7 +31,7 @@ smpstress checks:
   Once every counter has moved, `domain_kill` ends it: it ends with the code it was given, with no thread left, and none of its counters moves after.
   This is done three times.
 : domains, threads
-  2200 domains are started one after another, four there at a time: more than the kernel holds at once, and more than it has address-space ids for.
+  2200 domains are started one after another, four there at a time.
   Each has five to eight pages that say whose they are; it checks them, writes to each, checks that, and ends itself with a code that says so, and smpstress looks at what it wrote.
   Then 40 more, each the only holder of 16 MiB and of the receiving end of an endpoint, are asked for their state until they read as dead (ath-domain(2)): at that moment the memory is free, looked at for every second one, or a call to the endpoint is answered `ATH_REVOKED`, for the others.
   Then 2200 threads of smpstress start and end, one after another.

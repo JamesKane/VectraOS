@@ -11,11 +11,11 @@ import Testing
 
 /// One domain, up to two threads of it, up to three cores.
 enum Ending {
-    enum Flaw { case none, killerNotCounted, claimInTwoSteps, makerLooksOnce, shownBeforeCounted, leavesLate, closerLooksFirst, lastLooksOnce }
-    enum Core { case kill(UInt64), run(Int, exits: Bool), make(Int), closeHandle }
+    enum Flaw { case none, killerNotCounted, claimInTwoSteps, makerLooksOnce, shownBeforeCounted, leavesLate, closerLooksFirst, lastLooksOnce, countedBeforeTheMark }
+    enum Core { case kill(UInt64), run(Int, exits: Bool), make(Int), makeOneThatStays(Int), closeHandle }
 
     static let state = 0, live = 1, code = 2, reaps = 3, handles = 4, slotGone = 5
-    static let threadState = 6, killed = 8, claimed = 10, shown = 12, onRoot = 14, words = 17
+    static let threadState = 6, killed = 8, claimed = 10, shown = 12, onRoot = 14, early = 17, words = 18
     static let created: UInt64 = 1, ready: UInt64 = 2, running: UInt64 = 3, exited: UInt64 = 4
     nonisolated(unsafe) static var mem: UnsafeMutablePointer<UInt64>! = nil
     nonisolated(unsafe) static var flaw = Flaw.none
@@ -37,9 +37,15 @@ enum Counted: DomainEndWorld {
         Ending.mem[Ending.live] = old &+ delta
         return old
     }
-    static func threads(_ d: UInt64) -> UInt64 { Ending.flaw == .lastLooksOnce ? 0 : Ending.read(Ending.live, "none counted in since?") }
+    static func threads(_ d: UInt64) -> UInt64 {
+        if Ending.flaw == .countedBeforeTheMark, Ending.get(Ending.early) != 0 { let n = Ending.get(Ending.early); Ending.mem[Ending.early] = 0; return n }
+        return Ending.flaw == .lastLooksOnce ? 0 : Ending.read(Ending.live, "how many counted in?")
+    }
     static func state(_ d: UInt64) -> UInt64 { Ending.read(Ending.state, "state?") }
-    static func exchangeState(_ d: UInt64, _ v: UInt64) -> UInt64 { Ending.swap(Ending.state, v, "state = \(v)") }
+    static func exchangeState(_ d: UInt64, _ v: UInt64) -> UInt64 {
+        if Ending.flaw == .countedBeforeTheMark { Ending.mem[Ending.early] = Ending.read(Ending.live, "threads, too early") }
+        return Ending.swap(Ending.state, v, "state = \(v)")
+    }
     static func raiseState(_ d: UInt64, _ v: UInt64) -> UInt64 {
         Checker.step("claim")
         let old = Ending.get(Ending.state)
@@ -84,13 +90,13 @@ struct EndingCore {
     }
 
     func kill(code: UInt64) {
-        let scan = {
+        let scan = { (threads: Bool) in
             E.write(E.code, code, "exit code")
-            for t in 0..<E.threads {
+            if threads { for t in 0..<E.threads {
                 Checker.step("scan \(t)")
                 Checker.expect(E.get(E.reaps) == 0, "the domain is reaped under its killer")
                 if E.get(E.shown + t) != 0 { kill(thread: t) }
-            }
+            } }
             Checker.expect(E.get(E.reaps) == 0, "the domain is reaped under its killer")
         }
         let mine = E.flaw == .killerNotCounted ? DomainEnd<Uncounted>.mark(0, first: scan) : DomainEnd<Counted>.mark(0, first: scan)
@@ -112,14 +118,14 @@ struct EndingCore {
     }
 
     // Syscall.threadCreate and admit, then its start and run here.
-    func make(_ t: Int) {
+    func make(_ t: Int, exits: Bool = true) {
         guard E.read(E.state, "live?") == 0 else { E.mem[E.threadState + t] = E.exited; return }
         E.mem[E.threadState + t] = E.created
         if E.flaw == .shownBeforeCounted { E.write(E.shown + t, 1, "show"); DomainEnd<Counted>.threadAdded(0) }
         else { DomainEnd<Counted>.threadAdded(0); E.write(E.shown + t, 1, "show") }
         if E.flaw != .makerLooksOnce, E.read(E.state, "still live?") != 0 { kill(thread: t); return }
         guard E.read(E.threadState + t, "start?") == E.created, E.swap(E.claimed + t, 1, "claim") == 0 else { return }
-        run(t, exits: true)
+        run(t, exits: exits)
     }
 
     // Arena.releaseLiving
@@ -135,6 +141,7 @@ struct EndingCore {
         case .kill(let code): kill(code: code)
         case .run(let t, let exits): run(t, exits: exits)
         case .make(let t): make(t)
+        case .makeOneThatStays(let t): make(t, exits: false)
         case .closeHandle: closeHandle()
         }
     }
@@ -180,6 +187,7 @@ extension Models {
         ("a kill beside a new thread", [.kill(7), .make(0)]),
         ("a kill, a thread and a new one", [.kill(7), .run(0, exits: false), .make(1)]),
         ("two kills beside a new thread", [.kill(7), .kill(8), .make(0)]),
+        ("a kill beside a new thread that computes", [.kill(7), .makeOneThatStays(0)]),
         ("the last handle closes at the end", [.kill(7), .run(0, exits: true), .closeHandle]),
     ]
 
@@ -194,7 +202,8 @@ extension Models {
     /// Each rule, broken: the checker finds what it is for.
     @Test func eachRuleIsNeeded() {
         let broken: [(E.Flaw, Int, String)] = [(.killerNotCounted, 0, "under its killer"), (.claimInTwoSteps, 4, "left at state 2"), (.makerLooksOnce, 2, "in a reaped domain"),
-                                               (.shownBeforeCounted, 2, "under its killer"), (.leavesLate, 0, "on the address space"), (.closerLooksFirst, 5, "its slot stays"), (.lastLooksOnce, 0, "under its killer")]
+                                               (.shownBeforeCounted, 3, "under its killer"), (.leavesLate, 0, "on the address space"), (.closerLooksFirst, 6, "its slot stays"), (.lastLooksOnce, 0, "under its killer"),
+                                               (.countedBeforeTheMark, 5, "never got through")]
         for (flaw, at, why) in broken {
             let failure = Self.check(Self.machines[at].1, flaw).failure
             #expect(failure?.contains(why) == true, "\(flaw): \(failure ?? "nothing found")")
