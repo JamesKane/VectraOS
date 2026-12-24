@@ -14,7 +14,7 @@ in a new file, and a line in the index below.
 ## Index
 
 - [D1. Languages: Embedded Swift first, C23 where necessary](D001-languages-swift-first-c23.md) — 2026-10-15, decided
-- [D2. The kernel: lift croi, then slim it](D002-kernel-lift-croi-slim.md) — 2026-10-15, decided
+- [D2. The kernel: lift croi, then slim it](D002-kernel-lift-croi-slim.md) — 2026-10-15, superseded by D228
 - [D3. The control plane: todhchai's Node protocol locally, 9P2000.L only at the network edge](D003-control-plane-node-protocol.md) — 2026-10-15, decided
 - [D4. Third-party code: first-party on the device, heavy tools only on the host](D004-third-party-code-on-device.md) — 2026-10-15, decided
 - [D5. First hardware: Radxa Dragon Q8B](D005-first-hardware-radxa-q8b.md) — 2026-10-15, decided
@@ -233,3 +233,4 @@ in a new file, and a line in the index below.
 - [D220. A server's reply takes its next request: channel_write may end with channel_read's items](D220-a-servers-reply-takes-its-next-request.md) — 2026-12-10, rejected by the owner
 - [D221. An address space's lock is a Mutex, and the kernel Mutex has a fast path](D221-an-address-spaces-lock-is-a-mutex.md) — 2026-12-11, decided by the owner, V6h
 - [D227. The system call ceiling counts Athanor's calls: 38, and it only goes down](D227-the-call-ceiling-counts-athanors-calls.md) — 2026-12-23, decided by the owner, amends D2
+- [D228. The kernel is Athanor, and Croi goes](D228-the-kernel-is-athanor.md) — 2026-12-23, decided by the owner, supersedes D2

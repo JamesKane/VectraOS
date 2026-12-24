@@ -1,4 +1,4 @@
-# D2. The kernel: lift croi, then slim it (2026-10-15, decided)
+# D2. The kernel: lift croi, then slim it (2026-10-15, superseded by D228)
 
 Import croi whole in V0 so the system boots from day one. In V1, audit every
 object and syscall against the setup-engine role (principle 4). Cut what

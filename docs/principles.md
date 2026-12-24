@@ -34,18 +34,18 @@ decision log says which side won.
 6. **One ring format.** Every bulk path uses the same SPSC ring: input,
    audio, frames, packets, blocks and tensors. The ring is defined in
    architecture §3, and nothing else defines one.
-7. **One wire format.** Channel messages and structured ring payloads use the
-   IPC wire format, which is little-endian, aligned and decoded in place.
+7. **One wire format.** Messages between programs and structured ring payloads
+   use the IPC wire format, which is little-endian, aligned and decoded in place.
    There is no JSON, protobuf or FlatBuffers on the device.
-8. **One buffer currency.** A buffer is a VMO plus a format descriptor plus a
-   timeline fence. The CPU, GPU, NPU, display, video, network and disk all
+8. **One buffer currency.** A buffer is a Memory plus a format descriptor plus
+   a timeline fence. The CPU, GPU, NPU, display, video, network and disk all
    exchange exactly that. (NeoVectra 7)
 
 ## C. Time and threads
 
-9. **One wait for everything.** A thread waits on one port. Ring doorbells,
+9. **One wait for everything.** A thread waits on one wait set. Ring doorbells,
    IRQs, timers, child exits, window events, frame clocks and file changes
-   are all delivered into it. (NeoVectra 4, todhchai 2)
+   all wake it there. (NeoVectra 4, todhchai 2)
 10. **Time is an absolute deadline plus a leeway.** There are no relative
     sleeps and no timer-resolution knobs. (NeoVectra 5, todhchai 3)
 11. **Threads declare intent, never priority.** The intents are `frame`,
