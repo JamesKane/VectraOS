@@ -1,0 +1,11 @@
+# vkmark's one short scene in a window, which marktest starts.
+service vkmark
+program vkmark
+arg -b
+arg cube:duration=3
+stack 256
+app vkmark
+test
+use windows
+mount /dev devmgr/dev
+mount /lib/vkmark bootfs/lib/vkmark

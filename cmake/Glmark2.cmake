@@ -45,6 +45,11 @@ function(croi_tier1_glmark2)
     message(WARNING "glmark2: .cache/ports/glmark2 predates patch 0002, so glmark2 is built without its budgets: "
       "run ports/glmark2/apply-patches.sh --reset and configure again")
   endif()
+  file(STRINGS ${_s}/native-state-vectraos.cpp _closes REGEX "eglGetError")
+  if(NOT _closes)
+    message(WARNING "glmark2: .cache/ports/glmark2 predates patch 0003, so closing its window doesn't end it: "
+      "run ports/glmark2/apply-patches.sh --reset and configure again")
+  endif()
   set(_glad glad/src/egl.c glad/src/gles2.c)
   # The bundled libraries, as glmark2's waf build lists them (src/wscript_build).
   file(GLOB _png RELATIVE ${_s} ${_s}/libpng/*.c)

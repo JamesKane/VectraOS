@@ -1,0 +1,10 @@
+# marktest (user/test/swift/MarkTest.swift) with vkmark: its short run, and the closing of its window.
+service vkmark-test
+program marktest
+arg vkmark
+arg vkmark-forever
+stack 128
+until
+launcher
+use windows
+grant windows manage

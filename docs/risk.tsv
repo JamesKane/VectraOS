@@ -65,6 +65,9 @@ user/test/linked/	all	-	athanor-uefi-boot-floor	-
 user/test/rc/	all	-	athanor-uefi-boot-stdio	-
 user/tier1/	all	-	athanor-uefi-boot	-
 kernel/tier1.cmake	all	-	-	-
+user/test/swift/MarkTest.swift	all	-	-	-
+kernel/manifests-test/glmark2	all	-	-	-
+kernel/manifests-test/vkmark	all	-	-	-
 user/tier1/floor-hello.c	all	-	athanor-uefi-boot-floor	-
 user/tier1/spawn-test.c	all	-	athanor-uefi-boot-stdio	-
 ports/glmark2/	amd64,arm64	-	-	man

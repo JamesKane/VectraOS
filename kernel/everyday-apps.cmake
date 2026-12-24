@@ -12,16 +12,10 @@ foreach(_l ${_licences})
 endforeach()
 
 # Tier 1's (tier1.cmake), where the tree is configured with it: glmark2 (glmark2(8)) and vkmark (vkmark(8)) in Deskbar's menu, for the ports whose
-# sources are in .cache/ports, their data, and the shared libraries they are bound to: the Swift runtime's and the GPU's.
+# sources are in .cache/ports, their data, and the libraries they are bound to (tier1.cmake's _mark_libs).
 set(_everyday_apps)  # their names, apart by spaces, for the test
 if(ATHANOR_TIER1)
-  get_property(_gpu_libs GLOBAL PROPERTY CROI_TIER1_SHARED)
-  list(FILTER _gpu_libs EXCLUDE REGEX "^lib/lib(Kit.*|.*App|Rc|Commands|Guide.*|Terminal.*|Tracker|Notices)\\.so=")
-  foreach(_n _FoundationCShims _FoundationCollections FoundationEssentials)
-    list(APPEND _swift_libs ${_t1}/shared/lib${_n}.so)
-  endforeach()
-  athanor_tier1_libraries(_everyday ${_swift_libs})
-  list(APPEND _everyday ${_gpu_libs})
+  list(APPEND _everyday ${_mark_libs})
   foreach(_a glmark2 vkmark)
     string(TOUPPER ${_a} _upper)
     get_property(_program GLOBAL PROPERTY CROI_TIER1_${_upper})

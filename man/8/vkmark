@@ -1,6 +1,6 @@
 page vkmark 8
 summary the Vulkan benchmark vkmark, ported: its scenes' frames a second over our Vulkan layer, in a window of Radharc's or headless
-names vkmark vkmark-offscreen vkmark-window vkmark-second
+names vkmark vkmark-offscreen vkmark-window vkmark-second vkmark-test
 src ports/vkmark/README.md ports/vkmark/fetch.sh ports/vkmark/apply-patches.sh ports/vkmark/patches ports/vkmark/vkmark.manifest ports/vkmark/vkmark-offscreen.manifest ports/vkmark/vkmark-window.manifest ports/vkmark/vkmark-second.manifest cmake/Vkmark.cmake
 keys vulkan benchmark score frames fps vkmark port gpu mali swapchain headless surface window radharc tier 1
 
@@ -48,6 +48,7 @@ With `VKMARK_GPU_TIME=K:E`, K frames of each scene, every E-th, are each timed a
 
 On the Orange Pi 6 Plus it is an app of the everyday image (vx-build(1)) where the tree is configured with tier 1 and has the port's source: `vkmark` in Deskbar's menu, or `start vkmark`.
 Where no GPU renders it says so, as DIAGNOSTICS has it, and ends.
+A build with `ATHANOR_TIER1` on also makes the `vkmark` image, whose `vkmark-test` has it draw one short scene and end, then closes the window of a run without an end; `kernel/tools/check-venus.sh BUILD EDK2 ARCH vkmark-test` boots it on a Linux host whose QEMU has a GL virtio GPU.
 `vkmark-offscreen.manifest` (headless), `vkmark-window.manifest` and `vkmark-second.manifest` (a second vkmark beside it, paced by the display) are services that run it once at 800 by 600, for an image that ends when it does; docs/boards/orangepi-6-plus/vk.md has what such runs measured.
 
 # FILES
