@@ -7,11 +7,12 @@
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 build="$1"; edk2="$2"; arch="$3"; name="${4:-loinnir-test}"; on="$name: on "
-# more: the lines a program says besides: its GPU, and its scene's result, whatever its rate.
+# more: the lines a program says besides: its GPU, and its scene's result, whatever its rate. A benchmark writes a scene's line in two parts, the scene as it
+# starts and `FPS: N FrameTime: T ms` as it ends, and another program's line may come between: each part is a pattern, anywhere in a line.
 more=(); right=""; marks="its frames were shown, and closing its window ends it"
 case "$name" in loinnir-test) image=venus ;; compose-test) image=compose ;; menutest) image=menu; on='menutest: on renderer gpu ' ;; gl-test) image=gl; on='gles: OpenGL ES over the core'"'"'s [a-z]* backend, on ' ;;
-  glmark2-test) image=glmark2; right="$marks"; on='gles: OpenGL ES over the core'"'"'s [a-z]* backend, on '; more=('^ +GL_RENDERER: +[^ ]' '^\[build\] .*: FPS: [1-9][0-9]* ') ;;
-  vkmark-test) image=vkmark; right="$marks"; on='vulkan-core: the Vulkan layer over the core'"'"'s [a-z]* backend, on '; more=('^ +Device Name: +[^ ]' '^\[cube\] .*: FPS: [1-9][0-9]* ') ;;
+  glmark2-test) image=glmark2; right="$marks"; on='gles: OpenGL ES over the core'"'"'s [a-z]* backend, on '; more=('GL_RENDERER: +[^ ]' '\[build\] ' 'FPS: [1-9][0-9]* FrameTime: ') ;;
+  vkmark-test) image=vkmark; right="$marks"; on='vulkan-core: the Vulkan layer over the core'"'"'s [a-z]* backend, on '; more=('Device Name: +[^ ]' '\[cube\] ' 'FPS: [1-9][0-9]* FrameTime: ') ;;
   *) echo "check-venus: no test $name"; exit 2 ;; esac
 qemu=qemu-system-aarch64; [ "$arch" != amd64 ] || qemu=qemu-system-x86_64
 devices="$("$qemu" -device help 2>/dev/null)"
