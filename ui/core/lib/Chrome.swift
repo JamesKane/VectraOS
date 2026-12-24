@@ -647,15 +647,21 @@ public enum Chrome {
     let d1 = mix(frame, dark3, 64), d2 = mix(frame, dark3, 128)
     let l2 = p.theme.color("bevel.light") | 0xFF00_0000
     let top = [d2, l2, frame, d1, d2], bottom = [dark3, d1, frame, l2, d2]
+    // In device pixels, each ring from its own edge inward: snapped one by one as logical boxes, a ring at 150% was a pixel
+    // wider on one side than on the other, as the far edge's halves rounded.
+    let box = p.snapped(x, y, width, height)
+    func fill(_ x: Float, _ y: Float, _ width: Float, _ height: Float, _ color: UInt32) {
+      p.list.append(UIQuad(x: x, y: y, width: width, height: height, kind: UIQuad.shape, fill: color))
+    }
     for i in 0..<rings {
-      let f = Float(i)
-      let w = width - 2 * f, h = height - 2 * f
+      let o = ImageCache.floor(Float(i) * p.scale + 0.5), d = max(1, ImageCache.floor(Float(i + 1) * p.scale + 0.5) - o)
+      let w = box.width - 2 * o, h = box.height - 2 * o
       guard w > 0, h > 0 else { break }
       let shade = min(4, i * 5 / rings)
-      p.fill(x + f, y + f, w, 1, top[shade])
-      p.fill(x + f, y + f, 1, h, top[shade])
-      p.fill(x + f, y + height - 1 - f, w, 1, bottom[shade])
-      p.fill(x + width - 1 - f, y + f, 1, h, bottom[shade])
+      fill(box.x + o, box.y + o, w, d, top[shade])
+      fill(box.x + o, box.y + o, d, h, top[shade])
+      fill(box.x + o, box.y + box.height - o - d, w, d, bottom[shade])
+      fill(box.x + box.width - o - d, box.y + o, d, h, bottom[shade])
     }
   }
 

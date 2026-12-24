@@ -903,6 +903,9 @@ final class WindowState: @unchecked Sendable {
       $0.focused == t.focused && $0.zoomable == t.zoomable && $0.scale == t.scale && $0.title.utf8.elementsEqual(t.title.utf8)
     }
     ws.templates = ws.templates.filter { $0.focused != t.focused || $0.zoomable != t.zoomable } + [t]
+    // Put on its window now, which damages it: the latch thread sleeps through a wake with nothing damaged (`due`), and a
+    // frame only kept here waited, on a still screen, until something else was drawn.
+    refreshFrames()
     wake()
   }
 

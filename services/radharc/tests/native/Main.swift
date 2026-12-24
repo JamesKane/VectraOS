@@ -1181,14 +1181,17 @@ func resizableImageChecks(_ compositor: inout RadharcIPC.CompositorClient) {
       // The frame, at the scale: the border is 5 logical pixels, 8 device pixels (the hairline's 1.5 rounded to a whole
       // pixel each, the outline 2), and the outermost pixel at the right and the bottom is the theme's outline.
       let outline = hex6(theme.color("outline") & 0xFF_FFFF)
-      // The content can be on the screen a pass before its frame is, and the frame redrawn a pass after (its chrome
-      // is painted apart, and a theme switch just before repaints every window's): wait until everything judged
-      // here holds in one read, as for the theme above, and judge that read. A frame drawn wrong never settles.
+      let ground = hex6(theme.color("chrome") & 0xFF_FFFF)
+      // Until a window's frame is painted (apart, on a thread of its own) Radharc draws a plain one, its whole border in
+      // the outline. So the third ring is judged too, which is in the frame's own colour only once the theme's frame is
+      // there. Wait until everything judged here holds in one read, and judge that read. A frame drawn wrong never settles,
+      // and only a hang or that ends the wait.
       var right = false, ownBorder = false, bottom = false
-      for _ in 0..<250 where !(right && ownBorder && bottom) {
-        right = pixel(ns, 400 + 7, 150, is: outline) && pixel(ns, 400 + 6, 150, is: outline)
+      let hung = Clock.monotonic() + 60_000_000_000
+      while !(right && ownBorder && bottom) && Clock.monotonic() < hung {
+        right = pixel(ns, 400 + 7, 150, is: outline) && pixel(ns, 400 + 6, 150, is: outline) && pixel(ns, 400 + 4, 150, is: ground)
         ownBorder = !pixel(ns, 400, 150, is: "aa4422") && !pixel(ns, 400 + 7, 150, is: "aa4422")
-        bottom = pixel(ns, 200, 280 + 7, is: outline)
+        bottom = pixel(ns, 200, 280 + 7, is: outline) && pixel(ns, 200, 280 + 6, is: outline) && pixel(ns, 200, 280 + 4, is: ground)
         if !(right && ownBorder && bottom) { sleep(until: Clock.monotonic() + 20_000_000) }
       }
       if !(right && ownBorder && bottom) {
@@ -1212,9 +1215,9 @@ func resizableImageChecks(_ compositor: inout RadharcIPC.CompositorClient) {
         sleep(until: Clock.monotonic() + 1_000_000_000)
         say("a second later, y 150", (396..<412).map { read($0, 150) }.joined(separator: " "))
       }
-      check(right, "the right border's outline is 2 pixels at its outer edge, 8 pixels from the content")
+      check(right, "the right border's outline is 2 pixels at its outer edge, 8 pixels from the content, on the theme's frame")
       check(ownBorder, "the border is the frame's")
-      check(bottom, "the bottom border's outer pixel is the outline, 8 pixels down")
+      check(bottom, "the bottom border's, the same, 8 pixels down")
       check(!pixel(ns, 99, 150, is: "aa4422") && !pixel(ns, 100 - 8, 150, is: "aa4422"), "the left border is the frame's")
       // The tab, a title's height above the border: not the desk, and above it, the desk.
       check(!pixel(ns, 110, 100 - 8 - 20, is: "3f5868"), "the tab is above the border")
