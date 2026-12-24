@@ -4,7 +4,7 @@ What Croi's CMake built (`CMakeLists.txt` and `kernel/CMakeLists.txt`, last at c
 has: how each was built, and what tested it. Their sources are in the tree. Nothing compiles most of them now, so expect calls of Croi's. At the
 end, the images and the checks that went.
 
-- **To port one:** build it with `croi_user_program(OUT ...)` as below, in `kernel-athanor/devices.cmake` for a driver (its `driver.manifest`
+- **To port one:** build it with `croi_user_program(OUT ...)` as below, in `kernel/devices.cmake` for a driver (its `driver.manifest`
   goes into `_records`) or in the CMake file of the boot that tests it. Then take its row out of here.
 - **Modules:** a program names none: `cmake/CroiUser.cmake` finds what it imports. A library directory that is a module there (`drivers/block/lib`,
   as `Sd`) is imported; one that isn't (`drivers/video/lib`) is compiled in, as the sources below say.
@@ -38,7 +38,7 @@ end, the images and the checks that went.
 
 ## The GPU (Venus in QEMU on a Linux host, Mali on the Sky1)
 
-loinnir-test, compose-test and mali are built, and the board's images with Mali's firmware (`kernel-athanor/gpu.cmake`). compose-test's
+loinnir-test, compose-test and mali are built, and the board's images with Mali's firmware (`kernel/gpu.cmake`). compose-test's
 `desktop` mode, started from a cpu session (`services/radharc/tests/gpu/compose-test-desktop.manifest`), is in no image.
 
 | Program | Arguments of `croi_user_program(OUT ...)` | Test, manifest, machine |
@@ -81,7 +81,7 @@ loinnir-test, compose-test and mali are built, and the board's images with Mali'
 
 ## Tier 1 (the `*-vectraos` toolchain)
 
-Their recipes stay in the tree. `kernel-athanor/tier1.cmake` includes them in a build that asks (`-DATHANOR_TIER1=ON`): the sysroot, libc++, the
+Their recipes stay in the tree. `kernel/tier1.cmake` includes them in a build that asks (`-DATHANOR_TIER1=ON`): the sysroot, libc++, the
 Swift runtime, the libraries gl-test needs, gl-test, swift-hello and swift-async are built and booted there. The rest hasn't been tried.
 
 | Program | Recipe | Test, manifest, machine |
@@ -143,7 +143,7 @@ A check that Athanor's boots or its kernel's self-tests make in their own way is
 | boot-video, boot-sdk | above, video-test and sdk-test | - |
 | boot-irq | above, irq-test: a device's interrupt asked for by a program | the drivers' own |
 | boot-board | the board's image in QEMU, with an NVMe disk and USB | novirtio boots from NVMe, and usb has the hub and the stick; no board image |
-| boot-venus, boot-vkcts | Vulkan through Venus on a Linux host's GPU | `kernel-athanor/tools/check-venus.sh`, by hand; the CTS not at all |
+| boot-venus, boot-vkcts | Vulkan through Venus on a Linux host's GPU | `kernel/tools/check-venus.sh`, by hand; the CTS not at all |
 | boot-lean-icount | a boot whose time comes from the instructions run (`-icount shift=auto,sleep=off -rtc clock=vm`). Not amd64's: QEMU 10.2 aborts, `Bad icount read` | - |
 | boot-icount | that bin/icount's own checks pass | - |
 | boot-terminal-kvm | terminal's budgets under KVM on amd64 | budgets are the board's (vx-bench(1)) |

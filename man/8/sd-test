@@ -1,6 +1,6 @@
 page sd-test 8
 summary check that sdhci brings up an SD card and an eMMC and reads and writes them
-src drivers/block/sdhci/tests/native/Main.swift kernel-athanor/manifests-test/sd-test kernel-athanor/tools/check-driver.sh
+src drivers/block/sdhci/tests/native/Main.swift kernel/manifests-test/sd-test kernel/tools/check-driver.sh
 keys sd card sdhci test devmgr disk block qemu sdhci-pci microsd emmc
 
 # DESCRIPTION

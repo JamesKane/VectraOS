@@ -1,7 +1,7 @@
 page ath-vm 2
 summary Athanor address spaces: map, unmap, protect
 names ath-vm vm_map vm_unmap vm_protect
-src kernel-athanor/kernel/include/athanor/abi.h
+src kernel/kernel/include/athanor/abi.h
 keys athanor map unmap protect address space memory window
 lang c
 

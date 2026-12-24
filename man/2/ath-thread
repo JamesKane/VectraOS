@@ -1,7 +1,7 @@
 page ath-thread 2
 summary Athanor threads: scheduling contexts, create, configure, bind, yield, start, exit, info
 names ath-thread sched_create ath_sched thread_create thread_start thread_exit thread_info
-src kernel-athanor/kernel/include/athanor/abi.h
+src kernel/kernel/include/athanor/abi.h
 keys athanor thread scheduling context start exit priority configure bind yield budget
 lang c
 

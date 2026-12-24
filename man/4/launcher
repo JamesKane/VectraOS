@@ -1,7 +1,7 @@
 page launcher 4
 summary starts the system's services from manifests, keeps them running, and stops the machine
 names launcher
-src system/launch/lib/Launcher.swift system/launch/lib/Later.swift system/launch/lib/Machine.swift system/launch/native/Crash.swift system/launch/native/Power.swift system/launch/native/Programs.swift kernel-athanor/manifests kernel-athanor/manifests-test
+src system/launch/lib/Launcher.swift system/launch/lib/Later.swift system/launch/lib/Machine.swift system/launch/native/Crash.swift system/launch/native/Power.swift system/launch/native/Programs.swift kernel/manifests kernel/manifests-test
 keys service manifest restart supervise epoch status ctl reboot off power until launch app apps start priority install remove volume locked
 
 # DESCRIPTION

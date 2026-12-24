@@ -7,7 +7,7 @@ import Sys
 /// kbdfs(4) and mouse(4) as an input driver and a program at the console use
 /// them, with no driver and nothing else that reads: keys written to
 /// /dev/kbin come out of /dev/cons and /dev/kbd, and records written to
-/// /dev/mousein out of /dev/mouse (kernel-athanor/programs-started.cmake's
+/// /dev/mousein out of /dev/mouse (kernel/programs-started.cmake's
 /// inputtest).
 @main
 struct InputTest {

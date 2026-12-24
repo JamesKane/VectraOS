@@ -1,6 +1,6 @@
 // What the loader's parts pass each other, and the memory ranges it leaves the kernel.
 //
-// The kernel reads its handoff as 8-byte words (kernel-athanor/kernel/include/handoff.h); its word 12 points at an array
+// The kernel reads its handoff as 8-byte words (kernel/kernel/include/handoff.h); its word 12 points at an array
 // of croi_mem_range_t, so that struct and the CROI_MEM_* numbers are an ABI between two separately built images. The UART and
 // the framebuffer are the loader's own records of what firmware described.
 //

@@ -1,12 +1,12 @@
 page callbench 8
 summary time the kernel's calls and print the figures
-src kernel-athanor/user/programs/callbench/Main.swift
+src kernel/user/programs/callbench/Main.swift
 keys benchmark budget latency ipc_call reply_recv thread switch yield signal vm_map touch unmap execute core
 
 # SYNOPSIS
 
 ```text
-ninja -C build/<arch> kernel-athanor/athanor-bench-esp
+ninja -C build/<arch> kernel/athanor-bench-esp
 ```
 
 # DESCRIPTION

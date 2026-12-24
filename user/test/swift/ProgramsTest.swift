@@ -5,7 +5,7 @@ import Loader
 import Sys
 
 /// What the launcher knows of the programs a service starts, and those
-/// they start (kernel-athanor/programs-started.cmake's programstest). `child`
+/// they start (kernel/programs-started.cmake's programstest). `child`
 /// is a program the suite starts.
 @main
 struct ProgramsTest {

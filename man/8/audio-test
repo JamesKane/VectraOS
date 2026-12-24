@@ -1,6 +1,6 @@
 page audio-test 8
 summary check that virtio-snd and hda bring up a sound device and play and record through audio(3)'s files
-src drivers/audio/virtio-snd/tests/native/Main.swift kernel-athanor/manifests-test/audio-test
+src drivers/audio/virtio-snd/tests/native/Main.swift kernel/manifests-test/audio-test
 keys audio sound virtio-snd hda test devmgr qemu virtio-sound-pci ich9-intel-hda playback capture pcm
 
 # SYNOPSIS

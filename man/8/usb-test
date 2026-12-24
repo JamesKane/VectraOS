@@ -1,6 +1,6 @@
 page usb-test 8
 summary check USB sticks, a mouse and a keyboard through xhci: a stick read, written, pulled out and put back, and a key typed
-src drivers/usb/tests/native/Main.swift kernel-athanor/manifests-test/usb-test kernel-athanor/tools/check-driver.sh
+src drivers/usb/tests/native/Main.swift kernel/manifests-test/usb-test kernel/tools/check-driver.sh
 keys usb keyboard mouse hub stick storage mass xhci test devmgr disk sd qemu usb-storage qemu-xhci hotplug write protect
 
 # DESCRIPTION

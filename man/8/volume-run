@@ -1,6 +1,6 @@
 page volume-run 8
 summary write and check the volume of a board that has nobody at it, and restart
-src user/test/swift/VolumeRun.swift kernel-athanor/volume.cmake kernel-athanor/tools/volume-step.sh
+src user/test/swift/VolumeRun.swift kernel/volume.cmake kernel/tools/volume-step.sh
 keys volume run board nvme partition step open files dry wait deadline test disk power cut
 
 # SYNOPSIS
@@ -11,7 +11,7 @@ volume-run.step=dry|open|files|wait [volume-run.seconds=<n>]
 ```
 
 ```usage
-kernel-athanor/tools/volume-step.sh esp-dir out-dir step [word ...]
+kernel/tools/volume-step.sh esp-dir out-dir step [word ...]
 ```
 
 # DESCRIPTION
@@ -52,7 +52,7 @@ With `volume-run.hold=`, such as `writing:5` or `removing:complete`, `files` say
 # EXAMPLES
 
 ```text
-kernel-athanor/tools/volume-step.sh build/arm64/esp-athanor-volume \
+kernel/tools/volume-step.sh build/arm64/esp-athanor-volume \
     build/volume-files files
 ```
 

@@ -1,7 +1,7 @@
 page ath-mem 2
 summary Athanor memory: create, resize and supply
 names ath-mem mem_create mem
-src kernel-athanor/kernel/include/athanor/abi.h
+src kernel/kernel/include/athanor/abi.h
 keys athanor memory create resize paged pager supply exec eager contiguous physical alignment dma pool
 lang c
 

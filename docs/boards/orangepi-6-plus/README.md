@@ -1302,7 +1302,7 @@ Samsung's table and an ESP, and later a firmware entry):
 
 ### The everyday desktop on Athanor, 2026-12-23
 
-`esp-athanor-everyday` (`kernel-athanor/everyday.cmake`) is what
+`esp-athanor-everyday` (`kernel/everyday.cmake`) is what
 `esp-board-desktop` was: Radharc composing on the Mali into linlon's images
 at the monitor's preferred mode (dptx), sound on the headphone jack,
 network, USB keyboard and pointer, Deskbar with Restart and Shut down,
@@ -1344,7 +1344,7 @@ the board.
 - **With the volume at /data:** the same recipe with
   `-DATHANOR_EVERYDAY_VOLUME=ON`, `esp-athanor-everydayvolume`. The build
   refuses it now, as every image but `esp-athanor-volume` that would write a
-  disk (`kernel-athanor/variant.cmake`, `tools/check-writes.cmake`): both
+  disk (`kernel/variant.cmake`, `tools/check-writes.cmake`): both
   have to name it first, which waits for the owner's yes and for the steps
   below.
 
@@ -1392,8 +1392,8 @@ nothing else on the board. That is p7 of the Samsung, by its unique GUID
 of the Samsung (AbyssBSD, Plan R, the ESPs) and the whole of the Crucial
 (FreeBSD, Linux) are never written.
 
-- The GUID is in one record, `kernel-athanor/records/nvme-volume`, and one
-  image has it: `esp-athanor-volume` (`kernel-athanor/volume.cmake`). The
+- The GUID is in one record, `kernel/records/nvme-volume`, and one
+  image has it: `esp-athanor-volume` (`kernel/volume.cmake`). The
   build refuses it to every other image. nvme(3) says what the driver checks.
 - Its fs has no `--format`: it mounts the volume as it is, or says why it
   can't and leaves it alone.
@@ -1408,7 +1408,7 @@ of the Samsung (AbyssBSD, Plan R, the ESPs) and the whole of the Crucial
   the GUID by disk.
 - Both images end by themselves (volume-run(8)): `esp-athanor-volumedry`'s
   command line names the step `dry`; `esp-athanor-volume`'s names none until
-  `kernel-athanor/tools/volume-step.sh` makes a copy with `open` or `files`.
+  `kernel/tools/volume-step.sh` makes a copy with `open` or `files`.
   They restart as `reboot` does: fs commits, devmgr quiets the disks, and
   FreeBSD, first in BootOrder, comes back. A kernel whose watchdog is left to
   run out (`limitpatch`) is not for a run that may write: its reset is a power
@@ -1424,7 +1424,7 @@ of the Samsung (AbyssBSD, Plan R, the ESPs) and the whole of the Crucial
      blocks 707790848 to 842008575 (by the sizes above; `gpart show` says) and
      one that has not the partition. Back in FreeBSD both counters and the
      hash are what they were.
-  3. The backup, to the Mac: `kernel-athanor/tools/volume-backup.sh`, 64 GiB,
+  3. The backup, to the Mac: `kernel/tools/volume-backup.sh`, 64 GiB,
      then `vx fsck` on a clone of the image (fsck changes what it checks), and
      one SHA-256 of the Samsung outside the volume (its first 345601 MiB, and
      from MiB 411137 on). It is put back with

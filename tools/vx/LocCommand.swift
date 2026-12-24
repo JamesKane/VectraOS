@@ -33,7 +33,7 @@ private let languages: [(suffix: String, name: String)] = [
 /// The syscalls the kernel's ABI defines: `ATH_CALL_<NAME> = <n>,` lines,
 /// but the limit's and those of retired numbers.
 func syscallCount() -> Int {
-  guard let text = try? String(contentsOfFile: "kernel-athanor/kernel/include/athanor/abi.h", encoding: .utf8) else { return 0 }
+  guard let text = try? String(contentsOfFile: "kernel/kernel/include/athanor/abi.h", encoding: .utf8) else { return 0 }
   return text.split(separator: "\n").count { line in
     let t = line.drop { $0 == " " }
     return t.hasPrefix("ATH_CALL_") && t.contains("=") && !t.hasPrefix("ATH_CALL_LIMIT") && !t.hasPrefix("ATH_CALL_RETIRED_")

@@ -191,7 +191,7 @@ interrupt_wait); `PinnedMemory(bti:)` gives zeroed memory and the
 device address it is pinned at.
 
 **Adding a driver:** a directory under its class with `Main.swift` and
-`driver.manifest`, its program in `kernel-athanor/devices.cmake` (its record in `_records`), and
+`driver.manifest`, its program in `kernel/devices.cmake` (its record in `_records`), and
 a library target in both builds if it has a `lib/`.
 
 ## Tests

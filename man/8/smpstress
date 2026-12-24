@@ -1,6 +1,6 @@
 page smpstress 8
 summary check the calls that cross between threads, run by several threads at once
-src kernel-athanor/user/programs/smpstress/Main.swift
+src kernel/user/programs/smpstress/Main.swift
 keys smp cores threads ipc signal addr_wait futex lock domain_kill unmap protect resize shrink fault test instruction cache code vm_protect
 
 # SYNOPSIS

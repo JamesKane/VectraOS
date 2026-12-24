@@ -1,6 +1,6 @@
 page linkmap 6
 summary a linked program's record of its libraries, and how it is loaded
-src system/sys/host/abi/include/processargs.h user/lib/loader/Program.swift user/lib/loader/Segments.swift user/lib/loader/SharedCode.swift user/lib/loader/Linked.swift system/ld/lib/Link.swift system/ld/lib/Dynamic.swift system/sys/api/Startup.swift system/sys/floor/Start.swift system/sys/floor/Thread.swift system/sys/floor/entry/stamp.S kernel-athanor/tests/abi-golden.txt
+src system/sys/host/abi/include/processargs.h user/lib/loader/Program.swift user/lib/loader/Segments.swift user/lib/loader/SharedCode.swift user/lib/loader/Linked.swift system/ld/lib/Link.swift system/ld/lib/Dynamic.swift system/sys/api/Startup.swift system/sys/floor/Start.swift system/sys/floor/Thread.swift system/sys/floor/entry/stamp.S kernel/tests/abi-golden.txt
 keys shared library dynamic linking DT_NEEDED link map TLS initial-exec handover loader
 lang c
 
@@ -66,7 +66,7 @@ A program with a thread pointer has it set when its first thread is made.
 
 The libraries make no promise of a stable interface from one build to the next, so each object linked against libraries carries a note of each one's GNU build ID (vx-steps(1)'s `library-note`), and a library whose build ID differs from the one noted is refused before anything is bound.
 
-Every program also carries a stamp of the kernel's interface it was built for: an ELF note of owner `athanor`, type 0x101 and 8 bytes, little-endian, the first 64 bits of the SHA-256 of `kernel-athanor/tests/abi-golden.txt`, which lists every constant of the interface.
+Every program also carries a stamp of the kernel's interface it was built for: an ELF note of owner `athanor`, type 0x101 and 8 bytes, little-endian, the first 64 bits of the SHA-256 of `kernel/tests/abi-golden.txt`, which lists every constant of the interface.
 The build puts it in each program (the section `.note.athanor.abi`), so it changes when the interface does.
 A program that is not the boot image's, one of a volume or of another machine's tree, is started only if its stamp is its starter's own.
 One with another stamp, or with none, as a program of another system has, is refused before any of it is mapped to run.

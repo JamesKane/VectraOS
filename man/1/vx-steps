@@ -46,7 +46,7 @@ A library without a build ID (one not linked with `--build-id`) or a soname is r
 
 ## abi-stamp
 
-`vx abi-stamp` checks that each <program> carries the stamp of the kernel interface that <golden>, `kernel-athanor/tests/abi-golden.txt`, lists (linkmap(6)).
+`vx abi-stamp` checks that each <program> carries the stamp of the kernel interface that <golden>, `kernel/tests/abi-golden.txt`, lists (linkmap(6)).
 It names each that has none or another's, says how many it looked at, and exits 1 if there is one.
 
 ## cpu-keys

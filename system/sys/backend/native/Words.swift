@@ -4,7 +4,7 @@
 // atomics on a word the kernel also waits on (words.c), a futex mutex on
 // addr_wait, and the counter. The rest differs, and is one of two: the
 // floor's (backend/floor), or, for a program linked without it
-// (kernel-athanor/tools/build-user.sh), backend/bare's.
+// (kernel/tools/build-user.sh), backend/bare's.
 
 @_extern(c, "ath_cas32") public func ath_cas32(_ a: UInt64, _ expected: UInt32, _ desired: UInt32) -> UInt32
 @_extern(c, "ath_xchg32") public func ath_xchg32(_ a: UInt64, _ v: UInt32) -> UInt32

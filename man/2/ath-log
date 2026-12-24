@@ -1,7 +1,7 @@
 page ath-log 2
 summary Athanor's console write and the system log
 names ath-log log_write
-src kernel-athanor/kernel/include/athanor/abi.h
+src kernel/kernel/include/athanor/abi.h
 keys athanor log console write ring overwrite
 lang c
 

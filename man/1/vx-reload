@@ -1,6 +1,6 @@
 page vx-reload 1
 summary put a hot image on a node, through a cpu session, and time it running
-src tools/vx/ReloadCommand.swift sdk/tests/hot/boot-reload.sh tools/install/lib/Install.swift kernel-athanor/tools/devloop.sh
+src tools/vx/ReloadCommand.swift sdk/tests/hot/boot-reload.sh tools/install/lib/Install.swift kernel/tools/devloop.sh
 keys hot reload image cpu remote build
 host
 
