@@ -1231,6 +1231,27 @@ arch at a time from now on), and the board's ordinary run is clean.
 - **The owner's volume:** opening it writes nothing now; the whole rehearsal passed on a
   copy at 02701083, Croi reading everything after it.
 
+**2026-12-23, night: 00015fcf is ready but for the board's ordinary run** (the board is
+held by the owner; `athanor` stays at 994fecfd until that run is clean). The full rounds
+were at 1661717d: arm64 82 of 82 on the Mac, amd64 69 of 69 on brimstone, 934 host tests.
+After it only the Inspector changed, retested on both arches.
+
+- **The everyday desktop on the board** (3161831f, on the Mali): 981 cpu sessions and
+  about 39,000 programs in eight minutes, no arena full, and Restart from Deskbar in
+  order, the GPU's MCU halted before devmgr's quiesce. The first session had stopped after
+  five minutes with 511 Signals in use; the arenas are now sized by RAM.
+- **`kernel-athanor/` is `kernel/`**, and Croi is deleted there.
+- **TLB shootdowns on amd64:** one for each hold of a domain's lock, none for a reap,
+  where each page had its own (30,576 to 2,201 in smpstress).
+- **arm64 user mode runs `wfe`** with the event stream on.
+- **The everyday image has what Croi's board desktop had**, glmark2 and vkmark with it
+  (they need `-DATHANOR_TIER1=ON`). Both draw, end and close on Venus; on the board not yet.
+- **Fixed from the owner's use:** a window's frame follows the drag of its border (Croi
+  has the same fault); the launcher starts nothing once the machine goes down; the
+  Inspector no longer shows an ended process under Other.
+- **Not brought over** (`docs/unported.md`): the VPU's and the NPU's drivers, the small
+  buses, `send`, crashd.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
