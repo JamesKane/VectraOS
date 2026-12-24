@@ -1,5 +1,5 @@
 # Tier 1 (cmake/Tier1.cmake: C, C++ and full Swift by the *-vectraos toolchain), where it is asked for: its runtime and standard library take a
-# quarter of an hour to build, and no other image needs them. Two images: full Swift's own checks, and gl-test (gl-test(8)) on the desktop, which
+# quarter of an hour to build, and only the everyday image takes more of it than its own two (everyday-apps.cmake: glmark2, vkmark). Those two: full Swift's own checks, and gl-test (gl-test(8)) on the desktop, which
 # needs a GPU that renders (tools/check-venus.sh). Included by both arches' files after gpu.cmake.
 #   cmake --preset arm64 -B build/tier1-arm64 -DATHANOR_TIER1=ON && cmake --build build/tier1-arm64 --target athanor-swift-esp athanor-gl-esp
 option(ATHANOR_TIER1 "Build tier 1's programs with the *-vectraos toolchain" OFF)

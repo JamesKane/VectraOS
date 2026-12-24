@@ -64,8 +64,8 @@ function(croi_tier1_glmark2)
       -DPNG_NO_CONVERT_tIME -DZ_HAVE_UNISTD_H)
   set(_includes -I${_s} -I${_s}/libmatrix -I${_s}/scene-ideas -I${_s}/scene-terrain -I${_s}/glad/include
       -I${_s}/libpng -I${_s}/zlib -I${_s}/libjpeg-turbo)
-  # Third-party C, compiled as it is: its warnings are its own.
-  set(_cflags --target=${_triple} --sysroot=${_sysroot} -O2 -ffunction-sections -w)
+  # Third-party C, compiled as it is: its warnings are its own. -fPIE: a program on Athanor is position-independent.
+  set(_cflags --target=${_triple} --sysroot=${_sysroot} -O2 -fPIE -ffunction-sections -w)
   set(_objects)
   foreach(_f ${_common} ${_glad} ${_png} ${_zlib} ${_jpeg})
     string(REPLACE "/" "_" _b ${_f})
@@ -93,7 +93,7 @@ function(croi_tier1_glmark2)
     COMMAND ${VX} library-note ${_o}/libraries.c ${_gl_needed} ${_lib}/libLd.so ${_t1_so} ${_shared_libs}
     COMMAND ${_toolchain_bin}/clang --target=${_triple} -c ${_o}/libraries.c -o ${_o}/libraries.o
     COMMAND ${_toolchain_bin}/ld.lld --build-id=sha1 -z max-page-size=0x1000 -z noexecstack -z now --eh-frame-hdr
-            --no-dynamic-linker -e _start --image-base=0x1000000 -z separate-loadable-segments -z stack-size=1048576
+            -pie --no-dynamic-linker -e _start -z separate-loadable-segments -z stack-size=1048576
             --gc-sections --no-as-needed ${_gl_needed} ${_shared_libs} --as-needed
             ${_static}/swiftrt.o ${_objects} ${_o}/libraries.o ${_lib}/libFDIO.a ${_lib}/libLd.so ${_t1_so}
             -L${_shared} @${_o}/autolink -L${_builtins_dir} -L${_sysroot}/usr/lib

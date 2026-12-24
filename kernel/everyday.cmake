@@ -62,5 +62,5 @@ if(CROI_DEBUG AND ATHANOR_QEMU)
                   ${_everyday_files} ${_memory_files} ${_s}/cpu/tests/terminal.pub ${_s}/cpu/tests/node.keys)
   add_test(NAME athanor-uefi-boot-everyday
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-everyday.sh ${ATHANOR_EVERYDAYTEST_ESP} ${CROI_EDK2_DIR} 4 ${VX})
-  set_tests_properties(athanor-uefi-boot-everyday PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=240;ATHANOR_GPU=2d;ATHANOR_SOUND=hda")
+  set_tests_properties(athanor-uefi-boot-everyday PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=240;ATHANOR_GPU=2d;ATHANOR_SOUND=hda;ATHANOR_EVERYDAY_APPS=${_everyday_apps}")
 endif()

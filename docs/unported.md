@@ -82,7 +82,7 @@ loinnir-test, compose-test and mali are built, and the board's images with Mali'
 ## Tier 1 (the `*-vectraos` toolchain)
 
 Their recipes stay in the tree. `kernel/tier1.cmake` includes them in a build that asks (`-DATHANOR_TIER1=ON`): the sysroot, libc++, the
-Swift runtime, the libraries gl-test needs, gl-test, swift-hello and swift-async are built and booted there. The rest hasn't been tried.
+Swift runtime, the libraries gl-test needs, gl-test, swift-hello and swift-async are built and booted there, and glmark2 and vkmark are in its everyday image. The rest hasn't been tried.
 
 | Program | Recipe | Test, manifest, machine |
 |---|---|---|
@@ -91,8 +91,6 @@ Swift runtime, the libraries gl-test needs, gl-test, swift-hello and swift-async
 | vulkan-test, vulkan-present | `cmake/Tier1.cmake`: `croi_tier1_c` over `user/tier1/NAME.c` and the shared Vulkan and GLES libraries | `user/tier1/NAME.manifest`, on the board `NAME-board.manifest` |
 | kit-gpu-test | `cmake/Tier1.cmake`: `croi_tier1_dynamic` over `ui/kit/tests/native-gpu/Main.swift` REPORT and KitGPU | `ui/kit/tests/native-gpu/kit-gpu-test.manifest` |
 | peer-bench, hello-linked, hello-static | `cmake/Tier1.cmake`: `tools/peer-bench/rows.c`, `hello.c` | `tools/peer-bench/peer-bench.manifest`; its budgets, on the board |
-| glmark2-es2-vectraos | `cmake/Glmark2.cmake`, `ports/glmark2` | `ports/glmark2/glmark2.manifest` |
-| vkmark | `cmake/Vkmark.cmake`, `ports/vkmark` | `ports/vkmark/vkmark.manifest` |
 | deqp-vk, vkcts-run | `cmake/VkCts.cmake`, `ports/vk-cts` | `ports/vk-cts/vkcts.manifest`, `lib/vk-cts/shard`; `ports/vk-cts/shards.sh` |
 
 ## What goes with them

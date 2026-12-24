@@ -36,11 +36,12 @@ done
 ! grep -aE '^[^ ]+ (exited|failed|refused)' "$work/status.out" || fail "a service ended" "$work/status.out"
 has status mine && has status 'device /dev/sdZ0/data' || fail "/data isn't in memory" "$work/status.out"
 ! grep -aE '(^|/)[a-z0-9-]*-test$' "$work/status.out" || fail "a test program is in the image" "$work/status.out"
+# ATHANOR_EVERYDAY_APPS: the apps the image has besides, in a tree with tier 1.
 # Each app that Deskbar's menu lists (the launcher's `apps`, but for its tests), started as the menu does: its window is on the desktop, or, for one that draws
 # on a GPU, it ends saying there is none, as here.
 cpu apps 'cat /svc/launcher/apps'
 apps="$(awk -F'\t' '$4 == "app" || $4 == "preferences" { print $1 }' "$work/apps.out")"
-for a in about guide inspector minimal gpuwindow prefs-appearance prefs-deskbar prefs-grants prefs-keyboard prefs-mouse; do
+for a in about guide inspector minimal gpuwindow prefs-appearance prefs-deskbar prefs-grants prefs-keyboard prefs-mouse ${ATHANOR_EVERYDAY_APPS:-}; do
   grep -qx "$a" <<<"$apps" || fail "the app $a isn't in the launcher's list" "$work/apps.out"
 done
 shows() {
@@ -48,6 +49,7 @@ shows() {
     about) echo 'About VectraOS' ;; guide) echo Guide ;; inspector) echo Inspector ;; minimal) echo minimal ;;
     prefs-appearance) echo Appearance ;; prefs-deskbar) echo Deskbar ;; prefs-grants) echo Grants ;; prefs-keyboard) echo Keyboard ;;
     prefs-mouse) echo Mouse ;; gpuwindow) echo '! gpuwindow: the window ended early: ' ;;
+    glmark2) echo '! Error: eglInitialize\(\) failed ' ;; vkmark) echo '! Error: vk::createInstance: ' ;;
     *) return 1 ;;
   esac
 }

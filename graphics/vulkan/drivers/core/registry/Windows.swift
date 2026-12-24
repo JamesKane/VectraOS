@@ -48,7 +48,7 @@ final class VXWindows: WindowSystem, @unchecked Sendable {
   }
 
   /// Gives each event to its window.
-  func dispatch(_ events: Events) {
+  func dispatch(_ events: VX.Events) {
     for e in events { windows[e.window]?.take(e) }
   }
 }

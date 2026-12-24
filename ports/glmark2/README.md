@@ -17,8 +17,8 @@ includes `cmake/Glmark2.cmake`, which compiles glmark2's GLESv2 + EGL
 flavour (meson's list of sources, `src/meson.build`) with the tier 1
 clang and clang++ into `bin/glmark2-es2-vectraos`, linked against FDIO,
 dlopen (Ld) and the shared Swift runtime, and its data into bootfs's
-`lib/glmark2` (`GLMARK_DATA_PATH`) in the board's desktop image, with
-`glmark2.manifest` to start it. glmark2(8) is its page.
+`lib/glmark2` (`GLMARK_DATA_PATH`) in the everyday image of a tree
+configured with tier 1 (vx-build(1)), with `glmark2.manifest` to start it. glmark2(8) is its page.
 
 ## The series
 
