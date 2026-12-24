@@ -1288,6 +1288,12 @@ in the console's record: board-run.sh listened for 15 minutes whatever the deadl
 so its order is shown by the first session only. Not tried on the board: a power cut. Next:
 the exit run.
 
+**2026-12-24: the exit run passed whole at a018108b**: `vx ci -j 4` on this Mac in about 35
+minutes: host tests, rc-oracle 150 of 155 with its 5 known differences, amd64 69 of 69 and
+arm64 82 of 82 boots, both release builds and their boots, loc, theme, man, hardware and risk.
+The boots took 344 s and 403 s, over the 5 minutes the rule allows. The switch to main waits
+for the owner's word.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
