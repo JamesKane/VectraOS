@@ -38,6 +38,9 @@ set(ATHANOR_EVERYDAY_CMDLINE ${_e}/cmdline)
 athanor_variant(everyday ${ATHANOR_KERNEL_IMAGE}
                 "${_everyday};${_memory};lib/cpu/terminal=${_e}/keys/terminal;lib/factotum/keys=${_e}/keys/node.keys"
                 ${_everyday_files} ${_memory_files} ${_e}/keys/terminal ${_e}/keys/node.keys)
+if(NOT _blob)
+  add_custom_command(TARGET athanor-everyday-esp POST_BUILD COMMAND ${CMAKE_COMMAND} -E echo "** everyday: ${ATHANOR_NO_FIRMWARE}" VERBATIM)
+endif()
 # The same with the board's volume at /data: its drivers may write that one partition (records/nvme-volume). Off, and refused if it is turned on:
 # variant.cmake and tools/check-writes.cmake allow a partition to write to the `volume` image alone, until both name this one too.
 option(ATHANOR_EVERYDAY_VOLUME "Make the everyday image that writes the board's volume" OFF)

@@ -217,6 +217,56 @@ func launchError(_ files: [(String, String)]) -> String {
   #expect(mine().count == before + 3)
 }
 
+/// Once the services are told that the machine goes down, one that ends isn't started again, whatever its policy, and
+/// neither is one that is asked for.
+@Test func nothingIsStartedOnceTheMachineGoesDown() throws {
+  let l = try launcher()
+  defer { l.stop() }
+  let said = Written()
+  l.log = { line in said.lock.withLock { said.lines.append(line) } }
+  try l.start([
+    ("devmgr.m", "service devmgr\nprogram recorder\narg going\nexport\nshutdown dev/reboot quiesce\n"),
+    ("net.m", "service net\nprogram tree\nexport\nrestart always\nshutdown ctl exit 1\n"),
+    ("late.m", "service late\nprogram tree\nexport\nrestart always\n"),
+    ("app.m", "service app\nprogram tree\nexport\napp App\n"),
+  ])
+  try l.powerDown("reboot")
+  #expect(waitFor(l, "net exited 1 restarts 0"))
+  // One that ends after devmgr has quieted the devices.
+  var late = try l.open("late")
+  var ctl = try late.open("ctl")
+  try? ctl.writeText("exit 1")
+  #expect(waitFor(l, "late exited 1 restarts 0"))
+  // Asked for: the supervisor takes them in order, so the second start's answer is after the others were passed over.
+  try l.restart("net")
+  try l.start("app")
+  for name in ["net", "late", "app"] {
+    let s = try #require(l.service(name))
+    #expect(throws: LaunchError.self) { try l.launch(s) }
+  }
+  #expect(l.status == "devmgr running restarts 0\nnet failed restarts 0\nlate failed restarts 0\napp failed restarts 0\n")
+  let lines = said.lock.withLock { said.lines }
+  #expect(!lines.contains { $0.hasSuffix("restarted") || $0.hasSuffix(" started") })
+}
+
+/// A start under way as the machine begins to go down makes no instance.
+@Test func aStartUnderWayEndsAsTheMachineGoesDown() throws {
+  let l = try launcher()
+  defer { l.stop() }
+  try l.start([
+    ("devmgr.m", "service devmgr\nprogram recorder\narg going\nexport\nshutdown dev/reboot quiesce\n"),
+    ("app.m", "service app\nprogram tree\nexport\napp App\n"),
+  ])
+  // Asked while the program is looked for, which is after the start was decided on.
+  l.pushed = { [unowned l] _ in
+    try? l.powerDown("reboot")
+    return nil
+  }
+  let app = try #require(l.service("app"))
+  #expect(throws: LaunchError.self) { try l.launch(app) }
+  #expect(l.status == "devmgr running restarts 0\napp failed restarts 0\n")
+}
+
 @Test func machineIsAManifestGrantAndNotAServiceName() throws {
   #expect(launchError([("a.m", "service a\nprogram tree\nexport\nmachine now\n")]) != "")
   #expect(launchError([("a.m", "service a\nprogram tree\nexport\nuse tree as machine\n")]) != "")

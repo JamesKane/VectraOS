@@ -190,6 +190,9 @@ public final class Launcher: @unchecked Sendable {
   var machine: (dispatcher: IPCDispatcher, tree: NodeTree, nodes: [TreeNode], thread: Worker)?
   /// A restart or power-off has been asked: once.
   var machineAsked = false
+  /// The services are being told that the machine goes down, or were: nothing is started from here on, whatever ends or
+  /// is asked for, even where the command is refused then, since the devices were quieted.
+  var goingDown = false
   /// The machine's commands under way, and whether one was refused because a device may run on past a reset.
   var commands = 0, staysUp = false
   /// The thread that stands by for a command, and what it was given (Standby.swift).
@@ -242,6 +245,9 @@ public final class Launcher: @unchecked Sendable {
     // leaf, which ends the cycle.
     statusNode = tree.text("status", read: { [self] in status })
   }
+
+  /// Under the lock: no instance is started any more.
+  var startsNothing: Bool { stopping || goingDown }
 
   func locked<R, E: Error>(_ body: () throws(E) -> R) throws(E) -> R {
     mutex.lock()
@@ -433,7 +439,7 @@ public final class Launcher: @unchecked Sendable {
   /// Asks for the start again that an end before the answer owed.
   func owed(_ s: Service) {
     let ask = locked { () -> Bool in
-      guard s.restartOwed, !s.awaitingReady, !stopping else { return false }
+      guard s.restartOwed, !s.awaitingReady, !startsNothing else { return false }
       s.restartOwed = false
       s.restartAsked = true
       return true
@@ -633,6 +639,8 @@ public final class Launcher: @unchecked Sendable {
       throw failed("no program '\(m.program)'")
     }
     locked { s.pushed = fromPush }
+    // The one place an instance is made: none once the machine goes down, whoever asked and however long ago.
+    if locked({ goingDown }) { throw failed("the machine is going down") }
     let made: Instance
     do throws(LaunchError) { made = try spawn(s, entry, startup) } catch {
       if s.volume, error.kind == .rebuild {
@@ -651,13 +659,13 @@ public final class Launcher: @unchecked Sendable {
     s.export = export
     s.awaitingReady = export != nil
     let instance = s.instances
-    let unwanted = s.endAsked
+    let unwanted = s.endAsked || (goingDown && !holdsRoot(s))
     mutex.unlock()
     if let error = statusOf({ () throws(Status) in try supervisor.watch(made, Self.key(s.index, instance: instance)) }) {
       killInstance(s, instance)
       throw failed("its end can't be watched: \(error.rawValue)")
     }
-    // `end` came while this one was made.
+    // `end` came while this one was made, or the machine began to go down.
     if unwanted { killInstance(s, instance) }
     return (instance, export)
   }
@@ -854,7 +862,7 @@ public final class Launcher: @unchecked Sendable {
       } catch {
         locked { s.starting = false }
         settle(s)
-        if restart && !locked({ s.endAsked }) {
+        if restart && !locked({ s.endAsked || goingDown }) {
           log?("\(name) didn't restart: \(error.description); tried again when another starts")
           locked { if !waiting.contains(where: { $0 === s }) { waiting.append(s) } }
         } else {
@@ -871,7 +879,7 @@ public final class Launcher: @unchecked Sendable {
   /// asked, and its end restarts it; a stopped service is asked for again.
   func settle(_ s: Service) {
     let queue = locked { () -> Bool in
-      guard !stopping, !s.removed, !s.starting else { return false }
+      guard !startsNothing, !s.removed, !s.starting else { return false }
       if let instance = s.instance {
         s.startAsked = false
         if s.restartAsked { instance.kill() }
@@ -888,7 +896,7 @@ public final class Launcher: @unchecked Sendable {
     var tried: [Service] = []
     while true {
       let next = locked { () -> Service? in
-        guard !stopping,
+        guard !startsNothing,
           let w = waiting.first(where: { w in !w.starting && w.instance == nil && !tried.contains { $0 === w } })
         else { return nil }
         w.starting = true
@@ -933,7 +941,7 @@ public final class Launcher: @unchecked Sendable {
   /// service runs or is starting has been met already.
   func asked(_ s: Service) {
     let how = locked { () -> (String, Bool)? in
-      guard !stopping, !s.removed else {
+      guard !startsNothing, !s.removed else {
         s.startAsked = false
         s.restartAsked = false
         return nil
@@ -992,7 +1000,7 @@ public final class Launcher: @unchecked Sendable {
         }
         return false
       }
-      if s.endAsked { return false }
+      if s.endAsked || goingDown { return false }
       if s.restartAsked {
         s.restartAsked = false
         return again(s)

@@ -63,7 +63,7 @@ A press of another button selects it too, but doesn't raise it.
 Dragging its tab moves it, and a moved window snaps to the screen's edges within 12 logical pixels.
 The frame's border lies outside the content, never over it, and the tab sits on the border: the content starts below both.
 Pressing the border resizes the window: an edge moves that edge, and the stretch of border within a grip's length of a corner (22 logical pixels in the shipped themes) moves both edges there, so that the pointer shows a left-right, up-down or diagonal arrow over it and while it is dragged.
-The left and top edges move the content's corner when the button is let go.
+The window's frame follows the drag: it takes each size, and the left and top edges' new corner, with the first present its client makes of it, so the frame is always the size of what is in it; when the button is let go the window has the last size asked for, drawn or not.
 A press in the content, its corner included, is the client's.
 A second click on the tab within 500 ms of the first, by the pointer events' own times, hides the window, as Deskbar's Hide does; the interval is a constant of Radharc's, no preference sets it.
 The tab's close box asks the client to close the window, and its zoom box makes it as large as the screen allows, or puts it back: the screen less what a panel (Deskbar) takes of it, the larger of what lies beside the panel and what lies below or above it.

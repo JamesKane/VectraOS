@@ -147,6 +147,30 @@ func popupChecks(_ ns: Namespace) {
 
   check(until { composedPixel(ns, area[0] + 296, area[1] + 226).map { $0 != before } ?? false }, "the screen shows the window drawn at the new size")
 
+  // Its right edge dragged, the button held: at each step the window is listed at the size it drew, with its frame's border
+  // just past it and the desk's side of the old one gone; let go, it stays. Then back.
+  if let from = listedArea(ns, "popup-test"), pointTo(ns, from[0] + 302, from[1] + 100) {
+    print("qemu: mouse_button 1")
+    for step in [40, 80, 20] {
+      checkInput(pointTo(ns, from[0] + 302 + step, from[1] + 100), "the edge is dragged")
+      checkInput(until { listedArea(ns, "popup-test").map { $0[2] == 300 + step } == true && PopupWorld.size == (300 + step, 230) },
+                 "the window takes each size as it is drawn, with the button held")
+      // (Away from the pointer, whose shape lies over the border where it is held.)
+      let edge = from[0] + 300 + step, row = from[1] + 160
+      let bordered = until { pixel(ns, edge + 4, row, is: "2b2618") && pixel(ns, edge + 2, row, is: "d8d4cb") }
+      checkInput(bordered, "and its frame's border is painted there")
+      if hasInput, !bordered {
+        let seen = (-2..<8).map { String(composedPixel(ns, edge + $0, row) ?? 0, radix: 16) }.joined(separator: " ")
+        Log.write("athanor: desktop-test: the pixels from 2 before the edge at \(edge), \(row): \(seen)\n")
+      }
+    }
+    print("qemu: mouse_button 0")
+    checkInput(until { listedArea(ns, "popup-test").map { $0[2] == 320 } == true }, "let go, it has the last size")
+    check((try? windows.resize(id: id, width: 300, height: 230)) != nil && until { PopupWorld.size == (300, 230) }, "the window is put back")
+  } else {
+    checkInput(false, "the pointer reaches the window's edge")
+  }
+
   // At 150%: the window hears the scale, lays out at its logical size and draws at its device one, and its menu's popup is given to
   // Radharc in device pixels, half as large again as at 100%.
   let width100 = a.width, height100 = a.height

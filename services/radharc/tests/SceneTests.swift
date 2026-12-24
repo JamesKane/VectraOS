@@ -145,6 +145,54 @@ import Testing
   #expect(w.content == Rect(x: d.x, y: d.y + 30, width: 335, height: 170))
 }
 
+/// While an edge is dragged the content, and so the frame, takes each size its client has drawn, and no other; what is
+/// listed to draw is a frame of that size.
+@Test func theFrameFollowsAResizeAsTheClientDrawsIt() throws {
+  let s = Scene(width: 800, height: 600)
+  let (w, _) = s.open(title: "w", width: 300, height: 200)
+  let c = w.content, b = w.border, my = c.y + 100
+  /// The area of what is painted of the window: its quads' bounds.
+  func painted() -> Rect {
+    var list = DrawList()
+    s.displayList(Rect(x: 0, y: 0, width: 800, height: 600), into: &list)
+    let own = list.quads.filter { $0.kind == Quad.fill && $0.color == s.decorations.edgeFocused }
+    let x = own.map { Int($0.x) }.min() ?? 0, y = own.map { Int($0.y) }.min() ?? 0
+    return Rect(x: x, y: y, width: (own.map { Int($0.x + $0.width) }.max() ?? 0) - x, height: (own.map { Int($0.y + $0.height) }.max() ?? 0) - y)
+  }
+  func bordered(_ r: Rect) -> Rect { Rect(x: r.x - b, y: r.y - b, width: r.width + 2 * b, height: r.height + 2 * b) }
+  func seq(_ e: [SceneEffect]) throws -> UInt64 {
+    guard case .configure(_, _, _, let n, _)? = e.first else { throw NoConfigure() }
+    return n
+  }
+  // The left edge, whose drag moves the content's corner too.
+  _ = s.moveTo(c.x - 1, my)
+  _ = s.button(down: true)
+  let first = try seq(s.moveBy(-20, 0)), second = try seq(s.moveBy(-20, 0)), third = try seq(s.moveBy(-20, 0))
+  #expect(w.content == c && painted() == bordered(c))
+  // The second is drawn, the third asked for since: the frame is the second's.
+  _ = s.takeDamage()
+  s.present(w.id, seq: second, size: (340, 200), layers: [], damage: Rect(x: 0, y: 0, width: 1, height: 1))
+  let at = Rect(x: c.x - 40, y: c.y, width: 340, height: 200)
+  #expect(w.content == at && painted() == bordered(at) && w.frame.width == 340 + 2 * b)
+  let d = s.takeDamage()
+  #expect(d.x <= at.x - b && d.maxX >= at.maxX + b)
+  // One drawn for an older size, or not at the size its number was given for, changes nothing.
+  s.present(w.id, seq: first, size: (320, 200), layers: [], damage: nil)
+  s.present(w.id, seq: third, size: (500, 200), layers: [], damage: nil)
+  #expect(w.content == at)
+  s.present(w.id, seq: third, size: (360, 200), layers: [], damage: nil)
+  #expect(w.content == Rect(x: c.x - 60, y: c.y, width: 360, height: 200) && w.content.maxX == c.maxX)
+  // Let go: the last size asked for, drawn or not, and a late present of an older one changes nothing.
+  let fourth = try seq(s.moveBy(20, 0)), fifth = try seq(s.moveBy(20, 0))
+  _ = s.button(down: false)
+  let last = Rect(x: c.x - 20, y: c.y, width: 320, height: 200)
+  #expect(w.content == last && painted() == bordered(last))
+  s.present(w.id, seq: fourth, size: (340, 200), layers: [], damage: nil)
+  s.present(w.id, seq: fifth, size: (320, 200), layers: [], damage: nil)
+  #expect(w.content == last)
+}
+struct NoConfigure: Error {}
+
 /// A second click on the tab within the double-click time hides the window; a slower one, or one on another window, doesn't.
 /// The clicks carry their own times, so nothing here waits.
 @Test func aDoubleClickOnTheTabHidesTheWindow() {
