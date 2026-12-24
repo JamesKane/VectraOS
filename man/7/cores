@@ -11,7 +11,8 @@ athanor.cores=N
 
 # DESCRIPTION
 
-Every CPU the firmware starts runs the system's threads: each has its own run queue and runs its own highest-priority thread, and a thread is placed on the CPU it last ran on while that one is idle, otherwise on the one with the fewest threads queued and running.
+Every CPU the firmware starts runs the system's threads: each has its own run queue and runs its own highest-priority thread, and a thread is placed on the CPU it last ran on while that one is idle, otherwise on one where it runs at once, ahead of threads of lower priority, if there is one, and of those on the one with the fewest threads queued and running.
+A CPU with nothing to run takes a thread that waits on another, but not one that is alone on its CPU.
 
 On a machine whose CPUs are of fast and slow designs, a thread goes to a fast one of those with as few threads, and leaves an idle slow one for an idle fast one, when it wakes or its slice ends.
 A real-time thread, one of a scheduling context of kind 0 (ath-thread(2)), which a service or a driver with a `priority` line has (manifest(6), driver(6)), runs on the fast CPUs alone: it waits for one, or takes one from a thread of lower priority, while slow ones are idle.
