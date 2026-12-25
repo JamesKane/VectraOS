@@ -890,7 +890,7 @@ were seen.
 | V6f item 4, display | the other DisplayPort outputs, HBR3 (a question for the dirty room first) and MST; an output that is plugged in or pulled out followed without restarting Radharc |
 | V6f item 9, USB | a USB stick on the board, untried on Athanor |
 | V6f item 10, screen capture | `capture` gives no frame with the native Mali on one output; then the site's frames, below, whose `take.sh` needs an image that exists (`board-desktop` is gone) |
-| V6f item 14, Inspector | the kernel counts no process's time or memory, so Inspector and ps show 0 for both: count them for each domain, system time included; then ending a process, and the GPU's load beside Processor's (proposed) |
+| V6f item 14, Inspector | the kernel counts each process's memory, but not yet its CPU time, which Inspector and ps show as 0 (D232, its next step); then ending a process, and the GPU's load beside Processor's (proposed) |
 | V6f item 17 | the `rc` crash of 2026-12-06: read `/data/crash/93` once, on the board's volume or in its backup |
 | Closing V6f, 2026-12-08 | glmark2 on the board: 2988 on Athanor, 4879 on Croi, 15 budgets missed (`shadow` was 0.4 to 1% over on Croi already); measure the heap one primitive of a bin takes, then lower the 256 bytes the bound assumes (a value set too low wedges the GPU), or let the large path be cheaper (a checksum table kept, as the reference does); the unexplained 6% between boots; an image for vkmark, and its headless and windowed runs |
 | Closing V6f, 2026-12-08 | no merge check runs the board's glmark2 or vkmark; whether merges that touch `graphics/core/mali`, `graphics/mali` or the OpenGL ES and Vulkan layers must is the owner's call, once the speed pass has set limits for Athanor |
