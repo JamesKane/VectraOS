@@ -1323,6 +1323,16 @@ the last pass of any kind, and the firmware's idle event was judged by rings the
 `vx ci` passes (host 436 s, amd64 335 s, arm64 391 s), and the board's ordinary run. Next: interrupts on
 fast cores only, a short wait for a fast core, the call path's locks, and suites under 5 minutes.
 
+**2026-12-24: the boot's log is on the screen again** (the owner saw a blank screen and took it for meant).
+Croi's console drew the log on the boot framebuffer until Radharc took it; Athanor's port of it drew in a window
+alone, so the screen was blank from the loader to the desktop, and for good in an image without one. It starts
+early again and has devmgr's framebuffer, not all of MMIO as on Croi; Radharc takes the screen before it draws
+anything, a locked volume's question included (the locked boot found that), and again from a console that starts
+later. Two boots judge it, one by the screen's pixels. A boot that stops before devmgr serves, and a panic, are on the serial
+port alone. `vx ci` passes at 58bc2f0f (host 531 s, amd64 338 s, arm64 395 s), and the board's ordinary run.
+Interrupts on fast cores only (branch `core-irq`, a9a22f9c) made no clear difference to the GPU in 20 runs each
+way: not merged; the disk and the network are to be measured first.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
