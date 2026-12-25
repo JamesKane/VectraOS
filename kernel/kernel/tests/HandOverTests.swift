@@ -104,6 +104,16 @@ extension Core {
             #expect(Deadlines.sliceEnd(0) == w.end)
         }
 
+        /// The slice is one, the time is each thread's own: the caller's until it calls, the server's from then on.
+        @Test func eachIsChargedForItsPartOfTheSlice() throws {
+            let w = Self.world(inSet: false)
+            let caller = TimeWords.ran(w.client) &+ Crucible.clock, server = TimeWords.ran(w.server)
+            Crucible.clock += 300
+            #expect(Self.ask(w) == .resume && Scheduler.current(0) == w.server && Deadlines.sliceEnd(0) == w.end)
+            Crucible.clock += 200
+            #expect(TimeWords.ran(w.client) == caller + 300 && TimeWords.ran(w.server) &+ Crucible.clock == server + 200)
+        }
+
         @Test func aSliceThatIsOverIsNotHandedOn() throws {
             let w = Self.world(inSet: false)
             Crucible.clock = w.end

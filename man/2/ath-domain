@@ -12,7 +12,7 @@ domain_create(flags) -> handle
 domain_kill(domain, code)
 fault_bind(domain, endpoint)
 domain_info(domain, what) -> state, exit code, live threads (what 0)
-                         -> 0, pages (what 1)
+                         -> CPU time, pages (what 1)
 ```
 
 # DESCRIPTION
@@ -42,7 +42,10 @@ The exit code is the domain's only once it is dead; before that the word may hol
 A domain whose threads have all ended, and that nobody ended, is live still, and closing the last handle to a domain does not end it.
 A dead domain counts against the limit until the last handle to it is closed, so a program that starts others closes each one's handle once it has read how it ended.
 
-With <what> 1 it returns what the domain uses: 0 (BUGS), and the pages of memory in its tables now, of 4096 bytes each.
+With <what> 1 it returns what the domain uses: its CPU time in nanoseconds, and the pages of memory in its tables now, of 4096 bytes each.
+The CPU time is how long its threads have held a core, those that have ended and the stretch each is running now included, with the kernel's work for them and the interrupts taken meanwhile.
+A server's work is the server's, whoever called it, also where the caller handed it the rest of its slice (ath-thread(2)).
+No reading is less than one before it, and a dead domain keeps its time.
 A page is there from its first touch until it is unmapped, its Memory shrinks or the domain ends; a dead domain has none.
 A page counts at each address it is mapped at and in every domain that maps it, so the sum over the domains is more than what is in use (the support page has that, `total` less `free`).
 Not counted are a window's pages, the support page, the tables themselves and the kernel's records, and memory that was made but is not mapped.
@@ -63,4 +66,4 @@ Each call returns one of these statuses (`ATH_OK` when it worked):
 
 # BUGS
 
-The CPU time of a domain isn't counted: the first result with <what> 1 is always 0.
+The time a thread spends in the kernel isn't told apart from the rest.

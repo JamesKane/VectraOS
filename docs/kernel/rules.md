@@ -50,7 +50,7 @@ Paths below that begin with `kernel/`, `core/`, `lib/`, `tests/` or `tools/` are
 - Whoever takes a blocked thread out of what it waits on owes it the wake, and nobody else wakes it (`ThreadKill.swift`).
 - Where two cores each store their side and then read the other's (a kill and a sleep, a reap and a new thread), both are sequentially consistent.
 - An algorithm of this kind is written over a protocol, so that the model checker runs the file the kernel compiles
-  (`kernel/tests/Model`; `LeaseEnd`, `DomainEnd`, `Shootdown` and `Pins` are). The models `Sleep`, `Stop` and `Relevel` restate the kernel's steps instead (a sleep's ends, a
+  (`kernel/tests/Model`; `LeaseEnd`, `DomainEnd`, `CpuTime`, `Shootdown` and `Pins` are). The models `Sleep`, `Stop` and `Relevel` restate the kernel's steps instead (a sleep's ends, a
   debugger's stop, a queued thread's new priority): whoever changes those steps changes the model too.
 - Timers never fire early. An idle core arms nothing it doesn't need.
 

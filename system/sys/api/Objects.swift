@@ -367,11 +367,12 @@ public enum Domain {
         try r.check()
         return (r.r1, r.r2, r.r3)
     }
-    /// The pages of memory in its tables now, a page others map too among them; 0 once it is dead.
-    public static func pages(_ domain: borrowing Handle) throws(Status) -> UInt64 {
+    /// What it uses: how long its threads have held a core, in nanoseconds, and the pages of memory in its tables now, a page others map too among
+    /// them (0 once it is dead).
+    public static func usage(_ domain: borrowing Handle) throws(Status) -> (nanoseconds: UInt64, pages: UInt64) {
         let r = sys(Call.domainInfo, domain.raw, 1)
         try r.check()
-        return r.r2
+        return (r.r1, r.r2)
     }
     /// Makes the domain's unfillable faults calls on `endpoint` (an Endpoint or Badge with CALL).
     public static func bindFaults(_ domain: borrowing Handle, to endpoint: borrowing Handle) throws(Status) {

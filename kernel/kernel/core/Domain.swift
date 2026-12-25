@@ -4,7 +4,8 @@
 // are touched (`fault`), or at once for an Eager object. No mapping is writable and executable.
 //
 // The record (one frame): word 0 root, 2 lock (slice 4's per-domain lock: held for one call), 3 the capability table, 4.. the list's root
-// (RangeList.swift), 484.. below, 494 the pages present. A domain holds at most `capacity` mappings.
+// (RangeList.swift), 484.. below, 1 the CPU time of its threads that ended and 483 the most CPU time told (CpuTime.swift), 494 the pages present,
+// 495 its ranges of I/O ports (IoPorts.swift). A domain holds at most `capacity` mappings.
 // Every mapping holds one reference on its object's index header.
 
 enum Domain {
@@ -40,6 +41,8 @@ enum Domain {
     /// every other domain that maps it. A window's pages aren't memory, and the support page is in every domain; neither is counted.
     static func pagesPresent(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + 494 * 8) }
     private static func countPages(_ rec: UInt64, _ change: UInt64) { Crucible.writeWord(rec + 494 * 8, pagesPresent(rec) &+ change) }
+    /// The CPU time its threads have had. The walk is over every thread there is, with no lock held (ArenaSizes.swift).
+    static func cpuTime(_ rec: UInt64) -> UInt64 { CpuTime<TimeWords>.total(rec) { each in eachThread(rec, each) } }
     /// 0 live; 1 dying: killed, a thread may be left; 2: a reap has claimed it, and it maps and makes nothing any more; 3 dead: the reap is done
     /// with it. It only grows. A program is told less (`toldState`): until the reap is done the domain is dying.
     static func state(_ rec: UInt64) -> UInt64 { unsafe NativeWorld.load(Crucible.pointer(rec + wState * 8), .seqCst) }
@@ -89,8 +92,8 @@ enum Domain {
         Crucible.writeWord(rec + wTable * 8, table)
         MappingList.format(list(rec))
         var z: UInt64 = 493
-        while z < 512 { Crucible.writeWord(rec + z * 8, 0); z += 1 }                          // the watcher lock and entries, and the pages counted
-        Crucible.writeWord(rec + wRoot * 8, root); Crucible.writeWord(rec + wLock * 8, 0)
+        while z < 512 { Crucible.writeWord(rec + z * 8, 0); z += 1 }                          // the watcher lock and entries, the pages counted, the port ranges
+        Crucible.writeWord(rec + wRoot * 8, root); Crucible.writeWord(rec + wLock * 8, 0); Crucible.writeWord(rec + 8, 0); Crucible.writeWord(rec + 483 * 8, 0)
         SupportPage.map(into: root)
         return rec
     }
@@ -118,13 +121,15 @@ enum Domain {
         }
     }
 
-    private static func endThreads(_ rec: UInt64) {
+    private static func endThreads(_ rec: UInt64) { eachThread(rec) { Threads.kill($0) } }
+
+    private static func eachThread(_ rec: UInt64, _ body: (UInt64) -> Void) {
         let base = Kernel.arena(.thread)
         var next = Arena.next(base, 0)
         while let i = next {                                     // each thread pinned while it is looked at: another core may end it meanwhile
             if Arena.pinPresent(base, i) {
                 let t = Arena.data(base, i)
-                if Thread.domain(t) == rec { Threads.kill(t) }
+                if Thread.domain(t) == rec { body(t) }
                 Arena.unpin(base, i)
             }
             next = Arena.next(base, i + 1)
@@ -744,4 +749,16 @@ extension Domain.Mapping: RangeEntry {
         Crucible.writeWord(at + 16, UInt64(header) | offset << 32)
         Crucible.writeWord(at + 24, lease)
     }
+}
+
+/// Where the words of CpuTime.swift are: a thread's in its record, the two sums in the domain's.
+enum TimeWords: CpuTimeWorld {
+    private static func word(_ at: UInt64, _ i: UInt64) -> UnsafeMutableRawPointer { unsafe Crucible.pointer(at + i * 8) }
+    static func now() -> UInt64 { Crucible.nanoseconds() }
+    static func ran(_ t: UInt64) -> UInt64 { unsafe NativeWorld.load(word(t, 141), .relaxed) }
+    static func setRan(_ t: UInt64, _ v: UInt64) { unsafe NativeWorld.store(word(t, 141), v, .relaxed) }
+    static func takeRan(_ t: UInt64) -> UInt64 { unsafe NativeWorld.exchange(word(t, 141), 0, .seqCst) }
+    static func ended(_ d: UInt64) -> UInt64 { unsafe NativeWorld.load(word(d, 1), .seqCst) }
+    static func addEnded(_ d: UInt64, _ v: UInt64) { _ = unsafe NativeWorld.fetchAdd(word(d, 1), v, .seqCst) }
+    static func raiseTold(_ d: UInt64, _ v: UInt64) -> UInt64 { unsafe NativeWorld.fetchMax(word(d, 483), v, .seqCst) }
 }

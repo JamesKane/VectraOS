@@ -73,6 +73,7 @@ enum Threads {
     /// the last one of a dying domain reaps it.
     static func ended(_ t: UInt64) {
         let d = Thread.domain(t)
+        CpuTime<TimeWords>.ends(t, in: d)
         // Its slot goes with its last handle (`CapTable.living`): closed already, perhaps. The domain is there: this thread is still counted in it.
         if CapTable.counting(Domain.capTable(d)) { Arena.endUnheld(Kernel.arena(.thread), Thread.selfIndex(t), data: t) }
         Arena.endHold(Kernel.arena(.thread), Thread.selfIndex(t), data: t)

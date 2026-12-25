@@ -57,7 +57,7 @@ enum Kernel {
             SupportPage.note(core: core, busy: false, now: Crucible.nanoseconds())
             Crucible.activateBoot(); Deadlines.beginSlice(core, now: 0); return .idle
         }
-        let started = Crucible.nanoseconds()
+        let started = Scheduler.pickedAt(core)
         if Thread.pendingCall(t) != 0 {                                                          // back from a call it blocked in: its status is set now
             CallStatuses.note(Thread.pendingCall(t) - 1, Crucible.result(Thread.registers(t), 0)); Thread.setPendingCall(t, 0)
         }

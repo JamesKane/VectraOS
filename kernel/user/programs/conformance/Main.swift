@@ -265,6 +265,10 @@ func usage() throws(Status) {
     check(more.mapped == 0, "a mapping not touched has no page", got: more.mapped)
     check(more.touched == 256, "a page counts once it is touched", got: more.touched)
     check(more.unmapped == 0, "and no longer once it is unmapped", got: more.unmapped)
+    let first = sys(Call.domainInfo, Process.own, 1).r1, second = sys(Call.domainInfo, Process.own, 1).r1
+    check(first > 0 && second > first, "a running thread's time is in its domain's, and grows", got: second)
+    let idle = try Domain.create()
+    check(sys(Call.domainInfo, idle.raw, 1).r1 == 0, "a domain with no thread has had no time")
     expect(sys(Call.domainInfo, Process.own, 2).status, S.invalid, "domain_info of something it doesn't know")
 }
 
