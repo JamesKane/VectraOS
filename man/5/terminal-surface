@@ -15,7 +15,7 @@ call lend(view: Handle) throws(SurfaceError)
 Protocol `vectraos.terminal.Surface`, version 1, of library `TerminalIPC`, its messages in the one wire format (wire(6)).
 
 | Method | Kind | Since | Ordinal |
-| `lend` | call | 1 | `0x35b756010573fcd4` |
+| `lend` | call | 1 | `0x6a2b82a189d8ef7a` |
 
 : `lend`
   Shows the view whose token this is over the window's content,
