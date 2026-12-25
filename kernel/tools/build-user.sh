@@ -108,6 +108,7 @@ if [ "$gfx" = 1 ]; then
   mod GlyphAtlas text/atlas/lib; mod Light ui/light/lib; mod PixelKernels ui/kernels/lib; mod TextLayout text/layout/lib; mod NdbFile system/ndb/lib
   mod Themes ui/theme/lib; mod AccessTree ui/access/lib; mod UICore ui/core/lib
 fi
+if [ "$prog" = screenlog ]; then mod Ring lib/ring/Ring; mod TDUnicode text/unicode/lib; mod Console services/console/lib; fi
 if [ "$prog" = launcher ]; then mod Directives system/directives/lib; fi
 # The loader of PIEs and their libraries (user/lib/loader), with system/ld's linker; CroiAbi (system/sys/host/abi/include) has linkmap(6)'s record.
 if [ "$prog" = launcher ]; then

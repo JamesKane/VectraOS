@@ -122,3 +122,24 @@ func rows(_ g: TextGrid) -> [String] { (0..<g.rows).map { g.text($0) } }
   #expect(small.cell(1, 0).color == 3)
   #expect(small.row == 2 && small.column == 0)
 }
+
+/// A record's words are where the kernel writes them, and a length past the record's end is cut to it.
+@Test func aLogRecordIsRead() {
+  var slot = [UInt8](repeating: 0, count: LogRing.slotSize)
+  slot[8] = 0x40; slot[9] = 0x42; slot[10] = 0x0F  // 1,000,000 ns
+  slot[18] = 3
+  for (i, b) in Array("abc".utf8).enumerated() { slot[24 + i] = b }
+  let r = LogRing.record(slot)
+  #expect(r.time == 1_000_000)
+  #expect(r.text == Array("abc".utf8))
+  slot[18] = 0xFF
+  #expect(LogRing.record(slot).text.count == 40)
+}
+
+/// A line gets one time, its first record's, however many records it takes.
+@Test func aLineOfTheLogHasOneTime() {
+  var text = LogText()
+  var shown = text.shown(time: 1_234_000_000, Array("one ".utf8))
+  shown += text.shown(time: 9_000_000_000, Array("line\nnext".utf8))
+  #expect(String(decoding: shown, as: UTF8.self) == "[00001.234] one line\n[00009.000] next")
+}
