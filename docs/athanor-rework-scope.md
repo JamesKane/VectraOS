@@ -1367,6 +1367,17 @@ the same batch. One boot of each on the Orange Pi 6 Plus, three passes, medians:
 
 The write is slower, for a cause not yet known. A create still costs 26 ms where every core is busy: the way through the tree was a third of it.
 
+**2026-12-25, a path that isn't there, and stat.** More than half of a busy create was the open that misses first: FDIO opened every directory above the
+path to tell ENOENT from ENOTDIR. It asks the nearest now, in one request. A path's stat opened a channel for its one call; it comes with the open now.
+Orange Pi 6 Plus, one boot of each, three passes, medians:
+
+| | idle, before | idle, after | busy, before | busy, after |
+|---|---|---|---|---|
+| an open that misses | 98 us | 34 us | 15.5 ms | 4.0 to 4.5 ms |
+| create | 440 us | 419 us | 26.4 ms | 15.9 to 17.6 ms |
+| stat | 59 us | 29 us | 7.5 ms | 2.6 ms |
+| a whole save | 0.76 ms | 0.69 ms | 33.4 ms | 22.7 to 23.2 ms |
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
