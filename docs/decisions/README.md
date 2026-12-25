@@ -242,3 +242,4 @@ in a new file, and a line in the index below.
 - [D229. An app's commands are on Alt, and the kit sets their keys](D229-commands-are-on-alt.md) — 2026-12-24, decided by the owner; built; amends D116, D217
 - [D230. The window menu is Radharc's](D230-the-window-menu.md) — 2026-12-25, decided by the owner; built
 - [D231. The menu bar's place is a setting, and the program draws it in either](D231-the-menu-bars-place.md) — 2026-12-25, decided by the owner; built
+- [D233. Tiling a window is zooming it to a part of the screen](D233-tiling-a-window.md) — 2026-12-25, decided by the owner; built; amends D116, D230

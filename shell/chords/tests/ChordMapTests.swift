@@ -11,6 +11,7 @@ import Testing
   #expect(ChordKey("super-shift-t") == ChordKey(code: 0x17, modifiers: 9))
   #expect(ChordKey("ctrl-alt-return") == ChordKey(code: 0x28, modifiers: 6))
   #expect(ChordKey("super-0")?.code == 0x27 && ChordKey("super-f12")?.code == 0x45)
+  #expect(ChordKey("super-left") == ChordKey(code: 0x50, modifiers: 8) && ChordKey("super-up")?.code == 0x52)
   // A key alone, shift alone, a modifier twice, or an unknown word aren't.
   for bad in ["t", "shift-t", "super-super-t", "hyper-t", "super-f13", "super-", "super-tt"] {
     #expect(ChordKey(bad) == nil)
@@ -21,6 +22,7 @@ import Testing
   #expect(ChordKey("super-shift-1")?.text == "Super+Shift+1" && ChordKey("super-m")?.text == "Super+M")
   #expect(ChordKey("super-0")?.text == "Super+0" && ChordKey("ctrl-alt-return")?.text == "Ctrl+Alt+Enter")
   #expect(ChordKey("alt-f12")?.text == "Alt+F12" && ChordKey("super-esc")?.text == "Super+Esc")
+  #expect(ChordKey("super-left")?.text == "Super+Left" && ChordKey("super-down")?.text == "Super+Down")
 }
 
 @Test func theDefaultsWithNoMapKept() {

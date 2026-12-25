@@ -142,6 +142,23 @@ func windowMenu(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient
   check(within(10) { (frames(ns).first { $0.id == id }?.w ?? 0) > 200 }, "Super-Z zooms it")
   print("qemu: sendkey meta_l-z")
   check(within(10) { frames(ns).first { $0.id == id }?.w == before?.w }, "and puts it back")
+  // Tiled: to the left half and back by its chord, and to the right by the menu.
+  func fills() -> String { (ns.readText(status) ?? "").split(separator: "\n").first { $0.hasPrefix("fills \(id) ") }.map { String($0) } ?? "" }
+  print("qemu: sendkey meta_l-left")
+  check(within(10) { fills().utf8.elementsEqual("fills \(id) left".utf8) }, "Super-Left tiles it to the left half")
+  let half = frames(ns).first { $0.id == id }
+  check((half?.w ?? 0) > 200 && (half?.x ?? 999) < 50, "it is at the left, and larger")
+  print("qemu: sendkey meta_l-left")
+  check(within(10) { fills().isEmpty && frames(ns).first { $0.id == id }?.w == before?.w }, "and again puts it back")
+  print("qemu: sendkey meta_l-w")
+  check(menus(1), "its menu is open")
+  for k in ["down", "down", "right"] { print("qemu: sendkey \(k)") }
+  check(menus(2), "Right opens Tile")
+  for k in ["down", "ret"] { print("qemu: sendkey \(k)") }
+  check(within(10) { fills().utf8.elementsEqual("fills \(id) right".utf8) && (frames(ns).first { $0.id == id }?.x ?? 0) > (half?.x ?? 0) } && menus(0),
+        "Enter tiles it to the right half")
+  check((try? windows.move(id: w.id, x: 300, y: 240)) != nil && within(10) { fills().isEmpty }, "moved, it is tiled no more")
+  check(!ns.writeText("/svc/windows/ctl", "tile middle"), "a part there is none of is refused")
   print("qemu: sendkey meta_l-b")
   check(within(10) { frames(ns).first?.id == id && numbers(ns, status, "focused").first != id }, "Super-B sends it to the back")
   check(shown(), "it is raised")
@@ -151,7 +168,7 @@ func windowMenu(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient
   // Its submenu, by the keys: to workspace 2.
   print("qemu: sendkey meta_l-w")
   check(menus(1), "its menu is open")
-  for k in ["down", "down", "right"] { print("qemu: sendkey \(k)") }
+  for k in ["down", "down", "down", "right"] { print("qemu: sendkey \(k)") }
   check(menus(2), "Right opens the workspaces")
   for k in ["down", "ret"] { print("qemu: sendkey \(k)") }
   check(within(10) { says(ns, "/svc/windows/workspaces", "2 space master-stack - 1") } && menus(0), "Enter moves it to workspace 2")
@@ -197,7 +214,7 @@ func windowMenu(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient
       check(click(ns, b.x + b.width / 2, b.y + b.height / 2), "Always is clicked")
     }
     check(within(20) { numbers(ns, status, "shortcuts").first == 1 && numbers(ns, status, "shortcuts").count >= 2
-      && numbers(ns, status, "shortcuts")[1] == 19 }, "chords holds its nineteen chords")
+      && numbers(ns, status, "shortcuts")[1] == 21 }, "chords holds its twenty-one chords")
     check(Grants.recorded("chords", "shortcuts", ns) == true, "the answer is recorded in Grants")
 
     // Super-Shift-T tiles the workspace: master-stack's frames, in time.
