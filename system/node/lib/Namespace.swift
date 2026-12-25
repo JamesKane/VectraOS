@@ -79,6 +79,14 @@ public final class Namespace: @unchecked Sendable {
     /// fids (until it says it doesn't).
     var nextFid: UInt32 = 1
     var keepsFids = true
+    /// Where the node is another service's, mounted in the tree `client`
+    /// leads to: a channel to that service itself, which keeps the fids and
+    /// answers what only looks, with no tree to pass it on. Asked for at the
+    /// first file opened to read. What changes something goes to `client`,
+    /// whose service says of a call whether it ran.
+    var direct: NodeIPC.NodeClient?
+    /// How many of its channels were lost: a fid opened before is stale.
+    var lost: UInt32 = 0
     /// The fids closed and not yet let go: sent with its next fid request.
     let clunkLock = Lock()
     var clunks: [UInt32] = []
@@ -127,6 +135,15 @@ public final class Namespace: @unchecked Sendable {
     {
       mutex.lock()
       defer { mutex.unlock() }
+      if idempotent, direct != nil {
+        do throws(NodeIPC.NodeClient.Failure) {
+          return try body(&direct!)
+        } catch {
+          guard case .transport(let s) = error, s.isLost else { throw error }
+          direct = nil
+          lost &+= 1
+        }
+      }
       do throws(NodeIPC.NodeClient.Failure) {
         return try body(&client)
       } catch {
@@ -141,11 +158,13 @@ public final class Namespace: @unchecked Sendable {
 #if hasFeature(Embedded) || VECTRAOS
       guard let fresh = copy() else { return false }
       client = NodeIPC.NodeClient(channel: fresh)
+      lost &+= 1
       return true
 #else
       guard reconnects else { return false }
       do throws(NodeIPC.NodeClient.Failure) {
         client = try NodeIPC.NodeClient(try reconnect!.run([.walk(names: [])], open: true))
+        lost &+= 1
         return true
       } catch {
         return false
@@ -195,22 +214,53 @@ public final class Namespace: @unchecked Sendable {
 
     /// The node at `names` open as a new fid, with its stat and first
     /// bytes; nil if the member's server keeps no fids.
+    /// A tree that has another service mounted there keeps none, and passes
+    /// on what it is asked through two threads: the member then asks for a
+    /// channel to that service (`direct`), once for each instance.
     func openFid(_ names: [String], stat fields: UInt32, ahead: UInt32) throws(NodeIPC.NodeClient.Failure)
-      -> (fid: UInt32, stat: NodeIPC.Stat, ahead: [UInt8]?)?
+      -> (fid: UInt32, lost: UInt32, stat: NodeIPC.Stat, ahead: [UInt8]?)?
     {
-      try use(idempotent: true) { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in
-        guard keepsFids else { return nil }
+      mutex.lock()
+      defer { mutex.unlock() }
+      var again = true  // on a new instance, once
+      while keepsFids {
         let fid = nextFid
         nextFid &+= 1
         do throws(NodeIPC.NodeClient.Failure) {
-          let (s, bytes) = try c.open(names: names, stat: fields, fid: fid, ahead: ahead,
-                                      clunk: takeClunks())
-          return (fid, s, bytes)
+          let (s, bytes) = try onFids { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in
+            try c.open(names: names, stat: fields, fid: fid, ahead: ahead, clunk: takeClunks())
+          }
+          return (fid, lost, s, bytes)
         } catch .remote(.unsupported) {
-          keepsFids = false
-          return nil
+          if direct == nil, let node = try? Self.clone(&client) {
+            direct = NodeIPC.NodeClient(channel: node)
+          } else {
+            direct = nil
+            keepsFids = false
+          }
+        } catch {
+          guard case .transport(let s) = error, s.isLost, again, dropLocked() else { throw error }
+          again = false
         }
       }
+      return nil
+    }
+
+    /// `body` on the channel that keeps its fids (under the lock).
+    func onFids<R: ~Copyable>(_ body: (inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) -> R)
+      throws(NodeIPC.NodeClient.Failure) -> R
+    {
+      if direct != nil { return try body(&direct!) }
+      return try body(&client)
+    }
+
+    /// The channel that kept its fids has closed: whether there is another
+    /// to ask (under the lock).
+    func dropLocked() -> Bool {
+      guard direct != nil else { return reconnectLocked() }
+      direct = nil
+      lost &+= 1
+      return true
     }
 
     /// The same, with the node's stat from the same batch.
@@ -231,10 +281,13 @@ public final class Namespace: @unchecked Sendable {
   public final class Fid: @unchecked Sendable {
     let member: Member
     let number: UInt32
+    /// The member's count of lost channels as it was opened.
+    let lost: UInt32
 
-    init(_ member: Member, _ number: UInt32) {
+    init(_ member: Member, _ number: UInt32, _ lost: UInt32) {
       self.member = member
       self.number = number
+      self.lost = lost
     }
 
     deinit { member.clunk(number) }
@@ -244,9 +297,17 @@ public final class Namespace: @unchecked Sendable {
     public func run(_ ops: [NodeIPC.Op], open: Bool = false) throws(NodeIPC.NodeClient.Failure)
       -> NodeIPC.NodeClient.Done
     {
-      let number = self.number
-      return try member.use(idempotent: Namespace.rereads(ops) && !open) { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in
-        try c.run(fid: number, ops, open: open, clunk: member.takeClunks())
+      member.mutex.lock()
+      defer { member.mutex.unlock() }
+      guard member.lost == lost else { throw .transport(.badHandle) }
+      do throws(NodeIPC.NodeClient.Failure) {
+        return try member.onFids { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in
+          try c.run(fid: number, ops, open: open, clunk: member.takeClunks())
+        }
+      } catch {
+        guard case .transport(let s) = error, s.isLost, member.dropLocked() else { throw error }
+        // Its instance has gone, and the fid with it.
+        throw Namespace.rereads(ops) && !open ? .transport(.badHandle) : error
       }
     }
   }
@@ -544,7 +605,7 @@ public final class Namespace: @unchecked Sendable {
     for member in members {
       do throws(NodeIPC.NodeClient.Failure) {
         if fid, let f = try member.openFid(rest, stat: fields, ahead: ahead) {
-          return OpenedFile(client: nil, fid: Fid(member, f.fid), stat: f.stat, ahead: f.ahead)
+          return OpenedFile(client: nil, fid: Fid(member, f.fid, f.lost), stat: f.stat, ahead: f.ahead)
         }
         let opened = try member.open(rest, stat: fields, ahead: ahead)
         let (stat, bytes) = (opened.stat, opened.ahead)
