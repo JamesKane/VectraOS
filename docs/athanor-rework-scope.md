@@ -1354,6 +1354,19 @@ volume in memory, two boots each way, without it and with it. Beside eight busy 
 yes was conditional on, so fs stays an ordinary program. A window drawing each frame and a tone (the `smooth` image, one boot each way) lost no sound either way, and their longest wait for a frame was the
 same, 25 ms with idle cores and 53 to 55 ms beside the busy threads. **Open:** a small save takes 0.66 ms with idle cores and 44 ms beside a busy thread on each, priority or not; not yet explained.
 
+**2026-12-25, a small save's calls.** `peer-bench` times each call of a small save (a file made, 4 KiB written, closed), with idle cores and with a
+busy thread a core. Making the file was nearly all of it. It went through the tree fs is mounted in; it goes to fs's own channel now, with the stat in
+the same batch. One boot of each on the Orange Pi 6 Plus, three passes, medians:
+
+| | idle, before | idle, after | busy, before | busy, after |
+|---|---|---|---|---|
+| create | 595 us | 490 us | 40.5 ms | 26.4 ms |
+| write | 62 us | 81 us | 2.1 ms | 4.2 ms |
+| open again | 68 us | 20 us | 6.3 ms | 3.0 ms |
+| a whole save | 0.81 ms | 0.76 ms | 43.9 ms | 33.4 ms |
+
+The write is slower, for a cause not yet known. A create still costs 26 ms where every core is busy: the way through the tree was a third of it.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
