@@ -9,7 +9,7 @@
 // has one, since its context has just become real-time, gives it up at the end of its slice. A thread is queued by whoever wins its claim (Thread.claim).
 //
 // Core record words: 0 lock (alone in its line), 8..11 bitmap of non-empty levels, 12 the running thread, 13 queued threads, 14 idle,
-// 15 ticks run, 16 switches, 17 threads stolen from it, 18 whether it is a slow core, 19 the level it runs, plus one (0: nothing), 20 the thread handed the rest of the slice (0: none),
+// 15 ticks run, 16 switches, 17 threads stolen from it, 18 whether it is a slow core, 19 the level it runs, plus one (0: nothing), 20 the thread handed the rest of the slice (0: none; bit 0: by a notice),
 // 21 whether the running thread goes on with the slice before it, 22 threads handed one; 64..319 each level's first thread (circular lists through the threads' next and prev).
 
 /// Whether a wake hands the core over (`Scheduler.wake`).
@@ -332,8 +332,9 @@ enum Scheduler {
         return true
     }
 
-    /// Queues `t` in front on this core, for what is left of the slice that runs here, where no core has room for it. A caller and its server so take one slice between them, as the caller alone would, and whoever is queued here waits
-    /// no longer for it: the slice's end is not moved, one thread at most is in front, and one that hasn't run by the slice's end goes to the back.
+    /// Queues `t` in front on this core, for what is left of the slice that runs here, where no core has room for it. A caller and its server so take one
+    /// slice between them, as the caller alone would, and whoever is queued here waits no longer for it:
+    /// the slice's end is not moved, one thread at most is in front, and one that hasn't run by the slice's end goes to the back.
     /// Only between ordinary threads of one level without a budget. A call or an answer takes the place of one a notice put in front, which goes to the
     /// back: who waits for the answer comes before who was told in passing.
     private static func handOver(_ t: UInt64, as hands: Hands) -> Bool {

@@ -1,7 +1,8 @@
 // [BM] Endpoint and the four IPC calls (design 03 §1, §2): `ipc_call`, `ipc_recv`, `ipc_reply`, `ipc_reply_recv`, and `endpoint_create`
 // and `badge_mint` to make them. The kernel queues calls, never data: a request is up to 32 words (256 bytes) copied from the caller's
 // buffer into its own thread record, and from there into the server's buffer; the reply goes the other way. Calls on an endpoint are
-// received in order. No capabilities travel yet (slice 6b), and no direct hand-off (03 §1: out of the first kernel).
+// received in order. Where no core is idle, the server and
+// then the caller run next on the core that woke them, for what is left of its slice (`Scheduler.wake`, `Hands`).
 //
 // Who sleeps where: a caller leaves its core UNDER THE ENDPOINT'S LOCK, as a waiter does under the wait lock, so a server that sees
 // its request can reply before the caller has finished blocking and still find it blocked. A receiver likewise. The user copies

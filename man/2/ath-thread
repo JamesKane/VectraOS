@@ -30,6 +30,9 @@ The handle has BIND (threads may be bound to it), INSPECT (`sched` INFO), MANAGE
 
 Priorities are kept per core, not across the machine.
 Each core has its own queue and runs the highest-priority thread on it; a thread started or woken is queued on one core (the one it last ran on while that is idle, else the least loaded), and if it outranks what that core runs, that core switches to it at once, also when the wake came from an interrupt taken on that core or from a call made there (the caller is switched out as the call returns, its results kept).
+Where no core is idle, a thread woken by a call, by the answer to one, by the notice that a badge has closed, or by a program that raises a signal or rings a doorbell goes to the front of its waker's queue: it runs next there, once the waker waits, for what is left of the waker's slice.
+So a caller and its server take one slice between them, and a thread that is computing there waits no longer than for the caller alone; a thread that hasn't run when that slice ends goes to the back of the queue.
+It is so only where both have one priority and the woken thread's context is timeshare and has no budget, and for one thread at a time on a core: a call or an answer takes the front from a thread that a notice, a signal or a doorbell put there.
 A thread queued on a busy core may wait there while another core runs something less important, until its turn comes or a core with an empty queue takes it: a core that runs out of work takes the last-queued thread of the highest priority from the busiest core.
 
 `sched` (`ATH_CALL_SCHED`, written `ath_sched` here to keep it apart from the C library's sched(2)) is one call for the family, its first argument the operation.
