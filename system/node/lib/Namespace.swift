@@ -84,10 +84,6 @@ public final class Namespace: @unchecked Sendable {
     /// answers for the rest, with no tree to pass it on. Asked for at the
     /// first file opened to read or made.
     var direct: NodeIPC.NodeClient?
-#if hasFeature(Embedded) || VECTRAOS
-    /// Its handle, `direct`'s to close.
-    var directRaw: UInt64 = 0
-#endif
     /// How many of its channels were lost: a fid opened before is stale.
     var lost: UInt32 = 0
     /// The fids closed and not yet let go: sent with its next fid request.
@@ -164,7 +160,7 @@ public final class Namespace: @unchecked Sendable {
     {
 #if hasFeature(Embedded) || VECTRAOS
       mutex.lock()
-      if direct != nil, Handle.isRevoked(raw: directRaw) { _ = dropLocked() }
+      if direct != nil, direct!.connection.ended { _ = dropLocked() }
       if direct == nil, keepsFids { _ = askLocked() }
       if direct != nil {
         defer { mutex.unlock() }
@@ -183,9 +179,6 @@ public final class Namespace: @unchecked Sendable {
     /// Asks `client` for the channel `direct` is (under the lock).
     func askLocked() -> Bool {
       guard let node = try? Self.clone(&client) else { return false }
-#if hasFeature(Embedded) || VECTRAOS
-      directRaw = node.raw
-#endif
       direct = NodeIPC.NodeClient(channel: node)
       return true
     }
