@@ -244,7 +244,15 @@ public struct BTree: Equatable, Sendable {
       }
     } else {
       let c = n.childIndex(key)
-      let (child, split) = try insert(n.child(c), n.level - 1, key, value, &store)
+      let old = n.child(c)
+      let (child, split) = try insert(old, n.level - 1, key, value, &store)
+      // The child changed in its own block, which this group gave it: this
+      // node says so already, and was changed in this group to say it. Its
+      // page isn't touched, which would copy it.
+      if split == nil, child == old {
+        if n.count == 0 { return (p, nil) }
+        if try store.node(child).used >= Self.minFill { return (p, nil) }
+      }
       n.setChild(c, child)
       if let (separator, right) = split {
         Self.change(&n) { $0.insert(at: c, separator, right: right) }
