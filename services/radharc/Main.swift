@@ -3043,6 +3043,10 @@ final class ConsoleHandover: @unchecked Sendable {
     // may set a mode at once.
     if let sink { followOutputs(ns, "/dev/\(displayName)/display", sink, state) }
 
+    // The console gives up the screen before anything is drawn on it, a locked volume's question too, and moves into a
+    // window once this serves.
+    let handedOver = (try? ConsoleHandover(ns: ns, dispatcher: dispatcher, state: state))?.start() ?? false
+
     // The latch thread: at the vblank after each change.
     let latchThread: Handle
     do throws(Status) {
@@ -3439,8 +3443,6 @@ final class ConsoleHandover: @unchecked Sendable {
     guard let export = start.export() else { Process.fail("no export (its manifest's `export per-client`)") }
     do throws(Status) { try root.serve(export) } catch { Process.fail("can't serve: \(error.rawValue)") }
 
-    // The console gives up the screen before the first frame, and moves into a window.
-    let handedOver = (try? ConsoleHandover(ns: ns, dispatcher: dispatcher, state: state))?.start() ?? false
     print("radharc: \(state.scene.width)x\(state.scene.height) on "
       + (sink.map { "\(displayName)'s outputs \($0.summary)" } ?? "the boot framebuffer") + ", \(inputs), latch \(admitted)"
       + (handedOver ? ", the console in a window" : ", no console to take over"))

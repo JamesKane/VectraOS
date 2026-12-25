@@ -92,8 +92,11 @@ final class Shared: @unchecked Sendable {
   var grid: TextGrid
   /// What draws the grid: on the framebuffer, or in the window's image; nil while neither is there.
   var renderer: Renderer?
-  /// A compositor that has taken the screen, whose window isn't open yet.
-  var offered: UInt64?
+  /// How often a compositor has taken the screen, and whether the last one has it still.
+  var takes = 0
+  var taken = false
+  /// The window the last one gave, until the log's thread has it.
+  var opened: (window: ConsoleWindow, font: Font)?
   /// Rung by `handoff`.
   let bell: Counter
   /// Where it draws, for `status`.
@@ -178,6 +181,8 @@ final class ConsoleWindow {
   var seq: UInt64
   var number: Int64 = 0
   var credits = 1
+  /// Which of the takes of the screen gave it.
+  var take = 0
 
   init(client: consuming RadharcIPC.WindowClient, compositor: consuming RadharcIPC.CompositorClient, mapping: consuming Mapping, fence: consuming Counter, width: Int, height: Int, seq: UInt64) {
     self.client = client
@@ -339,7 +344,7 @@ final class Follower: @unchecked Sendable {
     guard let screen else { return }
     let renderer = screen.renderer()
     let grid = shared.lock.withLock { () -> (columns: Int, rows: Int)? in
-      guard shared.offered == nil else { return nil }
+      guard !shared.taken else { return nil }
       shared.draw(on: renderer, "framebuffer")
       return (shared.grid.columns, shared.grid.rows)
     }
@@ -349,8 +354,7 @@ final class Follower: @unchecked Sendable {
   }
 
   /// In a window of the compositor that took the screen.
-  func toWindow(_ compositor: consuming Handle) {
-    guard let (opened, font) = ConsoleWindow.open(compositor) else { return }
+  func toWindow(_ opened: ConsoleWindow, _ font: Font) {
     let renderer = unsafe Renderer(unsafe: opened.pixels, width: opened.width, height: opened.height, stride: opened.width,
                                    format: .rgbx888, font: font)
     let grid = shared.lock.withLock { () -> (columns: Int, rows: Int) in
@@ -370,12 +374,11 @@ final class Follower: @unchecked Sendable {
     toScreen()
     while true {
       let rung = shared.bell.read()
-      if let compositor = shared.lock.withLock({ () -> UInt64? in
-        defer { shared.offered = nil }
-        return shared.offered
+      if let (opened, font) = shared.lock.withLock({ () -> (window: ConsoleWindow, font: Font)? in
+        defer { shared.opened = nil }
+        return shared.opened
       }) {
-        window = nil
-        toWindow(Handle(raw: compositor))
+        toWindow(opened, font)
       }
       var dropped: UInt64 = 0
       var records = 0
@@ -393,17 +396,20 @@ final class Follower: @unchecked Sendable {
       if !lines.isEmpty { kept.append(lines) }
       let until = Clock.monotonic() + 100_000_000
       guard let window else {
+        // (A take that came to nothing, its compositor gone before it gave a window, leaves the screen free.)
+        if screen != nil, shared.lock.withLock({ !shared.taken && shared.renderer == nil }) { toScreen() }
         _ = try? shared.bell.wait(until: rung + 1, deadline: until)
         continue
       }
       window.present(shared)
       if !window.events(until: until) {
-        // Radharc has gone, and its hold of the screen with it.
+        // Radharc has gone, and its hold of the screen with it, unless the next one has taken it already.
+        self.window = nil
         shared.lock.withLock {
+          if window.take == shared.takes { shared.taken = false }
           shared.renderer = nil
           shared.place = "nowhere"
         }
-        self.window = nil
         toScreen()
       }
     }
@@ -411,20 +417,32 @@ final class Follower: @unchecked Sendable {
 }
 
 /// The compositor's call that takes the screen. Nothing is drawn on the
-/// framebuffer once it has its reply; the window is opened on the log's
-/// thread, since the compositor waits for that reply.
+/// framebuffer once it has its reply. The window is opened on a thread of
+/// its own: the compositor waits for that reply, and may not serve for as
+/// long as a locked volume holds it up, while the log is still followed.
 struct Handoff: RadharcIPC.HandoffHandler {
   let shared: Shared
   func take(compositor: consuming Handle) {
     let raw = compositor.release()
-    let before = shared.lock.withLock { () -> UInt64? in
-      defer { shared.offered = raw }
+    let take = shared.lock.withLock { () -> Int in
       shared.renderer = nil
       shared.place = "nowhere"
-      return shared.offered
+      shared.taken = true
+      shared.opened = nil
+      shared.takes += 1
+      return shared.takes
     }
-    if let before { _ = Handle(raw: before) }
-    try? shared.bell.add(1)
+    let shared = shared
+    let opener = try? Thread.spawn {
+      let opened = ConsoleWindow.open(Handle(raw: raw))
+      opened?.window.take = take
+      shared.lock.withLock {
+        guard take == shared.takes else { return }
+        if let opened { shared.opened = opened } else { shared.taken = false }
+      }
+      try? shared.bell.add(1)
+    }
+    if opener == nil { print("console: no thread to open its window on") }
   }
 }
 

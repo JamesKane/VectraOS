@@ -7,7 +7,7 @@ keys screen framebuffer window log boot text terminal display
 
 The console shows the system log on the screen: it takes no keys.
 It starts before the other services and draws on the boot framebuffer that devmgr(8) serves, so the screen shows the boot from the first lines still kept.
-When Radharc starts it takes the screen through `handoff`, before its first frame, and the console draws in a window of Radharc's, titled System log, from then on, the text shown so far with it.
+When Radharc starts it takes the screen through `handoff`, before it draws anything, a locked volume's question included, and the console draws in a window of Radharc's, titled System log, from then on, the text shown so far with it.
 If that window goes, as when Radharc ends, the console draws on the framebuffer again until the next Radharc takes it.
 An image with no Radharc has the log on the screen for as long as it runs, and one with neither a framebuffer nor Radharc has a console that draws nowhere and serves its tree.
 
@@ -67,6 +67,8 @@ log(1), vt(1), radharc(4), radharc-handoff(5), devmgr(8), manifest(6), launcher(
 
 There is no scrollback: the screen holds the last rows only.
 What the kernel writes before devmgr(8) serves the framebuffer is shown only once the console starts, so a boot that stops before then, or a kernel that stops, shows nothing more on the screen: its last lines are on the serial port alone.
+While Radharc asks for a locked volume's passphrase it opens no window yet, so the log is on no screen; `kprint` has it.
+A console that starts again under Radharc draws over the desk for up to half a second, until Radharc takes the screen from it.
 Between Radharc's end and the console's first line on the framebuffer, up to a tenth of a second, the screen keeps Radharc's last frame.
 The console keeps its size: it doesn't follow its window's resize.
 A record doesn't say how severe it is, nor which program logged it, so an error looks like any other line.
