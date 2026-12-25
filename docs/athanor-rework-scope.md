@@ -1393,8 +1393,27 @@ was measured. Orange Pi 6 Plus, one boot of each kernel with the same programs, 
 | busy, the longest wait of a computing thread | 7.2 ms | 7.2 ms | 7.4 ms | main's and 3 ms: met |
 | idle, a call and its answer | 6.04 us | 6.16 us | 6.12 us | within 5 %: met |
 
-By its limits it is dropped as it stands. With idle cores, a missing file's open or a stat took 90 to 120 us in four passes of the trial kernels'
-twelve (30 on main, in every pass): not explained. The small GPU frames weren't measured.
+By its limits it was dropped as it stood, and the owner had what it still waited for traced. A recorder in the kernel (branch `handover2-trace`) showed:
+- main asked the launcher for a new channel at every file made, and a file the program had open could not be read on: fixed on main
+  (`create-keeps`), which alone took a busy small save from 23.0 to 13.2 ms;
+- the file system and the disk's program wake each other by signals, which the trial didn't cover;
+- the file system's own helper took the front that its answer needed.
+
+Branch `handover2` has a signal that a program raises count as a notice, and lets a call or an answer take the front from a notice. Two boots of each
+kernel, in both orders, with the same programs; medians of six passes:
+
+| | main with the fix | `handover2` | limit |
+|---|---|---|---|
+| busy, an open | 2.0 ms | 0.031 ms | under 0.2 ms: met |
+| busy, a missing file's open | 5.8 ms | 0.097 ms | |
+| busy, a small save | 13.2 ms | 0.96 ms | under 5 ms: met |
+| busy, 256 MiB saved | 6.1 s | 2.1 s | |
+| busy, the longest wait of a computing thread | 6.3 ms | 7.7 ms | main's and 3 ms: met |
+| busy, what a save takes of the computing threads' time | 1.2 % | 4.6 % (of a third of the time) | |
+| idle, a call and its answer | 6.03 us | 6.35 us | within 5 %: **missed** (5.3 %) |
+
+The slow idle steps are main's too: one of 7 to 17 ms a pass, about when the file system commits, a second after a change. The small GPU frames weren't
+measured. Not merged.
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
