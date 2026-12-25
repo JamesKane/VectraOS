@@ -34,6 +34,9 @@ every process, and `services.rss` and `desktop.rss` could not be judged.
   its share, with what it started. The share includes the private bytes, so
   `services.rss` and `desktop.rss`, worded as private and scaled bytes, are
   sums of shares. Their limits aren't changed.
+- **On the Orange Pi 6 Plus** (2026-12-25, f52e6699) the idle desktop's
+  shares are 132,616,919 bytes, within `desktop.rss`'s 268,435,456, and the
+  launcher's `memory` of 58 processes takes 1.66 ms to read.
 
 What was passed over:
 
