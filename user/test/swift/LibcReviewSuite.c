@@ -221,3 +221,12 @@ int libc_review_strtok(void) {
   return a != NULL && b != NULL && c != NULL && strcmp(a, "a") == 0 && strcmp(b, "b") == 0 && strcmp(c, "c") == 0 &&
          strtok(NULL, " ,") == NULL;
 }
+
+// The retain the compiler calls for a String's object (system/sys/floor/bridge.c), which only C can name: Swift has a
+// declaration of its own.
+void *swift_bridgeObjectRetain(void *object);
+void *swift_bridgeObjectRetain_n(void *object, uint32_t n);
+uint64_t floor_bridge_retain(uint64_t object) { return (uint64_t)(uintptr_t)swift_bridgeObjectRetain((void *)(uintptr_t)object); }
+uint64_t floor_bridge_retain_n(uint64_t object, uint32_t n) {
+  return (uint64_t)(uintptr_t)swift_bridgeObjectRetain_n((void *)(uintptr_t)object, n);
+}

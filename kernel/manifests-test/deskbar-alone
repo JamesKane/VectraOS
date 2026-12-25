@@ -1,0 +1,17 @@
+# Deskbar for its own suite: as `deskbar`, without the machine, so that its Restart and Shut down are refused and the suite goes on.
+service deskbar
+describe Deskbar: the menu, running programs and gauges at the edge of the screen
+group desktop
+program deskbar
+export
+stack 256
+launcher
+use windows
+grant windows manage
+grant windows shell
+use notices
+mount /data fs/volume create
+mount /mnt/plumb plumber
+mount /lib/fonts bootfs/lib/fonts
+mount /lib/icons bootfs/lib/icons optional
+restart on-failure

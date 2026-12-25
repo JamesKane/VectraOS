@@ -253,6 +253,10 @@ function(croi_user_program output)
                                   -c ${_source} -o ${_dir}/${_base}.o)
     list(APPEND _objects ${_dir}/${_base}.o)
   endforeach()
+  # The retains that keep a short String whole (bridge.c), whatever its own language: a module it links may be Swift.
+  list(APPEND _commands COMMAND ${CMAKE_C_COMPILER} ${CROI_USER_COMMON_CFLAGS} ${_cpie}
+                                -c ${CROI_FLOOR_DIR}/bridge.c -o ${_dir}/swift-bridge.o)
+  list(APPEND _objects ${_dir}/swift-bridge.o)
   croi_library_note(${_dir} "${U_NEEDS}" _commands _objects _note_depends)
   if(U_SWIFT)
     # The user-mode flags (not the kernel's -mno-sse and friends); C
@@ -287,7 +291,7 @@ function(croi_user_program output)
     COMMAND ${CMAKE_COMMAND} -DIMAGE=${output} -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoPlaceholder.cmake
     COMMAND ${CMAKE_COMMAND} -DNM=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-nm -DOBJDUMP=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-objdump
             -DIMAGE=${output} -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoEndlessDestroy.cmake
-    DEPENDS ${U_SOURCES} ${U_SWIFT} ${_sys_libs} ${_runtime} ${CROI_USER_LIBC} ${_ipc_depends} ${U_NEEDS} ${_note_depends}
+    DEPENDS ${U_SOURCES} ${U_SWIFT} ${CROI_FLOOR_DIR}/bridge.c ${_sys_libs} ${_runtime} ${CROI_USER_LIBC} ${_ipc_depends} ${U_NEEDS} ${_note_depends}
             ${PROJECT_SOURCE_DIR}/cmake/CheckNoPlaceholder.cmake ${PROJECT_SOURCE_DIR}/cmake/CheckNoEndlessDestroy.cmake
             ${PROJECT_SOURCE_DIR}/user/include/module.modulemap
     COMMENT "Building user program ${_name}")
@@ -347,6 +351,10 @@ function(croi_user_library output)
                                   -fstack-protector-strong ${_c_defines} -c ${_source} -o ${_dir}/${_base}.o)
     list(APPEND _objects ${_dir}/${_base}.o)
   endforeach()
+  # The retains that keep a short String whole (bridge.c), whatever its own language: a module it links may be Swift.
+  list(APPEND _commands COMMAND ${CMAKE_C_COMPILER} ${CROI_USER_COMMON_CFLAGS} -fPIC
+                                -c ${CROI_FLOOR_DIR}/bridge.c -o ${_dir}/swift-bridge.o)
+  list(APPEND _objects ${_dir}/swift-bridge.o)
   croi_library_note(${_dir} "${U_NEEDS}" _commands _objects _note_depends)
   if(U_SWIFT)
     set(_xcc)
@@ -371,7 +379,7 @@ function(croi_user_library output)
     COMMAND ${CMAKE_COMMAND} -DIMAGE=${output} -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoPlaceholder.cmake
     COMMAND ${CMAKE_COMMAND} -DNM=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-nm -DOBJDUMP=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-objdump
             -DIMAGE=${output} -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoEndlessDestroy.cmake
-    DEPENDS ${U_SOURCES} ${U_SWIFT} ${_stamp_source} ${_sys_depends} ${U_NEEDS} ${_note_depends}
+    DEPENDS ${U_SOURCES} ${U_SWIFT} ${_stamp_source} ${CROI_FLOOR_DIR}/bridge.c ${_sys_depends} ${U_NEEDS} ${_note_depends}
             ${PROJECT_SOURCE_DIR}/cmake/CheckNoPlaceholder.cmake ${PROJECT_SOURCE_DIR}/cmake/CheckNoEndlessDestroy.cmake
             ${PROJECT_SOURCE_DIR}/user/include/module.modulemap
     COMMENT "Building user library ${_name}")

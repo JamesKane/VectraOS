@@ -44,7 +44,7 @@ Opening a file routes its path in `/data` and its media type to plumber(4) and n
 When `tracker` starts it adds rules to `/mnt/plumb/rules` for the `folder` and `find` ports if none are there, and listens on both: a message to `folder` opens that folder's window, and a message of type `tracker/find` to `find` makes a new query in `/data/Queries` and opens its `QueryWindow`.
 
 `tracker` also registers as Radharc's file chooser provider at `/svc/windows/chooser` (radharc(4), radharc-chooserprovider(5), radharc-chooser(5)).
-When a client window calls `Loop.choose` (sdk(2)), Radharc opens a view and queues a chooser question on the trusted prompt, calling `Chooser.begin` on `tracker`.
+When a client window calls `Loop.choose` (sdk(2)), Radharc opens a view and queues a chooser question on the trusted prompt (which has the keys at once if the user is working in that window, else waits to be gone to), calling `Chooser.begin` on `tracker`.
 `tracker` adopts the view and runs a `ChooserView` inside the prompt's frame — filtered to the requested MIME types for an open chooser, or with a filename field pre-filled for a save chooser — without the calling client seeing the directory listing or paths.
 When the user clicks Open or Save on the trusted prompt, Radharc calls `Chooser.confirm`, `tracker` asks `fs` for a confined capability handle on the chosen or newly created file (`FsIPC.File.capability`, read-only for open and writable for save, an existing file as it is, unable to reach `..`), notes the file in `Recent.documents`, and returns the handle to Radharc, which delivers it to the calling window.
 

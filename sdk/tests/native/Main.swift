@@ -269,11 +269,23 @@ func waitFor(_ loop: inout Loop, seconds: UInt64, _ want: (Event) -> Bool) -> Bo
       if case .configure = e.payload { return e.window == target }
       return false
     }
+    // The first click only selects the window, which is behind the other: it hears the pointer move after it and no
+    // button before that.
+    var buttons = 0
+    print("qemu: mouse_button 1")
+    print("qemu: mouse_button 0")
+    print("qemu: mouse_move 1 0")
+    print("qemu: mouse_move -1 0")
+    check(waitFor(&loop, seconds: 10) { e in
+      guard case .pointer(let p) = e.payload, e.window == win else { return false }
+      if p.action == .down(.left) || p.action == .up(.left) { buttons += 1 }
+      return p.action == .motion && p.x == 51
+    } && buttons == 0, "a click in a window behind is not the window's")
     print("qemu: mouse_button 1")
     check(waitFor(&loop, seconds: 10) { e in
       guard case .pointer(let p) = e.payload, e.window == win else { return false }
       return p.action == .down(.left)
-    }, "a press held on the window")
+    }, "the next press is, and is held")
     check(Drag.start([(type: "text/plain", bytes: Array("dragged".utf8))]), "a drag of text starts from it")
     check(waitFor(&loop, seconds: 5) { e in
       guard case .dragOver(let types, _, _) = e.payload, e.window == win else { return false }
@@ -300,6 +312,9 @@ func waitFor(_ loop: inout Loop, seconds: UInt64, _ want: (Event) -> Bool) -> Bo
     check(dropped, "the release drops it on the window that accepted it")
     check(ended, "its source hears it was dropped")
     check(Drag.read(type: "text.plain").map { $0 == Array("dragged".utf8) } ?? false, "the dropped text is read")
+    // (Twice: the first click selects it.)
+    print("qemu: mouse_button 1")
+    print("qemu: mouse_button 0")
     print("qemu: mouse_button 1")
     print("qemu: mouse_button 0")
     _ = waitFor(&loop, seconds: 5) { e in

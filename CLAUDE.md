@@ -177,18 +177,14 @@ to code in this tree. The rest come back with the code they concern.
 - **A value's lifetime ends at its last use, not at the end of its
   scope.** Something that must outlive a wait, such as a channel, needs a
   use after the wait (`_ = consume x`).
-- **On arm64, a short String read through a nested function that
-  captures a `var` struct came out corrupt.** Its discriminator lost bits
-  61 and 62, so the small string was read as a large one and faulted;
-  instrumenting the code hid it. Found in the plumber's `Rules.apply`
-  (D122), and again in the loader's library check (D124: a soname read
-  through a closure into `Array($0.utf8)`). Pass such a value to a static
-  function, and read it into a local; for names, compare bytes in loops.
-  A third time in devmgr on the Orange Pi 6 Plus: a short String *made*
-  in a closure (`cells.map { " \($0)" }` in `DeviceLink.summary`, ` 50`)
-  had its top byte 0xe3 read as 0x83, and the concatenation after
-  faulted in `getSharedUTF8Start` (FAR `0x0300000000000018`). Build
-  short Strings in loops.
+- **Embedded Swift 6.4's `swift_bridgeObjectRetain` returns a String's
+  object without its spare bits**, while the compiler takes it to return
+  its argument: a short String retained and then read could come out as a
+  large one and fault, or as an allocation of a senseless size, depending
+  on what was inlined (the plumber's `Rules.apply`, the loader's library
+  check, devmgr's `DeviceLink.summary`, Radharc's `Settings.read`).
+  `system/sys/floor/bridge.c` replaces it in every tier 0 program and
+  library; one linked some other way needs it too.
 - **Swift's `Mutex` spins with `wfe` on arm64.** Its contended path runs
   `wfe` in user mode. Where the machine traps it, the kernel must take it
   as a hint and go on after it, as Athanor's does (`threadTrap`, ESR EC 1).

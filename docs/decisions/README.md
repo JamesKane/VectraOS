@@ -232,5 +232,10 @@ in a new file, and a line in the index below.
 - [D219. An audio stream has a format of its own, said by lines on the `new` file, and the graph resamples it to the device's rate](D219-audio-streams-have-formats-and-a-resampler.md) — 2026-12-09, accepted by the owner, V6h
 - [D220. A server's reply takes its next request: channel_write may end with channel_read's items](D220-a-servers-reply-takes-its-next-request.md) — 2026-12-10, rejected by the owner
 - [D221. An address space's lock is a Mutex, and the kernel Mutex has a fast path](D221-an-address-spaces-lock-is-a-mutex.md) — 2026-12-11, decided by the owner, V6h
+- [D222. A theme may be a palette: shades of a role, bevels made from their surface, version 2 of the roles, and a check of what a surface says; four more themes ship](D222-a-theme-may-be-a-palette.md) — 2026-12-23
+- [D223. Theme packages: whose machine it is can change all of its look, by copying one thing](D223-theme-packages.md) — 2026-12-23
+- [D224. Return never presses a button, the action comes first and the way out last, and a setting is tried before it is kept](D224-return-answers-nothing.md) — 2026-12-23, decided; built
+- [D225. Restart and Shut down close the windows first, one at a time, and Deskbar does it](D225-restart-closes-the-windows.md) — 2026-12-23, decided; built
+- [D226. A question waits until the user goes to it: Super-Space is Radharc's](D226-a-question-waits.md) — 2026-12-23, decided; built
 - [D227. The system call ceiling counts Athanor's calls: 38, and it only goes down](D227-the-call-ceiling-counts-athanors-calls.md) — 2026-12-23, decided by the owner, amends D2
 - [D228. The kernel is Athanor, and Croi goes](D228-the-kernel-is-athanor.md) — 2026-12-23, decided by the owner, supersedes D2

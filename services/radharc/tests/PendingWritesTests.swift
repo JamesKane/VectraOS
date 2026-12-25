@@ -36,3 +36,23 @@ private let scaleAreas = ["Appearance", "Outputs"]
   w.finished("Frames")
   #expect(w.holds(scaleAreas) && !w.holds(["Frames"]))
 }
+
+/// Two themes loaded one after the other: the first's event is read between them, and must not bring it back.
+@Test func aThemeReadBeforeAnotherLoadDoesNotComeBack() throws {
+  var w = PendingWrites()
+  var c = ThemeControl(preferred: "platinum-indigo", installed: shipped)
+  _ = try c.command("load neon-tab")
+  w.asked("Appearance")
+  w.finished("Appearance")
+  let readAt = w.generation  // the first's event: Settings say neon-tab
+  _ = try c.command("load platinum-indigo")
+  w.asked("Appearance")
+  let g = c.generation
+  #expect(try c.settle(readAt: readAt, writes: w, theme: "neon-tab", highContrast: false, knobs: []) == nil)
+  w.finished("Appearance")
+  #expect(try c.settle(readAt: readAt, writes: w, theme: "neon-tab", highContrast: false, knobs: []) == nil)
+  #expect(c.name == "platinum-indigo" && c.generation == g)
+  // The second's own event finds what is in force; one that Settings changed since is applied.
+  #expect(try c.settle(readAt: w.generation, writes: w, theme: "platinum-indigo", highContrast: false, knobs: []) == false)
+  #expect(try c.settle(readAt: w.generation, writes: w, theme: "neon-tab", highContrast: false, knobs: []) == true)
+}

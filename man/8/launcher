@@ -57,8 +57,10 @@ A boot test runs a client as an `until` service and takes its end as the test's.
 
 The words of the kernel's command line that begin with a boot image's service's name and a dot, `<service>.<word>=<value>`, are in that service's environment, whole; a service the volume holds gets none, and those that begin `athanor.` are the kernel's.
 
+Each process's `/env` also has `BOOT`, the boot's id: 16 hexadecimal digits the launcher draws as it starts, the same for every process, devmgr(8)'s drivers among them, and new at each boot; a manifest can't set it.
+
 `reboot` and `poweroff` written to the machine's `ctl` write each `shutdown` line (manifest(6)), the last started service's first, waiting for each until it answers or ends, a minute at the last, and naming in the log one that didn't take its own, then, for a reboot unless a device may run on past the reset (reboot(8)), end every service but the one that holds the hardware, none restarting, and ask firmware to reset or power off through a Trap for that one function, so that a device devmgr(8) could not quiet has its memory until the machine is down; `warmboot` replaces the running kernel (launcher(4)).
-fs(4) commits its volume so; what a program holds and has not written is lost.
+fs(4) commits its volume so; what a program holds and has not written is lost, unless whoever asks has closed the windows first, as deskbar(4)'s menu does.
 
 # SEE ALSO
 

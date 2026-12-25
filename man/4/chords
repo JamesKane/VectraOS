@@ -20,6 +20,7 @@ So an rc(1) script does whatever a chord does: `echo workspace 2 >/svc/windows/c
 The map is Settings' `Chords` area, one string attribute a chord: `Chords:<chord>` is its action.
 A chord's name is its modifiers and its key, joined by `-`: `super`, `shift`, `ctrl` and `alt`, then a letter, a digit, `return`, `tab`, `space`, `esc`, or `f1` to `f12`.
 A chord needs a modifier other than shift.
+`super-space` is Radharc's, to go to a question on the trusted prompt (radharc(4)), and never reaches `chords`.
 With no `Chords` attributes, the map is:
 
 | Chord | Action |
@@ -66,4 +67,4 @@ radharc(4), radharc-shortcuts(5), master-stack(4), settings(2), preferences(4)
 Athanor's images do not have chords.
 Keys don't repeat, so a held chord acts once.
 There is no preference app for the map yet; it is edited with `attr`.
-A chord pressed while the trusted prompt is up goes to the prompt, not to `chords`.
+A chord pressed while the trusted prompt has the keys goes to the prompt, not to `chords`.

@@ -70,6 +70,12 @@ func asked(_ ns: Namespace, _ line: String) -> Bool {
   return (try? c.writeText(line + "\n")) != nil
 }
 
+/// Whether the boot's id the app wrote is this boot's: 16 digits, the ones this program has.
+func isThisBoot(_ ns: Namespace, _ id: String?) -> Bool {
+  guard let id, let mine = ns.getenv("BOOT") else { return false }
+  return mine.utf8.count == 16 && id.utf8.elementsEqual((mine + "\n").utf8)
+}
+
 /// The second boot of a volume: what was installed on it is found installed,
 /// but for what isn't marked to run, and starts with other arguments.
 func keptApps(_ ns: Namespace) {
@@ -77,8 +83,11 @@ func keptApps(_ ns: Namespace) {
   while (ns.readText("/svc/launcher/apps") ?? "").utf8.isEmpty, Clock.monotonic() < deadline {
     sleep(until: Clock.monotonic() + 20_000_000)
   }
+  let before = ns.readText("/data/va.boot")
   check(asked(ns, "start va two"), "the app the last boot installed starts")
   check(waitFile(ns, "/data/va.args", "va|--fixed|two\n"), "with this boot's arguments")
+  check(before.map { $0.utf8.count == 17 } == true && !isThisBoot(ns, before) && isThisBoot(ns, ns.readText("/data/va.boot")),
+        "and this boot's id, which isn't the last's")
   check(waitStatus(ns, "va running restarts 0 volume"), "it runs from the volume")
   check(same(ns.readText("/svc/launcher/apps") ?? "", "va\tVolume Test App\trunning\tapp\n"), "and no other app is installed")
 }
@@ -282,6 +291,7 @@ func volumeApps(_ ns: Namespace) {
   check(ctl("start va one two"), "start takes arguments")
   check(waitStatus(ns, "va running restarts 0 volume"), "the app from the volume runs")
   check(waitFile(ns, "/data/va.args", "va|--fixed|one|two\n"), "the program sees its manifest's arguments, then those start gave")
+  check(isThisBoot(ns, ns.readText("/data/va.boot")), "and the boot's id, as every program does")
   check(same(apps(), "va\tVolume Test App\trunning\tapp\n"), "the app is listed running")
   // Its code is in the trace's map, under its file's path, so its samples have names.
   check(holds(ns.readText("/svc/launcher/trace/procs") ?? "", " /data/apps/va/bin/launch-app\n"), "its code is in trace/procs")

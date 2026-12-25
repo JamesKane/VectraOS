@@ -23,6 +23,12 @@ import Sys
 import TextLayout
 import VX
 
+/// Mapped memory a face is read from, kept while the face is.
+final class FaceMemory: @unchecked Sendable {
+  let mapping: Mapping
+  init(_ m: consuming Mapping) { mapping = m }
+}
+
 /// UICore's key for an SDK key (nil for one it doesn't act on).
 func kitKey(_ k: VX.Key) -> UICore.KeyPress? {
   let usage = k.usage, modifiers = k.modifiers
@@ -218,7 +224,8 @@ public final class Session {
   public var onMoved: ((KitWindow, Int32, Int32) -> Void)? = nil
   /// A view a window embedded (its id there) is gone.
   public var onViewGone: ((KitWindow, UInt32) -> Void)? = nil
-  /// The user asked to close a window: by default, it closes.
+  /// The user asked to close a window, and has answered what its app would
+  /// lose (`closingLoses`): by default, it closes.
   public var onClose: ((KitWindow) -> Void)? = nil
   /// After each frame is drawn: true stops the session.
   public var afterFrame: ((KitWindow) -> Bool)? = nil
@@ -276,18 +283,46 @@ public final class Session {
     for family in families {
       let dir = "/lib/fonts/" + family.name
       for face in (try? ns.list(dir)) ?? [] where face.name.hasSuffix(".ttf") || face.name.hasSuffix(".otf") {
-        if var f = try? ns.open(dir + "/" + face.name), let bytes = try? f.readAll(), let font = try? Font(bytes) {
-          out.append(font)
-        }
+        if let font = mapped(ns, dir + "/" + face.name) { out.append(font) }
       }
     }
     return out
   }
 
-  /// The faces `theme`'s typefaces name, from /lib/fonts (read once).
+  /// The face at `path`, read where Radharc or the image has it.
+  static func mapped(_ ns: Namespace, _ path: String) -> Font? {
+    guard let memory = try? ns.memory(path, executable: false), memory.size > 0,
+      let m = try? Mapping(shared: memory.vmo, length: memory.size, writable: false)
+    else { return nil }
+    let kept = FaceMemory(m)
+    let data = unsafe FontData(mapped: UnsafeRawPointer(kept.mapping.address), count: Int(memory.size),
+                               release: { _ = kept.mapping.length })
+    return try? Font(data)
+  }
+
+  /// The faces that come with the theme in force, which Radharc serves in
+  /// its theme tree; one kept from before by its name, which is its own.
+  static func themeFonts() -> [Font] {
+    let dir = "/svc/windows/theme/fonts"
+    guard let ns = processNamespace(), let served = try? ns.list(dir) else { return [] }
+    var now: [(name: String, font: Font)] = []
+    for f in served {
+      if let kept = own.first(where: { $0.name == f.name }) {
+        now.append(kept)
+      } else if let font = mapped(ns, dir + "/" + f.name) {
+        now.append((f.name, font))
+      }
+    }
+    own = now
+    return now.map { $0.font }
+  }
+  nonisolated(unsafe) static var own: [(name: String, font: Font)] = []
+
+  /// The faces `theme`'s typefaces name: those that came with it, and
+  /// /lib/fonts's (mapped once).
   static func fonts(for theme: Theme) -> Fonts {
     if installed == nil { installed = installedFonts() }
-    return Fonts(theme: theme, from: installed ?? [])
+    return Fonts(theme: theme, own: themeFonts(), from: installed ?? [])
   }
   nonisolated(unsafe) static var installed: [Font]?
 
@@ -380,6 +415,7 @@ public final class Session {
                                                    cache: GlyphCache(coverageSize: 1024, fieldSize: 256)),
                         width: Float(width), height: Float(height))
     runner.scrolls = scrolls
+    runner.ui.appName = appName
     runner.ui.allocationCount = KitWindow.allocationCount
     // Cut, Copy and Paste: the clipboard's text (sdk(2)'s Snarf).
     runner.ui.clipboard = Clipboard(read: { Snarf.read() }, write: { Snarf.write($0) })
@@ -428,13 +464,20 @@ public final class Session {
   }
 
   /// After a frame of `w`: a popup over each of its open menus' levels (an
-  /// overlay each), at their place, or none.
+  /// overlay each), at their place, and over an alert its window is too small
+  /// for; or none.
   func syncPopup(_ w: KitWindow) {
     // Whole points, inside the window, or inside what it allows its menus
     // past its edges (`overlayRoom`: a menu beside it, a menu's popup is
     // a window of its own).
     let room = w.runner.ui.overlayRoom
     var areas: [(x: Int, y: Int, width: Int, height: Int)] = []
+    // An alert too big for its window goes past the edges, while the window
+    // has the focus: a popup is over every window, other programs' too.
+    if let r = w.runner.ui.alertArea, w.config?.focused == true {
+      let x = Int(r.x.rounded(.down)), y = Int(r.y.rounded(.down))
+      areas.append((x: x, y: y, width: Int(r.width.rounded(.up)), height: Int(r.height.rounded(.up))))
+    }
     for r in w.runner.ui.overlayAreas {
       let x0 = max(-Int(room.left), Int(r.x.rounded(.down))), y0 = max(-Int(room.top), Int(r.y.rounded(.down)))
       let x1 = min(Int(w.runner.ui.width + room.right), Int(r.x + r.width) + 1)
@@ -661,6 +704,7 @@ public final class Session {
       {
         w.config = c
         w.due = true
+        if w.runner.ui.alertArea != nil { syncPopup(w) }
         return
       }
       w.config = c
@@ -704,7 +748,7 @@ public final class Session {
       // (Shift and the wheel scroll across: the wheel's own modifiers.)
       w.input.shift = wheel.modifiers.contains(.shift)
       w.due = true
-    case .keyDown(let k) where onKey?(w, k, true) == true:
+    case .keyDown(let k) where !w.runner.ui.alertShown && onKey?(w, k, true) == true:
       w.keyAt = k.time ?? Deadline.now
     case .keyUp(let k):
       _ = onKey?(w, k, false)
@@ -723,7 +767,7 @@ public final class Session {
       // echo) asks for one.
       var keys = FrameInput()
       (keys.keys, keys.text, keys.sequence) = (w.input.keys, w.input.text, w.input.sequence)
-      if w.runner.app.takeInput(keys) {
+      if !w.runner.ui.alertShown && w.runner.app.takeInput(keys) {
         (w.input.keys, w.input.text, w.input.sequence) = ([], "", [])
       } else {
         w.due = true
@@ -744,7 +788,12 @@ public final class Session {
       w.target = f.target
       frame(w)
     case .close:
-      if let onClose { onClose(w) } else { close(w) }
+      // (An alert is answered first.)
+      if w.runner.ui.alertShown { break }
+      w.runner.askToClose { [self] in
+        if let onClose { onClose(w) } else { close(w) }
+      }
+      w.due = true
     default: break
     }
   }

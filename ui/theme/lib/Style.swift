@@ -22,8 +22,9 @@ public enum Material: Equatable, Sendable {
   /// From the first colour to the second, at an angle in degrees (0 is
   /// left to right, 90 top to bottom).
   case gradient(UInt32, UInt32, angle: Float)
-  /// A bevel `width` logical pixels wide, lit from the theme's light.
-  case bevel(BevelKind, width: Float)
+  /// A bevel `width` logical pixels wide, lit from the theme's light, in
+  /// colours of its own, or (0) the theme's `bevel.light` and `bevel.dark`.
+  case bevel(BevelKind, light: UInt32 = 0, dark: UInt32 = 0, width: Float)
   /// Stripes, checks or dots of two colours, `pitch` logical pixels apart.
   case pattern(PatternKind, UInt32, UInt32, pitch: Float)
   /// A shadow offset by (x, y), blurred over `blur`.
@@ -118,6 +119,12 @@ public struct Typeface: Equatable, Sendable {
     self.family = family
     self.weight = weight
     self.width = width
+  }
+
+  /// Whether a face of `name` is of this family: its own name, or its name
+  /// and a width ("Archivo SemiCondensed" is Archivo's).
+  public func isFamily(_ name: String) -> Bool {
+    name.utf8.elementsEqual(family.utf8) || !family.isEmpty && name.utf8.starts(with: (family + " ").utf8)
   }
 
   public static func == (a: Typeface, b: Typeface) -> Bool {

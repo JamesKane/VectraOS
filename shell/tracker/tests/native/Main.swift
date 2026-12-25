@@ -55,6 +55,20 @@ func waitChosen(_ loop: inout Loop, _ wid: WindowID, seconds: Int) -> Bool? {
   return nil
 }
 
+/// Whether the question on screen comes to wait (`waiting`) or have the keys (`active`).
+func prompt(_ ns: Namespace, _ word: String) -> Bool {
+  within(10) { holds(ns.readText("/svc/windows/status") ?? "", " \(word)\nclip ") }
+}
+
+/// Whether a key's press comes to one of the loop's windows.
+func waitKey(_ loop: inout Loop, seconds: Int64) -> Bool {
+  let end = Clock.monotonic() + seconds * 1_000_000_000
+  while Clock.monotonic() < end {
+    for e in loop.wait(until: .now + .milliseconds(100)) { if case .keyDown = e.payload { return true } }
+  }
+  return false
+}
+
 @main struct TrackerTest {
   static func main() {
     guard let ns = processNamespace() else {
@@ -99,6 +113,10 @@ func waitChosen(_ loop: inout Loop, _ wid: WindowID, seconds: Int) -> Bool? {
     check(within(10) {
       numbers(ns, "prompts").first == 1 && holds(ns.readText("/svc/tracker/status") ?? "", "chooser ")
     }, "the chooser prompt is on screen")
+    // The user hasn't done anything in this window, so it waits.
+    check(prompt(ns, "waiting"), "it waits to be gone to")
+    print("qemu: sendkey meta_l-spc")
+    check(prompt(ns, "active"), "Super-Space goes to it")
     sleep(until: Clock.monotonic() + 600_000_000)
     // `up` with no selection picks the last visible entry (`notes.md`;
     // `secret.txt` is filtered out by `text/markdown`).
@@ -106,7 +124,7 @@ func waitChosen(_ loop: inout Loop, _ wid: WindowID, seconds: Int) -> Bool? {
     sleep(until: Clock.monotonic() + 200_000_000)
     let openQ = PromptQuestion(choosing: false, id: 0, asker: "tracker-test", app: "", types: ["text/markdown"], view: 1)
     let openLayout = PromptLayout(openQ, screenWidth: sw, screenHeight: sh)
-    let openBtn = openLayout.buttons[openLayout.buttons.count - 1]
+    let openBtn = openLayout.buttons[0]
     check(click(ns, openBtn.x + openBtn.width / 2, openBtn.y + openBtn.height / 2), "click Open on the prompt")
     let openOk = waitChosen(&loop, wid, seconds: 10)
     check(openOk == true, "the window hears chosen(true)")
@@ -124,16 +142,19 @@ func waitChosen(_ loop: inout Loop, _ wid: WindowID, seconds: Int) -> Bool? {
     }
     _ = within(10) { numbers(ns, "prompts").first == 0 }
 
-    // 2. Save file chooser (`save: true`, pre-filled name `saved.txt`).
+    // 2. Save file chooser (`save: true`, pre-filled name `saved.txt`): asked for as the user works in the window.
+    print("qemu: sendkey a")
+    check(waitKey(&loop, seconds: 10), "a key comes to the window")
     check((try? loop.choose(wid, save: true, types: ["text/plain"], name: "saved.txt")) != nil,
           "window.choose(save) starts a save prompt")
     check(within(10) {
       numbers(ns, "prompts").first == 1 && holds(ns.readText("/svc/tracker/status") ?? "", "chooser ")
     }, "the save prompt is on screen")
+    check(prompt(ns, "active"), "it has the keys at once")
     sleep(until: Clock.monotonic() + 600_000_000)
     let saveQ = PromptQuestion(choosing: true, id: 0, asker: "tracker-test", app: "", types: ["text/plain"], view: 1)
     let saveLayout = PromptLayout(saveQ, screenWidth: sw, screenHeight: sh)
-    let saveBtn = saveLayout.buttons[saveLayout.buttons.count - 1]
+    let saveBtn = saveLayout.buttons[0]
     check(click(ns, saveBtn.x + saveBtn.width / 2, saveBtn.y + saveBtn.height / 2), "click Save on the prompt")
     let saveOk = waitChosen(&loop, wid, seconds: 10)
     check(saveOk == true, "the window hears chosen(true) for save")
@@ -151,6 +172,7 @@ func waitChosen(_ loop: inout Loop, _ wid: WindowID, seconds: Int) -> Bool? {
     check(within(10) {
       numbers(ns, "prompts").first == 1 && holds(ns.readText("/svc/tracker/status") ?? "", "chooser ")
     }, "the third prompt is on screen")
+    check(prompt(ns, "active"), "the window is still the one the user works in")
     sleep(until: Clock.monotonic() + 600_000_000)
     print("qemu: sendkey esc")
     check(waitChosen(&loop, wid, seconds: 10) == false && loop.takeChosen(wid) == nil,

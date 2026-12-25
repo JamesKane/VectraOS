@@ -736,6 +736,20 @@ func launchError(_ files: [(String, String)]) -> String {
   #expect(launchError([("f.m", "service f\nprogram tree\nmount /e env\n")]) == "f.m:3: env is granted with `use env`")
 }
 
+/// The boot's id: 16 hexadecimal digits, the same for every service and not
+/// a manifest's to set, and another launcher's own.
+@Test func everyServiceIsGivenTheBootsID() throws {
+  let l = try launcher(), other = try launcher()
+  defer {
+    l.stop()
+    other.stop()
+  }
+  #expect(l.boot != other.boot && l.boot.utf8.count == 16 && l.boot.utf8.allSatisfy { "0123456789abcdef".utf8.contains($0) })
+  try l.start([("a.m", "service a\nprogram tree\nexport\n"), ("b.m", "service b\nprogram tree\nexport\nenv BOOT=mine\n")])
+  #expect(try read(l, "a", "boot") == l.boot + "\n")
+  #expect(try read(l, "b", "boot") == l.boot + "\n")
+}
+
 @Test func aPerClientServiceKnowsWhoUsesIt() throws {
   let l = try launcher()
   defer { l.stop() }

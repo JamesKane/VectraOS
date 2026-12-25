@@ -21,7 +21,9 @@ From the top:
 
 : The VectraOS menu
   Find… (tracker(4)'s query window, through the plumber's `tracker/find`), Drawer (notices(4)'s drawer, opened or closed through its `ctl`, where the image has notices), Lock (radharc(4)'s lock screen, through `/svc/windows/ctl`), the Recent documents, folders and applications (settings(2)'s `Recent`), each a submenu, the launcher's apps to start, by name, and Preferences, a submenu of the preference apps, then, below a rule, Restart and Shut down.
-  Restart and Shut down ask the machine through the launcher's `machine` tree (launcher(8), reboot(8)): the services are told and given time to end, fs's volume is committed, the devices are quiesced, and the machine resets or powers off.
+  Restart and Shut down first ask the open windows to close, one at a time, the topmost first, each brought into sight; the desktop's, panels and the System log (console(4)), which never closes, are not asked, and with no window open nothing is.
+  An app with something to lose asks about it in its window. While a window stays open, a panel at the top of the screen says which is waited for, with Restart now (or Shut down now), which goes on without it, and Cancel, which stops there: the windows already closed stay closed.
+  When none is left they ask the machine through the launcher's `machine` tree (launcher(8), reboot(8)): the services are told and given time to end, fs's volume is committed, the devices are quiesced, and the machine resets or powers off.
   An app is a manifest's `app` (manifest(6)), bootfs's or one installed on the volume (launcher(8)), listed in `/svc/launcher/apps` and started by writing `start <service>` to `/svc/launcher/ctl`, with no arguments.
   A read of `/svc/launcher/apps` that fails leaves the apps read last in the menu, and is said once in the system log.
   An app whose manifest says `test` (a test or a benchmark) is not in the menu, but the launcher starts it when asked.
@@ -76,7 +78,7 @@ attr /data/Settings/Deskbar Deskbar:Clock24 false
 # FILES
 
 : `/svc/deskbar/status`
-  Read only, a line each: `ready` once the panel is up; `clock <x> <y> <w> <h> <24|12>`, the clock's place in the panel; `screen <w> <h>`; `panel <x> <y> <w> <h>`, where the panel is on the screen; `apps <n>`, the launcher's apps; `menu <n>`, those its menu lists (not the `test` ones); `menu open <x> <y> <w> <h>` while a menu is open, its place on the screen; `workspaces` and each workspace's mode, `T` tiled or `S` space, `*` after the one shown (`workspaces T* S S T`); `running <name> <n>` for each running app; `icon <name> own` or `icon <name> cube` after each of those, whether that app's icon is its own or the cube; `desktop idle` or `desktop active`; `gauges on` or `off`; `button <x> <y> <w> <h> VectraOS`, where the menu's name is on the screen; `item <x> <y> <w> <h> <label>` for each row of the open menus, its place on the screen; `gauge <name> <reading>` for each gauge shown; `wakeups <n>`, how many times its loop has woken; and `sampler reading`, or `sampler parked` while the gauges are off or nobody is at the desktop.
+  Read only, a line each: `ready` once the panel is up; `clock <x> <y> <w> <h> <24|12>`, the clock's place in the panel; `screen <w> <h>`; `panel <x> <y> <w> <h>`, where the panel is on the screen; `apps <n>`, the launcher's apps; `menu <n>`, those its menu lists (not the `test` ones); `menu open <x> <y> <w> <h>` while a menu is open, its place on the screen; `workspaces` and each workspace's mode, `T` tiled or `S` space, `*` after the one shown (`workspaces T* S S T`); `running <name> <n>` for each running app; `icon <name> own` or `icon <name> cube` after each of those, whether that app's icon is its own or the cube; `desktop idle` or `desktop active`; `ending <restart|shutdown> waiting <id>`, the window asked to close, or `ending <restart|shutdown> refused`, while one is under way, and `asking <w> <h>` once its panel has that size on the screen, its alert's; `gauges on` or `off`; `button <x> <y> <w> <h> VectraOS`, where the menu's name is on the screen; `item <x> <y> <w> <h> <label>` for each row of the open menus, its place on the screen; `gauge <name> <reading>` for each gauge shown; `wakeups <n>`, how many times its loop has woken; and `sampler reading`, or `sampler parked` while the gauges are off or nobody is at the desktop.
 : `/data/Settings/Deskbar`
   `Deskbar:Clock24` and `Deskbar:Gauges` (settings(2)), followed as they change.
 : `/data/Settings/Recent`
@@ -92,5 +94,8 @@ Where the machine has run out of memory or of kernel objects, the menu's popup m
 There is no audio gauge. The GPU's gauge counts the time jobs are in flight, not how much of the GPU's shader cores they use, so a job that uses few of them reads as busy as one that uses all.
 Only the last gauge, Memory, is named to assistive clients: the gauges are drawn as one box.
 The tray has no replicants, and the VectraOS menu has no About row: about(4) is an app, listed with the others.
-Restart and Shut down ask nothing first: a click on either at once ends the apps with what they hold unsaved, as at a power cut; and where the launcher has no devmgr (an image with no devices) they do nothing but say `refused` to the log.
+Restart and Shut down can't tell an app that is asking something from one that hangs: Deskbar says only which window is still open. An app isn't told why it is asked to close, nor does it say that the user cancelled, so a Cancel in the app's question leaves Deskbar waiting until Cancel is chosen there too.
+Only the title tells the System log's window from an app's, so a window with that title that names no app is not asked either.
+If Deskbar ends while it waits, the restart is forgotten.
+Where the launcher has no devmgr (an image with no devices) the machine refuses, and Deskbar says that it couldn't.
 The clock is UTC: there are no time zones.

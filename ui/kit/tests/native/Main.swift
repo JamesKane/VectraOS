@@ -9,6 +9,9 @@
 //   keymap), Enter submitting it, Control-S running an action; a
 //   click on a button (qemu.sh's `qemu: sendkey`, `qemu: mouse_move`,
 //   `qemu: mouse_button`).
+// - An alert wider than that window: on the screen past the window's edge,
+//   the form hearing no key, Return answering nothing, Space the focused
+//   answer; then its popup gone and the form typed in again.
 // - Neon Tab loaded through theme/ctl: the window redrawn in it, the
 //   sample drawn as recorded in it and its own faces; then Platinum Indigo.
 
@@ -82,6 +85,16 @@ final class Form: App {
   var submitted: String?
   var sent: String?
   var counted = 0
+  var asking = false
+  var answers: [AlertAnswer] = []
+  var alert: Alert? {
+    guard asking else { return nil }
+    return Alert(AlertSpec("Send the form?", detail: "It can't be called back.", action: "Send",
+                           destructive: "Throw away")) { [self] a in
+      answers.append(a)
+      asking = false
+    }
+  }
   var title: String { "Form" }
   var actions: [ActionHandler] {
     [ActionHandler(Action("form.send", label: "Send", key: KeyPress(.character(0x73), control: true))) { [self] _ in
@@ -205,7 +218,7 @@ func rowsShown(_ ns: Namespace, _ rows: Int) -> Bool {
 
 /// The steps after the window's frames, each waiting for what the last
 /// asked for.
-enum Step { case shown, focused, typed, submitted, copied, pasted, sent, clicked, neon, platinum, accent, settle, idle, unfocused, done }
+enum Step { case shown, focused, typed, submitted, copied, pasted, sent, clicked, asked, answered, resumed, neon, platinum, accent, settle, idle, unfocused, done }
 
 /// What an error of the session's says (Embedded Swift prints no `any Error`).
 func words(_ e: any Error) -> String {
@@ -262,6 +275,7 @@ func words(_ e: any Error) -> String {
     // The window's last drawing before another took the focus.
     var drawnAt: Deadline?
     var other: KitWindow?
+    var tries = 0
     // The loop's wakes, and how many there were before the settling.
     var wakes = 0
     var wakesBefore = 0
@@ -323,6 +337,31 @@ func words(_ e: any Error) -> String {
         step = .clicked
       case .clicked where form.counted > 0:
         check(form.counted == 1, "a click presses a button")
+        form.asking = true
+        later(50)
+        step = .asked
+      case .asked:
+        // (Polled: the popup is drawn by this loop.)
+        tries += 1
+        guard pixel(ns, 100 - 34, 100 + 60) == hex(session.theme.color("chrome")) else {
+          if tries > 200 {
+            check(false, "an alert wider than its window is shown past its edge")
+            return true
+          }
+          later(50)
+          break
+        }
+        check(true, "an alert wider than its window is shown past its edge")
+        // Return on the first answer, focused, gives none; Space gives the second.
+        print("qemu: sendkey x tab ret tab spc")
+        step = .answered
+      case .answered where !form.answers.isEmpty:
+        check(form.answers == [.destructive], "Return answers nothing, and Space gives the answer with the focus")
+        check(form.name == "HiHi" && form.counted == 1, "the form heard none of the keys")
+        print("qemu: sendkey tab")
+        step = .resumed
+      case .resumed where !w.runner.ui.alertShown && w.runner.ui.focus != 0:
+        check(!(ns.readText("/svc/windows/status") ?? "").split(separator: "\n").contains { $0.hasPrefix("popup ") }, "the alert's popup is gone")
         guard var ctl = try? ns.open("/svc/windows/theme/ctl"), (try? ctl.writeText("load neon-tab\n")) != nil else {
           check(false, "Neon Tab is loaded")
           return true

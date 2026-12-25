@@ -93,7 +93,7 @@ foreach(_icon ${_icons})
   get_filename_component(_name ${_icon} NAME)
   list(APPEND _icon_entries lib/icons/${_name}=${_icon})
 endforeach()
-athanor_desktop_suite(deskbar shell/deskbar/tests/native/Main.swift SOURCES shell/deskbar/tests/native/Menu.swift PROGRAMS minimal MANIFESTS notices deskbar minimal
+athanor_desktop_suite(deskbar shell/deskbar/tests/native/Main.swift SOURCES shell/deskbar/tests/native/Menu.swift PROGRAMS minimal MANIFESTS notices deskbar=deskbar-alone minimal
   ENTRIES ${_icon_entries})
 athanor_desktop_suite(tracker shell/tracker/tests/native/Main.swift MANIFESTS tracker
   LINES "^tracker: query Queries/Find [1-9][0-9]* matches$" "^tracker: query Queries/Find added arrival\\.md$")

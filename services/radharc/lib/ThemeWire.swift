@@ -75,8 +75,8 @@ extension RadharcIPC.ThemeMaterial {
     switch m {
     case .gradient(let a, let b, let angle):
       self.init(kind: 1, style: 0, a: a, b: b, x: angle.bitPattern, y: 0, z: 0)
-    case .bevel(let k, let width):
-      self.init(kind: 2, style: k.rawValue, a: 0, b: 0, x: width.bitPattern, y: 0, z: 0)
+    case .bevel(let k, let light, let dark, let width):
+      self.init(kind: 2, style: k.rawValue, a: light, b: dark, x: width.bitPattern, y: 0, z: 0)
     case .pattern(let k, let a, let b, let pitch):
       self.init(kind: 3, style: k.rawValue, a: a, b: b, x: pitch.bitPattern, y: 0, z: 0)
     case .shadow(let c, let x, let y, let blur):
@@ -88,7 +88,7 @@ extension RadharcIPC.ThemeMaterial {
     let (x, y, z) = (Float(bitPattern: x), Float(bitPattern: y), Float(bitPattern: z))
     switch kind {
     case 1: return .gradient(a, b, angle: x)
-    case 2: return BevelKind(rawValue: style).map { .bevel($0, width: x) }
+    case 2: return BevelKind(rawValue: style).map { .bevel($0, light: a, dark: b, width: x) }
     case 3: return PatternKind(rawValue: style).map { .pattern($0, a, b, pitch: x) }
     case 4: return .shadow(a, x: x, y: y, blur: z)
     default: return nil

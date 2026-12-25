@@ -387,8 +387,9 @@ not history; the measurements behind them are in git.
   on a loaded host (2026-10-31) and was removed; judge it on a quiet
   machine before it returns.
 - Themes: Appearance's Edit and Save as theme, an output's layer and app
-  rules, Graphite, Indigo Magic and NeXT; themes and fonts on the volume
-  (D133, proposed).
+  rules, Indigo Magic and NeXT; the rest of theme packages, the
+  backdrop, icons and symbols first (D223's order); a density step, a pop-up for the
+  interface's size (`docs/design/hig-research.md`).
 - Translucent windows and blur behind them, not designed yet.
 - Studio's asks of the desktop (`docs/studio.md` §10, D96): Radharc's
   gated `capture` with damage regions, Deskbar's capture lamp, NV12 and
@@ -732,10 +733,15 @@ checked on the board through the cpu image and a warm boot.
     window's chrome is painted) already meets, and the chrome lands
     later, slower after a theme switch, which repaints every window's.
     The wait is now on everything judged there, in one read (2026-12-12);
-    a frame drawn wrong never settles and still fails. Open: the plain
-    frame meets the same pixels, so the check can pass before the chrome
-    is there; waiting on Radharc saying a window's chrome is painted (at
-    its scale and theme generation) would judge the chrome itself.
+    a frame drawn wrong never settles and still fails. Found and fixed
+    (2026-12-24): the theme's frame itself had a 1-pixel outline at the
+    right and the bottom at 150%, 2 at the left and the top, as each ring
+    was rounded alone, so the check passed only on the plain frame and
+    failed once the theme's was up. The rings are now as wide on every
+    side (`theBordersRingsAreAsWideOnEverySide`), and the check asks for
+    the frame's own colour too, which the plain one lacks. That showed a
+    second fault: a painted frame waited, on a still screen, until
+    something else was drawn; it is now put up when it is painted.
 19. **Rio's name** (the owner, 2026-12-06): done (2026-12-08, D217). The
     program that shows text windows running rc is `terminal`; "rio" is
     Plan 9's. Radharc and `vt` keep their names.
@@ -1013,7 +1019,6 @@ were seen.
 | V6f item 10, screen capture | the site's frames, below |
 | V6f item 14, Inspector | ending a process, system time in the share and the GPU's load beside Processor's (proposed) |
 | V6f item 17 | the `rc` crash of 2026-12-06 (`/data/crash/93`): its record is on the board; crashd now names a policy crash by its limit, so read 93 when the board is back |
-| V6f item 18 | boot-desktop's frame pixels: the 150% border's wait now on everything judged; a wait on the chrome being painted is open |
 | Known issue 14 | vpu-test stalls in about 2 starts in 100; at the start of 2 of about 10 board boots on 2026-12-08, both at the H.264 encoder |
 | Closing V6f, 2026-12-08 | `gl.glmark2.shadow` 1% over after the bound's fix (4c21543d); measure the heap one primitive of a bin takes, then lower the 256 bytes the bound assumes (a value set too low wedges the GPU), or let the large path be cheaper (a checksum table kept, as the reference does); the unexplained 6% between boots; rerun vkmark |
 | Closing V6f, 2026-12-08 | no merge check runs the board's glmark2 or vkmark, so the slowdown merged on 2026-12-02 (e7c15b39) went unseen until 2026-12-08; whether merges that touch `graphics/core/mali`, `graphics/mali` or the OpenGL ES and Vulkan layers add `esp-board-glmark2` (its budgets) to their gate is the owner's call |

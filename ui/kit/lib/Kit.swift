@@ -306,6 +306,41 @@ public struct Keyed: View {
   public func build(_ c: inout BuildContext, id: String) { base.build(&c, id: key) }
 }
 
+// MARK: Alerts
+
+/// A question over an app's window (uicore(2)'s AlertSpec) and what each
+/// answer does. The app shows it as its `alert`, and takes it away in
+/// `answered`.
+public struct Alert {
+  public let spec: AlertSpec
+  public let answered: (AlertAnswer) -> Void
+  public init(_ spec: AlertSpec, answered: @escaping (AlertAnswer) -> Void) {
+    self.spec = spec
+    self.answered = answered
+  }
+}
+
+/// What closing an app's window would lose, and so what is asked first.
+/// The words and the order of the answers are the kit's, the same in every
+/// app.
+public struct ClosingLoss {
+  public let spec: AlertSpec
+  /// Save's: whether it could. The window closes if so.
+  let save: (() -> Bool)?
+
+  /// Changes to `document` that aren't saved.
+  public static func changes(to document: String, save: @escaping () -> Bool) -> ClosingLoss {
+    ClosingLoss(spec: AlertSpec("Save the changes to \(document) before closing?", detail: "Changes that aren't saved are lost.",
+                                action: "Save", destructive: "Discard changes"), save: save)
+  }
+
+  /// A command that ends with the window.
+  public static func command() -> ClosingLoss {
+    ClosingLoss(spec: AlertSpec("A command is still running in this window.", detail: "Closing the window ends it.",
+                                destructive: "End it"), save: nil)
+  }
+}
+
 // MARK: Apps
 
 /// An action, declared once, and what it does.
@@ -323,6 +358,12 @@ public protocol App: AnyObject {
   var title: String { get }
   var actions: [ActionHandler] { get }
   @ViewBuilder var body: Group { get }
+  /// The alert over the window, if there is one: until it's answered, the
+  /// window's own controls, keys and actions' keys do nothing.
+  var alert: Alert? { get }
+  /// What closing the window now would lose, if anything: asked about
+  /// before it closes, whoever asked it to (its close box, Deskbar).
+  var closingLoses: ClosingLoss? { get }
   /// Before each frame is built: the window's size now (logical pixels),
   /// for what depends on it (a terminal's rows and columns).
   func prepare(width: Float, height: Float)
@@ -343,6 +384,8 @@ extension App {
   public func prepare(width: Float, height: Float) {}
   public func takeInput(_ input: FrameInput) -> Bool { false }
   public var busy: Bool { false }
+  public var alert: Alert? { nil }
+  public var closingLoses: ClosingLoss? { nil }
   public func route(subject: String) -> Route? { Route(data: subject) }
 }
 
@@ -399,6 +442,21 @@ public final class Runner {
   /// they show, or fixed: they don't.
   public var scrolls = true
 
+  /// The question asked before the window closes, while it is up.
+  var closing: Alert?
+
+  /// The window is asked to close: `close` runs at once if nothing would
+  /// be lost, else once the user says so, and not at all on Cancel.
+  public func askToClose(_ close: @escaping () -> Void) {
+    if app.alert != nil || closing != nil { return }
+    guard let loss = app.closingLoses else { return close() }
+    closing = Alert(loss.spec) { [self] answer in
+      closing = nil
+      if answer == .destructive || answer == .action && loss.save?() == true { close() }
+    }
+    wantsFrame = true
+  }
+
   /// The UI that stands in for `ui` while a frame is built (see frame).
   var spare: UI
 
@@ -417,7 +475,7 @@ public final class Runner {
     app.prepare(width: ui.width, height: ui.height)
     ui.title = app.title
     var input = input
-    if (!input.keys.isEmpty || !input.text.isEmpty) && app.takeInput(input) {
+    if !ui.alertShown, !input.keys.isEmpty || !input.text.isEmpty, app.takeInput(input) {
       input.keys = []
       input.text = ""
       input.sequence = []
@@ -437,6 +495,11 @@ public final class Runner {
     } else {
       app.body.build(&c, id: "body")
     }
+    var answered = false
+    if let alert = app.alert ?? closing, let answer = c.ui.alert("alert", alert.spec) {
+      alert.answered(answer)
+      answered = true
+    }
     swap(&c.ui, &ui)
     var invoked = c.invoked
     // Invocations no control took: keys, scripts, assistive clients.
@@ -454,7 +517,7 @@ public final class Runner {
     // An action ran after this frame was built (its title, its texts):
     // a frame more shows what it changed.
     // So did the title (typing marks a document modified).
-    if ui.pending || app.busy || !invoked.isEmpty || app.title != ui.title { wantsFrame = true }
+    if ui.pending || app.busy || answered || !invoked.isEmpty || app.title != ui.title { wantsFrame = true }
     return ui.changed
   }
 

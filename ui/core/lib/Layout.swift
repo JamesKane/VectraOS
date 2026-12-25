@@ -126,6 +126,11 @@ enum Layout {
     for i in 0..<boxes.count {
       if let (fx, fy) = boxes[i].position {
         boxes[i].rect = Rect(x: fx, y: fy, width: boxes[i].computed.0, height: boxes[i].computed.1)
+        if boxes[i].middle {
+          // On whole points; its top never above the window's.
+          boxes[i].rect.x = Float(Int((boxes[0].rect.width - boxes[i].computed.0) / 2))
+          boxes[i].rect.y = Float(Int(max(0, boxes[0].rect.height - boxes[i].computed.1) / 3))
+        }
       }
       children(boxes, i, into: &kids)
       guard !kids.isEmpty else { continue }

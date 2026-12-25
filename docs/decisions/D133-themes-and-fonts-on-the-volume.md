@@ -1,4 +1,4 @@
-# D133. Themes, layers and fonts are files on the volume: `/data/lib/theme` and `/data/lib/fonts` in a union before bootfs's, the user's and each workspace's layer a file in `/data/lib/layer`, and Radharc following them through a watch; the legibility floor gates the themes we ship, not the user's (2026-10-25, proposed; the floor the owner's choice; for the owner's review; extends D91, D108, D109, D119; amends D91's and D108's floor)
+# D133. Themes, layers and fonts are files on the volume: `/data/lib/theme` and `/data/lib/fonts` in a union before bootfs's, the user's and each workspace's layer a file in `/data/lib/layer`, and Radharc following them through a watch; the legibility floor gates the themes we ship, not the user's (2026-10-25, proposed; the floor the owner's choice; for the owner's review; its floor, its fonts and the user's themes built by D223, in another way; extends D91, D108, D109, D119; amends D91's and D108's floor)
 
 D91 says installing a theme is copying a file (principle 24), and D108
 says the user's changes are a layer, a file in the theme format, that

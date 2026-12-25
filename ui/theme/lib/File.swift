@@ -112,6 +112,17 @@ public struct ThemeFile: Sendable {
         guard r.value("family") != nil else { throw ThemeError(label, r.line, "typeface=\(r.name) needs family=") }
       case .theme:
         guard ThemeFile.isName(r.name) else { throw ThemeError(label, r.line, "theme= needs a name") }
+        // The role set it was written for: an older one's new roles are the
+        // base's; a newer one names what this system can't draw.
+        if let v = r.value("version") {
+          guard let n = parseNumber(v[...]), n >= 1, n == Double(Int(n)) else {
+            throw ThemeError(label, r.line(of: "version"), "version=\(v) isn't a whole number from 1")
+          }
+          guard Int(n) <= Roles.version else {
+            throw ThemeError(label, r.line(of: "version"),
+                             "written for version \(Int(n)) of the roles; this system has \(Roles.version)")
+          }
+        }
       case .textscale, .variant: break
       }
       if r.kind == .role, r.value("color") == nil { throw ThemeError(label, r.line, "role=\(r.name) needs color=") }
@@ -122,7 +133,7 @@ public struct ThemeFile: Sendable {
 
   /// Roles, parts and knobs are named in dotted words of letters, digits
   /// and hyphens.
-  static func isName(_ s: String) -> Bool {
+  public static func isName(_ s: String) -> Bool {
     var last: UInt8 = UInt8(ascii: ".")
     for c in s.utf8 {
       let word = (c >= UInt8(ascii: "a") && c <= UInt8(ascii: "z")) || (c >= UInt8(ascii: "0") && c <= UInt8(ascii: "9"))
@@ -155,7 +166,7 @@ public struct ThemeFile: Sendable {
 
   static let partAttributes = [
     "fill", "stroke", "ink", "glowcolor", "border", "radius", "glow", "cuts", "font", "weight", "size",
-    "lineheight", "tracking", "case", "padding", "gradient", "angle", "bevel", "bevelwidth", "pattern",
+    "lineheight", "tracking", "case", "padding", "gradient", "angle", "bevel", "bevelwidth", "bevelcolors", "pattern",
     "patterncolors", "pitch", "shadow", "shadowoffset", "blur",
   ]
 }

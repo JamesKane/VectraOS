@@ -41,6 +41,8 @@ enum DeskJob {
   case serve(GatedAsk)
   /// The theme Settings hold for the workspace shown (D119).
   case theme
+  /// Appearance's settings on trial, not confirmed: put back.
+  case endTrials
 }
 
 /// A gated service's channel held while its question is up.
@@ -262,10 +264,15 @@ func runDesk(_ state: State, _ ns: Namespace) {
       case .serve(let a):
         a.serve(a.raw, a.recorded)
       case .theme:
-        // A write to Appearance or Workspaces queued or running would make what
-        // is read now stale; its watch event asks again.
-        let pending = state.lock.withLock { state.desk.writes.holds(["Appearance", "Workspaces"]) }
-        if !pending { settleTheme(state, ns) }
+        settleTheme(state, ns)
+      case .endTrials:
+        if Settings.endTrials("Appearance", ns) {
+          print("radharc: a setting on trial wasn't confirmed: put back")
+        } else {
+          print("radharc: can't put back a setting on trial")
+        }
+        // (The watch hears each go, and settles the theme and the scale.)
+        noteTrials(state, ns)
       }
     }
   }
@@ -466,7 +473,12 @@ func restoreWorkspaces(_ state: State, _ ns: Namespace) {
 /// volume, the theme stays as `ctl` left it.
 func settleTheme(_ state: State, _ ns: Namespace) {
   guard let themes = state.desk.themes, (try? ns.open("/data")) != nil else { return }
-  let n = state.lock.withLock { state.scene.current }
+  // What is read while a write to these areas is pending, or across one, is older than the write: the write's own
+  // watch event settles again.
+  let (n, readAt) = state.lock.withLock { () -> (Int, Int?) in
+    (state.scene.current, state.desk.writes.holds(ThemeControl.areas) ? nil : state.desk.writes.generation)
+  }
+  guard let readAt else { return }
   let app = Settings.read("Appearance", ns), spaces = Settings.read("Workspaces", ns)
   func string(_ kept: [(name: String, value: SettingValue)], _ name: String) -> String? {
     guard case .string(let s)? = kept.first(where: { same($0.name, name) })?.value, !s.isEmpty else { return nil }
@@ -476,7 +488,33 @@ func settleTheme(_ state: State, _ ns: Namespace) {
   var contrast = false
   if case .bool(true)? = app.first(where: { same($0.name, Settings.highContrast.name) })?.value { contrast = true }
   let accent = string(app, Settings.accent.name) ?? "theme"
-  themes.settle(theme: theme, highContrast: contrast, knobs: same(accent, "theme") ? [] : [("accent", "accent." + accent)])
+  // One installed since is there to be chosen.
+  themes.reread()
+  themes.settle(readAt: readAt, theme: theme, highContrast: contrast,
+                knobs: same(accent, "theme") ? [] : [("accent", "accent." + accent)])
+}
+
+/// Appearance's settings on trial, off the lock: ended unless they are
+/// confirmed in time (`SettingTrial`).
+func noteTrials(_ state: State, _ ns: Namespace) {
+  var read: [String] = []
+  for t in Settings.trials("Appearance", ns) {
+    switch t.value {
+    case .int(let n): read.append(t.name + "=" + String(n))
+    case .bool(let b): read.append(t.name + (b ? "=true" : "=false"))
+    case .string(let s): read.append(t.name + "=" + s)
+    }
+  }
+  state.lock.withLock { state.trial.note(read, now: Clock.monotonic()) }
+  state.wake()
+}
+
+/// `trial NAME=VALUE` for each setting on trial, and how those put back
+/// ended, for `status`.
+func trialStatus(_ state: State) -> String {
+  var out = ""
+  for s in state.trial.settings { out += "trial " + s + "\n" }
+  return out + "trials escaped \(state.trial.escaped) expired \(state.trial.expired)\n"
 }
 
 // MARK: UI scale (D203)
@@ -712,6 +750,17 @@ func gated(_ tree: NodeTree, _ service: String, client: String, _ ns: Namespace,
   }
 }
 
+/// Follows the user's themes, or their faces: one copied in, written or
+/// removed is read again by the desk's worker, on the way to settling the
+/// theme.
+func followThemes(_ state: State, _ watch: consuming NodeIPC.NodeClient) {
+  var watch = watch
+  while let e = try? watch.nextEvent() {
+    guard case .changed = e else { continue }
+    state.lock.withLock { state.desk.ask(.theme) }
+  }
+}
+
 /// Follows Grants (Settings' watch): a recorded grant revoked, or changed
 /// to no, closes the channels it opened.
 func followGrants(_ state: State, _ ns: Namespace, _ kit: KeyboardKit) {
@@ -735,6 +784,7 @@ func settingsChanged(_ c: NodeIPC.Change, _ state: State, _ ns: Namespace, _ kit
     state.lock.withLock { state.desk.ask(.theme) }
   }
   if Settings.touches(c, "Appearance") || Settings.touches(c, "Outputs") { settleScale(state, ns) }
+  if Settings.touches(c, "Appearance") { noteTrials(state, ns) }
   if Settings.touches(c, "Keyboard") { kit.apply(state, ns) }
   if Settings.touches(c, "Lock") {
     let after = lockMinutes(Settings.read("Lock", ns)) * 60_000_000_000
@@ -791,7 +841,7 @@ final class KeyboardKit: @unchecked Sendable {
   /// keys. If not it ends. Under the state's lock.
   func mayRepeat(_ state: State) -> Bool {
     let scene = state.scene
-    return repeating.permits(focused: scene.focused, taken: scene.prompts.showing != nil || scene.locked)
+    return repeating.permits(focused: scene.focused, taken: scene.prompts.active || scene.locked)
   }
 
   /// Settings' keyboard: the repeat's delay and rate, now, and the layout,

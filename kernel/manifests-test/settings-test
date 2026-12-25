@@ -11,3 +11,4 @@ use inspector
 use about
 launcher
 mount /data fs/volume create
+mount /lib/fonts bootfs/lib/fonts
