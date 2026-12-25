@@ -26,6 +26,13 @@ import UICore
 public protocol TrackerHost: AnyObject {
   /// Opens `path`'s window, or brings it forward if it's open.
   func open(folder path: String)
+  /// Opens the Trash's window, or brings it forward, and asks there
+  /// whether to empty it.
+  func emptyTrash()
+  /// Runs `job` on a thread of its own, with its own volume.
+  func erase(_ job: Erasure)
+  /// How many snapshots the volume holds.
+  func snapshots() -> Int
   /// Opens a query file's window (3d).
   func open(query path: String)
   /// Runs a query window's text live (again, if it changed): its changes
@@ -63,10 +70,44 @@ public final class FileClipboard {
 public final class FileHistory {
   nonisolated(unsafe) public static let shared = FileHistory()
   var stack = UndoStack<FileOperation>()
+  /// What is being deleted for good, one lot at a time; and the last that
+  /// was, until the Trash's window has said so.
+  public private(set) var erasing: Erasure?
+  var erased: Erasure?
   public init() {}
 
-  public var undoLabel: String? { stack.undoLabel }
-  public var redoLabel: String? { stack.redoLabel }
+  /// (While something is being deleted there is neither: a folder with half
+  /// of what it held would go back as if whole.)
+  public var undoLabel: String? { erasing == nil ? stack.undoLabel : nil }
+  public var redoLabel: String? { erasing == nil ? stack.redoLabel : nil }
+
+  /// Starts deleting `items`; nil while another lot is.
+  func erase(_ items: [Doomed]) -> Erasure? {
+    settle()
+    guard erasing == nil, !items.isEmpty else { return nil }
+    var known: Set<UInt64> = []
+    stack.revise { o in
+      for s in o.steps { known.insert(s.node) }
+      for p in o.places { known.insert(p.node) }
+      return (o.label, o)
+    }
+    let job = Erasure(items, watched: known)
+    (erasing, erased) = (job, nil)
+    return job
+  }
+
+  /// Once the deleting has ended, forgets what it deleted.
+  func settle() {
+    guard let job = erasing else { return }
+    let s = job.now
+    guard s.ended else { return }
+    (erasing, erased) = (nil, job)
+    guard !s.gone.isEmpty else { return }
+    stack.revise { o in
+      let left = o.without(s.gone)
+      return left.isEmpty ? nil : (left.label, left)
+    }
+  }
 
   /// Records what was done, if anything was.
   public func record(_ o: FileOperation) {
@@ -88,7 +129,8 @@ public final class FileHistory {
   /// undone again: what came of it, nil if there is none. What couldn't be
   /// done of it is forgotten.
   func step(again: Bool, _ volume: Volume) -> FileOutcome? {
-    guard let o = again ? stack.redo() : stack.undo() else { return nil }
+    settle()
+    guard erasing == nil, let o = again ? stack.redo() : stack.undo() else { return nil }
     let out = again ? volume.redo(o) : volume.undo(o)
     let left = out.operation.isEmpty ? nil : out.operation
     if again { stack.done(as: left) } else { stack.undone(as: left) }
@@ -182,6 +224,7 @@ public final class FolderWindow: App {
     self.host = host
     state = try volume.state(path)
     if desktop { state.view = .icons }
+    if path == Volume.trash && state.columns == FolderState.defaultColumns { state.columns = FolderState.trashColumns }
     folder = Folder(path: path, sort: state.sort)
     pending = Pending(try volume.list(path, columns: state.columns))
   }
@@ -197,6 +240,11 @@ public final class FolderWindow: App {
   public var busy: Bool { pending != nil || !untyped.isEmpty }
 
   public func prepare(width: Float, height: Float) {
+    history.settle()
+    if isTrash, let job = history.erased {
+      history.erased = nil
+      message = job.line
+    }
     // The listing, a few batches a frame.
     if let p = pending {
       for _ in 0..<4 where !p.listing.done {
@@ -311,7 +359,10 @@ public final class FolderWindow: App {
       },
       ActionHandler(Action("tracker.quit", .quit)) { [self] _ in host?.quit() },
       routeAction(volume, { [self] in self.host }) { [self] m in self.message = m },
-    ] + (isTrash ? [ActionHandler(Action("tracker.putBack", label: "Put back")) { [self] _ in putBack() }] : [])
+    ] + (isTrash ? trashActions : path.isEmpty ? [
+      ActionHandler(Action("tracker.emptyTrash", label: "Empty Trash…", gesture: "the Trash's menu")) { [self] _ in
+        host?.emptyTrash()
+      }] : [])
   }
 
   public func openSelected() {
@@ -396,8 +447,45 @@ public final class FolderWindow: App {
   /// The Trash's own window.
   var isTrash: Bool { path == Volume.trash }
 
+  var trashActions: [ActionHandler] {
+    [ActionHandler(Action("tracker.putBack", label: "Put back")) { [self] _ in putBack() },
+     ActionHandler(Action("tracker.delete", label: "Delete…")) { [self] _ in askToErase(selected: true) },
+     ActionHandler(Action("tracker.emptyTrash", label: "Empty Trash…")) { [self] _ in askToErase(selected: false) },
+     ActionHandler(Action("tracker.stopDeleting", label: "Stop", gesture: "the status line, while deleting")) { [self] _ in
+       history.erasing?.stop()
+     }]
+  }
+
+  /// The question on show before a deletion.
+  var question: EraseQuestion?
+
+  /// Asks whether to delete what is in the Trash now, or the selection.
+  /// Only what is asked about is deleted: what arrives later stays.
+  public func askToErase(selected: Bool) {
+    guard isTrash, history.erasing == nil else { return }
+    let es = selected ? folder.selected() : (try? volume.entries(path, columns: [])) ?? []
+    guard !es.isEmpty else {
+      message = selected ? nil : "The Trash is empty"
+      return
+    }
+    question = EraseQuestion(items: es.map { Doomed(node: $0.node, path: Path.join(path, $0.name)) },
+                             spec: AlertWords(count: es.count, name: es.count == 1 ? es[0].name : nil, selected: selected,
+                                              snapshots: host?.snapshots() ?? 0))
+  }
+
+  public var alert: Alert? {
+    guard let q = question else { return nil }
+    return Alert(AlertSpec(q.spec.message, detail: q.spec.detail, destructive: q.spec.answer)) { [self] answer in
+      question = nil
+      guard answer == .destructive, let job = history.erase(q.items) else { return }
+      message = nil
+      host?.erase(job)
+    }
+  }
+
   /// The selection back where each was before the Trash.
   public func putBack() {
+    guard history.erasing == nil else { return }
     var done = FileOperation(.putBack, []), failed = 0, renamed: String?
     for e in folder.selected() {
       guard let s = try? volume.restore(Path.join(path, e.name)) else {
@@ -456,7 +544,8 @@ public final class FolderWindow: App {
         if clip.cut {
           guard Path.split(p).folder != path else { continue }  // already here
           if (try? volume.stat(p))?.isDirectory == true && (path == p || path.hasPrefix(p + "/")) { throw .badName }
-          guard let s = volume.step(p, into: path) else { throw .failed }
+          // (Nothing leaves the Trash while it is being emptied.)
+          guard history.erasing == nil || !p.hasPrefix(Volume.trash + "/"), let s = volume.step(p, into: path) else { throw .failed }
           done.steps.append(s)
           name = Path.name(s.done)
         } else {
@@ -631,9 +720,17 @@ public final class FolderWindow: App {
 
   /// An entry's context menu: Open, Rename, Cut, Copy, Move to Trash,
   /// Add-ons (after Route).
-  func entryMenu() -> [MenuItem] {
-    [MenuItem("tracker.open"), MenuItem("tracker.rename"), MenuItem("edit.cut", ruleBefore: true),
-     MenuItem("edit.copy"), MenuItem(isTrash ? "tracker.putBack" : "tracker.trash", ruleBefore: true),
+  public func entryMenu() -> [MenuItem] {
+    // The Trash's own icon: it can't be renamed, moved or trashed.
+    let chosen = folder.selected()
+    if path.isEmpty, chosen.count == 1, chosen[0].name == Volume.trash {
+      return [MenuItem("tracker.open"), MenuItem("tracker.emptyTrash", dimmed: history.erasing != nil, ruleBefore: true)]
+    }
+    let busy = history.erasing != nil
+    return [MenuItem("tracker.open"), MenuItem("tracker.rename"), MenuItem("edit.cut", ruleBefore: true),
+     MenuItem("edit.copy")] + (isTrash
+       ? [MenuItem("tracker.putBack", dimmed: busy, ruleBefore: true), MenuItem("tracker.delete", dimmed: busy, ruleBefore: true)]
+       : [MenuItem("tracker.trash", ruleBefore: true)]) + [
      .submenu("Add-ons", ruleBefore: true, holds: ["tracker.addOn"]) { [self] in addOnMenu() }]
   }
 
@@ -669,6 +766,7 @@ public final class FolderWindow: App {
 
   @ViewBuilder var window: Group {
     let selected = folder.selection.count
+    let deleting = history.erasing != nil
     VStack(width: .percent(1), height: .percent(1)) {
       MenuBar([MenuSpec("File", entries: [
                   MenuItem.submenu("New", holds: ["tracker.newFolder", "tracker.newQuery", "tracker.newFrom"]) { [self] in
@@ -676,7 +774,11 @@ public final class FolderWindow: App {
                   },
                   MenuItem("tracker.open", dimmed: selected == 0, ruleBefore: true),
                   MenuItem("tracker.parent", dimmed: path.isEmpty), MenuItem("tracker.rename", dimmed: selected != 1),
-                ] + (isTrash ? [MenuItem("tracker.putBack", dimmed: selected == 0)] : []) + [
+                ] + (isTrash ? [
+                  MenuItem("tracker.putBack", dimmed: selected == 0 || deleting),
+                  MenuItem("tracker.delete", dimmed: selected == 0 || deleting, ruleBefore: true),
+                  MenuItem("tracker.emptyTrash", dimmed: folder.entries.isEmpty || deleting),
+                ] : []) + [
                   MenuItem("window.close", ruleBefore: true),
                 ]),
                MenuSpec("Edit", entries: MenuItem.undo(history.undoLabel, redo: history.redoLabel) + [
@@ -692,13 +794,15 @@ public final class FolderWindow: App {
       FolderContent(window: self)
       HStack(class: "status", width: .percent(1)) {
         Text(statusLeft, class: "status")
+        if isTrash && deleting { Button(action: "tracker.stopDeleting") }
         Spacer()
         Text(path.isEmpty ? "/" : path, class: "status")
       }
     }
   }
 
-  var statusLeft: String {
+  public var statusLeft: String {
+    if isTrash, let job = history.erasing { return job.line }
     if let m = message { return m }
     let n = folder.entries.count
     let entries = n == 1 ? "1 entry" : "\(n) entries"

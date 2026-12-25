@@ -10,6 +10,7 @@
 import Fs
 import IPC
 import Node
+import Sys
 
 /// One entry an operation moved or made.
 public struct FileStep: Equatable, Sendable {
@@ -57,6 +58,11 @@ public struct FileOperation: Equatable, Sendable {
 
   public var isEmpty: Bool { steps.isEmpty && places.isEmpty }
 
+  /// It without what `gone` holds: nodes that are deleted.
+  public func without(_ gone: Set<UInt64>) -> FileOperation {
+    FileOperation(kind, steps.filter { !gone.contains($0.node) }, places: places.filter { !gone.contains($0.node) })
+  }
+
   /// What a menu calls it, after Undo or Redo.
   public var label: String {
     let name: String
@@ -92,7 +98,8 @@ public struct FileOutcome: Sendable {
 extension Volume {
   /// Moves an entry into `folder` as `name`, or as the next free name if
   /// that is taken and `exact` is false; its new path. One that goes to the
-  /// Trash keeps where it came from, and one that leaves it forgets.
+  /// Trash keeps where it came from and when it went, and one that leaves
+  /// it forgets.
   @discardableResult
   func relocate(_ path: String, into folder: String, named name: String, exact: Bool = false) throws(TrackerError)
     -> String
@@ -101,22 +108,31 @@ extension Volume {
     if Path.join(folder, name) == path { return path }
     let trashed = folder == Self.trash && from != Self.trash
     // Before the move, so nothing is ever in the Trash without it.
-    if trashed { try setAttribute(path, Self.originAttribute, .string(path)) }
+    if trashed {
+      try setAttribute(path, Self.originAttribute, .string(path))
+      try? setAttribute(path, Self.trashedAttribute, .time(Clock.realtime()))
+    }
     var failure = TrackerError.exists
     // Another program may take a name found free: the next one, then.
     for _ in 0..<(exact ? 1 : 16) {
       let target = Path.join(folder, exact ? name : free(name, in: folder))
       do throws(TrackerError) {
         try move(path, to: target)
-        if from == Self.trash && folder != Self.trash { try? removeAttribute(target, Self.originAttribute) }
+        if from == Self.trash && folder != Self.trash { forgetTrash(target) }
         return target
       } catch {
         failure = error
       }
       if failure != .exists { break }
     }
-    if trashed { try? removeAttribute(path, Self.originAttribute) }
+    if trashed { forgetTrash(path) }
     throw failure
+  }
+
+  /// Takes off what an entry in the Trash has.
+  func forgetTrash(_ path: String) {
+    try? removeAttribute(path, Self.originAttribute)
+    try? removeAttribute(path, Self.trashedAttribute)
   }
 
   /// The Trash, made if it isn't there.

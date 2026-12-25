@@ -151,18 +151,21 @@ public struct VolumeInfo: Equatable, Sendable {
   public var bytes: UInt64
   public var free: UInt64
   public var boot: Bool
-  public init(name: String, bytes: UInt64, free: UInt64, boot: Bool) {
+  public var snapshots: Int
+  public init(name: String, bytes: UInt64, free: UInt64, boot: Bool, snapshots: Int = 0) {
     self.name = name
     self.bytes = bytes
     self.free = free
     self.boot = boot
+    self.snapshots = snapshots
   }
 
   /// From an fs service's `status`; nil without a `volume` line.
   public static func parse(fsStatus text: String, boot: Bool) -> VolumeInfo? {
-    var name: String?, bytes: UInt64 = 0, free: UInt64 = 0
+    var name: String?, bytes: UInt64 = 0, free: UInt64 = 0, snapshots = 0
     for line in text.split(separator: "\n") {
       let w = line.split(separator: " ").map(String.init)
+      if w.count == 2, w[0] == "snapshots", let n = Int(w[1]) { snapshots = n }
       if w.first == "volume" { name = w.dropFirst().joined(separator: " ") }
       if w.count == 6, w[0] == "blocks", w[2] == "free", w[4] == "size", let n = UInt64(w[1]), let f = UInt64(w[3]),
         let s = UInt64(w[5])
@@ -171,6 +174,6 @@ public struct VolumeInfo: Equatable, Sendable {
         free = min(f, n) * s
       }
     }
-    return name.map { VolumeInfo(name: $0.isEmpty ? "Taisce" : $0, bytes: bytes, free: free, boot: boot) }
+    return name.map { VolumeInfo(name: $0.isEmpty ? "Taisce" : $0, bytes: bytes, free: free, boot: boot, snapshots: snapshots) }
   }
 }

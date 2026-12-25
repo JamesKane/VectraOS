@@ -155,6 +155,8 @@ public struct FolderState: Equatable, Sendable {
     columnsAttribute = "Tracker:Columns", sortAttribute = "Tracker:Sort", placeAttribute = "Tracker:Place"
   public static let attributes = [frameAttribute, viewAttribute, columnsAttribute, sortAttribute]
   public static let defaultColumns = [Column.name, Column.size, Column.modified, Column.type]
+  /// The Trash's.
+  public static let trashColumns = [Column.name, Volume.trashedAttribute, Column.size, Column.type]
 
   /// Its window's content: x, y, width, height, in logical pixels.
   public var frame: (x: Int32, y: Int32, width: Int32, height: Int32)?

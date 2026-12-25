@@ -202,6 +202,30 @@ func waitKey(_ loop: inout Loop, seconds: Int64) -> Bool {
     check((try? volume.stat("Trash/undo-me")) == nil, "and it isn't in the Trash")
     print("qemu: sendkey alt-shift-z")
     check(within(10) { (try? volume.stat("Trash/undo-me"))?.node == node }, "Alt-Shift-Z moves it there again")
+
+    // The Trash emptied from its window's File menu: asked first, then gone.
+    _ = try? volume.makeFolder(in: "Trash", named: "full")
+    for n in 0..<20 { _ = try? volume.makeFile(in: "Trash/full", named: "f\(n)") }
+    check((try? loop.route(RouteMessage(src: "tracker-test", wdir: "/data", type: "folder", data: "/data/Trash"))) != nil,
+          "plumb /data/Trash to folder")
+    let bin = { (ns.readText("/svc/windows/list") ?? "").split(separator: "\n").first { $0.hasSuffix(" Trash") }
+      .flatMap { $0.split(separator: " ").first.flatMap { Int($0) } } ?? -1 }
+    check(within(10) { bin() >= 0 && numbers(ns, "focused").first == bin() }, "the Trash's window opens")
+    sleep(until: Clock.monotonic() + 600_000_000)
+    // (Up from the menu's first item comes round to Close, its last; Empty Trash is above that.)
+    for key in ["alt-esc", "up", "up", "ret"] {
+      print("qemu: sendkey " + key)
+      sleep(until: Clock.monotonic() + 300_000_000)
+    }
+    sleep(until: Clock.monotonic() + 500_000_000)
+    check((try? volume.stat("Trash/undo-me")) != nil, "nothing is deleted before the answer")
+    // (Tab goes to the first answer, the one that deletes.)
+    for key in ["tab", "spc"] {
+      print("qemu: sendkey " + key)
+      sleep(until: Clock.monotonic() + 300_000_000)
+    }
+    check(within(20) { (try? volume.entries("Trash"))?.isEmpty == true }, "then everything in it is, folders and all")
+    check((try? volume.stat("Trash")) != nil, "and the Trash is there")
     check((try? loop.route(RouteMessage(src: "tracker-test", wdir: "/data", type: "tracker/find", data: "find"))) != nil,
           "plumb tracker/find to find")
     check(within(10) { holds(ns.readText("/svc/windows/list") ?? "", " Find\n") },

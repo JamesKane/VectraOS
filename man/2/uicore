@@ -102,6 +102,7 @@ Where the platform has a place for the bar outside the window (`menuBarPlace`: i
 A press on a menu leaves the focus where it was, and while a menu is open nothing typed reaches the window.
 `MenuSpec.edit` is the Edit menu of a window with text fields: Undo, Redo, Cut, Copy, Paste and Select all for the focused field, dimmed while none has the focus, then the window's own items.
 A window with a history of its own gives `undo:` and `redo:` what they would take back or do again ("rename"): while no field has the focus, its items say so ("Undo rename") and its own `edit.undo` and `edit.redo` run. `MenuItem.undo` is those two alone.
+`UndoStack.revise` goes through a history's changes when what they changed is gone, to rename or forget them.
 A program gives no standard key to anything else, and binds a command of its own with `KeyPress.command`, never with Control.
 Tab moves the focus and Space presses the control that has it. Return presses none, so a key pressed out of habit answers no question.
 

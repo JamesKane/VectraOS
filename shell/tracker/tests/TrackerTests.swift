@@ -276,6 +276,56 @@ final class Rig: @unchecked Sendable {
   #expect(try v.undo(out.operation).failed == 0 && names("Trash").contains("New folder"))
 }
 
+/// What is in the Trash deleted: only what was asked about, bottom up, and what is stopped stays.
+@Test func whatIsInTheTrashIsDeletedForGood() throws {
+  let rig = try Rig()
+  defer { rig.stop() }
+  let v = try rig.volume()
+  func names(_ folder: String) throws -> [String] { try v.entries(folder).map(\.name).sorted() }
+  _ = try v.makeFolder(in: "", named: "a")
+  _ = try v.makeFolder(in: "a", named: "deep")
+  _ = try v.makeFolder(in: "a/deep", named: "deeper")
+  for f in ["a/1", "a/2", "a/deep/3", "a/deep/deeper/4", "loose", "back", "kept"] { try rig.file(v, f) }
+  let before = Clock.realtime()
+  let gone = v.trash(["a", "loose", "back"]).operation.steps
+  guard case .time(let when)? = try v.attribute("Trash/loose", Tracker.Volume.trashedAttribute) else {
+    Issue.record("no date")
+    return
+  }
+  #expect(when >= before && when <= Clock.realtime())
+  var doomed = gone.map { Doomed(node: $0.node, path: $0.done) }
+  // One put back since, with another in its place; one that isn't in the Trash.
+  #expect(try v.restore("Trash/back").done == "back")
+  #expect(try v.attribute("back", Tracker.Volume.trashedAttribute) == nil)
+  try rig.file(v, "Trash/back")
+  doomed.append(Doomed(node: try v.stat("kept").node, path: "kept"))
+
+  // Stopped after two: the rest is there, and the folder can't pass for whole.
+  var n = 0
+  #expect(v.erase(doomed) { _ in n += 1; return n < 2 } == 0)
+  #expect(try n == 2 && names("Trash").contains("a"))
+  #expect(try v.attribute("Trash/a", Tracker.Volume.originAttribute) == nil)
+  #expect(throws: TrackerError.notFound) { try v.restore("Trash/a") }
+  // Then all: a, deep, deeper and four files, and loose, less the two.
+  var nodes: [UInt64] = []
+  #expect(v.erase(doomed) { nodes.append($0); return true } == 0)
+  #expect(nodes.count == 6 && nodes.contains(gone[0].node))
+  #expect(try names("Trash") == ["back"] && v.stat("kept").name == "kept" && v.stat("back").name == "back")
+  #expect(v.erase(doomed) { _ in true } == 0)  // gone already: nothing failed
+}
+
+/// The Trash stays the Trash: it can't be renamed or moved.
+@Test func theTrashItselfStays() throws {
+  let rig = try Rig()
+  defer { rig.stop() }
+  let v = try rig.volume()
+  _ = try v.makeFolder(in: "", named: "Trash")
+  _ = try v.makeFolder(in: "", named: "a")
+  #expect(throws: TrackerError.badName) { try v.rename("Trash", to: "Bin") }
+  #expect(v.step("Trash", into: "a") == nil)
+  #expect(try v.stat("Trash").isDirectory && v.entries("a").isEmpty)
+}
+
 /// A move never replaces a file, and one that fails leaves no trace of the Trash on its entry.
 @Test func aMoveReplacesNothing() throws {
   let rig = try Rig()
@@ -498,9 +548,9 @@ func nodeRefusal(_ body: () throws(NodeIPC.NodeClient.Failure) -> Void) -> NodeI
 
 /// A volume from its fs service's status.
 @Test func aVolumeIsReadFromItsServicesStatus() {
-  let v = VolumeInfo.parse(fsStatus: "volume main\ndevice /svc/block/device\ncommits 3\nblocks 16384 free 16000 size 4096\n",
+  let v = VolumeInfo.parse(fsStatus: "volume main\ndevice /svc/block/device\ncommits 3\nblocks 16384 free 16000 size 4096\nsnapshots 3\n",
                            boot: true)
-  #expect(v == VolumeInfo(name: "main", bytes: 16384 * 4096, free: 16000 * 4096, boot: true))
+  #expect(v == VolumeInfo(name: "main", bytes: 16384 * 4096, free: 16000 * 4096, boot: true, snapshots: 3))
   #expect(VolumeInfo.parse(fsStatus: "commits 3\n", boot: true) == nil)
 }
 
