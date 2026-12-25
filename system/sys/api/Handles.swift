@@ -26,6 +26,9 @@ import Synchronization
     /// Whether `raw` names an open handle of this program.
     public static func isOpen(raw: UInt64) -> Bool { sys(Call.capInfo, raw).status != Status.badHandle.rawValue }
 
+    /// Whether what `raw` names has ended: an Endpoint nobody serves any more, or a badge of one. False may be out of date as it is read; true stays so.
+    public static func isRevoked(raw: UInt64) -> Bool { sys(Call.capInfo, raw).status == Status.revoked.rawValue }
+
     /// Another handle to the same object, with `rights` (a subset of this one's; it needs GRANT).
     public func duplicate(_ rights: Rights) throws(Status) -> Handle {
         let r = sys(Call.capCopy, raw, rights.bits)

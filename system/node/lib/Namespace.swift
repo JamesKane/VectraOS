@@ -81,10 +81,13 @@ public final class Namespace: @unchecked Sendable {
     var keepsFids = true
     /// Where the node is another service's, mounted in the tree `client`
     /// leads to: a channel to that service itself, which keeps the fids and
-    /// answers what only looks, with no tree to pass it on. Asked for at the
-    /// first file opened to read. What changes something goes to `client`,
-    /// whose service says of a call whether it ran.
+    /// answers for the rest, with no tree to pass it on. Asked for at the
+    /// first file opened to read or made.
     var direct: NodeIPC.NodeClient?
+#if hasFeature(Embedded) || VECTRAOS
+    /// Its handle, `direct`'s to close.
+    var directRaw: UInt64 = 0
+#endif
     /// How many of its channels were lost: a fid opened before is stale.
     var lost: UInt32 = 0
     /// The fids closed and not yet let go: sent with its next fid request.
@@ -150,6 +153,41 @@ public final class Namespace: @unchecked Sendable {
         guard case .transport(let s) = error, s.isLost, reconnectLocked(), idempotent || s.neverRan else { throw error }
         return try body(&client)
       }
+    }
+
+    /// `body`, which makes something: on `direct`, where there is one or can
+    /// be. Of a call on it that fails because the service ended, nobody can say
+    /// whether it ran, so it isn't made again; but one is made only if the
+    /// service is there just before, and else goes to `client`, as `use` has it.
+    func make<R: ~Copyable>(_ body: (inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) -> R)
+      throws(NodeIPC.NodeClient.Failure) -> R
+    {
+#if hasFeature(Embedded) || VECTRAOS
+      mutex.lock()
+      if direct != nil, Handle.isRevoked(raw: directRaw) { _ = dropLocked() }
+      if direct == nil, keepsFids { _ = askLocked() }
+      if direct != nil {
+        defer { mutex.unlock() }
+        do throws(NodeIPC.NodeClient.Failure) {
+          return try body(&direct!)
+        } catch {
+          if case .transport(let s) = error, s.isLost { _ = dropLocked() }
+          throw error
+        }
+      }
+      mutex.unlock()
+#endif
+      return try use(body)
+    }
+
+    /// Asks `client` for the channel `direct` is (under the lock).
+    func askLocked() -> Bool {
+      guard let node = try? Self.clone(&client) else { return false }
+#if hasFeature(Embedded) || VECTRAOS
+      directRaw = node.raw
+#endif
+      direct = NodeIPC.NodeClient(channel: node)
+      return true
     }
 
     /// A new channel to the service's current instance, through the
@@ -232,9 +270,7 @@ public final class Namespace: @unchecked Sendable {
           }
           return (fid, lost, s, bytes)
         } catch .remote(.unsupported) {
-          if direct == nil, let node = try? Self.clone(&client) {
-            direct = NodeIPC.NodeClient(channel: node)
-          } else {
+          if direct != nil || !askLocked() {
             direct = nil
             keepsFids = false
           }
@@ -810,6 +846,29 @@ public final class Namespace: @unchecked Sendable {
   /// Creates a node at `path` and opens it: at a union's mount point, in
   /// its member marked for creating; deeper, where the parent is.
   public func create(_ path: String, kind: NodeIPC.NodeKind) throws(NamespaceError) -> NodeIPC.NodeClient {
+    try make(path) { (c: inout NodeIPC.NodeClient, name: String, at: String) throws(NodeIPC.NodeClient.Failure) in
+      try c.create(name, kind: kind, in: at)
+    }
+  }
+
+  /// The same, with the new node's stat, asked for with it.
+  public func create(_ path: String, kind: NodeIPC.NodeKind, stat fields: UInt32) throws(NamespaceError) -> Created {
+    try make(path) { (c: inout NodeIPC.NodeClient, name: String, at: String) throws(NodeIPC.NodeClient.Failure) in
+      try c.create(name, kind: kind, in: at, stat: fields)
+    }
+  }
+
+  /// A node just made.
+  public struct Created: ~Copyable {
+    public var client: NodeIPC.NodeClient
+    public let stat: NodeIPC.Stat
+
+    public consuming func takeClient() -> NodeIPC.NodeClient { client }
+  }
+
+  func make<R: ~Copyable>(_ path: String, _ body: (inout NodeIPC.NodeClient, String, String) throws(NodeIPC.NodeClient.Failure) -> R)
+    throws(NamespaceError) -> R
+  {
     let names = try Self.clean(path)
     guard let name = names.last else { throw .badPath }
     let parent = Array(names.dropLast())
@@ -823,8 +882,8 @@ public final class Namespace: @unchecked Sendable {
     var failure = NamespaceError.notFound
     for member in candidates {
       do throws(NodeIPC.NodeClient.Failure) {
-        return try member.use { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in
-          try c.create(name, kind: kind, in: at)
+        return try member.make { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in
+          try body(&c, name, at)
         }
       } catch {
         failure = NamespaceError(error)

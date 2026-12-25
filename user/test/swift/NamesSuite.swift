@@ -94,8 +94,13 @@ enum NamesSuite {
         command(ns, "/svc/fs/ctl", "sync")
         status(ns, "sync done", "the file on the disk")
         command(ns, "/svc/launcher/ctl", "kill fs")
-        // Of the fs that ended, the file fails; of the next, it waits for the member.
         let deadline = Clock.monotonic() + 60_000_000_000
+        while !has(ns.readText("/svc/launcher/status") ?? "", "fs running restarts 1"), Clock.monotonic() < deadline {
+            sleep(until: Clock.monotonic() + 20_000_000)
+        }
+        // The first thing asked of the next fs changes something: the namespace's own channel to the last one has ended, and it knows so before it asks.
+        check((try? ns.create("/volume/next", kind: .file)) != nil, "a file made by the next fs, at the first try")
+        // Of the fs that ended, the file fails; of the next, it waits for the member.
         while !same(ns.readText("/volume/kept"), "kept") || same(unlocks(ns)?.answered, before), Clock.monotonic() < deadline {
             sleep(until: Clock.monotonic() + 20_000_000)
         }
