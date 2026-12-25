@@ -287,9 +287,11 @@ public final class FolderWindow: App {
       },
       // Be's (M6l part l4b): files copied, cut and pasted; Select… by a
       // name pattern; add-ons.
-      ActionHandler(Action("tracker.copy", .copy)) { [self] _ in clip(cut: false) },
-      ActionHandler(Action("tracker.cut", .cut)) { [self] _ in clip(cut: true) },
-      ActionHandler(Action("tracker.paste", .paste)) { [self] _ in paste() },
+      // (Under the fields' names for them, so a name or a pattern being
+      // typed takes them first, as it does Undo.)
+      ActionHandler(Action("edit.copy", .copy)) { [self] _ in clip(cut: false) },
+      ActionHandler(Action("edit.cut", .cut)) { [self] _ in clip(cut: true) },
+      ActionHandler(Action("edit.paste", .paste)) { [self] _ in paste() },
       ActionHandler(Action("tracker.select", label: "Select…", key: .command("a", shift: true)))
       { [self] _ in
         selecting = selecting ?? ""
@@ -387,6 +389,9 @@ public final class FolderWindow: App {
   static func untrashed(_ failed: Int) -> String? {
     failed == 0 ? nil : "Can't move \(failed == 1 ? "1 item" : "\(failed) items") to the Trash"
   }
+
+  /// A name or a pattern is being typed: Cut, Copy and Paste are its.
+  var typing: Bool { renaming != nil || selecting != nil }
 
   /// The Trash's own window.
   var isTrash: Bool { path == Volume.trash }
@@ -618,7 +623,7 @@ public final class FolderWindow: App {
        walk("", now: now)
      },
      .submenu("New", holds: ["tracker.newFolder", "tracker.newQuery", "tracker.newFrom"]) { [self] in newMenu(now: now) },
-     MenuItem("tracker.paste", dimmed: clipboard.paths.isEmpty, ruleBefore: true)] + viewItems(ruled: true) + [
+     MenuItem("edit.paste", dimmed: clipboard.paths.isEmpty, ruleBefore: true)] + viewItems(ruled: true) + [
      MenuItem("tracker.cleanUp", dimmed: state.view == .list, ruleBefore: true), MenuItem("tracker.select"),
      MenuItem("tracker.selectAll"),
      .submenu("Add-ons", ruleBefore: true, holds: ["tracker.addOn"]) { [self] in addOnMenu() }]
@@ -627,8 +632,8 @@ public final class FolderWindow: App {
   /// An entry's context menu: Open, Rename, Cut, Copy, Move to Trash,
   /// Add-ons (after Route).
   func entryMenu() -> [MenuItem] {
-    [MenuItem("tracker.open"), MenuItem("tracker.rename"), MenuItem("tracker.cut", ruleBefore: true),
-     MenuItem("tracker.copy"), MenuItem(isTrash ? "tracker.putBack" : "tracker.trash", ruleBefore: true),
+    [MenuItem("tracker.open"), MenuItem("tracker.rename"), MenuItem("edit.cut", ruleBefore: true),
+     MenuItem("edit.copy"), MenuItem(isTrash ? "tracker.putBack" : "tracker.trash", ruleBefore: true),
      .submenu("Add-ons", ruleBefore: true, holds: ["tracker.addOn"]) { [self] in addOnMenu() }]
   }
 
@@ -675,9 +680,9 @@ public final class FolderWindow: App {
                   MenuItem("window.close", ruleBefore: true),
                 ]),
                MenuSpec("Edit", entries: MenuItem.undo(history.undoLabel, redo: history.redoLabel) + [
-                                          MenuItem("tracker.cut", dimmed: selected == 0, ruleBefore: true),
-                                          MenuItem("tracker.copy", dimmed: selected == 0),
-                                          MenuItem("tracker.paste", dimmed: clipboard.paths.isEmpty),
+                                          MenuItem("edit.cut", dimmed: selected == 0 && !typing, ruleBefore: true),
+                                          MenuItem("edit.copy", dimmed: selected == 0 && !typing),
+                                          MenuItem("edit.paste", dimmed: clipboard.paths.isEmpty && !typing),
                                           MenuItem("tracker.trash", dimmed: selected == 0 || isTrash),
                                           MenuItem("tracker.select", ruleBefore: true), MenuItem("tracker.selectAll"),
                                           MenuItem.submenu("Add-ons", ruleBefore: true, holds: ["tracker.addOn"]) { [self] in

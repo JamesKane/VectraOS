@@ -45,7 +45,7 @@ A menu's items that need a selection are dimmed without one.
 Undo (Alt-Z) and Redo (Alt-Shift-Z) take back and do again what `tracker` did to files, up to 200 operations: a rename, a move, a move to the Trash, files put back, a copy, a new folder, query or file from a template, and Clean up.
 The Edit menu, and the desktop's own menu, name the operation ("Undo move (3 items)").
 There is one history for all of `tracker`'s windows, so a window says so when what was undone was in another folder; it ends when `tracker` does.
-While a name or a query is being typed, Undo and Redo are its text's.
+While a name, a pattern or a query is being typed, Undo, Redo, Cut, Copy and Paste are its text's.
 Undo deletes nothing: what an operation made goes to the Trash, with anything put in it since, and Redo brings the same file back.
 A file is moved back only if it is still where the operation left it.
 Where its old name is taken it gets the next free one ("notes 2.md"), but a rename is left as it is; the window's status says so, and how many files couldn't be done.

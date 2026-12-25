@@ -727,6 +727,43 @@ func storyboardFonts() throws -> Fonts {
   #expect(try v.entries("home/docs").contains { $0.name == "draft.md" })
 }
 
+/// While a name or Select's pattern is typed, Alt-X, C and V are its text's; the files are left alone.
+@MainActor @Test func aNamesFieldHasTheClipboardsKeys() async throws {
+  let rig = try Rig()
+  defer { rig.stop() }
+  let v = try rig.volume()
+  for f in ["a", "b"] { _ = try v.makeFolder(in: "", named: f) }
+  for f in ["a/one", "b/other"] { try rig.file(f) }
+  let (w, r) = try window(v, "a", host: Host())
+  (w.history, w.clipboard) = (FileHistory(), FileClipboard())
+  let board = Mutex("")
+  r.ui.clipboard = Clipboard(read: { board.withLock { $0 } }, write: { t in board.withLock { $0 = t } })
+  settle(r, w)
+  func alt(_ c: Character) -> FrameInput {
+    FrameInput(keys: [KeyPress(.character(c.unicodeScalars.first!.value), alt: true)])
+  }
+  // Files another window cut wait to be pasted.
+  (w.clipboard.paths, w.clipboard.cut) = (["b/other"], true)
+  w.folder.selectAll()
+  await type(r, alt("e"))
+  r.frame(FrameInput())
+  for (key, name) in [("c", "one"), ("x", "")] as [(Character, String)] {
+    board.withLock { $0 = "" }
+    await type(r, alt("a"))
+    await type(r, alt(key))
+    #expect(board.withLock { $0 } == "one" && w.renameText == name)
+  }
+  await type(r, alt("v"))
+  #expect(w.renameText == "one" && w.renaming != nil)
+  #expect(w.clipboard.paths == ["b/other"] && w.clipboard.cut)
+  #expect(try v.entries("a").map(\.name) == ["one"] && v.entries("b").map(\.name) == ["other"])
+  // The name kept as it was, the keys are the files' again.
+  await type(r, FrameInput(keys: [KeyPress(.enter)]))
+  #expect(w.renaming == nil)
+  await type(r, alt("v"))
+  #expect(Set(try v.entries("a").map(\.name)) == ["one", "other"])
+}
+
 /// Alt-Z and Alt-Shift-Z take back and do again what Tracker did to files, in any window; a name's field keeps its own.
 @MainActor @Test func undoTakesBackWhatWasDoneToFiles() async throws {
   let rig = try Rig()
