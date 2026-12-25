@@ -33,10 +33,10 @@ enum Signals {
     static func waiters(_ s: UInt64) -> UInt64 { get(s, wWaiters) }
 
     /// ORs `raised` in and wakes every waiter whose mask now has a bit set, giving it those bits.
-    static func raise(_ s: UInt64, _ raised: UInt64) {
+    static func raise(_ s: UInt64, _ raised: UInt64, handOver hands: Hands = .no) {
         lock(s)
         put(s, wBits, get(s, wBits) | raised)
-        let told = WaitSets.post(s, bits: raised), mine = get(s, wRaise) + 1
+        let told = WaitSets.post(s, bits: raised, handOver: hands), mine = get(s, wRaise) + 1
         if get(s, wLeft) == 0 { put(s, wAt, ThreadList.first(list(s))) }                              // no walk is going on: from the oldest
         put(s, wRaise, mine); put(s, wLeft, get(s, wWaiters))
         var first = true
@@ -60,7 +60,7 @@ enum Signals {
             let done = get(s, wLeft) == 0
             unlock(s)
             if first { WaitSets.told(told); first = false }
-            while woken != 0 { let n = Thread.callNext(woken); Thread.setCallNext(woken, 0); _ = Scheduler.wake(woken); woken = n }
+            while woken != 0 { let n = Thread.callNext(woken); Thread.setCallNext(woken, 0); _ = Scheduler.wake(woken, handOver: hands); woken = n }
             if done { return }
             lock(s)
             if get(s, wRaise) != mine { unlock(s); return }                                       // a later raise has the walk

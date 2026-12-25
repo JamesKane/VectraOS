@@ -128,9 +128,47 @@ extension Core {
             let s = SchedContext.create(kind: .timeshare, priority: 5, quantum: 2, budget: 0, period: 0)!
             let third = Thread.create(domain: w.dom, sched: s, entry: 0x10000, sp: 0x20000, arg: 4, core: 0)!
             Thread.setState(third, .blocked)
-            #expect(Scheduler.wake(third, handOver: true) && Thread.state(third) == .ready && Scheduler.handovers(0) == 2)
+            #expect(Scheduler.wake(third, handOver: .turn) && Thread.state(third) == .ready && Scheduler.handovers(0) == 2)
             Scheduler.leave(0, requeue: false, ticks: 0)
             #expect(Scheduler.pickNext(0) == w.client)
+        }
+
+        /// A new thread of the world's domain that waits.
+        static func waiting(_ w: World) -> UInt64 {
+            let s = SchedContext.create(kind: .timeshare, priority: 5, quantum: 2, budget: 0, period: 0)!
+            let t = Thread.create(domain: w.dom, sched: s, entry: 0x10000, sp: 0x20000, arg: 4, core: 0)!
+            Thread.setState(t, .blocked)
+            return t
+        }
+
+        /// Who waits for an answer comes before who was told in passing: that one goes to the back. Not the other way round.
+        @Test func anAnswerTakesTheFrontFromANotice() throws {
+            let w = Self.world(inSet: false)
+            let told = Self.waiting(w), other = Self.waiting(w), called = Self.waiting(w), late = Self.waiting(w)
+            #expect(Scheduler.wake(told, handOver: .notice) && Scheduler.handovers(0) == 1)
+            #expect(Scheduler.wake(other, handOver: .notice) && Scheduler.handovers(0) == 1)
+            #expect(Scheduler.wake(called, handOver: .turn) && Scheduler.handovers(0) == 2)
+            #expect(Scheduler.wake(late, handOver: .notice) && Scheduler.handovers(0) == 2)
+            var order: [UInt64] = []
+            Scheduler.leave(0, requeue: false, ticks: 0)
+            while let t = Scheduler.pickNext(0) { order.append(t); Scheduler.leave(0, requeue: false, ticks: 0) }
+            #expect(order == [called, w.busy, other, told, late])
+        }
+
+        /// A Signal raised by a program: who waits on it is in front for when the raiser waits; one raised by the machine hands nothing over.
+        @Test(arguments: [false, true]) func aRaiseByAProgramIsANotice(program: Bool) throws {
+            let w = Self.world(inSet: false)
+            #expect(Self.call(w, .signalCreate) == .resume)
+            let s = Crucible.readWord(w.f + 8)
+            #expect(Self.call(w, .signalWait, s, 1, 0) == .resume && Scheduler.current(0) == w.busy)
+            let clock = Crucible.clock
+            #expect(clock < Deadlines.sliceEnd(0))
+            if program { #expect(Self.call(w, .signalRaise, s, 1) == .resume) }
+            else {
+                guard case .entry(let e) = CapTable.find(Domain.capTable(w.dom), Handle(raw: s), kind: .signal, need: Rights(bits: 0)) else { Issue.record("no signal"); return }
+                Signals.raise(Arena.data(Kernel.arena(.signal), e.index), 1)
+            }
+            #expect(Scheduler.current(0) == w.busy && Thread.state(w.client) == .ready && Scheduler.handovers(0) == (program ? 1 : 0))
         }
 
         @Test func anIdleCoreTakesTheServerAsBefore() throws {

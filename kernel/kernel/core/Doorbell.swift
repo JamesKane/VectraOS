@@ -16,10 +16,10 @@ enum Doorbells {
     static func goneBits(_ d: UInt64) -> UInt64 { Crucible.readWord(d + wGone * 8) }
 
     /// Raises `bits` on the Signal the record names, if it is still alive. `false`: it is gone.
-    private static func raise(_ d: UInt64, _ bits: UInt64) -> Bool {
+    private static func raise(_ d: UInt64, _ bits: UInt64, handOver hands: Hands = .no) -> Bool {
         let base = Kernel.arena(.signal), index = Crucible.readWord(d + wSignal * 8)
         guard case .pinned = Arena.pin(base, index, generation: Crucible.readWord(d + wGeneration * 8)) else { return false }
-        Signals.raise(Arena.data(base, index), bits)
+        Signals.raise(Arena.data(base, index), bits, handOver: hands)
         Arena.unpin(base, index)
         return true
     }
@@ -49,7 +49,7 @@ enum Doorbells {
         guard s == .ok, let e else { return SyscallResult(status: s) }
         defer { Arena.unpin(arena(.doorbell), e.index) }
         let d = Arena.data(arena(.doorbell), e.index)
-        return SyscallResult(status: raise(d, ringBits(d)) ? .ok : .revoked)
+        return SyscallResult(status: raise(d, ringBits(d), handOver: .notice) ? .ok : .revoked)
     }
 
     /// Part 2 of the doorbell's destroy: its gone bits are raised (its last holder has gone), and the record is freed.
