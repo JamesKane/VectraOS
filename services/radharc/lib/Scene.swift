@@ -186,8 +186,10 @@ public final class SceneWindow {
   /// Hidden (M6l: Be's minimized, Deskbar's Hide): not drawn, not hit,
   /// not focused, until shown or raised.
   public internal(set) var hidden = false
-  /// Zoomed (M6l: the tab's zoom box): where it was before.
-  var zoomedFrom: Rect?
+  /// Zoomed (M6l: the tab's zoom box) or tiled (Parts.swift): where it was
+  /// before, and the part it fills.
+  public internal(set) var zoomedFrom: Rect?
+  public internal(set) var part = ScreenPart.whole
   public var zoomed: Bool { zoomedFrom != nil }
   /// The service whose connection opened it, as the launcher named it
   /// (M6k k6a: Radharc serves each client its own tree): not the app's
@@ -808,53 +810,6 @@ public final class Scene {
     return [.closeRequested(window: id)]
   }
 
-  /// Zooms window `id` (its zoom box): to the screen less its decorations,
-  /// or back to where it was; raised and focused, with a configure. nil
-  /// if there's no such window.
-  public func zoom(_ id: UInt32) -> [SceneEffect]? {
-    guard let w = window(id) else { return nil }
-    guard !w.undecorated, !w.isView, w.zoomable || w.zoomed else { return [] }
-    // Its workspace is shown, and a hidden window shows again, as `top` does.
-    var pre: [SceneEffect] = w.away ? (switchTo(w.workspace) ?? []) : []
-    if w.hidden {
-      w.hidden = false
-      add(damage: w.painted)
-      pre += rearrange(w)
-    }
-    // Tiled, its zoom box makes it first in the order (the master).
-    if w.tiled {
-      spaces[w.workspace - 1].order.removeAll { $0 == id }
-      spaces[w.workspace - 1].order.insert(id, at: 0)
-      raise(id)
-      return pre + rearrange(w) + focus(id)
-    }
-    add(damage: w.painted)
-    if let back = w.zoomedFrom {
-      w.content = back
-      w.zoomedFrom = nil
-    } else {
-      w.zoomedFrom = w.content
-      w.content = zoomArea(for: w)
-    }
-    w.asked = (w.content.width, w.content.height)
-    raise(id)
-    add(damage: w.painted)
-    return pre + [configure(w)] + focus(id)
-  }
-
-  /// Where window `w`'s content goes zoomed: the screen less what a panel
-  /// takes from it (Be's zoom leaves the Deskbar its corner), inside the
-  /// window's own frame, and no smaller than it said it may be. Each panel
-  /// on the screen leaves the larger of what lies left, right, above and
-  /// below it.
-  public func zoomArea(for w: SceneWindow) -> Rect {
-    let area = freeArea(of: output(holding: w.frame).area, excluding: w)
-    let b = w.border, t = w.tabHeight
-    let (minW, minH) = (max(1, UIScale.device(w.limits.minWidth, w.scale)), max(1, UIScale.device(w.limits.minHeight, w.scale)))
-    return Rect(x: area.x + b, y: area.y + t + b, width: UIScale.fit(max(minW, area.width - 2 * b), w.scale),
-                height: UIScale.fit(max(minH, area.height - t - 2 * b), w.scale))
-  }
-
   // MARK: Views
 
   /// A new view, `w` by `h` until embedded; its first configure. It isn't
@@ -1068,6 +1023,8 @@ public final class Scene {
       return []
     }
     add(damage: w.painted)
+    // (Moved, it no longer fills a part of the screen.)
+    if (x, y) != (w.content.x, w.content.y) { w.zoomedFrom = nil }
     w.content.x = x
     w.content.y = y
     add(damage: w.painted)
@@ -1102,6 +1059,7 @@ public final class Scene {
       return []
     }
     add(damage: w.painted)
+    if (nx, ny) != (w.content.x, w.content.y) { w.zoomedFrom = nil }
     w.content.x = nx
     w.content.y = ny
     add(damage: w.painted)
@@ -1159,7 +1117,11 @@ public final class Scene {
     guard !w.undecorated, !w.isView else { return [] }
     let size = (max(w.content.width, UIScale.device(w.limits.minWidth, w.scale)), max(w.content.height, UIScale.device(w.limits.minHeight, w.scale)))
     guard size != (w.content.width, w.content.height) else { return [] }
-    return resize(id, width: size.0, height: size.1)
+    // One that fills a part of the screen still does, as large as it says.
+    let (from, part) = (w.zoomedFrom, w.part)
+    let effects = resize(id, width: size.0, height: size.1)
+    (w.zoomedFrom, w.part) = (from, part)
+    return effects
   }
 
   /// Gives window `id` a new size at once, and its client a configure for
@@ -1177,6 +1139,7 @@ public final class Scene {
     // Whole logical sizes, as a drag gives (`fit`).
     let screen = win.desktop || win.fullscreen
     let (fw, fh) = (screen ? w : UIScale.fit(w, win.scale), screen ? h : UIScale.fit(h, win.scale))
+    if (fw, fh) != (win.content.width, win.content.height) { win.zoomedFrom = nil }
     win.asked = (fw, fh)
     win.content.width = fw
     win.content.height = fh
@@ -1323,10 +1286,11 @@ public final class Scene {
     switch p.part {
     case .tab:
       add(damage: w.painted)
+      let sized = pullOut(w)
       w.content.x = snapX(p.origin.x + dx, w)
       w.content.y = snapY(p.origin.y + dy, w)
       add(damage: w.painted)
-      return []
+      return sized
     case .resize(let e):
       guard w.resizable else { return [] }
       let r = resized(p.origin, e, dx, dy, w)
@@ -1334,6 +1298,7 @@ public final class Scene {
       let sized = (r.width, r.height) != w.asked
       w.asked = (r.width, r.height)
       w.askedAt = (r.x, r.y)
+      w.zoomedFrom = nil
       guard sized else { return [] }
       let asking = configure(w)
       if case .configure(_, _, _, let seq, _) = asking {

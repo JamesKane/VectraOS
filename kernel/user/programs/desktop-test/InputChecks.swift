@@ -64,6 +64,11 @@ func inputChecks(_ ns: Namespace, _ windows: inout RadharcIPC.WindowsClient) {
   // Focus by click: the window beneath is clicked where nothing above it may take the click: not About VectraOS on top of it, nor a
   // panel (Deskbar and the slips' panel stay above every window, and grow as they will).
   if let under = entry(&windows, "Inspector"), let over = entry(&windows, "About VectraOS") {
+    // Where each opened depends on which program was up first, and About may cover all of Inspector that the panels leave: it is moved
+    // down and right of Inspector's top left corner, past the frame `mayTake` allows it.
+    let to = (x: under.area.x + 60, y: under.area.y + 120)
+    appsCheck((try? windows.move(id: over.id, x: to.x, y: to.y)) != nil
+      && until { entry(&windows, "About VectraOS").map { $0.area.x == to.x && $0.area.y == to.y } ?? false }, "About VectraOS: moved off Inspector's corner")
     try? windows.top(id: under.id)
     try? windows.top(id: over.id)
     appsCheck(until { entry(&windows, "About VectraOS")?.focused == true }, "About VectraOS: focused once raised")

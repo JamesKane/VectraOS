@@ -18,7 +18,7 @@ Each chord it registers is taken by Radharc before the focused window hears it, 
 So an rc(1) script does whatever a chord does: `echo workspace 2 >/svc/windows/ctl`.
 
 The map is Settings' `Chords` area, one string attribute a chord: `Chords:<chord>` is its action.
-A chord's name is its modifiers and its key, joined by `-`: `super`, `shift`, `ctrl` and `alt`, then a letter, a digit, `return`, `tab`, `space`, `esc`, or `f1` to `f12`.
+A chord's name is its modifiers and its key, joined by `-`: `super`, `shift`, `ctrl` and `alt`, then a letter, a digit, `return`, `tab`, `space`, `esc`, `left`, `right`, `up`, `down`, or `f1` to `f12`.
 A chord needs a modifier other than shift.
 `super-space` is Radharc's, to go to a question on the trusted prompt (radharc(4)), and never reaches `chords`.
 With no `Chords` attributes, the map is:
@@ -28,6 +28,7 @@ With no `Chords` attributes, the map is:
 | `super-shift-1` to `super-shift-4` | `send 1` to `send 4`, the focused window |
 | `super-w` | `menu`, the focused window's menu (radharc(4)) |
 | `super-m`, `super-z`, `super-b` | `hide`, `zoom`, `back`, the focused window |
+| `super-left`, `super-right` | `tile left`, `tile right`, the focused window to that half of the screen, or back |
 | `super-shift-t` | `mode toggle`, `tile` or `space` |
 | `super-j`, `super-k` | `act focus next`, `act focus prev` |
 | `super-return` | `act swap` |

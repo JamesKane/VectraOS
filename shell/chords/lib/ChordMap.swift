@@ -5,7 +5,8 @@
 // attribute a chord, `Chords:super-1` = `workspace 1`; with none there,
 // the defaults below. A chord's name is its modifiers and its key joined
 // by `-`: `super`, `shift`, `ctrl`, `alt`, then a letter, a digit,
-// `return`, `tab`, `space`, `esc` or `f1` to `f12`.
+// `return`, `tab`, `space`, `esc`, `left`, `right`, `up`, `down` or `f1`
+// to `f12`.
 
 /// A key by HID usage and the modifiers held with it (Radharc's
 /// InputEvent bits: shift 1, control 2, alt 4, super 8).
@@ -55,6 +56,10 @@ public struct ChordKey: Equatable, Sendable {
     case 0x29: s += "Esc"
     case 0x2B: s += "Tab"
     case 0x2C: s += "Space"
+    case 0x4F: s += "Right"
+    case 0x50: s += "Left"
+    case 0x51: s += "Down"
+    case 0x52: s += "Up"
     default: s += "F" + String(code - 0x3A + 1)
     }
     return s
@@ -69,7 +74,8 @@ public struct ChordKey: Equatable, Sendable {
       if b[0] == 0x30 { return 0x27 }
       return nil
     }
-    for (name, code) in [("return", 0x28), ("esc", 0x29), ("tab", 0x2B), ("space", 0x2C)] as [(String, UInt16)]
+    for (name, code) in [("return", 0x28), ("esc", 0x29), ("tab", 0x2B), ("space", 0x2C),
+                         ("right", 0x4F), ("left", 0x50), ("down", 0x51), ("up", 0x52)] as [(String, UInt16)]
     where sameName(k, name) {
       return code
     }
@@ -90,6 +96,7 @@ public enum ChordMap {
     ("super-shift-1", "send 1"), ("super-shift-2", "send 2"), ("super-shift-3", "send 3"), ("super-shift-4", "send 4"),
     ("super-shift-t", "mode toggle"),
     ("super-w", "menu"), ("super-m", "hide"), ("super-z", "zoom"), ("super-b", "back"),
+    ("super-left", "tile left"), ("super-right", "tile right"),
     ("super-j", "act focus next"), ("super-k", "act focus prev"), ("super-return", "act swap"),
     ("super-h", "act shrink"), ("super-l", "act grow"), ("super-esc", "lock"),
   ]
