@@ -449,6 +449,7 @@ user/test/swift/NamesTest.swift	all	-	athanor-uefi-boot-names	-
 kernel/user/programs/ringtest/	all	-	athanor-uefi-boot-ring	man
 kernel/user/programs/callbench/	all	-	-	man
 kernel/user/programs/smpstress/	all	-	athanor-uefi-boot	man
+kernel/user/programs/screenlog/	all	-	athanor-uefi-boot	-
 drivers/net/rge/lib/	all	-	athanor-uefi-boot,athanor-uefi-boot-novirtio	man
 drivers/test/edu/	all	-	athanor-uefi-boot-driver	-
 drivers/test/canary/	all	-	athanor-uefi-boot-block,athanor-uefi-boot-scratch	man

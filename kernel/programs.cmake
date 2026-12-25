@@ -156,9 +156,6 @@ foreach(_p sd-test usb-test ramdisk ramdisktest time timetest)
 endforeach()
 athanor_variant(driver ${ATHANOR_KERNEL_IMAGE} "${_driver_entries}" ${_driver_files})
 
-# The log on a board's screen (console(4)), for the images that have no desktop: it keeps the screen until the machine restarts.
-set(ATHANOR_SCREEN_LOG etc/manifests/console.manifest=${_repo}/services/console/console.manifest)
-
 # The usb variant, for a board: devmgr and its drivers, and usbtest, which lists what is on the USB controllers, shows what a keyboard and
 # a mouse send for a while and reboots (user/test/swift/UsbTest.swift). It has no fs, so nothing is written.
 croi_user_program(${_programs}/usbtest PIE SYS IPC SWIFT ${_suites}/UsbTest.swift)
