@@ -181,10 +181,27 @@ func waitKey(_ loop: inout Loop, seconds: Int64) -> Bool {
 
     // 4. Plumber ports: `folder` opens a folder window, `find` opens a query window.
     _ = try? volume.makeFolder(in: "", named: "home")
+    _ = try? volume.makeFile(in: "home", named: "undo-me", contents: Array("kept".utf8))
     check((try? loop.route(RouteMessage(src: "tracker-test", wdir: "/data", type: "folder", data: "/data/home"))) != nil,
           "plumb /data/home to folder")
     check(within(10) { holds(ns.readText("/svc/windows/list") ?? "", " home\n") },
           "Tracker opens home's folder window")
+    // Trashed by its key, and taken back by Alt-Z: the same file, where it was.
+    let home = (ns.readText("/svc/windows/list") ?? "").split(separator: "\n").first { $0.hasSuffix(" home") }
+      .flatMap { $0.split(separator: " ").first.flatMap { Int($0) } } ?? -1
+    check(within(10) { numbers(ns, "focused").first == home }, "home's window has the keys")
+    let node = (try? volume.stat("home/undo-me"))?.node ?? 0
+    // (Typing a name's start selects it, once the listing is in.)
+    sleep(until: Clock.monotonic() + 600_000_000)
+    print("qemu: sendkey u")
+    sleep(until: Clock.monotonic() + 300_000_000)
+    print("qemu: sendkey delete")
+    check(within(10) { (try? volume.stat("Trash/undo-me"))?.node == node }, "Delete moves the selected file to the Trash")
+    print("qemu: sendkey alt-z")
+    check(within(10) { (try? volume.stat("home/undo-me"))?.node == node }, "Alt-Z puts it back")
+    check((try? volume.stat("Trash/undo-me")) == nil, "and it isn't in the Trash")
+    print("qemu: sendkey alt-shift-z")
+    check(within(10) { (try? volume.stat("Trash/undo-me"))?.node == node }, "Alt-Shift-Z moves it there again")
     check((try? loop.route(RouteMessage(src: "tracker-test", wdir: "/data", type: "tracker/find", data: "find"))) != nil,
           "plumb tracker/find to find")
     check(within(10) { holds(ns.readText("/svc/windows/list") ?? "", " Find\n") },

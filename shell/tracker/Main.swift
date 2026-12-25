@@ -387,7 +387,7 @@ final class NativeHost: TrackerHost {
     }
     if (try? v.stat("Notes")) == nil { _ = try? v.makeQuery(in: "", named: "Notes", text: #"name == "*.md""#) }
     if (try? v.stat("Trash")) == nil { _ = try? v.makeFolder(in: "", named: "Trash") }
-    if (try? v.stat("home/arrival.md")) != nil { _ = try? v.trash(["home/arrival.md"]) }
+    if (try? v.stat("home/arrival.md")) != nil { _ = v.trash(["home/arrival.md"]) }
     try? v.removeAttribute("home", FolderState.frameAttribute)
     for (name, y) in [("home", Float(100)), ("Notes", 200), ("Trash", 300)] { try? v.place(name, x: 1150, y: y) }
   }

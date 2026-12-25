@@ -575,11 +575,12 @@ func storyboardFonts() throws -> Fonts {
   try rig.file("a/two.md", Array("2".utf8))
   try rig.file("a/three.txt")
   try rig.file("b/one.md")
-  FileClipboard.shared.paths = []
+  let clipboard = FileClipboard()
   let host = Host()
   host.addOnList = [AddOn(service: "term", label: "Open Terminal here")]
   let (wa, ra) = try window(v, "a", host: host)
   let (wb, rb) = try window(v, "b", host: host)
+  (wa.clipboard, wb.clipboard) = (clipboard, clipboard)
   settle(ra, wa)
   settle(rb, wb)
   // Select… *.md, by its field.
@@ -600,7 +601,7 @@ func storyboardFonts() throws -> Fonts {
   await type(ra, FrameInput(keys: [KeyPress(.character(0x78), alt: true)]))
   await type(rb, FrameInput(keys: [KeyPress(.character(0x76), alt: true)]))
   #expect(try v.entries("b").contains { $0.name == "three.txt" } && !(try v.entries("a").contains { $0.name == "three.txt" }))
-  #expect(FileClipboard.shared.paths.isEmpty)
+  #expect(clipboard.paths.isEmpty)
   // Add-ons: the selection's paths, or the folder's.
   wb.runAddOn("term")
   wb.folder.clearSelection()
@@ -726,6 +727,163 @@ func storyboardFonts() throws -> Fonts {
   #expect(try v.entries("home/docs").contains { $0.name == "draft.md" })
 }
 
+/// While a name or Select's pattern is typed, Alt-X, C and V are its text's; the files are left alone.
+@MainActor @Test func aNamesFieldHasTheClipboardsKeys() async throws {
+  let rig = try Rig()
+  defer { rig.stop() }
+  let v = try rig.volume()
+  for f in ["a", "b"] { _ = try v.makeFolder(in: "", named: f) }
+  for f in ["a/one", "b/other"] { try rig.file(f) }
+  let (w, r) = try window(v, "a", host: Host())
+  (w.history, w.clipboard) = (FileHistory(), FileClipboard())
+  let board = Mutex("")
+  r.ui.clipboard = Clipboard(read: { board.withLock { $0 } }, write: { t in board.withLock { $0 = t } })
+  settle(r, w)
+  func alt(_ c: Character) -> FrameInput {
+    FrameInput(keys: [KeyPress(.character(c.unicodeScalars.first!.value), alt: true)])
+  }
+  // Files another window cut wait to be pasted.
+  (w.clipboard.paths, w.clipboard.cut) = (["b/other"], true)
+  w.folder.selectAll()
+  await type(r, alt("e"))
+  r.frame(FrameInput())
+  for (key, name) in [("c", "one"), ("x", "")] as [(Character, String)] {
+    board.withLock { $0 = "" }
+    await type(r, alt("a"))
+    await type(r, alt(key))
+    #expect(board.withLock { $0 } == "one" && w.renameText == name)
+  }
+  await type(r, alt("v"))
+  #expect(w.renameText == "one" && w.renaming != nil)
+  #expect(w.clipboard.paths == ["b/other"] && w.clipboard.cut)
+  #expect(try v.entries("a").map(\.name) == ["one"] && v.entries("b").map(\.name) == ["other"])
+  // The name kept as it was, the keys are the files' again.
+  await type(r, FrameInput(keys: [KeyPress(.enter)]))
+  #expect(w.renaming == nil)
+  await type(r, alt("v"))
+  #expect(Set(try v.entries("a").map(\.name)) == ["one", "other"])
+}
+
+/// Alt-Z and Alt-Shift-Z take back and do again what Tracker did to files, in any window; a name's field keeps its own.
+@MainActor @Test func undoTakesBackWhatWasDoneToFiles() async throws {
+  let rig = try Rig()
+  defer { rig.stop() }
+  let v = try rig.volume()
+  for f in ["a", "b"] { _ = try v.makeFolder(in: "", named: f) }
+  for f in ["a/one", "a/two"] { try rig.file(f) }
+  let host = Host(), history = FileHistory()
+  let (wa, ra) = try window(v, "a", host: host)
+  wa.clipboard = FileClipboard()
+  let (wb, rb) = try window(v, "b", host: host)
+  (wa.history, wb.history) = (history, history)
+  wb.clipboard = wa.clipboard
+  settle(ra, wa)
+  settle(rb, wb)
+  let z = KeyPress(.character(0x7A), alt: true), again = KeyPress(.character(0x7A), shift: true, alt: true)
+  func names(_ folder: String) throws -> [String] { try v.entries(folder).map(\.name).sorted() }
+  func pick(_ names: [String]) throws {
+    wa.folder.clearSelection()
+    for n in names { wa.folder.select(try #require(wa.folder.entry(named: n)).node, .toggle) }
+  }
+  #expect(history.undoLabel == nil)
+  await type(ra, FrameInput(keys: [z]))  // nothing to take back
+
+  // Trashed, back and selected.
+  try pick(["one", "two"])
+  await type(ra, FrameInput(keys: [KeyPress(.delete)]))
+  #expect(try names("a") == [] && wa.folder.entries.isEmpty && history.undoLabel == "move to Trash (2 items)")
+  await type(ra, FrameInput(keys: [z]))
+  #expect(try names("a") == ["one", "two"] && wa.folder.selected().count == 2 && history.undoLabel == nil)
+  await type(ra, FrameInput(keys: [again]))
+  #expect(try names("a") == [])
+  await type(ra, FrameInput(keys: [z]))
+
+  // A cut pasted in b, taken back from b's window; and b says where.
+  try pick(["one"])
+  wa.clip(cut: true)
+  wb.paste()
+  #expect(try names("b") == ["one"])
+  await type(rb, FrameInput(keys: [z]))
+  #expect(try names("a") == ["one", "two"] && names("b") == [] && wb.folder.entries.isEmpty)
+  wa.folder.update(try v.stat("a/one"))
+
+  // A rename: Alt-Z in its field is the field's, and after it the file's.
+  try pick(["two"])
+  await type(ra, FrameInput(keys: [KeyPress(.character(0x65), alt: true)]))
+  #expect(wa.renaming != nil)
+  do {
+    ra.frame(FrameInput())
+    await type(ra, FrameInput(text: "x"))
+    let typed = wa.renameText
+    await type(ra, FrameInput(keys: [z]))
+    #expect(typed != "two" && wa.renameText == "two" && wa.renaming != nil)
+  }
+  #expect(try names("a") == ["one", "two"])
+  wa.renameText = "zwei"
+  wa.finishRename(keep: true)
+  #expect(history.undoLabel == "rename")
+  await type(rb, FrameInput(keys: [z]))
+  #expect(try names("a") == ["one", "two"] && wb.message == "Undid the rename in a")
+  wa.folder.update(try v.stat("a/two"))
+
+  // A copy goes to the Trash, not away; a new folder is one step with its first name.
+  try pick(["two"])
+  wa.clip(cut: false)
+  wb.paste()
+  wb.takeBack(again: false)
+  #expect(try names("b") == [] && names("Trash") == ["two"])
+  wb.newFolder()
+  wb.renameText = "papers"
+  wb.finishRename(keep: true)
+  #expect(try names("b") == ["papers"] && history.undoLabel == "new folder")
+  wb.takeBack(again: false)
+  #expect(try names("b") == [])
+  wb.takeBack(again: true)
+  #expect(try names("b") == ["papers"])
+
+  // Clean up's places.
+  try v.place("a/one", x: 300, y: 40)
+  wa.folder.update(try v.stat("a/one"))
+  wa.cleanUp()
+  #expect(try v.stat("a/one").place == nil && history.undoLabel == "clean up")
+  wa.takeBack(again: false)
+  #expect(try v.stat("a/one").place?.x == 300 && wa.folder.entry(named: "one")?.place != nil)
+
+  // The menu names it.
+  let edit = try #require(ra.ui.access.first { $0.role == .menu && $0.label == "Edit" })
+  wa.startRename()
+  wa.finishRename(keep: false)
+  click(ra, (edit.x + 6, edit.y + edit.height / 2))
+  ra.frame(FrameInput())
+  let items = ra.ui.access.filter { $0.role == .menuItem }
+  #expect(items.contains { $0.label == "Undo new folder" && $0.action >= 0 })
+  #expect(items.contains { $0.label == "Redo clean up" && $0.action >= 0 })
+}
+
+@MainActor @Test func theTrashsWindowPutsBack() async throws {
+  let rig = try Rig()
+  defer { rig.stop() }
+  let v = try rig.volume()
+  _ = try v.makeFolder(in: "", named: "a")
+  for f in ["a/one", "loose"] { try rig.file(f) }
+  _ = v.trash(["a/one", "loose"])
+  try v.removeAttribute("Trash/loose", Tracker.Volume.originAttribute)
+  let (w, r) = try window(v, "Trash", host: Host())
+  w.history = FileHistory()
+  settle(r, w)
+  #expect(w.actions.contains { $0.action.name == "tracker.putBack" })
+  // Move to Trash does nothing here, and takes nothing out of view.
+  w.folder.selectAll()
+  w.trashSelected()
+  #expect(w.folder.entries.count == 2 && w.history.undoLabel == nil)
+  w.putBack()
+  #expect(try v.entries("a").map(\.name) == ["one"] && w.folder.entries.map(\.name) == ["loose"])
+  #expect(w.message?.hasPrefix("Can't put back 1 item") == true && w.history.undoLabel == "put back")
+  w.takeBack(again: false)
+  #expect(try v.attribute("Trash/one", Tracker.Volume.originAttribute) == .string("a/one"))
+  #expect(w.folder.entries.count == 2)
+}
+
 /// The bar's items that need a selection are dimmed without one, Rename with two too, and the view shown is checked.
 @MainActor @Test func theMenuBarShowsWhatCanBeDone() async throws {
   let rig = try Rig()
@@ -735,6 +893,7 @@ func storyboardFonts() throws -> Fonts {
   for n in ["a.txt", "b.txt"] { try rig.file("home/" + n) }
   let host = Host()
   let (w, r) = try window(v, "home", host: host)
+  (w.history, w.clipboard) = (FileHistory(), FileClipboard())
   settle(r, w)
   func open(_ menu: String) throws {
     let t = try #require(r.ui.access.first { $0.role == .menu && $0.label == menu })
@@ -747,7 +906,7 @@ func storyboardFonts() throws -> Fonts {
   #expect(dimmed() == ["New", "Open", "Rename"])  // (New is a submenu: no action.)
   close()
   try open("Edit")
-  #expect(Array(dimmed().prefix(4)) == ["Cut", "Copy", "Paste", "Move to Trash"])
+  #expect(Array(dimmed().prefix(6)) == ["Undo", "Redo", "Cut", "Copy", "Paste", "Move to Trash"])
   close()
   w.folder.selectAll()
   r.frame(FrameInput())

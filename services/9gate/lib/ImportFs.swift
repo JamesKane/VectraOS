@@ -97,6 +97,9 @@ extension ImportSession: FsIPC.FileHandler, FsIPC.DirectoryHandler {
     }
   }
 
+  /// Neither 9P2000 nor 9P2000.vx has a rename that replaces nothing.
+  mutating func move(_ from: String, to: String) throws(FsIPC.FsError) { throw .unsupported }
+
   /// Runs `body` on a thread of its own, this call's reply held until it
   /// is done: the reply `body` says, or its error.
   func held(_ body: @escaping @Sendable (Import) throws(FsIPC.FsError) -> FsCall) throws(FsIPC.FsError) {

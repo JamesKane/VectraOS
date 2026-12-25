@@ -64,6 +64,28 @@ public struct UndoStack<Value: Sendable>: Sendable {
     return entries[position - 1].after
   }
 
+  /// What Undo did came out otherwise than `before` said: `value` is what
+  /// Redo gives now, or nothing (nil: that change is forgotten).
+  public mutating func undone(as value: Value?) {
+    guard canRedo else { return }
+    if let value { entries[position].after = value } else { entries.remove(at: position) }
+  }
+
+  /// The last change done, or done again, is `value` now for Undo to give,
+  /// or nothing (nil: that change is forgotten).
+  public mutating func done(as value: Value?) {
+    guard canUndo else { return }
+    if let value {
+      entries[position - 1].before = value
+    } else {
+      position -= 1
+      entries.remove(at: position)
+    }
+  }
+
+  /// The change Undo would take back, as it would give it.
+  public var last: Value? { canUndo ? entries[position - 1].before : nil }
+
   /// Forgets everything.
   public mutating func clear() {
     entries.removeAll()

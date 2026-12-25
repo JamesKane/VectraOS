@@ -1,9 +1,9 @@
 page tracker 4
 summary the spatial file manager, desktop, live queries and file chooser over /data
-names tracker tracker-test Tracker TrackerApp Folder FolderWindow QueryWindow ChooserView Volume
+names tracker tracker-test Tracker TrackerApp Folder FolderWindow QueryWindow ChooserView Volume FileHistory FileOperation
 src shell/tracker/Main.swift shell/tracker/tracker.manifest
 src shell/tracker/lib/Values.swift shell/tracker/lib/Types.swift shell/tracker/lib/Folder.swift
-src shell/tracker/lib/Volume.swift shell/tracker/lib/Query.swift
+src shell/tracker/lib/Volume.swift shell/tracker/lib/History.swift shell/tracker/lib/Query.swift
 src shell/tracker/app/FolderWindow.swift shell/tracker/app/QueryWindow.swift
 src shell/tracker/app/Feed.swift shell/tracker/app/ChooserView.swift
 src shell/tracker/tests/native/Main.swift
@@ -30,7 +30,7 @@ Each folder's state lives on the folder itself in Taisce's typed attributes, nev
   The list view's columns, `"title:attr:width,..."` (`Name:name:200,Type:os:type:140,Modified:mtime:140,Size:size:96` by default), or any custom Taisce attribute added to the folder.
 : `Tracker:Sort`
   The sort attribute and direction (`"name"` or `"-mtime"`), folders always before files and `.` before `_` before digits before letters (case-insensitive, with natural digit runs).
-: `Tracker:Pose`
+: `Tracker:Place`
   On an entry inside a spatial folder (`"x y"`): where its icon sits on the canvas.
 
 Every open folder and query is fed by a thread of its own (`Feed`), which lists the folder through `FsIPC.DirectoryClient`'s batched listings (and `wholeListing` when warm) and watches it with `NodeIPC.NodeClient.watch`, waking the UI loop only when entries or their watched attributes change.
@@ -42,6 +42,20 @@ A folder window's status is its entry count or selection and its path.
 In a folder's window Alt-O or Enter opens the selection, Alt-Up the parent, Alt-N makes a folder and Alt-Shift-N a query, Alt-E renames, Delete moves the selection to the Trash, Alt-Shift-A selects by a name pattern, and Alt-1, Alt-2 and Alt-3 show a list, icons and mini icons, the one shown checked in the View menu; Alt-R runs a query in its window.
 A menu's items that need a selection are dimmed without one.
 
+Undo (Alt-Z) and Redo (Alt-Shift-Z) take back and do again what `tracker` did to files, up to 200 operations: a rename, a move, a move to the Trash, files put back, a copy, a new folder, query or file from a template, and Clean up.
+The Edit menu, and the desktop's own menu, name the operation ("Undo move (3 items)").
+There is one history for all of `tracker`'s windows, so a window says so when what was undone was in another folder; it ends when `tracker` does.
+While a name, a pattern or a query is being typed, Undo, Redo, Cut, Copy and Paste are its text's.
+Undo deletes nothing: what an operation made goes to the Trash, with anything put in it since, and Redo brings the same file back.
+A file is moved back only if it is still where the operation left it.
+Where its old name is taken it gets the next free one ("notes 2.md"), but a rename is left as it is; the window's status says so, and how many files couldn't be done.
+A file's folder that is gone isn't made again, and its file stays where it is.
+Naming a new folder for the first time is part of making it.
+The place of an icon that is dragged isn't an operation, and Undo of Clean up leaves an icon placed since where it is.
+
+In the Trash's window, Put back, in the File menu and a file's own menu, moves the selection back where each was before.
+`tracker` never replaces a file by a move or a rename, even if another program takes the name at the same moment.
+
 Opening a file routes its path in `/data` and its media type to plumber(4) and notes it in `Recent.documents` (settings(2)); opening a folder opens its window and notes it in `Recent.folders`.
 When `tracker` starts it adds rules to `/mnt/plumb/rules` for the `folder` and `find` ports if none are there, and listens on both: a message to `folder` opens that folder's window, and a message of type `tracker/find` to `find` makes a new query in `/data/Queries` and opens its `QueryWindow`.
 
@@ -51,14 +65,14 @@ When a client window calls `Loop.choose` (sdk(2)), Radharc opens a view and queu
 When the user clicks Open or Save on the trusted prompt, Radharc calls `Chooser.confirm`, `tracker` asks `fs` for a confined capability handle on the chosen or newly created file (`FsIPC.File.capability`, read-only for open and writable for save, an existing file as it is, unable to reach `..`), notes the file in `Recent.documents`, and returns the handle to Radharc, which delivers it to the calling window.
 
 `tracker-test` is the boot test `boot-tracker`'s program.
-It waits for `tracker` and its desktop window, opens an open chooser filtered to `text/markdown`, selects `notes.md` and clicks Open on the trusted prompt, checking that the returned handle reads `notes.md`, refuses writes, and cannot walk `..`; runs a save chooser for `saved.txt` and writes through the returned handle; cancels a third chooser with Escape; plumbs `/data/home` to `folder` and `tracker/find` to `find`; and on real timing creates 100,000 entries and measures a warm listing and sort against the `tracker.list_100k` budget (100 ms).
+It waits for `tracker` and its desktop window, opens an open chooser filtered to `text/markdown`, selects `notes.md` and clicks Open on the trusted prompt, checking that the returned handle reads `notes.md`, refuses writes, and cannot walk `..`; runs a save chooser for `saved.txt` and writes through the returned handle; cancels a third chooser with Escape; plumbs `/data/home` to `folder`, moves a file there to the Trash and back and there again by keys, plumbs `tracker/find` to `find`; and on real timing creates 100,000 entries and measures a warm listing and sort against the `tracker.list_100k` budget (100 ms).
 
 # FILES
 
 : `/data`
   The Taisce volume shown on the desktop and in folder windows.
 : `/data/Trash`
-  Where Trashed items are moved, with `Tracker:OriginalPath` recording where Restore puts them back.
+  Where Trashed items are moved, with `Tracker:Origin` on each recording where Put back moves it.
 : `/data/Queries`
   Where Find saves new live query files.
 : `/svc/windows/chooser`
@@ -73,3 +87,7 @@ fs(4), taisce(4), query(6), codecs(2), settings(2), kit(2), sdk(2), radharc(4), 
 # BUGS
 
 Dragging an icon moves it within its spatial canvas, not yet between two folder windows.
+
+The desktop has no status line, so nothing is said there of what Undo couldn't do.
+
+There is no Empty Trash: what is in it keeps its space until it is removed some other way.
