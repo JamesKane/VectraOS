@@ -1382,6 +1382,20 @@ Orange Pi 6 Plus, one boot of each, three passes, medians:
 Orange Pi 6 Plus, one boot of each, medians: a create 418 to 284 us and a whole small save 0.69 to 0.48 ms with idle cores; a 256 MiB save where every
 core is busy 7.05 to 6.44 s. The small save there stays at 22.5 ms: what is left is waiting for a slice at each call, not work.
 
+**2026-12-25, a call that hands over its slice: a trial, not merged.** Branch `handover` (the owner approved the trial): where no core is idle, the
+thread that a call, its answer or a badge's notice wakes runs next on the waker's core, for the rest of the slice there. The limits were set before it
+was measured. Orange Pi 6 Plus, one boot of each kernel with the same programs, medians of three passes:
+
+| | main | calls and answers | and notices | limit |
+|---|---|---|---|---|
+| busy, an open | 3.3 ms | 0.032 ms | 0.024 ms | under 0.2 ms: met |
+| busy, a small save | 23.0 ms | 8.8 ms | 7.0 ms | under 5 ms: **missed** |
+| busy, the longest wait of a computing thread | 7.2 ms | 7.2 ms | 7.4 ms | main's and 3 ms: met |
+| idle, a call and its answer | 6.04 us | 6.16 us | 6.12 us | within 5 %: met |
+
+By its limits it is dropped as it stands. With idle cores, a missing file's open or a stat took 90 to 120 us in four passes of the trial kernels'
+twelve (30 on main, in every pass): not explained. The small GPU frames weren't measured.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);

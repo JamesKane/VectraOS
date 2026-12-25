@@ -1,7 +1,7 @@
 page sys-handle 2
 summary Sys handles: owning, duplicating, granting, attenuating and closing
 names sys-handle Handle Handle.raw Handle.init Handle.release Handle.duplicate
-names Handle.grant Handle.replace Handle.isOpen Handle.isRevoked Status Rights Sys.close
+names Handle.grant Handle.replace Handle.isOpen Status Rights Sys.close
 src system/sys/api/Handles.swift system/sys/abi/Values.swift system/sys/backend/native/Calls.swift
 keys handle capability close duplicate grant attenuate replace rights status release
 lang swift
@@ -20,7 +20,6 @@ struct Handle: ~Copyable {
              -> UInt64
   consuming func replace(_ keep: Rights) throws(Status) -> Handle
   static func isOpen(raw: UInt64) -> Bool
-  static func isRevoked(raw: UInt64) -> Bool
 }
 
 func close(raw: UInt64)
@@ -34,8 +33,6 @@ It is not copyable, so it has one owner, and it is closed (`cap_close`) when tha
 `release` gives up ownership without closing and returns the raw value, to send it in a message or keep it for the program's life.
 `close(raw:)` closes a raw handle nothing owns.
 `isOpen(raw:)` tells whether a raw value names a handle the domain has open.
-`isRevoked(raw:)` tells whether the object an open handle names has ended, such as an Endpoint that nobody serves any more (`cap_info`).
-True stays true; false may be out of date by the time the caller reads it, so a call made next can still fail with `revoked`.
 
 `duplicate` makes another handle to the same object with `rights`, which must be a subset of this handle's; the handle needs GRANT (`cap_copy`).
 `grant(to:_:)` puts such a copy in another domain's table, through a Domain handle with MANAGE, and returns its value there, which the caller does not own: the parent's way of handing a program its handles before it starts (sys-startup(2)).

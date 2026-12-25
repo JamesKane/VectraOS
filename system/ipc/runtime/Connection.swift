@@ -344,6 +344,14 @@ public struct IPCClientConnection: ~Copyable {
   /// The events that have come and not been read.
   public var unread: Int { state.attached ? IPCEventRing.count(at: state.ring) : 0 }
 
+  /// Whether the service has ended, or the session has: the kernel has said so on `signal`. False before the first call,
+  /// and may be out of date as it is read; true stays so.
+  public var ended: Bool {
+    guard state.attached else { return state.gone }
+    if !state.gone, (try? Signal.wait(state.signal, mask: IPCSession.ended, deadline: 1)) != nil { state.gone = true }
+    return state.gone
+  }
+
   /// The Signal that has `IPCSession.readable` raised when an event comes and `IPCSession.ended` when the service goes; `attach` first.
   public var signal: Handle { _read { yield state.signal } }
 
