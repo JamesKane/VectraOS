@@ -46,6 +46,8 @@ struct BoardGPU {
     /// The firmware halted, then the machine asked to reboot; or neither, for good.
     func end() {
         if host.isEmpty || mayReboot() {
+            // Long enough to be read on the screen, which goes with the reboot.
+            if !host.isEmpty { sleep(until: Clock.monotonic() + 5_000_000_000) }
             var ctl = try? ns.open("/svc/machine/ctl")
             if (try? ctl?.writeText("reboot")) == nil { Process.fail("the reboot was refused") }
             return
@@ -60,7 +62,7 @@ struct BoardGPU {
         let said = Self.lines(ns.readText(tree + "/halted")).first ?? "no answer from its driver"
         say((asked ? "halt: " : "halt refused: ") + said)
         let may = Farewell.mayReboot(halted: Self.starts(said, "halted: ")) { powerOff() }
-        if may { say("the GPU is stopped: rebooting") }
+        if may { say("the GPU is stopped: rebooting in 5 s, the power can stay on") }
         return may
     }
 
