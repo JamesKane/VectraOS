@@ -86,6 +86,18 @@ public struct UndoStack<Value: Sendable>: Sendable {
   /// The change Undo would take back, as it would give it.
   public var last: Value? { canUndo ? entries[position - 1].before : nil }
 
+  /// Goes through every change, as Undo or Redo would give it: its label
+  /// and value now, or nil to forget it (what it changed is gone).
+  public mutating func revise(_ body: (Value) -> (label: String, value: Value)?) {
+    var kept: [Entry] = [], done = 0
+    for (n, e) in entries.enumerated() {
+      guard let r = body(n < position ? e.before : e.after) else { continue }
+      kept.append(Entry(label: r.label, before: r.value, after: r.value, group: e.group))
+      if n < position { done += 1 }
+    }
+    (entries, position) = (kept, done)
+  }
+
   /// Forgets everything.
   public mutating func clear() {
     entries.removeAll()
