@@ -33,9 +33,9 @@ The project's own limits (CLAUDE.md, D88):
    the report, and an explicit `# budget-ok: <reason>` comment on the
    command. That comment is what the hook below lets through.
 
-The brimstone merge gate (`vx test --changed amd64 arm64`, about 15
-minutes over two arches) and a board run (11 minutes at most) are within
-budget.
+The merge gate (`vx test --changed` on both arches; `--plan` says what it
+will run) and a board run (about 2 minutes, 16 at most once it has the
+board) are within budget.
 
 ## Waiting
 
