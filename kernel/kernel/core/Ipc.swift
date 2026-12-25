@@ -270,13 +270,13 @@ enum Ipc {
                 let v = takeNotice(ep), r = Thread.registers(server)
                 Crucible.setResult(r, 0, 0); Crucible.setResult(r, 1, 0); Crucible.setResult(r, 2, badgeGoneTag); Crucible.setResult(r, 3, kernelOrigin); Crucible.setResult(r, 4, v)
             } else {
-                told = WaitSets.post(ep, bits: 1)
+                told = WaitSets.post(ep, bits: 1, handOver: true)                                  // so that it is there for the closer's next call
             }
         }
         unlock(ep)
         WaitSets.told(told)
         if spare != 0 { FrameTable.free(spare) }
-        if server != 0 { _ = Scheduler.wake(server) }
+        if server != 0 { _ = Scheduler.wake(server, handOver: true) }
         Arena.unpin(base, index)
         return ok
     }

@@ -92,6 +92,18 @@ extension Core {
             #expect(Deadlines.sliceEnd(0) == Crucible.clock + 2 * Deadlines.sliceNanoseconds)
         }
 
+        /// The notice that a badge's last handle closed wakes the server too: it is in front, and runs when the closer calls next, or waits.
+        @Test(arguments: [false, true]) func aNoticePutsTheServerInFrontForTheNextCall(inSet: Bool) throws {
+            let w = Self.world(inSet: inSet)
+            let table = Domain.capTable(w.dom)
+            guard case .entry(let e) = CapTable.find(table, Handle(raw: w.badge), kind: .badge, need: Ipc.callRight) else { Issue.record("no badge"); return }
+            #expect(Ipc.badgeRef(index: e.index, generation: e.objectGeneration, value: 0xc1, made: true))
+            #expect(Ipc.badgeRef(index: e.index, generation: e.objectGeneration, value: 0xc1, made: false))
+            #expect(Scheduler.current(0) == w.client && Thread.state(w.server) == .ready && Scheduler.handovers(0) == 1)     // the closer goes on
+            #expect(Self.ask(w) == .resume && Scheduler.current(0) == w.server && Thread.state(w.busy) == .ready)
+            #expect(Deadlines.sliceEnd(0) == w.end)
+        }
+
         @Test func aSliceThatIsOverIsNotHandedOn() throws {
             let w = Self.world(inSet: false)
             Crucible.clock = w.end
