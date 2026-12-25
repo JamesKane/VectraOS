@@ -350,7 +350,7 @@ final class Follower: @unchecked Sendable {
     }
     guard let grid else { return }
     print("console: the system log on the screen, \(renderer.width)x\(renderer.height), \(grid.columns)x\(grid.rows) cells of Spleen "
-      + "\(renderer.font.width)x\(renderer.font.height), at \(Clock.monotonic() / 1_000_000) ms")
+      + "\(renderer.font.width)x\(renderer.font.height)")
   }
 
   /// In a window of the compositor that took the screen.

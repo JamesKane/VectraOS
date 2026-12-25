@@ -225,7 +225,7 @@ if(ATHANOR_QEMU)
                    "^athanor-base-test-one$"
                    "^athanor-base-test-two$"
                    "athanor: plumbprobe: 17 of 17 checks passed$" "^note=zclient-held$" "^(zclient)?plumber: dd ended$" "^plumber: date ended$"
-                   "^athanor: logprobe: 4 of 4 checks passed$" "^W> levels: passed at info$" "^W> levels-warn: passed at info$"
+                   "^athanor: logprobe: 5 of 5 checks passed$" "^W> levels: passed at info$" "^W> levels-warn: passed at info$"
                    "^volume-app-ran$"
                    "^/data/bt/btcopy.txt$"
                    "^/data/bt/btmoved.txt$"

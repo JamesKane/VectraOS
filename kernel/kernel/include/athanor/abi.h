@@ -205,7 +205,7 @@ enum : uint64_t {
 // The system log (owner, 2026-12-18): the kernel keeps every byte its console shows in one OVERWRITE ring (the one ring format, VRNG, flags
 // OVERWRITE, format word ATH_LOG_FORMAT) and gives the first program a read-only Memory holding it as that program's third start argument
 // (userboot's `log`). It has no call of its own: the program maps the Memory and reads. A record is one 64-byte slot: u64 sequence (the ring's),
-// u64 time in nanoseconds, u16 core, u16 length of the text (at most 40), u32 kind (0: text), then the text; a record ends at a newline or when
+// u64 time in nanoseconds since the kernel's log began, as the kernel started, u16 core, u16 length of the text (at most 40), u32 kind (0: text), then the text; a record ends at a newline or when
 // full. 512 slots; a reader that falls behind is told how many it missed (the ring's `dropped`). Nothing signals a reader: it polls.
 enum : uint64_t {
     ATH_LOG_FORMAT = 0x4c4f4701ull,
