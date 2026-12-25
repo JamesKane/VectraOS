@@ -62,9 +62,12 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   budgets that m2 measured (`docs/performance.md`, "Kernel and IPC").
 - **The interface guide** (`docs/design/hig.md`, merged 2026-12-24). Its
   Safety group is built (D224 to D226), with themes and their fonts in
-  packages (D222, D223). Next in it: the menus, and what D223 lists as
-  next. Owed: a look at the prompts and Preferences on the board's screen,
-  and a test of a real restart from Deskbar's menu.
+  packages (D222, D223), and so are its menus (2026-12-25): the standard
+  set on Alt (D229), Help, the window menu (D230) and the menu bar's place
+  (D231). Next in it: tiling from the window menu (G17), a manual page's
+  link in Help, and what D223 lists as next. Owed: a look at the prompts,
+  Preferences and the menus on the board's screen, with its keys and
+  pointer, and a test of a real restart from Deskbar's menu.
 - **The component review** (`docs/review.md`) is parked by the owner
   (2026-12-15). What it did and still owes, in order, is V6h's row
   "Component review, parked".
