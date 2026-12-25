@@ -617,6 +617,126 @@ static void *busy(void *arg) {
   return NULL;
 }
 
+// save_wait: how long an ordinary thread is kept off its core while a file
+// is saved. As many threads as there are cores read the clock without end;
+// a step of over 100 us between two readings is time one of them didn't
+// run. First for two seconds with nothing else to do (`quiet`: what an
+// interrupt or another program takes), then while SAVE_MIB MiB are written
+// and synced and SAVE_FILES small files made and synced (`saving`). `worst` is
+// the longest step of any thread, `p99` that of all their steps over 100
+// us, `lost` the share of the threads' time (parts in 10^6).
+#define SAVE_MIB 256
+#define SAVE_FILES 100
+#define SAVE_STEPS 4096
+static struct saver {
+  uint64_t steps[SAVE_STEPS], worst, lost;
+  _Atomic uint32_t count;
+} *savers;
+static _Atomic int save_phase = 0;  // 0: not counted, 1: counted, 2: end
+
+static void nap(long ms) {
+  struct timespec t = {ms / 1000, ms % 1000 * 1000000};
+  nanosleep(&t, NULL);
+}
+
+static void *saver(void *arg) {
+  struct saver *s = arg;
+  uint64_t last = now_ns();
+  int phase;
+  while ((phase = atomic_load_explicit(&save_phase, memory_order_relaxed)) != 2) {
+    uint64_t t = now_ns(), step = t - last;
+    last = t;
+    if (phase == 0 || step < 100000) continue;
+    uint32_t n = atomic_load_explicit(&s->count, memory_order_relaxed);
+    if (n < SAVE_STEPS) s->steps[n] = step;
+    atomic_store_explicit(&s->count, n + 1, memory_order_relaxed);
+    if (step > s->worst) s->worst = step;
+    s->lost += step;
+  }
+  return NULL;
+}
+
+static void save_report(const char *suffix, long threads, uint64_t elapsed) {
+  static uint64_t all[64 * SAVE_STEPS];
+  char name[48];
+  size_t n = 0;
+  uint64_t worst = 0, lost = 0;
+  for (long i = 0; i < threads; i++) {
+    uint32_t c = atomic_load(&savers[i].count);
+    for (uint32_t k = 0; k < c && k < SAVE_STEPS; k++) all[n++] = savers[i].steps[k];
+    if (savers[i].worst > worst) worst = savers[i].worst;
+    lost += savers[i].lost;
+    atomic_store(&savers[i].count, 0);
+    savers[i].worst = savers[i].lost = 0;
+  }
+  snprintf(name, sizeof name, ".%s.worst", suffix);
+  budget("save_wait", name, (double)worst, "ns");
+  snprintf(name, sizeof name, ".%s.p99", suffix);
+  budget("save_wait", name, n > 0 ? (double)percentile(all, n, 0.99) : 0, "ns");
+  snprintf(name, sizeof name, ".%s.lost", suffix);
+  budget("save_wait", name, (double)lost * 1e6 / ((double)elapsed * (double)threads), "ppm");
+}
+
+static void save(long threads) {
+  if (threads > 64) threads = 64;
+  savers = calloc((size_t)threads + 1, sizeof *savers);
+  char *buf = malloc(1 << 20);
+  if (!savers || !buf) return;
+  memset(buf, 0x5a, 1 << 20);
+  pthread_t ids[64];
+  for (long i = 0; i < threads; i++)
+    if (pthread_create(&ids[i], NULL, saver, &savers[i]) != 0) exit(2);
+  nap(1000);
+  uint64_t t0 = now_ns();
+  atomic_store(&save_phase, 1);
+  nap(2000);
+  atomic_store(&save_phase, 0);
+  uint64_t quiet = now_ns() - t0;
+  nap(50);  // each has seen it
+  if (threads > 0) save_report("quiet", threads, quiet);
+
+  char path[1024];
+  int failed = 0;
+  t0 = now_ns();
+  atomic_store(&save_phase, 1);
+  snprintf(path, sizeof path, "%s/save.bin", dir);
+  int fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+  for (int i = 0; fd >= 0 && i < SAVE_MIB; i++) failed |= write(fd, buf, 1 << 20) != 1 << 20;
+  failed |= fd < 0 || fsync(fd) != 0;
+  if (fd >= 0) close(fd);
+  uint64_t big = now_ns() - t0;
+  for (int i = 0; i < SAVE_FILES; i++) {
+    snprintf(path, sizeof path, "%s/save.%d", dir, i);
+    fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+    failed |= fd < 0 || write(fd, buf, 4096) != 4096;
+    if (i == SAVE_FILES - 1) failed |= fd < 0 || fsync(fd) != 0;
+    if (fd >= 0) close(fd);
+  }
+  uint64_t saving = now_ns() - t0;
+  atomic_store(&save_phase, 0);
+  nap(50);
+  if (threads > 0) save_report("saving", threads, saving);
+  budget(threads > 0 ? "save_wait" : "save_alone", ".big_save", (double)big, "ns");
+  budget(threads > 0 ? "save_wait" : "save_alone", ".small_saves", (double)(saving - big), "ns");
+  atomic_store(&save_phase, 2);
+  for (long i = 0; i < threads; i++) pthread_join(ids[i], NULL);
+  snprintf(path, sizeof path, "%s/save.bin", dir);
+  unlink(path);
+  for (int i = 0; i < SAVE_FILES; i++) {
+    snprintf(path, sizeof path, "%s/save.%d", dir, i);
+    unlink(path);
+  }
+  if (failed) printf("peer-bench: a save's write FAILED\n");
+  free(buf);
+  free(savers);
+}
+static void row_save_wait(void) {
+  long threads = sysconf(_SC_NPROCESSORS_ONLN);
+  save(threads < 1 ? 1 : threads);
+}
+// save_alone: the same saves with nothing else running.
+static void row_save_alone(void) { save(0); }
+
 static const struct {
   const char *name;
   void (*run)(void);
@@ -641,6 +761,8 @@ static const struct {
     {"remote_bulk", row_remote_bulk},
     {"disk_read_4k", row_disk_read_4k},
     {"disk_read_1m", row_disk_read_1m},
+    {"save_wait", row_save_wait},
+    {"save_alone", row_save_alone},
 };
 
 int main(int argc, char **argv) {
@@ -683,8 +805,8 @@ int main(int argc, char **argv) {
   pin(cpu_main);
   int ran = 0;
   for (size_t r = 0; r < sizeof rows / sizeof rows[0]; r++) {
-    // The 9P rows and the disk's run only when named: they need a mount and its files, or a disk.
-    int wanted = i == argc && strncmp(rows[r].name, "remote_", 7) != 0 && strncmp(rows[r].name, "disk_", 5) != 0;
+    // The 9P rows, the disk's and the saves run only when named: they need a mount and its files, a disk, or 300 MB of room.
+    int wanted = i == argc && strncmp(rows[r].name, "remote_", 7) != 0 && strncmp(rows[r].name, "disk_", 5) != 0 && strncmp(rows[r].name, "save_", 5) != 0;
     for (int a = i; a < argc; a++) wanted |= strcmp(argv[a], rows[r].name) == 0;
     if (wanted) rows[r].run(), ran++;
   }

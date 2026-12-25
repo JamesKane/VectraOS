@@ -1,0 +1,6 @@
+# A window that draws each frame and a tone, and a line a second of how late they were (user/test/swift/SmoothTest.swift).
+service smoothtest
+program smoothtest
+stack 128
+use windows
+use audio

@@ -4,7 +4,7 @@
 # userboot runs the kernel's own probes before the launcher in an image that has them (athanor/hello): the base image, which athanor-uefi-boot and the
 # tests of the kernel boot, and the reboot and tone images, which are a board's. The others start at the launcher, their probes left out here.
 set(ATHANOR_PROBED_VARIANTS reboot tone)
-set(ATHANOR_PROBES hello floor status nodecat echod echocall echocount nodesrv nodeget hwprobe conformance smpstress fbprobe pageuser gfxprobe dispatchtest
+set(ATHANOR_PROBES hello floor status nodecat echod echocall echocount nodesrv nodeget hwprobe conformance smpstress fbprobe screenlog pageuser gfxprobe dispatchtest
     inputprobe)
 #
 #
@@ -35,6 +35,9 @@ endfunction()
 
 # ALL: a plain build makes the image; empty (run.cmake), it is made when asked for.
 set(ATHANOR_VARIANT_ALL ALL)
+# The log on a board's screen (console(4)), for the images that have no desktop: it keeps the screen until the machine restarts.
+set(ATHANOR_SCREEN_LOG etc/manifests/console.manifest=${PROJECT_SOURCE_DIR}/services/console/console.manifest)
+
 function(athanor_variant name kernel entries)
   athanor_writes_no_nvme(${name} "${entries};${ARGN}")
   athanor_writes_check(check ${name} "${entries}")

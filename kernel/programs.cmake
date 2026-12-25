@@ -156,9 +156,6 @@ foreach(_p sd-test usb-test ramdisk ramdisktest time timetest)
 endforeach()
 athanor_variant(driver ${ATHANOR_KERNEL_IMAGE} "${_driver_entries}" ${_driver_files})
 
-# The log on a board's screen (console(4)), for the images that have no desktop: it keeps the screen until the machine restarts.
-set(ATHANOR_SCREEN_LOG etc/manifests/console.manifest=${_repo}/services/console/console.manifest)
-
 # The usb variant, for a board: devmgr and its drivers, and usbtest, which lists what is on the USB controllers, shows what a keyboard and
 # a mouse send for a while and reboots (user/test/swift/UsbTest.swift). It has no fs, so nothing is written.
 croi_user_program(${_programs}/usbtest PIE SYS IPC SWIFT ${_suites}/UsbTest.swift)
@@ -211,6 +208,19 @@ if(ATHANOR_QEMU)
                    "^peer-bench: the rows are done$" "^athanor: launcher: rebooting$")
   set_tests_properties(athanor-uefi-boot-peershort PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=120;ATHANOR_EXPECT_EXIT=1")
 endif()
+
+# The smooth variant, for a board: the desktop on the boot framebuffer with a volume in memory, a window drawing and a tone playing
+# (user/test/swift/SmoothTest.swift) while files are saved, first with nothing else running and then beside a busy thread on every core
+# (user/test/rc/smooth.rc); then a reboot. Its figures are read on a board.
+croi_user_program(${_programs}/smoothtest PIE SYS IPC SWIFT ${_suites}/SmoothTest.swift)
+set(_smooth_entries ${ATHANOR_BOOTFS_ENTRIES})
+list(FILTER _smooth_entries EXCLUDE REGEX "^etc/manifests/(desktop-test|base-test|log-test|plumb-test|crasher|flaky|levels|levels-warn|wedge|cpu|fs)[.]manifest=")
+list(APPEND _smooth_entries bin/ramdisk=${_programs}/ramdisk etc/manifests/ramdisk.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/ramdisk
+     etc/manifests/fs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/fs-memory bin/peer-bench=${_programs}/peer-bench bin/smoothtest=${_programs}/smoothtest
+     etc/rc/smooth=${_repo}/user/test/rc/smooth.rc etc/manifests/smoothtest.manifest=${_manifests}/smoothtest etc/manifests/smooth.manifest=${_manifests}/smooth)
+athanor_variant(smooth ${ATHANOR_KERNEL_IMAGE} "${_smooth_entries}" ${_programs}/ramdisk ${_programs}/peer-bench ${_programs}/smoothtest
+                ${_repo}/user/test/rc/smooth.rc ${_manifests}/smoothtest ${_manifests}/smooth ${CMAKE_CURRENT_LIST_DIR}/manifests/ramdisk
+                ${CMAKE_CURRENT_LIST_DIR}/manifests/fs-memory)
 
 # The bench variant (callbench(8)): that program alone in userboot's place, which prints what the kernel's calls cost and resets the machine. No
 # test boots it: its figures are read on a board. A tree without CROI_DEBUG has the kernel as it ships.

@@ -33,8 +33,8 @@ foreach(_v volume volumedry)
     DEPENDS ${_volume_records} ${_record}
     COMMENT "Making etc/drivers, with the partition that ${_v} names")
   set(_entries ${ATHANOR_PLAIN_ENTRIES})
-  list(FILTER _entries INCLUDE REGEX "^athanor/(kernel[.]elf|userboot|launcher)=|^etc/manifests/(bootfs|devmgr|kbdfs|mouse)[.]manifest=|^bin/(bootfs|devmgr|kbdfs|mouse|fs|cpu|rc|disk|ls|cat|mkdir|rm|mv|cp|touch|sleep|dd|cksum|date|ps|kill|log|poweroff|reboot|restart|start|nvme|virtio-blk|virtio-input|virtio-console|xhci|ehci|scmi|sky1-reset|sky1-audss)=")
-  list(APPEND _entries etc/drivers=${_index} etc/launcher/no-records=${CMAKE_BINARY_DIR}/athanor-volume-no-records etc/manifests/fs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/fs-volume
+  list(FILTER _entries INCLUDE REGEX "^athanor/(kernel[.]elf|userboot|launcher)=|^etc/manifests/(bootfs|devmgr|kbdfs|mouse)[.]manifest=|^bin/(bootfs|console|devmgr|kbdfs|mouse|fs|cpu|rc|disk|ls|cat|mkdir|rm|mv|cp|touch|sleep|dd|cksum|date|ps|kill|log|poweroff|reboot|restart|start|nvme|virtio-blk|virtio-input|virtio-console|xhci|ehci|scmi|sky1-reset|sky1-audss)=")
+  list(APPEND _entries ${ATHANOR_SCREEN_LOG} etc/drivers=${_index} etc/launcher/no-records=${CMAKE_BINARY_DIR}/athanor-volume-no-records etc/manifests/fs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/fs-volume
        etc/manifests/cpu.manifest=${CMAKE_BINARY_DIR}/athanor-volume-cpu.manifest
        bin/volume-run=${_programs}/volume-run etc/manifests/volume-run.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/volume-run)
   set(ATHANOR_${_upper}_CMDLINE ${CMAKE_BINARY_DIR}/athanor-${_v}-cmdline)
