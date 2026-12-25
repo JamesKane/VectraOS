@@ -1333,6 +1333,12 @@ port alone. `vx ci` passes at 58bc2f0f (host 531 s, amd64 338 s, arm64 395 s), a
 Interrupts on fast cores only (branch `core-irq`, a9a22f9c) made no clear difference to the GPU in 20 runs each
 way: not merged; the disk and the network are to be measured first.
 
+**2026-12-24, night: interrupts kept off the slow cores, measured on the disk and the network, and not taken.** peer-bench runs on Athanor (`athanor-peerbench-esp`): its file rows
+on a volume in memory, two rows that read an NVMe disk, five passes a boot, unpinned. Two boots of each kernel on the Orange Pi 6 Plus, alternating; medians, main then the change (a9a22f9c):
+a 4 KiB disk read p50 117.2 and 117.5 against 117.1 and 119.2 us; 1 MiB reads 3.08 and 3.05 against 2.97 and 3.02 GB/s; a ping from the LAN p50 349 and 334 against 328 and 326 us, too close
+to the difference between two boots of one kernel. With the GPU's (above) that is no gain anywhere, so branch `core-irq` stays unmerged. What the rows do show: `small_read` (open, read and
+close a 64-byte file) is 87 us, against Croi's best of 50 to 57 and 2 to 5 on FreeBSD and Linux; `tree_walk` is 1.9 us an entry and `read_4k` 0.29 us.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
