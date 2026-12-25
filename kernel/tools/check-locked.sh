@@ -3,7 +3,7 @@
 # wrong passphrase is refused; the right one, written to fs's ctl over the cpu link, serves /data, and what waited goes on: launch-test's whole run, in which fs is killed, so the volume is locked again, and unlocked again.
 # Then the volume holds what was written, for vx fsck with the passphrase. Correctness only.
 # The desktop's services (PLAIN-ESP-DIR) on another such volume: Radharc asks for the passphrase on a screen that is black but for the question, a wrong one
-# typed at the keyboard is refused, and a cpu session unlocks it: the question goes, and the desktop goes on.
+# typed at the keyboard is refused, and a cpu session unlocks it: the question goes, and the desktop goes on. The console's log is on the screen before it, and none of it on the question's.
 #   check-locked.sh ESP-DIR EDK2-DIR CORES PLAIN-ESP-DIR
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -29,8 +29,8 @@ echo "open sesame" | "$vx" disk "$ATHANOR_DISK" 64M 'taisce:*' --encrypt >"$work
 ATHANOR_TYPE="^radharc: the volume is locked: its passphrase is asked for on the screen\$=>@$work/screen.ppm w r o n g ret" \
 ATHANOR_LINK_AFTER="^radharc: that passphrase doesn't open the volume\$" \
 ATHANOR_LINK_CMD='cat /svc/fs/status; echo unlock open sesame >/svc/fs/ctl; echo ours >/data/ours; cat /data/ours' ATHANOR_LINK_EXPECT="volume locked" ATHANOR_LINK_ALSO=ours \
-  "$here/check-boot-uefi.sh" "$plain" "$2" "$3" "^athanor: launcher: console isn't started yet: it waits for windows, which waits for fs's volume, which is locked\$" \
-  '^athanor: launcher: windows answers$' '^athanor: launcher: console answers$' '^cpu: session ended$' || exit 1
+  "$here/check-boot-uefi.sh" "$plain" "$2" "$3" '^console: the system log on the screen, ' \
+  '^athanor: launcher: windows answers$' '^console: the system log in a window, ' '^cpu: session ended$' || exit 1
 # The screen while it asked: black, and the question's panel.
 od -An -v -tx1 -j"$(head -3 "$work/screen.ppm" | wc -c | tr -d " ")" "$work/screen.ppm" | tr -d ' \n' | fold -w6 | sort | uniq -c | sort -rn >"$work/colours"
 black="$(sed -n 's/^ *\([0-9]*\) 000000$/\1/p' "$work/colours")"; face="$(sed -n 's/^ *\([0-9]*\) c8ccd0$/\1/p' "$work/colours")"

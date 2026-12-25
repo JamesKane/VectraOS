@@ -168,7 +168,7 @@ services/power/	all	PowerTests	athanor-uefi-boot,athanor-uefi-boot-power	man
 shell/drive/	all	DriveTests	athanor-uefi-boot,athanor-uefi-boot-workspaces	man
 services/kbdfs/	all	KbdfsTests,RadharcTests	athanor-uefi-boot,athanor-uefi-boot-programs,athanor-uefi-boot-encrypt	man
 services/mouse/	all	MouseTests	athanor-uefi-boot,athanor-uefi-boot-programs	man
-services/radharc/	all	RadharcTests,MasterStackTests,ChordMapTests,NoticesTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-everyday,athanor-uefi-boot-workspaces,athanor-uefi-boot-lock,athanor-uefi-boot-locked,athanor-uefi-boot-encrypt,athanor-uefi-boot-settings	man
+services/radharc/	all	RadharcTests,MasterStackTests,ChordMapTests,NoticesTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-everyday,athanor-uefi-boot-workspaces,athanor-uefi-boot-lock,athanor-uefi-boot-locked,athanor-uefi-boot-encrypt,athanor-uefi-boot-settings,athanor-uefi-boot-console	man
 sdk/	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-deskbar,athanor-uefi-boot-menu	man
 sdk/hot/	all	-	athanor-uefi-boot-launch	man
 sdk/examples/minimal/hot/	all	-	athanor-uefi-boot-launch	man
@@ -182,7 +182,7 @@ lib/quiesce/	all	QuiesceTests	athanor-uefi-boot	man
 lib/quiesce/tests/	-	QuiesceTests	-	-
 sdk/tests/install/	all	-	athanor-uefi-boot-cpu	-
 tools/install/	all	InstallTests	athanor-uefi-boot-cpu	man
-services/console/	all	ConsoleTests	athanor-uefi-boot,athanor-uefi-boot-apps	man
+services/console/	all	ConsoleTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-console,athanor-uefi-boot-bootlog	man
 services/plumber/	all	PlumberTests	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-guide,athanor-uefi-boot-tracker	man
 services/ndb/	all	NdbTests	athanor-uefi-boot,athanor-uefi-boot-names	man
 services/net/	all	NetTests,IPTests,NdbTests	athanor-uefi-boot,athanor-uefi-boot-net,athanor-uefi-boot-cpu	man
@@ -339,10 +339,10 @@ kernel/tools/run.sh	all	-	-	-
 kernel/tools/devloop.sh	all	-	athanor-uefi-boot-cpu	-
 kernel/tools/check-cpu.sh	all	-	athanor-uefi-boot-cpu	-
 kernel/tools/check-addresses.sh	all	-	athanor-addresses	-
-kernel/desktop-tests.cmake	all	-	athanor-uefi-boot-workspaces,athanor-uefi-boot-terminal,athanor-uefi-boot-vt,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-tracker,athanor-uefi-boot-kit,athanor-uefi-boot-display	-
-kernel/desktop.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-workspaces,athanor-uefi-boot-terminal,athanor-uefi-boot-vt,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-tracker,athanor-uefi-boot-kit,athanor-uefi-boot-display	-
+kernel/desktop-tests.cmake	all	-	athanor-uefi-boot-workspaces,athanor-uefi-boot-terminal,athanor-uefi-boot-vt,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-tracker,athanor-uefi-boot-kit,athanor-uefi-boot-display,athanor-uefi-boot-console,athanor-uefi-boot-bootlog	-
+kernel/desktop.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-workspaces,athanor-uefi-boot-terminal,athanor-uefi-boot-vt,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-tracker,athanor-uefi-boot-kit,athanor-uefi-boot-display,athanor-uefi-boot-console,athanor-uefi-boot-bootlog	-
 kernel/tools/check-net.sh	all	-	athanor-uefi-boot-net	-
-kernel/manifests-test/	all	-	athanor-uefi-boot-driver,athanor-uefi-boot-floor,athanor-uefi-boot-stdio,athanor-uefi-boot-net,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot,athanor-uefi-boot-apps,athanor-uefi-boot-install,athanor-uefi-boot-block,athanor-uefi-boot-scratch,athanor-uefi-boot-workspaces,athanor-uefi-boot-terminal,athanor-uefi-boot-vt,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-tracker,athanor-uefi-boot-kit,athanor-uefi-boot-display,athanor-uefi-boot-audio-virtio,athanor-uefi-boot-audio-hda	-
+kernel/manifests-test/	all	-	athanor-uefi-boot-driver,athanor-uefi-boot-floor,athanor-uefi-boot-stdio,athanor-uefi-boot-net,athanor-uefi-boot-novirtio,athanor-uefi-boot-reboot,athanor-uefi-boot-apps,athanor-uefi-boot-install,athanor-uefi-boot-block,athanor-uefi-boot-scratch,athanor-uefi-boot-workspaces,athanor-uefi-boot-terminal,athanor-uefi-boot-vt,athanor-uefi-boot-settings,athanor-uefi-boot-notices,athanor-uefi-boot-lock,athanor-uefi-boot-guide,athanor-uefi-boot-deskbar,athanor-uefi-boot-tracker,athanor-uefi-boot-kit,athanor-uefi-boot-display,athanor-uefi-boot-audio-virtio,athanor-uefi-boot-audio-hda,athanor-uefi-boot-console,athanor-uefi-boot-bootlog	-
 kernel/scripts/	all	-	athanor-uefi-boot,athanor-uefi-boot-apps,athanor-uefi-boot-install	-
 kernel/tools/check-warm.sh	all	-	athanor-uefi-boot-warm,athanor-uefi-boot-moved,athanor-uefi-boot-warm-link	-
 kernel/tools/check-slots.sh	all	-	athanor-uefi-boot-install-slots	-

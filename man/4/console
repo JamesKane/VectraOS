@@ -1,16 +1,21 @@
 page console 4
-summary the system log, in a window
+summary the system log, on the screen or in a window
 src services/console/Main.swift services/console/console.manifest services/console/lib/Console.swift services/console/lib/Font.swift
-keys screen window log text terminal display
+keys screen framebuffer window log boot text terminal display
 
 # DESCRIPTION
 
-The console shows the system log in a window of Radharc's, titled System log: it takes no keys.
+The console shows the system log on the screen: it takes no keys.
+It starts before the other services and draws on the boot framebuffer that devmgr(8) serves, so the screen shows the boot from the first lines still kept.
+When Radharc starts it takes the screen through `handoff`, before it draws anything, a locked volume's question included, and the console draws in a window of Radharc's, titled System log, from then on, the text shown so far with it.
+If that window goes, as when Radharc ends, the console draws on the framebuffer again until the next Radharc takes it.
+An image with no Radharc has the log on the screen for as long as it runs, and one with neither a framebuffer nor Radharc has a console that draws nowhere and serves its tree.
+
 It maps the kernel's log, a ring of 512 records of 64 bytes (a sequence, a time, a core, a length and up to 40 bytes of what the kernel's console was written), read only, and reads it from the oldest record kept, ten times a second.
-A manifest mounts its tree at `/mnt/console` and Radharc's at `/svc/windows`; it exits, saying why, if it cannot open the window or its window goes, and the launcher starts it again.
+A manifest mounts its tree at `/mnt/console` and devmgr's framebuffer at `/dev/framebuffer`.
 
 Text is a grid of cells of the font, Spleen, 8 by 16 pixels, or 16 by 32 on a screen at least 2560 pixels wide.
-The window is as many cells as fit the lower part of the screen, at most 100 by 30.
+On the framebuffer the grid is the whole screen; the window is as many cells as fit the lower part of the screen, at most 100 by 30.
 Each line of the log is drawn with its time before it, `[sssss.mmm] text`, in seconds and milliseconds since the kernel started, in the terminal's green; what is written to `write` is drawn in the theme's ink.
 
 If the console falls behind, the ring overwrites records it has not read, and `status` counts them as dropped.
@@ -26,12 +31,13 @@ Its manifest:
 
 ```text
 service console
-describe System console: shows the system's log in a window
+describe System console: shows the system's log on the screen, or in a window
 group desktop
 program console
 debuglog
 export
-use windows
+early
+mount /dev/framebuffer devmgr/framebuffer optional
 restart on-failure
 ```
 
@@ -40,7 +46,7 @@ restart on-failure
 # FILES
 
 : `/mnt/console/status`
-  Read only, a line each: the grid (`grid <columns>x<rows>`), the font (`font spleen <w>x<h>`), the records shown and dropped (`records <n> dropped <n>`), the frames drawn and presented (`frames <n> presents <n>`) and the window (`window <w>x<h>`).
+  Read only, a line each: the grid (`grid <columns>x<rows>`), the font (`font spleen <w>x<h>`), the records shown and dropped (`records <n> dropped <n>`), the frames drawn and presented (`frames <n> presents <n>`) and where it draws (`framebuffer <w>x<h>`, `window <w>x<h>` or `nowhere`). There is no `font` line while it draws nowhere.
 : `/mnt/console/screen`
   Read only.
   The grid's text, a line for each row, trailing spaces dropped.
@@ -50,13 +56,19 @@ restart on-failure
 : `/mnt/console/kprint`
   The log as text, each line as the screen shows it: a reader starts at the oldest line kept and, once it has read all there is, waits for the next.
   Each open file on it reads on its own; one that falls more than 64 KiB behind skips to the oldest line kept.
+: `/mnt/console/handoff`
+  A connection speaks radharc-handoff(5): Radharc takes the screen with it.
 
 # SEE ALSO
 
-log(1), vt(1), radharc(4), manifest(6), launcher(4), intro(4)
+log(1), vt(1), radharc(4), radharc-handoff(5), devmgr(8), manifest(6), launcher(4), intro(4)
 
 # BUGS
 
-There is no scrollback: the screen holds the last rows only, and there is no console on the bare framebuffer: with no Radharc there is no window to draw in.
+There is no scrollback: the screen holds the last rows only.
+What the kernel writes before devmgr(8) serves the framebuffer is shown only once the console starts, so a boot that stops before then, or a kernel that stops, shows nothing more on the screen: its last lines are on the serial port alone.
+While Radharc asks for a locked volume's passphrase it opens no window yet, so the log is on no screen; `kprint` has it.
+A console that starts again under Radharc draws over the desk for up to half a second, until Radharc takes the screen from it.
+Between Radharc's end and the console's first line on the framebuffer, up to a tenth of a second, the screen keeps Radharc's last frame.
 The console keeps its size: it doesn't follow its window's resize.
 A record doesn't say how severe it is, nor which program logged it, so an error looks like any other line.

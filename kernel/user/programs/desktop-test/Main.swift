@@ -69,7 +69,7 @@ func run(_ started: Startup) throws(Status) {
   guard let ns = Namespace.process else { Process.fail("desktop-test: FAILED: no namespace") }
   if started.args.count > 1, started.args[1] == "apps" { appsChecks(ns) }
   // The system log's window opens first (it serves only once open), so that this one is the one that has focus.
-  _ = until { holds(ns.readText("/mnt/console/status") ?? "", "grid ") }
+  _ = until { holds(ns.readText("/mnt/console/status") ?? "", "\nwindow ") }
   let status = ns.readText("/svc/windows/status") ?? ""
   Log.write("athanor: desktop-test: radharc: \(status)")
   check(holds(status, "display framebuffer "), "Radharc is on the boot framebuffer")

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // bin/radharc (D107, after todhchai's M4c and desktop.md §1): the
-// compositor, CPU-composited on the boot framebuffer, which it owns: the
-// console is a client like any other. It composes into a
+// compositor, CPU-composited on the boot framebuffer. It owns the
+// framebuffer: the console becomes its first client through the console's
+// `handoff`, and draws into a window from then on. It composes into a
 // shadow in memory and copies only the damage to the write-combining
 // framebuffer (slow to read, fast to write in runs), and serves
 // RadharcIPC: windows, each its own channel, images in clients' VMOs with
@@ -1963,6 +1964,8 @@ struct RadharcClients: LaunchIPC.ClientsHandler {
 
 struct CompositorSession: RadharcIPC.CompositorHandler {
   let state: State
+  /// The console's connection says when it ends (`ConsoleHandover`).
+  var end: ConsoleEnd?
   /// Who this connection is (the launcher named it: Radharc serves each
   /// client its own tree).
   let client: String
@@ -2906,6 +2909,73 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
   }
 }
 
+/// Let go of with the console's connection: the console has ended.
+final class ConsoleEnd {
+  let handover: ConsoleHandover
+  init(_ handover: ConsoleHandover) { self.handover = handover }
+  deinit { try? handover.ended.add(1) }
+}
+
+/// Takes the screen from the console (console(4)): before the first frame,
+/// and again from each console that starts after one has ended, which would
+/// draw over the desk otherwise.
+final class ConsoleHandover: @unchecked Sendable {
+  let ns: Namespace
+  let dispatcher: IPCDispatcher
+  let state: State
+  /// Consoles that gave the screen up, and connections of theirs that ended.
+  let taken: Counter
+  let ended: Counter
+
+  init(ns: Namespace, dispatcher: IPCDispatcher, state: State) throws(Status) {
+    self.ns = ns
+    self.dispatcher = dispatcher
+    self.state = state
+    taken = try Counter.create()
+    ended = try Counter.create()
+  }
+
+  /// Whether a console gave the screen up, within two seconds.
+  func start() -> Bool {
+    guard let handoff = try? ns.connect("/svc/console/handoff") else { return false }
+    let first = handoff.release()
+    guard let thread = try? Thread.spawn({ [self] in follow(first) }) else {
+      _ = Handle(raw: first)
+      return false
+    }
+    _ = thread.release()
+    _ = try? taken.wait(until: 1, deadline: Clock.monotonic() + 2_000_000_000)
+    return taken.read() > 0
+  }
+
+  func take(_ handoff: consuming Handle) -> Bool {
+    guard let ends = try? dispatcher.pair() else { return false }
+    let session = CompositorSession(state: state, end: ConsoleEnd(self), client: "console")
+    guard (try? dispatcher.add(RadharcIPC.CompositorServer(channel: ends.b, impl: session))) != nil else { return false }
+    var client = RadharcIPC.HandoffClient(channel: handoff)
+    guard (try? client.take(compositor: ends.a)) != nil else { return false }
+    try? taken.add(1)
+    return true
+  }
+
+  func follow(_ first: UInt64) {
+    _ = take(Handle(raw: first))
+    while true {
+      let ends = ended.read()
+      _ = try? ended.wait(until: ends + 1)
+      // The launcher starts it again (its manifest's `restart`), or leaves it failed.
+      for _ in 0..<60 {
+        sleep(until: Clock.monotonic() + 500_000_000)
+        if let next = try? ns.connect("/svc/console/handoff"), take(next) {
+          state.lock.withLock { state.scene.damageAll() }
+          state.wake()
+          break
+        }
+      }
+    }
+  }
+}
+
 @main struct RadharcService {
   static func main() {
     let start = Startup.current
@@ -2972,6 +3042,10 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     // loaded: a change of the outputs resizes the desk, and following them
     // may set a mode at once.
     if let sink { followOutputs(ns, "/dev/\(displayName)/display", sink, state) }
+
+    // The console gives up the screen before anything is drawn on it, a locked volume's question too, and moves into a
+    // window once this serves.
+    let handedOver = (try? ConsoleHandover(ns: ns, dispatcher: dispatcher, state: state))?.start() ?? false
 
     // The latch thread: at the vblank after each change.
     let latchThread: Handle
@@ -3370,7 +3444,8 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     do throws(Status) { try root.serve(export) } catch { Process.fail("can't serve: \(error.rawValue)") }
 
     print("radharc: \(state.scene.width)x\(state.scene.height) on "
-      + (sink.map { "\(displayName)'s outputs \($0.summary)" } ?? "the boot framebuffer") + ", \(inputs), latch \(admitted)")
+      + (sink.map { "\(displayName)'s outputs \($0.summary)" } ?? "the boot framebuffer") + ", \(inputs), latch \(admitted)"
+      + (handedOver ? ", the console in a window" : ", no console to take over"))
     // Everything, from the first frame on.
     state.lock.withLock { state.scene.damageAll() }
     state.wake()
