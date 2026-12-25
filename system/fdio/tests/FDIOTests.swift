@@ -173,6 +173,33 @@ struct FDIOTests {
     _ = FDIO.close(fd)
   }
 
+  /// Why a path isn't there: ENOTDIR where a name before its last is a file, however far up, and else ENOENT.
+  @Test func aMissingPathSaysWhy() throws {
+    let rig = try Rig()
+    defer { rig.stop() }
+    let fd = try #require(value(FDIO.open("/svc/t/box/inner/f", flags: OpenFlags.writeOnly | OpenFlags.create)))
+    _ = FDIO.close(fd)
+    let make = OpenFlags.writeOnly | OpenFlags.create
+    for (path, why) in [
+      ("/svc/t/box/inner/none", Errno.noEntry), ("/svc/t/box/none/x", Errno.noEntry), ("/svc/t/box/none/x/y/z", Errno.noEntry),
+      ("/svc/t/box/inner/f/x", Errno.notDirectory), ("/svc/t/box/inner/f/x/y/z", Errno.notDirectory), ("/svc/t/status/x", Errno.notDirectory),
+      ("/svc/none", Errno.noEntry), ("/svc/none/x", Errno.noEntry), ("/none", Errno.noEntry), ("/none/x/y", Errno.noEntry),
+    ] {
+      #expect(failure(FDIO.open(path, flags: OpenFlags.readOnly)) == why, "open \(path)")
+      #expect(failure(FDIO.status(path)) == why, "stat \(path)")
+      #expect(failure(FDIO.rename(path, to: "/svc/t/box/to")) == why, "rename \(path)")
+    }
+    for (path, why) in [
+      ("/svc/t/box/none/x", Errno.noEntry), ("/svc/t/box/none/x/y", Errno.noEntry), ("/svc/t/box/inner/f/x", Errno.notDirectory),
+      ("/svc/t/box/inner/f/x/y", Errno.notDirectory),
+    ] {
+      #expect(failure(FDIO.open(path, flags: make)) == why, "create \(path)")
+      #expect(failure(FDIO.makeDirectory(path)) == why, "mkdir \(path)")
+      #expect(failure(FDIO.rename("/svc/t/box/inner/f", to: path)) == why, "rename to \(path)")
+    }
+    #expect(FDIO.exists("/svc/t/box/inner/f"))
+  }
+
   @Test func directoriesAndPaths() throws {
     let rig = try Rig()
     defer { rig.stop() }

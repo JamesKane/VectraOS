@@ -477,19 +477,28 @@ public enum FDIO {
 
   /// What's wrong with the directories leading to `path` (cleaned): ENOENT
   /// if one isn't there, ENOTDIR if one is a file (POSIX's pathname
-  /// resolution); nil if they're all directories.
+  /// resolution); nil if they're all directories. Asked of the nearest
+  /// first, in one request that opens no channel: where it is a directory,
+  /// so are those above it, and most of what is looked for and missing is
+  /// missing from a directory that is there.
   static func parentError(_ ns: Namespace, _ path: String) -> Errno? {
     var names = path.split(separator: "/").map(String.init)
     guard !names.isEmpty else { return nil }
     names.removeLast()
-    var prefix = ""
-    for name in names {
-      prefix += "/" + name
-      guard var c = try? ns.open(prefix) else { return Errno.noEntry }
-      guard case .success(let s) = status(of: &c) else { return Errno.noEntry }
-      if !s.isDirectory { return Errno.notDirectory }
+    var nearest = true
+    while !names.isEmpty {
+      do throws(NamespaceError) {
+        let above = try ns.openFile(names: names, stat: statusFields, fid: true)
+        if !FileStatus(above.stat).isDirectory { return Errno.notDirectory }
+        return nearest ? nil : Errno.noEntry
+      } catch {
+        let e = Errno.of(error)
+        if e != Errno.noEntry { return e == Errno.notDirectory ? e : Errno.noEntry }
+      }
+      nearest = false
+      names.removeLast()
     }
-    return nil
+    return nearest ? nil : Errno.noEntry
   }
 
   /// Why `path` (cleaned) isn't there: ENOTDIR if a name before its last
