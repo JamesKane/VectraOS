@@ -2561,6 +2561,7 @@ func popupsText(_ scene: Scene) -> String {
   for p in popups {
     out += "popup \(scene.root(p).id) \(p.content.x) \(p.content.y) \(p.content.width) \(p.content.height)\n"
   }
+  for w in scene.windows where w.zoomed && !w.fullscreen { out += "fills \(w.id) \(w.part.rawValue)\n" }
   for bar in scene.windows where bar.isBar && bar.shows {
     out += "menubar \(bar.popupOf ?? 0) \(bar.content.x) \(bar.content.y) \(bar.content.width) \(bar.content.height)\n"
   }

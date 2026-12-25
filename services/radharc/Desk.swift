@@ -337,7 +337,7 @@ func windowNumber(_ words: [Substring.UTF8View], _ i: Int, _ state: State) -> UI
 
 /// `ctl`'s words: `workspace N`, `send N [ID]`, `mode tile|space|toggle
 /// [N]`, `layout NAME [N]`, `act VERB...`, and `menu`, `hide`, `zoom`,
-/// `back` and `close [ID]`. Whether they were understood
+/// `back` and `close [ID]`, and `tile PART [ID]`. Whether they were understood
 /// and done. Under the lock.
 func deskVerb(_ text: String, _ state: State) -> Bool {
   let words = text.utf8.split(whereSeparator: { $0 == 0x20 || $0 == 0x0A || $0 == 0x09 })
@@ -357,6 +357,12 @@ func deskVerb(_ text: String, _ state: State) -> Bool {
     state.apply(e)
   case _ where same(verb, "zoom"):
     guard let id = windowNumber(words, 1, state), let e = scene.zoom(id) else { return false }
+    state.apply(e)
+  case _ where same(verb, "tile"):
+    // To a part of the screen, or back from it: refused where the window can't have it.
+    guard words.count >= 2, let part = ScreenPart(word: String(decoding: words[1], as: UTF8.self)), part != .whole,
+          let id = windowNumber(words, 2, state), let w = scene.window(id),
+          scene.canFill(w, part) || w.zoomed && w.part == part, let e = scene.fill(id, part) else { return false }
     state.apply(e)
   case _ where same(verb, "back"):
     guard let id = windowNumber(words, 1, state), let e = scene.sendToBack(id) else { return false }
@@ -613,7 +619,8 @@ func lockMinutes(_ kept: [(name: String, value: SettingValue)]) -> Int64 {
 /// `WORKSPACE X Y W H`: the place in device pixels, the size in logical ones, D203), for the app's next window. Under the lock.
 func keepFrame(_ w: SceneWindow, _ state: State) {
   guard !w.app.isEmpty, !w.isView, w.popupOf == nil, !w.desktop, !w.panel, w.workspace > 0 else { return }
-  let f = w.spatial ?? (w.fullscreen ? nil : w.content)
+  // (Zoomed or tiled, where it was before.)
+  let f = w.spatial ?? (w.fullscreen ? nil : w.zoomedFrom ?? w.content)
   guard let f else { return }
   state.desk.ask(.store(area: "Frames", name: "Frames:" + w.app,
                         value: .string("\(w.workspace) \(f.x) \(f.y) \(UIScale.logical(f.width, w.scale)) \(UIScale.logical(f.height, w.scale))")))

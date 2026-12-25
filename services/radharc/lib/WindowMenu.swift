@@ -22,6 +22,9 @@ public struct WindowMenuFacts: Sendable {
   public let hideable: Bool
   public let zoomable: Bool
   public let zoomed: Bool
+  /// The parts of the screen it can be tiled to, and the one it is in.
+  public let parts: [ScreenPart]
+  public let part: ScreenPart?
   /// Its workspace, and how many there are.
   public let workspace: Int
   public let workspaces: Int
@@ -121,6 +124,7 @@ public struct WindowMenu {
       ui.declare(Action(name, label: label))
     }
     ui.declare(Action("send", label: "Move to workspace", arguments: [ActionArgument("workspace", .int)]))
+    ui.declare(Action("tile", label: "Tile", arguments: [ActionArgument("part", .string)]))
     settle()
     // Opened by a key, its first item is lit for the keys to move on from.
     if facts.byKey { take(.key(KeyPress(.down))) }
@@ -148,7 +152,18 @@ public struct WindowMenu {
       }
     }
     send.dimmed = facts.workspace == 0 || facts.workspaces < 2
-    return [item("hide", dimmed: !facts.hideable), item("zoom", dimmed: !facts.zoomable, checked: facts.zoomed), send, item("back"),
+    // The Tile submenu: every part, the ones it can't have dimmed.
+    var tile = MenuItem.submenu("Tile", holds: ["tile"]) {
+      ScreenPart.allCases.filter { $0 != .whole }.map { part in
+        var i = MenuItem("tile", label: part.label, arguments: [.string(part.rawValue)], dimmed: !facts.parts.contains(part),
+                         ruleBefore: part.startsGroup, checked: facts.part == part)
+        let line = "tile " + part.rawValue
+        i.keys = keys.first { same($0.line, line) }?.text
+        return i
+      }
+    }
+    tile.dimmed = facts.parts.isEmpty
+    return [item("hide", dimmed: !facts.hideable), item("zoom", dimmed: !facts.zoomable, checked: facts.zoomed), tile, send, item("back"),
             item("close", ruleBefore: true)]
   }
 
@@ -160,6 +175,9 @@ public struct WindowMenu {
     for name in ["hide", "zoom", "back", "close"] where ui.take(name) != nil { chosen = name + " " + String(facts.window) }
     if let i = ui.take("send"), case .int(let n)? = i.arguments.first {
       chosen = "send " + String(n) + " " + String(facts.window)
+    }
+    if let i = ui.take("tile"), case .string(let part)? = i.arguments.first {
+      chosen = "tile " + part + " " + String(facts.window)
     }
     ui.end()
     if ui.changed { stale = true }
@@ -235,7 +253,9 @@ extension Scene {
     let at = byKey ? (x: w.content.x, y: w.content.y) : pointer
     let out = output(holding: Rect(x: at.x, y: at.y, width: 1, height: 1))
     return WindowMenuFacts(serial: menuSerial, window: id, hideable: true, zoomable: !w.undecorated && (w.zoomable || w.zoomed),
-                           zoomed: w.zoomed, workspace: w.workspace, workspaces: spaces.count, area: out.area, scale: out.scale,
+                           zoomed: w.zoomed && w.part == .whole,
+                           parts: ScreenPart.allCases.filter { $0 != .whole && (canFill(w, $0) || w.zoomed && w.part == $0) },
+                           part: w.zoomed && !w.undecorated ? w.part : nil, workspace: w.workspace, workspaces: spaces.count, area: out.area, scale: out.scale,
                            at: at, pointer: menuPointer, byKey: byKey)
   }
 

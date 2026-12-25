@@ -136,8 +136,9 @@ func press(_ m: inout WindowMenu, _ x: Int, _ y: Int) {
   // Opened by a key, the first item is selected.
   #expect(try chosen(.enter) == "hide \(w.id)")
   #expect(try chosen(.down, .enter) == "zoom \(w.id)")
-  #expect(try chosen(.down, .down, .right, .down, .enter) == "send 2 \(w.id)")
-  #expect(try chosen(.down, .down, .down, .enter) == "back \(w.id)")
+  #expect(try chosen(.down, .down, .down, .right, .down, .enter) == "send 2 \(w.id)")
+  #expect(try chosen(.down, .down, .right, .down, .enter) == "tile right \(w.id)")
+  #expect(try chosen(.down, .down, .down, .down, .enter) == "back \(w.id)")
   #expect(try chosen(.up, .space) == "close \(w.id)")
   #expect(try chosen(.escape) == nil)
 }
@@ -167,7 +168,7 @@ func press(_ m: inout WindowMenu, _ x: Int, _ y: Int) {
   w.limits.flags |= WindowLimits.notZoomable
   var m = try menu(s, w.id, byKey: true)
   for k in [Key.down, .right] { m.take(.key(KeyPress(k))) }
-  // Down passed Zoom over, to the workspaces.
+  // Down passed Zoom and Tile over, to the workspaces.
   s.showMenu(m.facts.serial, try drawn(&m))
   #expect(levels(s).count == 2)
   // Left shuts the second level.
@@ -209,7 +210,7 @@ func press(_ m: inout WindowMenu, _ x: Int, _ y: Int) {
   let (w, _) = s.open(title: "a", width: 300, height: 200)
   _ = s.moveTo(200, 150)
   let keys = [(line: "hide", text: "Super+M"), (line: "zoom", text: "Super+Z"), (line: "back", text: "Super+B"),
-              (line: "send 2", text: "Super+Shift+2")]
+              (line: "send 2", text: "Super+Shift+2"), (line: "tile left", text: "Super+Left"), (line: "tile right", text: "Super+Right")]
   let plain = try menu(s, w.id)
   let bare = levels(s)[0].width
   var m = try menu(s, w.id, byKey: true, keys: keys)
