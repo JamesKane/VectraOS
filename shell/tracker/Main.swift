@@ -178,7 +178,10 @@ final class NativeHost: TrackerHost {
   }
 
   func open(folder path: String) {
-    guard !folders.contains(where: { $0.path == path }) else { return }
+    if let shown = folders.first(where: { $0.path == path }) {
+      raise(shown.window)
+      return
+    }
     guard let v = volume(), let fv = volume(), let app = try? FolderWindow(path: path, volume: v, host: self) else {
       say("can't open \(path)")
       return
@@ -214,10 +217,35 @@ final class NativeHost: TrackerHost {
     }
   }
 
+  /// `w` before the other windows, with the keys.
+  func raise(_ w: KitWindow) {
+    guard let id = session.listID(w), let ch = try? ns.connect("/svc/windows/windows") else { return }
+    var windows = RadharcIPC.WindowsClient(channel: ch)
+    try? windows.top(id: id)
+  }
+
+  func emptyTrash() {
+    open(folder: Volume.trash)
+    folders.first { $0.path == Volume.trash }?.app.askToErase(selected: false)
+  }
+
+  func erase(_ job: Erasure) {
+    let volume = Handed(self.volume()), wake = session.waker
+    let started = try? Thread.spawn { job.run(volume.take() ?? nil, wake: wake) }.release()
+    if started == nil { job.run(nil, wake: wake) }
+  }
+
+  func snapshots() -> Int {
+    ns.readText("/svc/fs/status").flatMap { VolumeInfo.parse(fsStatus: $0, boot: true)?.snapshots } ?? 0
+  }
+
   func openDesktopFolder() { open(folder: "") }
 
   func open(query path: String) {
-    guard !queries.contains(where: { $0.path == path }) else { return }
+    if let shown = queries.first(where: { $0.path == path }) {
+      raise(shown.window)
+      return
+    }
     guard let v = volume(), let fv = volume(),
       let app = try? QueryWindow(path: path, volume: v, host: self, clock: { Clock.monotonic() })
     else {

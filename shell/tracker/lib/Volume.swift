@@ -77,6 +77,8 @@ public final class Volume {
   var root: FsIPC.DirectoryClient
   public static let trash = "Trash"
   public static let originAttribute = "Tracker:Origin"
+  /// When an entry went to the Trash.
+  public static let trashedAttribute = "Tracker:Trashed"
   /// What a folder's listing asks of each entry besides its columns.
   public static let listed = [Column.type, FolderState.placeAttribute]
 
@@ -278,7 +280,9 @@ public final class Volume {
 
   /// Moves an entry to `target` (a path), anywhere on the volume; `exists`
   /// if there is anything there, which stays.
+  /// The Trash itself stays where it is, under its name.
   public func move(_ path: String, to target: String) throws(TrackerError) {
+    guard path != Self.trash else { throw .badName }
     do throws(IPCError<FsIPC.FsError>) {
       try root.move(path, to: target)
     } catch {
@@ -335,7 +339,7 @@ public final class Volume {
       try makeFile(in: folder, named: given, contents: data)
     }
     // `sys:sent-` is what a received file came with: fs's own.
-    for (k, v) in e.attributes where k != FolderState.placeAttribute && k != Self.originAttribute
+    for (k, v) in e.attributes where k != FolderState.placeAttribute && k != Self.originAttribute && k != Self.trashedAttribute
       && !k.utf8.starts(with: "sys:sent-".utf8)
     {
       try setAttribute(target, k, v)

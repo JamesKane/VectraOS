@@ -83,6 +83,11 @@ final class Host: TrackerHost {
   var closed = 0
   func open(folder path: String) { opened.append(path) }
   func close(_ window: any App) { closed += 1 }
+  var emptied = 0, snapshotCount = 0
+  var jobs: [Erasure] = []
+  func emptyTrash() { emptied += 1 }
+  func erase(_ job: Erasure) { jobs.append(job) }
+  func snapshots() -> Int { snapshotCount }
   var queries: [String] = []
   var runs: [String] = []
   func open(query path: String) { queries.append(path) }
@@ -882,6 +887,80 @@ func storyboardFonts() throws -> Fonts {
   w.takeBack(again: false)
   #expect(try v.attribute("Trash/one", Tracker.Volume.originAttribute) == .string("a/one"))
   #expect(w.folder.entries.count == 2)
+}
+
+/// Emptying asks first, every time; deletes only what it asked about; and Undo forgets what is gone.
+@MainActor @Test func emptyingTheTrashAsksThenDeletes() async throws {
+  let rig = try Rig()
+  defer { rig.stop() }
+  let v = try rig.volume()
+  _ = try v.makeFolder(in: "", named: "a")
+  for f in ["a/one", "a/two", "a/three"] { try rig.file(f) }
+  let host = Host(), history = FileHistory()
+  history.record(v.trash(["a/one"]).operation)
+  history.record(v.trash(["a/two", "a/three"]).operation)
+  let (w, r) = try window(v, "Trash", host: host)
+  w.history = history
+  settle(r, w)
+  #expect(w.state.columns.contains(Tracker.Volume.trashedAttribute))
+  func answer(_ label: String) throws {
+    r.frame(FrameInput())
+    let b = try #require(r.ui.access.last { $0.role == .button && $0.label == label })
+    click(r, (b.x + b.width / 2, b.y + b.height / 2))
+    r.frame(FrameInput())
+  }
+  func names() throws -> [String] { try v.entries("Trash").map(\.name).sorted() }
+
+  // Asked, and not: nothing goes. Return and Delete answer nothing.
+  w.askToErase(selected: false)
+  #expect(w.alert?.spec.message == "Delete the 3 items in the Trash?" && w.alert?.spec.action == nil)
+  #expect(w.alert?.spec.detail == "They can't be brought back.")
+  await type(r, FrameInput(keys: [KeyPress(.enter)]))
+  await type(r, FrameInput(keys: [KeyPress(.delete)]))
+  #expect(w.alert != nil && host.jobs.isEmpty)
+  await type(r, FrameInput(keys: [KeyPress(.escape)]))
+  #expect(w.alert == nil && host.jobs.isEmpty)
+  // Delete, the key, does nothing in the Trash.
+  w.folder.selectAll()
+  await type(r, FrameInput(keys: [KeyPress(.delete)]))
+  #expect(w.alert == nil && host.jobs.isEmpty)
+
+  // One of them, by its menu; the snapshots are spoken of.
+  host.snapshotCount = 2
+  w.folder.clearSelection()
+  w.folder.select(try #require(w.folder.entry(named: "two")).node)
+  w.askToErase(selected: true)
+  #expect(w.alert?.spec.message == "Delete \"two\"?" && w.alert?.spec.detail.contains("snapshot") == true)
+  try answer("Delete")
+  let first = try #require(host.jobs.first)
+  // While it goes on: no Undo, no Put back, no second lot.
+  r.frame(FrameInput())
+  #expect(history.undoLabel == nil && w.statusLeft.hasPrefix("Deleting"))
+  #expect(r.ui.access.contains { $0.role == .button && $0.label == "Stop" })
+  w.putBack()
+  w.takeBack(again: false)
+  w.askToErase(selected: false)
+  #expect(try w.alert == nil && names() == ["one", "three", "two"])
+  first.run(v) {}
+  r.frame(FrameInput())
+  #expect(try names() == ["one", "three"] && w.message == "Deleted 1 item")
+  #expect(history.undoLabel == "move to Trash")  // of two items, one is left
+
+  // All of it; what comes in after the question stays.
+  w.askToErase(selected: false)
+  try rig.file("a/late")
+  _ = v.trash(["a/late"])
+  try answer("Empty Trash")
+  try #require(host.jobs.count == 2)
+  host.jobs[1].run(v) {}
+  r.frame(FrameInput())
+  #expect(try names() == ["late"] && history.undoLabel == nil)
+
+  // The Trash's icon has only what can be done to it.
+  let (top, rt) = try window(v, "", host: host)
+  settle(rt, top)
+  top.folder.select(try #require(top.folder.entry(named: "Trash")).node)
+  #expect(top.entryMenu().map(\.action) == ["tracker.open", "tracker.emptyTrash"])
 }
 
 /// The bar's items that need a selection are dimmed without one, Rename with two too, and the view shown is checked.

@@ -21,10 +21,10 @@ final class WatchBox: @unchecked Sendable {
 }
 
 /// A value handed to one thread, which then owns it.
-final class Handed<T>: @unchecked Sendable {
+public final class Handed<T>: @unchecked Sendable {
   var value: T?
-  init(_ v: T) { value = v }
-  func take() -> T? {
+  public init(_ v: T) { value = v }
+  public func take() -> T? {
     defer { value = nil }
     return value
   }

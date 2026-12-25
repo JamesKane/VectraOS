@@ -1,11 +1,11 @@
 page tracker 4
 summary the spatial file manager, desktop, live queries and file chooser over /data
-names tracker tracker-test Tracker TrackerApp Folder FolderWindow QueryWindow ChooserView Volume FileHistory FileOperation
+names tracker tracker-test Tracker TrackerApp Folder FolderWindow QueryWindow ChooserView Volume FileHistory FileOperation Erasure
 src shell/tracker/Main.swift shell/tracker/tracker.manifest
 src shell/tracker/lib/Values.swift shell/tracker/lib/Types.swift shell/tracker/lib/Folder.swift
-src shell/tracker/lib/Volume.swift shell/tracker/lib/History.swift shell/tracker/lib/Query.swift
+src shell/tracker/lib/Volume.swift shell/tracker/lib/History.swift shell/tracker/lib/Erase.swift shell/tracker/lib/Query.swift
 src shell/tracker/app/FolderWindow.swift shell/tracker/app/QueryWindow.swift
-src shell/tracker/app/Feed.swift shell/tracker/app/ChooserView.swift
+src shell/tracker/app/Feed.swift shell/tracker/app/Erasure.swift shell/tracker/app/ChooserView.swift
 src shell/tracker/tests/native/Main.swift
 keys tracker desktop folder file manager spatial query live taisce attribute pose frame chooser open save
 
@@ -54,6 +54,17 @@ Naming a new folder for the first time is part of making it.
 The place of an icon that is dragged isn't an operation, and Undo of Clean up leaves an icon placed since where it is.
 
 In the Trash's window, Put back, in the File menu and a file's own menu, moves the selection back where each was before.
+Its list shows when each entry was trashed.
+Delete… there deletes the selection for good, and Empty Trash… everything in it; the Trash's icon has Empty Trash… in its menu too, which opens the window and asks there.
+Both ask first, every time, and say so if the volume holds snapshots, since what a snapshot has can still be read there and keeps its space (fs(4)).
+Neither has a key, and the Delete key does nothing in the Trash.
+Only what was there when the question was asked is deleted: what comes in later stays, and so does an entry moved out meanwhile.
+The deleting goes on in the background, with its count and Stop in the window's status line, even if the window is closed.
+Until it ends nothing can be undone, redone or put back.
+Undo and Redo then forget what was deleted.
+A folder that was stopped half way, or held something that couldn't be deleted, stays with what is left in it, and can't be put back, as it is no longer what was trashed.
+Nothing is ever deleted by itself.
+The Trash itself can't be renamed, moved or trashed.
 `tracker` never replaces a file by a move or a rename, even if another program takes the name at the same moment.
 
 Opening a file routes its path in `/data` and its media type to plumber(4) and notes it in `Recent.documents` (settings(2)); opening a folder opens its window and notes it in `Recent.folders`.
@@ -65,14 +76,14 @@ When a client window calls `Loop.choose` (sdk(2)), Radharc opens a view and queu
 When the user clicks Open or Save on the trusted prompt, Radharc calls `Chooser.confirm`, `tracker` asks `fs` for a confined capability handle on the chosen or newly created file (`FsIPC.File.capability`, read-only for open and writable for save, an existing file as it is, unable to reach `..`), notes the file in `Recent.documents`, and returns the handle to Radharc, which delivers it to the calling window.
 
 `tracker-test` is the boot test `boot-tracker`'s program.
-It waits for `tracker` and its desktop window, opens an open chooser filtered to `text/markdown`, selects `notes.md` and clicks Open on the trusted prompt, checking that the returned handle reads `notes.md`, refuses writes, and cannot walk `..`; runs a save chooser for `saved.txt` and writes through the returned handle; cancels a third chooser with Escape; plumbs `/data/home` to `folder`, moves a file there to the Trash and back and there again by keys, plumbs `tracker/find` to `find`; and on real timing creates 100,000 entries and measures a warm listing and sort against the `tracker.list_100k` budget (100 ms).
+It waits for `tracker` and its desktop window, opens an open chooser filtered to `text/markdown`, selects `notes.md` and clicks Open on the trusted prompt, checking that the returned handle reads `notes.md`, refuses writes, and cannot walk `..`; runs a save chooser for `saved.txt` and writes through the returned handle; cancels a third chooser with Escape; plumbs `/data/home` to `folder`, moves a file there to the Trash and back and there again by keys, empties the Trash from its menu, plumbs `tracker/find` to `find`; and on real timing creates 100,000 entries and measures a warm listing and sort against the `tracker.list_100k` budget (100 ms).
 
 # FILES
 
 : `/data`
   The Taisce volume shown on the desktop and in folder windows.
 : `/data/Trash`
-  Where Trashed items are moved, with `Tracker:Origin` on each recording where Put back moves it.
+  Where Trashed items are moved, with `Tracker:Origin` on each recording where Put back moves it, and `Tracker:Trashed` when it was trashed.
 : `/data/Queries`
   Where Find saves new live query files.
 : `/svc/windows/chooser`
@@ -89,5 +100,3 @@ fs(4), taisce(4), query(6), codecs(2), settings(2), kit(2), sdk(2), radharc(4), 
 Dragging an icon moves it within its spatial canvas, not yet between two folder windows.
 
 The desktop has no status line, so nothing is said there of what Undo couldn't do.
-
-There is no Empty Trash: what is in it keeps its space until it is removed some other way.
