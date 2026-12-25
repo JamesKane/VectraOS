@@ -28,6 +28,8 @@ tools/qemu.sh	all	-	athanor-uefi-boot	-
 tools/peer-bench/	all	-	-	-
 tools/peer-bench/rows.c	all	-	athanor-uefi-boot-peershort	-
 user/test/rc/peer-bench.rc	all	-	athanor-uefi-boot-peershort	-
+user/test/rc/smooth.rc	all	-	-	-
+user/test/swift/SmoothTest.swift	all	-	-	-
 lib/handoff/	all	-	athanor-uefi-boot	-
 lib/pagetables/	all	MaliTests	athanor-uefi-boot	man
 lib/acpi/	all	AcpiRootTests	athanor-uefi-boot	-

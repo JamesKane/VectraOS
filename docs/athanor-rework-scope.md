@@ -1347,6 +1347,13 @@ mapped the file and each close unmapped it. The member now asks once for a chann
 0.17, close 0.40; Croi's best was 49 to 57, on NVMe), `tree_walk` 1.92 and 1.29 us an entry. Beside eight busy threads: `small_read` 467 and 117 us, `tree_walk` 6.8 and 4.9, `read_4k` 0.98 and 0.97 (0.29 idle),
 which is what a short wait for a fast core has to improve on. The images for a board with no desktop have the log on the screen: before, only the ordinary one had it, for 0.18 s until Radharc came.
 
+**2026-12-24, night: fs at a priority of its own measured, and not taken.** The recommendations' short wait for a fast core was dropped on paper: a busy thread keeps its core for
+milliseconds and fs wants one for 15 us, so the rule never waits. `priority 6` in fs's manifest (real-time, below Radharc's 8 and Mali's 9) was tried in its place, on the Orange Pi 6 Plus with the
+volume in memory, two boots each way, without it and with it. Beside eight busy threads a small file's open, read and close took 119 and 61 us. But with a busy thread on every core (peer-bench's
+`save_wait`), the longest any of them was kept off its core during a save was 6.5 to 8.7 and 37 to 43 ms, while 256 MiB took 7.7 and 6.9 s and 100 small files 4.4 and 4.2 s: the wait is what the owner's
+yes was conditional on, so fs stays an ordinary program. A window drawing each frame and a tone (the `smooth` image, one boot each way) lost no sound either way, and their longest wait for a frame was the
+same, 25 ms with idle cores and 53 to 55 ms beside the busy threads. **Open:** a small save takes 0.66 ms with idle cores and 44 ms beside a busy thread on each, priority or not; not yet explained.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
