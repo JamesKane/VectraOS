@@ -5,229 +5,95 @@ under `vx ci` and every budget it introduces has a running check
 (principle 13). This file looks ahead: a finished milestone keeps a brief
 here, and its history, step by step, is in git and `docs/decisions/`.
 
-## Where things stand (2026-12-24)
+## Where things stand (2026-12-25)
 
-- **The kernel is Athanor** (2026-12-24), on amd64 and arm64: it replaced
-  Croi, whose code, calls and design notes are in the history
-  (`docs/athanor-rework-scope.md` §13 names the commits). What this page says
-  of the kernel below, and the `docs/kernel` pages it names, are Croi's
-  unless it says otherwise. Programs not moved yet are in `docs/unported.md`.
-- **The interface has a guide** (`docs/design/hig.md`, merged 2026-12-24),
-  and its Safety group is built: D224 to D226, with themes and their fonts
-  in packages (D222, D223). Next in it: the menus, and what D223 has left.
-  Owed: a look at the prompts and Preferences on the board's screen, and a
-  test of a real restart from Deskbar's menu.
-- **V6h goes on** (the owner, 2026-12-09): a rewrite of the kernel in
-  modern C++ was spiked and found no real advantage, so the kernel stays
-  Embedded Swift and performance is taken in Swift: profile, and fix the
-  code where it lags (the extract's notes, `../kernel/croi/docs/perf/07-verdict.md`,
-  list the fixes and the order). Done in
-  V6h since V6f closed, all on main: the rv64 vulkan-test's robust check,
-  Inspector's groups and descriptions (D218), the audio service's
-  resampler and per-stream formats (D219: `/svc/audio/new`), boot-desktop's
-  frame-pixel waits (item 18), crashd naming a policy crash by its limit
-  (item 17's `rc` crash itself waits on its record, on the board), and
-  Deskbar's capture lamp (item 10). Owed on the board, which is released to
-  a sister project: one run each for D218, vulkan-test's check and D219's
-  48,000 Hz device, and a look at the lamp on a screen. What is left is in
-  V6h's table.
-- **The component review** (`docs/review.md`, 2026-12-10): the scheduler,
-  then wave 1, the syscall layer (b901759a) and the task objects
-  (00fa7e7b): two kernel panics any program could cause (deep job chains,
-  nested VMARs), a use-after-free on exception channels, leaks and inputs
-  accepted and ignored, each with a check. Wave 2, the rest of the
-  kernel objects (1d5afcc1, 3c2ffab2): objects are destroyed from a
-  per-thread list (a chain of channels panicked the kernel), a last
-  handle closes a channel, port, interrupt or BTI as Zircon's does,
-  bindings are capped, a driver's DMA-window panic and two use-after-frees
-  are gone. Wave 3, memory (87eb07a7, c6022886, c3f1a592): arm64's kernel resumed after its own Swift traps (brk #1) since V0, now a panic; snapshot chains are capped at 32, offsets and charges are checked, a pager child can no longer read zeros for file data, a large page that can't be split is cleared whole, and work under a SpinLock is bounded (rules.md), where any program could hold a CPU masked for minutes. The address space's lock is now a Mutex (D221, e80a3b95), so long maps and unmaps no longer hold a CPU masked. What is left is in V6h's table. Wave 4, the rest of the kernel: the IOMMUs (5690fc28: queues wait for room and wedge, command errors recovered at the head, failed claims restore their entry) and the arch and entry code (c52a5385). That gate's intermittent panics were two races in the kernel Mutex, on main since D221: its debug check read a CPU's SpinLock count with interrupts on, and a fast-path taker could hide the waiter mark from an unlocking holder, which then kept the queue's ownership. A Mutex now counts the threads in its slow path (an uncontended unlock costs one more load). InterruptSuite no longer depends on the clock. The core (2a43073a: PMM, heap, panic, random, trace, a page-chunked array for what a program grows) and interrupts and time (00c6b0fd) are merged too. Wave 4 is done. Open from it: rv64 `boot-launch` (90 s default limit, 72 s alone) and `boot-venus` (the launcher's 5 s ready timeout) fail under load on brimstone, known issue 13 (the 512 MiB guest goes to memory pressure in the 64 MiB copy and read); an arm64 `boot-launch` failure on the core branch (the restarted fs never served) was not explained and has not recurred since the Mutex fixes; boot-desktop's frame check still polls pixels (item 18). Wave 5, the system layer, is merged: the Sys API and SysHost (062667d3), ipc (4a181bde: header rules in Swift and C, a dispatcher round cap, idlc refuses a type that contains itself), the floor and backend (95f914d5: the heap refuses absurd sizes, `exits("0")` exits 0, stdio takes locks), the libc (54ba618f: unsigned snprintf sizes, honoured stack sizes, strtok and others, a native `sqrt` that computes), the launcher (ef688cd1: no ready timeout, an allow-list for volume apps' grants) and Node (82b01f1d: a ring's slots freed before the answer, quotas per client-made subtree, no `..`, a /srv post is its poster's). Open from it: pager-backed VMOs are not refused on bulk attach (a kernel change, the owner's call), and the launcher's and floor's leftovers and efficiency items, in V6h's table. Wave 6 began with Radharc (a69c34b9, c6b6c192, e9c61ded): `vmar_map` refuses a VMO that can fault unless the caller passes `CROI_VM_ALLOW_FAULTS`, which closes Node's pager-backed attach; the `windows` service shows a client its own windows unless it holds `grant windows manage`, and the desktop and panel roles and `pixel` have grants of their own; a prompt refuses long or injected asker names and quotes typed values; a full input ring says `lost`; a channel can report the messages its peer has not read. A boot-vt regression from wave 5 (a thread asleep in a read of stdin kept a process from ending, the stdio locks of 95f914d5) was fixed in 821bfde9, and boot-smoke-el2's overrun check was racy (inferred, not reproduced). brimstone's boot-venus failed on the EGL initialisation after a kernel and driver upgrade there until it is rebooted. Taisce and the fs service followed (c5a52f91): a B-tree trap and an fsync that could lose a file at a power cut, a received incremental that could corrupt, move or delete files, and clients that could kill fs are fixed; the send stream is version 2, `..` is refused on the wire and the swarm export no longer serves `ctl`. devmgr, the bus and the block drivers followed (a2c77471): a leak that would have blanked the Sky1's temperatures and disabled its critical power-off within hours, restarted drivers that stayed unreachable, a silent driver that hung devmgr, and USB sticks that killed their driver are fixed. Graphics batch 1 (the Mali driver and backend, the graphics core, the display drivers) is merged too, with two kernel changes: a pin that refuses a pager's page and cleans for a non-coherent device. Graphics batches 2, 2b and 3 are merged too (the Vulkan loader and driver, the shader compiler, Venus, Loinnir, GLES and GLSL). The review is parked by the owner (2026-12-15); what it still owes is in the "Component review, parked" row. The owner accepted a rise in `timer.wake_error_p99` on those branches (about 1.3 µs on the core branch, 4.4 to 5.7 µs against a 100 µs limit, with the wake path's instruction count unchanged; layout probes did not remove it).
-- **The croi extract is back in the kernel** (2026-12-09): its refactoring and
-  fixes (world-generic handle, suspension, port, channel and TLB modules with
-  model checks, NO_MEMORY where the kernel panicked, the ABI freeze and the
-  recorded syscall results). Its C++ hot-path port stays in `../kernel/croi` as a measuring
-  floor only; its Swift performance fixes (`@inline(__always)` on small
-  hot helpers, `me` passed down, early returns, no zeroed scratch) merged
-  on 2026-12-09 (5b0f233b); next, in the extract's order (`docs/perf/07`, §4):
-  syscall dispatch with the hot calls first, `Scheduler.current` read once
-  per call, `-O` on hot files, then the scheduler path, each measured in
-  instructions per operation before and after. amd64 and rv64 ran on brimstone.
+**What runs**
 
-- **V6f is done** (the owner, 2026-12-08, closed as it stood): its exit
-  conditions were run (below, "V6f's exit, as run"), with one budget open,
-  `gl.glmark2.shadow`, over its limit by 1% (589 us against 583) after the fix
-  for glmark2's slowdown (4c21543d): its 1600x1200 depth pass of 7172 triangles
-  may outgrow the tiler heap by the bound and takes the large-pass path. What
-  V6f left is in V6h, with that.
+- **The kernel is Athanor** (D228; on main since 2026-12-24), on amd64 and
+  arm64. It replaced Croi, whose code, calls and design notes are in the
+  history (`docs/athanor-rework-scope.md` §13 names the commits; the tag
+  `croi-final` is the last main on it). rv64 has no kernel until Athanor is
+  ported to it.
+- **What the rest of this page says** of the kernel, its calls and its
+  budgets, and what a milestone's brief says was run, is Croi's unless it
+  says otherwise. Done there doesn't mean running today.
+- **Not on Athanor yet** (`docs/unported.md` is the list): on the Orange Pi
+  6 Plus, the video engine, the NPU, the clock chip and the I2C, SPI, GPIO
+  and USB-C drivers, with board-test and the tests of the video engine, the
+  NPU and the GPU's driver; the K1's drivers; some of tier 1. There is no
+  IOMMU driver: a device's stream takes physical addresses. No boot judges
+  a volume unlocked by a swarm member, TLS against openssl, or the Vulkan
+  CTS.
+- **The board,** the Orange Pi 6 Plus, runs the everyday desktop from
+  Athanor on its GPU, with the owner's files on its NVMe volume (scope
+  §12.5, 2026-12-24). V6g installed the system there under Croi; on
+  Athanor, installing and updating have run in QEMU only (`README.md`).
 
-- **V0 to V7 are done**: the kernel, the userland, the bring-up link,
-  Taisce, the desktop, the Orange Pi 6 Plus and the swarm. amd64 and arm64
-  run everything; rv64 runs its whole QEMU suite, tier 1 included.
-- **The board** runs VectraOS beside its FreeBSD, its `/data` an encrypted
-  volume unlocked at boot by a swarm member.
-- **Under way:** V6f, the Orange Pi 6 Plus feature complete: the focus
-  board until every device on it is driven (the owner, 2026-11-20),
-  the GPU, the video codec and the NPU included. First the Sky1's I2C
-  controllers and the RX8900 real-time clock on them (D163), with its
-  GPIO controllers. Done: firmware for devices (D164), the GPU's CSF
-  image read by mali(3); D173's parts 1 to 3 (parser, page tables,
-  interface, scheduler) tested on the host, and part 4 (the Sky1's control
-  order, the MCU's VM and the firmware's boot) proved on the board
-  (`firmware booted` in mali's status); the `csf` capset served over the
-  hardware (devmgr grants a device all its interrupts by index, mali serves
-  the JOB and MMU lines, the scheduler's link over the interface is tested
-  against the model firmware, the MCU is halted before the supply ends),
-  proved on the board by gpu-test: a user stream wrote a GPU timestamp and
-  raised its counter, a faulting stream ended only its group, the empty
-  job 16 us (D173's first half done, 2026-11-20). The GPU's user side
-  (D174) is done on the board (2026-11-21): our SPIR-V compiler for Valhall,
-  the core interface with its Mali backend, Loinnir and Radharc composing
-  on it with no copies, and the Vulkan layer over the core, which
-  vulkan-test (tier 1) passes on Mali and under Venus. The owner then asked
-  for the full GPU feature set (D174's amendment): the core, Venus, the
-  compiler, the layer and presentation have it (on Mali too, with no copy
-  and no CPU wait, 2026-11-23). On Mali every amendment item is done
-  (2026-11-23): multisampling, layers, multiview, transfers as GPU kernels,
-  sparse resources; polygon modes and more than one viewport stay off (the
-  hardware has no polygon modes, and its scissor array faulted on the
-  board). OpenGL ES 2.0 and EGL are our own library over the core (D183,
-  2026-11-27), with a GLSL ES front end into the compiler; glmark2, a tier
-  1 port, runs every scene off-screen on the board above AbyssBSD's
-  Panfrost (score 4879 against 3064; docs/boards/orangepi-6-plus/gl.md);
-  each scene and the score are budgets at 98% of Panfrost's
-  (`gl.glmark2.*`, V6f's), printed by glmark2 and checked by the board's
-  run of `esp-board-glmark2`.
-  vkmark 2025.01, a tier 1 port, runs every scene on the board headless
-  (score 9283 at 800x600 then, 8055 on 2026-12-06 after the conformance
-  work, item 16) and in a Radharc window: 6051 then presented mailbox
-  (D184, 2026-11-28: Radharc and the Vulkan layer present mailbox as well
-  as FIFO, and the display's present no longer holds Radharc's lock), 58
-  FIFO at the display's 60 Hz (from 13: Radharc's scanout direct never
-  attached, and each frame re-uploaded the windows' chrome;
-  docs/boards/orangepi-6-plus/vk.md); its references, panvk on the board's
-  Ubuntu with GNOME (D177) and on its FreeBSD with sway, score 2899 and
-  2273 headless (VectraOS 3.2 and 4.1 times them, with the same frames:
-  frame 100 of every scene matches lavapipe's and panvk's, and panvk's GPU
-  takes up to twenty times as long for them) and 2088 and 2539 in a
-  window, mailbox as Radharc's (VectraOS 2.9 and 2.4 times them). The texture scenes'
-  GPU hang is fixed (no empty tile read), and phong (598 to 5240 FPS: an
-  inlined callee's variables were left in memory). A copy before a pass,
-  17 ms in Radharc's frame, was the copy kernel's own cost (a thread a unit:
-  an 800x600 image 8.8 ms, now 0.7), alone as beside another context;
-  loinnir-test judges it beside one. The Vulkan CTS is a tier 1 port
-  run as a report (D174's step 7, D205, 2026-11-30): 1361 cases of its
-  core groups, on the board's Mali 555 passing, 26 failing, 8 crashing
-  at f2d0ac39 (first 383, 150 and 30; under Venus 449, 100 and 34 before
-  them); the layer's own crashes and bugs of that run are fixed since, all
-  eight crashes gone from the cases that had them (docs/boards/orangepi-6-plus/cts.md).
-  The video codec (the linlon-vpu spec): vpu(3) brings the engine up
-  and boots its firmware on the board (2026-12-03), and the video class
-  (D207, video(3)) is served by a software test codec and by vpu, whose
-  H.264 decoder runs on the engine for the class (vpu-test, run by
-  board-test, decodes a stream of I_PCM macroblocks of its own writing
-  and compares each frame byte for byte, 2026-12-03; with P pictures,
-  skipped and mixed, and frames held as references, the same evening).
-  The H.264 encoder runs too (2026-12-03; vpu-test encodes six frames and decodes them back on the engine).
-  HEVC decode and encode and VP9 decode run the same way (2026-12-04): vpu-test decodes an HEVC stream of PCM and skipped coding units
-  byte for byte, as for H.264 (the CABAC written by the test), encodes and decodes back an HEVC clip within PSNR bounds, and decodes a
-  lossless VP9 sample of six pictures equal to its source.
-  The NPU (zhouyi(3), 2026-12-03): brought up, identified (3 cores) and
-  running no-op jobs on the board; its programs come from Arm China's
-  Compass compiler on the host (the owner). Our loader for that compiler's
-  output runs a compiled ResNet-50 on the board (2026-12-03): the model
-  names its sample picture's class in about 2.3 ms. The accelerator class
-  (accel(3), D208, accepted 2026-12-03) followed: sessions at /dev/accel/0 load a model
-  container (a .vxm made on the host by vx npu convert) and run jobs on
-  tensor buffers of the client's, which npu-test drives; a model runs
-  again and again, zhouyi writing only the task TCB chain before each job
-  (2026-12-03). Next is the class's second backend (V8). Open: which of
-  the four TCB words the NPU writes stops a rerun.
-- **Logging** (D209, accepted 2026-12-04; the owner asked for fewer
-  pages of boot output, the noise in a debug build only, and self-tests
-  kept out of the production code): every record has a severity, the
-  console shows INFO and above with W> and E>, and `croi.log=` sets a
-  level for the kernel and each program (slices 1 and 2); one test
-  report for every test program, a passing check at DEBUG and a
-  failure at ERROR with what came before it, and status files printed
-  only for what failed (slices 3 and 4, 2026-12-04: the board's console
-  from 1730 lines with 677 records dropped to 646 with none); writers
-  paced, with a `log.dropped` budget of 0 that fails a QEMU test or a
-  board run (slice 5, 2026-12-05); the drivers' routine lines at DEBUG,
-  and `croi.log=` reaching the drivers devmgr starts, which it had not
-  (slice 6, 2026-12-05); a line that has been said not said again, the
-  BTI warnings on a board boot 15 for 72, and the launcher's stop
-  seeing every service end (slice 7, 2026-12-05); `CROI_DEBUG` and the
-  release presets, each release built and booted in `vx ci` (slice 8);
-  and the kernel's self-tests and the test verbs linked only into a
-  debug build, with a size budget on the release kernel (slice 9, both
-  2026-12-05; a release still allows the debugging syscalls with
-  `croi.debug_syscalls=on`, the owner). Open: the release bootfs's
-  allow list, and performance judged on test hardware, the Orange Pi 6
-  Plus: `vx bench` still needs KVM, so nothing runs it there yet.
-- **Audio** (V6f item 3, begun in QEMU 2026-11-26, on the board
-  2026-11-30, D182): the graph and the buffer as the hardware's are decided
-  (D179, D180), and its clock is a counter (D181); audio(3)'s class and
-  virtio-snd(3) play and record in boot-audio, and the audio service,
-  audio(4), mixes push streams into the leased device in
-  boot-audio-service; hda(3) does both on QEMU's HD Audio, and plays on
-  the Orange Pi 6 Plus's ALC269 (board-test). Next: its headphone jack,
-  capture on the board, DisplayPort audio.
-- **Crash records** (V6g item 12, D191, 2026-11-29): a crashed process is held
-  by crashd, recorded in `/data/crash` and announced as a notice; a kernel
-  panic leaves a checked record in a RAM region the loader reserves, which
-  the next boot prints and crashd publishes (crash(6), crashlog(6)).
-- **Paused:** V6b, the Orange Pi RV2 (the owner, 2026-11-20). Its
-  kernel runs on the board's harts from our own devicetree (D154), V3's
-  link and the native suite pass there, 8 of its budgets over their
-  limits (the ring's two accepted), its microSD is /data, and power(8)
-  keeps its thermal zones and steps its CPUs (D160-D162). The RV2
-  notebook's "Handoff, 2026-11-02" is where to pick it up.
-- **Next, beside V6f:** V6g, VectraOS installed on the board (the
-  owner, 2026-11-28): from a USB stick onto the NVMe beside what is
-  there, with its own boot entry, applications from the desktop on the
-  GPU, and TLS 1.3 ahead of V10, ready for the native applications.
-  Every item is in (2026-11-29), and VectraOS is installed on the
-  board's 990 PRO beside FreeBSD, its own entry last, and its exit is
-  met on the board (2026-11-29). Since: the GPU-priority right
-  (D198) and no service but the launcher holding the whole system
-  resource (D201); the installed system updates itself through `vx
-  update`, a new ESP holds two copies, and a volume app whose libraries
-  changed says "rebuild needed" (D202); A/B slots with trial boots and a
-  way back (D204, 2026-11-30; on the board, board-test passed with its
-  loader, and a trial of slot b counted its start and wrote the record
-  through the firmware; the installed system's 249 MiB ESP needs room for
-  two copies before it can take a slot update);
-  windows' shadows, a popup per menu level and panels at the screen's
-  edge (D200), and apps' own icons in Deskbar (2026-11-29); one UI
-  scale per output (D203, 2026-11-30; rio's windows aren't scaled, and a
-  window across two outputs has no resampled view). Fixed on the way
-  (2026-11-30): the warm boot's timer storm (boot-crash-warm), the
-  sampler self-tests' fixed time, the Mali GPU hang (the firmware's
-  10 ms shader-core power-off: the cores now stay powered while the GPU
-  is, idle power unmeasured, and the firmware's own trace isn't read),
-  and amd64's stuck CPU (the panic quiesce list's lock); boot-venus's
-  QEMU that once printed nothing in 230 s on brimstone (Venus rendered on
-  the GPU driving brimstone's re-probing display; it renders on the AMD
-  iGPU there now, and qemu.sh records a silent QEMU's host stacks); four
-  checks that judged speed now judge state, and the interrupt suite's
-  quiet windows are judged by order (a fire made after the device stops
-  is the next packet).
-- **V6h, usability** (the owner, 2026-12-08): what V6f's items left, and
-  what daily driving the board finds, taken together.
+**Milestones**
+
+- **V0 to V7 are done**, on Croi: the kernel, the userland, the bring-up
+  link, Taisce, the desktop, the Orange Pi 6 Plus and the swarm.
+- **V6f is done** (the owner, 2026-12-08, closed as it stood), with one
+  budget open, `gl.glmark2.shadow`, 1% over its limit. How its exit ran is
+  in its section; what it left is in V6h.
+- **V6g**, VectraOS installed on the board, met its exit on the board on
+  2026-11-29. Trial boots and A/B slots followed (D204).
+- **V6h goes on**: usability, from what V6f left and what daily driving
+  finds. Its table is the list of what is left. Many of its rows from the
+  component review are about Croi's kernel, whose code is gone: check a row
+  against the tree before taking it up.
+- **V6b, the Orange Pi RV2, is paused** (the owner, 2026-11-20). Its
+  notebook's "Handoff, 2026-11-02" (`docs/boards/orangepi-rv2/README.md`)
+  says where to pick it up, and "rv64's build and tests, for when it comes
+  back" what went with Croi. It needs the kernel's rv64 first.
 - **Then:** V6b's rest, then the amd64 board (V6c), which waits (the owner),
-  then the devicetree boards (V6d, V6e: D154, D155); then compute (V8). Below, after the briefs: what the finished
-  milestones left open, then the milestones ahead.
-- **Backlog (proposed):** eight items from a review of the Rust
-  reenvisioning (`../Vectra-OS`), B1 to B8 below the milestones:
-  checks shown able to fail, supply leases, observed confinement and
-  coherence, whole-machine checks, and smaller ones.
-- **Testing (D88):** `vx test --changed` runs what a change risks, reading
-  build files for what they name. Each arch's QEMU tests run in parallel
-  and take under 5 minutes, and a check that flakes is removed, not
-  retried. The full suite, `vx ci`, closes a milestone.
+  then the devicetree boards (V6d, V6e: D154, D155); then compute (V8).
+  Below, after the briefs: what the finished milestones left open, then the
+  milestones ahead.
 
-Milestones run in order. Each one puts in place what the next one
-depends on. Board bring-up is attempted only once its dependencies are in
-place, each finished in QEMU first (D76).
+**Under way**
+
+- **Speed on Athanor.** The owner's order after the switch: the kernel that
+  loads anywhere (done 2026-12-24), then speed against
+  `bench/history/sky1.tsv`, then maintainability. What was measured, taken
+  and not taken is in the scope's §12.5, whose last entries are the newest.
+  glmark2 scored 2988 on the board there, against 4879 on Croi
+  (`docs/boards/orangepi-6-plus/gl.md`). No running check judges the
+  budgets that m2 measured (`docs/performance.md`, "Kernel and IPC").
+- **The interface guide** (`docs/design/hig.md`, merged 2026-12-24). Its
+  Safety group is built (D224 to D226), with themes and their fonts in
+  packages (D222, D223). Next in it: the menus, and what D223 lists as
+  next. Owed: a look at the prompts and Preferences on the board's screen,
+  and a test of a real restart from Deskbar's menu.
+- **The component review** (`docs/review.md`) is parked by the owner
+  (2026-12-15). What it did and still owes, in order, is V6h's row
+  "Component review, parked".
+
+**Open, and noted only here**
+
+- Board runs owed since 2026-12-09, before the switch: Inspector's groups
+  (D218), vulkan-test's check of robust access (962be821), and a look at
+  Deskbar's capture lamp on a screen.
+- A rewrite of the kernel in modern C++ was tried on Croi and found no real
+  advantage, so the kernel stays Embedded Swift, and what lags is profiled
+  and fixed in Swift (the owner, 2026-12-09). What lead the C++ had came
+  mostly from inlining that Swift's `-Osize` leaves out (5b0f233b).
+- From Croi's gates, never explained: a guest of 512 MiB went to memory
+  pressure in launch-test's 64 MiB copy and read (known issue 13,
+  1e4c1afd); and once on arm64 a restarted fs never served, not seen again
+  after the kernel Mutex's races were fixed (2a43073a).
+
+**How work is done here**
+
+- **Milestones run in order.** Each one puts in place what the next one
+  depends on. Board bring-up is attempted only once its dependencies are in
+  place, each finished in QEMU first (D76).
+- **Testing (D88):** `vx test --changed` runs what a change risks, and the
+  full suite, `vx ci`, closes a milestone. A check that flakes is removed,
+  not retried. Each arch's QEMU tests are to take under 5 minutes, and
+  don't yet: 338 s on amd64 and 395 s on arm64 at 58bc2f0f (scope §12.5).
+- **The backlog** from a review of the Rust reenvisioning (B1 to B8, below
+  the milestones) is done, on Croi. What it left open is in its table.
 
 ## V0. Ground — done 2026-10-15
 
