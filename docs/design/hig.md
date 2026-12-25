@@ -73,9 +73,9 @@ preference app for each area, and overlapping windows by default.
 |---|---|---|
 | G6 | Hide, zoom, send to a workspace, tile and swap are gestures or Super chords. No menu lists them | The window menu, on a right click of the title or by key (H-4.15) |
 | G7 | Done: Terminal, Guide and every preference app have a menu bar | Every window with commands has a menu bar (H-5.2, H-5.20) |
-| G8 | Done but for Settings and Help: File, then Edit, View and the app's own (Guide's Go, a query's Query) | File, Edit, Search, View, the app's own, Settings, Help, in that order (H-5.6) |
+| G8 | Done but for Settings: File, then Edit, View and the app's own (Guide's Go, a query's Query) | File, Edit, Search, View, the app's own, Settings, Help, in that order (H-5.6) |
 | G9 | Done but for Undo: Tracker has none for a file operation | Dimmed when they can't act (H-5.10); the current view marked (H-5.9); Undo for move, rename and trash |
-| G10 | No Help menu, and no search of an app's commands | Help is last, and its first item searches the menus and shows where each command lives (H-18.2) |
+| G10 | Done but for the app's manual page, which needs Guide started when it isn't running: Help is last in every bar and searches it (uicore(2)) | Help is last, and its first item searches the menus and shows where each command lives (H-18.2) |
 
 ### Where the menu bar is
 

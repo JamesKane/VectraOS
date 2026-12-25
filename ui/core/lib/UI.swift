@@ -64,6 +64,9 @@ public struct BoxFlags: OptionSet, Sendable {
   /// Focused, it takes every key as it comes (a terminal): no Tab
   /// focus moves, no key bindings.
   public static let rawKeys = BoxFlags(rawValue: 512)
+  /// A press on it leaves the keyboard's focus where it is, though Tab
+  /// doesn't stop at it (a menu's title and its items).
+  public static let keepsFocus = BoxFlags(rawValue: 1024)
 }
 
 /// A key the kit acts on (the keyboard's usage, normalized by the input
@@ -323,6 +326,8 @@ public struct UI: Sendable {
   /// first item.
   var menuStep = 0
   var selectFirstOnOpen = false
+  /// The Help menu's search (HelpMenu.swift).
+  var help = HelpSearch()
   /// The last click: on what, when and where (a double-click's first).
   var lastClick: (key: UInt64, time: Int64, x: Float, y: Float)? = nil
   /// Where the pointer went down on what's being dragged (an icon field's
@@ -570,7 +575,7 @@ public struct UI: Sendable {
 
     // A press on nothing focusable takes focus away.
     if input.pressed && !boxes.indices.contains(where: {
-      answers($0) && boxes[$0].flags.contains(.focusable) && boxes[$0].rect.contains(input.pointerX, input.pointerY)
+      answers($0) && !boxes[$0].flags.isDisjoint(with: [.focusable, .keepsFocus]) && boxes[$0].rect.contains(input.pointerX, input.pointerY)
     }) {
       focus = 0
     }

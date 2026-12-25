@@ -29,7 +29,7 @@ keys move first (G11, and G14 with it).
 
 ## The cost
 
-A program in a terminal that wants Alt-X, C, V, N, W or Enter for itself doesn't
+A program in a terminal that wants Alt-X, C, V, N, W, Enter, Escape or Shift-/ for itself doesn't
 get it. A setting that gives a terminal every Alt key is left until someone
 needs it. Hands that know Control-C from other desktops have to learn Alt.
 

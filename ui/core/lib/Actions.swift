@@ -219,12 +219,14 @@ extension UI {
   /// the focused text field keeps its keys. What's left stays in the
   /// frame's input.
   mutating func routeKeys() {
+    takeSearchText()
     var kept: [KeyPress] = []
     menuKeys.removeAll(keepingCapacity: true)
     menuStep = 0
     // A focused box that takes keys raw gets them as they came, all but
     // the window's commands'.
-    if focus != 0, let s = slot(focus), slots[s].flags.contains(.rawKeys) {
+    // (An open menu has the keys first, whatever has focus.)
+    if submenus.menu == 0, focus != 0, let s = slot(focus), slots[s].flags.contains(.rawKeys) {
       guard input.keys.contains(where: { isCommand($0) }) else { return }
       for k in input.keys {
         if k.alt, let i = bindings.firstIndex(where: { $0 == k }) {
@@ -239,7 +241,14 @@ extension UI {
     for k in input.keys {
       // An open menu takes the arrows, Enter, Space and Escape, whatever has focus.
       if submenus.menu != 0, !k.control, !k.alt {
+        let searching = help.open != 0 && help.open == openMenu
         switch k.key {
+        // The search's: its space came as text.
+        case .space where searching: continue
+        case .backspace where searching:
+          if !help.text.isEmpty { help.text.removeLast() }
+          help.changed = true
+          continue
         case .up, .down, .left, .right, .enter, .space:
           menuKeys.append(k)
           continue
@@ -354,6 +363,15 @@ extension UI {
         selectFirstOnOpen = false
         submenus.sel = firstEnabled(entries)
       }
+      if let place = help.showing {
+        help.showing = nil
+        submenus = (key, place.path, place.item)
+      }
+    }
+    if help.changed, entries.first?.search != nil {
+      help.changed = false
+      submenus.sel = firstEnabled(entries)
+      menuByKeys = true
     }
     var closed = false
     if !menuKeys.isEmpty {
@@ -406,7 +424,10 @@ extension UI {
 
   /// Whether `e` can be chosen or opened: not dimmed, and an action or a
   /// submenu.
-  func selectable(_ e: MenuItem) -> Bool { !(e.dimmed || (actionIndex(e.action) == nil && e.submenu == nil)) }
+  func selectable(_ e: MenuItem) -> Bool { 
+    if e.search != nil { return false }
+    return e.shows != nil || !(e.dimmed || (actionIndex(e.action) == nil && e.submenu == nil))
+  }
 
   /// The first item a key can select (-1: none).
   func firstEnabled(_ entries: [MenuItem]) -> Int { entries.firstIndex { selectable($0) } ?? -1 }
@@ -464,6 +485,9 @@ extension UI {
           again = true
         } else if k.key == .right {
           if submenus.path.isEmpty { menuStep = 1 }
+        } else if let place = items[sel].shows {
+          help.chosen = place
+          chosen = true
         } else if let i = actionIndex(items[sel].action) {
           invoke(actions[i].name, items[sel].arguments, .key, building: true)
           chosen = true
@@ -522,8 +546,8 @@ extension UI {
     var width = Theme.cqw(12)
     let mark = UI.menuMarkRoom(entries)
     for e in entries {
-      let i = actionIndex(e.action)
-      let label = e.label ?? i.map { actions[$0].label } ?? e.action
+      let i = actionIndex(e.shows?.action ?? e.action)
+      let label = e.search.map { $0 + "|" } ?? e.label ?? i.map { actions[$0].label } ?? e.action
       let k = i.flatMap { bindings[$0] }.map { painter.measure($0.description, keyStyle) + keyStyle.padding.right } ?? 0
       let arrow = e.submenu != nil ? painter.measure(" ▸", keyStyle) + keyStyle.padding.right : 0
       let icon = e.icon == nil ? 0 : UI.menuIconRoom
@@ -554,7 +578,7 @@ extension UI {
     let rect = slot(menuKey).map { slots[$0].rect } ?? Rect(x: 0, y: 0, width: 0, height: 0)
     let markRoom = UI.menuMarkRoom(entries)
     for (n, e) in entries.enumerated() {
-      let i = actionIndex(e.action)
+      let i = actionIndex(e.shows?.action ?? e.action)
       let itemID = e.itemID(n, in: entries)
       let key = UI.hash(menuKey, itemID)
       if e.ruleBefore {
@@ -563,15 +587,22 @@ extension UI {
       let open = depth < submenus.path.count && submenus.path[depth] == n
       let dim = e.dimmed || (i == nil && e.submenu == nil)
       let selected = depth == submenus.path.count && submenus.sel == n
-      let lit = ((hot == key && !menuByKeys) || open || selected) && !dim
-      let cls = dim ? "menu.item.dimmed" : lit ? "menu.item.hot" : n == 0 && hasDefault ? "menu.item.default" : "menu.item"
-      let s = self.open(itemID, class: lit ? "menu.row.hot" : "menu.row", width: .percent(1), height: .children(),
-                        axis: .horizontal, flags: dim ? [.clickable, .background] : [.clickable, .background, .focusable])
+      // (A dimmed one is selected only by the search, which shows where it is.)
+      let lit = ((hot == key && !menuByKeys) || open || selected) && !dim && e.search == nil
+      let empty = e.search?.isEmpty == true
+      let cls = dim || empty ? "menu.item.dimmed" : lit ? "menu.item.hot" : n == 0 && hasDefault ? "menu.item.default" : "menu.item"
+      let s = self.open(itemID, class: lit || (selected && dim) ? "menu.row.hot" : "menu.row", width: .percent(1), height: .children(),
+                        axis: .horizontal, flags: dim || e.search != nil ? [.clickable, .background, .keepsFocus] : [.clickable, .background, .focusable])
       boxes[boxes.count - 1].role = .menuItem
       // (A dimmed item has no action: a reader sees it can't be chosen.)
       boxes[boxes.count - 1].action = dim ? -1 : i.map { Int32($0) } ?? -1
-      let label = e.label ?? i.map { actions[$0].label } ?? e.action
-      boxes[boxes.count - 1].label = label
+      let name = e.label ?? i.map { actions[$0].label } ?? e.action
+      boxes[boxes.count - 1].label = name
+      if let text = e.search {
+        boxes[boxes.count - 1].role = .textField
+        boxes[boxes.count - 1].value = text
+      }
+      let label = e.search.map { $0.isEmpty ? name : $0 + "|" } ?? name
       if e.checked == true { boxes[boxes.count - 1].states.insert(.checked) }
       if markRoom > 0 {
         let ink = theme.style(cls).ink, on = e.checked == true, size = Theme.cqw(0.7)
@@ -616,7 +647,10 @@ extension UI {
         submenus.sel = path.count == depth && !dim ? n : -1
       }
       // (A dimmed item is hovered, to close a submenu, never chosen.)
-      if s.clicked, let i, !dim {
+      if s.clicked, let place = e.shows {
+        help.chosen = place
+        closed = true
+      } else if s.clicked, let i, !dim, e.search == nil {
         invoke(actions[i].name, e.arguments, .pointer, building: true)
         closed = true
       }

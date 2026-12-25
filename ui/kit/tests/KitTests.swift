@@ -77,7 +77,7 @@ func shipped(_ name: String) throws -> Theme {
   let app = Songs()
   let r = kit(app)
   r.frame(FrameInput())
-  r.frame(FrameInput(keys: [KeyPress(.tab), KeyPress(.tab)]))  // past the menu's title, to the field
+  r.frame(FrameInput(keys: [KeyPress(.tab)]))  // to the field: the menu bar is no stop of Tab's
   r.frame(FrameInput(text: "trip"))
   #expect(app.query == "trip")
   // A click on Add.
@@ -177,7 +177,7 @@ final class Raw: App {
   let app = Songs()
   let r = kit(app)
   r.frame(FrameInput())
-  r.frame(FrameInput(keys: [KeyPress(.tab), KeyPress(.tab)]))
+  r.frame(FrameInput(keys: [KeyPress(.tab)]))
   r.frame(FrameInput(text: "abc"))
   // A view appears before the field: the field, keyed by its id, keeps
   // its focus and caret.

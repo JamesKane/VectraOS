@@ -93,6 +93,11 @@ Alt-A selects all of its text, and Control with an arrow, Backspace or Delete mo
 
 `StandardCommand` is the commands that programs share, each with its label and its key, held with Alt: New (N), Open (O), Save (S), Save as (Shift-S), Print (P), Close (W), Quit (Q), Undo (Z), Redo (Shift-Z), Cut (X), Copy (C), Paste (V), Select all (A), Find (F), Find again (G), Find previous (Shift-G) and Settings (the comma), and Delete on the Delete key.
 `Action(_:_:label:)` declares one under the program's own name for it, with another label if it says what it acts on ("New folder").
+A menu bar adds Help, its last menu, itself: a search of the window's own menus (Alt-Shift-/).
+What is typed while it is open goes to the search, without the focus moving, and finds the items whose names, with their menus', have every word of it, up to twelve; a submenu is searched one level down.
+A result shows the item's menus and its key, and choosing it opens that menu with the item selected, without running it, one that can't act now too.
+Alt-Escape opens the first menu, or shuts the open one; the arrows move from there, and Tab doesn't stop at a menu's title.
+A press on a menu leaves the focus where it was, and while a menu is open nothing typed reaches the window.
 `MenuSpec.edit` is the Edit menu of a window with text fields: Undo, Redo, Cut, Copy, Paste and Select all for the focused field, dimmed while none has the focus, then the window's own items.
 A program gives no standard key to anything else, and binds a command of its own with `KeyPress.command`, never with Control.
 Tab moves the focus and Space presses the control that has it. Return presses none, so a key pressed out of habit answers no question.

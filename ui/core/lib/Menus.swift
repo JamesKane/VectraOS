@@ -59,6 +59,10 @@ public struct MenuItem {
   public var checked: Bool?
   /// The focused text field's (Copy): dimmed while none has the focus.
   var ofField = false
+  /// The Help menu's search, with its text; and a result of it, which shows
+  /// where a command is.
+  var search: String?
+  var shows: MenuPlace?
   public var submenu: (() -> [MenuItem])?
   public var holds: [String]
   public init(_ action: String, label: String? = nil, arguments: [ActionValue] = [], dimmed: Bool = false,
@@ -93,13 +97,17 @@ public struct MenuItem {
 
 extension UI {
   /// Be's menu bar, across the open box (a window's content, at its top).
+  /// Help, its last menu, is the bar's own (HelpMenu.swift). Its titles
+  /// aren't stops of Tab's: Alt-Escape opens the first.
   public mutating func menuBar(_ id: String, _ menus: [MenuSpec]) {
     // The fields' commands, before the first field is built.
     if menus.contains(where: { $0.entries.contains { $0.ofField } }) {
       declareUndo()
       declareEditing()
     }
+    declareMenuKeys()
     let editing = editingText
+    let own = menus, menus = own + [MenuSpec("Help", ["help.search"])]
     open(id, class: "menubar", width: .percent(1), height: .children(), axis: .horizontal, flags: [.background])
     accessible(.group, label: "Menu bar")
     let bar = boxes[boxes.count - 1].key
@@ -111,7 +119,7 @@ extension UI {
       titles.append(title)
       let isOpen = openMenu == title
       let s = box("t\(i)", class: isOpen ? "menubar.title.open" : "menubar.title", text: m.title,
-                  flags: [.clickable, .background, .text, .focusable])
+                  flags: [.clickable, .background, .text, .keepsFocus])
       accessible(.menu, label: m.title)
       if s.pressed {
         openMenu = isOpen ? 0 : title
@@ -122,11 +130,27 @@ extension UI {
       }
       if openMenu == title { openMenuBar = bar }
     }
+    if take("menubar.open") != nil {
+      // (With a menu open, it shuts it.)
+      let shut = openMenu != 0 && openMenuBar == bar
+      (openMenu, openMenuBar, selectFirstOnOpen, menuByKeys) = (shut ? 0 : titles[0], bar, !shut, true)
+    }
+    if take("help.search") != nil { (openMenu, openMenuBar, menuByKeys) = (titles[own.count], bar, true) }
+    if let place = help.chosen, openMenuBar == bar {
+      help.chosen = nil
+      help.showing = place
+      (openMenu, menuByKeys) = (titles[place.menu], true)
+    }
+    if openMenu == titles[own.count] {
+      if help.open != openMenu { help = HelpSearch(open: openMenu) }
+    } else if help.open == titles[own.count] {
+      help.open = 0
+    }
     for (i, m) in menus.enumerated() {
       let r = slot(titles[i]).map { slots[$0].rect }
       let shown = openMenu == titles[i] && r != nil
       let at = (r?.x ?? 0, (r?.y ?? 0) + (r?.height ?? 0))
-      var entries = m.entries
+      var entries = i == own.count ? (shown ? helpEntries(own) : []) : m.entries
       if !editing { for n in entries.indices where entries[n].ofField { entries[n].dimmed = true } }
       if menu("m\(i)", shown: shown, at: at, entries: entries, hasDefault: false) && openMenu == titles[i] { openMenu = 0 }
     }

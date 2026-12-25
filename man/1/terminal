@@ -63,7 +63,7 @@ Cut and Copy are dimmed with nothing selected.
 The File menu's New window opens another, its `rc` in this one's directory, and Close is the close box's.
 While a menu is open it has the arrows, Enter, Space and Escape.
 A program with the window's surface has the window under the menu bar.
-Alt-X, Alt-C, Alt-V and Alt-Enter are the Edit menu's keys, and Alt-N and Alt-W the File menu's; no program in the window hears them.
+Alt-X, Alt-C, Alt-V and Alt-Enter are the Edit menu's keys, Alt-N and Alt-W the File menu's, and Alt-Escape and Alt-Shift-/ the menu bar's and its search's (uicore(2)); no program in the window hears them.
 The clipboard is Radharc's (radharc(4)), its text `snarf`.
 `rc` writes `wdir` at each prompt after its directory changes, so a file name in a compiler's message opens from where it was run.
 

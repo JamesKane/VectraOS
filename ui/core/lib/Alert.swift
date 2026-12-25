@@ -252,6 +252,7 @@ extension UI {
     submenus = (0, [], -1)
     menuKeys.removeAll(keepingCapacity: true)
     menuStep = 0
+    help = HelpSearch()
     wheelTarget = (0, 0)
     for k in input.keys where !k.control && !k.alt {
       switch k.key {

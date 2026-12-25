@@ -168,8 +168,7 @@ private struct Asked {
     u.end()
   }
   frame()
-  frame(FrameInput(keys: [KeyPress(.tab)]))
-  frame(FrameInput(keys: [KeyPress(.space)]))
+  frame(FrameInput(keys: [KeyPress(.escape, alt: true)]))
   frame()
   #expect(u.overlayAreas.count == 1)
   frame(alert: true)
