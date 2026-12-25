@@ -751,7 +751,7 @@ public final class Session {
       // (Shift and the wheel scroll across: the wheel's own modifiers.)
       w.input.shift = wheel.modifiers.contains(.shift)
       w.due = true
-    case .keyDown(let k) where !w.runner.ui.alertShown && !isCommand(w, k) && onKey?(w, k, true) == true:
+    case .keyDown(let k) where !w.runner.ui.alertShown && !w.runner.ui.menuOpen && !isCommand(w, k) && onKey?(w, k, true) == true:
       w.keyAt = k.time ?? Deadline.now
     case .keyUp(let k):
       _ = onKey?(w, k, false)

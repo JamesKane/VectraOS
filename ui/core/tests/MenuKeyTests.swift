@@ -190,3 +190,68 @@ struct KeyMenu {
   m.frame(lost)
   #expect(m.closed && m.invoked.isEmpty)
 }
+
+/// A menu's choice in force has a check mark, its label the same either way, and the rows line up whether or not they
+/// are choices.
+@Test func aChoiceInForceIsChecked() throws {
+  var u = try ui(500, 300)
+  for (name, label) in [("list", "As list"), ("icons", "As icons"), ("clean", "Clean up")] { u.declare(Action(name, label: label)) }
+  var list = true
+  func frame() {
+    u.begin(FrameInput())
+    _ = u.menu("m", shown: true, at: (10, 10), entries: [MenuItem("list", checked: list), MenuItem("icons", checked: !list),
+                                                       MenuItem("clean", ruleBefore: true)], hasDefault: false)
+    u.end()
+  }
+  frame()
+  frame()
+  func checked() -> [String] { u.access.filter { $0.role == .menuItem && $0.states.contains(.checked) }.map(\.label) }
+  #expect(checked() == ["As list"])
+  let menu = UI.key("m", in: UI.key("#root"))
+  let xs = try ["list", "icons", "clean"].map { try #require(u.rect("label", in: UI.key($0, in: menu))).x }
+  #expect(Set(xs).count == 1)
+  let before = u.painter.list
+  list = false
+  frame()
+  #expect(checked() == ["As icons"] && u.changed && !u.painter.list.same(as: before))
+}
+
+/// The Edit menu every window with fields has: dimmed with no field focused, and the focused field's from the menu,
+/// which leaves it the focus.
+@Test func theEditMenuIsTheFocusedFields() throws {
+  final class Board: @unchecked Sendable { var text = "" }
+  let board = Board()
+  var u = try ui(500, 300)
+  u.clipboard = Clipboard(read: { board.text }, write: { board.text = $0 })
+  var text = "words"
+  func frame(_ input: FrameInput = FrameInput()) {
+    u.begin(input)
+    u.menuBar("bar", [.edit()])
+    u.textField("field", text: &text, width: .pixels(200))
+    u.end()
+  }
+  func click(_ r: Rect) {
+    let (x, y) = (r.x + 6, r.y + r.height / 2)
+    frame(FrameInput(pointerX: x, pointerY: y))
+    frame(FrameInput(pointerX: x, pointerY: y, down: true, pressed: true))
+    frame(FrameInput(pointerX: x, pointerY: y, released: true))
+    frame(FrameInput(pointerX: x, pointerY: y))
+  }
+  func item(_ label: String) throws -> Rect {
+    let n = try #require(u.access.first { $0.role == .menuItem && $0.label == label })
+    return Rect(x: n.x, y: n.y, width: n.width, height: n.height)
+  }
+  frame()
+  let bar = UI.key("bar", in: UI.key("#root"))
+  let title = try #require(u.rect("t0", in: bar)), field = try #require(u.rect("field", in: UI.key("#root")))
+  click(title)
+  #expect(u.access.filter { $0.role == .menuItem }.map(\.label) == ["Undo", "Redo", "Cut", "Copy", "Paste", "Select all"])
+  #expect(u.access.filter { $0.role == .menuItem }.allSatisfy { $0.action == -1 }, "nothing to edit")
+  frame(FrameInput(keys: [KeyPress(.escape)]))
+  click(field)
+  click(title)
+  click(try item("Select all"))
+  click(title)
+  click(try item("Copy"))
+  #expect(board.text == "words" && u.editingText)
+}

@@ -27,6 +27,18 @@ public struct MenuSpec {
     self.title = title
     self.entries = entries
   }
+
+  /// The Edit menu of a window with text fields: the fields' own commands,
+  /// in the order every program has them, then the window's.
+  public static func edit(_ more: [MenuItem] = []) -> MenuSpec {
+    var items = ["edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.selectAll"].map { MenuItem($0) }
+    for i in items.indices { items[i].ofField = true }
+    items[2].ruleBefore = true
+    items[5].ruleBefore = true
+    var rest = more
+    if !rest.isEmpty { rest[0].ruleBefore = true }
+    return MenuSpec("Edit", entries: items + rest)
+  }
 }
 
 /// A menu's entry (M6l): a declared action (with the caller's label and
@@ -41,12 +53,20 @@ public struct MenuItem {
   public var ruleBefore: Bool
   /// An icon before the label (Deskbar's apps).
   public var icon: IconRef?
+  /// A choice that is on or off, or one of several: whether it is the one
+  /// in force, which a check mark at the left says. Its label never
+  /// changes. nil: a command.
+  public var checked: Bool?
+  /// The focused text field's (Copy): dimmed while none has the focus.
+  var ofField = false
   public var submenu: (() -> [MenuItem])?
   public var holds: [String]
   public init(_ action: String, label: String? = nil, arguments: [ActionValue] = [], dimmed: Bool = false,
-              ruleBefore: Bool = false, icon: IconRef? = nil, holds: [String] = [], submenu: (() -> [MenuItem])? = nil)
+              ruleBefore: Bool = false, icon: IconRef? = nil, checked: Bool? = nil, holds: [String] = [],
+              submenu: (() -> [MenuItem])? = nil)
   {
     self.icon = icon
+    self.checked = checked
     self.action = action
     self.label = label
     self.arguments = arguments
@@ -74,6 +94,12 @@ public struct MenuItem {
 extension UI {
   /// Be's menu bar, across the open box (a window's content, at its top).
   public mutating func menuBar(_ id: String, _ menus: [MenuSpec]) {
+    // The fields' commands, before the first field is built.
+    if menus.contains(where: { $0.entries.contains { $0.ofField } }) {
+      declareUndo()
+      declareEditing()
+    }
+    let editing = editingText
     open(id, class: "menubar", width: .percent(1), height: .children(), axis: .horizontal, flags: [.background])
     accessible(.group, label: "Menu bar")
     let bar = boxes[boxes.count - 1].key
@@ -100,7 +126,9 @@ extension UI {
       let r = slot(titles[i]).map { slots[$0].rect }
       let shown = openMenu == titles[i] && r != nil
       let at = (r?.x ?? 0, (r?.y ?? 0) + (r?.height ?? 0))
-      if menu("m\(i)", shown: shown, at: at, entries: m.entries, hasDefault: false) && openMenu == titles[i] { openMenu = 0 }
+      var entries = m.entries
+      if !editing { for n in entries.indices where entries[n].ofField { entries[n].dimmed = true } }
+      if menu("m\(i)", shown: shown, at: at, entries: entries, hasDefault: false) && openMenu == titles[i] { openMenu = 0 }
     }
     // The open menu couldn't use a Left or Right: the bar's next or
     // previous menu opens, its first item selected (Be's BMenuBar).

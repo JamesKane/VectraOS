@@ -51,6 +51,7 @@ Put back, Escape, or no answer in 15 seconds puts back the one before.
 Radharc does so itself (radharc(4)), whatever has become of the window.
 
 In Grants, Revoke removes a recorded grant at once, so the app is asked again the next time; Grants has no Save, Use or Cancel, and no Edit menu.
+The File menu's Close is Cancel.
 
 A change made elsewhere, by rc's `attr` or another app, is shown as it is made: a thread waits on a watch of `/data/Settings` and wakes the window only for a change to its area.
 Nothing else wakes it.

@@ -103,13 +103,14 @@ extension UI {
     }
   }
 
-  /// Cut, Copy and Paste, declared (if they aren't already) with
-  /// Alt-X, Alt-C and Alt-V: the focused field's or text
+  /// Cut, Copy, Paste and Select all, declared (if they aren't already)
+  /// with Alt-X, Alt-C, Alt-V and Alt-A: the focused field's or text
   /// area's, through `clipboard`.
   public mutating func declareEditing() {
     if actionIndex("edit.cut") == nil { declare(Action("edit.cut", .cut)) }
     if actionIndex("edit.copy") == nil { declare(Action("edit.copy", .copy)) }
     if actionIndex("edit.paste") == nil { declare(Action("edit.paste", .paste)) }
+    if actionIndex("edit.selectAll") == nil { declare(Action("edit.selectAll", .selectAll)) }
   }
 
   /// Whether a text field has focus (it takes Undo and Redo).

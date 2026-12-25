@@ -486,19 +486,24 @@ public final class FolderWindow: App {
        walk("", now: now)
      },
      .submenu("New", holds: ["tracker.newFolder", "tracker.newQuery", "tracker.newFrom"]) { [self] in newMenu(now: now) },
-     MenuItem("tracker.paste", dimmed: FileClipboard.shared.paths.isEmpty, ruleBefore: true),
-     MenuItem("tracker.icons", ruleBefore: true), MenuItem("tracker.mini"), MenuItem("tracker.list"),
+     MenuItem("tracker.paste", dimmed: FileClipboard.shared.paths.isEmpty, ruleBefore: true)] + viewItems(ruled: true) + [
      MenuItem("tracker.cleanUp", dimmed: state.view == .list, ruleBefore: true), MenuItem("tracker.select"),
      MenuItem("tracker.selectAll"),
      .submenu("Add-ons", ruleBefore: true, holds: ["tracker.addOn"]) { [self] in addOnMenu() }]
   }
 
-  /// An entry's context menu: Open, Rename, Copy, Cut, Move to Trash,
+  /// An entry's context menu: Open, Rename, Cut, Copy, Move to Trash,
   /// Add-ons (after Route).
   func entryMenu() -> [MenuItem] {
-    [MenuItem("tracker.open"), MenuItem("tracker.rename"), MenuItem("tracker.copy", ruleBefore: true),
-     MenuItem("tracker.cut"), MenuItem("tracker.trash", ruleBefore: true),
+    [MenuItem("tracker.open"), MenuItem("tracker.rename"), MenuItem("tracker.cut", ruleBefore: true),
+     MenuItem("tracker.copy"), MenuItem("tracker.trash", ruleBefore: true),
      .submenu("Add-ons", ruleBefore: true, holds: ["tracker.addOn"]) { [self] in addOnMenu() }]
+  }
+
+  /// The views, the one shown checked.
+  func viewItems(ruled: Bool = false) -> [MenuItem] {
+    [MenuItem("tracker.list", ruleBefore: ruled, checked: state.view == .list),
+     MenuItem("tracker.icons", checked: state.view == .icons), MenuItem("tracker.mini", checked: state.view == .mini)]
   }
 
   public func setView(_ v: ViewMode) {
@@ -526,22 +531,25 @@ public final class FolderWindow: App {
   }
 
   @ViewBuilder var window: Group {
+    let selected = folder.selection.count
     VStack(width: .percent(1), height: .percent(1)) {
       MenuBar([MenuSpec("File", entries: [
                   MenuItem.submenu("New", holds: ["tracker.newFolder", "tracker.newQuery", "tracker.newFrom"]) { [self] in
                     newMenu(now: now)
                   },
-                  MenuItem("tracker.open", ruleBefore: true), MenuItem("tracker.parent"), MenuItem("tracker.rename"),
-                  MenuItem("tracker.trash"), MenuItem("window.close", ruleBefore: true),
+                  MenuItem("tracker.open", dimmed: selected == 0, ruleBefore: true),
+                  MenuItem("tracker.parent", dimmed: path.isEmpty), MenuItem("tracker.rename", dimmed: selected != 1),
+                  MenuItem("window.close", ruleBefore: true),
                 ]),
-               MenuSpec("Edit", entries: [MenuItem("tracker.copy"), MenuItem("tracker.cut"),
+               MenuSpec("Edit", entries: [MenuItem("tracker.cut", dimmed: selected == 0),
+                                          MenuItem("tracker.copy", dimmed: selected == 0),
                                           MenuItem("tracker.paste", dimmed: FileClipboard.shared.paths.isEmpty),
+                                          MenuItem("tracker.trash", dimmed: selected == 0),
                                           MenuItem("tracker.select", ruleBefore: true), MenuItem("tracker.selectAll"),
                                           MenuItem.submenu("Add-ons", ruleBefore: true, holds: ["tracker.addOn"]) { [self] in
                                             addOnMenu()
                                           }]),
-               MenuSpec("View", entries: [MenuItem("tracker.icons"), MenuItem("tracker.mini"), MenuItem("tracker.list"),
-                                          MenuItem("tracker.cleanUp", dimmed: state.view == .list, ruleBefore: true)])])
+               MenuSpec("View", entries: viewItems() + [MenuItem("tracker.cleanUp", dimmed: state.view == .list, ruleBefore: true)])])
       FolderContent(window: self)
       HStack(class: "status", width: .percent(1)) {
         Text(statusLeft, class: "status")

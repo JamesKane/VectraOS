@@ -59,6 +59,7 @@ final class NativeHost: GuideHost {
     session.appName = "Guide"
     let host = NativeHost(ns: ns)
     let app = GuideApp(library: ManualLibrary(pages: host.pages()), host: host)
+    app.onQuit = { session.stop() }
     let inbox = Inbox()
     func report() {
       var lines: [String] = []

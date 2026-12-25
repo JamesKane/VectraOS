@@ -21,7 +21,14 @@ public final class TerminalWindow: App {
   public var interrupt: (() -> Void)?
   /// Whether a command runs in it, which closing it would end.
   public var isRunning: (() -> Bool)?
-  /// The clipboard, for the menu's Cut, Paste, Snarf and Send (bin/terminal's:
+  /// Another window, in this one's directory (bin/terminal's).
+  public var openAnother: (() -> Void)?
+  /// The window is asked to close, as by its close box.
+  public var askToClose: (() -> Void)?
+  /// Where the text starts, under the menu bar (points): a program's
+  /// surface goes there too.
+  public internal(set) var textTop: Float = 0
+  /// The clipboard, for the menu's Cut, Copy, Paste and Send (bin/terminal's:
   /// the SDK's; none, they do nothing).
   public var clipboard: Clipboard?
   /// Its text's version when `text` last read it.
@@ -31,20 +38,21 @@ public final class TerminalWindow: App {
 
   public var title: String { files.label }
   public var closingLoses: ClosingLoss? { isRunning?() == true ? .command() : nil }
-  /// rio's menu: Cut, Paste, Snarf and Send, after the Route.
   public var actions: [ActionHandler] {
-    [ActionHandler(Action("terminal.cut", .cut)) { [self] _ in edit { w in
+    [ActionHandler(Action("terminal.new", .new, label: "New window")) { [self] _ in openAnother?() },
+     ActionHandler(Action("window.close", .close)) { [self] _ in askToClose?() },
+     ActionHandler(Action("terminal.cut", .cut)) { [self] _ in edit { w in
        w.clipboard?.write(w.text.selected)
        w.text.cut()
      } },
      ActionHandler(Action("terminal.paste", .paste)) { [self] _ in edit { w in
        w.deliver(w.text.paste(w.clipboard?.read() ?? ""))
      } },
-     ActionHandler(Action("terminal.snarf", .copy, label: "Snarf")) { [self] _ in edit { w in
+     ActionHandler(Action("terminal.copy", .copy)) { [self] _ in edit { w in
        if !w.text.selected.isEmpty { w.clipboard?.write(w.text.selected) }
      } },
      ActionHandler(Action("terminal.send", label: "Send", key: KeyPress(.enter, alt: true))) { [self] _ in edit { w in
-       // The selection is snarfed first, as rio's send.
+       // The selection is copied first, as rio's send.
        if !w.text.selected.isEmpty { w.clipboard?.write(w.text.selected) }
        w.deliver(w.text.send(w.clipboard?.read() ?? ""))
      } }]
@@ -71,7 +79,21 @@ public final class TerminalWindow: App {
     }
   }
 
-  public var body: Group { Group([TextView(window: self)]) }
+  /// The window's editing, in its menu bar and its context menu alike:
+  /// rio's Cut, Snarf, Paste and Send.
+  var editing: [MenuItem] {
+    let none = !text.document.hasSelection
+    return [MenuItem("terminal.cut", dimmed: none), MenuItem("terminal.copy", dimmed: none), MenuItem("terminal.paste"),
+            MenuItem("terminal.send", ruleBefore: true)]
+  }
+
+  public var body: Group {
+    VStack(width: .percent(1), height: .percent(1)) {
+      MenuBar([MenuSpec("File", entries: [MenuItem("terminal.new"), MenuItem("window.close", ruleBefore: true)]),
+               MenuSpec("Edit", entries: editing)])
+      TextView(window: self)
+    }
+  }
 
   /// Keys and text in the order they came: the window's text takes them all.
   public func takeInput(_ f: FrameInput) -> Bool {
@@ -118,7 +140,8 @@ struct TextView: View {
     if c.ui.focus == 0 { c.ui.focus(on: key) }
     var d = window.text.document
     c.ui.textArea(id, document: &d, class: window.text.holding ? "terminal.holding" : "terminal", label: "Text",
-                  width: .percent(1), height: .percent(1))
+                  width: .percent(1), height: .grow())
+    if let r = c.ui.lastRect(key: key) { window.textTop = r.y }
     // Only the pointer's changes: the caret and the selection.
     window.text.document.caret = window.text.document.clampedPosition(d.caret)
     window.text.document.anchor = window.text.document.clampedPosition(d.anchor)
@@ -128,6 +151,6 @@ struct TextView: View {
     if f.secondaryPressed, let r = c.ui.lastRect(key: key), r.contains(f.pointerX, f.pointerY) {
       c.ui.openContextMenu("text", subject: window.text.subject)
     }
-    c.ui.contextMenu("text", items: ["terminal.cut", "terminal.paste", "terminal.snarf", "terminal.send"])
+    c.ui.contextMenu("text", entries: window.editing)
   }
 }

@@ -13,6 +13,9 @@ guide
 # DESCRIPTION
 
 guide shows the manual in a window, as AmigaGuide showed its documents: a row of buttons, Contents, Index, Retrace, Previous page and Next page, over the place the viewer is at.
+The Go menu has the same: Contents and Index, the one shown checked; Retrace (Alt-Left), dimmed with nowhere to go back to; and Previous page (Alt-Page Up) and Next page (Alt-Page Down), dimmed while no page is shown.
+The File menu's Quit (Alt-Q) closes it.
+The place scrolls under the menu bar and the buttons, which stay.
 The window is titled Guide, whatever the viewer shows: the page it is at is its first line.
 
 When it starts it reads every page under `/lib/man` once, and opens at the Contents: each section, and each page in it with its summary.

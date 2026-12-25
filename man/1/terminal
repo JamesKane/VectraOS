@@ -58,8 +58,12 @@ The arrows still move the caret, unless a program has the window's surface, as v
 
 The wheel and the window's bars scroll the text, and a press places the caret; a drag selects.
 A right-click opens a menu whose Route sends the selection, or else the word at the caret without the brackets, quotes and punctuation around it, to the plumber (plumber(4)) from the window's directory, `wdir`.
-Its other items are those of Plan 9's rio: Cut puts the selection on the clipboard and takes it from the text, if it is all after the output point (otherwise it only snarfs); Paste types the clipboard's text at the caret, a newline in it sending; Snarf puts the selection on the clipboard; Send snarfs the selection, if there is one, and types the clipboard's text at the end with a newline, sending it.
-Alt-X, Alt-V, Alt-C and Alt-Enter are their keys, which no program in the window hears.
+Its other items are the Edit menu's, which are those of Plan 9's rio: Cut puts the selection on the clipboard and takes it from the text, if it is all after the output point (otherwise it only copies); Copy, rio's Snarf, puts the selection on the clipboard; Paste types the clipboard's text at the caret, a newline in it sending; Send copies the selection, if there is one, and types the clipboard's text at the end with a newline, sending it.
+Cut and Copy are dimmed with nothing selected.
+The File menu's New window opens another, its `rc` in this one's directory, and Close is the close box's.
+While a menu is open it has the arrows, Enter, Space and Escape.
+A program with the window's surface has the window under the menu bar.
+Alt-X, Alt-C, Alt-V and Alt-Enter are the Edit menu's keys, and Alt-N and Alt-W the File menu's; no program in the window hears them.
 The clipboard is Radharc's (radharc(4)), its text `snarf`.
 `rc` writes `wdir` at each prompt after its directory changes, so a file name in a compiler's message opens from where it was run.
 

@@ -364,7 +364,7 @@ func storyboardFonts() throws -> Fonts {
   r.frame(FrameInput(pointerX: at.x, pointerY: at.y, secondaryPressed: true))
   r.frame(FrameInput(pointerX: at.x, pointerY: at.y))
   let items = r.ui.access.filter { $0.role == .menuItem }.map(\.label)
-  #expect(items == ["Route", "Open", "Rename", "Copy", "Cut", "Move to Trash", "Add-ons"])
+  #expect(items == ["Route", "Open", "Rename", "Cut", "Copy", "Move to Trash", "Add-ons"])
   #expect(w.folder.selected().map(\.name) == ["notes.md"])
   // Route sends the file with its type (Tracker's own handler, not the
   // platform's text).
@@ -533,7 +533,7 @@ func storyboardFonts() throws -> Fonts {
   }
   ground()
   #expect(r.ui.access.filter { $0.role == .menuItem }.map(\.label)
-            == ["Route", "Desktop", "New", "Paste", "As icons", "As mini icons", "As list", "Clean up", "Select…",
+            == ["Route", "Desktop", "New", "Paste", "As list", "As icons", "As mini icons", "Clean up", "Select…",
                 "Select all", "Add-ons"])
   // Desktop ▸ home ▸ docs, chosen.
   try rest("Desktop")
@@ -724,4 +724,49 @@ func storyboardFonts() throws -> Fonts {
   var savedFile = FsIPC.FileClient(channel: saved.takeHandle())
   try savedFile.write(Array("saved draft".utf8))
   #expect(try v.entries("home/docs").contains { $0.name == "draft.md" })
+}
+
+/// The bar's items that need a selection are dimmed without one, Rename with two too, and the view shown is checked.
+@MainActor @Test func theMenuBarShowsWhatCanBeDone() async throws {
+  let rig = try Rig()
+  defer { rig.stop() }
+  let v = try rig.volume()
+  _ = try v.makeFolder(in: "", named: "home")
+  for n in ["a.txt", "b.txt"] { try rig.file("home/" + n) }
+  let host = Host()
+  let (w, r) = try window(v, "home", host: host)
+  settle(r, w)
+  func open(_ menu: String) throws {
+    let t = try #require(r.ui.access.first { $0.role == .menu && $0.label == menu })
+    click(r, (t.x + 6, t.y + t.height / 2))
+    r.frame(FrameInput())
+  }
+  func dimmed() -> [String] { r.ui.access.filter { $0.role == .menuItem && $0.action < 0 }.map(\.label) }
+  func close() { r.frame(FrameInput(keys: [KeyPress(.escape)])); r.frame(FrameInput()) }
+  try open("File")
+  #expect(dimmed() == ["New", "Open", "Rename"])  // (New is a submenu: no action.)
+  close()
+  try open("Edit")
+  #expect(Array(dimmed().prefix(4)) == ["Cut", "Copy", "Paste", "Move to Trash"])
+  close()
+  w.folder.selectAll()
+  r.frame(FrameInput())
+  try open("File")
+  #expect(dimmed() == ["New", "Rename"])
+  close()
+  try open("View")
+  func checked() -> [String] { r.ui.access.filter { $0.states.contains(.checked) }.map(\.label) }
+  #expect(checked() == ["As list"])
+  if let path = ProcessInfo.processInfo.environment["VX_MENU_SAMPLE"] {
+    var canvas = Canvas(width: Int(r.ui.width), height: Int(r.ui.height), color: 0x0A0A12)
+    r.ui.painter.render(into: &canvas)
+    var ppm = Array("P6\n\(canvas.width) \(canvas.height)\n255\n".utf8)
+    for p in canvas.pixels { ppm += [UInt8(p >> 16 & 0xFF), UInt8(p >> 8 & 0xFF), UInt8(p & 0xFF)] }
+    try Data(ppm).write(to: URL(filePath: path))
+  }
+  close()
+  w.setView(.icons)
+  r.frame(FrameInput())
+  try open("View")
+  #expect(checked() == ["As icons"])
 }

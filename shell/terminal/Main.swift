@@ -103,7 +103,7 @@ final class OpenWindow {
   /// (raw, 0: none), whether it is, and the size it was last given.
   var surface: UInt64 = 0
   var lent = false
-  var embedded: (width: Int32, height: Int32)?
+  var embedded: (top: Int32, width: Int32, height: Int32)?
   /// The view is out of sight, for an alert in the window.
   var aside = false
 
@@ -216,6 +216,13 @@ final class TerminalService {
     // (One opened to run a command is running it.)
     app.isRunning = { [self] in !command.isEmpty || o.shell?.isBusy(namespace) == true }
     app.interrupt = { files.post("interrupt") }
+    app.openAnother = { [self] in
+      open(command: "", directory: files.wdir, rect: Wctl.newRect(screen: screen, cascade: cascade.current))
+    }
+    app.askToClose = { [self] in
+      kit.runner.askToClose { [self] in delete(o) }
+      session.redraw(kit)
+    }
     app.clipboard = Clipboard(read: { Snarf.read() }, write: { Snarf.write($0) })
     windows.append(o)
     if hidden { hide(o, true) }
@@ -288,7 +295,7 @@ final class TerminalService {
     }
   }
 
-  /// The surface's view, lent: shown over the content.
+  /// The surface's view, lent: shown over the text, under the menu bar.
   func embed(_ o: OpenWindow) {
     if let raw = o.app.files.takeLent() {
       if o.surface != 0 { _ = Handle(raw: o.surface) }
@@ -297,18 +304,20 @@ final class TerminalService {
       o.embedded = nil
       o.app.text.keyRunes = true
     }
-    guard o.lent, let c = o.kit.configuration, o.embedded.map({ $0 != (c.width, c.height) }) ?? true else { return }
+    guard o.lent, let c = o.kit.configuration else { return }
+    let top = min(Int32((o.app.textTop * Float(c.scale) / 120).rounded()), c.height - 1), height = c.height - top
+    if let e = o.embedded, e == (top, c.width, height) { return }
     do throws(WindowError) {
       // The token goes with the first embed; after, the embedding is placed.
       if o.surface != 0 {
         let token = Handle(raw: o.surface)
         o.surface = 0
-        try session.embed(o.kit, token: token, id: 1, x: 0, y: 0, width: c.width, height: c.height)
+        try session.embed(o.kit, token: token, id: 1, x: 0, y: top, width: c.width, height: height)
       } else {
         // (Out of the window, not made smaller: the view keeps its size.)
-        try session.placeEmbedding(o.kit, id: 1, x: o.aside ? c.width : 0, y: 0, width: c.width, height: c.height)
+        try session.placeEmbedding(o.kit, id: 1, x: o.aside ? c.width : 0, y: top, width: c.width, height: height)
       }
-      o.embedded = (c.width, c.height)
+      o.embedded = (top, c.width, height)
     } catch {
       // Not a view's, or the view's gone already.
       takeBack(o)
@@ -435,6 +444,8 @@ final class TerminalService {
     // (What it was given holds the window.)
     o.app.changed = nil
     o.app.interrupt = nil
+    o.app.openAnother = nil
+    o.app.askToClose = nil
     tree.remove(o.directory)
     session.close(o.kit)
   }

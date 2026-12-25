@@ -34,7 +34,21 @@ public final class GuideApp: App {
   /// is shown in the window).
   public var title: String { "Guide" }
 
-  public var actions: [ActionHandler] { [] }
+  /// Alt-Q: the host ends it.
+  public var onQuit: (() -> Void)?
+
+  public var actions: [ActionHandler] {
+    [ActionHandler(Action("guide.quit", .quit)) { [self] _ in onQuit?() },
+     ActionHandler(Action("guide.contents", label: "Contents")) { [self] _ in viewer.go(.contents) },
+     ActionHandler(Action("guide.index", label: "Index")) { [self] _ in viewer.go(.index) },
+     ActionHandler(Action("guide.retrace", label: "Retrace", key: KeyPress(.left, alt: true))) { [self] _ in viewer.retrace() },
+     ActionHandler(Action("guide.previous", label: "Previous page", key: KeyPress(.pageUp, alt: true))) { [self] _ in
+       viewer.browse(forward: false, in: library)
+     },
+     ActionHandler(Action("guide.next", label: "Next page", key: KeyPress(.pageDown, alt: true))) { [self] _ in
+       viewer.browse(forward: true, in: library)
+     }]
+  }
 
   /// Goes to the page a link names, if the manual has it; whether it did.
   @discardableResult
@@ -59,7 +73,20 @@ public final class GuideApp: App {
     return lines
   }
 
-  public var body: Group { GuideView(app: self) }
+  /// Whether a page is shown, so that there is one before and after.
+  var onPage: Bool { if case .page = viewer.place { true } else { false } }
+
+  public var body: Group {
+    VStack(width: .percent(1), height: .percent(1)) {
+      MenuBar([MenuSpec("File", ["guide.quit"]),
+               MenuSpec("Go", entries: [MenuItem("guide.contents", checked: viewer.place == .contents),
+                                        MenuItem("guide.index", checked: viewer.place == .index),
+                                        MenuItem("guide.retrace", dimmed: viewer.history.isEmpty, ruleBefore: true),
+                                        MenuItem("guide.previous", dimmed: !onPage),
+                                        MenuItem("guide.next", dimmed: !onPage)])])
+      GuideView(app: self)
+    }
+  }
 }
 
 struct GuideView: View {
@@ -68,7 +95,7 @@ struct GuideView: View {
   func build(_ c: inout BuildContext, id: String) {
     let a = app
     let cq = Theme.cqw
-    c.ui.open("guide", class: "pane", width: .percent(1), height: .children(), axis: .vertical, flags: [.background])
+    c.ui.open("guide", class: "pane", width: .percent(1), height: .grow(), axis: .vertical, flags: [.background])
     // AmigaGuide's buttons.
     c.ui.open("buttons", width: .percent(1), height: .children(), axis: .horizontal)
     if c.ui.button("contents", "Contents") { a.viewer.go(.contents) }
@@ -82,6 +109,8 @@ struct GuideView: View {
     if c.ui.button("next", "Next page") { a.viewer.browse(forward: true, in: a.library) }
     c.ui.close()
     c.ui.box("rule", class: "menu.rule", width: .percent(1), height: .pixels(1), flags: [.background])
+    // The place scrolls under the bar and the buttons, which stay.
+    c.ui.openScroll("place", width: .percent(1), height: .grow())
     switch a.viewer.place {
     case .contents:
       for s in a.library.sections {
@@ -125,6 +154,7 @@ struct GuideView: View {
         c.ui.close()
       }
     }
+    c.ui.close()
     c.ui.close()
   }
 }

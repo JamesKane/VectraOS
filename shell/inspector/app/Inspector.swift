@@ -176,17 +176,16 @@ public final class Inspector: App {
       ActionHandler(Action("inspector.deselect", label: "Deselect process")) { [self] _ in
         selected = nil
       },
-      ActionHandler(Action("inspector.groups", label: "Group or list processes")) { [self] _ in grouped.toggle() },
+      ActionHandler(Action("inspector.groups", label: "Group processes")) { [self] _ in grouped.toggle() },
       ActionHandler(Action("inspector.quit", .quit)) { [self] _ in onQuit?() },
     ]
   }
 
   public var body: Group {
     VStack(width: .percent(1), height: .percent(1)) {
-      // The program's menu: Be's groups, Quit last below a rule.
-      MenuBar([MenuSpec("Inspector", entries: [MenuItem("inspector.deselect", dimmed: selected == nil),
-                                              MenuItem("inspector.groups"),
-                                              MenuItem("inspector.quit", ruleBefore: true)])])
+      MenuBar([MenuSpec("File", ["inspector.quit"]),
+               MenuSpec.edit([MenuItem("inspector.deselect", dimmed: selected == nil)]),
+               MenuSpec("View", entries: [MenuItem("inspector.groups", checked: grouped)])])
       HStack(class: "query", width: .percent(1)) {
         Text("Search", class: "query.label")
         Spacer(Theme.cqw(0.6))

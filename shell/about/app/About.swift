@@ -339,7 +339,7 @@ public final class About: App {
 
   public var body: Group {
     VStack(width: .percent(1), height: .percent(1)) {
-      MenuBar([MenuSpec("About", entries: [MenuItem("about.quit")])])
+      MenuBar([MenuSpec("File", ["about.quit"])])
       VStack(class: "pane", width: .percent(1), height: .percent(1)) {
         AboutColumns(sections: sections)
       }

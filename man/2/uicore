@@ -93,6 +93,7 @@ Alt-A selects all of its text, and Control with an arrow, Backspace or Delete mo
 
 `StandardCommand` is the commands that programs share, each with its label and its key, held with Alt: New (N), Open (O), Save (S), Save as (Shift-S), Print (P), Close (W), Quit (Q), Undo (Z), Redo (Shift-Z), Cut (X), Copy (C), Paste (V), Select all (A), Find (F), Find again (G), Find previous (Shift-G) and Settings (the comma), and Delete on the Delete key.
 `Action(_:_:label:)` declares one under the program's own name for it, with another label if it says what it acts on ("New folder").
+`MenuSpec.edit` is the Edit menu of a window with text fields: Undo, Redo, Cut, Copy, Paste and Select all for the focused field, dimmed while none has the focus, then the window's own items.
 A program gives no standard key to anything else, and binds a command of its own with `KeyPress.command`, never with Control.
 Tab moves the focus and Space presses the control that has it. Return presses none, so a key pressed out of habit answers no question.
 
@@ -110,7 +111,7 @@ It is drawn from the theme's parts `alert.frame`, `alert.title`, `alert`, `alert
 `begin` takes the frame's input (the pointer, keys, wheel); `end` compares the frame's display list with the last, and `changed` is false if nothing differs, so an idle app presents nothing.
 `pending` asks for another frame: for an invocation waiting, or when the frame changed what the next one builds (the box under the pointer, a submenu opened by resting on its item), so a hover shows without the pointer moving again.
 `overlayAreas` says where each open menu level is (an area for each overlay, in the order built, the first level first), so that a platform may show each in a window of its own, and `overlayArea` the one rectangle round them all. An open menu takes the arrows, Enter and Space (kit(2) says how). A frame whose input says `deactivated` closes whatever menu is open.
-A menu is kept inside the window unless the UI's `overlayRoom` says how far past each edge it may go; `menu`'s `leftward` has its submenus open to the left of their parents from the first. A menu's rows are flat (lit only under the pointer), a submenu's item has a triangle, and the groups of a menu are separated by a rule drawn as a darker line over a lighter one when the theme's `menu.rule` has a fill that differs from its ink, else as one line.
+A menu is kept inside the window unless the UI's `overlayRoom` says how far past each edge it may go; `menu`'s `leftward` has its submenus open to the left of their parents from the first. A menu's rows are flat (lit only under the pointer), a submenu's item has a triangle, an item that is a choice (`checked`) has a check mark before its label while it is in force, the label itself never changing, and room is left for one before every row of that menu, and the groups of a menu are separated by a rule drawn as a darker line over a lighter one when the theme's `menu.rule` has a fill that differs from its ink, else as one line.
 
 Every widget takes a style class (`button.primary`, `table.row.selected`), looked up in the theme with dot fallback; pressed is the class with `.held`.
 `Chrome` draws the system's decorations from the theme: windows' tabs and bodies, desktop icons, the Deskbar.

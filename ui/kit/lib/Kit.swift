@@ -471,9 +471,10 @@ public final class Runner {
 
   /// Offers the app a frame's keys and text before it's built
   /// (`takeInput`), all but the keys of the window's commands, which stay
-  /// for the frame. Whether it took them.
+  /// for the frame, and none while a menu is open, which has the keys.
+  /// Whether it took them.
   public func offer(_ input: inout FrameInput) -> Bool {
-    if ui.alertShown || input.keys.isEmpty && input.text.isEmpty { return false }
+    if ui.alertShown || ui.menuOpen || input.keys.isEmpty && input.text.isEmpty { return false }
     var commands: [KeyPress] = [], rest = input
     if input.keys.contains(where: { ui.isCommand($0) }) {
       commands = input.keys.filter { ui.isCommand($0) }

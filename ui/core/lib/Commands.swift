@@ -77,6 +77,9 @@ extension Action {
 }
 
 extension UI {
+  /// Whether a menu is open: it has the arrows, Enter, Space and Escape.
+  public var menuOpen: Bool { submenus.menu != 0 }
+
   /// Whether a key is a command's of this window: held with Alt, and bound.
   /// A window that takes its keys raw leaves these to its menus.
   public func isCommand(_ k: KeyPress) -> Bool { k.alt && bindings.contains { $0 == k } }

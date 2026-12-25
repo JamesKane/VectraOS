@@ -17,8 +17,10 @@ keys move first (G11, and G14 with it).
   menus.** The kit holds back only keys that are held with Alt and bound in
   that window. In raw mode Terminal sends any other Alt character as
   terminals do, after an ESC.
-- **Terminal's Cut, Snarf, Paste and Send have keys**: Alt-X, Alt-C, Alt-V
-  and Alt-Enter. Control-C stays the program's.
+- **Terminal's Cut, Copy, Paste and Send have keys**: Alt-X, Alt-C, Alt-V
+  and Alt-Enter, and its New window and Close Alt-N and Alt-W. Control-C
+  stays the program's. Copy was called Snarf: a command has one name in
+  every program.
 - **Moving and erasing by words stay on Control**, with the arrows,
   Backspace and Delete, in fields and text areas. They move the caret and
   are no menu's command.
@@ -27,7 +29,7 @@ keys move first (G11, and G14 with it).
 
 ## The cost
 
-A program in a terminal that wants Alt-X, C, V or Enter for itself doesn't
+A program in a terminal that wants Alt-X, C, V, N, W or Enter for itself doesn't
 get it. A setting that gives a terminal every Alt key is left until someone
 needs it. Hands that know Control-C from other desktops have to learn Alt.
 

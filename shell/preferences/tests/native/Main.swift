@@ -82,7 +82,8 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
     // first listed.
     let listed = Grants.list(ns).map { $0.app }
     let first = listed.first ?? "", other = listed.last ?? ""
-    print("qemu: sendkey tab spc")
+    // Past the File menu.
+    print("qemu: sendkey tab tab spc")
     check(listed.count == 2 && within(10) { Grants.list(ns).map { $0.app } == [other] }, "Revoke removes the first, \(first)")
     check(within(10) { !status(ns, "prefs-grants").contains { $0.hasPrefix("grant \(first).") } }, "and it's gone from the list")
     print("qemu: sendkey alt-w")
@@ -123,8 +124,8 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
     // Its Plain list button turns the groups off, and a new start has them again: the view isn't kept.
     check(says(ns, "inspector", "view groups"), "it begins grouped")
     check(within(10) { focus(ns, "Inspector") }, "its window has the keyboard")
-    // Past the menu and the Search field.
-    print("qemu: sendkey tab tab tab spc")
+    // Past the three menus and the Search field.
+    print("qemu: sendkey tab tab tab tab tab spc")
     check(within(10) { says(ns, "inspector", "view list") && !status(ns, "inspector").contains { $0.hasPrefix("heading ") } },
           "Plain list shows no headings")
     check(ns.writeText("/svc/launcher/ctl", "restart inspector"), "the Inspector is started again")

@@ -176,8 +176,11 @@ public final class QueryWindow: App {
   public var body: Group {
     let c = Theme.cqw
     VStack(width: .percent(1), height: .percent(1)) {
-      MenuBar([MenuSpec("Query", ["query.run", "tracker.open", "tracker.trash", "window.close"]),
-               MenuSpec("Edit", ["edit.undo", "edit.redo", "tracker.selectAll"])])
+      let none = results.folder.selection.isEmpty
+      MenuBar([MenuSpec("File", entries: [MenuItem("tracker.open", dimmed: none), MenuItem("window.close", ruleBefore: true)]),
+               MenuSpec.edit([MenuItem("tracker.selectAll", label: "Select all matches", dimmed: results.folder.entries.isEmpty),
+                              MenuItem("tracker.trash", dimmed: none, ruleBefore: true)]),
+               MenuSpec("Query", ["query.run"])])
       HStack(class: "query", width: .percent(1)) {
         Text("Query", class: "query.label")
         Spacer(c(0.6))

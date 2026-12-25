@@ -228,12 +228,14 @@ public final class PreferenceApp: App {
 
   public var body: Group {
     VStack(width: .percent(1), height: .percent(1)) {
-      if !isGrants {
-        MenuBar([MenuSpec("Edit", entries: [
+      let file = MenuSpec("File", ["preferences.quit"])
+      if isGrants {
+        MenuBar([file])
+      } else {
+        MenuBar([file, MenuSpec("Edit", entries: [
           MenuItem("preferences.defaults"),
           MenuItem("preferences.saved", dimmed: !used.contains { $0 != nil }),
           MenuItem("preferences.opened", dimmed: !isChanged),
-          MenuItem("preferences.quit", ruleBefore: true),
         ])])
       }
       pane

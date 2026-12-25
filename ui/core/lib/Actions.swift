@@ -502,18 +502,32 @@ extension UI {
   /// has its own padding after it).
   static var menuIconSize: Float { Theme.cqw(1.35) }
   static var menuIconRoom: Float { Theme.cqw(0.6) + menuIconSize }
+  /// The room for a check mark before the labels, in a menu that has a
+  /// choice: every row has it, so that they line up.
+  static func menuMarkRoom(_ entries: [MenuItem]) -> Float { entries.contains { $0.checked != nil } ? Theme.cqw(1.2) : 0 }
+
+  /// A check mark (the type has none), `size` across: a short stroke down
+  /// and a long one up.
+  static func tick(_ p: inout Painter, _ x: Float, _ y: Float, _ size: Float, _ ink: UInt32) {
+    let n = max(Int(size), 6), turn = n / 3
+    for k in 0..<n {
+      let up = k <= turn ? turn - k : k - turn
+      p.fill(x + Float(k), y + size - 2 - Float(up), 1, 2, ink)
+    }
+  }
 
   /// A menu's width: the widest item's label and key, at least 12cqw.
   public func menuWidth(_ entries: [MenuItem]) -> Float {
     let item = theme.style("menu.item"), keyStyle = theme.style("menu.key")
     var width = Theme.cqw(12)
+    let mark = UI.menuMarkRoom(entries)
     for e in entries {
       let i = actionIndex(e.action)
       let label = e.label ?? i.map { actions[$0].label } ?? e.action
       let k = i.flatMap { bindings[$0] }.map { painter.measure($0.description, keyStyle) + keyStyle.padding.right } ?? 0
       let arrow = e.submenu != nil ? painter.measure(" ▸", keyStyle) + keyStyle.padding.right : 0
       let icon = e.icon == nil ? 0 : UI.menuIconRoom
-      width = max(width, icon + item.padding.left + painter.measure(label, item) + max(k, arrow) + item.padding.right + 2)
+      width = max(width, mark + icon + item.padding.left + painter.measure(label, item) + max(k, arrow) + item.padding.right + 2)
     }
     return width
   }
@@ -538,6 +552,7 @@ extension UI {
     boxes[boxes.count - 1].role = .menu
     let menuKey = boxes[boxes.count - 1].key
     let rect = slot(menuKey).map { slots[$0].rect } ?? Rect(x: 0, y: 0, width: 0, height: 0)
+    let markRoom = UI.menuMarkRoom(entries)
     for (n, e) in entries.enumerated() {
       let i = actionIndex(e.action)
       let itemID = e.itemID(n, in: entries)
@@ -557,6 +572,13 @@ extension UI {
       boxes[boxes.count - 1].action = dim ? -1 : i.map { Int32($0) } ?? -1
       let label = e.label ?? i.map { actions[$0].label } ?? e.action
       boxes[boxes.count - 1].label = label
+      if e.checked == true { boxes[boxes.count - 1].states.insert(.checked) }
+      if markRoom > 0 {
+        let ink = theme.style(cls).ink, on = e.checked == true, size = Theme.cqw(0.7)
+        custom("mark", width: .pixels(markRoom), height: .percent(1)) { p, r in
+          if on { UI.tick(&p, r.x + r.width - size, r.y + (r.height - size) / 2, size, ink) }
+        }
+      }
       if let icon = e.icon {
         let size = UI.menuIconSize, room = UI.menuIconRoom
         custom("icon", width: .pixels(room), height: .percent(1)) { p, r in

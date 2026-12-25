@@ -276,6 +276,7 @@ extension UI {
         }
         if !vertical { goal = nil }
       }
+      while take("edit.selectAll") != nil { document.selectAll() }
       // Cut, Copy and Paste, through the platform's clipboard.
       if let board = clipboard {
         while take("edit.copy") != nil { if document.hasSelection { board.write(document.selectedText) } }
