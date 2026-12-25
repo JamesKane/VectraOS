@@ -15,11 +15,12 @@ lse=""; lsecpu=""; [ "${1:-}" = "--lse" ] && { lse="-Xcc -march=armv8.1-a+lse"; 
 extra=(); if [ "${1:-}" = "--" ]; then shift; extra=("$@"); fi
 cflags=(-target aarch64-none-none-elf -mgeneral-regs-only -ffreestanding -O2 ${adef[@]+"${adef[@]}"} -I "$here/kernel/include")
 for s in start arch warm rt abi_test vm_test thread_test thread_mc; do "$tc/clang" "${cflags[@]}" -c "$here/kernel/arch/arm64/$s.S" -o "$out/$s.o"; done
-# Every function begins a cache line (2^6): without it, a change elsewhere moved the call path in memory and its time by several per cent.
+# Every function begins at a multiple of 32 (2^5): unaligned, a change elsewhere moved the call path in memory, and its time by several per cent.
+# At 64, reading small files with every core busy was 5 % slower on the Orange Pi 6 Plus; at 32, 2 %.
 # shellcheck disable=SC2086
 "$tc/swiftc" -target aarch64-none-none-elf -enable-experimental-feature Embedded -enable-experimental-feature Lifetimes \
   -parse-as-library -wmo -Osize -strict-memory-safety -Werror StrictMemorySafety -Werror EmbeddedRestrictions \
-  -Wwarning PerformanceHints -enforce-exclusivity=unchecked -Xfrontend -function-sections -Xfrontend -disable-stack-protector -Xllvm -align-all-functions=6 -module-name Kernel ${sdef[@]+"${sdef[@]}"} ${KERNEL_SDEFS:-} \
+  -Wwarning PerformanceHints -enforce-exclusivity=unchecked -Xfrontend -function-sections -Xfrontend -disable-stack-protector -Xllvm -align-all-functions=5 -module-name Kernel ${sdef[@]+"${sdef[@]}"} ${KERNEL_SDEFS:-} \
   -Xcc -mgeneral-regs-only $lse $lsecpu -I "$here/kernel/include" \
   -c "$here"/lib/ring/src/Memory.swift "$here"/lib/object/src/*.swift "$here"/lib/memory/src/*.swift "$here"/kernel/core/*.swift "$here"/kernel/crucible/arm64/*.swift "$here"/kernel/src/*.swift ${extra[@]+"${extra[@]}"} \
   -o "$out/kernel.o"
