@@ -198,6 +198,8 @@ public final class PreferenceApp: App {
     case "cool": return "Cool"
     case "warm": return "Warm"
     case "automatic": return "Automatic"
+    case "window": return "In each window"
+    case "screen": return "At the top of the screen"
     case "100", "125", "150", "175", "200", "250", "300": return choice + "%"
     case "us": return "US English"
     case "uk": return "UK English"

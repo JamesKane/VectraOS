@@ -396,12 +396,11 @@ extension UI {
         .map { slots[$0].rect }
       let width = menuWidth(children)
       let right = rect.x + rect.width - 2, left = rect.x - width + 2
-      let room = overlayRoom
-      if leftward ? left >= -room.left : right + width > self.width + room.right {
-        leftward = left >= -room.left || leftward
+      let room = menuRoom(at: position.1)
+      if leftward ? left >= room.left : right + width > room.right {
+        leftward = left >= room.left || leftward
       }
-      let x = leftward && left >= -room.left ? left
-        : right + width <= self.width + room.right ? right : max(-room.left, left)
+      let x = leftward && left >= room.left ? left : right + width <= room.right ? right : max(room.left, left)
       at = (x, (item?.y ?? rect.y) - theme.style("menu").padding.top)
       level = children
       depth += 1
@@ -568,8 +567,9 @@ extension UI {
     var at = position
     if let s = slot(levelKey) {
       let r = slots[s].rect
-      at.0 = max(-overlayRoom.left, min(at.0, width + overlayRoom.right - r.width))
-      at.1 = max(-overlayRoom.top, min(at.1, height + overlayRoom.bottom - r.height))
+      let room = menuRoom(at: at.1)
+      at.0 = max(room.left, min(at.0, room.right - r.width))
+      at.1 = max(room.top, min(at.1, room.bottom - r.height))
     }
     open(id, class: "menu", width: .pixels(menuWidth(entries)), height: .children(), axis: .vertical,
          flags: [.background, .overlay], at: at)

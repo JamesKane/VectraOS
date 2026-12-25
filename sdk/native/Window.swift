@@ -180,6 +180,9 @@ final class NativeWindow {
   var app = ""
   /// The clock Radharc draws in it (D114): its area and hours; nil, none.
   var clock: (area: RadharcIPC.Area, hours24: Bool)?
+  /// It asked where its menu bar goes (`menuBarPlace`), and where that is.
+  var hearsBar = false
+  var barPlace: MenuBarPlace?
   /// A popup of another window: not reopened with a restarted compositor
   /// (its owner's is new); its program opens another.
   var isPopup = false
@@ -307,6 +310,12 @@ extension NativeWindow {
   func device(_ a: RadharcIPC.Area) -> RadharcIPC.Area {
     RadharcIPC.Area(x: device(a.x), y: device(a.y), width: device(a.width), height: device(a.height))
   }
+}
+
+/// What Radharc said of a menu bar's place: nil, in the window (or it said nothing: one before 19).
+func barPlace(_ p: RadharcIPC.MenuBarPlace?) -> MenuBarPlace? {
+  guard let p, p.height > 0 else { return nil }
+  return MenuBarPlace(height: Int32(p.height), width: Int32(p.width), screenHeight: Int32(p.screenHeight))
 }
 
 /// Every window, and the compositor.
@@ -499,6 +508,11 @@ final class WindowSystem {
     if !w.app.isEmpty { try? client.setApp(w.app) }
     if let c = w.clock { try? client.showClock(area: c.area, hours24: c.hours24) }
     if let at = w.placedAt { try? client.place(x: at.x, y: at.y) }
+    if w.hearsBar {
+      let place = barPlace(try? client.acceptMenuBarPlace())
+      if place != w.barPlace { loop.append(.menuBarPlace(place), window: w.id) }
+      w.barPlace = place
+    }
     w.client = client
     w.input = input
     w.connected = true
@@ -556,6 +570,9 @@ final class WindowSystem {
       case .closeRequested:
         // Its close box: the program decides.
         loop.append(.close, window: w.id)
+      case .menuBarPlace(let p):
+        w.barPlace = barPlace(p)
+        loop.append(.menuBarPlace(w.barPlace), window: w.id)
       case .viewGone(let id):
         loop.append(.viewGone(id), window: w.id)
       case .dragOver(let types, let x, let y): loop.append(.dragOver(types: types, x: Double(x), y: Double(y)), window: w.id)
@@ -665,6 +682,34 @@ extension Loop {
     }
     return try system.adopt(opened, title: title, popup: true,
                             owned: (UInt32(max(width, 0)), UInt32(max(height, 0)), o.config.scale), loop: &self)
+  }
+
+  /// Where window `id`'s menu bar goes, for a program that draws it there: nil, in its own content, else at the top of the
+  /// screen (`openMenuBar`). From now on a change of it comes as `.menuBarPlace`.
+  public mutating func menuBarPlace(_ id: WindowID) -> MenuBarPlace? {
+    guard let system = windows, let w = system.window(id), w.connected, !w.isPopup else { return nil }
+    if !w.hearsBar {
+      w.hearsBar = true
+      w.barPlace = barPlace(try? w.client.acceptMenuBarPlace())
+      system.drainEvents(w, loop: &self)
+    }
+    return w.barPlace
+  }
+
+  /// Opens window `owner`'s menu bar at the top of the screen, where the compositor places and sizes it, and shows it while
+  /// `owner` has the focus. It takes popups as a window does, for its menus. Its first configure comes as an event; it
+  /// closes as a popup does, and with its owner.
+  public mutating func openMenuBar(_ owner: WindowID, _ title: String) throws(WindowError) -> WindowID {
+    guard let system = windows, let o = system.window(owner), o.connected, !system.lost, let place = o.barPlace else {
+      throw .unavailable("no place for a menu bar")
+    }
+    let opened: RadharcIPC.Opened
+    do { opened = try o.client.openMenuBar(title: title) } catch {
+      if case .remote(let e) = error { throw .unavailable("the compositor refused the menu bar (\(e.rawValue))") }
+      throw .unavailable("the compositor failed")
+    }
+    return try system.adopt(opened, title: title, popup: true,
+                            owned: (UInt32(max(place.width, 0)), UInt32(max(place.height, 0)), o.config.scale), loop: &self)
   }
 
   /// Opens a view `width` by `height` points: a window shown only where

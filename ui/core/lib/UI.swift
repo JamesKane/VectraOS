@@ -375,6 +375,12 @@ public struct UI: Sendable {
   /// inside it (Deskbar's, whose menu opens at its left). None by default,
   /// so a menu is kept inside the window.
   public var overlayRoom: (left: Float, top: Float, right: Float, bottom: Float) = (0, 0, 0, 0)
+  /// Where the platform shows this window's menu bar, if not in the window.
+  public var menuBarPlace: MenuBarPlace?
+  /// The bar's box this frame (0: none outside the window), and what changes
+  /// when the bar's drawing does (0: there is no such bar).
+  var menuBarBox = 0
+  public internal(set) var menuBarStamp: UInt64 = 0
   public internal(set) var layoutPaintAllocations: UInt64 = 0
   /// Lines the last frame shaped (0: its text is all as before; M6m's
   /// steady state).
@@ -463,6 +469,7 @@ public struct UI: Sendable {
     }
     boxes.removeAll(keepingCapacity: true)
     stack.removeAll(keepingCapacity: true)
+    menuBarBox = 0
     // Last frame's list kept to compare with, and the one before it reused
     // for this frame: swapped, never copied (M6m: a copy shares storage,
     // and emptying a shared list makes new storage).
@@ -592,6 +599,7 @@ public struct UI: Sendable {
     draw()
     changed = !painter.list.same(as: lastList)
     damage = changed ? findDamage() : nil
+    if changed || menuBarBox == 0 { menuBarStamp = menuBarBox == 0 ? 0 : stampMenuBar() }
     let paintEnd = allocationCount?() ?? 0
     linesShaped = painter.texts.inserted &- shapedBefore
     layoutAllocations = layoutEnd &- layoutStart
@@ -635,7 +643,9 @@ public struct UI: Sendable {
     // overlay that no other holds, so a cascaded menu's levels are each
     // their own and the ground between them is nobody's.
     overlayAreas.removeAll(keepingCapacity: true)
-    for o in overlays where !overlays.contains(where: { $0 < o && Int32(o) < boxes[$0].subtreeEnd }) {
+    // (A menu bar outside the window is no menu, and its menus are their own.)
+    let bar = menuBarBox
+    for o in overlays where o != bar && !overlays.contains(where: { $0 != bar && $0 < o && Int32(o) < boxes[$0].subtreeEnd }) {
       let r = boxes[o].rect
       // (An alert is no menu: `alertArea`.)
       guard r.width > 0, r.height > 0, !alerting.boxes.contains(o) else { continue }

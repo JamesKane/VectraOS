@@ -224,6 +224,7 @@ final class ConsoleWindow {
         case .dragOver, .dragLeft, .drop, .dragEnded: break  // nor drag
         case .chosen: break  // nor choose
         case .closeRequested: break  // the system log stays (M6l)
+        case .menuBarPlace: break  // it has no menus
         }
       } catch {
         if case .transport(let status) = error, status == .timedOut { return true }

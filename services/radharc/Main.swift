@@ -169,6 +169,8 @@ final class WindowState: @unchecked Sendable {
   let id: UInt32
   var images: [ImageState] = []
   let io: InputOut
+  /// Where its menu bar goes now, to tell it.
+  var barPlace: RadharcIPC.MenuBarPlace?
   /// A view's token, which goes with it.
   let token: ViewToken?
   var server: UInt64 = 0
@@ -884,11 +886,11 @@ final class WindowState: @unchecked Sendable {
         let sw = scene.window(id)
         let scale = sw?.scale ?? UIScale.one
         // What a client asked for is told back exactly (`logical`); a size that comes from the screen (the desktop, a
-        // fullscreen or a tiled window) is the fewest logical pixels that reach its pixels.
-        let exact = sw.map { !($0.desktop || $0.fullscreen || $0.tiled) } ?? true
+        // fullscreen or a tiled window, a menu bar's width) is the fewest logical pixels that reach its pixels.
+        let exact = sw.map { !($0.desktop || $0.fullscreen || $0.tiled || $0.isBar) } ?? true
         ws.lastScaling = RadharcIPC.Scaling(
           seq: seq, width: UInt32(exact ? UIScale.logical(w, scale) : UIScale.logicalCovering(w, scale)),
-          height: UInt32(exact ? UIScale.logical(h, scale) : UIScale.logicalCovering(h, scale)), scale: UInt32(scale))
+          height: UInt32(exact || sw?.isBar == true ? UIScale.logical(h, scale) : UIScale.logicalCovering(h, scale)), scale: UInt32(scale))
         ws.scalings.append(ws.lastScaling)
         queue(ws, ws.last)
       case .focus(let id):
@@ -920,6 +922,10 @@ final class WindowState: @unchecked Sendable {
         tell(id, .ended(dropped))
       case .arrange(let n):
         desk.ask(.arrange(n))
+      case .barPlace(let id, let place):
+        guard let ws = window(id) else { continue }
+        ws.barPlace = RadharcIPC.MenuBarPlace(place)
+        if ws.server != 0 { dispatcher.wake(ws.server) }
       }
     }
   }
@@ -938,7 +944,19 @@ final class WindowState: @unchecked Sendable {
     themeSince = nil
   }
 
+  /// Whether the user has menu bars at the top of the screen
+  /// (`Appearance:MenuBar`), and how tall one is in the theme in force.
+  var menuBarOnScreen = false
+  var menuBarHeight = UI.menuBarHeight(.base)
+  func settleMenuBar() {
+    apply(scene.setMenuBar(height: menuBarOnScreen ? menuBarHeight : 0))
+    noteChanges()
+    wake()
+  }
+
   func setTheme(_ theme: Theme, generation: UInt64, own: [OpenType.Font]) {
+    menuBarHeight = UI.menuBarHeight(theme)
+    settleMenuBar()
     themeGeneration = generation
     themeSince = latches
     scene.decorations = Decorations(theme)
@@ -1971,6 +1989,14 @@ struct WindowSession: RadharcIPC.WindowHandler {
     }
   }
 
+  func acceptMenuBarPlace() -> RadharcIPC.MenuBarPlace {
+    state.lock.withLock { RadharcIPC.MenuBarPlace(state.scene.hearBarPlace(ws.id) ?? BarPlace()) }
+  }
+
+  func openMenuBar(title: String) throws(RadharcIPC.WindowError) -> RadharcIPC.Opened {
+    try startWindow(state: state, client: client, title: title, width: 1, height: 1, kind: .menuBar(owner: ws.id), shell: shell)
+  }
+
   func acceptScaling() {
     state.lock.withLock {
       ws.aware = true
@@ -1978,6 +2004,10 @@ struct WindowSession: RadharcIPC.WindowHandler {
       if ws.server != 0 { state.dispatcher.wake(ws.server) }
     }
   }
+}
+
+extension RadharcIPC.MenuBarPlace {
+  init(_ p: BarPlace) { self.init(height: UInt32(p.height), width: UInt32(p.width), screenHeight: UInt32(p.screenHeight)) }
 }
 
 /// Held by a window's server: when the client closes it, the window goes.
@@ -2054,12 +2084,14 @@ struct CompositorSession: RadharcIPC.CompositorHandler {
   }
 }
 
-/// A window's kind as it opens: a window, a view (M6j), or a popup of a
-/// window at a place in its content (M6m).
+/// A window's kind as it opens: a window, a view (M6j), a popup of a
+/// window at a place in its content (M6m), or its menu bar.
 enum WindowKind {
   case normal
   case view
   case popup(owner: UInt32, x: Int, y: Int)
+  /// A window's menu bar at the top of the screen, where Radharc has it.
+  case menuBar(owner: UInt32)
 }
 
 /// Opens a window of `kind` for `client`: its scene window, its input
@@ -2089,6 +2121,7 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
       case .view: made = state.scene.openView(title: title, width: Int(width), height: Int(height))
       case .popup(let owner, let x, let y):
         made = state.scene.openPopup(owner: owner, title: title, x: x, y: y, width: Int(width), height: Int(height))
+      case .menuBar(let owner): made = state.scene.openMenuBar(owner: owner, title: title)
       }
       guard let (w, effects) = made else { return nil }
       w.owner = client
@@ -2118,6 +2151,15 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
       if state.lock.withLock({ ws.flow.needsCount }) {
         let n = s.connection.unread
         state.lock.withLock { ws.flow.counted(n) }
+      }
+      let barPlace = state.lock.withLock { () -> RadharcIPC.MenuBarPlace? in
+        guard !ws.flow.behind else { return nil }
+        defer { ws.barPlace = nil }
+        return ws.barPlace
+      }
+      if let barPlace {
+        counted()
+        try RadharcIPC.WindowEventSender.sendMenuBarPlace(barPlace, on: s.connection)
       }
       let (pending, frames, moves, gone, closeAsked, drags, chosen) = state.lock.withLock {
         () -> ([RadharcIPC.Configure], [RadharcIPC.Frame], [(x: Int32, y: Int32)], [UInt32], Bool, [DragEvent], [Bool]) in
@@ -2188,7 +2230,7 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
     }
     state.lock.withLock {
       ws.server = id
-      if !ws.pending.isEmpty || !ws.frames.isEmpty { state.dispatcher.wake(id) }
+      if !ws.pending.isEmpty || !ws.frames.isEmpty || ws.barPlace != nil { state.dispatcher.wake(id) }
     }
     return RadharcIPC.Opened(window: channel.a, input: shared, doorbell: theirs, first: first)
   } catch {
@@ -2510,12 +2552,17 @@ func pointerToWindow(_ e: InputEvent, _ state: State) {
 }
 
 /// The popups for `status` (D200): how many, and a line each, bottom to top: its owner's id and its content's place and
-/// size on the screen. A cascaded menu has a popup for each of its levels.
+/// size on the screen. A cascaded menu has a popup for each of its levels. Then the menu bar shown at the top of the screen, if
+/// one is: `menubar`, its window's id, and its place and size.
 func popupsText(_ scene: Scene) -> String {
-  let popups = scene.windows.filter { $0.popupOf != nil }
+  scene.followOwners()
+  let popups = scene.windows.filter { $0.popupOf != nil && !$0.isBar }
   var out = "popups \(popups.count)\n"
   for p in popups {
-    out += "popup \(p.popupOf ?? 0) \(p.content.x) \(p.content.y) \(p.content.width) \(p.content.height)\n"
+    out += "popup \(scene.root(p).id) \(p.content.x) \(p.content.y) \(p.content.width) \(p.content.height)\n"
+  }
+  for bar in scene.windows where bar.isBar && bar.shows {
+    out += "menubar \(bar.popupOf ?? 0) \(bar.content.x) \(bar.content.y) \(bar.content.width) \(bar.content.height)\n"
   }
   return out
 }
@@ -3269,6 +3316,7 @@ final class ConsoleHandover: @unchecked Sendable {
     }
     state.openVolume(Settings.read("Lock", ns))
     settleScale(state, ns)
+    settleMenuBar(state, ns)
     noteTrials(state, ns)
     state.desk.themes = themes
     state.lock.withLock {

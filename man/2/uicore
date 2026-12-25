@@ -97,6 +97,8 @@ A menu bar adds Help, its last menu, itself: a search of the window's own menus 
 What is typed while it is open goes to the search, without the focus moving, and finds the items whose names, with their menus', have every word of it, up to twelve; a submenu is searched one level down.
 A result shows the item's menus and its key, and choosing it opens that menu with the item selected, without running it, one that can't act now too.
 Alt-Escape opens the first menu, or shuts the open one; the arrows move from there, and Tab doesn't stop at a menu's title.
+Where the platform has a place for the bar outside the window (`menuBarPlace`: its width and height, and the screen's height its menus may take), the bar takes no room in the window: the frame has it at `UI.menuBarTop`, far above the window, with its menus under it, `isInMenuBar` tells a place there from one in the window, and `menuBarStamp` changes when its drawing does.
+`UI.menuBarHeight` is how tall a bar is in a theme, with the line under it.
 A press on a menu leaves the focus where it was, and while a menu is open nothing typed reaches the window.
 `MenuSpec.edit` is the Edit menu of a window with text fields: Undo, Redo, Cut, Copy, Paste and Select all for the focused field, dimmed while none has the focus, then the window's own items.
 A program gives no standard key to anything else, and binds a command of its own with `KeyPress.command`, never with Control.

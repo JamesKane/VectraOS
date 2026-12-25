@@ -48,7 +48,10 @@ extension UI {
       table[h] = Int32(i)
     }
     var box: (x0: Float, y0: Float, x1: Float, y1: Float)? = nil
+    let outside = menuBarPlace == nil ? -Float.infinity : UI.menuBarTop / 2 * painter.scale
     func add(_ q: UIQuad, _ clip: (x0: Float, y0: Float, x1: Float, y1: Float)) {
+      // (The menu bar and its menus, where they aren't in the window.)
+      if q.y < outside { return }
       let reach = max(q.glow, 0) + 1
       let r = (max(q.x - reach, clip.x0), max(q.y - reach, clip.y0), min(q.x + q.width + reach, clip.x1),
                min(q.y + q.height + reach, clip.y1))
@@ -77,6 +80,14 @@ extension UI {
     let x0 = max(b.x0, 0), y0 = max(b.y0, 0), x1 = min(b.x1, all.width), y1 = min(b.y1, all.height)
     guard x0 < x1, y0 < y1 else { return nil }
     return Rect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+  }
+
+  /// What the menu bar outside the window is drawn of, as one number.
+  func stampMenuBar() -> UInt64 {
+    let s = painter.scale, top = UI.menuBarTop * s, bottom = (UI.menuBarTop + (menuBarPlace?.height ?? 0)) * s
+    var h: UInt64 = 1
+    for q in painter.list.quads where q.y >= top - 1 && q.y < bottom { h = h &* 0x100_0000_01B3 ^ UI.hash(q) }
+    return h == 0 ? 1 : h
   }
 
   static func hash(_ q: UIQuad) -> UInt64 {

@@ -201,6 +201,11 @@ public final class SceneWindow {
   /// shows when it shows, and goes with it; a press in it focuses the owner.
   public internal(set) var popupOf: UInt32?
   var popupAt = (x: 0, y: 0)
+  /// Its owner's menu bar, in the strip at the top of the screen (MenuBar.swift).
+  public internal(set) var isBar = false
+  /// It hears where its bar goes, and where it was last told.
+  var hearsBar = false
+  var toldBar = BarPlace()
   /// Radharc's own popup: a level of the window menu, and its pixels (WindowMenu.swift).
   var menuLevel: MenuLevel?
   /// The area a popup was given and has not yet presented for: it moves
@@ -385,6 +390,8 @@ public enum SceneEffect: Equatable, Sendable {
   case dragEnded(window: UInt32, dropped: Bool)
   /// Tiled workspace `n` needs its layout asked again (D116).
   case arrange(workspace: Int)
+  /// Window `id`'s menu bar goes somewhere else now.
+  case barPlace(window: UInt32, BarPlace)
 }
 
 /// An output of the desk: where it is, and its UI scale in 120ths (D203).
@@ -430,6 +437,9 @@ public final class Scene {
   public private(set) var height: Int
   /// The outputs, left to right, each with its scale; the desk is one at scale 1 until the service says (`setOutputs`).
   public private(set) var outputs: [SceneOutput]
+  /// The height of the strip for menu bars along each output's top, in
+  /// logical pixels; 0: they are in their windows (MenuBar.swift).
+  public internal(set) var menuBarHeight = 0
   /// Bottom to top.
   public internal(set) var windows: [SceneWindow] = []
   public private(set) var focused: UInt32 = 0
@@ -501,9 +511,27 @@ public final class Scene {
   /// Each window at the scale of its output (the service calls it before each frame). A window keeps its logical
   /// size across a change (its content is that many device pixels at the new scale), and its top left corner; the
   /// desktop and a fullscreen window keep the screen, and a popup takes its owner's scale and its place and size in it.
+  /// A menu bar follows its window to another output, and the desktop and panels keep off the strip.
   public func settleScales() -> [SceneEffect] {
     var effects: [SceneEffect] = []
+    let desk = deskArea
     for w in windows where !w.isView {
+      if w.isBar {
+        effects += settleBar(w)
+        continue
+      }
+      if w.panel, w.content.y < stripBottom(w.content) {
+        add(damage: w.painted)
+        w.content.y = stripBottom(w.content)
+        add(damage: w.painted)
+        if w.placed { effects.append(.moved(window: w.id, x: w.content.x, y: w.content.y)) }
+      }
+      if w.desktop, w.content != desk {
+        w.content = desk
+        w.asked = (desk.width, desk.height)
+        damageAll()
+        effects.append(configure(w))
+      }
       let owner = w.popupOf.flatMap { window($0) }
       let now = owner?.scale ?? (w.desktop || w.fullscreen ? output(holding: w.content).scale : output(holding: w.frame).scale)
       guard now != w.scale, !isResizing(w) else { continue }
@@ -515,7 +543,7 @@ public final class Scene {
       v.scale = h.scale
       effects.append(configure(v))
     }
-    return effects
+    return effects + tellBarPlaces()
   }
 
   /// Whether the pointer is dragging an edge of `w`.
@@ -570,8 +598,9 @@ public final class Scene {
      for win in windows where !win.isView && win.popupOf == nil && !win.tiled {
       if (pass == 1) != (win.zoomed && !(win.desktop || win.fullscreen)) { continue }
       let top = win.tabHeight + win.border
+      let strip = stripBottom(win.frame)
       if win.desktop || win.fullscreen {
-        win.content = Rect(x: 0, y: 0, width: w, height: h)
+        win.content = win.desktop ? deskArea : Rect(x: 0, y: 0, width: w, height: h)
       } else if win.zoomed {
         win.content = zoomArea(for: win)
       } else {
@@ -579,7 +608,7 @@ public final class Scene {
         win.content.x = Scene.keep(win.content.x, win.content.width, old: oldWidth, new: w,
                                    low: decorated ? win.border : 0, margin: decorated ? win.border : 0)
         win.content.y = Scene.keep(win.content.y, win.content.height, old: oldHeight, new: h,
-                                   low: decorated ? top : 0, margin: decorated ? win.border : 0)
+                                   low: strip + (decorated ? top : 0), margin: decorated ? win.border : 0)
         if win.placed { effects.append(.moved(window: win.id, x: win.content.x, y: win.content.y)) }
         continue
       }
@@ -612,10 +641,10 @@ public final class Scene {
 
   public func window(_ id: UInt32) -> SceneWindow? { windows.first { $0.id == id } }
 
-  /// The part of `r` a panel leaves free: where a window is zoomed to, and where a new one opens. Each panel on the
+  /// The part of `r` the menu bars' strip and a panel leave free: where a window is zoomed to, and where a new one opens. Each panel on the
   /// screen takes the larger of what lies left, right, above and below it.
   func freeArea(of r: Rect, excluding w: SceneWindow? = nil) -> Rect {
-    var area = r
+    var area = belowStrip(r)
     for p in windows where p.panel && p.shows && !p.isView && p !== w {
       let f = p.frame
       guard !area.intersection(f).isEmpty else { continue }
@@ -683,7 +712,11 @@ public final class Scene {
 
   func closeWindow(_ id: UInt32) -> [SceneEffect] {
     if menuOf == id { closeMenu() }
-    // Its popups go with it.
+    // Its popups go with it, and its menu bar with the menus of that.
+    for bar in windows where bar.isBar && bar.popupOf == id {
+      for p in windows where p.popupOf == bar.id { add(damage: p.painted) }
+      windows.removeAll { $0.popupOf == bar.id }
+    }
     for p in windows where p.popupOf == id { add(damage: p.painted) }
     windows.removeAll { $0.popupOf == id }
     guard let i = windows.firstIndex(where: { $0.id == id }) else { return [] }
@@ -882,11 +915,11 @@ public final class Scene {
   /// A popup of window `owner`, `w` by `h` at (x, y) in its content: on top
   /// of everything; its first configure, and the owner focused (a menu's
   /// keys go to it: a right-click focuses nothing). nil if there's no such
-  /// window, or it's a view or a popup itself.
+  /// window, or it's a view or a popup itself (a menu bar has popups).
   public func openPopup(owner: UInt32, title: String, x: Int, y: Int, width w: Int, height h: Int)
     -> (SceneWindow, [SceneEffect])?
   {
-    guard let o = window(owner), !o.isView, o.popupOf == nil else { return nil }
+    guard let o = window(owner), !o.isView, o.popupOf == nil || o.isBar else { return nil }
     let p = SceneWindow(id: nextID, title: title, content: Rect(x: o.content.x + x, y: o.content.y + y, width: w, height: h))
     nextID += 1
     p.popupOf = owner
@@ -900,7 +933,7 @@ public final class Scene {
     add(damage: p.painted)
     // Focus moves to the owner only if the focused window is the same client's: a menu opened by a click or a key
     // has it already (the press focused it).
-    return (p, [configure(p)] + (mayFocus(o) ? focus(owner) : []))
+    return (p, [configure(p)] + (mayFocus(o) ? focus(root(o).id) : []))
   }
 
   /// Popup `id` to (x, y) in its owner's content, `w` by `h`, once it
@@ -908,17 +941,25 @@ public final class Scene {
   /// shows its last present where it was, never its buffer at another
   /// place or the ground beside it. nil if it isn't a popup.
   public func setPopupArea(_ id: UInt32, x: Int, y: Int, width w: Int, height h: Int) -> [SceneEffect]? {
-    guard let p = window(id), let owner = p.popupOf, window(owner) != nil else { return nil }
+    guard let p = window(id), !p.isBar, let owner = p.popupOf, window(owner) != nil else { return nil }
     p.popupNext = (x, y, w, h)
     guard p.asked != (w, h) else { return [] }
     p.asked = (w, h)
     return [configure(p)]
   }
 
-  /// Each popup where its owner is now, shown as it is.
-  func followOwners() {
+  /// Each popup where its owner is now, shown as it is; a menu bar shown
+  /// while its window has the focus.
+  public func followOwners() {
     for p in windows {
       guard let owner = p.popupOf, let o = window(owner) else { continue }
+      if p.isBar {
+        let hidden = !showsBar(o)
+        if hidden != p.hidden || p.away != o.away { add(damage: p.painted) }
+        p.hidden = hidden
+        p.away = o.away
+        continue
+      }
       let x = o.content.x + p.popupAt.x, y = o.content.y + p.popupAt.y
       guard x != p.content.x || y != p.content.y || p.hidden != o.hidden || p.away != o.away else { continue }
       add(damage: p.painted)
@@ -936,7 +977,7 @@ public final class Scene {
   public func setPanel(_ id: UInt32, _ on: Bool) -> [SceneEffect]? {
     guard let i = windows.firstIndex(where: { $0.id == id }) else { return nil }
     let w = windows[i]
-    guard w.panel != on, !w.desktop, !w.isView else { return [] }
+    guard w.panel != on, !w.desktop, !w.isView, w.popupOf == nil else { return [] }
     dropPress(id)
     let effects = onEveryWorkspace(w, on)
     add(damage: w.painted)
@@ -993,8 +1034,8 @@ public final class Scene {
   }
 
   func raise(_ id: UInt32) {
-    // The desktop stays beneath; panels stay above.
-    guard let i = windows.firstIndex(where: { $0.id == id }), !windows[i].desktop else { return }
+    // The desktop stays beneath; panels stay above; a menu bar stays under its menus.
+    guard let i = windows.firstIndex(where: { $0.id == id }), !windows[i].desktop, !windows[i].isBar else { return }
     let w = windows.remove(at: i)
     insertOnTop(w)
     add(damage: w.painted)
@@ -1018,7 +1059,8 @@ public final class Scene {
   /// (a desktop doesn't move). A window that placed itself hears of it.
   public func move(_ id: UInt32, x: Int, y: Int) -> [SceneEffect]? {
     guard let w = window(id) else { return nil }
-    guard !w.desktop else { return [] }
+    guard !w.desktop, !w.isBar else { return [] }
+    let y = menuBarHeight > 0 ? max(y, stripBottom(w.frame) + (w.undecorated ? 0 : w.tabHeight + w.border)) : y
     // Tiled, its layout places it: the move is to its spatial frame.
     if w.tiled {
       w.spatial?.x = x
@@ -1038,19 +1080,21 @@ public final class Scene {
   /// where it's moved. nil if there's no such window.
   public func place(_ id: UInt32, x: Int, y: Int) -> [SceneEffect]? {
     guard let w = window(id) else { return nil }
+    guard !w.isBar else { return [] }
     w.placed = true
     guard !w.desktop, !w.fullscreen else { return [] }
     var nx: Int, ny: Int
+    let strip = stripBottom(Rect(x: x, y: y, width: w.content.width, height: w.content.height))
     if w.panel {
       // A panel has no tab to grab, so it isn't held a tab's height down:
       // it goes where it asks, kept on the screen as far as it fits (flush
       // in a corner, at 0).
       nx = min(max(x, 0), max(0, width - w.content.width))
-      ny = min(max(y, 0), max(0, height - w.content.height))
+      ny = max(strip, min(max(y, 0), max(0, height - w.content.height)))
     } else {
       let grab = w.tabHeight + w.border
       nx = min(max(x, grab - w.content.width), width - grab)
-      ny = min(max(y, grab), height - w.border)
+      ny = min(max(y, strip + grab), height - w.border)
     }
     if w.tiled {
       w.spatial?.x = nx
@@ -1079,7 +1123,7 @@ public final class Scene {
     windows.remove(at: i)
     if on {
       w.windowed = w.content
-      w.content = Rect(x: 0, y: 0, width: width, height: height)
+      w.content = deskArea
       // Beneath every window, above other desktops.
       let firstNormal = windows.firstIndex { !$0.desktop } ?? windows.count
       windows.insert(w, at: firstNormal)
@@ -1123,6 +1167,7 @@ public final class Scene {
   /// no such window.
   public func resize(_ id: UInt32, width w: Int, height h: Int) -> [SceneEffect]? {
     guard let win = window(id) else { return nil }
+    guard !win.isBar else { return [] }
     if win.tiled {
       win.spatial?.width = w
       win.spatial?.height = h
@@ -1304,7 +1349,7 @@ public final class Scene {
   public func moveBy(_ dx: Int, _ dy: Int) -> [SceneEffect] { moveTo(pointer.x + dx, pointer.y + dy) }
 
   /// `origin`, a content, with the edges `e` dragged (dx, dy): never smaller
-  /// than the window allows, nor with its tab above the screen.
+  /// than the window allows, nor with its tab above the screen or in the menu bars' strip.
   func resized(_ origin: Rect, _ e: Edges, _ dx: Int, _ dy: Int, _ w: SceneWindow) -> Rect {
     let (minW, minH) = w.minimum
     var r = origin
@@ -1319,7 +1364,7 @@ public final class Scene {
     if e.contains(.top) {
       r.height = fit(max(minH, origin.height - dy))
       r.y = origin.maxY - r.height
-      let least = w.tabHeight + w.border
+      let least = stripBottom(origin) + w.tabHeight + w.border
       if r.y < least {
         r.y = least
         r.height = fit(origin.maxY - least)
@@ -1336,9 +1381,11 @@ public final class Scene {
     return x
   }
   func snapY(_ y: Int, _ w: SceneWindow) -> Int {
-    let top = w.tabHeight + w.border, bottom = height - w.content.height - w.border
+    let strip = stripBottom(Rect(x: w.content.x, y: y, width: w.content.width, height: w.content.height))
+    let top = strip + w.tabHeight + w.border, bottom = height - w.content.height - w.border
     let snap = UIScale.device(Scene.snap, w.scale)
-    if abs(y - top) <= snap { return top }
+    // (Its tab would be under the strip, where nothing could take hold of it.)
+    if abs(y - top) <= snap || strip > 0 && y < top { return top }
     if abs(y - bottom) <= snap { return bottom }
     return y
   }
@@ -1364,7 +1411,7 @@ public final class Scene {
       w.askedAt = (w.content.x, w.content.y)
       w.asks = []
       updateCursor()
-      return focus(w.popupOf ?? w.id)  // press selects (a popup's, its owner)
+      return focus(root(w).id)  // press selects (a popup's, its owner)
     }
     guard let p = press else { return [] }
     press = nil
@@ -1425,7 +1472,7 @@ public final class Scene {
   /// while the left button holds a press.
   public func select() -> [SceneEffect] {
     guard press == nil, drag == nil, let (w, _) = hit(pointer.x, pointer.y) else { return [] }
-    return focus(w.popupOf ?? w.id)
+    return focus(root(w).id)
   }
 
   /// Whether nothing of window `id` shows: off the screen, or its frame
@@ -1907,12 +1954,29 @@ public final class Scene {
     let shown = windows.filter { !$0.isView && $0.shows }
     var visible = [[Rect]](repeating: [], count: shown.count)
     var above: [Rect] = []
+    // The menu bars' strips lie on the desktop, under every other window.
+    var strips: [Rect] = [], laid = menuBarHeight == 0
+    func layStrips() {
+      laid = true
+      let all = outputs.map { strip($0).intersection(r) }.filter { !$0.isEmpty }
+      strips = Scene.subtracting(above, from: all)
+      above += all
+    }
     for i in shown.indices.reversed() {
+      if !laid, shown[i].desktop { layStrips() }
       visible[i] = Scene.subtracting(above, from: [shown[i].painted.intersection(r)])
       let c = shown[i].content.intersection(r)
       if !c.isEmpty { above.append(c) }
     }
+    if !laid { layStrips() }
     for d in Scene.subtracting(above, from: [r]) { fill(d, decorations.desk) }
+    for o in outputs where !strips.isEmpty {
+      let bar = strip(o), rule = UIScale.device(1, o.scale)
+      for s in strips {
+        fill(s.intersection(Rect(x: bar.x, y: bar.y, width: bar.width, height: bar.height - rule)), decorations.menuBar)
+        fill(s.intersection(Rect(x: bar.x, y: bar.maxY - rule, width: bar.width, height: rule)), decorations.menuBarRule)
+      }
+    }
     // A window's layers at `at` (its content's top left), clipped to `clip`:
     // a buffer drawn for another size is shown at its own size, cropped.
     func layers(_ w: SceneWindow, at: (x: Int, y: Int), clip: Rect) {

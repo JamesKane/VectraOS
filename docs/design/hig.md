@@ -81,7 +81,7 @@ preference app for each area, and overlapping windows by default.
 
 | # | Now | Should be |
 |---|---|---|
-| G19 | The kit draws every menu bar inside its window, and nothing else can | A setting puts it in each window or at the top of the screen. An app declares its menus once, as it does now, and can't tell which was chosen |
+| G19 | Done (D231): Appearance has the setting | A setting puts it in each window or at the top of the screen. An app declares its menus once, as it does now, and can't tell which was chosen |
 
 It is one mechanism: the same declared menus, keys and search, drawn in one
 of two places. At the top of the screen, the bar shows the focused window's

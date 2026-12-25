@@ -6,7 +6,7 @@ src services/radharc/lib/Protocol.swift
 # SYNOPSIS
 
 ```text
-protocol todhchai.radharc.Window version 18
+protocol todhchai.radharc.Window version 19
 call setTitle(title: String)
 call addImage(
     id: UInt32,
@@ -64,11 +64,14 @@ call acceptScaling()
 event scaling(s: Scaling)
 one-way heard(events: UInt32)
 call viewToken() throws(WindowError) -> Handle
+call acceptMenuBarPlace() -> MenuBarPlace
+event menuBarPlace(place: MenuBarPlace)
+call openMenuBar(title: String) throws(WindowError) -> Opened
 ```
 
 # DESCRIPTION
 
-Protocol `todhchai.radharc.Window`, version 18, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
+Protocol `todhchai.radharc.Window`, version 19, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
 
 | Method | Kind | Since | Ordinal |
 | `setTitle` | call | 1 | `0x12b80717e2059442` |
@@ -109,6 +112,9 @@ Protocol `todhchai.radharc.Window`, version 18, of library `RadharcIPC`, its mes
 | `scaling` | event | 14 | `0x45ddfe9905a56501` |
 | `heard` | one-way | 17 | `0x4a4f9053ce1b6010` |
 | `viewToken` | call | 18 | `0x4b53433e9891bc12` |
+| `acceptMenuBarPlace` | call | 19 | `0x58633515a05d461f` |
+| `menuBarPlace` | event | 19 | `0x52a950525f96ee37` |
+| `openMenuBar` | call | 19 | `0x6e141fb34eace83c` |
 
 : `addImage`
   Image `id`: `width` by `height` 32-bit 0x00RRGGBB pixels in `vmo` (a Memory), its fence one page of Memory (word 0 the acquire
@@ -254,6 +260,17 @@ Protocol `todhchai.radharc.Window`, version 18, of library `RadharcIPC`, its mes
   This view's token, for the window that is to show it (`embed`): a page of memory, read-only and the view's own, that holds only
   the mark Radharc knows the view by. Its holder reads nothing of the view's input. Every call gives the same page, and it names
   the view until the view closes. `invalid` for a window that isn't a view.
+: `acceptMenuBarPlace`
+  The window draws its menu bar where the user has menu bars: where that is now, and from now on each change of
+  it comes as `menuBarPlace`. A window that never calls it keeps its menu bar in its content. It is in the content of
+  a window that is fullscreen, and nowhere else for a view, a popup or a panel.
+: `menuBarPlace`
+  The menu bar goes here now.
+: `openMenuBar`
+  This window's menu bar at the top of the screen: a surface that Radharc places and sizes (its configures), and shows only
+  while this window has the focus, keeping its last present. A press in it is this window's. It may open popups (its menus),
+  placed in its own content, and goes with this window; its client closes it when `menuBarPlace` says the bar is in the
+  window. `invalid` where the place isn't the screen, or the window has one.
 
 @node layouts Message layouts
 
@@ -603,6 +620,34 @@ Reply body, 8 bytes inline:
 | Offset | Size | Field | Type |
 | 0 | 4 | `result` | Handle (in the handle array) |
 
+## acceptMenuBarPlace
+
+Request body: empty.
+
+Reply body, 16 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 12 | `result` | MenuBarPlace (inline) |
+
+## menuBarPlace
+
+Event body, 16 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 12 | `place` | MenuBarPlace (inline) |
+
+## openMenuBar
+
+Request body, 16 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 16 | `title` | String (bytes out of line) |
+
+Reply body, 40 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 40 | `result` | Opened (inline) |
+
 @node types Types
 
 ## struct PixelTag
@@ -660,6 +705,19 @@ aligned to 8, 24 bytes inline:
 | 8 | 4 | `width` | UInt32 |
 | 12 | 4 | `height` | UInt32 |
 | 16 | 4 | `scale` | UInt32 |
+
+## struct MenuBarPlace
+
+Where a window's menu bar goes, in logical pixels at the window's scale:
+the bar's height, and the size of the output whose top it is along. All 0:
+at the top of the window's own content.
+
+aligned to 4, 12 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 4 | `height` | UInt32 |
+| 4 | 4 | `width` | UInt32 |
+| 8 | 4 | `screenHeight` | UInt32 |
 
 ## struct Frame
 

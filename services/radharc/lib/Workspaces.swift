@@ -51,7 +51,7 @@ extension Scene {
       && spaces[w.workspace - 1].mode == .tile
   }
 
-  /// What `n`'s layout is asked: the area (the screen), its windows in
+  /// What `n`'s layout is asked: the area (the screen, less the menu bars' strip), its windows in
   /// order (any not in the order yet after it, top first), the one focused
   /// and the parameters. nil if `n` isn't tiled.
   public func tiling(_ n: Int) -> (area: Rect, windows: [UInt32], focused: UInt32, layout: String, params: String)? {
@@ -61,7 +61,7 @@ extension Scene {
     for id in mine.reversed() where !order.contains(id) { order.append(id) }
     spaces[n - 1].order = order
     let f = n == current ? focused : spaces[n - 1].focused
-    return (Rect(x: 0, y: 0, width: width, height: height), order, order.contains(f) ? f : 0, spaces[n - 1].layout,
+    return (deskArea, order, order.contains(f) ? f : 0, spaces[n - 1].layout,
             spaces[n - 1].params)
   }
 

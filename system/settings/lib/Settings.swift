@@ -227,11 +227,13 @@ public enum Settings {
   /// can be set apart from the others by Radharc's ctl (`Outputs:<id>:Scale`).
   public static let scale = Setting("Appearance", "Appearance:Scale", "Size of the interface", .string("automatic"),
                                     choices: ["automatic", "100", "125", "150", "175", "200", "250", "300"])
+  /// Where menu bars go: in each window, or the focused window's at the top of the screen.
+  public static let menuBar = Setting("Appearance", "Appearance:MenuBar", "Menu bar", .string("window"), choices: ["window", "screen"])
   public static let clock24 = Setting("Deskbar", "Deskbar:Clock24", "24-hour clock", .bool(true))
   public static let gauges = Setting("Deskbar", "Deskbar:Gauges", "Gauges", .bool(true))
 
   /// Every setting, by area, in Settings' order.
-  public static let all = [theme, highContrast, accent, scale, repeatDelay, repeatRate, layout, pointerSpeed, clock24, gauges]
+  public static let all = [theme, highContrast, accent, scale, menuBar, repeatDelay, repeatRate, layout, pointerSpeed, clock24, gauges]
   public static let areas = ["Appearance", "Keyboard", "Mouse", "Deskbar"]
 
   /// Whether setting `s` as `v` could leave a screen nobody can read, so

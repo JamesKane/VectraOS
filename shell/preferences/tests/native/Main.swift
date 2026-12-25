@@ -201,6 +201,33 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
           "confirmed, it stays")
     check(Settings.use(Settings.scale, nil, ns) && size("auto"), "until it is dropped")
 
+    // The menu bar at the top of the screen: the focused window's, with its
+    // menus and their keys; and back in the windows.
+    func bar() -> [Int] {
+      status(ns, "windows").first { $0.hasPrefix("menubar ") }.map { $0.split(separator: " ").dropFirst().compactMap { Int($0) } } ?? []
+    }
+    func popups() -> [[Int]] {
+      status(ns, "windows").filter { $0.hasPrefix("popup ") }.map { $0.split(separator: " ").dropFirst().compactMap { Int($0) } }
+    }
+    func places() -> String {
+      status(ns, "windows").filter { $0.hasPrefix("popup ") || $0.hasPrefix("menubar ") }.joined(separator: ", ")
+    }
+    check(within(10) { focus(ns, "Keyboard") } && bar().isEmpty, "Keyboard has the focus, its menu bar in its window")
+    check(Settings.set(Settings.menuBar, .string("screen"), ns), "Appearance:MenuBar set to screen")
+    check(within(10) { bar().count == 5 && bar()[1] == 0 && bar()[2] == 0 && status(ns, "windows").contains { $0.hasPrefix("screen \(bar()[3])x") } }, "its bar is across the top of the screen (\(places()))")
+    let own = bar()
+    print("qemu: sendkey alt-esc")
+    check(within(10) { popups().count == 1 && popups()[0][0] == own[0] && popups()[0][2] >= own[4] - 2 && popups()[0][2] <= own[4] + 2 },
+          "Alt-Escape opens its first menu, under it (\(places()))")
+    print("qemu: sendkey esc")
+    check(within(10) { popups().isEmpty }, "and Escape shuts it")
+    check(within(10) { focus(ns, "About") } && within(10) { bar().count == 5 && bar()[0] != own[0] }, "another window's focus brings its own bar")
+    check(Settings.set(Settings.menuBar, .string("window"), ns) && within(10) { bar().isEmpty }, "set to window, there is none")
+    print("qemu: sendkey alt-shift-slash")
+    check(within(10) { popups().count == 1 && popups()[0][2] > 30 }, "Alt-? opens Help in the window (\(places()))")
+    print("qemu: sendkey esc")
+    check(within(10) { popups().isEmpty }, "and Escape shuts that")
+
     // A theme the user copies onto the volume, as a package: chosen in
     // Appearance, drawn anew when it is written again, and drawn however
     // hard it is to read, which `active` says.

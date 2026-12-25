@@ -1,5 +1,5 @@
 # API baseline for todhchai.radharc.Layout, written by idlc. Commit it; idlc checks changes against it.
-protocol todhchai.radharc.Layout version 18
+protocol todhchai.radharc.Layout version 19
 struct Area (Int32,Int32,Int32,Int32)
 struct LayoutChange ([UInt32],UInt32,String)
 error WindowError (invalid=1,noImage=2,unavailable=3,noCredit=4,transfer=5,primaries=6)

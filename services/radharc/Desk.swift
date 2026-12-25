@@ -547,6 +547,17 @@ func trialStatus(_ state: State) -> String {
 
 // MARK: UI scale (D203)
 
+/// Where menu bars go, from Settings: in each window, or at the top of the screen.
+func settleMenuBar(_ state: State, _ ns: Namespace) {
+  guard case .string(let place) = Settings.value(Settings.menuBar, ns) else { return }
+  let onScreen = same(place, "screen")
+  state.lock.withLock {
+    guard onScreen != state.menuBarOnScreen else { return }
+    state.menuBarOnScreen = onScreen
+    state.settleMenuBar()
+  }
+}
+
 /// The UI scale from Settings, off the lock: `Appearance:Scale` for every output, and any output's own
 /// `Outputs:<id>:Scale`. With no volume, the scales stay as `ctl` left them.
 func settleScale(_ state: State, _ ns: Namespace) {
@@ -812,7 +823,10 @@ func settingsChanged(_ c: NodeIPC.Change, _ state: State, _ ns: Namespace, _ kit
     state.lock.withLock { state.desk.ask(.theme) }
   }
   if Settings.touches(c, "Appearance") || Settings.touches(c, "Outputs") { settleScale(state, ns) }
-  if Settings.touches(c, "Appearance") { noteTrials(state, ns) }
+  if Settings.touches(c, "Appearance") {
+    settleMenuBar(state, ns)
+    noteTrials(state, ns)
+  }
   if Settings.touches(c, "Keyboard") { kit.apply(state, ns) }
   if Settings.touches(c, ChordMap.area) {
     var kept: [(name: String, action: String)] = []
