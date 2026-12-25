@@ -1378,6 +1378,10 @@ Orange Pi 6 Plus, one boot of each, three passes, medians:
 | stat | 59 us | 29 us | 7.5 ms | 2.6 ms |
 | a whole save | 0.76 ms | 0.69 ms | 33.4 ms | 22.7 to 23.2 ms |
 
+**2026-12-25, Taisce's copies.** Every record inserted copied each node above its leaf, 16 KiB, to store a child pointer that hadn't changed. Not now.
+Orange Pi 6 Plus, one boot of each, medians: a create 418 to 284 us and a whole small save 0.69 to 0.48 ms with idle cores; a 256 MiB save where every
+core is busy 7.05 to 6.44 s. The small save there stays at 22.5 ms: what is left is waiting for a slice at each call, not work.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
