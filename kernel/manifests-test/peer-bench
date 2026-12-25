@@ -3,7 +3,7 @@
 # reboot (user/test/rc/peer-bench.rc). It writes to the volume in memory alone.
 service peer-bench
 program rc
-arg /bootfs/etc/rc/peer-bench 45 100 8 1 2 3 4 5
+arg /bootfs/etc/rc/peer-bench 45 100 8 1 2 3
 stack 128
 use fs
 mount /bootfs bootfs
