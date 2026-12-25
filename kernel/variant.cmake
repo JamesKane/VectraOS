@@ -4,7 +4,7 @@
 # userboot runs the kernel's own probes before the launcher in an image that has them (athanor/hello): the base image, which athanor-uefi-boot and the
 # tests of the kernel boot, and the reboot and tone images, which are a board's. The others start at the launcher, their probes left out here.
 set(ATHANOR_PROBED_VARIANTS reboot tone)
-set(ATHANOR_PROBES hello floor status nodecat echod echocall echocount nodesrv nodeget hwprobe conformance smpstress fbprobe pageuser gfxprobe dispatchtest
+set(ATHANOR_PROBES hello floor status nodecat echod echocall echocount nodesrv nodeget hwprobe conformance smpstress fbprobe screenlog pageuser gfxprobe dispatchtest
     inputprobe)
 #
 #

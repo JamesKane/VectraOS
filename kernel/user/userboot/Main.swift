@@ -159,6 +159,36 @@ func programWords(_ line: UInt64, _ me: UInt64) -> [String] {
     return words
 }
 
+/// The number after `word` (which ends in `=`) on the kernel's command line; 0 without it.
+func commandLineNumber(_ line: UInt64, _ me: UInt64, _ word: StaticString) -> UInt64 {
+    guard line != 0 else { return 0 }
+    let map = sys(Call.vmMap, me, line, 0, 4096, 0, Prot.read)
+    guard map.status == 0 else { return 0 }
+    defer { _ = sys(Call.vmUnmap, me, map.r1, 4096) }
+    let n = UInt64(word.utf8CodeUnitCount)
+    var at: UInt64 = 0, starts = true
+    while at + n < 4096 {
+        let c = load8(map.r1 + at)
+        if c == 0 { return 0 }
+        var i: UInt64 = 0
+        while starts, i < n, load8(map.r1 + at + i) == UInt64(unsafe word.utf8Start[Int(i)]) { i += 1 }
+        if starts, i == n {
+            var value: UInt64 = 0
+            at += n
+            while at < 4096, value < 1 << 32 {
+                let d = load8(map.r1 + at)
+                guard d >= 0x30, d <= 0x39 else { break }
+                value = value * 10 + d - 0x30
+                at += 1
+            }
+            return value
+        }
+        starts = c <= 0x20
+        at += 1
+    }
+    return 0
+}
+
 nonisolated(unsafe) var exitSet: UInt64 = 0
 nonisolated(unsafe) var exitEvents: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
 /// The probes' bus manager (the root lease), what the last probe was handed, and the counts the boot line reports.
@@ -496,6 +526,20 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64, _ 
     // their devices by this program, the bus manager until the launcher.
     Process.use(own: domain, sched: sched.r1)                                     // the PCI library maps through this domain
     if let root = try? RootLease.fromKernel() { busManager = BusManager(root: root) } else { die(0x9600, domain) }
+    let (fbChild, whyF) = spawn("athanor/fbprobe", me: domain, sched: sched.r1, faults: ep.r1)
+    if whyF != 0 { die(whyF + 270, domain) }
+    let fbStart = launch(fbChild, framebuffer: true)
+    if fbStart != 0 { die(fbStart + 280, domain) }
+    let fbExit = exitCode(of: fbChild.domain)
+    if fbExit != 0 { die(0x8000 + fbExit, domain) }
+    // The log on the screen, from here to the launcher. It is no probe: its grant is counted with none of them.
+    let (slChild, whySl) = spawn("athanor/screenlog", me: domain, sched: sched.r1, faults: ep.r1)
+    if whySl != 0 { die(0x9340 + whySl, domain) }
+    let slLog = sys(Call.capCopy, systemLog, (1 << 8) | rightGrant, slChild.domain)
+    if slLog.status != 0 || launch(slChild, logHandle: slLog.r1, framebuffer: true) != 0 { die(0x9341, domain) }
+    let screenGrant = handed
+    handed = nil
+    grantsMade -= 1
     let (hwChild, whyH) = spawn("athanor/hwprobe", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
     if whyH != 0 { die(whyH + 210, domain) }
     let probeStart = launch(hwChild)
@@ -517,12 +561,6 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64, _ 
     if launch(smpChild, args: ["smpstress"], bootfsHandle: smpBoot.r1) != 0 { die(0x9402, domain) }
     let smpExit = exitCode(of: smpChild.domain)
     if smpExit != 0 { die(0xc0000 + smpExit, domain) }
-    let (fbChild, whyF) = spawn("athanor/fbprobe", me: domain, sched: sched.r1, faults: ep.r1)
-    if whyF != 0 { die(whyF + 270, domain) }
-    let fbStart = launch(fbChild, framebuffer: true)
-    if fbStart != 0 { die(fbStart + 280, domain) }
-    let fbExit = exitCode(of: fbChild.domain)
-    if fbExit != 0 { die(0x8000 + fbExit, domain) }
     let (dtChild, whyD) = spawn("athanor/dispatchtest", me: domain, sched: sched.r1, faults: ep.r1)
     if whyD != 0 { die(whyD + 290, domain) }
     let dtStart = launch(dtChild)
@@ -606,6 +644,15 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64, _ 
     log("athanor: userboot: debug stopped a thread, read and wrote its memory, and resumed it\n")
     _ = sys(Call.domainKill, spinner.domain, 0x55)
     if exitCode(of: spinner.domain) != 0x55 { die(0x910d, domain) }
+    // On a board whose owner is watching, long enough to read; no test needs it.
+    let hold = commandLineNumber(commandLine, domain, "athanor.loghold=")
+    if hold > 0 { sleep(until: Clock.monotonic() + Int64(min(hold, 60)) * 1_000_000_000) }
+    _ = sys(Call.domainKill, slChild.domain, 0x58)
+    let slExit = waitExit(slChild.domain)
+    if slExit != 0x58, slExit != 0 { die(0x9342, domain) }                         // 0: there was no framebuffer
+    if let g = screenGrant, let bus = busManager, !bus.end(g) { die(0x9343, domain) }
+    _ = sys(Call.capClose, slChild.domain)
+    if slExit == 0x58 { log("athanor: userboot: the log was on the screen while the probes ran\n") }
     system(domain, bootfs, systemLog, sched: sched.r1, faults: ep.r1, commandLine: commandLine)
     let (gfx, whyG) = spawn("athanor/gfxprobe", me: domain, sched: sched.r1, faults: ep.r1)
     if whyG != 0 { die(whyG + 340, domain) }
