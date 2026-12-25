@@ -1382,7 +1382,7 @@ Orange Pi 6 Plus, one boot of each, three passes, medians:
 Orange Pi 6 Plus, one boot of each, medians: a create 418 to 284 us and a whole small save 0.69 to 0.48 ms with idle cores; a 256 MiB save where every
 core is busy 7.05 to 6.44 s. The small save there stays at 22.5 ms: what is left is waiting for a slice at each call, not work.
 
-**2026-12-25, a call that hands over its slice: a trial, not merged.** Branch `handover` (the owner approved the trial): where no core is idle, the
+**2026-12-25, a call that hands over its slice: a trial, merged the same day.** Branch `handover` (the owner approved the trial): where no core is idle, the
 thread that a call, its answer or a badge's notice wakes runs next on the waker's core, for the rest of the slice there. The limits were set before it
 was measured. Orange Pi 6 Plus, one boot of each kernel with the same programs, medians of three passes:
 
@@ -1414,6 +1414,17 @@ kernel, in both orders, with the same programs; medians of six passes:
 
 The slow idle steps are main's too: one of 7 to 17 ms a pass, about when the file system commits, a second after a change. The small GPU frames weren't
 measured. Not merged.
+
+With no check at all where a core has room, two boots of each again, medians of six passes: an idle call and its answer 6.085 us on main and 6.080 on the
+trial (-0.1 %: met); busy, an open 2.0 ms and 0.057, a small save 13.2 and 0.91 ms, 256 MiB 6.1 and 2.1 s, the longest wait of a computing thread 7.0
+and 7.5 ms. The small GPU frames, one boot of
+each, medians of 20 passes: 70.5 and 70.0 us, 86.0 and 85.5, 96.0 and 96.0 (within 5 %: met). Every limit is met, and the owner had it merged. The complete suites pass on both architectures (86 and 73), and so does the
+ordinary board run.
+
+**2026-12-25, a scheduler fault of main's, found by the trial's tests.** A host test crashed once (`aReconfigureMeetsThreadsThatMove`), and 200 times
+longer it lost threads on main as well. `enqueue` said a thread was ready before it said on which core: one whose priority or context was changed in
+between was taken off a queue it wasn't in. Fixed (`enqueue-order`), with a model of the steps (`RelevelModel`). The lock given to the host's pages
+that morning was not the cause's cure. `docs/risk.tsv` had only host tests for the kernel's core; it names the boots now.
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 

@@ -434,7 +434,7 @@ extension Syscall {
         let (s, e) = CapTable.resolve(table, h, kind: .signal, need: .raise, arena: arena)
         guard s == .ok, let e else { return SyscallResult(status: s) }
         defer { Arena.unpin(arena(.signal), e.index) }
-        Signals.raise(Arena.data(arena(.signal), e.index), bits)
+        Signals.raise(Arena.data(arena(.signal), e.index), bits, handOver: .notice)
         return SyscallResult(status: .ok)
     }
 }
