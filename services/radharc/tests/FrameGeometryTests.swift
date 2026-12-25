@@ -62,3 +62,35 @@ func theFramesSizesAreTheThemes(_ name: String) throws {
   #expect(mark != chrome && at(f.maxX - 3, f.maxY - c.grip - 3) == chrome)
   #expect(at(f.maxX - c.grip, f.maxY - 3) == mark)
 }
+
+/// The border's five rings are as wide on every side, counted from the outside, whatever the title (the tab's width moves
+/// the right edge) and at a scale where a ring isn't a whole number of pixels: at 150%, 2, 1, 2, 1 and 2, the border's 8.
+@Test(arguments: [(120, [1, 1, 1, 1, 1]), (150, [1, 2, 1, 1, 1]), (180, [2, 1, 2, 1, 2]), (240, [2, 2, 2, 2, 2])])
+func theBordersRingsAreAsWideOnEverySide(_ scale: Int, _ rings: [Int]) throws {
+  for name in ["platinum-indigo", "neon-tab"] {
+    let theme = try Theme.resolve(ThemeStack(theme: name), installed: installed)
+    var painter = Painter(theme: theme, fonts: Fonts(theme: theme, from: allFonts()),
+                          cache: GlyphCache(coverageSize: 512, fieldSize: 64))
+    for (title, zoomable) in [("scaled", true), ("sc", false), ("Notes", false), ("System log", true)] {
+      let c = WindowChrome(FrameTemplate(&painter, title: title, focused: true, zoomable: zoomable, scale: scale),
+                           contentWidth: 600, contentHeight: 300)
+      // The border's outer edges in the image, and a row and a column clear of the tab and the corners.
+      let left = c.margin, right = c.width - c.margin - 1, top = c.margin + c.tabHeight, bottom = c.height - c.margin - 1
+      let row = top + 150, column = right - 150
+      /// How many pixels of one colour follow another, `border` pixels in from an edge.
+      func widths(_ at: (Int) -> Int) -> [Int] {
+        var out: [Int] = [], last: UInt32?
+        for i in 0..<c.border {
+          let p = c.pixel(at(i))
+          if p == last { out[out.count - 1] += 1 } else { out.append(1) }
+          last = p
+        }
+        return out
+      }
+      #expect(widths { row * c.width + left + $0 } == rings, "\(name), \(title): the left")
+      #expect(widths { row * c.width + right - $0 } == rings, "\(name), \(title): the right")
+      #expect(widths { (top + $0) * c.width + column } == rings, "\(name), \(title): the top")
+      #expect(widths { (bottom - $0) * c.width + column } == rings, "\(name), \(title): the bottom")
+    }
+  }
+}

@@ -98,6 +98,9 @@ public struct LayoutTable: Sendable {
   let scripts: Bytes
   let features: Bytes
   let lookups: Bytes
+  /// The most features a language system has, and lookups a feature has,
+  /// that are looked at: many times what any font has.
+  static let most = 4096
   /// The lookup type that is an extension: 7 in GSUB, 9 in GPOS.
   let extensionType: Int
 
@@ -150,7 +153,7 @@ public struct LayoutTable: Sendable {
       return (tag, nil, [])
     }
     var indices: [Int] = []
-    for i in 0..<count {
+    for i in 0..<min(count, LayoutTable.most) {
       if let f = try? Int(ls.u16(6 + 2 * i)) { indices.append(f) }
     }
     return (tag, required == 0xFFFF ? nil : required, indices)
@@ -165,7 +168,7 @@ public struct LayoutTable: Sendable {
       let count = try? Int(f.u16(2))
     else { return [] }
     var out: [Int] = []
-    for i in 0..<count {
+    for i in 0..<min(count, LayoutTable.most) {
       if let l = try? Int(f.u16(4 + 2 * i)) { out.append(l) }
     }
     return out

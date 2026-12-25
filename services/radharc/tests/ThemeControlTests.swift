@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // The theme tree's ctl: load, variant and set change the theme in force
-// and its generation; a theme that doesn't resolve or fails the floor is
-// refused with its reason, and the one before stays.
+// and its generation; a theme that doesn't resolve is refused with its
+// reason, and the one before stays; one under the floor is drawn, and
+// what falls short is listed.
 
 import Radharc
 import Testing
@@ -43,7 +44,6 @@ let shipped: [(name: String, text: [UInt8])] = ["platinum-indigo", "neon-tab"].m
 @Test(arguments: [
   ("load nowhere", "nowhere: no theme nowhere"),
   ("variant dusk", "platinum-indigo: no variant dusk"),
-  ("set ink 0xc0c0c0", "platinum-indigo: ink on chrome is 1.2:1, under 4.5:1"),
   ("set ink nothing", "set:1: no role nothing"),
   ("reload", "reload: not load NAME, variant NAME|none, set ROLE COLOUR, contrast on|off or knob NAME VALUE|default"),
   ("knob depth 3", "no knob depth"),
@@ -60,6 +60,48 @@ func aRefusedCommandLeavesTheTheme(_ command: String, _ reason: String) {
   #expect(c.refusal == reason)
   #expect(c.name == "platinum-indigo" && c.generation == 1 && c.sets.isEmpty)
   #expect(c.theme.color("ink") & 0xFF_FFFF == 0x1D_1B17)
+}
+
+/// D133: whose machine it is may have the colours they like. What falls
+/// short is said, and high contrast is always legible.
+@Test func theFloorIsSaidNotEnforcedAndHighContrastIsTheWayBack() throws {
+  var c = ThemeControl(preferred: "platinum-indigo", installed: shipped)
+  #expect(c.findings.isEmpty)
+  #expect(try c.command("set ink 0xc0c0c0"))
+  #expect(c.theme.color("ink") & 0xFF_FFFF == 0xC0_C0C0 && c.refusal == nil)
+  #expect(c.active.contains("finding platinum-indigo: ink on chrome is 1.2:1, under 4.5:1\n"))
+  // A theme whose own high contrast can't be read: the base's is drawn.
+  let dim = "theme=dim inherits=base\nrole=ink color=0x000000\n\nvariant=high-contrast\n\trole=ink color=0x101010\n"
+  _ = c.install(shipped + [("dim", Array(dim.utf8))])
+  #expect(try c.command("load dim"))
+  #expect(try c.command("contrast on"))
+  #expect(c.theme.color("ink") & 0xFF_FFFF == 0xFF_FFFF)
+  #expect(ThemeCheck.floor(c.theme, setting: "").isEmpty && c.active.contains("the base theme's high contrast"))
+  #expect(try c.command("contrast off"))
+  #expect(c.theme.color("ink") & 0xFF_FFFF == 0)
+}
+
+/// Themes copied in, changed and taken away while it runs.
+@Test func installedThemesChangeUnderIt() throws {
+  func mine(_ desk: String) -> (name: String, text: [UInt8]) {
+    ("mine", Array("theme=mine inherits=platinum-indigo version=2\nrole=desk color=\(desk)\n".utf8))
+  }
+  var c = ThemeControl(preferred: "platinum-indigo", installed: shipped)
+  let same = c.install(shipped)
+  #expect(!same)
+  // One that isn't in force only joins the list.
+  let joined = c.install(shipped + [mine("0x102030")])
+  #expect(!joined && c.generation == 1 && c.names.contains("mine"))
+  #expect(try c.command("load mine"))
+  #expect(c.theme.color("desk") & 0xFF_FFFF == 0x10_2030 && c.generation == 2)
+  // The one in force edited: drawn anew.
+  let edited = c.install(shipped + [mine("0x405060")])
+  #expect(edited && c.theme.color("desk") & 0xFF_FFFF == 0x40_5060 && c.generation == 3)
+  // Broken, or taken away: what was drawn stays, and why is said.
+  let broken = c.install(shipped + [mine("nothing")])
+  #expect(!broken && c.theme.color("desk") & 0xFF_FFFF == 0x40_5060 && c.refusal == "mine:2: no role nothing")
+  let gone = c.install(shipped)
+  #expect(!gone && c.name == "mine" && c.refusal == "mine: no theme mine")
 }
 
 /// D119: the accent knob in the user's layer, high contrast over it, and

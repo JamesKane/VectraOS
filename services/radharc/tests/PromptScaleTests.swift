@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // The trusted prompt's layout and wording (D199): lengths a whole number of times the screen's scale, a question
-// in everyday words, and a default button that Return answers.
+// in everyday words, the answers that allow at the left and Deny at the right, and which keys press them (D224).
 
 import Radharc
 import Testing
@@ -34,16 +34,38 @@ func ask(_ text: String, id: UInt64 = 1, asker: String = "factotum") throws -> P
   #expect(PromptLayout(own, screenWidth: 1280, screenHeight: 800).lines == ["mail", "wants to use user: jk"])
 }
 
-/// The default button is the least destructive answer, Return gives it, and labels are verbs (DL3).
-@Test func theDefaultButtonIsTheLeastDestructiveAndReturnAnswersIt() throws {
+/// The ones that allow are at the left, Deny at the right and apart, all inside the panel however many there are.
+@Test func theAnswersGoFromAllowToDeny() throws {
+  for ui in [120, 240, 360] {
+    let q = try ask("ask=confirm answers=always,session,once thing=x")
+    let l = PromptLayout(q, area: Rect(x: 0, y: 0, width: 3840, height: 2160), ui: ui)
+    #expect(q.answers.map { q.label($0) } == ["Allow once", "Allow this session", "Always allow", "Deny"])
+    #expect(zip(l.buttons, l.buttons.dropFirst()).allSatisfy { $0.maxX < $1.x })
+    #expect(l.buttons.allSatisfy { l.panel.intersection($0) == $0 })
+    #expect(l.buttons[3].x - l.buttons[2].maxX >= PromptLayout.denyGap * l.scale)
+    #expect(l.buttons[3].maxX == l.panel.maxX - PromptLayout.margin * l.scale)
+  }
+}
+
+/// A key typed for what was there before answers nothing: no button has the focus as the question shows, and Return
+/// never presses one. Tab goes to each in turn, and Space presses it, once the question is armed.
+@Test func onlySpaceOnAButtonTabbedToAnswers() throws {
   let s = Scene(width: 800, height: 600)
-  let q = try ask("ask=confirm answers=always,session,once thing=x", id: s.newPromptID())
-  let l = PromptLayout(q, screenWidth: 800, screenHeight: 600)
-  #expect(q.defaultAnswer == .deny && l.defaultButton == 0)
-  #expect(q.answers.map { q.label($0) } == ["Deny", "Always allow", "Allow this session", "Allow once"])
-  s.ask(q, now: 0)
-  #expect(s.promptTyped(0x0D, now: Prompts.arming - 1) == .none)
-  #expect(s.promptTyped(0x0D, now: Prompts.arming) == .answered(id: q.id, reply: Array("deny\n".utf8)))
-  let key = try ask("ask=key user?", id: s.newPromptID())
-  #expect(key.defaultAnswer == .once && PromptLayout(key, screenWidth: 800, screenHeight: 600).defaultButton == 1)
+  let t = Prompts.arming
+  for (tabs, reply) in [(1, "once\n"), (2, "always\n"), (3, "deny\n"), (4, "once\n")] {
+    let q = try ask("ask=confirm answers=always,once thing=x", id: s.newPromptID())
+    s.ask(q, now: 0)
+    _ = s.goToPrompt(now: 0)
+    #expect(s.prompts.field == -1)
+    for r: UInt32 in [0x0A, 0x0D, 0x20, 0x61] { #expect(s.promptTyped(r, now: t) == .none) }
+    for _ in 0..<tabs { #expect(s.promptTyped(0x09, now: 0) == .redraw) }
+    #expect(s.promptTyped(0x0D, now: t) == .none)
+    #expect(s.promptTyped(0x20, now: t - 1) == .none)
+    #expect(s.promptTyped(0x20, now: t) == .answered(id: q.id, reply: Array(reply.utf8)))
+  }
+  // The next question starts with none again, though the last left one.
+  let next = try ask("ask=confirm thing=y", id: s.newPromptID())
+  s.ask(next, now: 0)
+  _ = s.goToPrompt(now: 0)
+  #expect(s.promptTyped(0x20, now: t) == .none && s.prompts.showing?.id == next.id)
 }

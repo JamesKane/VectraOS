@@ -10,9 +10,13 @@
 // - kbd: while open, the keys as messages, and none in the text;
 // - terminal's wctl's `new`: a second window running a command in a
 //   directory, gone when the command ends; `current` back to the first;
+// - closing: a window with a command running asks first, and one whose rc
+//   is at its prompt goes at once;
 // - `exit`: rc ends and its window goes.
 
+import IPC
 import Node
+import Radharc
 import Sys
 import VX
 
@@ -53,6 +57,47 @@ func ends(_ text: String, _ part: String) -> Bool {
 func wctl(_ ns: Namespace, _ w: Int) -> [Substring] {
   guard var f = try? ns.open("/mnt/wsys/wsys/\(w)/wctl"), let b = try? f.read(offset: 0, max: 128) else { return [] }
   return String(decoding: b, as: UTF8.self).split(separator: " ")
+}
+
+/// Asks for the focused window to be closed, as its close box does.
+func closeFocused(_ ns: Namespace) -> Bool {
+  guard let l = (ns.readText("/svc/windows/list") ?? "").split(separator: "\n").first(where: { holds(String($0), " focused ") }),
+    let id = l.split(separator: " ").first.flatMap({ UInt32($0) }), let ch = try? ns.connect("/svc/windows/windows")
+  else { return false }
+  var windows = RadharcIPC.WindowsClient(channel: ch)
+  return (try? windows.close(id: id)) != nil
+}
+
+/// A small window's rc, closed while it runs a command and while it
+/// doesn't. The question is wider than the window, so it is in a popup,
+/// which Radharc's status lists.
+func closing(_ ns: Namespace) {
+  func asked() -> Bool { holds(ns.readText("/svc/windows/status") ?? "", "\npopup ") }
+  func sleeps() -> Bool { holds(ns.readText("/svc/launcher/trace/procs") ?? "", " sleep\n") }
+  func ready(_ w: Int) -> Bool {
+    ends(ns.readText("/mnt/wsys/wsys/\(w)/text") ?? "", "% ") && wctl(ns, w).count == 6 && wctl(ns, w)[4] == "current"
+  }
+  let w3 = "/mnt/wsys/wsys/3", w4 = "/mnt/wsys/wsys/4"
+  check(ns.writeText("/mnt/wsys/wctl", "new -dx 300 -dy 120"), "a small window opens")
+  check(within(60) { ready(3) },
+        "its rc is at its prompt, with the focus")
+  // (Eight keys at a time: the keyboard's queue holds only so many.)
+  keys("sleep 10")
+  _ = within(60) { ends(ns.readText(w3 + "/text") ?? "", "% sleep 10") }
+  keys("00\n")
+  check(within(60) { sleeps() }, "rc runs sleep in it")
+  check(closeFocused(ns) && within(60, asked), "asked to close, it asks about the command")
+  print("qemu: sendkey esc")
+  check(within(60) { !asked() }, "Escape takes the question away")
+  check(sleeps() && ns.readText(w3 + "/winid") != nil, "the command and its window go on")
+  check(closeFocused(ns) && within(60, asked), "asked again, it asks again")
+  print("qemu: sendkey tab spc")
+  check(within(60) { ns.readText(w3 + "/winid") == nil }, "End it closes the window")
+  check(within(60) { !sleeps() }, "and the command has ended")
+  check(ns.writeText("/mnt/wsys/wctl", "new -dx 300 -dy 120"), "another opens")
+  check(within(60) { ready(4) },
+        "its rc is at its prompt")
+  check(closeFocused(ns) && within(60) { ns.readText(w4 + "/winid") == nil }, "with nothing running it closes unasked")
 }
 
 @main struct TerminalTest {
@@ -183,6 +228,7 @@ func wctl(_ ns: Namespace, _ w: Int) -> [Substring] {
     }, "its command runs in its directory")
     if second != "/bin\n" { note("terminal-test: its text: \(second ?? "none")") }
     check(within(60) { ns.readText("/mnt/wsys/wsys/2/winid") == nil }, "and its window goes when it ends")
+    closing(ns)
     check(ns.writeText(w1 + "/wctl", "current"), "wctl takes current")
     check(within(60) { wctl(ns, 1).count == 6 && wctl(ns, 1)[4] == "current" }, "the first window has the focus again")
 

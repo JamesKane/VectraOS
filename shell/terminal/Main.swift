@@ -41,6 +41,18 @@ final class RunningShell: @unchecked Sendable {
   /// Waits for rc to end.
   func wait() { _ = program.exitCode() }
 
+  /// Whether a program it started, or one that such a program did, runs: /proc's `jobs` (proc(4)) names the processes above each.
+  func isBusy(_ ns: Namespace) -> Bool {
+    let info = sys(Call.capInfo, program.domain)
+    guard info.status == 0, info.r3 != 0 else { return false }
+    let me = String(info.r3)
+    for e in (try? ns.list("/proc")) ?? [] where e.qid.kind == .directory && !NodeIPC.same(e.name, me) {
+      let above = (ns.readText("/proc/" + e.name + "/jobs") ?? "").utf8.split(whereSeparator: { $0 == 0x20 || $0 == 0x0A })
+      for n in above where n.elementsEqual(me.utf8) { return true }
+    }
+    return false
+  }
+
   deinit { _ = sys(Call.capClose, program.domain) }
 }
 
@@ -92,6 +104,8 @@ final class OpenWindow {
   var surface: UInt64 = 0
   var lent = false
   var embedded: (width: Int32, height: Int32)?
+  /// The view is out of sight, for an alert in the window.
+  var aside = false
 
   init(app: TerminalWindow, kit: KitWindow, directory: TreeNode, place: (x: Int32, y: Int32)) {
     self.app = app
@@ -147,6 +161,11 @@ final class TerminalService {
     session.afterFrame = { [self] w in
       if let o = window(w) {
         report(o)
+        // An alert is drawn in the window, under a view shown in it.
+        if o.aside != w.runner.ui.alertShown {
+          o.aside = w.runner.ui.alertShown
+          o.embedded = nil
+        }
         embed(o)
       }
       return false
@@ -194,6 +213,8 @@ final class TerminalService {
     let o = OpenWindow(app: app, kit: kit, directory: tree.directory(dir), place: (Int32(rect.minX), Int32(rect.minY)))
     serve(files, at: dir, streams)
     app.changed = { [self] in session.redraw(kit) }
+    // (One opened to run a command is running it.)
+    app.isRunning = { [self] in !command.isEmpty || o.shell?.isBusy(namespace) == true }
     app.interrupt = { files.post("interrupt") }
     app.clipboard = Clipboard(read: { Snarf.read() }, write: { Snarf.write($0) })
     windows.append(o)
@@ -284,7 +305,8 @@ final class TerminalService {
         o.surface = 0
         try session.embed(o.kit, token: token, id: 1, x: 0, y: 0, width: c.width, height: c.height)
       } else {
-        try session.placeEmbedding(o.kit, id: 1, x: 0, y: 0, width: c.width, height: c.height)
+        // (Out of the window, not made smaller: the view keeps its size.)
+        try session.placeEmbedding(o.kit, id: 1, x: o.aside ? c.width : 0, y: 0, width: c.width, height: c.height)
       }
       o.embedded = (c.width, c.height)
     } catch {

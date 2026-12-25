@@ -120,7 +120,7 @@ extension UI {
           if editing == r {
             // The field has the keys while it's open.
             let field = UI.hash(parentKey, "edit")
-            if focus != field { focus = field }
+            if focus != field { focus(on: field) }
             events.edit = textField("edit", text: &editText, class: "field", label: "Name", width: .pixels(rest))
           } else {
             let shown = painter.elide(text, style, width: max(0, rest - style.padding.right))

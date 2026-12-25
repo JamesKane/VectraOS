@@ -132,7 +132,7 @@ public enum KitFrame {
     // A menu: one item hot, a rule, keys in the menu's key style (named:
     // the type has no ⌘ or ↵).
     let menu = t.style("menu"), item = t.style("menu.item"), hot = t.style("menu.item.hot")
-    let key = t.style("menu.key"), rule = t.style("menu.rule")
+    let key = t.style("menu.key"), rule = t.style("menu.rule"), lit = t.style("menu.row.hot")
     let ih = item.padding.top + p.lineHeight(item) + item.padding.bottom
     p.shape(x, y, 170, 3 * ih + 9, menu)
     var iy = y + menu.border
@@ -144,7 +144,7 @@ public enum KitFrame {
         continue
       }
       let s = i == 0 ? hot : item
-      if i == 0 { p.shape(x + menu.border, iy, 170 - 2 * menu.border, ih, s) }
+      if i == 0 { p.shape(x + menu.border, iy, 170 - 2 * menu.border, ih, lit) }
       p.text(entry.0, x + s.padding.left, iy + s.padding.top, s)
       var k = key
       k.ink = s.ink

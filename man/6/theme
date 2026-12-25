@@ -2,12 +2,17 @@ page theme 6
 summary a theme file: roles, typefaces, parts, knobs and variants, and the layers over a theme
 src ui/theme/lib/File.swift ui/theme/lib/Resolve.swift ui/theme/lib/Roles.swift ui/theme/lib/Base.swift
 src ui/theme/lib/Check.swift ui/theme/themes/neon-tab ui/theme/themes/platinum-indigo
+src ui/theme/themes/graphite ui/theme/themes/nocturne ui/theme/themes/workstation ui/theme/themes/cassette
 keys theme look colour color role part knob variant layer high contrast typeface font style appearance
 
 # SYNOPSIS
 
 ```text
 /lib/theme/NAME
+/data/lib/theme/NAME
+/data/lib/theme/NAME/theme
+/data/lib/theme/NAME/fonts/FACE.ttf
+/data/lib/fonts/FACE.ttf
 ```
 
 # DESCRIPTION
@@ -23,7 +28,7 @@ Roles, parts and knobs are named in dotted words of lower-case letters, digits a
 
 ```text
 # Neon Tab, cut down.
-theme=neon-tab title="Neon Tab" inherits=base version=1
+theme=neon-tab title="Neon Tab" inherits=base version=2
 	author="todhchai's storyboard, ported" licence=BSD-3-Clause
 role=desk color=0x0a0a12
 role=chrome color=0x12121e
@@ -49,10 +54,12 @@ The records:
 
 : `theme=NAME`
   The file's first record: its name, which is its file's name, and `inherits=` the theme beneath it (the base if none).
-  `title=`, `author=`, `licence=` and `version=` describe it.
+  `title=`, `author=` and `licence=` describe it.
+  `version=` is the version of the required roles it was written for, 2 now: a file that says a newer one than the system has is refused, and an older one's missing roles are the base theme's.
 : `role=NAME color=COLOUR`
   A colour by its role.
-  Every theme resolves the required roles, its own or inherited: the surfaces `desk`, `chrome`, `chrome.behind`, `well`, `menu` and `panel`; the edges `outline`, `bevel.light`, `bevel.dark` and `control`; the ink `ink`, `ink.dim`, `ink.disabled`, `ink.on-select` and `ink.on-focus`; the meanings `focus`, `selection`, `live`, `alert`, `warning` and `realtime`; `lcd` and `lcd.ink`; the lamps `lamp.local`, `lamp.agent`, `lamp.egress` and `lamp.swarm`; and the terminal's `term.0` to `term.15`.
+  Every theme resolves the required roles, its own or inherited: the surfaces `desk`, `chrome`, `chrome.behind`, `well`, `menu`, `panel` and `face` (a control's); the edges `outline`, `bevel.light`, `bevel.dark` and `control`; the ink `ink`, `ink.dim`, `ink.disabled`, `ink.on-select`, `ink.on-focus` and `link`; a window's `title`, `ink.on-title` and `border.focused` when it has the keyboard, and `title.behind`, `ink.on-title-behind` and `border.behind` when it doesn't; the meanings `focus`, `selection`, `live`, `alert`, `warning` and `realtime`; `lcd` and `lcd.ink`; the lamps `lamp.local`, `lamp.agent`, `lamp.egress` and `lamp.swarm`; and the terminal's `term.0` to `term.15`.
+  Version 2 added `face`, `link` and the window's six.
   A theme may add roles of its own (`neon.cyan`) for its parts; apps ask only for the required ones.
 : `typeface=ROLE family=NAME`
   The face for one of the four font roles, `display`, `body`, `mono` and `ui`, with `weight=` and `width=` (a percentage of normal).
@@ -60,7 +67,9 @@ The records:
 : `part=NAME`
   A class's style.
   A part takes its fields from its nearest defined dot-parent (`button` for `button.primary`), or from `default`, and then its own: `fill`, `stroke`, `ink` and `glowcolor`, colours; `border`, `radius` and `glow`, lengths; `cuts`, four lengths cutting the corners at 45° (top left, top right, bottom right, bottom left); `padding`, one length or four (top, right, bottom, left); `font`, a font role; `weight`; `size`, in pixels an em; `lineheight`, a multiple of the size; `tracking`, in ems; and `case=upper` or `case=as-is`.
-  Materials over the fill: `gradient=FROM,TO` with `angle=` in degrees; `bevel=raised`, `inset` or `groove` with `bevelwidth=`; `pattern=stripes`, `checks` or `dots` with `patterncolors=A,B` and `pitch=`; and `shadow=COLOUR` with `shadowoffset=X,Y` and `blur=`.
+  Materials over the fill: `gradient=FROM,TO` with `angle=` in degrees; `bevel=raised`, `inset` or `groove` with `bevelwidth=` and `bevelcolors=`; `pattern=stripes`, `checks` or `dots` with `patterncolors=A,B` and `pitch=`; and `shadow=COLOUR` with `shadowoffset=X,Y` and `blur=`.
+  A bevel is lit in the roles `bevel.light` and `bevel.dark`; `bevelcolors=LIGHT,DARK` gives a part two of its own, and `bevelcolors=auto` makes them from the part's fill, 40% of the way to white and 45% to black (from `chrome`, for a part with no opaque fill).
+  On `part=default` it is every part's.
   `none` takes one away.
   A pressed class, `NAME.held`, that the theme doesn't define is drawn as NAME with its ink at 20% inside, its edge and label in its ink.
   A part that isn't defined takes its dot-parent's box, so a theme defines the parts a menu, a menu bar, a table and Deskbar draw: `menu.row` and `menu.row.hot` (a menu's rows, flat, the lit one filled), `menu.rule` (a group's separator: a fill that differs from its ink makes a darker line over a lighter one, inset by its side padding and apart by its top and bottom, else one line), `menu.key.hot`, `menubar.title` and `.open` (padded text, no box), `menubar.rule`, `table.cell` (its padding is the text's and icons' margin), `deskbar` and its `body`, `menu`, `menu.text`, `rule`, `tray`, `clock`, `app` (with `.text`, `.on`, `.on.text` and `.count`) and `workspace` (and `.on`), and the gauges' `gauge` (the name), `gauge.value` and `gauge.bar` (its fill the well, its ink the bar, its top padding the bar's height, its left padding the least width of the names' column).
@@ -70,7 +79,7 @@ The records:
   A `role` knob's value is a colour, and `suggest=` lists the ones to offer; a `choice` knob's is one of `choices=`; a `length` or `scale` knob's is a number from `min=` to `max=`.
   `label=` is what the Appearance panel shows.
   `knob=NAME value=VALUE`, in a layer or a theme above, turns it.
-  Platinum Indigo and Neon Tab each have `accent`, a `role` knob that colours the selection, suggesting `accent.theme`, `accent.cool` and `accent.warm`; radharc(4) turns it from Settings' `Appearance:Accent`.
+  Every shipped theme has `accent`, a `role` knob that colours the selection, suggesting `accent.theme`, `accent.cool` and `accent.warm`; radharc(4) turns it from Settings' `Appearance:Accent`.
 : `parts=FAMILY from=THEME`
   Takes a family of parts, `window.*` (the name and everything under it), a name, or `*`, from another theme, in place of this theme's own.
   The borrowed parts are drawn in this theme's roles; a role they name that this theme lacks takes the lender's.
@@ -81,6 +90,8 @@ The records:
   `title=` names it.
 
 A colour is `0xrrggbb` or `0xrrggbbaa` in sRGB, `none`, a role, a role at a percentage of its alpha (`neon.cyan@14`), or a knob, at an alpha too (`$accent@20`).
+Any of them can be a shade: `face+35` is 35% of the way to white and `face/12` 12% of the way to black, with an alpha last (`$accent/30@20`).
+A theme whose gradients and edges are shades of roles can be inherited by one that changes only roles, as Graphite does Platinum Indigo.
 A role may name another role, which is resolved last, so a variant that changes `chrome` changes the `panel` that names it.
 Lengths are logical pixels.
 
@@ -108,14 +119,26 @@ A layer that fails to parse or resolve is refused with its file and line, and th
 `theme check` (vx-theme(1) on the dev machine) resolves a theme in each of its variants, and again with each knob at its extremes (each suggestion or choice, a length's bounds) and the others at their defaults, and fails it if:
 
 - a required role doesn't resolve;
-- `ink` or `ink.dim` is under 4.5:1 against a surface but the desk, or `ink.on-select` on `selection`, `ink.on-focus` on `focus`, or `lcd.ink` on `lcd`;
+- `ink` or `ink.dim` is under 4.5:1 against a surface but the desk, or `link` is, or `ink.on-title` on `title`, `ink.on-title-behind` on `title.behind`, `ink.on-select` on `selection`, `ink.on-focus` on `focus`, or `lcd.ink` on `lcd`;
+- `ink.disabled` is under 2:1 against a surface but the desk;
 - `control`, a meaning or a lamp is under 3:1 against a surface (the desk aside) or, for a lamp, `chrome`;
 - two lamps are the same colour;
-- a part with an opaque fill has ink under 4.5:1 on it (a part whose ink is its fill, a rule, draws no text and is passed).
+- a part with an opaque fill has ink under 4.5:1 on it (a part whose ink is its fill, a rule, draws no text and is passed), or under it on an end of its gradient or a colour of its pattern;
+- a focused window differs from one behind in fewer than two ways, of its title's ground, its title's ink, its border or body, its boxes, and a glow, where two colours differ from 1.25:1;
+- a window's box has a mark under 3:1 against it;
+- a button, toggle, pop-up, field, check box, radio button, slider's knob or scrollbar's thumb has no border, fill or bevel at 3:1 against what it is on;
+- a bevel's light and dark are under 1.5:1 apart;
+- the part `focus` has no border, or one under 3:1 on `chrome` or `well`.
+
+These are ratios of luminance, so a difference of hue alone doesn't count.
 
 Text on the desk is the `desktop` part's, and is judged as a part: a dark desk beneath light windows, as Platinum Indigo's, writes its labels in an ink of their own.
 
 Contrast is WCAG 2.2's.
+
+The check is for themes that ship: `vx theme check` fails them.
+On the device nothing is refused for it: radharc(4) draws any theme that resolves and lists what the check finds in `theme/active`.
+High contrast alone is always legible: where a theme's own fails the check, the base theme's is drawn.
 
 No theme reaches the trusted prompt: radharc(4) draws it in colours of its own, in every theme.
 
@@ -123,8 +146,19 @@ No theme reaches the trusted prompt: radharc(4) draws it in colours of its own, 
 
 : `/lib/theme/NAME`
   The installed themes, one file each, in the desktop's images; radharc(4) reads them and serves the theme in force at `/svc/windows/theme`.
+: `/data/lib/theme/NAME`
+  The user's themes: a theme file, or a package, a directory whose `theme` is the file.
+  Copying one there installs it, under the name `theme=` gives, and removing it is all there is to do to be rid of it; one with a shipped theme's name is used in its place.
+  A file is 256 KiB at most.
+: `/data/lib/theme/NAME/fonts/`
+  A package's faces: OpenType files ending in `.ttf` or `.otf`, there or in a directory a family.
+  A typeface's family is looked for in the package, then in those of the themes it inherits from, in `/data/lib/fonts`, and in `/lib/fonts`; one found in none is the base theme's.
+  A face is 16 MiB at most, and a theme's together 32 MiB; one that is larger, isn't a face, or has no size text could be set in is left out, and radharc(4) says so in the log.
+  High contrast is drawn in the faces of `/lib/fonts` alone.
+: `/data/lib/fonts/`
+  The user's own faces, laid out the same way, for any theme to name.
 : `ui/theme/themes/`
-  The shipped themes, in the tree: Platinum Indigo, the default, and Neon Tab.
+  The shipped themes, in the tree: Platinum Indigo, the default; Graphite, Nocturne, Workstation and Cassette, which inherit it; and Neon Tab.
 
 # SEE ALSO
 
@@ -132,8 +166,10 @@ ndb(6), themes(2), vx-theme(1), radharc(4)
 
 # BUGS
 
+Of a package, `theme` and `fonts` are read: icons and pictures put beside them are not used yet.
+A change inside a package, to its theme or its faces, may not be seen until the theme is loaded again or a file is added to or removed from `/data/lib/theme`.
 A role can't yet give an HDR peak in nits for an HDR output.
 The light is always from the top left: there is no `light.angle` yet. A gradient has two colours, not more. Radharc's own decorations are drawn flat.
 The check doesn't yet draw the kit frame at each scale or measure the theme's composition cost.
 A part's ink is judged against its own fill only; ink on a transparent part is judged through the roles' pairs.
-Graphite, Indigo Magic and the other themes of the look's family aren't written yet.
+The check doesn't ask that a theme draw raised, inset and pressed parts differently, only that a bevel's two colours differ.

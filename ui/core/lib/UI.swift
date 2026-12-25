@@ -193,6 +193,9 @@ struct Box {
   /// Where a floating box is (logical pixels): placed there, outside its
   /// parent's flow.
   var position: (Float, Float)? = nil
+  /// Floating, in the middle of the window across and a third of the way
+  /// down it, whatever its position says (an alert).
+  var middle = false
   /// How far its children are scrolled up, in logical pixels.
   var scrollY: Float = 0
   var scrollX: Float = 0
@@ -276,7 +279,7 @@ public struct UI: Sendable {
   public internal(set) var focusVisible = false
   /// The last frame's focusable boxes, in the order built (Tab's order).
   var focusOrder: [UInt64] = []
-  /// The focused control Enter or Space pressed this frame, and one an
+  /// The focused control Space pressed this frame, and one an
   /// assistive client asked to press.
   var activate: UInt64 = 0
   var pressRequest: UInt64 = 0
@@ -294,6 +297,10 @@ public struct UI: Sendable {
   var nodeOf: [Int32] = []
   /// The window's title, the tree's root's label.
   public var title = ""
+  /// The program's name, an alert's title ("": the window's title).
+  public var appName = ""
+  /// The alert over the window (Alert.swift).
+  var alerting = AlertState()
   /// The open menu bar menu's title, and its bar (Menus.swift); the open
   /// context menu: its key, where, and what it's about.
   var openMenu: UInt64 = 0
@@ -476,12 +483,13 @@ public struct UI: Sendable {
     pointerMoved = input.pointerX != lastPointer.x || input.pointerY != lastPointer.y
     lastPointer = (input.pointerX, input.pointerY)
     if pointerMoved || input.pressed { menuByKeys = false }
-    routeKeys()
+    if alerting.shown != 0 { setInputAside() } else { routeKeys() }
   }
 
   /// Ends the frame: lays it out, draws it, keeps what its keys must
   /// remember, and finds what's hot for the next.
   public mutating func end() {
+    settleAlert()
     // The editor's criterion (M6m): no allocations in layout and paint,
     // counted where the platform can (natively, the floor's heap).
     let layoutStart = allocationCount?() ?? 0
@@ -526,7 +534,7 @@ public struct UI: Sendable {
     }
     for pass in 0..<2 where hot == 0 {
       let overlay = pass == 0
-      for i in boxes.indices.reversed() where inOverlay[i] == overlay {
+      for i in boxes.indices.reversed() where inOverlay[i] == overlay && answers(i) {
         let b = boxes[i]
         if b.flags.contains(.clickable) && b.rect.contains(input.pointerX, input.pointerY)
           && shown(i, input.pointerX, input.pointerY)
@@ -561,11 +569,13 @@ public struct UI: Sendable {
     if settled > 2 { settling = false }
 
     // A press on nothing focusable takes focus away.
-    if input.pressed && !boxes.contains(where: { $0.flags.contains(.focusable) && $0.rect.contains(input.pointerX, input.pointerY) }) {
+    if input.pressed && !boxes.indices.contains(where: {
+      answers($0) && boxes[$0].flags.contains(.focusable) && boxes[$0].rect.contains(input.pointerX, input.pointerY)
+    }) {
       focus = 0
     }
     focusOrder.removeAll(keepingCapacity: true)
-    for b in boxes where b.flags.contains(.focusable) { focusOrder.append(b.key) }
+    for (i, b) in boxes.enumerated() where b.flags.contains(.focusable) && answers(i) { focusOrder.append(b.key) }
     // A focused box no longer built (a field that closed) has it no more
     // (M6m: Edit's text takes it back).
     if focus != 0 && !boxes.contains(where: { $0.key == focus }) { focus = 0 }
@@ -622,7 +632,8 @@ public struct UI: Sendable {
     overlayAreas.removeAll(keepingCapacity: true)
     for o in overlays where !overlays.contains(where: { $0 < o && Int32(o) < boxes[$0].subtreeEnd }) {
       let r = boxes[o].rect
-      guard r.width > 0, r.height > 0 else { continue }
+      // (An alert is no menu: `alertArea`.)
+      guard r.width > 0, r.height > 0, !alerting.boxes.contains(o) else { continue }
       overlayAreas.append(Rect(x: r.x - 2, y: r.y - 2, width: r.width + 4, height: r.height + 4))
     }
     painter.clip(nil)
@@ -827,8 +838,11 @@ public struct UI: Sendable {
   /// The key of the box open now (its children's ids hash with it).
   public var openKey: UInt64 { parentKey }
 
-  /// Gives keyboard focus to a box (its key: `UI.key`), as a press would.
-  public mutating func focus(on key: UInt64) { focus = key }
+  /// Gives keyboard focus to a box (its key: `UI.key`), as a press would;
+  /// once the alert goes, if one is shown.
+  public mutating func focus(on key: UInt64) {
+    if alerting.shown != 0 { alerting.focusBefore = key } else { focus = key }
+  }
 
   /// Whether a control is pressed now: the pointer went down on it and is
   /// still down, over it (it undraws when the pointer rolls off).

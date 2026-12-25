@@ -7,7 +7,7 @@
 #
 # The format is theme(6). A copy that inherits from this one and changes
 # a few roles is a new theme; a layer of roles alone restyles it.
-theme=platinum-indigo title="Platinum Indigo" inherits=base version=1
+theme=platinum-indigo title="Platinum Indigo" inherits=base version=2
 	author="the VectraOS storyboard" licence=BSD-3-Clause
 
 # The kit frame's tokens.
@@ -26,6 +26,7 @@ role=ink color=0x1d1b17
 role=ink.dim color=0x4a463e
 role=ink.disabled color=0x8f8a7f
 role=ink.on-select color=0xffffff
+role=link color=0x234a9e
 # The selection is the accent, a knob (D108): the storyboard's blue, a
 # teal or a plum, each dark enough for white text on it.
 knob=accent type=role default=accent.theme suggest=accent.theme,accent.cool,accent.warm label="Accent"
@@ -35,11 +36,14 @@ role=accent.warm color=0x7a3e8c
 role=selection color=$accent
 role=lcd color=0x14211d
 role=lcd.ink color=0x9cf28f
-# The focused tab's yellow, and its lit and shaded ends, the theme's own.
-role=tab.focus color=0xf2bb26
-role=tab.focus.light color=0xffe48a
-role=tab.focus.dark color=0xb38710
-# A button's face, a tab behind and the scrollbar's track and thumb.
+# The focused tab's yellow, its lit end and its boxes' face, the theme's own.
+role=title color=0xf2bb26
+role=ink.on-title color=ink
+role=title.light color=0xffe48a
+role=title.box color=face
+role=title.box.light color=bevel.light
+# A button's face, and the scrollbar's track and thumb. The gradients below
+# are shades of these, so a theme that changes only roles changes them.
 role=face color=0xece9e2
 role=track color=0xc9c5bb
 role=thumb color=0xe0ddd5
@@ -73,13 +77,18 @@ part=desktop.icon.selected fill=selection ink=ink.on-select radius=2
 # 5 px bevelled border, a tab as tall as its text and 1.4 borders (3 + 3,
 # and the tab's own line), close and zoom boxes 16 square, and 22 px of
 # the border at each corner to resize by.
-part=window.tab fill=chrome.behind stroke=outline ink=ink.dim border=1
-	radius=5 weight=700 size=13 padding=3,5,3,5
-	gradient=face,chrome.behind angle=90 bevel=raised
-part=window.tab.focused fill=tab.focus ink=ink
-	gradient=tab.focus.light,tab.focus angle=90
-part=window.tab.widget fill=chrome stroke=outline ink=ink border=1 radius=1
-	size=16 padding=0,0,0,0 gradient=bevel.light,face angle=45
+part=window.tab fill=title.behind stroke=outline ink=ink.on-title-behind
+	border=1 radius=5 weight=700 size=13 padding=3,5,3,5
+	gradient=face,title.behind angle=90 bevel=raised
+part=window.tab.focused fill=title ink=ink.on-title
+	gradient=title.light,title angle=90
+# The boxes are lit on the focused window and flat, their marks dim, on one
+# behind: its yellow and the grey are nearly one grey, so hue isn't left to
+# say alone which window has the keys.
+part=window.tab.widget fill=title.behind stroke=control ink=ink.on-title-behind
+	border=1 radius=1 size=16 padding=0,0,0,0 gradient=none bevel=none
+part=window.tab.widget.focused fill=title.box stroke=outline ink=ink
+	gradient=title.box.light,title.box angle=45
 part=window.body fill=chrome stroke=outline border=5 radius=0
 	padding=3,3,3,3
 part=window.body.focused stroke=outline
@@ -91,7 +100,7 @@ part=window.shadow shadow=0x00000070 shadowoffset=2,3 blur=7
 # A menu bar is one fill (a plain strip, Be's) with a line under it; its
 # titles are not boxes: padded text, the open one lit in the selection.
 part=menubar fill=menu border=0 stroke=none
-	gradient=0xf3f1eb,0xdcd8cf angle=90
+	gradient=menu+25,menu/8 angle=90
 part=menubar.rule fill=bevel.dark stroke=none ink=bevel.dark border=0
 	gradient=none
 part=menubar.title fill=none stroke=none border=0 radius=0 gradient=none
@@ -111,24 +120,25 @@ part=menu.rule fill=bevel.light ink=control padding=1,1,1,1
 part=menu.item fill=none padding=3,10,3,10
 part=menu.item.hot fill=none ink=ink.on-select
 part=button fill=face stroke=outline border=1 radius=4 weight=600
-	size=12.5 padding=0,14,0,14 gradient=well,0xd6d2c8 angle=90 bevel=raised
+	size=12.5 padding=0,14,0,14 gradient=face+60,face/9 angle=90 bevel=raised
 part=button.primary stroke=outline border=2
+part=button.danger ink=alert/25
 part=toggle fill=well stroke=outline border=1 bevel=inset
 part=toggle.on fill=well ink=ink
-part=field fill=0xffffff stroke=control border=1 font=body weight=400
+part=field fill=well stroke=control border=1 font=body weight=400
 	size=12.5 padding=0,7,0,7 bevel=inset
 part=field.focused stroke=focus
 part=group fill=none border=0 radius=4 bevel=groove
 	padding=8,10,10,10
 part=group.legend fill=none weight=700 size=12.5
 part=scrollbar fill=track stroke=control border=1 pattern=stripes
-	patterncolors=0xc9c5bb,0xbdb8ad pitch=4
-part=scrollbar.thumb fill=thumb stroke=0x57524a radius=2
-	gradient=0xf3f1eb,0xd0ccc2 angle=0 bevel=raised
-part=lcd fill=lcd stroke=0x57524a ink=lcd.ink border=1 font=mono
+	patterncolors=track,track/6 pitch=4
+part=scrollbar.thumb fill=thumb stroke=control/20 radius=2
+	gradient=thumb+60,thumb/7 angle=0 bevel=raised
+part=lcd fill=lcd stroke=control/20 ink=lcd.ink border=1 font=mono
 	bevel=inset
 part=heading fill=none font=ui weight=800 size=13 tracking=0.08 case=upper
-	ink=0x3a372f
+	ink=ink+13
 # A table's cells: the text a little in from the cell's edge, the icons
 # too (the rules between rows are the base's).
 part=table.cell padding=0,8,0,8
@@ -157,7 +167,7 @@ part=deskbar.app.count ink=ink.dim font=mono weight=400 size=10.5
 # A workspace's button: raised, and the one shown pressed in.
 part=deskbar.workspace fill=face stroke=control border=1 radius=2 ink=ink
 	font=ui weight=700 size=11 lineheight=1 padding=0,0,0,0
-	gradient=well,0xd6d2c8 angle=90 bevel=raised
+	gradient=face+60,face/9 angle=90 bevel=raised
 part=deskbar.workspace.on fill=selection stroke=outline ink=ink.on-select
 	gradient=none bevel=inset
 # Gauges, on a green well: the name, the bar and the reading.
@@ -174,43 +184,50 @@ part=check.on ink=ink
 part=radio fill=well stroke=outline border=1 radius=7 bevel=inset
 part=radio.on ink=selection
 part=popup fill=face stroke=outline border=1 radius=3 weight=400
-	size=12.5 padding=0,6,0,9 gradient=well,0xd6d2c8 angle=90 bevel=raised
-part=slider fill=chrome stroke=0x57524a border=1 radius=3
-	gradient=0xa7a296,chrome angle=90
-part=slider.fill fill=selection ink=selection stroke=0x1d2b3a border=1
+	size=12.5 padding=0,6,0,9 gradient=face+60,face/9 angle=90 bevel=raised
+part=slider fill=chrome stroke=control/20 border=1 radius=3
+	gradient=chrome/23,chrome angle=90
+part=slider.fill fill=selection ink=selection stroke=selection/60 border=1
 	radius=3
-	gradient=0x5d8fd0,selection angle=90
+	gradient=selection+22,selection angle=90
 part=slider.knob fill=thumb stroke=ink border=1 radius=3
-	gradient=well,0xd0ccc2 angle=0 bevel=raised
+	gradient=thumb+80,thumb/7 angle=0 bevel=raised
 part=progress fill=menu stroke=ink border=1 bevel=inset
 part=progress.bar fill=selection ink=selection pattern=stripes
-	patterncolors=selection,0x5d8fd0 pitch=12
+	patterncolors=selection,selection+22 pitch=12
 part=tabs.tab fill=chrome.behind stroke=control border=1 radius=4 size=12
 	weight=400 padding=4,10,4,10
 part=tabs.tab.on fill=menu weight=700
 part=scrollbar.arrow fill=face stroke=control border=1
-	gradient=0xf3f1eb,0xcfcbc1 angle=90 bevel=raised
+	gradient=face+35,face/12 angle=90 bevel=raised
 
 # High contrast: the base theme's, with the theme's own roles to match.
 # The focused tab stays yellow, its title black.
 variant=high-contrast title="Platinum Indigo, high contrast"
-	role=tab.focus color=0xffff00
-	role=tab.focus.light color=0xffff00
-	role=tab.focus.dark color=0xffff00
+	role=title color=0xffff00
+	role=title.light color=0xffff00
+	role=title.behind color=0x000000
+	role=ink.on-title color=0x000000
+	role=ink.on-title-behind color=0xffffff
+	role=title.box color=0x000000
+	role=title.box.light color=0x000000
+	role=link color=0xffff00
 	role=face color=0x000000
 	role=track color=0x000000
 	role=thumb color=0x000000
-	part=window.tab.focused ink=ink.on-focus
 	part=window.shadow shadow=none
 	# Between groups, the one line of the control colour (a bevel pair is
 	# two near-white lines on white).
 	part=menu.rule fill=control ink=control
-	# The gradients name colours, not roles: flat in high contrast, as
-	# the base theme's parts are, and the field is a well.
+	# Flat in high contrast, as the base theme's parts are.
 	part=window.tab gradient=none
-	part=window.tab.widget gradient=none
+	part=window.tab.focused gradient=none
+	part=window.tab.widget.focused gradient=none
 	part=menubar gradient=none
 	part=button gradient=none
+	part=button.danger ink=alert
+	part=deskbar.workspace gradient=none
+	part=heading ink=ink
 	part=popup gradient=none
 	part=scrollbar pattern=none
 	part=scrollbar.thumb gradient=none
@@ -218,4 +235,4 @@ variant=high-contrast title="Platinum Indigo, high contrast"
 	part=slider gradient=none
 	part=slider.fill gradient=none
 	part=slider.knob gradient=none
-	part=field fill=well
+	part=progress.bar pattern=none

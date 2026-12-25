@@ -8,6 +8,10 @@
 // corner, and its menu, opened by a click, is wholly left of it. With no input the desktop goes idle: Deskbar
 // takes no more readings; a key makes it active
 // again, and the CPU gauge reads. minimal's manifest names an icon of bootfs's, which its row has. Gauges turned off in Settings are not read.
+// Shut down and Restart, from the menu, ask the windows to close
+// one at a time, wait for one that doesn't (this test's own), and can be
+// cancelled or gone on with; its Deskbar isn't given the launcher's
+// `machine` tree, so the machine refuses, which Deskbar says.
 
 import IPC
 import Node
@@ -45,6 +49,71 @@ func line(_ ns: Namespace, _ word: String) -> [String]? {
 func composed(_ ns: Namespace, _ x: Int, _ y: Int) -> String? {
   guard var p = try? ns.open("/svc/windows/pixel"), (try? p.writeText("\(x) \(y)")) != nil else { return nil }
   return try? p.readText()
+}
+
+/// The windows in Radharc's list titled `title`: id, x, y, width, height.
+func listed(_ ns: Namespace, _ title: String) -> [Int]? {
+  let l = (ns.readText("/svc/windows/list") ?? "").split(separator: "\n").first { $0.hasSuffix(" " + title) }
+  guard let n = l?.split(separator: " ").prefix(5).compactMap({ Int($0) }), n.count == 5 else { return nil }
+  return n
+}
+
+/// Chooses the VectraOS menu's item `up` from its end.
+func choose(_ ns: Namespace, _ panel: [Int], up: Int) {
+  check(click(ns, panel[0] + 40, 12) && within(10, { numbers(ns, "menu open").count == 4 }), "the menu opens")
+  for _ in 0..<up { print("qemu: sendkey up") }
+  print("qemu: sendkey ret")
+}
+
+/// A click on the answer at the left, or the right, of the alert in the
+/// panel titled `title`, once it has settled at its size.
+func answer(_ ns: Namespace, _ title: String, left: Bool) -> Bool {
+  var last: [Int] = []
+  guard within(10, {
+    last = listed(ns, title) ?? []
+    return last.count == 5 && says(ns, "asking \(last[3]) \(last[4])")
+  }) else { return false }
+  return click(ns, left ? last[1] + 50 : last[1] + last[3] - 45, last[2] + last[4] - 24)
+}
+
+/// Shut down and Restart, with minimal, which closes when asked, and a
+/// window of this test's, which doesn't.
+func ending(_ ns: Namespace, panel: [Int]) {
+  guard var loop = try? Loop(), let first = try? loop.openWindow("holdout", width: 300, height: 120),
+    within(10, { listed(ns, "holdout") != nil }), let id = listed(ns, "holdout")?.first
+  else { return check(false, "this test's window opens") }
+  if var ctl = try? ns.open("/svc/launcher/ctl") { _ = try? ctl.writeText("start minimal") }
+  check(within(30) { says(ns, "running minimal 1") }, "minimal runs beside it")
+  guard let other = listed(ns, "minimal")?.first else { return check(false, "minimal's id") }
+
+  choose(ns, panel, up: 1)
+  // minimal, opened last, is asked first, and goes; the test's stays.
+  check(within(20) { says(ns, "ending shutdown waiting \(id)") }, "Shut down waits for the window that stays open")
+  check(listed(ns, "minimal")?.first != other, "the one above it was asked first, and closed")
+  check(within(10) { listed(ns, "Shut down") != nil }, "Deskbar shows what it waits for")
+  check(answer(ns, "Shut down", left: false), "Cancel is clicked")
+  check(within(10) { line(ns, "ending") == nil && listed(ns, "Shut down") == nil }, "and it is over")
+  check(listed(ns, "holdout")?.first == id, "the window is still open")
+
+  // Once the window goes, the machine is asked, and refuses here.
+  choose(ns, panel, up: 2)
+  check(within(20) { says(ns, "ending restart waiting \(id)") }, "Restart waits for it too")
+  loop.closeWindow(first)
+  check(within(20) { says(ns, "ending restart refused") }, "with no window left the machine is asked to restart")
+  check(answer(ns, "Restart", left: false), "the refusal is closed")
+  check(within(10) { line(ns, "ending") == nil && listed(ns, "Restart") == nil }, "and it is over")
+
+  // Restart now doesn't wait.
+  guard let second = try? loop.openWindow("holdout", width: 300, height: 120), within(10, { listed(ns, "holdout") != nil })
+  else { return check(false, "this test's window opens again") }
+  choose(ns, panel, up: 2)
+  check(within(20) { line(ns, "ending")?.contains("waiting") == true }, "Restart waits again")
+  check(answer(ns, "Restart", left: true), "Restart now is clicked")
+  check(within(20) { says(ns, "ending restart refused") }, "and the machine is asked with the window still open")
+  check(listed(ns, "holdout") != nil, "which it is")
+  loop.closeWindow(second)
+  check(answer(ns, "Restart", left: false), "the refusal is closed again")
+  check(within(10) { line(ns, "ending") == nil }, "and it is over")
 }
 
 /// A window that presents a frame at every vblank, and `threads` more that compute, until `stop`.
@@ -225,8 +294,8 @@ func openAndClose(_ ns: Namespace, _ times: Int, at x: Int, _ when: String) {
       check(click(ns, panel[0] + 40, 12) && within(10, { popups(ns).count == 1 }), "the menu opens with a window beside it")
       if let p = popups(ns).first, p.count == 5 {
         check(click(ns, p[1] + p[3] / 2, p[2] + p[4] * 45 / 100), "a press on a Recent item, in the menu's popup")
-        sleep(until: Clock.monotonic() + 500_000_000)
-        check(popups(ns).count == 2 && numbers(ns, "menu open").count == 4, "a press in the menu keeps it open, its submenu out")
+        check(within(10) { popups(ns).count == 2 && numbers(ns, "menu open").count == 4 },
+              "a press in the menu keeps it open, its submenu out")
       }
       check(click(ns, at[1] + at[3] / 2, at[2] + at[4] / 2), "a press in the other window")
       check(within(10) { popups(ns).isEmpty && numbers(ns, "menu open").isEmpty }, "a press elsewhere closes the menu")
@@ -246,6 +315,7 @@ func openAndClose(_ ns: Namespace, _ times: Int, at x: Int, _ when: String) {
     check(within(15) { says(ns, "gauges off") && says(ns, "sampler parked") && line(ns, "gauge Processor") == nil },
           "with the gauges off, Deskbar reads and shows none")
     _ = Settings.set(Settings.gauges, .bool(true), ns)
+    if panel.count == 4 { ending(ns, panel: panel) }
 
     Process.exit(code: finish())
   }

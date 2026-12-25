@@ -43,11 +43,19 @@ public struct GlyphCache: Sendable {
     if let r = coverage.find(key) { return r }
     guard let outline = try? font.outline(glyph) else { return nil }
     let scale = Double(size) / 64 / Double(font.metrics.unitsPerEm)
+    guard GlyphCache.fits(outline, scale, in: self.coverage) else { return nil }
     rasterizer.render(outline, scale: scale, x: Double(quarter & 3) / 4, into: &bitmap)
     let b = bitmap
     return coverage.add(key, width: b.width, height: b.height, left: b.left, top: b.top) { row, pixels, at in
       for i in 0..<b.width { pixels[at + i] = b.pixels[row * b.width + i] }
     }
+  }
+
+  /// Whether an outline at `scale` could be in the atlas: asked before it
+  /// is drawn, as one that couldn't may be of any size.
+  static func fits(_ outline: Outline, _ scale: Double, in atlas: Atlas) -> Bool {
+    guard let box = outline.controlBox else { return true }
+    return (box.xMax - box.xMin) * scale <= Double(atlas.width) && (box.yMax - box.yMin) * scale <= Double(atlas.maxHeight)
   }
 
   /// The distance, in texels, a field's values span.
@@ -58,7 +66,9 @@ public struct GlyphCache: Sendable {
     let key = GlyphKey(font: fontID, glyph: UInt32(glyph), size: UInt32(fieldSize), field: true)
     if let r = fields.find(key) { return r }
     guard let outline = try? font.outline(glyph) else { return nil }
-    generator.generate(outline, scale: Double(fieldSize) / Double(font.metrics.unitsPerEm), into: &field)
+    let scale = Double(fieldSize) / Double(font.metrics.unitsPerEm)
+    guard GlyphCache.fits(outline, scale, in: fields) else { return nil }
+    generator.generate(outline, scale: scale, into: &field)
     let f = field
     return fields.add(key, width: f.width, height: f.height, left: f.left, top: f.top) { row, pixels, at in
       for i in 0..<f.width * 4 { pixels[at + i] = f.pixels[row * f.width * 4 + i] }

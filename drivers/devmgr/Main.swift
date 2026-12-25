@@ -384,6 +384,8 @@ func fail(_ why: String) -> Never {
     // An input driver pushes its keys to kbdfs and its pointer's records to
     // the mouse service (D83): its own capability to each.
     let namespace = try? Namespace(start)
+    // One id for the whole boot: the one devmgr was started with.
+    if let id = namespace?.getenv("BOOT") { launcher.boot = id }
     let units = displayPairs(found)
     launcher.extraStartup = { service, startup in
       for (i, e) in found.enumerated() {

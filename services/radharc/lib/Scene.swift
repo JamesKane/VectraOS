@@ -1246,7 +1246,7 @@ public final class Scene {
       add(damage: badgeRect)
       return dragMoved()
     }
-    guard prompts.showing == nil, var p = press, let w = window(p.window) else { return [] }
+    guard !prompts.active, var p = press, let w = window(p.window) else { return [] }
     // The window changed under the press (hidden, away, or undecorated for a tab or an edge): it ends.
     if pressEnded(p, w) {
       press = nil
@@ -1384,6 +1384,26 @@ public final class Scene {
     return []
   }
 
+  /// The buttons held whose press only gave a window the focus: neither
+  /// that press nor its release is the client's.
+  var activating: [UInt16] = []
+
+  /// Whether the client under the pointer hears button `code` go down or
+  /// up: asked before the press moves the focus. The first press in a
+  /// window behind only selects it, since it may be on something that acts.
+  /// Popups, panels and the desktop take it, a menu's press being its
+  /// owner's.
+  public func clientHears(button code: UInt16, down: Bool) -> Bool {
+    let held = activating.firstIndex(of: code)
+    if let held { activating.remove(at: held) }
+    guard down else { return held == nil }
+    guard let (w, part) = hit(pointer.x, pointer.y), part == .content, w.popupOf == nil, !w.panel, !w.desktop,
+      w.id != focused
+    else { return true }
+    activating.append(code)
+    return false
+  }
+
   /// Another button's press: it selects the window under the pointer as the left one does, without raising it; not
   /// while the left button holds a press.
   public func select() -> [SceneEffect] {
@@ -1399,7 +1419,7 @@ public final class Scene {
     if !windows[i].shows { return true }
     // A view is hidden where its host is, or shown nowhere.
     if windows[i].isView {
-      if prompts.showing?.view == id { return false }
+      if let q = prompts.showing, q.view == id { return !prompts.active }
       return windows[i].embedding.map { isHidden($0.host) } ?? true
     }
     let frame = windows[i].frame
@@ -1440,7 +1460,9 @@ public final class Scene {
   /// pressed on its content is held. nil if it isn't; else the window
   /// under the pointer hears of it.
   public func startDrag(source: UInt32, types: [String]) -> [SceneEffect]? {
-    guard drag == nil, let p = press, p.window == source, p.part == .content, !types.isEmpty else { return nil }
+    guard drag == nil, let p = press, p.window == source, p.part == .content, !activating.contains(1), !types.isEmpty else {
+      return nil
+    }
     drag = Drag(source: source, types: types)
     add(damage: badgeRect)
     return dragMoved()
@@ -1513,7 +1535,7 @@ public final class Scene {
 
   /// Where the question on screen is drawn, if one is.
   public var promptLayout: PromptLayout? {
-    prompts.showing.map { PromptLayout($0, area: promptOutput.area, ui: promptOutput.scale) }
+    prompts.showing.map { PromptLayout($0, area: promptOutput.area, ui: promptOutput.scale, waiting: !prompts.active) }
   }
 
   public func newPromptID() -> UInt64 { prompts.newID() }
@@ -1540,13 +1562,46 @@ public final class Scene {
   public func takeVolumeSecret(after word: String) -> [UInt8] { prompts.secret.take(after: word) }
   public func clearVolumeSecret() { prompts.secret.wipe() }
 
-  /// Queues `q`. Shown, it dims the screen, and a press under way ends.
-  public func ask(_ q: PromptQuestion, now: Int64) {
+  /// Queues `q`. On screen it waits for the user to go to it, unless it is
+  /// a chooser that `window` asked for as the user worked in it: then it
+  /// has the keys at once. (No other question may, whoever asks: an app can
+  /// ask while the user types into it.)
+  public func ask(_ q: PromptQuestion, now: Int64, from window: UInt32 = 0) {
+    var caused = false
+    if case .choose = q.kind { caused = window != 0 && given == window && focused == window }
     if prompts.showing == nil { homeOutput = output(holding: Rect(x: pointer.x, y: pointer.y, width: 1, height: 1)).area.x }
-    guard prompts.ask(q, now: now) else { return }
-    press = nil
+    guard prompts.ask(q, now: now, active: caused) else { return }
+    if prompts.active { press = nil }
     damageAll()
   }
+
+  /// The user goes to the question on screen: it has the keys and the
+  /// pointer, and a press or a drag under way ends. nil if none waits.
+  public func goToPrompt(now: Int64) -> [SceneEffect]? {
+    guard prompts.go(now: now) else { return nil }
+    let effects = cancelDrag()
+    press = nil
+    damageAll()
+    return effects
+  }
+
+  /// And leaves it waiting; false if there is none, or it is the lock's.
+  public func leavePrompt(now: Int64) -> Bool {
+    guard prompts.leave(now: now) else { return false }
+    damageAll()
+    return true
+  }
+
+  /// Whether the pointer is on a question that waits, which covers what is
+  /// under it.
+  public var overNotice: Bool {
+    guard !prompts.active, let l = promptLayout else { return false }
+    return l.panel.contains(pointer.x, pointer.y)
+  }
+
+  /// Whether a window hears the pointer move: not under a question that
+  /// waits, unless a button pressed in one is still held.
+  public var windowsHearPointer: Bool { press != nil || drag != nil || !overNotice }
 
   /// Takes question `id` away (its asker closed it, or it was answered).
   public func withdraw(_ id: UInt64, now: Int64) {
@@ -1679,7 +1734,7 @@ public final class Scene {
   }
   /// The cursor's kind at the pointer: a resize shape over a border that resizes, and while one is dragged.
   func cursorKindNow() -> Int {
-    guard prompts.showing == nil, !prompts.locked, drag == nil else { return 0 }
+    guard !prompts.active, !prompts.locked, drag == nil, !overNotice else { return 0 }
     var edges: Edges?
     if let p = press {
       if case .resize(let e) = p.part { edges = e }

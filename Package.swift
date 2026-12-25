@@ -184,7 +184,7 @@ let ipc: [Target] = [
   .target(name: "Settings", dependencies: ["Fs", "IPC", "Node", "Sys"], path: "system/settings/lib",
           swiftSettings: tier0),
   .testTarget(name: "SettingsTests",
-              dependencies: ["Settings", "Fs", "FsServer", "IPC", "Node", "Rc", "Sd", "Sys", "Taisce"],
+              dependencies: ["Settings", "Fs", "FsServer", "IPC", "Launch", "Node", "Rc", "Sd", "Sys", "Taisce"],
               path: "system/settings/tests"),
   // PCI over ECAM (drivers/bus/pci, V2 item 7b, D74): configuration space,
   // enumeration, BARs and capabilities, todhchai's; ECAM's registers
@@ -477,7 +477,7 @@ let text: [Target] = [
   .target(name: "TextLayout",
           dependencies: ["GlyphAtlas", "MSDF", "Shape", "OpenType", "TDUnicode", "Light", "PixelKernels"],
           path: "text/layout/lib", swiftSettings: tier0),
-  .testTarget(name: "TextLayoutTests", dependencies: ["TextLayout", "GlyphAtlas", "OpenType", "TDUnicode"],
+  .testTarget(name: "TextLayoutTests", dependencies: ["TextLayout", "GlyphAtlas", "OpenType", "Shape", "TDUnicode"],
               path: "text/layout/tests", swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),
   // Light (ui/light, D110): blending in linear light, through tables
   // lightgen writes from the sRGB formula (LightGen, host only); tier 0.

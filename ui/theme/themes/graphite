@@ -1,0 +1,39 @@
+# Graphite: Platinum Indigo in graphite and amber. Nothing here but roles
+# and a knob: every part is its parent's, whose gradients and edges are
+# shades of roles. The nearest example for a theme that is a palette.
+#
+# The format is theme(6).
+theme=graphite title="Graphite" inherits=platinum-indigo version=2
+	author="VectraOS" licence=BSD-3-Clause
+
+role=desk color=0x3b414a
+role=chrome color=0xdcd9d3
+role=chrome.behind color=0xcfccc6
+role=well color=0xf7f6f3
+role=menu color=0xe9e7e3
+role=panel color=0xdcd9d3
+role=face color=0xe9e7e3
+role=track color=0xcbc8c1
+role=thumb color=0xe2dfd9
+role=outline color=0x2c3138
+role=bevel.light color=0xffffff
+role=bevel.dark color=0x8e8a83
+role=control color=0x66635d
+role=ink color=0x1d2126
+role=ink.dim color=0x474d55
+role=ink.disabled color=0x8a8781
+role=link color=0x1f4f8f
+
+# The focused window: a graphite title with amber boxes, the signature.
+role=title color=0x454b54
+role=title.light color=0x5d646e
+role=ink.on-title color=0xffffff
+role=title.box color=0xf0a531
+role=title.box.light color=0xf8cf87
+
+role=accent.theme color=0x3d4650
+role=accent.cool color=0x1f5f6b
+role=accent.warm color=0x8a4b10
+role=focus color=0x8a5200
+role=lcd color=0x1d2126
+role=lcd.ink color=0xf5b54a

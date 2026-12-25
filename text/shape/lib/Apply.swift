@@ -44,6 +44,11 @@ struct Engine {
   var ligSerial = 0
   /// No substitution grows the buffer past this.
   let maxLength: Int
+  /// What shaping this text may still cost, about one for each lookup,
+  /// subtable, rule and ligature looked at. A context may run lookups that
+  /// are contexts, so a font could ask for more than there is time; once
+  /// spent, nothing more applies, as HarfBuzz has it.
+  var effort: Int
 
   init(_ buffer: [Slot], gdef: GDEF, gsub: LayoutTable?, gpos: LayoutTable?) {
     self.buffer = buffer
@@ -52,6 +57,7 @@ struct Engine {
     self.gsub = gsub
     self.gpos = gpos
     maxLength = max(16384, 64 * buffer.count)
+    effort = (1 << 18) + 4096 * buffer.count
   }
 
   // MARK: Glyph properties
@@ -162,9 +168,15 @@ struct Engine {
     return p
   }
 
+  /// Whether there was `n` left to spend.
+  mutating func spend(_ n: Int) -> Bool {
+    effort -= n
+    return effort >= 0
+  }
+
   /// Runs a lookup over the buffer.
   mutating func run(_ index: Int, table t: Int, value v: Int, autoZWJ zwj: Bool, autoZWNJ zwnj: Bool) {
-    guard let lookup = layout(t)?.lookup(index), !buffer.isEmpty else { return }
+    guard spend(1), let lookup = layout(t)?.lookup(index), !buffer.isEmpty, spend(lookup.subtables.count / 8) else { return }
     table = t
     value = v
     autoZWJ = zwj
@@ -191,6 +203,7 @@ struct Engine {
 
   mutating func applySubtables(_ lookup: Lookup) -> Bool {
     for s in lookup.subtables {
+      guard spend(1) else { return false }
       let applied = table == 0 ? substitute(lookup.type, s) : position(lookup.type, s)
       if applied { return true }
     }
@@ -199,7 +212,7 @@ struct Engine {
 
   /// A nested lookup at `idx`, under its own flags.
   mutating func recurse(_ index: Int) -> Bool {
-    guard nesting > 0, let lookup = layout(table)?.lookup(index) else { return false }
+    guard nesting > 0, spend(1), let lookup = layout(table)?.lookup(index), spend(lookup.subtables.count / 8) else { return false }
     if table == 0 && lookup.type == 8 { return false }
     let saved = props
     props = Engine.props(lookup)
@@ -273,6 +286,7 @@ struct Engine {
         let o = try? Int(s.u16(6 + 2 * ci)), let set = try? s.from(o, "a ligature set"), let n = try? Int(set.u16(0))
       else { return false }
       for k in 0..<n {
+        guard spend(1) else { return false }
         guard let lo = try? Int(set.u16(2 + 2 * k)), let lig = try? set.from(lo, "a ligature"),
           let ligGlyph = try? Int(lig.u16(0)), let components = try? Int(lig.u16(2)), components >= 1
         else { continue }
@@ -457,6 +471,7 @@ struct Engine {
         let rules = try? Int(set.u16(0))
       else { return false }
       for r in 0..<rules {
+        guard spend(1) else { return false }
         guard let ro = try? Int(set.u16(2 + 2 * r)), let rule = try? set.from(ro, "a rule") else { continue }
         func value(_ at: Int) -> Int { (try? Int(rule.u16(at))) ?? -1 }
         func matcher(_ classes: ClassDef?) -> (Int, Slot) -> Bool {
@@ -467,28 +482,28 @@ struct Engine {
         var backtrack: [Int] = [], input: [Int] = [], lookahead: [Int] = []
         if chained {
           let nb = value(at)
-          guard nb >= 0 else { continue }
+          guard nb >= 0, spend(nb / 8) else { continue }
           backtrack = (0..<nb).map { value(at + 2 + 2 * $0) }
           at += 2 + 2 * nb
         }
         let ni = value(at)
-        guard ni >= 1 else { continue }
+        guard ni >= 1, spend(ni / 8) else { continue }
         if chained {
           input = (0..<ni - 1).map { value(at + 2 + 2 * $0) }
           at += 2 + 2 * (ni - 1)
           let nl = value(at)
-          guard nl >= 0 else { continue }
+          guard nl >= 0, spend(nl / 8) else { continue }
           lookahead = (0..<nl).map { value(at + 2 + 2 * $0) }
           at += 2 + 2 * nl
           let nr = value(at)
-          guard nr >= 0 else { continue }
+          guard nr >= 0, spend(nr / 8) else { continue }
           let records = (0..<nr).map { (value(at + 2 + 4 * $0), value(at + 4 + 4 * $0)) }
           let (bm, im, lm) = (matcher(backtrackClasses), matcher(inputClasses), matcher(lookaheadClasses))
           if applyRule(ni, { im(input[$0 - 1], $1) }, backtrack.count, { bm(backtrack[$0], $1) }, lookahead.count,
                        { lm(lookahead[$0], $1) }, records) { return true }
         } else {
           let nr = value(at + 2)
-          guard nr >= 0 else { continue }
+          guard nr >= 0, spend(nr / 8) else { continue }
           input = (0..<ni - 1).map { value(at + 4 + 2 * $0) }
           let base = at + 4 + 2 * (ni - 1)
           let records = (0..<nr).map { (value(base + 4 * $0), value(base + 2 + 4 * $0)) }
@@ -511,7 +526,7 @@ struct Engine {
         let nl = value(6 + 2 * nb + 2 * ni)
         guard nl >= 0 else { return false }
         let nr = value(8 + 2 * nb + 2 * ni + 2 * nl)
-        guard nr >= 0, covers(coverageAt(6 + 2 * nb), glyph) else { return false }
+        guard nr >= 0, spend((nb + ni + nl + nr) / 8), covers(coverageAt(6 + 2 * nb), glyph) else { return false }
         let backtrack = (0..<nb).map { coverageAt(4 + 2 * $0) }
         let input = (0..<ni).map { coverageAt(6 + 2 * nb + 2 * $0) }
         let lookahead = (0..<nl).map { coverageAt(8 + 2 * nb + 2 * ni + 2 * $0) }
@@ -521,7 +536,7 @@ struct Engine {
                          { covers(lookahead[$0], $1.glyph) }, records)
       } else {
         let ni = value(2), nr = value(4)
-        guard ni >= 1, nr >= 0, covers(coverageAt(6), glyph) else { return false }
+        guard ni >= 1, nr >= 0, spend((ni + nr) / 8), covers(coverageAt(6), glyph) else { return false }
         let input = (0..<ni).map { coverageAt(6 + 2 * $0) }
         let r = 6 + 2 * ni
         let records = (0..<nr).map { (value(r + 4 * $0), value(r + 2 + 4 * $0)) }

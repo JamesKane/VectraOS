@@ -12,6 +12,11 @@
 struct Glyf: Sendable {
   typealias Points = (points: [(Int, Int, Bool)], ends: [Int])
 
+  /// What one glyph may cost: components and points, counted as they are
+  /// read. Composites may name composites, so a small file could ask for
+  /// more of them than there is memory.
+  static let mostEffort = 1 << 16
+
   let loca: Bytes
   let glyf: Bytes
   let longOffsets: Bool
@@ -42,7 +47,8 @@ struct Glyf: Sendable {
   /// A glyph's outline: its points (a composite's gathered from its
   /// components), then its contours from them.
   func outline(_ glyph: Int) throws(FontError) -> Outline {
-    let (points, ends) = try self.points(glyph, depth: 0)
+    var effort = Glyf.mostEffort
+    let (points, ends) = try self.points(glyph, depth: 0, effort: &effort)
     var out = Outline()
     var first = 0
     for end in ends {
@@ -80,12 +86,15 @@ struct Glyf: Sendable {
   }
 
   /// A glyph's points (x, y, on curve) and where each contour ends.
-  func points(_ glyph: Int, depth: Int) throws(FontError) -> Points {
+  func points(_ glyph: Int, depth: Int, effort: inout Int) throws(FontError) -> Points {
     guard depth < 16 else { throw .malformed("composite glyphs nested too deep") }
     let g = try data(glyph)
     guard g.count > 0 else { return ([], []) }
     let contours = Int(try g.i16(0))
-    return contours >= 0 ? try simplePoints(g, contours) : try compositePoints(g, depth)
+    guard contours >= 0 else { return try compositePoints(g, depth, &effort) }
+    let simple = try simplePoints(g, contours)
+    try Glyf.spend(simple.points.count, &effort)
+    return simple
   }
 
   /// A simple glyph's points, as stored.
@@ -132,6 +141,11 @@ struct Glyf: Sendable {
     return (points, ends)
   }
 
+  static func spend(_ n: Int, _ effort: inout Int) throws(FontError) {
+    effort -= n
+    guard effort >= 0 else { throw .malformed("a glyph of too many parts") }
+  }
+
   /// FreeType's FT_MulFix: a * b / 65536, b being 16.16, rounded to the
   /// nearest (halves away from zero).
   static func mulFix(_ a: Int, _ b: Int) -> Int {
@@ -144,12 +158,13 @@ struct Glyf: Sendable {
   /// offset (scaled by the transform only if SCALED_COMPONENT_OFFSET says
   /// so) or by matching a point of what came before with one of its own
   /// (points as stored, never implied ones).
-  func compositePoints(_ g: Bytes, _ depth: Int) throws(FontError) -> Points {
+  func compositePoints(_ g: Bytes, _ depth: Int, _ effort: inout Int) throws(FontError) -> Points {
     var points: [(Int, Int, Bool)] = []
     var ends: [Int] = []
     var at = 10
     var more = true
     while more {
+      try Glyf.spend(1, &effort)
       let flags = try g.u16(at)
       let glyph = Int(try g.u16(at + 2))
       at += 4
@@ -186,7 +201,8 @@ struct Glyf: Sendable {
         transformed = true
       }
       guard glyph < glyphCount else { throw .malformed("a component past the glyphs") }
-      var (child, childEnds) = try self.points(glyph, depth: depth + 1)
+      var (child, childEnds) = try self.points(glyph, depth: depth + 1, effort: &effort)
+      try Glyf.spend(child.count, &effort)
       if transformed {
         child = child.map { p in
           (Glyf.mulFix(p.0, a) + Glyf.mulFix(p.1, c), Glyf.mulFix(p.0, b) + Glyf.mulFix(p.1, d), p.2)

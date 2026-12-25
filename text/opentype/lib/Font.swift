@@ -40,7 +40,10 @@ public struct Font: Sendable {
   let outlines: Outlines
 
   /// The font in `data` (one font: a TrueType or CFF-outlined OpenType file).
-  public init(_ data: [UInt8]) throws(FontError) {
+  public init(_ data: [UInt8]) throws(FontError) { try self.init(FontData(data)) }
+
+  /// The font in `data`, read where it is.
+  public init(_ data: FontData) throws(FontError) {
     let b = Bytes(data)
     let version = try b.u32(0)
     // 1.0 or 'true' (TrueType), 'OTTO' (CFF); 'ttcf' is a collection.
@@ -121,6 +124,15 @@ public struct Font: Sendable {
     }
   }
 
+  /// Whether its lines are a size text can be set in: what a face nobody
+  /// has looked over (a theme package's) is asked before it is used. A
+  /// line is from a tenth of an em to eight, and its em has a letter.
+  public var isUsable: Bool {
+    let line = metrics.ascender - metrics.descender, em = metrics.unitsPerEm
+    return line * 10 >= em && line <= 8 * em && abs(metrics.ascender) <= 8 * em && abs(metrics.descender) <= 8 * em
+      && (0...4 * em).contains(metrics.lineGap) && glyph(for: 0x65) != 0 && !(familyName ?? "").isEmpty
+  }
+
   /// Whether the font has `tag`.
   public func has(_ tag: String) -> Bool { tables.contains { $0.tag.utf8.elementsEqual(tag.utf8) } }
 
@@ -157,6 +169,19 @@ public struct Font: Sendable {
 
   /// A glyph's outline.
   public func outline(_ glyph: Int) throws(FontError) -> Outline {
+    let o = try unboundedOutline(glyph)
+    // No glyph is 64 ems from its origin: one that is would be a picture
+    // of any size to whoever draws it (and a CFF number may be no number).
+    if let box = o.controlBox {
+      let limit = Double(64 * metrics.unitsPerEm)
+      guard box.xMin >= -limit, box.yMin >= -limit, box.xMax <= limit, box.yMax <= limit, o.isFinite else {
+        throw .malformed("glyph \(glyph) is larger than 64 ems")
+      }
+    }
+    return o
+  }
+
+  func unboundedOutline(_ glyph: Int) throws(FontError) -> Outline {
     guard glyph >= 0, glyph < glyphCount else { throw .noGlyph(glyph) }
     switch outlines {
     case .glyf(let g):
@@ -186,8 +211,8 @@ public struct Font: Sendable {
       guard d.count >= 10 else { return (0, 0, 0, 0) }
       let xMin = Int(try d.i16(2)), yMin = Int(try d.i16(4)), xMax = Int(try d.i16(6)), yMax = Int(try d.i16(8))
       return (try hmtxEntry(glyph).leftSideBearing, max(yMin, yMax), abs(xMax - xMin), min(yMin, yMax) - max(yMin, yMax))
-    case .cff(let c):
-      let drawn = Outline(contours: try c.outline(glyph).contours.filter { !$0.segments.isEmpty })
+    case .cff:
+      let drawn = Outline(contours: try outline(glyph).contours.filter { !$0.segments.isEmpty })
       guard let box = drawn.controlBox else { return (0, 0, 0, 0) }
       func round(_ v: Double) -> Int { v >= 0 ? Int(v + 0.5) : -Int(-v + 0.5) }
       var x = 0, w = 0, y = 0, h = 0
@@ -332,7 +357,7 @@ struct CharacterMap: Sendable {
       guard lo < groups else { return 0 }
       let r = 16 + 12 * lo
       let first = try table.u32(r), glyph = try table.u32(r + 8)
-      return c >= first ? Int(glyph + (c - first)) : 0
+      return c >= first ? Int(glyph) + Int(c - first) : 0
     default:
       return 0
     }

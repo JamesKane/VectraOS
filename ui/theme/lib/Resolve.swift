@@ -76,6 +76,12 @@ extension Theme {
     }
   }()
 
+  /// The names of `theme`'s chain, itself first; none if it can't be read.
+  public static func chain(_ theme: String, installed: (String) -> [UInt8]?) -> [String] {
+    guard let files = try? loadChain(theme, installed: installed) else { return [] }
+    return files.reversed().map { $0.name ?? "" }
+  }
+
   /// A theme's chain, the base first.
   static func loadChain(_ name: String, installed: (String) -> [UInt8]?) throws(ThemeError) -> [ThemeFile] {
     var files: [ThemeFile] = []
@@ -233,6 +239,7 @@ struct Slots {
   var angle: PartPair? = nil
   var bevel: PartPair? = nil
   var bevelWidth: PartPair? = nil
+  var bevelColors: PartPair? = nil
   var pattern: PartPair? = nil
   var patternColors: PartPair? = nil
   var pitch: PartPair? = nil
@@ -275,7 +282,7 @@ struct Evaluator {
       }
       var style = parent.0, slots = parent.1
       for pr in own.pairs { try apply(pr, to: &style, &slots) }
-      style.materials = try materials(slots)
+      style.materials = try materials(slots, over: style.fill)
       done.append((n, style, slots))
     }
 
@@ -367,22 +374,31 @@ struct Evaluator {
     return k.value
   }
 
-  /// A colour: `0xrrggbb[aa]`, `none`, a role, a role at a percentage of
-  /// its alpha (`role@20`), or a knob. `visiting` holds the roles and
+  /// A colour: `0xrrggbb[aa]`, `none`, a role, or a knob; any of them
+  /// lighter (`role+20`, 20% of the way to white) or darker (`role/20`, to
+  /// black), and at a percentage of its alpha (`role@20`), last. `visiting` holds the roles and
   /// knobs being resolved, so a cycle is named where it begins.
   func color(_ text: String, _ site: Site, depth: Int = 0, visiting: [String] = []) throws(ThemeError) -> UInt32 {
     let t = text[...]
     if same(text, "none") { return 0 }
-    if isHex(t) {
-      guard let v = parseHex(t) else { throw ThemeError(site.file, site.line, "\(text) isn't 0xrrggbb or 0xrrggbbaa") }
-      return v
-    }
-    // The alpha first, so that `$accent@20` is a knob at 20%.
-    if let at = t.utf8.firstIndex(of: UInt8(ascii: "@")) {
+    // The alpha first, then the shade, so that `$accent/30@20` is a knob
+    // a third darker at 20%.
+    if let at = t.utf8.lastIndex(of: UInt8(ascii: "@")) {
       guard let p = parseNumber(t[t.utf8.index(after: at)...]), p >= 0, p <= 100 else {
         throw ThemeError(site.file, site.line, "\(text): the alpha after @ is a percentage")
       }
       return withAlpha(try color(String(t[..<at]), site, visiting: visiting), percent: p)
+    }
+    if let at = t.utf8.lastIndex(where: { $0 == UInt8(ascii: "+") || $0 == UInt8(ascii: "/") }) {
+      guard let p = parseNumber(t[t.utf8.index(after: at)...]), p >= 0, p <= 100 else {
+        throw ThemeError(site.file, site.line, "\(text): the shade after + or / is a percentage")
+      }
+      return shaded(try color(String(t[..<at]), site, visiting: visiting), percent: p,
+                    toWhite: t.utf8[at] == UInt8(ascii: "+"))
+    }
+    if isHex(t) {
+      guard let v = parseHex(t) else { throw ThemeError(site.file, site.line, "\(text) isn't 0xrrggbb or 0xrrggbbaa") }
+      return v
     }
     if t.utf8.first == UInt8(ascii: "$") {
       guard !visiting.contains(where: { same($0, text) }) else {
@@ -473,6 +489,8 @@ struct Evaluator {
       slots.bevel = pr
     } else if same(a, "bevelwidth") {
       slots.bevelWidth = pr
+    } else if same(a, "bevelcolors") {
+      slots.bevelColors = pr
     } else if same(a, "pattern") {
       slots.pattern = pr
     } else if same(a, "patterncolors") {
@@ -489,8 +507,8 @@ struct Evaluator {
   }
 
   /// The materials a part's slots say, the shadow first (beneath), then
-  /// the gradient, the pattern and the bevel.
-  func materials(_ s: Slots) throws(ThemeError) -> [Material] {
+  /// the gradient, the pattern and the bevel. `fill` is the part's own.
+  func materials(_ s: Slots, over fill: UInt32) throws(ThemeError) -> [Material] {
     var out: [Material] = []
     func on(_ p: PartPair?) -> PartPair? { p.flatMap { same($0.value, "none") ? nil : $0 } }
     if let sh = on(s.shadow) {
@@ -524,7 +542,21 @@ struct Evaluator {
       guard let k = kinds.first(where: { same($0.0, b.value) })?.1 else {
         throw ThemeError(b.site.file, b.site.line, "bevel= is raised, inset or groove")
       }
-      out.append(.bevel(k, width: Float(try s.bevelWidth.map { p throws(ThemeError) in try number(p) } ?? 1)))
+      // `auto`: shades of the surface it is on (the chrome, for a part that
+      // shows what's beneath it), so a flat palette still has depth.
+      var shades: (light: UInt32, dark: UInt32) = (0, 0)
+      if let bc = on(s.bevelColors) {
+        if same(bc.value, "auto") {
+          shades = bevelShades(of: fill >> 24 == 0xFF ? fill : try color("chrome", bc.site, depth: 0))
+        } else {
+          let c = split(bc.value)
+          guard c.count == 2 else {
+            throw ThemeError(bc.site.file, bc.site.line, "bevelcolors= is auto, or two colours, light,dark")
+          }
+          shades = (try color(c[0], bc.site, depth: 0), try color(c[1], bc.site, depth: 0))
+        }
+      }
+      out.append(.bevel(k, light: shades.light, dark: shades.dark, width: Float(try s.bevelWidth.map { p throws(ThemeError) in try number(p) } ?? 1)))
     }
     return out
   }

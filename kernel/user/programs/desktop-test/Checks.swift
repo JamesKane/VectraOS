@@ -647,7 +647,8 @@ func answer(_ file: inout NodeIPC.NodeClient) -> String {
   String(decoding: (try? file.read(offset: 0, max: 512)) ?? [], as: UTF8.self)
 }
 
-/// The trusted prompt and the capture service: a question asked on `prompt` is up over every window, black to `pixel`, the rest
+/// The trusted prompt and the capture service: a question asked on `prompt` waits, the desk as it was and the keys the window's, until
+/// Super-Space or a click on it goes to it; then it is up over every window, black to `pixel`, the rest
 /// dimmed, and no window hears a key; a click on Once answers it; one closed is withdrawn and the next shows; escape denies; a key's
 /// fields are typed into it; and a capture channel gets the desk as the output presented it, and no frame while the prompt is up.
 func promptChecks(_ ns: Namespace, screen: (width: Int, height: Int), _ ring: inout InputConsumer, _ bell: Bell) {
@@ -657,7 +658,18 @@ func promptChecks(_ ns: Namespace, screen: (width: Int, height: Int), _ ring: in
   }
   func numbers(_ word: String) -> [Int] { statusNumbers(ns, word) }
   func queued(_ n: Int) -> Bool { until { numbers("prompts").first == n } }
-  guard hasInput, hasVolume else { return promptShown(ns, layout("ask=confirm thing=desktop-test\n"), queued) }
+  /// Super-Space, and the question on screen has the keys.
+  func go() -> Bool {
+    guard promptIs(ns, "waiting") else { return false }
+    print("qemu: sendkey meta_l-spc")
+    return promptIs(ns, "active")
+  }
+  /// The middle of the notice a question waits as.
+  func notice(_ entry: String) -> (Int, Int)? {
+    guard let q = try? PromptQuestion(parsing: Array(entry.utf8), id: 0, asker: "desktop-test") else { return nil }
+    return center(PromptLayout(q, area: Rect(x: 0, y: 0, width: screen.width, height: screen.height), waiting: true).panel)
+  }
+  guard hasInput, hasVolume else { return promptShown(ns, notice("ask=confirm thing=desktop-test\n"), queued) }
 
   let confirm = "ask=confirm thing=desktop-test\n"
   guard let cl = layout(confirm), var asking = try? ns.open("/svc/windows/prompt") else {
@@ -691,6 +703,21 @@ func promptChecks(_ ns: Namespace, screen: (width: Int, height: Int), _ ring: in
     check(false, "capture gave the first frame")
   }
   check((try? asking.writeText(confirm)) != nil && queued(1), "a question asked is up")
+  // It waits: the desk isn't dimmed, and a key is the window's.
+  check(promptIs(ns, "waiting"), "it waits to be gone to")
+  if let (nx, ny) = notice(confirm) {
+    check(until { pixel(ns, nx, ny, is: "000000") }, "the notice is black to pixel")
+    check(pixel(ns, 20, 20, is: "3f5868"), "the desk isn't dimmed")
+  }
+  print("qemu: sendkey b")
+  check(waitFor(&ring, bell, seconds: 20) { $0.kind == .keyDown && $0.code == 0x05 }, "a key still goes to the window")
+  print("qemu: sendkey meta_l-spc")
+  var spaced = false
+  check(waitFor(&ring, bell, seconds: 20) { e in
+    if e.code == 0x2C && (e.kind == .keyDown || e.kind == .keyUp) { spaced = true }
+    return e.kind == .lost
+  } && promptIs(ns, "active"), "Super-Space goes to it, and the window is told that it holds nothing")
+  check(!spaced, "and never hears the space")
   let (px, py) = center(cl.panel)
   if let o = outputs.first {
     // While the prompt is up there is no frame, though one asked for earlier is as it was.
@@ -709,7 +736,7 @@ func promptChecks(_ ns: Namespace, screen: (width: Int, height: Int), _ ring: in
   check(until { (numbers("keys").first ?? 0) > keysBefore }
           && !waitFor(&ring, bell, seconds: 1) { $0.kind == .keyDown || $0.kind == .keyUp },
         "while it is up, a key reaches no window")
-  let (ox, oy) = center(cl.buttons[cl.buttons.count - 1])
+  let (ox, oy) = center(cl.buttons[0])
   check(click(ns, ox, oy) && answer(&asking).utf8.elementsEqual("once\n".utf8), "a click on Once answers once")
   check(queued(0) && until { pixel(ns, 20, 20, is: "3f5868") }, "answered, it goes, and the desk is as it was")
   if let o = outputs.first {
@@ -726,6 +753,10 @@ func promptChecks(_ ns: Namespace, screen: (width: Int, height: Int), _ ring: in
     check((try? older.writeText(confirm)) != nil && (try? newer.writeText("ask=confirm thing=second\n")) != nil && queued(2), "questions queue")
     _ = consume older
     check(queued(1), "one closed is withdrawn")
+    // A press on the one that waits goes to it, and answers nothing.
+    if let (nx, ny) = notice("ask=confirm thing=second") {
+      check(promptIs(ns, "waiting") && click(ns, nx, ny) && promptIs(ns, "active"), "a click on the second goes to it")
+    }
     sleep(until: Clock.monotonic() + 700_000_000)
     print("qemu: sendkey esc")
     check(answer(&newer).utf8.elementsEqual("deny\n".utf8), "escape denies")
@@ -735,11 +766,11 @@ func promptChecks(_ ns: Namespace, screen: (width: Int, height: Int), _ ring: in
   }
   _ = queued(0)
 
-  // A key typed into it: `jk`, tab, `hi`, return.
+  // A key typed into it: `jk`, tab, `hi`; return goes to its first button, and space presses it.
   let keyQuestion = "ask=key server=test user? !password?\n"
-  if var typing = try? ns.open("/svc/windows/prompt"), (try? typing.writeText(keyQuestion)) != nil, queued(1) {
+  if var typing = try? ns.open("/svc/windows/prompt"), (try? typing.writeText(keyQuestion)) != nil, queued(1), go() {
     sleep(until: Clock.monotonic() + 700_000_000)
-    print("qemu: sendkey j k tab h i ret")
+    print("qemu: sendkey j k tab h i ret ret spc")
     check(answer(&typing).utf8.elementsEqual("once user=jk !password=hi\n".utf8), "a key's fields are typed into it")
     _ = consume typing
   } else {
@@ -750,20 +781,24 @@ func promptChecks(_ ns: Namespace, screen: (width: Int, height: Int), _ ring: in
   _ = consume c
 }
 
-/// What the prompt shows with nobody to answer it: a question is up over the dimmed desk, and each goes when its asker lets it go.
-func promptShown(_ ns: Namespace, _ question: PromptLayout?, _ queued: (Int) -> Bool) {
-  skip(14)
+/// Whether the question on screen comes to wait (`waiting`) or to have the keys (`active`).
+func promptIs(_ ns: Namespace, _ word: String) -> Bool {
+  until { holds(ns.readText("/svc/windows/status") ?? "", " " + word + "\nclip ") }
+}
+
+/// What the prompt shows with nobody to go to it: a question waits as a notice over the desk, and each goes when its asker lets it go.
+func promptShown(_ ns: Namespace, _ notice: (Int, Int)?, _ queued: (Int) -> Bool) {
+  skip(20)
   // (The scale's checks read whole frames through it: without a grant, opening it would wait for an answer.)
   if hasVolume { _ = Grants.record("desktop-test", "capture", true, ns) }
   let confirm = "ask=confirm thing=desktop-test\n"
-  guard let question, var older = try? ns.open("/svc/windows/prompt"), var newer = try? ns.open("/svc/windows/prompt") else {
+  guard let (px, py) = notice, var older = try? ns.open("/svc/windows/prompt"), var newer = try? ns.open("/svc/windows/prompt") else {
     return check(false, "a client granted it opens /svc/windows/prompt")
   }
   check((try? older.writeText(confirm)) != nil && queued(1), "a question asked is up")
-  let (px, py) = center(question.panel)
-  check(pixel(ns, px, py, is: "000000"), "the prompt is black to pixel")
-  check(until { pixel(ns, 20, 20, is: dimmed(0x3F_5868)) }, "the desk beneath it is dimmed, once it is drawn")
-  check(question.panel.contains(150, 180) || pixel(ns, 150, 180, is: dimmed(0x33_6699)), "and the window too")
+  check(promptIs(ns, "waiting"), "it waits to be gone to")
+  check(until { pixel(ns, px, py, is: "000000") }, "the notice is black to pixel")
+  check(pixel(ns, 20, 20, is: "3f5868"), "the desk isn't dimmed")
   check((try? newer.writeText("ask=confirm thing=second\n")) != nil && queued(2), "questions queue")
   _ = consume older
   check(queued(1), "one closed is withdrawn")
@@ -819,7 +854,7 @@ func clipboardChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: Bell)
           "focus elsewhere, the clipboard is refused and clip lists only new")
     check((try? windows.top(id: mine)) != nil && slurp("/svc/windows/snarf") == nil, "focused again, refused until it has had input")
     print("qemu: sendkey c")
-    _ = waitFor(&ring, bell, seconds: 20) { $0.kind == .keyDown }
+    _ = waitFor(&ring, bell, seconds: 20) { $0.kind == .keyDown && $0.code == 0x06 }
     checkInput(slurp("/svc/windows/snarf").map { holds($0, "new!") } == true, "given a key, it reads again")
     check((numbers("clip").dropFirst().first ?? 0) >= 2, "status counts the reads refused")
     _ = consume windows
@@ -968,21 +1003,24 @@ func scaleChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
     if !drawn { sleep(until: Clock.monotonic() + 20_000_000) }
   }
   check(drawn, "its content is on the screen at 100, 100 to 399, 279")
-  // The frame, at the scale: the border is 5 logical pixels, 8 device pixels, and the outermost pixel at the right and the bottom is the
-  // theme's outline. Wait until everything judged holds in one read.
+  // The frame, at the scale: the border is 5 logical pixels, 8 device pixels, and the two outermost at the right and the bottom are the
+  // theme's outline. Until a window's frame is painted (apart, on a thread of its own) Radharc draws a plain one, its whole border in the
+  // outline, so the third ring is judged too: it is in the frame's own colour only once the theme's frame is there. Wait until everything
+  // judged holds in one read.
   let outline = hex6(theme.color("outline") & 0xFF_FFFF)
   // Judged on whole frames, one at a time: a frame is taken after the present's frame event, so it holds what the window's present made, and
   // the three conditions are read from the same refresh. A frame that fails is replaced by the next one.
   let want = Int(outline, radix: 16).map { UInt32($0) } ?? 0
+  let ground = theme.color("chrome") & 0xFF_FFFF
   let ink: UInt32 = 0xAA4422
   var right = false, ownBorder = false, bottom = false, desk = false
   var last: Snapshot?
   var tries = 0
   while tries < 200, hasVolume {  // (the capture service's grant is on the volume)
     if let f = snapshot(ns), f.serial != last?.serial {
-      right = f.at(407, 150) == want       // the outline is 1.5 device pixels at 150%: one or two pixels wide, always at the outer edge
+      right = f.at(407, 150) == want && f.at(406, 150) == want && f.at(404, 150) == ground
       ownBorder = f.at(400, 150) != ink && f.at(407, 150) != ink
-      bottom = f.at(200, 287) == want
+      bottom = f.at(200, 287) == want && f.at(200, 286) == want && f.at(200, 284) == ground
       desk = f.at(110, 20) == 0x3F_5868
       last = f
       if right && ownBorder && bottom && desk { break }
@@ -991,11 +1029,11 @@ func scaleChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
     tries += 1
   }
   if !(right && ownBorder && bottom && desk), let f = last {
-    Log.write("athanor: desktop-test: the frame (serial \(f.serial)) has right \(String(f.at(407, 150), radix: 16)) \(String(f.at(406, 150), radix: 16)), border \(String(f.at(400, 150), radix: 16)), bottom \(String(f.at(200, 287), radix: 16)), desk \(String(f.at(110, 20), radix: 16)), wanted outline \(outline)\n")
+    Log.write("athanor: desktop-test: the frame (serial \(f.serial)) has right \(String(f.at(407, 150), radix: 16)) \(String(f.at(406, 150), radix: 16)) \(String(f.at(404, 150), radix: 16)), border \(String(f.at(400, 150), radix: 16)), bottom \(String(f.at(200, 287), radix: 16)) \(String(f.at(200, 286), radix: 16)) \(String(f.at(200, 284), radix: 16)), desk \(String(f.at(110, 20), radix: 16)), wanted outline \(outline) on \(hex6(ground))\n")
   }
-  checkVolume(right, "the right border's outline is at its outer edge, 8 pixels from the content")
+  checkVolume(right, "the right border's outline is 2 pixels at its outer edge, 8 pixels from the content, on the theme's frame")
   checkVolume(ownBorder, "the border is the frame's")
-  checkVolume(bottom, "the bottom border's outer pixel is the outline, 8 pixels down")
+  checkVolume(bottom, "the bottom border's, the same, 8 pixels down")
   check(!pixel(ns, 99, 150, is: "aa4422") && !pixel(ns, 100 - 8, 150, is: "aa4422"), "the left border is the frame's")
   check(!pixel(ns, 110, 100 - 8 - 20, is: "3f5868"), "the tab is above the border")
   checkVolume(desk, "and the desk well above the tab")

@@ -122,6 +122,22 @@ func questionUp(_ ns: Namespace, after before: Int) -> Bool {
   within(15) { asked(ns) > before && numbers(ns, "/svc/windows/status", "prompts").first == 1 }
 }
 
+/// Whether `text` holds `part` (bytes: Embedded Swift's String has no search).
+func holds(_ text: String, _ part: String) -> Bool {
+  let t = Array(text.utf8), p = Array(part.utf8)
+  guard p.count <= t.count else { return false }
+  for i in 0...(t.count - p.count) where t[i] == p[0] && t[i..<(i + p.count)].elementsEqual(p) { return true }
+  return false
+}
+
+/// Super-Space, and the question that waits has the keys.
+func goToQuestion(_ ns: Namespace) -> Bool {
+  func isNow(_ word: String) -> Bool { within(15) { holds(ns.readText("/svc/windows/status") ?? "", " \(word)\nclip ") } }
+  guard isNow("waiting") else { return false }
+  print("qemu: sendkey meta_l-spc")
+  return isNow("active")
+}
+
 /// A pass session as a client of factotum: it asks on the trusted prompt before it says the password.
 func passSession(_ ns: Namespace) {
   if var keys = try? ns.open("/svc/factotum/ctl") {
@@ -145,8 +161,9 @@ func passSession(_ ns: Namespace) {
   let entry = Array("ask=confirm app=lock-test proto=pass server=desktop user=jk\n".utf8)
   let at = numbers(ns, "/svc/windows/status", "pointer")
   guard let q = try? PromptQuestion(parsing: entry, id: 0, asker: "factotum"), at.count == 2,
-    let once = PromptLayout(q, screenWidth: Int(screen.width), screenHeight: Int(screen.height)).buttons.last
+    let once = PromptLayout(q, screenWidth: Int(screen.width), screenHeight: Int(screen.height)).buttons.first
   else { return check(false, "the question's layout") }
+  check(goToQuestion(ns), "Super-Space goes to it")
   sleep(until: Clock.monotonic() + 700_000_000)
   print("qemu: mouse_move \(once.x + once.width / 2 - at[0]) \(once.y + once.height / 2 - at[1])")
   print("qemu: mouse_button 1")
@@ -163,6 +180,7 @@ func passSession(_ ns: Namespace) {
   check((try? f.startSession(pattern: "proto=pass server=desktop", role: .client, session: more.b)) != nil, "another pass session starts")
   var denied = AuthIPC.AuthSessionClient(channel: more.a)
   check((try? denied.next())?.kind == .needConfirm && questionUp(ns, after: then), "a yes is for one session: the next asks again")
+  check(goToQuestion(ns), "Super-Space goes to it too")
   sleep(until: Clock.monotonic() + 700_000_000)
   print("qemu: sendkey esc")
   var refused = false

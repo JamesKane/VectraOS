@@ -91,6 +91,47 @@ func shipped(_ name: String) throws -> Theme {
   #expect(app.added == 1 && app.names.last == "New 1")
 }
 
+final class Asking: App {
+  var asking = true
+  var answers: [AlertAnswer] = []
+  var saves = 0, taken = 0
+  var title: String { "Letter" }
+  var actions: [ActionHandler] {
+    [ActionHandler(Action("file.save", label: "Save", key: KeyPress(.character(0x73), control: true))) { [self] _ in saves += 1 }]
+  }
+  var alert: Alert? {
+    guard asking else { return nil }
+    return Alert(AlertSpec("Save the changes?", action: "Save", destructive: "Discard")) { [self] a in
+      answers.append(a)
+      asking = false
+    }
+  }
+  func takeInput(_ input: FrameInput) -> Bool {
+    taken += 1
+    return false
+  }
+  var body: Group { Button(action: "file.save") }
+}
+
+/// An app's alert has its window's keys, raw input and actions' keys until
+/// it's answered; then the app has them again.
+@MainActor @Test func anAppsAlertTakesItsWindowsKeys() {
+  let app = Asking()
+  let r = kit(app)
+  r.ui.appName = "Edit"
+  r.frame(FrameInput())
+  #expect(r.ui.alertShown && r.ui.access.contains { $0.role == .alert && $0.label == "Save the changes?" })
+  let save = KeyPress(.character(0x73), control: true)
+  r.frame(FrameInput(keys: [save, KeyPress(.enter)]))
+  #expect(app.saves == 0 && app.taken == 0 && app.answers.isEmpty)
+  r.frame(FrameInput(keys: [KeyPress(.escape)]))
+  #expect(app.answers == [.out] && r.wantsFrame)
+  r.frame(FrameInput())
+  #expect(!r.ui.alertShown && !r.ui.access.contains { $0.role == .alert })
+  r.frame(FrameInput(keys: [save]))
+  #expect(app.saves == 1 && app.taken == 1)
+}
+
 @MainActor @Test func anActionsHandlerRunsToItsEnd() {
   let app = Songs()
   let r = kit(app)
@@ -243,4 +284,62 @@ final class Tall: App {
   r.frame(FrameInput())
   r.frame(FrameInput())
   #expect(!r.ui.access.contains { $0.label.hasSuffix("scrollbar") })
+}
+
+final class Closing: App {
+  var loses: ClosingLoss?
+  var title: String { "Letter" }
+  var actions: [ActionHandler] { [] }
+  var body: Group { Group([Text("a letter")]) }
+  var closingLoses: ClosingLoss? { loses }
+}
+
+/// A window with something to lose asks before it closes, in the kit's
+/// words, and closes on Save if it could, on Discard changes and never on
+/// Cancel.
+@MainActor @Test func closingAsksAboutWhatItWouldLose() {
+  let app = Closing()
+  let r = kit(app)
+  var closed = 0, saves = 0, could = false
+  func ask() {
+    r.askToClose { closed += 1 }
+    r.frame(FrameInput())
+    r.frame(FrameInput())
+  }
+  /// Tab `n` times, then Space.
+  func answer(_ n: Int) {
+    for _ in 0..<n { r.frame(FrameInput(keys: [KeyPress(.tab)])) }
+    r.frame(FrameInput(keys: [KeyPress(.space)]))
+    r.frame(FrameInput())
+  }
+  ask()
+  #expect(closed == 1 && !r.ui.alertShown)
+  app.loses = .changes(to: "Letter") {
+    saves += 1
+    return could
+  }
+  ask()
+  let words = r.ui.access.filter { $0.role == .button }.map { $0.label }
+  #expect(closed == 1 && r.ui.alertShown && words == ["Save", "Discard changes", "Cancel"])
+  // Asked again meanwhile: the one question.
+  ask()
+  r.frame(FrameInput(keys: [KeyPress(.escape)]))
+  r.frame(FrameInput())
+  #expect(closed == 1 && !r.ui.alertShown && saves == 0)
+  // A save that fails keeps it open.
+  ask()
+  answer(1)
+  #expect(closed == 1 && saves == 1)
+  could = true
+  ask()
+  answer(1)
+  #expect(closed == 2 && saves == 2)
+  ask()
+  answer(2)
+  #expect(closed == 3 && saves == 2)
+  app.loses = .command()
+  ask()
+  #expect(r.ui.access.filter { $0.role == .button }.map { $0.label } == ["End it", "Cancel"])
+  answer(1)
+  #expect(closed == 4)
 }

@@ -56,6 +56,20 @@ public struct Outline: Equatable, Sendable {
     })
   }
 
+  /// Whether every point is a number.
+  var isFinite: Bool {
+    func ok(_ p: Point) -> Bool { p.x.isFinite && p.y.isFinite }
+    return contours.allSatisfy { c in
+      ok(c.start) && c.segments.allSatisfy { s in
+        switch s {
+        case .line(let p): ok(p)
+        case .quad(let a, let p): ok(a) && ok(p)
+        case .cubic(let a, let b, let p): ok(a) && ok(b) && ok(p)
+        }
+      }
+    }
+  }
+
   /// The smallest box holding the outline's points (control points
   /// included): xMin, yMin, xMax, yMax; nil for an empty outline.
   public var controlBox: (xMin: Double, yMin: Double, xMax: Double, yMax: Double)? {

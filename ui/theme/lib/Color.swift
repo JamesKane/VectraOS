@@ -46,6 +46,26 @@ func withAlpha(_ argb: UInt32, percent: Double) -> UInt32 {
   return UInt32(min(max(a + 0.5, 0), 255)) << 24 | argb & 0x00FF_FFFF
 }
 
+/// A colour `percent` of the way to white or to black, its alpha kept. The
+/// steps are even in sRGB, where colours are chosen (D109), so one shade
+/// reads alike over a light ground and a dark one.
+func shaded(_ argb: UInt32, percent: Double, toWhite: Bool) -> UInt32 {
+  var out = argb & 0xFF00_0000
+  for shift: UInt32 in [16, 8, 0] {
+    let c = Double(argb >> shift & 0xFF), end: Double = toWhite ? 255 : 0
+    out |= UInt32(c + (end - c) * percent / 100 + 0.5) << shift
+  }
+  return out
+}
+
+/// A bevel's two colours for a surface: what `bevelcolors=auto` gives it,
+/// and how the base theme makes `bevel.light` and `bevel.dark` from the
+/// chrome (D222).
+func bevelShades(of surface: UInt32) -> (light: UInt32, dark: UInt32) {
+  let c = surface | 0xFF00_0000
+  return (shaded(c, percent: 40, toWhite: true), shaded(c, percent: 45, toWhite: false))
+}
+
 /// A ratio as people write it: 4.5:1, to a tenth, rounded down so that a
 /// failing ratio never reads as the floor.
 func ratioText(_ r: Double) -> String {

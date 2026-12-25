@@ -9,8 +9,8 @@
 // - its key binding, matched against the frame's keys (rebindable:
 //   `rebind`);
 // - keyboard focus for its control: Tab and Shift-Tab move focus through
-//   every focusable box in the order built, and Enter or Space activates
-//   the focused control;
+//   every focusable box in the order built, and Space presses
+//   the focused control (Return never does);
 // - an entry in the app's scripting schema (`actions`, `perform` with
 //   typed arguments);
 // - an action in the accessibility tree (Accessibility.swift).
@@ -99,6 +99,8 @@ public struct Invocation: Sendable {
 public enum PerformError: Error, Equatable, Sendable {
   case noSuchAction
   case arguments
+  /// An alert waits for its answer first.
+  case alert
 }
 
 extension KeyPress {
@@ -176,6 +178,7 @@ extension UI {
                                from source: InvocationSource = .script) throws(PerformError)
   {
     guard let i = actionIndex(name) else { throw .noSuchAction }
+    guard alerting.shown == 0 else { throw .alert }
     let want = actions[i].arguments
     guard want.count == arguments.count else { throw .arguments }
     for (a, v) in zip(want, arguments) where a.type != v.type { throw .arguments }
@@ -210,8 +213,8 @@ extension UI {
     }
   }
 
-  /// Routes a frame's keys, before it's built: Tab moves focus; Enter or
-  /// Space activates the focused control; a binding invokes its action;
+  /// Routes a frame's keys, before it's built: Tab moves focus;
+  /// Space presses the focused control, and Return never does; a binding invokes its action;
   /// the focused text field keeps its keys. What's left stays in the
   /// frame's input.
   mutating func routeKeys() {
@@ -221,11 +224,15 @@ extension UI {
     // A focused box that takes keys raw gets them all, as they came.
     if focus != 0, let s = slot(focus), slots[s].flags.contains(.rawKeys) { return }
     for k in input.keys {
-      // An open menu takes the arrows, Enter and Space, whatever has focus.
+      // An open menu takes the arrows, Enter, Space and Escape, whatever has focus.
       if submenus.menu != 0, !k.control, !k.alt {
         switch k.key {
         case .up, .down, .left, .right, .enter, .space:
           menuKeys.append(k)
+          continue
+        // Escape shuts it (`menu`), and is no binding's meanwhile.
+        case .escape:
+          kept.append(k)
           continue
         default: break
         }
@@ -241,7 +248,7 @@ extension UI {
         kept.append(k)
         continue
       }
-      if !editing, k.key == .enter || k.key == .space, !k.control, !k.alt, let s = focused,
+      if !editing, k.key == .space, !k.control, !k.alt, let s = focused,
          slots[s].flags.contains(.clickable)
       {
         activate = focus
@@ -272,8 +279,8 @@ extension UI {
   // MARK: Controls
 
   /// A button for a declared action, labelled with its label: the
-  /// invocation it was given this frame (clicked, its key, Enter or Space
-  /// on it focused, a script), taken.
+  /// invocation it was given this frame (clicked, its key, Space on it
+  /// focused, a script), taken.
   @discardableResult
   public mutating func button(action name: String, class style: String = "button",
                               arguments: [ActionValue] = []) -> Invocation?

@@ -63,14 +63,17 @@ public struct Fonts: Sendable {
   /// role, the faces of its family (the family's own name, or the family's
   /// name with a width after it: "Archivo SemiCondensed") at the width
   /// nearest the typeface's, every weight of them. A role whose family
-  /// isn't among them has no face of its own and falls back (`stack`).
-  public init(theme: Theme, from candidates: [Font]) {
+  /// isn't among them has the base theme's, or falls back (`stack`).
+  /// `own` are the faces that came with the theme: a family in them is
+  /// theirs, whatever `candidates` has by that name.
+  public init(theme: Theme, own: [Font] = [], from candidates: [Font]) {
     for role in [FontRole.display, .body, .mono, .ui] {
-      let t = theme.typeface(role)
-      let named = Array((t.family + " ").utf8)
-      let family = candidates.filter { f in
-        guard let name = f.familyName else { return false }
-        return name.utf8.elementsEqual(t.family.utf8) || name.utf8.starts(with: named)
+      var t = theme.typeface(role)
+      var family = Fonts.faces(of: t, own)
+      if family.isEmpty { family = Fonts.faces(of: t, candidates) }
+      if family.isEmpty {
+        t = Theme.base.typeface(role)
+        family = Fonts.faces(of: t, candidates)
       }
       var width: Int? = nil
       for f in family where width.map({ abs(f.metrics.width - t.width) < abs($0 - t.width) }) ?? true {
@@ -78,6 +81,10 @@ public struct Fonts: Sendable {
       }
       for f in family where f.metrics.width == width { add(f, role: role, weight: f.metrics.weight) }
     }
+  }
+
+  static func faces(of t: Typeface, _ fonts: [Font]) -> [Font] {
+    fonts.filter { f in f.familyName.map { t.isFamily($0) } ?? false }
   }
 
   /// Whether `role` has a face of its own.
@@ -156,7 +163,8 @@ public struct Painter: Sendable {
 
   /// A shape, in logical pixels, snapped to device pixels: its shadows,
   /// its fill and glow, its gradients and patterns, its border over them,
-  /// then its bevels inside the border, in `bevel.light` and `bevel.dark`.
+  /// then its bevels inside the border, in their own colours, or the
+  /// theme's `bevel.light` and `bevel.dark`.
   public mutating func shape(_ x: Float, _ y: Float, _ width: Float, _ height: Float, _ style: Style) {
     let box = snapped(x, y, width, height)
     var s = style
@@ -221,8 +229,8 @@ public struct Painter: Sendable {
       list.append(shape: box.x, box.y, box.width, box.height, style: edge)
     }
     var inset = s.border
-    let light = theme.color("bevel.light"), dark = theme.color("bevel.dark")
-    for case .bevel(let kind, let w) in style.materials {
+    for case .bevel(let kind, let own, let ownDark, let w) in style.materials {
+      let light = own != 0 ? own : theme.color("bevel.light"), dark = ownDark != 0 ? ownDark : theme.color("bevel.dark")
       let band = hairline(w)
       // Raised is lit where it faces the light; inset the other way; a
       // groove is inset outside and raised within.
@@ -639,15 +647,21 @@ public enum Chrome {
     let d1 = mix(frame, dark3, 64), d2 = mix(frame, dark3, 128)
     let l2 = p.theme.color("bevel.light") | 0xFF00_0000
     let top = [d2, l2, frame, d1, d2], bottom = [dark3, d1, frame, l2, d2]
+    // In device pixels, each ring from its own edge inward: snapped one by one as logical boxes, a ring at 150% was a pixel
+    // wider on one side than on the other, as the far edge's halves rounded.
+    let box = p.snapped(x, y, width, height)
+    func fill(_ x: Float, _ y: Float, _ width: Float, _ height: Float, _ color: UInt32) {
+      p.list.append(UIQuad(x: x, y: y, width: width, height: height, kind: UIQuad.shape, fill: color))
+    }
     for i in 0..<rings {
-      let f = Float(i)
-      let w = width - 2 * f, h = height - 2 * f
+      let o = ImageCache.floor(Float(i) * p.scale + 0.5), d = max(1, ImageCache.floor(Float(i + 1) * p.scale + 0.5) - o)
+      let w = box.width - 2 * o, h = box.height - 2 * o
       guard w > 0, h > 0 else { break }
       let shade = min(4, i * 5 / rings)
-      p.fill(x + f, y + f, w, 1, top[shade])
-      p.fill(x + f, y + f, 1, h, top[shade])
-      p.fill(x + f, y + height - 1 - f, w, 1, bottom[shade])
-      p.fill(x + width - 1 - f, y + f, 1, h, bottom[shade])
+      fill(box.x + o, box.y + o, w, d, top[shade])
+      fill(box.x + o, box.y + o, d, h, top[shade])
+      fill(box.x + o, box.y + box.height - o - d, w, d, bottom[shade])
+      fill(box.x + box.width - o - d, box.y + o, d, h, bottom[shade])
     }
   }
 

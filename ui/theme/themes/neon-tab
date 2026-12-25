@@ -8,7 +8,7 @@
 #
 # The format is theme(6). A copy that inherits from this one and changes
 # a few roles is a new theme; a layer of roles alone restyles it.
-theme=neon-tab title="Neon Tab" inherits=base version=1
+theme=neon-tab title="Neon Tab" inherits=base version=2
 	author="todhchai's storyboard, ported" licence=BSD-3-Clause
 
 # The storyboard's tokens, by role: bg.0 and bg.1 are the desk and the
@@ -37,10 +37,15 @@ role=menu color=chrome
 role=panel color=chrome
 role=bevel.light color=outline
 role=bevel.dark color=outline
-role=ink.disabled color=neon.line
+role=ink.disabled color=0x5a5f80
 role=ink.on-select color=desk
 role=ink.on-focus color=desk
 role=focus color=neon.amber
+role=link color=neon.cyan
+role=title color=neon.amber
+role=ink.on-title color=desk
+role=ink.on-title-behind color=neon.amber
+role=border.focused color=neon.cyan
 # The selection is the accent, a knob (D108): magenta, cyan or amber.
 knob=accent type=role default=accent.theme suggest=accent.theme,accent.cool,accent.warm label="Accent"
 role=accent.theme color=neon.magenta
@@ -217,6 +222,7 @@ part=scrollbar.arrow weight=600 size=10.24 lineheight=1.25
 	padding=0,0,0,2.304
 part=scrollbar.thumb fill=control stroke=outline ink=ink
 part=scrollbar.thumb.held fill=neon.cyan@40 stroke=neon.cyan
+part=slider.knob stroke=control
 part=status fill=desk stroke=outline ink=ink.dim border=1 font=mono
 	weight=400 size=10.496 lineheight=1.2
 	padding=5.12,8.96,5.12,8.96

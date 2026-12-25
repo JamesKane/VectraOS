@@ -1,6 +1,6 @@
 page kit 2
 summary Kit: an app's views written with result builders over UICore, bound to its model, in a window over the SDK
-names kit Kit KitPlatform KitSample View ViewBuilder Binding VStack HStack Stack Spacer Button TextField Drawing ScrollBar MenuBar ForEach ActionHandler App Runner KitWindow kit-test
+names kit Kit KitPlatform KitSample View ViewBuilder Binding VStack HStack Stack Spacer Button TextField Drawing ScrollBar MenuBar ForEach ActionHandler Alert App Runner KitWindow kit-test
 src ui/kit/lib/Kit.swift ui/kit/platform/Run.swift ui/kit/sample/Sample.swift ui/kit/tests/native/Main.swift
 keys kit view result builder binding action app window session theme fonts typeface sample
 lang swift
@@ -15,6 +15,8 @@ protocol App: AnyObject {
   var title: String { get }
   var actions: [ActionHandler] { get }
   @ViewBuilder var body: Group { get }
+  var alert: Alert? { get }                     // optional
+  var closingLoses: ClosingLoss? { get }        // optional
   func prepare(width: Float, height: Float)     // optional
   var busy: Bool { get }                        // optional
   func route(subject: String) -> Route?         // optional
@@ -26,6 +28,14 @@ struct ActionHandler {
 }
 struct Binding<Value> {
   init(get: @escaping () -> Value, set: @escaping (Value) -> Void)
+}
+struct Alert {
+  init(_ spec: AlertSpec, answered: @escaping (AlertAnswer) -> Void)
+}
+struct ClosingLoss {
+  static func changes(to document: String,
+                      save: @escaping () -> Bool) -> ClosingLoss
+  static func command() -> ClosingLoss
 }
 // Views: Text, VStack, HStack, Window, Spacer, Button, TextField, List,
 // Drawing, ScrollBar, MenuBar, Icon, ForEach; .id(_:)
@@ -79,6 +89,10 @@ A view reads the app's model as it is built, and a `Binding` writes back into it
 An app declares its actions once, each with its handler, and controls, keys and menus invoke them; a handler runs to its end where it is called, on the thread that runs the session, and the next frame is built after it: work that waits belongs on a thread of its own, which wakes the session (`waker`).
 When a handler ends, the runner asks for a frame.
 A window whose content does not fit scrolls with bars; a panel or the desktop does not.
+An app asks a question by giving an `alert`: an `AlertSpec` (uicore(2)) and what each answer does. It is shown over the window for as long as the app gives it, so `answered` takes it away.
+Until then the window's controls and its actions' keys do nothing, its app's `takeInput` and the session's `onKey` hear nothing, and its close box does not close it; other windows, the program's own too, go on.
+Its title is the session's `appName`, or the window's title if it has none.
+An app whose window would lose something if it closed now says so in `closingLoses`, and is asked about it before the window closes, whether its close box was clicked or deskbar(4) is restarting the machine. The words are Kit's, the same in every app: `changes(to:save:)` offers Save, Discard changes and Cancel, and `command()` End it and Cancel. The window then closes, through the session's `onClose` if it has one, unless the answer was Cancel or `save` returned false.
 A context menu's Route sends the app's `route(subject:)`, by default the subject as text, to the plumber.
 
 Kit is full Swift, tier 1 (D47), and so only on amd64 and arm64.
@@ -88,11 +102,14 @@ The SDK's events become the frame's input: the pointer and its buttons in points
 A frame is built when something happened, and drawn on the CPU (or, with `drawOnGPU`, on the GPU, below) straight into the buffer presented, which is presented only if the frame changed; only what changed is drawn, with what the buffer missed since it was last presented (a window has two).
 What changed is the rectangle around each quad of the display list in one frame and not the last under the same clip, as far as its clip lets it draw, so a menu opened or closed over a clipped area is the menu's pixels, not the window's; a change of a quarter of the window or more is presented again at once, so the other buffer catches up.
 A window may let its menus go past its edges (`overlayRoom`, in points): the popup is then placed where the menu is, outside the window, and the menu's pixels are drawn into it from the frame's display list; Deskbar's menu opens beside its panel this way (deskbar(4)).
+An alert is drawn in its window, and covered and hidden as the window is; one that does not fit goes past the window's edges in a popup, while the window has the focus.
 Each level of an open menu is a popup of its own, the first level first and each above the one before it, so that what lies between two levels, beside a submenu above its top or below its bottom, is the owner's window or the desk and not the chrome; a level's popup goes when its level does.
 A level whose popup can't be opened (the machine has run out of memory or of kernel objects, say) is not shown, the levels before it stay, and it is tried again with the window's next frame; the system log says so once until one opens again.
 A menu closes on a choice, on Escape, on a press in its window outside it, and when its window loses the focus, which is how a press anywhere else reaches it: Kit tells the frame so (uicore(2)'s `FrameInput.deactivated`).
+Tab moves the focus between controls and Space presses the one that has it; Return never does.
+In a one-line field Return gives the text to `onSubmit`, and presses nothing.
 Before Kit takes a button's press it draws a frame, so that the press is judged against what is under the pointer now.
-While a menu is open it takes the arrows, Enter and Space, whatever has the focus, as Be's menus do: Up and Down move the selection through the open level, wrapping and passing the dimmed items; Right opens the selected item's submenu and selects its first item, and at a menu bar's menu, with no submenu to open, goes to the bar's next menu; Left closes the deepest submenu, its item staying selected, and at a bar's menu goes to the previous one; Enter and Space choose the selected item or open its submenu; Escape closes it all.
+While a menu is open it takes the arrows, Enter and Space, whatever has the focus, as Be's menus do: Up and Down move the selection through the open level, wrapping and passing the dimmed items; Right opens the selected item's submenu and selects its first item, and at a menu bar's menu, with no submenu to open, goes to the bar's next menu; Left closes the deepest submenu, its item staying selected, and at a bar's menu goes to the previous one; Enter and Space choose the selected item or open its submenu; Escape closes it all, and no action bound to Escape runs.
 A pointer at rest on an item does not undo what the keys chose, until it moves.
 A configure that changes only the focus (another window opened or pressed) builds a frame but draws nothing again; one with a new size draws all of it, as does the frame after a present the SDK refused (sdk(2)).
 `openView` runs an app in a view, which another program's window embeds by its token (`viewToken`), as terminal(1) shows vt(1)'s, and `adoptView` runs one in a view Radharc opened and handed over, as tracker(4) runs its chooser inside the trusted prompt; `embed`, `placeEmbedding` and `unembed` are the SDK's (sdk(2)), and `onViewGone` says when a view a window shows has closed.
@@ -103,11 +120,11 @@ Each window's fields and text areas cut, copy and paste through the clipboard, t
 An idle window's loop waits with no deadline, so it wakes for nothing.
 
 A session with no theme named draws in the one Radharc has in force and follows it: on each change every window is drawn again in the new theme and its faces.
-With no fonts given, its faces are those the theme's typefaces name (theme(6)), chosen from `/lib/fonts` (`installedFonts`: a directory a family, a file a face), which a manifest mounts with `mount /lib/fonts bootfs/lib/fonts`; the desktop's images carry data/fonts there with their licences.
+With no fonts given, its faces are those the theme's typefaces name (theme(6)), chosen from `/lib/fonts` (`installedFonts`: a directory a family, a file a face), which a manifest mounts with `mount /lib/fonts bootfs/lib/fonts`, and from those Radharc serves with the theme (`/svc/windows/theme/fonts`, radharc(4)), which need no mount; the desktop's images carry data/fonts there with their licences.
 
 `KitSample` is board 02's live query, written with Kit, and `render` draws one frame of it, after a few frames of typing, in a window's chrome on the desk, in a theme and its faces.
 KitTests on the host draw it in each shipped theme and compare the drawing's digest (FNV-1a over its pixels) with `ui/kit/tests/kit-sample.tsv`; a drawing that differs is written to `.build/kit-sample/`, and `VX_KIT_RECORD=1` records them anew.
-The boot test boot-kit runs bin/kit-test in the desktop, which draws the sample on the device and compares it with the same digests, then opens a form in a window: it checks its background on the screen, types into its field through QEMU's keys, submits it, copies its text and pastes it after with Control-A, C and V, reads the clipboard back, runs an async action from Control-S and presses a button with a click; it loads Neon Tab through `theme/ctl`, sees the window redrawn and the sample drawn as recorded in Neon Tab's faces, loads Platinum Indigo again, checks that its idle loop wakes only for a wake, and opens a second window, which takes the focus without the first being drawn again.
+The boot test boot-kit runs bin/kit-test in the desktop, which draws the sample on the device and compares it with the same digests, then opens a form in a window: it checks its background on the screen, types into its field through QEMU's keys, submits it, copies its text and pastes it after with Control-A, C and V, reads the clipboard back, runs an async action from Control-S and presses a button with a click; it asks a question in an alert wider than the window, finds it on the screen past the window's edge, and answers it with Tab and Space, Return having answered nothing; it loads Neon Tab through `theme/ctl`, sees the window redrawn and the sample drawn as recorded in Neon Tab's faces, loads Platinum Indigo again, checks that its idle loop wakes only for a wake, and opens a second window, which takes the focus without the first being drawn again.
 
 # SEE ALSO
 
@@ -120,7 +137,8 @@ No Kit app is scriptable: actions are invoked by controls, keys and menus only.
 The accessibility tree is built each frame but not given to Radharc, which has no readers; there are no secure windows.
 Shifted characters come from kbdfs's built-in US map, not from a map loaded into kbdfs.
 Keys don't repeat, and the pointer leaving a window isn't heard, so the control last under it stays hot.
-Every face in `/lib/fonts` is read whole, once, at a session's start, those its theme doesn't name too.
+Every face in `/lib/fonts` is opened, once, at a session's start, those its theme doesn't name too.
 A frame's allocations are not counted on the device.
+An alert past its window's edge is not moved to stay on the screen, and is cut off at the window's edge while the window has not the focus.
 Kit's views neither start nor take drags: a Kit app hears none of the SDK's drag events.
 A press on a window's own tab or border leaves its menu open: the focus stays, and the press is Radharc's.

@@ -32,6 +32,7 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
   Arguments for the program, in order; each `arg` line adds its words.
 : `env`
   One variable, `NAME=value`, set in the process's `/env`.
+  `BOOT` is the launcher's to set (launcher(8)).
 : `export`
   The service serves a Node tree that others may use.
   `export per-client`: it serves each client a tree of its own instead (launch-clients(5)). Its own tree is the launcher's alone: for each service that `use`s it, the launcher opens one through its `clients` node, naming that service and giving its `grant` lines, and mounts it at that service's `/svc/<name>`, so the service knows who is asking. A `mount` of a per-client service is an error, and so is a client it refuses.

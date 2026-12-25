@@ -541,6 +541,65 @@ func atlas(_ quads: [UIQuad]) -> [[UInt16]] { quads.map { [$0.atlasX, $0.atlasY]
   #expect(bar.height(r.ui.painter) == without)
 }
 
+/// Restart asks the windows one at a time, the topmost first, and goes on
+/// only when none is left; Deskbar's and the desktop's are never asked.
+@MainActor @Test func theWindowsAreAskedInTurn() {
+  let e = Ending(.restart)
+  #expect(e.step(windows) == .ask(4) && e.step(windows) == .wait)
+  var left = windows
+  left.removeAll { $0.id == 4 }
+  #expect(e.step(left) == .ask(3))
+  // One opened meanwhile is one more.
+  left.removeAll { $0.id == 3 }
+  left.append(WindowItem(id: 9, title: "new", app: "", focused: true, furniture: false))
+  #expect(e.step(left) == .ask(9) && e.waiting?.id == 9)
+  left.removeAll { $0.id == 9 || $0.id == 2 }
+  #expect(e.step(left) == .done && e.waiting == nil)
+  #expect(Ending(.shutDown).step([]) == .done)
+  // The console's window never closes; an app's of that title does.
+  var log = WindowItem(id: 1, title: "System log", app: "", focused: false, furniture: false)
+  #expect(Ending(.restart).step([log]) == .done)
+  log.app = "Viewer"
+  #expect(Ending(.restart).step([log]) == .ask(1))
+}
+
+@MainActor @Test(arguments: ["platinum-indigo", "neon-tab"]) func whatRestartWaitsForIsSaid(_ theme: String) async throws {
+  let e = Ending(.restart)
+  var now = 0, cancelled = 0
+  e.onNow = { now += 1 }
+  e.onCancel = { cancelled += 1 }
+  _ = e.step(windows)
+  let r = Runner(app: e, painter: Painter(theme: try shipped(theme), fonts: try storyboardFonts(), scale: 1,
+                                          cache: GlyphCache(coverageSize: 1024, fieldSize: 128)), width: 400, height: 180)
+  r.ui.appName = "Deskbar"
+  r.frame(FrameInput())
+  r.frame(FrameInput())
+  let a = try #require(r.ui.access.first { $0.role == .alert })
+  #expect(a.label == "Waiting for Tracker (Music) to close.")
+  // Sized to it, as the host does, the panel is all alert.
+  (r.ui.width, r.ui.height) = (a.width.rounded(.up), a.height.rounded(.up))
+  r.frame(FrameInput())
+  r.frame(FrameInput())
+  #expect(r.ui.alertArea == nil)
+  if let dir = ProcessInfo.processInfo.environment["VECTRAOS_ENDING_SAMPLES"] {
+    var canvas = Canvas(width: Int(r.ui.width), height: Int(r.ui.height), color: 0xFF00FF)
+    r.ui.painter.render(into: &canvas)
+    var ppm = Array("P6\n\(canvas.width) \(canvas.height)\n255\n".utf8)
+    for p in canvas.pixels { ppm += [UInt8(p >> 16 & 0xFF), UInt8(p >> 8 & 0xFF), UInt8(p & 0xFF)] }
+    try Data(ppm).write(to: URL(filePath: "\(dir)/ending-\(theme).ppm"))
+  }
+  try await press(r, "Restart now")
+  #expect(now == 1 && cancelled == 0)
+  try await press(r, "Cancel")
+  #expect(now == 1 && cancelled == 1)
+  e.refuse()
+  r.frame(FrameInput())
+  r.frame(FrameInput())
+  #expect(r.ui.access.contains { $0.role == .alert && $0.label == "The machine couldn't be restarted." })
+  r.frame(FrameInput(keys: [KeyPress(.escape)]))
+  #expect(cancelled == 2)
+}
+
 @MainActor @Test func anIconThatCantBeReadStaysAsItWas() throws {
   let (bar, _, _) = try deskbar()
   let folder = [UInt8](try Data(contentsOf: URL(filePath: "\(repository)/ui/icons/files/folder.icon")))

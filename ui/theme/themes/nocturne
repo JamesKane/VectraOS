@@ -1,0 +1,87 @@
+# Nocturne: dark first. Light means focus: the window with the keys is lit
+# by a warm lamp and the rest lie in blue shadow. The nearest example for a
+# dark theme: Platinum Indigo's parts with their gradients turned down, and
+# each bevel made from the surface it is on.
+#
+# The format is theme(6).
+theme=nocturne title="Nocturne" inherits=platinum-indigo version=2
+	author="VectraOS" licence=BSD-3-Clause
+
+role=desk color=0x121a2e
+role=chrome color=0x1d2842
+role=chrome.behind color=0x172036
+role=well color=0x111a2d
+role=menu color=0x172036
+role=panel color=0x1d2842
+role=face color=0x2a3757
+role=track color=0x141d31
+role=thumb color=0x3a4a72
+role=outline color=0x4a5a80
+role=bevel.light color=0x43537c
+role=bevel.dark color=0x0c1220
+role=control color=0x8594b8
+role=ink color=0xdfe6f3
+role=ink.dim color=0xaeb9cd
+role=ink.disabled color=0x75819c
+role=ink.on-select color=0x1a1206
+role=ink.on-focus color=0x1a1206
+role=link color=0x9cc9ff
+
+# The lamp, and what it lights.
+role=lamp color=0xffb45e
+role=lamp.glow color=lamp@30
+role=title color=0x2e3d60
+role=title.light color=0x3b4c75
+role=ink.on-title color=0xfff2df
+role=title.behind color=0x172036
+role=ink.on-title-behind color=0x97a3bb
+role=title.box color=lamp
+role=title.box.light color=0xffd3a0
+role=border.focused color=lamp
+
+role=accent.theme color=lamp
+role=accent.cool color=0x7cc4ff
+role=accent.warm color=0xff9d85
+role=focus color=lamp
+role=live color=0x5fd08a
+role=alert color=0xff8a7a
+role=warning color=0xf2c14e
+role=realtime color=0xc79bff
+role=lcd color=0x0c1220
+role=lcd.ink color=lamp
+role=lamp.local color=0x5fd08a
+role=lamp.agent color=0xc79bff
+role=lamp.egress color=0xff8a7a
+role=lamp.swarm color=0x7cc4ff
+# Blues that read on a dark well.
+role=term.4 color=0x5c86e8
+role=term.12 color=0x8fb0ff
+
+part=default bevelcolors=auto
+part=window.tab gradient=none
+part=window.tab.widget.focused stroke=lamp ink=ink.on-focus
+part=window.body.focused stroke=border.focused glow=10 glowcolor=lamp.glow
+part=window.shadow shadow=0x000000a0 shadowoffset=2,4 blur=10
+part=menubar gradient=none
+part=menubar.rule fill=outline ink=outline
+part=menu stroke=outline shadow=0x00000080
+part=menu.rule fill=outline ink=outline
+part=button gradient=face+8,face/12 stroke=control
+part=button.primary stroke=lamp
+part=button.danger ink=alert+35 stroke=alert
+part=popup gradient=face+8,face/12 stroke=control
+part=toggle stroke=control
+part=check stroke=control
+part=radio stroke=control
+part=deskbar.workspace gradient=face+8,face/12
+part=scrollbar.thumb gradient=thumb+10,thumb/10 stroke=control
+part=scrollbar.arrow gradient=face+8,face/12
+part=slider gradient=none fill=track stroke=control
+part=slider.knob gradient=thumb+10,thumb/10 stroke=control
+part=tabs.tab.on fill=thumb
+part=heading ink=ink
+
+variant=high-contrast title="Nocturne, high contrast"
+	role=lamp color=0xffff00
+	role=lamp.glow color=none
+	part=window.tab.widget.focused ink=0xffffff

@@ -27,7 +27,7 @@ func read(_ path: String) -> [UInt8]? {
 /// The tree's themes, by name.
 func installed(_ name: String) -> [UInt8]? { read("\(repository)/ui/theme/themes/\(name)") }
 
-let shipped = ["platinum-indigo", "neon-tab"]
+let shipped = ["platinum-indigo", "graphite", "nocturne", "workstation", "cassette", "neon-tab"]
 
 @Test func theBaseResolvesAndPasses() throws {
   let base = Theme.base
@@ -220,6 +220,11 @@ func same(_ a: String, _ b: String) -> Bool { a == b }
   ("theme=e inherits=base\nrole=x\n", "e:2: role=x needs color="),
   ("role=x color=0x000000\ntheme=e\n", "e:2: theme= must be the file's first record"),
   ("theme=e inherits=base\nknob=nope value=1\n", "e:2: no knob nope"),
+  ("theme=e inherits=base version=99\n", "e:1: written for version 99 of the roles; this system has \(Roles.version)"),
+  ("theme=e inherits=base version=new\n", "e:1: version=new isn't a whole number from 1"),
+  ("theme=e inherits=base\nrole=a color=ink+200\n", "e:2: ink+200: the shade after + or / is a percentage"),
+  ("theme=e inherits=base\npart=button bevel=raised bevelcolors=ink\n",
+   "e:2: bevelcolors= is auto, or two colours, light,dark"),
   ("theme=e inherits=base\npart=Button fill=none\n", "e:2: part= needs a name, dotted words: not \"Button\""),
 ] as [(String, String)])
 func errorsNameTheLine(_ text: String, _ message: String) {
@@ -239,6 +244,88 @@ func errorsNameTheLine(_ text: String, _ message: String) {
   } catch {
     #expect(error.text == "user:1: a layer has no theme= record: it changes the theme beneath it")
   }
+}
+
+func resolved(_ text: String) throws -> Theme {
+  try Theme.resolve(ThemeStack(theme: "t"), installed: { same($0, "t") ? Array(text.utf8) : installed($0) })
+}
+
+func findings(_ text: String) -> [String] {
+  ThemeCheck.check("t", installed: { same($0, "t") ? Array(text.utf8) : installed($0) })
+}
+
+@Test func everyThemeInTheTreeIsTested() throws {
+  let files = try FileManager.default.contentsOfDirectory(atPath: "\(repository)/ui/theme/themes")
+  #expect(files.filter { !$0.hasPrefix(".") }.sorted() == shipped.sorted())
+}
+
+@Test func aShadeIsAPercentageOfTheWayToWhiteOrBlack() throws {
+  let t = try resolved("""
+    theme=t inherits=base
+    knob=accent type=role default=a suggest=a
+    role=a color=0x406080
+    role=up color=a+50
+    role=down color=$accent/50
+    role=both color=a/50@50
+    role=hex color=0x000000+20
+    """)
+  #expect(t.color("up") == 0xFFA0_B0C0)
+  #expect(t.color("down") == 0xFF20_3040)
+  #expect(t.color("both") == 0x8020_3040)
+  #expect(t.color("hex") == 0xFF33_3333)
+}
+
+@Test func anAutomaticBevelIsMadeFromItsOwnSurface() throws {
+  let t = try resolved("""
+    theme=t inherits=base
+    role=plum color=0xa04060
+    part=default bevelcolors=auto
+    part=button fill=plum bevel=raised
+    part=group bevel=groove
+    part=toggle bevel=raised bevelcolors=0xffffff,0x000000
+    part=check bevel=inset bevelcolors=none
+    """)
+  func bevel(_ c: String) -> Material? { t.style(c).materials.first }
+  #expect(bevel("button") == .bevel(.raised, light: 0xFFC6_8CA0, dark: 0xFF58_2335, width: 1))
+  // A part with no fill shows the chrome; the base's bevel roles are the
+  // same shades of it.
+  #expect(bevel("group") == .bevel(.groove, light: t.color("bevel.light"), dark: t.color("bevel.dark"), width: 1))
+  #expect(bevel("toggle") == .bevel(.raised, light: 0xFFFF_FFFF, dark: 0xFF00_0000, width: 1))
+  #expect(bevel("check") == .bevel(.inset, width: 1), "none is the theme's")
+}
+
+@Test func anOlderThemesNewRolesAreTheBases() throws {
+  let t = try resolved("theme=t inherits=base version=1\nrole=chrome color=0xd0e0f0\n")
+  for r in Roles.required { #expect(t.hasRole(r), "\(r)") }
+  #expect(t.color("face") == t.color("chrome") && t.color("title") == t.color("chrome"))
+}
+
+@Test func aThemeOfRolesAloneRestylesEveryPart() throws {
+  let parent = try Theme.resolve(ThemeStack(theme: "platinum-indigo"), installed: installed)
+  let graphite = try Theme.resolve(ThemeStack(theme: "graphite"), installed: installed)
+  #expect(graphite.classes == parent.classes)
+  for part in ["button", "popup", "menubar", "scrollbar", "scrollbar.thumb", "slider", "slider.fill", "progress.bar",
+               "window.tab", "window.tab.focused", "deskbar.workspace"] {
+    #expect(graphite.style(part).materials != parent.style(part).materials, "\(part)'s materials are shades of roles")
+  }
+}
+
+@Test(arguments: [
+  // Yellow for grey of the same luminance: hue alone.
+  ("role=title color=0xe0e010\nrole=border.focused color=border.behind\nrole=ink.on-title color=ink.on-title-behind",
+   "a focused window differs from one behind in 0 ways"),
+  ("part=button border=0", "part button has no edge at rest"),
+  ("part=scrollbar.thumb stroke=none", "part scrollbar.thumb has no edge at rest"),
+  ("part=button bevel=raised bevelcolors=chrome,chrome", "part button's bevel is 1.0:1 from light to dark"),
+  ("part=window.tab.widget.focused fill=0x000000 ink=0x000000",
+   "part window.tab.widget.focused's mark on its box is 1.0:1"),
+  ("part=focus border=0", "part focus draws no ring"),
+  ("role=ink.disabled color=chrome", "ink.disabled on chrome is 1.0:1, under 2.0:1"),
+  ("part=button gradient=face,0x202020", "part button's ink on its gradient or pattern is"),
+] as [(String, String)])
+func theCheckFindsWhatASurfaceNoLongerSays(_ change: String, _ finding: String) {
+  let found = findings("theme=t inherits=base version=2\nrole=title.behind color=0xdcdcdc\n" + change + "\n")
+  #expect(found.contains { $0.contains(finding) }, "\(found)")
 }
 
 @Test func contrastIsWCAGs() {

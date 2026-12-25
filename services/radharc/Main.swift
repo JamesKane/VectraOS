@@ -341,6 +341,8 @@ final class WindowState: @unchecked Sendable {
   /// Raised once the settings can be read, or won't be.
   let volumeOpened: Counter
   var lockAfter: Int64 = 600_000_000_000
+  /// Appearance's settings on trial (settings(2)), and when they go back.
+  var trial = SettingTrial()
   /// The space the mouse's absolute positions are in, where it isn't the
   /// desk's (D120: the boot framebuffer's, on a display's outputs).
   var pointerSpace: (width: Int, height: Int)?
@@ -696,6 +698,8 @@ final class WindowState: @unchecked Sendable {
     var next: Int64? = idle ? nextMinute : min(max(lastInput, lastAnimated) + idleAfter, nextMinute ?? .max)
     // The lock's (D118).
     if lockAfter > 0, !scene.locked, canUnlock { next = min(next ?? .max, lastInput + lockAfter) }
+    // A setting's on trial.
+    if let t = trial.deadline { next = min(next ?? t, t) }
     // The frame-rate meters' (D211).
     if let m = nextMeter { next = min(next ?? m, m) }
     // The next look for a GPU that came late (`lateGPU`), on a desk where nothing else changes.
@@ -934,13 +938,13 @@ final class WindowState: @unchecked Sendable {
     themeSince = nil
   }
 
-  func setTheme(_ theme: Theme, generation: UInt64) {
+  func setTheme(_ theme: Theme, generation: UInt64, own: [OpenType.Font]) {
     themeGeneration = generation
     themeSince = latches
     scene.decorations = Decorations(theme)
     guard !faces.isEmpty else { return }
     if drawer == nil { drawer = FrameDrawer(self) }
-    drawer?.use(Painter(theme: theme, fonts: Fonts(theme: theme, from: faces),
+    drawer?.use(Painter(theme: theme, fonts: Fonts(theme: theme, own: own, from: faces),
                         cache: GlyphCache(coverageSize: 512, fieldSize: 64)))
     for w in scene.windows { scene.setChrome(w.id, nil) }
     for ws in windows {
@@ -988,6 +992,9 @@ final class WindowState: @unchecked Sendable {
       $0.focused == t.focused && $0.zoomable == t.zoomable && $0.scale == t.scale && $0.title.utf8.elementsEqual(t.title.utf8)
     }
     ws.templates = ws.templates.filter { $0.focused != t.focused || $0.zoomable != t.zoomable } + [t]
+    // Put on its window now, which damages it: the latch thread sleeps through a wake with nothing damaged (`due`), and a
+    // frame only kept here waited, on a still screen, until something else was drawn.
+    refreshFrames()
     wake()
   }
 
@@ -1038,6 +1045,7 @@ final class WindowState: @unchecked Sendable {
       for w in watchers { w.tree.ready(w.idle) }
     }
     if lockAfter > 0, !scene.locked, now - lastInput >= lockAfter { _ = lockScreen(now: now) }
+    if trial.expire(now) { desk.ask(.endTrials) }
     guard scene.windows.contains(where: { $0.clock != nil }) else {
       nextMinute = nil
       return
@@ -1774,7 +1782,7 @@ struct WindowSession: RadharcIPC.WindowHandler {
       let q = PromptQuestion(choosing: mode == .save, id: qid, asker: client, app: app, types: types, view: viewID)
       state.choosers.append(ChooserAsk(id: qid, window: ws.id, view: viewID))
       state.asked += 1
-      state.scene.ask(q, now: Clock.monotonic())
+      state.scene.ask(q, now: Clock.monotonic(), from: ws.id)
       state.wake()
     }
     state.tellChooser(ChooserJob(id: qid, view: view, mode: mode, types: types, name: name, app: app))
@@ -2241,9 +2249,7 @@ func route(_ e: InputEvent, _ state: State) {
   let now = Clock.monotonic()
   state.input(now)
   // The prompt or the lock comes up: every window is told it holds nothing, and hears no release of what it held.
-  let taken = scene.prompts.showing != nil || scene.locked
-  if taken && !state.inputTaken { for ws in state.windows { ws.takeAway() } }
-  state.inputTaken = taken
+  takeInput(state)
   // Control-Alt-Delete (D118): Radharc's alone, always. Unlocked, it
   // locks; locked, it empties the unlock field.
   let both = InputEvent.Modifier.control | InputEvent.Modifier.alt
@@ -2255,6 +2261,23 @@ func route(_ e: InputEvent, _ state: State) {
     }
     state.wake()
     return
+  }
+  // Super-Space: Radharc's alone too, whether a question waits or not, so
+  // that no program can answer it as the prompt does. It goes to the
+  // question on screen, and leaves it again.
+  if e.kind == .keyDown || e.kind == .keyUp, e.code == 0x2C {
+    let held = state.desk.consumed.contains(e.code)
+    let chord = e.kind == .keyDown && e.modifiers & ~InputEvent.Modifier.capsLock == InputEvent.Modifier.superKey
+    if held || chord {
+      state.keys += 1
+      if e.kind == .keyUp { state.desk.released(e) } else if !held {
+        state.desk.consumed.append(e.code)
+        if !scene.leavePrompt(now: now), let effects = scene.goToPrompt(now: now) { state.apply(effects) }
+        takeInput(state)
+      }
+      state.wake()
+      return
+    }
   }
   // Locked with no question up: nothing hears anything.
   if scene.locked && scene.prompts.showing == nil {
@@ -2271,7 +2294,7 @@ func route(_ e: InputEvent, _ state: State) {
   }
   // The prompt up: the pointer moves the cursor and works it, and no
   // window hears anything (except a chooser prompt's embedded view).
-  if let q = scene.prompts.showing {
+  if let q = scene.prompts.answering {
     let view = q.view != 0 ? state.window(q.view) : nil
     let chooser = scene.promptLayout?.chooser
     switch e.kind {
@@ -2317,9 +2340,25 @@ func route(_ e: InputEvent, _ state: State) {
     state.wake()
     return
   }
+  // A press on a question that waits goes to it, and does nothing else.
+  if e.kind == .buttonDown, scene.overNotice, let effects = scene.goToPrompt(now: now) {
+    state.pointer += 1
+    state.buttons += 1
+    state.apply(effects)
+    takeInput(state)
+    state.wake()
+    return
+  }
   switch e.kind {
   case .keyDown, .keyUp:
     state.keys += 1
+    // Escape puts back a setting on trial, which may have left a screen
+    // nobody can read, and goes no further.
+    if e.kind == .keyDown, e.code == 0x29, e.flags & InputEvent.isRepeat == 0, state.trial.escape() {
+      state.desk.consumed.append(e.code)
+      state.desk.ask(.endTrials)
+      break
+    }
     // Chords first (D116): a holder's chord goes to it and nowhere else.
     if chordTaken(e, state) { break }
     // Escape cancels a drag, and goes no further.
@@ -2341,29 +2380,38 @@ func route(_ e: InputEvent, _ state: State) {
   case .pointerMotion:
     state.pointer += 1
     state.apply(scene.moveBy(Int(e.ax), Int(e.ay)))
-    pointerToWindow(e, state)
+    if scene.windowsHearPointer { pointerToWindow(e, state) }
   case .pointerAbsolute:
     // The mouse's pixels: the screen is the framebuffer both know.
     state.pointer += 1
     state.apply(scene.moveTo(Int(e.x), Int(e.y)))
-    pointerToWindow(e, state)
+    if scene.windowsHearPointer { pointerToWindow(e, state) }
   case .buttonDown, .buttonUp:
     state.pointer += 1
     state.buttons += 1
+    let heard = scene.clientHears(button: e.code, down: e.kind == .buttonDown)
     if e.code == 1 {
       state.apply(scene.button(down: e.kind == .buttonDown, at: e.time != 0 ? e.time : Clock.monotonic()))
     } else if e.kind == .buttonDown {
       state.apply(scene.select())
     }
-    pointerToWindow(e, state)
+    if heard { pointerToWindow(e, state) }
   case .wheel:
     state.pointer += 1
-    pointerToWindow(e, state)
+    if scene.windowsHearPointer { pointerToWindow(e, state) }
   case .lost:
     break
   }
   state.noteChanges()
   state.wake()
+}
+
+/// The prompt or the lock has the input, or not: as it takes it, every
+/// window is told it holds nothing, and hears no release of what it held.
+func takeInput(_ state: State) {
+  let taken = state.scene.prompts.active || state.scene.locked
+  if taken && !state.inputTaken { for ws in state.windows { ws.takeAway() } }
+  state.inputTaken = taken
 }
 
 func pointerToWindow(_ e: InputEvent, _ state: State) {
@@ -2499,6 +2547,31 @@ func reading(_ ns: Namespace, _ path: String, _ state: State, _ body: @escaping 
   return true
 }
 
+/// A theme file is read whole into memory, so one larger isn't read.
+let mostThemeBytes: UInt64 = 256 * 1024
+
+/// The themes installed: the image's (`/lib/theme`), and the user's on the
+/// volume (`Settings.themes`), each a file, or a package's directory with
+/// its file as `theme`. One of the user's with a shipped name is the one
+/// used (D133).
+func installedThemes(_ ns: Namespace) -> [(name: String, text: [UInt8])] {
+  var out: [(name: String, text: [UInt8])] = []
+  for dir in ["/lib/theme", Settings.themes] {
+    guard let entries = try? ns.list(dir) else { continue }
+    for e in entries where ThemeFile.isName(e.name) {
+      let path = dir + "/" + e.name + (e.qid.kind == .directory ? "/theme" : "")
+      guard var f = try? ns.open(path), let s = try? f.stat(), s.size <= mostThemeBytes, let text = try? f.readAll()
+      else {
+        print("radharc: theme: can't read \(path)")
+        continue
+      }
+      out.removeAll { same($0.name, e.name) }
+      out.append((e.name, text))
+    }
+  }
+  return out
+}
+
 /// A reader of `theme/events`: the lines it hasn't read yet.
 final class ThemeReader: @unchecked Sendable {
   var bytes: [UInt8] = []
@@ -2527,26 +2600,85 @@ final class ThemeReader: @unchecked Sendable {
   var readOnlyEvents: TreeNode? = nil
   var readOnlyResolved: TreeNode? = nil
 
-  /// The themes it can load: fixed when it starts.
-  let names: [String]
+  /// The themes it can load now, under a lock of their own (`installed` is
+  /// asked under any lock), and their files' nodes in both trees.
+  let names: Locked<[String]>
+  var files: [(NodeTree, TreeNode)] = []
+  /// One reading of the themes at a time. (Outermost, before `publishLock`.)
+  let readLock = Lock()
+  let ns: Namespace
+  /// The faces that come with the theme in force; `publishLock`'s.
+  let faces: ThemeFaces
 
-  init(state: State, dispatcher: IPCDispatcher, control: ThemeControl) {
+  init(state: State, dispatcher: IPCDispatcher, control: ThemeControl, ns: Namespace) {
+    self.ns = ns
     self.state = state
     self.dispatcher = dispatcher
     self.control = control
-    names = control.names
+    names = Locked(control.names)
     tree = NodeTree(dispatcher: dispatcher)
     readOnly = NodeTree(dispatcher: dispatcher)
+    faces = ThemeFaces(trees: [tree, readOnly])
     events = fill(tree)
     readOnlyEvents = fill(readOnly)
     tree.text("ctl", read: { self.lock.withLock { self.control.refusal.map { $0 + "\n" } ?? "" } },
               write: { (text: String) throws(NodeError) in try self.command(text) })
+    showInstalled()
     publish()
+  }
+
+  /// `themes/` as installed now.
+  func showInstalled() {
+    let now = lock.withLock { control.installed }
+    for (t, n) in files { t.remove(n) }
+    files = []
+    for t in now {
+      files.append((tree, tree.file("themes/" + t.name, t.text)))
+      files.append((readOnly, readOnly.file("themes/" + t.name, t.text)))
+    }
+    let known = ["base"] + now.map { $0.name }
+    names.withLock { $0 = known }
+  }
+
+  /// The themes in `/lib/theme` and on the volume read again: listed, and
+  /// the one in force drawn anew if it changed. Off the state's lock.
+  func reread() {
+    readLock.lock()
+    defer { readLock.unlock() }
+    let now = installedThemes(ns)
+    let (listed, changed, refusal) = lock.withLock { () -> (Bool, Bool, String?) in
+      let before = control.installed
+      let changed = control.install(now)
+      let listed = before.count != now.count || !zip(before, now).allSatisfy { same($0.name, $1.name) && $0.text == $1.text }
+      return (listed, changed, listed ? control.refusal : nil)
+    }
+    if listed { showInstalled() }
+    if let refusal { print("radharc: theme: \(refusal)") }
+    if changed {
+      publish()
+    } else if refreshFaces() {
+      // The same theme, in other faces.
+      lock.withLock { control.renew() }
+      publish()
+    }
+  }
+
+  /// The faces of the theme in force looked for again; whether they are
+  /// others now.
+  func refreshFaces() -> Bool {
+    publishLock.lock()
+    defer { publishLock.unlock() }
+    return lookForFaces()
+  }
+
+  /// The same, under `publishLock`.
+  func lookForFaces() -> Bool {
+    let (theme, chain, contrast) = lock.withLock { (control.theme, control.chain, control.highContrast) }
+    return faces.refresh(theme, chain: chain, highContrast: contrast, ns)
   }
 
   /// A tree's nodes but `ctl`; its `events` node.
   func fill(_ tree: NodeTree) -> TreeNode? {
-    for t in control.installed { tree.file("themes/" + t.name, t.text) }
     tree.text("active", read: { self.lock.withLock { self.control.active } })
     return tree.stream("events", NodeStream(perChannel: {
       let reader = ThemeReader()
@@ -2565,22 +2697,32 @@ final class ThemeReader: @unchecked Sendable {
   /// A ctl write: the theme changes, or the write fails and its readers
   /// hear why.
   /// Whether `name` is a theme it can load (any thread, any lock).
-  func installed(_ name: String) -> Bool { names.contains { same($0, name) } }
+  func installed(_ name: String) -> Bool { names.withLock { $0.contains { same($0, name) } } }
 
-  /// The theme Settings hold (D119): in force if it changed.
-  func settle(theme: String, highContrast: Bool, knobs: [(name: String, value: String)]) {
+  /// The theme Settings held at `readAt` (D119): in force if it changed.
+  /// A `ctl` write since then is newer, and stays: `command` changes the
+  /// theme and asks for its write under the same lock.
+  func settle(readAt: Int, theme: String, highContrast: Bool, knobs: [(name: String, value: String)]) {
     let changed = lock.withLock { () -> Bool in
+      let writes = state.lock.withLock { state.desk.writes }
       do throws(ThemeCommandError) {
-        return try control.settle(theme: theme, highContrast: highContrast, knobs: knobs)
+        if let changed = try control.settle(readAt: readAt, writes: writes, theme: theme, highContrast: highContrast, knobs: knobs) {
+          return changed
+        }
       } catch {
         print("radharc: theme: \(error.reason)")
         return false
       }
+      // Too old to apply. A write still pending has an event of its own to come; one that has finished may not.
+      if !writes.holds(ThemeControl.areas) { state.lock.withLock { state.desk.ask(.theme) } }
+      return false
     }
     if changed { publish() }
   }
 
   func command(_ text: String) throws(NodeError) {
+    // A theme copied in a moment ago can be loaded.
+    if text.utf8.starts(with: "load ".utf8) { reread() }
     let refused = lock.withLock { () -> String? in
       do throws(ThemeCommandError) {
         _ = try control.command(text)
@@ -2624,10 +2766,11 @@ final class ThemeReader: @unchecked Sendable {
     // their own, and the older theme must not be the last written. (Outermost: nothing else takes it.)
     publishLock.lock()
     defer { publishLock.unlock() }
+    // Its faces first: a program that hears of the theme looks for them.
+    _ = lookForFaces()
     let (theme, wire, line) = lock.withLock { () -> (Theme, [UInt8]?, String) in
       let c = control
       let line = "theme \(c.name) variant \(c.variant ?? "none") generation \(c.generation)"
-      tell(line + "\n")
       return (c.theme, RadharcIPC.ResolvedTheme(c.theme, generation: c.generation).encoded(), line)
     }
     if let wire {
@@ -2649,8 +2792,13 @@ final class ThemeReader: @unchecked Sendable {
     } else {
       print("radharc: theme: the resolved theme is larger than a message")
     }
-    let generation = lock.withLock { control.generation }
-    state.lock.withLock { state.setTheme(theme, generation: generation) }
+    // Told only now: whoever hears of it maps `resolved` at once.
+    let generation = lock.withLock { () -> UInt64 in
+      tell(line + "\n")
+      return control.generation
+    }
+    let own = faces.fonts
+    state.lock.withLock { state.setTheme(theme, generation: generation, own: own) }
     state.wake()
     print("radharc: \(line)")
   }
@@ -2668,8 +2816,7 @@ final class FrameDrawer: @unchecked Sendable {
   }
   let lock = Lock()
   var painter: Painter?
-  var generation = 0
-  var jobs: [Job] = []
+  var jobs = DrawJobs<Job>()
   let bell: Counter
   var rung: Int64 = 0
 
@@ -2680,8 +2827,8 @@ final class FrameDrawer: @unchecked Sendable {
       var seen: Int64 = 0
       while true {
         let next = lock.withLock { () -> (Int, Job, Painter)? in
-          guard !jobs.isEmpty, let p = painter else { return nil }
-          return (generation, jobs.removeFirst(), p)
+          guard let p = painter, let (g, job) = jobs.next() else { return nil }
+          return (g, job, p)
         }
         guard let (g, job, p) = next else {
           _ = try? bell.wait(until: seen + 1)
@@ -2692,42 +2839,43 @@ final class FrameDrawer: @unchecked Sendable {
         switch job {
         case .frame(let window, let title, let focused, let zoomable, let scale):
           let t = FrameTemplate(&painter, title: title, focused: focused, zoomable: zoomable, scale: scale)
-          if keep(g, painter) { state.lock.withLock { state.drawn(t, window: window) } }
+          keep(g, painter)
+          // A theme is put in force under the state's lock (`setTheme`), so none is between the question and the answer.
+          state.lock.withLock { if wants(g) { state.drawn(t, window: window) } }
         case .clock(let window, let text, let width, let height, let scale):
           let f = ClockFace(&painter, text: text, width: width, height: height, scale: scale)
-          if keep(g, painter) { state.lock.withLock { state.drawn(f, window: window) } }
+          keep(g, painter)
+          state.lock.withLock { if wants(g) { state.drawn(f, window: window) } }
         }
       }
     }.release()
   }
 
-  /// Its glyphs kept for the next, unless the theme changed meanwhile:
-  /// whether what was drawn is still wanted.
-  func keep(_ g: Int, _ p: Painter) -> Bool {
-    lock.withLock { () -> Bool in
-      guard g == generation else { return false }
-      painter = p
-      return true
-    }
+  /// Its glyphs kept for the next, unless the theme changed meanwhile.
+  func keep(_ g: Int, _ p: Painter) {
+    lock.withLock { if jobs.wants(g) { painter = p } }
   }
+
+  /// Whether what was drawn for `g` is in the theme in force (under the
+  /// state's lock).
+  func wants(_ g: Int) -> Bool { lock.withLock { jobs.wants(g) } }
 
   /// The theme's painter from now on; what was asked before is dropped.
   func use(_ p: Painter) {
     lock.withLock {
       painter = p
-      generation += 1
-      jobs = []
+      jobs.themeChanged()
     }
     ring()
   }
 
   func ask(window: UInt32, title: String, focused: Bool, zoomable: Bool, scale: Int) {
-    lock.withLock { jobs.append(.frame(window: window, title: title, focused: focused, zoomable: zoomable, scale: scale)) }
+    lock.withLock { jobs.ask(.frame(window: window, title: title, focused: focused, zoomable: zoomable, scale: scale)) }
     ring()
   }
 
   func ask(clock window: UInt32, text: String, width: Int, height: Int, scale: Int) {
-    lock.withLock { jobs.append(.clock(window: window, text: text, width: width, height: height, scale: scale)) }
+    lock.withLock { jobs.ask(.clock(window: window, text: text, width: width, height: height, scale: scale)) }
     ring()
   }
 
@@ -2736,17 +2884,15 @@ final class FrameDrawer: @unchecked Sendable {
   }
 }
 
-/// The faces in /lib/fonts (a directory a family, a file a face).
+/// The faces in /lib/fonts (a directory a family, a file a face), mapped.
 func faces(_ ns: Namespace) -> [OpenType.Font] {
   guard let families = try? ns.list("/lib/fonts") else { return [] }
   var out: [OpenType.Font] = []
   for family in families {
     let dir = "/lib/fonts/" + family.name
     // (Bytes compared: tier 0 has no Unicode tables.)
-    for face in (try? ns.list(dir)) ?? []
-    where face.name.utf8.reversed().starts(with: ".ttf".utf8.reversed())
-      || face.name.utf8.reversed().starts(with: ".otf".utf8.reversed()) {
-      if var f = try? ns.open(dir + "/" + face.name), let bytes = try? f.readAll(), let font = try? OpenType.Font(bytes) {
+    for face in (try? ns.list(dir)) ?? [] where isFaceName(face.name) {
+      if let m = try? ns.memory(dir + "/" + face.name, executable: false), let font = mappedFace(m.vmo, size: Int(m.size)) {
         out.append(font)
       }
     }
@@ -2950,16 +3096,18 @@ final class ConsoleHandover: @unchecked Sendable {
     state.kit = kit
     let keyboard = kit.decoder
     let haveKeys = reading(ns, "/dev/kbd", state) { bytes in
-      // A key at a time, so that what Control-Alt-Delete empties is what was typed before it, and not after.
+      // A key at a time, so that what Control-Alt-Delete empties is what was typed before it, and not after; and so that what
+      // was typed before the prompt had the keys isn't for it, nor is Super-Space's space.
       for press in KeyboardDecoder.presses(bytes) {
-        let events = keyboard.withLock { $0.decode(press, time: Clock.monotonic()) }
+        let (events, held) = keyboard.withLock { ($0.decode(press, time: Clock.monotonic()), $0.held) }
+        let had = state.scene.prompts.active
         for e in events {
           // The window that gets the key: none while a prompt or the lock has the keys.
-          let target = state.scene.prompts.showing == nil && !state.scene.locked ? state.scene.focused : 0
+          let target = !state.scene.prompts.active && !state.scene.locked ? state.scene.focused : 0
           route(e, state)
           kit.noted(e, window: target)
         }
-        for rune in KeyboardDecoder.typed(press) where state.scene.prompts.showing != nil {
+        for rune in KeyboardDecoder.typed(press) where had && !(rune == 0x20 && held.contains(KeyRune.mod4)) {
           state.prompted(state.scene.promptTyped(rune, now: Clock.monotonic()))
           state.wake()
         }
@@ -2980,21 +3128,15 @@ final class ConsoleHandover: @unchecked Sendable {
       try state.volumeOpened.wait(until: 1)
     } catch { Process.fail("can't watch the volume: \(error.rawValue)") }
 
-    // The themes installed (/lib/theme), Platinum Indigo in force.
-    var installed: [(name: String, text: [UInt8])] = []
-    if let entries = try? ns.list("/lib/theme") {
-      for e in entries where e.qid.kind != .directory {
-        if var f = try? ns.open("/lib/theme/" + e.name), let text = try? f.readAll() { installed.append((e.name, text)) }
-      }
-    }
-    let control = ThemeControl(preferred: "platinum-indigo", installed: installed)
+    // The themes installed, Platinum Indigo in force.
+    let control = ThemeControl(preferred: "platinum-indigo", installed: installedThemes(ns))
     if let why = control.refusal { print("radharc: theme: \(why)") }
     // Its own dispatcher and thread: each client's tree forwards to it as a
     // mount, waiting for its answer.
     let themes: ThemeTree
     do throws(Status) {
       let own = try IPCDispatcher()
-      themes = ThemeTree(state: state, dispatcher: own, control: control)
+      themes = ThemeTree(state: state, dispatcher: own, control: control, ns: ns)
       _ = try Thread.spawn {
         own.run()
         print("radharc: the theme tree stopped")
@@ -3012,6 +3154,7 @@ final class ConsoleHandover: @unchecked Sendable {
     }
     state.openVolume(Settings.read("Lock", ns))
     settleScale(state, ns)
+    noteTrials(state, ns)
     state.desk.themes = themes
     state.lock.withLock {
       state.desk.themedSpace = state.scene.current
@@ -3022,6 +3165,8 @@ final class ConsoleHandover: @unchecked Sendable {
     kit.apply(state, ns)
     _ = try? Thread.spawn { runRepeat(state, kit) }.release()
     _ = try? Thread.spawn { followGrants(state, ns, kit) }.release()
+    _ = try? Thread.spawn { if let w = Settings.watchThemes(ns) { followThemes(state, w) } }.release()
+    _ = try? Thread.spawn { if let w = Settings.watchFonts(ns) { followThemes(state, w) } }.release()
     // `prompt`, in the tree of a client granted it: each open asks one
     // question, which a read then waits to hear answered.
     func promptFile(_ tree: NodeTree, client: String, unlocks: Bool) {
@@ -3083,6 +3228,7 @@ final class ConsoleHandover: @unchecked Sendable {
           "screen \(state.scene.width)x\(state.scene.height)\ndisplay "
             + (state.framebuffer.display.map { "\(displayName) outputs \($0.summary), resizes \($0.resizes)" } ?? display)
             + "\n" + state.scaleStatus()
+            + trialStatus(state)
             + "input \(inputs)\n"
             + timing(state, admitted)
             + "windows \(state.windows.count)\n" + popupsText(state.scene)
@@ -3090,7 +3236,8 @@ final class ConsoleHandover: @unchecked Sendable {
             + "pointer \(state.scene.pointer.x) \(state.scene.pointer.y)\nkeys \(state.keys) pointer events \(state.pointer) buttons \(state.buttons)\n"
             + (state.kit?.summary ?? "")
             + state.inputLosses
-            + "prompts \(state.scene.prompts.queue.count) asked \(state.asked) ignored \(state.scene.prompts.ignored)\n"
+            + "prompts \(state.scene.prompts.queue.count) asked \(state.asked) ignored \(state.scene.prompts.ignored) "
+            + (state.scene.prompts.showing == nil ? "none\n" : state.scene.prompts.active ? "active\n" : "waiting\n")
             + "clip commits \(state.clip.commits) refused \(state.clipRefused) fed \(state.clipFeed.fed)\n"
             + "drags \(state.drags) drops \(state.drops)\n"
             + "clocks \(state.scene.windows.filter { $0.clock != nil }.count) frames \(state.clockFrames)\n"

@@ -65,6 +65,7 @@ The clipboard is Radharc's (radharc(4)), its text `snarf`.
 Each window's `rc` runs in a namespace of its own: `terminal`'s, which has the processes at `/proc` (proc(4)), the network at `/net` and, where the image has it, factotum(4) at `/svc/factotum`, for the node's handshake alone, with the window's files before `/dev` (terminal(4)), so `/dev/cons` is the window's, and an environment group of its own; it starts in the window's directory.
 When `rc` ends, the window closes, and the programs it left running end with it.
 Closing the window ends `rc` and its programs at once.
+While a command runs in it, in the background too, or the window was opened to run one, its close box asks first: End it closes the window, and Cancel leaves both. With `rc` alone it closes at once, and wctl's `delete` never asks.
 
 The text is in the theme's `terminal` part, in its mono face, as theme(6) describes; it follows the theme in force.
 A window keeps 10000 lines; past that the oldest are dropped.

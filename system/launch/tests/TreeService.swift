@@ -76,6 +76,7 @@ func treeService(_ start: Startup) -> Never {
     // Its environment (D81): `env` reads $GREETING from its /env, `newenv`
     // a variable written into a group /svc/env's `new` makes.
     tree.text("env", read: { (ns.getenv("GREETING") ?? "none") + "\n" })
+    tree.text("boot", read: { (ns.getenv("BOOT") ?? "none") + "\n" })
     tree.text("newenv", read: {
       guard var group = try? ns.open("/svc/env/new"), var x = try? group.create("x", kind: .file, in: "") else {
         return "no /svc/env\n"

@@ -44,10 +44,21 @@ func archivoFonts() throws -> Fonts {
 let kitScales: [Float] = [1, 1.5, 2, 3]
 
 func kitThemes() throws -> [(name: String, theme: Theme, fonts: Fonts)] {
-  [("platinum-indigo", .platinumIndigo, try archivoFonts()), ("neon-tab", .neonTab, try storyboardFonts()),
-   // Each one's high contrast, beside it (D119).
-   ("platinum-indigo-high-contrast", Theme.tree("platinum-indigo", variant: "high-contrast"), try archivoFonts()),
-   ("neon-tab-high-contrast", Theme.tree("neon-tab", variant: "high-contrast"), try storyboardFonts())]
+  var out: [(name: String, theme: Theme, fonts: Fonts)] = [
+    ("platinum-indigo", .platinumIndigo, try archivoFonts()), ("neon-tab", .neonTab, try storyboardFonts()),
+    // Each one's high contrast, beside it (D119).
+    ("platinum-indigo-high-contrast", Theme.tree("platinum-indigo", variant: "high-contrast"), try archivoFonts()),
+    ("neon-tab-high-contrast", Theme.tree("neon-tab", variant: "high-contrast"), try storyboardFonts()),
+  ]
+  // The rest in the faces they name, from every face there is.
+  let faces = try allFonts()
+  for name in ["graphite", "nocturne", "workstation", "cassette"] {
+    for variant in [nil, "high-contrast"] as [String?] {
+      let t = Theme.tree(name, variant: variant)
+      out.append((variant == nil ? name : name + "-high-contrast", t, Fonts(theme: t, from: faces)))
+    }
+  }
+  return out
 }
 
 func kitFrame(_ theme: Theme, _ fonts: Fonts, scale: Float) -> Canvas {
@@ -91,21 +102,29 @@ func digest(_ c: Canvas) -> String {
       // outline, then the raised bevel's light, if the theme has one.
       let button = theme.style("button")
       let bevelled = { (s: Style) -> BevelKind? in
-        for case .bevel(let k, _) in s.materials { return k }
+        for case .bevel(let k, _, _, _) in s.materials { return k }
         return nil
       }
+      /// A part's bevel: its light and dark (its own, or the theme's), and
+      /// how wide.
+      func bevel(_ s: Style) -> (light: UInt32, dark: UInt32, width: Float) {
+        for case .bevel(_, let l, let d, let w) in s.materials {
+          return (l != 0 ? l & 0xFF_FFFF : light, d != 0 ? d & 0xFF_FFFF : dark, w)
+        }
+        return (light, dark, 0)
+      }
       var bands: [(UInt32, Float)] = [(button.stroke & 0xFF_FFFF, button.border)]
-      if bevelled(button) == .raised { bands.append((light, 1)) }
-      expect("the button's edge", inward(30, 102, down: true, 4 * Int(scale)), bands)
+      if bevelled(button) == .raised { bands.append((bevel(button).light, bevel(button).width)) }
+      expect("the button's edge", inward(30, 102, down: true, Int(6 * scale)), bands)
       // The field's top edge (146, 174): its edge, then inset's dark.
       let field = theme.style("field")
       bands = [(field.stroke & 0xFF_FFFF, field.border)]
-      if bevelled(field) == .inset { bands.append((dark, 1)) }
-      expect("the field's edge", inward(200, 174, down: true, 4 * Int(scale)), bands)
+      if bevelled(field) == .inset { bands.append((bevel(field).dark, bevel(field).width)) }
+      expect("the field's edge", inward(200, 174, down: true, Int(6 * scale)), bands)
       // The group's left edge (16, 286 + 7): a groove is dark then light.
       let group = theme.style("group")
       if bevelled(group) == .groove && group.border == 0 {
-        expect("the group's groove", inward(16, 330, down: false, 4 * Int(scale)), [(dark, 1), (light, 1)])
+        expect("the group's groove", inward(16, 330, down: false, Int(6 * scale)), [(bevel(group).dark, bevel(group).width), (bevel(group).light, bevel(group).width)])
       }
       // The scrollbar track's left edge, between its arrows.
       let track = theme.style("scrollbar")
@@ -147,6 +166,25 @@ func allFonts() throws -> [Font] {
     for role in [FontRole.display, .body, .mono, .ui] { #expect(chosen.has(role), "\(name): \(role)") }
     #expect(digest(kitFrame(theme, chosen, scale: 1)) == digest(kitFrame(theme, fonts, scale: 1)), "\(name)")
   }
+}
+
+/// D223: a family that came with the theme is the theme's own, whatever the
+/// system has by that name; one nobody has is the base theme's, so there is
+/// always a face.
+@Test func aThemesOwnFacesComeFirst() throws {
+  let all = try allFonts()
+  func file(_ name: String) throws -> Theme {
+    try Theme.resolve(ThemeStack(theme: "mine"), installed: { n in
+      Array(n.utf8) == Array("mine".utf8) ? Array("theme=mine version=2\ntypeface=ui family=\"\(name)\" weight=700\n".utf8) : nil })
+  }
+  let chakra = try file("Chakra Petch")
+  let bold = try #require(all.first { $0.familyName == "Chakra Petch" && $0.metrics.weight == 700 })
+  // The system has a Medium too; with the theme's one face, that is all there is.
+  #expect(Fonts(theme: chakra, from: all).face(.ui, 500)?.weight == 500)
+  #expect(Fonts(theme: chakra, own: [bold], from: all).face(.ui, 500)?.weight == 700)
+  #expect(chakra.names(family: "Chakra Petch") && !chakra.names(family: "Noto Sans"))
+  let nobodys = Fonts(theme: try file("Nowhere"), from: all)
+  #expect(nobodys.has(.ui) && nobodys.face(.ui, 500)?.font.familyName == Theme.base.typeface(.ui).family)
 }
 
 @Test func theKitFrameIsDrawnAsRecorded() throws {
