@@ -52,6 +52,26 @@ extension Core {
             Crucible.clock += 1_000
             return World(dom: d, f: f, server: server, client: client, busy: busy, base: va, badge: badge, end: end)
         }
+        /// The count that a wake reads is the cores' own marks added up, as they go idle and find work.
+        @Test func theIdleCoresAreCounted() throws {
+            func marked() -> UInt64 { (0..<Scheduler.coreCount).reduce(0) { $0 + (Scheduler.isIdle($1) ? 1 : 0) } }
+            FrameTableTests.handoff(FrameTableTests.machine(freeMiB: 16)); _ = FrameTable.boot()
+            Crucible.slowCores = []; Crucible.hostCore = 0; Crucible.clock = 1_000
+            #expect(Scheduler.boot(cores: 3)); #expect(Kernel.boot())
+            #expect(Scheduler.idleCores == 3 && marked() == 3)
+            let d = Domain.create()!, f = FrameTable.alloc()!
+            _ = Self.thread(d, 1); _ = Self.thread(d, 2)
+            #expect(Kernel.begin(core: 0, frame: f) == .resume && Scheduler.idleCores == 2 && marked() == 2)
+            Crucible.hostCore = 1
+            #expect(Scheduler.pickNext(1) != nil && Scheduler.idleCores == 1 && marked() == 1)            // it stole the second
+            Crucible.hostCore = 2
+            for _ in 0..<3 { #expect(Scheduler.pickNext(2) == nil && Scheduler.idleCores == 1) }          // nothing to run: counted once however often it looks
+            Crucible.hostCore = 1
+            Scheduler.leave(1, requeue: false, ticks: 0)
+            #expect(Scheduler.pickNext(1) == nil && Scheduler.idleCores == 2 && marked() == 2)
+            Crucible.hostCore = 0
+        }
+
         static func ask(_ w: World) -> Resume { call(w, .ipcCall, w.badge, w.base, 1, 7, 4) }
 
         @Test(arguments: [false, true]) func theServerRunsNextInTheCallersSlice(inSet: Bool) throws {

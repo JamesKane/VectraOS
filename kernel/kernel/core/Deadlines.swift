@@ -155,6 +155,7 @@ extension Deadlines {
     /// The first count of a counter of `hz` ticks a second, 0 at time 0, that is at or past `at`: rounded up, so a timer set for it is never early,
     /// and the last count there is if `at` lies past them all. In two parts, as the product does not fit 64 bits; the second fits below 18 GHz.
     static func count(atNanoseconds at: UInt64, hz: UInt64) -> UInt64 {
+        if hz == 1_000_000_000 { return at }
         let (seconds, over) = (at / 1_000_000_000).multipliedReportingOverflow(by: hz)
         let (count, past) = seconds.addingReportingOverflow((at % 1_000_000_000 * hz + 999_999_999) / 1_000_000_000)
         return over || past ? .max : count
