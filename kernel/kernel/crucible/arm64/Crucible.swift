@@ -184,6 +184,7 @@ extension Crucible {
     // Time: the virtual counter, in nanoseconds (the product is done in two parts: a counter times 10^9 does not fit 64, and the kernel has no 128-bit divide).
     private static func nanoseconds(ofTicks t: UInt64) -> UInt64 {
         let f = arch_cntfrq()                                           // whole seconds first: the remainder times 10^9 fits 64 bits for any real frequency
+        if f == 1_000_000_000 { return t }                              // Armv8.6 and later: the count is nanoseconds, and nothing is divided
         return t / f * 1_000_000_000 + t % f * 1_000_000_000 / f
     }
     static func nanoseconds() -> UInt64 { nanoseconds(ofTicks: arch_cntvct()) }

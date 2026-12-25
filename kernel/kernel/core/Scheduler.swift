@@ -12,6 +12,8 @@
 // 15 ticks run, 16 switches, 17 threads stolen from it, 18 whether it is a slow core, 19 the level it runs, plus one (0: nothing), 20 the thread handed the rest of the slice (0: none; bit 0: by a notice),
 // 21 whether the running thread goes on with the slice before it, 22 threads handed one; 64..319 each level's first thread (circular lists through the threads' next and prev).
 
+import Synchronization
+
 /// Whether a wake hands the core over (`Scheduler.wake`).
 enum Hands { case no, notice, turn }
 
@@ -22,10 +24,26 @@ enum Scheduler {
     nonisolated(unsafe) fileprivate static var cores: UInt64 = 0           // the frame of core records' addresses
     nonisolated(unsafe) private static var count = 0
     nonisolated(unsafe) private static var spread: UInt64 = 0
+    /// How many cores are marked idle, in the last line of the frame of records' addresses: what a wake reads before it looks at each core's record.
+    /// It is written only as a core goes idle and as it finds work. A core marks itself and counts itself in BEFORE it looks for work elsewhere, and who
+    /// queues a thread reads this AFTER it is linked, each past a full barrier: so a 0 says that every core still looks at the queues after this.
+    static var idleCores: UInt64 { unsafe NativeWorld.load(Crucible.pointer(idleCount), .seqCst) }
+    private static var idleCount: UInt64 { unsafe cores + 504 * 8 }
+    /// Only the core itself writes its mark, so nobody can come between the look and the store. The mark is stored before the count goes up: who reads
+    /// a count with this core in it finds the mark.
+    private static func markIdle(_ r: UInt64) {
+        if Crucible.readWord(r + wIdle * 8) != 0 { return }                               // marked before: who queues a thread kicks it
+        Crucible.writeWord(r + wIdle * 8, 1)
+        _ = unsafe NativeWorld.fetchAdd(Crucible.pointer(idleCount), 1, .seqCst)
+        atomicMemoryFence(ordering: .sequentiallyConsistent)                              // it looks at the queues after this, with plain loads
+    }
+    private static func markBusy(_ r: UInt64) {
+        if Crucible.readWord(r + wIdle * 8) != 0 { Crucible.writeWord(r + wIdle * 8, 0); _ = unsafe NativeWorld.fetchAdd(Crucible.pointer(idleCount), ~0, .seqCst) }
+    }
 
     /// One record per core. `false` if a frame is missing.
     static func boot(cores n: Int) -> Bool {
-        guard n > 0, n <= 512, let table = FrameTable.alloc() else { return false }
+        guard n > 0, n <= 504, let table = FrameTable.alloc() else { return false }
         var i = 0
         while i < n {
             guard let rec = FrameTable.alloc() else { return false }
@@ -34,6 +52,7 @@ enum Scheduler {
             i += 1
         }
         unsafe cores = table; unsafe count = n; unsafe spread = 0
+        Crucible.writeWord(idleCount, UInt64(n))
         return true
     }
     static var coreCount: Int { unsafe count }
@@ -153,14 +172,16 @@ enum Scheduler {
 
     /// `t` waits behind a running thread: an idle core, if there is one, is kicked to steal it. An idle core arms no timer, so without the
     /// kick it would stay idle while work queues elsewhere (the steal it made on going idle can miss this thread: it marks itself idle
-    /// FIRST, then looks, and this side links first, then reads the marks; each step a full barrier, so one of the two sees the other).
+    /// FIRST, then looks, and this side links first, then reads the marks; a full barrier between each side's two steps, so one of the two sees the other).
     /// A fast core first; for a real-time thread no slow one, which would not take it.
     private static func kickAnIdleCore(but busy: Int, for t: UInt64) {
         guard coreCount > 1 else { return }
+        atomicMemoryFence(ordering: .sequentiallyConsistent)                              // the thread is linked before this is read
+        if idleCores == 0 { return }
         let me = Crucible.currentCore, realTime = isRealTime(t)
         var c = 0, slow = -1
         while c < coreCount {
-            if c != busy, c != me, unsafe NativeWorld.fetchAdd(Crucible.pointer(rec(c) + wIdle * 8), 0, .seqCst) != 0 {
+            if c != busy, c != me, isIdle(c) {
                 if !isSlow(c) { Crucible.kick(c); return }
                 if slow < 0, !realTime { slow = c }
             }
@@ -188,7 +209,7 @@ enum Scheduler {
             guard let l = highest(r) else {
                 if stole || coreCount == 1 { break }
                 stole = true
-                _ = unsafe NativeWorld.exchange(Crucible.pointer(r + wIdle * 8), 1, .seqCst)    // idle before it looks: a thread queued elsewhere after the look kicks it
+                markIdle(r)    // idle before it looks: a thread queued elsewhere after the look kicks it
                 unlock(r)                                                                 // never two cores' locks at once
                 let t = steal(into: core)
                 lock(r)
@@ -221,13 +242,13 @@ enum Scheduler {
                 continue
             }
             Thread.setSlice(t, slice); Thread.setSliceSched(t, s); SchedContext.retain(s)     // given back in `leave`
-            Crucible.writeWord(r + wCurrent * 8, t); Crucible.writeWord(r + wIdle * 8, 0); Crucible.writeWord(r + wRuns * 8, l + 1)
+            Crucible.writeWord(r + wCurrent * 8, t); markBusy(r); Crucible.writeWord(r + wRuns * 8, l + 1)
             Crucible.writeWord(r + wSwitches * 8, Crucible.readWord(r + wSwitches * 8) + 1)
             Crucible.writeWord(r + wCarries * 8, handed ? 1 : 0)
             unlock(r)
             return t
         }
-        Crucible.writeWord(r + wCurrent * 8, 0); Crucible.writeWord(r + wIdle * 8, 1); Crucible.writeWord(r + wRuns * 8, 0)
+        Crucible.writeWord(r + wCurrent * 8, 0); markIdle(r); Crucible.writeWord(r + wRuns * 8, 0)
         unlock(r)
         return nil
     }
@@ -326,6 +347,10 @@ enum Scheduler {
         guard Thread.state(t) == .blocked, Thread.claim(t) else { return false }
         Deadlines.remove(t)
         Thread.setBlockedOn(t, 0)
+        if hands != .no {                                                                   // no core has room: not one is looked at
+            let last = Thread.lastCore(t)                                                   // looked at first: the count is in a line that idle cores write
+            if last < coreCount, !isIdle(last), idleCores == 0, handOver(t, as: hands) { return true }
+        }
         let to = place(t)
         if hands != .no, !hasRoom(to), handOver(t, as: hands) { return true }               // a core with room: nothing to hand over
         enqueue(t, on: to)
