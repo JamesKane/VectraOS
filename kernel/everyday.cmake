@@ -38,6 +38,16 @@ set(ATHANOR_EVERYDAY_CMDLINE ${_e}/cmdline)
 athanor_variant(everyday ${ATHANOR_KERNEL_IMAGE}
                 "${_everyday};${_memory};lib/cpu/terminal=${_e}/keys/terminal;lib/factotum/keys=${_e}/keys/node.keys"
                 ${_everyday_files} ${_memory_files} ${_e}/keys/terminal ${_e}/keys/node.keys)
+# The same for a run that nobody attends: the idle desktop's memory is read once, and the machine reboots (desktop-memory(8)).
+croi_user_program(${_programs}/desktop-memory PIE SYS IPC SWIFT ${_repo}/user/test/swift/DesktopMemory.swift ${_repo}/user/test/swift/BoardGPU.swift
+  ${_repo}/drivers/gpu/mali/lib/Farewell.swift)
+set(_desktopmemory bin/desktop-memory=${_programs}/desktop-memory
+    etc/manifests/desktop-memory.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests-test/desktop-memory)
+set(ATHANOR_DESKTOPMEMORY_CMDLINE ${_e}/cmdline)
+athanor_variant(desktopmemory ${ATHANOR_KERNEL_IMAGE}
+                "${_everyday};${_memory};${_desktopmemory};lib/cpu/terminal=${_e}/keys/terminal;lib/factotum/keys=${_e}/keys/node.keys"
+                ${_everyday_files} ${_memory_files} ${_programs}/desktop-memory ${CMAKE_CURRENT_LIST_DIR}/manifests-test/desktop-memory
+                ${_e}/keys/terminal ${_e}/keys/node.keys)
 if(NOT _blob)
   add_custom_command(TARGET athanor-everyday-esp POST_BUILD COMMAND ${CMAKE_COMMAND} -E echo "** everyday: ${ATHANOR_NO_FIRMWARE}" VERBATIM)
 endif()
@@ -69,4 +79,10 @@ if(CROI_DEBUG AND ATHANOR_QEMU)
   add_test(NAME athanor-uefi-boot-everyday
            COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-everyday.sh ${ATHANOR_EVERYDAYTEST_ESP} ${CROI_EDK2_DIR} 4 ${VX})
   set_tests_properties(athanor-uefi-boot-everyday PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=240;ATHANOR_GPU=2d;ATHANOR_SOUND=hda;ATHANOR_EVERYDAY_APPS=${_everyday_apps}")
+  # The board's image as it is: QEMU has no Mali, so its figure is the desktop's composed on the CPU.
+  add_test(NAME athanor-uefi-boot-desktopmemory
+           COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_DESKTOPMEMORY_ESP} ${CROI_EDK2_DIR} 4
+                   "^desktop-memory: a reading takes " "^budget name=desktop.rss value=[1-9][0-9]* unit=bytes limit=268435456$" "^desktop-memory: passed$"
+                   "^athanor: launcher: rebooting$")
+  set_tests_properties(athanor-uefi-boot-desktopmemory PROPERTIES ENVIRONMENT "ATHANOR_ARCH=arm64;ATHANOR_BOOT_SECONDS=120;ATHANOR_GPU=2d;ATHANOR_EXPECT_EXIT=1")
 endif()

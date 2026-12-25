@@ -1,0 +1,8 @@
+# What the idle desktop holds, then a reboot (user/test/swift/DesktopMemory.swift).
+service desktop-memory
+program desktop-memory
+mount /devmgr devmgr
+mount /proc proc
+launcher
+machine
+until

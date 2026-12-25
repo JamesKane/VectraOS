@@ -89,8 +89,8 @@ from an image of its own (desktop-memory(8)).
 
 | Budget | How | Limit it held | On Athanor |
 |---|---|---|---|
-| `services.rss` | the launcher's `memory`: the private and scaled bytes of every service but the test, after its checks had used them | 33,554,432 bytes | launcher(4)'s `memory` says it again, as the sum of its `share`s, which hold the private bytes (D232); no boot judges it yet |
-| `desktop.rss` | the same, 45 s after the kernel's entry with nobody at the desk; the window server, Tracker and Deskbar must each hold some | 268,435,456 bytes | the same |
+| `services.rss` | the launcher's `memory`: the private and scaled bytes of every service but the test, after its checks had used them | 33,554,432 bytes | launcher(4)'s `memory` says it again, as the sum of its `share`s, which hold the private bytes (D232); no boot adds them up yet |
+| `desktop.rss` | the same, 45 s after the kernel's entry with nobody at the desk; the window server, Tracker and Deskbar must each hold some | 268,435,456 bytes | desktop-memory(8), in an image of its own for the Orange Pi 6 Plus, adds them up and prints the budget's line |
 | `node.file_copy` | 64 MiB between two files in memory of a tree of its own, through NodeFile at its preferred size, on rings, `finish` included | 256,000,000 ns, target 64,000,000 | nothing |
 | `crypto.aes_xts_4k` | the median of 1,000 blocks of 4 KiB, AES-256-XTS | 10,000 ns with the CPU's instructions, none without | nothing |
 | `fs.read_4k` | the median of 2,000 reads through FileCache of a file that is mapped and in memory | 5,000 ns | nothing |
