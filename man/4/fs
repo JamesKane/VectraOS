@@ -98,6 +98,7 @@ A reply that would not fit one message is refused: a stat or an attribute past 6
 It speaks the fs protocol too, which fdio's truncation, rename and sync use: typed attributes, listings with them, renames between directories, a file's resize, and sync.
 In it a directory also takes:
 
+- `move`: `rename`, but it replaces nothing: `exists` if anything has the name, even one that came to be there a moment before.
 - `query`: the files whose attributes match a query (query(6)), through a declared index (`needsIndex` without one, unless the call allows a scan), as their nodes and paths.
 - `live`: a channel on which a query's matches come now, then `current`, then each file as it starts or stops matching or changes; `reset` and the matches again if the volume's journal has moved past the query, or if more changes waited than the channel holds. At most 1024 changes wait unread; the rest follow as the reader says it has read (`heard`, every 256 changes is enough).
 - `declareIndex` and `indices`: an index on an attribute, filled from what is there before the call returns.

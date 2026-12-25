@@ -35,6 +35,7 @@ public final class QueryWindow: App {
   var began: Int64 = 0
   public private(set) var elapsed: Int64?
   public var message: String?
+  public var history = FileHistory.shared
   var reveal: Int?
   /// Matches still to type, by node.
   var untyped: [UInt64] = []
@@ -132,6 +133,8 @@ public final class QueryWindow: App {
       ActionHandler(Action("query.run", label: "Run query", key: .command("r"))) { [self] _ in run() },
       ActionHandler(Action("tracker.open", .open)) { [self] _ in openSelected() },
       ActionHandler(Action("tracker.trash", .delete, label: "Move to Trash")) { [self] _ in trashSelected() },
+      ActionHandler(Action("edit.undo", .undo)) { [self] _ in takeBack(again: false) },
+      ActionHandler(Action("edit.redo", .redo)) { [self] _ in takeBack(again: true) },
       ActionHandler(Action("tracker.selectAll", .selectAll)) { [self] _ in
         results.folder.selectAll()
       },
@@ -161,8 +164,17 @@ public final class QueryWindow: App {
   public func trashSelected() {
     let paths = results.folder.selected().compactMap { matchPath($0) }
     guard !paths.isEmpty else { return }
-    if (try? volume.trash(paths)) == nil { message = "Can't move to the Trash" }
+    let (done, failed) = volume.trash(paths)
+    history.record(done)
+    message = FolderWindow.untrashed(failed)
     // The live query says they're gone.
+  }
+
+  /// Undo, or with `again` Redo, when the query's text hasn't the focus:
+  /// Tracker's, as in a folder's window.
+  func takeBack(again: Bool) {
+    guard let out = history.step(again: again, volume) else { return }
+    message = out.message(undoing: !again, in: nil)
   }
 
   public func sort(by column: String) {
@@ -179,7 +191,8 @@ public final class QueryWindow: App {
       let none = results.folder.selection.isEmpty
       MenuBar([MenuSpec("File", entries: [MenuItem("tracker.open", dimmed: none), MenuItem("window.close", ruleBefore: true)]),
                MenuSpec.edit([MenuItem("tracker.selectAll", label: "Select all matches", dimmed: results.folder.entries.isEmpty),
-                              MenuItem("tracker.trash", dimmed: none, ruleBefore: true)]),
+                              MenuItem("tracker.trash", dimmed: none, ruleBefore: true)],
+                             undo: history.undoLabel, redo: history.redoLabel),
                MenuSpec("Query", ["query.run"])])
       HStack(class: "query", width: .percent(1)) {
         Text("Query", class: "query.label")

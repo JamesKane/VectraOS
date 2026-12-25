@@ -206,14 +206,86 @@ final class Rig: @unchecked Sendable {
   #expect(throws: TrackerError.badName) { try v.rename("home/other.md", to: "a/b") }
   // To the Trash and back; a name taken there or back home gets " 2".
   try rig.file(v, "render-notes.md")
-  let trashed = try v.trash(["home/render-notes.md", "render-notes.md"])
-  #expect(trashed == ["Trash/render-notes.md", "Trash/render-notes 2.md"])
+  let (trashed, failed) = v.trash(["home/render-notes.md", "gone.md", "render-notes.md"])
+  #expect(failed == 1 && trashed.steps.map(\.done) == ["Trash/render-notes.md", "Trash/render-notes 2.md"])
   #expect(try v.attribute("Trash/render-notes.md", Tracker.Volume.originAttribute) == .string("home/render-notes.md"))
   #expect(try v.entries("home").map(\.name).sorted() == ["New folder", "New folder 2", "other.md"])
   try rig.file(v, "home/render-notes.md")
-  #expect(try v.restore("Trash/render-notes.md") == "home/render-notes 2.md")
+  #expect(try v.restore("Trash/render-notes.md").done == "home/render-notes 2.md")
   #expect(try v.attribute("home/render-notes 2.md", Tracker.Volume.originAttribute) == nil)
   #expect(throws: TrackerError.notFound) { try v.restore("home/other.md") }
+}
+
+/// Undo by node and path: nothing another program put there since is replaced, moved or deleted.
+@Test func whatWasDoneToFilesIsTakenBackAndDoneAgain() throws {
+  let rig = try Rig()
+  defer { rig.stop() }
+  let v = try rig.volume()
+  for f in ["a", "b"] { _ = try v.makeFolder(in: "", named: f) }
+  for f in ["a/one", "a/two", "a/three"] { try rig.file(v, f, Array(f.utf8)) }
+  func names(_ folder: String) throws -> [String] { try v.entries(folder).map(\.name).sorted() }
+  let origin = Tracker.Volume.originAttribute
+
+  // The Trash, and back; then again.
+  let (trashed, _) = v.trash(["a/one", "a/two"])
+  #expect(trashed.label == "move to Trash (2 items)")
+  var out = v.undo(trashed)
+  #expect(out.failed == 0 && out.operation.steps == trashed.steps)
+  #expect(try names("a") == ["one", "three", "two"] && v.attribute("a/one", origin) == nil)
+  out = v.redo(out.operation)
+  #expect(try names("a") == ["three"] && names("Trash") == ["one", "two"])
+  #expect(try v.attribute("Trash/one", origin) == .string("a/one"))
+  // Its old name taken since: the next free one, and the taker stays.
+  try rig.file(v, "a/one", Array("new".utf8))
+  out = v.undo(out.operation)
+  #expect(out.failed == 0 && out.renamed?.from == "one" && out.renamed?.to == "one 2")
+  #expect(try names("a") == ["one", "one 2", "three", "two"] && v.stat("a/one").size == 3)
+
+  // A rename goes to its name or stays.
+  let node = try v.stat("a/three").node
+  try v.rename("a/three", to: "drei")
+  let renamed = FileOperation(.rename, [FileStep(node: node, undone: "a/three", done: "a/drei")])
+  try rig.file(v, "a/three")
+  out = v.undo(renamed)
+  #expect(out.operation.isEmpty && out.taken == "three" && out.failed == 1)
+  #expect(try names("a").contains("drei"))
+
+  // Another file at the path isn't the one that moved; its folder gone, one stays where it is.
+  let two = try #require(v.step("a/two", into: "b"))
+  try v.move("b/two", to: "b/moved")
+  try rig.file(v, "b/two")
+  out = v.undo(FileOperation(.move, [two]))
+  #expect(out.operation.isEmpty && out.failed == 1)
+  #expect(try names("b") == ["moved", "two"])
+  _ = try v.makeFolder(in: "", named: "c")
+  try rig.file(v, "c/x")
+  let x = v.trash(["c/x"]).operation
+  try v.move("c", to: "d")
+  #expect(v.undo(x).failed == 1)
+  #expect(try v.stat("Trash/x").node == x.steps[0].node && v.attribute("Trash/x", origin) == .string("c/x"))
+
+  // What was made goes to the Trash with what is in it, and comes back the same.
+  let made = try v.makeFolder(in: "a")
+  let folder = FileOperation(.newFolder, [FileStep(node: try v.stat("a/" + made).node, undone: nil, done: "a/" + made)])
+  try rig.file(v, "a/\(made)/inside")
+  out = v.undo(folder)
+  #expect(out.operation.steps[0].undone == "Trash/New folder")
+  #expect(try names("Trash/New folder") == ["inside"])
+  out = v.redo(out.operation)
+  #expect(try names("a/New folder") == ["inside"])
+  #expect(try v.undo(out.operation).failed == 0 && names("Trash").contains("New folder"))
+}
+
+/// A move never replaces a file, and one that fails leaves no trace of the Trash on its entry.
+@Test func aMoveReplacesNothing() throws {
+  let rig = try Rig()
+  defer { rig.stop() }
+  let v = try rig.volume()
+  try rig.file(v, "a", [1])
+  try rig.file(v, "b", [1, 2])
+  #expect(throws: TrackerError.exists) { try v.move("a", to: "b") }
+  #expect(try v.stat("a").size == 1 && v.stat("b").size == 2)
+  #expect(v.trash(["none"]).operation.isEmpty)
 }
 
 @Test func filesGetTheirTypeOnce() throws {

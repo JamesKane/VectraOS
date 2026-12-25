@@ -181,7 +181,12 @@ func refusal(_ body: () throws(IPCError<FsIPC.FsError>) -> Void) -> FsIPC.FsErro
   var root = FsIPC.DirectoryClient(channel: try v.root())
   try root.rename("c", to: "sub/d")
   #expect(try names(v.ns, "/data/sub") == ["d"])
-  try root.rename("sub/d", to: "e")
+  // `move` replaces nothing, where rename does.
+  _ = try v.ns.create("/data/sub/kept", kind: .file)
+  #expect(refusal { () throws(IPCError<FsIPC.FsError>) in try root.move("sub/d", to: "sub/kept") } == .exists)
+  #expect(refusal { () throws(IPCError<FsIPC.FsError>) in try root.move("sub/d", to: "../e") } == .badName)
+  #expect(try names(v.ns, "/data/sub") == ["d", "kept"])
+  try root.move("sub/d", to: "e")
   var e = FsIPC.FileClient(channel: try v.ns.connect("/data/e"))
   try e.resize(1)
   #expect(try text(v.ns, "/data/e") == "a")

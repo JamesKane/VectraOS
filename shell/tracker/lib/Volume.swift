@@ -272,15 +272,15 @@ public final class Volume {
     guard !name.isEmpty, !name.contains("/"), name != ".", name != ".." else { throw .badName }
     let target = Path.join(Path.split(path).folder, name)
     guard target != path else { return path }
-    guard !exists(target) else { throw .exists }
     try move(path, to: target)
     return target
   }
 
-  /// Moves an entry to `target` (a path), anywhere on the volume.
+  /// Moves an entry to `target` (a path), anywhere on the volume; `exists`
+  /// if there is anything there, which stays.
   public func move(_ path: String, to target: String) throws(TrackerError) {
     do throws(IPCError<FsIPC.FsError>) {
-      try root.rename(path, to: target)
+      try root.move(path, to: target)
     } catch {
       throw TrackerError(error)
     }
@@ -344,29 +344,31 @@ public final class Volume {
   }
 
   /// Moves entries to the Trash (made if it isn't there), each keeping
-  /// where it came from; their paths there.
-  public func trash(_ paths: [String]) throws(TrackerError) -> [String] {
-    if !exists(Self.trash) { _ = try makeFolder(in: "", named: Self.trash) }
-    var out: [String] = []
+  /// where it came from. What moved, and how many couldn't; one in the
+  /// Trash already stays.
+  public func trash(_ paths: [String]) -> (operation: FileOperation, failed: Int) {
+    try? makeTrash()
+    var out = FileOperation(.trash, []), failed = 0
     for p in paths where p != Self.trash && Path.split(p).folder != Self.trash {
-      let target = Path.join(Self.trash, free(Path.name(p), in: Self.trash))
-      try move(p, to: target)
-      try setAttribute(target, Self.originAttribute, .string(p))
-      out.append(target)
+      if let s = step(p, into: Self.trash) { out.steps.append(s) } else { failed += 1 }
     }
-    return out
+    return (out, failed)
+  }
+
+  /// Moves an entry into `folder` under its own name, or the next free one;
+  /// nil if it can't.
+  public func step(_ path: String, into folder: String) -> FileStep? {
+    guard let e = try? stat(path), let to = try? relocate(path, into: folder, named: Path.name(path)) else { return nil }
+    return FileStep(node: e.node, undone: path, done: to)
   }
 
   /// An entry of the Trash back where it came from (a free name there if
-  /// it's taken); its path.
-  public func restore(_ path: String) throws(TrackerError) -> String {
-    guard case .string(let origin)? = try attribute(path, Self.originAttribute) else { throw .notFound }
+  /// it's taken).
+  public func restore(_ path: String) throws(TrackerError) -> FileStep {
+    let e = try stat(path)
+    guard case .string(let origin)? = e.attributes[Self.originAttribute] else { throw .notFound }
     let (folder, name) = Path.split(origin)
-    guard folder.isEmpty || exists(folder) else { throw .notFound }
-    let target = Path.join(folder, free(name, in: folder))
-    try move(path, to: target)
-    try removeAttribute(target, Self.originAttribute)
-    return target
+    return FileStep(node: e.node, undone: path, done: try relocate(path, into: folder, named: name))
   }
 
   /// Gives a file without a type its type (Types.swift); the type it has
