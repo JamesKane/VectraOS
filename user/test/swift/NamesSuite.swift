@@ -91,6 +91,7 @@ enum NamesSuite {
         command(ns, "/svc/fs/ctl", "slot add swarm \(slot) \(key)")
         status(ns, "swarm=" + slot, "a slot for the member")
         check((try? ns.create("/volume/kept", kind: .file)) != nil && ns.writeText("/volume/kept", "kept"), "a file on the volume")
+        openAcrossCreates(ns)
         command(ns, "/svc/fs/ctl", "sync")
         status(ns, "sync done", "the file on the disk")
         command(ns, "/svc/launcher/ctl", "kill fs")
@@ -107,6 +108,18 @@ enum NamesSuite {
         check(same(ns.readText("/volume/kept"), "kept"), "the file, once the member has unlocked the volume")
         check(!same(unlocks(ns)?.answered, before), "the member counts its answer")
         check(has(ns.readText("/svc/launcher/status") ?? "", "fs running restarts 1"), "by the next fs")
+    }
+
+    /// A file open for reading goes on being read however many files the program makes meanwhile.
+    static func openAcrossCreates(_ ns: Namespace) {
+        guard let opened = try? ns.openFile("/volume/kept", stat: 0, fid: true), let fid = opened.fid else { return check(false, "a file open for reading") }
+        func text() -> String? {
+            guard let done = try? fid.run([.read(offset: 0, max: 16)]), case .data(let bytes)? = done.results.last else { return nil }
+            return String(decoding: bytes, as: UTF8.self)
+        }
+        check(same(text(), "kept"), "a file open for reading")
+        check((try? ns.create("/volume/beside", kind: .file)) != nil && same(text(), "kept"), "it is read on after another is made")
+        check((try? ns.create("/volume/beside2", kind: .file)) != nil && same(text(), "kept"), "and after one more")
     }
 
     /// Waits until fs's status has `part`: its ctl takes a request, and its
