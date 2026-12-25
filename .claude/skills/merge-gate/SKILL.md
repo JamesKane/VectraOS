@@ -7,32 +7,47 @@ description: Merge a finished branch into main the way this project does. Use wh
 
 A branch merges only after it passes at its final commit:
 
-- brimstone's `vx test --changed amd64 arm64`;
-- a board run, if it touches anything board-test runs.
+- `vx test --changed` on both arches, on this Mac (the owner, 2026-12-25);
+- the ordinary board run, if it changes what the board boots;
+- a run on a GPU, if it changes what draws on one.
 
 You check those yourself. Agents have reported board runs made before
-their last commit.
+their last commit. A documentation-only change needs none of this: it is
+committed on main directly.
 
 ## 1. Runs at the tip
 
-1. Find the tip: `git log --oneline -1 BRANCH`.
-2. For each run the branch needs, find its log and the commit it ran at:
-   - **brimstone:** the remote-test skill's run, for the merge gate. If
-     the run was at an older commit, or there is no run, run it now on
-     the tip.
-   - **The board:** the board-run skill, needed when the branch touches
-     vulkan-test, loinnir-test, gpu-test, compose-test or any driver
-     board-test binds. A pass under Venus or in QEMU does not stand in
-     for the board.
+1. Bring the branch up to main (`git merge main` in its worktree), from a
+   clean tree, and find the tip: `git log --oneline -1 BRANCH`. A branch
+   that is behind main is tested without what it will meet there.
+2. Run what is missing at that commit:
+   - **The tests:** in the branch's worktree, in the background:
+
+         swift build --product vx && .build/debug/vx test --changed
+
+     It takes the host tests, both arches' builds and boots, and the
+     checks that `docs/risk.tsv` names for the change; `--plan` says which,
+     to estimate the time first. After a merge that added tests, configure
+     again (`cmake --preset arm64`, `cmake --preset amd64`). Agree with the
+     other sessions first who boots QEMU when; don't move it to brimstone.
+   - **The board:** the board-run skill's ordinary run, for a change to the
+     kernel, the loader, a driver, devmgr, the launcher, a service or the
+     desktop.
+   - **A GPU:** `vx test` draws on none: its boots compose on the CPU. For
+     a change to the GPU's drivers, the shader compiler, Loinnir, the
+     Vulkan or GL layer or Radharc's GPU renderer, run its test under Venus
+     (remote-test, "Venus") or, for the Mali, the `athanor-gpu*` image for
+     it on the board. Venus doesn't stand in for the Mali: `gpu-gaps`
+     passed there and turned main red on the board.
 3. Read the logs yourself, not the agent's summary:
-   - brimstone: the arch logs in `build/vx/brimstone/`, and `BRIM EXIT 0`;
-   - the board: `board-test: passed`, and the tests' end-of-run summary
-     lines.
+   - `build/vx/<arch>-test.log` and `host-test.log` in the worktree, and
+     vx's last line, `what the change risks passed`;
+   - the board: `BOARDRUN DONE passed` and the summary lines above it.
 
    Note the counts. They go in the message.
 4. A check that failed and "passed on rerun" has not passed. A flaky
    check is removed, not retried. Find the cause, or ask.
-5. During a milestone, rv64 is left out unless the change is rv64's own.
+5. rv64 has no kernel yet and no part in the gate.
 
 ## 2. Before merging
 
@@ -50,20 +65,29 @@ their last commit.
 - **The main checkout's state.** Another session may be using it. Check
   `git status` and which branch is checked out before switching. If main
   isn't free there, merge from a worktree that has main checked out.
+- **Scripts other sessions run.** Their queues run `board-run.sh` from the
+  main checkout, and bash reads a script as it goes. Before merging a
+  change to one, ask the session that uses it.
+- **Main moved.** If main has more than documents that the branch hasn't,
+  go back to 1.
 
 ## 3. The merge
 
     git merge --no-ff BRANCH -F MSG
 
-The message is one paragraph:
+The message:
 
-- `Merge BRANCH (<item>, <D-numbers>):`
-- what the system now does, in plain sentences;
-- the runs that passed and the commit they passed at.
+- a subject, `Merge BRANCH: ` and what the system now does, in plain
+  words, with the D-numbers if it has any;
+- a body: more of that if the subject can't hold it, then the runs that
+  passed and the commit they passed at.
 
 It ends with the Co-Authored-By line. For example:
 
-    Merge audio-hda (V6f item 3, D179): hda(3), an HD Audio controller and its codec in the audio class, tested on QEMU's ich9-intel-hda with audio-test and the audio service; brimstone's amd64 and arm64 and the board's board-test (79 checks) passed at 445dd288
+    Merge save-create: a missing path's reason, and a path's stat, in one request each
+
+    vx test --changed passed at e662937f on both architectures, and the
+    ordinary run on the Orange Pi 6 Plus.
 
 Use `-F` with a file, so backticks and quotes survive the shell.
 
