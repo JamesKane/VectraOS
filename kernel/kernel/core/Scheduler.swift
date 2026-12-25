@@ -135,7 +135,8 @@ enum Scheduler {
     static func enqueue(_ t: UInt64, on core: Int) {
         let r = rec(core)
         lock(r)
-        Thread.setState(t, .ready); Thread.setLastCore(t, core)
+        Thread.setLastCore(t, core)                                                       // first: who sees it ready sees where (`settle`)
+        Thread.setState(t, .ready)
         link(r, t)
         let cur = Crucible.readWord(r + wCurrent * 8)
         let needsLook = Crucible.readWord(r + wIdle * 8) != 0 || (cur != 0 && level(cur) < level(t))
