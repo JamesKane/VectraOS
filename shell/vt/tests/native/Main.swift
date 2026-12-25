@@ -176,6 +176,7 @@ func child() -> Never {
     let size = lines.first { $0.hasPrefix("term ") }.map { String($0.split(separator: " ").last ?? "") } ?? ""
     let measured = lines.first { $0.hasPrefix("measured ") }.map { $0.split(separator: " ").dropFirst().map { String($0) } } ?? []
     note("vt-test: COLUMNSxLINES \(size), measured \(measured.joined(separator: " "))")
+    check(size == "80x24", "a new window has 80 by 24 cells under its menu bar")
     check(measured.count == 2 && measured[0] == size, "the screen is the size the environment says")
     let dims = measured.map { $0.split(separator: "x").compactMap { Int($0) } }
     check(dims.count == 2 && dims[1].count == 2 && dims[0].count == 2 && dims[1][0] < dims[0][0] && dims[1][1] < dims[0][1],

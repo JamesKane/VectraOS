@@ -647,7 +647,8 @@ let text: [Target] = [
               swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),
   // terminal (shell/terminal, D75, D107): a window's text, its files and wctl's
   // verbs, and the window as a Kit app; bin/terminal serves them on the device.
-  .target(name: "TerminalWindows", dependencies: ["Kit", "Kbdfs", "IPC", "Node", "TDUnicode"], path: "shell/terminal/lib"),
+  .target(name: "TerminalWindows", dependencies: ["Kit", "Kbdfs", "IPC", "Node", "TDUnicode"], path: "shell/terminal/lib",
+          swiftSettings: [.enableExperimentalFeature("Lifetimes")]),
   .testTarget(name: "TerminalWindowsTests", dependencies: ["TerminalWindows", "Kit", "GlyphAtlas"], path: "shell/terminal/tests", exclude: ["native"]),
   // vt (shell/vt, todhchai's Terminal, D75, D107): TerminalCore's DEC
   // parser, screen and key encoder, and the screen as a Kit app, which

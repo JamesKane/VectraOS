@@ -61,6 +61,8 @@ public final class WindowFiles: Sendable {
     /// whether a view has it.
     var lentToken: UInt64?
     var lent = false
+    /// Where it is shown: the window's content under its menu bar.
+    var surfaceSize: (width: Int32, height: Int32) = (0, 0)
     /// The window has had a key or a press since it was focused: the
     /// clipboard may be read through its files (D112's rule).
     var given = false
@@ -274,6 +276,12 @@ public final class WindowFiles: Sendable {
     }
     if ok { changed() }
     return ok
+  }
+
+  /// The size a view lent is shown at, in points; set by the window.
+  public var surfaceSize: (width: Int32, height: Int32) {
+    get { state.withLock { $0.surfaceSize } }
+    set { state.withLock { $0.surfaceSize = newValue } }
   }
 
   /// A token lent since the last wake, to show.

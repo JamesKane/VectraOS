@@ -6,22 +6,28 @@ src shell/terminal/lib/Protocol.swift
 # SYNOPSIS
 
 ```text
-protocol vectraos.terminal.Surface version 1
+protocol vectraos.terminal.Surface version 2
 call lend(view: Handle) throws(SurfaceError)
+call size() -> SurfaceSize
 ```
 
 # DESCRIPTION
 
-Protocol `vectraos.terminal.Surface`, version 1, of library `TerminalIPC`, its messages in the one wire format (wire(6)).
+Protocol `vectraos.terminal.Surface`, version 2, of library `TerminalIPC`, its messages in the one wire format (wire(6)).
 
 | Method | Kind | Since | Ordinal |
-| `lend` | call | 1 | `0x35b756010573fcd4` |
+| `lend` | call | 1 | `0x6a2b82a189d8ef7a` |
+| `size` | call | 2 | `0x7af72724746c6b3a` |
 
 : `lend`
-  Shows the view whose token this is over the window's content,
-  sized as the window is, until the view closes; terminal shows its text
+  Shows the view whose token this is over the window's text, sized
+  as the text's place is, until the view closes; terminal shows its text
   again then. While it is shown, the window's raw keys include the
   arrows and the other keys that move the caret, as kbdfs's runes.
+: `size`
+  How large a view is shown now: the window's content under its menu
+  bar, if that is in the window. A view opened at this size and lent
+  keeps it until the window changes.
 
 @node layouts Message layouts
 
@@ -34,7 +40,26 @@ Request body, 8 bytes inline:
 
 Reply body: empty.
 
+## size
+
+Request body: empty.
+
+Reply body, 8 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 8 | `result` | SurfaceSize (inline) |
+
 @node types Types
+
+## struct SurfaceSize
+
+The surface's size in logical pixels.
+
+aligned to 4, 8 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 4 | `width` | UInt32 |
+| 4 | 4 | `height` | UInt32 |
 
 ## errors SurfaceError
 

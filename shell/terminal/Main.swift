@@ -211,6 +211,7 @@ final class TerminalService {
     }
     let dir = "wsys/\(id)"
     let o = OpenWindow(app: app, kit: kit, directory: tree.directory(dir), place: (Int32(rect.minX), Int32(rect.minY)))
+    files.surfaceSize = (Int32(rect.width), Int32(rect.height) - barHeight(kit))
     serve(files, at: dir, streams)
     app.changed = { [self] in session.redraw(kit) }
     // (One opened to run a command is running it.)
@@ -295,6 +296,12 @@ final class TerminalService {
     }
   }
 
+  /// The height of `kit`'s menu bar in its content, in points: none where
+  /// menu bars are at the top of the screen.
+  func barHeight(_ kit: KitWindow) -> Int32 {
+    kit.runner.ui.menuBarPlace == nil ? Int32(UI.menuBarHeight(session.theme)) : 0
+  }
+
   /// The surface's view, lent: shown over the text, under the menu bar.
   func embed(_ o: OpenWindow) {
     if let raw = o.app.files.takeLent() {
@@ -305,7 +312,7 @@ final class TerminalService {
       o.app.text.keyRunes = true
     }
     guard o.lent, let c = o.kit.configuration else { return }
-    let top = min(Int32((o.app.textTop * Float(c.scale) / 120).rounded()), c.height - 1), height = c.height - top
+    let top = min(barHeight(o.kit), c.height - 1), height = c.height - top
     if let e = o.embedded, e == (top, c.width, height) { return }
     do throws(WindowError) {
       // The token goes with the first embed; after, the embedding is placed.
@@ -372,6 +379,7 @@ final class TerminalService {
     let r = WctlRect(minX: Int(o.place.x), minY: Int(o.place.y), maxX: Int(o.place.x) + Int(c.width),
                      maxY: Int(o.place.y) + Int(c.height))
     o.app.files.place(r, screen: screen, current: c.focused, visible: o.visible)
+    o.app.files.surfaceSize = (c.width, max(1, c.height - barHeight(o.kit)))
   }
 
   /// A wake: windows whose rc ended go, wctl's verbs are done, and a
@@ -483,6 +491,11 @@ struct Surface: TerminalIPC.SurfaceHandler {
       _ = Handle(raw: raw)
       throw .lent
     }
+  }
+
+  func size() -> TerminalIPC.SurfaceSize {
+    let s = files.surfaceSize
+    return TerminalIPC.SurfaceSize(width: UInt32(max(1, s.width)), height: UInt32(max(1, s.height)))
   }
 }
 

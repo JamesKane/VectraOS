@@ -407,7 +407,6 @@ final class Board: @unchecked Sendable {
   r.frame(FrameInput())
   r.frame(FrameInput(text: "ls"))
   r.frame(FrameInput())
-  #expect(w.textTop > 0, "the text starts under the bar")
   w.text.document.anchor = TextPosition(line: 0, column: 2)
   w.text.document.caret = w.text.end
   for c: StandardCommand in [.copy, .new, .close] { r.frame(FrameInput(keys: [c.key])) }

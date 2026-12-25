@@ -48,10 +48,10 @@ public enum Wctl {
 
   /// A terminal's cell in logical pixels, as the theme's `terminal` part
   /// sets it (13 point mono, a 0.6 em advance, a line 1.35 em), and what a
-  /// window keeps around its cells: the part's padding, and a scrollbar's
-  /// room at the right (1cqw).
+  /// window keeps around its cells: the part's padding, a scrollbar's room
+  /// at the right (1cqw) and the menu bar's at the top.
   public static let cell: (width: Float, height: Float) = (7.8, 17.55)
-  static let around: (width: Float, height: Float) = (12 + 12.8, 8)
+  static let around: (width: Float, height: Float) = (12 + 12.8, 8 + 24)
 
   /// A window's size for `columns` by `rows` cells, in whole pixels: a
   /// terminal is sized in cells (Haiku's Terminal, TermWindow.cpp).

@@ -50,7 +50,7 @@ A read that waits returns as soon as there is something; once the window has clo
 : `clip`
   Radharc's `clip`, the entry's representations and `new`, passed on as it is.
 : `surface`
-  A service, terminal-surface(5): a program in the window lends it a view of its own (radharc-window(5)), by its token, and the window shows the view over its text, the window's size, until the view closes; then it shows its text again.
+  A service, terminal-surface(5): a program in the window lends it a view of its own (radharc-window(5)), by its token, and the window shows the view over its text, under the menu bar if that is in the window, until the view closes; it says first how large that is (`size`), so that the view can open at that size; then it shows its text again.
   One view has it at a time; another is refused as `lent`, and a token that isn't a view's as `invalid`.
   While a view has it, raw mode's keys include the arrows, Home, End, Page Up, Page Down and the function keys, as kbdfs(4)'s runes, as Plan 9's rio sends them to a program that has its mouse.
 
@@ -61,7 +61,7 @@ The top of `terminal`'s tree has `wctl` too, which takes only `new` and reads th
 A verb is followed by parameters, each a name and maybe a number; a number starting `+` or `-` is relative to the window's rectangle, and square brackets around numbers are allowed.
 
 : `new` [`-dx` n] [`-dy` n] [`-minx` n] [`-miny` n] [`-r` x0 y0 x1 y1] [`-cd` dir] [`-hide`] [command ...]
-  A new window, 80 by 24 cells (the terminal part's cell and padding, and the scrollbar's room) or what the screen holds, each new one 16 further from the screen's top left than the one before, for ten; running `rc -c` with the command in `dir` (the writing window's directory, or `/`), or an interactive `rc` with none.
+  A new window, 80 by 24 cells (the terminal part's cell and padding, the scrollbar's room and the menu bar's) or what the screen holds, each new one 16 further from the screen's top left than the one before, for ten; running `rc -c` with the command in `dir` (the writing window's directory, or `/`), or an interactive `rc` with none.
 : `move` [`-minx` n] [`-miny` n]
   The window's top left; it keeps its size.
 : `resize` [`-dx` n] [`-dy` n] [`-minx` n] [`-miny` n] [`-maxx` n] [`-maxy` n] [`-r` x0 y0 x1 y1]

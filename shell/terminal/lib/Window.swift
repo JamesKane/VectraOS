@@ -25,9 +25,6 @@ public final class TerminalWindow: App {
   public var openAnother: (() -> Void)?
   /// The window is asked to close, as by its close box.
   public var askToClose: (() -> Void)?
-  /// Where the text starts, under the menu bar (points): a program's
-  /// surface goes there too.
-  public internal(set) var textTop: Float = 0
   /// The clipboard, for the menu's Cut, Copy, Paste and Send (bin/terminal's:
   /// the SDK's; none, they do nothing).
   public var clipboard: Clipboard?
@@ -141,7 +138,6 @@ struct TextView: View {
     var d = window.text.document
     c.ui.textArea(id, document: &d, class: window.text.holding ? "terminal.holding" : "terminal", label: "Text",
                   width: .percent(1), height: .grow())
-    if let r = c.ui.lastRect(key: key) { window.textTop = r.y }
     // Only the pointer's changes: the caret and the selection.
     window.text.document.caret = window.text.document.clampedPosition(d.caret)
     window.text.document.anchor = window.text.document.clampedPosition(d.anchor)
