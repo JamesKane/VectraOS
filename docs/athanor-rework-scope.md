@@ -1442,6 +1442,21 @@ Orange Pi 6 Plus, ns; callbench with two boots each but where one figure is give
 What the rest of a call on one core costs, each found by doing it twice: the vector registers about 195 ns, the address space's two changes 180,
 the copies of the registers 145. A change to the switch path is timed with callbench as well as peer-bench from here on.
 
+**2026-12-25, where a function lies is part of what a call costs.** The count of a domain's CPU time (D232) adds some fifteen instructions to a switch, and a
+call on one core with every core busy went from 2677 to 2914 ns. With the functions of both kernels aligned alike it was 2708 and 2771, and one clock reading
+that wasn't needed made up the rest. So the kernel's functions are aligned (`tools/build-kernel*.sh`), or any change may move a call by several per cent.
+Orange Pi 6 Plus, two boots of each; "with" is the CPU time change with one reading fewer:
+
+| alignment | busy call, main / with (ns) | busy raise and take, main / with | small file, other cores busy, main (us) | release kernel, arm64 (bytes) |
+|---|---|---|---|---|
+| none | 2677 / not timed | 968 / not timed | 117 | 271,584 |
+| 16 | 2610 / 2571 | 966 / 1039 | 120 | |
+| 32 | 2729 / 2642 | 966 / 964 | 120 | 292,064 |
+| 64 | 2737 / 2699 | 980 / 980 | 122 | 316,640 |
+
+It is 32: the busy figures hold still, and what a small file pays for it, about 2.5 %, is half of what it pays at 64 (which was on main for an afternoon). Why a small
+file pays at all isn't known. The idle machine's call and wake are the same with all four.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
