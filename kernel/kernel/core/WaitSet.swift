@@ -92,10 +92,10 @@ enum WaitSets {
     }
 
     /// A source posts `bits` to each of its watchers (its own lock held).
-    static func post(_ src: UInt64, from: UInt64 = watchersFrom, bits: UInt64) -> Told {
+    static func post(_ src: UInt64, from: UInt64 = watchersFrom, bits: UInt64, handOver: Bool = false) -> Told {
         var t = Told(), i: UInt64 = 0
         while i < maxWatchers {
-            t.sets[Int(i)] = deliver(Crucible.readWord(src + (from + i * 2) * 8), Crucible.readWord(src + (from + i * 2 + 1) * 8), bits: bits, dead: false)
+            t.sets[Int(i)] = deliver(Crucible.readWord(src + (from + i * 2) * 8), Crucible.readWord(src + (from + i * 2 + 1) * 8), bits: bits, dead: false, handOver: handOver)
             i += 1
         }
         return t
@@ -103,7 +103,7 @@ enum WaitSets {
 
     /// Posts to the registration the watcher entry `(e0, e1)` names, if its set is alive. The pin stays counted either way: the set's index + 1,
     /// or 0 for no entry.
-    private static func deliver(_ e0: UInt64, _ e1: UInt64, bits: UInt64, dead: Bool) -> UInt64 {
+    private static func deliver(_ e0: UInt64, _ e1: UInt64, bits: UInt64, dead: Bool, handOver: Bool = false) -> UInt64 {
         guard e0 != 0 else { return 0 }
         let slot = (e0 - 1) & 0xff, setIndex = (e0 - 1) >> 8
         let base = Kernel.arena(.waitSet)
@@ -119,7 +119,7 @@ enum WaitSets {
             if dead || Crucible.readWord(r + 5 * 8) != 0 { waiter = takeWaiter(s) }
         }
         unlock(s)
-        if waiter != 0 { _ = Scheduler.wake(waiter) }
+        if waiter != 0 { _ = Scheduler.wake(waiter, handOver: handOver) }
         return setIndex + 1
     }
 

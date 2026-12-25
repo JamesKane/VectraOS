@@ -9,11 +9,13 @@
 // has one, since its context has just become real-time, gives it up at the end of its slice. A thread is queued by whoever wins its claim (Thread.claim).
 //
 // Core record words: 0 lock (alone in its line), 8..11 bitmap of non-empty levels, 12 the running thread, 13 queued threads, 14 idle,
-// 15 ticks run, 16 switches, 17 threads stolen from it, 18 whether it is a slow core, 19 the level it runs, plus one (0: nothing); 64..319 each level's first thread (circular lists through the threads' next and prev).
+// 15 ticks run, 16 switches, 17 threads stolen from it, 18 whether it is a slow core, 19 the level it runs, plus one (0: nothing), 20 the thread handed the rest of the slice (0: none),
+// 21 whether the running thread goes on with the slice before it, 22 threads handed one; 64..319 each level's first thread (circular lists through the threads' next and prev).
 
 enum Scheduler {
     private static let wLock: UInt64 = 0, wBitmap: UInt64 = 8, wCurrent: UInt64 = 12, wQueued: UInt64 = 13, wIdle: UInt64 = 14
     private static let wTicks: UInt64 = 15, wSwitches: UInt64 = 16, wSteals: UInt64 = 17, wSlow: UInt64 = 18, wRuns: UInt64 = 19, wHeads: UInt64 = 64
+    private static let wFront: UInt64 = 20, wCarries: UInt64 = 21, wHandovers: UInt64 = 22
     nonisolated(unsafe) fileprivate static var cores: UInt64 = 0           // the frame of core records' addresses
     nonisolated(unsafe) private static var count = 0
     nonisolated(unsafe) private static var spread: UInt64 = 0
@@ -80,6 +82,7 @@ enum Scheduler {
             if head(r, l) == t { setHead(r, l, n) }
         }
         Crucible.writeWord(r + wQueued * 8, Crucible.readWord(r + wQueued * 8) - 1)
+        if Crucible.readWord(r + wFront * 8) == t { Crucible.writeWord(r + wFront * 8, 0) }
         Thread.setNext(t, 0); Thread.setPrev(t, 0)
     }
     private static func highest(_ r: UInt64) -> UInt64? {
@@ -189,7 +192,9 @@ enum Scheduler {
                 if t != 0 { link(r, t); Thread.setLastCore(t, core) }                     // through the loop like any other: killed, stopped, throttled
                 continue
             }
+            let handed = Crucible.readWord(r + wFront * 8) == head(r, l)
             let t = unlinkFirst(r, l)
+            if handed, Crucible.nanoseconds() >= Deadlines.sliceEnd(core) { link(r, t); continue }     // the slice it was handed is over: its turn, like any other's (once: it is no longer in front)
             Thread.setState(t, .running)                                                  // stored before the mark is read: a kill after this kicks the core
             if Thread.killed(t) {                                                         // ended by a kill while it waited its turn: never runs
                 Thread.setState(t, .exited); unlock(r)
@@ -215,6 +220,7 @@ enum Scheduler {
             Thread.setSlice(t, slice); Thread.setSliceSched(t, s); SchedContext.retain(s)     // given back in `leave`
             Crucible.writeWord(r + wCurrent * 8, t); Crucible.writeWord(r + wIdle * 8, 0); Crucible.writeWord(r + wRuns * 8, l + 1)
             Crucible.writeWord(r + wSwitches * 8, Crucible.readWord(r + wSwitches * 8) + 1)
+            Crucible.writeWord(r + wCarries * 8, handed ? 1 : 0)
             unlock(r)
             return t
         }
@@ -311,13 +317,40 @@ enum Scheduler {
     /// Wakes a blocked thread: it queues where `place` says. Anything else is refused (`false`): a wake never makes a thread run twice.
     /// Two cores may wake one thread at once (its waker, and a kill or a resume that cannot know the waker took it out first): the
     /// thread's claim decides, so it is queued once.
-    static func wake(_ t: UInt64) -> Bool {
+    /// `handOver`: the thread this core runs, or ran until this step, called `t` or answers it (`handOver(_:insteadOf:)`).
+    static func wake(_ t: UInt64, handOver hands: Bool = false) -> Bool {
         guard Thread.state(t) == .blocked, Thread.claim(t) else { return false }
         Deadlines.remove(t)
         Thread.setBlockedOn(t, 0)
-        enqueue(t, on: place(t))
+        let to = place(t)
+        if hands, handOver(t, insteadOf: to) { return true }
+        enqueue(t, on: to)
         return true
     }
+
+    /// Queues `t` in front on this core, for what is left of the slice that runs here, where it would wait behind a running thread on `to`, the
+    /// best core there is. A caller and its server so take one slice between them, as the caller alone would, and whoever is queued here waits
+    /// no longer for it: the slice's end is not moved, one thread at most is in front, and one that hasn't run by the slice's end goes to the back.
+    /// Only between ordinary threads of one level without a budget.
+    private static func handOver(_ t: UInt64, insteadOf to: Int) -> Bool {
+        let core = Crucible.currentCore
+        guard core < coreCount, !hasRoom(to), runs(core) == level(t) + 1, !isRealTime(t), SchedContext.budget(Thread.sched(t)) == 0,
+              Crucible.nanoseconds() < Deadlines.sliceEnd(core) else { return false }
+        let r = rec(core)
+        lock(r)
+        guard Crucible.readWord(r + wFront * 8) == 0 else { unlock(r); return false }
+        Thread.setState(t, .ready); Thread.setLastCore(t, core)
+        link(r, t)
+        setHead(r, Thread.queuedLevel(t), t)                                             // the list is a ring: its last becomes its first
+        Crucible.writeWord(r + wFront * 8, t)
+        Crucible.writeWord(r + wHandovers * 8, Crucible.readWord(r + wHandovers * 8) + 1)
+        unlock(r)
+        kickAnIdleCore(but: core, for: t)                                                 // one that has gone idle since `place` looked
+        return true
+    }
+    /// Whether the thread `core` has just picked goes on with the slice of the one before it.
+    static func carries(_ core: Int) -> Bool { Crucible.readWord(rec(core) + wCarries * 8) != 0 }
+    static func handovers(_ core: Int) -> UInt64 { Crucible.readWord(rec(core) + wHandovers * 8) }
 
     /// The refill released a throttled thread: the same as a wake, for threads parked by `pickNext`.
     static func releaseThrottled(_ t: UInt64) -> Bool {

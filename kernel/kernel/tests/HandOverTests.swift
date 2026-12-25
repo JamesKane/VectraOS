@@ -1,0 +1,131 @@
+// [BM] A call's hand-over: on a machine with no idle core, a caller's server runs next on the caller's core for what is left of the caller's slice, and the
+// answer gives the core back so; whoever computes there waits no longer than for the caller alone.
+import Testing
+@testable import AthanorCore
+
+extension Core {
+    @Suite struct HandOverTests {
+        /// One core and its frame: `server` waits for a call on `endpoint`, `client` runs, 1000 ns into its slice, and `busy` is queued behind it.
+        struct World { var dom: UInt64, f: UInt64, server: UInt64, client: UInt64, busy: UInt64, base: UInt64, badge: UInt64, end: UInt64 }
+
+        static func thread(_ d: UInt64, _ arg: UInt64, kind: SchedKind = .timeshare, priority: UInt64 = 5, budget: UInt64 = 0) -> UInt64 {
+            let s = SchedContext.create(kind: kind, priority: priority, quantum: 2, budget: budget, period: budget == 0 ? 0 : 1000)!
+            let t = Thread.create(domain: d, sched: s, entry: 0x10000 + arg, sp: 0x20000, arg: arg, core: 0)!
+            #expect(Kernel.register(t))
+            Scheduler.enqueue(t, on: 0)
+            return t
+        }
+        static func call(_ w: World, _ n: Call, _ a: UInt64...) -> Resume { trap(w.f, n, a) }
+        static func trap(_ f: UInt64, _ n: Call, _ a: [UInt64]) -> Resume {
+            for i in 0..<6 { Crucible.writeWord(f + UInt64(i) * 8, i < a.count ? a[i] : 0) }
+            Crucible.writeWord(f + 8 * 8, UInt64(n.rawValue))
+            return Kernel.enter(core: 0, cause: .call, frame: f)
+        }
+
+        static func world(inSet: Bool, kind: SchedKind = .timeshare, serverPriority: UInt64 = 5, serverBudget: UInt64 = 0) -> World {
+            FrameTableTests.handoff(FrameTableTests.machine(freeMiB: 16)); _ = FrameTable.boot()
+            Crucible.slowCores = []; Crucible.hostCore = 0; Crucible.clock = 1_000
+            #expect(Scheduler.boot(cores: 1)); #expect(Kernel.boot())
+            let d = Domain.create()!, f = FrameTable.alloc()!
+            let m = MemoryObject.create(Kernel.arena(.memory), pages: 1, eager: false)!
+            let (st, va) = Domain.map(d, header: MemoryObject.header(Arena.data(Kernel.arena(.memory), m.index)), objectPages: 1, offset: 0, pages: 1, hint: 0,
+                                      access: Access(bits: 3), ceiling: Access(bits: 3), eager: false)
+            #expect(st == .ok)
+            let server = thread(d, 1, kind: kind, priority: serverPriority, budget: serverBudget)
+            #expect(Kernel.begin(core: 0, frame: f) == .resume && Scheduler.current(0) == server)
+            #expect(trap(f, .endpointCreate, []) == .resume)
+            let ep = Crucible.readWord(f + 8)
+            #expect(trap(f, .badgeMint, [ep, 0xb0b]) == .resume)
+            let badge = Crucible.readWord(f + 8)
+            let client = thread(d, 2)
+            if inSet {                                                                       // as every service waits: on a set its endpoint is in
+                #expect(trap(f, .waitsetCreate, []) == .resume)
+                let set = Crucible.readWord(f + 8)
+                #expect(trap(f, .waitsetWatch, [set, ep, 1, 0xc00]) == .resume && Crucible.readWord(f) == 0)
+                #expect(trap(f, .waitsetWait, [set, va + 0x800, 8]) == .resume)
+            } else {
+                #expect(trap(f, .ipcRecv, [ep, va + 0x400, 8]) == .resume)
+            }
+            #expect(Thread.state(server) == .blocked && Scheduler.current(0) == client && Scheduler.handovers(0) == 0)
+            let busy = thread(d, 3)
+            let end = Deadlines.sliceEnd(0)
+            Crucible.clock += 1_000
+            return World(dom: d, f: f, server: server, client: client, busy: busy, base: va, badge: badge, end: end)
+        }
+        static func ask(_ w: World) -> Resume { call(w, .ipcCall, w.badge, w.base, 1, 7, 4) }
+
+        @Test(arguments: [false, true]) func theServerRunsNextInTheCallersSlice(inSet: Bool) throws {
+            let w = Self.world(inSet: inSet)
+            #expect(Self.ask(w) == .resume)
+            #expect(Scheduler.current(0) == w.server && Thread.state(w.busy) == .ready && Scheduler.handovers(0) == 1)
+            #expect(Deadlines.sliceEnd(0) == w.end)                                          // no slice of its own
+        }
+
+        @Test func theAnswerGivesTheCoreBackInTheSameSlice() throws {
+            let w = Self.world(inSet: false)
+            #expect(Self.ask(w) == .resume && Scheduler.current(0) == w.server)
+            let token = Crucible.readWord(w.f + 8)
+            #expect(Self.call(w, .ipcReply, token, w.base + 0x100, 1, 9) == .resume)
+            #expect(Scheduler.current(0) == w.server && Scheduler.handovers(0) == 2)         // the server goes on until it waits
+            #expect(Self.call(w, .signalCreate) == .resume)
+            let s = Crucible.readWord(w.f + 8)
+            #expect(Self.call(w, .signalWait, s, 1, 0) == .resume)
+            #expect(Scheduler.current(0) == w.client && Crucible.readWord(w.f) == 0 && Crucible.readWord(w.f + 8) == 9)
+            #expect(Deadlines.sliceEnd(0) == w.end)
+            Crucible.clock = w.end                                                            // the one slice is over: the other's turn, with a whole one
+            #expect(Kernel.enter(core: 0, cause: .tick, frame: w.f) == .resume && Scheduler.current(0) == w.busy)
+            #expect(Deadlines.sliceEnd(0) == w.end + 2 * Deadlines.sliceNanoseconds)
+        }
+
+        /// Two threads that call each other for ever have one slice between them, and then wait their turn.
+        @Test func callsForEverTakeOneSlice() throws {
+            let w = Self.world(inSet: false)
+            #expect(Self.ask(w) == .resume && Scheduler.current(0) == w.server)
+            let token = Crucible.readWord(w.f + 8)
+            #expect(Self.call(w, .ipcReply, token, w.base + 0x100, 1, 9) == .resume)
+            Crucible.clock = w.end                                                            // the slice ends with the client in front
+            #expect(Kernel.enter(core: 0, cause: .tick, frame: w.f) == .resume && Scheduler.current(0) == w.busy)
+            #expect(Scheduler.queued(0) == 2 && Thread.state(w.client) == .ready && Thread.state(w.server) == .ready)
+            Crucible.clock = Deadlines.sliceEnd(0)
+            #expect(Kernel.enter(core: 0, cause: .tick, frame: w.f) == .resume)
+            #expect(Scheduler.current(0) == w.server || Scheduler.current(0) == w.client)
+            #expect(Deadlines.sliceEnd(0) == Crucible.clock + 2 * Deadlines.sliceNanoseconds)
+        }
+
+        @Test func aSliceThatIsOverIsNotHandedOn() throws {
+            let w = Self.world(inSet: false)
+            Crucible.clock = w.end
+            #expect(Self.ask(w) == .resume)
+            #expect(Scheduler.current(0) == w.busy && Scheduler.handovers(0) == 0)
+        }
+
+        @Test func onlyOrdinaryEqualsWithoutABudgetHandOver() throws {
+            for (kind, priority, budget) in [(SchedKind.fixed, UInt64(5), UInt64(0)), (.timeshare, 4, 0), (.timeshare, 5, 100)] {
+                let w = Self.world(inSet: false, kind: kind, serverPriority: priority, serverBudget: budget)
+                #expect(Self.ask(w) == .resume)
+                #expect(Scheduler.handovers(0) == 0 && Scheduler.current(0) == w.busy && Thread.state(w.server) == .ready)
+            }
+        }
+
+        /// One thread at most is in front; the next one woken so queues like any other.
+        @Test func oneAtMostIsInFront() throws {
+            let w = Self.world(inSet: false)
+            #expect(Self.ask(w) == .resume && Scheduler.current(0) == w.server)
+            let token = Crucible.readWord(w.f + 8)
+            #expect(Self.call(w, .ipcReply, token, w.base + 0x100, 1, 9) == .resume && Scheduler.handovers(0) == 2)
+            let s = SchedContext.create(kind: .timeshare, priority: 5, quantum: 2, budget: 0, period: 0)!
+            let third = Thread.create(domain: w.dom, sched: s, entry: 0x10000, sp: 0x20000, arg: 4, core: 0)!
+            Thread.setState(third, .blocked)
+            #expect(Scheduler.wake(third, handOver: true) && Thread.state(third) == .ready && Scheduler.handovers(0) == 2)
+            Scheduler.leave(0, requeue: false, ticks: 0)
+            #expect(Scheduler.pickNext(0) == w.client)
+        }
+
+        @Test func anIdleCoreTakesTheServerAsBefore() throws {
+            let w = IpcTests.world()                                                          // four cores: two of them idle
+            #expect(IpcTests.server(w, .ipcRecv, w.endpoint, w.base + 0x400, 8) == .idle)
+            #expect(IpcTests.client(w, .ipcCall, w.badge, w.base, 1, 7, 4) == .idle)
+            #expect(Scheduler.handovers(1) == 0 && Scheduler.handovers(0) == 0 && Thread.lastCore(w.server) == 0)
+        }
+    }
+}
