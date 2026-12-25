@@ -136,6 +136,8 @@ enum ProgramsSuite {
         check(status.utf8.count == 27 + 1 + 27 + 1 + 11 + 9 * 12 + 1 && words.count == 12, "status is Plan 9's line")
         check(words.count == 12 && words[0].elementsEqual("programstest".utf8) && words[2].elementsEqual("Running".utf8), "it says the program runs")
         check(words.count == 12 && (UInt64(String(decoding: words[9], as: UTF8.self)) ?? 0) > 0, "and that it has memory")
+        until { milliseconds(own) > 0 }                                         // asking takes time, which is this program's
+        check(milliseconds(own) > 0, "a program that works has CPU time")
         check(!write("stop", "/proc/\(number)/ctl"), "ctl takes kill alone")
         check(!write("interrupt", "/proc/\(number)/note"), "a note but kill can't be delivered, and is refused")
         check(shown(number), "and hurts nothing")
@@ -149,6 +151,12 @@ enum ProgramsSuite {
         guard let last = image.start("waits") else { return check(false, "a program starts") }
         check(write("kill", "/proc/\(last.number)/note"), "note takes kill")
         check(last.program.exitCode() != 0, "and ends it")
+    }
+
+    /// The CPU time in a process's status.
+    static func milliseconds(_ number: UInt64) -> UInt64 {
+        let words = text("/proc/\(number)/status").utf8.split(separator: 0x20)
+        return words.count == 12 ? UInt64(String(decoding: words[3], as: UTF8.self)) ?? 0 : 0
     }
 
     /// /proc/cpu and /proc/memory.

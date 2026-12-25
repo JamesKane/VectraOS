@@ -10,7 +10,7 @@
 //
 // Core record words: 0 lock (alone in its line), 8..11 bitmap of non-empty levels, 12 the running thread, 13 queued threads, 14 idle,
 // 15 ticks run, 16 switches, 17 threads stolen from it, 18 whether it is a slow core, 19 the level it runs, plus one (0: nothing), 20 the thread handed the rest of the slice (0: none; bit 0: by a notice),
-// 21 whether the running thread goes on with the slice before it, 22 threads handed one; 64..319 each level's first thread (circular lists through the threads' next and prev).
+// 21 whether the running thread goes on with the slice before it, 22 threads handed one, 23 when it picked the thread it runs; 64..319 each level's first thread (circular lists through the threads' next and prev).
 
 import Synchronization
 
@@ -20,7 +20,7 @@ enum Hands { case no, notice, turn }
 enum Scheduler {
     private static let wLock: UInt64 = 0, wBitmap: UInt64 = 8, wCurrent: UInt64 = 12, wQueued: UInt64 = 13, wIdle: UInt64 = 14
     private static let wTicks: UInt64 = 15, wSwitches: UInt64 = 16, wSteals: UInt64 = 17, wSlow: UInt64 = 18, wRuns: UInt64 = 19, wHeads: UInt64 = 64
-    private static let wFront: UInt64 = 20, wCarries: UInt64 = 21, wHandovers: UInt64 = 22
+    private static let wFront: UInt64 = 20, wCarries: UInt64 = 21, wHandovers: UInt64 = 22, wPicked: UInt64 = 23
     nonisolated(unsafe) fileprivate static var cores: UInt64 = 0           // the frame of core records' addresses
     nonisolated(unsafe) private static var count = 0
     nonisolated(unsafe) private static var spread: UInt64 = 0
@@ -218,7 +218,8 @@ enum Scheduler {
             }
             let front = Crucible.readWord(r + wFront * 8), handed = front != 0 && front & ~1 == head(r, l)
             let t = unlinkFirst(r, l)
-            if handed, Crucible.nanoseconds() >= Deadlines.sliceEnd(core) { link(r, t); continue }     // the slice it was handed is over: its turn, like any other's (once: it is no longer in front)
+            let now = Crucible.nanoseconds()                                              // one reading for the whole pick: each costs a barrier (arm64)
+            if handed, now >= Deadlines.sliceEnd(core) { link(r, t); continue }     // the slice it was handed is over: its turn, like any other's (once: it is no longer in front)
             Thread.setState(t, .running)                                                  // stored before the mark is read: a kill after this kicks the core
             if Thread.killed(t) {                                                         // ended by a kill while it waited its turn: never runs
                 Thread.setState(t, .exited); unlock(r)
@@ -234,7 +235,7 @@ enum Scheduler {
                 if ends { Thread.setState(t, .exited); unlock(r); Threads.ended(t); lock(r) }
                 if held { continue }
             }
-            let now = Crucible.nanoseconds(), s = Thread.sched(t)
+            let s = Thread.sched(t)
             guard let slice = SchedContext.beginRun(s, now: now) else {                  // throttled: it waits for the refill on a deadline
                 Thread.unclaim(t); Thread.setBlockedOn(t, throttled)
                 Deadlines.add(core, t, deadline: SchedContext.refillTime(s), kind: .throttle, index: 0, generation: 0)
@@ -244,7 +245,8 @@ enum Scheduler {
             Thread.setSlice(t, slice); Thread.setSliceSched(t, s); SchedContext.retain(s)     // given back in `leave`
             Crucible.writeWord(r + wCurrent * 8, t); markBusy(r); Crucible.writeWord(r + wRuns * 8, l + 1)
             Crucible.writeWord(r + wSwitches * 8, Crucible.readWord(r + wSwitches * 8) + 1)
-            Crucible.writeWord(r + wCarries * 8, handed ? 1 : 0)
+            Crucible.writeWord(r + wCarries * 8, handed ? 1 : 0); Crucible.writeWord(r + wPicked * 8, now)
+            CpuTime<TimeWords>.begins(t, at: now)
             unlock(r)
             return t
         }
@@ -326,6 +328,7 @@ enum Scheduler {
             if end != .exited { Crucible.saveFP(Thread.fpArea(t)) }                       // the registers are still the thread's: the kernel uses none
             let from = Thread.sliceSched(t)
             if from != 0 { SchedContext.endRun(from, slice: Thread.slice(t), used: ticks); Thread.setSliceSched(t, 0); SchedContext.release(from) }
+            CpuTime<TimeWords>.stops(t, at: Crucible.nanoseconds())
         }
         lock(r)
         Crucible.writeWord(r + wCurrent * 8, 0)
@@ -385,6 +388,8 @@ enum Scheduler {
     }
     /// Whether the thread `core` has just picked goes on with the slice of the one before it.
     @inline(__always) static func carries(_ core: Int) -> Bool { Crucible.readWord(rec(core) + wCarries * 8) != 0 }
+    /// When `core` picked the thread it runs, in nanoseconds: the clock is read once for all that a switch starts.
+    static func pickedAt(_ core: Int) -> UInt64 { Crucible.readWord(rec(core) + wPicked * 8) }
     static func handovers(_ core: Int) -> UInt64 { Crucible.readWord(rec(core) + wHandovers * 8) }
 
     /// The refill released a throttled thread: the same as a wake, for threads parked by `pickNext`.

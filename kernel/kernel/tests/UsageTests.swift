@@ -1,5 +1,6 @@
-// [BM] What a domain uses (domain_info, what 1), on the host: the pages in its tables. The count is held against the tables themselves, here
-// and, for any order of steps and on two cores, in RangeWalkTests and ResizeTests.
+// [BM] What a domain uses (domain_info, what 1), on the host: its threads' time, by a clock the test moves, and the pages in its tables. The pages are held
+// against the tables themselves, here and, for any order of steps and on two cores, in RangeWalkTests and ResizeTests; the time's races are the model
+// checker's (Model/CpuTimeModel.swift).
 import Testing
 @testable import AthanorCore
 
@@ -10,6 +11,36 @@ extension Core {
         /// The pages the tables have in `[va, va + pages)`.
         static func inTables(_ d: UInt64, _ va: UInt64, _ pages: UInt64) -> UInt64 {
             (0..<pages).reduce(0) { $0 + (Crucible.translate(Domain.root(d), va + $1 * page) == nil ? 0 : 1) }
+        }
+
+        static func time(_ w: IpcTests.World, _ h: UInt64) -> UInt64 { #expect(KillTests.s(w, .domainInfo, h, 1) == 0); return KillTests.r1(w) }
+
+        /// A thread's time is charged while it has a core, asked for while it runs or not, and stays its domain's when it has ended, by a kill or by itself.
+        @Test(arguments: [true, false]) func timeIsChargedWhileAThreadHasACore(killed: Bool) throws {
+            let w = IpcTests.world()
+            let k = KillTests.child(w)
+            #expect(k.core != 0 && Self.time(w, k.handle) == 0)
+            unsafe Crucible.clock += 700
+            #expect(Self.time(w, k.handle) == 700)                                                  // the stretch it is in
+            #expect(KillTests.inChild(k, .signalCreate) == .resume)
+            let sig = Crucible.readWord(k.frame + 8)
+            unsafe Crucible.clock += 50
+            #expect(KillTests.inChild(k, .signalWait, sig, 1, 0) == .idle)                          // it sleeps
+            unsafe Crucible.clock += 9_000
+            #expect(Self.time(w, k.handle) == 750)
+            if !killed {
+                #expect(Scheduler.wake(k.thread))
+                Crucible.hostCore = k.core
+                #expect(Kernel.begin(core: k.core, frame: k.frame) == .resume)
+                unsafe Crucible.clock += 25
+                #expect(KillTests.inChild(k, .threadExit, 6) == .idle)
+                #expect(TimeWords.ran(k.thread) == 0 && Self.time(w, k.handle) == 775)              // its domain's now, and once
+            }
+            #expect(KillTests.s(w, .domainKill, k.handle, 4) == 0)
+            unsafe Crucible.clock += 9_000
+            Crucible.hostCore = k.core
+            if killed { #expect(Kernel.begin(core: k.core, frame: k.frame) == .idle) }              // discarded, without a turn
+            #expect(KillTests.info(w, k).state == 2 && Self.time(w, k.handle) == (killed ? 750 : 775))
         }
 
         @Test func aPageCountsWhileItIsInTheTables() throws {
