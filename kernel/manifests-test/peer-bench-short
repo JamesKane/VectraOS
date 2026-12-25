@@ -1,7 +1,7 @@
 # The same rows once, over a small tree (the boot test's): that they run, not what they say.
 service peer-bench
 program rc
-arg /bootfs/etc/rc/peer-bench 0 1 1
+arg /bootfs/etc/rc/peer-bench 0 1 0 1
 stack 128
 use fs
 mount /bootfs bootfs

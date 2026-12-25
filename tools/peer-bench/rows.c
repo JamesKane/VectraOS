@@ -4,7 +4,7 @@
 // own tree, fuchsia/BUILD.gn). C because the program must be the same on
 // every OS, and the peers run no Swift.
 //
-//   peer-bench [-c CPU,CPU] [-d DIR] [-b DISK] [-t DIRS] [ROW ...]
+//   peer-bench [-c CPU,CPU] [-d DIR] [-b DISK] [-t DIRS] [-l N] [ROW ...]
 //
 // Each row prints `budget name=peer.<row> value=<v> unit=<u>` lines.
 // -c pins the main thread to the first CPU and a partner to the second
@@ -14,7 +14,8 @@
 // files (cached rows: any file system). With no ROW, every row here
 // runs but the 9P rows, which need DIR on a mount, and the disk rows,
 // which need -b, a whole disk they only read (below). -t makes tree_walk's
-// tree of DIRS directories in place of 100. Rows not here (the bench drive's, the network's, the loaded
+// tree of DIRS directories in place of 100, and -l keeps N threads busy
+// beside the rows. Rows not here (the bench drive's, the network's, the loaded
 // latency rows, footprint) are run by each OS's harness (README.md).
 
 #define _GNU_SOURCE
@@ -358,6 +359,33 @@ static void row_small_read(void) {
   unlink(path);
 }
 
+// small_read_parts: where small_read's time goes: its open, its read and
+// its close each timed, 10k; medians.
+static void row_small_read_parts(void) {
+  enum { N = 10000, WARM = 100 };
+  static uint64_t t[3][N];
+  static const char *const part[3] = {".open", ".read", ".close"};
+  char path[1100], buf[128];
+  snprintf(path, sizeof path, "%s/peer-parts", dir);
+  int fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+  if (fd < 0) return;
+  memset(buf, 'a', 64);
+  (void)write(fd, buf, 64);
+  close(fd);
+  for (int i = 0; i < N + WARM; i++) {
+    uint64_t a = now_ns();
+    fd = open(path, O_RDONLY);
+    uint64_t b = now_ns();
+    (void)read(fd, buf, sizeof buf);
+    uint64_t c = now_ns();
+    close(fd);
+    uint64_t d = now_ns();
+    if (i >= WARM) t[0][i - WARM] = b - a, t[1][i - WARM] = c - b, t[2][i - WARM] = d - c;
+  }
+  for (int k = 0; k < 3; k++) budget("small_read_parts", part[k], (double)percentile(t[k], N, 0.5), "ns");
+  unlink(path);
+}
+
 // read_4k: pread of 4 KiB from a cached 1 MiB file, 100k at offsets
 // through it; mean.
 static void row_read_4k(void) {
@@ -580,6 +608,15 @@ static void row_disk_read_1m(void) {
   if (total > 0) budget("disk_read_1m", "", (double)total * 1e9 / (double)t, "B/s");
 }
 
+// -l N: N threads that only count, so as many cores are busy while the
+// rows run. They end with the program.
+static void *busy(void *arg) {
+  volatile uint64_t n = 0;
+  (void)arg;
+  for (;;) n++;
+  return NULL;
+}
+
 static const struct {
   const char *name;
   void (*run)(void);
@@ -596,6 +633,7 @@ static const struct {
     {"clock_mono", row_clock_mono},
     {"cpu_mhz", row_cpu_mhz},
     {"small_read", row_small_read},
+    {"small_read_parts", row_small_read_parts},
     {"read_4k", row_read_4k},
     {"tree_walk", row_tree_walk},
     {"timer_wake_idle", row_timer_wake_idle},
@@ -620,8 +658,13 @@ int main(int argc, char **argv) {
       disk = argv[++i];
     } else if (strcmp(argv[i], "-t") == 0 && i + 1 < argc) {
       tree_dirs = atoi(argv[++i]);
+    } else if (strcmp(argv[i], "-l") == 0 && i + 1 < argc) {
+      for (int n = atoi(argv[++i]); n > 0; n--) {
+        pthread_t t;
+        if (pthread_create(&t, NULL, busy, NULL) != 0) return 2;
+      }
     } else {
-      fprintf(stderr, "usage: peer-bench [-c CPU,CPU] [-d DIR] [-b DISK] [-t DIRS] [ROW ...]\n");
+      fprintf(stderr, "usage: peer-bench [-c CPU,CPU] [-d DIR] [-b DISK] [-t DIRS] [-l N] [ROW ...]\n");
       return 2;
     }
   }

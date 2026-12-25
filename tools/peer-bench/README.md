@@ -20,7 +20,9 @@ harness.
   D127's 9P rows, and V7's LAN budgets (D148). Two more run only when
   named, with `-b` on a whole disk, which they only read:
   `disk_read_4k` (one at a time, p50 and p99) and `disk_read_1m` (bytes a
-  second). `-t DIRS` makes `tree_walk`'s tree smaller.
+  second). `small_read_parts` times small_read's three calls apart. `-t
+  DIRS` makes `tree_walk`'s tree smaller, and `-l N` keeps N threads busy
+  beside the rows.
 - `build.sh OS OUT`: builds them for `freebsd` or `linux` with the
   bundled clang and lld, the same flags and `-march` (D53's baseline)
   for every OS, against a sysroot in `.cache/peer-sysroots/OS`.

@@ -1,8 +1,9 @@
+# (Eight busy threads: as many as the Orange Pi 6 Plus has fast cores.)
 # The file rows of tools/peer-bench on a volume in memory, reads of the first NVMe disk, and the network up a while for a ping from outside; then a
 # reboot (user/test/rc/peer-bench.rc). It writes to the volume in memory alone.
 service peer-bench
 program rc
-arg /bootfs/etc/rc/peer-bench 45 100 1 2 3 4 5
+arg /bootfs/etc/rc/peer-bench 45 100 8 1 2 3 4 5
 stack 128
 use fs
 mount /bootfs bootfs

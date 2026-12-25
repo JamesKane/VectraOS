@@ -1,9 +1,12 @@
 #!/bin/rc
-# peer-bench SECONDS DIRS PASS...: tools/peer-bench's rows, once for each PASS: its files on the volume in memory (a tree of DIRS thousand files), its
+# peer-bench SECONDS DIRS BUSY PASS...: tools/peer-bench's rows, once for each PASS: its files on the volume in memory (a tree of DIRS thousand files), its
 # reads of the first NVMe disk, which it says it lacks where there is none. The kernel chooses the cores, so one pass says little. Then SECONDS for a
-# ping from another machine, and a reboot.
+# ping from another machine, and a reboot. With BUSY not 0 the rows of the
+# kernel's own work run too, and the file rows a second time beside BUSY busy threads.
 seconds=$1
 dirs=$2
+busy=$3
+shift
 shift
 shift
 echo peer-bench: starting
@@ -12,6 +15,11 @@ for(pass in $*) {
 	echo peer-bench: pass $pass
 	/bin/peer-bench -d /data/peer -t $dirs small_read read_4k tree_walk
 	/bin/peer-bench -b /dev/sdN0/data disk_read_4k disk_read_1m
+	if(! ~ $busy 0) /bin/peer-bench -d /data/peer small_read_parts ipc_rtt_same wake_cross fault_anon map_unmap thread_create clock_mono cpu_mhz
+}
+if(! ~ $busy 0) for(pass in $*) {
+	echo peer-bench: loaded, pass $pass
+	/bin/peer-bench -l $busy -d /data/peer -t $dirs small_read read_4k tree_walk
 }
 echo peer-bench: the rows are done
 sleep $seconds
