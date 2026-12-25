@@ -1,5 +1,5 @@
 // [BM] The system log: every byte the kernel's console shows is also kept, as records in one OVERWRITE ring (the one ring format, lib/ring/ring.h,
-// D43) that the first program maps read only. A record is one 64-byte slot: the ring's sequence word, the time (ns), the core, the kind (0, text),
+// D43) that the first program maps read only. A record is one 64-byte slot: the ring's sequence word, the time (ns since the log began), the core, the kind (0, text),
 // the length, and up to 40 bytes of text; a record ends at a newline or when it is full. The ring never waits: a reader that falls behind is told
 // how many records it missed. One writer: the console's, which holds the console lock (lines of the panic path may race, and only mix).
 // Before the first program the ring is in frames of its own; the program's Memory takes it over (`share`), and gives it back when its domain ends.
@@ -25,6 +25,7 @@ enum Log {
         Crucible.writeWord(h, 0x474e_5256 | 1 << 32 | 1 << 48)             // "VRNG", version 1, OVERWRITE
         Crucible.writeWord(h + 8, slotSize | slotCount << 32)
         Crucible.writeWord(h + 16, format)
+        logStart = Crucible.nanoseconds()                                  // a machine's counter needn't start at zero: some run on through a reset
         logOn = true
     }
 
@@ -43,7 +44,7 @@ enum Log {
         let sequence = logTail
         let at = frame(slotsOffset + (sequence & (slotCount - 1)) * slotSize)
         _ = unsafe NativeWorld.exchange(Crucible.pointer(at), ~0, .acqRel)                 // the mark before the bytes
-        Crucible.writeWord(at + 8, Crucible.nanoseconds())
+        Crucible.writeWord(at + 8, Crucible.nanoseconds() &- logStart)
         Crucible.writeWord(at + 16, UInt64(Crucible.currentCore) | UInt64(logLength) << 16)
         var w = 0
         while w < 5 {
@@ -98,6 +99,7 @@ enum Log {
 }
 
 nonisolated(unsafe) var logOn = false
+nonisolated(unsafe) var logStart: UInt64 = 0
 nonisolated(unsafe) var logTail: UInt64 = 0
 nonisolated(unsafe) var logLength = 0
 nonisolated(unsafe) var logBuffer = InlineArray<40, UInt8>(repeating: 0)
