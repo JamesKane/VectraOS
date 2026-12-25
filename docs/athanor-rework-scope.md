@@ -1417,7 +1417,8 @@ measured. Not merged.
 
 With no check at all where a core has room, two boots of each again, medians of six passes: an idle call and its answer 6.085 us on main and 6.080 on the
 trial (-0.1 %: met); busy, an open 2.0 ms and 0.057, a small save 13.2 and 0.91 ms, 256 MiB 6.1 and 2.1 s, the longest wait of a computing thread 7.0
-and 7.5 ms. Every limit but the small GPU frames', not measured yet, is met. The complete suites pass on both architectures (86 and 73), and so does the
+and 7.5 ms. The small GPU frames, one boot of
+each, medians of 20 passes: 70.5 and 70.0 us, 86.0 and 85.5, 96.0 and 96.0 (within 5 %: met). Every limit is met; merging it is the owner's decision. The complete suites pass on both architectures (86 and 73), and so does the
 ordinary board run.
 
 **2026-12-25, a scheduler fault of main's, found by the trial's tests.** A host test crashed once (`aReconfigureMeetsThreadsThatMove`), and 200 times
