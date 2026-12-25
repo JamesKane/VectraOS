@@ -713,17 +713,42 @@ static void save(long threads) {
     if (fd >= 0) close(fd);
   }
   uint64_t saving = now_ns() - t0;
+  // The small saves again, each call timed: the file made, 4 KiB written, the file closed;
+  // then a stat of it, and it opened again to write.
+  uint64_t part[5] = {0};
+  static const char *const parts[] = {".create", ".write", ".close", ".stat", ".reopen"};
+  for (int i = 0; i < SAVE_FILES; i++) {
+    struct stat st;
+    snprintf(path, sizeof path, "%s/part.%d", dir, i);
+    uint64_t a = now_ns();
+    fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+    uint64_t b = now_ns();
+    failed |= fd < 0 || write(fd, buf, 4096) != 4096;
+    uint64_t c = now_ns();
+    if (fd >= 0) close(fd);
+    uint64_t d = now_ns();
+    failed |= stat(path, &st) != 0;
+    uint64_t e = now_ns();
+    fd = open(path, O_WRONLY);
+    uint64_t f = now_ns();
+    failed |= fd < 0;
+    if (fd >= 0) close(fd);
+    part[0] += b - a, part[1] += c - b, part[2] += d - c, part[3] += e - d, part[4] += f - e;
+  }
   atomic_store(&save_phase, 0);
   nap(50);
   if (threads > 0) save_report("saving", threads, saving);
   budget(threads > 0 ? "save_wait" : "save_alone", ".big_save", (double)big, "ns");
   budget(threads > 0 ? "save_wait" : "save_alone", ".small_saves", (double)(saving - big), "ns");
+  for (int k = 0; k < 5; k++) budget(threads > 0 ? "save_wait" : "save_alone", parts[k], (double)part[k] / SAVE_FILES, "ns");
   atomic_store(&save_phase, 2);
   for (long i = 0; i < threads; i++) pthread_join(ids[i], NULL);
   snprintf(path, sizeof path, "%s/save.bin", dir);
   unlink(path);
   for (int i = 0; i < SAVE_FILES; i++) {
     snprintf(path, sizeof path, "%s/save.%d", dir, i);
+    unlink(path);
+    snprintf(path, sizeof path, "%s/part.%d", dir, i);
     unlink(path);
   }
   if (failed) printf("peer-bench: a save's write FAILED\n");

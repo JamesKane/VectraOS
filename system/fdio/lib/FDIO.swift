@@ -623,18 +623,15 @@ public enum FDIO {
       client = opened.takeClient()
     case .failure(Errno.noEntry) where flags & OpenFlags.create != 0:
       if flags & OpenFlags.directory != 0 { return .failure(Errno.invalid) }
-      var created: NodeIPC.NodeClient
+      let created: Namespace.Created
       do throws(NamespaceError) {
-        created = try ns.create(cleaned, kind: .file)
+        created = try ns.create(cleaned, kind: .file, stat: Self.statusFields)
       } catch {
         let e = Errno.of(error)
         return .failure(e == Errno.noEntry ? missing(ns, cleaned) : e)
       }
-      switch status(of: &created) {
-      case .success(let s): info = s
-      case .failure(let e): return .failure(e)
-      }
-      client = consume created
+      info = FileStatus(created.stat)
+      client = created.takeClient()
     case .failure(let e):
       return .failure(e)
     }

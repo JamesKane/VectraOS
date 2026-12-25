@@ -24,7 +24,7 @@ if(! ~ $busy 0) for(pass in $*) {
 }
 if(! ~ $busy 0) for(pass in $*) {
 	echo peer-bench: saving, pass $pass
-	/bin/peer-bench -d /data/peer save_wait
+	/bin/peer-bench -d /data/peer save_alone save_wait
 }
 echo peer-bench: the rows are done
 sleep $seconds

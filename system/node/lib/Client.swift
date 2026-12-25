@@ -262,6 +262,15 @@ extension NodeIPC.NodeClient {
     try NodeIPC.NodeClient(try run(Self.walks(path) + [.create(name: name, kind: kind)], open: true))
   }
 
+  /// The same, with the new node's stat from the same batch.
+  public mutating func create(_ name: String, kind: NodeIPC.NodeKind, in path: String = "", stat fields: UInt32) throws(Failure)
+    -> Namespace.Created
+  {
+    let done = try run(Self.walks(path) + [.create(name: name, kind: kind), .stat(fields: fields)], open: true)
+    guard case .stat(let s)? = done.results.last else { throw .wire(.unexpectedMessage) }
+    return Namespace.Created(client: try NodeIPC.NodeClient(done), stat: s)
+  }
+
   /// Removes the node at `path`.
   public mutating func remove(_ path: String = "") throws(Failure) {
     _ = try run(Self.walks(path) + [.remove])
