@@ -12,8 +12,9 @@
 //
 // C, since they are names of Swift's own runtime, which a Swift module
 // has definitions of already. Linked by croi_user_program and
-// croi_user_library (cmake/CroiUser.cmake), and not in the floor's archive:
-// tier 1's programs have the whole runtime, whose own is right.
+// croi_user_library (cmake/CroiUser.cmake) and by kernel/tools/build-user.sh,
+// and not in the floor's archive: tier 1's programs have the whole runtime,
+// whose own is right.
 
 #include <stdint.h>
 

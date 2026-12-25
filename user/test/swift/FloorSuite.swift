@@ -1,5 +1,9 @@
 import CroiRuntime
 
+// LibcReviewSuite.c: the runtime's retain of a String's object.
+@_extern(c, "floor_bridge_retain") func bridgeRetain(_ object: UInt64) -> UInt64
+@_extern(c, "floor_bridge_retain_n") func bridgeRetain(_ object: UInt64, _ n: UInt32) -> UInt64
+
 /// The floor, the one user runtime (D49), through its C interface: what a
 /// program was started with, sleeps, threads and their ends, errno, the
 /// POSIX clock, the heap's C calls and the CPU's features (D128).
@@ -11,6 +15,7 @@ enum FloorSuite {
         environment()
         posix()
         heap()
+        strings()
         cpuFeatures()
         print("swift: floor passed")
     }
@@ -105,6 +110,48 @@ enum FloorSuite {
         }
         check(kept, "realloc keeps the contents")
         unsafe free(grown)
+    }
+
+    /// A String's second word: its object, and in the bits an address
+    /// doesn't use, what kind it is and a short one's length.
+    static func object(_ s: borrowing String) -> UInt64 { unsafe unsafeBitCast(copy s, to: (UInt64, UInt64).self).1 }
+
+    /// The references to a large String's storage: the word after its type.
+    static func references(_ object: UInt64) -> UInt64 {
+        unsafe UnsafePointer<UInt64>(bitPattern: UInt(object & 0x0fff_ffff_ffff_fff8))![1]
+    }
+
+    /// A String's object comes back from a retain as it went in, with the
+    /// bits that aren't its address (system/sys/floor/bridge.c), and each
+    /// reference taken is given back.
+    static func strings() {
+        var short = ""
+        for i in 0..<Int(td_runtime_domain != 0 ? 3 : 1) { short += i == 0 ? "a" : "b" }
+        let bits = object(short)
+        check(bits >> 56 == 0xe3, "a short String of three")
+        check(bridgeRetain(bits) == bits, "a short String retained keeps its length")
+        check(bridgeRetain(bits, 2) == bits, "and retained twice at once")
+
+        // The top four bits but the first, and the low three, are never the address's.
+        var made: InlineArray<2, UInt64> = [0x1000, 1]
+        unsafe withUnsafeMutablePointer(to: &made) { p in
+            let tagged = UInt64(UInt(bitPattern: p)) | 0x7000_0000_0000_0000
+            check(bridgeRetain(tagged) == tagged, "an object retained keeps its spare bits")
+            check(unsafe p.pointee[1] == 2, "and has a reference more")
+            check(unsafe bridgeRetain(tagged, 3) == tagged && p.pointee[1] == 5, "and three more")
+            unsafe p.pointee[1] = UInt64(Int64.max)
+            check(unsafe bridgeRetain(tagged) == tagged && p.pointee[1] == UInt64(Int64.max), "static data isn't counted")
+        }
+
+        var large = ""
+        for _ in 0..<64 { large += short }
+        let storage = object(large), before = references(storage)
+        var copies: [String] = []
+        for _ in 0..<100 { copies.append(large) }
+        check(references(storage) == before + 100, "a hundred copies are a hundred references")
+        copies.removeAll()
+        check(references(storage) == before, "let go, they are none")
+        check(large.utf8.count == 192, "and the String is whole")
     }
 
     /// The tier is what the features make it; getauxval and elf_aux_info

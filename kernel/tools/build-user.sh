@@ -60,6 +60,8 @@ sum256="shasum -a 256"; command -v sha256sum >/dev/null 2>&1 && sum256=sha256sum
 object "$bare/start_$arch.S" "$tmp/start.o" -DATH_ABI_STAMP="0x$($sum256 <"$golden" | cut -c1-16)"
 object "$bare/rt.c" "$tmp/rt.o" -fno-builtin -fPIE -O2
 object "$lib/words.c" "$tmp/words.o" -fno-builtin -fPIE -O2
+# The retains that keep a short String whole, in place of the toolchain's weak ones, as cmake/CroiUser.cmake has them.
+object "$sys/floor/bridge.c" "$tmp/bridge.o" -fno-builtin -fPIE -O2
 flags=(-target $triple -I "$sys/abi/include" -Xcc -std=c23 -enable-experimental-feature Lifetimes -enable-experimental-feature Embedded -enable-experimental-feature Extern -parse-as-library -wmo -Osize -Xfrontend -function-sections -Xfrontend -disable-stack-protector ${extra[@]+"${extra[@]}"})
 # Sys is a module of its own (system/sys): every program imports it. SysABI is the ABI's values (abi.h, through abi/include's module).
 # The headers any of it may include: C's are found by their paths, so all count.
@@ -137,7 +139,7 @@ used+=("${mains[@]}")
 "$tc/swiftc" "${flags[@]}" -module-name "User_${prog//-/_}" -I "$tmp" -I "$here/../crypto/accel/include" -c "${mains[@]}" -o "$tmp/main.o"
 # One segment for the headers and code, one for data: loadable at 128 GiB + 64 KiB (Crucible.userBase and a little).
 "$tc/ld.lld" --error-limit=0 -nostdlib -static --gc-sections -z max-page-size=4096 -z common-page-size=4096 -z noseparate-code --no-rosegment \
-  --image-base=0x2000010000 -e _start -o "$out" "$tmp/call.o" "$tmp/start.o" "$tmp/rt.o" "$tmp/words.o" "$tmp/sysabi.o" "$tmp/sys.o" ${objs[@]+"${objs[@]}"} "$tmp/main.o" $([ "$ipc" = 1 ] && echo "$tc/../lib/swift/embedded/$triple/libswiftUnicodeDataTables.a")
+  --image-base=0x2000010000 -e _start -o "$out" "$tmp/call.o" "$tmp/start.o" "$tmp/rt.o" "$tmp/words.o" "$tmp/bridge.o" "$tmp/sysabi.o" "$tmp/sys.o" ${objs[@]+"${objs[@]}"} "$tmp/main.o" $([ "$ipc" = 1 ] && echo "$tc/../lib/swift/embedded/$triple/libswiftUnicodeDataTables.a")
 # As cmake/CheckNoPlaceholder.cmake: the text a value without a description becomes.
 ! grep -qa 'cannot print value in embedded Swift' "$out" || { echo "$out puts a value with no description into a String: print its rawValue or a text of its own" >&2; rm -f "$out"; exit 1; }
 # What it was made from, for ninja: each file, and each directory that has one.
