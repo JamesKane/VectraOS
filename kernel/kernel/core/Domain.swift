@@ -430,6 +430,31 @@ enum Domain {
         return down ? max(v, lo) : min(v, hi)
     }
 
+    /// The memory in the domain's tables from address `from` on, as far as one hold goes: the pages that no other entry of any table names, and the bytes
+    /// that are its share, a page's divided by the entries that name it (`CoreFrames.mapRefs`). `next` is where to go on, always past `from`, or 0
+    /// when nothing is left. Another domain's entry goes before its count does, so for a moment a page can seem shared by one more than there are.
+    static func shares(_ rec: UInt64, from: UInt64) -> (next: UInt64, own: UInt64, bytes: UInt64) {
+        lock(rec); defer { unlock(rec) }
+        var h = Hold(), at = from, own: UInt64 = 0, bytes: UInt64 = 0
+        while h.left {
+            guard root(rec) != 0, let m = nearest(rec, at, Crucible.userLimit, &h, where: { !$0.access.isDevice })?.mapping else { return (0, own, bytes) }
+            at = max(at, m.va)
+            while at < m.end, h.left {
+                let gap = Crucible.hole(root(rec), at)
+                h.looks -= 1
+                if gap == 0, let t = Crucible.translate(root(rec), at) {
+                    let refs = max(1, CoreFrames.mapRefs(UInt32(truncatingIfNeeded: t.pa >> 12)))
+                    if refs == 1 { own += 1 }
+                    bytes += pageBytes / refs
+                    h.pages -= 1
+                }
+                let step = max(gap, pageBytes)
+                at = min((at & ~(step - 1)) + step, m.end)
+            }
+        }
+        return (at < Crucible.userLimit ? at : 0, own, bytes)
+    }
+
     /// The mapping lowest in `[a, b)` (the highest if `last`) of those `wanted`; of a device's alone, looked for only where there are some, if `device`.
     /// One look goes through the list at most once.
     private static func nearest(_ rec: UInt64, _ a: UInt64, _ b: UInt64, last: Bool = false, device: Bool = false, _ h: inout Hold,

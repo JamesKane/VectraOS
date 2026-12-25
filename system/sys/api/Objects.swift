@@ -374,6 +374,19 @@ public enum Domain {
         try r.check()
         return (r.r1, r.r2)
     }
+    /// Whose the memory in its tables is, in bytes: what it alone has mapped, and its share, in which a page that several places map is divided among
+    /// them, so that all domains' shares add up to the memory in use. It takes a call for every 64 pages, and is of the moments of those calls.
+    public static func memory(_ domain: borrowing Handle) throws(Status) -> (own: UInt64, share: UInt64) {
+        var from: UInt64 = 0, own: UInt64 = 0, share: UInt64 = 0
+        repeat {
+            let r = sys(Call.domainInfo, domain.raw, 2, from)
+            try r.check()
+            own += r.r2 * 4096
+            share += r.r3
+            from = r.r1
+        } while from != 0
+        return (own, share)
+    }
     /// Makes the domain's unfillable faults calls on `endpoint` (an Endpoint or Badge with CALL).
     public static func bindFaults(_ domain: borrowing Handle, to endpoint: borrowing Handle) throws(Status) {
         try sys(Call.faultBind, domain.raw, endpoint.raw).check()

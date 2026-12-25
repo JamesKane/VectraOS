@@ -67,6 +67,51 @@ extension Core {
             #expect(Domain.unmap(a, va: va, pages: 3) == .ok && Domain.pagesPresent(a) == 3 && Domain.pagesPresent(b) == 3)
         }
 
+        /// A whole reading, call after call; how many it took.
+        static func shares(_ d: UInt64) -> (own: UInt64, bytes: UInt64, calls: Int) {
+            var at: UInt64 = 0, own: UInt64 = 0, bytes: UInt64 = 0, calls = 0
+            repeat {
+                let s = Domain.shares(d, from: at)
+                #expect(s.next == 0 || s.next > at)
+                own += s.own; bytes += s.bytes; calls += 1; at = s.next
+            } while at != 0 && calls < 100_000
+            return (own, bytes, calls)
+        }
+
+        /// A page is divided among the table entries that name it, whichever domain's, so the shares add up to what is in use.
+        @Test func aPageIsSharedAmongThoseThatMapIt() throws {
+            let (arena, _) = D.world()
+            let a = try #require(Domain.create()), b = try #require(Domain.create()), c = try #require(Domain.create())
+            let own = D.object(arena, pages: 5), both = D.object(arena, pages: 3), twice = D.object(arena, pages: 2)
+            let vo = D.map(a, own).1, va = D.map(a, both).1, vb = D.map(b, both).1, t1 = D.map(a, twice).1, t2 = D.map(a, twice).1
+            for p in 0..<5 as Range<UInt64> { #expect(Domain.fault(a, vo + p * Self.page, want: .write)) }
+            for p in 0..<3 as Range<UInt64> { #expect(Domain.fault(a, va + p * Self.page, want: .write)) }
+            #expect(Self.shares(a) == (8, 8 * Self.page, 1) && Self.shares(b) == (0, 0, 1))          // mapped in b, not touched there
+            for p in 0..<3 as Range<UInt64> { #expect(Domain.fault(b, vb + p * Self.page, want: .read)) }
+            #expect(Self.shares(a).own == 5 && Self.shares(a).bytes == 5 * Self.page + 3 * Self.page / 2)
+            #expect(Self.shares(b).own == 0 && Self.shares(b).bytes == 3 * Self.page / 2)
+            for p in 0..<2 as Range<UInt64> { for v in [t1, t2] { #expect(Domain.fault(a, v + p * Self.page, want: .write)) } }
+            #expect(Self.shares(a).own == 5)                                                         // twice in one domain: shared with itself
+            #expect(Self.shares(a).bytes + Self.shares(b).bytes == (5 + 3 + 2) * Self.page)
+            let vc = D.map(c, both).1
+            #expect(Domain.fault(c, vc, want: .read) && Self.shares(c).bytes == Self.page / 3)
+            #expect(Domain.unmap(a, va: va, pages: 3) == .ok && Self.shares(b).own == 2)             // its own again, but for c's
+        }
+
+        /// A device's window in between is passed over; a range longer than a hold, and one with great holes, take several calls and miss nothing.
+        @Test func aReadingGoesOnWhereTheLastEnded() throws {
+            let (arena, _) = D.world()
+            let d = try #require(Domain.create()), o = D.object(arena, pages: 300), base: UInt64 = 0x40_0000_0000
+            #expect(D.map(d, o, hint: base).1 == base)
+            for p in 0..<300 as Range<UInt64> where p % 3 != 1 { #expect(Domain.fault(d, base + p * Self.page, want: .write)) }
+            let (st, dev) = Domain.mapDevice(d, firstPage: 1 << 30, objectPages: 2, offset: 0, pages: 2, hint: base + 300 * Self.page, access: D.rw, ceiling: D.rw)
+            #expect(st == .ok && dev == base + 300 * Self.page && Domain.fault(d, dev, want: .read))
+            let sparse = D.object(arena, pages: 1 << 21), far = D.map(d, sparse, hint: base + (1 << 33)).1       // 8 GiB, a page every GiB
+            for g in 0..<8 as Range<UInt64> { #expect(Domain.fault(d, far + g << 30, want: .write)) }
+            let r = Self.shares(d)
+            #expect(r.own == 208 && r.bytes == 208 * Self.page && r.own == Domain.pagesPresent(d) && r.calls > 3)
+        }
+
         @Test func aTouchThatFindsNoFrameAndADevicesPageCountNothing() throws {
             let (arena, _) = D.world()
             let d = try #require(Domain.create()), hole = D.object(arena, pages: 1), there = D.object(arena, pages: 1, eager: true)
@@ -92,12 +137,18 @@ extension Core {
             let uses = L.call(maker, .domainInfo, hc, 1), plain = L.call(maker, .domainInfo, hc)
             #expect(uses.status == .ok && uses.r1 == 0 && uses.r2 == 4)
             #expect(plain.status == .ok && plain.r1 == 0 && plain.r2 == 0 && plain.r3 == 0)
-            #expect(L.call(maker, .domainInfo, hc, 2).status == .invalid && L.call(maker, .domainInfo, hc, ~0).status == .invalid)
+            #expect(L.call(maker, .domainInfo, hc, 3).status == .invalid && L.call(maker, .domainInfo, hc, ~0).status == .invalid)
+            let whose = L.call(maker, .domainInfo, hc, 2)
+            #expect(whose.status == .ok && whose.r1 == 0 && whose.r2 == 4 && whose.r3 == 4 * Self.page)
+            #expect(L.call(maker, .domainInfo, hc, 2, at.r1 + 2 * Self.page).r2 == 2)                // from an address on
+            for bad in [1, at.r1 + 8, Crucible.userLimit, ~UInt64(4095)] as [UInt64] { #expect(L.call(maker, .domainInfo, hc, 2, bad).status == .invalid) }
             let blind = L.give(maker, hc, L.all & ~Rights.inspect.bits, to: maker)
             #expect(L.call(maker, .domainInfo, blind, 1).status == .noRights)
             #expect(L.call(maker, .domainKill, hc, 3).status == .ok)
             let after = L.call(maker, .domainInfo, hc, 1)
             #expect(L.call(maker, .domainInfo, hc).r1 == 2 && after.status == .ok && after.r2 == 0)  // its handle is still open
+            let none = L.call(maker, .domainInfo, hc, 2)
+            #expect(none.status == .ok && none.r1 == 0 && none.r2 == 0 && none.r3 == 0)
         }
     }
 }

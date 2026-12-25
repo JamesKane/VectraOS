@@ -86,6 +86,28 @@ extension Launcher {
         return out
     }
 
+    /// `memory`: a line for each service, `NAME processes N private P share S`, in bytes, what it started counted with it, and one for the launcher.
+    var memory: String {
+        var lines: [(number: UInt64, name: String, processes: Int, own: UInt64, share: UInt64)] = []
+        for p in runningPrograms() {
+            guard let m = try? Domain.memory(p.instance.domain) else { continue }                 // it ended meanwhile
+            let service = p.above.first ?? p.number
+            if let i = lines.firstIndex(where: { $0.number == service }) {
+                lines[i].processes += 1; lines[i].own += m.own; lines[i].share += m.share
+            } else if p.above.isEmpty {
+                lines.append((service, p.name, 1, m.own, m.share))
+            } else {
+                lines.append((service, "ended", 1, m.own, m.share))                               // its service has ended, and it runs on
+            }
+        }
+        let me = Handle(raw: Process.own)                                                         // borrowed: given up below, not closed
+        if let m = try? Domain.memory(me) { lines.append((0, "launcher", 1, m.own, m.share)) }
+        _ = me.release()
+        var text = ""
+        for l in lines { text += "\(l.name) processes \(l.processes) private \(l.own) share \(l.share)\n" }
+        return text
+    }
+
     /// The last name of a path. In a loop (the arm64 short-String rule).
     static func lastName(_ path: String) -> String {
         var name: [UInt8] = []

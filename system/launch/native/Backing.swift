@@ -578,9 +578,9 @@ extension Launcher {
     }
   }
 
-  /// The control tree's files beside the shared ones: the crash records and the sampler.
+  /// The control tree's files beside the shared ones: the crash records, the services' memory and the sampler.
   func controlNodes(_ tree: NodeTree) -> [TreeNode] {
-    [tree.text("crash", read: { [self] in backing.crashes.text() })] + traceNodes(tree)
+    [tree.text("crash", read: { [self] in backing.crashes.text() }), tree.text("memory", read: { [self] in memory })] + traceNodes(tree)
   }
 
   /// Runs `body` once, `ns` from now, on the dispatcher's thread.

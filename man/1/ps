@@ -40,6 +40,6 @@ kill(1), proc(4)
 
 # BUGS
 
-Memory that several processes share is in the number of each (proc(4)).
+A process's memory is its share of what it has mapped, so it changes when another that shares pages with it starts or ends (proc(4)).
 The time in the system is in the time in user mode, and is itself 0:00 (proc(4)).
 The note group, the real time and the priorities aren't kept (proc(4)): `-n` prints `?`, and the others print 0.

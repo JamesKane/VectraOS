@@ -11,8 +11,9 @@ lang c
 domain_create(flags) -> handle
 domain_kill(domain, code)
 fault_bind(domain, endpoint)
-domain_info(domain, what) -> state, exit code, live threads (what 0)
+domain_info(domain, what, from) -> state, exit code, live threads (what 0)
                          -> CPU time, pages (what 1)
+                         -> next address, own pages, share in bytes (what 2)
 ```
 
 # DESCRIPTION
@@ -49,6 +50,14 @@ No reading is less than one before it, and a dead domain keeps its time.
 A page is there from its first touch until it is unmapped, its Memory shrinks or the domain ends; a dead domain has none.
 A page counts at each address it is mapped at and in every domain that maps it, so the sum over the domains is more than what is in use (the support page has that, `total` less `free`).
 Not counted are a window's pages, the support page, the tables themselves and the kernel's records, and memory that was made but is not mapped.
+
+With <what> 2 it returns whose those pages are, for the mappings from address <from> on: the address to go on from, or 0 when that was all; the pages that nothing else maps; and the domain's share in bytes.
+In the share a page is divided by the number of places it is mapped at, in all domains together, so the shares of all domains add up to the mapped memory in use, less the fraction of a byte that each division drops.
+One call looks at 64 pages at most, so a program starts with <from> 0 and calls again with the address returned, which is always higher, until it is 0.
+A page mapped at two addresses of one domain is not its alone, though its share of it is whole.
+A page of a Memory that others hold too is its alone until another domain touches it.
+The results of several calls are of several moments, so while memory is mapped and unmapped their sum can differ from what <what> 1 counts.
+<from> is a multiple of 4096 within the addresses a program may use, or the call is `ATH_INVALID`; <what> 0 and 1 ignore it.
 Any other <what> is `ATH_INVALID`.
 
 # SEE ALSO

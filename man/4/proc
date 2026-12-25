@@ -27,7 +27,7 @@ A manifest mounts it with `mount /proc proc`: `proc` names the launcher's tree w
 Each process's directory holds:
 
 : `status`
-  One line, as Plan 9's: the process's name, its user and its state, padded to 27, 27 and 11 columns, then nine numbers of 11: milliseconds of CPU time in user mode, in the system and in real time, the same three for its children, its memory in KiB (every page it has touched and still maps, ath-domain(2)), and its base and current priority.
+  One line, as Plan 9's: the process's name, its user and its state, padded to 27, 27 and 11 columns, then nine numbers of 11: milliseconds of CPU time in user mode, in the system and in real time, the same three for its children, its memory in KiB (its share of the pages it has touched and still maps, a page that several places map divided among them, ath-domain(2)), and its base and current priority.
   The state is `Running`, and `Moribund` as it ends.
 : `jobs`
   The numbers of the processes above it, outermost first, and its own, in one line: its service's, then each program's down to it.
@@ -96,7 +96,7 @@ The drivers it started are ended each by its own number, and devmgr starts them 
 
 The kernel doesn't tell the system's time apart, so all of a process's CPU time is in the number for user mode and the system's is 0.
 The real time, the children's times and the priorities are 0 too.
-Memory that several processes share, a library's code above all, is in the number of each, so the numbers add up to more than what is in use (`memory`).
+A process's memory changes when another that shares pages with it, a library's code above all, starts or ends.
 No process is `Broken` or has `regs`: one that faults is ended, and its registers are in its record (crash(6)).
 There is no way to give a running program a note from outside, so `interrupt` and `hangup` are refused; rc(1) ends what it started when its own terminal is interrupted.
 A process's number is given to another once it has ended and nothing holds its domain.

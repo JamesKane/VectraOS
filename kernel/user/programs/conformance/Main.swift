@@ -269,7 +269,7 @@ func usage() throws(Status) {
     check(first > 0 && second > first, "a running thread's time is in its domain's, and grows", got: second)
     let idle = try Domain.create()
     check(sys(Call.domainInfo, idle.raw, 1).r1 == 0, "a domain with no thread has had no time")
-    expect(sys(Call.domainInfo, Process.own, 2).status, S.invalid, "domain_info of something it doesn't know")
+    expect(sys(Call.domainInfo, Process.own, 3).status, S.invalid, "domain_info of something it doesn't know")
 }
 
 // A budget is made whole each period: a thread allowed 1 tick in 4 spins until 20 ms have passed, which takes several periods. Were the

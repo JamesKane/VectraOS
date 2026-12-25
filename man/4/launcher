@@ -30,6 +30,9 @@ The launcher's tree, at `/svc/launcher` in a service whose manifest says `launch
 - `about` is a line for each service that describes itself: its name, its group and the sentence, apart by tabs.
 - `trace/ctl`, `trace/kernel.trace` and `trace/procs` are the kernel's sampler (trace(8)): `ctl` takes `start [hz N] [pages N]` and `stop`; `kernel.trace` is the recording, in trace(6)'s format, and `procs` names the programs running, the services' and those they started, and where the code of each runs: its file in the boot image, or an app's on the volume (`/data/apps/<app>/bin/<program>`).
   A recording stays readable until the next `start`.
+- `memory` is what each service has mapped, a line each: `NAME processes N private P share S`, in bytes, with what the service started counted in its line, and the launcher's own last.
+  `private` is what nothing else maps; `share` is that and its part of what is mapped elsewhere too, so the shares add up (ath-domain(2)).
+  Programs whose service has ended are in a line named `ended`.
 - `crash` is this boot's faults that no thread handled, a record for each cause (crash(6)): what faulted and where, the thread's registers, its backtrace and where its code runs.
   Once fs(4) answers, the records are kept on the volume as `/data/crash/<n>`.
   The launcher ends the faulting domain with the code 0x46, and the restart policy then applies; it logs `<service> faulted: <kind> at <address>, pc <pc>`.
@@ -56,6 +59,6 @@ The cpu link is a service of the launcher like the rest, `cpu -L` (cpu(8), its m
 A service's threads are not listed; only its state and restart count are.
 Programs the shell starts are named in `trace/procs`, `crash` and proc(4) alone, not in `status` or `about`.
 A service is ended with `kill`'s exit code (0x4b) and is not given time to finish; there is no ordered stop that waits.
-There is no `memory` file: the kernel doesn't count what a domain holds.
+`memory` is read process by process, so while programs start, end or map memory its lines are of slightly different moments.
 A call on a service's tree has no time limit, so a service that answers no calls can hold up a restart of one that uses it.
 The launcher watches at most 62 running services.

@@ -111,7 +111,7 @@ enum Syscall {
         case .domainCreate:
             return domainCreate(table, arena, authority: a0 & Domain.authority(domain))
         case .domainInfo:
-            return domainInfo(table, arena, h, what: a1)
+            return domainInfo(table, arena, h, what: a1, from: a2)
         case .waitsetCreate:
             return waitsetCreate(table, arena)
         case .waitsetWatch:
@@ -489,15 +489,17 @@ extension Syscall {
         return SyscallResult(status: .ok, r1: h.raw)
     }
 
-    /// domain_info(domain, what): what 0: state (0 live, 1 dying, 2 dead: its memory and handles are given back), exit code (once it is dead), live
-    /// threads. 1, what it uses: its CPU time in nanoseconds, the pages of memory in its tables.
-    static func domainInfo(_ table: UInt64, _ arena: (Kind) -> UInt64, _ h: Handle, what: UInt64) -> SyscallResult {
-        guard what <= 1 else { return SyscallResult(status: .invalid) }
+    /// domain_info(domain, what, from): what 0: state (0 live, 1 dying, 2 dead: its memory and handles are given back), exit code (once it is dead), live
+    /// threads. 1, what it uses: its CPU time in nanoseconds, the pages of memory in its tables. 2, whose that memory is, from address `from` on: the
+    /// address to go on from (0: that was all), the pages it alone maps, its share in bytes (`Domain.shares`).
+    static func domainInfo(_ table: UInt64, _ arena: (Kind) -> UInt64, _ h: Handle, what: UInt64, from: UInt64) -> SyscallResult {
+        guard what <= 1 || what == 2 && from & (Domain.pageBytes - 1) == 0 && from < Crucible.userLimit else { return SyscallResult(status: .invalid) }
         let (s, e) = CapTable.resolve(table, h, kind: .domain, need: .inspect, arena: arena)
         guard s == .ok, let e else { return SyscallResult(status: s) }
         defer { Arena.unpin(arena(.domain), e.index) }
         let rec = Arena.data(arena(.domain), e.index)
         if what == 1 { return SyscallResult(status: .ok, r1: Domain.cpuTime(rec), r2: Domain.pagesPresent(rec)) }
+        if what == 2 { let s = Domain.shares(rec, from: from); return SyscallResult(status: .ok, r1: s.next, r2: s.own, r3: s.bytes) }
         return SyscallResult(status: .ok, r1: Domain.toldState(rec), r2: Domain.exitCode(rec), r3: Domain.liveThreads(rec))
     }
 }

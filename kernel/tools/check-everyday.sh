@@ -36,6 +36,15 @@ done
 ! grep -aE '^[^ ]+ (exited|failed|refused)' "$work/status.out" || fail "a service ended" "$work/status.out"
 has status mine && has status 'device /dev/sdZ0/data' || fail "/data isn't in memory" "$work/status.out"
 ! grep -axE '(desktop|log)-test|wedge|ringtest|drive' "$work/status.out" || fail "the test image's programs are in it" "$work/status.out"
+# What each service has mapped: a line for each that runs, the desktop's with memory of their own, and no service's share below what is its alone.
+cpu memory 'cat /svc/launcher/memory; cat /proc/memory'
+grep -aE ' processes ' "$work/memory.out"
+for s in fs windows deskbar tracker launcher; do
+  grep -aqE "^$s processes [1-9][0-9]* private [1-9][0-9]* share [1-9][0-9]*\$" "$work/memory.out" || fail "no memory of $s" "$work/memory.out"
+done
+awk '/ processes / { n++; if ($7 < $5) bad = 1; sum += $7 } $1 == "total" { total = $2 } $1 == "free" { free = $2 }
+  END { print "the services map " sum " bytes; " total - free " are in use"; exit !(n > 0 && !bad && total > 0 && sum <= total - free) }' "$work/memory.out" \
+  || fail "the services' memory doesn't add up" "$work/memory.out"
 # ATHANOR_EVERYDAY_APPS: the apps the image has besides, in a tree with tier 1.
 # Each app that Deskbar's menu lists (the launcher's `apps`, but for its tests), started as the menu does: its window is on the desktop, or, for one that draws
 # on a GPU, it ends saying there is none, as here.
