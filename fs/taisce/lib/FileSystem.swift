@@ -343,19 +343,20 @@ public struct FileSystem<Device: BlockDevice>: ~Copyable, FileReading {
   }
 
   /// Moves `fromName` in `fromDir` to `toName` in `toDir`, replacing what's
-  /// there as POSIX rename does.
-  public mutating func rename(_ fromDir: UInt64, _ fromName: [UInt8], _ toDir: UInt64, _ toName: [UInt8], now: UInt64)
-    throws(TaisceError)
+  /// there as POSIX rename does, or with `replacing` false, refusing
+  /// (`exists`) if anything is, another name of the same file too.
+  public mutating func rename(_ fromDir: UInt64, _ fromName: [UInt8], _ toDir: UInt64, _ toName: [UInt8],
+                              replacing: Bool = true, now: UInt64) throws(TaisceError)
   {
     let freeing = try reclaiming { (fs: inout Self) throws(TaisceError) in
-      try fs.move(fromDir, fromName, toDir, toName, now: now)
+      try fs.move(fromDir, fromName, toDir, toName, replacing: replacing, now: now)
     }
     if let freeing { try destroy(freeing) }
   }
 
   /// Rename's first batch; returns the node it replaced, to free, if any.
-  mutating func move(_ fromDir: UInt64, _ fromName: [UInt8], _ toDir: UInt64, _ toName: [UInt8], now: UInt64)
-    throws(TaisceError) -> UInt64?
+  mutating func move(_ fromDir: UInt64, _ fromName: [UInt8], _ toDir: UInt64, _ toName: [UInt8], replacing: Bool,
+                     now: UInt64) throws(TaisceError) -> UInt64?
   {
     try Self.checkName(toName)
     var c = Changes()
@@ -374,6 +375,7 @@ public struct FileSystem<Device: BlockDevice>: ~Copyable, FileReading {
     }
     var freeing: UInt64? = nil
     if let target = try entry(toDir, toName, &c) {
+      guard replacing else { throw .exists }
       if target.ino == source.ino { return nil }  // two names for one file: nothing to do
       if source.type == .directory {
         guard target.type == .directory else { throw .notDirectory }

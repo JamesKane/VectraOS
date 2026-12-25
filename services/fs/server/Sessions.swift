@@ -391,10 +391,18 @@ struct DirectorySession: NodeSession, FsIPC.DirectoryHandler {
   }
 
   mutating func rename(_ from: String, to: String) throws(FsIPC.FsError) {
+    try moved(from, to, replacing: true)
+  }
+
+  mutating func move(_ from: String, to: String) throws(FsIPC.FsError) {
+    try moved(from, to, replacing: false)
+  }
+
+  func moved(_ from: String, _ to: String, replacing: Bool) throws(FsIPC.FsError) {
     let (fromDir, fromName) = try service.parent(of: from, below: ino)
     let (toDir, toName) = try service.parent(of: to, below: ino)
     try service.call { (s: FsService) throws(TaisceError) in
-      try s.fs.rename(fromDir, fromName, toDir, toName, now: FsService.now)
+      try s.fs.rename(fromDir, fromName, toDir, toName, replacing: replacing, now: FsService.now)
     }
     service.cacheRenamed()  // any mapped file's path may have moved
     service.changed()

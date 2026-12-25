@@ -113,6 +113,22 @@ let root = FileSystem<MemoryDevice>.root
   try fs.check()
 }
 
+@Test func aRenameThatReplacesNothingRefusesATakenName() throws {
+  var fs = try newFS()
+  let d = try fs.create(root, n("d"), .directory, mode: 0o755, now: 2)
+  _ = try fs.create(root, n("empty"), .directory, mode: 0o755, now: 2)
+  let f = try fs.create(root, n("f"), .file, mode: 0o644, now: 2)
+  let g = try fs.create(d, n("f"), .file, mode: 0o644, now: 2)
+  #expect(throws: TaisceError.exists) { try fs.rename(root, n("f"), d, n("f"), replacing: false, now: 3) }
+  #expect(throws: TaisceError.exists) { try fs.rename(root, n("d"), root, n("empty"), replacing: false, now: 3) }
+  try fs.link(f, root, n("again"), now: 4)
+  #expect(throws: TaisceError.exists) { try fs.rename(root, n("f"), root, n("again"), replacing: false, now: 5) }
+  #expect(try fs.lookup(d, n("f")) == g && fs.lookup(root, n("f")) == f)
+  try fs.rename(root, n("f"), d, n("free"), replacing: false, now: 6)
+  #expect(try fs.lookup(d, n("free")) == f)
+  try fs.check()
+}
+
 @Test func anOpenFileOutlivesItsNameAndACrash() throws {
   var fs = try newFS()
   let f = try fs.create(root, n("tmp"), .file, mode: 0o600, now: 2)

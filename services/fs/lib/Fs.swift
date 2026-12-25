@@ -13,7 +13,7 @@
 import IPC
 import Node
 
-@IPCLibrary(id: "todhchai.fs", version: 6)
+@IPCLibrary(id: "todhchai.fs", version: 7)
 public enum FsIPC {
   public enum FsError: Int32, IPCErrorCode, Sendable {
     case notFound = 1
@@ -194,6 +194,9 @@ public enum FsIPC {
     @since(3) func wholeListing(attributes: [String]) throws(FsError) -> Handle
     /// Moves `from` to `to`, both paths below this directory.
     func rename(_ from: String, to: String) throws(FsError)
+    /// As `rename`, but it replaces nothing: `exists` if there is anything
+    /// at `to`, looked up in the same transaction as the move.
+    @since(7) func move(_ from: String, to: String) throws(FsError)
     /// The nodes matching `text` (filesystem.md §6); `scan` allows a query
     /// no index serves.
     func query(_ text: String, scan: Bool) throws(FsError) -> [Match]

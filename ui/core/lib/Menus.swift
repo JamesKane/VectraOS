@@ -30,8 +30,11 @@ public struct MenuSpec {
 
   /// The Edit menu of a window with text fields: the fields' own commands,
   /// in the order every program has them, then the window's.
-  public static func edit(_ more: [MenuItem] = []) -> MenuSpec {
-    var items = ["edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.selectAll"].map { MenuItem($0) }
+  /// `undo` and `redo` say what the window's own Undo and Redo would take
+  /// back or do again ("rename"), if there is anything.
+  public static func edit(_ more: [MenuItem] = [], undo: String? = nil, redo: String? = nil) -> MenuSpec {
+    var items = MenuItem.undo(undo, redo: redo)
+      + ["edit.cut", "edit.copy", "edit.paste", "edit.selectAll"].map { MenuItem($0) }
     for i in items.indices { items[i].ofField = true }
     items[2].ruleBefore = true
     items[5].ruleBefore = true
@@ -62,6 +65,9 @@ public struct MenuItem {
   public var keys: String?
   /// The focused text field's (Copy): dimmed while none has the focus.
   var ofField = false
+  /// What it says when no field has the focus and the window has its own
+  /// use for it ("Undo rename").
+  var ownLabel: String?
   /// The Help menu's search, with its text; and a result of it, which shows
   /// where a command is.
   var search: String?
@@ -83,11 +89,27 @@ public struct MenuItem {
     self.submenu = submenu
   }
 
+  /// Undo and Redo of a window that has a history of its own: the focused
+  /// field's while one has the focus, else the window's, naming what they
+  /// would take back or do again ("Undo rename"), dimmed for nil.
+  public static func undo(_ undo: String?, redo: String?) -> [MenuItem] {
+    var items = [MenuItem("edit.undo"), MenuItem("edit.redo")]
+    items[0].ownLabel = undo.map { "Undo " + $0 }
+    items[1].ownLabel = redo.map { "Redo " + $0 }
+    for i in items.indices { items[i].ofField = true }
+    return items
+  }
+
   /// A submenu with no action of its own.
   public static func submenu(_ label: String, ruleBefore: Bool = false, holds: [String] = [],
                              _ children: @escaping () -> [MenuItem]) -> MenuItem
   {
     MenuItem("", label: label, ruleBefore: ruleBefore, holds: holds, submenu: children)
+  }
+
+  /// No field has the focus: the window's own, or dimmed.
+  mutating func leaveField() {
+    if let ownLabel { label = ownLabel } else { dimmed = true }
   }
 
   /// Its id among `entries`: its action's name, by its place too when
@@ -145,10 +167,8 @@ extension UI {
   /// room here.
   public mutating func menuBar(_ id: String, _ menus: [MenuSpec]) {
     // The fields' commands, before the first field is built.
-    if menus.contains(where: { $0.entries.contains { $0.ofField } }) {
-      declareUndo()
-      declareEditing()
-    }
+    if menus.contains(where: { $0.entries.contains { $0.ofField } }) { declareUndo() }
+    if menus.contains(where: { $0.entries.contains { $0.ofField && $0.action == "edit.cut" } }) { declareEditing() }
     declareMenuKeys()
     let editing = editingText
     let own = menus, menus = own + [MenuSpec("Help", ["help.search"])]
@@ -202,7 +222,7 @@ extension UI {
       let shown = openMenu == titles[i] && r != nil
       let at = (r?.x ?? 0, (r?.y ?? 0) + (r?.height ?? 0))
       var entries = i == own.count ? (shown ? helpEntries(own) : []) : m.entries
-      if !editing { for n in entries.indices where entries[n].ofField { entries[n].dimmed = true } }
+      if !editing { for n in entries.indices where entries[n].ofField { entries[n].leaveField() } }
       if menu("m\(i)", shown: shown, at: at, entries: entries, hasDefault: false) && openMenu == titles[i] { openMenu = 0 }
     }
     // The open menu couldn't use a Left or Right: the bar's next or

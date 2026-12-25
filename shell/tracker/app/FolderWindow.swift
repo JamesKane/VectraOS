@@ -57,6 +57,62 @@ public final class FileClipboard {
   public init() {}
 }
 
+/// What Tracker did to files, in any of its windows, for Undo and Redo: a
+/// paste changes two folders, a query's window files of any, and a window
+/// may be closed since. It ends with Tracker.
+public final class FileHistory {
+  nonisolated(unsafe) public static let shared = FileHistory()
+  var stack = UndoStack<FileOperation>()
+  public init() {}
+
+  public var undoLabel: String? { stack.undoLabel }
+  public var redoLabel: String? { stack.redoLabel }
+
+  /// Records what was done, if anything was.
+  public func record(_ o: FileOperation) {
+    if !o.isEmpty { stack.record(o.label, before: o, after: o) }
+  }
+
+  /// A rename of what the last operation made, as part of making it: the
+  /// name given to a new folder. False if it wasn't that.
+  func named(_ node: UInt64, from: String, to: String) -> Bool {
+    guard !stack.canRedo, var o = stack.last, o.steps.count == 1,
+      o.steps[0] == FileStep(node: node, undone: nil, done: from)
+    else { return false }
+    o.steps[0].done = to
+    stack.done(as: o)
+    return true
+  }
+
+  /// Takes the last operation back, or with `again` does the last one
+  /// undone again: what came of it, nil if there is none. What couldn't be
+  /// done of it is forgotten.
+  func step(again: Bool, _ volume: Volume) -> FileOutcome? {
+    guard let o = again ? stack.redo() : stack.undo() else { return nil }
+    let out = again ? volume.redo(o) : volume.undo(o)
+    let left = out.operation.isEmpty ? nil : out.operation
+    if again { stack.done(as: left) } else { stack.undone(as: left) }
+    return out
+  }
+}
+
+extension FileOutcome {
+  /// A window's line about it, `did` being "Undid" or "Did": what went
+  /// otherwise than asked, or where it happened if not in `folder`.
+  func message(undoing: Bool, in folder: String?) -> String? {
+    let what = undoing ? "undo" : "redo"
+    if let taken, operation.isEmpty { return "Can't \(what) the rename: \"\(taken)\" is taken" }
+    if operation.isEmpty { return "Can't \(what) the \(operation.label): what it changed isn't there any more" }
+    if failed > 0 { return "Couldn't \(what) all of the \(operation.label): \(failed) left as \(failed == 1 ? "it is" : "they are")" }
+    if let r = renamed { return "\"\(r.from)\" is taken there, so it is \"\(r.to)\"" }
+    // Somewhere this window doesn't show.
+    guard let m = moves.last, let folder else { return nil }
+    let from = Path.split(m.from).folder, to = Path.split(m.to).folder
+    if from == folder || to == folder { return nil }
+    return "\(undoing ? "Undid" : "Did") the \(operation.label) in \(to.isEmpty ? "/" : to)\(undoing ? "" : " again")"
+  }
+}
+
 extension TrackerHost {
   /// Routes the entry at `path` (Open on a file, or Route on anything):
   /// a file by its `sys:type`, a folder as its path in text.
@@ -106,6 +162,12 @@ public final class FolderWindow: App {
   /// The entry being renamed, and its text.
   public var renaming: UInt64?
   public var renameText = ""
+  /// The entry just made here, whose first rename is part of making it.
+  var naming: UInt64?
+  /// What Undo takes back: all of Tracker's windows', or a test's own.
+  public var history = FileHistory.shared
+  /// What Copy and Cut fill, likewise.
+  public var clipboard = FileClipboard.shared
   var reveal: Int?
   var typed = (text: "", time: Int64(0))
   /// The size the window was last drawn at.
@@ -206,6 +268,8 @@ public final class FolderWindow: App {
         startRename()
       },
       ActionHandler(Action("tracker.trash", .delete, label: "Move to Trash")) { [self] _ in trashSelected() },
+      ActionHandler(Action("edit.undo", .undo)) { [self] _ in takeBack(again: false) },
+      ActionHandler(Action("edit.redo", .redo)) { [self] _ in takeBack(again: true) },
       ActionHandler(Action("tracker.selectAll", .selectAll)) { [self] _ in folder.selectAll() },
       ActionHandler(Action("tracker.list", label: "As list", key: .command("1"))) { [self] _ in setView(.list) },
       ActionHandler(Action("tracker.icons", label: "As icons", key: .command("2"))) { [self] _ in setView(.icons) },
@@ -245,7 +309,7 @@ public final class FolderWindow: App {
       },
       ActionHandler(Action("tracker.quit", .quit)) { [self] _ in host?.quit() },
       routeAction(volume, { [self] in self.host }) { [self] m in self.message = m },
-    ]
+    ] + (isTrash ? [ActionHandler(Action("tracker.putBack", label: "Put back")) { [self] _ in putBack() }] : [])
   }
 
   public func openSelected() {
@@ -266,15 +330,25 @@ public final class FolderWindow: App {
 
   public func newFolder() {
     guard let name = try? volume.makeFolder(in: path), let e = try? volume.stat(Path.join(path, name)) else { return }
+    made(.newFolder, e)
+  }
+
+  /// Records an entry made here, and starts naming it.
+  func made(_ kind: FileOperation.Kind, _ e: Entry) {
+    history.record(FileOperation(kind, [FileStep(node: e.node, undone: nil, done: Path.join(path, e.name))]))
     folder.update(e)
     folder.select(e.node)
     startRename()
+    naming = e.node
   }
 
   /// A new query file here, opened.
   public func newQuery() {
     guard let p = try? volume.makeQuery(in: path, text: "name == \"*\"") else { return }
-    if let e = try? volume.stat(p) { folder.update(e) }
+    if let e = try? volume.stat(p) {
+      folder.update(e)
+      history.record(FileOperation(.newQuery, [FileStep(node: e.node, undone: nil, done: p)]))
+    }
     host?.open(query: p)
   }
 
@@ -282,13 +356,18 @@ public final class FolderWindow: App {
     guard let e = folder.selected().first else { return }
     renaming = e.node
     renameText = e.name
+    naming = nil
   }
 
   public func finishRename(keep: Bool) {
-    defer { renaming = nil }
+    defer { (renaming, naming) = (nil, nil) }
     guard keep, let node = renaming, let e = folder.entry(node: node), renameText != e.name else { return }
     do throws(TrackerError) {
-      try volume.rename(Path.join(path, e.name), to: renameText)
+      let from = Path.join(path, e.name)
+      let to = try volume.rename(from, to: renameText)
+      if naming != node || !history.named(node, from: from, to: to) {
+        history.record(FileOperation(.rename, [FileStep(node: node, undone: from, done: to)]))
+      }
       if let n = try? volume.stat(Path.join(path, renameText)) { folder.update(n) }
     } catch {
       message = error == .exists ? "\"\(renameText)\" is taken here" : "Can't rename \"\(e.name)\""
@@ -298,11 +377,53 @@ public final class FolderWindow: App {
   public func trashSelected() {
     let names = folder.selected().map { $0.name }
     guard !names.isEmpty else { return }
-    if (try? volume.trash(names.map { Path.join(path, $0) })) != nil {
-      for n in names { folder.remove(named: n) }
-    } else {
-      message = "Can't move to the Trash"
+    let (done, failed) = volume.trash(names.map { Path.join(path, $0) })
+    history.record(done)
+    for s in done.steps { folder.remove(node: s.node) }
+    message = FolderWindow.untrashed(failed)
+  }
+
+  /// What a window says of `failed` entries that couldn't go to the Trash.
+  static func untrashed(_ failed: Int) -> String? {
+    failed == 0 ? nil : "Can't move \(failed == 1 ? "1 item" : "\(failed) items") to the Trash"
+  }
+
+  /// The Trash's own window.
+  var isTrash: Bool { path == Volume.trash }
+
+  /// The selection back where each was before the Trash.
+  public func putBack() {
+    var done = FileOperation(.putBack, []), failed = 0, renamed: String?
+    for e in folder.selected() {
+      guard let s = try? volume.restore(Path.join(path, e.name)) else {
+        failed += 1
+        continue
+      }
+      done.steps.append(s)
+      folder.remove(node: e.node)
+      if case .string(let from)? = e.attributes[Volume.originAttribute], from != s.done { renamed = Path.name(s.done) }
     }
+    history.record(done)
+    message = failed > 0 ? "Can't put back \(failed == 1 ? "1 item" : "\(failed) items"): the folder is gone, or isn't known"
+      : renamed.map { "Its name is taken there, so it is \"\($0)\"" }
+  }
+
+  /// Undo, or with `again` Redo: the last thing Tracker did to files, in
+  /// this window or another. What comes back here is selected.
+  public func takeBack(again: Bool) {
+    guard renaming == nil, let out = history.step(again: again, volume) else { return }
+    if !out.moves.isEmpty { folder.clearSelection() }
+    for m in out.moves {
+      folder.remove(node: m.node)
+      if Path.split(m.to).folder == path, let e = try? volume.stat(m.to) {
+        folder.update(e)
+        folder.select(e.node, .toggle)
+      }
+    }
+    for p in out.operation.places where Path.split(p.path).folder == path {
+      if let e = try? volume.stat(p.path) { folder.update(e) }
+    }
+    message = out.message(undoing: !again, in: path)
   }
 
   // MARK: Copy, Cut, Paste, Select…, add-ons (M6l part l4b)
@@ -311,8 +432,8 @@ public final class FolderWindow: App {
   public func clip(cut: Bool) {
     let names = folder.selected().map { $0.name }
     guard !names.isEmpty else { return }
-    FileClipboard.shared.paths = names.map { Path.join(path, $0) }
-    FileClipboard.shared.cut = cut
+    clipboard.paths = names.map { Path.join(path, $0) }
+    clipboard.cut = cut
     message = "\(names.count == 1 ? "1 item" : "\(names.count) items") \(cut ? "cut" : "copied")"
   }
 
@@ -320,21 +441,24 @@ public final class FolderWindow: App {
   /// or moved if they were cut (the clipboard empties). Each pasted one
   /// is selected.
   public func paste() {
-    let clip = FileClipboard.shared
+    let clip = clipboard
     guard !clip.paths.isEmpty else { return }
     var pasted: [UInt64] = [], failed = 0
+    var done = FileOperation(clip.cut ? .move : .copy, [])
     for p in clip.paths {
       do throws(TrackerError) {
         let name: String
         if clip.cut {
           guard Path.split(p).folder != path else { continue }  // already here
           if (try? volume.stat(p))?.isDirectory == true && (path == p || path.hasPrefix(p + "/")) { throw .badName }
-          name = volume.free(Path.name(p), in: path)
-          try volume.move(p, to: Path.join(path, name))
+          guard let s = volume.step(p, into: path) else { throw .failed }
+          done.steps.append(s)
+          name = Path.name(s.done)
         } else {
           name = try volume.copy(p, into: path)
         }
         if let e = try? volume.stat(Path.join(path, name)) {
+          if !clip.cut { done.steps.append(FileStep(node: e.node, undone: nil, done: Path.join(path, name))) }
           folder.update(e)
           pasted.append(e.node)
         }
@@ -342,6 +466,7 @@ public final class FolderWindow: App {
         failed += 1
       }
     }
+    history.record(done)
     if clip.cut {
       clip.paths = []
       clip.cut = false
@@ -407,19 +532,22 @@ public final class FolderWindow: App {
       message = "Can't make a \(name) here"
       return
     }
-    folder.update(e)
-    folder.select(e.node)
-    startRename()
+    made(.newFile, e)
   }
 
   /// Every icon back on the grid, in the folder's order (Be's Clean up):
   /// their kept places forgotten.
   public func cleanUp() {
+    var done = FileOperation(.cleanUp, [])
     for e in folder.entries where e.place != nil {
       let p = Path.join(path, e.name)
-      try? volume.removeAttribute(p, FolderState.placeAttribute)
+      guard let kept = e.attributes[FolderState.placeAttribute],
+        (try? volume.removeAttribute(p, FolderState.placeAttribute)) != nil
+      else { continue }
+      done.places.append(PlaceStep(node: e.node, path: p, place: kept))
       if let n = try? volume.stat(p) { folder.update(n) }
     }
+    history.record(done)
   }
 
   /// The last frame's time (the menus' listings are this old).
@@ -477,6 +605,10 @@ public final class FolderWindow: App {
     var out = groundItems(now: now)
     if desktop {
       out.insert(.submenu("Mount", holds: ["tracker.volume"]) { [self] in mountMenu() }, at: 2)
+      // (It has no menu bar to have them.)
+      let undo = history.undoLabel, redo = history.redoLabel
+      out.insert(contentsOf: [MenuItem("edit.undo", label: undo.map { "Undo " + $0 }, dimmed: undo == nil, ruleBefore: true),
+                              MenuItem("edit.redo", label: redo.map { "Redo " + $0 }, dimmed: redo == nil)], at: 3)
     }
     return out
   }
@@ -486,7 +618,7 @@ public final class FolderWindow: App {
        walk("", now: now)
      },
      .submenu("New", holds: ["tracker.newFolder", "tracker.newQuery", "tracker.newFrom"]) { [self] in newMenu(now: now) },
-     MenuItem("tracker.paste", dimmed: FileClipboard.shared.paths.isEmpty, ruleBefore: true)] + viewItems(ruled: true) + [
+     MenuItem("tracker.paste", dimmed: clipboard.paths.isEmpty, ruleBefore: true)] + viewItems(ruled: true) + [
      MenuItem("tracker.cleanUp", dimmed: state.view == .list, ruleBefore: true), MenuItem("tracker.select"),
      MenuItem("tracker.selectAll"),
      .submenu("Add-ons", ruleBefore: true, holds: ["tracker.addOn"]) { [self] in addOnMenu() }]
@@ -496,7 +628,7 @@ public final class FolderWindow: App {
   /// Add-ons (after Route).
   func entryMenu() -> [MenuItem] {
     [MenuItem("tracker.open"), MenuItem("tracker.rename"), MenuItem("tracker.cut", ruleBefore: true),
-     MenuItem("tracker.copy"), MenuItem("tracker.trash", ruleBefore: true),
+     MenuItem("tracker.copy"), MenuItem(isTrash ? "tracker.putBack" : "tracker.trash", ruleBefore: true),
      .submenu("Add-ons", ruleBefore: true, holds: ["tracker.addOn"]) { [self] in addOnMenu() }]
   }
 
@@ -539,12 +671,14 @@ public final class FolderWindow: App {
                   },
                   MenuItem("tracker.open", dimmed: selected == 0, ruleBefore: true),
                   MenuItem("tracker.parent", dimmed: path.isEmpty), MenuItem("tracker.rename", dimmed: selected != 1),
+                ] + (isTrash ? [MenuItem("tracker.putBack", dimmed: selected == 0)] : []) + [
                   MenuItem("window.close", ruleBefore: true),
                 ]),
-               MenuSpec("Edit", entries: [MenuItem("tracker.cut", dimmed: selected == 0),
+               MenuSpec("Edit", entries: MenuItem.undo(history.undoLabel, redo: history.redoLabel) + [
+                                          MenuItem("tracker.cut", dimmed: selected == 0, ruleBefore: true),
                                           MenuItem("tracker.copy", dimmed: selected == 0),
-                                          MenuItem("tracker.paste", dimmed: FileClipboard.shared.paths.isEmpty),
-                                          MenuItem("tracker.trash", dimmed: selected == 0),
+                                          MenuItem("tracker.paste", dimmed: clipboard.paths.isEmpty),
+                                          MenuItem("tracker.trash", dimmed: selected == 0 || isTrash),
                                           MenuItem("tracker.select", ruleBefore: true), MenuItem("tracker.selectAll"),
                                           MenuItem.submenu("Add-ons", ruleBefore: true, holds: ["tracker.addOn"]) { [self] in
                                             addOnMenu()

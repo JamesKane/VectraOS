@@ -244,3 +244,4 @@ in a new file, and a line in the index below.
 - [D231. The menu bar's place is a setting, and the program draws it in either](D231-the-menu-bars-place.md) — 2026-12-25, decided by the owner; built
 - [D232. The kernel counts each domain's CPU time and pages, and domain_info gives them](D232-what-a-process-uses.md) — 2026-12-25, decided by the owner; the pages are built, the time is not
 - [D233. Tiling a window is zooming it to a part of the screen](D233-tiling-a-window.md) — 2026-12-25, decided by the owner; built; amends D116, D230
+- [D234. Tracker's file operations can be taken back](D234-undo-for-files.md) — 2026-12-25, decided by the owner; built
