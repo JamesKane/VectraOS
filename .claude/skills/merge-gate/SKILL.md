@@ -46,7 +46,9 @@ committed on main directly.
 
    Note the counts. They go in the message.
 4. A check that failed and "passed on rerun" has not passed. A flaky
-   check is removed, not retried. Find the cause, or ask.
+   check is removed, not retried. Find the cause, or ask. A failure put
+   down to the host (its GPU, its memory, its load) leaves that test
+   unjudged: say which, and run it before the merge once the host is well.
 5. rv64 has no kernel yet and no part in the gate.
 
 ## 2. Before merging

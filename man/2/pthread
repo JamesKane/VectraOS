@@ -161,3 +161,4 @@ time(2), sched(2)
 `<pthread.h>` has no `pthread_cancel`, `pthread_kill`, `pthread_sigmask`, `pthread_atfork`, barriers, spin locks, `pthread_setname_np`, scheduling calls, affinity getters (`pthread_setaffinity_np` is in sched(2)), `pthread_attr_setguardsize`, `pthread_attr_setstack`, `PTHREAD_STACK_MIN`, rwlock attribute functions, robust or process-shared mutexes, or priority protocols.
 `pthread_rwlock_timedrdlock` and `timedwrlock` are not there either.
 A deadlock on a normal mutex or on a read-write lock is not detected.
+A thread that `pthread_create` didn't start gets a record at its first pthread call, which is never freed.
