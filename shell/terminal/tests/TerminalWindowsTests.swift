@@ -112,6 +112,9 @@ extension WindowText {
   #expect(t.key(KeyPress(.backspace)) == [.input([8])])
   #expect(t.key(KeyPress(.character(0x63), control: true)) == [.input([3])])
   #expect(t.key(KeyPress(.delete)) == [.input([0x7F])])
+  // Alt is Meta: ESC, then the character.
+  #expect(t.key(KeyPress(.character(0x62), alt: true)) == [.input([0x1B, 0x62])])
+  #expect(t.key(KeyPress(.character(0x62), shift: true, alt: true)) == [.input([0x1B, 0x42])])
   #expect(t.all == "> ab")
 }
 
@@ -350,7 +353,7 @@ final class Board: @unchecked Sendable {
   #expect(t.send("ls") == [line("ls\n")])
 }
 
-@Test func theMenuCutsPastesSnarfsAndSends() throws {
+@Test func theMenuCutsCopiesPastesAndSends() throws {
   let files = WindowFiles(id: 1, label: "rc", wdir: "/")
   let w = TerminalWindow(files: files)
   let board = Board()
@@ -366,7 +369,7 @@ final class Board: @unchecked Sendable {
     try r.ui.perform(name)
     r.frame(FrameInput())
   }
-  try menu("terminal.snarf")
+  try menu("terminal.copy")
   #expect(board.text == "echo hi")
   try menu("terminal.cut")
   #expect(w.text.typed.isEmpty)
@@ -387,4 +390,34 @@ final class Board: @unchecked Sendable {
   #expect(f.mayRead)
   f.place(r, screen: screen, current: false, visible: true)
   #expect(!f.mayRead)
+}
+
+/// The menu bar over the text, whose keys no program hears; an open menu has the arrows and Escape, not the window.
+@Test func theMenuBarHasItsKeysAndAnOpenMenuTheOthers() {
+  let files = WindowFiles(id: 1, label: "rc", wdir: "/")
+  let w = TerminalWindow(files: files)
+  let board = Board()
+  w.clipboard = board.clipboard
+  var (opened, closed) = (0, 0)
+  w.openAnother = { opened += 1 }
+  w.askToClose = { closed += 1 }
+  let r = Runner(app: w, painter: Painter(theme: .base, fonts: Fonts(), cache: GlyphCache(coverageSize: 64, fieldSize: 64)),
+                 width: 400, height: 300)
+  files.write(Array("% ".utf8))
+  r.frame(FrameInput())
+  r.frame(FrameInput(text: "ls"))
+  r.frame(FrameInput())
+  w.text.document.anchor = TextPosition(line: 0, column: 2)
+  w.text.document.caret = w.text.end
+  for c: StandardCommand in [.copy, .new, .close] { r.frame(FrameInput(keys: [c.key])) }
+  #expect(board.text == "ls" && opened == 1 && closed == 1 && w.text.typed == scalars("ls"))
+  // (With no fonts here the bar's titles have no width: the context menu.)
+  r.frame(FrameInput(pointerX: 50, pointerY: 100, secondaryPressed: true))
+  r.frame(FrameInput(pointerX: 50, pointerY: 100))
+  #expect(r.ui.menuOpen)
+  r.frame(FrameInput(keys: [KeyPress(.escape)]))
+  r.frame(FrameInput())
+  #expect(!r.ui.menuOpen && !w.text.holding, "Escape closed the menu, and held nothing")
+  r.frame(FrameInput(keys: [KeyPress(.escape)]))
+  #expect(w.text.holding, "and is the window's again")
 }

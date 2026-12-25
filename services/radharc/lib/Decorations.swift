@@ -20,9 +20,13 @@ public struct Decorations: Equatable, Sendable {
   public var tabInkFocused: UInt32
   public var cursorOutline: UInt32
   public var cursorFill: UInt32
+  /// The menu bars' strip where no bar is in it, and the line under it.
+  public var menuBar: UInt32
+  public var menuBarRule: UInt32
 
   public init(desk: UInt32, body: UInt32, edge: UInt32, edgeFocused: UInt32, tab: UInt32, tabFocused: UInt32,
-              tabInk: UInt32, tabInkFocused: UInt32, cursorOutline: UInt32, cursorFill: UInt32)
+              tabInk: UInt32, tabInkFocused: UInt32, cursorOutline: UInt32, cursorFill: UInt32,
+              menuBar: UInt32 = 0xFF_FFFF, menuBarRule: UInt32 = 0)
   {
     self.desk = desk
     self.body = body
@@ -34,6 +38,8 @@ public struct Decorations: Equatable, Sendable {
     self.tabInkFocused = tabInkFocused
     self.cursorOutline = cursorOutline
     self.cursorFill = cursorFill
+    self.menuBar = menuBar
+    self.menuBarRule = menuBarRule
   }
 
   /// The theme's: `desktop`'s fill, `window.body` and `window.tab` with
@@ -43,11 +49,14 @@ public struct Decorations: Equatable, Sendable {
   public init(_ theme: Theme) {
     func rgb(_ c: UInt32) -> UInt32 { c & 0xFF_FFFF }
     let body = theme.style("window.body"), bodyFocused = theme.style("window.body.focused")
+    let bar = theme.style("menubar"), rule = theme.style("menubar.rule")
     let tab = theme.style("window.tab"), tabFocused = theme.style("window.tab.focused")
     self.init(desk: rgb(theme.style("desktop").fill), body: rgb(body.fill), edge: rgb(body.stroke),
               edgeFocused: rgb(bodyFocused.stroke), tab: rgb(tab.fill), tabFocused: rgb(tabFocused.fill),
               tabInk: rgb(tab.ink), tabInkFocused: rgb(tabFocused.ink), cursorOutline: rgb(theme.color("desk")),
-              cursorFill: rgb(theme.color("ink")))
+              cursorFill: rgb(theme.color("ink")),
+              menuBar: rgb(bar.fill >> 24 == 0 ? theme.color("chrome") : bar.fill),
+              menuBarRule: rgb(rule.fill >> 24 == 0 ? rule.ink : rule.fill))
   }
 
   /// The base theme's, until a service gives the scene its own.

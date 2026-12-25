@@ -6,7 +6,7 @@
 // is the program's, and Swift's values are cheap to keep); a change in the
 // same group as the last one joins it, as typing a word does, so one Undo
 // takes the word back. Undo and Redo are declared actions (`edit.undo`,
-// Control-Z; `edit.redo`, Control-Shift-Z), so they get their menu items,
+// Alt-Z; `edit.redo`, Alt-Shift-Z), so they get their menu items,
 // keys, scripting and accessibility entries like any other.
 //
 // A text field keeps its own stack (by key, as long as it is built) and
@@ -92,25 +92,25 @@ struct FieldHistory: Sendable {
 }
 
 extension UI {
-  /// Undo and Redo, declared (if they aren't already) with Control-Z and
-  /// Control-Shift-Z.
+  /// Undo and Redo, declared (if they aren't already) with Alt-Z and
+  /// Alt-Shift-Z.
   public mutating func declareUndo() {
     if actionIndex("edit.undo") == nil {
-      declare(Action("edit.undo", label: "Undo", key: KeyPress(.character(0x7A), control: true)))
+      declare(Action("edit.undo", .undo))
     }
     if actionIndex("edit.redo") == nil {
-      declare(Action("edit.redo", label: "Redo", key: KeyPress(.character(0x7A), shift: true, control: true)))
+      declare(Action("edit.redo", .redo))
     }
   }
 
-  /// Cut, Copy and Paste, declared (if they aren't already) with
-  /// Control-X, Control-C and Control-V: the focused field's or text
+  /// Cut, Copy, Paste and Select all, declared (if they aren't already)
+  /// with Alt-X, Alt-C, Alt-V and Alt-A: the focused field's or text
   /// area's, through `clipboard`.
   public mutating func declareEditing() {
-    for (name, label, c) in [("edit.cut", "Cut", 0x78), ("edit.copy", "Copy", 0x63), ("edit.paste", "Paste", 0x76)]
-    where actionIndex(name) == nil {
-      declare(Action(name, label: label, key: KeyPress(.character(UInt32(c)), control: true)))
-    }
+    if actionIndex("edit.cut") == nil { declare(Action("edit.cut", .cut)) }
+    if actionIndex("edit.copy") == nil { declare(Action("edit.copy", .copy)) }
+    if actionIndex("edit.paste") == nil { declare(Action("edit.paste", .paste)) }
+    if actionIndex("edit.selectAll") == nil { declare(Action("edit.selectAll", .selectAll)) }
   }
 
   /// Whether a text field has focus (it takes Undo and Redo).

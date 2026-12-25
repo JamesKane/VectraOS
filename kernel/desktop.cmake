@@ -6,6 +6,7 @@ set(_programs ${CMAKE_BINARY_DIR}/programs)
 set(_radharc ${_repo}/services/radharc)
 croi_user_program(${_programs}/radharc PIE SYS IPC MODULES VulkanDriversNative SWIFT ${_radharc}/Main.swift ${_radharc}/Desk.swift
   ${_radharc}/Display.swift ${_radharc}/Capture.swift ${_radharc}/Faces.swift ${_radharc}/Unlock.swift ${_radharc}/GPUBuild.swift
+  ${_repo}/shell/chords/lib/ChordMap.swift
   INCLUDES ${_repo}/graphics/vulkan/c/include ${_repo}/graphics/venus/c/include)
 set(ATHANOR_DESKTOP_ENTRIES bin/radharc=${_programs}/radharc)
 set(ATHANOR_DESKTOP_FILES ${_programs}/radharc)

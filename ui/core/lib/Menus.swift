@@ -27,6 +27,18 @@ public struct MenuSpec {
     self.title = title
     self.entries = entries
   }
+
+  /// The Edit menu of a window with text fields: the fields' own commands,
+  /// in the order every program has them, then the window's.
+  public static func edit(_ more: [MenuItem] = []) -> MenuSpec {
+    var items = ["edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.selectAll"].map { MenuItem($0) }
+    for i in items.indices { items[i].ofField = true }
+    items[2].ruleBefore = true
+    items[5].ruleBefore = true
+    var rest = more
+    if !rest.isEmpty { rest[0].ruleBefore = true }
+    return MenuSpec("Edit", entries: items + rest)
+  }
 }
 
 /// A menu's entry (M6l): a declared action (with the caller's label and
@@ -41,12 +53,27 @@ public struct MenuItem {
   public var ruleBefore: Bool
   /// An icon before the label (Deskbar's apps).
   public var icon: IconRef?
+  /// A choice that is on or off, or one of several: whether it is the one
+  /// in force, which a check mark at the left says. Its label never
+  /// changes. nil: a command.
+  public var checked: Bool?
+  /// The key shown for it, where the platform and not this window's bindings
+  /// has one (the window menu's Super chords).
+  public var keys: String?
+  /// The focused text field's (Copy): dimmed while none has the focus.
+  var ofField = false
+  /// The Help menu's search, with its text; and a result of it, which shows
+  /// where a command is.
+  var search: String?
+  var shows: MenuPlace?
   public var submenu: (() -> [MenuItem])?
   public var holds: [String]
   public init(_ action: String, label: String? = nil, arguments: [ActionValue] = [], dimmed: Bool = false,
-              ruleBefore: Bool = false, icon: IconRef? = nil, holds: [String] = [], submenu: (() -> [MenuItem])? = nil)
+              ruleBefore: Bool = false, icon: IconRef? = nil, checked: Bool? = nil, holds: [String] = [],
+              submenu: (() -> [MenuItem])? = nil)
   {
     self.icon = icon
+    self.checked = checked
     self.action = action
     self.label = label
     self.arguments = arguments
@@ -71,10 +98,68 @@ public struct MenuItem {
   }
 }
 
+/// Where the platform shows the menu bar when it isn't in the window: at
+/// the top of the screen, `width` across and `height` tall, its menus
+/// opening down as far as `screenHeight`. In points.
+public struct MenuBarPlace: Equatable, Sendable {
+  public var width: Float
+  public var height: Float
+  public var screenHeight: Float
+  public init(width: Float, height: Float, screenHeight: Float) {
+    self.width = width
+    self.height = height
+    self.screenHeight = screenHeight
+  }
+}
+
 extension UI {
+  /// A menu bar that isn't in the window is laid out this far above it, with
+  /// its menus, out of the way of anything in the window: the same frame
+  /// has both, and the platform shows each where it goes. (A whole number of
+  /// pixels at every scale.)
+  public static let menuBarTop: Float = -16384
+
+  /// Whether a place in the frame is the bar's, or its menus', and not the window's.
+  public static func isInMenuBar(y: Float) -> Bool { y < menuBarTop / 2 }
+
+  /// The height of a menu bar in `theme` with the line under it, in whole points.
+  public static func menuBarHeight(_ theme: Theme) -> Int {
+    let bar = theme.style("menubar"), title = theme.style("menubar.title")
+    let h = bar.padding.top + bar.padding.bottom + title.padding.top + title.padding.bottom + title.textSize * title.lineHeight
+    return Int(h.rounded(.up)) + 1
+  }
+
+  /// What bounds a menu that opens at `y`: the window and what it allows past
+  /// its edges, or the screen below the menu bar.
+  func menuRoom(at y: Float) -> (left: Float, top: Float, right: Float, bottom: Float) {
+    if let p = menuBarPlace, UI.isInMenuBar(y: y) {
+      return (0, UI.menuBarTop, p.width, UI.menuBarTop + p.screenHeight)
+    }
+    return (-overlayRoom.left, -overlayRoom.top, width + overlayRoom.right, height + overlayRoom.bottom)
+  }
+
   /// Be's menu bar, across the open box (a window's content, at its top).
+  /// Help, its last menu, is the bar's own (HelpMenu.swift). Its titles
+  /// aren't stops of Tab's: Alt-Escape opens the first. Where the platform
+  /// has a place for it outside the window (`menuBarPlace`) it takes no
+  /// room here.
   public mutating func menuBar(_ id: String, _ menus: [MenuSpec]) {
-    open(id, class: "menubar", width: .percent(1), height: .children(), axis: .horizontal, flags: [.background])
+    // The fields' commands, before the first field is built.
+    if menus.contains(where: { $0.entries.contains { $0.ofField } }) {
+      declareUndo()
+      declareEditing()
+    }
+    declareMenuKeys()
+    let editing = editingText
+    let own = menus, menus = own + [MenuSpec("Help", ["help.search"])]
+    let place = menuBarPlace
+    if let place {
+      menuBarBox = boxes.count
+      open(id, class: "menubar", width: .pixels(place.width), height: .pixels(place.height - 1), axis: .horizontal,
+           flags: [.background, .overlay], at: (0, UI.menuBarTop))
+    } else {
+      open(id, class: "menubar", width: .percent(1), height: .children(), axis: .horizontal, flags: [.background])
+    }
     accessible(.group, label: "Menu bar")
     let bar = boxes[boxes.count - 1].key
     // The titles first, so the menu that's open is settled before any
@@ -85,7 +170,7 @@ extension UI {
       titles.append(title)
       let isOpen = openMenu == title
       let s = box("t\(i)", class: isOpen ? "menubar.title.open" : "menubar.title", text: m.title,
-                  flags: [.clickable, .background, .text, .focusable])
+                  flags: [.clickable, .background, .text, .keepsFocus])
       accessible(.menu, label: m.title)
       if s.pressed {
         openMenu = isOpen ? 0 : title
@@ -96,11 +181,29 @@ extension UI {
       }
       if openMenu == title { openMenuBar = bar }
     }
+    if take("menubar.open") != nil {
+      // (With a menu open, it shuts it.)
+      let shut = openMenu != 0 && openMenuBar == bar
+      (openMenu, openMenuBar, selectFirstOnOpen, menuByKeys) = (shut ? 0 : titles[0], bar, !shut, true)
+    }
+    if take("help.search") != nil { (openMenu, openMenuBar, menuByKeys) = (titles[own.count], bar, true) }
+    if let place = help.chosen, openMenuBar == bar {
+      help.chosen = nil
+      help.showing = place
+      (openMenu, menuByKeys) = (titles[place.menu], true)
+    }
+    if openMenu == titles[own.count] {
+      if help.open != openMenu { help = HelpSearch(open: openMenu) }
+    } else if help.open == titles[own.count] {
+      help.open = 0
+    }
     for (i, m) in menus.enumerated() {
       let r = slot(titles[i]).map { slots[$0].rect }
       let shown = openMenu == titles[i] && r != nil
       let at = (r?.x ?? 0, (r?.y ?? 0) + (r?.height ?? 0))
-      if menu("m\(i)", shown: shown, at: at, entries: m.entries, hasDefault: false) && openMenu == titles[i] { openMenu = 0 }
+      var entries = i == own.count ? (shown ? helpEntries(own) : []) : m.entries
+      if !editing { for n in entries.indices where entries[n].ofField { entries[n].dimmed = true } }
+      if menu("m\(i)", shown: shown, at: at, entries: entries, hasDefault: false) && openMenu == titles[i] { openMenu = 0 }
     }
     // The open menu couldn't use a Left or Right: the bar's next or
     // previous menu opens, its first item selected (Be's BMenuBar).
@@ -110,7 +213,12 @@ extension UI {
       menuStep = 0
       again = true
     }
+    if let place {
+      box("rule", class: "menubar.rule", width: .pixels(place.width), height: .pixels(1), flags: [.background],
+          at: (0, UI.menuBarTop + place.height - 1))
+    }
     close()
+    guard place == nil else { return }
     box(id + ".rule", class: "menubar.rule", width: .percent(1), height: .pixels(1), flags: [.background])
   }
 

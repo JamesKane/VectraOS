@@ -5,7 +5,20 @@
 // dimmed items; Right opens a submenu and selects its first item; Left closes the deepest; Enter and Space choose;
 // Escape closes it all. The bar's Left and Right, where the menu has no use for them, move to its next menu.
 
+import AccessTree
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
+import Foundation
+#endif
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
+import GlyphAtlas
 import Testing
+import TextLayout
 import UICore
 
 /// A menu of Alpha, More (a submenu: Beta one, Beta two), Gamma (dimmed) and Delta, in a UI that declares them.
@@ -172,13 +185,13 @@ struct KeyMenu {
   u.end()
   frame(pointer: p)
   #expect(u.access.contains { $0.label == "A1" } && !u.access.contains { $0.label == "B1" })
-  // Right, with nothing selected, goes to the next menu; Left comes back, and past the first wraps to the last.
+  // Right, with nothing selected, goes to the next menu; Left comes back, and past the first wraps to the last, Help.
   frame([KeyPress(.right)], pointer: p)
   #expect(u.access.contains { $0.label == "B1" } && !u.access.contains { $0.label == "A1" })
   frame([KeyPress(.left)], pointer: p)
   #expect(u.access.contains { $0.label == "A1" })
   frame([KeyPress(.left)], pointer: p)
-  #expect(u.access.contains { $0.label == "C1" })
+  #expect(u.access.contains { $0.label == "Search the menus" } && !u.access.contains { $0.label == "A1" })
 }
 
 @Test func aMenuClosesWhenItsWindowIsDeactivated() throws {
@@ -189,4 +202,165 @@ struct KeyMenu {
   lost.deactivated = true
   m.frame(lost)
   #expect(m.closed && m.invoked.isEmpty)
+}
+
+/// A menu's choice in force has a check mark, its label the same either way, and the rows line up whether or not they
+/// are choices.
+@Test func aChoiceInForceIsChecked() throws {
+  var u = try ui(500, 300)
+  for (name, label) in [("list", "As list"), ("icons", "As icons"), ("clean", "Clean up")] { u.declare(Action(name, label: label)) }
+  var list = true
+  func frame() {
+    u.begin(FrameInput())
+    _ = u.menu("m", shown: true, at: (10, 10), entries: [MenuItem("list", checked: list), MenuItem("icons", checked: !list),
+                                                       MenuItem("clean", ruleBefore: true)], hasDefault: false)
+    u.end()
+  }
+  frame()
+  frame()
+  func checked() -> [String] { u.access.filter { $0.role == .menuItem && $0.states.contains(.checked) }.map(\.label) }
+  #expect(checked() == ["As list"])
+  let menu = UI.key("m", in: UI.key("#root"))
+  let xs = try ["list", "icons", "clean"].map { try #require(u.rect("label", in: UI.key($0, in: menu))).x }
+  #expect(Set(xs).count == 1)
+  let before = u.painter.list
+  list = false
+  frame()
+  #expect(checked() == ["As icons"] && u.changed && !u.painter.list.same(as: before))
+}
+
+/// The Edit menu every window with fields has: dimmed with no field focused, and the focused field's from the menu,
+/// which leaves it the focus.
+@Test func theEditMenuIsTheFocusedFields() throws {
+  final class Board: @unchecked Sendable { var text = "" }
+  let board = Board()
+  var u = try ui(500, 300)
+  u.clipboard = Clipboard(read: { board.text }, write: { board.text = $0 })
+  var text = "words"
+  func frame(_ input: FrameInput = FrameInput()) {
+    u.begin(input)
+    u.menuBar("bar", [.edit()])
+    u.textField("field", text: &text, width: .pixels(200))
+    u.end()
+  }
+  func click(_ r: Rect) {
+    let (x, y) = (r.x + 6, r.y + r.height / 2)
+    frame(FrameInput(pointerX: x, pointerY: y))
+    frame(FrameInput(pointerX: x, pointerY: y, down: true, pressed: true))
+    frame(FrameInput(pointerX: x, pointerY: y, released: true))
+    frame(FrameInput(pointerX: x, pointerY: y))
+  }
+  func item(_ label: String) throws -> Rect {
+    let n = try #require(u.access.first { $0.role == .menuItem && $0.label == label })
+    return Rect(x: n.x, y: n.y, width: n.width, height: n.height)
+  }
+  frame()
+  let bar = UI.key("bar", in: UI.key("#root"))
+  let title = try #require(u.rect("t0", in: bar)), field = try #require(u.rect("field", in: UI.key("#root")))
+  click(title)
+  #expect(u.access.filter { $0.role == .menuItem }.map(\.label) == ["Undo", "Redo", "Cut", "Copy", "Paste", "Select all"])
+  #expect(u.access.filter { $0.role == .menuItem }.allSatisfy { $0.action == -1 }, "nothing to edit")
+  frame(FrameInput(keys: [KeyPress(.escape)]))
+  click(field)
+  click(title)
+  click(try item("Select all"))
+  click(title)
+  click(try item("Copy"))
+  #expect(board.text == "words" && u.editingText)
+}
+
+/// Help, last in every bar: what is typed searches the menus, a result shows its command in its menu, selected and not
+/// run, and Enter there runs it. The field that had the focus keeps it, and hears none of the typing.
+@Test func helpShowsWhereACommandIs() throws {
+  var u = try ui(500, 300)
+  u.declare(Action("file.save", .save))
+  u.declare(Action("view.list", label: "As list"))
+  u.declare(Action("view.clean", label: "Clean up"))
+  var text = "words", saves = 0
+  func frame(_ input: FrameInput = FrameInput()) {
+    u.begin(input)
+    u.menuBar("bar", [MenuSpec("File", ["file.save"]), .edit(),
+                      MenuSpec("View", entries: [MenuItem("view.clean", dimmed: true), .submenu("Show", holds: ["view.list"]) { [MenuItem("view.list")] }])])
+    u.textField("field", text: &text, width: .pixels(200))
+    if u.take("file.save") != nil { saves += 1 }
+    u.end()
+  }
+  func key(_ k: KeyPress) {
+    frame(FrameInput(keys: [k]))
+    frame()
+  }
+  func type(_ t: String) {
+    frame(FrameInput(text: t))
+    frame()
+  }
+  func items() -> [String] { u.access.filter { $0.role == .menuItem }.map(\.label) }
+  frame()
+  #expect(u.access.filter { $0.role == .menu }.map(\.label) == ["File", "Edit", "View", "Help"] && u.unreachable().isEmpty)
+  // Tab goes to the field, past the bar.
+  key(KeyPress(.tab))
+  #expect(u.editingText)
+  let search = KeyPress.command("/", shift: true)
+  key(search)
+  type("SA")
+  type("ve")
+  #expect(items() == ["File → Save"] && text == "words" && u.editingText)
+  if let path = ProcessInfo.processInfo.environment["VX_HELP_SAMPLE"] {
+    var canvas = Canvas(width: 500, height: 300, color: 0x0A0A12)
+    u.painter.render(into: &canvas)
+    var ppm = Array("P6\n500 300\n255\n".utf8)
+    for p in canvas.pixels { ppm += [UInt8(p >> 16 & 0xFF), UInt8(p >> 8 & 0xFF), UInt8(p & 0xFF)] }
+    try Data(ppm).write(to: URL(filePath: path))
+  }
+  key(KeyPress(.enter))
+  #expect(items() == ["Save"] && saves == 0, "shown in File")
+  key(KeyPress(.enter))
+  #expect(saves == 1 && !u.menuOpen)
+  // Words in any order, in a submenu; Space and Backspace are the search's.
+  key(search)
+  #expect(items().isEmpty, "the last search is gone")
+  type("list vieww")
+  #expect(items() == ["No command matches"])
+  key(KeyPress(.backspace))
+  key(KeyPress(.space))
+  #expect(items() == ["View → Show → As list"])
+  key(KeyPress(.enter))
+  #expect(items().contains("As list") && items().contains("Show") && u.menuOpen)
+  key(KeyPress(.escape))
+  // One that can't act is found, and shown, and still doesn't act.
+  key(search)
+  type("clean")
+  key(KeyPress(.enter))
+  key(KeyPress(.enter))
+  #expect(items() == ["Clean up", "Show"] && u.menuOpen)
+  // Alt-Escape shuts the menus and opens the first.
+  key(KeyPress(.escape, alt: true))
+  #expect(!u.menuOpen)
+  key(KeyPress(.escape, alt: true))
+  #expect(items() == ["Save"] && u.menuOpen && u.editingText)
+  key(KeyPress(.enter))
+  #expect(saves == 2 && text == "words")
+}
+
+/// A result pressed with the pointer shows the command too, though the pointer then rests over another menu.
+@Test func aResultPressedIsShown() throws {
+  var u = try ui(500, 300)
+  u.declare(Action("file.save", .save))
+  func frame(_ input: FrameInput) {
+    u.begin(input)
+    u.menuBar("bar", [MenuSpec("File", ["file.save"])])
+    #expect(u.take("file.save") == nil)
+    u.end()
+  }
+  frame(FrameInput())
+  frame(FrameInput(keys: [.command("/", shift: true)]))
+  frame(FrameInput(text: "save"))
+  frame(FrameInput())
+  let r = try #require(u.access.first { $0.role == .menuItem && $0.label == "File → Save" })
+  let (x, y) = (r.x + 6, r.y + r.height / 2)
+  frame(FrameInput(pointerX: x, pointerY: y))
+  frame(FrameInput(pointerX: x, pointerY: y, down: true, pressed: true))
+  frame(FrameInput(pointerX: x, pointerY: y, released: true))
+  frame(FrameInput(pointerX: x, pointerY: y))
+  frame(FrameInput(pointerX: x, pointerY: y))
+  #expect(u.access.filter { $0.role == .menuItem }.map(\.label) == ["Save"])
 }

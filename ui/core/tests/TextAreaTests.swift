@@ -80,17 +80,17 @@ struct Area {
   // back a word at a time.
   for c in " more words" { a.type(String(c)) }
   #expect(a.doc.text == "one two 3 more words\nfour")
-  let undo = FrameInput(keys: [KeyPress(.character(0x7A), control: true)])
+  let undo = FrameInput(keys: [KeyPress(.character(0x7A), alt: true)])
   a.frame(undo)
   #expect(a.doc.text == "one two 3 more \nfour")
   a.frame(undo)
   #expect(a.doc.text == "one two 3 \nfour")
   a.frame(undo)
   #expect(a.doc.text == "one two three\nfour")
-  a.frame(FrameInput(keys: [KeyPress(.character(0x7A), shift: true, control: true)]))
+  a.frame(FrameInput(keys: [KeyPress(.character(0x7A), shift: true, alt: true)]))
   #expect(a.doc.text == "one two 3 \nfour")
   // Select all, and a replacement with lines.
-  a.keys(KeyPress(.character(0x61), control: true))
+  a.keys(KeyPress(.character(0x61), alt: true))
   a.type("a\nb")
   #expect(a.doc.lines.count == 2 && a.doc.text == "a\nb")
 }
@@ -134,7 +134,7 @@ struct Area {
   var a = try Area("one\ntwo")
   let board = Board()
   a.u.clipboard = board.clipboard
-  let ctl = { (c: UInt8) in KeyPress(.character(UInt32(c)), control: true) }
+  let ctl = { (c: UInt8) in KeyPress(.character(UInt32(c)), alt: true) }
   a.keys(KeyPress(.end, shift: true, control: true), ctl(0x63))
   #expect(board.text == "one\ntwo")
   a.keys(KeyPress(.end, control: true), ctl(0x76))

@@ -290,7 +290,9 @@ let delay = "Keyboard:RepeatDelay", rate = "Keyboard:RepeatRate"
   let store = Store()
   store.installed = (0..<n).map { "mine-\($0)" } + ["neon-tab"]
   let app = PreferenceApp(area: "Appearance", store: store)
-  #expect(app.settings[0].choices.count == 6 + n && app.height < 540)
+  #expect(app.settings[0].choices.count == 6 + n)
+  // (The least screen is 720 points tall, less a window's tab and border and the menu bars' strip.)
+  #expect(app.height < 720 - 24 - 34)
   let r = Runner(app: app, painter: Painter(theme: try shipped("platinum-indigo"), fonts: try fonts(), scale: 1,
                                             cache: GlyphCache(coverageSize: 1024, fieldSize: 128)),
                  width: 420, height: app.height)

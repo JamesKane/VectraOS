@@ -9,7 +9,7 @@
 // Open, Rename, Move to Trash; on the ground, New folder and the views.
 // The keyboard: arrows (Shift extends), Enter opens, Delete trashes, F2
 // renames in place (Enter keeps, Escape doesn't), typing finds a name,
-// Control-Up opens the parent. The listing comes a batch a frame, so a
+// Alt-Up opens the parent. The listing comes a batch a frame, so a
 // large folder shows at once and fills in; the watch's changes come from
 // a thread of the host's (`deliver`) and are applied before a frame;
 // files without a type get theirs a few a frame. Its window state (frame,
@@ -33,7 +33,7 @@ public protocol TrackerHost: AnyObject {
   func run(_ query: QueryWindow)
   /// Closes the window (its state is kept already).
   func close(_ window: any App)
-  /// Control-Q: the host may end Tracker (a test's does).
+  /// Alt-Q: the host may end Tracker (a test's does).
   func quit()
   /// Sends what's opened or routed (M6k: a file, by its type; a folder,
   /// as text) to the plumber, its path from the volume's root: why it
@@ -194,25 +194,24 @@ public final class FolderWindow: App {
   // MARK: Actions
 
   public var actions: [ActionHandler] {
-    func ctrl(_ c: Character) -> KeyPress { KeyPress(.character(c.unicodeScalars.first!.value), control: true) }
     return [
-      ActionHandler(Action("tracker.open", label: "Open", key: ctrl("o"))) { [self] _ in openSelected() },
-      ActionHandler(Action("tracker.parent", label: "Open parent", key: KeyPress(.up, control: true))) { [self] _ in
+      ActionHandler(Action("tracker.open", .open)) { [self] _ in openSelected() },
+      ActionHandler(Action("tracker.parent", label: "Open parent", key: KeyPress(.up, alt: true))) { [self] _ in
         if !path.isEmpty { host?.open(folder: Path.split(path).folder) }
       },
-      ActionHandler(Action("tracker.newFolder", label: "New folder", key: ctrl("n"))) { [self] _ in newFolder() },
+      ActionHandler(Action("tracker.newFolder", .new, label: "New folder")) { [self] _ in newFolder() },
       ActionHandler(Action("tracker.newQuery", label: "New query",
-                           key: KeyPress(.character(0x6E), shift: true, control: true))) { [self] _ in newQuery() },
-      ActionHandler(Action("tracker.rename", label: "Rename", key: KeyPress(.function(2)))) { [self] _ in
+                           key: .command("n", shift: true))) { [self] _ in newQuery() },
+      ActionHandler(Action("tracker.rename", label: "Rename", key: .command("e"))) { [self] _ in
         startRename()
       },
-      ActionHandler(Action("tracker.trash", label: "Move to Trash", key: ctrl("t"))) { [self] _ in trashSelected() },
-      ActionHandler(Action("tracker.selectAll", label: "Select all", key: ctrl("a"))) { [self] _ in folder.selectAll() },
-      ActionHandler(Action("tracker.list", label: "As list", key: ctrl("1"))) { [self] _ in setView(.list) },
-      ActionHandler(Action("tracker.icons", label: "As icons", key: ctrl("2"))) { [self] _ in setView(.icons) },
+      ActionHandler(Action("tracker.trash", .delete, label: "Move to Trash")) { [self] _ in trashSelected() },
+      ActionHandler(Action("tracker.selectAll", .selectAll)) { [self] _ in folder.selectAll() },
+      ActionHandler(Action("tracker.list", label: "As list", key: .command("1"))) { [self] _ in setView(.list) },
+      ActionHandler(Action("tracker.icons", label: "As icons", key: .command("2"))) { [self] _ in setView(.icons) },
       // Be's (M6l): mini icons, Clean up, the Desktop menu's walk, New from
       // a template.
-      ActionHandler(Action("tracker.mini", label: "As mini icons", key: ctrl("3"))) { [self] _ in setView(.mini) },
+      ActionHandler(Action("tracker.mini", label: "As mini icons", key: .command("3"))) { [self] _ in setView(.mini) },
       ActionHandler(Action("tracker.cleanUp", label: "Clean up")) { [self] _ in cleanUp() },
       ActionHandler(Action("tracker.go", label: "Open", arguments: [ActionArgument("path", .string)],
                            gesture: "the Desktop menu")) { [self] i in
@@ -224,10 +223,10 @@ public final class FolderWindow: App {
       },
       // Be's (M6l part l4b): files copied, cut and pasted; Select… by a
       // name pattern; add-ons.
-      ActionHandler(Action("tracker.copy", label: "Copy", key: ctrl("c"))) { [self] _ in clip(cut: false) },
-      ActionHandler(Action("tracker.cut", label: "Cut", key: ctrl("x"))) { [self] _ in clip(cut: true) },
-      ActionHandler(Action("tracker.paste", label: "Paste", key: ctrl("v"))) { [self] _ in paste() },
-      ActionHandler(Action("tracker.select", label: "Select…", key: KeyPress(.character(0x61), shift: true, control: true)))
+      ActionHandler(Action("tracker.copy", .copy)) { [self] _ in clip(cut: false) },
+      ActionHandler(Action("tracker.cut", .cut)) { [self] _ in clip(cut: true) },
+      ActionHandler(Action("tracker.paste", .paste)) { [self] _ in paste() },
+      ActionHandler(Action("tracker.select", label: "Select…", key: .command("a", shift: true)))
       { [self] _ in
         selecting = selecting ?? ""
       },
@@ -241,10 +240,10 @@ public final class FolderWindow: App {
                            gesture: "the Add-ons menu")) { [self] i in
         if case .string(let s)? = i.arguments.first { runAddOn(s) }
       },
-      ActionHandler(Action("window.close", label: "Close", key: ctrl("w"))) { [self] _ in
+      ActionHandler(Action("window.close", .close)) { [self] _ in
         if !desktop { host?.close(self) }
       },
-      ActionHandler(Action("tracker.quit", label: "Quit Tracker", key: ctrl("q"))) { [self] _ in host?.quit() },
+      ActionHandler(Action("tracker.quit", .quit)) { [self] _ in host?.quit() },
       routeAction(volume, { [self] in self.host }) { [self] m in self.message = m },
     ]
   }
@@ -487,19 +486,24 @@ public final class FolderWindow: App {
        walk("", now: now)
      },
      .submenu("New", holds: ["tracker.newFolder", "tracker.newQuery", "tracker.newFrom"]) { [self] in newMenu(now: now) },
-     MenuItem("tracker.paste", dimmed: FileClipboard.shared.paths.isEmpty, ruleBefore: true),
-     MenuItem("tracker.icons", ruleBefore: true), MenuItem("tracker.mini"), MenuItem("tracker.list"),
+     MenuItem("tracker.paste", dimmed: FileClipboard.shared.paths.isEmpty, ruleBefore: true)] + viewItems(ruled: true) + [
      MenuItem("tracker.cleanUp", dimmed: state.view == .list, ruleBefore: true), MenuItem("tracker.select"),
      MenuItem("tracker.selectAll"),
      .submenu("Add-ons", ruleBefore: true, holds: ["tracker.addOn"]) { [self] in addOnMenu() }]
   }
 
-  /// An entry's context menu: Open, Rename, Copy, Cut, Move to Trash,
+  /// An entry's context menu: Open, Rename, Cut, Copy, Move to Trash,
   /// Add-ons (after Route).
   func entryMenu() -> [MenuItem] {
-    [MenuItem("tracker.open"), MenuItem("tracker.rename"), MenuItem("tracker.copy", ruleBefore: true),
-     MenuItem("tracker.cut"), MenuItem("tracker.trash", ruleBefore: true),
+    [MenuItem("tracker.open"), MenuItem("tracker.rename"), MenuItem("tracker.cut", ruleBefore: true),
+     MenuItem("tracker.copy"), MenuItem("tracker.trash", ruleBefore: true),
      .submenu("Add-ons", ruleBefore: true, holds: ["tracker.addOn"]) { [self] in addOnMenu() }]
+  }
+
+  /// The views, the one shown checked.
+  func viewItems(ruled: Bool = false) -> [MenuItem] {
+    [MenuItem("tracker.list", ruleBefore: ruled, checked: state.view == .list),
+     MenuItem("tracker.icons", checked: state.view == .icons), MenuItem("tracker.mini", checked: state.view == .mini)]
   }
 
   public func setView(_ v: ViewMode) {
@@ -527,22 +531,25 @@ public final class FolderWindow: App {
   }
 
   @ViewBuilder var window: Group {
+    let selected = folder.selection.count
     VStack(width: .percent(1), height: .percent(1)) {
       MenuBar([MenuSpec("File", entries: [
                   MenuItem.submenu("New", holds: ["tracker.newFolder", "tracker.newQuery", "tracker.newFrom"]) { [self] in
                     newMenu(now: now)
                   },
-                  MenuItem("tracker.open", ruleBefore: true), MenuItem("tracker.parent"), MenuItem("tracker.rename"),
-                  MenuItem("tracker.trash"), MenuItem("window.close", ruleBefore: true),
+                  MenuItem("tracker.open", dimmed: selected == 0, ruleBefore: true),
+                  MenuItem("tracker.parent", dimmed: path.isEmpty), MenuItem("tracker.rename", dimmed: selected != 1),
+                  MenuItem("window.close", ruleBefore: true),
                 ]),
-               MenuSpec("Edit", entries: [MenuItem("tracker.copy"), MenuItem("tracker.cut"),
+               MenuSpec("Edit", entries: [MenuItem("tracker.cut", dimmed: selected == 0),
+                                          MenuItem("tracker.copy", dimmed: selected == 0),
                                           MenuItem("tracker.paste", dimmed: FileClipboard.shared.paths.isEmpty),
+                                          MenuItem("tracker.trash", dimmed: selected == 0),
                                           MenuItem("tracker.select", ruleBefore: true), MenuItem("tracker.selectAll"),
                                           MenuItem.submenu("Add-ons", ruleBefore: true, holds: ["tracker.addOn"]) { [self] in
                                             addOnMenu()
                                           }]),
-               MenuSpec("View", entries: [MenuItem("tracker.icons"), MenuItem("tracker.mini"), MenuItem("tracker.list"),
-                                          MenuItem("tracker.cleanUp", dimmed: state.view == .list, ruleBefore: true)])])
+               MenuSpec("View", entries: viewItems() + [MenuItem("tracker.cleanUp", dimmed: state.view == .list, ruleBefore: true)])])
       FolderContent(window: self)
       HStack(class: "status", width: .percent(1)) {
         Text(statusLeft, class: "status")
@@ -597,7 +604,7 @@ public final class FolderWindow: App {
     if s.doubleClicked { open(e) }
   }
 
-  /// Keys the folder takes when no field has them: arrows, Enter, Delete,
+  /// Keys the folder takes when no field has them: arrows, Enter,
   /// Escape, and typing to find a name.
   func keys(_ input: FrameInput, ui: inout UI) {
     guard renaming == nil else {
@@ -613,7 +620,6 @@ public final class FolderWindow: App {
         reveal = folder.ordered().firstIndex { $0.node == next.node }
         message = nil
       case .enter: openSelected()
-      case .delete: trashSelected()
       case .escape: folder.clearSelection()
       default: break
       }

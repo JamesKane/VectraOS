@@ -30,6 +30,9 @@ struct Loop: ~Copyable {
   mutating func openPopup(_ owner: WindowID, _ title: String,
                           x: Int32, y: Int32, width: Int32, height: Int32)
     throws(WindowError) -> WindowID
+  mutating func menuBarPlace(_ id: WindowID) -> MenuBarPlace?
+  mutating func openMenuBar(_ owner: WindowID, _ title: String)
+    throws(WindowError) -> WindowID
   mutating func requestFrame(_ id: WindowID)
   mutating func cpuSurface(_ id: WindowID) -> CPUSurface?
   mutating func present(_ id: WindowID, _ surface: consuming CPUSurface,
@@ -126,6 +129,9 @@ The images are added again, and the last present shown, to a restarted Radharc, 
 Keys come as `.keyDown` and `.keyUp` with the key's HID usage (`KeyUsage`), its unshifted character in the layout, what it typed with the modifiers held (`typed`; 0 where there is none) and the modifiers after it, a key held down as further `.keyDown`s with `isRepeat` set (radharc(4)), the pointer as `.pointer` in the window's points with its buttons, and the wheel as `.wheel`, a notch 10 points; only the focused window has keys.
 The close box is `.close`, and the program decides; so is a popup's owner closing.
 A window that placed itself hears `.moved`.
+`menuBarPlace` says where a window's menu bar goes (radharc(4)): nil, in its own content, or how tall a bar at the top of the screen is and how large that screen is, in the window's points; from then on a change of it comes as `.menuBarPlace`.
+`openMenuBar` opens the bar there, one a window: the compositor places, sizes and shows it, its input is an event of its own as a popup's is, and it takes popups for its menus.
+The program closes it when its place becomes nil.
 `listID` is the window's id in Radharc's window list (radharc-windows(5)), whose verbs take it; nil while Radharc is gone, and new once it is back.
 `openView` opens a view: a window shown only where another window embeds it, its input the pointer over it there (keys stay with the focused window).
 `viewToken` gives its token (nil for a window that isn't a view), to pass to the program whose window will show it, which learns nothing of the view's input from it; that one's `embed` shows it at an area of its content, as its embedding `id`, configuring the view for the area's size, and takes the token whole; `placeEmbedding` moves or sizes it after, and `unembed` stops showing it.

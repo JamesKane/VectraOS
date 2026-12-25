@@ -82,11 +82,12 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
     // first listed.
     let listed = Grants.list(ns).map { $0.app }
     let first = listed.first ?? "", other = listed.last ?? ""
+    // (The menu bar is no stop of Tab's.)
     print("qemu: sendkey tab spc")
     check(listed.count == 2 && within(10) { Grants.list(ns).map { $0.app } == [other] }, "Revoke removes the first, \(first)")
     check(within(10) { !status(ns, "prefs-grants").contains { $0.hasPrefix("grant \(first).") } }, "and it's gone from the list")
-    print("qemu: sendkey ctrl-w")
-    check(within(20) { exited(ns, "prefs-grants") }, "Control-W ends Grants")
+    print("qemu: sendkey alt-w")
+    check(within(20) { exited(ns, "prefs-grants") }, "Alt-W ends Grants")
 
     // The Inspector: /proc's processes, read while someone is at the desktop.
     check(within(30) { says(ns, "inspector", "ready") && (number(ns, "inspector", "processes") ?? 0) >= 5 },
@@ -123,8 +124,8 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
     // Its Plain list button turns the groups off, and a new start has them again: the view isn't kept.
     check(says(ns, "inspector", "view groups"), "it begins grouped")
     check(within(10) { focus(ns, "Inspector") }, "its window has the keyboard")
-    // Past the menu and the Search field.
-    print("qemu: sendkey tab tab tab spc")
+    // Past the Search field.
+    print("qemu: sendkey tab tab spc")
     check(within(10) { says(ns, "inspector", "view list") && !status(ns, "inspector").contains { $0.hasPrefix("heading ") } },
           "Plain list shows no headings")
     check(ns.writeText("/svc/launcher/ctl", "restart inspector"), "the Inspector is started again")
@@ -141,8 +142,8 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
     check(within(15) { says(ns, "inspector", "desktop active") && (number(ns, "inspector", "reader") ?? 0) > readsWhenParked },
           "a key makes it read again")
     check(within(10) { focus(ns, "Inspector") }, "its window has the keyboard")
-    print("qemu: sendkey ctrl-q")
-    check(within(20) { exited(ns, "inspector") }, "Control-Q quits it")
+    print("qemu: sendkey alt-q")
+    check(within(20) { exited(ns, "inspector") }, "Alt-Q quits it")
 
     // About VectraOS (D211): the machine's rows, read from the files the system serves.
     check(within(30) { says(ns, "about", "ready") && says(ns, "about", "section System") },
@@ -199,6 +200,33 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
             && within(10) { !status(ns, "windows").contains { $0.hasPrefix("trial ") } } && says(ns, "windows", "scale 150%"),
           "confirmed, it stays")
     check(Settings.use(Settings.scale, nil, ns) && size("auto"), "until it is dropped")
+
+    // The menu bar at the top of the screen: the focused window's, with its
+    // menus and their keys; and back in the windows.
+    func bar() -> [Int] {
+      status(ns, "windows").first { $0.hasPrefix("menubar ") }.map { $0.split(separator: " ").dropFirst().compactMap { Int($0) } } ?? []
+    }
+    func popups() -> [[Int]] {
+      status(ns, "windows").filter { $0.hasPrefix("popup ") }.map { $0.split(separator: " ").dropFirst().compactMap { Int($0) } }
+    }
+    func places() -> String {
+      status(ns, "windows").filter { $0.hasPrefix("popup ") || $0.hasPrefix("menubar ") }.joined(separator: ", ")
+    }
+    check(within(10) { focus(ns, "Keyboard") } && bar().isEmpty, "Keyboard has the focus, its menu bar in its window")
+    check(Settings.set(Settings.menuBar, .string("screen"), ns), "Appearance:MenuBar set to screen")
+    check(within(10) { bar().count == 5 && bar()[1] == 0 && bar()[2] == 0 && status(ns, "windows").contains { $0.hasPrefix("screen \(bar()[3])x") } }, "its bar is across the top of the screen (\(places()))")
+    let own = bar()
+    print("qemu: sendkey alt-esc")
+    check(within(10) { popups().count == 1 && popups()[0][0] == own[0] && popups()[0][2] >= own[4] - 2 && popups()[0][2] <= own[4] + 2 },
+          "Alt-Escape opens its first menu, under it (\(places()))")
+    print("qemu: sendkey esc")
+    check(within(10) { popups().isEmpty }, "and Escape shuts it")
+    check(within(10) { focus(ns, "About") } && within(10) { bar().count == 5 && bar()[0] != own[0] }, "another window's focus brings its own bar")
+    check(Settings.set(Settings.menuBar, .string("window"), ns) && within(10) { bar().isEmpty }, "set to window, there is none")
+    print("qemu: sendkey alt-shift-slash")
+    check(within(10) { popups().count == 1 && popups()[0][2] > 30 }, "Alt-? opens Help in the window (\(places()))")
+    print("qemu: sendkey esc")
+    check(within(10) { popups().isEmpty }, "and Escape shuts that")
 
     // A theme the user copies onto the volume, as a package: chosen in
     // Appearance, drawn anew when it is written again, and drawn however

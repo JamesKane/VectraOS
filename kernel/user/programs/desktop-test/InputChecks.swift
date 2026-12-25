@@ -127,18 +127,18 @@ func inputChecks(_ ns: Namespace, _ windows: inout RadharcIPC.WindowsClient) {
     }
     appsCheck(echoed, "Terminal: the typed text is on the screen, new ink across \(widest) of its columns")
   }
-  // The shortcuts the apps define: Ctrl-W closes Preferences, Ctrl-Q quits About and Inspector. The window leaves the list.
+  // The shortcuts the apps define: Alt-W closes Preferences, Alt-Q quits About and Inspector. The window leaves the list.
   for (title, key) in [("Keyboard", "w"), ("About VectraOS", "q"), ("Inspector", "q")] {
     guard let e = entry(&windows, title) else { continue }
     try? windows.top(id: e.id)
     appsCheck(until { entry(&windows, title)?.focused == true }, "\(title): focused once raised")
     let keysBefore = statusNumbers(ns, "keys").first ?? 0
-    chord("ctrl", key)
+    chord("alt", key)
     let gone = until { entry(&windows, title) == nil }
     if !gone {
       Log.write("athanor: apps-test: \(title): keys routed \(keysBefore) then \(statusNumbers(ns, "keys").first ?? 0), focused \(statusNumbers(ns, "focused").first ?? 0)\n")
     }
-    appsCheck(gone, "\(title): Ctrl-\(key.uppercased()) takes its window away")
+    appsCheck(gone, "\(title): Alt-\(key.uppercased()) takes its window away")
   }
 }
 

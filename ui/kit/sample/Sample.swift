@@ -30,10 +30,10 @@ public final class SampleApp: App {
 
   public var title: String { "Trip-hop, 90s · query" }
   public var actions: [ActionHandler] {
-    [ActionHandler(Action("query.save", label: "Save query", key: KeyPress(.character(0x73), control: true))) {
+    [ActionHandler(Action("query.save", .save, label: "Save query")) {
        [self] _ in saved += 1
      },
-     ActionHandler(Action("window.close", label: "Close", key: KeyPress(.character(0x77), control: true))) { _ in }]
+     ActionHandler(Action("window.close", .close)) { _ in }]
   }
 
   public var body: Group {

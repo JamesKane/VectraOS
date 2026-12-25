@@ -6,7 +6,7 @@
 //   at /lib/kit), in the theme in force.
 // - A form in a window of Radharc's, placed at 100, 100: its background
 //   on the screen; Tab to its field, "Hi" typed (Shift from kbdfs's
-//   keymap), Enter submitting it, Control-S running an action; a
+//   keymap), Enter submitting it, Alt-S running an action; a
 //   click on a button (qemu.sh's `qemu: sendkey`, `qemu: mouse_move`,
 //   `qemu: mouse_button`).
 // - An alert wider than that window: on the screen past the window's edge,
@@ -97,7 +97,7 @@ final class Form: App {
   }
   var title: String { "Form" }
   var actions: [ActionHandler] {
-    [ActionHandler(Action("form.send", label: "Send", key: KeyPress(.character(0x73), control: true))) { [self] _ in
+    [ActionHandler(Action("form.send", label: "Send", key: .command("s"))) { [self] _ in
        sent = name
      }]
   }
@@ -316,7 +316,7 @@ func words(_ e: any Error) -> String {
         check(form.submitted == "Hi", "Enter submits it")
         // Select all, copy, and paste at the end, through Radharc's clipboard: the paste once the copy is in, as a frame that hears
         // all the keys at once copies after the last of them.
-        print("qemu: sendkey ctrl-a ctrl-c")
+        print("qemu: sendkey alt-a alt-c")
         step = .copied
         later(100)
       case .copied:
@@ -324,15 +324,15 @@ func words(_ e: any Error) -> String {
           later(100)
           break
         }
-        check(true, "Control-C copies the field's text, read by the focused window's program")
-        print("qemu: sendkey end ctrl-v")
+        check(true, "Alt-C copies the field's text, read by the focused window's program")
+        print("qemu: sendkey end alt-v")
         step = .pasted
       case .pasted where form.name == "HiHi":
-        check(true, "Control-V pastes it")
-        print("qemu: sendkey ctrl-s")
+        check(true, "Alt-V pastes it")
+        print("qemu: sendkey alt-s")
         step = .sent
       case .sent where form.sent != nil && w.runner.running.isEmpty:
-        check(form.sent == "HiHi", "Control-S runs the action")
+        check(form.sent == "HiHi", "Alt-S runs the action")
         check(click("Count", in: w), "the pointer is sent to Count")
         step = .clicked
       case .clicked where form.counted > 0:

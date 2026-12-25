@@ -169,6 +169,8 @@ final class WindowState: @unchecked Sendable {
   let id: UInt32
   var images: [ImageState] = []
   let io: InputOut
+  /// Where its menu bar goes now, to tell it.
+  var barPlace: RadharcIPC.MenuBarPlace?
   /// A view's token, which goes with it.
   let token: ViewToken?
   var server: UInt64 = 0
@@ -884,11 +886,11 @@ final class WindowState: @unchecked Sendable {
         let sw = scene.window(id)
         let scale = sw?.scale ?? UIScale.one
         // What a client asked for is told back exactly (`logical`); a size that comes from the screen (the desktop, a
-        // fullscreen or a tiled window) is the fewest logical pixels that reach its pixels.
-        let exact = sw.map { !($0.desktop || $0.fullscreen || $0.tiled) } ?? true
+        // fullscreen or a tiled window, a menu bar's width) is the fewest logical pixels that reach its pixels.
+        let exact = sw.map { !($0.desktop || $0.fullscreen || $0.tiled || $0.isBar) } ?? true
         ws.lastScaling = RadharcIPC.Scaling(
           seq: seq, width: UInt32(exact ? UIScale.logical(w, scale) : UIScale.logicalCovering(w, scale)),
-          height: UInt32(exact ? UIScale.logical(h, scale) : UIScale.logicalCovering(h, scale)), scale: UInt32(scale))
+          height: UInt32(exact || sw?.isBar == true ? UIScale.logical(h, scale) : UIScale.logicalCovering(h, scale)), scale: UInt32(scale))
         ws.scalings.append(ws.lastScaling)
         queue(ws, ws.last)
       case .focus(let id):
@@ -920,6 +922,10 @@ final class WindowState: @unchecked Sendable {
         tell(id, .ended(dropped))
       case .arrange(let n):
         desk.ask(.arrange(n))
+      case .barPlace(let id, let place):
+        guard let ws = window(id) else { continue }
+        ws.barPlace = RadharcIPC.MenuBarPlace(place)
+        if ws.server != 0 { dispatcher.wake(ws.server) }
       }
     }
   }
@@ -938,10 +944,23 @@ final class WindowState: @unchecked Sendable {
     themeSince = nil
   }
 
+  /// Whether the user has menu bars at the top of the screen
+  /// (`Appearance:MenuBar`), and how tall one is in the theme in force.
+  var menuBarOnScreen = false
+  var menuBarHeight = UI.menuBarHeight(.base)
+  func settleMenuBar() {
+    apply(scene.setMenuBar(height: menuBarOnScreen ? menuBarHeight : 0))
+    noteChanges()
+    wake()
+  }
+
   func setTheme(_ theme: Theme, generation: UInt64, own: [OpenType.Font]) {
+    menuBarHeight = UI.menuBarHeight(theme)
+    settleMenuBar()
     themeGeneration = generation
     themeSince = latches
     scene.decorations = Decorations(theme)
+    scene.closeMenu()
     guard !faces.isEmpty else { return }
     if drawer == nil { drawer = FrameDrawer(self) }
     drawer?.use(Painter(theme: theme, fonts: Fonts(theme: theme, own: own, from: faces),
@@ -996,6 +1015,66 @@ final class WindowState: @unchecked Sendable {
     // frame only kept here waited, on a still screen, until something else was drawn.
     refreshFrames()
     wake()
+  }
+
+  // MARK: The window menu (WindowMenu.swift)
+
+  /// Opens window `id`'s menu, which has the keys and the pointer until it
+  /// is shut; whether it did. (Under the lock, as the rest here.)
+  func openMenu(_ id: UInt32, byKey: Bool) -> Bool {
+    guard let drawer else { return false }
+    apply(scene.cancelDrag())
+    guard let facts = scene.openMenu(id, byKey: byKey) else { return false }
+    takeInput(self)
+    // The keys that do the same: the chords held now, by what `Chords` says they do.
+    var keys: [(line: String, text: String)] = []
+    for c in desk.chordMap where desk.chords.contains(where: { $0.chord.code == c.key.code && $0.chord.modifiers == c.key.modifiers }) {
+      keys.append((c.action, c.key.text))
+    }
+    drawer.ask(menu: facts, keys: keys)
+    wake()
+    return true
+  }
+
+  /// The open menu's levels, drawn.
+  func drawn(_ levels: [MenuLevel], menu serial: UInt64) {
+    scene.showMenu(serial, levels)
+    wake()
+  }
+
+  /// The menu was left, with a line for `ctl` if something was chosen; one
+  /// shut meanwhile does nothing.
+  func menuLeft(_ serial: UInt64, _ line: String?) {
+    guard scene.menuOf != 0, scene.menuSerial == serial else { return }
+    scene.closeMenu()
+    if let line, !deskVerb(line, self) { print("radharc: window menu: \(line): refused") }
+    wake()
+  }
+
+  /// An event while the menu is open: it is the menu's, but for the chords,
+  /// and no window hears it.
+  func menuHears(_ e: InputEvent) {
+    let serial = scene.menuSerial
+    switch e.kind {
+    case .keyDown, .keyUp:
+      keys += 1
+      if chordTaken(e, self) { return }
+      guard e.kind == .keyDown else { return }
+      desk.consumed.append(e.code)
+      if let input = WindowMenuInput.key(usage: e.code) { drawer?.ask(menu: serial, hears: input) }
+    case .pointerMotion, .pointerAbsolute:
+      pointer += 1
+      _ = e.kind == .pointerMotion ? scene.moveBy(Int(e.ax), Int(e.ay)) : scene.moveTo(Int(e.x), Int(e.y))
+      let at = scene.menuPointer
+      drawer?.ask(menu: serial, hears: .move(x: at.x, y: at.y))
+    case .buttonDown, .buttonUp:
+      pointer += 1
+      buttons += 1
+      if e.kind == .buttonDown { desk.menuButtons.append(e.code) }
+      drawer?.ask(menu: serial, hears: e.kind == .buttonDown ? .press : .release)
+    case .wheel: pointer += 1
+    case .lost: break
+    }
   }
 
   /// Each clock's face for the time it shows, if drawn; else asked of the
@@ -1910,6 +1989,14 @@ struct WindowSession: RadharcIPC.WindowHandler {
     }
   }
 
+  func acceptMenuBarPlace() -> RadharcIPC.MenuBarPlace {
+    state.lock.withLock { RadharcIPC.MenuBarPlace(state.scene.hearBarPlace(ws.id) ?? BarPlace()) }
+  }
+
+  func openMenuBar(title: String) throws(RadharcIPC.WindowError) -> RadharcIPC.Opened {
+    try startWindow(state: state, client: client, title: title, width: 1, height: 1, kind: .menuBar(owner: ws.id), shell: shell)
+  }
+
   func acceptScaling() {
     state.lock.withLock {
       ws.aware = true
@@ -1917,6 +2004,10 @@ struct WindowSession: RadharcIPC.WindowHandler {
       if ws.server != 0 { state.dispatcher.wake(ws.server) }
     }
   }
+}
+
+extension RadharcIPC.MenuBarPlace {
+  init(_ p: BarPlace) { self.init(height: UInt32(p.height), width: UInt32(p.width), screenHeight: UInt32(p.screenHeight)) }
 }
 
 /// Held by a window's server: when the client closes it, the window goes.
@@ -1993,12 +2084,14 @@ struct CompositorSession: RadharcIPC.CompositorHandler {
   }
 }
 
-/// A window's kind as it opens: a window, a view (M6j), or a popup of a
-/// window at a place in its content (M6m).
+/// A window's kind as it opens: a window, a view (M6j), a popup of a
+/// window at a place in its content (M6m), or its menu bar.
 enum WindowKind {
   case normal
   case view
   case popup(owner: UInt32, x: Int, y: Int)
+  /// A window's menu bar at the top of the screen, where Radharc has it.
+  case menuBar(owner: UInt32)
 }
 
 /// Opens a window of `kind` for `client`: its scene window, its input
@@ -2028,6 +2121,7 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
       case .view: made = state.scene.openView(title: title, width: Int(width), height: Int(height))
       case .popup(let owner, let x, let y):
         made = state.scene.openPopup(owner: owner, title: title, x: x, y: y, width: Int(width), height: Int(height))
+      case .menuBar(let owner): made = state.scene.openMenuBar(owner: owner, title: title)
       }
       guard let (w, effects) = made else { return nil }
       w.owner = client
@@ -2057,6 +2151,15 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
       if state.lock.withLock({ ws.flow.needsCount }) {
         let n = s.connection.unread
         state.lock.withLock { ws.flow.counted(n) }
+      }
+      let barPlace = state.lock.withLock { () -> RadharcIPC.MenuBarPlace? in
+        guard !ws.flow.behind else { return nil }
+        defer { ws.barPlace = nil }
+        return ws.barPlace
+      }
+      if let barPlace {
+        counted()
+        try RadharcIPC.WindowEventSender.sendMenuBarPlace(barPlace, on: s.connection)
       }
       let (pending, frames, moves, gone, closeAsked, drags, chosen) = state.lock.withLock {
         () -> ([RadharcIPC.Configure], [RadharcIPC.Frame], [(x: Int32, y: Int32)], [UInt32], Bool, [DragEvent], [Bool]) in
@@ -2127,7 +2230,7 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
     }
     state.lock.withLock {
       ws.server = id
-      if !ws.pending.isEmpty || !ws.frames.isEmpty { state.dispatcher.wake(id) }
+      if !ws.pending.isEmpty || !ws.frames.isEmpty || ws.barPlace != nil { state.dispatcher.wake(id) }
     }
     return RadharcIPC.Opened(window: channel.a, input: shared, doorbell: theirs, first: first)
   } catch {
@@ -2250,6 +2353,12 @@ func route(_ e: InputEvent, _ state: State) {
   state.input(now)
   // The prompt or the lock comes up: every window is told it holds nothing, and hears no release of what it held.
   takeInput(state)
+  // The release of a button the window menu heard go down is nobody else's.
+  var ofMenu = false
+  if e.kind == .buttonUp, let i = state.desk.menuButtons.firstIndex(of: e.code) {
+    state.desk.menuButtons.remove(at: i)
+    ofMenu = true
+  }
   // Control-Alt-Delete (D118): Radharc's alone, always. Unlocked, it
   // locks; locked, it empties the unlock field.
   let both = InputEvent.Modifier.control | InputEvent.Modifier.alt
@@ -2340,6 +2449,12 @@ func route(_ e: InputEvent, _ state: State) {
     state.wake()
     return
   }
+  // The window menu open: it hears everything else.
+  if scene.menuOf != 0 || ofMenu {
+    if scene.menuOf != 0 { state.menuHears(e) }
+    state.wake()
+    return
+  }
   // A press on a question that waits goes to it, and does nothing else.
   if e.kind == .buttonDown, scene.overNotice, let effects = scene.goToPrompt(now: now) {
     state.pointer += 1
@@ -2389,6 +2504,12 @@ func route(_ e: InputEvent, _ state: State) {
   case .buttonDown, .buttonUp:
     state.pointer += 1
     state.buttons += 1
+    // The right button on a window's tab or border: its menu.
+    if e.code == 2, e.kind == .buttonDown, let id = scene.menuTarget() {
+      state.apply(scene.select())
+      if state.openMenu(id, byKey: false) { state.desk.menuButtons.append(e.code) }
+      break
+    }
     let heard = scene.clientHears(button: e.code, down: e.kind == .buttonDown)
     if e.code == 1 {
       state.apply(scene.button(down: e.kind == .buttonDown, at: e.time != 0 ? e.time : Clock.monotonic()))
@@ -2406,10 +2527,10 @@ func route(_ e: InputEvent, _ state: State) {
   state.wake()
 }
 
-/// The prompt or the lock has the input, or not: as it takes it, every
+/// The prompt, the lock or the window menu has the input, or not: as it takes it, every
 /// window is told it holds nothing, and hears no release of what it held.
 func takeInput(_ state: State) {
-  let taken = state.scene.prompts.active || state.scene.locked
+  let taken = state.scene.prompts.active || state.scene.locked || state.scene.menuOf != 0
   if taken && !state.inputTaken { for ws in state.windows { ws.takeAway() } }
   state.inputTaken = taken
 }
@@ -2431,12 +2552,17 @@ func pointerToWindow(_ e: InputEvent, _ state: State) {
 }
 
 /// The popups for `status` (D200): how many, and a line each, bottom to top: its owner's id and its content's place and
-/// size on the screen. A cascaded menu has a popup for each of its levels.
+/// size on the screen. A cascaded menu has a popup for each of its levels. Then the menu bar shown at the top of the screen, if
+/// one is: `menubar`, its window's id, and its place and size.
 func popupsText(_ scene: Scene) -> String {
-  let popups = scene.windows.filter { $0.popupOf != nil }
+  scene.followOwners()
+  let popups = scene.windows.filter { $0.popupOf != nil && !$0.isBar }
   var out = "popups \(popups.count)\n"
   for p in popups {
-    out += "popup \(p.popupOf ?? 0) \(p.content.x) \(p.content.y) \(p.content.width) \(p.content.height)\n"
+    out += "popup \(scene.root(p).id) \(p.content.x) \(p.content.y) \(p.content.width) \(p.content.height)\n"
+  }
+  for bar in scene.windows where bar.isBar && bar.shows {
+    out += "menubar \(bar.popupOf ?? 0) \(bar.content.x) \(bar.content.y) \(bar.content.width) \(bar.content.height)\n"
   }
   return out
 }
@@ -2813,6 +2939,9 @@ final class FrameDrawer: @unchecked Sendable {
   enum Job {
     case frame(window: UInt32, title: String, focused: Bool, zoomable: Bool, scale: Int)
     case clock(window: UInt32, text: String, width: Int, height: Int, scale: Int)
+    /// The window menu opens, with the keys it prints; and what it hears.
+    case menu(WindowMenuFacts, keys: [(line: String, text: String)])
+    case menuHears(UInt64, WindowMenuInput)
   }
   let lock = Lock()
   var painter: Painter?
@@ -2825,6 +2954,8 @@ final class FrameDrawer: @unchecked Sendable {
     bell = c
     _ = try? Thread.spawn { [self] in
       var seen: Int64 = 0
+      // The menu open, or the last that was.
+      var menu: WindowMenu?
       while true {
         let next = lock.withLock { () -> (Int, Job, Painter)? in
           guard let p = painter, let (g, job) = jobs.next() else { return nil }
@@ -2846,6 +2977,23 @@ final class FrameDrawer: @unchecked Sendable {
           let f = ClockFace(&painter, text: text, width: width, height: height, scale: scale)
           keep(g, painter)
           state.lock.withLock { if wants(g) { state.drawn(f, window: window) } }
+        case .menu(let facts, let keys):
+          var m = WindowMenu(facts, keys: keys, painter: painter)
+          let levels = m.levels() ?? []
+          keep(g, m.painter)
+          state.lock.withLock { if wants(g) { state.drawn(levels, menu: facts.serial) } }
+          menu = m
+        case .menuHears(let serial, let input):
+          guard menu?.facts.serial == serial, menu?.isOpen == true else { continue }
+          menu?.take(input)
+          if menu?.isOpen == true {
+            guard let levels = menu?.levels() else { continue }
+            state.lock.withLock { if wants(g) { state.drawn(levels, menu: serial) } }
+          } else {
+            let line = menu?.chosen
+            menu = nil
+            state.lock.withLock { state.menuLeft(serial, line) }
+          }
         }
       }
     }.release()
@@ -2871,6 +3019,16 @@ final class FrameDrawer: @unchecked Sendable {
 
   func ask(window: UInt32, title: String, focused: Bool, zoomable: Bool, scale: Int) {
     lock.withLock { jobs.ask(.frame(window: window, title: title, focused: focused, zoomable: zoomable, scale: scale)) }
+    ring()
+  }
+
+  func ask(menu facts: WindowMenuFacts, keys: [(line: String, text: String)]) {
+    lock.withLock { jobs.ask(.menu(facts, keys: keys)) }
+    ring()
+  }
+
+  func ask(menu serial: UInt64, hears input: WindowMenuInput) {
+    lock.withLock { jobs.ask(.menuHears(serial, input)) }
     ring()
   }
 
@@ -3106,8 +3264,8 @@ final class ConsoleHandover: @unchecked Sendable {
         let (events, held) = keyboard.withLock { ($0.decode(press, time: Clock.monotonic()), $0.held) }
         let had = state.scene.prompts.active
         for e in events {
-          // The window that gets the key: none while a prompt or the lock has the keys.
-          let target = !state.scene.prompts.active && !state.scene.locked ? state.scene.focused : 0
+          // The window that gets the key: none while a prompt, the lock or the window menu has the keys.
+          let target = !state.scene.prompts.active && !state.scene.locked && state.scene.menuOf == 0 ? state.scene.focused : 0
           route(e, state)
           kit.noted(e, window: target)
         }
@@ -3158,6 +3316,7 @@ final class ConsoleHandover: @unchecked Sendable {
     }
     state.openVolume(Settings.read("Lock", ns))
     settleScale(state, ns)
+    settleMenuBar(state, ns)
     noteTrials(state, ns)
     state.desk.themes = themes
     state.lock.withLock {

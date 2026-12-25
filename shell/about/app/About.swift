@@ -330,17 +330,16 @@ public final class About: App {
     return out
   }
 
-  /// Control-Q: the host ends it.
+  /// Alt-Q: the host ends it.
   public var onQuit: (() -> Void)?
 
   public var actions: [ActionHandler] {
-    func ctrl(_ c: Character) -> KeyPress { KeyPress(.character(c.unicodeScalars.first!.value), control: true) }
-    return [ActionHandler(Action("about.quit", label: "Quit About", key: ctrl("q"))) { [self] _ in onQuit?() }]
+    return [ActionHandler(Action("about.quit", .quit)) { [self] _ in onQuit?() }]
   }
 
   public var body: Group {
     VStack(width: .percent(1), height: .percent(1)) {
-      MenuBar([MenuSpec("About", entries: [MenuItem("about.quit")])])
+      MenuBar([MenuSpec("File", ["about.quit"])])
       VStack(class: "pane", width: .percent(1), height: .percent(1)) {
         AboutColumns(sections: sections)
       }

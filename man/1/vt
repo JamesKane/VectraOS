@@ -18,7 +18,7 @@ It runs `rc -i` if no command is given; a command without a `/` is found in `/bi
 To start its program `vt` needs the right to start programs (manifest(6)), which an `rc` that has it gives to the boot image's `vt`, and `vt` to the boot image's `rc` alone; without it `vt` says `it may not start programs` and ends.
 A terminal window shows plain text; `vt` is for the programs that want more.
 
-`vt` takes the window over without a window of its own: it opens a view the window's size, from the window's `wctl`, and lends it to the window through the window's `surface` (terminal(4), terminal-surface(5)), which shows it over its text until it closes.
+`vt` takes the window over without a window of its own: it opens a view the size of the window's text, under its menu bar if that is in the window, and lends it to the window through the window's `surface` (terminal(4), terminal-surface(5)), which gives that size and shows the view over its text until it closes.
 It turns raw mode on with `/dev/consctl`'s `rawon`, so the window's keys come to it as they are typed, through `rc`, on its standard input: characters as they are, and, while the surface is lent, the arrows, Home, End, Page Up, Page Down and the function keys as kbdfs(4)'s runes.
 It sends each to the program as xterm does: Enter as a carriage return, Backspace as DEL, Delete as `ESC [ 3 ~`, the arrows as `ESC [ A` or, in application cursor mode, `ESC O A`, and so on.
 Delete doesn't interrupt while `vt` runs; the program gets it.

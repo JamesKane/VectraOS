@@ -51,6 +51,9 @@ public struct Event: Sendable {
     /// A window that placed itself (`placeWindow`) moved: its content's
     /// top left on the screen now.
     case moved(x: Int32, y: Int32)
+    /// Where the window's menu bar goes changed (`Loop.menuBarPlace`): nil,
+    /// in the window's own content.
+    case menuBarPlace(MenuBarPlace?)
     /// A view the window embedded (`embed`, its id) is gone: its program
     /// closed it, or ended.
     case viewGone(UInt32)
@@ -82,6 +85,19 @@ public struct Event: Sendable {
   public var time: Deadline
   /// The event's place in this loop's sequence, from 1.
   public var seq: UInt64
+}
+
+/// The place of a menu bar at the top of the screen, in points: how tall it
+/// is, and the size of the screen it is along the top of.
+public struct MenuBarPlace: Equatable, Sendable {
+  public var height: Int32
+  public var width: Int32
+  public var screenHeight: Int32
+  public init(height: Int32, width: Int32, screenHeight: Int32) {
+    self.height = height
+    self.width = width
+    self.screenHeight = screenHeight
+  }
 }
 
 /// The events one `wait` returned. Within a batch, `.frame` events come

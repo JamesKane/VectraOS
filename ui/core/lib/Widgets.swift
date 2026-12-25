@@ -463,7 +463,7 @@ extension UI {
             result.changed = true
             deleted = true
           }
-        case .character(0x61) where k.control:
+        case .character(0x61) where k.alt:
           anchor = 0
           caret = scalars.count
         case .enter:
@@ -472,6 +472,7 @@ extension UI {
           break
         }
       }
+      while take("edit.selectAll") != nil { (anchor, caret) = (0, scalars.count) }
       // Cut, Copy and Paste: a secure field's text never leaves it, and a
       // paste's newlines are spaces in one line.
       var pasted = ""

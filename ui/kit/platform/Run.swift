@@ -61,6 +61,9 @@ func kitKey(_ k: VX.Key) -> UICore.KeyPress? {
   return KeyPress(key, shift: shift, control: control, alt: alt)
 }
 
+/// Whether a key is one of the window's commands' (its menus have it).
+func isCommand(_ w: KitWindow, _ k: VX.Key) -> Bool { kitKey(k).map { w.runner.ui.isCommand($0) } ?? false }
+
 /// Plan 9's runes for keys that aren't characters (kbdfs's KeyRune).
 func isKeyRune(_ c: UInt32) -> Bool { c >= KeyRune.kf && c < KeyRune.spec + 0x100 }
 
@@ -134,8 +137,15 @@ public final class KitWindow {
     var area: (x: Int, y: Int, width: Int, height: Int)
     var config: Configure?
     var stale: Bool
+    /// A menu of the bar at the top of the screen: it is the bar's popup.
+    var ofBar = false
   }
   var popups: [Popup] = []
+  /// Its menu bar at the top of the screen, where the user has it there: its
+  /// surface, its area where the frame has the bar (`UI.menuBarTop`), and
+  /// what it shows (`UI.menuBarStamp`).
+  var bar: Popup?
+  var barShown: UInt64 = 0
   var unopened = false
   var input = FrameInput()
   /// A frame to build.
@@ -361,7 +371,9 @@ public final class Session {
     if panel { loop.setPanel(wid, true) }
     if !appName.isEmpty { loop.setApp(wid, appName) }
     if let place { loop.placeWindow(wid, x: place.x, y: place.y) }
-    return adopt(app, wid, width: width, height: height, scrolls: !desktop && !panel)
+    let w = adopt(app, wid, width: width, height: height, scrolls: !desktop && !panel)
+    if !panel { setMenuBarPlace(w, loop.menuBarPlace(wid)) }
+    return w
   }
 
   /// Opens `app` in a view `width` by `height`: shown only where a window
@@ -435,6 +447,7 @@ public final class Session {
     windows.remove(at: i)
     w.runner.router = nil
     for p in w.popups { loop.closeWindow(p.id) }
+    if let bar = w.bar { loop.closeWindow(bar.id) }
     loop.closeWindow(w.id)
   }
 
@@ -442,6 +455,7 @@ public final class Session {
 
   /// A popup's events: its pointer the owner's, moved by its place.
   func handlePopup(_ payload: Event.Payload, _ w: KitWindow, _ id: WindowID) {
+    if w.bar?.id == id { return handleMenuBar(payload, w) }
     guard let n = w.popups.firstIndex(where: { $0.id == id }) else { return }
     let p = w.popups[n]
     switch payload {
@@ -467,6 +481,7 @@ public final class Session {
   /// overlay each), at their place, and over an alert its window is too small
   /// for; or none.
   func syncPopup(_ w: KitWindow) {
+    syncMenuBar(w)
     // Whole points, inside the window, or inside what it allows its menus
     // past its edges (`overlayRoom`: a menu beside it, a menu's popup is
     // a window of its own).
@@ -479,6 +494,14 @@ public final class Session {
       areas.append((x: x, y: y, width: Int(r.width.rounded(.up)), height: Int(r.height.rounded(.up))))
     }
     for r in w.runner.ui.overlayAreas {
+      if let place = w.runner.ui.menuBarPlace, UI.isInMenuBar(y: r.y) {
+        // A menu of the bar at the top of the screen: on the screen, below the bar. (With no bar yet, it waits for it.)
+        let top = UI.menuBarTop + place.height
+        let x0 = max(0, Int(r.x.rounded(.down))), y0 = Int(max(top, r.y.rounded(.down)))
+        let x1 = min(Int(place.width), Int(r.x + r.width) + 1), y1 = Int(min(UI.menuBarTop + place.screenHeight, (r.y + r.height).rounded(.down) + 1))
+        if w.bar != nil, x1 > x0, y1 > y0 { areas.append((x: x0, y: y0, width: x1 - x0, height: y1 - y0)) }
+        continue
+      }
       let x0 = max(-Int(room.left), Int(r.x.rounded(.down))), y0 = max(-Int(room.top), Int(r.y.rounded(.down)))
       let x1 = min(Int(w.runner.ui.width + room.right), Int(r.x + r.width) + 1)
       let y1 = min(Int(w.runner.ui.height + room.bottom), Int(r.y + r.height) + 1)
@@ -491,9 +514,15 @@ public final class Session {
       popupTrace?("level \(w.popups.count): closed, \(Int(Deadline.now.ns / 1_000_000)) ms")
     }
     levels: for (n, area) in areas.enumerated() {
+      let ofBar = UI.isInMenuBar(y: Float(area.y))
+      // Where it opens: in the window, or in the bar.
+      let y = ofBar ? area.y - Int(UI.menuBarTop) : area.y
+      if n < w.popups.count, w.popups[n].ofBar != ofBar {
+        while w.popups.count > n { loop.closeWindow(w.popups.removeLast().id) }
+      }
       if n < w.popups.count {
         if w.popups[n].area != area {
-          loop.setPopupArea(w.popups[n].id, x: Int32(area.x), y: Int32(area.y), width: Int32(area.width),
+          loop.setPopupArea(w.popups[n].id, x: Int32(area.x), y: Int32(y), width: Int32(area.width),
                             height: Int32(area.height))
           w.popups[n].area = area
         }
@@ -501,9 +530,9 @@ public final class Session {
       } else {
         do throws(WindowError) {
           if popupUnopened?() == true { throw .system(0) }
-          let id = try loop.openPopup(w.id, w.runner.app.title, x: Int32(area.x), y: Int32(area.y),
+          let id = try loop.openPopup(ofBar ? w.bar?.id ?? w.id : w.id, w.runner.app.title, x: Int32(area.x), y: Int32(y),
                                       width: Int32(area.width), height: Int32(area.height))
-          w.popups.append(KitWindow.Popup(id: id, area: area, config: nil, stale: true))
+          w.popups.append(KitWindow.Popup(id: id, area: area, config: nil, stale: true, ofBar: ofBar))
           w.unopened = false
           popupTrace?("level \(n): opened \(area.width)x\(area.height) at \(area.x), \(area.y), \(Int(Deadline.now.ns / 1_000_000)) ms")
         } catch {
@@ -523,19 +552,97 @@ public final class Session {
   /// a new size waits for its configure: Radharc shows the popup where it
   /// was until it presents for where it is.
   func presentPopup(_ w: KitWindow, _ n: Int, ownFrame: Bool = false) {
-    let p = w.popups[n]
+    var p = w.popups[n]
+    present(w, &p, "level \(n)", ownFrame: ownFrame)
+    w.popups[n] = p
+  }
+
+  /// Window `w`'s menu bar goes to `place` (nil: into the window).
+  func setMenuBarPlace(_ w: KitWindow, _ place: VX.MenuBarPlace?) {
+    let now = place.map { UICore.MenuBarPlace(width: Float($0.width), height: Float($0.height), screenHeight: Float($0.screenHeight)) }
+    guard now != w.runner.ui.menuBarPlace else { return }
+    w.runner.ui.menuBarPlace = now
+    w.due = true
+    w.unpresented = true
+    loop.requestFrame(w.id)
+  }
+
+  /// After a frame of `w`: its menu bar's surface, if the frame has a bar for
+  /// the top of the screen, showing what was drawn; or none.
+  func syncMenuBar(_ w: KitWindow) {
+    let ui = w.runner.ui
+    guard ui.menuBarStamp != 0, let place = ui.menuBarPlace else {
+      if let bar = w.bar { closeMenuBar(w, bar) }
+      return
+    }
+    let area = (x: 0, y: Int(UI.menuBarTop), width: Int(place.width), height: Int(place.height))
+    if w.bar == nil {
+      do throws(WindowError) {
+        w.bar = KitWindow.Popup(id: try loop.openMenuBar(w.id, w.app.title), area: area, config: nil, stale: true)
+        popupTrace?("menu bar: opened \(area.width)x\(area.height)")
+      } catch {
+        // (Its place has changed: the event that says so is on its way.)
+        popupTrace?("menu bar: not opened: \(error.description)")
+        return
+      }
+    }
+    w.bar!.area = area
+    if ui.menuBarStamp != w.barShown { w.bar!.stale = true }
+    presentMenuBar(w)
+  }
+
+  func presentMenuBar(_ w: KitWindow, ownFrame: Bool = false) {
+    guard var bar = w.bar else { return }
+    let was = bar.stale
+    present(w, &bar, "menu bar", ownFrame: ownFrame)
+    if was && !bar.stale { w.barShown = w.runner.ui.menuBarStamp }
+    w.bar = bar
+  }
+
+  func closeMenuBar(_ w: KitWindow, _ bar: KitWindow.Popup) {
+    while w.popups.last?.ofBar == true { loop.closeWindow(w.popups.removeLast().id) }
+    loop.closeWindow(bar.id)
+    w.bar = nil
+    w.barShown = 0
+    popupTrace?("menu bar: closed")
+  }
+
+  /// The menu bar's events: its pointer is the window's, where the frame has the bar.
+  func handleMenuBar(_ payload: Event.Payload, _ w: KitWindow) {
+    switch payload {
+    case .configure(let c):
+      w.bar?.config = c
+      w.bar?.stale = true
+      presentMenuBar(w)
+    case .frame: presentMenuBar(w, ownFrame: true)
+    case .pointer(var e):
+      e.y += Double(UI.menuBarTop) * (w.config.map { Double($0.scale) / 120 } ?? 1)
+      handle(.pointer(e), w)
+    case .wheel: handle(payload, w)
+    case .close:
+      // The compositor closed it (it began again): the next frame opens another.
+      if let bar = w.bar { closeMenuBar(w, bar) }
+      w.due = true
+      w.unpresented = true
+      loop.requestFrame(w.id)
+    default: break
+    }
+  }
+
+  func present(_ w: KitWindow, _ p: inout KitWindow.Popup, _ name: String, ownFrame: Bool) {
     guard p.stale, let c = p.config else { return }
     guard Int(c.width) == p.area.width, Int(c.height) == p.area.height else {
-      popupTrace?("level \(n): not drawn: configured \(c.width)x\(c.height), its area \(p.area.width)x\(p.area.height)")
+      popupTrace?("\(name): not drawn: configured \(c.width)x\(c.height), its area \(p.area.width)x\(p.area.height)")
       return
     }
     guard let surface = loop.cpuSurface(p.id) else {
-      popupTrace?("level \(n): not drawn: no buffer free")
+      popupTrace?("\(name): not drawn: no buffer free")
       loop.requestFrame(p.id)
       return
     }
     let scale = w.config.map { Float($0.scale) / 120 } ?? 1
-    let sx = Int(Float(p.area.x) * scale), sy = Int(Float(p.area.y) * scale)
+    let sx = Int(Float(p.area.x) * scale)
+    let sy = Int(UI.isInMenuBar(y: Float(p.area.y)) ? (Float(p.area.y) * scale).rounded(.down) : Float(p.area.y) * scale)
     // (A popup may reach past the window: the whole of its surface is drawn, from the display list.)
     let rows = Int(surface.height), cols = Int(surface.width)
     if rows > 0 && cols > 0 {
@@ -556,10 +663,10 @@ public final class Session {
     do throws(WindowError) {
       if popupRefused?(ownFrame) == true { throw .noCredit }
       try loop.present(p.id, surface, configSeq: c.configSeq, damage: nil)
-      w.popups[n].stale = false
-      popupTrace?("level \(n): presented, \(cols)x\(rows) pixels, \(drawn) of them not the ground's")
+      p.stale = false
+      popupTrace?("\(name): presented, \(cols)x\(rows) pixels, \(drawn) of them not the ground's")
     } catch {
-      popupTrace?("level \(n): not presented: \(error.description)")
+      popupTrace?("\(name): not presented: \(error.description)")
       loop.requestFrame(p.id)
     }
   }
@@ -618,6 +725,7 @@ public final class Session {
       w.unpresented = true
       // (Its background too: drawn whole.)
       w.wholeNext = true
+      w.barShown = 0
       loop.requestFrame(w.id)
     }
   }
@@ -641,6 +749,7 @@ public final class Session {
       }
     case .wheel: "wheel"
     case .moved: "moved"
+    case .menuBarPlace: "menuBarPlace"
     case .viewGone: "viewGone"
     case .routed: "routed"
     case .themeChanged: "themeChanged"
@@ -675,7 +784,7 @@ public final class Session {
           continue
         default: break
         }
-        if let owner = windows.first(where: { $0.popups.contains { $0.id == e.window } }) {
+        if let owner = windows.first(where: { $0.bar?.id == e.window || $0.popups.contains { $0.id == e.window } }) {
           handlePopup(e.payload, owner, e.window)
           continue
         }
@@ -748,7 +857,7 @@ public final class Session {
       // (Shift and the wheel scroll across: the wheel's own modifiers.)
       w.input.shift = wheel.modifiers.contains(.shift)
       w.due = true
-    case .keyDown(let k) where !w.runner.ui.alertShown && onKey?(w, k, true) == true:
+    case .keyDown(let k) where !w.runner.ui.alertShown && !w.runner.ui.menuOpen && !isCommand(w, k) && onKey?(w, k, true) == true:
       w.keyAt = k.time ?? Deadline.now
     case .keyUp(let k):
       _ = onKey?(w, k, false)
@@ -767,11 +876,12 @@ public final class Session {
       // echo) asks for one.
       var keys = FrameInput()
       (keys.keys, keys.text, keys.sequence) = (w.input.keys, w.input.text, w.input.sequence)
-      if !w.runner.ui.alertShown && w.runner.app.takeInput(keys) {
-        (w.input.keys, w.input.text, w.input.sequence) = ([], "", [])
-      } else {
-        w.due = true
-      }
+      // The window's own commands wait for the frame.
+      let taken = w.runner.offer(&keys)
+      if taken { (w.input.keys, w.input.text, w.input.sequence) = (keys.keys, keys.text, keys.sequence) }
+      if !taken || !keys.keys.isEmpty { w.due = true }
+    case .menuBarPlace(let place):
+      setMenuBarPlace(w, place)
     case .moved(let x, let y):
       onMoved?(w, x, y)
     case .viewGone(let id):

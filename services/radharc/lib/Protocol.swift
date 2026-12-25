@@ -76,7 +76,7 @@
 import IPC
 import Node
 
-@IPCLibrary(id: "todhchai.radharc", version: 18)
+@IPCLibrary(id: "todhchai.radharc", version: 19)
 public enum RadharcIPC {
   public enum WindowError: Int32, IPCErrorCode, Sendable {
     case invalid = 1
@@ -233,6 +233,20 @@ public enum RadharcIPC {
       self.width = width
       self.height = height
       self.scale = scale
+    }
+  }
+
+  /// Where a window's menu bar goes, in logical pixels at the window's scale:
+  /// the bar's height, and the size of the output whose top it is along. All 0:
+  /// at the top of the window's own content.
+  public struct MenuBarPlace: Equatable, Sendable {
+    public var height: UInt32
+    public var width: UInt32
+    public var screenHeight: UInt32
+    public init(height: UInt32, width: UInt32, screenHeight: UInt32) {
+      self.height = height
+      self.width = width
+      self.screenHeight = screenHeight
     }
   }
 
@@ -510,6 +524,17 @@ public enum RadharcIPC {
     /// the mark Radharc knows the view by. Its holder reads nothing of the view's input. Every call gives the same page, and it names
     /// the view until the view closes. `invalid` for a window that isn't a view.
     @since(18) func viewToken() throws(WindowError) -> Handle
+    /// The window draws its menu bar where the user has menu bars: where that is now, and from now on each change of
+    /// it comes as `menuBarPlace`. A window that never calls it keeps its menu bar in its content. It is in the content of
+    /// a window that is fullscreen, and nowhere else for a view, a popup or a panel.
+    @since(19) func acceptMenuBarPlace() -> MenuBarPlace
+    /// The menu bar goes here now.
+    @since(19) @event func menuBarPlace(_ place: MenuBarPlace)
+    /// This window's menu bar at the top of the screen: a surface that Radharc places and sizes (its configures), and shows only
+    /// while this window has the focus, keeping its last present. A press in it is this window's. It may open popups (its menus),
+    /// placed in its own content, and goes with this window; its client closes it when `menuBarPlace` says the bar is in the
+    /// window. `invalid` where the place isn't the screen, or the window has one.
+    @since(19) func openMenuBar(title: String) throws(WindowError) -> Opened
   }
 
   /// Tracker's registration of the file chooser with Radharc

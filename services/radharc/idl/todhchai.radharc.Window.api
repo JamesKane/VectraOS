@@ -1,10 +1,11 @@
 # API baseline for todhchai.radharc.Window, written by idlc. Commit it; idlc checks changes against it.
-protocol todhchai.radharc.Window version 18
+protocol todhchai.radharc.Window version 19
 struct Area (Int32,Int32,Int32,Int32)
 enum ChooseMode UInt8 (0,1)
 struct Configure (UInt64,UInt32,UInt32,Bool)
 struct Frame (Int64,Int64,Int64,Int64,UInt32)
 struct Layer (UInt32,UInt32,Area)
+struct MenuBarPlace (UInt32,UInt32,UInt32)
 struct Opened (Handle,Handle,Handle,Configure)
 enum PixelAlpha UInt8 (0,1,2)
 struct PixelTag (Transfer,Primaries,PixelAlpha)
@@ -15,6 +16,7 @@ enum Transfer UInt8 (0,1,2,3)
 error WindowError (invalid=1,noImage=2,unavailable=3,noCredit=4,transfer=5,primaries=6)
 enum WindowRole UInt8 (0,1)
 method acceptDrag call since 5 params ([String]) result - throws -
+method acceptMenuBarPlace call since 19 params () result MenuBarPlace throws -
 method acceptScaling call since 14 params () result - throws -
 method addImage call since 1 params (UInt32,Handle,UInt32,UInt32,UInt32,Handle,Handle) result - throws WindowError
 method choose call since 6 params (ChooseMode,[String],String) result - throws WindowError
@@ -30,7 +32,9 @@ method embed call since 1 params (Handle,UInt32,Area) result - throws WindowErro
 method frame event since 1 params (Frame) result - throws -
 method heard oneway since 17 params (UInt32) result - throws -
 method listID call since 3 params () result UInt32 throws -
+method menuBarPlace event since 19 params (MenuBarPlace) result - throws -
 method moved event since 1 params (Int32,Int32) result - throws -
+method openMenuBar call since 19 params (String) result Opened throws WindowError
 method openPopup call since 1 params (String,Int32,Int32,UInt32,UInt32) result Opened throws WindowError
 method place call since 1 params (Int32,Int32) result - throws WindowError
 method placeEmbedding call since 4 params (UInt32,Area) result - throws WindowError

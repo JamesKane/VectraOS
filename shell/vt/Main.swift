@@ -63,12 +63,10 @@ final class LaterLink: TerminalLink, @unchecked Sendable {
     }
     guard let place = found else { Process.fail(args[0] + ": not found") }
 
-    // The window's size, from its wctl's first read.
-    var size = (width: Int32(640), height: Int32(400))
-    if var wctl = try? ns.open("/dev/wctl"), let b = try? wctl.read(offset: 0, max: 128) {
-      let f = String(decoding: b, as: UTF8.self).split(separator: " ").compactMap { Int32($0) }
-      if f.count == 4, f[2] > f[0], f[3] > f[1] { size = (f[2] - f[0], f[3] - f[1]) }
-    }
+    // The surface's size: a program can't be told of another once it runs.
+    guard let channel = try? ns.connect("/dev/surface") else { Process.fail("not in a terminal window: no /dev/surface") }
+    var surface = TerminalIPC.SurfaceClient(channel: channel)
+    guard let size = try? surface.size() else { Process.fail("the window has no surface") }
     guard var consctl = try? ns.open("/dev/consctl"), (try? consctl.writeText("rawon")) != nil else {
       Process.fail("not in a terminal window: no /dev/consctl")
     }
@@ -81,13 +79,10 @@ final class LaterLink: TerminalLink, @unchecked Sendable {
     let model = TerminalModel(link: link, theme: session.theme,
                               cell: CellMetrics(width: painter.measure("M", style), height: painter.lineHeight(style)))
     let view: KitWindow
-    do { view = try session.openView(model, width: size.width, height: size.height) } catch {
+    do { view = try session.openView(model, width: Int32(size.width), height: Int32(size.height)) } catch {
       Process.fail("no view")
     }
-    guard let token = session.viewToken(view), let channel = try? ns.connect("/dev/surface") else {
-      Process.fail("not in a terminal window: no /dev/surface")
-    }
-    var surface = TerminalIPC.SurfaceClient(channel: channel)
+    guard let token = session.viewToken(view) else { Process.fail("the view has no token") }
     do { try surface.lend(view: token) } catch { Process.fail("the window has no surface to lend") }
 
     // Keys: rc relays the window's raw cons to vt's stdin.

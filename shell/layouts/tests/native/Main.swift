@@ -8,7 +8,9 @@
 // Super-2 and Super-1 switch workspaces, and Super-Shift-T again puts every
 // window back where it was. It kills master-stack and sees the frames
 // stay and the layout come back; keeps an app's frame for its next
-// window; and revokes the grant, after which a chord does nothing.
+// window; opens the window menu by its chord and by the right button, and
+// has it hide a window and send one away; and revokes the grant, after
+// which a chord does nothing.
 
 import IPC
 import Node
@@ -98,6 +100,64 @@ func click(_ ns: Namespace, _ x: Int, _ y: Int) -> Bool {
   return true
 }
 
+/// The window menu, of a window of its own: by its chord and by the right button, worked by the keys and the pointer; and the chords
+/// that do what its items do.
+func windowMenu(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient) {
+  let status = "/svc/windows/status"
+  guard let ch = try? ns.connect("/svc/windows/windows"), let w = open(&compositor, "menu", 200, 120) else {
+    check(false, "a window for the menu")
+    return
+  }
+  var windows = RadharcIPC.WindowsClient(channel: ch)
+  let id = Int(w.id)
+  func hidden() -> Bool { (try? windows.hidden())?.contains(w.id) == true }
+  func shown() -> Bool { (try? windows.show(id: w.id)) != nil && numbers(ns, status, "focused").first == id }
+  func menus(_ n: Int) -> Bool { within(10) { numbers(ns, status, "popups") == [n] } }
+  check((try? windows.move(id: w.id, x: 300, y: 240)) != nil && menus(0), "a window opens, with no menu")
+
+  print("qemu: sendkey meta_l-w")
+  check(menus(1) && numbers(ns, status, "popup").first == id, "Super-W opens the focused window's menu")
+  print("qemu: sendkey meta_l-w")
+  check(menus(0), "and shuts it")
+  print("qemu: sendkey meta_l-w")
+  check(menus(1), "it opens again")
+  print("qemu: sendkey ret")
+  check(within(10) { hidden() } && menus(0), "Enter chooses its first item, Hide")
+  check(shown(), "the window is shown again")
+
+  // The right button on its tab, and a click on the first item.
+  let p = numbers(ns, status, "pointer")
+  if p.count == 2 { print("qemu: mouse_move \(330 - p[0]) \(230 - p[1])") }
+  check(within(10) { numbers(ns, status, "pointer") == [330, 230] }, "the pointer is on its tab")
+  print("qemu: mouse_right down")
+  check(menus(1), "the right button opens the menu")
+  print("qemu: mouse_right up")
+  let level = numbers(ns, status, "popup")
+  check(level.count == 5 && click(ns, level[1] + 40, level[2] + 14) && within(10) { hidden() }, "a click on Hide hides it")
+  check(menus(0) && shown(), "it is shown again")
+
+  // The chords of its items.
+  let before = frames(ns).first { $0.id == id }
+  print("qemu: sendkey meta_l-z")
+  check(within(10) { (frames(ns).first { $0.id == id }?.w ?? 0) > 200 }, "Super-Z zooms it")
+  print("qemu: sendkey meta_l-z")
+  check(within(10) { frames(ns).first { $0.id == id }?.w == before?.w }, "and puts it back")
+  print("qemu: sendkey meta_l-b")
+  check(within(10) { frames(ns).first?.id == id && numbers(ns, status, "focused").first != id }, "Super-B sends it to the back")
+  check(shown(), "it is raised")
+  print("qemu: sendkey meta_l-m")
+  check(within(10) { hidden() } && shown(), "Super-M hides it")
+
+  // Its submenu, by the keys: to workspace 2.
+  print("qemu: sendkey meta_l-w")
+  check(menus(1), "its menu is open")
+  for k in ["down", "down", "right"] { print("qemu: sendkey \(k)") }
+  check(menus(2), "Right opens the workspaces")
+  for k in ["down", "ret"] { print("qemu: sendkey \(k)") }
+  check(within(10) { says(ns, "/svc/windows/workspaces", "2 space master-stack - 1") } && menus(0), "Enter moves it to workspace 2")
+  check(!ns.writeText("/svc/windows/ctl", "hide 99999"), "a verb on no window is refused")
+}
+
 @main struct WorkspacesTest {
   static func main() {
     let ns: Namespace
@@ -137,7 +197,7 @@ func click(_ ns: Namespace, _ x: Int, _ y: Int) -> Bool {
       check(click(ns, b.x + b.width / 2, b.y + b.height / 2), "Always is clicked")
     }
     check(within(20) { numbers(ns, status, "shortcuts").first == 1 && numbers(ns, status, "shortcuts").count >= 2
-      && numbers(ns, status, "shortcuts")[1] == 15 }, "chords holds its fifteen chords")
+      && numbers(ns, status, "shortcuts")[1] == 19 }, "chords holds its nineteen chords")
     check(Grants.recorded("chords", "shortcuts", ns) == true, "the answer is recorded in Grants")
 
     // Super-Shift-T tiles the workspace: master-stack's frames, in time.
@@ -217,8 +277,10 @@ func click(_ ns: Namespace, _ x: Int, _ y: Int) -> Bool {
       }
     }
 
-    // Revoked: Radharc closes chords' channel, and a chord does nothing.
     drive(ns)
+    windowMenu(ns, &compositor)
+
+    // Revoked: Radharc closes chords' channel, and a chord does nothing.
 
     check(Grants.revoke("chords", "shortcuts", ns), "the grant is revoked")
     check(within(10) { numbers(ns, status, "shortcuts").first == 0 }, "chords' channel is closed")

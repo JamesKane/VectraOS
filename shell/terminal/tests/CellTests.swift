@@ -9,8 +9,8 @@ import Testing
 @Test func aNewWindowIsEightyByTwentyFourCells() {
   let screen = WctlRect(minX: 0, minY: 0, maxX: 1280, maxY: 800)
   let size = Wctl.size(columns: 80, rows: 24)
-  // 80 x 7.8 and the padding and bar's room; 24 x 17.55 and the padding.
-  #expect(size.width == 649 && size.height == 430)
+  // 80 x 7.8 and the padding and scrollbar's room; 24 x 17.55, the padding and the menu bar's 24.
+  #expect(size.width == 649 && size.height == 454)
   let r = Wctl.newRect(screen: screen, cascade: 0)
   #expect(r.width == size.width && r.height == size.height)
   // On a small screen, what fits.

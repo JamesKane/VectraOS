@@ -20,7 +20,7 @@ Each area has a manifest of its own, which names the area in `PREFS_AREA` and ma
 The areas are:
 
 : Appearance
-  `Appearance:Theme`, a radio button for each of Platinum Indigo, Graphite, Nocturne, Workstation, Cassette and Neon Tab, and each theme in `/data/lib/theme` (theme(6)) by its file's name; `Appearance:HighContrast`, a check box; `Appearance:Accent`, the theme's own accent or its cool or warm one; `Appearance:Scale`, "Size of the interface", a radio button each for Automatic and 100%, 125%, 150%, 175%, 200%, 250% and 300%.
+  `Appearance:Theme`, a radio button for each of Platinum Indigo, Graphite, Nocturne, Workstation, Cassette and Neon Tab, and each theme in `/data/lib/theme` (theme(6)) by its file's name; `Appearance:HighContrast`, a check box; `Appearance:Accent`, the theme's own accent or its cool or warm one; `Appearance:Scale`, "Size of the interface", a radio button each for Automatic and 100%, 125%, 150%, 175%, 200%, 250% and 300%; `Appearance:MenuBar`, "Menu bar", in each window or at the top of the screen.
   radharc(4) puts them in force as they change.
 : Keyboard
   `Keyboard:RepeatDelay`, in milliseconds, `Keyboard:RepeatRate`, repeats a second, and `Keyboard:Layout`, a radio button each for US English, UK English and German (`us`, `uk`, `de`).
@@ -38,7 +38,7 @@ At the window's foot, each closing it:
 
 - Save keeps the settings in use for good, those an earlier Use left among them.
 - Use leaves them in use until the machine restarts, when the saved ones are back.
-- Cancel puts back what was in use when the window opened. Escape, Control-W and the window's close box do the same.
+- Cancel puts back what was in use when the window opened. Escape, Alt-W and the window's close box do the same.
 
 Cancel leaves a setting that another program has changed since the window opened as that program left it.
 If the settings can't be saved an alert says so, and the window stays open with them in use.
@@ -51,6 +51,7 @@ Put back, Escape, or no answer in 15 seconds puts back the one before.
 Radharc does so itself (radharc(4)), whatever has become of the window.
 
 In Grants, Revoke removes a recorded grant at once, so the app is asked again the next time; Grants has no Save, Use or Cancel, and no Edit menu.
+The File menu's Close is Cancel.
 
 A change made elsewhere, by rc's `attr` or another app, is shown as it is made: a thread waits on a watch of `/data/Settings` and wakes the window only for a change to its area.
 Nothing else wakes it.

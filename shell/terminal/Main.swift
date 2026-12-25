@@ -103,7 +103,7 @@ final class OpenWindow {
   /// (raw, 0: none), whether it is, and the size it was last given.
   var surface: UInt64 = 0
   var lent = false
-  var embedded: (width: Int32, height: Int32)?
+  var embedded: (top: Int32, width: Int32, height: Int32)?
   /// The view is out of sight, for an alert in the window.
   var aside = false
 
@@ -211,11 +211,19 @@ final class TerminalService {
     }
     let dir = "wsys/\(id)"
     let o = OpenWindow(app: app, kit: kit, directory: tree.directory(dir), place: (Int32(rect.minX), Int32(rect.minY)))
+    files.surfaceSize = (Int32(rect.width), Int32(rect.height) - barHeight(kit))
     serve(files, at: dir, streams)
     app.changed = { [self] in session.redraw(kit) }
     // (One opened to run a command is running it.)
     app.isRunning = { [self] in !command.isEmpty || o.shell?.isBusy(namespace) == true }
     app.interrupt = { files.post("interrupt") }
+    app.openAnother = { [self] in
+      open(command: "", directory: files.wdir, rect: Wctl.newRect(screen: screen, cascade: cascade.current))
+    }
+    app.askToClose = { [self] in
+      kit.runner.askToClose { [self] in delete(o) }
+      session.redraw(kit)
+    }
     app.clipboard = Clipboard(read: { Snarf.read() }, write: { Snarf.write($0) })
     windows.append(o)
     if hidden { hide(o, true) }
@@ -288,7 +296,13 @@ final class TerminalService {
     }
   }
 
-  /// The surface's view, lent: shown over the content.
+  /// The height of `kit`'s menu bar in its content, in points: none where
+  /// menu bars are at the top of the screen.
+  func barHeight(_ kit: KitWindow) -> Int32 {
+    kit.runner.ui.menuBarPlace == nil ? Int32(UI.menuBarHeight(session.theme)) : 0
+  }
+
+  /// The surface's view, lent: shown over the text, under the menu bar.
   func embed(_ o: OpenWindow) {
     if let raw = o.app.files.takeLent() {
       if o.surface != 0 { _ = Handle(raw: o.surface) }
@@ -297,18 +311,20 @@ final class TerminalService {
       o.embedded = nil
       o.app.text.keyRunes = true
     }
-    guard o.lent, let c = o.kit.configuration, o.embedded.map({ $0 != (c.width, c.height) }) ?? true else { return }
+    guard o.lent, let c = o.kit.configuration else { return }
+    let top = min(barHeight(o.kit), c.height - 1), height = c.height - top
+    if let e = o.embedded, e == (top, c.width, height) { return }
     do throws(WindowError) {
       // The token goes with the first embed; after, the embedding is placed.
       if o.surface != 0 {
         let token = Handle(raw: o.surface)
         o.surface = 0
-        try session.embed(o.kit, token: token, id: 1, x: 0, y: 0, width: c.width, height: c.height)
+        try session.embed(o.kit, token: token, id: 1, x: 0, y: top, width: c.width, height: height)
       } else {
         // (Out of the window, not made smaller: the view keeps its size.)
-        try session.placeEmbedding(o.kit, id: 1, x: o.aside ? c.width : 0, y: 0, width: c.width, height: c.height)
+        try session.placeEmbedding(o.kit, id: 1, x: o.aside ? c.width : 0, y: top, width: c.width, height: height)
       }
-      o.embedded = (c.width, c.height)
+      o.embedded = (top, c.width, height)
     } catch {
       // Not a view's, or the view's gone already.
       takeBack(o)
@@ -363,6 +379,7 @@ final class TerminalService {
     let r = WctlRect(minX: Int(o.place.x), minY: Int(o.place.y), maxX: Int(o.place.x) + Int(c.width),
                      maxY: Int(o.place.y) + Int(c.height))
     o.app.files.place(r, screen: screen, current: c.focused, visible: o.visible)
+    o.app.files.surfaceSize = (c.width, max(1, c.height - barHeight(o.kit)))
   }
 
   /// A wake: windows whose rc ended go, wctl's verbs are done, and a
@@ -435,6 +452,8 @@ final class TerminalService {
     // (What it was given holds the window.)
     o.app.changed = nil
     o.app.interrupt = nil
+    o.app.openAnother = nil
+    o.app.askToClose = nil
     tree.remove(o.directory)
     session.close(o.kit)
   }
@@ -472,6 +491,11 @@ struct Surface: TerminalIPC.SurfaceHandler {
       _ = Handle(raw: raw)
       throw .lent
     }
+  }
+
+  func size() -> TerminalIPC.SurfaceSize {
+    let s = files.surfaceSize
+    return TerminalIPC.SurfaceSize(width: UInt32(max(1, s.width)), height: UInt32(max(1, s.height)))
   }
 }
 

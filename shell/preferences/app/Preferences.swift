@@ -198,6 +198,8 @@ public final class PreferenceApp: App {
     case "cool": return "Cool"
     case "warm": return "Warm"
     case "automatic": return "Automatic"
+    case "window": return "In each window"
+    case "screen": return "At the top of the screen"
     case "100", "125", "150", "175", "200", "250", "300": return choice + "%"
     case "us": return "US English"
     case "uk": return "UK English"
@@ -213,8 +215,7 @@ public final class PreferenceApp: App {
   }
 
   public var actions: [ActionHandler] {
-    func ctrl(_ c: Character) -> KeyPress { KeyPress(.character(c.unicodeScalars.first!.value), control: true) }
-    var all = [ActionHandler(Action("preferences.quit", label: "Close", key: ctrl("w"))) { [self] _ in cancel() }]
+    var all = [ActionHandler(Action("preferences.quit", .close)) { [self] _ in cancel() }]
     if !isGrants {
       all.append(ActionHandler(Action("preferences.cancel", label: "Cancel", key: KeyPress(.escape))) { [self] _ in cancel() })
       all.append(ActionHandler(Action("preferences.defaults", label: "Defaults")) { [self] _ in defaults() })
@@ -229,12 +230,14 @@ public final class PreferenceApp: App {
 
   public var body: Group {
     VStack(width: .percent(1), height: .percent(1)) {
-      if !isGrants {
-        MenuBar([MenuSpec("Edit", entries: [
+      let file = MenuSpec("File", ["preferences.quit"])
+      if isGrants {
+        MenuBar([file])
+      } else {
+        MenuBar([file, MenuSpec("Edit", entries: [
           MenuItem("preferences.defaults"),
           MenuItem("preferences.saved", dimmed: !used.contains { $0 != nil }),
           MenuItem("preferences.opened", dimmed: !isChanged),
-          MenuItem("preferences.quit", ruleBefore: true),
         ])])
       }
       pane

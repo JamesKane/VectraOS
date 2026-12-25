@@ -71,17 +71,17 @@ preference app for each area, and overlapping windows by default.
 
 | # | Now | Should be |
 |---|---|---|
-| G6 | Hide, zoom, send to a workspace, tile and swap are gestures or Super chords. No menu lists them | The window menu, on a right click of the title or by key (H-4.15) |
-| G7 | Terminal, Guide and the preference apps have no menu bar. Terminal's Cut, Paste, Snarf and Send are only on a right click and have no keys | Every window with commands has a menu bar (H-5.2, H-5.20) |
-| G8 | Inspector's, About's and the query window's first menus are called Inspector, About and Query | File, Edit, Search, View, the app's own, Settings, Help, in that order (H-5.6) |
-| G9 | Tracker's bar shows Open, Rename and Move to Trash as usable with nothing selected, marks no view as the current one, and has no Undo for a file operation | Dimmed when they can't act (H-5.10); the current view marked (H-5.9); Undo for move, rename and trash |
-| G10 | No Help menu, and no search of an app's commands | Help is last, and its first item searches the menus and shows where each command lives (H-18.2) |
+| G6 | Done but for tiling: the window menu has Hide, Zoom, Move to workspace, Send to back and Close, on a right click of the tab or border or by Super-W (D230, radharc(4)) | The window menu, on a right click of the title or by key (H-4.15) |
+| G7 | Done: Terminal, Guide and every preference app have a menu bar | Every window with commands has a menu bar (H-5.2, H-5.20) |
+| G8 | Done but for Settings: File, then Edit, View and the app's own (Guide's Go, a query's Query) | File, Edit, Search, View, the app's own, Settings, Help, in that order (H-5.6) |
+| G9 | Done but for Undo: Tracker has none for a file operation | Dimmed when they can't act (H-5.10); the current view marked (H-5.9); Undo for move, rename and trash |
+| G10 | Done but for the app's manual page, which needs Guide started when it isn't running: Help is last in every bar and searches it (uicore(2)) | Help is last, and its first item searches the menus and shows where each command lives (H-18.2) |
 
 ### Where the menu bar is
 
 | # | Now | Should be |
 |---|---|---|
-| G19 | The kit draws every menu bar inside its window, and nothing else can | A setting puts it in each window or at the top of the screen. An app declares its menus once, as it does now, and can't tell which was chosen |
+| G19 | Done (D231): Appearance has the setting | A setting puts it in each window or at the top of the screen. An app declares its menus once, as it does now, and can't tell which was chosen |
 
 It is one mechanism: the same declared menus, keys and search, drawn in one
 of two places. At the top of the screen, the bar shows the focused window's
@@ -94,10 +94,10 @@ Deskbar's place when a window zooms.
 
 | # | Now | Should be |
 |---|---|---|
-| G11 | **App shortcuts are on Control, which a terminal must pass on.** So Copy is Control-C in Tracker and has no key at all in Terminal | App shortcuts on Command, which is Alt on a PC keyboard; Control for control characters; Super for the system, as chords(4) has it (H-6.1, H-6.2) |
+| G11 | Done: an app's commands are on Alt, their letters set by the kit (D229, uicore(2)) | App shortcuts on Command, which is Alt on a PC keyboard; Control for control characters; Super for the system, as chords(4) has it (H-6.1, H-6.2) |
 | G12 | No key opens the menu bar or a context menu; no trigger letters in menus | Command-Escape or the Menu key, Shift with it for the context menu; letters underlined while the keyboard drives (H-5.17, H-5.23, H-6.12) |
 | G13 | Tab stops at every radio button | A group is one stop, with arrows inside it (H-6.7) |
-| G14 | F2 is Rename, Control-T is Move to Trash | Function keys are the user's (H-6.14); Delete is the usual key for the Trash |
+| G14 | Done: Rename is Alt-E, Move to Trash is Delete (D229) | Function keys are the user's (H-6.14); Delete is the usual key for the Trash |
 
 ### Places
 
@@ -119,7 +119,7 @@ and later, or a page of their own.
   and the survey found no study that settles button order or the settings
   buttons. The owner took them as a choice (D224).
 - **Command on Alt** collides with Alt as a terminal's Meta. A terminal
-  needs a setting for that.
+  keeps the few keys its own menus have and passes the rest on (D229).
 - **Settings for one session (Use)** don't live off the volume, as they did
   on the Amiga: they are marked with the boot they are for (D224).
 
@@ -131,8 +131,8 @@ and later, or a page of their own.
 2. **Menus:** the standard set, the window menu, and the bar's place (G6
    to G10, G19). The kit
    supplies the standard commands, so that an app gets them by naming them.
-3. **Keys:** G11 to G14, all at once, since moving the shortcuts twice
-   would be worse than either choice.
+3. **Keys:** G12 and G13. The shortcuts themselves (G11, G14) moved ahead of
+   the menus, which print them.
 4. **The frame:** title bar or tab, and the marks (positions 1 and 8).
    This reopens D24 and D199, and with them how much of Be's look the
    default theme should keep.

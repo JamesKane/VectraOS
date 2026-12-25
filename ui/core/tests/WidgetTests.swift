@@ -113,7 +113,7 @@ import UICore
   _ = frame(FrameInput(keys: [KeyPress(.right), KeyPress(.right), KeyPress(.backspace)]))
   #expect(text == "ave bar ")
   // Control-A and typing replaces everything; Enter submits.
-  _ = frame(FrameInput(keys: [KeyPress(.character(0x61), control: true)], text: "Größe"))
+  _ = frame(FrameInput(keys: [KeyPress(.character(0x61), alt: true)], text: "Größe"))
   s = frame(FrameInput(keys: [KeyPress(.enter)]))
   #expect(text == "Größe" && s.submitted && !s.changed)
   // A preedit is shown, not added.
@@ -197,7 +197,7 @@ final class Board: @unchecked Sendable {
   let r = try #require(u.rect("name", in: UI.key("#root")))
   frame(FrameInput(pointerX: r.x + 4, pointerY: r.y + 5, down: true, pressed: true))
   frame(FrameInput(pointerX: r.x + 4, pointerY: r.y + 5, released: true))
-  let ctl = { (c: UInt8) in KeyPress(.character(UInt32(c)), control: true) }
+  let ctl = { (c: UInt8) in KeyPress(.character(UInt32(c)), alt: true) }
   // Select all, copy: the text on the clipboard; paste at the end.
   frame(FrameInput(keys: [ctl(0x61), ctl(0x63)]))
   #expect(board.text == "hello world")

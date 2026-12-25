@@ -13,7 +13,7 @@
 // and logs "tracker: ready", "opened PATH at X Y", "moved PATH X Y",
 // "closed PATH", "query PATH N matches", "query PATH added NAME"; when
 // Notes is first current it writes home/arrival.md, which must arrive;
-// Control-Q ends it.
+// Alt-Q ends it.
 
 import Fs
 import IPC
