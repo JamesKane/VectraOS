@@ -448,7 +448,7 @@ let ipc: [Target] = [
   .target(name: "FontGen", path: "text/fonts/gen"),
   .executableTarget(name: "fontgen", dependencies: ["FontGen"], path: "tools/fontgen"),
   .target(name: "Console", dependencies: ["TDUnicode"], path: "services/console/lib", swiftSettings: tier0),
-  .testTarget(name: "ConsoleTests", dependencies: ["Console", "FontGen"], path: "services/console/tests"),
+  .testTarget(name: "ConsoleTests", dependencies: ["Console", "FontGen"], path: "services/console/tests", exclude: ["native"]),
   // The plumber (V2 item 8, D85): plumber(4)'s files, todhchai's rules.
   .target(name: "Plumber", dependencies: ["Directives"], path: "services/plumber/lib", swiftSettings: tier0),
   .testTarget(name: "PlumberTests", dependencies: ["Plumber"], path: "services/plumber/tests"),

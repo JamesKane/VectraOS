@@ -104,6 +104,7 @@ if(CROI_ARCH STREQUAL "arm64")
   set(_gpuloinnir_entries ${ATHANOR_DRIVER_ENTRIES})
   list(FILTER _gpuloinnir_entries EXCLUDE REGEX "^etc/drivers=|devicetest")
   list(APPEND _gpuloinnir_entries etc/drivers=${_mali_index} bin/mali=${_programs}/mali bin/gpuapp=${_programs}/gpuapp bin/loinnir-test=${_programs}/loinnir-test
+       etc/manifests/console.manifest=${_repo}/services/console/console.manifest
        etc/manifests/base-test.manifest=${_manifests}/gpuapp-loinnir etc/manifests/loinnir-test.manifest=${_manifests}/loinnir-test-board ${_blob_entry})
   athanor_variant(gpuloinnir ${ATHANOR_KERNEL_IMAGE} "${_gpuloinnir_entries}" ${_mali_index} ${_programs}/mali ${_programs}/gpuapp ${_programs}/loinnir-test
                   ${_manifests}/gpuapp-loinnir ${_manifests}/loinnir-test-board ${_blob})

@@ -14,6 +14,7 @@ mount /lib/theme bootfs/lib/theme
 mount /lib/fonts bootfs/lib/fonts
 mount /data fs/volume create
 use fs optional
+use console optional
 stack 128
 priority 8
 restart on-failure

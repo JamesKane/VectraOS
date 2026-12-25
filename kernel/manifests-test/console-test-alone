@@ -1,0 +1,7 @@
+# The console's test with no Radharc: the log on the boot framebuffer.
+service console-test
+program console-test
+arg alone
+until
+mount /mnt/console console
+mount /dev/framebuffer devmgr/framebuffer
