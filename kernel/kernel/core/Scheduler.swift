@@ -218,7 +218,8 @@ enum Scheduler {
             }
             let front = Crucible.readWord(r + wFront * 8), handed = front != 0 && front & ~1 == head(r, l)
             let t = unlinkFirst(r, l)
-            if handed, Crucible.nanoseconds() >= Deadlines.sliceEnd(core) { link(r, t); continue }     // the slice it was handed is over: its turn, like any other's (once: it is no longer in front)
+            let now = Crucible.nanoseconds()                                              // one reading for the whole pick: each costs a barrier (arm64)
+            if handed, now >= Deadlines.sliceEnd(core) { link(r, t); continue }     // the slice it was handed is over: its turn, like any other's (once: it is no longer in front)
             Thread.setState(t, .running)                                                  // stored before the mark is read: a kill after this kicks the core
             if Thread.killed(t) {                                                         // ended by a kill while it waited its turn: never runs
                 Thread.setState(t, .exited); unlock(r)
@@ -234,7 +235,7 @@ enum Scheduler {
                 if ends { Thread.setState(t, .exited); unlock(r); Threads.ended(t); lock(r) }
                 if held { continue }
             }
-            let now = Crucible.nanoseconds(), s = Thread.sched(t)
+            let s = Thread.sched(t)
             guard let slice = SchedContext.beginRun(s, now: now) else {                  // throttled: it waits for the refill on a deadline
                 Thread.unclaim(t); Thread.setBlockedOn(t, throttled)
                 Deadlines.add(core, t, deadline: SchedContext.refillTime(s), kind: .throttle, index: 0, generation: 0)
