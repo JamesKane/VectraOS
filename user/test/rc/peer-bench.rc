@@ -1,0 +1,18 @@
+#!/bin/rc
+# peer-bench SECONDS DIRS PASS...: tools/peer-bench's rows, once for each PASS: its files on the volume in memory (a tree of DIRS thousand files), its
+# reads of the first NVMe disk, which it says it lacks where there is none. The kernel chooses the cores, so one pass says little. Then SECONDS for a
+# ping from another machine, and a reboot.
+seconds=$1
+dirs=$2
+shift
+shift
+echo peer-bench: starting
+mkdir /data/peer
+for(pass in $*) {
+	echo peer-bench: pass $pass
+	/bin/peer-bench -d /data/peer -t $dirs small_read read_4k tree_walk
+	/bin/peer-bench -b /dev/sdN0/data disk_read_4k disk_read_1m
+}
+echo peer-bench: the rows are done
+sleep $seconds
+echo reboot >/svc/machine/ctl

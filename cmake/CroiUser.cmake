@@ -150,11 +150,12 @@ function(croi_user_floor)
 endfunction()
 
 #   croi_user_program(<out.elf> [PIE] [EXPORT_DYNAMIC] [SYS] [IPC] [SOURCES <c>...] [SWIFT <swift>...]
-#                     [MODULES <name>...] [INCLUDES <dir>...] [STACK <bytes>] [NEEDS <lib.so>...] [LIBS <lib.a>...])
+#                     [MODULES <name>...] [INCLUDES <dir>...] [DEFINES <name>...] [STACK <bytes>] [NEEDS <lib.so>...] [LIBS <lib.a>...])
 # SYS: the program is linked with Sys and the modules it imports (croi_user_sys
 # declares them), those its SWIFT files import and MODULES names (a C program's), and what they need. IPC: it declares an
 # @IPCLibrary (the macro's plugin, CROI_IPC_PLUGIN) or its C includes
 # td_wire.h. INCLUDES: more header directories, for C and Swift's clang.
+# DEFINES: macros, for the same two (__vectraos__, which tier 1's compiler has).
 # NEEDS: shared objects (croi_user_library's) it is linked against, each a
 # DT_NEEDED entry its starter loads from bootfs's lib/ and binds before it
 # runs (D124); it exports its runtime, as EXPORT_DYNAMIC does, and has no
@@ -163,7 +164,7 @@ endfunction()
 # LIBS: archives linked after the libc (compiler-rt's builtins, for a C
 # program whose long double arithmetic is calls).
 function(croi_user_program output)
-  cmake_parse_arguments(U "PIE;EXPORT_DYNAMIC;SYS;IPC;UNMARKED" "STACK" "SOURCES;SWIFT;MODULES;INCLUDES;NEEDS;LIBS" ${ARGN})
+  cmake_parse_arguments(U "PIE;EXPORT_DYNAMIC;SYS;IPC;UNMARKED" "STACK" "SOURCES;SWIFT;MODULES;INCLUDES;DEFINES;NEEDS;LIBS" ${ARGN})
   # PIE: a static PIE (K11b), linked at 0, loaded at a random base by
   # croi's loaders, which apply its R_*_RELATIVE relocations.
   set(_cpie)
@@ -204,6 +205,9 @@ function(croi_user_program output)
   endif()
   foreach(_i ${U_INCLUDES})
     list(APPEND _includes -I${_i})
+  endforeach()
+  foreach(_d ${U_DEFINES})
+    list(APPEND _includes -D${_d})
   endforeach()
   get_filename_component(_name ${output} NAME_WE)
   string(MAKE_C_IDENTIFIER ${_name} _module_name)

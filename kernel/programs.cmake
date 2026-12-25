@@ -186,6 +186,29 @@ foreach(_p net nettest)
 endforeach()
 athanor_variant(reboot ${ATHANOR_KERNEL_IMAGE} "${ATHANOR_REBOOT_ENTRIES}" ${_reboot_files})
 
+# The peerbench variant, for a board: tools/peer-bench's file rows on a volume in memory, its reads of the first NVMe disk, and the network up for a
+# ping, then a reboot (user/test/rc/peer-bench.rc). Its figures are read on a board; its boot test runs the rows, whatever they say.
+croi_user_program(${_programs}/peer-bench PIE SYS IPC MODULES FDIO DEFINES __vectraos__=1 SOURCES ${_repo}/tools/peer-bench/rows.c)
+set(_peer_entries ${ATHANOR_DRIVER_ENTRIES})
+list(FILTER _peer_entries EXCLUDE REGEX "devicetest")
+set(_peer_files ${_programs}/peer-bench ${_programs}/ramdisk ${_programs}/net ${_repo}/user/test/rc/peer-bench.rc ${_manifests}/peer-bench ${_manifests}/net
+    ${CMAKE_CURRENT_LIST_DIR}/manifests/ramdisk ${CMAKE_CURRENT_LIST_DIR}/manifests/fs-memory ${CMAKE_CURRENT_LIST_DIR}/manifests/bootfs)
+list(APPEND _peer_entries bin/peer-bench=${_programs}/peer-bench bin/ramdisk=${_programs}/ramdisk bin/net=${_programs}/net
+     etc/rc/peer-bench=${_repo}/user/test/rc/peer-bench.rc etc/manifests/peer-bench.manifest=${_manifests}/peer-bench
+     etc/manifests/net.manifest=${_manifests}/net etc/manifests/ramdisk.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/ramdisk
+     etc/manifests/fs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/fs-memory etc/manifests/bootfs.manifest=${CMAKE_CURRENT_LIST_DIR}/manifests/bootfs)
+athanor_variant(peerbench ${ATHANOR_KERNEL_IMAGE} "${_peer_entries}" ${_peer_files})
+list(FILTER _peer_entries EXCLUDE REGEX "^etc/manifests/(peer-bench|net)[.]manifest=")
+athanor_variant(peershort ${ATHANOR_KERNEL_IMAGE} "${_peer_entries};etc/manifests/peer-bench.manifest=${_manifests}/peer-bench-short" ${_peer_files}
+                ${_manifests}/peer-bench-short)
+if(ATHANOR_QEMU)
+  add_test(NAME athanor-uefi-boot-peershort
+           COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_PEERSHORT_ESP} ${CROI_EDK2_DIR} 4
+                   "^budget name=peer.small_read " "^budget name=peer.read_4k " "^budget name=peer.tree_walk " "^peer-bench: no disk to read"
+                   "^peer-bench: the rows are done$" "^athanor: launcher: rebooting$")
+  set_tests_properties(athanor-uefi-boot-peershort PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=120;ATHANOR_EXPECT_EXIT=1")
+endif()
+
 # The bench variant (callbench(8)): that program alone in userboot's place, which prints what the kernel's calls cost and resets the machine. No
 # test boots it: its figures are read on a board. A tree without CROI_DEBUG has the kernel as it ships.
 athanor_variant(bench ${ATHANOR_KERNEL_IMAGE} "athanor/userboot=${CMAKE_BINARY_DIR}/athanor-callbench.elf")

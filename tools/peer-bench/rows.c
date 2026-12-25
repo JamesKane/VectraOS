@@ -4,15 +4,17 @@
 // own tree, fuchsia/BUILD.gn). C because the program must be the same on
 // every OS, and the peers run no Swift.
 //
-//   peer-bench [-c CPU,CPU] [-d DIR] [ROW ...]
+//   peer-bench [-c CPU,CPU] [-d DIR] [-b DISK] [-t DIRS] [ROW ...]
 //
 // Each row prints `budget name=peer.<row> value=<v> unit=<u>` lines.
 // -c pins the main thread to the first CPU and a partner to the second
 // (the OS's numbers for the same two cores, chosen by MPIDR by the
-// caller), and nothing runs if it can't (VectraOS: without the system
-// resource, as from a cpu session); -d is where the file rows make their
+// caller), and nothing runs if it can't (VectraOS and Fuchsia have no call
+// for it: the rows run unpinned there); -d is where the file rows make their
 // files (cached rows: any file system). With no ROW, every row here
-// runs but the 9P rows, which need DIR on a mount (below). Rows not here (the bench drive's, the network's, the loaded
+// runs but the 9P rows, which need DIR on a mount, and the disk rows,
+// which need -b, a whole disk they only read (below). -t makes tree_walk's
+// tree of DIRS directories in place of 100. Rows not here (the bench drive's, the network's, the loaded
 // latency rows, footprint) are run by each OS's harness (README.md).
 
 #define _GNU_SOURCE
@@ -35,9 +37,6 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
-#if defined(__vectraos__)
-#include <td_native.h>  // the topology page: which cores the rows run on
-#endif
 #if defined(__Fuchsia__)
 #include <lib/fdio/spawn.h>
 #include <zircon/syscalls.h>
@@ -55,6 +54,8 @@ extern char **environ;
 
 static int cpu_main = -1, cpu_partner = -1;
 static const char *dir = ".";
+static const char *disk = NULL;
+static int tree_dirs = 100;
 static char self_dir[1024] = ".";
 
 static uint64_t now_ns(void) {
@@ -413,7 +414,7 @@ static void row_tree_walk(void) {
   struct stat s;
   if (stat(root, &s) != 0) {
     mkdir(root, 0755);
-    for (int d = 0; d < 100; d++) {
+    for (int d = 0; d < tree_dirs; d++) {
       snprintf(path, sizeof path, "%s/d%03d", root, d);
       mkdir(path, 0755);
       for (int f = 0; f < 1000; f++) {
@@ -528,6 +529,57 @@ static void row_remote_bulk(void) {
   }
 }
 
+// The disk rows, run with -b on a disk's own file or device, opened to
+// read and never written.
+//
+// disk_read_4k: 4 KiB at scattered offsets in the disk's first 4 GiB, one
+// at a time, 5000 after 100; p50 and p99. The offsets are the same in
+// every run, and none is read twice.
+static int open_disk(void) {
+  int fd = disk ? open(disk, O_RDONLY) : -1;
+  if (fd < 0) fprintf(stderr, "peer-bench: no disk to read (-b)\n");
+  return fd;
+}
+
+static void row_disk_read_4k(void) {
+  enum { N = 5000, WARM = 100, BLOCKS = 1 << 20 };
+  static uint64_t t[N];
+  static _Alignas(4096) char buf[4096];
+  int fd = open_disk();
+  if (fd < 0) return;
+  for (int i = 0; i < N + WARM; i++) {
+    // An odd multiplier walks every block of a power of two once.
+    off_t at = (off_t)(((uint64_t)i * 654321u) % BLOCKS) * 4096;
+    uint64_t t0 = now_ns();
+    if (pread(fd, buf, 4096, at) != 4096) {
+      fprintf(stderr, "peer-bench: disk_read_4k: a short read\n");
+      close(fd);
+      return;
+    }
+    if (i >= WARM) t[i - WARM] = now_ns() - t0;
+  }
+  close(fd);
+  budget("disk_read_4k", ".p50", (double)percentile(t, N, 0.5), "ns");
+  budget("disk_read_4k", ".p99", (double)percentile(t, N, 0.99), "ns");
+}
+
+// disk_read_1m: 512 MiB from the disk's start in 1 MiB reads; bytes a second.
+static void row_disk_read_1m(void) {
+  enum { CHUNK = 1 << 20, N = 512 };
+  static _Alignas(4096) char buf[CHUNK];
+  int fd = open_disk();
+  if (fd < 0) return;
+  uint64_t total = 0, t0 = now_ns();
+  for (int i = 0; i < N; i++) {
+    ssize_t n = pread(fd, buf, CHUNK, (off_t)i * CHUNK);
+    if (n <= 0) break;
+    total += (uint64_t)n;
+  }
+  uint64_t t = now_ns() - t0;
+  close(fd);
+  if (total > 0) budget("disk_read_1m", "", (double)total * 1e9 / (double)t, "B/s");
+}
+
 static const struct {
   const char *name;
   void (*run)(void);
@@ -549,6 +601,8 @@ static const struct {
     {"timer_wake_idle", row_timer_wake_idle},
     {"remote_read_4k", row_remote_read_4k},
     {"remote_bulk", row_remote_bulk},
+    {"disk_read_4k", row_disk_read_4k},
+    {"disk_read_1m", row_disk_read_1m},
 };
 
 int main(int argc, char **argv) {
@@ -562,8 +616,12 @@ int main(int argc, char **argv) {
       if (*end != 0) return 2;
     } else if (strcmp(argv[i], "-d") == 0 && i + 1 < argc) {
       dir = argv[++i];
+    } else if (strcmp(argv[i], "-b") == 0 && i + 1 < argc) {
+      disk = argv[++i];
+    } else if (strcmp(argv[i], "-t") == 0 && i + 1 < argc) {
+      tree_dirs = atoi(argv[++i]);
     } else {
-      fprintf(stderr, "usage: peer-bench [-c CPU,CPU] [-d DIR] [ROW ...]\n");
+      fprintf(stderr, "usage: peer-bench [-c CPU,CPU] [-d DIR] [-b DISK] [-t DIRS] [ROW ...]\n");
       return 2;
     }
   }
@@ -579,23 +637,11 @@ int main(int argc, char **argv) {
 #else
   if (slash) *slash = 0; else snprintf(self_dir, sizeof self_dir, ".");
 #endif
-#if defined(__vectraos__)
-  // Each pinned CPU's core (MIDR implementer << 16 | part: 0x41d81 a
-  // Cortex-A720, 0x41d80 an A520) and capacity, from the vDSO's topology
-  // page, so a run says it ran where it was meant to.
-  if (td_runtime_vdso_topology != 0) {
-    const croi_topology_page_t *t = ((const croi_topology_page_t *(*)(void))(uintptr_t)td_runtime_vdso_topology)();
-    int cpus[2] = {cpu_main, cpu_partner};
-    for (int k = 0; k < 2; k++)
-      if (cpus[k] >= 0 && (uint32_t)cpus[k] < t->cpu_count)
-        printf("peer: cpu %d core 0x%x capacity %u\n", cpus[k], t->cpus[cpus[k]].core_type, t->cpus[cpus[k]].capacity);
-  }
-#endif
   pin(cpu_main);
   int ran = 0;
   for (size_t r = 0; r < sizeof rows / sizeof rows[0]; r++) {
-    // The 9P rows run only when named: they need a mount and its files.
-    int wanted = i == argc && strncmp(rows[r].name, "remote_", 7) != 0;
+    // The 9P rows and the disk's run only when named: they need a mount and its files, or a disk.
+    int wanted = i == argc && strncmp(rows[r].name, "remote_", 7) != 0 && strncmp(rows[r].name, "disk_", 5) != 0;
     for (int a = i; a < argc; a++) wanted |= strcmp(argv[a], rows[r].name) == 0;
     if (wanted) rows[r].run(), ran++;
   }

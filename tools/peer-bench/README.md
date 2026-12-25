@@ -17,7 +17,10 @@ harness.
   files that holds `peer-remote` (1 MiB or more) and `peer-bulk`:
   `remote_read_4k` (each 4 KiB `pread` timed, p50 and p99) and
   `remote_bulk` (the file read through in 1 MiB reads, bytes a second):
-  D127's 9P rows, and V7's LAN budgets (D148).
+  D127's 9P rows, and V7's LAN budgets (D148). Two more run only when
+  named, with `-b` on a whole disk, which they only read:
+  `disk_read_4k` (one at a time, p50 and p99) and `disk_read_1m` (bytes a
+  second). `-t DIRS` makes `tree_walk`'s tree smaller.
 - `build.sh OS OUT`: builds them for `freebsd` or `linux` with the
   bundled clang and lld, the same flags and `-march` (D53's baseline)
   for every OS, against a sysroot in `.cache/peer-sysroots/OS`.
@@ -33,9 +36,18 @@ harness.
 
 ## The cores
 
-Every row runs on the 2.5 GHz Cortex-A720 pair, MPIDR Aff1 8 and 9: the
+On the peers, every row runs on the 2.5 GHz Cortex-A720 pair, MPIDR Aff1 8 and 9: the
 fastest pair that isn't the boot core's (VectraOS takes every device
 interrupt on the boot core, Aff1 10). FreeBSD numbers them 10 and 11.
+VectraOS has no call that pins a thread, so its rows run where the kernel
+puts them.
+
+## VectraOS, on the board
+
+`ninja -C build/arm64 athanor-peerbench-esp` makes the image: the file rows
+on a volume in memory and the first NVMe disk's reads, five times over,
+then 45 s with the network up, for a ping from another machine, and a
+reboot (`user/test/rc/peer-bench.rc`).
 
 ## FreeBSD's kernel
 
