@@ -1426,6 +1426,22 @@ longer it lost threads on main as well. `enqueue` said a thread was ready before
 between was taken off a queue it wasn't in. Fixed (`enqueue-order`), with a model of the steps (`RelevelModel`). The lock given to the host's pages
 that morning was not the cause's cure. `docs/risk.tsv` had only host tests for the kernel's core; it names the boots now.
 
+**2026-12-25, the hand-over made a call dearer, and the count of idle cores more than makes it good.** callbench(8), whose every core is busy, wasn't run
+before the hand-over was merged. It showed what a wake spent on looking for an idle core: `place` reads all twelve cores' records, and a hand-over
+looked at them again, with an atomic access to each. One word now counts the idle cores (`idle-count`), and at 1 GHz the clock needs no division.
+Orange Pi 6 Plus, ns; callbench with two boots each but where one figure is given, peer-bench medians of six passes:
+
+| | before core-speed | before the hand-over | with it | with the count | limit |
+|---|---|---|---|---|---|
+| busy, a call and its answer on one core | 2927 | 3163 | 3509 | 2648 | 2450 |
+| busy, a signal there and back on one core | 3761 | 4086 | 4270 | 3465 | |
+| busy, a thread switch | 920 | 943 | 945 | 802 | |
+| a call to the only idle core | 5324 | 5296 | 5457 | 5388 | |
+| idle machine, a call and its answer | | | 6110 | 6220 | within 5 %: met |
+
+What the rest of a call on one core costs, each found by doing it twice: the vector registers about 195 ns, the address space's two changes 180,
+the copies of the registers 145. A change to the switch path is timed with callbench as well as peer-bench from here on.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
