@@ -242,7 +242,7 @@ func storyboardFonts() throws -> Fonts {
   // Typing finds; F2 renames in place, Enter keeps it.
   await type(r, FrameInput(text: "no"))
   #expect(w.folder.selected().map(\.name) == ["notes.md"])
-  await type(r, FrameInput(keys: [KeyPress(.function(2))]))
+  await type(r, FrameInput(keys: [KeyPress(.character(0x65), alt: true)]))
   r.frame(FrameInput())
   #expect(w.renaming != nil && w.renameText == "notes.md")
   await type(r, FrameInput(keys: [KeyPress(.home)]))
@@ -251,11 +251,11 @@ func storyboardFonts() throws -> Fonts {
   #expect(w.renaming == nil && w.folder.entry(named: "my-notes.md") != nil)
   #expect(try v.entries("home").map(\.name).sorted() == ["alpha.md", "my-notes.md"])
   // Escape leaves a rename as it was; Enter opens; Control-Up the parent.
-  await type(r, FrameInput(keys: [KeyPress(.function(2))]))
+  await type(r, FrameInput(keys: [KeyPress(.character(0x65), alt: true)]))
   await type(r, FrameInput(text: "zzz"))
   await type(r, FrameInput(keys: [KeyPress(.escape)]))
   #expect(w.renaming == nil && w.folder.entry(named: "my-notes.md") != nil)
-  await type(r, FrameInput(keys: [KeyPress(.up, control: true)]))
+  await type(r, FrameInput(keys: [KeyPress(.up, alt: true)]))
   #expect(host.opened == [""])
 }
 
@@ -294,7 +294,7 @@ func storyboardFonts() throws -> Fonts {
   let host = Host()
   let (w, r) = try window(v, "home", host: host)
   settle(r, w)
-  await type(r, FrameInput(keys: [KeyPress(.character(0x32), control: true)]))
+  await type(r, FrameInput(keys: [KeyPress(.character(0x32), alt: true)]))
   r.frame(FrameInput())
   #expect(w.state.view == .icons)
   #expect(try v.state("home").view == .icons)
@@ -346,7 +346,7 @@ func storyboardFonts() throws -> Fonts {
   r.ui.width = 640
   r.frame(FrameInput())
   #expect(try v.state("home").frame.map { [$0.x, $0.y, $0.width, $0.height] } == [220, 140, 640, 300])
-  await type(r, FrameInput(keys: [KeyPress(.character(0x77), control: true)]))
+  await type(r, FrameInput(keys: [KeyPress(.character(0x77), alt: true)]))
   #expect(host.closed == 1)
 }
 
@@ -445,7 +445,7 @@ func storyboardFonts() throws -> Fonts {
   click(r, at, ms: 200)
   #expect(host.queries == ["New mail"])
   // New query: a file here, opened.
-  await type(r, FrameInput(keys: [KeyPress(.character(0x6E), shift: true, control: true)]))
+  await type(r, FrameInput(keys: [KeyPress(.character(0x6E), shift: true, alt: true)]))
   #expect(host.queries == ["New mail", "New query"])
   #expect(try v.queryText("New query") == #"name == "*""#)
 }
@@ -516,7 +516,7 @@ func storyboardFonts() throws -> Fonts {
   let host = Host()
   let (w, r) = try window(v, "home", host: host)
   settle(r, w)
-  await type(r, FrameInput(keys: [KeyPress(.character(0x32), control: true)]))
+  await type(r, FrameInput(keys: [KeyPress(.character(0x32), alt: true)]))
   #expect(w.state.view == .icons)
   func ground() {
     r.frame(FrameInput(pointerX: 600, pointerY: 300))
@@ -560,7 +560,7 @@ func storyboardFonts() throws -> Fonts {
   let after = try v.stat("home/a.txt")
   #expect(w.folder.entry(named: "a.txt")?.place == nil && after.place == nil)
   // Mini icons: each a row of the field, in a grid across.
-  await type(r, FrameInput(keys: [KeyPress(.character(0x33), control: true)]))
+  await type(r, FrameInput(keys: [KeyPress(.character(0x33), alt: true)]))
   r.frame(FrameInput())
   #expect(w.state.view == .mini && r.ui.access.contains { $0.role == .row && $0.label == "a.txt" })
 }
@@ -583,22 +583,22 @@ func storyboardFonts() throws -> Fonts {
   settle(ra, wa)
   settle(rb, wb)
   // Select… *.md, by its field.
-  await type(ra, FrameInput(keys: [KeyPress(.character(0x61), shift: true, control: true)]))
+  await type(ra, FrameInput(keys: [KeyPress(.character(0x61), shift: true, alt: true)]))
   #expect(wa.selecting == "")
   await type(ra, FrameInput(text: "*.md"))
   await type(ra, FrameInput(keys: [KeyPress(.enter)]))
   #expect(wa.selecting == nil && Set(wa.folder.selected().map(\.name)) == ["one.md", "two.md"])
   // Copied, pasted in b: one.md is taken there, so "one 2.md".
-  await type(ra, FrameInput(keys: [KeyPress(.character(0x63), control: true)]))
-  await type(rb, FrameInput(keys: [KeyPress(.character(0x76), control: true)]))
+  await type(ra, FrameInput(keys: [KeyPress(.character(0x63), alt: true)]))
+  await type(rb, FrameInput(keys: [KeyPress(.character(0x76), alt: true)]))
   #expect(Set(try v.entries("b").map(\.name)) == ["one.md", "one 2.md", "two.md"])
   #expect(Set(wb.folder.selected().map(\.name)) == ["one 2.md", "two.md"])
   #expect(try v.entries("a").count == 3)  // copies: a keeps its own
   // Cut three.txt, pasted in b: moved, and the clipboard empties.
   wa.folder.clearSelection()
   wa.folder.select(try #require(wa.folder.entry(named: "three.txt")).node)
-  await type(ra, FrameInput(keys: [KeyPress(.character(0x78), control: true)]))
-  await type(rb, FrameInput(keys: [KeyPress(.character(0x76), control: true)]))
+  await type(ra, FrameInput(keys: [KeyPress(.character(0x78), alt: true)]))
+  await type(rb, FrameInput(keys: [KeyPress(.character(0x76), alt: true)]))
   #expect(try v.entries("b").contains { $0.name == "three.txt" } && !(try v.entries("a").contains { $0.name == "three.txt" }))
   #expect(FileClipboard.shared.paths.isEmpty)
   // Add-ons: the selection's paths, or the folder's.

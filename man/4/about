@@ -38,7 +38,7 @@ It shows no frame rate: a program's is shown over its own window by radharc(4), 
 
 A thread reads the files once a second (the release, the CPUs and the GPU once) while someone is at the desktop, radharc(4)'s `idle` reading `active`.
 While nobody is, it reads nothing and waits until someone is.
-Control-Q quits it.
+Alt-Q quits it.
 Its manifest makes it an `app` (manifest(6)), listed in deskbar(4)'s menu as About VectraOS, and started from there.
 
 Its manifest:

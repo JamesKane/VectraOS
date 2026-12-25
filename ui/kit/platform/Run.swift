@@ -61,6 +61,9 @@ func kitKey(_ k: VX.Key) -> UICore.KeyPress? {
   return KeyPress(key, shift: shift, control: control, alt: alt)
 }
 
+/// Whether a key is one of the window's commands' (its menus have it).
+func isCommand(_ w: KitWindow, _ k: VX.Key) -> Bool { kitKey(k).map { w.runner.ui.isCommand($0) } ?? false }
+
 /// Plan 9's runes for keys that aren't characters (kbdfs's KeyRune).
 func isKeyRune(_ c: UInt32) -> Bool { c >= KeyRune.kf && c < KeyRune.spec + 0x100 }
 
@@ -748,7 +751,7 @@ public final class Session {
       // (Shift and the wheel scroll across: the wheel's own modifiers.)
       w.input.shift = wheel.modifiers.contains(.shift)
       w.due = true
-    case .keyDown(let k) where !w.runner.ui.alertShown && onKey?(w, k, true) == true:
+    case .keyDown(let k) where !w.runner.ui.alertShown && !isCommand(w, k) && onKey?(w, k, true) == true:
       w.keyAt = k.time ?? Deadline.now
     case .keyUp(let k):
       _ = onKey?(w, k, false)
@@ -767,11 +770,10 @@ public final class Session {
       // echo) asks for one.
       var keys = FrameInput()
       (keys.keys, keys.text, keys.sequence) = (w.input.keys, w.input.text, w.input.sequence)
-      if !w.runner.ui.alertShown && w.runner.app.takeInput(keys) {
-        (w.input.keys, w.input.text, w.input.sequence) = ([], "", [])
-      } else {
-        w.due = true
-      }
+      // The window's own commands wait for the frame.
+      let taken = w.runner.offer(&keys)
+      if taken { (w.input.keys, w.input.text, w.input.sequence) = (keys.keys, keys.text, keys.sequence) }
+      if !taken || !keys.keys.isEmpty { w.due = true }
     case .moved(let x, let y):
       onMoved?(w, x, y)
     case .viewGone(let id):

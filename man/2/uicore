@@ -87,8 +87,13 @@ Layout is two passes, sizes then positions, each box's size on an axis being pix
 A text area scrolls by whole lines, by the wheel, its bar or the caret, so the first line in view is whole under the area's top padding; a scroll box keeps its bars beside what it holds, never over it, and a table whose columns fill its box gives its first column the room a bar takes.
 A table's numeric columns have their headers ending where their numbers do.
 `checkbox` and `radio` draw a choice from the `check` and `radio` parts, each with its label, and say whether it was clicked, a click or Space on it; `openGroup` frames what follows, until `close`, under a legend over its top edge (`group`, `group.legend`).
-A focused field or text area takes Undo and Redo (Control-Z, Control-Shift-Z) on its own history, and Cut, Copy and Paste (`edit.cut`, `edit.copy` and `edit.paste`: Control-X, C and V) through the platform's `clipboard`, its text; a secure field never gives its text, and a field pastes a newline as a space.
+A focused field or text area takes Undo and Redo (Alt-Z, Alt-Shift-Z) on its own history, and Cut, Copy and Paste (`edit.cut`, `edit.copy` and `edit.paste`: Alt-X, C and V) through the platform's `clipboard`, its text; a secure field never gives its text, and a field pastes a newline as a space.
 With no clipboard set, they do nothing.
+Alt-A selects all of its text, and Control with an arrow, Backspace or Delete moves or erases by a word.
+
+`StandardCommand` is the commands that programs share, each with its label and its key, held with Alt: New (N), Open (O), Save (S), Save as (Shift-S), Print (P), Close (W), Quit (Q), Undo (Z), Redo (Shift-Z), Cut (X), Copy (C), Paste (V), Select all (A), Find (F), Find again (G), Find previous (Shift-G) and Settings (the comma), and Delete on the Delete key.
+`Action(_:_:label:)` declares one under the program's own name for it, with another label if it says what it acts on ("New folder").
+A program gives no standard key to anything else, and binds a command of its own with `KeyPress.command`, never with Control.
 Tab moves the focus and Space presses the control that has it. Return presses none, so a key pressed out of habit answers no question.
 
 `alert`, built last in a frame, puts an `AlertSpec` over the window and gives the answer in the frame it comes: `action`, `other`, `destructive` or `out`.

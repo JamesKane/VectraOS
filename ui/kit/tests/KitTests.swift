@@ -27,7 +27,7 @@ final class Songs: App {
 
   var title: String { "Songs" }
   var actions: [ActionHandler] {
-    [ActionHandler(Action("file.save", label: "Save", key: KeyPress(.character(0x73), control: true))) { [self] _ in
+    [ActionHandler(Action("file.save", label: "Save", key: StandardCommand.save.key)) { [self] _ in
        saves += 1
      }]
   }
@@ -97,7 +97,7 @@ final class Asking: App {
   var saves = 0, taken = 0
   var title: String { "Letter" }
   var actions: [ActionHandler] {
-    [ActionHandler(Action("file.save", label: "Save", key: KeyPress(.character(0x73), control: true))) { [self] _ in saves += 1 }]
+    [ActionHandler(Action("file.save", label: "Save", key: StandardCommand.save.key)) { [self] _ in saves += 1 }]
   }
   var alert: Alert? {
     guard asking else { return nil }
@@ -121,15 +121,43 @@ final class Asking: App {
   r.ui.appName = "Edit"
   r.frame(FrameInput())
   #expect(r.ui.alertShown && r.ui.access.contains { $0.role == .alert && $0.label == "Save the changes?" })
-  let save = KeyPress(.character(0x73), control: true)
+  let save = StandardCommand.save.key
   r.frame(FrameInput(keys: [save, KeyPress(.enter)]))
   #expect(app.saves == 0 && app.taken == 0 && app.answers.isEmpty)
   r.frame(FrameInput(keys: [KeyPress(.escape)]))
   #expect(app.answers == [.out] && r.wantsFrame)
   r.frame(FrameInput())
   #expect(!r.ui.alertShown && !r.ui.access.contains { $0.role == .alert })
+  // The window's own command isn't offered to the app; another key is.
   r.frame(FrameInput(keys: [save]))
+  #expect(app.saves == 1 && app.taken == 0)
+  r.frame(FrameInput(keys: [KeyPress(.enter)]))
   #expect(app.saves == 1 && app.taken == 1)
+}
+
+/// An app that takes its keys raw, as a terminal does.
+final class Raw: App {
+  var saves = 0
+  var got: [InputItem] = []
+  var title: String { "Raw" }
+  var actions: [ActionHandler] { [ActionHandler(Action("file.save", .save)) { [self] _ in saves += 1 }] }
+  func takeInput(_ input: FrameInput) -> Bool {
+    got += input.sequence
+    return true
+  }
+  var body: Group { Button(action: "file.save") }
+}
+
+@MainActor @Test func aRawAppGetsEveryKeyButItsCommands() {
+  let app = Raw()
+  let r = kit(app)
+  let save = StandardCommand.save.key, other = KeyPress(.character(0x62), alt: true)
+  let interrupt = KeyPress(.character(0x73), control: true)
+  var input = FrameInput(keys: [other, save, interrupt], text: "x")
+  input.sequence = [.key(other), .text("x"), .key(save), .key(interrupt)]
+  r.frame(input)
+  #expect(app.saves == 1)
+  #expect(app.got == [.key(other), .text("x"), .key(interrupt)], "in their order, Alt-B and Control-S among them")
 }
 
 @MainActor @Test func anActionsHandlerRunsToItsEnd() {
@@ -138,7 +166,7 @@ final class Asking: App {
   var woken = 0
   r.wake = { woken += 1 }
   r.frame(FrameInput())
-  let save = KeyPress(.character(0x73), control: true)
+  let save = StandardCommand.save.key
   r.frame(FrameInput(keys: [save]))
   #expect(app.saves == 1 && r.running.isEmpty && r.wantsFrame && woken == 1)
   r.frame(FrameInput(keys: [save]))

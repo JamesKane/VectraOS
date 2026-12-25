@@ -239,3 +239,4 @@ in a new file, and a line in the index below.
 - [D226. A question waits until the user goes to it: Super-Space is Radharc's](D226-a-question-waits.md) — 2026-12-23, decided; built
 - [D227. The system call ceiling counts Athanor's calls: 38, and it only goes down](D227-the-call-ceiling-counts-athanors-calls.md) — 2026-12-23, decided by the owner, amends D2
 - [D228. The kernel is Athanor, and Croi goes](D228-the-kernel-is-athanor.md) — 2026-12-23, decided by the owner, supersedes D2
+- [D229. An app's commands are on Alt, and the kit sets their keys](D229-commands-are-on-alt.md) — 2026-12-24, decided by the owner; built; amends D116, D217

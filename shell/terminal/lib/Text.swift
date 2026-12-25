@@ -110,6 +110,10 @@ public struct WindowText: Sendable {
   /// character. Characters typed come through `type`.
   public mutating func key(_ k: KeyPress) -> [Sent] {
     if raw, let c = rawCharacter(k) { return [.input(UTF8Text.encode([c]))] }
+    // Alt with a character no command has: Meta's, as terminals send it.
+    if raw, k.alt, !k.control, case .character(let c) = k.key {
+      return [.input(UTF8Text.encode([0x1B, k.shift && c >= 0x61 && c <= 0x7A ? c - 0x20 : c]))]
+    }
     switch k.key {
     case .enter: return newline()
     case .tab:

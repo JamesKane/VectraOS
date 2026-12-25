@@ -168,17 +168,16 @@ public final class Inspector: App {
     return "\(shown.count)\(of) processes · \(Self.size(kib << 10))"
   }
 
-  /// Control-Q: the host ends it.
+  /// Alt-Q: the host ends it.
   public var onQuit: (() -> Void)?
 
   public var actions: [ActionHandler] {
-    func ctrl(_ c: Character) -> KeyPress { KeyPress(.character(c.unicodeScalars.first!.value), control: true) }
     return [
       ActionHandler(Action("inspector.deselect", label: "Deselect process")) { [self] _ in
         selected = nil
       },
       ActionHandler(Action("inspector.groups", label: "Group or list processes")) { [self] _ in grouped.toggle() },
-      ActionHandler(Action("inspector.quit", label: "Quit Inspector", key: ctrl("q"))) { [self] _ in onQuit?() },
+      ActionHandler(Action("inspector.quit", .quit)) { [self] _ in onQuit?() },
     ]
   }
 

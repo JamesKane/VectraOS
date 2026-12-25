@@ -376,7 +376,8 @@ public protocol App: AnyObject {
   func route(subject: String) -> Route?
   /// A frame's keys and text before it's built (M6m: a terminal sends them
   /// to its pty at once, so the echo is on its way while the frame is
-  /// built): true takes them, and the frame is built without them.
+  /// built): true takes them, and the frame is built without them. The keys
+  /// of the window's own commands (Alt's) aren't among them: its menus have those.
   func takeInput(_ input: FrameInput) -> Bool
 }
 
@@ -468,6 +469,25 @@ public final class Runner {
     for h in app.actions { ui.declare(h.action) }
   }
 
+  /// Offers the app a frame's keys and text before it's built
+  /// (`takeInput`), all but the keys of the window's commands, which stay
+  /// for the frame. Whether it took them.
+  public func offer(_ input: inout FrameInput) -> Bool {
+    if ui.alertShown || input.keys.isEmpty && input.text.isEmpty { return false }
+    var commands: [KeyPress] = [], rest = input
+    if input.keys.contains(where: { ui.isCommand($0) }) {
+      commands = input.keys.filter { ui.isCommand($0) }
+      rest.keys = input.keys.filter { !ui.isCommand($0) }
+      rest.sequence = input.sequence.filter {
+        if case .key(let k) = $0 { !ui.isCommand(k) } else { true }
+      }
+      if rest.keys.isEmpty && rest.text.isEmpty { return false }
+    }
+    guard app.takeInput(rest) else { return false }
+    (input.keys, input.text, input.sequence) = (commands, "", commands.map { .key($0) })
+    return true
+  }
+
   /// One frame: whether it drew anything new (else present nothing).
   @discardableResult
   public func frame(_ input: FrameInput) -> Bool {
@@ -475,11 +495,7 @@ public final class Runner {
     app.prepare(width: ui.width, height: ui.height)
     ui.title = app.title
     var input = input
-    if !ui.alertShown, !input.keys.isEmpty || !input.text.isEmpty, app.takeInput(input) {
-      input.keys = []
-      input.text = ""
-      input.sequence = []
-    }
+    _ = offer(&input)
     ui.begin(input)
     // The UI is moved into the build's context and back, never copied: a
     // copy shares its arrays, and writing to shared arrays copies them

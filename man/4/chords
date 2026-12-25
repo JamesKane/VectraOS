@@ -32,7 +32,7 @@ With no `Chords` attributes, the map is:
 | `super-h`, `super-l` | `act shrink`, `act grow` |
 | `super-esc` | `lock`, the lock screen |
 
-Chords are on Super, the logo key, because apps' own chords are on Control, and so are programs' in a terminal.
+Chords are on Super, the logo key, because apps' own commands are on Alt, and Control is for the programs in a terminal.
 A chord another holder has is left out.
 When the map changes (`attr`, rc(1)), `chords` ends, and the launcher starts it again on the new map.
 When the grant is revoked, Radharc closes its channel and it ends, and isn't started again until the launcher next starts it.

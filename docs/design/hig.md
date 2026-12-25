@@ -94,10 +94,10 @@ Deskbar's place when a window zooms.
 
 | # | Now | Should be |
 |---|---|---|
-| G11 | **App shortcuts are on Control, which a terminal must pass on.** So Copy is Control-C in Tracker and has no key at all in Terminal | App shortcuts on Command, which is Alt on a PC keyboard; Control for control characters; Super for the system, as chords(4) has it (H-6.1, H-6.2) |
+| G11 | Done: an app's commands are on Alt, their letters set by the kit (D229, uicore(2)) | App shortcuts on Command, which is Alt on a PC keyboard; Control for control characters; Super for the system, as chords(4) has it (H-6.1, H-6.2) |
 | G12 | No key opens the menu bar or a context menu; no trigger letters in menus | Command-Escape or the Menu key, Shift with it for the context menu; letters underlined while the keyboard drives (H-5.17, H-5.23, H-6.12) |
 | G13 | Tab stops at every radio button | A group is one stop, with arrows inside it (H-6.7) |
-| G14 | F2 is Rename, Control-T is Move to Trash | Function keys are the user's (H-6.14); Delete is the usual key for the Trash |
+| G14 | Done: Rename is Alt-E, Move to Trash is Delete (D229) | Function keys are the user's (H-6.14); Delete is the usual key for the Trash |
 
 ### Places
 
@@ -119,7 +119,7 @@ and later, or a page of their own.
   and the survey found no study that settles button order or the settings
   buttons. The owner took them as a choice (D224).
 - **Command on Alt** collides with Alt as a terminal's Meta. A terminal
-  needs a setting for that.
+  keeps the few keys its own menus have and passes the rest on (D229).
 - **Settings for one session (Use)** don't live off the volume, as they did
   on the Amiga: they are marked with the boot they are for (D224).
 
@@ -131,8 +131,8 @@ and later, or a page of their own.
 2. **Menus:** the standard set, the window menu, and the bar's place (G6
    to G10, G19). The kit
    supplies the standard commands, so that an app gets them by naming them.
-3. **Keys:** G11 to G14, all at once, since moving the shortcuts twice
-   would be worse than either choice.
+3. **Keys:** G12 and G13. The shortcuts themselves (G11, G14) moved ahead of
+   the menus, which print them.
 4. **The frame:** title bar or tab, and the marks (positions 1 and 8).
    This reopens D24 and D199, and with them how much of Be's look the
    default theme should keep.

@@ -121,7 +121,7 @@ public final class ChooserView: App {
 
   public var actions: [ActionHandler] {
     [
-      ActionHandler(Action("chooser.parent", label: "Up", key: KeyPress(.up, control: true))) { [self] _ in
+      ActionHandler(Action("chooser.parent", label: "Up", key: KeyPress(.up, alt: true))) { [self] _ in
         if !path.isEmpty { navigate(to: Path.split(path).folder) }
       },
       ActionHandler(Action("chooser.newFolder", label: "New folder")) { [self] _ in

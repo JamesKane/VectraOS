@@ -128,16 +128,15 @@ public final class QueryWindow: App {
   }
 
   public var actions: [ActionHandler] {
-    func ctrl(_ c: Character) -> KeyPress { KeyPress(.character(c.unicodeScalars.first!.value), control: true) }
     return [
-      ActionHandler(Action("query.run", label: "Run query", key: ctrl("r"))) { [self] _ in run() },
-      ActionHandler(Action("tracker.open", label: "Open", key: ctrl("o"))) { [self] _ in openSelected() },
-      ActionHandler(Action("tracker.trash", label: "Move to Trash", key: ctrl("t"))) { [self] _ in trashSelected() },
-      ActionHandler(Action("tracker.selectAll", label: "Select all", key: ctrl("a"))) { [self] _ in
+      ActionHandler(Action("query.run", label: "Run query", key: .command("r"))) { [self] _ in run() },
+      ActionHandler(Action("tracker.open", .open)) { [self] _ in openSelected() },
+      ActionHandler(Action("tracker.trash", .delete, label: "Move to Trash")) { [self] _ in trashSelected() },
+      ActionHandler(Action("tracker.selectAll", .selectAll)) { [self] _ in
         results.folder.selectAll()
       },
-      ActionHandler(Action("window.close", label: "Close", key: ctrl("w"))) { [self] _ in host?.close(self) },
-      ActionHandler(Action("tracker.quit", label: "Quit Tracker", key: ctrl("q"))) { [self] _ in host?.quit() },
+      ActionHandler(Action("window.close", .close)) { [self] _ in host?.close(self) },
+      ActionHandler(Action("tracker.quit", .quit)) { [self] _ in host?.quit() },
       routeAction(volume, { [self] in self.host }) { [self] m in self.message = m },
     ]
   }
@@ -221,7 +220,6 @@ struct QueryContent: View {
           w.results.folder.select(next.node, k.shift ? .range : .only)
           w.reveal = w.results.folder.ordered().firstIndex { $0.node == next.node }
         case .enter: w.openSelected()
-        case .delete: w.trashSelected()
         case .escape: w.results.folder.clearSelection()
         default: break
         }

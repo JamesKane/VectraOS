@@ -103,7 +103,7 @@ func contrast(_ a: UInt32, _ b: UInt32) -> Double {
   frame(FrameInput(keys: [KeyPress(.backspace)]))
   frame(FrameInput(keys: [KeyPress(.backspace)]))
   #expect(text == "trip h")
-  let undo = KeyPress(.character(0x7A), control: true), redo = KeyPress(.character(0x7A), shift: true, control: true)
+  let undo = KeyPress(.character(0x7A), alt: true), redo = KeyPress(.character(0x7A), shift: true, alt: true)
   frame(FrameInput(keys: [undo]))
   #expect(text == "trip hop")  // the two deletions, as one
   frame(FrameInput(keys: [undo]))
@@ -199,10 +199,10 @@ func contrast(_ a: UInt32, _ b: UInt32) -> Double {
   var u = UI(painter: Painter(theme: .neonTab, fonts: try storyboardFonts(), scale: scale,
                               cache: GlyphCache(coverageSize: 2048, fieldSize: 256)),
              width: 640, height: 300)
-  for a in [Action("file.open", label: "Open…", key: KeyPress(.character(0x6F), control: true)),
-            Action("file.save", label: "Save", key: KeyPress(.character(0x73), control: true)),
-            Action("file.close", label: "Close", key: KeyPress(.character(0x77), control: true)),
-            Action("edit.copy", label: "Copy", key: KeyPress(.character(0x63), control: true))] {
+  for a in [Action("file.open", label: "Open…", key: KeyPress(.character(0x6F), alt: true)),
+            Action("file.save", label: "Save", key: KeyPress(.character(0x73), alt: true)),
+            Action("file.close", label: "Close", key: KeyPress(.character(0x77), alt: true)),
+            Action("edit.copy", label: "Copy", key: KeyPress(.character(0x63), alt: true))] {
     u.declare(a)
   }
   var query = "Driver.swift"

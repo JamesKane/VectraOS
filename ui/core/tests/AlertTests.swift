@@ -31,7 +31,7 @@ private struct Asked {
   init(_ spec: AlertSpec?, width: Float = 600, height: Float = 400) throws {
     u = try ui(width, height)
     u.appName = "Edit"
-    u.declare(Action("file.save", label: "Save it", key: KeyPress(.character(0x73), control: true)))
+    u.declare(Action("file.save", label: "Save it", key: KeyPress(.character(0x73), alt: true)))
     self.spec = spec
   }
 
@@ -126,7 +126,7 @@ private struct Asked {
   #expect(w.u.alertShown && w.u.focus == 0)
   // Typing, an action's key, a click on a control beside the alert, a
   // script and an assistive client.
-  w.frame(FrameInput(keys: [KeyPress(.character(0x73), control: true)], text: "b"))
+  w.frame(FrameInput(keys: [KeyPress(.character(0x73), alt: true)], text: "b"))
   try w.click("Count")
   #expect(throws: PerformError.alert) { try w.u.perform("file.save") }
   let count = try w.node("Count").key

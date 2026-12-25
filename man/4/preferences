@@ -38,7 +38,7 @@ At the window's foot, each closing it:
 
 - Save keeps the settings in use for good, those an earlier Use left among them.
 - Use leaves them in use until the machine restarts, when the saved ones are back.
-- Cancel puts back what was in use when the window opened. Escape, Control-W and the window's close box do the same.
+- Cancel puts back what was in use when the window opened. Escape, Alt-W and the window's close box do the same.
 
 Cancel leaves a setting that another program has changed since the window opened as that program left it.
 If the settings can't be saved an alert says so, and the window stays open with them in use.

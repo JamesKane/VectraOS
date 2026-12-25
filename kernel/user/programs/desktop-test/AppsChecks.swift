@@ -108,8 +108,8 @@ func trackerChecks(_ ns: Namespace, _ windows: inout RadharcIPC.WindowsClient) {
     var port = try? ns.open("/mnt/plumb/edit")
     appsCheck(port != nil, "Tracker: the plumber has the port documents go to")
     appsCheck(untilSlow {
-      chord("ctrl", "a")
-      chord("ctrl", "o")
+      chord("alt", "a")
+      chord("alt", "o")
       sleep(until: Clock.monotonic() + 1_000_000_000)
       return Recent.list(Recent.documents, ns).first.map { holds($0, "/data/papers/a.md") } == true
     }, "Tracker: a document opened in it is plumbed and noted")

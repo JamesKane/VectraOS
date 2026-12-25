@@ -213,8 +213,7 @@ public final class PreferenceApp: App {
   }
 
   public var actions: [ActionHandler] {
-    func ctrl(_ c: Character) -> KeyPress { KeyPress(.character(c.unicodeScalars.first!.value), control: true) }
-    var all = [ActionHandler(Action("preferences.quit", label: "Close", key: ctrl("w"))) { [self] _ in cancel() }]
+    var all = [ActionHandler(Action("preferences.quit", .close)) { [self] _ in cancel() }]
     if !isGrants {
       all.append(ActionHandler(Action("preferences.cancel", label: "Cancel", key: KeyPress(.escape))) { [self] _ in cancel() })
       all.append(ActionHandler(Action("preferences.defaults", label: "Defaults")) { [self] _ in defaults() })

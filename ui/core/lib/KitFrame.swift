@@ -136,7 +136,7 @@ public enum KitFrame {
     let ih = item.padding.top + p.lineHeight(item) + item.padding.bottom
     p.shape(x, y, 170, 3 * ih + 9, menu)
     var iy = y + menu.border
-    for (i, entry) in [("Open", "Ctrl+O"), ("Get Info", "Ctrl+I"), ("", ""), ("Plumb", "Ctrl+Enter")].enumerated() {
+    for (i, entry) in [("Open", "Alt+O"), ("Get Info", "Alt+I"), ("", ""), ("Plumb", "Alt+Enter")].enumerated() {
       if entry.0.isEmpty {
         p.fill(x + menu.border, iy + 3, 170 - 2 * menu.border, 1, rule.fill)
         p.fill(x + menu.border, iy + 4, 170 - 2 * menu.border, 1, t.color("bevel.light"))

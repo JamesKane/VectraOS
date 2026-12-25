@@ -463,7 +463,7 @@ extension UI {
             result.changed = true
             deleted = true
           }
-        case .character(0x61) where k.control:
+        case .character(0x61) where k.alt:
           anchor = 0
           caret = scalars.count
         case .enter:

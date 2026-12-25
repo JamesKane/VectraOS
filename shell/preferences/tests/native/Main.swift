@@ -85,8 +85,8 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
     print("qemu: sendkey tab spc")
     check(listed.count == 2 && within(10) { Grants.list(ns).map { $0.app } == [other] }, "Revoke removes the first, \(first)")
     check(within(10) { !status(ns, "prefs-grants").contains { $0.hasPrefix("grant \(first).") } }, "and it's gone from the list")
-    print("qemu: sendkey ctrl-w")
-    check(within(20) { exited(ns, "prefs-grants") }, "Control-W ends Grants")
+    print("qemu: sendkey alt-w")
+    check(within(20) { exited(ns, "prefs-grants") }, "Alt-W ends Grants")
 
     // The Inspector: /proc's processes, read while someone is at the desktop.
     check(within(30) { says(ns, "inspector", "ready") && (number(ns, "inspector", "processes") ?? 0) >= 5 },
@@ -141,8 +141,8 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
     check(within(15) { says(ns, "inspector", "desktop active") && (number(ns, "inspector", "reader") ?? 0) > readsWhenParked },
           "a key makes it read again")
     check(within(10) { focus(ns, "Inspector") }, "its window has the keyboard")
-    print("qemu: sendkey ctrl-q")
-    check(within(20) { exited(ns, "inspector") }, "Control-Q quits it")
+    print("qemu: sendkey alt-q")
+    check(within(20) { exited(ns, "inspector") }, "Alt-Q quits it")
 
     // About VectraOS (D211): the machine's rows, read from the files the system serves.
     check(within(30) { says(ns, "about", "ready") && says(ns, "about", "section System") },

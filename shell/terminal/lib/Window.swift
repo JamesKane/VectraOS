@@ -33,17 +33,17 @@ public final class TerminalWindow: App {
   public var closingLoses: ClosingLoss? { isRunning?() == true ? .command() : nil }
   /// rio's menu: Cut, Paste, Snarf and Send, after the Route.
   public var actions: [ActionHandler] {
-    [ActionHandler(Action("terminal.cut", label: "Cut")) { [self] _ in edit { w in
+    [ActionHandler(Action("terminal.cut", .cut)) { [self] _ in edit { w in
        w.clipboard?.write(w.text.selected)
        w.text.cut()
      } },
-     ActionHandler(Action("terminal.paste", label: "Paste")) { [self] _ in edit { w in
+     ActionHandler(Action("terminal.paste", .paste)) { [self] _ in edit { w in
        w.deliver(w.text.paste(w.clipboard?.read() ?? ""))
      } },
-     ActionHandler(Action("terminal.snarf", label: "Snarf")) { [self] _ in edit { w in
+     ActionHandler(Action("terminal.snarf", .copy, label: "Snarf")) { [self] _ in edit { w in
        if !w.text.selected.isEmpty { w.clipboard?.write(w.text.selected) }
      } },
-     ActionHandler(Action("terminal.send", label: "Send")) { [self] _ in edit { w in
+     ActionHandler(Action("terminal.send", label: "Send", key: KeyPress(.enter, alt: true))) { [self] _ in edit { w in
        // The selection is snarfed first, as rio's send.
        if !w.text.selected.isEmpty { w.clipboard?.write(w.text.selected) }
        w.deliver(w.text.send(w.clipboard?.read() ?? ""))

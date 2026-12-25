@@ -112,6 +112,9 @@ extension WindowText {
   #expect(t.key(KeyPress(.backspace)) == [.input([8])])
   #expect(t.key(KeyPress(.character(0x63), control: true)) == [.input([3])])
   #expect(t.key(KeyPress(.delete)) == [.input([0x7F])])
+  // Alt is Meta: ESC, then the character.
+  #expect(t.key(KeyPress(.character(0x62), alt: true)) == [.input([0x1B, 0x62])])
+  #expect(t.key(KeyPress(.character(0x62), shift: true, alt: true)) == [.input([0x1B, 0x42])])
   #expect(t.all == "> ab")
 }
 

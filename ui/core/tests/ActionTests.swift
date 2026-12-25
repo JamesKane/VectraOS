@@ -16,9 +16,9 @@ import Testing
 import TextLayout
 import UICore
 
-private let save = Action("file.save", label: "Save", key: KeyPress(.character(0x73), control: true))
-private let route = Action("route.edit", label: "Route → edit", key: KeyPress(.enter, control: true))
-private let copy = Action("edit.copy", label: "Copy", key: KeyPress(.character(0x63), control: true))
+private let save = Action("file.save", label: "Save", key: KeyPress(.character(0x73), alt: true))
+private let route = Action("route.edit", label: "Route → edit", key: KeyPress(.enter, alt: true))
+private let copy = Action("edit.copy", label: "Copy", key: KeyPress(.character(0x63), alt: true))
 private let snap = Action("window.snap", label: "Snap left", key: KeyPress(.left, alt: true),
                           gesture: "drag the tab to the screen's left edge")
 private let rename = Action("file.rename", label: "Rename", arguments: [ActionArgument("name", .string)])
@@ -53,11 +53,11 @@ private func click(_ u: inout UI, at r: Rect, build: (inout UI) -> Void) {
     if let i = u.button(action: "file.save") { got.append(i.source) }
   }
   #expect(got == [.pointer])
-  build(&u, FrameInput(keys: [KeyPress(.character(0x73), control: true)]))
+  build(&u, FrameInput(keys: [KeyPress(.character(0x73), alt: true)]))
   #expect(got == [.pointer, .key])
   // Rebound, the old key does nothing and the new one invokes it.
   u.rebind("file.save", to: KeyPress(.function(2)))
-  build(&u, FrameInput(keys: [KeyPress(.character(0x73), control: true)]))
+  build(&u, FrameInput(keys: [KeyPress(.character(0x73), alt: true)]))
   build(&u, FrameInput(keys: [KeyPress(.function(2))]))
   #expect(got == [.pointer, .key, .key])
   #expect(KeyPress(.character(0x73), shift: true, control: true, alt: true).description == "Ctrl+Alt+Shift+S")
@@ -113,7 +113,7 @@ private func click(_ u: inout UI, at r: Rect, build: (inout UI) -> Void) {
 @Test func aFocusedFieldKeepsItsKeysFromBindings() throws {
   var u = try ui()
   u.declare(save)
-  u.declare(Action("select.all", label: "Select all", key: KeyPress(.character(0x61), control: true)))
+  u.declare(Action("select.all", label: "Select all", key: KeyPress(.character(0x61), alt: true)))
   u.declare(Action("search", label: "Search", key: KeyPress(.character(0x73))))
   var text = "Teardrop"
   var saved = 0, searched = 0
@@ -131,7 +131,7 @@ private func click(_ u: inout UI, at r: Rect, build: (inout UI) -> Void) {
   // A plain key types; Control-A selects the field's text; Control-S
   // still saves.
   build(&u, FrameInput(keys: [KeyPress(.character(0x73))], text: "s"))
-  build(&u, FrameInput(keys: [KeyPress(.character(0x61), control: true), KeyPress(.character(0x73), control: true)]))
+  build(&u, FrameInput(keys: [KeyPress(.character(0x61), alt: true), KeyPress(.character(0x73), alt: true)]))
   build(&u, FrameInput(keys: [KeyPress(.backspace)]))
   #expect(text == "" && saved == 1 && searched == 0)
   // Unfocused, the plain key is the binding.
@@ -283,4 +283,15 @@ private func click(_ u: inout UI, at r: Rect, build: (inout UI) -> Void) {
   let glyphs = u.painter.list.quads.filter { $0.kind != UIQuad.shape }
   #expect(glyphs.count == 3)
   #expect(u.painter.measure("a → b", item) > u.painter.measure("a  b", item))
+}
+
+@Test func theStandardCommandsHaveAKeyEachAndNoneIsControls() {
+  let all = StandardCommand.allCases
+  for (i, c) in all.enumerated() {
+    #expect(!c.key.control, "\(c)")
+    #expect(!all[..<i].contains { $0.key == c.key || $0.label == c.label }, "\(c)")
+  }
+  #expect(StandardCommand.copy.key.description == "Alt+C" && StandardCommand.redo.key.description == "Alt+Shift+Z")
+  let a = Action("folder.new", .new, label: "New folder")
+  #expect(a.label == "New folder" && a.key == .command("n"))
 }

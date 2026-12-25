@@ -264,7 +264,7 @@ extension UI {
         case .enter:
           document.replaceSelection([UInt32(0x0A)])
           typed = true
-        case .character(0x61) where k.control:
+        case .character(0x61) where k.alt:
           document.selectAll()
         default:
           break

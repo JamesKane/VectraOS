@@ -330,12 +330,11 @@ public final class About: App {
     return out
   }
 
-  /// Control-Q: the host ends it.
+  /// Alt-Q: the host ends it.
   public var onQuit: (() -> Void)?
 
   public var actions: [ActionHandler] {
-    func ctrl(_ c: Character) -> KeyPress { KeyPress(.character(c.unicodeScalars.first!.value), control: true) }
-    return [ActionHandler(Action("about.quit", label: "Quit About", key: ctrl("q"))) { [self] _ in onQuit?() }]
+    return [ActionHandler(Action("about.quit", .quit)) { [self] _ in onQuit?() }]
   }
 
   public var body: Group {

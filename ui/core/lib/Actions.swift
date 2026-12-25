@@ -104,7 +104,7 @@ public enum PerformError: Error, Equatable, Sendable {
 }
 
 extension KeyPress {
-  /// As a menu shows it: "Ctrl+Shift+S", "F5".
+  /// As a menu shows it: "Alt+Shift+S", "F5".
   public var description: String {
     var s = ""
     if control { s += "Ctrl+" }
@@ -205,10 +205,11 @@ extension UI {
   static func fieldTakes(_ k: KeyPress) -> Bool {
     if case .function = k.key { return false }
     if k.key == .tab || k.key == .escape { return false }
-    if k.alt { return false }
+    // Of the commands, Select all is the field's own.
+    if k.alt { return k == StandardCommand.selectAll.key }
     if !k.control { return true }
     switch k.key {
-    case .left, .right, .home, .end, .backspace, .delete, .character(0x61): return true
+    case .left, .right, .home, .end, .backspace, .delete: return true
     default: return false
     }
   }
@@ -221,8 +222,20 @@ extension UI {
     var kept: [KeyPress] = []
     menuKeys.removeAll(keepingCapacity: true)
     menuStep = 0
-    // A focused box that takes keys raw gets them all, as they came.
-    if focus != 0, let s = slot(focus), slots[s].flags.contains(.rawKeys) { return }
+    // A focused box that takes keys raw gets them as they came, all but
+    // the window's commands'.
+    if focus != 0, let s = slot(focus), slots[s].flags.contains(.rawKeys) {
+      guard input.keys.contains(where: { isCommand($0) }) else { return }
+      for k in input.keys {
+        if k.alt, let i = bindings.firstIndex(where: { $0 == k }) {
+          invoke(actions[i].name, [], .key, building: false)
+        } else {
+          kept.append(k)
+        }
+      }
+      input.keys = kept
+      return
+    }
     for k in input.keys {
       // An open menu takes the arrows, Enter, Space and Escape, whatever has focus.
       if submenus.menu != 0, !k.control, !k.alt {
