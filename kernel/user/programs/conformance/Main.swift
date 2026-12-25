@@ -249,6 +249,25 @@ func life() throws(Status) {
     _ = sys(Call.capClose, noKill.r1)
 }
 
+/// 256 pages mapped, touched and unmapped in this domain: how many more pages it has after each step than before.
+func pagesOfAMapping() throws(Status) -> (mapped: UInt64, touched: UInt64, unmapped: UInt64) {
+    let me = Process.own, memory = try Memory.create(pages: 256), before = sys(Call.domainInfo, me, 1).r2
+    let at = try Memory.map(memory, length: 256 * 4096, Prot.read | Prot.write), mapped = sys(Call.domainInfo, me, 1).r2
+    var p: UInt64 = 0
+    while p < 256 { _ = ath_xchg32(at + p * 4096, 1); p += 1 }
+    let touched = sys(Call.domainInfo, me, 1).r2
+    try Memory.unmap(at, length: 256 * 4096)
+    return (mapped &- before, touched &- before, sys(Call.domainInfo, me, 1).r2 &- before)
+}
+func usage() throws(Status) {
+    _ = try pagesOfAMapping()                                                                    // the pages of this code and its stack come now
+    let more = try pagesOfAMapping()
+    check(more.mapped == 0, "a mapping not touched has no page", got: more.mapped)
+    check(more.touched == 256, "a page counts once it is touched", got: more.touched)
+    check(more.unmapped == 0, "and no longer once it is unmapped", got: more.unmapped)
+    expect(sys(Call.domainInfo, Process.own, 2).status, S.invalid, "domain_info of something it doesn't know")
+}
+
 // A budget is made whole each period: a thread allowed 1 tick in 4 spins until 20 ms have passed, which takes several periods. Were the
 // budget never refilled, the thread would never run again and this would not return (the boot's line would not come).
 nonisolated(unsafe) var budgetDone: UInt32 = 0
@@ -483,7 +502,7 @@ func everyCore() {
 }
 
 func run() throws(Status) -> UInt64 {
-    try precedence(); loadWords(); everyCore(); try memory(); try supportPageStays(); outOfMemory(); manyObjects(); try ipc(); try life(); budgets(); scheduling(); try traps(); manyTimedWaits()
+    try precedence(); loadWords(); everyCore(); try memory(); try supportPageStays(); outOfMemory(); manyObjects(); try ipc(); try life(); try usage(); budgets(); scheduling(); try traps(); manyTimedWaits()
     Log.write("athanor: conformance: " + String(passed) + " of " + String(total) + (passed == total ? " checks passed\n" : " checks FAILED\n"))
     return passed == total ? 0 : 1
 }
