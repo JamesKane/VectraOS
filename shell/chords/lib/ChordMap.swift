@@ -24,13 +24,13 @@ public struct ChordKey: Equatable, Sendable {
     var m: UInt16 = 0
     for p in parts.dropLast() {
       let bit: UInt16
-      if same(p, "shift") {
+      if sameName(p, "shift") {
         bit = 1
-      } else if same(p, "ctrl") {
+      } else if sameName(p, "ctrl") {
         bit = 2
-      } else if same(p, "alt") {
+      } else if sameName(p, "alt") {
         bit = 4
-      } else if same(p, "super") {
+      } else if sameName(p, "super") {
         bit = 8
       } else {
         return nil
@@ -43,6 +43,23 @@ public struct ChordKey: Equatable, Sendable {
     self.init(code: code, modifiers: m)
   }
 
+  /// As a menu shows it: "Super+Shift+1".
+  public var text: String {
+    var s = ""
+    for (bit, name) in [(8, "Super+"), (2, "Ctrl+"), (4, "Alt+"), (1, "Shift+")] as [(UInt16, String)] where modifiers & bit != 0 { s += name }
+    switch code {
+    case 0x04...0x1D: s += String(decoding: [UInt8(0x41 + code - 0x04)], as: UTF8.self)
+    case 0x1E...0x26: s += String(code - 0x1E + 1)
+    case 0x27: s += "0"
+    case 0x28: s += "Enter"
+    case 0x29: s += "Esc"
+    case 0x2B: s += "Tab"
+    case 0x2C: s += "Space"
+    default: s += "F" + String(code - 0x3A + 1)
+    }
+    return s
+  }
+
   /// A key's HID usage by name.
   static func usage(_ k: String) -> UInt16? {
     let b = Array(k.utf8)
@@ -53,7 +70,7 @@ public struct ChordKey: Equatable, Sendable {
       return nil
     }
     for (name, code) in [("return", 0x28), ("esc", 0x29), ("tab", 0x2B), ("space", 0x2C)] as [(String, UInt16)]
-    where same(k, name) {
+    where sameName(k, name) {
       return code
     }
     if b.first == UInt8(ascii: "f"), b.count <= 3, b.dropFirst().allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) {
@@ -72,6 +89,7 @@ public enum ChordMap {
     ("super-1", "workspace 1"), ("super-2", "workspace 2"), ("super-3", "workspace 3"), ("super-4", "workspace 4"),
     ("super-shift-1", "send 1"), ("super-shift-2", "send 2"), ("super-shift-3", "send 3"), ("super-shift-4", "send 4"),
     ("super-shift-t", "mode toggle"),
+    ("super-w", "menu"), ("super-m", "hide"), ("super-z", "zoom"), ("super-b", "back"),
     ("super-j", "act focus next"), ("super-k", "act focus prev"), ("super-return", "act swap"),
     ("super-h", "act shrink"), ("super-l", "act grow"), ("super-esc", "lock"),
   ]
@@ -92,4 +110,4 @@ public enum ChordMap {
   }
 }
 
-func same(_ a: String, _ b: String) -> Bool { a.utf8.elementsEqual(b.utf8) }
+func sameName(_ a: String, _ b: String) -> Bool { a.utf8.elementsEqual(b.utf8) }

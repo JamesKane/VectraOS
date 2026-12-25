@@ -57,6 +57,9 @@ public struct MenuItem {
   /// in force, which a check mark at the left says. Its label never
   /// changes. nil: a command.
   public var checked: Bool?
+  /// The key shown for it, where the platform and not this window's bindings
+  /// has one (the window menu's Super chords).
+  public var keys: String?
   /// The focused text field's (Copy): dimmed while none has the focus.
   var ofField = false
   /// The Help menu's search, with its text; and a result of it, which shows

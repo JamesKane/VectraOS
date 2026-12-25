@@ -4,11 +4,11 @@ src services/radharc/Main.swift services/radharc/lib/Scene.swift services/radhar
 src services/radharc/lib/Decorations.swift services/radharc/lib/WindowInput.swift services/radharc/lib/Devices.swift
 src services/radharc/lib/InputEvent.swift services/radharc/lib/ThemeControl.swift services/radharc/lib/ThemeWire.swift
 src services/radharc/lib/Prompt.swift services/radharc/lib/Clipboard.swift services/radharc/lib/Frames.swift
-src services/radharc/lib/ClockFace.swift services/radharc/lib/Workspaces.swift services/radharc/lib/Presents.swift services/radharc/Desk.swift services/radharc/lib/EventFlow.swift services/radharc/Unlock.swift services/radharc/lib/SecretText.swift
+src services/radharc/lib/WindowMenu.swift services/radharc/lib/ClockFace.swift services/radharc/lib/Workspaces.swift services/radharc/lib/Presents.swift services/radharc/Desk.swift services/radharc/lib/EventFlow.swift services/radharc/Unlock.swift services/radharc/lib/SecretText.swift
 src services/radharc/Capture.swift services/radharc/Display.swift services/radharc/GPUBuild.swift
 src services/radharc/gpu/GPURenderer.swift services/radharc/shaders/compose.frag
 src kernel/manifests/radharc
-keys compositor windows desktop framebuffer screen window decorations focus pointer cursor theme appearance alpha blend colour prompt trusted approval confirm grant clipboard snarf copy paste clock time idle pacing fifo mailbox present workspace tile space layout shortcuts chords lock unlock attention
+keys compositor windows menu hide zoom desktop framebuffer screen window decorations focus pointer cursor theme appearance alpha blend colour prompt trusted approval confirm grant clipboard snarf copy paste clock time idle pacing fifo mailbox present workspace tile space layout shortcuts chords lock unlock attention
 names radharc windows lock-test display-test loinnir-test compose-test compose-cpu
 
 # DESCRIPTION
@@ -71,6 +71,14 @@ The window's frame follows the drag: it takes each size, and the left and top ed
 A press in the focused window's content, its corner included, is the client's.
 A second click on the tab within 500 ms of the first, by the pointer events' own times, hides the window, as Deskbar's Hide does; the interval is a constant of Radharc's, no preference sets it.
 The tab's close box asks the client to close the window, and its zoom box makes it as large as the screen allows, or puts it back: the screen less what a panel (Deskbar) takes of it, the larger of what lies beside the panel and what lies below or above it.
+The right button on a window's tab or border opens the window menu, and so does `ctl`'s `menu` for the focused window, under its tab (Super-W, chords(4)).
+It has what can be done with any window: Hide, Zoom (checked while the window is zoomed), Move to workspace (the window's own checked), Send to back, and Close, which asks the client as the close box does.
+An item that can't act on the window is dimmed, and one that a chord does too has it printed, as Settings' `Chords` has it, while a holder of `shortcuts` holds that chord.
+Radharc draws the menu and works it, so it opens for a window whose program has hung or knows nothing of it, and it looks and answers as a program's menus do (uicore(2)).
+While it is open it has the pointer and every key but the chords, and every window hears `lost`; the arrows move in it, Enter and Space choose, and Escape or a press outside it shuts it, that press being nobody else's.
+It shuts too when its window closes or is hidden or sent away, when another workspace is shown, a verb is written to `ctl`, the theme or an output changes, and when the prompt or the lock takes the keys.
+The desktop, a panel and a popup have none.
+A window sent to the back is beneath every other but the desktop, and the focus goes to the top one, as when a window is hidden; a panel or the desktop has the focus only where no other window shows.
 A window may say it is not resizable, not zoomable, or how small it may be made (`setLimits`, radharc-window(5)); the border of one that is not resizable is not grabbed, and its tab has no zoom box if it is not zoomable.
 A new window is focused and opens by the screen, not by pixels from a corner: the first in the middle of the part of the output the pointer is on that a panel leaves, the next each a tab's height and a border down and to the right of the one before, eight steps at most and fewer where there is no room for them, then back to the first.
 
@@ -109,14 +117,14 @@ A client that mapped it keeps the theme it mapped; the file is the new one's aft
 Radharc reads the keyboard from kbdfs(4)'s `/dev/kbd` and the pointer from mouse(4)'s `/dev/mouse`.
 Keys go to the focused window, with the HID usage of the key, its unshifted character and the modifiers held after it; the usage is the keymap's for the rune `/dev/kbd` names.
 A key held down repeats: the last key pressed, unless it is a modifier or a lock (Caps, Num or Scroll), goes to the focused window again, flagged as a repeat (radharc-window(5)'s `isRepeat`), after `Keyboard:RepeatDelay` milliseconds and then `Keyboard:RepeatRate` times a second (settings(2), preferences(4)), until it is released; pressing another key moves the repeat to it, and releasing the repeating key ends it.
-A repeat goes only to the window the key went down in, and ends if the focus moves from it, it goes, or the prompt or the lock takes the keys (the key held to answer a prompt does not go on in the window beneath); a repeat is never taken as the window's having had input, which the clipboard's read rule asks for.
+A repeat goes only to the window the key went down in, and ends if the focus moves from it, it goes, or the prompt, the lock or the window menu takes the keys (the key held to answer a prompt does not go on in the window beneath); a repeat is never taken as the window's having had input, which the clipboard's read rule asks for.
 Among Radharc's threads, the repeat's sleeps until a key goes down and wakes only at each repeat due, so an idle desktop has no wakeup from it.
 Chords and the lock's Control-Alt-Delete hear a press once, never its repeats.
 A key event also carries what the key typed with the modifiers held, in the layout in force, which a toolkit types: `Keyboard:Layout` (`us`, `uk` or `de`) is written to kbdfs(4)'s `layout` as it changes, and Radharc reads the keymap back to turn the runes `/dev/kbd` names into usages.
 AltGr is not Alt: a key with it held is typed, and the window hears no Alt.
 The pointer moves the cursor and works the windows, and the window under it hears where it is in its own content, its buttons (1 the left, 2 the right, 3 the middle) and the wheel's notches.
 A window's input comes on a ring of its own, 256 events of 40 bytes, in memory shared with its client; its doorbell is a word in that memory, which Radharc adds to, and a Signal it raises. A window that does not read its ring loses what does not fit: an event is kept only with two slots free, and with one left Radharc puts a `lost` event in it, then drops and counts what follows until there is room again.
-A window that reads `lost` takes no key or button to be held, which the toolkit makes as releases; Radharc sends it too to every window when the prompt or the lock takes the input, so what a window held when it comes up is never held for good.
+A window that reads `lost` takes no key or button to be held, which the toolkit makes as releases; Radharc sends it too to every window when the prompt, the lock or the window menu takes the input, so what a window held when it comes up is never held for good.
 
 Radharc draws the trusted prompt, which only the user's own keyboard and pointer answer.
 A client whose manifest says `grant windows prompt` (factotum's does) asks a question by opening `prompt`, writing it, and reading the answer, which the read waits for; closing the file before then withdraws the question.
@@ -262,7 +270,7 @@ The first frame on the screen that has shown the desktop's window and a panel (T
   Read only.
   A line a workspace: its number, `space` or `tile`, its layout, `current` or `-`, its windows, and its layout's parameters if it has any.
 : `ctl`
-  A write is one command: `lock` locks the screen, failing if nothing could unlock it; `theme <name>|none [<n>]` gives a workspace (the shown one if none is named) a theme of its own, or takes it away; `workspace <n>` shows workspace `n`; `send <n> [<id>]` moves a window (the focused one if none is named) to workspace `n`; `mode tile|space|toggle [<n>]` sets a workspace's mode (the shown one's if none is named); `layout <name> [<n>]` chooses its layout; `act <verb>...` passes a verb to the shown workspace's layout; `scale <percent>|auto` sets the UI scale of every output, from 100 to 300, and `scale <id> <percent>|auto` of one output, numbered as `status` numbers them, each kept in Settings.
+  A write is one command: `lock` locks the screen, failing if nothing could unlock it; `theme <name>|none [<n>]` gives a workspace (the shown one if none is named) a theme of its own, or takes it away; `workspace <n>` shows workspace `n`; `send <n> [<id>]` moves a window (the focused one if none is named) to workspace `n`; `hide`, `zoom`, `back` and `close [<id>]` hide a window, zoom it or put it back, send it beneath the others, and ask it to close, and `menu [<id>]` opens its window menu or shuts it, the focused window's in each if none is named; `mode tile|space|toggle [<n>]` sets a workspace's mode (the shown one's if none is named); `layout <name> [<n>]` chooses its layout; `act <verb>...` passes a verb to the shown workspace's layout; `scale <percent>|auto` sets the UI scale of every output, from 100 to 300, and `scale <id> <percent>|auto` of one output, numbered as `status` numbers them, each kept in Settings.
   A command not understood, or a workspace, output or window that isn't there, fails with `invalid`; `act` fails only if the shown workspace isn't tiled.
   `meter on|off [<id>|<title>...]` shows a frame-rate meter over a window, or takes it away: the focused window's if none is named, else the window by its number or the first whose title holds the words, case ignored.
   The meter is Radharc's own drawing, in the top right of the window's content, white on black in the 8 by 16 face: `<n> fps drawn`, the presents the window made in the last second (a mailbox window may make thousands), and `<n> fps shown`, those that reached the screen (never more than the display's refreshes); both read a dash until its first second ends.
@@ -369,6 +377,9 @@ Without a volume, the theme chosen isn't kept: each start puts Platinum Indigo i
 The prompt's text is the 8 by 16 face's bitmap, so it grows by whole pixels: at 150% it is as at 100%; its seal, a picture, doesn't scale.
 A window that spans two outputs is at the scale of the one that holds more of it, and the other shows it as it is.
 The windows terminal(4) opens are as many logical pixels as its wctl's rectangles say device pixels, so at more than 100% they are larger than the rectangles.
+The window menu isn't in any window's accessibility tree, so no assistive client reads it.
+It opens only once the theme's faces are loaded, and not at all without `/lib/fonts`.
+A window hidden from it is shown again by Deskbar, or by a program with `grant windows manage`; nothing of Radharc's own does.
 Dragging the left or top edge shows the window where it was until the button is let go.
 A window that says it is not zoomable keeps the zoom box in the plain frame drawn before its theme's first frame is ready.
 Apps can't have themes of their own, and there is no output's layer: one resolved theme is served to every client.

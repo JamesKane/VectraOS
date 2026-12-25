@@ -131,6 +131,7 @@ extension Scene {
   public func switchTo(_ n: Int) -> [SceneEffect]? {
     guard n >= 1, n <= spaces.count else { return nil }
     guard n != current else { return [] }
+    closeMenu()
     spaces[current - 1].focused = focused
     current = n
     for w in windows where w.workspace > 0 { w.away = w.workspace != n }
@@ -149,6 +150,7 @@ extension Scene {
   public func send(_ id: UInt32, to n: Int) -> [SceneEffect]? {
     guard let w = window(id), n >= 1, n <= spaces.count, !w.isView, w.popupOf == nil else { return nil }
     guard w.workspace > 0, w.workspace != n else { return [] }
+    if menuOf == id { closeMenu() }
     var effects = rearrange(w)
     let from = w.workspace
     spaces[from - 1].order.removeAll { $0 == id }

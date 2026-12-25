@@ -548,7 +548,7 @@ extension UI {
     for e in entries {
       let i = actionIndex(e.shows?.action ?? e.action)
       let label = e.search.map { $0 + "|" } ?? e.label ?? i.map { actions[$0].label } ?? e.action
-      let k = i.flatMap { bindings[$0] }.map { painter.measure($0.description, keyStyle) + keyStyle.padding.right } ?? 0
+      let k = (e.keys ?? i.flatMap { bindings[$0] }?.description).map { painter.measure($0, keyStyle) + keyStyle.padding.right } ?? 0
       let arrow = e.submenu != nil ? painter.measure(" ▸", keyStyle) + keyStyle.padding.right : 0
       let icon = e.icon == nil ? 0 : UI.menuIconRoom
       width = max(width, mark + icon + item.padding.left + painter.measure(label, item) + max(k, arrow) + item.padding.right + 2)
@@ -627,8 +627,8 @@ extension UI {
             p.fill(r.x + Float(k), cy - half, 1, 2 * half, ink)
           }
         }
-      } else if let i, let k = bindings[i] {
-        box("key", class: lit ? "menu.key.hot" : "menu.key", text: k.description, flags: [.text, .end])
+      } else if let k = e.keys ?? i.flatMap({ bindings[$0] })?.description {
+        box("key", class: lit ? "menu.key.hot" : "menu.key", text: k, flags: [.text, .end])
       }
       close()
       // The pointer resting on an item opens its submenu, or closes a

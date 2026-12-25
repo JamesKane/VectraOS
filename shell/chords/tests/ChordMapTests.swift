@@ -17,6 +17,12 @@ import Testing
   }
 }
 
+@Test func aChordIsShownAsMenusShowKeys() {
+  #expect(ChordKey("super-shift-1")?.text == "Super+Shift+1" && ChordKey("super-m")?.text == "Super+M")
+  #expect(ChordKey("super-0")?.text == "Super+0" && ChordKey("ctrl-alt-return")?.text == "Ctrl+Alt+Enter")
+  #expect(ChordKey("alt-f12")?.text == "Alt+F12" && ChordKey("super-esc")?.text == "Super+Esc")
+}
+
 @Test func theDefaultsWithNoMapKept() {
   let m = ChordMap.map([])
   #expect(m.count == ChordMap.defaults.count)

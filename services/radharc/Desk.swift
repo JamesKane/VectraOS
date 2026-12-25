@@ -127,6 +127,11 @@ final class Desk: @unchecked Sendable {
   }
   var nextChord: UInt32 = 0
   var consumed: [UInt16] = []
+  /// The buttons the window menu heard go down.
+  var menuButtons: [UInt16] = []
+  /// What the chords do, as Settings' `Chords` says (chords(4)): the window
+  /// menu prints those that are held.
+  var chordMap = ChordMap.map([])
   var chordsPressed = 0
 
   /// A key came up where chords aren't matched (the lock screen, the prompt): one a chord took when it went down is no
@@ -322,15 +327,43 @@ func setMode(_ n: Int, _ mode: RadharcIPC.WorkspaceMode, _ state: State) -> Bool
   return true
 }
 
+/// The window a verb names in `words[i]`, by its number: the focused one
+/// where there is no such word; nil if it isn't a number.
+func windowNumber(_ words: [Substring.UTF8View], _ i: Int, _ state: State) -> UInt32? {
+  guard words.count > i else { return state.scene.focused }
+  guard words.count == i + 1, words[i].count <= 9, words[i].allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) else { return nil }
+  return UInt32(words[i].reduce(0) { $0 * 10 + Int($1 - 0x30) })
+}
+
 /// `ctl`'s words: `workspace N`, `send N [ID]`, `mode tile|space|toggle
-/// [N]`, `layout NAME [N]`, `act VERB...`. Whether they were understood
+/// [N]`, `layout NAME [N]`, `act VERB...`, and `menu`, `hide`, `zoom`,
+/// `back` and `close [ID]`. Whether they were understood
 /// and done. Under the lock.
 func deskVerb(_ text: String, _ state: State) -> Bool {
   let words = text.utf8.split(whereSeparator: { $0 == 0x20 || $0 == 0x0A || $0 == 0x09 })
   guard let verb = words.first.map({ String(decoding: $0, as: UTF8.self) }) else { return false }
   let scene = state.scene
   var done = true
+  // What a verb does may be to what the window menu says: it shuts.
+  let menuOf = scene.menuOf
+  scene.closeMenu()
   switch verb {
+  case _ where same(verb, "menu"):
+    // The window menu, open already: shut.
+    guard let id = windowNumber(words, 1, state) else { return false }
+    if menuOf == 0 || menuOf != id { done = state.openMenu(id, byKey: true) }
+  case _ where same(verb, "hide"):
+    guard let id = windowNumber(words, 1, state), let e = scene.hide(id) else { return false }
+    state.apply(e)
+  case _ where same(verb, "zoom"):
+    guard let id = windowNumber(words, 1, state), let e = scene.zoom(id) else { return false }
+    state.apply(e)
+  case _ where same(verb, "back"):
+    guard let id = windowNumber(words, 1, state), let e = scene.sendToBack(id) else { return false }
+    state.apply(e)
+  case _ where same(verb, "close"):
+    guard let id = windowNumber(words, 1, state), let e = scene.requestClose(id) else { return false }
+    state.apply(e)
   case _ where same(verb, "theme"):
     // A workspace's own theme (D119), or `none`: Appearance's.
     guard words.count == 2 || words.count == 3 else { return false }
@@ -394,13 +427,8 @@ func deskVerb(_ text: String, _ state: State) -> Bool {
     guard words.count == 2, let n = workspaceNumber(words[1], state), let e = scene.switchTo(n) else { return false }
     state.apply(e)
   case _ where same(verb, "send"):
-    guard words.count == 2 || words.count == 3, let n = workspaceNumber(words[1], state) else { return false }
-    var id = scene.focused
-    if words.count == 3 {
-      guard words[2].count <= 9, words[2].allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) else { return false }
-      id = UInt32(words[2].reduce(0) { $0 * 10 + Int($1 - 0x30) })
-    }
-    guard let e = scene.send(id, to: n) else { return false }
+    guard words.count >= 2, let n = workspaceNumber(words[1], state), let id = windowNumber(words, 2, state),
+      let e = scene.send(id, to: n) else { return false }
     state.apply(e)
   case _ where same(verb, "mode"):
     guard words.count == 2 || words.count == 3 else { return false }
@@ -786,6 +814,14 @@ func settingsChanged(_ c: NodeIPC.Change, _ state: State, _ ns: Namespace, _ kit
   if Settings.touches(c, "Appearance") || Settings.touches(c, "Outputs") { settleScale(state, ns) }
   if Settings.touches(c, "Appearance") { noteTrials(state, ns) }
   if Settings.touches(c, "Keyboard") { kit.apply(state, ns) }
+  if Settings.touches(c, ChordMap.area) {
+    var kept: [(name: String, action: String)] = []
+    for (name, value) in Settings.read(ChordMap.area, ns) {
+      if case .string(let s) = value { kept.append((name, s)) }
+    }
+    let map = ChordMap.map(kept)
+    state.lock.withLock { state.desk.chordMap = map }
+  }
   if Settings.touches(c, "Lock") {
     let after = lockMinutes(Settings.read("Lock", ns)) * 60_000_000_000
     state.lock.withLock { state.lockAfter = after }
@@ -841,7 +877,7 @@ final class KeyboardKit: @unchecked Sendable {
   /// keys. If not it ends. Under the state's lock.
   func mayRepeat(_ state: State) -> Bool {
     let scene = state.scene
-    return repeating.permits(focused: scene.focused, taken: scene.prompts.active || scene.locked)
+    return repeating.permits(focused: scene.focused, taken: scene.prompts.active || scene.locked || scene.menuOf != 0)
   }
 
   /// Settings' keyboard: the repeat's delay and rate, now, and the layout,

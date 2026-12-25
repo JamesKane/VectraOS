@@ -942,6 +942,7 @@ final class WindowState: @unchecked Sendable {
     themeGeneration = generation
     themeSince = latches
     scene.decorations = Decorations(theme)
+    scene.closeMenu()
     guard !faces.isEmpty else { return }
     if drawer == nil { drawer = FrameDrawer(self) }
     drawer?.use(Painter(theme: theme, fonts: Fonts(theme: theme, own: own, from: faces),
@@ -996,6 +997,66 @@ final class WindowState: @unchecked Sendable {
     // frame only kept here waited, on a still screen, until something else was drawn.
     refreshFrames()
     wake()
+  }
+
+  // MARK: The window menu (WindowMenu.swift)
+
+  /// Opens window `id`'s menu, which has the keys and the pointer until it
+  /// is shut; whether it did. (Under the lock, as the rest here.)
+  func openMenu(_ id: UInt32, byKey: Bool) -> Bool {
+    guard let drawer else { return false }
+    apply(scene.cancelDrag())
+    guard let facts = scene.openMenu(id, byKey: byKey) else { return false }
+    takeInput(self)
+    // The keys that do the same: the chords held now, by what `Chords` says they do.
+    var keys: [(line: String, text: String)] = []
+    for c in desk.chordMap where desk.chords.contains(where: { $0.chord.code == c.key.code && $0.chord.modifiers == c.key.modifiers }) {
+      keys.append((c.action, c.key.text))
+    }
+    drawer.ask(menu: facts, keys: keys)
+    wake()
+    return true
+  }
+
+  /// The open menu's levels, drawn.
+  func drawn(_ levels: [MenuLevel], menu serial: UInt64) {
+    scene.showMenu(serial, levels)
+    wake()
+  }
+
+  /// The menu was left, with a line for `ctl` if something was chosen; one
+  /// shut meanwhile does nothing.
+  func menuLeft(_ serial: UInt64, _ line: String?) {
+    guard scene.menuOf != 0, scene.menuSerial == serial else { return }
+    scene.closeMenu()
+    if let line, !deskVerb(line, self) { print("radharc: window menu: \(line): refused") }
+    wake()
+  }
+
+  /// An event while the menu is open: it is the menu's, but for the chords,
+  /// and no window hears it.
+  func menuHears(_ e: InputEvent) {
+    let serial = scene.menuSerial
+    switch e.kind {
+    case .keyDown, .keyUp:
+      keys += 1
+      if chordTaken(e, self) { return }
+      guard e.kind == .keyDown else { return }
+      desk.consumed.append(e.code)
+      if let input = WindowMenuInput.key(usage: e.code) { drawer?.ask(menu: serial, hears: input) }
+    case .pointerMotion, .pointerAbsolute:
+      pointer += 1
+      _ = e.kind == .pointerMotion ? scene.moveBy(Int(e.ax), Int(e.ay)) : scene.moveTo(Int(e.x), Int(e.y))
+      let at = scene.menuPointer
+      drawer?.ask(menu: serial, hears: .move(x: at.x, y: at.y))
+    case .buttonDown, .buttonUp:
+      pointer += 1
+      buttons += 1
+      if e.kind == .buttonDown { desk.menuButtons.append(e.code) }
+      drawer?.ask(menu: serial, hears: e.kind == .buttonDown ? .press : .release)
+    case .wheel: pointer += 1
+    case .lost: break
+    }
   }
 
   /// Each clock's face for the time it shows, if drawn; else asked of the
@@ -2250,6 +2311,12 @@ func route(_ e: InputEvent, _ state: State) {
   state.input(now)
   // The prompt or the lock comes up: every window is told it holds nothing, and hears no release of what it held.
   takeInput(state)
+  // The release of a button the window menu heard go down is nobody else's.
+  var ofMenu = false
+  if e.kind == .buttonUp, let i = state.desk.menuButtons.firstIndex(of: e.code) {
+    state.desk.menuButtons.remove(at: i)
+    ofMenu = true
+  }
   // Control-Alt-Delete (D118): Radharc's alone, always. Unlocked, it
   // locks; locked, it empties the unlock field.
   let both = InputEvent.Modifier.control | InputEvent.Modifier.alt
@@ -2340,6 +2407,12 @@ func route(_ e: InputEvent, _ state: State) {
     state.wake()
     return
   }
+  // The window menu open: it hears everything else.
+  if scene.menuOf != 0 || ofMenu {
+    if scene.menuOf != 0 { state.menuHears(e) }
+    state.wake()
+    return
+  }
   // A press on a question that waits goes to it, and does nothing else.
   if e.kind == .buttonDown, scene.overNotice, let effects = scene.goToPrompt(now: now) {
     state.pointer += 1
@@ -2389,6 +2462,12 @@ func route(_ e: InputEvent, _ state: State) {
   case .buttonDown, .buttonUp:
     state.pointer += 1
     state.buttons += 1
+    // The right button on a window's tab or border: its menu.
+    if e.code == 2, e.kind == .buttonDown, let id = scene.menuTarget() {
+      state.apply(scene.select())
+      if state.openMenu(id, byKey: false) { state.desk.menuButtons.append(e.code) }
+      break
+    }
     let heard = scene.clientHears(button: e.code, down: e.kind == .buttonDown)
     if e.code == 1 {
       state.apply(scene.button(down: e.kind == .buttonDown, at: e.time != 0 ? e.time : Clock.monotonic()))
@@ -2406,10 +2485,10 @@ func route(_ e: InputEvent, _ state: State) {
   state.wake()
 }
 
-/// The prompt or the lock has the input, or not: as it takes it, every
+/// The prompt, the lock or the window menu has the input, or not: as it takes it, every
 /// window is told it holds nothing, and hears no release of what it held.
 func takeInput(_ state: State) {
-  let taken = state.scene.prompts.active || state.scene.locked
+  let taken = state.scene.prompts.active || state.scene.locked || state.scene.menuOf != 0
   if taken && !state.inputTaken { for ws in state.windows { ws.takeAway() } }
   state.inputTaken = taken
 }
@@ -2813,6 +2892,9 @@ final class FrameDrawer: @unchecked Sendable {
   enum Job {
     case frame(window: UInt32, title: String, focused: Bool, zoomable: Bool, scale: Int)
     case clock(window: UInt32, text: String, width: Int, height: Int, scale: Int)
+    /// The window menu opens, with the keys it prints; and what it hears.
+    case menu(WindowMenuFacts, keys: [(line: String, text: String)])
+    case menuHears(UInt64, WindowMenuInput)
   }
   let lock = Lock()
   var painter: Painter?
@@ -2825,6 +2907,8 @@ final class FrameDrawer: @unchecked Sendable {
     bell = c
     _ = try? Thread.spawn { [self] in
       var seen: Int64 = 0
+      // The menu open, or the last that was.
+      var menu: WindowMenu?
       while true {
         let next = lock.withLock { () -> (Int, Job, Painter)? in
           guard let p = painter, let (g, job) = jobs.next() else { return nil }
@@ -2846,6 +2930,23 @@ final class FrameDrawer: @unchecked Sendable {
           let f = ClockFace(&painter, text: text, width: width, height: height, scale: scale)
           keep(g, painter)
           state.lock.withLock { if wants(g) { state.drawn(f, window: window) } }
+        case .menu(let facts, let keys):
+          var m = WindowMenu(facts, keys: keys, painter: painter)
+          let levels = m.levels() ?? []
+          keep(g, m.painter)
+          state.lock.withLock { if wants(g) { state.drawn(levels, menu: facts.serial) } }
+          menu = m
+        case .menuHears(let serial, let input):
+          guard menu?.facts.serial == serial, menu?.isOpen == true else { continue }
+          menu?.take(input)
+          if menu?.isOpen == true {
+            guard let levels = menu?.levels() else { continue }
+            state.lock.withLock { if wants(g) { state.drawn(levels, menu: serial) } }
+          } else {
+            let line = menu?.chosen
+            menu = nil
+            state.lock.withLock { state.menuLeft(serial, line) }
+          }
         }
       }
     }.release()
@@ -2871,6 +2972,16 @@ final class FrameDrawer: @unchecked Sendable {
 
   func ask(window: UInt32, title: String, focused: Bool, zoomable: Bool, scale: Int) {
     lock.withLock { jobs.ask(.frame(window: window, title: title, focused: focused, zoomable: zoomable, scale: scale)) }
+    ring()
+  }
+
+  func ask(menu facts: WindowMenuFacts, keys: [(line: String, text: String)]) {
+    lock.withLock { jobs.ask(.menu(facts, keys: keys)) }
+    ring()
+  }
+
+  func ask(menu serial: UInt64, hears input: WindowMenuInput) {
+    lock.withLock { jobs.ask(.menuHears(serial, input)) }
     ring()
   }
 
@@ -3106,8 +3217,8 @@ final class ConsoleHandover: @unchecked Sendable {
         let (events, held) = keyboard.withLock { ($0.decode(press, time: Clock.monotonic()), $0.held) }
         let had = state.scene.prompts.active
         for e in events {
-          // The window that gets the key: none while a prompt or the lock has the keys.
-          let target = !state.scene.prompts.active && !state.scene.locked ? state.scene.focused : 0
+          // The window that gets the key: none while a prompt, the lock or the window menu has the keys.
+          let target = !state.scene.prompts.active && !state.scene.locked && state.scene.menuOf == 0 ? state.scene.focused : 0
           route(e, state)
           kit.noted(e, window: target)
         }

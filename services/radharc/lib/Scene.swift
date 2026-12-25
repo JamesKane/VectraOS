@@ -201,6 +201,8 @@ public final class SceneWindow {
   /// shows when it shows, and goes with it; a press in it focuses the owner.
   public internal(set) var popupOf: UInt32?
   var popupAt = (x: 0, y: 0)
+  /// Radharc's own popup: a level of the window menu, and its pixels (WindowMenu.swift).
+  var menuLevel: MenuLevel?
   /// The area a popup was given and has not yet presented for: it moves
   /// there with its first present of that size.
   var popupNext: (x: Int, y: Int, width: Int, height: Int)?
@@ -429,7 +431,7 @@ public final class Scene {
   /// The outputs, left to right, each with its scale; the desk is one at scale 1 until the service says (`setOutputs`).
   public private(set) var outputs: [SceneOutput]
   /// Bottom to top.
-  public private(set) var windows: [SceneWindow] = []
+  public internal(set) var windows: [SceneWindow] = []
   public private(set) var focused: UInt32 = 0
   public private(set) var pointer = (x: 0, y: 0)
   var nextID: UInt32 = 1
@@ -437,6 +439,13 @@ public final class Scene {
   /// The workspaces (D116), workspace n at n - 1, and the one shown.
   public internal(set) var spaces: [Workspace] = Array(repeating: Workspace(), count: 4)
   public internal(set) var current = 1
+  /// The window whose menu is open (0: none), which opening of one it is,
+  /// where that window was then, and the levels set so far (each one's
+  /// `source`, `1 << 61 | n`): WindowMenu.swift.
+  public internal(set) var menuOf: UInt32 = 0
+  public internal(set) var menuSerial: UInt64 = 0
+  var menuFrom = (x: 0, y: 0)
+  var menuLevelsSet: UInt64 = 0
   /// A press: on what, where, and whether it became a drag.
   var lastTabClick: (window: UInt32, time: Int64)?
   var press: (window: UInt32, part: Part, x: Int, y: Int, origin: Rect, dragged: Bool)?
@@ -482,6 +491,7 @@ public final class Scene {
   /// configure.
   public func setOutputs(_ new: [SceneOutput]) -> [SceneEffect] {
     guard !new.isEmpty, new != outputs else { return [] }
+    closeMenu()
     outputs = new
     updateCursorSize()
     damageAll()
@@ -547,6 +557,7 @@ public final class Scene {
   /// has one), and a window that places itself hears where it went.
   public func resize(width w: Int, height h: Int) -> [SceneEffect] {
     guard w > 0, h > 0, w != width || h != height else { return [] }
+    closeMenu()
     let (oldWidth, oldHeight) = (width, height)
     width = w
     height = h
@@ -671,6 +682,7 @@ public final class Scene {
   }
 
   func closeWindow(_ id: UInt32) -> [SceneEffect] {
+    if menuOf == id { closeMenu() }
     // Its popups go with it.
     for p in windows where p.popupOf == id { add(damage: p.painted) }
     windows.removeAll { $0.popupOf == id }
@@ -695,7 +707,11 @@ public final class Scene {
 
   /// The topmost window that shows (not a view, not hidden).
   /// Focus never falls to a popup: its keys stay with its owner.
-  var topVisible: SceneWindow? { windows.last { !$0.isView && $0.popupOf == nil && $0.shows } }
+  /// (A panel or the desktop only where no other window shows.)
+  var topVisible: SceneWindow? {
+    windows.last { !$0.isView && $0.popupOf == nil && $0.shows && !$0.panel && !$0.desktop }
+      ?? windows.last { !$0.isView && $0.popupOf == nil && $0.shows }
+  }
 
   /// The topmost thing drawn, a popup too (what direct scanout must not skip).
   var topShown: SceneWindow? { windows.last { !$0.isView && $0.shows } }
@@ -729,6 +745,7 @@ public final class Scene {
   public func hide(_ id: UInt32) -> [SceneEffect]? {
     guard let w = window(id) else { return nil }
     guard !w.hidden, !w.desktop, !w.panel, !w.isView, w.popupOf == nil else { return [] }
+    if menuOf == id { closeMenu() }
     add(damage: w.painted)
     let tiled = w.tiled
     dropPress(id)
@@ -1548,6 +1565,7 @@ public final class Scene {
 
   public func setLocked(_ on: Bool, now: Int64) {
     guard on != locked else { return }
+    closeMenu()
     homeOutput = output(holding: Rect(x: pointer.x, y: pointer.y, width: 1, height: 1)).area.x
     prompts.setLocked(on, now: now)
     press = nil
@@ -1571,7 +1589,10 @@ public final class Scene {
     if case .choose = q.kind { caused = window != 0 && given == window && focused == window }
     if prompts.showing == nil { homeOutput = output(holding: Rect(x: pointer.x, y: pointer.y, width: 1, height: 1)).area.x }
     guard prompts.ask(q, now: now, active: caused) else { return }
-    if prompts.active { press = nil }
+    if prompts.active {
+      press = nil
+      closeMenu()
+    }
     damageAll()
   }
 
@@ -1581,6 +1602,7 @@ public final class Scene {
     guard prompts.go(now: now) else { return nil }
     let effects = cancelDrag()
     press = nil
+    closeMenu()
     damageAll()
     return effects
   }
