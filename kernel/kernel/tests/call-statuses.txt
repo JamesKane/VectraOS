@@ -32,7 +32,7 @@
 28 domain_create: ok no_memory
 29 domain_kill: ok bad_handle no_rights revoked limit
 30 fault_bind: ok bad_handle no_rights revoked limit
-31 domain_info: ok bad_handle no_rights revoked limit
+31 domain_info: ok bad_handle no_rights invalid revoked limit
 32 log_write: ok no_rights invalid
 33 lease: ok bad_handle no_rights invalid no_memory unsupported busy revoked limit
 34 mem: ok bad_handle no_rights invalid no_memory unsupported busy revoked limit

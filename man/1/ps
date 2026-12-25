@@ -40,4 +40,6 @@ kill(1), proc(4)
 
 # BUGS
 
+Memory that several processes share is in the number of each (proc(4)).
+The time a process has run is 0:00: the kernel doesn't count it.
 The note group, the system time, the real time and the priorities aren't kept (proc(4)): `-n` prints `?`, and the others print 0.

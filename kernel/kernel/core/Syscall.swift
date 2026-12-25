@@ -111,7 +111,7 @@ enum Syscall {
         case .domainCreate:
             return domainCreate(table, arena, authority: a0 & Domain.authority(domain))
         case .domainInfo:
-            return domainInfo(table, arena, h)
+            return domainInfo(table, arena, h, what: a1)
         case .waitsetCreate:
             return waitsetCreate(table, arena)
         case .waitsetWatch:
@@ -489,12 +489,15 @@ extension Syscall {
         return SyscallResult(status: .ok, r1: h.raw)
     }
 
-    /// domain_info(domain): state (0 live, 1 dying, 2 dead: its memory and handles are given back), exit code (once it is dead), live threads.
-    static func domainInfo(_ table: UInt64, _ arena: (Kind) -> UInt64, _ h: Handle) -> SyscallResult {
+    /// domain_info(domain, what): what 0: state (0 live, 1 dying, 2 dead: its memory and handles are given back), exit code (once it is dead), live
+    /// threads. 1, what it uses: 0 (its CPU time, not counted yet), the pages of memory in its tables.
+    static func domainInfo(_ table: UInt64, _ arena: (Kind) -> UInt64, _ h: Handle, what: UInt64) -> SyscallResult {
+        guard what <= 1 else { return SyscallResult(status: .invalid) }
         let (s, e) = CapTable.resolve(table, h, kind: .domain, need: .inspect, arena: arena)
         guard s == .ok, let e else { return SyscallResult(status: s) }
         defer { Arena.unpin(arena(.domain), e.index) }
         let rec = Arena.data(arena(.domain), e.index)
+        if what == 1 { return SyscallResult(status: .ok, r1: 0, r2: Domain.pagesPresent(rec)) }
         return SyscallResult(status: .ok, r1: Domain.toldState(rec), r2: Domain.exitCode(rec), r3: Domain.liveThreads(rec))
     }
 }

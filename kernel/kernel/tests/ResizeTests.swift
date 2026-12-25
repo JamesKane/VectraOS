@@ -34,7 +34,8 @@ extension Core {
             return Pair(a: a, b: b, ha: made.r1, hb: hb, va: va, vb: vb, header: h)
         }
 
-        /// The pages wrong now, with nothing running: a mapping that names a frame the object does not hold there, or a page past the size.
+        /// The pages wrong now, with nothing running: a mapping that names a frame the object does not hold there, or a page past the size; and a
+        /// domain whose count of its pages is not what its tables have.
         static func wrong(_ x: Pair) -> Int {
             var bad = 0, p: UInt64 = 0
             let size = MemoryObject.size(x.header)
@@ -46,6 +47,7 @@ extension Core {
                 }
                 p += 1
             }
+            for (rec, va) in [(x.a.rec, x.va), (x.b.rec, x.vb)] where Domain.pagesPresent(rec) != UsageTests.inTables(rec, va, pages) { bad += 1 }
             return bad
         }
 

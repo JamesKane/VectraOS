@@ -4,7 +4,7 @@
 // are touched (`fault`), or at once for an Eager object. No mapping is writable and executable.
 //
 // The record (one frame): word 0 root, 2 lock (slice 4's per-domain lock: held for one call), 3 the capability table, 4.. the list's root
-// (RangeList.swift), 484.. below. A domain holds at most `capacity` mappings.
+// (RangeList.swift), 484.. below, 494 the pages present. A domain holds at most `capacity` mappings.
 // Every mapping holds one reference on its object's index header.
 
 enum Domain {
@@ -36,6 +36,10 @@ enum Domain {
     /// The lock of the Domain's watcher entries (word 493; the entries are words 496 to 511): held while a watcher is added, dropped or told.
     static func lockWatchers(_ rec: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(rec + 493 * 8)) }
     static func unlockWatchers(_ rec: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(rec + 493 * 8)) }
+    /// The pages of memory in the domain's tables now (word 494, written under its lock): a page counts once for each place it is mapped at, here and in
+    /// every other domain that maps it. A window's pages aren't memory, and the support page is in every domain; neither is counted.
+    static func pagesPresent(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + 494 * 8) }
+    private static func countPages(_ rec: UInt64, _ change: UInt64) { Crucible.writeWord(rec + 494 * 8, pagesPresent(rec) &+ change) }
     /// 0 live; 1 dying: killed, a thread may be left; 2: a reap has claimed it, and it maps and makes nothing any more; 3 dead: the reap is done
     /// with it. It only grows. A program is told less (`toldState`): until the reap is done the domain is dying.
     static func state(_ rec: UInt64) -> UInt64 { unsafe NativeWorld.load(Crucible.pointer(rec + wState * 8), .seqCst) }
@@ -85,7 +89,7 @@ enum Domain {
         Crucible.writeWord(rec + wTable * 8, table)
         MappingList.format(list(rec))
         var z: UInt64 = 493
-        while z < 512 { Crucible.writeWord(rec + z * 8, 0); z += 1 }                          // the watcher lock and entries
+        while z < 512 { Crucible.writeWord(rec + z * 8, 0); z += 1 }                          // the watcher lock and entries, and the pages counted
         Crucible.writeWord(rec + wRoot * 8, root); Crucible.writeWord(rec + wLock * 8, 0)
         SupportPage.map(into: root)
         return rec
@@ -416,6 +420,7 @@ enum Domain {
             v = down ? start : start + step
         }
         if gone, state(rec) < 2 { Crucible.settle() }
+        countPages(rec, 0 &- UInt64(n))
         while n > 0 { n -= 1; CoreFrames.dropMapRef(frames[n]) }
         return down ? max(v, lo) : min(v, hi)
     }
@@ -718,6 +723,7 @@ enum Domain {
             }
             guard Crucible.map(root(rec), page, UInt64(frame) << 12, m.access, tableFrame: { FrameTable.alloc() }) else { return .noMemory }
             CoreFrames.addMapRef(frame)
+            countPages(rec, 1)
             return .filled
         }
     }
