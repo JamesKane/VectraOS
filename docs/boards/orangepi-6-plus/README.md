@@ -570,6 +570,13 @@ in loopback from user mode. A panic resets the board;
 a hang before the watchdog starts needs a power cycle. COM2 reaches the host through an
 FTDI adapter at 115200 8N1.
 
+**On Athanor** (2026-12-25) the board's own image is
+`build/arm64/esp-athanor-reboot` (target `athanor-reboot-esp`), which ends
+at `athanor: launcher: rebooting`; the board-run skill boots it and says
+what counts as a pass, and refuses an image that could write the NVMe
+disks. The `esp-board` images in the rest of this section were Croi's and
+aren't built any more (`docs/unported.md`).
+
 The board's own image is `build/arm64/esp-board` (`cmake --build
 build/arm64 --target esp-board`): every service, the console and its
 shell on the framebuffer among them, without the test programs or the
