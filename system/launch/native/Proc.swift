@@ -110,7 +110,8 @@ extension Launcher {
             status: { [self] number in
                 guard let p = program(number) else { return nil }
                 let live = (try? Domain.info(p.instance.domain))?.state == 0
-                return ProcStatus(name: p.name, state: live ? "Running" : "Moribund", userMilliseconds: 0, realMilliseconds: 0, memoryKiB: 0)
+                return ProcStatus(name: p.name, state: live ? "Running" : "Moribund", userMilliseconds: 0, realMilliseconds: 0,
+                                  memoryKiB: ((try? Domain.pages(p.instance.domain)) ?? 0) * 4)
             },
             kill: { [self] number in
                 guard let p = program(number) else { return false }

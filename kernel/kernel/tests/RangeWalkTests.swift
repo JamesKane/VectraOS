@@ -152,10 +152,13 @@ extension Core {
                     if cuts[i].at > was.at { clear(was.at, cuts[i].at) }
                     if cuts[i].done { cuts.remove(at: i) }
                 }
+                var present: UInt64 = 0
                 for p in 0..<span {
                     let va = base + p * Self.page, m = Domain.find(d, va)?.mapping, want = model[Int(p)]
+                    if Self.here(d, va) { present += 1 }
                     if (m.map { $0.offset + (va - $0.va) / Self.page } ?? ~0) != want || (want == ~0 && Self.here(d, va)) { Issue.record("page \(p)"); return }
                 }
+                if Domain.pagesPresent(d) != present { Issue.record("\(Domain.pagesPresent(d)) pages counted, \(present) there"); return }
             }
             for i in cuts.indices { Self.finish(d, &cuts[i]) }
             Domain.destroy(d)
@@ -189,7 +192,7 @@ extension Core {
                     if st == .ok { _ = Domain.fault(d, at, want: .write); if Domain.unmap(d, va: at, pages: 3) != .ok { Cores.count(bad) } }
                 }
             }
-            #expect(Cores.read(bad) == 0 && Domain.mappingCount(d) == 0)
+            #expect(Cores.read(bad) == 0 && Domain.mappingCount(d) == 0 && Domain.pagesPresent(d) == 0)
             for p in 0..<400 as Range<UInt64> { #expect(!Self.here(d, Domain.firstMappable + p * Self.page)) }
             for p in 0..<300 as Range<UInt64> { let f = MemoryObject.present(o.header, p); if f != 0 { #expect(CoreFrames.mapRefs(f) == 0) } }
         }

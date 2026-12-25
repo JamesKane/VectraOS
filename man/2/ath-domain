@@ -11,7 +11,8 @@ lang c
 domain_create(flags) -> handle
 domain_kill(domain, code)
 fault_bind(domain, endpoint)
-domain_info(domain) -> state, exit code, live threads
+domain_info(domain, what) -> state, exit code, live threads (what 0)
+                         -> 0, pages (what 1)
 ```
 
 # DESCRIPTION
@@ -32,7 +33,7 @@ The reply's tag is the verdict: 0 runs the instruction again, 1 resumes at a giv
 A fault with no endpoint ends the domain.
 While the call waits for its verdict the faulting thread's registers can be read with `debug` REGS_GET (ath-debug(2)); the launcher keeps them in its crash records (crash(6)).
 
-`domain_info` returns the state (0 live, 1 dying, 2 dead), the exit code and the live threads.
+With <what> 0, `domain_info` returns the state (0 live, 1 dying, 2 dead), the exit code and the live threads.
 A domain that is ended (by `domain_kill`, a fault, or the end of the domain that made it) is dying until its last thread has ended and the kernel has given back what it had; then it is dead.
 When it reads as dead no thread of it is left, its mappings are gone, its handles are closed, and what it made and nobody else holds has ended.
 The domains it made are killed with it, but one with threads still running may be dying yet when its maker is dead.
@@ -40,6 +41,12 @@ A Wait_Set that watches it is told then, not before (ath-signal(2)).
 The exit code is the domain's only once it is dead; before that the word may hold anything.
 A domain whose threads have all ended, and that nobody ended, is live still, and closing the last handle to a domain does not end it.
 A dead domain counts against the limit until the last handle to it is closed, so a program that starts others closes each one's handle once it has read how it ended.
+
+With <what> 1 it returns what the domain uses: 0 (BUGS), and the pages of memory in its tables now, of 4096 bytes each.
+A page is there from its first touch until it is unmapped, its Memory shrinks or the domain ends; a dead domain has none.
+A page counts at each address it is mapped at and in every domain that maps it, so the sum over the domains is more than what is in use (the support page has that, `total` less `free`).
+Not counted are a window's pages, the support page, the tables themselves and the kernel's records, and memory that was made but is not mapped.
+Any other <what> is `ATH_INVALID`.
 
 # SEE ALSO
 
@@ -52,4 +59,8 @@ Each call returns one of these statuses (`ATH_OK` when it worked):
 - `domain_create`: `ATH_OK`, `ATH_NO_MEMORY`
 - `domain_kill`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_REVOKED`, `ATH_LIMIT`
 - `fault_bind`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_REVOKED`, `ATH_LIMIT`
-- `domain_info`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_REVOKED`, `ATH_LIMIT`
+- `domain_info`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_REVOKED`, `ATH_LIMIT`
+
+# BUGS
+
+The CPU time of a domain isn't counted: the first result with <what> 1 is always 0.

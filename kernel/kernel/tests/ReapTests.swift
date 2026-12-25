@@ -100,7 +100,7 @@ extension Core {
             #expect(LastReferenceTests.call(maker, .domainKill, hc, 3).status == .ok)
             guard case .entry(let e) = CapTable.find(maker.table, Handle(raw: hc), kind: .domain, need: Rights(bits: 0)) else { throw Missing() }
             let rec = Arena.data(Kernel.arena(.domain), e.index)
-            #expect(Domain.state(rec) == 3)
+            #expect(Domain.state(rec) == 3 && Domain.pagesPresent(rec) == 0)
             let map = Syscall.dispatch(table: maker.table, arena: { Kernel.arena($0) }, number: UInt64(Call.vmMap.rawValue), hc, m, 0, 4096, 0, 3, domain: maker.rec)
             #expect(map.status == .revoked && Domain.mappingCount(rec) == 0)
             #expect(Domain.mapDevice(rec, firstPage: 1, objectPages: 1, offset: 0, pages: 1, hint: 0, access: .read, ceiling: .read).0 == .revoked)

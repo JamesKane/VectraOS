@@ -81,5 +81,6 @@ It exits with 1, logging `inspector: FAILED:` and why, with neither /proc nor th
 
 The view isn't kept: each start shows the groups, all of them open.
 It shows no jobs, threads, handles or channels between processes, and doesn't trace: proc(4) serves none of them.
-The CPU shares and the memory are 0 for every process: the kernel counts neither (proc(4)).
+The CPU shares are 0 for every process: the kernel doesn't count their time (proc(4)).
+Memory that several processes share is in the number of each, so a heading's memory and the status line's add up to more than what is in use.
 A process can't be ended from it; write `kill` to its `/proc/<pid>/ctl`.
