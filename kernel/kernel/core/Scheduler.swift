@@ -195,7 +195,7 @@ enum Scheduler {
                 if t != 0 { link(r, t); Thread.setLastCore(t, core) }                     // through the loop like any other: killed, stopped, throttled
                 continue
             }
-            let handed = Crucible.readWord(r + wFront * 8) & ~1 == head(r, l)
+            let front = Crucible.readWord(r + wFront * 8), handed = front != 0 && front & ~1 == head(r, l)
             let t = unlinkFirst(r, l)
             if handed, Crucible.nanoseconds() >= Deadlines.sliceEnd(core) { link(r, t); continue }     // the slice it was handed is over: its turn, like any other's (once: it is no longer in front)
             Thread.setState(t, .running)                                                  // stored before the mark is read: a kill after this kicks the core
@@ -321,25 +321,24 @@ enum Scheduler {
     /// Two cores may wake one thread at once (its waker, and a kill or a resume that cannot know the waker took it out first): the
     /// thread's claim decides, so it is queued once.
     /// `handOver`: `.turn` where the thread this core runs, or ran until this step, called `t` or answers it; `.notice` where it told `t` something and
-    /// goes on (`handOver(_:insteadOf:as:)`).
+    /// goes on (`handOver(_:as:)`).
     static func wake(_ t: UInt64, handOver hands: Hands = .no) -> Bool {
         guard Thread.state(t) == .blocked, Thread.claim(t) else { return false }
         Deadlines.remove(t)
         Thread.setBlockedOn(t, 0)
         let to = place(t)
-        if hands != .no, handOver(t, insteadOf: to, as: hands) { return true }
+        if hands != .no, !hasRoom(to), handOver(t, as: hands) { return true }               // a core with room: nothing to hand over
         enqueue(t, on: to)
         return true
     }
 
-    /// Queues `t` in front on this core, for what is left of the slice that runs here, where it would wait behind a running thread on `to`, the
-    /// best core there is. A caller and its server so take one slice between them, as the caller alone would, and whoever is queued here waits
+    /// Queues `t` in front on this core, for what is left of the slice that runs here, where no core has room for it. A caller and its server so take one slice between them, as the caller alone would, and whoever is queued here waits
     /// no longer for it: the slice's end is not moved, one thread at most is in front, and one that hasn't run by the slice's end goes to the back.
     /// Only between ordinary threads of one level without a budget. A call or an answer takes the place of one a notice put in front, which goes to the
     /// back: who waits for the answer comes before who was told in passing.
-    private static func handOver(_ t: UInt64, insteadOf to: Int, as hands: Hands) -> Bool {
+    private static func handOver(_ t: UInt64, as hands: Hands) -> Bool {
         let core = Crucible.currentCore
-        guard core < coreCount, !hasRoom(to), runs(core) == level(t) + 1, !isRealTime(t), SchedContext.budget(Thread.sched(t)) == 0,
+        guard core < coreCount, runs(core) == level(t) + 1, !isRealTime(t), SchedContext.budget(Thread.sched(t)) == 0,
               Crucible.nanoseconds() < Deadlines.sliceEnd(core) else { return false }
         let r = rec(core)
         lock(r)
@@ -358,7 +357,7 @@ enum Scheduler {
         return true
     }
     /// Whether the thread `core` has just picked goes on with the slice of the one before it.
-    static func carries(_ core: Int) -> Bool { Crucible.readWord(rec(core) + wCarries * 8) != 0 }
+    @inline(__always) static func carries(_ core: Int) -> Bool { Crucible.readWord(rec(core) + wCarries * 8) != 0 }
     static func handovers(_ core: Int) -> UInt64 { Crucible.readWord(rec(core) + wHandovers * 8) }
 
     /// The refill released a throttled thread: the same as a wake, for threads parked by `pickNext`.
