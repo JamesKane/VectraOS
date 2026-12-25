@@ -70,7 +70,7 @@ With `sampled: false` it makes one no shader reads (a target to draw into and co
 `importTarget` makes one the same way that is drawn into and never sampled, with no heap slot: a display's image, which its driver made (display-device-display(5)'s `makeImage`) and shows as it was drawn. It is `.unsupported` where the device can't import.
 A `Texture` is a handle, a place in Loinnir's table and the generation of that place. `free` frees the texture, once the GPU is past the work submitted so far, and says whether it did: a copy of the handle kept past `free` (or another Loinnir's) frees nothing and is false, and `render` and `copy` on one throw `.staleTexture`, so the next texture to take the place is never reached through the old handle.
 `LoinnirError` says `.lost` of a device that is gone (make another and everything on it again), `.outOfMemory` of a device or a heap with no room (free something and try again), `.vulkan(.noLoader)` of a host with no Vulkan loader, and `.unsupported` of what this GPU or its driver can't do.
-A Loinnir is for one thread: every call on an instance comes from the thread that made it (or from the one it was handed to whole, with no call in flight). Nothing locks; a debug build stops a call from another thread.
+A Loinnir is for one thread: every call on an instance comes from the thread that made it (or from the one it was handed to whole, with no call in flight). Nothing locks, and on the device nothing checks it (BUGS).
 `pipeline` takes SPIR-V for a vertex and a fragment shader.
 A `CommandList` records `render(to:clear:)` with its draws (`draw(_:root:vertices:)`, `scissor`), and `copy` between textures and memory; `submit` returns the timeline's value at which it is done, which `wait` waits for.
 
@@ -82,4 +82,5 @@ gpucore(2), loinnir-test(8), uigpu(2), sdk(2), vulkansurface(2), virtio-gpu(3), 
 
 On the Mali driver a pass takes no scissor but the whole target; a pass of more than sixteen draws is refused (gpucore(2) says what the Mali backend refuses).
 Under Venus the CPU copies every frame of a window once more, from the memory the GPU copied it into to the Memory the window shows: that memory is the virtual card's and ends with its blob, so it can't be given to Radharc.
+A call from another thread is stopped only in a debug build on the host: on the device a program has no thread number to check by.
 
