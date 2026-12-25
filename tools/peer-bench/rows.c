@@ -677,11 +677,9 @@ static void save_report(const char *suffix, long threads, uint64_t elapsed) {
   budget("save_wait", name, (double)lost * 1e6 / ((double)elapsed * (double)threads), "ppm");
 }
 
-static void row_save_wait(void) {
-  long threads = sysconf(_SC_NPROCESSORS_ONLN);
-  if (threads < 1) threads = 1;
+static void save(long threads) {
   if (threads > 64) threads = 64;
-  savers = calloc((size_t)threads, sizeof *savers);
+  savers = calloc((size_t)threads + 1, sizeof *savers);
   char *buf = malloc(1 << 20);
   if (!savers || !buf) return;
   memset(buf, 0x5a, 1 << 20);
@@ -695,7 +693,7 @@ static void row_save_wait(void) {
   atomic_store(&save_phase, 0);
   uint64_t quiet = now_ns() - t0;
   nap(50);  // each has seen it
-  save_report("quiet", threads, quiet);
+  if (threads > 0) save_report("quiet", threads, quiet);
 
   char path[1024];
   int failed = 0;
@@ -717,9 +715,9 @@ static void row_save_wait(void) {
   uint64_t saving = now_ns() - t0;
   atomic_store(&save_phase, 0);
   nap(50);
-  save_report("saving", threads, saving);
-  budget("save_wait", ".big_save", (double)big, "ns");
-  budget("save_wait", ".small_saves", (double)(saving - big), "ns");
+  if (threads > 0) save_report("saving", threads, saving);
+  budget(threads > 0 ? "save_wait" : "save_alone", ".big_save", (double)big, "ns");
+  budget(threads > 0 ? "save_wait" : "save_alone", ".small_saves", (double)(saving - big), "ns");
   atomic_store(&save_phase, 2);
   for (long i = 0; i < threads; i++) pthread_join(ids[i], NULL);
   snprintf(path, sizeof path, "%s/save.bin", dir);
@@ -728,10 +726,16 @@ static void row_save_wait(void) {
     snprintf(path, sizeof path, "%s/save.%d", dir, i);
     unlink(path);
   }
-  if (failed) printf("peer-bench: save_wait: a write FAILED\n");
+  if (failed) printf("peer-bench: a save's write FAILED\n");
   free(buf);
   free(savers);
 }
+static void row_save_wait(void) {
+  long threads = sysconf(_SC_NPROCESSORS_ONLN);
+  save(threads < 1 ? 1 : threads);
+}
+// save_alone: the same saves with nothing else running.
+static void row_save_alone(void) { save(0); }
 
 static const struct {
   const char *name;
@@ -758,6 +762,7 @@ static const struct {
     {"disk_read_4k", row_disk_read_4k},
     {"disk_read_1m", row_disk_read_1m},
     {"save_wait", row_save_wait},
+    {"save_alone", row_save_alone},
 };
 
 int main(int argc, char **argv) {
@@ -800,8 +805,8 @@ int main(int argc, char **argv) {
   pin(cpu_main);
   int ran = 0;
   for (size_t r = 0; r < sizeof rows / sizeof rows[0]; r++) {
-    // The 9P rows, the disk's and save_wait run only when named: they need a mount and its files, a disk, or 300 MB of room.
-    int wanted = i == argc && strncmp(rows[r].name, "remote_", 7) != 0 && strncmp(rows[r].name, "disk_", 5) != 0 && strcmp(rows[r].name, "save_wait") != 0;
+    // The 9P rows, the disk's and the saves run only when named: they need a mount and its files, a disk, or 300 MB of room.
+    int wanted = i == argc && strncmp(rows[r].name, "remote_", 7) != 0 && strncmp(rows[r].name, "disk_", 5) != 0 && strncmp(rows[r].name, "save_", 5) != 0;
     for (int a = i; a < argc; a++) wanted |= strcmp(argv[a], rows[r].name) == 0;
     if (wanted) rows[r].run(), ran++;
   }

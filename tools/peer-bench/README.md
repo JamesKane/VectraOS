@@ -24,7 +24,8 @@ harness.
   DIRS` makes `tree_walk`'s tree smaller, and `-l N` keeps N threads busy
   beside the rows. `save_wait`, only when named, has a thread on
   every core and says how long a big save and 100 small ones kept one of
-  them waiting, and how long the saves took.
+  them waiting, and how long the saves took;
+  `save_alone` times them with nothing else running.
 - `build.sh OS OUT`: builds them for `freebsd` or `linux` with the
   bundled clang and lld, the same flags and `-march` (D53's baseline)
   for every OS, against a sysroot in `.cache/peer-sysroots/OS`.

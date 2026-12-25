@@ -1,0 +1,19 @@
+#!/bin/rc
+# smooth SECONDS: what smoothtest says of its window and its tone each second, while nothing else runs for SECONDS, while files are saved, and while they
+# are saved beside a busy thread on every core; then a reboot.
+sleep 5
+echo smooth: idle
+sleep $1
+mkdir /data/smooth
+for(pass in 1 2 3) {
+	echo smooth: saving, pass $pass
+	/bin/peer-bench -d /data/smooth save_alone
+}
+echo smooth: idle again
+sleep 2
+for(pass in 1 2) {
+	echo smooth: saving beside busy threads, pass $pass
+	/bin/peer-bench -d /data/smooth save_wait
+}
+echo smooth: done
+echo reboot >/svc/machine/ctl

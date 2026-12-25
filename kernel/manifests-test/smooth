@@ -1,0 +1,12 @@
+# The loads of the smooth image, one after another, then a reboot (user/test/rc/smooth.rc).
+service smooth
+program rc
+arg /bootfs/etc/rc/smooth 5
+stack 128
+use fs
+mount /bootfs bootfs
+mount /bin bootfs/bin
+mount /data fs/volume create
+programs
+machine
+until
