@@ -12,6 +12,11 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   (`docs/athanor-rework-scope.md` §13 names the commits). What this page says
   of the kernel below, and the `docs/kernel` pages it names, are Croi's
   unless it says otherwise. Programs not moved yet are in `docs/unported.md`.
+- **The interface has a guide** (`docs/design/hig.md`, merged 2026-12-24),
+  and its Safety group is built: D224 to D226, with themes and their fonts
+  in packages (D222, D223). Next in it: the menus, and what D223 has left.
+  Owed: a look at the prompts and Preferences on the board's screen, and a
+  test of a real restart from Deskbar's menu.
 - **V6h goes on** (the owner, 2026-12-09): a rewrite of the kernel in
   modern C++ was spiked and found no real advantage, so the kernel stays
   Embedded Swift and performance is taken in Swift: profile, and fix the
