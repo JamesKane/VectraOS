@@ -1,6 +1,7 @@
 // [BM] The development host's Crucible (K.5: the core runs unmodified on a host). Memory is a set of 4 KiB pages a test fills,
 // each backed by real memory so the atomics of lib/object can run on it; a read of a page nobody wrote counts as stray and reads
 // 0, so a test can say the core read nothing it should not. (Host only: the kernel image has no Dictionary.)
+import Synchronization
 
 enum Crucible: CrucibleSurface, CrucibleTranslation, CrucibleCpu, CrucibleContext {
     static var ramBase: UInt64 { 0x4000_0000 }
@@ -22,8 +23,13 @@ enum Crucible: CrucibleSurface, CrucibleTranslation, CrucibleCpu, CrucibleContex
         unsafe spaces = [:]; unsafe tableFrames = [:]; unsafe regions = [:]
     }
 
+    /// Held while `pages` is looked at or added to: a test's two cores are two threads. The page itself is theirs to race on, as memory is.
+    private static let pagesLock = Mutex(())
+
     private static func page(_ address: UInt64, create: Bool) -> UnsafeMutableRawPointer? {
         let key = address & ~4095
+        unsafe pagesLock._unsafeLock()
+        defer { unsafe pagesLock._unsafeUnlock() }
         if let p = unsafe pages[key] { return unsafe p }
         guard create else { return nil }
         let p = unsafe UnsafeMutableRawPointer.allocate(byteCount: 4096, alignment: 4096)
