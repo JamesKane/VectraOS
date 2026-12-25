@@ -28,8 +28,8 @@ committed on main directly.
      It takes the host tests, both arches' builds and boots, and the
      checks that `docs/risk.tsv` names for the change; `--plan` says which,
      to estimate the time first. After a merge that added tests, configure
-     again (`cmake --preset arm64`, `cmake --preset amd64`). Brimstone (the
-     remote-test skill) is for what this Mac can't run, or when it is busy.
+     again (`cmake --preset arm64`, `cmake --preset amd64`). Agree with the
+     other sessions first who boots QEMU when; don't move it to brimstone.
    - **The board:** the board-run skill's ordinary run, for a change to the
      kernel, the loader, a driver, devmgr, the launcher, a service or the
      desktop.

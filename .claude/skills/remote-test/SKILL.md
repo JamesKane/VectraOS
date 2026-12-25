@@ -1,17 +1,18 @@
 ---
 name: remote-test
-description: Run a branch's work on brimstone, the shared Linux machine, through its locked checkout. Use for what this Mac can't run (GPU tests under Venus, host tests that compare with glibc), or for the boot suite when the Mac is busy or the owner asks for it there. The merge gate's `vx test --changed` runs on the Mac.
+description: Run a branch's work on brimstone, the shared Linux machine, through its locked checkout. Use for hardware-assisted Vulkan tests (Venus), when a change touches the GPU, shaders or Vulkan, or when the owner asks for a run there. Everything else, the merge gate's `vx test --changed` on both arches included, runs in QEMU on the Mac.
 ---
 
 # Testing on brimstone
 
 brimstone is a Linux machine shared with other projects. This Mac builds
 and boots both arches and runs idlc, so the merge gate runs here (the
-merge-gate skill). brimstone is for:
-
-- **a GPU under Venus**, which needs Linux (below);
-- **host tests that compare with glibc**, which skip on the Mac and say so;
-- **the boot suite**, when the Mac is busy or the owner asks.
+merge-gate skill). brimstone is for **Vulkan on a GPU** (Venus, below),
+which needs Linux. "If you don't need hardware assisted Vulkan tests, just
+move on based on local QEMU" (the owner, 2026-12-25): a change that
+touches no GPU code doesn't wait for brimstone, a busy Mac or not. The
+host tests that compare with glibc skip on the Mac and say so; they and
+the boot suite run there when the owner asks.
 
 The owner's rules for it:
 
