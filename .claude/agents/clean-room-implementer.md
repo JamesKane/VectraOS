@@ -12,7 +12,8 @@ someone else.
 
 ## First
 
-Read `CLAUDE.md` and follow it, then `docs/principles.md`, then every
+Read `CLAUDE.md` and `.claude/skills/agent-brief/rules.md` (how an agent
+works in this tree) and follow both, then `docs/principles.md`, then every
 decision record the prompt names, in full. Read the existing code you
 extend, and model new code on its nearest neighbour (another driver of
 the same class, its library, tests, manifest and page).
