@@ -1339,6 +1339,14 @@ a 4 KiB disk read p50 117.2 and 117.5 against 117.1 and 119.2 us; 1 MiB reads 3.
 to the difference between two boots of one kernel. With the GPU's (above) that is no gain anywhere, so branch `core-irq` stays unmerged. What the rows do show: `small_read` (open, read and
 close a 64-byte file) is 87 us, against Croi's best of 50 to 57 and 2 to 5 on FreeBSD and Linux; `tree_walk` is 1.9 us an entry and `read_4k` 0.29 us.
 
+**2026-12-24, late: a small file opened, read and closed in 15 us, from 87.** peer-bench now times the three calls apart: open 52.7 us, read 29, close 9.7, where the open should bring
+the bytes and the other two cost nothing. On Athanor a namespace's member holds a capability to the service's tree, which outlives an instance of the service, and fs's volume is mounted in
+fs's own tree: each open went to the tree, to the thread that passes batches on, back to fs's dispatcher and out again, and the tree keeps no fids and gives no first bytes, so each read
+mapped the file and each close unmapped it. The member now asks once for a channel to the service mounted there and sends it the fids and what only looks (`Namespace.Member.direct`,
+8cf1690f); changes still go by the capability, whose service says whether a call ran. On the Orange Pi 6 Plus, the median of five passes, before and after: `small_read` 87 and 15.5 us (open 15.1, read
+0.17, close 0.40; Croi's best was 49 to 57, on NVMe), `tree_walk` 1.92 and 1.29 us an entry. Beside eight busy threads: `small_read` 467 and 117 us, `tree_walk` 6.8 and 4.9, `read_4k` 0.98 and 0.97 (0.29 idle),
+which is what a short wait for a fast core has to improve on. The images for a board with no desktop have the log on the screen: before, only the ordinary one had it, for 0.18 s until Radharc came.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
