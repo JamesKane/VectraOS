@@ -62,7 +62,7 @@ enum Kernel {
             CallStatuses.note(Thread.pendingCall(t) - 1, Crucible.result(Thread.registers(t), 0)); Thread.setPendingCall(t, 0)
         }
         SupportPage.note(core: core, busy: true, now: started)
-        Deadlines.beginSlice(core, now: started)
+        if !Scheduler.carries(core) { Deadlines.beginSlice(core, now: started) }
         copy(from: Thread.registers(t), to: frame)
         Crucible.activate(Domain.root(Thread.domain(t)))
         Crucible.loadPorts(IoPorts.slot(Thread.domain(t)))                                      // its domain's I/O ports, or none (amd64)

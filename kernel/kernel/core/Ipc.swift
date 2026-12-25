@@ -1,7 +1,8 @@
 // [BM] Endpoint and the four IPC calls (design 03 §1, §2): `ipc_call`, `ipc_recv`, `ipc_reply`, `ipc_reply_recv`, and `endpoint_create`
 // and `badge_mint` to make them. The kernel queues calls, never data: a request is up to 32 words (256 bytes) copied from the caller's
 // buffer into its own thread record, and from there into the server's buffer; the reply goes the other way. Calls on an endpoint are
-// received in order. No capabilities travel yet (slice 6b), and no direct hand-off (03 §1: out of the first kernel).
+// received in order. Where no core is idle, the server and
+// then the caller run next on the core that woke them, for what is left of its slice (`Scheduler.wake`, `Hands`).
 //
 // Who sleeps where: a caller leaves its core UNDER THE ENDPOINT'S LOCK, as a waiter does under the wait lock, so a server that sees
 // its request can reply before the caller has finished blocking and still find it blocked. A receiver likewise. The user copies
@@ -151,7 +152,7 @@ enum Ipc {
             if deadline != 0 { guard deadline > Crucible.nanoseconds() else { unlock(ep); return .result(status: .timedOut, r1: 0, r2: 0, r3: 0, r4: 0) }
                 Deadlines.add(core, me, deadline: deadline, kind: .call, index: index, generation: generation) }
             ThreadList.push(callers(ep), me); put(ep, wCalls, get(ep, wCalls) + 1)
-            let told = WaitSets.post(ep, bits: 1)
+            let told = WaitSets.post(ep, bits: 1, handOver: .turn)
             Thread.setCallState(me, Thread.callQueued)
             Thread.setWaitObject(me, kind: .call, index: index, generation: generation)
             Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)
@@ -174,7 +175,7 @@ enum Ipc {
             Crucible.setResult(Thread.registers(server), 0, UInt64(d.status.rawValue))                // the server's recv fails; the client's call with it
             fail(me, d.status)
         }
-        _ = Scheduler.wake(server)
+        _ = Scheduler.wake(server, handOver: .turn)
         return .blocked
     }
 
@@ -270,13 +271,13 @@ enum Ipc {
                 let v = takeNotice(ep), r = Thread.registers(server)
                 Crucible.setResult(r, 0, 0); Crucible.setResult(r, 1, 0); Crucible.setResult(r, 2, badgeGoneTag); Crucible.setResult(r, 3, kernelOrigin); Crucible.setResult(r, 4, v)
             } else {
-                told = WaitSets.post(ep, bits: 1)
+                told = WaitSets.post(ep, bits: 1, handOver: .notice)                               // so that it is there for the closer's next call
             }
         }
         unlock(ep)
         WaitSets.told(told)
         if spare != 0 { FrameTable.free(spare) }
-        if server != 0 { _ = Scheduler.wake(server) }
+        if server != 0 { _ = Scheduler.wake(server, handOver: .notice) }
         Arena.unpin(base, index)
         return ok
     }
@@ -324,7 +325,7 @@ enum Ipc {
         Thread.setCallState(client, Thread.callNone)
         let r = Thread.registers(client)
         Crucible.setResult(r, 0, 0); Crucible.setResult(r, 1, tag); Crucible.setResult(r, 2, words | caps << 32)
-        _ = Scheduler.wake(client)
+        _ = Scheduler.wake(client, handOver: .turn)
         return .ok
     }
 
