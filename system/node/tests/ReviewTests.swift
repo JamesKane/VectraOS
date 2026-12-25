@@ -626,3 +626,50 @@ final class FidService: @unchecked Sendable {
   #expect(isStale)
   _ = try good.run([.stat(fields: 0)])  // still there
 }
+
+/// A service that keeps fids, mounted in another's tree (fs's volume in fs's own): the tree keeps none, so the member asks for a channel to the
+/// service itself, and its files open as fids there; when that service goes, the next open finds the one mounted since.
+@Test func aFileBehindATreeOpensAsAFidOfItsOwnService() throws {
+  let front = try Service()
+  front.start()
+  defer { front.stop() }
+  let first = try FidService()
+  front.tree.mount("svc", try first.channel(), removeWhenGone: false)
+  let ns = Namespace()
+  try ns.mount(try front.channel(path: "svc"), at: "/s")
+  let a = try ns.openFile("/s", stat: 0, fid: true)
+  let firstFid = a.fid
+  let before = try #require(firstFid)
+  _ = try before.run([.stat(fields: 0)])
+  let kept = first.state.lock.withLock { first.state.open.count }
+  #expect(kept == 1)
+
+  first.stop()
+  let second = try FidService()
+  defer { second.stop() }
+  front.tree.mount("svc", try second.channel(), removeWhenGone: false)
+  let b = try ns.openFile("/s", stat: 0, fid: true)
+  let secondFid = b.fid
+  let after = try #require(secondFid)
+  _ = try after.run([.stat(fields: 0)])
+  var isStale = false
+  do throws(NodeIPC.NodeClient.Failure) { _ = try before.run([.stat(fields: 0)]) } catch {
+    if case .transport(.badHandle) = error { isStale = true }
+  }
+  #expect(isStale)
+}
+
+/// A tree's own file: no fid, asked for once.
+@Test func aTreesOwnFileOpensAsAChannel() throws {
+  let front = try Service()
+  front.start()
+  defer { front.stop() }
+  front.tree.text("words", read: { "hello" })
+  let ns = Namespace()
+  try ns.mount(try front.channel(path: ""), at: "/t")
+  for _ in 0..<2 {
+    let f = try ns.openFile("/t/words", stat: 0, fid: true)
+    let isFid = f.fid != nil
+    #expect(!isFid)
+  }
+}
