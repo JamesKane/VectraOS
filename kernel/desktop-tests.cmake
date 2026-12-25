@@ -99,3 +99,14 @@ athanor_desktop_suite(tracker shell/tracker/tests/native/Main.swift MANIFESTS tr
   LINES "^tracker: query Queries/Find [1-9][0-9]* matches$" "^tracker: query Queries/Find added arrival\\.md$")
 athanor_desktop_suite(kit ui/kit/tests/native/Main.swift ENTRIES lib/kit/kit-sample.tsv=${_repo}/ui/kit/tests/kit-sample.tsv)
 athanor_desktop_suite(display drivers/display/tests/native/Main.swift SOURCES drivers/display/tests/native/Images.swift GPU 2d)
+# The console: with Radharc, which takes the screen from it, and in an image with none, where the log is on the screen.
+athanor_desktop_suite(console services/console/tests/native/Main.swift)
+set(_bootlog_entries ${_desktop_base})
+list(FILTER _bootlog_entries EXCLUDE REGEX "^etc/manifests/radharc\\.manifest=|^bin/radharc=")
+list(APPEND _bootlog_entries bin/console-test=${_programs}/console-test etc/manifests/console-test.manifest=${_t}/console-test-alone)
+athanor_variant(bootlog ${ATHANOR_DESKTOP_KERNEL} "${_bootlog_entries}" ${_programs}/console-test ${_t}/console-test-alone)
+if(CROI_DEBUG)
+  add_test(NAME athanor-uefi-boot-bootlog
+           COMMAND ${CMAKE_CURRENT_LIST_DIR}/tools/check-boot-uefi.sh ${ATHANOR_BOOTLOG_ESP} ${CROI_EDK2_DIR} 4 "^console-test: passed \\([0-9]+ checks\\)$")
+  set_tests_properties(athanor-uefi-boot-bootlog PROPERTIES ENVIRONMENT "ATHANOR_ARCH=${CROI_ARCH};ATHANOR_BOOT_SECONDS=180;ATHANOR_VX=${VX}")
+endif()

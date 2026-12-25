@@ -1,0 +1,8 @@
+# The console's test on the desktop: the screen's hand-over to Radharc, and back.
+service console-test
+program console-test
+until
+use windows
+grant windows manage
+mount /mnt/console console
+launcher
