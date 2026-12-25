@@ -348,7 +348,8 @@ enum Scheduler {
             guard hands == .turn, front & 1 != 0 else { unlock(r); return false }
             unlink(r, front & ~1); link(r, front & ~1)
         }
-        Thread.setState(t, .ready); Thread.setLastCore(t, core)
+        Thread.setLastCore(t, core)                                                       // first, as in `enqueue`
+        Thread.setState(t, .ready)
         link(r, t)
         setHead(r, Thread.queuedLevel(t), t)                                             // the list is a ring: its last becomes its first
         Crucible.writeWord(r + wFront * 8, hands == .notice ? t | 1 : t)                  // a record is a frame: its low bits are free
