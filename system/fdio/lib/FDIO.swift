@@ -861,11 +861,18 @@ public enum FDIO {
   /// serves with something mounted below it is a directory, as the
   /// namespace lists it.
   public static func status(_ path: String) -> Result<FileStatus, Errno> {
-    switch open(node: path) {
-    case .failure(let e):
-      guard e == Errno.noEntry, case .success(let (ns, p)) = resolve(path), ns.merges(p) else { return .failure(e) }
-      return .success(FileStatus(isDirectory: true, size: 0, modified: 0, id: 0))
-    case .success(var c): return status(of: &c)
+    guard let ns = namespace else { return .failure(Errno.noEntry) }
+    switch names(path) {
+    case .failure(let e): return .failure(e)
+    case .success(let names):
+      // In the open's own request, and no channel opened where the server keeps fids.
+      let p = joined(names), slash = path.utf8.count > 1 && path.utf8.last == 0x2F
+      switch open(file: names, path: p, slash: slash, in: ns, stat: statusFields, ahead: 0, fid: true) {
+      case .success(let opened): return .success(FileStatus(opened.stat))
+      case .failure(let e):
+        guard e == Errno.noEntry, ns.merges(p) else { return .failure(e) }
+        return .success(FileStatus(isDirectory: true, size: 0, modified: 0, id: 0))
+      }
     }
   }
 

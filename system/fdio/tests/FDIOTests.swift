@@ -198,6 +198,9 @@ struct FDIOTests {
       #expect(failure(FDIO.rename("/svc/t/box/inner/f", to: path)) == why, "rename to \(path)")
     }
     #expect(FDIO.exists("/svc/t/box/inner/f"))
+    // A path that ends in "/" is a directory's.
+    #expect(failure(FDIO.status("/svc/t/box/inner/f/")) == Errno.notDirectory)
+    #expect(value(FDIO.status("/svc/t/box/inner/"))?.isDirectory == true && value(FDIO.status("/"))?.isDirectory == true)
   }
 
   @Test func directoriesAndPaths() throws {
