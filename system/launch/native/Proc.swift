@@ -112,7 +112,7 @@ extension Launcher {
                 let live = (try? Domain.info(p.instance.domain))?.state == 0
                 let uses = (try? Domain.usage(p.instance.domain)) ?? (nanoseconds: 0, pages: 0)
                 return ProcStatus(name: p.name, state: live ? "Running" : "Moribund", userMilliseconds: uses.nanoseconds / 1_000_000,
-                                  realMilliseconds: 0, memoryKiB: uses.pages * 4)
+                                  realMilliseconds: 0, memoryKiB: ((try? Domain.memory(p.instance.domain))?.share ?? 0) / 1024)
             },
             kill: { [self] number in
                 guard let p = program(number) else { return false }

@@ -113,7 +113,6 @@ Athanor has none of these yet. Each was the launcher's image with `launcher.unti
 | board-wedge | never | bin/wedge; `croi.watchdog_limit=150` had the hardware's watchdog end it |
 | board-cpu, board-cpu-panic | stayed up | a cpu server for this terminal, swarm, minimal-hot, peer-bench, launch-test (`launch-test page-cache`: D131's budgets; its source is at 9b43285f); -panic warm-booted into the next kernel on a panic |
 | board-desktop | stayed up | board-cpu's and `vx boot`'s desktop; minimal, compose-cpu and twenty for drive(1)'s budgets; crash-test, compose-test, vulkan-present, glmark2, vkmark |
-| board-idle | desktop-memory | board-desktop's, and launch-test as desktop-memory(8): `desktop.rss`, read 45 s in. Its source is at 9b43285f, `system/launch/tests/native`: `Main.swift` and `manifests/desktop-memory.manifest` |
 | board-install | install | the drivers, console, keyboard and mouse; no service that holds a disk's partition open (fs) or needs the network; board-desktop in `lib/install` |
 | board-glmark2, board-glmark2-window | glmark2-offscreen, glmark2-window | `ports/glmark2/glmark2-{offscreen,window}.manifest`, the second with Radharc |
 | board-vkmark, -window, -two | vkmark-offscreen, vkmark-window | `ports/vkmark/vkmark-{offscreen,window,second}.manifest`, the last two with Radharc |

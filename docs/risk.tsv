@@ -334,7 +334,7 @@ kernel/programs.cmake	all	-	athanor-uefi-boot-driver,athanor-uefi-boot-floor,ath
 kernel/devices.cmake	all	-	athanor-boot,athanor-boot-control,athanor-uefi-boot,athanor-uefi-boot-baseline,athanor-uefi-boot-apps,athanor-uefi-boot-below-baseline,athanor-uefi-boot-disk,athanor-uefi-boot-entry,athanor-uefi-boot-install,athanor-uefi-boot-install-slots,athanor-uefi-boot-panic,athanor-uefi-boot-panic-record,athanor-uefi-boot-stuck,athanor-uefi-boot-trace,athanor-uefi-boot-warm,athanor-uefi-boot-moved,athanor-uefi-boot-warm-link,athanor-uefi-boot-fat,athanor-uefi-boot-persist,athanor-uefi-boot-power,athanor-uefi-boot-reboot,athanor-uefi-boot-novirtio,athanor-uefi-boot-time,athanor-uefi-boot-ring,athanor-uefi-boot-import,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-net,athanor-uefi-boot-driver,athanor-uefi-boot-block,athanor-uefi-boot-scratch,athanor-uefi-boot-ends	-
 kernel/shell.cmake	all	-	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-stdio,athanor-uefi-boot-disk,athanor-uefi-boot-install,athanor-uefi-boot-install-slots,athanor-uefi-boot-ring	-
 kernel/run.cmake	all	-	athanor-uefi-boot-cpu	-
-kernel/everyday.cmake	all	-	athanor-uefi-boot-everyday	-
+kernel/everyday.cmake	all	-	athanor-uefi-boot-everyday,athanor-uefi-boot-desktopmemory	-
 kernel/everyday-apps.cmake	all	-	athanor-uefi-boot-everyday	-
 kernel/manifests/minimal	all	-	athanor-uefi-boot-everyday	-
 kernel/manifests/gpuwindow	all	-	athanor-uefi-boot-everyday	-
@@ -431,6 +431,8 @@ user/test/swift/MenuTest.swift	all	-	athanor-uefi-boot-menu,athanor-uefi-boot-gp
 user/test/swift/GPUApp.swift	all	-	athanor-uefi-boot-gpuloinnir,athanor-uefi-boot-gpucompose	-
 kernel/audio.cmake	all	-	athanor-uefi-boot-audio-virtio,athanor-uefi-boot-audio-hda,athanor-uefi-boot-tone	-
 user/test/swift/ToneTest.swift	all	-	athanor-uefi-boot-tone	-
+user/test/swift/DesktopMemory.swift	all	-	athanor-uefi-boot-desktopmemory	-
+kernel/manifests-test/desktop-memory	all	-	athanor-uefi-boot-desktopmemory	-
 kernel/platform.cmake	all	-	athanor-uefi-boot-platform,athanor-uefi-boot-passedover	-
 drivers/test/mmio-rng/	all	-	athanor-uefi-boot-platform,athanor-uefi-boot-passedover	-
 user/test/swift/PlatformTest.swift	all	-	athanor-uefi-boot-platform,athanor-uefi-boot-passedover	-

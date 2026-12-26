@@ -1,29 +1,32 @@
 page desktop-memory 8
 summary read the idle desktop's resident memory
-src docs/unported.md
+src user/test/swift/DesktopMemory.swift
 keys memory resident rss desktop idle budget bench board
 
 # SYNOPSIS
 
 ```text
-userboot.next=bin/launcher launcher.until=desktop-memory
+ninja -C build/arm64 athanor-desktopmemory-esp
 ```
 
 # DESCRIPTION
 
-desktop-memory is the last service of `bootfs-board-idle.img`, the board's desktop image (board-test(8)) with this one service more, which vx-bench(1) boots to judge the budget `desktop.rss`.
+desktop-memory is a service of a boot image of its own, `build/arm64/esp-athanor-desktopmemory`: the Orange Pi 6 Plus's everyday desktop, its files in memory, with this one service more.
 
-45 s after the kernel's entry it reads `/svc/launcher/memory` (launcher(8)), prints each line, and adds up every service's private and scaled bytes but its own.
-It prints the sum as `budget name=desktop.rss value=<bytes> unit=bytes limit=268435456`, then `desktop-memory: passed` and ends, which ends the boot.
-It says `desktop-memory: FAILED, <n> checks` instead if the memory can't be read, or if the window server, Tracker and Deskbar don't each hold some.
-A sum over the limit doesn't fail it: vx-bench(1) judges that.
+45 s after the kernel's entry it reads `/svc/launcher/memory` (launcher(4)), prints each line, and adds up the shares of every service but itself.
+It prints what the machine has in use (`/proc/memory`), and how long reading the launcher's file takes: the median of 21 readings, the shortest and the longest.
+Then it prints the sum as `budget name=desktop.rss value=<bytes> unit=bytes limit=268435456`, and `desktop-memory: passed`, or `desktop-memory: FAILED, <n> checks` if the memory can't be read, or if the window server, Tracker and Deskbar don't each hold some.
+A sum over the limit doesn't fail it.
+
+At the end it has the GPU's firmware halted and the machine restarted.
+If the GPU can't be stopped it says `NOT REBOOTING` and the machine stays up, as a restart may not stop it: the power has to be turned off.
 
 # SEE ALSO
 
-launcher(8), board-test(8), vx-bench(1)
+launcher(4), proc(4), ath-domain(2)
 
 # BUGS
 
-Nothing builds the program or the image it runs in, and launcher(4) has no `memory` for it to read: the kernel doesn't count what a domain holds.
 The sum is what the services' processes map: the boot image's other pages, the kernel's memory and what only a device holds aren't in it.
 Nothing checks that the desktop has been idle: it is assumed that nobody is at it.
+vx-bench(1) doesn't boot the image.

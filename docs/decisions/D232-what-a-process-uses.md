@@ -20,11 +20,29 @@ every process, and `services.rss` and `desktop.rss` could not be judged.
   domains map counts in each, so the sum over all processes is more than
   what is in use. Left out: device windows, the kernel's own records and
   page tables, and memory that is made but not mapped or not yet touched.
-- **`services.rss` and `desktop.rss` stay unjudged** until there is a
-  reading of private and shared bytes, as they are worded. The count above
-  isn't it, and their limits aren't changed to fit it.
+- **Whose the memory is, is worked out when asked** (`what` 2, approved by
+  the owner the same day). Each frame's record already says how many table
+  entries name it, so nothing is added to mapping or unmapping. A call walks
+  the domain's mappings from an address on, one bounded hold of its lock (64
+  pages), and returns where to go on, the pages the domain alone maps, and
+  its share: a page divided by the entries that name it. The shares of all
+  domains add up to the mapped memory in use.
+- **ps and Inspector show the share**, so a heading's sum is true. A
+  process's number then changes when another that shares pages with it
+  starts or ends.
+- **The launcher's `memory` file** gives each service's private bytes and
+  its share, with what it started. The share includes the private bytes, so
+  `services.rss` and `desktop.rss`, worded as private and scaled bytes, are
+  sums of shares. Their limits aren't changed.
+- **On the Orange Pi 6 Plus** (2026-12-25, f52e6699) the idle desktop's
+  shares are 132,616,919 bytes, within `desktop.rss`'s 268,435,456, and the
+  launcher's `memory` of 58 processes takes 1.66 ms to read.
 
 What was passed over:
+
+- **Private and shared counters kept at each map and unmap.** When a page
+  goes from one mapping to two, the other domain would have to be found and
+  its counter changed, on the path of every page fault.
 
 - **One counter for each domain, added to at each switch.** Two cores that
   run threads of one server would pass its cache line back and forth, and
