@@ -17,7 +17,7 @@ M6 then has nothing left to invent but hardware.
 | `net`: Ethernet, ARP/NDP, IPv4/IPv6, DHCP, ICMP, UDP, TCP, `/net` with grants ([services §3.1](../design/services.md)); `ndb` (`cs`, `dns`, [services §3.2](../design/services.md)) | SNTP (M12); TLS client (not in RC1: [scope](../architecture/scope.md) does not ask for it) |
 | `factotum`: what `noise-ik` and the node key need, per-client scope ([services §3.5](../design/services.md)) | keys kept on a volume, consent prompts, lock screen (M9, M10) |
 | `gate`: Noise, trust list, built-in session operations, then 9P export and import ([services §3.3](../design/services.md), [system §6](../design/system.md)) | swarm; rc behind `session <command>` (M11) |
-| operations `status`, `log`, `push`, `run`, `warmboot`, `update`, `commit`, `rollback`, `reboot`, `panic-record` | `restart` and module reload (M8) |
+| operations `status`, `log`, `push`, `run`, `warmboot`, `update`, `commit`, `rollback`, `reboot`, `panic-record` | `restart` and image reload (M8) |
 | warm boot; heartbeat-gated watchdog; unconfirmed-boot deadline | real devices (M6) |
 | ESP service (FAT32 read and write), `update`, trial modes | NVMe (M7); `update-loader` beyond the refusal in R2 |
 | the remote set as one checked list; `vx` host commands | `vx` running on the node |

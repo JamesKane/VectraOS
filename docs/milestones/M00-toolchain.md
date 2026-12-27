@@ -7,7 +7,8 @@ Needs: nothing. Host only. Work is in two repositories: the compiler in
 
 Vestra builds freestanding static arm64 and amd64 programs, a UEFI
 application, and host test programs, from one build description. The linking
-model is *designed* here, so that M3 and M8 do not start the language work.
+model is Vestra's (SPEC §13 to §13.5); what VectraOS does with it is designed
+here, so that M3 and M8 do not start the language work.
 
 ## Scope
 
@@ -17,24 +18,21 @@ model is *designed* here, so that M3 and M8 do not start the language work.
 | freestanding aarch64 and x86_64, hosted macOS arm64 | rv64, Linux host, C/C++ |
 | soundness fixes to the checker | the effects library, portable SIMD (M10) |
 | `vestra build` and `test`, manifests, repository layout, `vx` skeleton (Swift) | `vx` session commands (M5), `fmt`, `audit --stack` |
-| linking model written and reviewed | its implementation (parts B and C below) |
+| VectraOS's loader designed and reviewed against SPEC §13 to §13.5 | the compiler's implementation (parts B and C below) |
 
 ## Vestra today (2026-12-27)
 
 | Part | State (read in `Vestra2`, not run) |
 |---|---|
-| Specification | draft under a feature freeze; dynamic linking is now *required* and outside the freeze (SPEC §16), not yet specified |
+| Specification | draft under a feature freeze; dynamic linking is *required*, outside the freeze and specified in §13 to §13.5; the latest wording is unreviewed (§16) |
 | Compiler | `vestrac`, about 17k lines of Swift. Checks only. LLVM bridge is set up; no code generation, no `build` |
 | Checker quality | 63 of 104 non-effects conformance programs as predicted (README). On unseen programs it accepted 23 of 78 mistakes (docs/04, an older snapshot) |
 | Intermediate form | records ownership events, not values; cannot feed code generation (docs/04 §4.7) |
-| Unspecified | package manifest, imports, constant-argument inference (SPEC §16) |
-| Linking | `docs/07-dynamic-linking.md`, a second draft, committed, not part of SPEC |
+| Unspecified | the rest of name qualification, constant-argument inference, package fetching and versions (SPEC §16) |
+| Linking | SPEC §13.1 to §13.5, with reasons in `docs/07-dynamic-linking.md`; none of it built |
 
-[vestra-requirements.md](../architecture/vestra-requirements.md) "Today" lists
-where docs/07 differs from [system §11](../design/system.md). The large
-difference: docs/07 never replaces a library loaded with a program, and
-VectraOS requires it (decision 2, the note on 33). The same page has the list
-to hand to the compiler work, V-23 to V-30.
+[vestra-requirements.md](../architecture/vestra-requirements.md) says what
+Vestra provides, what VectraOS owes it and what is still wished for.
 
 ## What later milestones need from Vestra
 
@@ -43,7 +41,7 @@ to hand to the compiler work, V-23 to V-30.
 | M1 loader, boot stage, kernel | monomorphized codegen; Tier V and Tier C ABIs (§13); `deinit`, drop flags, `throws`, closures, `dyn`; `Atomic` with orderings, volatile; `asm`, module `asm`, `@naked`, `@interrupt` with a frame; `@section`, `@symbol`, `addr`, `@noinit`; `@panic_handler`, runtime symbols; `@nofp`, `@cpu`; `@repr(C)` with `comptime` offsets; `@when`; `@extern("efiapi")` and PE32+ output (or ELF the converter takes); static PIE with relative relocations only; line tables and frame pointers |
 | M1 tests | hosted target and `vestra test`; the same module built for host and target (F-drivers-51) |
 | M2 | user-space core library: heap, collections, strings; `@thread_local` in a static program; syscall stubs; `linear` and `unique` across packages |
-| M3 | reflection and `derive` enough to make wire encoding from types (§10); generics across packages; **part B** of linking |
+| M3 | reflection and `derive` enough to make wire encoding from types (§10); generics across packages; **part B** of linking, replaceable libraries' code generation included |
 | M4 | `Mmio` discharges, `@without(Alloc)`, package-level `forbid`, `audit --unsafe` |
 | M5 | hosted target good enough for the host end of the session; crypto primitives as library code |
 | M8 | **part C** of linking |
@@ -51,12 +49,11 @@ to hand to the compiler work, V-23 to V-30.
 
 ## Parts and order
 
-1. **Choose and record.** The linking model (LLD M00-2) and the output
-   contract (M00-1). M00-2 first because it fixes what code generation may
-   assume: the calling convention depends only on compiler, target and
-   signature (V-08), no load-time code (V-14), one home per package (V-05),
-   and a library's interface functions and changeable statics are reached
-   through slots (V-24, V-25) so that it can be replaced under its users.
+1. **Choose and record.** The loader and reload design (LLD M00-2) and the
+   output contract (M00-1). M00-2 first because it fixes what code generation
+   must emit for VectraOS: images, the target's `system` and
+   `replaceable-libraries`, and what the loader reads (SPEC §13.1, §13.3,
+   §13.5).
 2. **Soundness.** docs/04 §4.3 to §4.6: error paths, one loan analysis, the
    listed rules, a fresh unseen set. The kernel's ownership claims
    ([kernel](../design/kernel.md) §2.2, §2.6) rest on this.
@@ -75,25 +72,28 @@ to hand to the compiler work, V-23 to V-30.
 
 | Part | Items | Due | Blocks |
 |---|---|---|---|
-| A: design | V-01 and V-23 decided; the whole list checked against them | before M0 code | code generation ABI |
-| B: load with the program | V-02 to V-09, V-14, V-15, V-19; **V-24 to V-27**, so that libraries are built replaceable from the first; V-13's static-program half is in M2 | during M3, **before** M3's loader is tested | M3 exit only |
-| C: load at run time and reload | V-10, V-12, V-13's refusal in modules, V-17, V-18, V-20, V-22; V-28 to V-30 | during M5 to M7 | M8 |
+| A: design | M00-2 accepted against SPEC §13 to §13.5 | before M0 code | code generation and output contract |
+| B: load with the program | SPEC §13.1 to §13.3: exports, interface files and hashes, records, `vestra_start`, the manifest, the `system` target, relocations, V-09; and of **§13.5 how a replaceable library is compiled and described** | **before the first library is built for the VectraOS target** (M3 step 7) | M3 exit only |
+| C: load at run time and reload | SPEC §13.4 (`loadable`, the package `image`), §13.5's `describe`, `compare`, `replaced`; V-22, V-31 to V-33 | during M5 to M7 | M8 |
 
-V-24 to V-27 are in B though nothing is replaced before M8: they change how a
-library is compiled and what its image carries. Adding them later would mean a
-second code generator change and a rebuild of everything.
+The VectraOS target sets `replaceable-libraries = true`, so no library is ever
+built for it without §13.5's code generation: import tables for the library's
+own interface calls and lasting `static`s, the description and the record's
+table. Nothing is replaced before M8, but adding this later would mean a second
+code generator change and a rebuild of everything.
 
-V-06 and V-07 are in B, not "with the first generic library" later: the
-standard library exports generics from its first build. M3 is written so that
-everything up to its loader links statically, so a late B delays only the
-last step of M3 and nothing in M4 to M7.
+Generics across libraries and conformance checks are in B, not "with the first
+generic library" later: the standard library exports generics from its first
+build. M3 is written so that everything up to its loader links statically (as
+stand-alone programs with an `entry`), so a late B delays only the last step of
+M3 and nothing in M4 to M7.
 
 ## Interfaces others rely on
 
 - `vestra build` for `aarch64` and `x86_64` freestanding, UEFI and hosted
   targets; `vestra test`; the manifest format.
 - Output contract: ELF static PIE with `R_*_RELATIVE` only; PE32+ for loader
-  and boot stage; the runtime symbol list; section and entry control.
+  and boot stage; the runtime symbol list (hidden in each image) and relocation list; section and entry control.
 - A compiler identity string usable in the build stamp.
 - Repository layout (proposed): `boot/`, `kernel/`, `lib/`, `sys/`,
   `services/`, `drivers/`, `apps/`, `tools/vx/`, `docs/`; the compiler stays
@@ -110,7 +110,7 @@ of [names](../architecture/names.md)).
 | id | Title | Must settle | Reviewer |
 |---|---|---|---|
 | M00-1 | Targets, ABI and output | Tier V lowering, hidden capability parameters, `throws` and `deinit` on every exit, interrupt entry, linker control, PE32+ route, runtime symbols, `@nofp`, debug info | Opus: a shared interface |
-| M00-2 | Linking, loading and reload | images, package homes, exports, interface hashes, loading tables, TLS, conformances, runtime symbols; the loader: read, check, map, bind, registry, refusal and unwind; `Image.open`, `find`, the three rules for modules; **generations of a library**: slots, the generation record, G1 to G5, binding statics to old storage, rebinding under running threads, plain and trusted packages, and the proof that the record covers every type a later generation can meet; retired-generation limits; answers V-01 to V-30; follows [system §11](../design/system.md). Takes in M03-4 and M08-2 | Fable: loader memory safety |
+| M00-2 | Linking, loading and reload | how the root meets SPEC §13.3; which packages the root exports; `ld`: read, check, map, relocate, bind, call `vestra_start`, registry, refusal and unwind; thread-local blocks; the open function on `Image.check` and `adopt`; replacing libraries (§13.5's list of what the system owes): descriptions kept, barrier, table words changed under running threads, `replaced`, `adopt` against replacement; retired-generation limits; follows [system §11](../design/system.md). Takes in M03-4 and M08-2 | Fable: loader memory safety |
 
 Notes, no LLD (the design page settles it, or a mistake is cheap to fix):
 
@@ -128,27 +128,21 @@ None.
 - The same pure module runs under `vestra test` on the host and on target.
 - The conformance suite and a fresh unseen set, both reported.
 - The image built twice from a clean tree; differences reported.
-- M00-2 accepted, and SPEC and docs/07 record the linking model, library
-  generations and the freeze exception.
+- M00-2 accepted against the SPEC text of the day.
 
 ## Risks and unknowns
 
 - **Longest lead in the project**: a checker with known holes and no back end.
   Mitigation: order 2 to 4 above, and no fibers or SIMD yet.
 - PE32+ from the toolchain or by converting ELF: not tried.
-- Whether any §15 guarantee assumes a whole program is unchecked
-  ([vestra-requirements](../architecture/vestra-requirements.md), Unknown).
-- Library generations are a new design that no review has seen. It asks more
-  of Vestra than docs/07 does, and the Vestra side may answer with changes.
-  M00-2 is where that is settled, in at most three rounds.
+- SPEC's linking text is unreviewed in its latest wording and unimplemented
+  (§16). Building it may change it, and M00-2 and system §11 with it.
 - Whether Vestra expresses ranked lock tokens ([kernel §2.6](../design/kernel.md)).
 
 ## Questions
 
-**44** (may a package with unchecked code reload on its author's assertion)
-and **45** (should added `public` items and edits to generic bodies reload
-live) in [open-decisions.md](../architecture/open-decisions.md). M00-2 assumes
-the recommended answers. Decided: modules reload by Vestra's rules (33), and
-libraries reload by generation because decision 2 requires it
-([system §11](../design/system.md)); `vx` is written in Swift for build, image
-and QEMU, and its session client in Vestra at M5 (34).
+None open. Decided: VectraOS follows Vestra's linking rules (33, and SPEC §13
+to §13.5); libraries reload because decision 2 requires it; reloading is the
+author's word for unchecked code (44) and interface changes need a restart (45)
+([open-decisions.md](../architecture/open-decisions.md)); `vx` is written in
+Swift for build, image and QEMU, and its session client in Vestra at M5 (34).

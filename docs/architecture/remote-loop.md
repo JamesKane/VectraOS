@@ -41,7 +41,7 @@ read but not run. "Unverified" marks what was not checked. Values marked
 | push | files go into memory on the board, with length and SHA-256 checked before use | session |
 | warm boot | new kernel and bootfs from memory, no firmware; nothing is written to disk | push, device quiesce |
 | update | [platform §3.5, §4.2](../design/platform.md): write the other slot, trial it, commit or fall back | push, NVMe, ESP service |
-| module push | replace a service, driver or program in place, or hot-reload a module or a shared library ([system §11.11](../design/system.md)) | push, supervisor; hot reload needs the linking items |
+| module push | replace a service, driver or program in place, or hot-reload a `loadable` image or a shared library ([system §11.11](../design/system.md)) | push, supervisor; hot reload needs the linking items |
 | host tool | `vx`: build, push, reconnect, follow the log, confirm, collect records. Build, image and QEMU are Swift; the session client is Vestra on the hosted target (decision 34) | host unit tests against QEMU |
 
 ## 3. Minimum path, in order

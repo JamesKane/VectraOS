@@ -43,7 +43,7 @@ The requirement table is at the end.
 **Status:** applied (decision 2).
 **Cited:** system §7.1, §7.3, §11; desktop §3.11, §3.12; storage §4.8; platform §1, §7.3; decisions D92, D124, D195.
 **Conflict:** system and platform said static PIE only and plugins as separate processes; desktop kept shared libraries possible and specified in-process reload.
-**Resolution (the owner):** shared libraries and in-process hot reload from the first version. system §11 is the one loader design; the other pages refer to it. Its loading rules and its reload of modules are Vestra's draft (decision 33); libraries also reload, by generation, which the draft lacks (system §11.11). The `libraries` launcher resource and the parent-side library step are gone. Vestra has no linking model yet: [vestra-requirements.md](vestra-requirements.md) lists what is needed; [M0](../milestones/M00-toolchain.md) schedules it.
+**Resolution (the owner):** shared libraries and in-process hot reload from the first version. system §11 is the one loader design; the other pages refer to it. Its rules are Vestra's (SPEC §13 to §13.5): `loadable` images opened at run time, and libraries replaced by generation (system §11.11). The `libraries` launcher resource and the parent-side library step are gone. Vestra has specified the linking model and built none of it: [vestra-requirements.md](vestra-requirements.md); [M0](../milestones/M00-toolchain.md) schedules it.
 
 ### X-03 C/C++ tier and its consumers (d) — owner: yes
 **Status:** applied (decision 3): no C/C++ only because Vulkan is delayed; revisited when Vulkan returns.

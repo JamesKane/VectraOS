@@ -376,6 +376,7 @@ directives, settings, ndb.
 - what: a name resolves to its first definition in load order; the program's definitions and COPY'd library data win (system/ld/lib/Link.swift header; man/6/linkmap). FDIO has to sit in each program to win.
 - consequence: meaning depends on load order; a library cannot be replaced without rescanning every binding.
 - recommended fix: two-level (library, symbol) lookup, all position independent, no COPY, no interposition (system §11.3).
+- later: VectraOS follows Vestra's rule that exactly one image defines an imported symbol, so lookup order does not matter (SPEC §13.3; system §11).
 - needs owner decision: no. confidence: verified.
 
 ## Not covered

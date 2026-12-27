@@ -172,7 +172,7 @@ Marks: **keep** (carry as is, in intent) · **change** (keep the aim, alter the 
 | 89 | crypto lifted whole, oracle-checked | change | only primitives with users (D138); keep the oracle |
 | 90 | the Ghost | drop | proposed, unbuilt; later |
 | 91 | themes are data | keep | |
-| 92 | hot reload, plug-ins are processes | change | in-process reload of modules with no changeable statics (decision 33) and of shared libraries by generation (decision 2; system §11.11); no migration; a separate process is a host's choice, not a rule |
+| 92 | hot reload, plug-ins are processes | change | in-process reload of `loadable` images with no state of their own and of shared libraries by generation (decision 2; system §11.8, §11.11); no migration; a separate process is a host's choice, not a rule |
 | 93, 94 | ring read and stream write wait | change | fold into D84's one rule |
 | 95 | native applications list | drop | wish list; later |
 | 96 | Studio | drop | later |

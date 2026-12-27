@@ -68,7 +68,7 @@ The milestones to RC1, their order and their designs are in
 | [../milestones/](../milestones/README.md) | Milestones to RC1 and their high-level designs |
 | [names.md](names.md) | Shared names, ports and numbers |
 | [consistency.md](consistency.md) | Conflicts found between the design pages and their state; kernel requirements |
-| [vestra-requirements.md](vestra-requirements.md) | What Vestra and vestrac must provide for shared libraries and hot reload |
+| [vestra-requirements.md](vestra-requirements.md) | What Vestra provides for shared libraries and hot reload, and what VectraOS owes it |
 | [../design/decisions.md](../design/decisions.md) | Principles; each original decision marked keep, change or drop |
 | [../design/kernel.md](../design/kernel.md) | Kernel, calls, ring format |
 | [../design/platform.md](../design/platform.md) | Boot, update, build, test, budgets |

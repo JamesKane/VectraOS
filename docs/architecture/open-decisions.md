@@ -5,16 +5,12 @@ until it is in the Decided table.
 `X-nn` refers to [consistency.md](consistency.md).
 
 33 to 43, from the [milestone designs](../milestones/README.md), were decided
-as recommended ("Yes, as recommended"); 42 is applied at M13. **44 and 45 are
-open**, from the library reload design. The designs assume the recommended
-answers until they are decided.
+as recommended ("Yes, as recommended"); 42 is applied at M13. 44 and 45, from
+the library reload design, are decided too.
 
 ## Open
 
-| # | Question | Recommendation | Ref |
-|---|---|---|---|
-| 44 | May a package that contains unchecked code (a `RawMemory`, `Mmio`, `Asm` or `Extern` discharge, or an `@asserted` marker) be replaced in running programs? The compiler cannot check that its new bodies keep what its old data relies on. | **Yes, but only where its author asserts it**, package by package (`reload = "asserted"`), listed by the audit; refused by default, and an `epoch` number the author raises forces a restart. Packages without unchecked code reload with no assertion. The stricter answer, never, means parts of std and ipc always need a restart. | system §11.11 G5, [vestra-requirements](vestra-requirements.md) V-27 |
-| 45 | Should an added `public` function, or an edit to a generic or inlined body, reload live? Both change the interface hash, so today the library's users are rebuilt and restarted. Allowing them needs agreement item by item, which Vestra's draft left out as error-prone (docs/07 §9, its decision 1). | **Not for RC1.** `vx reload` counts refusals by reason; decide after M11 with those numbers. | system §11.11 |
+No numbered question is open.
 
 ## Decided
 
@@ -63,6 +59,8 @@ answers until they are decided.
 | 41 | 2026-12-27 | Does RC1 need an SD host (SDHCI) driver? | No. The slot works through USB storage, which satisfies "SD". SDHCI is written when a board needs it. | [scope](scope.md), drivers §6.2 |
 | 42 | 2026-12-27 | Which gates switch on at RC1 stabilisation? | Both architectures build; host unit and QEMU boot tests; the remote-loop fault list; versioning checks. Budgets, size and lint only report. A board run is owed per release, never per merge. Decided now, applied at M13. | [M13](../milestones/M13-rc1-stabilisation.md) |
 | 43 | 2026-12-27 | Must builds after RC1 read an RC1 volume and trusted store? | Yes. From the freeze, on-disk formats change only behind a version or feature flag. | [decisions](../design/decisions.md), storage §3.1 |
+| 44 | 2026-12-27 | May a library with unchecked code be replaced in running programs? | Yes: "The user knows what they are doing, if they are reloading a library." Reloading is the author's vouching that SPEC §13.5 asks for: no assertion key, no epoch. `vx reload` reports which libraries with unchecked code it replaced. | [system §11.9](../design/system.md) |
+| 45 | 2026-12-27 | Should added `public` items, and edits to generic or inlined bodies, reload live? | Restart for now. Vestra's comparison refuses them. `vx` counts refusals by reason, and the owner takes it back to the compiler team once it is clear how often it gets in the way. | [system §11.11](../design/system.md) |
 
 **Note on 33 (2026-12-27).** The question did not say that, under Vestra's
 rules, a library loaded with a program (toolkit, text, theme, ipc, std) would
@@ -73,10 +71,11 @@ effect in running programs. What stands of 33: one home for each package, one
 interface hash with an exact match, every check before anything runs, no
 unload, no load-time code, no migration, and the three rules for an image a
 program opens itself. What is added: libraries are replaced by generation
-([system §11.11](../design/system.md)), which Vestra and its docs/07 draft must
-take up ([vestra-requirements](vestra-requirements.md) V-23 to V-30). What
-stays impossible: a layout change under a running program, and an interface
-change without rebuilding and restarting the users.
+([system §11.11](../design/system.md)). Vestra has since specified this (SPEC
+§13.5, [vestra-requirements](vestra-requirements.md)), with one set of runtime
+symbols given up for one in each image. What stays impossible: a layout change
+under a running program, and an interface change without rebuilding and
+restarting the users.
 
 The design pages hold smaller questions in their last sections. Their
 recommendations stand unless you object.

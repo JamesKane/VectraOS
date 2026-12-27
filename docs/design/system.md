@@ -587,7 +587,7 @@ delayed, and this is revisited when Vulkan returns. Kept as a note.
 
 | Concern | Clean design |
 |---|---|
-| Layering | libc is a thin C ABI over the native runtime: one heap, one lock/futex, one float formatter/parser, one memcpy. No second implementation of any of them |
+| Layering | libc is a thin C ABI over the native runtime: one heap, one lock/futex, one float formatter/parser, one memcpy. No second implementation of any of them (each image still links its own hidden copy of the runtime symbols, §11.1) |
 | Files | One libc; file calls go to the native file layer (the fd table) linked in. No weak ENOENT stubs overridden by another library [changed: F-system-102] |
 | stderr | `stderr` is its own descriptor for every stdio entry, including fprintf [changed: F-system-103] |
 | errno | Per thread; keep Linux numbers (ports assume them; `include/errno.h`) |
@@ -608,82 +608,87 @@ delayed, and this is revisited when Vulkan returns. Kept as a note.
 
 **Decided by the owner, 2026-12-27:** VectraOS has shared libraries and in-process hot reload from the first version. "shared libraries and hot reload are what makes it hackable." This section is the one loader design; desktop §3.11 and storage §4.8 refer to it. `[changed: F-system-105]`
 
-**The model is Vestra's** (decision 33). Loading, hashes, package homes, exports and the reload of modules follow `Vestra2/docs/07-dynamic-linking.md` (a second draft, not yet part of SPEC) and SPEC §13.1. VectraOS differs in two places: one set of runtime symbols in the root (§11.1), and **libraries reload too** (§11.11). As first applied, decision 33 made a library loaded with a program change only by restarting the program. The owner was not told of that and did not intend it; the requirement above wins. Everything else of docs/07 is kept: one home for each package, one interface hash, every check before anything runs, no unload, no load-time code. What Vestra must change for it is V-23 to V-30 in [vestra-requirements.md](../architecture/vestra-requirements.md).
+**The rules are Vestra's.** `Vestra2/SPEC.md` §13 to §13.5 (with §15 and §16) says what an image is, what is checked, what may be loaded and what may be replaced; `docs/07-dynamic-linking.md` there gives reasons, and SPEC wins where they differ. VectraOS uses Vestra's start function, records, import tables and the package `image`, and has no checks or records of its own for what they cover. This section keeps only what is VectraOS's.
 
-**Purpose.** Turn ELF images into a running program, share what can be shared, and put new code into running processes while their state stays where it is. The case that must work: edit a function body in the toolkit, and every running app picks it up.
+**State of the text.** Per SPEC §16, all of dynamic linking is specified and **none of it is built**, and the latest wording of §13.1 and §13.3 to §13.5 is **unreviewed**. Everything below rests on that text and moves with it. What Vestra provides and what VectraOS owes it: [vestra-requirements.md](../architecture/vestra-requirements.md).
 
-**Not goals.** No stable ABI: an interface does not outlive a compiler version, everything is rebuilt together and the loader refuses a mismatch. No lazy binding, interposition, search path, C `dlopen`, unload (§11.10) or state migration. A layout never changes under a running process (§11.11 says why). What Vestra and vestrac must provide is in [vestra-requirements.md](../architecture/vestra-requirements.md); none of it exists yet.
+**Purpose.** Run programs from ELF images, share what can be shared, and put new code into running processes while their state stays. The case that must work: edit a function body in the toolkit, and every running app picks it up.
+
+**Not goals.** No stable ABI: everything is rebuilt together and a mismatch is refused. No unload, no state migration, no layout change under a running process, no C `dlopen`.
 
 ### 11.1 Images
 
-One format: ELF64 `ET_DYN`, position-independent. An image holds one or more packages; a manifest gives its kind.
+The target is VectraOS's, one for each architecture. It names the root as its `system` (SPEC §13.3), sets `replaceable-libraries = true` (§13.5) and fixes the `guard-size` that the root gives every stack. Thread-locals are on.
 
-| Kind | Is | Loaded | Replaced while running |
-|---|---|---|---|
-| root (`lib/root`) | entry, the loader (`ld`), heap, thread creation, TLS, panic handler, the compiler's runtime symbols, the image registry | at start | no |
-| program | the host: `main` and the loop that never returns | at start | no: `main` never returns, so new code for it would never be entered |
-| library | code shared by many programs (std, ipc, ui, text, theme, ...), or an app's own packages | with the program | **yes, by generation** (§11.11), in every process that has it. `reload = "never"` in its manifest opts out |
-| loadable | an extension opened by a program | at run time | no |
-| reloadable | an app's live code, or an extension that is edited while it runs | at run time | yes, by opening the new file (§11.11) |
+| Image | In the manifest (SPEC §13.2) | Replaced while running |
+|---|---|---|
+| root (`lib/root`): entry, loader (`ld`), heap, threads, TLS, panic handler, image registry, the `image` package | the target's `system`: a `program` with an `entry` and `exports` | no: it is a program |
+| program: `main` and the loop | `program` with `main`, `uses`, and `exports` if it opens images | no |
+| library (std, ipc, ui, text, theme, ..., an app's own packages) | `library` with `exports` | **yes** (§11.11), unless it says `replaceable = false` |
+| loadable: an app's live code, an extension | `loadable` with `host` and `entries` | a new build is opened beside the old (§11.8) |
+| stand-alone program: userboot, bootfs, the remote set ([platform §7.1](platform.md)) | `program` with an `entry`: everything linked in, its own panic handler | no |
 
-A **module** is a loadable or reloadable image. There is one heap, one thread list and one panic handler per process, all in the root, which plays the part of the executable in docs/07. The runtime symbols (`memcpy` and the rest) are defined once, in the root, and imported; docs/07 hides a set in each image, and this is the one difference. The loader, boot stage, kernel, userboot and bootfs are static, since they run before anything can serve a library, and so is the remote set ([platform §7.1](platform.md)), so that a session depends on no library. Any other program may link statically; dynamic is the default. To hot reload an app, keep `main` thin and put everything else in the app's own library or in reloadable modules; release builds are the same shape, so there is no second build path.
+The kernel, loader and boot stage are built for freestanding targets. Any other program that must depend on no library can stand alone too; dynamic is the default.
+
+Consequences for the layout of packages:
+
+- **What the root exports never reloads.** The root has no `uses`, so every package it needs is linked into it and, if it has a `static`, has its home there. Keep it small. What should be editable live goes in a replaceable library.
+- **A copied package never changes live**: the comparison wants equal hashes of copies. Do not use `copies` for code meant to be edited.
+- **No module-level `asm`, `objects` or `linker-script` in a replaceable library** (SPEC §13.5). In user space, module-level `asm` is wanted only for the process and thread entry points and the note entry: all go in the root. System calls and counter reads are `asm` inside functions, which is allowed. No planned library needs an object file or a linker script; one that does goes in the root or says `replaceable = false`.
+- Runtime symbols (`memcpy` and the rest) are each image's own, hidden, as SPEC §13.1 has it.
+
+The guidance for a kit app: keep `main` thin and put the rest in the app's library or in `loadable` images. A release build is the same shape, or links a `loadable` image's packages into the program (SPEC §13.4).
 
 ### 11.2 One loader, inside the process
 
-The spawner maps only the root (a static PIE with relative relocations, parsed by `lib/elf`) and passes the program's image in the startup block. `ld` in the root maps and binds the program and its libraries. Start and run-time load are the same code, and the registry is complete from the first instruction. `[changed: F-desktop-35]` (The original bound at start in the parent and `dlopen` inside the child: two paths, and the second's objects were missing from the object list.)
+The spawner maps only the root, a static PIE with relative relocations, parsed by `lib/elf`, and passes the program's image in the startup block. `ld` in the root maps the program and its libraries, relocates and binds them, and calls the program's `vestra_start` (SPEC §13.1). Start and run-time load are the same code, and the registry is complete from the first instruction. `[changed: F-desktop-35]` (The original bound at start in the parent and `dlopen` inside the child: two paths, and the second's objects were missing from the object list.)
 
-Steps for any load: **read and check** (every check is made from tables in the file, on a read-only mapping, before any of it is mapped for running; §11.3-11.4); **map** segments; **bind**; seal RELRO; **publish** in the registry and emit a load event (`/proc`, debugger, trace). A failed load leaves nothing behind. Images loaded with the program are all found, checked and bound before `main`; if anything is wrong the program does not start.
+**What the root owes** is SPEC §13.3's list. How VectraOS meets it:
 
-### 11.3 Format, homes and exports
-
-| Item | Rule |
+| Owed | In VectraOS |
 |---|---|
-| Lookup | two-level: an import names its image and the item, and a symbol of the same name elsewhere is never used. Load order never changes meaning. Missing is an error |
-| Dependencies | a DAG; the build refuses cycles. A module may import libraries and the root, never another module |
-| Binding | all at load; the table is read-only afterwards |
-| Relocations | RELA only: relative, absolute, GOT, PLT, TLS module and offset. Refused by name: REL, text relocations, COPY, IFUNC, anything else |
-| Initializers | **none.** Vestra statics are built at compile time (SPEC §4.3). An image with `DT_INIT`, an init or preinit array, or a fini array is refused. So loading runs no code of the loaded image `[changed: F-desktop-28]` |
-| Segments | W^X; data is a private copy; RELRO is read-only before publish |
-| Layout | random base per image, guard pages |
+| `vestra_start` once, on a guarded stack, after everything is mapped, relocated and bound; no code of the program or a Vestra library before | `ld` runs on the process's first thread and then calls it on a stack with the target's guard. No initializers are run |
+| nothing unmapped while the program runs | §11.10 |
+| ELF shared objects; the relocations of `vestra build --relocations` | §11.3 |
+| thread-local blocks before Vestra code runs on a thread | §11.5 |
+| the one `@panic_handler` | in the root |
+| what becomes of other threads when `vestra_start` returns | the root ends the process with the status returned, and every thread with it. On -1 it reports the text at `vestra_start_error` in the exit record and the log, and `main` has not run |
 
-**One home for each package.** Each loaded package has one home, the image that holds its code and its `static`s; others import it from there. The build refuses a set of images that puts one package in two of them, and so does the loader. The exception: a package that declares no `static` of any kind may be copied into several images, if all copies are the same build (equal hashes over source, configuration and compiler). Two copies of a `static` guard would mint one capability twice; two builds of one type would disagree about its private fields.
+Then each step of a load is followed by **publish** in the registry, with a load event (`/proc`, debugger, trace).
 
-**Conformances.** There is at most one conformance of a type constructor to a protocol in a program. An image lists each it defines whose type or protocol has its home elsewhere, and the loader refuses a second.
+### 11.3 Format and packaging
 
-**Exports** are SPEC §13.1's: a library's manifest lists the packages it exports, and the **interface** of an exported package is every `public` item, the conformances between interface types and protocols, and whatever the bodies below reach. There is no `@export` (docs/07 dropped it). Generic functions, `comptime func`s, default arguments and `@inline(.always)` functions are **source**: each user compiles its own copy. Every other body is **opaque**: compiled once, in its image, with nothing inlined or inferred from it elsewhere. An opaque interface function that suspends declares `@stack(max: N)`, and callers count that budget and not the computed need.
+One format: ELF64, position-independent. `ld` applies exactly the relocations that `vestra build --relocations` lists for the target and refuses any other by name. It also refuses what SPEC says a Vestra image has not: copy relocations, indirect functions, text relocations, `DT_INIT`, init and fini arrays. So loading runs no code of the loaded image. `[changed: F-desktop-28]` Segments are W^X, data is a private copy, RELRO is read-only before publish, each image has a random base and guard pages. The words of import tables that a replacement may change stay writable, or `ld` makes them so for the change.
 
-**Slots.** Every call to an opaque interface function of a library goes through one word in a table of the calling image, which the loader fills. That holds for calls from inside the library too: an interface function is opaque to its own image, is never inlined into it, and a fiber that calls one counts its budget. Calls to anything else in the image are direct. A library reaches its own changeable `static`s (those that are or hold an `Atomic` or `RawCell`, and `@noinit` ones) and the accessors of its `@thread_local`s through such words as well. This is what lets the loader put a new generation under running code (§11.11). An image built `reload = "never"`, a module, the program and a static program call and address directly.
+Who owns a symbol, how a call reaches another image and which calls go through the import table are SPEC §13.1, §13.3 and §13.5.
 
-### 11.4 Interface hashes
+### 11.4 Who checks what
 
-The build writes an **interface file** for each exported package and one hash over it. Nothing is hand-maintained.
+| Check | Made by |
+|---|---|
+| ELF format, relocations, W^X | `ld`, on a read-only mapping before anything is mapped for running |
+| compiler, target and settings, interface hashes, one home for each package, conformances | `vestra_start`, from the records (SPEC §13.1) |
+| the kernel interface stamp, VectraOS's own, an ELF note ([platform §7.2](platform.md)) | `ld`, for every image |
+| a `loadable` image | `Image.check` and `Image.adopt` (SPEC §13.4) |
+| a new generation of a library | `Image.describe` and `Image.compare` (SPEC §13.5) |
 
-The file holds everything a user's compiled code relies on: every interface signature with its promises; every source body; every type a user can hold (kind, fields or cases with types and offsets, size, alignment, asserted conformances, the `@nopanic` and `@without` marks of its `deinit`), private parts included, down through every type held by value; protocols, conformances and `const` values; the compiler's ABI number, the target and its fiber reserve, the baseline CPU features, the profile's stack factor and whole-build settings such as `@nofp`; and the hashes of the interfaces and copied packages it builds on.
-
-| Check | What | When |
-|---|---|---|
-| **interface hash** | each import records the hash it was built against. Any difference is refused, even a harmless one such as a new function | every import, at load |
-| **type of a found function** | the complete type, down to layouts `[changed: F-desktop-25]` | `find` (§11.8) |
-| **build stamp** | target and kernel interface (not part of docs/07: it guards the kernel boundary, [platform §7.2](platform.md)) | every image, against the running system |
-| **generation record** | the library's declaration table, static table and package classes against what the process already runs (§11.11) | a new generation of a library |
-
-The layout of a type depends only on its declaration, the target and the ABI number. The hashes guard against accidents, not forgery. A refusal names the image, the import and the two hashes, and the tools compare the two interface files to say what changed: `editor: built against another ui; rebuild it`. A system update therefore leaves installed apps "rebuild needed" until rebuilt. That is accepted: there is no ABI. A body edit that changes no interface leaves the hash alone, so one library file can be replaced by itself, for the next process that starts and under the ones that run (§11.11).
+A system update therefore leaves installed apps "rebuild needed" until rebuilt. That is accepted.
 
 ### 11.5 Thread-local storage
 
-`@thread_local` is allowed in the program and in the images loaded with it. A loadable or reloadable image declares none: the build refuses it, and so does the loader. A new generation of a library keeps the thread-locals it had, in the same storage, and may not add one (§11.11). The thread-local layout is therefore fixed before `main`; the root creates all threads and gives each its blocks at creation, and the linker may relax accesses to fixed offsets. Access never allocates, locks or fails. A module that needs per-thread state gets it from its host. `[changed: F-desktop-72]`
+The root creates all threads and gives each the blocks of the images loaded with the program, at fixed offsets from the thread pointer (SPEC §13.3). Access never allocates, locks or fails. A `loadable` image declares no `@thread_local`, and a new generation gets no block of its own (§13.4, §13.5). `[changed: F-desktop-72]`
 
 ### 11.6 Memory, sharing and who may make code
 
-- No mapping is writable and executable (kernel §2.5). Loading and reloading need **no** executable-memory authority: a process maps memory that is already executable.
+- No mapping is writable and executable (kernel §2.5). Loading and replacing need **no** executable-memory authority: a process maps memory that is already executable.
 - Only MINT_EXEC holders make it: **bootfs** (the boot image), the **launcher** (volume apps), **dev push**. Each copies the file into a new exec Memory, finishes writing, and gives out handles without MAP_WRITE.
-- Each producer keeps one object per content hash and hands the same object to everyone, so text and read-only data are shared by all processes, however started. `[changed: F-system-120]` (The original shared only among children of one starter.)
+- Each producer keeps one object per content hash and hands the same object to everyone, so text and read-only data are shared by all processes. `[changed: F-system-120]`
 - Data, GOT and RELRO are private per process.
-- The kernel synchronizes the instruction cache on the exec map, and guarantees that no core running the domain can execute a stale instruction there (kernel §3.5).
+- The kernel synchronizes the instruction cache on the exec map, and no core running the domain can then execute a stale instruction there (kernel §3.5).
 
 ### 11.7 Who may load into whom
 
-**A process loads only into itself.** There is no call to load into another; a debugger can read and write data but cannot make code. A process can load what its namespace serves as executable:
+**A process loads only into itself.** A debugger can read and write data but cannot make code. A process can load what its namespace serves as executable:
 
 | Source | Served by | Reaches |
 |---|---|---|
@@ -691,177 +696,90 @@ The layout of a type depends only on its declaration, the target and the ABI num
 | an app's `apps/<name>/{lib,hot}` at `/svc/hot` | launcher, from files marked executable | that app only |
 | a pushed overlay mounted before `/lib` or `/svc/hot` | dev push | only processes whose namespace holder has the `push` right mount it |
 
-A manifest without `loads` gets no `/svc/hot` `[changed: F-desktop-29]`. In the language, loading takes the `Load` capability (`Load.trusted() using Extern`), so a package that must not load code forbids `Load`. Loaded code has the whole authority of the process: capability rows and `forbid` are compile-time source checks and do not confine an image at run time. So a module is as trusted as its host. Untrusted extensions remain possible as separate processes, by choice of the host, not by rule. User-built modules may enter trusted processes only as §11.14 says (decision 18).
+A manifest without `loads` gets no `/svc/hot` `[changed: F-desktop-29]`. In the language, loading takes `Load` (SPEC §13.4). Loaded code has the whole authority of the process: capability rows and `forbid` are compile-time checks and do not confine an image. So a loaded image is as trusted as its host. Untrusted extensions are separate processes. A pushed build enters a trusted process only as §11.14 says (decision 18).
 
 ### 11.8 Loading at run time
 
-A library over the loader, not a kernel call.
+`loadable` images, their restrictions, their entry points and `find` are SPEC §13.4. There is one kind: it has **no state of its own**, and what it works on is passed in by its host. VectraOS has no other reloadable or stateful extension inside a process.
 
-| Operation | Semantics |
-|---|---|
-| `Image.open(path) using Load throws(LoadError)` | read, check, map, bind and publish. A file whose content is already loaded gives the loaded image |
-| `image.find(name) throws(LoadError) -> F` | the exported function of that name, if its complete type is exactly `F`. The result is an `fn`: it may be stored anywhere and carries every promise in its type |
-| `Images.changes` | a wait source of the root: a new generation of a library this process loaded is waiting |
-| `Images.apply() -> Report` | checks and takes what is waiting, a set whole or not at all (§11.11). Refusals are in the report |
+`Image.open` exists only on systems the compiler knows, so the root exports its own open function (`Images.open(path) using Load -> Image` here), written with `Image.check` and `Image.adopt` as SPEC §13.4 directs: check the bytes; map, relocate and leave writable what `adopt` fills in; map the text executable; `adopt`. It meets every promise that `adopt` asks of its caller. Each open gives a new `Image`; only the text pages are shared. Its errors are `LoadError`'s and the file's.
 
-A module with many entry points exports one function that returns a struct of `fn`s. The types in those signatures have their home on the host's side: in an image loaded with the program, or in a copied package. `LoadError` has a case for each reason (`notFound, denied, badFormat(what), stamp, interface(import), home(package), conformance, rule(which), entryType, unresolved(symbol), declaration(name), staticChanged(name), threadLocal(name), trusted(package), epoch(package), noMemory, tooMany`).
+A host that reloads watches the file's path as a source on its loop, opens the new build, finds the functions again and uses them from its next turn. To go back it keeps the previous `fn`. The state's type has its home in a package that the host or a library loaded with it exports; an edit to it is an edit to that image.
 
-### 11.9 Trigger
+### 11.9 Trigger and policy
 
 A build writes the new file under another name and renames it over the old. `vx reload <target>` (through `push`) sends **every image whose content differs** as one set, with a list of its members.
 
-- **Libraries.** The root watches the path of every library it loaded (a Node watch, no polling) and raises `Images.changes`. The standard loops, the dispatcher (§3.4) and the kit's, wait on it and call `Images.apply()` between turns. A program with a loop of its own does the same two things; one that never does keeps the code it started with, and `vx` lists it as needing a restart.
-- **Modules.** A host that reloads watches its module's path as a source on its loop, opens the new file, finds its functions and uses them from its next turn.
+- **Libraries.** The root watches the path of every library it loaded (a Node watch, no polling) and raises `Images.changes`. The standard loops, the dispatcher (§3.4) and the kit's, wait on it and call `Images.apply()` between turns. A program that never does keeps the code it started with, and `vx` lists it as needing a restart.
+- **The author's word** (SPEC §13.5, decision 44). **Reloading is the vouching.** "The user knows what they are doing, if they are reloading a library." A library with unchecked code reloads like any other: there is no assertion key and no epoch. A new file reaches a watched path only through a push, and the root takes it with `Load`. `vx reload` reports which libraries with unchecked code (as `vestra audit` lists it) it replaced.
+- **Checked before sending.** `vx` compares the new libraries with those running, through `Image.describe` and `Image.compare` in a Vestra host program, so an edit that cannot go in live is reported with its reason and the processes that must restart; `--restart` restarts them. It **counts refusals by reason** (decision 45). The root's own comparison is the one that decides. Afterwards `vx` reads each process's registry and reports which took the set.
 
-No thread is stopped, and there is no reload point or commit step. `vx reload` compares the new images with the generation records of what runs **before it sends**, so an edit that cannot go in live is reported on the host with its reason and the processes that must restart; `--restart` restarts them. Afterwards it reads each process's registry and reports which took the set.
+No thread is stopped, and there is no reload point or commit step.
 
 ### 11.10 No unload
 
-Images are never unmapped while the process lives, retired generations of a library included. `StrConst`, `fn`, `dyn` witness tables and static spans may be stored anywhere and outlive the generation that made them (SPEC §5.4), and nothing can find them all. Old text is clean and shared; the cost is mostly data pages. The registry reports generations and bytes; past 64 generations or 256 MiB of retired images, further loads are refused until restart. A **refused** image is unmapped at once: nothing ran, so nothing points into it.
+Images are never unmapped while the process lives, replaced generations included: `StrConst`, `fn`, `dyn` tables and static spans may point into them for ever. Old text is clean and shared; the cost is mostly data pages. The registry reports generations and bytes; past 64 generations or 256 MiB of retired images, further loads are refused until restart. A file refused before it became part of the program is unmapped at once.
 
 ### 11.11 Hot reload
 
-New code is mapped beside the old and both stay. Nothing is stopped, moved or rewritten, and every check is made from tables before any instruction of the new code runs. There are two forms on the one loader:
+A library is replaced by **generation**, as SPEC §13.5 says. What may differ: bodies of opaque functions, values of immutable `static`s, private items that are new. State stays where it is, and new code is led to it through the import tables.
 
-| | Replaces | Taken by | Rules |
-|---|---|---|---|
-| **generation** | a library loaded with the program, in every process that has it | the root, through `Images.apply()` (§11.9) | G1 to G5 below |
-| **reloadable module** | an image the program opened itself | the host, through `Image.open` and `find` | docs/07's three, below |
+**Taking a set**, in `Images.apply()`, on the thread that calls it, and never while an open is under way:
 
-#### Generations of a library
+1. For each library, `describe` the new file and `compare` it with **every** earlier generation in this process. The root keeps their descriptions. One refusal refuses the whole set, and nothing has been mapped.
+2. Map and relocate the new images beside the old, and bind them as SPEC §13.5 says (a word that stays takes the first generation that has the item, a word that follows the newest). No thread-local block is added. Make the text executable last, when the data is final: that map is also the barrier that every core needs before the next step (kernel §3.5).
+3. Change the words that follow, in every image, older generations and `loadable` ones included, each by one atomic store.
+4. Call `Image.replaced` for each new generation, publish it in the registry, and raise the `generation` event, so that a kit app lays out and draws everything again.
 
-**The obstacle.** docs/07 makes a module safe to reload by keeping everything that matters out of it: no changeable `static`, no type it shares, no foreign conformance. A library cannot be written that way. Its packages own `static`s, declare the types every user holds, and have frames, fibers and `fn`s inside them at any moment. So a generation is made safe the other way: **the loader proves that old and new agree on everything except opaque bodies and constant data.** Then the two are one package with one home, as two copies of one build are (SPEC §13.1, copied packages), and running one beside the other is running one program.
+A new process simply starts with the newest files. To go back, push the previous files.
 
-| Obstacle | Answer |
+| After a replacement | |
 |---|---|
-| a `static` has one home | G3: new code is bound to the **old storage**. The home is the package's storage, and generations share it |
-| old and new code run together | they agree on every type, signature and static (G1 to G3), so any interleaving is well typed |
-| `fn`, `dyn` tables and `StrConst` outlive a generation | no unload (§11.10). They stay valid and mean the old code and data |
-| generic and inlined copies live in users | they are part of the interface: editing one changes the hash (G1), so it is refused and the users are rebuilt |
-| types are shared between images; a user holds a struct by value | every declaration that existed must be unchanged, private fields and private types included (G1, G2) |
-| the interface hash covers private layouts of public types only | G2 adds the types no user can name: a value of one may sit in the heap behind a public one |
-| frames, threads and fibers inside old code | they finish there. Their calls to interface functions go through slots (§11.3) and reach the new code; budgets are unchanged because they are in the interface |
-
-**The checks.** A new generation is the same image name, the same packages, the same compiler and settings. Besides checks 1 to 4 below:
-
-| | Rule | Why |
-|---|---|---|
-| G1 | the interface hash of every exported package is equal | every user stays bound as it was built: signatures, layouts held by value, source bodies copied into users, budgets, `const`s |
-| G2 | every type and protocol of its packages, at any visibility, that an earlier generation declared under the same name has the same definition (kind, fields or cases with types and offsets, size, alignment, markers, `deinit` and its promises, requirements). New names are free. A name once used in a process keeps its meaning until the process ends | a value made by old code must be read as the same type by new code |
-| G3 | every `static` whose name was used has the same type and the same class. A changeable, `@noinit` or `@thread_local` one is bound to the storage it already has. An immutable one is new in each generation. A new `static` gets storage in the generation that brings it; a new `@thread_local` is refused (§11.5); a removed one is left alone | one storage for each static, so a guard is not minted twice and no counter forks |
-| G4 | the conformances it lists are the ones it listed, plus any for new types | one conformance in a program (§11.3) |
-| G5 | a **trusted** package (below) is replaced only if its manifest says `reload = "asserted"` and its `epoch` is unchanged | the compiler cannot check what unchecked code relies on |
-
-**Plain and trusted packages.** A package is *plain* if `vestra audit --unsafe` lists nothing in it: no discharge of `RawMemory`, `Mmio`, `Asm` or `Extern`, no `@asserted` marker, in opaque or source bodies. For a plain package the checks are the whole argument: its bodies are type-checked against the same declarations, and safe code cannot break memory safety whatever values it finds. A package with unchecked code is *trusted*: its safety rests on what its own bodies keep true of its private data (a length within a capacity, a lock protocol, a guard taken once), and a new body may keep something else true. No check can see that. So a trusted package is refused unless its author asserts, in the manifest, that data written by any generation is valid for every other and that old and new bodies may interleave. An edit that breaks the assertion raises `epoch`, which forces a restart. The default is refusal. (Question 44; the answer assumed here is the recommended one.) Keep unchecked code in small packages of their own, so the rest of a library stays plain.
-
-**Taking a generation**, on the thread that calls `Images.apply()`:
-
-1. read and check the whole set on read-only mappings; one refusal refuses the set for this process;
-2. map each new image; bind its imports, and bind its static slots to the storage already there (G3) or to its own data for new statics; seal;
-3. publish the generation in the registry, with a load event;
-4. **rebind**: in every mapped image, retired generations included, store the new address in each slot that names an interface function, immutable `static` or witness table of the library (one atomic word each; the table is unsealed and sealed again by the root);
-5. raise a `generation` event on the loop, so a kit app lays out and draws everything again.
-
-A new process simply starts with the newest file.
-
-**What picks the new code up, and when.**
-
-| Thing | After a generation is taken |
-|---|---|
-| a call to a `public` function or method of the library, from any image, the old generation included | new code, from the next call |
-| a function that was running | finishes as the old version, and the private functions it calls are the old ones |
-| a thread or fiber whose loop never returns | old loop; new code at each interface function it calls. Its step should be `public` |
-| `deinit` and conformance methods of the library's types | new code, on old and new values alike |
-| changeable `static`s, thread-locals | same storage, same value. A changed initial value is reported and ignored |
-| immutable `static`s | new value for new readers; views of the old one stay valid |
-| stored `fn`s, closures and witness tables made by old code | stay valid and run old code until whoever holds them takes new ones |
+| a call to an opaque function of the library's interface, from any image, old generations included | new code, from the next call. So also `deinit` and conformance methods called this way |
+| a function that was running; a thread whose loop never returns | the old body; new code at each interface function it calls |
+| lasting and thread-local `static`s | same storage, same value |
+| immutable `static`s, witness tables, reached by name from then on | the new ones; views of the old stay valid |
+| stored `fn`s, `dyn` values and constants that hold an address | the generation they came from |
 | heap, handles, sessions, mappings, windows, threads | untouched |
 
-Other threads may see an old and a new function within one operation. For plain packages that is safe for memory; it can be a wrong answer for one operation, and at worst a panic. The thread that applies the change sees none of it, because it is between turns.
+One operation may use old and new bodies while words change and while old functions run. It may give a wrong answer or panic. A panic is a panic: the process dies and supervision applies. For an app under development the launcher offers, on restart, the last images that survived 10 s.
 
-**What reloads live, and what does not.**
+**What needs a restart** (all refused with the reason, before anything is mapped):
 
-| Edit to a library | Live | Why |
-|---|---|---|
-| the body of any function, method, `deinit` or conformance method that is not generic or inlined, in a plain package | yes | bodies are opaque |
-| private functions: added, removed, signature changed | yes | called only within their own generation |
-| the value of an immutable `static` (tables, strings, defaults) | yes | new in each generation |
-| a new `static`, a new private type with its conformances | yes | nothing old can hold one |
-| the same in a trusted package | if asserted (G5) | unchecked invariants |
-| the initial value of a changeable `static` | loads; the running value stays | the storage is carried |
-| a field, case, marker or `deinit` promise of any existing type, public or private | **no: restart** | values of the old layout are in the heap, on stacks and inside users' structs. They cannot all be found, so they cannot be converted |
-| the type or class of an existing `static`; a new `@thread_local` | **no: restart** | one storage; the thread-local layout is fixed before `main` |
-| anything in an interface: a `public` signature, an added or removed `public` item, a `const`, a `@stack` budget, the body of a generic, `@inline(.always)`, `comptime` or default-argument function and the private items it reaches | **no: rebuild the users, restart them** | copies are compiled into users, and the match is exact (docs/07 decision 1; question 45) |
-| compiler, target, features, options, stack factor, the package list of the image | **no: restart** | another build |
-| the root; `main` and its loop; a static program | **no: restart** | nothing would enter the new code |
-
-Layout changes stay impossible, here and in the original. What changes is that they are refused with the reason before anything is sent (§11.9), and a restart is one flag.
-
-**What a library author has to know.** Nothing for the common case: a library is replaceable unless it says otherwise.
-
-1. A loop that never returns does its work through a `public` function.
-2. To change with the library, behaviour is called, not stored: an `fn` or closure of the library kept in a long-lived object or a `static` stays the old one. `vestra audit --reload` lists the statics and types that can hold code.
-3. A value meant to change live is a `static`, not a `const`.
-4. A generic or inlined function is a thin shell over an ordinary one, or every edit to it costs a rebuild of its users.
-5. Unchecked code lives in a small package that is asserted (G5) or accepts a restart.
-
-#### Reloadable modules
-
-A module is opened by its host, so a new build of it is a second image with the same packages. It obeys docs/07's three rules instead, checked by the build and again by the loader:
-
-1. **It has no changeable or special `static`:** none that is or holds an `Atomic` or `RawCell`, and no `@thread_local`, `@noinit` or `@extern` one. All state is in what the host passes in. Constants are fine, and exist once in each generation.
-2. **The types it shares with the host have their home elsewhere:** in the program or in a library loaded with it. A type of its own is a different type in each generation and cannot reach the state.
-3. **It declares conformances only for its own types.**
-
-| Thing | After a module reload |
+| Edit | Refused because |
 |---|---|
-| heap, handles, sessions, mappings, windows, threads | untouched |
-| the host's state object, passed to the module | same object, same type |
-| `static`s of the program and libraries | untouched |
-| stored `fn`, `dyn`, closures into the old image | stay valid and run old code |
-| a fiber suspended in old code | finishes there |
+| an added or removed `public` item, a signature, a `const`, a `@stack` budget; the body of a generic, `@inline(.always)`, `comptime` or default-argument function that the interface holds, and what it reaches | the interface hash differs (decision 45: restart for now) |
+| the definition of any type or protocol, private and local ones included; what a conformance binds; the closure behind a `some` result; a new conformance for an interface type or protocol that the library does not own both of | live values |
+| a lasting `static` removed or renamed, or its type, attributes or initial value changed; any change to the `@thread_local`s | one storage |
+| anything in a copied package; compiler, target, settings, features, options, the packages of the library, the libraries it uses | another build |
+| the root, a program, a stand-alone program | not replaceable |
 
-Any edit to a module reloads, trusted or not, because nothing of it outlives a call except what the rules allow. An edit to the state's type is an edit to the program or library that declares it, and follows that image's rules: `find` notices a module built against another layout and says so. A host that wants to go back keeps the previous `fn`.
+`vestra audit` lists a library's unsafe code and its `capability struct`s. A reload is outside SPEC §15 whether or not the library has unsafe code: safe code can change what old state means. The person who reloads judges that.
 
-#### Both
+**What a library author has to know.** A library is replaceable unless it says otherwise.
 
-**There is no migration.** A program that wants its state across a restart writes it out and reads it back; the kit does this for apps (desktop §3.11).
-
-A panic in new code is a panic: the process dies and supervision applies. For an app under development the launcher offers the last images that survived 10 s on restart. To go back, push the previous file: its content is already mapped, so the slots are rebound to it.
-
-**Checks**, all before any instruction of the new code runs:
-
-1. format, stamp, W^X, no initializers;
-2. every import resolves with a matching interface hash;
-3. one home for each package (§11.3); generations of one library are one home;
-4. no second conformance;
-5. a module declares no `@thread_local`, and a reloadable one keeps the three rules;
-6. at `find`, the function's complete type matches;
-7. G1: a generation's interface hashes are those it replaces;
-8. G2: no declaration changed;
-9. G3: no static changed type or class, and no new thread-local;
-10. G4 and G5: conformances; trusted packages asserted, epoch unchanged.
-
-**Refusal** keeps the old code running and reports: image, check number, names, both hashes and what to do (`ui: layout of ui.Node changed (field added): restart editor, tracker`). The report goes to the caller, the log, the registry and `vx reload`.
-
-**What the argument rests on.** The interface files and generation records are what the compiler wrote (SPEC §15 already assumes that of interfaces); unchecked code keeps its contracts across generations where its package asserts it; and no discharge relies on a plain package's bodies staying the same while the program runs. The record must cover every type a later generation's code can meet: types without a name (closures, the hidden type of a `some` result) are held to be either in the interface or unreachable from another generation, and M00-2 has to prove that or add them to the record.
+1. A loop that never returns does its work through a function of the interface.
+2. To change with the library, behaviour is called, not stored: an `fn` kept in a long-lived object stays the old one.
+3. A value meant to change live is an immutable `static`, not a `const`. A changed initial value of state needs a restart, and a `static` no longer used stays in the source until then.
+4. A generic or inlined function is a thin shell over an ordinary one.
+5. No module-level `asm`, object files or linker script; no `@section`, `@symbol`, `@visibility` or `@weak` on a lasting `static`, and no `sym:` operand that names one.
 
 ### 11.12 Faults of the original and their fixes
 
 | Original | Here | Finding |
 |---|---|---|
-| Layout hash of top-level field names and type text; nested changes pass | exact interface match, private parts and held types included; no old bytes are reread as a new type | F-desktop-25 |
+| Layout hash of top-level field names and type text; nested changes pass | complete definitions are hashed and compared (SPEC §13.1, §13.5) | F-desktop-25 |
 | Hot reload only in tier 0; no real app used it | one language tier; every program can | F-desktop-26 |
-| `hot_frame(state, pixels...)` with one hard-coded frame struct | any exported function type | F-desktop-27 |
+| `hot_frame(state, pixels...)` with one hard-coded frame struct | any entry-point type that `find` accepts | F-desktop-27 |
 | Initializers ran before exports and hash were checked; refused images stayed mapped | no initializers; check, then map and run; refused is unmapped | F-desktop-28 |
 | `reload` exec grant and `hot` both; 50 ms polling in the frame path | producers make code; change events | F-desktop-29 |
-| Loaded images could not have TLS | still so, and now said: the host owns per-thread state | F-desktop-72 |
-| Fixed 1 MiB state block; code looked up as raw C pointers by string | the host's own heap objects; `find` checks the type | F-desktop-73 |
-| Only a program's own image reloaded; libraries could not be reloaded at all, and an image's globals were lost | libraries reload by generation, with their statics in place | F-desktop-73 |
+| Exact build ID per library: a library could not change alone | interface hashes and the comparison | F-desktop-34 |
 | Parent-side binding and in-process `dlopen`; incomplete object list | one loader, one registry | F-desktop-35 |
-| Flat global lookup, COPY relocations, program definitions win | two-level lookup | F-system-121 |
+| Loaded images could not have TLS | still so for `loadable`: the host owns per-thread state | F-desktop-72 |
+| Fixed 1 MiB state block; code looked up as raw C pointers by string | the host's own heap objects; `find` checks the type | F-desktop-73 |
+| Only a program's own image reloaded; libraries could not be, and an image's globals were lost | libraries are replaced with their state in place | F-desktop-73 |
 | Initializers under the loader lock (deadlock) | no initializers | F-system-105 |
-| Exact build ID per library: a library could not change alone | interface hash | F-desktop-34 |
+| Flat global lookup, COPY relocations, program definitions win | each symbol is defined by one image; no COPY | F-system-121 |
 
 Kept from the original: bind all at load; W^X and RELRO; text filled once and never writable again; never run code of an image built for another system; write-then-rename.
 
@@ -869,31 +787,24 @@ Kept from the original: bind all at load; W^X and RELRO; text filled once and ne
 
 Limits are in [platform §5](platform.md): `sys.spawn_to_main`,
 `dl.bind_toolkit`, `dl.private_per_process`, `reload.edit_to_run`,
-`reload.check_commit` (the time of `Image.open` and `find`, or of
-`Images.apply()`), and `dl.slot_call` (what a call through a slot costs over a
-direct one). They report. `reload.edit_to_run` for a library is measured to the
-last process that takes it.
+`reload.check_commit` (the time of an open and `find`, or of
+`Images.apply()`), and `dl.table_call` (what a call through an import table costs
+over a direct one). They report. `reload.edit_to_run` for a library is measured
+to the last process that takes it.
 
-Tests to write: a nested-type layout change is refused; each check 1-10 has a
-refusing image, and a canary proves none of its code ran; a module with a
-changeable static or a thread-local is refused; old `fn`s and suspended fibers
-run on after a reload; a second package home and a second conformance are
-refused; fuzz the ELF, interface-table and generation-record parsers. For
-generations: a body edit in a library reaches two running programs and a thread
-whose loop never returns; a counter in a changeable static keeps counting
-across three generations and a guard is not taken twice; a private type that
-gains a field is refused, also when it is reached only through a `Box`; a
-private function that changes signature is not called by old code; a changed
-generic body is refused by check 7; a trusted package is refused without its
-assertion and after an `epoch` change; threads call through slots while they
-are rebound; a refused set leaves every member as it was; going back rebinds to
-the mapped image.
+Tests of the loader and of VectraOS's use of the rules (the compiler has its own
+for the rules): each refusal of §11.4 and of the restart table has a refusing
+image, and a canary proves that none of its code ran; a body edit in a library
+reaches two running programs and a thread whose loop never returns; a counter in
+a lasting `static` keeps counting across three generations and a guard is not
+taken twice; old `fn`s run on; threads call through words while they change; a
+refused set leaves every member as it was; a `loadable` image opened after a
+replacement binds to the newest; fuzz the ELF parser and whatever `ld` reads.
 
 ### 11.14 Trusted processes, and what is open
 
-- Decided (18): user-built (pushed) modules may load into the compositor and other trusted-path processes, only through the `push` right, with a lamp showing while any such module is loaded (images are not unloaded, so until the process restarts). A pushed generation of a library counts the same.
-- Open (44): may a trusted package reload on its author's assertion? Assumed yes, opt-in (§11.11 G5).
-- Open (45): should added `public` items and edits to generic bodies reload live? Assumed no for RC1 (§11.11).
+- Decided (18): user-built (pushed) images may load into the compositor and other trusted-path processes, only through the `push` right, with a lamp showing while any is loaded (images are not unloaded, so until the process restarts). A pushed generation of a library counts the same.
+- Decided (44, 45): §11.9 and the restart table. How often added items and generic bodies get in the way is taken back to the compiler team once `vx` has counts.
 - Open: is there an on-device compiler, or is `vx reload` always from a host? (desktop §7 Q9)
 
 ## 12. TLS 1.3 client

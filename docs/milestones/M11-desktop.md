@@ -16,7 +16,7 @@ edited while it runs.
 | terminal stream, terminal (with `vt` as a library inside it), rc, multi-call commands, `man` over the page format (§3.13; [system](../design/system.md) §14) | guide viewer, C programs |
 | deskbar, tracker (spatial windows, queries, file chooser, trash), preferences (§3.14) | notices, inspector, about, capture; separate `chords` and `master-stack` programs, the defaults being built into the compositor (40); `drive` |
 | settings service (system §16), plumber ([services](../design/services.md) §3.10) | app store, browser, editor |
-| kit apps as modules with hot reload (desktop §3.11) | on-device compiler (system §11.14) |
+| kit apps with `loadable` images and hot reload (desktop §3.11) | on-device compiler (system §11.14) |
 
 ## Needs
 
@@ -24,7 +24,7 @@ edited while it runs.
 |---|---|
 | M3 | launcher, manifests, process start, shared libraries |
 | M5 | `session <command>` (runs rc once it exists), `push` |
-| M8 | module reload, `vx reload` |
+| M8 | reload of `loadable` images and libraries, `vx reload` |
 | M9 | volume, attributes, live queries, install records, grants |
 | M10 | compositor protocol, SDK, prompt, shortcuts, text core, theme process, input |
 
@@ -40,8 +40,8 @@ tracker ── fs queries, chooser ── compositor        deskbar ── launc
 
 - The terminal stream is a system-layer protocol and is designed first; `gate`'s command session and the console use the same one (desktop §3.13; services §3.9).
 - Every program follows one pattern: one loop, a read-only status, authority from its manifest, no wakeups when idle (§3.14).
-- Kit apps are a thin program plus the app's own library and reloadable
-  modules, so reload needs no per-app work. An edit to a function body in the
+- Kit apps are a thin program plus the app's own library and `loadable`
+  images, so reload needs no per-app work. An edit to a function body in the
   toolkit, text or theme library reaches every running app
   ([system §11.11](../design/system.md)); a layout or interface change is
   refused with its reason and applied by restarting the apps.
@@ -79,7 +79,7 @@ F-graphics-54, -56, -57, -58 (PNG only; -55 is the deferred JPEG).
 
 | id | Title | Must settle | Reviewer |
 |---|---|---|---|
-| M11-1 | Toolkit and kit | structural identity, state ownership across frames and reload; what keeps the toolkit replaceable under running apps (the loop steps through a `public` function, behaviour is called and not stored as `fn`s in long-lived objects, generic shells are thin, the `generation` event redraws, unchecked code in small packages); layout, damage, handlers that call asynchronously, action and accessibility tree | Opus: an interface every app builds on |
+| M11-1 | Toolkit and kit | structural identity, state ownership across frames and reload; what keeps the toolkit replaceable under running apps (the loop steps through a `public` function, behaviour is called and not stored as `fn`s in long-lived objects, generic shells are thin, the `generation` event redraws, no module-level `asm`, objects or linker script); layout, damage, handlers that call asynchronously, action and accessibility tree | Opus: an interface every app builds on |
 | M11-2 | Terminal stream and jobs | ring and event layout, cooked and raw, resize, hand-over to a child, process groups and notes in the launcher, peer death | Opus: shared by console, gate, terminal and rc |
 
 rc and the commands need none: the grammar is given and the oracle checks it.
@@ -95,7 +95,7 @@ Notes, no LLD (the design page settles it, or a mistake is cheap to fix):
 |---|---|
 | H11-1 daily use | works through a written script: shell, files, move to trash and back, query folder, preferences with a trial left to revert, lock |
 | H11-2 looks and input | checks all six themes and high contrast at two scales; keyboard-only pass over menus and dialogs; us, uk and de layouts |
-| H11-3 reload and budgets | keeps apps open while `vx` pushes an app module, then an edited toolkit function, and sees every open app change without a restart; pushes a toolkit layout change and sees it refused with the reason, then applied by `--restart`; then leaves the desktop idle; `vx` collects `term.key_*`, `app.first_frame`, `desktop.rss`, `idle.wakeups` |
+| H11-3 reload and budgets | keeps apps open while `vx` pushes an app's `loadable` image, then an edited toolkit function, and sees every open app change without a restart; pushes a toolkit layout change and sees it refused with the reason, then applied by `--restart`; then leaves the desktop idle; `vx` collects `term.key_*`, `app.first_frame`, `desktop.rss`, `idle.wakeups` |
 
 ## Exit: show
 
@@ -110,7 +110,7 @@ Notes, no LLD (the design page settles it, or a mistake is cheap to fix):
 ## Risks and unknowns
 
 - The widest milestone; breadth is what sank the original (F-decisions-21). The order above keeps something usable after each step.
-- Reload depends on vestrac interface hashes and the linking model ([vestra-requirements](../architecture/vestra-requirements.md) V-09 to V-18), none built today.
+- Reload depends on vestrac building SPEC §13.1 to §13.5 ([vestra-requirements](../architecture/vestra-requirements.md)), none built today.
 - Text raster and theme resolution cost on CPU at 4K is unmeasured.
 - rc's declared gaps (desktop §3.13) may grow once scripts are written.
 

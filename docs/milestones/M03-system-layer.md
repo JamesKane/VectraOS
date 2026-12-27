@@ -18,7 +18,7 @@ restart; the log is readable; programs load shared libraries.
 | launch path, startup block, exit record, notes, launcher, supervision library, manifests, minimal `/proc` (`status`, `args`, `ctl`), crash records in memory | install records and volume apps on disk (M5 store, M9 volume) |
 | bootfs service; log service | console and input (M10), settings and plumber (M11), time, the rest of `/proc`, stored crash records (M12) |
 | heartbeat interface to the watchdog | the remote set's members beyond supervisor, log, `/proc` |
-| `ld`, shared libraries, module load | hot reload (M8) |
+| `ld`, the VectraOS target with the root as its `system`, shared libraries, opening `loadable` images | hot reload (M8) |
 
 ## Parts
 
@@ -28,7 +28,7 @@ restart; the log is readable; programs load shared libraries.
 | Node and namespaces | [system §4, §5](../design/system.md); [services §2.1](../design/services.md) |
 | Launch and supervision | [system §7](../design/system.md); [services §3.11](../design/services.md) |
 | bootfs | [storage §4.8](../design/storage.md) |
-| Loader | [system §11.1 to §11.10](../design/system.md), as amended by M00-2 |
+| Loader | [system §11.1 to §11.10](../design/system.md), as amended by M00-2; SPEC §13.1, §13.3 |
 | Text records | [system §15](../design/system.md): one lexer |
 
 All services here link statically at first; the remote set stays static
@@ -43,8 +43,11 @@ All services here link statically at first; the remote set stays static
    faults, minimal `/proc`, shutdown order; userboot shrinks to starting it.
 5. Reconnection, watch, bulk rings; log service.
 6. Heartbeat: launcher to kernel watchdog gate ([platform §4.5](../design/platform.md)).
-7. `ld` and libraries (needs part B). Then dynamic becomes the default for
-   programs outside the remote set.
+7. `ld` and libraries (needs part B: the first library build already uses
+   replaceable code generation). Then dynamic becomes the default for programs
+   outside the remote set: they get a `main` and are loaded with the root.
+   Opening `loadable` images needs SPEC §13.4 (part C); if it is late it moves
+   to M8.
 
 Steps 1 to 6 are what M4 and M5 need. Step 7 may run beside M4.
 
@@ -57,9 +60,9 @@ Steps 1 to 6 are what M4 and M5 need. Step 7 may run beside M4.
 - Supervision library: M4 devmgr uses it.
 - Badge cookie as grant-record id: `net`, `factotum`, `gate` scopes (M5) rest
   on it.
-- Loader registry, slot tables, generation records, entry tables and notes: M8
-  reload. Libraries are built replaceable here (V-24 to V-27), though nothing
-  is replaced before M8.
+- Loader registry, import tables, library descriptions and records: M8 reload.
+  Libraries are built replaceable from the first (SPEC §13.5), though nothing is
+  replaced before M8.
 
 ## Findings to close
 
@@ -100,7 +103,9 @@ On both arches:
 - A hung remote-set member stops the heartbeat (shown in QEMU by the kernel's
   refusal to refresh; reset itself on the board).
 - Two programs share one library's text; a mismatched interface hash is
-  refused by name; a module loads with TLS in threads started before and after.
+  refused by name by `vestra_start`; thread-locals of a library work in threads
+  started before and after its code first runs; a `loadable` image opens and a
+  function in it is found (if part C is in).
 - Fuzz reports for the decoder, the Node server and the ELF note parser.
 
 ## Risks and unknowns

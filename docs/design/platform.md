@@ -12,7 +12,7 @@ Deferred (keep the door open, write no code): devicetree boot, the K1 and EHCI [
 
 **Machines.** ACPI only. The first release candidate (RC1) is the Orange Pi 6 Plus (CIX Sky1, arm64) with every base component and no GPU, NPU or VPU driver; the desktop renders on the CPU and the display engine is in ([scope](../architecture/scope.md)). Milestones are defined around RC1, and RC1 is judged on the board; QEMU is the test tool. amd64 (baseline Ivy Bridge) in QEMU is required from the start, built and tested continuously, to keep architecture-neutral code and the per-arch boundary honest; no amd64 feature or hardware is an RC1 criterion. arm64 is `armv8.2-a+fp16+dotprod+rcpc`. rv64 keeps its `Machine` slot (RVA22, AIA, ACPI) and joins CI after the others pass.
 
-**No versioning before a feature freeze.** Until a release candidate's feature freeze, no format or protocol version is enforced (the version fields in the manifest, slot record and BootInfo are format markers, not compatibility promises) and there are no compatibility checks, interface baselines or ceilings held only to keep a shape still. Everything is built together. Decoders still check bounds and types, and the build stamp and the loader's fingerprints ([system §11](system.md)) stay: they stop mismatched builds from corrupting memory.
+**No versioning before a feature freeze.** Until a release candidate's feature freeze, no format or protocol version is enforced (the version fields in the manifest, slot record and BootInfo are format markers, not compatibility promises) and there are no compatibility checks, interface baselines or ceilings held only to keep a shape still. Everything is built together. Decoders still check bounds and types, and the build stamp and the interface hashes ([system §11.4](system.md)) stay: they stop mismatched builds from corrupting memory.
 
 ## 2. Concepts and invariants
 
@@ -267,7 +267,7 @@ Limits are targets until first recorded; most were never met or are unmeasured o
 | `sys.copy_64m`, `gate.tread_4k` | 256 ms (target 64 ms); 50 µs |
 | `sys.open_read_close` | set at first measurement |
 | `dl.bind_toolkit`, `dl.private_per_process`, `reload.check_commit`, `reload.edit_to_run` | 3 ms; report; 5 ms; 1 s for a 10k-line module, and for a library to the last process that takes it |
-| `dl.slot_call` | cost of a call through a slot over a direct one, report (system §11.3) |
+| `dl.table_call` | cost of a call through an import table over a direct one, report (system §11.13) |
 | `idle.wakeups` | 0 over 60 s, excluding network traffic (kernel: 500 ms window) |
 | `drivers.irq_wakeups` | count per 60 s on an idle desktop, report |
 | `desktop.rss`, `services.rss` | 256 MiB 45 s after start (106 MB measured); 32 MiB, page cache excluded |
@@ -316,9 +316,9 @@ Not carried: retain/release symbol checks, self-test-symbol check beyond one "re
 
 ### 7.1 Shape
 
-One driver, `vx`, written in Vestra or, until Vestra can host it, any one host language; it calls `vestra build` for code and does images, disks, QEMU, board and judging itself. Code is declared only in Vestra package manifests (targets, one image per package (system §11.1), `cfg` features, panic behaviour, `forbid` lists) [changed: F-platform-18, -19]. Release = same build with the `debug` feature off; no second set of sources. A clean checkout needs the Vestra toolchain, QEMU and edk2 firmware; nothing else.
+One driver, `vx`, written in Vestra or, until Vestra can host it, any one host language; it calls `vestra build` for code and does images, disks, QEMU, board and judging itself. Code is declared only in Vestra package manifests (targets, one home image per package (system §11.1), `cfg` features, panic behaviour, `forbid` lists) [changed: F-platform-18, -19]. Release = same build with the `debug` feature off; no second set of sources. A clean checkout needs the Vestra toolchain, QEMU and edk2 firmware; nothing else.
 
-Services and programs are dynamic ([system §11](system.md)). The loader, boot stage, kernel, userboot, bootfs and the remote set are static.
+Services and programs are dynamic ([system §11](system.md)). The loader, boot stage, kernel, userboot, bootfs and the remote set are static (the last three stand alone beside the system image, system §11.1).
 
 **The remote set** is one named list: kernel, userboot, supervisor, devmgr, the NIC driver, `net`, `factotum`, `gate` with its session service, the log and `/proc`, in bootfs. The build fails for a pushable image that lacks it [changed: F-platform-31]. It depends on nothing outside itself: no volume, passphrase, compositor, GPU, shell, settings or swarm. A check over the package graph shows this. The update path (NVMe driver, ESP service) is in bootfs too, though a session holds without it.
 
@@ -352,7 +352,7 @@ Services and programs are dynamic ([system §11](system.md)). The loader, boot s
 
 Unverified against the compiler (it generates no code today, `Vestra2/README.md`). The spec has `cfg`/`@when`, `@extern("efiapi")`, `asm`, `@naked`, `@panic_handler`, linkage attributes, `@repr(C)`, `vestra test`/`audit`. To confirm: PE32+ output or a stable ELF the converter accepts; static PIE with relative relocations only; section/entry/base control (linker script or equivalent); `@nofp` for loader and kernel; rv64 soft-float; host-target builds of the same modules; structured test output.
 
-Shared libraries and hot reload (system §11) add their own list: [vestra-requirements.md](../architecture/vestra-requirements.md). The static pieces (§7.1) do not wait for it.
+Shared libraries and hot reload (system §11) add their own needs: [vestra-requirements.md](../architecture/vestra-requirements.md). The static pieces (§7.1) do not wait for it.
 
 ### 7.4 Ports and toolchain
 
