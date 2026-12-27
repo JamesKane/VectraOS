@@ -1,15 +1,43 @@
 # What Vestra and vestrac must provide for shared libraries and hot reload
 
 Needed by the loader in [system §11](../design/system.md) (owner decision,
-2026-12-27). Part of the **Vestra readiness** step ([overview.md](overview.md)).
+2026-12-27). Scheduled by [M0](../milestones/M00-toolchain.md): loading by M3,
+reload by M8.
 Cites are to `Vestra2/SPEC.md` as read on 2026-12-27.
 
-**Today.** Vestra has no linking model: "**Dynamic linking**, and what
-separately loaded images share (§4.3)" is open (§16), and §4.3 says sharing is
-"a matter for a dynamic-linking model, which this specification does not yet
-have". The specification is under a feature freeze (§16). `vestrac` checks
-programs and generates no code (README). So everything here is unbuilt, and
-adding it is an exception to that freeze, which the owner has granted ([decision 19](open-decisions.md)); SPEC.md itself does not yet record it.
+**Today** (Vestra2, commit `6cd686f`, 2026-12-27). SPEC §16 now *requires*
+dynamic linking ("Building and loading dynamic libraries is a core feature") and
+puts it outside the feature freeze, which records
+[decision 19](open-decisions.md). SPEC does not design it: "until it is,
+everything here speaks of one program linked as a whole".
+`docs/07-dynamic-linking.md`, a second draft, is committed. It says it is a
+proposal and not part of the specification, apart from four decisions it records
+as agreed: exact interface match, no unload, one home for a package with a
+`static`, and three hot reload rules. `vestrac` checks programs and generates no
+code (README). So everything here is still unbuilt.
+
+### Where docs/07 differs from system §11
+
+System §11 is **not changed** by this. [Question 33](open-decisions.md) asks the
+owner about the reload rules; the other rows are for LLD M00-2.
+
+| Subject | docs/07 | [system §11](../design/system.md) |
+|---|---|---|
+| Changeable statics in a reloadable image | forbidden: no `Atomic`, `RawCell`, `@noinit` or `@extern` static; all state is passed in by the host | carried to the new code by name and fingerprint (§11.11, V-05, V-10) |
+| `@thread_local` | only in the program and images loaded with it; never in one loaded later or reloadable | every image, loaded modules included (§11.5, V-13) |
+| Migration | none; write the state out and read it back | `migrate(StateV1) -> State`, statics too (§11.11, V-11) |
+| Who owns the state's type | the host or another non-reloadable home; editing it, or a method in its package, needs a new host | may change under a running process through `migrate` |
+| What can be reloaded | only images built as *reloadable* and obeying three rules; they declare conformances only for their own types | libraries and modules alike; every image that differs goes as one set (§11.1, §11.9) |
+| Quiescence | none needed: old and new code run side by side | full quiescence for a layout or thread-protocol change; `revert()` |
+| Runtime symbols (`memcpy`, ...) | hidden in each image | defined in the root and imported (§11.1, V-19) |
+| Panic handler | the executable's, imported by libraries | the root's: agrees |
+| Packages and `static`s | one home per package; only packages with no static may be copied, from the same build | one definition per `static`; monomorphized code may be duplicated (§11.3) |
+| Exporting | explicit `@export`; other bodies opaque | derived from `public`, no attribute (§11.3, V-04) |
+| Interface check | one hash over the whole interface file | stamp, per-image interface hash, type fingerprints (§11.4) |
+| Loading at run time | `Image.open`, then `find` of an `fn` by name and type; needs the `Load` capability | `load[E]` of one typed entry table, no lookup by string; gated by the manifest's `loads` (§11.7, §11.8) |
+| Stack need of a suspending export | declares `@stack(max: N)` and callers count the budget | computed need recorded; a reload may not grow it (§11.11 check 6, V-17) |
+| C libraries | `@extern("C")` interface; may run constructors | no C `dlopen`; any initializer is refused (§11.3) |
+| Agree | no load-time code, eager binding, no unload, no interposition | the same |
 
 The interface hashes and type fingerprints below are memory-safety checks on
 mismatched builds, not versioning: they apply from the first build, while

@@ -15,8 +15,8 @@ restart; the log is readable; programs load shared libraries.
 |---|---|
 | wire format, interface generator, carriage, dispatcher, queue library | 9P and `gate` (M5) |
 | Node protocol, server library (NodeTree), namespaces, `/srv`, bulk rings, watch, reconnect | the volume and `fs` (M9) |
-| launch path, startup block, exit record, notes, launcher, supervision library, manifests, `/proc`, crash records in memory | install records and volume apps on disk (M5 store, M9 volume) |
-| bootfs service; log service | console, input, settings, plumber, time (M10 to M12) |
+| launch path, startup block, exit record, notes, launcher, supervision library, manifests, minimal `/proc` (`status`, `args`, `ctl`), crash records in memory | install records and volume apps on disk (M5 store, M9 volume) |
+| bootfs service; log service | console and input (M10), settings and plumber (M11), time, the rest of `/proc`, stored crash records (M12) |
 | heartbeat interface to the watchdog | the remote set's members beyond supervisor, log, `/proc` |
 | `ld`, shared libraries, module load | hot reload (M8) |
 
@@ -40,7 +40,7 @@ All services here link statically at first; the remote set stays static
 2. Carriage and dispatcher; then Node and NodeTree.
 3. bootfs, namespaces, the one launch path.
 4. Launcher: manifests, order, ready, restart policy, badges and grant records,
-   faults, `/proc`, shutdown order; userboot shrinks to starting it.
+   faults, minimal `/proc`, shutdown order; userboot shrinks to starting it.
 5. Reconnection, watch, bulk rings; log service.
 6. Heartbeat: launcher to kernel watchdog gate ([platform §4.5](../design/platform.md)).
 7. `ld` and libraries (needs part B). Then dynamic becomes the default for

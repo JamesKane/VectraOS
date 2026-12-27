@@ -4,7 +4,128 @@ Numbers never change. Each open item has a recommended answer; none is settled
 until it is in the Decided table.
 `X-nn` refers to [consistency.md](consistency.md).
 
-No numbered question is open. New ones are added here.
+33 to 43 are open, from the [milestone designs](../milestones/README.md). 33
+holds up the linking design (M0), so it is the first one needed; 42 is asked
+only at RC1 stabilisation.
+
+## Open
+
+### 33. Should Vestra's hot reload rules replace system §11's carry-over and migration?
+
+Two designs disagree. [system §11.11](../design/system.md) carries a reloadable
+image's `Atomic` and `RawCell` statics to the new code, allows `@thread_local`
+there, and moves state to a changed layout with a developer-written `migrate`.
+Vestra's `docs/07-dynamic-linking.md`, a second draft and not yet part of SPEC,
+records as agreed by the user on 2026-12-27 that a reloadable image has no
+changeable or special statics and no `@thread_local`, that the state's type
+belongs to the host, and that there is no migration. The full list of
+differences is in [vestra-requirements](vestra-requirements.md).
+
+**Recommendation: yes.** It still meets decision 2 (shared libraries and hot
+reload from the first version), removes the riskiest loader code, and makes old
+and new code safe to run together with no quiescing for layouts.
+
+**What is lost:** a change to the state's type, or to a method in the package
+that declares it, needs the host process restarted. The state survives only if
+the program wrote it out and reads it back. A library that holds a changeable
+static or a thread-local cannot be hot reloaded at all, only replaced by
+restarting the processes that use it. Migration can be added later, but would
+need the language to accept it.
+
+Settle runtime symbols with it: the draft hides `memcpy` and the like in each
+image; keeping one set in the root (V-19) is recommended.
+
+If yes, system §11, V-05, V-10, V-11, V-13 and [M8](../milestones/M08-live-change.md)
+are edited to match. Until then none of them changes.
+
+### 34. What language is the host tool `vx` written in?
+
+`vx` builds, makes disk images, runs QEMU and, from M5, speaks the session
+protocol to a node ([platform §8](../design/platform.md) question 3).
+
+**Recommendation:** Swift for build, image and QEMU (Swift is already needed to
+build the compiler); the session client in Vestra on the hosted target at M5,
+so the wire and handshake code exists once.
+
+### 35. Does RC1 defend against speculative execution?
+
+[kernel §7](../design/kernel.md) question 4 (F-kernel-25) has no answer. It
+affects the kernel's entry path (M1).
+
+**Recommendation:** no mitigations beyond firmware defaults (a hobby system,
+not hardened), recorded, with the entry path left able to take them later.
+
+### 36. May the first board deploy delete the original's installed system?
+
+VectraOS's ESP, the 249 MiB partition on the board's second NVMe drive, holds
+the original's installed system, which leaves no room for two boot slots. It is
+the only partition we may write.
+
+**Recommendation: yes**, after copying its files off. No other partition is
+touched.
+
+### 37. Where is the board's writable partition configured?
+
+The NVMe driver refuses writes outside an allowed partition, because the drives
+are shared with other systems ([drivers §7](../design/drivers.md) Q1).
+
+**Recommendation:** nowhere for the ESP: it is the boot partition the boot
+record (BootInfo) names. The volume is added by GUID and type in the node
+files, and the driver still checks both.
+
+### 38. Where does the encrypted volume live on the 6 Plus?
+
+Today only VectraOS's ESP is writable, and the tool that formats a volume
+(`vx disk`) runs on the development machine.
+
+**Recommendation:** you create one dedicated partition from the host OS, once;
+its GUID goes in the node files and the NVMe write gate. Formatting is then
+done over a session by the same code pushed to the board, so re-formatting
+needs no host-OS boot.
+
+### 39. May the volume be unlocked over a remote session?
+
+A reboot or warm boot forgets the key, so each one needs the passphrase typed
+at the board. Decision 22 gives `keyd` two askers: the trusted prompt and the
+console.
+
+**Recommendation: yes**, a third: a typed `unlock` operation on an `admin`
+session, passed by `gate` to `keyd`. The cost is that the passphrase crosses
+the network (inside the encrypted session) and a stolen `admin` key can try
+passphrases.
+
+### 40. Are `vt` and the window-manager plug-ins out of RC1?
+
+[scope](scope.md) reads `vt` and the plug-ins (chords, master-stack) as not in
+RC1, but [desktop](../design/desktop.md) §3.13 makes `vt` the terminal's
+emulator and §3.14 lists two providers for keys and layout.
+
+**Recommendation:** `vt` is built as a library inside the terminal, not a
+separate program; default chords and layout are built into the compositor; no
+separate provider programs in RC1.
+
+### 41. Does RC1 need an SD host (SDHCI) driver?
+
+[scope](scope.md) lists SD, but the 6 Plus microSD slot is a USB card reader
+([drivers §6.2](../design/drivers.md)).
+
+**Recommendation: no.** The slot works through USB storage, which satisfies
+"SD". Write SDHCI when a board needs it.
+
+### 42. Which gates switch on at RC1 stabilisation? (asked at M13)
+
+Decision 14 leaves this until then, to be chosen with baseline figures in hand.
+
+**Recommendation:** both architectures build; host unit and QEMU boot tests;
+the remote-loop fault list; versioning checks. Budgets, size and lint only
+report. A board run is owed per release, never per merge.
+
+### 43. Must builds after RC1 read an RC1 volume and trusted store?
+
+It settles what on-disk formats may do after the freeze.
+
+**Recommendation: yes.** From the freeze, on-disk formats change only behind a
+version or feature flag.
 
 ## Decided
 

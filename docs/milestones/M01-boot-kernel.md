@@ -17,6 +17,7 @@ by a test program.
 | GICv3 and LAPIC as far as timer and inter-processor interrupts; PL011 and 16550 | ITS, device interrupts (M4) |
 | boot-image format and loading one first program | real userboot and bootfs (M2, M3) |
 | the ring module (the kernel log and trace need it) | ring use between programs (M2) |
+| the kernel wall clock, set from the firmware clock | RTC driver and `time` service (M12) |
 | one test harness, host kernel tests, model checker, benchmark program | board |
 
 ## Parts
@@ -38,7 +39,7 @@ by a test program.
 2. Kernel ABI written as the one interface description ([kernel §3.3](../design/kernel.md)), all groups, before anything calls it (LLD M01-1).
 3. Loader and boot stage to a kernel that prints, on both arches.
 4. Frame allocator, address spaces, object lifetimes; host `Machine` with them.
-5. Traps, syscall entry, one user thread; then threads, scheduler, SMP.
+5. Traps, syscall entry, one user thread, the first program loaded from the boot image; then threads, scheduler, SMP.
 6. Panic record, watchdog, trace, benchmarks, slot scenarios.
 
 The harness ([platform §4.6](../design/platform.md)) comes with step 3 and every later step adds to it.
@@ -50,6 +51,7 @@ The harness ([platform §4.6](../design/platform.md)) comes with step 3 and ever
 - BootInfo, the user-visible boot-facts page, the support page.
 - Slot record and manifest (M5 `update` writes them; they are costly to change
   once the board is deployed, [remote loop §5](../architecture/remote-loop.md)).
+- Boot-image format: build tool, M2 userboot, M3 bootfs.
 - Ring format ([kernel §3.11](../design/kernel.md)); log and trace records.
 - Harness verdict protocol; `test.arch_run` and kernel budget rows.
 
@@ -109,7 +111,5 @@ Shown in QEMU on both arches unless said:
 
 ## Questions
 
-1. Speculative-execution threat model ([kernel §7](../design/kernel.md) question
-   4, F-kernel-25) has no recommendation. Recommendation: no mitigations
-   beyond firmware defaults for RC1 (a hobby system, not hardened); record it
-   so M01-4 keeps the entry path able to take them later.
+**35** in [open-decisions.md](../architecture/open-decisions.md):
+speculative-execution threat model.

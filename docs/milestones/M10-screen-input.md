@@ -12,7 +12,7 @@ the trusted prompt and lock. The same in QEMU.
 |---|---|
 | xHCI, hubs, HID; the input service ([drivers](../design/drivers.md) §3.10 USB, Input; [services](../design/services.md) §3.9) | USB storage and SD (M12); EHCI |
 | Linlon-D6 and DisplayPort transmitter, display class, EDID, hotplug (drivers §3.10 Display, §6.4); second SMMUv3 unit | GPU, any GPU renderer, video, capture |
-| provider claims the two above need: power domains, clocks, resets, pins/GPIO, PHY, I2C, SCMI (drivers §3.6, §6.7) | power and thermal policy (M12) |
+| the providers the two above need, on M4's claim mechanism: power domains, clocks, resets, pins/GPIO, PHY, I2C, SCMI (drivers §3.6, §6.7) | power and thermal policy, providers nothing here needs (M12) |
 | compositor: windows, stacking, focus, workspaces, tiling, clipboard, drag, menu-bar strip, prompt, lock, providers ([desktop](../design/desktop.md) §2-§4) | notices, studio, theme effects (desktop §1) |
 | SDK window and event layer (desktop §3.10); text stack and theme process sufficient for frames and prompt (§3.16, §4.10) | widgets, apps, settings service (M11); compiled-in defaults here |
 | console on the boot framebuffer handing over (services §3.8) | a second renderer |
@@ -21,7 +21,7 @@ the trusted prompt and lock. The same in QEMU.
 
 | From | What |
 |---|---|
-| M3, M4 | launcher and per-client services; devmgr, leases, DMA, interrupts |
+| M3, M4 | launcher and per-client services; devmgr, leases, DMA, interrupts, provider claims |
 | M6 | ACPI, ITS, PCIe and SMMUv3 on the board; `platform_framebuffer` |
 | M8 | module reload, so compositor and providers are built hackable from the start (desktop §3.11) |
 | M9 | lock flag and grants in the trusted store; `keyd` asker; theme files on the volume (built-in face and theme without it) |
@@ -46,14 +46,13 @@ theme process ──resolved theme image──> compositor, apps      factotum �
 | shortcuts, prompt, lock (§3.6); window-manager protocol | M11 programs; launcher and factotum |
 | input tree (`cons`, `kbd`, `mouse`) and injection ports (services §3.9) | console, terminal, tests |
 | USB bus library: asynchronous transfers, removal | M12 storage |
-| provider claim capabilities | M12 audio, thermal, RTC |
 | text library API and atlas (desktop §3.16) | M11 |
 
 ## Order of work
 
 1. Compositor, SDK window layer and input service in QEMU on virtio-gpu and `qemu-xhci`.
 2. Text core with the built-in face; theme process; frames.
-3. Board: provider claims, then xHCI and HID (compositor on the boot framebuffer, which needs no display driver).
+3. Board: the providers, then xHCI and HID (compositor on the boot framebuffer, which needs no display driver).
 4. Trusted prompt, lock, factotum lock client; `keyd` through the prompt.
 5. Board: display SMMU takeover with scanout live, then linlon and dptx, mode set, hotplug, scale.
 6. Module builds of compositor and providers; budgets.
@@ -75,8 +74,7 @@ F-services-32, -33, -35; F-graphics-45, -51.
 | M10-2 | Compositor core and trusted path | state thread and frame snapshot, damage rect list, focus passes, input routing order, prompt and lock drawing and input ownership, secret buffers, layout provider answers | Fable: concurrency and trust |
 | M10-3 | USB host, HID and input | ring ownership, DMA lifetimes, hub and enumeration state, asynchronous submit and cancel, error and controller reset, removal with held keys, hostile descriptors | Fable: DMA memory safety, and a bus interface M12 builds on. xHCI is `unconfined` (decision 27) |
 | M10-4 | Display engine, link and display SMMU | claiming a live unit without faulting scanout, image lifetime against the engine, mode-set and teardown order, `lost` and recovery, link training state | Fable: isolation (IOMMU) and memory safety |
-| M10-5 | Provider claims | typed claims, reference counts, release on consumer death, provider restart without glitching, power-up as data | Fable: interface many drivers build on. If M6 or M7 already designed it, this is only the delta |
-| M10-6 | Text stack and theme process | run and cluster API, fallback, atlas ownership, parser limits, the published theme image and how a reader validates it | Fable: interface many components build on; isolation from hostile fonts |
+| M10-5 | Text stack and theme process | run and cluster API, fallback, atlas ownership, parser limits, the published theme image and how a reader validates it | Fable: interface many components build on; isolation from hostile fonts |
 
 ## Hardware sessions
 
@@ -100,7 +98,7 @@ F-services-32, -33, -35; F-graphics-45, -51.
 - Display bring-up: register reads of an unpowered block stop the machine; the display SMMU is off at entry and its power domain is unknown (kernel §3.7). Each wrong guess costs a person a power cycle.
 - 4K on the CPU is memory-bandwidth bound (desktop §6); 4 ms may not hold.
 - AML and SCMI paths for clocks are partly wrong on Sky1 (drivers §6.1).
-- README lists power and clocks under M12, but USB, DisplayPort and the display engine need them here. This HLD takes the claim mechanism; M12 keeps policy.
+- USB, DisplayPort and the display engine need power and clock providers before M12; they are written here, on M4's claims.
 - LTR text only; the run-based API is the only provision for bidi.
 
 ## Questions

@@ -14,7 +14,7 @@ M6 then has nothing left to invent but hardware.
 
 | In | Out (where) |
 |---|---|
-| `net`: Ethernet, ARP/NDP, IPv4/IPv6, DHCP, ICMP, UDP, TCP, `/net` with grants ([services §3.1](../design/services.md)) | `ndb` (`cs`, `dns`), SNTP, TLS client: no milestone names them (see the list note below) |
+| `net`: Ethernet, ARP/NDP, IPv4/IPv6, DHCP, ICMP, UDP, TCP, `/net` with grants ([services §3.1](../design/services.md)); `ndb` (`cs`, `dns`, [services §3.2](../design/services.md)) | SNTP (M12); TLS client (not in RC1: [scope](../architecture/scope.md) does not ask for it) |
 | `factotum`: what `noise-ik` and the node key need, per-client scope ([services §3.5](../design/services.md)) | keys kept on a volume, consent prompts, lock screen (M9, M10) |
 | `gate`: Noise, trust list, built-in session operations, then 9P export and import ([services §3.3](../design/services.md), [system §6](../design/system.md)) | swarm; rc behind `session <command>` (M11) |
 | operations `status`, `log`, `push`, `run`, `warmboot`, `update`, `commit`, `rollback`, `reboot`, `panic-record` | `restart` and module reload (M8) |
@@ -27,8 +27,8 @@ M6 then has nothing left to invent but hardware.
 | From | What |
 |---|---|
 | M1 | loader with slots and record decision module, boot stage, BootInfo, panic record, watchdog arming, log ring |
-| M2 | calls, waits, rings, userboot, bootfs |
-| M3 | launcher and supervision (ready, restart, `shutdown` lines), namespaces and grants, Node protocol, log, shared-library loader, a `/proc` with at least `status` and `ctl` |
+| M2 | calls, waits, rings, userboot |
+| M3 | launcher and supervision (ready, restart, `shutdown` lines), namespaces and grants, Node protocol, bootfs, log, shared-library loader, minimal `/proc` |
 | M4 | devmgr with `quiesce` on every driver, SMMUv3, virtio-net, virtio-blk, panic quiesce list |
 | M0 | the build refuses an image without the remote set (R3) and checks its dependency closure (R4) |
 
@@ -55,6 +55,8 @@ M6 then has nothing left to invent but hardware.
 
 1. `net` in host tests against an in-memory link; then on virtio-net: address, TCP.
 2. `factotum`, `gate` handshake and trust; `vx status`, `vx log`.
+   `ndb` follows on the same stack; its database is the image's copy until
+   there is a volume (M9). It is not in the remote set.
 3. `push`, `run`. The loop is now usable in QEMU for programs.
 4. Warm boot, then heartbeat and deadline. Kernel changes now go over the loop.
 5. ESP service, `update`, trial, commit, fallback.
@@ -116,12 +118,6 @@ configuration listing and copies them over (read-only, one host boot, recorded).
   the images with a second implementation (`vx fsck`, host tools).
 - QEMU proves neither the watchdog's board method nor devices that will not stop.
 - amd64 has no watchdog or IOMMU driver: the hang tests there end by deadline.
-
-## Milestone list note
-
-`/proc` is in the remote set ([platform §7.1](../design/platform.md)) but the
-README puts "/proc" in M12. M3 must give the minimum listed under Needs. `ndb`,
-`plumber`, the console and time services have no milestone.
 
 ## Questions
 

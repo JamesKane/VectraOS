@@ -23,7 +23,7 @@ M0 to M12, each with its exit shown or its gaps listed.
 
 1. **Inventory** (before the freeze): a table of scope rows against the evidence that shows each; every finding id in `extraction/findings` marked closed, deferred with reason, or open; every value still "(proposed)" or "unset" settled from measurement (storage Q4, platform §5 "report" rows that matter).
 2. **Baseline**: record all budget rows on the board on release builds; run `board-test`; full QEMU suite on both arches.
-3. **Gate choice** (owner, Q1): made on the baseline figures, so no gate starts out failing.
+3. **Gate choice** (owner, question 42): made on the baseline figures, so no gate starts out failing.
 4. **Freeze**: features stop; one change switches on the freeze list: protocol version numbers and negotiation, interface baselines and compatibility checks, append-only ordinals, call-count and interface ceilings, on-disk format version and feature checks. Stamps, fingerprints and validation were on from the start and stay.
 5. **Fix** under the chosen gates.
 6. **Release**: build from a clean tree, update the board over the loop, final acceptance run, record the commit and results.
@@ -48,7 +48,7 @@ The sweep in step 1 also catches any finding no earlier milestone claimed.
 
 | Id | Title | Must settle | Reviewer |
 |---|---|---|---|
-| M13-1 | What versioning means | per boundary: what is numbered, what is negotiated, what is refused, how a baseline is checked, what RC1 promises to the next build (Q2), how a push crosses a version change with fallback | Fable: an interface everything builds on |
+| M13-1 | What versioning means | per boundary: what is numbered, what is negotiated, what is refused, how a baseline is checked, what RC1 promises to the next build (question 43), how a push crosses a version change with fallback | Fable: an interface everything builds on |
 
 The inventory, gate list and release steps are lists, not designs.
 
@@ -80,7 +80,5 @@ The inventory, gate list and release steps are lists, not designs.
 
 ## Questions
 
-| # | Question | Recommendation |
-|---|---|---|
-| Q1 | Which gates switch on (decision 14 leaves it to stabilisation)? Ask at step 3. | Both arches build; host unit and QEMU boot tests; the remote-loop fault list; versioning checks. Budgets, size and lint keep reporting only. A board run stays owed per release, never per merge |
-| Q2 | Must later builds read an RC1 volume and trusted store? | Yes: from the freeze, on-disk formats change only behind a version or feature flag |
+In [open-decisions.md](../architecture/open-decisions.md): **42** (which gates
+switch on; asked at step 3) and **43** (must later builds read an RC1 volume?).

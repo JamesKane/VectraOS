@@ -27,7 +27,11 @@ refused or undone, and the session stays up.
 | M4 | instance end, stream freeze and reset |
 | M5 | push, exec holder, session protocol, stamp check |
 | M6, M7 | the board; not needed to start, all of it runs in QEMU first |
-| Vestra | hot-reload items of [vestra-requirements](../architecture/vestra-requirements.md): V-09 to V-13, V-17, V-18, V-21, V-22. The "linking model" of M3 (V-01 to V-08, V-14, V-19) is not enough, and no milestone names these. Parts 1 and 2 below need none of them |
+| Vestra | hot-reload items of [vestra-requirements](../architecture/vestra-requirements.md): V-09 to V-13, V-17, V-18, V-21, V-22. M3's part B of the linking model is not enough: these are [M0](M00-toolchain.md)'s part C, due during M5 to M7. Parts 1 and 2 below need none of them |
+
+Question **33** in [open-decisions.md](../architecture/open-decisions.md) decides
+whether reload keeps carried statics, TLS and `migrate`. This page follows
+system §11 as it stands; if 33 is accepted, migration and V-11 drop out.
 
 ## Parts
 

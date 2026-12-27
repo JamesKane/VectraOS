@@ -22,8 +22,9 @@ records, and the board test that checks them.
 | From | What |
 |---|---|
 | M3, M5 | supervision, log, remote set. The remote set already needs `/proc` and the log ([platform](../design/platform.md) §7.1): M3/M5 deliver that minimum; this milestone completes `/proc` |
+| M4 | provider-claim mechanism |
 | M9 | volume for `/data/crash` and audio volume; block contract |
-| M10 | USB bus library, provider claims, input |
+| M10 | USB bus library and the display's and USB's providers, input |
 | M11 | settings, deskbar gauges, preferences |
 
 ## Parts and how they fit
@@ -95,6 +96,5 @@ machines are already written.
 
 ## Questions
 
-| # | Question | Recommendation |
-|---|---|---|
-| Q1 | [scope](../architecture/scope.md) lists SD, but drivers §6.2 says the 6 Plus microSD slot is a USB card reader. Is an SDHCI driver needed for RC1? | No: the card slot through USB storage satisfies "SD"; keep SDHCI out until a board needs it |
+**41** in [open-decisions.md](../architecture/open-decisions.md): is an SDHCI
+driver needed for RC1?

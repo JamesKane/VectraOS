@@ -14,7 +14,7 @@ edited while it runs.
 | toolkit core and kit, menus, actions, accessibility tree ([desktop](../design/desktop.md) §3.15) | GPU renderer, bidi and complex scripts |
 | full text stack (§3.16); themes, six shipped, high contrast (§3.8); icons (§3.9); PNG ([graphics](../design/graphics.md) §9) | theme effects, per-theme cursors, other codecs |
 | terminal stream, terminal, vt, rc, multi-call commands, `man` over the page format (§3.13; [system](../design/system.md) §14) | guide viewer, C programs |
-| deskbar, tracker (spatial windows, queries, file chooser, trash), preferences (§3.14) | notices, inspector, about, capture; `chords` and `master-stack` as separate plug-ins and `vt`/`drive` are "not named" in [scope](../architecture/scope.md), see Questions |
+| deskbar, tracker (spatial windows, queries, file chooser, trash), preferences (§3.14) | notices, inspector, about, capture; `chords` and `master-stack` as separate plug-ins and `vt`/`drive` are "not named" in [scope](../architecture/scope.md), see question 40 |
 | settings service (system §16), plumber ([services](../design/services.md) §3.10) | app store, browser, editor |
 | kit apps as modules with hot reload (desktop §3.11) | on-device compiler (system §11.14) |
 
@@ -108,6 +108,5 @@ rc and the commands need no LLD: the grammar is given and the oracle checks it.
 
 ## Questions
 
-| # | Question | Recommendation |
-|---|---|---|
-| Q1 | [scope](../architecture/scope.md) reads `vt` and the window-manager plug-ins (chords, master-stack) as not in RC1, but desktop §3.13 makes `vt` the terminal's emulator and §3.14 lists the two providers. Confirm? | `vt` is built as the terminal's internal library, not a separate program; default chords and layout are built into the compositor; no separate providers in RC1 |
+**40** in [open-decisions.md](../architecture/open-decisions.md): `vt` and the
+window-manager plug-ins.

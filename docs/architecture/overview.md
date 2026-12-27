@@ -6,7 +6,8 @@ swarm of your own machines. It is a hobby system, not hardened. This rewrite
 is in Vestra and owes the Swift original nothing but its lessons.
 
 **Status.** The decisions in [open-decisions.md](open-decisions.md)'s Decided
-table are made and folded into these pages; no numbered question is open. The
+table are made and folded into these pages; its open section holds the questions
+waiting on the owner. The
 pages keep smaller questions in their last sections, and mark values that may
 still change as proposed.
 
@@ -54,25 +55,8 @@ tested from the start to keep the per-arch seams honest.
 
 ## Order of work
 
-Each step needs the one before it. Networking, the remote session, push, warm
-boot, update with fallback, and remote logs come as early as their dependencies
-allow, well before the desktop ([remote-loop](remote-loop.md)). amd64 in QEMU
-is built from M2 on; a build break there blocks merges, as on arm64. Nothing else
-blocks a merge before RC1 stabilisation. QEMU work runs unattended; every test on
-hardware has a person in the loop, so board steps are batched
-([remote-loop §3.1](remote-loop.md)).
-
-| Milestone | Contents |
-|---|---|
-| M0 Readiness | Vestra can build the kernel, boot and static programs ([platform](../design/platform.md) §7); the linking items ([vestra-requirements.md](vestra-requirements.md)) are listed but do not hold up the remote loop |
-| M1 Contracts | kernel ABI (calls in flight, Counter, streams), ring, BootInfo, records, error list, reviewed as one set and still free to change |
-| M2 Kernel | kernel, loader and boot stage, harness in QEMU arm64 and amd64: slots, watchdog, panic record, trace; SMMUv3 on arm64 |
-| M3 Remote loop, QEMU | system layer, launcher, devmgr, virtio-net, net, factotum, gate, push, logs, warm boot; then virtio-blk, ESP service, update |
-| M4 Remote loop, board | console, PCIe, SMMUv3, RTL8126, session, warm boot, base image (the last ordinary host-OS boot); then NVMe, update, trial and fallback |
-| M5 Base system | through the loop: module push, shared libraries and hot reload, USB, input, audio, display, small devices, the volume and file system, the other services |
-| M6 Desktop | compositor, toolkit, terminal, shell and the rest of the program list, rendering on CPU |
-| **RC1** | feature freeze; versioning is switched on; budgets judged on the board |
-| After RC1 | Mali and the graphics APIs, NPU, VPU, then what the first cut left out |
+The milestones to RC1, their order and their designs are in
+[../milestones/](../milestones/README.md).
 
 ## Documents
 
@@ -81,6 +65,7 @@ hardware has a person in the loop, so board steps are batched
 | [open-decisions.md](open-decisions.md) | What the owner decided; new questions go here |
 | [remote-loop.md](remote-loop.md) | Changing a running board without a host OS |
 | [scope.md](scope.md) | What RC1 holds |
+| [../milestones/](../milestones/README.md) | Milestones to RC1 and their high-level designs |
 | [names.md](names.md) | Shared names, ports and numbers |
 | [consistency.md](consistency.md) | Conflicts found between the design pages and their state; kernel requirements |
 | [vestra-requirements.md](vestra-requirements.md) | What Vestra and vestrac must provide for shared libraries and hot reload |

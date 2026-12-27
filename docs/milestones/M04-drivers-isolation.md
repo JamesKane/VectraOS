@@ -15,8 +15,9 @@ the SMMU on arm64.
 | lease, Window, Line, Stream, Trap, ports (amd64), quiesce list, contiguous memory | warm boot (M5) |
 | SMMUv3 backend; MSI through ITS and LAPIC; wired lines | an amd64 IOMMU (decision 28): its devices show `unconfined` |
 | devmgr, matching, grants, lifecycle, supervision, device tree and events | devicetree |
+| provider-claim mechanism for power, clock and reset: typed claims, reference counts, release on consumer death | the providers and policy: NIC's in M6 if it needs one, display's and USB's in M10, the rest in M12 |
+| trace hand-out and machine-wide pressure lease rights ([M1](M01-boot-kernel.md), [M2](M02-ipc-objects.md)) | |
 | static ACPI tables and PCI enumeration | ACPI namespace and AML (M6, M06-1); board quirks (M6) |
-| a `provider` kind reserved in the grant | provider claims: power, clock, reset, buses (M10) |
 | port kit; virtio-net and virtio-blk; net and block class contracts | `net` service (M5), NVMe (M7) |
 
 ## Parts
@@ -40,6 +41,7 @@ the SMMU on arm64.
 5. Driver framework over a model device (host tests use the shipping code).
 6. virtio-blk, then virtio-net; instance end, restart, unplug, hang.
 7. Quiesce list and the panic path.
+8. Provider claims against a model provider.
 
 ## Interfaces others rely on
 
@@ -48,7 +50,7 @@ the SMMU on arm64.
 - `Stream` operations and the freeze rule (I3).
 - Port kit and the block and net contracts: `net` (M5), NVMe (M7), `fs` (M9).
 - Device records and names; platform-record format (board entries in M6).
-- The grant's `provider` entries: M10 fills them.
+- Provider claim capabilities and the grant's `provider` entries: M6, M10, M12.
 - Block class helper (slots, deadline, reset): M7 NVMe.
 - IOMMU `Machine` backend: must also fit VT-d and AMD-Vi.
 
@@ -67,7 +69,8 @@ the SMMU on arm64.
 |---|---|---|---|
 | M04-1 | Leases and interrupts | subset derivation, severing across cores, shared lines, vector budget, ITS commands with bounded polls, quiesce list | Fable: isolation and concurrency |
 | M04-2 | Streams and SMMUv3 | tables, claim without an invalid entry, take-over of an enabled unit, attach/detach/invalidate order, faults, freeze, a wedged unit, non-coherent tables | Fable: isolation; unrecoverable if wrong |
-| M04-3 | devmgr and the driver framework | grant, state machine, instance end, device reset and quiet, port kit, DMA loans, reserved provider entries | Fable: isolation; every driver builds on it |
+| M04-3 | devmgr and the driver framework | grant, state machine, instance end, device reset and quiet, port kit, DMA loans, `provider` entries | Fable: isolation; every driver builds on it |
+| M04-4 | Provider claims | typed claims, reference counts, release on consumer death, provider restart without glitching, power-up as data | Fable: interface many drivers build on |
 
 ## Hardware sessions
 
@@ -95,7 +98,7 @@ input; M6 uses them for AML.
   or its event-queue storm (kernel §3.7 "Unknown").
 - QEMU does not show stale caches for a non-coherent ITS.
 - Whether the Sky1 RTL8126 path needs a power or reset claim is unverified.
-  Providers are M10; if the NIC needs one, that part moves into M6.
+  The claim mechanism is here; a provider the NIC needs is written in M6.
 
 ## Questions
 

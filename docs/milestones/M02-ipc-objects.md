@@ -48,7 +48,6 @@ programs from the boot image.
 - Counter: M4 port kit, GPU, audio, display.
 - Pager operations: M9 `fs`. Settle them now though the user comes late
   (R-19 in [consistency](../architecture/consistency.md)).
-- Boot-image format: build tool, bootfs.
 
 ## Findings to close
 

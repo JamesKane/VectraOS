@@ -16,7 +16,7 @@ change costs no host-OS boot.
 | In | Out (where) |
 |---|---|
 | kernel on Sky1: PL011 from DBG2, 12 mixed cores, GIC-700 and ITS, SBSA watchdog | cpufreq, thermal, idle states (M12) |
-| ACPI tables and namespace, PCIe enumeration (MCFG) in devmgr | power, clock and reset providers unless the NIC path needs one |
+| ACPI tables and namespace, PCIe enumeration (MCFG) in devmgr | power, clock and reset providers, unless the NIC path needs one (written here, on M4's claim mechanism) |
 | SMMUv3 on the PCIe unit (`0x0B010000`), taken over from firmware if on | display unit (M10), NPU (after RC1) |
 | RTL8126 driver with its microcode | NVMe (M7), USB (M10) |
 | the M5 remote set and warm boot on real devices; base image; default boot entry | writing any disk from VectraOS (M7) |
@@ -123,7 +123,5 @@ F-drivers-11, -17, -20, -46; F-drivers-08 (the interpreter's share).
 
 ## Questions
 
-1. VectraOS's ESP (the 249 MiB partition on the second NVMe) holds the
-   original's installed system, which leaves no room for two slots. May session C
-   delete it? **Recommend yes**, after copying its files off; no other partition
-   is touched.
+**36** in [open-decisions.md](../architecture/open-decisions.md): may session C
+delete the original's installed system from VectraOS's ESP?

@@ -81,7 +81,7 @@ F-system-23, -117; F-desktop-02; F-services-17, -30.
 |---|---|---|---|
 | M09-1 | Taisce on disk and commit | layouts; allocator groups and held/deferred/retired blocks; commit and intent-log flush order; mount choice and replay; space reserves; snapshot deadlists; validation of everything read; room for subvolumes and the swarm slot | Fable: crash consistency |
 | M09-2 | `fs` cache, pager and concurrency | writer and reader epochs, lock order, asynchronous commit, write-back against mapped stores, truncate under mapping, throttling and eviction, page-in failure, `fs` restart and unplug | Fable: shared memory and lock order |
-| M09-3 | Keys, unlock and volume creation | key derivation and tweak use, keybag and slot removal, superblock authentication, expected-encryption configuration, `keyd` memory and the `fs` capability, secret lifetime, who owns serial input, creating a volume without a host boot (Q1, Q2) | Fable: cryptography and trust |
+| M09-3 | Keys, unlock and volume creation | key derivation and tweak use, keybag and slot removal, superblock authentication, expected-encryption configuration, `keyd` memory and the `fs` capability, secret lifetime, who owns serial input, creating a volume without a host boot (38, 39) | Fable: cryptography and trust |
 | M09-4 | Trusted store and volume apps | record layout and atomic update on FAT32, path to the ESP service, grant identity (badge), program hash binding, what a damaged store means (locked, no grants) | Fable: trust and crash consistency |
 | M09-5 | Queries, watch and the second protocol | cursor lifetime, ordering bounds, live-query membership and overflow, journal trimming, admin capability split | Opus: one server, one owner; restart loses only sessions |
 
@@ -91,7 +91,7 @@ Prepared and passed in QEMU first; run by `vx` with serial captured.
 
 | Session | The person |
 |---|---|
-| H9-1 create and serve | once, boots the host OS to make the volume partition (if Q1 is accepted; recorded with its reason); confirms the partition GUID shown before the first write; types the new passphrase twice on the serial console; watches the other systems' partitions stay untouched |
+| H9-1 create and serve | once, boots the host OS to make the volume partition (if 38 is accepted; recorded with its reason); confirms the partition GUID shown before the first write; types the new passphrase twice on the serial console; watches the other systems' partitions stay untouched |
 | H9-2 crash and unlock | cuts power at moments `vx` names during a write load (several rounds), powers on, types the passphrase; finally boots the other OS to confirm it still starts |
 | H9-3 budgets | powers on and unlocks; no other hand needed for `fs.*` and `crypto.aes_xts_4k` figures |
 
@@ -114,7 +114,5 @@ Prepared and passed in QEMU first; run by `vx` with serial captured.
 
 ## Questions
 
-| # | Question | Recommendation |
-|---|---|---|
-| Q1 | Where does the volume live on the 6 Plus? The only writable partition today is VectraOS's ESP (remote-loop §3), and `vx disk` runs on a host. | You create one dedicated partition from the host OS once; its GUID goes in the node configuration and the NVMe write gate. Formatting is then done over the session by the `vx disk` code pushed to the node, so re-formatting needs no host boot |
-| Q2 | A warm boot or reboot forgets the key, so each one needs the passphrase typed at the board. May an `admin` session supply it? This adds a third asker to decision 22. | Yes: a typed `unlock` operation on `gate` that goes to `keyd`; the console and prompt stay |
+In [open-decisions.md](../architecture/open-decisions.md): **38** (where the
+volume lives on the board) and **39** (unlock over an `admin` session).

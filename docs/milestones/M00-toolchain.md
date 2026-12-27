@@ -28,10 +28,10 @@ model is *designed* here, so that M3 and M8 do not start the language work.
 | Checker quality | 63 of 104 non-effects conformance programs as predicted (README). On unseen programs it accepted 23 of 78 mistakes (docs/04, an older snapshot) |
 | Intermediate form | records ownership events, not values; cannot feed code generation (docs/04 §4.7) |
 | Unspecified | package manifest, imports, constant-argument inference (SPEC §16) |
-| Linking | `docs/07-dynamic-linking.md`, a second draft, uncommitted, not part of SPEC |
+| Linking | `docs/07-dynamic-linking.md`, a second draft, committed, not part of SPEC |
 
-[vestra-requirements.md](../architecture/vestra-requirements.md) "Today"
-predates the SPEC change and docs/07.
+[vestra-requirements.md](../architecture/vestra-requirements.md) "Today" lists
+where docs/07 differs from [system §11](../design/system.md).
 
 ## What later milestones need from Vestra
 
@@ -128,16 +128,6 @@ None.
 
 ## Questions
 
-1. **docs/07 and [system §11](../design/system.md) disagree on reload.** The
-   draft forbids changeable statics and `@thread_local` in a reloadable image,
-   has no migration, and hides runtime symbols per image; system §11 carries
-   statics, migrates layouts, allows TLS in modules and imports runtime symbols
-   from the root (V-05, V-10, V-11, V-13, V-19). Recommendation: adopt the
-   draft's three reload rules for RC1 (all state is in the host's object),
-   which still meets decision 2 and removes the riskiest loader code; keep
-   migration as a later addition; keep one set of runtime symbols in the root
-   (V-19). Then §11.11 is edited in the same change as M00-2.
-2. **Language of `vx`** ([platform §8](../design/platform.md) question 3).
-   Recommendation: a Swift host tool now (already needed to build the
-   compiler) for build, image and QEMU; its session client written in Vestra
-   on the hosted target at M5, so the wire and handshake code exists once.
+In [open-decisions.md](../architecture/open-decisions.md): **33** (docs/07's hot
+reload rules or system §11's; M00-2 waits on it) and **34** (the language of
+`vx`).
