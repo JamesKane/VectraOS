@@ -25,7 +25,7 @@ driver process per GPU; one way a frame reaches a window.
 
 **Release order.** The first release candidate, RC1 ([scope](../architecture/scope.md)), is the Orange Pi 6 Plus
 without GPU, NPU or VPU drivers: everything is drawn on the CPU. The Mali driver, the core library and its Mali
-backend, and the shader compiler come after RC1, and so do this page's GPU budgets and open decision 16. Of this
+backend, and the shader compiler come after RC1, and so do this page's GPU budgets and decision 16. Of this
 page RC1 needs the frame and timeline rules (§3.4, §3.5, §5.6) for CPU buffers, and PNG (§9). QEMU is a test
 tool; amd64 in QEMU is built and tested from the start, but nothing amd64-specific is an RC1 criterion.
 
@@ -34,7 +34,7 @@ there are no ports for a `vk*` or GL layer to serve.
 
 The Mali first-party path is written from a clean-room specification (`specs/valhall`, `specs/panthor`, held
 outside this repository). Implementers never read Mesa or Linux. Whether the rewrite's implementers get those
-specs is open decision 16, not needed for RC1 (proposed: yes, under the same clean-room rule); this document restates only what the
+specs is allowed under the same clean-room rule (decision 16; not needed for RC1); this document restates only what the
 repository records.
 
 ## 2. Architecture
@@ -645,7 +645,7 @@ one hostile file per limit and per past bug.
 
 | # | Question | Recommendation |
 |---|---|---|
-| Q1 | May implementers use the clean-room `specs/valhall` and `specs/panthor`? The design cannot be built without them or an equal. This is open decision 16 | proposed: yes; copy them into the rewrite's inputs |
+| Q1 | May implementers use the clean-room `specs/valhall` and `specs/panthor`? The design cannot be built without them or an equal. Decided (16) | yes; copy them into the rewrite's inputs |
 | Q2 | Compile cache per process or a system service? | per process first |
 | Q3 | Default PNG size limits | 16384 px per side and 256 MiB of output, lowered or raised by the caller |
 | Q4 | First-party shader language. Today GLSL 4.60 compiled on the host with `.spv` and arrays committed; D059's generated layouts were never built | keep GLSL on the host as a build step, no committed binaries; generate CPU and GPU layouts from one declaration (IDL) `[changed: F-graphics-32]` |

@@ -463,7 +463,7 @@ DMA not coherent; DMA 31-bit on PCIe, storage/USB below 2 GiB; touching a block 
 2. GPU fault scope is settled by [graphics §4.2](graphics.md): a group fault loses the group, an MMU fault every group of the address space.
 3. NVMe writes on a disk shared with another OS: keep the partition whitelist, from where is it configured?
 4. Persistent device ordinals: where stored, or pure bus-path names?
-5. May a driver change merge without a recorded board run? (open decision 15)
+5. Decided (15): a driver change may merge without a board run (14); the run is owed and recorded before a release.
 6. What confines a DMA master with no IOMMU in front? (open decision 27)
 
 IOMMU scope is decision 11; devicetree, K1 and EHCI follow decision 1.

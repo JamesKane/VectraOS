@@ -430,7 +430,7 @@ intent replay, must pass; like every test it blocks no merge before RC1 stabilis
 
 | # | Question | Recommendation |
 |---|---|---|
-| Q1 | Drop hard links, symlinks, uid/gid/mode/atime? This is open decision 17 | proposed: yes |
+| Q1 | Drop hard links, symlinks, uid/gid/mode/atime? Decided (17) | yes: dropped |
 | Q2 | Does `fs` or the kernel age the page cache, and does the cache count in `services.rss`? This is open decision 20 | proposed: `fs` owns it, with a kernel pressure signal; not counted |
 | Q3 | Is online rekey needed after removing a slot? | no; rekey = send to a new volume (once send exists) |
 | Q4 | Limits for `fs.seq_read_64m` and `fs.fsync_p99`? | set from first measurement on a board, ×1.5 |

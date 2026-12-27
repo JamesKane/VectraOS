@@ -779,7 +779,7 @@ Tests to write: a nested-type layout change is refused; each check 1-7 has a ref
 
 ### 11.14 Open
 
-1. May user-built (pushed) modules load into the compositor and other trusted-path processes? Recommended: yes, only through the `push` right, with a lamp showing while any such module is loaded.
+1. Decided (18): user-built (pushed) modules may load into the compositor and other trusted-path processes, only through the `push` right, with a lamp showing while any such module is loaded.
 2. Is there an on-device compiler, or is `vx reload` always from a host? (desktop §7 Q12)
 
 ## 12. TLS 1.3 client

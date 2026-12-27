@@ -9,7 +9,7 @@ separately loaded images share (§4.3)" is open (§16), and §4.3 says sharing i
 "a matter for a dynamic-linking model, which this specification does not yet
 have". The specification is under a feature freeze (§16). `vestrac` checks
 programs and generates no code (README). So everything here is unbuilt, and
-adding it is a language decision ([open decision 19](open-decisions.md)).
+adding it is an exception to that freeze, which the owner has granted ([decision 19](open-decisions.md)); SPEC.md itself does not yet record it.
 
 The interface hashes and type fingerprints below are memory-safety checks on
 mismatched builds, not versioning: they apply from the first build, while
