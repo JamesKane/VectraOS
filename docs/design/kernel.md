@@ -138,6 +138,8 @@ Object counts are bounded by budgets, not boot-time arenas `[changed: F-kernel-1
 | Status | x0 | rax | a0 |
 | Results | x1-x4 | rdi rsi rdx r8 | a1-a4 |
 
+**Speculative execution** (decision 35): RC1 has no mitigations beyond firmware defaults; this is a hobby system, not hardened. The entry and exit paths are written so that mitigations can be added later `[changed: F-kernel-25]`.
+
 IPC operations use a short entry frame and clobber callee-saved registers; stubs declare it. Every wait takes a deadline and a leeway. Deadlines are absolute nanoseconds on the counter clock: 0 is none, 1 is poll (answers WouldBlock). Leeway is how much later the kernel may wake the thread to share a wakeup.
 
 ### 3.2 Statuses
@@ -522,7 +524,7 @@ ASID reuse (`core/AddressSpaceIds.swift`): a core leaves the root (ASID 0, ISB) 
 1. Last-handle lifetimes for leases and scheduling contexts, replacing "dies with its maker"? (F-03)
 2. Donation through calls and lock owners as described? (F-11)
 3. Shared-address wait, or only Signals, Doorbells and Counters across domains? Keep signal wait beside Wait_Set? (F-08)
-4. Speculative-execution threat model. (F-25)
+4. Speculative-execution threat model. Decided (35): no mitigations beyond firmware defaults (§3.1).
 5. Are breakpoints and an interposed fault endpoint needed at once? Neither was built.
 
 IOMMU scope is decisions 11, 27 and 28, the panic quiesce list 12, memory pressure 20, supplies 21; rv64 follows decision 1.

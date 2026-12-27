@@ -9,16 +9,18 @@ RC1 is the Orange Pi 6 Plus with every base component except GPU, NPU and VPU
   here. It says what the milestone delivers, what it leaves out, the parts and
   their interfaces, and which parts need a low-level design. It points at
   [../design/](../design/) and does not repeat it.
-- **A low-level design (LLD)** is written where the HLD says one pays off:
-  where a mistake would be expensive to undo in code. Every LLD an HLD lists
-  is **finished before that milestone's code starts**. LLDs are in `lld/`,
-  from [the template](lld/TEMPLATE.md).
+- **A low-level design (LLD)** is listed only where being wrong would be
+  expensive to undo **and** the [../design/](../design/) page does not already
+  settle it enough to code from. One mechanism gets one LLD. What is left out
+  stays in the HLD as a note. Every LLD an HLD lists is **finished before that
+  milestone's code starts**. LLDs are in `lld/`, from
+  [the template](lld/TEMPLATE.md).
 - **Every LLD is reviewed** by Opus or Fable:
 
-| Reviewer | For a design with any of |
+| Reviewer | For |
 |---|---|
-| Fable | shared-memory or lock-order concurrency; memory safety or isolation (kernel, IOMMU, loader, hot reload); an interface many components build on; crash consistency; cryptography or trust |
-| Opus | everything else: one component, one owner of its state, recoverable by restart |
+| Fable | **only** a design centred on shared-memory or lock-order concurrency; memory safety or isolation; crash consistency; or cryptography and trust |
+| Opus | everything else, widely shared interfaces included |
 
 - **At most three review rounds.**
 
@@ -64,7 +66,7 @@ In order. Each needs the ones before it, except where "needs" says otherwise.
 | 10 | Screen and input | USB and HID, display engine, compositor on the CPU | both |
 | 11 | Desktop | toolkit, text, terminal, rc, deskbar, tracker, preferences | both |
 | 12 | Rest of the base | audio, SD and USB storage, power and clock policy, remaining providers, thermal, RTC, time, the rest of `/proc`, stored crash records | both |
-| 13 | RC1 stabilisation | feature freeze, versioning and chosen gates switched on, fixes | 6 Plus |
+| 13 | RC1 stabilisation | feature freeze, versioning and decision 42's gates switched on, fixes | 6 Plus |
 
 The language work (M0, and the linking model for M3 and M8) is in the Vestra
 repository and has the longest lead. HLDs and LLDs do not wait for it.

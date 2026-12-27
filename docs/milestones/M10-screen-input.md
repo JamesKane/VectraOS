@@ -68,13 +68,16 @@ F-services-32, -33, -35; F-graphics-45, -51.
 
 ## Low-level designs
 
-| Id | Title | Must settle | Reviewer |
+| id | Title | Must settle | Reviewer |
 |---|---|---|---|
-| M10-1 | Compositor protocol and SDK | wire types, image loan and timeline release, peer death, event coalescing and `lost`, present and configure sequencing, restart replay | Fable: shared memory, and an interface every app builds on |
-| M10-2 | Compositor core and trusted path | state thread and frame snapshot, damage rect list, focus passes, input routing order, prompt and lock drawing and input ownership, secret buffers, layout provider answers | Fable: concurrency and trust |
-| M10-3 | USB host, HID and input | ring ownership, DMA lifetimes, hub and enumeration state, asynchronous submit and cancel, error and controller reset, removal with held keys, hostile descriptors | Fable: DMA memory safety, and a bus interface M12 builds on. xHCI is `unconfined` (decision 27) |
-| M10-4 | Display engine, link and display SMMU | claiming a live unit without faulting scanout, image lifetime against the engine, mode-set and teardown order, `lost` and recovery, link training state | Fable: isolation (IOMMU) and memory safety |
-| M10-5 | Text stack and theme process | run and cluster API, fallback, atlas ownership, parser limits, the published theme image and how a reader validates it | Fable: interface many components build on; isolation from hostile fonts |
+| M10-3 | USB host, HID and input | ring ownership, DMA lifetimes, hub and enumeration state, asynchronous submit and cancel, error and controller reset, removal with held keys, hostile descriptors | Fable: DMA memory safety. xHCI is `unconfined` (decision 27) |
+
+Notes, no LLD (the design page settles it, or a mistake is cheap to fix):
+
+- **M10-1 Compositor protocol and SDK**: [desktop §3.1 to §3.3, §3.10](../design/desktop.md). Watch: image loan and timeline release, peer death, coalescing and `lost`, configure sequencing, restart replay.
+- **M10-2 Compositor core and trusted path**: [desktop §4](../design/desktop.md) gives routing, prompt and lock. Watch: state thread and frame snapshot, secret buffers.
+- **M10-4 Display engine, link and display SMMU**: [drivers §3.10](../design/drivers.md); claiming a live unit is M04-2. Watch: image lifetime against the engine, mode-set and teardown order, `lost` and recovery.
+- **M10-5 Text stack and theme process**: [desktop §3.8, §3.16, §4.10](../design/desktop.md). Watch: fallback, atlas ownership, parser limits (fuzz), validating the published theme image.
 
 ## Hardware sessions
 

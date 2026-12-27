@@ -38,7 +38,7 @@ tested from the start to keep the per-arch seams honest.
   the first version ([system §11](../design/system.md)).
 - **Restart is normal.** One supervision rule, one client reconnect rule.
 - **Nothing is versioned before a feature freeze.** Everything is rebuilt
-  together; fingerprints and validation still stop mismatched builds.
+  together; interface hashes and validation still stop mismatched builds.
 
 ## Why the original got slow
 

@@ -608,58 +608,67 @@ delayed, and this is revisited when Vulkan returns. Kept as a note.
 
 **Decided by the owner, 2026-12-27:** VectraOS has shared libraries and in-process hot reload from the first version. "shared libraries and hot reload are what makes it hackable." This section is the one loader design; desktop §3.11 and storage §4.8 refer to it. `[changed: F-system-105]`
 
-**Purpose.** Turn ELF images into a running program, share what can be shared, and replace code in a running process without losing its state.
+**The model is Vestra's** (decision 33). Loading, hashes, package homes, exports and hot reload follow `Vestra2/docs/07-dynamic-linking.md` (a second draft, not yet part of SPEC). VectraOS differs in one place, one set of runtime symbols in the root (§11.1), and adds what an operating system needs around it (§11.6, §11.7).
 
-**Not goals.** No stable ABI: everything is rebuilt together and the loader refuses a mismatch. No lazy binding, interposition, search path, C `dlopen`, or unload (§11.10). What Vestra and vestrac must provide is in [vestra-requirements.md](../architecture/vestra-requirements.md); none of it exists yet.
+**Purpose.** Turn ELF images into a running program, share what can be shared, and put new code into a running process while the state its host holds stays where it is.
+
+**Not goals.** No stable ABI: an interface does not outlive a compiler version, everything is rebuilt together and the loader refuses a mismatch. No lazy binding, interposition, search path, C `dlopen`, unload (§11.10), state migration or carried statics. What Vestra and vestrac must provide is in [vestra-requirements.md](../architecture/vestra-requirements.md); none of it exists yet.
 
 ### 11.1 Images
 
-One format: ELF64 `ET_DYN`, position-independent. One Vestra package builds one image.
+One format: ELF64 `ET_DYN`, position-independent. An image holds one or more packages; a manifest gives its kind.
 
-| Kind | Is | Reloadable |
-|---|---|---|
-| root (`lib/root`) | entry, the loader (`ld`), heap, thread creation, TLS, panic handler, the compiler's runtime symbols, the image registry | no |
-| program | the host: `main` and its loop | no: its frames are always on a stack |
-| library | code shared by many programs (std, ipc, ui, text, ...) | yes |
-| module | loaded at run time by a program: an app's live code, or an extension | yes |
+| Kind | Is | Loaded | Replaced while running |
+|---|---|---|---|
+| root (`lib/root`) | entry, the loader (`ld`), heap, thread creation, TLS, panic handler, the compiler's runtime symbols, the image registry | at start | no |
+| program | the host: `main`, its loop and the state types it shares | at start | no: its frames are always on a stack |
+| library | code shared by many programs (std, ipc, ui, text, ...) | with the program | no: restart the processes that use it |
+| loadable | an extension opened by a program | at run time | no |
+| reloadable | an app's live code, or an extension that is edited while it runs | at run time | yes (§11.11) |
 
-There is one heap, one thread list and one panic handler per process, all in the root. The loader, boot stage, kernel, userboot and bootfs are static, since they run before anything can serve a library, and so is the remote set ([platform §7.1](platform.md)), so that a session depends on no library. Any other program may link statically; dynamic is the default. To hot reload an app, keep `main` thin and put the work in a module; release builds are the same shape, so there is no second build path.
+A **module** is a loadable or reloadable image. There is one heap, one thread list and one panic handler per process, all in the root, which plays the part of the executable in docs/07. The runtime symbols (`memcpy` and the rest) are defined once, in the root, and imported; docs/07 hides a set in each image, and this is the one difference. The loader, boot stage, kernel, userboot and bootfs are static, since they run before anything can serve a library, and so is the remote set ([platform §7.1](platform.md)), so that a session depends on no library. Any other program may link statically; dynamic is the default. To hot reload an app, keep `main` thin, keep the state's types in the program and put the work in a reloadable module; release builds are the same shape, so there is no second build path.
 
 ### 11.2 One loader, inside the process
 
-The spawner maps only the root (a static PIE with relative relocations, parsed by `lib/elf`) and passes the program's image in the startup block. `ld` in the root maps and binds the program and its libraries. Start, run-time load and reload are the same code, and the registry is complete from the first instruction. `[changed: F-desktop-35]` (The original bound at start in the parent and `dlopen` inside the child: two paths, and the second's objects were missing from the object list.)
+The spawner maps only the root (a static PIE with relative relocations, parsed by `lib/elf`) and passes the program's image in the startup block. `ld` in the root maps and binds the program and its libraries. Start and run-time load are the same code, and the registry is complete from the first instruction. `[changed: F-desktop-35]` (The original bound at start in the parent and `dlopen` inside the child: two paths, and the second's objects were missing from the object list.)
 
-Steps for any load: **read and check** (headers, stamp, hashes, imports; §11.3-11.4) on a read-only mapping; **map** segments; **bind**; seal RELRO; **publish** in the registry and emit a load event (`/proc`, debugger, trace). A failure before publish unmaps everything.
+Steps for any load: **read and check** (every check is made from tables in the file, on a read-only mapping, before any of it is mapped for running; §11.3-11.4); **map** segments; **bind**; seal RELRO; **publish** in the registry and emit a load event (`/proc`, debugger, trace). A failed load leaves nothing behind. Images loaded with the program are all found, checked and bound before `main`; if anything is wrong the program does not start.
 
-### 11.3 Format and binding rules
+### 11.3 Format, homes and exports
 
 | Item | Rule |
 |---|---|
-| Lookup | two-level: an import names (library, symbol) and is looked up in that library only. Load order never changes meaning. Missing is an error |
+| Lookup | two-level: an import names its image and the item, and a symbol of the same name elsewhere is never used. Load order never changes meaning. Missing is an error |
 | Dependencies | a DAG; the build refuses cycles. A module may import libraries and the root, never another module |
-| Binding | all at load |
+| Binding | all at load; the table is read-only afterwards |
 | Relocations | RELA only: relative, absolute, GOT, PLT, TLS module and offset. Refused by name: REL, text relocations, COPY, IFUNC, anything else |
-| Exports | hidden by default; exported = the package's `public` declarations plus what its generic and inlined code must reach. The list is made by the compiler, never written by hand |
-| Weak and duplicate symbols | none across images. Each `static` has one definition, in its own package's image. Monomorphized code may exist in several images; nothing may rely on a function's or witness table's address being unique |
 | Initializers | **none.** Vestra statics are built at compile time (SPEC §4.3). An image with `DT_INIT`, an init or preinit array, or a fini array is refused. So loading runs no code of the loaded image `[changed: F-desktop-28]` |
 | Segments | W^X; data is a private copy; RELRO is read-only before publish |
 | Layout | random base per image, guard pages |
 
-### 11.4 Fingerprints
+**One home for each package.** Each loaded package has one home, the image that holds its code and its `static`s; others import it from there. The build refuses a set of images that puts one package in two of them, and so does the loader. The exception: a package that declares no `static` of any kind may be copied into several images, if all copies are the same build (equal hashes over source, configuration and compiler). Two copies of a `static` guard would mint one capability twice; two builds of one type would disagree about its private fields.
 
-The compiler writes all three into a note. Nothing is hand-maintained.
+**Conformances.** There is at most one conformance of a type constructor to a protocol in a program. An image lists each it defines whose type or protocol has its home elsewhere, and the loader refuses a second.
 
-| Hash | Covers | Checked |
+**Exports are explicit.** Only items marked `@export` cross images, never merely `public` ones. On a type or extension it covers the public members, the `deinit` and the conformances declared there. A signature names only exported and compiler-known types. Generic functions, `comptime func`s, protocol defaults and `@inline(.always)` functions are exported as source and compiled in the user; every other body is opaque, and nothing is inlined or inferred from it. A function that is not generic has no `some` in an exported signature. An exported suspending function declares `@stack(max: N)`, and callers count that budget and not the computed need. `@export` is not combined with `@symbol`, `@weak` or `@visibility`, and `@interrupt`, `@naked` and `@extern` statics are not exported.
+
+### 11.4 Interface hashes
+
+The build writes an **interface file** for each image and one hash over it. Nothing is hand-maintained.
+
+The file holds everything a user's compiled code relies on: every exported signature with its promises; every body exported as source; every type a user can hold (kind, fields or cases with types and offsets, size, alignment, asserted conformances, the `@nopanic` and `@without` marks of its `deinit`), private parts included, down through every type held by value; protocols, conformances and `const` values; the compiler's ABI number, the target and its fiber reserve, the baseline CPU features, the profile's stack factor and whole-build settings such as `@nofp`; and the hashes of the interfaces and copied packages it builds on.
+
+| Check | What | When |
 |---|---|---|
-| **stamp** | target, compiler identity, codegen options, kernel interface, root interface | every image, against the running root |
-| **interface hash** (per image) | everything another image may have compiled into itself: exported signatures with modes, capability rows, error sets and attributes; layouts of exported types; bodies of generic and inlinable functions and the private layouts they touch; TLS layout; stack need of exported suspending functions (SPEC §12.7) | each import records the hash it was built against; exact match or refuse |
-| **type fingerprint** (per persistent static, state type and module entry) | recursive: size, alignment, field names, offsets and types, enum cases and tags, generic arguments, pointees of typed pointers and boxes; flags for "holds code" (`fn`, `dyn`, closure, `StrConst`) and "holds an opaque pointer" | reload (§11.11); module entry at load `[changed: F-desktop-25]` |
+| **interface hash** | each import records the hash it was built against. Any difference is refused, even a harmless one such as a new function | every import, at load |
+| **type of a found function** | the complete type, down to layouts `[changed: F-desktop-25]` | `find` (§11.8) |
+| **build stamp** | target and kernel interface (not part of docs/07: it guards the kernel boundary, [platform §7.2](platform.md)) | every image, against the running system |
 
-A body edit that changes none of these leaves the interface hash alone, which is what lets one library be replaced by itself. A refusal names the image, the import and which hash differed: `editor: built against another ui; rebuild it`. A system update therefore leaves installed apps "rebuild needed" until rebuilt. That is accepted: there is no ABI.
+The layout of a type depends only on its declaration, the target and the ABI number. The hashes guard against accidents, not forgery. A refusal names the image, the import and the two hashes, and the tools compare the two interface files to say what changed: `editor: built against another ui; rebuild it`. A system update therefore leaves installed apps "rebuild needed" until rebuilt. That is accepted: there is no ABI. A body edit that changes no interface leaves the hash alone, so one library file can be replaced by itself for the next process that starts.
 
 ### 11.5 Thread-local storage
 
-One model for every image, so a module may use TLS `[changed: F-desktop-72]`. Each thread has a fixed table of 512 slots; image `n`'s variable is `table[n] + offset`. The root creates all threads, so at load it allocates and fills the new image's block for every live thread **before** publishing, and a new thread gets blocks for all images at creation. Access never allocates, locks or fails, so it is usable under `@without(Alloc)`. A load that cannot allocate is refused. The program and its startup libraries may be relaxed by the linker to fixed offsets; that is an optimization with the same meaning.
+`@thread_local` is allowed in the program and in the images loaded with it. A loadable or reloadable image declares none: the build refuses it, and so does the loader. The thread-local layout is therefore fixed before `main`; the root creates all threads and gives each its blocks at creation, and the linker may relax accesses to fixed offsets. Access never allocates, locks or fails. A module that needs per-thread state gets it from its host. `[changed: F-desktop-72]`
 
 ### 11.6 Memory, sharing and who may make code
 
@@ -679,89 +688,71 @@ One model for every image, so a module may use TLS `[changed: F-desktop-72]`. Ea
 | an app's `apps/<name>/{lib,hot}` at `/svc/hot` | launcher, from files marked executable | that app only |
 | a pushed overlay mounted before `/lib` or `/svc/hot` | dev push | only processes whose namespace holder has the `push` right mount it |
 
-A manifest without `loads` gets no `/svc/hot` `[changed: F-desktop-29]`. Loaded code has the whole authority of the process: capability rows and `forbid` are compile-time source checks and do not confine an image at run time. So a module is as trusted as its host. Untrusted extensions remain possible as separate processes, by choice of the host, not by rule. User-built modules may enter trusted processes only as §11.14 says (decision 18).
+A manifest without `loads` gets no `/svc/hot` `[changed: F-desktop-29]`. In the language, loading takes the `Load` capability (`Load.trusted() using Extern`), so a package that must not load code forbids `Load`. Loaded code has the whole authority of the process: capability rows and `forbid` are compile-time source checks and do not confine an image at run time. So a module is as trusted as its host. Untrusted extensions remain possible as separate processes, by choice of the host, not by rule. User-built modules may enter trusted processes only as §11.14 says (decision 18).
 
-### 11.8 Loading a module
+### 11.8 Loading at run time
 
-| Call (root) | Semantics |
+A library over the loader, not a kernel call.
+
+| Operation | Semantics |
 |---|---|
-| `load[E](name) throws(LoadError) -> Module[E]` | `E` is the entry table type: a struct of function pointers the module exports as one immutable static. Its fingerprint must match the host's. There is no lookup by string |
-| `module.entry()` | the current generation's table. A host fetches it each time round its loop and does not keep it |
-| `watch(module)` | a source on the program's loop: the file changed (no polling) |
-| `reloadPoint()` | where this thread permits a pending reload |
-| `reload(set) throws(Refusal) -> Report` | §11.11 |
-| `revert() throws(Refusal)` | go back one generation, if the last reload changed no layout |
+| `Image.open(path) using Load throws(LoadError)` | read, check, map, bind and publish. A file whose content is already loaded gives the loaded image |
+| `image.find(name) throws(LoadError) -> F` | the exported function of that name, if its complete type is exactly `F`. The result is an `fn`: it may be stored anywhere and carries every promise in its type |
 
-Errors: `notFound, denied, badFormat(what), stamp, interface(import), entryType, unresolved(symbol), noMemory, tooMany`.
+A module with many entry points exports one function that returns a struct of `fn`s. The types in those signatures have their home on the host's side: in an image loaded with the program, or in a copied package. `LoadError` has a case for each reason (`notFound, denied, badFormat(what), stamp, interface(import), home(package), conformance, rule(which), entryType, unresolved(symbol), noMemory, tooMany`).
 
 ### 11.9 Trigger
 
-A build writes the new file under another name and renames it over the old. `vx reload <target>` (through `push`) sends **every image whose content differs** as one set, so inlined and monomorphized copies are replaced with the code they were copied from. The program's loop gets the change event. Programs with no loop of their own let the root take the reload when every thread is at a `reloadPoint()` or a root wait.
+A build writes the new file under another name and renames it over the old. `vx reload <target>` (through `push`) sends **every image whose content differs** as one set. A host that reloads watches its module's path as a source on its loop (no polling), opens the new file, finds its functions and uses them from its next turn. There is no reload call, reload point or commit step. If the set holds a library or the program, `vx` says which processes must restart.
 
 ### 11.10 No unload
 
-Images are never unmapped while the process lives. `StrConst`, `fn`, `dyn` witness tables and static spans may be stored anywhere and outlive the generation that made them (SPEC §5.4), and nothing can find them all. Old text is clean and shared; the cost is mostly data pages. The registry reports generations and bytes; past 64 generations or 256 MiB of retired images, further reloads are refused until restart. A **refused** image is unmapped at once: nothing ran, so nothing points into it.
+Images are never unmapped while the process lives. `StrConst`, `fn`, `dyn` witness tables and static spans may be stored anywhere and outlive the generation that made them (SPEC §5.4), and nothing can find them all. Old text is clean and shared; the cost is mostly data pages. The registry reports generations and bytes; past 64 generations or 256 MiB of retired images, further loads are refused until restart. A **refused** image is unmapped at once: nothing ran, so nothing points into it.
 
 ### 11.11 Hot reload
 
-```
-running(g) --change--> check ----refused----> running(g)          (nothing of g+1 ran)
-                         | ok
-                       map, bind g+1 (not published)
-                         |
-                       quiesce --timeout----> running(g)          (nothing of g+1 ran)
-                         |
-                       migrate (only if a layout changed) --fail--> running(g)   (old state untouched)
-                         |
-                       commit ------------> running(g+1)
-```
+The new image is mapped beside the old one and both stay. A reloadable image obeys three rules, checked by the build and again by the loader:
 
-**Check**, all from tables, before any instruction of the new set runs:
-1. format, stamp, W^X, no initializers;
-2. every import of the new images resolves with a matching interface hash;
-3. **every image staying in the process** that imports a replaced one was built against the same interface hash. Otherwise the set is incomplete: refuse and name what else must be in it (the program or root in it means restart);
-4. module entry type unchanged;
-5. for each persistent static and state root: fingerprint equal, or a `migrate` whose declared old type has exactly the old fingerprint;
-6. no suspending export's stack need grew where a staying image calls it;
-7. if anything is to be migrated: no carried root "holds code" or "holds an opaque pointer".
+1. **It has no changeable or special `static`:** none that is or holds an `Atomic` or `RawCell`, and no `@thread_local`, `@noinit` or `@extern` one. All state is in what the host passes in. Constants are fine, and exist once in each generation.
+2. **The types it shares with the host have their home elsewhere,** normally in the program. A type of its own is a different type in each generation and cannot reach the state.
+3. **It declares conformances only for its own types.**
 
-**Commit** (the root does it at the reload point):
-- re-apply, in staying images, every GOT and RELRO relocation that names a replaced image (unseal, store, reseal). Words in writable data are never rewritten;
-- images being replaced keep their own bindings, so a frame still in old code sees old code consistently;
-- publish the new generation; emit load events; breakpoints follow by source line.
+So old and new code can both run, with nothing to stop, move or rewrite:
 
-**What survives** `[changed: F-desktop-25]` `[changed: F-desktop-27]`:
-
-| Thing | After reload |
+| Thing | After a reload |
 |---|---|
 | heap, handles, sessions, mappings, windows, threads | untouched (the process did not restart) |
-| `static` with interior mutability (`Atomic`, `RawCell`) in a replaced image, same name and type fingerprint | the new code is bound to the **old storage**; a changed initializer is reported and ignored |
-| immutable `static` | the new image's value |
-| new `static` / removed `static` | initialized / left unused |
-| `@thread_local` of a replaced image | fresh in every thread |
-| host's state object (`Box[S]` passed to the module) | same object; migrated if `S` changed |
-| stored `fn`, `dyn`, closures, fibers already started | keep running old code, safely; the report lists images with live old fibers or threads |
+| the host's state object, passed to the module | same object, same type |
+| `static`s of the program and libraries | untouched: they are not replaced |
+| stored `fn`, `dyn`, closures into the old image | stay valid and run old code |
+| a fiber suspended in old code | finishes there |
 
-No fixed-address state block: in one process the heap does not move. `[changed: F-desktop-73]`
+**There is no migration** and nothing is carried. An edit to the functions of the module, those that work on the state included, reloads. An edit to the state's type, or to a method in the package that declares it, needs a new host; `find` notices and says so. A program that wants its state across such a restart writes it out and reads it back. A change to a library linked with the program likewise needs a restart. A host that wants to go back keeps the previous `fn`.
 
-**Quiescence.** With no layout change, commit needs only the initiating thread at `reloadPoint()`; other threads go on, and may see old and new code interleave across calls, which is safe for memory because layouts are equal. A module whose protocol between threads changed must ask for full quiescence. A layout change always needs it: every other thread parked at a `reloadPoint()`, no live fiber whose entry is in a replaced image; wait 1 s, then refuse and say which thread.
+A panic in new code is a panic: the process dies and supervision applies. For an app under development the launcher offers the last image that survived 10 s on restart.
 
-**Migration.** The developer keeps the old type beside the new (`StateV1`) and writes `migrate(old: read StateV1) throws(MigrateError) -> State`. It builds a new value and cannot change the old; on error the new value is dropped and the old generation goes on. It is the one case where code of a set that is then rejected has run, and it ran only after every check passed. **A refused image runs no code.** Statics migrate the same way, one function per changed static; all succeed or none is committed.
+**Checks**, all before any instruction of the new image runs:
 
-**After commit.** A panic in new code is a panic: the process dies and supervision applies. For an app under development the launcher offers the last image that survived 10 s on restart. `revert()` rebinds to the previous generation when nothing was migrated; after a migration, go forward.
+1. format, stamp, W^X, no initializers;
+2. every import resolves with a matching interface hash;
+3. one home for each package (§11.3);
+4. no second conformance;
+5. a module declares no `@thread_local`, and a reloadable one keeps the three rules;
+6. at `find`, the function's complete type matches.
 
-**Refusal** always keeps the old code running and reports: image, check number, names, both fingerprints, and what to do. The report goes to the caller, the log and `vx reload`.
+**Refusal** keeps the old code running and reports: image, check number, names, both hashes and what to do. The report goes to the caller, the log and `vx reload`.
 
 ### 11.12 Faults of the original and their fixes
 
 | Original | Here | Finding |
 |---|---|---|
-| Layout hash of top-level field names and type text; nested changes pass | recursive compiler fingerprint | F-desktop-25 |
+| Layout hash of top-level field names and type text; nested changes pass | exact interface match, private parts and held types included; no old bytes are reread as a new type | F-desktop-25 |
 | Hot reload only in tier 0; no real app used it | one language tier; every program can | F-desktop-26 |
-| `hot_frame(state, pixels...)` with one hard-coded frame struct | any typed entry table | F-desktop-27 |
+| `hot_frame(state, pixels...)` with one hard-coded frame struct | any exported function type | F-desktop-27 |
 | Initializers ran before exports and hash were checked; refused images stayed mapped | no initializers; check, then map and run; refused is unmapped | F-desktop-28 |
 | `reload` exec grant and `hot` both; 50 ms polling in the frame path | producers make code; change events | F-desktop-29 |
-| Loaded images could not have TLS | one TLS model | F-desktop-72 |
+| Loaded images could not have TLS | still so, and now said: the host owns per-thread state | F-desktop-72 |
+| Fixed 1 MiB state block; code looked up as raw C pointers by string | the host's own heap objects; `find` checks the type | F-desktop-73 |
 | Parent-side binding and in-process `dlopen`; incomplete object list | one loader, one registry | F-desktop-35 |
 | Flat global lookup, COPY relocations, program definitions win | two-level lookup | F-system-121 |
 | Initializers under the loader lock (deadlock) | no initializers | F-system-105 |
@@ -773,13 +764,17 @@ Kept from the original: bind all at load; W^X and RELRO; text filled once and ne
 
 Limits are in [platform §5](platform.md): `sys.spawn_to_main`,
 `dl.bind_toolkit`, `dl.private_per_process`, `reload.edit_to_run`,
-`reload.check_commit`. They report.
+`reload.check_commit` (the time of `Image.open` and `find`). They report.
 
-Tests to write: a nested-type layout change is refused; each check 1-7 has a refusing image, and a canary proves none of its code ran; static carry-over; TLS in a loaded module with threads started before and after; a failing `migrate`; fibers live across a reload; a library reload with a staying importer; fuzz the ELF and note parser.
+Tests to write: a nested-type layout change is refused; each check 1-6 has a
+refusing image, and a canary proves none of its code ran; a module with a
+changeable static or a thread-local is refused; old `fn`s and suspended fibers
+run on after a reload; a second package home and a second conformance are
+refused; fuzz the ELF and interface-table parser.
 
 ### 11.14 Trusted processes, and what is open
 
-- Decided (18): user-built (pushed) modules may load into the compositor and other trusted-path processes, only through the `push` right, with a lamp showing while any such module is loaded.
+- Decided (18): user-built (pushed) modules may load into the compositor and other trusted-path processes, only through the `push` right, with a lamp showing while any such module is loaded (images are not unloaded, so until the process restarts).
 - Open: is there an on-device compiler, or is `vx reload` always from a host? (desktop §7 Q9)
 
 ## 12. TLS 1.3 client
@@ -893,7 +888,7 @@ ndb semantics kept: `search(attr,value)`, `value(attr,value,want)` preferring th
 | Storage | `/data/Settings/<Area>`, typed attributes `<Area>:<Name>` (int64, bool, string) (D113). Grants, the lock flag and pre-unlock settings are not here (see Grants) |
 | Schema | declared table: name, type, default, range/choices; invalid or absent reads as default |
 | Writer | one small settings service owns the directory and is the only writer; it validates, does atomic list updates, and serves a watch. Applications see a read-only view [changed: F-system-116] |
-| Grants | no app namespace can write them; list and revoke through a service [changed: F-system-117]. They live with the lock flag and install records in a small trusted store outside the encrypted volume, writable only by the launcher (decision 13) |
+| Grants | no app namespace can write them; list and revoke through a service [changed: F-system-117]. They live with the lock flag and install records in a small trusted store outside the encrypted volume, writable only by the launcher (decision 13). From the RC1 freeze its format changes only behind a version or feature flag (decision 43) |
 | Trial timer | this service owns layers and the trial timer; the compositor only asks and confirms |
 | Layers | saved / in-use-until-reboot / on-trial are three fields of the service's state (value = trial ?? use ?? saved), not `:Use:<boot>` suffixed attribute names; trial reverts after 15 s unconfirmed; non-saved layers vanish on reboot by being in memory [changed: F-system-118] |
 | Watch | subscribe returns current values and then changes, so there is no read-then-watch race |

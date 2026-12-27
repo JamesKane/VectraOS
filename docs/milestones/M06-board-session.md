@@ -67,7 +67,7 @@ firmware menu. A new try costs a stick swap, not a host-OS boot.
 |---|---|---|
 | A: first light | connects serial and cable; boots the stick; power-cycles after hangs | loader, boot stage, console, all cores, timer, ITS self-interrupt, ACPI load, PCI listing matching the dump |
 | B: to a session | stick swaps as needed; reads the port LED | SMMU takeover, a provoked DMA fault reported, MSI, link, DHCP, `vx status` and `log` |
-| C: base and loop | one host-OS boot: writes the base to VectraOS's ESP, puts its entry first in BootOrder. Then only watches; at the end unplugs the cable and power-cycles when asked | cold boot from NVMe by firmware, repeated warm boots, `run`, a rebuilt kernel and back, then watchdog reset, panic on the serial capture, unconfirmed warm boot expiring |
+| C: base and loop | one host-OS boot: copies the original's installed system off VectraOS's ESP and deletes it, touching no other partition (36); writes the base there, puts its entry first in BootOrder. Then only watches; at the end unplugs the cable and power-cycles when asked | cold boot from NVMe by firmware, repeated warm boots, `run`, a rebuilt kernel and back, then watchdog reset, panic on the serial capture, unconfirmed warm boot expiring |
 
 Order in C: warm boots first, then what may need a hand. End C with the two
 panic-survival experiments of [remote-loop §6](../architecture/remote-loop.md)
@@ -97,8 +97,11 @@ F-drivers-11, -17, -20, -46; F-drivers-08 (the interpreter's share).
 | id | Title | Must settle | Reviewer |
 |---|---|---|---|
 | M06-1 | ACPI and AML in devmgr | interpreter subset and limits; which op regions it may touch and with what authority; where it runs (root holder or not); tolerated faults | Fable: firmware bytecode with hardware access is a memory-safety and isolation boundary |
-| M06-2 | Sky1 PCIe, SMMU takeover and ITS | state found at entry and after warm boot; order of abort, rebuild, enable, bus mastering; RMRs; uncoherent ITS rules; what is left for the next kernel | Fable: isolation, and ordering against live DMA |
-| M06-3 | RTL8126 driver | ring and buffer ownership, reset and quiesce, link keeping, microcode condition, what a register model can test | Opus: one device, one owner, restartable |
+
+Notes, no LLD (the design page settles it, or a mistake is cheap to fix):
+
+- **M06-2 Sky1 PCIe, SMMU takeover and ITS**: merged into M04-2.
+- **M06-3 RTL8126 driver**: one device, one owner, restartable. Watch: ring and buffer ownership, reset and quiesce, link keeping, microcode condition, what a register model can test.
 
 ## Exit: show
 
@@ -123,5 +126,6 @@ F-drivers-11, -17, -20, -46; F-drivers-08 (the interpreter's share).
 
 ## Questions
 
-**36** in [open-decisions.md](../architecture/open-decisions.md): may session C
-delete the original's installed system from VectraOS's ESP?
+None. Decided (36): the first board deploy (session C) copies the original's
+installed system off VectraOS's ESP and then deletes it. No other partition is
+touched.

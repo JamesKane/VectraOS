@@ -70,12 +70,14 @@ Steps 1 to 6 are what M4 and M5 need. Step 7 may run beside M4.
 
 ## Low-level designs
 
-| id | Title | Must settle | Reviewer |
-|---|---|---|---|
-| M03-1 | Messages and queues | encoding, generator output, attach, inline and in-half replies, event ring, SQ/CQ, dispatcher and deferred replies, hostile peer | Fable: shared memory and a shared interface |
-| M03-2 | Node and namespaces | op semantics, fid lifetime, rights, watch, reconnect and retry rule, NodeTree bounds | Fable: many components build on it |
-| M03-3 | Launch and supervision | startup block, grant handout, manifest, service states, badge minting, faults, restart, shutdown, heartbeat | Fable: authority and isolation |
-| M03-4 | Program loader | read, check, map, bind, TLS, registry, refusal and unwind; the seams reload needs | Fable: loader memory safety |
+None is due for this milestone beyond M00-2, which covers the loader.
+
+Notes, no LLD (the design page settles it, or a mistake is cheap to fix):
+
+- **M03-1 Messages and queues**: [system §3](../design/system.md) gives the encoding, attach, events and dispatcher; all ends are rebuilt together. Watch: generator output, the event and SQ/CQ slot header, deferred replies, hostile peer (fuzz).
+- **M03-2 Node and namespaces**: [system §4, §5](../design/system.md). Watch: fid lifetime, rights, watch, reconnect and retry, NodeTree bounds.
+- **M03-3 Launch and supervision**: [system §7](../design/system.md). Watch: grant handout, badge minting, faults, restart, shutdown, heartbeat.
+- **M03-4 Program loader**: merged into M00-2.
 
 ## Hardware sessions
 

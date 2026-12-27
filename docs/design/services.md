@@ -27,12 +27,12 @@ A service is a user program that serves a file tree (and, where bulk or typed ca
 | plumber | `/mnt/plumb` | launcher start | message routing |
 | power | `/svc/power` | cpufreq writes, thermal readings, power-off | thermal and performance policy |
 | audio | `/svc/audio` | audio playback lease | mixer |
-| keyd | admin only | trusted prompt, console, `fs` unlock capability | volume passphrases (decision 22) |
+| keyd | admin only; `unlock` through `gate` | trusted prompt, console, `fs` unlock capability | volume passphrases (decision 22) |
 | board-test | – | read and control of most of the above | hardware acceptance run |
 
 `/proc` and crash records belong to the launcher (§3.11). `cpu`, `9gate` and the node's other listeners are one service, **gate** `[changed: F-services-06]`.
 
-`keyd` is its own service (decision 22). It asks for a volume passphrase with the compositor's trusted prompt when the compositor is up and on the console otherwise, unlocks `fs` over an admin capability, and holds the key in locked memory so that a restarted `fs` needs no second prompt ([storage §4.6](storage.md)). `fs` does no console or network I/O. It is not part of the remote set.
+`keyd` is its own service (decision 22). It asks for a volume passphrase with the compositor's trusted prompt when the compositor is up and on the console otherwise, also takes a typed `unlock` from an `admin` session, passed on by `gate` (decision 39), unlocks `fs` over an admin capability, and holds the key in locked memory so that a restarted `fs` needs no second prompt ([storage §4.6](storage.md)). `fs` does no console or network I/O. It is not part of the remote set.
 
 ### Assumptions on other areas
 
@@ -214,6 +214,7 @@ plain port 564 (optional, off by default): unauthenticated 9P2000 for v9fs/9fron
 | `update`, `commit`, `rollback` | slot update and trial ([platform §3.5, §4.2](platform.md)) |
 | `reboot` | `reboot other` asks the loader to start the other OS once ([platform §4.1](platform.md)) |
 | `panic-record` | the verified record of the last kernel panic |
+| `unlock` | pass a volume passphrase to `keyd` (decision 39; needs `admin`). The passphrase crosses the network inside the session, and a stolen `admin` key can try passphrases; failed tries back off ([storage §4.6](storage.md)) |
 
 The operations that change the machine need role `admin` (proposed). Replacing part of the remote set while it runs is itself a trial: the old image is kept, and restored unless the host reconnects within 30 s (proposed).
 

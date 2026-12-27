@@ -13,8 +13,8 @@ edited while it runs.
 |---|---|
 | toolkit core and kit, menus, actions, accessibility tree ([desktop](../design/desktop.md) §3.15) | GPU renderer, bidi and complex scripts |
 | full text stack (§3.16); themes, six shipped, high contrast (§3.8); icons (§3.9); PNG ([graphics](../design/graphics.md) §9) | theme effects, per-theme cursors, other codecs |
-| terminal stream, terminal, vt, rc, multi-call commands, `man` over the page format (§3.13; [system](../design/system.md) §14) | guide viewer, C programs |
-| deskbar, tracker (spatial windows, queries, file chooser, trash), preferences (§3.14) | notices, inspector, about, capture; `chords` and `master-stack` as separate plug-ins and `vt`/`drive` are "not named" in [scope](../architecture/scope.md), see question 40 |
+| terminal stream, terminal (with `vt` as a library inside it), rc, multi-call commands, `man` over the page format (§3.13; [system](../design/system.md) §14) | guide viewer, C programs |
+| deskbar, tracker (spatial windows, queries, file chooser, trash), preferences (§3.14) | notices, inspector, about, capture; separate `chords` and `master-stack` programs, the defaults being built into the compositor (40); `drive` |
 | settings service (system §16), plumber ([services](../design/services.md) §3.10) | app store, browser, editor |
 | kit apps as modules with hot reload (desktop §3.11) | on-device compiler (system §11.14) |
 
@@ -40,7 +40,9 @@ tracker ── fs queries, chooser ── compositor        deskbar ── launc
 
 - The terminal stream is a system-layer protocol and is designed first; `gate`'s command session and the console use the same one (desktop §3.13; services §3.9).
 - Every program follows one pattern: one loop, a read-only status, authority from its manifest, no wakeups when idle (§3.14).
-- Kit apps are a thin program plus modules, so reload needs no per-app work.
+- Kit apps are a thin program, which holds the state types, plus reloadable
+  modules, so reload needs no per-app work. Toolkit edits need an app restart
+  (decision 33).
 
 ## Interfaces others rely on
 
@@ -57,7 +59,7 @@ tracker ── fs queries, chooser ── compositor        deskbar ── launc
 
 1. Terminal stream; rc and the minimum tool set (`test grep wc sort sed read ns`, desktop §3.13), tested against the 9front oracle on host then target. This works over a session before any window.
 2. Toolkit core, then the kit; text completed; themes. Golden display lists with replayed events.
-3. terminal and vt.
+3. terminal, with `vt` inside it.
 4. settings service, preferences.
 5. plumber, deskbar, tracker.
 6. Hot-reload passes, accessibility and keyboard checks, budgets.
@@ -73,14 +75,17 @@ F-graphics-54, -56, -57, -58 (PNG only; -55 is the deferred JPEG).
 
 ## Low-level designs
 
-| Id | Title | Must settle | Reviewer |
+| id | Title | Must settle | Reviewer |
 |---|---|---|---|
-| M11-1 | Toolkit and kit | structural identity, state ownership across frames and reload, layout, damage, handlers that call asynchronously, action and accessibility tree | Fable: an interface every app builds on |
-| M11-2 | Terminal stream and jobs | ring and event layout, cooked and raw, resize, hand-over to a child, process groups and notes in the launcher, peer death | Fable: shared memory, and shared by console, gate, terminal and rc |
-| M11-3 | Settings and grants | schema, layers and trial across restarts, watch, atomic lists; how preferences revokes grants through the trusted store; who may write what | Fable: trust |
-| M11-4 | Plumber, chooser and file handles | who may send and read a port, starting through the launcher only, handle attenuation from chooser and drag | Fable: isolation (confused deputy, F-services-36) |
+| M11-1 | Toolkit and kit | structural identity, state ownership across frames and reload (widget state types live in the program), layout, damage, handlers that call asynchronously, action and accessibility tree | Opus: an interface every app builds on |
+| M11-2 | Terminal stream and jobs | ring and event layout, cooked and raw, resize, hand-over to a child, process groups and notes in the launcher, peer death | Opus: shared by console, gate, terminal and rc |
 
-rc and the commands need no LLD: the grammar is given and the oracle checks it.
+rc and the commands need none: the grammar is given and the oracle checks it.
+
+Notes, no LLD (the design page settles it, or a mistake is cheap to fix):
+
+- **M11-3 Settings and grants**: [system §16](../design/system.md), [desktop §3.7](../design/desktop.md). Watch: trials across restarts, revoking grants through the trusted store, who may write what.
+- **M11-4 Plumber, chooser and file handles**: [services §3.10](../design/services.md), [desktop §3.4](../design/desktop.md). Watch (F-services-36): who may send and read a port, starting through the launcher only, handle attenuation.
 
 ## Hardware sessions
 
@@ -88,25 +93,27 @@ rc and the commands need no LLD: the grammar is given and the oracle checks it.
 |---|---|
 | H11-1 daily use | works through a written script: shell, files, move to trash and back, query folder, preferences with a trial left to revert, lock |
 | H11-2 looks and input | checks all six themes and high contrast at two scales; keyboard-only pass over menus and dialogs; us, uk and de layouts |
-| H11-3 reload and budgets | keeps apps open while `vx` pushes an edited toolkit and an app module; then leaves the desktop idle; `vx` collects `term.key_*`, `app.first_frame`, `desktop.rss`, `idle.wakeups` |
+| H11-3 reload and budgets | keeps an app open while `vx` pushes an app module; restarts it after `vx` pushes an edited toolkit; then leaves the desktop idle; `vx` collects `term.key_*`, `app.first_frame`, `desktop.rss`, `idle.wakeups` |
 
 ## Exit: show
 
 - QEMU: the scripted desktop tour driven through the action tree and injection ports, on arm64 and amd64.
 - Board: the H11-1 script completes with no serial console help.
 - A minimal kit app is at most 12 SDK calls (`app.sdk_calls`).
-- Edit a kit app and the toolkit under running apps; state survives; a layout change migrates or is refused with a reason.
+- Edit a kit app's module under the running app; state survives; a change to the state's type is refused with a reason.
+- An edited toolkit is picked up by restarting the app.
 - Every command reachable by keyboard, checked over the action tree.
 - Desktop budget rows (desktop §5) recorded.
 
 ## Risks and unknowns
 
 - The widest milestone; breadth is what sank the original (F-decisions-21). The order above keeps something usable after each step.
-- Reload depends on vestrac fingerprints and the linking model ([vestra-requirements](../architecture/vestra-requirements.md) V-09 to V-18), none built today.
+- Reload depends on vestrac interface hashes and the linking model ([vestra-requirements](../architecture/vestra-requirements.md) V-09 to V-18), none built today.
 - Text raster and theme resolution cost on CPU at 4K is unmeasured.
 - rc's declared gaps (desktop §3.13) may grow once scripts are written.
 
 ## Questions
 
-**40** in [open-decisions.md](../architecture/open-decisions.md): `vt` and the
-window-manager plug-ins.
+None. Decided (40): `vt` is a library inside the terminal; default chords and
+layout are built into the compositor; no separate provider programs for them in
+RC1.

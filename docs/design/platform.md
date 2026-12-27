@@ -57,7 +57,7 @@ Limits (proposed unless noted):
 
 ```
 \EFI\vectra\BOOT<ARCH>.EFI     loader (BOOTAA64 / BOOTX64 / BOOTRISCV64)
-\vectra\node\                  node key, trusted keys, network settings (unencrypted, decision 25)
+\vectra\node\                  node key, trusted keys, network settings, volume partition GUID and type (unencrypted, decision 25)
 \vectra\store\                 grants, lock flag, install records (launcher only, decision 13)
 \EFI\BOOT\BOOT<ARCH>.EFI       same, only on an ESP the installer or vx created
 \vectra\a\{boot.efi,kernel.elf,bootfs.img,cmdline,manifest}
@@ -95,7 +95,7 @@ The only definition of the record the boot stage gives the kernel ([kernel §3.1
 | Group | Fields |
 |---|---|
 | memory | sorted, non-overlapping ranges `{base, size, kind}`; kinds: free, reserved, acpiReclaim, acpiNvs, firmwareRuntime, mmio, persistent, unusable, kernel, bootfs. Boot-services, loader and boot-stage memory are reported free. Adjacent same kind merged |
-| images | bootfs address and size; command line (NUL-terminated, trailing blanks dropped); the node files from `\vectra\node\`, packed, address and size |
+| images | bootfs address and size; command line (NUL-terminated, trailing blanks dropped); the node files from `\vectra\node\`, packed, address and size. They include the GUID and type of the volume partition (decisions 37, 38) |
 | firmware | ACPI RSDP; ECAM allocations (MCFG); framebuffer {base, size, width, height, stride, format RGBX/BGRX} |
 | IOMMU | the IORT table; SMMU unit bases; firmware reserved memory ranges (RMR). SMMUv3 is required ([kernel §3.7](kernel.md)) |
 | console | {kind: ns16550Pio, ns16550Mmio, pl011, none; base; stride; access width} from DBG2 then SPCR on every arch [changed: F-platform-13] |
@@ -228,7 +228,7 @@ SBSA from GTDT. It is armed before every jump, warm boot included, with ~15 s pe
 
 ### 4.6 Testing strategy
 
-Until RC1 stabilisation only a broken build (amd64 or arm64) blocks a merge. Tests, checks and budgets are written to be quick and runnable on demand, and report. Which gates switch on is decided at RC1 stabilisation.
+Until RC1 stabilisation only a broken build (amd64 or arm64) blocks a merge. Tests, checks and budgets are written to be quick and runnable on demand, and report. From stabilisation the gates of decision 42 apply: both architectures build, host unit and QEMU boot tests, the remote-loop fault list and the versioning checks; budgets, size and lint only report, and a board run is owed per release, never per merge.
 
 | Layer | What | Rule |
 |---|---|---|
@@ -250,7 +250,7 @@ Every negative control the original has (a boot that must fail, `athanor-boot-co
 
 ## 5. Budgets
 
-This is the only budget table: other pages name rows and give no limits. One row per budget: name, unit, limit, target, tolerance, noise floor, platform, image, measuring test. A row with no test or no figure is reported [changed: F-platform-22]. Judge as `tools/bench/lib/Judge.swift`: worse than the median of the last 5 recorded runs by more than both tolerance and floor, or past the limit; record only from a clean tree; accepting a regression is explicit. History: TSV `date, commit, name, value` per machine. Performance is judged on hardware only, on release builds [changed: F-platform-23]. No row blocks a merge before RC1 stabilisation.
+This is the only budget table: other pages name rows and give no limits. One row per budget: name, unit, limit, target, tolerance, noise floor, platform, image, measuring test. A row with no test or no figure is reported [changed: F-platform-22]. Judge as `tools/bench/lib/Judge.swift`: worse than the median of the last 5 recorded runs by more than both tolerance and floor, or past the limit; record only from a clean tree; accepting a regression is explicit. History: TSV `date, commit, name, value` per machine. Performance is judged on hardware only, on release builds [changed: F-platform-23]. No row blocks a merge, before RC1 stabilisation or after it (decision 42).
 
 Limits are targets until first recorded; most were never met or are unmeasured on the current kernel.
 
@@ -331,6 +331,8 @@ Services and programs are dynamic ([system §11](system.md)). The loader, boot s
 | `icount` | defer | |
 | `rc-oracle`, `acpi` corpus, `dtc`, `shaders`, `npu`, `theme`, `mathgen`, `reload` | owned by their areas; not part of the core tool | |
 
+**`vx`'s language** (decision 34): the build, image and QEMU parts are Swift, which the compiler's build already needs. The session client (`push`, `session`, `update`) is written in Vestra for the hosted target at M5, so the wire and handshake code exists once.
+
 ### 7.2 Keep / drop
 
 | Keep | Drop |
@@ -359,4 +361,4 @@ The original's ports (glmark2 GPL-3.0, vkmark LGPL-2.1, Vulkan CTS) need the pat
 
 1. Slot payload limit 96 MiB, and programs on the volume rather than in bootfs?
 2. Is a trial commit deadline of 120 s acceptable, and does a warm boot need one of its own?
-3. Language of `vx` before Vestra can run host tools.
+3. Language of `vx` before Vestra can run host tools. Decided (34): Swift for build, image and QEMU; the session client in Vestra on the hosted target at M5.

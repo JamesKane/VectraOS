@@ -471,8 +471,8 @@ tool reports failure rather than skipping.
 ## 7. Budgets
 
 The limits live in one table, [platform](platform.md) §5; this page names rows and gives none. Timings are
-judged on the board, on release builds. Rows report; until RC1 stabilisation none blocks a merge, and which
-become gates is decided then ([decisions](decisions.md) P11). Every GPU row applies from the GPU work after RC1; none is an RC1
+judged on the board, on release builds. Rows report and block no merge, before or after RC1
+stabilisation (decision 42; [decisions](decisions.md) P11). Every GPU row applies from the GPU work after RC1; none is an RC1
 criterion. The figures below are the original's measurements on the Orange Pi
 6 Plus, not limits.
 

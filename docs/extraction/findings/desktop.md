@@ -184,6 +184,7 @@ Entries 25–56 and 57–68 rest partly on helper agents' reading of the sources
 - consequence: adding a field to a nested type runs new code on old bytes.
 - fix: compiler-generated recursive layout fingerprint plus size check; test a nested change.
 - owner: no. confidence: verified.
+- later: decision 33 keeps the exact check and drops migration; a changed layout needs a new host (system §11.11).
 
 ### F-desktop-26
 - kind: contradiction
@@ -506,6 +507,7 @@ Entries 25–56 and 57–68 rest partly on helper agents' reading of the sources
 - consequence: ordinary code cannot be moved into a reloadable image.
 - fix: one TLS model whose blocks are allocated at load for every thread (system §11.5).
 - owner: no. confidence: verified.
+- later: decision 33 keeps the restriction: a loaded image has no thread-local storage, by design (system §11.5).
 
 ### F-desktop-73
 - kind: design mistake
@@ -513,6 +515,7 @@ Entries 25–56 and 57–68 rest partly on helper agents' reading of the sources
 - consequence: programs must be written around reload; libraries cannot be reloaded at all.
 - fix: heap and interior-mutable statics survive; typed entry table; libraries reload (system §11.11).
 - owner: no. confidence: verified.
+- later: decision 33 supersedes the fix above: a reloadable image has no changeable statics, and libraries linked with a program are replaced by restart (system §11.11).
 
 ## Not covered
 

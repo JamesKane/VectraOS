@@ -2,7 +2,7 @@
 
 ## Goal
 
-Declare RC1 on the Orange Pi 6 Plus: feature freeze, versioning and the chosen
+Declare RC1 on the Orange Pi 6 Plus: feature freeze, versioning and decision 42's
 gates switched on, open faults fixed, and evidence for every row of
 [scope](../architecture/scope.md) "In RC1".
 
@@ -11,7 +11,7 @@ gates switched on, open faults fixed, and evidence for every row of
 | In | Out |
 |---|---|
 | feature freeze and the freeze list ([decisions](../design/decisions.md) §4) | new features, anything in scope "Not in RC1" |
-| choosing and switching on gates (decision 14; [platform](../design/platform.md) §4.6, §5) | amd64 release criteria (decision 31) |
+| switching on the gates of decision 42 ([platform](../design/platform.md) §4.6, §5) | amd64 release criteria (decision 31) |
 | budgets judged on the board; board runs owed (decision 15) | |
 | findings sweep, fixes, release image, first-install and recovery steps (remote-loop §7) | on-device installer (decision 6) |
 
@@ -23,9 +23,9 @@ M0 to M12, each with its exit shown or its gaps listed.
 
 1. **Inventory** (before the freeze): a table of scope rows against the evidence that shows each; every finding id in `extraction/findings` marked closed, deferred with reason, or open; every value still "(proposed)" or "unset" settled from measurement (storage Q4, platform §5 "report" rows that matter).
 2. **Baseline**: record all budget rows on the board on release builds; run `board-test`; full QEMU suite on both arches.
-3. **Gate choice** (owner, question 42): made on the baseline figures, so no gate starts out failing.
+3. **Gates on** (decision 42): both architectures build; host unit and QEMU boot tests; the remote-loop fault list; versioning checks (these start with step 4). Budgets, size and lint only report. A board run is owed per release, never per merge. Fix what fails on the baseline first.
 4. **Freeze**: features stop; one change switches on the freeze list: protocol version numbers and negotiation, interface baselines and compatibility checks, append-only ordinals, call-count and interface ceilings, on-disk format version and feature checks. Stamps, fingerprints and validation were on from the start and stay.
-5. **Fix** under the chosen gates.
+5. **Fix** under those gates.
 6. **Release**: build from a clean tree, update the board over the loop, final acceptance run, record the commit and results.
 
 ## Interfaces the release fixes
@@ -34,7 +34,7 @@ M0 to M12, each with its exit shown or its gaps listed.
 |---|---|
 | kernel ABI, BootInfo, slot record, manifest, panic record | build stamp today; numbers and baselines at freeze |
 | `gate` and 9P extension strings, typed service protocols, compositor protocol, ring formats | negotiation and ordinals |
-| Taisce volume, trusted store, settings, theme and record files | format version and feature flags |
+| Taisce volume, trusted store, settings, theme and record files | format version and feature flags; later builds read what RC1 wrote (43) |
 | shared libraries | unchanged: interface hashes, no stable ABI (system §11) |
 | `vx` against a node | the client built with each base is kept (remote-loop R12) |
 
@@ -46,9 +46,9 @@ The sweep in step 1 also catches any finding no earlier milestone claimed.
 
 ## Low-level designs
 
-| Id | Title | Must settle | Reviewer |
+| id | Title | Must settle | Reviewer |
 |---|---|---|---|
-| M13-1 | What versioning means | per boundary: what is numbered, what is negotiated, what is refused, how a baseline is checked, what RC1 promises to the next build (question 43), how a push crosses a version change with fallback | Fable: an interface everything builds on |
+| M13-1 | What versioning means | per boundary: what is numbered, what is negotiated, what is refused, how a baseline is checked, the version or feature flags that let later builds read an RC1 volume and trusted store (43), how a push crosses a version change with fallback | Opus: an interface everything builds on |
 
 The inventory, gate list and release steps are lists, not designs.
 
@@ -65,7 +65,7 @@ The inventory, gate list and release steps are lists, not designs.
 
 - A table with every RC1 scope row and its evidence, from the release commit.
 - Every finding closed or listed as deferred with a reason.
-- The chosen gates running and passing; budgets on the board recorded, with any accepted miss named.
+- The gates of decision 42 running and passing; budgets on the board recorded, with any accepted miss named.
 - An update from the previous build to RC1 over the loop, and a fallback from a broken one.
 - First install and recovery done from the written steps.
 - `remote.host_os_boots` since M6, with reasons.
@@ -80,5 +80,6 @@ The inventory, gate list and release steps are lists, not designs.
 
 ## Questions
 
-In [open-decisions.md](../architecture/open-decisions.md): **42** (which gates
-switch on; asked at step 3) and **43** (must later builds read an RC1 volume?).
+None. Decided: the gates of 42, applied at step 3, and from the freeze on-disk
+formats change only behind a version or feature flag, so later builds read an
+RC1 volume and trusted store (43).

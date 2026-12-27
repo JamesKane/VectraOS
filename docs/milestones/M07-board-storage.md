@@ -33,7 +33,7 @@ on the board's own disk, and nothing outside VectraOS's ESP is ever written.
 | `nvme` | one instance per controller; block class rules ([drivers §3.10](../design/drivers.md)). Sky1 facts: relaxed ordering off, disable before configure, re-enable bus master after warm boot, Identify vendor differing from PCI vendor shows DMA never landed |
 | host memory buffer | the board's Crucial drive uses one: memory the controller owns until told otherwise. It must be taken back at quiesce, warm boot and driver death (invariant I3, [drivers §2.2](../design/drivers.md)), or not offered |
 | write gate | judged at the submit point from the command actually issued; writable only if both GPT copies are good, equal and stable on re-read; read-only by default |
-| who may write | the partition whose GUID BootInfo names as the boot partition, granted to the ESP service at run time. No list in an image (question 37) |
+| who may write | the partition whose GUID BootInfo names as the boot partition, granted to the ESP service at run time. No list in an image (37). The volume partition is added at M9 by GUID and type in the node files (38) |
 | update path | in bootfs; needs no volume ([platform §3.5](../design/platform.md)). The NIC and NVMe streams are separate |
 | slot room | two slots of at most 96 MiB plus loader and margin in 249 MiB; `update` fails and writes nothing otherwise |
 | boot selection | loader on real firmware: record copies, tries, `BootNext` for `other` |
@@ -102,5 +102,6 @@ Update and trial on the ESP is M05-3; a second design would restate it.
 
 ## Questions
 
-**37** in [open-decisions.md](../architecture/open-decisions.md): where the
-writable partition is configured.
+None. Decided (37): the writable ESP is configured nowhere; it is the boot
+partition BootInfo names. The volume is added at M9 by GUID and type in the node
+files, and the driver checks both.

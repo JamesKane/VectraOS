@@ -36,7 +36,7 @@ by a test program.
 ## Order
 
 1. Pure modules with host tests: slot record, manifest, ELF, ACPI, ring.
-2. Kernel ABI written as the one interface description ([kernel §3.3](../design/kernel.md)), all groups, before anything calls it (LLD M01-1).
+2. Kernel ABI written as the one interface description ([kernel §3.3](../design/kernel.md)), all groups, before anything calls it (note M01-1).
 3. Loader and boot stage to a kernel that prints, on both arches.
 4. Frame allocator, address spaces, object lifetimes; host `Machine` with them.
 5. Traps, syscall entry, one user thread, the first program loaded from the boot image; then threads, scheduler, SMP.
@@ -70,12 +70,15 @@ F-kernel-25 (speculation): see Questions.
 
 | id | Title | Must settle | Reviewer |
 |---|---|---|---|
-| M01-1 | Kernel ABI | every operation of RC1 as one set (M2 and M4 included): registers, message layout, rights, statuses, check order, what each wait takes | Fable: everything builds on it |
 | M01-2 | Objects, handles, budgets | pin and destroy, last-handle rules, domain reap, kill, slab pools, charging, the lock order and its check | Fable: lock order and memory safety |
-| M01-3 | Memory and address spaces | frame and table ownership, map/unmap/protect in bounded pieces, shootdown, ASIDs, exec publication, user-memory access, W^X | Fable: isolation |
+| M01-3 | Memory, address spaces and pagers | frame and table ownership, map/unmap/protect in bounded pieces, shootdown, ASIDs, exec publication, user-memory access, W^X; fault call and verdicts, supply and evict against map and DMA pin, pager death. Takes in M02-3 | Fable: isolation |
 | M01-4 | Execution and scheduling | entry and exit, block, wake and rewind protocol, run queues, deadlines with leeway, budget periods, core start | Fable: concurrency |
-| M01-5 | Boot chain | record and manifest bytes, write order and power cuts, handover, BootInfo, placement, watchdog arming | Fable: crash consistency and trust in firmware input |
-| M01-6 | Ring and records | memory orderings per field, overwrite readers, broken-peer handling, log, trace and panic record layouts | Fable: shared-memory concurrency |
+
+Notes, no LLD (the design page settles it, or a mistake is cheap to fix):
+
+- **M01-1 Kernel ABI**: [kernel §3](../design/kernel.md) gives registers, statuses, operations and rights, and the interface description is the code; numbers may change until the freeze. Write every RC1 operation (M2 and M4 included) as one set; review as code: message layout, check order, what each wait takes.
+- **M01-5 Boot chain**: [platform §3.1 to §4.5](../design/platform.md) gives record, handover, BootInfo, slot states and power cuts. Watch, because the loader is rarely replaced: record and manifest bytes, write order, placement, watchdog arming, firmware input checks.
+- **M01-6 Ring and records**: [kernel §3.11](../design/kernel.md) gives every ordering; §3.8, §4.5 and [system §13](../design/system.md) the records. Model-check the ring.
 
 ## Hardware sessions
 
@@ -102,8 +105,7 @@ Shown in QEMU on both arches unless said:
 
 ## Risks and unknowns
 
-- The ABI is fixed before IPC exists. It may still change (decision 30), but
-  M01-1 is where that is cheap.
+- The ABI is written before IPC exists. It may still change (decision 30).
 - Hangs before the kernel timer need the SBSA watchdog; whether the QEMU
   machines offer one is unverified. Expect the watchdog to be board-tested.
 - UEFI watchdog behaviour and hardware coherence cannot be shown in QEMU.
@@ -111,5 +113,6 @@ Shown in QEMU on both arches unless said:
 
 ## Questions
 
-**35** in [open-decisions.md](../architecture/open-decisions.md):
-speculative-execution threat model.
+None. Decided (35): no speculative-execution mitigations beyond firmware
+defaults (a hobby system, not hardened), and the entry path is left able to take
+them later.

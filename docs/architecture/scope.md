@@ -11,7 +11,7 @@ a reading of that and of decision 7; change it freely.
 | Kernel | the whole kernel, with SMMUv3 |
 | System | launcher, shared libraries, hot reload, namespaces |
 | Remote | [the remote loop](remote-loop.md), update of a running machine |
-| Drivers | devmgr, console, GIC, PCIe, NVMe, SD, RTL8126, USB (xHCI, HID, storage), display engine and DisplayPort, HD Audio, power, clock, reset, thermal, RTC and the small buses the above need |
+| Drivers | devmgr, console, GIC, PCIe, NVMe, SD (the microSD slot, through USB storage; no SDHCI driver), RTL8126, USB (xHCI, HID, storage), display engine and DisplayPort, HD Audio, power, clock, reset, thermal, RTC and the small buses the above need |
 | Services | volume and encryption (with `keyd`), net, ndb, gate, factotum, time, console, input, plumber, /proc and crash records, power, audio, log |
 | Desktop | compositor on CPU rendering, toolkit, text, terminal, rc, deskbar, tracker, preferences |
 
@@ -20,7 +20,9 @@ a reading of that and of decision 7; change it freely.
 | After RC1 | GPU (Mali core, compiler), NPU, VPU |
 | Deferred (3, 4) | C and C++ (only because Vulkan is delayed; revisited with it), Venus, GL ES, Vulkan layer, CTS |
 | Deferred (5, 6) | swarm membership, unlock and replication; on-device installer |
-| Not named, so not in RC1 (a reading) | the original's window-manager plugins (chords, master-stack); `vt` and `drive` |
+| Not in RC1 (40) | separate window-manager plug-ins (chords, master-stack): the defaults are built into the compositor. `vt` is a library in the terminal, not a program |
+| Not named, so not in RC1 (a reading) | `drive` |
+| Deferred (41) | SDHCI driver |
 | Deferred (7) | capture, notices, inspector, about, guide, video, accel, camera, codecs beyond PNG |
 | Deferred (1) | devicetree, K1, EHCI, rv64 in CI |
 
@@ -34,6 +36,11 @@ release criterion.
 
 **Merging.** Until RC1 stabilisation only a broken build (amd64 or arm64)
 blocks a merge (14). Budgets, tests and checks run on demand and report.
+From stabilisation the gates of decision 42 apply: both architectures build,
+host unit and QEMU boot tests, the remote-loop fault list and the versioning
+checks. Budgets, size and lint only report. A board run is owed per release,
+never per merge.
 
 **Freeze.** Nothing is versioned until RC1's feature freeze (30). What is
-switched on then is in [decisions](../design/decisions.md).
+switched on then is in [decisions](../design/decisions.md). From then, on-disk
+formats change only behind a version or feature flag (43).

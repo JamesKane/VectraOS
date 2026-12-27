@@ -21,8 +21,8 @@ Nineteen: eighteen from the original's twenty-nine, and one on versioning. "Chec
 | # | Principle | From | Check |
 |---|---|---|---|
 | P1 | **One mechanism per job.** No shims or portability layers. Adding one removes another. A second copy of a *rule* counts too (one rule, one spelling). | 1, review.md | review |
-| P2 | **Every layer and component pays rent**, and the system fits one head: line counts published; whether ceilings that only fall gate a merge is decided at RC1 stabilisation. | 2, 3 | size report |
-| P3 | **The kernel is a setup engine.** Bulk data never passes through it. The call list is small and published; its ceiling is set at the freeze (P19), and whether it gates is decided at RC1 stabilisation. | 4, D227 | call count, reported |
+| P2 | **Every layer and component pays rent**, and the system fits one head: line counts published; ceilings that only fall report and gate nothing (decision 42: size only reports). | 2, 3 | size report |
+| P3 | **The kernel is a setup engine.** Bulk data never passes through it. The call list is small and published; its ceiling is set at the freeze (P19), and from RC1 stabilisation it is checked with the versioning checks (decision 42). | 4, D227 | call count, reported |
 | P4 | **Two planes: typed calls for control, shared-memory rings for bulk.** Services are browsable as a namespace; a ring is never the only way to reach one. `[changed: F-decisions-03]` | 5 | per service |
 | P5 | **One format per boundary, defined once**: one ring layout, one wire format, one text-record syntax. An exception is a listed, named exception. `[changed: F-decisions-06, -07]` | 6, 7 | lint: one definition each |
 | P6 | **One buffer currency:** memory + format + timeline. The timeline is one object, the kernel Counter (kernel §3.6). `[changed: F-decisions-08]` | 8 | class reviews |
@@ -30,7 +30,7 @@ Nineteen: eighteen from the original's twenty-nine, and one on versioning. "Chec
 | P8 | **Time is an absolute deadline plus leeway**, on every wait. | 10 | ABI has no relative sleep |
 | P9 | **Scheduling is fixed priority with budget and period**, and is said that way: no intents and no deadline class. `[changed: F-decisions-01]` | D228 | ABI review |
 | P10 | **Batch by default on hot paths.** | 12 | call ABI review |
-| P11 | **A budget is a running check or it is not a budget.** It runs and reports. Until RC1 stabilisation none blocks a merge: only a broken build does (decision 14). Which budgets then become gates is decided at stabilisation; a limit is never loosened in the change that would fail it. `[changed: F-decisions-10]` | 13, 15 | reported run |
+| P11 | **A budget is a running check or it is not a budget.** It runs and reports. Until RC1 stabilisation none blocks a merge: only a broken build does (decision 14). At stabilisation budgets still only report (decision 42); a limit is never loosened in the change that would fail it. `[changed: F-decisions-10]` | 13, 15 | reported run |
 | P12 | **The measuring tool explains:** budgets read from trace events, so the kernel has trace events from the first version. | 14 | boot test |
 | P13 | **Add with the first user; remove with the last.** No field, call, primitive or capability query without a user, and no compatibility promise before a release. Replaces principle 16. `[changed: F-decisions-17]` | D136, D137, D138, D89 | unused-symbol report |
 | P14 | **Files carry typed attributes and queries are live; the system shows what it is doing.** | 18, 19 | |
@@ -61,16 +61,17 @@ Process rules to add (most cost the original time):
 | A check that flakes is made deterministic or its budget is deleted with it, openly. | F-decisions-11 |
 | Every shipped source file is compiled by at least one test or boot. | F-decisions-12 |
 | Each arch's suite has a time target (the original: 5 min), reported; run what a change risks, the whole suite at a milestone (D88). | D88 |
-| **Until RC1 stabilisation only a broken build blocks a merge**, on arm64 or amd64. No budget, count, size, ceiling, timing, lint, man-page check or test result does; they may run and report, and a board run that has not happened blocks nothing. Tests are still written, quick and runnable on demand. At stabilisation, decide which gates switch on. | decision 14 |
+| **Until RC1 stabilisation only a broken build blocks a merge**, on arm64 or amd64. No budget, count, size, ceiling, timing, lint, man-page check or test result does; they may run and report, and a board run that has not happened blocks nothing. Tests are still written, quick and runnable on demand. From stabilisation these gate (decision 42): both architectures build; host unit and QEMU boot tests; the remote-loop fault list; versioning checks. Budgets, size and lint only report. A board run is owed per release, never per merge. | decision 14 |
 | arm64 and amd64 are built from the start and tested continuously: architecture-neutral code and the per-arch boundary (kernel, boot, IOMMU interface, which must fit VT-d and AMD-Vi) must hold. | decision 31 |
 | Nothing is versioned before the release candidate's feature freeze (P19). The freeze switches on the list below. | decision 30 |
 
 **Switched on at the freeze:** protocol version numbers and their negotiation; interface baselines and
 compatibility checks; append-only ordinals; the kernel call-count ceiling and other interface ceilings; on-disk
-format version and feature checks.
+format version and feature checks. From the freeze on-disk formats change only behind a version or feature
+flag: later builds must read an RC1 volume and trusted store (decision 43).
 
 **Not versioning, so in force from the start** (they stop mismatched builds corrupting memory or data): the
-loader's compiler-generated fingerprint checks (system §11), the build stamp, the on-disk format stamp, bounds
+loader's compiler-generated interface hashes (system §11), the build stamp, the on-disk format stamp, bounds
 and type validation of everything decoded, and checksums.
 
 ## 3. Decisions
@@ -171,7 +172,7 @@ Marks: **keep** (carry as is, in intent) · **change** (keep the aim, alter the 
 | 89 | crypto lifted whole, oracle-checked | change | only primitives with users (D138); keep the oracle |
 | 90 | the Ghost | drop | proposed, unbuilt; later |
 | 91 | themes are data | keep | |
-| 92 | hot reload, plug-ins are processes | change | in-process reload and modules (system §11); a separate process is a host's choice, not a rule |
+| 92 | hot reload, plug-ins are processes | change | in-process reload of modules with no changeable statics and no migration (system §11, decision 33); a separate process is a host's choice, not a rule |
 | 93, 94 | ring read and stream write wait | change | fold into D84's one rule |
 | 95 | native applications list | drop | wish list; later |
 | 96 | Studio | drop | later |
@@ -258,7 +259,7 @@ Marks: **keep** (carry as is, in intent) · **change** (keep the aim, alter the 
 | 169 | supply leases | change | leases replace the object; keep "end revokes before cut" (no kernel supply object: decision 21) |
 | 170 | devmgr orders supplies | keep | |
 | 171 | whole-machine checks | keep | |
-| 172 | count `unsafe` in drivers | change | Vestra's unsafe marking and capability rows; the count is reported, and whether "only falls" gates is decided at RC1 stabilisation |
+| 172 | count `unsafe` in drivers | change | Vestra's unsafe marking and capability rows; the count is reported, and "only falls" does not gate (decision 42: size only reports) |
 | 173 | mali runs command streams | keep | after RC1; hardware facts in the GPU page |
 | 174 | core GPU interface, one compiler, Vulkan layer | change | keep the shape: core and Mali, after RC1; the Vulkan layer is deferred |
 | 175 | agents beside the user | drop | unbuilt but capture (D210); later |

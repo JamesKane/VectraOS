@@ -37,12 +37,12 @@ read but not run. "Unverified" marks what was not checked. Values marked
 |---|---|---|
 | remote set | the closure required to hold a session: kernel, userboot, supervisor, devmgr, NIC driver, `net`, `factotum`, `gate` with its session service, the log and `/proc` | built as one named list; statically linked, in bootfs |
 | session | [services §3.3](../design/services.md) `gate`: Noise, one trust list, typed operations | remote set |
-| built-in operations | `status`, `log`, `push`, `run`, `restart`, `warmboot`, `update`, `commit`, `rollback`, `reboot`, `panic-record`. No shell needed. `session <command>` runs rc when the image has it | remote set |
+| built-in operations | `status`, `log`, `push`, `run`, `restart`, `warmboot`, `update`, `commit`, `rollback`, `reboot`, `panic-record`, and from the volume on `unlock` (decision 39). No shell needed. `session <command>` runs rc when the image has it | remote set |
 | push | files go into memory on the board, with length and SHA-256 checked before use | session |
 | warm boot | new kernel and bootfs from memory, no firmware; nothing is written to disk | push, device quiesce |
 | update | [platform §3.5, §4.2](../design/platform.md): write the other slot, trial it, commit or fall back | push, NVMe, ESP service |
 | module push | replace a service, driver or program in place, or hot-reload a module ([system §11.11](../design/system.md)) | push, supervisor; hot reload needs the linking items |
-| host tool | `vx`: build, push, reconnect, follow the log, confirm, collect records | host unit tests against QEMU |
+| host tool | `vx`: build, push, reconnect, follow the log, confirm, collect records. Build, image and QEMU are Swift; the session client is Vestra on the hosted target (decision 34) | host unit tests against QEMU |
 
 ## 3. Minimum path, in order
 
@@ -82,7 +82,11 @@ Board dependencies not to discover late:
   finds up: resetting it cost about 3 s per warm boot.
 - The NVMe disk is shared with other systems. The only writable partition is
   VectraOS's own ESP. The 249 MiB one the original made holds two slots only
-  if the 96 MiB payload budget holds (F-platform-09).
+  if the 96 MiB payload budget holds (F-platform-09). It holds the original's
+  installed system, which leaves no room for two slots: the first board deploy
+  copies its files off and deletes it (decision 36). No other partition is
+  touched. The volume gets a partition of its own, which the owner creates from
+  the host OS once (decision 38).
 
 ### 3.1 Hardware sessions
 
@@ -111,7 +115,7 @@ session spends.
 | R7 | While a boot is unconfirmed: panic resets; the watchdog is refreshed only while the supervisor and the remote set answer their heartbeat; the deadline resets. The watchdog is armed before every jump, warm boot included | fault injection, QEMU; board for the watchdog |
 | R8 | Stopping for warm boot or reboot: check the images and ask every driver to quiesce first; stop the remote set last. A refusal restarts what was stopped, or resets. It never leaves a running system without a session | test with a driver that refuses |
 | R9 | Replacing part of the remote set while it runs is a trial too: the old image is kept, and restored unless the host reconnects within 30 s (proposed) | test with a NIC driver that fails to start |
-| R10 | A push is a **consistent set**: everything that shares a schema hash, image fingerprint or build stamp goes together, from one build. The tool compares the node's stamp first and refuses a partial push that would not match. No version is negotiated (decision 30) | host test; a mismatched module is refused and the session stays up |
+| R10 | A push is a **consistent set**: everything that shares a schema hash, interface hash or build stamp goes together, from one build. The tool compares the node's stamp first and refuses a partial push that would not match. No version is negotiated (decision 30) | host test; a mismatched module is refused and the session stays up |
 | R11 | A change to the remote set runs in QEMU (stage A tests) before it is pushed | `vx` runs them before a push; skippable, and never a merge gate (decision 14) |
 | R12 | The host tool can always talk to the committed base: `vx` keeps the client built with each base until a newer one is committed | host test against the previous base |
 
@@ -168,7 +172,8 @@ do besides watch.
 
 | Situation | Needs |
 |---|---|
-| first deploy of the base image | a host OS, once |
+| first deploy of the base image | a host OS, once; the original's installed system on VectraOS's ESP is copied off and then deleted (decision 36) |
+| the volume partition | a host OS, once, to create it (decision 38); formatting and re-formatting go over a session |
 | the loader replaced badly, both slots or the record destroyed, the ESP damaged | a host OS or a boot stick |
 | a committed system that no longer holds a session (a fault found after commit) | a reset, then `rollback` if it can still be reached; else a host OS |
 | firmware reset hang; hang before a watchdog covers it | a power cycle by hand; it starts the base image (decision 23) |

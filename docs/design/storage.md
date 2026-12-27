@@ -130,7 +130,8 @@ or feature flags are enforced, and the layout may change in any build. A volume 
 refused safely: nothing is written, `status` says why, and the volume is reformatted on purpose (`vx disk`).
 There is no upgrade path and nothing reformats it automatically. Checksums, hashes and bounds validation of
 everything read apply from the first build. Version and feature checks on disk are switched on at the freeze
-([decisions](decisions.md)).
+([decisions](decisions.md)). From then on the on-disk format changes only behind a version or feature flag, so
+later builds read an RC1 volume (decision 43).
 
 ### 3.2 Free space `[changed: F-storage-25]` (inf; proposal)
 
@@ -354,7 +355,7 @@ shutdown: stop new writes → write back → commit → exit
 | slot removal | rewrite **every** superblock copy before reporting success `[changed: F-storage-02]`; it does not change the volume key (documented: a holder of old disk bytes and the old secret can still unlock) |
 | key hygiene | volume key and derived keys wiped on unmount; secrets never pass through a shell argument or ctl line; failed unlocks back off |
 
-**keyd** `[changed: F-storage-18]` (decision 22, [services](services.md) §1): a service that asks for the passphrase with the compositor's trusted prompt when it is up and on the console otherwise, and calls `fs.unlock(key)` over an admin capability. `fs` reads slots and tells keyd which kinds exist; `fs` never does networking or console I/O. On `fs` restart, keyd holds the key (locked memory) and supplies it again, so there is no second prompt. A new volume is created on the host by `vx disk`, with its slots, not by `fs` prompting.
+**keyd** `[changed: F-storage-18]` (decision 22, [services](services.md) §1): a service that asks for the passphrase with the compositor's trusted prompt when it is up and on the console otherwise, or is given it by `gate` from an `admin` session (decision 39; a warm boot forgets the key, and this spares a visit to the board), and calls `fs.unlock(key)` over an admin capability. `fs` reads slots and tells keyd which kinds exist; `fs` never does networking or console I/O. On `fs` restart, keyd holds the key (locked memory) and supplies it again, so there is no second prompt. A new volume is created on the host by `vx disk`, with its slots, not by `fs` prompting. On the 6 Plus the owner creates the volume's partition from the host OS once (decision 38); the same formatting code is then pushed to the board and run over a session, so re-formatting needs no host-OS boot.
 
 Grants, the lock flag and install records are not kept on the encrypted volume: they are in a small trusted
 store outside it, on the ESP (`\vectra\store\`), writable only by the launcher ([system](system.md)).
@@ -388,7 +389,7 @@ store outside it, on the ESP (`\vectra\store\`), writable only by the launcher (
 
 The limits live in one table, [platform](platform.md) §5; this page names rows and gives none. Each row gets a
 boot test or host bench from the day its feature lands `[changed: F-storage-31]`, runnable on demand. Rows
-report; until RC1 stabilisation none blocks a merge, and which become gates is decided then
+report, and block no merge before or after RC1 stabilisation (decision 42).
 ([decisions](decisions.md) P11). In the original only
 `services.rss` is still judged by a running check. Figures are from D105, D131, D153 and `docs/performance.md`,
 and are measurements, not limits.

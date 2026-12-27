@@ -220,7 +220,7 @@ One "port kit": `open -> Session` (channel), `buffer(size) -> (Memory, id)` (hos
 - `done` exactly once. Flush covers writes already answered (keep). Deadline 30 s + 1 s/MiB outstanding, then `reset()`, which **must** stop the queue at the device and then fail or reissue [changed: F-drivers-25].
 - One library helper owns slots, splitting, waiting requests, refcounts, cancel and reset; drivers supply `issue` and `reap` [changed: F-drivers-26].
 - Media: `change(medium?)` for every removable path (SD, USB); I/O on none = `noMedium` [changed: F-drivers-36].
-- Write safety on a shared disk (keep): one submit-point gate judged from the command actually issued (`drivers/block/nvme/lib/Gate.swift`); a writable partition only if both GPT copies are good, equal and stable on re-read (`Writable.swift`).
+- Write safety on a shared disk (keep): one submit-point gate judged from the command actually issued (`drivers/block/nvme/lib/Gate.swift`); a writable partition only if both GPT copies are good, equal and stable on re-read (`Writable.swift`). Which partitions (decisions 37, 38): the ESP is configured nowhere, it is the boot partition BootInfo names; the volume is added by GUID and type in the node files, and the driver still checks both.
 
 #### Net
 `NIC { mac, link{up,mbps}+events, setFilter(promiscuous, multicast list), rxBuffers/txBuffers, start, stop }` [changed: F-drivers-29]. Frames 60..1514 (jumbo out). Transmit has completion and backpressure; a drop is counted and documented, not reported as sent [changed: F-drivers-30]. Link watching and fallback MAC (random, locally administered) live in the class, not the driver. One receive queue per vector. The stack above owns conversations (ether files).
@@ -384,14 +384,14 @@ Read from the original's code, pages and board notebook; not re-measured. Facts 
 | Device | Fact | Source |
 |---|---|---|
 | NVMe | relaxed ordering off behind the Sky1 SMMU; re-enable bus master after warm boot; Identify vendor ≠ PCI vendor proves DMA never landed; disable before configure | drivers/block/nvme/Main.swift:39-48 |
-| SDHCI | check R1 on data command and CMD13 after writes; ignore OUT_OF_RANGE at last sector; UHS off (CMD11 wedges the card until power loss); MSI ack before status read, INTx after; byte addressing on SDSC; K1 forces card clock for 1.8 V, tunes to middle of longest CMD19 window | drivers/block/sdhci/lib/Host.swift, Main.swift:63,207 |
+| SDHCI (not in RC1, decision 41) | check R1 on data command and CMD13 after writes; ignore OUT_OF_RANGE at last sector; UHS off (CMD11 wedges the card until power loss); MSI ack before status read, INTx after; byte addressing on SDSC; K1 forces card clock for 1.8 V, tunes to middle of longest CMD19 window | drivers/block/sdhci/lib/Host.swift, Main.swift:63,207 |
 | RTL8126 | RXDV gate around reset; advertise 1 G by default (2.5/5 G offer = 16 s link); keep a warm-boot link (saves ~3 s); load Realtek MAC/PHY code only if version differs; microcode needed on rev _2 | drivers/net/rge/lib/Chip.swift:148-503 |
 | K1 EMAC | stop firmware DMA first; 10 ms each side of soft reset; PHY link bit latches low (read twice) | drivers/net/k1-emac |
 | xHCI | 32-bit capability reads; 1 ms after HCRST; ERSTBA last; re-check ring after clearing EHB; first TRB cycle bit last with barriers; toggle restart by drop+add endpoint; 64 KiB-aligned bulk buffers; hot-reset USB3 ports; take over from firmware | drivers/usb/xhci/lib |
 | USB | 100 ms debounce, 10 ms after SET_ADDRESS; tolerate senseless CSW residue; unsupported SYNCHRONIZE CACHE = no cache; TUR patience for spin-up; parse HID report descriptors (mice lie about boot protocol); ignore roll-over reports | drivers/usb |
 | DWC3 | never suspend PHYs; assert resets 2 ms | drivers/usb/lib/DWC3.swift:83 |
 | virtio | keep the driver's own chain records so device-written ids cannot free descriptors | drivers/virtio/lib/Queue.swift:142 |
-| Sky1 board | microSD slot is a USB card reader that vanishes after warm boot until reinserted | man/3/xhci |
+| Sky1 board | microSD slot is a USB card reader that vanishes after warm boot until reinserted, so it is served by USB storage and RC1 needs no SDHCI driver (decision 41) | man/3/xhci |
 
 ### 6.3 HD Audio (Sky1 IPbloq)
 
@@ -461,7 +461,7 @@ DMA not coherent; DMA 31-bit on PCIe, storage/USB below 2 GiB; touching a block 
 
 ## 7. Open questions for the owner
 
-1. NVMe writes on a disk shared with another OS: keep the partition whitelist, from where is it configured?
+1. NVMe writes on a disk shared with another OS: keep the partition whitelist, from where is it configured? Decided (37, 38): keep it; the ESP comes from BootInfo, the volume from the node files (§3.10).
 2. Persistent device ordinals: where stored, or pure bus-path names?
 
 Settled: supply leases (decision 21); masters with no IOMMU in front (27); GPU

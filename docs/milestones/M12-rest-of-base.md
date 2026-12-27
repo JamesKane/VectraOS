@@ -11,7 +11,7 @@ records, and the board test that checks them.
 | In | Out |
 |---|---|
 | HD Audio driver and codec, audio service ([drivers](../design/drivers.md) §3.10 Audio, §6.3; [services](../design/services.md) §3.13) | capture streams beyond the class path, USB audio |
-| USB mass storage, SD, removable media, `fatfs` for them ([storage](../design/storage.md) §4.7, §4.9) | exFAT, FAT format and repair |
+| USB mass storage, SD (through USB storage; no SDHCI driver, 41), removable media, `fatfs` for them ([storage](../design/storage.md) §4.7, §4.9) | exFAT, FAT format and repair |
 | power service: thermal zones, CPPC, power-off (services §3.12); remaining provider and small-device drivers (drivers §3.11, §6.7): thermal, PMIC, Type-C, I2C, SPI, GPIO as needed | suspend, frequency policy beyond §3.12 |
 | RTC driver, `time` service, SNTP (services §3.7, Q7) | |
 | `/proc`, crash records, kernel panic record stored (services §3.11) | stop/resume, debugger |
@@ -39,7 +39,7 @@ records, and the board test that checks them.
 | `board-test` | 6 | gathers the checks; M13 uses it |
 
 Parts are independent after 1 and may be built in parallel. In QEMU: `intel-hda`,
-`usb-storage`, `sdhci-pci` if an SD driver exists; thermal and CPPC use fakes.
+`usb-storage`; thermal and CPPC use fakes.
 amd64 builds throughout.
 
 ## Interfaces others rely on
@@ -62,14 +62,13 @@ F-platform-16; F-kernel-14; F-storage-29 (removable half).
 
 ## Low-level designs
 
-| Id | Title | Must settle | Reviewer |
-|---|---|---|---|
-| M12-1 | Audio stream and mixer | cyclic buffer and Counter clock, zero-after-consume, stream rings and wakeups, mix thread priority and budget, device loss, DMA from a fixed carve-out through an unconfined Stream | Fable: shared-memory concurrency and memory safety |
-| M12-2 | `/proc` and crash records | what the fault handler reads from another domain and when, grant scopes, record retention with no volume, kernel record hand-over | Fable: isolation |
-| M12-3 | Power and thermal | step machine per thermal domain, unreadable-zone rule, voltage and clock order, which capability reaches which register, power-off sequence | Opus: one service, one owner, restarts at highest and re-reads |
+None is due. Storage drivers, `fatfs`, RTC and `board-test` have contracts and state machines written.
 
-Storage drivers, `fatfs`, RTC and `board-test` need no LLD: contracts and state
-machines are already written.
+Notes, no LLD (the design page settles it, or a mistake is cheap to fix):
+
+- **M12-1 Audio stream and mixer**: [drivers §3.10, §6.3](../design/drivers.md). Watch: the cyclic buffer and Counter clock, zero-after-consume, mix priority and budget, device loss, the fixed DMA carve-out.
+- **M12-2 `/proc` and crash records**: [system §7.3](../design/system.md), [services §3.11](../design/services.md). Watch: what the fault handler reads and when, grant scopes, retention with no volume.
+- **M12-3 Power and thermal**: [services §3.12](../design/services.md); one service, one owner, restarts at highest and re-reads. Watch: voltage and clock order.
 
 ## Hardware sessions
 
@@ -96,5 +95,5 @@ machines are already written.
 
 ## Questions
 
-**41** in [open-decisions.md](../architecture/open-decisions.md): is an SDHCI
-driver needed for RC1?
+None. Decided (41): no SDHCI driver in RC1. The microSD slot is a USB card
+reader, so USB storage satisfies "SD"; SDHCI is written when a board needs it.

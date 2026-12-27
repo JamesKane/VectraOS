@@ -67,10 +67,13 @@ the SMMU on arm64.
 
 | id | Title | Must settle | Reviewer |
 |---|---|---|---|
-| M04-1 | Leases and interrupts | subset derivation, severing across cores, shared lines, vector budget, ITS commands with bounded polls, quiesce list | Fable: isolation and concurrency |
-| M04-2 | Streams and SMMUv3 | tables, claim without an invalid entry, take-over of an enabled unit, attach/detach/invalidate order, faults, freeze, a wedged unit, non-coherent tables | Fable: isolation; unrecoverable if wrong |
-| M04-3 | devmgr and the driver framework | grant, state machine, instance end, device reset and quiet, port kit, DMA loans, `provider` entries | Fable: isolation; every driver builds on it |
-| M04-4 | Provider claims | typed claims, reference counts, release on consumer death, provider restart without glitching, power-up as data | Fable: interface many drivers build on |
+| M04-2 | Streams, SMMUv3 and take-over | tables, claim without an invalid entry, take-over of a unit firmware left enabled, attach/detach/invalidate order, faults, freeze, a wedged unit, non-coherent tables and ITS, state found at entry and after warm boot, RMRs, order against bus mastering. Takes in M06-2 | Fable: isolation; unrecoverable if wrong |
+
+Notes, no LLD (the design page settles it, or a mistake is cheap to fix):
+
+- **M04-1 Leases and interrupts**: [kernel §3.7, §4.4](../design/kernel.md) gives the operations and the lease states, with `LeaseModel`. Watch: severing across cores, shared lines, vector budget, ITS commands with bounded polls, quiesce list.
+- **M04-3 devmgr and the driver framework**: [drivers §3.3 to §4.6](../design/drivers.md). Watch: instance end, device reset and quiet, DMA loans, `provider` entries.
+- **M04-4 Provider claims**: [drivers §3.6](../design/drivers.md).
 
 ## Hardware sessions
 

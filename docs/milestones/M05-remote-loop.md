@@ -49,7 +49,7 @@ M6 then has nothing left to invent but hardware.
 | warm boot | launcher orders quiesce per R8 and [drivers §4.5](../design/drivers.md); kernel per [kernel §4.5](../design/kernel.md). The running system builds BootInfo and passes a fresh entropy seed and the node files on |
 | unconfirmed boot | [platform §4.2, §4.5](../design/platform.md) and R7: supervisor heartbeat only while every remote-set member answers |
 | trial | [remote-loop §5](../architecture/remote-loop.md). The loader half is M1's; this adds `stage`/`commit`/`rollback`, `confirmed` and `auto` |
-| `vx` | push, reconnect, follow, confirm, collect records, run the §8 faults before a remote-set push (R11); keeps the client of each committed base (R12); counts host-OS boots |
+| `vx` | push, reconnect, follow, confirm, collect records, run the §8 faults before a remote-set push (R11); keeps the client of each committed base (R12); counts host-OS boots. Build, image and QEMU are Swift; the session client is Vestra on the hosted target (34) |
 
 ## Order inside the milestone
 
@@ -87,12 +87,15 @@ M6 then has nothing left to invent but hardware.
 | id | Title | Must settle | Reviewer |
 |---|---|---|---|
 | M05-1 | Session, trust and factotum | wire records and bounds; handshake and request deadlines and limits; roles per operation; what `gate` holds versus `factotum`; rekey; node key creation; cancel and lost peers; command-session namespace | Fable: cryptography and trust |
-| M05-2 | Push, run and executable authority | who holds MINT_EXEC; staging ownership from bytes to exec Memory with no writable alias; what a pushed program is granted; stamp and set check; memory limits | Fable: memory safety and isolation |
 | M05-3 | ESP writes, update and trial | FAT32 write order and what a cut leaves at each step; record and manifest writes; service ownership; refusals (`trialRunning`, no room, `loader`) | Fable: crash consistency |
-| M05-4 | Warm boot and the unconfirmed boot | stop order across launcher, devmgr, kernel; restart after a refusal; heartbeat path and watchdog; deadline owner; amd64 (no watchdog) | Fable: lock order, and a failure here strands the machine |
-| M05-5 | `net` | ownership of conversations and packet buffers, the ring data path, grants, table limits, the single stack thread, restart and link loss | Fable: an interface many components build on, and isolation between clients |
 
 `vx` needs none: host code, cheap to change.
+
+Notes, no LLD (the design page settles it, or a mistake is cheap to fix):
+
+- **M05-2 Push, run and executable authority**: [system §11.6, §11.7](../design/system.md) and remote-loop R10, R12. Watch: staging ownership from bytes to exec Memory with no writable alias, what a pushed program is granted, stamp and set check, memory limits.
+- **M05-4 Warm boot and the unconfirmed boot**: [kernel §4.5](../design/kernel.md), [platform §4.4, §4.5](../design/platform.md), remote-loop R7, R8; a mistake costs a power cycle to the base image. Watch: stop order, restart after a refusal, heartbeat path, deadline owner, amd64 without a watchdog.
+- **M05-5 `net`**: [services §3.1](../design/services.md) gives the tree, grants and internal structure; one service, restartable. Watch: isolation between clients, the ring data path, table limits, link loss.
 
 ## Hardware sessions
 
@@ -121,4 +124,5 @@ configuration listing and copies them over (read-only, one host boot, recorded).
 
 ## Questions
 
-None.
+None. Decided (34): the session client in `vx` is written in Vestra for the
+hosted target here, so the wire and handshake code exists once.

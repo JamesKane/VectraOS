@@ -32,7 +32,7 @@ programs from the boot image.
 
 ## Order
 
-1. `Sys` types and stubs from M01-1's description; userboot runs a test list.
+1. `Sys` types and stubs from the interface description (M01-1); userboot runs a test list.
 2. Signal, Doorbell, address wait, Wait_Set (IPC and everything later wait on these).
 3. Endpoints and calls, then pending calls, cancel, deadlines, notices, donation.
 4. Counter; rings across domains.
@@ -58,11 +58,14 @@ F-services-14 and F-system-07 (kernel half of cancel).
 
 | id | Title | Must settle | Reviewer |
 |---|---|---|---|
-| M02-1 | IPC | call state machine against kill, timeout, cancel; handle transfer all-or-none; badge and notice delivery that is never dropped; handover and donation; bounds on the queue walk | Fable: concurrency; many components build on it |
-| M02-2 | Wait objects | lost-wakeup argument for each; Wait_Set registration and source death; Counter status-before-value; lock order extensions | Fable: shared-memory and lock-order concurrency |
-| M02-3 | Faults and pagers | fault call and verdicts, supply and evict against map and DMA pin (M4), pager death, debug stop against kill | Fable: concurrency and isolation |
+| M02-1 | IPC and waiting | call state machine against kill, timeout, cancel; handle transfer all-or-none; badge and notice delivery that is never dropped; handover and donation; bounds on the queue walk; a lost-wakeup argument for each wait; Wait_Set registration and source death; Counter status-before-value; lock order extensions. Takes in M02-2 | Fable: shared-memory and lock-order concurrency |
 
-userboot and the runtime need no LLD: kernel §3.12 and system §7.1 are enough.
+userboot and the runtime need none: kernel §3.12 and system §7.1 are enough.
+
+Notes, no LLD (the design page settles it, or a mistake is cheap to fix):
+
+- **M02-2 Wait objects**: merged into M02-1.
+- **M02-3 Faults and pagers**: merged into M01-3. [kernel §4.3](../design/kernel.md) gives the fault call; debug stop against kill is checked in code review.
 
 ## Hardware sessions
 
@@ -87,8 +90,8 @@ On both arches:
 
 - Handover and donation interact with budgets; the original had neither right.
 - amd64 runs under TCG on an arm64 host, so timings there mean nothing.
-- A change to M01-1 found here is made in M01-1 and re-reviewed only if an
-  interface moves.
+- A change to the kernel ABI found here is made in the interface description;
+  nothing is frozen yet.
 
 ## Questions
 

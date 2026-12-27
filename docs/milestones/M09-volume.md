@@ -13,7 +13,7 @@ program installed on the volume runs with no more authority than its record.
 |---|---|
 | `taisce` library, `fs`, `keyd`, the storage part of `crypto` ([storage](../design/storage.md) §1.1, §6) | send, receive, replicas, swarm key slot (the format and slot type are kept, storage §3.9, §4.6) |
 | attributes, indices, queries, live queries, watch, snapshots (storage §3.3-3.6, §3.9) | online rekey (storage Q3), compression, RAID, repairing fsck |
-| encryption, Argon2id passphrase slots (storage §4.6, Q6) | trusted-prompt passphrase dialog (M10; `keyd` uses the console here) |
+| encryption, Argon2id passphrase slots (storage §4.6, Q6); `unlock` over an `admin` session (39) | trusted-prompt passphrase dialog (M10; `keyd` uses the console here) |
 | `vx disk`, `vx fsck` (check and free-space rebuild) | on-device installer (decision 6) |
 | trusted store users, volume apps ([system](../design/system.md) §7.3, §16 Grants) | settings service (M11); USB and SD volumes, `ramdisk` if no test needs it (M12) |
 | `factotum` kept keys on the volume ([services](../design/services.md) §3.5) | format or version checks on disk (M13) |
@@ -34,7 +34,7 @@ program installed on the volume runs with no more authority than its record.
 ```
 apps ── Node + fs query/admin protocol ──> fs ── taisce ── block class ── virtio-blk | nvme
                                            ^ unlock(key), admin capability
-                                        keyd ── console (M10: trusted prompt)
+                                        keyd ── console, gate `unlock` (M10: trusted prompt)
 launcher ── trusted store (ESP, \vectra\store\)        launcher ── /data/apps (programs, manifests)
 ```
 
@@ -54,7 +54,7 @@ launcher ── trusted store (ESP, \vectra\store\)        launcher ── /data
 | Node tree of `/data`, `memory(fid)`, rings (storage §3.7) | every program; M10-M12 |
 | query cursor, live query events, `watch(since)` (storage §3.5, §3.6) | tracker, deskbar (M11) |
 | block device contract with `discard` (storage §4.9) | M12 removable disks |
-| `keyd` asker: one interface, console now, compositor prompt later | M10 |
+| `keyd` asker: one interface, console and `gate` `unlock` now, compositor prompt later | M10 |
 | grant lookup and record, install record with program hash, lock flag | M10 (lock), M11 (prompt answers, apps) |
 | atomic replace on `/data` (services §2.6) | factotum, plumber, settings |
 
@@ -77,13 +77,16 @@ F-system-23, -117; F-desktop-02; F-services-17, -30.
 
 ## Low-level designs
 
-| Id | Title | Must settle | Reviewer |
+| id | Title | Must settle | Reviewer |
 |---|---|---|---|
 | M09-1 | Taisce on disk and commit | layouts; allocator groups and held/deferred/retired blocks; commit and intent-log flush order; mount choice and replay; space reserves; snapshot deadlists; validation of everything read; room for subvolumes and the swarm slot | Fable: crash consistency |
 | M09-2 | `fs` cache, pager and concurrency | writer and reader epochs, lock order, asynchronous commit, write-back against mapped stores, truncate under mapping, throttling and eviction, page-in failure, `fs` restart and unplug | Fable: shared memory and lock order |
-| M09-3 | Keys, unlock and volume creation | key derivation and tweak use, keybag and slot removal, superblock authentication, expected-encryption configuration, `keyd` memory and the `fs` capability, secret lifetime, who owns serial input, creating a volume without a host boot (38, 39) | Fable: cryptography and trust |
+| M09-3 | Keys, unlock and volume creation | key derivation and tweak use, keybag and slot removal, superblock authentication, expected-encryption configuration, `keyd` memory and the `fs` capability, secret lifetime, who owns serial input, `unlock` over an `admin` session, formatting the board's partition over a session | Fable: cryptography and trust |
 | M09-4 | Trusted store and volume apps | record layout and atomic update on FAT32, path to the ESP service, grant identity (badge), program hash binding, what a damaged store means (locked, no grants) | Fable: trust and crash consistency |
-| M09-5 | Queries, watch and the second protocol | cursor lifetime, ordering bounds, live-query membership and overflow, journal trimming, admin capability split | Opus: one server, one owner; restart loses only sessions |
+
+Notes, no LLD (the design page settles it, or a mistake is cheap to fix):
+
+- **M09-5 Queries, watch and the second protocol**: [storage §3.5 to §3.7](../design/storage.md); one server, one owner. Watch: cursor lifetime, ordering bounds, live-query membership and overflow, journal trimming, admin capability split.
 
 ## Hardware sessions
 
@@ -91,7 +94,7 @@ Prepared and passed in QEMU first; run by `vx` with serial captured.
 
 | Session | The person |
 |---|---|
-| H9-1 create and serve | once, boots the host OS to make the volume partition (if 38 is accepted; recorded with its reason); confirms the partition GUID shown before the first write; types the new passphrase twice on the serial console; watches the other systems' partitions stay untouched |
+| H9-1 create and serve | once, boots the host OS to create the volume partition (38; recorded with its reason); confirms the partition GUID shown before the first write; formatting then runs over a session; types the new passphrase twice on the serial console; watches the other systems' partitions stay untouched |
 | H9-2 crash and unlock | cuts power at moments `vx` names during a write load (several rounds), powers on, types the passphrase; finally boots the other OS to confirm it still starts |
 | H9-3 budgets | powers on and unlocks; no other hand needed for `fs.*` and `crypto.aes_xts_4k` figures |
 
@@ -114,5 +117,9 @@ Prepared and passed in QEMU first; run by `vx` with serial captured.
 
 ## Questions
 
-In [open-decisions.md](../architecture/open-decisions.md): **38** (where the
-volume lives on the board) and **39** (unlock over an `admin` session).
+None. Decided: the owner creates one partition for the volume from the host OS,
+once; its GUID goes in the node files and the NVMe write gate, and formatting
+is done over a session by the code pushed to the board (38). A typed `unlock` on
+an `admin` session is a third way to unlock, beside the trusted prompt and the
+console; the passphrase then crosses the network inside the session, and a
+stolen `admin` key can try passphrases (39).

@@ -16,7 +16,7 @@ model is *designed* here, so that M3 and M8 do not start the language work.
 | code generation for what M1 to M4 use | fibers and `Suspend` (SPEC §12.6, §12.7): the server model is one dispatcher thread ([system §3.4](../design/system.md)) |
 | freestanding aarch64 and x86_64, hosted macOS arm64 | rv64, Linux host, C/C++ |
 | soundness fixes to the checker | the effects library, portable SIMD (M10) |
-| `vestra build` and `test`, manifests, repository layout, `vx` skeleton | `vx` session commands (M5), `fmt`, `audit --stack` |
+| `vestra build` and `test`, manifests, repository layout, `vx` skeleton (Swift) | `vx` session commands (M5), `fmt`, `audit --stack` |
 | linking model written and reviewed | its implementation (parts B and C below) |
 
 ## Vestra today (2026-12-27)
@@ -51,7 +51,7 @@ where docs/07 differs from [system §11](../design/system.md).
 1. **Choose and record.** The linking model (LLD M00-2) and the output
    contract (M00-1). M00-2 first because it fixes what code generation may
    assume: the calling convention depends only on compiler, target and
-   signature (V-08), no load-time code (V-14), one home per `static` (V-05).
+   signature (V-08), no load-time code (V-14), one home per package (V-05).
 2. **Soundness.** docs/04 §4.3 to §4.6: error paths, one loan analysis, the
    listed rules, a fresh unseen set. The kernel's ownership claims
    ([kernel](../design/kernel.md) §2.2, §2.6) rest on this.
@@ -60,8 +60,9 @@ where docs/07 differs from [system §11](../design/system.md).
 4. **Full ABI**, then **freestanding**: QEMU arm64 first, amd64 in the same
    change where the construct is shared.
 5. **Build description and `vx`** beside 3 and 4: one manifest graph
-   ([platform §7.1](../design/platform.md)), one image per package
-   ([system §11.1](../design/system.md)), disk image, FAT, QEMU runner.
+   ([platform §7.1](../design/platform.md)), one home per package
+   ([system §11.3](../design/system.md)), disk image, FAT, QEMU runner.
+   `vx` is written in Swift (decision 34).
 6. **Host tests** as soon as 3 works; `lib/` modules that are pure (slot
    record, ELF, ACPI) can then start under M1's LLDs.
 
@@ -70,8 +71,8 @@ where docs/07 differs from [system §11](../design/system.md).
 | Part | Items | Due | Blocks |
 |---|---|---|---|
 | A: design | V-01 decided; the whole list checked against it | before M0 code | code generation ABI |
-| B: load with the program | V-02 to V-08, V-14, V-19; V-13's static-program half is in M2 | during M3, **before** M3's loader is tested | M3 exit only |
-| C: hot reload | V-09 to V-12, V-13 across images, V-15, V-17, V-18, V-20 to V-22 | during M5 to M7 | M8 |
+| B: load with the program | V-02 to V-09, V-14, V-15, V-19; V-13's static-program half is in M2 | during M3, **before** M3's loader is tested | M3 exit only |
+| C: load at run time and reload | V-10, V-12, V-13's refusal in modules, V-17, V-18, V-20, V-22 | during M5 to M7 | M8 |
 
 V-06 and V-07 are in B, not "with the first generic library" later: the
 standard library exports generics from its first build. M3 is written so that
@@ -99,9 +100,12 @@ of [names](../architecture/names.md)).
 
 | id | Title | Must settle | Reviewer |
 |---|---|---|---|
-| M00-1 | Targets, ABI and output | Tier V lowering, hidden capability parameters, `throws` and `deinit` on every exit, interrupt entry, linker control, PE32+ route, runtime symbols, `@nofp`, debug info | Fable: an interface every component builds on; wrong lowering breaks memory safety |
-| M00-2 | Linking model | images, homes, exports, interface and type hashes, statics, TLS, conformances, runtime symbols, loading table, what reload may change; answers V-01 to V-22; agrees with [system §11](../design/system.md) | Fable: loader memory safety and a shared interface |
-| M00-3 | Packages and build | manifest, module graph, `cfg`, `forbid`, targets, host/target sharing, the named remote set and its dependency check (remote-loop R3, R4), `vx` split from `vestra` | Opus: one tool, recoverable by editing manifests |
+| M00-1 | Targets, ABI and output | Tier V lowering, hidden capability parameters, `throws` and `deinit` on every exit, interrupt entry, linker control, PE32+ route, runtime symbols, `@nofp`, debug info | Opus: a shared interface |
+| M00-2 | Linking, loading and reload | images, package homes, exports, interface hashes, loading tables, TLS, conformances, runtime symbols; the loader: read, check, map, bind, registry, refusal and unwind; `Image.open`, `find`, the reload rules and retired-generation limits; answers V-01 to V-22; follows [system §11](../design/system.md). Takes in M03-4 and M08-2 | Fable: loader memory safety |
+
+Notes, no LLD (the design page settles it, or a mistake is cheap to fix):
+
+- **M00-3 Packages and build**: [platform §7.1](../design/platform.md) gives the shape and a wrong manifest is edited. Watch: module graph, `cfg`, `forbid`, host/target sharing, the remote set's dependency check (remote-loop R3, R4), `vx` (Swift) split from `vestra`.
 
 ## Hardware sessions
 
@@ -128,6 +132,6 @@ None.
 
 ## Questions
 
-In [open-decisions.md](../architecture/open-decisions.md): **33** (docs/07's hot
-reload rules or system §11's; M00-2 waits on it) and **34** (the language of
-`vx`).
+None. Decided: hot reload follows Vestra's rules (33,
+[system §11](../design/system.md)); `vx` is written in Swift for build, image
+and QEMU, and its session client in Vestra at M5 (34).

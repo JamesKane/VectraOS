@@ -16,7 +16,7 @@ Source paths are relative to `/Users/jkane/Projects/OS/VectraOS`. Nothing was bu
 | SDK | the app's only API to the desktop: loop, windows, surfaces, input, clipboard, routing, theme |
 | toolkit (UI core + kit) | immediate-mode widgets over the SDK; menus, actions, accessibility tree |
 | text | Unicode, OpenType, shaping, layout, raster, glyph atlas |
-| shell and apps | rc, commands, terminal (and its emulator vt), deskbar, tracker, preferences, layout and chord providers |
+| shell and apps | rc, commands, terminal (with its emulator, the `vt` library), deskbar, tracker, preferences |
 
 **First release candidate (RC1):** the Orange Pi 6 Plus with every base component and no GPU, NPU or VPU driver. The display engine is in; the compositor and toolkit render on the CPU. The Mali core, shader compiler and graphics APIs come after RC1. First programs: compositor, input, toolkit, text, terminal, rc, deskbar, tracker, preferences ([scope](../architecture/scope.md)). Remote sessions come before the desktop ([remote loop](../architecture/remote-loop.md)). Until the feature freeze no protocol or file-format version is enforced: compositor, SDK and apps are built together.
 
@@ -148,7 +148,7 @@ Provider connects and registers by name; the compositor **sends** requests as ev
 
 - Layout: `arrange(area, windows[ids], focused, params) → rects`; `verb(v, …) → (order, focused, params)`. Sees ids and sizes, never titles or pixels. Holds no state; same name replaces (old one gets `retire`). Missing or late: windows keep their frames.
 - master-stack params: `ratio` 10..90 (55), `masters` 0..9 (1); verbs focus next/prev, swap, grow, shrink, masters ±1.
-- Default layout is built into the compositor, providers replace it (i) `[changed: F-desktop-66]`.
+- Default layout is built into the compositor, providers replace it (i) `[changed: F-desktop-66]`. RC1 has no separate layout or chord provider program (decision 40).
 - Chooser (Tracker): `begin(id, view, mode, types, suggestedName, app)`, `cancel(id)`, `confirm(id) → file`.
 
 ## 3.5 Clipboard and drag
@@ -195,7 +195,7 @@ Text records (ndb): `theme`, `role`, `typeface`, `part`, `knob`, `parts`, `texts
 Resolution order (later wins): built-in base → borrow chain (depth ≤4) → variant → user override file (one persisted layer: roles and knobs) → high-contrast records of the whole chain `[changed: F-desktop-41]`. Part fields inherit from the dotted parent; style lookup falls back by dots; `.held` derived; unknown role is magenta.
 
 **Contrast floor** (checked on the final resolved theme): body and dimmed ink ≥4.5:1; disabled ≥2.0; link ≥4.5; controls, meanings, lamps, widget marks, resting edges of actionable parts, focus ring ≥3:1; focused window needs two cues (≥1.25:1); bevel ≥1.5:1.
-**Failure policy** `[changed: F-desktop-42]`: a shipped theme that fails is reported by the build (whether that blocks a merge is decided at RC1 stabilisation); a user theme that fails is drawn and reported; one that does not resolve is refused and the previous stays. Under high contrast a failing result falls back to base HC *with user overrides reported as dropped*.
+**Failure policy** `[changed: F-desktop-42]`: a shipped theme that fails is reported by the build (it blocks no merge; decision 42 makes no gate of it); a user theme that fails is drawn and reported; one that does not resolve is refused and the previous stays. Under high contrast a failing result falls back to base HC *with user overrides reported as dropped*.
 Shipped: platinum-indigo (default), graphite, neon-tab, nocturne, workstation, cassette; each with high contrast.
 
 Distribution: the compositor (or a theme compiler process it runs, §4.10) resolves the stack and publishes one read-only memory image of the resolved theme plus a generation number; apps map it and re-map on `themeChanged`. Too large for the format → refused.
@@ -223,14 +223,14 @@ Text `icon 1`, then `e FILL PCT FILLTO PCT STROKE PCT OP…`; colour roles none/
 
 ## 3.11 Hot reload
 
-The mechanism is system §11 (the one loader). The desktop's use of it:
+The mechanism is system §11 (the one loader, decision 33). The desktop's use of it:
 
-- A kit app is a thin program (`main`, the framework's loop) and one or more modules. The framework's entry table is `update(state: inout S, events) → draw and sound lists`; apps may declare other entries. All apps built on the kit get reload `[changed: F-desktop-26]` `[changed: F-desktop-27]`.
-- State is the app's `Box[S]` plus carried statics. Layout changes are detected by compiler fingerprints and migrated or refused (system §11.11) `[changed: F-desktop-25]`.
-- Libraries reload too: the toolkit, text or theme code can be edited under running apps, each app checking and committing at its loop's reload point.
-- The loop treats a module change as one more event source; commit is between frames. No polling, no executable-memory grant in the app `[changed: F-desktop-29]`.
+- A kit app is a thin program (`main`, the framework's loop, and the types of its state) and one or more reloadable modules. The module exports `update(state: inout S, events) → draw and sound lists`; apps may export other entries. All apps built on the kit get reload `[changed: F-desktop-26]` `[changed: F-desktop-27]`.
+- State is the app's `Box[S]`, whose types live in the program. A module has no changeable statics or thread-locals, and there is no migration: a change to `S` or to the methods of the package that declares it needs the app restarted, and the app writes its state out and reads it back if it should survive `[changed: F-desktop-25]`.
+- The toolkit, text and theme libraries are linked with the program, so an edit to them takes effect when the app restarts, not under it.
+- The loop treats a module change as one more event source; it takes the new functions between frames. No polling, no executable-memory grant in the app `[changed: F-desktop-29]`.
 - A refused image runs no code; the old code goes on and the app shows why `[changed: F-desktop-28]`.
-- The compositor, deskbar, tracker and layout providers are built the same way, so the desktop can be hacked while it runs.
+- The compositor, deskbar and tracker are built the same way, so the desktop can be hacked while it runs.
 
 ## 3.12 Program loading and runtime
 
@@ -240,7 +240,7 @@ The mechanism is system §11 (the one loader). The desktop's use of it:
 
 ## 3.13 Shell and terminal
 
-**Terminal stream (design first)** `[changed: F-desktop-57]` `[changed: F-desktop-58]`: a system-layer protocol, not a kernel object: two byte-stream rings plus an event queue, with raw/cooked mode, window size and resize. It can be shared or handed to a child. Interrupt is a note the launcher delivers to a process group, which is a launcher concept. rc does not relay descriptors through threads. terminal and vt are both built on it; vt is its emulator.
+**Terminal stream (design first)** `[changed: F-desktop-57]` `[changed: F-desktop-58]`: a system-layer protocol, not a kernel object: two byte-stream rings plus an event queue, with raw/cooked mode, window size and resize. It can be shared or handed to a child. Interrupt is a note the launcher delivers to a process group, which is a launcher concept. rc does not relay descriptors through threads. The terminal is built on it. `vt`, its emulator, is a library inside the terminal, not a separate program (decision 40).
 
 **rc** follows Plan 9 rc (grammar per `man/1/rc`): lists only; `^` and free carets; `$#x $"x $x(n) $x(n-m) $$x`; backquote and split form; `<{}` `>{}`; `|[n]`; `>[n=m]`; here documents; `if/if not/for/while/switch/fn/~/!/@/&&/||/&`; `$status` joined with `|`; flags `srdiIlxebpvV -c -m`.
 Builtins: `. bind builtin cd echo eval exec exit flag pwd time rfork shift wait whatis attr`.
@@ -251,7 +251,7 @@ Commands are one multi-call binary with 9front flags, messages and exit strings.
 
 **terminal files** `/wsys/N/{cons,consctl,kbd,label,text,wctl,wdir,winid,snarf,clip,surface}` and top `wctl` (`new`); `surface`: `lend(view)`, `size()`; 10 000 lines scrollback; closing a window ends its processes (asks first if a command runs). `kbd` runes come from the input event, not a fixed layout `[changed: F-desktop-14]`.
 
-One `spawn(namespace, env, stdio, rights)` in the SDK for rc, terminal, vt `[changed: F-desktop-59]`. One quoting module. One stats source, one process-status parser, one manual index (including installed apps) `[changed: F-desktop-64]`.
+One `spawn(namespace, env, stdio, rights)` in the SDK for rc and terminal `[changed: F-desktop-59]`. One quoting module. One stats source, one process-status parser, one manual index (including installed apps) `[changed: F-desktop-64]`.
 
 ## 3.14 Desktop programs
 
@@ -261,9 +261,9 @@ Common pattern: one process; one loop; a read-only `status`; authority from the 
 |---|---|---|---|
 | deskbar | panel: menu, running and pinned apps, workspaces, gauges, clock, restart/shutdown | settings `Deskbar`, `Recent`; marks apps that are wanting | 4 corners or top/bottom bar; restarts on failure |
 | tracker | spatial file manager, desktop, live queries, file chooser | plumb ports `folder`, `find`; folder attributes View, Frame, Columns, Sort, Place; trash with Origin and Trashed; queries are files | undo 200 ops; delete only on request, always asks; undo never deletes; move never replaces |
-| terminal, vt | §3.13 | | |
-| chords | global Super chords → window-manager verbs | `shortcuts` + `Chords` settings | Super-Space and C-A-D reserved |
-| master-stack | layout provider | §3.4 | stateless |
+| terminal | §3.13, with `vt` built in | | |
+| chords (built into the compositor in RC1, decision 40) | global Super chords → window-manager verbs; default set | `shortcuts` + `Chords` settings | Super-Space and C-A-D reserved |
+| master-stack (not a program in RC1, decision 40) | layout provider; the default layout is built into the compositor | §3.4 | stateless |
 | preferences | Appearance, Keyboard, Mouse, Deskbar, Grants; one manifest per area | Save / Use / Cancel; trials, held by the settings service | revoking grants goes through the trusted store |
 | drive | scripted input and latency measurement | writes mouse and keyboard injection ports; steps move press click key type wait settle waitfor waitgone mark keydraw coldstart shot modeswitch; emits `budget` records | test images only |
 
@@ -359,7 +359,7 @@ Order: allow buttons left, Deny right and apart. Drawn in fixed colours no theme
 
 ## 4.6 Lock
 
-Triggers: verb, C-A-D, `Minutes` idle. Locked: black plus unlock question; no window hears anything or reads the clipboard; chords off. C-A-D locked: clears the field. The lock flag persists in the trusted store, readable **before** any encrypted volume is opened `[changed: F-desktop-02]`. Encrypted volume locked: the passphrase question comes first and the compositor may serve only that prompt; boot continues for everything that does not need `/data`. New volumes are typed twice. `keyd` asks ([services §1](services.md), decision 22), through the trusted prompt, or on the console when no compositor is up. Typed secrets live in one linear buffer, wiped on every exit path; the input service delivers secret input without retaining copies `[changed: F-desktop-19]`.
+Triggers: verb, C-A-D, `Minutes` idle. Locked: black plus unlock question; no window hears anything or reads the clipboard; chords off. C-A-D locked: clears the field. The lock flag persists in the trusted store, readable **before** any encrypted volume is opened `[changed: F-desktop-02]`. Encrypted volume locked: the passphrase question comes first and the compositor may serve only that prompt; boot continues for everything that does not need `/data`. New volumes are typed twice. `keyd` asks ([services §1](services.md), decision 22), through the trusted prompt, or on the console when no compositor is up; an `admin` session may also unlock (decision 39). Typed secrets live in one linear buffer, wiped on every exit path; the input service delivers secret input without retaining copies `[changed: F-desktop-19]`.
 
 ## 4.7 Input routing order
 
