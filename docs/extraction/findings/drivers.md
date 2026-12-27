@@ -9,6 +9,7 @@ Paths are relative to the original unless they start `docs/design`. "D/" = `driv
 - Consequence: every DMA driver (and every NPU client) is trusted with all memory.
 - Fix: stream is an address space from day one; SMMUv3 backend early; identity mode listed as trusted.
 - Owner: yes. Verified.
+- Owner (decision 11, 2026-12-27): SMMUv3 is required in v1; drivers are confined, not listed as trusted. Masters with no SMMU in front are open decision 27.
 
 ### F-drivers-02: design mistake: nothing orders power-down against a running consumer
 - What: D169/D170 supply leases were built, then dropped: Athanor has no such operation (man/2/ath-lease; `D/devmgr/Power.swift` passes `NoSupplies()`). `power <sky1-audss> off` cuts the audio domain under a running hda, whose next access is fatal (board backlog, buses item 4).
@@ -18,9 +19,10 @@ Paths are relative to the original unless they start `docs/design`. "D/" = `driv
 
 ### F-drivers-03: design mistake: stopping the device is opt-in and silence means "stopped"
 - What: a driver with no stop step "answers that it is stopped all the same, and is believed" (man/8/devmgr BUGS; `D/host/HostShutdown.swift`). nvme registers none (`NvmeDisk.shutDown` is called only by a test, `D/block/nvme/lib/Controller.swift:546`); no block, net, virtio-snd or input driver does; peripherals none.
-- Consequence: live DMA across warm boot; NVMe unsafe shutdown.
+- Consequence: NVMe unsafe shutdown; live DMA only for a platform device with no reset.
 - Fix: `quiesce` is a mandatory framework method whose default is `running`.
 - Owner: no. Verified.
+- Verification (second reading, 2026-12-27): partly. Opt-in stopping confirmed (no NVMe shutdown notification). Live DMA on PCI is **refuted**: devmgr turns bus mastering off and resets where it can. The remaining hole is a platform device with no reset that answers "stopped"; none was shown. Severity lower.
 
 ### F-drivers-04: design mistake: device quietness is inferred from text and exit codes
 - What: kept DMA memory is released when the next host is "ready" and its `status` text lacks the substring `FAILED` (`D/devmgr/lib/Streams.swift` `failed`, `D/devmgr/Main.swift:228-237,363`); exit 0 means "no memory in use" (man/6/driver). A crashed or restarted driver is never told to stop.
@@ -235,6 +237,7 @@ Paths are relative to the original unless they start `docs/design`. "D/" = `driv
 ### F-drivers-45: bug: K1 thermal sensor disabled after restart
 - What: `v | (1<<5) - 1` parses as `(v|32)-1` (`D/thermal/k1-tsensor/lib`, ~:45); the test passes by coincidence.
 - Fix: test register values from a non-reset start. Owner: no. Verified.
+- Verification (second reading, 2026-12-27): arithmetic confirmed; occurrence unproven. One sensor is disabled per re-enable, only if the register survives a host restart.
 
 ### F-drivers-46: bug: ACPI properties never reach drivers
 - What: devmgr serves no `/dev/acpi/properties` though cdns-i2c, spi, gpio and rts5453 read it (`D/devmgr/ACPIFiles.swift`); buses run at defaults; cdns-gpio wants a clock name the tables leave empty, so its clock is never enabled (board backlog, buses 1-2).

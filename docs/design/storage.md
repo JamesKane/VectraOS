@@ -14,7 +14,7 @@ No compatibility with the original on disk, wire or source. FAT32, GPT and UEFI 
 |---|---|---|
 | `taisce` library | the native filesystem: CoW B+trees, snapshots, attributes, queries, send/receive; no OS dependencies (runs on a block device interface, hosted tests included) | `fs/taisce/lib` |
 | `fs` service | serves one Taisce volume: files, attributes, queries, mapping, sync, snapshots, streams | `services/fs` |
-| `keyd` (new) | unlocks an encrypted volume and hands `fs` the key | inside `fs` in the original |
+| `keyd` (new; proposed, open decision 22) | unlocks an encrypted volume and hands `fs` the key | inside `fs` in the original |
 | `fatfs` service | FAT32 partitions (ESP, removable sticks) | `services/fatfs`, `fs/fat32` |
 | `bootfs` service | read-only tree over the boot image | `services/bootfs` |
 | `ramdisk` service | a memory disk of the block class | `services/ramdisk` |
@@ -32,6 +32,9 @@ No compatibility with the original on disk, wire or source. FAT32, GPT and UEFI 
 | defence against an attacker who replays old disk contents (rollback) | documented, not solved `[changed: F-storage-19]` |
 | FAT12/16, exFAT, formatting or repairing FAT | (code: man 4 fatfs) |
 | online rekey of an encrypted volume | open question Q3 |
+| swarm unlock, send and receive, replicas | deferred past v1. The key-slot type and the subvolume format are kept so they can be added (§3.9, §4.6) |
+| an on-device installer | `vx disk` on a host creates the volume and the slots; updating a running machine over a remote session is in ([platform](platform.md)) |
+| upgrading a development volume | before the release-candidate freeze a volume of another build's format is refused, not converted (§3.1) |
 
 ---
 
@@ -68,7 +71,7 @@ No compatibility with the original on disk, wire or source. FAT32, GPT and UEFI 
 | engine (one writer) | the dirty trees, allocator, intent buffer. All mutation is serialised through it |
 | readers (N) | immutable view of a published root, pinned by an epoch; blocks freed while a reader may see them are *held* |
 | fs server | sessions, fids, watches, live queries, mapped-file pages |
-| client | its own channel handles; nothing on disk |
+| client | its own sessions and fids; nothing on disk |
 
 - Block life: `allocated → freed → held (previous durable group uses it) → deferred → retired (reader epochs pass) → free`. (code: `Allocator.swift`, `Epochs.swift`)
 - Commit I/O must not block reads: readers use the published root; the writer prepares a commit and submits I/O asynchronously while further operations accumulate into the next txg `[changed: F-storage-25]` (inf). The original does everything on one volume thread.
@@ -82,14 +85,14 @@ No compatibility with the original on disk, wire or source. FAT32, GPT and UEFI 
 | volume | 2^52 blocks; txg 2^62 |
 | file | 2^50 bytes |
 | extent | ≤128 blocks (512 KiB), per-block BLAKE3-128 and birth |
-| name | ≤255 bytes, UTF-8, **NFC-normalised on every input** (create, lookup, rename, query literal) `[changed: F-storage-06]`; no `/`, NUL, `.` or `..` |
+| name | ≤255 bytes, UTF-8, no `/`, NUL, `.` or `..`; Taisce **normalises to NFC on every input** (create, lookup, rename, query literal) `[changed: F-storage-06]` |
 | attribute name | NFC, `namespace:name` |
 | attribute value | ≤2048 inline; chunks of 3072; ≤16 MiB |
 | tree key / value | ≤1024 / ≤3072 |
 | index string key | first 512 bytes (a match must re-check the value) |
 | label | ≤64 bytes |
 | change journal | 65536 records retained |
-| per client grant | 4096 channels+fids, 256 watches, 64 live queries, 1024 mapped files |
+| per client grant | 4096 fids, 256 watches, 64 live queries, 1024 mapped files |
 | watch queue | 1024, then one `overflow` event |
 | Node protocol | 32 ops per batch, 32 KiB inline I/O, 16 names per walk |
 
@@ -109,7 +112,7 @@ No compatibility with the original on disk, wire or source. FAT32, GPT and UEFI 
 
 | Field | Note |
 |---|---|
-| magic, format version | new values; refuse unknown version (the original mounts 5, 6, 7: drop) |
+| magic, format stamp | new values. The stamp identifies the on-disk layout the writing build uses; mount requires it to equal this build's (the original mounts versions 5, 6, 7: drop) |
 | txg, block count, uuid, label | |
 | catalog root pointer | 32 bytes |
 | next ino | |
@@ -121,6 +124,13 @@ No compatibility with the original on disk, wire or source. FAT32, GPT and UEFI 
 | checksum | plain BLAKE3 over the block |
 
 Write: slot `txg % 4` at the head and the same slot at the footer. Mount takes the newest valid copy of all eight.
+
+**No versioning before the freeze** (decision 30). Until a release candidate's feature freeze no format version
+or feature flags are enforced, and the layout may change in any build. A volume whose stamp does not match is
+refused safely: nothing is written, `status` says why, and the volume is reformatted on purpose (`vx disk`).
+There is no upgrade path and nothing reformats it automatically. Checksums, hashes and bounds validation of
+everything read apply from the first build. Version and feature checks on disk are switched on at the freeze
+([decisions](decisions.md)).
 
 ### 3.2 Free space `[changed: F-storage-25]` (inf; proposal)
 
@@ -195,27 +205,36 @@ One record per `(ino, txg)` carrying a reason mask, not one per write `[changed:
 
 ```
 /svc/fs/
-  status          text: volume, state (ok | read-only: why | locked), space, snapshots, last errors
+  status          text: volume, state (ok | read-only: why | locked | refused: why), space, snapshots, last errors
   volume/         the live tree
   snap/YYYY/MMDD[.N]/   read-only views of the same server
-  replica/<sys>/  received replicas
+  replica/<sys>/  received replicas (with replication, deferred)
 ```
 
-One protocol `[changed: F-storage-15]`: every operation is a typed call that returns its error. No text `ctl` whose result is read later `[changed: F-storage-17]`; a shell command wraps the calls.
+`fs` serves files with the system's **Node** protocol ([system](system.md) §4), through the one server library.
+Query, snapshot and (later) send are a second typed protocol, exported as service nodes `[changed: F-storage-15]`.
+Every operation is a typed call that returns its error. No text `ctl` whose result is read later
+`[changed: F-storage-17]`; a shell command wraps the calls. A client may have several calls in flight on a
+session.
 
-| Call group | Calls | Semantics |
+| Group | Operations | Semantics |
 |---|---|---|
-| walk/open | walk, open, create(type), close | a channel to a directory reaches nothing above it; `..` rejected by the server |
-| I/O | read, write, truncate, ring attach | rings for bulk |
-| map | `memory(write?)` | pager-backed; size tracks the file |
-| names | `remove(dir, name)`, `rename(dirA, a, dirB, b)` | one call for same- and cross-directory; atomic; replaces a file or empty directory `[changed: F-storage-03, F-storage-15]` |
-| metadata | `setMeta(all fields)` | validated and space-reserved first, then applied in one txg or not at all `[changed: F-storage-16]`; size changes are `truncate` only |
-| attributes | get, set, remove, list | one mechanism |
-| query | declare, open, next, watch | §3.5 |
-| durability | `sync(file)` (intent log), `syncAll()` (commit) | two, not three `[changed: F-storage-15]`; directory sync = `sync` of the directory |
-| admin (separate capability) | snapshot, unsnap, send, receive, rebuildFreeSpace, addSlot, removeSlot | |
+| walk/open | `walk`, `create`, `clunk`, `attenuate`, `export` | the fid is the only open object; servers never see `..`, so a capability for a directory reaches nothing above it |
+| I/O | `read`, `write`, `attach_ring` | rings for bulk |
+| map | `memory(fid)` | pager-backed; size tracks the file; never executable (to run a program from the volume, the launcher copies it) |
+| names | `remove`, `rename` | one `rename` for same- and cross-directory; atomic within the volume; replaces a file or empty directory `[changed: F-storage-03, F-storage-15]` |
+| metadata | `stat`, `setstat`, `setattr`, `delattr` | validated and space-reserved first, then applied in one txg or not at all `[changed: F-storage-16]` |
+| durability | `sync(fid)` (intent log); `syncAll` on the second protocol (commit) | two, not three `[changed: F-storage-15]`; directory sync = `sync` of the directory |
+| watch | `watch(fid, since)` | [system](system.md) §4.6: ordered changes, `overflow` when the reader falls behind |
+| query | declare, open, next, watch | §3.5; second protocol |
+| admin (separate capability) | snapshot, unsnap, rebuildFreeSpace, addSlot, removeSlot; later send, receive | second protocol |
 
-Errors (distinct, propagated to the client) `[changed: F-storage-04]`: `notFound, exists, notDirectory, isDirectory, notEmpty, badName, invalid, unsupported, denied, readOnly, noSpace, tooLarge, needsIndex, corrupt, io, locked, busy`.
+Errors are one enum for Node and the filesystem, distinct and propagated to the client `[changed: F-storage-04]`:
+the system's list ([system](system.md) §4.2) plus `tooLarge, needsIndex, corrupt, locked, busy, readOnly,
+wouldBlock`.
+
+Names compare as bytes in Node. Taisce normalises names to NFC before storing and looking them up; that is a
+property of this server, not of the protocol.
 
 ### 3.8 Invocation
 
@@ -224,7 +243,8 @@ Errors (distinct, propagated to the client) `[changed: F-storage-04]`: `notFound
 - With no volume, the tree still opens and every operation returns `io` with the reason in `status`.
 - The expected encryption state is configuration, not read from the disk; a plaintext volume where encryption is `required` is refused `[changed: F-storage-19]`.
 - `--check` and any read-only mount write nothing: replay goes into memory only `[changed: F-storage-26]`.
-- A device is selected by partition identity (GPT unique GUID, passed by the loader), not "first found".
+- A device is selected by partition identity (GPT unique GUID, from the loader's `BootInfo`, which user space
+  reads in the boot-facts page), not "first found".
 
 ### 3.9 Subvolumes, snapshots, send and receive
 
@@ -237,7 +257,9 @@ Errors (distinct, propagated to the client) `[changed: F-storage-04]`: `notFound
 - identity of a node in a view is (snapshot txg as u64, ino) with no truncation `[changed: F-storage-23]`.
 - retention is part of the schedule (`--keep`); never an unbounded daily series `[changed: F-storage-23]`.
 
-**Send stream** (to any byte sink): records `(kind u8, len u32, body)`: `header{version, source uuid, from, to}`, `node`, `name`, `attribute`, `data` (≤16 blocks), `gone`, `end`. Only blocks whose hashes differ are sent. The source and base snapshots are pinned while the stream is open.
+Send and receive are deferred past v1; the design below fixes what the on-disk format must allow.
+
+**Send stream** (to any byte sink): records `(kind u8, len u32, body)`: `header{format stamp, source uuid, from, to}`, `node`, `name`, `attribute`, `data` (≤16 blocks), `gone`, `end`. Only blocks whose hashes differ are sent. The source and base snapshots are pinned while the stream is open.
 
 **Receive** `[changed: F-storage-22]`:
 1. replica `<sys>` must be at `from` (or not exist, for a full stream);
@@ -269,11 +291,16 @@ One path. Every write, whether a protocol write or a store through a mapping, di
 
 - Size and mtime are updated in the inode when a write is accepted (protocol writes) or at write-back (mapped stores).
 - Pager reads see the last written-back content; write-back never publishes a root that a reader could see half-updated.
+- `fs` uses the kernel's pager operations on each file's paged Memory ([kernel](kernel.md) §3.5):
+  `dirty(range)` fetches the written set and write-protects it again, `evict(range)` drops clean pages, and
+  `fail(range)` reports an unreadable page. If `fs` dies, unfilled pages fail the same way.
 - One data cache: the page cache. One metadata cache: decoded/verified node blocks, budget max(8 MiB, RAM/64). No second shared cache, listing cache or per-reader block cache `[changed: F-storage-13]`.
-- Eviction is owned by one party (Q2). Default: `fs` owns it with a budget of RAM/8, and the kernel tells it of memory pressure `[changed: F-storage-27]`.
+- Eviction is owned by one party. Proposed (open decision 20): `fs` owns it with a budget of RAM/8, and the
+  kernel tells it of memory pressure (`pressure_bind`) `[changed: F-storage-27]`.
 - Writers are throttled when dirty pages exceed a limit (e.g. 1/16 of RAM) so commit keeps up (inf; the original ran out of memory: roadmap "site's frames").
 - Read-ahead 64 KiB doubling to 512 KiB.
-- A failed page read must reach the faulting thread as a handleable error, not kill the process `[changed: F-storage-28]`.
+- A failed page read reaches the faulting thread as a distinct fault at its fault endpoint, with a resume
+  verdict, so it can be handled instead of killing the process `[changed: F-storage-28]`.
 
 ### 4.3 Commit, intent log, replay
 
@@ -303,8 +330,12 @@ starting → choosing → (locked →) serving ⇄ read-only(stopped engine)
                    ↘ no-volume
 shutdown: stop new writes → write back → commit → exit
 ```
+- While locked, the tree is mounted at once and the first use waits; boot continues for everything that does
+  not need `/data`, remote sessions included ([remote-loop](../architecture/remote-loop.md) R4).
 - Shutdown waits for every storage service's commit (fs and fatfs) before the machine stops.
-- **Restart**: all channels close. Clients hold no on-disk state, so a client library may reopen by path; a request that crashes `fs` must not be replayed. (The original closes every file on `/data`: roadmap.) (inf)
+- **Restart**: sessions end. Clients hold no on-disk state, so the client library reconnects and re-walks by
+  path ([system](system.md) §5.1); a request that crashes `fs` must not be replayed. (The original closes
+  every file on `/data`: roadmap.) (inf)
 - **Unplug**: a device error stops the engine (read-only, errors to clients); removal closes the volume and reports it. Cached pages remain readable only if already resident. (inf; unplug handling in fs not read)
 
 ### 4.6 Encryption (code: `Keybag.swift`, `Sealing.swift`)
@@ -315,13 +346,16 @@ shutdown: stop new writes → write back → commit → exit
 | data | AES-256-XTS, data unit 4 KiB, tweak = block number. Integrity comes from the keyed Merkle hashes, not XTS |
 | plaintext on disk | superblock rings only |
 | superblock | authenticated with the checksum key; verified after unlock |
-| slots | up to 4: passphrase or swarm. Each wraps the volume key; its tag is keyed BLAKE3 over the slot bytes except the tag |
+| slots | up to 4: passphrase, or (deferred) swarm. Each wraps the volume key; its tag is keyed BLAKE3 over the slot bytes except the tag |
 | passphrase slot | Argon2id (salt 32 B, parameters stored in the slot) `[changed: F-storage-20]`; original: PBKDF2-SHA256, 200000 rounds |
-| swarm slot | McCallum–Relyea over Edwards25519: request 64 B (member key + X), answer 32 B, TCP port 17021, backoff 1 s → 30 s, address ≤56 B |
+| swarm slot (deferred; the slot type is reserved) | McCallum–Relyea over Edwards25519: request 64 B (member key + X), answer 32 B, backoff 1 s → 30 s, address ≤56 B |
 | slot removal | rewrite **every** superblock copy before reporting success `[changed: F-storage-02]`; it does not change the volume key (documented: a holder of old disk bytes and the old secret can still unlock) |
 | key hygiene | volume key and derived keys wiped on unmount; secrets never pass through a shell argument or ctl line; failed unlocks back off |
 
-**keyd** `[changed: F-storage-18]`: owns the console/trusted-path prompt and swarm networking. It calls `fs.unlock(key)` over an admin capability. `fs` reads slots and tells keyd which kinds exist. `fs` never does networking or console I/O. On `fs` restart, keyd holds the key (locked memory) and re-supplies it, so no re-prompt. A headless new volume is created by `vx` (image build or install), with its slots, not by `fs` prompting.
+**keyd** `[changed: F-storage-18]` (proposed, open decision 22): a service that asks for the passphrase with the compositor's trusted prompt when it is up and on the console otherwise, and calls `fs.unlock(key)` over an admin capability. `fs` reads slots and tells keyd which kinds exist; `fs` never does networking or console I/O. On `fs` restart, keyd holds the key (locked memory) and supplies it again, so there is no second prompt. A new volume is created on the host by `vx disk`, with its slots, not by `fs` prompting.
+
+Grants, the lock flag and install records are not kept on the encrypted volume: they are in a small trusted
+store outside it, on the system partition, writable only by the launcher ([system](system.md)).
 
 ### 4.7 fatfs (FAT32) (code: `services/fatfs`, `fs/fat32/lib`; man 6 fat32)
 
@@ -338,7 +372,7 @@ shutdown: stop new writes → write back → commit → exit
 
 ### 4.8 bootfs and ramdisk
 
-**bootfs** (code): read-only tree over the boot image. `memory()` gives a shared, non-writable, non-executable copy; `lib/` gives an executable object, one per file, the same one to every process so text is shared (system §11.6); `commands/` aliases programs that have a man section 1 page. No state; restart is free.
+**bootfs** (code): read-only tree over the boot image. `memory()` gives a shared, non-writable, non-executable copy, except under `bin/` and `lib/`: there bootfs, which holds MINT_EXEC, copies the file into a new executable Memory, writes it through its own mapping and hands out handles without MAP_WRITE, one object per file, the same one to every process so text is shared (system §11.6). `commands/` aliases programs that have a man section 1 page. No state to keep; restart is free. bootfs is statically linked.
 
 **ramdisk SIZE** (code): a block-class unit `sdZ0` (`ctl`, `data`), 4096-byte sectors, a VMO; `flush` answers at once. Contents die with the process.
 
@@ -350,23 +384,28 @@ shutdown: stop new writes → write back → commit → exit
 
 ## 5. Budgets
 
-Numbers from D105, D131, D153 and `docs/performance.md`. In the original only `services.rss` is still judged by a running check; the fs ones are unenforced `[changed: F-storage-31]`. Rewrite rule: each budget below has a boot test or host bench that fails CI, from the day the feature lands.
+The limits live in one table, [platform](platform.md) §5; this page names rows and gives none. Each row gets a
+boot test or host bench from the day its feature lands `[changed: F-storage-31]`, runnable on demand. Rows
+report; until RC1 stabilisation none blocks a merge, and which become gates is decided then
+([decisions](decisions.md) P11). In the original only
+`services.rss` is still judged by a running check. Figures are from D105, D131, D153 and `docs/performance.md`,
+and are measurements, not limits.
 
-| Budget | Measure | Limit |
+| Row | Measure | Original measured |
 |---|---|---|
-| `fs.read_4k` | median of 2000 cached reads | 5 µs |
-| `fs.refault_4k` | median of 200 evict-then-touch | 100 µs (measured 149 µs KVM amd64 over limit; ~45–52 µs board) |
-| `fs.seq_read_64m` | 64 MiB cold read over ring | **unset** (Q5) |
-| `fs.live_update` | median of 20, attribute set → event | 1 ms |
-| `fs.fsync_p99` | p99 of 100 one-byte fsyncs | **unset**; hardware only |
-| `fs.commit_64_p99` | p99 of 20 × (64 files of 512 B + dir sync) | 20 ms |
-| `fs.readers_4_x100` | 4 threads vs 1, mapped reads | ≤1.51x |
-| `fs.list_100k` | 100k entries listed warm, hardware/KVM | 100 ms |
-| `crypto.aes_xts_4k` | median of 1000 blocks, with AES instructions | 10 µs |
-| `services.rss` | all services' private bytes | 32 MiB (does the page cache count? Q6) |
-| crash safety | every write prefix over the flush semantics, incl. write-behind and intent replay | all pass |
+| `fs.read_4k` | median of 2000 cached reads | |
+| `fs.refault_4k` | median of 200 evict-then-touch | 149 µs KVM amd64; ~45–52 µs board |
+| `fs.seq_read_64m` | 64 MiB cold read over ring | (Q4) |
+| `fs.live_update` | median of 20, attribute set → event | |
+| `fs.fsync_p99` | p99 of 100 one-byte fsyncs; hardware only | (Q4) |
+| `fs.commit_64_p99` | p99 of 20 × (64 files of 512 B + dir sync) | |
+| `fs.readers_4_x100` | 4 threads vs 1, mapped reads | |
+| `fs.list_100k` | 100k entries listed warm, hardware/KVM | |
+| `crypto.aes_xts_4k` | median of 1000 blocks, with AES instructions | |
+| `services.rss` | all services' private bytes, page cache excluded (proposed, open decision 20) | |
 
-The original's crash tests do not cover write-behind (roadmap).
+Crash safety is a test, not a budget: every write prefix over the flush semantics, including write-behind and
+intent replay, must pass; like every test it blocks no merge before RC1 stabilisation. The original's crash tests do not cover write-behind (roadmap).
 
 ---
 
@@ -391,13 +430,11 @@ The original's crash tests do not cover write-behind (roadmap).
 
 | # | Question | Recommendation |
 |---|---|---|
-| Q1 | Drop hard links, symlinks, uid/gid/mode/atime? | yes |
-| Q2 | Who ages the page cache: kernel (D131) or fs? | fs with a kernel pressure signal, unless the new kernel does page reclaim from the start; then the kernel, and no LRU in fs |
-| Q3 | Is online rekey needed after removing a slot? | no; rekey = send to a new volume |
-| Q4 | Pin the expected encryption state in boot configuration? (needs per-kind-of-disk images) | yes |
-| Q5 | Limits for `fs.seq_read_64m` and `fs.fsync_p99`? | set from first measurement on a board, ×1.5 |
-| Q6 | Does the page cache count in `services.rss`? | no; count private non-cache bytes |
-| Q7 | Add Argon2id (new primitive, needs vectors)? | yes |
-| Q8 | Replicas as separate read-only subvolumes instead of `recv/<sys>` directories? | yes |
-| Q9 | Are swarm unlock and send/receive in the first release? | defer both; keep formats ready (slot type, subvolumes) |
-| Q10 | Keep fsync's two flushes, or use FUA where the device has it? | keep two; revisit with `fs.fsync_p99` |
+| Q1 | Drop hard links, symlinks, uid/gid/mode/atime? This is open decision 17 | proposed: yes |
+| Q2 | Does `fs` or the kernel age the page cache, and does the cache count in `services.rss`? This is open decision 20 | proposed: `fs` owns it, with a kernel pressure signal; not counted |
+| Q3 | Is online rekey needed after removing a slot? | no; rekey = send to a new volume (once send exists) |
+| Q4 | Limits for `fs.seq_read_64m` and `fs.fsync_p99`? | set from first measurement on a board, ×1.5 |
+| Q5 | Pin the expected encryption state in boot configuration? (needs per-kind-of-disk images) | yes |
+| Q6 | Add Argon2id (new primitive, needs vectors)? | yes |
+| Q7 | Replicas as separate read-only subvolumes instead of `recv/<sys>` directories? | yes |
+| Q8 | Keep fsync's two flushes, or use FUA where the device has it? | keep two; revisit with `fs.fsync_p99` |

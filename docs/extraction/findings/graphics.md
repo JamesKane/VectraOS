@@ -10,9 +10,10 @@ built or run. Design: `../../design/graphics.md`.
 ### F-graphics-01: Fences are signalled before the GPU has stopped
 - kind: bug
 - what: `closeContext` raises every pending and submitted signal (drivers/gpu/mali/Service.swift:461-466) before `destroyGroup` terminates the groups (:467). A failed reset also raises while the GPU may run (:1267-1277).
-- consequence: a consumer (the compositor, on a client's timeline) reads a buffer still being written; freed pages may still be written.
+- consequence: a consumer (the compositor, on a client's timeline) reads a buffer still being written.
 - fix: signal only after the group is off its slot or the GPU is proven stopped, with an error status.
 - owner: no. confidence: verified
+- Verification (second reading, 2026-12-27): early signal confirmed; the freed-page part is **refuted**: `zombies`, `reap` and `orphan` hold buffers until the group and VM are gone, and `lose()` frees nothing.
 
 ### F-graphics-02: Failed work looks successful
 - kind: design mistake
@@ -20,6 +21,7 @@ built or run. Design: `../../design/graphics.md`.
 - consequence: silent wrong results; the compositor can show a half-drawn frame (that effect suspected).
 - fix: a sticky status word per timeline, written before the counter is raised and read by every observer.
 - owner: no. confidence: verified
+- Verification (second reading, 2026-12-27): confirmed, with a correction: a wait that has to block calls `MaliDevice.wait`, which returns lost. Status queries and already-reached waits do not; this does not catch a recoverable CS fault.
 
 ### F-graphics-03: Vulkan wait timeouts are ignored once the value is submitted
 - kind: bug

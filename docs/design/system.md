@@ -15,7 +15,7 @@ Sources are under `/Users/jkane/Projects/OS/VectraOS` unless said otherwise.
 
 ```
 program
-  libc / fdio      POSIX descriptors, C names (tier 1 only)
+  libc / fdio      POSIX descriptors, C names (not in v1, §10)
   Namespace        paths -> union of (capability, subpath)
   Node             the one tree protocol          gateway: 9P2000(.vx) over any byte stream
   Session/wire     typed messages, events, rings
@@ -33,7 +33,7 @@ Rules that bind every part:
 | R1 | One mechanism per job (principles 1). One wire encoding, one carriage, one tree protocol, one way to start a program, one way to reconnect. |
 | R2 | Nodes are for control and discovery, rings for bulk (principle 5). Every bulk path has a message path too. |
 | R3 | No global root. Authority is what a process was handed. |
-| R4 | The whole system is built from one tree. There is no version skew between programs of one image, so protocols carry no compatibility machinery `[changed: F-system-04]`. Skew exists only across machines, and that is 9P's job. |
+| R4 | The whole system is built from one tree and rebuilt together. Until an RC feature freeze (decision 30) no protocol version, baseline or compatibility rule is enforced `[changed: F-system-04]`. Stamps, fingerprints and message validation stay: they stop a mismatched build corrupting memory, which is not versioning. |
 | R5 | Every wait for another process is cancellable `[changed: F-system-07]`. |
 | R6 | Untrusted input (another process, the network, a volume) is copied, then validated whole, then used. |
 
@@ -44,17 +44,16 @@ Rules that bind every part:
 | Type | Operations | Notes |
 |---|---|---|
 | Handle | duplicate(rights), grant(domain, rights), attenuate, close on drop | owned, never copied. Vestra: `unique struct` with `deinit`. |
-| Endpoint | create, badge(value), call(tag, msg, deadline), receive(deadline), reply(token) | msg = 32 words, last 0-3 are handles. Deadline bounds only the wait for a server to take the call (read: sys-endpoint(2)). |
+| Endpoint | create, badge(value), call(tag, msg, deadline), call_start, receive(deadline), reply(token) | msg = 32 words, last 0-3 are handles. The deadline bounds the whole call; `call_start` gives a pending call that is waited on and cancelled ([kernel §3.4](kernel.md)) |
 | ReplyToken | consumed by reply; dropped = caller told canceled | Vestra: `linear` type, so a server cannot forget a caller. |
-| Signal / Doorbell / WaitSet | raise, wait, ring, watch | Doorbell raises a "gone" bit when its holder dies: the one death notice. WaitSet watches 63 sources. |
+| Signal / Doorbell / Counter / WaitSet | raise, wait, ring, watch | Doorbell raises a "gone" bit when its holder dies; a Counter's status becomes `gone`. WaitSet watches 63 sources, calls in flight included; every wait takes (deadline, leeway). |
 | Domain | create, map, start thread, kill, info(state, exit) | |
-| Memory | create, contiguous, uncached, sealed, map, resize, paged | A server maps a client's Memory only if it cannot be resized, discarded or paged (read: sys/api/Objects.swift). |
+| Memory | create, contiguous, uncached, map, resize, paged | A server maps a client's Memory only if it cannot be resized or paged (kernel flags). There is no "sealed": a server that needs unchanging bytes trusts the producer or copies. |
 | Random | kernel ChaCha20 bytes | |
 
 One `Status` enum for the kernel, used by every layer above for transport
-failures. Badge values carry the server instance's epoch in the high half so a
-badge from a dead instance is refused, never confused with a live one
-(system/ipc/runtime/Service.swift).
+failures. A badge's cookie is a grant-record id minted by the launcher (§7.3),
+so no instance epoch is needed: a restarted server reads the table.
 
 One `Sys` implementation. The hosted kernel and its second transport
 (`system/ipc/host`, `system/launch/host`, `system/sys/host`) are not rebuilt;
@@ -73,12 +72,12 @@ At most 65,536 bytes, a multiple of 8, plus at most 3 handles.
 | Offset | Size | Header field |
 |---|---|---|
 | 0 | 4 | transaction id (0 for events and one-way) |
-| 4 | 1 | kind: 1 request, 2 reply, 3 event, 4 cancel |
-| 5 | 1 | wire version (1) |
+| 4 | 1 | kind: 1 request, 2 reply, 3 event |
+| 5 | 1 | wire format marker (1) |
 | 6 | 2 | flags: bit 1 `error` (replies only); others zero |
 | 8 | 8 | method ordinal |
 
-Unknown version, kind, flag, or a nonzero event txid: reject the message.
+Unknown marker, kind, flag, or a nonzero event txid: reject the message (validation, not versioning).
 
 Ordinal = FNV-1a 64 of `"<library>.<Protocol>.<method>"` with bit 63 clear
 (basis 0xcbf29ce484222325, prime 0x100000001b3). Collisions within a protocol
@@ -120,29 +119,36 @@ A client attaches a **session** to a badge or endpoint (system/ipc/runtime/Conne
 - Small messages ride in the call's 32 words; larger ones are written to the
   half and the call carries (offset, length, reply offset, reply room).
 - Reply tags: inline, in-half, or refused (malformed, no such session, too big, already has a session).
-- Events: single-producer ring (u64 produced, u64 consumed at offsets 0/8 of a
-  64-byte header; u32 length records padded to 8, never wrapping, length 0 =
-  go to start). Full ring: the send fails `busy` to the service; the service
-  must coalesce (see Changes, §4.6). Up to 64 events may be queued before attach.
-- One call in flight per session. Concurrency means more sessions, or a ring.
+- Events: the kernel's ring ([kernel §3.11](kernel.md)) with fixed-size slots; a
+  large payload is a reference into the session Memory. One queue library in the
+  system layer gives latest-wins state slots and counted edge events with a
+  single `lost` record ([desktop §3.2](desktop.md)). Up to 64 events may be
+  queued before attach.
+- Several calls may be in flight on a session; the transaction id matches
+  replies. Each is a kernel pending call (`call_start`), so one loop waits on
+  all of them.
+- Bulk protocols share one submission/completion slot header, defined once in
+  the queue library, with per-protocol payloads.
 - Session ends: badge's last handle closes (kernel tells the server), or the
   server drops the Doorbell (client sees "gone").
 - A one-way request is carried as a call answered empty before the method runs.
 
 **Deferred replies.** A handler may keep the reply token and answer later, on
-the dispatcher thread. **Cancel** `[changed: F-system-07]`: a client abandoning
-a held call sends cancel(txid) from a second thread or its wait set; the server
-answers exactly once, either the real reply or `canceled`. Because a session is
-one-call-at-a-time, the cancel is a call on the session's badge (or close of the
-session); choose with the kernel's endpoint design (open question 1).
+the dispatcher thread. **Cancel** `[changed: F-system-07]`: the client cancels
+its pending call. There is no wire message: the call ends at once for the
+client, and the kernel sends the server a CALL_GONE notice naming the token,
+so a held read is dropped. A client that must know whether a write happened
+uses an operation that says so.
 
 ### 3.4 Dispatcher
 
 One thread, one wait set: endpoints, badged connections, signals, timers,
-cross-thread wakes. A server with many clients mints badges on one endpoint, so
+cross-thread wakes. This is the one server model: one dispatcher thread per
+server that may keep reply tokens; fibers are a library convenience over it.
+A server with many clients mints badges on one endpoint, so
 it never hits the 63-source limit. Handlers run on the dispatcher thread and
 **must not call another service synchronously**; a forwarded or slow operation
-is deferred (D135). Vestra: express this with `@without` on the handler, if the
+is started with `call_start` and deferred (D135). Vestra: express this with `@without` on the handler, if the
 call capability is a row (unverified that the current compiler supports it).
 
 ### 3.5 Interface definitions
@@ -150,8 +156,10 @@ call capability is a row (unverified that the current compiler supports it).
 One source of truth per protocol, one generator. Output: client, server
 dispatch, manual page. Encode/decode is derived from the types (Vestra comptime
 reflection, SPEC §10) rather than a macro plus a separate C generator. A
-protocol's **schema hash** is exchanged in attach; a mismatch fails the attach.
-No `@since`, no baselines, no version numbers `[changed: F-system-04]`.
+protocol's **schema hash** (a generated fingerprint, not a version) is exchanged
+in attach; a mismatch fails the attach. No `@since`, no baselines, no version
+numbers, no append-only ordinals `[changed: F-system-04]`; what is switched on
+at a feature freeze is in [decisions](decisions.md).
 C programs do not speak IPC; they use libc over fdio.
 
 Decode produces non-escaping views into the server's private copy of the
@@ -185,7 +193,6 @@ protocol Node {
   call batch(ops: [Op]) -> Reply{ results: [Outcome], failure: (index, code)?, handle? }
   call attach_ring(fid, Bulk)                       // §4.5
   call memory(fid, executable: bool) -> (Memory, size)
-  call cancel(txid)                                 // or session-level, §3.3
   event changed(fid, seq, kind, name)
 }
 ```
@@ -241,7 +248,7 @@ A file whose bytes come and go (console, pipe, `listen`, a plumber port):
 - Same for `write` and space.
 
 Waiting is asked for by flag, not inferred from the op being first in a batch
-on the channel's own node `[changed: F-system-08]`. A held call is cancellable.
+on the channel's own node `[changed: F-system-08]`. A held call is cancellable (§3.3).
 `openAhead` becomes `walk + stat + read(pure)`: a `pure` read returns data only
 if reading has no side effect and cannot wait, else an empty result.
 
@@ -297,7 +304,7 @@ service (the original's `Remote`, forwarding threads and D135) `[changed: F-syst
 Composition is done in the client's namespace (§5). The exceptions that hand out
 other services (`/srv`, devmgr's driver trees) return a capability (`export`
 of a mount-point node replies "continue there" with a handle) and the client
-library walks on. This is inferred to suffice; see open question 3.
+library walks on. This is inferred to suffice; see open question 1.
 
 ## 5. Namespaces
 
@@ -333,16 +340,17 @@ Conventional paths: `/bin`, `/lib`, `/env`, `/dev`, `/net`, `/proc`, `/data`,
 One mechanism. A member holds the service's **durable root capability** (its
 endpoint, which the launcher makes once and keeps across instances) plus a
 subpath. On a `stale` or `gone` failure the library attaches a new session,
-walks the subpath, and:
+walks the subpath (the launcher mints the badge, so identity and grants
+survive), and:
 
 - retries the batch once if every op is side-effect free (walk, stat, readdir,
   read of a non-stream), or if the kernel says it never ran;
 - otherwise returns `stale` to the caller.
 
-Fids and watches from the old instance are gone (`stale`). Nothing goes through
-the launcher. A subpath mount that must be confined is given as
-(durable capability attenuated to subpath): the service mints badges that name
-a path, not an instance-local node (open question 2).
+Fids and watches from the old instance are gone (`stale`). Reconnection is
+client to endpoint, with identity intact: the badge's cookie names a grant
+record the launcher holds, and a restarted server asks for the table. A confined
+subtree is a grant record (path, rights), not a path in the badge.
 
 State: `attached -> (stale) -> reattaching -> attached | failed(notFound)`.
 
@@ -355,8 +363,9 @@ server dies, so a restarted server can repost. Names are exclusive (`exists`).
 ## 6. 9P: the tree between machines
 
 Plan 9's 9P2000 is the core; extensions are new message types negotiated as
-`9P2000.vx` (D78, D151). No `.L` (D150). The gateway (9gate) is the only
-speaker besides cpu.
+`9P2000.vx` (D78, D151). No `.L` (D150). The one network front door is `gate`
+([services §3.3](services.md)): one program, one handshake, a service selector.
+This section is only the 9P mapping behind its `export` service.
 
 - Encoding: `size[4] type[1] tag[2] ...`, standard 9P2000 T/R 100-127.
   msize = min of both, >= 256, default offer 65560; a read/write carries <= msize-24.
@@ -366,10 +375,8 @@ speaker besides cpu.
   Node grows modes. A wstat may change name, mtime, length; muid ignored
   (Linux v9fs sends it); all-"don't touch" wstat = sync. Errors are Plan 9
   strings in the spellings v9fs maps to errno.
-- Security: between our nodes every connection is Noise IK (prologue `9gate`),
-  keys held by factotum; caller trusted by key list or swarm file. A plain
-  listener is opt-in per address and allow-list, speaks only 9P2000, no auth.
-  An export never serves fs's `ctl`/`status`.
+- Security, prologue, trust list and the plain listener are defined in
+  [services §3.3](services.md). An export never serves fs's `ctl`/`status`.
 
 | vx message | Numbers | Body |
 |---|---|---|
@@ -410,7 +417,8 @@ handles; 5. register with the launcher (handle for faults, listing, kill);
 Executable memory comes from the server that holds the file (`memory(exec)`),
 so starting a program needs no general right to make memory runnable
 `[changed: F-system-17]`. bootfs, the launcher (for volume apps) and dev push
-are the only producers.
+are the only producers: they copy into a new executable Memory, write it
+through their own mapping, and give out handles without MAP_WRITE.
 
 The startup block (little-endian): twelve u32 header (magic "ATHS", version,
 size, handle count/offset, argument, names counts/offsets, cwd index), 16 bytes
@@ -436,21 +444,28 @@ A child of a shell gets its parent's namespace (copied handles) and stdio.
 ### 7.2 Ending
 
 One exit record: `{code u64, message <= 127 bytes, cause: exit | note | fault | killed}`,
-read by the parent from the process handle `[changed: F-system-20]`. The
-message is Plan 9's exit string (D72).
+read by the parent from the process handle `[changed: F-system-20]`. The kernel
+gives the code and cause (`info`, `kill(code)`); the message is written by the
+runtime into a user-space status page (D72). There is no kernel exit string.
 
 Notes (D87): a queue of 5 texts of <= 127 bytes per process. Untaken note kills
 with the note as message; a process that called `notify` handles them on a
 thread. `interrupt` to a terminal's foreground group must work; the original
-never completed delivery on Athanor `[changed: F-system-21]`. A blocked call is
+never completed delivery on Athanor `[changed: F-system-21]`. The launcher delivers
+it to a process group, which is a launcher concept. A terminal is a
+system-layer protocol (two byte-stream rings and an event queue), not a kernel
+object. A blocked call is
 not interrupted by the kernel; the runtime cancels its pending IPC (§3.3).
 
 ### 7.3 The launcher
 
-First user process. Reads all manifests, validates them against each other (any
+userboot is the first user process and starts it: the launcher is the first
+service. It reads all manifests, validates them against each other (any
 unknown directive, duplicate name, or use of a non-exporting service stops
 boot with file and line), starts services in dependency order, supervises.
-It holds the root lease only long enough to give it to the one hardware service.
+Restart policy and counters are one supervision library, used by the launcher
+for services and by devmgr for drivers. It keeps each service's endpoint and
+mints its badges (it holds REPLY). It holds the root lease only long enough to give it to the one hardware service.
 Policy and kernel backing are separate modules; policy is host-testable.
 
 **Manifest** (one directive a line, `#` comments, `service` first; parsed by §14):
@@ -488,16 +503,19 @@ Invariants:
 - A service's end releases all it was handed before the next instance starts.
 - The hardware service is never simply killed: on its fault, keep it frozen, record, ask it to quiesce, reset the machine; kill/restart of it are refused.
 - A locked part of a tree (encrypted volume) must not block boot: the mount is given at once and the first use waits. With durable capabilities this is the fs server holding the walk, not launcher machinery `[changed: F-system-05]`.
-- Domain ends, faults and child registrations all arrive on one endpoint, so there is no 62-service limit `[changed: F-system-26]`.
+- Domain ends (`domain watch`, DOMAIN_GONE notices), faults and child registrations all arrive on one endpoint, so there is no 62-service limit `[changed: F-system-26]`. A fault call carries a thread handle for the registers.
+- Images that can be pushed carry the remote set ([remote-loop](../architecture/remote-loop.md)), started before anything it does not depend on.
 
 **Faults.** The launcher is the fault handler of every domain: records
 registers, backtrace, code map; ends the domain with code 0x46; policy applies.
-Records are kept on the volume once it answers.
+It is the only writer of crash records (there is no `crash` service and no
+hold); they are kept in memory until the volume answers.
 
 **Its tree** (`/svc/launcher`, granted by manifest): `status` (NAME STATE
 restarts N), `apps`, `about`, `memory`, `crash`, `trace/*`, `ctl` (kill,
 restart, start APP [args], install, remove). A `start`-only variant exists.
-`/proc/<pid>/{status,args,ctl,note,notepg,jobs}` and `cpu`, `memory`.
+`/proc/<pid>/{status,args,ctl,note,notepg,jobs}` and `cpu`, `memory`, served by
+the launcher. `ctl` takes `kill`; there is no `stop` or `start` in v1.
 `/svc/machine`: `ctl` takes reboot, poweroff, warmboot; `warm/{kernel,bootfs}`.
 
 **Per-client services** (`export per-client`): the launcher alone reaches the
@@ -507,14 +525,14 @@ service knows who asks.
 **Shutdown.** Before ending anything, write each `shutdown` line, last started
 first, waiting until answered or the service ends (cap 60 s), with the waiter
 threads and sessions made in advance so a restart works when out of memory.
-Quiesce DMA before reset or warm boot.
+Quiesce DMA before reset or warm boot. The remote set is stopped last, and a refused warm boot or reboot restarts what was stopped or resets ([remote-loop](../architecture/remote-loop.md) R8).
 
 Not carried: on-demand start and memory-pressure bands (D99, never built).
-Open question 4.
+Open question 2.
 
 ## 8. fdio: POSIX over Node
 
-Tier 1 only. A descriptor = (fid, offset, flags). Paths cleaned lexically
+Not in v1 unless the Vestra standard library uses it (§10). A descriptor = (fid, offset, flags). Paths cleaned lexically
 against cwd. fds 0-2 (and any inherited) are stream rings and are never reused
 for files.
 
@@ -537,19 +555,11 @@ filesystem design (read: true on fs, false on other trees).
 
 ## 9. Budgets (system layer)
 
-Every budget needs a running check or it does not exist (principle 13)
-`[changed: F-system-27]`.
-
-| Budget | Limit | Check |
-|---|---|---|
-| endpoint call round trip, same core | 1.6 us (arm64 2.45 us) | callbench in every board run |
-| spawn to main | 200 us static; dynamic per §11.13 | boot test timing from a spawn stamp |
-| clone namespace for a child | 0 IPC calls | counter in test |
-| open+read+close small file | set at first measurement | bench (Linux 1.9 us, original 34-42 us before D142) |
-| 64 MiB copy through ring | 256 ms (target 64 ms) | bench |
-| gateway cost per 4 KiB Tread | < 50 us | peer bench |
-| services' resident memory | 32 MiB | boot test reads launcher `memory` |
-| cold app start to first frame | < 50 ms | boot test |
+Limits are only in [platform §5](platform.md). Rows for this layer:
+`kernel.ipc_rtt`, `sys.spawn_to_main`, `ns.clone_calls`, `sys.open_read_close`,
+`sys.copy_64m`, `gate.tread_4k`, `services.rss`, `app.first_frame`. A row
+reports; until RC1 stabilisation only a broken build blocks a merge (decision
+14) `[changed: F-system-27]`.
 
 Hardware facts in this layer: none worth keeping beyond the kernel's. The
 original's arm64 short-String and closure workarounds are compiler faults and
@@ -557,16 +567,17 @@ do not carry over.
 
 ## Open questions for the owner (sections 1-9)
 
-1. Cancel: a per-session side call, or a kernel "abort my call" on the endpoint?
-2. Durable capabilities that name a subpath: should badges encode (path, rights) so they survive a restart, or must every mount be a whole service root plus a client-side subpath (no confinement)?
-3. Drop server-side mounts (devmgr's and `/srv`'s forwarding) for client-side "continue there"?
-4. Keep on-demand start and pressure bands as a goal? Recommendation: no, until a board needs it.
-5. One open object (fid) with capabilities only for delegation: recommended yes.
-6. Node rights (read-only attenuation) from the first version: recommended yes. Owners and modes: recommended never, on device.
-7. Replace hashed ordinals plus schema hash with declared numbers? Recommendation: keep hashes.
-8. Call deadlines: recommended default deadline on control calls, none on explicit waiting reads.
+1. Drop server-side mounts (devmgr's and `/srv`'s forwarding) for client-side "continue there"?
+2. Keep on-demand start and pressure bands as a goal? Recommendation: no, until a board needs it.
+3. One open object (fid) with capabilities only for delegation: recommended yes.
+4. Node rights (read-only attenuation) from the first version: recommended yes. Owners and modes: recommended never, on device.
+5. Replace hashed ordinals plus schema hash with declared numbers? Recommendation: keep hashes.
+6. Call deadlines: recommended default deadline on control calls, none on explicit waiting reads.
 
 ## 10. C support (libc)
+
+**Not a v1 work item** (decision 3): there is no C or C++ only because Vulkan is
+delayed, and this is revisited when Vulkan returns. Kept as a note.
 
 **Purpose.** Run ported C/C++ code (glmark2, CTS, libc++). Native Vestra programs do not link it: allocation, formatting, math, threads and files come from the Vestra libraries. Build it only when the first port is scheduled [changed: F-system-101].
 
@@ -760,15 +771,11 @@ Kept from the original: bind all at load; W^X and RELRO; text filled once and ne
 
 ### 11.13 Budgets and checks
 
-| Budget | Limit | Check |
-|---|---|---|
-| spawn to main, small dynamic program | report; set at first measurement (original: static tens of us) | boot test |
-| bind a toolkit app | 3 ms (original 6-10 ms under KVM with 54 objects) | boot test |
-| resident private data per extra toolkit process | report (original: 2.7 MB relocated pages) | boot test |
-| edit to running new code, 10k-line module, built on the host | 1 s (original 1.5 s) | `vx reload` record, in CI |
-| check + commit, no migration | 5 ms | host test with a fixed set |
+Limits are in [platform §5](platform.md): `sys.spawn_to_main`,
+`dl.bind_toolkit`, `dl.private_per_process`, `reload.edit_to_run`,
+`reload.check_commit`. They report.
 
-Tests, all required: a nested-type layout change is refused; each check 1-7 has a refusing image, and a canary proves none of its code ran; static carry-over; TLS in a loaded module with threads started before and after; a failing `migrate`; fibers live across a reload; a library reload with a staying importer; fuzz the ELF and note parser.
+Tests to write: a nested-type layout change is refused; each check 1-7 has a refusing image, and a canary proves none of its code ran; static carry-over; TLS in a loaded module with threads started before and after; a failing `migrate`; fibers live across a reload; a library reload with a staying importer; fuzz the ELF and note parser.
 
 ### 11.14 Open
 
@@ -883,10 +890,11 @@ ndb semantics kept: `search(attr,value)`, `value(attr,value,want)` preferring th
 
 | Item | Design |
 |---|---|
-| Storage | `/data/Settings/<Area>`, typed attributes `<Area>:<Name>` (int64, bool, string) (D113) |
+| Storage | `/data/Settings/<Area>`, typed attributes `<Area>:<Name>` (int64, bool, string) (D113). Grants, the lock flag and pre-unlock settings are not here (see Grants) |
 | Schema | declared table: name, type, default, range/choices; invalid or absent reads as default |
 | Writer | one small settings service owns the directory and is the only writer; it validates, does atomic list updates, and serves a watch. Applications see a read-only view [changed: F-system-116] |
-| Grants | held by the compositor/settings service alone; no app namespace can write them; list and revoke through the service [changed: F-system-117] |
+| Grants | no app namespace can write them; list and revoke through a service [changed: F-system-117]. They live with the lock flag and install records in a small trusted store outside the encrypted volume, writable only by the launcher (decision 13) |
+| Trial timer | this service owns layers and the trial timer; the compositor only asks and confirms |
 | Layers | saved / in-use-until-reboot / on-trial are three fields of the service's state (value = trial ?? use ?? saved), not `:Use:<boot>` suffixed attribute names; trial reverts after 15 s unconfirmed; non-saved layers vanish on reboot by being in memory [changed: F-system-118] |
 | Watch | subscribe returns current values and then changes, so there is no read-then-watch race |
 | CLI | the shell writes through the service, so it cannot be shadowed by a layer |

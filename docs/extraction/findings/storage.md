@@ -19,6 +19,7 @@ Paths are in `/Users/jkane/Projects/OS/VectraOS`. `verified` = both sides read (
 - fix: rewrite all copies and flush before reporting success; document that real revocation means a new volume.
 - needs owner decision: yes (online rekey or not)
 - confidence: verified
+- Verification (second reading, 2026-12-27): confirmed. Exploiting an old copy means reading the disk directly.
 
 ### F-storage-05: a full volume cannot be emptied
 - kind: design mistake
@@ -27,6 +28,7 @@ Paths are in `/Users/jkane/Projects/OS/VectraOS`. `verified` = both sides read (
 - fix: separate commit and delete reserves, worst-case reservation per operation, incremental delete/truncate, dirty-page throttle. Test by filling to the last block and deleting.
 - needs owner decision: no
 - confidence: verified
+- Verification (second reading, 2026-12-27): confirmed; not traced to the failing allocation. `unlink` does not open the reserve.
 
 ### F-storage-24: a crafted volume makes tree walks exponential
 - kind: bug

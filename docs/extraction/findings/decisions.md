@@ -39,6 +39,7 @@ Ordered by how much each shapes the rewrite.
 - consequence: principle 26 does not hold against any driver that does DMA; the Croi IOMMU code (4.2k lines) is gone.
 - recommended fix: the kernel ABI's DMA stream object is translated from day one (SMMUv3, then VT-d/AMD-Vi), with untranslated as the listed exception; boot tests fail without translation where hardware has it.
 - needs owner decision: yes (in v1 or not). confidence: verified.
+- owner (decision 11, 2026-12-27): SMMUv3 is required in v1; the untranslated exception is open decision 27.
 
 **F-decisions-06. "One ring format", and a second ring anyway.**
 - kind: two mechanisms

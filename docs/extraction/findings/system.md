@@ -241,6 +241,7 @@ directives, settings, ndb.
 - recommended fix: thread id and key storage live in the thread block, allocated with the thread; nothing lazy.
 - needs owner decision: no
 - confidence: verified
+- Verification (second reading, 2026-12-27): confirmed. Severity low: needs two heap failures on non-pthread threads.
 
 ### F-system-105
 - kind: design mistake
@@ -344,7 +345,8 @@ directives, settings, ndb.
 - consequence: a program with /data can write `Grants:ITSELF.capture true` and skip the trusted prompt (D111).
 - recommended fix: grants live where only the granting service can write; negative test that an app's namespace cannot write them.
 - needs owner decision: no
-- confidence: suspected (mounts and reader verified; fs's write permission on that path not checked)
+- confidence: verified (code path; not reproduced)
+- Verification (second reading, 2026-12-27): confirmed: `services/fs/server/Sessions.swift:354` `setAttribute` checks only that the session is writable. The manifest must still declare the gated right. Also (inferred, not exercised): app manifests and install records are on the same volume, so a `/data` writer can plant an app that declares it.
 
 ### F-system-118
 - kind: design mistake

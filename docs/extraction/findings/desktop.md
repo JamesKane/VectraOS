@@ -12,13 +12,15 @@ Entries 25–56 and 57–68 rest partly on helper agents' reading of the sources
 - consequence: one instance can move, close and read drops of another's windows; misidentification.
 - fix: launcher-issued unforgeable instance identity on every connection; app id for grouping only; each client gets its window ids.
 - owner: no. confidence: verified.
+- Verification (second reading, 2026-12-27): confirmed.
 
 ### F-desktop-02
 - kind: design mistake (security)
 - what: grants and the lock flag are plain attributes under `/data/Settings` (D113, D118; `R/Desk.swift:781`); terminal and shell mount `/data` with `create` (`shell/terminal/terminal.manifest:30`, `shell/rc/shell.manifest:30`). `Lock:Locked` sits on the possibly encrypted volume it is meant to cover (`R/Unlock.swift` header).
 - consequence: any program with `/data` can grant itself `capture`/`shortcuts` or clear the lock flag before a compositor restart.
 - fix: a store writable only by the trusted path, readable before volumes open; revocation goes through it.
-- owner: yes. confidence: mounts and storage verified; exploit suspected.
+- owner: yes. confidence: mounts and storage verified; write path confirmed; not reproduced.
+- Verification (second reading, 2026-12-27): confirmed. A grant still needs the right declared in the manifest (as F-system-117). Clearing the flag works on an unencrypted volume; a locked encrypted volume forces the lock screen anyway.
 
 ### F-desktop-03
 - kind: two mechanisms
@@ -410,6 +412,7 @@ Entries 25–56 and 57–68 rest partly on helper agents' reading of the sources
 - consequence: `fn sig*` useless in children, Delete kills anything, many ordering BUGS.
 - fix: one shareable stream object with interrupt delivery, designed before rc.
 - owner: yes. confidence: verified.
+- Verification (second reading, 2026-12-27): confirmed.
 
 ### F-desktop-58
 - kind: dead or unfinished

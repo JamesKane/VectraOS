@@ -1,7 +1,7 @@
 # Graphics and codecs: design
 
-Scope: the GPU stack from the driver interface up, the shader compiler, the Vulkan and GL ES layers, window
-presentation as the GPU sees it, and codecs. Findings: `../extraction/findings/graphics.md` (F-graphics-NN).
+Scope: the GPU stack from the driver interface up, the shader compiler, window presentation as the GPU sees it,
+and codecs. Findings: `../extraction/findings/graphics.md` (F-graphics-NN).
 Source paths are under `/Users/jkane/Projects/OS/VectraOS` (the original).
 
 Evidence: facts marked **(read)** were read in code; **(doc)** come from man pages, decisions or board notebooks;
@@ -10,41 +10,47 @@ design. Nothing was built or run for this extraction.
 
 ## 1. Purpose and scope
 
-One GPU library that native programs, the compositor, UI toolkit and ports all sit on; one shader compiler; one
+One GPU library that native programs, the compositor and the UI toolkit sit on; one shader compiler; one
 driver process per GPU; one way a frame reaches a window.
 
-| In | Out (deliberately) |
+| In | Out of the first version |
 |---|---|
 | Mali-G720 (CSF, arch 12.8) on the Orange Pi 6 Plus | other GPUs until Mali is complete; discrete VRAM |
-| compute, triangle, textures, blend, depth, MSAA, present | sparse, multiview, tessellation, geometry, pipeline statistics in the first release (owner, Q5) |
+| compute, triangle, textures, blend, depth, MSAA, present | sparse, multiview, tessellation, geometry, pipeline statistics |
+| CPU rendering (the compositor and toolkit's reference renderer): the only renderer in RC1 and under QEMU | a GPU path under QEMU: the Venus backend is deferred |
 | SPIR-V consumed on device; our own compiler to Valhall | a SPIR-V producer on device for first-party code |
-| Vulkan for ports as one layer over the core | a Vulkan driver per GPU; an ICD loader, layers, registries `[changed: F-graphics-40]` |
-| Venus as a core backend for QEMU testing | a second, raw Venus Vulkan driver |
 | FIFO and MAILBOX presentation | IMMEDIATE, FIFO_RELAXED (nothing reaches the screen between vblanks) (doc, D184) |
-| image and audio decoders (new work, §9) | DRM; encoders in the first release |
-| GL ES 2.0: optional, last (owner, Q6) | GL ES 3.x, desktop GL |
+| PNG decoding (new work, §9) | other decoders, encoders, DRM |
+| | the Vulkan layer (`vk*`), GL ES, the Vulkan CTS: deferred (§4.5) |
+
+**Release order.** The first release candidate, RC1 ([scope](../architecture/scope.md)), is the Orange Pi 6 Plus
+without GPU, NPU or VPU drivers: everything is drawn on the CPU. The Mali driver, the core library and its Mali
+backend, and the shader compiler come after RC1, and so do this page's GPU budgets and open decision 16. Of this
+page RC1 needs the frame and timeline rules (§3.4, §3.5, §5.6) for CPU buffers, and PNG (§9). QEMU is a test
+tool; amd64 in QEMU is built and tested from the start, but nothing amd64-specific is an RC1 criterion.
+
+v1 has no C or C++ programs, only because Vulkan is delayed; this is revisited when Vulkan returns. Until then
+there are no ports for a `vk*` or GL layer to serve.
 
 The Mali first-party path is written from a clean-room specification (`specs/valhall`, `specs/panthor`, held
 outside this repository). Implementers never read Mesa or Linux. Whether the rewrite's implementers get those
-specs is an owner question (Q1); this document restates only what the repository records.
+specs is open decision 16, not needed for RC1 (proposed: yes, under the same clean-room rule); this document restates only what the
+repository records.
 
 ## 2. Architecture
 
 ```
- compositor (Radharc)   UIGPU   native apps        ports (vk*)            GL ES programs (optional)
-        \                |          |                  |                        |
-         \               |          |          vulkan layer (handles)     gles layer (state machine)
-          \              |          |                  |                        |
-           +-------------+----------+------ gpu library ("core") ---------------+
+          compositor            UI toolkit           native apps
+                \                   |                   /
+                 +------------ gpu library ("core") ----+
                   device, memory/buffer, image, heap, pipeline, command list, timeline, swapchain
                   validation and trace (one place)
-                     |                                              |
-              mali backend                                    venus backend
-     command-stream builder, descriptors,                 encodes core calls to the
-     recipes, internal kernels, compiler                  Venus wire protocol; ring
-                     |  csf interface (IPC)                         |  GPU class (IPC)
-              mali driver process                             virtio-gpu driver -> host
-     service (objects) | scheduler (pure) | backend (MMIO, MMU, firmware)
+                                      |
+                                 mali backend
+                 command-stream builder, descriptors, recipes, internal kernels, compiler
+                                      |  csf interface (a session)
+                                 mali driver process
+                  service (objects) | scheduler (pure) | backend (MMIO, MMU, firmware)
 ```
 
 Rules:
@@ -57,7 +63,7 @@ Rules:
 | G4 | A feature is reported only when the hardware was seen to do it. A missing feature is refused by name, never emulated silently or accepted and ignored (doc, D174). |
 | G5 | One SPIR-V reader, one IR, one set of passes. Source-level transforms live in the IR, not in front ends `[changed: F-graphics-30, F-graphics-31]`. |
 | G6 | Driver policy (objects, scheduling) is pure code over traits, tested against a model firmware; no registers in policy (read, drivers/gpu/mali/Service.swift, Scheduler.swift). |
-| G7 | Every wait has a deadline, holds no device or display lock, and returns done, timeout or lost. |
+| G7 | Every wait has a deadline and a leeway, holds no device or display lock, and returns done, timeout or lost. |
 | G8 | Fence completion carries status. No path signals "done" for work that did not run. |
 
 ## 3. Concepts and invariants
@@ -67,12 +73,12 @@ Rules:
 | Object | Owner | Lifetime rule |
 |---|---|---|
 | Device | the program | one per GPU per opener; priority fixed by the capability it was opened with |
-| Memory | the client; allocated by the client as a kernel Memory object and *imported* by the driver `[changed: F-graphics-13]` | charged to the client's budget; pinned while any VM maps it |
+| Memory | the client; allocated by the client as a kernel Memory object and *imported* by the driver `[changed: F-graphics-13]` | charged to the client's budget; pinned while any VM maps it, and after a driver death until the device is stopped and reset |
 | Image / buffer range | device | `destroy` is always safe: retired until every submission made before the call has finished |
 | Heap slot | the sampler or view object | taken at first descriptor write (doc, cts.md); freed after the retiring timeline value passes |
 | Pipeline | device | compiled from the cache key, §6.4 |
 | Command list | one thread | plain data until submitted |
-| Timeline | device (or imported) | monotonic 64-bit; only increases; a sticky error word beside it |
+| Timeline | device (or received) | a kernel Counter (§3.4) |
 | Buffer (shareable frame) | whoever currently holds it; see §3.5 | |
 
 Vestra shaping: handles are `unique struct`s with `deinit`; a presented image and a submitted-but-unreclaimed
@@ -86,7 +92,7 @@ one.)
 |---|---|---|---|
 | upload | write, write-combining | read | staging, uniforms, root blocks |
 | device | none | read/write, GPU-cacheable | textures, buffers, attachments |
-| readback | read, **cached**, with explicit maintenance (Q2) `[changed: F-graphics-10]` | write | screenshots, results |
+| readback | read, **cached**, with user-level cache maintenance (arm64 `dc civac`) `[changed: F-graphics-10]` | write | screenshots, results |
 | shared | write-combining or cached per export | read/write | frames and data crossing processes |
 
 - Every allocation has a 64-bit GPU address. Alignment: root and set records 16; buffers 16.
@@ -94,13 +100,15 @@ one.)
   (doc, docs/design/gles.md).
 - Memory the GPU writes with atomics, occlusion counts or workgroup storage **must** be mapped GPU-cacheable
   (§8.3).
+- The memory type is fixed when the Memory is created. Uncached memory needs no Stream, so a client makes it
+  itself; contiguous memory needs one and comes from a driver ([kernel](kernel.md) §3.5).
 - Images have no layouts at the interface. The backend tracks them.
 - Aliasing: placing two objects in one allocation is a core operation for every image layout, not only linear
   `[changed: F-graphics-44]`.
 
 ### 3.3 Heap ABI (one declaration) `[changed: F-graphics-33]`
 
-Declared once, used by compiler, both layers, the backend and the driver's internal shaders:
+Declared once, used by the compiler, the core, the backend and the driver's internal shaders:
 
 | Array | Kind |
 |---|---|
@@ -117,21 +125,25 @@ Declared once, used by compiler, both layers, the backend and the driver's inter
 
 ### 3.4 Timelines and synchronisation `[changed: F-graphics-06, -07, -08]`
 
-A **timeline point** is (timeline, value). One timeline type for CPU, GPU, compositor and cross-process use.
+A timeline is the kernel **Counter** object ([kernel](kernel.md) §3.6): a u64 value and a sticky status word
+in a page that waiters map read-only, with rights SIGNAL and WAIT. It is the one timeline for CPU, GPU,
+compositor, display, video, audio and cross-process use. A **timeline point** is (Counter, value).
 
-- `submit(queue, lists, wait: [point], signal: [point])`. Waits may name any timeline, including one imported
-  from another process, and values not yet submitted (Vulkan's wait-before-signal needs this).
+- `submit(queue, lists, wait: [point], signal: [point])`. Waits may name any timeline, including one received
+  from another process, and values not yet submitted (Vulkan's wait-before-signal will need this).
 - Each signalled timeline is strictly increasing. Submissions on one queue start in order; unrelated queues
   need not serialise `[changed: F-graphics-09]`.
-- A timeline has a status word, written before the counter is raised: ok, or lost/cancelled/fault with the first
-  value affected. Status is sticky. Every observer (wait, poll, fence status, compositor) reads it.
+- The status is set once (ok, error, gone), written before the value is raised. A fence status is this status:
+  every observer (wait, poll, compositor) reads it. Why work failed (fault, cancelled, device lost) is reported
+  by the device or context, not by the Counter.
 - A signal is raised only when the group that would write is off its slot or the GPU is proven stopped
   `[changed: F-graphics-01]`.
-- `wait(point, deadline) -> done | timeout | lost(reason)`. Waits are on the timeline object, not under any
-  device lock.
-- A counter wait in the driver is woken by the counter, not polled `[changed: F-graphics-14]`.
-- A dead producer never signals: the kernel side of an imported timeline reports peer death, and every consumer
-  also sets a deadline. **Inferred**; needs a kernel counter with a "gone" state (cross-area).
+- `wait(point, deadline, leeway) -> done | timeout | lost(reason)`. Waits are on the Counter, not under any
+  device lock. A Counter is also a Wait_Set source with a threshold, so a program waits for a frame, input and
+  calls in flight in one place.
+- A counter wait in the driver is woken by the Counter, not polled `[changed: F-graphics-14]`.
+- A dead producer cannot hang a consumer: when the last SIGNAL handle closes, the status becomes `gone`. A live
+  producer may still never signal, so every consumer also sets a deadline.
 - Barriers are explicit and name pipeline stages only (compute, vertex, fragment, transfer). There is no
   automatic hazard tracking of buffers (bindless access cannot be seen without declarations). The backend
   orders its own layout and cache work `[changed: F-graphics-11]`.
@@ -145,7 +157,7 @@ Buffer { memory, size, format, width, height, stride, modifier (linear | tiled |
          acquire: point, release: point }
 ```
 
-- Sent from client to compositor to display, and for capture. Modifier negotiation: intersection of what
+- Sent from client to compositor to display (and to capture, when that exists). Modifier negotiation: intersection of what
   producer and consumers list; linear always listed.
 - Ownership moves on present and returns when the release point is reached. A client has no write access to an
   image it has presented (in Vestra: present is `sink`, the image comes back from `acquire`).
@@ -162,10 +174,9 @@ Buffer { memory, size, format, width, height, stride, modifier (linear | tiled |
 |---|---|
 | Core device | safe to call from several threads. Object tables and heap allocation are internally locked; command recording is per list with no lock `[changed: F-graphics-16]` |
 | Waits | never under a lock |
-| Mali driver | one owner thread holds all device state. IPC, interrupts, timer and host shutdown are messages to it. Firmware requests are state machines with deadlines, never blocking polls `[changed: F-graphics-15]` |
+| Mali driver | one device-owner thread holds all device state ([drivers](drivers.md)). IPC, interrupts, timer and host shutdown are messages to it. Firmware requests are state machines with deadlines, never blocking polls `[changed: F-graphics-15]` |
 | Memory pinning and large allocations | off the owner loop |
 | Compositor | the display's present call is made outside the state lock (doc, D184: holding it cost half the frame rate) |
-| GL ES | per-context state single-threaded; shared name tables locked; no lock across a GPU wait `[changed: F-graphics-49]` |
 
 ## 4. Interfaces
 
@@ -180,7 +191,7 @@ Buffer { memory, size, format, width, height, stride, modifier (linear | tiled |
 | Heap | write(array, slot, view or sampler) |
 | Pipelines | compute / graphics from SPIR-V words + specialization values + fixed state |
 | Lists | dispatch (direct, indirect, base), pass{load/store per attachment, depth, stencil, resolve}, draw (direct, indexed, indirect, count), copy/blit/resolve/fill/update/clear, barrier(stages), timestamp, occlusion |
-| Queues | graphics+compute, and compute where the GPU has one; submit; wait |
+| Queues | graphics+compute, and compute where the GPU has one; submit; wait (deadline, leeway) |
 | Swapchain | §4.4 |
 
 Errors (one set for all backends; no `VkResult` in it `[changed: F-graphics-39]`):
@@ -195,21 +206,23 @@ Errors (one set for all backends; no `VkResult` in it `[changed: F-graphics-39]`
 
 ### 4.2 The csf driver interface (Mali)
 
-A context is one channel; closing it ends everything it made. The object model follows the hardware's (panthor's
-in shape); encoding is ours (read, drivers/gpu/mali/Service.swift; drivers/gpu/idl).
+A context is one session; closing it ends everything it made. The object model follows the hardware's (panthor's
+in shape); encoding is ours (read, drivers/gpu/mali/Service.swift; drivers/gpu/idl). This is the Mali interface:
+it follows the driver framework's port kit ([drivers](drivers.md) §3.9) for session, quota and teardown rules,
+but not its SQ/CQ, and there is no driver `buffer` call.
 
 | Object | Operations and limits |
 |---|---|
 | VM | create (32 per context); client manages [0, userRange); driver keeps a region for rings, sync page, tiler heap. At most 16384 bindings, 1024 page-table pages |
-| Memory | import a client Memory (≤ 4 GiB, uncached or as Q2 decides); one export. No driver-side allocate `[changed: F-graphics-13]` |
+| Memory | import a client Memory (≤ 4 GiB; uncached, or cached for readback); one export; read-only import where the GPU only reads. No driver-side allocate `[changed: F-graphics-13]` |
 | Bind | 4 KiB granularity, 2 MiB blocks where possible; replace and split; flags read-only, no-exec, uncached, GPU-cacheable, sparse |
 | Group | 1..32 queues (bounded by CS slots); 128 per context; ring 4..64 KiB power of two, written only by the driver; group priority 0..3, queue priority 0..15 |
 | Submit | jobs{queue, stream address 64-aligned, size % 8, flush id}, waits[], signals[]. **One** asynchronous call; errors arrive on the timeline `[changed: F-graphics-17]` |
 | Heap | tiler heap: ≤ 128 per VM, ≤ 2 GiB, chunks 128 KiB..8 MiB, ≤ 128 initial |
-| Timeline | create/import; client-visible page + wake signal |
+| Timeline | create (the driver keeps SIGNAL, the client gets WAIT) or import a Counter handle |
 | Info | GPU id, shader/tiler/L2 masks, firmware interface version, slots, work registers, scoreboards, thread limits, texture features, allowed priorities |
 
-Limits kept: 4096 memory objects, 1024 timelines, 256 jobs per submit, 1024 waiting submissions per context.
+Kernel attach records are charged to the domain's budget, with no fixed cap. Limits kept: 4096 memory objects, 1024 timelines, 256 jobs per submit, 1024 waiting submissions per context.
 Per-principal quotas replace the per-context 4 GiB and 16-contexts-per-connection caps `[changed: F-graphics-13]`.
 Priority is a property of the capability the device was opened with; there is no grant method
 `[changed: F-graphics-18]`.
@@ -218,18 +231,18 @@ Diagnostic tree: `gpu/{gpu,status,ctl(halt),halted,load}`.
 
 ### 4.3 Core backend obligations
 
-A backend implements: memory import/export, images and layouts, heap writes, pipeline creation, list
+Mali is the only backend in v1. A backend implements: memory import/export, images and layouts, heap writes, pipeline creation, list
 execution, submit/timelines, capability report. It may not add public hooks for its own platform
 `[changed: F-graphics-41]`.
 
 ### 4.4 Swapchain (one module) `[changed: F-graphics-35]`
 
-Used by native programs, the Vulkan WSI and EGL.
+Used by native programs, the compositor's clients and, later, any port layer.
 
 - Made from an existing SDK window. Events (close, resize, input) stay in the SDK; the swapchain never creates a
   window or reads input `[changed: F-graphics-36]`.
 - Images: FIFO 3, MAILBOX 4 (on screen, drawn waiting, being drawn, free).
-- `acquire(deadline) -> image | timeout | outOfDate | lost`; `present(image, waitPoint, damage)`.
+- `acquire(deadline, leeway) -> image | timeout | outOfDate | lost`; `present(image, waitPoint, damage)`.
 - Carries the window's configure sequence it was built for; a new configure makes it outOfDate. It never sends
   an old-size image under a new sequence number.
 - Close is an event; the swapchain stays valid until destroyed `[changed: F-graphics-37]`.
@@ -238,43 +251,17 @@ Used by native programs, the Vulkan WSI and EGL.
   64-byte aligned on Mali) or **staged** (a GPU copy into shared memory, stride = width). No path copies pixels
   on the CPU.
 
-### 4.5 Vulkan layer for ports
+### 4.5 Deferred: Vulkan layer, GL ES, Venus, CTS
 
-Exports `vk*` directly (table generated from `vk.xml`); no loader, no ICD, no driver selection
-`[changed: F-graphics-40]`. Unimplemented entry points do not exist as silent no-ops: the feature or extension is
-not advertised, and a debug build traps `[changed: F-graphics-42]`.
+None of these is in v1. The core API and SPIR-V input are kept fit for them, and these choices stand for when
+Vulkan returns, which also reopens the C and C++ question.
 
-| Vulkan | Core |
+| Piece | Kept for then |
 |---|---|
-| VkPhysicalDevice | device info (no open device needed) |
-| VkDevice | one core device **each**, so loss is recoverable `[changed: F-graphics-48]` |
-| fence, binary semaphore | a timeline point |
-| timeline semaphore | a core timeline (not a map onto the device's one timeline) |
-| command buffer | a core command list; secondaries append |
-| render pass / subpasses / dynamic rendering | one core pass per subpass; first use has the load op, last has the store op; input attachment = fetch after a barrier |
-| descriptor sets, pipeline layouts, push constants, vertex input | lowered in the compiler, §6.2 |
-| pipeline cache | the core's compile cache |
-| dispatchable handles | real handle types; no loader magic |
-
-Claim: 1.3 with dynamic rendering, descriptor buffers, buffer device address, timeline semaphores. Conformance
-is a report, not a claim (doc, D174). Events and query availability are GPU-written words, so
-`vkCmdSetEvent` takes effect at execution `[changed: F-graphics-50]`. Robust buffer and image access is
-in-shader (§6.2).
-
-### 4.6 GL ES layer (if kept)
-
-On the core, not on Vulkan, sharing the compiler. Rules worth keeping (doc, docs/design/gles.md; D183):
-
-- One open command list and one open pass per context. A pass begins at the first draw that needs it and ends at
-  anything that reads what it writes or writes what it reads; it is recorded at its end so load and store ops are
-  deduced (tiler cost).
-- Submit at flush, finish, swap, ReadPixels and fence creation; each signals the next value of the context's
-  timeline; `eglCreateSync` is that point.
-- Current context is per thread; a context current on another thread is `EGL_BAD_ACCESS`; thread exit releases.
-- All caller arithmetic is widened or checked; an out-of-range vertex read yields zero; hostile SPIR-V binaries
-  are bounded (1 Mi words, id bound 1 Mi, arrays 65536, block 4096 uniforms / 1 MiB, nesting 8). Buffers ≤ 1 GiB.
-- Swap interval 0 maps to MAILBOX; surfaces follow resize (both through §4.4) `[changed: F-graphics-37]`.
-- Device loss is `EGL_CONTEXT_LOST`; recover with `eglTerminate` + `eglInitialize`.
+| Vulkan layer | exports `vk*` directly (table generated from `vk.xml`); no loader, ICD or driver selection `[changed: F-graphics-40]`. An unimplemented entry point is not a silent no-op: the feature is not advertised and a debug build traps `[changed: F-graphics-42]` |
+| Vulkan mapping | one core device per VkDevice, so loss is recoverable `[changed: F-graphics-48]`; fences and semaphores are timeline points; one core pass per subpass; descriptor sets, push constants and vertex input lowered in the compiler (§6.2); events and query availability are GPU-written words `[changed: F-graphics-50]`; conformance is a report, not a claim (doc, D174) |
+| GL ES | on the core, not on Vulkan, sharing the compiler; one open pass per context, recorded at its end so load and store ops are deduced; all caller arithmetic checked and hostile SPIR-V bounded (doc, docs/design/gles.md; D183) |
+| Venus | a core backend taking core-ABI shaders only; needs a virtio-gpu rendering class in [drivers](drivers.md) and a kernel "Memory over a window" object for host-visible blobs, neither of which exists |
 
 ## 5. Behaviour
 
@@ -328,17 +315,21 @@ Pure function over a firmware trait (read, drivers/gpu/mali/Scheduler.swift; spe
 | CS_FAULT (recoverable) | mark job invalid at EXTRACT, ack | error on that signal `[changed: F-graphics-02]` |
 | CS_FATAL, progress timeout | group dead; reset if unrecoverable | group lost |
 | TILER_OOM | §8.5 | nothing, or fatal |
-| MMU fault | all groups of that VM fatal; address space disabled | group lost |
+| MMU fault | all groups of that VM fatal; address space disabled | every group of the VM lost |
 | unknown CSG state, ping missed, MCU fatal (GPU interrupt), request unacked 100 ms, AS/flush busy 100 ms | full reset | per below |
+
+A group fault loses that group; an MMU fault loses every group of the VM. The core maps either to a sticky
+device `lost`, which is the API's "context lost".
 
 **Full reset:** suspend or terminate residents (suspend failure = timed out; bystanders = innocent), mask
 interrupts, disable MCU, soft reset, coherency, system cache, L2, reload firmware sections from the kept copy,
 AS0, start MCU, rediscover the interface, global init, ping; drain the retire list; resume suspended groups,
 clean up the rest with error status.
 
-**Reset fails:** every timeline gets status lost (the counters are raised only after the GPU is known stopped or
-its address spaces are off), the driver exits **without unpinning**; the kernel quarantines the pins; devmgr
-resets the GPU; the new driver disables the MCU and soft-resets before pins are released.
+**Reset fails:** every timeline gets status `error` (the counters are raised only after the GPU is known stopped
+or its address spaces are off) and the driver exits **without unpinning**. devmgr holds a handle to the GPU's
+Stream, so the pages stay pinned until it has stopped and reset the device and ends the Stream
+([kernel](kernel.md) §3.7).
 
 **Retire invariant (keep):** if any MMU lock/flush/unlock/disable timed out, no memory is returned until a full
 reset has succeeded.
@@ -350,18 +341,20 @@ reset has succeeded.
 | memory handle closed | freed when handle closed and bind count 0; a failed unmap keeps both |
 | VM destroyed | mappings go at once (running work faults); tables live until its last group is off a slot (firmware writes suspend and heap state) |
 | group destroyed | handle gone now; pending jobs abandoned with error; resident group TERMINATEd; memory freed after the scheduler forgets it |
-| context closed | pending signals get status cancelled **after** its groups are terminated `[changed: F-graphics-01]`; still-mapped memory is orphaned until the VM goes |
+| context closed | pending signals get status `error` (cancelled) **after** its groups are terminated `[changed: F-graphics-01]`; still-mapped memory is orphaned until the VM goes |
 | heap destroyed | chunks freed at once; in-flight use faults that client's group |
 
 ### 5.5 Restart, shutdown, unplug, loss
 
 - Before reboot, kexec, power cut, and from panic: halt the MCU (version-keyed halt request, wait ≤ 300 ms,
-  MCU_CONTROL 0, MCU_STATUS 0 ≤ 100 ms) then soft reset regardless. The halt writes are registered in the
-  kernel's panic quiesce list when firmware starts `[changed: F-graphics-23]`. A warm reset need not reset the
+  MCU_CONTROL 0, MCU_STATUS 0 ≤ 100 ms) then soft reset regardless. When firmware starts, devmgr registers
+  the halt writes for the GPU's register window in the kernel's panic quiesce list
+  (`quiesce_register(window, ops)`, bounded WRITE, UPDATE and POLL), which the kernel replays at panic and
+  before warm boot `[changed: F-graphics-23]`. A warm reset need not reset the
   GPU; firmware keeps running in the next OS's memory otherwise.
 - Halt is a message to the owner thread; the panic path is the only one that writes registers without it
   `[changed: F-graphics-19]`.
-- Driver restart or virtio-gpu restart: clients' mappings stay readable (memory is client-owned); devices report
+- Driver restart: clients' mappings stay readable (memory is client-owned); devices report
   lost; a new device is opened `[changed: F-graphics-47]`.
 - Compositor restart: the SDK keeps images, re-adds them and replays the last present and mode (doc, man/2/sdk).
 
@@ -373,15 +366,15 @@ reset has succeeded.
   arrival instead would show nothing when the producer runs a frame behind (doc, D184).
 - The compositor never waits on a client's timeline. A present not drawn within a deadline is dropped, and a
   producer whose timeline is lost has its present discarded `[changed: F-graphics-02, -51]`.
-- Capture takes the presented output image out of rotation and hands it over read-only (doc, D210).
+- Capture is deferred. When it comes, it takes the presented output image out of rotation and hands it over
+  read-only (doc, D210).
 
 ## 6. Shader compiler
 
 Runs on the device at pipeline creation and builds on the host for tests. Per-GPU backends; Valhall first.
 
 ```
-SPIR-V -> reader -> IR -> [binding / vertex-input / robustness lowering] -> passes -> backend -> ISA validator
-(GL ES only: GLSL ES -> SPIR-V, straightforward, no optimisation of its own) `[changed: F-graphics-31]`
+SPIR-V -> reader -> IR -> [binding / vertex-input / robustness lowering, deferred] -> passes -> backend -> ISA validator
 ```
 
 ### 6.1 Reader and IR
@@ -415,10 +408,10 @@ transcendentals to f32, expand atomics.
 Defined semantics where SPIR-V leaves UB (keep, testable): x/0 and INT_MIN/-1 give fixed results, never a fault;
 workgroup zero-init is explicit; float x*0 = 0 (no signed-zero/NaN preservation unless asked).
 
-### 6.2 Binding, vertex-input and robustness lowering (the port ABI)
+### 6.2 Binding, vertex-input and robustness lowering (the port ABI; deferred with the Vulkan layer)
 
 One IR pass parameterised by the pipeline layout `[changed: F-graphics-30]`. One fixed **root block**, declared
-once and written by a typed writer shared by all layers `[changed: F-graphics-32]` (field order is free; the
+once and written by a typed writer shared by all port layers `[changed: F-graphics-32]` (field order is free; the
 original's offsets are history):
 
 | Field | Content |
@@ -436,8 +429,8 @@ original's offsets are history):
 - Robust buffers: out-of-range accesses are redirected by `select` to a scratch region, leaving control flow
   unchanged; array length saturates at 0 and descriptor-array indices are clamped `[changed: F-graphics-33]`.
 
-First-party shaders (native programs, compositor, UI, the backend's internal kernels) are written directly
-against the root pointer and heap ABI and skip this pass.
+All v1 shaders (native programs, compositor, UI, the backend's internal kernels) are written directly
+against the root pointer and heap ABI and need none of this.
 
 ### 6.3 Valhall backend
 
@@ -460,8 +453,7 @@ Output: code, register class, preload mask, workgroup size, stack/workgroup byte
 ### 6.4 Compile cache `[changed: F-graphics-26]`
 
 In the core device: key = hash(SPIR-V words, specialization, pipeline state that affects code, options, GPU id,
-compiler build id). In memory per process first; on disk later (Q7). Vulkan's pipeline cache maps onto it, so
-"compile required" pipeline flags can be answered truthfully.
+compiler build id). In memory per process first; on disk later (Q2). A later Vulkan pipeline cache maps onto it.
 
 ### 6.5 Tests
 
@@ -472,31 +464,31 @@ compiler build id). In memory per process first; on disk later (Q7). Vulkan's pi
 | Backend | the same text compiled and run on an ISA interpreter that executes the **encoded words** through the one instruction model `[changed: F-graphics-25]`; it faults on a missing wait |
 | Fuzz | differential: IR interpreter vs ISA interpreter |
 | Hardware | a probe list with one entry per "spec says, board unverified" item (§8.6) |
-| Report | Vulkan CTS subset |
 
 A board disagreement is fixed in the spec text first, then the interpreter. A test that needs an absent external
-tool fails in CI rather than skipping.
+tool reports failure rather than skipping.
 
 ## 7. Budgets
 
-Performance is judged on the board, on release builds, by the platform's one budget mechanism
-(`platform.md`). Figures are the original's measurements on the Orange Pi 6 Plus; set limits from the rewrite's
-first recorded runs.
+The limits live in one table, [platform](platform.md) §5; this page names rows and gives none. Timings are
+judged on the board, on release builds. Rows report; until RC1 stabilisation none blocks a merge, and which
+become gates is decided then ([decisions](decisions.md) P11). Every GPU row applies from the GPU work after RC1; none is an RC1
+criterion. The figures below are the original's measurements on the Orange Pi
+6 Plus, not limits.
 
-| Budget | Original | Check |
+| Row | Original measured | Check |
 |---|---|---|
 | empty job / boot of GPU | 16 µs / 3 ms (7 after power cycle) | driver test |
 | empty frame, clear+draw, 100 draws, two passes, small pass (64²) | 9 / 158 / 559 / 277 / 102 µs (D183) | driver-level tests |
-| copy beside another context, 800×600 image / copy + pass | ≤ 3000 / 3500 µs (after fix: 828 / 1023) | loinnir-test equivalent; `gpu.mali.beside_copy_*` |
-| compose 4K, 12 windows | ≤ 1.5 ms (1.47-1.49 measured, direct targets) | compositor test |
+| copy beside another context, 800×600 image / copy + pass | 828 / 1023 µs after the fix | `gpu.mali.beside_copy_*` |
+| compose 4K, 12 windows | 1.47-1.49 ms, direct targets | compositor test |
 | compile per corpus shader | ~7 ms | compile test |
-| UI frame vs CPU renderer | every channel within 3/255 (D193) | pixel comparison |
 | compositor compose under GPU load, realtime | median 0.53 ms vs 5.6 ms at equal priority (D198) | reported |
-| glmark2 per scene and score | ≥ 98% of Panfrost on the same board (D183); ours 4838 vs 3064 | board run, only if GL is kept |
-| vkmark headless / mailbox window | 9283 / 6051 (re-run ~9100 / 6170) | reported |
 | draw recording cost | ~450 ns/draw; 227-draw frame CPU ~300 µs on host profile | CPU bench with a many-draws frame |
 
-A budget line with no runnable check is not a budget. Measurement traps (doc, vk.md): a per-frame `getenv` IPC
+UI frames against the CPU renderer is a correctness test, not a budget: every channel within 3/255 (D193).
+
+A budget row with no runnable check is not a budget. Measurement traps (doc, vk.md): a per-frame `getenv` IPC
 round trip halved CPU-bound scenes; run-to-run spread is ~10% between boots; a 17 ms "other context" cost was
 our own copy kernel.
 
@@ -547,7 +539,9 @@ Power off reverses it, through devmgr's supply graph (D170), 500 ms deadlines. D
   GPU_CACHEABILITY_FAULT or silently do nothing, and counters stay 0.
 - A page committed after a Memory object became uncached was zeroed through the cached physmap and never cleaned:
   the kernel must clean on that path.
-- The GPU has its own MMU and is trusted with all of memory (no SMMU in front) (D168).
+- The GPU translates through its own MMU and appears to have no SMMU in front (D168). It is therefore **not**
+  confined by the IOMMU design of [kernel](kernel.md) §3.7, and `status` names it `unconfined`. Proposed (open
+  decision 27): accept that as a reported exception and, after RC1, have the kernel own the GPU's page tables.
 - A vertex tiler shades four vertices at a time and overreads: keep a 12 KiB zero read-only guard before and
   after every mapping.
 - BTI stream attachments are ≤ 2 MiB each, a fixed number per stream, shared by all contexts.
@@ -622,17 +616,16 @@ The original has **no decoders**: `codecs/` is a manifest index and matcher used
 host-only JPEG decoder in `tools/npu` and a stored-block PNG writer in `shell/drive` (read)
 `[changed: F-graphics-54]`. Everything in this section is new design **(inferred)**.
 
-**Scope (first release, Q8):** PNG (all colour types and depths, Adam7), baseline and progressive JPEG, WAV
-(PCM 8-32, float, extensible), FLAC (RFC 9639). DEFLATE is a shared library. Video codecs are hardware or
-software devices behind the video class (drivers area), not this library. Colour: record gamma/sRGB/ICC, do not
-convert; tag non-sRGB (D110).
+**Scope:** PNG only in v1 (all colour types and depths, Adam7). DEFLATE is a shared library. Deferred: JPEG
+(baseline and progressive), WAV (PCM 8-32, float, extensible), FLAC (RFC 9639). Video codecs are hardware or
+software devices behind the video class (drivers area, deferred), not this library. Colour: record
+gamma/sRGB/ICC, do not convert; tag non-sRGB (D110).
 
 **Contract**
 
 ```
-probe(head bytes) -> {format, width, height, pixel format | rate, channels}   // no allocation
+probe(head bytes) -> {format, width, height, pixel format}                     // no allocation
 decode(input view, output buffer, limits) -> ok | notThisFormat | corrupt | unsupported | limit | truncated
-audio: pull interface, frames into a caller buffer
 ```
 
 - Input is untrusted: never trap, never read past the view; limits (width, height, pixels, bytes) are checked
@@ -652,14 +645,7 @@ one hostile file per limit and per past bug.
 
 | # | Question | Recommendation |
 |---|---|---|
-| Q1 | May implementers use the clean-room `specs/valhall` and `specs/panthor`? The design cannot be built without them or an equal | yes; copy them into the rewrite's inputs |
-| Q2 | Cached readback memory with user-level cache maintenance, or uncached everywhere? | cached; confirm the kernel allows EL0 `dc civac` |
-| Q3 | Keep the Venus backend? It is the only GPU test path without the board. It takes core-ABI shaders only, so the Vulkan layer is then testable only on the host interpreter and the board | keep, core-ABI only |
-| Q4 | Drop the loader, ICD interface, raw Venus driver and Loinnir as a separate library? | yes |
-| Q5 | First-release feature set | compute, draw, texture, blend, depth, MSAA, present; then the Vulkan layer; then the rest |
-| Q6 | Keep GL ES (about 6k lines plus a GLSL compiler, built to compare against glmark2)? | defer; decide when a program needs it |
-| Q7 | Compile cache per process or a system service? | per process first |
-| Q8 | First codec set and default size limits | the set in §9; default 16384 px per side and 256 MiB of output, lowered or raised by the caller |
-| Q9 | First-party shader language. Today GLSL 4.60 compiled on the host with `.spv` and arrays committed; D059's generated layouts were never built | keep GLSL on the host as a build step, no committed binaries; generate CPU and GPU layouts from one declaration (IDL) `[changed: F-graphics-32]` |
-| Q10 | Memory accounting: client-allocated and imported (charged to the client) vs driver-allocated with quotas | client-allocated |
-| Q11 | Shareable, revocation-safe virtio-gpu blob memory: does the kernel offer it? | required for Q3 to present without CPU copies |
+| Q1 | May implementers use the clean-room `specs/valhall` and `specs/panthor`? The design cannot be built without them or an equal. This is open decision 16 | proposed: yes; copy them into the rewrite's inputs |
+| Q2 | Compile cache per process or a system service? | per process first |
+| Q3 | Default PNG size limits | 16384 px per side and 256 MiB of output, lowered or raised by the caller |
+| Q4 | First-party shader language. Today GLSL 4.60 compiled on the host with `.spv` and arrays committed; D059's generated layouts were never built | keep GLSL on the host as a build step, no committed binaries; generate CPU and GPU layouts from one declaration (IDL) `[changed: F-graphics-32]` |

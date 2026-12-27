@@ -4,13 +4,15 @@ Sources are paths in the original (`/Users/jkane/Projects/OS/VectraOS`). `[chang
 
 ## 1. Purpose and scope
 
-In: the UEFI loader and what it hands the kernel; the ESP layout, A/B slots, trial boots, update and install; boot-time records (panic); device firmware packages; shared boot-time libraries; the build, the `vx` tool, testing, benchmarks, size budgets, ports.
+In: the UEFI loader and what it hands the kernel; the ESP layout, A/B slots, trial boots, update and install; boot-time records (panic); device firmware packages; shared boot-time libraries; the build, the `vx` tool, testing, the budget table, ports.
 
 Out: the ring and page tables; the kernel after entry; drivers; file systems (only what FAT32 use on the ESP requires); services.
 
-Out of the first system (keep the door open, write no code): devicetree boot [changed: F-platform-15], on-device installer [changed: F-platform-08], a second userland tier, C/C++ ports [changed: F-platform-27], Secure Boot and image signing, network boot.
+Deferred (keep the door open, write no code): devicetree boot, the K1 and EHCI [changed: F-platform-15], an on-device installer [changed: F-platform-08], a second userland tier and C/C++ programs [changed: F-platform-27], Secure Boot and image signing, network boot, swarm features. There is no C or C++ only because Vulkan is delayed; this is revisited when Vulkan returns. Updating a running machine over a remote session is in ([remote loop](../architecture/remote-loop.md)).
 
-Arches: amd64 (baseline Ivy Bridge), arm64 (`armv8.2-a+fp16+dotprod+rcpc`), rv64 (RVA22, AIA, ACPI; QEMU only). Only test hardware: Orange Pi 6 Plus (CIX Sky1, arm64).
+**Machines.** ACPI only. The first release candidate (RC1) is the Orange Pi 6 Plus (CIX Sky1, arm64) with every base component and no GPU, NPU or VPU driver; the desktop renders on the CPU and the display engine is in ([scope](../architecture/scope.md)). Milestones are defined around RC1, and RC1 is judged on the board; QEMU is the test tool. amd64 (baseline Ivy Bridge) in QEMU is required from the start, built and tested continuously, to keep architecture-neutral code and the per-arch boundary honest; no amd64 feature or hardware is an RC1 criterion. arm64 is `armv8.2-a+fp16+dotprod+rcpc`. rv64 keeps its `Machine` slot (RVA22, AIA, ACPI) and joins CI after the others pass.
+
+**No versioning before a feature freeze.** Until a release candidate's feature freeze, no format or protocol version is enforced (the version fields in the manifest, slot record and BootInfo are format markers, not compatibility promises) and there are no compatibility checks, interface baselines or ceilings held only to keep a shape still. Everything is built together. Decoders still check bounds and types, and the build stamp and the loader's fingerprints ([system §11](system.md)) stay: they stop mismatched builds from corrupting memory.
 
 ## 2. Concepts and invariants
 
@@ -21,6 +23,8 @@ Arches: amd64 (baseline Ivy Bridge), arm64 (`armv8.2-a+fp16+dotprod+rcpc`), rv64
 | record | which slot starts, trial state, last good |
 | BootInfo | the one typed record the loader gives the kernel |
 | trial | a new slot that has `tries` starts to be committed |
+| supervisor | the launcher, in its role of watching the boot set and the remote set ([system §7.3](system.md)) |
+| remote set | what must run to hold a remote session (§7.1) |
 
 Invariants:
 
@@ -31,14 +35,14 @@ Invariants:
 5. The loader allocates nothing it cannot list to the kernel; after `ExitBootServices` nothing calls firmware boot or variable services. The OS calls no UEFI runtime service except reset.
 6. Every firmware-supplied table is untrusted input: bounds-checked, length-capped, loops bounded.
 7. The loader claims the kernel's region before any other allocation.
-8. One producer of BootInfo definition; loader and kernel compile the same module [changed: F-platform-11].
+8. One definition of BootInfo; loader and kernel compile the same module [changed: F-platform-11].
 
 Limits (proposed unless noted):
 
 | Limit | Value | Was |
 |---|---|---|
-| cores | 256, excess reported | 16, silent [changed: F-platform-14] |
-| command line | 3839 bytes (code) | same |
+| cores | 256, excess reported; one constant in the boot module | 16, silent [changed: F-platform-14] |
+| command line | 3839 bytes; one constant in the boot module, used by loader, kernel and warm boot | 3839 (code) |
 | kernel layout | 8 MiB, 2 MiB aligned, within one GiB (code) | same |
 | PCI ECAM allocations | 64 (code) | same |
 | IORT root-complex mappings | 128 (code) | same |
@@ -57,13 +61,13 @@ Limits (proposed unless noted):
 \vectra\record.0  \vectra\record.1
 ```
 
-Original: slot A at `\croi\`, slot B at `\croi\b\`, one `\croi\slot` (`boot/Loader/Slots.swift`). Symmetric directories and two records are [changed: F-platform-04, -29].
+`vectra`, port numbers and magic numbers are listed in [names](../architecture/names.md). Original: slot A at `\croi\`, slot B at `\croi\b\`, one `\croi\slot` (`boot/Loader/Slots.swift`). Symmetric directories and two records are [changed: F-platform-04, -29].
 
-`manifest` (proposed, [changed: F-platform-05]): magic, version, arch, build number, commit id, then for each file its size and SHA-256, then CRC-32 of the manifest. A file not matching makes the slot invalid.
+`manifest` (proposed, [changed: F-platform-05]): magic, version field, arch, build number, commit id, then for each file its size and SHA-256, then CRC-32 of the manifest. A file not matching makes the slot invalid.
 
 ### 3.2 Slot record
 
-Little-endian, fixed size, one sector write. Fields kept from `lib/bootslot/BootSlot/BootSlot.swift`: magic `VXSL`, version, `active`, `good`, `state` (`committed` | `trial` | `failed`), `tries`, `spare` (the non-good slot holds the previous system, whole), CRC-32. Added: `seq: u64`. Removed: `booted` (BootInfo carries it) [changed: F-platform-07].
+Little-endian, fixed size, one sector write. Fields kept from `lib/bootslot/BootSlot/BootSlot.swift`: magic `VXSL`, version, `active`, `good`, `state` (`committed` | `trial` | `failed`), `tries`, `spare` (the non-good slot holds the previous system, whole), CRC-32. Added: `seq: u64`, `mode` (`confirmed` | `auto` | `manual`, §4.2). Removed: `booted` (BootInfo carries it) [changed: F-platform-07].
 
 Read: decode both copies; take the valid one with the higher `seq`. Write: to the other copy with `seq+1`, then flush. [changed: F-platform-04]
 
@@ -75,52 +79,56 @@ Operations and refusals:
 |---|---|---|
 | `inactive` | the slot an update writes = not the running one | running slot is an uncommitted trial (`trialRunning`) |
 | `writing` | `spare = false` before touching the other slot | |
-| `stage(tries)` | `active` = written slot, `state = trial` | tries outside 1-9 (`badTries`) |
+| `stage(tries, mode)` | `active` = written slot, `state = trial` | tries outside 1-9 (`badTries`) |
 | `commit` | `good = active`, `committed`, `spare = true` | no record; not a trial; running slot is not `active` (`notRunning`) |
 | `rollback` | staged trial: cancel. Running trial: `failed`, good next. Else: switch to the spare (reversible) | no spare (`noSpare`) |
 
 ### 3.3 BootInfo (replaces `kernel/kernel/include/handoff.h`)
 
-`@repr(C)` record: magic, version, byte size, arch. Offsets asserted at `comptime`. Arrays are (physical address, count) pairs in loader-claimed memory.
+The only definition of the loader-to-kernel record ([kernel §3.12](kernel.md) says where it goes). `@repr(C)`: magic, version field, byte size, arch, build stamp. Offsets asserted at `comptime`. Arrays are (physical address, count) pairs in loader-claimed memory.
 
 | Group | Fields |
 |---|---|
 | memory | sorted, non-overlapping ranges `{base, size, kind}`; kinds: free, reserved, acpiReclaim, acpiNvs, firmwareRuntime, mmio, persistent, unusable, kernel, bootfs. Boot-services and loader memory are reported free. Adjacent same kind merged |
 | images | bootfs address and size; command line (NUL-terminated, trailing blanks dropped) |
-| firmware | ACPI RSDP; ECAM allocations; framebuffer {base, size, width, height, stride, format RGBX/BGRX} |
+| firmware | ACPI RSDP; ECAM allocations (MCFG); framebuffer {base, size, width, height, stride, format RGBX/BGRX} |
+| IOMMU | the IORT table; SMMU unit bases; firmware reserved memory ranges (RMR). SMMUv3 is required ([kernel §3.7](kernel.md)) |
 | console | {kind: ns16550Pio, ns16550Mmio, pl011, none; base; stride; access width} from DBG2 then SPCR on every arch [changed: F-platform-13] |
 | time | counter frequency; firmware UTC seconds and the counter at that read |
 | entropy | 0 or 32 bytes from `EFI_RNG_PROTOCOL`; kernel wipes after use |
 | boot | slot, `trial: Bool`, boot partition GUID, loader build id, warm-boot count |
+| board | the platform-record facts the kernel needs before user space, compiled into the loader and keyed on the board: contiguous pool size, IOMMU units left enabled by firmware that may be taken over ([drivers](drivers.md) owns the rest of the record) |
 | arm64 | PSCI conduit (hvc/smc), MPIDRs (boot core first, masked `0xff00ffffff`), GICD, GICR, ITS, IORT requester-id→DeviceID mappings, SBSA watchdog {control, refresh, WOR} |
 | amd64 | APIC ids (boot first), LAPIC base, PM1a port and S5 value |
-| rv64 | hart ids and interrupt-file index, APLIC base, IMSIC base and stride, identity/source counts, Sstc and Svpbmt on every hart |
+| rv64 (when it joins) | hart ids and interrupt-file index, APLIC base, IMSIC base and stride, identity/source counts, Sstc and Svpbmt on every hart |
 
-Devices beyond what the kernel needs before user space are found by the bus manager from the RSDP, not by the loader [changed: F-platform-12]. In Vestra the loader can hand out bounds-checked views; the structure that crosses the jump holds only integers.
+Devices beyond what the kernel needs before user space are found by the bus manager from the RSDP, not by the loader [changed: F-platform-12]. In Vestra the loader can hand out bounds-checked views; the structure that crosses the jump holds only integers. The kernel passes userboot a read-only page with the user-visible facts: slot, trial, boot partition GUID, warm-boot count, console.
+
+The loader is not replaced by an ordinary push, so it can be older than the kernel it starts. A change to this record, the slot record or the manifest means updating the loader together with the slots; a kernel given a record whose size or stamp it does not expect stops, and the trial falls back.
 
 Entry ABI: kernel is an ELF static PIE (`R_*_RELATIVE` only) loaded at the chosen base; entered identity-mapped, interrupts masked. arm64: MMU, caches and WXN off at firmware's EL. amd64: firmware's identity tables stay on. rv64: translation off.
 
 ### 3.4 Panic record
 
-One sectioned record in a fixed place inside the kernel layout: magic, version, state (fresh/shown), sequence, cpu, time, image and link base, arch, CRC; sections: message, registers, backtrace, log tail (the `lib/crashlog` shape, D191) [changed: F-platform-16]. Magic written last; cleaned to the point of coherency (arm64 `dc cvac`+`dsb sy`, amd64 `clflush`+`mfence`). Next boot verifies, prints, clears. The writer allocates nothing and takes no lock. It survives only if reset keeps RAM and placement repeats.
+One sectioned record written by the kernel on panic and read by the next boot [changed: F-platform-16]. Its layout and place are defined only in [kernel §4.5](kernel.md). It survives only if reset keeps RAM and placement repeats; on the Orange Pi RAM reads zero after a reset, so the serial console is the panic channel there ([remote loop §6](../architecture/remote-loop.md)).
 
 ### 3.5 Update
 
-`update [--tries N] kernel=F bootfs=F cmdline=F` | `--commit` | `--rollback` | `--status`; separately `update-loader F` [changed: F-platform-03, -06]. The ESP is served by one service, found by the GUID in BootInfo, mounted only for holders of that right.
+`update [--tries N] [--mode confirmed|auto|manual] kernel=F bootfs=F cmdline=F` | `--commit` | `--rollback` | `--status`; the loader is replaced only by the separate `update-loader F`, and `update` refuses it [changed: F-platform-03, -06]. The ESP is served by one service, found by the GUID in BootInfo, mounted only for holders of that right.
 
 Errors: no room for a slot (install prevented this; fail, write nothing), source short or empty, read-back mismatch, trial running, no ESP.
 
-`vx update NODE` builds, serves the files over the cpu link read-only, and runs `update` on the node (keep; `tools/vx/UpdateCommand.swift`).
+Over a remote session ([services §3.3](services.md)): `vx update NODE` builds, pushes the files into memory on the node with length and SHA-256 checked, runs `update` there, reboots, reconnects and commits.
 
 ### 3.6 Install
 
-First system: `vx disk` on the host writes a GPT image or removable disk: ESP (sized for two slots + loader + 16 MiB), system volume. Booting it is the installation. [changed: F-platform-08]
+`vx disk` on the host writes a GPT image or removable disk: ESP (sized for two slots + loader + 16 MiB), the encrypted system volume, and the small trusted store outside it that holds grants, the lock flag and install records, writable only by the launcher. Booting it is the installation; only first install and recovery need a host OS. [changed: F-platform-08]
 
 Kept rules for a later on-device installer (`system/install/lib/Plan.swift`, D185, D192): works only in free space; never moves, resizes or reads another system's partition; writes the backup GPT first and keeps foreign entries byte for byte; plan is a pure function of (partition table, answers), host-tested; zeroes first and last MiB of a new volume partition; asks before writing unless `--yes`; refuses an ESP without room for two slots. A UEFI boot entry can only be made by the loader (the OS has no variable services, D187): reuse an existing entry for the same path, never reorder others.
 
 ### 3.7 Device firmware packages (D164; keep)
 
-`firmware/packages/NAME.pkg`: `package`, `arch`, `licence`, `source`, `url?`, `file PATH SHA256 SIZE [from PATH]`. Blobs are never committed; `vx firmware fetch` fills a cache and verifies hashes; a package whose licence the owner has not accepted fails. Images include cached files; the device manager gives a driver only the files its record names. A missing file means the driver reports `no firmware`, not a build failure. Keep sample data (the NPU model in `npu-samples.pkg`) out of this mechanism. Current content: Mali-G720 CSF firmware (Arm licence), Mali-V codec images (CIX, no stated licence, accepted by owner 2026-11-20). One compiled-in blob: RTL8126_2 microcode (BSD-2-Clause, FreeBSD `if_rge_microcode.h`); without it a gigabit link took 16 s.
+`firmware/packages/NAME.pkg`: `package`, `arch`, `licence`, `source`, `url?`, `file PATH SHA256 SIZE [from PATH]`. Blobs are never committed; `vx firmware fetch` fills a cache and verifies hashes; a package whose licence the owner has not accepted fails. Images include cached files; the device manager gives a driver only the files its record names. A missing file means the driver reports `no firmware`, not a build failure. Keep sample data (the NPU model in `npu-samples.pkg`) out of this mechanism. Current content: Mali-G720 CSF firmware (Arm licence), Mali-V codec images (CIX, no stated licence, accepted by owner 2026-11-20; used once a video driver exists). The GPU and video packages are not part of RC1. One compiled-in blob: RTL8126_2 microcode (BSD-2-Clause, FreeBSD `if_rge_microcode.h`); without it a gigabit link took 16 s.
 
 ### 3.8 Shared boot-time libraries
 
@@ -135,7 +143,7 @@ Kept rules for a later on-device installer (`system/install/lib/Plan.swift`, D18
 | `lib/crashlog` | panic record | kernel, reader |
 | `lib/fmt`, `lib/rt` | drop: Vestra library; toolchain supplies `memcpy/memmove/memset/memcmp` | |
 | `lib/fdt`, `lib/dtacpi` | defer [changed: F-platform-15] | |
-| `lib/quiesce` | drop [changed: F-platform-17] | |
+| `lib/quiesce` | the kernel's panic and warm-boot quiesce list, `quiesce_register` ([kernel §3.7](kernel.md)) | devmgr, kernel |
 | `lib/check` | exhaustive interleaving model checker: keep the idea (§4.6) | tests |
 
 ## 4. Behaviour
@@ -162,12 +170,21 @@ Before step 6, any failure returns to firmware with a message. After it there is
 | trial, tries > 0, record unwritable | boot `good` |
 | trial, tries = 0 or slot invalid | `active = good`, `failed`, `spare = false`, boot `good` |
 
-While a trial runs:
+A trial is committed only by proof that it can be reached [changed: F-platform-01]. Its mode is in the slot record:
 
-- Commit: the supervisor commits when every service of the boot set has started and exporting ones answer, in every installed image [changed: F-platform-01]. Boot option `update.commit=manual` leaves it to `update --commit`.
-- Panic resets the machine; an uncommitted trial is reset if not committed within a deadline (proposed 120 s, not applied in manual mode) [changed: F-platform-02].
-- A hang before the kernel's timer works is recovered only by a hardware watchdog. amd64 and rv64 have none here; say so in `update --status`.
-- A service failing after commit is not detected. Accepted.
+| Mode | Used for | Commits when | Deadline |
+|---|---|---|---|
+| confirmed (proposed default for a pushed update, open decision 26) | the remote loop | the host reconnects to the trial system and sends `commit` | 120 s (proposed) |
+| auto | a machine with no one pushing | the supervisor sees every service of the boot set started and the remote set listening with an address | 120 s (proposed) |
+| manual | a person judging by hand | `commit` | none |
+
+While a boot is unconfirmed (a trial not yet committed, or a warm boot):
+
+- A panic resets the machine [changed: F-platform-02].
+- The watchdog is refreshed only while the supervisor's heartbeat arrives (§4.5).
+- The supervisor reboots a trial that is not committed by its deadline.
+
+A warm boot is never committed: it is gone at the next reset. To keep what it proved, push the same files with `update`. A hang before the kernel's timer works is recovered only by a hardware watchdog; amd64 and rv64 have none here, and `update --status` says so. A service failing after commit is not detected (accepted).
 
 ### 4.3 Power cut during update
 
@@ -181,13 +198,17 @@ Data on the system volume is not part of rollback.
 
 ### 4.4 Warm boot (D101)
 
-The running OS replaces its kernel and bootfs without firmware, keeping the panic region, incrementing the warm-boot count. Used by `vx remote boot` for fast board iteration. Keep as a development feature; it needs every DMA master stopped first and builds the same BootInfo (one builder module). Refuse if any device cannot be stopped.
+The running OS replaces its kernel and bootfs without firmware, keeping the panic region and incrementing the warm-boot count. It is the fast path of the remote loop and writes nothing to disk. It builds the same BootInfo (one builder module).
+
+Order: check the images and ask every driver to quiesce first; stop the remote set last. A refusal restarts what was stopped, or resets; it never leaves a running system without a session [changed: F-platform-30]. The kernel then replays the quiesce list, sets the IOMMU units to abort and jumps ([kernel §4.5](kernel.md)); the new kernel takes the units over.
 
 ### 4.5 Watchdog
 
-SBSA from GTDT. Loader arms it just before the jump with ~15 s per stage (two stages to reset). The kernel refreshes from one CPU, only while every other CPU is making progress. Nothing refreshes before the first program starts: boot must fit inside the timeout.
+SBSA from GTDT. It is armed before every jump, warm boot included, with ~15 s per stage (two stages to reset). The kernel refreshes from one CPU, only while every other CPU is making progress and, while a boot is unconfirmed, only while the supervisor's heartbeat arrives. The supervisor sends the heartbeat only while every member of the remote set answers its own [changed: F-platform-32]. Nothing refreshes before the first program starts: boot must fit inside the timeout.
 
 ### 4.6 Testing strategy
+
+Until RC1 stabilisation only a broken build (amd64 or arm64) blocks a merge. Tests, checks and budgets are written to be quick and runnable on demand, and report. Which gates switch on is decided at RC1 stabilisation.
 
 | Layer | What | Rule |
 |---|---|---|
@@ -195,12 +216,13 @@ SBSA from GTDT. Loader arms it just before the jump with ~15 s per stage (two st
 | kernel host tests | kernel core against a fake machine interface (as `kernel/kernel/tests`) | keep |
 | model check | exhaustive interleavings of the real code through a checked-memory type (ring, DMA lifetimes, leases, kernel object lifetimes); mutations prove the checker can fail | keep |
 | parser fuzz | ELF, ACPI, records, FAT: mutated input, no trap, bounded | proposed |
-| boot tests | QEMU, UEFI loader, the shipped kernel and image; tests chosen by command line | one harness [changed: F-platform-20, -21] |
+| boot tests | QEMU (arm64 and amd64), UEFI loader, the shipped kernel and image; tests chosen by command line | one harness [changed: F-platform-20, -21] |
 | update/install | multi-boot on one disk image: commit, rollback, failed trial, cut record (port `check-slots.sh`'s five boots) | keep the scenario |
-| board | `vx board test`: boot, run native suite, judge serial console, return the board | results recorded per commit [changed: F-platform-28] |
+| remote loop | the fault list of [remote loop §8](../architecture/remote-loop.md) | QEMU; `vx` runs it before pushing a remote-set change, skippable |
+| board | `vx board test` through a remote session; watchdog reset, warm boot with real devices, panic record survival | results recorded per commit [changed: F-platform-28]; host-OS boots are recorded with their reason |
 | mutation | a named edit removes a safeguard; the suite must fail (`vx mutate`, D165) | keep for safety checks only |
 
-Verdict protocol: each check prints one structured line (name, pass/fail/skip with reason); the run ends with an explicit end marker; a panic, a missing end marker or silence past the limit fails. No assertion on elapsed time under emulation; flakes are quarantined with a reason [changed: F-platform-24]. A skip is listed, and an expected-to-run check that skips fails.
+Verdict protocol: each check prints one structured line (name, pass/fail/skip with reason); the run ends with an explicit end marker; a panic, a missing end marker or silence past the limit fails. No assertion on elapsed time under emulation; flakes are quarantined with a reason [changed: F-platform-24]. A skip is listed, and an expected-to-run check that skips fails the run.
 
 Affected-test selection comes from the package graph [changed: F-platform-25]. Full run before closing a milestone (D88, keep).
 
@@ -208,23 +230,45 @@ Every negative control the original has (a boot that must fail, `athanor-boot-co
 
 ## 5. Budgets
 
-One table file, one row per budget: name, unit, limit, target, tolerance, noise floor, platform, image, measuring test. CI fails on a row with no test, and on a run where a row's figure is missing [changed: F-platform-22]. Judge as `tools/bench/lib/Judge.swift`: fail if worse than the median of the last 5 recorded runs by more than both tolerance and floor, or past the limit; never loosen a limit in the change that would fail it; record only from a clean tree; accepting a regression is explicit. History: TSV `date, commit, name, value` per machine. Performance is judged on hardware only, on release builds [changed: F-platform-23].
+This is the only budget table: other pages name rows and give no limits. One row per budget: name, unit, limit, target, tolerance, noise floor, platform, image, measuring test. A row with no test or no figure is reported [changed: F-platform-22]. Judge as `tools/bench/lib/Judge.swift`: worse than the median of the last 5 recorded runs by more than both tolerance and floor, or past the limit; record only from a clean tree; accepting a regression is explicit. History: TSV `date, commit, name, value` per machine. Performance is judged on hardware only, on release builds [changed: F-platform-23]. No row blocks a merge before RC1 stabilisation.
 
-Seed rows (limits from `docs/performance.md`; most were never met or are unmeasured on the current kernel, so treat as targets until recorded):
+Limits are targets until first recorded; most were never met or are unmeasured on the current kernel.
 
-| Budget | Limit | Check |
-|---|---|---|
-| loader time / kernel→console / power-on→desktop | report / 100 ms / 3 s | board boot test (Sky1 history: loader 0.22 s, console 53 ms) |
-| warm boot on board | 5 s | `vx remote boot` |
-| null syscall; IPC round trip; cross-core wake | 155 ns; 2.45 µs; 3.3 µs (board figures +15%; targets 100 ns, 1 µs, 2 µs) | call benchmark |
-| desktop idle memory | 256 MiB (106 MB measured 2026-12-26) | idle image |
-| slot payload | 96 MiB | at image build |
-| release kernel size | 800 KiB arm64/amd64, 768 KiB rv64 (222-312 KB measured) | at link |
-| kernel call count | ceiling that only falls (38) | check over the ABI module |
-| lines using an unsafe capability per driver | only falls; new driver 0 | `vestra audit --unsafe` |
-| one test arch run | ≤ 5 min on a quiet dev machine | harness |
+| Row | Limit |
+|---|---|
+| `boot.loader`, `boot.console`, `boot.userboot`, `boot.desktop` | report (Sky1 history 0.22 s); kernel→console 100 ms; entry→userboot 100 ms; boot→desktop and panel 3 s |
+| `remote.warmboot_to_session`, `remote.reset_to_session`, `remote.push` | 5 s on the board; report; report MB/s |
+| `remote.host_os_boots` | 0 per ordinary change, counted in the run record |
+| `kernel.null_call`, `kernel.ipc_rtt`, `kernel.cross_core_wake` | 100 ns, 1 µs, 2 µs (predecessor arm64 limits 155 ns, 2.45 µs) |
+| `kernel.irq_to_driver`, `kernel.rt_wake_p99` | 5 µs, 100 µs |
+| `ring.rtt_spinning`, `ring.throughput` | 300 ns and 0 doorbells; 100 M slots/s |
+| `lock.uncontended_calls`, `ns.clone_calls` | 0 |
+| `sys.spawn_to_main`, `app.first_frame` | 200 µs static (dynamic: report); 50 ms |
+| `sys.copy_64m`, `gate.tread_4k` | 256 ms (target 64 ms); 50 µs |
+| `sys.open_read_close` | set at first measurement |
+| `dl.bind_toolkit`, `dl.private_per_process`, `reload.check_commit`, `reload.edit_to_run` | 3 ms; report; 5 ms; 1 s for a 10k-line module |
+| `idle.wakeups` | 0 over 60 s, excluding network traffic (kernel: 500 ms window) |
+| `drivers.irq_wakeups` | count per 60 s on an idle desktop, report |
+| `desktop.rss`, `services.rss` | 256 MiB 45 s after start (106 MB measured); 32 MiB, page cache excluded (proposed, open decision 20) |
+| `fs.read_4k`, `fs.refault_4k`, `fs.live_update` | 5 µs, 100 µs, 1 ms |
+| `fs.commit_64_p99`, `fs.readers_4_x100`, `fs.list_100k` | 20 ms, 1.51×, 100 ms |
+| `fs.seq_read_64m`, `fs.fsync_p99` | unset |
+| `crypto.aes_xts_4k` | 10 µs |
+| `net.stream_calls`, `net.copies`, `gate.throughput` | 0 calls per chunk with a ring; 1 copy each way; line rate (proposed) |
+| `audio.late`, `crash.record_time`, `time.read_unblocked` | 0 in 60 s; 1 s; a time read never waits for the RTC |
+| `term.key_present`, `term.key_glass` | <1 ms; ≤2 frames |
+| `compose.cpu_1080p` (12 image windows) | <4 ms |
+| `wm.mode_switch` (20 windows), `theme.switch`, `layout.replace` | ≤2 frames; ≤2 frames; 0 missed frames |
+| `app.sdk_calls`, `theme.findings` | ≤12 for a minimal app; 0 |
+| `compose.gpu_1080p`, `compose.gpu_4k` (after RC1) | 2 ms; 1.5 ms (report only on the Orange Pi: the clear alone is 1.30 ms) |
+| `gpu.mali.beside_copy_*` (after RC1) | 3000 µs image, 3500 µs copy + pass |
+| `gpu.mali.empty_job`, `gpu.mali.gpu_boot`, `gpu.mali.frame_*`, `gpu.mali.shader_compile`, `gpu.mali.compose_4k`, `gpu.mali.compose_under_load`, `gpu.mali.draw_record` (after RC1; [graphics §7](graphics.md)) | report |
+| `game.frame_error`, `editor.steady` (later) | p99 ≤1 ms; 0 drops, 0 allocations in layout and paint |
+| `size.slot_payload`, `size.kernel` | 96 MiB; 800 KiB arm64/amd64 (222-312 KB measured) |
+| `driver.unsafe_lines` | report; aim: falls, new driver 0 (`vestra audit --unsafe`) |
+| `test.arch_run` | ≤5 min on a quiet dev machine |
 
-Not carried: retain/release symbol checks, self-test-symbol check beyond one "release has no tests" check, per-library line ceilings (owner question).
+Not carried: retain/release symbol checks, self-test-symbol check beyond one "release has no tests" check, per-library line ceilings, a ceiling on the number of kernel calls (nothing is held still before a freeze).
 
 ## 6. Hardware facts worth keeping
 
@@ -244,7 +288,7 @@ Not carried: retain/release symbol checks, self-test-symbol check beyond one "re
 | SpacemiT K1: access to a clock-gated block stalls the CPU; its U-Boot gives devicetree only and keeps MACs in an I2C EEPROM | `BoardEeprom.swift`, D154 |
 | Firmware may lack a removable-path or variable guarantee: keep a committed default other OS where a board's runs return to it | D187, D192 |
 | Kernel function alignment changes hot-path timing by several percent on A720 (32-byte vs 64 measured); re-measure with the new compiler | `kernel/tools/build-kernel.sh` |
-| QEMU: virtio devices need `iommu_platform=on,disable-legacy=on`; edk2 arm64 waits 5 s without `-boot menu=on,splash-time=0`; a reset with `-no-reboot` ends QEMU, so a panic must not count as clean exit; rv64 flash images must be 32 MiB | `kernel/tools/check-boot-uefi.sh`, `tools/qemu.sh` |
+| QEMU: virtio devices need `iommu_platform=on,disable-legacy=on`, and arm64 `iommu=smmuv3` to run behind the SMMU; edk2 arm64 waits 5 s without `-boot menu=on,splash-time=0`; a reset with `-no-reboot` ends QEMU, so a panic must not count as clean exit; rv64 flash images must be 32 MiB | `kernel/tools/check-boot-uefi.sh`, `tools/qemu.sh` |
 | macOS `ar` writes empty archives from ELF objects; use the LLVM one | `tools/toolchain/README.md` |
 
 ## 7. Build and tools for Vestra
@@ -253,13 +297,17 @@ Not carried: retain/release symbol checks, self-test-symbol check beyond one "re
 
 One driver, `vx`, written in Vestra or, until Vestra can host it, any one host language; it calls `vestra build` for code and does images, disks, QEMU, board and judging itself. Code is declared only in Vestra package manifests (targets, one image per package (system §11.1), `cfg` features, panic behaviour, `forbid` lists) [changed: F-platform-18, -19]. Release = same build with the `debug` feature off; no second set of sources. A clean checkout needs the Vestra toolchain, QEMU and edk2 firmware; nothing else.
 
+Services and programs are dynamic ([system §11](system.md)). The boot loader, kernel, userboot, bootfs and the remote set are static.
+
+**The remote set** is one named list: kernel, userboot, supervisor, devmgr, the NIC driver, `net`, `factotum`, `gate` with its session service, the log and `/proc`, in bootfs. The build fails for a pushable image that lacks it [changed: F-platform-31]. It depends on nothing outside itself: no volume, passphrase, compositor, GPU, shell, settings or swarm. A check over the package graph shows this.
+
 | `vx` command | Keep | Note |
 |---|---|---|
 | `build`, `test [--changed]`, `boot`, `ci` | yes | |
 | `disk`, `fat`, `fsck`, image formats (bootfs, ELF→PE if the toolchain cannot emit PE) | yes | |
-| `update`, `install` (app onto a node), `cpu`, `remote boot/test` | yes | one link protocol |
+| `update`, `install` (app onto a node), `push`, `session`, `remote boot/test` | yes | one link protocol ([services §3.3](services.md)); a push is a consistent set from one build |
 | `bench`, `loc`, `mutate`, `man --check`, `hardware`, `firmware`, `trace` | yes, when their subject exists | |
-| `elf2efi`, `library-note`, `abi-stamp` | only if needed | `abi-stamp` idea (program refuses a different kernel ABI) is worth keeping |
+| `elf2efi`, `library-note`, `abi-stamp` | only if needed | `abi-stamp` idea (a program refuses a kernel from a different build) is worth keeping: it is the build stamp, not versioning |
 | `icount` | defer | |
 | `rc-oracle`, `acpi` corpus, `dtc`, `shaders`, `npu`, `theme`, `mathgen`, `reload` | owned by their areas; not part of the core tool | |
 
@@ -281,21 +329,18 @@ One driver, `vx`, written in Vestra or, until Vestra can host it, any one host l
 
 Unverified against the compiler (it generates no code today, `Vestra2/README.md`). The spec has `cfg`/`@when`, `@extern("efiapi")`, `asm`, `@naked`, `@panic_handler`, linkage attributes, `@repr(C)`, `vestra test`/`audit`. To confirm: PE32+ output or a stable ELF the converter accepts; static PIE with relative relocations only; section/entry/base control (linker script or equivalent); `@nofp` for loader and kernel; rv64 soft-float; host-target builds of the same modules; structured test output.
 
-Shared libraries and hot reload (owner, 2026-12-27; system §11) add their own list: [vestra-requirements.md](../architecture/vestra-requirements.md). The boot loader, kernel, userboot and bootfs stay static and do not wait for it.
+Shared libraries and hot reload (system §11) add their own list: [vestra-requirements.md](../architecture/vestra-requirements.md). The static pieces (§7.1) do not wait for it.
 
 ### 7.4 Ports and toolchain
 
-The original's ports (glmark2 GPL-3.0, vkmark LGPL-2.1, Vulkan CTS) need the patched C++ toolchain; sources are fetched, only patches in tree. With one tier there are none. If graphics conformance later matters, decide then between a C toolchain port and running the CTS by some other route. Performance comparisons with other OSes (`tools/peer-bench`, D127) need only a portable C row file built for the peers; the Vestra rows are a separate program.
+The original's ports (glmark2 GPL-3.0, vkmark LGPL-2.1, Vulkan CTS) need the patched C++ toolchain; sources are fetched, only patches in tree. There are none while Vulkan is delayed. When Vulkan returns, C/C++ is revisited: a C toolchain port, or running the CTS by some other route. Performance comparisons with other OSes (`tools/peer-bench`, D127) need only a portable C row file built for the peers; the Vestra rows are a separate program.
 
 ## 8. Open questions for the owner
 
-1. No on-device installer in the first system; install from the host. Agreed?
-2. Slot payload limit 96 MiB, and programs on the volume rather than in bootfs?
-3. One userland tier, no C/C++: drops glmark2, vkmark, Vulkan CTS.
-4. Orange Pi RV2 (devicetree) in scope at all? Is rv64 still worth a third arch in CI?
-5. Should driver changes block on a recorded board run?
-6. Should the board keep FreeBSD as its default OS for test runs, or may VectraOS own it with A/B recovery (needs working watchdog and serial control)?
-7. Prefix and ESP directory name (`vectra` proposed).
-8. Is a trial commit deadline of 120 s acceptable?
-9. Language of `vx` before Vestra can run host tools.
-10. Keep the CIX codec firmware (no stated licence)?
+1. Slot payload limit 96 MiB, and programs on the volume rather than in bootfs?
+2. Is a board run owed for driver changes before a release? Open decision 15.
+3. Should VectraOS become the board's default boot entry once the base image holds a session? Open decision 23.
+4. Is a trial commit deadline of 120 s acceptable, and does a warm boot need one of its own?
+5. Language of `vx` before Vestra can run host tools.
+
+Also open and touching this page: decisions 24 (power switch), 25 (node key and trusted keys on the ESP) and 26 (confirmed commit).

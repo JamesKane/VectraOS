@@ -15,6 +15,7 @@ Paths are in `/Users/jkane/Projects/OS/VectraOS`; `K/` is `kernel/kernel/`. "ver
 - Consequence: every DMA driver is trusted with all memory; the isolation story of a microkernel does not hold.
 - Fix: design Stream from day one as an address space (attach returns a device address chosen by the kernel; unattached addresses fault), so SMMUv3, VT-d/AMD-Vi and the RISC-V IOMMU slot in without an interface change. Identity/physical mode is the fallback and `vx hardware`-style tooling lists it as trusted.
 - Owner decision: yes (whether an IOMMU is in the first release). Confidence: verified.
+- Owner (decision 11, 2026-12-27): an IOMMU is required in v1, SMMUv3 on the Orange Pi 6 Plus; identity mode is not an accepted fallback there.
 
 ### F-kernel-03: design mistake: objects end with their maker, not their holders
 - What: Sched_Context and Lease end with the maker's domain; a lease granted onward ends when the maker does (man/2/ath-lease:128). Window, Line, Stream, Trap die with the lease. Others (Memory, Signal, Wait_Set, Doorbell) end at last handle.
@@ -129,18 +130,21 @@ Paths are in `/Users/jkane/Projects/OS/VectraOS`; `K/` is `kernel/kernel/`. "ver
 - Consequence: a kernel memory-safety bug is directly code injection; on arm64 user code can branch into kernel text (execute-only, at EL0 privilege, but a layout oracle and unintended surface).
 - Fix: link script with page-aligned text (RX), rodata (R), data (RW); kernel mappings UXN on arm64, U=0 everywhere; WXN/CR0.WP set; a boot test walks the tables and fails on any W+X or user-executable kernel page. Guard pages under kernel stacks in the same work.
 - Owner decision: no. Confidence: verified (table bits read).
+- Verification (second reading, 2026-12-27): confirmed.
 
 ### F-kernel-23: design mistake: SMEP, SMAP, UMIP and PAN are never enabled
 - What: no code sets them (grep of K/arch, K/crucible, K/src*); amd64 FMASK does not clear AC.
 - Consequence: a stray kernel pointer into user space is used or executed. The portable core already reaches user memory only through physical addresses, so enabling them costs nothing.
 - Fix: enable all on every core, the same CR4/SCTLR value on boot and secondary cores; test each by provoking it once.
 - Owner decision: no. Confidence: verified (absence by grep); firmware may leave some set on the boot core.
+- Verification (second reading, 2026-12-27): confirmed for amd64 and arm64. rv64 never sets SUM, so it already behaves as with SMAP.
 
 ### F-kernel-24: bug: thread_create does not check `tls`
 - What: entry and sp are checked against the user limit, tls is not (K/core/Syscall.swift:361-363); it is written to FS_BASE with `wrmsr` at switch-in (K/core/Kernel.swift:77, K/crucible/amd64/Crucible.swift:220).
 - Consequence: a non-canonical value raises #GP in ring 0: any program can panic an amd64 machine. Also, arm64 restores TPIDR_EL0 from the creation value and never saves it, so a user write is lost.
 - Fix: refuse a tls outside user space; save and restore the thread pointer as part of the frame.
 - Owner decision: no. Confidence: verified (code path); not reproduced.
+- Verification (second reading, 2026-12-27): confirmed. Severity high: any program can panic an amd64 machine.
 
 ### F-kernel-25: design mistake: no speculative-execution mitigations
 - What: no IBRS/IBPB/SSBD, KPTI, CSV2 checks or index masking anywhere in the kernel.

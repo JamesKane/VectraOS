@@ -10,25 +10,27 @@ Source paths are relative to `/Users/jkane/Projects/OS/VectraOS`. Nothing was bu
 
 | Component | Role |
 |---|---|
-| compositor (was Radharc) | owns screen and input; windows, stacking, focus, trusted prompt, lock, clipboard, drag, theme resolution, capture |
-| input service | turns devices into one event stream (usage, text, modifiers, motion); owns keyboard layout and repeat `[changed: F-desktop-14]` |
+| compositor (was Radharc) | owns screen and input; windows, stacking, focus, trusted prompt, lock, clipboard, drag, theme resolution |
+| input service | one service for all input devices ([services §3.9](services.md)): one event stream (usage, text, modifiers, motion); owns keyboard layout and repeat `[changed: F-desktop-14]` |
 | layout, chooser | replaceable provider processes |
 | SDK | the app's only API to the desktop: loop, windows, surfaces, input, clipboard, routing, theme |
 | toolkit (UI core + kit) | immediate-mode widgets over the SDK; menus, actions, accessibility tree |
 | text | Unicode, OpenType, shaping, layout, raster, glyph atlas |
-| shell and apps | rc, commands, deskbar, tracker, terminal, vt, chords, notices, preferences, inspector, about, guide, drive |
+| shell and apps | rc, commands, terminal (and its emulator vt), deskbar, tracker, preferences, layout and chord providers |
 
-**Out of the first version** (reserve the protocol room, do not build `[changed: F-desktop-38]`): a plug-in framework beyond module loading (system §11.8); studio (per-window capture, taps, encoders); game layer; ghost/agent actors; Windows/Linux guests; the V11+ apps of `docs/apps.md` (browser, editor, mail, office, media); theme effects, motion, per-theme icons and cursors (`docs/theming.md`, unbuilt) `[changed: F-desktop-39]`; a toolkit GPU renderer `[changed: F-desktop-22]`; bidi and complex scripts (owner, §7). Binary, wire and theme-file compatibility with the original: none.
+**First release candidate (RC1):** the Orange Pi 6 Plus with every base component and no GPU, NPU or VPU driver. The display engine is in; the compositor and toolkit render on the CPU. The Mali core, shader compiler and graphics APIs come after RC1. First programs: compositor, input, toolkit, text, terminal, rc, deskbar, tracker, preferences ([scope](../architecture/scope.md)). Remote sessions come before the desktop ([remote loop](../architecture/remote-loop.md)). Until the feature freeze no protocol or file-format version is enforced: compositor, SDK and apps are built together.
+
+**Deferred** (reserve the protocol room, do not build `[changed: F-desktop-38]`): capture; notices (slips, drawer, histories); inspector, about, guide; video, camera, codecs beyond PNG; a plug-in framework beyond module loading (system §11.8); studio (per-window capture, taps, encoders); game layer; ghost/agent actors; Windows/Linux guests; the V11+ apps of `docs/apps.md` (browser, editor, mail, office, media); theme effects, motion, per-theme icons and cursors (`docs/theming.md`, unbuilt) `[changed: F-desktop-39]`; a toolkit GPU renderer `[changed: F-desktop-22]`; bidi and complex scripts (§7). No C or C++ programs in the first version, only because Vulkan is delayed; this is revisited when Vulkan returns. Binary, wire and theme-file compatibility with the original: none.
 
 Durable rules from the product docs that the first version must not block:
 
 | Rule | Source | What to do now |
 |---|---|---|
-| Code is shared libraries and modules; it can be replaced in a running process | owner, 2026-12-27; plugins.md §2 | §3.11, system §11 `[changed: F-desktop-34]` |
+| Code is shared libraries and modules; it can be replaced in a running process | owner; plugins.md §2 | §3.11, system §11 `[changed: F-desktop-34]` |
 | Live replace of a provider loses nothing (caller holds state) | D116, plugins.md | providers stateless |
 | Exact record/replay: events are plain values in one order, time comes from events | plugins.md §2.3, game.md §9 | §3.2 `[changed: F-desktop-30]` |
 | One actor model by named window; agents never use the user's focus or pointer; semantic tree before synthetic input | D175 | §4.9 `[changed: F-desktop-21]` |
-| Capture grants are visible (lamp), secure surfaces come out black, zero CPU pixel copies | D210, studio.md | §3.6 |
+| Capture grants are visible (lamp), secure surfaces come out black, zero CPU pixel copies | D210, studio.md | §3.6 (deferred) |
 | Pointer lock with guaranteed escape, relative motion, exclusive fullscreen, gamepads | game.md, foreign.md | reserved in input and window state `[changed: F-desktop-15]` |
 | No embedded scripting language; rc and files | apps.md, plugins.md | — |
 | Effect class per IDL verb; structured exit and degraded reasons | ghost.md | IDL annotation reserved (i) |
@@ -41,7 +43,7 @@ Durable rules from the product docs that the first version must not block:
 
 | Object | Meaning | Lifetime / owner |
 |---|---|---|
-| Client | one app instance, identified by an unforgeable launcher-issued identity, never by program name `[changed: F-desktop-01]` | from launch to exit |
+| Client | one app instance, identified by the badge the launcher minted for its grant record, never by program name `[changed: F-desktop-01]` | from launch to exit |
 | Window | a surface with a **role fixed at open** `[changed: F-desktop-06]` | its connection; closes with it |
 | Image | client memory the compositor reads | shared; released by a timeline |
 | Present | layers + damage + timeline points for one configure | queued, shown, or replaced |
@@ -51,7 +53,7 @@ Durable rules from the product docs that the first version must not block:
 
 **Window roles** (sum type): `normal`, `popup(owner, rect)`, `menuBar(owner)`, `view`, `desktop` (grant `shell`), `panel(edge: none|top|bottom, height)` (grant `shell`). Fullscreen, zoomed, tiled, hidden are *state*, not roles.
 
-**Stacking** (bottom→top): desktop; menu-bar strip; normal windows; panels; a focused fullscreen window (covers panels, except while capture is held, so the lamp shows); popups; trusted prompt and lock.
+**Stacking** (bottom→top): desktop; menu-bar strip; normal windows; panels; a focused fullscreen window (covers panels); popups; trusted prompt and lock.
 
 ## 2.2 Invariants
 
@@ -62,8 +64,8 @@ Durable rules from the product docs that the first version must not block:
 5. An image is never drawn stretched. A present for an older configure is shown cropped.
 6. Focus is handed over, never taken (§4.4).
 7. A client sees only its own windows unless granted `manage`.
-8. Security state (grants, lock flag) lives where only the trusted path can write `[changed: F-desktop-02]`.
-9. Settings are the only persistent source of desktop preferences `[changed: F-desktop-09]`.
+8. Security state (grants, lock flag, install records) lives where only the trusted path can write: a small trusted store outside the encrypted volume, writable only by the launcher `[changed: F-desktop-02]`.
+9. Settings are the only persistent source of desktop preferences; the settings service ([system §16](system.md)) is their one owner `[changed: F-desktop-09]`.
 
 ## 2.3 Limits
 
@@ -85,7 +87,7 @@ Durable rules from the product docs that the first version must not block:
 
 - An image handed in a present is a `linear` loan: it returns through the release timeline; the SDK should not let the client draw into it before then.
 - Pixel memory is exposed as views (`MutSpan`) valid only between acquire and present.
-- Grants (`windows.manage`, `shell`, `capture`, …) are capability values the launcher hands in, not strings in a tree.
+- Grants (`windows.manage`, `shell`, …) are capability values the launcher hands in, not strings in a tree.
 
 ---
 
@@ -102,7 +104,7 @@ Errors: `invalid`, `noImage`, `unavailable`, `noCredit`, `unsupportedColor`, `de
 |---|---|
 | `open(role, title, appState)` | returns window, event queue, **complete first configure** (logical size, pixel size, scale) |
 | `update(windowState)` | one declarative struct: title, limits (resizable, zoomable, min), fullscreen, present mode + latency, drawn theme generation, accepted drag types, popup rect. The same struct re-creates the window after a compositor restart `[changed: F-desktop-32]` |
-| `addImage(id, memory, w, h, stride, pixelTag, timeline)` / `removeImage` | one timeline object carries both acquire and release points `[changed: F-desktop-10]` |
+| `addImage(id, memory, w, h, stride, pixelTag, timeline)` / `removeImage` | one timeline, a kernel Counter ([kernel §3.6](kernel.md)), carries both acquire and release points; status `gone` tells either side its peer died `[changed: F-desktop-10]` |
 | `present(configSeq, layers[{color\|image, rect}], damage: rects, acquirePoint, number)` | shown at first vblank after acquire is reached |
 | `place(x,y)`, `startMove()`, `raise()`, `close()` | move clamps so the tab stays grabbable; `raise` obeys focus rules |
 | `embed(token,id,rect)`, `move`, `unembed`; `viewToken()` | one shower per view |
@@ -116,7 +118,7 @@ Window-manager protocol (grant `manage` for other clients' windows): `list` (bot
 
 ## 3.2 Events: one queue per client connection `[changed: F-desktop-04]`
 
-One ring in shared memory per connection, one doorbell; carries input and window events in one order. (The original had a 256×40-byte input ring per window plus channel messages with a reader-reported `heard` flow control.)
+One ring per connection in the system's one ring format ([kernel §3.11](kernel.md)), fixed-size slots with large payloads by reference, one doorbell; carries input and window events in one order. The system layer has one queue library for this (latest-wins state slots, counted edge events, one `lost` record), and this section is its model. (The original had a 256×40-byte input ring per window plus channel messages with a reader-reported `heard` flow control.)
 
 | Class | Events | When the reader is behind |
 |---|---|---|
@@ -153,16 +155,17 @@ Provider connects and registers by name; the compositor **sends** requests as ev
 
 Held by the compositor (outlives the writer). One write path: `setClipboard(entry)`, committed whole or not at all `[changed: F-desktop-16]`. Read: only the focused client, and only after that window has had a key or press since focus. `secret` entries: not fed to history, cleared after 30 s. History reader (notices) needs grant `clipboard`. Terminal windows read through the same API with terminal's identity (note: any terminal window then reads it; record as a limit) (d). Drop data is readable by the target until its next input.
 
-## 3.6 Capture, shortcuts, prompt
+## 3.6 Shortcuts, prompt, lock
 
 | Interface | Grant | Rules |
 |---|---|---|
 | shortcuts | `shortcuts`, user approval once/session/always | matched before focus, consumed incl. key-up; duplicate chord `invalid`; revocation closes |
-| capture | `capture`, approval | per output: last presented buffer handed read-only, not copied; ≤8 held per channel; refused while prompt/lock is or was in the image; holder shown by a lamp |
 | prompt | `prompt` | question `{ask: confirm\|key, app, answers ⊆ {once,session,always}, text ≤256 B, fields ≤8 (names ≤10 B, secret flag)}`; reply `once\|session\|always\|deny` + fields; closing withdraws |
-| lock | `lock` | client says `ready(user)`, asks the unlock question, verifies the password itself, calls `unlock`; no ready client → cannot lock |
+| lock | `lock` | the client (factotum) says `ready(user)`, asks the unlock question, verifies the password itself, calls `unlock`; no ready client → cannot lock |
 
 The prompt's wire form is a typed message, not rc-quoted words.
+
+**Capture** is deferred. Reserved for it: grant `capture` with approval; per output, the last presented buffer handed read-only, not copied; ≤8 held per session; refused while prompt or lock is or was in the image; the holder shown by a lamp.
 
 ## 3.7 Settings used by the desktop
 
@@ -178,7 +181,7 @@ The prompt's wire form is a typed message, not rc-quoted words.
 | Deskbar | Place, Clock24, Gauges, Pins; Recent (10 each, one owner) `[changed: F-desktop-61]` |
 | Drawer | clip history limits |
 
-Settings layers: saved, use-until-reboot, trial. The settings library/service owns layering; CLI sets and shows the effective value (d, D224) (owner). A trial (scale, user theme) reverts after 15 s unless confirmed, or on Escape; enforced by the compositor so it survives the client and a compositor restart.
+Settings layers: saved, use-until-reboot, trial. The settings service owns the settings, the layers and the trial timer; the CLI sets and shows the effective value through it (d, D224). A trial (scale, user theme) reverts after 15 s unless confirmed, or on Escape. The compositor only asks and confirms, so a trial survives the client and a compositor restart.
 
 ## 3.8 Theme format and resolution
 
@@ -192,7 +195,7 @@ Text records (ndb): `theme`, `role`, `typeface`, `part`, `knob`, `parts`, `texts
 Resolution order (later wins): built-in base → borrow chain (depth ≤4) → variant → user override file (one persisted layer: roles and knobs) → high-contrast records of the whole chain `[changed: F-desktop-41]`. Part fields inherit from the dotted parent; style lookup falls back by dots; `.held` derived; unknown role is magenta.
 
 **Contrast floor** (checked on the final resolved theme): body and dimmed ink ≥4.5:1; disabled ≥2.0; link ≥4.5; controls, meanings, lamps, widget marks, resting edges of actionable parts, focus ring ≥3:1; focused window needs two cues (≥1.25:1); bevel ≥1.5:1.
-**Failure policy** `[changed: F-desktop-42]`: a shipped theme that fails breaks the build; a user theme that fails is drawn and reported; one that does not resolve is refused and the previous stays. Under high contrast a failing result falls back to base HC *with user overrides reported as dropped*.
+**Failure policy** `[changed: F-desktop-42]`: a shipped theme that fails is reported by the build (whether that blocks a merge is decided at RC1 stabilisation); a user theme that fails is drawn and reported; one that does not resolve is refused and the previous stays. Under high contrast a failing result falls back to base HC *with user overrides reported as dropped*.
 Shipped: platinum-indigo (default), graphite, neon-tab, nocturne, workstation, cassette; each with high contrast.
 
 Distribution: the compositor (or a theme compiler process it runs, §4.10) resolves the stack and publishes one read-only memory image of the resolved theme plus a generation number; apps map it and re-map on `themeChanged`. Too large for the format → refused.
@@ -206,7 +209,7 @@ Text `icon 1`, then `e FILL PCT FILLTO PCT STROKE PCT OP…`; colour roles none/
 | Area | Contract |
 |---|---|
 | Model | program owns `main` and loop; no app object. `wait(deadline, leeway)` / `poll()` return event batches |
-| Async | every read, subscription (theme, route, settings, idle, window list) and IPC completion is a source on the one loop; cancellable; resumed after server restart. No thread per subscription `[changed: F-desktop-31]` |
+| Async | every read, subscription (theme, route, settings, idle, window list) and IPC call in flight (`call_start`, [kernel §3.4](kernel.md)) is a source on the one loop; cancellable; resumed after server restart. No thread per subscription `[changed: F-desktop-31]` |
 | Cross-thread | `wake()` coalesces; `post(msg)` ordered |
 | Surfaces | two CPU buffers with `age` and a damage rect list; or external images with timeline, no copies |
 | Present rule | present for a stale `configSeq` is refused `staleConfig` |
@@ -214,7 +217,7 @@ Text `icon 1`, then `e FILL PCT FILLTO PCT STROKE PCT OP…`; colour roles none/
 | Routing | `route(message)` to plumber; `listen(port)` yields `routed`; stoppable |
 | Focus | launcher `start` and `plumb` carry the caller's focus token; no separate `passFocus` call to forget `[changed: F-desktop-61]` |
 | Restart of compositor | SDK reconnects, sends each window's state struct and images, replays last present; popups and views close; a window that fails to reopen is reported and dropped, not retried forever |
-| Restart of any server | one rule: reconnect; revocation is a distinct event `[changed: F-desktop-60]` |
+| Restart of any server | one rule, [system §5.1](system.md): reconnect and retry a side-effect-free batch once; revocation is a distinct event `[changed: F-desktop-60]` |
 | Manifest | names the authority: `use`, `grant`, `mount`, `restart`, `export`, `hot` |
 | Size target | a minimal windowed app ≤12 SDK calls |
 
@@ -231,13 +234,13 @@ The mechanism is system §11 (the one loader). The desktop's use of it:
 
 ## 3.12 Program loading and runtime
 
-- Shared libraries from the first version (owner, 2026-12-27) `[changed: F-desktop-34]`. Original costs to beat: relocated writable pages 2.7 MB, bind 6–10 ms per kit app (d, D124).
+- Shared libraries from the first version ([system §11](system.md)) `[changed: F-desktop-34]`. Original costs to beat: relocated writable pages 2.7 MB, bind 6–10 ms per kit app (d, D124).
 - One position-independent format, one loader, one image registry with load events for debugger and trace `[changed: F-desktop-35]`.
 - One user runtime, the root image: entry, start arguments, heap, stdio, threads, TLS, panic, `main`.
 
 ## 3.13 Shell and terminal
 
-**Terminal stream (design first)** `[changed: F-desktop-57]` `[changed: F-desktop-58]`: one kernel/SDK byte-stream object that can be shared or handed to a child, with raw/cooked mode, window size, resize and interrupt events delivered to the child. rc does not relay descriptors through threads. terminal and vt are both built on it; vt is its emulator.
+**Terminal stream (design first)** `[changed: F-desktop-57]` `[changed: F-desktop-58]`: a system-layer protocol, not a kernel object: two byte-stream rings plus an event queue, with raw/cooked mode, window size and resize. It can be shared or handed to a child. Interrupt is a note the launcher delivers to a process group, which is a launcher concept. rc does not relay descriptors through threads. terminal and vt are both built on it; vt is its emulator.
 
 **rc** follows Plan 9 rc (grammar per `man/1/rc`): lists only; `^` and free carets; `$#x $"x $x(n) $x(n-m) $$x`; backquote and split form; `<{}` `>{}`; `|[n]`; `>[n=m]`; here documents; `if/if not/for/while/switch/fn/~/!/@/&&/||/&`; `$status` joined with `|`; flags `srdiIlxebpvV -c -m`.
 Builtins: `. bind builtin cd echo eval exec exit flag pwd time rfork shift wait whatis attr`.
@@ -256,19 +259,17 @@ Common pattern: one process; one loop; a read-only `status`; authority from the 
 
 | Program | Responsibility | Interfaces / state | Limits, failure |
 |---|---|---|---|
-| deskbar | panel: menu, running and pinned apps, workspaces, gauges, clock, capture lamp, restart/shutdown | settings `Deskbar`, `Recent`; marks apps that are wanting | 4 corners or top/bottom bar; restarts on failure |
+| deskbar | panel: menu, running and pinned apps, workspaces, gauges, clock, restart/shutdown | settings `Deskbar`, `Recent`; marks apps that are wanting | 4 corners or top/bottom bar; restarts on failure |
 | tracker | spatial file manager, desktop, live queries, file chooser | plumb ports `folder`, `find`; folder attributes View, Frame, Columns, Sort, Place; trash with Origin and Trashed; queries are files | undo 200 ops; delete only on request, always asks; undo never deletes; move never replaces |
 | terminal, vt | §3.13 | | |
 | chords | global Super chords → window-manager verbs | `shortcuts` + `Chords` settings | Super-Space and C-A-D reserved |
 | master-stack | layout provider | §3.4 | stateless |
-| notices | slips, drawer, notice and clip history | `post{title ≤80 B, body ≤400 B, lamp info\|done\|warn\|fail}`; `ctl` | 3 slips, 6 s for info/done; >10 in 10 s goes to history only; history 100 (RAM); clips 50 / 30 days / 64 MiB; anchored to the compositor's free work area `[changed: F-desktop-23]` |
-| preferences | Appearance, Keyboard, Mouse, Deskbar, Grants; one manifest per area | Save / Use / Cancel; trials | revoking grants goes through the trusted store |
-| inspector | processes grouped Apps/Desktop/Drivers/System/Other | /proc, launcher, devmgr | 1 Hz while not idle |
-| about | machine facts | release, devmgr, memory, fs, net | 1 Hz while not idle |
-| guide | hypertext manual | `ctl` go/contents/index/retrace/next/previous; plumb port `man` | links never execute |
+| preferences | Appearance, Keyboard, Mouse, Deskbar, Grants; one manifest per area | Save / Use / Cancel; trials, held by the settings service | revoking grants goes through the trusted store |
 | drive | scripted input and latency measurement | writes mouse and keyboard injection ports; steps move press click key type wait settle waitfor waitgone mark keydraw coldstart shot modeswitch; emits `budget` records | test images only |
 
 Plumb rules and app links are declared in manifests, not appended at run time `[changed: F-desktop-63]`. Window frames are remembered through one API (`key → frame`); spatial folders use it with the folder as key (owner) `[changed: F-desktop-67]`. No test-only behaviour in shipped binaries `[changed: F-desktop-20]`.
+
+**Deferred programs**, with what is already settled for them: *notices* (`post{title ≤80 B, body ≤400 B, lamp info|done|warn|fail}`; history; anchored to the compositor's free work area `[changed: F-desktop-23]`), *inspector* (processes from /proc, launcher and devmgr), *about* (machine facts), *guide* (hypertext manual; links never execute; plumb port `man`). Until guide exists, Help shows the manual page in a terminal.
 
 ## 3.15 Toolkit
 
@@ -287,7 +288,7 @@ Plumb rules and app links are declared in manifests, not appended at run time `[
 | Alert | action left, destructive set apart (24 px), way out right; Escape = out; no initial focus |
 | Handlers | may be asynchronous with busy/cancel; blocking work never runs on the frame `[changed: F-desktop-49]` |
 | Accessibility | semantic tree (window, group, label, heading, button, toggle, textField, list, columnHeader, row, cell, menu, menuItem, scrollArea, image, alert, radio) with actions, **exported from the first version** and used as the UI test driver; compositor surfaces included `[changed: F-desktop-21]` |
-| Renderer | CPU reference renderer, premultiplied linear light; display list stays GPU-friendly (instanced quads: shape, coverage glyph, field glyph, image, gradient, bevel, stripes, checks, dots; clip table) |
+| Renderer | CPU renderer, premultiplied linear light: the reference, and the only one in RC1; display list stays GPU-friendly (instanced quads: shape, coverage glyph, field glyph, image, gradient, bevel, stripes, checks, dots; clip table) |
 
 **Interface rules that bind** (docs/design/hig.md; D229, D238, D239, D241):
 
@@ -354,11 +355,11 @@ A client's new or self-raised window gets focus only if: nothing has it (or desk
 | active (Super-Space or click the notice) | modal, rest dimmed to ¼, keys and pointer only to prompt; a button needs down+up on it ≥500 ms after activation (keys likewise); Tab cycles, Space presses, Return presses none, Escape denies; Super-Space returns to waiting and wipes input |
 | lock and file-chooser-for-focused-window | active immediately |
 
-Order: allow buttons left, Deny right and apart. Drawn in fixed colours no theme reaches, with the normal text stack and a built-in face, scaled `[changed: F-desktop-13]`. Questions queue FIFO. Capture and screen-read show it as black. When the prompt, lock or window menu takes input, every window gets `lost`.
+Order: allow buttons left, Deny right and apart. Drawn in fixed colours no theme reaches, with the normal text stack and a built-in face, scaled `[changed: F-desktop-13]`. Questions queue FIFO. A screen read shows it as black. When the prompt, lock or window menu takes input, every window gets `lost`.
 
 ## 4.6 Lock
 
-Triggers: verb, C-A-D, `Minutes` idle. Locked: black plus unlock question; no window hears anything or reads the clipboard; chords off. C-A-D locked: clears the field. The lock flag persists in trusted storage that is readable **before** any encrypted volume is opened `[changed: F-desktop-02]`. Encrypted volume locked: the passphrase question precedes everything; the compositor serves no client until it opens (d); new volumes are typed twice. Typed secrets live in one linear buffer, wiped on every exit path; the input service delivers secret input without retaining copies `[changed: F-desktop-19]`.
+Triggers: verb, C-A-D, `Minutes` idle. Locked: black plus unlock question; no window hears anything or reads the clipboard; chords off. C-A-D locked: clears the field. The lock flag persists in the trusted store, readable **before** any encrypted volume is opened `[changed: F-desktop-02]`. Encrypted volume locked: the passphrase question comes first and the compositor may serve only that prompt; boot continues for everything that does not need `/data`. New volumes are typed twice. (Who asks, proposed: a `keyd` service, open decision 22.) Typed secrets live in one linear buffer, wiped on every exit path; the input service delivers secret input without retaining copies `[changed: F-desktop-19]`.
 
 ## 4.7 Input routing order
 
@@ -373,8 +374,8 @@ Repeat: last non-modifier, non-lock key, after delay at rate, only to the window
 | client dies | its windows, chords, holders, pending questions removed |
 | client stops reading | §3.2 coalescing; compositor unaffected |
 | input or display source ends | reopen with backoff 100 ms → 5 s |
-| GPU frame fails or >2 s | compose on CPU, new renderer at next frame, ≤3 times (count resets after 600 good frames), then CPU permanently |
-| compositor restarts | SDK reconnects (§3.10); lock flag, settings, trials restored; clipboard lost |
+| GPU frame fails or >2 s (once there is a GPU renderer) | compose on CPU, new renderer at next frame, ≤3 times (count resets after 600 good frames), then CPU permanently |
+| compositor restarts | SDK reconnects (§3.10); lock flag restored from the trusted store; settings and trials are still held by the settings service; clipboard lost |
 | layout/chooser dies | frames kept; chooser request answers cancelled |
 | theme unresolvable | previous theme stays |
 | console running | hands the screen over at compositor start; takes it back if the compositor ends |
@@ -385,7 +386,7 @@ Observe and act by named window over the accessibility tree; `injected` input is
 
 ## 4.10 Parsing hostile themes and fonts `[changed: F-desktop-12]`
 
-The compositor does not parse theme text or font files. An unprivileged theme process resolves themes and rasterises the frame, clock and notice glyphs; the compositor maps the validated result. A built-in face and theme cover the trusted prompt and the no-volume case.
+The compositor does not parse theme text or font files. An unprivileged theme process resolves themes and rasterises the frame glyphs; the compositor maps the validated result. A built-in face and theme cover the trusted prompt and the no-volume case.
 
 ## 4.11 Clock and meter
 
@@ -395,25 +396,22 @@ Apps draw their own clock with a coalesced minute timer; the compositor has no c
 
 # 5. Budgets and checks
 
-Rule: a budget exists only with a named runnable check; CI fails on a budget or test file with no runner `[changed: F-desktop-37]`. Time measurements are reported on shared hosts and judged on a quiet machine or board. One structured result record per test; verdicts never come from grepping prose `[changed: F-desktop-36]`.
+Limits are in the one budget table, [platform §5](platform.md). Each budget has a named check that can be run on demand `[changed: F-desktop-37]`. Until RC1 stabilisation they report and do not block a merge; only a broken build does. One structured result record per test; verdicts never come from grepping prose `[changed: F-desktop-36]`. This area's rows:
 
-| Budget | Limit | Check (original) |
-|---|---|---|
-| boot → desktop and a panel shown (`boot.desktop`) | <3 s | compositor logs once |
-| cold start → first frame | <50 ms | boot test + drive `coldstart` |
-| terminal key → present / on glass | <1 ms / ≤2 frames | drive `keydraw` |
-| CPU compose, 1080p, 12 image windows | <4 ms | compose-cpu (measured 0.94–1.20 ms under KVM) |
-| GPU compose 1080p on the Orange Pi 6 Plus | <2 ms | compose-test (≈0.46 ms measured) |
-| 4K GPU compose | 1.5 ms target; unreachable on that board (clear alone 1.30 ms) → report only there | bench |
-| workspace mode switch, 20 windows | ≤2 frames | boot test |
-| theme or knob switch, all following windows | ≤2 frames | boot test |
-| layout provider replaced live | 0 missed frames | boot test |
-| hot reload of a 10k-line module | <1 s (original missed at 1.5 s; no runner now) | system §11.13 |
-| idle desktop wakeups over 60 s (excl. traffic) | 0 | test counts `wakeups` |
-| `desktop.rss` 45 s after start | <256 MiB (measured 106 MB) | board run |
-| game-loop frame error p99; editor steady state | ≤1 ms; 0 drops, 0 allocs in layout/paint | later |
-| minimal app | ≤12 SDK calls | source check |
-| themes | 0 `theme check` findings | build |
+| Row | Check |
+|---|---|
+| `boot.desktop` | compositor logs once |
+| `app.first_frame` | boot test + drive `coldstart` |
+| `term.key_present`, `term.key_glass` | drive `keydraw` |
+| `compose.cpu_1080p` | compose-cpu, on the board for RC1 |
+| `wm.mode_switch`, `theme.switch`, `layout.replace` | boot test |
+| `reload.edit_to_run` | system §11.13 |
+| `idle.wakeups` | test counts `wakeups` |
+| `desktop.rss` | board run |
+| `app.sdk_calls` | source check |
+| `theme.findings` | build (`theme check`) |
+| `compose.gpu_1080p`, `compose.gpu_4k` | after RC1, with the Mali core |
+| `game.frame_error`, `editor.steady` | later |
 
 Test method: golden display lists and deterministic event replay with simulated time for UI; framebuffer pixel reads only for a few end-to-end checks, each on a single settled frame `[changed: F-desktop-20]`. Flaky tests are quarantined with an issue, not deleted `[changed: F-desktop-37]`. Run rc's 9front differential oracle on the target as well as the host, with a case per declared gap.
 
@@ -426,29 +424,25 @@ Test method: golden display lists and deterministic event replay with simulated 
 | Boot framebuffer is write-combining: compose in a shadow, copy damage in runs, never read it | services/radharc/Main.swift header |
 | Displays without latch reports (virtio-gpu, firmware FB) need a synthetic vblank; with reports (linlon: latch interrupt time) re-anchor to it. A 16.667 ms clock against a 59.954 Hz monitor drops to half rate every 21.9 s | D214, lib/VblankClock.swift |
 | `present` returns at the display latch (up to a frame): never call it under state locks | Main.swift `showDirect` |
-| Mali-G720 sampling in place: row stride multiple of 64 bytes, uncached memory (GPU-written images only); device attach needs a write-capable handle; others are uploaded. Express as allocator constraints, not protocol rules | man/4/radharc |
+| Mali-G720 sampling in place (after RC1): row stride multiple of 64 bytes, uncached memory (GPU-written images only); others are uploaded. Express as allocator constraints, not protocol rules. A device that only reads attaches read-only (kernel §3.7) | man/4/radharc |
 | Mali display export must carry map rights or `bti_pin` fails and scanout silently falls back to a 62 ms copy path | git log, Orange Pi fix |
 | Mali max image 4096 | man/4/radharc |
 | EDID base block byte 21 = width in cm; bytes 0,1,7 check the header | lib/UIScale.swift |
 | Firmware may light a mode larger than the monitor's preferred one and scale it | roadmap item 21 |
 | Start threads that follow outputs only after the desk and renderer exist | roadmap item 21 |
-| On Orange Pi 6 Plus a 4K frame is memory-bandwidth bound (~25.5 GB/s clear) | docs/performance.md |
+| On Orange Pi 6 Plus a 4K frame is memory-bandwidth bound (~25.5 GB/s clear); RC1 composes on the CPU, so measure 4K early | docs/performance.md |
 
 ---
 
 # 7. Open questions for the owner
 
 1. Typed IDL only, with a generated text `ctl`, or keep hand-written Plan 9 files as a first-class second API? (Recommended: typed + generated.) F-03
-2. Identity, grants and lock flag: who stores them? (Recommended: a small trusted-path store outside `/data`.) F-02
-3. Scripts: LTR only in v1, or bidi/complex shaping in scope? F-51
-4. Toolkit rendering CPU only in v1? (Recommended: yes.) F-22
-5. Themable widget marks and metrics, or colours/materials only? F-39, F-40
-6. Command modifier: keep Alt (and special-case terminal Meta) or Super? F-56
-7. Decided 2026-12-27 by the owner: shared libraries and hot reload, from the first version. F-34
-8. Compositor clock: drop it? F-18
-9. Theme/font parsing out of the compositor, at the cost of one more process? F-12
-10. Console shell and `tile` mode in v1? Console and terminal share one stream model either way. F-57, F-66
-11. The D4 "first-party only" wording for toolchains, guests, model weights, patented codecs (plugins §11, ghost §13, foreign §10, studio §9): decide once.
-12. On-device compiler for hot reload, or cross-build and push only? (Reload itself is decided; only where the compiler runs is open.)
-13. Settings layering owned by a service or a library; window memory one API or two? F-09, F-67
-14. Which of the budgets in §5 are release gates?
+2. Scripts: LTR only in v1, or bidi/complex shaping in scope? F-51
+3. Themable widget marks and metrics, or colours/materials only? F-39, F-40
+4. Command modifier: keep Alt (and special-case terminal Meta) or Super? F-56
+5. Compositor clock: drop it? F-18
+6. Theme/font parsing out of the compositor, at the cost of one more process? F-12
+7. Console shell and `tile` mode in v1? Console and terminal share one stream model either way. F-57, F-66
+8. The D4 "first-party only" wording for toolchains, guests, model weights, patented codecs (plugins §11, ghost §13, foreign §10, studio §9): decide once.
+9. On-device compiler for hot reload, or cross-build and push only? (Reload itself is in; only where the compiler runs is open.)
+10. Window memory: one API or two? F-67

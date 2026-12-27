@@ -11,6 +11,10 @@ have". The specification is under a feature freeze (§16). `vestrac` checks
 programs and generates no code (README). So everything here is unbuilt, and
 adding it is a language decision ([open decision 19](open-decisions.md)).
 
+The interface hashes and type fingerprints below are memory-safety checks on
+mismatched builds, not versioning: they apply from the first build, while
+nothing is versioned before an RC feature freeze (decision 30).
+
 ## Requirements
 
 | # | Need | SPEC today | Recommendation |

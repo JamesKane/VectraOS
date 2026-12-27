@@ -4,7 +4,7 @@ The VectraOS kernel, rewritten in Vestra. `[changed: F-kernel-NN]` marks a depar
 
 ## 1. Purpose and scope
 
-A capability microkernel for amd64, arm64 and rv64, plus a hosted build of the portable core for tests. It provides address spaces, threads, scheduling, memory objects, IPC, waiting, and leases on hardware. It is a setup engine: a job that a shared ring and a doorbell can do is not a kernel operation.
+A capability microkernel for arm64 (Orange Pi 6 Plus first, and QEMU) and amd64 (QEMU, built and tested from the start to keep the per-arch seams honest), ACPI only, plus a hosted build of the portable core for tests. rv64 keeps its `Machine` slot and joins CI after the other two pass. It provides address spaces, threads, scheduling, memory objects, IPC, waiting, and leases on hardware. It is a setup engine: a job that a shared ring and a doorbell can do is not a kernel operation.
 
 Out, deliberately:
 
@@ -29,6 +29,8 @@ Out, deliberately:
 | Memory | pages: anonymous, resizable, paged, contiguous or uncached | mem_create | no |
 | Endpoint, Badge | call queue; a badge is an endpoint plus a server cookie | endpoint_create, badge_create | has callers |
 | ReplyToken | one-shot right to answer one call | recv | no |
+| PendingCall | one call in flight; may be cancelled | call_start | replied |
+| Counter | u64 value and sticky status: the one timeline | counter_create | threshold |
 | Signal | 64 sticky bits | signal_create | yes |
 | Wait_Set | registrations of sources | waitset_create | no |
 | Doorbell | right to raise fixed bits on one Signal; tells when its last handle goes | doorbell_create | no |
@@ -36,14 +38,14 @@ Out, deliberately:
 | Lease | a set of hardware resources `[changed: F-kernel-01]` | lease_root, lease_derive | via notify Signal |
 | Window | MMIO range with a memory type | window_create | no |
 | Line | one wired interrupt, or 1-32 message vectors | line_wired, line_message | yes |
-| Stream | a requester id and its DMA address space `[changed: F-kernel-02]` | stream_create | no |
+| Stream | a device's DMA identities and the I/O address space they translate through `[changed: F-kernel-02]` | stream_create | no |
 | Trap | a fixed set of firmware and machine functions | trap_create | no |
 
 ### 2.2 Handles and rights
 
 - A handle is a u64: 24-bit slot, 40-bit slot generation. A slot whose generation reaches the maximum is retired.
 - An entry holds a kind, an object reference (index and object generation) and u32 rights. Rights only shrink.
-- Common rights: GRANT (copy or send), DESTROY, INSPECT, DEBUG, MANAGE. Kind rights from bit 8: Memory MAP_READ, MAP_WRITE, MAP_EXEC, RESIZE; Endpoint CALL, REPLY; Signal RAISE, WAIT; others one right (INVOKE, BIND, START, RING, KILL).
+- Common rights: GRANT (copy or send), DESTROY, INSPECT, DEBUG, MANAGE. Kind rights from bit 8: Memory MAP_READ, MAP_WRITE, MAP_EXEC, RESIZE; Endpoint CALL, REPLY; Signal RAISE, WAIT; Counter SIGNAL, WAIT; others one right (INVOKE, BIND, START, RING, KILL).
 - A handle to an ended object answers Revoked; a value never issued, BadHandle.
 - Check order in every operation: handles, then rights, then arguments.
 - A table holds 15,456 entries of 32 bytes, grown a frame at a time and charged to the domain.
@@ -54,7 +56,7 @@ In Vestra: lookup yields a typed object reference whose pin is a `linear` or `no
 
 | Rule | Applies to |
 |---|---|
-| Ends at its last handle, wherever that is | Memory, Signal, Wait_Set, Doorbell, Sched_Context, Lease, Window, Line, Stream, Trap, Stop, ReplyToken |
+| Ends at its last handle, wherever that is | Memory, Counter, PendingCall (which cancels its call), Signal, Wait_Set, Doorbell, Sched_Context, Lease, Window, Line, Stream, Trap, Stop, ReplyToken |
 | Ends when the last handle with REPLY goes (attenuating it away counts); callers and badges revoked | Endpoint |
 | May also be ended early by a right holder, whatever other handles exist | Lease (§4.4), Window, Line, Stream |
 | Runs on its own; ends by exit, kill or domain end. Slot freed when over and the last handle closed | Thread |
@@ -69,7 +71,7 @@ Destroy is two-part: (1) advance the generation and refuse new pins; (2) run onc
 
 Set at creation, never exceeding the parent's: authorities (LOG: write the log; MINT_EXEC: make executable memory; HARDWARE: make the root lease), maximum priority `[changed: F-kernel-11]`, frame budget carved from the parent's `[changed: F-kernel-17]`.
 
-Every frame taken on a domain's behalf (pages, page tables, handle table, kernel objects) is charged to it. Over budget is BudgetExceeded; NoMemory means the machine is out. A domain may bind a pressure Signal with thresholds.
+Every frame taken on a domain's behalf (pages, page tables, handle table, kernel objects) is charged to it. Over budget is BudgetExceeded; NoMemory means the machine is out. A domain may bind a pressure Signal with thresholds. Whether the signal can also be machine-wide is open decision 20.
 
 ### 2.5 Invariants
 
@@ -94,7 +96,7 @@ Lock order, outer first:
 |---|
 | Lines → source (signal, line, endpoint, domain watchers) → Wait_Set → run queue → core deadline or thread stop lock |
 | address-wait table → domain → memory object → frame table or contiguous pool |
-| stream → frame table |
+| stream → IOMMU unit → frame table |
 | Sched_Context configure → run queue |
 
 Leaves (nothing taken under them): frame table, contiguous pool, object slot, handle table, window table, lease notices, ASIDs, wall clock, domain port list, thread call lock. Never two domain locks or two core locks. No frame allocation, user-memory access or last unref under an endpoint, handle-table or Wait_Set lock. On amd64 and rv64, every spin with interrupts masked serves TLB shootdowns (`relax`), or two cores deadlock; the console lock is exempt (its holder waits for no core).
@@ -116,10 +118,11 @@ One protocol, `Machine` (the original's Crucible), implemented for arm64, amd64,
 | Sources per Wait_Set / events per wait / Wait_Sets per source | 63 / 8 / 8 |
 | Interrupt line vectors, machine-wide | 252 |
 | Pages per attach or supply call | 512 |
-| Attachment records per Stream | 2,048 |
-| Contiguous pool | 1/32 of free RAM, power of two, ≤128 MiB, none under 64 MiB free |
+| Attachment records per Stream | charged to the domain's budget; no fixed cap |
+| Contiguous pool | a boot setting from the platform record, enough for the display (≥ 256 MiB on the board); allocated inside the Stream's reach |
 | Scheduling times | 1 ms ticks, < 2^32 |
-| Cores | original: 16 in places (handoff, ITS, support page). Choose one constant, ≥ 64 |
+| Cores | 256, one constant in the boot module, excess reported (original: 16 in places) |
+| Command line | one limit, one constant in the boot module |
 
 Object counts are bounded by budgets, not boot-time arenas `[changed: F-kernel-18]`. Objects live in typed per-kind slab pools that grow from the charged budget; an index is stable for the life of a slot. (The original sized arenas from RAM, 510 to 65,407 per kind, and spent a 4 KiB frame on each object.)
 
@@ -135,7 +138,7 @@ Object counts are bounded by budgets, not boot-time arenas `[changed: F-kernel-1
 | Status | x0 | rax | a0 |
 | Results | x1-x4 | rdi rsi rdx r8 | a1-a4 |
 
-IPC operations use a short entry frame and clobber callee-saved registers; stubs declare it. Deadlines are absolute nanoseconds on the counter clock: 0 is none, 1 is poll (answers WouldBlock).
+IPC operations use a short entry frame and clobber callee-saved registers; stubs declare it. Every wait takes a deadline and a leeway. Deadlines are absolute nanoseconds on the counter clock: 0 is none, 1 is poll (answers WouldBlock). Leeway is how much later the kernel may wake the thread to share a wakeup.
 
 ### 3.2 Statuses
 
@@ -159,21 +162,23 @@ No Stale or Poisoned `[changed: F-kernel-16]`.
 
 ### 3.3 Operations
 
-One operation, one number, one typed signature; no operation-code multiplexers `[changed: F-kernel-13]`. A single interface description (a Vestra data module) generates numbers, stubs, the rights table, statuses and man-page tables. Numbers are dense.
+One operation, one number, one typed signature; no operation-code multiplexers `[changed: F-kernel-13]`. A single interface description (a Vestra data module) generates numbers, stubs, the rights table, statuses and man-page tables. Numbers are dense. Until an RC feature freeze (decision 30) numbers may be reassigned at any build, there is no call-count ceiling or baseline, and kernel and programs are rebuilt together; a build stamp refuses a program built for another kernel interface.
 
 | Group | Operations (needed right) | Notes |
 |---|---|---|
 | handles | close; attenuate (in place); copy (GRANT), optionally into a domain (MANAGE); info (INSPECT) | info: kind, rights; Memory size and flags; Domain id |
-| memory | create(pages, flags, max, pager, stream, align); resize (RESIZE); supply (pager MANAGE, source MAP_READ) | §3.5 |
+| memory | create(pages, flags, max, pager, stream, align); resize (RESIZE); supply (pager MANAGE, source MAP_READ); dirty, evict, fail (pager MANAGE); pressure_bind | §3.5 |
 | mappings | map (domain MANAGE; memory, offset, length, hint, access); unmap; protect | §3.5 |
 | threads | create (domain MANAGE, context BIND; entry, sp, arg, tls); set_tls (own thread) → START, INSPECT, DEBUG, MANAGE, GRANT, DESTROY; start; exit(code); info | sp 16-aligned; amd64 starts at sp-8. Registers zero but sp and arg; FP zero, exceptions masked (x87 CW 0x37F, MXCSR 0x1F80) |
 | scheduling | sched_create(kind, priority, quantum, budget, period); configure (MANAGE); info (INSPECT); bind (thread MANAGE, context BIND); yield | §4.2. A program's inherited context has BIND and GRANT only |
 | address wait | wait(address, expected, deadline, owner); wake(address, count) | §3.6 |
-| IPC | endpoint_create; badge_create; call; recv; reply; reply_recv; cancel(thread) | §3.4 |
+| IPC | endpoint_create; badge_create; call; call_start; call_result; call_cancel; recv; reply; reply_recv; cancel(thread) | §3.4 |
+| counters | counter_create; signal (SIGNAL; value, status); wait (WAIT; threshold, deadline) | §3.6 |
 | signals | create; raise (RAISE); wait (WAIT; mask, deadline); doorbell_create (signal MANAGE; ring bits, gone bits); doorbell_ring (RING) | §3.6 |
 | wait sets | create; watch(source, mask, cookie; mask 0 removes); wait(buffer, deadline) | |
-| domains | create(authorities, max priority, budget); kill (KILL); info (INSPECT); fault_bind (MANAGE; endpoint CALL, 0 unbinds) | §4.3 |
-| log | write (LOG) | §3.8 |
+| domains | create(authorities, max priority, budget); kill(code) (KILL); info (INSPECT); fault_bind (MANAGE; endpoint CALL, 0 unbinds); watch(endpoint, badge) | §4.3. info gives end code, cause (exit, fault, killed), CPU time and pages |
+| log | write (LOG); watch(signal) | §3.8 |
+| trace | lease(rings); set_mask | §3.8 |
 | random | read; add_entropy (HARDWARE) | §3.10 |
 | debug | stop (thread DEBUG) → Stop; get_regs, set_regs (parked, else Busy); mem_read, mem_write (≤32 words) | closing the Stop resumes `[changed: F-kernel-05]`; set_regs never yields privileged state |
 | hardware | §3.7 | |
@@ -181,11 +186,13 @@ One operation, one number, one typed signature; no operation-code multiplexers `
 ### 3.4 IPC
 
 - A message is a tag, up to 32 words and up to 3 handles (in the last words). Handles are copied, need GRANT, and install all or none; a failure undoes staging and leaves the call where it was.
-- `call(endpoint or badge CALL, message, deadline)` blocks until the reply. The deadline bounds the whole call `[changed: F-kernel-06]`: at expiry the caller gets TimedOut, the token dies and the server's reply gets Revoked. `cancel(thread)` does the same from a sibling.
+- `call_start(endpoint or badge CALL, message, deadline)` returns a PendingCall handle. It is a Wait_Set source (ready when replied or ended), `call_result` collects the reply, and `call_cancel` or closing the handle ends it. `call` is start plus wait. Several calls may be in flight on one endpoint from one client.
+- The deadline bounds the whole call `[changed: F-kernel-06]`: at expiry the caller gets TimedOut, the token dies and the server's reply gets Revoked. `cancel(thread)` does the same from a sibling.
+- When a call the server has taken is cancelled, times out or loses its caller, the endpoint gets a CALL_GONE notice naming the token (kernel-flagged, never dropped), so a held call does not accumulate. There is no wire cancel message.
 - `recv(endpoint REPLY)` returns the next call or notice with a ReplyToken and the badge cookie. Kernel-origin messages carry a flag (bit 63 of the received count) no user message can.
 - A ReplyToken is one-shot and not copyable. Closing it unanswered gives the caller Canceled.
 - The queue is bounded only by the number of threads `[changed: F-kernel-09]`.
-- Badge: the server (REPLY) gives a u64 cookie; the kernel allocates the slot and delivers the cookie with each call. At most 4,096 per endpoint, then Limit `[changed: F-kernel-10]`. When a badge's last handle closes, the next recv returns BADGE_GONE (kernel tag 1), ahead of queued calls, never dropped.
+- Badge: the server (REPLY) gives a u64 cookie; the kernel allocates the slot and delivers the cookie with each call. Badges are charged to the domain's budget; there is no fixed per-endpoint cap `[changed: F-kernel-10]`. When a badge's last handle closes, the next recv returns BADGE_GONE (kernel tag 1), ahead of queued calls, never dropped. The launcher mints a service's badges itself and the cookie is a grant-record id ([system](system.md)).
 - Handover: a thread woken by a call, reply, notice, raise or ring, with no core idle, goes to the front of the waker's queue and runs for the rest of the waker's slice, only between timeshare contexts of equal priority with no budget, one per core at a time. The caller's priority is donated to the server thread for the call `[changed: F-kernel-11]`.
 - Bulk data goes through shared Memory and rings.
 
@@ -196,11 +203,11 @@ In Vestra: the reply token is a `linear` type in the server library, so a path t
 | Flag (bit) | Effect |
 |---|---|
 | eager (0) | pages present at creation |
-| exec (1) | may be mapped executable; needs MINT_EXEC |
+| exec (1) | may be mapped executable; needs MINT_EXEC, which only bootfs, the launcher and dev push hold. They fill a new Memory through their own mapping and hand out handles without MAP_WRITE |
 | resizable (2) | starts empty, up to `max` pages; handle gains RESIZE |
 | paged (3) | holes filled by `pager` (endpoint or badge, CALL); handle gains MANAGE; starts empty |
-| contiguous (4) | one physical run, eager, aligned 2^align; needs a Stream (MANAGE) |
-| uncached (5) | never mapped cached (amd64 maps cached: DMA is coherent); eager; needs a Stream |
+| contiguous (4) | one physical run inside the Stream's reach, eager, aligned 2^align; needs a Stream (MANAGE). Drivers hand such buffers to clients |
+| uncached (5) | never mapped cached (amd64 maps cached: DMA is coherent); eager; needs no Stream. User code may do cache maintenance for cached readback |
 
 - Contiguous and uncached memory is not executable, resizable or paged, and is refused as a kernel call buffer.
 - The memory type is the object's, fixed at creation, never a mapping's.
@@ -211,22 +218,28 @@ In Vestra: the reply token is a `linear` type in the server library, so a path t
 - supply copies up to 512 pages into holes, leaves present pages, supplies zeros for source holes, and returns the count filled.
 - Each Memory and Window keeps the list of its mappings, so shrink, window end and lease end visit only real mappings `[changed: F-kernel-12]`.
 
+**Pager operations** on a paged Memory: `dirty(range)` fetches and clears the written set and write-protects again; `evict(range)` drops clean pages; `fail(range)` makes faulting threads get a distinct fault kind at their fault endpoint, with a resume verdict. A dead pager's holes fail the same way.
+
 ### 3.6 Waiting `[changed: F-kernel-08]`
 
 | Mechanism | Use |
 |---|---|
 | address wait | user locks and ring sleeps: compare a word, sleep, wake FIFO |
 | signal wait | one thread on one Signal, the fast path |
-| Wait_Set wait | one thread on many objects |
+| Wait_Set wait | one thread on many objects, calls in flight included |
+| Counter wait | one thread until a timeline reaches a value or ends |
 
 - Address key: private (domain, address) or shared (Memory object, offset), by what the address is mapped from. Wake releases only waiters present when it began. A nonzero `owner` names the lock holder, which inherits the waiter's priority. (The original has private keys and no owner.)
 - Signal: raise ORs; wait takes the set bits of its mask and clears them, or sleeps. A waking raise hands the bits over in the same step, so none is lost or delivered twice. A raise over many waiters walks in bounded batches and a concurrent raise takes over the walk (`RaiseModel`).
 - Doorbell: raises only its ring bits (nonzero). Its gone bits (disjoint) are raised when its last handle closes, including by domain death. This is the only peer-death notice for shared memory: each side of a channel holds a doorbell for the other. The maker must close its own copy after sending it.
-- Wait_Set: one waiter (a second is Busy). Sources: Signal (masked bits), Line (vector bits), Endpoint (bit 0: callers queued), Domain (bit 0: dead), Thread (bit 0: exited). Events coalesce per source; bits already set show at watch time. An event is 4 words: cookie, bits, kind with bit 32 = source gone, 0.
+- Wait_Set: one waiter (a second is Busy). Sources: Signal (masked bits), Line (vector bits), Endpoint (bit 0: callers queued), Domain (bit 0: dead), Thread (bit 0: exited), PendingCall (bit 0: replied or ended), Counter (bit 0: at or past the threshold, or status set). Events coalesce per source; bits already set show at watch time. An event is 4 words: cookie, bits, kind with bit 32 = source gone, 0.
+
+- **Counter**: a u64 value and a sticky status word in a page waiters map read-only. A SIGNAL holder raises the value and may set the status once (ok, error, gone); the status is written before the value. When the last SIGNAL handle closes, the status becomes `gone`. GPU, audio, display and video hand it around; a driver fence and a graphics timeline are this object.
+- **Domain ends** reach a supervisor as DOMAIN_GONE notices on an endpoint (`watch`), with no source limit.
 
 ### 3.7 Hardware
 
-A lease is a set: MMIO ranges, I/O port ranges, wired interrupt numbers, PCI requester ids, a message-vector budget and whether it may make a Trap `[changed: F-kernel-01]`. Every operation checks membership. `derive` takes a subset; vectors come out of the parent's budget and return when the child is severed.
+A lease is a set: MMIO ranges, I/O port ranges, wired interrupt numbers, DMA identities (PCI requester ids and firmware-named platform streams), a message-vector budget and whether it may make a Trap `[changed: F-kernel-01]`. Every operation checks membership. `derive` takes a subset; vectors come out of the parent's budget and return when the child is severed.
 
 | Operation | Needs | Rules |
 |---|---|---|
@@ -236,20 +249,59 @@ A lease is a set: MMIO ranges, I/O port ranges, wired interrupt numbers, PCI req
 | line_wired(lease, number, level, active-low) | MANAGE | one holder; 1 vector; steered round the cores; masked when taken |
 | line_message(lease, requester, msix, count) | MANAGE | MSI 1, MSI-X 1-32; returns address, data, core per vector. The kernel never masks message vectors |
 | line_ack(bits), line_info, line_steer(vector, core) | line | ack before reading the device; steer returns new address/data for the driver to write; Busy (amd64) for a level interrupt in service |
-| stream_create(lease, requester) | MANAGE | |
-| stream_attach / detach(memory MAP_READ+WRITE, range) | stream | one device address written per page; pages pinned and private; paged holes Invalid; attaches count, a detach may name any attached subrange |
-| stream_reach(base, length, device base) | stream MANAGE | narrows only; Busy while attached |
+| stream_create(lease, identity) | lease MANAGE | identity: requester id, or an IORT named component (all its streams, one address space). Revoked or Busy if not free |
+| stream_attach(memory, range, direction) | stream; MAP_READ to let the device read, MAP_WRITE to let it write | returns device addresses; pages pinned and private; paged holes Invalid |
+| stream_detach(memory, range) | stream | invalidates and waits before unpinning; attaches count |
+| stream_reach(base, length) | stream MANAGE | narrows the device addresses; Busy while attached |
+| stream_notify(signal) / stream_faults | stream MANAGE | fault reports |
 | ports_grant(lease, domain, base, count) | lease MANAGE, domain MANAGE | amd64. Kernel ports (console, PM1a, 0xCF9) NoRights. Others fault as #GP |
 | destroy(window, line, stream) | DESTROY | handles become Revoked; unmapped everywhere before return |
 | lease_end(gone) / done / state / notify(signal, quiesce bits, clear bits) | DESTROY / MANAGE / INSPECT / INSPECT | §4.4 |
 | platform_framebuffer(lease) | INSPECT | base, size, width, height, stride, format |
 | trap_create(lease, mask) / trap_call(function) | | probe, reset, power off, warm boot, trace sampler, set UTC, set core capacity |
 
-Stream `[changed: F-kernel-02]`: the device address is opaque. With an IOMMU it is a kernel-chosen I/O virtual address and anything unattached faults; without one it is physical minus the reach offset and the system reports the device unconfined. A dead driver's attached memory stays pinned until whoever holds the lease above has reset the device and ended it.
+Two Stream rules hold everywhere `[changed: F-kernel-02]`: the device address is opaque and chosen by the kernel, and whatever is not attached faults.
+
+#### DMA confinement: SMMUv3
+
+Required in v1 and part of Orange Pi 6 Plus bring-up (decision 11). Drivers are confined, not trusted. Predecessor kernel notes (`git show 1c150d19:docs/kernel/design/iommu.md`) record an SMMUv3 driver that ran on the board's PCIe unit; the frozen original (Athanor) has none. Its code is not carried over.
+
+| Concern | Design |
+|---|---|
+| discovery | IORT: units, root-complex id mappings, named components (platform devices), reserved memory ranges (RMR). The loader passes the table in BootInfo |
+| one interface | a `Machine` IOMMU backend: claim, map, unmap, invalidate, release, drain faults. SMMUv3 is the first; it runs in QEMU arm64 (`iommu=smmuv3`) |
+| address space | one stage-1 translation per Stream (4 KiB pages), one context descriptor and ASID; several stream ids may share it |
+| stream table | covers every id the IORT routes to the unit, named components included |
+| default | a stream nobody claims aborts. Exception: a stream with a reserved range stays able to reach it |
+| reserved ranges | identity-mapped in the domain before the claim takes effect; never handed out; overlaps merged, empty or wrapping ones ignored and reported |
+| claim and release | rewrite a live entry with no invalid moment (second word first, then the first in one store): a scanning display engine must not fault |
+| MSI | the ITS doorbell is mapped in every domain that takes message interrupts; the ITS DeviceID isolates vectors |
+| direction | a read-only attach maps the pages read-only for the device (scan-out, sampling) |
+| invalidate | unmap, invalidate, `CMD_SYNC`, then unpin. A barrier precedes every command-queue producer write |
+| queue failure | a submit waits at most 1 s; past it the unit is wedged: claims refused, invalidations unconfirmed, pages stay pinned. A command error replaces the bad command with a sync and acknowledges |
+| faults | the unit's event queue is drained by the kernel, attributed to a stream, counted, and signalled to the stream's holder with address, direction and kind; rate-limited, so a faulting device cannot flood |
+| tables | cleaned to memory where the unit is not coherent |
+| a unit firmware left enabled | taken over only where the platform record names it (the Sky1's PCIe unit at `0x0B010000`): abort globally, disable, rebuild, enable. Otherwise refused and reported |
+
+**Death and freeze.** devmgr creates each Stream from its own lease and keeps a handle. When a driver dies, its attachments stay mapped and pinned (the device writes only into memory no one else can get). devmgr stops and resets the device, then ends the Stream. A device that cannot be confirmed stopped is released to abort: the entry is changed to abort and invalidated, after which its pages may be freed. A requester may get a second Stream only after the first is released. If devmgr dies the machine resets.
+
+**Panic and warm boot.** Before the handover the quiesce list runs and PCI bus mastering goes off; the unit is left aborting all but reserved streams, never bypassing. The next kernel finds it enabled and takes it over as above.
+
+**Bring-up order.** (1) Stream semantics and the host backend, from the first ABI. (2) SMMUv3 in QEMU arm64, with tests that provoke a translation and a permission fault; virtio devices run behind it. (3) Board: the PCIe unit, before the first board driver that masters the bus (the NIC of the remote loop, then NVMe). No driver is bound to a master behind a unit that failed to come up. (4) The display unit (`0x0B1B0000`, off in firmware, one reserved range: the GOP framebuffer) with the display driver, then the NPU.
+
+**Unconfined masters.** A device with no unit in front cannot be confined this way. The IORT puts the NICs and NVMe behind the PCIe unit and the display and NPU behind the display unit. The GPU and video engine translate through their own MMUs, and the board's xHCI hosts and HD Audio are not among the IORT's named components. What v1 does about them is open decision 27; until it is answered, `status` names each one `unconfined`.
+
+**Unknown, to find on the board.** Whether the PCIe unit is enabled at entry (the predecessor's notes say firmware leaves it on; an Athanor boot read it off, in bypass: possibly the boot path); which power domain the display unit sits in (the tables give it no supply); whether the reported event-queue interrupt storm occurs; whether a panic-time abort disturbs the framebuffer.
+
+amd64 (QEMU) is built and tested from the start (decision 31). The backend interface above must fit VT-d and AMD-Vi (per-device tables, a command queue, fault reports, interrupt remapping); no amd64 backend is required for RC1, and until one exists its devices are reported unconfined.
+
+**Panic quiesce list.** `quiesce_register(window, ops)`: bounded WRITE, UPDATE and POLL operations, at most 8 per set and 128 sets, registered by devmgr, removed with the window, replayed with no allocation or lock at panic and before warm boot.
 
 ### 3.8 Log ring
 
-A kernel-owned Memory holding an OVERWRITE ring (§3.11), format `0x4C4F4701`, 512 slots of 64 bytes: sequence u64, ns since log start u64, core u16, length u16 (≤40), kind u32 (0 text), 40 bytes. Written by the common ring module `[changed: F-kernel-15]`. A reader may bind a Signal raised on publish (new; the original's readers poll).
+A kernel-owned Memory holding an OVERWRITE ring (§3.11), format `0x4C4F4701`, 512 slots of 192 bytes: sequence u64, time u64, core u16, severity u8, length u8, domain id u32, 160 bytes of text `[changed: F-services-34]`. The kernel fills time, core and domain. Written by the common ring module `[changed: F-kernel-15]`. `log_watch(signal)` raises a Signal on publish (the original's readers poll).
+
+**Trace.** One overwrite ring per core (§3.11 format), handed out under a lease right, with an enable mask over switch, call, reply, wake, IRQ and fault events; the sampler writes into the same rings. Record layout: [system §13](system.md).
 
 ### 3.9 Support page
 
@@ -257,7 +309,7 @@ Read-only, at `0x7FFFFFE000` (Sv39: `0x3FFFFFE000`), sized by core count `[chang
 
 | Word | Content |
 |---|---|
-| 0, 1 | ABI version, core count |
+| 0, 1 | ABI stamp of this build (not a compatibility version), core count |
 | 2, 3 | counter Hz, counter kind (1 cntvct, 2 TSC, 3 `time`) |
 | 4, 5, 6 | UTC seconds, counter value at it, seqlock |
 | 8, 9, 10 | frames total, free, time counted (about 4 Hz) |
@@ -271,7 +323,7 @@ ChaCha20 keyed at boot from the CPU instruction (RNDR, RDSEED/RDRAND), the firmw
 
 ### 3.11 The shared ring
 
-Used by every byte or record channel in the system. One Vestra implementation for kernel and user space, generic over its memory operations so the model checker runs the same code `[changed: F-kernel-15]`. It makes no system calls; it tells its caller when to ring or sleep. Little-endian.
+Used by every byte or record channel in the system, session events included (fixed-size slots; large payloads by reference). Bulk protocols share one submission/completion slot header, defined with the queue library in the system layer. One Vestra implementation for kernel and user space, generic over its memory operations so the model checker runs the same code `[changed: F-kernel-15]`. It makes no system calls; it tells its caller when to ring or sleep. Little-endian.
 
 | Offset | Content |
 |---|---|
@@ -282,7 +334,7 @@ Used by every byte or record channel in the system. One Vestra implementation fo
 
 Setup
 - flags: OVERWRITE 1, BYTE_STREAM 2, never both. slot_size a multiple of 8, ≤ 65,536 (BYTE_STREAM > 8). slot_count a power of two ≤ 2^20.
-- The creator writes the header into zeroed memory once. Attach copies it once and requires magic, version, flags, slot_size and format to equal what this side expects, and the size to fit the mapping.
+- The creator writes the header into zeroed memory once. Attach copies it once and requires magic, version, flags, slot_size and format to equal what this side expects, and the size to fit the mapping. (`version` is a format marker checked for corruption and mismatched builds, not a compatibility promise; decision 30.)
 - Cursors are free-running; index = cursor mod slot_count. One producer, one consumer (OVERWRITE: any number of readers, consumer line unused).
 - A side keeps its own cursor privately after attach. Attach also requires producer − consumer ≤ slot_count (new).
 - A peer cursor implying more than slot_count used or ready marks the ring broken for good.
@@ -306,11 +358,11 @@ In Vestra: each side is an affine endpoint over a `MutSpan`; a slot lent for fil
 
 ### 3.12 Boot interface
 
-- Handoff: one versioned Vestra struct shared by loader and kernel (the original: an array of u64 words, magic "\0ATHNOR1"). Contents: UART; PSCI conduit; core count and MPIDRs or hart ids; watchdog; counter frequency; GIC distributor, redistributors, ITS; boot image; memory ranges (free, kernel, boot image); RSDP; command line; framebuffer; PM1a; wall clock; warm-boot count; IORT and MCFG copies; random seed; rv64 interrupt-controller facts.
+- Handoff: the loader-to-kernel record is `BootInfo`, defined only in [platform §3.3](platform.md) (it includes the PSCI, IORT, MCFG, SMMU, reserved-region and seed facts the kernel needs). This section says only where it goes and what the first program gets.
 - Placement: an 8 MiB kernel region (handoff at +0x10000, image at +0x80000, panic record near the top), at the lowest address ≥ 4 GiB, else the highest below, 2 MiB aligned within one GiB, under 128 GiB; low windows arm64 1-4 GiB, amd64 16 MiB-2 GiB, rv64 2 MiB-4 GiB. Static PIE, RELATIVE relocations only. The loader zeroes what it allocates (firmware does not) and on arm64 cleans the image to the point of coherency before turning the MMU off.
-- First program: the kernel creates one domain, loads `userboot` from the boot image and passes a domain handle, the boot-image Memory, the log Memory (read-only) and the command-line Memory; priority 5, timeshare, quantum 2, 4-page stack.
+- First program: the kernel creates one domain, loads `userboot` from the boot image and passes a domain handle, the boot-image Memory, the log Memory (read-only), the command-line Memory and a read-only page of boot facts (slot, trial, boot partition GUID, warm-boot count, console); priority 5, timeshare, quantum 2, 4-page stack.
 - Boot image: 16-byte header (magic 0xA56D3FF9), entries of name length, data length, data offset, 4-byte aligned.
-- userboot only starts the launcher. (The original's is also the probes' bus manager and test driver.)
+- userboot is the first user process and only starts the launcher, the first service. (The original's is also the probes' bus manager and test driver.)
 
 ## 4. Behaviour and state machines
 
@@ -327,7 +379,7 @@ Call: queued → delivering → taken → answering → done, each step under th
 ### 4.2 Scheduling
 
 - Per-core run queues, 256 priorities, higher first, FIFO within one. A woken thread goes to its last core if idle, else the least loaded, and preempts at once if it outranks. An idle core steals the last-queued thread of the highest priority from the busiest.
-- Kinds: timeshare and fixed. Deadline: open question 3.
+- Kinds: timeshare and fixed. Fixed priority with budget and period is the whole model (decision 10): no deadline class and no statement of "intent". Audio runs at a high fixed priority with a period budget.
 - Budget per period, refilled lazily; a throttled thread waits on the deadline queue. configure never refills: a smaller budget cuts the remainder; a context that was unlimited starts whole. bind of a running thread takes effect after its slice.
 - Cores have capacity 1-1024; placement prefers faster ones; cores look for better work every 2 ms.
 - yield: to the back of its priority, charged for what it used.
@@ -354,34 +406,27 @@ held → quiescing → severing → clear; state only rises. Observers see 0 hel
 
 Unplug: the bus driver ends the device's lease with `gone`; drivers get the notify bits, their windows fault, their line sources report gone.
 
-DMA ordering contract for device managers: stop the device, reset it, then end the lease. A device with no reset keeps its memory pinned until a new driver instance has made it idle. If the device manager dies, everything is released, with devices possibly live unless an IOMMU contains them.
+DMA ordering contract for device managers: stop the device, reset it, then end the lease. The Stream is ended last (§3.7, "Death and freeze"). If the device manager dies the machine resets.
 
 ### 4.5 Panic, watchdog, warm boot
 
-- One panicker; stop the other cores first. Write one crash record `[changed: F-kernel-14]`: header (magic, version, fresh/shown, length, CRC-32C, sequence, core, time, image and link base, arch) and tagged sections (message, registers, backtrace, log tail) in a reserved page range that no boot clears. The writer allocates nothing and takes no lock; magic last; cleaned to memory (arm64 `dc cvac; dsb sy`, amd64 `clflush; mfence`). Then halt, or reset with `panic.reset=1`.
+- One panicker; stop the other cores first. Write one crash record `[changed: F-kernel-14]`: header (magic, version, fresh/shown, length, CRC-32C, sequence, core, time, image and link base, arch) and tagged sections (message, registers, backtrace, log tail) in a reserved page range that no boot clears. The writer allocates nothing and takes no lock; magic last; cleaned to memory (arm64 `dc cvac; dsb sy`, amd64 `clflush; mfence`). Then halt, or reset with `panic.reset=1`; a trial or unconfirmed boot always resets ([remote-loop](../architecture/remote-loop.md) R7). This section owns the record's layout and place; other pages cite it.
 - Next boot: the kernel validates and prints it, and passes the region to userboot; user space stores and clears it.
-- Stuck report (opt-in, `watchdog=SECONDS`): every unexited thread and what it waits on. Lockup: a core without a tick for 5 s is reported with what it runs and the device memory mapped there (the likeliest cause is a device read that never completes). The SBSA watchdog is refreshed only while all cores tick.
-- Warm boot (a Trap function): kernel ELF, boot image and command line from user memory (≤ 64 MiB, ≤ 1 GiB, ≤ 3,071 bytes). Stage everything (a refusal gives every page back); stop other cores; take down interrupt-controller state; relocate; jump with a new handoff, counting warm boots. Nothing found in the original quiesces DMA first (unverified).
+- Stuck report (opt-in, `watchdog=SECONDS`): every unexited thread and what it waits on. Lockup: a core without a tick for 5 s is reported with what it runs and the device memory mapped there (the likeliest cause is a device read that never completes). The SBSA watchdog is refreshed only while all cores tick and, while a boot is unconfirmed, while the supervisor's heartbeat arrives. It is armed before every jump, warm boot included.
+- Warm boot (a Trap function): kernel ELF, boot image and command line from user memory (≤ 64 MiB, ≤ 1 GiB, ≤ the one command-line limit). Stage everything (a refusal gives every page back); stop other cores; replay the quiesce list and set the IOMMU units to abort; take down interrupt-controller state; relocate; jump with a new handoff, counting warm boots.
 
 ## 5. Budgets and checks
 
-Targets from `docs/performance.md`. No running check enforces the kernel ones on Athanor (they were measured on the predecessor kernel). The rewrite has a benchmark program with limits from the first milestone.
-
-| Budget | Limit | Check |
-|---|---|---|
-| null call | < 100 ns (predecessor's arm64 limit: 155) | bench on hardware |
-| IPC round trip, one core | < 1 µs (predecessor's arm64 limit: 2.45 µs) | bench |
-| cross-core wake | < 2 µs | bench |
-| IRQ to driver thread | < 5 µs | bench with trace |
-| real-time wake error p99 | < 100 µs | bench |
-| ring round trip, both spinning | < 300 ns, 0 doorbells | bench |
-| ring throughput, 64-byte slots, cross-core | ≥ 100 M slots/s | bench |
-| uncontended user lock | 0 calls | trace |
-| idle wakeups | 0 | boot test counts interrupts over 500 ms |
-| kernel entry to userboot | < 100 ms | boot log stamp |
-| spawn to main | < 200 µs | bench |
-| stripped release kernel | ≤ 800 KiB (Athanor: 223-312 KB) | build step |
-| longest interrupts-masked section | constant; number set once measured | test with many domains, threads, mappings `[changed: F-kernel-12]` |
+Limits are only in [platform §5](platform.md). Kernel rows: `kernel.null_call`,
+`kernel.ipc_rtt`, `kernel.cross_core_wake`, `kernel.irq_to_driver`,
+`kernel.rt_wake_p99`, `ring.rtt_spinning`, `ring.throughput`,
+`lock.uncontended_calls`, `idle.wakeups`, `boot.userboot`, `sys.spawn_to_main`.
+No running check enforced the kernel ones on the original (they were measured
+on its predecessor); the rewrite has a benchmark program from the first
+milestone. They report and gate nothing before RC1 stabilisation (decision 14).
+The stripped release kernel's size (Athanor: 223-312 KB) and the longest
+interrupts-masked section (constant; `[changed: F-kernel-12]`) are watched the
+same way.
 
 Correctness: a model checker over the shipped source (pins, ring, signal raise, domain reap, lease end, CPU time); the host `Machine` for the whole core; QEMU boots on three arches; a test that walks page tables for W+X `[changed: F-kernel-22]`; board runs for cache and interrupt behaviour QEMU cannot show.
 
@@ -474,13 +519,11 @@ ASID reuse (`core/AddressSpaceIds.swift`): a core leaves the root (ASID 0, ISB) 
 
 ## 7. Open questions for the owner
 
-1. IOMMU (SMMUv3, VT-d/AMD-Vi, RISC-V) and interrupt remapping in the first release, or only the interface for them? (F-02)
-2. Last-handle lifetimes for leases and scheduling contexts, replacing "dies with its maker"? (F-03)
-3. A deadline scheduling class in the first ABI (audio wants it)? Donation through calls and lock owners as described? (F-11)
-4. Shared-address wait, or only Signals and Doorbells across domains? Keep signal wait beside Wait_Set? (F-08)
-5. Per-domain budgets and a pressure signal in the first ABI? (F-17)
-6. Any call-count ceiling once operations are flat? D227's 38 counts each multiplexer as one. (F-13)
-7. Should a panic or warm boot stop devices (the old register-write list)? (F-16)
-8. Speculative-execution threat model. (F-25)
-9. rv64 first-class from the start, or after the other two?
-10. Are breakpoints and an interposed fault endpoint needed at once? Neither was built.
+1. Last-handle lifetimes for leases and scheduling contexts, replacing "dies with its maker"? (F-03)
+2. Donation through calls and lock owners as described? (F-11)
+3. Shared-address wait, or only Signals, Doorbells and Counters across domains? Keep signal wait beside Wait_Set? (F-08)
+4. Per-domain budgets and a pressure signal in the first ABI? (F-17) Machine-wide pressure is open decision 20.
+5. Speculative-execution threat model. (F-25)
+6. Are breakpoints and an interposed fault endpoint needed at once? Neither was built.
+
+IOMMU scope is decision 11, the panic quiesce list decision 12; rv64 follows decision 1.

@@ -5,10 +5,15 @@ user-space drivers, its own file system, graphics stack and desktop, and a
 swarm of your own machines. It is a hobby system, not hardened. This rewrite
 is in Vestra and owes the Swift original nothing but its lessons.
 
-**Status: proposed.** Nothing here is approved until the owner has answered
-[open-decisions.md](open-decisions.md). The design pages were written
-independently and have not been rewritten to agree. Where they disagree,
-[consistency.md](consistency.md) wins.
+**Status.** The decisions in [open-decisions.md](open-decisions.md)'s Decided
+table are made and folded into these pages; the others are open, and the pages
+call what depends on them proposed.
+
+**The target** is the first release candidate, **RC1**: the Orange Pi 6 Plus
+with every base component except GPU, NPU and VPU drivers
+([scope](scope.md)). On the way there comes [the remote loop](remote-loop.md):
+changing a running board without booting a host OS. amd64 in QEMU is built and
+tested from the start to keep the per-arch seams honest.
 
 ## The shape
 
@@ -25,49 +30,56 @@ independently and have not been rewritten to agree. Where they disagree,
   is one shared-memory ring format with one timeline object.
 - **Authority is what you were handed.** Capabilities, per-program
   namespaces, and grants recorded in a store that programs cannot write.
-- **Drivers are ordinary processes** holding leases on their hardware.
+- **Drivers are ordinary processes** holding leases on their hardware, confined
+  by an IOMMU (SMMUv3).
 - **Hackable while it runs.** Shared libraries and in-process hot reload, from
   the first version ([system §11](../design/system.md)).
 - **Restart is normal.** One supervision rule, one client reconnect rule.
+- **Nothing is versioned before a feature freeze.** Everything is rebuilt
+  together; fingerprints and validation still stop mismatched builds.
 
 ## Why the original got slow
 
 | Cause | What the rewrite does |
 |---|---|
+| **Merge gating, the #1 velocity killer** (the owner: "This was the #1 velocity kill in the original.") | Until RC1 stabilisation only a broken build (amd64 or arm64) blocks a merge. Tests are written, quick, and run on demand |
 | Userland was built on a kernel that was later replaced | Settle the kernel ABI, with every other area's requirements, before writing userland |
 | Two or more mechanisms for one job survived | One definition each, checked in review; a new one names what it removes |
-| Contracts were promised and not implemented (deadlines, one wait, budgets) | A promise lands with its check, or is not written |
+| Contracts were promised and not implemented (deadlines, one wait, budgets) | A promise lands with its check, or is not written; the check reports, it does not gate |
 | Security boundaries were added after the interfaces | Rights, grants and net scopes are in the first interfaces |
 | Failure paths were afterthoughts (cancel, unplug, restart, panic) | Every interface states them; tests force them |
-| Tests were slow or flaky, and budgets mostly did not gate | Counts and sizes block merges; timings are measured on the board and block releases |
+| Tests were slow or flaky, and boots through a host OS were slow | Quick tests; counts, sizes and timings are reported; [the remote loop](remote-loop.md) replaces host-OS boots |
 | Module graph declared several times, two test harnesses, two userland tiers | One build description, one harness, one tier |
 
 ## Order of work
 
-Each step needs the one before it.
+Each step needs the one before it. Networking, the remote session, push, warm
+boot, update with fallback, and remote logs come as early as their dependencies
+allow, well before the desktop ([remote-loop](remote-loop.md)). amd64 in QEMU
+is built from M2 on; a build break there blocks merges, as on arm64. Nothing else
+blocks a merge before RC1 stabilisation.
 
-0. **Decide** the list in [open-decisions.md](open-decisions.md), then fold
-   the resolutions into the design pages.
-1. **Vestra readiness.** List what the kernel needs from the language and
-   compiler ([platform](../design/platform.md) §7, and for shared libraries
-   and hot reload [vestra-requirements.md](vestra-requirements.md), all of
-   whose items belong to this step) and check it against Vestra as it stands.
-   Kernel and boot do not wait for the linking items; the system layer does.
-2. **Contracts.** Kernel ABI, ring, Counter/timeline, BootInfo, records and
-   error list, as one reviewed set.
-3. **Kernel and boot** in QEMU, arm64 and amd64, with trace events and the
-   test harness.
-4. **System layer, loader and launcher**, then block and filesystem.
-5. **Driver framework** and the first drivers; then the Orange Pi 6 Plus.
-6. **Compositor, toolkit, terminal, shell**, on CPU rendering.
-7. **Mali, network, audio**, then whatever the first cut left out.
+| Milestone | Contents |
+|---|---|
+| M0 Readiness | Vestra can build the kernel, boot and static programs ([platform](../design/platform.md) §7); the linking items ([vestra-requirements.md](vestra-requirements.md)) are listed but do not hold up the remote loop |
+| M1 Contracts | kernel ABI (calls in flight, Counter, streams), ring, BootInfo, records, error list, reviewed as one set and still free to change |
+| M2 Kernel | kernel, loader, harness in QEMU arm64 and amd64: slots, watchdog, panic record, trace; SMMUv3 on arm64 |
+| M3 Remote loop, QEMU | system layer, launcher, devmgr, virtio-net, net, factotum, gate, push, logs, warm boot; then virtio-blk, ESP service, update |
+| M4 Remote loop, board | console, PCIe, SMMUv3, RTL8126, session, warm boot, base image (the last ordinary host-OS boot); then NVMe, update, trial and fallback |
+| M5 Base system | through the loop: module push, shared libraries and hot reload, USB, input, audio, display, small devices, the volume and file system, the other services |
+| M6 Desktop | compositor, toolkit, terminal, shell and the rest of the program list, rendering on CPU |
+| **RC1** | feature freeze; versioning is switched on; budgets judged on the board |
+| After RC1 | Mali and the graphics APIs, NPU, VPU, then what the first cut left out |
 
 ## Documents
 
 | Page | Covers |
 |---|---|
-| [open-decisions.md](open-decisions.md) | What the owner must decide |
-| [consistency.md](consistency.md) | Where the design pages disagree; kernel requirements |
+| [open-decisions.md](open-decisions.md) | What the owner decided, and must still decide |
+| [remote-loop.md](remote-loop.md) | Changing a running board without a host OS |
+| [scope.md](scope.md) | What RC1 holds |
+| [names.md](names.md) | Shared names, ports and numbers |
+| [consistency.md](consistency.md) | Conflicts found between the design pages and their state; kernel requirements |
 | [vestra-requirements.md](vestra-requirements.md) | What Vestra and vestrac must provide for shared libraries and hot reload |
 | [../design/decisions.md](../design/decisions.md) | Principles; each original decision marked keep, change or drop |
 | [../design/kernel.md](../design/kernel.md) | Kernel, calls, ring format |

@@ -6,11 +6,12 @@ Paths are relative to the original, `/Users/jkane/Projects/OS/VectraOS`. "Verifi
 
 ### F-platform-01: An installed system never commits an update, so the update is reverted
 - kind: bug
-- what: A trial slot becomes good only when something runs `update --commit`. The only manifest that does so is a test one, `kernel/manifests-test/autocommit`, and only the slots test image includes it (`kernel/slots.cmake:12,15`). The installed variant includes `esp` and `cpu` but no `autocommit` (`kernel/installed.cmake:7-11`). `man/8/update` and `man/8/install` BUGS both say the installed system has none.
-- consequence: On a real installed system a good update runs for `tries` (3) starts, then silently goes back to the old system.
+- what: A trial slot becomes good only when something runs `update --commit`. The only manifest that does so is a test one, `kernel/manifests-test/autocommit`, and only the slots test image includes it (`kernel/slots.cmake:12,15`). The installed variant includes `esp` and `cpu` but no `autocommit` (`kernel/installed.cmake:7-11`). `man/8/update` and `man/8/install` BUGS say the installed system has no `esp` service; that is stale.
+- consequence: Unless someone commits by hand, a good update runs for `tries` (3) starts, then silently goes back to the old system.
 - recommended fix: Commit is a step of the supervisor's start sequence in every image that has an ESP, not an optional service. The test image that needs a never-committing build sets a boot option.
 - needs owner decision: no
 - confidence: verified
+- Verification (second reading, 2026-12-27): confirmed for automatic commit only; severity lower. `vx update --commit` over the cpu link works on an installed system (`installed.cmake` has `esp`; `man/8/update` describes manual mode), so only an unattended or unaware user gets the revert. The BUGS text saying there is no `esp` service is stale.
 
 ### F-platform-02: Trial fallback assumes something resets the machine; often nothing does
 - kind: contradiction
@@ -19,6 +20,7 @@ Paths are relative to the original, `/Users/jkane/Projects/OS/VectraOS`. "Verifi
 - recommended fix: While the booted slot is on trial, panic always resets (the loader says "trial" in BootInfo), and the supervisor must commit within a deadline or the kernel resets. State in the design that hang recovery needs a hardware watchdog and which platforms lack one.
 - needs owner decision: no
 - confidence: verified
+- Verification (second reading, 2026-12-27): confirmed.
 
 ### F-platform-03: Three ways for `update` to write files
 - kind: two mechanisms
@@ -139,6 +141,7 @@ Paths are relative to the original, `/Users/jkane/Projects/OS/VectraOS`. "Verifi
 - recommended fix: Drop. A panic resets the machine (which stops DMA); where it halts instead, say so. Revisit with the IOMMU.
 - needs owner decision: no
 - confidence: verified
+- Owner (decision 12, 2026-12-27): keep the list; the kernel replays it at panic and before warm boot. The recommendation above (drop) is superseded.
 
 ## Build and tools
 
@@ -237,6 +240,30 @@ Paths are relative to the original, `/Users/jkane/Projects/OS/VectraOS`. "Verifi
 - recommended fix: One prefix. ESP directory `\vectra\`; loader `\EFI\vectra\`.
 - needs owner decision: yes (name)
 - confidence: verified
+
+### F-platform-30: A refused warm boot or reboot leaves the services ended
+- kind: bug
+- what: The launcher ends services before the last check can refuse. `man/8/reboot`: after `warm boot refused` "the system goes on, its services ended"; a devmgr refusal comes after drivers have ended, the display's and keyboard's too.
+- consequence: A node reached over the network is left running with no session; only hands recover it.
+- recommended fix: Check first, stop the remote set last, and on refusal restart what was stopped or reset (architecture/remote-loop.md R8).
+- needs owner decision: no
+- confidence: suspected (read in the manual, not in the code)
+
+### F-platform-31: Only some images can be reached
+- kind: design mistake
+- what: The cpu server is in the `--cpu`, installed and everyday images only (`man/1/vx-build`, `services/cpu/cpu.manifest`, `kernel/everyday.cmake`); `vx remote test` boots an image with no network session. A board image built without the second toolchain had a server but no rc (board notes).
+- consequence: Trying a build can end the session and cost a power cycle and a host-OS boot.
+- recommended fix: Every pushable image carries one checked "remote set" with built-in operations that need no shell (remote-loop.md R3, R4).
+- needs owner decision: no
+- confidence: verified (pages and manifests)
+
+### F-platform-32: A hung service does not stop the watchdog
+- kind: design mistake
+- what: The kernel refreshes the watchdog while CPUs make progress, whatever user space does (`man/7/watchdog`; `.claude/skills/board-run/SKILL.md`, "What it doesn't cover").
+- consequence: A trial whose services hang stays up and unreachable until a power cycle.
+- recommended fix: While a boot is unconfirmed, refresh only while the supervisor and remote set answer a heartbeat (remote-loop.md R7).
+- needs owner decision: no
+- confidence: verified (pages)
 
 ## Not covered
 

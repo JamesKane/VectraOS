@@ -8,10 +8,11 @@ Paths are relative to `/Users/jkane/Projects/OS/VectraOS` (read-only original). 
 
 ### F-services-01 — factotum: an empty scope allows every key
 - Kind: bug
-- What: `guard scope.isEmpty || scope.contains(…)` — a client whose manifest has no `grant factotum` pattern may use any key (services/factotum/lib/Session.swift:76, :91; scope built from grants at lib/Server.swift:138-146). The only pattern grant found in any manifest is shell/terminal/terminal.manifest:17; `use factotum` with no grant: services/cpu/cpu.manifest, services/9gate/9gate/9gate.manifest, services/swarm/swarm/swarm.manifest, shell/rc/shell.manifest. A grant of only `admin` also leaves the scope empty.
-- Consequence: the least-declared client gets the most. rc (and so anything typed in it, or a remote session) can request `proto=pass` secrets, limited only by the consent prompt, and every signing and unlock key.
-- Fix: no grant lines means no keys; write the grants the four services need.
+- What: `guard scope.isEmpty || scope.contains(…)` — a client whose manifest has no `grant factotum` pattern may use any key (services/factotum/lib/Session.swift:76, :91; scope built from grants at lib/Server.swift:138-146). The only pattern grant found in any manifest is shell/terminal/terminal.manifest:17; A grant of only `admin` also leaves the scope empty.
+- Consequence: the least-declared client gets the most. Latent: it would reach every signing and unlock key.
+- Fix: no grant lines means no keys; keep the rule when new clients are added.
 - Owner: no. Confidence: verified.
+- Verification (second reading, 2026-12-27): code confirmed; the manifest evidence is **refuted**: rc, cpu, 9gate and swarm all have `grant factotum` lines, and rc cannot request `proto=pass` secrets. Latent, not live (severity low): exposed are `kernel/manifests-test/lock-test` (`admin` only) and any future or volume-installed client with `use factotum` and no grant. The fix stands.
 
 ### F-services-02 — factotum creates keys on lookup
 - Kind: design mistake
@@ -40,6 +41,7 @@ Paths are relative to `/Users/jkane/Projects/OS/VectraOS` (read-only original). 
 - Consequence: a remote node reads and writes the terminal's files, devices and factotum; the capability model ends at the network.
 - Fix: export only console, notes, cwd and named directories; build sessions from a narrower session manifest.
 - Owner: yes (changes the Plan 9 workflow `/mnt/term/...`). Confidence: verified (client); server authority per doc and manifest.
+- Verification (second reading, 2026-12-27): confirmed. That the exported factotum is usable across 9P is unproven: it hands out a channel capability, and rc has no `admin` ctl.
 
 ### F-services-06 — three remote front doors, two trust systems
 - Kind: two mechanisms
@@ -90,12 +92,13 @@ Paths are relative to `/Users/jkane/Projects/OS/VectraOS` (read-only original). 
 - Fix: conversation owned by the opening channel; `dial`/`listen`/`inspect`/`admin` grants.
 - Owner: yes (Q11). Confidence: verified.
 
-### F-services-26 — DNS spoofing and cache poisoning are easy
+### F-services-26 — DNS cache poisoning: no bailiwick check, sequential ports
 - Kind: bug
 - What: the resolver caches every answer record under its own owner name with no bailiwick check (services/ndb/lib/Resolver.swift:136-150); UDP and TCP source ports are sequential from 49152 (services/net/lib/UDP.swift:35, :71-72; lib/TCP.swift:236-237).
 - Consequence: a malicious or forged reply to one query can install records for any name.
 - Fix: cache only the question's name and CNAME chain; random ports.
 - Owner: no. Confidence: verified.
+- Verification (second reading, 2026-12-27): confirmed. An off-path forger still has to guess the 16-bit query ID; the quality of its source was not checked.
 
 ### F-services-35 — injection and screen-takeover files are not separately granted
 - Kind: design mistake
@@ -116,7 +119,8 @@ Paths are relative to `/Users/jkane/Projects/OS/VectraOS` (read-only original). 
 - What: `ctl` accepts `test-zone T CRIT`; a zone at or above critical powers off (services/power/Main.swift:130-134, :285, :298-300). The test hook ships in the normal service.
 - Consequence: `echo test-zone 100 50 >/svc/power/ctl` shuts the machine down.
 - Fix: test builds only, or a separate `test` grant.
-- Owner: no. Confidence: verified (who holds the mount unaudited).
+- Owner: no. Confidence: verified.
+- Verification (second reading, 2026-12-27): confirmed. Severity low: holders found are cpu (so remote sessions), board-test and a volume app granted `power`; a cpu session can already rewrite the ESP.
 
 ### F-services-40 — power mounts all of devmgr's /dev
 - Kind: design mistake
@@ -203,6 +207,7 @@ Paths are relative to `/Users/jkane/Projects/OS/VectraOS` (read-only original). 
 - Consequence: a `new` stream that fills its queue (any file longer than ~370 ms written fast) blocks for good.
 - Fix: signal both nodes; better, make waiters belong to the stream.
 - Owner: no. Confidence: verified by reading both sides; not run.
+- Verification (second reading, 2026-12-27): confirmed. The queue threshold is max(64 KiB, about 375 ms). The native test writes under it, so cannot catch this.
 
 ### F-services-45 — no common rule for what survives a restart
 - Kind: design mistake

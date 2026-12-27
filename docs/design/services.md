@@ -1,7 +1,11 @@
 # Services: design
 
-Scope: network, name service, node-to-node access (9P gate, cpu, swarm), factotum, time, crash records, console and input, plumber, /proc, power, audio, board test.
-Not here: file system services, block services, radharc, launcher, devmgr, drivers (other documents). Where a service leans on one of those, the dependency is stated as an assumption (A-n).
+Scope: network, name service, node-to-node access (9P gate, remote sessions), factotum, time, crash records, console and input, plumber, /proc, power, audio, board test.
+Not here: file system services, block services, the compositor, launcher, devmgr, drivers (other documents). Where a service leans on one of those, the dependency is stated as an assumption (A-n).
+
+Remote sessions are a first-class goal, built before the desktop ([remote loop](../architecture/remote-loop.md)). Swarm membership, unlock answering and replication are deferred (§3.4, §3.6). Services are dynamic programs like any other ([system §11](system.md)), except the remote set ([platform §7.1](platform.md)), which is statically linked in bootfs. Until a release candidate's feature freeze no protocol or format version is enforced: both ends are built together. Product prefix, ports and magic numbers: [names](../architecture/names.md).
+
+The first release candidate is the Orange Pi 6 Plus with every base component and no GPU, NPU or VPU driver ([scope](../architecture/scope.md)).
 
 Marks: `[changed: F-services-NN]` = differs from the Swift original; the finding says why. "(read)" = behaviour read in the original's code. "(doc)" = taken from a man page or decision only. "(proposed)" = new here, not in the original.
 
@@ -9,37 +13,32 @@ Marks: `[changed: F-services-NN]` = differs from the Swift original; the finding
 
 ## 1. Purpose and scope
 
-A service is a user program that serves a file tree (and, where bulk or typed calls demand it, typed channels) and holds only the authority its manifest grants. Plan 9 is the model for the trees (`/net`, factotum, plumber, ndb, `cons`/`mouse`, `/proc`), not for their permission system.
+A service is a user program that serves a file tree (and, where bulk or typed calls demand it, typed sessions) and holds only the authority its manifest grants. In this page a *channel* is a session ([system §3.3](system.md)). Plan 9 is the model for the trees (`/net`, factotum, plumber, ndb, `cons`/`mouse`, `/proc`), not for their permission system.
 
 | Service | Tree (usual mount) | Holds | Purpose |
 |---|---|---|---|
 | net | `/net` | one NIC data path | IPv4/IPv6, TCP, UDP, DHCP, neighbour discovery |
 | ndb (cs, dns) | `/net/cs`, `/net/dns` | net, database files | dial-string translation, DNS |
-| gate | `/svc/gate` | net, factotum, namespace to export | node-to-node: listen, authenticate, export, import, remote sessions, unlock answering |
-| swarm | `/svc/swarm` | the membership file | membership, roles |
+| gate | `/svc/gate` | net, factotum, namespace to export | node-to-node: listen, authenticate, export, import, remote sessions |
 | factotum | `/mnt/factotum` (per client) | keys | authentication without giving keys to clients |
 | time | `/svc/time` | right to set the clock | wall clock |
-| crash | `/svc/crash` | exception channel, `/data/crash` | crash records |
 | console | `/svc/console` | log ring, boot framebuffer | log on screen |
-| kbdfs | `cons`, `kbd` | console write | keys to characters |
-| mouse | `mouse` | – | pointer state |
+| input | `cons`, `kbd`, `mouse` | input devices, console write | one event stream; keyboard layout and repeat; text views |
 | plumber | `/mnt/plumb` | launcher start | message routing |
-| proc | `/proc` | launcher's handles | process view and control |
 | power | `/svc/power` | cpufreq writes, thermal readings, power-off | thermal and performance policy |
 | audio | `/svc/audio` | audio playback lease | mixer |
 | board-test | – | read and control of most of the above | hardware acceptance run |
 
-`cpu`, `9gate`, the swarm's ports and the unlock answerer are one listener service here, called **gate** `[changed: F-services-06]`.
+`/proc` and crash records belong to the launcher (§3.11). `cpu`, `9gate` and the node's other listeners are one service, **gate** `[changed: F-services-06]`. A key service, `keyd`, that asks for volume passphrases through the trusted prompt (or on the console when no compositor is up) is proposed (open decision 22).
 
 ### Assumptions on other areas
 
 | A | Assumption |
 |---|---|
-| A1 | The launcher starts services from manifests, restarts them, hands each the handles it was granted, and lets a mount reconnect to a restarted instance (D100). |
-| A2 | A manifest grant can carry scope words that the launcher passes to the served service at the time it opens a client's tree (factotum uses this; so should net, proc, plumber). |
-| A3 | devmgr publishes device directories (`ether0/{clone,addr,stats,…}`, `audio/0`, `thermal`, `cpus`, `rtc0/rtc`, `framebuffer`) and gives each input driver its own channel to kbdfs/mouse. |
+| A1 | The launcher starts services from manifests, supervises them, and keeps each service's endpoint. It mints the client badges itself; a badge's cookie is a grant-record id, and a restarted service asks the launcher for the table. A client reconnects to the same endpoint with its identity intact ([system §7.3](system.md), D100). App grants and install records are in a trusted store outside the encrypted volume, writable only by the launcher. |
+| A2 | A grant record carries the scope words and, for a confined subtree, a (path, rights) pair (factotum uses the words; so do net and the plumber). |
+| A3 | devmgr publishes device directories (`ether0/{clone,addr,stats,…}`, `audio/0`, `thermal`, `cpus`, `rtc0/rtc`, `framebuffer`) and gives each input driver its own channel to the input service. |
 | A4 | The file system offers atomic replace (write new file, sync, rename over). Required by §2.6. |
-| A5 | The kernel delivers a fault to a user-space holder and can keep the faulting thread stopped until released (§3.11). If not, crash records are launcher-written and nothing is held. |
 
 ---
 
@@ -48,26 +47,29 @@ A service is a user program that serves a file tree (and, where bulk or typed ca
 These apply to every service. The original had each service solve them separately, or not at all.
 
 ### 2.1 One server library
-- A service declares files: **text** (whole-value read, line write), **stream** (read waits for data, write waits for room), **ctl** (one command per write), **directory** (static or refreshed on walk), **typed** (hands out a channel of a protocol).
+- One server library for every service: [system §4.7](system.md), with these file kinds. A service declares files: **text** (whole-value read, line write), **stream** (read waits for data, write waits for room), **ctl** (one command per write), **directory** (static or refreshed on walk), **typed** (hands out a session of a protocol).
 - A stream is either shared or **per channel** (each open has its own reader state).
 - A held call (read with no data, write with no room) is woken by `ready(file)`. `ready` wakes every held call on that file and only that file. A service that makes several files over one source must signal each; the library should make the waiter set belong to the **source object**, not the file name, so this cannot be forgotten `[changed: F-services-42]`.
-- **Cancel** is part of the node protocol: a held call can be withdrawn by its caller, and closing the channel withdraws all of them. The gate maps a 9P `Tflush` to it `[changed: F-services-14]`.
-- Vestra: a suspending server handler on a fiber replaces both "return nil and be woken" and the original's thread per blocking request. A held call is then a parked fiber; cancel is a `throws(Cancelled)` from the suspension point (SPEC §12.6, §12.7).
+- **Server model.** One dispatcher thread per server, which may keep reply tokens and answer them later. Fibers are a library convenience over that, not a second model: a held call may be a parked fiber (SPEC §12.6, §12.7).
+- **Clients** need not block: `call_start` returns a pending call that is a wait-set source and can be cancelled, and several calls may be in flight on one session ([kernel §3.4](kernel.md)).
+- **Cancel** is the kernel's. When a held call is cancelled, times out or loses its caller, the server gets CALL_GONE naming the token and drops the waiter `[changed: F-services-14]`. There is no cancel message or method. A client that must know whether a write happened uses an operation that says so.
+- Errors come from the one error enum of the system layer.
 
 ### 2.2 Authority is what you were handed
 - No service authorises by comparing a path string, a program name, or a conversation number `[changed: F-services-15, F-services-24]`.
 - Scope is **deny by default**: a client with no scope words gets nothing beyond the harmless read-only files `[changed: F-services-01]`.
-- Each mutating interface has its own grantable tree: e.g. `power/status` and `power/test` are different grants; `console/write`, `console/handoff`, `kbdfs/kbin`, `mouse/mousein`, `time/ctl` likewise `[changed: F-services-35, F-services-39]`.
-- A client object (conversation, stream, lease, auth session, port reader) belongs to the channel that made it and dies with that channel. It is named in other clients' views for listing only, never openable by them.
+- Each mutating interface has its own grantable tree: e.g. `power/status` and `power/test` are different grants; `console/write`, `console/handoff`, `input/kbin`, `input/mousein`, `time/ctl` likewise `[changed: F-services-35, F-services-39]`.
+- A client object (conversation, stream, lease, auth session, port reader) belongs to the session that made it and dies with that session. It is named in other clients' views for listing only, never openable by them.
 - Vestra: these are capability values; a `capability struct` with a private field cannot be minted outside its service (SPEC §8.1). Conversations and leases are `linear` handles so a path that forgets to close does not compile (SPEC §5.5).
 
 ### 2.3 Bounds
 Every queue, table and pool has a stated bound and a stated behaviour at the bound. No thread or fiber is created by a remote peer without a global and a per-peer limit `[changed: F-services-08]`.
 
 ### 2.4 Time limits on peers
-Any wait on something outside this machine has a deadline: handshake (10 s), idle gate connection (keepalive or ping every 30 s, dead after 3 misses), DNS query, TCP (keepalive available and on for gate connections) `[changed: F-services-13]`. (Values proposed.)
+Every wait takes a deadline and a leeway ([kernel §3.1](kernel.md)). Any wait on something outside this machine has a deadline: handshake (10 s), idle gate connection (keepalive or ping every 30 s, dead after 3 misses), DNS query, TCP (keepalive available and on for gate connections) `[changed: F-services-13]`. (Values proposed.)
 
 ### 2.5 Restart and device loss
+- Supervision is one library (policy and restart counters), used by the launcher for services and by devmgr for drivers. Clients follow one rule, [system §5.1](system.md): reconnect and retry a side-effect-free batch once.
 - Every service declares what state survives its restart: **kept** (on the volume), **rebuilt** (re-derived from others on start), or **lost** (documented).
 - A service that registered something with another service (a listener in net, a tree in gate, a key in factotum) re-registers when that service restarts. Registration is by *desired state*, reconciled in a loop, never by a one-shot "asked" flag `[changed: F-services-11, F-services-12]`.
 - A lost device is an ordinary state of the service (link down, no sound card), not a process exit `[changed: F-services-45]`.
@@ -77,15 +79,15 @@ Any wait on something outside this machine has a deadline: handshake (10 s), idl
 | net | static configuration | DHCP, RA, neighbours | all connections |
 | ndb | database files | DNS cache | – |
 | gate | listeners, trust, imports (desired state file) | sessions re-dialled | live sessions |
-| swarm | membership file | roles applied | – |
 | factotum | node key, keys marked `keep` | – | typed passwords, "once" consents |
 | plumber | user rules file | ports | held and unread messages |
-| kbdfs, mouse | keymap choice | – | typed-ahead input |
-| crash | records | – | held processes |
+| input | keymap choice | – | typed-ahead input |
 | audio | volume (proposed) | device lease | streams |
 | power | – | step (starts highest) | test zones |
 
 (The "kept" rows for gate, factotum, plumber are proposed; the original keeps none of them.)
+
+What gate and net need in order to be reached (node key, trusted keys, network settings) must be readable before any volume opens. Where it is kept is open decision 25.
 
 ### 2.6 Persistent files
 Replace files atomically: write `name.new`, sync, rename. Never overwrite in place then truncate `[changed: F-services-17]`. One mount point for the writable volume for all services: `/data` `[changed: F-services-30]`.
@@ -156,28 +158,28 @@ Internal structure (proposed):
 
 `/net/cs`: write a dial string, read back lines `clonefile address!port`, in preference order. `refresh` rereads the database. `/net/dns`: write `name type`, read answer lines. Both are per-open request/reply.
 
-- Database: ndb(6) tuples. Files, in search order: the image's read-only base, then `/data/lib/ndb/local`, then `/data/lib/ndb/swarm`. The user can change names without rebuilding the image `[changed: F-services-30]`.
+- Database: ndb(6) tuples. Files, in search order: the image's read-only base, then `/data/lib/ndb/local`. The user can change names without rebuilding the image `[changed: F-services-30]`.
 - cs yields clone paths relative to the caller's `/net`, not a hard-coded `/net` (proposed; original hard-codes it, a documented BUG).
 - Resolver: random id **and** random source port; accept only replies from the server asked; cache only records within the bailiwick of the question (the queried name and its CNAME chain); cache bound 512, negative caching per RFC 2308; TCP on truncation; EDNS0 advertised size 1232 (proposed) `[changed: F-services-26]`.
 
 ### 3.3 gate: one authenticated front door
 
-One program, one port (proposed: 17019), one Noise handshake, one trust check, then a service selector `[changed: F-services-06]`.
+One program, one port (proposed: 17019, [names](../architecture/names.md)), one Noise handshake, one trust check, then a service selector `[changed: F-services-06]`. This is the one definition of the node-to-node protocol; [system §6](system.md) holds only the 9P mapping.
 
 ```
 transport   Noise_IK_25519_ChaChaPoly_SHA256; frames: 2-byte BE length + ciphertext
-prologue    "vectra gate 1"
+prologue    "vectra gate 1"          (a fixed string; no compatibility promise)
 first record from initiator:  service name + arguments
-services    export <tree>   9P2000 (+ vectra extensions) serving a granted tree
-            session <command>   run a command on this node with the caller's offered tree at /mnt/term
+services    export <tree>       9P2000 (+ vectra extensions) serving a granted tree
+            session <op> …      a built-in operation, or a command on this node
 plain port 564 (optional, off by default): unauthenticated 9P2000 for v9fs/9front, per listener allow list
 ```
 
 - Keys: the node's static key lives in factotum; gate receives transport keys only, never the private key (read; keep).
 - Rekey or close after 2^32 messages or 1 h (proposed; original never rekeys).
-- Unlock answering (§3.6) is deliberately **unauthenticated** and so is a separate listener with its own rate limit.
+- No version is negotiated or checked until a release candidate's feature freeze; records are still bounds- and type-checked when decoded. A push sends a consistent set from one build, and the host tool keeps the client built with each base until a newer one is committed ([remote loop](../architecture/remote-loop.md) R10, R12).
 
-**Trust.** One list: the swarm membership file (roles included) plus locally added keys, kept in `/data/lib/gate/trust`. Each service requires a role: `session` needs `terminal`; `export` needs any member or a per-export key list `[changed: F-services-06]`.
+**Trust.** One static list of keys with roles, added locally or by the image build. Each service requires a role: `session` needs `terminal`; `export` needs any listed key or a per-export key list `[changed: F-services-06]`.
 
 **ctl** (`/svc/gate/ctl`, admin scope only): `trust KEY [role…]`, `untrust KEY`, `export NAME PATHHANDLE`, `listen`, `unlisten ADDR`, `import ADDR NAME [aname]`, `unimport NAME`. All reversible and retryable; a failed import's name is free for a new attempt `[changed: F-services-11]`.
 
@@ -186,8 +188,8 @@ plain port 564 (optional, off by default): unauthenticated 9P2000 for v9fs/9fron
 - A tree that must not expose some files (the file system's `ctl`) is served as a separate subtree without them; gate has no name blacklist `[changed: F-services-15]`.
 - Access mode per export: `ro` or `rw` (proposed; original: every admitted caller gets read-write).
 - `Tversion` may arrive at any time and resets all fids (9P requirement); duplicate tags are a protocol error (proposed; unchecked in original).
-- `Tflush` cancels the outstanding request (§2.1) and answers at once `[changed: F-services-14]`.
-- Requests run on fibers, bounded per connection (e.g. 64 in flight); excess waits in the socket.
+- `Tflush` cancels gate's pending call for that tag (§2.1) and answers at once `[changed: F-services-14]`.
+- Requests in flight are bounded per connection (e.g. 64); excess waits in the socket.
 - 9P2000 errors are strings on the wire; keep one table code↔string at the edge only.
 
 **Import.**
@@ -195,8 +197,24 @@ plain port 564 (optional, off by default): unauthenticated 9P2000 for v9fs/9fron
 - Between VectraOS nodes, extensions carry what 9P lacks: rename across directories, truncate, sync, attributes, watch (D151). Without an extension the operation returns `unsupported`.
 - Directory reads keep the server's cursor; no rescan from zero.
 
-**Remote session** (cpu).
-- The client offers a tree it *chooses*: by default console (`/dev/cons`, `consctl`, notes) and its current working directory; `-n` adds named directories. It never exports `/` by default `[changed: F-services-05]`.
+**Built-in session operations.** Served by gate and the remote set itself, so they work with no shell, volume or desktop:
+
+| Operation | Effect |
+|---|---|
+| `status` | build, slot, trial and commit mode, services |
+| `log` | the log ring's tail since boot, then follow, with sequence numbers |
+| `push` | files into memory on the node, length and SHA-256 checked before use |
+| `run` | start a pushed program |
+| `restart` | restart a service or driver, or replace it with a pushed one; hot reload a module ([system §11.11](system.md)) |
+| `warmboot` | start a pushed kernel and bootfs without firmware ([platform §4.4](platform.md)) |
+| `update`, `commit`, `rollback` | slot update and trial ([platform §3.5, §4.2](platform.md)) |
+| `reboot` | |
+| `panic-record` | the verified record of the last kernel panic |
+
+The operations that change the machine need role `admin` (proposed). Replacing part of the remote set while it runs is itself a trial: the old image is kept, and restored unless the host reconnects within 30 s (proposed).
+
+**Command session** (cpu). `session <command>` runs rc when the image has it.
+- The client offers a tree it *chooses*: by default console (`/dev/cons`, `consctl`, notes) and its current working directory; `-n` adds named directories. It never exports `/` by default `[changed: F-services-05]`. The command sees it at `/mnt/term`.
 - The server builds the session namespace from a **session manifest**, narrower than gate's own authority; no factotum or gate ctl unless the caller's role is `admin` `[changed: F-services-05]`.
 - Exit status returns to the client on every transport `[changed: F-services-09]`.
 - Interrupt from the client reaches the session's program on every transport `[changed: F-services-10]`.
@@ -204,32 +222,20 @@ plain port 564 (optional, off by default): unauthenticated 9P2000 for v9fs/9fron
 - The clear-text serial link exists only as a development image option with its own build flag, not as a second product transport `[changed: F-services-07]`.
 - On-link restriction, if kept, is asked of net as a typed query ("is this address on-link?"), not parsed out of `/net/iproute` text.
 
-### 3.4 swarm
+### 3.4 swarm (deferred)
 
-Membership file, ndb form:
-
-```
-swarm=NAME  serial=42  signer=<ed25519 public key>
-sys=board  key=<64 lower-hex>  roles=cpu,file  ip=192.168.0.24  export=…
-sys=dev    key=<64 lower-hex>  roles=terminal
-sig=<ed25519 signature over everything above>
-```
-
-- A node accepts a new file only if signed by the swarm's signer and `serial` is greater than its own `[changed: F-services-16]` (owner decision Q2).
-- Distribution is over gate (`push` service), applied atomically (§2.6), then: cs told to refresh, `nodes/` rebuilt, roles **reconciled** (started and stopped) `[changed: F-services-12]`.
-- `file` role: swarm tells gate the desired export; it re-asserts whenever gate restarts.
-- Tree: `status`, `nodes/<sys>`, `ctl` (`apply <file>`, admin).
+Not in the first release candidate: trust is gate's static list. Kept for when it returns: one membership file in ndb form (nodes, keys, roles), accepted only if signed by the swarm's signer with a higher `serial` `[changed: F-services-16]`, distributed over gate and applied atomically, with roles **reconciled**, not merely started `[changed: F-services-12]`.
 
 ### 3.5 factotum
 
-Protocols: `pass`, `scram-sha-256` (RFC 5802/7677), `ed25519` (RFC 8032, server signs), `noise-ik`, `mcr` (McCallum-Relyea unlock).
+Protocols: `pass`, `scram-sha-256` (RFC 5802/7677), `ed25519` (RFC 8032, server signs), `noise-ik`. McCallum-Relyea (`mcr`) returns with unlock (§3.6).
 
 Per-client tree: `auth` (typed: `start(pattern, role)`, `publicKey(pattern)`), and with `admin` also `ctl`.
 
 | Operation | Rule |
 |---|---|
 | scope | grant lines are key patterns; a request must lie **within** one. **No grant lines = no keys** `[changed: F-services-01]` |
-| create key | only `ctl key …` / `ctl generate …` or a grant line marked `generate`. Looking up a public key never creates one; the node's own noise-ik and unlock keys are generated once at first boot `[changed: F-services-02]` |
+| create key | only `ctl key …` / `ctl generate …` or a grant line marked `generate`. Looking up a public key never creates one; the node's own noise-ik key is generated once at first boot `[changed: F-services-02]` |
 | match | exactly one key must match; two matching keys is an error naming both (proposed; original takes the first) |
 | `pass` | returns the secret to the client, so it needs a grant line that says `pass`, and consent `always` by default |
 | consent | `never` \| `once` (per app and key, until restart) \| `always`. A question dies with its session (original leaves it on screen) |
@@ -237,15 +243,15 @@ Per-client tree: `auth` (typed: `start(pattern, role)`, `publicKey(pattern)`), a
 
 Auth session: `start` carries the parameters; `step(peerBytes) -> (bytes, done)`. Parameters are not passed as a first "peer message" `[changed: F-services-03]`.
 
-Lock screen: factotum is the password checker; it keeps trying to open the window system's `lock` file for as long as it runs (backoff to 5 s), never gives up `[changed: F-services-04]`.
+Lock screen: factotum is the password checker and is the compositor's lock client ([desktop §3.6](desktop.md)): it says it is ready, asks the unlock question, verifies the password itself and unlocks. It keeps reconnecting for as long as it runs (backoff to 5 s) and never gives up `[changed: F-services-04]`.
 
-Storage: node keys and `keep` keys in `/data/lib/factotum/`, atomic replace, encrypted by the volume (owner decision Q3). Nothing secret in the boot image in product images.
+Storage: `keep` keys in `/data/lib/factotum/`, atomic replace, encrypted by the volume. The node key is the exception: it must be readable before any volume opens (open decision 25). Product boot images carry no secrets.
 
 Vestra: the secret-holding types are not `Copy` and zero themselves in `deinit`; session handles are `linear`.
 
-### 3.6 Unlock answerer
+### 3.6 Unlock answerer (deferred)
 
-A node holding the answering key replies to a McCallum-Relyea request. Anyone on the LAN can get an answer; by design that means "being on this network unlocks the disk" (Tang's model). Add: request deadline 5 s, at most 4 concurrent, rate limit, allow list of requesting keys optional, key rotation command. A node must be able to reach the point of asking **before** its own volume is open: its asker identity, if any, cannot live only on that volume `[changed: F-services-18]`.
+Not in the first release candidate; the volume keeps its key-slot type. Kept for when it returns: a McCallum-Relyea answerer (Tang's model: being on the network unlocks the disk) on its own unauthenticated listener, with a 5 s request deadline, at most 4 concurrent, a rate limit, an optional allow list and a key rotation command. A node must be able to ask **before** its own volume is open `[changed: F-services-18]`.
 
 ### 3.7 time
 
@@ -257,27 +263,28 @@ A node holding the answering key replies to a McCallum-Relyea request. Anyone on
 
 ### 3.8 console
 
-- Reads the kernel log ring (read-only, overwrite reader). Assumption for the kernel document: records carry sequence, time, CPU, severity, program id and whole lines (at least 120 bytes) and a wake object `[changed: F-services-34]`. The original has 64-byte slots, 40 bytes of text, no severity, polled every 100 ms.
+- Reads the kernel log ring (read-only, overwrite reader) and waits on `log_watch`; the record layout is [kernel §3.8](kernel.md) (sequence, time, CPU, severity, domain id, 160 bytes of text) `[changed: F-services-34]`.
 - Draws on the boot framebuffer until a compositor takes the screen via `handoff(channel)`; draws in a compositor window after; returns to the framebuffer if the window dies.
 - Tree: `status`, `screen` (text), `write`, `kprint` (stream of the last 64 KiB then follow, per reader), `handoff` (compositor grant only) `[changed: F-services-35]`.
 - Sends the compositor nothing until the framebuffer is released (handoff reply means "I will not draw again").
 - A console restarted while a compositor owns the screen must not draw on the framebuffer (needs an ownership token from devmgr/compositor; original draws over the desktop, doc).
 
-### 3.9 kbdfs and mouse
+### 3.9 input
 
-kbdfs tree: `kbd`, `cons`, `consctl`, `kbmap`, `layout`, `layouts`, `kbin`, `kbdin`.
-- `kbin` records: `(HID usage u8, down u8)`; a writer's held keys are released when its channel closes.
+One service for all input devices. It gives the compositor one event stream (usage, text, modifiers, motion; [desktop §3.2](desktop.md)), owns keyboard layout and repeat, and serves `cons`, `kbd` and `mouse` as text views of the same state `[changed: F-desktop-14]`.
+
+Keyboard tree: `kbd`, `cons`, `consctl`, `kbmap`, `layout`, `layouts`, `kbin`, `kbdin`.
+- `kbin` records: `(HID usage u8, down u8)`; a writer's held keys are released when its session closes.
 - `kbd` messages NUL-terminated: `k`/`K` + keys held, `c` + rune. While any `kbd` reader is open, runes go there, not to `cons`.
 - `cons` cooked: ^H erase, ^W word, ^U line, newline ends, ^D end of input, line ≤256; raw while a `consctl` that wrote `rawon` is open.
 - Layers: none, shift, altgr, ctl, shiftaltgr, mod4, altgrmod4. Layouts us, uk, de. Modifiers are per seat (shared across keyboards), held keys per writer.
-- Delete interrupts the console's foreground process group, through a real group-note mechanism; if the kernel has none, the feature is not declared `[changed: F-services-32]`.
-- Echo and `cons` writes go to the console through a bounded queue drained by its own fiber; keyboard processing never waits for the screen `[changed: F-services-33]`.
+- Delete on the console interrupts the foreground process group: the launcher delivers a note to the group, which is a launcher concept; the kernel has no signals `[changed: F-services-32]`. A terminal stream is the same protocol everywhere ([desktop §3.13](desktop.md)).
+- Echo and `cons` writes go to the console through a bounded queue drained apart from input; keyboard processing never waits for the screen `[changed: F-services-33]`.
 
-mouse tree: `mouse`, `mousein`, `mousectl`.
+Mouse tree: `mouse`, `mousein`, `mousectl`.
 - `mousein` records, one per line: `m dx dy b [msec]`, `A x y b [msec]` (pixels), `a x y b [msec]` (0…2^31 across screen). Buttons 1,2,4 = left, middle, right; 8,16,32,64 wheel, momentary.
-- `mouse` reads: 49 bytes `m x y b msec ` (four 11-wide fields). Each reader gets current state when changed plus every button change, queue 16.
+- `mouse` reads: 49 bytes `m x y b msec ` (four 11-wide fields). Position is latest-wins; button changes are counted edges, queue 16.
 - `mousectl`: `buttonmap`, `swap`, `scrollswap`, `accelerated [n]`, `linear`, `reset`, `screen W H` (window system only).
-- Whether kbdfs and mouse survive the compositor's needs at all is Q6 (one input service would remove two processes).
 
 ### 3.10 plumber
 
@@ -288,7 +295,7 @@ Rules (plumb(6)): rulesets of `object verb arg` lines; `plumb to PORT`, `plumb a
 | Rule | |
 |---|---|
 | route | first ruleset whose patterns match wins |
-| delivery | every open reader of the port gets a copy; reader queue ≤32, oldest dropped and counted `[changed: F-services-36]` |
+| delivery | every open reader of the port gets a copy; reader queue ≤32; overflow leaves one `lost` record with a count, as in every event queue (the system layer's queue library) `[changed: F-services-36]` |
 | no reader | `client`: start, hold ≤32; `app`: ask launcher, hold; `start`: start and drop; else error |
 | rules | user rules file on the volume, **searched before** the built-ins, replaceable (truncate) `[changed: F-services-36]` |
 | grants | `send`; `read PORT`; `rules` (admin). Default: `send` only `[changed: F-services-36]` |
@@ -296,19 +303,20 @@ Rules (plumb(6)): rulesets of `object verb arg` lines; `plumb to PORT`, `plumb a
 
 ### 3.11 proc and crash records
 
-`/proc` is served by whatever holds the process handles (the launcher). One owner, one library `[changed: F-services-37]`.
+Both are the launcher's `[changed: F-services-37, F-services-38]`. It is every domain's fault handler, so there is no separate crash service and no process is held for a debugger.
 
 ```
 /proc/N/{status,args,ctl,note,notepg,jobs,regs}   /proc/cpu   /proc/memory
 ```
-- `status`: Plan 9 columns. Fields the kernel does not provide are not faked: either the kernel provides system time, start time and priority, or the line is shortened (Q8).
-- `ctl`: `kill`, `stop`, `start` (`stop`/`start` only if the kernel can).
-- `note`: only the notes the kernel can deliver; others are refused.
+- The launcher learns of ends through `domain_watch` (DOMAIN_GONE on an endpoint, no source limit) and reads end code, cause, CPU time and pages with `info(domain)`; a fault call carries the thread handle for registers ([kernel §3.3, §4.3](kernel.md)).
+- `status`: Plan 9 columns. Fields the kernel does not provide are not faked (Q8).
+- `ctl`: `kill`. There is no `stop`/`start`.
+- `note`: only the notes the runtime can deliver; others are refused.
 - N is never reused within a boot (use a 64-bit sequence).
-- Grant scope: `own` (the caller's job and below, default), `all`. Processes holding hardware are not killable by anyone but the launcher `[changed: F-services-37]`.
+- Grant scope: `own` (the caller's job and below, default), `all`. Processes holding hardware are not killable by anyone but the launcher.
 - `/proc/cpu`: `busy N` percent, sampled 1 Hz only while open; read waits for a change.
 
-Crash records (one writer: the crash service, or the launcher — one of them, Q5) `[changed: F-services-38]`:
+Crash records:
 
 ```
 /data/crash/N
@@ -318,19 +326,18 @@ attributes: Crash:Kind Program Pid Time Fault Address Count (Message for kernel)
 ```
 | Policy | Value (read) |
 |---|---|
-| merge | same program, exception, object-relative pc within 10 s → count++ (also across restarts of the recorder `[changed: F-services-38]`) |
+| merge | same program, exception, object-relative pc within 10 s → count++ (also across restarts of the recorder) |
 | keep | 32 records, 4 MiB, oldest evicted |
-| hold (if built) | ≤4 processes, ≤30 s, `release PID`; else kill at once |
-| notice | one per new record (if built) |
+| no volume | kept in memory; readable over a remote session |
 
-Kernel panics: the next boot publishes the reserved-region record (header magic, version, state, length, CRC-32C, sections message/registers/backtrace/log) as a record of kind `kernel`. Exactly one on-media format, defined by the kernel document; crash(6)/crashlog(6) describe the file and the RAM record respectively.
+Kernel panics: the next boot verifies the record, user space stores it as kind `kernel` and clears it, and `panic-record` (§3.3) returns it. Its layout and place are defined only in [kernel §4.5](kernel.md). On the Orange Pi 6 Plus RAM reads zero after a reset, so expect it to be lost; the serial console is the panic channel there.
 
 ### 3.12 power
 
-Inputs (from devmgr): `cpus` (CPPC: per-CPU lowest/nominal/highest performance and frequencies, desired register; or devicetree operating points with clock and supply), `thermal` (per zone temperature, passive, critical, polling; tenths of kelvin).
+Inputs (from devmgr): `cpus` (CPPC: per-CPU lowest/nominal/highest performance and frequencies, desired register), `thermal` (per zone temperature, passive, critical, polling; tenths of kelvin).
 
 Policy (read; keep): 8 steps, start highest. Any zone ≥ critical → orderly power-off (fs commit, devmgr quiesce), retried if still up after 10 s. No zones → highest. No zone readable → lowest. Any ≥ passive → one step down. All ≥5 °C below passive → one step up. Poll at the zones' period (≤1 s); 5 s while every zone is ≥20 °C below its trip and the step is highest.
-Changes (proposed): a zone that stops reading while others read counts as hot after 3 misses; step per thermal domain, not all CPUs together; tell the kernel the slowdown so budgets scale (Q9).
+Changes (proposed): a zone that stops reading while others read counts as hot after 3 misses; step per thermal domain, not all CPUs together. Scheduling budgets are not rescaled for a slowdown unless a measurement asks for it.
 Writes: desired-performance registers only through the SCMI agent / a driver (power maps nothing). Voltage raised before clock, lowered after. Refused writes are reported and not repeated.
 Tree: `status` (granted widely), `test` (test builds only: `test-zone T CRIT [PASSIVE]`, `test-zone off`) `[changed: F-services-39]`.
 Grants: the two devmgr files and the SCMI ctl, not all of devmgr's `/dev` `[changed: F-services-40]`.
@@ -341,15 +348,15 @@ Grants: the two devmgr files and the SCMI ctl, not all of devmgr's `/dev` `[chan
 - `new`: text control lines `speed N` (4000–192000), `chans N` (1–8), `bits 8|16|24|32`, `float`, `int`, then `data`; all later bytes are audio. Line ≤256.
 - `status`, `volume` (proposed master and per stream).
 - Queue per stream ≈370 ms, 64 KiB–1 MiB. Writers on **both** `audio` and `new` streams are woken when room appears `[changed: F-services-42]`.
+- Scheduling: the mix thread runs at a high fixed priority with a period budget ([kernel §4.2](kernel.md)). There is no deadline class or admission `[changed: F-services-43]`.
 - Mixing: f32 stereo at device rate; windowed-sinc resampler (24 zero crossings, Kaiser β 9.5, cutoff 0.96 Nyquist, 256 phases, ≤192 taps); clip; mono device gets average, extra channels silence.
-- Device use: lease playback stream on first frames, period 256 frames, render 2 periods beyond the device's holding, release after 1 s silence. Count `late` periods.
+- Device use: lease playback stream on first frames; period, buffer and clock as [drivers §3.10](drivers.md) states them (the clock is a kernel Counter); render 2 periods beyond the device's holding; release after 1 s silence. Count `late` periods.
 - No device: drop written data at playback rate so writers progress.
-- The mix thread runs under an admitted deadline reservation of one period; if the kernel has none, say so, don't claim it `[changed: F-services-43]`.
 - Device choice: `ctl device N`, follow hot-unplug by releasing and re-leasing (proposed).
 
 ### 3.14 board-test
 
-A test runner that executes independent small checks, each a program or function with its own deadline, and prints one verdict; a watchdog armed for the whole run reboots on a hang `[changed: F-services-44]`. Checks (read): every bound driver running; each disk has geometry; 1 MiB write/read on `/data`; USB buses enumerated; SCMI answers; GPU/VPU/NPU firmware booted; display flips a test pattern; CPU levels requested and clocks move; thermal zones read; GPU power cycle; tone played; link up and IPv4 lease. Each image lists its expected checks; a skipped expected check is a failure. Exit status 0 = pass; `reboot` argument restarts after the verdict.
+A test runner that executes independent small checks, each a program or function with its own deadline, and prints one verdict; a watchdog armed for the whole run reboots on a hang `[changed: F-services-44]`. Checks (read): every bound driver running; each disk has geometry; 1 MiB write/read on `/data`; USB buses enumerated; SCMI answers; display flips a test pattern; CPU levels requested and clocks move; thermal zones read; tone played; link up and IPv4 lease. GPU, VPU and NPU checks are added with their drivers, after the first release candidate. Each image lists its expected checks; a skipped expected check is a failure. Exit status 0 = pass; `reboot` argument restarts after the verdict.
 
 ---
 
@@ -372,7 +379,7 @@ selecting → requesting → checking → bound → renewing → rebinding → s
 Listener (desired-state reconciliation): `wanted → announcing → listening → (net lost) → announcing`, backoff 1 s. Imports likewise.
 
 ### 4.4 auth session
-`started → [needKey | needConfirm → answered] → exchanging → done | failed`. Closing the channel cancels any pending question.
+`started → [needKey | needConfirm → answered] → exchanging → done | failed`. Closing the session cancels any pending question.
 
 ### 4.5 audio
 `idle → (frames) leasing → playing → (1 s quiet | device lost | no period for 1 s) → idle`.
@@ -387,17 +394,18 @@ See §3.12. On restart it starts at highest and re-reads zones at once.
 
 ## 5. Budgets and how to check them
 
-| Budget | Value | Check |
-|---|---|---|
-| idle wakeups, 60 s, excluding network traffic | 0 (D215); original measured 5,582 with thermal poll and NIC interrupts | counted from `/proc` stats on the board; no automated check exists |
-| console | no periodic wake: log ring has a wake object | wakeup count with console running |
-| net | a flowing stream: no call per chunk with a ring; one copy each way; wakeups proportional to conversations with events | host test on an in-memory link counting wakes and copies |
-| gate node-to-node throughput | original ≈138 MB/s (D151, doc); target line rate (proposed) | two-node QEMU test |
-| audio | `late` = 0 while idle system plays 60 s | `status` |
-| crash | record written within 1 s of fault without blocking the fault path | test with a victim program |
-| time to usable | console draws during boot; time waits for RTC without blocking readers | boot test |
+Limits are in the one budget table, [platform §5](platform.md); they report and block no merge before RC1 stabilisation. This area's rows:
 
-Every state machine in §4 and every parser (TCP, DHCP, DNS, 9P, Noise, ndb, plumb, mcr) is a library with no I/O, tested hosted against fakes and fuzzed. The original does this for much of them (read: net/lib, plumber/lib, kbdfs/lib, power/lib); keep it.
+| Row | Check |
+|---|---|
+| `idle.wakeups` | counted from `/proc` stats on the board; includes the console (the log ring has a wake object) |
+| `net.stream_calls`, `net.copies` | host test on an in-memory link counting wakes and copies: no call per chunk with a ring, one copy each way, wakeups proportional to conversations with events |
+| `gate.throughput` | two-node QEMU test |
+| `audio.late` | `status` after 60 s of play on an idle system |
+| `crash.record_time` | test with a victim program; the fault path is not blocked |
+| `boot.console`, `time.read_unblocked` | boot test: the console draws during boot; time readers do not wait for the RTC |
+
+Every state machine in §4 and every parser (TCP, DHCP, DNS, 9P, Noise, ndb, plumb) is a library with no I/O, tested hosted against fakes and fuzzed. The original does this for much of them (read: net/lib, plumber/lib, kbdfs/lib, power/lib); keep it.
 
 ---
 
@@ -408,7 +416,6 @@ Every state machine in §4 and every parser (TCP, DHCP, DNS, 9P, Noise, ndb, plu
 | HID keyboard page usages 0x04–0xE7; keypad and nav behaviour depends on NumLock | services/kbdfs/lib/{Keyboard,Keymap}.swift |
 | ACPI CPPC `_CPC`: Sky1 highest/nominal 8192 (A720), lowest 2520, 800–2600 MHz; desired registers 32-bit in SystemMemory page 0x06590000 (SCMI fast channels) | docs/decisions/D130 |
 | Sky1 thermal: 13 zones, passive 85 °C, critical 98 °C, `_TZP` 5 s, `_TMP` in 0.1 K via firmware SCMI mailbox | D130, D215 |
-| Orange Pi RV2: 1 GHz operating point unavailable (PLL2 D3 off) | man/8/power |
 | Sky1 HD Audio runs at 48,000 Hz | D219 |
 | RTC driver gives and takes `YYYY-MM-DDThh:mm:ssZ` | services/time |
 | arm64 external abort: ESR class 0x2F, or 0x20/0x24 with status 0x10–0x17 | services/crashd/lib/CrashFile.swift |
@@ -419,14 +426,10 @@ Every state machine in §4 and every parser (TCP, DHCP, DNS, 9P, Noise, ndb, plu
 
 | Q | Question | Recommendation |
 |---|---|---|
-| Q1 | Merge cpu, 9gate, swarm listeners and unlock into one gate? | yes (unlock keeps its own unauthenticated port) |
-| Q2 | Swarm membership: any member may push, or a signing key? | signing key with serial |
-| Q3 | Secrets at rest before volume encryption exists: accept plaintext node key? | accept for dev images only |
-| Q4 | Is "on the LAN" sufficient to unlock a stolen disk's volume (Tang model)? | make it opt-in per volume |
-| Q5 | Crash records: a separate crash service that holds the process (needs A5), or launcher-written records only? | launcher writes; drop hold until a debugger exists, then add |
-| Q6 | Keep kbdfs and mouse as two services speaking Plan 9 text, or one typed input service with text views? | one input service, same files |
+| Q3 | Secrets at rest on an image with no encrypted volume: accept a plaintext node key? | accept for dev images only (where the node key lives is open decision 25) |
 | Q7 | NTP client? | yes, small SNTP |
 | Q8 | Plan 9 `/proc` status columns with kernel support, or a shorter honest line? | shorter line |
-| Q9 | Should the kernel be told CPU slowdown so admitted budgets scale? | yes, with the kernel document |
 | Q10 | Keep the plain unauthenticated 564 listener for v9fs/9front? | yes, off by default |
 | Q11 | Capability scopes on net (dial/listen patterns): wanted from day one? | yes: cheap now, hard to add later |
+
+Also open: decision 22 (`keyd` as a service, §1).
