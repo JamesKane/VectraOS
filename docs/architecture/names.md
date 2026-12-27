@@ -6,7 +6,8 @@ a compatibility promise before a feature freeze (decision 30).
 | Thing | Value |
 |---|---|
 | product prefix (ESP directory, loader directory, prologues) | `vectra` |
-| ESP | `\EFI\vectra\` (loader), `\vectra\{a,b}\` and `\vectra\record.{0,1}` ([platform §3.1](../design/platform.md)) |
+| ESP | `\EFI\vectra\` (loader), `\vectra\{a,b}\`, `\vectra\record.{0,1}`, `\vectra\node\`, `\vectra\store\` ([platform §3.1](../design/platform.md)) |
+| boot stage, in each slot | `boot.efi` ([platform §4.1](../design/platform.md)) |
 | gate port and prologue | 17019, `vectra gate 1` ([services §3.3](../design/services.md)) |
 | plain 9P port (off by default) | 564 |
 | unlock port (deferred) | 17021, the original's `keyd` port |

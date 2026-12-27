@@ -229,7 +229,7 @@ Paths are relative to the original, `/Users/jkane/Projects/OS/VectraOS`. "Verifi
 - kind: design mistake
 - what: Merge commits through 2026-12-27 (`git log`) say "The board is away, so the owner had it merged before a board run, which is owed"; `docs/freeze.md` lists six owed board sessions. QEMU has no model of most Sky1 devices.
 - consequence: An unknown amount of the last weeks' code has never run.
-- recommended fix: Board tests are a `vx` target with a recorded result per commit (`hardware/runs.tsv`); a driver change without one is marked unverified in the support list, automatically.
+- recommended fix: Board tests are a `vx` target, run with a person present (decision 24), with a recorded result per commit (`hardware/runs.tsv`); a driver change without one is marked unverified in the support list, automatically.
 - needs owner decision: yes (whether to block merges)
 - confidence: verified
 

@@ -218,7 +218,7 @@ Text `icon 1`, then `e FILL PCT FILLTO PCT STROKE PCT OP…`; colour roles none/
 | Focus | launcher `start` and `plumb` carry the caller's focus token; no separate `passFocus` call to forget `[changed: F-desktop-61]` |
 | Restart of compositor | SDK reconnects, sends each window's state struct and images, replays last present; popups and views close; a window that fails to reopen is reported and dropped, not retried forever |
 | Restart of any server | one rule, [system §5.1](system.md): reconnect and retry a side-effect-free batch once; revocation is a distinct event `[changed: F-desktop-60]` |
-| Manifest | names the authority: `use`, `grant`, `mount`, `restart`, `export`, `hot` |
+| Manifest | names the authority: `use`, `grant`, `mount`, `restart`, `export`, `loads` ([system §7.3](system.md)) |
 | Size target | a minimal windowed app ≤12 SDK calls |
 
 ## 3.11 Hot reload
@@ -359,7 +359,7 @@ Order: allow buttons left, Deny right and apart. Drawn in fixed colours no theme
 
 ## 4.6 Lock
 
-Triggers: verb, C-A-D, `Minutes` idle. Locked: black plus unlock question; no window hears anything or reads the clipboard; chords off. C-A-D locked: clears the field. The lock flag persists in the trusted store, readable **before** any encrypted volume is opened `[changed: F-desktop-02]`. Encrypted volume locked: the passphrase question comes first and the compositor may serve only that prompt; boot continues for everything that does not need `/data`. New volumes are typed twice. (Who asks, proposed: a `keyd` service, open decision 22.) Typed secrets live in one linear buffer, wiped on every exit path; the input service delivers secret input without retaining copies `[changed: F-desktop-19]`.
+Triggers: verb, C-A-D, `Minutes` idle. Locked: black plus unlock question; no window hears anything or reads the clipboard; chords off. C-A-D locked: clears the field. The lock flag persists in the trusted store, readable **before** any encrypted volume is opened `[changed: F-desktop-02]`. Encrypted volume locked: the passphrase question comes first and the compositor may serve only that prompt; boot continues for everything that does not need `/data`. New volumes are typed twice. `keyd` asks ([services §1](services.md), decision 22), through the trusted prompt, or on the console when no compositor is up. Typed secrets live in one linear buffer, wiped on every exit path; the input service delivers secret input without retaining copies `[changed: F-desktop-19]`.
 
 ## 4.7 Input routing order
 

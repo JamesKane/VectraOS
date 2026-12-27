@@ -9,7 +9,7 @@ Paths are relative to the original unless they start `docs/design`. "D/" = `driv
 - Consequence: every DMA driver (and every NPU client) is trusted with all memory.
 - Fix: stream is an address space from day one; SMMUv3 backend early; identity mode listed as trusted.
 - Owner: yes. Verified.
-- Owner (decision 11, 2026-12-27): SMMUv3 is required in v1; drivers are confined, not listed as trusted. Masters with no SMMU in front are open decision 27.
+- Owner (decision 11, 2026-12-27): SMMUv3 is required in v1; drivers are confined, not listed as trusted. Masters with no SMMU in front are accepted as named `unconfined` exceptions (decision 27).
 
 ### F-drivers-02: design mistake: nothing orders power-down against a running consumer
 - What: D169/D170 supply leases were built, then dropped: Athanor has no such operation (man/2/ath-lease; `D/devmgr/Power.swift` passes `NoSupplies()`). `power <sky1-audss> off` cuts the audio domain under a running hda, whose next access is fatal (board backlog, buses item 4).

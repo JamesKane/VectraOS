@@ -11,7 +11,7 @@ Out, deliberately:
 | Out | Where it lives |
 |---|---|
 | Files, names, networking, drivers, ACPI AML, devicetree interpretation, PCI enumeration | user space |
-| UEFI calls (none after ExitBootServices); loading the kernel | loader |
+| UEFI calls (none after ExitBootServices); loading the kernel | loader and boot stage ([platform §4.1](platform.md)) |
 | Unix signals, fork | nowhere |
 | Page eviction policy and swap | pagers in user space |
 | Timers as objects | deadlines on waits |
@@ -71,7 +71,7 @@ Destroy is two-part: (1) advance the generation and refuse new pins; (2) run onc
 
 Set at creation, never exceeding the parent's: authorities (LOG: write the log; MINT_EXEC: make executable memory; HARDWARE: make the root lease), maximum priority `[changed: F-kernel-11]`, frame budget carved from the parent's `[changed: F-kernel-17]`.
 
-Every frame taken on a domain's behalf (pages, page tables, handle table, kernel objects) is charged to it. Over budget is BudgetExceeded; NoMemory means the machine is out. A domain may bind a pressure Signal with thresholds. Whether the signal can also be machine-wide is open decision 20.
+Every frame taken on a domain's behalf (pages, page tables, handle table, kernel objects) is charged to it. Over budget is BudgetExceeded; NoMemory means the machine is out. A domain may bind a pressure Signal with thresholds on its own budget. A holder of a lease that carries the right may bind one for the whole machine ("free memory is short"). The kernel only signals: it kills nothing for pressure, and the page cache is `fs`'s to shrink (decision 20).
 
 ### 2.5 Invariants
 
@@ -167,7 +167,7 @@ One operation, one number, one typed signature; no operation-code multiplexers `
 | Group | Operations (needed right) | Notes |
 |---|---|---|
 | handles | close; attenuate (in place); copy (GRANT), optionally into a domain (MANAGE); info (INSPECT) | info: kind, rights; Memory size and flags; Domain id |
-| memory | create(pages, flags, max, pager, stream, align); resize (RESIZE); supply (pager MANAGE, source MAP_READ); dirty, evict, fail (pager MANAGE); pressure_bind | §3.5 |
+| memory | create(pages, flags, max, pager, stream, align); resize (RESIZE); supply (pager MANAGE, source MAP_READ); dirty, evict, fail (pager MANAGE); pressure_bind(own domain or machine, signal, thresholds; machine needs a lease with the right) | §3.5 |
 | mappings | map (domain MANAGE; memory, offset, length, hint, access); unmap; protect | §3.5 |
 | threads | create (domain MANAGE, context BIND; entry, sp, arg, tls); set_tls (own thread) → START, INSPECT, DEBUG, MANAGE, GRANT, DESTROY; start; exit(code); info | sp 16-aligned; amd64 starts at sp-8. Registers zero but sp and arg; FP zero, exceptions masked (x87 CW 0x37F, MXCSR 0x1F80) |
 | scheduling | sched_create(kind, priority, quantum, budget, period); configure (MANAGE); info (INSPECT); bind (thread MANAGE, context BIND); yield | §4.2. A program's inherited context has BIND and GRANT only |
@@ -239,14 +239,14 @@ In Vestra: the reply token is a `linear` type in the server library, so a path t
 
 ### 3.7 Hardware
 
-A lease is a set: MMIO ranges, I/O port ranges, wired interrupt numbers, DMA identities (PCI requester ids and firmware-named platform streams), a message-vector budget and whether it may make a Trap `[changed: F-kernel-01]`. Every operation checks membership. `derive` takes a subset; vectors come out of the parent's budget and return when the child is severed.
+A lease is a set: MMIO ranges, I/O port ranges, wired interrupt numbers, DMA identities (PCI requester ids, firmware-named platform streams and platform-record names for masters firmware does not name), a message-vector budget, a mask of Trap functions and whether it may bind machine-wide memory pressure `[changed: F-kernel-01]`. There is no supply object (decision 21): the device manager derives one register lease per (driver instance, supply set) and ends it before it cuts a supply. Every operation checks membership. `derive` takes a subset; vectors come out of the parent's budget and return when the child is severed.
 
 | Operation | Needs | Rules |
 |---|---|---|
 | lease_root | HARDWARE | everything; also returns the RSDP address |
 | lease_derive | parent MANAGE | subset only |
 | window_create(parent, base, length, type) | lease MANAGE, or window DESTROY to divide it | types Device, WriteCombine, Cached. Never RAM, kernel, handoff, boot image, or config space of a bus the MCFG does not decode. Overlapping a live window of another type is Busy. Never executable |
-| line_wired(lease, number, level, active-low) | MANAGE | one holder; 1 vector; steered round the cores; masked when taken |
+| line_wired(lease, number, level, active-low, shared) | MANAGE | one holder, or several that all ask `shared` with the same trigger (else Busy); a shared arrival signals every holder and unmasks when all have acked (a holder that ends counts as acked); 1 vector; steered round the cores; masked when taken |
 | line_message(lease, requester, msix, count) | MANAGE | MSI 1, MSI-X 1-32; returns address, data, core per vector. The kernel never masks message vectors |
 | line_ack(bits), line_info, line_steer(vector, core) | line | ack before reading the device; steer returns new address/data for the driver to write; Busy (amd64) for a level interrupt in service |
 | stream_create(lease, identity) | lease MANAGE | identity: requester id, or an IORT named component (all its streams, one address space). Revoked or Busy if not free |
@@ -258,9 +258,9 @@ A lease is a set: MMIO ranges, I/O port ranges, wired interrupt numbers, DMA ide
 | destroy(window, line, stream) | DESTROY | handles become Revoked; unmapped everywhere before return |
 | lease_end(gone) / done / state / notify(signal, quiesce bits, clear bits) | DESTROY / MANAGE / INSPECT / INSPECT | §4.4 |
 | platform_framebuffer(lease) | INSPECT | base, size, width, height, stride, format |
-| trap_create(lease, mask) / trap_call(function) | | probe, reset, power off, warm boot, trace sampler, set UTC, set core capacity |
+| trap_create(lease, mask) / trap_call(function) | mask within the lease's | probe, reset, power off, warm boot, trace sampler, set UTC, set core capacity |
 
-Two Stream rules hold everywhere `[changed: F-kernel-02]`: the device address is opaque and chosen by the kernel, and whatever is not attached faults.
+Two Stream rules hold everywhere `[changed: F-kernel-02]`: the device address is opaque and chosen by the kernel, and, behind a unit, whatever is not attached faults.
 
 #### DMA confinement: SMMUv3
 
@@ -268,7 +268,7 @@ Required in v1 and part of Orange Pi 6 Plus bring-up (decision 11). Drivers are 
 
 | Concern | Design |
 |---|---|
-| discovery | IORT: units, root-complex id mappings, named components (platform devices), reserved memory ranges (RMR). The loader passes the table in BootInfo |
+| discovery | IORT: units, root-complex id mappings, named components (platform devices), reserved memory ranges (RMR). The boot stage passes the table in BootInfo |
 | one interface | a `Machine` IOMMU backend: claim, map, unmap, invalidate, release, drain faults. SMMUv3 is the first; it runs in QEMU arm64 (`iommu=smmuv3`) |
 | address space | one stage-1 translation per Stream (4 KiB pages), one context descriptor and ASID; several stream ids may share it |
 | stream table | covers every id the IORT routes to the unit, named components included |
@@ -289,11 +289,11 @@ Required in v1 and part of Orange Pi 6 Plus bring-up (decision 11). Drivers are 
 
 **Bring-up order.** (1) Stream semantics and the host backend, from the first ABI. (2) SMMUv3 in QEMU arm64, with tests that provoke a translation and a permission fault; virtio devices run behind it. (3) Board: the PCIe unit, before the first board driver that masters the bus (the NIC of the remote loop, then NVMe). No driver is bound to a master behind a unit that failed to come up. (4) The display unit (`0x0B1B0000`, off in firmware, one reserved range: the GOP framebuffer) with the display driver, then the NPU.
 
-**Unconfined masters.** A device with no unit in front cannot be confined this way. The IORT puts the NICs and NVMe behind the PCIe unit and the display and NPU behind the display unit. The GPU and video engine translate through their own MMUs, and the board's xHCI hosts and HD Audio are not among the IORT's named components. What v1 does about them is open decision 27; until it is answered, `status` names each one `unconfined`.
+**Unconfined masters** (decision 27). A device with no unit in front cannot be confined this way. The IORT puts the NICs and NVMe behind the PCIe unit and the display and NPU behind the display unit. The GPU and video engine translate through their own MMUs, and the board's xHCI hosts and HD Audio are not among the IORT's named components. These are accepted as named exceptions and `status` shows each `unconfined`; check on the board whether USB and audio pass a unit after all. After RC1 the kernel is to own the GPU's and video engine's page tables. Such a master still gets a Stream: attach pins the pages and returns physical addresses, direction and attach records are kept, and freeze and release work as below except that nothing stops the device's accesses, so pages are freed only after a confirmed reset or power cut.
 
 **Unknown, to find on the board.** Whether the PCIe unit is enabled at entry (the predecessor's notes say firmware leaves it on; an Athanor boot read it off, in bypass: possibly the boot path); which power domain the display unit sits in (the tables give it no supply); whether the reported event-queue interrupt storm occurs; whether a panic-time abort disturbs the framebuffer.
 
-amd64 (QEMU) is built and tested from the start (decision 31). The backend interface above must fit VT-d and AMD-Vi (per-device tables, a command queue, fault reports, interrupt remapping); no amd64 backend is required for RC1, and until one exists its devices are reported unconfined.
+amd64 (QEMU) is built and tested from the start (decision 31). The backend interface above must fit VT-d and AMD-Vi (per-device tables, a command queue, fault reports, interrupt remapping); no amd64 backend is required for RC1 (decision 28), and until one exists its devices are reported unconfined.
 
 **Panic quiesce list.** `quiesce_register(window, ops)`: bounded WRITE, UPDATE and POLL operations, at most 8 per set and 128 sets, registered by devmgr, removed with the window, replayed with no allocation or lock at panic and before warm boot.
 
@@ -358,9 +358,9 @@ In Vestra: each side is an affine endpoint over a `MutSpan`; a slot lent for fil
 
 ### 3.12 Boot interface
 
-- Handoff: the loader-to-kernel record is `BootInfo`, defined only in [platform §3.3](platform.md) (it includes the PSCI, IORT, MCFG, SMMU, reserved-region and seed facts the kernel needs). This section says only where it goes and what the first program gets.
-- Placement: an 8 MiB kernel region (handoff at +0x10000, image at +0x80000, panic record near the top), at the lowest address ≥ 4 GiB, else the highest below, 2 MiB aligned within one GiB, under 128 GiB; low windows arm64 1-4 GiB, amd64 16 MiB-2 GiB, rv64 2 MiB-4 GiB. Static PIE, RELATIVE relocations only. The loader zeroes what it allocates (firmware does not) and on arm64 cleans the image to the point of coherency before turning the MMU off.
-- First program: the kernel creates one domain, loads `userboot` from the boot image and passes a domain handle, the boot-image Memory, the log Memory (read-only), the command-line Memory and a read-only page of boot facts (slot, trial, boot partition GUID, warm-boot count, console); priority 5, timeshare, quantum 2, 4-page stack.
+- Handoff: the loader-to-kernel record is `BootInfo`, built by the slot's boot stage and defined only in [platform §3.3](platform.md) (it includes the PSCI, IORT, MCFG, SMMU, reserved-region and seed facts the kernel needs). This section says only where it goes and what the first program gets.
+- Placement: an 8 MiB kernel region (handoff at +0x10000, image at +0x80000, panic record near the top), at the lowest address ≥ 4 GiB, else the highest below, 2 MiB aligned within one GiB, under 128 GiB; low windows arm64 1-4 GiB, amd64 16 MiB-2 GiB, rv64 2 MiB-4 GiB. Static PIE, RELATIVE relocations only. The boot stage zeroes what it allocates (firmware does not) and on arm64 cleans the image to the point of coherency before turning the MMU off.
+- First program: the kernel creates one domain, loads `userboot` from the boot image and passes a domain handle, the boot-image Memory, the log Memory (read-only), the command-line Memory, the node files (read-only) and a read-only page of boot facts (slot, trial, boot partition GUID, warm-boot count, console); priority 5, timeshare, quantum 2, 4-page stack.
 - Boot image: 16-byte header (magic 0xA56D3FF9), entries of name length, data length, data offset, 4-byte aligned.
 - userboot is the first user process and only starts the launcher, the first service. (The original's is also the probes' bus manager and test driver.)
 
@@ -386,7 +386,7 @@ Call: queued → delivering → taken → answering → done, each step under th
 
 ### 4.3 Faults, paging, domain death
 
-A fault the kernel cannot fill becomes a call on the domain's fault endpoint: tag 0, words thread, kind, address, pc, sp, syndrome0, syndrome1, flags (bit 0 write). Kinds: 1 unmapped, 2 permission, 3 bus (past size, or no usable pager), 7 no memory. The reply tag is the verdict: 0 retry, 1 resume at word 0, 2 end thread, 3 end domain with word 0. With no endpoint the domain dies with code `0xFA17 << 48 | address`; a killed domain reports `0xDEAD << 48`.
+A fault the kernel cannot fill becomes a call on the domain's fault endpoint: tag 0, words thread, kind, address, pc, sp, syndrome0, syndrome1, flags (bit 0 write), and a handle to the faulting thread. Kinds: 1 unmapped, 2 permission, 3 bus (past size, or no usable pager), 7 no memory. The reply tag is the verdict: 0 retry, 1 resume at word 0, 2 end thread, 3 end domain with word 0. With no endpoint the domain dies with code `0xFA17 << 48 | address`; a killed domain reports `0xDEAD << 48`.
 
 A hole in paged memory is a call on its pager: tag 2, words thread, page index, 1, flags (bit 0 write); the badge names the memory. The pager supplies and replies resume. A domain cannot page its own memory.
 
@@ -428,7 +428,7 @@ The stripped release kernel's size (Athanor: 223-312 KB) and the longest
 interrupts-masked section (constant; `[changed: F-kernel-12]`) are watched the
 same way.
 
-Correctness: a model checker over the shipped source (pins, ring, signal raise, domain reap, lease end, CPU time); the host `Machine` for the whole core; QEMU boots on three arches; a test that walks page tables for W+X `[changed: F-kernel-22]`; board runs for cache and interrupt behaviour QEMU cannot show.
+Correctness: a model checker over the shipped source (pins, ring, signal raise, domain reap, lease end, CPU time); the host `Machine` for the whole core; QEMU boots on arm64 and amd64 (rv64 when it joins); a test that walks page tables for W+X `[changed: F-kernel-22]`; board runs for cache and interrupt behaviour QEMU cannot show.
 
 ## 6. Hardware facts worth keeping
 
@@ -484,7 +484,7 @@ ASID reuse (`core/AddressSpaceIds.swift`): a core leaves the root (ASID 0, ISB) 
 
 | Topic | Fact | Source |
 |---|---|---|
-| Entry | long mode on firmware's identity map; NXE, WP, OSFXSR, MP; the loader zeroes .bss (also rv64) | arch/amd64/start.S:69-87 |
+| Entry | long mode on firmware's identity map; NXE, WP, OSFXSR, MP; the original's loader zeroes .bss (also rv64) | arch/amd64/start.S:69-87 |
 | FP | XSAVE with AVX required, XCR0=7, 832-byte 64-aligned area, zeroed header; MXCSR 0x1F80 | arch.S:176-204 |
 | GDT | layout forced by syscall/sysret (STAR base 0x18). Return by IRETQ only | trap.S:366-372 |
 | Return hazard | non-canonical RIP faults IRETQ in ring 0: zero it if ≥ 2^47; force CS/SS; mask RFLAGS (no IOPL, TF, NT). Apply to every user-supplied register write | crucible/amd64/Crucible.swift:357 |
@@ -497,7 +497,7 @@ ASID reuse (`core/AddressSpaceIds.swift`): a core leaves the root (ASID 0, ISB) 
 | MSI | 0xFEE00000 \| apicid<<12, data = vector; 8-bit ids without remapping | |
 | TLB | no PCID or global pages: unmap = INVLPG locally, IPI others to flush all. The same IPI reloads I/O bitmaps | |
 | Caches | DMA and I-fetch coherent; CLFLUSH+MFENCE only for data surviving reset | |
-| Reset | 0x06 to 0xCF9; power off by the loader's PM1a port and value | |
+| Reset | 0x06 to 0xCF9; power off by the PM1a port and value from BootInfo | |
 | Warm boot | park secondaries in a blob outside the image; temporary identity tables; toggle CR4.PGE; copy | warm.S |
 
 ### 6.4 rv64
@@ -522,8 +522,7 @@ ASID reuse (`core/AddressSpaceIds.swift`): a core leaves the root (ASID 0, ISB) 
 1. Last-handle lifetimes for leases and scheduling contexts, replacing "dies with its maker"? (F-03)
 2. Donation through calls and lock owners as described? (F-11)
 3. Shared-address wait, or only Signals, Doorbells and Counters across domains? Keep signal wait beside Wait_Set? (F-08)
-4. Per-domain budgets and a pressure signal in the first ABI? (F-17) Machine-wide pressure is open decision 20.
-5. Speculative-execution threat model. (F-25)
-6. Are breakpoints and an interposed fault endpoint needed at once? Neither was built.
+4. Speculative-execution threat model. (F-25)
+5. Are breakpoints and an interposed fault endpoint needed at once? Neither was built.
 
-IOMMU scope is decision 11, the panic quiesce list decision 12; rv64 follows decision 1.
+IOMMU scope is decisions 11, 27 and 28, the panic quiesce list 12, memory pressure 20, supplies 21; rv64 follows decision 1.

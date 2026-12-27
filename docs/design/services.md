@@ -27,9 +27,12 @@ A service is a user program that serves a file tree (and, where bulk or typed ca
 | plumber | `/mnt/plumb` | launcher start | message routing |
 | power | `/svc/power` | cpufreq writes, thermal readings, power-off | thermal and performance policy |
 | audio | `/svc/audio` | audio playback lease | mixer |
+| keyd | admin only | trusted prompt, console, `fs` unlock capability | volume passphrases (decision 22) |
 | board-test | – | read and control of most of the above | hardware acceptance run |
 
-`/proc` and crash records belong to the launcher (§3.11). `cpu`, `9gate` and the node's other listeners are one service, **gate** `[changed: F-services-06]`. A key service, `keyd`, that asks for volume passphrases through the trusted prompt (or on the console when no compositor is up) is proposed (open decision 22).
+`/proc` and crash records belong to the launcher (§3.11). `cpu`, `9gate` and the node's other listeners are one service, **gate** `[changed: F-services-06]`.
+
+`keyd` is its own service (decision 22). It asks for a volume passphrase with the compositor's trusted prompt when the compositor is up and on the console otherwise, unlocks `fs` over an admin capability, and holds the key in locked memory so that a restarted `fs` needs no second prompt ([storage §4.6](storage.md)). `fs` does no console or network I/O. It is not part of the remote set.
 
 ### Assumptions on other areas
 
@@ -84,10 +87,11 @@ Every wait takes a deadline and a leeway ([kernel §3.1](kernel.md)). Any wait o
 | input | keymap choice | – | typed-ahead input |
 | audio | volume (proposed) | device lease | streams |
 | power | – | step (starts highest) | test zones |
+| keyd | – | – | the held key: it asks again |
 
 (The "kept" rows for gate, factotum, plumber are proposed; the original keeps none of them.)
 
-What gate and net need in order to be reached (node key, trusted keys, network settings) must be readable before any volume opens. Where it is kept is open decision 25.
+What gate and net need in order to be reached (the node files: node key, trusted keys, network settings) must be readable before any volume opens. It is kept unencrypted in `\vectra\node\` on the ESP (decision 25), so anyone with the disk can impersonate the node. The boot stage reads it and it arrives in memory at userboot ([platform §3.3](platform.md)), so holding a session needs no disk driver. Changes (`trust`, settings) are written back through the ESP service; where that is not up they last until reset.
 
 ### 2.6 Persistent files
 Replace files atomically: write `name.new`, sync, rename. Never overwrite in place then truncate `[changed: F-services-17]`. One mount point for the writable volume for all services: `/data` `[changed: F-services-30]`.
@@ -208,7 +212,7 @@ plain port 564 (optional, off by default): unauthenticated 9P2000 for v9fs/9fron
 | `restart` | restart a service or driver, or replace it with a pushed one; hot reload a module ([system §11.11](system.md)) |
 | `warmboot` | start a pushed kernel and bootfs without firmware ([platform §4.4](platform.md)) |
 | `update`, `commit`, `rollback` | slot update and trial ([platform §3.5, §4.2](platform.md)) |
-| `reboot` | |
+| `reboot` | `reboot other` asks the loader to start the other OS once ([platform §4.1](platform.md)) |
 | `panic-record` | the verified record of the last kernel panic |
 
 The operations that change the machine need role `admin` (proposed). Replacing part of the remote set while it runs is itself a trial: the old image is kept, and restored unless the host reconnects within 30 s (proposed).
@@ -235,7 +239,7 @@ Per-client tree: `auth` (typed: `start(pattern, role)`, `publicKey(pattern)`), a
 | Operation | Rule |
 |---|---|
 | scope | grant lines are key patterns; a request must lie **within** one. **No grant lines = no keys** `[changed: F-services-01]` |
-| create key | only `ctl key …` / `ctl generate …` or a grant line marked `generate`. Looking up a public key never creates one; the node's own noise-ik key is generated once at first boot `[changed: F-services-02]` |
+| create key | only `ctl key …` / `ctl generate …` or a grant line marked `generate`. Looking up a public key never creates one; the node's own noise-ik key is made once: `vx` writes it at first deploy, and factotum generates one only where none exists and it can save it `[changed: F-services-02]` |
 | match | exactly one key must match; two matching keys is an error naming both (proposed; original takes the first) |
 | `pass` | returns the secret to the client, so it needs a grant line that says `pass`, and consent `always` by default |
 | consent | `never` \| `once` (per app and key, until restart) \| `always`. A question dies with its session (original leaves it on screen) |
@@ -245,7 +249,7 @@ Auth session: `start` carries the parameters; `step(peerBytes) -> (bytes, done)`
 
 Lock screen: factotum is the password checker and is the compositor's lock client ([desktop §3.6](desktop.md)): it says it is ready, asks the unlock question, verifies the password itself and unlocks. It keeps reconnecting for as long as it runs (backoff to 5 s) and never gives up `[changed: F-services-04]`.
 
-Storage: `keep` keys in `/data/lib/factotum/`, atomic replace, encrypted by the volume. The node key is the exception: it must be readable before any volume opens (open decision 25). Product boot images carry no secrets.
+Storage: `keep` keys in `/data/lib/factotum/`, atomic replace, encrypted by the volume. The node key is the exception: it is one of the node files on the ESP (§2.5, decision 25). Slot images carry no secrets.
 
 Vestra: the secret-holding types are not `Copy` and zero themselves in `deinit`; session handles are `linear`.
 
@@ -356,7 +360,7 @@ Grants: the two devmgr files and the SCMI ctl, not all of devmgr's `/dev` `[chan
 
 ### 3.14 board-test
 
-A test runner that executes independent small checks, each a program or function with its own deadline, and prints one verdict; a watchdog armed for the whole run reboots on a hang `[changed: F-services-44]`. Checks (read): every bound driver running; each disk has geometry; 1 MiB write/read on `/data`; USB buses enumerated; SCMI answers; display flips a test pattern; CPU levels requested and clocks move; thermal zones read; tone played; link up and IPv4 lease. GPU, VPU and NPU checks are added with their drivers, after the first release candidate. Each image lists its expected checks; a skipped expected check is a failure. Exit status 0 = pass; `reboot` argument restarts after the verdict.
+A test runner, run in a session with a person present (decision 24), that executes independent small checks, each a program or function with its own deadline, and prints one verdict; a watchdog armed for the whole run reboots on a hang `[changed: F-services-44]`. Checks (read): every bound driver running; each disk has geometry; 1 MiB write/read on `/data`; USB buses enumerated; SCMI answers; display flips a test pattern; CPU levels requested and clocks move; thermal zones read; tone played; link up and IPv4 lease. GPU, VPU and NPU checks are added with their drivers, after the first release candidate. Each image lists its expected checks; a skipped expected check is a failure. Exit status 0 = pass; `reboot` argument restarts after the verdict.
 
 ---
 
@@ -426,10 +430,9 @@ Every state machine in §4 and every parser (TCP, DHCP, DNS, 9P, Noise, ndb, plu
 
 | Q | Question | Recommendation |
 |---|---|---|
-| Q3 | Secrets at rest on an image with no encrypted volume: accept a plaintext node key? | accept for dev images only (where the node key lives is open decision 25) |
 | Q7 | NTP client? | yes, small SNTP |
 | Q8 | Plan 9 `/proc` status columns with kernel support, or a shorter honest line? | shorter line |
 | Q10 | Keep the plain unauthenticated 564 listener for v9fs/9front? | yes, off by default |
 | Q11 | Capability scopes on net (dial/listen patterns): wanted from day one? | yes: cheap now, hard to add later |
 
-Also open: decision 22 (`keyd` as a service, §1).
+Settled: the node key is kept unencrypted on the ESP (decision 25); `keyd` is its own service (22).

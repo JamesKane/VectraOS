@@ -113,8 +113,8 @@ error enum. Negative: kernel `Status` (unknown method = `unsupported`). 0 is inv
 
 A client attaches a **session** to a badge or endpoint (system/ipc/runtime/Connection.swift, wire(6)):
 
-- attach call: version, half size, a client-made Memory, a Doorbell on the
-  client's Signal. Reply: the session badge. A badge attaches lazily at first use.
+- attach call: the protocol's schema hash (§3.5), half size, a client-made
+  Memory, a Doorbell on the client's Signal. Reply: the session badge. A badge attaches lazily at first use.
 - Memory = request half | reply half | 16 KiB event ring; halves 64 KiB default, 2 MiB max.
 - Small messages ride in the call's 32 words; larger ones are written to the
   half and the call carries (offset, length, reply offset, reply room).
@@ -465,7 +465,8 @@ unknown directive, duplicate name, or use of a non-exporting service stops
 boot with file and line), starts services in dependency order, supervises.
 Restart policy and counters are one supervision library, used by the launcher
 for services and by devmgr for drivers. It keeps each service's endpoint and
-mints its badges (it holds REPLY). It holds the root lease only long enough to give it to the one hardware service.
+mints its badges (it holds REPLY). It holds the root lease only long enough to derive the few narrow leases that
+manifests name (memory pressure for `fs`, trace) and give it to the one hardware service.
 Policy and kernel backing are separate modules; policy is host-testable.
 
 **Manifest** (one directive a line, `#` comments, `service` first; parsed by §14):
@@ -477,7 +478,7 @@ Policy and kernel backing are separate modules; policy is host-testable.
 | loading | loads (serve this app's `lib/` and `hot/` at `/svc/hot`, §11.7), push (may mount pushed overlays) |
 | wiring | use S [as N] [optional]; mount PATH S[/sub] [before,after] [create] [optional]; grant S words |
 | lifecycle | restart never,on-failure,always; early; until; shutdown FILE TEXT; app LABEL; preferences; test; stack N; priority N |
-| authority | one `resource <name>` directive for every kernel right (mmio, iommu, msi, power, clock, profile, gpupriority, cpucontrol, info, tracing, debuglog, bootdata, bootfs, launcher, machine, programs) `[changed: F-system-22]` |
+| authority | one `resource <name>` directive for every kernel right (mmio, iommu, msi, power, clock, profile, gpupriority, cpucontrol, pressure, info, tracing, debuglog, bootdata, bootfs, launcher, machine, programs) `[changed: F-system-22]` |
 
 Volume apps (`apps/<name>/{manifest,bin,grants}`, D188) may use only the
 program's-own directives; services they `use` or `mount` must be in an install
@@ -516,7 +517,7 @@ restarts N), `apps`, `about`, `memory`, `crash`, `trace/*`, `ctl` (kill,
 restart, start APP [args], install, remove). A `start`-only variant exists.
 `/proc/<pid>/{status,args,ctl,note,notepg,jobs}` and `cpu`, `memory`, served by
 the launcher. `ctl` takes `kill`; there is no `stop` or `start` in v1.
-`/svc/machine`: `ctl` takes reboot, poweroff, warmboot; `warm/{kernel,bootfs}`.
+`/svc/machine`: `ctl` takes `reboot [other]`, poweroff, warmboot; `warm/{kernel,bootfs}`.
 
 **Per-client services** (`export per-client`): the launcher alone reaches the
 root; for each user it calls `Clients.open(client, grants, server_end)` so the
@@ -527,8 +528,7 @@ first, waiting until answered or the service ends (cap 60 s), with the waiter
 threads and sessions made in advance so a restart works when out of memory.
 Quiesce DMA before reset or warm boot. The remote set is stopped last, and a refused warm boot or reboot restarts what was stopped or resets ([remote-loop](../architecture/remote-loop.md) R8).
 
-Not carried: on-demand start and memory-pressure bands (D99, never built).
-Open question 2.
+Not carried: on-demand start (D99, never built; open question 2) and memory-pressure kill bands (decision 20).
 
 ## 8. fdio: POSIX over Node
 
@@ -568,7 +568,7 @@ do not carry over.
 ## Open questions for the owner (sections 1-9)
 
 1. Drop server-side mounts (devmgr's and `/srv`'s forwarding) for client-side "continue there"?
-2. Keep on-demand start and pressure bands as a goal? Recommendation: no, until a board needs it.
+2. Keep on-demand start as a goal? Recommendation: no, until a board needs it. (Pressure bands: decided, 20: no kill bands.)
 3. One open object (fid) with capabilities only for delegation: recommended yes.
 4. Node rights (read-only attenuation) from the first version: recommended yes. Owners and modes: recommended never, on device.
 5. Replace hashed ordinals plus schema hash with declared numbers? Recommendation: keep hashes.
@@ -623,7 +623,7 @@ One format: ELF64 `ET_DYN`, position-independent. One Vestra package builds one 
 | library | code shared by many programs (std, ipc, ui, text, ...) | yes |
 | module | loaded at run time by a program: an app's live code, or an extension | yes |
 
-There is one heap, one thread list and one panic handler per process, all in the root. The kernel, the boot loader, userboot and bootfs are static, since they run before anything can serve a library. Any other program may link statically; dynamic is the default. To hot reload an app, keep `main` thin and put the work in a module; release builds are the same shape, so there is no second build path.
+There is one heap, one thread list and one panic handler per process, all in the root. The loader, boot stage, kernel, userboot and bootfs are static, since they run before anything can serve a library, and so is the remote set ([platform §7.1](platform.md)), so that a session depends on no library. Any other program may link statically; dynamic is the default. To hot reload an app, keep `main` thin and put the work in a module; release builds are the same shape, so there is no second build path.
 
 ### 11.2 One loader, inside the process
 
@@ -679,7 +679,7 @@ One model for every image, so a module may use TLS `[changed: F-desktop-72]`. Ea
 | an app's `apps/<name>/{lib,hot}` at `/svc/hot` | launcher, from files marked executable | that app only |
 | a pushed overlay mounted before `/lib` or `/svc/hot` | dev push | only processes whose namespace holder has the `push` right mount it |
 
-A manifest without `loads` gets no `/svc/hot` `[changed: F-desktop-29]`. Loaded code has the whole authority of the process: capability rows and `forbid` are compile-time source checks and do not confine an image at run time. So a module is as trusted as its host. Untrusted extensions remain possible as separate processes, by choice of the host, not by rule. Whether user-built modules may enter trusted processes (compositor, prompt) is open (§11.14).
+A manifest without `loads` gets no `/svc/hot` `[changed: F-desktop-29]`. Loaded code has the whole authority of the process: capability rows and `forbid` are compile-time source checks and do not confine an image at run time. So a module is as trusted as its host. Untrusted extensions remain possible as separate processes, by choice of the host, not by rule. User-built modules may enter trusted processes only as §11.14 says (decision 18).
 
 ### 11.8 Loading a module
 
@@ -777,10 +777,10 @@ Limits are in [platform §5](platform.md): `sys.spawn_to_main`,
 
 Tests to write: a nested-type layout change is refused; each check 1-7 has a refusing image, and a canary proves none of its code ran; static carry-over; TLS in a loaded module with threads started before and after; a failing `migrate`; fibers live across a reload; a library reload with a staying importer; fuzz the ELF and note parser.
 
-### 11.14 Open
+### 11.14 Trusted processes, and what is open
 
-1. Decided (18): user-built (pushed) modules may load into the compositor and other trusted-path processes, only through the `push` right, with a lamp showing while any such module is loaded.
-2. Is there an on-device compiler, or is `vx reload` always from a host? (desktop §7 Q12)
+- Decided (18): user-built (pushed) modules may load into the compositor and other trusted-path processes, only through the `push` right, with a lamp showing while any such module is loaded.
+- Open: is there an on-device compiler, or is `vx reload` always from a host? (desktop §7 Q9)
 
 ## 12. TLS 1.3 client
 

@@ -39,7 +39,7 @@ Ordered by how much each shapes the rewrite.
 - consequence: principle 26 does not hold against any driver that does DMA; the Croi IOMMU code (4.2k lines) is gone.
 - recommended fix: the kernel ABI's DMA stream object is translated from day one (SMMUv3, then VT-d/AMD-Vi), with untranslated as the listed exception; boot tests fail without translation where hardware has it.
 - needs owner decision: yes (in v1 or not). confidence: verified.
-- owner (decision 11, 2026-12-27): SMMUv3 is required in v1; the untranslated exception is open decision 27.
+- owner (decision 11, 2026-12-27): SMMUv3 is required in v1; the untranslated exception is accepted and reported (decision 27).
 
 **F-decisions-06. "One ring format", and a second ring anyway.**
 - kind: two mechanisms
@@ -161,8 +161,8 @@ Ordered by how much each shapes the rewrite.
 - kind: design mistake
 - what: `freeze.md`: "Nothing merged since 2026-12-26 has run on the board"; `roadmap.md`: runs owed since 2026-12-09; video, NPU and bus drivers never run on Athanor; GPU faults that "QEMU can't show".
 - consequence: faults found late and in batches.
-- recommended fix: an unattended board run (the backlog's B7) from the first board milestone; a driver is not merged as working until it has run.
-- needs owner decision: yes (hardware and a power switch). confidence: verified.
+- recommended fix: board runs as a `vx` target from the first board milestone, batched and with a person present (decision 24: no remote power switch, no unattended hardware runs); a missing run blocks no merge (decision 14) and is owed and recorded before a release (15).
+- needs owner decision: made (14, 15, 24). confidence: verified.
 
 ## Not covered
 

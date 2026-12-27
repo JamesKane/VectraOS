@@ -7,12 +7,12 @@ a reading of that and of decision 7; change it freely.
 
 | Area | In RC1 |
 |---|---|
-| Boot | loader, A/B slots, trial and fallback, warm boot, panic record, watchdog |
+| Boot | small fixed loader, a boot stage in each slot, A/B slots, trial and fallback, warm boot, panic record, watchdog |
 | Kernel | the whole kernel, with SMMUv3 |
 | System | launcher, shared libraries, hot reload, namespaces |
 | Remote | [the remote loop](remote-loop.md), update of a running machine |
 | Drivers | devmgr, console, GIC, PCIe, NVMe, SD, RTL8126, USB (xHCI, HID, storage), display engine and DisplayPort, HD Audio, power, clock, reset, thermal, RTC and the small buses the above need |
-| Services | volume and encryption, net, ndb, gate, factotum, time, console, input, plumber, /proc and crash records, power, audio, log |
+| Services | volume and encryption (with `keyd`), net, ndb, gate, factotum, time, console, input, plumber, /proc and crash records, power, audio, log |
 | Desktop | compositor on CPU rendering, toolkit, text, terminal, rc, deskbar, tracker, preferences |
 
 | Not in RC1 | |
@@ -24,7 +24,9 @@ a reading of that and of decision 7; change it freely.
 | Deferred (7) | capture, notices, inspector, about, guide, video, accel, camera, codecs beyond PNG |
 | Deferred (1) | devicetree, K1, EHCI, rv64 in CI |
 
-**Machines.** RC1 is judged on the Orange Pi 6 Plus. QEMU is the test tool.
+**Machines.** RC1 is judged on the Orange Pi 6 Plus. QEMU is the test tool and
+the only one that runs unattended: every test on the board has a person in the
+loop (24).
 amd64 in QEMU is required from the start (31): built and tested continuously,
 a build break blocks merges, so architecture-neutral code and the per-arch boundary
 (kernel, boot, IOMMU interface) hold. No amd64 feature or hardware is an RC1

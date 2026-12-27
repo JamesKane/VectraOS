@@ -4,7 +4,7 @@ Sources are paths in the original (`/Users/jkane/Projects/OS/VectraOS`). `[chang
 
 ## 1. Purpose and scope
 
-In: the UEFI loader and what it hands the kernel; the ESP layout, A/B slots, trial boots, update and install; boot-time records (panic); device firmware packages; shared boot-time libraries; the build, the `vx` tool, testing, the budget table, ports.
+In: the UEFI loader, the boot stage in each slot and what it hands the kernel; the ESP layout, A/B slots, trial boots, update and install; boot-time records (panic); device firmware packages; shared boot-time libraries; the build, the `vx` tool, testing, the budget table, ports.
 
 Out: the ring and page tables; the kernel after entry; drivers; file systems (only what FAT32 use on the ESP requires); services.
 
@@ -18,10 +18,12 @@ Deferred (keep the door open, write no code): devicetree boot, the K1 and EHCI [
 
 | Term | Meaning |
 |---|---|
-| ESP | FAT32 partition with the loader and both slots |
-| slot | a whole system: `kernel`, `bootfs`, `cmdline`, `manifest` |
+| ESP | FAT32 partition with the loader, both slots, the node files and the trusted store |
+| slot | a whole system: `boot.efi`, `kernel`, `bootfs`, `cmdline`, `manifest` |
+| loader | the small fixed UEFI program on the ESP: picks a slot, verifies it, starts its boot stage (§4.1) |
+| boot stage | `boot.efi`, carried in each slot: builds BootInfo, loads the kernel, leaves firmware |
 | record | which slot starts, trial state, last good |
-| BootInfo | the one typed record the loader gives the kernel |
+| BootInfo | the one typed record the boot stage gives the kernel |
 | trial | a new slot that has `tries` starts to be committed |
 | supervisor | the launcher, in its role of watching the boot set and the remote set ([system §7.3](system.md)) |
 | remote set | what must run to hold a remote session (§7.1) |
@@ -32,17 +34,17 @@ Invariants:
 2. A trial start is counted (record written and flushed) before the trial is read. If it cannot be counted, it is not started.
 3. A slot is valid only if its `manifest` verifies. The manifest is written last.
 4. The record is changed only after what it points at is complete.
-5. The loader allocates nothing it cannot list to the kernel; after `ExitBootServices` nothing calls firmware boot or variable services. The OS calls no UEFI runtime service except reset.
+5. Loader and boot stage allocate nothing they cannot list to the kernel; after `ExitBootServices` nothing calls firmware boot or variable services. The OS calls no UEFI runtime service except reset.
 6. Every firmware-supplied table is untrusted input: bounds-checked, length-capped, loops bounded.
-7. The loader claims the kernel's region before any other allocation.
-8. One definition of BootInfo; loader and kernel compile the same module [changed: F-platform-11].
+7. The boot stage claims the kernel's region before any other allocation of its own; the loader keeps its buffers out of the way (§4.1).
+8. One definition of BootInfo; boot stage and kernel compile the same module, from the same slot [changed: F-platform-11].
 
 Limits (proposed unless noted):
 
 | Limit | Value | Was |
 |---|---|---|
 | cores | 256, excess reported; one constant in the boot module | 16, silent [changed: F-platform-14] |
-| command line | 3839 bytes; one constant in the boot module, used by loader, kernel and warm boot | 3839 (code) |
+| command line | 3839 bytes; one constant in the boot module, used by boot stage, kernel and warm boot | 3839 (code) |
 | kernel layout | 8 MiB, 2 MiB aligned, within one GiB (code) | same |
 | PCI ECAM allocations | 64 (code) | same |
 | IORT root-complex mappings | 128 (code) | same |
@@ -55,9 +57,11 @@ Limits (proposed unless noted):
 
 ```
 \EFI\vectra\BOOT<ARCH>.EFI     loader (BOOTAA64 / BOOTX64 / BOOTRISCV64)
+\vectra\node\                  node key, trusted keys, network settings (unencrypted, decision 25)
+\vectra\store\                 grants, lock flag, install records (launcher only, decision 13)
 \EFI\BOOT\BOOT<ARCH>.EFI       same, only on an ESP the installer or vx created
-\vectra\a\{kernel.elf,bootfs.img,cmdline,manifest}
-\vectra\b\{kernel.elf,bootfs.img,cmdline,manifest}
+\vectra\a\{boot.efi,kernel.elf,bootfs.img,cmdline,manifest}
+\vectra\b\{boot.efi,kernel.elf,bootfs.img,cmdline,manifest}
 \vectra\record.0  \vectra\record.1
 ```
 
@@ -67,7 +71,7 @@ Limits (proposed unless noted):
 
 ### 3.2 Slot record
 
-Little-endian, fixed size, one sector write. Fields kept from `lib/bootslot/BootSlot/BootSlot.swift`: magic `VXSL`, version, `active`, `good`, `state` (`committed` | `trial` | `failed`), `tries`, `spare` (the non-good slot holds the previous system, whole), CRC-32. Added: `seq: u64`, `mode` (`confirmed` | `auto` | `manual`, §4.2). Removed: `booted` (BootInfo carries it) [changed: F-platform-07].
+Little-endian, fixed size, one sector write. Fields kept from `lib/bootslot/BootSlot/BootSlot.swift`: magic `VXSL`, version, `active`, `good`, `state` (`committed` | `trial` | `failed`), `tries`, `spare` (the non-good slot holds the previous system, whole), CRC-32. Added: `seq: u64`, `mode` (`confirmed` | `auto` | `manual`, §4.2), `other` (a UEFI `Boot####` number to start once, or none, §4.1). Removed: `booted` (BootInfo carries it) [changed: F-platform-07].
 
 Read: decode both copies; take the valid one with the higher `seq`. Write: to the other copy with `seq+1`, then flush. [changed: F-platform-04]
 
@@ -82,29 +86,30 @@ Operations and refusals:
 | `stage(tries, mode)` | `active` = written slot, `state = trial` | tries outside 1-9 (`badTries`) |
 | `commit` | `good = active`, `committed`, `spare = true` | no record; not a trial; running slot is not `active` (`notRunning`) |
 | `rollback` | staged trial: cancel. Running trial: `failed`, good next. Else: switch to the spare (reversible) | no spare (`noSpare`) |
+| `other(N)` | the next start goes once to UEFI entry `Boot####` N | no such entry, where the OS can tell; else the loader reports it |
 
 ### 3.3 BootInfo (replaces `kernel/kernel/include/handoff.h`)
 
-The only definition of the loader-to-kernel record ([kernel §3.12](kernel.md) says where it goes). `@repr(C)`: magic, version field, byte size, arch, build stamp. Offsets asserted at `comptime`. Arrays are (physical address, count) pairs in loader-claimed memory.
+The only definition of the record the boot stage gives the kernel ([kernel §3.12](kernel.md) says where it goes). `@repr(C)`: magic, version field, byte size, arch, build stamp. Offsets asserted at `comptime`. Arrays are (physical address, count) pairs in boot-claimed memory.
 
 | Group | Fields |
 |---|---|
-| memory | sorted, non-overlapping ranges `{base, size, kind}`; kinds: free, reserved, acpiReclaim, acpiNvs, firmwareRuntime, mmio, persistent, unusable, kernel, bootfs. Boot-services and loader memory are reported free. Adjacent same kind merged |
-| images | bootfs address and size; command line (NUL-terminated, trailing blanks dropped) |
+| memory | sorted, non-overlapping ranges `{base, size, kind}`; kinds: free, reserved, acpiReclaim, acpiNvs, firmwareRuntime, mmio, persistent, unusable, kernel, bootfs. Boot-services, loader and boot-stage memory are reported free. Adjacent same kind merged |
+| images | bootfs address and size; command line (NUL-terminated, trailing blanks dropped); the node files from `\vectra\node\`, packed, address and size |
 | firmware | ACPI RSDP; ECAM allocations (MCFG); framebuffer {base, size, width, height, stride, format RGBX/BGRX} |
 | IOMMU | the IORT table; SMMU unit bases; firmware reserved memory ranges (RMR). SMMUv3 is required ([kernel §3.7](kernel.md)) |
 | console | {kind: ns16550Pio, ns16550Mmio, pl011, none; base; stride; access width} from DBG2 then SPCR on every arch [changed: F-platform-13] |
 | time | counter frequency; firmware UTC seconds and the counter at that read |
 | entropy | 0 or 32 bytes from `EFI_RNG_PROTOCOL`; kernel wipes after use |
 | boot | slot, `trial: Bool`, boot partition GUID, loader build id, warm-boot count |
-| board | the platform-record facts the kernel needs before user space, compiled into the loader and keyed on the board: contiguous pool size, IOMMU units left enabled by firmware that may be taken over ([drivers](drivers.md) owns the rest of the record) |
+| board | the platform-record facts the kernel needs before user space, compiled into the boot stage and keyed on the board: contiguous pool size, IOMMU units left enabled by firmware that may be taken over ([drivers](drivers.md) owns the rest of the record) |
 | arm64 | PSCI conduit (hvc/smc), MPIDRs (boot core first, masked `0xff00ffffff`), GICD, GICR, ITS, IORT requester-id→DeviceID mappings, SBSA watchdog {control, refresh, WOR} |
 | amd64 | APIC ids (boot first), LAPIC base, PM1a port and S5 value |
 | rv64 (when it joins) | hart ids and interrupt-file index, APLIC base, IMSIC base and stride, identity/source counts, Sstc and Svpbmt on every hart |
 
-Devices beyond what the kernel needs before user space are found by the bus manager from the RSDP, not by the loader [changed: F-platform-12]. In Vestra the loader can hand out bounds-checked views; the structure that crosses the jump holds only integers. The kernel passes userboot a read-only page with the user-visible facts: slot, trial, boot partition GUID, warm-boot count, console.
+Devices beyond what the kernel needs before user space are found by the bus manager from the RSDP, not at boot [changed: F-platform-12]. In Vestra the boot stage can hand out bounds-checked views; the structure that crosses the jump holds only integers. The kernel passes userboot a read-only page with the user-visible facts: slot, trial, boot partition GUID, warm-boot count, console.
 
-The loader is not replaced by an ordinary push, so it can be older than the kernel it starts. A change to this record, the slot record or the manifest means updating the loader together with the slots; a kernel given a record whose size or stamp it does not expect stops, and the trial falls back.
+Boot stage and kernel travel together in a slot, so a change to this record needs no new loader and keeps fallback (decision 32). A kernel given a record whose size or stamp it does not expect stops, and the trial falls back. The kernel also passes userboot the node files as a read-only Memory.
 
 Entry ABI: kernel is an ELF static PIE (`R_*_RELATIVE` only) loaded at the chosen base; entered identity-mapped, interrupts masked. arm64: MMU, caches and WXN off at firmware's EL. amd64: firmware's identity tables stay on. rv64: translation off.
 
@@ -114,7 +119,7 @@ One sectioned record written by the kernel on panic and read by the next boot [c
 
 ### 3.5 Update
 
-`update [--tries N] [--mode confirmed|auto|manual] kernel=F bootfs=F cmdline=F` | `--commit` | `--rollback` | `--status`; the loader is replaced only by the separate `update-loader F`, and `update` refuses it [changed: F-platform-03, -06]. The ESP is served by one service, found by the GUID in BootInfo, mounted only for holders of that right.
+`update [--tries N] [--mode confirmed|auto|manual] boot=F kernel=F bootfs=F cmdline=F` | `--commit` | `--rollback` | `--status` | `--other N`; the loader is replaced only by the separate `update-loader F`, and `update` refuses it [changed: F-platform-03, -06]. The ESP is served by one service, found by the GUID in BootInfo, mounted only for holders of that right; the launcher alone is given `\vectra\store\`. That service and the NVMe driver are in bootfs, so updating needs no volume.
 
 Errors: no room for a slot (install prevented this; fail, write nothing), source short or empty, read-back mismatch, trial running, no ESP.
 
@@ -122,9 +127,9 @@ Over a remote session ([services §3.3](services.md)): `vx update NODE` builds, 
 
 ### 3.6 Install
 
-`vx disk` on the host writes a GPT image or removable disk: ESP (sized for two slots + loader + 16 MiB), the encrypted system volume, and the small trusted store outside it that holds grants, the lock flag and install records, writable only by the launcher. Booting it is the installation; only first install and recovery need a host OS. [changed: F-platform-08]
+`vx disk` on the host writes a GPT image or removable disk: the ESP (sized for two slots + loader + 16 MiB) and the encrypted system volume. The ESP also holds, outside that volume, the small trusted store (grants, the lock flag, install records; writable only by the launcher) and the node files, the node key among them (§3.1). Booting it is the installation; only first install and recovery need a host OS. [changed: F-platform-08]
 
-Kept rules for a later on-device installer (`system/install/lib/Plan.swift`, D185, D192): works only in free space; never moves, resizes or reads another system's partition; writes the backup GPT first and keeps foreign entries byte for byte; plan is a pure function of (partition table, answers), host-tested; zeroes first and last MiB of a new volume partition; asks before writing unless `--yes`; refuses an ESP without room for two slots. A UEFI boot entry can only be made by the loader (the OS has no variable services, D187): reuse an existing entry for the same path, never reorder others.
+Kept rules for a later on-device installer (`system/install/lib/Plan.swift`, D185, D192): works only in free space; never moves, resizes or reads another system's partition; writes the backup GPT first and keeps foreign entries byte for byte; plan is a pure function of (partition table, answers), host-tested; zeroes first and last MiB of a new volume partition; asks before writing unless `--yes`; refuses an ESP without room for two slots. A UEFI boot entry can only be made by the loader or a host OS (the OS has no variable services, D187): reuse an existing entry for the same path, never reorder others.
 
 ### 3.7 Device firmware packages (D164; keep)
 
@@ -136,10 +141,10 @@ Kept rules for a later on-device installer (`system/install/lib/Plan.swift`, D18
 |---|---|---|
 | `lib/bootslot` | slot module (§3.2) | loader, update |
 | `lib/bootentry` | UEFI load option and device path builder, no allocation | loader (later installer) |
-| `lib/kernelplace` | placement rule | loader |
-| `lib/elf` | one ELF64 parser: PT_LOAD sorted, no W+X, relative relocations only | loader, program loader |
-| `lib/acpi` | one ACPI table module [changed: F-platform-12] | loader, kernel, bus driver |
-| `lib/handoff` + `handoff.h` | BootInfo module | loader, kernel |
+| `lib/kernelplace` | placement rule | boot stage |
+| `lib/elf` | one ELF64 parser: PT_LOAD sorted, no W+X, relative relocations only | boot stage, program loader |
+| `lib/acpi` | one ACPI table module [changed: F-platform-12] | boot stage, kernel, bus driver |
+| `lib/handoff` + `handoff.h` | BootInfo module | boot stage, kernel, warm boot |
 | `lib/crashlog` | panic record | kernel, reader |
 | `lib/fmt`, `lib/rt` | drop: Vestra library; toolchain supplies `memcpy/memmove/memset/memcmp` | |
 | `lib/fdt`, `lib/dtacpi` | defer [changed: F-platform-15] | |
@@ -148,21 +153,36 @@ Kept rules for a later on-device installer (`system/install/lib/Plan.swift`, D18
 
 ## 4. Behaviour
 
-### 4.1 Loader sequence (`boot/Loader/AthanorProfile.swift`)
+### 4.1 Boot sequence: loader, then boot stage
+
+(From `boot/Loader/AthanorProfile.swift`, split by decision 32 before the first board deploy.)
+
+**The loader** is small, rarely replaced, and knows only the record (§3.2), the manifest (§3.1) and the handover below. It parses no ACPI and no ELF and knows nothing of BootInfo.
 
 1. Disable the UEFI boot watchdog (5 min default).
-2. Check CPU baseline; refuse, naming the missing feature.
-3. Claim the kernel region. Rule: lowest free place ≥ 4 GiB and < 128 GiB (user addresses start there); else highest below, within: arm64 1-4 GiB (GiB 0 mapped as devices), amd64 16 MiB-2 GiB (AP start low; GiB 2-3 uncached), rv64 2 MiB-4 GiB. 2 MiB aligned, not crossing a GiB.
-4. Open the boot volume; read record; choose slot (§4.2); verify manifest; load kernel segments, relocate; load bootfs, cmdline. Close the volume (it calls firmware).
-5. Build BootInfo from ACPI, GOP, RNG, RTC.
-6. `GetMemoryMap`, `ExitBootServices`; on `EFI_INVALID_PARAMETER` refresh and retry once.
-7. Write ranges; clean data cache for image, BootInfo, bootfs; arm the watchdog if present; jump.
+2. Open the boot volume; read the record. If `other` is set: write the record with it cleared, set `BootNext` to that entry, reset. If the record cannot be written, ignore the request.
+3. Choose the slot and count the try (§4.2).
+4. Read every file the manifest lists into memory and check size and SHA-256; read `\vectra\node\`. Buffers come from the high end of the largest free range, so they are not where the placement rule looks first. A slot that fails is handled as in §4.2.
+5. Set the UEFI watchdog (60 s, proposed), load `boot.efi` from the buffer (`LoadImage`) and start it, passing the handover as its load options. If it returns, a trial is marked `failed` and the good slot is started; if it hangs, the watchdog resets and the try is already counted. Whether the Sky1 firmware honours this watchdog is unverified.
 
-Before step 6, any failure returns to firmware with a message. After it there is only the raw UART.
+**Handover** (loader to boot stage): magic, byte size, arch, slot, trial flag, boot partition GUID, loader build id, and a table of `{name, address, size}` for the verified slot files and the node files. A slot can add a file without a new loader. The bytes verified are the bytes used: the boot stage reads no files.
+
+**The boot stage** is an ordinary UEFI application, built with the kernel it boots:
+
+1. Check the CPU baseline; refuse, naming the missing feature.
+2. Claim the kernel region. Rule: lowest free place ≥ 4 GiB and < 128 GiB (user addresses start there); else highest below, within: arm64 1-4 GiB (GiB 0 mapped as devices), amd64 16 MiB-2 GiB (AP start low; GiB 2-3 uncached), rv64 2 MiB-4 GiB. 2 MiB aligned, not crossing a GiB.
+3. Load kernel segments, relocate; place bootfs, cmdline and node files.
+4. Build BootInfo from the handover, ACPI, GOP, RNG, RTC.
+5. Arm the hardware watchdog if present; `GetMemoryMap`, `ExitBootServices`; on `EFI_INVALID_PARAMETER` refresh and retry once.
+6. Write ranges; clean data cache for image, BootInfo, bootfs; jump.
+
+Before `ExitBootServices`, any failure returns to the loader (or, from the loader, to firmware) with a message. After it there is only the raw UART.
+
+Replacing the loader (`update-loader`) is needed only to change the record, the manifest or the handover, or to fix the loader itself.
 
 ### 4.2 Slot state machine
 
-| State at start | Loader does |
+| State at start | The loader does |
 |---|---|
 | no valid record | boot the valid slot with the higher build number, not a trial |
 | committed / failed | boot `active`; if its manifest fails, boot the other if valid, mark `failed` |
@@ -174,7 +194,7 @@ A trial is committed only by proof that it can be reached [changed: F-platform-0
 
 | Mode | Used for | Commits when | Deadline |
 |---|---|---|---|
-| confirmed (proposed default for a pushed update, open decision 26) | the remote loop | the host reconnects to the trial system and sends `commit` | 120 s (proposed) |
+| confirmed (default for a pushed update, decision 26) | the remote loop | the host reconnects to the trial system and sends `commit` | 120 s (proposed) |
 | auto | a machine with no one pushing | the supervisor sees every service of the boot set started and the remote set listening with an address | 120 s (proposed) |
 | manual | a person judging by hand | `commit` | none |
 
@@ -192,13 +212,13 @@ A warm boot is never committed: it is gone at the next reset. To keep what it pr
 |---|---|
 | writing inactive slot | record unchanged; `spare=false`; running system boots |
 | writing record | older copy still valid |
-| loader replacement | the one unprotected window; fallback path copy where present |
+| loader replacement (`update-loader` only) | the one unprotected window; fallback path copy where present |
 
 Data on the system volume is not part of rollback.
 
 ### 4.4 Warm boot (D101)
 
-The running OS replaces its kernel and bootfs without firmware, keeping the panic region and incrementing the warm-boot count. It is the fast path of the remote loop and writes nothing to disk. It builds the same BootInfo (one builder module).
+The running OS replaces its kernel and bootfs without firmware, keeping the panic region and incrementing the warm-boot count. It is the fast path of the remote loop and writes nothing to disk. No boot stage runs: the running system builds BootInfo with the module its own slot was built with. The new kernel carries its BootInfo stamp in an ELF note; if it differs, warm boot is refused before anything is stopped, and the change goes by `update`, whose slot brings its own boot stage.
 
 Order: check the images and ask every driver to quiesce first; stop the remote set last. A refusal restarts what was stopped, or resets; it never leaves a running system without a session [changed: F-platform-30]. The kernel then replays the quiesce list, sets the IOMMU units to abort and jumps ([kernel §4.5](kernel.md)); the new kernel takes the units over.
 
@@ -218,8 +238,8 @@ Until RC1 stabilisation only a broken build (amd64 or arm64) blocks a merge. Tes
 | parser fuzz | ELF, ACPI, records, FAT: mutated input, no trap, bounded | proposed |
 | boot tests | QEMU (arm64 and amd64), UEFI loader, the shipped kernel and image; tests chosen by command line | one harness [changed: F-platform-20, -21] |
 | update/install | multi-boot on one disk image: commit, rollback, failed trial, cut record (port `check-slots.sh`'s five boots) | keep the scenario |
-| remote loop | the fault list of [remote loop §8](../architecture/remote-loop.md) | QEMU; `vx` runs it before pushing a remote-set change, skippable |
-| board | `vx board test` through a remote session; watchdog reset, warm boot with real devices, panic record survival | results recorded per commit [changed: F-platform-28]; host-OS boots are recorded with their reason |
+| remote loop | the fault list of [remote loop §8](../architecture/remote-loop.md) | QEMU, unattended; `vx` runs it before pushing a remote-set change, skippable |
+| board | `vx board test` through a remote session; watchdog reset, warm boot with real devices, panic record survival | a person is present for every hardware run (decision 24), so board steps are batched ([remote loop §3.1](../architecture/remote-loop.md)); results recorded per commit [changed: F-platform-28]; host-OS boots are recorded with their reason |
 | mutation | a named edit removes a safeguard; the suite must fail (`vx mutate`, D165) | keep for safety checks only |
 
 Verdict protocol: each check prints one structured line (name, pass/fail/skip with reason); the run ends with an explicit end marker; a panic, a missing end marker or silence past the limit fails. No assertion on elapsed time under emulation; flakes are quarantined with a reason [changed: F-platform-24]. A skip is listed, and an expected-to-run check that skips fails the run.
@@ -249,7 +269,7 @@ Limits are targets until first recorded; most were never met or are unmeasured o
 | `dl.bind_toolkit`, `dl.private_per_process`, `reload.check_commit`, `reload.edit_to_run` | 3 ms; report; 5 ms; 1 s for a 10k-line module |
 | `idle.wakeups` | 0 over 60 s, excluding network traffic (kernel: 500 ms window) |
 | `drivers.irq_wakeups` | count per 60 s on an idle desktop, report |
-| `desktop.rss`, `services.rss` | 256 MiB 45 s after start (106 MB measured); 32 MiB, page cache excluded (proposed, open decision 20) |
+| `desktop.rss`, `services.rss` | 256 MiB 45 s after start (106 MB measured); 32 MiB, page cache excluded |
 | `fs.read_4k`, `fs.refault_4k`, `fs.live_update` | 5 µs, 100 µs, 1 ms |
 | `fs.commit_64_p99`, `fs.readers_4_x100`, `fs.list_100k` | 20 ms, 1.51×, 100 ms |
 | `fs.seq_read_64m`, `fs.fsync_p99` | unset |
@@ -286,7 +306,7 @@ Not carried: retain/release symbol checks, self-test-symbol check beyond one "re
 | FADT ARM flags bit 1: PSCI uses HVC, else SMC | `AthanorProfile.swift` |
 | UEFI calls are Microsoft x64 ABI on amd64 (`@extern("efiapi")` in Vestra; no C shim) | `boot/include/efi.h` |
 | SpacemiT K1: access to a clock-gated block stalls the CPU; its U-Boot gives devicetree only and keeps MACs in an I2C EEPROM | `BoardEeprom.swift`, D154 |
-| Firmware may lack a removable-path or variable guarantee: keep a committed default other OS where a board's runs return to it | D187, D192 |
+| Firmware may lack a removable-path or variable guarantee: the other OS stays the board's default boot entry until the base image holds a session, then VectraOS becomes it (decision 23) | D187, D192 |
 | Kernel function alignment changes hot-path timing by several percent on A720 (32-byte vs 64 measured); re-measure with the new compiler | `kernel/tools/build-kernel.sh` |
 | QEMU: virtio devices need `iommu_platform=on,disable-legacy=on`, and arm64 `iommu=smmuv3` to run behind the SMMU; edk2 arm64 waits 5 s without `-boot menu=on,splash-time=0`; a reset with `-no-reboot` ends QEMU, so a panic must not count as clean exit; rv64 flash images must be 32 MiB | `kernel/tools/check-boot-uefi.sh`, `tools/qemu.sh` |
 | macOS `ar` writes empty archives from ELF objects; use the LLVM one | `tools/toolchain/README.md` |
@@ -297,9 +317,9 @@ Not carried: retain/release symbol checks, self-test-symbol check beyond one "re
 
 One driver, `vx`, written in Vestra or, until Vestra can host it, any one host language; it calls `vestra build` for code and does images, disks, QEMU, board and judging itself. Code is declared only in Vestra package manifests (targets, one image per package (system §11.1), `cfg` features, panic behaviour, `forbid` lists) [changed: F-platform-18, -19]. Release = same build with the `debug` feature off; no second set of sources. A clean checkout needs the Vestra toolchain, QEMU and edk2 firmware; nothing else.
 
-Services and programs are dynamic ([system §11](system.md)). The boot loader, kernel, userboot, bootfs and the remote set are static.
+Services and programs are dynamic ([system §11](system.md)). The loader, boot stage, kernel, userboot, bootfs and the remote set are static.
 
-**The remote set** is one named list: kernel, userboot, supervisor, devmgr, the NIC driver, `net`, `factotum`, `gate` with its session service, the log and `/proc`, in bootfs. The build fails for a pushable image that lacks it [changed: F-platform-31]. It depends on nothing outside itself: no volume, passphrase, compositor, GPU, shell, settings or swarm. A check over the package graph shows this.
+**The remote set** is one named list: kernel, userboot, supervisor, devmgr, the NIC driver, `net`, `factotum`, `gate` with its session service, the log and `/proc`, in bootfs. The build fails for a pushable image that lacks it [changed: F-platform-31]. It depends on nothing outside itself: no volume, passphrase, compositor, GPU, shell, settings or swarm. A check over the package graph shows this. The update path (NVMe driver, ESP service) is in bootfs too, though a session holds without it.
 
 | `vx` command | Keep | Note |
 |---|---|---|
@@ -338,9 +358,5 @@ The original's ports (glmark2 GPL-3.0, vkmark LGPL-2.1, Vulkan CTS) need the pat
 ## 8. Open questions for the owner
 
 1. Slot payload limit 96 MiB, and programs on the volume rather than in bootfs?
-2. Is a board run owed for driver changes before a release? Open decision 15.
-3. Should VectraOS become the board's default boot entry once the base image holds a session? Open decision 23.
-4. Is a trial commit deadline of 120 s acceptable, and does a warm boot need one of its own?
-5. Language of `vx` before Vestra can run host tools.
-
-Also open and touching this page: decisions 24 (power switch), 25 (node key and trusted keys on the ESP) and 26 (confirmed commit).
+2. Is a trial commit deadline of 120 s acceptable, and does a warm boot need one of its own?
+3. Language of `vx` before Vestra can run host tools.

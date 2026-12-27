@@ -6,12 +6,15 @@ items." It applies to the Orange Pi 6 Plus first, and is brought up as early
 as its dependencies allow, before the desktop.
 
 **The measure:** an ordinary change to the kernel, a driver, a service or a
-program reaches the board and reports back with no host-OS boot and no hand
-on the board. Each boot through a host OS is recorded with its reason.
+program reaches the board and reports back with no host-OS boot. Each boot
+through a host OS is recorded with its reason. It is not a measure of
+unattended work: there is no remote power switch, and every test on hardware
+has a person in the loop (decision 24: "Anything tested on the hardware needs a
+human in the loop."). QEMU is what runs unattended.
 
 Statements about the original come from its pages, tools and board notes,
-read but not run. "Unverified" marks what was not checked. The design here is
-proposed.
+read but not run. "Unverified" marks what was not checked. Values marked
+(proposed) may still change.
 
 ## 1. What sent the original back to a host OS
 
@@ -55,9 +58,15 @@ The desktop, audio, the volume and the other base components come after stage C
 and are developed through this loop, up to RC1. GPU, NPU and VPU come after RC1.
 amd64 runs stages Q and A in QEMU alongside arm64 (decision 31).
 
-From stage B, any reset returns to the base image on the ESP, which holds a
-session. A warm boot writes nothing, so a failed experiment costs one reset.
-This assumes our loader is the board's default boot entry (open decision 23).
+Once the base image holds a session (end of stage B), our loader becomes the
+board's default boot entry (decision 23), set from the host OS or the firmware
+menu. From then on any reset, a person's power cycle included, returns to the
+base image. A warm boot writes nothing, so a failed experiment costs one reset.
+
+The loader is split before the first board deploy (decision 32): a small fixed
+loader picks and verifies a slot, and each slot carries the boot stage that
+builds BootInfo ([platform §4.1](../design/platform.md)). Stage Q builds and
+tests both.
 
 Board dependencies not to discover late:
 
@@ -75,15 +84,29 @@ Board dependencies not to discover late:
   VectraOS's own ESP. The 249 MiB one the original made holds two slots only
   if the 96 MiB payload budget holds (F-platform-09).
 
+### 3.1 Hardware sessions
+
+A person is at the board for every run (decision 24), so their time is what a
+session spends.
+
+- Prepare the whole batch first; everything in it has passed in QEMU.
+- Order it: warm boots, then slot updates, then what is likely to need a hand
+  (watchdog and panic tests, power cuts, checks to look at or listen to).
+- `vx` runs the batch, captures the serial console throughout, records results
+  per commit, and says when it needs the person and for what.
+- The recovery for a silent board is a power cycle, which starts the base
+  image. A watchdog or panic reset does the same without a hand, but no plan
+  relies on a run nobody is watching.
+
 ## 4. What must never break it
 
 | # | Rule | Check |
 |---|---|---|
 | R1 | The loop never writes the committed slot. Updates write the other slot; warm boots write nothing | slot module host tests |
-| R2 | The loader is not part of an ordinary push. Replacing it is a separate, explicit operation (F-platform-06) | tool refuses `loader` in `update` |
+| R2 | The loader is not part of an ordinary push; the boot stage is, inside its slot. Replacing the loader is a separate, explicit operation (F-platform-06) | tool refuses `loader` in `update` |
 | R3 | Every image that can be pushed contains the remote set; the build fails otherwise | image build |
 | R4 | The remote set depends on nothing outside itself: no volume, passphrase, compositor, GPU, shell, settings or swarm | dependency check over the package graph; boot test with each absent or failing |
-| R5 | Node key, trusted keys and network settings are readable before any volume opens (open decision 25) | boot test with the volume locked |
+| R5 | Node key, trusted keys and network settings are readable before any volume opens. They are unencrypted on the ESP (decision 25), so anyone with the disk can impersonate the node. The boot stage hands them up in memory, so no disk driver is needed to hold a session | boot test with the volume locked |
 | R6 | A new system is committed only by proof that it can be reached (§5) | scenario test |
 | R7 | While a boot is unconfirmed: panic resets; the watchdog is refreshed only while the supervisor and the remote set answer their heartbeat; the deadline resets. The watchdog is armed before every jump, warm boot included | fault injection, QEMU; board for the watchdog |
 | R8 | Stopping for warm boot or reboot: check the images and ask every driver to quiesce first; stop the remote set last. A refusal restarts what was stopped, or resets. It never leaves a running system without a session | test with a driver that refuses |
@@ -99,7 +122,7 @@ down; R7 covers that.
 
 | Mode | Used for | Commits when | Deadline (R7) |
 |---|---|---|---|
-| confirmed (default for a pushed update) | the loop | the host reconnects to the trial system and sends `commit` | applies, 120 s (proposed) |
+| confirmed (default for a pushed update, decision 26) | the loop | the host reconnects to the trial system and sends `commit` | applies, 120 s (proposed) |
 | auto | a machine with no one pushing | the supervisor sees every service of the boot set started and the remote set listening with an address | applies |
 | manual | a person judging by hand | `commit` | none |
 
@@ -109,14 +132,16 @@ same 120 s, the board resets to the committed base. A warm boot is never
 committed: it is gone at the next reset. To keep what a warm boot proved,
 push the same files with `update`.
 
-Confirmed mode departs from the automatic commit of
-[platform §4.2](../design/platform.md)'s first draft (open decision 26).
+Confirmed mode departs from the original's automatic commit (decision 26),
+which stays for a machine with no one pushing.
 
-**When the loader must change.** The loader is not part of a push (R2), and
-nothing is versioned (decision 30). A change to BootInfo, the slot record or
-the manifest therefore needs the loader and both slots replaced together, and
-until the second slot is written there is no fallback: a failure then needs a
-host OS. Splitting the loader is open decision 32.
+**What can change by a push.** Boot stage, kernel and bootfs travel together in
+a slot, so a BootInfo change is an ordinary `update` with fallback. A warm boot
+cannot carry one (the running system builds BootInfo) and is refused
+([platform §4.4](../design/platform.md)); `vx` then uses `update`. Only a change
+to the slot record, the manifest or the loader's handover replaces the loader
+and both slots: until the second slot is written there is no fallback, and a
+failure then needs a host OS.
 
 ## 6. Logs and panic records
 
@@ -136,32 +161,36 @@ stage B:
 2. on panic, warm-boot a held copy of the base image instead of resetting, so
    RAM is never lost. It relies on the panic quiesce list (decision 12).
 
-## 7. What still needs a host OS or hands
+## 7. What still needs a host OS or a person's hand
+
+Every hardware run has a person present anyway (§3.1); this is what they must
+do besides watch.
 
 | Situation | Needs |
 |---|---|
 | first deploy of the base image | a host OS, once |
 | the loader replaced badly, both slots or the record destroyed, the ESP damaged | a host OS or a boot stick |
 | a committed system that no longer holds a session (a fault found after commit) | a reset, then `rollback` if it can still be reached; else a host OS |
-| firmware reset hang; hang before the watchdog is armed | a power cycle (by switch if fitted, open decision 24) |
-| network, cable or router down; address changed and unknown | serial console or hands |
-| firmware settings, boot order | hands, or the host OS |
-| going to the other OS on purpose | today the OS cannot set `BootNext` (no UEFI variable services). Proposed: the slot record asks the loader to do it once (open decision 23) |
+| firmware reset hang; hang before a watchdog covers it | a power cycle by hand; it starts the base image (decision 23) |
+| network, cable or router down; address changed and unknown | serial console or hand |
+| firmware settings, boot order | by hand, or the host OS |
+| going to the other OS on purpose | nothing by hand: the OS cannot set `BootNext` (no UEFI variable services), so the slot record asks the loader to do it once ([platform §4.1](../design/platform.md)) |
 
 The on-device installer stays out (decision 6). Updating a running machine
 over a session is in.
 
 ## 8. Tests before the board
 
-QEMU, one harness, no timing assertions: push with a wrong hash; a kernel that
-does not boot; a kernel that panics before and after the supervisor starts; a
-bootfs without `gate` (the build must refuse it; forced, it must fall back); a
-NIC driver that hangs, one that refuses quiesce; a dropped link during a push
-and during commit; a power cut at each step of update; an expired deadline; a
-locked volume.
+QEMU, one harness, unattended, no timing assertions: push with a wrong hash; a
+boot stage that hangs and one that returns; a kernel that does not boot; a
+kernel that panics before and after the supervisor starts; a bootfs without
+`gate` (the build must refuse it; forced, it must fall back); a NIC driver that
+hangs, one that refuses quiesce; a dropped link during a push and during commit;
+a power cut at each step of update; an expired deadline; a warm boot with a
+different BootInfo stamp; a locked volume.
 
-On the board only: watchdog reset, warm boot with real devices, panic record
-survival.
+On the board only, in a session with a person (§3.1): watchdog reset, warm boot
+with real devices, panic record survival.
 
 ## 9. Budgets
 
@@ -170,7 +199,7 @@ survival.
 | warm boot: files on the board to session again | 5 s | original: 2.0-2.3 s once the link was kept |
 | reset to session, committed base | report first | includes firmware |
 | push | report MB/s | original about 120 MB/s under KVM; board unmeasured |
-| host-OS boots per ordinary change | 0 | counted by hand in the run record |
+| host-OS boots per ordinary change | 0 | counted in the run record |
 
 ## 10. Findings this must fix
 
@@ -180,4 +209,5 @@ F-drivers-01, -03, -04, -05; F-kernel-02.
 
 ## 11. Not settled
 
-Open decisions 23-26 and 32.
+No owner decision is open (23-26 and 32 are made). The values marked (proposed)
+and the unverified points above are for stage Q and the first board sessions.

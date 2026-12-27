@@ -39,7 +39,7 @@ Test hardware: Orange Pi 6 Plus (CIX Sky1). QEMU virtio, NVMe, xHCI and HDA mode
 | I1 | A driver reaches nothing it was not granted: no other device's page, port, interrupt, requester id. Checked by a `confined` self-test per bus kind |
 | I2 | One owner per 4 KiB register page (D167). A second user goes through the owner |
 | I3 | A page is pinned for a device from attach until the device is **known** not to use it. "Known" = IOMMU mapping removed and invalidated, or device reset confirmed, or power confirmed off. Never a timeout, never the death of the driver |
-| I12 | Every bus master is behind an IOMMU stream and reaches only what is attached. A master with no unit in front is named `unconfined` (open decision 27), never silently trusted |
+| I12 | Every bus master is behind an IOMMU stream and reaches only what is attached. A master with no unit in front is named `unconfined` (decision 27), never silently trusted |
 | I4 | A register window is usable only while every supply it depends on is live; ending a supply removes the window first (D169) [changed: F-drivers-02] |
 | I5 | No completion, fence or buffer return reports success unless the device finished the work. Failure is a state, visible to every waiter [changed: F-drivers-22] |
 | I6 | Every session resource dies with its channel; the driver's death is observable by every client [changed: F-drivers-21] |
@@ -92,7 +92,7 @@ Format: one directive per line, unknown directive fatal with `file:line` (keep, 
 | `match pci V:D \| pci-class CC.SS[.PP] \| acpi HID \| acpi-compatible CID \| dt COMPAT` | |
 | `fallback` | loses to any other match |
 | `dma-bits N` | the device's own address width |
-| `own-mmu` | translates through driver-written tables, so no IOMMU confines it; reported `unconfined` (D168; open decision 27) |
+| `own-mmu` | translates through driver-written tables, so no IOMMU confines it; reported `unconfined` (D168; decision 27) |
 | `firmware PATH` | only these files are visible to the host (D164, keep) |
 | `priority N` | real-time class |
 | `needs <link kind> <name>` | proposed: a missing link fails binding instead of failing at run time |
@@ -124,7 +124,8 @@ devmgr makes each instance's grant from a lease that covers **exactly** those re
 
 Required in v1 and in Orange Pi 6 Plus bring-up: SMMUv3 confines every driver
 behind it ([kernel §3.7](kernel.md) has the unit's design and what is unknown
-about the board).
+about the board). The named masters with no unit in front use the same calls
+and get physical addresses, pinned but unconfined (decision 27).
 
 `Stream` operations (kernel): `reach(window)` (narrow only, only while nothing
 attached), `attach(memory, range, direction) -> segments[(device address,
@@ -134,7 +135,7 @@ inside the reach.
 | Rule | |
 |---|---|
 | Device address is whatever attach returns; no driver computes an offset (D182, keep) | |
-| The stream is an address space: unattached addresses fault. A driver is not trusted with memory it was not given | [changed: F-drivers-01] |
+| Behind a unit the stream is an address space: unattached addresses fault. A driver is not trusted with memory it was not given | [changed: F-drivers-01] |
 | `direction` is read, write or both; scan-out and sampling are attached read-only, so granting them needs only read rights | |
 | Buffers are scatter/gather lists by default. A contiguous request is explicit, sized at bind, and only for hardware that needs it | [changed: F-drivers-16] |
 | Coherence is a property of the stream; the allocator returns memory that suits it (cached, or uncached + barrier rules). Uncached memory needs no stream. No lock or atomic may live in uncached memory; no syscall buffer either | |
@@ -148,7 +149,7 @@ inside the reach.
 
 - Message interrupts preferred; vectors as many as the class wants (multiqueue) [changed: F-drivers-18]. The kernel does not mask message vectors: ack **before** reading device state (MSI); for wired lines clear the cause, then ack.
 - A wired line is masked by the kernel from arrival to ack; bind after the device is quiet and ack once to clear a leftover.
-- A shared wired line is demultiplexed by the kernel (proposed, with open decision 21): every holder is notified and unmasks when all have acked (the original gave the second driver nothing) [changed: F-drivers-18].
+- A shared wired line is demultiplexed by the kernel (decision 21): every holder is notified, and the line is unmasked when all have acked (the original gave the second driver nothing) [changed: F-drivers-18].
 - No periodic "lossy interrupt" polling in the framework. A driver that needs a watchdog timer arms one with a deadline while work is outstanding [changed: F-drivers-19].
 - Interrupt delivery is one wait-set key on the owner thread; `revoked` means the device was taken.
 
@@ -265,7 +266,7 @@ Port kit plus: video `codec, format, size, option, start, stop, flush, reuse`; a
 [graphics §4.2](graphics.md). It follows the port kit's session, quota and
 teardown rules but not its SQ/CQ, and there is no driver `buffer` call: clients
 bring memory. The GPU translates through its own MMU, so no IOMMU confines it
-(open decision 27).
+(decision 27; after RC1 the kernel is to own its page tables).
 - One device-owner thread owns reset; stop = device `lost`, never "reset succeeded" [changed: F-drivers-40].
 - A group fault loses that group; an MMU fault loses every group of the address space; the core maps either to a sticky device `lost`.
 - A fence is a kernel Counter with its sticky status; it never succeeds on fault, reset, refusal or close [changed: F-drivers-22].
@@ -282,7 +283,8 @@ Thermal, RTC, PMIC, Type-C: typed interfaces (`temperature`, `time get/set`, `re
 |---|---|
 | A lease = explicit resource set (MMIO ranges, ports, lines, requester ids, vector budget); derive takes a subset (see F-kernel-01) | I1 |
 | Stream as an address space with an SMMUv3 backend: direction, invalidate, fault notices, IORT reserved ranges, ITS device isolation, freeze and release to abort ([kernel §3.7](kernel.md), F-kernel-02) | I3, I12 |
-| Supply ordering (D169). Proposed (open decision 21): no kernel supply object; devmgr derives one register lease per (instance, supply set) and ends it before cutting a supply | I4 |
+| Supply ordering (D169): no kernel supply object (decision 21); devmgr derives one register lease per (instance, supply set) and ends it before cutting a supply | I4 |
+| A Trap function mask on a lease set, so clock, reset, capacity and power functions go to different holders | narrowing |
 | Lease end severs every derived window and line everywhere; stream lease separate (keep) | restart |
 | Shared wired line demux | §3.5 |
 | Panic quiesce list: bounded WRITE/UPDATE/POLL ops registered by devmgr per device, replayed with no allocation or lock (D196) | §4.6, [changed: F-drivers-05] |
@@ -347,13 +349,13 @@ Order (keep, `drivers/devmgr/lib/Quiesce.swift`): (1) stop binding; ask every ho
 | block request deadline | 30 s + 1 s/MiB | `drivers/block/lib/Deadline.swift` | model device that never completes: request must finish |
 | restart storm | 5 in 30 s | supervision library | crash-loop test |
 | panic quiesce replay | ≤8 ops × 128 sets, polls ≤20 ms total | D196 | checked at registration |
-| interrupt wakeups, idle desktop | a count per 60 s (original: 3,670 after removing 50 ms polls, from 20,899) | roadmap | board bench |
+| interrupt wakeups, idle desktop | a count per 60 s (original: 3,670 after removing 50 ms polls, from 20,899) | roadmap | measured in a hardware session |
 | boot: devmgr never delays the tree | 0 s wait (was 10 s patience) | proposed | boot test with a silent driver |
 | IOMMU | a provoked DMA outside an attach, and a write to a read-only one, both fault and are reported | decision 11 | QEMU arm64 `iommu=smmuv3`; board test on the PCIe unit |
 | every class | restart, unplug, hang, DMA-after-death scenarios over a model device | proposed | host tests; a fault-injection boot |
 | lines using an unsafe capability per driver | aim: falls; new driver 0 (D172) | | `vestra audit --unsafe`, reported |
 
-No budget blocks a merge before RC1 stabilisation (decision 14); they report. Hardware timings are judged only on the board. Host tests must compile the same driver-support code that ships [changed: F-drivers-51].
+No budget blocks a merge before RC1 stabilisation (decision 14); they report. Hardware timings are judged only on the board. Every board test or measurement has a person present (decision 24) and is batched ([remote loop §3.1](../architecture/remote-loop.md)). Host tests must compile the same driver-support code that ships [changed: F-drivers-51].
 
 ## 6. Hardware facts worth keeping
 
@@ -459,11 +461,11 @@ DMA not coherent; DMA 31-bit on PCIe, storage/USB below 2 GiB; touching a block 
 
 ## 7. Open questions for the owner
 
-1. Supply leases in the first kernel, or ordering in devmgr only? Open decision 21; this document's I4 holds either way (one register lease per instance and supply set).
-2. GPU fault scope is settled by [graphics §4.2](graphics.md): a group fault loses the group, an MMU fault every group of the address space.
-3. NVMe writes on a disk shared with another OS: keep the partition whitelist, from where is it configured?
-4. Persistent device ordinals: where stored, or pure bus-path names?
-5. Decided (15): a driver change may merge without a board run (14); the run is owed and recorded before a release.
-6. What confines a DMA master with no IOMMU in front? (open decision 27)
+1. NVMe writes on a disk shared with another OS: keep the partition whitelist, from where is it configured?
+2. Persistent device ordinals: where stored, or pure bus-path names?
 
-IOMMU scope is decision 11; devicetree, K1 and EHCI follow decision 1.
+Settled: supply leases (decision 21); masters with no IOMMU in front (27); GPU
+fault scope ([graphics §4.2](graphics.md): a group fault loses the group, an MMU
+fault every group of the address space); a driver change may merge without a
+board run (14), which is owed and recorded before a release (15). IOMMU scope is
+decision 11; devicetree, K1 and EHCI follow decision 1.

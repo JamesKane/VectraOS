@@ -14,7 +14,7 @@ No compatibility with the original on disk, wire or source. FAT32, GPT and UEFI 
 |---|---|---|
 | `taisce` library | the native filesystem: CoW B+trees, snapshots, attributes, queries, send/receive; no OS dependencies (runs on a block device interface, hosted tests included) | `fs/taisce/lib` |
 | `fs` service | serves one Taisce volume: files, attributes, queries, mapping, sync, snapshots, streams | `services/fs` |
-| `keyd` (new; proposed, open decision 22) | unlocks an encrypted volume and hands `fs` the key | inside `fs` in the original |
+| `keyd` (new) | unlocks an encrypted volume and hands `fs` the key | inside `fs` in the original |
 | `fatfs` service | FAT32 partitions (ESP, removable sticks) | `services/fatfs`, `fs/fat32` |
 | `bootfs` service | read-only tree over the boot image | `services/bootfs` |
 | `ramdisk` service | a memory disk of the block class | `services/ramdisk` |
@@ -243,7 +243,7 @@ property of this server, not of the protocol.
 - With no volume, the tree still opens and every operation returns `io` with the reason in `status`.
 - The expected encryption state is configuration, not read from the disk; a plaintext volume where encryption is `required` is refused `[changed: F-storage-19]`.
 - `--check` and any read-only mount write nothing: replay goes into memory only `[changed: F-storage-26]`.
-- A device is selected by partition identity (GPT unique GUID, from the loader's `BootInfo`, which user space
+- A device is selected by partition identity (GPT unique GUID, from `BootInfo`, which user space
   reads in the boot-facts page), not "first found".
 
 ### 3.9 Subvolumes, snapshots, send and receive
@@ -295,8 +295,10 @@ One path. Every write, whether a protocol write or a store through a mapping, di
   `dirty(range)` fetches the written set and write-protects it again, `evict(range)` drops clean pages, and
   `fail(range)` reports an unreadable page. If `fs` dies, unfilled pages fail the same way.
 - One data cache: the page cache. One metadata cache: decoded/verified node blocks, budget max(8 MiB, RAM/64). No second shared cache, listing cache or per-reader block cache `[changed: F-storage-13]`.
-- Eviction is owned by one party. Proposed (open decision 20): `fs` owns it with a budget of RAM/8, and the
-  kernel tells it of memory pressure (`pressure_bind`) `[changed: F-storage-27]`.
+- `fs` owns the cache and its eviction (decision 20). It holds the cache to a target (proposed RAM/8, within a
+  domain budget set well above it, since the pages are charged to `fs`) and shrinks it when the kernel's
+  machine-wide pressure signal fires (`pressure_bind`, [kernel](kernel.md) §2.4). No process is killed for
+  memory `[changed: F-storage-27]`.
 - Writers are throttled when dirty pages exceed a limit (e.g. 1/16 of RAM) so commit keeps up (inf; the original ran out of memory: roadmap "site's frames").
 - Read-ahead 64 KiB doubling to 512 KiB.
 - A failed page read reaches the faulting thread as a distinct fault at its fault endpoint, with a resume
@@ -352,10 +354,10 @@ shutdown: stop new writes → write back → commit → exit
 | slot removal | rewrite **every** superblock copy before reporting success `[changed: F-storage-02]`; it does not change the volume key (documented: a holder of old disk bytes and the old secret can still unlock) |
 | key hygiene | volume key and derived keys wiped on unmount; secrets never pass through a shell argument or ctl line; failed unlocks back off |
 
-**keyd** `[changed: F-storage-18]` (proposed, open decision 22): a service that asks for the passphrase with the compositor's trusted prompt when it is up and on the console otherwise, and calls `fs.unlock(key)` over an admin capability. `fs` reads slots and tells keyd which kinds exist; `fs` never does networking or console I/O. On `fs` restart, keyd holds the key (locked memory) and supplies it again, so there is no second prompt. A new volume is created on the host by `vx disk`, with its slots, not by `fs` prompting.
+**keyd** `[changed: F-storage-18]` (decision 22, [services](services.md) §1): a service that asks for the passphrase with the compositor's trusted prompt when it is up and on the console otherwise, and calls `fs.unlock(key)` over an admin capability. `fs` reads slots and tells keyd which kinds exist; `fs` never does networking or console I/O. On `fs` restart, keyd holds the key (locked memory) and supplies it again, so there is no second prompt. A new volume is created on the host by `vx disk`, with its slots, not by `fs` prompting.
 
 Grants, the lock flag and install records are not kept on the encrypted volume: they are in a small trusted
-store outside it, on the system partition, writable only by the launcher ([system](system.md)).
+store outside it, on the ESP (`\vectra\store\`), writable only by the launcher ([system](system.md)).
 
 ### 4.7 fatfs (FAT32) (code: `services/fatfs`, `fs/fat32/lib`; man 6 fat32)
 
@@ -402,7 +404,7 @@ and are measurements, not limits.
 | `fs.readers_4_x100` | 4 threads vs 1, mapped reads | |
 | `fs.list_100k` | 100k entries listed warm, hardware/KVM | |
 | `crypto.aes_xts_4k` | median of 1000 blocks, with AES instructions | |
-| `services.rss` | all services' private bytes, page cache excluded (proposed, open decision 20) | |
+| `services.rss` | all services' private bytes, page cache excluded | |
 
 Crash safety is a test, not a budget: every write prefix over the flush semantics, including write-behind and
 intent replay, must pass; like every test it blocks no merge before RC1 stabilisation. The original's crash tests do not cover write-behind (roadmap).
@@ -431,7 +433,7 @@ intent replay, must pass; like every test it blocks no merge before RC1 stabilis
 | # | Question | Recommendation |
 |---|---|---|
 | Q1 | Drop hard links, symlinks, uid/gid/mode/atime? Decided (17) | yes: dropped |
-| Q2 | Does `fs` or the kernel age the page cache, and does the cache count in `services.rss`? This is open decision 20 | proposed: `fs` owns it, with a kernel pressure signal; not counted |
+| Q2 | Who ages the page cache, and does it count in `services.rss`? Decided (20) | `fs`, with a kernel pressure signal; not counted |
 | Q3 | Is online rekey needed after removing a slot? | no; rekey = send to a new volume (once send exists) |
 | Q4 | Limits for `fs.seq_read_64m` and `fs.fsync_p99`? | set from first measurement on a board, ×1.5 |
 | Q5 | Pin the expected encryption state in boot configuration? (needs per-kind-of-disk images) | yes |

@@ -177,7 +177,7 @@ Marks: **keep** (carry as is, in intent) · **change** (keep the aim, alter the 
 | 96 | Studio | drop | later |
 | 97 | console shell is rc | keep | |
 | 98 | a doorbell lends a profile | drop | no profiles to lend; scheduling is fixed priority with budgets, and a call donates the caller's priority |
-| 99 | memory pressure ends services in bands | keep | no kill bands in the first version (proposed, open decision 20) |
+| 99 | memory pressure ends services in bands | keep | no kill bands (decision 20) |
 | 100 | mounts reconnect through the launcher | change | a client reconnects to the service's durable endpoint; the launcher mints badges |
 | 101 | warm boot | keep | |
 | 102 | proc serves the kernel trace | keep | needs kernel trace |
@@ -254,8 +254,8 @@ Marks: **keep** (carry as is, in intent) · **change** (keep the aim, alter the 
 | 165 | `vx mutate` | keep | suites must be fast enough to mutate |
 | 166 | model-check DMA lifetimes | keep | check lifetime logic as shipped, on the new objects |
 | 167 | one owner a register page | keep | |
-| 168 | coherence has a source; trust list | change | an IOMMU confines drivers, so there is no trust list in its place; a master with none in front is shown `unconfined` (open decision 27) |
-| 169 | supply leases | change | leases replace the object; keep "end revokes before cut" (no kernel supply object: proposed, open decision 21) |
+| 168 | coherence has a source; trust list | change | an IOMMU confines drivers, so there is no trust list in its place; a master with none in front is shown `unconfined` (decision 27) |
+| 169 | supply leases | change | leases replace the object; keep "end revokes before cut" (no kernel supply object: decision 21) |
 | 170 | devmgr orders supplies | keep | |
 | 171 | whole-machine checks | keep | |
 | 172 | count `unsafe` in drivers | change | Vestra's unsafe marking and capability rows; the count is reported, and whether "only falls" gates is decided at RC1 stabilisation |
@@ -341,15 +341,9 @@ These belong to the subsystem pages. Cross-cutting budgets of the process itself
 | Mutation run | 5 min (D165) | same |
 | Kernel calls | original 38 (D227); ceiling set at the freeze | count from the ABI header, reported |
 
-## 5. Open questions for the owner
+## 5. Owner decisions that bear on this page
 
-Numbers are those of [open-decisions.md](../architecture/open-decisions.md), which lists them all. These bear
-on this page; each recommendation is proposed, not settled.
-
-| # | Question | Proposed |
-|---|---|---|
-| 15 | What board run is owed before a release after a driver change? (A missing run never blocks a merge.) | the run is owed and recorded before a release |
-| 19 | Except a linking model from Vestra's feature freeze? | yes |
-| 20 | Who owns the page cache, and what happens when memory is short? | `fs`; no kill bands |
-| 21 | Does a supply need a kernel object? | no |
-| 27 | Accept the masters with no SMMU in front as named, reported exceptions? | yes, shown as `unconfined` |
+All are in [open-decisions.md](../architecture/open-decisions.md)'s Decided table; none is open. Here: 15 (a
+board run is owed and recorded before a release), 19 (the linking-model exception), 20 (`fs` owns the page
+cache, no kill bands), 21 (no supply object), 24 (every hardware test has a person in the loop) and 27 (the
+named `unconfined` masters).

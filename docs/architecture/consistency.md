@@ -6,10 +6,11 @@ edited and the original source was not consulted: where two documents disagree, 
 Type: **a** contradiction, **b** unmet dependency, **c** defined twice, **d** scope disagreement.
 Owner: **yes** = the project owner had to decide.
 
-Each entry has a **Status**: *applied* (the design pages say it) or *waiting on
-decision N* ([open-decisions.md](open-decisions.md)). The entry text records the
-conflict as found; where a status says the owner decided otherwise, the design
-pages are right. Decisions 29 (RC1 without GPU, NPU, VPU), 30 (no versioning
+Every entry's **Status** is now *applied* (the design pages say it). Owner
+decisions 1-32 ([open-decisions.md](open-decisions.md)) are all folded in; none
+is waited on. The entry text records the conflict as found, "Cited" names the
+text as it then stood, and where a status says the owner decided otherwise, the
+design pages are right. Decisions 29 (RC1 without GPU, NPU, VPU), 30 (no versioning
 before a feature freeze), 31 (amd64 kept working) and 14 (only broken builds
 block merges until RC1 stabilisation) were made after these entries and
 override them.
@@ -107,7 +108,7 @@ The requirement table is at the end.
 **Resolution:** add pager operations on a paged Memory: `dirty(range)` (fetch and clear, re-protect), `evict(range)` (drops clean pages), `fail(range)` (faulting threads get a distinct fault kind, delivered to the fault endpoint with a resume-at-handler verdict). State that pager death makes holes fail the same way. Without these, v1 must have no writable mappings and no eviction.
 
 ### X-13 Memory pressure and who owns the page cache (a, b) — owner: yes
-**Status:** waiting on decision 20.
+**Status:** applied (decision 20): `fs` owns cache and eviction, the kernel adds a machine-wide pressure signal, no kill bands.
 **Cited:** kernel §2.4 (per-domain budget and pressure Signal; no operation in §3.3), §7 Q5; storage §4.2, §7 Q2, Q6; decisions D99 (keep bands), D131; system §7.3, open question 4 (pressure bands "not carried"); services §2.3.
 **Conflict:** decisions keeps pressure bands, system drops them. storage needs the machine-wide "memory is short" signal; kernel offers only a per-budget threshold and lists no call to bind it. Page-cache pages are charged to `fs`, so its budget must be most of RAM.
 **Resolution:** `fs` owns the cache and eviction. Kernel adds `pressure_bind(domain or machine, signal, thresholds)`; machine-wide binding needs a lease right. No kill bands in v1; mark D99 "later". The cache is excluded from `services.rss`.
@@ -119,13 +120,13 @@ The requirement table is at the end.
 **Resolution:** memory type and physical constraint are separate. Uncached (not contiguous) needs no Stream. Contiguous keeps the Stream requirement and is allocated inside its reach; drivers hand such buffers to clients. Pool size is a boot setting taken from the platform record, default large enough for the display (≥ 256 MiB on the board). Keep user-level cache maintenance enabled (EL0 `dc civac`) for cached readback.
 
 ### X-15 IOMMU and the life of a DMA attachment (a, b) — owner: yes
-**Status:** applied (decision 11), **against the resolution below**: SMMUv3 is required in v1 and in board bring-up, and drivers are confined, not listed by `trust` ([kernel §3.7](../design/kernel.md)). Masters with no unit in front wait on decision 27.
+**Status:** applied (decision 11), **against the resolution below**: SMMUv3 is required in v1 and in board bring-up, and drivers are confined, not listed by `trust` ([kernel §3.7](../design/kernel.md)). Masters with no unit in front are accepted and shown `unconfined` (decision 27); no amd64 driver for RC1 (28).
 **Cited:** kernel §2.3 (Stream ends at last handle), §2.8 (2,048 records, 512 pages per call), §3.7, §4.4, §7 Q1; drivers §2.2 I3, §3.4, §3.12, §4.3, §7 Q1, Q4; graphics §4.2 (4,096 memory objects per context), §5.3, §8.3; desktop §6 (attach needs write rights); decisions §5 Q2, D74, D146.
 **Conflict:** (1) Whether an SMMU ships is open in three places. (2) The kernel releases a Stream at its last handle, so a dying driver releases pins unless devmgr holds a handle and derives the stream from a separate lease; drivers needs a frozen state until reset. (3) `attach` needs MAP_READ and MAP_WRITE, so read-only scan-out or sampling cannot be granted. (4) Record limits are smaller than GPU limits. (5) No invalidate, IOMMU fault report or reserved-region call exists.
 **Resolution:** IOMMU interface in v1, SMMUv3 implementation when the first untrusted-client DMA device (NPU, VPU) ships; until then `trust` lists them. devmgr creates and keeps each Stream from its own lease; its handle is the freeze. `attach` takes a direction. Limits charged to budget, not fixed. Add invalidate and a fault notice with the SMMU. Say whether a requester may have a second Stream while a frozen one exists (yes, with the new one disabled until the old is released).
 
 ### X-16 Supply leases, shared lines and narrowing (b) — owner: yes
-**Status:** waiting on decision 21.
+**Status:** applied (decision 21).
 **Cited:** drivers §2.2 I4, §3.3, §3.5, §3.6, §3.12, §7 Q2; kernel §2.3, §3.7, §4.4; decisions D169; services §3.7, §3.12.
 **Conflict:** drivers needs a window, line or stream to depend on a supply as well as on the device grant; kernel gives each a single parent lease. drivers needs shared wired lines; kernel allows one holder. A lease's Trap permission is one bit, so the time service, power and devmgr cannot be given different functions.
 **Resolution:** no second parent. devmgr derives one register lease per (instance, supply set) and ends it before cutting a supply; cross-device supplies are ordering in devmgr. That satisfies I4 with the existing kernel. Add shared-line delivery (all holders notified, unmask when all ack). The lease set carries a Trap function mask.
@@ -182,7 +183,7 @@ The requirement table is at the end.
 **Resolution:** system §16's service owns settings, layers and the trial timer (the compositor only asks and confirms). One small trusted store, outside the encrypted volume (on the system partition, launcher-writable only), holds the lock flag, app grants and install records. factotum consents and gate trust stay with their services.
 
 ### X-25 Unlock, passphrase prompts and the lock screen (a, b) — owner: yes
-**Status:** waiting on decision 22.
+**Status:** applied (decision 22).
 **Cited:** storage §1.1, §4.6 (`keyd`, port 17021), Q9; services §1 (no keyd), §3.3, §3.5 (factotum opens the window system's `lock` file), §3.6, Q4; desktop §3.6 (typed `lock` client verifies the password itself), §4.6 (compositor serves no client until the volume opens); system §7.3 (a locked tree must not block boot).
 **Conflict:** `keyd` appears in no service, desktop or launcher design; the headless/console case has no prompter. factotum's lock-file behaviour does not match the typed lock interface. "Serve no client" against "do not block boot".
 **Resolution:** `keyd` is a service in services.md, using the trusted prompt when the compositor is up and the console otherwise; the compositor may serve the prompt only. factotum is the lock client of desktop §3.6. Boot continues for everything not needing `/data`. Swarm unlock deferred (X-26).
@@ -281,16 +282,16 @@ Status: **Met**, **Partial**, **Missing** (kernel.md does not say it or says oth
 | R-17 | Trace events and sampler | decisions P12, system §13 | Trap sampler only | Met | 11 |
 | R-18 | Pager: supply | storage §4.2 | §3.5 | Met | |
 | R-19 | Pager: dirty tracking, eviction, error reply | storage §4.2 | — | Met | 12 |
-| R-20 | Memory-pressure notice, machine-wide | storage §4.2, Q2 | per-domain, no call | Waiting (20) | 13 |
+| R-20 | Memory-pressure notice, machine-wide | storage §4.2, Q2 | per-domain, no call | Met | 13 |
 | R-21 | Per-domain budgets and charging | graphics §3.2, decisions D232 | §2.4 | Met | |
 | R-22 | Uncached memory without a Stream | graphics §3.2, §4.2 | refused | Met | 14 |
 | R-23 | Contiguous memory large enough and inside a reach | drivers §3.4, §6 | ≤ 128 MiB; reach unstated | Met | 14 |
 | R-24 | User-level cache maintenance | graphics Q2 | unstated | Met | 14 |
 | R-25 | Lease as explicit set; derive subset | drivers §3.3, §3.12 | §3.7 | Met | |
 | R-26 | Lease end severs windows and lines, separate stream lease | drivers §4.3 | §4.4 | Met | |
-| R-27 | Supply dependency removes windows before power cut | drivers I4 | by lease nesting only | Waiting (21) | 16 |
-| R-28 | Narrowed firmware functions (clock, reset, capacity) | services §3.7, §3.12 | one Trap bit | Waiting (21) | 16 |
-| R-29 | Shared wired line demux | drivers §3.5 | one holder | Waiting (21) | 16 |
+| R-27 | Supply dependency removes windows before power cut | drivers I4 | by lease nesting only | Met | 16 |
+| R-28 | Narrowed firmware functions (clock, reset, capacity) | services §3.7, §3.12 | one Trap bit | Met | 16 |
+| R-29 | Shared wired line demux | drivers §3.5 | one holder | Met | 16 |
 | R-30 | IOMMU backends, invalidate, fault report, reserved regions | drivers §3.4, §3.12 | interface only, open | Met (SMMUv3) | 15 |
 | R-31 | Frozen attachments after driver death | drivers I3, graphics §5.3 | only if a handle is kept | Met | 15 |
 | R-32 | Read-only (directional) DMA attach | desktop §6, graphics | needs read and write | Met | 15 |
@@ -308,11 +309,18 @@ Status: **Met**, **Partial**, **Missing** (kernel.md does not say it or says oth
 | R-44 | Thread pointer set at creation and by the thread itself | system §11.2, §11.5 | §3.3 `tls`, `set_tls` | Met | 02 |
 | R-45 | One executable Memory mapped by many domains; no exec authority needed to map it | system §11.6 | §2.4, §3.5 | Met | 02, 18 |
 
-## Still waiting
+## Later passes
 
-| X | Open decision |
-|---|---|
-| 13 | 20 |
-| 15 (unconfined masters only) | 27 |
-| 16 | 21 |
-| 25 | 22 |
+Decisions 20-28 and 32 were folded in after the entries above, and the
+architecture and design pages were re-read in full. Found and fixed then; none
+needed the owner.
+
+| X | Type | Was | Now |
+|---|---|---|---|
+| 38 | b | masters with no IOMMU (xHCI and HD Audio are in RC1) had no way to get a Stream or device addresses | a Stream that pins and returns physical addresses (kernel §3.7) |
+| 39 | b | the node key had to be readable for a session, but no disk driver is in the remote set | the boot stage reads the node files from the ESP and hands them up in memory (platform §3.3, §4.1; decision 25) |
+| 40 | a | "system partition" for the trusted store, separate from the ESP in one list | the ESP, `\vectra\store\` (platform §3.1) |
+| 41 | b | warm boot builds BootInfo from the running system, which cannot match a changed record | refused on a different stamp; `update` carries the change (platform §4.4; decision 32) |
+| 42 | a | a hardware note kept another OS as the default boot entry | until the base image holds a session (decision 23) |
+| 43 | a | plans and one finding assumed hardware runs with no person, or a power switch | a person in every hardware run, batched (decision 24) |
+| 44 | a | stale: a `version` in session attach, a `hot` manifest word, three boot arches in kernel checks, a fault call with no thread handle | schema hash, `loads`, two arches, handle listed |

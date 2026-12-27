@@ -6,8 +6,9 @@ swarm of your own machines. It is a hobby system, not hardened. This rewrite
 is in Vestra and owes the Swift original nothing but its lessons.
 
 **Status.** The decisions in [open-decisions.md](open-decisions.md)'s Decided
-table are made and folded into these pages; the others are open, and the pages
-call what depends on them proposed.
+table are made and folded into these pages; no numbered question is open. The
+pages keep smaller questions in their last sections, and mark values that may
+still change as proposed.
 
 **The target** is the first release candidate, **RC1**: the Orange Pi 6 Plus
 with every base component except GPU, NPU and VPU drivers
@@ -23,7 +24,7 @@ tested from the start to keep the per-arch seams honest.
     drivers       devmgr and one process per device instance
     system        calls, sessions, Node protocol, namespaces, rings, launch
     kernel        domains, threads, memory, capabilities, waits, leases
-    boot          UEFI loader, A/B slots, one BootInfo record
+    boot          small UEFI loader, A/B slots each with its boot stage, one BootInfo record
 
 - **The kernel sets up and steps aside.** Bulk data never passes through it.
 - **Two planes.** Control is typed calls over one namespace protocol. Bulk
@@ -57,13 +58,15 @@ Each step needs the one before it. Networking, the remote session, push, warm
 boot, update with fallback, and remote logs come as early as their dependencies
 allow, well before the desktop ([remote-loop](remote-loop.md)). amd64 in QEMU
 is built from M2 on; a build break there blocks merges, as on arm64. Nothing else
-blocks a merge before RC1 stabilisation.
+blocks a merge before RC1 stabilisation. QEMU work runs unattended; every test on
+hardware has a person in the loop, so board steps are batched
+([remote-loop §3.1](remote-loop.md)).
 
 | Milestone | Contents |
 |---|---|
 | M0 Readiness | Vestra can build the kernel, boot and static programs ([platform](../design/platform.md) §7); the linking items ([vestra-requirements.md](vestra-requirements.md)) are listed but do not hold up the remote loop |
 | M1 Contracts | kernel ABI (calls in flight, Counter, streams), ring, BootInfo, records, error list, reviewed as one set and still free to change |
-| M2 Kernel | kernel, loader, harness in QEMU arm64 and amd64: slots, watchdog, panic record, trace; SMMUv3 on arm64 |
+| M2 Kernel | kernel, loader and boot stage, harness in QEMU arm64 and amd64: slots, watchdog, panic record, trace; SMMUv3 on arm64 |
 | M3 Remote loop, QEMU | system layer, launcher, devmgr, virtio-net, net, factotum, gate, push, logs, warm boot; then virtio-blk, ESP service, update |
 | M4 Remote loop, board | console, PCIe, SMMUv3, RTL8126, session, warm boot, base image (the last ordinary host-OS boot); then NVMe, update, trial and fallback |
 | M5 Base system | through the loop: module push, shared libraries and hot reload, USB, input, audio, display, small devices, the volume and file system, the other services |
@@ -75,7 +78,7 @@ blocks a merge before RC1 stabilisation.
 
 | Page | Covers |
 |---|---|
-| [open-decisions.md](open-decisions.md) | What the owner decided, and must still decide |
+| [open-decisions.md](open-decisions.md) | What the owner decided; new questions go here |
 | [remote-loop.md](remote-loop.md) | Changing a running board without a host OS |
 | [scope.md](scope.md) | What RC1 holds |
 | [names.md](names.md) | Shared names, ports and numbers |

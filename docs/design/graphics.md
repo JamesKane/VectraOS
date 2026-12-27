@@ -33,8 +33,8 @@ v1 has no C or C++ programs, only because Vulkan is delayed; this is revisited w
 there are no ports for a `vk*` or GL layer to serve.
 
 The Mali first-party path is written from a clean-room specification (`specs/valhall`, `specs/panthor`, held
-outside this repository). Implementers never read Mesa or Linux. Whether the rewrite's implementers get those
-specs is allowed under the same clean-room rule (decision 16; not needed for RC1); this document restates only what the
+outside this repository). Implementers never read Mesa or Linux. The rewrite's implementers may use those
+specs under the same clean-room rule (decision 16; not needed for RC1); this document restates only what the
 repository records.
 
 ## 2. Architecture
@@ -540,8 +540,9 @@ Power off reverses it, through devmgr's supply graph (D170), 500 ms deadlines. D
 - A page committed after a Memory object became uncached was zeroed through the cached physmap and never cleaned:
   the kernel must clean on that path.
 - The GPU translates through its own MMU and appears to have no SMMU in front (D168). It is therefore **not**
-  confined by the IOMMU design of [kernel](kernel.md) §3.7, and `status` names it `unconfined`. Proposed (open
-  decision 27): accept that as a reported exception and, after RC1, have the kernel own the GPU's page tables.
+  confined by the IOMMU design of [kernel](kernel.md) §3.7, and `status` names it `unconfined`, an accepted
+  exception (decision 27); after RC1 the kernel is to own the GPU's page tables. Its Stream pins pages and
+  gives physical addresses.
 - A vertex tiler shades four vertices at a time and overreads: keep a 12 KiB zero read-only guard before and
   after every mapping.
 - BTI stream attachments are ≤ 2 MiB each, a fixed number per stream, shared by all contexts.
@@ -645,7 +646,7 @@ one hostile file per limit and per past bug.
 
 | # | Question | Recommendation |
 |---|---|---|
-| Q1 | May implementers use the clean-room `specs/valhall` and `specs/panthor`? The design cannot be built without them or an equal. Decided (16) | yes; copy them into the rewrite's inputs |
+| Q1 | May implementers use the clean-room `specs/valhall` and `specs/panthor`? Decided (16) | yes, under the clean-room rule; not needed for RC1 |
 | Q2 | Compile cache per process or a system service? | per process first |
 | Q3 | Default PNG size limits | 16384 px per side and 256 MiB of output, lowered or raised by the caller |
 | Q4 | First-party shader language. Today GLSL 4.60 compiled on the host with `.spv` and arrays committed; D059's generated layouts were never built | keep GLSL on the host as a build step, no committed binaries; generate CPU and GPU layouts from one declaration (IDL) `[changed: F-graphics-32]` |
