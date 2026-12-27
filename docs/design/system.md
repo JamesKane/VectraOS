@@ -1,0 +1,736 @@
+# System layer design
+
+The layer between the kernel and every program: messages, the Node protocol,
+namespaces, the network form of the tree (9P), program launch and restart, the
+C/Sys surface, and the small libraries. `[changed: F-system-NN]` marks where
+this differs from the Swift original; see `docs/extraction/findings/system.md`.
+
+Sections 1-9: system interface, wire, Node, namespace, 9P, launch.
+Sections 10 on: libc, dynamic linking, TLS, trace, guide, directives, settings, ndb.
+
+Sources are under `/Users/jkane/Projects/OS/VectraOS` unless said otherwise.
+"Read" = seen in code or man page; "inferred" and "unverified" are marked.
+
+## 1. Scope and layering
+
+```
+program
+  libc / fdio      POSIX descriptors, C names (tier 1 only)
+  Namespace        paths -> union of (capability, subpath)
+  Node             the one tree protocol          gateway: 9P2000(.vx) over any byte stream
+  Session/wire     typed messages, events, rings
+  Sys              handles, memory, endpoints, signals, wait sets, processes
+kernel (Athanor: domains, endpoints, badges, Memory, Signal, Doorbell, Wait_Set)
+```
+
+In: the above. Out: kernel objects (kernel area), filesystem semantics beyond
+Node (fs area), the individual services, installer and updater.
+
+Rules that bind every part:
+
+| # | Rule |
+|---|---|
+| R1 | One mechanism per job (principles 1). One wire encoding, one carriage, one tree protocol, one way to start a program, one way to reconnect. |
+| R2 | Nodes are for control and discovery, rings for bulk (principle 5). Every bulk path has a message path too. |
+| R3 | No global root. Authority is what a process was handed. |
+| R4 | The whole system is built from one tree. There is no version skew between programs of one image, so protocols carry no compatibility machinery `[changed: F-system-04]`. Skew exists only across machines, and that is 9P's job. |
+| R5 | Every wait for another process is cancellable `[changed: F-system-07]`. |
+| R6 | Untrusted input (another process, the network, a volume) is copied, then validated whole, then used. |
+
+## 2. Sys: the floor under everything
+
+`Sys` is a thin value-level face over kernel capabilities (man/2/sys-*).
+
+| Type | Operations | Notes |
+|---|---|---|
+| Handle | duplicate(rights), grant(domain, rights), attenuate, close on drop | owned, never copied. Vestra: `unique struct` with `deinit`. |
+| Endpoint | create, badge(value), call(tag, msg, deadline), receive(deadline), reply(token) | msg = 32 words, last 0-3 are handles. Deadline bounds only the wait for a server to take the call (read: sys-endpoint(2)). |
+| ReplyToken | consumed by reply; dropped = caller told canceled | Vestra: `linear` type, so a server cannot forget a caller. |
+| Signal / Doorbell / WaitSet | raise, wait, ring, watch | Doorbell raises a "gone" bit when its holder dies: the one death notice. WaitSet watches 63 sources. |
+| Domain | create, map, start thread, kill, info(state, exit) | |
+| Memory | create, contiguous, uncached, sealed, map, resize, paged | A server maps a client's Memory only if it cannot be resized, discarded or paged (read: sys/api/Objects.swift). |
+| Random | kernel ChaCha20 bytes | |
+
+One `Status` enum for the kernel, used by every layer above for transport
+failures. Badge values carry the server instance's epoch in the high half so a
+badge from a dead instance is refused, never confused with a live one
+(system/ipc/runtime/Service.swift).
+
+One `Sys` implementation. The hosted kernel and its second transport
+(`system/ipc/host`, `system/launch/host`, `system/sys/host`) are not rebuilt;
+host tests run against a fake of the endpoint interface
+`[changed: F-system-01]`.
+
+## 3. The wire format
+
+One encoding for every message and structured ring payload. Little-endian,
+8-byte aligned, strict.
+
+### 3.1 Message
+
+At most 65,536 bytes, a multiple of 8, plus at most 3 handles.
+
+| Offset | Size | Header field |
+|---|---|---|
+| 0 | 4 | transaction id (0 for events and one-way) |
+| 4 | 1 | kind: 1 request, 2 reply, 3 event, 4 cancel |
+| 5 | 1 | wire version (1) |
+| 6 | 2 | flags: bit 1 `error` (replies only); others zero |
+| 8 | 8 | method ordinal |
+
+Unknown version, kind, flag, or a nonzero event txid: reject the message.
+
+Ordinal = FNV-1a 64 of `"<library>.<Protocol>.<method>"` with bit 63 clear
+(basis 0xcbf29ce484222325, prime 0x100000001b3). Collisions within a protocol
+fail the build. A protocol may compose others; composed methods keep their
+ordinals.
+
+### 3.2 Body
+
+Inline part (fixed by the signature, padded to 8), then out-of-line data
+depth-first, each object 8-aligned.
+
+| Type | Inline size, align | Out of line |
+|---|---|---|
+| intN | N/8, natural | - |
+| bool | 1 (0 or 1) | - |
+| enum (strict) | raw type | - |
+| bytes, string (UTF-8 checked) | 16, 8: count u64, presence u64 (all ones) | bytes padded to 8 |
+| vector T | 16, 8 | elements' inline parts, then each element's own data |
+| handle | 4: 0 or all ones | handle in side array, in marker order |
+| struct | declaration order, natural alignment | fields' |
+| union (strict) | 16: tag u64 from 1, presence | case's fields as a struct |
+| T? of string/vector/handle | T's, zero marker and count | |
+| T? other | 8: marker | T padded to 8 |
+
+Receivers reject: nonzero padding, bad marker, count larger than the rest of the
+message, unknown tag or enum value, unconsumed bytes or handles.
+Limits: no handles in vectors, unions or events; no recursive types.
+
+Errors: flag `error`, body = i32 code + 4 zero bytes. Positive: the method's own
+error enum. Negative: kernel `Status` (unknown method = `unsupported`). 0 is invalid.
+
+### 3.3 Carriage (one only)
+
+A client attaches a **session** to a badge or endpoint (system/ipc/runtime/Connection.swift, wire(6)):
+
+- attach call: version, half size, a client-made Memory, a Doorbell on the
+  client's Signal. Reply: the session badge. A badge attaches lazily at first use.
+- Memory = request half | reply half | 16 KiB event ring; halves 64 KiB default, 2 MiB max.
+- Small messages ride in the call's 32 words; larger ones are written to the
+  half and the call carries (offset, length, reply offset, reply room).
+- Reply tags: inline, in-half, or refused (malformed, no such session, too big, already has a session).
+- Events: single-producer ring (u64 produced, u64 consumed at offsets 0/8 of a
+  64-byte header; u32 length records padded to 8, never wrapping, length 0 =
+  go to start). Full ring: the send fails `busy` to the service; the service
+  must coalesce (see Changes, §4.6). Up to 64 events may be queued before attach.
+- One call in flight per session. Concurrency means more sessions, or a ring.
+- Session ends: badge's last handle closes (kernel tells the server), or the
+  server drops the Doorbell (client sees "gone").
+- A one-way request is carried as a call answered empty before the method runs.
+
+**Deferred replies.** A handler may keep the reply token and answer later, on
+the dispatcher thread. **Cancel** `[changed: F-system-07]`: a client abandoning
+a held call sends cancel(txid) from a second thread or its wait set; the server
+answers exactly once, either the real reply or `canceled`. Because a session is
+one-call-at-a-time, the cancel is a call on the session's badge (or close of the
+session); choose with the kernel's endpoint design (open question 1).
+
+### 3.4 Dispatcher
+
+One thread, one wait set: endpoints, badged connections, signals, timers,
+cross-thread wakes. A server with many clients mints badges on one endpoint, so
+it never hits the 63-source limit. Handlers run on the dispatcher thread and
+**must not call another service synchronously**; a forwarded or slow operation
+is deferred (D135). Vestra: express this with `@without` on the handler, if the
+call capability is a row (unverified that the current compiler supports it).
+
+### 3.5 Interface definitions
+
+One source of truth per protocol, one generator. Output: client, server
+dispatch, manual page. Encode/decode is derived from the types (Vestra comptime
+reflection, SPEC §10) rather than a macro plus a separate C generator. A
+protocol's **schema hash** is exchanged in attach; a mismatch fails the attach.
+No `@since`, no baselines, no version numbers `[changed: F-system-04]`.
+C programs do not speak IPC; they use libc over fdio.
+
+Decode produces non-escaping views into the server's private copy of the
+message (SPEC §5.4), so strings and vectors are not allocated per message.
+
+## 4. Node: the tree protocol
+
+Every service publishes a tree. Text files `status` and `ctl` are its
+management interface; typed protocols appear as `service` nodes.
+
+### 4.1 Objects
+
+| Object | Meaning | Lifetime |
+|---|---|---|
+| Node | file, directory or service in a server's tree | server's |
+| Qid | (path u64, version u32, kind). path unique and never reused **within one server instance**; version bumps on content change | instance |
+| Fid | client-numbered reference to a node on a session, with rights | until clunk or session end |
+| Capability | badge naming (node, rights); attaching it gives a session whose fid 0 is that node | until last handle closes |
+
+Change from the original `[changed: F-system-02]`: the fid is the only open
+object. The original made every open node its own channel, then added fids
+beside channels for read-only opens (D142), with four batch entry points
+(`batch`, `openAhead`, `openFid`, `fidBatch`) and a fifth (`clone`). Here there
+is one `batch`. A capability is made only to hand a node to another process or
+to speak a service's own protocol (`export` op).
+
+### 4.2 Protocol
+
+```
+protocol Node {
+  call batch(ops: [Op]) -> Reply{ results: [Outcome], failure: (index, code)?, handle? }
+  call attach_ring(fid, Bulk)                       // §4.5
+  call memory(fid, executable: bool) -> (Memory, size)
+  call cancel(txid)                                 // or session-level, §3.3
+  event changed(fid, seq, kind, name)
+}
+```
+
+Each op names its fid; `walk` and `create` bind the result to a fid the client
+chooses (which may be the same one). Operations run in order; the first failure
+ends the batch and the reply carries the results before it and the failing
+index. Effects already done stay done.
+
+| Op | Semantics | Errors |
+|---|---|---|
+| walk(from, to, names[<=16]) | all names or nothing; result qids | notFound, notDirectory, badName, tooManyNames |
+| stat(fid, fields) | qid, name, size, mtime ns, attributes | |
+| readdir(fid, cursor, max, fields) | cursor = path of last entry given (0 = start), so removals shift nothing; page <= 256 entries / 32 KiB; `done` | notDirectory |
+| read(fid, offset, max, flags) | <= 32 KiB. flags: `wait`, `pure` | isDirectory, unsupported |
+| write(fid, offset, data, flags) | <= 32 KiB | unsupported, invalid |
+| create(dir, to, name, kind, exclusive) | | exists, denied |
+| remove(fid) | directory must be empty | notEmpty, denied |
+| rename(fid, newdir_fid, name, replace) | atomic within one server volume `[changed: F-system-03]` | crossDevice, exists |
+| setstat(fid, name?, mtime?, size?) | Plan 9 wstat; all or nothing | |
+| setattr / delattr(fid, name, ...) | typed attributes; at most 1024 per node | |
+| sync(fid) | durable on return; no-op where there is nothing to keep | io |
+| watch(fid, since) | events from now, replaying after `since`; returns current seq | |
+| export(fid) | capability to this node with these rights; for a service node, a connection to its protocol | |
+| attenuate(fid, rights) | drop rights `[changed: F-system-06]` | |
+| clunk(fid) | | |
+
+Errors: notFound, notDirectory, isDirectory, exists, denied, badName,
+tooManyNames, notEmpty, unsupported, invalid, io, tooManyOps, crossDevice,
+noSpace, stale. One enum for Node and the filesystem, mapped 1:1 to errno and
+to 9P strings `[changed: F-system-03]`.
+
+Limits: 32 ops a batch; a reply that would exceed one message fails the op that
+overflows it with `invalid`, checked before the op runs `[changed: F-system-12]`.
+
+Rights: `read`, `write`, `create`, `remove`, `exec`, `attach`. Carried by fids
+and capabilities; walking can only keep or lose them.
+
+### 4.3 Names
+
+A name is 1-255 bytes, UTF-8, without `/` or NUL, and not `.` or `..`. Servers
+never see `..`; clients resolve paths lexically (Plan 9 cleanname). So a fid or
+capability for a directory confines its holder to that subtree. There are no
+symlinks or hard links. Names compare as bytes.
+
+### 4.4 Waiting reads and streams
+
+A file whose bytes come and go (console, pipe, `listen`, a plumber port):
+
+- `read` with `wait`: the server holds the call until there are bytes; an empty
+  result then means end of stream.
+- `read` without `wait`: returns what is there; nothing there is `wouldBlock`.
+- Same for `write` and space.
+
+Waiting is asked for by flag, not inferred from the op being first in a batch
+on the channel's own node `[changed: F-system-08]`. A held call is cancellable.
+`openAhead` becomes `walk + stat + read(pure)`: a `pure` read returns data only
+if reading has no side effect and cannot wait, else an empty result.
+
+### 4.5 Bulk
+
+For more than one message's worth, a client attaches a ring pair to a fid
+(D67): one Memory the client makes (not resizable or paged) holding SQ at 0,
+CQ, data area; a Signal the client raises for the server and a Doorbell for the
+client.
+
+| Entry | Size | Fields |
+|---|---|---|
+| SQ | 40 | op u32 (1 read, 2 write), pad u32, tag u64, offset u64, length u64, data offset u64 |
+| CQ | 16 | tag u64, status i32 (0 or Node error), count u32 |
+
+Formats "NBSQ"/"NBCQ" v1 on the common ring. The server copies each SQ entry
+out and frees the slot before acting, so a completion is never seen before its
+slot is free; range-checks every entry against the data area; completes out of
+order; holds stream entries until ready. Client default 16 entries x 128 KiB.
+One ring a fid, gone with it. A write-behind file object must be finished
+before drop (Vestra: `linear`), so a failed write is never silently lost
+`[changed: F-system-13]`.
+
+`memory(fid)` hands a file's contents as Memory (read/map; `executable` only
+from a server whose files may run).
+
+### 4.6 Watch
+
+A watcher gets ordered changes (created, removed, modified, overflow). The
+server never lets a slow reader cost it: keep at most N unsent per watcher
+(N = what the event ring holds, 48 in the original), replace the rest with one
+`overflow`, meaning "look again". `since` replays a bounded per-node log and
+emits `overflow` if it no longer reaches back. seq and qid paths are per server
+instance; after a restart the watcher gets `stale` and must re-walk, re-watch
+and re-list. The client library does this and synthesizes `overflow`
+`[changed: F-system-09]`.
+
+### 4.7 Server library (NodeTree)
+
+In-memory tree that services publish: directories, byte files, text files
+(rendered on each read; `ctl` takes one command per write), Memory files
+(read-only, writable fixed size, or growable to a capacity), device files
+(length + read/write callbacks), service nodes, streams (shared or per-open),
+and refreshable directories (/proc). Client-creatable directories are bounded:
+4096 nodes, depth 32, 1 MiB a file by default. Teardown is iterative
+(recursion on client-built depth overflowed stacks elsewhere, review.md).
+
+A server implements fids and rights itself; no service is allowed to answer
+`unsupported` to them.
+
+There is **no server-side mount**: a tree does not forward batches into another
+service (the original's `Remote`, forwarding threads and D135) `[changed: F-system-05]`.
+Composition is done in the client's namespace (§5). The exceptions that hand out
+other services (`/srv`, devmgr's driver trees) return a capability (`export`
+of a mount-point node replies "continue there" with a handle) and the client
+library walks on. This is inferred to suffice; see open question 3.
+
+## 5. Namespaces
+
+Per process, client-side, no global root (architecture §4).
+
+```
+Namespace = map(path -> Mount)          longest mounted prefix wins
+Mount     = ordered [Member], 1..8      a union
+Member    = (root: Capability, subpath, rights, create: bool)
+```
+
+| Call | Semantics |
+|---|---|
+| mount(cap, path, replace/before/after, create) | refused if sealed |
+| bind(source_path, path, placement, create) | adds what source names now; allowed when sealed (attaches nothing new) |
+| unmount(path) | |
+| seal() | no further `mount`; inherited (Plan 9 RFNOMNT) |
+| open(path) / openFile | members tried in order; only notFound/notDirectory falls through |
+| create(path) | at the mount point itself: first member marked create, else cantCreate; deeper: first member holding the parent |
+| list(path) | union of members' entries, first wins a name, plus directories for mount points below |
+| clone() | copies handles; no IPC `[changed: F-system-05]` |
+
+Directories that exist only because something is mounted below them (`/`,
+`/svc`) are real to open, stat and list: the library synthesizes them, so a
+namespace can be exported whole `[changed: F-system-10]`.
+
+Conventional paths: `/bin`, `/lib`, `/env`, `/dev`, `/net`, `/proc`, `/data`,
+`/svc/<name>` (services granted), `/srv` (session board), `/n/...` (imports),
+`/mnt/term`, `/mnt/plumb`.
+
+### 5.1 Surviving a server restart `[changed: F-system-05]`
+
+One mechanism. A member holds the service's **durable root capability** (its
+endpoint, which the launcher makes once and keeps across instances) plus a
+subpath. On a `stale` or `gone` failure the library attaches a new session,
+walks the subpath, and:
+
+- retries the batch once if every op is side-effect free (walk, stat, readdir,
+  read of a non-stream), or if the kernel says it never ran;
+- otherwise returns `stale` to the caller.
+
+Fids and watches from the old instance are gone (`stale`). Nothing goes through
+the launcher. A subpath mount that must be confined is given as
+(durable capability attenuated to subpath): the service mints badges that name
+a path, not an instance-local node (open question 2).
+
+State: `attached -> (stale) -> reattaching -> attached | failed(notFound)`.
+
+### 5.2 /srv
+
+A board on which a session's programs post capabilities by name. A post belongs
+to the posting connection (only it can withdraw), and vanishes when the posted
+server dies, so a restarted server can repost. Names are exclusive (`exists`).
+
+## 6. 9P: the tree between machines
+
+Plan 9's 9P2000 is the core; extensions are new message types negotiated as
+`9P2000.vx` (D78, D151). No `.L` (D150). The gateway (9gate) is the only
+speaker besides cpu.
+
+- Encoding: `size[4] type[1] tag[2] ...`, standard 9P2000 T/R 100-127.
+  msize = min of both, >= 256, default offer 65560; a read/write carries <= msize-24.
+- Refuse a message unless it is exactly one message: bad size, trailing bytes,
+  > 16 walk names, unknown type, string with NUL or bad UTF-8.
+- Owners are strings; every file `none`, files 0664, directories 0775, until
+  Node grows modes. A wstat may change name, mtime, length; muid ignored
+  (Linux v9fs sends it); all-"don't touch" wstat = sync. Errors are Plan 9
+  strings in the spellings v9fs maps to errno.
+- Security: between our nodes every connection is Noise IK (prologue `9gate`),
+  keys held by factotum; caller trusted by key list or swarm file. A plain
+  listener is opt-in per address and allow-list, speaks only 9P2000, no auth.
+  An export never serves fs's `ctl`/`status`.
+
+| vx message | Numbers | Body |
+|---|---|---|
+| Trename/Rrename | 128/129 | fid[4] newdirfid[4] name[s] |
+| Tgetattrs/R | 130/131 | fid[4] -> n[2] n*(name[s] kind[1] value[4+v]) |
+| Tsetattr/R | 132/133 | fid[4] name[s] kind[1] value[4+v] |
+| Tdelattr/R | 134/135 | fid[4] name[s] |
+
+An unknown vx T-message gets `Rerror "unknown message"` and the client stops
+using it on that connection. Watch, query, lease: sketched in D151, not built.
+
+**Mapping.** 9P fid = Node fid, one for one (the original's channel-per-fid and
+three fids per imported channel go). Twalk -> walk, Topen(trunc) -> setstat
+size 0, Twstat -> setstat/sync, Trename -> rename, Tflush -> cancel: **Tflush
+must not wait for the flushed read** `[changed: F-system-07]`. Export runs
+blocking reads and writes off the dispatcher and preserves order for writes.
+Import reads ahead up to 4 blocks on files with a length, never on devices;
+drops read-ahead on any write through the same import.
+
+Unsupported on imports (as original): watch, memory (so no program runs from an
+import).
+
+pjdfstest over Linux v9fs stays the conformance check; failures needing
+symlinks, special files, numeric ids, modes, atime/ns are recorded as outside
+(docs/v9fs-conformance.md).
+
+## 7. Processes and program launch
+
+### 7.1 Starting a program (one path) `[changed: F-system-15]`
+
+`start(executable: Memory, startup: Startup) -> Process`:
+
+1. create domain; 2. load ELF segments and libraries (§11) from the parent's
+side, W^X; 3. write the startup block into a Memory, map read-only; 4. grant
+handles; 5. register with the launcher (handle for faults, listing, kill);
+6. start one thread with the block's address.
+
+Executable memory comes from the server that holds the file (`memory(exec)`),
+so starting a program needs no general right to make memory runnable
+`[changed: F-system-17]`. bootfs, the launcher (for volume apps) and dev push
+are the only producers.
+
+The startup block (little-endian): twelve u32 header (magic "ATHS", version,
+size, handle count/offset, argument, names counts/offsets, cwd index), 16 bytes
+per handle (info u32 = type | arg<<16, 0, handle u64), NUL-terminated strings.
+
+| Handle type | Carries |
+|---|---|
+| nsDir(i) | a namespace member at names[i], with placement and create in the info word |
+| export | the endpoint this program serves |
+| srvBoard, launcher, trace region, clock, ... | granted authority |
+| fd(n) | stdio |
+| status | exit-record page |
+
+There is no environment list in the block: the environment is `/env` alone
+(D81), one tree per group, served by the launcher; a variable's value is
+NUL-terminated list elements `[changed: F-system-18]`. Arguments start with the
+program's name. cwd is a path, inherited.
+
+A child of a shell gets its parent's namespace (copied handles) and stdio.
+`posix_spawn` supports file actions for stdio; there is no fork
+`[changed: F-system-19]`.
+
+### 7.2 Ending
+
+One exit record: `{code u64, message <= 127 bytes, cause: exit | note | fault | killed}`,
+read by the parent from the process handle `[changed: F-system-20]`. The
+message is Plan 9's exit string (D72).
+
+Notes (D87): a queue of 5 texts of <= 127 bytes per process. Untaken note kills
+with the note as message; a process that called `notify` handles them on a
+thread. `interrupt` to a terminal's foreground group must work; the original
+never completed delivery on Athanor `[changed: F-system-21]`. A blocked call is
+not interrupted by the kernel; the runtime cancels its pending IPC (§3.3).
+
+### 7.3 The launcher
+
+First user process. Reads all manifests, validates them against each other (any
+unknown directive, duplicate name, or use of a non-exporting service stops
+boot with file and line), starts services in dependency order, supervises.
+It holds the root lease only long enough to give it to the one hardware service.
+Policy and kernel backing are separate modules; policy is host-testable.
+
+**Manifest** (one directive a line, `#` comments, `service` first; parsed by §14):
+
+| Group | Directives |
+|---|---|
+| identity | service, program, arg, env, describe, group, icon |
+| serving | export [per-client], srv |
+| wiring | use S [as N] [optional]; mount PATH S[/sub] [before,after] [create] [optional]; grant S words |
+| lifecycle | restart never,on-failure,always; early; until; shutdown FILE TEXT; app LABEL; preferences; test; stack N; priority N |
+| authority | one `resource <name>` directive for every kernel right (mmio, iommu, msi, power, clock, profile, gpupriority, cpucontrol, info, tracing, debuglog, bootdata, bootfs, libraries, launcher, machine, programs) `[changed: F-system-22]` |
+
+Volume apps (`apps/<name>/{manifest,bin,grants}`, D188) may use only the
+program's-own directives; services they `use` or `mount` must be in an install
+record **the app cannot write**, which also binds a hash of the program
+`[changed: F-system-23]`.
+
+**Service state.**
+
+```
+absent -> starting -> running -> exited(code) -> starting (by policy)
+                 \-> failed            exited -> failed (restart limit)
+stopped (app not started) <-> starting
+rebuild (binary built for another system)
+```
+
+Invariants:
+- An end notice carries (service, instance); an end of a non-current instance is ignored.
+- A service is **ready when it answers** its first call on its export; its death also ends the wait. No separate ready protocol.
+- Dependents start after their dependencies are ready; one dependency that never answers holds only its users, is logged once, and is killed after a deadline `[changed: F-system-24]`.
+- Restart: policy, then at most 5 restarts in 30 s, with exponential backoff, then `failed` `[changed: F-system-25]`. `restart` by command ignores policy and is not counted. An `end`ed service is never restarted by policy.
+- A restart that fails because a dependency was down is retried when another service becomes ready.
+- While a service is down its endpoint is held by the launcher and answers `stale`; clients do not block forever.
+- A service's end releases all it was handed before the next instance starts.
+- The hardware service is never simply killed: on its fault, keep it frozen, record, ask it to quiesce, reset the machine; kill/restart of it are refused.
+- A locked part of a tree (encrypted volume) must not block boot: the mount is given at once and the first use waits. With durable capabilities this is the fs server holding the walk, not launcher machinery `[changed: F-system-05]`.
+- Domain ends, faults and child registrations all arrive on one endpoint, so there is no 62-service limit `[changed: F-system-26]`.
+
+**Faults.** The launcher is the fault handler of every domain: records
+registers, backtrace, code map; ends the domain with code 0x46; policy applies.
+Records are kept on the volume once it answers.
+
+**Its tree** (`/svc/launcher`, granted by manifest): `status` (NAME STATE
+restarts N), `apps`, `about`, `memory`, `crash`, `trace/*`, `ctl` (kill,
+restart, start APP [args], install, remove). A `start`-only variant exists.
+`/proc/<pid>/{status,args,ctl,note,notepg,jobs}` and `cpu`, `memory`.
+`/svc/machine`: `ctl` takes reboot, poweroff, warmboot; `warm/{kernel,bootfs}`.
+
+**Per-client services** (`export per-client`): the launcher alone reaches the
+root; for each user it calls `Clients.open(client, grants, server_end)` so the
+service knows who asks.
+
+**Shutdown.** Before ending anything, write each `shutdown` line, last started
+first, waiting until answered or the service ends (cap 60 s), with the waiter
+threads and sessions made in advance so a restart works when out of memory.
+Quiesce DMA before reset or warm boot.
+
+Not carried: on-demand start and memory-pressure bands (D99, never built).
+Open question 4.
+
+## 8. fdio: POSIX over Node
+
+Tier 1 only. A descriptor = (fid, offset, flags). Paths cleaned lexically
+against cwd. fds 0-2 (and any inherited) are stream rings and are never reused
+for files.
+
+| POSIX | Node |
+|---|---|
+| open | walk+stat+read(pure) in one batch; O_CREAT/O_EXCL = create; O_TRUNC = setstat |
+| read/write/pread/pwrite | ops; after a second full-size transfer on a file with a length, attach a ring |
+| stat/readdir/opendir | stat, readdir; "." and ".." listed first |
+| rename | rename op, atomic replace `[changed: F-system-11]`; EXDEV across mounts |
+| ftruncate, fsync | setstat, sync |
+| unlink, rmdir, mkdir | remove, create |
+| posix_spawn, waitpid | §7 |
+
+Fixed answers: modes 0644/0755, no owners, links, symlinks; one timestamp.
+Exit waits for all write-behind. No BSD sockets, poll or select (D178): network
+is `dial/announce/listen/accept` over `/net`.
+
+Whether an open file survives unlink is the server's property; state it in the
+filesystem design (read: true on fs, false on other trees).
+
+## 9. Budgets (system layer)
+
+Every budget needs a running check or it does not exist (principle 13)
+`[changed: F-system-27]`.
+
+| Budget | Limit | Check |
+|---|---|---|
+| endpoint call round trip, same core | 1.6 us (arm64 2.45 us) | callbench in every board run |
+| spawn to main | 200 us | boot test timing from a spawn stamp |
+| clone namespace for a child | 0 IPC calls | counter in test |
+| open+read+close small file | set at first measurement | bench (Linux 1.9 us, original 34-42 us before D142) |
+| 64 MiB copy through ring | 256 ms (target 64 ms) | bench |
+| gateway cost per 4 KiB Tread | < 50 us | peer bench |
+| services' resident memory | 32 MiB | boot test reads launcher `memory` |
+| cold app start to first frame | < 50 ms | boot test |
+
+Hardware facts in this layer: none worth keeping beyond the kernel's. The
+original's arm64 short-String and closure workarounds are compiler faults and
+do not carry over.
+
+## Open questions for the owner (sections 1-9)
+
+1. Cancel: a per-session side call, or a kernel "abort my call" on the endpoint?
+2. Durable capabilities that name a subpath: should badges encode (path, rights) so they survive a restart, or must every mount be a whole service root plus a client-side subpath (no confinement)?
+3. Drop server-side mounts (devmgr's and `/srv`'s forwarding) for client-side "continue there"?
+4. Keep on-demand start and pressure bands as a goal? Recommendation: no, until a board needs it.
+5. One open object (fid) with capabilities only for delegation: recommended yes.
+6. Node rights (read-only attenuation) from the first version: recommended yes. Owners and modes: recommended never, on device.
+7. Replace hashed ordinals plus schema hash with declared numbers? Recommendation: keep hashes.
+8. Call deadlines: recommended default deadline on control calls, none on explicit waiting reads.
+
+## 10. C support (libc)
+
+**Purpose.** Run ported C/C++ code (glmark2, CTS, libc++). Native Vestra programs do not link it: allocation, formatting, math, threads and files come from the Vestra libraries. Build it only when the first port is scheduled [changed: F-system-101].
+
+**Out:** signals, locales beyond "C", wide/multibyte text, BSD sockets (D178), fork.
+
+**Read in the original** (`system/libc`, about 11k lines of Swift + C): string, stdlib, stdio, own libm, correctly rounded strtod/printf (x87 and binary128 long double), pthreads over futexes, C locale, strftime, sscanf, FILE streams, getopt, setjmp; glibc differential tests; CPU-tier memcpy dispatch (D128).
+
+| Concern | Clean design |
+|---|---|
+| Layering | libc is a thin C ABI over the native runtime: one heap, one lock/futex, one float formatter/parser, one memcpy. No second implementation of any of them |
+| Files | One libc; file calls go to the native file layer (the fd table) linked in. No weak ENOENT stubs overridden by another library [changed: F-system-102] |
+| stderr | `stderr` is its own descriptor for every stdio entry, including fprintf [changed: F-system-103] |
+| errno | Per thread; keep Linux numbers (ports assume them; `include/errno.h`) |
+| pthread objects | All-zero is a default object; static initializers are zeros (kept) |
+| Thread identity | Every thread has a unique id that needs no allocation (from the thread block), so recursive/error-check mutexes never share an owner [changed: F-system-104] |
+| FILE | Each stream has a lock (original has none) |
+| Math | Exact functions bit-exact; transcendentals within 1 ulp; no errno or FP exceptions |
+
+**Behaviour.** Thread exit: run key destructors (max 4 iterations, 128 keys), publish result; joiner frees record and stack; a detached thread frees its own. Mutex word: 0 free, 1 held, 2 held with waiters.
+
+**Budgets/checks.** memcpy per tier must beat baseline on a named budget before it ships (D128; `ring.per_1000_slots`). Differential tests against a reference libc on the host, seeded.
+
+**Hardware facts.** Dispatch table written before any initializer, then read-only (`native/dispatch.c`). x86-64-v3 copies won at tiers 2 and 3 only (`native/tiers.c`). ELF TLS: amd64 variant II; arm64/rv64 variant I, 16-byte gap on arm64 (`system/sys/floor/Thread.swift`).
+
+**Open.** Which ports need a libc, if any? Does Vestra's `@extern("C")` plus its own runtime cover them?
+
+## 11. Program linking and loading
+
+**Purpose.** Turn an ELF into a running program. **Clean design: every program is a static PIE; no interpreter, no DT_NEEDED, no dlopen, no link map** [changed: F-system-105]. The rewrite has no Swift runtime to share, and SPEC.md leaves dynamic linking open.
+
+| Item | Rule |
+|---|---|
+| Relocations | RELATIVE only (static PIE). Refuse REL, text relocations, IFUNC, anything else, naming the type |
+| Segments | W^X; no segment both writable and executable; RELRO sealed before entry |
+| Code sharing | The loader keeps one sealed executable memory object per (file identity, build id), maps it read+execute into each instance; writable handle and view destroyed before first run (D124 "On Athanor") |
+| Interface stamp | ELF note with a hash of the kernel interface; a program not built with the system is refused unless it matches. Derive it from a definition that also covers behaviour changes (original hashes constants only) |
+| TLS | Static only, local-exec |
+| Layout | Random base, guard pages |
+
+If plugins/hot reload are wanted (D92, D122), design them as a separate process speaking IPC, not as in-process loading.
+
+**Kept knowledge if dynamic linking is ever added** (`system/ld/lib/Link.swift`, D124): bind all at load; lookup program first then load order; COPY relocations need libraries relocated before the program; initializer order is a DFS post-order over DT_NEEDED, not load order; libraries use initial-exec TLS; refuse a build-id mismatch; never run initializers under the loader lock.
+
+**Budgets.** `t1.app_size` < 1 MB for a toolkit app (vx loc); spawn to main < 200 µs static (D124); `desktop.shared_rss` no worse than static (re-baselined 27.8 MB, ended 8.9 MB mostly from lazy atlases, not from sharing).
+
+**Open.** Owner: confirm static-only; fate of in-process hot reload.
+
+## 12. TLS 1.3 client
+
+**Purpose.** HTTPS etc. for protocol services. A library in the service's process, not a file service; applications never link it (D190). Build it with its first consumer (webfs); the original has only a test user [changed: F-system-106].
+
+**Out:** server side, TLS <= 1.2, 0-RTT, resumption, client certificates, HelloRetryRequest, revocation, CT, name constraints.
+
+**Shape.** Sans-IO core (`bytes in -> bytes to send + plaintext`), blocking wrapper over a byte-stream transport. In Vestra: the connection owns the transport (affine), keys are zeroed on drop, and `using` rows name the CSPRNG and clock; the caller does not pass entropy bytes or a time integer [changed: F-system-107].
+
+| Call | Semantics |
+|---|---|
+| connect(transport, server_name, alpn, trust) | full 1-RTT handshake; on failure sends the matching alert, then errors |
+| read(max) | empty only after close_notify; EOF without it is `transport` (truncation) |
+| write(bytes) | records of <= 16384 |
+| close() | close_notify; idempotent |
+| sans-IO | hello, receive, seal, close_notify, fatal_alert |
+
+**Profile.** Suites AES-128-GCM-SHA256, CHACHA20-POLY1305-SHA256. Groups x25519 and secp256r1, both shares in the first flight. CertificateVerify: ecdsa_secp256r1_sha256, rsa_pss_rsae_sha256/384/512. Certificate signatures: PKCS#1 v1.5 and ECDSA with SHA-256/384/512; issuer keys RSA (1024-4096) or P-256. Worth deciding: add P-384 and AES-256-GCM (public CA chains use them; original fails with unsupportedKey).
+
+**State machine.** start -> server_hello -> encrypted_extensions -> [certificate_request] -> certificate -> certificate_verify -> finished -> established -> closed. Keys change at ServerHello, Finished and KeyUpdate; no handshake bytes may follow any of the three in the same record [changed: F-system-108]. Unsolicited extensions are fatal. NewSessionTicket is dropped. KeyUpdate followed, answered when requested.
+
+**Limits.** record <= 16384+256; handshake message <= 256 KiB; chain <= 8; buffered input bounded.
+
+**Errors.** decode, unexpected_message, illegal_parameter, unsupported, bad_record_mac, record_overflow, bad_signature, certificate(untrusted | wrong_name | expired | not_yet_valid | bad_signature | not_ca | wrong_use | unsupported_key | unsupported_signature | critical_extension | malformed | too_deep), alert(n), closed, transport. Each maps to an RFC 8446 alert.
+
+**Chain check.** Leaf first, each issued by the next, ending at or under a root in the store. Names compared as DER bytes; every cert valid at now; issuers need basicConstraints CA, keyCertSign if keyUsage present, path length; leaf EKU allows serverAuth; SAN only (never CN), `*` = whole leftmost label with at least two labels after it; unknown critical extension fails. v3 only.
+
+**Root store.** PEM file in the image (`/lib/tls/roots.pem`); absent means trust nothing. No public roots shipped by default (owner policy).
+
+**Secrets.** Constant-time primitives for all secret-dependent work; verification of public data need not be.
+
+**Checks.** RFC 8448 trace byte for byte; OpenSSL s_server per group/suite/failure; committed test PKI for chain faults; Wycheproof; fuzz the record, handshake and DER parsers.
+
+**Open.** Where does trusted time come from before the first sync (original: build backstop)? Which roots?
+
+## 13. Tracing and profiling
+
+**Purpose.** One timeline of user zones/flows/counters/marks and kernel samples; low enough overhead to leave trace points in. **Out:** DWARF line numbers, idle/kernel samples (until kernel can take them).
+
+**Invariants.**
+- One clock in every ring of a recording; the header states its frequency and start. Kernel and user rings both use the same counter, raw ticks [changed: F-system-109].
+- One writer per ring (a thread or a CPU); no locks; readers never block writers.
+- A disabled point costs one load and one branch; the enabled mask is re-read from the region so stop takes effect.
+- Every lost record or unclaimed ring is counted [changed: F-system-110].
+- Readers treat regions as untrusted (the traced process can write all of it).
+
+**Format** (all LE; keep the original's version-2 layout, renumber if convenient).
+
+| Object | Layout |
+|---|---|
+| record (32 B) | time u64, kind u16, cpu u16 (0xffff unknown), tid u32, a u64, b u64 |
+| kinds | 64 sample(a=pc, b=flags/frame count); 65 frames(two addresses); 0x4001 mark(16 B label); 0x4002 zone(time=start, a=end, b=name); 0x4003 flow(a=id, b=name); 0x4004 counter(a=name, b=i64) |
+| region header (4096 B) | magic "tdtr"@0, version@4, counter_hz@8, start@16, pid@24, ring_count@28, ring_size@32, strings_off@40, strings_size@48, strings_used@56, rings_off@64, rings_claimed@72, flags@76 (bit0 circular), categories@80 |
+| string | u32 len + UTF-8, padded to 4; name id = offset + 1, 0 = none [changed: F-system-111] |
+| ring | 128 B header (frequency@0, session@8, dropped@16, first_drop@24, last_drop@32, mode@40, cpu@44 (all ones for thread), magic "ring"@48, tid@52) then the common shared-memory ring, overwrite mode, slot 40 B = u64 sequence + record, format "TRC2", slot count a power of two |
+| categories | bit 0 app, 1 frame, 2 audio, 3 input, 4 ipc, 5 io, 6 mark |
+
+**Thread ids** are the kernel's (process, thread) pair in every ring, wide enough not to wrap (not 12 bits) [changed: F-system-112].
+
+**Flow ids for IPC:** computed by both ends, nothing extra on the wire: splitmix64 finalizer over channel_id*0x9E3779B97F4A7C15 + txid. The kernel emits matching write/read records, or the flow is documented as user-only. Define against the new wire format.
+
+**Control.** One service owns recording (the one that holds process maps): `ctl` takes `start [hz N] [pages N] [category...]` and `stop`; files `kernel.trace`, `procs`, one trace per process. Every program it starts while recording gets a region [changed: F-system-113]. Export is file copy only; no base64-over-console path [changed: F-system-114].
+
+| procs line | Fields |
+|---|---|
+| `sampling <hz>` | rate |
+| `process <pid> <task> <name>` | each process seen |
+| `map <task> <base> <size> <offset> <image>` | executable mappings |
+
+**Sampler behaviour (kernel).** Timer tick samples the running user thread into that core's one-shot ring; start/stop under one lock; stop waits for cores inside tick before freeing memory; hz 1..20000; <= 512 pages; max 16 cores in the original (size for the hardware instead). start and stop each force one sample. Source: `kernel/kernel/core/Sample.swift`.
+
+**Hardware facts.** Counters: x86 RDTSC (needs invariant TSC, calibrate), arm64 CNTVCT_EL0, rv64 rdtime (`system/trace/c/include/td_trace_cpu.h`). Above 1 kHz sampling, early slice ends change scheduling (trace(8)).
+
+**Budgets.** `trace.probe_enabled` about 20-60 ns (measured 21 KVM), disabled: 1 load + 1 branch; checked by microbenchmark.
+
+**Open.** Frame-pointer stacks (original claims up to 16 frames; Athanor writes PC only) - want them in the rewrite? Recommended yes.
+
+## 14. Manual page format (guide)
+
+**Purpose.** One strict, plain-text page format, one parser used by the man command, index, doc checks and IDL docs. Sound; keep.
+
+| Element | Rule |
+|---|---|
+| File | UTF-8, `man/<section>/<name>`, optional `@guide 1` first line |
+| Header | directives to first blank line: page NAME 1-8 (first), summary (no full stop), names, src, keys, lang swift\|c\|rc (becomes vestra), host |
+| Blocks | by line start: blank, `# `, `## `, `- `, `: ` term, two-space continuation, `\|` table row, fence, `@node id title` |
+| Inline | backtick literals, `<param>`, `name(N)`, `{label\|target}`; targets name(N)[#node], #node, https/gemini/gopher URL |
+| Fences | text (default), usage, swift, c, rc; <= 80 columns |
+| Errors | first error with file:line; unknown anything is an error; NAME/SOURCE headings refused |
+
+No nesting, no emphasis. Check: fuzz the parser; CI parses every page, resolves links, and checks each parser's directive table against its section 6 page. Fix when porting: allow a longer fence (four backticks) so a fence can quote a fence.
+
+## 15. Text records (manifests, rules, ndb)
+
+**Clean design: one lexer** [changed: F-system-115]: bytes; lines; `#` begins a comment only at the start of a word; words split on space/tab/CR; quoting is rc's `'...'` with `''` for a quote, usable in any word; `name=value` splits at the first unquoted `=`. Two grammars on it:
+
+| Grammar | Shape | Users |
+|---|---|---|
+| directive | one `name args...` per line; unknown name is fatal with file:line | manifests, driver manifests, page headers |
+| entry | `attr=value` pairs; an entry starts at the left margin and continues on indented lines | ndb, themes, prompt question/reply |
+
+ndb semantics kept: `search(attr,value)`, `value(attr,value,want)` preferring the matching line; `database` entry with `file=` lists the files in order; network attributes are inherited from the most specific `ipnet` holding the address. Writer and parser must round-trip any byte string except newline (property test). Linear search is fine for tens of entries.
+
+## 16. Settings
+
+**Purpose.** User preferences, recorded permission grants, recent lists. **Out:** machine configuration (that is files/ndb).
+
+| Item | Design |
+|---|---|
+| Storage | `/data/Settings/<Area>`, typed attributes `<Area>:<Name>` (int64, bool, string) (D113) |
+| Schema | declared table: name, type, default, range/choices; invalid or absent reads as default |
+| Writer | one small settings service owns the directory and is the only writer; it validates, does atomic list updates, and serves a watch. Applications see a read-only view [changed: F-system-116] |
+| Grants | held by the compositor/settings service alone; no app namespace can write them; list and revoke through the service [changed: F-system-117] |
+| Layers | saved / in-use-until-reboot / on-trial are three fields of the service's state (value = trial ?? use ?? saved), not `:Use:<boot>` suffixed attribute names; trial reverts after 15 s unconfirmed; non-saved layers vanish on reboot by being in memory [changed: F-system-118] |
+| Watch | subscribe returns current values and then changes, so there is no read-then-watch race |
+| CLI | the shell writes through the service, so it cannot be shadowed by a layer |
+
+Current settings: theme, high contrast, accent, scale, menu bar, repeat delay (150-2000 ms, 500), repeat rate (2-60, 30), layout, pointer speed (1-10), Deskbar place/clock/gauges; Recent documents/folders/apps (10 each); Deskbar pins; Grants APP.SERVICE (bool).
+
+Failure: service restart rereads files; trials and in-use values are lost (acceptable), and followers get a fresh snapshot on reconnect.
+
+**Open.** Should an in-use value survive a settings-service restart?
