@@ -223,12 +223,13 @@ Text `icon 1`, then `e FILL PCT FILLTO PCT STROKE PCT OP…`; colour roles none/
 
 ## 3.11 Hot reload
 
-The mechanism is system §11 (the one loader, decision 33). The desktop's use of it:
+The mechanism is system §11.11 (the one loader). The desktop's use of it:
 
-- A kit app is a thin program (`main`, the framework's loop, and the types of its state) and one or more reloadable modules. The module exports `update(state: inout S, events) → draw and sound lists`; apps may export other entries. All apps built on the kit get reload `[changed: F-desktop-26]` `[changed: F-desktop-27]`.
-- State is the app's `Box[S]`, whose types live in the program. A module has no changeable statics or thread-locals, and there is no migration: a change to `S` or to the methods of the package that declares it needs the app restarted, and the app writes its state out and reads it back if it should survive `[changed: F-desktop-25]`.
-- The toolkit, text and theme libraries are linked with the program, so an edit to them takes effect when the app restarts, not under it.
-- The loop treats a module change as one more event source; it takes the new functions between frames. No polling, no executable-memory grant in the app `[changed: F-desktop-29]`.
+- A kit app is a thin program (`main` and the call that steps the framework's loop), the app's own library with the types of its state, and one or more reloadable modules. The module exports `update(state: inout S, events) → draw and sound lists`; apps may export other entries. All apps built on the kit get reload `[changed: F-desktop-26]` `[changed: F-desktop-27]`.
+- **The toolkit, text and theme libraries reload under running apps.** An edit to a function body in one of them reaches every open app at its next turn, and the kit lays out and draws everything again. The same holds for the methods of an app's state types, which live in the app's library `[changed: F-desktop-73]`.
+- There is no migration. A change to the layout of any type (a field of `S`, of a widget, of a private toolkit struct), or to anything apps compile into themselves (a `public` signature, a generic or inlined body, a `const`), is refused with its reason before it is sent, and takes a restart of the apps named. The kit writes an app's state out and reads it back across that restart if the app asks `[changed: F-desktop-25]`.
+- So that the toolkit stays replaceable: the loop steps through a `public` function; widgets hold data and the toolkit calls behaviour, it does not keep its own `fn`s or closures in long-lived objects; generic and inlined functions are thin shells; theme values are `static`s or files, not `const`s; unchecked code is in small packages (system §11.11, rules for a library author).
+- The loop treats a module change and a library generation as event sources; it takes them between frames. No polling, no executable-memory grant in the app `[changed: F-desktop-29]`.
 - A refused image runs no code; the old code goes on and the app shows why `[changed: F-desktop-28]`.
 - The compositor, deskbar and tracker are built the same way, so the desktop can be hacked while it runs.
 

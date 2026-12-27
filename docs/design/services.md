@@ -209,7 +209,7 @@ plain port 564 (optional, off by default): unauthenticated 9P2000 for v9fs/9fron
 | `log` | the log ring's tail since boot, then follow, with sequence numbers |
 | `push` | files into memory on the node, length and SHA-256 checked before use |
 | `run` | start a pushed program |
-| `restart` | restart a service or driver, or replace it with a pushed one; hot reload a module ([system §11.11](system.md)) |
+| `restart` | restart a service or driver, or replace it with a pushed one; hot reload a module or a library ([system §11.11](system.md)) |
 | `warmboot` | start a pushed kernel and bootfs without firmware ([platform §4.4](platform.md)) |
 | `update`, `commit`, `rollback` | slot update and trial ([platform §3.5, §4.2](platform.md)) |
 | `reboot` | `reboot other` asks the loader to start the other OS once ([platform §4.1](platform.md)) |

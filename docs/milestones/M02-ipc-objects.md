@@ -90,8 +90,8 @@ On both arches:
 
 - Handover and donation interact with budgets; the original had neither right.
 - amd64 runs under TCG on an arm64 host, so timings there mean nothing.
-- A change to the kernel ABI found here is made in the interface description;
-  nothing is frozen yet.
+- A change to the kernel ABI found here is made in the interface description
+  and in LLD M01-1; nothing is frozen yet.
 
 ## Questions
 

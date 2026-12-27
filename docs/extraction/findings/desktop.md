@@ -516,6 +516,7 @@ Entries 25–56 and 57–68 rest partly on helper agents' reading of the sources
 - fix: heap and interior-mutable statics survive; typed entry table; libraries reload (system §11.11).
 - owner: no. confidence: verified.
 - later: decision 33 supersedes the fix above: a reloadable image has no changeable statics, and libraries linked with a program are replaced by restart (system §11.11).
+- later still: the owner had not been told that 33 stopped libraries reloading. Libraries reload by generation, with their changeable statics kept in place; a layout change still needs a restart (system §11.11, the note on 33 in open-decisions.md).
 
 ## Not covered
 

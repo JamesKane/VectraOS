@@ -172,7 +172,7 @@ Marks: **keep** (carry as is, in intent) · **change** (keep the aim, alter the 
 | 89 | crypto lifted whole, oracle-checked | change | only primitives with users (D138); keep the oracle |
 | 90 | the Ghost | drop | proposed, unbuilt; later |
 | 91 | themes are data | keep | |
-| 92 | hot reload, plug-ins are processes | change | in-process reload of modules with no changeable statics and no migration (system §11, decision 33); a separate process is a host's choice, not a rule |
+| 92 | hot reload, plug-ins are processes | change | in-process reload of modules with no changeable statics (decision 33) and of shared libraries by generation (decision 2; system §11.11); no migration; a separate process is a host's choice, not a rule |
 | 93, 94 | ring read and stream write wait | change | fold into D84's one rule |
 | 95 | native applications list | drop | wish list; later |
 | 96 | Studio | drop | later |
@@ -208,7 +208,7 @@ Marks: **keep** (carry as is, in intent) · **change** (keep the aim, alter the 
 | 121 | GPU stack from todhchai | superseded | by D174 for the design; Venus is deferred, so QEMU renders on the CPU |
 | 122 | guide, the manual viewer | drop | later; the guide is not in the first program list |
 | 123 | V5 budgets | drop | re-measure |
-| 124 | shared libraries for tier 1 | change | shared libraries stay; one in-process loader, interface hashes (system §11) |
+| 124 | shared libraries for tier 1 | change | shared libraries stay and reload under running programs; one in-process loader, interface hashes (system §11) |
 | 125 | production boot unless told | change | self-tests are not in the production build at all (D209) |
 | 126 | board rules keyed on firmware identity | keep | |
 | 127 | compare with Linux and FreeBSD | change | as D177, after the base exists |

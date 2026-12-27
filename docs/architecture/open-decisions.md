@@ -4,8 +4,17 @@ Numbers never change. Each open item has a recommended answer; none is settled
 until it is in the Decided table.
 `X-nn` refers to [consistency.md](consistency.md).
 
-Nothing is open. 33 to 43, from the [milestone designs](../milestones/README.md),
-were decided as recommended ("Yes, as recommended"); 42 is applied at M13.
+33 to 43, from the [milestone designs](../milestones/README.md), were decided
+as recommended ("Yes, as recommended"); 42 is applied at M13. **44 and 45 are
+open**, from the library reload design. The designs assume the recommended
+answers until they are decided.
+
+## Open
+
+| # | Question | Recommendation | Ref |
+|---|---|---|---|
+| 44 | May a package that contains unchecked code (a `RawMemory`, `Mmio`, `Asm` or `Extern` discharge, or an `@asserted` marker) be replaced in running programs? The compiler cannot check that its new bodies keep what its old data relies on. | **Yes, but only where its author asserts it**, package by package (`reload = "asserted"`), listed by the audit; refused by default, and an `epoch` number the author raises forces a restart. Packages without unchecked code reload with no assertion. The stricter answer, never, means parts of std and ipc always need a restart. | system §11.11 G5, [vestra-requirements](vestra-requirements.md) V-27 |
+| 45 | Should an added `public` function, or an edit to a generic or inlined body, reload live? Both change the interface hash, so today the library's users are rebuilt and restarted. Allowing them needs agreement item by item, which Vestra's draft left out as error-prone (docs/07 §9, its decision 1). | **Not for RC1.** `vx reload` counts refusals by reason; decide after M11 with those numbers. | system §11.11 |
 
 ## Decided
 
@@ -43,7 +52,7 @@ were decided as recommended ("Yes, as recommended"); 42 is applied at M13.
 | 30 | 2026-12-27 | When is versioning enforced? | "None of the protocol versioning is enforced until the feature freeze for a release candidate to avoid the churn problem." | [decisions](../design/decisions.md) |
 | 31 | 2026-12-27 | Does amd64 stay? | "AMD on QEMU has to remain for keeping [seams] clean, but yes." Built and tested from the start; a build break blocks merges (14); amd64 features are not RC1 release criteria. | [scope](scope.md) |
 | 32 | 2026-12-27 | Split the loader so each slot carries its BootInfo builder? | Yes, before the first board deploy. | remote-loop §5 |
-| 33 | 2026-12-27 | Should Vestra's hot reload rules replace system §11's carry-over and migration? | Yes. No changeable or special statics or `@thread_local` in reloadable images, the state's type belongs to the host, no migration; one set of runtime symbols stays in the root. It still meets decision 2. | system §11, [vestra-requirements](vestra-requirements.md) |
+| 33 | 2026-12-27 | Should Vestra's hot reload rules replace system §11's carry-over and migration? | Yes. No changeable or special statics or `@thread_local` in reloadable images, the state's type belongs to the host, no migration; one set of runtime symbols stays in the root. **Overridden in part by decision 2, see the note below.** | system §11, [vestra-requirements](vestra-requirements.md) |
 | 34 | 2026-12-27 | What language is the host tool `vx` written in? | Swift for build, image and QEMU; the session client in Vestra on the hosted target at M5. | platform §7.1 |
 | 35 | 2026-12-27 | Does RC1 defend against speculative execution? | No mitigations beyond firmware defaults (a hobby system, not hardened), recorded, with the entry path left able to take them later. | kernel §3.1 |
 | 36 | 2026-12-27 | May the first board deploy delete the original's installed system? | Yes, after copying its files off. No other partition is touched. | [remote-loop](remote-loop.md), M6 |
@@ -54,6 +63,20 @@ were decided as recommended ("Yes, as recommended"); 42 is applied at M13.
 | 41 | 2026-12-27 | Does RC1 need an SD host (SDHCI) driver? | No. The slot works through USB storage, which satisfies "SD". SDHCI is written when a board needs it. | [scope](scope.md), drivers §6.2 |
 | 42 | 2026-12-27 | Which gates switch on at RC1 stabilisation? | Both architectures build; host unit and QEMU boot tests; the remote-loop fault list; versioning checks. Budgets, size and lint only report. A board run is owed per release, never per merge. Decided now, applied at M13. | [M13](../milestones/M13-rc1-stabilisation.md) |
 | 43 | 2026-12-27 | Must builds after RC1 read an RC1 volume and trusted store? | Yes. From the freeze, on-disk formats change only behind a version or feature flag. | [decisions](../design/decisions.md), storage §3.1 |
+
+**Note on 33 (2026-12-27).** The question did not say that, under Vestra's
+rules, a library loaded with a program (toolkit, text, theme, ipc, std) would
+no longer reload and would change only when the program restarts. "It still
+meets decision 2" was wrong. The owner did not intend that, and decision 2's
+requirement overrides 33 where they conflict: editing a shared library takes
+effect in running programs. What stands of 33: one home for each package, one
+interface hash with an exact match, every check before anything runs, no
+unload, no load-time code, no migration, and the three rules for an image a
+program opens itself. What is added: libraries are replaced by generation
+([system §11.11](../design/system.md)), which Vestra and its docs/07 draft must
+take up ([vestra-requirements](vestra-requirements.md) V-23 to V-30). What
+stays impossible: a layout change under a running program, and an interface
+change without rebuilding and restarting the users.
 
 The design pages hold smaller questions in their last sections. Their
 recommendations stand unless you object.

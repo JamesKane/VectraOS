@@ -57,7 +57,9 @@ Steps 1 to 6 are what M4 and M5 need. Step 7 may run beside M4.
 - Supervision library: M4 devmgr uses it.
 - Badge cookie as grant-record id: `net`, `factotum`, `gate` scopes (M5) rest
   on it.
-- Loader registry, entry tables and notes: M8 reload.
+- Loader registry, slot tables, generation records, entry tables and notes: M8
+  reload. Libraries are built replaceable here (V-24 to V-27), though nothing
+  is replaced before M8.
 
 ## Findings to close
 

@@ -19,7 +19,7 @@ RC1 is the Orange Pi 6 Plus with every base component except GPU, NPU and VPU
 
 | Reviewer | For |
 |---|---|
-| Fable | **only** a design centred on shared-memory or lock-order concurrency; memory safety or isolation; crash consistency; or cryptography and trust |
+| Fable | **only** a design centred on shared-memory or lock-order concurrency; memory safety or isolation (the kernel ABI, M01-1, is the isolation boundary); crash consistency; or cryptography and trust |
 | Opus | everything else, widely shared interfaces included |
 
 - **At most three review rounds.**
@@ -61,7 +61,7 @@ In order. Each needs the ones before it, except where "needs" says otherwise.
 | 5 | Remote loop | net, ndb, factotum, gate, push, warm boot, ESP service, update with trial and fallback | QEMU |
 | 6 | Board session | ACPI, GIC ITS, PCIe, SMMUv3, RTL8126, warm boot; VectraOS the default boot entry | 6 Plus |
 | 7 | Board storage and update | NVMe, the board updates and falls back on its own disk | 6 Plus |
-| 8 | Live change | module push, service and driver restart, hot reload | both |
+| 8 | Live change | module push, service and driver restart, hot reload of modules and libraries | both |
 | 9 | Volume | Taisce, encryption, keyd, the trusted store's users | both |
 | 10 | Screen and input | USB and HID, display engine, compositor on the CPU | both |
 | 11 | Desktop | toolkit, text, terminal, rc, deskbar, tracker, preferences | both |

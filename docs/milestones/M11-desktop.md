@@ -40,9 +40,11 @@ tracker ── fs queries, chooser ── compositor        deskbar ── launc
 
 - The terminal stream is a system-layer protocol and is designed first; `gate`'s command session and the console use the same one (desktop §3.13; services §3.9).
 - Every program follows one pattern: one loop, a read-only status, authority from its manifest, no wakeups when idle (§3.14).
-- Kit apps are a thin program, which holds the state types, plus reloadable
-  modules, so reload needs no per-app work. Toolkit edits need an app restart
-  (decision 33).
+- Kit apps are a thin program plus the app's own library and reloadable
+  modules, so reload needs no per-app work. An edit to a function body in the
+  toolkit, text or theme library reaches every running app
+  ([system §11.11](../design/system.md)); a layout or interface change is
+  refused with its reason and applied by restarting the apps.
 
 ## Interfaces others rely on
 
@@ -77,7 +79,7 @@ F-graphics-54, -56, -57, -58 (PNG only; -55 is the deferred JPEG).
 
 | id | Title | Must settle | Reviewer |
 |---|---|---|---|
-| M11-1 | Toolkit and kit | structural identity, state ownership across frames and reload (widget state types live in the program), layout, damage, handlers that call asynchronously, action and accessibility tree | Opus: an interface every app builds on |
+| M11-1 | Toolkit and kit | structural identity, state ownership across frames and reload; what keeps the toolkit replaceable under running apps (the loop steps through a `public` function, behaviour is called and not stored as `fn`s in long-lived objects, generic shells are thin, the `generation` event redraws, unchecked code in small packages); layout, damage, handlers that call asynchronously, action and accessibility tree | Opus: an interface every app builds on |
 | M11-2 | Terminal stream and jobs | ring and event layout, cooked and raw, resize, hand-over to a child, process groups and notes in the launcher, peer death | Opus: shared by console, gate, terminal and rc |
 
 rc and the commands need none: the grammar is given and the oracle checks it.
@@ -93,7 +95,7 @@ Notes, no LLD (the design page settles it, or a mistake is cheap to fix):
 |---|---|
 | H11-1 daily use | works through a written script: shell, files, move to trash and back, query folder, preferences with a trial left to revert, lock |
 | H11-2 looks and input | checks all six themes and high contrast at two scales; keyboard-only pass over menus and dialogs; us, uk and de layouts |
-| H11-3 reload and budgets | keeps an app open while `vx` pushes an app module; restarts it after `vx` pushes an edited toolkit; then leaves the desktop idle; `vx` collects `term.key_*`, `app.first_frame`, `desktop.rss`, `idle.wakeups` |
+| H11-3 reload and budgets | keeps apps open while `vx` pushes an app module, then an edited toolkit function, and sees every open app change without a restart; pushes a toolkit layout change and sees it refused with the reason, then applied by `--restart`; then leaves the desktop idle; `vx` collects `term.key_*`, `app.first_frame`, `desktop.rss`, `idle.wakeups` |
 
 ## Exit: show
 

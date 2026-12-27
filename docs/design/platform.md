@@ -266,7 +266,8 @@ Limits are targets until first recorded; most were never met or are unmeasured o
 | `sys.spawn_to_main`, `app.first_frame` | 200 µs static (dynamic: report); 50 ms |
 | `sys.copy_64m`, `gate.tread_4k` | 256 ms (target 64 ms); 50 µs |
 | `sys.open_read_close` | set at first measurement |
-| `dl.bind_toolkit`, `dl.private_per_process`, `reload.check_commit`, `reload.edit_to_run` | 3 ms; report; 5 ms; 1 s for a 10k-line module |
+| `dl.bind_toolkit`, `dl.private_per_process`, `reload.check_commit`, `reload.edit_to_run` | 3 ms; report; 5 ms; 1 s for a 10k-line module, and for a library to the last process that takes it |
+| `dl.slot_call` | cost of a call through a slot over a direct one, report (system §11.3) |
 | `idle.wakeups` | 0 over 60 s, excluding network traffic (kernel: 500 ms window) |
 | `drivers.irq_wakeups` | count per 60 s on an idle desktop, report |
 | `desktop.rss`, `services.rss` | 256 MiB 45 s after start (106 MB measured); 32 MiB, page cache excluded |

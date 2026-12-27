@@ -31,7 +31,10 @@ model is *designed* here, so that M3 and M8 do not start the language work.
 | Linking | `docs/07-dynamic-linking.md`, a second draft, committed, not part of SPEC |
 
 [vestra-requirements.md](../architecture/vestra-requirements.md) "Today" lists
-where docs/07 differs from [system §11](../design/system.md).
+where docs/07 differs from [system §11](../design/system.md). The large
+difference: docs/07 never replaces a library loaded with a program, and
+VectraOS requires it (decision 2, the note on 33). The same page has the list
+to hand to the compiler work, V-23 to V-30.
 
 ## What later milestones need from Vestra
 
@@ -51,7 +54,9 @@ where docs/07 differs from [system §11](../design/system.md).
 1. **Choose and record.** The linking model (LLD M00-2) and the output
    contract (M00-1). M00-2 first because it fixes what code generation may
    assume: the calling convention depends only on compiler, target and
-   signature (V-08), no load-time code (V-14), one home per package (V-05).
+   signature (V-08), no load-time code (V-14), one home per package (V-05),
+   and a library's interface functions and changeable statics are reached
+   through slots (V-24, V-25) so that it can be replaced under its users.
 2. **Soundness.** docs/04 §4.3 to §4.6: error paths, one loan analysis, the
    listed rules, a fresh unseen set. The kernel's ownership claims
    ([kernel](../design/kernel.md) §2.2, §2.6) rest on this.
@@ -70,9 +75,13 @@ where docs/07 differs from [system §11](../design/system.md).
 
 | Part | Items | Due | Blocks |
 |---|---|---|---|
-| A: design | V-01 decided; the whole list checked against it | before M0 code | code generation ABI |
-| B: load with the program | V-02 to V-09, V-14, V-15, V-19; V-13's static-program half is in M2 | during M3, **before** M3's loader is tested | M3 exit only |
-| C: load at run time and reload | V-10, V-12, V-13's refusal in modules, V-17, V-18, V-20, V-22 | during M5 to M7 | M8 |
+| A: design | V-01 and V-23 decided; the whole list checked against them | before M0 code | code generation ABI |
+| B: load with the program | V-02 to V-09, V-14, V-15, V-19; **V-24 to V-27**, so that libraries are built replaceable from the first; V-13's static-program half is in M2 | during M3, **before** M3's loader is tested | M3 exit only |
+| C: load at run time and reload | V-10, V-12, V-13's refusal in modules, V-17, V-18, V-20, V-22; V-28 to V-30 | during M5 to M7 | M8 |
+
+V-24 to V-27 are in B though nothing is replaced before M8: they change how a
+library is compiled and what its image carries. Adding them later would mean a
+second code generator change and a rebuild of everything.
 
 V-06 and V-07 are in B, not "with the first generic library" later: the
 standard library exports generics from its first build. M3 is written so that
@@ -101,7 +110,7 @@ of [names](../architecture/names.md)).
 | id | Title | Must settle | Reviewer |
 |---|---|---|---|
 | M00-1 | Targets, ABI and output | Tier V lowering, hidden capability parameters, `throws` and `deinit` on every exit, interrupt entry, linker control, PE32+ route, runtime symbols, `@nofp`, debug info | Opus: a shared interface |
-| M00-2 | Linking, loading and reload | images, package homes, exports, interface hashes, loading tables, TLS, conformances, runtime symbols; the loader: read, check, map, bind, registry, refusal and unwind; `Image.open`, `find`, the reload rules and retired-generation limits; answers V-01 to V-22; follows [system §11](../design/system.md). Takes in M03-4 and M08-2 | Fable: loader memory safety |
+| M00-2 | Linking, loading and reload | images, package homes, exports, interface hashes, loading tables, TLS, conformances, runtime symbols; the loader: read, check, map, bind, registry, refusal and unwind; `Image.open`, `find`, the three rules for modules; **generations of a library**: slots, the generation record, G1 to G5, binding statics to old storage, rebinding under running threads, plain and trusted packages, and the proof that the record covers every type a later generation can meet; retired-generation limits; answers V-01 to V-30; follows [system §11](../design/system.md). Takes in M03-4 and M08-2 | Fable: loader memory safety |
 
 Notes, no LLD (the design page settles it, or a mistake is cheap to fix):
 
@@ -119,7 +128,8 @@ None.
 - The same pure module runs under `vestra test` on the host and on target.
 - The conformance suite and a fresh unseen set, both reported.
 - The image built twice from a clean tree; differences reported.
-- M00-2 accepted, and SPEC records the linking model and the freeze exception.
+- M00-2 accepted, and SPEC and docs/07 record the linking model, library
+  generations and the freeze exception.
 
 ## Risks and unknowns
 
@@ -128,10 +138,17 @@ None.
 - PE32+ from the toolchain or by converting ELF: not tried.
 - Whether any §15 guarantee assumes a whole program is unchecked
   ([vestra-requirements](../architecture/vestra-requirements.md), Unknown).
+- Library generations are a new design that no review has seen. It asks more
+  of Vestra than docs/07 does, and the Vestra side may answer with changes.
+  M00-2 is where that is settled, in at most three rounds.
 - Whether Vestra expresses ranked lock tokens ([kernel §2.6](../design/kernel.md)).
 
 ## Questions
 
-None. Decided: hot reload follows Vestra's rules (33,
-[system §11](../design/system.md)); `vx` is written in Swift for build, image
+**44** (may a package with unchecked code reload on its author's assertion)
+and **45** (should added `public` items and edits to generic bodies reload
+live) in [open-decisions.md](../architecture/open-decisions.md). M00-2 assumes
+the recommended answers. Decided: modules reload by Vestra's rules (33), and
+libraries reload by generation because decision 2 requires it
+([system §11](../design/system.md)); `vx` is written in Swift for build, image
 and QEMU, and its session client in Vestra at M5 (34).
