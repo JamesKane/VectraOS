@@ -218,8 +218,8 @@ Paths are relative to the original, `/Users/jkane/Projects/OS/VectraOS`. "Verifi
 - kind: two mechanisms
 - what: Tier 0 is Embedded Swift on the stock toolchain; tier 1 needs LLVM and Swift patched (25 patches, `tools/toolchain/patches`), built from source (~20 min, ~12 GB), is not built by `vx ci`, and nine of its tests do not build (`unported.md`, `man/8`, D47).
 - consequence: Two libc builds, two program kinds, shared libraries and a linker (D124) that only tier 1 needs.
-- recommended fix: One tier: Vestra, statically linked. No shared libraries, no patched toolchain. C/C++ programs are not supported in the first system.
-- needs owner decision: yes (drops glmark2, vkmark, Vulkan CTS and any C++ port)
+- recommended fix: One tier: Vestra, one toolchain, no patched toolchain. C/C++ programs are not supported in the first system. The owner decided on 2026-12-27 that this one tier has shared libraries and in-process hot reload (system §11).
+- needs owner decision: yes for C/C++ (drops glmark2, vkmark, Vulkan CTS and any C++ port); shared libraries decided by the owner 2026-12-27. 
 - confidence: verified
 
 ### F-platform-28: Board-only code merges without a board run

@@ -26,6 +26,8 @@ independently and have not been rewritten to agree. Where they disagree,
 - **Authority is what you were handed.** Capabilities, per-program
   namespaces, and grants recorded in a store that programs cannot write.
 - **Drivers are ordinary processes** holding leases on their hardware.
+- **Hackable while it runs.** Shared libraries and in-process hot reload, from
+  the first version ([system §11](../design/system.md)).
 - **Restart is normal.** One supervision rule, one client reconnect rule.
 
 ## Why the original got slow
@@ -47,13 +49,15 @@ Each step needs the one before it.
 0. **Decide** the list in [open-decisions.md](open-decisions.md), then fold
    the resolutions into the design pages.
 1. **Vestra readiness.** List what the kernel needs from the language and
-   compiler ([platform](../design/platform.md) §7) and check it against
-   Vestra as it stands.
+   compiler ([platform](../design/platform.md) §7, and for shared libraries
+   and hot reload [vestra-requirements.md](vestra-requirements.md), all of
+   whose items belong to this step) and check it against Vestra as it stands.
+   Kernel and boot do not wait for the linking items; the system layer does.
 2. **Contracts.** Kernel ABI, ring, Counter/timeline, BootInfo, records and
    error list, as one reviewed set.
 3. **Kernel and boot** in QEMU, arm64 and amd64, with trace events and the
    test harness.
-4. **System layer and launcher**, then block and filesystem.
+4. **System layer, loader and launcher**, then block and filesystem.
 5. **Driver framework** and the first drivers; then the Orange Pi 6 Plus.
 6. **Compositor, toolkit, terminal, shell**, on CPU rendering.
 7. **Mali, network, audio**, then whatever the first cut left out.
@@ -64,6 +68,7 @@ Each step needs the one before it.
 |---|---|
 | [open-decisions.md](open-decisions.md) | What the owner must decide |
 | [consistency.md](consistency.md) | Where the design pages disagree; kernel requirements |
+| [vestra-requirements.md](vestra-requirements.md) | What Vestra and vestrac must provide for shared libraries and hot reload |
 | [../design/decisions.md](../design/decisions.md) | Principles; each original decision marked keep, change or drop |
 | [../design/kernel.md](../design/kernel.md) | Kernel, calls, ring format |
 | [../design/platform.md](../design/platform.md) | Boot, update, build, test, budgets |

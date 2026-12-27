@@ -18,13 +18,13 @@ Source paths are relative to `/Users/jkane/Projects/OS/VectraOS`. Nothing was bu
 | text | Unicode, OpenType, shaping, layout, raster, glyph atlas |
 | shell and apps | rc, commands, deskbar, tracker, terminal, vt, chords, notices, preferences, inspector, about, guide, drive |
 
-**Out of the first version** (reserve the protocol room, do not build `[changed: F-desktop-38]`): generic plug-in host; studio (per-window capture, taps, encoders); game layer; ghost/agent actors; Windows/Linux guests; the V11+ apps of `docs/apps.md` (browser, editor, mail, office, media); theme effects, motion, per-theme icons and cursors (`docs/theming.md`, unbuilt) `[changed: F-desktop-39]`; a toolkit GPU renderer `[changed: F-desktop-22]`; bidi and complex scripts (owner, §7). Binary, wire and theme-file compatibility with the original: none.
+**Out of the first version** (reserve the protocol room, do not build `[changed: F-desktop-38]`): a plug-in framework beyond module loading (system §11.8); studio (per-window capture, taps, encoders); game layer; ghost/agent actors; Windows/Linux guests; the V11+ apps of `docs/apps.md` (browser, editor, mail, office, media); theme effects, motion, per-theme icons and cursors (`docs/theming.md`, unbuilt) `[changed: F-desktop-39]`; a toolkit GPU renderer `[changed: F-desktop-22]`; bidi and complex scripts (owner, §7). Binary, wire and theme-file compatibility with the original: none.
 
 Durable rules from the product docs that the first version must not block:
 
 | Rule | Source | What to do now |
 |---|---|---|
-| Own code reloads in-process; other people's code is a separate process | plugins.md §1 | no in-process plug-in ABI |
+| Code is shared libraries and modules; it can be replaced in a running process | owner, 2026-12-27; plugins.md §2 | §3.11, system §11 `[changed: F-desktop-34]` |
 | Live replace of a provider loses nothing (caller holds state) | D116, plugins.md | providers stateless |
 | Exact record/replay: events are plain values in one order, time comes from events | plugins.md §2.3, game.md §9 | §3.2 `[changed: F-desktop-30]` |
 | One actor model by named window; agents never use the user's focus or pointer; semantic tree before synthetic input | D175 | §4.9 `[changed: F-desktop-21]` |
@@ -220,18 +220,20 @@ Text `icon 1`, then `e FILL PCT FILLTO PCT STROKE PCT OP…`; colour roles none/
 
 ## 3.11 Hot reload
 
-- App = host (the framework's loop) + image exporting one typed entry: `update(state, events) → draw and sound lists`, plus `layoutFingerprint`, optional `migrate(state, oldFingerprint) → Bool`. All apps built on the kit get it `[changed: F-desktop-26]` `[changed: F-desktop-27]`.
-- Fingerprint is compiler-generated and recursive (offsets, sizes, strides, nested types, constant generics); size checked too `[changed: F-desktop-25]`.
-- Validate exports, kernel stamp, fingerprint **before** mapping or running any initialiser `[changed: F-desktop-28]`.
-- State is in-process only, at an address the loader reserves. Old code is never unmapped.
-- Trigger is a file-change event, not polling. Only launcher-provided runnable images; no "make memory executable" grant `[changed: F-desktop-29]`.
-- Refusal keeps the old code running and says why.
+The mechanism is system §11 (the one loader). The desktop's use of it:
+
+- A kit app is a thin program (`main`, the framework's loop) and one or more modules. The framework's entry table is `update(state: inout S, events) → draw and sound lists`; apps may declare other entries. All apps built on the kit get reload `[changed: F-desktop-26]` `[changed: F-desktop-27]`.
+- State is the app's `Box[S]` plus carried statics. Layout changes are detected by compiler fingerprints and migrated or refused (system §11.11) `[changed: F-desktop-25]`.
+- Libraries reload too: the toolkit, text or theme code can be edited under running apps, each app checking and committing at its loop's reload point.
+- The loop treats a module change as one more event source; commit is between frames. No polling, no executable-memory grant in the app `[changed: F-desktop-29]`.
+- A refused image runs no code; the old code goes on and the app shows why `[changed: F-desktop-28]`.
+- The compositor, deskbar, tracker and layout providers are built the same way, so the desktop can be hacked while it runs.
 
 ## 3.12 Program loading and runtime
 
-- Start static (one image per app). Add shared libraries only among boot-image programs, after measuring a need `[changed: F-desktop-34]` (owner). Original measured: relocated writable pages 2.7 MB, bind 6–10 ms per kit app, target relaxed from "third of static" (d, D124).
-- One position-independent format, one loader core, one object registry with load events for debugger and trace `[changed: F-desktop-35]`.
-- One user runtime: entry, start arguments, heap, stdio, threads, TLS, `main`.
+- Shared libraries from the first version (owner, 2026-12-27) `[changed: F-desktop-34]`. Original costs to beat: relocated writable pages 2.7 MB, bind 6–10 ms per kit app (d, D124).
+- One position-independent format, one loader, one image registry with load events for debugger and trace `[changed: F-desktop-35]`.
+- One user runtime, the root image: entry, start arguments, heap, stdio, threads, TLS, panic, `main`.
 
 ## 3.13 Shell and terminal
 
@@ -406,7 +408,7 @@ Rule: a budget exists only with a named runnable check; CI fails on a budget or 
 | workspace mode switch, 20 windows | ≤2 frames | boot test |
 | theme or knob switch, all following windows | ≤2 frames | boot test |
 | layout provider replaced live | 0 missed frames | boot test |
-| hot reload of a 10k-line module | <1 s (original missed at 1.5 s; no runner now) | must be rebuilt |
+| hot reload of a 10k-line module | <1 s (original missed at 1.5 s; no runner now) | system §11.13 |
 | idle desktop wakeups over 60 s (excl. traffic) | 0 | test counts `wakeups` |
 | `desktop.rss` 45 s after start | <256 MiB (measured 106 MB) | board run |
 | game-loop frame error p99; editor steady state | ≤1 ms; 0 drops, 0 allocs in layout/paint | later |
@@ -442,11 +444,11 @@ Test method: golden display lists and deterministic event replay with simulated 
 4. Toolkit rendering CPU only in v1? (Recommended: yes.) F-22
 5. Themable widget marks and metrics, or colours/materials only? F-39, F-40
 6. Command modifier: keep Alt (and special-case terminal Meta) or Super? F-56
-7. Shared libraries at all? (Recommended: static first.) F-34
+7. Decided 2026-12-27 by the owner: shared libraries and hot reload, from the first version. F-34
 8. Compositor clock: drop it? F-18
 9. Theme/font parsing out of the compositor, at the cost of one more process? F-12
 10. Console shell and `tile` mode in v1? Console and terminal share one stream model either way. F-57, F-66
 11. The D4 "first-party only" wording for toolchains, guests, model weights, patented codecs (plugins §11, ghost §13, foreign §10, studio §9): decide once.
-12. On-device compiler for hot reload, or cross-build and push only?
+12. On-device compiler for hot reload, or cross-build and push only? (Reload itself is decided; only where the compiler runs is open.)
 13. Settings layering owned by a service or a library; window memory one API or two? F-09, F-67
 14. Which of the budgets in §5 are release gates?

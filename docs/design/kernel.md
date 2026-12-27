@@ -166,7 +166,7 @@ One operation, one number, one typed signature; no operation-code multiplexers `
 | handles | close; attenuate (in place); copy (GRANT), optionally into a domain (MANAGE); info (INSPECT) | info: kind, rights; Memory size and flags; Domain id |
 | memory | create(pages, flags, max, pager, stream, align); resize (RESIZE); supply (pager MANAGE, source MAP_READ) | §3.5 |
 | mappings | map (domain MANAGE; memory, offset, length, hint, access); unmap; protect | §3.5 |
-| threads | create (domain MANAGE, context BIND; entry, sp, arg, tls) → START, INSPECT, DEBUG, MANAGE, GRANT, DESTROY; start; exit(code); info | sp 16-aligned; amd64 starts at sp-8. Registers zero but sp and arg; FP zero, exceptions masked (x87 CW 0x37F, MXCSR 0x1F80) |
+| threads | create (domain MANAGE, context BIND; entry, sp, arg, tls); set_tls (own thread) → START, INSPECT, DEBUG, MANAGE, GRANT, DESTROY; start; exit(code); info | sp 16-aligned; amd64 starts at sp-8. Registers zero but sp and arg; FP zero, exceptions masked (x87 CW 0x37F, MXCSR 0x1F80) |
 | scheduling | sched_create(kind, priority, quantum, budget, period); configure (MANAGE); info (INSPECT); bind (thread MANAGE, context BIND); yield | §4.2. A program's inherited context has BIND and GRANT only |
 | address wait | wait(address, expected, deadline, owner); wake(address, count) | §3.6 |
 | IPC | endpoint_create; badge_create; call; recv; reply; reply_recv; cancel(thread) | §3.4 |
@@ -206,7 +206,7 @@ In Vestra: the reply token is a `linear` type in the server library, so a path t
 - The memory type is the object's, fixed at creation, never a mapping's.
 - map: hint 0 takes the lowest free range; overlap is Invalid. A touch past the size is a bus fault.
 - unmap and protect may split a mapping; if the split cannot be allocated, nothing changes. Cost is per present page, not per range. A long one is done in pieces: other threads may see a mix, and freed addresses may be reused before return.
-- A grant of exec synchronizes the instruction cache before returning (arm64 user code cannot). Code written through a second mapping needs a protect on the executable one afterwards.
+- A grant of exec synchronizes the instruction cache before returning (arm64 user code cannot). Code written through a second mapping needs a protect on the executable one afterwards. A map or protect that grants exec returns only after every core running the domain will pass a context synchronization before executing from the range: the loader maps code into a process whose other threads are running (system §11.6).
 - resize returns the old size; a shrink unmaps first and is Busy while pages are attached or being supplied; one resize per memory at a time. A shrink that ran out of memory has set the size already; repeating finishes it.
 - supply copies up to 512 pages into holes, leaves present pages, supplies zeros for source holes, and returns the count filled.
 - Each Memory and Window keeps the list of its mappings, so shrink, window end and lease end visit only real mappings `[changed: F-kernel-12]`.

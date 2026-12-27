@@ -402,8 +402,8 @@ symlinks, special files, numeric ids, modes, atime/ns are recorded as outside
 
 `start(executable: Memory, startup: Startup) -> Process`:
 
-1. create domain; 2. load ELF segments and libraries (§11) from the parent's
-side, W^X; 3. write the startup block into a Memory, map read-only; 4. grant
+1. create domain; 2. map the root image from the parent's side, W^X (the root
+loads the program and its libraries, §11.2); 3. write the startup block into a Memory, map read-only; 4. grant
 handles; 5. register with the launcher (handle for faults, listing, kill);
 6. start one thread with the block's address.
 
@@ -459,9 +459,10 @@ Policy and kernel backing are separate modules; policy is host-testable.
 |---|---|
 | identity | service, program, arg, env, describe, group, icon |
 | serving | export [per-client], srv |
+| loading | loads (serve this app's `lib/` and `hot/` at `/svc/hot`, §11.7), push (may mount pushed overlays) |
 | wiring | use S [as N] [optional]; mount PATH S[/sub] [before,after] [create] [optional]; grant S words |
 | lifecycle | restart never,on-failure,always; early; until; shutdown FILE TEXT; app LABEL; preferences; test; stack N; priority N |
-| authority | one `resource <name>` directive for every kernel right (mmio, iommu, msi, power, clock, profile, gpupriority, cpucontrol, info, tracing, debuglog, bootdata, bootfs, libraries, launcher, machine, programs) `[changed: F-system-22]` |
+| authority | one `resource <name>` directive for every kernel right (mmio, iommu, msi, power, clock, profile, gpupriority, cpucontrol, info, tracing, debuglog, bootdata, bootfs, launcher, machine, programs) `[changed: F-system-22]` |
 
 Volume apps (`apps/<name>/{manifest,bin,grants}`, D188) may use only the
 program's-own directives; services they `use` or `mount` must be in an install
@@ -542,7 +543,7 @@ Every budget needs a running check or it does not exist (principle 13)
 | Budget | Limit | Check |
 |---|---|---|
 | endpoint call round trip, same core | 1.6 us (arm64 2.45 us) | callbench in every board run |
-| spawn to main | 200 us | boot test timing from a spawn stamp |
+| spawn to main | 200 us static; dynamic per §11.13 | boot test timing from a spawn stamp |
 | clone namespace for a child | 0 IPC calls | counter in test |
 | open+read+close small file | set at first measurement | bench (Linux 1.9 us, original 34-42 us before D142) |
 | 64 MiB copy through ring | 256 ms (target 64 ms) | bench |
@@ -594,24 +595,185 @@ do not carry over.
 
 ## 11. Program linking and loading
 
-**Purpose.** Turn an ELF into a running program. **Clean design: every program is a static PIE; no interpreter, no DT_NEEDED, no dlopen, no link map** [changed: F-system-105]. The rewrite has no Swift runtime to share, and SPEC.md leaves dynamic linking open.
+**Decided by the owner, 2026-12-27:** VectraOS has shared libraries and in-process hot reload from the first version. "shared libraries and hot reload are what makes it hackable." This section is the one loader design; desktop §3.11 and storage §4.8 refer to it. `[changed: F-system-105]`
+
+**Purpose.** Turn ELF images into a running program, share what can be shared, and replace code in a running process without losing its state.
+
+**Not goals.** No stable ABI: everything is rebuilt together and the loader refuses a mismatch. No lazy binding, interposition, search path, C `dlopen`, or unload (§11.10). What Vestra and vestrac must provide is in [vestra-requirements.md](../architecture/vestra-requirements.md); none of it exists yet.
+
+### 11.1 Images
+
+One format: ELF64 `ET_DYN`, position-independent. One Vestra package builds one image.
+
+| Kind | Is | Reloadable |
+|---|---|---|
+| root (`lib/root`) | entry, the loader (`ld`), heap, thread creation, TLS, panic handler, the compiler's runtime symbols, the image registry | no |
+| program | the host: `main` and its loop | no: its frames are always on a stack |
+| library | code shared by many programs (std, ipc, ui, text, ...) | yes |
+| module | loaded at run time by a program: an app's live code, or an extension | yes |
+
+There is one heap, one thread list and one panic handler per process, all in the root. The kernel, the boot loader, userboot and bootfs are static, since they run before anything can serve a library. Any other program may link statically; dynamic is the default. To hot reload an app, keep `main` thin and put the work in a module; release builds are the same shape, so there is no second build path.
+
+### 11.2 One loader, inside the process
+
+The spawner maps only the root (a static PIE with relative relocations, parsed by `lib/elf`) and passes the program's image in the startup block. `ld` in the root maps and binds the program and its libraries. Start, run-time load and reload are the same code, and the registry is complete from the first instruction. `[changed: F-desktop-35]` (The original bound at start in the parent and `dlopen` inside the child: two paths, and the second's objects were missing from the object list.)
+
+Steps for any load: **read and check** (headers, stamp, hashes, imports; §11.3-11.4) on a read-only mapping; **map** segments; **bind**; seal RELRO; **publish** in the registry and emit a load event (`/proc`, debugger, trace). A failure before publish unmaps everything.
+
+### 11.3 Format and binding rules
 
 | Item | Rule |
 |---|---|
-| Relocations | RELATIVE only (static PIE). Refuse REL, text relocations, IFUNC, anything else, naming the type |
-| Segments | W^X; no segment both writable and executable; RELRO sealed before entry |
-| Code sharing | The loader keeps one sealed executable memory object per (file identity, build id), maps it read+execute into each instance; writable handle and view destroyed before first run (D124 "On Athanor") |
-| Interface stamp | ELF note with a hash of the kernel interface; a program not built with the system is refused unless it matches. Derive it from a definition that also covers behaviour changes (original hashes constants only) |
-| TLS | Static only, local-exec |
-| Layout | Random base, guard pages |
+| Lookup | two-level: an import names (library, symbol) and is looked up in that library only. Load order never changes meaning. Missing is an error |
+| Dependencies | a DAG; the build refuses cycles. A module may import libraries and the root, never another module |
+| Binding | all at load |
+| Relocations | RELA only: relative, absolute, GOT, PLT, TLS module and offset. Refused by name: REL, text relocations, COPY, IFUNC, anything else |
+| Exports | hidden by default; exported = the package's `public` declarations plus what its generic and inlined code must reach. The list is made by the compiler, never written by hand |
+| Weak and duplicate symbols | none across images. Each `static` has one definition, in its own package's image. Monomorphized code may exist in several images; nothing may rely on a function's or witness table's address being unique |
+| Initializers | **none.** Vestra statics are built at compile time (SPEC §4.3). An image with `DT_INIT`, an init or preinit array, or a fini array is refused. So loading runs no code of the loaded image `[changed: F-desktop-28]` |
+| Segments | W^X; data is a private copy; RELRO is read-only before publish |
+| Layout | random base per image, guard pages |
 
-If plugins/hot reload are wanted (D92, D122), design them as a separate process speaking IPC, not as in-process loading.
+### 11.4 Fingerprints
 
-**Kept knowledge if dynamic linking is ever added** (`system/ld/lib/Link.swift`, D124): bind all at load; lookup program first then load order; COPY relocations need libraries relocated before the program; initializer order is a DFS post-order over DT_NEEDED, not load order; libraries use initial-exec TLS; refuse a build-id mismatch; never run initializers under the loader lock.
+The compiler writes all three into a note. Nothing is hand-maintained.
 
-**Budgets.** `t1.app_size` < 1 MB for a toolkit app (vx loc); spawn to main < 200 µs static (D124); `desktop.shared_rss` no worse than static (re-baselined 27.8 MB, ended 8.9 MB mostly from lazy atlases, not from sharing).
+| Hash | Covers | Checked |
+|---|---|---|
+| **stamp** | target, compiler identity, codegen options, kernel interface, root interface | every image, against the running root |
+| **interface hash** (per image) | everything another image may have compiled into itself: exported signatures with modes, capability rows, error sets and attributes; layouts of exported types; bodies of generic and inlinable functions and the private layouts they touch; TLS layout; stack need of exported suspending functions (SPEC §12.7) | each import records the hash it was built against; exact match or refuse |
+| **type fingerprint** (per persistent static, state type and module entry) | recursive: size, alignment, field names, offsets and types, enum cases and tags, generic arguments, pointees of typed pointers and boxes; flags for "holds code" (`fn`, `dyn`, closure, `StrConst`) and "holds an opaque pointer" | reload (§11.11); module entry at load `[changed: F-desktop-25]` |
 
-**Open.** Owner: confirm static-only; fate of in-process hot reload.
+A body edit that changes none of these leaves the interface hash alone, which is what lets one library be replaced by itself. A refusal names the image, the import and which hash differed: `editor: built against another ui; rebuild it`. A system update therefore leaves installed apps "rebuild needed" until rebuilt. That is accepted: there is no ABI.
+
+### 11.5 Thread-local storage
+
+One model for every image, so a module may use TLS `[changed: F-desktop-72]`. Each thread has a fixed table of 512 slots; image `n`'s variable is `table[n] + offset`. The root creates all threads, so at load it allocates and fills the new image's block for every live thread **before** publishing, and a new thread gets blocks for all images at creation. Access never allocates, locks or fails, so it is usable under `@without(Alloc)`. A load that cannot allocate is refused. The program and its startup libraries may be relaxed by the linker to fixed offsets; that is an optimization with the same meaning.
+
+### 11.6 Memory, sharing and who may make code
+
+- No mapping is writable and executable (kernel §2.5). Loading and reloading need **no** executable-memory authority: a process maps memory that is already executable.
+- Only MINT_EXEC holders make it: **bootfs** (the boot image), the **launcher** (volume apps), **dev push**. Each copies the file into a new exec Memory, finishes writing, and gives out handles without MAP_WRITE.
+- Each producer keeps one object per content hash and hands the same object to everyone, so text and read-only data are shared by all processes, however started. `[changed: F-system-120]` (The original shared only among children of one starter.)
+- Data, GOT and RELRO are private per process.
+- The kernel synchronizes the instruction cache on the exec map, and guarantees that no core running the domain can execute a stale instruction there (kernel §3.5).
+
+### 11.7 Who may load into whom
+
+**A process loads only into itself.** There is no call to load into another; a debugger can read and write data but cannot make code. A process can load what its namespace serves as executable:
+
+| Source | Served by | Reaches |
+|---|---|---|
+| `/lib` | bootfs | every program |
+| an app's `apps/<name>/{lib,hot}` at `/svc/hot` | launcher, from files marked executable | that app only |
+| a pushed overlay mounted before `/lib` or `/svc/hot` | dev push | only processes whose namespace holder has the `push` right mount it |
+
+A manifest without `loads` gets no `/svc/hot` `[changed: F-desktop-29]`. Loaded code has the whole authority of the process: capability rows and `forbid` are compile-time source checks and do not confine an image at run time. So a module is as trusted as its host. Untrusted extensions remain possible as separate processes, by choice of the host, not by rule. Whether user-built modules may enter trusted processes (compositor, prompt) is open (§11.14).
+
+### 11.8 Loading a module
+
+| Call (root) | Semantics |
+|---|---|
+| `load[E](name) throws(LoadError) -> Module[E]` | `E` is the entry table type: a struct of function pointers the module exports as one immutable static. Its fingerprint must match the host's. There is no lookup by string |
+| `module.entry()` | the current generation's table. A host fetches it each time round its loop and does not keep it |
+| `watch(module)` | a source on the program's loop: the file changed (no polling) |
+| `reloadPoint()` | where this thread permits a pending reload |
+| `reload(set) throws(Refusal) -> Report` | §11.11 |
+| `revert() throws(Refusal)` | go back one generation, if the last reload changed no layout |
+
+Errors: `notFound, denied, badFormat(what), stamp, interface(import), entryType, unresolved(symbol), noMemory, tooMany`.
+
+### 11.9 Trigger
+
+A build writes the new file under another name and renames it over the old. `vx reload <target>` (through `push`) sends **every image whose content differs** as one set, so inlined and monomorphized copies are replaced with the code they were copied from. The program's loop gets the change event. Programs with no loop of their own let the root take the reload when every thread is at a `reloadPoint()` or a root wait.
+
+### 11.10 No unload
+
+Images are never unmapped while the process lives. `StrConst`, `fn`, `dyn` witness tables and static spans may be stored anywhere and outlive the generation that made them (SPEC §5.4), and nothing can find them all. Old text is clean and shared; the cost is mostly data pages. The registry reports generations and bytes; past 64 generations or 256 MiB of retired images, further reloads are refused until restart. A **refused** image is unmapped at once: nothing ran, so nothing points into it.
+
+### 11.11 Hot reload
+
+```
+running(g) --change--> check ----refused----> running(g)          (nothing of g+1 ran)
+                         | ok
+                       map, bind g+1 (not published)
+                         |
+                       quiesce --timeout----> running(g)          (nothing of g+1 ran)
+                         |
+                       migrate (only if a layout changed) --fail--> running(g)   (old state untouched)
+                         |
+                       commit ------------> running(g+1)
+```
+
+**Check**, all from tables, before any instruction of the new set runs:
+1. format, stamp, W^X, no initializers;
+2. every import of the new images resolves with a matching interface hash;
+3. **every image staying in the process** that imports a replaced one was built against the same interface hash. Otherwise the set is incomplete: refuse and name what else must be in it (the program or root in it means restart);
+4. module entry type unchanged;
+5. for each persistent static and state root: fingerprint equal, or a `migrate` whose declared old type has exactly the old fingerprint;
+6. no suspending export's stack need grew where a staying image calls it;
+7. if anything is to be migrated: no carried root "holds code" or "holds an opaque pointer".
+
+**Commit** (the root does it at the reload point):
+- re-apply, in staying images, every GOT and RELRO relocation that names a replaced image (unseal, store, reseal). Words in writable data are never rewritten;
+- images being replaced keep their own bindings, so a frame still in old code sees old code consistently;
+- publish the new generation; emit load events; breakpoints follow by source line.
+
+**What survives** `[changed: F-desktop-25]` `[changed: F-desktop-27]`:
+
+| Thing | After reload |
+|---|---|
+| heap, handles, sessions, mappings, windows, threads | untouched (the process did not restart) |
+| `static` with interior mutability (`Atomic`, `RawCell`) in a replaced image, same name and type fingerprint | the new code is bound to the **old storage**; a changed initializer is reported and ignored |
+| immutable `static` | the new image's value |
+| new `static` / removed `static` | initialized / left unused |
+| `@thread_local` of a replaced image | fresh in every thread |
+| host's state object (`Box[S]` passed to the module) | same object; migrated if `S` changed |
+| stored `fn`, `dyn`, closures, fibers already started | keep running old code, safely; the report lists images with live old fibers or threads |
+
+No fixed-address state block: in one process the heap does not move. `[changed: F-desktop-73]`
+
+**Quiescence.** With no layout change, commit needs only the initiating thread at `reloadPoint()`; other threads go on, and may see old and new code interleave across calls, which is safe for memory because layouts are equal. A module whose protocol between threads changed must ask for full quiescence. A layout change always needs it: every other thread parked at a `reloadPoint()`, no live fiber whose entry is in a replaced image; wait 1 s, then refuse and say which thread.
+
+**Migration.** The developer keeps the old type beside the new (`StateV1`) and writes `migrate(old: read StateV1) throws(MigrateError) -> State`. It builds a new value and cannot change the old; on error the new value is dropped and the old generation goes on. It is the one case where code of a set that is then rejected has run, and it ran only after every check passed. **A refused image runs no code.** Statics migrate the same way, one function per changed static; all succeed or none is committed.
+
+**After commit.** A panic in new code is a panic: the process dies and supervision applies. For an app under development the launcher offers the last image that survived 10 s on restart. `revert()` rebinds to the previous generation when nothing was migrated; after a migration, go forward.
+
+**Refusal** always keeps the old code running and reports: image, check number, names, both fingerprints, and what to do. The report goes to the caller, the log and `vx reload`.
+
+### 11.12 Faults of the original and their fixes
+
+| Original | Here | Finding |
+|---|---|---|
+| Layout hash of top-level field names and type text; nested changes pass | recursive compiler fingerprint | F-desktop-25 |
+| Hot reload only in tier 0; no real app used it | one language tier; every program can | F-desktop-26 |
+| `hot_frame(state, pixels...)` with one hard-coded frame struct | any typed entry table | F-desktop-27 |
+| Initializers ran before exports and hash were checked; refused images stayed mapped | no initializers; check, then map and run; refused is unmapped | F-desktop-28 |
+| `reload` exec grant and `hot` both; 50 ms polling in the frame path | producers make code; change events | F-desktop-29 |
+| Loaded images could not have TLS | one TLS model | F-desktop-72 |
+| Parent-side binding and in-process `dlopen`; incomplete object list | one loader, one registry | F-desktop-35 |
+| Flat global lookup, COPY relocations, program definitions win | two-level lookup | F-system-121 |
+| Initializers under the loader lock (deadlock) | no initializers | F-system-105 |
+| Exact build ID per library: a library could not change alone | interface hash | F-desktop-34 |
+
+Kept from the original: bind all at load; W^X and RELRO; text filled once and never writable again; never run code of an image built for another system; write-then-rename.
+
+### 11.13 Budgets and checks
+
+| Budget | Limit | Check |
+|---|---|---|
+| spawn to main, small dynamic program | report; set at first measurement (original: static tens of us) | boot test |
+| bind a toolkit app | 3 ms (original 6-10 ms under KVM with 54 objects) | boot test |
+| resident private data per extra toolkit process | report (original: 2.7 MB relocated pages) | boot test |
+| edit to running new code, 10k-line module, built on the host | 1 s (original 1.5 s) | `vx reload` record, in CI |
+| check + commit, no migration | 5 ms | host test with a fixed set |
+
+Tests, all required: a nested-type layout change is refused; each check 1-7 has a refusing image, and a canary proves none of its code ran; static carry-over; TLS in a loaded module with threads started before and after; a failing `migrate`; fibers live across a reload; a library reload with a staying importer; fuzz the ELF and note parser.
+
+### 11.14 Open
+
+1. May user-built (pushed) modules load into the compositor and other trusted-path processes? Recommended: yes, only through the `push` right, with a lamp showing while any such module is loaded.
+2. Is there an on-device compiler, or is `vx reload` always from a host? (desktop §7 Q12)
 
 ## 12. TLS 1.3 client
 

@@ -146,8 +146,8 @@ Ordered by how much each shapes the rewrite.
 - kind: language workaround
 - what: D124 shares one Swift runtime and Kit among tier 1 programs, to meet a memory budget; D202 then needs "rebuild needed" after updates; principle 24 says apps are single files. `Vestra2/SWIFT-GAPS.md:24,47`: "No dynamic-linking model".
 - consequence: a loader, an ABI and an update rule carried for one language's runtime size.
-- recommended fix: static linking only; share read-only pages of identical binaries.
-- needs owner decision: yes. confidence: verified (SWIFT-GAPS; Vestra's spec not read).
+- recommended fix: The owner decided on 2026-12-27 that shared libraries and in-process hot reload are in the first version. Keep D124's aim; specify one loader with interface hashes (system §11) and make Vestra provide a linking model (architecture/vestra-requirements.md).
+- needs owner decision: decided by the owner 2026-12-27. confidence: verified (SWIFT-GAPS; Vestra's spec not read).
 
 **F-decisions-21. Breadth ran ahead of the base.**
 - kind: design mistake

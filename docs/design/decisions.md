@@ -154,7 +154,7 @@ Marks: **keep** (carry as is, in intent) · **change** (keep the aim, alter the 
 | 89 | crypto lifted whole, oracle-checked | change | only primitives with users (D138); keep the oracle |
 | 90 | the Ghost | drop | proposed, unbuilt; later |
 | 91 | themes are data | keep | |
-| 92 | hot reload, plug-ins are processes | change | ELF only (D176); depends on Vestra's code loading |
+| 92 | hot reload, plug-ins are processes | change | owner 2026-12-27: in-process reload and modules (system §11); a separate process is a host's choice, not a rule |
 | 93, 94 | ring read and stream write wait | change | fold into D84's one rule |
 | 95 | native applications list | drop | wish list; later |
 | 96 | Studio | drop | later |
@@ -190,7 +190,7 @@ Marks: **keep** (carry as is, in intent) · **change** (keep the aim, alter the 
 | 121 | GPU stack from todhchai | superseded | by D174 for the design; Venus stays as the QEMU path |
 | 122 | guide, the manual viewer | keep | |
 | 123 | V5 budgets | drop | re-measure |
-| 124 | shared libraries for tier 1 | drop | Vestra has no dynamic-linking model; link statically (F-decisions-20) |
+| 124 | shared libraries for tier 1 | change | owner 2026-12-27: keep shared libraries; one in-process loader, interface hashes (system §11) |
 | 125 | production boot unless told | change | self-tests are not in the production build at all (D209) |
 | 126 | board rules keyed on firmware identity | keep | |
 | 127 | compare with Linux and FreeBSD | change | as D177, after the base exists |
@@ -269,7 +269,7 @@ Marks: **keep** (carry as is, in intent) · **change** (keep the aim, alter the 
 | 192 | installer | keep | |
 | 193 | UIGPU | keep | one renderer interface, CPU as reference |
 | 194 | restart/shutdown; key repeat; layouts | keep | with D225 |
-| 195 | hot reload of installed apps | change | follows D92 and Vestra's loader |
+| 195 | hot reload of installed apps | change | launcher serves `apps/<name>/{lib,hot}`; system §11.7, §11.11 |
 | 196 | panic quiesce list | change | keep the need; a panic path designed with warm boot |
 | 198 | GPU priority | keep | its right-to-ask half is superseded by D240 |
 | 199, 200 | Haiku window frame, shadows | keep | theme parts |
@@ -328,7 +328,7 @@ These belong to the subsystem pages. Cross-cutting budgets of the process itself
 
 1. Scheduling model: fixed priority with budgets (what Athanor does) or intents with deadlines and lending (principles 10, 11; D98, D181)?
 2. IOMMU in the kernel's first version, or a listed trusted-DMA system?
-3. Static linking only (drop D124)?
+3. Decided 2026-12-27 by the owner: not static only. Shared libraries and hot reload stay (D92, D124, D195).
 4. Which budgets block a merge, and is a board run required before merge?
 5. v1 graphics: core + Vulkan layer only, or GLES, Venus and the CTS too?
 6. v1 boards: Orange Pi 6 Plus only? rv64 and the K1 drivers, devicetree and amd64 hardware later?

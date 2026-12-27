@@ -8,7 +8,6 @@ Each has a recommended answer. Accepting all of them is a valid reply.
 | # | Question | Recommended | What you give up | Ref |
 |---|---|---|---|---|
 | 1 | Which machines first? | arm64 (QEMU and Orange Pi 6 Plus) and amd64 (QEMU), ACPI only | rv64, Orange Pi RV2, devicetree, for now | X-01 |
-| 2 | Static linking only? | yes | shared libraries, in-process hot reload | X-02 |
 | 3 | No C or C++ programs in v1? | yes | ports, glmark2, vkmark, Vulkan CTS | X-03 |
 | 4 | Defer Venus, GL ES, the Vulkan layer and CTS? | yes: core library and Mali, CPU rendering in QEMU | GPU testing without the board | X-32 |
 | 5 | Defer swarm membership, swarm unlock and replication? | yes; keep remote sessions and import/export | the swarm, in the first release | X-26 |
@@ -34,6 +33,14 @@ Each has a recommended answer. Accepting all of them is a valid reply.
 | 15 | May driver changes merge without a board run? | yes, with the run owed and recorded before a release | drivers §7 |
 | 16 | May implementers use the clean-room Valhall and panthor specs? The Mali design cannot be built without them or an equal. | yes, the same clean-room rule as before | graphics Q1 |
 | 17 | Drop hard links, symlinks, and uid/gid/mode/atime? | yes | storage Q1 |
+| 18 | May user-built modules be loaded into the compositor and other trusted processes? | yes, only with the `push` right, with a lamp while loaded | system §11.14 |
+| 19 | Except a linking model from Vestra's feature freeze? Shared libraries need one ([vestra-requirements.md](vestra-requirements.md)). | yes | Vestra SPEC §16 |
+
+## Decided
+
+| # | Date | Question | Decision | Ref |
+|---|---|---|---|---|
+| 2 | 2026-12-27 | Static linking only? | No. Shared libraries and in-process hot reload, from the first version: "shared libraries and hot reload are what makes it hackable." | X-02, system §11 |
 
 The design pages hold smaller questions in their last sections. Their
 recommendations stand unless you object.

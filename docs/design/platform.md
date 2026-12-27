@@ -8,7 +8,7 @@ In: the UEFI loader and what it hands the kernel; the ESP layout, A/B slots, tri
 
 Out: the ring and page tables; the kernel after entry; drivers; file systems (only what FAT32 use on the ESP requires); services.
 
-Out of the first system (keep the door open, write no code): devicetree boot [changed: F-platform-15], on-device installer [changed: F-platform-08], a second userland tier, C/C++ ports, shared libraries [changed: F-platform-27], Secure Boot and image signing, network boot.
+Out of the first system (keep the door open, write no code): devicetree boot [changed: F-platform-15], on-device installer [changed: F-platform-08], a second userland tier, C/C++ ports [changed: F-platform-27], Secure Boot and image signing, network boot.
 
 Arches: amd64 (baseline Ivy Bridge), arm64 (`armv8.2-a+fp16+dotprod+rcpc`), rv64 (RVA22, AIA, ACPI; QEMU only). Only test hardware: Orange Pi 6 Plus (CIX Sky1, arm64).
 
@@ -251,7 +251,7 @@ Not carried: retain/release symbol checks, self-test-symbol check beyond one "re
 
 ### 7.1 Shape
 
-One driver, `vx`, written in Vestra or, until Vestra can host it, any one host language; it calls `vestra build` for code and does images, disks, QEMU, board and judging itself. Code is declared only in Vestra package manifests (targets, `cfg` features, panic behaviour, `forbid` lists) [changed: F-platform-18, -19]. Release = same build with the `debug` feature off; no second set of sources. A clean checkout needs the Vestra toolchain, QEMU and edk2 firmware; nothing else.
+One driver, `vx`, written in Vestra or, until Vestra can host it, any one host language; it calls `vestra build` for code and does images, disks, QEMU, board and judging itself. Code is declared only in Vestra package manifests (targets, one image per package (system §11.1), `cfg` features, panic behaviour, `forbid` lists) [changed: F-platform-18, -19]. Release = same build with the `debug` feature off; no second set of sources. A clean checkout needs the Vestra toolchain, QEMU and edk2 firmware; nothing else.
 
 | `vx` command | Keep | Note |
 |---|---|---|
@@ -272,7 +272,7 @@ One driver, `vx`, written in Vestra or, until Vestra can host it, any one host l
 | model checker and mutation proof | 48 `check-*.sh`, `qemu.sh`, per-test image variants |
 | negative controls | console-grep verdicts beyond panic detection |
 | budgets with history | budgets without checks, debug-build benching |
-| firmware packages with hashes and licences | tier 1, `tools/toolchain` patches, shared libraries, `Ld` |
+| firmware packages with hashes and licences | tier 1, `tools/toolchain` patches, the second binding path in `Ld` |
 | hardware support list with evidence per row (D66) | `risk.tsv` as hand map, `IMPORTS.tsv` |
 | manual checked in CI (owned elsewhere) | `CheckNoArc`, `CheckNoPlaceholder`, `CheckNoEndlessDestroy`, `rv64-swiftc.sh`, `bridge.c` [changed: F-platform-26] |
 | no third-party code on the device (D4) | ports of GPL/LGPL benchmarks as release gates |
@@ -280,6 +280,8 @@ One driver, `vx`, written in Vestra or, until Vestra can host it, any one host l
 ### 7.3 What Vestra must provide before boot code can be written
 
 Unverified against the compiler (it generates no code today, `Vestra2/README.md`). The spec has `cfg`/`@when`, `@extern("efiapi")`, `asm`, `@naked`, `@panic_handler`, linkage attributes, `@repr(C)`, `vestra test`/`audit`. To confirm: PE32+ output or a stable ELF the converter accepts; static PIE with relative relocations only; section/entry/base control (linker script or equivalent); `@nofp` for loader and kernel; rv64 soft-float; host-target builds of the same modules; structured test output.
+
+Shared libraries and hot reload (owner, 2026-12-27; system §11) add their own list: [vestra-requirements.md](../architecture/vestra-requirements.md). The boot loader, kernel, userboot and bootfs stay static and do not wait for it.
 
 ### 7.4 Ports and toolchain
 

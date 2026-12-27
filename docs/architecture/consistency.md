@@ -11,7 +11,7 @@ Entries are ordered by how early each blocks the rewrite:
 
 | Stage | Entries |
 |---|---|
-| Before any code (scope, boot contract) | X-01 to X-04 |
+| Before any code (scope, boot contract) | X-01 to X-04 (X-02 decided) |
 | Before the kernel ABI is frozen | X-05 to X-20 |
 | Before the system layer and first services | X-21 to X-28 |
 | Before drivers, desktop, graphics, release | X-29 to X-37 |
@@ -27,10 +27,10 @@ The requirement table is at the end.
 **Conflict:** platform and drivers leave devicetree and the K1 out of the first system; decisions marks the devicetree path "keep"; services §3.12 still takes devicetree operating points. rv64 is a floor of RVA22 in kernel and platform but RV64GC+Zba+Zbb in D155. Core limit: kernel "one constant ≥ 64", platform 256. Kernel command line: 3,071 bytes (kernel §4.5 warm boot) against 3,839 (platform §2).
 **Resolution:** first system = arm64 (Orange Pi 6 Plus and QEMU) and amd64 (QEMU), ACPI only. rv64 keeps its `Machine` slot but is not in CI until both others pass. Devicetree, K1 and EHCI deferred; mark D154, D158, D160 to D163 "later". 256 cores, one constant in the boot module; one command-line limit, also there.
 
-### X-02 Static linking, and what is left of dynamic linking (a, d) — owner: yes
-**Cited:** system §7.1 step 2 ("ELF segments and libraries"), §7.3 (`libraries` resource), §11; desktop §3.11, §3.12, §7 Q7, Q12; storage §4.8 (`lib/` executable copy); platform §1, §7.2; decisions D92, D124, D195, §5 Q3.
-**Conflict:** system and platform say static PIE only, no dlopen, and that plugins must be separate processes. desktop keeps shared libraries possible and specifies in-process hot reload that maps a new image into a live host, which is in-process loading. Library remnants survive in the launcher manifest, the start sequence and bootfs.
-**Resolution:** static only; delete the `libraries` resource, the library step and the `lib/` alias. Hot reload is not in v1: restart the process and restore saved state. If the owner wants in-process reload, it is one named exception with its own loader contract, designed after Vestra can emit reloadable images. That also settles the on-device compiler question for v1 (cross-build and push).
+### X-02 Shared libraries and hot reload (a, d) — decided 2026-12-27
+**Cited:** system §7.1, §7.3, §11; desktop §3.11, §3.12; storage §4.8; platform §1, §7.3; decisions D92, D124, D195.
+**Conflict:** system and platform said static PIE only and plugins as separate processes; desktop kept shared libraries possible and specified in-process reload.
+**Resolution (the owner):** shared libraries and in-process hot reload from the first version. system §11 is the one loader design; the other pages refer to it. The `libraries` launcher resource and the parent-side library step are gone. Vestra has no linking model yet: [vestra-requirements.md](vestra-requirements.md) is part of the "Vestra readiness" step.
 
 ### X-03 C/C++ tier and its consumers (d) — owner: yes
 **Cited:** platform §1, §7.2, §7.4, §8 Q3; system §8 ("Tier 1 only"), §10; decisions D80; graphics §2 (ports, `vk*`), §4.5, §7 (glmark2, vkmark rows), §6.5 (CTS); desktop §1.
@@ -259,13 +259,15 @@ Status: **Met**, **Partial**, **Missing** (kernel.md does not say it or says oth
 | R-40 | Kernel entropy for user space | system §12, storage §4.6 | §3.10 | Met | |
 | R-41 | Wall clock in the support page; set by a holder of the right | services §3.7 | §3.9, Trap | Met | |
 | R-42 | Device BAR shared with a client as memory (Venus) | graphics Q11 | — | Missing (defer) | 32 |
+| R-43 | Exec map into a running domain is safe on every core (context synchronization) | system §11.6 | §3.5 | Met | 02 |
+| R-44 | Thread pointer set at creation and by the thread itself | system §11.2, §11.5 | §3.3 `tls`, `set_tls` | Met | 02 |
+| R-45 | One executable Memory mapped by many domains; no exec authority needed to map it | system §11.6 | §2.4, §3.5 | Met | 02, 18 |
 
 ## Owner decisions, in order
 
 | X | Question | Recommended |
 |---|---|---|
 | 01 | Arches and boards | arm64 + amd64, ACPI; rv64 later |
-| 02 | Static only, no in-process reload | yes |
 | 03 | No C/C++ in v1 | yes |
 | 05 | Asynchronous call in the kernel | yes |
 | 08 | Kernel Counter object | yes |

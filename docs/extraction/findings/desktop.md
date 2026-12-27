@@ -243,8 +243,8 @@ Entries 25–56 and 57–68 rest partly on helper agents' reading of the sources
 - kind: design mistake
 - what: shared libraries with no stable ABI mean every system update breaks volume apps (`man/6/linkmap`, `man/2/dlfcn` BUGS); memory gain was weak (D124: target re-baselined to "no more than static").
 - consequence: large loader/toolchain cost for little.
-- fix: static linking; share only within the boot image if measured need.
-- owner: yes. confidence: verified from docs.
+- fix: The owner decided on 2026-12-27 that shared libraries and in-process hot reload are in the first version. Keep shared libraries; with no stable ABI, rebuild together and refuse a mismatch by interface hash, naming what to rebuild (system §11.4).
+- owner: decided by the owner 2026-12-27. confidence: verified from docs.
 
 ### F-desktop-35
 - kind: two mechanisms
@@ -495,6 +495,20 @@ Entries 25–56 and 57–68 rest partly on helper agents' reading of the sources
 - what: byte-wise string comparison to avoid Unicode tables (`R/Main.swift`, `Attention.swift`, D113), arrays-of-pairs for lack of hashing, `@unchecked Sendable` boxes, `takeChannel().release()` + `Handle(raw:)` to move handles into threads, tier split duplicating Log, Taylor-series trig, hand-rolled hash tables.
 - consequence: none of these belongs in the design.
 - fix: require from Vestra/its library: maps without heap surprises, allocation-free string equality, movable linear handles, layout reflection, typed dynamic symbol import.
+- owner: no. confidence: verified.
+
+### F-desktop-72
+- kind: dead or unfinished
+- what: an image loaded at run time may not have thread-local storage (`system/ld/native/Linker.swift` `link`; `man/2/hotreload` BUGS).
+- consequence: ordinary code cannot be moved into a reloadable image.
+- fix: one TLS model whose blocks are allocated at load for every thread (system §11.5).
+- owner: no. confidence: verified.
+
+### F-desktop-73
+- kind: design mistake
+- what: reload state is one 1 MiB block at a fixed address, which must be `BitwiseCopyable`; the image's globals are lost, and code is called through raw C pointers looked up by string (`sdk/hot/native/Host.swift`).
+- consequence: programs must be written around reload; libraries cannot be reloaded at all.
+- fix: heap and interior-mutable statics survive; typed entry table; libraries reload (system §11.11).
 - owner: no. confidence: verified.
 
 ## Not covered

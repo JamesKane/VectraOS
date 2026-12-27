@@ -338,7 +338,7 @@ shutdown: stop new writes → write back → commit → exit
 
 ### 4.8 bootfs and ramdisk
 
-**bootfs** (code): read-only tree over the boot image. `memory()` gives a shared, non-writable, non-executable copy; `lib/` gives an executable copy; `commands/` aliases programs that have a man section 1 page. No state; restart is free.
+**bootfs** (code): read-only tree over the boot image. `memory()` gives a shared, non-writable, non-executable copy; `lib/` gives an executable object, one per file, the same one to every process so text is shared (system §11.6); `commands/` aliases programs that have a man section 1 page. No state; restart is free.
 
 **ramdisk SIZE** (code): a block-class unit `sdZ0` (`ctl`, `data`), 4096-byte sectors, a VMO; `flush` answers at once. Contents die with the process.
 

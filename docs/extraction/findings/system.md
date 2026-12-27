@@ -246,8 +246,8 @@ directives, settings, ndb.
 - kind: design mistake
 - what: dynamic linking (spawner binding, link map, build-id notes, shared code, dlopen) was added to share the Swift runtime (13 MB per app). Its memory target was missed (27.8 to 30.8 MB), and the real saving came from lazy atlases (docs/decisions/D124). There are two binding paths (spawner and in-process dlopen), dl_iterate_phdr omits dlopened objects, libraries only come from bootfs (man/2/dlfcn BUGS), and open() runs initializers under the loader lock (system/ld/native/Linker.swift `open` -> `bind`), so an initializer calling dlopen/dlsym deadlocks.
 - consequence: a subsystem spanning loader, runtime, toolchain and manifests.
-- recommended fix: static PIE only; no dlopen; keep sealed shared code per (file, build id). Hot reload/plugins become separate processes.
-- needs owner decision: yes
+- recommended fix: The owner decided on 2026-12-27 that shared libraries and in-process hot reload are in the first version. Keep dynamic linking and in-process reload, fixed: one in-process loader, two-level lookup, no initializers, one registry, executable objects shared by their producer (system §11).
+- needs owner decision: decided by the owner 2026-12-27. 
 - confidence: verified (deadlock: read from code, assumes Lock is non-recursive)
 
 ### F-system-106
@@ -361,6 +361,20 @@ directives, settings, ndb.
 - recommended fix: parsers work on Vestra byte/string views with byte equality; no private helpers.
 - needs owner decision: no
 - confidence: verified
+
+### F-system-120: text is shared only among one starter's children
+- kind: design mistake
+- what: each spawner keeps its own filled code objects; "two starters each have a copy" (man/6/linkmap BUGS).
+- consequence: memory grows with the number of starters; in-process loads share by a second rule (the file server's memory).
+- recommended fix: the producer of executable memory keeps one object per content hash and hands it to all (system §11.6).
+- needs owner decision: no. confidence: verified.
+
+### F-system-121: flat global symbol scope with copy relocations
+- kind: design mistake
+- what: a name resolves to its first definition in load order; the program's definitions and COPY'd library data win (system/ld/lib/Link.swift header; man/6/linkmap). FDIO has to sit in each program to win.
+- consequence: meaning depends on load order; a library cannot be replaced without rescanning every binding.
+- recommended fix: two-level (library, symbol) lookup, all position independent, no COPY, no interposition (system §11.3).
+- needs owner decision: no. confidence: verified.
 
 ## Not covered
 
