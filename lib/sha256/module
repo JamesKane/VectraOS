@@ -1,0 +1,5 @@
+name sha256
+kind lib
+src sha256.c
+deps rt
+test test_sha256.c

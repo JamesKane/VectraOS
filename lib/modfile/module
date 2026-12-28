@@ -1,0 +1,6 @@
+name modfile
+kind lib
+targets host
+src modfile.c
+deps rt
+test test_modfile.c

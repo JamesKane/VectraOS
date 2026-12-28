@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: BSD-2-Clause
+#pragma once
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <modfile/modfile.h>
+
+[[noreturn]] void die(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void *xalloc(size_t n);
+// A new string. Strings vx makes live until it exits.
+char *fmt(const char *format, ...) __attribute__((format(printf, 1, 2)));
+
+struct list {
+    char **v;
+    size_t n, cap;
+};
+void push(struct list *l, const char *s);
+void push_all(struct list *l, const struct list *from);
+void sort_list(struct list *l);
+
+// The whole file with a NUL after it, or nullptr if it cannot be opened.
+char *read_file(const char *path, size_t *size);
+// Writes through a temporary name, and not at all if the bytes are the same.
+void write_file(const char *path, const void *data, size_t size);
+void make_dirs(const char *path); // the directories above path
+bool exists(const char *path);
+// Every file under dir with the suffix, sorted, relative to dir.
+void find_files(struct list *out, const char *dir, const char *suffix);
+
+struct module {
+    struct mod mod;
+    const char *dir; // relative to the root, "lib/rt"
+    struct module *deps[MOD_DEPS];
+    int depth;        // longest chain of deps below it
+    int mark;         // for walks
+    uint8_t hash[32]; // interface hash
+    bool hashed;
+};
+
+struct graph {
+    struct module *m[512];
+    size_t n;
+    struct module *order[512]; // dependencies before users
+};
+
+void load_graph(struct graph *g);
+// m and everything it depends on, users before dependencies.
+size_t closure(struct module *m, struct module **out);
+const uint8_t *interface_hash(struct module *m);
+
+struct tools {
+    const char *root; // absolute
+    const char *clang, *ld, *lld_link, *ar, *format;
+    const char *clang_version, *lld_version;
+};
+
+struct config {
+    struct tools tools;
+    struct graph graph;
+    const char *variant;   // "debug", "release" or "mutant"
+    const char *build_dir; // absolute
+    unsigned arches;
+};
+
+// Child processes. All are killed if vx is interrupted.
+int spawn(char *const argv[], int out_fd, int err_fd);
+int wait_any(int *status);
+void kill_child(int pid);
+void run_checked(const struct list *argv);
+char *capture(const struct list *argv);
+
+void build_all(struct config *c);
+void build_tests(struct config *c, struct list *exes);
+void test_probes(struct config *c);
+const char *out_dir(const struct config *c, const char *arch, const char *env,
+                    const struct module *m);
+const char *image_path(const struct config *c, const char *arch, const char *env,
+                       const struct module *m);
+
+int boot(struct config *c, const char *arch);
+int check(struct config *c);

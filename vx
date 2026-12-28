@@ -1,0 +1,77 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Finds the toolchain, builds tools/vx if it is stale, and runs it. This is the
+# only place tools are searched for (M00-1 §3.1).
+set -eu
+cd "$(dirname "$0")"
+MAJOR=23
+
+die() { echo "vx: $*" >&2; exit 1; }
+
+# The first x.y.z on the first line: distributions append their own numbers.
+major() { "$1" --version 2>/dev/null | head -1 | grep -o '[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*' | head -1 | cut -d. -f1; }
+
+resolve() {
+    f=$1
+    while [ -L "$f" ]; do
+        link=$(readlink "$f")
+        case $link in
+        /*) f=$link ;;
+        *) f=$(dirname "$f")/$link ;;
+        esac
+    done
+    dirname "$f"
+}
+
+# find_dir VAR program candidate...
+find_dir() {
+    var=$1 program=$2
+    shift 2
+    eval "given=\${$var:-}"
+    if [ -n "$given" ]; then
+        [ "$(major "$given/$program")" = $MAJOR ] ||
+            die "$var=$given: $program there is not version $MAJOR"
+        return
+    fi
+    seen=
+    for d in "$@"; do
+        [ -x "$d/$program" ] || continue
+        v=$(major "$d/$program")
+        if [ "$v" = $MAJOR ]; then
+            eval "$var=\$d"
+            return
+        fi
+        seen="$seen $d/$program is version ${v:-unknown};"
+    done
+    die "no $program $MAJOR found.$seen Set $var."
+}
+
+clang_on_path=$(command -v clang-$MAJOR || true)
+[ -z "$clang_on_path" ] || clang_on_path=$(resolve "$clang_on_path")
+find_dir VX_LLVM_BIN clang /opt/homebrew/opt/llvm@$MAJOR/bin /opt/homebrew/opt/llvm/bin \
+    /usr/local/opt/llvm@$MAJOR/bin /usr/local/opt/llvm/bin /usr/lib/llvm-$MAJOR/bin $clang_on_path
+find_dir VX_LLD_BIN ld.lld /opt/homebrew/opt/lld@$MAJOR/bin /opt/homebrew/opt/lld/bin \
+    /usr/local/opt/lld@$MAJOR/bin /usr/local/opt/lld/bin "$VX_LLVM_BIN"
+export VX_LLVM_BIN VX_LLD_BIN
+
+LIBS="elf sha256 ifhash modfile image"
+exe=build/host/vx
+dirs="tools/vx lib/rt/include"
+for l in $LIBS; do dirs="$dirs lib/$l"; done
+if [ ! -x $exe ] || [ -n "$(find vx $dirs -newer $exe -print | head -1)" ]; then
+    ( # a subshell: "set --" must not lose the command's own arguments
+        mkdir -p build/host
+        set -- -std=c23 -O1 -g -Wall -Wextra -Werror -D_GNU_SOURCE -Ilib/rt/include
+        for l in $LIBS; do
+            set -- "$@" -Ilib/$l/include
+        done
+        for l in $LIBS; do
+            for f in lib/$l/*.c; do
+                case $f in */test_*) ;; *) set -- "$@" "$f" ;; esac
+            done
+        done
+        "$VX_LLVM_BIN/clang" "$@" tools/vx/*.c -o $exe.tmp.$$ || die "cannot build vx"
+        mv $exe.tmp.$$ $exe
+    )
+fi
+exec $exe "$@"

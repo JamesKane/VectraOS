@@ -1,0 +1,6 @@
+name ifhash
+kind lib
+targets host
+src lex.c ifhash.c
+deps rt sha256
+test test_ifhash.c

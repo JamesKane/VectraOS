@@ -348,7 +348,8 @@ Services and programs are dynamic ([system §11](system.md)). The loader, boot s
 
 ### 7.3 Language and toolchain
 
-**C23** (decision 46), with assembly and compiler attributes where the standard has no way to say it. Proposed, until M00-1 settles it:
+**C23** (decision 46), with assembly and compiler attributes where the standard has no way to say it. [M00-1](../milestones/lld/M00-1-targets-and-output.md)
+has the exact flags and image forms; in short:
 
 | Item | Choice |
 |---|---|

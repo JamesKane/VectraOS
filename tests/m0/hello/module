@@ -1,0 +1,4 @@
+name hello
+kind program
+src main.c
+deps sample rt

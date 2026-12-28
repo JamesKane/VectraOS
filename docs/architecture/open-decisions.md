@@ -64,6 +64,10 @@ No numbered question is open.
 | 45 | 2026-12-27 | Should added `public` items, and edits to generic or inlined bodies, reload live? | Restart for now. Vestra's comparison refuses them. `vx` counts refusals by reason, and the owner takes it back to the compiler team once it is clear how often it gets in the way. | superseded by 47 |
 | 46 | 2026-12-27 | What language is VectraOS written in? | **C23**, the whole system and `vx`: "standard modern C23 instead. No indictments on the Swift or Vestra languages. Simply C is well known and has a larger potential developer base to attract." | [platform §7.3](../design/platform.md) |
 | 47 | 2026-12-27 | Keep in-process hot reload? | No: "We can descope the hot-reload in the OS and make it work more traditionally." Shared libraries and plugins stay; new code takes effect when a program or service restarts. Supersedes the reload half of 2, and 33, 44 and 45. | [system §11](../design/system.md) |
+| 48 | 2026-12-27 | What licence? | BSD-2-Clause. | [LICENSE](../../LICENSE) |
+| 49 | 2026-12-27 | Which hosts build VectraOS? | macOS and Linux, from M0. | [M00-1](../milestones/lld/M00-1-targets-and-output.md) |
+| 50 | 2026-12-27 | How is the compiler pinned? | By major version: LLVM 23. `vx` refuses another and stamps the exact version. | M00-1 §3.1 |
+| 51 | 2026-12-27 | C style? | snake_case with module prefixes, kernel-like, enforced by clang-format. | M00-1 §3.9 |
 
 **Note on 33 (2026-12-27), history: see 46 and 47.** The question did not say that, under Vestra's
 rules, a library loaded with a program (toolkit, text, theme, ipc, std) would

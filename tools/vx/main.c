@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: BSD-2-Clause
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#include "vx.h"
+
+static const char usage[] = "usage: vx build|test|boot|check|repro [--arch arm64|amd64]"
+                            " [--release] [--skip-timer]";
+
+// The first line of a tool's --version.
+static const char *version(const char *path)
+{
+    struct list a = {};
+    push(&a, path);
+    push(&a, "--version");
+    char *out = capture(&a);
+    out[strcspn(out, "\n")] = '\0';
+    return out;
+}
+
+static void find_tools(struct tools *t)
+{
+    const char *llvm = getenv("VX_LLVM_BIN"), *lld = getenv("VX_LLD_BIN");
+    if (!llvm || !lld)
+        die("run vx through ./vx");
+    t->clang = fmt("%s/clang", llvm);
+    t->ar = fmt("%s/llvm-ar", llvm);
+    t->format = fmt("%s/clang-format", llvm);
+    t->ld = fmt("%s/ld.lld", lld);
+    t->lld_link = fmt("%s/lld-link", lld);
+    t->clang_version = version(t->clang);
+    t->lld_version = version(t->ld);
+    char root[1024];
+    if (!getcwd(root, sizeof root))
+        die("no working directory");
+    t->root = fmt("%s", root);
+}
+
+static void lock(const char *build_dir)
+{
+    const char *path = fmt("%s/lock", build_dir);
+    make_dirs(path);
+    int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+    if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB))
+        die("another vx is running in this tree");
+}
+
+static int run_tests(struct config *c)
+{
+    struct list exes = {};
+    build_tests(c, &exes);
+    int failed = 0;
+    for (size_t i = 0; i < exes.n; i++) {
+        struct list a = {};
+        push(&a, exes.v[i]);
+        int status = 0, pid = spawn(a.v, -1, -1);
+        while (wait_any(&status) != pid)
+            ;
+        if (status) {
+            fprintf(stderr, "vx: FAILED %s\n", exes.v[i]);
+            failed++;
+        }
+    }
+    test_probes(c);
+    printf("vx: %zu test programs, %d failed; stack probes present\n", exes.n, failed);
+    return failed ? 1 : 0;
+}
+
+// Builds twice into two places and lists what differs.
+static int repro(struct config *c)
+{
+    struct list first = {}, second = {};
+    const char *base = c->build_dir;
+    const char *a = fmt("%s/repro/a", base), *b = fmt("%s/repro/b", base);
+    struct list rm = {};
+    push(&rm, "/bin/rm");
+    push(&rm, "-rf");
+    push(&rm, fmt("%s/repro", base));
+    run_checked(&rm);
+    c->build_dir = a;
+    build_all(c);
+    c->build_dir = b;
+    build_all(c);
+    find_files(&first, a, "");
+    find_files(&second, b, "");
+    int differ = 0, compared = 0;
+    for (size_t i = 0; i < first.n; i++) {
+        const char *name = first.v[i];
+        const char *dot = strrchr(name, '.');
+        if (dot && (!strcmp(dot, ".cmd") || !strcmp(dot, ".d")))
+            continue;
+        size_t x, y;
+        char *p = read_file(fmt("%s/%s", a, name), &x);
+        char *q = read_file(fmt("%s/%s", b, name), &y);
+        compared++;
+        if (!q || x != y || memcmp(p, q, x)) {
+            printf("differs: %s\n", name);
+            differ++;
+        }
+        free(p);
+        free(q);
+    }
+    printf("vx: %d outputs compared, %d differ\n", compared, differ);
+    return differ || first.n != second.n;
+}
+
+int main(int argc, char **argv)
+{
+    static struct config c = {.variant = "debug", .arches = ARCH_ARM64 | ARCH_AMD64};
+    if (argc < 2)
+        die("%s", usage);
+    const char *command = argv[1];
+    for (int i = 2; i < argc; i++) {
+        if (!strcmp(argv[i], "--release"))
+            c.variant = "release";
+        else if (!strcmp(argv[i], "--skip-timer"))
+            c.variant = "mutant";
+        else if (!strcmp(argv[i], "--arch") && i + 1 < argc && !strcmp(argv[i + 1], "arm64"))
+            c.arches = ARCH_ARM64, i++;
+        else if (!strcmp(argv[i], "--arch") && i + 1 < argc && !strcmp(argv[i + 1], "amd64"))
+            c.arches = ARCH_AMD64, i++;
+        else
+            die("%s", usage);
+    }
+    find_tools(&c.tools);
+    c.build_dir = fmt("%s/build", c.tools.root);
+    lock(c.build_dir);
+    load_graph(&c.graph);
+
+    if (!strcmp(command, "build")) {
+        build_all(&c);
+        return 0;
+    }
+    if (!strcmp(command, "test"))
+        return run_tests(&c);
+    if (!strcmp(command, "check"))
+        return check(&c);
+    if (!strcmp(command, "repro"))
+        return repro(&c);
+    if (!strcmp(command, "boot")) {
+        build_all(&c);
+        int status = 0;
+        if (c.arches & ARCH_ARM64)
+            status |= boot(&c, "arm64");
+        if (c.arches & ARCH_AMD64)
+            status |= boot(&c, "amd64");
+        return status;
+    }
+    die("%s", usage);
+}

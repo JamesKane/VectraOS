@@ -1,0 +1,6 @@
+name image
+kind lib
+targets host
+src image.c
+deps rt
+test test_image.c

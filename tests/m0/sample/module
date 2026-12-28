@@ -1,0 +1,4 @@
+name sample
+kind shlib
+src sample.c
+deps rt

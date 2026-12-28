@@ -1,0 +1,6 @@
+name proof
+kind static
+src main.c
+src.arm64 arm64/entry.S arm64/machine.c
+src.amd64 amd64/entry.S amd64/machine.c
+deps rt

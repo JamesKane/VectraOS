@@ -1,0 +1,5 @@
+name elf
+kind lib
+src elf.c
+deps rt
+test test_elf.c
