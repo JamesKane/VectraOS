@@ -20,13 +20,13 @@ Source paths are relative to `/Users/jkane/Projects/OS/VectraOS`. Nothing was bu
 
 **First release candidate (RC1):** the Orange Pi 6 Plus with every base component and no GPU, NPU or VPU driver. The display engine is in; the compositor and toolkit render on the CPU. The Mali core, shader compiler and graphics APIs come after RC1. First programs: compositor, input, toolkit, text, terminal, rc, deskbar, tracker, preferences ([scope](../architecture/scope.md)). Remote sessions come before the desktop ([remote loop](../architecture/remote-loop.md)). Until the feature freeze no protocol or file-format version is enforced: compositor, SDK and apps are built together.
 
-**Deferred** (reserve the protocol room, do not build `[changed: F-desktop-38]`): capture; notices (slips, drawer, histories); inspector, about, guide; video, camera, codecs beyond PNG; a plug-in framework beyond `loadable` images (system §11.8); studio (per-window capture, taps, encoders); game layer; ghost/agent actors; Windows/Linux guests; the V11+ apps of `docs/apps.md` (browser, editor, mail, office, media); theme effects, motion, per-theme icons and cursors (`docs/theming.md`, unbuilt) `[changed: F-desktop-39]`; a toolkit GPU renderer `[changed: F-desktop-22]`; bidi and complex scripts (§7). No C or C++ programs in the first version, only because Vulkan is delayed; this is revisited when Vulkan returns. Binary, wire and theme-file compatibility with the original: none.
+**Deferred** (reserve the protocol room, do not build `[changed: F-desktop-38]`): capture; notices (slips, drawer, histories); inspector, about, guide; video, camera, codecs beyond PNG; a plug-in framework beyond `dlopen` (system §11.8); studio (per-window capture, taps, encoders); game layer; ghost/agent actors; Windows/Linux guests; the V11+ apps of `docs/apps.md` (browser, editor, mail, office, media); theme effects, motion, per-theme icons and cursors (`docs/theming.md`, unbuilt) `[changed: F-desktop-39]`; a toolkit GPU renderer `[changed: F-desktop-22]`; bidi and complex scripts (§7). No C or C++ programs in the first version, only because Vulkan is delayed; this is revisited when Vulkan returns. Binary, wire and theme-file compatibility with the original: none.
 
 Durable rules from the product docs that the first version must not block:
 
 | Rule | Source | What to do now |
 |---|---|---|
-| Code is shared libraries and modules; it can be replaced in a running process | owner; plugins.md §2 | §3.11, system §11 `[changed: F-desktop-34]` |
+| Code is shared libraries and plugins; replaced by restarting | owner, decision 47 | §3.11, system §11 `[changed: F-desktop-34]` |
 | Live replace of a provider loses nothing (caller holds state) | D116, plugins.md | providers stateless |
 | Exact record/replay: events are plain values in one order, time comes from events | plugins.md §2.3, game.md §9 | §3.2 `[changed: F-desktop-30]` |
 | One actor model by named window; agents never use the user's focus or pointer; semantic tree before synthetic input | D175 | §4.9 `[changed: F-desktop-21]` |
@@ -59,7 +59,7 @@ Durable rules from the product docs that the first version must not block:
 
 1. No window draws over the trusted prompt or lock. Super-Space and Control-Alt-Delete reach no client, ever.
 2. The compositor never blocks on a client: no calls out; all client-bound traffic is bounded and coalescable `[changed: F-desktop-07]`.
-3. All window-system state has one owning thread. The frame thread takes an immutable frame snapshot; no shared big lock `[changed: F-desktop-08]`. The frame path is `@without(Alloc)` in Vestra terms (i).
+3. All window-system state has one owning thread. The frame thread takes an immutable frame snapshot; no shared big lock `[changed: F-desktop-08]`. The frame path does not allocate (i).
 4. A client image is read in place; it must be memory that cannot fault (not resizable, discardable or pager-backed).
 5. An image is never drawn stretched. A present for an older configure is shown cropped.
 6. Focus is handed over, never taken (§4.4).
@@ -83,11 +83,11 @@ Durable rules from the product docs that the first version must not block:
 | theme text / package | 256 KiB / 16 MiB per face, 32 MiB, 128 files | refused |
 | layout call | 50 ms (deadline on the event, §3.4) | layout dropped, frames kept |
 
-## 2.4 Ownership notes for Vestra (i)
+## 2.4 Ownership notes (i)
 
-- An image handed in a present is a `linear` loan: it returns through the release timeline; the SDK should not let the client draw into it before then.
-- Pixel memory is exposed as views (`MutSpan`) valid only between acquire and present.
-- Grants (`windows.manage`, `shell`, …) are capability values the launcher hands in, not strings in a tree.
+- An image handed in a present is a loan: it returns through the release timeline; the SDK should not let the client draw into it before then.
+- Pixel memory is a view valid only between acquire and present.
+- Grants (`windows.manage`, `shell`, …) are handles the launcher hands in, not strings in a tree.
 
 ---
 
@@ -221,17 +221,9 @@ Text `icon 1`, then `e FILL PCT FILLTO PCT STROKE PCT OP…`; colour roles none/
 | Manifest | names the authority: `use`, `grant`, `mount`, `restart`, `export`, `loads` ([system §7.3](system.md)) |
 | Size target | a minimal windowed app ≤12 SDK calls |
 
-## 3.11 Hot reload
+## 3.11 Changing code
 
-The mechanism is system §11.11 (the one loader). The desktop's use of it:
-
-- A kit app is a thin program (`main` and the call that steps the framework's loop), the app's own library with the types of its state, and one or more `loadable` images (system §11.8). Their entry points are functions such as `update(state: inout S, events) → draw and sound lists`. An image has no state of its own: the host passes it in. All apps built on the kit get reload `[changed: F-desktop-26]` `[changed: F-desktop-27]`.
-- **The toolkit, text and theme libraries reload under running apps.** An edit to a function body in one of them reaches every open app at its next turn, and the kit lays out and draws everything again. The same holds for the methods of an app's state types, which live in the app's library `[changed: F-desktop-73]`.
-- There is no migration. A change to the layout of any type (a field of `S`, of a widget, of a private toolkit struct), to anything apps compile into themselves (a `public` signature or item, a generic or inlined body, a `const`), or to the initial value or name of a lasting `static`, is refused with its reason and takes a restart of the apps named (system §11.11). The kit writes an app's state out and reads it back across that restart if the app asks `[changed: F-desktop-25]`.
-- So that the toolkit stays replaceable: the loop steps through a `public` function; widgets hold data and the toolkit calls behaviour, it does not keep its own `fn`s or closures in long-lived objects; generic and inlined functions are thin shells; theme values are immutable `static`s or files, not `const`s; no module-level `asm`, object files or linker script (system §11.11, rules for a library author).
-- The loop treats a change to a `loadable` image and a library generation as event sources; it takes them between frames. No polling, no executable-memory grant in the app `[changed: F-desktop-29]`.
-- A refused image runs no code; the old code goes on and the app shows why `[changed: F-desktop-28]`.
-- The compositor, deskbar and tracker are built the same way, so the desktop can be hacked while it runs.
+Out: in-process hot reload (decision 47). The toolkit, text and theme libraries are ordinary shared libraries ([system §11](system.md)): a new build reaches an app when the app restarts, and the compositor when it restarts. Kit apps need no special structure. Theme files are data and still apply live.
 
 ## 3.12 Program loading and runtime
 
@@ -406,7 +398,6 @@ Limits are in the one budget table, [platform §5](platform.md). Each budget has
 | `term.key_present`, `term.key_glass` | drive `keydraw` |
 | `compose.cpu_1080p` | compose-cpu, on the board for RC1 |
 | `wm.mode_switch`, `theme.switch`, `layout.replace` | boot test |
-| `reload.edit_to_run` | system §11.13 |
 | `idle.wakeups` | test counts `wakeups` |
 | `desktop.rss` | board run |
 | `app.sdk_calls` | source check |
@@ -445,5 +436,5 @@ Test method: golden display lists and deterministic event replay with simulated 
 6. Theme/font parsing out of the compositor, at the cost of one more process? F-12
 7. Console shell and `tile` mode in v1? Console and terminal share one stream model either way. F-57, F-66
 8. The D4 "first-party only" wording for toolchains, guests, model weights, patented codecs (plugins §11, ghost §13, foreign §10, studio §9): decide once.
-9. On-device compiler for hot reload, or cross-build and push only? (Reload itself is in; only where the compiler runs is open.)
+9. On-device compiler, or cross-build and push only?
 10. Window memory: one API or two? F-67

@@ -110,7 +110,7 @@ Prepared and passed in QEMU first; run by `vx` with serial captured.
 ## Risks and unknowns
 
 - Largest new on-disk code; the host test surface must exist before the server.
-- Vestra `linear` transactions and `nonescaping` node views (storage §2.3) are assumed; unverified.
+- The debug-build checks on transactions and node views (storage §2.3) are assumed to be enough; unverified.
 - NVMe shared with other systems: the write gate (drivers §3.10) is the only protection.
 - The 4 GiB-class memory targets for page cache (RAM/8) and Argon2id cost are unmeasured.
 - Rollback by replaying old disk contents is not defended (storage §1.2).

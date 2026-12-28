@@ -34,7 +34,7 @@ Nineteen: eighteen from the original's twenty-nine, and one on versioning. "Chec
 | P12 | **The measuring tool explains:** budgets read from trace events, so the kernel has trace events from the first version. | 14 | boot test |
 | P13 | **Add with the first user; remove with the last.** No field, call, primitive or capability query without a user, and no compatibility promise before a release. Replaces principle 16. `[changed: F-decisions-17]` | D136, D137, D138, D89 | unused-symbol report |
 | P14 | **Files carry typed attributes and queries are live; the system shows what it is doing.** | 18, 19 | |
-| P15 | **The app owns its loop; APIs grow from real programs; a minimal app is at most 12 calls.** Debugging and reload are OS services. | 20 to 23 | minimal-app test |
+| P15 | **The app owns its loop; APIs grow from real programs; a minimal app is at most 12 calls.** Debugging is an OS service. | 20 to 23 | minimal-app test |
 | P16 | **One front door** for build, boot, test, bench and trace. | 25 | |
 | P17 | **Capabilities, not ambient authority.** Authority is an entrance you were given (D240). DMA is confined by an IOMMU (SMMUv3 on arm64, from v1); a device that cannot be is shown `unconfined`, never counted as confined. | 26, D167, D74 | fault tests in QEMU; board check |
 | P18 | **Local first; the device runs only our code**, save listed, hash-pinned firmware. Clean room: no GPL source. | 27, 28, D164 | firmware list |
@@ -48,9 +48,9 @@ Dropped or folded:
 | 11 Intent, not priority | dropped | scheduling is fixed priority with budgets (P9) |
 | 15 | folded into P11 | |
 | 16 v1 is permanent | dropped | no users, no release; it froze a dead method (D240) |
-| 17 errors are values | dropped as a principle | a language property; Vestra decides the spelling |
+| 17 errors are values | dropped as a principle | a language property; in C, a status return the caller must use (`[[nodiscard]]`) |
 | 24 apps are single files | dropped | D188 made an app a directory, D124 made it depend on system libraries |
-| 29 Swift first, C23 where necessary | replaced | Vestra; C and assembly only where Vestra cannot express it, each file saying why. No C or C++ programs in v1, only because Vulkan is delayed |
+| 29 Swift first, C23 where necessary | replaced | C23 throughout (decision 46), assembly only where C cannot express it. No C++ programs in v1, and no ported C programs, only because Vulkan is delayed |
 
 Process rules to add (most cost the original time):
 
@@ -71,7 +71,7 @@ format version and feature checks. From the freeze on-disk formats change only b
 flag: later builds must read an RC1 volume and trusted store (decision 43).
 
 **Not versioning, so in force from the start** (they stop mismatched builds corrupting memory or data): the
-loader's compiler-generated interface hashes (system §11), the build stamp, the on-disk format stamp, bounds
+loader's build-generated interface hashes (system §11), the build stamp, the on-disk format stamp, bounds
 and type validation of everything decoded, and checksums.
 
 ## 3. Decisions
@@ -83,7 +83,7 @@ Marks: **keep** (carry as is, in intent) · **change** (keep the aim, alter the 
 
 | D | Subject | Mark | Reason |
 |---|---|---|---|
-| 1 | Embedded Swift first, C23 | Swift-only | Vestra replaces it; keep only "each C file says why" |
+| 1 | Embedded Swift first, C23 | change | C23 throughout (decision 46) |
 | 2 | Lift croi and slim it | superseded | D228; cost weeks of trimming a kernel then deleted |
 | 3 | Node locally, 9P at the edge | change | 9P2000, not .L (D78, D150); IPC designed from the kernel's call shape |
 | 4 | Third-party code only on host | keep | P18 |
@@ -96,7 +96,7 @@ Marks: **keep** (carry as is, in intent) · **change** (keep the aim, alter the 
 | 11 | One front door `vx` | keep | P16 |
 | 12 | Names | drop | the rewrite picks its own |
 | 13 | SwiftPM for tools, CMake for images | Swift-only | one build tool in the rewrite |
-| 14 | No Python in the build | keep | host tools in Vestra |
+| 14 | No Python in the build | keep | host tools in C |
 | 15 | Bring-up over SSH | superseded | D77 |
 | 16 | Milestones in order | keep | as amended by D76 |
 | 17 | Boot budget history from V2 | drop | new history |
@@ -119,7 +119,7 @@ Marks: **keep** (carry as is, in intent) · **change** (keep the aim, alter the 
 | 44 | ports as rings | superseded | no ports |
 | 45 | one ABI: lifted code uses our headers | drop | nothing is lifted |
 | 46 | byte streams on the ring | keep | a named mode of the one ring |
-| 47 | tier 1 toolchain | Swift-only | Vestra has one tier, or its own |
+| 47 | tier 1 toolchain | Swift-only | there is one tier |
 | 48 | UTC in a shared page | keep | |
 | 49 | one user runtime | keep | |
 | 50 | trace rings on the one ring | keep | rebuild it: Athanor has no kernel trace |
@@ -172,7 +172,7 @@ Marks: **keep** (carry as is, in intent) · **change** (keep the aim, alter the 
 | 89 | crypto lifted whole, oracle-checked | change | only primitives with users (D138); keep the oracle |
 | 90 | the Ghost | drop | proposed, unbuilt; later |
 | 91 | themes are data | keep | |
-| 92 | hot reload, plug-ins are processes | change | in-process reload of `loadable` images with no state of their own and of shared libraries by generation (decision 2; system §11.8, §11.11); no migration; a separate process is a host's choice, not a rule |
+| 92 | hot reload, plug-ins are processes | change | no in-process hot reload (decision 47); `dlopen` plugins; a separate process is a host's choice |
 | 93, 94 | ring read and stream write wait | change | fold into D84's one rule |
 | 95 | native applications list | drop | wish list; later |
 | 96 | Studio | drop | later |
@@ -208,7 +208,7 @@ Marks: **keep** (carry as is, in intent) · **change** (keep the aim, alter the 
 | 121 | GPU stack from todhchai | superseded | by D174 for the design; Venus is deferred, so QEMU renders on the CPU |
 | 122 | guide, the manual viewer | drop | later; the guide is not in the first program list |
 | 123 | V5 budgets | drop | re-measure |
-| 124 | shared libraries for tier 1 | change | shared libraries stay and reload under running programs; one in-process loader, interface hashes (system §11) |
+| 124 | shared libraries for tier 1 | keep | shared libraries for everything but boot and the remote set; one in-process loader, interface hashes (system §11) |
 | 125 | production boot unless told | change | self-tests are not in the production build at all (D209) |
 | 126 | board rules keyed on firmware identity | keep | |
 | 127 | compare with Linux and FreeBSD | change | as D177, after the base exists |
@@ -259,7 +259,7 @@ Marks: **keep** (carry as is, in intent) · **change** (keep the aim, alter the 
 | 169 | supply leases | change | leases replace the object; keep "end revokes before cut" (no kernel supply object: decision 21) |
 | 170 | devmgr orders supplies | keep | |
 | 171 | whole-machine checks | keep | |
-| 172 | count `unsafe` in drivers | change | Vestra's unsafe marking and capability rows; the count is reported, and "only falls" does not gate (decision 42: size only reports) |
+| 172 | count `unsafe` in drivers | change | all C is unchecked, so there is nothing separate to count |
 | 173 | mali runs command streams | keep | after RC1; hardware facts in the GPU page |
 | 174 | core GPU interface, one compiler, Vulkan layer | change | keep the shape: core and Mali, after RC1; the Vulkan layer is deferred |
 | 175 | agents beside the user | drop | unbuilt but capture (D210); later |
@@ -287,7 +287,7 @@ Marks: **keep** (carry as is, in intent) · **change** (keep the aim, alter the 
 | 192 | installer | drop | later; `vx disk` makes disks on a host, and updating a running machine over a session is in |
 | 193 | UIGPU | keep | one renderer interface, CPU as reference |
 | 194 | restart/shutdown; key repeat; layouts | keep | with D225 |
-| 195 | hot reload of installed apps | change | launcher serves `apps/<name>/{lib,hot}`; system §11.7, §11.11 |
+| 195 | hot reload of installed apps | drop | decision 47; an app is restarted |
 | 196 | panic quiesce list | keep | kernel `quiesce_register`: bounded WRITE/UPDATE/POLL, at most 8 ops × 128 sets, replayed at panic and before warm boot |
 | 198 | GPU priority | keep | its right-to-ask half is superseded by D240 |
 | 199, 200 | Haiku window frame, shadows | keep | theme parts |

@@ -3,7 +3,7 @@
 VectraOS is a capability microkernel operating system for edge hardware:
 user-space drivers, its own file system, graphics stack and desktop, and a
 swarm of your own machines. It is a hobby system, not hardened. This rewrite
-is in Vestra and owes the Swift original nothing but its lessons.
+is in C23 and owes the Swift original nothing but its lessons.
 
 **Status.** The decisions in [open-decisions.md](open-decisions.md)'s Decided
 table are made and folded into these pages; its open section holds the questions
@@ -34,8 +34,8 @@ tested from the start to keep the per-arch seams honest.
   namespaces, and grants recorded in a store that programs cannot write.
 - **Drivers are ordinary processes** holding leases on their hardware, confined
   by an IOMMU (SMMUv3).
-- **Hackable while it runs.** Shared libraries and in-process hot reload, from
-  the first version ([system §11](../design/system.md)).
+- **Changeable while it runs.** Shared libraries, plugins, and service and
+  driver restart without a warm boot ([system §11](../design/system.md)).
 - **Restart is normal.** One supervision rule, one client reconnect rule.
 - **Nothing is versioned before a feature freeze.** Everything is rebuilt
   together; interface hashes and validation still stop mismatched builds.
@@ -68,7 +68,6 @@ The milestones to RC1, their order and their designs are in
 | [../milestones/](../milestones/README.md) | Milestones to RC1 and their high-level designs |
 | [names.md](names.md) | Shared names, ports and numbers |
 | [consistency.md](consistency.md) | Conflicts found between the design pages and their state; kernel requirements |
-| [vestra-requirements.md](vestra-requirements.md) | What Vestra provides for shared libraries and hot reload, and what VectraOS owes it |
 | [../design/decisions.md](../design/decisions.md) | Principles; each original decision marked keep, change or drop |
 | [../design/kernel.md](../design/kernel.md) | Kernel, calls, ring format |
 | [../design/platform.md](../design/platform.md) | Boot, update, build, test, budgets |
@@ -82,6 +81,9 @@ The milestones to RC1, their order and their designs are in
 | [../extraction/verification.md](../extraction/verification.md) | A second reading of the most serious findings |
 
 ## Reading the evidence
+
+The extraction pages were written when the rewrite was to be in Vestra; read
+their language-specific advice as C23 (decision 46).
 
 The findings come from reading the original, not running it. Many were not
 re-checked by the agent that reported them, and parts of each area were not

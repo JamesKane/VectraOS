@@ -43,9 +43,9 @@ Rules that bind every part:
 
 | Type | Operations | Notes |
 |---|---|---|
-| Handle | duplicate(rights), grant(domain, rights), attenuate, close on drop | owned, never copied. Vestra: `unique struct` with `deinit`. |
+| Handle | duplicate(rights), grant(domain, rights), attenuate, close | owned by one holder, moved and not copied. |
 | Endpoint | create, badge(value), call(tag, msg, deadline), call_start, receive(deadline), reply(token) | msg = 32 words, last 0-3 are handles. The deadline bounds the whole call; `call_start` gives a pending call that is waited on and cancelled ([kernel §3.4](kernel.md)) |
-| ReplyToken | consumed by reply; dropped = caller told canceled | Vestra: `linear` type, so a server cannot forget a caller. |
+| ReplyToken | consumed by reply; dropped = caller told canceled | the server library checks in debug builds that every handler replies or keeps the token. |
 | Signal / Doorbell / Counter / WaitSet | raise, wait, ring, watch | Doorbell raises a "gone" bit when its holder dies; a Counter's status becomes `gone`. WaitSet watches 63 sources, calls in flight included; every wait takes (deadline, leeway). |
 | Domain | create, map, start thread, kill, info(state, exit) | |
 | Memory | create, contiguous, uncached, map, resize, paged | A server maps a client's Memory only if it cannot be resized or paged (kernel flags). There is no "sealed": a server that needs unchanging bytes trusts the producer or copies. |
@@ -148,22 +148,22 @@ server that may keep reply tokens; fibers are a library convenience over it.
 A server with many clients mints badges on one endpoint, so
 it never hits the 63-source limit. Handlers run on the dispatcher thread and
 **must not call another service synchronously**; a forwarded or slow operation
-is started with `call_start` and deferred (D135). Vestra: express this with `@without` on the handler, if the
+is started with `call_start` and deferred (D135). Check it in debug builds: the handler runs marked, and a blocking call asserts, if the
 call capability is a row (unverified that the current compiler supports it).
 
 ### 3.5 Interface definitions
 
-One source of truth per protocol, one generator. Output: client, server
-dispatch, manual page. Encode/decode is derived from the types (Vestra comptime
-reflection, SPEC §10) rather than a macro plus a separate C generator. A
+One source of truth per protocol, one generator. A protocol is described in an
+interface file; a generator in C (C has no reflection) writes the types, encode
+and decode, client, server dispatch and manual page. A
 protocol's **schema hash** (a generated fingerprint, not a version) is exchanged
 in attach; a mismatch fails the attach. No `@since`, no baselines, no version
 numbers, no append-only ordinals `[changed: F-system-04]`; what is switched on
 at a feature freeze is in [decisions](decisions.md).
 C programs do not speak IPC; they use libc over fdio.
 
-Decode produces non-escaping views into the server's private copy of the
-message (SPEC §5.4), so strings and vectors are not allocated per message.
+Decode produces views into the server's private copy of the
+message, valid until the handler returns, so strings and vectors are not allocated per message.
 
 ## 4. Node: the tree protocol
 
@@ -269,7 +269,7 @@ out and frees the slot before acting, so a completion is never seen before its
 slot is free; range-checks every entry against the data area; completes out of
 order; holds stream entries until ready. Client default 16 entries x 128 KiB.
 One ring a fid, gone with it. A write-behind file object must be finished
-before drop (Vestra: `linear`), so a failed write is never silently lost
+before drop (checked in debug builds), so a failed write is never silently lost
 `[changed: F-system-13]`.
 
 `memory(fid)` hands a file's contents as Memory (read/map; `executable` only
@@ -475,7 +475,7 @@ Policy and kernel backing are separate modules; policy is host-testable.
 |---|---|
 | identity | service, program, arg, env, describe, group, icon |
 | serving | export [per-client], srv |
-| loading | loads (serve this app's `lib/` and `hot/` at `/svc/hot`, §11.7), push (may mount pushed overlays) |
+| loading | loads (serve this app's `lib/` as executable, §11.7), push (may mount pushed overlays) |
 | wiring | use S [as N] [optional]; mount PATH S[/sub] [before,after] [create] [optional]; grant S words |
 | lifecycle | restart never,on-failure,always; early; until; shutdown FILE TEXT; app LABEL; preferences; test; stack N; priority N |
 | authority | one `resource <name>` directive for every kernel right (mmio, iommu, msi, power, clock, profile, gpupriority, cpucontrol, pressure, info, tracing, debuglog, bootdata, bootfs, launcher, machine, programs) `[changed: F-system-22]` |
@@ -532,7 +532,7 @@ Not carried: on-demand start (D99, never built; open question 2) and memory-pres
 
 ## 8. fdio: POSIX over Node
 
-Not in v1 unless the Vestra standard library uses it (§10). A descriptor = (fid, offset, flags). Paths cleaned lexically
+Not in v1 (§10). A descriptor = (fid, offset, flags). Paths cleaned lexically
 against cwd. fds 0-2 (and any inherited) are stream rings and are never reused
 for files.
 
@@ -576,10 +576,10 @@ do not carry over.
 
 ## 10. C support (libc)
 
-**Not a v1 work item** (decision 3): there is no C or C++ only because Vulkan is
+**Not a v1 work item** (decision 3): this is a POSIX-style libc for **ported** C/C++ programs, delayed with Vulkan. Kept as a note.
 delayed, and this is revisited when Vulkan returns. Kept as a note.
 
-**Purpose.** Run ported C/C++ code (glmark2, CTS, libc++). Native Vestra programs do not link it: allocation, formatting, math, threads and files come from the Vestra libraries. Build it only when the first port is scheduled [changed: F-system-101].
+**Purpose.** Run ported C/C++ code (glmark2, CTS, libc++). Native programs use VectraOS's own C runtime and libraries ([platform §7.3](platform.md)), which are not POSIX. Build this only when the first port is scheduled [changed: F-system-101].
 
 **Out:** signals, locales beyond "C", wide/multibyte text, BSD sockets (D178), fork.
 
@@ -602,85 +602,55 @@ delayed, and this is revisited when Vulkan returns. Kept as a note.
 
 **Hardware facts.** Dispatch table written before any initializer, then read-only (`native/dispatch.c`). x86-64-v3 copies won at tiers 2 and 3 only (`native/tiers.c`). ELF TLS: amd64 variant II; arm64/rv64 variant I, 16-byte gap on arm64 (`system/sys/floor/Thread.swift`).
 
-**Open.** Which ports need a libc, if any? Does Vestra's `@extern("C")` plus its own runtime cover them?
+**Open.** Which ports need a libc, if any?
 
 ## 11. Program linking and loading
 
-**Decided by the owner, 2026-12-27:** VectraOS has shared libraries and in-process hot reload from the first version. "shared libraries and hot reload are what makes it hackable." This section is the one loader design; desktop §3.11 and storage §4.8 refer to it. `[changed: F-system-105]`
+Shared libraries with a traditional dynamic loader. New code takes effect when a program or service restarts (decision 47: in-process hot reload is out). This section is the one loader design; storage §4.8 refers to it. `[changed: F-system-105]`
 
-**The rules are Vestra's.** `Vestra2/SPEC.md` §13 to §13.5 (with §15 and §16) says what an image is, what is checked, what may be loaded and what may be replaced; `docs/07-dynamic-linking.md` there gives reasons, and SPEC wins where they differ. VectraOS uses Vestra's start function, records, import tables and the package `image`, and has no checks or records of its own for what they cover. This section keeps only what is VectraOS's.
+**Purpose.** Run programs from ELF images, share what can be shared, and let a program load plugins.
 
-**State of the text.** Per SPEC §16, all of dynamic linking is specified and **none of it is built**, and the latest wording of §13.1 and §13.3 to §13.5 is **unreviewed**. Everything below rests on that text and moves with it. What Vestra provides and what VectraOS owes it: [vestra-requirements.md](../architecture/vestra-requirements.md).
-
-**Purpose.** Run programs from ELF images, share what can be shared, and put new code into running processes while their state stays. The case that must work: edit a function body in the toolkit, and every running app picks it up.
-
-**Not goals.** No stable ABI: everything is rebuilt together and a mismatch is refused. No unload, no state migration, no layout change under a running process, no C `dlopen`.
+**Not goals.** No stable ABI before a release: a mismatch is refused. No replacement of code in a running process, no state migration.
 
 ### 11.1 Images
 
-The target is VectraOS's, one for each architecture. It names the root as its `system` (SPEC §13.3), sets `replaceable-libraries = true` (§13.5) and fixes the `guard-size` that the root gives every stack. Thread-locals are on.
+| Image | What it is |
+|---|---|
+| `ld` | the dynamic loader, a static PIE: what the spawner maps |
+| program | PIE with `main`, naming the libraries it needs |
+| library (the C runtime, ipc, ui, text, theme, an app's own) | ELF shared object with a public header |
+| plugin | shared object a program opens with `dlopen` |
+| static program: userboot, bootfs, the remote set ([platform §7.1](platform.md)) | everything linked in |
 
-| Image | In the manifest (SPEC §13.2) | Replaced while running |
-|---|---|---|
-| root (`lib/root`): entry, loader (`ld`), heap, threads, TLS, panic handler, image registry, the `image` package | the target's `system`: a `program` with an `entry` and `exports` | no: it is a program |
-| program: `main` and the loop | `program` with `main`, `uses`, and `exports` if it opens images | no |
-| library (std, ipc, ui, text, theme, ..., an app's own packages) | `library` with `exports` | **yes** (§11.11), unless it says `replaceable = false` |
-| loadable: an app's live code, an extension | `loadable` with `host` and `entries` | a new build is opened beside the old (§11.8) |
-| stand-alone program: userboot, bootfs, the remote set ([platform §7.1](platform.md)) | `program` with an `entry`: everything linked in, its own panic handler | no |
-
-The kernel, loader and boot stage are built for freestanding targets. Any other program that must depend on no library can stand alone too; dynamic is the default.
-
-Consequences for the layout of packages:
-
-- **What the root exports never reloads.** The root has no `uses`, so every package it needs is linked into it and, if it has a `static`, has its home there. Keep it small. What should be editable live goes in a replaceable library.
-- **A copied package never changes live**: the comparison wants equal hashes of copies. Do not use `copies` for code meant to be edited.
-- **No module-level `asm`, `objects` or `linker-script` in a replaceable library** (SPEC §13.5). In user space, module-level `asm` is wanted only for the process and thread entry points and the note entry: all go in the root. System calls and counter reads are `asm` inside functions, which is allowed. No planned library needs an object file or a linker script; one that does goes in the root or says `replaceable = false`.
-- Runtime symbols (`memcpy` and the rest) are each image's own, hidden, as SPEC §13.1 has it.
-
-The guidance for a kit app: keep `main` thin and put the rest in the app's library or in `loadable` images. A release build is the same shape, or links a `loadable` image's packages into the program (SPEC §13.4).
+The kernel, loader and boot stage are freestanding. Everything else is dynamic by default.
 
 ### 11.2 One loader, inside the process
 
-The spawner maps only the root, a static PIE with relative relocations, parsed by `lib/elf`, and passes the program's image in the startup block. `ld` in the root maps the program and its libraries, relocates and binds them, and calls the program's `vestra_start` (SPEC §13.1). Start and run-time load are the same code, and the registry is complete from the first instruction. `[changed: F-desktop-35]` (The original bound at start in the parent and `dlopen` inside the child: two paths, and the second's objects were missing from the object list.)
+The spawner maps only `ld`, parsed by `lib/elf`, and passes the program's image in the startup block. `ld` maps the program and its libraries, relocates and binds them, runs their initializers in dependency order and calls `main`. Loading at start and `dlopen` are the same code, and the list of loaded images is complete from the first instruction `[changed: F-desktop-35]`. (The original bound at start in the parent and `dlopen` inside the child: two paths, and the second's objects were missing from the object list.)
 
-**What the root owes** is SPEC §13.3's list. How VectraOS meets it:
+### 11.3 Format
 
-| Owed | In VectraOS |
+ELF64, position-independent, built `-fPIC`. All symbols are bound at load (no lazy binding). `ld` accepts a listed set of relocations for each architecture and refuses any other by name, with copy relocations, indirect functions and text relocations. Segments are W^X, data is a private copy, RELRO is read-only after binding, each image has a random base and guard pages. Libraries export only what their public header declares (`-fvisibility=hidden` otherwise), and `ld` refuses two loaded images that export one name `[changed: F-system-121]`. The compiler's runtime symbols (`memcpy` and the rest) are each image's own, hidden.
+
+### 11.4 Checks
+
+`ld` makes every check on a read-only mapping, before any code of the image can run `[changed: F-desktop-28]`.
+
+| Check | Against |
 |---|---|
-| `vestra_start` once, on a guarded stack, after everything is mapped, relocated and bound; no code of the program or a Vestra library before | `ld` runs on the process's first thread and then calls it on a stack with the target's guard. No initializers are run |
-| nothing unmapped while the program runs | §11.10 |
-| ELF shared objects; the relocations of `vestra build --relocations` | §11.3 |
-| thread-local blocks before Vestra code runs on a thread | §11.5 |
-| the one `@panic_handler` | in the root |
-| what becomes of other threads when `vestra_start` returns | the root ends the process with the status returned, and every thread with it. On -1 it reports the text at `vestra_start_error` in the exit record and the log, and `main` has not run |
+| ELF format, relocations, W^X | §11.3 |
+| architecture and kernel interface stamp, an ELF note ([platform §7.2](platform.md)) | the running system |
+| **interface hash** of each library the image was built against, an ELF note | the hash the library carries |
 
-Then each step of a load is followed by **publish** in the registry, with a load event (`/proc`, debugger, trace).
-
-### 11.3 Format and packaging
-
-One format: ELF64, position-independent. `ld` applies exactly the relocations that `vestra build --relocations` lists for the target and refuses any other by name. It also refuses what SPEC says a Vestra image has not: copy relocations, indirect functions, text relocations, `DT_INIT`, init and fini arrays. So loading runs no code of the loaded image. `[changed: F-desktop-28]` Segments are W^X, data is a private copy, RELRO is read-only before publish, each image has a random base and guard pages. The words of import tables that a replacement may change stay writable, or `ld` makes them so for the change.
-
-Who owns a symbol, how a call reaches another image and which calls go through the import table are SPEC §13.1, §13.3 and §13.5.
-
-### 11.4 Who checks what
-
-| Check | Made by |
-|---|---|
-| ELF format, relocations, W^X | `ld`, on a read-only mapping before anything is mapped for running |
-| compiler, target and settings, interface hashes, one home for each package, conformances | `vestra_start`, from the records (SPEC §13.1) |
-| the kernel interface stamp, VectraOS's own, an ELF note ([platform §7.2](platform.md)) | `ld`, for every image |
-| a `loadable` image | `Image.check` and `Image.adopt` (SPEC §13.4) |
-| a new generation of a library | `Image.describe` and `Image.compare` (SPEC §13.5) |
-
-A system update therefore leaves installed apps "rebuild needed" until rebuilt. That is accepted.
+The interface hash is over the library's public headers with macros and inline bodies kept and comments removed. The build writes it (no C compiler does). It stops a stale program calling a changed library, so it is in force from the start and is not versioning. An edit inside a `.c` file leaves it alone: the library can be replaced on disk and programs pick it up at their next start. An edit to a public header means rebuilding the users.
 
 ### 11.5 Thread-local storage
 
-The root creates all threads and gives each the blocks of the images loaded with the program, at fixed offsets from the thread pointer (SPEC §13.3). Access never allocates, locks or fails. A `loadable` image declares no `@thread_local`, and a new generation gets no block of its own (§13.4, §13.5). `[changed: F-desktop-72]`
+The C runtime creates threads and gives each the TLS blocks of the images loaded at start, at fixed offsets from the thread pointer. A library opened later may use TLS through the usual dynamic TLS model. `[changed: F-desktop-72]`
 
 ### 11.6 Memory, sharing and who may make code
 
-- No mapping is writable and executable (kernel §2.5). Loading and replacing need **no** executable-memory authority: a process maps memory that is already executable.
+- No mapping is writable and executable (kernel §2.5). Loading needs **no** executable-memory authority: a process maps memory that is already executable.
 - Only MINT_EXEC holders make it: **bootfs** (the boot image), the **launcher** (volume apps), **dev push**. Each copies the file into a new exec Memory, finishes writing, and gives out handles without MAP_WRITE.
 - Each producer keeps one object per content hash and hands the same object to everyone, so text and read-only data are shared by all processes. `[changed: F-system-120]`
 - Data, GOT and RELRO are private per process.
@@ -693,119 +663,38 @@ The root creates all threads and gives each the blocks of the images loaded with
 | Source | Served by | Reaches |
 |---|---|---|
 | `/lib` | bootfs | every program |
-| an app's `apps/<name>/{lib,hot}` at `/svc/hot` | launcher, from files marked executable | that app only |
-| a pushed overlay mounted before `/lib` or `/svc/hot` | dev push | only processes whose namespace holder has the `push` right mount it |
+| an app's `apps/<name>/lib` | launcher, from files marked executable | that app only |
+| a pushed overlay mounted before them | dev push | only processes whose namespace holder has the `push` right mount it |
 
-A manifest without `loads` gets no `/svc/hot` `[changed: F-desktop-29]`. In the language, loading takes `Load` (SPEC §13.4). Loaded code has the whole authority of the process: capability rows and `forbid` are compile-time checks and do not confine an image. So a loaded image is as trusted as its host. Untrusted extensions are separate processes. A pushed build enters a trusted process only as §11.14 says (decision 18).
+A manifest without `loads` gets no executable access to its app's files beyond start-up `[changed: F-desktop-29]`. Loaded code has the whole authority of the process, and a bug in it can corrupt anything the process holds, so a plugin is as trusted as its host. Untrusted extensions are separate processes.
 
-### 11.8 Loading at run time
+### 11.8 Plugins
 
-`loadable` images, their restrictions, their entry points and `find` are SPEC §13.4. There is one kind: it has **no state of its own**, and what it works on is passed in by its host. VectraOS has no other reloadable or stateful extension inside a process.
+`dlopen`, `dlsym` and `dlclose` with their usual meaning, in the C runtime, over paths that §11.7 allows. The §11.4 checks apply: a plugin is built against its host's plugin header and carries that header's interface hash. `dlclose` unmaps when the last reference goes; after that, the caller's pointers into the plugin are invalid, as in any C program.
 
-`Image.open` exists only on systems the compiler knows, so the root exports its own open function (`Images.open(path) using Load -> Image` here), written with `Image.check` and `Image.adopt` as SPEC §13.4 directs: check the bytes; map, relocate and leave writable what `adopt` fills in; map the text executable; `adopt`. It meets every promise that `adopt` asks of its caller. Each open gives a new `Image`; only the text pages are shared. Its errors are `LoadError`'s and the file's.
+### 11.9 Changing code on a running machine
 
-A host that reloads watches the file's path as a source on its loop, opens the new build, finds the functions again and uses them from its next turn. To go back it keeps the previous `fn`. The state's type has its home in a package that the host or a library loaded with it exports; an edit to it is an edit to that image.
+Build, push ([remote loop](../architecture/remote-loop.md)), restart. The supervisor restarts services and drivers behind the same endpoint and clients reattach (§5.1); an app is closed and started again. A pushed library reaches a program when that program next starts. `vx` sends every image whose content differs as one set, and reports which running programs still have the old ones.
 
-### 11.9 Trigger and policy
-
-A build writes the new file under another name and renames it over the old. `vx reload <target>` (through `push`) sends **every image whose content differs** as one set, with a list of its members.
-
-- **Libraries.** The root watches the path of every library it loaded (a Node watch, no polling) and raises `Images.changes`. The standard loops, the dispatcher (§3.4) and the kit's, wait on it and call `Images.apply()` between turns. A program that never does keeps the code it started with, and `vx` lists it as needing a restart.
-- **The author's word** (SPEC §13.5, decision 44). **Reloading is the vouching.** "The user knows what they are doing, if they are reloading a library." A library with unchecked code reloads like any other: there is no assertion key and no epoch. A new file reaches a watched path only through a push, and the root takes it with `Load`. `vx reload` reports which libraries with unchecked code (as `vestra audit` lists it) it replaced.
-- **Checked before sending.** `vx` compares the new libraries with those running, through `Image.describe` and `Image.compare` in a Vestra host program, so an edit that cannot go in live is reported with its reason and the processes that must restart; `--restart` restarts them. It **counts refusals by reason** (decision 45). The root's own comparison is the one that decides. Afterwards `vx` reads each process's registry and reports which took the set.
-
-No thread is stopped, and there is no reload point or commit step.
-
-### 11.10 No unload
-
-Images are never unmapped while the process lives, replaced generations included: `StrConst`, `fn`, `dyn` tables and static spans may point into them for ever. Old text is clean and shared; the cost is mostly data pages. The registry reports generations and bytes; past 64 generations or 256 MiB of retired images, further loads are refused until restart. A file refused before it became part of the program is unmapped at once.
-
-### 11.11 Hot reload
-
-A library is replaced by **generation**, as SPEC §13.5 says. What may differ: bodies of opaque functions, values of immutable `static`s, private items that are new. State stays where it is, and new code is led to it through the import tables.
-
-**Taking a set**, in `Images.apply()`, on the thread that calls it, and never while an open is under way:
-
-1. For each library, `describe` the new file and `compare` it with **every** earlier generation in this process. The root keeps their descriptions. One refusal refuses the whole set, and nothing has been mapped.
-2. Map and relocate the new images beside the old, and bind them as SPEC §13.5 says (a word that stays takes the first generation that has the item, a word that follows the newest). No thread-local block is added. Make the text executable last, when the data is final: that map is also the barrier that every core needs before the next step (kernel §3.5).
-3. Change the words that follow, in every image, older generations and `loadable` ones included, each by one atomic store.
-4. Call `Image.replaced` for each new generation, publish it in the registry, and raise the `generation` event, so that a kit app lays out and draws everything again.
-
-A new process simply starts with the newest files. To go back, push the previous files.
-
-| After a replacement | |
-|---|---|
-| a call to an opaque function of the library's interface, from any image, old generations included | new code, from the next call. So also `deinit` and conformance methods called this way |
-| a function that was running; a thread whose loop never returns | the old body; new code at each interface function it calls |
-| lasting and thread-local `static`s | same storage, same value |
-| immutable `static`s, witness tables, reached by name from then on | the new ones; views of the old stay valid |
-| stored `fn`s, `dyn` values and constants that hold an address | the generation they came from |
-| heap, handles, sessions, mappings, windows, threads | untouched |
-
-One operation may use old and new bodies while words change and while old functions run. It may give a wrong answer or panic. A panic is a panic: the process dies and supervision applies. For an app under development the launcher offers, on restart, the last images that survived 10 s.
-
-**What needs a restart** (all refused with the reason, before anything is mapped):
-
-| Edit | Refused because |
-|---|---|
-| an added or removed `public` item, a signature, a `const`, a `@stack` budget; the body of a generic, `@inline(.always)`, `comptime` or default-argument function that the interface holds, and what it reaches | the interface hash differs (decision 45: restart for now) |
-| the definition of any type or protocol, private and local ones included; what a conformance binds; the closure behind a `some` result; a new conformance for an interface type or protocol that the library does not own both of | live values |
-| a lasting `static` removed or renamed, or its type, attributes or initial value changed; any change to the `@thread_local`s | one storage |
-| anything in a copied package; compiler, target, settings, features, options, the packages of the library, the libraries it uses | another build |
-| the root, a program, a stand-alone program | not replaceable |
-
-`vestra audit` lists a library's unsafe code and its `capability struct`s. A reload is outside SPEC §15 whether or not the library has unsafe code: safe code can change what old state means. The person who reloads judges that.
-
-**What a library author has to know.** A library is replaceable unless it says otherwise.
-
-1. A loop that never returns does its work through a function of the interface.
-2. To change with the library, behaviour is called, not stored: an `fn` kept in a long-lived object stays the old one.
-3. A value meant to change live is an immutable `static`, not a `const`. A changed initial value of state needs a restart, and a `static` no longer used stays in the source until then.
-4. A generic or inlined function is a thin shell over an ordinary one.
-5. No module-level `asm`, object files or linker script; no `@section`, `@symbol`, `@visibility` or `@weak` on a lasting `static`, and no `sym:` operand that names one.
-
-### 11.12 Faults of the original and their fixes
+### 11.10 Faults of the original and their fixes
 
 | Original | Here | Finding |
 |---|---|---|
-| Layout hash of top-level field names and type text; nested changes pass | complete definitions are hashed and compared (SPEC §13.1, §13.5) | F-desktop-25 |
-| Hot reload only in tier 0; no real app used it | one language tier; every program can | F-desktop-26 |
-| `hot_frame(state, pixels...)` with one hard-coded frame struct | any entry-point type that `find` accepts | F-desktop-27 |
-| Initializers ran before exports and hash were checked; refused images stayed mapped | no initializers; check, then map and run; refused is unmapped | F-desktop-28 |
-| `reload` exec grant and `hot` both; 50 ms polling in the frame path | producers make code; change events | F-desktop-29 |
-| Exact build ID per library: a library could not change alone | interface hashes and the comparison | F-desktop-34 |
-| Parent-side binding and in-process `dlopen`; incomplete object list | one loader, one registry | F-desktop-35 |
-| Loaded images could not have TLS | still so for `loadable`: the host owns per-thread state | F-desktop-72 |
-| Fixed 1 MiB state block; code looked up as raw C pointers by string | the host's own heap objects; `find` checks the type | F-desktop-73 |
-| Only a program's own image reloaded; libraries could not be, and an image's globals were lost | libraries are replaced with their state in place | F-desktop-73 |
-| Initializers under the loader lock (deadlock) | no initializers | F-system-105 |
-| Flat global lookup, COPY relocations, program definitions win | each symbol is defined by one image; no COPY | F-system-121 |
+| Initializers ran before exports and hash were checked; refused images stayed mapped | check, then map and run; refused is unmapped | F-desktop-28 |
+| Exact build ID per library: a library could not change alone | interface hash of the public headers | F-desktop-34 |
+| Parent-side binding and in-process `dlopen`; incomplete object list | one loader, one list | F-desktop-35 |
+| Initializers under the loader lock (deadlock) | initializers run with no loader lock held | F-system-105 |
+| Flat global lookup, COPY relocations, program definitions win | each exported name is defined by one image; no COPY | F-system-121 |
 
 Kept from the original: bind all at load; W^X and RELRO; text filled once and never writable again; never run code of an image built for another system; write-then-rename.
 
-### 11.13 Budgets and checks
+### 11.11 Budgets and checks
 
-Limits are in [platform §5](platform.md): `sys.spawn_to_main`,
-`dl.bind_toolkit`, `dl.private_per_process`, `reload.edit_to_run`,
-`reload.check_commit` (the time of an open and `find`, or of
-`Images.apply()`), and `dl.table_call` (what a call through an import table costs
-over a direct one). They report. `reload.edit_to_run` for a library is measured
-to the last process that takes it.
+Limits are in [platform §5](platform.md): `sys.spawn_to_main`, `dl.bind_toolkit`, `dl.private_per_process`. They report. Tests: each refusal of §11.4 has a refusing image, with a canary that proves none of its code ran; initializer order; TLS in threads started before and after a `dlopen`; fuzz the ELF parser and whatever `ld` reads.
 
-Tests of the loader and of VectraOS's use of the rules (the compiler has its own
-for the rules): each refusal of §11.4 and of the restart table has a refusing
-image, and a canary proves that none of its code ran; a body edit in a library
-reaches two running programs and a thread whose loop never returns; a counter in
-a lasting `static` keeps counting across three generations and a guard is not
-taken twice; old `fn`s run on; threads call through words while they change; a
-refused set leaves every member as it was; a `loadable` image opened after a
-replacement binds to the newest; fuzz the ELF parser and whatever `ld` reads.
+### 11.12 Trusted processes
 
-### 11.14 Trusted processes, and what is open
-
-- Decided (18): user-built (pushed) images may load into the compositor and other trusted-path processes, only through the `push` right, with a lamp showing while any is loaded (images are not unloaded, so until the process restarts). A pushed generation of a library counts the same.
-- Decided (44, 45): §11.9 and the restart table. How often added items and generic bodies get in the way is taken back to the compiler team once `vx` has counts.
-- Open: is there an on-device compiler, or is `vx reload` always from a host? (desktop §7 Q9)
+Decided (18): user-built (pushed) images may load into the compositor and other trusted-path processes, only through the `push` right, with a lamp showing while any is loaded.
 
 ## 12. TLS 1.3 client
 
@@ -813,7 +702,7 @@ replacement binds to the newest; fuzz the ELF parser and whatever `ld` reads.
 
 **Out:** server side, TLS <= 1.2, 0-RTT, resumption, client certificates, HelloRetryRequest, revocation, CT, name constraints.
 
-**Shape.** Sans-IO core (`bytes in -> bytes to send + plaintext`), blocking wrapper over a byte-stream transport. In Vestra: the connection owns the transport (affine), keys are zeroed on drop, and `using` rows name the CSPRNG and clock; the caller does not pass entropy bytes or a time integer [changed: F-system-107].
+**Shape.** Sans-IO core (`bytes in -> bytes to send + plaintext`), blocking wrapper over a byte-stream transport. In C: the connection owns the transport, keys are zeroed on close (`memset_explicit`), and the CSPRNG and clock are passed in as interfaces; the caller does not pass entropy bytes or a time integer [changed: F-system-107].
 
 | Call | Semantics |
 |---|---|
@@ -890,10 +779,10 @@ replacement binds to the newest; fuzz the ELF parser and whatever `ld` reads.
 | Element | Rule |
 |---|---|
 | File | UTF-8, `man/<section>/<name>`, optional `@guide 1` first line |
-| Header | directives to first blank line: page NAME 1-8 (first), summary (no full stop), names, src, keys, lang swift\|c\|rc (becomes vestra), host |
+| Header | directives to first blank line: page NAME 1-8 (first), summary (no full stop), names, src, keys, lang c\|rc, host |
 | Blocks | by line start: blank, `# `, `## `, `- `, `: ` term, two-space continuation, `\|` table row, fence, `@node id title` |
 | Inline | backtick literals, `<param>`, `name(N)`, `{label\|target}`; targets name(N)[#node], #node, https/gemini/gopher URL |
-| Fences | text (default), usage, swift, c, rc; <= 80 columns |
+| Fences | text (default), usage, c, rc; <= 80 columns |
 | Errors | first error with file:line; unknown anything is an error; NAME/SOURCE headings refused |
 
 No nesting, no emphasis. Check: fuzz the parser; CI parses every page, resolves links, and checks each parser's directive table against its section 6 page. Fix when porting: allow a longer fence (four backticks) so a fence can quote a fence.

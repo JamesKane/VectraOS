@@ -76,7 +76,7 @@ No compatibility with the original on disk, wire or source. FAT32, GPT and UEFI 
 - Block life: `allocated → freed → held (previous durable group uses it) → deferred → retired (reader epochs pass) → free`. (code: `Allocator.swift`, `Epochs.swift`)
 - Commit I/O must not block reads: readers use the published root; the writer prepares a commit and submits I/O asynchronously while further operations accumulate into the next txg `[changed: F-storage-25]` (inf). The original does everything on one volume thread.
 - Lock order: (1) engine write lock, (2) page-cache index, (3) per-file page lock. No lock is held across a client reply. (inf)
-- Vestra: a transaction should be a `linear` value (commit or abort on every path); bytes borrowed from the node cache should be a `nonescaping` view, so a node cannot be evicted while referenced; `BlockDevice`, clock and random source are passed as capabilities (`using`), which replaces the original's hosted/embedded dual paths.
+- Every path through a transaction commits or aborts, and bytes borrowed from the node cache pin the node until released; debug builds check both. Block device, clock and random source are passed in as interfaces, which replaces the original's hosted/embedded dual paths.
 
 ### 2.4 Limits (code unless noted)
 

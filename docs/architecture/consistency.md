@@ -14,7 +14,7 @@ design pages are right. Decisions 29 (RC1 without GPU, NPU, VPU), 30 (no version
 before a feature freeze), 31 (amd64 kept working) and 14 (only broken builds
 block merges until RC1 stabilisation) were made after these entries and
 override them.
-Decisions 33 to 43 came later still; 33 changes how X-02's loader reloads, and
+Decisions 33 to 43 came later still; 47 removes X-02's hot reload, and
 decision 2 overrides 33 for libraries (the note on 33 in open-decisions.md).
 Documents are cited as `name §n` (`kernel` = `design/kernel.md`).
 
@@ -43,13 +43,13 @@ The requirement table is at the end.
 **Status:** applied (decision 2).
 **Cited:** system §7.1, §7.3, §11; desktop §3.11, §3.12; storage §4.8; platform §1, §7.3; decisions D92, D124, D195.
 **Conflict:** system and platform said static PIE only and plugins as separate processes; desktop kept shared libraries possible and specified in-process reload.
-**Resolution (the owner):** shared libraries and in-process hot reload from the first version. system §11 is the one loader design; the other pages refer to it. Its rules are Vestra's (SPEC §13 to §13.5): `loadable` images opened at run time, and libraries replaced by generation (system §11.11). The `libraries` launcher resource and the parent-side library step are gone. Vestra has specified the linking model and built none of it: [vestra-requirements.md](vestra-requirements.md); [M0](../milestones/M00-toolchain.md) schedules it.
+**Resolution (the owner):** shared libraries with a traditional loader; in-process hot reload was chosen and then descoped (decisions 2, 47). system §11 is the one loader design. The `libraries` launcher resource and the parent-side library step are gone.
 
 ### X-03 C/C++ tier and its consumers (d) — owner: yes
 **Status:** applied (decision 3): no C/C++ only because Vulkan is delayed; revisited when Vulkan returns.
 **Cited:** platform §1, §7.2, §7.4, §8 Q3; system §8 ("Tier 1 only"), §10; decisions D80; graphics §2 (ports, `vk*`), §4.5, §7 (glmark2, vkmark rows), §6.5 (CTS); desktop §1.
 **Conflict:** platform says there is one tier and no C ports. system specifies libc and fdio for ported C/C++. graphics specifies a Vulkan layer "for ports", a GL ES layer built to compare against glmark2, and C-program budgets. With no C tier those layers have no consumer.
-**Resolution:** no C/C++ in v1. Keep system §10 as a note, not a work item. Keep fdio only if Vestra's own standard library uses it, otherwise defer with libc. Defer the Vulkan `vk*` layer and GL ES; delete the glmark2 and vkmark budget rows until a port exists (see X-32).
+**Resolution:** no C/C++ in v1. Keep system §10 as a note, not a work item. The native C runtime is not a POSIX libc (system §10). Defer the Vulkan `vk*` layer and GL ES; delete the glmark2 and vkmark budget rows until a port exists (see X-32).
 
 ### X-04 The boot interface is defined twice (a, b, c) — owner: no
 **Status:** applied.

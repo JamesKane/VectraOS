@@ -1,7 +1,6 @@
 # M3: System layer
 
-Needs: M2; part B of the linking model ([M0](M00-toolchain.md)) for the last
-step only. QEMU arm64 and amd64.
+Needs: M2. QEMU arm64 and amd64.
 
 ## Goal
 
@@ -18,7 +17,7 @@ restart; the log is readable; programs load shared libraries.
 | launch path, startup block, exit record, notes, launcher, supervision library, manifests, minimal `/proc` (`status`, `args`, `ctl`), crash records in memory | install records and volume apps on disk (M5 store, M9 volume) |
 | bootfs service; log service | console and input (M10), settings and plumber (M11), time, the rest of `/proc`, stored crash records (M12) |
 | heartbeat interface to the watchdog | the remote set's members beyond supervisor, log, `/proc` |
-| `ld`, the VectraOS target with the root as its `system`, shared libraries, opening `loadable` images | hot reload (M8) |
+| `ld`, shared libraries, plugins (`dlopen`) | replacing pushed images on a running machine (M8) |
 
 ## Parts
 
@@ -28,7 +27,7 @@ restart; the log is readable; programs load shared libraries.
 | Node and namespaces | [system §4, §5](../design/system.md); [services §2.1](../design/services.md) |
 | Launch and supervision | [system §7](../design/system.md); [services §3.11](../design/services.md) |
 | bootfs | [storage §4.8](../design/storage.md) |
-| Loader | [system §11.1 to §11.10](../design/system.md), as amended by M00-2; SPEC §13.1, §13.3 |
+| Loader | [system §11.1 to §11.8](../design/system.md) |
 | Text records | [system §15](../design/system.md): one lexer |
 
 All services here link statically at first; the remote set stays static
@@ -43,11 +42,8 @@ All services here link statically at first; the remote set stays static
    faults, minimal `/proc`, shutdown order; userboot shrinks to starting it.
 5. Reconnection, watch, bulk rings; log service.
 6. Heartbeat: launcher to kernel watchdog gate ([platform §4.5](../design/platform.md)).
-7. `ld` and libraries (needs part B: the first library build already uses
-   replaceable code generation). Then dynamic becomes the default for programs
-   outside the remote set: they get a `main` and are loaded with the root.
-   Opening `loadable` images needs SPEC §13.4 (part C); if it is late it moves
-   to M8.
+7. `ld`, libraries and `dlopen`. Then dynamic becomes the default for programs
+   outside the remote set.
 
 Steps 1 to 6 are what M4 and M5 need. Step 7 may run beside M4.
 
@@ -60,9 +56,6 @@ Steps 1 to 6 are what M4 and M5 need. Step 7 may run beside M4.
 - Supervision library: M4 devmgr uses it.
 - Badge cookie as grant-record id: `net`, `factotum`, `gate` scopes (M5) rest
   on it.
-- Loader registry, import tables, library descriptions and records: M8 reload.
-  Libraries are built replaceable from the first (SPEC §13.5), though nothing is
-  replaced before M8.
 
 ## Findings to close
 
@@ -75,14 +68,14 @@ Steps 1 to 6 are what M4 and M5 need. Step 7 may run beside M4.
 
 ## Low-level designs
 
-None is due for this milestone beyond M00-2, which covers the loader.
+None is due for this milestone.
 
 Notes, no LLD (the design page settles it, or a mistake is cheap to fix):
 
 - **M03-1 Messages and queues**: [system §3](../design/system.md) gives the encoding, attach, events and dispatcher; all ends are rebuilt together. Watch: generator output, the event and SQ/CQ slot header, deferred replies, hostile peer (fuzz).
 - **M03-2 Node and namespaces**: [system §4, §5](../design/system.md). Watch: fid lifetime, rights, watch, reconnect and retry, NodeTree bounds.
 - **M03-3 Launch and supervision**: [system §7](../design/system.md). Watch: grant handout, badge minting, faults, restart, shutdown, heartbeat.
-- **M03-4 Program loader**: merged into M00-2.
+- **M03-4 Program loader**: [system §11](../design/system.md). Watch: relocation list, checks before anything runs, initializer order, TLS across `dlopen`, fuzzed input.
 
 ## Hardware sessions
 
@@ -103,16 +96,13 @@ On both arches:
 - A hung remote-set member stops the heartbeat (shown in QEMU by the kernel's
   refusal to refresh; reset itself on the board).
 - Two programs share one library's text; a mismatched interface hash is
-  refused by name by `vestra_start`; thread-locals of a library work in threads
-  started before and after its code first runs; a `loadable` image opens and a
-  function in it is found (if part C is in).
+  refused by name; thread-locals of a library work in threads started before
+  and after a `dlopen`; a plugin opens and a function in it is found.
 - Fuzz reports for the decoder, the Node server and the ELF note parser.
 
 ## Risks and unknowns
 
-- Part B may be late: only step 7 waits.
-- Decoding as non-escaping views and one-generator output lean on `comptime`
-  reflection, which is unbuilt.
+- Views into decoded messages are not checked by the compiler; debug builds poison them after the handler returns.
 - No server-side mounts is inferred to suffice ([system](../design/system.md)
   open question 1; its recommendation stands).
 

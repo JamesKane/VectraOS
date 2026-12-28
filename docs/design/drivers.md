@@ -49,16 +49,16 @@ Test hardware: Orange Pi 6 Plus (CIX Sky1). QEMU virtio, NVMe, xHCI and HDA mode
 | I10 | Device-written data (ids, lengths, offsets, ring indices) is untrusted: bounds-check against the driver's own records |
 | I11 | A driver is told to stop before it is ended whenever anything can tell it; if it cannot confirm, the device counts as running [changed: F-drivers-03] |
 
-### 2.3 Ownership in Vestra terms
+### 2.3 Ownership
 
 | Thing | Shape |
 |---|---|
-| grant | affine struct; dropping it releases every handle |
-| register window | `Registers` owns the mapping; views borrowed from it are `nonescaping`, so none outlives a supply release |
-| DMA buffer handed to hardware | `linear` loan: retired only by a completion, a queue reset or device reset. Forgetting it is a compile error, which is I3 in the type system |
-| register access | behind the `Mmio` capability, in the driver-support module and the device's register file only; drivers otherwise `forbid RawMemory, Mmio, Asm, Extern` |
-| clock, random, spawn | capabilities (`using`), so the same driver runs over a model device in host tests (one code path, no `#if` forks) [changed: F-drivers-51] |
-| interrupt-path code | `@without(Alloc)` |
+| grant | one owner; closing it releases every handle |
+| register window | `Registers` owns the mapping; views of it are not kept past a supply release |
+| DMA buffer handed to hardware | a loan: retired only by a completion, a queue reset or device reset (I3). The driver library tracks loans and asserts on a leak or reuse |
+| register access | only through the driver-support module and the device's register file; review and a build check that no other file includes them |
+| clock, random, spawn | passed in as interfaces, so the same driver runs over a model device in host tests (one code path, no `#if` forks) [changed: F-drivers-51] |
+| interrupt-path code | does not allocate; a debug build asserts it |
 
 ### 2.4 Lock order and threads
 
@@ -353,7 +353,6 @@ Order (keep, `drivers/devmgr/lib/Quiesce.swift`): (1) stop binding; ask every ho
 | boot: devmgr never delays the tree | 0 s wait (was 10 s patience) | proposed | boot test with a silent driver |
 | IOMMU | a provoked DMA outside an attach, and a write to a read-only one, both fault and are reported | decision 11 | QEMU arm64 `iommu=smmuv3`; board test on the PCIe unit |
 | every class | restart, unplug, hang, DMA-after-death scenarios over a model device | proposed | host tests; a fault-injection boot |
-| lines using an unsafe capability per driver | aim: falls; new driver 0 (D172) | | `vestra audit --unsafe`, reported |
 
 No budget blocks a merge before RC1 stabilisation (decision 14); they report. Hardware timings are judged only on the board. Every board test or measurement has a person present (decision 24) and is batched ([remote loop §3.1](../architecture/remote-loop.md)). Host tests must compile the same driver-support code that ships [changed: F-drivers-51].
 

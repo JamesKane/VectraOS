@@ -1,6 +1,6 @@
 # Kernel design
 
-The VectraOS kernel, rewritten in Vestra. `[changed: F-kernel-NN]` marks a departure from the Swift original (Athanor); the reason is in `docs/extraction/findings/kernel.md`. Compatibility with the original is not a goal. Unmarked behaviour is what the original does. This document owns the ring format (§3.11).
+The VectraOS kernel, rewritten in C23. `[changed: F-kernel-NN]` marks a departure from the Swift original (Athanor); the reason is in `docs/extraction/findings/kernel.md`. Compatibility with the original is not a goal. Unmarked behaviour is what the original does. This document owns the ring format (§3.11).
 
 ## 1. Purpose and scope
 
@@ -50,7 +50,7 @@ Out, deliberately:
 - Check order in every operation: handles, then rights, then arguments.
 - A table holds 15,456 entries of 32 bytes, grown a frame at a time and charged to the domain.
 
-In Vestra: lookup yields a typed object reference whose pin is a `linear` or `nonescaping` value, so a forgotten unpin does not compile.
+Lookup returns a typed reference that must be released; `[[nodiscard]]`, the cleanup attribute and a debug-build pin count at kernel exit catch a forgotten one.
 
 ### 2.3 Lifetimes `[changed: F-kernel-03]`
 
@@ -101,11 +101,11 @@ Lock order, outer first:
 
 Leaves (nothing taken under them): frame table, contiguous pool, object slot, handle table, window table, lease notices, ASIDs, wall clock, domain port list, thread call lock. Never two domain locks or two core locks. No frame allocation, user-memory access or last unref under an endpoint, handle-table or Wait_Set lock. On amd64 and rv64, every spin with interrupts masked serves TLB shootdowns (`relax`), or two cores deadlock; the console lock is exempt (its holder waits for no core).
 
-Aim to make the order checkable: a lock type carries its rank and acquiring needs a token of lower rank. Whether Vestra expresses this well is unverified.
+Aim to make the order checkable: a lock type carries its rank and acquiring needs a token of lower rank. C cannot check this at compile time; a debug build checks ranks at run time.
 
 ### 2.7 Portability seam
 
-One protocol, `Machine` (the original's Crucible), implemented for arm64, amd64, rv64 and the host: saved frames, page tables, shootdown, interrupt lines, timer, counter, kicks, console, physical words. The portable core touches hardware only through it. A new member lands with its first use in all four. In Vestra the core module `forbid`s `Asm`, `Mmio` and, if practical, `RawMemory`.
+One protocol, `Machine` (the original's Crucible), implemented for arm64, amd64, rv64 and the host: saved frames, page tables, shootdown, interrupt lines, timer, counter, kicks, console, physical words. The portable core touches hardware only through it. A new member lands with its first use in all four. The build checks that the core has no inline assembly and includes no device header.
 
 ### 2.8 Limits
 
@@ -164,7 +164,7 @@ No Stale or Poisoned `[changed: F-kernel-16]`.
 
 ### 3.3 Operations
 
-One operation, one number, one typed signature; no operation-code multiplexers `[changed: F-kernel-13]`. A single interface description (a Vestra data module) generates numbers, stubs, the rights table, statuses and man-page tables. Numbers are dense. Until an RC feature freeze (decision 30) numbers may be reassigned at any build, there is no call-count ceiling or baseline, and kernel and programs are rebuilt together; a build stamp refuses a program built for another kernel interface.
+One operation, one number, one typed signature; no operation-code multiplexers `[changed: F-kernel-13]`. A single interface description (a table in one file, read by a generator) generates numbers, stubs, the rights table, statuses and man-page tables. Numbers are dense. Until an RC feature freeze (decision 30) numbers may be reassigned at any build, there is no call-count ceiling or baseline, and kernel and programs are rebuilt together; a build stamp refuses a program built for another kernel interface.
 
 | Group | Operations (needed right) | Notes |
 |---|---|---|
@@ -198,7 +198,7 @@ One operation, one number, one typed signature; no operation-code multiplexers `
 - Handover: a thread woken by a call, reply, notice, raise or ring, with no core idle, goes to the front of the waker's queue and runs for the rest of the waker's slice, only between timeshare contexts of equal priority with no budget, one per core at a time. The caller's priority is donated to the server thread for the call `[changed: F-kernel-11]`.
 - Bulk data goes through shared Memory and rings.
 
-In Vestra: the reply token is a `linear` type in the server library, so a path that forgets to reply does not compile.
+In the server library a path that forgets to reply is caught by a debug-build check.
 
 ### 3.5 Memory and mappings
 
@@ -325,7 +325,7 @@ ChaCha20 keyed at boot from the CPU instruction (RNDR, RDSEED/RDRAND), the firmw
 
 ### 3.11 The shared ring
 
-Used by every byte or record channel in the system, session events included (fixed-size slots; large payloads by reference). Bulk protocols share one submission/completion slot header, defined with the queue library in the system layer. One Vestra implementation for kernel and user space, generic over its memory operations so the model checker runs the same code `[changed: F-kernel-15]`. It makes no system calls; it tells its caller when to ring or sleep. Little-endian.
+Used by every byte or record channel in the system, session events included (fixed-size slots; large payloads by reference). Bulk protocols share one submission/completion slot header, defined with the queue library in the system layer. One C implementation for kernel and user space, generic over its memory operations so the model checker runs the same code `[changed: F-kernel-15]`. It makes no system calls; it tells its caller when to ring or sleep. Little-endian.
 
 | Offset | Content |
 |---|---|
@@ -356,7 +356,7 @@ BYTE_STREAM
 
 Peer death is not part of the ring: it is the Doorbell's gone bits.
 
-In Vestra: each side is an affine endpoint over a `MutSpan`; a slot lent for filling is a `nonescaping` view that cannot outlive publish.
+Each side is an opaque endpoint; a slot lent for filling is valid until publish.
 
 ### 3.12 Boot interface
 

@@ -53,7 +53,7 @@ These apply to every service. The original had each service solve them separatel
 - One server library for every service: [system §4.7](system.md), with these file kinds. A service declares files: **text** (whole-value read, line write), **stream** (read waits for data, write waits for room), **ctl** (one command per write), **directory** (static or refreshed on walk), **typed** (hands out a session of a protocol).
 - A stream is either shared or **per channel** (each open has its own reader state).
 - A held call (read with no data, write with no room) is woken by `ready(file)`. `ready` wakes every held call on that file and only that file. A service that makes several files over one source must signal each; the library should make the waiter set belong to the **source object**, not the file name, so this cannot be forgotten `[changed: F-services-42]`.
-- **Server model.** One dispatcher thread per server, which may keep reply tokens and answer them later. Fibers are a library convenience over that, not a second model: a held call may be a parked fiber (SPEC §12.6, §12.7).
+- **Server model.** One dispatcher thread per server, which may keep reply tokens and answer them later. A held call is a reply token kept in a table.
 - **Clients** need not block: `call_start` returns a pending call that is a wait-set source and can be cancelled, and several calls may be in flight on one session ([kernel §3.4](kernel.md)).
 - **Cancel** is the kernel's. When a held call is cancelled, times out or loses its caller, the server gets CALL_GONE naming the token and drops the waiter `[changed: F-services-14]`. There is no cancel message or method. A client that must know whether a write happened uses an operation that says so.
 - Errors come from the one error enum of the system layer.
@@ -63,7 +63,7 @@ These apply to every service. The original had each service solve them separatel
 - Scope is **deny by default**: a client with no scope words gets nothing beyond the harmless read-only files `[changed: F-services-01]`.
 - Each mutating interface has its own grantable tree: e.g. `power/status` and `power/test` are different grants; `console/write`, `console/handoff`, `input/kbin`, `input/mousein`, `time/ctl` likewise `[changed: F-services-35, F-services-39]`.
 - A client object (conversation, stream, lease, auth session, port reader) belongs to the session that made it and dies with that session. It is named in other clients' views for listing only, never openable by them.
-- Vestra: these are capability values; a `capability struct` with a private field cannot be minted outside its service (SPEC §8.1). Conversations and leases are `linear` handles so a path that forgets to close does not compile (SPEC §5.5).
+- These are opaque handle types that only their service constructs; the kernel handle behind each is what is enforced. Conversations and leases are closed on every path (`[[nodiscard]]`, cleanup attribute, leak check in debug builds).
 
 ### 2.3 Bounds
 Every queue, table and pool has a stated bound and a stated behaviour at the bound. No thread or fiber is created by a remote peer without a global and a per-peer limit `[changed: F-services-08]`.
@@ -153,7 +153,7 @@ One configuration authority per interface: `ipifc/N/ctl` chooses `dhcp` or `stat
 Internal structure (proposed):
 - One fiber/thread owns the stack; clients and the device post work to it. No global lock shared by every conversation and the sender `[changed: F-services-25]`.
 - Events carry the conversation they concern; only its waiters wake.
-- One copy each way: device buffer → connection receive ring → client ring. Vestra: `Span`/`MutSpan` views over the ring; packet buffers are `linear` and returned to the device by consuming them.
+- One copy each way: device buffer → connection receive ring → client ring. Views over the ring; a packet buffer is returned to the device exactly once, checked in debug builds.
 - Table sizes are one constant per protocol, and the number advertised equals the number that works: e.g. 64 TCP and 32 UDP conversations, TIME-WAIT kept outside the connection table `[changed: F-services-21]`. Buffers allocated per live connection (proposed 256 KiB each way, grown on demand).
 
 `ipifc/N/status` reports only real values `[changed: F-services-29]`.
@@ -209,7 +209,7 @@ plain port 564 (optional, off by default): unauthenticated 9P2000 for v9fs/9fron
 | `log` | the log ring's tail since boot, then follow, with sequence numbers |
 | `push` | files into memory on the node, length and SHA-256 checked before use |
 | `run` | start a pushed program |
-| `restart` | restart a service or driver, or replace it with a pushed one; hot reload a `loadable` image or a library ([system §11](system.md)) |
+| `restart` | restart a service or driver, or replace it with a pushed one; install a pushed program or library ([system §11](system.md)) |
 | `warmboot` | start a pushed kernel and bootfs without firmware ([platform §4.4](platform.md)) |
 | `update`, `commit`, `rollback` | slot update and trial ([platform §3.5, §4.2](platform.md)) |
 | `reboot` | `reboot other` asks the loader to start the other OS once ([platform §4.1](platform.md)) |
@@ -252,7 +252,7 @@ Lock screen: factotum is the password checker and is the compositor's lock clien
 
 Storage: `keep` keys in `/data/lib/factotum/`, atomic replace, encrypted by the volume. The node key is the exception: it is one of the node files on the ESP (§2.5, decision 25). Slot images carry no secrets.
 
-Vestra: the secret-holding types are not `Copy` and zero themselves in `deinit`; session handles are `linear`.
+Secrets are zeroed on close (`memset_explicit`) and never copied into a second buffer.
 
 ### 3.6 Unlock answerer (deferred)
 

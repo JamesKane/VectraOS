@@ -17,7 +17,7 @@ M6 then has nothing left to invent but hardware.
 | `net`: Ethernet, ARP/NDP, IPv4/IPv6, DHCP, ICMP, UDP, TCP, `/net` with grants ([services §3.1](../design/services.md)); `ndb` (`cs`, `dns`, [services §3.2](../design/services.md)) | SNTP (M12); TLS client (not in RC1: [scope](../architecture/scope.md) does not ask for it) |
 | `factotum`: what `noise-ik` and the node key need, per-client scope ([services §3.5](../design/services.md)) | keys kept on a volume, consent prompts, lock screen (M9, M10) |
 | `gate`: Noise, trust list, built-in session operations, then 9P export and import ([services §3.3](../design/services.md), [system §6](../design/system.md)) | swarm; rc behind `session <command>` (M11) |
-| operations `status`, `log`, `push`, `run`, `warmboot`, `update`, `commit`, `rollback`, `reboot`, `panic-record` | `restart` and image reload (M8) |
+| operations `status`, `log`, `push`, `run`, `warmboot`, `update`, `commit`, `rollback`, `reboot`, `panic-record` | `restart` (M8) |
 | warm boot; heartbeat-gated watchdog; unconfirmed-boot deadline | real devices (M6) |
 | ESP service (FAT32 read and write), `update`, trial modes | NVMe (M7); `update-loader` beyond the refusal in R2 |
 | the remote set as one checked list; `vx` host commands | `vx` running on the node |
@@ -49,7 +49,7 @@ M6 then has nothing left to invent but hardware.
 | warm boot | launcher orders quiesce per R8 and [drivers §4.5](../design/drivers.md); kernel per [kernel §4.5](../design/kernel.md). The running system builds BootInfo and passes a fresh entropy seed and the node files on |
 | unconfirmed boot | [platform §4.2, §4.5](../design/platform.md) and R7: supervisor heartbeat only while every remote-set member answers |
 | trial | [remote-loop §5](../architecture/remote-loop.md). The loader half is M1's; this adds `stage`/`commit`/`rollback`, `confirmed` and `auto` |
-| `vx` | push, reconnect, follow, confirm, collect records, run the §8 faults before a remote-set push (R11); keeps the client of each committed base (R12); counts host-OS boots. Build, image and QEMU are Swift; the session client is Vestra on the hosted target (34) |
+| `vx` | push, reconnect, follow, confirm, collect records, run the §8 faults before a remote-set push (R11); keeps the client of each committed base (R12); counts host-OS boots. all of it in C (46) |
 
 ## Order inside the milestone
 
@@ -67,7 +67,7 @@ M6 then has nothing left to invent but hardware.
 
 | Interface | Used by |
 |---|---|
-| session operation protocol and roles | M6, M7, M8 (`restart` and reload are added to it) |
+| session operation protocol and roles | M6, M7, M8 (`restart` is added to it) |
 | push staging and the exec holder | M8 |
 | warm boot order and refusal (R8) | M6, M7 |
 | ESP service: files under a GUID-named partition, `\vectra\store\` to the launcher only | M7; M9 (trusted store users) |
@@ -124,5 +124,5 @@ configuration listing and copies them over (read-only, one host boot, recorded).
 
 ## Questions
 
-None. Decided (34): the session client in `vx` is written in Vestra for the
+None. Decided (46): `vx` is written in C23.
 hosted target here, so the wire and handshake code exists once.

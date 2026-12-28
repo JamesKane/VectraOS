@@ -41,8 +41,8 @@ read but not run. "Unverified" marks what was not checked. Values marked
 | push | files go into memory on the board, with length and SHA-256 checked before use | session |
 | warm boot | new kernel and bootfs from memory, no firmware; nothing is written to disk | push, device quiesce |
 | update | [platform §3.5, §4.2](../design/platform.md): write the other slot, trial it, commit or fall back | push, NVMe, ESP service |
-| module push | replace a service, driver or program in place, or hot-reload a `loadable` image or a shared library ([system §11.11](../design/system.md)) | push, supervisor; hot reload needs the linking items |
-| host tool | `vx`: build, push, reconnect, follow the log, confirm, collect records. Build, image and QEMU are Swift; the session client is Vestra on the hosted target (decision 34) | host unit tests against QEMU |
+| module push | replace a service, driver, program or library and restart what uses it ([system §11.9](../design/system.md)) | push, supervisor |
+| host tool | `vx`: build, push, reconnect, follow the log, confirm, collect records. C23 throughout; the session client shares the wire code with the target (decision 46) | host unit tests against QEMU |
 
 ## 3. Minimum path, in order
 
@@ -52,7 +52,7 @@ read but not run. "Unverified" marks what was not checked. Values marked
 | A (QEMU) | SMMUv3 (arm64 `iommu=smmuv3`), devmgr, virtio-net, `net`, `factotum`, `gate`; push, run, log, panic record, warm boot; then virtio-blk, ESP service, update | the fault list in §8 passes | not used |
 | B (board) | PL011 (DBG2) console, GICv3/ITS, ACPI and PCIe enumeration, **SMMUv3 on the PCIe unit**, RTL8126 behind it, the same remote set and warm boot | a session, then a warm boot into a rebuilt image and back | one deploy of a **base image** to VectraOS's ESP |
 | C (board) | NVMe behind its write gate, ESP service, update with trial, commit and fallback | the base image replaces itself; a broken one falls back | only for recovery |
-| D (board) | module push, service and driver restart; hot reload when the linking items exist | a driver changes without a warm boot | only for recovery |
+| D (board) | module push, service and driver restart | a driver changes without a warm boot | only for recovery |
 
 The desktop, audio, the volume and the other base components come after stage C
 and are developed through this loop, up to RC1. GPU, NPU and VPU come after RC1.

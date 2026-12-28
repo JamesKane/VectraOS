@@ -6,7 +6,8 @@ until it is in the Decided table.
 
 33 to 43, from the [milestone designs](../milestones/README.md), were decided
 as recommended ("Yes, as recommended"); 42 is applied at M13. 44 and 45, from
-the library reload design, are decided too.
+the library reload design, are decided too, and are
+superseded by 47.
 
 ## Open
 
@@ -33,8 +34,8 @@ No numbered question is open.
 | 15 | 2026-12-27 | Is a board run owed for driver changes before a release? | Yes, owed and recorded before a release. It does not block a merge (14). | drivers §7 |
 | 16 | 2026-12-27 | May implementers use the clean-room Valhall and panthor specs? | Yes, under the same clean-room rule as before. Not needed for RC1. | graphics Q1 |
 | 17 | 2026-12-27 | Drop hard links, symlinks, and uid/gid/mode/atime? | Yes. | storage Q1 |
-| 18 | 2026-12-27 | May user-built modules be loaded into the compositor and other trusted processes? | Yes, only with the `push` right, with a lamp while loaded. | system §11.14 |
-| 19 | 2026-12-27 | Except a linking model from Vestra's feature freeze? | Yes: "that's implied, yes." | [vestra-requirements](vestra-requirements.md) |
+| 18 | 2026-12-27 | May user-built modules be loaded into the compositor and other trusted processes? | Yes, only with the `push` right, with a lamp while loaded. | system §11.12 |
+| 19 | 2026-12-27 | Except a linking model from Vestra's feature freeze? | Yes: "that's implied, yes." | vestra-requirements (removed, see git history) |
 | 20 | 2026-12-27 | Who owns the file page cache? | `fs` owns cache and eviction; the kernel adds a machine-wide pressure signal; no kill bands. | X-13 |
 | 21 | 2026-12-27 | Does a supply need a kernel object? | No: devmgr derives one register lease per (instance, supply set); the kernel adds shared-line delivery and a Trap function mask. | X-16 |
 | 22 | 2026-12-27 | Is `keyd` its own service? | Yes: trusted prompt when the compositor is up, console otherwise. | X-25 |
@@ -48,7 +49,7 @@ No numbered question is open.
 | 30 | 2026-12-27 | When is versioning enforced? | "None of the protocol versioning is enforced until the feature freeze for a release candidate to avoid the churn problem." | [decisions](../design/decisions.md) |
 | 31 | 2026-12-27 | Does amd64 stay? | "AMD on QEMU has to remain for keeping [seams] clean, but yes." Built and tested from the start; a build break blocks merges (14); amd64 features are not RC1 release criteria. | [scope](scope.md) |
 | 32 | 2026-12-27 | Split the loader so each slot carries its BootInfo builder? | Yes, before the first board deploy. | remote-loop §5 |
-| 33 | 2026-12-27 | Should Vestra's hot reload rules replace system §11's carry-over and migration? | Yes. No changeable or special statics or `@thread_local` in reloadable images, the state's type belongs to the host, no migration; one set of runtime symbols stays in the root. **Overridden in part by decision 2, see the note below.** | system §11, [vestra-requirements](vestra-requirements.md) |
+| 33 | 2026-12-27 | Should Vestra's hot reload rules replace system §11's carry-over and migration? | Yes. No changeable or special statics or `@thread_local` in reloadable images, the state's type belongs to the host, no migration; one set of runtime symbols stays in the root. **Overridden in part by decision 2, see the note below.** | system §11, vestra-requirements (removed, see git history) |
 | 34 | 2026-12-27 | What language is the host tool `vx` written in? | Swift for build, image and QEMU; the session client in Vestra on the hosted target at M5. | platform §7.1 |
 | 35 | 2026-12-27 | Does RC1 defend against speculative execution? | No mitigations beyond firmware defaults (a hobby system, not hardened), recorded, with the entry path left able to take them later. | kernel §3.1 |
 | 36 | 2026-12-27 | May the first board deploy delete the original's installed system? | Yes, after copying its files off. No other partition is touched. | [remote-loop](remote-loop.md), M6 |
@@ -59,10 +60,12 @@ No numbered question is open.
 | 41 | 2026-12-27 | Does RC1 need an SD host (SDHCI) driver? | No. The slot works through USB storage, which satisfies "SD". SDHCI is written when a board needs it. | [scope](scope.md), drivers §6.2 |
 | 42 | 2026-12-27 | Which gates switch on at RC1 stabilisation? | Both architectures build; host unit and QEMU boot tests; the remote-loop fault list; versioning checks. Budgets, size and lint only report. A board run is owed per release, never per merge. Decided now, applied at M13. | [M13](../milestones/M13-rc1-stabilisation.md) |
 | 43 | 2026-12-27 | Must builds after RC1 read an RC1 volume and trusted store? | Yes. From the freeze, on-disk formats change only behind a version or feature flag. | [decisions](../design/decisions.md), storage §3.1 |
-| 44 | 2026-12-27 | May a library with unchecked code be replaced in running programs? | Yes: "The user knows what they are doing, if they are reloading a library." Reloading is the author's vouching that SPEC §13.5 asks for: no assertion key, no epoch. `vx reload` reports which libraries with unchecked code it replaced. | [system §11.9](../design/system.md) |
-| 45 | 2026-12-27 | Should added `public` items, and edits to generic or inlined bodies, reload live? | Restart for now. Vestra's comparison refuses them. `vx` counts refusals by reason, and the owner takes it back to the compiler team once it is clear how often it gets in the way. | [system §11.11](../design/system.md) |
+| 44 | 2026-12-27 | May a library with unchecked code be replaced in running programs? | Yes: "The user knows what they are doing, if they are reloading a library." Reloading is the author's vouching that SPEC §13.5 asks for: no assertion key, no epoch. `vx reload` reports which libraries with unchecked code it replaced. | superseded by 47 |
+| 45 | 2026-12-27 | Should added `public` items, and edits to generic or inlined bodies, reload live? | Restart for now. Vestra's comparison refuses them. `vx` counts refusals by reason, and the owner takes it back to the compiler team once it is clear how often it gets in the way. | superseded by 47 |
+| 46 | 2026-12-27 | What language is VectraOS written in? | **C23**, the whole system and `vx`: "standard modern C23 instead. No indictments on the Swift or Vestra languages. Simply C is well known and has a larger potential developer base to attract." | [platform §7.3](../design/platform.md) |
+| 47 | 2026-12-27 | Keep in-process hot reload? | No: "We can descope the hot-reload in the OS and make it work more traditionally." Shared libraries and plugins stay; new code takes effect when a program or service restarts. Supersedes the reload half of 2, and 33, 44 and 45. | [system §11](../design/system.md) |
 
-**Note on 33 (2026-12-27).** The question did not say that, under Vestra's
+**Note on 33 (2026-12-27), history: see 46 and 47.** The question did not say that, under Vestra's
 rules, a library loaded with a program (toolkit, text, theme, ipc, std) would
 no longer reload and would change only when the program restarts. "It still
 meets decision 2" was wrong. The owner did not intend that, and decision 2's
@@ -72,7 +75,7 @@ interface hash with an exact match, every check before anything runs, no
 unload, no load-time code, no migration, and the three rules for an image a
 program opens itself. What is added: libraries are replaced by generation
 ([system §11.11](../design/system.md)). Vestra has since specified this (SPEC
-§13.5, [vestra-requirements](vestra-requirements.md)), with one set of runtime
+§13.5, vestra-requirements (removed, see git history)), with one set of runtime
 symbols given up for one in each image. What stays impossible: a layout change
 under a running program, and an interface change without rebuilding and
 restarting the users.

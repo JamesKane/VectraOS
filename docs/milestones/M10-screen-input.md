@@ -23,7 +23,7 @@ the trusted prompt and lock. The same in QEMU.
 |---|---|
 | M3, M4 | launcher and per-client services; devmgr, leases, DMA, interrupts, provider claims |
 | M6 | ACPI, ITS, PCIe and SMMUv3 on the board; `platform_framebuffer` |
-| M8 | reload of `loadable` images, so compositor and providers are built hackable from the start (desktop §3.11) |
+| M8 | push and service restart |
 | M9 | lock flag and grants in the trusted store; `keyd` asker; theme files on the volume (built-in face and theme without it) |
 
 ## Parts and how they fit
@@ -93,7 +93,7 @@ Notes, no LLD (the design page settles it, or a mistake is cheap to fix):
 - QEMU: keyboard and pointer drive two client windows; prompt and lock swallow input no client can reach; compositor restart brings windows back; a hung client and a missing layout provider cost no frames.
 - Board: the desk at the monitor's preferred mode through linlon, confined by the display SMMU; a provoked DMA outside an attach faults and is reported; hotplug recovers.
 - Lock survives a compositor restart and a reboot.
-- Reload a compositor `loadable` image in place with its lamp showing (decision 18).
+- Load a pushed plugin into the compositor with its lamp showing (decision 18).
 - `compose.cpu_1080p` recorded, and a 4K figure.
 
 ## Risks and unknowns

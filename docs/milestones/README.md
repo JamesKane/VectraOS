@@ -53,7 +53,7 @@ In order. Each needs the ones before it, except where "needs" says otherwise.
 
 | M | Name | Delivers | Where |
 |---|---|---|---|
-| 0 | Toolchain | Vestra builds freestanding arm64 and amd64 programs; build tool; repository layout. The linking model is delivered for loading by M3 and for reload by M8 | host |
+| 0 | Toolchain | C23 builds for freestanding arm64 and amd64; build tool; repository layout | host |
 | 1 | Boot and kernel core | fixed loader, boot stage, BootInfo; memory, domains, threads, scheduling, console, panic record, trace events, ring module, first-program loading | QEMU |
 | 2 | Kernel IPC and objects | capabilities, sync and async calls, waits, Counter, rings between programs, pager operations, userboot | QEMU |
 | 3 | System layer | shared libraries and loader, launcher and supervision, namespaces, Node protocol, bootfs service, log, minimal `/proc` | QEMU |
@@ -61,15 +61,12 @@ In order. Each needs the ones before it, except where "needs" says otherwise.
 | 5 | Remote loop | net, ndb, factotum, gate, push, warm boot, ESP service, update with trial and fallback | QEMU |
 | 6 | Board session | ACPI, GIC ITS, PCIe, SMMUv3, RTL8126, warm boot; VectraOS the default boot entry | 6 Plus |
 | 7 | Board storage and update | NVMe, the board updates and falls back on its own disk | 6 Plus |
-| 8 | Live change | module push, service and driver restart, hot reload of `loadable` images and libraries | both |
+| 8 | Live change | module push, service and driver restart | both |
 | 9 | Volume | Taisce, encryption, keyd, the trusted store's users | both |
 | 10 | Screen and input | USB and HID, display engine, compositor on the CPU | both |
 | 11 | Desktop | toolkit, text, terminal, rc, deskbar, tracker, preferences | both |
 | 12 | Rest of the base | audio, SD and USB storage, power and clock policy, remaining providers, thermal, RTC, time, the rest of `/proc`, stored crash records | both |
 | 13 | RC1 stabilisation | feature freeze, versioning and decision 42's gates switched on, fixes | 6 Plus |
-
-The language work (M0, and the linking model for M3 and M8) is in the Vestra
-repository and has the longest lead. HLDs and LLDs do not wait for it.
 
 Questions for the owner are in
 [open-decisions.md](../architecture/open-decisions.md), by number.

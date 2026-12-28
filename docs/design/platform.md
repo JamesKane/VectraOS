@@ -90,7 +90,7 @@ Operations and refusals:
 
 ### 3.3 BootInfo (replaces `kernel/kernel/include/handoff.h`)
 
-The only definition of the record the boot stage gives the kernel ([kernel §3.12](kernel.md) says where it goes). `@repr(C)`: magic, version field, byte size, arch, build stamp. Offsets asserted at `comptime`. Arrays are (physical address, count) pairs in boot-claimed memory.
+The only definition of the record the boot stage gives the kernel ([kernel §3.12](kernel.md) says where it goes). A C struct of fixed-width fields: magic, version field, byte size, arch, build stamp. Offsets checked with `static_assert` and `offsetof`. Arrays are (physical address, count) pairs in boot-claimed memory.
 
 | Group | Fields |
 |---|---|
@@ -107,7 +107,7 @@ The only definition of the record the boot stage gives the kernel ([kernel §3.1
 | amd64 | APIC ids (boot first), LAPIC base, PM1a port and S5 value |
 | rv64 (when it joins) | hart ids and interrupt-file index, APLIC base, IMSIC base and stride, identity/source counts, Sstc and Svpbmt on every hart |
 
-Devices beyond what the kernel needs before user space are found by the bus manager from the RSDP, not at boot [changed: F-platform-12]. In Vestra the boot stage can hand out bounds-checked views; the structure that crosses the jump holds only integers. The kernel passes userboot a read-only page with the user-visible facts: slot, trial, boot partition GUID, warm-boot count, console.
+Devices beyond what the kernel needs before user space are found by the bus manager from the RSDP, not at boot [changed: F-platform-12]. The structure that crosses the jump holds only integers. The kernel passes userboot a read-only page with the user-visible facts: slot, trial, boot partition GUID, warm-boot count, console.
 
 Boot stage and kernel travel together in a slot, so a change to this record needs no new loader and keeps fallback (decision 32). A kernel given a record whose size or stamp it does not expect stops, and the trial falls back. The kernel also passes userboot the node files as a read-only Memory.
 
@@ -146,7 +146,7 @@ Kept rules for a later on-device installer (`system/install/lib/Plan.swift`, D18
 | `lib/acpi` | one ACPI table module [changed: F-platform-12] | boot stage, kernel, bus driver |
 | `lib/handoff` + `handoff.h` | BootInfo module | boot stage, kernel, warm boot |
 | `lib/crashlog` | panic record | kernel, reader |
-| `lib/fmt`, `lib/rt` | drop: Vestra library; toolchain supplies `memcpy/memmove/memset/memcmp` | |
+| `lib/fmt`, `lib/rt` | keep the job, rewrite: part of our C runtime, `memcpy/memmove/memset/memcmp` included | |
 | `lib/fdt`, `lib/dtacpi` | defer [changed: F-platform-15] | |
 | `lib/quiesce` | the kernel's panic and warm-boot quiesce list, `quiesce_register` ([kernel §3.7](kernel.md)) | devmgr, kernel |
 | `lib/check` | exhaustive interleaving model checker: keep the idea (§4.6) | tests |
@@ -232,7 +232,7 @@ Until RC1 stabilisation only a broken build (amd64 or arm64) blocks a merge. Tes
 
 | Layer | What | Rule |
 |---|---|---|
-| host unit | every pure module (plans, parsers, state machines) built for the host | default for new logic; `vestra test` |
+| host unit | every pure module (plans, parsers, state machines) built for the host | default for new logic; `vx test` |
 | kernel host tests | kernel core against a fake machine interface (as `kernel/kernel/tests`) | keep |
 | model check | exhaustive interleavings of the real code through a checked-memory type (ring, DMA lifetimes, leases, kernel object lifetimes); mutations prove the checker can fail | keep |
 | parser fuzz | ELF, ACPI, records, FAT: mutated input, no trap, bounded | proposed |
@@ -266,8 +266,7 @@ Limits are targets until first recorded; most were never met or are unmeasured o
 | `sys.spawn_to_main`, `app.first_frame` | 200 µs static (dynamic: report); 50 ms |
 | `sys.copy_64m`, `gate.tread_4k` | 256 ms (target 64 ms); 50 µs |
 | `sys.open_read_close` | set at first measurement |
-| `dl.bind_toolkit`, `dl.private_per_process`, `reload.check_commit`, `reload.edit_to_run` | 3 ms; report; 5 ms; 1 s for a 10k-line module, and for a library to the last process that takes it |
-| `dl.table_call` | cost of a call through an import table over a direct one, report (system §11.13) |
+| `dl.bind_toolkit`, `dl.private_per_process` | 3 ms; report |
 | `idle.wakeups` | 0 over 60 s, excluding network traffic (kernel: 500 ms window) |
 | `drivers.irq_wakeups` | count per 60 s on an idle desktop, report |
 | `desktop.rss`, `services.rss` | 256 MiB 45 s after start (106 MB measured); 32 MiB, page cache excluded |
@@ -286,7 +285,6 @@ Limits are targets until first recorded; most were never met or are unmeasured o
 | `gpu.mali.empty_job`, `gpu.mali.gpu_boot`, `gpu.mali.frame_*`, `gpu.mali.shader_compile`, `gpu.mali.compose_4k`, `gpu.mali.compose_under_load`, `gpu.mali.draw_record` (after RC1; [graphics §7](graphics.md)) | report |
 | `game.frame_error`, `editor.steady` (later) | p99 ≤1 ms; 0 drops, 0 allocations in layout and paint |
 | `size.slot_payload`, `size.kernel` | 96 MiB; 800 KiB arm64/amd64 (222-312 KB measured) |
-| `driver.unsafe_lines` | report; aim: falls, new driver 0 (`vestra audit --unsafe`) |
 | `test.arch_run` | ≤5 min on a quiet dev machine |
 
 Not carried: retain/release symbol checks, self-test-symbol check beyond one "release has no tests" check, per-library line ceilings, a ceiling on the number of kernel calls (nothing is held still before a freeze).
@@ -305,18 +303,18 @@ Not carried: retain/release symbol checks, self-test-symbol check beyond one "re
 | amd64 TSC rate without CPUID: minimum of ten 2 ms firmware stalls (SMM only lengthens) | `AthanorProfile.swift` |
 | ACPI power-off on PCs: PM1a port from FADT, SLP_TYPa from DSDT `_S5_`, SLP_EN bit 13 | `Acpi.swift` |
 | FADT ARM flags bit 1: PSCI uses HVC, else SMC | `AthanorProfile.swift` |
-| UEFI calls are Microsoft x64 ABI on amd64 (`@extern("efiapi")` in Vestra; no C shim) | `boot/include/efi.h` |
+| UEFI calls are Microsoft x64 ABI on amd64 (`__attribute__((ms_abi))` or a Windows target; no shim) | `boot/include/efi.h` |
 | SpacemiT K1: access to a clock-gated block stalls the CPU; its U-Boot gives devicetree only and keeps MACs in an I2C EEPROM | `BoardEeprom.swift`, D154 |
 | Firmware may lack a removable-path or variable guarantee: the other OS stays the board's default boot entry until the base image holds a session, then VectraOS becomes it (decision 23) | D187, D192 |
 | Kernel function alignment changes hot-path timing by several percent on A720 (32-byte vs 64 measured); re-measure with the new compiler | `kernel/tools/build-kernel.sh` |
 | QEMU: virtio devices need `iommu_platform=on,disable-legacy=on`, and arm64 `iommu=smmuv3` to run behind the SMMU; edk2 arm64 waits 5 s without `-boot menu=on,splash-time=0`; a reset with `-no-reboot` ends QEMU, so a panic must not count as clean exit; rv64 flash images must be 32 MiB | `kernel/tools/check-boot-uefi.sh`, `tools/qemu.sh` |
 | macOS `ar` writes empty archives from ELF objects; use the LLVM one | `tools/toolchain/README.md` |
 
-## 7. Build and tools for Vestra
+## 7. Build and tools
 
 ### 7.1 Shape
 
-One driver, `vx`, written in Vestra or, until Vestra can host it, any one host language; it calls `vestra build` for code and does images, disks, QEMU, board and judging itself. Code is declared only in Vestra package manifests (targets, one home image per package (system §11.1), `cfg` features, panic behaviour, `forbid` lists) [changed: F-platform-18, -19]. Release = same build with the `debug` feature off; no second set of sources. A clean checkout needs the Vestra toolchain, QEMU and edk2 firmware; nothing else.
+One driver, `vx`, written in C; it calls the compiler and linker and does images, disks, QEMU, board and judging itself. Modules and their dependencies are declared once, in a description `vx` reads (targets, features, panic behaviour) [changed: F-platform-18, -19]. Release = same build with the `debug` feature off; no second set of sources. A clean checkout needs the pinned Clang and lld, QEMU and edk2 firmware; nothing else.
 
 Services and programs are dynamic ([system §11](system.md)). The loader, boot stage, kernel, userboot, bootfs and the remote set are static (the last three stand alone beside the system image, system §11.1).
 
@@ -330,9 +328,9 @@ Services and programs are dynamic ([system §11](system.md)). The loader, boot s
 | `bench`, `loc`, `mutate`, `man --check`, `hardware`, `firmware`, `trace` | yes, when their subject exists | |
 | `elf2efi`, `library-note`, `abi-stamp` | only if needed | `abi-stamp` idea (a program refuses a kernel from a different build) is worth keeping: it is the build stamp, not versioning |
 | `icount` | defer | |
-| `rc-oracle`, `acpi` corpus, `dtc`, `shaders`, `npu`, `theme`, `mathgen`, `reload` | owned by their areas; not part of the core tool | |
+| `rc-oracle`, `acpi` corpus, `dtc`, `shaders`, `npu`, `theme`, `mathgen` | owned by their areas; not part of the core tool | |
 
-**`vx`'s language** (decision 34): the build, image and QEMU parts are Swift, which the compiler's build already needs. The session client (`push`, `session`, `update`) is written in Vestra for the hosted target at M5, so the wire and handshake code exists once.
+**`vx`'s language** (decision 46): C23, so the wire and handshake code exists once.
 
 ### 7.2 Keep / drop
 
@@ -348,18 +346,28 @@ Services and programs are dynamic ([system §11](system.md)). The loader, boot s
 | manual checked in CI (owned elsewhere) | `CheckNoArc`, `CheckNoPlaceholder`, `CheckNoEndlessDestroy`, `rv64-swiftc.sh`, `bridge.c` [changed: F-platform-26] |
 | no third-party code on the device (D4) | ports of GPL/LGPL benchmarks as release gates |
 
-### 7.3 What Vestra must provide before boot code can be written
+### 7.3 Language and toolchain
 
-Unverified against the compiler (it generates no code today, `Vestra2/README.md`). The spec has `cfg`/`@when`, `@extern("efiapi")`, `asm`, `@naked`, `@panic_handler`, linkage attributes, `@repr(C)`, `vestra test`/`audit`. To confirm: PE32+ output or a stable ELF the converter accepts; static PIE with relative relocations only; section/entry/base control (linker script or equivalent); `@nofp` for loader and kernel; rv64 soft-float; host-target builds of the same modules; structured test output.
+**C23** (decision 46), with assembly and compiler attributes where the standard has no way to say it. Proposed, until M00-1 settles it:
 
-Shared libraries and hot reload (system §11) add their own needs: [vestra-requirements.md](../architecture/vestra-requirements.md). The static pieces (§7.1) do not wait for it.
+| Item | Choice |
+|---|---|
+| compiler and linker | Clang and `ld.lld`, pinned version; `-std=c23`, `-ffreestanding` for kernel and boot; `lld-link` PE32+ output for the loader and boot stage |
+| arm64 kernel and loader | `-mgeneral-regs-only` |
+| warnings | `-Wall -Wextra -Werror` for our own code |
+| stack | `-fstack-clash-protection`, `-Wframe-larger-than` |
+| hardening | `-ftrivial-auto-var-init=zero`; UBSan bounds and overflow traps in the kernel; `<stdckdint.h>` for sizes from untrusted input |
+| host tests | the same module built for the host with AddressSanitizer and UndefinedBehaviorSanitizer |
+| libraries | our own C runtime, strings, containers and formatting: no third-party code on the device (D4) |
+
+C checks neither ownership nor bounds. Where these pages give an object one owner or a limited lifetime, the rule holds by API shape (opaque types, `[[nodiscard]]`, the cleanup attribute), a debug-build check and a test, not by the compiler.
 
 ### 7.4 Ports and toolchain
 
-The original's ports (glmark2 GPL-3.0, vkmark LGPL-2.1, Vulkan CTS) need the patched C++ toolchain; sources are fetched, only patches in tree. There are none while Vulkan is delayed. When Vulkan returns, C/C++ is revisited: a C toolchain port, or running the CTS by some other route. Performance comparisons with other OSes (`tools/peer-bench`, D127) need only a portable C row file built for the peers; the Vestra rows are a separate program.
+The original's ports (glmark2 GPL-3.0, vkmark LGPL-2.1, Vulkan CTS) are C++ and need a patched toolchain; sources are fetched, only patches in tree. There are none while Vulkan is delayed. When Vulkan returns, C++ is revisited. Performance comparisons with other OSes (`tools/peer-bench`, D127) need only a portable C row file built for the peers.
 
 ## 8. Open questions for the owner
 
 1. Slot payload limit 96 MiB, and programs on the volume rather than in bootfs?
 2. Is a trial commit deadline of 120 s acceptable, and does a warm boot need one of its own?
-3. Language of `vx` before Vestra can run host tools. Decided (34): Swift for build, image and QEMU; the session client in Vestra on the hosted target at M5.
+3. Language of `vx`. Decided (46): C23.

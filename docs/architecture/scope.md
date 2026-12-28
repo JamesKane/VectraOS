@@ -9,7 +9,7 @@ a reading of that and of decision 7; change it freely.
 |---|---|
 | Boot | small fixed loader, a boot stage in each slot, A/B slots, trial and fallback, warm boot, panic record, watchdog |
 | Kernel | the whole kernel, with SMMUv3 |
-| System | launcher, shared libraries, hot reload, namespaces |
+| System | launcher, shared libraries and plugins, namespaces |
 | Remote | [the remote loop](remote-loop.md), update of a running machine |
 | Drivers | devmgr, console, GIC, PCIe, NVMe, SD (the microSD slot, through USB storage; no SDHCI driver), RTL8126, USB (xHCI, HID, storage), display engine and DisplayPort, HD Audio, power, clock, reset, thermal, RTC and the small buses the above need |
 | Services | volume and encryption (with `keyd`), net, ndb, gate, factotum, time, console, input, plumber, /proc and crash records, power, audio, log |

@@ -28,7 +28,7 @@ programs from the boot image.
 | Pager and faults | [kernel §3.5, §4.3](../design/kernel.md) | fault call carries a thread handle |
 | Rings | [kernel §3.11](../design/kernel.md) | M1's module, now with sleep, ring and Doorbell between domains |
 | First program | [kernel §3.12](../design/kernel.md) | userboot gets domain, boot image, log, command line, node files, boot facts |
-| User runtime | [system §2](../design/system.md) (`Sys`) | `Handle`, `ReplyToken` as `unique` and `linear`; a fake endpoint for host tests |
+| User runtime | [system §2](../design/system.md) (`Sys`) | `Handle`, `ReplyToken` with debug-build ownership checks; a fake endpoint for host tests |
 
 ## Order
 

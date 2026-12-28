@@ -81,10 +81,8 @@ Rules:
 | Timeline | device (or received) | a kernel Counter (§3.4) |
 | Buffer (shareable frame) | whoever currently holds it; see §3.5 | |
 
-Vestra shaping: handles are `unique struct`s with `deinit`; a presented image and a submitted-but-unreclaimed
-upload region are `linear`; recorded resource references in a command list are views only if the list cannot
-outlive them, otherwise the list holds reference counts. (Vestra has no shader target in SPEC.md; do not assume
-one.)
+Handles have one owner. A presented image and a submitted-but-unreclaimed upload region are loans that
+return through the timeline. A command list holds reference counts on the resources it records.
 
 ### 3.2 Memory by intent
 
@@ -160,7 +158,7 @@ Buffer { memory, size, format, width, height, stride, modifier (linear | tiled |
 - Sent from client to compositor to display (and to capture, when that exists). Modifier negotiation: intersection of what
   producer and consumers list; linear always listed.
 - Ownership moves on present and returns when the release point is reached. A client has no write access to an
-  image it has presented (in Vestra: present is `sink`, the image comes back from `acquire`).
+  image it has presented (present gives it up; it comes back from `acquire`).
 - The compositor refuses resizable, discardable or pager-backed memory, so a client's death cannot fault it
   (doc, man/5/radharc-window). It maps read only, plus write only where no mapping is cached.
 - Acquire is a point on the producer's GPU timeline: nobody CPU-waits for a frame to finish (read,
