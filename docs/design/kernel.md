@@ -45,8 +45,8 @@ Out, deliberately:
 
 - A handle is a u64: 24-bit slot, 40-bit slot generation. A slot whose generation reaches the maximum is retired.
 - An entry holds a kind, an object reference (index and object generation) and u32 rights. Rights only shrink.
-- Common rights: GRANT (copy or send), DESTROY, INSPECT, DEBUG, MANAGE. Kind rights from bit 8: Memory MAP_READ, MAP_WRITE, MAP_EXEC, RESIZE; Endpoint CALL, REPLY; Signal RAISE, WAIT; Counter SIGNAL, WAIT; others one right (INVOKE, BIND, START, RING, KILL).
-- A handle to an ended object answers Revoked; a value never issued, BadHandle.
+- Common rights: GRANT (copy or send), DESTROY, INSPECT, DEBUG, MANAGE. Kind rights from bit 8: Domain KILL, MAP, SPAWN; Memory MAP_READ, MAP_WRITE, MAP_EXEC, RESIZE; Window MAP_READ, MAP_WRITE; Endpoint CALL, REPLY; Signal RAISE, WAIT; Counter SIGNAL, WAIT; others at most one. The full table is [M01-1 §2.2](../milestones/lld/M01-1-kernel-abi.md), which also has the operations; §3.3 here is the outline.
+- A handle to an ended object answers Revoked; a value never issued or since closed, BadHandle.
 - Check order in every operation: handles, then rights, then arguments.
 - A table holds 15,456 entries of 32 bytes, grown a frame at a time and charged to the domain.
 
@@ -59,13 +59,18 @@ Lookup returns a typed reference that must be released; `[[nodiscard]]`, the cle
 | Ends at its last handle, wherever that is | Memory, Counter, PendingCall (which cancels its call), Signal, Wait_Set, Doorbell, Sched_Context, Lease, Window, Line, Stream, Trap, Stop, ReplyToken |
 | Ends when the last handle with REPLY goes (attenuating it away counts); callers and badges revoked | Endpoint |
 | May also be ended early by a right holder, whatever other handles exist | Lease (§4.4), Window, Line, Stream |
-| Runs on its own; ends by exit, kill or domain end. Slot freed when over and the last handle closed | Thread |
-| Ends by kill, by its last thread ending, or by the last MANAGE handle held outside it closing `[changed: F-kernel-04]` | Domain |
+| Runs on its own; ends by exit or domain end. Slot freed when over and the last handle closed | Thread |
+| Ends by kill, by its last thread ending, or by the last MANAGE handle held by an ancestor domain closing `[changed: F-kernel-04]` | Domain |
 | Ends with its parent | Window, Line, Stream, Trap with their Lease; derived leases with their parent |
 
 A mapping holds its Memory, a Sched_Context binding holds its context, and a Stream attachment holds its Memory and forbids shrinking it. A domain's end closes every handle in its table; what has no other holder ends.
 
-Destroy is two-part: (1) advance the generation and refuse new pins; (2) run once, at the last unpin. The state is one word: generation (47 bits), dead, pins (16). Part 2 is claimed by a generation tag taken with atomic max. Two earlier designs (generation in its own word; claim by equality) were broken in ways a model checker found (`kernel/lib/object`). Orders: pin acquire, unpin and destroy acq_rel, publish release.
+An object ends (it answers Revoked and its destructor runs, once) separately
+from its slot being freed for reuse (ended, and nothing pins it). One word holds
+generation, dead and pins; handles and holds keep one pin between them, so a
+slot is never reused under one. A claim by atomic maximum, needed by earlier
+designs that ran both ends at once, is not needed
+([M01-2 §2.2](../milestones/lld/M01-2-objects.md)).
 
 ### 2.4 Domains
 
@@ -112,6 +117,7 @@ One protocol, `Machine` (the original's Crucible), implemented for arm64, amd64,
 | Limit | Value |
 |---|---|
 | Handles per domain | 15,456 |
+| Domain nesting | 32 |
 | Mappings per domain | 8,192 |
 | Port ranges per domain (amd64) | 16 |
 | Message words / handles | 32 (256 bytes) / 3 |
@@ -120,7 +126,7 @@ One protocol, `Machine` (the original's Crucible), implemented for arm64, amd64,
 | Pages per attach or supply call | 512 |
 | Attachment records per Stream | charged to the domain's budget; no fixed cap |
 | Contiguous pool | a boot setting from the platform record, enough for the display (≥ 256 MiB on the board); allocated inside the Stream's reach |
-| Scheduling times | 1 ms ticks, < 2^32 |
+| Scheduling times | one-shot timer; quantum 1-100 ms; budget and period in µs, < 2^32 |
 | Cores | 256, one constant in the boot module, excess reported (original: 16 in places) |
 | Command line | one limit, one constant in the boot module |
 
@@ -133,14 +139,14 @@ Object counts are bounded by budgets, not boot-time arenas `[changed: F-kernel-1
 | | arm64 | amd64 | rv64 |
 |---|---|---|---|
 | Instruction | `svc #0` | `syscall` | `ecall` |
-| Number | x8 | eax | a7 |
+| Number | x8 | rax | a7 |
 | Arguments | x0-x5 | rdi rsi rdx r10 r8 r9 | a0-a5 |
 | Status | x0 | rax | a0 |
 | Results | x1-x4 | rdi rsi rdx r8 | a1-a4 |
 
 **Speculative execution** (decision 35): RC1 has no mitigations beyond firmware defaults; this is a hobby system, not hardened. The entry and exit paths are written so that mitigations can be added later `[changed: F-kernel-25]`.
 
-IPC operations use a short entry frame and clobber callee-saved registers; stubs declare it. Every wait takes a deadline and a leeway. Deadlines are absolute nanoseconds on the counter clock: 0 is none, 1 is poll (answers WouldBlock). Leeway is how much later the kernel may wake the thread to share a wakeup.
+Every register but the result registers is preserved (amd64 `rcx` and `r11` aside). Every wait takes a deadline and a leeway. Deadlines are absolute nanoseconds on the counter clock: 0 is none, 1 is poll (answers WouldBlock). Leeway is how much later the kernel may wake the thread to share a wakeup.
 
 ### 3.2 Statuses
 
@@ -170,16 +176,16 @@ One operation, one number, one typed signature; no operation-code multiplexers `
 |---|---|---|
 | handles | close; attenuate (in place); copy (GRANT), optionally into a domain (MANAGE); info (INSPECT) | info: kind, rights; Memory size and flags; Domain id |
 | memory | create(pages, flags, max, pager, stream, align); resize (RESIZE); supply (pager MANAGE, source MAP_READ); dirty, evict, fail (pager MANAGE); pressure_bind(own domain or machine, signal, thresholds; machine needs a lease with the right) | §3.5 |
-| mappings | map (domain MANAGE; memory, offset, length, hint, access); unmap; protect | §3.5 |
-| threads | create (domain MANAGE, context BIND; entry, sp, arg, tls); set_tls (own thread) → START, INSPECT, DEBUG, MANAGE, GRANT, DESTROY; start; exit(code); info | sp 16-aligned; amd64 starts at sp-8. Registers zero but sp and arg; FP zero, exceptions masked (x87 CW 0x37F, MXCSR 0x1F80) |
+| mappings | map (domain MAP; memory, offset, length, hint, access); unmap; protect | §3.5 |
+| threads | create (domain SPAWN, context BIND; entry, sp, arg, tls); set_tls (own thread) → START, INSPECT, DEBUG, MANAGE, GRANT, DESTROY; start; exit(code, clear address); info | sp 16-aligned; amd64 starts at sp-8. Registers zero but sp and arg; FP zero, exceptions masked (x87 CW 0x37F, MXCSR 0x1F80) |
 | scheduling | sched_create(kind, priority, quantum, budget, period); configure (MANAGE); info (INSPECT); bind (thread MANAGE, context BIND); yield | §4.2. A program's inherited context has BIND and GRANT only |
 | address wait | wait(address, expected, deadline, owner); wake(address, count) | §3.6 |
 | IPC | endpoint_create; badge_create; call; call_start; call_result; call_cancel; recv; reply; reply_recv; cancel(thread) | §3.4 |
 | counters | counter_create; signal (SIGNAL; value, status); wait (WAIT; threshold, deadline) | §3.6 |
 | signals | create; raise (RAISE); wait (WAIT; mask, deadline); doorbell_create (signal MANAGE; ring bits, gone bits); doorbell_ring (RING) | §3.6 |
 | wait sets | create; watch(source, mask, cookie; mask 0 removes); wait(buffer, deadline) | |
-| domains | create(authorities, max priority, budget); kill(code) (KILL); info (INSPECT); fault_bind (MANAGE; endpoint CALL, 0 unbinds); watch(endpoint, badge) | §4.3. info gives end code, cause (exit, fault, killed), CPU time and pages |
-| log | write (LOG); watch(signal) | §3.8 |
+| domains | exit(code); create(authorities, max priority, budget); kill(code) (KILL); info (INSPECT); fault_bind (MANAGE; endpoint REPLY, cookie; 0 unbinds); watch(endpoint REPLY, cookie) | §4.3. info gives end code, cause (exit, fault, killed), CPU time and pages |
+| log | write (LOG); watch(log memory, signal) | §3.8 |
 | trace | lease(rings); set_mask | §3.8 |
 | random | read; add_entropy (HARDWARE) | §3.10 |
 | debug | stop (thread DEBUG) → Stop; get_regs, set_regs (parked, else Busy); mem_read, mem_write (≤32 words) | closing the Stop resumes `[changed: F-kernel-05]`; set_regs never yields privileged state |
@@ -191,7 +197,7 @@ One operation, one number, one typed signature; no operation-code multiplexers `
 - `call_start(endpoint or badge CALL, message, deadline)` returns a PendingCall handle. It is a Wait_Set source (ready when replied or ended), `call_result` collects the reply, and `call_cancel` or closing the handle ends it. `call` is start plus wait. Several calls may be in flight on one endpoint from one client.
 - The deadline bounds the whole call `[changed: F-kernel-06]`: at expiry the caller gets TimedOut, the token dies and the server's reply gets Revoked. `cancel(thread)` does the same from a sibling.
 - When a call the server has taken is cancelled, times out or loses its caller, the endpoint gets a CALL_GONE notice naming the token (kernel-flagged, never dropped), so a held call does not accumulate. There is no wire cancel message.
-- `recv(endpoint REPLY)` returns the next call or notice with a ReplyToken and the badge cookie. Kernel-origin messages carry a flag (bit 63 of the received count) no user message can.
+- `recv(endpoint REPLY)` returns the next call or notice with a ReplyToken and the badge cookie. Kernel-origin messages carry a flag in the received header that no user message can set.
 - A ReplyToken is one-shot and not copyable. Closing it unanswered gives the caller Canceled.
 - The queue is bounded only by the number of threads `[changed: F-kernel-09]`.
 - Badge: the server (REPLY) gives a u64 cookie; the kernel allocates the slot and delivers the cookie with each call. Badges are charged to the domain's budget; there is no fixed per-endpoint cap `[changed: F-kernel-10]`. When a badge's last handle closes, the next recv returns BADGE_GONE (kernel tag 1), ahead of queued calls, never dropped. The launcher mints a service's badges itself and the cookie is a grant-record id ([system](system.md)).
@@ -207,7 +213,7 @@ In the server library a path that forgets to reply is caught by a debug-build ch
 | eager (0) | pages present at creation |
 | exec (1) | may be mapped executable; needs MINT_EXEC, which only bootfs, the launcher and dev push hold. They fill a new Memory through their own mapping and hand out handles without MAP_WRITE |
 | resizable (2) | starts empty, up to `max` pages; handle gains RESIZE |
-| paged (3) | holes filled by `pager` (endpoint or badge, CALL); handle gains MANAGE; starts empty |
+| paged (3) | holes filled by `pager` (an endpoint held with REPLY, and a cookie); handle gains MANAGE; starts empty |
 | contiguous (4) | one physical run inside the Stream's reach, eager, aligned 2^align; needs a Stream (MANAGE). Drivers hand such buffers to clients |
 | uncached (5) | never mapped cached (amd64 maps cached: DMA is coherent); eager; needs no Stream. User code may do cache maintenance for cached readback |
 
@@ -216,7 +222,7 @@ In the server library a path that forgets to reply is caught by a debug-build ch
 - map: hint 0 takes the lowest free range; overlap is Invalid. A touch past the size is a bus fault.
 - unmap and protect may split a mapping; if the split cannot be allocated, nothing changes. Cost is per present page, not per range. A long one is done in pieces: other threads may see a mix, and freed addresses may be reused before return.
 - A grant of exec synchronizes the instruction cache before returning (arm64 user code cannot). Code written through a second mapping needs a protect on the executable one afterwards. A map or protect that grants exec returns only after every core running the domain will pass a context synchronization before executing from the range: the loader maps code into a process whose other threads are running (system §11.6). That guarantee includes a full memory barrier on each such core, so that what was written before the map is seen as well: replacing a library relies on it (system §11.11).
-- resize returns the old size; a shrink unmaps first and is Busy while pages are attached or being supplied; one resize per memory at a time. A shrink that ran out of memory has set the size already; repeating finishes it.
+- resize returns the old size; a shrink unmaps first and is Busy while pages are attached or being supplied; one resize per memory at a time. A shrink sets the size first; the kernel finishes it if the caller dies.
 - supply copies up to 512 pages into holes, leaves present pages, supplies zeros for source holes, and returns the count filled.
 - Each Memory and Window keeps the list of its mappings, so shrink, window end and lease end visit only real mappings `[changed: F-kernel-12]`.
 
@@ -231,10 +237,10 @@ In the server library a path that forgets to reply is caught by a debug-build ch
 | Wait_Set wait | one thread on many objects, calls in flight included |
 | Counter wait | one thread until a timeline reaches a value or ends |
 
-- Address key: private (domain, address) or shared (Memory object, offset), by what the address is mapped from. Wake releases only waiters present when it began. A nonzero `owner` names the lock holder, which inherits the waiter's priority. (The original has private keys and no owner.)
+- Address key: (Memory object, offset), of a writable mapping, so shared mappings meet across domains. Wake releases only waiters present when it began. A nonzero `owner` names the lock holder, which inherits the waiter's priority. (The original has private per-domain keys and no owner.)
 - Signal: raise ORs; wait takes the set bits of its mask and clears them, or sleeps. A waking raise hands the bits over in the same step, so none is lost or delivered twice. A raise over many waiters walks in bounded batches and a concurrent raise takes over the walk (`RaiseModel`).
 - Doorbell: raises only its ring bits (nonzero). Its gone bits (disjoint) are raised when its last handle closes, including by domain death. This is the only peer-death notice for shared memory: each side of a channel holds a doorbell for the other. The maker must close its own copy after sending it.
-- Wait_Set: one waiter (a second is Busy). Sources: Signal (masked bits), Line (vector bits), Endpoint (bit 0: callers queued), Domain (bit 0: dead), Thread (bit 0: exited), PendingCall (bit 0: replied or ended), Counter (bit 0: at or past the threshold, or status set). Events coalesce per source; bits already set show at watch time. An event is 4 words: cookie, bits, kind with bit 32 = source gone, 0.
+- Wait_Set: one waiter (a second is Busy). Sources are levels and reporting consumes nothing. Sources: Signal (masked bits), Line (vector bits), Endpoint (bit 0: callers queued), Domain (bit 0: dead), Thread (bit 0: exited), PendingCall (bit 0: replied or ended), Counter (bit 0: at or past the threshold, or status set). Events coalesce per source; bits already set show at watch time. An event is 4 words: cookie, bits, kind with bit 32 = source gone, 0.
 
 - **Counter**: a u64 value and a sticky status word in a page waiters map read-only. A SIGNAL holder raises the value and may set the status once (ok, error, gone); the status is written before the value. When the last SIGNAL handle closes, the status becomes `gone`. GPU, audio, display and video hand it around; a driver fence and a graphics timeline are this object.
 - **Domain ends** reach a supervisor as DOMAIN_GONE notices on an endpoint (`watch`), with no source limit.
@@ -247,7 +253,7 @@ A lease is a set: MMIO ranges, I/O port ranges, wired interrupt numbers, DMA ide
 |---|---|---|
 | lease_root | HARDWARE | everything; also returns the RSDP address |
 | lease_derive | parent MANAGE | subset only |
-| window_create(parent, base, length, type) | lease MANAGE, or window DESTROY to divide it | types Device, WriteCombine, Cached. Never RAM, kernel, handoff, boot image, or config space of a bus the MCFG does not decode. Overlapping a live window of another type is Busy. Never executable |
+| window_create(parent, base, length, type) | lease MANAGE, or window MANAGE to divide it | types Device, WriteCombine, Cached. Never RAM, kernel, handoff, boot image, or config space of a bus the MCFG does not decode. Overlapping a live window of another type is Busy. Never executable |
 | line_wired(lease, number, level, active-low, shared) | MANAGE | one holder, or several that all ask `shared` with the same trigger (else Busy); a shared arrival signals every holder and unmasks when all have acked (a holder that ends counts as acked); 1 vector; steered round the cores; masked when taken |
 | line_message(lease, requester, msix, count) | MANAGE | MSI 1, MSI-X 1-32; returns address, data, core per vector. The kernel never masks message vectors |
 | line_ack(bits), line_info, line_steer(vector, core) | line | ack before reading the device; steer returns new address/data for the driver to write; Busy (amd64) for a level interrupt in service |
@@ -307,7 +313,7 @@ A kernel-owned Memory holding an OVERWRITE ring (§3.11), format `0x4C4F4701`, 5
 
 ### 3.9 Support page
 
-Read-only, at `0x7FFFFFE000` (Sv39: `0x3FFFFFE000`), sized by core count `[changed: F-kernel-21]`.
+Read-only, at `0x7FFFFFC000` (Sv39: `0x3FFFFFC000`), sized by core count `[changed: F-kernel-21]`.
 
 | Word | Content |
 |---|---|
@@ -388,9 +394,9 @@ Call: queued → delivering → taken → answering → done, each step under th
 
 ### 4.3 Faults, paging, domain death
 
-A fault the kernel cannot fill becomes a call on the domain's fault endpoint: tag 0, words thread, kind, address, pc, sp, syndrome0, syndrome1, flags (bit 0 write), and a handle to the faulting thread. Kinds: 1 unmapped, 2 permission, 3 bus (past size, or no usable pager), 7 no memory. The reply tag is the verdict: 0 retry, 1 resume at word 0, 2 end thread, 3 end domain with word 0. With no endpoint the domain dies with code `0xFA17 << 48 | address`; a killed domain reports `0xDEAD << 48`.
+A fault the kernel cannot fill becomes a call on the domain's fault endpoint: tag 0, words thread, kind, address, pc, sp, syndrome0, syndrome1, flags (bit 0 write), and a handle to the faulting thread. Kinds: 1 unmapped, 2 permission, 3 bus (past size), 4 pager failed or gone, 7 no memory. The reply tag is the verdict: 0 retry, 1 resume at word 0, 2 end thread, 3 end domain with word 0. With no endpoint the domain dies with code `0xFA17 << 48 | address`; a killed domain reports its killer's code, or `0xDEAD << 48` when its last outside handle closed.
 
-A hole in paged memory is a call on its pager: tag 2, words thread, page index, 1, flags (bit 0 write); the badge names the memory. The pager supplies and replies resume. A domain cannot page its own memory.
+A hole in paged memory is a call on its pager: tag 2, words thread, page index, 1, flags (bit 0 write); the cookie names the memory. The pager supplies and replies retry, or fail. A domain that pages its own memory can deadlock itself, and can be killed.
 
 Domain: live → dying → reaping → dead. A thread is counted in before it can be found and out as its last act; a killer counts itself in; whoever takes a dying domain's count to zero claims the reap (`ReapModel`). Reap is iterative: close handles, remove mappings, end owned objects. "Dead" is reported only after everything is given back.
 

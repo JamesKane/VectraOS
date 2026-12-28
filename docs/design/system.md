@@ -651,7 +651,7 @@ The C runtime creates threads and gives each the TLS blocks of the images loaded
 ### 11.6 Memory, sharing and who may make code
 
 - No mapping is writable and executable (kernel §2.5). Loading needs **no** executable-memory authority: a process maps memory that is already executable.
-- Only MINT_EXEC holders make it: **bootfs** (the boot image), the **launcher** (volume apps), **dev push**. Each copies the file into a new exec Memory, finishes writing, and gives out handles without MAP_WRITE.
+- Only MINT_EXEC holders make it: **bootfs** (the boot image), the **launcher** (volume apps), **dev push**. Each copies the file into a new exec Memory, finishes writing, unmaps its writable mapping (the kernel publishes shared code once only then), and gives out handles without MAP_WRITE.
 - Each producer keeps one object per content hash and hands the same object to everyone, so text and read-only data are shared by all processes. `[changed: F-system-120]`
 - Data, GOT and RELRO are private per process.
 - The kernel synchronizes the instruction cache on the exec map, and no core running the domain can then execute a stale instruction there (kernel §3.5).

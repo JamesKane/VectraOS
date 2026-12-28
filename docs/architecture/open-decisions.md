@@ -68,6 +68,10 @@ No numbered question is open.
 | 49 | 2026-12-27 | Which hosts build VectraOS? | macOS and Linux, from M0. | [M00-1](../milestones/lld/M00-1-targets-and-output.md) |
 | 50 | 2026-12-27 | How is the compiler pinned? | By major version: LLVM 23. `vx` refuses another and stamps the exact version. | M00-1 §3.1 |
 | 51 | 2026-12-27 | C style? | snake_case with module prefixes, kernel-like, enforced by clang-format. | M00-1 §3.9 |
+| 52 | 2026-12-27 | Do leases and scheduling contexts die with their maker or their last handle? | Last handle: one lifetime rule. | [kernel §2.3](../design/kernel.md) |
+| 53 | 2026-12-27 | Is priority donated? | Through calls and through lock waits that name the owner; each domain has a ceiling. | kernel §3.4, §3.6 |
+| 54 | 2026-12-27 | Which sleeps besides Wait_Set and Counter? | Address wait keyed across domains, and signal wait. | kernel §3.6 |
+| 55 | 2026-12-27 | Breakpoints or an interposed fault endpoint in RC1? | Neither. | kernel §3.3 |
 
 **Note on 33 (2026-12-27), history: see 46 and 47.** The question did not say that, under Vestra's
 rules, a library loaded with a program (toolkit, text, theme, ipc, std) would
