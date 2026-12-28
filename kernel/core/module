@@ -1,0 +1,6 @@
+name kernel
+kind static
+src main.c log.c kmap.c userboot.c panic.c
+src.arm64 arm64/start.S arm64/early.c arm64/machine.c
+src.amd64 amd64/start.S amd64/early.c amd64/machine.c
+deps abi handoff kbase bootimg elf rt

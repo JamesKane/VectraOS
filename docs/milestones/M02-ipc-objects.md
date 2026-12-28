@@ -54,6 +54,23 @@ programs from the boot image.
 F-kernel-05, -06, -07, -08, -09, -10, -11 (donation and max priority);
 F-services-14 and F-system-07 (kernel half of cancel).
 
+## Carried from M1
+
+Designed in the M1 LLDs, and moved here because M1 has nothing that uses or
+tests them. Each is owed with the feature.
+
+| What | From |
+|---|---|
+| priority donation, and its tests: three-thread inversion, chain, cycle, holder exits; donate against enqueue and steal under the model checker | M01-4 §4.5, §7 |
+| the operations that block, on M1's wait word (`kbase/waitword.h`, already model-checked); `random_read` before the seed still answers "would block" | M01-4 §4.2 |
+| deadline leeway: the heap keyed by latest, tested with mixed leeways | M01-4 §4.4, §7 |
+| waiting on a busy page or a memory's `operator` (M1 answers `BUSY` to a second resize), and the one-core low-priority evict test | M01-3 §2.2, §7 |
+| evict, dirty and supply races, scripted on the host | M01-3 §7 |
+| `TIMED_OUT` and `CANCELED`, and each new operation's rows in the check-order and status tests | M01-1 §7 |
+| `thread->op` released by a kill in each new restarting call | M01-2 §7 |
+| `pressure_bind` on a domain's own budget (the rest of F-kernel-17) | M01-1 |
+| `log_watch`: readers woken, not polling (the rest of F-services-34) | M01-1 |
+
 ## Low-level designs
 
 | id | Title | Must settle | Reviewer |

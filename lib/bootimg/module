@@ -1,0 +1,5 @@
+name bootimg
+kind lib
+src bootimg.c
+deps rt
+test test_bootimg.c

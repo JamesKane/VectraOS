@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: BSD-2-Clause
+#include <handoff/memmap.h>
+#include <rt/string.h>
+#include <rt/test.h>
+#include <stdlib.h>
+
+#define GIB (UINT64_C(1) << 30)
+#define MIB (UINT64_C(1) << 20)
+
+static struct memory_range ranges[64];
+
+static struct memmap fresh(void)
+{
+    return (struct memmap){.range = ranges, .capacity = 64};
+}
+
+static void test_set(void)
+{
+    struct memmap m = fresh();
+    memmap_set(&m, 0x1000, 0x1000, MEMORY_FREE);
+    memmap_set(&m, 0x3000, 0x1000, MEMORY_FREE);
+    memmap_set(&m, 0x2000, 0x1000, MEMORY_FREE); // joins the two
+    CHECK(m.count == 1 && ranges[0].base == 0x1000 && ranges[0].size == 0x3000);
+    memmap_set(&m, 0x2000, 0x1000, MEMORY_KERNEL); // splits it
+    CHECK(m.count == 3 && ranges[1].kind == MEMORY_KERNEL && ranges[2].base == 0x3000);
+    memmap_set(&m, 0, 0x10000, MEMORY_RESERVED);
+    CHECK(m.count == 1 && ranges[0].size == 0x10000);
+
+    // Against a page-by-page model, whatever the order of calls.
+    srand(1);
+    for (int round = 0; round < 2000; round++) {
+        static int model[128];
+        m = fresh();
+        for (int i = 0; i < 128; i++)
+            model[i] = -1;
+        for (int k = 0; k < 12; k++) {
+            int at = rand() % 120, n = 1 + rand() % 8, kind = rand() % 3;
+            memmap_set(&m, (uint64_t)at * 4096, (uint64_t)n * 4096, (enum memory_kind)kind);
+            for (int i = at; i < at + n; i++)
+                model[i] = kind;
+        }
+        uint32_t r = 0;
+        for (int i = 0; i < 128; i++) {
+            uint64_t address = (uint64_t)i * 4096;
+            while (r < m.count && ranges[r].base + ranges[r].size <= address)
+                r++;
+            bool covered = r < m.count && ranges[r].base <= address;
+            CHECK(covered ? model[i] == (int)ranges[r].kind : model[i] == -1);
+        }
+        for (uint32_t i = 1; i < m.count; i++) {
+            CHECK(ranges[i - 1].base + ranges[i - 1].size <= ranges[i].base);
+            CHECK(ranges[i - 1].kind != ranges[i].kind ||
+                  ranges[i - 1].base + ranges[i - 1].size < ranges[i].base);
+        }
+    }
+}
+
+static void test_place(void)
+{
+    struct memmap m = fresh();
+    memmap_set(&m, GIB, 512 * MIB, MEMORY_FREE);
+    // Below 4 GiB the highest place is taken.
+    CHECK(memmap_place(&m, PLACE_ARM64, 8 * MIB) == GIB + 504 * MIB);
+    memmap_set(&m, 5 * GIB + 4096, 64 * MIB, MEMORY_FREE);
+    CHECK(memmap_place(&m, PLACE_ARM64, 8 * MIB) == 5 * GIB + 2 * MIB);
+
+    // Never across a GiB boundary.
+    m = fresh();
+    memmap_set(&m, 8 * GIB - 4 * MIB, 16 * MIB, MEMORY_FREE);
+    CHECK(memmap_place(&m, PLACE_ARM64, 8 * MIB) == 8 * GIB);
+    m = fresh();
+    memmap_set(&m, 2 * GIB - 12 * MIB, 16 * MIB, MEMORY_FREE);
+    CHECK(memmap_place(&m, PLACE_ARM64, 8 * MIB) == 2 * GIB - 8 * MIB);
+
+    // amd64 stays under 2 GiB when nothing is high.
+    m = fresh();
+    memmap_set(&m, MIB, 3 * GIB, MEMORY_FREE);
+    CHECK(memmap_place(&m, PLACE_AMD64, 8 * MIB) == 2 * GIB - 8 * MIB);
+    m = fresh();
+    CHECK(memmap_place(&m, PLACE_AMD64, 8 * MIB) == 0);
+}
+
+int main(void)
+{
+    test_set();
+    test_place();
+    return TEST_RESULT();
+}

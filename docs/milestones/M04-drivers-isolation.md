@@ -17,6 +17,7 @@ the SMMU on arm64.
 | devmgr, matching, grants, lifecycle, supervision, device tree and events | devicetree |
 | provider-claim mechanism for power, clock and reset: typed claims, reference counts, release on consumer death | the providers and policy: NIC's in M6 if it needs one, display's and USB's in M10, the rest in M12 |
 | trace hand-out and machine-wide pressure lease rights ([M1](M01-boot-kernel.md), [M2](M02-ipc-objects.md)) | |
+| user-space trace rings and sampling ([system §13](../design/system.md)): counter frequency and start in the header, rings reused on thread exit and refusals counted, ids that cannot collide (F-system-109 to -111, carried from M1) | |
 | static ACPI tables and PCI enumeration | ACPI namespace and AML (M6, M06-1); board quirks (M6) |
 | port kit; virtio-net and virtio-blk; net and block class contracts | `net` service (M5), NVMe (M7) |
 

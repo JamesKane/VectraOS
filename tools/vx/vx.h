@@ -58,7 +58,9 @@ struct tools {
 struct config {
     struct tools tools;
     struct graph graph;
-    const char *variant;   // "debug", "release" or "mutant"
+    const char *variant;   // "debug" or "release"
+    bool control;          // boot: the run that must be judged a failure
+    bool slots;            // boot: the slot scenarios instead
     const char *build_dir; // absolute
     unsigned arches;
 };

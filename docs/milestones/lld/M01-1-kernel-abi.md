@@ -32,7 +32,7 @@ zero on the way out.
 
 ### 2.1 The one description
 
-`kernel/abi/abi.def` is a file of preprocessor tables: statuses, object kinds,
+`kernel/abi/include/abi/abi.def` is a file of preprocessor tables: statuses, object kinds,
 rights, and one row per operation:
 
     VX_OP(number, name, milestone, ARG(a0), ARG(a1), ARG(a2))

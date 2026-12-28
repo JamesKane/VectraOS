@@ -1,0 +1,4 @@
+name stagereturn
+kind efi
+src stagereturn.c
+deps efi

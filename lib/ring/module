@@ -1,0 +1,6 @@
+name ring
+kind lib
+src ring.c
+deps rt check
+test test_ring.c
+test test_model.c

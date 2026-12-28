@@ -1,0 +1,9 @@
+name kbase
+kind lib
+targets kernel host
+deps abi handoff check ring rt
+src lock.c frame.c slab.c account.c object.c handle.c pt.c memory.c space.c domain.c asid.c panicrec.c trace.c thread.c sched.c random.c klogring.c syscall.c
+test test_kbase.c
+test test_sched.c
+test test_abi.c
+test test_model.c test_waitword.c

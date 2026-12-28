@@ -67,11 +67,19 @@ Limits (proposed unless noted):
 
 `vectra`, port numbers and magic numbers are listed in [names](../architecture/names.md). Original: slot A at `\croi\`, slot B at `\croi\b\`, one `\croi\slot` (`boot/Loader/Slots.swift`). Symmetric directories and two records are [changed: F-platform-04, -29].
 
-`manifest` (proposed, [changed: F-platform-05]): magic, version field, arch, build number, commit id, then for each file its size and SHA-256, then CRC-32 of the manifest. A file not matching makes the slot invalid.
+`manifest` (proposed, [changed: F-platform-05]): magic, version field, arch, build number, commit id, then for each file its size and SHA-256, then CRC-32 of the manifest. A file not matching makes the slot invalid. Bytes, little-endian, fixed here because the loader is rarely replaced (`lib/slot`):
+
+| Offset | Manifest |
+|---|---|
+| 0 | magic `VXMF`, version u16 = 1, arch u16 (1 arm64, 2 amd64) |
+| 8 | size u32 of the whole manifest, file count u32 (≤ 16) |
+| 16 | build number u64, commit id as 40 bytes of text |
+| 64 | per file 64 bytes: name (24, NUL-padded), size u64, SHA-256 |
+| end | CRC-32 (IEEE) of everything before it |
 
 ### 3.2 Slot record
 
-Little-endian, fixed size, one sector write. Fields kept from `lib/bootslot/BootSlot/BootSlot.swift`: magic `VXSL`, version, `active`, `good`, `state` (`committed` | `trial` | `failed`), `tries`, `spare` (the non-good slot holds the previous system, whole), CRC-32. Added: `seq: u64`, `mode` (`confirmed` | `auto` | `manual`, §4.2), `other` (a UEFI `Boot####` number to start once, or none, §4.1). Removed: `booted` (BootInfo carries it) [changed: F-platform-07].
+Little-endian, fixed size, one sector write. 32 bytes at the start of a zeroed 512-byte sector: magic `VXSL`, version u16 = 1, size u16 = 32, `seq` u64, then one byte each of `active`, `good`, `state` (0 committed, 1 trial, 2 failed), `tries`, `spare`, `mode` (0 confirmed, 1 auto, 2 manual), `other` u16 (0xFFFF none), u32 zero, CRC-32 (IEEE) of the 28 bytes before it. Fields kept from `lib/bootslot/BootSlot/BootSlot.swift`: magic `VXSL`, version, `active`, `good`, `state` (`committed` | `trial` | `failed`), `tries`, `spare` (the non-good slot holds the previous system, whole), CRC-32. Added: `seq: u64`, `mode` (`confirmed` | `auto` | `manual`, §4.2), `other` (a UEFI `Boot####` number to start once, or none, §4.1). Removed: `booted` (BootInfo carries it) [changed: F-platform-07].
 
 Read: decode both copies; take the valid one with the higher `seq`. Write: to the other copy with `seq+1`, then flush. [changed: F-platform-04]
 
@@ -261,6 +269,7 @@ Limits are targets until first recorded; most were never met or are unmeasured o
 | `remote.host_os_boots` | 0 per ordinary change, counted in the run record |
 | `kernel.null_call`, `kernel.ipc_rtt`, `kernel.cross_core_wake` | 100 ns, 1 µs, 2 µs (predecessor arm64 limits 155 ns, 2.45 µs) |
 | `kernel.irq_to_driver`, `kernel.rt_wake_p99` | 5 µs, 100 µs |
+| `kernel.masked_max` | 5 ms of instructions under QEMU `-icount`, with the tables filled (`vx boot --slots`, "bounded work") |
 | `ring.rtt_spinning`, `ring.throughput` | 300 ns and 0 doorbells; 100 M slots/s |
 | `lock.uncontended_calls`, `ns.clone_calls` | 0 |
 | `sys.spawn_to_main`, `app.first_frame` | 200 µs static (dynamic: report); 50 ms |

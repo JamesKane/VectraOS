@@ -17,6 +17,7 @@ SECTIONS
     .text : { *(.text.entry) *(.text .text.*) } :text
 
     . = ALIGN(4096);
+    __text_end = .;
     .rodata : { *(.rodata .rodata.*) } :rodata
     .rela.dyn : { *(.rela.*) } :rodata
     .note : { *(.note.*) } :rodata
@@ -26,6 +27,7 @@ SECTIONS
     .gnu.hash : { *(.gnu.hash) } :rodata
 
     . = ALIGN(4096);
+    __data_start = .;
     .data : { *(.data .data.*) } :data
     .got : { *(.got) } :data
     .got.plt : { *(.got.plt) } :data

@@ -45,7 +45,10 @@ otherwise sets orphaned; an unpin is a CAS decrement, and whoever reaches
         struct thread *operator;        // the thread whose thread->op is changing this memory
     };
 
-Tree nodes are charged to the maker and allocated before the lock is taken.
+Tree nodes are charged to the maker and allocated under the memory lock, which
+the allocator and the account rank below. A memory over a fixed range the kernel
+owns (the panic record) has the range's pages in its tree and neither frees nor
+charges them; it is never executable, so it has no publish state.
 `mem_resize`, `mem_supply`, `mem_dirty`, `mem_evict` hold `operator` from their
 first step to their last (`mem_resize` while supplying answers `BUSY`). It is
 part of `thread->op`, so ending the thread, or holding it at a Stop, releases

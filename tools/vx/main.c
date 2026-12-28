@@ -5,7 +5,7 @@
 #include "vx.h"
 
 static const char usage[] = "usage: vx build|test|boot|check|repro [--arch arm64|amd64]"
-                            " [--release] [--skip-timer]";
+                            " [--release] [--control] [--slots]";
 
 // The first line of a tool's --version.
 static const char *version(const char *path)
@@ -113,8 +113,10 @@ int main(int argc, char **argv)
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--release"))
             c.variant = "release";
-        else if (!strcmp(argv[i], "--skip-timer"))
-            c.variant = "mutant";
+        else if (!strcmp(argv[i], "--control"))
+            c.control = true;
+        else if (!strcmp(argv[i], "--slots"))
+            c.slots = true;
         else if (!strcmp(argv[i], "--arch") && i + 1 < argc && !strcmp(argv[i + 1], "arm64"))
             c.arches = ARCH_ARM64, i++;
         else if (!strcmp(argv[i], "--arch") && i + 1 < argc && !strcmp(argv[i + 1], "amd64"))

@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// What the portable core asks of an arch, or of the host model that the tests
+// run it on (kernel §2.7).
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+#define PAGE_SIZE 4096u
+
+// Access of a page-table entry.
+#define PT_READ 1u
+#define PT_WRITE 2u
+#define PT_EXEC 4u
+
+enum pt_type : uint8_t {
+    PT_NORMAL,
+    PT_UNCACHED,
+    PT_DEVICE,
+};
+
+// Where the kernel sees a physical address that is memory.
+void *machine_phys(uint64_t pa);
+// The physical address behind a pointer that machine_phys gave.
+uint64_t machine_pa(const void *p);
+// The number of the running core, below VX_CORES_MAX.
+unsigned machine_core(void);
+// One turn of a spin: serves requests other cores have made of this one.
+void machine_spin(void);
+
+struct space;
+
+// Every other core drops all its translations and loads its root anew before it
+// runs user code again; returns when they have dropped them.
+void machine_flush_all_cores(void);
+
+// The raw counter, as the support page states its frequency.
+uint64_t machine_ticks(void);
+
+// ---- page tables: the hardware's format ----
+
+unsigned machine_pt_levels(void); // 3 or 4; level 0 is the root
+// Root entries below this belong to the user; the rest are the kernel's, which
+// every root shares.
+unsigned machine_pt_user_entries(void);
+void machine_pt_root_init(uint64_t root);
+uint64_t machine_pte_table(uint64_t pa);
+uint64_t machine_pte_leaf(uint64_t pa, unsigned access, enum pt_type type, bool user);
+bool machine_pte_present(uint64_t pte);
+uint64_t machine_pte_address(uint64_t pte);
+unsigned machine_pte_access(uint64_t pte);
+enum pt_type machine_pte_type(uint64_t pte);
+
+// New entries become visible to the table walker.
+void machine_pt_commit(void);
+// Returns when no core can use an old translation of these user pages. asid and
+// cores are the space's.
+void machine_tlb_flush(struct space *space, uint64_t va, uint64_t pages);
+// Cleans and invalidates the frame at pa to the point of coherency, for memory
+// that is mapped uncached.
+void machine_cache_flush(uint64_t pa);
+// The page at pa will be executed: makes instruction fetch see its bytes.
+void machine_code_publish(uint64_t pa);
+// Every core running the space serialises before it runs user code again.
+void machine_sync_cores(struct space *space);
+
+// ---- user registers: the hardware's frame, read through the seam ----
+
+struct user_regs {
+    uint64_t r[34];
+};
+
+uint64_t machine_reg_number(const struct user_regs *regs); // the system call's
+uint64_t machine_reg_arg(const struct user_regs *regs, unsigned i);
+void machine_reg_set_arg(struct user_regs *regs, unsigned i, uint64_t value);
+// The status and the four results (M01-1 §3.1).
+void machine_reg_result(struct user_regs *regs, uint32_t status, const uint64_t result[4]);
+// Backs the program counter over the system call, so that it runs again.
+void machine_reg_rewind(struct user_regs *regs);
+// A new thread: registers zero but the entry, stack and argument.
+void machine_reg_init(struct user_regs *regs, uint64_t entry, uint64_t sp, uint64_t arg);
+
+// ---- time and other cores ----
+
+uint64_t machine_now(void); // nanoseconds on the counter clock
+// Interrupt this core at `ns`, or never for UINT64_MAX.
+void machine_timer_set(uint64_t ns);
+
+// The thread pointer of the running thread.
+void machine_tls_load(uint64_t value);
+
+// FP and vector state, FP_BYTES of it, 64-byte aligned.
+void machine_fp_init(void *area);
+void machine_fp_save(void *area);
+void machine_fp_load(const void *area);
+void machine_kick(unsigned core);
+
+// Loads the space's root, or with null the root that holds the kernel only. The
+// core joins the cores running it before, and leaves the one before after.
+void machine_space_switch(struct space *space);
+// No core runs it and it is about to be freed: its translations go.
+void machine_space_retire(struct space *space);

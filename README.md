@@ -10,7 +10,8 @@ On macOS or Linux, with LLVM 23 (`clang`, `lld`, `clang-format`), QEMU and its
 edk2 firmware. With Homebrew: `brew install llvm lld qemu`.
 
     ./vx test     # host tests
-    ./vx boot     # build, then boot the proof in QEMU on arm64 and amd64
+    ./vx boot     # build, then boot the kernel's tests in QEMU on arm64 and amd64
+    ./vx boot --slots  # the slot, panic and protection scenarios (several minutes)
     ./vx check    # formatting and style
     ./vx repro    # build twice and compare
 

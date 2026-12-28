@@ -1,0 +1,5 @@
+name acpi
+kind lib
+src acpi.c
+deps rt
+test test_acpi.c

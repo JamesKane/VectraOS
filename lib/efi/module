@@ -1,0 +1,4 @@
+name efi
+kind lib
+targets efi
+deps rt

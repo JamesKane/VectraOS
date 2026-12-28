@@ -44,6 +44,14 @@ enum elf_error elf_open(struct elf *e, const void *data, size_t size, uint16_t m
 // at dst must not be run.
 enum elf_error elf_load(const struct elf *e, void *dst, uint64_t base);
 
+struct elf_segment {
+    uint64_t offset, size; // in the loaded image, whole pages
+    bool write, execute;
+};
+
+// The i-th loadable segment. False past the last.
+bool elf_segment(const struct elf *e, unsigned i, struct elf_segment *out);
+
 // ELF_UNDEFINED_SYMBOL if the symbol table names one. For build-time checks.
 enum elf_error elf_check_symbols(const struct elf *e);
 

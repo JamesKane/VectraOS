@@ -112,6 +112,23 @@ enum elf_error elf_open(struct elf *e, const void *data, size_t size, uint16_t m
 }
 
 // True if [address, address + length) lies in one loaded segment with the flags.
+bool elf_segment(const struct elf *e, unsigned i, struct elf_segment *out)
+{
+    uint16_t count = get16(e->data + 56);
+    for (unsigned k = 0; k < count; k++) {
+        struct segment s = segment_at(e, k);
+        if (s.type != PT_LOAD || i--)
+            continue;
+        uint64_t top = (s.address + s.memory_size + ELF_PAGE - 1) / ELF_PAGE * ELF_PAGE;
+        *out = (struct elf_segment){.offset = s.address,
+                                    .size = top - s.address,
+                                    .write = s.flags & PF_W,
+                                    .execute = s.flags & PF_X};
+        return true;
+    }
+    return false;
+}
+
 static bool mapped(const struct elf *e, uint64_t address, uint64_t length, uint32_t flags)
 {
     uint16_t count = get16(e->data + 56);

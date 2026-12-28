@@ -117,3 +117,72 @@ Shown in QEMU on both arches unless said:
 None. Decided (35): no speculative-execution mitigations beyond firmware
 defaults (a hobby system, not hardened), and the entry path is left able to take
 them later.
+
+## Results
+
+Shown in QEMU 11.2 on arm64 (`virt`, GICv3, Cortex-A76) and amd64 (`q35`, Ivy
+Bridge), 4 cores, 2026-12-28.
+
+| Exit criterion | Shown by |
+|---|---|
+| boot from either slot; bad manifest, boot stage that returns or hangs, kernel that is refused or dies, used-up tries, cut record write | `./vx boot --slots` |
+| domains, threads, map and protect, budget, fault, reap with every frame back | `tests/m1/userboot`, run by `./vx boot` |
+| several cores; a budgeted thread throttled | the same |
+| a provoked panic resets and the next boot prints the record | `--slots`, "panic record" |
+| no writable and executable mapping | the kernel's `memory.write-xor-execute` check |
+| pins, ring, domain reap, CPU time model-checked, mutations caught | `./vx test` |
+| `kernel.null_call`, `boot.userboot`, `size.kernel` reported | `./vx boot` |
+
+`size.kernel` (release): 85 KiB arm64, 93 KiB amd64, against 800 KiB. The two
+times are of emulated runs and say nothing about hardware: budgets are judged on
+the board (F-platform-23), and the history and judging tool wait for it (M6).
+
+The test tables of the four LLDs are met where M1 has the code. Their other rows
+test what M2 builds, and are listed there
+([carried from M1](M02-ipc-objects.md#carried-from-m1)). Blocking and waking
+(M01-4 §4.2) are built and model-checked (`kbase/waitword.h`) ahead of the
+operations that will use them.
+
+### Findings
+
+| ids | Answered by |
+|---|---|
+| F-platform-02 | a trial's panic resets; the watchdog; the unconfirmed-boot deadline is M5 |
+| F-platform-04, -05 | two record copies and a manifest checked before use; `--slots` |
+| F-platform-06 | versioned record and manifest; `update-loader` is M5 |
+| F-platform-07, -11, -14 | one BootInfo with slot, trial and boot partition; up to 256 cores, the rest reported |
+| F-platform-12, -13, -15 | one ACPI module, DBG2 before SPCR; no devicetree code |
+| F-platform-16, F-kernel-14 | one panic record, written by the kernel and handed to the first program |
+| F-platform-20, -21 | the harness is `vx`; scenarios are chosen by command line |
+| F-platform-22 | the one budget table is read by `vx boot`, which reports how many rows have a measurement |
+| F-platform-23, -24 | `vx boot --release`; no elapsed time decides a run ("bounded work" counts instructions) |
+| F-platform-25 | every run runs every test, so there is no map to keep |
+| F-kernel-03, -04, -13, -17, -18 | the object, budget and ABI designs and their tests; machine pressure and pressure signals are M2 and M4 |
+| F-kernel-12 | work in steps; "bounded work" fills the tables and limits the longest masked section (under 1.6 ms of instructions) |
+| F-kernel-15 | one ring module |
+| F-kernel-16, -20 | not carried: a new kernel |
+| F-kernel-19 | the pool is rekeyed after each draw and unreadable until seeded |
+| F-kernel-21 | the support page is sized by core count and its per-core load is written |
+| F-kernel-22 | exact kernel mappings; the walk also fails on anything user mode could reach |
+| F-kernel-23 | SMEP, SMAP, PAN and PXN provoked, and UMIP from user mode (amd64 on a processor that has them) |
+| F-kernel-24 | `tls` checked; `threads.return-state` |
+| F-kernel-26 | [bring-up checklist](../architecture/bring-up.md) |
+| F-services-34 | 160-byte records with severity and domain; waking readers is M2 |
+| F-system-109 to -112 | kernel thread ids and the counter's frequency; user-space trace rings are M4 |
+
+### Not shown
+
+- The hardware watchdog is armed and refreshed where the tables name one; neither
+  QEMU machine has one. UEFI's own watchdog is what ends the hung boot stage.
+- `paged` memory (M2), `contiguous` memory and window mappings (M4) return
+  "unsupported". Trace has switch, interrupt and fault events; call, reply and
+  wake come with IPC, and the hand-out to user space with leases (M4).
+- A panic stops an arm64 core running kernel code only at its next wait or way
+  out (no NMI without `FEAT_NMI`).
+- The budgeted spinner's share of a core is printed, not judged (M01-4 §7,
+  F-platform-24); the check asserts only that it was throttled.
+- Leaving x2APIC mode is not exercised: QEMU's firmware does not enable it.
+- `kernel.masked_max` in an ordinary boot reads tens of milliseconds, which is
+  the emulator's scheduling; only the instruction-counted scenario judges it.
+- Cache behaviour and the panic record surviving a reset are unverified on a
+  board. Data collection H1 has not been done.

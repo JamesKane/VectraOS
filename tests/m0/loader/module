@@ -1,4 +1,0 @@
-name loader
-kind efi
-src loader.c
-deps elf rt

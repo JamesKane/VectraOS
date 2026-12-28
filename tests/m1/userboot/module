@@ -1,0 +1,5 @@
+name userboot
+kind static
+targets user
+src userboot.c
+deps sys abi rt

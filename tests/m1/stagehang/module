@@ -1,0 +1,4 @@
+name stagehang
+kind efi
+src stagehang.c
+deps efi

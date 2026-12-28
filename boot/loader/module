@@ -1,0 +1,4 @@
+name loader
+kind efi
+src loader.c
+deps efi handoff slot rt

@@ -1,0 +1,5 @@
+name slot
+kind lib
+src record.c manifest.c
+deps rt sha256
+test test_slot.c

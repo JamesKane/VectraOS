@@ -1,0 +1,5 @@
+name handoff
+kind lib
+src memmap.c
+deps rt
+test test_memmap.c

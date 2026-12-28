@@ -51,3 +51,11 @@ size_t RT_NAME(strlen)(const char *s)
         n++;
     return n;
 }
+
+size_t RT_NAME(strnlen)(const char *s, size_t max)
+{
+    size_t n = 0;
+    while (n < max && s[n])
+        n++;
+    return n;
+}

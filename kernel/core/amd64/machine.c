@@ -1,0 +1,939 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// amd64: the 16550, SYSCALL and interrupts, the local APIC, page tables, and
+// starting cores.
+#include <abi/abi.h>
+#include <kbase/space.h>
+#include <kbase/syscall.h>
+#include <kbase/trace.h>
+#include <kernel/cpu.h>
+#include <kernel/machine.h>
+#include <rt/inttypes.h>
+#include <rt/panic.h>
+#include <rt/string.h>
+
+#include "cpu.h"
+#include "early.h"
+
+enum {
+    MSR_APIC_BASE = 0x1b,
+    MSR_EFER = 0xc0000080,
+    MSR_STAR = 0xc0000081,
+    MSR_LSTAR = 0xc0000082,
+    MSR_SFMASK = 0xc0000084,
+    MSR_FS_BASE = 0xc0000100,
+    MSR_GS_BASE = 0xc0000101,
+    MSR_KERNEL_GS_BASE = 0xc0000102,
+    VECTOR_TIMER = 0xf0,
+    VECTOR_KICK = 0xf1,
+    VECTOR_FLUSH = 0xf2,
+    VECTOR_SPURIOUS = 0xff,
+    IDT_ENTRIES = 256,
+    // The local APIC's registers, as 32-bit words.
+    APIC_TPR = 0x80 / 4,
+    APIC_EOI = 0xb0 / 4,
+    APIC_SPURIOUS = 0xf0 / 4,
+    APIC_ICR = 0x300 / 4,
+    APIC_ICR_HIGH = 0x310 / 4,
+    APIC_TIMER = 0x320 / 4,
+    APIC_COUNT = 0x380 / 4,
+    APIC_CURRENT = 0x390 / 4,
+    APIC_DIVIDE = 0x3e0 / 4,
+};
+
+struct [[gnu::packed]] tss {
+    uint32_t reserved0;
+    uint64_t rsp[3], reserved1, ist[7], reserved2;
+    uint16_t reserved3, io_map;
+};
+
+struct cpu {
+    struct cpu *self;
+    struct user_regs *regs; // of the running thread: start.S stores there
+    uint64_t stack, scratch;
+    unsigned index;
+    uint32_t apic;
+    struct space *space;        // loaded, or null
+    _Atomic uint64_t requested; // flushes asked of this core
+    _Atomic uint64_t done;
+    uint64_t gdt[7];
+    struct tss tss;
+};
+static_assert(offsetof(struct cpu, self) == CPU_SELF && offsetof(struct cpu, regs) == CPU_REGS &&
+              offsetof(struct cpu, stack) == CPU_STACK &&
+              offsetof(struct cpu, scratch) == CPU_SCRATCH);
+
+static struct cpu cpus[VX_CORES_MAX];
+static unsigned running = 1;
+static uint64_t kernel_region, kernel_root, counter_hz, apic_hz;
+static volatile uint32_t *apic;
+static alignas(16) uint8_t fatal_stack[8192]; // NMI, machine check, double fault
+
+static void wrmsr(uint32_t msr, uint64_t value)
+{
+    __asm__ volatile("wrmsr"
+                     :
+                     : "a"((uint32_t)value), "d"((uint32_t)(value >> 32)), "c"(msr)
+                     : "memory");
+}
+
+static uint64_t rdmsr(uint32_t msr)
+{
+    uint32_t low, high;
+    __asm__ volatile("rdmsr" : "=a"(low), "=d"(high) : "c"(msr));
+    return (uint64_t)high << 32 | low;
+}
+
+static void cpuid(uint32_t leaf, uint32_t r[4])
+{
+    __asm__ volatile("cpuid" : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3]) : "a"(leaf), "c"(0));
+}
+
+static struct cpu *here(void)
+{
+    struct cpu *c;
+    __asm__ volatile("mov %%gs:0, %0" : "=r"(c));
+    return c;
+}
+
+void machine_cpu_init(unsigned index)
+{
+    struct cpu *c = &cpus[index];
+    c->self = c;
+    c->index = index;
+    wrmsr(MSR_GS_BASE, (uintptr_t)c);
+    wrmsr(MSR_KERNEL_GS_BASE, 0); // the user's
+}
+
+unsigned machine_core(void)
+{
+    return here()->index;
+}
+
+static enum console_kind console;
+static uint64_t console_base;
+static uint32_t console_stride = 1;
+static uint16_t pm1a_control;
+static uint32_t s5_type;
+
+static void out8(uint16_t port, uint8_t value)
+{
+    __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
+}
+
+static uint8_t in8(uint16_t port)
+{
+    uint8_t value;
+    __asm__ volatile("inb %1, %0" : "=a"(value) : "Nd"(port));
+    return value;
+}
+
+void machine_console_init(const struct bootinfo *info)
+{
+    console = info->console.kind;
+    console_base = info->console.base;
+    console_stride = info->console.stride ? info->console.stride : 1;
+    pm1a_control = (uint16_t)info->pm1a_control;
+    s5_type = info->s5_type;
+    kernel_region = info->kernel_region;
+    counter_hz = info->counter_hz;
+}
+
+static uint8_t uart_read(unsigned n)
+{
+    if (console == CONSOLE_16550_PIO)
+        return in8((uint16_t)(console_base + n * console_stride));
+    return *(const volatile uint8_t *)machine_phys(console_base + n * console_stride);
+}
+
+static void uart_write(uint8_t value)
+{
+    if (console == CONSOLE_16550_PIO)
+        out8((uint16_t)console_base, value);
+    else
+        *(volatile uint8_t *)(DIRECT_BASE + console_base) = value;
+}
+
+void machine_console_write(const char *text, size_t n)
+{
+    enum { LINE_STATUS = 5, EMPTY = 0x20 };
+    if (console != CONSOLE_16550_PIO && console != CONSOLE_16550_MMIO)
+        return;
+    for (size_t i = 0; i < n; i++) {
+        while (!(uart_read(LINE_STATUS) & EMPTY)) {
+        }
+        uart_write((uint8_t)text[i]);
+    }
+}
+
+void machine_off(void)
+{
+    if (pm1a_control) // ACPI S5: sleep type, then sleep enable
+        __asm__ volatile("outw %0, %1"
+                         :
+                         : "a"((uint16_t)(s5_type << 10 | 1u << 13)), "Nd"(pm1a_control));
+    for (;;)
+        __asm__ volatile("cli\n\thlt");
+}
+
+// ---- traps ----
+
+struct gate {
+    uint16_t offset_low, selector;
+    uint8_t stack, type;
+    uint16_t offset_middle;
+    uint32_t offset_high, reserved;
+};
+
+struct [[gnu::packed]] descriptor {
+    uint16_t limit;
+    uint64_t base;
+};
+
+#define GDT_CODE UINT64_C(0x00af9a000000ffff)
+#define GDT_DATA UINT64_C(0x00cf92000000ffff)
+#define GDT_USER_DATA UINT64_C(0x00cff2000000ffff)
+#define GDT_USER_CODE UINT64_C(0x00affa000000ffff)
+
+static const uint64_t early_gdt[] = {0, GDT_CODE, GDT_DATA};
+static struct gate idt[IDT_ENTRIES];
+
+extern const char interrupt_stubs[];
+void load_tables(const struct descriptor *gdt_at, const struct descriptor *idt_at);
+void syscall_entry(void);
+void machine_return(const struct user_regs *regs, uint64_t stack);
+void fp_save(void *area);
+void fp_load(const void *area);
+[[noreturn]] void trap_syscall(void);
+[[noreturn]] void trap_user(uint64_t vector, uint64_t error, uint64_t address);
+void trap_kernel(uint64_t vector, uint64_t error, uint64_t address, uint64_t fault);
+
+static void set_gates(void)
+{
+    for (unsigned i = 0; i < IDT_ENTRIES; i++) {
+        uint64_t at = (uintptr_t)interrupt_stubs + 16u * i;
+        // NMI, double fault and machine check come on their own stack.
+        idt[i] = (struct gate){.offset_low = (uint16_t)at,
+                               .selector = SEL_KERNEL_CODE,
+                               .stack = i == 1 || i == 2 || i == 8 || i == 18,
+                               .type = 0x8e,
+                               .offset_middle = (uint16_t)(at >> 16),
+                               .offset_high = (uint32_t)(at >> 32)};
+    }
+}
+
+static void load(const uint64_t *gdt, size_t size)
+{
+    const struct descriptor gdt_at = {(uint16_t)(size - 1), (uintptr_t)gdt};
+    const struct descriptor idt_at = {sizeof idt - 1, (uintptr_t)idt};
+    load_tables(&gdt_at, &idt_at);
+}
+
+void early_traps(void)
+{
+    // No-execute entries are honoured, and supervisor code obeys read-only ones.
+    wrmsr(MSR_EFER, rdmsr(MSR_EFER) | 1u << 11);
+    uint64_t cr0;
+    __asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
+    __asm__ volatile("mov %0, %%cr0" : : "r"(cr0 | 1u << 16));
+    set_gates();
+    load(early_gdt, sizeof early_gdt);
+}
+
+static _Atomic bool stopping;
+
+void machine_halt(void)
+{
+    for (;;)
+        __asm__ volatile("cli\n\thlt");
+}
+
+void machine_park_if_stopped(void)
+{
+    if (atomic_load(&stopping))
+        machine_halt();
+}
+
+void machine_reset(void)
+{
+    out8(0xcf9, 0x06);
+    machine_halt();
+}
+
+void machine_clean(const void *p, size_t n)
+{
+    for (uintptr_t at = (uintptr_t)p & ~(uintptr_t)63; at < (uintptr_t)p + n; at += 64)
+        __asm__ volatile("clflush (%0)" : : "r"(at) : "memory");
+    __asm__ volatile("mfence" : : : "memory");
+}
+
+// No watchdog on this arch (platform §4.2).
+bool machine_watchdog_present(void)
+{
+    return false;
+}
+
+void machine_watchdog_refresh(void) {}
+
+// ---- time ----
+
+static uint64_t counter(void)
+{
+    uint32_t low, high;
+    __asm__ volatile("lfence\n\trdtsc" : "=a"(low), "=d"(high));
+    return (uint64_t)high << 32 | low;
+}
+
+uint64_t machine_ticks(void)
+{
+    return counter();
+}
+
+uint64_t machine_now(void)
+{
+    uint64_t c = counter();
+    return c / counter_hz * UINT64_C(1000000000) +
+           c % counter_hz * UINT64_C(1000000000) / counter_hz;
+}
+
+static void wait_ns(uint64_t ns)
+{
+    for (uint64_t end = machine_now() + ns; machine_now() < end;)
+        __asm__ volatile("pause");
+}
+
+void machine_timer_set(uint64_t ns)
+{
+    if (ns == UINT64_MAX) {
+        apic[APIC_COUNT] = 0;
+        return;
+    }
+    uint64_t now = machine_now(), delta = ns > now ? ns - now : 0;
+    if (delta > UINT64_C(1000000000))
+        delta = UINT64_C(1000000000);
+    uint64_t count = delta * apic_hz / UINT64_C(1000000000) + 1;
+    apic[APIC_COUNT] = count > UINT32_MAX ? UINT32_MAX : (uint32_t)count;
+}
+
+// ---- the local APIC ----
+
+bool machine_map_devices(const struct bootinfo *info, bool (*map)(uint64_t pa, uint64_t size))
+{
+    // The start page too, to write a starting core's code there.
+    return map(info->lapic, PAGE_SIZE) && (!info->start_page || map(info->start_page, PAGE_SIZE));
+}
+
+static void apic_send(uint32_t id, uint32_t command)
+{
+    apic[APIC_ICR_HIGH] = id << 24;
+    apic[APIC_ICR] = command;
+    while (apic[APIC_ICR] & 1u << 12) {
+    }
+}
+
+static void send(unsigned core, unsigned vector)
+{
+    apic_send(cpus[core].apic, 1u << 14 | vector);
+}
+
+void machine_stop_others(void)
+{
+    atomic_store(&stopping, true);
+    for (unsigned i = 0; i < running; i++) {
+        if (i != machine_core())
+            apic_send(cpus[i].apic, 1u << 14 | 4u << 8); // NMI
+    }
+}
+
+void machine_kick(unsigned core)
+{
+    if (core < running && core != machine_core())
+        send(core, VECTOR_KICK);
+}
+
+static void apic_start(const struct bootinfo *info, struct cpu *c)
+{
+    apic = (volatile uint32_t *)(DIRECT_BASE + info->lapic);
+    // Firmware may leave x2APIC on, where the registers below do not exist. It
+    // is left only through disabled (F-kernel-26).
+    uint64_t base = rdmsr(MSR_APIC_BASE);
+    if (base & 1u << 10) {
+        base &= ~(uint64_t)(1u << 10 | 1u << 11);
+        wrmsr(MSR_APIC_BASE, base);
+    }
+    wrmsr(MSR_APIC_BASE, base | 1u << 11);
+    apic[APIC_TPR] = 0;
+    apic[APIC_SPURIOUS] = 1u << 8 | VECTOR_SPURIOUS;
+    apic[APIC_DIVIDE] = 3; // by 16
+    if (!c->index) {
+        // The 8259s are not used: their vectors moved clear, then masked.
+        out8(0x20, 0x11), out8(0xa0, 0x11);
+        out8(0x21, 0x20), out8(0xa1, 0x28);
+        out8(0x21, 4), out8(0xa1, 2);
+        out8(0x21, 1), out8(0xa1, 1);
+        out8(0x21, 0xff), out8(0xa1, 0xff);
+        apic[APIC_TIMER] = 1u << 16;
+        apic[APIC_COUNT] = UINT32_MAX;
+        wait_ns(10000000);
+        apic_hz = (uint64_t)(UINT32_MAX - apic[APIC_CURRENT]) * 100;
+        apic[APIC_COUNT] = 0;
+    }
+    apic[APIC_TIMER] = VECTOR_TIMER; // one shot
+}
+
+// ---- translations ----
+
+static uint64_t region_address(const void *p)
+{
+    return (uintptr_t)p - KERNEL_BASE_AMD64 + kernel_region;
+}
+
+static void load_root(uint64_t root)
+{
+    __asm__ volatile("mov %0, %%cr3" : : "r"(root) : "memory");
+}
+
+static void join(struct space *s, unsigned core)
+{
+    atomic_fetch_or(&s->cores[core / 64], UINT64_C(1) << (core % 64));
+}
+
+static void leave(struct space *s, unsigned core)
+{
+    atomic_fetch_and(&s->cores[core / 64], ~(UINT64_C(1) << (core % 64)));
+}
+
+// Joins before loading the root and leaves after loading another (M01-3 §4.5).
+void machine_space_switch(struct space *space)
+{
+    struct cpu *c = here();
+    struct space *old = c->space;
+    if (space == old)
+        return;
+    if (space)
+        join(space, c->index);
+    load_root(space ? space->pt.root : kernel_root);
+    if (old)
+        leave(old, c->index);
+    c->space = space;
+}
+
+// Answers the flushes asked of this core: it leaves the space it has loaded.
+static void serve(struct cpu *c)
+{
+    uint64_t r = atomic_load(&c->requested);
+    if (r == atomic_load(&c->done))
+        return;
+    load_root(kernel_root);
+    if (c->space)
+        leave(c->space, c->index);
+    c->space = nullptr;
+    atomic_store(&c->done, r);
+}
+
+// The cores named, this one not among them, have flushed when it returns.
+static void shoot(const uint64_t cores[4])
+{
+    struct cpu *self = here();
+    uint32_t want[VX_CORES_MAX]; // the low half is enough to compare
+    for (unsigned i = 0; i < running; i++) {
+        if (!(cores[i / 64] >> (i % 64) & 1))
+            continue;
+        want[i] = (uint32_t)atomic_fetch_add(&cpus[i].requested, 1) + 1;
+        send(i, VECTOR_FLUSH);
+    }
+    for (unsigned i = 0; i < running; i++) {
+        if (!(cores[i / 64] >> (i % 64) & 1))
+            continue;
+        while ((int32_t)((uint32_t)atomic_load(&cpus[i].done) - want[i]) < 0) {
+            serve(self);
+            __asm__ volatile("pause");
+        }
+    }
+}
+
+static void others(struct space *space, uint64_t cores[4])
+{
+    atomic_thread_fence(memory_order_seq_cst);
+    unsigned self = machine_core();
+    for (unsigned i = 0; i < 4; i++)
+        cores[i] = atomic_load(&space->cores[i]);
+    cores[self / 64] &= ~(UINT64_C(1) << (self % 64));
+}
+
+void machine_tlb_flush(struct space *space, uint64_t va, uint64_t pages)
+{
+    uint64_t cores[4];
+    if (here()->space == space) {
+        if (pages > 32) {
+            load_root(space->pt.root);
+        } else {
+            for (uint64_t i = 0; i < pages; i++)
+                __asm__ volatile("invlpg (%0)" : : "r"(va + i * PAGE_SIZE) : "memory");
+        }
+    }
+    others(space, cores);
+    shoot(cores);
+}
+
+// A core returning to user code serialises.
+void machine_sync_cores(struct space *space)
+{
+    uint64_t cores[4];
+    others(space, cores);
+    shoot(cores);
+}
+
+void machine_space_retire(struct space *space)
+{
+    uint64_t cores[4];
+    if (here()->space == space)
+        machine_space_switch(nullptr);
+    others(space, cores);
+    shoot(cores);
+}
+
+void machine_flush_all_cores(void)
+{
+    uint64_t cores[4] = {0};
+    unsigned self = machine_core();
+    for (unsigned i = 0; i < running; i++) {
+        if (i != self)
+            cores[i / 64] |= UINT64_C(1) << (i % 64);
+    }
+    struct cpu *c = here();
+    struct space *s = c->space;
+    machine_space_switch(nullptr);
+    machine_space_switch(s);
+    shoot(cores);
+}
+
+void machine_spin(void)
+{
+    machine_park_if_stopped();
+    serve(here());
+    __asm__ volatile("pause");
+}
+
+// No PCIDs: every switch flushes.
+uint32_t machine_asids(void)
+{
+    return 2;
+}
+
+void machine_cache_flush(uint64_t pa)
+{
+    (void)pa;
+}
+
+void machine_code_publish(uint64_t pa)
+{
+    (void)pa;
+}
+
+void machine_kernel_tables(uint64_t root)
+{
+    kernel_root = root;
+    load_root(root);
+}
+
+// ---- entry and exit ----
+
+bool machine_random(uint64_t *out)
+{
+    uint32_t r[4];
+    cpuid(7, r);
+    bool seed = r[1] >> 18 & 1;
+    cpuid(1, r);
+    if (!seed && !(r[2] >> 30 & 1))
+        return false;
+    for (int i = 0; i < 32; i++) {
+        uint8_t ok;
+        if (seed)
+            __asm__ volatile("rdseed %0\n\tsetc %1" : "=r"(*out), "=qm"(ok) : : "cc");
+        else
+            __asm__ volatile("rdrand %0\n\tsetc %1" : "=r"(*out), "=qm"(ok) : : "cc");
+        if (ok)
+            return true;
+    }
+    return false;
+}
+
+void machine_fp_init(void *area)
+{
+    memset(area, 0, FP_BYTES);
+    // The x87 control word and MXCSR as after reset. The zero header makes the
+    // rest their initial state.
+    memcpy(area, &(uint16_t){0x037f}, 2);
+    memcpy((uint8_t *)area + 24, &(uint32_t){0x1f80}, 4);
+}
+
+void machine_fp_save(void *area)
+{
+    fp_save(area);
+}
+
+void machine_fp_load(const void *area)
+{
+    fp_load(area);
+}
+
+static uint64_t canonical_or_zero(uint64_t a)
+{
+    return (uint64_t)((int64_t)(a << 16) >> 16) == a ? a : 0;
+}
+
+void machine_tls_load(uint64_t value)
+{
+    wrmsr(MSR_FS_BASE, canonical_or_zero(value));
+}
+
+// r[] is rax, rbx, rcx, rdx, rsi, rdi, rbp, r8-r15, rsp, rip, rflags.
+enum { R_AX, R_DX = 3, R_SI, R_DI, R_R8 = 7, R_R9, R_R10, R_SP = 15, R_IP, R_FLAGS };
+static const unsigned argument[6] = {R_DI, R_SI, R_DX, R_R10, R_R8, R_R9};
+
+uint64_t machine_reg_number(const struct user_regs *regs)
+{
+    return regs->r[R_AX];
+}
+
+uint64_t machine_reg_arg(const struct user_regs *regs, unsigned i)
+{
+    return regs->r[argument[i]];
+}
+
+void machine_reg_set_arg(struct user_regs *regs, unsigned i, uint64_t value)
+{
+    regs->r[argument[i]] = value;
+}
+
+void machine_reg_result(struct user_regs *regs, uint32_t status, const uint64_t result[4])
+{
+    regs->r[R_AX] = status;
+    regs->r[R_DI] = result[0];
+    regs->r[R_SI] = result[1];
+    regs->r[R_DX] = result[2];
+    regs->r[R_R8] = result[3];
+}
+
+void machine_reg_rewind(struct user_regs *regs)
+{
+    regs->r[R_IP] -= 2; // the length of SYSCALL
+}
+
+void machine_reg_init(struct user_regs *regs, uint64_t entry, uint64_t sp, uint64_t arg)
+{
+    memset(regs, 0, sizeof *regs);
+    regs->r[R_DI] = arg;
+    regs->r[R_IP] = entry;
+    regs->r[R_SP] = sp;
+}
+
+void machine_enter(struct thread *t)
+{
+    struct cpu *c = here();
+    // A flush asked while we chose: it unloaded the root.
+    serve(c);
+    if (c->space != &t->domain->space)
+        machine_space_switch(&t->domain->space);
+    // The arithmetic flags, DF, AC and ID are the program's (M01-4 §4.1).
+    t->regs.r[R_FLAGS] = (t->regs.r[R_FLAGS] & UINT64_C(0x240cd5)) | 0x202;
+    t->regs.r[R_IP] = canonical_or_zero(t->regs.r[R_IP]);
+    c->regs = &t->regs;
+    machine_return(&t->regs, c->stack);
+    __builtin_unreachable();
+}
+
+static void interrupt(uint64_t vector)
+{
+    if (vector == VECTOR_SPURIOUS)
+        return;
+    trace_event(TRACE_IRQ, 0, vector, 0);
+    if (vector == VECTOR_TIMER)
+        sched_timer();
+    else if (vector == VECTOR_FLUSH)
+        serve(here());
+    apic[APIC_EOI] = 0;
+}
+
+void trap_syscall(void)
+{
+    kernel_entered();
+    syscall();
+    kernel_run();
+}
+
+void trap_user(uint64_t vector, uint64_t error, uint64_t address)
+{
+    kernel_entered();
+    struct user_regs *regs = here()->regs;
+    uint64_t pc = regs->r[R_IP];
+    if (vector >= 32) {
+        interrupt(vector);
+    } else if (vector == 2 || vector == 8 || vector == 18) {
+        if (vector == 2)
+            machine_park_if_stopped();
+        panic("exception %" VX_PRIu64 " from user mode", vector);
+    } else if (vector == 14) {
+        unsigned access = error & 1u << 4   ? VX_MAP_EXEC
+                          : error & 1u << 1 ? VX_MAP_WRITE
+                                            : VX_MAP_READ;
+        thread_fault(address, error & 1u << 3 ? 0 : access, pc);
+    } else {
+        thread_fault(pc, 0, pc);
+    }
+    kernel_run();
+}
+
+void trap_kernel(uint64_t vector, uint64_t error, uint64_t address, uint64_t fault)
+{
+    if (vector >= 32) {
+        interrupt(vector);
+        return;
+    }
+    if (vector == 2)
+        machine_park_if_stopped();
+    panic("exception %" VX_PRIu64 ", error %" VX_PRIx64 " at %" VX_PRIx64 ", address %" VX_PRIx64,
+          vector, error, address, fault);
+}
+
+void machine_idle(void)
+{
+    __asm__ volatile("sti\n\thlt\n\tcli" : : : "memory");
+}
+
+// ---- cores ----
+
+void machine_core_start(const struct bootinfo *info, unsigned index, uint64_t stack)
+{
+    struct cpu *c = &cpus[index];
+    uint64_t tss = (uintptr_t)&c->tss;
+    c->stack = stack;
+    c->apic = (uint32_t)info->cpu[index];
+    c->tss = (struct tss){.rsp = {stack},
+                          .ist = {(uintptr_t)fatal_stack + sizeof fatal_stack},
+                          .io_map = sizeof(struct tss)};
+    c->gdt[1] = GDT_CODE;
+    c->gdt[2] = GDT_DATA;
+    c->gdt[3] = GDT_USER_DATA;
+    c->gdt[4] = GDT_USER_CODE;
+    c->gdt[5] = (sizeof(struct tss) - 1) | (tss & 0xffffff) << 16 | UINT64_C(0x89) << 40 |
+                (tss >> 24 & 0xff) << 56;
+    c->gdt[6] = tss >> 32;
+    load(c->gdt, sizeof c->gdt);
+    machine_cpu_init(index); // loading GS cleared its base
+    __asm__ volatile("ltr %w0" : : "r"((uint16_t)SEL_TSS));
+
+    uint32_t r[4];
+    cpuid(7, r);
+    uint64_t cr0, cr4;
+    __asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
+    __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
+    cr0 = (cr0 & ~UINT64_C(0xc)) | 0x22 | 1u << 16; // FP on: MP, NE; no EM, TS
+    cr4 |= 1u << 9 | 1u << 10 | 1u << 18;           // FXSAVE, SIMD exceptions, XSAVE
+    if (r[1] >> 7 & 1)
+        cr4 |= 1u << 20; // SMEP
+    // Not in the baseline: on where the processor has them.
+    if (r[1] >> 20 & 1)
+        cr4 |= 1u << 21; // SMAP
+    if (r[2] >> 2 & 1)
+        cr4 |= 1u << 11; // UMIP
+    __asm__ volatile("mov %0, %%cr0" : : "r"(cr0));
+    __asm__ volatile("mov %0, %%cr4" : : "r"(cr4));
+    // XCR0: x87, SSE and AVX state (kernel §6.2). The boot stage required them.
+    __asm__ volatile("xsetbv" : : "a"(7), "d"(0), "c"(0));
+
+    wrmsr(MSR_EFER, rdmsr(MSR_EFER) | 1 | 1u << 11);
+    wrmsr(MSR_STAR, (uint64_t)SEL_KERNEL_CODE << 32);
+    wrmsr(MSR_LSTAR, (uintptr_t)syscall_entry);
+    wrmsr(MSR_SFMASK, 0x44700); // IF, TF, DF, AC, NT
+    apic_start(info, c);
+}
+
+extern const char trampoline_start[], trampoline_end[], secondary_entry[];
+void secondary_start(uint64_t index);
+
+static _Atomic uint32_t claim[VX_CORES_MAX]; // 0 waiting, 1 came, 2 given up
+// The counter check: the boot core raises `asked`, the new core answers.
+static _Atomic uint32_t asked, answered;
+static _Atomic uint64_t answer;
+enum { ROUNDS = 16 };
+
+void secondary_start(uint64_t index)
+{
+    uint32_t waiting = 0;
+    if (!atomic_compare_exchange_strong(&claim[index], &waiting, 1)) {
+        for (;;)
+            __asm__ volatile("cli\n\thlt");
+    }
+    for (uint32_t i = 1; i <= ROUNDS; i++) {
+        while (atomic_load(&asked) != i) {
+        }
+        atomic_store(&answer, counter());
+        atomic_store(&answered, i);
+    }
+    machine_cpu_init((unsigned)index);
+    kernel_secondary((unsigned)index);
+}
+
+// Whether the new core's counter agrees with this one's in some round.
+static bool counters_agree(void)
+{
+    uint64_t slack = counter_hz / 100000; // 10 µs
+    bool agree = false;
+    for (uint32_t i = 1; i <= ROUNDS; i++) {
+        uint64_t before = counter();
+        atomic_store(&asked, i);
+        while (atomic_load(&answered) != i) {
+        }
+        uint64_t after = counter(), theirs = atomic_load(&answer);
+        agree = agree || (theirs + slack >= before && theirs <= after + slack);
+    }
+    return agree;
+}
+
+bool machine_core_boot(const struct bootinfo *info, unsigned index, uint64_t stack)
+{
+    uint64_t page = info->start_page, root = region_address((void *)early_root());
+    if (!page || index >= VX_CORES_MAX || info->cpu[index] > 0xfe || root > UINT32_MAX)
+        return false;
+    uint8_t *at = machine_phys(page);
+    memcpy(at, trampoline_start, (size_t)(trampoline_end - trampoline_start));
+    uint64_t parameters[] = {root, kernel_root, stack, index, (uintptr_t)secondary_entry};
+    memcpy(at + TRAMPOLINE_PARAMS, parameters, sizeof parameters);
+    atomic_store(&asked, 0);
+    atomic_store(&answered, 0);
+    uint32_t id = (uint32_t)info->cpu[index];
+    cpus[index].apic = id;
+    apic_send(id, 0x4500); // INIT
+    wait_ns(10000000);
+    for (int i = 0; i < 2 && !atomic_load(&claim[index]); i++) {
+        apic_send(id, 0x4600 | (uint32_t)(page >> 12)); // start-up
+        wait_ns(200000);
+    }
+    uint64_t end = machine_now() + 5000000000;
+    while (!atomic_load(&claim[index])) {
+        uint32_t waiting = 0;
+        if (machine_now() > end && atomic_compare_exchange_strong(&claim[index], &waiting, 2))
+            return false;
+    }
+    if (!counters_agree())
+        return false;
+    running = index + 1;
+    return true;
+}
+
+// ---- memory and page tables: the portable core's seam ----
+
+void *machine_phys(uint64_t pa)
+{
+    return (void *)(DIRECT_BASE + pa);
+}
+
+uint64_t machine_pa(const void *p)
+{
+    return (uintptr_t)p - DIRECT_BASE;
+}
+
+uint64_t machine_direct_base(void)
+{
+    return DIRECT_BASE;
+}
+
+#define E_PRESENT UINT64_C(1)
+#define E_WRITE UINT64_C(2)
+#define E_USER UINT64_C(4)
+#define E_WRITE_THROUGH UINT64_C(8)
+#define E_NO_CACHE UINT64_C(16)
+#define E_LARGE UINT64_C(0x80)
+#define E_NO_EXECUTE (UINT64_C(1) << 63)
+#define E_ADDRESS UINT64_C(0x000FFFFFFFFFF000)
+
+unsigned machine_pt_levels(void)
+{
+    return 4;
+}
+
+// The upper half is the kernel's, shared by every root.
+unsigned machine_pt_user_entries(void)
+{
+    return 256;
+}
+
+void machine_pt_root_init(uint64_t root)
+{
+    if (!kernel_root)
+        return;
+    uint64_t *to = machine_phys(root);
+    const uint64_t *from = machine_phys(kernel_root);
+    for (unsigned i = 256; i < 512; i++)
+        to[i] = from[i];
+}
+
+// The processor takes the least of all levels: the leaf decides.
+uint64_t machine_pte_table(uint64_t pa)
+{
+    return pa | E_PRESENT | E_WRITE | E_USER;
+}
+
+static uint64_t leaf(uint64_t pa, unsigned access, enum pt_type type)
+{
+    uint64_t e = pa | E_PRESENT;
+    if (access & PT_WRITE)
+        e |= E_WRITE;
+    if (!(access & PT_EXEC))
+        e |= E_NO_EXECUTE;
+    // Uncached memory is mapped cached here: DMA is coherent (kernel §3.5).
+    if (type == PT_DEVICE)
+        e |= E_WRITE_THROUGH | E_NO_CACHE;
+    return e;
+}
+
+uint64_t machine_pte_leaf(uint64_t pa, unsigned access, enum pt_type type, bool user)
+{
+    return leaf(pa, access, type) | (user ? E_USER : 0);
+}
+
+uint64_t machine_kernel_leaf(uint64_t pa, unsigned access, enum pt_type type, bool block)
+{
+    return leaf(pa, access, type) | (block ? E_LARGE : 0);
+}
+
+bool machine_pte_user_reachable(uint64_t pte)
+{
+    return pte & E_USER;
+}
+
+uint64_t machine_counter_kind(void)
+{
+    return 2;
+}
+
+bool machine_pte_present(uint64_t pte)
+{
+    return pte & E_PRESENT;
+}
+
+bool machine_pte_is_block(uint64_t pte)
+{
+    return pte & E_LARGE;
+}
+
+uint64_t machine_pte_address(uint64_t pte)
+{
+    return pte & E_ADDRESS;
+}
+
+unsigned machine_pte_access(uint64_t pte)
+{
+    return PT_READ | (pte & E_WRITE ? PT_WRITE : 0) | (pte & E_NO_EXECUTE ? 0 : PT_EXEC);
+}
+
+enum pt_type machine_pte_type(uint64_t pte)
+{
+    return pte & E_NO_CACHE ? PT_DEVICE : PT_NORMAL;
+}
+
+void machine_pt_commit(void)
+{
+    __asm__ volatile("" : : : "memory");
+}

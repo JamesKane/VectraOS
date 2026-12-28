@@ -189,7 +189,7 @@ read `kill` and the target's current priority, unlock; end it (§4.2) or kick if
 it outranks. A woken thread
 goes to its last core if idle, else to the least loaded among the fastest; if
 it lands on a busy core while another is idle, one idle core is kicked to
-steal. An idle core takes the last-queued thread of the highest priority from
+steal; a core marks itself idle before its last look for work. An idle core takes the last-queued thread of the highest priority from
 the busiest. Every 2 ms a running core looks for a waiting thread that outranks
 its own. Run-queue locks are held one at a time.
 
@@ -270,14 +270,24 @@ boot core t2; left out and logged only if no round has t0 - slack ≤ t1 ≤ t2 
 slack, with 10 µs of slack; arm64's counter is shared and is not checked), sets its tables and
 interrupt controller, and enters `schedule`.
 
-Idle: the core loads the kernel-only root; interrupts stay masked; arm64 `dsb
+A thread's stack is 16-byte aligned at entry on both arches; a program's entry
+code makes what its own calling convention wants of that. amd64 saves FP with
+XSAVE (XCR0 = 7).
+
+A core also loads the kernel-only root when the thread it leaves is ending,
+before the domain can be reaped. Idle: the core loads the kernel-only root; interrupts stay masked; arm64 `dsb
 sy; wfi`, amd64 `sti; hlt; cli`. A kick is an interrupt, so none is lost.
 
 ### 4.8 CPU time
 
 One atomic word per thread: bit 63 running; the rest, nanoseconds run, minus
-the start time while running. A reader that sees the bit adds `now()`. Moved to
-the domain when the thread ends. Readings never decrease (model-checked).
+the start time while running. A reader that sees the bit adds `now()`, which may
+be later than the time the stopping core took, so each reading is also held at
+the highest one given out (a second word, raised by CAS). Each charge is added to
+the domain as it is made. Readings never decrease (model-checked).
+
+The reclaim step a core runs is due at an absolute time, so that a thread that
+keeps entering the kernel does not put it off.
 
 ### 4.9 Randomness
 

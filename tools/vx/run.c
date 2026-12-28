@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: BSD-2-Clause
-// The QEMU boot proof and its verdict (M00-1 §3.8, §4.3).
+// Booting under QEMU and judging the run (M00-1 §3.8, platform §4.6).
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <time.h>
 #include <unistd.h>
+#include <bootimg/bootimg.h>
 #include <image/image.h>
+#include <sha256/sha256.h>
+#include <slot/slot.h>
 #include "vx.h"
 
 static const char *find_first(const char *variable, const char *const *paths)
@@ -29,21 +32,219 @@ static struct module *module_named(struct config *c, const char *name)
     die("no module %s", name);
 }
 
-static const char *make_image(struct config *c, const char *arch)
+static const uint8_t *load(const char *path, size_t *size)
+{
+    const uint8_t *data = (const uint8_t *)read_file(path, size);
+    if (!data)
+        die("boot file missing: %s", path);
+    return data;
+}
+
+enum { SLOT_FILES = 4 };
+
+// What is wrong with a slot of a test image.
+enum damage {
+    WHOLE,
+    BAD_MANIFEST, // a byte of the manifest flipped
+    BAD_KERNEL,   // listed by the manifest, but no kernel
+    STAGE_RETURNS,
+    STAGE_HANGS,
+};
+
+// A boot of a prepared image (M1 exit criteria; platform §4.2, §4.6).
+struct scenario {
+    const char *name;
+    struct slot_record record[2]; // the two copies; seq 0 for the usual one
+    bool torn;                    // the second copy's write was cut
+    enum damage damage[2];
+    const char *cmdline[2]; // null for the usual one
+    char slot;              // that must come up in the end
+    bool panics;            // a boot before the last one panics
+    const char *expect[3];  // more that the log must hold
+    const char *arch;       // the one it is for, null for both
+    const char *cpu;        // null for the usual processor
+    // Time counted in instructions, which makes the longest masked section a
+    // property of the kernel and not of the emulator: it may not pass this.
+    uint64_t masked_limit_ns;
+};
+
+#define RECORD(n, a, g, s, t)                                                                      \
+    {.seq = n,                                                                                     \
+     .active = a,                                                                                  \
+     .good = g,                                                                                    \
+     .state = s,                                                                                   \
+     .tries = t,                                                                                   \
+     .mode = SLOT_CONFIRMED,                                                                       \
+     .other = SLOT_NO_OTHER}
+#define ON_A RECORD(2, SLOT_A, SLOT_A, SLOT_COMMITTED, 0)
+#define TRIAL_A(tries) RECORD(2, SLOT_A, SLOT_B, SLOT_TRIAL, tries)
+
+static const struct scenario scenarios[] = {
+    {.name = "boot from b", .record = {RECORD(2, SLOT_B, SLOT_B, SLOT_COMMITTED, 0)}, .slot = 'b'},
+    {.name = "corrupt manifest", .record = {ON_A}, .damage = {BAD_MANIFEST}, .slot = 'b'},
+    {.name = "boot stage returns",
+     .record = {ON_A},
+     .damage = {STAGE_RETURNS},
+     .slot = 'b',
+     .expect = {"the boot stage returned"}},
+    {.name = "boot stage hangs", .record = {TRIAL_A(1)}, .damage = {STAGE_HANGS}, .slot = 'b'},
+    {.name = "no kernel",
+     .record = {TRIAL_A(2)},
+     .damage = {BAD_KERNEL},
+     .slot = 'b',
+     .expect = {"the kernel is refused"}},
+    {.name = "kernel that dies",
+     .record = {TRIAL_A(1)},
+     .cmdline = {"test.panic=early\n"},
+     .slot = 'b',
+     .panics = true},
+    {.name = "tries used up", .record = {TRIAL_A(0)}, .slot = 'b'},
+    {.name = "record write cut",
+     .record = {RECORD(1, SLOT_B, SLOT_B, SLOT_COMMITTED, 0), ON_A},
+     .torn = true,
+     .slot = 'b'},
+    {.name = "panic record",
+     .record = {ON_A},
+     .cmdline = {"trace=1 panic.reset=1 test.panic=once\n"},
+     .slot = 'a',
+     .panics = true,
+     .expect = {"the last boot died on core", "vx-check: panic.record-handed-on pass",
+                "trace events"}},
+    // The kernel reaching into the first program: PAN, PXN and SMEP stop it.
+    {.name = "kernel reads user memory",
+     .record = {ON_A},
+     .cmdline = {"panic.reset=1 test.panic=user-read\n"},
+     .slot = 'a',
+     .panics = true,
+     .expect = {"the last boot died on core 0: exception 4, syndrome 9600000f"},
+     .arch = "arm64"},
+    // QEMU's Ivy Bridge has neither SMAP nor UMIP: a processor that has them.
+    {.name = "kernel reads user memory, user asks for the tables",
+     .record = {ON_A},
+     .cmdline = {"panic.reset=1 test.panic=user-read\n"},
+     .slot = 'a',
+     .panics = true,
+     .expect = {"the last boot died on core 0: exception 14, error 1 at",
+                "vx-check: cpu.umip pass"},
+     .arch = "amd64",
+     .cpu = "IvyBridge,+smap,+umip"},
+    // With the mapping and handle tables filled, work stays in steps.
+    {.name = "bounded work",
+     .record = {ON_A},
+     .slot = 'a',
+     .expect = {"vx-check: kernel.full-tables pass"},
+     .masked_limit_ns = 5000000},
+    {.name = "kernel runs user memory",
+     .record = {ON_A},
+     .cmdline = {"panic.reset=1 test.panic=user-exec\n"},
+     .slot = 'a',
+     .panics = true,
+     .expect = {"the last boot died on core 0: exception 4, syndrome 8600000f"},
+     .arch = "arm64"},
+    {.name = "kernel runs user memory",
+     .record = {ON_A},
+     .cmdline = {"panic.reset=1 test.panic=user-exec\n"},
+     .slot = 'a',
+     .panics = true,
+     .expect = {"the last boot died on core 0: exception 14, error 11"},
+     .arch = "amd64"},
+};
+
+struct slot_data {
+    const uint8_t *data[SLOT_FILES];
+    size_t size[SLOT_FILES];
+    uint8_t manifest[MANIFEST_SIZE_MAX];
+    size_t manifest_size;
+};
+
+static void fill_slot(struct config *c, const char *arch, const struct scenario *sc, int s,
+                      struct slot_data *out)
+{
+    static const char *const names[SLOT_FILES] = {"boot.efi", "kernel.elf", "bootfs.img",
+                                                  "cmdline"};
+    enum damage damage = sc ? sc->damage[s] : WHOLE;
+    const char *stage = damage == STAGE_RETURNS ? "stagereturn"
+                        : damage == STAGE_HANGS ? "stagehang"
+                                                : "stage";
+    out->data[0] = load(image_path(c, arch, "efi", module_named(c, stage)), &out->size[0]);
+    out->data[1] = load(image_path(c, arch, "kernel", module_named(c, "kernel")), &out->size[1]);
+    if (damage == BAD_KERNEL) {
+        out->data[1] = (const uint8_t *)"not a kernel";
+        out->size[1] = 12;
+    }
+    struct bootimg_file first = {.name = "userboot"};
+    first.data = load(image_path(c, arch, "user", module_named(c, "userboot")), &first.size);
+    out->size[2] = bootimg_write(nullptr, 0, &first, 1);
+    uint8_t *bootfs = xalloc(out->size[2]);
+    bootimg_write(bootfs, out->size[2], &first, 1);
+    out->data[2] = bootfs;
+    const char *line = sc && sc->cmdline[s] ? sc->cmdline[s]
+                       : c->control         ? "test.control=panic\n"
+                                            : "trace=1\n";
+    out->data[3] = (const uint8_t *)line;
+    out->size[3] = strlen(line);
+
+    static struct manifest m;
+    m = (struct manifest){.arch = !strcmp(arch, "arm64") ? MANIFEST_ARM64 : MANIFEST_AMD64,
+                          .build = 1,
+                          .count = SLOT_FILES};
+    for (size_t i = 0; i < SLOT_FILES; i++) {
+        snprintf(m.file[i].name, sizeof m.file[i].name, "%s", names[i]);
+        m.file[i].size = out->size[i];
+        struct sha256 hash;
+        sha256_init(&hash);
+        sha256_update(&hash, out->data[i], out->size[i]);
+        sha256_final(&hash, m.file[i].sha256);
+    }
+    out->manifest_size = manifest_encode(&m, out->manifest, sizeof out->manifest);
+    if (!out->manifest_size)
+        die("the manifest cannot be written");
+    if (damage == BAD_MANIFEST)
+        out->manifest[out->manifest_size / 2] ^= 1;
+}
+
+// The loader, the record and both slots (platform §3): the same system, but
+// for what a scenario does to them.
+static const char *make_image(struct config *c, const char *arch, const struct scenario *sc)
 {
     bool arm = !strcmp(arch, "arm64");
-    const char *loader = image_path(c, arch, "efi", module_named(c, "loader"));
-    const char *proof = image_path(c, arch, "kernel", module_named(c, "proof"));
-    struct image_file files[2] = {
-        {.path = arm ? "EFI/BOOT/BOOTAA64.EFI" : "EFI/BOOT/BOOTX64.EFI"},
-        {.path = "vectra/proof.elf"},
-    };
-    files[0].data = (const uint8_t *)read_file(loader, &files[0].size);
-    files[1].data = (const uint8_t *)read_file(proof, &files[1].size);
-    if (!files[0].data || !files[1].data)
-        die("boot programs missing");
+    static struct image_file files[IMAGE_FILES];
+    static const char *const names[SLOT_FILES] = {"boot.efi", "kernel.elf", "bootfs.img",
+                                                  "cmdline"};
+    size_t count = 0;
+
+    struct image_file *loader = &files[count++];
+    loader->path = arm ? "EFI/BOOT/BOOTAA64.EFI" : "EFI/BOOT/BOOTX64.EFI";
+    loader->data = load(image_path(c, arch, "efi", module_named(c, "loader")), &loader->size);
+
+    static uint8_t record[2][SLOT_SECTOR];
+    for (int i = 0; i < 2; i++) {
+        struct slot_record r = ON_A;
+        r.seq = (uint64_t)i + 1;
+        if (sc && sc->record[i].seq)
+            r = sc->record[i];
+        else if (sc)
+            r = sc->record[0], r.seq--;
+        slot_record_encode(&r, record[i]);
+        if (i && sc && sc->torn)
+            record[i][SLOT_RECORD_SIZE - 1] ^= 1; // its checksum
+        files[count++] = (struct image_file){
+            .path = fmt("vectra/record.%d", i), .data = record[i], .size = SLOT_SECTOR};
+    }
+    static struct slot_data slot[2];
+    for (int s = 0; s < 2; s++) {
+        fill_slot(c, arch, sc, s, &slot[s]);
+        for (size_t i = 0; i < SLOT_FILES; i++)
+            files[count++] = (struct image_file){.path = fmt("vectra/%c/%s", 'a' + s, names[i]),
+                                                 .data = slot[s].data[i],
+                                                 .size = slot[s].size[i]};
+        files[count++] = (struct image_file){.path = fmt("vectra/%c/manifest", 'a' + s),
+                                             .data = slot[s].manifest,
+                                             .size = slot[s].manifest_size};
+    }
+
     uint8_t *image = xalloc(IMAGE_SIZE);
-    const char *error = image_write(image, files, 2);
+    const char *error = image_write(image, files, count);
     if (error)
         die("image: %s", error);
     const char *path = fmt("%s/%s/%s-esp.img", c->build_dir, c->variant, arch);
@@ -52,16 +253,33 @@ static const char *make_image(struct config *c, const char *arch)
     return path;
 }
 
-// The three lines in order, and no other panic.
-static bool passed(const char *log)
+// The verdict (platform §4.6): every check line passes, the end marker is there
+// and nothing panicked. A skip fails a run that expected the check to run.
+static const char *judge(const char *log)
 {
-    const char *up = strstr(log, "proof: up");
-    const char *tick = up ? strstr(up, "proof: tick") : nullptr;
-    const char *done = tick ? strstr(tick, "panic: proof: done") : nullptr;
-    return done && strstr(log, "panic:") == done;
+    if (strstr(log, "panic:"))
+        return "it panicked";
+    const char *end = strstr(log, "vx-check: end");
+    if (!end)
+        return "no end marker";
+    int passes = 0;
+    for (const char *at = strstr(log, "vx-check: "); at && at < end;
+         at = strstr(at + 1, "vx-check: ")) {
+        if (at != log && at[-1] != '\n')
+            continue; // repeated from a panic record
+        const char *name = at + strlen("vx-check: ");
+        const char *word = name + strcspn(name, " \r\n");
+        if (strncmp(word, " pass", 5) != 0)
+            return "a check did not pass";
+        passes++;
+    }
+    return passes ? nullptr : "no checks ran";
 }
 
-int boot(struct config *c, const char *arch)
+// Runs the image under QEMU until it ends. The serial log, and why the run
+// stopped if QEMU did not end it.
+static const char *run(struct config *c, const char *arch, const struct scenario *sc,
+                       const char **why_out, size_t *size)
 {
     static const char *const qemu_arm[] = {"/opt/homebrew/bin/qemu-system-aarch64",
                                            "/usr/local/bin/qemu-system-aarch64",
@@ -85,12 +303,16 @@ int boot(struct config *c, const char *arch)
         find_first(arm ? "VX_QEMU_ARM64" : "VX_QEMU_AMD64", arm ? qemu_arm : qemu_amd);
     const char *firmware =
         find_first(arm ? "VX_EDK2_ARM64" : "VX_EDK2_AMD64", arm ? edk2_arm : edk2_amd);
-    const char *image = make_image(c, arch);
+
+    const char *image = make_image(c, arch, sc);
 
     struct list a = {};
-    const char *const common[] = {"-display", "none", "-serial",    "stdio", "-monitor", "none",
-                                  "-net",     "none", "-no-reboot", "-m",    "512",      "-drive"};
+    const char *const common[] = {"-display", "none", "-serial", "stdio", "-monitor", "none",
+                                  "-net",     "none", "-m",      "512",   "-drive"};
     push(&a, qemu);
+    // A reset ends the run, except where the next boot is what is looked at.
+    if (!sc || !(sc->panics || sc->damage[0] == STAGE_HANGS))
+        push(&a, "-no-reboot");
     for (size_t i = 0; i < sizeof common / sizeof *common; i++)
         push(&a, common[i]);
     push(&a, fmt("if=pflash,format=raw,readonly=on,file=%s", firmware));
@@ -98,14 +320,18 @@ int boot(struct config *c, const char *arch)
     push(&a, fmt("file=%s,format=raw,if=none,id=d", image));
     push(&a, "-device");
     push(&a, "virtio-blk-pci,drive=d");
+    push(&a, "-device");
+    push(&a, "virtio-rng-pci");
+    if (sc && sc->masked_limit_ns) {
+        push(&a, "-icount");
+        push(&a, "shift=0,sleep=off");
+    }
+    push(&a, "-smp");
+    push(&a, "4");
     push(&a, "-M");
     push(&a, arm ? "virt,gic-version=3" : "q35");
     push(&a, "-cpu");
-    push(&a, arm ? "cortex-a76" : "IvyBridge");
-    if (!arm) {
-        push(&a, "-device");
-        push(&a, "isa-debug-exit,iobase=0xf4,iosize=4");
-    }
+    push(&a, sc && sc->cpu ? sc->cpu : arm ? "cortex-a76" : "IvyBridge");
 
     int fd[2];
     int quiet = open("/dev/null", O_WRONLY);
@@ -117,13 +343,14 @@ int boot(struct config *c, const char *arch)
 
     static char log[1 << 20];
     size_t n = 0;
+    memset(log, 0, sizeof log);
     struct timespec start, now;
     clock_gettime(CLOCK_MONOTONIC, &start);
     const char *why = "QEMU exited";
     for (;;) {
         clock_gettime(CLOCK_MONOTONIC, &now);
-        if (now.tv_sec - start.tv_sec >= 60) {
-            why = "timeout after 60 s";
+        if (now.tv_sec - start.tv_sec >= 180) {
+            why = "timeout after 180 s";
             break;
         }
         struct pollfd p = {.fd = fd[0], .events = POLLIN};
@@ -140,7 +367,7 @@ int boot(struct config *c, const char *arch)
         n += (size_t)got;
         log[n] = '\0';
         const char *panic = strstr(log, "panic:");
-        if (panic && strchr(panic, '\n')) {
+        if (!(sc && sc->panics) && panic && strchr(panic, '\n')) {
             why = "it panicked";
             break;
         }
@@ -152,14 +379,149 @@ int boot(struct config *c, const char *arch)
     kill_child(pid);
     close(fd[0]);
     write_file(fmt("%s/%s/%s-serial.log", c->build_dir, c->variant, arch), log, n);
+    *why_out = why;
+    *size = n;
+    return log;
+}
 
-    if (passed(log)) {
-        printf("vx: %s boot passed\n", arch);
-        return 0;
-    }
+static void print_tail(const char *log, size_t n)
+{
     size_t from = n;
     for (int lines = 0; from && lines <= 40; from--)
         lines += log[from - 1] == '\n';
-    fprintf(stderr, "vx: %s boot failed: %s\n%s\n", arch, why, log + from);
+    fprintf(stderr, "%s\n", log + from);
+}
+
+// The budget table is platform.md §5, and there is no other copy. A row with no
+// measurement is said to have none (F-platform-22). Nothing is judged here:
+// times count on hardware only (F-platform-23).
+static void report_budgets(const char *arch, const char *log)
+{
+    size_t size;
+    const char *table = read_file("docs/design/platform.md", &size);
+    const char *from = table ? strstr(table, "\n## 5. Budgets\n") : nullptr;
+    if (!from)
+        die("the budget table is missing from docs/design/platform.md");
+    const char *to = strstr(from + 4, "\n## ");
+    unsigned rows = 0, measured = 0;
+    for (const char *line = strchr(from + 4, '\n'); line && line < to;
+         line = strchr(line + 1, '\n')) {
+        if (strncmp(line, "\n| `", 4) != 0)
+            continue;
+        const char *end = strchr(line + 3, '|');
+        // Every name in the row's first cell.
+        for (const char *at = line + 3; end && at && at < end;) {
+            const char *close = strchr(at + 1, '`');
+            if (!close || close > end)
+                break;
+            const char *want = fmt("vx-bench: %.*s ", (int)(close - at - 1), at + 1);
+            rows++;
+            // Sizes come from the files, not the log.
+            measured += strstr(log, want) || strncmp(at, "`size.kernel`", 13) == 0;
+            at = strchr(close + 1, '`');
+        }
+    }
+    printf("%s budgets: %u of %u rows in platform.md have a measurement so far\n", arch, measured,
+           rows);
+}
+
+// The loadable bytes of the stripped kernel (platform §5, size.kernel).
+static uint64_t kernel_size(struct config *c, const char *arch)
+{
+    size_t size;
+    const uint8_t *e = load(image_path(c, arch, "kernel", module_named(c, "kernel")), &size);
+    uint64_t end = 0, table = 0;
+    uint16_t count = 0;
+    memcpy(&table, e + 32, 8);
+    memcpy(&count, e + 56, 2);
+    for (uint16_t i = 0; i < count && table + (i + 1u) * 56u <= size; i++) {
+        const uint8_t *p = e + table + i * 56u;
+        uint32_t type;
+        uint64_t offset, filled;
+        memcpy(&type, p, 4);
+        memcpy(&offset, p + 8, 8);
+        memcpy(&filled, p + 32, 8);
+        if (type == 1 && offset + filled > end)
+            end = offset + filled;
+    }
+    return end;
+}
+
+static int scenario_run(struct config *c, const char *arch, const struct scenario *sc)
+{
+    const char *why;
+    size_t n;
+    const char *log = run(c, arch, sc, &why, &n);
+    // The last boot of the run is the one judged.
+    const char *last = nullptr;
+    for (const char *at = strstr(log, "vectra: slot "); at; at = strstr(at + 1, "vectra: slot "))
+        last = at;
+    const char *failure = last ? judge(last) : "no kernel came up";
+    if (!failure && last[strlen("vectra: slot ")] != sc->slot)
+        failure = "the wrong slot came up";
+    if (!failure && sc->panics && !strstr(log, "panic:"))
+        failure = "nothing panicked";
+    if (!failure && sc->masked_limit_ns) {
+        static const char name[] = "vx-bench: kernel.masked_max ";
+        const char *at = strstr(log, name);
+        unsigned long long took = at ? strtoull(at + sizeof name - 1, nullptr, 10) : 0;
+        if (!at || took > sc->masked_limit_ns)
+            failure = fmt("interrupts were masked for %llu ns", took);
+        else
+            printf("vx: %s %s: at most %llu ns masked\n", arch, sc->name, took);
+    }
+    for (size_t i = 0; !failure && i < 3 && sc->expect[i]; i++) {
+        if (!strstr(log, sc->expect[i]))
+            failure = fmt("the log lacks \"%s\"", sc->expect[i]);
+    }
+    if (!failure) {
+        printf("vx: %s %s: passed\n", arch, sc->name);
+        return 0;
+    }
+    if (strcmp(why, "QEMU exited") != 0)
+        failure = fmt("%s (%s)", failure, why);
+    fprintf(stderr, "vx: %s %s: failed: %s\n", arch, sc->name, failure);
+    print_tail(log, n);
+    write_file(fmt("%s/%s/%s-failed.log", c->build_dir, c->variant, arch), log, n);
+    return 1;
+}
+
+int boot(struct config *c, const char *arch)
+{
+    if (c->slots) {
+        int status = 0;
+        for (size_t i = 0; i < sizeof scenarios / sizeof *scenarios; i++) {
+            if (!scenarios[i].arch || !strcmp(scenarios[i].arch, arch))
+                status |= scenario_run(c, arch, &scenarios[i]);
+        }
+        return status;
+    }
+    const char *why;
+    size_t n;
+    const char *log = run(c, arch, nullptr, &why, &n);
+    const char *failure = judge(log);
+    if (c->control) {
+        // The harness is checked: this run has to fail.
+        if (failure && strstr(log, "panic: the harness control")) {
+            printf("vx: %s control run failed as it must (%s)\n", arch, failure);
+            return 0;
+        }
+        fprintf(stderr, "vx: %s control run was not judged a failure for its panic\n", arch);
+        return 1;
+    }
+    if (!failure) {
+        for (const char *at = strstr(log, "vx-bench: "); at; at = strstr(at + 1, "vx-bench: "))
+            printf("%s %.*s\n", arch, (int)strcspn(at, "\r\n"), at);
+        printf("%s vx-bench: size.kernel %llu bytes\n", arch,
+               (unsigned long long)kernel_size(c, arch));
+        report_budgets(arch, log);
+        printf("vx: %s boot passed\n", arch);
+        return 0;
+    }
+    // A run that ended some other way says why itself.
+    if (strcmp(why, "QEMU exited") == 0)
+        why = failure;
+    fprintf(stderr, "vx: %s boot failed: %s\n", arch, why);
+    print_tail(log, n);
     return 1;
 }

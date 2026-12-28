@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// The host model of the machine, for the portable core's tests: an arena of
+// physical memory, a three-level page table and a TLB that keeps whatever it
+// has seen until it is flushed. Include once in a test program.
+#include <abi/abi.h>
+#include <kbase/frame.h>
+#include <kbase/machine.h>
+#include <kbase/space.h>
+#include <rt/panic.h>
+#include <sched.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define HOST_MEMORY (UINT64_C(64) << 20)
+#define HOST_TLB 512
+
+static uint8_t *host_memory;
+static _Thread_local unsigned host_core;
+static unsigned host_published, host_synced, host_flushed_all;
+
+static struct {
+    bool used;
+    uint64_t root, va, pte;
+} host_tlb[HOST_TLB];
+static unsigned host_tlb_next;
+
+void panic_write(const char *text, size_t n)
+{
+    fwrite(text, 1, n, stderr);
+}
+
+void panic_halt(void)
+{
+    abort();
+}
+
+void *machine_phys(uint64_t pa)
+{
+    if (pa >= HOST_MEMORY) {
+        fprintf(stderr, "host machine: address %llx is not memory\n", (unsigned long long)pa);
+        abort();
+    }
+    return host_memory + pa;
+}
+
+uint64_t machine_pa(const void *p)
+{
+    return (uint64_t)((const uint8_t *)p - host_memory);
+}
+
+unsigned machine_core(void)
+{
+    return host_core;
+}
+
+void machine_spin(void)
+{
+    sched_yield();
+}
+
+// An entry: the address, then bit 0 present, bits 1-3 access, 4-5 type, 6 user.
+unsigned machine_pt_levels(void)
+{
+    return 3;
+}
+
+uint64_t machine_pte_table(uint64_t pa)
+{
+    return pa | 1;
+}
+
+uint64_t machine_pte_leaf(uint64_t pa, unsigned access, enum pt_type type, bool user)
+{
+    if ((access & PT_WRITE) && (access & PT_EXEC))
+        panic("host machine: a writable and executable entry");
+    return pa | 1 | (uint64_t)access << 1 | (uint64_t)type << 4 | (uint64_t)user << 6;
+}
+
+bool machine_pte_present(uint64_t pte)
+{
+    return pte & 1;
+}
+
+uint64_t machine_pte_address(uint64_t pte)
+{
+    return pte & ~UINT64_C(4095);
+}
+
+unsigned machine_pte_access(uint64_t pte)
+{
+    return pte >> 1 & 7;
+}
+
+enum pt_type machine_pte_type(uint64_t pte)
+{
+    return (enum pt_type)(pte >> 4 & 3);
+}
+
+void machine_pt_commit(void) {}
+
+unsigned machine_pt_user_entries(void)
+{
+    return 512;
+}
+
+void machine_pt_root_init(uint64_t root)
+{
+    (void)root;
+}
+
+void machine_space_retire(struct space *space)
+{
+    machine_tlb_flush(space, 0, UINT64_MAX / PAGE_SIZE);
+}
+
+void machine_flush_all_cores(void)
+{
+    host_flushed_all++;
+    memset(host_tlb, 0, sizeof host_tlb);
+}
+
+uint64_t machine_ticks(void)
+{
+    return machine_now();
+}
+
+void machine_tlb_flush(struct space *space, uint64_t va, uint64_t pages)
+{
+    uint64_t root = space->pt.root;
+    for (unsigned i = 0; i < HOST_TLB; i++) {
+        if (host_tlb[i].used && host_tlb[i].root == root && host_tlb[i].va >= va &&
+            host_tlb[i].va < va + pages * PAGE_SIZE)
+            host_tlb[i].used = false;
+    }
+}
+
+void machine_cache_flush(uint64_t pa)
+{
+    (void)pa;
+}
+
+void machine_code_publish(uint64_t pa)
+{
+    (void)pa;
+    host_published++;
+}
+
+void machine_sync_cores(struct space *space)
+{
+    (void)space;
+    host_synced++;
+}
+
+// What user code at `va` would reach: the TLB's entry, else the table's, which
+// the TLB then keeps. 0 where it would fault.
+[[maybe_unused]] static uint64_t host_translate(uint64_t root, uint64_t va, unsigned access)
+{
+    uint64_t page = va & ~UINT64_C(4095), pte = 0;
+    for (unsigned i = 0; i < HOST_TLB; i++) {
+        if (host_tlb[i].used && host_tlb[i].root == root && host_tlb[i].va == page)
+            pte = host_tlb[i].pte;
+    }
+    if (!pte) {
+        uint64_t table = root;
+        for (int level = 0; level < 3; level++) {
+            pte = ((uint64_t *)machine_phys(table))[va >> (30 - 9 * level) & 511];
+            if (!(pte & 1))
+                return 0;
+            table = machine_pte_address(pte);
+        }
+        unsigned at = host_tlb_next++ % HOST_TLB;
+        host_tlb[at].used = true;
+        host_tlb[at].root = root;
+        host_tlb[at].va = page;
+        host_tlb[at].pte = pte;
+    }
+    if (access & ~machine_pte_access(pte))
+        return 0;
+    return machine_pte_address(pte) | (va & 4095);
+}
+
+// No entry a core may still hold reaches a frame that has been given back.
+[[maybe_unused]] static bool host_tlb_sound(void)
+{
+    for (unsigned i = 0; i < HOST_TLB; i++) {
+        if (!host_tlb[i].used)
+            continue;
+        enum frame_state state = frame_of(machine_pte_address(host_tlb[i].pte))->state;
+        if (state != FRAME_USED)
+            return false;
+    }
+    return true;
+}
+
+// Fresh physical memory under the allocator.
+static void host_boot(void)
+{
+    if (!host_memory)
+        host_memory = aligned_alloc(PAGE_SIZE, HOST_MEMORY);
+    memset(host_memory, 0xA5, HOST_MEMORY);
+    memset(host_tlb, 0, sizeof host_tlb);
+    const struct memory_range ranges[] = {
+        {.base = 0, .size = 3 << 20, .kind = MEMORY_FREE},
+        {.base = 4 << 20, .size = HOST_MEMORY - (4 << 20), .kind = MEMORY_FREE},
+    };
+    if (!frame_init(ranges, 2))
+        abort();
+}
+
+// ---- registers, time and cores ----
+
+#include <kbase/thread.h>
+
+// r[0] the number, r[1..6] the arguments, r[7] the status, r[8..11] the results,
+// r[12] how often the call was rewound, r[13..15] entry, stack and argument.
+uint64_t machine_reg_number(const struct user_regs *regs)
+{
+    return regs->r[0];
+}
+
+uint64_t machine_reg_arg(const struct user_regs *regs, unsigned i)
+{
+    return regs->r[1 + i];
+}
+
+void machine_reg_set_arg(struct user_regs *regs, unsigned i, uint64_t value)
+{
+    regs->r[1 + i] = value;
+}
+
+void machine_reg_result(struct user_regs *regs, uint32_t status, const uint64_t result[4])
+{
+    regs->r[7] = status;
+    for (int i = 0; i < 4; i++)
+        regs->r[8 + i] = result[i];
+}
+
+void machine_reg_rewind(struct user_regs *regs)
+{
+    regs->r[12]++;
+}
+
+void machine_reg_init(struct user_regs *regs, uint64_t entry, uint64_t sp, uint64_t arg)
+{
+    memset(regs, 0, sizeof *regs);
+    regs->r[13] = entry;
+    regs->r[14] = sp;
+    regs->r[15] = arg;
+}
+
+static uint64_t host_now = 1000000, host_timer[8];
+static unsigned host_kicks[8];
+static struct space *host_space[8];
+
+uint64_t machine_now(void)
+{
+    return host_now;
+}
+
+void machine_timer_set(uint64_t ns)
+{
+    host_timer[host_core] = ns;
+}
+
+void machine_kick(unsigned core)
+{
+    if (core < 8)
+        host_kicks[core]++;
+}
+
+void machine_space_switch(struct space *space)
+{
+    host_space[host_core] = space;
+}
+
+void machine_tls_load(uint64_t value)
+{
+    (void)value;
+}
+
+void machine_fp_init(void *area)
+{
+    memset(area, 0, FP_BYTES);
+}
+
+void machine_fp_save(void *area)
+{
+    (void)area;
+}
+
+void machine_fp_load(const void *area)
+{
+    (void)area;
+}

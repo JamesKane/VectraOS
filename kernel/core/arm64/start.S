@@ -1,0 +1,325 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Entry from the boot stage (platform §3.3): MMU and caches off, at EL1 or EL2,
+// identity-addressed, x0 = BootInfo. Nothing here uses an address that needs a
+// relocation before the jump to the high map.
+
+#include "cpu.h"
+
+// From EL2, if that is where we are, to EL1 (kernel §6.2). Uses x0.
+.macro drop_to_el1
+    mrs x0, currentel
+    cmp x0, #8
+    b.ne 9f
+
+    // Drop from EL2 to EL1 (kernel §6.2).
+    mov x0, #(1 << 31)              // EL1 is AArch64
+    orr x0, x0, #(1 << 40)          // do not trap pointer authentication keys
+    orr x0, x0, #(1 << 41)          // or its instructions
+    msr hcr_el2, x0
+    mrs x0, cnthctl_el2
+    orr x0, x0, #3
+    msr cnthctl_el2, x0
+    msr cntvoff_el2, xzr
+    mov x0, #0x33ff
+    msr cptr_el2, x0
+    mrs x0, S3_4_C12_C9_5           // ICC_SRE_EL2
+    orr x0, x0, #0xf
+    msr S3_4_C12_C9_5, x0
+    mrs x0, midr_el1
+    msr vpidr_el2, x0
+    mrs x0, mpidr_el1
+    msr vmpidr_el2, x0
+    mov x0, #0x0800
+    movk x0, #0x30d0, lsl #16       // SCTLR_EL1 with the MMU off
+    msr sctlr_el1, x0
+    mov x0, #0x3c5
+    msr spsr_el2, x0
+    adr x0, 9f
+    msr elr_el2, x0
+    eret
+
+9:
+.endm
+
+    .section .text.entry, "ax"
+    .global _start
+_start:
+    msr daifset, #0xf
+    mov x19, x0
+    drop_to_el1
+
+    mrs x0, sctlr_el1
+    bic x0, x0, #(1 << 0)
+    bic x0, x0, #(1 << 2)
+    bic x0, x0, #(1 << 19)
+    msr sctlr_el1, x0
+    msr cpacr_el1, xzr              // no FP or vector until the kernel enables it
+    isb
+    msr spsel, #1
+    adrp x0, boot_stack_top
+    add x0, x0, :lo12:boot_stack_top
+    mov sp, x0
+
+    mov x0, x19
+    bl early_tables                 // returns TTBR0 in x0, TTBR1 in x1
+
+    msr ttbr0_el1, x0
+    msr ttbr1_el1, x1
+    bl early_mmu_registers
+    tlbi vmalle1
+    dsb nsh
+    isb
+    mrs x0, sctlr_el1
+    orr x0, x0, #(1 << 0)           // M
+    orr x0, x0, #(1 << 2)           // C
+    orr x0, x0, #(1 << 12)          // I
+    bic x0, x0, #(1 << 1)           // A
+    msr sctlr_el1, x0
+    isb
+
+    // high = physical - region + KERNEL_BASE; BootInfo is at region + 64 KiB.
+    sub x20, x19, #0x10000
+    movz x21, #0xffff, lsl #48
+    movk x21, #0xffc0, lsl #32
+    adr x0, 3f
+    sub x0, x0, x20
+    add x0, x0, x21
+    br x0
+
+3:  adrp x0, boot_stack_top
+    add x0, x0, :lo12:boot_stack_top
+    mov sp, x0
+    adrp x0, vectors
+    add x0, x0, :lo12:vectors
+    msr vbar_el1, x0
+    isb
+    add x0, x21, #0x10000
+    mov x29, #0
+    bl kernel_main
+4:  wfi
+    b 4b
+
+// kernel_tables_switch(x0 = root, x1 = an empty table, x2 = physical - virtual)
+// Runs at its identity address, so that the high half can be taken away whole
+// before the new tables replace it: blocks and pages never both translate one
+// address.
+    .text
+    .global kernel_tables_switch
+kernel_tables_switch:
+    adr x3, 1f
+    add x3, x3, x2
+    br x3
+1:  msr ttbr1_el1, x1
+    isb
+    tlbi vmalle1
+    dsb nsh
+    isb
+    msr ttbr1_el1, x0
+    isb
+    adr x3, 2f
+    sub x3, x3, x2
+    br x3
+2:  msr ttbr0_el1, x1               // nothing below
+    isb
+    tlbi vmalle1
+    dsb nsh
+    isb
+    ret
+
+.macro fatal n
+    .balign 0x80
+    msr spsel, #1
+    adrp x0, panic_stack_top
+    add x0, x0, :lo12:panic_stack_top
+    mov sp, x0
+    mov x0, #\n
+    mrs x1, esr_el1
+    mrs x2, elr_el1
+    mrs x3, far_el1
+    b kernel_exception
+.endm
+
+// An entry from user mode: every register into the current thread's frame.
+.macro from_user handler
+    .balign 0x80
+    stp x0, x1, [sp, #-16]!
+    mrs x0, tpidr_el1
+    ldr x0, [x0, #CPU_REGS]
+    b \handler
+.endm
+
+    .text
+    .balign 0x800
+vectors:
+    fatal 0
+    fatal 1
+    fatal 2
+    fatal 3
+    fatal 4                         // synchronous in the kernel
+    fatal 5                         // interrupts stay masked in the kernel
+    fatal 6
+    fatal 7
+    from_user user_sync
+    from_user user_irq
+    fatal 10
+    fatal 11                        // SError
+    fatal 12
+    fatal 13
+    fatal 14
+    fatal 15
+
+.macro save_user
+    stp x2, x3, [x0, #16]
+    stp x4, x5, [x0, #32]
+    stp x6, x7, [x0, #48]
+    stp x8, x9, [x0, #64]
+    stp x10, x11, [x0, #80]
+    stp x12, x13, [x0, #96]
+    stp x14, x15, [x0, #112]
+    stp x16, x17, [x0, #128]
+    stp x18, x19, [x0, #144]
+    stp x20, x21, [x0, #160]
+    stp x22, x23, [x0, #176]
+    stp x24, x25, [x0, #192]
+    stp x26, x27, [x0, #208]
+    stp x28, x29, [x0, #224]
+    ldp x2, x3, [sp], #16
+    stp x2, x3, [x0, #0]
+    mrs x2, sp_el0
+    stp x30, x2, [x0, #240]
+    mrs x2, elr_el1
+    mrs x3, spsr_el1
+    stp x2, x3, [x0, #256]
+    mov x29, #0
+.endm
+
+user_sync:
+    save_user
+    mrs x0, esr_el1
+    mrs x1, far_el1
+    bl trap_user_sync
+user_irq:
+    save_user
+    bl trap_user_irq
+
+// machine_return(const struct user_regs *, stack top): into user mode. The
+// kernel's stack is emptied for the next entry.
+    .global machine_return
+machine_return:
+    mov sp, x1
+    ldp x2, x3, [x0, #256]
+    msr elr_el1, x2
+    msr spsr_el1, x3
+    ldp x30, x2, [x0, #240]
+    msr sp_el0, x2
+    ldp x2, x3, [x0, #16]
+    ldp x4, x5, [x0, #32]
+    ldp x6, x7, [x0, #48]
+    ldp x8, x9, [x0, #64]
+    ldp x10, x11, [x0, #80]
+    ldp x12, x13, [x0, #96]
+    ldp x14, x15, [x0, #112]
+    ldp x16, x17, [x0, #128]
+    ldp x18, x19, [x0, #144]
+    ldp x20, x21, [x0, #160]
+    ldp x22, x23, [x0, #176]
+    ldp x24, x25, [x0, #192]
+    ldp x26, x27, [x0, #208]
+    ldp x28, x29, [x0, #224]
+    ldp x0, x1, [x0, #0]
+    eret
+
+// machine_start_running(stack): onto the stack and into the loop.
+    .global machine_start_running
+machine_start_running:
+    mov sp, x0
+    mov x29, #0
+    b kernel_run
+
+// fp_save(area), fp_load(area): q0-q31, then FPSR and FPCR.
+    .arch_extension fp
+    .arch_extension simd
+.macro fp_pairs op
+    \op q0, q1, [x0, #0]
+    \op q2, q3, [x0, #32]
+    \op q4, q5, [x0, #64]
+    \op q6, q7, [x0, #96]
+    \op q8, q9, [x0, #128]
+    \op q10, q11, [x0, #160]
+    \op q12, q13, [x0, #192]
+    \op q14, q15, [x0, #224]
+    \op q16, q17, [x0, #256]
+    \op q18, q19, [x0, #288]
+    \op q20, q21, [x0, #320]
+    \op q22, q23, [x0, #352]
+    \op q24, q25, [x0, #384]
+    \op q26, q27, [x0, #416]
+    \op q28, q29, [x0, #448]
+    \op q30, q31, [x0, #480]
+.endm
+    .global fp_save
+fp_save:
+    fp_pairs stp
+    mrs x1, fpsr
+    mrs x2, fpcr
+    str x1, [x0, #512]
+    str x2, [x0, #520]
+    ret
+    .global fp_load
+fp_load:
+    fp_pairs ldp
+    ldr x1, [x0, #512]
+    ldr x2, [x0, #520]
+    msr fpsr, x1
+    msr fpcr, x2
+    ret
+
+// A started core (PSCI CPU_ON): MMU off, x0 = the address of its parameters:
+// ttbr0, ttbr1, mair, tcr, stack, index, physical - virtual.
+    .global secondary_entry
+secondary_entry:
+    msr daifset, #0xf
+    mov x20, x0
+    drop_to_el1
+    ldp x1, x2, [x20, #0]
+    ldp x3, x4, [x20, #16]
+    ldp x21, x22, [x20, #32]        // stack, index
+    ldr x23, [x20, #48]             // physical - virtual
+    msr ttbr0_el1, x1
+    msr ttbr1_el1, x2
+    msr mair_el1, x3
+    msr tcr_el1, x4
+    msr cpacr_el1, xzr
+    isb
+    tlbi vmalle1
+    dsb nsh
+    isb
+    mov x0, #0x0800
+    movk x0, #0x30d0, lsl #16
+    orr x0, x0, #(1 << 0)           // M
+    orr x0, x0, #(1 << 2)           // C
+    orr x0, x0, #(1 << 12)          // I
+    msr sctlr_el1, x0
+    isb
+    // TTBR0 holds the early identity map: jump to the link address.
+    adr x0, 1f
+    sub x0, x0, x23
+    br x0
+1:  msr spsel, #1
+    mov sp, x21
+    adrp x0, vectors
+    add x0, x0, :lo12:vectors
+    msr vbar_el1, x0
+    isb
+    mov x0, x22
+    mov x29, #0
+    bl secondary_start
+2:  wfi
+    b 2b
+
+    .bss
+    .balign 16
+    .space 16384
+boot_stack_top:
+    .space 4096
+panic_stack_top:

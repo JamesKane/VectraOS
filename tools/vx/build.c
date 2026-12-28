@@ -222,8 +222,6 @@ static void target_flags(const struct config *c, const struct target *t, struct 
     push(a, fmt("-ffile-prefix-map=%s=.", c->tools.root));
     push(a, fmt("-ffile-prefix-map=%s=build", c->build_dir));
     push(a, strcmp(c->variant, "release") ? "-DVX_DEBUG=1" : "-DVX_DEBUG=0");
-    if (!strcmp(c->variant, "mutant"))
-        push(a, "-DPROOF_SKIP_TIMER=1");
 
     if (is(t, "host")) {
         PUSH(a, "-O1", "-D_GNU_SOURCE", "-fsanitize=address,undefined",
@@ -270,6 +268,22 @@ static void include_flags(const struct config *c, const struct target *t, struct
     }
 }
 
+// A build stamp: the first 8 bytes of the interface hash of a module's headers,
+// as 16 hex digits. "abi" gives the kernel interface stamp (M01-1 §2.1),
+// "handoff" the one boot stage and kernel must share (platform §3.3).
+static const char *header_stamp(struct config *c, const char *name)
+{
+    for (size_t i = 0; i < c->graph.n; i++) {
+        struct module *m = c->graph.order[i];
+        if (strcmp(m->mod.name, name) != 0)
+            continue;
+        const uint8_t *h = interface_hash(m);
+        return fmt("%02x%02x%02x%02x%02x%02x%02x%02x", h[0], h[1], h[2], h[3], h[4], h[5], h[6],
+                   h[7]);
+    }
+    return "0";
+}
+
 static const char *compile(struct config *c, struct plan *p, const struct target *t,
                            struct module *m, const char *source)
 {
@@ -284,6 +298,8 @@ static const char *compile(struct config *c, struct plan *p, const struct target
     if (!strcmp(m->mod.name, "rt"))
         push(&a->argv, "-fno-builtin");
     include_flags(c, t, m, &a->argv);
+    push(&a->argv, fmt("-DVX_ABI_STAMP=0x%sull", header_stamp(c, "abi")));
+    push(&a->argv, fmt("-DVX_BOOT_STAMP=0x%sull", header_stamp(c, "handoff")));
     PUSH(&a->argv, "-MD", "-MF", a->depfile, "-MT", a->out, "-c");
     push(&a->argv, fmt("%s/%s/%s", c->tools.root, m->dir, source));
     push(&a->argv, "-o");
@@ -335,7 +351,8 @@ static const char *notes(struct config *c, struct plan *p, const struct target *
     n = append(desc, n, t->arch, strlen(t->arch) + 1);
     n = append(desc, n, c->variant, strlen(c->variant) + 1);
     n = append(desc, n, version, strlen(version) + 1);
-    n = append(desc, n, "0", 2); // the kernel interface stamp, from M1
+    const char *stamp = header_stamp(c, "abi");
+    n = append(desc, n, stamp, strlen(stamp) + 1);
     add_note(&lines, "stamp", 1, desc, n);
 
     if (m->mod.kind == MOD_SHLIB) {

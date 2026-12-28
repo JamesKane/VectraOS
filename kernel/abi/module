@@ -1,0 +1,4 @@
+name abi
+kind lib
+deps rt
+test test_abi.c

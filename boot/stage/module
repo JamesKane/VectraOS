@@ -1,0 +1,4 @@
+name stage
+kind efi
+src stage.c
+deps efi handoff elf acpi bootimg slot rt

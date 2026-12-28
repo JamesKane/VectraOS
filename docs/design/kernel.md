@@ -321,7 +321,7 @@ Read-only, at `0x7FFFFFC000` (Sv39: `0x3FFFFFC000`), sized by core count `[chang
 | 2, 3 | counter Hz, counter kind (1 cntvct, 2 TSC, 3 `time`) |
 | 4, 5, 6 | UTC seconds, counter value at it, seqlock |
 | 8, 9, 10 | frames total, free, time counted (about 4 Hz) |
-| 16+ | per core 4 words: sequence (odd while written), busy ns, since, running |
+| 16+ | per core 4 words: sequence (odd while written), busy ns, since (counter value), running (0 or 1) |
 
 Readers retry while a sequence is odd or has changed. Reading time costs no call.
 
@@ -418,7 +418,7 @@ DMA ordering contract for device managers: stop the device, reset it, then end t
 
 ### 4.5 Panic, watchdog, warm boot
 
-- One panicker; stop the other cores first. Write one crash record `[changed: F-kernel-14]`: header (magic, version, fresh/shown, length, CRC-32C, sequence, core, time, image and link base, arch) and tagged sections (message, registers, backtrace, log tail) in a reserved page range that no boot clears. The writer allocates nothing and takes no lock; magic last; cleaned to memory (arm64 `dc cvac; dsb sy`, amd64 `clflush; mfence`). Then halt, or reset with `panic.reset=1`; a trial or unconfirmed boot always resets ([remote-loop](../architecture/remote-loop.md) R7). This section owns the record's layout and place; other pages cite it.
+- One panicker; stop the other cores first (amd64 by NMI; arm64 by an interrupt, which a core running kernel code takes at its next wait or way out). Write one crash record `[changed: F-kernel-14]`: header (magic, version, fresh/shown, length, CRC-32C, sequence, core, time, image and link base, arch) and tagged sections (message, registers, backtrace, log tail, the panicking core's last trace events) in a reserved page range that no boot clears: the last 64 KiB of the kernel region, which the boot stage does not zero. The writer allocates nothing and takes no lock; magic last; cleaned to memory (arm64 `dc cvac; dsb sy`, amd64 `clflush; mfence`). Then halt, or reset with `panic.reset=1`; a trial or unconfirmed boot always resets ([remote-loop](../architecture/remote-loop.md) R7). This section owns the record's layout and place; other pages cite it.
 - Next boot: the kernel validates and prints it, and passes the region to userboot; user space stores and clears it.
 - Stuck report (opt-in, `watchdog=SECONDS`): every unexited thread and what it waits on. Lockup: a core without a tick for 5 s is reported with what it runs and the device memory mapped there (the likeliest cause is a device read that never completes). The SBSA watchdog is refreshed only while all cores tick and, while a boot is unconfirmed, while the supervisor's heartbeat arrives. It is armed before every jump, warm boot included.
 - Warm boot (a Trap function): kernel ELF, boot image and command line from user memory (≤ 64 MiB, ≤ 1 GiB, ≤ the one command-line limit). Stage everything (a refusal gives every page back); stop other cores; replay the quiesce list and set the IOMMU units to abort; take down interrupt-controller state; relocate; jump with a new handoff, counting warm boots.

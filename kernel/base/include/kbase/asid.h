@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Address-space identifiers (M01-3 §4.5): given out in turn, and when they run
+// out every core drops its translations before any is given again.
+#pragma once
+#include <stdatomic.h>
+#include <stdint.h>
+
+// ids 1 to count - 1; 0 is the kernel's empty root.
+void asid_init(uint32_t count);
+// The id of the space whose tag this is, valid until the ids next run out.
+uint16_t asid_get(_Atomic uint64_t *tag);
+// The id if it is still of the current generation, else 0.
+uint16_t asid_current(uint64_t tag);
