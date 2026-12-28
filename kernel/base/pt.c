@@ -93,23 +93,33 @@ bool pt_walk(const struct pt *pt, uint64_t va, uint64_t *pa, unsigned *access)
     return true;
 }
 
-static void destroy(struct pt *pt, uint64_t table, unsigned level)
+// Frees the tables under `table` and then it, while *step lasts. An entry is
+// emptied as its table goes, so the next call passes it. True if `table` went.
+static bool destroy(struct pt *pt, uint64_t table, unsigned level, unsigned *step)
 {
     if (level + 1 < machine_pt_levels()) {
-        const uint64_t *e = machine_phys(table);
+        uint64_t *e = machine_phys(table);
         unsigned n = level ? ENTRIES : machine_pt_user_entries();
         for (unsigned i = 0; i < n; i++) {
-            if (machine_pte_present(e[i]))
-                destroy(pt, machine_pte_address(e[i]), level + 1);
+            if (!machine_pte_present(e[i]))
+                continue;
+            if (!destroy(pt, machine_pte_address(e[i]), level + 1, step))
+                return false;
+            e[i] = 0;
         }
     }
+    if (!*step)
+        return false;
+    (*step)--;
     frame_free(table, 0);
     account_uncharge(pt->payer, PAGE_SIZE);
+    return true;
 }
 
-void pt_destroy(struct pt *pt)
+bool pt_destroy(struct pt *pt, unsigned step)
 {
-    if (pt->root)
-        destroy(pt, pt->root, 0);
+    if (pt->root && !destroy(pt, pt->root, 0, &step))
+        return false;
     pt->root = 0;
+    return true;
 }

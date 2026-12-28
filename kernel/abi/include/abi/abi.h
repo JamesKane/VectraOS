@@ -128,6 +128,19 @@ struct vx_received {
 };
 static_assert(sizeof(struct vx_received) == 304);
 
+// A counter's status, set once, and its page (counter_page).
+enum vx_counter_status : uint64_t {
+    VX_COUNTER_NONE,
+    VX_COUNTER_OK,
+    VX_COUNTER_ERROR,
+    VX_COUNTER_GONE,
+};
+
+struct vx_counter_page {
+    uint64_t value, status;
+};
+static_assert(sizeof(struct vx_counter_page) == 16);
+
 struct vx_event {
     uint64_t cookie, bits, kind, reserved;
 };
@@ -141,6 +154,10 @@ enum vx_tag : uint64_t {
     VX_TAG_CALL_GONE,
     VX_TAG_DOMAIN_GONE,
 };
+
+// A page-wanted message's words are the thread id, the page, a count and these
+// flags. The reply's tag is the verdict: 0 retry, 1 fail.
+#define VX_PAGE_WANTED_WRITE 1u
 
 enum vx_fault_kind : uint32_t {
     VX_FAULT_UNMAPPED = 1,
@@ -286,7 +303,8 @@ struct vx_support {
     uint64_t utc_seconds, utc_counter, utc_lock;
     uint64_t reserved7;
     uint64_t frames_total, frames_free, frames_time;
-    uint64_t reserved11[5];
+    uint64_t idle_wakeups; // times any core left idle, since boot
+    uint64_t reserved12[4];
     struct vx_support_core core[];
 };
 static_assert(sizeof(struct vx_support) == 128);

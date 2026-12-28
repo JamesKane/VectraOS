@@ -2,17 +2,22 @@
 // Threads and sched contexts (M01-4 §2, §4). A thread holds its domain and its
 // context, and itself until it has ended.
 #pragma once
+#include <kbase/addr.h>
 #include <kbase/cputime.h>
-#include <kbase/waitword.h>
 #include <kbase/domain.h>
+#include <kbase/source.h>
+#include <kbase/timer.h>
+#include <kbase/wait.h>
 
 enum thread_state : uint32_t {
     THREAD_CREATED,
     THREAD_READY,
     THREAD_RUNNING,
-    THREAD_BLOCKED, // waits arrive with M2
+    THREAD_BLOCKED,
     THREAD_THROTTLED,
     THREAD_EXITED,
+    // Held by a debugger at its way to user mode; thread_info says blocked.
+    THREAD_STOPPED,
 };
 
 #define NO_CORE UINT32_MAX
@@ -37,6 +42,12 @@ struct op {
     uint64_t next;         // eager fill
     struct resize resize;
     uint64_t old_pages;
+    struct addr_walk walk; // addr_wake, thread_exit
+    bool waiting;          // a rewound wait: the reason says how it ended
+    struct ipc_call *call; // a sync call in flight, held
+    struct weak receiving; // an endpoint this thread waited on to receive
+    bool replied;          // reply_recv: the reply half is done
+    struct pager_op page;  // mem_supply, mem_dirty, mem_evict, mem_fail
 };
 
 struct thread {
@@ -45,12 +56,13 @@ struct thread {
     _Atomic uint8_t priority; // effective
     uint8_t queued_priority;  // under the run lock
     struct thread *ready_next, *ready_prev;
-    // The deadline heap, under the core's deadline lock.
-    struct thread *heap_left, *heap_right;
-    uint64_t wake_at;
-    uint32_t heap_rank;
-    bool in_heap;
-    uint32_t heap_core;
+    _Atomic uint32_t cancel; // a mark, consumed only by this thread
+    mc_u64 wait_word;
+    struct thread_wait wait;
+    struct timer timer;          // the refill while throttled, else a wait's deadline
+    struct lock watch_lock;      // rank 50
+    struct watchers watchers;    // wait sets watching for its exit
+    struct work_node end_job;    // ends it, when its waker held a lock
     struct list_node in_domain;  // under the domain's thread lock
     struct domain *domain;       // held
     struct sched *_Atomic sched; // held
@@ -60,6 +72,21 @@ struct thread {
     bool exiting;              // set by its own core: leave at the next kernel exit
     _Atomic uint32_t starters; // handles with START
     struct op op;
+    // The page request it last slept on, to take it back if it dies there.
+    struct weak paging;
+    uint64_t paging_page;
+    struct ipc_call *fault; // its fault call in flight, held
+    uint64_t syndrome[2];   // of the fault it took last
+    _Atomic uint32_t stop;  // a debugger's mark (debug.c)
+    // Donation (donate.c), all under the donation lock.
+    struct thread *_Atomic blocked_on; // whom it donates to
+    struct list_node donating;         // on blocked_on's donors
+    struct list_node donors;
+    struct work_node detach_job;
+    uint64_t donor_bits[VX_PRIORITIES / 64];
+    uint16_t donor_count[VX_PRIORITIES];
+    uint8_t donated_at, base_priority;
+    bool no_donors; // ending
     struct user_regs regs;
     alignas(64) uint8_t fp[FP_BYTES];
 };

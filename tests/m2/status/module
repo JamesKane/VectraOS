@@ -1,0 +1,5 @@
+name status-test
+kind static
+targets user
+src status.c
+deps launch urt sys abi bootimg elf rt

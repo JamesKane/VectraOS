@@ -23,6 +23,7 @@ enum elf_error {
     ELF_BAD_DYNAMIC,
     ELF_BAD_RELOCATION,
     ELF_UNDEFINED_SYMBOL,
+    ELF_NO_TLS,
 };
 
 #define ELF_PAGE 4096
@@ -51,6 +52,15 @@ struct elf_segment {
 
 // The i-th loadable segment. False past the last.
 bool elf_segment(const struct elf *e, unsigned i, struct elf_segment *out);
+
+struct elf_tls {
+    uint64_t offset; // of the initial data, in the loaded image
+    uint64_t file_size, size, align;
+};
+
+// The thread-local segment of a checked image. ELF_NO_TLS if it has none;
+// ELF_BAD_SEGMENT if what it says does not fit the image.
+enum elf_error elf_tls(const struct elf *e, struct elf_tls *out);
 
 // ELF_UNDEFINED_SYMBOL if the symbol table names one. For build-time checks.
 enum elf_error elf_check_symbols(const struct elf *e);

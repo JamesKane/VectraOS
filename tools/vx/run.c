@@ -40,7 +40,27 @@ static const uint8_t *load(const char *path, size_t *size)
     return data;
 }
 
-enum { SLOT_FILES = 4 };
+// CORES is what QEMU is given, and all of them must come up.
+enum { SLOT_FILES = 4, TESTS_MAX = 64, CORES = 4 };
+
+// A program userboot launches: a static user module under tests/m2.
+static bool is_launched(const struct module *m, const char *arch)
+{
+    unsigned bit = !strcmp(arch, "arm64") ? ARCH_ARM64 : ARCH_AMD64;
+    return !strncmp(m->dir, "tests/m2/", 9) && m->mod.kind == MOD_STATIC &&
+           (m->mod.envs & ENV_USER) && (m->mod.arches & bit);
+}
+
+// Every one of them said it passed: a program left out is not a pass.
+static const char *missing_test(struct config *c, const char *arch, const char *log)
+{
+    for (size_t i = 0; i < c->graph.n; i++) {
+        struct module *m = c->graph.m[i];
+        if (is_launched(m, arch) && !strstr(log, fmt("vx-check: test.%s pass", m->mod.name)))
+            return fmt("test program %s did not report a pass", m->mod.name);
+    }
+    return nullptr;
+}
 
 // What is wrong with a slot of a test image.
 enum damage {
@@ -64,7 +84,11 @@ struct scenario {
     const char *arch;       // the one it is for, null for both
     const char *cpu;        // null for the usual processor
     // Time counted in instructions, which makes the longest masked section a
-    // property of the kernel and not of the emulator: it may not pass this.
+    // property of the kernel and not of the emulator: it may not pass this. It
+    // boots the first program alone. With the test programs in it, arm64 reads
+    // tens of milliseconds: -icount's clock counts every core's instructions,
+    // and the emulator changes core after a broadcast TLB flush, inside our
+    // masked section. So what must be timed goes in the first program.
     uint64_t masked_limit_ns;
 };
 
@@ -172,11 +196,27 @@ static void fill_slot(struct config *c, const char *arch, const struct scenario 
         out->data[1] = (const uint8_t *)"not a kernel";
         out->size[1] = 12;
     }
-    struct bootimg_file first = {.name = "userboot"};
-    first.data = load(image_path(c, arch, "user", module_named(c, "userboot")), &first.size);
-    out->size[2] = bootimg_write(nullptr, 0, &first, 1);
+    // userboot, then the programs it launches.
+    static struct bootimg_file programs[1 + TESTS_MAX];
+    size_t count = 1;
+    programs[0] = (struct bootimg_file){.name = "userboot"};
+    programs[0].data =
+        load(image_path(c, arch, "user", module_named(c, "userboot")), &programs[0].size);
+    for (size_t i = 0; i < c->graph.n; i++) {
+        struct module *m = c->graph.m[i];
+        if (!is_launched(m, arch) || (sc && sc->masked_limit_ns))
+            continue;
+        if (count > TESTS_MAX)
+            die("too many test programs");
+        programs[count] = (struct bootimg_file){.name = m->mod.name};
+        programs[count].data = load(image_path(c, arch, "user", m), &programs[count].size);
+        count++;
+    }
+    out->size[2] = bootimg_write(nullptr, 0, programs, count);
+    if (!out->size[2])
+        die("the boot image cannot be written");
     uint8_t *bootfs = xalloc(out->size[2]);
-    bootimg_write(bootfs, out->size[2], &first, 1);
+    bootimg_write(bootfs, out->size[2], programs, count);
     out->data[2] = bootfs;
     const char *line = sc && sc->cmdline[s] ? sc->cmdline[s]
                        : c->control         ? "test.control=panic\n"
@@ -262,6 +302,8 @@ static const char *judge(const char *log)
     const char *end = strstr(log, "vx-check: end");
     if (!end)
         return "no end marker";
+    if (!strstr(log, fmt("userboot: up on %d cores", CORES)))
+        return "not every core came up";
     int passes = 0;
     for (const char *at = strstr(log, "vx-check: "); at && at < end;
          at = strstr(at + 1, "vx-check: ")) {
@@ -327,7 +369,7 @@ static const char *run(struct config *c, const char *arch, const struct scenario
         push(&a, "shift=0,sleep=off");
     }
     push(&a, "-smp");
-    push(&a, "4");
+    push(&a, fmt("%d", CORES));
     push(&a, "-M");
     push(&a, arm ? "virt,gic-version=3" : "q35");
     push(&a, "-cpu");
@@ -457,6 +499,8 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
     for (const char *at = strstr(log, "vectra: slot "); at; at = strstr(at + 1, "vectra: slot "))
         last = at;
     const char *failure = last ? judge(last) : "no kernel came up";
+    if (!failure && !sc->masked_limit_ns)
+        failure = missing_test(c, arch, last);
     if (!failure && last[strlen("vectra: slot ")] != sc->slot)
         failure = "the wrong slot came up";
     if (!failure && sc->panics && !strstr(log, "panic:"))
@@ -500,6 +544,8 @@ int boot(struct config *c, const char *arch)
     size_t n;
     const char *log = run(c, arch, nullptr, &why, &n);
     const char *failure = judge(log);
+    if (!failure)
+        failure = missing_test(c, arch, log);
     if (c->control) {
         // The harness is checked: this run has to fail.
         if (failure && strstr(log, "panic: the harness control")) {

@@ -1,0 +1,5 @@
+name bench
+kind static
+targets user
+src bench.c
+deps launch ringbell ring urt sys abi bootimg elf rt

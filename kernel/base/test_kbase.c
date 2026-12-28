@@ -135,6 +135,20 @@ static void test_handles(void)
     handle_unreserve(&d->handles, VX_HANDLES_MAX - 1, slots);
     CHECK(handle_reserve(&d->handles, 2, two) == VX_OK);
     handle_unreserve(&d->handles, 2, two);
+
+    // An object given up before it was published, and pinned by someone who
+    // guessed its name: the slot is free once the pin goes, and not before.
+    struct object *o, *next;
+    CHECK(object_new(VX_KIND_MEMORY, d->account, &o) == VX_OK);
+    struct weak w = object_weak(o);
+    CHECK(object_pin(w) == o);
+    object_end_unpublished(o);
+    CHECK(!object_pin(w));
+    CHECK(object_new(VX_KIND_MEMORY, d->account, &next) == VX_OK && next != o);
+    object_end_unpublished(next);
+    object_unpin(o);
+    CHECK(object_new(VX_KIND_MEMORY, d->account, &next) == VX_OK && next == o);
+    object_end_unpublished(next);
 }
 
 static void test_space(void)
@@ -335,6 +349,90 @@ static void test_domains(void)
     CHECK(account_used(d->account) == used && account_count() == accounts);
 }
 
+// Runs the queues a reclaim step at a time and counts them.
+static unsigned steps_to_drain(void)
+{
+    unsigned n = 0;
+    while (n < 100000 && object_work(8, 1))
+        n++;
+    CHECK(!object_work(0, 0));
+    return n + 1;
+}
+
+// What a large object's end frees, it frees in bounded steps (M01-2 §4.3).
+static void test_long_work(void)
+{
+    boot();
+    struct domain *d = first();
+    one_life(d); // grows the pools
+    uint64_t frames = frame_free_count(), used = account_used(d->account);
+
+    // A page table with a leaf table for each of 200 pages.
+    struct pt pt;
+    CHECK(pt_init(&pt, d->account) == VX_OK);
+    for (int i = 0; i < 200; i++)
+        CHECK(pt_map(&pt, USER_BASE + (uint64_t)i * 2 * MIB, 0x1000, PT_READ, PT_NORMAL) == VX_OK);
+    unsigned steps = 1;
+    uint64_t before = frame_free_count();
+    while (!pt_destroy(&pt, SPACE_STEP) && steps < 100) {
+        CHECK(frame_free_count() - before == SPACE_STEP);
+        before = frame_free_count();
+        steps++;
+    }
+    CHECK(steps >= 4 && !pt.root);
+    CHECK(frame_free_count() == frames && account_used(d->account) == used);
+
+    // A full handle table: more frames of entries than one step frees.
+    struct handle_table t;
+    CHECK(handle_init(&t, &d->object, d->account) == VX_OK);
+    uint32_t slot;
+    for (int i = 0; i < 10000; i++)
+        CHECK(handle_reserve(&t, 1, &slot) == VX_OK);
+    CHECK(!handle_destroy(&t, SPACE_STEP));
+    CHECK(handle_destroy(&t, SPACE_STEP));
+    CHECK(frame_free_count() == frames && account_used(d->account) == used);
+
+    // Memory with many pages, then with a few far apart: many nodes.
+    for (int sparse = 0; sparse < 2; sparse++) {
+        struct memory *m;
+        CHECK(memory_new(d->account, MEMORY_PAGES_MAX, 0, 0, &m) == VX_OK);
+        {
+            LOCKED(&m->lock);
+            for (uint64_t i = 0; i < 600; i++) {
+                uint64_t pa;
+                CHECK(memory_page(m, sparse ? i << 12 : i, true, &pa) == VX_OK && pa);
+            }
+        }
+        object_drop(&m->object);
+        CHECK(steps_to_drain() >= 600 / 64);
+        CHECK(frame_free_count() == frames && account_used(d->account) == used);
+    }
+
+    // A shrink past nodes that hold nothing takes steps too, and ends.
+    struct memory *m;
+    CHECK(memory_new(d->account, 0, VX_MEM_RESIZABLE, UINT64_C(1) << 20, &m) == VX_OK);
+    struct resize r = {0};
+    bool done = false;
+    uint64_t old;
+    while (!done)
+        CHECK(space_resize(m, UINT64_C(1) << 20, &r, &done, &old) == VX_OK);
+    {
+        LOCKED(&m->lock);
+        for (uint64_t i = 0; i < 100; i++) {
+            uint64_t pa;
+            CHECK(memory_page(m, i << 9, true, &pa) == VX_OK && pa);
+        }
+    }
+    r = (struct resize){0};
+    done = false;
+    for (steps = 0; !done && steps < 1000; steps++)
+        CHECK(space_resize(m, 0, &r, &done, &old) == VX_OK);
+    CHECK(done && steps > 20 && steps < 100);
+    object_drop(&m->object);
+    drain();
+    CHECK(frame_free_count() == frames && account_used(d->account) == used);
+}
+
 // Every step of creating things under a budget that runs out leaves nothing.
 static void test_budget(void)
 {
@@ -518,6 +616,7 @@ int main(void)
     test_handles();
     test_space();
     test_resize();
+    test_long_work();
     test_domains();
     test_budget();
     return TEST_RESULT();

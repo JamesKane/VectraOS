@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include <abi/abi.h>
+#include <kbase/donate.h>
+#include <kbase/ipc.h>
 #include <kbase/sched.h>
 #include <kbase/killmark.h>
 #include <kbase/thread.h>
@@ -9,7 +11,6 @@
 #define CONTEXT_LOCKS 64
 
 static struct lock context_locks[CONTEXT_LOCKS];
-static _Atomic uint64_t next_id = 1;
 
 struct lock *sched_lock_of(const struct sched *s)
 {
@@ -80,8 +81,14 @@ void thread_set_priority(struct thread *t)
         p = s->priority < t->domain->max_priority ? s->priority : t->domain->max_priority;
         break;
     }
-    atomic_store(&t->priority, (uint8_t)p);
+    donate_base(t, (uint8_t)p);
     sched_requeue(t);
+}
+
+static enum job_result end_step(struct work_node *n)
+{
+    thread_finish(CONTAINER_OF(n, struct thread, end_job));
+    return JOB_PARKED;
 }
 
 uint32_t thread_new(struct domain *d, struct sched *s, uint64_t entry, uint64_t sp, uint64_t arg,
@@ -94,8 +101,15 @@ uint32_t thread_new(struct domain *d, struct sched *s, uint64_t entry, uint64_t 
     struct thread *t = (struct thread *)o;
     t->state = THREAD_CREATED;
     t->core = t->queued_core = NO_CORE;
-    t->id = atomic_fetch_add(&next_id, 1);
+    // Never reused, and found again without a search: the slot and its
+    // generation.
+    t->id = (uint64_t)life_generation(&o->life) << 32 | o->index;
     t->tls = tls;
+    t->timer.kind = TIMER_THREAD;
+    t->wait.link.cursor = false;
+    t->watch_lock = (struct lock)LOCK_INIT(RANK_SOURCE);
+    watchers_init(&t->watchers);
+    t->end_job.step = end_step;
     machine_reg_init(&t->regs, entry, sp, arg);
     machine_fp_init(t->fp);
     if (!object_hold(&s->object)) {
@@ -103,16 +117,15 @@ uint32_t thread_new(struct domain *d, struct sched *s, uint64_t entry, uint64_t 
         return VX_REVOKED;
     }
     {
+        // Counted in before it is bound: once `bound` names it, sched_configure
+        // may hold a ref, and then it cannot be ended unpublished.
         LOCKED(sched_lock_of(s));
         if (s->bound)
             status = VX_BUSY;
+        else if (!domstate_count_in(&d->state))
+            status = VX_REVOKED;
         else
             s->bound = t;
-    }
-    if (status == VX_OK && !domstate_count_in(&d->state)) {
-        LOCKED(sched_lock_of(s));
-        s->bound = nullptr;
-        status = VX_REVOKED;
     }
     if (status != VX_OK) {
         object_drop(&s->object);
@@ -121,10 +134,12 @@ uint32_t thread_new(struct domain *d, struct sched *s, uint64_t entry, uint64_t 
     }
     if (!object_hold(&d->object) || !object_hold(o))
         panic("thread: a new thread's holds");
+    // The id can be guessed, so addr_wait may find the thread already: the
+    // context is what publishes it, after the donation state and the domain.
+    donate_thread_init(t, (uint8_t)(s->priority < d->max_priority ? s->priority : d->max_priority));
     t->domain = d;
     atomic_store(&t->sched, s);
-    atomic_store(&t->priority,
-                 (uint8_t)(s->priority < d->max_priority ? s->priority : d->max_priority));
+    thread_set_priority(t); // a configure that ran before the store
     bool killed;
     {
         LOCKED(&d->thread_lock);
@@ -186,8 +201,15 @@ uint32_t thread_bind(struct thread *t, struct sched *s)
 void thread_release_op(struct thread *t)
 {
     struct op *op = &t->op;
+    addr_walk_abort(&op->walk);
+    ipc_release_op(t);
+    pager_abandon(t);
     if (op->memory) {
+        // At most one of these has anything of its own.
         space_resize_abort(op->memory, &op->resize);
+        pager_op_abort(op);
+        if (op->page.source)
+            object_drop(&op->page.source->object);
         object_drop(&op->memory->object);
     }
     memset(op, 0, sizeof *op);
@@ -197,6 +219,7 @@ void thread_finish(struct thread *t)
 {
     atomic_store(&t->state, THREAD_EXITED);
     thread_release_op(t);
+    donate_retire(t);
     struct domain *d = t->domain;
     struct sched *s;
     for (;;) {
@@ -225,6 +248,10 @@ void thread_finish(struct thread *t)
     }
     if (domstate_count_out(&d->state))
         object_queue(&d->object, QUEUE_NOTIFY);
+    {
+        LOCKED(&t->watch_lock);
+        source_changed(&t->object);
+    }
     object_drop(&t->object); // its ref on itself
 }
 
@@ -248,6 +275,15 @@ void thread_kill(struct thread *t)
         if (sched_take_throttled(t))
             thread_finish(t);
         break;
+    case THREAD_STOPPED:
+        if (sched_take_stopped(t))
+            thread_finish(t);
+        break;
+    case THREAD_BLOCKED:
+        // The winner ends it instead of making it ready.
+        if (wait_claim_marked(&t->wait_word, &t->kill, WAIT_KILLED))
+            wait_finish(t, false);
+        break;
     default:
         break;
     }
@@ -259,9 +295,11 @@ uint64_t thread_cpu(struct thread *t)
 }
 
 // Handles with START: a thread never started ends with the last of them.
-static void entry(struct object *o, struct object *owner, uint32_t rights, int delta)
+static void entry(struct object *o, struct object *owner, uint16_t entry_kind, uint32_t rights,
+                  int delta)
 {
     (void)owner;
+    (void)entry_kind;
     struct thread *t = (struct thread *)o;
     if (!(rights & VX_R_THREAD_START))
         return;
@@ -275,8 +313,26 @@ static void entry(struct object *o, struct object *owner, uint32_t rights, int d
 static enum job_result destroy(struct object *o)
 {
     struct thread *t = (struct thread *)o;
+    source_end(o);
     object_drop(&t->domain->object);
     return JOB_DESTROYED;
+}
+
+static struct lock *lock_of(struct object *o)
+{
+    return &((struct thread *)o)->watch_lock;
+}
+
+static struct watchers *watchers_of(struct object *o)
+{
+    return &((struct thread *)o)->watchers;
+}
+
+// Bit 0: exited.
+static uint64_t level_of(struct object *o, uint64_t mask, uint64_t threshold)
+{
+    (void)threshold;
+    return atomic_load(&((struct thread *)o)->state) == THREAD_EXITED ? mask & 1 : 0;
 }
 
 static enum job_result destroy_sched(struct object *o)
@@ -291,6 +347,8 @@ void thread_register(void)
         .size = sizeof(struct thread), .queue = QUEUE_NOTIFY, .step = destroy, .entry = entry};
     static const struct kind_ops contexts = {
         .size = sizeof(struct sched), .queue = QUEUE_NOTIFY, .step = destroy_sched};
+    static const struct source_ops source = {lock_of, watchers_of, level_of};
+    source_register(VX_KIND_THREAD, &source);
     object_register(VX_KIND_THREAD, &threads);
     object_register(VX_KIND_SCHED, &contexts);
     for (int i = 0; i < CONTEXT_LOCKS; i++)

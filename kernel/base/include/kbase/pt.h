@@ -16,4 +16,6 @@ uint32_t pt_map(struct pt *pt, uint64_t va, uint64_t pa, unsigned access, enum p
 void pt_unmap(struct pt *pt, uint64_t va);
 void pt_protect(struct pt *pt, uint64_t va, unsigned access);
 bool pt_walk(const struct pt *pt, uint64_t va, uint64_t *pa, unsigned *access);
-void pt_destroy(struct pt *pt);
+// One step of freeing the tables, at most `step` of them. True when all are
+// gone. Nothing else may use the table once this has begun.
+bool pt_destroy(struct pt *pt, unsigned step);

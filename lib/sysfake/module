@@ -1,0 +1,6 @@
+name sysfake
+kind lib
+targets host
+src fake.c
+deps sys abi rt
+test test_fake.c

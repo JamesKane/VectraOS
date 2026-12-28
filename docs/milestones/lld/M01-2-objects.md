@@ -19,7 +19,7 @@ the interface.
         _Atomic uint32_t refs;      // handles and holds
         uint16_t kind, reserved;
         struct account *payer;
-        struct object *next_job;    // destructor queue, linked once
+        struct work_node job;        // destructor queue, linked once ([M02-1 §2.1](M02-1-ipc-waiting.md))
     };
 
 Each kind has a pool: a two-level array of fixed-size slots grown a frame at a
@@ -49,7 +49,7 @@ endpoint and a domain watcher's endpoint. To follow one, pin it.
 | a stream attachment | its memory |
 | a thread's binding | its sched context |
 | a counter | its page memory |
-| a doorbell, a pressure or notify binding | its signal |
+| a doorbell | its signal |
 | a thread, until it has ended | itself |
 | a thread | its domain |
 | a domain, until its reap is done | itself |
@@ -94,9 +94,11 @@ domains holding each other keep nothing alive.
 ### 2.3 Handle tables
 
 One per domain: a directory frame naming frames of 128 entries; the table stops
-at 15,456.
+at 15,456. An entry also has an **entry kind**, the object's pool kind except
+for a reply token ([M02-1 §2.2](M02-1-ipc-waiting.md)), which lookups match and
+the entry hook receives.
 
-    struct entry { uint64_t slot_generation, object_generation; uint32_t index, rights; uint16_t kind; uint8_t pad[6]; };  // 32 bytes
+    struct entry { uint64_t slot_generation, object_generation; uint32_t index, rights; uint16_t kind, entry_kind; uint8_t pad[4]; };  // 32 bytes
 
 Protected by the domain's handle lock (a leaf), which also holds the `closed`
 flag. Free slots form a list through the entries. A value is current if its
@@ -189,8 +191,8 @@ A thread counts out after its core has left the domain's address space
 
 In steps, each bounded: (1) set `closed` under the handle lock and close
 entries, 64 a step; (2) set the space closed under the domain lock and remove
-mappings; (3) free page tables and the address-space id (M01-3); (4) free the
-handle table, mark the account dead, set dead, post DOMAIN_GONE, drop the
+mappings; (3) free page tables, 64 a step, and the address-space id (M01-3); (4) free the
+handle table, 64 frames a step, mark the account dead, set dead, post DOMAIN_GONE, drop the
 domain's ref on itself. `domain_info` answers cause 0 until then.
 
 `copy` into a domain, `map`, `unmap`, `protect` and `ports_grant` on another
@@ -199,7 +201,9 @@ and answer `REVOKED`.
 
 ### 4.3 Long work
 
-The kernel is not preemptible and keeps no per-thread kernel stack.
+The kernel is not preemptible and keeps no per-thread kernel stack. The work
+queues link **work nodes**, each with its own step: an object embeds one for its
+destructor, and some a second ([M02-1 §2.1](M02-1-ipc-waiting.md)).
 
 **Destructors and reap jobs** go on the queueing core's own two queues, which
 need no lock: **notify** (the part others are waiting on: waking with
@@ -245,7 +249,7 @@ of every lock it holds; equal ranks are never held together.
 | 35 | stream |
 | 40 | memory object, window |
 | 45 | IOMMU unit |
-| 50 | source: signal, counter, line, endpoint, pending call, thread watchers, domain watchers |
+| 50 | source: signal, counter, line, endpoint, thread watchers, domain watchers |
 | 55 | call |
 | 60 | wait set |
 | 65 | sched context |
@@ -261,10 +265,12 @@ Posting notices detaches the watcher list, releases, then posts.
 
 **Deferred raise.** Code that must raise a signal from under a leaf or a higher
 rank (the log, a pressure threshold, lease notices, a destructor) puts the
-binding on the core's pending list, drained at kernel exit and tick. A binding
-has an atomic pending flag; the core that sets it owns the link, and the
-binding stays pinned while listed. The drain clears the flag before it reads
-and raises, so a trigger during the drain lists it again.
+binding on the core's pending list, drained at kernel exit and tick: the notify
+queue (§4.3). A binding has a queued flag under its owner's lock; the core that
+sets it owns the link, and the binding's table stays allocated while listed.
+The drain clears the flag before it raises, so a trigger during the drain lists
+it again. A binding holds its signal weakly
+([M02-1 §4.6.1](M02-1-ipc-waiting.md)).
 
 A lock is a ticket lock carrying its rank; a debug build keeps a per-core stack
 of held ranks and panics on a violation. Every spin with interrupts masked

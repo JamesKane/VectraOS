@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// A host fake of the endpoint interface (system §2): it is vx_call for host
+// tests, over one domain and one thread. It has handles (close, attenuate,
+// copy, info), endpoints, badges, calls, reply tokens and the CALL_GONE and
+// BADGE_GONE notices; every other operation answers UNSUPPORTED.
+//
+// With one thread nothing can block: a wait that would is TIMED_OUT, or
+// WOULD_BLOCK on a poll. A synchronous call is answered by the endpoint's
+// handler, which runs inside it.
+#pragma once
+#include <sys/sys.h>
+
+// Forgets every object and handle.
+void vx_fake_reset(void);
+
+// What serves `call` on an endpoint: it receives from `endpoint` and answers.
+typedef void vx_fake_server(void *ctx, struct handle endpoint);
+void vx_fake_serve(struct handle endpoint, vx_fake_server *server, void *ctx);
+
+// Handles now open, to find leaks.
+unsigned vx_fake_handles(void);
+
+// Where panic goes instead of ending the test; it must not return.
+void vx_fake_on_panic(void (*hook)(void));

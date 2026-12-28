@@ -7,6 +7,7 @@
 
 #define PER_PAGE 128
 #define NONE UINT32_MAX
+#define CLOSE_SCAN 2048 // slots one step of closing all looks at
 #define GENERATION_MAX ((UINT64_C(1) << 40) - 1)
 
 enum { EMPTY, RESERVED, OCCUPIED };
@@ -16,8 +17,8 @@ struct handle_entry {
     uint32_t object_generation;
     uint32_t index; // of the object; of the next free slot when empty
     uint32_t rights;
-    uint16_t kind;
-    uint8_t state, pad[9];
+    uint16_t kind, entry_kind; // the object's pool kind, and the entry's
+    uint8_t state, pad[7];
 };
 static_assert(sizeof(struct handle_entry) == PAGE_SIZE / PER_PAGE);
 
@@ -134,35 +135,39 @@ void handle_unreserve(struct handle_table *t, unsigned n, const uint32_t slots[]
         vacate(t, slots[i]);
 }
 
-static void counted(struct object *o, struct object *owner, uint32_t rights, int delta)
+static void counted(struct object *o, struct object *owner, uint16_t entry_kind, uint32_t rights,
+                    int delta)
 {
     if (object_ops(o->kind)->entry)
-        object_ops(o->kind)->entry(o, owner, rights, delta);
+        object_ops(o->kind)->entry(o, owner, entry_kind, rights, delta);
 }
 
-uint32_t handle_fill(struct handle_table *t, uint32_t slot, struct object *o, uint32_t rights,
-                     uint64_t *value)
+uint32_t handle_fill_quiet(struct handle_table *t, uint32_t slot, struct object *o,
+                           uint16_t entry_kind, uint32_t rights, uint64_t *value)
 {
-    counted(o, t->owner, rights, 1);
-    bool closed;
-    {
-        LOCKED(&t->lock);
-        closed = t->closed;
-        if (closed) {
-            vacate(t, slot);
-        } else {
-            struct handle_entry *e = at(t, slot);
-            e->object_generation = life_generation(&o->life);
-            e->index = o->index;
-            e->rights = rights;
-            e->kind = o->kind;
-            e->state = OCCUPIED;
-            *value = value_of(slot, e->slot_generation);
-        }
+    LOCKED(&t->lock);
+    if (t->closed) {
+        vacate(t, slot);
+        return VX_REVOKED;
     }
-    if (!closed)
+    struct handle_entry *e = at(t, slot);
+    e->object_generation = life_generation(&o->life);
+    e->index = o->index;
+    e->rights = rights;
+    e->kind = o->kind;
+    e->entry_kind = entry_kind;
+    e->state = OCCUPIED;
+    *value = value_of(slot, e->slot_generation);
+    return VX_OK;
+}
+
+uint32_t handle_fill(struct handle_table *t, uint32_t slot, struct object *o, uint16_t entry_kind,
+                     uint32_t rights, uint64_t *value)
+{
+    counted(o, t->owner, entry_kind, rights, 1);
+    if (handle_fill_quiet(t, slot, o, entry_kind, rights, value) == VX_OK)
         return VX_OK;
-    counted(o, t->owner, rights, -1);
+    counted(o, t->owner, entry_kind, rights, -1);
     object_drop(o);
     return VX_REVOKED;
 }
@@ -174,7 +179,7 @@ uint32_t handle_install(struct handle_table *t, struct object *o, uint32_t right
         object_drop(o);
         return status;
     }
-    return handle_fill(t, slot, o, rights, value);
+    return handle_fill(t, slot, o, o->kind, rights, value);
 }
 
 // Under the lock: the entry a value names, or null if it is not current.
@@ -197,12 +202,13 @@ uint32_t handle_get(struct handle_table *t, uint64_t value, uint32_t kinds, stru
     struct object *o = object_pin((struct weak){e->index, e->object_generation, e->kind});
     if (!o)
         return VX_REVOKED;
-    if (!(kinds & 1u << e->kind)) {
+    if (!(kinds & 1u << e->entry_kind)) {
         object_unpin(o);
         return VX_BAD_HANDLE;
     }
     out->object = o;
     out->rights = e->rights;
+    out->kind = e->entry_kind;
     return VX_OK;
 }
 
@@ -211,7 +217,7 @@ static void forget(struct handle_table *t, struct handle_entry e)
 {
     // The ref keeps the slot, ended or not.
     struct object *o = object_at((struct weak){e.index, e.object_generation, e.kind});
-    counted(o, t->owner, e.rights, -1);
+    counted(o, t->owner, e.entry_kind, e.rights, -1);
     object_drop(o);
 }
 
@@ -230,6 +236,20 @@ uint32_t handle_close(struct handle_table *t, uint64_t value)
     return VX_OK;
 }
 
+void handle_close_kind(struct handle_table *t, uint64_t value, uint16_t entry_kind)
+{
+    struct handle_entry copy;
+    {
+        LOCKED(&t->lock);
+        struct handle_entry *e = current(t, value);
+        if (!e || e->entry_kind != entry_kind)
+            return;
+        copy = *e;
+        vacate(t, value & ((1u << HANDLE_SLOT_BITS) - 1));
+    }
+    forget(t, copy);
+}
+
 uint32_t handle_attenuate(struct handle_table *t, uint64_t value, uint32_t rights)
 {
     struct handle_entry before;
@@ -243,13 +263,16 @@ uint32_t handle_attenuate(struct handle_table *t, uint64_t value, uint32_t right
             return VX_INVALID;
         before = *e;
         e->rights = rights;
+        // A call's entry hook counts entries, not rights: nothing to move.
+        if (e->kind == VX_KIND_PENDING)
+            return VX_OK;
         o = object_at((struct weak){e->index, e->object_generation, e->kind});
         if (!object_hold(o))
             return VX_REVOKED;
     }
     // The new rights are counted before the old ones are given up.
-    counted(o, t->owner, rights, 1);
-    counted(o, t->owner, before.rights, -1);
+    counted(o, t->owner, before.entry_kind, rights, 1);
+    counted(o, t->owner, before.entry_kind, before.rights, -1);
     object_drop(o);
     return VX_OK;
 }
@@ -259,7 +282,8 @@ bool handle_close_all(struct handle_table *t, unsigned step)
     lock_acquire(&t->lock);
     t->closed = true;
     lock_release(&t->lock);
-    while (step) {
+    // Empty slots cost little, but a table has thousands: they are bounded too.
+    for (unsigned looked = 0; step && looked < CLOSE_SCAN; looked++) {
         struct handle_entry copy = {0};
         bool end;
         lock_acquire(&t->lock);
@@ -285,16 +309,25 @@ bool handle_close_all(struct handle_table *t, unsigned step)
     return t->scan >= t->capacity && !t->used;
 }
 
-void handle_destroy(struct handle_table *t)
+bool handle_destroy(struct handle_table *t, unsigned step)
 {
     if (!t->page)
-        return;
-    for (uint32_t i = 0; i < t->capacity / PER_PAGE; i++) {
-        frame_free(machine_pa(t->page[i]), 0);
+        return true;
+    for (; t->capacity; step--) {
+        if (!step)
+            return false;
+        struct handle_entry *page;
+        {
+            // The capacity first: no value names a slot of a freed frame.
+            LOCKED(&t->lock);
+            t->capacity -= PER_PAGE;
+            page = t->page[t->capacity / PER_PAGE];
+        }
+        frame_free(machine_pa(page), 0);
         account_uncharge(t->payer, PAGE_SIZE);
     }
     frame_free(machine_pa(t->page), 0);
     account_uncharge(t->payer, PAGE_SIZE);
     t->page = nullptr;
-    t->capacity = 0;
+    return true;
 }

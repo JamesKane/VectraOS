@@ -154,8 +154,8 @@ fails changes nothing, except where its row says it stops partway.
 | 6 | `mem_resize` | memory, pages → old pages | RESIZE. `BUSY` while attached or being supplied. A shrink sets the size first and may be finished by the kernel if the caller dies | 1 |
 | 7 | `mem_supply` | memory, offset, source, source offset, pages → filled | MANAGE; source MAP_READ. ≤ 512 pages | 2 |
 | 8 | `mem_dirty` | memory, offset, pages, bitmap out → pages looked at | MANAGE. one bit a page, ≤ 512 | 2 |
-| 9 | `mem_evict` | memory, offset, pages → dropped | MANAGE | 2 |
-| 10 | `mem_fail` | memory, offset, pages | MANAGE | 2 |
+| 9 | `mem_evict` | memory, offset, pages → dropped | MANAGE. ≤ 512 pages | 2 |
+| 10 | `mem_fail` | memory, offset, pages | MANAGE. ≤ 512 pages. Holes only; present pages stay | 2 |
 | 11 | `pressure_bind` | lease or 0 (own domain), signal, bits, low pages | lease MANAGE with the pressure flag; signal RAISE. One binding per (scope, signal), at most 16 a scope (`LIMIT`); bits 0 unbinds it | 2 (own), 4 (lease) |
 | 12 | `map` | domain, object, offset, length, hint, access → address | domain MAP; object is memory or window; access READ 1, WRITE 2, EXEC 4 (READ required, WRITE with EXEC `INVALID`), each needing the matching MAP right on the object (a window never EXEC) | 1 (memory), 4 (window) |
 | 13 | `unmap` | domain, address, length | MAP. May split a mapping; all or nothing if the split cannot be allocated | 1 |
@@ -172,9 +172,9 @@ outside the user window, the support page included, is `INVALID` in all three.
 |---|---|---|---|---|
 | 15 | `domain_create` | authorities, max priority, budget pages → handle | -. Each at most the caller's (`NO_RIGHTS` for authorities and priority, `BUDGET` for pages). The budget is fixed for life. Domains nest at most 32 deep (`LIMIT`) | 1 |
 | 16 | `domain_kill` | domain, code | KILL. Reported as cause killed with this code | 1 |
-| 17 | `domain_info` | domain → end code, cause, CPU ns, pages | INSPECT. cause 0 live, 1 exit, 2 fault, 3 killed | 1 |
-| 18 | `fault_bind` | domain, endpoint or 0, cookie | MANAGE; endpoint REPLY. Fault calls carry the cookie | 2 |
-| 19 | `domain_watch` | domain, endpoint, cookie | INSPECT; REPLY. One notice when the domain is dead, at once if it already is | 2 |
+| 17 | `domain_info` | domain → end code, cause, CPU ns, pages | INSPECT. cause 0 live, 1 exit, 2 fault, 3 killed. pages: what its budget has in use; once it is ending, what was in use when its last thread had ended | 1 |
+| 18 | `fault_bind` | domain, endpoint or 0, cookie | MANAGE; endpoint REPLY. Fault calls carry the cookie. The binding does not keep the endpoint: one that has ended is as none | 2 |
+| 19 | `domain_watch` | domain, endpoint, cookie | INSPECT; REPLY. One notice when the domain is dead, at once if it already is. The record is charged to the caller (`BUDGET`, `NO_MEMORY`); notices are in no order among watchers | 2 |
 | 20 | `thread_create` | domain, sched, entry, sp, arg, tls → handle, thread id | SPAWN; BIND. entry and tls in the user window, sp 16-aligned and in it | 1 |
 | 21 | `thread_start` | thread | START. `BUSY` if not in the created state | 1 |
 | 22 | `thread_exit` | code, clear address or 0 → never returns | -. Writes 0 to the 4-byte word at the address and wakes it, if writable | 1 |
@@ -260,14 +260,17 @@ A call's status is the transport's: what the server says is in the reply.
 | 59 | `trace_mask` | lease, mask | same | 4 |
 | 60 | `random_read` | buffer, length (≤ 256) | -. Waits until seeded | 1 |
 | 61 | `random_add` | buffer, length (≤ 256) | the HARDWARE authority | 1 |
-| 62 | `debug_stop` | thread → stop | DEBUG. `BUSY` if already stopped by another; closing the stop resumes | 2 |
-| 63 | `debug_get_regs` | stop, regs out | `BUSY` until parked | 2 |
-| 64 | `debug_set_regs` | stop, regs in | `BUSY` until parked, or while it is blocked in a call of its own. Privileged bits are forced, never taken | 2 |
+| 62 | `debug_stop` | thread → stop | DEBUG. `BUSY` if already stopped (the caller's own stop included); `REVOKED` if the thread has exited; closing the stop resumes | 2 |
+| 63 | `debug_get_regs` | stop, regs out (8-aligned) | `BUSY` until parked, or while a wait of its is ending; `REVOKED` once it has exited | 2 |
+| 64 | `debug_set_regs` | stop, regs in | `BUSY` until parked, or while it is blocked in any wait, its fault call included. Privileged bits are forced, never taken; a pc, sp or thread pointer above the user window becomes 0; amd64 `gs_base` is read 0 and ignored | 2 |
 | 65 | `debug_read` | stop, address, buffer, words (≤ 32) | the target's own mapping must allow reading (`INVALID`) | 2 |
 | 66 | `debug_write` | stop, address, buffer, words (≤ 32) | the target's own mapping must allow writing (`INVALID`): never executable memory | 2 |
 
 A stopped thread is **parked** when it is not running user code: held at its
 return to user mode, or blocked in any wait, its own fault call included.
+`thread_info` says blocked of a held thread. A debugger that would change the
+registers of a thread blocked in its fault call stops it first and then answers
+the call: the thread is held on its way out.
 Breakpoints and an interposed fault endpoint are not in RC1 (decision 55).
 
 #### Hardware
@@ -326,9 +329,16 @@ takes (another tag, or a user's verdict on a notice, is `INVALID`):
 |---|---|---|---|
 | 0 fault | thread id, kind, address, pc, sp, syndrome0, syndrome1, flags, thread handle (GRANT, INSPECT, DEBUG) | yes | 0 retry, 1 resume at word 0, 2 end thread, 3 end domain with code word 0 ([kernel §4.3](../../design/kernel.md)) |
 | 1 badge gone | none | no | |
-| 2 page wanted | thread id, page, count, flags | yes | 0 retry, 1 fail: the faulter gets a fault of kind 4 (pager failed) at its own fault endpoint |
+| 2 page wanted | thread id, page, count (1), flags (1: a write) | yes | the reply's tag: 0 retry, 1 fail: the faulter gets a fault of kind 4 (pager failed) at its own fault endpoint. A token closed unanswered is a fail |
 | 3 call gone | the token it names | no | |
 | 4 domain gone | domain id, cause, code | no | |
+
+A fault verdict carries no handles, and a resume address lies in the user window
+(`INVALID` otherwise, and the token stays). Flags bit 0 is write. Verdict 3 ends
+the domain with cause fault. Verdict 2 gives the thread the exit code
+`0xFA17 << 48 | address`, so that a domain whose last thread it ends does not
+report a clean exit. A domain that ends for want of a fault endpoint, or for a
+lost call, has that code, cause fault.
 
 Fault kinds: 1 unmapped, 2 permission, 3 bus, 4 pager failed, 7 no memory. A
 pager's reply can do nothing else to the faulting domain.

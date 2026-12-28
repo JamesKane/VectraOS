@@ -332,6 +332,7 @@ static void serve(struct cpu *c)
     atomic_store(&c->done, r);
 }
 
+void machine_spin(void);
 void machine_flush_all_cores(void)
 {
     struct cpu *self = here();
@@ -341,7 +342,7 @@ void machine_flush_all_cores(void)
         if (i != self->index)
             send(i, SGI_FLUSH);
     }
-    serve(self);
+    machine_spin(); // serves, parks on a warm stop, yields
     for (unsigned i = 0; i < running; i++) {
         while ((int32_t)((uint32_t)atomic_load(&cpus[i].done) - want[i]) < 0)
             serve(self);
@@ -462,6 +463,49 @@ void machine_reg_init(struct user_regs *regs, uint64_t entry, uint64_t sp, uint6
     regs->r[REG_SP] = sp;
 }
 
+void machine_reg_set_pc(struct user_regs *regs, uint64_t pc)
+{
+    regs->r[REG_PC] = pc;
+}
+
+uint64_t machine_reg_sp(const struct user_regs *regs)
+{
+    return regs->r[REG_SP];
+}
+
+// The program's condition flags and a few harmless bits (M01-4 §4.1).
+#define PSTATE_USER (UINT64_C(0xF0000000) | 1u << 24 | 1u << 12 | 1u << 25 | 3u << 10)
+
+size_t machine_regs_size(void)
+{
+    return sizeof(struct vx_regs_arm64);
+}
+
+void machine_regs_get(const struct user_regs *regs, uint64_t tls, void *out)
+{
+    struct vx_regs_arm64 *r = out;
+    memcpy(r->x, regs->r, sizeof r->x);
+    r->sp = regs->r[REG_SP];
+    r->pc = regs->r[REG_PC];
+    r->pstate = regs->r[REG_PSTATE] & PSTATE_USER;
+    r->tpidr = tls;
+}
+
+static uint64_t user_or_zero(uint64_t a)
+{
+    return a <= VX_USER_HIGH ? a : 0;
+}
+
+void machine_regs_set(struct user_regs *regs, uint64_t *tls, const void *in)
+{
+    const struct vx_regs_arm64 *r = in;
+    memcpy(regs->r, r->x, sizeof r->x);
+    regs->r[REG_SP] = user_or_zero(r->sp);
+    regs->r[REG_PC] = user_or_zero(r->pc);
+    regs->r[REG_PSTATE] = r->pstate & PSTATE_USER;
+    *tls = user_or_zero(r->tpidr);
+}
+
 void machine_enter(struct thread *t)
 {
     struct cpu *c = here();
@@ -471,7 +515,7 @@ void machine_enter(struct thread *t)
         machine_space_switch(&t->domain->space);
     // Only the condition flags and a few harmless bits are the program's
     // (M01-4 §4.1): user mode, interrupts on.
-    t->regs.r[REG_PSTATE] &= UINT64_C(0xF0000000) | 1u << 24 | 1u << 12 | 1u << 25 | 3u << 10;
+    t->regs.r[REG_PSTATE] &= PSTATE_USER;
     c->regs = &t->regs;
     machine_return(&t->regs, c->stack);
     __builtin_unreachable();
@@ -496,8 +540,12 @@ void trap_user_sync(uint64_t syndrome, uint64_t address)
         // Translation, access-flag and permission faults are the memory
         // system's; anything else is the program's error.
         bool paging = status >= 4 && status <= 15;
+        sched_current()->syndrome[0] = syndrome;
+        sched_current()->syndrome[1] = 0;
         thread_fault(address, paging ? access : 0, regs->r[REG_PC]);
     } else {
+        sched_current()->syndrome[0] = syndrome;
+        sched_current()->syndrome[1] = address;
         thread_fault(regs->r[REG_PC], 0, regs->r[REG_PC]);
     }
     kernel_run();

@@ -201,7 +201,7 @@ One operation, one number, one typed signature; no operation-code multiplexers `
 - A ReplyToken is one-shot and not copyable. Closing it unanswered gives the caller Canceled.
 - The queue is bounded only by the number of threads `[changed: F-kernel-09]`.
 - Badge: the server (REPLY) gives a u64 cookie; the kernel allocates the slot and delivers the cookie with each call. Badges are charged to the domain's budget; there is no fixed per-endpoint cap `[changed: F-kernel-10]`. When a badge's last handle closes, the next recv returns BADGE_GONE (kernel tag 1), ahead of queued calls, never dropped. The launcher mints a service's badges itself and the cookie is a grant-record id ([system](system.md)).
-- Handover: a thread woken by a call, reply, notice, raise or ring, with no core idle, goes to the front of the waker's queue and runs for the rest of the waker's slice, only between timeshare contexts of equal priority with no budget, one per core at a time. The caller's priority is donated to the server thread for the call `[changed: F-kernel-11]`.
+- Handover: a thread woken by a call, reply, notice, raise or ring, with no core idle or a waker about to block in `call`, a fault call or `reply_recv`, goes to the front of the waker's queue and runs for the rest of the waker's slice, only between timeshare contexts of equal priority with no budget, one per core at a time. The caller's priority is donated to the server thread for the call `[changed: F-kernel-11]`.
 - Bulk data goes through shared Memory and rings.
 
 In the server library a path that forgets to reply is caught by a debug-build check.
@@ -238,7 +238,7 @@ In the server library a path that forgets to reply is caught by a debug-build ch
 | Counter wait | one thread until a timeline reaches a value or ends |
 
 - Address key: (Memory object, offset), of a writable mapping, so shared mappings meet across domains. Wake releases only waiters present when it began. A nonzero `owner` names the lock holder, which inherits the waiter's priority. (The original has private per-domain keys and no owner.)
-- Signal: raise ORs; wait takes the set bits of its mask and clears them, or sleeps. A waking raise hands the bits over in the same step, so none is lost or delivered twice. A raise over many waiters walks in bounded batches and a concurrent raise takes over the walk (`RaiseModel`).
+- Signal: raise ORs; wait takes the set bits of its mask and clears them, or sleeps. A waking raise hands the bits over in the same step, so none is lost or delivered twice. A raise over many waiters walks in bounded batches and a concurrent raise makes the walk take one more pass (`RaiseModel`).
 - Doorbell: raises only its ring bits (nonzero). Its gone bits (disjoint) are raised when its last handle closes, including by domain death. This is the only peer-death notice for shared memory: each side of a channel holds a doorbell for the other. The maker must close its own copy after sending it.
 - Wait_Set: one waiter (a second is Busy). Sources are levels and reporting consumes nothing. Sources: Signal (masked bits), Line (vector bits), Endpoint (bit 0: callers queued), Domain (bit 0: dead), Thread (bit 0: exited), PendingCall (bit 0: replied or ended), Counter (bit 0: at or past the threshold, or status set). Events coalesce per source; bits already set show at watch time. An event is 4 words: cookie, bits, kind with bit 32 = source gone, 0.
 
@@ -321,6 +321,7 @@ Read-only, at `0x7FFFFFC000` (Sv39: `0x3FFFFFC000`), sized by core count `[chang
 | 2, 3 | counter Hz, counter kind (1 cntvct, 2 TSC, 3 `time`) |
 | 4, 5, 6 | UTC seconds, counter value at it, seqlock |
 | 8, 9, 10 | frames total, free, time counted (about 4 Hz) |
+| 11 | times any core has left idle, since boot (`idle.wakeups`) |
 | 16+ | per core 4 words: sequence (odd while written), busy ns, since (counter value), running (0 or 1) |
 
 Readers retry while a sequence is odd or has changed. Reading time costs no call.
@@ -382,7 +383,7 @@ Thread: created → ready → running ↔ blocked → exited.
 - created: claimed and ended. ready: discarded when picked. running elsewhere: kicked, ends at its next kernel entry. blocked: removed from its queue and woken to be discarded.
 - Whoever removes a thread from what it waits on owes it the wake, and nobody else wakes it. So a thread a kernel step has in hand is still counted in its domain, which therefore outlives the step.
 
-Call: queued → delivering → taken → answering → done, each step under the call's lock. The call serial advances when a call ends without a reply (kill, timeout, cancel), making the token stale. Model-check kill and timeout against deliver and reply.
+Call: queued → taken → done → collected, each step under the call's lock ([M02-1](../milestones/lld/M02-1-ipc-waiting.md) §4.1). A token names the call, which is not reused while the token exists, so a reply to an ended call answers `REVOKED`. Model-check kill and timeout against take and reply.
 
 ### 4.2 Scheduling
 

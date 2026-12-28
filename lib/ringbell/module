@@ -1,0 +1,5 @@
+name ringbell
+kind lib
+targets user
+src ringbell.c
+deps ring sys abi rt

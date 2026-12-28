@@ -628,6 +628,54 @@ void machine_reg_init(struct user_regs *regs, uint64_t entry, uint64_t sp, uint6
     regs->r[R_SP] = sp;
 }
 
+void machine_reg_set_pc(struct user_regs *regs, uint64_t pc)
+{
+    regs->r[R_IP] = pc;
+}
+
+uint64_t machine_reg_sp(const struct user_regs *regs)
+{
+    return regs->r[R_SP];
+}
+
+// The arithmetic flags, DF, AC and ID are the program's (M01-4 §4.1).
+#define FLAGS_USER UINT64_C(0x240cd5)
+
+// struct vx_regs_amd64 is rax, rbx, rcx, rdx, rsi, rdi, rbp, rsp, r8-r15, rip,
+// rflags, fs_base, gs_base. The kernel keeps no gs for a program: 0, ignored.
+size_t machine_regs_size(void)
+{
+    return sizeof(struct vx_regs_amd64);
+}
+
+void machine_regs_get(const struct user_regs *regs, uint64_t tls, void *out)
+{
+    struct vx_regs_amd64 *r = out;
+    memcpy(r, regs->r, 7 * sizeof regs->r[0]); // rax to rbp
+    r->rsp = regs->r[R_SP];
+    memcpy(r->r8_to_r15, &regs->r[R_R8], sizeof r->r8_to_r15);
+    r->rip = regs->r[R_IP];
+    r->rflags = (regs->r[R_FLAGS] & FLAGS_USER) | 0x202;
+    r->fs_base = tls;
+    r->gs_base = 0;
+}
+
+static uint64_t user_or_zero(uint64_t a)
+{
+    return a <= VX_USER_HIGH ? a : 0;
+}
+
+void machine_regs_set(struct user_regs *regs, uint64_t *tls, const void *in)
+{
+    const struct vx_regs_amd64 *r = in;
+    memcpy(regs->r, r, 7 * sizeof regs->r[0]);
+    regs->r[R_SP] = user_or_zero(r->rsp);
+    memcpy(&regs->r[R_R8], r->r8_to_r15, sizeof r->r8_to_r15);
+    regs->r[R_IP] = user_or_zero(r->rip);
+    regs->r[R_FLAGS] = (r->rflags & FLAGS_USER) | 0x202;
+    *tls = user_or_zero(r->fs_base);
+}
+
 void machine_enter(struct thread *t)
 {
     struct cpu *c = here();
@@ -635,8 +683,7 @@ void machine_enter(struct thread *t)
     serve(c);
     if (c->space != &t->domain->space)
         machine_space_switch(&t->domain->space);
-    // The arithmetic flags, DF, AC and ID are the program's (M01-4 §4.1).
-    t->regs.r[R_FLAGS] = (t->regs.r[R_FLAGS] & UINT64_C(0x240cd5)) | 0x202;
+    t->regs.r[R_FLAGS] = (t->regs.r[R_FLAGS] & FLAGS_USER) | 0x202;
     t->regs.r[R_IP] = canonical_or_zero(t->regs.r[R_IP]);
     c->regs = &t->regs;
     machine_return(&t->regs, c->stack);
@@ -677,8 +724,12 @@ void trap_user(uint64_t vector, uint64_t error, uint64_t address)
         unsigned access = error & 1u << 4   ? VX_MAP_EXEC
                           : error & 1u << 1 ? VX_MAP_WRITE
                                             : VX_MAP_READ;
+        sched_current()->syndrome[0] = error;
+        sched_current()->syndrome[1] = vector;
         thread_fault(address, error & 1u << 3 ? 0 : access, pc);
     } else {
+        sched_current()->syndrome[0] = error;
+        sched_current()->syndrome[1] = vector;
         thread_fault(pc, 0, pc);
     }
     kernel_run();

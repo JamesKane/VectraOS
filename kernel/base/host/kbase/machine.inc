@@ -241,6 +241,39 @@ void machine_reg_rewind(struct user_regs *regs)
     regs->r[12]++;
 }
 
+// The debugger's view on the host: the model's r[] as struct vx_regs_arm64's x,
+// with the stack and program counter where it keeps them.
+void machine_reg_set_pc(struct user_regs *regs, uint64_t pc)
+{
+    regs->r[13] = pc;
+}
+
+uint64_t machine_reg_sp(const struct user_regs *regs)
+{
+    return regs->r[14];
+}
+
+size_t machine_regs_size(void)
+{
+    return sizeof(struct vx_regs_arm64);
+}
+
+void machine_regs_get(const struct user_regs *regs, uint64_t tls, void *out)
+{
+    struct vx_regs_arm64 *r = out;
+    *r = (struct vx_regs_arm64){.sp = regs->r[14], .pc = regs->r[13], .tpidr = tls};
+    memcpy(r->x, regs->r, 13 * sizeof regs->r[0]);
+}
+
+void machine_regs_set(struct user_regs *regs, uint64_t *tls, const void *in)
+{
+    const struct vx_regs_arm64 *r = in;
+    memcpy(regs->r, r->x, 13 * sizeof regs->r[0]);
+    regs->r[13] = r->pc <= VX_USER_HIGH ? r->pc : 0;
+    regs->r[14] = r->sp <= VX_USER_HIGH ? r->sp : 0;
+    *tls = r->tpidr <= VX_USER_HIGH ? r->tpidr : 0;
+}
+
 void machine_reg_init(struct user_regs *regs, uint64_t entry, uint64_t sp, uint64_t arg)
 {
     memset(regs, 0, sizeof *regs);

@@ -49,16 +49,22 @@ Tree nodes are charged to the maker and allocated under the memory lock, which
 the allocator and the account rank below. A memory over a fixed range the kernel
 owns (the panic record) has the range's pages in its tree and neither frees nor
 charges them; it is never executable, so it has no publish state.
-`mem_resize`, `mem_supply`, `mem_dirty`, `mem_evict` hold `operator` from their
-first step to their last (`mem_resize` while supplying answers `BUSY`). It is
-part of `thread->op`, so ending the thread, or holding it at a Stop, releases
-it.
+`mem_resize`, `mem_supply`, `mem_dirty`, `mem_evict` and `mem_fail` hold
+`operator` from their first step to their last (`mem_resize` while supplying
+answers `BUSY`; anything else waits). It is part of `thread->op`, so ending the
+thread, or holding it at a Stop, releases it. `mem_fail` holds it so that the
+size it checked stays. A resize left to the reclaim queue holds it with no
+thread to donate to. Output pages are pinned **before** `operator` is taken:
+they may be holes of the same memory, which only a `mem_supply` of it fills.
 
 **Waiting on a memory.** A thread that meets a busy page, or wants `operator`
 while another holds it, never spins: it blocks on the memory (a wait source,
 rank 40), donates to the operator thread (M01-4 §4.5), and is woken when the
 page is no longer busy or the operator releases. A fault or `uaccess` then
-runs again from the start.
+runs again from the start. These waits, and a request's, are not cancellable
+and have no deadline. Waiters are woken 32 at once and the rest from the notify
+queue, so a release with many waiters is bounded. A memory that loses its last
+mapping and handle with threads asleep on it wakes them first.
 
 Eager memory (eager, uncached, contiguous) is filled at creation, 64 pages a
 step; until it is whole it has no handle and is held by `thread->op`.
@@ -160,7 +166,8 @@ never dereferenced. Contiguous, uncached and window mappings are refused.
 Structures are copied once and validated from the copy.
 
 It runs only for the current thread's domain, except `debug_read` and
-`debug_write` (the target's, present pages only, else `INVALID`). Results of a
+`debug_write` (the target's, present pages only, else `INVALID`; a target in the
+caller's own domain is the caller's space, and waits for a page as usual). Results of a
 wait are copied by the waiting thread itself (M01-4 §4.2).
 
 **Outputs that must not be lost.** Before an operation consumes anything, it
@@ -174,19 +181,34 @@ wait.
 ### 4.4 Pagers (M2)
 
 A hole in paged memory with a live pager: under the memory lock, find or make
-the page's **request record** (kernel-owned, holding the waiter list and a
-token) and block the thread on it; a new record is queued on the pager's
+the page's **request record** (kernel-owned, charged to the maker, holding the
+waiter list and the call) and block the thread on it. The page's tree slot names
+the record, so it is found in constant time; the record is 32-byte aligned to
+leave the slot's flag bits. A new record is a kernel call on the pager's
 endpoint (tag 2, with the cookie). The request belongs to the record, not to a
-thread: it is withdrawn (call gone) only when no waiter is left. `mem_supply`
-fills holes, and wakes their waiters, under the memory lock. A retry reply
-wakes them to fault again; a fail reply or `mem_fail` marks the slot **failed**
-(kept until supplied, evicted or cut off by a shrink), and faulters get kind 4. The pager endpoint ending does
-the same to every queued or taken request, and later holes get kind 4 too. Shrink wakes waiters past the new
-size (bus). `mem_supply` pins each source frame under the source's lock, copies
-with only the target's lock, and unpins; source and target may be one.
+thread: it is withdrawn (call gone) only when no waiter is left, which a thread
+that dies asleep checks as its state is released, or when the page is cut off
+by a shrink. `mem_supply` and `mem_fail` take the record out of the slot and
+wake its waiters; they withdraw its call only if nobody has taken it, so a pager
+that supplies and then replies is answered `OK` and nothing happens. A retry
+reply wakes them to fault again; a fail reply, a token closed unanswered or
+`mem_fail` marks the slot **failed** (kept until supplied, evicted or cut off by
+a shrink), and faulters get kind 4. The pager endpoint ending does the same to
+every queued request at once and to a taken one when its token closes, which a
+pager's death does; later holes get kind 4 too. Shrink wakes
+waiters past the new size (bus). A request that cannot be charged or allocated
+is kind 7, or `BUDGET` or `NO_MEMORY` from `uaccess`; a failed page under
+`uaccess` is `INVALID`. `mem_supply` pins each source frame under the source's
+lock, copies with only the target's lock, and unpins; source and target may be
+one. A source hole gives zeroes, so a supply never faults. It copies 16 pages a
+step, fewer than other steps, because each is a copy with interrupts masked; a
+step that runs out of budget returns the status with the pages before it filled.
 
-**Evict**, per chunk of 64 pages: under the memory lock set each present, clean,
-unpinned page **busy** (faults, `uaccess`, supply and attach block, §2.2);
+A leaf entry for a paged page is writable only while the page is marked dirty
+and not busy, `protect` included.
+
+**Evict**, per chunk of 64 pages, a system call pass for each of its parts:
+under the memory lock set each present, clean, unpinned page **busy** (faults, `uaccess`, supply and attach block, §2.2);
 walk the mappings removing entries; `tlb_flush`; under the memory lock, a page
 that became dirty or pinned goes back to present, the others are freed and
 become absent.

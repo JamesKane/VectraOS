@@ -295,6 +295,10 @@ static const char *compile(struct config *c, struct plan *p, const struct target
     target_flags(c, t, &a->argv);
     if (is(t, "user"))
         push(&a->argv, m->mod.kind == MOD_LIB || m->mod.kind == MOD_SHLIB ? "-fPIC" : "-fPIE");
+    // A library's thread-locals are at a fixed offset wherever it is linked:
+    // there is no __tls_get_addr to ask.
+    if (is(t, "user") && m->mod.kind == MOD_LIB)
+        push(&a->argv, "-ftls-model=initial-exec");
     if (!strcmp(m->mod.name, "rt"))
         push(&a->argv, "-fno-builtin");
     include_flags(c, t, m, &a->argv);

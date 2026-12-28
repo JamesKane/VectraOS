@@ -1,0 +1,5 @@
+name urt
+kind lib
+targets user
+src entry.c heap.c lock.c thread.c
+deps sys abi rt

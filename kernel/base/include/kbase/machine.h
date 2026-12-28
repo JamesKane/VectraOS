@@ -76,6 +76,17 @@ void machine_reg_set_arg(struct user_regs *regs, unsigned i, uint64_t value);
 void machine_reg_result(struct user_regs *regs, uint32_t status, const uint64_t result[4]);
 // Backs the program counter over the system call, so that it runs again.
 void machine_reg_rewind(struct user_regs *regs);
+// A fault call's verdict and its message.
+void machine_reg_set_pc(struct user_regs *regs, uint64_t pc);
+uint64_t machine_reg_sp(const struct user_regs *regs);
+// A debugger's view: struct vx_regs_arm64 or _amd64, of machine_regs_size bytes,
+// at most VX_REGS_MAX. Setting never yields privileged state: status bits are
+// forced, and a program counter, stack or thread pointer outside the user window
+// becomes 0.
+#define VX_REGS_MAX 280
+size_t machine_regs_size(void);
+void machine_regs_get(const struct user_regs *regs, uint64_t tls, void *out);
+void machine_regs_set(struct user_regs *regs, uint64_t *tls, const void *in);
 // A new thread: registers zero but the entry, stack and argument.
 void machine_reg_init(struct user_regs *regs, uint64_t entry, uint64_t sp, uint64_t arg);
 

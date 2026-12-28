@@ -2,8 +2,13 @@
 // The calls as a whole (M01-1 §7): the check order of every operation from the
 // same table the kernel uses, each status M1 can answer, hostile arguments, and
 // a kill inside each call that runs in steps (M01-2 §7).
+#include <kbase/counter.h>
+#include <kbase/debug.h>
+#include <kbase/ipc.h>
 #include <kbase/random.h>
+#include <kbase/signal.h>
 #include <kbase/syscall.h>
+#include <kbase/waitset.h>
 #include <rt/test.h>
 #include <stdio.h>
 
@@ -61,7 +66,7 @@ struct arg {
             VX_R_##r, VX_R_##r2                                                                    \
         }                                                                                          \
     }
-#define SOURCE {HANDLE, true, {0}, {0}}
+#define SOURCE {OPTIONAL, true, {0}, {0}}
 
 static const struct operation {
     uint16_t number;
@@ -83,6 +88,8 @@ static void boot(void)
     memory_register();
     domain_register();
     thread_register();
+    waitset_reset();
+    sync_register();
     sched_init(1);
     host_core = 0;
     host_now = 1000000;
@@ -117,12 +124,16 @@ static struct thread *prepare(uint64_t number, const uint64_t a[6])
     return t;
 }
 
-// Runs the call to its end: the status.
+#define BLOCKED UINT32_MAX
+
+// Runs the call to its end, or until it blocks: the status.
 static uint32_t finish(struct thread *t)
 {
     for (int i = 0; i < 100000; i++) {
         unsigned before = (unsigned)t->regs.r[12];
         syscall();
+        if (atomic_load(&t->state) == THREAD_BLOCKED)
+            return BLOCKED;
         if (t->regs.r[12] == before)
             break;
     }
@@ -165,24 +176,106 @@ static void objects(void)
     thing[VX_KIND_THREAD] = &t->object;
     thing[VX_KIND_SCHED] = &s->object;
     thing[VX_KIND_MEMORY] = &m->object;
-    for (unsigned k = VX_KIND_DOMAIN; k <= VX_KIND_MEMORY; k++) {
-        good[k] = install(first, thing[k], UINT32_MAX);
+    struct signal *signal;
+    struct doorbell *bell;
+    struct waitset *set;
+    CHECK(signal_new(first->account, &signal) == VX_OK);
+    CHECK(doorbell_new(first->account, signal, 1, 2, &bell) == VX_OK);
+    CHECK(waitset_new(first->account, &set) == VX_OK);
+    thing[VX_KIND_SIGNAL] = &signal->object;
+    thing[VX_KIND_DOORBELL] = &bell->object;
+    thing[VX_KIND_WAITSET] = &set->object;
+    struct counter *counter;
+    CHECK(counter_new(first->account, 0, &counter) == VX_OK);
+    thing[VX_KIND_COUNTER] = &counter->object;
+    struct endpoint *endpoint;
+    CHECK(endpoint_new(first->account, &endpoint) == VX_OK);
+    thing[VX_KIND_ENDPOINT] = &endpoint->object;
+    struct stop *stop;
+    CHECK(debug_stop_new(first->account, spawn(first), &stop) == VX_OK);
+    thing[VX_KIND_STOP] = &stop->object;
+    for (unsigned k = 0; k < VX_KIND_COUNT; k++) {
+        if (thing[k])
+            good[k] = install(first, thing[k], UINT32_MAX);
     }
 }
 
 static bool exists(unsigned kind)
 {
-    return kind >= VX_KIND_DOMAIN && kind <= VX_KIND_MEMORY;
+    return kind < VX_KIND_COUNT && good[kind];
 }
 
-// The check order, steps 2 and 3, for every handle of every operation of M1.
+// M1's operations, and those of M2 that are built.
+static bool built(const struct operation *op)
+{
+    return op->milestone == 1 ||
+           (op->number >= VX_OP_addr_wait && op->number <= VX_OP_doorbell_ring) ||
+           (op->number >= VX_OP_waitset_create && op->number <= VX_OP_waitset_wait) ||
+           (op->number >= VX_OP_counter_create && op->number <= VX_OP_counter_page) ||
+           op->number == VX_OP_pressure_bind || op->number == VX_OP_log_watch ||
+           op->number == VX_OP_thread_cancel || op->number == VX_OP_fault_bind ||
+           op->number == VX_OP_domain_watch ||
+           (op->number >= VX_OP_debug_stop && op->number <= VX_OP_debug_write);
+}
+
+// A dead object of the kind, holding one ref.
+static struct object *ended(unsigned kind)
+{
+    struct memory *m;
+    struct sched *s;
+    struct signal *signal;
+    struct doorbell *bell;
+    struct waitset *set;
+    struct counter *counter;
+    struct endpoint *endpoint;
+    struct stop *stop;
+    struct object *o = nullptr;
+    switch (kind) {
+    case VX_KIND_MEMORY:
+        CHECK(memory_new(first->account, 1, VX_MEM_EXEC, 0, &m) == VX_OK);
+        o = &m->object;
+        break;
+    case VX_KIND_SCHED:
+        CHECK(sched_new(first->account, VX_SCHED_TIMESHARE, 1, 2000, 0, 0, &s) == VX_OK);
+        o = &s->object;
+        break;
+    case VX_KIND_SIGNAL:
+        CHECK(signal_new(first->account, &signal) == VX_OK);
+        o = &signal->object;
+        break;
+    case VX_KIND_DOORBELL:
+        CHECK(doorbell_new(first->account, (struct signal *)thing[VX_KIND_SIGNAL], 1, 2, &bell) ==
+              VX_OK);
+        o = &bell->object;
+        break;
+    case VX_KIND_COUNTER:
+        CHECK(counter_new(first->account, 0, &counter) == VX_OK);
+        o = &counter->object;
+        break;
+    case VX_KIND_WAITSET:
+        CHECK(waitset_new(first->account, &set) == VX_OK);
+        o = &set->object;
+        break;
+    case VX_KIND_ENDPOINT:
+        CHECK(endpoint_new(first->account, &endpoint) == VX_OK);
+        o = &endpoint->object;
+        break;
+    case VX_KIND_STOP:
+        CHECK(debug_stop_new(first->account, spawn(first), &stop) == VX_OK);
+        o = &stop->object;
+        break;
+    }
+    return o;
+}
+
+// The check order, steps 2 and 3, for every handle of every operation built.
 static void test_table(void)
 {
     objects();
     unsigned operations_checked = 0, handles_checked = 0;
     for (size_t n = 0; n < sizeof operations / sizeof *operations; n++) {
         const struct operation *op = &operations[n];
-        if (op->milestone != 1)
+        if (!built(op))
             continue;
         operations_checked++;
         uint64_t a[6] = {0};
@@ -233,18 +326,8 @@ static void test_table(void)
                     CHECK(call(op->number, two) == VX_NO_RIGHTS);
                 CHECK(handle_close(&first->handles, weak) == VX_OK);
             }
-            if (k == VX_KIND_MEMORY || k == VX_KIND_SCHED) {
-                struct object *gone;
-                if (k == VX_KIND_MEMORY) {
-                    struct memory *m;
-                    CHECK(memory_new(first->account, 1, VX_MEM_EXEC, 0, &m) == VX_OK);
-                    gone = &m->object;
-                } else {
-                    struct sched *s;
-                    CHECK(sched_new(first->account, VX_SCHED_TIMESHARE, 1, 2000, 0, 0, &s) ==
-                          VX_OK);
-                    gone = &s->object;
-                }
+            if (k != VX_KIND_DOMAIN && k != VX_KIND_THREAD) {
+                struct object *gone = ended(k);
                 uint64_t dead = install(first, gone, UINT32_MAX);
                 object_end(gone);
                 tried[i] = dead;
@@ -264,8 +347,8 @@ static void test_table(void)
     CHECK(operations_checked >= 20 && handles_checked >= 20);
 }
 
-// Every status an operation of M1 can answer. TIMED_OUT and CANCELED come with
-// the waits of M2.
+// Every status is reached. Each operation's own are in the tests of its kind
+// (test_wait.c for the waits).
 static void test_statuses(void)
 {
     objects();
@@ -280,8 +363,8 @@ static void test_statuses(void)
     EXPECT_STATUS(VX_OK, thread_self, 0);
     EXPECT_STATUS(VX_BAD_HANDLE, info, 999);
     EXPECT_STATUS(VX_INVALID, mem_create, 0, 1, 1, 0);
-    EXPECT_STATUS(VX_UNSUPPORTED, mem_create, 0, 0, 1, VX_MEM_PAGED);
-    EXPECT_STATUS(VX_UNSUPPORTED, endpoint_create, 0);
+    EXPECT_STATUS(VX_UNSUPPORTED, mem_create, 0, 0, 1, VX_MEM_CONTIGUOUS);
+    EXPECT_STATUS(VX_UNSUPPORTED, lease_root, 0);
     uint64_t weak = install(first, thing[VX_KIND_MEMORY], 0);
     EXPECT_STATUS(VX_NO_RIGHTS, info, weak);
     // Before the pool has been seeded.
@@ -292,6 +375,10 @@ static void test_statuses(void)
     EXPECT_STATUS(VX_OK, thread_start, thread);
     EXPECT_STATUS(VX_BUSY, thread_start, thread);
     EXPECT_STATUS(VX_BUDGET, mem_create, 0, 0, 1 << 20, VX_MEM_EAGER);
+    uint64_t signal = good[VX_KIND_SIGNAL];
+    EXPECT_STATUS(VX_TIMED_OUT, signal_wait, signal, 1, 2);
+    thread_cancel(caller, false);
+    EXPECT_STATUS(VX_CANCELED, signal_wait, signal, 1);
     object_end(thing[VX_KIND_MEMORY]);
     EXPECT_STATUS(VX_REVOKED, info, m);
     // Domains nest 32 deep.
@@ -329,10 +416,8 @@ static void test_statuses(void)
     while (frame_alloc(0)) {
     }
     EXPECT_STATUS(VX_NO_MEMORY, mem_create, 0, 0, 64, VX_MEM_EAGER);
-    for (unsigned s = 0; s < STATUSES; s++) {
-        if (s != VX_TIMED_OUT && s != VX_CANCELED)
-            CHECK(seen[s]);
-    }
+    for (unsigned s = 0; s < STATUSES; s++)
+        CHECK(seen[s]);
 }
 
 // ---- hostile arguments ----
@@ -392,12 +477,14 @@ static void test_hostile(void)
 {
     objects();
     random_add("seed", 4, true);
-    for (unsigned k = VX_KIND_DOMAIN; k <= VX_KIND_MEMORY; k++)
-        pool[pooled++] = good[k];
+    for (unsigned k = 0; k < VX_KIND_COUNT; k++) {
+        if (good[k])
+            pool[pooled++] = good[k];
+    }
     uint64_t mapped = 0;
     CHECK(space_map(&first->space, (struct memory *)thing[VX_KIND_MEMORY], 0, 4, 0, 3, 3,
                     &mapped) == VX_OK);
-    unsigned done[STATUSES] = {0};
+    unsigned done[STATUSES] = {0}, blocks = 0;
     for (int i = 0; i < 100000; i++) {
         if (!sched_current()) {
             host_now += 100000000;
@@ -407,9 +494,9 @@ static void test_hostile(void)
             if (!sched_current())
                 break;
         }
-        uint64_t number = roll() % 16 ? 1 + roll() % 31 : roll() % (VX_OP_END + 4);
+        uint64_t number = roll() % 16 ? 1 + roll() % 45 : roll() % (VX_OP_END + 4);
         if (number >= 58 && number < VX_OP_END && roll() % 2)
-            number = 1 + roll() % 31;
+            number = 1 + roll() % 45;
         // These end the caller: the run goes on without them.
         if (number == VX_OP_thread_exit || number == VX_OP_domain_exit ||
             number == VX_OP_domain_kill)
@@ -421,7 +508,15 @@ static void test_hostile(void)
             if (roll() % 2)
                 a[k] = pool[roll() % pooled];
         }
+        struct thread *t = sched_current();
         uint32_t status = call(number, a);
+        if (status == BLOCKED) {
+            // Every wait these calls make can be canceled.
+            blocks++;
+            thread_cancel(t, false);
+            sched_next();
+            continue;
+        }
         CHECK(status < STATUSES);
         if (status >= STATUSES)
             break;
@@ -435,6 +530,7 @@ static void test_hostile(void)
     printf("abi: hostile calls: %u ok, %u bad handle, %u invalid, %u no rights\n", done[VX_OK],
            done[VX_BAD_HANDLE], done[VX_INVALID], done[VX_NO_RIGHTS]);
     CHECK(done[VX_OK] > 1000 && done[VX_INVALID] > 1000);
+    printf("abi: hostile calls: %u blocked\n", blocks);
     CHECK(host_tlb_sound());
     domain_kill(first, VX_CAUSE_KILLED, 0);
     sched_next();
@@ -495,8 +591,8 @@ static void killed_in(enum restarting which)
     CHECK(t->op.number == 0);
     settle();
     CHECK(account_used(d->account) <= used);
-    CHECK(!m->resizing || m->abandoned == false);
-    CHECK(!m->resizing);
+    CHECK(!m->operation || !m->abandoned);
+    CHECK(!m->operation);
     if (which == SHRINK)
         CHECK(m->pages == 3);
     CHECK(host_tlb_sound());

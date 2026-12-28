@@ -1,0 +1,5 @@
+name supervise-test
+kind static
+targets user
+src supervise.c
+deps launch urt sys abi bootimg elf rt

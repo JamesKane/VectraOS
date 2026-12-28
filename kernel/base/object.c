@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include <kbase/frame.h>
+#include <kbase/list.h>
 #include <kbase/lock.h>
 #include <kbase/machine.h>
 #include <kbase/object.h>
@@ -21,7 +22,7 @@ static struct pool pool[VX_KIND_COUNT];
 static struct kind_ops kinds[VX_KIND_COUNT];
 
 static struct queue {
-    struct object *head, *tail;
+    struct work_node *head, *tail;
 } queues[VX_CORES_MAX][2];
 
 void object_register(uint16_t kind, const struct kind_ops *ops)
@@ -83,7 +84,7 @@ static bool grow(uint16_t kind)
                 o->kind = kind;
                 o->index = f * per + i - 1;
                 life_retire(&o->life); // generation 1, dead
-                o->next_job = p->free;
+                o->next_free = p->free;
                 p->free = o;
             }
             added = true;
@@ -99,6 +100,17 @@ static bool grow(uint16_t kind)
     return added;
 }
 
+// The job node of an object: its kind's step.
+static enum job_result object_step(struct work_node *n)
+{
+    struct object *o = CONTAINER_OF(n, struct object, job);
+    enum job_result result = kinds[o->kind].step(o);
+    if (result != JOB_DESTROYED)
+        return result;
+    object_unpin(o); // the destructor's
+    return JOB_PARKED;
+}
+
 uint32_t object_new(uint16_t kind, struct account *payer, struct object **out)
 {
     uint32_t size = stride_of(kind);
@@ -111,7 +123,7 @@ uint32_t object_new(uint16_t kind, struct account *payer, struct object **out)
         lock_acquire(&p->lock);
         o = p->free;
         if (o)
-            p->free = o->next_job;
+            p->free = o->next_free;
         lock_release(&p->lock);
         if (o)
             break;
@@ -125,7 +137,7 @@ uint32_t object_new(uint16_t kind, struct account *payer, struct object **out)
     // dead until life_init.
     memset((uint8_t *)o + sizeof *o, 0, kinds[kind].size - sizeof *o);
     o->payer = payer;
-    o->next_job = nullptr;
+    o->job = (struct work_node){.step = object_step};
     life_init(&o->life, generation);
     *out = o;
     return VX_OK;
@@ -140,7 +152,7 @@ static void slot_free(struct object *o)
         struct pool *p = &pool[o->kind];
         life_retire(&o->life);
         LOCKED(&p->lock);
-        o->next_job = p->free;
+        o->next_free = p->free;
         p->free = o;
     }
     account_uncharge(payer, size);
@@ -177,15 +189,20 @@ bool object_hold(struct object *o)
     return life_hold(&o->life);
 }
 
-void object_queue(struct object *o, enum job_queue queue)
+void work_queue(struct work_node *n, enum job_queue queue)
 {
     struct queue *q = &queues[machine_core()][queue];
-    o->next_job = nullptr;
+    n->next = nullptr;
     if (q->tail)
-        q->tail->next_job = o;
+        q->tail->next = n;
     else
-        q->head = o;
-    q->tail = o;
+        q->head = n;
+    q->tail = n;
+}
+
+void object_queue(struct object *o, enum job_queue queue)
+{
+    work_queue(&o->job, queue);
 }
 
 void object_end(struct object *o)
@@ -206,34 +223,33 @@ void object_end_unpublished(struct object *o)
 {
     if (!life_drop(&o->life) || !life_end(&o->life))
         panic("object: not the only reference");
-    // The end's pin, then the refs' pin.
-    if (life_unpin(&o->life) || !life_unpin(&o->life))
-        panic("object: pinned before it was published");
-    slot_free(o);
+    // The end's pin, then the refs'. A weak reference a user can guess, such as
+    // a thread id, may hold a pin of its own for a moment: then its unpin frees
+    // the slot.
+    object_unpin(o);
+    object_unpin(o);
 }
 
 // One step of the job at the head, which is off the queue while it runs: a step
-// may let another party queue the object.
+// may let another party queue the node.
 static void run(enum job_queue queue)
 {
     struct queue *q = &queues[machine_core()][queue];
-    struct object *o = q->head;
-    q->head = o->next_job;
+    struct work_node *n = q->head;
+    q->head = n->next;
     if (!q->head)
         q->tail = nullptr;
-    switch (kinds[o->kind].step(o)) {
+    switch (n->step(n)) {
     case JOB_AGAIN:
-        o->next_job = q->head;
-        q->head = o;
+        n->next = q->head;
+        q->head = n;
         if (!q->tail)
-            q->tail = o;
+            q->tail = n;
         break;
     case JOB_RECLAIM:
-        object_queue(o, QUEUE_RECLAIM);
+        work_queue(n, QUEUE_RECLAIM);
         break;
-    case JOB_DESTROYED:
-        object_unpin(o);
-        break;
+    case JOB_DESTROYED: // object_step has seen to it
     case JOB_PARKED:
         break;
     }

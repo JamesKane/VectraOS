@@ -1,0 +1,5 @@
+name runtime-test
+kind static
+targets user
+src runtime.c
+deps urt sys abi rt

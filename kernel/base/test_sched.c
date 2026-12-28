@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Threads, the scheduler and the system calls against the host machine.
 #include <kbase/asid.h>
+#include <kbase/ipc.h>
 #include <kbase/panicrec.h>
 #include <kbase/trace.h>
 #include <kbase/random.h>
+#include <kbase/signal.h>
 #include <kbase/syscall.h>
+#include <kbase/waitset.h>
 #include <rt/test.h>
+
+#include <pthread.h>
 
 #include "host/kbase/machine.inc"
 
@@ -31,6 +36,8 @@ static void boot(unsigned cores)
     memory_register();
     domain_register();
     thread_register();
+    waitset_reset();
+    sync_register();
     sched_init(cores);
     host_core = 0;
     host_now = MS;
@@ -225,7 +232,7 @@ static void test_calls(void)
     CHECK(r.status == VX_OK && r.r[0] == sched_current()->id);
     CHECK(call(0, 0, 0, 0, 0, 0, 0).status == VX_INVALID);
     CHECK(call(1000, 0, 0, 0, 0, 0, 0).status == VX_INVALID);
-    CHECK(CALL(endpoint_create, 0, 0, 0, 0, 0, 0).status == VX_UNSUPPORTED);
+    CHECK(CALL(lease_root, 0, 0, 0, 0, 0, 0).status == VX_UNSUPPORTED);
 
     // Handles: the check order.
     CHECK(CALL(info, 12345, 0, 0, 0, 0, 0).status == VX_BAD_HANDLE);
@@ -327,7 +334,9 @@ static void test_calls(void)
     CHECK(CALL(random_add, va, 16, 0, 0, 0, 0).status == VX_OK);
 
     // The first domain's end.
+    struct thread *last = sched_current();
     r = CALL(domain_exit, 3, 0, 0, 0, 0, 0);
+    CHECK(last->exiting); // gone at this kernel exit, before any job runs
     CHECK(run_on(0) == nullptr);
     settle();
     CHECK(ended_cause == VX_CAUSE_EXIT && ended_code == 3);
@@ -363,7 +372,7 @@ static void test_ends(void)
     CHECK(run_on(0) != x);
     settle();
     CHECK(domain_is_dead(child) && child->cause == VX_CAUSE_FAULT);
-    CHECK(child->end_code == (VX_END_FAULT | VX_FAULT_UNMAPPED));
+    CHECK(child->end_code == (VX_END_FAULT | 0x1234000));
     CHECK(atomic_load(&y->state) == THREAD_EXITED);
     object_drop(&x->object);
     object_drop(&y->object);
@@ -427,6 +436,289 @@ static void test_trace(void)
     atomic_store(&trace_mask, 0);
 }
 
+static struct timer moving;
+static _Atomic bool moving_over;
+
+static void *canceller(void *unused)
+{
+    (void)unused;
+    host_core = 2;
+    while (!atomic_load(&moving_over))
+        timer_cancel(&moving);
+    return nullptr;
+}
+
+// A timer armed on one core, then another, while a third core cancels it: the
+// canceller takes the lock of the heap the node is in, not of the one it was in.
+static void test_timer_moves(void)
+{
+    boot(3);
+    moving = (struct timer){.kind = TIMER_THREAD};
+    atomic_store(&moving_over, false);
+    pthread_t other;
+    CHECK(pthread_create(&other, nullptr, canceller, nullptr) == 0);
+    for (unsigned i = 0; i < 300000; i++) {
+        host_core = i & 1;
+        timer_arm(&moving, host_now + MS, 0);
+        timer_cancel(&moving);
+        CHECK(!moving.in_heap);
+    }
+    atomic_store(&moving_over, true);
+    CHECK(pthread_join(other, nullptr) == 0);
+    host_core = 0;
+}
+
+// ---- handover when the waker is about to block (M01-4 §4.6) ----
+
+static uint64_t page, endpoint; // a message page, and an endpoint
+static struct thread *client, *server;
+
+#define RECEIVED page // struct vx_received, and a call's reply
+#define SENT (page + 1024)
+
+static unsigned kicks(void)
+{
+    unsigned n = 0;
+    for (unsigned i = 0; i < 8; i++)
+        n += host_kicks[i];
+    return n;
+}
+
+static uint64_t token(void)
+{
+    struct vx_received r;
+    CHECK(space_copy_in(&first->space, &r, RECEIVED, sizeof r) == VX_OK);
+    return r.token;
+}
+
+// Four cores, three of them idle: the client runs on core 0, and the server has
+// gone to sleep in recv on core 1.
+static void pair(void)
+{
+    boot(4);
+    client = spawn(first, 5, 0, 0);
+    sched_start(client);
+    CHECK(run_on(0) == client);
+    CHECK(object_hold(&first->object));
+    CHECK(handle_install(&first->handles, &first->object,
+                         VX_R_GRANT | VX_R_INSPECT | VX_R_MANAGE | VX_R_DOMAIN_MAP,
+                         &own_domain) == VX_OK);
+    struct result r = CALL(mem_create, 0, 0, 1, 0, 0, 0);
+    CHECK(r.status == VX_OK);
+    r = CALL(map, own_domain, r.r[0], 0, PAGE_SIZE, 0, VX_MAP_READ | VX_MAP_WRITE);
+    CHECK(r.status == VX_OK);
+    page = r.r[0];
+    r = CALL(endpoint_create, 0, 0, 0, 0, 0, 0);
+    CHECK(r.status == VX_OK);
+    endpoint = r.r[0];
+    server = spawn(first, 5, 0, 0);
+    sched_start(server);
+    CHECK(run_on(1) == server);
+    CALL(recv, endpoint, RECEIVED, 0, 0, 0, 0);
+    CHECK(atomic_load(&server->state) == THREAD_BLOCKED);
+    CHECK(run_on(1) == nullptr);
+    host_core = 0;
+}
+
+static void unpair(void)
+{
+    object_drop(&client->object);
+    object_drop(&server->object);
+}
+
+// The client's call, and the server entered on core 0 with its recv completed.
+static void call_over(void)
+{
+    CALL(call, endpoint, SENT, RECEIVED, 0, 0, 0);
+    CHECK(atomic_load(&client->state) == THREAD_BLOCKED);
+    CHECK(run_on(0) == server);
+    CHECK(CALL(recv, endpoint, RECEIVED, 0, 0, 0, 0).status == VX_OK);
+}
+
+static void released(struct notice *n)
+{
+    (void)n;
+}
+
+static void test_handover_blocking(void)
+{
+    pair();
+    unsigned before = kicks();
+    call_over(); // the call hands over
+    CHECK(kicks() == before);
+    // So does the reply half of reply_recv.
+    CALL(reply_recv, token(), SENT, endpoint, RECEIVED, 0, 0);
+    CHECK(atomic_load(&server->state) == THREAD_BLOCKED);
+    CHECK(run_on(0) == client);
+    CHECK(kicks() == before);
+    unpair();
+
+    // A plain reply does not.
+    pair();
+    call_over();
+    before = kicks();
+    CHECK(CALL(reply, token(), SENT, 0, 0, 0, 0).status == VX_OK);
+    CHECK(atomic_load(&client->queued_core) != 0 && kicks() == before + 1);
+    unpair();
+
+    // Nor does a notice.
+    pair();
+    static struct notice notice;
+    notice = (struct notice){.tag = VX_TAG_CALL_GONE, .release = released};
+    PINNED p = {0};
+    CHECK(handle_get(&first->handles, endpoint, UINT32_MAX, &p) == VX_OK);
+    before = kicks();
+    CHECK(endpoint_post((struct endpoint *)p.object, &notice));
+    CHECK(atomic_load(&server->queued_core) == 1 && kicks() == before + 1);
+    CHECK(run_on(1) == server);
+    CHECK(CALL(recv, endpoint, RECEIVED, 0, 0, 0, 0).status == VX_OK);
+    unpair();
+
+    // A waker with no slice left hands nothing over.
+    pair();
+    host_now += 2 * MS;
+    before = kicks();
+    CALL(call, endpoint, SENT, RECEIVED, 0, 0, 0);
+    CHECK(atomic_load(&server->queued_core) == 1 && kicks() == before + 1);
+    unpair();
+}
+
+// The guess was wrong: whatever the core runs instead, an idle core is woken
+// for the heir.
+static void test_handover_released(void)
+{
+    // The waker does not block: another call was already queued.
+    pair();
+    struct thread *other = spawn(first, 5, 0, 0);
+    sched_start(other);
+    CHECK(run_on(2) == other);
+    host_core = 0;
+    call_over(); // the server, on core 0, has the client's call
+    CHECK(run_on(2) == other);
+    CALL(call, endpoint, SENT, RECEIVED, 0, 0, 0);
+    CHECK(run_on(2) == nullptr);
+    host_core = 0;
+    unsigned before = kicks();
+    CHECK(CALL(reply_recv, token(), SENT, endpoint, RECEIVED, 0, 0).status == VX_OK);
+    CHECK(kicks() == before && atomic_load(&client->queued_core) == 0);
+    CHECK(run_on(0) == server);
+    CHECK(kicks() == before + 1);
+    CHECK(run_on(3) == client); // taken by the core that was woken
+    object_drop(&other->object);
+    unpair();
+
+    // The waker is outranked, or blocks with a higher thread queued.
+    for (int blocks = 0; blocks < 2; blocks++) {
+        pair();
+        struct thread *filler[3], *caller = nullptr;
+        if (!blocks) { // a second call, queued while the server has the first
+            caller = spawn(first, 5, 0, 0);
+            sched_start(caller);
+            CHECK(run_on(2) == caller);
+            host_core = 0;
+            call_over();
+            CHECK(run_on(2) == caller);
+            CALL(call, endpoint, SENT, RECEIVED, 0, 0, 0);
+            CHECK(run_on(2) == nullptr);
+        }
+        // One thread waiting on each other core, so that the next stays here.
+        host_core = 0;
+        for (int i = 0; i < 3; i++) {
+            filler[i] = spawn(first, 1, 0, 0);
+            sched_start(filler[i]);
+        }
+        struct thread *high = spawn(first, 9, 0, 0);
+        sched_start(high);
+        CHECK(atomic_load(&high->queued_core) == 0);
+        unsigned was = kicks();
+        if (blocks)
+            CALL(call, endpoint, SENT, RECEIVED, 0, 0, 0);
+        else
+            CHECK(CALL(reply_recv, token(), SENT, endpoint, RECEIVED, 0, 0).status == VX_OK);
+        CHECK(kicks() == was);
+        CHECK(run_on(0) == high);
+        // For the heir; and a waker that did not block is queued again itself.
+        CHECK(kicks() == was + (blocks ? 1 : 2));
+        struct thread *heir = blocks ? server : client;
+        CHECK(atomic_load(&heir->queued_core) == 0);
+        for (int i = 0; i < 3; i++)
+            object_drop(&filler[i]->object);
+        if (caller)
+            object_drop(&caller->object);
+        object_drop(&high->object);
+        unpair();
+    }
+}
+
+// One pick ends or parks a bounded number of threads; the rest wait for the
+// next entry, which the timer makes at once.
+static void test_pick_bound(void)
+{
+    boot(1);
+    struct thread *t[20], *low = spawn(first, 3, 0, 0);
+    for (int i = 0; i < 20; i++) {
+        t[i] = spawn(first, 5, 1000, 100000);
+        atomic_load(&t[i]->sched)->left_ns = 0; // picked, it is parked
+        sched_start(t[i]);
+    }
+    sched_start(low);
+    static const unsigned parked[] = {8, 16};
+    for (int entry = 0; entry < 2; entry++) {
+        CHECK(run_on(0) == nullptr);
+        CHECK(host_timer[0] == host_now);
+        unsigned n = 0;
+        for (int i = 0; i < 20; i++)
+            n += atomic_load(&t[i]->state) == THREAD_THROTTLED;
+        CHECK(n == parked[entry]);
+    }
+    CHECK(run_on(0) == low);
+    for (int i = 0; i < 20; i++)
+        object_drop(&t[i]->object);
+    object_drop(&low->object);
+}
+
+static enum job_result nothing(struct work_node *n)
+{
+    (void)n;
+    return JOB_PARKED;
+}
+
+static struct signal *raised;
+
+static enum job_result raises(struct work_node *n)
+{
+    (void)n;
+    signal_raise(raised, 1);
+    return JOB_PARKED;
+}
+
+// Queued work that wakes a thread onto its own core after that core has found
+// nothing to run: no interrupt comes for it, so the timer must bring it back.
+static void test_woken_by_late_work(void)
+{
+    boot(1);
+    signal_register();
+    CHECK(signal_new(first->account, &raised) == VX_OK);
+    struct thread *t = spawn(first, 5, 0, 0);
+    CHECK(sched_start(t));
+    CHECK(run_on(0) == t);
+    uint64_t got = 0;
+    CHECK(signal_wait(raised, 1, 0, 0, &got) == WAIT_BLOCKED);
+    CHECK(run_on(0) == nullptr);
+    // One job more than the way in runs: the last is run after the pick.
+    static struct work_node job[9];
+    for (unsigned i = 0; i < 9; i++) {
+        job[i].step = i < 8 ? nothing : raises;
+        work_queue(&job[i], QUEUE_NOTIFY);
+    }
+    CHECK(run_on(0) == nullptr);
+    CHECK(atomic_load(&t->state) == THREAD_READY);
+    CHECK(host_timer[0] == host_now);
+    CHECK(run_on(0) == t);
+    object_drop(&t->object);
+    object_drop(&raised->object);
+}
+
 // RFC 8439 §2.3.2.
 static void test_chacha(void)
 {
@@ -451,7 +743,12 @@ int main(void)
     test_order();
     test_budget();
     test_cores();
+    test_timer_moves();
+    test_woken_by_late_work();
     test_calls();
+    test_handover_blocking();
+    test_handover_released();
+    test_pick_bound();
     test_ends();
     return TEST_RESULT();
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include <abi/abi.h>
 #include <kbase/account.h>
+#include <kbase/binding.h>
+#include <kbase/machine.h>
 #include <kbase/lock.h>
 #include <kbase/slab.h>
 #include <rt/panic.h>
@@ -10,6 +12,7 @@ struct account {
     uint64_t limit, used;
     uint32_t children, depth;
     bool dead;
+    struct bindings *pressure; // made by the first pressure_bind
 };
 
 static struct lock lock = LOCK_INIT(RANK_LEAF);
@@ -28,6 +31,19 @@ struct account *account_root(uint64_t limit)
     return a;
 }
 
+// Under the lock, after `used` rose from `before`: the bindings whose threshold
+// the free part fell under are owed a raise.
+static void pressed(struct account *a, uint64_t before)
+{
+    if (!a->pressure)
+        return;
+    for (unsigned i = 0; i < VX_BINDINGS_MAX; i++) {
+        struct binding *b = &a->pressure->slot[i];
+        if (b->bits && a->limit - before >= b->low && a->limit - a->used < b->low)
+            binding_fire(b);
+    }
+}
+
 uint32_t account_child(struct account *parent, uint64_t limit, struct account **out)
 {
     if (parent->depth >= VX_DOMAIN_DEPTH_MAX - 1)
@@ -42,6 +58,7 @@ uint32_t account_child(struct account *parent, uint64_t limit, struct account **
             status = VX_BUDGET;
         } else {
             parent->used += limit;
+            pressed(parent, parent->used - limit);
             parent->children++;
             *a = (struct account){.parent = parent, .limit = limit, .depth = parent->depth + 1};
             count++;
@@ -60,6 +77,7 @@ uint32_t account_charge(struct account *a, uint64_t bytes)
     if (a->dead || bytes > a->limit - a->used)
         return VX_BUDGET;
     a->used += bytes;
+    pressed(a, a->used - bytes);
     return VX_OK;
 }
 
@@ -110,8 +128,15 @@ void account_end(struct account *a)
 {
     struct account *gone[VX_DOMAIN_DEPTH_MAX];
     unsigned n;
+    struct bindings *pressure;
+    bool last = false;
     {
         LOCKED(&lock);
+        // Its table is charged to it, so the record lasts until that goes.
+        pressure = a->pressure;
+        a->pressure = nullptr;
+        if (pressure)
+            last = bindings_release(pressure);
         uint64_t unused = a->limit - a->used;
         a->limit = a->used;
         a->dead = true;
@@ -120,6 +145,56 @@ void account_end(struct account *a)
     }
     for (unsigned i = 0; i < n; i++)
         slab_free(&slab, gone[i]);
+    if (last)
+        bindings_free(pressure);
+}
+
+uint32_t account_pressure_bind(struct account *a, struct weak signal, uint64_t bits,
+                               uint64_t low_pages)
+{
+    // Made with no lock held: a charge and a frame.
+    struct bindings *table = nullptr;
+    uint32_t short_of = VX_OK;
+    bool none;
+    {
+        LOCKED(&lock);
+        none = !a->pressure;
+    }
+    if (none && bits) {
+        short_of = account_charge(a, sizeof *table);
+        if (short_of == VX_OK && !(table = bindings_alloc())) {
+            account_uncharge(a, sizeof *table);
+            short_of = VX_NO_MEMORY;
+        }
+        if (table)
+            bindings_init(table, &lock, a);
+    }
+    uint32_t status = VX_OK;
+    {
+        LOCKED(&lock);
+        if (a->dead) {
+            status = VX_REVOKED;
+        } else if (!a->pressure && bits) {
+            if (table) {
+                a->pressure = table;
+                table = nullptr;
+            } else {
+                status = short_of;
+            }
+        }
+        if (status == VX_OK && a->pressure) {
+            struct binding *b;
+            status = bindings_set(a->pressure, signal, bits, &b);
+            if (b) {
+                b->low = low_pages > UINT64_MAX / PAGE_SIZE ? UINT64_MAX : low_pages * PAGE_SIZE;
+                if (a->limit - a->used < b->low)
+                    binding_fire(b); // short already
+            }
+        }
+    }
+    if (table)
+        bindings_free(table);
+    return status;
 }
 
 uint64_t account_used(const struct account *a)
@@ -140,5 +215,6 @@ unsigned account_count(void)
 void account_reset(void)
 {
     slab_reset(&slab);
+    bindings_reset();
     count = 0;
 }

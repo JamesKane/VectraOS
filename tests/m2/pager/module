@@ -1,0 +1,5 @@
+name pager-test
+kind static
+targets user
+src pager.c
+deps launch urt sys abi bootimg elf rt

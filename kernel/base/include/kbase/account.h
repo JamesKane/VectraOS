@@ -5,6 +5,8 @@
 #pragma once
 #include <stdint.h>
 
+#include <kbase/weak.h>
+
 struct account;
 
 // The first account, with no parent.
@@ -19,6 +21,12 @@ void account_uncharge(struct account *a, uint64_t bytes);
 // Its domain has been reaped: the unused part goes back up. The record goes
 // when nothing is charged to it and it has no children.
 void account_end(struct account *a);
+
+// pressure_bind on this budget: the signal's bits are raised, deferred, when
+// the free part falls under low_pages, and at once if it already is. bits 0
+// unbinds. VX_OK, VX_LIMIT, VX_BUDGET, VX_NO_MEMORY or VX_REVOKED.
+uint32_t account_pressure_bind(struct account *a, struct weak signal, uint64_t bits,
+                               uint64_t low_pages);
 
 uint64_t account_used(const struct account *a);
 uint64_t account_limit(const struct account *a);

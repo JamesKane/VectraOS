@@ -6,6 +6,7 @@ enum {
     PT_LOAD = 1,
     PT_DYNAMIC = 2,
     PT_INTERP = 3,
+    PT_TLS = 7,
     PF_X = 1,
     PF_W = 2,
     DT_NULL = 0,
@@ -129,6 +130,28 @@ bool elf_segment(const struct elf *e, unsigned i, struct elf_segment *out)
     return false;
 }
 
+static bool mapped(const struct elf *e, uint64_t address, uint64_t length, uint32_t flags);
+
+enum elf_error elf_tls(const struct elf *e, struct elf_tls *out)
+{
+    uint16_t count = get16(e->data + 56);
+    for (unsigned i = 0; i < count; i++) {
+        struct segment s = segment_at(e, i);
+        if (s.type != PT_TLS || !s.memory_size)
+            continue;
+        const uint8_t *p = e->data + get64(e->data + 32) + i * 56u;
+        uint64_t align = get64(p + 48);
+        align = align ? align : 1;
+        if (align & (align - 1) || align > ELF_PAGE || s.address % align ||
+            s.file_size > s.memory_size || s.memory_size > e->memory_size ||
+            (s.file_size && !mapped(e, s.address, s.file_size, 0)))
+            return ELF_BAD_SEGMENT;
+        *out = (struct elf_tls){s.address, s.file_size, s.memory_size, align};
+        return ELF_OK;
+    }
+    return ELF_NO_TLS;
+}
+
 static bool mapped(const struct elf *e, uint64_t address, uint64_t length, uint32_t flags)
 {
     uint16_t count = get16(e->data + 56);
@@ -243,6 +266,7 @@ const char *elf_error_text(enum elf_error error)
         [ELF_BAD_DYNAMIC] = "bad dynamic section",
         [ELF_BAD_RELOCATION] = "bad relocation",
         [ELF_UNDEFINED_SYMBOL] = "undefined symbol",
+        [ELF_NO_TLS] = "no thread-local segment",
     };
     return text[error];
 }

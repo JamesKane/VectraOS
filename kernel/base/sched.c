@@ -9,6 +9,7 @@
 #define LOOK_NS UINT64_C(2000000) // a waiting thread that outranks is seen
 #define WORK_NS UINT64_C(1000000) // queued work is not left
 #define WAKE_BATCH 32
+#define PICK_BATCH 8 // threads ended or parked by one pick
 #define NEVER UINT64_MAX
 
 struct core {
@@ -22,10 +23,15 @@ struct core {
     _Atomic bool idle;
 
     struct lock deadline_lock;
-    struct thread *heap; // by wake_at
+    struct timer *timers; // by latest
 
     // This core's own.
     struct thread *current;
+    bool hint;           // the wake under way may hand over
+    bool blocks;         // and the waker is about to block
+    bool more;           // pick stopped at its bound with threads queued
+    struct thread *heir; // handed to, while this core is to run it next
+    uint64_t carry;      // of the slice of a waker that blocked
     uint64_t charged_at, slice_left;
     bool yield;
     bool work;         // notify or reclaim work is queued
@@ -170,8 +176,19 @@ static void kick_idle(unsigned except)
     }
 }
 
+// Ends a thread that was taken out: at once, or from the notify queue if the
+// caller has a source's lock.
+static void end(struct thread *t, bool held)
+{
+    if (held)
+        work_queue(&t->end_job, QUEUE_NOTIFY);
+    else
+        thread_finish(t);
+}
+
 // Puts a ready thread on a core's list. Ends it instead if it has been killed.
-static void enqueue(struct thread *t, unsigned where, bool front)
+// Without `spread` no idle core is woken for one that waits.
+static void enqueue_spread(struct thread *t, unsigned where, bool front, bool held, bool spread)
 {
     struct core *c = &core[where];
     bool killed = false, kick = false, waits = false;
@@ -193,13 +210,18 @@ static void enqueue(struct thread *t, unsigned where, bool front)
         }
     }
     if (killed)
-        thread_finish(t);
+        end(t, held);
     else {
         if (kick && where != machine_core())
             machine_kick(where);
-        if (waits)
+        if (waits && spread)
             kick_idle(where);
     }
+}
+
+static void enqueue(struct thread *t, unsigned where, bool front, bool held)
+{
+    enqueue_spread(t, where, front, held, true);
 }
 
 bool sched_take_ready(struct thread *t)
@@ -244,12 +266,88 @@ void sched_requeue(struct thread *t)
 }
 
 // The thread stops being on a core it had left to be elsewhere.
-static void make_ready(struct thread *t)
+static void make_ready(struct thread *t, bool held)
 {
     if (!on_core_make_ready(&t->on_core))
         return; // its core has not left it: that core will enqueue it
     atomic_store(&t->state, THREAD_READY);
-    enqueue(t, place(t), false);
+    enqueue(t, place(t), false, held);
+}
+
+void sched_hint(bool on)
+{
+    here()->hint = on;
+}
+
+void sched_about_to_block(bool on)
+{
+    here()->blocks = on;
+}
+
+// A timeshare context with no budget.
+static bool plain(const struct thread *t)
+{
+    for (;;) {
+        struct sched *s = atomic_load(&t->sched);
+        if (!s)
+            return false;
+        LOCKED(sched_lock_of(s));
+        if (atomic_load(&t->sched) != s)
+            continue;
+        return s->kind == VX_SCHED_TIMESHARE && !s->budget_ns;
+    }
+}
+
+// Handover (M01-4 §4.6): the woken thread goes to the front of the waker's
+// queue, between equals only and one at a time, when no core is idle or the
+// waker is about to block. A waker with no slice left has nothing to hand over.
+static bool hand_over(struct core *c, struct thread *t)
+{
+    if (!c->hint || c->heir || !c->current || t == c->current ||
+        atomic_load(&t->priority) != atomic_load(&c->current->priority))
+        return false;
+    if (c->slice_left != NEVER && machine_now() - c->charged_at >= c->slice_left)
+        return false;
+    for (unsigned i = 0; !c->blocks && i < cores; i++) {
+        if (atomic_load(&core[i].idle))
+            return false;
+    }
+    return plain(t) && plain(c->current);
+}
+
+void sched_wake(struct thread *t, bool held)
+{
+    struct core *c = here();
+    if (!hand_over(c, t)) {
+        make_ready(t, held);
+        return;
+    }
+    if (!on_core_make_ready(&t->on_core))
+        return;
+    atomic_store(&t->state, THREAD_READY);
+    c->heir = t;
+    // This core is about to be free for it: an idle one would steal it.
+    enqueue_spread(t, (unsigned)(c - core), true, held, !c->blocks);
+}
+
+// The core is about to run t, or idle. An heir that is not t and still waits
+// here is left to an idle core. The pointer may name a thread since ended: only
+// its queued_core is looked at.
+static void give_up_heir(struct core *c, const struct thread *t)
+{
+    struct thread *heir = c->heir;
+    if (!heir || heir == t)
+        return;
+    unsigned self = (unsigned)(c - core);
+    bool queued;
+    {
+        LOCKED(&c->run_lock);
+        queued = atomic_load(&heir->queued_core) == self;
+    }
+    if (queued)
+        kick_idle(self);
+    c->heir = nullptr;
+    c->carry = 0;
 }
 
 bool sched_start(struct thread *t)
@@ -257,90 +355,142 @@ bool sched_start(struct thread *t)
     uint32_t created = THREAD_CREATED;
     if (!atomic_compare_exchange_strong(&t->state, &created, THREAD_READY))
         return false;
-    enqueue(t, place(t), false);
+    enqueue(t, place(t), false, false);
     return true;
 }
 
-// ---- the deadline heap: a leftist heap, under the deadline lock ----
+// ---- deadlines, under a core's deadline lock ----
 
-static uint32_t rank_of(const struct thread *t)
+static void (*call_expired)(struct timer *);
+
+void timer_set_call_expired(void (*expired)(struct timer *))
 {
-    return t ? t->heap_rank : 0;
+    call_expired = expired;
 }
 
-static struct thread *meld(struct thread *a, struct thread *b)
+static void arm_on(struct core *c, struct timer *t, uint64_t deadline, uint64_t latest)
 {
-    if (!a || !b)
-        return a ? a : b;
-    if (b->wake_at < a->wake_at) {
-        struct thread *t = a;
-        a = b;
-        b = t;
-    }
-    a->heap_right = meld(a->heap_right, b);
-    if (rank_of(a->heap_left) < rank_of(a->heap_right)) {
-        struct thread *t = a->heap_left;
-        a->heap_left = a->heap_right;
-        a->heap_right = t;
-    }
-    a->heap_rank = rank_of(a->heap_right) + 1;
-    return a;
+    LOCKED(&c->deadline_lock);
+    t->deadline = deadline;
+    t->latest = latest;
+    atomic_store(&t->core, (uint32_t)(c - core));
+    t->in_heap = true;
+    timer_heap_insert(&c->timers, t);
 }
 
-// Removes t from the heap rooted at *root. The right spines are short.
-static bool heap_remove(struct thread **root, struct thread *t)
+void timer_arm(struct timer *t, uint64_t deadline, uint64_t leeway)
 {
-    struct thread *r = *root;
-    if (!r)
-        return false;
-    if (r == t) {
-        *root = meld(r->heap_left, r->heap_right);
-        return true;
+    arm_on(here(), t, deadline, deadline + leeway < deadline ? NEVER : deadline + leeway);
+}
+
+// Under its core's deadline lock.
+static void take_out(struct core *c, struct timer *t)
+{
+    timer_heap_remove(&c->timers, t);
+    t->in_heap = false;
+}
+
+// The deadline lock of the core whose heap t is in, taken; null if it is in
+// none. The node may move while the lock is waited for.
+static struct core *lock_heap_of(struct timer *t)
+{
+    for (;;) {
+        struct core *c = &core[atomic_load(&t->core)];
+        lock_acquire(&c->deadline_lock);
+        bool in = atomic_load(&t->in_heap); // before the core: see timer.h
+        if (in && &core[atomic_load(&t->core)] == c)
+            return c;
+        lock_release(&c->deadline_lock);
+        if (!in)
+            return nullptr;
     }
-    if (r->wake_at > t->wake_at ||
-        (!heap_remove(&r->heap_left, t) && !heap_remove(&r->heap_right, t)))
+}
+
+bool timer_cancel(struct timer *t)
+{
+    struct core *c = lock_heap_of(t);
+    if (!c)
         return false;
-    if (rank_of(r->heap_left) < rank_of(r->heap_right)) {
-        struct thread *s = r->heap_left;
-        r->heap_left = r->heap_right;
-        r->heap_right = s;
-    }
-    r->heap_rank = rank_of(r->heap_right) + 1;
+    take_out(c, t);
+    lock_release(&c->deadline_lock);
     return true;
+}
+
+// Takes a throttled thread's refill out: the caller owns the move out of
+// throttled. A blocked thread's node is its wait's, and stays.
+static bool take_refill(struct thread *t)
+{
+    struct core *c = lock_heap_of(&t->timer);
+    if (!c)
+        return false;
+    bool throttled = atomic_load(&t->state) == THREAD_THROTTLED;
+    if (throttled)
+        take_out(c, &t->timer);
+    lock_release(&c->deadline_lock);
+    return throttled;
 }
 
 bool sched_take_throttled(struct thread *t)
 {
-    struct core *c = &core[t->heap_core];
-    bool took = false;
-    {
-        LOCKED(&c->deadline_lock);
-        // Whoever takes it out of the heap owns the move out of throttled.
-        if (t->in_heap && heap_remove(&c->heap, t)) {
-            t->in_heap = false;
-            took = true;
-        }
-    }
-    if (!took)
+    if (!take_refill(t))
         return false;
     // Its core may not have left it yet: then that core ends it.
     uint32_t on = ON_CORE;
     return !atomic_compare_exchange_strong(&t->on_core, &on, ON_CORE_WANTED);
 }
 
+// ---- held by a debugger (M01-1 §3.4) ----
+//
+// The stop mark works as the kill mark does: the debugger stores it and then
+// reads the state, the core that moves the thread towards user mode publishes
+// the state and then reads the mark, all seq_cst. Held, the thread is in
+// THREAD_STOPPED, and three parties may move it out: the core that put it there
+// (the mark was cleared, or a kill came), the resume and the killer. The one
+// whose compare-and-swap wins acts; on_core then says whether it or the core
+// still holding the thread does the rest.
+
+void sched_unstop(struct thread *t)
+{
+    uint32_t stopped = THREAD_STOPPED;
+    if (atomic_compare_exchange_strong(&t->state, &stopped, THREAD_READY) &&
+        on_core_make_ready(&t->on_core))
+        enqueue(t, place(t), false, false);
+}
+
+bool sched_take_stopped(struct thread *t)
+{
+    uint32_t stopped = THREAD_STOPPED;
+    if (!atomic_compare_exchange_strong(&t->state, &stopped, THREAD_EXITED))
+        return false;
+    // Its core may not have left it yet: then that core ends it.
+    uint32_t on = ON_CORE;
+    return !atomic_compare_exchange_strong(&t->on_core, &on, ON_CORE_WANTED);
+}
+
+// The core that holds t, instead of running it.
+static void hold_stopped(struct thread *t)
+{
+    atomic_store(&t->state, THREAD_STOPPED);
+    // After the state: a resume or a kill that did not find it held is seen.
+    if (!atomic_load(&t->stop))
+        sched_unstop(t);
+    if (kill_marked(&t->kill) && sched_take_stopped(t))
+        panic("sched: a thread this core holds was not its to mark");
+}
+
+// A held thread was taken out before its core had left it.
+static void stopped_left(struct core *c, struct thread *t)
+{
+    if (atomic_load(&t->state) == THREAD_EXITED)
+        thread_finish(t);
+    else
+        enqueue(t, (unsigned)(c - core), false, false);
+}
+
 void sched_unthrottle(struct thread *t)
 {
-    struct core *c = &core[t->heap_core];
-    bool took = false;
-    {
-        LOCKED(&c->deadline_lock);
-        if (t->in_heap && heap_remove(&c->heap, t)) {
-            t->in_heap = false;
-            took = true;
-        }
-    }
-    if (took)
-        make_ready(t);
+    if (take_refill(t))
+        make_ready(t, false);
 }
 
 // ---- budgets ----
@@ -383,15 +533,7 @@ static uint64_t charge_context(struct thread *t, uint64_t ran, uint64_t now, uin
 static void throttle(struct core *c, struct thread *t, uint64_t wake)
 {
     atomic_store(&t->state, THREAD_THROTTLED);
-    {
-        LOCKED(&c->deadline_lock);
-        t->wake_at = wake;
-        t->heap_core = (uint32_t)(c - core);
-        t->heap_left = t->heap_right = nullptr;
-        t->heap_rank = 1;
-        t->in_heap = true;
-        c->heap = meld(c->heap, t);
-    }
+    arm_on(c, &t->timer, wake, wake);
     // After the state: a kill that found no node is seen here.
     if (kill_marked(&t->kill) && sched_take_throttled(t))
         panic("sched: a thread this core holds was not its to mark");
@@ -435,19 +577,33 @@ static void release(struct core *c, struct thread *t, uint64_t now, bool front, 
     machine_space_switch(nullptr);
     machine_fp_save(t->fp);
 
-    bool ends = t->exiting || atomic_load(&t->kill);
+    // A blocked thread is its waker's, killed or not.
+    bool blocked = atomic_load(&t->state) == THREAD_BLOCKED;
+    bool ends = !blocked && (t->exiting || atomic_load(&t->kill));
+    throttled = throttled && !blocked;
+    bool held = !blocked && !ends && !throttled && atomic_load(&t->stop);
     if (throttled && !ends)
         throttle(c, t, wake);
+    else if (held)
+        hold_stopped(t);
     bool wanted = on_core_leave(&t->on_core);
-    if (ends) {
+    if (blocked) {
+        if (wanted) { // woken before we left
+            atomic_store(&t->state, THREAD_READY);
+            enqueue(t, (unsigned)(c - core), false, false);
+        }
+    } else if (ends) {
         // Its domain may be reaped now: its tables do not stay loaded here.
         machine_space_switch(nullptr);
         thread_finish(t);
+    } else if (held) {
+        if (wanted)
+            stopped_left(c, t);
     } else if (!throttled || wanted) {
         // Preempted or yielding; or refilled before we left.
-        if (!throttled || !t->in_heap) {
+        if (!throttled || !t->timer.in_heap) {
             atomic_store(&t->state, THREAD_READY);
-            enqueue(t, (unsigned)(c - core), front);
+            enqueue(t, (unsigned)(c - core), front, false);
         }
     }
     object_unpin(&t->object);
@@ -485,7 +641,8 @@ static struct thread *steal(struct core *c)
 
 static struct thread *pick(struct core *c, uint64_t now, uint64_t *left, uint64_t *quantum)
 {
-    for (;;) {
+    c->more = false;
+    for (unsigned passed = 0; passed < PICK_BATCH; passed++) {
         struct thread *t = pop(c, false);
         if (!t)
             t = steal(c);
@@ -497,19 +654,29 @@ static struct thread *pick(struct core *c, uint64_t now, uint64_t *left, uint64_
         uint64_t wake = 0;
         bool killed = kill_marked(&t->kill);
         *left = killed ? 0 : charge_context(t, 0, now, &wake, quantum);
-        if (!killed && *left)
+        bool stopped = !killed && *left && atomic_load(&t->stop);
+        if (!killed && *left && !stopped)
             return t;
-        if (!killed)
+        if (stopped)
+            hold_stopped(t);
+        else if (!killed)
             throttle(c, t, wake);
         bool wanted = on_core_leave(&t->on_core);
         if (killed) {
             thread_finish(t);
-        } else if (wanted && !t->in_heap) {
+        } else if (stopped) {
+            if (wanted)
+                stopped_left(c, t);
+        } else if (wanted && !t->timer.in_heap) {
             atomic_store(&t->state, THREAD_READY);
-            enqueue(t, (unsigned)(c - core), false);
+            enqueue(t, (unsigned)(c - core), false, false);
         }
         object_unpin(&t->object);
     }
+    // The rest after this core has been entered again (every masked section is
+    // bounded).
+    c->more = true;
+    return nullptr;
 }
 
 static void arm(struct core *c, uint64_t now, uint64_t left)
@@ -521,16 +688,27 @@ static void arm(struct core *c, uint64_t now, uint64_t left)
             at = now + c->slice_left;
         if (left != NEVER && now + left < at)
             at = now + left;
+    } else if (c->more) {
+        at = now; // idle only long enough to take what is pending
     }
     // An absolute time: a thread that keeps calling in does not put it off.
     if (c->work && c->work_due < at)
         at = c->work_due > now ? c->work_due : now;
     if (c->tick_ns && now + c->tick_ns < at)
         at = now + c->tick_ns;
+    // Work run since the pick may have made a thread ready here, and no core
+    // interrupts itself for that: without this an idle core sleeps on it.
+    {
+        LOCKED(&c->run_lock);
+        int p = top(c);
+        if (p >= 0 && (!c->current || p > (int)atomic_load(&c->current->priority)))
+            at = now;
+    }
     {
         LOCKED(&c->deadline_lock);
-        if (c->heap && c->heap->wake_at < at)
-            at = c->heap->wake_at;
+        struct timer *first = timer_heap_first(c->timers);
+        if (first && first->latest < at)
+            at = first->latest;
     }
     machine_timer_set(at);
 }
@@ -558,32 +736,46 @@ struct thread *sched_next(void)
             c->slice_left = quantum == NEVER      ? NEVER
                             : ran < c->slice_left ? c->slice_left - ran
                                                   : 0;
+        bool blocked = atomic_load(&t->state) == THREAD_BLOCKED;
         bool ends = t->exiting || atomic_load(&t->kill);
         bool yield = c->yield, expired = !c->slice_left, throttled = !left;
+        bool stopped = atomic_load(&t->stop);
         bool outranked;
         {
             LOCKED(&c->run_lock);
             outranked = top(c) > (int)atomic_load(&t->priority);
         }
         c->yield = false;
-        if (!ends && !yield && !expired && !throttled && !outranked) {
+        if (!blocked && !ends && !yield && !expired && !throttled && !outranked && !stopped) {
             atomic_store(&c->running_priority, atomic_load(&t->priority));
+            give_up_heir(c, t);
             arm(c, now, left);
             return t;
         }
         // Outranked, it keeps its turn; a used quantum or a yield does not.
+        // A slice that ran out since the wake is not renewed for the heir.
+        if (c->heir && blocked)
+            c->carry = c->slice_left ? c->slice_left : 1;
         release(c, t, now, outranked && !yield && !expired, wake, throttled);
     }
     uint64_t quantum = NEVER;
     // Idle before looking: an enqueue that we miss sees it and kicks.
     atomic_store(&c->idle, true);
     t = pick(c, now, &left, &quantum);
+    // It runs for what was left of its waker's slice.
+    if (t && t == c->heir) {
+        if (c->carry && c->carry != NEVER)
+            quantum = c->carry;
+        c->heir = nullptr;
+        c->carry = 0;
+    }
     c->current = t;
     c->yield = false;
     atomic_store(&c->idle, !t);
     report_load((unsigned)(c - core), t != nullptr);
     trace_event(TRACE_SWITCH, t ? t->id : 0, t ? t->id : 0, 0);
     if (t) {
+        wait_resumed(t);
         c->charged_at = now;
         c->slice_left = quantum;
         atomic_store(&c->running_priority, atomic_load(&t->priority));
@@ -596,6 +788,7 @@ struct thread *sched_next(void)
     }
     // Ending threads may have queued work.
     c->work = object_work(8, 0);
+    give_up_heir(c, t);
     arm(c, now, left);
     return t;
 }
@@ -604,16 +797,40 @@ void sched_timer(void)
 {
     struct core *c = here();
     uint64_t now = machine_now();
-    for (unsigned n = 0; n < WAKE_BATCH; n++) {
-        struct thread *t;
-        {
-            LOCKED(&c->deadline_lock);
-            t = c->heap;
-            if (!t || t->wake_at > now)
+    struct {
+        struct timer *timer;
+        bool refill;
+    } due[WAKE_BATCH];
+    unsigned n = 0;
+    {
+        LOCKED(&c->deadline_lock);
+        for (unsigned popped = 0; popped < WAKE_BATCH; popped++) {
+            struct timer *first = timer_heap_first(c->timers);
+            if (!first || first->deadline > now)
                 break;
-            heap_remove(&c->heap, t);
-            t->in_heap = false;
+            take_out(c, first);
+            bool refill = false;
+            if (first->kind == TIMER_THREAD) {
+                struct thread *t = CONTAINER_OF(first, struct thread, timer);
+                refill = atomic_load(&t->state) == THREAD_THROTTLED;
+                // A wait is claimed here, with its node still found.
+                if (!refill && !wait_claim_thread(t, WAIT_TIMEOUT))
+                    continue;
+            }
+            due[n].timer = first;
+            due[n].refill = refill;
+            n++;
         }
-        make_ready(t);
+    }
+    for (unsigned i = 0; i < n; i++) {
+        if (due[i].timer->kind == TIMER_CALL) {
+            call_expired(due[i].timer);
+            continue;
+        }
+        struct thread *t = CONTAINER_OF(due[i].timer, struct thread, timer);
+        if (due[i].refill)
+            make_ready(t, false);
+        else
+            wait_finish(t, false);
     }
 }

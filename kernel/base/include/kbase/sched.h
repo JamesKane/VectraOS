@@ -32,8 +32,23 @@ struct thread *sched_next(void);
 // The timer fired: refills throttled threads and does one reclaim step.
 void sched_timer(void);
 
+// The winner of a wake, when the wait is off its source: the thread is made
+// ready, or ended if it has been killed. With `held` a source's lock is, so the
+// end is left to the notify queue.
+void sched_wake(struct thread *t, bool held);
+
+// Around a wake by a call, reply, notice, raise or ring: handover (M01-4 §4.6).
+void sched_hint(bool on);
+// Around a call's or fault call's wake of its receiver, and reply_recv's of its
+// caller: the waker is about to block, so idle cores do not prevent handover.
+void sched_about_to_block(bool on);
+
 // For threads that are not running here.
 bool sched_take_ready(struct thread *t);
 bool sched_take_throttled(struct thread *t);
 void sched_unthrottle(struct thread *t);
 void sched_requeue(struct thread *t);
+// Out of THREAD_STOPPED, by whoever wins the move: back to ready, or for a kill
+// out to exited, true if the caller has to finish it.
+void sched_unstop(struct thread *t);
+bool sched_take_stopped(struct thread *t);

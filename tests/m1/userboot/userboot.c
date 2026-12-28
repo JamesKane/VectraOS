@@ -2,6 +2,8 @@
 // The first program of the M1 boot tests (M01 exit criteria): it makes domains
 // and threads, maps and protects memory, exhausts a budget, faults, sees
 // everything reaped, and reports one line for each check.
+#include <bootimg/bootimg.h>
+#include <launch/launch.h>
 #include <rt/format.h>
 #include <rt/panic.h>
 #include <rt/string.h>
@@ -17,6 +19,9 @@
 #define CALL(op, ...) vx_call(VX_OP_##op, __VA_ARGS__)
 #define RW (VX_MAP_READ | VX_MAP_WRITE)
 #define RX (VX_MAP_READ | VX_MAP_EXEC)
+// The priority of the threads made here: the first thread's own, so that they
+// run when it yields even where there is one core.
+#define PEER 5
 
 extern const char __image_start[], __text_end[], __data_start[], __image_end[];
 
@@ -186,7 +191,7 @@ static uint64_t child_new(uint64_t budget_pages, uint64_t report)
 
 static void child_run(uint64_t child, void (*entry)(uint64_t), uint64_t arg)
 {
-    uint64_t s = context(VX_SCHED_TIMESHARE, 4, 0, 0);
+    uint64_t s = context(VX_SCHED_TIMESHARE, PEER, 0, 0);
     uint64_t t = thread(child, s, entry, CHILD_STACK + 4 * PAGE, arg);
     close(t);
     close(s);
@@ -248,7 +253,8 @@ THREAD_ENTRY static void spinner(uint64_t unused)
 }
 
 // Two fixed threads of one priority wait for each other: only on two cores at
-// once can both arrive.
+// once can both arrive. On one, the first runs out its wait alone, having no
+// quantum, and only the second sees the other.
 THREAD_ENTRY static void partner(uint64_t i)
 {
     arrived[i] = 1;
@@ -523,7 +529,7 @@ static void check_fault(uint64_t report_memory)
     uint64_t child = child_new(512, report_memory);
     child_run(child, child_faults, 0x60000000);
     struct vx_result r = wait_dead(child);
-    EXPECT(r.r2 == VX_CAUSE_FAULT && r.r1 == (VX_END_FAULT | VX_FAULT_UNMAPPED));
+    EXPECT(r.r2 == VX_CAUSE_FAULT && r.r1 == (VX_END_FAULT | 0x60000000));
     close(child);
     // Kernel memory is not the program's to read.
     child = child_new(512, report_memory);
@@ -580,7 +586,7 @@ static void check_reap(uint64_t report_memory, struct report *report)
 static void check_threads(uint64_t stacks_top)
 {
     stop = 0;
-    uint64_t s = context(VX_SCHED_TIMESHARE, 4, 0, 0);
+    uint64_t s = context(VX_SCHED_TIMESHARE, PEER, 0, 0);
     uint64_t t = thread(self, s, spinner, stacks_top, 0);
     uint64_t end = counter() + ticks(5000);
     while (!spins && counter() < end)
@@ -595,7 +601,7 @@ static void check_threads(uint64_t stacks_top)
 static void check_throttle(uint64_t stacks_top)
 {
     stop = 0;
-    uint64_t s = context(VX_SCHED_TIMESHARE, 4, 1000, 40000);
+    uint64_t s = context(VX_SCHED_TIMESHARE, PEER, 1000, 40000);
     uint64_t t = thread(self, s, spinner, stacks_top, 0);
     uint64_t begin = counter(), end = begin + ticks(400);
     bool seen = false;
@@ -618,15 +624,15 @@ static void check_throttle(uint64_t stacks_top)
 
 static void check_cores(uint64_t stacks_top)
 {
-    EXPECT(support->cores >= 2);
     arrived[0] = arrived[1] = 0;
     met = 0;
-    uint64_t s0 = context(VX_SCHED_FIXED, 4, 0, 0), s1 = context(VX_SCHED_FIXED, 4, 0, 0);
+    uint64_t s0 = context(VX_SCHED_FIXED, PEER, 0, 0), s1 = context(VX_SCHED_FIXED, PEER, 0, 0);
     uint64_t a = thread(self, s0, partner, stacks_top, 0);
     uint64_t b = thread(self, s1, partner, stacks_top - 4 * PAGE, 1);
     wait_exit(a, 0);
     wait_exit(b, 0);
-    EXPECT(met == 2);
+    // That every core came up is the runner's to check.
+    EXPECT(met == (support->cores >= 2 ? 2 : 1));
     close(s0);
     close(s1);
     verdict("sched.several-cores");
@@ -635,7 +641,8 @@ static void check_cores(uint64_t stacks_top)
 static void check_registers(uint64_t stacks_top)
 {
     registers_lost = 0;
-    uint64_t s0 = context(VX_SCHED_TIMESHARE, 4, 0, 0), s1 = context(VX_SCHED_TIMESHARE, 4, 0, 0);
+    uint64_t s0 = context(VX_SCHED_TIMESHARE, PEER, 0, 0),
+             s1 = context(VX_SCHED_TIMESHARE, PEER, 0, 0);
     uint64_t a = thread(self, s0, register_thread, stacks_top, 1);
     uint64_t b = thread(self, s1, register_thread, stacks_top - 4 * PAGE, 2);
     wait_exit(a, 0);
@@ -668,7 +675,7 @@ static void check_return_state(uint64_t stacks_top, uint64_t report_memory)
 {
     const uint64_t bad[] = {UINT64_C(0xFFFFFFC000080000), UINT64_C(0xFFFF800000000000),
                             UINT64_C(0x0000800000000000), UINT64_C(0x7F00000000), UINT64_MAX};
-    uint64_t s = context(VX_SCHED_TIMESHARE, 4, 0, 0);
+    uint64_t s = context(VX_SCHED_TIMESHARE, PEER, 0, 0);
     for (unsigned i = 0; i < sizeof bad / sizeof *bad; i++) {
         uint64_t at = bad[i] & ~UINT64_C(15);
         EXPECT(CALL(thread_create, self, s, at, stacks_top, 0, 0).status == VX_INVALID);
@@ -712,6 +719,9 @@ THREAD_ENTRY static void child_hostile(uint64_t seed)
                             UINT64_C(0x7F00000000) - 1,
                             UINT64_C(0xFFFFFFC000080000),
                             UINT64_C(0xFFFF800000000000)};
+    // Mapped now: what the calls make may use up the budget, and the report is
+    // still to be written.
+    report->done = 0;
     for (int i = 0; i < 20000; i++) {
         uint64_t op = next_random(&seed) % (VX_OP_END + 4);
         if (op == VX_OP_thread_exit || op == VX_OP_domain_exit || op == VX_OP_yield)
@@ -760,7 +770,7 @@ static void check_churn(uint64_t stacks_top)
     for (int round = 0; round < 40; round++) {
         uint64_t s[6], t[6];
         for (int i = 0; i < 6; i++) {
-            s[i] = context(VX_SCHED_TIMESHARE, 4, 0, 0);
+            s[i] = context(VX_SCHED_TIMESHARE, PEER, 0, 0);
             t[i] = thread(self, s[i], yields_and_leaves, stacks_top - (uint64_t)i * PAGE,
                           (uint64_t)(round + i));
         }
@@ -809,7 +819,7 @@ static void check_shootdown(uint64_t report_memory, struct report *report)
         here = (void *)map(self, next, 1, 0, RW);
         here[0] = 2;
         struct vx_result r = wait_dead(child);
-        EXPECT(r.r2 == VX_CAUSE_FAULT && r.r1 == (VX_END_FAULT | VX_FAULT_UNMAPPED));
+        EXPECT(r.r2 == VX_CAUSE_FAULT && r.r1 == (VX_END_FAULT | at));
         EXPECT(report->done == 0);
         unmap((uintptr_t)here, 1);
         close(next);
@@ -871,6 +881,96 @@ static void check_full(uint64_t report_memory, struct report *report)
     verdict("kernel.full-tables");
 }
 
+// Ten thousand threads asleep on one address and one signal, and as many in a
+// domain that is killed: every walk over them is in steps (M2, bounded work).
+enum { SLEEPERS = 10000, SLEEPER_STACK = 512, SLEEPERS_AT_PAGES = 1280 };
+
+static _Atomic uint32_t slept_word;
+static uint64_t slept_signal;
+
+THREAD_ENTRY static void sleeper(uint64_t mask)
+{
+    CALL(addr_wait, (uintptr_t)&slept_word, 0, 0, 0, 0, 0);
+    struct vx_result r = CALL(signal_wait, slept_signal, mask, 0, 0, 0, 0);
+    CALL(thread_exit, r.status, 0, 0, 0, 0, 0);
+}
+
+THREAD_ENTRY static void child_sleeper(uint64_t unused)
+{
+    (void)unused;
+    struct report *report = (void *)CHILD_REPORT;
+    atomic_fetch_add(&report->value, 1);
+    CALL(addr_wait, CHILD_REPORT, 0, 0, 0, 0, 0); // the low word of `done`
+    CALL(domain_exit, 9, 0, 0, 0, 0, 0);
+}
+
+static uint32_t state_of(uint64_t t)
+{
+    struct vx_result r = CALL(thread_info, t, 0, 0, 0, 0, 0);
+    return (uint32_t)r.r1;
+}
+
+static void until(uint64_t t, uint32_t state)
+{
+    uint64_t end = counter() + ticks(60000);
+    while (state_of(t) != state && counter() < end)
+        yield();
+    EXPECT(state_of(t) == state);
+}
+
+static void check_many_waiters(uint64_t report_memory, struct report *report)
+{
+    static uint64_t t[SLEEPERS];
+    uint64_t stacks = memory(SLEEPERS_AT_PAGES, VX_MEM_EAGER);
+    uint64_t base = map(self, stacks, SLEEPERS_AT_PAGES, 0, RW);
+    slept_signal = CALL(signal_create, 0, 0, 0, 0, 0, 0).r1;
+    slept_word = 0;
+    for (unsigned i = 0; i < SLEEPERS; i++) {
+        uint64_t s = context(VX_SCHED_TIMESHARE, PEER, 0, 0);
+        // The last alone wants bit 0: a raise of it passes all the others.
+        t[i] = thread(self, s, sleeper, base + (i + 1) * (uint64_t)SLEEPER_STACK,
+                      i == SLEEPERS - 1 ? 1 : 2);
+        close(s);
+    }
+    for (unsigned i = 0; i < SLEEPERS; i++)
+        until(t[i], VX_THREAD_BLOCKED);
+    slept_word = 1;
+    struct vx_result r = CALL(addr_wake, (uintptr_t)&slept_word, UINT64_MAX, 0, 0, 0, 0);
+    EXPECT(r.status == VX_OK && r.r1 == SLEEPERS);
+    for (unsigned i = 0; i < SLEEPERS; i++)
+        until(t[i], VX_THREAD_BLOCKED); // now on the signal
+    EXPECT(CALL(signal_raise, slept_signal, 1, 0, 0, 0, 0).status == VX_OK);
+    wait_exit(t[SLEEPERS - 1], VX_OK);
+    EXPECT(state_of(t[0]) == VX_THREAD_BLOCKED);
+    close(slept_signal); // the rest are told in steps
+    for (unsigned i = 0; i < SLEEPERS - 1; i++)
+        wait_exit(t[i], VX_REVOKED);
+    unmap(base, SLEEPERS_AT_PAGES);
+    close(stacks);
+
+    report->done = report->value = 0;
+    uint64_t child = child_new(16384, report_memory);
+    stacks = memory(SLEEPERS_AT_PAGES, VX_MEM_EAGER);
+    map(child, stacks, SLEEPERS_AT_PAGES, UINT64_C(0x44000000), RW);
+    close(stacks);
+    for (unsigned i = 0; i < SLEEPERS; i++) {
+        uint64_t s = context(VX_SCHED_TIMESHARE, PEER, 0, 0);
+        uint64_t c = thread(child, s, child_sleeper,
+                            UINT64_C(0x44000000) + (i + 1) * (uint64_t)SLEEPER_STACK, 0);
+        close(c);
+        close(s);
+    }
+    uint64_t end = counter() + ticks(60000);
+    while (report->value < SLEEPERS && counter() < end)
+        yield();
+    EXPECT(report->value == SLEEPERS);
+    EXPECT(CALL(domain_kill, child, 4, 0, 0, 0, 0).status == VX_OK);
+    r = wait_dead(child);
+    EXPECT(r.r2 == VX_CAUSE_KILLED && r.r1 == 4);
+    close(child);
+    verdict("kernel.many-waiters");
+}
+
 // The record a previous boot left, if this boot found one.
 static void check_panic_record(uint64_t handle)
 {
@@ -927,6 +1027,91 @@ static void check_misc(void)
     verdict("abi.support-and-random");
 }
 
+// ---- the test programs in the boot image (tests/m2) ----
+
+// Launches one and waits for it to end: it passes by exiting with 0.
+static void run_program(const char *name, const void *elf, size_t size, struct handle boot_image,
+                        struct handle log)
+{
+    struct handle me = {self}, domain;
+    const struct vx_grant_spec grants[] = {
+        {VX_START_BOOT_IMAGE, boot_image, VX_R_GRANT | VX_R_INSPECT | VX_R_MEMORY_MAP_READ},
+        {VX_START_LOG, log, VX_R_GRANT | VX_R_INSPECT | VX_R_MEMORY_MAP_READ},
+    };
+    const struct vx_program program = {.elf = elf,
+                                       .elf_size = size,
+                                       .name = name,
+                                       .authorities = VX_AUTH_LOG | VX_AUTH_MINT_EXEC,
+                                       .max_priority = 32,
+                                       .budget_pages = 8192,
+                                       .grants = grants,
+                                       .grant_count = sizeof grants / sizeof *grants};
+    const char *why;
+    enum vx_status status = vx_launch(me, &program, &domain, &why);
+    if (status != VX_OK) {
+        say("userboot: %s: %s answered %u", name, why, status);
+        failed = true;
+    } else {
+        const volatile struct vx_support *now = (const void *)VX_SUPPORT_PAGE;
+        uint64_t hz = now->counter_hz, at = counter();
+        uint64_t deadline = at / hz * 1000000000 + at % hz * 1000000000 / hz + 60000000000;
+        struct vx_domain_status s;
+        status = vx_wait_dead(domain, deadline, &s);
+        if (status != VX_OK || s.cause != VX_CAUSE_EXIT || s.code != 0) {
+            say("userboot: %s: status %u, cause %u, code %llx", name, status, s.cause,
+                (unsigned long long)s.code);
+            failed = true;
+            if (s.cause == VX_CAUSE_LIVE)
+                vx_domain_kill(domain, 1);
+        }
+        vx_close(&domain);
+    }
+    char check[BOOTIMG_NAME_MAX + 6];
+    vx_snprintf(check, sizeof check, "test.%s", name);
+    verdict(check);
+}
+
+static void run_programs(struct handle boot_image, struct handle log)
+{
+    struct vx_info_result info;
+    EXPECT(vx_info(boot_image, &info) == VX_OK);
+    size_t size = info.a * PAGE;
+    const void *image = (const void *)map(self, boot_image.value, info.a, 0, VX_MAP_READ);
+    struct bootimg_entry entry;
+    for (uint32_t i = 0; bootimg_entry(image, size, i, &entry); i++) {
+        char name[BOOTIMG_NAME_MAX + 1] = {};
+        if (entry.name_length > BOOTIMG_NAME_MAX)
+            continue;
+        memcpy(name, entry.name, entry.name_length);
+        if (strlen(name) == 8 && !memcmp(name, "userboot", 8))
+            continue;
+        run_program(name, entry.data, entry.size, boot_image, log);
+    }
+    unmap((uintptr_t)image, info.a);
+}
+
+// How often an idle core woke in 500 ms with nothing left to run (platform §5,
+// idle.wakeups): the kernel counts each time a core leaves idle. The timer that
+// ends this thread's own wait is one of them and is taken off.
+static void bench_idle(void)
+{
+    struct handle never = {};
+    EXPECT(vx_signal_create(&never) == VX_OK);
+    const volatile struct vx_support *s = support;
+    uint64_t wakes = 0, bits;
+    for (int window = 0; window < 2; window++) { // the first lets reclaim finish
+        uint64_t before = s->idle_wakeups;
+        uint64_t ns = counter() / support->counter_hz * 1000000000 +
+                      counter() % support->counter_hz * 1000000000 / support->counter_hz;
+        EXPECT(vx_signal_wait(never, 1, ns + 500000000, 0, &bits) == VX_TIMED_OUT);
+        wakes = s->idle_wakeups - before;
+    }
+    EXPECT(vx_close(&never) == VX_OK);
+    EXPECT(wakes >= 1); // at least its own timer: the count is alive
+    say("vx-bench: idle.wakeups %llu in 500 ms", (unsigned long long)(wakes ? wakes - 1 : 0));
+    verdict("kernel.idle-measured");
+}
+
 THREAD_ENTRY [[gnu::section(".text.entry")]] void _start(const struct vx_start *start);
 
 void _start(const struct vx_start *start)
@@ -958,10 +1143,13 @@ void _start(const struct vx_start *start)
     check_churn(stacks_top);
     check_shootdown(report_memory, report);
     check_full(report_memory, report);
+    check_many_waiters(report_memory, report);
 #if defined(__x86_64__)
     check_umip(report_memory);
 #endif
     check_reap(report_memory, report);
+    run_programs((struct handle){start->boot_image}, (struct handle){start->log});
+    bench_idle();
 
     CALL(domain_exit, 0, 0, 0, 0, 0, 0);
     for (;;) {

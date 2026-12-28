@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include <abi/abi.h>
+#include <kbase/binding.h>
 #include <kbase/frame.h>
 #include <kbase/klogring.h>
 #include <kbase/machine.h>
@@ -11,6 +12,7 @@ void (*log_echo)(const char *text, size_t length);
 static struct lock lock = LOCK_INIT(RANK_LEAF);
 static struct memory *memory;
 static struct ring ring;
+static struct bindings watches; // under the lock
 
 static const struct ring_shape shape = {.flags = RING_OVERWRITE,
                                         .slot_size = LOG_SLOT_SIZE,
@@ -20,6 +22,7 @@ static const struct ring_shape shape = {.flags = RING_OVERWRITE,
 uint32_t log_init(struct account *payer)
 {
     memory = nullptr;
+    bindings_init(&watches, &lock, nullptr);
     uint64_t pages = (ring_bytes(&shape) + PAGE_SIZE - 1) / PAGE_SIZE;
     struct memory *m;
     uint32_t status = memory_new(payer, pages, VX_MEM_CONTIGUOUS, 0, &m);
@@ -55,10 +58,27 @@ void log_write(uint8_t severity, uint32_t domain, const char *text, size_t lengt
                            .domain = domain};
     memcpy(r.text, text, r.length);
     LOCKED(&lock);
-    if (memory)
+    if (memory) {
         ring_write(&ring, &r, sizeof r);
+        for (unsigned i = 0; i < VX_BINDINGS_MAX; i++) {
+            if (watches.slot[i].bits)
+                binding_fire(&watches.slot[i]);
+        }
+    }
     if (log_echo)
         log_echo(r.text, r.length);
+}
+
+bool log_is(const struct object *o)
+{
+    return memory && o == &memory->object;
+}
+
+uint32_t log_watch(struct weak signal, uint64_t bits)
+{
+    LOCKED(&lock);
+    struct binding *b;
+    return bindings_set(&watches, signal, bits, &b);
 }
 
 size_t log_tail(struct log_record *out, size_t max)

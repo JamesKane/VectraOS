@@ -1,0 +1,5 @@
+name ring-test
+kind static
+targets user
+src ring.c
+deps launch ringbell ring urt sys abi bootimg elf rt

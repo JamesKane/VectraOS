@@ -8,6 +8,7 @@ PHDRS
     rodata PT_LOAD FLAGS(4);
     data PT_LOAD FLAGS(6);
     dynamic PT_DYNAMIC FLAGS(6);
+    tls PT_TLS FLAGS(4);
 }
 
 SECTIONS
@@ -28,6 +29,8 @@ SECTIONS
 
     . = ALIGN(4096);
     __data_start = .;
+    .tdata : { *(.tdata .tdata.*) } :data :tls
+    .tbss : { *(.tbss .tbss.* .tcommon) } :data :tls
     .data : { *(.data .data.*) } :data
     .got : { *(.got) } :data
     .got.plt : { *(.got.plt) } :data

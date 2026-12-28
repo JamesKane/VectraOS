@@ -107,6 +107,23 @@ int main(void)
     EXPECT(put(f + RELA, 0x2ffc, 8), ELF_BAD_RELOCATION);  // runs past the end
     EXPECT(put(f + RELA, UINT64_MAX - 7, 8), ELF_BAD_RELOCATION);
 
+    // The thread-local segment, in place of the dynamic one.
+    struct elf_tls tls;
+    good(f);
+    CHECK(elf_open(&e, f, SIZE, ELF_ARM64, 1 << 20) == ELF_OK);
+    CHECK(elf_tls(&e, &tls) == ELF_NO_TLS);
+    segment(f, 2, 7, 4, 0x1040, 8, 24);
+    put(f + PHDR + 56 * 2 + 48, 64, 8); // alignment
+    CHECK(elf_tls(&e, &tls) == ELF_OK);
+    CHECK(tls.offset == 0x1040 && tls.file_size == 8 && tls.size == 24 && tls.align == 64);
+    put(f + PHDR + 56 * 2 + 48, 48, 8);
+    CHECK(elf_tls(&e, &tls) == ELF_BAD_SEGMENT);
+    put(f + PHDR + 56 * 2 + 48, 8, 8);
+    segment(f, 2, 7, 4, 0x8000, 8, 24); // outside the image
+    CHECK(elf_tls(&e, &tls) == ELF_BAD_SEGMENT);
+    segment(f, 2, 7, 4, 0x1040, 32, 24);
+    CHECK(elf_tls(&e, &tls) == ELF_BAD_SEGMENT);
+
     // A symbol table with a defined and then an undefined symbol.
     good(f);
     put(f + 40, 0x400, 8); // section headers

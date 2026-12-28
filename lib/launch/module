@@ -1,0 +1,5 @@
+name launch
+kind lib
+targets user
+src launch.c
+deps urt sys abi elf rt

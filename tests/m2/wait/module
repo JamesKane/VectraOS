@@ -1,0 +1,5 @@
+name wait-test
+kind static
+targets user
+src wait.c
+deps launch urt sys abi bootimg elf rt

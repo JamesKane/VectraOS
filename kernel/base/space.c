@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include <abi/abi.h>
 #include <kbase/frame.h>
+#include <kbase/sched.h>
+#include <kbase/thread.h>
 #include <kbase/space.h>
 #include <rt/panic.h>
 #include <rt/string.h>
@@ -22,6 +24,7 @@ static _Atomic uint32_t priorities = 0x9E3779B9;
 void space_reset(void)
 {
     slab_reset(&slab);
+    pager_reset();
 }
 
 // ---- the tree ----
@@ -104,12 +107,6 @@ static void list_after(struct list_node *after, struct list_node *n)
     n->prev = after;
     after->next->prev = n;
     after->next = n;
-}
-
-static void list_remove(struct list_node *n)
-{
-    n->prev->next = n->next;
-    n->next->prev = n->prev;
 }
 
 // Under the memory's lock. A new record goes to the head; the tail of a split
@@ -248,14 +245,19 @@ static unsigned entry_access(unsigned access)
            (access & VX_MAP_EXEC ? PT_EXEC : 0);
 }
 
-// Under both locks: writes the leaf for page n of the record's memory.
+// Under both locks: writes the leaf at va. A page of paged memory is writable
+// only once it is marked dirty.
 static uint32_t enter(struct space *s, struct mapping *r, uint64_t va, uint64_t pa)
 {
+    unsigned access = entry_access(r->access);
+    if (access & PT_WRITE &&
+        !memory_entry_writable(r->memory, r->offset + (va - r->start) / PAGE_SIZE))
+        access &= ~(unsigned)PT_WRITE;
     if (r->access & VX_MAP_EXEC)
         publish(r->memory, pa);
-    else if (r->access & VX_MAP_WRITE)
+    else if (access & PT_WRITE)
         written(r->memory, pa);
-    return pt_map(&s->pt, va, pa, entry_access(r->access), type_of(r->memory));
+    return pt_map(&s->pt, va, pa, access, type_of(r->memory));
 }
 
 uint32_t space_map(struct space *s, struct memory *m, uint64_t offset, uint64_t pages,
@@ -454,18 +456,25 @@ uint32_t space_protect(struct space *s, uint64_t *va, uint64_t *pages, unsigned 
 
 // Under the space's lock: makes the leaf for va, or says why it
 // cannot.
-static enum fault_result resolve(struct space *s, struct mapping *r, uint64_t va)
+static enum fault_result resolve(struct space *s, struct mapping *r, uint64_t va, bool write)
 {
     struct memory *m = r->memory;
     uint64_t page = va & ~(uint64_t)(PAGE_SIZE - 1);
     uint64_t n = r->offset + (page - r->start) / PAGE_SIZE;
-    LOCKED(&m->lock);
-    if (n >= m->pages)
+    lock_acquire(&m->lock);
+    if (n >= m->pages) {
+        lock_release(&m->lock);
         return FAULT_BUS;
+    }
     uint64_t pa;
-    uint32_t status = memory_page(m, n, true, &pa);
+    uint32_t status = memory_resolve(m, n, write, PAGE_FAULT, &pa);
+    if (status == WAIT_BLOCKED) // which released the memory's lock
+        return FAULT_BLOCKED;
     if (status == VX_OK)
         status = enter(s, r, page, pa);
+    lock_release(&m->lock);
+    if (status == MEMORY_FAILED)
+        return FAULT_PAGER;
     return status == VX_OK ? FAULT_DONE : FAULT_NO_MEMORY;
 }
 
@@ -484,7 +493,54 @@ enum fault_result space_fault(struct space *s, uint64_t va, unsigned access)
         machine_tlb_flush(s, va & ~(uint64_t)(PAGE_SIZE - 1), 1);
         return FAULT_DONE;
     }
-    return resolve(s, r, va);
+    return resolve(s, r, va, access & VX_MAP_WRITE);
+}
+
+// Only the current thread waits for a page, and only for one of its own space.
+static enum page_wait waits(const struct space *s)
+{
+    struct thread *t = sched_current();
+    return t && &t->domain->space == s ? PAGE_CALL : PAGE_NO_WAIT;
+}
+
+// An operation of the current thread's waits; a caller without one does not.
+static enum page_wait waits_for_call(void)
+{
+    return sched_current() ? PAGE_CALL : PAGE_NO_WAIT;
+}
+
+// Under the space's lock: the record that holds [va, va + n) as a call buffer
+// with `access`, or null.
+static struct mapping *buffer_at(const struct space *s, uint64_t va, unsigned access)
+{
+    struct mapping *r = va >= USER_BASE && va < USER_END ? at(s, va) : nullptr;
+    // Uncached, contiguous and window mappings are no call buffers.
+    if (!r || access & ~r->access || r->memory->flags & (VX_MEM_UNCACHED | VX_MEM_CONTIGUOUS))
+        return nullptr;
+    return r;
+}
+
+// Under the space's lock: the frame behind the buffer's byte at va, found or
+// made as a fault would. VX_OK with the memory's lock held, in *held. Else a
+// status, or WAIT_BLOCKED, with nothing held.
+static uint32_t buffer_page(struct space *s, uint64_t va, unsigned access, bool write,
+                            struct memory **held, uint64_t *pa)
+{
+    struct mapping *r = buffer_at(s, va, access);
+    if (!r)
+        return VX_INVALID;
+    struct memory *m = r->memory;
+    uint64_t page = r->offset + (va - r->start) / PAGE_SIZE;
+    lock_acquire(&m->lock);
+    uint32_t status =
+        page < m->pages ? memory_resolve(m, page, write, waits(s), pa) : (uint32_t)VX_INVALID;
+    if (status == VX_OK) {
+        *held = m;
+        return VX_OK;
+    }
+    if (status != WAIT_BLOCKED)
+        lock_release(&m->lock);
+    return status == MEMORY_FAILED ? (uint32_t)VX_INVALID : status;
 }
 
 static uint32_t copy(struct space *s, void *kernel, uint64_t va, size_t n, unsigned access)
@@ -497,17 +553,9 @@ static uint32_t copy(struct space *s, void *kernel, uint64_t va, size_t n, unsig
         if (chunk > n)
             chunk = n;
         LOCKED(&s->lock);
-        struct mapping *r = at(s, va);
-        // Uncached, contiguous and window mappings are no call buffers.
-        if (!r || access & ~r->access || r->memory->flags & (VX_MEM_UNCACHED | VX_MEM_CONTIGUOUS))
-            return VX_INVALID;
-        struct memory *m = r->memory;
-        uint64_t page = r->offset + (va - r->start) / PAGE_SIZE;
-        LOCKED(&m->lock);
-        if (page >= m->pages)
-            return VX_INVALID;
+        struct memory *m;
         uint64_t pa;
-        uint32_t status = memory_page(m, page, true, &pa);
+        uint32_t status = buffer_page(s, va, access, access == VX_MAP_WRITE, &m, &pa);
         if (status != VX_OK)
             return status;
         uint8_t *at_user = (uint8_t *)machine_phys(pa) + va % PAGE_SIZE;
@@ -517,6 +565,7 @@ static uint32_t copy(struct space *s, void *kernel, uint64_t va, size_t n, unsig
         } else {
             memcpy(at_kernel, at_user, chunk);
         }
+        lock_release(&m->lock);
         at_kernel += chunk;
         va += chunk;
         n -= chunk;
@@ -534,15 +583,150 @@ uint32_t space_copy_out(struct space *s, uint64_t va, const void *from_kernel, s
     return copy(s, (void *)from_kernel, va, n, VX_MAP_WRITE);
 }
 
-// The mapping at the cursor: strips one step of its entries past the new size,
-// or passes it.
-static void resize_walk(struct memory *m, struct resize *rs)
+uint32_t space_prepare(struct space *s, uint64_t va, size_t n)
+{
+    if (va < USER_BASE || va > USER_END || n > USER_END - va)
+        return VX_INVALID;
+    for (uint64_t end = va + n; va < end; va = (va | (PAGE_SIZE - 1)) + 1) {
+        LOCKED(&s->lock);
+        struct memory *m;
+        uint64_t pa;
+        uint32_t status = buffer_page(s, va, VX_MAP_WRITE, false, &m, &pa);
+        if (status != VX_OK)
+            return status;
+        lock_release(&m->lock);
+    }
+    return VX_OK;
+}
+
+uint32_t space_pin(struct space *s, uint64_t va, size_t n, struct user_pins *p)
+{
+    *p = (struct user_pins){.offset = va % PAGE_SIZE, .length = (uint32_t)n};
+    if (va < USER_BASE || va > USER_END || n > USER_END - va || n > PAGE_SIZE)
+        return VX_INVALID;
+    for (uint64_t end = va + n; va < end; va = (va | (PAGE_SIZE - 1)) + 1) {
+        uint32_t status;
+        {
+            LOCKED(&s->lock);
+            struct memory *m;
+            uint64_t pa;
+            status = buffer_page(s, va, VX_MAP_WRITE, true, &m, &pa);
+            if (status == VX_OK) {
+                p->pa[p->count] = pa;
+                // A fixed range has no frame records and is never freed.
+                if (!(m->flags & MEMORY_FIXED)) {
+                    written(m, pa);
+                    frame_pin(pa);
+                    p->pinned |= (uint8_t)(1u << p->count);
+                }
+                p->count++;
+                lock_release(&m->lock);
+            }
+        }
+        if (status != VX_OK) {
+            space_unpin(p);
+            return status;
+        }
+    }
+    return VX_OK;
+}
+
+void space_pins_write(const struct user_pins *p, size_t at, const void *from_kernel, size_t n)
+{
+    if (at > p->length || n > p->length - at)
+        panic("space: a write past its pins");
+    const uint8_t *bytes = from_kernel;
+    for (size_t to = p->offset + at; n;) {
+        size_t chunk = PAGE_SIZE - to % PAGE_SIZE;
+        if (chunk > n)
+            chunk = n;
+        memcpy((uint8_t *)machine_phys(p->pa[to / PAGE_SIZE]) + to % PAGE_SIZE, bytes, chunk);
+        bytes += chunk;
+        to += chunk;
+        n -= chunk;
+    }
+}
+
+void space_unpin(struct user_pins *p)
+{
+    for (unsigned i = 0; i < p->count; i++) {
+        if (p->pinned & 1u << i)
+            frame_unpin(p->pa[i]);
+    }
+    p->count = p->pinned = 0;
+}
+
+uint32_t space_key(struct space *s, uint64_t va, bool fill, struct space_key *key)
+{
+    if (va % 4)
+        return VX_INVALID;
+    LOCKED(&s->lock);
+    struct mapping *r = buffer_at(s, va, VX_MAP_WRITE);
+    if (!r)
+        return VX_INVALID;
+    struct memory *m = r->memory;
+    uint64_t page = r->offset + (va - r->start) / PAGE_SIZE, pa;
+    lock_acquire(&m->lock);
+    uint32_t status = page >= m->pages ? (uint32_t)VX_INVALID
+                      : fill           ? memory_resolve(m, page, false, waits(s), &pa)
+                                       : VX_OK;
+    if (status == WAIT_BLOCKED)
+        return status;
+    if (status == VX_OK)
+        *key = (struct space_key){object_weak(&m->object), page * PAGE_SIZE + va % PAGE_SIZE};
+    lock_release(&m->lock);
+    return status == MEMORY_FAILED ? (uint32_t)VX_INVALID : status;
+}
+
+bool space_key_word(struct space *s, uint64_t va, const struct space_key *key, uint32_t *word,
+                    struct object **memory)
+{
+    LOCKED(&s->lock);
+    struct mapping *r = buffer_at(s, va, VX_MAP_WRITE);
+    if (!r)
+        return false;
+    struct memory *m = r->memory;
+    struct weak w = object_weak(&m->object);
+    uint64_t page = r->offset + (va - r->start) / PAGE_SIZE, pa;
+    LOCKED(&m->lock);
+    if (w.index != key->memory.index || w.generation != key->memory.generation ||
+        page * PAGE_SIZE + va % PAGE_SIZE != key->offset || page >= m->pages ||
+        memory_page(m, page, false, &pa) != VX_OK || !pa)
+        return false;
+    *word = atomic_load((_Atomic uint32_t *)((uint8_t *)machine_phys(pa) + va % PAGE_SIZE));
+    life_wait_pin(&m->object.life); // mapped, so not dead
+    *memory = &m->object;
+    return true;
+}
+
+// Write-protects up to a step of the entries of [va, end). Returns where it
+// stopped.
+static uint64_t unwrite(struct space *s, uint64_t va, uint64_t end)
+{
+    uint64_t first = va;
+    unsigned done = 0;
+    for (; va < end && done < SPACE_STEP; va += PAGE_SIZE) {
+        uint64_t pa;
+        unsigned access;
+        if (pt_walk(&s->pt, va, &pa, &access) && access & PT_WRITE) {
+            pt_protect(&s->pt, va, access & ~(unsigned)PT_WRITE);
+            done++;
+        }
+    }
+    if (done)
+        machine_tlb_flush(s, first, (va - first) / PAGE_SIZE);
+    return va;
+}
+
+// The mapping at the cursor: does one step of its entries for [lo, hi), or
+// passes it.
+static void walk_step(struct memory *m, struct walk *w, uint64_t lo, uint64_t hi, bool removing)
 {
     lock_acquire(&m->lock);
-    struct list_node *node = rs->cursor.next;
+    struct list_node *node = w->cursor.next;
     if (node == &m->mappings) {
-        list_remove(&rs->cursor);
-        rs->walking = false;
+        list_remove(&w->cursor);
+        w->walking = false;
         lock_release(&m->lock);
         return;
     }
@@ -556,23 +740,53 @@ static void resize_walk(struct memory *m, struct resize *rs)
     lock_acquire(&s->lock);
     lock_acquire(&m->lock);
     // Still the record after the cursor, and still this space's?
-    if (rs->cursor.next == node && r->space == s) {
-        uint64_t keep = rs->pages > r->offset ? rs->pages - r->offset : 0;
-        uint64_t from_va = r->start + (keep < r->pages ? keep : r->pages) * PAGE_SIZE;
-        if (rs->va > from_va)
-            from_va = rs->va;
-        uint64_t stop = from_va < end_of(r) ? strip(s, from_va, end_of(r)) : end_of(r);
-        if (stop < end_of(r)) {
-            rs->va = stop;
+    if (w->cursor.next == node && r->space == s) {
+        uint64_t from_page = lo > r->offset ? lo - r->offset : 0;
+        uint64_t to_page = hi > r->offset ? hi - r->offset : 0;
+        uint64_t from_va = r->start + (from_page < r->pages ? from_page : r->pages) * PAGE_SIZE;
+        uint64_t to_va = r->start + (to_page < r->pages ? to_page : r->pages) * PAGE_SIZE;
+        if (w->va > from_va)
+            from_va = w->va;
+        uint64_t stop = to_va;
+        if (from_va < to_va)
+            stop = removing ? strip(s, from_va, to_va) : unwrite(s, from_va, to_va);
+        if (stop < to_va) {
+            w->va = stop;
         } else {
-            rs->va = 0;
-            list_remove(&rs->cursor);
-            list_after(node, &rs->cursor);
+            w->va = 0;
+            list_remove(&w->cursor);
+            list_after(node, &w->cursor);
         }
     }
     lock_release(&m->lock);
     lock_release(&s->lock);
     object_unpin(owner);
+}
+
+static void walk_start(struct memory *m, struct walk *w) // under m->lock
+{
+    w->walking = true;
+    w->va = 0;
+    list_after(&m->mappings, &w->cursor);
+}
+
+bool space_walk(struct memory *m, struct walk *w, uint64_t lo, uint64_t hi, bool removing)
+{
+    if (!w->walking) {
+        LOCKED(&m->lock);
+        walk_start(m, w);
+    }
+    walk_step(m, w, lo, hi, removing);
+    return !w->walking;
+}
+
+void space_walk_abort(struct memory *m, struct walk *w)
+{
+    if (!w->walking)
+        return;
+    LOCKED(&m->lock);
+    list_remove(&w->cursor);
+    w->walking = false;
 }
 
 uint32_t space_resize(struct memory *m, uint64_t pages, struct resize *rs, bool *done,
@@ -581,34 +795,37 @@ uint32_t space_resize(struct memory *m, uint64_t pages, struct resize *rs, bool 
     *done = false;
     if (!(m->flags & VX_MEM_RESIZABLE) || pages > m->max_pages)
         return VX_INVALID;
-    if (rs->walking) {
-        resize_walk(m, rs);
+    if (rs->walk.walking) {
+        walk_step(m, &rs->walk, rs->pages, UINT64_MAX, true);
         return VX_OK;
     }
-    LOCKED(&m->lock);
     if (!rs->started) {
-        // A shrink that was abandoned finishes first: a grow never shows old
-        // contents.
-        if (m->resizing)
-            return m->abandoned ? VX_OK : VX_BUSY;
-        m->resizing = rs->started = true;
+        // Another operation, an abandoned shrink included, finishes first: a
+        // grow never shows old contents.
+        uint32_t status = memory_claim(m, VX_OP_mem_resize, waits_for_call());
+        if (status != VX_OK)
+            return status;
+        LOCKED(&m->lock);
+        rs->started = true;
         rs->pages = pages;
+        rs->at = pages < m->pages ? pages : MEMORY_PAGES_MAX; // a grow frees nothing
         *old_pages = m->pages;
         // The size first: no new entry or copy reaches the tail.
-        if (pages < m->pages) {
-            m->trim_from = pages;
-            rs->walking = true;
-            list_after(&m->mappings, &rs->cursor);
-        } else {
-            m->trim_from = pages;
-        }
+        m->trim_from = pages;
+        if (pages < m->pages)
+            walk_start(m, &rs->walk);
         m->pages = pages;
         return VX_OK;
     }
-    if (m->trim_from == m->pages && m->tree && !memory_trim(m, m->pages, SPACE_STEP))
-        return VX_OK;
-    m->resizing = false;
-    *done = true;
+    bool more;
+    {
+        LOCKED(&m->lock);
+        more = m->trim_from == m->pages && m->tree && !memory_trim(m, &rs->at, SPACE_STEP, false);
+        if (!more)
+            memory_unclaim(m);
+    }
+    pager_reap(m);
+    *done = !more;
     return VX_OK;
 }
 
@@ -620,9 +837,10 @@ void space_resize_abort(struct memory *m, struct resize *rs)
         LOCKED(&m->lock);
         m->rest = *rs;
         m->abandoned = true;
-        if (rs->walking) { // the cursor moves with the record
-            m->rest.cursor.prev->next = &m->rest.cursor;
-            m->rest.cursor.next->prev = &m->rest.cursor;
+        m->operator = nullptr;  // nobody left to donate to
+        if (rs->walk.walking) { // the cursor moves with the record
+            m->rest.walk.cursor.prev->next = &m->rest.walk.cursor;
+            m->rest.walk.cursor.next->prev = &m->rest.walk.cursor;
         }
         *rs = (struct resize){0};
     }
@@ -668,8 +886,8 @@ bool space_close(struct space *s)
     return !s->root;
 }
 
-void space_destroy(struct space *s)
+bool space_destroy(struct space *s)
 {
     machine_space_retire(s);
-    pt_destroy(&s->pt);
+    return pt_destroy(&s->pt, SPACE_STEP);
 }

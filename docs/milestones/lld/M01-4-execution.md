@@ -16,7 +16,7 @@ randomness.
         struct lock run_lock;                        // rank 70
         struct list ready[256];  uint64_t ready_bits[4];
         struct lock deadline_lock;                   // rank 75
-        struct heap deadlines;                       // intrusive; nodes live in threads
+        struct timer *timers;                        // a treap by latest (M02-1 §2.3)
         struct job_queue notify, reclaim;            // M01-2 §4.3
         // one kernel stack with a guard page
     };
@@ -253,10 +253,33 @@ their `blocked_on`; its slot is pinned until the list is empty.
 
 ### 4.6 Handover
 
-A thread woken by a call, reply, notice, raise or ring, with no core idle, goes
-to the front of the waker's queue and runs for the rest of the waker's slice,
-only between timeshare contexts of equal priority with no budget, one per core
-at a time.
+A thread woken by a call, reply, notice, raise or ring goes to the front of the
+waker's queue and runs for the rest of the waker's slice, only between timeshare
+contexts of equal priority with no budget, one per core at a time, and only if
+one of these holds:
+
+- no core is idle; or
+- **the waker is about to block**: the wake is a `call` or a fault call waking
+  its receiver, or the reply half of a `reply_recv` waking its caller. The
+  waker's core is free at once, so no other core is woken for the heir.
+
+Changed in M2 (owner, 2026-12-28): with the first rule alone, a call and its
+reply each woke an idle core, and a round trip cost two inter-core interrupts
+and two idle exits.
+
+Under either condition, a waker with no slice left hands nothing over: the woken
+thread is placed as any other. Otherwise a pair calling each other would take a
+fresh quantum at the front each time a slice ran out inside the kernel.
+
+The second condition is a guess, since the reply may arrive before the caller
+sleeps, a `reply_recv` may find a call already queued, or another thread may
+outrank the pair. So it is checked on every way out of the scheduler: **if the
+core is about to run anything but the heir and the heir is still on its queue
+(looked at under the run lock), an idle core is woken to take it, and the core
+forgets its heir.** This covers a waker that did not block, one that was
+outranked, and one that blocked while something higher was queued. A kill, a
+timeout or a cancel that takes the waker off the core leaves the heir at the
+front of its priority, where it is picked next unless something higher is queued.
 
 ### 4.7 Cores
 

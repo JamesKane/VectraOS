@@ -2,6 +2,7 @@
 #include <kbase/frame.h>
 #include <kbase/machine.h>
 #include <kbase/memory.h>
+#include <kbase/pager.h>
 #include <rt/panic.h>
 
 // The tree: four levels of 512, indexed by nine bits of the page number each. An
@@ -9,14 +10,13 @@
 // page with bit 0 set.
 #define LEVELS 4
 #define ENTRIES 512
-#define PRESENT UINT64_C(1)
 
 static unsigned index_at(uint64_t n, unsigned level)
 {
     return n >> (9 * (LEVELS - 1 - level)) & (ENTRIES - 1);
 }
 
-static uint32_t charged_frame(struct memory *m, uint64_t *pa)
+uint32_t memory_frame(struct memory *m, uint64_t *pa)
 {
     uint32_t status = account_charge(m->object.payer, PAGE_SIZE);
     if (status != VX_OK)
@@ -29,8 +29,7 @@ static uint32_t charged_frame(struct memory *m, uint64_t *pa)
     return VX_OK;
 }
 
-// The leaf slot of page n, making nodes if `make`.
-static uint32_t leaf(struct memory *m, uint64_t n, bool make, uint64_t **out)
+uint32_t memory_slot(struct memory *m, uint64_t n, bool make, uint64_t **out)
 {
     uint64_t *slot = &m->tree;
     for (unsigned level = 0; level < LEVELS; level++) {
@@ -40,7 +39,7 @@ static uint32_t leaf(struct memory *m, uint64_t n, bool make, uint64_t **out)
                 return VX_OK;
             }
             uint64_t node;
-            uint32_t status = charged_frame(m, &node);
+            uint32_t status = memory_frame(m, &node);
             if (status != VX_OK)
                 return status;
             *slot = node;
@@ -60,27 +59,28 @@ static void clean_if_uncached(const struct memory *m, uint64_t pa)
 uint32_t memory_page(struct memory *m, uint64_t n, bool alloc, uint64_t *pa)
 {
     uint64_t *slot;
-    uint32_t status = leaf(m, n, alloc, &slot);
+    alloc = alloc && !(m->flags & VX_MEM_PAGED);
+    uint32_t status = memory_slot(m, n, alloc, &slot);
     if (status != VX_OK)
         return status;
-    if (slot && *slot & PRESENT) {
-        *pa = *slot & ~PRESENT;
+    if (slot && *slot & SLOT_PRESENT) {
+        *pa = *slot & SLOT_FRAME;
         return VX_OK;
     }
     *pa = 0;
     if (!alloc)
         return VX_OK;
-    status = charged_frame(m, pa);
+    status = memory_frame(m, pa);
     if (status != VX_OK)
         return status;
     clean_if_uncached(m, *pa);
-    *slot = *pa | PRESENT;
+    *slot = *pa | SLOT_PRESENT;
     return VX_OK;
 }
 
-static void release_page(struct memory *m, uint64_t *slot)
+void memory_release_page(struct memory *m, uint64_t *slot)
 {
-    uint64_t pa = *slot & ~PRESENT;
+    uint64_t pa = *slot & SLOT_FRAME;
     *slot = 0;
     if (m->flags & MEMORY_FIXED)
         return; // neither the frame nor a charge for it is the memory's
@@ -89,33 +89,64 @@ static void release_page(struct memory *m, uint64_t *slot)
     account_uncharge(m->object.payer, PAGE_SIZE);
 }
 
-// Releases present pages at or past `from` under the node at `frame`, which
-// covers pages from `base`, while *step lasts. True if the walk finished.
-static bool trim(struct memory *m, uint64_t frame, unsigned level, uint64_t base, uint64_t from,
-                 unsigned *step)
+// Entries one step of a trim looks at, empty ones and whole missing subtrees
+// included.
+#define TRIM_LOOKS 2048
+
+static uint64_t span_of(unsigned level) // pages under one entry of a node
 {
-    uint64_t *e = machine_phys(frame);
-    uint64_t span = UINT64_C(1) << (9 * (LEVELS - 1 - level));
-    for (unsigned i = 0; i < ENTRIES; i++) {
-        uint64_t first = base + i * span;
-        if (!e[i] || first + span <= from)
+    return UINT64_C(1) << (9 * (LEVELS - 1 - level));
+}
+
+static void release_slot(struct memory *m, uint64_t *slot)
+{
+    if (*slot == SLOT_FAILED)
+        *slot = 0;
+    else if (*slot & SLOT_PRESENT)
+        memory_release_page(m, slot);
+    else if (*slot & SLOT_REQUEST)
+        pager_cut(m, slot);
+}
+
+bool memory_trim(struct memory *m, uint64_t *at, unsigned step, bool prune)
+{
+    for (unsigned looks = TRIM_LOOKS; m->tree && *at < MEMORY_PAGES_MAX; looks--) {
+        if (!looks)
+            return false;
+        // Down to page *at, or to the first entry on the way that is empty.
+        uint64_t *slot[LEVELS + 1] = {&m->tree};
+        unsigned level = 0;
+        for (;;) {
+            slot[level + 1] = (uint64_t *)machine_phys(*slot[level]) + index_at(*at, level);
+            if (!*slot[level + 1] || level + 1 == LEVELS)
+                break;
+            level++;
+        }
+        uint64_t *entry = slot[level + 1];
+        if (*entry) { // a leaf entry with something in it
+            if (!step)
+                return false;
+            step--;
+            release_slot(m, entry);
+        } else {
+            // The empty entries after it, without coming down again for each.
+            while (looks > 1 && index_at(*at, level) + 1 < ENTRIES && !entry[1]) {
+                entry++;
+                *at += span_of(level);
+                looks--;
+            }
+        }
+        *at = (*at | (span_of(level) - 1)) + 1;
+        if (!prune)
             continue;
-        if (level + 1 < LEVELS) {
-            if (!trim(m, e[i], level + 1, first, from, step))
-                return false;
-        } else if (e[i] & PRESENT) {
-            if (!*step)
-                return false;
-            (*step)--;
-            release_page(m, &e[i]);
+        // The walk has left these nodes, so everything under them is gone.
+        for (unsigned n = level + 1; n-- > 0 && !(*at & (span_of(n) * ENTRIES - 1));) {
+            frame_free(*slot[n], 0);
+            account_uncharge(m->object.payer, PAGE_SIZE);
+            *slot[n] = 0;
         }
     }
     return true;
-}
-
-bool memory_trim(struct memory *m, uint64_t n, unsigned step)
-{
-    return !m->tree || trim(m, m->tree, 0, 0, n, &step);
 }
 
 uint32_t memory_fill(struct memory *m, uint64_t *next, unsigned step, bool *done)
@@ -145,7 +176,7 @@ static uint32_t fill_contiguous(struct memory *m)
     LOCKED(&m->lock);
     // The nodes first, so that nothing can fail once the run is taken.
     for (uint64_t n = 0; n < m->pages; n += ENTRIES) {
-        uint32_t status = leaf(m, n, true, &slot);
+        uint32_t status = memory_slot(m, n, true, &slot);
         if (status != VX_OK)
             return status;
     }
@@ -164,9 +195,9 @@ static uint32_t fill_contiguous(struct memory *m)
             frame_free(pa, 0);
             continue;
         }
-        leaf(m, n, false, &slot);
+        memory_slot(m, n, false, &slot);
         clean_if_uncached(m, pa);
-        *slot = pa | PRESENT;
+        *slot = pa | SLOT_PRESENT;
     }
     return VX_OK;
 }
@@ -174,12 +205,14 @@ static uint32_t fill_contiguous(struct memory *m)
 uint32_t memory_new(struct account *payer, uint64_t pages, uint32_t flags, uint64_t max,
                     struct memory **out)
 {
-    const uint32_t known =
-        VX_MEM_EAGER | VX_MEM_EXEC | VX_MEM_RESIZABLE | VX_MEM_UNCACHED | VX_MEM_CONTIGUOUS;
+    const uint32_t known = VX_MEM_EAGER | VX_MEM_EXEC | VX_MEM_RESIZABLE | VX_MEM_PAGED |
+                           VX_MEM_UNCACHED | VX_MEM_CONTIGUOUS;
     bool resizable = flags & VX_MEM_RESIZABLE;
     bool device = flags & (VX_MEM_UNCACHED | VX_MEM_CONTIGUOUS);
     if (flags & ~known || (device && flags & (VX_MEM_EXEC | VX_MEM_RESIZABLE)) ||
-        (resizable && flags & VX_MEM_EAGER) || (resizable ? pages > max : max != 0 || !pages) ||
+        (resizable && flags & VX_MEM_EAGER) ||
+        (flags & VX_MEM_PAGED && flags & (VX_MEM_EAGER | VX_MEM_UNCACHED | VX_MEM_CONTIGUOUS)) ||
+        (resizable ? pages > max : max != 0 || !pages) ||
         (resizable ? max : pages) > MEMORY_PAGES_MAX || (resizable && !max))
         return VX_INVALID;
     struct object *o;
@@ -191,7 +224,7 @@ uint32_t memory_new(struct account *payer, uint64_t pages, uint32_t flags, uint6
     m->flags = device ? flags | VX_MEM_EAGER : flags;
     m->pages = m->trim_from = pages;
     m->max_pages = resizable ? max : pages;
-    m->mappings.next = m->mappings.prev = &m->mappings;
+    pager_init(m);
     if (flags & VX_MEM_CONTIGUOUS) {
         status = fill_contiguous(m);
         if (status != VX_OK) {
@@ -213,14 +246,14 @@ uint32_t memory_fixed(struct account *payer, uint64_t pa, uint64_t pages, struct
     m->lock.rank = RANK_MEMORY;
     m->flags = VX_MEM_EAGER | MEMORY_FIXED;
     m->pages = m->trim_from = m->max_pages = pages;
-    m->mappings.next = m->mappings.prev = &m->mappings;
+    pager_init(m);
     {
         LOCKED(&m->lock);
         for (uint64_t n = 0; n < pages && status == VX_OK; n++) {
             uint64_t *slot;
-            status = leaf(m, n, true, &slot);
+            status = memory_slot(m, n, true, &slot);
             if (status == VX_OK)
-                *slot = (pa + n * PAGE_SIZE) | PRESENT;
+                *slot = (pa + n * PAGE_SIZE) | SLOT_PRESENT;
         }
     }
     if (status != VX_OK) {
@@ -231,33 +264,22 @@ uint32_t memory_fixed(struct account *payer, uint64_t pa, uint64_t pages, struct
     return VX_OK;
 }
 
-// Nodes go after the pages under them.
-static void free_nodes(struct memory *m, uint64_t frame, unsigned level)
-{
-    if (level + 1 < LEVELS) {
-        const uint64_t *e = machine_phys(frame);
-        for (unsigned i = 0; i < ENTRIES; i++) {
-            if (e[i])
-                free_nodes(m, e[i], level + 1);
-        }
-    }
-    frame_free(frame, 0);
-    account_uncharge(m->object.payer, PAGE_SIZE);
-}
-
 // No mapping is left: each holds a ref.
 static enum job_result destroy(struct object *o)
 {
     struct memory *m = (struct memory *)o;
     if (!life_dead(&o->life))
         return space_resize_rest(m);
-    LOCKED(&m->lock);
-    if (!memory_trim(m, 0, 64))
-        return JOB_AGAIN;
-    if (m->tree)
-        free_nodes(m, m->tree, 0);
-    m->tree = 0;
-    return JOB_DESTROYED;
+    bool more;
+    {
+        LOCKED(&m->lock);
+        // Whoever still waits had a mapping that has gone: it runs again.
+        pager_wake_all(m);
+        more = !memory_trim(m, &m->reap, 64, true);
+        more = pager_waking(m) || more;
+    }
+    pager_reap(m);
+    return more ? JOB_AGAIN : JOB_DESTROYED;
 }
 
 void memory_register(void)

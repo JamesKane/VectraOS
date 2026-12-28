@@ -235,6 +235,7 @@ void kernel_run(void)
         leaving(core);
         machine_idle();
         kernel_entered();
+        atomic_fetch_add((_Atomic uint64_t *)&support->idle_wakeups, 1); // idle.wakeups
         atomic_store(&idling[core], false);
     }
 }
@@ -345,6 +346,7 @@ void kernel_main(const struct bootinfo *info)
     memory_register();
     domain_register();
     thread_register();
+    sync_register();
     sched_init(1);
     asid_init(machine_asids());
     if (info->entropy_bytes)

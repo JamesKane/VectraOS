@@ -8,6 +8,12 @@ struct vx_result {
     uint64_t r1, r2, r3, r4;
 };
 
+// In a hosted build (tests) there is no kernel to call: a fake supplies this
+// (lib/sysfake).
+#if __STDC_HOSTED__
+struct vx_result vx_call(enum vx_op op, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                         uint64_t a4, uint64_t a5);
+#else
 static inline struct vx_result vx_call(enum vx_op op, uint64_t a0, uint64_t a1, uint64_t a2,
                                        uint64_t a3, uint64_t a4, uint64_t a5)
 {
@@ -36,3 +42,4 @@ static inline struct vx_result vx_call(enum vx_op op, uint64_t a0, uint64_t a1, 
     return (struct vx_result){(uint32_t)rax, rdi, rsi, rdx, r8};
 #endif
 }
+#endif

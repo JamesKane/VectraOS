@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include <abi/abi.h>
+#include <kbase/counter.h>
+#include <kbase/debug.h>
+#include <kbase/fault.h>
+#include <kbase/ipc.h>
 #include <kbase/klogring.h>
+#include <kbase/pager.h>
 #include <kbase/random.h>
+#include <kbase/signal.h>
 #include <kbase/syscall.h>
 #include <kbase/trace.h>
+#include <kbase/waitset.h>
 #include <rt/string.h>
 
 void (*fault_report)(uint64_t thread, uint32_t kind, uint64_t va, uint64_t pc);
@@ -14,6 +21,7 @@ enum arg_form : uint8_t {
     ARG_NONE,
     ARG_HANDLE,
     ARG_OPTIONAL,
+    ARG_SOURCE, // a Wait_Set source of any kind that may be one, or 0
 };
 
 struct arg {
@@ -60,7 +68,18 @@ struct arg {
             VX_R_##r, VX_R_##r2                                                                    \
         }                                                                                          \
     }
-#define SOURCE {ARG_HANDLE, true, {0}, {0}}
+#define SOURCE {ARG_SOURCE, false, {0}, {0}}
+
+// What each kind of source needs, to be watched (M01-1 §3.4).
+static const uint32_t source_right[VX_KIND_COUNT] = {
+    [VX_KIND_SIGNAL] = VX_R_SIGNAL_WAIT,
+    [VX_KIND_COUNTER] = VX_R_COUNTER_WAIT,
+    [VX_KIND_ENDPOINT] = VX_R_ENDPOINT_REPLY,
+    [VX_KIND_DOMAIN] = VX_R_INSPECT,
+    [VX_KIND_THREAD] = VX_R_INSPECT,
+    [VX_KIND_PENDING] = VX_R_INSPECT,
+    [VX_KIND_LINE] = VX_R_MANAGE,
+};
 
 static const struct {
     struct arg arg[3];
@@ -113,7 +132,7 @@ static uint32_t op_copy(struct call *c)
 static uint32_t op_info(struct call *c)
 {
     struct object *o = c->handle[0].object;
-    c->result[0] = o->kind;
+    c->result[0] = c->handle[0].kind;
     c->result[1] = c->handle[0].rights;
     if (o->kind == VX_KIND_MEMORY) {
         struct memory *m = (struct memory *)o;
@@ -143,6 +162,8 @@ static uint32_t memory_rights(uint32_t flags)
         r |= VX_R_MEMORY_MAP_EXEC;
     if (flags & VX_MEM_RESIZABLE)
         r |= VX_R_MEMORY_RESIZE;
+    if (flags & VX_MEM_PAGED)
+        r |= VX_R_MANAGE;
     return r;
 }
 
@@ -171,11 +192,13 @@ static uint32_t op_mem_create(struct call *c)
         return fill(c);
     if (flags > UINT32_MAX)
         return VX_INVALID;
-    if (flags & VX_MEM_PAGED)
-        return VX_UNSUPPORTED; // pagers are M2
     if (flags & VX_MEM_CONTIGUOUS)
         return VX_UNSUPPORTED; // needs a stream: M4
-    if (c->a[0] || extra)
+    // A paged memory names its pager's endpoint and cookie; nothing else takes
+    // either.
+    bool paged = flags & VX_MEM_PAGED;
+    struct object *pager = c->handle[0].object;
+    if (paged ? !pager || pager->kind != VX_KIND_ENDPOINT : c->a[0] || extra)
         return VX_INVALID;
     if (flags & VX_MEM_EXEC && !(c->domain->authorities & VX_AUTH_MINT_EXEC))
         return VX_NO_RIGHTS;
@@ -187,6 +210,10 @@ static uint32_t op_mem_create(struct call *c)
     uint32_t status = memory_new(c->domain->account, pages, (uint32_t)flags, max, &m);
     if (status != VX_OK)
         return status;
+    if (paged) {
+        m->pager = object_weak(pager);
+        m->cookie = extra;
+    }
     if (!(m->flags & VX_MEM_EAGER))
         return give(c, &m->object, memory_rights(m->flags));
     c->thread->op = (struct op){.number = VX_OP_mem_create, .memory = m};
@@ -207,6 +234,8 @@ static uint32_t op_mem_resize(struct call *c)
     }
     bool done = false;
     uint32_t status = space_resize(op->memory, c->a[1], &op->resize, &done, &op->old_pages);
+    if (status == WAIT_BLOCKED)
+        return status; // another operation has the memory
     if (status == VX_OK && !done) {
         c->again = true;
         return VX_OK;
@@ -265,6 +294,128 @@ static uint32_t op_protect(struct call *c)
     return ranged(c, true);
 }
 
+// ---- the pager operations ----
+
+// The steps of the claimed operation in thread->op.
+static uint32_t pager_steps(struct call *c)
+{
+    struct op *op = &c->thread->op;
+    bool done = false;
+    uint32_t status = pager_step(c->thread, &done);
+    if (status == VX_OK && !done) {
+        c->again = true;
+        return VX_OK;
+    }
+    c->result[0] = op->number == VX_OP_mem_dirty ? op->page.next : op->page.result;
+    thread_release_op(c->thread);
+    return status;
+}
+
+// A range of a pager operation: a page offset in bytes and a count of pages.
+static uint32_t pager_range(uint64_t offset, uint64_t pages)
+{
+    if (offset % PAGE_SIZE || !pages)
+        return VX_INVALID;
+    return pages > VX_PAGES_PER_CALL ? VX_LIMIT : VX_OK;
+}
+
+// Claims the memory and checks the range against its size, which then holds.
+// `source` is held for the call, and `out` pinned: both pass into thread->op.
+static uint32_t pager_start(struct call *c, uint64_t pages, struct memory *source,
+                            struct user_pins *out)
+{
+    struct memory *m = (struct memory *)c->handle[0].object;
+    uint64_t first = c->a[1] / PAGE_SIZE;
+    uint32_t number = (uint32_t)machine_reg_number(&c->thread->regs);
+    if (!(m->flags & VX_MEM_PAGED))
+        return VX_INVALID;
+    if (!object_hold(&m->object))
+        return VX_REVOKED;
+    uint32_t status = memory_claim(m, number, PAGE_CALL);
+    if (status == VX_OK) {
+        LOCKED(&m->lock);
+        if (first > m->pages || pages > m->pages - first) {
+            memory_unclaim(m);
+            status = VX_INVALID;
+        }
+    }
+    if (status != VX_OK) {
+        object_drop(&m->object);
+        return status;
+    }
+    struct op *op = &c->thread->op;
+    op->number = number;
+    memcpy(op->arg, c->a, sizeof c->a);
+    op->memory = m;
+    op->page.claimed = true;
+    op->page.source = source;
+    if (out) {
+        op->page.out = *out;
+        *out = (struct user_pins){};
+    }
+    return VX_OK;
+}
+
+static uint32_t op_mem_supply(struct call *c)
+{
+    if (c->thread->op.number)
+        return pager_steps(c);
+    uint64_t from = c->a[3], pages = c->a[4];
+    struct memory *source = (struct memory *)c->handle[2].object;
+    uint32_t status = pager_range(c->a[1], pages);
+    if (status == VX_OK && from % PAGE_SIZE)
+        status = VX_INVALID;
+    // Read through the direct map: nothing uncached, and frames of its own.
+    if (status == VX_OK && source->flags & (VX_MEM_UNCACHED | VX_MEM_CONTIGUOUS | MEMORY_FIXED))
+        status = VX_INVALID;
+    if (status == VX_OK) {
+        LOCKED(&source->lock);
+        uint64_t first = from / PAGE_SIZE;
+        if (first > source->pages || pages > source->pages - first)
+            status = VX_INVALID;
+    }
+    if (status == VX_OK && !object_hold(&source->object))
+        status = VX_REVOKED;
+    if (status != VX_OK)
+        return status;
+    status = pager_start(c, pages, source, nullptr);
+    if (status != VX_OK) {
+        object_drop(&source->object);
+        return status;
+    }
+    return pager_steps(c);
+}
+
+static uint32_t op_mem_dirty(struct call *c)
+{
+    if (c->thread->op.number)
+        return pager_steps(c);
+    uint64_t pages = c->a[2], va = c->a[3];
+    uint32_t status = pager_range(c->a[1], pages);
+    if (status == VX_OK && va % 8)
+        status = VX_INVALID;
+    // The bitmap's pages before the memory is claimed: they may be its own, and
+    // wanted from the pager.
+    struct user_pins out = {};
+    if (status == VX_OK)
+        status = space_pin(&c->domain->space, va, (pages + 63) / 64 * 8, &out);
+    if (status == VX_OK)
+        status = pager_start(c, pages, nullptr, &out);
+    space_unpin(&out);
+    return status == VX_OK ? pager_steps(c) : status;
+}
+
+// mem_evict and mem_fail: a range and no more.
+static uint32_t op_mem_ranged(struct call *c)
+{
+    if (c->thread->op.number)
+        return pager_steps(c);
+    uint32_t status = pager_range(c->a[1], c->a[2]);
+    if (status == VX_OK)
+        status = pager_start(c, c->a[2], nullptr, nullptr);
+    return status == VX_OK ? pager_steps(c) : status;
+}
+
 // ---- domains ----
 
 static uint32_t op_domain_create(struct call *c)
@@ -295,23 +446,40 @@ static uint32_t op_domain_create(struct call *c)
 static uint32_t op_domain_kill(struct call *c)
 {
     domain_kill(domain_of(c, 0), VX_CAUSE_KILLED, c->a[1]);
+    // The walk that would mark this thread is a queued job: it leaves now.
+    if (domain_of(c, 0) == c->domain)
+        sched_exit(c->a[1]);
     return VX_OK;
 }
 
 static uint32_t op_domain_info(struct call *c)
 {
-    struct domain *d = domain_of(c, 0);
-    bool dead = domain_is_dead(d);
-    c->result[0] = dead ? d->end_code : 0;
-    c->result[1] = dead ? d->cause : VX_CAUSE_LIVE;
-    c->result[2] = atomic_load(&d->cpu_ns);
-    c->result[3] = (account_used(d->account) + PAGE_SIZE - 1) / PAGE_SIZE;
+    struct domain_status s;
+    domain_status(domain_of(c, 0), &s);
+    c->result[0] = s.code;
+    c->result[1] = s.cause;
+    c->result[2] = s.cpu_ns;
+    c->result[3] = s.pages;
     return VX_OK;
+}
+
+static uint32_t op_fault_bind(struct call *c)
+{
+    domain_fault_bind(domain_of(c, 0), (struct endpoint *)c->handle[1].object, c->a[2]);
+    return VX_OK;
+}
+
+static uint32_t op_domain_watch(struct call *c)
+{
+    return domain_watch(domain_of(c, 0), (struct endpoint *)c->handle[1].object, c->a[2],
+                        c->domain->account);
 }
 
 static uint32_t op_domain_exit(struct call *c)
 {
     domain_kill(c->domain, VX_CAUSE_EXIT, c->a[0]);
+    // It never returns, however long the walk's job takes to be run.
+    sched_exit(c->a[0]);
     return VX_OK;
 }
 
@@ -344,12 +512,39 @@ static uint32_t op_thread_start(struct call *c)
     return sched_start((struct thread *)c->handle[0].object) ? VX_OK : VX_BUSY;
 }
 
+// A step of the wake in thread->op; false if there is more.
+static bool wake_step(struct call *c)
+{
+    if (addr_walk_step(&c->thread->op.walk))
+        return true;
+    c->again = true;
+    return false;
+}
+
+static void keep(struct call *c)
+{
+    c->thread->op.number = (uint32_t)machine_reg_number(&c->thread->regs);
+    memcpy(c->thread->op.arg, c->a, sizeof c->a);
+}
+
 static uint32_t op_thread_exit(struct call *c)
 {
     uint64_t clear = c->a[1];
-    if (clear && clear % 4 == 0) {
+    struct op *op = &c->thread->op;
+    if (!op->number && clear && clear % 4 == 0) {
         uint32_t zero = 0;
-        (void)space_copy_out(&c->domain->space, clear, &zero, sizeof zero); // if writable
+        // If writable: the word cleared, then every waiter on it woken.
+        uint32_t status = space_copy_out(&c->domain->space, clear, &zero, sizeof zero);
+        if (status == WAIT_BLOCKED)
+            return status; // a paged hole: the exit runs again
+        if (status == VX_OK &&
+            addr_walk_start(&op->walk, &c->domain->space, clear, UINT64_MAX) == VX_OK)
+            keep(c);
+    }
+    if (op->number) {
+        if (!wake_step(c))
+            return VX_OK;
+        thread_release_op(c->thread);
     }
     sched_exit(c->a[0]);
     return VX_OK;
@@ -374,7 +569,9 @@ static uint32_t op_thread_info(struct call *c)
 {
     struct thread *t = (struct thread *)c->handle[0].object;
     uint32_t state = atomic_load(&t->state);
-    c->result[0] = state; // the two enums are one
+    // The enums are one but for the debugger's hold, which user space sees as
+    // blocked.
+    c->result[0] = state == THREAD_STOPPED ? VX_THREAD_BLOCKED : state;
     c->result[1] = state == THREAD_EXITED ? t->exit_code : 0;
     c->result[2] = thread_cpu(t);
     c->result[3] = t->id;
@@ -440,6 +637,372 @@ static uint32_t op_yield(struct call *c)
     return VX_OK;
 }
 
+static uint32_t op_thread_cancel(struct call *c)
+{
+    if (c->a[1] > 1)
+        return VX_INVALID;
+    thread_cancel((struct thread *)c->handle[0].object, c->a[1]);
+    return VX_OK;
+}
+
+// ---- waiting ----
+
+static uint32_t op_addr_wait(struct call *c)
+{
+    uint64_t va = c->a[0], expected = c->a[1], owner = c->a[4];
+    if (va % 4 || expected > UINT32_MAX || owner == c->thread->id)
+        return VX_INVALID;
+    // An owner that has exited or is elsewhere donates nothing.
+    uint32_t status = addr_wait(&c->domain->space, va, (uint32_t)expected, c->a[2], c->a[3], owner);
+    if (status == WAIT_RESTART) {
+        c->again = true;
+        return VX_OK;
+    }
+    return status;
+}
+
+static uint32_t op_addr_wake(struct call *c)
+{
+    struct op *op = &c->thread->op;
+    if (!op->number) {
+        uint32_t status = addr_walk_start(&op->walk, &c->domain->space, c->a[0], c->a[1]);
+        if (status != VX_OK)
+            return status;
+        keep(c);
+    }
+    if (wake_step(c)) {
+        c->result[0] = op->walk.woken;
+        thread_release_op(c->thread);
+    }
+    return VX_OK;
+}
+
+static uint32_t op_signal_create(struct call *c)
+{
+    struct signal *s;
+    uint32_t status = signal_new(c->domain->account, &s);
+    if (status != VX_OK)
+        return status;
+    return give(c, &s->object,
+                VX_R_GRANT | VX_R_INSPECT | VX_R_MANAGE | VX_R_SIGNAL_RAISE | VX_R_SIGNAL_WAIT);
+}
+
+static uint32_t op_signal_raise(struct call *c)
+{
+    signal_raise((struct signal *)c->handle[0].object, c->a[1]);
+    return VX_OK;
+}
+
+static uint32_t op_signal_wait(struct call *c)
+{
+    if (!c->a[1])
+        return VX_INVALID;
+    return signal_wait((struct signal *)c->handle[0].object, c->a[1], c->a[2], c->a[3],
+                       &c->result[0]);
+}
+
+static uint32_t op_doorbell_create(struct call *c)
+{
+    uint64_t ring = c->a[1], gone = c->a[2];
+    if (!ring || ring & gone)
+        return VX_INVALID;
+    // The slot first: a doorbell that is made has its handle, or its domain is
+    // ending, so the gone bits are never raised by a call that failed.
+    uint32_t slot, status = handle_reserve(&c->domain->handles, 1, &slot);
+    if (status != VX_OK)
+        return status;
+    struct doorbell *d;
+    status = doorbell_new(c->domain->account, (struct signal *)c->handle[0].object, ring, gone, &d);
+    if (status != VX_OK) {
+        handle_unreserve(&c->domain->handles, 1, &slot);
+        return status;
+    }
+    return handle_fill(&c->domain->handles, slot, &d->object, VX_KIND_DOORBELL,
+                       VX_R_GRANT | VX_R_INSPECT | VX_R_DOORBELL_RING, &c->result[0]);
+}
+
+static uint32_t op_doorbell_ring(struct call *c)
+{
+    struct doorbell *d = (struct doorbell *)c->handle[0].object;
+    signal_raise(d->signal, d->ring);
+    return VX_OK;
+}
+
+static uint32_t op_waitset_create(struct call *c)
+{
+    struct waitset *s;
+    uint32_t status = waitset_new(c->domain->account, &s);
+    if (status != VX_OK)
+        return status;
+    return give(c, &s->object, VX_R_INSPECT | VX_R_MANAGE | VX_R_WAITSET_WAIT);
+}
+
+static uint32_t op_waitset_watch(struct call *c)
+{
+    struct waitset *s = (struct waitset *)c->handle[0].object;
+    struct object *source = c->handle[1].object;
+    uint64_t mask = c->a[2], cookie = c->a[3], threshold = c->a[4];
+    // A threshold is a counter's.
+    if ((!source && mask) ||
+        (threshold && (!mask || !source || c->handle[1].kind != VX_KIND_COUNTER)))
+        return VX_INVALID;
+    if (!source) {
+        c->again = waitset_unwatch_cookie(s, cookie); // one a step
+        return VX_OK;
+    }
+    if (!source_of(source->kind))
+        return VX_UNSUPPORTED; // domains and the rest, with their objects
+    return waitset_watch(s, source, mask, cookie, threshold);
+}
+
+static uint32_t op_waitset_wait(struct call *c)
+{
+    keep(c);
+    c->thread->op.waiting = true;
+    uint32_t status = waitset_wait((struct waitset *)c->handle[0].object, &c->domain->space,
+                                   c->a[1], c->a[2], c->a[3], c->a[4], &c->result[0]);
+    if (status != WAIT_BLOCKED)
+        thread_release_op(c->thread);
+    return status;
+}
+
+// ---- counters ----
+
+static struct counter *counter_of(struct call *c)
+{
+    return (struct counter *)c->handle[0].object;
+}
+
+static uint32_t op_counter_create(struct call *c)
+{
+    struct counter *n;
+    uint32_t status = counter_new(c->domain->account, c->a[0], &n);
+    if (status != VX_OK)
+        return status;
+    return give(c, &n->object, VX_R_GRANT | VX_R_INSPECT | VX_R_COUNTER_SIGNAL | VX_R_COUNTER_WAIT);
+}
+
+static uint32_t op_counter_signal(struct call *c)
+{
+    if (c->a[2] > VX_COUNTER_GONE)
+        return VX_INVALID;
+    return counter_signal(counter_of(c), c->a[1], c->a[2]);
+}
+
+static uint32_t op_counter_wait(struct call *c)
+{
+    return counter_wait(counter_of(c), c->a[1], c->a[2], c->a[3], &c->result[0], &c->result[1]);
+}
+
+static uint32_t op_counter_page(struct call *c)
+{
+    struct memory *m = counter_of(c)->page;
+    if (!object_hold(&m->object))
+        return VX_REVOKED;
+    return give(c, &m->object, VX_R_GRANT | VX_R_INSPECT | VX_R_MEMORY_MAP_READ);
+}
+
+// ---- bindings ----
+
+static uint32_t op_pressure_bind(struct call *c)
+{
+    if (c->handle[0].object)
+        return VX_UNSUPPORTED; // machine-wide pressure needs leases: M4
+    return account_pressure_bind(c->domain->account, object_weak(c->handle[1].object), c->a[2],
+                                 c->a[3]);
+}
+
+static uint32_t op_log_watch(struct call *c)
+{
+    if (!log_is(c->handle[0].object))
+        return VX_INVALID;
+    return log_watch(object_weak(c->handle[1].object), c->a[2]);
+}
+
+// ---- calls ----
+
+static uint32_t op_endpoint_create(struct call *c)
+{
+    struct endpoint *e;
+    uint32_t status = endpoint_new(c->domain->account, &e);
+    if (status != VX_OK)
+        return status;
+    return give(c, &e->object,
+                VX_R_GRANT | VX_R_INSPECT | VX_R_ENDPOINT_CALL | VX_R_ENDPOINT_REPLY);
+}
+
+static uint32_t op_badge_create(struct call *c)
+{
+    // The slot first: a badge that is made has its handle, or its domain is
+    // ending, so no badge-gone comes of a call that failed.
+    uint32_t slot, status = handle_reserve(&c->domain->handles, 1, &slot);
+    if (status != VX_OK)
+        return status;
+    struct badge *b;
+    status = badge_new(c->domain->account, (struct endpoint *)c->handle[0].object, c->a[1], &b);
+    if (status != VX_OK) {
+        handle_unreserve(&c->domain->handles, 1, &slot);
+        return status;
+    }
+    return handle_fill(&c->domain->handles, slot, &b->object, VX_KIND_BADGE,
+                       VX_R_GRANT | VX_R_INSPECT | VX_R_DESTROY | VX_R_BADGE_CALL, &c->result[0]);
+}
+
+static uint32_t op_destroy(struct call *c)
+{
+    if (c->handle[0].object->kind != VX_KIND_BADGE)
+        return VX_UNSUPPORTED; // windows, lines and streams are M4
+    badge_revoke((struct badge *)c->handle[0].object);
+    return VX_OK;
+}
+
+// A call in flight keeps its place in thread->op: it is never sent twice.
+static uint32_t op_call(struct call *c)
+{
+    keep(c);
+    c->thread->op.waiting = true;
+    uint32_t status = ipc_send_wait(c->handle[0].object, c->a[1], c->a[2], c->a[3], c->a[4]);
+    if (status != WAIT_BLOCKED)
+        thread_release_op(c->thread);
+    return status;
+}
+
+static uint32_t op_call_start(struct call *c)
+{
+    return ipc_call_start(c->handle[0].object, c->a[1], c->a[2], &c->result[0]);
+}
+
+static uint32_t op_call_result(struct call *c)
+{
+    return ipc_call_result((struct ipc_call *)c->handle[0].object, c->a[1]);
+}
+
+static uint32_t op_call_cancel(struct call *c)
+{
+    ipc_call_cancel((struct ipc_call *)c->handle[0].object);
+    return VX_OK;
+}
+
+// The receive half of recv and reply_recv, whose arguments start at `first`.
+static uint32_t receive(struct call *c, unsigned endpoint, unsigned first)
+{
+    keep(c);
+    c->thread->op.waiting = true;
+    uint32_t status = ipc_recv((struct endpoint *)c->handle[endpoint].object, c->a[first],
+                               c->a[first + 1], c->a[first + 2]);
+    if (status == WAIT_BLOCKED)
+        return status;
+    c->thread->op.waiting = false;
+    if (status == WAIT_RESTART) {
+        c->again = true;
+        return VX_OK;
+    }
+    thread_release_op(c->thread);
+    return status;
+}
+
+static uint32_t op_recv(struct call *c)
+{
+    return receive(c, 0, 1);
+}
+
+static uint32_t reply(struct call *c, bool then_recv)
+{
+    return ipc_reply((struct ipc_call *)c->handle[0].object, c->a[0], c->a[1], then_recv);
+}
+
+static uint32_t op_reply(struct call *c)
+{
+    return reply(c, false);
+}
+
+static uint32_t op_reply_recv(struct call *c)
+{
+    if (!c->thread->op.replied) {
+        // What would fail the receive is found before the reply is given.
+        uint32_t status = ipc_recv_buffer(c->a[3]);
+        if (status == VX_OK)
+            status = reply(c, true);
+        if (status != VX_OK)
+            return status;
+        keep(c);
+        c->thread->op.replied = true;
+    }
+    return receive(c, 2, 3);
+}
+
+// ---- debugger ----
+
+static uint32_t op_debug_stop(struct call *c)
+{
+    // The slot first: a thread is not stopped by a call that then fails.
+    uint32_t slot, status = handle_reserve(&c->domain->handles, 1, &slot);
+    if (status != VX_OK)
+        return status;
+    struct stop *s;
+    status = debug_stop_new(c->domain->account, (struct thread *)c->handle[0].object, &s);
+    if (status != VX_OK) {
+        handle_unreserve(&c->domain->handles, 1, &slot);
+        return status;
+    }
+    // No rights: possession is the authority. A closed table resumes at once.
+    return handle_fill(&c->domain->handles, slot, &s->object, VX_KIND_STOP, 0, &c->result[0]);
+}
+
+static struct stop *stop_of(struct call *c)
+{
+    return (struct stop *)c->handle[0].object;
+}
+
+static uint32_t op_debug_get_regs(struct call *c)
+{
+    alignas(8) uint8_t regs[VX_REGS_MAX];
+    if (c->a[1] % 8)
+        return VX_INVALID;
+    uint32_t status = debug_get_regs(stop_of(c), regs);
+    if (status != VX_OK)
+        return status;
+    return space_copy_out(&c->domain->space, c->a[1], regs, machine_regs_size());
+}
+
+static uint32_t op_debug_set_regs(struct call *c)
+{
+    alignas(8) uint8_t regs[VX_REGS_MAX];
+    if (c->a[1] % 8)
+        return VX_INVALID;
+    uint32_t status = space_copy_in(&c->domain->space, regs, c->a[1], machine_regs_size());
+    return status == VX_OK ? debug_set_regs(stop_of(c), regs) : status;
+}
+
+// The words go by way of the kernel: each side is checked against its own
+// mappings, so the target's must allow what is done to it.
+static uint32_t debug_memory(struct call *c, bool write)
+{
+    uint64_t address = c->a[1], buffer = c->a[2], words = c->a[3];
+    if (words > VX_DEBUG_WORDS)
+        return VX_INVALID;
+    struct thread *t = stop_of(c)->thread;
+    if (atomic_load(&t->state) == THREAD_EXITED)
+        return VX_REVOKED;
+    struct space *from = write ? &c->domain->space : &t->domain->space;
+    struct space *to = write ? &t->domain->space : &c->domain->space;
+    uint64_t data[VX_DEBUG_WORDS];
+    uint32_t status = space_copy_in(from, data, write ? buffer : address, words * sizeof data[0]);
+    if (status == VX_OK)
+        status = space_copy_out(to, write ? address : buffer, data, words * sizeof data[0]);
+    return status;
+}
+
+static uint32_t op_debug_read(struct call *c)
+{
+    return debug_memory(c, false);
+}
+
+static uint32_t op_debug_write(struct call *c)
+{
+    return debug_memory(c, true);
+}
+
 // ---- log and randomness ----
 
 static uint32_t op_log_write(struct call *c)
@@ -489,12 +1052,23 @@ static uint32_t (*const operation[VX_OP_END])(struct call *) = {
     [VX_OP_info] = op_info,
     [VX_OP_mem_create] = op_mem_create,
     [VX_OP_mem_resize] = op_mem_resize,
+    [VX_OP_mem_supply] = op_mem_supply,
+    [VX_OP_mem_dirty] = op_mem_dirty,
+    [VX_OP_mem_evict] = op_mem_ranged,
+    [VX_OP_mem_fail] = op_mem_ranged,
     [VX_OP_map] = op_map,
     [VX_OP_unmap] = op_unmap,
     [VX_OP_protect] = op_protect,
     [VX_OP_domain_create] = op_domain_create,
     [VX_OP_domain_kill] = op_domain_kill,
     [VX_OP_domain_info] = op_domain_info,
+    [VX_OP_fault_bind] = op_fault_bind,
+    [VX_OP_domain_watch] = op_domain_watch,
+    [VX_OP_debug_stop] = op_debug_stop,
+    [VX_OP_debug_get_regs] = op_debug_get_regs,
+    [VX_OP_debug_set_regs] = op_debug_set_regs,
+    [VX_OP_debug_read] = op_debug_read,
+    [VX_OP_debug_write] = op_debug_write,
     [VX_OP_thread_create] = op_thread_create,
     [VX_OP_thread_start] = op_thread_start,
     [VX_OP_thread_exit] = op_thread_exit,
@@ -510,6 +1084,33 @@ static uint32_t (*const operation[VX_OP_END])(struct call *) = {
     [VX_OP_log_write] = op_log_write,
     [VX_OP_random_read] = op_random_read,
     [VX_OP_random_add] = op_random_add,
+    [VX_OP_addr_wait] = op_addr_wait,
+    [VX_OP_addr_wake] = op_addr_wake,
+    [VX_OP_signal_create] = op_signal_create,
+    [VX_OP_signal_raise] = op_signal_raise,
+    [VX_OP_signal_wait] = op_signal_wait,
+    [VX_OP_doorbell_create] = op_doorbell_create,
+    [VX_OP_doorbell_ring] = op_doorbell_ring,
+    [VX_OP_pressure_bind] = op_pressure_bind,
+    [VX_OP_counter_create] = op_counter_create,
+    [VX_OP_counter_signal] = op_counter_signal,
+    [VX_OP_counter_wait] = op_counter_wait,
+    [VX_OP_counter_page] = op_counter_page,
+    [VX_OP_log_watch] = op_log_watch,
+    [VX_OP_waitset_create] = op_waitset_create,
+    [VX_OP_waitset_watch] = op_waitset_watch,
+    [VX_OP_waitset_wait] = op_waitset_wait,
+    [VX_OP_thread_cancel] = op_thread_cancel,
+    [VX_OP_endpoint_create] = op_endpoint_create,
+    [VX_OP_badge_create] = op_badge_create,
+    [VX_OP_call] = op_call,
+    [VX_OP_call_start] = op_call_start,
+    [VX_OP_call_result] = op_call_result,
+    [VX_OP_call_cancel] = op_call_cancel,
+    [VX_OP_recv] = op_recv,
+    [VX_OP_reply] = op_reply,
+    [VX_OP_reply_recv] = op_reply_recv,
+    [VX_OP_destroy] = op_destroy,
 };
 
 // Steps 1 to 3 of the check order (M01-1 §3.3), from the table.
@@ -517,11 +1118,22 @@ static uint32_t check(struct call *c, unsigned number)
 {
     for (unsigned i = 0; i < 3; i++) {
         const struct arg *a = &table[number].arg[i];
-        if (a->form == ARG_NONE || (a->form == ARG_OPTIONAL && !c->a[i]))
+        if (a->form == ARG_NONE || ((a->form == ARG_OPTIONAL || a->form == ARG_SOURCE) && !c->a[i]))
             continue;
         uint32_t kinds =
             a->any ? UINT32_MAX : 1u << a->kind[0] | (a->kind[1] ? 1u << a->kind[1] : 0);
+        if (a->form == ARG_SOURCE) {
+            kinds = 0;
+            for (unsigned k = 0; k < VX_KIND_COUNT; k++)
+                kinds |= source_right[k] ? 1u << k : 0;
+        }
+        // reply_recv that has replied: its token is gone.
+        if (number == VX_OP_reply_recv && !i && c->thread->op.replied)
+            continue;
         uint32_t status = handle_get(&c->domain->handles, c->a[i], kinds, &c->handle[i]);
+        // A token whose call has ended is consumed (M01-1 §3.4).
+        if (status == VX_REVOKED && !i && (number == VX_OP_reply || number == VX_OP_reply_recv))
+            handle_close_kind(&c->domain->handles, c->a[0], VX_KIND_REPLY);
         if (status != VX_OK)
             return status;
     }
@@ -529,12 +1141,23 @@ static uint32_t check(struct call *c, unsigned number)
         const struct arg *a = &table[number].arg[i];
         if (!c->handle[i].object)
             continue;
-        uint32_t need =
-            a->any || c->handle[i].object->kind == a->kind[0] ? a->right[0] : a->right[1];
+        uint32_t need = a->form == ARG_SOURCE ? source_right[c->handle[i].kind]
+                        : a->any || c->handle[i].kind == a->kind[0] ? a->right[0]
+                                                                    : a->right[1];
         if (need & ~c->handle[i].rights)
             return VX_NO_RIGHTS;
     }
     return VX_OK;
+}
+
+void sync_register(void)
+{
+    signal_register();
+    counter_register();
+    ipc_register();
+    debug_register();
+    waitset_register();
+    addr_init();
 }
 
 void syscall(void)
@@ -550,9 +1173,24 @@ void syscall(void)
     // What an earlier call left is released when another one comes.
     if (t->op.number && (t->op.number != number || memcmp(t->op.arg, c.a, sizeof c.a) != 0))
         thread_release_op(t);
+    // A rewound wait that did not end with its event takes none: it is over.
+    if (t->op.waiting) {
+        t->op.waiting = false;
+        enum wait_reason why = WAIT_REASON(mc_load(&t->wait_word, memory_order_relaxed));
+        if (why != WAIT_EVENT) {
+            thread_release_op(t);
+            machine_reg_result(&t->regs, wait_status(why), c.result);
+            return;
+        }
+    }
 
     uint32_t status;
-    if (!number || number >= VX_OP_END) {
+    if (t->op.call) {
+        // A woken caller collects: its handle may have gone meanwhile.
+        status = ipc_collect(t);
+        if (status != WAIT_BLOCKED) // the reply's page is wanted: the call is still ours
+            thread_release_op(t);
+    } else if (!number || number >= VX_OP_END) {
         status = VX_INVALID;
     } else if (!operation[number]) {
         status = VX_UNSUPPORTED;
@@ -562,9 +1200,16 @@ void syscall(void)
         status = check(&c, (unsigned)number);
         if (status == VX_OK)
             status = operation[number](&c);
+        else if (t->op.number)
+            // A call part done whose handles no longer hold is over: what it
+            // had claimed is let go.
+            thread_release_op(t);
     }
     for (unsigned i = 0; i < 3; i++)
         handle_release(&c.handle[i]);
+    // A blocked thread's registers and op are its waker's now.
+    if (status == WAIT_BLOCKED)
+        return;
     if (c.again) {
         machine_reg_rewind(&t->regs);
         return;
@@ -594,10 +1239,12 @@ void thread_fault(uint64_t va, unsigned access, uint64_t pc)
         case FAULT_NO_MEMORY:
             kind = VX_FAULT_NO_MEMORY;
             break;
+        case FAULT_PAGER:
+            kind = VX_FAULT_PAGER;
+            break;
+        case FAULT_BLOCKED:
+            return; // the instruction runs again when it is woken
         }
     }
-    if (fault_report)
-        fault_report(t->id, kind, va, pc);
-    // With no fault endpoint (M2) a fault ends the domain.
-    domain_kill(t->domain, VX_CAUSE_FAULT, VX_END_FAULT | kind);
+    fault_deliver(kind, va, access, pc);
 }

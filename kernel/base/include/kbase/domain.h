@@ -4,6 +4,8 @@
 #pragma once
 #include <kbase/domstate.h>
 #include <kbase/handle.h>
+#include <kbase/list.h>
+#include <kbase/source.h>
 #include <kbase/space.h>
 
 struct domain {
@@ -24,9 +26,30 @@ struct domain {
     uint64_t id;
     uint32_t cause; // enum vx_cause
     uint64_t end_code;
+    // Who hears of it (M02-1 §4.7), all under watch_lock.
+    struct lock watch_lock;     // rank 50
+    struct watchers watchers;   // wait sets watching for its death
+    struct list_node watches;   // of watch records; the reap job's once gone
+    bool gone;                  // dead, and every watcher has been told or is owed
+    bool settled;               // the reap has begun: end_pages stands for the account
+    uint64_t end_pages;         // in use when the last thread had ended
+    struct weak fault_endpoint; // kind 0: none
+    uint64_t fault_cookie;
 };
 
 void domain_register(void);
+
+struct endpoint;
+struct domain_status {
+    uint64_t code, cpu_ns, pages;
+    uint32_t cause; // enum vx_cause
+};
+void domain_status(struct domain *d, struct domain_status *out);
+// Binds, or with e null unbinds, the endpoint its fault calls go to.
+void domain_fault_bind(struct domain *d, struct endpoint *e, uint64_t cookie);
+// One notice on e when d is dead, at once if it is: charged to payer. e is
+// pinned by the caller. VX_OK, VX_REVOKED, VX_BUDGET or VX_NO_MEMORY.
+uint32_t domain_watch(struct domain *d, struct endpoint *e, uint64_t cookie, struct account *payer);
 // The support page's frames, mapped read-only in every domain made after this.
 void domain_support(const uint64_t *frames, unsigned count);
 // Called when the first domain has been reaped.
@@ -41,3 +64,4 @@ uint32_t domain_new(struct domain *parent, uint32_t authorities, uint32_t max_pr
 
 void domain_kill(struct domain *d, uint32_t cause, uint64_t code);
 bool domain_is_dead(struct domain *d);
+bool domain_is_live(struct domain *d); // nothing has begun to end it
