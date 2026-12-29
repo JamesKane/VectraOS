@@ -147,4 +147,6 @@ VX_OP(87, platform_framebuffer, 4, H1(LEASE, INSPECT), NONE, NONE)
 VX_OP(88, trap_create, 4, H1(LEASE, MANAGE), NONE, NONE)
 VX_OP(89, trap_call, 4, H1(TRAP, TRAP_INVOKE), NONE, NONE)
 VX_OP(90, quiesce_register, 4, H1(WINDOW, MANAGE), NONE, NONE)
+// Watchdog.
+VX_OP(91, heartbeat, 3, NONE, NONE, NONE)
 #endif

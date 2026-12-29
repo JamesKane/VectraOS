@@ -1,0 +1,3 @@
+service crasher
+program testsvc
+arg crash

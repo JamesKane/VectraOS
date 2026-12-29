@@ -1,0 +1,7 @@
+# The protocol and server that the carriage's tests talk to (system §3.3).
+name talk
+kind lib
+targets user
+src talk.c
+interface talk.idl
+deps dispatch session wire queue ring sys abi rt

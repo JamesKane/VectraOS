@@ -3,6 +3,7 @@
 // §3.6). Taking and leaving it uncontended makes no system call
 // (lock.uncontended_calls).
 #pragma once
+#include <rt/export.h>
 #include <stdatomic.h>
 #include <stdint.h>
 
@@ -12,10 +13,10 @@ struct vx_mutex {
 
 // Every system call the locks of this program have made: the slow paths count
 // theirs here, and the fast paths below have none.
-extern _Atomic uint64_t vx_mutex_calls;
+VX_EXPORT extern _Atomic uint64_t vx_mutex_calls;
 
-void vx_mutex_wait(struct vx_mutex *m);
-void vx_mutex_wake(struct vx_mutex *m);
+VX_EXPORT void vx_mutex_wait(struct vx_mutex *m);
+VX_EXPORT void vx_mutex_wake(struct vx_mutex *m);
 
 static inline void vx_mutex_lock(struct vx_mutex *m)
 {

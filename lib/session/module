@@ -1,0 +1,7 @@
+# The carriage (system §3.3): sessions between a client and a server, behind
+# wire/rpc.h, with their event queues.
+name session
+kind lib
+targets user
+src client.c server.c
+deps wire queue ring sys abi rt

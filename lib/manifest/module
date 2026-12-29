@@ -1,0 +1,7 @@
+# The launcher's manifests (system §7.3): the parser and the checks of a set.
+name manifest
+kind lib
+targets user
+src manifest.c set.c
+deps textrec rt
+test test_manifest.c

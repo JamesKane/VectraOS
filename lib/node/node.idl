@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: BSD-2-Clause
+
+// The tree protocol (system §4). Every service publishes a tree; a client names
+// nodes by fids it numbers itself.
+library node;
+
+const MAX_OPS = 32;
+const MAX_NAMES = 16;
+const MAX_NAME = 255;
+const MAX_IO = 32768;
+const MAX_PAGE_ENTRIES = 256;
+const MAX_PAGE = 32768;
+const MAX_ATTRIBUTES = 1024;
+
+// One set of errors for Node and the filesystem, mapped to errno and to 9P.
+enum Error : i32 {
+    not_found = 1,
+    not_directory,
+    is_directory,
+    exists,
+    denied,
+    bad_name,
+    too_many_names,
+    not_empty,
+    unsupported,
+    invalid,
+    io,
+    too_many_ops,
+    cross_device,
+    no_space,
+    stale,
+    would_block,
+}
+
+// Carried by fids and capabilities; walking keeps or loses them.
+bits Rights : u32 {
+    read = 0x1,
+    write = 0x2,
+    create = 0x4,
+    remove = 0x8,
+    exec = 0x10,
+    attach = 0x20,
+}
+
+enum Kind : u32 {
+    file = 1,
+    directory,
+    service,
+}
+
+// path is unique and never reused within one server instance.
+struct Qid {
+    path: u64;
+    version: u32;
+    kind: Kind;
+}
+
+// What stat and readdir are asked for, besides the qid.
+bits Fields : u32 {
+    name = 0x1,
+    size = 0x2,
+    mtime = 0x4,
+    attributes = 0x8,
+}
+
+union Value {
+    integer(value: i64);
+    boolean(value: bool);
+    text(value: string);
+    data(value: bytes);
+}
+
+struct Attribute {
+    name: string;
+    value: Value;
+}
+
+// A field not asked for is empty or zero. mtime is in nanoseconds.
+struct Stat {
+    qid: Qid;
+    name: string;
+    size: u64;
+    mtime: i64;
+    attributes: vector<Attribute>;
+}
+
+bits IoFlags : u32 {
+    // Hold the call until there are bytes, or room.
+    wait = 0x1,
+    // Data only if reading has no side effect and cannot wait, else none.
+    pure = 0x2,
+}
+
+// One operation of a batch. walk and create bind their result to a fid the
+// client chooses, which may be the one they start at.
+union Op {
+    walk(from: u32, to: u32, names: vector<string>);
+    stat(fid: u32, fields: Fields);
+    // cursor is the path of the last entry given, 0 to start.
+    readdir(fid: u32, cursor: u64, max: u32, fields: Fields);
+    read(fid: u32, offset: u64, max: u32, flags: IoFlags);
+    write(fid: u32, offset: u64, data: bytes, flags: IoFlags);
+    create(dir: u32, to: u32, name: string, kind: Kind, exclusive: bool);
+    remove(fid: u32);
+    rename(fid: u32, newdir: u32, name: string, replace: bool);
+    // All or nothing.
+    setstat(fid: u32, name: string?, mtime: i64?, size: u64?);
+    setattr(fid: u32, name: string, value: Value);
+    delattr(fid: u32, name: string);
+    sync(fid: u32);
+    // Events from now, replaying those after since.
+    watch(fid: u32, since: u64);
+    // A capability to this node with the fid's rights, in the reply's handle.
+    export(fid: u32);
+    attenuate(fid: u32, rights: Rights);
+    clunk(fid: u32);
+}
+
+// The result of the operation at the same index; its case is the operation's.
+union Outcome {
+    walk(qids: vector<Qid>);
+    stat(stat: Stat);
+    readdir(entries: vector<Stat>, done: bool);
+    read(data: bytes);
+    write(count: u32);
+    create(qid: Qid);
+    remove;
+    rename;
+    setstat;
+    setattr;
+    delattr;
+    sync;
+    watch(seq: u64);
+    // continue_there: a mount point, whose tree the handle serves (§4.7).
+    export(continue_there: bool);
+    attenuate;
+    clunk;
+}
+
+struct Failure {
+    index: u32;
+    code: Error;
+}
+
+enum ChangeKind : u32 {
+    created = 1,
+    removed,
+    modified,
+    overflow,
+}
+
+protocol Node {
+    // Operations run in order; the first failure ends the batch, and the reply
+    // has the results before it. Effects already done stay done.
+    call batch(ops: vector<Op>) -> (results: vector<Outcome>, failure: Failure?, handle: handle?);
+    // A ring pair on a fid (§4.5): memory holds both queues and the data, signal
+    // is the client's to raise for the server, doorbell rings the client.
+    call attach_ring(fid: u32, memory: handle, signal: handle, doorbell: handle,
+                     entries: u32, data_size: u64) error Error;
+    // A file's contents as memory.
+    call memory(fid: u32, executable: bool) -> (memory: handle, size: u64) error Error;
+    // Hands the server a capability under a name (§5.2, §7.3): a directory
+    // that takes posts, with the create right. /srv takes a service's badge or
+    // endpoint; /proc takes a domain, with its status page and note signal.
+    call post(fid: u32, name: string, object: handle, page: handle?, signal: handle?)
+        error Error;
+    // Ordered changes under a watched fid. overflow means look again.
+    event changed(fid: u32, seq: u64, kind: ChangeKind, name: string);
+}

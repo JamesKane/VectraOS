@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // The first program of the M1 boot tests (M01 exit criteria): it makes domains
 // and threads, maps and protects memory, exhausts a budget, faults, sees
-// everything reaped, and reports one line for each check.
+// everything reaped, and reports one line for each check. Then, as the real
+// userboot (services/userboot) does, it starts the launcher if the image has one.
 #include <bootimg/bootimg.h>
+#include <bootstart/bootstart.h>
 #include <launch/launch.h>
 #include <rt/format.h>
 #include <rt/panic.h>
@@ -1085,9 +1087,28 @@ static void run_programs(struct handle boot_image, struct handle log)
         memcpy(name, entry.name, entry.name_length);
         if (strlen(name) == 8 && !memcmp(name, "userboot", 8))
             continue;
+        // A file under a path is one the programs load, not a program to run.
+        bool path = false;
+        for (const char *c = name; *c; c++)
+            path = path || *c == '/';
+        if (path)
+            continue;
         run_program(name, entry.data, entry.size, boot_image, log);
     }
     unmap((uintptr_t)image, info.a);
+}
+
+// The system as a whole, after the checks. The image of a timed run has none.
+static uint64_t run_launcher(struct handle boot_image, struct handle log)
+{
+    uint64_t code;
+    const char *why;
+    enum vx_status status = bootstart_launcher((struct handle){self}, boot_image, log, &code, &why);
+    if (status == VX_UNSUPPORTED)
+        return 0;
+    if (status != VX_OK)
+        say("userboot: the launcher: %s answered %u", why, status);
+    return code;
 }
 
 // How often an idle core woke in 500 ms with nothing left to run (platform §5,
@@ -1151,7 +1172,8 @@ void _start(const struct vx_start *start)
     run_programs((struct handle){start->boot_image}, (struct handle){start->log});
     bench_idle();
 
-    CALL(domain_exit, 0, 0, 0, 0, 0, 0);
+    CALL(domain_exit, run_launcher((struct handle){start->boot_image}, (struct handle){start->log}),
+         0, 0, 0, 0, 0);
     for (;;) {
     }
 }

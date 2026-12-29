@@ -1,0 +1,5 @@
+name wire
+kind lib
+targets user
+src codec.c rpc.c
+deps sys abi rt

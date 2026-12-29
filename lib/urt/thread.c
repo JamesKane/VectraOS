@@ -27,6 +27,11 @@ static size_t round_up(size_t n, size_t to)
 // 16 for what lies at the pointer.
 static size_t block_align(void)
 {
+    if (urt_ld) {
+        size_t align;
+        urt_ld->tls_size(&align);
+        return align;
+    }
     return tls.align > 16 ? tls.align : 16;
 }
 
@@ -45,6 +50,10 @@ static size_t tls_below(void)
 
 static size_t tls_bytes(void)
 {
+    if (urt_ld) {
+        size_t align;
+        return urt_ld->tls_size(&align);
+    }
 #if defined(__aarch64__)
     return round_up(16, tls.align) + round_up(tls.size, tls.align);
 #else
@@ -52,9 +61,14 @@ static size_t tls_bytes(void)
 #endif
 }
 
-// Sets up a zeroed block aligned to block_align() and returns the thread pointer.
+// Sets up a zeroed block aligned to block_align() and returns the thread
+// pointer, or 0 if there is no memory.
 static uint64_t tls_make(char *block)
 {
+    if (urt_ld) {
+        uint64_t made;
+        return urt_ld->tls_make(block, &made) ? made : 0;
+    }
     char *pointer = block + tls_below();
 #if defined(__aarch64__)
     memcpy(pointer + round_up(16, tls.align), tls.image, tls.file_size);
@@ -141,7 +155,7 @@ enum vx_status vx_thread_spawn(struct vx_thread *t, int (*run)(void *), void *ar
     *begin = (struct begin){run, arg};
     uint64_t pointer = tls_make((char *)(uintptr_t)(at + stack));
 
-    status = vx_waitset_create(&t->exited);
+    status = pointer ? vx_waitset_create(&t->exited) : VX_BUDGET;
     if (status == VX_OK)
         status = vx_sched_create(VX_SCHED_TIMESHARE, priority, 2000, 0, 0, &sched);
     if (status == VX_OK)
@@ -156,12 +170,15 @@ enum vx_status vx_thread_spawn(struct vx_thread *t, int (*run)(void *), void *ar
     if (status == VX_OK) {
         t->slot = slot;
         t->size = size;
+        t->tls = pointer;
         return VX_OK;
     }
     if (t->handle.value)
         vx_close(&t->handle);
     if (t->exited.value)
         vx_close(&t->exited);
+    if (urt_ld && pointer)
+        urt_ld->tls_drop(pointer);
     vx_unmap(vx_self(), at, size);
 give_slot:
     slot_give(slot);
@@ -183,6 +200,8 @@ int vx_thread_join(struct vx_thread *t)
         panic("join: answered %u", status);
     vx_close(&t->exited);
     vx_close(&t->handle);
+    if (urt_ld)
+        urt_ld->tls_drop(t->tls);
     vx_unmap(vx_self(), SLOTS_AT + (t->slot + 1) * SLOT_SIZE - t->size, t->size);
     slot_give(t->slot);
     return (int)s.code;

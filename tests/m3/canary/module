@@ -1,0 +1,4 @@
+name canary
+kind shlib
+src canary.c
+deps urt sys abi rt

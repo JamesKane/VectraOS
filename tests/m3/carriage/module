@@ -1,0 +1,7 @@
+# Host tests of the carriage, the queue library and the dispatcher (system §3.3,
+# §3.4) over the fake kernel, with a hostile peer.
+name carriagetest
+kind lib
+targets host
+deps talk dispatch session wire queue ring sysfake sys abi rt
+test test_session.c test_hostile.c

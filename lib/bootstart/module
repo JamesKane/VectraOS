@@ -1,0 +1,7 @@
+# What the first program does last: start the launcher from the boot image and
+# wait for it (kernel §3.12).
+name bootstart
+kind lib
+targets user
+src bootstart.c
+deps launch sys abi bootimg rt

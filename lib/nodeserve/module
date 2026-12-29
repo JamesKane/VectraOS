@@ -1,0 +1,7 @@
+# NodeTree served over the carriage on the dispatcher (system §4.7): what a
+# service with a tree links.
+name nodeserve
+kind lib
+targets user
+src serve.c ring.c
+deps node dispatch session wire queue ring urt sys abi rt

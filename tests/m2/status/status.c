@@ -273,10 +273,12 @@ static void check_numbers(void)
     EXPECT_STATUS(VX_INVALID, raw(VX_OP_END + 100, 0, 0, 0, 0));
     for (uint32_t op = VX_OP_trace_rings; op <= VX_OP_trace_mask; op++)
         EXPECT_STATUS(VX_UNSUPPORTED, raw(op, 0, 0, 0, 0));
-    for (uint32_t op = VX_OP_lease_root; op < VX_OP_END; op++) {
+    for (uint32_t op = VX_OP_lease_root; op <= VX_OP_quiesce_register; op++) {
         if (op != VX_OP_destroy)
             EXPECT_STATUS(VX_UNSUPPORTED, raw(op, 0, 0, 0, 0));
     }
+    // The supervisor's heartbeat is not this program's to send.
+    EXPECT_STATUS(VX_NO_RIGHTS, vx_heartbeat());
 }
 
 static void check_pager_arguments(void)
@@ -874,10 +876,20 @@ static int spent(void)
     EXPECT(in.token.value);
     EXPECT_STATUS(VX_BUDGET, vx_call_result(pending, f));
     EXPECT_STATUS(VX_BUDGET, vx_waitset_wait(set, f, 1, 1, 0, nullptr));
-    // A registration is smaller than any object: what is left goes to them.
+    // A registration is smaller than any object: what is left goes to them. If
+    // they all fit, a refused fill's memory came back after exhaust() had
+    // stopped looking: its queue is one core's, behind whatever else is on it,
+    // and no wait here can see it. Spend what came back and go again.
     enum vx_status watch = VX_OK;
-    for (unsigned i = 0; i < SOURCES_PER_SET && watch == VX_OK; i++)
-        watch = vx_waitset_watch(filled, watched[i], 1, i, 0);
+    for (unsigned round = 0;; round++) {
+        for (unsigned i = 0; i < SOURCES_PER_SET && watch == VX_OK; i++)
+            watch = vx_waitset_watch(filled, watched[i], 1, i, 0);
+        if (watch != VX_OK || round == 3)
+            break;
+        for (unsigned i = 0; i < SOURCES_PER_SET; i++)
+            EXPECT_STATUS(VX_OK, vx_waitset_watch(filled, watched[i], 0, i, 0));
+        exhaust(e, signal);
+    }
     EXPECT_STATUS(VX_BUDGET, watch);
     EXPECT_STATUS(VX_BUDGET, vx_waitset_watch(set, signal, 1, 1, 0));
     EXPECT_STATUS(VX_BUDGET, vx_domain_watch(domain, e, 1));

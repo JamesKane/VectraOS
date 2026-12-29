@@ -3,6 +3,7 @@
 #include <kbase/domain.h>
 #include <kbase/asid.h>
 #include <kbase/frame.h>
+#include <kbase/heartbeat.h>
 #include <kbase/klogring.h>
 #include <kbase/random.h>
 #include <kbase/sched.h>
@@ -126,19 +127,30 @@ static uint64_t entered_ns; // when the kernel was
 static bool tracing;
 
 // The watchdog is refreshed by the boot core, at most once a second, and only
-// while every other core keeps coming back to the kernel or is idle (kernel
-// §4.5). The supervisor's heartbeat joins it in M3.
+// while every other core keeps coming back to the kernel or is idle and, while
+// the boot is unconfirmed, the supervisor's heartbeat arrives (kernel §4.5).
+// The heartbeat's gate is judged, and its refusal said, with no watchdog too.
 static _Atomic uint64_t beats[VX_CORES_MAX];
 static _Atomic bool idling[VX_CORES_MAX];
+static bool heartbeat_open; // the boot core's
 
 static void watchdog_tick(unsigned core)
 {
     atomic_fetch_add_explicit(&beats[core], 1, memory_order_relaxed);
-    if (core || !machine_watchdog_present())
+    if (core)
         return;
-    static uint64_t seen[VX_CORES_MAX], at;
+    static uint64_t seen[VX_CORES_MAX], at, judged;
     uint64_t now = machine_now();
-    if (now - at < 1000000000)
+    if (now - judged >= 1000000000) {
+        judged = now;
+        enum heartbeat_gate gate = heartbeat_gate(now);
+        if (gate == HEARTBEAT_REFUSED)
+            klog("vectra: watchdog: not refreshed, no heartbeat from the supervisor\n");
+        else if (gate == HEARTBEAT_RESTORED)
+            klog("vectra: watchdog: the heartbeat is back\n");
+        heartbeat_open = gate == HEARTBEAT_OPEN || gate == HEARTBEAT_RESTORED;
+    }
+    if (!machine_watchdog_present() || !heartbeat_open || now - at < 1000000000)
         return;
     for (unsigned i = 1; i < sched_cores(); i++) {
         uint64_t beat = atomic_load(&beats[i]);
@@ -377,7 +389,13 @@ void kernel_main(const struct bootinfo *info)
     if (info->cpus_left_out)
         klog("vectra: %u cpus past the limit are not used\n", info->cpus_left_out);
     tracing = has_argument(line, line_size, "trace=1") && trace_start(sched_cores());
-    if (machine_watchdog_present())
+    // A trial and a warm boot are unconfirmed (platform §4.2); committing one
+    // arrives with M5. test.unconfirmed shows the gate on any boot.
+    bool unconfirmed =
+        info->trial || info->warm_boots || has_argument(line, line_size, "test.unconfirmed");
+    heartbeat_init(unconfirmed, machine_now());
+    heartbeat_open = !unconfirmed;
+    if (machine_watchdog_present() || unconfirmed)
         sched_keep_ticking(500000000);
 
     struct domain *first;

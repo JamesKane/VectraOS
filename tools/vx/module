@@ -1,0 +1,8 @@
+# The parts of vx that have host tests. ./vx builds vx itself from every source
+# here but the tests.
+name telemetry
+kind lib
+targets host
+src telemetry.c
+deps rt
+test test_telemetry.c

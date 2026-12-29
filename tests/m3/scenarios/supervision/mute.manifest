@@ -1,0 +1,5 @@
+# Exports, and never answers: killed at its deadline.
+service mute
+program testsvc
+arg mute
+export

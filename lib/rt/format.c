@@ -125,14 +125,20 @@ static void buffer_out(void *ctx, const char *text, size_t n)
     }
 }
 
-size_t vx_snprintf(char *buf, size_t size, const char *fmt, ...)
+size_t vx_vsnprintf(char *buf, size_t size, const char *fmt, va_list ap)
 {
     struct buffer b = {buf, size, 0};
-    va_list ap;
-    va_start(ap, fmt);
     vx_format(buffer_out, &b, fmt, ap);
-    va_end(ap);
     if (size)
         buf[b.length < size ? b.length : size - 1] = '\0';
     return b.length;
+}
+
+size_t vx_snprintf(char *buf, size_t size, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    size_t length = vx_vsnprintf(buf, size, fmt, ap);
+    va_end(ap);
+    return length;
 }

@@ -1,0 +1,6 @@
+# Namespaces (system §5): the client's side of every tree it was handed.
+name ns
+kind lib
+targets user
+src ns.c conn.c watch.c bulk.c
+deps node session wire queue ring urt sys abi rt

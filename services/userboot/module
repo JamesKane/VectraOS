@@ -1,0 +1,6 @@
+# The first user process: it only starts the launcher (system §7.3).
+name userboot
+kind static
+targets user
+src userboot.c
+deps bootstart launch sys abi bootimg elf rt sha256

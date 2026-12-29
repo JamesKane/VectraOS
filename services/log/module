@@ -1,0 +1,7 @@
+# The log service (M3): the kernel's log ring (kernel §3.8) as a tree. Statically
+# linked, one of the remote set.
+name log
+kind static
+targets user
+src log.c
+deps nodeserve node dispatch session wire queue ring textrec urt sys abi elf rt

@@ -2,6 +2,7 @@
 // The calls as a whole (M01-1 §7): the check order of every operation from the
 // same table the kernel uses, each status M1 can answer, hostile arguments, and
 // a kill inside each call that runs in steps (M01-2 §7).
+#include <kbase/heartbeat.h>
 #include <kbase/counter.h>
 #include <kbase/debug.h>
 #include <kbase/ipc.h>
@@ -214,7 +215,7 @@ static bool built(const struct operation *op)
            (op->number >= VX_OP_counter_create && op->number <= VX_OP_counter_page) ||
            op->number == VX_OP_pressure_bind || op->number == VX_OP_log_watch ||
            op->number == VX_OP_thread_cancel || op->number == VX_OP_fault_bind ||
-           op->number == VX_OP_domain_watch ||
+           op->number == VX_OP_domain_watch || op->number == VX_OP_heartbeat ||
            (op->number >= VX_OP_debug_stop && op->number <= VX_OP_debug_write);
 }
 
@@ -365,6 +366,14 @@ static void test_statuses(void)
     EXPECT_STATUS(VX_INVALID, mem_create, 0, 1, 1, 0);
     EXPECT_STATUS(VX_UNSUPPORTED, mem_create, 0, 0, 1, VX_MEM_CONTIGUOUS);
     EXPECT_STATUS(VX_UNSUPPORTED, lease_root, 0);
+    // The heartbeat is an authority, and opens the watchdog's gate.
+    heartbeat_init(true, host_now);
+    first->authorities &= ~VX_AUTH_HEARTBEAT;
+    EXPECT_STATUS(VX_NO_RIGHTS, heartbeat, 0);
+    CHECK(heartbeat_gate(host_now) == HEARTBEAT_CLOSED);
+    first->authorities |= VX_AUTH_HEARTBEAT;
+    EXPECT_STATUS(VX_OK, heartbeat, 0);
+    CHECK(heartbeat_gate(host_now) == HEARTBEAT_OPEN);
     uint64_t weak = install(first, thing[VX_KIND_MEMORY], 0);
     EXPECT_STATUS(VX_NO_RIGHTS, info, weak);
     // Before the pool has been seeded.

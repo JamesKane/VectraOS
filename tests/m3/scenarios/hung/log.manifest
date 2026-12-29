@@ -1,0 +1,6 @@
+# The log of this scenario, in the remote set by its name: it answers, then
+# stops (M3 exit criteria: a hung remote-set member stops the heartbeat).
+service log
+program testsvc
+arg hang
+export

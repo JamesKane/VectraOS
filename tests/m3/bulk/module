@@ -1,0 +1,8 @@
+# Host tests of bulk rings (system §4.5): the NodeTree server's end over the
+# carriage and the dispatcher on the fake kernel, driven by a client that writes
+# the rings itself and does not keep to the rules.
+name bulktest
+kind lib
+targets host
+deps nodeserve node dispatch session wire queue ring sysfake sys abi rt
+test test_bulk.c

@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: BSD-2-Clause
+library talk;
+
+const MAX_BYTES = 32768;
+
+enum Error : i32 {
+    refused = 1,
+}
+
+struct Tally {
+    held: u32;     // calls waiting now
+    gone: u32;     // held calls dropped by a cancel or a session's end
+    sessions: u32; // ended
+    notes: u32;
+}
+
+protocol Talk {
+    // Answers what it was sent.
+    call echo(bytes: bytes) -> (bytes: bytes) error Error;
+    // Held until release names its number: a deferred reply.
+    call wait(number: u32) -> (number: u32) error Error;
+    call release(number: u32) -> ();
+    // Passes back the handle it was given.
+    call pass(thing: handle) -> (thing: handle);
+    // Posts events: `edges` numbered ones, then `states` values of one state.
+    call post(edges: u32, states: u32) -> ();
+    // Ends the caller's session from the server's side.
+    call quit() -> ();
+    call counts() -> (counts: Tally);
+    oneway note(text: string);
+    event tick(number: u32);
+    event level(value: u32);
+}

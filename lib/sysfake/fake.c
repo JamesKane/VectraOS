@@ -6,7 +6,7 @@
 #include <string.h>
 #include <sysfake/fake.h>
 
-enum { OBJECTS = 512, HANDLES = 512 };
+enum { OBJECTS = 8192, HANDLES = 1024, SETS = 64, SOURCES = 63 };
 
 enum state { QUEUED, TAKEN, DONE, COLLECTED };
 
@@ -28,8 +28,26 @@ struct object {
     uint32_t status;
     struct object *badge;
     struct vx_msg msg; // the request, then the reply
+    bool staged;       // msg's handles are still held for it
     vx_handle token;   // as the server holds it
     bool gone_notice;
+    // signal; doorbell (its signal is `endpoint`)
+    uint64_t bits, ring_bits, gone_bits;
+    unsigned bells;
+    // memory
+    uint8_t *data;
+    uint64_t pages;
+    uint32_t flags;
+    struct set *set;
+};
+
+struct registration {
+    struct object *source;
+    uint64_t mask, cookie;
+};
+
+struct set {
+    struct registration reg[SOURCES];
 };
 
 struct entry {
@@ -40,6 +58,8 @@ struct entry {
 
 static struct object objects[OBJECTS];
 static unsigned object_count;
+static struct set sets[SETS];
+static unsigned set_count;
 static struct entry entries[HANDLES];
 static void (*panic_hook)(void);
 
@@ -62,8 +82,11 @@ void vx_fake_on_panic(void (*hook)(void))
 
 void vx_fake_reset(void)
 {
+    for (unsigned i = 0; i < object_count; i++)
+        free(objects[i].data);
     memset(objects, 0, sizeof objects);
-    object_count = 0;
+    memset(sets, 0, sizeof sets);
+    object_count = set_count = 0;
     for (unsigned i = 0; i < HANDLES; i++)
         entries[i].object = nullptr; // generations go on
 }
@@ -103,13 +126,20 @@ static vx_handle install(struct object *o, uint32_t rights, bool token)
             o->reply_handles++;
         if (o->kind == VX_KIND_BADGE && rights & VX_R_BADGE_CALL)
             o->call_handles++;
+        if (o->kind == VX_KIND_DOORBELL)
+            o->bells++;
         return (uint64_t)entries[i].generation << 24 | i;
     }
     panic("fake: out of handles");
 }
 
+static void unstage(struct object *call);
+
 static void finish(struct object *call, uint32_t status)
 {
+    // What was on its way to a receiver who will not come.
+    if (status != VX_OK)
+        unstage(call);
     call->state = DONE;
     call->status = status;
 }
@@ -156,11 +186,16 @@ static void drop(struct entry *h, uint32_t rights_lost, bool closing)
         end_endpoint(o);
     if (o->kind == VX_KIND_BADGE && rights_lost & VX_R_BADGE_CALL && !--o->call_handles)
         end_badge(o);
+    // A doorbell's last handle: its gone bits are raised.
+    if (o->kind == VX_KIND_DOORBELL && closing && !--o->bells)
+        o->endpoint->bits |= o->gone_bits;
     if (closing && o->kind == VX_KIND_PENDING) {
-        if (!h->token)
+        if (!h->token) {
             abandon(o, VX_CANCELED);
-        else if (o->state == TAKEN)
+            unstage(o); // a reply nobody will collect
+        } else if (o->state == TAKEN) {
             finish(o, VX_CANCELED);
+        }
     }
 }
 
@@ -215,6 +250,8 @@ static uint32_t send(struct vx_msg *to, const struct vx_msg *from)
             o->reply_handles++; // a staged handle keeps it alive
         if (o->kind == VX_KIND_BADGE && held[i].rights & VX_R_BADGE_CALL)
             o->call_handles++;
+        if (o->kind == VX_KIND_DOORBELL)
+            o->bells++;
         copy.word[copy.words - copy.handles + i] =
             (uint64_t)held[i].rights << 32 | (uint64_t)(o - objects);
     }
@@ -234,6 +271,27 @@ static void deliver(struct vx_msg *to, const struct vx_msg *from)
             o->reply_handles--;
         if (o->kind == VX_KIND_BADGE && rights & VX_R_BADGE_CALL)
             o->call_handles--;
+        if (o->kind == VX_KIND_DOORBELL)
+            o->bells--;
+    }
+}
+
+// Lets go of the handles a call holds for a message never delivered.
+static void unstage(struct object *call)
+{
+    if (!call->staged)
+        return;
+    call->staged = false;
+    for (uint32_t i = 0; i < call->msg.handles; i++) {
+        uint64_t word = call->msg.word[call->msg.words - call->msg.handles + i];
+        struct entry held = {&objects[word & UINT32_MAX], (uint32_t)(word >> 32), 0, false};
+        uint32_t rights = held.rights;
+        if (held.object->kind == VX_KIND_DOORBELL) {
+            if (!--held.object->bells)
+                held.object->endpoint->bits |= held.object->gone_bits;
+        } else {
+            drop(&held, rights, false);
+        }
     }
 }
 
@@ -258,6 +316,7 @@ static uint32_t send_call(vx_handle to, const struct vx_msg *msg, struct object 
     c->badge = badge;
     c->cookie = badge ? badge->cookie : 0;
     c->msg = staged;
+    c->staged = true;
     *out = c;
     return VX_OK;
 }
@@ -265,15 +324,17 @@ static uint32_t send_call(vx_handle to, const struct vx_msg *msg, struct object 
 static uint32_t collect(struct object *c, struct vx_msg *reply)
 {
     uint32_t status = c->status;
-    if (status == VX_OK)
+    if (status == VX_OK) {
         deliver(reply, &c->msg);
+        c->staged = false;
+    }
     c->state = COLLECTED;
     return status;
 }
 
-static void notice(struct vx_received *out, enum vx_tag tag, uint64_t cookie, uint64_t token)
+static void notice(struct vx_received *out, enum vx_tag tag, uint64_t cookie)
 {
-    *out = (struct vx_received){.flags = VX_RECEIVED_KERNEL, .cookie = cookie, .token = token};
+    *out = (struct vx_received){.flags = VX_RECEIVED_KERNEL, .cookie = cookie};
     out->msg.tag = tag;
 }
 
@@ -285,12 +346,14 @@ static uint32_t receive(struct object *e, struct vx_received *out, uint64_t dead
             continue;
         if (o->kind == VX_KIND_BADGE && o->badge_notice) {
             o->badge_notice = false;
-            notice(out, VX_TAG_BADGE_GONE, o->cookie, 0);
+            notice(out, VX_TAG_BADGE_GONE, o->cookie);
             return VX_OK;
         }
         if (o->kind == VX_KIND_PENDING && o->gone_notice) {
             o->gone_notice = false;
-            notice(out, VX_TAG_CALL_GONE, o->cookie, o->token);
+            notice(out, VX_TAG_CALL_GONE, o->cookie);
+            out->msg.words = 1;
+            out->msg.word[0] = o->token;
             return VX_OK;
         }
     }
@@ -303,6 +366,7 @@ static uint32_t receive(struct object *e, struct vx_received *out, uint64_t dead
         *out = (struct vx_received){
             .flags = c->badge ? VX_RECEIVED_BADGE : 0, .cookie = c->cookie, .token = c->token};
         deliver(&out->msg, &c->msg);
+        c->staged = false;
         return VX_OK;
     }
     return deadline == 1 ? VX_WOULD_BLOCK : VX_TIMED_OUT;
@@ -330,6 +394,7 @@ static uint32_t do_reply(vx_handle token, const struct vx_msg *msg)
     if (c->state != TAKEN)
         return VX_REVOKED;
     c->msg = staged;
+    c->staged = true;
     finish(c, VX_OK);
     return VX_OK;
 }
@@ -369,6 +434,8 @@ static uint32_t handle_op(enum vx_op op, uint64_t a0, uint64_t a1, uint64_t a2, 
             return VX_NO_RIGHTS;
         r->r1 = h->object->kind;
         r->r2 = h->rights;
+        r->r3 = h->object->pages;
+        r->r4 = h->object->flags;
         return VX_OK;
     default: // destroy, of a badge
         if (h->object->kind != VX_KIND_BADGE)
@@ -377,6 +444,149 @@ static uint32_t handle_op(enum vx_op op, uint64_t a0, uint64_t a1, uint64_t a2, 
             return VX_NO_RIGHTS;
         end_badge(h->object);
         return VX_OK;
+    }
+}
+
+// ---- signals, doorbells, memory and wait sets ----
+
+static uint64_t level(const struct object *o, uint64_t mask)
+{
+    if (o->kind == VX_KIND_SIGNAL)
+        return o->bits & mask;
+    if (o->kind == VX_KIND_PENDING)
+        return o->state == DONE ? mask & 1 : 0;
+    if (o->kind != VX_KIND_ENDPOINT)
+        return 0;
+    for (unsigned i = 0; i < object_count; i++) {
+        const struct object *c = &objects[i];
+        if (c->endpoint == o &&
+            ((c->kind == VX_KIND_BADGE && c->badge_notice) ||
+             (c->kind == VX_KIND_PENDING && (c->gone_notice || c->state == QUEUED))))
+            return mask & 1;
+    }
+    return 0;
+}
+
+static uint32_t set_watch(struct set *set, vx_handle source, uint64_t mask, uint64_t cookie)
+{
+    struct entry *h = lookup(source);
+    if (!mask) {
+        for (unsigned i = 0; i < SOURCES; i++) {
+            struct registration *g = &set->reg[i];
+            if (g->source && g->cookie == cookie && (!source || (h && g->source == h->object)))
+                g->source = nullptr;
+        }
+        return VX_OK;
+    }
+    if (!h)
+        return VX_BAD_HANDLE;
+    for (unsigned i = 0; i < SOURCES; i++) {
+        if (!set->reg[i].source) {
+            set->reg[i] = (struct registration){h->object, mask, cookie};
+            return VX_OK;
+        }
+    }
+    return VX_LIMIT;
+}
+
+static uint32_t set_wait(const struct set *set, struct vx_event *events, uint32_t max,
+                         uint64_t deadline, struct vx_result *r)
+{
+    uint32_t n = 0;
+    for (unsigned i = 0; i < SOURCES && n < max; i++) {
+        const struct registration *g = &set->reg[i];
+        uint64_t bits = g->source ? level(g->source, g->mask) : 0;
+        if (bits)
+            events[n++] = (struct vx_event){g->cookie, bits, g->source->kind, 0};
+    }
+    r->r1 = n;
+    return n ? VX_OK : deadline == 1 ? VX_WOULD_BLOCK : VX_TIMED_OUT;
+}
+
+static uint32_t event_op(enum vx_op op, const uint64_t a[6], struct vx_result *r)
+{
+    const uint32_t all = VX_R_GRANT | VX_R_INSPECT;
+    struct entry *h;
+    uint32_t status;
+    struct object *o;
+    switch (op) {
+    case VX_OP_signal_create:
+        r->r1 = install(make(VX_KIND_SIGNAL),
+                        all | VX_R_SIGNAL_RAISE | VX_R_SIGNAL_WAIT | VX_R_MANAGE, false);
+        return VX_OK;
+    case VX_OP_signal_raise:
+        status = check(a[0], VX_KIND_SIGNAL, VX_KIND_NONE, VX_R_SIGNAL_RAISE, &h);
+        if (status == VX_OK)
+            h->object->bits |= a[1];
+        return status;
+    case VX_OP_signal_wait:
+        status = check(a[0], VX_KIND_SIGNAL, VX_KIND_NONE, VX_R_SIGNAL_WAIT, &h);
+        if (status != VX_OK)
+            return status;
+        r->r1 = h->object->bits & a[1];
+        h->object->bits &= ~a[1];
+        return r->r1 ? VX_OK : a[2] == 1 ? VX_WOULD_BLOCK : VX_TIMED_OUT;
+    case VX_OP_doorbell_create:
+        status = check(a[0], VX_KIND_SIGNAL, VX_KIND_NONE, VX_R_MANAGE, &h);
+        if (status != VX_OK)
+            return status;
+        if (!a[1] || a[1] & a[2])
+            return VX_INVALID;
+        o = make(VX_KIND_DOORBELL);
+        o->endpoint = h->object;
+        o->ring_bits = a[1];
+        o->gone_bits = a[2];
+        r->r1 = install(o, all | VX_R_DOORBELL_RING, false);
+        return VX_OK;
+    case VX_OP_doorbell_ring:
+        status = check(a[0], VX_KIND_DOORBELL, VX_KIND_NONE, VX_R_DOORBELL_RING, &h);
+        if (status == VX_OK)
+            h->object->endpoint->bits |= h->object->ring_bits;
+        return status;
+    case VX_OP_mem_create: {
+        uint64_t pages = a[2];
+        uint32_t flags = (uint32_t)a[3];
+        if (!pages || pages > 1u << 14)
+            return VX_INVALID;
+        o = make(VX_KIND_MEMORY);
+        o->pages = pages;
+        o->flags = flags;
+        o->data = aligned_alloc(VX_PAGE_SIZE, pages * VX_PAGE_SIZE);
+        if (!o->data)
+            return VX_NO_MEMORY;
+        memset(o->data, 0, pages * VX_PAGE_SIZE);
+        r->r1 = install(o, all | VX_R_MEMORY_MAP_READ | VX_R_MEMORY_MAP_WRITE, false);
+        return VX_OK;
+    }
+    case VX_OP_map: // one address space: the memory's own bytes
+        status = check(a[1], VX_KIND_MEMORY, VX_KIND_NONE, VX_R_MEMORY_MAP_READ, &h);
+        if (status != VX_OK)
+            return status;
+        o = h->object;
+        if (a[2] % VX_PAGE_SIZE || a[2] + a[3] > o->pages * VX_PAGE_SIZE ||
+            (a[5] & VX_MAP_WRITE && !(h->rights & VX_R_MEMORY_MAP_WRITE)))
+            return VX_INVALID;
+        r->r1 = (uint64_t)(uintptr_t)(o->data + a[2]);
+        return VX_OK;
+    case VX_OP_unmap:
+        return VX_OK;
+    case VX_OP_waitset_create:
+        if (set_count == SETS)
+            panic("fake: out of wait sets");
+        o = make(VX_KIND_WAITSET);
+        o->set = &sets[set_count++];
+        r->r1 = install(o, all | VX_R_WAITSET_WAIT, false);
+        return VX_OK;
+    case VX_OP_waitset_watch:
+        status = check(a[0], VX_KIND_WAITSET, VX_KIND_NONE, 0, &h);
+        return status == VX_OK ? set_watch(h->object->set, a[1], a[2], a[3]) : status;
+    case VX_OP_waitset_wait:
+        status = check(a[0], VX_KIND_WAITSET, VX_KIND_NONE, VX_R_WAITSET_WAIT, &h);
+        return status == VX_OK
+                   ? set_wait(h->object->set, (void *)(uintptr_t)a[1], (uint32_t)a[2], a[3], r)
+                   : status;
+    default:
+        return VX_UNSUPPORTED;
     }
 }
 
@@ -456,7 +666,7 @@ static uint32_t operate(enum vx_op op, const uint64_t a[6], struct vx_result *r)
         return status == VX_OK ? do_recv(a[2], (struct vx_received *)(uintptr_t)a[3], a[4])
                                : status;
     default:
-        return VX_UNSUPPORTED;
+        return event_op(op, a, r);
     }
 }
 

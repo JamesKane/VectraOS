@@ -512,6 +512,14 @@ static inline enum vx_status vx_log_watch(struct handle log, struct handle signa
     return vx_status_of(VX_SYS(log_watch, log.value, signal.value, bits, 0, 0, 0));
 }
 
+// The supervisor's heartbeat to the watchdog (kernel §4.5): the caller's domain
+// needs VX_AUTH_HEARTBEAT, else VX_NO_RIGHTS. Sent every 2 s while the remote
+// set answers.
+static inline enum vx_status vx_heartbeat(void)
+{
+    return vx_status_of(VX_SYS(heartbeat, 0, 0, 0, 0, 0, 0));
+}
+
 static inline enum vx_status vx_random_read(void *buffer, size_t length)
 {
     return vx_status_of(VX_SYS(random_read, VX_PTR(buffer), length, 0, 0, 0, 0));

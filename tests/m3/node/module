@@ -1,0 +1,7 @@
+# Host tests of NodeTree and the client's batch builder, over a carriage in
+# memory, and the Node server's fuzz target.
+name nodetest
+kind lib
+targets host
+deps node wire sysfake sys abi rt
+test test_tree.c test_held.c test_fuzz.c

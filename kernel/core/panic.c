@@ -23,7 +23,7 @@ static char message[512];
 static size_t length;
 static _Atomic unsigned owner; // the panicking core + 1
 // Not on the stack, which may be what failed.
-static struct log_record logs[TAIL];
+static struct vx_log_record logs[TAIL];
 static struct trace_record traces[TAIL * 4];
 static uint64_t frames[FRAMES];
 
@@ -116,8 +116,8 @@ static void show(void)
         } else if (s.tag == PANIC_TRACE) {
             klog("vectra: record: %zu trace events\n", (size_t)s.length / sizeof traces[0]);
         } else if (s.tag == PANIC_LOG) {
-            for (size_t i = 0; i < s.length / sizeof(struct log_record); i++) {
-                struct log_record r;
+            for (size_t i = 0; i < s.length / sizeof(struct vx_log_record); i++) {
+                struct vx_log_record r;
                 memcpy(&r, (const uint8_t *)data + i * sizeof r, sizeof r);
                 size_t n = r.length < sizeof r.text ? r.length : sizeof r.text;
                 // Indented: the harness counts check lines at a line's start.

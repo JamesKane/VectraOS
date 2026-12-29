@@ -29,7 +29,8 @@ struct mc_thread {
 static struct {
     const struct mc_model *model;
     pthread_mutex_t lock;
-    pthread_cond_t turn;
+    // One each, the checker's first: only the one whose turn it is wakes.
+    pthread_cond_t turn[MC_THREADS + 1];
     int running; // thread index, or -1 for the checker
     struct mc_thread thread[MC_THREADS];
     unsigned threads;
@@ -41,7 +42,13 @@ static struct {
     int current;
     bool failed;
     const char *failure;
-} mc = {.lock = PTHREAD_MUTEX_INITIALIZER, .turn = PTHREAD_COND_INITIALIZER, .running = -1};
+} mc = {.lock = PTHREAD_MUTEX_INITIALIZER, .running = -1};
+
+__attribute__((constructor)) static void mc_init(void)
+{
+    for (int i = 0; i <= MC_THREADS; i++)
+        pthread_cond_init(&mc.turn[i], nullptr);
+}
 
 static _Thread_local int mc_self = -1;
 
@@ -57,16 +64,21 @@ void mc_fail(const char *what)
 static void mc_hand(int to)
 {
     pthread_mutex_lock(&mc.lock);
-    mc.running = to;
-    pthread_cond_broadcast(&mc.turn);
+    __atomic_store_n(&mc.running, to, __ATOMIC_RELEASE);
+    pthread_cond_signal(&mc.turn[to + 1]);
     pthread_mutex_unlock(&mc.lock);
 }
 
 static void mc_await(int me)
 {
+    // A step is short: looking for a while costs less than sleeping and waking.
+    for (int i = 0; i < 20000; i++) {
+        if (__atomic_load_n(&mc.running, __ATOMIC_ACQUIRE) == me)
+            return;
+    }
     pthread_mutex_lock(&mc.lock);
-    while (mc.running != me)
-        pthread_cond_wait(&mc.turn, &mc.lock);
+    while (__atomic_load_n(&mc.running, __ATOMIC_ACQUIRE) != me)
+        pthread_cond_wait(&mc.turn[me + 1], &mc.lock);
     pthread_mutex_unlock(&mc.lock);
 }
 
@@ -214,7 +226,7 @@ static void mc_execute(void)
     while (mc.threads < MC_THREADS && m->thread[mc.threads]) {
         struct mc_thread *t = &mc.thread[mc.threads];
         *t = (struct mc_thread){0};
-        mc.running = -1;
+        __atomic_store_n(&mc.running, -1, __ATOMIC_RELEASE);
         pthread_create(&t->pthread, nullptr, mc_body, (void *)(intptr_t)mc.threads);
         mc.threads++;
     }

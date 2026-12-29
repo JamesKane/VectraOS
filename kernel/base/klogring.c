@@ -15,9 +15,9 @@ static struct ring ring;
 static struct bindings watches; // under the lock
 
 static const struct ring_shape shape = {.flags = RING_OVERWRITE,
-                                        .slot_size = LOG_SLOT_SIZE,
-                                        .slot_count = LOG_SLOTS,
-                                        .format = LOG_FORMAT};
+                                        .slot_size = VX_LOG_SLOT_SIZE,
+                                        .slot_count = VX_LOG_SLOTS,
+                                        .format = VX_LOG_FORMAT};
 
 uint32_t log_init(struct account *payer)
 {
@@ -51,11 +51,11 @@ struct memory *log_memory(void)
 
 void log_write(uint8_t severity, uint32_t domain, const char *text, size_t length)
 {
-    struct log_record r = {.time = machine_now(),
-                           .core = (uint16_t)machine_core(),
-                           .severity = severity,
-                           .length = (uint8_t)(length < sizeof r.text ? length : sizeof r.text),
-                           .domain = domain};
+    struct vx_log_record r = {.time = machine_now(),
+                              .core = (uint16_t)machine_core(),
+                              .severity = severity,
+                              .length = (uint8_t)(length < sizeof r.text ? length : sizeof r.text),
+                              .domain = domain};
     memcpy(r.text, text, r.length);
     LOCKED(&lock);
     if (memory) {
@@ -81,13 +81,13 @@ uint32_t log_watch(struct weak signal, uint64_t bits)
     return bindings_set(&watches, signal, bits, &b);
 }
 
-size_t log_tail(struct log_record *out, size_t max)
+size_t log_tail(struct vx_log_record *out, size_t max)
 {
     struct ring_reader rd;
     if (!memory || !ring_reader_attach(&rd, ring.base, ring_bytes(&shape), &shape))
         return 0;
     size_t n = 0;
-    struct log_record r;
+    struct vx_log_record r;
     while (ring_read(&rd, &r)) {
         if (n == max) {
             memmove(out, out + 1, (max - 1) * sizeof *out);

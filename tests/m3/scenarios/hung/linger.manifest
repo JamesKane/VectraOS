@@ -1,0 +1,5 @@
+# Keeps the launch going until the refusal is due.
+service linger
+program testsvc
+arg linger
+until

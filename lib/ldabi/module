@@ -1,0 +1,5 @@
+# What ld and the C runtime say to each other (system §11).
+name ldabi
+kind lib
+targets user
+deps rt

@@ -24,9 +24,24 @@ enum elf_error {
     ELF_BAD_RELOCATION,
     ELF_UNDEFINED_SYMBOL,
     ELF_NO_TLS,
+    // The dynamic loader's refusals (elf/dynamic.h).
+    ELF_BAD_NOTE,
+    ELF_TEXT_RELOCATION,
+    ELF_COPY_RELOCATION,
+    ELF_IFUNC,
+    ELF_TLS_MODULE_RELOCATION,
+    ELF_BAD_SYMBOL,
 };
 
 #define ELF_PAGE 4096
+
+enum { ELF_STATIC_SEGMENTS_MAX = 16 };
+
+// A program header, as elf_open read it.
+struct elf_program_header {
+    uint32_t type, flags;
+    uint64_t offset, address, file_size, memory_size, align;
+};
 
 struct elf {
     const uint8_t *data;
@@ -34,6 +49,10 @@ struct elf {
     uint16_t machine;
     uint64_t entry;       // offset from the load address
     uint64_t memory_size; // bytes the loaded image takes, whole pages
+    // The headers, read once: the bytes at data may be shared, and what was
+    // checked is what is used.
+    unsigned segment_count;
+    struct elf_program_header segment[ELF_STATIC_SEGMENTS_MAX];
 };
 
 // Checks a static PIE: header, segments and entry. Nothing is written.
@@ -48,6 +67,7 @@ enum elf_error elf_load(const struct elf *e, void *dst, uint64_t base);
 struct elf_segment {
     uint64_t offset, size; // in the loaded image, whole pages
     bool write, execute;
+    uint64_t file_offset, file_size; // where its bytes are in the file
 };
 
 // The i-th loadable segment. False past the last.

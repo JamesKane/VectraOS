@@ -1,0 +1,3 @@
+service bystander
+program testsvc
+arg idle

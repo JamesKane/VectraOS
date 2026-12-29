@@ -63,7 +63,8 @@ enum vx_op : uint32_t {
 #define VX_AUTH_LOG 1u
 #define VX_AUTH_MINT_EXEC 2u
 #define VX_AUTH_HARDWARE 4u
-#define VX_AUTH_ALL 7u
+#define VX_AUTH_HEARTBEAT 8u // the launcher's alone: no manifest names it
+#define VX_AUTH_ALL 15u
 
 // mem_create flags.
 #define VX_MEM_EAGER 1u
@@ -313,6 +314,22 @@ static_assert(sizeof(struct vx_support) == 128);
 #define VX_USER_HIGH UINT64_C(0x7F00000000)
 
 #define VX_LOG_TEXT 160
+
+// The log (kernel §3.8): an OVERWRITE ring (§3.11, lib/ring) in the Memory the
+// first program is given, VX_LOG_SLOTS slots of VX_LOG_SLOT_SIZE bytes. A slot
+// is its sequence and one of these.
+#define VX_LOG_FORMAT UINT64_C(0x4C4F4701)
+#define VX_LOG_SLOTS 512
+#define VX_LOG_SLOT_SIZE 192
+struct vx_log_record {
+    uint64_t time; // nanoseconds on the counter clock
+    uint16_t core;
+    uint8_t severity, length; // of text
+    uint32_t domain;
+    char text[VX_LOG_TEXT];
+    uint64_t reserved; // a reader's copy is the whole slot after the sequence
+};
+static_assert(sizeof(struct vx_log_record) == VX_LOG_SLOT_SIZE - 8);
 #define VX_RANDOM_MAX 256
 #define VX_EVENTS_MAX 8
 #define VX_PAGES_PER_CALL 512

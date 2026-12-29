@@ -1,0 +1,5 @@
+name session-test
+kind static
+targets user
+src session.c
+deps launch talk dispatch session wire queue ring urt sys abi bootimg elf rt

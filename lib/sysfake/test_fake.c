@@ -59,8 +59,7 @@ static void test_tokens(void)
     struct reply_token kept = vx_token_keep(&in.token);
     CHECK(vx_call_cancel(pending) == VX_OK);
     CHECK(vx_recv(e, &in, 0, 0) == VX_OK);
-    CHECK(in.msg.tag == VX_TAG_CALL_GONE && in.token.value == kept.value);
-    (void)vx_token_keep(&in.token); // a notice's token only names the call
+    CHECK(in.msg.tag == VX_TAG_CALL_GONE && !in.token.value && in.msg.word[0] == kept.value);
     CHECK(vx_reply(&kept, &request) == VX_REVOKED && !kept.value);
     CHECK(vx_close(&pending) == VX_OK);
 }

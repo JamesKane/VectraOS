@@ -98,6 +98,8 @@ and ours can be included.
 | amd64-efi | `-march=ivybridge -mgeneral-regs-only -mno-red-zone -fshort-wchar -mno-stack-arg-probe -gdwarf` |
 | host | `-fsanitize=address,undefined -fno-sanitize-recover=all` for tests; `-O1` for `vx` |
 
+A user `shlib`'s objects on amd64 also take `-mtls-dialect=gnu2` (TLS descriptors, [system §11.3](../../design/system.md)).
+
 **Code model of user objects**, by the kind of module: `lib` and `shlib`
 `-fPIC` (a `lib` goes into shared and static images alike); `program` and
 `static` `-fPIE`.
@@ -131,7 +133,13 @@ Every link below also has `-z noexecstack -z max-page-size=4096
 | `program` | `ld.lld -pie --dynamic-linker=/lib/ld -z now -z relro -z text -z nocopyreloc` | dynamic PIE |
 | `lib` | `llvm-ar rcsD` | static archive, linked into images |
 
-`program` and `shlib` are built and inspected in M0 and first run in M3.
+`program` and `shlib` are built and inspected in M0 and first run in M3. M3
+adds `--hash-style=sysv --exclude-libs ALL` to both, and `--export-dynamic` to
+`program` (what a header marks `VX_EXPORT` is a plugin's to call). `vx` reads
+each with the loader's own parser and fails on what `ld` would refuse. A `shlib`
+is built twice from the same objects: `lib<name>.so` for dynamic images and
+`lib<name>.a`, which `static` images link, so one module graph serves both; its
+`start` sources are in the `.a` and, for programs, in `lib<name>-start.a`.
 
 `static.ld` names every allocated section, in this order, each group on its own
 page: `.text.entry` and `.text`; `.rodata`, `.rela.dyn`, `.note.*`, `.dynsym`,
@@ -167,6 +175,10 @@ repeated directives are fatal with `file:line`.
     deps elf                     # modules linked in or against
     # targets may also say host: a lib used only by vx and tests
     test test_format.c           # host test program; may repeat
+    start start.c                # shlib: linked into each program that loads it
+    provides api                 # program or shlib: carries this dep's interface hash
+    requires api                 # program or shlib: was built against it (system §11.4)
+    interface node.idl           # vx writes <name/node.h> from it (system §3.5)
 
 Any `lib` builds for the host when a test or `vx` needs it. Headers for host
 tests only are under `<module>/host/`, outside the public headers.

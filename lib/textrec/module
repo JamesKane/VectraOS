@@ -1,0 +1,5 @@
+name textrec
+kind lib
+src textrec.c
+deps rt
+test test_textrec.c

@@ -74,10 +74,11 @@ At most 65,536 bytes, a multiple of 8, plus at most 3 handles.
 | 0 | 4 | transaction id (0 for events and one-way) |
 | 4 | 1 | kind: 1 request, 2 reply, 3 event |
 | 5 | 1 | wire format marker (1) |
-| 6 | 2 | flags: bit 1 `error` (replies only); others zero |
+| 6 | 2 | flags: bit 1 (0x0002) `error` (replies only); others zero |
 | 8 | 8 | method ordinal |
 
 Unknown marker, kind, flag, or a nonzero event txid: reject the message (validation, not versioning).
+A request's txid is nonzero exactly when its method is not one-way.
 
 Ordinal = FNV-1a 64 of `"<library>.<Protocol>.<method>"` with bit 63 clear
 (basis 0xcbf29ce484222325, prime 0x100000001b3). Collisions within a protocol
@@ -94,6 +95,7 @@ depth-first, each object 8-aligned.
 | intN | N/8, natural | - |
 | bool | 1 (0 or 1) | - |
 | enum (strict) | raw type | - |
+| bits (strict: no unknown bit) | raw type | - |
 | bytes, string (UTF-8 checked) | 16, 8: count u64, presence u64 (all ones) | bytes padded to 8 |
 | vector T | 16, 8 | elements' inline parts, then each element's own data |
 | handle | 4: 0 or all ones | handle in side array, in marker order |
@@ -102,39 +104,94 @@ depth-first, each object 8-aligned.
 | T? of string/vector/handle | T's, zero marker and count | |
 | T? other | 8: marker | T padded to 8 |
 
+A present string, bytes or vector may be empty. A union's presence is all ones,
+and a case without fields adds no bytes. Handles are numbered in the order a
+depth-first walk in declaration order meets their markers, which is also the
+order of the out-of-line objects.
+
+A receiver decodes its private copy of a message in place, once: a presence
+marker is as wide as a pointer and becomes one (null when absent), and a handle
+marker becomes 1 + the handle's index (0 when absent). The decoded body is then
+an ordinary C struct; nothing is allocated. `lib/wire` does this from type
+tables that the generator writes, so there is one decoder to test and fuzz.
+
 Receivers reject: nonzero padding, bad marker, count larger than the rest of the
 message, unknown tag or enum value, unconsumed bytes or handles.
 Limits: no handles in vectors, unions or events; no recursive types.
 
 Errors: flag `error`, body = i32 code + 4 zero bytes. Positive: the method's own
 error enum. Negative: kernel `Status` (unknown method = `unsupported`). 0 is invalid.
+A code that is not in the method's enum, or not a kernel status, is rejected.
 
 ### 3.3 Carriage (one only)
 
 A client attaches a **session** to a badge or endpoint (system/ipc/runtime/Connection.swift, wire(6)):
 
 - attach call: the protocol's schema hash (§3.5), half size, a client-made
-  Memory, a Doorbell on the client's Signal. Reply: the session badge. A badge attaches lazily at first use.
-- Memory = request half | reply half | 16 KiB event ring; halves 64 KiB default, 2 MiB max.
-- Small messages ride in the call's 32 words; larger ones are written to the
-  half and the call carries (offset, length, reply offset, reply room).
-- Reply tags: inline, in-half, or refused (malformed, no such session, too big, already has a session).
+  Memory, a Doorbell on the client's Signal. Reply: the session badge. A badge
+  attaches lazily at first use. `lib/session` is both ends.
+- Memory = request half | reply half | 16 KiB event queue; halves 64 KiB
+  default, 4 KiB to 2 MiB, whole pages. It is eager, and not resizable, paged,
+  contiguous or uncached, so a server that maps it cannot be made to fault.
+- A badge may hold as many sessions as the server says: one by default, eight
+  on a tree server, because a child handed a copy of its parent's namespace
+  attaches through the same badge (§7.1). The unbadged endpoint has no limit of
+  its own. A session badge's cookie has bit 63 set, so a cookie the launcher
+  mints does not. A server never issues an earlier instance's session cookie
+  (it counts from a random start): a client's old session badge may still reach
+  the endpoint after a restart, and must be answered `no session`.
+- A call's tag is a kind in the low half and a length above; handles are the
+  message's last words.
+
+| Call | Words |
+|---|---|
+| attach (1) | schema hash (4), half size; handles Memory, Doorbell |
+| inline (2) | reply room, the message |
+| in-half (3) | reply room, offset << 32 \| length |
+
+| Reply | Words |
+|---|---|
+| attached (1) | handle: session badge |
+| inline (2) | the message |
+| in-half (3) | length, at the room the call gave |
+| refused (4) | malformed 1, no session 2, too big 3, has a session 4, schema 5, no room 6, not granted 7 |
+
+- The reply room is offset << 32 | size in the reply half (size 0: inline
+  only). The client owns both halves: a call in flight keeps its stretches
+  until it is finished or cancelled. A cancelled call's room may be reused at
+  once, because the CALL_GONE notice reaches the server before any later call
+  (kernel §3.4) and drops the held reply. A reply too big for its room is
+  refused (`limit`).
 - Events: the kernel's ring ([kernel §3.11](kernel.md)) with fixed-size slots; a
-  large payload is a reference into the session Memory. One queue library in the
-  system layer gives latest-wins state slots and counted edge events with a
+  large payload is a reference into the session Memory. One queue library
+  (`lib/queue`) gives latest-wins state slots and counted edge events with a
   single `lost` record ([desktop §3.2](desktop.md)). Up to 64 events may be
   queued before attach.
+  - 16 KiB = a ring of 64 slots of 128 bytes, 8 state slots of 256, 11 blobs of
+    512. An event is a wire event message: up to 104 bytes in its ring slot,
+    up to 512 by reference to a blob; a state event up to 240. Larger events
+    are not carried.
+  - A state slot is a sequence lock with at most one ring entry outstanding, so
+    a new value replaces the unread one and the server never needs to be told
+    of room. Edges leave 9 slots free for those entries and `lost`, and while a
+    `lost` is unread further edges go with it.
 - Several calls may be in flight on a session; the transaction id matches
   replies. Each is a kernel pending call (`call_start`), so one loop waits on
   all of them.
 - Bulk protocols share one submission/completion slot header, defined once in
-  the queue library, with per-protocol payloads.
-- Session ends: badge's last handle closes (kernel tells the server), or the
-  server drops the Doorbell (client sees "gone").
+  the queue library, with per-protocol payloads: SQ `{op u32, zero u32, tag
+  u64}`, CQ `{tag u64, status i32, count u32}` (§4.5 gives Node's payload).
+- Session ends: the session badge's last handle closes (kernel tells the
+  server), or the server ends it: it destroys the badge and drops the Doorbell
+  (client sees "gone"). The server keeps its own handle on the badge with
+  DESTROY and no CALL, so that the client's close is the last. Calls held on an
+  ended session are dropped.
 - A one-way request is carried as a call answered empty before the method runs.
 
 **Deferred replies.** A handler may keep the reply token and answer later, on
-the dispatcher thread. **Cancel** `[changed: F-system-07]`: the client cancels
+the dispatcher thread. It holds the call with the carriage (`session_hold`),
+which drops it, and says so, if the caller cancels or the session ends.
+**Cancel** `[changed: F-system-07]`: the client cancels
 its pending call. There is no wire message: the call ends at once for the
 client, and the kernel sends the server a CALL_GONE notice naming the token,
 so a held read is dropped. A client that must know whether a write happened
@@ -143,13 +200,15 @@ uses an operation that says so.
 ### 3.4 Dispatcher
 
 One thread, one wait set: endpoints, badged connections, signals, timers,
-cross-thread wakes. This is the one server model: one dispatcher thread per
+cross-thread wakes (`lib/dispatch`). This is the one server model: one dispatcher thread per
 server that may keep reply tokens; fibers are a library convenience over it.
 A server with many clients mints badges on one endpoint, so
 it never hits the 63-source limit. Handlers run on the dispatcher thread and
 **must not call another service synchronously**; a forwarded or slow operation
-is started with `call_start` and deferred (D135). Check it in debug builds: the handler runs marked, and a blocking call asserts, if the
-call capability is a row (unverified that the current compiler supports it).
+is started with `call_start` and deferred (D135). In debug builds a request
+handler or dispatcher callback runs marked (a thread-local count), and the
+carriage's waiting call and attach panic under the mark; a program attaches
+before it serves. A raw `call` made around the carriage is not caught.
 
 ### 3.5 Interface definitions
 
@@ -164,6 +223,43 @@ C programs do not speak IPC; they use libc over fdio.
 
 Decode produces views into the server's private copy of the
 message, valid until the handler returns, so strings and vectors are not allocated per message.
+Debug builds overwrite the copy when the handler returns.
+
+**The file** (`*.idl`, listed by a module's `interface` directive; `vx` writes
+`<module/file.h>` and a page in the §14 format):
+
+```
+library node;                  // prefixes every C name; part of every ordinal
+import other/file;             // an interface file of a module depended on
+const MAX_OPS = 32;
+enum Error : i32 { not_found = 1, denied, }
+bits Rights : u32 { read = 0x1, write = 0x2, }
+struct Qid { path: u64; version: u32; }
+union Op { walk(from: u32, to: u32); sync; stat: Qid; }   // tags from 1, in order
+protocol Node {
+    compose Other;
+    call batch(ops: vector<Op>) -> (done: u32, more: Qid?) error Error;
+    oneway note(text: string);
+    event changed(seq: u64, name: string);
+}
+```
+
+Types are `bool`, `u8` to `u64`, `i8` to `i64`, `string`, `bytes`, `handle`,
+`vector<T>`, a name declared earlier (so nothing contains itself) and `T?`.
+`//` comments above a declaration go to the header and the page. A method
+carries at most 3 handles each way, checked at generation.
+
+The **schema hash** of a protocol is SHA-256 over its methods in ordinal order:
+each one's kind, ordinal, request, reply and error types, with every field name,
+enum value and nested type. Order of methods and comments do not change it.
+
+**What generated code needs** (`<wire/rpc.h>`): from a client's carriage
+`start`, `finish`, `call` and `cancel`; from a server's `reply`. A call's result
+is an `int32_t` as on the wire: 0, the method's error, or a status negated. A
+server method gets a responder, which it answers or keeps (the deferred reply).
+The dispatcher hands `wire_dispatch` a private copy of one request and the way
+back (the reply token and three words of the carriage's); a malformed request
+comes back unanswered, for the carriage to refuse.
 
 ## 4. Node: the tree protocol
 
@@ -204,7 +300,7 @@ index. Effects already done stay done.
 
 | Op | Semantics | Errors |
 |---|---|---|
-| walk(from, to, names[<=16]) | all names or nothing; result qids | notFound, notDirectory, badName, tooManyNames |
+| walk(from, to, names[<=16]) | all names or nothing; result qids | notFound, notDirectory, badName, tooManyNames, crossDevice (past a mount point) |
 | stat(fid, fields) | qid, name, size, mtime ns, attributes | |
 | readdir(fid, cursor, max, fields) | cursor = path of last entry given (0 = start), so removals shift nothing; page <= 256 entries / 32 KiB; `done` | notDirectory |
 | read(fid, offset, max, flags) | <= 32 KiB. flags: `wait`, `pure` | isDirectory, unsupported |
@@ -216,13 +312,14 @@ index. Effects already done stay done.
 | setattr / delattr(fid, name, ...) | typed attributes; at most 1024 per node | |
 | sync(fid) | durable on return; no-op where there is nothing to keep | io |
 | watch(fid, since) | events from now, replaying after `since`; returns current seq | |
-| export(fid) | capability to this node with these rights; for a service node, a connection to its protocol | |
+| export(fid) | capability to this node with these rights; for a service node, a connection to its protocol |
+| post(fid, name, object, page?, signal?) | hand a directory's server capabilities under a name; the handles are the server's from then, even on refusal. Needs create. Only a directory that says so takes it (`unsupported`): `/srv` and `/proc` (§5.2, §7.3) | |
 | attenuate(fid, rights) | drop rights `[changed: F-system-06]` | |
 | clunk(fid) | | |
 
 Errors: notFound, notDirectory, isDirectory, exists, denied, badName,
 tooManyNames, notEmpty, unsupported, invalid, io, tooManyOps, crossDevice,
-noSpace, stale. One enum for Node and the filesystem, mapped 1:1 to errno and
+noSpace, stale, wouldBlock (§4.4). One enum for Node and the filesystem, mapped 1:1 to errno and
 to 9P strings `[changed: F-system-03]`.
 
 Limits: 32 ops a batch; a reply that would exceed one message fails the op that
@@ -230,6 +327,50 @@ overflows it with `invalid`, checked before the op runs `[changed: F-system-12]`
 
 Rights: `read`, `write`, `create`, `remove`, `exec`, `attach`. Carried by fids
 and capabilities; walking can only keep or lose them.
+
+What the server library settles (`lib/node`, `<node/tree.h>`):
+
+- **Fids.** Fid 0 is the session's root and is never clunked or rebound. The
+  `to` of `walk` and `create` is unused, or is the fid they start at; else, and
+  for an unknown fid, `invalid`. A removed node's fid answers `notFound` until
+  clunked. 4096 fids a session (`noSpace`).
+- **Rights needed.** `readdir`, `read`, `watch`: read. `write`, `setstat`,
+  `setattr`, `delattr`: write. `create`: create on the directory. `remove`:
+  remove. `rename`: remove on the fid, create on `newdir`, and remove there to
+  replace; a new `name` in `setstat` also needs remove, and create as `rename`
+  does of `newdir`: it is taken from the fid, which walking can only have
+  narrowed from its parent's, and the session's root is not renamed. `memory`: read, and
+  exec for `executable`. `export` of a service node: attach. `walk`, `stat`,
+  `sync`, `attenuate`, `clunk` and other `export`s: none. A node may allow only
+  some rights; walking to or below it drops the rest.
+- **Whose nodes.** A client removes, renames, times and gives attributes only to
+  what clients created (else `denied`), and renames only within one
+  client-creatable directory (`crossDevice`). `create` without `exclusive` binds
+  what is there if the kind matches; kind `service` is `unsupported`.
+- **Files.** A write past a file's capacity writes nothing (`noSpace`). A
+  command is one write, less one trailing newline; empty, or with another
+  newline or a NUL, is `invalid`. `setstat` size 0 on a text, ctl, device or
+  stream file that can be written does nothing and succeeds (9P's truncating
+  open).
+- **readdir.** `max` 0 is `invalid`, over 256 is 256, and a page is cut to what
+  the reply has room for.
+- **Attributes that do not fit.** `stat` and `readdir` give the attributes that
+  fit, in the reply or in a page's entry, and leave the others out: what one
+  node carries fails nobody's call.
+- **What a client takes on trust.** Nothing: a reply without a failure must have
+  one result for each operation, each its operation's (`node_reply_check`), or
+  the namespace library answers `io`. It reads at most 65536 entries of one
+  member of a directory, and its waits keep their deadline whatever a server
+  posts.
+- **Replies.** A reply's room is the least of one message, the server's buffer
+  and what the carriage gives the session. It carries one capability: a second
+  `export` in a batch is `invalid`. More than 32 ops: none runs, and the
+  failure is index 0, `tooManyOps`.
+- **Held calls.** 64 a session (`noSpace`). Clunking a held call's fid ends it
+  with `invalid`; removing its node, with `notFound`.
+- **Bulk.** NodeTree binds a ring to a fid and runs its entries; a carriage
+  that maps the client's memory (`lib/nodeserve`) is needed for
+  `attach_ring`, which the tree alone answers `unsupported` (§4.5).
 
 ### 4.3 Names
 
@@ -272,6 +413,27 @@ One ring a fid, gone with it. A write-behind file object must be finished
 before drop (checked in debug builds), so a failed write is never silently lost
 `[changed: F-system-13]`.
 
+What the two ends settle (`<node/bulk.h>`, `lib/nodeserve`, `lib/ns`):
+
+- **Layout.** The client writes both ring headers. SQ at 0, CQ at the next 64
+  bytes, the data area at the next page; `entries` a power of two, at most 64;
+  `data_size` at most 4 MiB. The Memory is eager and of a fixed size.
+- **Signals.** `signal` is a Signal of this ring's own, handed with `WAIT`: the
+  client raises bit 1 after publishing, or after taking a completion the server
+  waits to follow. A Signal watched twice by one server wakes only the last, so
+  a client that shares one hurts itself.
+- **An entry** moves at most 128 KiB (a longer one is short) and needs the
+  fid's right for it. A read or write with nothing to do yet is held, as with
+  `wait`; held entries do not count against a session's held calls. A bad entry
+  (op, range) completes `invalid`. Data is copied between the client's area
+  and memory of the server's own, so a callback never reads shared bytes.
+- **Bounds.** 4 rings a session and 16 a server (`noSpace`). A ring holds at
+  most `entries` entries the server has taken and not yet published: a client
+  that collects nothing stops being served.
+- **End.** Clunking or rebinding the fid, the session's end, or a damaged ring
+  cursor ends the ring: entries held are dropped without completion and the
+  server closes the Doorbell (the client's gone bits).
+
 `memory(fid)` hands a file's contents as Memory (read/map; `executable` only
 from a server whose files may run).
 
@@ -286,6 +448,12 @@ instance; after a restart the watcher gets `stale` and must re-walk, re-watch
 and re-list. The client library does this and synthesizes `overflow`
 `[changed: F-system-09]`.
 
+A watch covers the fid's node and, of a directory, its children; an event's
+name is empty for the node itself. `since` 0 means from now (sequence numbers
+start at 1); a `since` above the server's last is `stale`. N is 48 and a node's
+log holds 64 changes, from its first watch. A session has at most 64 watches;
+watching a fid again replaces its watch, and clunking it ends it.
+
 ### 4.7 Server library (NodeTree)
 
 In-memory tree that services publish: directories, byte files, text files
@@ -298,6 +466,17 @@ and refreshable directories (/proc). Client-creatable directories are bounded:
 
 A server implements fids and rights itself; no service is allowed to answer
 `unsupported` to them.
+
+`lib/nodeserve` puts a tree on the carriage and the dispatcher: sessions, held
+calls, watch events, the grant records of §5.1 and bulk rings (§4.5). The
+records are also text, which a service takes as arguments and as writes to its
+`ctl` from the endpoint's holder: `grant COOKIE RIGHTS PATH`, `revoke COOKIE`,
+RIGHTS being letters of `rwcdxa`.
+
+`export` of a file or directory asks a **minter** for a badge, naming the
+exporting session's grant, the node's path and the fid's rights; the launcher
+implements it (§7.3). Like a service node's connect, it may answer later: the
+batch is held until it does.
 
 There is **no server-side mount**: a tree does not forward batches into another
 service (the original's `Remote`, forwarding threads and D135) `[changed: F-system-05]`.
@@ -343,14 +522,27 @@ subpath. On a `stale` or `gone` failure the library attaches a new session,
 walks the subpath (the launcher mints the badge, so identity and grants
 survive), and:
 
-- retries the batch once if every op is side-effect free (walk, stat, readdir,
-  read of a non-stream), or if the kernel says it never ran;
+- sends the batch again if the kernel says it never ran (`revoked`, which
+  includes a refused `no session`), or if every op is side-effect free (walk,
+  stat, readdir, clunk, a read marked `pure`), three attempts in all;
 - otherwise returns `stale` to the caller.
+
+The library walks from fid 0 in every batch that names a path, so any of them
+can be sent again. A call on an open file cannot: its fid went with the old
+session, and answers `stale`. A canceled call on an open file answers `stale`
+too, since it may have run. A watch is walked and set again, and reports one
+overflow; if its node is gone, it reports removed and ends.
 
 Fids and watches from the old instance are gone (`stale`). Reconnection is
 client to endpoint, with identity intact: the badge's cookie names a grant
-record the launcher holds, and a restarted server asks for the table. A confined
-subtree is a grant record (path, rights), not a path in the badge.
+record the launcher holds. A confined subtree is a grant record (path, rights),
+not a path in the badge.
+
+The server has a copy of the records for its endpoint. The launcher gives it
+them: at start as the server's arguments, and before it hands out a new badge as
+a command on the server's `ctl` (`grant COOKIE RIGHTS PATH`, `revoke COOKIE`),
+written through the endpoint itself. The unbadged endpoint (cookie 0) is
+the launcher's and sees the whole tree; a badge with no record is refused.
 
 State: `attached -> (stale) -> reattaching -> attached | failed(notFound)`.
 
@@ -359,6 +551,16 @@ State: `attached -> (stale) -> reattaching -> attached | failed(notFound)`.
 A board on which a session's programs post capabilities by name. A post belongs
 to the posting connection (only it can withdraw), and vanishes when the posted
 server dies, so a restarted server can repost. Names are exclusive (`exists`).
+
+The board holds two kinds of name. A service whose manifest says `srv` is
+posted under its name while it has an instance, and exporting `/srv/<name>`
+gives a badge of its endpoint. A program posts with `post` (§4.2; `ns_post`),
+handing over a badge or endpoint; exporting that name gives the capability
+itself, with at most its call, inspect and grant rights. What is posted is
+listed until its poster removes it, its poster's session ends, or its server
+is found to have died: a closed endpoint is seen at the next export of the name
+or the next post, which then replaces it (no kernel notice is asked for). A
+manifest service's name cannot be posted, also while it is down.
 
 ## 6. 9P: the tree between machines
 
@@ -421,16 +623,20 @@ are the only producers: they copy into a new executable Memory, write it
 through their own mapping, and give out handles without MAP_WRITE.
 
 The startup block (little-endian): twelve u32 header (magic "ATHS", version,
-size, handle count/offset, argument, names counts/offsets, cwd index), 16 bytes
-per handle (info u32 = type | arg<<16, 0, handle u64), NUL-terminated strings.
+size, handle count/offset, argument, names counts/offsets, cwd index), four u64 for TLS (80 bytes in
+all), 16 bytes per handle (info u32 = type | arg<<16, flags u32, handle u64),
+NUL-terminated strings. The header's flag word has one bit, sealed. The cwd
+index is 1 + an index into the names; 0 means `/`.
 
 | Handle type | Carries |
 |---|---|
-| nsDir(i) | a namespace member at names[i], with placement and create in the info word |
+| nsDir(i) | a namespace member: mount path names[i], subpath names[i+1], create in the record's flags. Members of one path are a union in record order |
 | export | the endpoint this program serves |
 | srvBoard, launcher, trace region, clock, ... | granted authority |
+| program, image(i) | `ld`'s: executable Memory for the program, and for a library at names[i] (§11.2) |
 | fd(n) | stdio |
-| status | exit-record page |
+| status | the page the two sides share (`<urt/startup.h>`): u32 length and 128 bytes of exit message; the notes queue (§7.2); the list of the code mapped, and what `ld` measured |
+| notes | the signal raised when a note is queued |
 
 There is no environment list in the block: the environment is `/env` alone
 (D81), one tree per group, served by the launcher; a variable's value is
@@ -446,13 +652,22 @@ A child of a shell gets its parent's namespace (copied handles) and stdio.
 One exit record: `{code u64, message <= 127 bytes, cause: exit | note | fault | killed}`,
 read by the parent from the process handle `[changed: F-system-20]`. The kernel
 gives the code and cause (`info`, `kill(code)`); the message is written by the
-runtime into a user-space status page (D72). There is no kernel exit string.
+runtime into a user-space status page (D72), which the launching side made and
+reads with `vx_exit_read` (`lib/launch`). A panic writes its first line there.
+There is no kernel exit string.
 
-Notes (D87): a queue of 5 texts of <= 127 bytes per process. Untaken note kills
-with the note as message; a process that called `notify` handles them on a
-thread. `interrupt` to a terminal's foreground group must work; the original
+Notes (D87): a queue of 5 texts of <= 127 bytes per process. A note to a
+process that has not called `notify` (`vx_notify`) ends it: the sender writes
+the note as the exit message, marks the page and kills with code 1, and the
+reader reports cause `note`. A process that called it handles them, one at a
+time, on a thread the runtime makes for that. The queue is in the status page
+(sender writes, receiver takes; the signal wakes); a sixth waiting note is
+refused. The sender is whoever holds the process's domain, page and signal: the
+parent (`vx_note_post`) and the launcher, once registered. The page is the
+receiver's to write, so a sender trusts nothing in it but what it bounds. `interrupt` to a terminal's foreground group must work; the original
 never completed delivery on Athanor `[changed: F-system-21]`. The launcher delivers
-it to a process group, which is a launcher concept. A terminal is a
+it to a process group, which is a launcher concept: a service's process and
+what it and its programs registered (`/proc/<pid>/notepg`). A terminal is a
 system-layer protocol (two byte-stream rings and an event queue), not a kernel
 object. A blocked call is
 not interrupted by the kernel; the runtime cancels its pending IPC (§3.3).
@@ -460,7 +675,8 @@ not interrupted by the kernel; the runtime cancels its pending IPC (§3.3).
 ### 7.3 The launcher
 
 userboot is the first user process and starts it: the launcher is the first
-service. It reads all manifests, validates them against each other (any
+service (`services/launcher`). userboot holds it and ends when it does, so the
+launcher's end is the system's. It reads all manifests, validates them against each other (any
 unknown directive, duplicate name, or use of a non-exporting service stops
 boot with file and line), starts services in dependency order, supervises.
 Restart policy and counters are one supervision library, used by the launcher
@@ -469,14 +685,45 @@ mints its badges (it holds REPLY). It holds the root lease only long enough to d
 manifests name (memory pressure for `fs`, trace) and give it to the one hardware service.
 Policy and kernel backing are separate modules; policy is host-testable.
 
-**Manifest** (one directive a line, `#` comments, `service` first; parsed by §14):
+**What it starts from.** Manifests are the boot image's `manifests/<name>`,
+programs its `bin/<name>`. A service's is `services/<name>/manifest`. Exactly
+the service with `resource bootfs` is loaded from the image itself; every other
+program, and `lib/`, comes from bootfs as executable Memory (§7.1), so each of
+them depends on bootfs without saying so. A bad manifest or set stops boot with
+`launcher: FILE:LINE: message`.
+
+**What a manifest's words hand over.**
+
+| Words | The service gets |
+|---|---|
+| use S as N | a badge of S at `/svc/N`, with all rights |
+| mount PATH S[/sub] | a badge confined to `sub`, at PATH |
+| use or mount `proc` | `/proc`: read, and register its children; writable with `resource launcher` |
+| use or mount `srv` | `/srv`: walk, export, post and withdraw |
+| env, or use `env` | `/env`: a file for each variable, NUL-terminated |
+| resource bootfs | the boot image, and MINT_EXEC |
+| resource debuglog | the log's memory |
+| resource launcher | `/svc/launcher` |
+| resource machine | `/svc/machine` |
+
+The other `resource` names are accepted and hand nothing over yet (M4 on).
+
+Without `loads` no connection the launcher hands a program carries the `exec`
+right, so no server gives it executable Memory: it has what it was started
+with (§11.7) `[changed: F-desktop-29]`. A program that starts others from files
+says `loads` and mounts `/bin` and `/lib`.
+
+`export per-client` is parsed and stops the boot in M3: `Clients.open` comes
+with its first service (M5).
+
+**Manifest** (one directive a line, `#` comments, `service` first; lexed by §15, parsed and checked by `lib/manifest`):
 
 | Group | Directives |
 |---|---|
 | identity | service, program, arg, env, describe, group, icon |
 | serving | export [per-client], srv |
 | loading | loads (serve this app's `lib/` as executable, §11.7), push (may mount pushed overlays) |
-| wiring | use S [as N] [optional]; mount PATH S[/sub] [before,after] [create] [optional]; grant S words |
+| wiring | use S [as N] [optional]; mount PATH S[/sub] [before\|after] [create] [optional]; grant S words |
 | lifecycle | restart never,on-failure,always; early; until; shutdown FILE TEXT; app LABEL; preferences; test; stack N; priority N |
 | authority | one `resource <name>` directive for every kernel right (mmio, iommu, msi, power, clock, profile, gpupriority, cpucontrol, pressure, info, tracing, debuglog, bootdata, bootfs, launcher, machine, programs) `[changed: F-system-22]` |
 
@@ -484,6 +731,15 @@ Volume apps (`apps/<name>/{manifest,bin,grants}`, D188) may use only the
 program's-own directives; services they `use` or `mount` must be in an install
 record **the app cannot write**, which also binds a hash of the program
 `[changed: F-system-23]`.
+
+The rules of a set, beyond the directives:
+
+- `arg` adds its words; `env` takes one `NAME=value`, no name twice; `describe` and `app` join their words; `shutdown FILE TEXT` takes a path within the service's tree and needs `export`; every other directive is said once. `stack` is 4 to 1024 pages (4 if not said), `priority` 0 to 255, `group` `desktop` or `system`. `preferences` and `test` need `app` and exclude each other. `until` cannot go with `app` or with a `restart` other than `never`: when every `until` service has ended, the launch ends with the first non-zero code of theirs.
+- `use` and `mount` name a service that exports and is no app, or one of the launcher's own trees (`env`, `proc`, whose names no manifest may take); `/svc/launcher` and `/svc/machine` come from `resource` alone. `optional` leaves out a service that is not there; it does not excuse one that exports nothing. Dependencies, optional ones included, may not form a cycle.
+- A per-client service may be used or mounted: either way the user gets its own tree, with its `grant` words. `grant` of a service not used or mounted, or not per-client, is an error.
+- One manifest may say `resource mmio`: its service is the hardware service.
+- Start order: each service after what it uses; `early` ones (and what they use) first, then the remote set, then the rest; apps are not started. `early` orders the starts, it does not make others wait.
+- A volume app needs `app`, has the name of its directory and a program of one name, and may not say `resource`, `group`, `early`, `until`, `push`, `priority` or `shutdown`. It may use `env` and what its install record grants.
 
 **Service state.**
 
@@ -500,24 +756,59 @@ Invariants:
 - Dependents start after their dependencies are ready; one dependency that never answers holds only its users, is logged once, and is killed after a deadline `[changed: F-system-24]`.
 - Restart: policy, then at most 5 restarts in 30 s, with exponential backoff, then `failed` `[changed: F-system-25]`. `restart` by command ignores policy and is not counted. An `end`ed service is never restarted by policy.
 - A restart that fails because a dependency was down is retried when another service becomes ready.
-- While a service is down its endpoint is held by the launcher and answers `stale`; clients do not block forever.
+- The launcher keeps a down service's endpoint; clients do not block forever. While a restart is due, or the next instance is starting, calls wait on the endpoint and the new instance takes them, so a client's next batch succeeds. Once the service is to stay down (`failed`, ended, not to be restarted) the launcher takes the calls and answers each as a server answers a session it does not know (§3.3): the client's call never ran.
 - A service's end releases all it was handed before the next instance starts.
-- The hardware service is never simply killed: on its fault, keep it frozen, record, ask it to quiesce, reset the machine; kill/restart of it are refused.
+- The hardware service, once ready, is never simply killed: on its fault, keep it frozen, record, ask it to quiesce, reset the machine; kill/restart of it are refused.
+- A hardware service that does not start (the launch fails, or it ends, faults or stays silent before it is ready) has driven no device: the machine is not reset. It is retried under the restart limit whatever its `restart` says, then `failed`, and what does not depend on it goes on.
 - A locked part of a tree (encrypted volume) must not block boot: the mount is given at once and the first use waits. With durable capabilities this is the fs server holding the walk, not launcher machinery `[changed: F-system-05]`.
 - Domain ends (`domain watch`, DOMAIN_GONE notices), faults and child registrations all arrive on one endpoint, so there is no 62-service limit `[changed: F-system-26]`. A fault call carries a thread handle for the registers.
 - Images that can be pushed carry the remote set ([remote-loop](../architecture/remote-loop.md)), started before anything it does not depend on.
 
+**How `lib/super` reads these.** (Numbers proposed.)
+
+- A dependency holds its users only until it is ready or has ended once: after that they start and its endpoint answers `stale`. A service that exports nothing is ready once started.
+- Every exporting service that has not answered 10 s after its start is killed, and its policy applies; after 2 s, if it holds users, that is logged, once until it next answers.
+- `on-failure` restarts anything but an exit with code 0. Backoff is 100 ms, doubled for each restart still inside the 30 s window; the sixth end within it leaves the service `failed`. A `restart` command clears the count. `end` is the command that ends a service for good; `kill` leaves the policy to decide. A start that fails counts as an end; a binary for another system is `rebuild` and is not retried.
+- A service that ended while something it cannot do without was not running is started again, with a clean count if it had `failed`, when all of that is ready.
+- The hardware service takes its `shutdown` line with 5 s to answer, then the machine is reset; if, having been ready, it ends in any way, the machine is reset.
+- A ping, and the first call that says a service is ready, is a call with no session: every server's carriage refuses it at once, and that is the answer. The launcher starts it and does not wait.
+- Shutdown writes the lines one at a time, 60 s each, then ends the other services, then the remote set. The hardware service is left running.
+
 **Faults.** The launcher is the fault handler of every domain: records
 registers, backtrace, code map; ends the domain with code 0x46; policy applies.
+The code map is the list in the process's status page: the launch writes the
+image it mapped (`ld` for a dynamic program), and `ld` the program and each
+library, also those `dlopen` adds. It is the program's to write, so the
+launcher bounds it and a record's object names are no proof of anything.
 It is the only writer of crash records (there is no `crash` service and no
 hold); they are kept in memory until the volume answers.
 
+**The loop never waits for a service.** Telling a server of a badge on its
+`ctl`, getting a program from bootfs and writing a shutdown line are one worker
+thread's, one job at a time with a 5 s limit on each call, so that a server
+which hangs or faults meanwhile is still dealt with.
+
 **Its tree** (`/svc/launcher`, granted by manifest): `status` (NAME STATE
-restarts N), `apps`, `about`, `memory`, `crash`, `trace/*`, `ctl` (kill,
+restarts N), `apps`, `about`, `memory`, `crash/N`, `trace/*`, `ctl` (kill,
 restart, start APP [args], install, remove). A `start`-only variant exists.
+As built in M3: `status`, `crash/N` and `ctl` kill, restart and start (no
+arguments); `/svc/machine/ctl` takes `poweroff` only.
 `/proc/<pid>/{status,args,ctl,note,notepg,jobs}` and `cpu`, `memory`, served by
-the launcher. `ctl` takes `kill`; there is no `stop` or `start` in v1.
-`/svc/machine`: `ctl` takes `reboot [other]`, poweroff, warmboot; `warm/{kernel,bootfs}`.
+the launcher. `ctl` takes `kill`; there is no `stop` or `start` in v1. Writing
+`ctl`, `note` or `notepg` needs `write` on `/proc`. As built in M3 there is no
+`jobs`, and the hardware service takes a note only if it handles notes, and is
+never killed by one.
+
+**Registration.** A program that launches another registers it before its first
+thread runs: `post` on `/proc` with the name, the child's domain (manage and
+inspect), status page and notes signal (`vx_proc_register`, `lib/launch`). The
+child joins the process group of the service at the root of the poster's chain,
+is listed with its own pid and `status`, `args` (its name only), `ctl`, `note`
+and `notepg`, and leaves when it ends. The launcher binds its faults: a fault
+is recorded as a service's is and ends it; no restart policy applies. At most
+64 at once (`noSpace`). Registration is the parent's to do: a child not
+registered is not listed, takes no `/proc` command and leaves no crash record.
+`/svc/machine`: `ctl` takes `reboot [other]`, poweroff, warmboot; `warm/{kernel,bootfs}`. What the launcher keeps of a registration it checks first: the status page is eager Memory of a fixed size with no pager, and the notes handle a Signal, or the post is `invalid`.
 
 **Per-client services** (`export per-client`): the launcher alone reaches the
 root; for each user it calls `Clients.open(client, grants, server_end)` so the
@@ -622,15 +913,28 @@ Shared libraries with a traditional dynamic loader. New code takes effect when a
 | plugin | shared object a program opens with `dlopen` |
 | static program: userboot, bootfs, the remote set ([platform §7.1](platform.md)) | everything linked in |
 
-The kernel, loader and boot stage are freestanding. Everything else is dynamic by default.
+The kernel, loader and boot stage are freestanding. Everything else is dynamic by default: a `module` that says no `kind` is a `program`, and `static` is said by userboot, bootfs, the remote set and the test programs that userboot runs before there is a launcher or bootfs to load libraries from.
 
 ### 11.2 One loader, inside the process
 
 The spawner maps only `ld`, parsed by `lib/elf`, and passes the program's image in the startup block. `ld` maps the program and its libraries, relocates and binds them, runs their initializers in dependency order and calls `main`. Loading at start and `dlopen` are the same code, and the list of loaded images is complete from the first instruction `[changed: F-desktop-35]`. (The original bound at start in the parent and `dlopen` inside the child: two paths, and the second's objects were missing from the object list.)
 
+**What `ld` is handed.** Executable Memory for the program and for every library it may load, each named by a path (`lib/libfoo.so`) in the startup block (§7.1). A `DT_NEEDED` name `libfoo.so` is `lib/libfoo.so`; `dlopen` takes such a name or a path. `ld` stays mapped, and the C runtime calls it through a table (`lib/ldabi`): before any initializer it finds the runtime's `vx_ld_attach` among the exports and hands it the table, stamped with the hash of that interface. The spawner maps `ld` at a random place. The list is `vx_images` in `lib/launch`. A launcher with a namespace fills it from bootfs with `memory(exec)` (`vx_images_from_ns`), and then needs no MINT_EXEC; userboot, which starts bootfs, fills it from the boot image itself and is the producer for that.
+
 ### 11.3 Format
 
 ELF64, position-independent, built `-fPIC`. All symbols are bound at load (no lazy binding). `ld` accepts a listed set of relocations for each architecture and refuses any other by name, with copy relocations, indirect functions and text relocations. Segments are W^X, data is a private copy, RELRO is read-only after binding, each image has a random base and guard pages. Libraries export only what their public header declares (`-fvisibility=hidden` otherwise), and `ld` refuses two loaded images that export one name `[changed: F-system-121]`. The compiler's runtime symbols (`memcpy` and the rest) are each image's own, hidden.
+
+| Accepted | arm64 | amd64 |
+|---|---|---|
+| base + addend | `RELATIVE` | `RELATIVE` |
+| symbol + addend | `ABS64`, `GLOB_DAT`, `JUMP_SLOT` | `64`, `GLOB_DAT`, `JUMP_SLOT` |
+| offset from the thread pointer | `TLS_TPREL64` | `TPOFF64` |
+| TLS descriptor | `TLSDESC` | `TLSDESC` |
+
+Every relocation lies in a writable segment. Libraries are built with TLS descriptors on both arches (`-mtls-dialect=gnu2` on amd64), so `DTPMOD`, `DTPOFF` and `__tls_get_addr` do not exist; `ld` answers descriptors itself. Also refused: `DT_INIT`, `DT_FINI`, `DT_REL`, `DT_RELR`, pre-initializers, an executable stack, a segment whose address or file offset is not on a page, and read-only memory longer than its file bytes. Read-only segments are mapped straight from the file's Memory.
+
+An import is looked up in the image itself, what it needs (directly or not) and the program; never in a library that happens to be loaded, so unloading cannot leave an image bound to something gone.
 
 ### 11.4 Checks
 
@@ -642,11 +946,17 @@ ELF64, position-independent, built `-fPIC`. All symbols are bound at load (no la
 | architecture and kernel interface stamp, an ELF note ([platform §7.2](platform.md)) | the running system |
 | **interface hash** of each library the image was built against, an ELF note | the hash the library carries |
 
+Also: every import resolves, no exported name is exported twice, static TLS is used only of images loaded at start, every thread-local relocation is of an image, and every initializer and finalizer is in its image's code. A program refused at start exits with `0x1D00 | reason` (`lib/ldabi`) after a log line naming the image; a refused `dlopen` returns null, and `vx_dlerror` says why. All of a load is checked before any of it is bound, and a refused load is unmapped whole.
+
+An image lists in its `needs` note each shared library it was built against, and each library carries its own hash (`interface` note). A contract that is no library (a host's plugin header) works the same way: the header is a module of its own, the host's `module` file says `provides` and the plugin's says `requires` ([M00-1 §3.4](../milestones/lld/M00-1-targets-and-output.md)).
+
 The interface hash is over the library's public headers with macros and inline bodies kept and comments removed. The build writes it (no C compiler does). It stops a stale program calling a changed library, so it is in force from the start and is not versioning. An edit inside a `.c` file leaves it alone: the library can be replaced on disk and programs pick it up at their next start. An edit to a public header means rebuilding the users.
 
 ### 11.5 Thread-local storage
 
 The C runtime creates threads and gives each the TLS blocks of the images loaded at start, at fixed offsets from the thread pointer. A library opened later may use TLS through the usual dynamic TLS model. `[changed: F-desktop-72]`
+
+The static area is laid out once, at start: the program's block first, where its linker put it, then the libraries'. Its size never changes, so a library opened later that uses static TLS (the initial-exec model) is refused. Such a library's block is made for every thread when it is opened, and for every new thread when it is made, so the descriptor's resolver only reads the thread's vector (one entry per image, 32) and never allocates. A thread the runtime did not make has no TLS.
 
 ### 11.6 Memory, sharing and who may make code
 
@@ -666,11 +976,13 @@ The C runtime creates threads and gives each the TLS blocks of the images loaded
 | an app's `apps/<name>/lib` | launcher, from files marked executable | that app only |
 | a pushed overlay mounted before them | dev push | only processes whose namespace holder has the `push` right mount it |
 
-A manifest without `loads` gets no executable access to its app's files beyond start-up `[changed: F-desktop-29]`. Loaded code has the whole authority of the process, and a bug in it can corrupt anything the process holds, so a plugin is as trusted as its host. Untrusted extensions are separate processes.
+A manifest without `loads` gets no executable access to any file, its app's included, beyond start-up `[changed: F-desktop-29]`. Loaded code has the whole authority of the process, and a bug in it can corrupt anything the process holds, so a plugin is as trusted as its host. Untrusted extensions are separate processes.
 
 ### 11.8 Plugins
 
-`dlopen`, `dlsym` and `dlclose` with their usual meaning, in the C runtime, over paths that §11.7 allows. The §11.4 checks apply: a plugin is built against its host's plugin header and carries that header's interface hash. `dlclose` unmaps when the last reference goes; after that, the caller's pointers into the plugin are invalid, as in any C program.
+`dlopen`, `dlsym` and `dlclose` with their usual meaning, in the C runtime, over paths that §11.7 allows. The §11.4 checks apply: a plugin is built against its host's plugin header and carries that header's interface hash. `dlclose` unmaps when the last reference goes; after that, the caller's pointers into the plugin are invalid, as in any C program. The C names are `vx_dlopen`, `vx_dlsym`, `vx_dlclose` and `vx_dlerror` (`<urt/dl.h>`).
+
+No loader lock is held while an initializer or finalizer runs. A thread that needs an image another thread is initializing waits for that image alone; the initializing thread itself goes on. An initializer that waits for a thread that needs the same image still waits for ever, as anywhere. A library found while it is being finalized is loaded afresh. Libraries' finalizers run at `dlclose` only, not when the program exits.
 
 ### 11.9 Changing code on a running machine
 
@@ -690,7 +1002,7 @@ Kept from the original: bind all at load; W^X and RELRO; text filled once and ne
 
 ### 11.11 Budgets and checks
 
-Limits are in [platform §5](platform.md): `sys.spawn_to_main`, `dl.bind_toolkit`, `dl.private_per_process`. They report. Tests: each refusal of §11.4 has a refusing image, with a canary that proves none of its code ran; initializer order; TLS in threads started before and after a `dlopen`; fuzz the ELF parser and whatever `ld` reads.
+Limits are in [platform §5](platform.md): `sys.spawn_to_main`, `dl.bind_toolkit`, `dl.private_per_process`. They report. As measured in M3 (no toolkit exists, so the program is the loader test's own, with `liburt` among its images): `dl.bind_toolkit` is the time from `ld`'s start until everything is loaded and bound, before initializers, the best of eight starts; `dl.private_per_process` is the pages of the writable segments of what is loaded, `ld`'s own data not counted. Tests: each refusal of §11.4 has a refusing image, with a canary that proves none of its code ran; initializer order; TLS in threads started before and after a `dlopen`; fuzz the ELF parser and whatever `ld` reads.
 
 ### 11.12 Trusted processes
 

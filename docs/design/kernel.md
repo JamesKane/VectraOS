@@ -74,7 +74,7 @@ designs that ran both ends at once, is not needed
 
 ### 2.4 Domains
 
-Set at creation, never exceeding the parent's: authorities (LOG: write the log; MINT_EXEC: make executable memory; HARDWARE: make the root lease), maximum priority `[changed: F-kernel-11]`, frame budget carved from the parent's `[changed: F-kernel-17]`.
+Set at creation, never exceeding the parent's: authorities (LOG: write the log; MINT_EXEC: make executable memory; HARDWARE: make the root lease; HEARTBEAT: send the supervisor's heartbeat, §4.5), maximum priority `[changed: F-kernel-11]`, frame budget carved from the parent's `[changed: F-kernel-17]`.
 
 Every frame taken on a domain's behalf (pages, page tables, handle table, kernel objects) is charged to it. Over budget is BudgetExceeded; NoMemory means the machine is out. A domain may bind a pressure Signal with thresholds on its own budget. A holder of a lease that carries the right may bind one for the whole machine ("free memory is short"). The kernel only signals: it kills nothing for pressure, and the page cache is `fs`'s to shrink (decision 20).
 
@@ -307,7 +307,7 @@ amd64 (QEMU) is built and tested from the start (decision 31). The backend inter
 
 ### 3.8 Log ring
 
-A kernel-owned Memory holding an OVERWRITE ring (§3.11), format `0x4C4F4701`, 512 slots of 192 bytes: sequence u64, time u64, core u16, severity u8, length u8, domain id u32, 160 bytes of text `[changed: F-services-34]`. The kernel fills time, core and domain. Written by the common ring module `[changed: F-kernel-15]`. `log_watch(signal)` raises a Signal on publish (the original's readers poll).
+A kernel-owned Memory holding an OVERWRITE ring (§3.11), format `0x4C4F4701`, 512 slots of 192 bytes: sequence u64, time u64, core u16, severity u8, length u8, domain id u32, 160 bytes of text `[changed: F-services-34]`, and 8 reserved bytes, so that a reader's copy is the whole slot after the sequence (`struct vx_log_record` in `<abi/abi.h>`). The kernel fills time, core and domain. Written by the common ring module `[changed: F-kernel-15]`. `log_watch(signal)` raises a Signal on publish (the original's readers poll).
 
 **Trace.** One overwrite ring per core (§3.11 format), handed out under a lease right, with an enable mask over switch, call, reply, wake, IRQ and fault events; the sampler writes into the same rings. Record layout: [system §13](system.md).
 
@@ -421,7 +421,7 @@ DMA ordering contract for device managers: stop the device, reset it, then end t
 
 - One panicker; stop the other cores first (amd64 by NMI; arm64 by an interrupt, which a core running kernel code takes at its next wait or way out). Write one crash record `[changed: F-kernel-14]`: header (magic, version, fresh/shown, length, CRC-32C, sequence, core, time, image and link base, arch) and tagged sections (message, registers, backtrace, log tail, the panicking core's last trace events) in a reserved page range that no boot clears: the last 64 KiB of the kernel region, which the boot stage does not zero. The writer allocates nothing and takes no lock; magic last; cleaned to memory (arm64 `dc cvac; dsb sy`, amd64 `clflush; mfence`). Then halt, or reset with `panic.reset=1`; a trial or unconfirmed boot always resets ([remote-loop](../architecture/remote-loop.md) R7). This section owns the record's layout and place; other pages cite it.
 - Next boot: the kernel validates and prints it, and passes the region to userboot; user space stores and clears it.
-- Stuck report (opt-in, `watchdog=SECONDS`): every unexited thread and what it waits on. Lockup: a core without a tick for 5 s is reported with what it runs and the device memory mapped there (the likeliest cause is a device read that never completes). The SBSA watchdog is refreshed only while all cores tick and, while a boot is unconfirmed, while the supervisor's heartbeat arrives. It is armed before every jump, warm boot included.
+- Stuck report (opt-in, `watchdog=SECONDS`): every unexited thread and what it waits on. Lockup: a core without a tick for 5 s is reported with what it runs and the device memory mapped there (the likeliest cause is a device read that never completes). The SBSA watchdog is refreshed only while all cores tick and, while a boot is unconfirmed, while the supervisor's heartbeat arrives. The heartbeat is `heartbeat` ([M01-1](../milestones/lld/M01-1-kernel-abi.md)), by a domain with the HEARTBEAT authority; one older than 5 s is none. A boot is unconfirmed when it is a trial or a warm boot (commit, which ends that, is M5), or the command line has `test.unconfirmed`. The refusal is logged once an episode, `watchdog: not refreshed, no heartbeat`, with or without a watchdog; before the first heartbeat, not before 30 s. It is armed before every jump, warm boot included.
 - Warm boot (a Trap function): kernel ELF, boot image and command line from user memory (≤ 64 MiB, ≤ 1 GiB, ≤ the one command-line limit). Stage everything (a refusal gives every page back); stop other cores; replay the quiesce list and set the IOMMU units to abort; take down interrupt-controller state; relocate; jump with a new handoff, counting warm boots.
 
 ## 5. Budgets and checks

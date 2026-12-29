@@ -1,0 +1,7 @@
+# The crash records the launcher keeps (services §3.11).
+name crashlog
+kind lib
+targets user
+src crashlog.c
+deps textrec rt
+test test_crashlog.c

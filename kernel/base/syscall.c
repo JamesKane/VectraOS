@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include <abi/abi.h>
+#include <kbase/heartbeat.h>
 #include <kbase/counter.h>
 #include <kbase/debug.h>
 #include <kbase/fault.h>
@@ -1045,6 +1046,16 @@ static uint32_t op_random_add(struct call *c)
     return status;
 }
 
+// ---- the watchdog ----
+
+static uint32_t op_heartbeat(struct call *c)
+{
+    if (!(c->domain->authorities & VX_AUTH_HEARTBEAT))
+        return VX_NO_RIGHTS;
+    heartbeat_beat(machine_now());
+    return VX_OK;
+}
+
 static uint32_t (*const operation[VX_OP_END])(struct call *) = {
     [VX_OP_close] = op_close,
     [VX_OP_attenuate] = op_attenuate,
@@ -1111,6 +1122,7 @@ static uint32_t (*const operation[VX_OP_END])(struct call *) = {
     [VX_OP_reply] = op_reply,
     [VX_OP_reply_recv] = op_reply_recv,
     [VX_OP_destroy] = op_destroy,
+    [VX_OP_heartbeat] = op_heartbeat,
 };
 
 // Steps 1 to 3 of the check order (M01-1 §3.3), from the table.

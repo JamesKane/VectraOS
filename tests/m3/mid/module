@@ -1,0 +1,4 @@
+name mid
+kind shlib
+src mid.c
+deps base urt sys abi rt

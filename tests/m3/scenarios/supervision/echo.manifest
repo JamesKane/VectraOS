@@ -1,0 +1,7 @@
+service echo
+program testsvc
+arg echo
+export
+srv
+restart on-failure
+shutdown ctl bye

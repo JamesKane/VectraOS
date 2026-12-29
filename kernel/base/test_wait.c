@@ -1124,6 +1124,9 @@ static void test_log_watch(void)
     CHECK(CALL(log_watch, log, s, 0) == VX_OK);
     log_write(1, 0, "four", 4);
     CHECK(taken(s) == 0);
+    // The panic record's copy of the last of them.
+    struct vx_log_record tail[2];
+    CHECK(log_tail(tail, 2) == 2 && tail[1].length == 4 && !memcmp(tail[1].text, "four", 4));
 
     static uint64_t signal[VX_BINDINGS_MAX + 1];
     for (int i = 0; i <= VX_BINDINGS_MAX; i++)

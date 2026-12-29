@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: BSD-2-Clause
+
+// Every type the generator knows, and every kind of method, for the tests.
+library all;
+
+import node/node;
+
+enum Color : u8 {
+    red = 1,
+    green,
+    blue,
+}
+
+enum Sign : i16 {
+    minus = -2,
+    plus = 2,
+}
+
+enum Problem : i32 {
+    refused = 1,
+    later,
+}
+
+bits Mode : u16 {
+    one = 0x1,
+    four = 0x4,
+}
+
+struct Pair {
+    small: u8;
+    big: u64;
+    flag: bool;
+    tail: u16;
+}
+
+struct Holder {
+    kept: handle;
+    number: u32;
+}
+
+union Shape {
+    dot;
+    circle(radius: u32);
+    pair: Pair;
+    label(text: string, color: Color);
+}
+
+struct Everything {
+    b: bool;
+    u1: u8;
+    u2: u16;
+    u4: u32;
+    u9: u64;
+    s1: i8;
+    s2: i16;
+    s4: i32;
+    s8: i64;
+    color: Color;
+    sign: Sign;
+    mode: Mode;
+    text: string;
+    otext: string?;
+    blob: bytes;
+    oblob: bytes?;
+    pairs: vector<Pair>;
+    onumbers: vector<u32>?;
+    names: vector<string>;
+    nested: vector<vector<u16>>;
+    shape: Shape;
+    shapes: vector<Shape>;
+    opair: Pair?;
+    onumber: u32?;
+    oshape: Shape?;
+    flags: vector<bool>;
+    colors: vector<Color>;
+    holes: vector<u32?>;
+}
+
+protocol Test {
+    compose Node;
+    // Answers what it was sent.
+    call echo(all: Everything) -> (all: Everything) error Problem;
+    call take(first: handle, maybe: handle?, holder: Holder?)
+        -> (back: handle, number: u32) error Problem;
+    call nothing();
+    oneway note(text: string);
+    event tick(seq: u64, text: string?, shapes: vector<Shape>);
+}

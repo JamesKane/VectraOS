@@ -1,0 +1,8 @@
+# The supervision library (system §7.3): service state, restart policy and the
+# order of shutdown, for the launcher and devmgr. Pure: events in, actions out.
+name super
+kind lib
+targets user
+src super.c
+deps rt
+test test_super.c

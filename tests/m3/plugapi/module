@@ -1,0 +1,4 @@
+name plugapi
+kind lib
+targets user
+deps rt

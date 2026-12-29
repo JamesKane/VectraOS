@@ -1,0 +1,7 @@
+# The boot image as a tree, and the producer of executable Memory (storage §4.8).
+service bootfs
+program bootfs
+describe the boot image as a read-only tree
+export
+restart always
+resource bootfs

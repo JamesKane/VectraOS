@@ -1,0 +1,7 @@
+# The read-only tree over the boot image (storage §4.8), and the producer of
+# executable Memory for what is in it (system §11.6). Statically linked.
+name bootfs
+kind static
+targets user
+src bootfs.c
+deps nodeserve node dispatch session wire queue ring urt sys abi bootimg elf rt

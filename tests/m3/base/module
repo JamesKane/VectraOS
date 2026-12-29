@@ -1,0 +1,4 @@
+name base
+kind shlib
+src base.c
+deps urt sys abi rt

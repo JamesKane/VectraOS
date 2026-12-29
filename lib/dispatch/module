@@ -1,0 +1,6 @@
+# The dispatcher (system §3.4): one thread, one wait set.
+name dispatch
+kind lib
+targets user
+src dispatch.c
+deps session wire queue ring sys abi rt

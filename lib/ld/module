@@ -1,0 +1,7 @@
+# The dynamic loader (system §11): a static PIE, what a launcher maps for a
+# dynamic program.
+name ld
+kind static
+targets user
+src main.c load.c tls.c
+deps ldabi elf urt sys abi rt

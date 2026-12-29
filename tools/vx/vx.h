@@ -72,6 +72,12 @@ void kill_child(int pid);
 void run_checked(const struct list *argv);
 char *capture(const struct list *argv);
 
+// Writes the headers and manual pages of every module's interface files
+// (lib/idl) under build_dir.
+void generate_interfaces(struct config *c);
+// Where a module's generated headers are included from.
+const char *interface_include(const struct config *c, const struct module *m);
+
 void build_all(struct config *c);
 void build_tests(struct config *c, struct list *exes);
 void test_probes(struct config *c);
@@ -82,3 +88,4 @@ const char *image_path(const struct config *c, const char *arch, const char *env
 
 int boot(struct config *c, const char *arch);
 int check(struct config *c);
+int telemetry(int argc, char **argv);

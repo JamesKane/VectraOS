@@ -1,0 +1,4 @@
+service muteuser
+program testsvc
+arg idle
+use mute

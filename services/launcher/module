@@ -1,0 +1,8 @@
+# The launcher (system §7.3): the first service. It reads the manifests in the
+# boot image, starts and supervises the services, is their fault handler and
+# serves /proc, /srv, /env and /svc/launcher. Statically linked.
+name launcher
+kind static
+targets user
+src main.c start.c worker.c fault.c tree.c heartbeat.c children.c
+deps manifest textrec super grants crashlog launch ns nodeserve node dispatch session wire queue ring urt sys abi bootimg elf rt sha256

@@ -1,0 +1,7 @@
+# The queue library (system §3.3, desktop §3.2): a session's event ring and the
+# slot header of bulk rings.
+name queue
+kind lib
+src queue.c
+deps ring rt
+test test_queue.c

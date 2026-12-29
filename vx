@@ -54,7 +54,7 @@ find_dir VX_LLD_BIN ld.lld /opt/homebrew/opt/lld@$MAJOR/bin /opt/homebrew/opt/ll
     /usr/local/opt/lld@$MAJOR/bin /usr/local/opt/lld/bin "$VX_LLVM_BIN"
 export VX_LLVM_BIN VX_LLD_BIN
 
-LIBS="elf sha256 ifhash modfile image slot bootimg"
+LIBS="elf sha256 ifhash modfile image slot bootimg idl"
 exe=build/host/vx
 dirs="tools/vx lib/rt/include"
 for l in $LIBS; do dirs="$dirs lib/$l"; done
@@ -70,7 +70,10 @@ if [ ! -x $exe ] || [ -n "$(find vx $dirs -newer $exe -print | head -1)" ]; then
                 case $f in */test_*) ;; *) set -- "$@" "$f" ;; esac
             done
         done
-        "$VX_LLVM_BIN/clang" "$@" tools/vx/*.c -o $exe.tmp.$$ || die "cannot build vx"
+        for f in tools/vx/*.c; do
+            case $f in */test_*) ;; *) set -- "$@" "$f" ;; esac
+        done
+        "$VX_LLVM_BIN/clang" "$@" -o $exe.tmp.$$ || die "cannot build vx"
         mv $exe.tmp.$$ $exe
     )
 fi

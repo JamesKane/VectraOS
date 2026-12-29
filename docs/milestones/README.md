@@ -46,6 +46,10 @@ The review record is the last section of the LLD.
 - Hardware runs need a person (decision 24). Each HLD batches them into named
   sessions and says what the person does.
 - No protocol versioning before the RC1 freeze (decision 30).
+- **A milestone's exit updates the website** (vectra-os.org, its own
+  repository, checked out beside this one): the boot log, the milestone matrix,
+  the figures it quotes, and the codebase telemetry, which `./vx telemetry`
+  writes. Publishing the site is the owner's say.
 
 ## The milestones
 

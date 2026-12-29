@@ -1,0 +1,714 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// What the launcher starts in its boot tests (M03 exit criteria; system §7.3).
+// The first argument chooses the part: a server, one that stops answering, one
+// that never answers, one that faults, a hardware service that does not start,
+// those that check what they see from their own namespaces, and the programs
+// the checker launches itself. It loads liburt (system §11.1).
+#include <launch/launch.h>
+#include <node/client.h>
+#include <nodeserve/nodeserve.h>
+#include <ns/ns.h>
+#include <rt/format.h>
+#include <rt/string.h>
+#include <stdatomic.h>
+#include <urt/runtime.h>
+
+#define MS UINT64_C(1000000)
+
+static uint32_t failures;
+
+#define EXPECT(cond)                                                                               \
+    do {                                                                                           \
+        if (!(cond)) {                                                                             \
+            vx_print("testsvc: line %d failed", __LINE__);                                         \
+            failures++;                                                                            \
+        }                                                                                          \
+    } while (0)
+
+static uint64_t now(void)
+{
+    const volatile struct vx_support *support = (const void *)VX_SUPPORT_PAGE;
+    uint64_t ticks, hz = support->counter_hz;
+#if defined(__aarch64__)
+    __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(ticks));
+#else
+    uint32_t low, high;
+    __asm__ volatile("lfence; rdtsc" : "=a"(low), "=d"(high));
+    ticks = (uint64_t)high << 32 | low;
+#endif
+    return ticks / hz * UINT64_C(1000000000) + ticks % hz * UINT64_C(1000000000) / hz;
+}
+
+// Forever if ms is 0.
+static void nap(uint64_t ms)
+{
+    struct handle never = {};
+    uint64_t bits;
+    if (vx_signal_create(&never) == VX_OK)
+        vx_signal_wait(never, 1, ms ? now() + ms * MS : 0, 0, &bits);
+    vx_close(&never);
+}
+
+static bool is(const char *a, const char *b)
+{
+    return strlen(a) == strlen(b) && !memcmp(a, b, strlen(a));
+}
+
+// ---- the server ----
+
+static struct {
+    struct nodetree *tree;
+    struct nodeserve serve;
+    struct dispatcher loop;
+    uint64_t nonce;
+} server;
+
+static void greeting(void *ctx, struct nodetree_text *out)
+{
+    (void)ctx;
+    nodetree_printf(out, "hello %llu", (unsigned long long)server.nonce);
+}
+
+static enum node_error control(void *ctx, const char *text, size_t n)
+{
+    (void)ctx;
+    bool holder = !nodetree_session_grant(nodetree_caller(server.tree));
+    if (holder && n == 3 && !memcmp(text, "bye", 3)) {
+        vx_print("testsvc: took its shutdown line");
+        return NODE_OK;
+    }
+    return holder ? nodeserve_command(&server.serve, text, n) : NODE_ERROR_DENIED;
+}
+
+// ---- the one that stops answering ----
+
+static struct dispatch_timer hang_timer;
+
+static void hang(struct dispatch_timer *t)
+{
+    (void)t;
+    vx_print("testsvc: stops answering");
+    nap(0);
+}
+
+static int serve(void)
+{
+    if (vx_random_read(&server.nonce, sizeof server.nonce) != VX_OK)
+        return 2;
+    server.tree = nodetree_new(&(struct nodetree_config){.heap = nodeserve_heap});
+    if (!server.tree)
+        return 2;
+    struct treenode *root = nodetree_root(server.tree);
+    nodetree_add_text(root, "greeting", greeting, nullptr, nullptr);
+    nodetree_add_text(root, "ctl", nullptr, control, nullptr);
+    if (dispatch_init(&server.loop, &(struct dispatch_config){}) != VX_OK ||
+        nodeserve_start(&server.serve,
+                        &(struct nodeserve_config){.self = vx_self(),
+                                                   .endpoint = vx_startup_handle(VX_START_EXPORT),
+                                                   .tree = server.tree,
+                                                   .dispatcher = &server.loop}) != VX_OK)
+        return 3;
+    for (unsigned i = 2; vx_arg(i); i++)
+        nodeserve_command(&server.serve, vx_arg(i), strlen(vx_arg(i)));
+    // Ready, and answering for long enough that the launcher has sent beats.
+    if (is(vx_arg(1), "hang"))
+        dispatch_timer_arm(&server.loop, &hang_timer, now() + 4000 * MS, 0, hang);
+    return dispatch_run(&server.loop) == VX_OK ? 0 : 4;
+}
+
+// ---- the one that faults ----
+
+[[gnu::noinline]] static void fall(volatile uint32_t *at, unsigned depth)
+{
+    if (depth)
+        fall(at, depth - 1);
+    else
+        *at = 1;
+    __asm__ volatile(""); // not a tail call: each depth keeps its frame
+}
+
+// ---- looking ----
+
+// A whole file as a string; false if it cannot be read.
+static bool text_of(struct ns *ns, const char *path, char *out, size_t size)
+{
+    size_t got = 0;
+    int32_t result = ns_read_file(ns, path, out, size - 1, &got);
+    out[result ? 0 : got] = '\0';
+    return !result;
+}
+
+static bool contains(const char *text, const char *want)
+{
+    size_t n = strlen(want);
+    for (; *text; text++) {
+        size_t i = 0;
+        while (i < n && text[i] == want[i])
+            i++;
+        if (i == n)
+            return true;
+    }
+    return false;
+}
+
+// Waits for the launcher's status to hold a line beginning so.
+static bool wait_status(struct ns *ns, const char *want, uint64_t ms)
+{
+    static char status[4096];
+    for (uint64_t end = now() + ms * MS; now() < end; nap(20)) {
+        if (text_of(ns, "/svc/launcher/status", status, sizeof status) && contains(status, want))
+            return true;
+    }
+    vx_print("testsvc: never '%s'", want);
+    return false;
+}
+
+static int32_t tell(struct ns *ns, const char *path, const char *line)
+{
+    return ns_write_file(ns, path, line, strlen(line));
+}
+
+static void verdict(const char *name)
+{
+    static uint32_t before;
+    vx_print("vx-check: m3.%s %s", name, failures == before ? "pass" : "fail");
+    before = failures;
+}
+
+// ---- the default boot's check ----
+
+// The log through the namespace: the launcher's first line is in it.
+static bool log_holds(struct ns *ns, const char *want)
+{
+    static char text[4096];
+    struct ns_file *f;
+    int32_t opened = ns_open(ns, "/svc/log/log", &f);
+    if (opened) {
+        vx_print("testsvc: open the log: %d", opened);
+        return false;
+    }
+    // A line may lie across two reads: the end of one is kept.
+    size_t kept = 0;
+    uint32_t got = 0;
+    bool found = false;
+    int32_t result = 0;
+    size_t total = 0;
+    while (!found && !(result = ns_read(f, 0, text + kept, sizeof text - kept - 1, 0, &got)) &&
+           got) {
+        total += got;
+        text[kept + got] = '\0';
+        found = contains(text, want);
+        size_t all = kept + got;
+        kept = all < 128 ? all : 128;
+        memmove(text, text + all - kept, kept);
+    }
+    if (!found)
+        vx_print("testsvc: not in %llu bytes of log, then %d", (unsigned long long)total, result);
+    ns_close(f);
+    return found;
+}
+
+struct found {
+    struct ns *ns;
+    bool self;
+};
+
+static void see_process(void *ctx, const char *name, enum node_kind kind)
+{
+    struct found *f = ctx;
+    if (kind != NODE_KIND_DIRECTORY)
+        return;
+    char path[64], text[256];
+    size_t n = vx_snprintf(path, sizeof path, "/proc/%s/status", name);
+    path[n] = '\0';
+    if (text_of(f->ns, path, text, sizeof text) && contains(text, "up ")) {
+        n = vx_snprintf(path, sizeof path, "/proc/%s/args", name);
+        path[n] = '\0';
+        f->self = text_of(f->ns, path, text, sizeof text) && is(text, "testsvc up\n");
+    }
+}
+
+static int up(void)
+{
+    struct ns *ns = ns_from_startup();
+    if (!ns)
+        return 2;
+    struct found f = {.ns = ns};
+    EXPECT(ns_list(ns, "/proc", see_process, &f) == 0 && f.self);
+    char text[256];
+    EXPECT(text_of(ns, "/proc/memory", text, sizeof text) && contains(text, "free "));
+    verdict("launcher.boot");
+    EXPECT(log_holds(ns, "text='launcher: "));
+    verdict("log.readable");
+    // Without `loads` a server's files are read, never run (§11.7).
+    struct handle memory = {};
+    uint64_t size;
+    EXPECT(ns_memory(ns, "/boot/bin/testsvc", true, &memory, &size) == NODE_ERROR_DENIED);
+    EXPECT(ns_memory(ns, "/boot/bin/testsvc", false, &memory, &size) == 0);
+    vx_close(&memory);
+    verdict("launcher.no-executable-without-loads");
+    return failures ? 1 : 0;
+}
+
+// ---- the supervision scenario ----
+
+static void check_silent(struct ns *ns)
+{
+    // The one that never answers holds its user, and nobody else.
+    EXPECT(wait_status(ns, "mute starting", 2000));
+    EXPECT(wait_status(ns, "muteuser absent", 1));
+    EXPECT(wait_status(ns, "bystander running", 1));
+    verdict("launcher.silent-holds-its-users");
+}
+
+static void check_namespace(struct ns *ns)
+{
+    struct ns_stat s;
+    EXPECT(ns_stat(ns, "/boot/bin/testsvc", &s) == 0);
+    EXPECT(ns_stat(ns, "/boot/lib", &s) == NODE_ERROR_NOT_FOUND);
+    EXPECT(ns_stat(ns, "/boot/manifests", &s) == NODE_ERROR_NOT_FOUND);
+    EXPECT(ns_stat(ns, "/boot/ctl", &s) == NODE_ERROR_NOT_FOUND);
+    EXPECT(ns_stat(ns, "/svc/bystander", &s) == NODE_ERROR_NOT_FOUND);
+    EXPECT(ns_stat(ns, "/svc/machine/ctl", &s) == NODE_ERROR_NOT_FOUND);
+    // The badge has the echo's tree and no right over its grants.
+    EXPECT(tell(ns, "/svc/echo/ctl", "revoke 1") == NODE_ERROR_DENIED);
+    char text[64];
+    EXPECT(text_of(ns, "/env/GREETING", text, sizeof text) && is(text, "hi"));
+    verdict("launcher.namespace-confined");
+}
+
+static void check_restart(struct ns *ns)
+{
+    char first[64], second[64];
+    EXPECT(text_of(ns, "/svc/echo/greeting", first, sizeof first) && contains(first, "hello "));
+    EXPECT(tell(ns, "/svc/launcher/ctl", "kill echo") == 0);
+    EXPECT(wait_status(ns, "restarts 1\n", 5000));
+    // The next batch with no side effect succeeds, against the new instance.
+    EXPECT(text_of(ns, "/svc/echo/greeting", second, sizeof second) && contains(second, "hello "));
+    EXPECT(!is(first, second));
+    verdict("launcher.restart");
+
+    // Five restarts in 30 s, and the sixth end is the last.
+    for (unsigned i = 2; i <= 6; i++) {
+        char want[32];
+        size_t n = vx_snprintf(want, sizeof want, "echo running restarts %u", i - 1);
+        want[n] = '\0';
+        EXPECT(wait_status(ns, want, 10000));
+        EXPECT(tell(ns, "/svc/launcher/ctl", "kill echo") == 0);
+        n = vx_snprintf(want, sizeof want, i < 6 ? "restarts %u" : "echo failed restarts 5", i);
+        want[n] = '\0';
+        if (i == 6)
+            EXPECT(wait_status(ns, want, 10000));
+    }
+    // It stays down, and its client is told rather than left waiting.
+    nap(500);
+    EXPECT(wait_status(ns, "echo failed restarts 5", 1));
+    EXPECT(!text_of(ns, "/svc/echo/greeting", second, sizeof second));
+    EXPECT(tell(ns, "/svc/launcher/ctl", "restart echo") == 0);
+    EXPECT(wait_status(ns, "echo running", 5000));
+    EXPECT(text_of(ns, "/svc/echo/greeting", second, sizeof second) && contains(second, "hello "));
+    verdict("launcher.sixth-restart-fails");
+}
+
+static void check_crash(struct ns *ns)
+{
+    static char text[8192];
+    EXPECT(wait_status(ns, "crasher exited", 5000));
+    EXPECT(text_of(ns, "/svc/launcher/crash/1", text, sizeof text));
+    EXPECT(contains(text, "crash=user") && contains(text, "program=testsvc"));
+    EXPECT(contains(text, "exception=unmapped address=0x10 "));
+    EXPECT(contains(text, "[registers]") && contains(text, "[backtrace]"));
+    EXPECT(contains(text, "\n3 0x") && contains(text, " testsvc+0x"));
+    EXPECT(contains(text, "[objects]") && contains(text, " r-x "));
+    if (failures)
+        vx_print("testsvc: %s", text);
+    verdict("launcher.crash-record");
+}
+
+struct processes {
+    struct ns *ns;
+    bool echo;
+};
+
+static void see_echo(void *ctx, const char *name, enum node_kind kind)
+{
+    struct processes *p = ctx;
+    if (kind != NODE_KIND_DIRECTORY)
+        return;
+    char path[64], text[256];
+    size_t n = vx_snprintf(path, sizeof path, "/proc/%s/status", name);
+    path[n] = '\0';
+    if (!text_of(p->ns, path, text, sizeof text) || !contains(text, "echo "))
+        return;
+    EXPECT(contains(text, " running "));
+    n = vx_snprintf(path, sizeof path, "/proc/%s/args", name);
+    path[n] = '\0';
+    p->echo = text_of(p->ns, path, text, sizeof text) && is(text, "testsvc echo\n");
+}
+
+static void check_proc(struct ns *ns)
+{
+    struct processes p = {.ns = ns};
+    EXPECT(ns_list(ns, "/proc", see_echo, &p) == 0 && p.echo);
+    char text[256];
+    EXPECT(text_of(ns, "/proc/memory", text, sizeof text) && contains(text, "total "));
+    struct ns_file *f;
+    uint32_t got = 0;
+    EXPECT(ns_open(ns, "/proc/cpu", &f) == 0);
+    EXPECT(ns_read(f, 0, text, sizeof text - 1, 0, &got) == 0 && got > 5 &&
+           !memcmp(text, "busy ", 5));
+    ns_close(f);
+    verdict("launcher.proc");
+}
+
+// /srv/echo hands out a connection of its own.
+static void check_srv(struct ns *ns)
+{
+    struct ns_file *f;
+    struct wire_client *client;
+    uint32_t fid;
+    EXPECT(ns_open(ns, "/srv/echo", &f) == 0);
+    EXPECT(ns_file_session(f, &client, &fid) == 0);
+    static struct node_builder b;
+    static uint8_t data[WIRE_MAX] __attribute__((aligned(8)));
+    struct wire_message reply = {.data = data, .capacity = sizeof data};
+    node_build(&b);
+    node_build_export(&b, fid);
+    const struct node_batch_reply *out = nullptr;
+    EXPECT(node_build_call(&b, client, &reply, &out, now() + 10000 * MS) == 0 && !out->failure);
+    struct handle service = out ? wire_take(&reply.handles, out->handle) : (struct handle){};
+    wire_message_release(&reply);
+    ns_close(f);
+    EXPECT(service.value);
+    EXPECT(ns_mount(ns, service, "", "/posted", NS_REPLACE, 0) == 0);
+    char text[64];
+    EXPECT(text_of(ns, "/posted/greeting", text, sizeof text) && contains(text, "hello "));
+    verdict("launcher.srv");
+}
+
+static void check_after(struct ns *ns)
+{
+    // The hardware service that does not start: retried, failed, no reset.
+    EXPECT(wait_status(ns, "hwfail failed restarts 5", 10000));
+    EXPECT(wait_status(ns, "bystander running", 1));
+    verdict("launcher.hardware-start-failure");
+    // The silent one is killed at its deadline, and then its user starts.
+    EXPECT(wait_status(ns, "mute exited", 15000));
+    EXPECT(wait_status(ns, "muteuser running", 5000));
+    verdict("launcher.silent-killed");
+}
+
+// ---- programs of the checker's own (§7.1 to §7.3, §5.2) ----
+
+static void kid_note(const char *note)
+{
+    if (is(note, "interrupt"))
+        vx_exits(7, "interrupted");
+}
+
+// Takes notes, then posts a tree of its own on /srv: what it posts says it is
+// ready for them.
+static int noted(void)
+{
+    struct ns *ns = ns_from_startup();
+    struct handle endpoint = {}, badge = {};
+    if (!ns || vx_notify(kid_note) != VX_OK || vx_endpoint_create(&endpoint) != VX_OK ||
+        vx_badge_create(endpoint, 1, &badge) != VX_OK)
+        return 2;
+    server.tree = nodetree_new(&(struct nodetree_config){.heap = nodeserve_heap});
+    if (!server.tree)
+        return 2;
+    nodetree_add_text(nodetree_root(server.tree), "greeting", greeting, nullptr, nullptr);
+    if (dispatch_init(&server.loop, &(struct dispatch_config){}) != VX_OK ||
+        nodeserve_start(&server.serve, &(struct nodeserve_config){.self = vx_self(),
+                                                                  .endpoint = endpoint,
+                                                                  .tree = server.tree,
+                                                                  .dispatcher = &server.loop}) !=
+            VX_OK ||
+        nodeserve_grant(&server.serve, 1, "/", NODE_RIGHTS_READ) != VX_OK ||
+        ns_post(ns, "/srv", "kid", badge, (struct handle){}, (struct handle){}) != 0)
+        return 3;
+    return dispatch_run(&server.loop) == VX_OK ? 0 : 4;
+}
+
+struct kid {
+    struct ns *ns;
+    struct handle domain, status, notes;
+};
+
+static enum vx_status enrol(void *ctx, struct handle domain)
+{
+    struct kid *k = ctx;
+    return vx_proc_register(k->ns, "kid", domain, k->status, k->notes) ? VX_INVALID : VX_OK;
+}
+
+// Launches this program again with the part `what`, registered with the
+// launcher, with /srv if the checker's.
+static bool launch(struct ns *ns, struct vx_images *images, const char *what, struct kid *k)
+{
+    *k = (struct kid){.ns = ns};
+    static struct ns_member member[16];
+    uint32_t members = ns_members(ns, member, 16);
+    struct vx_ns_grant srv = {};
+    for (uint32_t i = 0; i < members && i < 16; i++) {
+        if (is(member[i].path, "/srv"))
+            srv = (struct vx_ns_grant){
+                .handle = member[i].service, .path = "/srv", .subpath = member[i].subpath};
+    }
+    const char *args[] = {what};
+    const struct vx_program program = {.image = "bin/testsvc",
+                                       .name = "kid",
+                                       .args = args,
+                                       .arg_count = 1,
+                                       .authorities = VX_AUTH_LOG,
+                                       .max_priority = 5,
+                                       .budget_pages = 512,
+                                       .ns = &srv,
+                                       .ns_count = srv.handle.value ? 1 : 0,
+                                       .images = images,
+                                       .started = enrol,
+                                       .ctx = k,
+                                       .status = &k->status,
+                                       .notes = &k->notes};
+    const char *why = "";
+    enum vx_status status = vx_launch(vx_self(), &program, &k->domain, &why);
+    if (status != VX_OK)
+        vx_print("testsvc: %s: %s answered %u", what, why, status);
+    return status == VX_OK;
+}
+
+// How it ended, within a few seconds.
+static struct vx_exit end_of(struct kid *k)
+{
+    struct vx_exit end = {};
+    struct vx_domain_status s = {};
+    if (vx_wait_dead(k->domain, now() + 10000 * MS, &s) != VX_OK) {
+        vx_domain_kill(k->domain, 1);
+        vx_print("testsvc: a child did not end");
+    } else {
+        vx_exit_read(vx_self(), k->domain, k->status, &end);
+    }
+    vx_close(&k->domain);
+    vx_close(&k->status);
+    vx_close(&k->notes);
+    return end;
+}
+
+struct listed {
+    struct ns *ns;
+    const char *name; // the process's
+    uint64_t pid;     // the highest of that name
+    unsigned count;
+};
+
+static void see_listed(void *ctx, const char *name, enum node_kind kind)
+{
+    struct listed *l = ctx;
+    if (kind != NODE_KIND_DIRECTORY)
+        return;
+    char path[64], text[256];
+    size_t n = vx_snprintf(path, sizeof path, "/proc/%s/status", name);
+    path[n] = '\0';
+    size_t want = strlen(l->name);
+    if (!text_of(l->ns, path, text, sizeof text) || memcmp(text, l->name, want) ||
+        text[want] != ' ')
+        return;
+    uint64_t pid = 0;
+    for (const char *c = name; *c; c++)
+        pid = pid * 10 + (uint64_t)(*c - '0');
+    l->pid = pid > l->pid ? pid : l->pid;
+    l->count++;
+}
+
+static bool to_process(struct ns *ns, uint64_t pid, const char *file, const char *text)
+{
+    char path[64];
+    size_t n = vx_snprintf(path, sizeof path, "/proc/%llu/%s", (unsigned long long)pid, file);
+    path[n] = '\0';
+    return !tell(ns, path, text);
+}
+
+static struct listed find(struct ns *ns, const char *name)
+{
+    struct listed l = {.ns = ns, .name = name};
+    ns_list(ns, "/proc", see_listed, &l);
+    return l;
+}
+
+static _Atomic uint32_t noted_self;
+
+static void own_note(const char *note)
+{
+    if (is(note, "interrupt"))
+        atomic_fetch_add(&noted_self, 1);
+}
+
+static bool posted_appears(struct ns *ns)
+{
+    struct ns_stat s;
+    for (uint64_t end = now() + 10000 * MS; now() < end; nap(20)) {
+        if (!ns_stat(ns, "/srv/kid", &s))
+            return true;
+    }
+    return false;
+}
+
+// The connection /srv/kid hands out, mounted at /kid.
+static bool reach_posted(struct ns *ns)
+{
+    struct ns_file *f;
+    struct wire_client *client;
+    uint32_t fid;
+    if (ns_open(ns, "/srv/kid", &f))
+        return false;
+    static struct node_builder b;
+    static uint8_t data[WIRE_MAX] __attribute__((aligned(8)));
+    struct wire_message reply = {.data = data, .capacity = sizeof data};
+    struct handle service = {};
+    const struct node_batch_reply *out = nullptr;
+    if (!ns_file_session(f, &client, &fid)) {
+        node_build(&b);
+        node_build_export(&b, fid);
+        if (!node_build_call(&b, client, &reply, &out, now() + 10000 * MS) && !out->failure)
+            service = wire_take(&reply.handles, out->handle);
+    }
+    wire_message_release(&reply);
+    ns_close(f);
+    return service.value && !ns_mount(ns, service, "", "/kid", NS_REPLACE, 0);
+}
+
+static void check_children(struct ns *ns)
+{
+    static struct vx_images images;
+    EXPECT(vx_images_from_ns(&images, vx_self(), ns, "/bin/testsvc") == 0);
+
+    // A fault of a program of ours leaves a record, and the map has its
+    // libraries.
+    struct kid k;
+    EXPECT(launch(ns, &images, "kid-fault", &k));
+    struct vx_exit end = end_of(&k);
+    EXPECT(end.cause == VX_CAUSE_KILLED || end.cause == VX_CAUSE_FAULT);
+    static char text[8192];
+    EXPECT(text_of(ns, "/svc/launcher/crash/2", text, sizeof text));
+    EXPECT(contains(text, "program=kid") && contains(text, " liburt.so+0x"));
+    EXPECT(contains(text, " testsvc+0x") && contains(text, " r-x "));
+    if (failures)
+        vx_print("testsvc: %s", text);
+    verdict("launcher.child-crash-record");
+
+    // One that handles no notes ends at the first, with the note as message;
+    // `kill` ends one too.
+    EXPECT(launch(ns, &images, "kid-deaf", &k));
+    struct listed l = find(ns, "kid");
+    EXPECT(l.count == 1 && to_process(ns, l.pid, "note", "go away"));
+    end = end_of(&k);
+    EXPECT(end.cause == VX_EXIT_NOTE && is(end.message, "go away"));
+    EXPECT(launch(ns, &images, "kid-deaf", &k));
+    l = find(ns, "kid");
+    EXPECT(l.count == 1 && to_process(ns, l.pid, "ctl", "kill"));
+    end = end_of(&k);
+    EXPECT(end.cause == VX_CAUSE_KILLED);
+    verdict("launcher.notes");
+
+    // A program posts on /srv, and a note to the group reaches it, its parent
+    // and the rest.
+    EXPECT(vx_notify(own_note) == VX_OK);
+    struct kid deaf;
+    EXPECT(launch(ns, &images, "kid-noted", &k));
+    EXPECT(posted_appears(ns));
+    char greeted[64];
+    EXPECT(reach_posted(ns) && text_of(ns, "/kid/greeting", greeted, sizeof greeted) &&
+           contains(greeted, "hello "));
+    // A taken name is refused while its server lives.
+    struct handle mine = {}, badge = {};
+    EXPECT(vx_endpoint_create(&mine) == VX_OK && vx_badge_create(mine, 1, &badge) == VX_OK);
+    EXPECT(ns_post(ns, "/srv", "kid", badge, (struct handle){}, (struct handle){}) ==
+           NODE_ERROR_EXISTS);
+    // What the launcher would map for a registered program is checked: a
+    // status page that could be taken away under it is refused.
+    struct handle domain = {}, loose = {};
+    EXPECT(vx_domain_create(VX_AUTH_LOG, 5, 64, &domain) == VX_OK);
+    EXPECT(vx_mem_create(1, VX_MEM_RESIZABLE, 4, &loose) == VX_OK);
+    EXPECT(vx_proc_register(ns, "loose", domain, loose, (struct handle){}) == NODE_ERROR_INVALID);
+    vx_domain_kill(domain, 0);
+    vx_close(&domain);
+    vx_close(&loose);
+    verdict("launcher.posted");
+
+    EXPECT(launch(ns, &images, "kid-deaf", &deaf));
+    struct listed self = find(ns, "check");
+    EXPECT(self.count == 1 && to_process(ns, self.pid, "notepg", "interrupt"));
+    end = end_of(&k);
+    EXPECT(end.cause == VX_CAUSE_EXIT && end.code == 7);
+    end = end_of(&deaf);
+    EXPECT(end.cause == VX_EXIT_NOTE);
+    for (uint64_t until = now() + 5000 * MS; !atomic_load(&noted_self) && now() < until;)
+        nap(10);
+    EXPECT(atomic_load(&noted_self) == 1);
+    verdict("launcher.process-group");
+
+    // The dead server's name is free again, and the post is withdrawn by its
+    // poster.
+    EXPECT(vx_badge_create(mine, 2, &badge) == VX_OK);
+    EXPECT(ns_post(ns, "/srv", "kid", badge, (struct handle){}, (struct handle){}) == 0);
+    struct ns_stat s;
+    EXPECT(ns_stat(ns, "/srv/kid", &s) == 0);
+    EXPECT(ns_remove(ns, "/srv/kid") == 0 && ns_stat(ns, "/srv/kid", &s) == NODE_ERROR_NOT_FOUND);
+    vx_close(&mine);
+    verdict("launcher.post-ends-with-server");
+    vx_images_close(&images);
+}
+
+static int checker(void)
+{
+    struct ns *ns = ns_from_startup();
+    if (!ns)
+        return 2;
+    check_silent(ns);
+    check_namespace(ns);
+    check_restart(ns);
+    check_crash(ns);
+    check_proc(ns);
+    check_srv(ns);
+    check_children(ns);
+    check_after(ns);
+    ns_free(ns);
+    return failures ? 1 : 0;
+}
+
+int vx_main(void)
+{
+    const char *part = vx_arg(1);
+    if (!part)
+        return 2;
+    if (is(part, "echo") || is(part, "hang"))
+        return serve();
+    if (is(part, "kid-fault")) {
+        vx_free((void *)16); // faults inside liburt
+        return 0;
+    }
+    if (is(part, "kid-deaf"))
+        nap(0);
+    if (is(part, "kid-noted"))
+        return noted();
+    if (is(part, "linger")) {
+        // Long enough for beats to stop and the watchdog's gate to say so,
+        // and less than the 30 s in which it says so without any beat.
+        nap(16000);
+        vx_print("vx-check: m3.launcher.hung-remote-member pass");
+        return 0;
+    }
+    if (is(part, "mute") || is(part, "idle"))
+        nap(0);
+    if (is(part, "crash")) {
+        fall((volatile uint32_t *)16, 3);
+        return 0;
+    }
+    if (is(part, "nostart"))
+        vx_exits(1, "no hardware to drive");
+    if (is(part, "up"))
+        return up();
+    if (is(part, "check"))
+        return checker();
+    return 2;
+}

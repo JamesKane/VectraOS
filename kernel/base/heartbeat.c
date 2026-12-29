@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: BSD-2-Clause
+#include <kbase/heartbeat.h>
+#include <stdatomic.h>
+
+static _Atomic uint64_t last; // the newest beat, plus 1; 0: none yet
+static bool gated, refused;
+static uint64_t started;
+
+void heartbeat_init(bool unconfirmed, uint64_t now)
+{
+    gated = unconfirmed;
+    refused = false;
+    started = now;
+    atomic_store(&last, 0);
+}
+
+void heartbeat_beat(uint64_t now)
+{
+    atomic_store(&last, now + 1);
+}
+
+enum heartbeat_gate heartbeat_gate(uint64_t now)
+{
+    if (!gated)
+        return HEARTBEAT_OPEN;
+    uint64_t beat = atomic_load(&last);
+    // A beat another core sent after `now` was read is fresh.
+    if (beat && (beat > now || now - (beat - 1) <= HEARTBEAT_FRESH_NS)) {
+        bool back = refused;
+        refused = false;
+        return back ? HEARTBEAT_RESTORED : HEARTBEAT_OPEN;
+    }
+    if (refused || (!beat && now - started < HEARTBEAT_FIRST_NS))
+        return HEARTBEAT_CLOSED;
+    refused = true;
+    return HEARTBEAT_REFUSED;
+}

@@ -258,6 +258,19 @@ Secrets are zeroed on close (`memset_explicit`) and never copied into a second b
 
 Not in the first release candidate; the volume keeps its key-slot type. Kept for when it returns: a McCallum-Relyea answerer (Tang's model: being on the network unlocks the disk) on its own unauthenticated listener, with a 5 s request deadline, at most 4 concurrent, a rate limit, an optional allow list and a key rotation command. A node must be able to ask **before** its own volume is open `[changed: F-services-18]`.
 
+### 3.6a log
+
+One service, statically linked, of the remote set (M3). Started with the log's
+memory (`resource debuglog`) and its endpoint. It keeps no records of its own:
+each reader goes over the kernel's ring (kernel §3.8), so a restart loses
+nothing the ring holds. Tree:
+
+| File | Content |
+|---|---|
+| `log` | a stream, each open its own: the records still in the ring, oldest first, then those that follow. One line a record, entry grammar (system §15): `seq= time= severity= domain= core= text=`, time in nanoseconds on the counter clock, newlines and NULs in the text shown as spaces; `lost=N` where the ring overwrote N records before the reader came to them. A read with `wait` is held (and cancellable); one without answers `wouldBlock` when it has had everything |
+| `status` | `slots=`, `readers=`, `lost=` |
+| `ctl` | the endpoint holder's grant records (system §4.7) |
+
 ### 3.7 time
 
 - `status`: source, UTC text, ns since epoch. `ctl` (admin): `set YYYY-MM-DDThh:mm:ssZ`.
@@ -315,9 +328,10 @@ Both are the launcher's `[changed: F-services-37, F-services-38]`. It is every d
 ```
 - The launcher learns of ends through `domain_watch` (DOMAIN_GONE on an endpoint, no source limit) and reads end code, cause, CPU time and pages with `info(domain)`; a fault call carries the thread handle for registers ([kernel §3.3, §4.3](kernel.md)).
 - `status`: Plan 9 columns. Fields the kernel does not provide are not faked (Q8).
+- As built in M3: N counts the services' instances from 1; `status` is one line, `name pid state cpu-ms pages priority`; `args` is the program and the manifest's arguments, quoted (§2.7); `cpu` gives `busy N`, and a second read from the start on one open waits for a change; `memory` gives `total N` and `free N` in bytes. `/proc` is mounted by manifest and shows every service; the narrower `own` scope waits for jobs.
 - `ctl`: `kill`. There is no `stop`/`start`.
-- `note`: only the notes the runtime can deliver; others are refused.
-- N is never reused within a boot (use a 64-bit sequence).
+- `note`: any text of at most 127 bytes ([system §7.2](system.md)); `notepg` sends it to the process group.
+- N is never reused within a boot (use a 64-bit sequence). Registered children have their own ([system §7.3](system.md)).
 - Grant scope: `own` (the caller's job and below, default), `all`. Processes holding hardware are not killable by anyone but the launcher.
 - `/proc/cpu`: `busy N` percent, sampled 1 Hz only while open; read waits for a change.
 
@@ -332,7 +346,8 @@ attributes: Crash:Kind Program Pid Time Fault Address Count (Message for kernel)
 | Policy | Value (read) |
 |---|---|
 | merge | same program, exception, object-relative pc within 10 s → count++ (also across restarts of the recorder) |
-| keep | 32 records, 4 MiB, oldest evicted |
+| as built | the launcher's `crash/N` (system §7.3). Objects are the code segments listed in the process's status page: a dynamic program's libraries and `ld` among them |
+| keep | 32 records, 4 MiB; the one longest unseen is evicted. A merged fault raises the count and keeps the first one's detail; the 10 s run from the last one (`lib/crashlog`) |
 | no volume | kept in memory; readable over a remote session |
 
 Kernel panics: the next boot verifies the record, user space stores it as kind `kernel` and clears it, and `panic-record` (§3.3) returns it. Its layout and place are defined only in [kernel §4.5](kernel.md). On the Orange Pi 6 Plus RAM reads zero after a reset, so expect it to be lost; the serial console is the panic channel there.

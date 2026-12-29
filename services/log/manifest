@@ -1,0 +1,9 @@
+# The log service (M3; kernel §3.8): the kernel's log ring as a tree. One of the
+# remote set.
+service log
+program log
+describe the kernel log
+export
+srv
+restart always
+resource debuglog

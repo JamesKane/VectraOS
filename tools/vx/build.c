@@ -3,7 +3,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#include <elf/elf.h>
+#include <elf/dynamic.h>
 #include "vx.h"
 
 struct action {
@@ -205,6 +205,20 @@ const char *image_path(const struct config *c, const char *arch, const char *env
     die("bad kind");
 }
 
+// The static form of a shlib, which images without a loader link.
+static const char *archive_path(const struct config *c, const char *arch, const char *env,
+                                const struct module *m)
+{
+    return fmt("%s/lib%s.a", out_dir(c, arch, env, m), m->mod.name);
+}
+
+// A shlib's start code: what each program that loads it links into itself.
+static const char *start_path(const struct config *c, const char *arch, const char *env,
+                              const struct module *m)
+{
+    return fmt("%s/lib%s-start.a", out_dir(c, arch, env, m), m->mod.name);
+}
+
 #define PUSH(list, ...)                                                                            \
     do {                                                                                           \
         const char *const items_[] = {__VA_ARGS__};                                                \
@@ -265,6 +279,8 @@ static void include_flags(const struct config *c, const struct target *t, struct
         push(a, fmt("-I%s/%s/include", c->tools.root, all[i]->dir));
         if (is(t, "host"))
             push(a, fmt("-I%s/%s/host", c->tools.root, all[i]->dir));
+        if (all[i]->mod.interface_count)
+            push(a, fmt("-I%s", interface_include(c, all[i])));
     }
 }
 
@@ -299,11 +315,16 @@ static const char *compile(struct config *c, struct plan *p, const struct target
     // there is no __tls_get_addr to ask.
     if (is(t, "user") && m->mod.kind == MOD_LIB)
         push(&a->argv, "-ftls-model=initial-exec");
+    // TLS descriptors on both arches, which ld answers itself (system §11.5):
+    // they are arm64's only way, and there is no __tls_get_addr.
+    if (is(t, "user") && m->mod.kind == MOD_SHLIB && !strcmp(t->arch, "amd64"))
+        push(&a->argv, "-mtls-dialect=gnu2");
     if (!strcmp(m->mod.name, "rt"))
         push(&a->argv, "-fno-builtin");
     include_flags(c, t, m, &a->argv);
     push(&a->argv, fmt("-DVX_ABI_STAMP=0x%sull", header_stamp(c, "abi")));
     push(&a->argv, fmt("-DVX_BOOT_STAMP=0x%sull", header_stamp(c, "handoff")));
+    push(&a->argv, fmt("-DVX_LOADER_STAMP=0x%sull", header_stamp(c, "ldabi")));
     PUSH(&a->argv, "-MD", "-MF", a->depfile, "-MT", a->out, "-c");
     push(&a->argv, fmt("%s/%s/%s", c->tools.root, m->dir, source));
     push(&a->argv, "-o");
@@ -346,6 +367,21 @@ static size_t append(uint8_t *desc, size_t at, const void *data, size_t n)
     return at + n;
 }
 
+static size_t append_interface(uint8_t *desc, size_t at, struct module *m)
+{
+    at = append(desc, at, m->mod.name, strlen(m->mod.name) + 1);
+    return append(desc, at, interface_hash(m), 32);
+}
+
+static bool named(const char *const *list, size_t count, const char *name)
+{
+    for (size_t i = 0; i < count; i++) {
+        if (!strcmp(list[i], name))
+            return true;
+    }
+    return false;
+}
+
 static const char *notes(struct config *c, struct plan *p, const struct target *t, struct module *m)
 {
     struct list lines = {};
@@ -359,19 +395,26 @@ static const char *notes(struct config *c, struct plan *p, const struct target *
     n = append(desc, n, stamp, strlen(stamp) + 1);
     add_note(&lines, "stamp", 1, desc, n);
 
-    if (m->mod.kind == MOD_SHLIB) {
-        n = append(desc, 0, m->mod.name, strlen(m->mod.name) + 1);
-        n = append(desc, n, interface_hash(m), 32);
-        add_note(&lines, "interface", 2, desc, n);
-    }
+    // What a dynamic image carries and what it was built against: its own
+    // interface and the libraries', and the interfaces that are no library's.
+    bool dynamic = m->mod.kind == MOD_SHLIB || m->mod.kind == MOD_PROGRAM;
     struct module *all[512];
     size_t count = closure(m, all);
     n = 0;
+    if (m->mod.kind == MOD_SHLIB)
+        n = append_interface(desc, n, m);
     for (size_t i = 0; i < count; i++) {
-        if (all[i] == m || all[i]->mod.kind != MOD_SHLIB)
-            continue;
-        n = append(desc, n, all[i]->mod.name, strlen(all[i]->mod.name) + 1);
-        n = append(desc, n, interface_hash(all[i]), 32);
+        if (named(m->mod.provides, m->mod.provides_count, all[i]->mod.name))
+            n = append_interface(desc, n, all[i]);
+    }
+    if (n)
+        add_note(&lines, "interface", 2, desc, n);
+
+    n = 0;
+    for (size_t i = 0; dynamic && i < count; i++) {
+        if (all[i] != m && (all[i]->mod.kind == MOD_SHLIB ||
+                            named(m->mod.requires, m->mod.requires_count, all[i]->mod.name)))
+            n = append_interface(desc, n, all[i]);
     }
     if (n)
         add_note(&lines, "needs", 3, desc, n);
@@ -403,12 +446,23 @@ static void link_module(struct config *c, struct plan *p, const struct target *t
     struct action *a = add(p, m->depth + 1, out);
     const char *tmp = fmt("%s.tmp", out);
 
+    // A dynamic image links the shared form of a shlib, and a program its start
+    // code too; a static one links the archive.
     struct list libs = {};
     struct module *all[512];
     size_t count = closure(m, all);
+    bool dynamic = m->mod.kind == MOD_SHLIB || m->mod.kind == MOD_PROGRAM;
     for (size_t i = 0; i < count && m->mod.kind != MOD_LIB; i++) {
-        if (all[i] != m && all[i]->mod.source_count)
+        if (all[i] == m || !all[i]->mod.source_count)
+            continue;
+        if (all[i]->mod.kind != MOD_SHLIB) {
             push(&libs, image_path(c, t->arch, t->env, all[i]));
+            continue;
+        }
+        if (m->mod.kind == MOD_PROGRAM && all[i]->mod.start_count)
+            push(&libs, start_path(c, t->arch, t->env, all[i]));
+        push(&libs, dynamic ? image_path(c, t->arch, t->env, all[i])
+                            : archive_path(c, t->arch, t->env, all[i]));
     }
 
     if (m->mod.kind == MOD_LIB) {
@@ -429,11 +483,14 @@ static void link_module(struct config *c, struct plan *p, const struct target *t
             push(&a->argv, fmt("%s/lib/rt/static.ld", c->tools.root));
             push(&a->inputs, fmt("%s/lib/rt/static.ld", c->tools.root));
         } else if (m->mod.kind == MOD_SHLIB) {
-            PUSH(&a->argv, "-shared", "-z", "now", "-z", "relro", "-z", "defs", "-soname");
+            PUSH(&a->argv, "-shared", "-z", "now", "-z", "relro", "-z", "defs", "--hash-style=sysv",
+                 "--exclude-libs", "ALL", "-soname");
             push(&a->argv, fmt("lib%s.so", m->mod.name));
         } else {
-            PUSH(&a->argv, "-pie", "--dynamic-linker=/lib/ld", "-z", "now", "-z", "relro", "-z",
-                 "nocopyreloc");
+            // What a header marks VX_EXPORT is a plugin's to call.
+            PUSH(&a->argv, "-pie", "--dynamic-linker=" ELF_INTERPRETER_PATH, "-z", "now", "-z",
+                 "relro", "-z", "nocopyreloc", "--hash-style=sysv", "--exclude-libs", "ALL",
+                 "--export-dynamic");
         }
         push_all(&a->argv, objects);
         const char *note = notes(c, p, t, m);
@@ -453,6 +510,40 @@ static void plan_module(struct config *c, struct plan *p, const struct target *t
     struct list objects = {};
     sources_of(c, p, t, m, &objects);
     link_module(c, p, t, m, &objects);
+    if (m->mod.kind != MOD_SHLIB)
+        return;
+
+    // The archive for static images, and the start code on its own.
+    struct list starts = {};
+    for (size_t i = 0; i < m->mod.start_count; i++)
+        push(&starts, compile(c, p, t, m, m->mod.starts[i]));
+    struct action *a = add(p, m->depth + 1, archive_path(c, t->arch, t->env, m));
+    PUSH(&a->argv, c->tools.ar, "rcsD", fmt("%s.tmp", a->out));
+    push_all(&a->argv, &objects);
+    push_all(&a->argv, &starts);
+    push_all(&a->inputs, &objects);
+    push_all(&a->inputs, &starts);
+    if (!starts.n)
+        return;
+    a = add(p, m->depth + 1, start_path(c, t->arch, t->env, m));
+    PUSH(&a->argv, c->tools.ar, "rcsD", fmt("%s.tmp", a->out));
+    push_all(&a->argv, &starts);
+    push_all(&a->inputs, &starts);
+}
+
+// A dynamic image must be what ld accepts (system §11.3).
+static void check_dynamic(const char *path, const char *arch, bool program)
+{
+    size_t size;
+    char *data = read_file(path, &size);
+    static struct elf_image e;
+    enum elf_error error =
+        elf_image_open(&e, data, size, !strcmp(arch, "arm64") ? ELF_ARM64 : ELF_AMD64, 1u << 28);
+    if (error)
+        die("%s: %s (relocation type %u)", path, elf_error_text(error), e.refused_type);
+    if (e.program != program)
+        die("%s: %s", path, program ? "names no interpreter" : "names an interpreter");
+    free(data);
 }
 
 // A static image must be what a loader accepts (M00-1 §3.3).
@@ -486,6 +577,7 @@ static bool wanted(const struct config *c, const struct target *t, const struct 
 
 void build_all(struct config *c)
 {
+    generate_interfaces(c);
     struct plan p = {};
     for (size_t k = 0; k < sizeof targets / sizeof *targets; k++) {
         for (size_t i = 0; i < c->graph.n; i++) {
@@ -497,8 +589,14 @@ void build_all(struct config *c)
     for (size_t k = 0; k < sizeof targets / sizeof *targets; k++) {
         for (size_t i = 0; i < c->graph.n; i++) {
             struct module *m = c->graph.order[i];
-            if (m->mod.kind == MOD_STATIC && wanted(c, &targets[k], m))
-                check_static(image_path(c, targets[k].arch, targets[k].env, m), targets[k].arch);
+            if (!m->mod.source_count || !wanted(c, &targets[k], m))
+                continue;
+            const char *arch = targets[k].arch;
+            if (m->mod.kind == MOD_STATIC)
+                check_static(image_path(c, arch, targets[k].env, m), arch);
+            if (m->mod.kind == MOD_SHLIB || m->mod.kind == MOD_PROGRAM)
+                check_dynamic(image_path(c, arch, targets[k].env, m), arch,
+                              m->mod.kind == MOD_PROGRAM);
         }
     }
 }
@@ -506,6 +604,7 @@ void build_all(struct config *c)
 void build_tests(struct config *c, struct list *exes)
 {
     static const struct target host = {"host", "host"};
+    generate_interfaces(c);
     struct plan p = {};
     bool planned[512] = {};
     for (size_t i = 0; i < c->graph.n; i++) {
@@ -516,7 +615,9 @@ void build_tests(struct config *c, struct list *exes)
         size_t count = closure(m, all);
         struct list libs = {};
         for (size_t k = 0; k < count; k++) {
-            if (!all[k]->mod.source_count)
+            // A shared library is the machine's own runtime (urt): it does not
+            // build for the host, where a test stands in for what it uses.
+            if (!all[k]->mod.source_count || all[k]->mod.kind == MOD_SHLIB)
                 continue;
             size_t at = 0;
             while (c->graph.order[at] != all[k])

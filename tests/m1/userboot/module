@@ -1,5 +1,6 @@
-name userboot
+# The first program of the check boots; services/userboot is the system's.
+name userboot-test
 kind static
 targets user
 src userboot.c
-deps launch urt sys abi bootimg elf rt
+deps bootstart launch urt sys abi bootimg elf rt

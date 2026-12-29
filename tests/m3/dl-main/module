@@ -1,0 +1,5 @@
+name dl-main
+kind program
+src main.c
+deps base mid plugapi urt sys abi rt
+provides plugapi

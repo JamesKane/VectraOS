@@ -19,6 +19,10 @@ restart; the log is readable; programs load shared libraries.
 | heartbeat interface to the watchdog | the remote set's members beyond supervisor, log, `/proc` |
 | `ld`, shared libraries, plugins (`dlopen`) | replacing pushed images on a running machine (M8) |
 
+Added by the owner (2026-12-28), and owed at this and every later exit: the
+website update and the `vx telemetry` tool for its codebase section
+([working rules](README.md#working-rules)).
+
 ## Parts
 
 | Part | Design |
@@ -109,3 +113,69 @@ On both arches:
 ## Questions
 
 None.
+
+## Results
+
+Shown in QEMU 11.2 on arm64 (`virt`, GICv3, Cortex-A76) and amd64 (`q35`, Ivy
+Bridge), 4 cores, 2026-12-28.
+
+| Exit criterion | Shown by |
+|---|---|
+| boots to a launcher running services from manifests; a bad manifest names file and line | the `boot` and `bad-manifest` scenarios (`tests/m3/scenarios`), run by `./vx boot` |
+| restart and retry, sixth restart `failed`, a silent dependency holds only its users | the `supervision` scenario |
+| a held read cancelled and dropped by the server | `tests/m3/node/test_held.c`, `tests/m3/session`, `tests/m3/ns` |
+| no path that was not handed out | `tests/m3/ns`; `launcher.namespace-confined` |
+| crash record; `/proc` and the log readable | the `supervision` and `boot` scenarios |
+| a hung remote-set member stops the heartbeat | the `hung` scenario: the kernel's refusal to refresh. The reset itself needs the board |
+| shared library text, interface hash refused by name, thread-locals across `dlopen`, plugins | `tests/m3/dl-test` |
+| fuzz reports | [decoder](reports/M03-wire-decoder-fuzz.md), [Node server](reports/M03-node-server-fuzz.md), [ELF](reports/M03-elf-parser-fuzz.md); the manifest parser has `tools/fuzz-manifest.sh` |
+
+Loader budgets, emulated (arm64 / amd64): `dl.bind_toolkit` 747 / 529 µs
+against 3 ms, `dl.private_per_process` 32 KiB. No toolkit exists, so both
+measure the loader test with `liburt`. `kernel.ipc_rtt` 86 / 97 µs (M2:
+81 / 77; the amd64 rise is unexplained, and emulated). `size.kernel`
+(release) 138 / 146 KiB against 800 KiB.
+
+All of `./vx test`, `check`, `boot`, `boot --slots`, `--release`, `--control`
+and `repro` pass, and 30 of 30 boots per arch. After the review's fixes the
+decoder, Node server, manifest and ELF fuzzers ran again (300 s each; 196M,
+1.5M, 27M and 10M inputs) with no findings.
+
+### Changed while building
+
+Each is written in the design it changes.
+
+- The launcher pushes grant records to a server; a restarted server does not
+  ask for them (system §5.1).
+- A hardware service that fails to start is retried and then `failed`, with no
+  reset; a fault after it has run still resets (owner, system §7.3).
+- Programs outside the remote set now link dynamically by default.
+- A new operation, `heartbeat`, held by an authority only the launcher gets
+  (M01-1, kernel §4.5).
+- A review of the isolation-critical code found ten defects, among them three
+  ways for another program to crash or stall the launcher or a server. All are
+  fixed.
+
+### Findings
+
+Closed as listed under "Findings to close", with these limits:
+
+| ids | Limit |
+|---|---|
+| F-system-13 | unclosed bulk writes report their error at close; there is no linear file type |
+| F-system-19 | stdio handles are in the startup block; `posix_spawn` and fdio are not in v1 |
+| F-system-23, F-desktop-29 | the badge and grant halves; the store is M5 |
+| F-system-115 | the lexer and the manifest grammar; no second grammar exists yet |
+| F-system-119 | about the original language's strings; does not apply to C |
+| F-system-121 | answered by refusing duplicate exports and copy relocations |
+| F-services-37 | `/proc`'s narrower `own` scope waits for jobs |
+| F-services-38 | one crash writer, records in memory; a kernel panic record is not yet turned into a crash record (stored records, M12) |
+
+### Not shown, and not built
+
+- Per-client services: the launcher stops the boot on `export per-client`.
+- The launcher handles faults and `/proc` only for services and for children
+  their parent registers; an unregistered child that faults ends with a fault
+  code and no record.
+- The loops bounded after the review against a peer that never stops producing
+  have no test.

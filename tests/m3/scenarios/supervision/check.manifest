@@ -1,0 +1,13 @@
+service check
+program testsvc
+arg check
+env GREETING=hi
+use echo
+mount /boot/bin bootfs/bin
+mount /proc proc
+mount /srv srv
+mount /bin bootfs/bin
+mount /lib bootfs/lib
+loads
+resource launcher
+until

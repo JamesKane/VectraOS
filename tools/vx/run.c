@@ -41,13 +41,15 @@ static const uint8_t *load(const char *path, size_t *size)
 }
 
 // CORES is what QEMU is given, and all of them must come up.
-enum { SLOT_FILES = 4, TESTS_MAX = 64, CORES = 4 };
+enum { SLOT_FILES = 4, TESTS_MAX = 128, CORES = 4 };
 
-// A program userboot launches: a static user module under tests/m2.
+// A program the check userboot launches: a static user module under tests/m2 or
+// m3. Those under tests/m3/svc are the launcher's to start.
 static bool is_launched(const struct module *m, const char *arch)
 {
     unsigned bit = !strcmp(arch, "arm64") ? ARCH_ARM64 : ARCH_AMD64;
-    return !strncmp(m->dir, "tests/m2/", 9) && m->mod.kind == MOD_STATIC &&
+    return (!strncmp(m->dir, "tests/m2/", 9) || !strncmp(m->dir, "tests/m3/", 9)) &&
+           strncmp(m->dir, "tests/m3/svc/", 13) != 0 && m->mod.kind == MOD_STATIC &&
            (m->mod.envs & ENV_USER) && (m->mod.arches & bit);
 }
 
@@ -80,7 +82,7 @@ struct scenario {
     const char *cmdline[2]; // null for the usual one
     char slot;              // that must come up in the end
     bool panics;            // a boot before the last one panics
-    const char *expect[3];  // more that the log must hold
+    const char *expect[5];  // more that the log must hold
     const char *arch;       // the one it is for, null for both
     const char *cpu;        // null for the usual processor
     // Time counted in instructions, which makes the longest masked section a
@@ -90,6 +92,10 @@ struct scenario {
     // and the emulator changes core after a broadcast TLB flush, inside our
     // masked section. So what must be timed goes in the first program.
     uint64_t masked_limit_ns;
+    // A boot of the system's own userboot, with the manifests of services/ and
+    // of tests/m3/scenarios/<this>.
+    const char *system;
+    bool fails; // the system is to stop with an error: expect says which
 };
 
 #define RECORD(n, a, g, s, t)                                                                      \
@@ -174,12 +180,82 @@ static const struct scenario scenarios[] = {
      .arch = "amd64"},
 };
 
+// The launcher's own (M3 exit criteria): run by a plain boot after the checks.
+static const struct scenario launcher_scenarios[] = {
+    {.name = "launcher: supervision",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "supervision",
+     .expect = {"vx-check: m3.launcher.silent-killed pass", "testsvc: took its shutdown line",
+                "launcher: all is stopped", "vx-check: m3.launcher.child-crash-record pass",
+                "vx-check: m3.launcher.post-ends-with-server pass"}},
+    // The gate is on (test.unconfirmed). The refusal comes before the 30 s it
+    // would take with no beat at all: beats were sent, and stopped with the
+    // member.
+    {.name = "launcher: hung remote member",
+     .record = {ON_A},
+     .cmdline = {"test.unconfirmed\n"},
+     .slot = 'a',
+     .system = "hung",
+     .expect = {"testsvc: stops answering",
+                "vectra: watchdog: not refreshed, no heartbeat from the supervisor",
+                "vx-check: m3.launcher.hung-remote-member pass"}},
+    {.name = "launcher: bad manifest",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "bad-manifest",
+     .fails = true,
+     .expect = {"launcher: manifests/broken:3: unknown directive 'frobnicate'",
+                "vx-check: userboot.exit fail"}},
+};
+
 struct slot_data {
     const uint8_t *data[SLOT_FILES];
     size_t size[SLOT_FILES];
     uint8_t manifest[MANIFEST_SIZE_MAX];
     size_t manifest_size;
 };
+
+// The manifests in a directory, as "manifests/<name>": a file is "manifest" in
+// a service's own directory, or "<name>.manifest" in a scenario's.
+static void add_manifests(struct config *c, struct bootimg_file *files, size_t *count,
+                          const char *dir)
+{
+    struct list found = {};
+    const char *root = fmt("%s/%s", c->tools.root, dir);
+    find_files(&found, root, ".manifest");
+    for (size_t i = 0; i < found.n; i++) {
+        if (*count > TESTS_MAX)
+            die("too many files for the boot image");
+        const char *name = fmt("manifests/%.*s", (int)(strlen(found.v[i]) - 9), found.v[i]);
+        files[*count] = (struct bootimg_file){.name = name};
+        files[*count].data = load(fmt("%s/%s", root, found.v[i]), &files[*count].size);
+        ++*count;
+    }
+}
+
+// The services' manifests, but for one the scenario has its own of, then the
+// scenario's.
+static void add_system_manifests(struct config *c, struct bootimg_file *files, size_t *count,
+                                 const char *scenario)
+{
+    for (size_t i = 0; i < c->graph.n; i++) {
+        struct module *m = c->graph.m[i];
+        const char *path = fmt("%s/%s/manifest", c->tools.root, m->dir);
+        if (strncmp(m->dir, "services/", 9) != 0 || !exists(path) ||
+            exists(
+                fmt("%s/tests/m3/scenarios/%s/%s.manifest", c->tools.root, scenario, m->mod.name)))
+            continue;
+        if (*count > TESTS_MAX)
+            die("too many files for the boot image");
+        files[*count] = (struct bootimg_file){.name = fmt("manifests/%s", m->mod.name)};
+        files[*count].data = load(path, &files[*count].size);
+        ++*count;
+    }
+    add_manifests(c, files, count, fmt("tests/m3/scenarios/%s", scenario));
+}
 
 static void fill_slot(struct config *c, const char *arch, const struct scenario *sc, int s,
                       struct slot_data *out)
@@ -200,11 +276,13 @@ static void fill_slot(struct config *c, const char *arch, const struct scenario 
     static struct bootimg_file programs[1 + TESTS_MAX];
     size_t count = 1;
     programs[0] = (struct bootimg_file){.name = "userboot"};
+    bool system = sc && sc->system;
     programs[0].data =
-        load(image_path(c, arch, "user", module_named(c, "userboot")), &programs[0].size);
+        load(image_path(c, arch, "user", module_named(c, system ? "userboot" : "userboot-test")),
+             &programs[0].size);
     for (size_t i = 0; i < c->graph.n; i++) {
         struct module *m = c->graph.m[i];
-        if (!is_launched(m, arch) || (sc && sc->masked_limit_ns))
+        if (!is_launched(m, arch) || (sc && sc->masked_limit_ns) || system)
             continue;
         if (count > TESTS_MAX)
             die("too many test programs");
@@ -212,6 +290,29 @@ static void fill_slot(struct config *c, const char *arch, const struct scenario 
         programs[count].data = load(image_path(c, arch, "user", m), &programs[count].size);
         count++;
     }
+    // What the programs load, under paths: userboot leaves those alone.
+    for (size_t i = 0; i < c->graph.n && !(sc && sc->masked_limit_ns); i++) {
+        struct module *m = c->graph.m[i];
+        unsigned bit = !strcmp(arch, "arm64") ? ARCH_ARM64 : ARCH_AMD64;
+        bool loader = !strcmp(m->mod.name, "ld");
+        // The services go where bootfs will serve programs from.
+        bool service =
+            (!strncmp(m->dir, "services/", 9) || !strncmp(m->dir, "tests/m3/svc/", 13)) &&
+            m->mod.kind == MOD_STATIC && strcmp(m->mod.name, "userboot") != 0;
+        if (!(m->mod.arches & bit) ||
+            !(loader || service || m->mod.kind == MOD_SHLIB || m->mod.kind == MOD_PROGRAM))
+            continue;
+        if (count > TESTS_MAX)
+            die("too many test programs");
+        const char *path = loader                     ? "lib/ld"
+                           : m->mod.kind == MOD_SHLIB ? fmt("lib/lib%s.so", m->mod.name)
+                                                      : fmt("bin/%s", m->mod.name);
+        programs[count] = (struct bootimg_file){.name = path};
+        programs[count].data = load(image_path(c, arch, "user", m), &programs[count].size);
+        count++;
+    }
+    if (!(sc && sc->masked_limit_ns))
+        add_system_manifests(c, programs, &count, system ? sc->system : "boot");
     out->size[2] = bootimg_write(nullptr, 0, programs, count);
     if (!out->size[2])
         die("the boot image cannot be written");
@@ -499,7 +600,10 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
     for (const char *at = strstr(log, "vectra: slot "); at; at = strstr(at + 1, "vectra: slot "))
         last = at;
     const char *failure = last ? judge(last) : "no kernel came up";
-    if (!failure && !sc->masked_limit_ns)
+    // One that is to stop with an error fails its userboot.exit check.
+    if (sc->fails && last && !strstr(log, "panic:") && strstr(last, "vx-check: end"))
+        failure = nullptr;
+    if (!failure && !sc->masked_limit_ns && !sc->system)
         failure = missing_test(c, arch, last);
     if (!failure && last[strlen("vectra: slot ")] != sc->slot)
         failure = "the wrong slot came up";
@@ -514,7 +618,7 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
         else
             printf("vx: %s %s: at most %llu ns masked\n", arch, sc->name, took);
     }
-    for (size_t i = 0; !failure && i < 3 && sc->expect[i]; i++) {
+    for (size_t i = 0; !failure && i < 5 && sc->expect[i]; i++) {
         if (!strstr(log, sc->expect[i]))
             failure = fmt("the log lacks \"%s\"", sc->expect[i]);
     }
@@ -562,7 +666,10 @@ int boot(struct config *c, const char *arch)
                (unsigned long long)kernel_size(c, arch));
         report_budgets(arch, log);
         printf("vx: %s boot passed\n", arch);
-        return 0;
+        int status = 0;
+        for (size_t i = 0; i < sizeof launcher_scenarios / sizeof *launcher_scenarios; i++)
+            status |= scenario_run(c, arch, &launcher_scenarios[i]);
+        return status;
     }
     // A run that ended some other way says why itself.
     if (strcmp(why, "QEMU exited") == 0)

@@ -5,7 +5,8 @@
 #include "vx.h"
 
 static const char usage[] = "usage: vx build|test|boot|check|repro [--arch arm64|amd64]"
-                            " [--release] [--control] [--slots]";
+                            " [--release] [--control] [--slots]"
+                            " | telemetry [--site [PATH]]";
 
 // The first line of a tool's --version.
 static const char *version(const char *path)
@@ -49,18 +50,47 @@ static int run_tests(struct config *c)
 {
     struct list exes = {};
     build_tests(c, &exes);
+    // At once, one per processor; each one's output is kept and printed in order.
+    long cores = sysconf(_SC_NPROCESSORS_ONLN);
+    size_t jobs = cores < 1 ? 1 : cores > 64 ? 64 : (size_t)cores;
+    struct {
+        int pid, status;
+    } *run = calloc(exes.n ? exes.n : 1, sizeof *run);
+    if (!run)
+        die("out of memory");
     int failed = 0;
-    for (size_t i = 0; i < exes.n; i++) {
-        struct list a = {};
-        push(&a, exes.v[i]);
-        int status = 0, pid = spawn(a.v, -1, -1);
-        while (wait_any(&status) != pid)
-            ;
-        if (status) {
-            fprintf(stderr, "vx: FAILED %s\n", exes.v[i]);
-            failed++;
+    size_t next = 0, running = 0, printed = 0;
+    while (printed < exes.n) {
+        while (running < jobs && next < exes.n) {
+            struct list a = {};
+            push(&a, exes.v[next]);
+            int fd =
+                open(fmt("%s.log", exes.v[next]), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+            if (fd < 0)
+                die("%s.log: not written", exes.v[next]);
+            run[next++].pid = spawn(a.v, fd, fd);
+            close(fd);
+            running++;
+        }
+        int status = 0, pid = wait_any(&status);
+        for (size_t i = 0; i < next; i++) {
+            if (run[i].pid != pid)
+                continue;
+            run[i] = (typeof(*run)){-1, status};
+            running--;
+        }
+        for (; printed < next && run[printed].pid < 0; printed++) {
+            size_t size;
+            char *log = read_file(fmt("%s.log", exes.v[printed]), &size);
+            fwrite(log, 1, size, stdout);
+            if (run[printed].status) {
+                fflush(stdout);
+                fprintf(stderr, "vx: FAILED %s\n", exes.v[printed]);
+                failed++;
+            }
         }
     }
+    free(run);
     test_probes(c);
     printf("vx: %zu test programs, %d failed; stack probes present\n", exes.n, failed);
     return failed ? 1 : 0;
@@ -110,6 +140,8 @@ int main(int argc, char **argv)
     if (argc < 2)
         die("%s", usage);
     const char *command = argv[1];
+    if (!strcmp(command, "telemetry"))
+        return telemetry(argc - 2, argv + 2); // builds nothing, so takes no lock
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--release"))
             c.variant = "release";

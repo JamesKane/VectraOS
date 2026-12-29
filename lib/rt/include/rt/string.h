@@ -24,3 +24,23 @@ void *RT_NAME(memset)(void *dst, int c, size_t n);
 int RT_NAME(memcmp)(const void *a, const void *b, size_t n);
 size_t RT_NAME(strlen)(const char *s);
 size_t RT_NAME(strnlen)(const char *s, size_t max);
+
+// Comparing names: the host's own when hosted.
+#if __STDC_HOSTED__
+int strcmp(const char *a, const char *b);
+int strncmp(const char *a, const char *b, size_t n);
+#else
+static inline int strncmp(const char *a, const char *b, size_t n)
+{
+    for (; n; a++, b++, n--) {
+        if (*a != *b || !*a)
+            return (unsigned char)*a - (unsigned char)*b;
+    }
+    return 0;
+}
+
+static inline int strcmp(const char *a, const char *b)
+{
+    return strncmp(a, b, SIZE_MAX);
+}
+#endif

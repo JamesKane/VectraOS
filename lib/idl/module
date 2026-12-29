@@ -1,0 +1,6 @@
+name idl
+kind lib
+targets host
+src parse.c emit.c manual.c
+deps rt sha256 ifhash
+test test_idl.c

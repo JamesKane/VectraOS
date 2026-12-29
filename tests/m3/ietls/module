@@ -1,0 +1,4 @@
+name ietls
+kind shlib
+src ietls.c
+deps urt sys abi rt

@@ -107,21 +107,38 @@ int main(void)
     EXPECT(put(f + RELA, 0x2ffc, 8), ELF_BAD_RELOCATION);  // runs past the end
     EXPECT(put(f + RELA, UINT64_MAX - 7, 8), ELF_BAD_RELOCATION);
 
-    // The thread-local segment, in place of the dynamic one.
     struct elf_tls tls;
+
+    // What was checked at open is what is used, whatever the bytes say later.
+    good(f);
+    CHECK(elf_open(&e, f, SIZE, ELF_ARM64, 1 << 20) == ELF_OK);
+    put(f + 32, UINT64_MAX - 8, 8);                 // the table
+    put(f + 56, UINT16_MAX, 2);                     // how many
+    segment(f, 1, 1, 6, 1 << 30, 1 << 30, 1 << 30); // the data segment
+    struct elf_segment seg;
+    CHECK(elf_segment(&e, 1, &seg) && seg.offset == 0x1000 && seg.size == 0x2000);
+    CHECK(!elf_segment(&e, 2, &seg));
+    CHECK(elf_load(&e, image, 0x40000000) == ELF_OK);
+    CHECK(elf_tls(&e, &tls) == ELF_NO_TLS);
+
+    // The thread-local segment, in place of the dynamic one.
     good(f);
     CHECK(elf_open(&e, f, SIZE, ELF_ARM64, 1 << 20) == ELF_OK);
     CHECK(elf_tls(&e, &tls) == ELF_NO_TLS);
     segment(f, 2, 7, 4, 0x1040, 8, 24);
     put(f + PHDR + 56 * 2 + 48, 64, 8); // alignment
+    CHECK(elf_open(&e, f, SIZE, ELF_ARM64, 1 << 20) == ELF_OK);
     CHECK(elf_tls(&e, &tls) == ELF_OK);
     CHECK(tls.offset == 0x1040 && tls.file_size == 8 && tls.size == 24 && tls.align == 64);
     put(f + PHDR + 56 * 2 + 48, 48, 8);
+    CHECK(elf_open(&e, f, SIZE, ELF_ARM64, 1 << 20) == ELF_OK);
     CHECK(elf_tls(&e, &tls) == ELF_BAD_SEGMENT);
     put(f + PHDR + 56 * 2 + 48, 8, 8);
     segment(f, 2, 7, 4, 0x8000, 8, 24); // outside the image
+    CHECK(elf_open(&e, f, SIZE, ELF_ARM64, 1 << 20) == ELF_OK);
     CHECK(elf_tls(&e, &tls) == ELF_BAD_SEGMENT);
     segment(f, 2, 7, 4, 0x1040, 32, 24);
+    CHECK(elf_open(&e, f, SIZE, ELF_ARM64, 1 << 20) == ELF_OK);
     CHECK(elf_tls(&e, &tls) == ELF_BAD_SEGMENT);
 
     // A symbol table with a defined and then an undefined symbol.

@@ -1,5 +1,8 @@
+# The C runtime (system §2). Dynamic programs load it as liburt.so; static ones
+# link it in.
 name urt
-kind lib
+kind shlib
 targets user
-src entry.c heap.c lock.c thread.c
-deps sys abi rt
+src entry.c heap.c lock.c thread.c dl.c notes.c
+start start.c
+deps sys abi rt ldabi

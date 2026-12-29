@@ -1,0 +1,4 @@
+name dup
+kind shlib
+src dup.c
+deps urt sys abi rt

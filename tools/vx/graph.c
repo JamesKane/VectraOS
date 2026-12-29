@@ -91,6 +91,18 @@ void load_graph(struct graph *g)
                     m->mod.name);
         }
     }
+    for (size_t i = 0; i < g->n; i++) {
+        struct mod *m = &g->m[i]->mod;
+        for (size_t k = 0; k < m->provides_count + m->requires_count; k++) {
+            const char *name =
+                k < m->provides_count ? m->provides[k] : m->requires[k - m->provides_count];
+            size_t j = 0;
+            while (j < m->dep_count && strcmp(m->deps[j], name))
+                j++;
+            if (j == m->dep_count)
+                die("%s/module: %s is not among its deps", g->m[i]->dir, name);
+        }
+    }
     size_t at = 0;
     for (size_t i = 0; i < g->n; i++)
         visit(g, g->m[i], &at);
@@ -177,6 +189,20 @@ const uint8_t *interface_hash(struct module *m)
         free(scratch);
         free(source);
     }
+    // What vx generates is public too: the interface files stand for it, and for
+    // the dependencies' files that they may import.
+    for (size_t i = 0; i < m->mod.interface_count; i++) {
+        size_t size;
+        char *source = read_file(fmt("%s/%s", m->dir, m->mod.interfaces[i]), &size);
+        if (!source || size > 1 << 20)
+            die("%s/%s: cannot hash", m->dir, m->mod.interfaces[i]);
+        char *scratch = xalloc(size);
+        ifhash_header(&s, m->mod.interfaces[i], source, size, scratch, nullptr, nullptr);
+        free(scratch);
+        free(source);
+    }
+    for (size_t i = 0; m->mod.interface_count && i < m->mod.dep_count; i++)
+        in.used[i] = in.used[i] || m->deps[i]->mod.interface_count;
     // In name order.
     const char *last = "";
     for (;;) {

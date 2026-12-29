@@ -1,0 +1,7 @@
+# The grant records behind the badges the launcher mints (system §5.1, §7.3).
+name grants
+kind lib
+targets user
+src grants.c
+deps rt
+test test_grants.c

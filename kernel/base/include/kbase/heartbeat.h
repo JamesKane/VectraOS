@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// The watchdog's second gate (kernel §4.5, platform §4.5): while a boot is
+// unconfirmed, it is refreshed only while the supervisor's heartbeat arrives.
+// Only the gate is here; the refresh and the cores' progress are the caller's.
+#pragma once
+#include <stdint.h>
+
+// A heartbeat older than this is none (the supervisor sends one every 2 s).
+#define HEARTBEAT_FRESH_NS UINT64_C(5000000000)
+// How long a boot may take to send its first before that is said: the two
+// stages of the hardware watchdog (platform §4.5).
+#define HEARTBEAT_FIRST_NS UINT64_C(30000000000)
+
+enum heartbeat_gate {
+    HEARTBEAT_OPEN,     // refresh
+    HEARTBEAT_RESTORED, // refresh, and say the heartbeat is back
+    HEARTBEAT_CLOSED,   // do not
+    HEARTBEAT_REFUSED,  // do not, and say so: once an episode
+};
+
+// Before the first heartbeat_beat. Times are nanoseconds of one monotonic clock.
+void heartbeat_init(bool unconfirmed, uint64_t now);
+// The operation: from any core.
+void heartbeat_beat(uint64_t now);
+// What the one caller that refreshes does now.
+enum heartbeat_gate heartbeat_gate(uint64_t now);

@@ -232,7 +232,7 @@ Order: check the images and ask every driver to quiesce first; stop the remote s
 
 ### 4.5 Watchdog
 
-SBSA from GTDT. It is armed before every jump, warm boot included, with ~15 s per stage (two stages to reset). The kernel refreshes from one CPU, only while every other CPU is making progress and, while a boot is unconfirmed, only while the supervisor's heartbeat arrives. The supervisor sends the heartbeat only while every member of the remote set answers its own [changed: F-platform-32]. Nothing refreshes before the first program starts: boot must fit inside the timeout.
+SBSA from GTDT. It is armed before every jump, warm boot included, with ~15 s per stage (two stages to reset). The kernel refreshes from one CPU, only while every other CPU is making progress and, while a boot is unconfirmed, only while the supervisor's heartbeat arrives. The supervisor sends the heartbeat only while every member of the remote set answers its own [changed: F-platform-32]: every 2 s it calls each member and sends one if all are running and answered within the last 5 s (values proposed; `lib/super`). Nothing refreshes before the first program starts: boot must fit inside the timeout. While a boot is unconfirmed nothing refreshes before the first heartbeat either, so the remote set must be answering within that time; a heartbeat older than 5 s is none ([kernel §4.5](kernel.md)).
 
 ### 4.6 Testing strategy
 

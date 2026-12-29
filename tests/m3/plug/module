@@ -1,0 +1,5 @@
+name plug
+kind shlib
+src plug.c
+deps base plugapi urt sys abi rt
+requires plugapi

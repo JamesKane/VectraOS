@@ -94,6 +94,17 @@ static const char *directive(struct mod *m, const char *key, char *rest)
                 return "path leaves the module";
             m->sources[m->source_count++] = (struct mod_source){value, arches};
         }
+    } else if (!strcmp(key, "interface")) {
+        for (; value; value = word(&rest)) {
+            size_t n = strlen(value);
+            if (m->interface_count == MOD_INTERFACES)
+                return "too many interfaces";
+            if (!local_path(value) || strchr(value, '/'))
+                return "path leaves the module";
+            if (n < 5 || strcmp(value + n - 4, ".idl"))
+                return "an interface file ends in .idl";
+            m->interfaces[m->interface_count++] = value;
+        }
     } else if (!strcmp(key, "deps") || !strcmp(key, "test")) {
         bool deps = *key == 'd';
         const char **list = deps ? m->deps : m->tests;
@@ -103,6 +114,23 @@ static const char *directive(struct mod *m, const char *key, char *rest)
                 return "too many entries";
             if (!deps && !local_path(value))
                 return "path leaves the module";
+            list[(*count)++] = value;
+        }
+    } else if (!strcmp(key, "start")) {
+        for (; value; value = word(&rest)) {
+            if (m->start_count == MOD_STARTS)
+                return "too many entries";
+            if (!local_path(value))
+                return "path leaves the module";
+            m->starts[m->start_count++] = value;
+        }
+    } else if (!strcmp(key, "provides") || !strcmp(key, "requires")) {
+        bool provides = *key == 'p';
+        const char **list = provides ? m->provides : m->requires;
+        size_t *count = provides ? &m->provides_count : &m->requires_count;
+        for (; value; value = word(&rest)) {
+            if (*count == MOD_DEPS)
+                return "too many entries";
             list[(*count)++] = value;
         }
     } else {
@@ -132,8 +160,10 @@ const char *mod_parse(struct mod *m, char *text, unsigned *line)
     *line = 0;
     if (!m->name)
         return "no name";
+    // A module that does not say is a program that loads its libraries (system
+    // §11.1): `static` is said by the few that stand alone.
     if (!m->has_kind)
-        return "no kind";
+        m->kind = MOD_PROGRAM;
 
     unsigned allowed = m->kind == MOD_LIB      ? ENV_KERNEL | ENV_USER | ENV_EFI | ENV_HOST
                        : m->kind == MOD_STATIC ? ENV_KERNEL | ENV_USER
@@ -145,6 +175,10 @@ const char *mod_parse(struct mod *m, char *text, unsigned *line)
                                           : allowed;
     if (m->envs & ~allowed)
         return "target does not fit the kind";
+    if (m->start_count && m->kind != MOD_SHLIB)
+        return "start is for a shlib";
+    if ((m->provides_count || m->requires_count) && m->kind != MOD_PROGRAM && m->kind != MOD_SHLIB)
+        return "provides and requires are for programs and shlibs";
     if (!m->arches)
         m->arches = ARCH_ARM64 | ARCH_AMD64;
     return nullptr;

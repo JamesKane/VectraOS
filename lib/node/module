@@ -1,0 +1,6 @@
+name node
+kind lib
+targets user
+src tree.c watch.c server.c client.c
+interface node.idl
+deps wire queue ring sys abi rt

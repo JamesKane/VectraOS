@@ -18,7 +18,7 @@ enum panic_tag : uint32_t {
     PANIC_MESSAGE = 1, // text
     PANIC_REGISTERS,   // u64: pc, sp, fp
     PANIC_BACKTRACE,   // u64 return addresses
-    PANIC_LOG,         // struct log_record, oldest first
+    PANIC_LOG,         // struct vx_log_record, oldest first
     PANIC_TRACE,       // struct trace_record
 };
 

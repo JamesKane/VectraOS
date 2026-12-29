@@ -1,5 +1,5 @@
 name launch
 kind lib
 targets user
-src launch.c
-deps urt sys abi elf rt
+src launch.c from_ns.c
+deps ns urt sys abi elf rt sha256

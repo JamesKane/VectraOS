@@ -273,6 +273,25 @@ registers of a thread blocked in its fault call stops it first and then answers
 the call: the thread is held on its way out.
 Breakpoints and an interposed fault endpoint are not in RC1 (decision 55).
 
+#### Watchdog
+
+| # | Operation | Arguments → results | Needs | M |
+|---|---|---|---|---|
+| 91 | `heartbeat` | | the HEARTBEAT authority | 3 |
+
+The supervisor's proof that the remote set answers ([kernel
+§4.5](../../design/kernel.md), [platform §4.5](../../design/platform.md)). It
+takes no handle and reads no argument register. Check order: the number (§3.3
+step 1), then the caller's domain's authority (`NO_RIGHTS`); steps 2, 3 and 5
+do not apply. Statuses: `OK`, `NO_RIGHTS`. On `OK` the kernel notes the time of
+the call; it changes nothing else, and is `OK` on a confirmed boot and on a
+machine with no watchdog too.
+
+The authorities are LOG 1, MINT_EXEC 2, HARDWARE 4, HEARTBEAT 8
+(`VX_AUTH_*`). `domain_create` gives at most the caller's, so HEARTBEAT reaches
+the launcher from userboot and no one else: the launcher gives it to no
+service, and the manifest grammar has no word for it.
+
 #### Hardware
 
 All are M4.
@@ -405,7 +424,7 @@ The kernel enters userboot with `arg` pointing to a read-only page:
         uint64_t panic_record;      // memory: GRANT, INSPECT, MAP_READ, MAP_WRITE; 0 if there is none
     };
 
-with all three authorities, budget all free frames less the kernel's reserve,
+with all four authorities, budget all free frames less the kernel's reserve,
 max priority 255, one thread at priority 5, timeshare, quantum 2,000 µs, a
 4-page stack. The support page is at `0x7FFFFFC000`, mapped in every domain
 ([kernel §3.9](../../design/kernel.md)); its first word is the ABI stamp, which
@@ -469,6 +488,9 @@ maker's death against its parents (M01-2 §2.4).
 | registers | a QEMU test fills every register, makes a call and compares, on both arches |
 | hostile arguments | fuzz numbers, handles, pointers (into the kernel window, the support page, unaligned, wrapping) on host and in QEMU |
 
+Operation 91, `heartbeat`, and the HEARTBEAT authority were added at M3
+(2026-12-28) and reviewed with M3's code (§9).
+
 ## 8. Findings answered
 
 F-kernel-13 (one operation, one signature), -16 (no Stale or Poisoned), -17
@@ -509,3 +531,4 @@ F-kernel-13 (one operation, one signature), -16 (no Stale or Poisoned), -17
 | 1 | 28: poll call | no | `INVALID` |
 | 1 | 29: stamp misses layouts | no | ifhash of the header |
 | 1 | 30: limits; kernel.md drift; own paging | no | limits added; kernel.md fixed; own-paging rule dropped, it harms only its owner, who can be killed |
+| M3 | operation 91 `heartbeat`: authority check, gate, refusal | – | no defect found |

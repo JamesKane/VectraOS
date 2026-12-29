@@ -375,7 +375,7 @@ store outside it, on the ESP (`\vectra\store\`), writable only by the launcher (
 
 ### 4.8 bootfs and ramdisk
 
-**bootfs** (code): read-only tree over the boot image. `memory()` gives a shared, non-writable, non-executable copy, except under `bin/` and `lib/`: there bootfs, which holds MINT_EXEC, copies the file into a new executable Memory, writes it through its own mapping and hands out handles without MAP_WRITE, one object per file, the same one to every process so text is shared (system §11.6). `commands/` aliases programs that have a man section 1 page. No state to keep; restart is free. bootfs is statically linked.
+**bootfs** (code): read-only tree over the boot image. `memory()` gives a shared, non-writable, non-executable copy, except under `bin/` and `lib/`: there bootfs, which holds MINT_EXEC, copies the file into a new executable Memory, writes it through its own mapping and hands out handles without MAP_WRITE, one object per file, the same one to every process so text is shared (system §11.6). `commands/` aliases programs that have a man section 1 page. No state to keep; restart is free. bootfs is statically linked. It is started with the boot image and the endpoint it serves; its root has `status`, and `ctl` for the grant records of its endpoint (system §5.1), which only the endpoint's holder writes.
 
 **ramdisk SIZE** (code): a block-class unit `sdZ0` (`ctl`, `data`), 4096-byte sectors, a VMO; `flush` answers at once. Contents die with the process.
 

@@ -31,6 +31,16 @@ int main(void)
     CHECK(m.dep_count == 1 && m.test_count == 1);
     CHECK(!parse("name p\nkind static\n", &line) && m.envs == ENV_KERNEL);
 
+    CHECK(!parse("name s\nkind shlib\nsrc a.c\nstart s.c\ndeps api\nprovides api\nrequires api\n",
+                 &line));
+    CHECK(m.start_count == 1 && m.provides_count == 1 && m.requires_count == 1);
+    REFUSED("name a\nkind lib\nstart s.c\n", 0, "start is for a shlib");
+    REFUSED("name a\nkind static\nprovides x\n", 0,
+            "provides and requires are for programs and shlibs");
+    CHECK(!parse("name a\nkind lib\ninterface a.idl b.idl\n", &line) && m.interface_count == 2);
+    REFUSED("name a\ninterface a.h\n", 2, "an interface file ends in .idl");
+    REFUSED("name a\ninterface d/a.idl\n", 2, "path leaves the module");
+
     REFUSED("name a\nflags -O0\n", 2, "unknown directive");
     REFUSED("name a\nname b\n", 2, "repeated directive");
     REFUSED("name a\nkind tool\n", 2, "unknown kind");
@@ -38,7 +48,7 @@ int main(void)
     REFUSED("name a\nsrc ../x.c\n", 2, "path leaves the module");
     REFUSED("name a\nsrc.rv64 x.c\n", 2, "unknown arch");
     REFUSED("name a\ndeps\n", 2, "directive needs a value");
-    REFUSED("name a\n", 0, "no kind");
+    CHECK(!parse("name a\n", &line) && m.kind == MOD_PROGRAM && m.envs == ENV_USER);
     REFUSED("kind lib\n", 0, "no name");
     REFUSED("name a\nkind efi\ntargets user\n", 0, "target does not fit the kind");
     return TEST_RESULT();

@@ -1,0 +1,6 @@
+# bootfs, namespaces, the launch path and reconnection, between domains (M03).
+name ns-test
+kind static
+targets user
+src ns-test.c
+deps launch ns nodeserve node dispatch session wire queue ring urt sys abi bootimg elf rt

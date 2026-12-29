@@ -1,0 +1,9 @@
+# The default boot: that the launcher runs services from manifests and /proc
+# can be read. It ends the launch, and with it the run.
+service up
+program testsvc
+arg up
+mount /proc proc
+mount /boot bootfs
+use log
+until

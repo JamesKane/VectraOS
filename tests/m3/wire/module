@@ -1,0 +1,6 @@
+name wiretest
+kind lib
+targets host
+interface all.idl
+deps node wire sysfake sys abi rt
+test test_wire.c test_rpc.c test_fuzz.c

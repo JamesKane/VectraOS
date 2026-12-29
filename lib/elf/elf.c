@@ -20,16 +20,6 @@ enum {
     SHT_SYMTAB = 2,
     R_X86_64_RELATIVE = 8,
     R_AARCH64_RELATIVE = 1027,
-    MAX_SEGMENTS = 16,
-};
-
-struct segment {
-    uint32_t type;
-    uint32_t flags;
-    uint64_t offset;
-    uint64_t address;
-    uint64_t file_size;
-    uint64_t memory_size;
 };
 
 static uint16_t get16(const uint8_t *p)
@@ -52,11 +42,10 @@ static bool inside(uint64_t offset, uint64_t length, uint64_t size)
     return offset <= size && length <= size - offset;
 }
 
-static struct segment segment_at(const struct elf *e, unsigned i)
+static struct elf_program_header header_at(const uint8_t *p)
 {
-    const uint8_t *p = e->data + get64(e->data + 32) + i * 56u;
-    return (struct segment){get32(p),      get32(p + 4),  get64(p + 8),
-                            get64(p + 16), get64(p + 32), get64(p + 40)};
+    return (struct elf_program_header){get32(p),      get32(p + 4),  get64(p + 8), get64(p + 16),
+                                       get64(p + 32), get64(p + 40), get64(p + 48)};
 }
 
 enum elf_error elf_open(struct elf *e, const void *data, size_t size, uint16_t machine,
@@ -75,16 +64,18 @@ enum elf_error elf_open(struct elf *e, const void *data, size_t size, uint16_t m
         return ELF_NOT_PIE;
 
     uint16_t count = get16(p + 56);
-    if (get16(p + 54) != 56 || count == 0 || count > MAX_SEGMENTS)
+    if (get16(p + 54) != 56 || count == 0 || count > ELF_STATIC_SEGMENTS_MAX)
         return ELF_BAD_SEGMENT;
-    if (!inside(get64(p + 32), count * 56u, size))
+    uint64_t table = get64(p + 32);
+    if (!inside(table, count * 56u, size))
         return ELF_TRUNCATED;
 
     uint64_t end = 0; // of the pages used so far
     uint64_t entry = get64(p + 24);
     bool entry_in_code = false;
     for (unsigned i = 0; i < count; i++) {
-        struct segment s = segment_at(e, i);
+        struct elf_program_header s = header_at(p + table + i * 56u);
+        e->segment[i] = s;
         if (s.type == PT_INTERP)
             return ELF_INTERPRETER;
         if (s.type != PT_LOAD)
@@ -109,22 +100,23 @@ enum elf_error elf_open(struct elf *e, const void *data, size_t size, uint16_t m
         return ELF_TOO_LARGE;
     e->entry = entry;
     e->memory_size = end;
+    e->segment_count = count;
     return ELF_OK;
 }
 
-// True if [address, address + length) lies in one loaded segment with the flags.
 bool elf_segment(const struct elf *e, unsigned i, struct elf_segment *out)
 {
-    uint16_t count = get16(e->data + 56);
-    for (unsigned k = 0; k < count; k++) {
-        struct segment s = segment_at(e, k);
+    for (unsigned k = 0; k < e->segment_count; k++) {
+        struct elf_program_header s = e->segment[k];
         if (s.type != PT_LOAD || i--)
             continue;
         uint64_t top = (s.address + s.memory_size + ELF_PAGE - 1) / ELF_PAGE * ELF_PAGE;
         *out = (struct elf_segment){.offset = s.address,
                                     .size = top - s.address,
                                     .write = s.flags & PF_W,
-                                    .execute = s.flags & PF_X};
+                                    .execute = s.flags & PF_X,
+                                    .file_offset = s.offset,
+                                    .file_size = s.file_size};
         return true;
     }
     return false;
@@ -134,14 +126,11 @@ static bool mapped(const struct elf *e, uint64_t address, uint64_t length, uint3
 
 enum elf_error elf_tls(const struct elf *e, struct elf_tls *out)
 {
-    uint16_t count = get16(e->data + 56);
-    for (unsigned i = 0; i < count; i++) {
-        struct segment s = segment_at(e, i);
+    for (unsigned i = 0; i < e->segment_count; i++) {
+        struct elf_program_header s = e->segment[i];
         if (s.type != PT_TLS || !s.memory_size)
             continue;
-        const uint8_t *p = e->data + get64(e->data + 32) + i * 56u;
-        uint64_t align = get64(p + 48);
-        align = align ? align : 1;
+        uint64_t align = s.align ? s.align : 1;
         if (align & (align - 1) || align > ELF_PAGE || s.address % align ||
             s.file_size > s.memory_size || s.memory_size > e->memory_size ||
             (s.file_size && !mapped(e, s.address, s.file_size, 0)))
@@ -152,11 +141,11 @@ enum elf_error elf_tls(const struct elf *e, struct elf_tls *out)
     return ELF_NO_TLS;
 }
 
+// True if [address, address + length) lies in one loaded segment with the flags.
 static bool mapped(const struct elf *e, uint64_t address, uint64_t length, uint32_t flags)
 {
-    uint16_t count = get16(e->data + 56);
-    for (unsigned i = 0; i < count; i++) {
-        struct segment s = segment_at(e, i);
+    for (unsigned i = 0; i < e->segment_count; i++) {
+        struct elf_program_header s = e->segment[i];
         if (s.type == PT_LOAD && (s.flags & flags) == flags && address >= s.address &&
             inside(address - s.address, length, s.memory_size))
             return true;
@@ -166,10 +155,9 @@ static bool mapped(const struct elf *e, uint64_t address, uint64_t length, uint3
 
 static enum elf_error relocate(const struct elf *e, uint8_t *image, uint64_t base)
 {
-    uint16_t count = get16(e->data + 56);
     uint64_t rela = 0, rela_size = 0;
-    for (unsigned i = 0; i < count; i++) {
-        struct segment s = segment_at(e, i);
+    for (unsigned i = 0; i < e->segment_count; i++) {
+        struct elf_program_header s = e->segment[i];
         if (s.type != PT_DYNAMIC)
             continue;
         if (!inside(s.offset, s.file_size, e->size))
@@ -217,9 +205,8 @@ enum elf_error elf_load(const struct elf *e, void *dst, uint64_t base)
     uint8_t *image = dst;
     for (uint64_t i = 0; i < e->memory_size; i++)
         image[i] = 0;
-    uint16_t count = get16(e->data + 56);
-    for (unsigned i = 0; i < count; i++) {
-        struct segment s = segment_at(e, i);
+    for (unsigned i = 0; i < e->segment_count; i++) {
+        struct elf_program_header s = e->segment[i];
         if (s.type != PT_LOAD)
             continue;
         for (uint64_t j = 0; j < s.file_size; j++)
@@ -267,6 +254,12 @@ const char *elf_error_text(enum elf_error error)
         [ELF_BAD_RELOCATION] = "bad relocation",
         [ELF_UNDEFINED_SYMBOL] = "undefined symbol",
         [ELF_NO_TLS] = "no thread-local segment",
+        [ELF_BAD_NOTE] = "a missing or bad note",
+        [ELF_TEXT_RELOCATION] = "a text relocation",
+        [ELF_COPY_RELOCATION] = "a copy relocation",
+        [ELF_IFUNC] = "an indirect function",
+        [ELF_TLS_MODULE_RELOCATION] = "a TLS module relocation (build with TLS descriptors)",
+        [ELF_BAD_SYMBOL] = "a bad symbol",
     };
     return text[error];
 }
