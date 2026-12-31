@@ -10,8 +10,13 @@
 
 uint32_t slot_crc32(const void *data, size_t n)
 {
+    return slot_crc32_more(0, data, n);
+}
+
+uint32_t slot_crc32_more(uint32_t before, const void *data, size_t n)
+{
     const uint8_t *p = data;
-    uint32_t crc = 0xFFFFFFFF;
+    uint32_t crc = ~before;
     for (size_t i = 0; i < n; i++) {
         crc ^= p[i];
         for (int bit = 0; bit < 8; bit++)

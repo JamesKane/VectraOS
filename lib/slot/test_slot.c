@@ -217,6 +217,22 @@ static void test_manifest(void)
         bytes[i] ^= 1;
     }
     CHECK(!manifest_decode(bytes, n - 1, &got));
+
+    // A file of fixed size: what follows the manifest is not read, zeros or not.
+    static uint8_t padded[4096];
+    for (int fill = 0; fill < 2; fill++) {
+        memset(padded, fill ? 0xA5 : 0, sizeof padded);
+        memcpy(padded, bytes, n);
+        CHECK(manifest_decode(padded, sizeof padded, &got) && got.count == 1 && got.build == 42);
+        CHECK(manifest_decode(padded, n + 1, &got));
+    }
+    // A size field past what was read, short of the header, or not the count's.
+    static const uint32_t sizes[] = {0, 67, 64 + 4, 64 + 64 + 3, 64 + 64 + 5, 4097, UINT32_MAX};
+    for (size_t i = 0; i < sizeof sizes / sizeof *sizes; i++) {
+        put32(padded + 8, sizes[i]);
+        put32(padded + 64 + 64, slot_crc32(padded, 64 + 64));
+        CHECK(!manifest_decode(padded, sizeof padded, &got));
+    }
     CHECK(manifest_encode(&m, bytes, n - 1) == 0);
 }
 
@@ -282,8 +298,83 @@ static void test_record_partition(void)
     CHECK(!slot_gpt_header(header, 512, 1, 100033, &g));
 }
 
+static void test_envelope(void)
+{
+    static const char body[] = "names and keys";
+    uint8_t copy[2][128];
+    struct slot_envelope got;
+    struct slot_envelope_pair pair;
+
+    // A new pair is empty, and its first write goes to copy 0.
+    memset(copy, 0, sizeof copy);
+    slot_envelope_pick(copy[0], 128, copy[1], 128, &pair);
+    CHECK(pair.empty && pair.target == 0 && pair.next_seq == 1 && !pair.current.body);
+
+    size_t n = slot_envelope_encode(7, body, sizeof body, copy[0], 128);
+    CHECK(n == SLOT_ENVELOPE_HEADER + sizeof body);
+    CHECK(memcmp(copy[0], "VXNF\1\0\0\0", 8) == 0 && copy[0][127] == 0);
+    CHECK(get64(copy[0] + 8) == 7 && get32(copy[0] + 16) == sizeof body);
+    // The CRC is of the header before it and the body.
+    uint8_t flat[20 + sizeof body];
+    memcpy(flat, copy[0], 20);
+    memcpy(flat + 20, body, sizeof body);
+    CHECK(get32(copy[0] + 20) == slot_crc32(flat, sizeof flat));
+    CHECK(slot_envelope_decode(copy[0], 128, &got));
+    CHECK(got.seq == 7 && got.length == sizeof body && memcmp(got.body, body, got.length) == 0);
+
+    // Any one damaged byte of the header or body is noticed; the tail is not read.
+    for (size_t i = 0; i < n; i++) {
+        copy[0][i] ^= 0x40;
+        CHECK(!slot_envelope_decode(copy[0], 128, &got));
+        copy[0][i] ^= 0x40;
+    }
+    copy[0][n] ^= 1;
+    CHECK(slot_envelope_decode(copy[0], 128, &got));
+    CHECK(slot_envelope_decode(copy[0], n, &got));
+    CHECK(!slot_envelope_decode(copy[0], n - 1, &got));
+    CHECK(!slot_envelope_decode(copy[0], SLOT_ENVELOPE_HEADER - 1, &got));
+    put32(copy[0] + 16, UINT32_MAX);
+    CHECK(!slot_envelope_decode(copy[0], 128, &got));
+
+    // The newer copy wins and the other is written; a torn write leaves the
+    // older in force, and is written again.
+    slot_envelope_encode(7, body, sizeof body, copy[0], 128);
+    slot_envelope_encode(8, body, 3, copy[1], 128);
+    slot_envelope_pick(copy[0], 128, copy[1], 128, &pair);
+    CHECK(!pair.empty && pair.current.seq == 8 && pair.current.length == 3 && pair.target == 0 &&
+          pair.next_seq == 9);
+    slot_envelope_pick(copy[1], 128, copy[0], 128, &pair);
+    CHECK(pair.current.seq == 8 && pair.target == 1);
+    copy[1][SLOT_ENVELOPE_HEADER] ^= 1;
+    slot_envelope_pick(copy[0], 128, copy[1], 128, &pair);
+    CHECK(pair.current.seq == 7 && pair.target == 1 && pair.next_seq == 8);
+    slot_envelope_pick(nullptr, 0, copy[0], 128, &pair);
+    CHECK(pair.current.seq == 7 && pair.target == 0);
+
+    // An empty body, a body that just fits, and one that does not.
+    CHECK(slot_envelope_encode(1, nullptr, 0, copy[0], 128) == SLOT_ENVELOPE_HEADER);
+    CHECK(slot_envelope_decode(copy[0], 128, &got) && got.length == 0);
+    static const uint8_t big[128];
+    CHECK(slot_envelope_encode(1, big, 128 - SLOT_ENVELOPE_HEADER, copy[0], 128) == 128);
+    CHECK(slot_envelope_encode(1, big, 128 - SLOT_ENVELOPE_HEADER + 1, copy[0], 128) == 0);
+    CHECK(slot_envelope_encode(1, big, 0, copy[0], SLOT_ENVELOPE_HEADER - 1) == 0);
+
+    // Damage at random: never a body outside what was given.
+    uint64_t state = 1;
+    for (int i = 0; i < 100000; i++) {
+        static uint8_t one[64];
+        slot_envelope_encode((uint64_t)i, body, sizeof body, one, sizeof one);
+        state = state * 6364136223846793005u + 1442695040888963407u;
+        one[(state >> 32) % SLOT_ENVELOPE_HEADER] = (uint8_t)(state >> 24);
+        size_t given = (state >> 40) % (sizeof one + 1);
+        if (slot_envelope_decode(one, given, &got))
+            CHECK(got.body + got.length <= one + given);
+    }
+}
+
 int main(void)
 {
+    test_envelope();
     test_record_bytes();
     test_no_record();
     test_committed();

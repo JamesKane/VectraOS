@@ -42,6 +42,8 @@ struct slot_record {
 };
 
 uint32_t slot_crc32(const void *data, size_t n);
+// The CRC of what gave `before` followed by these bytes; `before` starts at 0.
+uint32_t slot_crc32_more(uint32_t before, const void *data, size_t n);
 
 bool slot_record_decode(const uint8_t *bytes, size_t n, struct slot_record *out);
 void slot_record_encode(const struct slot_record *r, uint8_t out[SLOT_SECTOR]);
@@ -129,6 +131,43 @@ enum slot_error slot_stage(struct slot_record *r, enum slot_id written, unsigned
 enum slot_error slot_commit(struct slot_record *r, enum slot_id running);
 enum slot_error slot_rollback(struct slot_record *r, enum slot_id running);
 
+// ---- node and store files ----
+
+// A file the running system rewrites is two copies, name.0 and name.1, each a
+// header of magic "VXNF", version, sequence number, length and CRC, then the
+// body (M05-3 §3.4). The files have a fixed size; what follows the body is
+// ignored.
+#define SLOT_ENVELOPE_HEADER 24
+
+struct slot_envelope {
+    uint64_t seq;
+    const uint8_t *body; // inside the copy decoded
+    size_t length;
+};
+
+// `n` is how much of the copy was read: a length that does not fit in it makes
+// the copy invalid.
+bool slot_envelope_decode(const uint8_t *copy, size_t n, struct slot_envelope *out);
+
+struct slot_envelope_pair {
+    bool empty;                   // neither copy is valid
+    struct slot_envelope current; // zero when empty
+    unsigned target;              // the copy to write next, 0 or 1
+    uint64_t next_seq;            // and its sequence number
+};
+
+// Picks the valid copy with the higher sequence number. A null or short copy is
+// invalid. The other copy is the one to write; after a write or its flush fails,
+// pick again from the same bytes, so that the same copy is the target.
+void slot_envelope_pick(const uint8_t *copy0, size_t n0, const uint8_t *copy1, size_t n1,
+                        struct slot_envelope_pair *out);
+
+// Fills all `cap` bytes of `out`: the header, the body and zeros. Returns the
+// bytes that carry meaning, or 0 if the body does not fit. `body` may not lie in
+// `out`.
+size_t slot_envelope_encode(uint64_t seq, const void *body, size_t length, uint8_t *out,
+                            size_t cap);
+
 // ---- manifest ----
 
 #define MANIFEST_FILES_MAX 16
@@ -154,6 +193,8 @@ struct manifest {
     struct manifest_file file[MANIFEST_FILES_MAX];
 };
 
+// The manifest is as long as its own size field says; the `n` bytes given may go
+// on past it, as a file of fixed size does (M05-3 §3.6).
 bool manifest_decode(const uint8_t *bytes, size_t n, struct manifest *out);
 // Returns the number of bytes written to out (MANIFEST_SIZE_MAX is enough), 0 on
 // a manifest that cannot be encoded.
