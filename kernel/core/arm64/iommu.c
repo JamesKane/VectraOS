@@ -13,6 +13,8 @@
 #include <kernel/log.h>
 #include <rt/panic.h>
 
+#include "its.h"
+
 #define POLL_NS UINT64_C(10000000)
 
 static struct found {
@@ -22,6 +24,7 @@ static struct found {
 } found[IORT_SMMUS];
 static uint32_t n_found;
 static struct iort iort;
+static int message_test = -1;
 
 static uint32_t reg_read(void *ctx, uint32_t at)
 {
@@ -119,6 +122,11 @@ void machine_iommu_interrupt(uint32_t number)
             serve(i);
 }
 
+int machine_msi_test(void)
+{
+    return message_test;
+}
+
 bool machine_iommu(const struct bootinfo *info, uint64_t top)
 {
     if (!info->iort.address)
@@ -126,6 +134,12 @@ bool machine_iommu(const struct bootinfo *info, uint64_t top)
     struct iommu_unit *unit[IORT_SMMUS];
     bool parsed = acpi_parse_iort(machine_phys(info->iort.address), (size_t)info->iort.size, &iort);
     n_found = parsed ? iort.smmus : 0;
+    // Messages first: the test takes interrupts by hand, before any unit's.
+    if (parsed && its_init(info, &iort)) {
+        its_core_start(0, gic_redistributor());
+        message_test = its_self_test();
+        iommu_set_doorbell(its_doorbell());
+    }
     bool all = parsed && !iort.incomplete;
     for (uint32_t i = 0; i < n_found; i++) {
         unit[i] = start(info, i, top);

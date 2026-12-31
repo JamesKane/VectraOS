@@ -278,7 +278,7 @@ static void check_numbers(void)
     for (uint32_t op = VX_OP_stream_create; op <= VX_OP_stream_faults; op++)
         EXPECT_STATUS(VX_BAD_HANDLE, raw(op, 0, 0, 0, 0));
     EXPECT_STATUS(VX_BAD_HANDLE, raw(VX_OP_stream_exclude, 0, 0, 0, 0));
-    EXPECT_STATUS(VX_UNSUPPORTED, raw(VX_OP_line_message, 0, 0, 0, 0));
+    EXPECT_STATUS(VX_BAD_HANDLE, raw(VX_OP_line_message, 0, 0, 0, 0));
     EXPECT_STATUS(VX_BAD_HANDLE, raw(VX_OP_ports_grant, 0, 0, 0, 0));
     EXPECT_STATUS(VX_BAD_HANDLE, raw(VX_OP_line_wired, 0, 0, 0, 0));
     EXPECT_STATUS(VX_BAD_HANDLE, raw(VX_OP_line_ack, 0, 0, 0, 0));

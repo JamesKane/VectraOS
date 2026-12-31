@@ -68,6 +68,8 @@ static const char *missing_test(struct config *c, const char *arch, const char *
         return "no I/O ports were checked";
     if (strcmp(arch, "arm64") == 0 && !strstr(log, "vx-check: hardware.iommu pass"))
         return "the SMMU did not come up";
+    if (strcmp(arch, "arm64") == 0 && !strstr(log, "vx-check: hardware.message pass"))
+        return "no message interrupt arrived";
     return nullptr;
 }
 

@@ -112,6 +112,22 @@ void machine_space_switch(struct space *space);
 // No core runs it and it is about to be freed: its translations go.
 void machine_space_retire(struct space *space);
 
+// ---- message interrupts ----
+struct vx_vector;
+// Called under one lock (line.c); the arch calls line_message_arrived for each
+// it takes. A message has a number below machine_msi_slots.
+#define MSI_SLOTS 252
+
+// 0 if this machine delivers none.
+uint32_t machine_msi_slots(void);
+// Lets the requester (segment<<16 | bdf) raise the message, on the core; *out
+// is what its driver writes into the device. VX_OK, VX_UNSUPPORTED (no way
+// from that requester), VX_LIMIT or VX_NO_MEMORY.
+uint32_t machine_msi_open(uint32_t requester, uint32_t slot, unsigned core, struct vx_vector *out);
+uint32_t machine_msi_move(uint32_t slot, unsigned core, struct vx_vector *out);
+// It no longer arrives, nor is one pending.
+void machine_msi_close(uint32_t slot);
+
 // ---- wired interrupt lines ----
 // Called under one lock (line.c); the arch calls line_arrived for each it takes.
 

@@ -367,6 +367,49 @@ uint32_t machine_line_steer(uint32_t number, unsigned core)
     return VX_OK;
 }
 
+// ---- message interrupts ----
+
+static struct host_msi {
+    bool open;
+    uint32_t requester, core;
+} host_msi[MSI_SLOTS];
+static uint32_t host_msi_slots = MSI_SLOTS;
+
+uint32_t machine_msi_slots(void)
+{
+    return host_msi_slots;
+}
+
+static struct vx_vector host_vector(uint32_t slot, unsigned core)
+{
+    return (struct vx_vector){.address = 0x8090040, .data = slot, .core = core};
+}
+
+// Requesters of segment 9 have no way to raise one.
+uint32_t machine_msi_open(uint32_t requester, uint32_t slot, unsigned core, struct vx_vector *out)
+{
+    if (requester >> 16 == 9)
+        return VX_UNSUPPORTED;
+    CHECK(!host_msi[slot].open);
+    host_msi[slot] = (struct host_msi){true, requester, core};
+    *out = host_vector(slot, core);
+    return VX_OK;
+}
+
+uint32_t machine_msi_move(uint32_t slot, unsigned core, struct vx_vector *out)
+{
+    CHECK(host_msi[slot].open);
+    host_msi[slot].core = core;
+    *out = host_vector(slot, core);
+    return VX_OK;
+}
+
+void machine_msi_close(uint32_t slot)
+{
+    CHECK(host_msi[slot].open);
+    host_msi[slot].open = false;
+}
+
 // ---- I/O ports ----
 
 static bool host_ports = true;

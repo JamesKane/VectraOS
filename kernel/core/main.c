@@ -428,6 +428,9 @@ void kernel_main(const struct bootinfo *info)
     bool confined = machine_iommu(info, ram_top(ranges, info->range_count));
     if (info->iort.address)
         verdict("hardware.iommu", confined);
+    int message = machine_msi_test();
+    if (message >= 0)
+        verdict("hardware.message", message);
     start_cores(info);
     support->cores = sched_cores();
     if (info->cpus_left_out)

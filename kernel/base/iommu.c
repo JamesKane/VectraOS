@@ -101,6 +101,7 @@ static struct named_route {
 } named_routes[ROUTES];
 static uint32_t pci_route_count, named_route_count;
 static struct iommu_unit *rest;
+static uint64_t doorbell; // 0: none
 static struct segment {
     uint32_t number, n;
     struct vx_range excluded[IOMMU_EXCLUDED];
@@ -183,6 +184,11 @@ uint32_t stream_exclude(uint32_t segment, const struct vx_range *ranges, uint32_
 void iommu_route_rest(struct iommu_unit *u)
 {
     rest = u;
+}
+
+void iommu_set_doorbell(uint64_t pa)
+{
+    doorbell = pa;
 }
 
 // Under the registry lock: the unit and sids of an identity, none for one with
@@ -484,6 +490,9 @@ uint32_t stream_new(struct account *payer, struct lease *l, const struct vx_dma_
             if (status == VX_OK) {
                 LOCKED(&s->lock);
                 status = u->ops->domain_new(u->self, payer, &s->domain);
+                if (status == VX_OK && doorbell)
+                    status = u->ops->map(u->self, s->domain, doorbell, &doorbell, 1,
+                                         IOMMU_WRITE | IOMMU_DEVICE);
             }
             if (status == VX_OK) {
                 LOCKED(&u->lock);
@@ -573,7 +582,9 @@ static uint64_t address_for(const struct stream *s, uint64_t bytes, struct list_
         if (from + bytes < from || from + bytes > s->end)
             return 0;
         uint64_t past = 0;
-        if (s->pci) {
+        if (doorbell && from < doorbell + PAGE_SIZE && doorbell < from + bytes)
+            past = doorbell + PAGE_SIZE;
+        if (!past && s->pci) {
             LOCKED(&registry);
             const struct segment *g = segment_of(s->segment);
             for (uint32_t i = 0; g && i < g->n; i++) {
@@ -1066,5 +1077,6 @@ void iommu_reset(void)
     memset(units, 0, sizeof units);
     unit_count = pci_route_count = named_route_count = segment_count = 0;
     rest = nullptr;
+    doorbell = 0;
     slab_reset(&records);
 }

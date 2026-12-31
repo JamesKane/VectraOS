@@ -1077,6 +1077,28 @@ static uint32_t op_line_wired(struct call *c)
     return give(c, &n->object, VX_R_GRANT | VX_R_INSPECT | VX_R_DESTROY | VX_R_MANAGE);
 }
 
+static uint32_t op_line_message(struct call *c)
+{
+    if (c->a[1] > UINT32_C(0xffffff) || c->a[2] > 1 || !c->a[3] || c->a[3] > LINE_VECTORS)
+        return VX_INVALID;
+    struct vx_vector vectors[LINE_VECTORS];
+    struct user_pins out;
+    // Before anything is made.
+    uint32_t status =
+        space_pin(&c->domain->space, c->a[4], c->a[3] * sizeof(struct vx_vector), &out);
+    if (status != VX_OK)
+        return status;
+    struct line *n;
+    status = line_new_message(c->domain->account, lease_of(c), (uint32_t)c->a[1], c->a[2],
+                              (uint32_t)c->a[3], vectors, &n);
+    if (status == VX_OK) {
+        space_pins_write(&out, 0, vectors, c->a[3] * sizeof vectors[0]);
+        status = give(c, &n->object, VX_R_GRANT | VX_R_INSPECT | VX_R_DESTROY | VX_R_MANAGE);
+    }
+    space_unpin(&out);
+    return status;
+}
+
 static uint32_t op_line_ack(struct call *c)
 {
     return line_ack(line_of(c), c->a[1]);
@@ -1490,6 +1512,7 @@ static uint32_t (*const operation[VX_OP_END])(struct call *) = {
     [VX_OP_close] = op_close,
     [VX_OP_window_create] = op_window_create,
     [VX_OP_line_wired] = op_line_wired,
+    [VX_OP_line_message] = op_line_message,
     [VX_OP_line_ack] = op_line_ack,
     [VX_OP_line_info] = op_line_info,
     [VX_OP_line_steer] = op_line_steer,

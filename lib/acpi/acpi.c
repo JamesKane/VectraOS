@@ -300,6 +300,7 @@ enum acpi_error acpi_parse(const struct acpi_memory *m, uint64_t rsdp, enum acpi
 
 #define IORT_NODES_MAX 128
 #define IORT_MAPPINGS_MAX 64
+#define NODE_ITS 0
 #define NODE_NAMED 1
 #define NODE_ROOT_COMPLEX 2
 #define NODE_SMMU 3
@@ -349,6 +350,46 @@ static struct iort_named *iort_named_new(const struct table *node, uint32_t smmu
     return d;
 }
 
+static bool iort_is(const struct iort_walk *w, uint32_t at, uint8_t type)
+{
+    struct table node;
+    return iort_node(&w->t, at, &node) && node.data[0] == type;
+}
+
+static void iort_add_msi(struct iort *out, uint32_t first, uint32_t count, uint32_t device)
+{
+    if (out->msis == IORT_MAPS)
+        out->incomplete = true;
+    else
+        out->msi[out->msis++] = (struct iort_msi){first, count, device};
+}
+
+// Requesters from `first` reach the unit at `at` as stream ids [sid, sid +
+// count): what of them the unit passes on to an ITS.
+static void iort_through(const struct iort_walk *w, uint32_t at, uint32_t first, uint32_t sid,
+                         uint32_t count, struct iort *out)
+{
+    struct table node;
+    if (!iort_node(&w->t, at, &node))
+        return;
+    uint32_t n = (uint32_t)field(&node, 8, 4), map = (uint32_t)field(&node, 12, 4);
+    for (uint32_t i = 0; i < n && i < IORT_MAPPINGS_MAX; i++, map += 20) {
+        if (map < 16 || map > node.length || node.length - map < 20)
+            return;
+        // A single mapping is the unit's own interrupt.
+        if (field(&node, map + 16, 4) & 1 ||
+            !iort_is(w, (uint32_t)field(&node, map + 12, 4), NODE_ITS))
+            continue;
+        uint64_t in = field(&node, map, 4), ids = field(&node, map + 4, 4) + 1;
+        uint64_t from = sid > in ? sid : in, to = (uint64_t)sid + count;
+        if (to > in + ids)
+            to = in + ids;
+        if (from < to)
+            iort_add_msi(out, first + (uint32_t)(from - sid), (uint32_t)(to - from),
+                         (uint32_t)(field(&node, map + 8, 4) + (from - in)));
+    }
+}
+
 // The mappings of a root complex, a named component or a reserved range.
 static void iort_mappings(const struct iort_walk *w, const struct table *node, struct iort *out)
 {
@@ -367,9 +408,19 @@ static void iort_mappings(const struct iort_walk *w, const struct table *node, s
         uint32_t input = (uint32_t)field(node, at, 4), more = (uint32_t)field(node, at + 4, 4);
         uint32_t output = (uint32_t)field(node, at + 8, 4);
         bool single = field(node, at + 16, 4) & 1;
-        int n = iort_smmu_of(w, out, (uint32_t)field(node, at + 12, 4));
+        uint32_t reference = (uint32_t)field(node, at + 12, 4);
+        int n = iort_smmu_of(w, out, reference);
+        // A root complex's requesters, to an ITS straight or through the unit.
+        uint32_t segment = (uint32_t)field(node, 28, 4);
+        if (type == NODE_ROOT_COMPLEX && !single && segment <= 0xffff && input <= 0xffff &&
+            more <= 0xffff - input) {
+            if (n >= 0)
+                iort_through(w, reference, segment << 16 | input, output, more + 1, out);
+            else if (iort_is(w, reference, NODE_ITS))
+                iort_add_msi(out, segment << 16 | input, more + 1, output);
+        }
         if (n < 0)
-            continue; // straight to an ITS
+            continue;
         struct iort_smmu *u = &out->smmu[n];
         uint32_t last, ids = single ? 0 : more;
         if (ckd_add(&last, output, ids)) {
@@ -379,7 +430,6 @@ static void iort_mappings(const struct iort_walk *w, const struct table *node, s
         if (type == NODE_RMR) {
             u->reserved = true;
         } else if (type == NODE_ROOT_COMPLEX) {
-            uint32_t segment = (uint32_t)field(node, 28, 4);
             if (single || out->maps == IORT_MAPS || segment > 0xffff || input > 0xffff ||
                 more > 0xffff - input) {
                 out->incomplete = true;

@@ -15,6 +15,7 @@
 #include <rt/string.h>
 
 #include "cpu.h"
+#include "its.h"
 #include "early.h"
 
 #define SYSREG_READ(name)                                                                          \
@@ -251,6 +252,8 @@ bool machine_map_devices(const struct bootinfo *info, bool (*map)(uint64_t pa, u
         uint64_t ticks = info->counter_hz * 15;
         watchdog_ticks = ticks > UINT32_MAX ? UINT32_MAX : (uint32_t)ticks;
     }
+    if (info->its && !map(info->its, 0x20000))
+        return false;
     return map(info->gicd, 0x10000) && map(info->gicr, info->gicr_length);
 }
 
@@ -346,6 +349,21 @@ void machine_poll_every(uint64_t ns)
     sched_keep_ticking(ns);
 }
 
+volatile uint32_t *gic_redistributor(void)
+{
+    return here()->redist;
+}
+
+uint64_t gic_take(void)
+{
+    return SYSREG_READ("icc_iar1_el1") & 0xffffff;
+}
+
+void gic_end(uint64_t id)
+{
+    SYSREG_WRITE("icc_eoir1_el1", id);
+}
+
 static void gic_start(const struct bootinfo *info, struct cpu *c)
 {
     gicd = (volatile uint32_t *)(DIRECT_BASE + info->gicd);
@@ -388,6 +406,7 @@ static void gic_start(const struct bootinfo *info, struct cpu *c)
     SYSREG_WRITE("icc_pmr_el1", 0xff);
     SYSREG_WRITE("icc_igrpen1_el1", 1);
     isb();
+    its_core_start(c->index, c->redist); // the boot core's comes with its_init
 }
 
 static void send(unsigned core, unsigned sgi)
@@ -663,7 +682,13 @@ void trap_user_sync(uint64_t syndrome, uint64_t address)
 
 static void interrupt(void)
 {
-    uint64_t id = SYSREG_READ("icc_iar1_el1") & 0xffffff;
+    uint64_t id = gic_take();
+    if (id >= ITS_FIRST_LPI && id < ITS_FIRST_LPI + MSI_SLOTS) {
+        trace_event(TRACE_IRQ, 0, id, 0);
+        line_message_arrived((uint32_t)id - ITS_FIRST_LPI);
+        gic_end(id);
+        return;
+    }
     if (id >= 1020)
         return;
     trace_event(TRACE_IRQ, 0, id, 0);

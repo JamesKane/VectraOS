@@ -141,6 +141,9 @@ does the same for every identity not otherwise routed. `CR2.RECINVSID` stays
 clear: an id nobody claims aborts in silence, as its entry would, since nothing
 could quench it. An SMMUv1 or v2 node is a unit that is not driven.
 
+The doorbell is told to the Stream core once (`iommu_set_doorbell`) and mapped
+through `map` into each new translation; the seam's flags gained a Device one.
+
 VT-d and AMD-Vi fit: a per-device table (`set`), domain page tables (`map`), an
 invalidation queue with a completion wait (`flush`), a fault log (`drain`).
 

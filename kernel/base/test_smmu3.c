@@ -471,6 +471,24 @@ static void test_command_error(void)
 
 // The interrupt is an edge: what one call leaves it says, and a call that
 // leaves nothing has seen the queue empty.
+static void test_backlog(void);
+
+// Messages: every translation has the doorbell at its own address, and no
+// attach is given it.
+static void test_doorbell(void)
+{
+    start();
+    uint64_t doorbell = 2 * MIB, pa;
+    iommu_set_doorbell(doorbell);
+    uint64_t s = stream(top, 1), m = memory(4, 0, 0);
+    CHECK(translate(1, doorbell + 0x40, true, &pa) && pa == doorbell + 0x40);
+    CHECK(CALL(stream_reach, s, doorbell, 64 * PAGE_SIZE) == VX_OK);
+    CHECK(attach(s, m, 4, 3) == VX_OK && segment(0).address >= doorbell + PAGE_SIZE);
+    CHECK(CALL(destroy, s) == VX_OK);
+    settle();
+    CHECK(!translate(1, doorbell, true, &pa));
+}
+
 static void test_backlog(void)
 {
     start();
@@ -513,6 +531,7 @@ int main(void)
     test_translation();
     test_held();
     test_command_error();
+    test_doorbell();
     test_backlog();
     test_bring_up();
     return TEST_RESULT();

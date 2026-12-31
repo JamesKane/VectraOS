@@ -104,7 +104,15 @@ struct iort_named {
     uint32_t sids, smmu;
 };
 
+// PCI requesters [first, first + count) raise messages at the ITS as device ids
+// from device, through a unit or straight.
+struct iort_msi {
+    uint32_t first, count, device;
+};
+
 struct iort {
+    struct iort_msi msi[IORT_MAPS];
+    uint32_t msis;
     struct iort_smmu smmu[IORT_SMMUS];
     struct iort_map map[IORT_MAPS];
     struct iort_named named[IORT_NAMED];

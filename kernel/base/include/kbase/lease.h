@@ -67,6 +67,9 @@ bool lease_holds_identity(const struct lease *l, const struct vx_dma_identity *d
 bool lease_is_root(const struct lease *l);
 bool lease_holds_ports(const struct lease *l, uint16_t base, uint32_t count);
 bool lease_holds_line(const struct lease *l, uint32_t number);
+// Message vectors out of the lease's budget, and back. VX_OK or VX_LIMIT.
+uint32_t lease_take_vectors(struct lease *l, uint32_t n);
+void lease_give_vectors(struct lease *l, uint32_t n);
 // VX_REVOKED unless it and all above are held.
 uint32_t lease_attach(struct lease *l, struct holding *h, struct object *o);
 // Once it is taken apart: the lease no longer waits for it. Nothing for one

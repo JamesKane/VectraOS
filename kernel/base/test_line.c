@@ -90,6 +90,8 @@ static void boot(unsigned cores)
     lease_reset();
     line_reset();
     memset(host_lines, 0, sizeof host_lines);
+    memset(host_msi, 0, sizeof host_msi);
+    host_msi_slots = MSI_SLOTS;
     bindings_reset();
     sync_register();
     sched_init(cores);
@@ -282,8 +284,102 @@ static void test_severed(void)
     line(top, 33, LEVEL);
 }
 
+// A lease holding one requester, with vectors to give.
+static uint64_t lease_of_messages(uint32_t requester, uint32_t vectors)
+{
+    struct vx_dma_identity id = {.type = 1, .requester = requester};
+    struct vx_lease_spec spec = {.identities = OUT(1), .identity_count = 1, .vectors = vectors};
+    CHECK(space_copy_out(&first->space, OUT(1), &id, sizeof id) == VX_OK);
+    CHECK(space_copy_out(&first->space, OUT(0), &spec, sizeof spec) == VX_OK);
+    CHECK(CALL(lease_derive, top, OUT(0)) == VX_OK);
+    return RESULT;
+}
+
+static struct vx_vector vector(unsigned i)
+{
+    struct vx_vector v;
+    CHECK(space_copy_in(&first->space, &v, OUT(3) + i * sizeof v, sizeof v) == VX_OK);
+    return v;
+}
+
+static uint32_t messages(uint64_t lease, uint32_t requester, unsigned msix, unsigned count)
+{
+    return CALL(line_message, lease, requester, msix, count, OUT(3));
+}
+
+static unsigned opened(void)
+{
+    unsigned n = 0;
+    for (unsigned i = 0; i < MSI_SLOTS; i++)
+        n += host_msi[i].open;
+    return n;
+}
+
+static void test_messages(void)
+{
+    start();
+    uint64_t a = lease_of_messages(0x18, 8);
+    CHECK(messages(a, 0x19, 1, 1) == VX_NO_RIGHTS);
+    CHECK(messages(a, 0x18, 0, 2) == VX_INVALID); // MSI has one
+    CHECK(messages(a, 0x18, 1, 0) == VX_INVALID);
+    CHECK(messages(a, 0x18, 1, 33) == VX_INVALID);
+    CHECK(messages(a, 0x18, 1, 9) == VX_LIMIT); // the budget
+    CHECK(messages(a, 0x18, 1, 4) == VX_OK);
+    uint64_t n = RESULT;
+    CHECK(opened() == 4 && vector(0).data != vector(3).data);
+    CHECK(host_msi[vector(1).data].requester == 0x18);
+    CHECK(vector(0).core != vector(1).core); // spread
+    CHECK(messages(a, 0x18, 1, 5) == VX_LIMIT);
+
+    CHECK(CALL(waitset_watch, set, n, 0xf, 1) == VX_OK);
+    CHECK(events(nullptr) == 0);
+    line_message_arrived(vector(2).data);
+    line_message_arrived(vector(2).data);
+    line_message_arrived(200); // nobody's
+    CHECK(events(nullptr) == 2);
+    CHECK(CALL(line_ack, n, 16) == VX_INVALID);
+    CHECK(CALL(line_ack, n, 4) == VX_OK);
+    CHECK(events(nullptr) == 0);
+
+    CHECK(CALL(line_info, n, OUT(0)) == VX_OK);
+    struct vx_line_info info;
+    CHECK(space_copy_in(&first->space, &info, OUT(0), sizeof info) == VX_OK);
+    CHECK(info.kind == 2 && info.count == 4 && info.number_or_flags == 0x18);
+    CHECK(info.core[1] == host_msi[vector(1).data].core);
+    CHECK(CALL(line_steer, n, 4, 0, OUT(0)) == VX_INVALID);
+    uint32_t data = vector(1).data;
+    CHECK(CALL(line_steer, n, 1, 0, OUT(0)) == VX_OK && host_msi[data].core == 0);
+
+    close_handle(n);
+    CHECK(opened() == 0);
+    (void)events(nullptr); // the watch of it says it is gone
+    line_message_arrived(data);
+    // The vectors are the lease's again, and go with it when it ends.
+    CHECK(messages(a, 0x18, 1, 8) == VX_OK);
+    n = RESULT;
+    uint64_t gone = 0;
+    CHECK(CALL(waitset_watch, set, n, 0xf, 2) == VX_OK);
+    CHECK(CALL(lease_end, a, 1) == VX_OK);
+    settle();
+    CHECK(opened() == 0 && events(&gone) == 4 && gone == 4);
+    CHECK(CALL(line_ack, n, 1) == VX_REVOKED);
+
+    // No way from the requester, and a machine with too few numbers: nothing is
+    // kept.
+    uint64_t b = lease_of_messages(9u << 16, 8);
+    CHECK(messages(b, 9u << 16, 1, 2) == VX_UNSUPPORTED && opened() == 0);
+    host_msi_slots = 3;
+    uint64_t c = lease_of_messages(0x20, 8);
+    CHECK(messages(c, 0x20, 1, 4) == VX_LIMIT);
+    settle();
+    CHECK(opened() == 0 && messages(c, 0x20, 1, 3) == VX_OK);
+    host_msi_slots = 0;
+    CHECK(messages(c, 0x20, 1, 1) == VX_UNSUPPORTED);
+}
+
 int main(void)
 {
+    test_messages();
     test_take();
     test_level();
     test_edge();

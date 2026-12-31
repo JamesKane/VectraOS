@@ -233,9 +233,10 @@ static void test_iort(void)
     reset();
     // A header, the root complex, the unit it maps to, a named component and a
     // reserved range.
-    uint32_t rc = 48, smmu = rc + 56, named = smmu + 68, rmr = named + 52, length = rmr + 48;
+    uint32_t rc = 48, smmu = rc + 56, named = smmu + 88, rmr = named + 52, its = rmr + 48,
+             length = its + 24;
     uint8_t *t = table("IORT", length, false);
-    set(t + 36, 4, 4);
+    set(t + 36, 5, 4);
     set(t + 40, rc, 4);
     uint8_t *n = t + rc;
     n[0] = 2;
@@ -246,7 +247,10 @@ static void test_iort(void)
     mapping(n + 36, 0x100, 0xff, 0x2000, smmu, 0);
     n = t + smmu;
     n[0] = 4;
-    set(n + 1, 68, 2);
+    set(n + 1, 88, 2);
+    set(n + 8, 1, 4);
+    set(n + 12, 68, 4);
+    mapping(n + 68, 0x2000, 0xff, 0x40, its, 0);
     set(n + 16, 0x09050000, 8);
     set(n + 44, 106, 4);
     set(n + 52, 109, 4);
@@ -263,12 +267,16 @@ static void test_iort(void)
     set(n + 8, 1, 4);
     set(n + 12, 28, 4);
     mapping(n + 28, 0, 0, 7, smmu, 1);
+    n = t + its;
+    set(n + 1, 24, 2);
     seal(t, length, 9);
 
     static struct iort out;
     CHECK(acpi_parse_iort(t, length, &out) && !out.incomplete);
     CHECK(out.smmus == 1 && out.smmu[0].base == 0x09050000 && out.smmu[0].reserved);
     CHECK(!out.smmu[0].older && out.smmu[0].span == 0x20000);
+    CHECK(out.msis == 1 && out.msi[0].first == 0x10100 && out.msi[0].count == 0x100);
+    CHECK(out.msi[0].device == 0x40);
     CHECK(out.smmu[0].event_gsiv == 106 && out.smmu[0].gerror_gsiv == 109);
     CHECK(out.smmu[0].max_sid == 0x3000);
     CHECK(out.maps == 1 && out.map[0].first == 0x10100 && out.map[0].count == 0x100);

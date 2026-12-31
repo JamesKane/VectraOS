@@ -376,6 +376,44 @@ bool machine_dma_coherent(void)
     return true;
 }
 
+// ---- message interrupts ----
+// The vectors past the IOAPIC's. Nothing remaps them: any device can raise any
+// (decision 28).
+
+static uint32_t msi_base(void)
+{
+    return VECTOR_LINE + ioapic_inputs;
+}
+
+uint32_t machine_msi_slots(void)
+{
+    uint32_t n = VECTOR_TIMER - msi_base();
+    return n < MSI_SLOTS ? n : MSI_SLOTS;
+}
+
+uint32_t machine_msi_move(uint32_t slot, unsigned core, struct vx_vector *out)
+{
+    if (cpus[core].apic > 0xff)
+        return VX_UNSUPPORTED;
+    *out = (struct vx_vector){
+        .address = 0xfee00000u | cpus[core].apic << 12, .data = msi_base() + slot, .core = core};
+    return VX_OK;
+}
+
+uint32_t machine_msi_open(uint32_t, uint32_t slot, unsigned core, struct vx_vector *out)
+{
+    return machine_msi_move(slot, core, out);
+}
+
+// One already sent raises a vector that is nobody's, or the next holder's: an
+// arrival is only ever a hint to read the device.
+void machine_msi_close(uint32_t) {}
+
+int machine_msi_test(void)
+{
+    return -1;
+}
+
 // No IOMMU is driven here yet: streams are unconfined, and say so.
 bool machine_iommu(const struct bootinfo *, uint64_t)
 {
@@ -840,7 +878,9 @@ static void interrupt(uint64_t vector)
         sched_timer();
     else if (vector == VECTOR_FLUSH)
         serve(here());
-    else if (vector >= VECTOR_LINE && vector < VECTOR_TIMER)
+    else if (vector >= msi_base() && vector < msi_base() + machine_msi_slots())
+        line_message_arrived((uint32_t)vector - msi_base());
+    else if (vector >= VECTOR_LINE && vector < msi_base())
         line_arrived(ioapic_base + (uint32_t)vector - VECTOR_LINE);
     apic[APIC_EOI] = 0;
 }

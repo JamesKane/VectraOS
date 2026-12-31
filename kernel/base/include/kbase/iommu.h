@@ -23,6 +23,7 @@
 // A leaf's kind, for map.
 #define IOMMU_WRITE 1u    // the device may write
 #define IOMMU_UNCACHED 2u // not through the cache
+#define IOMMU_DEVICE 4u   // a device's registers
 
 enum iommu_sync { IOMMU_PENDING, IOMMU_DONE, IOMMU_WEDGED };
 
@@ -79,6 +80,9 @@ uint32_t iommu_add_unit(const struct iommu_ops *ops, void *self, bool up, bool c
 uint32_t iommu_route_pci(uint32_t first, uint32_t count, struct iommu_unit *u, uint32_t sid_base);
 // Every identity nothing else routes is behind u.
 void iommu_route_rest(struct iommu_unit *u);
+// The page devices write message interrupts to: every translation has it, at
+// its own address. Before the first stream.
+void iommu_set_doorbell(uint64_t pa);
 uint32_t iommu_route_named(const char *name, struct iommu_unit *u, const uint32_t *sids,
                            uint32_t n);
 

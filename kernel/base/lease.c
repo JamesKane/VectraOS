@@ -249,6 +249,21 @@ bool lease_holds_line(const struct lease *l, uint32_t number)
     return line_within(number, l);
 }
 
+uint32_t lease_take_vectors(struct lease *l, uint32_t n)
+{
+    LOCKED(&tree);
+    if (n > l->node.vectors)
+        return VX_LIMIT;
+    l->node.vectors -= n;
+    return VX_OK;
+}
+
+void lease_give_vectors(struct lease *l, uint32_t n)
+{
+    LOCKED(&tree);
+    l->node.vectors += n;
+}
+
 uint32_t lease_attach(struct lease *l, struct holding *h, struct object *o)
 {
     LOCKED(&tree);

@@ -14,7 +14,13 @@ static struct wire {
     uint32_t count, flags, core;
 } wires[LINE_NUMBERS];
 
-static unsigned next_core; // new wires go round the cores
+static unsigned next_core; // new wires and vectors go round the cores
+
+// Whose each message number is, under the lines lock.
+static struct {
+    struct line *line;
+    uint8_t vector;
+} messages[MSI_SLOTS];
 
 // Under the lines lock: unmasked unless a holder still owes an acknowledgement.
 static void settle(const struct wire *w)
@@ -70,6 +76,7 @@ uint32_t line_new(struct account *payer, struct lease *l, uint32_t number, uint3
     n->lock = (struct lock)LOCK_INIT(RANK_SOURCE);
     watchers_init(&n->watchers);
     n->number = number;
+    n->count = 1;
     // Under the lease first: a severed lease takes no line from the machine.
     status = lease_attach(l, &n->held, o);
     if (status == VX_OK) {
@@ -108,9 +115,85 @@ void line_arrived(uint32_t number)
     }
 }
 
+// Under the lines lock: one vector of n more.
+static uint32_t add_vector(struct line *n, struct vx_vector *out)
+{
+    uint32_t slot = 0, slots = machine_msi_slots();
+    while (slot < slots && messages[slot].line)
+        slot++;
+    if (slot >= slots)
+        return VX_LIMIT;
+    unsigned core = next_core++ % sched_cores();
+    // Known before it can arrive.
+    messages[slot].line = n;
+    messages[slot].vector = (uint8_t)n->count;
+    uint32_t status = machine_msi_open(n->number, slot, core, out);
+    if (status != VX_OK) {
+        messages[slot].line = nullptr;
+        return status;
+    }
+    n->slot[n->count] = (uint8_t)slot;
+    n->core[n->count] = core;
+    n->count++;
+    return VX_OK;
+}
+
+uint32_t line_new_message(struct account *payer, struct lease *l, uint32_t requester, bool msix,
+                          uint32_t count, struct vx_vector *out, struct line **line)
+{
+    if (!count || count > (msix ? LINE_VECTORS : 1) || requester > UINT32_C(0xffffff))
+        return VX_INVALID;
+    struct vx_dma_identity id = {.type = 1, .requester = requester};
+    if (!lease_holds_identity(l, &id))
+        return VX_NO_RIGHTS;
+    if (!machine_msi_slots())
+        return VX_UNSUPPORTED;
+    struct object *o;
+    uint32_t status = object_new(VX_KIND_LINE, payer, &o);
+    if (status != VX_OK)
+        return status;
+    struct line *n = (struct line *)o;
+    n->lock = (struct lock)LOCK_INIT(RANK_SOURCE);
+    watchers_init(&n->watchers);
+    n->number = requester;
+    n->message = true;
+    status = lease_attach(l, &n->held, o);
+    if (status == VX_OK)
+        status = lease_take_vectors(l, count);
+    if (status == VX_OK) {
+        LOCKED(&lines);
+        n->budget = l; // held until the destructor has given them back
+        n->taken = count;
+        // As join: a severed lease's line may have been taken apart already.
+        status = life_dead(&n->object.life) ? VX_REVOKED : VX_OK;
+        while (status == VX_OK && n->count < count)
+            status = add_vector(n, &out[n->count]);
+        n->attached = status == VX_OK;
+    }
+    if (status != VX_OK) {
+        object_drop(o); // its destructor gives back what it took
+        return status;
+    }
+    *line = n;
+    return VX_OK;
+}
+
+void line_message_arrived(uint32_t slot)
+{
+    if (slot >= MSI_SLOTS)
+        return;
+    LOCKED(&lines);
+    struct line *n = messages[slot].line;
+    if (!n)
+        return;
+    LOCKED(&n->lock);
+    n->pending |= UINT64_C(1) << messages[slot].vector;
+    source_changed(&n->object);
+}
+
 uint32_t line_ack(struct line *n, uint64_t bits)
 {
-    if (bits & ~UINT64_C(1))
+    if (bits >> n->count)
         return VX_INVALID;
     if (!bits)
         return VX_OK;
@@ -130,20 +213,29 @@ uint32_t line_ack(struct line *n, uint64_t bits)
 void line_info(struct line *n, struct vx_line_info *out)
 {
     memset(out, 0, sizeof *out);
-    out->kind = 1;
-    out->count = 1;
+    out->kind = n->message ? 2 : 1;
+    out->count = n->count;
     out->number_or_flags = n->number;
     LOCKED(&lines);
-    out->core[0] = wires[n->number].core;
+    if (n->message)
+        memcpy(out->core, n->core, n->count * sizeof n->core[0]);
+    else
+        out->core[0] = wires[n->number].core;
 }
 
 uint32_t line_steer(struct line *n, uint32_t vector, uint32_t core, struct vx_vector *out)
 {
-    if (vector || core >= sched_cores())
+    if (vector >= n->count || core >= sched_cores())
         return VX_INVALID;
     LOCKED(&lines);
     if (!n->attached)
         return VX_REVOKED;
+    if (n->message) {
+        uint32_t moved = machine_msi_move(n->slot[vector], core, out);
+        if (moved == VX_OK)
+            n->core[vector] = core;
+        return moved;
+    }
     uint32_t status = machine_line_steer(n->number, core);
     if (status != VX_OK)
         return status;
@@ -158,7 +250,17 @@ static enum job_result destroy_line(struct object *o)
     struct line *n = (struct line *)o;
     {
         LOCKED(&lines);
-        if (n->attached) {
+        if (n->budget) {
+            // What it took, whether or not it was ever complete.
+            uint32_t took = n->taken;
+            for (uint32_t i = 0; i < n->count; i++) {
+                machine_msi_close(n->slot[i]);
+                messages[n->slot[i]].line = nullptr;
+            }
+            lease_give_vectors(n->budget, took);
+            n->budget = nullptr;
+            n->attached = false;
+        } else if (n->attached) {
             struct wire *w = &wires[n->number];
             list_remove(&n->sharing);
             n->attached = false;
@@ -205,5 +307,6 @@ void line_register(void)
 void line_reset(void)
 {
     memset(wires, 0, sizeof wires);
+    memset(messages, 0, sizeof messages);
     next_core = 0;
 }

@@ -20,6 +20,9 @@ bool machine_map_devices(const struct bootinfo *info, bool (*map)(uint64_t pa, u
 // Brings up the IOMMU units, on the boot core once its interrupt controller is
 // started. top is the end of RAM. False if a unit described is not driven.
 bool machine_iommu(const struct bootinfo *info, uint64_t top);
+// Whether a message interrupt the machine raised on itself arrived: 1 or 0, or
+// -1 where there is no such test. After machine_iommu.
+int machine_msi_test(void);
 // An interrupt the kernel takes for itself, which no lease gives: edge
 // triggered, to the boot core. False if the controller has no such input.
 bool machine_kernel_line(uint32_t number);

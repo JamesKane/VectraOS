@@ -409,7 +409,9 @@ static uint32_t map(void *self, void *domain, uint64_t iova, const uint64_t *pa,
             return status;
     uint64_t attributes = PTE_PAGE | PTE_UNPRIVILEGED | PTE_AF | PTE_NG | PTE_NEVER_EXEC |
                           (flags & IOMMU_WRITE ? 0 : PTE_READ_ONLY) |
-                          (flags & IOMMU_UNCACHED ? PTE_ATTR(1) : PTE_ATTR(0) | PTE_SHARED);
+                          (flags & IOMMU_DEVICE     ? PTE_ATTR(2)
+                           : flags & IOMMU_UNCACHED ? PTE_ATTR(1)
+                                                    : PTE_ATTR(0) | PTE_SHARED);
     for (uint32_t i = 0; i < n; i++) {
         uint64_t va = iova + (uint64_t)i * PAGE_SIZE;
         uint64_t at = leaf_table(u, d, va, false, &status) + (va >> 12 & 511) * 8;
