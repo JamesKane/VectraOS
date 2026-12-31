@@ -146,9 +146,13 @@ void machine_space_retire(struct space *space)
     machine_tlb_flush(space, 0, UINT64_MAX / PAGE_SIZE);
 }
 
+static void (*host_on_flush_all)(void);
+
 void machine_flush_all_cores(void)
 {
     host_flushed_all++;
+    if (host_on_flush_all)
+        host_on_flush_all();
     memset(host_tlb, 0, sizeof host_tlb);
 }
 

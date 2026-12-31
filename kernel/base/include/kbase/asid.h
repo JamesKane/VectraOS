@@ -11,3 +11,12 @@ void asid_init(uint32_t count);
 uint16_t asid_get(_Atomic uint64_t *tag);
 // The id if it is still of the current generation, else 0.
 uint16_t asid_current(uint64_t tag);
+
+// What a change to the space's entries has to drop.
+enum asid_flush {
+    ASID_FLUSH_NONE, // it was never loaded
+    ASID_FLUSH_ID,   // *id's
+    ASID_FLUSH_ALL,  // its id ran out: until the flush that follows ends, cores
+                     // still run it under the old one
+};
+enum asid_flush asid_flush_for(uint64_t tag, uint16_t *id);

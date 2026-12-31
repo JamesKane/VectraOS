@@ -13,6 +13,9 @@ struct walk {
     bool walking;
     struct list_node cursor;
     uint64_t va; // how far into the mapping at the cursor
+    // The record va belongs to: unmapped meanwhile, the next one is met from
+    // its start.
+    const struct list_node *part;
 };
 
 // A resize in progress, zeroed to begin.

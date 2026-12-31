@@ -32,6 +32,7 @@ static bool map(uint64_t va, uint64_t pa, uint64_t size, unsigned access, enum p
                 uint64_t below = frame_alloc(0);
                 if (!below)
                     return false;
+                machine_pt_commit(); // the zeroes before the link
                 *slot = machine_pte_table(below);
             }
             table = machine_phys(machine_pte_address(*slot));

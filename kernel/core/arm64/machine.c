@@ -515,24 +515,46 @@ void machine_space_switch(struct space *space)
     isb();
 }
 
+// Every id's entries: a space whose id ran out may still run on other cores.
+static void flush_ids(uint64_t va, uint64_t pages)
+{
+    if (pages > 512) {
+        __asm__ volatile("tlbi vmalle1is");
+    } else {
+        for (uint64_t i = 0; i < pages; i++)
+            __asm__ volatile("tlbi vaale1is, %0" : : "r"((va + i * PAGE_SIZE) >> 12) : "memory");
+    }
+}
+
 void machine_space_retire(struct space *space)
 {
-    uint16_t asid = asid_current(atomic_load(&space->asid));
-    if (asid)
-        __asm__ volatile("dsb ishst\n\ttlbi aside1is, %0\n\tdsb ish\n\tisb"
-                         :
-                         : "r"((uint64_t)asid << 48)
-                         : "memory");
+    __asm__ volatile("dsb ishst" : : : "memory");
+    uint16_t asid;
+    switch (asid_flush_for(atomic_load(&space->asid), &asid)) {
+    case ASID_FLUSH_NONE:
+        return;
+    case ASID_FLUSH_ID:
+        __asm__ volatile("tlbi aside1is, %0" : : "r"((uint64_t)asid << 48) : "memory");
+        break;
+    case ASID_FLUSH_ALL:
+        __asm__ volatile("tlbi vmalle1is");
+        break;
+    }
+    __asm__ volatile("dsb ish\n\tisb" : : : "memory");
 }
 
 void machine_tlb_flush(struct space *space, uint64_t va, uint64_t pages)
 {
     __asm__ volatile("dsb ishst" : : : "memory");
     // After the entry's change: an id given since holds no old translation.
-    uint64_t asid = asid_current(atomic_load(&space->asid));
-    if (!asid)
+    uint16_t id;
+    enum asid_flush what = asid_flush_for(atomic_load(&space->asid), &id);
+    if (what == ASID_FLUSH_NONE)
         return;
-    if (pages > 512) {
+    uint64_t asid = id;
+    if (what == ASID_FLUSH_ALL) {
+        flush_ids(va, pages);
+    } else if (pages > 512) {
         __asm__ volatile("tlbi aside1is, %0" : : "r"(asid << 48) : "memory");
     } else {
         for (uint64_t i = 0; i < pages; i++) {

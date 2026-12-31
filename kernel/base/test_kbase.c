@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // The portable core against the host machine (M01-2 §7, M01-3 §7).
+#include <kbase/asid.h>
 #include <kbase/domain.h>
 #include <rt/test.h>
 
@@ -278,6 +279,69 @@ static void test_resize(void)
     CHECK(!host_translate(s->pt.root, b + 150 * PAGE_SIZE, PT_READ));
     CHECK(space_fault(s, a + 10 * PAGE_SIZE, VX_MAP_READ) == FAULT_BUS);
     object_drop(&m->object);
+}
+
+// A walk part way through a mapping that is then unmapped starts the next one
+// from its beginning.
+static void test_walk_unmapped(void)
+{
+    boot();
+    struct domain *d = first();
+    struct space *s = &d->space;
+    struct memory *m;
+    CHECK(memory_new(d->account, 0, VX_MEM_RESIZABLE, 1000, &m) == VX_OK);
+    struct resize r = {0};
+    bool done = false;
+    uint64_t old, low, high;
+    for (int i = 0; !done && i < 100; i++)
+        CHECK(space_resize(m, 300, &r, &done, &old) == VX_OK);
+    const unsigned rw = VX_MAP_READ | VX_MAP_WRITE;
+    CHECK(space_map(s, m, 0, 300, 0, rw, rw, &low) == VX_OK);
+    CHECK(space_map(s, m, 0, 300, 0, rw, rw, &high) == VX_OK && high > low);
+    for (int i = 0; i < 300; i++) {
+        CHECK(space_fault(s, low + (uint64_t)i * PAGE_SIZE, VX_MAP_WRITE) == FAULT_DONE);
+        CHECK(space_fault(s, high + (uint64_t)i * PAGE_SIZE, VX_MAP_WRITE) == FAULT_DONE);
+    }
+    r = (struct resize){0};
+    done = false;
+    // The newest mapping is walked first: stop part way in it and unmap it.
+    CHECK(space_resize(m, 0, &r, &done, &old) == VX_OK);
+    CHECK(space_resize(m, 0, &r, &done, &old) == VX_OK && r.walk.va > high);
+    uint64_t at = high, pages = 300;
+    while (pages)
+        CHECK(space_unmap(s, &at, &pages) == VX_OK);
+    for (int i = 0; !done && i < 100; i++)
+        CHECK(space_resize(m, 0, &r, &done, &old) == VX_OK);
+    CHECK(done);
+    for (int i = 0; i < 300; i++)
+        CHECK(!host_translate(s->pt.root, low + (uint64_t)i * PAGE_SIZE, PT_READ));
+    CHECK(host_tlb_sound());
+    object_drop(&m->object);
+}
+
+static _Atomic uint64_t tags[3];
+static unsigned during_rollover;
+
+static void while_rolling_over(void)
+{
+    uint16_t id;
+    // Its entries are still in the cores' TLBs, under an id no longer its own.
+    CHECK(asid_flush_for(atomic_load(&tags[0]), &id) == ASID_FLUSH_ALL);
+    during_rollover++;
+}
+
+static void test_asid_rollover(void)
+{
+    boot();
+    asid_init(3);
+    uint16_t id;
+    CHECK(asid_flush_for(0, &id) == ASID_FLUSH_NONE);
+    CHECK(asid_get(&tags[0]) == 1 && asid_get(&tags[1]) == 2);
+    CHECK(asid_flush_for(atomic_load(&tags[0]), &id) == ASID_FLUSH_ID && id == 1);
+    host_on_flush_all = while_rolling_over;
+    CHECK(asid_get(&tags[2]) == 1 && during_rollover == 1);
+    host_on_flush_all = nullptr;
+    asid_init(256);
 }
 
 // Creates a child with memory mapped and handles held, kills it, and reaps.
@@ -618,6 +682,8 @@ int main(void)
     test_resize();
     test_long_work();
     test_domains();
+    test_walk_unmapped();
+    test_asid_rollover();
     test_budget();
     return TEST_RESULT();
 }

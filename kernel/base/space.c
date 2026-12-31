@@ -34,30 +34,42 @@ static uint64_t end_of(const struct mapping *m)
     return m->start + m->pages * PAGE_SIZE;
 }
 
-// Splits into the records starting below `at` and the rest.
+// Splits into the records starting below `at` and the rest. Neither this nor
+// join recurses: the tree's depth is its mapper's to choose, and a kernel stack
+// is short.
 static void split(struct mapping *t, uint64_t at, struct mapping **low, struct mapping **high)
 {
-    if (!t) {
-        *low = *high = nullptr;
-    } else if (t->start < at) {
-        *low = t;
-        split(t->right, at, &t->right, high);
-    } else {
-        *high = t;
-        split(t->left, at, low, &t->left);
+    while (t) {
+        if (t->start < at) {
+            *low = t;
+            low = &t->right;
+            t = t->right;
+        } else {
+            *high = t;
+            high = &t->left;
+            t = t->left;
+        }
     }
+    *low = nullptr;
+    *high = nullptr;
 }
 
 static struct mapping *join(struct mapping *low, struct mapping *high)
 {
-    if (!low || !high)
-        return low ? low : high;
-    if (low->priority > high->priority) {
-        low->right = join(low->right, high);
-        return low;
+    struct mapping *top = nullptr, **link = &top;
+    while (low && high) {
+        if (low->priority > high->priority) {
+            *link = low;
+            link = &low->right;
+            low = low->right;
+        } else {
+            *link = high;
+            link = &high->left;
+            high = high->left;
+        }
     }
-    high->left = join(low, high->left);
-    return high;
+    *link = low ? low : high;
+    return top;
 }
 
 static void insert(struct space *s, struct mapping *m)
@@ -751,13 +763,14 @@ static void walk_step(struct memory *m, struct walk *w, uint64_t lo, uint64_t hi
         uint64_t to_page = hi > r->offset ? hi - r->offset : 0;
         uint64_t from_va = r->start + (from_page < r->pages ? from_page : r->pages) * PAGE_SIZE;
         uint64_t to_va = r->start + (to_page < r->pages ? to_page : r->pages) * PAGE_SIZE;
-        if (w->va > from_va)
+        if (w->part == node && w->va > from_va)
             from_va = w->va;
         uint64_t stop = to_va;
         if (from_va < to_va)
             stop = removing ? strip(s, from_va, to_va) : unwrite(s, from_va, to_va);
         if (stop < to_va) {
             w->va = stop;
+            w->part = node;
         } else {
             w->va = 0;
             list_remove(&w->cursor);

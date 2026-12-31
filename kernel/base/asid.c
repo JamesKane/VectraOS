@@ -19,6 +19,12 @@ uint16_t asid_current(uint64_t tag)
     return tag >> 16 == atomic_load(&generation) ? (uint16_t)tag : 0;
 }
 
+enum asid_flush asid_flush_for(uint64_t tag, uint16_t *id)
+{
+    *id = asid_current(tag);
+    return *id ? ASID_FLUSH_ID : tag ? ASID_FLUSH_ALL : ASID_FLUSH_NONE;
+}
+
 uint16_t asid_get(_Atomic uint64_t *tag)
 {
     uint16_t id = asid_current(atomic_load(tag));
