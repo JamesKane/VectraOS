@@ -96,6 +96,8 @@ Notes, no LLD (the design page settles it, or a mistake is cheap to fix):
 
 - **M05-2 Push, run and executable authority**: [system §11.6, §11.7](../design/system.md) and remote-loop R10, R12. Watch: staging ownership from bytes to exec Memory with no writable alias, what a pushed program is granted, stamp and set check, memory limits.
 - **M05-4 Warm boot and the unconfirmed boot**: [kernel §4.5](../design/kernel.md), [platform §4.4, §4.5](../design/platform.md), remote-loop R7, R8; a mistake costs a power cycle to the base image. Watch: stop order, restart after a refusal, heartbeat path, deadline owner, amd64 without a watchdog.
+  Also the SMMU half: adopt and kept memory
+  ([M04-2](lld/M04-2-streams-smmu.md) §4.1, §4.8), moved here from M4.
 - **M05-5 `net`**: [services §3.1](../design/services.md) gives the tree, grants and internal structure; one service, restartable. Watch: isolation between clients, the ring data path, table limits, link loss.
 
 ## Hardware sessions

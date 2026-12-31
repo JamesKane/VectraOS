@@ -16,6 +16,15 @@ this design needs of them), devmgr's sequences (M04-3), VT-d and AMD-Vi.
 Register and structure encodings are those of Arm IHI 0070 (SMMUv3) and are
 checked against it when coded. No GPL source is read.
 
+**Built later** (owner, 2026-12-31): each with the milestone that can run it.
+M4 brings a unit up only from off; one found enabled is refused as §4.1 says
+of a refused unit.
+
+| Part | Milestone |
+|---|---|
+| adopt, kept memory, BootInfo's kept ranges, the warm-boot rows of §4.8 (D2, D3, D8) | M5, with warm boot |
+| take over (§4.1) | M6, with the board |
+
 ### 1.1 Changes to the design pages
 
 Made in the change that accepts this LLD.
