@@ -19,7 +19,7 @@ M6 then has nothing left to invent but hardware.
 | `gate`: Noise, trust list, built-in session operations, then 9P export and import ([services §3.3](../design/services.md), [system §6](../design/system.md)) | swarm; rc behind `session <command>` (M11) |
 | operations `status`, `log`, `push`, `run`, `warmboot`, `update`, `commit`, `rollback`, `reboot`, `panic-record` | `restart` (M8) |
 | warm boot; heartbeat-gated watchdog; unconfirmed-boot deadline | real devices (M6) |
-| ESP service (FAT32 read and write), `update`, trial modes | NVMe (M7) |
+| ESP service (reads FAT32, overwrites file data in place), `update`, trial modes | NVMe (M7); FAT32 create, rename and remove (with `fatfs`) |
 | `update-loader`: writes `loader.new`, verifies it, swaps and keeps `loader.old`; `update` still refuses a loader (R2; the rest of F-platform-06, carried from M1) | |
 | the remote set as one checked list; `vx` host commands | `vx` running on the node |
 
@@ -120,7 +120,7 @@ configuration listing and copies them over (read-only, one host boot, recorded).
 
 - `net` is the largest new code here and the loop waits on it. Start it first; it
   needs only host tests until M4's virtio-net is ready.
-- The ESP service writes FAT32 where the loader reads through firmware FAT: check
+- The ESP service writes file data that the loader reads through firmware FAT: check
   the images with a second implementation (`vx fsck`, host tools).
 - QEMU proves neither the watchdog's board method nor devices that will not stop.
 - amd64 has no watchdog or IOMMU driver: the hang tests there end by deadline.

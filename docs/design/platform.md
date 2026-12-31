@@ -68,6 +68,8 @@ The slot record is not on the ESP: it has a partition of its own on the same dis
 
 `vectra`, port numbers and magic numbers are listed in [names](../architecture/names.md). Original: slot A at `\croi\`, slot B at `\croi\b\`, one `\croi\slot` (`boot/Loader/Slots.swift`). Symmetric directories and two records are [changed: F-platform-04, -29].
 
+Every file here that the OS writes is made with the disk at its largest size and overwritten in place (decided 2026-12-31): the OS never writes a FAT or a directory, but for one block in `update-loader`. A file's length comes from inside it, so the loader reads the manifest by its own size field and each slot file by the manifest's size ([M05-3](../milestones/lld/M05-3-esp-update-trial.md) §3.6). Node and store files are two copies with a sequence number and CRC.
+
 `manifest` (proposed, [changed: F-platform-05]): magic, version field, arch, build number, commit id, then for each file its size and SHA-256, then CRC-32 of the manifest. A file not matching makes the slot invalid. Bytes, little-endian, fixed here because the loader is rarely replaced (`lib/slot`):
 
 | Offset | Manifest |
@@ -130,6 +132,8 @@ One sectioned record written by the kernel on panic and read by the next boot [c
 
 ### 3.5 Update
 
+The `esp` service does it: the protocol, the order of writes and what a cut leaves are in [M05-3](../milestones/lld/M05-3-esp-update-trial.md).
+
 `update [--tries N] [--mode confirmed|auto|manual] boot=F kernel=F bootfs=F cmdline=F` | `--commit` | `--rollback` | `--status` | `--other N`; the loader is replaced only by the separate `update-loader F`, and `update` refuses it [changed: F-platform-03, -06]. The ESP is served by one service, found by the GUID in BootInfo, mounted only for holders of that right; the launcher alone is given `\vectra\store\`. That service and the NVMe driver are in bootfs, so updating needs no volume.
 
 Errors: no room for a slot (install prevented this; fail, write nothing), source short or empty, read-back mismatch, trial running, no ESP.
@@ -176,7 +180,7 @@ Kept rules for a later on-device installer (`system/install/lib/Plan.swift`, D18
 4. Read every file the manifest lists into memory and check size and SHA-256; read `\vectra\node\`. Buffers come from the high end of the largest free range, so they are not where the placement rule looks first. A slot that fails is handled as in §4.2.
 5. Set the UEFI watchdog (60 s, proposed), load `boot.efi` from the buffer (`LoadImage`) and start it, passing the handover as its load options. If it returns, the loader starts the other slot (a trial is marked `failed` and the good one is started); if it hangs, the watchdog resets and the try is already counted. Whether the Sky1 firmware honours this watchdog is unverified.
 
-**Handover** (loader to boot stage): magic, byte size, arch, slot, trial flag, boot partition GUID, loader build id, and a table of `{name, address, size}` for the verified slot files and the node files. A slot can add a file without a new loader. The bytes verified are the bytes used: the boot stage reads no files.
+**Handover** (loader to boot stage): magic, byte size, arch, slot, trial flag, boot partition GUID, loader build id, and a table of `{name, address, size}` for the verified slot files and the node files. A slot can add a file without a new loader, though not by `update`: its file must be made with the disk ([M05-3](../milestones/lld/M05-3-esp-update-trial.md)). The bytes verified are the bytes used: the boot stage reads no files.
 
 **The boot stage** is an ordinary UEFI application, built with the kernel it boots:
 

@@ -175,17 +175,17 @@ transport   Noise_IK_25519_ChaChaPoly_SHA256; frames: 2-byte BE length + ciphert
 prologue    "vectra gate 1"          (a fixed string; no compatibility promise)
 first record from initiator:  service name + arguments
 services    export <tree>       9P2000 (+ vectra extensions) serving a granted tree
-            session <op> …      a built-in operation, or a command on this node
+            <op> …              a built-in operation; a command session (`session <command>`) from M11
 plain port 564 (optional, off by default): unauthenticated 9P2000 for v9fs/9front, per listener allow list
 ```
 
 - Keys: the node's static key lives in factotum; gate receives transport keys only, never the private key (read; keep).
-- Rekey or close after 2^32 messages or 1 h (proposed; original never rekeys).
+- No rekey: a connection is closed after 2^32 records in a direction or 24 h (original never rekeys). One connection carries one operation ([M05-1](../milestones/lld/M05-1-session-trust.md)).
 - No version is negotiated or checked until a release candidate's feature freeze; records are still bounds- and type-checked when decoded. A push sends a consistent set from one build, and the host tool keeps the client built with each base until a newer one is committed ([remote loop](../architecture/remote-loop.md) R10, R12).
 
 **Trust.** One static list of keys with roles, added locally or by the image build. Each service requires a role: `session` needs `terminal`; `export` needs any listed key or a per-export key list `[changed: F-services-06]`.
 
-**ctl** (`/svc/gate/ctl`, admin scope only): `trust KEY [role…]`, `untrust KEY`, `export NAME PATHHANDLE`, `listen`, `unlisten ADDR`, `import ADDR NAME [aname]`, `unimport NAME`. All reversible and retryable; a failed import's name is free for a new attempt `[changed: F-services-11]`.
+**ctl** (`/svc/gate/ctl`, admin scope only; not built in M5, where `trust` and `untrust` are session operations): `trust KEY [role…]`, `untrust KEY`, `export NAME PATHHANDLE`, `listen`, `unlisten ADDR`, `import ADDR NAME [aname]`, `unimport NAME`. All reversible and retryable; a failed import's name is free for a new attempt `[changed: F-services-11]`.
 
 **Export.**
 - What is exported is a **directory handle** granted to gate, not a path resolved in gate's namespace. Fids hold open node handles and walk relative to them; renames by others do not retarget a fid `[changed: F-services-15]`.
@@ -246,7 +246,7 @@ Per-client tree: `auth` (typed: `start(pattern, role)`, `publicKey(pattern)`), a
 | consent | `never` \| `once` (per app and key, until restart) \| `always`. A question dies with its session (original leaves it on screen) |
 | scram | store salted StoredKey/ServerKey, not the password, where the user supplied it for server use `[changed: F-services-03]` |
 
-Auth session: `start` carries the parameters; `step(peerBytes) -> (bytes, done)`. Parameters are not passed as a first "peer message" `[changed: F-services-03]`.
+Auth session: `start` carries the parameters; `step(peerBytes) -> (bytes, done)` (for `noise-ik` as responder, `step` then `accept`, so trust is judged before an answer exists; [M05-1](../milestones/lld/M05-1-session-trust.md) §3.3). M5 builds `noise-ik` alone, with no key generation: `vx` writes the node key. Parameters are not passed as a first "peer message" `[changed: F-services-03]`.
 
 Lock screen: factotum is the password checker and is the compositor's lock client ([desktop §3.6](desktop.md)): it says it is ready, asks the unlock question, verifies the password itself and unlocks. It keeps reconnecting for as long as it runs (backoff to 5 s) and never gives up `[changed: F-services-04]`.
 

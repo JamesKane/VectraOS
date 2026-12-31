@@ -705,6 +705,7 @@ them depends on bootfs without saying so. A bad manifest or set stops boot with
 | resource debuglog | the log's memory |
 | resource launcher | `/svc/launcher` |
 | resource machine | `/svc/machine` |
+| resource node-key, node-trust, node-net | one node file, each in at most one manifest (M5) |
 
 The other `resource` names are accepted and hand nothing over yet (M4 on).
 
@@ -725,7 +726,7 @@ with its first service (M5).
 | loading | loads (serve this app's `lib/` as executable, §11.7), push (may mount pushed overlays) |
 | wiring | use S [as N] [optional]; mount PATH S[/sub] [before\|after] [create] [optional]; grant S words |
 | lifecycle | restart never,on-failure,always; early; until; shutdown FILE TEXT; app LABEL; preferences; test; stack N; priority N |
-| authority | one `resource <name>` directive for every kernel right (mmio, iommu, msi, power, clock, profile, gpupriority, cpucontrol, pressure, info, tracing, debuglog, bootdata, bootfs, launcher, machine, programs) `[changed: F-system-22]` |
+| authority | one `resource <name>` directive for every kernel right (mmio, iommu, msi, power, clock, profile, gpupriority, cpucontrol, pressure, info, tracing, debuglog, bootdata, bootfs, launcher, machine, programs, node-key, node-trust, node-net) `[changed: F-system-22]` |
 
 Volume apps (`apps/<name>/{manifest,bin,grants}`, D188) may use only the
 program's-own directives; services they `use` or `mount` must be in an install
@@ -811,8 +812,8 @@ registered is not listed, takes no `/proc` command and leaves no crash record.
 `/svc/machine`: `ctl` takes `reboot [other]`, poweroff, warmboot; `warm/{kernel,bootfs}`. What the launcher keeps of a registration it checks first: the status page is eager Memory of a fixed size with no pager, and the notes handle a Signal, or the post is `invalid`.
 
 **Per-client services** (`export per-client`): the launcher alone reaches the
-root; for each user it calls `Clients.open(client, grants, server_end)` so the
-service knows who asks.
+root; each user's grant record carries its words, on the `ctl` line and in the
+start arguments, so the service knows who asks and what for ([M05-1](../milestones/lld/M05-1-session-trust.md), S8).
 
 **Shutdown.** Before ending anything, write each `shutdown` line, last started
 first, waiting until answered or the service ends (cap 60 s), with the waiter

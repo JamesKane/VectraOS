@@ -363,6 +363,9 @@ store outside it, on the ESP (`\vectra\store\`), writable only by the launcher (
 ### 4.7 fatfs (FAT32) (code: `services/fatfs`, `fs/fat32/lib`; man 6 fat32)
 
 `fatfs [--read-only] [--system] PARTITION...`
+
+Not the service that writes the boot disk: that is `esp`, which only overwrites file data ([M05-3](../milestones/lld/M05-3-esp-update-trial.md)). `fatfs` comes with the volume and removable media.
+
 - FAT32 only (≥65525 clusters). Never formats or repairs.
 - Write order: data → flush → FAT (both copies) → flush → directory entry → flush. A crash leaks clusters; it never cross-links.
 - Volume dirty bit: **cleared = dirty**. Cleared before the first write, set again when idle. A volume found dirty is served, reported, not repaired.
