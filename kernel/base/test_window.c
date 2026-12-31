@@ -356,8 +356,34 @@ static void test_quiesce(void)
     CHECK(quiesce_replay() == 0);
 }
 
+// A Trap does what its mask says, on a machine that can, while its lease lasts.
+static void test_trap(void)
+{
+    start();
+    uint64_t functions = 1u << VX_TRAP_PROBE | 1u << VX_TRAP_RESET | 1u << VX_TRAP_POWER_OFF;
+    CHECK(CALL(trap_create, top, 0) == VX_INVALID);
+    CHECK(CALL(trap_create, top, functions) == VX_OK);
+    uint64_t t = RESULT;
+    CHECK(CALL(trap_call, t, VX_TRAP_PROBE, OUT(2), 4) == VX_OK);
+    uint32_t has = 0;
+    CHECK(space_copy_in(&first->space, &has, OUT(2), 4) == VX_OK);
+    CHECK(has == (1u << VX_TRAP_PROBE | 1u << VX_TRAP_RESET));
+    host_powered = 0;
+    CHECK(CALL(trap_call, t, VX_TRAP_POWER_OFF, 0, 0) == VX_UNSUPPORTED && !host_powered);
+    CHECK(CALL(trap_call, t, VX_TRAP_SAMPLER, 0, 0) == VX_NO_RIGHTS);
+    CHECK(CALL(trap_call, t, VX_TRAP_RESET, 0, 4) == VX_INVALID && !host_powered);
+    CHECK(CALL(trap_call, weaker(t, VX_R_INSPECT), VX_TRAP_RESET, 0, 0) == VX_NO_RIGHTS);
+    CHECK(CALL(trap_call, t, VX_TRAP_RESET, 0, 0) == VX_OK && host_powered == 1);
+    // A lease with no functions gives none.
+    uint64_t a = lease_of_range(DEV, 0x10000);
+    CHECK(CALL(trap_create, a, 1u << VX_TRAP_RESET) == VX_NO_RIGHTS);
+    CHECK(CALL(destroy, t) == VX_OK);
+    CHECK(CALL(trap_call, t, VX_TRAP_RESET, 0, 0) == VX_REVOKED);
+}
+
 int main(void)
 {
+    test_trap();
     test_quiesce();
     test_decoded();
     test_tables();

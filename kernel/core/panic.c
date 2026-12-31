@@ -106,6 +106,21 @@ void panic_halt(void)
     machine_halt();
 }
 
+uint32_t machine_trap_functions(void)
+{
+    return 1u << VX_TRAP_RESET | (machine_can_off() ? 1u << VX_TRAP_POWER_OFF : 0);
+}
+
+// An orderly end: devices stopped as at a panic, with no record.
+void machine_power_down(bool off)
+{
+    machine_stop_others();
+    quiesce_replay();
+    if (off)
+        machine_off();
+    machine_reset();
+}
+
 static void show(void)
 {
     const uint8_t *base = (const uint8_t *)record;

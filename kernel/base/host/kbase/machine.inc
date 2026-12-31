@@ -35,6 +35,21 @@ void panic_halt(void)
     abort();
 }
 
+// What a test's machine has, and the last way it was told to stop: 1 reset,
+// 2 off.
+static uint32_t host_traps = 1u << VX_TRAP_RESET;
+static int host_powered;
+
+uint32_t machine_trap_functions(void)
+{
+    return host_traps;
+}
+
+void machine_power_down(bool off)
+{
+    host_powered = off ? 2 : 1;
+}
+
 // Device registers: pages of their own, made as they are asked for.
 static struct {
     uint64_t pa;

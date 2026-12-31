@@ -11,6 +11,8 @@ void machine_console_init(const struct bootinfo *info);
 void machine_console_write(const char *text, size_t n);
 // Stops the machine: powers it off, or parks the core if it cannot.
 [[noreturn]] void machine_off(void);
+// Whether machine_off can cut the power.
+bool machine_can_off(void);
 
 // ---- the kernel's own tables (M01-3 §2.1) ----
 

@@ -232,7 +232,7 @@ static void test_calls(void)
     CHECK(r.status == VX_OK && r.r[0] == sched_current()->id);
     CHECK(call(0, 0, 0, 0, 0, 0, 0).status == VX_INVALID);
     CHECK(call(1000, 0, 0, 0, 0, 0, 0).status == VX_INVALID);
-    CHECK(CALL(trap_create, 0, 0, 0, 0, 0, 0).status == VX_UNSUPPORTED); // not yet made
+    CHECK(CALL(trace_rings, 0, 0, 0, 0, 0, 0).status == VX_UNSUPPORTED); // not yet made
 
     // Handles: the check order.
     CHECK(CALL(info, 12345, 0, 0, 0, 0, 0).status == VX_BAD_HANDLE);

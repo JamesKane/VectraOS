@@ -19,6 +19,13 @@ enum pt_type : uint8_t {
     PT_COMBINE, // write-combining: read back as PT_UNCACHED or PT_DEVICE
 };
 
+// The Trap functions this machine has, a bit (1 << function) each, probe not
+// among them.
+uint32_t machine_trap_functions(void);
+// Stops the other cores, runs the quiesce list, and powers off or resets. It
+// returns only on a host.
+void machine_power_down(bool off);
+
 // A page of device registers, mapped for the kernel from now on, or null.
 void *machine_device_page(uint64_t pa);
 // Where the kernel sees a physical address that is memory.

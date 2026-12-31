@@ -119,6 +119,11 @@ static int64_t psci(uint64_t function, uint64_t a, uint64_t b, uint64_t c)
     return (int64_t)x0;
 }
 
+bool machine_can_off(void)
+{
+    return has_psci;
+}
+
 void machine_off(void)
 {
     if (has_psci)

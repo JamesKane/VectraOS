@@ -17,6 +17,7 @@
 #include <kbase/signal.h>
 #include <kbase/syscall.h>
 #include <kbase/trace.h>
+#include <kbase/trap.h>
 #include <kbase/waitset.h>
 #include <kbase/window.h>
 #include <rt/string.h>
@@ -906,6 +907,8 @@ static bool taken_apart(struct object *o)
         return stream_gone((struct stream *)o);
     if (o->kind == VX_KIND_LINE)
         return atomic_load(&((struct line *)o)->detached);
+    if (o->kind == VX_KIND_TRAP)
+        return atomic_load(&((struct trap *)o)->ended);
     return atomic_load(&((struct window *)o)->unmapped);
 }
 
@@ -937,7 +940,8 @@ static uint32_t destroy_held(struct call *c)
 static uint32_t op_destroy(struct call *c)
 {
     if (c->thread->op.doomed || c->handle[0].object->kind == VX_KIND_WINDOW ||
-        c->handle[0].object->kind == VX_KIND_LINE || c->handle[0].object->kind == VX_KIND_STREAM)
+        c->handle[0].object->kind == VX_KIND_LINE || c->handle[0].object->kind == VX_KIND_STREAM ||
+        c->handle[0].object->kind == VX_KIND_TRAP)
         return destroy_held(c);
     if (c->handle[0].object->kind != VX_KIND_BADGE)
         return VX_UNSUPPORTED;
@@ -1104,6 +1108,39 @@ static uint32_t op_quiesce_register(struct call *c)
     if (status != VX_OK)
         return status;
     return quiesce_register((struct window *)c->handle[0].object, ops, (uint32_t)c->a[2]);
+}
+
+static uint32_t op_trap_create(struct call *c)
+{
+    struct trap *t;
+    uint32_t status = trap_new(c->domain->account, lease_of(c), c->a[1], &t);
+    if (status != VX_OK)
+        return status;
+    return give(c, &t->object, VX_R_GRANT | VX_R_INSPECT | VX_R_DESTROY | VX_R_TRAP_INVOKE);
+}
+
+// trap, function, argument, length.
+static uint32_t op_trap_call(struct call *c)
+{
+    const struct trap *t = (const struct trap *)c->handle[0].object;
+    uint64_t function = c->a[1], va = c->a[2], length = c->a[3];
+    if (function >= 32 || !(t->mask & 1u << function))
+        return VX_NO_RIGHTS;
+    uint32_t has = machine_trap_functions() | 1u << VX_TRAP_PROBE;
+    if (!(has & 1u << function))
+        return VX_UNSUPPORTED;
+    if (function == VX_TRAP_PROBE) {
+        if (length != sizeof has)
+            return VX_INVALID;
+        return space_copy_out(&c->domain->space, va, &has, sizeof has);
+    }
+    if (function == VX_TRAP_RESET || function == VX_TRAP_POWER_OFF) {
+        if (length)
+            return VX_INVALID;
+        machine_power_down(function == VX_TRAP_POWER_OFF);
+        return VX_OK; // a host's: a machine does not come back
+    }
+    return VX_UNSUPPORTED;
 }
 
 static struct line *line_of(struct call *c)
@@ -1562,6 +1599,8 @@ static uint32_t op_heartbeat(struct call *c)
 static uint32_t (*const operation[VX_OP_END])(struct call *) = {
     [VX_OP_close] = op_close,
     [VX_OP_window_create] = op_window_create,
+    [VX_OP_trap_create] = op_trap_create,
+    [VX_OP_trap_call] = op_trap_call,
     [VX_OP_quiesce_register] = op_quiesce_register,
     [VX_OP_line_wired] = op_line_wired,
     [VX_OP_line_message] = op_line_message,
@@ -1695,6 +1734,7 @@ void sync_register(void)
     waitset_register();
     lease_register();
     window_register();
+    trap_register();
     line_register();
     ports_register();
     stream_register();

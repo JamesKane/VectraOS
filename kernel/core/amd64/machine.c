@@ -180,6 +180,11 @@ void machine_console_write(const char *text, size_t n)
     }
 }
 
+bool machine_can_off(void)
+{
+    return pm1a_control;
+}
+
 void machine_off(void)
 {
     if (pm1a_control) // ACPI S5: sleep type, then sleep enable
