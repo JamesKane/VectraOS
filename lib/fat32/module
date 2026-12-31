@@ -1,0 +1,8 @@
+# The boot volume as the ESP service sees it (M05-3 §2): a FAT32 reader that
+# turns named files into extents, over a block-read function and with no I/O of
+# its own. Its tests are in tests/m5/fat32, which may use the host's disk maker.
+name fat32
+kind lib
+targets user
+src map.c
+deps rt
