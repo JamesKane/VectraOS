@@ -1,0 +1,9 @@
+# Virtio over PCI (Virtual I/O Device 1.2): finding the registers, the
+# handshake and split virtqueues. Pure: registers are the caller's, so it runs
+# over a model device in host tests.
+name virtio
+kind lib
+targets user
+src virtio.c
+deps pci rt
+test test_virtio.c

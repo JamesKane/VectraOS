@@ -21,6 +21,7 @@ static const struct rule {
 
     {"kernel/*", TM_KERNEL},
     {"drivers/*", TM_DRIVERS},
+    {"lib/virtio/*", TM_DRIVERS},
 
     {"sys/*", TM_USERLAND},
     {"services/*", TM_USERLAND},
