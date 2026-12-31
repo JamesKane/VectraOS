@@ -3,6 +3,6 @@
 name devrec
 kind lib
 targets user
-src record.c grant.c
+src record.c grant.c instance.c
 deps pci textrec rt abi
-test test_devrec.c
+test test_devrec.c test_instance.c
