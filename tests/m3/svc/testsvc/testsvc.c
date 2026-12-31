@@ -240,6 +240,11 @@ static int up(void)
     verdict("launcher.boot");
     EXPECT(log_holds(ns, "text='launcher: "));
     verdict("log.readable");
+    // QEMU's virtio disk, whichever of its two ids it has.
+    static char devices[2048];
+    EXPECT(text_of(ns, "/svc/devmgr/status", devices, sizeof devices) &&
+           contains(devices, "ids=1af4:"));
+    verdict("devmgr.listed");
     // Without `loads` a server's files are read, never run (§11.7).
     struct handle memory = {};
     uint64_t size;

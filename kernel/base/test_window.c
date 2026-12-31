@@ -291,8 +291,22 @@ static void test_tables(void)
           VX_NO_RIGHTS);
 }
 
+// Decoded config space the firmware calls reserved may be windowed; the rest of
+// that entry may not.
+static void test_decoded(void)
+{
+    start();
+    uint64_t at = DEV + 0x100000 + 0x8000;
+    CHECK(CALL(window_create, top, at, PAGE_SIZE, 1) == VX_INVALID);
+    window_decoded(at, 0x4000);
+    CHECK(CALL(window_create, top, at, 0x4000, 1) == VX_OK);
+    CHECK(CALL(window_create, top, at - PAGE_SIZE, 2 * PAGE_SIZE, 1) == VX_INVALID);
+    CHECK(CALL(window_create, top, at + 0x3000, 2 * PAGE_SIZE, 1) == VX_INVALID);
+}
+
 int main(void)
 {
+    test_decoded();
     test_tables();
     test_create();
     test_divide();

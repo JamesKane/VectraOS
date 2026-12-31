@@ -30,6 +30,9 @@ void window_register(void);
 void window_platform(const struct memory_range *ranges, uint32_t count, uint64_t framebuffer,
                      uint64_t framebuffer_size);
 void window_forbid(uint64_t base, uint64_t length); // at boot only
+// Config space of the buses an MCFG allocation decodes, at boot only: a window
+// may lie in it though the map calls it reserved.
+void window_decoded(uint64_t base, uint64_t length);
 
 // VX_OK, VX_INVALID (not page aligned, empty, a forbidden range, a bad type),
 // VX_NO_RIGHTS (outside the lease), VX_BUSY (overlaps a window of another

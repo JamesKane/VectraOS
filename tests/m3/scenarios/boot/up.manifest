@@ -6,4 +6,5 @@ arg up
 mount /proc proc
 mount /boot bootfs
 use log
+use devmgr
 until

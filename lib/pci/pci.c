@@ -90,8 +90,10 @@ static void read_bars(const struct pci_ops *ops, struct pci_function *f, unsigne
         b->size = mask ? ~mask + 1 : 0;
         // A size that is no power of two, or a base not aligned to it, is a
         // device not to be believed.
-        if (b->size & (b->size - 1) || (b->size && address & (b->size - 1)))
+        if (b->size & (b->size - 1) || (b->size && address & (b->size - 1))) {
             b->size = 0;
+            b->flags |= PCI_BAR_BAD;
+        }
         i += wide;
     }
     wr(ops, bdf, CFG_COMMAND, 2, command);

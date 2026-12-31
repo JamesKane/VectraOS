@@ -1,0 +1,7 @@
+# The device manager (drivers §3, §4): the one hardware service, one of the
+# remote set. Its death resets the machine.
+service devmgr
+program devmgr
+describe devices and their drivers
+export
+resource mmio

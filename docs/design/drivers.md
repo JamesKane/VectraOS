@@ -150,6 +150,14 @@ windows are in AML, which arrives with M6. Until then devmgr excludes every bus
 address below 4 GiB and every BAR and bridge window above it: safe on any
 machine, and no device limited to 32-bit DMA works behind a unit until M6.
 
+**What a grant may hold** (M4). A memory BAR is granted only if its pages hold
+nothing of another function or of config space, every bridge above forwards
+them, and its size can be believed. The pages of the MSI-X table and pending
+bits stay with devmgr, which writes the table, and only in a BAR that passes
+those tests. Config space is granted read-only. If any function found could not
+be recorded, nothing is granted. Until the host bridge windows are read (M6), a
+BAR of a root-bus function is taken at its word.
+
 ### 3.5 Interrupts
 
 - Message interrupts preferred; vectors as many as the class wants (multiqueue) [changed: F-drivers-18]. The kernel does not mask message vectors: ack **before** reading device state (MSI); for wired lines clear the cause, then ack.

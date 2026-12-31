@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Boot (drivers §4.1): the firmware's static tables, then PCI over MCFG, never
+// reading a bus no allocation decodes. Both are read through windows of the
+// lease on all hardware.
+#include "devmgr.h"
+#include <acpi/acpi.h>
+#include <rt/string.h>
+
+#define PAGE ((uint64_t)VX_PAGE_SIZE)
+#define TABLE_MAPS 64
+#define BUS_BYTES (UINT64_C(1) << 20)
+
+struct mapping {
+    uint64_t base, length, at;
+    struct handle window;
+};
+
+static bool map_range(struct handle lease, uint64_t base, uint64_t length, uint32_t type,
+                      uint32_t access, struct mapping *out)
+{
+    *out = (struct mapping){.base = base, .length = length};
+    enum vx_status status = vx_window_create(lease, base, length, type, &out->window);
+    if (status == VX_OK) {
+        status = vx_map(vx_self(), out->window, 0, length, 0, access, &out->at);
+        if (status == VX_OK)
+            return true;
+        vx_close(&out->window);
+    }
+    vx_print("devmgr: no window at %llx for %llu bytes: %d", (unsigned long long)base,
+             (unsigned long long)length, status);
+    return false;
+}
+
+static void unmap(struct mapping *m)
+{
+    if (m->window.value) {
+        (void)vx_unmap(vx_self(), m->at, m->length);
+        vx_close(&m->window);
+    }
+}
+
+// ---- the firmware's tables ----
+
+struct tables {
+    struct handle lease;
+    struct mapping map[TABLE_MAPS];
+    unsigned count;
+};
+
+static const void *table_map(void *context, uint64_t phys, size_t len)
+{
+    struct tables *t = context;
+    if (!len || phys > UINT64_MAX - len - PAGE)
+        return nullptr;
+    for (unsigned i = 0; i < t->count; i++) {
+        const struct mapping *m = &t->map[i];
+        if (phys >= m->base && phys + len <= m->base + m->length)
+            return (const void *)(uintptr_t)(m->at + (phys - m->base));
+    }
+    uint64_t base = phys & ~(PAGE - 1), end = (phys + len + PAGE - 1) & ~(PAGE - 1);
+    if (t->count == TABLE_MAPS ||
+        !map_range(t->lease, base, end - base, 3, VX_MAP_READ, &t->map[t->count]))
+        return nullptr;
+    const struct mapping *m = &t->map[t->count++];
+    return (const void *)(uintptr_t)(m->at + (phys - m->base));
+}
+
+// ---- config space ----
+
+// One bus's megabyte at a time.
+struct config {
+    struct handle lease;
+    const struct segment *segment;
+    struct mapping bus;
+    uint64_t refused; // a bus with no window: not asked for again
+};
+
+static volatile uint8_t *config_at(struct config *c, uint32_t bdf, uint32_t offset)
+{
+    uint32_t bus = bdf >> 8;
+    if (bus < c->segment->first || bus > c->segment->last || offset >= 4096)
+        return nullptr;
+    uint64_t base = c->segment->base + (bus - c->segment->first) * BUS_BYTES;
+    if (!c->bus.window.value || c->bus.base != base) {
+        unmap(&c->bus);
+        if (base == c->refused ||
+            !map_range(c->lease, base, BUS_BYTES, 1, VX_MAP_READ | VX_MAP_WRITE, &c->bus)) {
+            c->bus = (struct mapping){};
+            c->refused = base;
+            return nullptr;
+        }
+    }
+    return (volatile uint8_t *)(uintptr_t)(c->bus.at + ((uint64_t)(bdf & 0xff) << 12) + offset);
+}
+
+static uint32_t config_read(void *ctx, uint32_t bdf, uint32_t offset, unsigned width)
+{
+    volatile uint8_t *p = config_at(ctx, bdf, offset);
+    if (!p)
+        return UINT32_MAX >> (32 - 8 * width);
+    if (width == 1)
+        return *p;
+    if (width == 2)
+        return *(volatile uint16_t *)p;
+    return *(volatile uint32_t *)p;
+}
+
+static void config_write(void *ctx, uint32_t bdf, uint32_t offset, unsigned width, uint32_t v)
+{
+    volatile uint8_t *p = config_at(ctx, bdf, offset);
+    if (!p)
+        return;
+    if (width == 1)
+        *p = (uint8_t)v;
+    else if (width == 2)
+        *(volatile uint16_t *)p = (uint16_t)v;
+    else
+        *(volatile uint32_t *)p = v;
+}
+
+static void enumerate(struct machine *m, const struct segment *s)
+{
+    struct config c = {.lease = m->lease, .segment = s};
+    const struct pci_ops ops = {config_read, config_write, nullptr, &c};
+    size_t first = m->functions, left = 0;
+    m->functions += pci_enumerate(&ops, s->number, s->first, s->last, &m->function[first],
+                                  DEVICES_MAX - first, &left);
+    m->left_out += left;
+    for (size_t i = first; i < m->functions; i++) {
+        struct pci_function *f = &m->function[i];
+        if (f->parent != PCI_NONE)
+            f->parent += (uint32_t)first;
+        // A bridge forwards for what is behind it; a display keeps what firmware
+        // may have it scanning out.
+        if (!f->bridge && f->class_code != 0x03)
+            pci_master_off(&ops, f);
+    }
+    unmap(&c.bus);
+}
+
+// Before the first stream of the segment (drivers §3.4). The kernel takes it
+// only for a segment a unit serves.
+static void exclude(struct machine *m, uint16_t segment)
+{
+    // With functions unrecorded their ranges are unknown; the grant plan refuses
+    // them all (devrec_grant), so no stream is made.
+    struct vx_range ranges[32];
+    size_t n = devrec_excluded(m->function, m->functions, segment, ranges, 32);
+    enum vx_status status = vx_stream_exclude(m->lease, segment, ranges, (uint32_t)n);
+    if (status != VX_OK)
+        vx_print("devmgr: segment %u has no DMA ranges set aside: %d", segment, status);
+}
+
+bool discover(struct machine *m, uint64_t rsdp)
+{
+    static struct tables tables;
+    static struct acpi_platform platform;
+    tables.lease = m->lease;
+    const struct acpi_memory memory = {table_map, &tables};
+#if defined(__aarch64__)
+    enum acpi_error error = acpi_parse(&memory, rsdp, ACPI_ARM64, &platform);
+#else
+    enum acpi_error error = acpi_parse(&memory, rsdp, ACPI_AMD64, &platform);
+#endif
+    for (unsigned i = 0; i < tables.count; i++)
+        unmap(&tables.map[i]);
+    tables.count = 0;
+    if (error != ACPI_OK) {
+        vx_print("devmgr: no firmware tables at %llx: %d", (unsigned long long)rsdp, error);
+        return false;
+    }
+    for (uint32_t i = 0; i < platform.ecams && m->segments < SEGMENTS_MAX; i++) {
+        const struct acpi_ecam *e = &platform.ecam[i];
+        if (e->first_bus > e->last_bus || e->base % BUS_BYTES)
+            continue;
+        struct segment *s = &m->segment[m->segments++];
+        *s = (struct segment){e->base, e->segment, e->first_bus, e->last_bus};
+        enumerate(m, s);
+        exclude(m, s->number);
+    }
+    return true;
+}

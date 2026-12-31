@@ -1,0 +1,6 @@
+# The device manager (M4; drivers §3, §4). It holds the lease on all hardware.
+name devmgr
+kind static
+targets user
+src devmgr.c discover.c
+deps devrec pci acpi nodeserve node dispatch session wire queue ring textrec urt sys abi elf rt

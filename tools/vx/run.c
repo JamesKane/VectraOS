@@ -70,6 +70,8 @@ static const char *missing_test(struct config *c, const char *arch, const char *
         return "the SMMU did not come up";
     if (strcmp(arch, "arm64") == 0 && !strstr(log, "vx-check: hardware.message pass"))
         return "no message interrupt arrived";
+    if (!strstr(log, "vx-check: devmgr.discovery pass"))
+        return "the device manager found no devices";
     return nullptr;
 }
 

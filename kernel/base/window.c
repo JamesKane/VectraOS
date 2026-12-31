@@ -14,6 +14,8 @@ static const struct memory_range *map;
 static uint32_t map_count;
 static struct vx_range framebuffer_at, forbidden[FORBIDDEN_MAX];
 static uint32_t forbidden_count;
+static struct vx_range decoded[BOOTINFO_ECAMS];
+static uint32_t decoded_count;
 
 // The live ranges, under their own lock, a leaf.
 static struct lock table_lock = LOCK_INIT(RANK_LEAF);
@@ -37,6 +39,24 @@ void window_forbid(uint64_t base, uint64_t length)
     if (forbidden_count == FORBIDDEN_MAX)
         panic("window: too many forbidden ranges");
     forbidden[forbidden_count++] = (struct vx_range){base, length};
+}
+
+void window_decoded(uint64_t base, uint64_t length)
+{
+    if (!base || !length)
+        return;
+    if (decoded_count == BOOTINFO_ECAMS)
+        panic("window: too many config spaces");
+    decoded[decoded_count++] = (struct vx_range){base, length};
+}
+
+// Config space the MCFG decodes, which firmware may list as reserved.
+static bool config_space(uint64_t base, uint64_t end)
+{
+    for (uint32_t i = 0; i < decoded_count; i++)
+        if (base >= decoded[i].base && end <= decoded[i].base + decoded[i].length)
+            return true;
+    return false;
 }
 
 static bool overlaps(uint64_t base, uint64_t end, uint64_t at, uint64_t length)
@@ -69,7 +89,8 @@ static bool allowed(uint64_t base, uint64_t end)
         return true;
     for (uint32_t i = 0; i < map_count; i++)
         if (map[i].kind != MEMORY_MMIO && !acpi(map[i].kind) &&
-            overlaps(base, end, map[i].base, map[i].size))
+            overlaps(base, end, map[i].base, map[i].size) &&
+            !(map[i].kind == MEMORY_RESERVED && config_space(base, end)))
             return false;
     return true;
 }
@@ -212,6 +233,6 @@ void window_register(void)
 void window_reset(void)
 {
     memset(table, 0, sizeof table);
-    forbidden_count = map_count = 0;
+    forbidden_count = decoded_count = map_count = 0;
     framebuffer_at = (struct vx_range){};
 }

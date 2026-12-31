@@ -363,6 +363,8 @@ static void forbid_windows(const struct bootinfo *info)
     for (uint32_t i = 0; i < info->ecams; i++) {
         uint64_t base = info->ecam[i].base; // of bus 0, decoded or not
         window_forbid(base, (uint64_t)info->ecam[i].first_bus << 20);
+        window_decoded(base + ((uint64_t)info->ecam[i].first_bus << 20),
+                       (uint64_t)(info->ecam[i].last_bus - info->ecam[i].first_bus + 1) << 20);
         window_forbid(base + ((uint64_t)(info->ecam[i].last_bus + 1) << 20),
                       (uint64_t)(255 - info->ecam[i].last_bus) << 20);
     }

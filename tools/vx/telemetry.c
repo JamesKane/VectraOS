@@ -32,6 +32,7 @@ static const struct rule {
     {"lib/ldabi/*", TM_USERLAND},
     {"lib/manifest/*", TM_USERLAND},
     {"lib/bootstart/*", TM_USERLAND},
+    {"lib/devrec/*", TM_USERLAND},
     {"lib/dispatch/*", TM_USERLAND},
     {"lib/nodeserve/*", TM_USERLAND},
     {"lib/ns/*", TM_USERLAND},

@@ -21,6 +21,7 @@ enum pci_bar_flags : uint32_t {
     PCI_BAR_IO = 1,
     PCI_BAR_64 = 2,
     PCI_BAR_PREFETCH = 4,
+    PCI_BAR_BAD = 8, // its size cannot be believed: size 0, base as read
 };
 
 struct pci_bar {
