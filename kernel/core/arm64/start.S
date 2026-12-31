@@ -342,5 +342,6 @@ boot_stack_top:
     .space 4096
 panic_stack_top:
     .balign 8
+    .global panic_owner
 panic_owner:
     .space 8

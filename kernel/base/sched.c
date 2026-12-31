@@ -550,8 +550,9 @@ static uint64_t charge_context(struct thread *t, uint64_t ran, uint64_t now, uin
     }
 }
 
-// Whether the thread's context, as it now is, has a refill to wait for.
-static bool owes(struct thread *t)
+// Whether the thread's context, as it now is, has a refill to wait for no
+// sooner than wake.
+static bool owes(struct thread *t, uint64_t wake)
 {
     for (;;) {
         struct sched *s = atomic_load(&t->sched);
@@ -560,7 +561,9 @@ static bool owes(struct thread *t)
         LOCKED(sched_lock_of(s));
         if (atomic_load(&t->sched) != s)
             continue;
-        return s->budget_ns && !s->left_ns;
+        // A sooner one, of a context bound meanwhile: picked again, it is
+        // throttled until then.
+        return s->budget_ns && !s->left_ns && s->refill_at >= wake;
     }
 }
 
@@ -576,7 +579,7 @@ static void throttle(struct core *c, struct thread *t, uint64_t wake)
         panic("sched: a thread this core holds was not its to mark");
     // The context was read before the state was set: one configured or bound
     // between found nobody waiting.
-    if (!owes(t))
+    if (!owes(t, wake))
         sched_unthrottle(t);
 }
 

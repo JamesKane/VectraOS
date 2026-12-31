@@ -62,9 +62,13 @@ uint64_t early_tables(const struct bootinfo *info)
             fill(blocks[used++], gib);
         } else {
             // Nothing can say so yet, and going on would write through no
-            // mapping. The firmware's watchdog ends it.
-            for (;;)
-                __asm__ volatile("cli; hlt");
+            // mapping. With no gate to take the fault the machine resets, so
+            // that a trial boot is given up: the firmware's watchdog is off.
+            static const struct [[gnu::packed]] {
+                uint16_t limit;
+                uint64_t base;
+            } none;
+            __asm__ volatile("lidt %0; ud2" : : "m"(none));
         }
     }
     for (uint64_t i = 0; i < KERNEL_REGION_SIZE >> 21; i++)

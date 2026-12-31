@@ -263,6 +263,12 @@ void early_traps(void)
 
 static _Atomic bool stopping;
 
+// Each core has its own fault stack: nothing to give up.
+void machine_halt_in_panic(void)
+{
+    machine_halt();
+}
+
 void machine_halt(void)
 {
     for (;;)

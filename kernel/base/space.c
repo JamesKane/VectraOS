@@ -10,6 +10,7 @@
 // A node of the space's tree (a treap by start) and of the memory's list.
 struct mapping {
     struct list_node of_memory; // first: the list is walked back to records
+    uint64_t serial;            // no record before or after has it
     struct mapping *left, *right;
     uint32_t priority;
     uint8_t access, ceiling;
@@ -20,6 +21,7 @@ struct mapping {
 
 static struct slab slab = SLAB_INIT(sizeof(struct mapping));
 static _Atomic uint32_t priorities = 0x9E3779B9;
+static _Atomic uint64_t serials = 1;
 
 void space_reset(void)
 {
@@ -126,6 +128,7 @@ static void list_after(struct list_node *after, struct list_node *n)
 static void link(struct mapping *r, struct list_node *after)
 {
     struct memory *m = r->memory;
+    r->serial = atomic_fetch_add(&serials, 1);
     list_after(after, &r->of_memory);
     if (r->access & VX_MAP_WRITE)
         m->writers++;
@@ -763,14 +766,14 @@ static void walk_step(struct memory *m, struct walk *w, uint64_t lo, uint64_t hi
         uint64_t to_page = hi > r->offset ? hi - r->offset : 0;
         uint64_t from_va = r->start + (from_page < r->pages ? from_page : r->pages) * PAGE_SIZE;
         uint64_t to_va = r->start + (to_page < r->pages ? to_page : r->pages) * PAGE_SIZE;
-        if (w->part == node && w->va > from_va)
+        if (w->part == r->serial && w->va > from_va)
             from_va = w->va;
         uint64_t stop = to_va;
         if (from_va < to_va)
             stop = removing ? strip(s, from_va, to_va) : unwrite(s, from_va, to_va);
         if (stop < to_va) {
             w->va = stop;
-            w->part = node;
+            w->part = r->serial;
         } else {
             w->va = 0;
             list_remove(&w->cursor);

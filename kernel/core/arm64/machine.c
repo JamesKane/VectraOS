@@ -157,6 +157,21 @@ bool machine_random(uint64_t *out)
 
 static _Atomic bool stopping;
 
+void machine_halt_in_panic(void)
+{
+    extern uint64_t panic_owner; // start.S: whose the panic stack is
+    // Released and parked in one step: nothing is written to the stack after.
+    __asm__ volatile("cmp %1, %2\n\t"
+                     "b.ne 1f\n\t"
+                     "stlr xzr, [%0]\n"
+                     "1: wfi\n\t"
+                     "b 1b"
+                     :
+                     : "r"(&panic_owner), "r"(panic_owner), "r"(SYSREG_READ("mpidr_el1"))
+                     : "cc", "memory");
+    __builtin_unreachable();
+}
+
 void machine_halt(void)
 {
     for (;;)

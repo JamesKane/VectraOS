@@ -37,6 +37,9 @@ bool machine_pte_user_reachable(uint64_t pte);
 uint64_t machine_counter_kind(void);
 [[noreturn]] void machine_reset(void);
 [[noreturn]] void machine_halt(void);
+// As machine_halt, for a core that lost a panic to another: what it holds of the
+// panic path is given up, so that the other can still fault and reset.
+[[noreturn]] void machine_halt_in_panic(void);
 // To memory, so that it is there after a reset.
 void machine_clean(const void *p, size_t n);
 // The hardware watchdog, if there is one: true if it is armed, and a refresh.

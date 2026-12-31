@@ -285,7 +285,7 @@ static void test_resize(void)
 
 // A walk part way through a mapping that is then unmapped starts the next one
 // from its beginning.
-static void test_walk_unmapped(void)
+static void test_walk_unmapped(bool reused)
 {
     boot();
     struct domain *d = first();
@@ -312,6 +312,12 @@ static void test_walk_unmapped(void)
     uint64_t at = high, pages = 300;
     while (pages)
         CHECK(space_unmap(s, &at, &pages) == VX_OK);
+    // The freed record is the next one made: the tail of the other mapping,
+    // where the walk goes next.
+    if (reused) {
+        at = low, pages = 1;
+        CHECK(space_unmap(s, &at, &pages) == VX_OK);
+    }
     for (int i = 0; !done && i < 100; i++)
         CHECK(space_resize(m, 0, &r, &done, &old) == VX_OK);
     CHECK(done);
@@ -695,7 +701,8 @@ int main(void)
     test_resize();
     test_long_work();
     test_domains();
-    test_walk_unmapped();
+    test_walk_unmapped(false);
+    test_walk_unmapped(true);
     test_asid_rollover();
     test_budget();
     return TEST_RESULT();

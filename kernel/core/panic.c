@@ -98,7 +98,7 @@ void panic_halt(void)
     unsigned none = 0, me = machine_core() + 1;
     if (!atomic_compare_exchange_strong(&owner, &none, me)) {
         if (none != me)
-            machine_halt(); // another core is writing
+            machine_halt_in_panic(); // another core is writing
         // A fault while writing the record: give it up.
     } else {
         machine_stop_others();
