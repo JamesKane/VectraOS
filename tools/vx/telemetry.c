@@ -35,6 +35,7 @@ static const struct rule {
     {"lib/dispatch/*", TM_USERLAND},
     {"lib/nodeserve/*", TM_USERLAND},
     {"lib/ns/*", TM_USERLAND},
+    {"lib/pci/*", TM_USERLAND},
     {"lib/queue/*", TM_USERLAND},
     {"lib/session/*", TM_USERLAND},
     {"lib/node/*", TM_USERLAND},

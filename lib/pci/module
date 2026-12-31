@@ -1,0 +1,9 @@
+# PCI configuration space (drivers §3.1, §4.3): enumeration, BARs,
+# capabilities and stopping a function. Pure: configuration accesses and time
+# are the caller's, so it runs over a model in host tests.
+name pci
+kind lib
+targets user
+src pci.c
+deps rt
+test test_pci.c

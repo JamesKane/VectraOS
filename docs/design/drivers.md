@@ -145,6 +145,11 @@ inside the reach.
 | A fault is delivered to the stream's holder; the class framework treats it as a device failure (§3.7) | |
 | devmgr creates each stream from its own lease and keeps a handle. On instance end it is frozen (mapped, pinned) until I3 is satisfied: reset by devmgr, power cut confirmed, or release to abort. A second stream for the requester only after the first is released | [changed: F-drivers-04] |
 
+**Bridge windows before AML** (owner, 2026-12-31). A segment's host bridge
+windows are in AML, which arrives with M6. Until then devmgr excludes every bus
+address below 4 GiB and every BAR and bridge window above it: safe on any
+machine, and no device limited to 32-bit DMA works behind a unit until M6.
+
 ### 3.5 Interrupts
 
 - Message interrupts preferred; vectors as many as the class wants (multiqueue) [changed: F-drivers-18]. The kernel does not mask message vectors: ack **before** reading device state (MSI); for wired lines clear the cause, then ack.
