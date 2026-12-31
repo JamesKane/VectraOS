@@ -16,6 +16,7 @@ import sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(here, "..", "crypto"))
+sys.dont_write_bytecode = True
 from gen_vectors import Ssl, hkdf, cstr  # noqa: E402
 import hashlib  # noqa: E402
 

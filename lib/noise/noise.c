@@ -154,8 +154,7 @@ bool noise_read1(struct noise *hs, const uint8_t *message, size_t length, uint8_
 {
     if (hs->state != NOISE_READ1)
         return false;
-    if (length < NOISE_MESSAGE1 || length > NOISE_MESSAGE_MAX ||
-        length - NOISE_MESSAGE1 > capacity)
+    if (length < NOISE_MESSAGE1 || length > NOISE_MESSAGE_MAX || length - NOISE_MESSAGE1 > capacity)
         return fail(hs);
     memcpy(hs->re, message, NOISE_KEY);
     mix_hash(hs->h, hs->re, NOISE_KEY);
@@ -198,8 +197,7 @@ bool noise_read2(struct noise *hs, const uint8_t *message, size_t length, uint8_
 {
     if (hs->state != NOISE_READ2)
         return false;
-    if (length < NOISE_MESSAGE2 || length > NOISE_MESSAGE_MAX ||
-        length - NOISE_MESSAGE2 > capacity)
+    if (length < NOISE_MESSAGE2 || length > NOISE_MESSAGE_MAX || length - NOISE_MESSAGE2 > capacity)
         return fail(hs);
     memcpy(hs->re, message, NOISE_KEY);
     mix_hash(hs->h, hs->re, NOISE_KEY);
