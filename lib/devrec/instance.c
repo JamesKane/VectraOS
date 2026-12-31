@@ -5,7 +5,7 @@
 // itself; with none in front only a reset says the device holds no address.
 static bool released(const struct devrec_instance *i, enum pci_stopped stopped)
 {
-    return i->confined || stopped == PCI_STOPPED_RESET;
+    return i->confined || i->cannot_master || stopped == PCI_STOPPED_RESET;
 }
 
 static void end_stream(struct devrec_instance *i)
@@ -18,6 +18,8 @@ static void end_stream(struct devrec_instance *i)
 enum vx_status devrec_start(struct devrec_instance *i)
 {
     const struct devrec_effects *e = i->effects;
+    if (i->gone)
+        return VX_REVOKED;
     if (i->made)
         return VX_BUSY;
     if (i->frozen) {
@@ -51,11 +53,21 @@ void devrec_end(struct devrec_instance *i)
     // The driver can no longer reach the device before the device is touched,
     // and the device is stopped before its memory is let go.
     e->sever(e->ctx);
-    enum pci_stopped stopped = e->stop(e->ctx);
+    // A device that is gone answers nothing, and is not asked.
+    enum pci_stopped stopped = i->gone ? PCI_STOPPED_UNSURE : e->stop(e->ctx);
     if (!i->stream)
         return;
     if (released(i, stopped))
         end_stream(i);
     else
         i->frozen = true;
+}
+
+void devrec_remove(struct devrec_instance *i, bool cannot_master)
+{
+    i->gone = true;
+    i->cannot_master = i->cannot_master || cannot_master;
+    // An instance that is made is ended by devrec_end; this is what was kept.
+    if (!i->made && i->stream && released(i, PCI_STOPPED_UNSURE))
+        end_stream(i);
 }

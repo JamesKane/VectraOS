@@ -55,6 +55,47 @@ static struct {
 
 // ---- the tree (§3.8) ----
 
+#define EVENTS 64
+
+// The last events, each with its generation: what was added, bound, failed or
+// removed.
+static struct {
+    uint64_t generation;
+    struct {
+        const char *what, *cls;
+        unsigned ordinal;
+    } at[EVENTS];
+} events;
+
+static void happened(const struct bound *b, const char *what)
+{
+    unsigned i = events.generation++ % EVENTS;
+    events.at[i].what = what;
+    events.at[i].cls = b->record->cls;
+    events.at[i].ordinal = b->ordinal;
+}
+
+static void events_text(void *ctx, struct nodetree_text *out)
+{
+    (void)ctx;
+    uint64_t first = events.generation > EVENTS ? events.generation - EVENTS : 0;
+    for (uint64_t g = first; g < events.generation; g++)
+        nodetree_printf(out, "%llu %s %s%u\n", (unsigned long long)(g + 1),
+                        events.at[g % EVENTS].what, events.at[g % EVENTS].cls,
+                        events.at[g % EVENTS].ordinal);
+}
+
+// Devices whose DMA nothing confines.
+static void trust_text(void *ctx, struct nodetree_text *out)
+{
+    (void)ctx;
+    for (unsigned i = 0; i < drivers.count; i++) {
+        const struct bound *b = &drivers.bound[i];
+        if (b->instance.stream && !b->instance.confined)
+            nodetree_printf(out, "%s%u unconfined\n", b->record->cls, b->ordinal);
+    }
+}
+
 // A connection to the class's sessions: a badge of the instance's endpoint, so
 // that it ends with the instance.
 static enum vx_status connect(void *ctx, uint32_t rights, uint64_t ticket, struct handle *out)
@@ -132,6 +173,7 @@ static void ready(void *ctx, uint64_t bits)
     vx_snprintf(name, sizeof name, "%s%u", b->record->cls, b->ordinal);
     if (dir)
         b->node = nodetree_add_service(dir, name, connect, b);
+    happened(b, "bound");
 }
 
 // ---- a dying kernel (kernel §3.7) ----
@@ -486,6 +528,8 @@ static void died(void *ctx, uint64_t bits)
         super_ended(&drivers.super, devmgr_now(), (int)i, u->instance, s.code,
                     s.cause == VX_CAUSE_EXIT ? SUPER_EXIT : SUPER_FAULT);
         drain();
+        if (u->state == SUPER_FAILED)
+            happened(&drivers.bound[i], "failed");
     }
 }
 
@@ -535,6 +579,19 @@ bool drivers_restart(const char *name)
 }
 
 #if VX_DEBUG
+// As a bus that reports removal would: no bus here does (§4.4).
+bool drivers_unplug(const char *name)
+{
+    struct bound *b = named(name);
+    if (!b)
+        return false;
+    devrec_remove(&b->instance, false);
+    (void)super_command(&drivers.super, devmgr_now(), (int)(b - drivers.bound), SUPER_CMD_END);
+    drain();
+    happened(b, "removed");
+    return true;
+}
+
 bool drivers_fault(const char *name, uint64_t bit)
 {
     const struct bound *b = named(name);
@@ -546,7 +603,10 @@ bool drivers_start(struct machine *m, struct dispatcher *loop, struct nodetree *
 {
     drivers.loop = loop;
     drivers.tree = tree;
-    if (!nodetree_add_dir(nodetree_root(tree), "dev"))
+    struct treenode *root = nodetree_root(tree);
+    if (!nodetree_add_dir(root, "dev") ||
+        !nodetree_add_text(root, "events", events_text, nullptr, nullptr) ||
+        !nodetree_add_text(root, "trust", trust_text, nullptr, nullptr))
         return false;
     drivers.ns = ns_from_startup();
     if (!drivers.ns || vx_endpoint_create(&drivers.deaths) != VX_OK ||
@@ -576,6 +636,9 @@ bool drivers_start(struct machine *m, struct dispatcher *loop, struct nodetree *
                             &(struct super_unit_config){.restart = SUPER_RESTART_ON_FAILURE});
         if (b->unit == (int)drivers.count)
             drivers.count++;
+        else
+            continue;
+        happened(b, "added");
     }
     super_boot(&drivers.super, devmgr_now());
     drain();

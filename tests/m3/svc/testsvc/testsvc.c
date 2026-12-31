@@ -406,6 +406,30 @@ static void check_net(struct ns *ns)
     }
     EXPECT(gone && back);
     verdict("port.hang");
+
+    // Unplugged (§4.4): what was posted fails, the name goes and stays gone.
+    open =
+        !ns_connect(ns, "/svc/devmgr/dev/net/net0", &service) && !port_open(&p, vx_self(), service);
+    EXPECT(open);
+    if (!open)
+        return;
+    EXPECT(port_buffer(&p, 1, &buffer, &at) == 0);
+    EXPECT(port_submit(&p, 1, 0, buffer, 0, 2048, 1));
+    EXPECT(tell(ns, "/svc/devmgr/ctl", "unplug net0") == 0);
+    EXPECT(port_wait(&p, &done, now() + 5 * SECOND_NS) && done.status);
+    port_close(&p);
+    vx_close(&service);
+    // The name goes once devmgr has heard of its driver's end.
+    gone = false;
+    for (unsigned tries = 0; !gone && tries < 100; tries++, nap(50)) {
+        struct handle h = {};
+        gone = ns_connect(ns, "/svc/devmgr/dev/net/net0", &h) != 0;
+        vx_close(&h);
+    }
+    EXPECT(gone);
+    char text[1024];
+    EXPECT(text_of(ns, "/svc/devmgr/events", text, sizeof text) && contains(text, "removed net0"));
+    verdict("port.unplug");
 #endif
 }
 

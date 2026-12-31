@@ -31,9 +31,17 @@ struct devrec_instance {
     // The device may still use what is attached: the stream and its pages are
     // kept, and no instance is made until a reset is confirmed (I3).
     bool frozen;
+    // Removed (§4.4): nothing is done to the device again, and cannot_master
+    // once its bus says it can do nothing itself.
+    bool gone, cannot_master;
 };
 
-// VX_BUSY: frozen, and another attempt at stopping the device did not thaw it.
+// VX_REVOKED: the device is gone. VX_BUSY: frozen, and another attempt at stopping the device did
+// not thaw it.
 enum vx_status devrec_start(struct devrec_instance *i);
 // After the driver's domain has ended, or never ran. Idempotent.
 void devrec_end(struct devrec_instance *i);
+// The device is gone (§4.4). Its driver is then ended as any other and
+// devrec_end touches no register; a stream with no unit in front stays held
+// until the bus says, here, that the device cannot master.
+void devrec_remove(struct devrec_instance *i, bool cannot_master);

@@ -155,8 +155,31 @@ static void test_failures(void)
     }
 }
 
+// Unplug (§4.4): the gone device is not touched; with no unit in front its
+// pages are kept until the bus says it cannot master; no instance follows.
+static void test_unplug(void)
+{
+    struct devrec_instance i = fresh(false, PCI_STOPPED_RESET);
+    CHECK(devrec_start(&i) == VX_OK && order("lwsvg"));
+    devrec_remove(&i, false);
+    CHECK(order("")); // the driver is ended first
+    devrec_end(&i);
+    CHECK(order("x") && i.frozen && m.stream);
+    CHECK(devrec_start(&i) == VX_REVOKED && order(""));
+    devrec_remove(&i, true);
+    CHECK(order("e") && !i.frozen && !m.stream);
+
+    i = fresh(true, PCI_STOPPED_RESET);
+    CHECK(devrec_start(&i) == VX_OK && order("lwsvg"));
+    devrec_remove(&i, false);
+    devrec_end(&i);
+    CHECK(order("xe") && !m.stream);
+    CHECK(devrec_start(&i) == VX_REVOKED && order(""));
+}
+
 int main(void)
 {
+    test_unplug();
     test_restart();
     test_will_not_stop();
     test_failures();

@@ -62,6 +62,12 @@ static enum node_error control(void *ctx, const char *text, size_t n)
         return drivers_restart(name) ? NODE_OK : NODE_ERROR_NOT_FOUND;
     }
 #if VX_DEBUG
+    if (n > 7 && n - 7 < sizeof name && !memcmp(text, "unplug ", 7)) {
+        size_t length = text[n - 1] == '\n' ? n - 8 : n - 7;
+        memcpy(name, text + 7, length);
+        name[length] = 0;
+        return drivers_unplug(name) ? NODE_OK : NODE_ERROR_NOT_FOUND;
+    }
     bool hang = n > 5 && !memcmp(text, "hang ", 5), stall = n > 6 && !memcmp(text, "stall ", 6);
     size_t skip = hang ? 5 : 6;
     if ((hang || stall) && n - skip < sizeof name) {
