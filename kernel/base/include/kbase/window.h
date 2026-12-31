@@ -18,6 +18,7 @@ struct window {
     uint32_t type, slot;   // slot: in the table of live ranges
     struct walk walk;      // the destructor's
     bool shut;             // the memory has no pages
+    bool destroyed;        // under the quiesce lock: no set is made for it again
     bool read_only;        // firmware's tables: never written through it
     _Atomic bool unmapped; // no space has an entry of it
 };

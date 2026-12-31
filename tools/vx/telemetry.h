@@ -26,7 +26,7 @@ size_t tm_total(const struct tm_counts *c);
 // n with thousands separators, "15,442".
 const char *tm_number(char (*out)[32], size_t n);
 
-// The page with the numbers between its vx: markers replaced, and nothing else
-// changed. Returns nullptr and sets *out, which the caller frees, or says what
-// is wrong with the page.
+// The page with the numbers between its vxc: markers (the vx: ones are the Vestra tree's) replaced,
+// and nothing else changed. Returns nullptr and sets *out, which the caller frees, or says what is
+// wrong with the page.
 const char *tm_rewrite(const char *page, const struct tm_counts *c, const char *commit, char **out);

@@ -37,13 +37,17 @@ uint32_t quiesce_register(struct window *w, const struct vx_quiesce_op *ops, uin
     if (w->type != 1 || w->read_only)
         return VX_INVALID;
     struct set made = {.window = w};
+    uint64_t length = w->end - w->base;
+    // All checked before any is mapped: a mapping is not given back.
     for (uint32_t i = 0; i < count; i++) {
         const struct vx_quiesce_op *o = &ops[i];
-        uint64_t length = w->end - w->base;
         if (o->kind < 1 || o->kind > 3 || (o->width != 1 && o->width != 2 && o->width != 4) ||
             o->offset % o->width || o->offset > length - o->width || !fits(o->value, o->width) ||
             !fits(o->mask, o->width))
             return VX_INVALID;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        const struct vx_quiesce_op *o = &ops[i];
         // Mapped now: a replay cannot.
         uint64_t pa = w->base + o->offset;
         uint8_t *page = machine_device_page(pa & ~(uint64_t)(PAGE_SIZE - 1));
@@ -57,7 +61,7 @@ uint32_t quiesce_register(struct window *w, const struct vx_quiesce_op *ops, uin
     }
     LOCKED(&lock);
     // Ended since the caller's check: its quiesce_remove may have run already.
-    if (life_dead(&w->object.life))
+    if (life_dead(&w->object.life) || w->destroyed)
         return VX_REVOKED;
     struct set *to = nullptr;
     for (unsigned i = 0; i < QUIESCE_SETS; i++) {
@@ -80,9 +84,10 @@ uint32_t quiesce_register(struct window *w, const struct vx_quiesce_op *ops, uin
     return VX_OK;
 }
 
-void quiesce_remove(const struct window *w)
+void quiesce_remove(struct window *w)
 {
     LOCKED(&lock);
+    w->destroyed = true; // no set is made for it from here
     for (unsigned i = 0; i < QUIESCE_SETS; i++) {
         if (sets[i].window != w)
             continue;

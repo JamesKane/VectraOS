@@ -150,7 +150,7 @@ static char problem[160];
 
 static const char *wrong(const char *what, const char *region, const char *detail)
 {
-    snprintf(problem, sizeof problem, "marker vx:%s: %s%s", region, what, detail);
+    snprintf(problem, sizeof problem, "marker vxc:%s: %s%s", region, what, detail);
     return problem;
 }
 
@@ -167,8 +167,8 @@ static const char *only(const char *from, const char *to, const char *text)
 static const char *find_slot(const char *page, const struct slot *s, struct span *out)
 {
     char begin[48], end[48];
-    snprintf(begin, sizeof begin, "<!-- vx:%s -->", s->region);
-    snprintf(end, sizeof end, "<!-- /vx:%s -->", s->region);
+    snprintf(begin, sizeof begin, "<!-- vxc:%s -->", s->region);
+    snprintf(end, sizeof end, "<!-- /vxc:%s -->", s->region);
     const char *stop = page + strlen(page);
     const char *from = only(page, stop, begin), *to = only(page, stop, end);
     if (!from || !to || to < from)
@@ -277,7 +277,7 @@ const char *tm_rewrite(const char *page, const struct tm_counts *c, const char *
     for (size_t i = 0; i < n; i++) {
         if (spans[i].at < done) {
             free(*out);
-            return "the vx: marker regions overlap";
+            return "the vxc: marker regions overlap";
         }
         memcpy(to, page + done, spans[i].at - done);
         to += spans[i].at - done;

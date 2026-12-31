@@ -325,6 +325,7 @@ Thermal, RTC, PMIC, Type-C: typed interfaces (`temperature`, `time get/set`, `re
 | `waiting(provider)` | with the first provider (M6) |
 | coherence | the Stream's `coherent` bit; no source, override or `status` field until a board needs one (M6) |
 | devmgr's death | the launcher resets the machine by a Trap it keeps; the quiesce list runs first |
+| orphaned quiesce sets | a set whose holder only closed the window stays through a later revocation of its lease; only a holder with `MANAGE` on a window (devmgr) can make one |
 
 ## 4. Behaviour
 

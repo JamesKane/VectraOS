@@ -6,32 +6,32 @@
 
 static const char page[] =
     "<p>16 files, 1,000 LOC, <span class=\"v\">7</span></p>\n"
-    "<!-- vx:note -->\n<!-- Tracker (commit 0000000, M00; .c/.h) -->\n<!-- /vx:note -->\n"
-    "<!-- vx:head --><span class=\"accent-cyan\">1 LOC &middot; 0000000</span><!-- /vx:head -->\n"
-    "<!-- vx:kernel -->\n"
+    "<!-- vxc:note -->\n<!-- Tracker (commit 0000000, M00; .c/.h) -->\n<!-- /vxc:note -->\n"
+    "<!-- vxc:head --><span class=\"accent-cyan\">1 LOC &middot; 0000000</span><!-- /vxc:head -->\n"
+    "<!-- vxc:kernel -->\n"
     "<div class=\"loc-value\">1 <span>LOC</span></div>\n"
     "<div aria-valuemax=\"1\" aria-valuenow=\"1\"><div style=\"--pct: 1%\"></div>"
     "<span class=\"loc-pct\">1.0%</span></div>\n"
     "<div>core &middot; 1 files</div>\n"
-    "<!-- /vx:kernel -->\n"
-    "<!-- vx:drivers -->\n"
+    "<!-- /vxc:kernel -->\n"
+    "<!-- vxc:drivers -->\n"
     "<div class=\"loc-value\">1 <span>LOC</span></div>\n"
     "<div aria-valuemax=\"1\" aria-valuenow=\"1\"><div style=\"--pct: 1%\"></div>"
     "<span class=\"loc-pct\">1.0%</span></div>\n"
     "<div>SMMUv3 &middot; 1 files</div>\n"
-    "<!-- /vx:drivers -->\n"
-    "<!-- vx:userland -->\n"
+    "<!-- /vxc:drivers -->\n"
+    "<!-- vxc:userland -->\n"
     "<div class=\"loc-value\">1 <span>LOC</span></div>\n"
     "<div aria-valuemax=\"1\" aria-valuenow=\"1\"><div style=\"--pct: 1%\"></div>"
     "<span class=\"loc-pct\">1.0%</span></div>\n"
     "<div>sys &middot; 1 files</div>\n"
-    "<!-- /vx:userland -->\n"
-    "<!-- vx:foot -->\n"
+    "<!-- /vxc:userland -->\n"
+    "<!-- vxc:foot -->\n"
     "BOOT + SHARED:</span> <span class=\"v\">1</span>\n"
     "TESTS + MODELS:</span> <span class=\"v\">1</span>\n"
     "HOST VX:</span> <span class=\"v\">1</span>\n"
     "<span class=\"v-bright\">1 LOC</span>\n"
-    "<!-- /vx:foot -->\n"
+    "<!-- /vxc:foot -->\n"
     "<footer>1 files</footer>\n";
 
 static void classification(void)
@@ -91,7 +91,7 @@ static void rewriting(void)
         return;
     // Outside the markers, and between the numbers, nothing moves.
     static const char *const want[] = {
-        "<p>16 files, 1,000 LOC, <span class=\"v\">7</span></p>\n<!-- vx:note -->",
+        "<p>16 files, 1,000 LOC, <span class=\"v\">7</span></p>\n<!-- vxc:note -->",
         "(commit 1aceee8, M00; .c/.h)",
         "\">16,880 LOC &middot; 1aceee8</span>",
         "\">15,442 <span>",
@@ -107,7 +107,7 @@ static void rewriting(void)
         "\">15,684</span>",
         "\">2,737</span>",
         "\">38,869 LOC<",
-        "<!-- /vx:foot -->\n<footer>1 files</footer>\n",
+        "<!-- /vxc:foot -->\n<footer>1 files</footer>\n",
     };
     for (size_t i = 0; i < sizeof want / sizeof *want; i++) {
         if (!strstr(once, want[i])) {
@@ -122,14 +122,14 @@ static void rewriting(void)
 
     char *out = nullptr;
     const char *error = tm_rewrite("<p></p>", &c, "1aceee8", &out);
-    CHECK(error && strstr(error, "vx:note") && !out);
+    CHECK(error && strstr(error, "vxc:note") && !out);
 
     // A marker that is there, around a value that is not.
     char broken[sizeof page];
     memcpy(broken, page, sizeof page);
     memcpy(strstr(broken, "v-bright"), "v-dimmed", 8);
     error = tm_rewrite(broken, &c, "1aceee8", &out);
-    CHECK(error && strstr(error, "vx:foot") && !out);
+    CHECK(error && strstr(error, "vxc:foot") && !out);
 }
 
 int main(void)

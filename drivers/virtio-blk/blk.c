@@ -258,13 +258,22 @@ static void complete(void *ctx, struct port_io *io, int32_t status, uint32_t cou
 static bool stop(void *ctx)
 {
     (void)ctx;
-    return virtio_reset(&blk.dev.hw) == VIRTIO_OK;
+    if (virtio_reset(&blk.dev.hw) != VIRTIO_OK)
+        return false;
+    // What it faulted on is this reset's: one left behind would cause another.
+    struct vx_stream_fault fault[4];
+    uint64_t n = 1;
+    for (unsigned turn = 0; n && turn < 16; turn++)
+        if (vx_stream_faults(blk.drv->stream, fault, 4, &n) != VX_OK)
+            break;
+    return true;
 }
 
 static bool start(void *ctx)
 {
     (void)ctx;
     blk.stalled = false;
+    blk.q.allow_ns = BLOCK_ALLOW_NS;
     return !bring_up();
 }
 

@@ -132,7 +132,15 @@ static const char *bring_up(void);
 static bool stop(void *ctx)
 {
     (void)ctx;
-    return virtio_reset(&net.dev.hw) == VIRTIO_OK;
+    if (virtio_reset(&net.dev.hw) != VIRTIO_OK)
+        return false;
+    // What it faulted on is this reset's: one left behind would cause another.
+    struct vx_stream_fault fault[4];
+    uint64_t n = 1;
+    for (unsigned turn = 0; n && turn < 16; turn++)
+        if (vx_stream_faults(net.drv->stream, fault, 4, &n) != VX_OK)
+            break;
+    return true;
 }
 
 static bool start(void *ctx)
