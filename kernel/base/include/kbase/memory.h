@@ -99,6 +99,9 @@ uint32_t memory_contiguous(struct account *payer, uint64_t pages, uint32_t flags
 // Not a flag of the interface: the pages are a range the kernel owns.
 #define MEMORY_FIXED (1u << 31)
 uint32_t memory_fixed(struct account *payer, uint64_t pa, uint64_t pages, struct memory **out);
+// Fixed pages of n runs of `each` pages, one after another.
+uint32_t memory_runs(struct account *payer, const uint64_t *pa, unsigned n, uint64_t each,
+                     struct memory **out);
 // A window's pages: fixed, no tree, mapped by type and never a call buffer.
 #define MEMORY_WINDOW (1u << 30)
 #define MEMORY_DEVICE (1u << 29)  // mapped Device

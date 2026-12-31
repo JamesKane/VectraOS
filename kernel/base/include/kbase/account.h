@@ -28,6 +28,9 @@ void account_end(struct account *a);
 uint32_t account_pressure_bind(struct account *a, struct weak signal, uint64_t bits,
                                uint64_t low_pages);
 
+// The same for the whole machine: raised when the free frames fall below
+// low_pages. One binding per signal, VX_BINDINGS_MAX in all; bits 0 unbinds.
+uint32_t pressure_machine_bind(struct weak signal, uint64_t bits, uint64_t low_pages);
 uint64_t account_used(const struct account *a);
 uint64_t account_limit(const struct account *a);
 // Records alive (tests).

@@ -5,6 +5,9 @@
 #include <ring/ring.h>
 #include <stdatomic.h>
 
+struct account;
+struct memory;
+
 #define TRACE_FORMAT UINT64_C(0x32435254) // "TRC2"
 #define TRACE_SLOTS 1024
 
@@ -28,6 +31,10 @@ static_assert(sizeof(struct trace_record) == 32);
 
 extern _Atomic uint32_t trace_mask; // bit per kind
 
+// The rings of `cores` cores as one read-only memory, core after core, each the
+// same size; those not yet made are made now. VX_OK, VX_NO_MEMORY or
+// VX_BUDGET.
+uint32_t trace_share(struct account *payer, unsigned cores, struct memory **out);
 // A core's ring, over zeroed memory of trace_bytes().
 size_t trace_bytes(void);
 bool trace_init(unsigned core, void *memory);

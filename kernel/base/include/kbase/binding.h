@@ -18,6 +18,7 @@ struct binding {
     uint64_t bits;     // 0: the slot is free
     uint64_t low;      // the owner's: a pressure binding's threshold in bytes
     bool fire, queued; // a raise is owed; the node is on a queue
+    bool below;        // the owner's: the threshold was passed and not passed back
 };
 
 struct bindings {

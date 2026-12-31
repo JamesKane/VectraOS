@@ -2,6 +2,7 @@
 #include <abi/abi.h>
 #include <kbase/account.h>
 #include <kbase/binding.h>
+#include <kbase/frame.h>
 #include <kbase/machine.h>
 #include <kbase/lock.h>
 #include <kbase/slab.h>
@@ -44,6 +45,45 @@ static void pressed(struct account *a, uint64_t before)
     }
 }
 
+static struct bindings machine; // machine-wide, under the lock
+static bool watched;
+
+// Under the lock, before `bytes` more are taken: each binding whose threshold
+// the machine's free memory falls under is owed a raise, once until it has
+// been above it again.
+static void machine_pressed(uint64_t bytes)
+{
+    if (!watched)
+        return;
+    uint64_t free = frame_free_count() * PAGE_SIZE;
+    free = free > bytes ? free - bytes : 0;
+    for (unsigned i = 0; i < VX_BINDINGS_MAX; i++) {
+        struct binding *b = &machine.slot[i];
+        bool low = b->bits && free < b->low;
+        if (low && !b->below)
+            binding_fire(b);
+        b->below = low;
+    }
+}
+
+uint32_t pressure_machine_bind(struct weak signal, uint64_t bits, uint64_t low_pages)
+{
+    LOCKED(&lock);
+    if (!watched && !bits)
+        return VX_OK;
+    if (!watched)
+        bindings_init(&machine, &lock, nullptr);
+    watched = true;
+    struct binding *b;
+    uint32_t status = bindings_set(&machine, signal, bits, &b);
+    if (b) {
+        b->low = low_pages > UINT64_MAX / PAGE_SIZE ? UINT64_MAX : low_pages * PAGE_SIZE;
+        b->below = false;
+        machine_pressed(0);
+    }
+    return status;
+}
+
 uint32_t account_child(struct account *parent, uint64_t limit, struct account **out)
 {
     if (parent->depth >= VX_DOMAIN_DEPTH_MAX - 1)
@@ -78,6 +118,7 @@ uint32_t account_charge(struct account *a, uint64_t bytes)
         return VX_BUDGET;
     a->used += bytes;
     pressed(a, a->used - bytes);
+    machine_pressed(bytes);
     return VX_OK;
 }
 
@@ -217,4 +258,5 @@ void account_reset(void)
     slab_reset(&slab);
     bindings_reset();
     count = 0;
+    watched = false;
 }

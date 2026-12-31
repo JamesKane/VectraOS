@@ -8,6 +8,7 @@
 #include <kbase/quiesce.h>
 #include <kbase/random.h>
 #include <kbase/signal.h>
+#include <kbase/trace.h>
 #include <kbase/syscall.h>
 #include <kbase/waitset.h>
 #include <kbase/window.h>
@@ -381,8 +382,39 @@ static void test_trap(void)
     CHECK(CALL(trap_call, t, VX_TRAP_RESET, 0, 0) == VX_REVOKED);
 }
 
+// The trace rings, read-only, and a mask over the kinds there are; a Signal
+// for the machine running short.
+static void test_trace_and_pressure(void)
+{
+    start();
+    uint64_t a = lease_of_range(DEV, 0x10000);
+    CHECK(CALL(trace_rings, a) == VX_NO_RIGHTS && CALL(trace_mask, a, 0) == VX_NO_RIGHTS);
+    CHECK(CALL(trace_rings, top) == VX_OK);
+    uint64_t rings = RESULT;
+    CHECK(CALL(map, own_domain, rings, 0, PAGE_SIZE, 0, RW) == VX_NO_RIGHTS);
+    CHECK(CALL(map, own_domain, rings, 0, PAGE_SIZE, 0, VX_MAP_READ) == VX_OK);
+    CHECK(CALL(trace_mask, top, 1u << 20) == VX_INVALID);
+    CHECK(CALL(trace_mask, top, 1u << TRACE_SWITCH) == VX_OK);
+    CHECK(atomic_load(&trace_mask) == 1u << TRACE_SWITCH);
+    CHECK(CALL(trace_mask, top, 0) == VX_OK);
+
+    CHECK(CALL(signal_create, 0) == VX_OK);
+    uint64_t signal = RESULT;
+    CHECK(CALL(pressure_bind, a, signal, 1, 100) == VX_NO_RIGHTS);
+    // Far more than the machine has: short already.
+    CHECK(CALL(pressure_bind, top, signal, 4, UINT64_MAX / PAGE_SIZE) == VX_OK);
+    settle();
+    CHECK(CALL(signal_wait, signal, 4, 1, 0) == VX_OK && RESULT == 4);
+    // Told once while it stays short.
+    CHECK(CALL(mem_create, 0, 0, 1, VX_MEM_EAGER, 0) == VX_OK);
+    settle();
+    CHECK(CALL(signal_wait, signal, 4, 1, 0) == VX_WOULD_BLOCK);
+    CHECK(CALL(pressure_bind, top, signal, 0, 0) == VX_OK);
+}
+
 int main(void)
 {
+    test_trace_and_pressure();
     test_trap();
     test_quiesce();
     test_decoded();

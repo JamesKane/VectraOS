@@ -857,10 +857,15 @@ static uint32_t op_counter_page(struct call *c)
 
 // ---- bindings ----
 
+static struct lease *lease_of(struct call *c);
+
 static uint32_t op_pressure_bind(struct call *c)
 {
-    if (c->handle[0].object)
-        return VX_UNSUPPORTED; // machine-wide pressure needs leases: M4
+    if (c->handle[0].object) {
+        if (!(lease_of(c)->flags & VX_LEASE_PRESSURE))
+            return VX_NO_RIGHTS;
+        return pressure_machine_bind(object_weak(c->handle[1].object), c->a[2], c->a[3]);
+    }
     return account_pressure_bind(c->domain->account, object_weak(c->handle[1].object), c->a[2],
                                  c->a[3]);
 }
@@ -1141,6 +1146,30 @@ static uint32_t op_trap_call(struct call *c)
         return VX_OK; // a host's: a machine does not come back
     }
     return VX_UNSUPPORTED;
+}
+
+static uint32_t op_trace_rings(struct call *c)
+{
+    if (!(lease_of(c)->flags & VX_LEASE_TRACE))
+        return VX_NO_RIGHTS;
+    struct memory *m;
+    uint32_t status = trace_share(c->domain->account, sched_cores(), &m);
+    if (status != VX_OK)
+        return status;
+    return give(c, &m->object, VX_R_GRANT | VX_R_INSPECT | VX_R_MEMORY_MAP_READ);
+}
+
+static uint32_t op_trace_mask(struct call *c)
+{
+    if (!(lease_of(c)->flags & VX_LEASE_TRACE))
+        return VX_NO_RIGHTS;
+    uint32_t known = 0;
+    for (unsigned k = TRACE_SWITCH; k <= TRACE_FAULT; k++)
+        known |= 1u << k;
+    if (c->a[1] & ~(uint64_t)known)
+        return VX_INVALID;
+    atomic_store(&trace_mask, (uint32_t)c->a[1]);
+    return VX_OK;
 }
 
 static struct line *line_of(struct call *c)
@@ -1599,6 +1628,8 @@ static uint32_t op_heartbeat(struct call *c)
 static uint32_t (*const operation[VX_OP_END])(struct call *) = {
     [VX_OP_close] = op_close,
     [VX_OP_window_create] = op_window_create,
+    [VX_OP_trace_rings] = op_trace_rings,
+    [VX_OP_trace_mask] = op_trace_mask,
     [VX_OP_trap_create] = op_trap_create,
     [VX_OP_trap_call] = op_trap_call,
     [VX_OP_quiesce_register] = op_quiesce_register,

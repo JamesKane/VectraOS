@@ -280,6 +280,35 @@ uint32_t memory_fixed(struct account *payer, uint64_t pa, uint64_t pages, struct
     return VX_OK;
 }
 
+uint32_t memory_runs(struct account *payer, const uint64_t *pa, unsigned n, uint64_t each,
+                     struct memory **out)
+{
+    struct object *o;
+    uint32_t status = object_new(VX_KIND_MEMORY, payer, &o);
+    if (status != VX_OK)
+        return status;
+    struct memory *m = (struct memory *)o;
+    m->lock.rank = RANK_MEMORY;
+    m->flags = VX_MEM_EAGER | MEMORY_FIXED;
+    m->pages = m->trim_from = m->max_pages = n * each;
+    pager_init(m);
+    {
+        LOCKED(&m->lock);
+        for (uint64_t page = 0; page < m->pages && status == VX_OK; page++) {
+            uint64_t *slot;
+            status = memory_slot(m, page, true, &slot);
+            if (status == VX_OK)
+                *slot = (pa[page / each] + page % each * PAGE_SIZE) | SLOT_PRESENT;
+        }
+    }
+    if (status != VX_OK) {
+        object_drop(o);
+        return status;
+    }
+    *out = m;
+    return VX_OK;
+}
+
 uint32_t memory_window(struct account *payer, uint64_t pa, uint64_t pages, uint32_t type,
                        struct memory **out)
 {
