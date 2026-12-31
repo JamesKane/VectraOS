@@ -94,6 +94,9 @@ void drv_run(const struct driver *driver)
         cannot("no dispatcher", 1);
     if (!drv_start(&host.drv))
         cannot("the grant is not whole", DRV_EXIT_CANNOT);
+#if VX_DEBUG
+    vx_print("vx-check: driver.confined %s", drv_confined(&host.drv) ? "pass" : "fail");
+#endif
     const char *why = driver->probe(&host.drv);
     if (why)
         cannot(why, DRV_EXIT_CANNOT);

@@ -51,13 +51,15 @@ static bool take(struct drv *d, const char *text, struct handle h)
         d->line = h;
         d->vectors = (unsigned)number(length);
     } else if (!strcmp(name, "config")) {
+        d->config_window = h;
         d->config = map(h, number(length), VX_MAP_READ);
         return d->config;
     } else if (!strncmp(name, "bar", 3) && d->pieces < DRV_PIECES) {
         struct drv_piece *p = &d->piece[d->pieces++];
         *p = (struct drv_piece){.bar = (uint8_t)number(name + 3),
                                 .page = (uint32_t)number(index),
-                                .length = number(length)};
+                                .length = number(length),
+                                .window = h};
         p->at = map(h, p->length, VX_MAP_READ | VX_MAP_WRITE);
         return p->at;
     }
@@ -76,6 +78,36 @@ bool drv_start(struct drv *d)
             return false;
     }
     return d->config && d->stream.value && d->line.value;
+}
+
+// Nothing may be mapped of window past its length, nor any part made of it, nor
+// a panic's writes given for it.
+static bool closed(struct handle window, uint64_t length)
+{
+    uint64_t at = 0;
+    struct handle part = {};
+    return vx_map(vx_self(), window, length, VX_PAGE_SIZE, 0, VX_MAP_READ, &at) != VX_OK &&
+           vx_map(vx_self(), window, 0, length + VX_PAGE_SIZE, 0, VX_MAP_READ, &at) != VX_OK &&
+           vx_window_create(window, 0, VX_PAGE_SIZE, 1, &part) != VX_OK &&
+           vx_quiesce_register(window, nullptr, 0) != VX_OK;
+}
+
+bool drv_confined(const struct drv *d)
+{
+    uint64_t at = 0;
+    struct handle other = {};
+    // Config space is read-only: a driver does not move its own BARs.
+    bool ok = closed(d->config_window, VX_PAGE_SIZE) &&
+              vx_map(vx_self(), d->config_window, 0, VX_PAGE_SIZE, 0, VX_MAP_READ | VX_MAP_WRITE,
+                     &at) != VX_OK;
+    for (unsigned i = 0; i < d->pieces; i++)
+        ok = ok && closed(d->piece[i].window, d->piece[i].length);
+    // No vector past its own; and no hardware lease, so no other line, window
+    // or requester can be made from anything it holds.
+    return ok && vx_line_ack(d->line, UINT64_C(1) << d->vectors) != VX_OK &&
+           vx_line_wired(d->line, 1, 0, &other) != VX_OK &&
+           vx_window_create(d->stream, 0, VX_PAGE_SIZE, 1, &other) != VX_OK &&
+           vx_stream_exclude(d->stream, 0, nullptr, 0) != VX_OK;
 }
 
 volatile void *drv_bar(const struct drv *d, unsigned bar, uint64_t offset, uint64_t length)

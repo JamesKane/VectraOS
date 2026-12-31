@@ -33,10 +33,12 @@ struct drv_piece {
     uint32_t page;
     uint64_t length;
     volatile uint8_t *at;
+    struct handle window;
 };
 
 struct drv {
     volatile uint8_t *config;
+    struct handle config_window;
     struct drv_piece piece[DRV_PIECES];
     unsigned pieces;
     struct handle line, stream, port, ready, ping;
@@ -48,6 +50,11 @@ struct drv {
 bool drv_start(struct drv *d);
 // The registers at offset of BAR bar, or null if they were not granted.
 volatile void *drv_bar(const struct drv *d, unsigned bar, uint64_t offset, uint64_t length);
+
+// Tries what the grant does not give (drivers I1): registers past a window or
+// writes to config space, another window, line vector or requester. True: each
+// was refused.
+bool drv_confined(const struct drv *d);
 
 // A page the device may read and write. address: as the device sees it.
 struct drv_page {

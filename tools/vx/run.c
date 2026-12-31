@@ -81,6 +81,8 @@ static const char *missing_test(struct config *c, const char *arch, const char *
         return "no frame went out and came back by the network card's port";
     if (strcmp(c->variant, "release") && !strstr(log, "vx-check: m3.port.hang pass"))
         return "a silent driver was not ended and started again";
+    if (strcmp(c->variant, "release") && !strstr(log, "vx-check: driver.confined pass"))
+        return "no driver found itself confined to its grant";
     if (strcmp(c->variant, "release") && !strstr(log, "vx-check: m3.port.deadline pass"))
         return "a request a device never answered did not end at its deadline";
     if (strcmp(arch, "arm64") == 0 && (!strstr(log, "vx-check: iommu.outside pass") ||
@@ -540,6 +542,9 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     if (sc && sc->masked_limit_ns) {
         push(&a, "-icount");
         push(&a, "shift=0,sleep=off");
+        // The clock chip too, or its alarm is due in a time that never passes.
+        push(&a, "-rtc");
+        push(&a, "clock=vm");
     }
     push(&a, "-smp");
     push(&a, fmt("%d", CORES));
