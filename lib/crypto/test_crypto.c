@@ -170,8 +170,7 @@ static void test_chacha_vectors(void)
         hex(key, chacha_vectors[i].key);
         hex(nonce, chacha_vectors[i].nonce);
         hex(c, chacha_vectors[i].counter);
-        uint32_t counter =
-            (uint32_t)c[0] << 24 | (uint32_t)c[1] << 16 | (uint32_t)c[2] << 8 | c[3];
+        uint32_t counter = (uint32_t)c[0] << 24 | (uint32_t)c[1] << 16 | (uint32_t)c[2] << 8 | c[3];
         size_t n = hex(in, chacha_vectors[i].plain);
         crypto_chacha20(out, in, n, key, counter, nonce);
         CHECK(is(out, chacha_vectors[i].cipher));

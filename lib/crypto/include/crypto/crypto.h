@@ -21,8 +21,7 @@ bool crypto_equal(const void *a, const void *b, size_t n);
 void crypto_x25519_public(uint8_t public_key[CRYPTO_KEY], const uint8_t private_key[CRYPTO_KEY]);
 // False when the shared secret is all zero (a low-order point): the caller must
 // give up. `shared` is then all zero.
-[[nodiscard]] bool crypto_x25519(uint8_t shared[CRYPTO_KEY],
-                                 const uint8_t private_key[CRYPTO_KEY],
+[[nodiscard]] bool crypto_x25519(uint8_t shared[CRYPTO_KEY], const uint8_t private_key[CRYPTO_KEY],
                                  const uint8_t public_key[CRYPTO_KEY]);
 
 // The key stream from block `counter` on, added to n bytes. out may be in.
