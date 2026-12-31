@@ -81,9 +81,11 @@ enum on_core : uint32_t {
 // core still holding it will.
 static inline bool on_core_make_ready(mc_u32 *on_core)
 {
-    uint32_t old = mc_load(on_core, memory_order_relaxed);
+    // Acquire even when it has left: what it wrote as it went, its registers,
+    // is for whoever runs the thread next.
+    uint32_t old = mc_load(on_core, memory_order_acquire);
     while (old == ON_CORE) {
-        if (mc_cas(on_core, &old, ON_CORE_WANTED, memory_order_acq_rel, memory_order_relaxed))
+        if (mc_cas(on_core, &old, ON_CORE_WANTED, memory_order_acq_rel, memory_order_acquire))
             return false;
     }
     return true;

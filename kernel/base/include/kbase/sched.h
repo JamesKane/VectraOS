@@ -55,3 +55,16 @@ void sched_requeue(struct thread *t);
 // out to exited, true if the caller has to finish it.
 void sched_unstop(struct thread *t);
 bool sched_take_stopped(struct thread *t);
+
+#if __STDC_HOSTED__
+// A host test runs between two steps that another core could fall between: a
+// thread's charge and its throttling, and a priority's reading and its storing.
+extern void (*sched_test_between)(struct thread *t);
+#define SCHED_TEST_BETWEEN(t)                                                                      \
+    do {                                                                                           \
+        if (sched_test_between)                                                                    \
+            sched_test_between(t);                                                                 \
+    } while (0)
+#else
+#define SCHED_TEST_BETWEEN(t) ((void)0)
+#endif

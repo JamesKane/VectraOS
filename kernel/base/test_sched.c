@@ -143,6 +143,40 @@ static void test_budget(void)
     object_drop(&other->object);
 }
 
+// The context is made unlimited after a thread is charged out and before it is
+// set to wait: it does not wait for the refill that was.
+static void unlimit(struct thread *t)
+{
+    sched_test_between = nullptr;
+    sched_configure(atomic_load(&t->sched), 5, 2000, 0, 0);
+}
+
+static void reprioritise(struct thread *t)
+{
+    sched_test_between = nullptr;
+    sched_configure(atomic_load(&t->sched), 9, 2000, 0, 0);
+}
+
+static void test_races(void)
+{
+    boot(1);
+    struct thread *spinner = spawn(first, 5, 1000, 10000), *other = spawn(first, 3, 0, 0);
+    sched_start(spinner);
+    sched_start(other);
+    CHECK(run_on(0) == spinner);
+    host_now += MS;
+    sched_test_between = unlimit;
+    CHECK(run_on(0) == spinner && !sched_test_between);
+    // Two changes of priority: the older one's computation does not win.
+    sched_test_between = reprioritise;
+    sched_configure(atomic_load(&spinner->sched), 7, 2000, 0, 0);
+    CHECK(spinner->base_priority == 9);
+    thread_kill(spinner);
+    CHECK(run_on(0) == other);
+    object_drop(&spinner->object);
+    object_drop(&other->object);
+}
+
 static void test_cores(void)
 {
     boot(4);
@@ -742,6 +776,7 @@ int main(void)
     test_trace();
     test_order();
     test_budget();
+    test_races();
     test_cores();
     test_timer_moves();
     test_woken_by_late_work();

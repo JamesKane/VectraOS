@@ -69,20 +69,34 @@ void sched_configure(struct sched *s, uint32_t priority, uint32_t quantum_us, ui
     object_drop(&t->object);
 }
 
-void thread_set_priority(struct thread *t)
+// The priority its context and domain give it now; false with no context.
+static bool context_priority(struct thread *t, uint8_t *out)
 {
-    uint32_t p = VX_PRIORITIES - 1;
     for (;;) {
         struct sched *s = atomic_load(&t->sched);
         if (!s)
-            return;
+            return false;
         LOCKED(sched_lock_of(s));
         if (atomic_load(&t->sched) != s)
             continue;
-        p = s->priority < t->domain->max_priority ? s->priority : t->domain->max_priority;
-        break;
+        *out = (uint8_t)(s->priority < t->domain->max_priority ? s->priority
+                                                               : t->domain->max_priority);
+        return true;
     }
-    donate_base(t, (uint8_t)p);
+}
+
+void thread_set_priority(struct thread *t)
+{
+    uint8_t p, now;
+    // Stored outside the context's lock: read again afterwards, so that the
+    // last to store has seen the last change.
+    if (!context_priority(t, &p))
+        return;
+    do {
+        SCHED_TEST_BETWEEN(t);
+        donate_base(t, p);
+        now = p;
+    } while (context_priority(t, &p) && p != now);
     sched_requeue(t);
 }
 

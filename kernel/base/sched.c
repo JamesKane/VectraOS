@@ -523,6 +523,10 @@ static void refill(struct sched *s, uint64_t now)
     s->left_ns = s->budget_ns;
 }
 
+#if __STDC_HOSTED__
+void (*sched_test_between)(struct thread *t);
+#endif
+
 // Charges `ran` and returns what is left: NEVER for an unlimited context. Sets
 // *wake to the next refill.
 static uint64_t charge_context(struct thread *t, uint64_t ran, uint64_t now, uint64_t *wake,
@@ -546,15 +550,34 @@ static uint64_t charge_context(struct thread *t, uint64_t ran, uint64_t now, uin
     }
 }
 
+// Whether the thread's context, as it now is, has a refill to wait for.
+static bool owes(struct thread *t)
+{
+    for (;;) {
+        struct sched *s = atomic_load(&t->sched);
+        if (!s)
+            return false;
+        LOCKED(sched_lock_of(s));
+        if (atomic_load(&t->sched) != s)
+            continue;
+        return s->budget_ns && !s->left_ns;
+    }
+}
+
 // The thread waits for its refill, in this core's heap. It may still be this
 // core's: it leaves through on_core.
 static void throttle(struct core *c, struct thread *t, uint64_t wake)
 {
+    SCHED_TEST_BETWEEN(t);
     atomic_store(&t->state, THREAD_THROTTLED);
     arm_on(c, &t->timer, wake, wake);
     // After the state: a kill that found no node is seen here.
     if (kill_marked(&t->kill) && sched_take_throttled(t))
         panic("sched: a thread this core holds was not its to mark");
+    // The context was read before the state was set: one configured or bound
+    // between found nobody waiting.
+    if (!owes(t))
+        sched_unthrottle(t);
 }
 
 // ---- the way out ----
