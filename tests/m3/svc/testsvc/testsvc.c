@@ -245,6 +245,9 @@ static int up(void)
     EXPECT(text_of(ns, "/svc/devmgr/status", devices, sizeof devices) &&
            contains(devices, "ids=1af4:"));
     verdict("devmgr.listed");
+    // The test disk's driver, started by devmgr, has read it.
+    EXPECT(log_holds(ns, "virtio-blk.read pass"));
+    verdict("devmgr.driver");
     // Without `loads` a server's files are read, never run (§11.7).
     struct handle memory = {};
     uint64_t size;

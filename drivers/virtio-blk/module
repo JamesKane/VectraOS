@@ -1,0 +1,6 @@
+# The virtio block driver (M4; drivers §3.10).
+name virtio-blk
+kind static
+targets user
+src blk.c
+deps drv virtio pci nodeserve node dispatch session wire queue ring textrec urt sys abi elf rt

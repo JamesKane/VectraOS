@@ -5,3 +5,6 @@ program devmgr
 describe devices and their drivers
 export
 resource mmio
+loads
+mount /bin bootfs/bin
+mount /boot/drivers bootfs/drivers

@@ -1,0 +1,393 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Binding (drivers §4.2, §4.3): the records, who drives what, and the instances.
+// The restart policy is the supervision library's; the order an instance is made
+// and ended in is <devrec/instance.h>'s; here are the calls.
+#include "devmgr.h"
+#include <devrec/instance.h>
+#include <launch/launch.h>
+#include <ns/ns.h>
+#include <rt/format.h>
+#include <rt/string.h>
+#include <super/super.h>
+
+#define PAGE ((uint64_t)VX_PAGE_SIZE)
+#define RECORD_BYTES 1024
+#define DRIVER_BUDGET 2048 // pages
+// What the launcher lets a service reach: a record may ask for less.
+#define DRIVER_MAX_PRIORITY 8
+#define DRIVER_PRIORITY 6
+
+struct bound {
+    struct devrec_instance instance;
+    struct devrec_effects effects;
+    struct machine *machine;
+    size_t function;
+    const struct devrec *record;
+    struct devrec_grant grant;
+    struct handle lease, window[DEVREC_WINDOWS_MAX], line, stream, endpoint, domain, status;
+    int unit;
+};
+
+static struct {
+    char text[RECORDS_MAX][RECORD_BYTES], scratch[RECORDS_MAX][RECORD_BYTES + 1];
+    struct devrec record[RECORDS_MAX];
+    size_t records;
+    struct bound bound[BOUND_MAX];
+    unsigned count;
+    struct super super;
+    struct handle deaths;
+    struct dispatcher *loop;
+    struct dispatch_timer timer;
+    struct ns *ns;
+    struct vx_images images;
+} drivers;
+
+// ---- the records ----
+
+static void record_add(void *ctx, const char *name, enum node_kind kind)
+{
+    (void)ctx;
+    (void)kind;
+    static char path[NS_PATH_MAX];
+    size_t n = drivers.records, got = 0;
+    if (n == RECORDS_MAX || vx_snprintf(path, sizeof path, "/boot/drivers/%s", name) >= sizeof path)
+        return;
+    if (ns_read_file(drivers.ns, path, drivers.text[n], RECORD_BYTES, &got) != 0 ||
+        got == RECORD_BYTES) {
+        vx_print("devmgr: record %s cannot be read", name);
+        return;
+    }
+    struct devrec_error error;
+    if (!devrec_parse(&drivers.record[n], drivers.text[n], got, drivers.scratch[n], &error)) {
+        vx_print("devmgr: record %s:%u: %s", name, error.line, error.why);
+        return;
+    }
+    drivers.records++;
+    if (devrec_clash(drivers.record, drivers.records) >= 0) {
+        vx_print("devmgr: record %s shares a rule with another", name);
+        drivers.records--;
+    }
+}
+
+// ---- the effects ----
+
+static const struct pci_function *function_of(const struct bound *b)
+{
+    return &b->machine->function[b->function];
+}
+
+static const struct pci_ops *config_of(const struct bound *b)
+{
+    return &segment_of(b->machine, function_of(b)->segment)->ops;
+}
+
+static bool grant_of(struct bound *b)
+{
+    struct machine *m = b->machine;
+    const struct pci_function *f = function_of(b);
+    const struct segment *s = segment_of(m, f->segment);
+    static struct vx_range ecam[SEGMENTS_MAX];
+    for (unsigned i = 0; i < m->segments; i++) {
+        const struct segment *e = &m->segment[i];
+        ecam[i] = (struct vx_range){e->base + e->first * BUS_BYTES,
+                                    (uint64_t)(e->last - e->first + 1) * BUS_BYTES};
+    }
+    const struct devrec_bus bus = {m->function, m->functions, ecam, m->segments, PAGE, m->left_out};
+    uint64_t config = s->base + (uint64_t)pci_bdf(f) * PAGE;
+    return devrec_grant(&bus, b->function, config, 1, &b->grant);
+}
+
+static enum vx_status make_lease(void *ctx)
+{
+    struct bound *b = ctx;
+    if (!grant_of(b))
+        return VX_UNSUPPORTED;
+    struct vx_range range[DEVREC_WINDOWS_MAX];
+    for (unsigned i = 0; i < b->grant.windows; i++)
+        range[i] = (struct vx_range){b->grant.window[i].base, b->grant.window[i].length};
+    const struct vx_lease_spec spec = {.mmio = (uint64_t)(uintptr_t)range,
+                                       .mmio_count = b->grant.windows,
+                                       .identities = (uint64_t)(uintptr_t)&b->grant.identity,
+                                       .identity_count = 1,
+                                       .vectors = b->grant.vectors};
+    return vx_lease_derive(b->machine->lease, &spec, &b->lease);
+}
+
+static enum vx_status make_windows(void *ctx)
+{
+    struct bound *b = ctx;
+    enum vx_status status = VX_OK;
+    for (unsigned i = 0; status == VX_OK && i < b->grant.windows; i++)
+        status = vx_window_create(b->lease, b->grant.window[i].base, b->grant.window[i].length, 1,
+                                  &b->window[i]);
+    return status;
+}
+
+static void stream_end(void *ctx)
+{
+    struct bound *b = ctx;
+    (void)vx_destroy(b->stream);
+    vx_close(&b->stream);
+}
+
+// From the lease on all hardware: it outlives the instance's (drivers §3.4).
+static enum vx_status make_stream(void *ctx, bool *confined)
+{
+    struct bound *b = ctx;
+    enum vx_status status = vx_stream_create(b->machine->lease, &b->grant.identity, &b->stream);
+    struct vx_info_result info = {};
+    if (status == VX_OK) {
+        status = vx_info(b->stream, &info);
+        if (status != VX_OK)
+            stream_end(b); // nothing is attached to it yet
+    }
+    *confined = info.a & 1;
+    return status;
+}
+
+static void decode(const struct bound *b)
+{
+    const struct pci_ops *ops = config_of(b);
+    for (uint32_t i = function_of(b)->parent; i != PCI_NONE; i = b->machine->function[i].parent)
+        pci_decode(ops, &b->machine->function[i]);
+    pci_decode(ops, function_of(b));
+}
+
+static enum vx_status make_vectors(void *ctx)
+{
+    struct bound *b = ctx;
+    const struct pci_function *f = function_of(b);
+    if (!b->grant.vectors)
+        return VX_UNSUPPORTED; // nothing here drives a wired line yet
+    struct vx_vector vector[DEVREC_VECTORS_MAX];
+    enum vx_status status = vx_line_message(b->lease, b->grant.identity.requester, true,
+                                            b->grant.vectors, vector, &b->line);
+    if (status != VX_OK)
+        return status;
+    uint64_t base = b->grant.table_address & ~(PAGE - 1);
+    uint64_t end = (b->grant.table_address + 16u * f->msix_count + PAGE - 1) & ~(PAGE - 1);
+    // Decoding first, mastering not yet: a function or bridge that firmware left
+    // off would lose the writes.
+    decode(b);
+    struct mapping table;
+    if (!map_range(b->machine->lease, base, end - base, 1, VX_MAP_READ | VX_MAP_WRITE, &table))
+        return VX_NO_MEMORY;
+    volatile uint32_t *entry =
+        (volatile uint32_t *)(uintptr_t)(table.at + (b->grant.table_address - base));
+    for (uint32_t i = 0; i < f->msix_count; i++) {
+        bool used = i < b->grant.vectors;
+        entry[4 * i + 0] = used ? (uint32_t)vector[i].address : 0;
+        entry[4 * i + 1] = used ? (uint32_t)(vector[i].address >> 32) : 0;
+        entry[4 * i + 2] = used ? vector[i].data : 0;
+        entry[4 * i + 3] = used ? 0 : 1; // the rest stay masked
+    }
+    unmap_range(&table);
+    return VX_OK;
+}
+
+// The function and the bridges above it may master the bus; MSI-X is on.
+static void enable(struct bound *b)
+{
+    const struct pci_function *f = function_of(b);
+    const struct pci_ops *ops = config_of(b);
+    for (uint32_t i = f->parent; i != PCI_NONE; i = b->machine->function[i].parent)
+        pci_enable(ops, &b->machine->function[i]);
+    pci_enable(ops, f);
+    uint32_t control = ops->read(ops->ctx, pci_bdf(f), f->msix + 2u, 2);
+    ops->write(ops->ctx, pci_bdf(f), f->msix + 2u, 2, (control & ~0x4000u) | 0x8000u);
+}
+
+static enum vx_status launch(void *ctx)
+{
+    struct bound *b = ctx;
+    static char path[NS_PATH_MAX];
+    static char names[VX_LAUNCH_GRANTS][48];
+    static const char *name_of[VX_LAUNCH_GRANTS];
+    struct vx_grant_spec grant[VX_LAUNCH_GRANTS];
+    unsigned n = 0;
+    for (unsigned i = 0; i < b->grant.windows && n < VX_LAUNCH_GRANTS - 2; i++) {
+        const struct devrec_window *w = &b->grant.window[i];
+        vx_snprintf(names[n], sizeof names[n], "mmio %s %u %llu", w->name, w->index,
+                    (unsigned long long)w->length);
+        grant[n++] = (struct vx_grant_spec){VX_START_DEVICE, b->window[i],
+                                            VX_R_INSPECT | VX_R_WINDOW_MAP_READ |
+                                                (w->read_only ? 0 : VX_R_WINDOW_MAP_WRITE)};
+    }
+    vx_snprintf(names[n], sizeof names[n], "irq vec 0 %u", b->grant.vectors);
+    grant[n++] = (struct vx_grant_spec){VX_START_DEVICE, b->line, VX_R_INSPECT | VX_R_MANAGE};
+    vx_snprintf(names[n], sizeof names[n], "stream dma 0 0");
+    grant[n++] = (struct vx_grant_spec){VX_START_DEVICE, b->stream, VX_R_INSPECT | VX_R_MANAGE};
+    for (unsigned i = 0; i < n; i++)
+        name_of[i] = names[i];
+
+    vx_snprintf(path, sizeof path, "/bin/%s", b->record->name);
+    if (!vx_images_find(&drivers.images, path + 1) &&
+        vx_images_from_ns(&drivers.images, vx_self(), drivers.ns, path) != 0)
+        return VX_INVALID;
+    enum vx_status status = vx_endpoint_create(&b->endpoint);
+    if (status != VX_OK)
+        return status;
+    enable(b);
+    uint32_t priority = b->record->priority ? b->record->priority : DRIVER_PRIORITY;
+    priority = priority > DRIVER_MAX_PRIORITY ? DRIVER_MAX_PRIORITY : priority;
+    const struct vx_program program = {.image = path + 1,
+                                       .name = b->record->name,
+                                       .authorities = VX_AUTH_LOG,
+                                       .max_priority = DRIVER_MAX_PRIORITY,
+                                       .priority = priority,
+                                       .budget_pages = DRIVER_BUDGET,
+                                       .grants = grant,
+                                       .grant_count = n,
+                                       .grant_names = name_of,
+                                       .export = b->endpoint,
+                                       .images = &drivers.images,
+                                       .status = &b->status};
+    const char *why = "";
+    status = vx_launch(vx_self(), &program, &b->domain, &why);
+    if (status == VX_OK)
+        status = vx_domain_watch(b->domain, drivers.deaths, (uint64_t)(b - drivers.bound) + 1);
+    if (status != VX_OK)
+        vx_print("devmgr: %s: %s: %d", b->record->name, why, status);
+    return status;
+}
+
+static void sever(void *ctx)
+{
+    struct bound *b = ctx;
+    // Dead already, but for a launch that could not be watched.
+    if (b->domain.value)
+        (void)vx_domain_kill(b->domain, 1);
+    if (b->lease.value)
+        (void)vx_lease_end(b->lease, true);
+    for (unsigned i = 0; i < DEVREC_WINDOWS_MAX; i++)
+        if (b->window[i].value)
+            vx_close(&b->window[i]);
+    struct handle *const rest[] = {&b->line, &b->lease, &b->endpoint, &b->domain, &b->status};
+    for (unsigned i = 0; i < sizeof rest / sizeof *rest; i++)
+        if (rest[i]->value)
+            vx_close(rest[i]);
+}
+
+static enum pci_stopped stop(void *ctx)
+{
+    struct bound *b = ctx;
+    return pci_function_stop(config_of(b), function_of(b));
+}
+
+// ---- supervision ----
+
+static void tick(struct dispatch_timer *t);
+
+static void drain(void)
+{
+    struct super_action a;
+    while (super_next(&drivers.super, &a)) {
+        struct bound *b = a.unit >= 0 ? &drivers.bound[a.unit] : nullptr;
+        switch (a.kind) {
+        case SUPER_ACT_START: {
+            enum vx_status status = devrec_start(&b->instance);
+            if (status != VX_OK)
+                vx_print("devmgr: %s does not start: %d", b->record->name, status);
+            super_started(&drivers.super, devmgr_now(), a.unit, a.instance,
+                          status == VX_OK ? SUPER_START_OK : SUPER_START_FAILED);
+            break;
+        }
+        case SUPER_ACT_KILL:
+            if (b->domain.value)
+                (void)vx_domain_kill(b->domain, a.code);
+            break;
+        case SUPER_ACT_RELEASE:
+            devrec_end(&b->instance);
+            break;
+        case SUPER_ACT_LOG:
+            if (b)
+                vx_print("devmgr: %s: log %d, code %llu", b->record->name, a.log,
+                         (unsigned long long)a.code);
+            break;
+        default:
+            break;
+        }
+    }
+    uint64_t next = super_next_deadline(&drivers.super);
+    if (next != SUPER_NEVER)
+        dispatch_timer_arm(drivers.loop, &drivers.timer, next, 0, tick);
+}
+
+static void tick(struct dispatch_timer *t)
+{
+    (void)t;
+    super_tick(&drivers.super, devmgr_now());
+    drain();
+}
+
+static void died(void *ctx, uint64_t bits)
+{
+    (void)ctx;
+    (void)bits;
+    VX_INCOMING(in);
+    while (vx_recv(drivers.deaths, &in, 1, 0) == VX_OK) {
+        uint64_t i = in.cookie - 1;
+        if (i >= drivers.count || !drivers.bound[i].domain.value)
+            continue;
+        struct vx_domain_status s = {};
+        if (vx_domain_info(drivers.bound[i].domain, &s) != VX_OK)
+            continue;
+        const struct super_unit *u = &drivers.super.unit[i];
+        vx_print("devmgr: %s ended, code %llu", drivers.bound[i].record->name,
+                 (unsigned long long)s.code);
+        // A driver that says it cannot drive this device is not started again.
+        if (s.cause == VX_CAUSE_EXIT && s.code == 3)
+            (void)super_command(&drivers.super, devmgr_now(), (int)i, SUPER_CMD_END);
+        super_ended(&drivers.super, devmgr_now(), (int)i, u->instance, s.code,
+                    s.cause == VX_CAUSE_EXIT ? SUPER_EXIT : SUPER_FAULT);
+        drain();
+    }
+}
+
+void drivers_describe(size_t i, char *out, size_t size)
+{
+    out[0] = 0;
+    for (unsigned k = 0; k < drivers.count; k++) {
+        const struct bound *b = &drivers.bound[k];
+        if (b->function != i)
+            continue;
+        vx_snprintf(out, size, " service=%s state=%s dma=%s", b->record->name,
+                    super_state_name(drivers.super.unit[k].state),
+                    !b->instance.stream    ? "-"
+                    : b->instance.confined ? "confined"
+                                           : "unconfined");
+    }
+}
+
+bool drivers_start(struct machine *m, struct dispatcher *loop)
+{
+    drivers.loop = loop;
+    drivers.ns = ns_from_startup();
+    if (!drivers.ns || vx_endpoint_create(&drivers.deaths) != VX_OK ||
+        dispatch_add(loop, drivers.deaths, 1, died, nullptr) < 0)
+        return false;
+    if (ns_list(drivers.ns, "/boot/drivers", record_add, nullptr) != 0)
+        vx_print("devmgr: no driver records");
+    super_init(&drivers.super);
+    for (size_t i = 0; i < m->functions && drivers.count < BOUND_MAX; i++) {
+        struct devrec_match match = devrec_match(drivers.record, drivers.records, &m->function[i]);
+        if (match.kind == DEVREC_AMBIGUOUS)
+            vx_print("devmgr: %s and %s both claim a device", drivers.record[match.record].name,
+                     drivers.record[match.other].name);
+        if (match.kind != DEVREC_BOUND)
+            continue;
+        struct bound *b = &drivers.bound[drivers.count];
+        *b = (struct bound){.machine = m, .function = i, .record = &drivers.record[match.record]};
+        b->effects = (struct devrec_effects){make_lease,   make_windows, make_stream,
+                                             make_vectors, launch,       sever,
+                                             stop,         stream_end,   b};
+        b->instance.effects = &b->effects;
+        b->unit = super_add(&drivers.super,
+                            &(struct super_unit_config){.restart = SUPER_RESTART_ON_FAILURE});
+        if (b->unit == (int)drivers.count)
+            drivers.count++;
+    }
+    super_boot(&drivers.super, devmgr_now());
+    drain();
+    return true;
+}

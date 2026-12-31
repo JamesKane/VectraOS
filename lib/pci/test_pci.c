@@ -197,6 +197,9 @@ static void test_stop(void)
     models[0].silent_after_reset = true;
     CHECK(pci_function_stop(&ops, &f[0]) == PCI_STOPPED_UNSURE);
 
+    put(&models[1], 0x04, 2, 0);
+    pci_decode(&ops, &f[1]);
+    CHECK(get(&models[1], 0x04, 2) == 0x2);
     pci_enable(&ops, &f[1]);
     CHECK((get(&models[1], 0x04, 2) & 0x406) == 0x406);
     pci_master_off(&ops, &f[1]);

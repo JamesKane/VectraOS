@@ -8,15 +8,9 @@
 
 #define PAGE ((uint64_t)VX_PAGE_SIZE)
 #define TABLE_MAPS 64
-#define BUS_BYTES (UINT64_C(1) << 20)
 
-struct mapping {
-    uint64_t base, length, at;
-    struct handle window;
-};
-
-static bool map_range(struct handle lease, uint64_t base, uint64_t length, uint32_t type,
-                      uint32_t access, struct mapping *out)
+bool map_range(struct handle lease, uint64_t base, uint64_t length, uint32_t type, uint32_t access,
+               struct mapping *out)
 {
     *out = (struct mapping){.base = base, .length = length};
     enum vx_status status = vx_window_create(lease, base, length, type, &out->window);
@@ -31,12 +25,13 @@ static bool map_range(struct handle lease, uint64_t base, uint64_t length, uint3
     return false;
 }
 
-static void unmap(struct mapping *m)
+void unmap_range(struct mapping *m)
 {
     if (m->window.value) {
         (void)vx_unmap(vx_self(), m->at, m->length);
         vx_close(&m->window);
     }
+    *m = (struct mapping){};
 }
 
 // ---- the firmware's tables ----
@@ -67,30 +62,22 @@ static const void *table_map(void *context, uint64_t phys, size_t len)
 
 // ---- config space ----
 
-// One bus's megabyte at a time.
-struct config {
-    struct handle lease;
-    const struct segment *segment;
-    struct mapping bus;
-    uint64_t refused; // a bus with no window: not asked for again
-};
-
-static volatile uint8_t *config_at(struct config *c, uint32_t bdf, uint32_t offset)
+static volatile uint8_t *config_at(struct segment *s, uint32_t bdf, uint32_t offset)
 {
     uint32_t bus = bdf >> 8;
-    if (bus < c->segment->first || bus > c->segment->last || offset >= 4096)
+    if (bus < s->first || bus > s->last || offset >= 4096)
         return nullptr;
-    uint64_t base = c->segment->base + (bus - c->segment->first) * BUS_BYTES;
-    if (!c->bus.window.value || c->bus.base != base) {
-        unmap(&c->bus);
-        if (base == c->refused ||
-            !map_range(c->lease, base, BUS_BYTES, 1, VX_MAP_READ | VX_MAP_WRITE, &c->bus)) {
-            c->bus = (struct mapping){};
-            c->refused = base;
+    uint64_t base = s->base + bus * BUS_BYTES;
+    if (!s->bus.window.value || s->bus.base != base) {
+        unmap_range(&s->bus);
+        if (base == s->refused ||
+            !map_range(s->lease, base, BUS_BYTES, 1, VX_MAP_READ | VX_MAP_WRITE, &s->bus)) {
+            s->bus = (struct mapping){};
+            s->refused = base;
             return nullptr;
         }
     }
-    return (volatile uint8_t *)(uintptr_t)(c->bus.at + ((uint64_t)(bdf & 0xff) << 12) + offset);
+    return (volatile uint8_t *)(uintptr_t)(s->bus.at + ((uint64_t)(bdf & 0xff) << 12) + offset);
 }
 
 static uint32_t config_read(void *ctx, uint32_t bdf, uint32_t offset, unsigned width)
@@ -118,12 +105,29 @@ static void config_write(void *ctx, uint32_t bdf, uint32_t offset, unsigned widt
         *(volatile uint32_t *)p = v;
 }
 
-static void enumerate(struct machine *m, const struct segment *s)
+// Time is slept only when a function is stopped.
+static void sleep_us(void *ctx, uint32_t us)
 {
-    struct config c = {.lease = m->lease, .segment = s};
-    const struct pci_ops ops = {config_read, config_write, nullptr, &c};
+    (void)ctx;
+    struct handle never = {};
+    uint64_t bits;
+    if (vx_signal_create(&never) == VX_OK)
+        (void)vx_signal_wait(never, 1, devmgr_now() + us * UINT64_C(1000), 0, &bits);
+    vx_close(&never);
+}
+
+struct segment *segment_of(struct machine *m, uint16_t number)
+{
+    for (unsigned i = 0; i < m->segments; i++)
+        if (m->segment[i].number == number)
+            return &m->segment[i];
+    return nullptr;
+}
+
+static void enumerate(struct machine *m, struct segment *s)
+{
     size_t first = m->functions, left = 0;
-    m->functions += pci_enumerate(&ops, s->number, s->first, s->last, &m->function[first],
+    m->functions += pci_enumerate(&s->ops, s->number, s->first, s->last, &m->function[first],
                                   DEVICES_MAX - first, &left);
     m->left_out += left;
     for (size_t i = first; i < m->functions; i++) {
@@ -133,9 +137,8 @@ static void enumerate(struct machine *m, const struct segment *s)
         // A bridge forwards for what is behind it; a display keeps what firmware
         // may have it scanning out.
         if (!f->bridge && f->class_code != 0x03)
-            pci_master_off(&ops, f);
+            pci_master_off(&s->ops, f);
     }
-    unmap(&c.bus);
 }
 
 // Before the first stream of the segment (drivers §3.4). The kernel takes it
@@ -163,7 +166,7 @@ bool discover(struct machine *m, uint64_t rsdp)
     enum acpi_error error = acpi_parse(&memory, rsdp, ACPI_AMD64, &platform);
 #endif
     for (unsigned i = 0; i < tables.count; i++)
-        unmap(&tables.map[i]);
+        unmap_range(&tables.map[i]);
     tables.count = 0;
     if (error != ACPI_OK) {
         vx_print("devmgr: no firmware tables at %llx: %d", (unsigned long long)rsdp, error);
@@ -174,7 +177,12 @@ bool discover(struct machine *m, uint64_t rsdp)
         if (e->first_bus > e->last_bus || e->base % BUS_BYTES)
             continue;
         struct segment *s = &m->segment[m->segments++];
-        *s = (struct segment){e->base, e->segment, e->first_bus, e->last_bus};
+        *s = (struct segment){.base = e->base,
+                              .number = e->segment,
+                              .first = e->first_bus,
+                              .last = e->last_bus,
+                              .lease = m->lease};
+        s->ops = (struct pci_ops){config_read, config_write, sleep_us, s};
         enumerate(m, s);
         exclude(m, s->number);
     }

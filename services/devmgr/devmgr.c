@@ -20,17 +20,31 @@ static struct {
     struct dispatcher loop;
 } devmgr;
 
+uint64_t devmgr_now(void)
+{
+    const volatile struct vx_support *support = (const void *)VX_SUPPORT_PAGE;
+    uint64_t ticks, hz = support->counter_hz;
+#if defined(__aarch64__)
+    __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(ticks));
+#else
+    uint32_t low, high;
+    __asm__ volatile("lfence; rdtsc" : "=a"(low), "=d"(high));
+    ticks = (uint64_t)high << 32 | low;
+#endif
+    return ticks / hz * UINT64_C(1000000000) + ticks % hz * UINT64_C(1000000000) / hz;
+}
+
 static void status(void *ctx, struct nodetree_text *out)
 {
     (void)ctx;
     const struct machine *m = &devmgr.machine;
     for (size_t i = 0; i < m->functions; i++) {
         const struct pci_function *f = &m->function[i];
-        nodetree_printf(out,
-                        "pci:%04x:%02x:%02x.%x ids=%04x:%04x class=%02x.%02x.%02x "
-                        "state=unbound\n",
+        char bound[96];
+        drivers_describe(i, bound, sizeof bound);
+        nodetree_printf(out, "pci:%04x:%02x:%02x.%x ids=%04x:%04x class=%02x.%02x.%02x%s\n",
                         f->segment, f->bus, f->device, f->function, f->vendor, f->id, f->class_code,
-                        f->subclass, f->progif);
+                        f->subclass, f->progif, *bound ? bound : " state=unbound");
     }
     if (m->left_out)
         nodetree_printf(out, "left-out=%llu\n", (unsigned long long)m->left_out);
@@ -93,6 +107,8 @@ int vx_main(void)
             nodeserve_command(&devmgr.serve, vx_arg(i), strlen(vx_arg(i))) != NODE_OK)
             vx_print("devmgr: refused '%s'", vx_arg(i));
     }
+    if (!drivers_start(&devmgr.machine, &devmgr.loop))
+        vx_print("devmgr: no drivers can be started");
     dispatch_run(&devmgr.loop);
     vx_exits(3, "devmgr: the loop ended");
 }

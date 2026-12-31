@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// The virtio block driver (drivers §3.10, §6.2): one request queue, one vector.
+// It reads its first sector before it answers anyone, which is its probe.
+//
+//   status  sectors=N readonly=0|1 confined=0|1
+#include <drv/drv.h>
+#include <nodeserve/nodeserve.h>
+#include <rt/format.h>
+#include <rt/string.h>
+#include <virtio/virtio.h>
+
+#define F_RO (UINT64_C(1) << 5)
+#define F_FLUSH (UINT64_C(1) << 9)
+#define REQUEST_IN 0u
+#define SECOND UINT64_C(1000000000)
+
+struct request {
+    uint32_t type, reserved;
+    uint64_t sector;
+    uint8_t status;
+};
+
+static struct {
+    struct drv drv;
+    struct virtio_layout layout;
+    struct virtio_hw hw;
+    struct virtq queue;
+    struct drv_page rings, request, data;
+    struct handle wait;
+    uint64_t sectors, features;
+    struct nodetree *tree;
+    struct nodeserve serve;
+    struct dispatcher loop;
+} blk;
+
+static uint32_t config_read(void *ctx, uint32_t offset, unsigned width)
+{
+    (void)ctx;
+    volatile uint8_t *p = blk.drv.config + offset;
+    if (offset > VX_PAGE_SIZE - width || offset % width)
+        return 0;
+    return width == 1 ? *p : width == 2 ? *(volatile uint16_t *)p : *(volatile uint32_t *)p;
+}
+
+static volatile void *reg(enum virtio_region r, uint32_t offset, unsigned width)
+{
+    const struct virtio_place *p = &blk.layout.region[r];
+    if (offset > p->length || width > p->length - offset)
+        return nullptr;
+    return drv_bar(&blk.drv, p->bar, (uint64_t)p->offset + offset, width);
+}
+
+static uint32_t reg_read(void *ctx, enum virtio_region r, uint32_t offset, unsigned width)
+{
+    (void)ctx;
+    volatile void *p = reg(r, offset, width);
+    if (!p)
+        return 0;
+    return width == 1   ? *(volatile uint8_t *)p
+           : width == 2 ? *(volatile uint16_t *)p
+                        : *(volatile uint32_t *)p;
+}
+
+static void reg_write(void *ctx, enum virtio_region r, uint32_t offset, unsigned width, uint32_t v)
+{
+    (void)ctx;
+    volatile void *p = reg(r, offset, width);
+    if (!p)
+        return;
+    if (width == 1)
+        *(volatile uint8_t *)p = (uint8_t)v;
+    else if (width == 2)
+        *(volatile uint16_t *)p = (uint16_t)v;
+    else
+        *(volatile uint32_t *)p = v;
+}
+
+static uint64_t now(void)
+{
+    const volatile struct vx_support *support = (const void *)VX_SUPPORT_PAGE;
+    uint64_t ticks, hz = support->counter_hz;
+#if defined(__aarch64__)
+    __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(ticks));
+#else
+    uint32_t low, high;
+    __asm__ volatile("lfence; rdtsc" : "=a"(low), "=d"(high));
+    ticks = (uint64_t)high << 32 | low;
+#endif
+    return ticks / hz * SECOND + ticks % hz * SECOND / hz;
+}
+
+static void sleep_us(void *ctx, uint32_t us)
+{
+    (void)ctx;
+    struct handle never = {};
+    uint64_t bits;
+    if (vx_signal_create(&never) == VX_OK)
+        (void)vx_signal_wait(never, 1, now() + us * UINT64_C(1000), 0, &bits);
+    vx_close(&never);
+}
+
+// Reads one sector into the data page and waits for it, five seconds at most.
+static bool read_sector(uint64_t sector)
+{
+    struct request *r = (struct request *)(void *)blk.request.at;
+    *r = (struct request){.type = REQUEST_IN, .sector = sector, .status = 0xff};
+    const struct virtq_segment segments[3] = {
+        {blk.request.address, 16, false},
+        {blk.data.address, 512, true},
+        {blk.request.address + offsetof(struct request, status), 1, true}};
+    if (!virtq_add(&blk.queue, segments, 3, r))
+        return false;
+    virtq_kick(&blk.hw, &blk.queue);
+    uint64_t end = now() + 5 * SECOND;
+    for (;;) {
+        struct vx_event event;
+        uint64_t count = 0;
+        if (vx_waitset_wait(blk.wait, &event, 1, end, 0, &count) != VX_OK || !count)
+            return false;
+        // Ack before the ring is read: a vector is never masked (drivers §3.5).
+        (void)vx_line_ack(blk.drv.line, 1);
+        uint32_t written;
+        if (virtq_done(&blk.queue, &written) == r)
+            return !r->status && written == 513;
+        if (blk.queue.broken)
+            return false;
+    }
+}
+
+static const char *probe(void)
+{
+    if (!drv_start(&blk.drv))
+        return "the grant is not whole";
+    if (!virtio_layout(config_read, nullptr, &blk.layout))
+        return "no modern virtio registers";
+    blk.hw =
+        (struct virtio_hw){reg_read, reg_write, sleep_us, nullptr, blk.layout.notify_multiplier};
+    // Behind a unit the device must translate: one that goes around it would
+    // be given addresses that are not memory's.
+    uint64_t required = VIRTIO_F_VERSION_1 | (blk.drv.confined ? VIRTIO_F_ACCESS_PLATFORM : 0);
+    if (virtio_negotiate(&blk.hw, required, F_RO | F_FLUSH | VIRTIO_F_ACCESS_PLATFORM,
+                         &blk.features) != VIRTIO_OK)
+        return "it offers no features this driver can use";
+    if (drv_page(&blk.drv, &blk.rings) != VX_OK || drv_page(&blk.drv, &blk.request) != VX_OK ||
+        drv_page(&blk.drv, &blk.data) != VX_OK)
+        return "no memory for the device";
+    if (virtq_setup(&blk.hw, &blk.queue, 0, blk.rings.at, blk.rings.address, 0) != VIRTIO_OK)
+        return "no request queue";
+    if (vx_waitset_create(&blk.wait) != VX_OK ||
+        vx_waitset_watch(blk.wait, blk.drv.line, 1, 0, 0) != VX_OK)
+        return "no way to wait";
+    virtio_ready(&blk.hw);
+    blk.sectors = virtio_config64(&blk.hw, 0);
+    if (!read_sector(0))
+        return "its first sector cannot be read";
+    return nullptr;
+}
+
+static void status(void *ctx, struct nodetree_text *out)
+{
+    (void)ctx;
+    nodetree_printf(out, "sectors=%llu readonly=%u confined=%u\n", (unsigned long long)blk.sectors,
+                    blk.features & F_RO ? 1u : 0u, blk.drv.confined ? 1u : 0u);
+}
+
+int vx_main(void)
+{
+    struct handle endpoint = vx_startup_handle(VX_START_EXPORT);
+    const char *why = probe();
+    if (why) {
+        vx_print("virtio-blk: %s", why);
+        vx_exits(DRV_EXIT_CANNOT, why);
+    }
+    vx_print("virtio-blk: %llu sectors%s", (unsigned long long)blk.sectors,
+             blk.drv.confined ? ", confined" : "");
+    // The test disk says what it is in its first bytes.
+    if (!memcmp(blk.data.at, "VECTRA-DISK", 11))
+        vx_print("vx-check: virtio-blk.read pass");
+
+    blk.tree = nodetree_new(&(struct nodetree_config){.heap = nodeserve_heap});
+    if (!endpoint.value || !blk.tree ||
+        !nodetree_add_text(nodetree_root(blk.tree), "status", status, nullptr, nullptr) ||
+        dispatch_init(&blk.loop, &(struct dispatch_config){}) != VX_OK ||
+        nodeserve_start(&blk.serve, &(struct nodeserve_config){.self = vx_self(),
+                                                               .endpoint = endpoint,
+                                                               .tree = blk.tree,
+                                                               .dispatcher = &blk.loop}) != VX_OK)
+        vx_exits(1, "virtio-blk: cannot serve");
+    dispatch_run(&blk.loop);
+    vx_exits(1, "virtio-blk: the loop ended");
+}

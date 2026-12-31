@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// A driver's grant (drivers §3.3): one VX_START_DEVICE handle for each entry,
+// named "KIND NAME INDEX LENGTH":
+//
+//   mmio config 0 4096     the function's config space, read-only
+//   mmio barN PAGE BYTES   part of BAR N, from its page PAGE
+//   irq vec 0 COUNT        a line of COUNT message vectors
+//   stream dma 0 0         the device's DMA stream
+#pragma once
+#include <urt/runtime.h>
+
+// What a driver ends with when this device is not one it can drive: it is not
+// started again.
+#define DRV_EXIT_CANNOT 3
+
+#define DRV_PIECES 8
+
+struct drv_piece {
+    uint8_t bar;
+    uint32_t page;
+    uint64_t length;
+    volatile uint8_t *at;
+};
+
+struct drv {
+    volatile uint8_t *config;
+    struct drv_piece piece[DRV_PIECES];
+    unsigned pieces;
+    struct handle line, stream;
+    unsigned vectors;
+    bool confined; // a unit is in front: the device reaches only what is attached
+};
+
+// False: the grant is not whole.
+bool drv_start(struct drv *d);
+// The registers at offset of BAR bar, or null if they were not granted.
+volatile void *drv_bar(const struct drv *d, unsigned bar, uint64_t offset, uint64_t length);
+
+// A page the device may read and write. address: as the device sees it.
+struct drv_page {
+    struct handle memory;
+    uint8_t *at;
+    uint64_t address;
+};
+enum vx_status drv_page(struct drv *d, struct drv_page *out);

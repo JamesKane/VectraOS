@@ -66,6 +66,8 @@ size_t pci_enumerate(const struct pci_ops *ops, uint16_t segment, uint8_t first,
 
 // Bus mastering off; the rest of the command register as it was.
 void pci_master_off(const struct pci_ops *ops, const struct pci_function *f);
+// Memory decode on, the rest as it was.
+void pci_decode(const struct pci_ops *ops, const struct pci_function *f);
 // Memory decode and bus mastering on, INTx off.
 void pci_enable(const struct pci_ops *ops, const struct pci_function *f);
 

@@ -242,6 +242,12 @@ void pci_master_off(const struct pci_ops *ops, const struct pci_function *f)
     wr(ops, bdf, CFG_COMMAND, 2, rd(ops, bdf, CFG_COMMAND, 2) & ~COMMAND_MASTER);
 }
 
+void pci_decode(const struct pci_ops *ops, const struct pci_function *f)
+{
+    uint32_t bdf = pci_bdf(f);
+    wr(ops, bdf, CFG_COMMAND, 2, rd(ops, bdf, CFG_COMMAND, 2) | COMMAND_MEMORY);
+}
+
 void pci_enable(const struct pci_ops *ops, const struct pci_function *f)
 {
     uint32_t bdf = pci_bdf(f);

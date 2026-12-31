@@ -1,0 +1,7 @@
+# The driver support library (M4; drivers §3.3, §3.4): what a driver was
+# granted, its registers and the memory its device reaches.
+name drv
+kind lib
+targets user
+src drv.c
+deps sys urt abi rt

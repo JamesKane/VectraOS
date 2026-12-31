@@ -254,7 +254,7 @@ static bool library(const struct vx_image *image)
 }
 
 // The strings of a startup block, gathered before it is made.
-enum { NAMES = 1 + VX_IMAGES_MAX + 2 * VX_LAUNCH_NS + 1 };
+enum { NAMES = 1 + VX_IMAGES_MAX + 2 * VX_LAUNCH_NS + VX_LAUNCH_GRANTS + 1 };
 
 struct block {
     struct vx_startup_handle
@@ -289,8 +289,11 @@ static enum vx_status grant_all(struct block *b, const struct vx_program *p,
     enum vx_status status = give(b, VX_START_SELF, 0, 0, b->domain,
                                  VX_R_GRANT | VX_R_INSPECT | VX_R_MANAGE | VX_R_DOMAIN_KILL |
                                      VX_R_DOMAIN_MAP | VX_R_DOMAIN_SPAWN);
-    for (uint32_t i = 0; status == VX_OK && i < p->grant_count; i++)
-        status = give(b, p->grants[i].type, 0, 0, p->grants[i].handle, p->grants[i].rights);
+    for (uint32_t i = 0; status == VX_OK && i < p->grant_count; i++) {
+        const struct vx_grant_spec *g = &p->grants[i];
+        status = give(b, g->type, p->grant_names ? add_name(b, p->grant_names[i]) : 0, 0, g->handle,
+                      g->rights);
+    }
     for (uint32_t i = 0; status == VX_OK && i < p->ns_count; i++) {
         const struct vx_ns_grant *m = &p->ns[i];
         uint32_t at = add_name(b, m->path);

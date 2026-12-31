@@ -72,6 +72,8 @@ static const char *missing_test(struct config *c, const char *arch, const char *
         return "no message interrupt arrived";
     if (!strstr(log, "vx-check: devmgr.discovery pass"))
         return "the device manager found no devices";
+    if (!strstr(log, "vx-check: virtio-blk.read pass"))
+        return "the virtio disk was not read";
     return nullptr;
 }
 
@@ -268,6 +270,22 @@ static void add_system_manifests(struct config *c, struct bootimg_file *files, s
     add_manifests(c, files, count, fmt("tests/m3/scenarios/%s", scenario));
 }
 
+// The drivers' records, which devmgr matches devices against.
+static void add_driver_records(struct config *c, struct bootimg_file *files, size_t *count)
+{
+    for (size_t i = 0; i < c->graph.n; i++) {
+        struct module *m = c->graph.m[i];
+        const char *path = fmt("%s/%s/record", c->tools.root, m->dir);
+        if (strncmp(m->dir, "drivers/", 8) != 0 || !exists(path))
+            continue;
+        if (*count > TESTS_MAX)
+            die("too many files for the boot image");
+        files[*count] = (struct bootimg_file){.name = fmt("drivers/%s", m->mod.name)};
+        files[*count].data = load(path, &files[*count].size);
+        ++*count;
+    }
+}
+
 static void fill_slot(struct config *c, const char *arch, const struct scenario *sc, int s,
                       struct slot_data *out)
 {
@@ -307,9 +325,9 @@ static void fill_slot(struct config *c, const char *arch, const struct scenario 
         unsigned bit = !strcmp(arch, "arm64") ? ARCH_ARM64 : ARCH_AMD64;
         bool loader = !strcmp(m->mod.name, "ld");
         // The services go where bootfs will serve programs from.
-        bool service =
-            (!strncmp(m->dir, "services/", 9) || !strncmp(m->dir, "tests/m3/svc/", 13)) &&
-            m->mod.kind == MOD_STATIC && strcmp(m->mod.name, "userboot") != 0;
+        bool service = (!strncmp(m->dir, "services/", 9) || !strncmp(m->dir, "drivers/", 8) ||
+                        !strncmp(m->dir, "tests/m3/svc/", 13)) &&
+                       m->mod.kind == MOD_STATIC && strcmp(m->mod.name, "userboot") != 0;
         if (!(m->mod.arches & bit) ||
             !(loader || service || m->mod.kind == MOD_SHLIB || m->mod.kind == MOD_PROGRAM))
             continue;
@@ -322,8 +340,10 @@ static void fill_slot(struct config *c, const char *arch, const struct scenario 
         programs[count].data = load(image_path(c, arch, "user", m), &programs[count].size);
         count++;
     }
-    if (!(sc && sc->masked_limit_ns))
+    if (!(sc && sc->masked_limit_ns)) {
         add_system_manifests(c, programs, &count, system ? sc->system : "boot");
+        add_driver_records(c, programs, &count);
+    }
     out->size[2] = bootimg_write(nullptr, 0, programs, count);
     if (!out->size[2])
         die("the boot image cannot be written");
@@ -476,6 +496,18 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     push(&a, "virtio-blk-pci,drive=d");
     push(&a, "-device");
     push(&a, "virtio-rng-pci");
+    // A disk for the system's own driver, behind a root port: it has a
+    // function-level reset there, and its DMA goes through the unit.
+    const char *scratch = fmt("%s/%s/%s-scratch.img", c->build_dir, c->variant, arch);
+    static char disk[1 << 20];
+    memcpy(disk, "VECTRA-DISK", 11);
+    write_file(scratch, disk, sizeof disk);
+    push(&a, "-device");
+    push(&a, "pcie-root-port,id=rp0,chassis=1");
+    push(&a, "-drive");
+    push(&a, fmt("file=%s,format=raw,if=none,id=scratch", scratch));
+    push(&a, "-device");
+    push(&a, "virtio-blk-pci,drive=scratch,bus=rp0,disable-legacy=on,iommu_platform=on");
     if (sc && sc->masked_limit_ns) {
         push(&a, "-icount");
         push(&a, "shift=0,sleep=off");

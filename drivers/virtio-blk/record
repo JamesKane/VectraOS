@@ -1,0 +1,6 @@
+# The virtio disk, modern or transitional (both have the modern registers).
+driver virtio-blk
+class block
+describe 'a virtio disk'
+match pci 1af4:1042
+match pci 1af4:1001

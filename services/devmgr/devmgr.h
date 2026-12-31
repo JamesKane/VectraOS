@@ -1,16 +1,37 @@
 // SPDX-License-Identifier: BSD-2-Clause
-// Inside devmgr: what discovery found.
+// Inside devmgr.
 #pragma once
 #include <devrec/devrec.h>
+#include <dispatch/dispatch.h>
 #include <urt/runtime.h>
 
 #define DEVICES_MAX 256
 #define SEGMENTS_MAX 8
+#define RECORDS_MAX 32
+#define BOUND_MAX 16
+#define BUS_BYTES (UINT64_C(1) << 20)
+
+// Nanoseconds of the counter clock.
+uint64_t devmgr_now(void);
+
+struct mapping {
+    uint64_t base, length, at;
+    struct handle window;
+};
+
+bool map_range(struct handle lease, uint64_t base, uint64_t length, uint32_t type, uint32_t access,
+               struct mapping *out);
+void unmap_range(struct mapping *m);
 
 struct segment {
-    uint64_t base; // of config space for bus first
+    uint64_t base; // of config space for bus 0, decoded or not
     uint16_t number;
     uint8_t first, last;
+    // Config space as it is reached: one bus's megabyte at a time.
+    struct handle lease;
+    struct mapping bus;
+    uint64_t refused; // a bus with no window: not asked for again
+    struct pci_ops ops;
 };
 
 struct machine {
@@ -25,3 +46,10 @@ struct machine {
 // each segment's ranges no DMA may be given. Bus mastering goes off on every
 // function that nothing inherits. False: there is no table to read.
 bool discover(struct machine *m, uint64_t rsdp);
+struct segment *segment_of(struct machine *m, uint16_t number);
+
+// Reads the records, matches every function and starts a driver for each bound
+// one, restarting it as the supervision library says. After discover.
+bool drivers_start(struct machine *m, struct dispatcher *loop);
+// What status says of function i: " service=NAME state=STATE", or "".
+void drivers_describe(size_t i, char *out, size_t size);

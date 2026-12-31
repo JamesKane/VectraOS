@@ -88,6 +88,9 @@ struct vx_program {
     uint32_t priority, stack_pages;
     const struct vx_grant_spec *grants;
     uint32_t grant_count; // at most VX_LAUNCH_GRANTS
+    // What each grant is called among those of its type: a name for each, or
+    // null for none at all.
+    const char *const *grant_names;
     // The namespace, in union order; the working directory in it (null: "/"),
     // and whether it takes no further mount.
     const struct vx_ns_grant *ns;
