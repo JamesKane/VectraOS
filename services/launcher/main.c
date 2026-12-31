@@ -204,7 +204,7 @@ static void add_dep(struct unit *unit, int on, bool optional)
 static void add_units(void)
 {
     static const char *const builtins[] = {"env", "proc", "srv"};
-    static const char *const remote[] = {"log"};
+    static const char *const remote[] = {"log", "devmgr"};
     unsigned program_count = 0;
     size_t count = read_manifests(&program_count);
     static uint16_t order[MANIFEST_SET_MAX];
@@ -271,7 +271,7 @@ static void add_units(void)
             flags |= SUPER_UNTIL;
         if (manifest_has(m, MANIFEST_RES_MMIO))
             flags |= SUPER_HARDWARE;
-        if (!strcmp(m->service, remote[0]))
+        if (!strcmp(m->service, remote[0]) || !strcmp(m->service, remote[1]))
             flags |= SUPER_REMOTE;
         if (m->app)
             flags |= SUPER_APP;

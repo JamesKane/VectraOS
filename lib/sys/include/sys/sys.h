@@ -552,3 +552,92 @@ static inline enum vx_status vx_debug_write(struct handle stop, uint64_t address
 {
     return vx_status_of(VX_SYS(debug_write, stop.value, address, VX_PTR(buffer), words, 0, 0));
 }
+
+// ---- hardware (kernel §3.7) ----
+
+// rsdp: where the firmware's tables start.
+static inline enum vx_status vx_lease_root(struct handle *out, uint64_t *rsdp)
+{
+    struct vx_result r = VX_SYS(lease_root, 0, 0, 0, 0, 0, 0);
+    if (rsdp)
+        *rsdp = r.r2;
+    return vx_to_handle(r, out);
+}
+
+static inline enum vx_status vx_lease_derive(struct handle lease, const struct vx_lease_spec *spec,
+                                             struct handle *out)
+{
+    return vx_to_handle(VX_SYS(lease_derive, lease.value, VX_PTR(spec), 0, 0, 0, 0), out);
+}
+
+// VX_BUSY when it began a quiesce (gone false) or has more to do.
+static inline enum vx_status vx_lease_end(struct handle lease, bool gone)
+{
+    return vx_status_of(VX_SYS(lease_end, lease.value, gone, 0, 0, 0, 0));
+}
+
+static inline enum vx_status vx_lease_done(struct handle lease)
+{
+    return vx_status_of(VX_SYS(lease_done, lease.value, 0, 0, 0, 0, 0));
+}
+
+// type: 1 device, 2 write-combining, 3 cached. from: a lease, or a window to
+// take part of.
+static inline enum vx_status vx_window_create(struct handle from, uint64_t base, uint64_t length,
+                                              uint32_t type, struct handle *out)
+{
+    return vx_to_handle(VX_SYS(window_create, from.value, base, length, type, 0, 0), out);
+}
+
+static inline enum vx_status vx_line_wired(struct handle lease, uint32_t number, uint32_t flags,
+                                           struct handle *out)
+{
+    return vx_to_handle(VX_SYS(line_wired, lease.value, number, flags, 0, 0, 0), out);
+}
+
+static inline enum vx_status vx_line_message(struct handle lease, uint32_t requester, bool msix,
+                                             uint32_t count, struct vx_vector *vectors,
+                                             struct handle *out)
+{
+    return vx_to_handle(
+        VX_SYS(line_message, lease.value, requester, msix, count, VX_PTR(vectors), 0), out);
+}
+
+static inline enum vx_status vx_line_ack(struct handle line, uint64_t bits)
+{
+    return vx_status_of(VX_SYS(line_ack, line.value, bits, 0, 0, 0, 0));
+}
+
+static inline enum vx_status
+vx_stream_create(struct handle lease, const struct vx_dma_identity *identity, struct handle *out)
+{
+    return vx_to_handle(VX_SYS(stream_create, lease.value, VX_PTR(identity), 0, 0, 0, 0), out);
+}
+
+// direction: VX_MAP_READ and VX_MAP_WRITE, as the device accesses.
+static inline enum vx_status vx_stream_attach(struct handle stream, struct handle memory,
+                                              uint64_t offset, uint64_t pages, uint32_t direction,
+                                              struct vx_segment *segments, uint64_t *count)
+{
+    return vx_to_value(VX_SYS(stream_attach, stream.value, memory.value, offset, pages, direction,
+                              VX_PTR(segments)),
+                       count);
+}
+
+static inline enum vx_status vx_stream_detach(struct handle stream, uint64_t address,
+                                              uint64_t pages)
+{
+    return vx_status_of(VX_SYS(stream_detach, stream.value, address, pages, 0, 0, 0));
+}
+
+static inline enum vx_status vx_stream_faults(struct handle stream, struct vx_stream_fault *out,
+                                              uint32_t max, uint64_t *count)
+{
+    return vx_to_value(VX_SYS(stream_faults, stream.value, VX_PTR(out), max, 0, 0, 0), count);
+}
+
+static inline enum vx_status vx_stream_exclude(struct handle root, uint32_t segment,
+                                               const struct vx_range *ranges, uint32_t count)
+{
+    return vx_status_of(VX_SYS(stream_exclude, root.value, segment, VX_PTR(ranges), count, 0, 0));
+}

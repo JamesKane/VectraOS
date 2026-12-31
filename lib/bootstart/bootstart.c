@@ -32,8 +32,8 @@ enum vx_status bootstart_launcher(struct handle self, struct handle boot_image, 
     const struct vx_program program = {.elf = e.data,
                                        .elf_size = e.size,
                                        .name = "launcher",
-                                       .authorities =
-                                           VX_AUTH_LOG | VX_AUTH_MINT_EXEC | VX_AUTH_HEARTBEAT,
+                                       .authorities = VX_AUTH_LOG | VX_AUTH_MINT_EXEC |
+                                                      VX_AUTH_HEARTBEAT | VX_AUTH_HARDWARE,
                                        .max_priority = 32,
                                        .budget_pages = LAUNCHER_PAGES,
                                        .grants = grants,

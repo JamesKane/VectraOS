@@ -298,7 +298,7 @@ void unit_launch(int u)
     wire(u, &w);
 
     // Its arguments: the manifest's, then what it is to serve to whom (§5.1).
-    static const char *args[MANIFEST_ARGS_MAX + 64];
+    static const char *args[MANIFEST_ARGS_MAX + 65];
     static char lines[64][COMMAND_MAX];
     unsigned count = 0;
     for (unsigned i = 0; i < m->arg_count; i++)
@@ -319,6 +319,19 @@ void unit_launch(int u)
     if (manifest_has(m, MANIFEST_RES_DEBUGLOG)) {
         grants[granted++] = (struct vx_grant_spec){
             VX_START_LOG, L.log, VX_R_GRANT | VX_R_INSPECT | VX_R_MEMORY_MAP_READ};
+    }
+
+    // The hardware service is given the lease on all hardware, and told where
+    // the firmware's tables start (§7.3). The launcher keeps neither.
+    struct handle lease = {};
+    static char rsdp_line[32];
+    uint64_t rsdp = 0;
+    if (manifest_has(m, MANIFEST_RES_MMIO) && vx_lease_root(&lease, &rsdp) == VX_OK) {
+        size_t n = vx_snprintf(rsdp_line, sizeof rsdp_line, "rsdp %llu", (unsigned long long)rsdp);
+        if (n < sizeof rsdp_line)
+            args[count++] = rsdp_line;
+        grants[granted++] =
+            (struct vx_grant_spec){VX_START_LEASE, lease, VX_R_GRANT | VX_R_INSPECT | VX_R_MANAGE};
     }
 
     char name[VX_IMAGE_PATH_MAX];
@@ -363,6 +376,8 @@ void unit_launch(int u)
         status = vx_launch(vx_self(), &program, &unit->domain, &why);
     for (uint32_t i = 0; i < w.count; i++)
         vx_close(&w.badge[i]);
+    if (lease.value)
+        vx_close(&lease);
     if (status != VX_OK) {
         failed(u, why, status);
         return;

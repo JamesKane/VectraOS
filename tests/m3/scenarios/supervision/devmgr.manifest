@@ -1,0 +1,7 @@
+# The hardware service, which does not start: the machine is not reset. It
+# stands in for devmgr, whose file name it has so that only one is packed.
+service hwfail
+program testsvc
+arg nostart
+export
+resource mmio

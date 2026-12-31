@@ -26,6 +26,7 @@ enum vx_startup_type : uint16_t {
     VX_START_TRACE = 10,
     VX_START_CLOCK = 11,
     VX_START_NOTES = 12, // signal raised when a note is in the status page
+    VX_START_LEASE = 13, // the lease on all hardware: the one hardware service's
     // For ld, in a dynamic program's block: executable Memory that the info
     // word's argument names, by its index into the names.
     VX_START_PROGRAM = 32, // the program

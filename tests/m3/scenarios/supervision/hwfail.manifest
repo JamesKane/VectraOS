@@ -1,6 +1,0 @@
-# The hardware service, which does not start: the machine is not reset.
-service hwfail
-program testsvc
-arg nostart
-export
-resource mmio
