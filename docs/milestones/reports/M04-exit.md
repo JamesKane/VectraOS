@@ -8,7 +8,7 @@ amd64 on 2026-12-31. Nothing has run on a board; none was asked for.
 | Host tests | 63 programs (`./vx test`) |
 | Boot | `./vx boot`: boot plus four launcher scenarios on each arch |
 | Slot scenarios | `./vx boot --slots`, all passed |
-| Delivered lines | 44,453 at 53c8fec (`./vx telemetry`) |
+| Delivered lines | 44,507 at 40fd1f8 (`./vx telemetry`) |
 
 ## Exit criteria
 
