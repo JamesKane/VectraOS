@@ -4,7 +4,7 @@
 
 #define SESSION_MESSAGES 6
 
-static const struct {
+static const struct session {
     const char *prologue, *init_static, *init_ephemeral, *resp_static, *resp_ephemeral;
     const char *hash;
     unsigned messages;

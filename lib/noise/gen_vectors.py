@@ -107,7 +107,7 @@ def main():
            "// Written by gen_vectors.py from %s and Python's hashlib. Hex strings." % ssl.version(),
            "#pragma once\n",
            "#define SESSION_MESSAGES 6\n",
-           "static const struct {",
+           "static const struct session {",
            "    const char *prologue, *init_static, *init_ephemeral, *resp_static, *resp_ephemeral;",
            "    const char *hash;",
            "    unsigned messages;",

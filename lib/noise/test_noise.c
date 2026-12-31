@@ -4,7 +4,7 @@
 #include <rt/test.h>
 #include <string.h>
 #include <noise/noise.h>
-#include "test_vectors.h"
+#include "test_published.h"
 
 #define COUNT(a) (sizeof(a) / sizeof *(a))
 #define BIG 512
@@ -24,13 +24,14 @@ static size_t hex(uint8_t *out, const char *s)
 
 static void test_vectors(void)
 {
-    for (size_t c = 0; c < COUNT(sessions); c++) {
+    for (size_t k = 0; k <= COUNT(sessions); k++) {
+        const struct session *v = k < COUNT(sessions) ? &sessions[k] : &published;
         uint8_t prologue[BIG], is[32], ie[32], rs[32], re[32], rs_public[32], is_public[32];
-        size_t p = hex(prologue, sessions[c].prologue);
-        hex(is, sessions[c].init_static);
-        hex(ie, sessions[c].init_ephemeral);
-        hex(rs, sessions[c].resp_static);
-        hex(re, sessions[c].resp_ephemeral);
+        size_t p = hex(prologue, v->prologue);
+        hex(is, v->init_static);
+        hex(ie, v->init_ephemeral);
+        hex(rs, v->resp_static);
+        hex(re, v->resp_ephemeral);
         crypto_x25519_public(rs_public, rs);
         crypto_x25519_public(is_public, is);
 
@@ -38,10 +39,10 @@ static void test_vectors(void)
         struct noise_transport ti, tr;
         noise_initiator(&i, prologue, p, is, rs_public);
         noise_responder(&r, prologue, p, rs);
-        for (unsigned m = 0; m < sessions[c].messages; m++) {
+        for (unsigned m = 0; m < v->messages; m++) {
             uint8_t payload[BIG], expected[BIG], message[BIG], got[BIG];
-            size_t n = hex(payload, sessions[c].payload[m]);
-            size_t length = hex(expected, sessions[c].message[m]), out = 0;
+            size_t n = hex(payload, v->payload[m]);
+            size_t length = hex(expected, v->message[m]), out = 0;
             if (m == 0) {
                 CHECK(length == n + NOISE_MESSAGE1);
                 CHECK(noise_write1(&i, ie, payload, n, message));
@@ -56,7 +57,7 @@ static void test_vectors(void)
                 CHECK(noise_split(&i, &ti));
                 CHECK(noise_split(&r, &tr));
                 uint8_t h[32];
-                hex(h, sessions[c].hash);
+                hex(h, v->hash);
                 CHECK(!memcmp(ti.hash, h, 32) && !memcmp(tr.hash, h, 32));
                 CHECK(!memcmp(ti.send.key, tr.receive.key, 32));
                 CHECK(!memcmp(tr.send.key, ti.receive.key, 32));
