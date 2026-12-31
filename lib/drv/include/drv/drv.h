@@ -6,6 +6,8 @@
 //   mmio barN PAGE BYTES   part of BAR N, from its page PAGE
 //   irq vec 0 COUNT        a line of COUNT message vectors
 //   stream dma 0 0         the device's DMA stream
+//   port class 0 0         the endpoint the driver serves its class's sessions on
+//   ready signal 0 0       raised (bit 1) when the device can be used
 #pragma once
 #include <urt/runtime.h>
 
@@ -26,7 +28,7 @@ struct drv {
     volatile uint8_t *config;
     struct drv_piece piece[DRV_PIECES];
     unsigned pieces;
-    struct handle line, stream;
+    struct handle line, stream, port, ready;
     unsigned vectors;
     bool confined; // a unit is in front: the device reaches only what is attached
 };

@@ -74,6 +74,9 @@ static const char *missing_test(struct config *c, const char *arch, const char *
         return "the device manager found no devices";
     if (!strstr(log, "vx-check: virtio-blk.read pass"))
         return "the virtio disk was not read";
+    if (!strstr(log, "vx-check: m3.port.disk pass") ||
+        !strstr(log, "vx-check: m3.port.restart pass"))
+        return "the disk's port did not serve, or did not come back";
     if (strcmp(arch, "arm64") == 0 && (!strstr(log, "vx-check: iommu.outside pass") ||
                                        !strstr(log, "vx-check: iommu.readonly pass") ||
                                        !strstr(log, "vx-check: iommu.recovered pass")))

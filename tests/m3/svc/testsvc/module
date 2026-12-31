@@ -2,4 +2,4 @@
 # argument says which of them it is.
 name testsvc
 src testsvc.c
-deps launch ns nodeserve node dispatch session wire queue ring urt sys abi elf rt sha256
+deps launch ns port nodeserve node dispatch session wire queue ring urt sys abi elf rt sha256

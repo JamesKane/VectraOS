@@ -3,4 +3,4 @@ name virtio-blk
 kind static
 targets user
 src blk.c
-deps drv virtio pci nodeserve node dispatch session wire queue ring textrec urt sys abi elf rt
+deps drv virtio pci port nodeserve node dispatch session wire queue ring textrec urt sys abi elf rt

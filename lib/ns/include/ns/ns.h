@@ -93,6 +93,9 @@ int32_t ns_write_file(struct ns *ns, const char *path, const void *data, size_t 
 int32_t ns_memory(struct ns *ns, const char *path, bool executable, struct handle *memory,
                   uint64_t *size);
 int32_t ns_remove(struct ns *ns, const char *path);
+// A connection to what the node at path serves (§4.7): a service node's own
+// protocol. The handle is the caller's.
+int32_t ns_connect(struct ns *ns, const char *path, struct handle *out);
 
 // Posts a capability under a name in a directory that takes posts (/srv, §5.2;
 // /proc, §7.3). The handles are consumed, also on failure; page and signal may

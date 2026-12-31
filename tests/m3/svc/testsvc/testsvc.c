@@ -8,6 +8,7 @@
 #include <node/client.h>
 #include <nodeserve/nodeserve.h>
 #include <ns/ns.h>
+#include <port/kit.h>
 #include <rt/format.h>
 #include <rt/string.h>
 #include <stdatomic.h>
@@ -231,6 +232,91 @@ static bool log_comes_to_hold(struct ns *ns, const char *want)
     return false;
 }
 
+// ---- a disk, by its port (M4) ----
+
+#define SECOND_NS UINT64_C(1000000000)
+
+static void see_name(void *ctx, const char *name, enum node_kind kind)
+{
+    (void)kind;
+    char (*names)[32] = ctx;
+    for (unsigned i = 0; i < 4; i++) {
+        if (!names[i][0] && strlen(name) < 32) {
+            memcpy(names[i], name, strlen(name) + 1);
+            return;
+        }
+    }
+}
+
+// One request and its completion.
+static bool transfer(struct port *p, uint32_t op, uint64_t sector, unsigned buffer, uint32_t offset,
+                     uint32_t length)
+{
+    struct queue_cqe done = {};
+    return port_submit(p, op, sector, buffer, offset, length, sector + 1) &&
+           port_wait(p, &done, now() + 5 * SECOND_NS) && done.tag == sector + 1 && !done.status &&
+           done.count == length;
+}
+
+// The test disk among dev/block's names: opened, its first sector in buffer 0.
+static bool open_disk(struct ns *ns, struct port *p, char *name, uint8_t **at)
+{
+    static char names[4][32];
+    for (unsigned tries = 0; tries < 100; tries++, nap(50)) {
+        memset(names, 0, sizeof names);
+        if (ns_list(ns, "/svc/devmgr/dev/block", see_name, names))
+            continue;
+        for (unsigned i = 0; i < 4 && names[i][0]; i++) {
+            static char path[64];
+            vx_snprintf(path, sizeof path, "/svc/devmgr/dev/block/%s", names[i]);
+            struct handle service = {};
+            unsigned buffer;
+            if (ns_connect(ns, path, &service) || port_open(p, vx_self(), service) != 0)
+                continue;
+            if (port_buffer(p, 2, &buffer, at) == 0 && transfer(p, 1, 0, buffer, 0, 512) &&
+                !memcmp(*at, "VECTRA-DISK", 11)) {
+                memcpy(name, names[i], 32);
+                return true;
+            }
+            port_close(p);
+            vx_close(&service);
+        }
+    }
+    return false;
+}
+
+static void check_disk(struct ns *ns)
+{
+    static struct port p;
+    static char name[32], line[48];
+    uint8_t *at = nullptr;
+    uint64_t sectors = 0, size = 0, flags = 0;
+    bool open = open_disk(ns, &p, name, &at);
+    EXPECT(open);
+    if (!open)
+        return;
+    EXPECT(port_info(&p, &sectors, &size, &flags) == 0 && sectors == 2048 && size == 512);
+    // Written from one place in the buffer, read back to another, across a page.
+    for (unsigned i = 0; i < 1024; i++)
+        at[3584 + i] = (uint8_t)(i * 7 + 1);
+    EXPECT(transfer(&p, 2, 8, 0, 3584, 1024) && transfer(&p, 3, 9, 0, 0, 0));
+    memset(at, 0, 1024);
+    EXPECT(transfer(&p, 1, 8, 0, 0, 1024) && at[0] == 1 && at[1023] == (uint8_t)(1023 * 7 + 1));
+    struct queue_cqe done = {};
+    EXPECT(port_submit(&p, 1, sectors, 0, 0, 512, 5) && port_wait(&p, &done, now() + SECOND_NS) &&
+           done.status == PORT_ERROR_INVALID);
+    verdict("port.disk");
+
+    // The driver is ended and started again; the client comes back to it and
+    // finds what it wrote.
+    vx_snprintf(line, sizeof line, "restart %s", name);
+    EXPECT(tell(ns, "/svc/devmgr/ctl", line) == 0);
+    port_close(&p);
+    EXPECT(open_disk(ns, &p, name, &at) && transfer(&p, 1, 8, 0, 0, 1024) && at[0] == 1);
+    port_close(&p);
+    verdict("port.restart");
+}
+
 static int up(void)
 {
     struct ns *ns = ns_from_startup();
@@ -255,6 +341,7 @@ static int up(void)
         contains(devices, "dma=confined"))
         EXPECT(log_comes_to_hold(ns, "iommu.recovered "));
     verdict("devmgr.driver");
+    check_disk(ns);
     // Without `loads` a server's files are read, never run (§11.7).
     struct handle memory = {};
     uint64_t size;

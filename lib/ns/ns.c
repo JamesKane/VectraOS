@@ -507,6 +507,35 @@ static void build_stat(struct node_builder *b, uint32_t fid, void *arg)
 
 static const struct ns_stat made_up = {.qid = {.kind = NODE_KIND_DIRECTORY}};
 
+static void build_export(struct node_builder *b, uint32_t fid, void *arg)
+{
+    (void)arg;
+    node_build_export(b, fid);
+}
+
+int32_t ns_connect(struct ns *ns, const char *path, struct handle *out)
+{
+    *out = (struct handle){};
+    char at[NS_PATH_MAX];
+    if (!clean(ns->cwd, path, at))
+        return NODE_ERROR_INVALID;
+    const char *rest;
+    struct mount *m = resolve(ns, at, &rest);
+    if (!m)
+        return NODE_ERROR_NOT_FOUND;
+    struct run r;
+    // Not safe to run twice: each run would leave a connection.
+    int32_t result = first_holding(ns, m, rest, build_export, nullptr, false, false, &r);
+    if (result)
+        return result;
+    struct wire_handles *handles = &r.conn->reply.handles;
+    if (handles->count != 1)
+        return NODE_ERROR_IO;
+    *out = handles->handle[0];
+    handles->handle[0] = (struct handle){};
+    return out->value ? 0 : NODE_ERROR_IO;
+}
+
 int32_t ns_stat(struct ns *ns, const char *path, struct ns_stat *out)
 {
     char at[NS_PATH_MAX];

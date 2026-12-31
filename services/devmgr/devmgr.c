@@ -53,6 +53,13 @@ static void status(void *ctx, struct nodetree_text *out)
 static enum node_error control(void *ctx, const char *text, size_t n)
 {
     (void)ctx;
+    static char name[48];
+    if (n > 8 && n - 8 < sizeof name && !memcmp(text, "restart ", 8)) {
+        size_t length = text[n - 1] == '\n' ? n - 9 : n - 8;
+        memcpy(name, text + 8, length);
+        name[length] = 0;
+        return drivers_restart(name) ? NODE_OK : NODE_ERROR_NOT_FOUND;
+    }
     // The grants are the launcher's alone.
     if (nodetree_session_grant(nodetree_caller(devmgr.tree)))
         return NODE_ERROR_DENIED;
@@ -107,7 +114,7 @@ int vx_main(void)
             nodeserve_command(&devmgr.serve, vx_arg(i), strlen(vx_arg(i))) != NODE_OK)
             vx_print("devmgr: refused '%s'", vx_arg(i));
     }
-    if (!drivers_start(&devmgr.machine, &devmgr.loop))
+    if (!drivers_start(&devmgr.machine, &devmgr.loop, devmgr.tree))
         vx_print("devmgr: no drivers can be started");
     dispatch_run(&devmgr.loop);
     vx_exits(3, "devmgr: the loop ended");

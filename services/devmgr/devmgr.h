@@ -3,6 +3,7 @@
 #pragma once
 #include <devrec/devrec.h>
 #include <dispatch/dispatch.h>
+#include <node/tree.h>
 #include <urt/runtime.h>
 
 #define DEVICES_MAX 256
@@ -50,6 +51,8 @@ struct segment *segment_of(struct machine *m, uint16_t number);
 
 // Reads the records, matches every function and starts a driver for each bound
 // one, restarting it as the supervision library says. After discover.
-bool drivers_start(struct machine *m, struct dispatcher *loop);
+bool drivers_start(struct machine *m, struct dispatcher *loop, struct nodetree *tree);
+// ctl "restart NAME", NAME as under dev/<class>/.
+bool drivers_restart(const char *name);
 // What status says of function i: " service=NAME state=STATE", or "".
 void drivers_describe(size_t i, char *out, size_t size);

@@ -35,7 +35,11 @@ static bool take(struct drv *d, const char *text, struct handle h)
     text = word(text, name, sizeof name);
     text = word(text, index, sizeof index);
     (void)word(text, length, sizeof length);
-    if (!strcmp(kind, "stream")) {
+    if (!strcmp(kind, "port")) {
+        d->port = h;
+    } else if (!strcmp(kind, "ready")) {
+        d->ready = h;
+    } else if (!strcmp(kind, "stream")) {
         struct vx_info_result info;
         if (vx_info(h, &info) != VX_OK)
             return false;

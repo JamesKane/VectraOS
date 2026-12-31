@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // The virtio block driver (drivers §3.10, §6.2): one request queue, one vector.
-// It reads its first sector before it answers anyone, which is its probe.
+// It reads its first sector before it answers anyone, which is its probe. Disk
+// I/O is by port sessions (drivers §3.9): op 1 read, 2 write, 3 flush; offset a
+// sector of 512 bytes. info: sectors, sector size, flags (1 read-only, 2 flush).
 //
 //   status  sectors=N readonly=0|1 confined=0|1
 #include <drv/drv.h>
 #include <nodeserve/nodeserve.h>
+#include <port/kit.h>
 #include <rt/format.h>
 #include <rt/string.h>
 #include <virtio/virtio.h>
@@ -12,6 +15,12 @@
 #define F_RO (UINT64_C(1) << 5)
 #define F_FLUSH (UINT64_C(1) << 9)
 #define REQUEST_IN 0u
+#define REQUEST_OUT 1u
+#define REQUEST_FLUSH 4u
+#define OP_READ 1u
+#define OP_WRITE 2u
+#define OP_FLUSH 3u
+#define SLOTS (PORT_CLIENTS * PORT_DEPTH)
 #define SECOND UINT64_C(1000000000)
 
 struct request {
@@ -19,6 +28,14 @@ struct request {
     uint64_t sector;
     uint8_t status;
 };
+
+// One port submission at the device; its header and status are in the slot's
+// part of the request page.
+struct slot {
+    struct port_io *io;
+};
+#define SLOT_BYTES (VX_PAGE_SIZE / SLOTS)
+static_assert(SLOT_BYTES >= sizeof(struct request));
 
 static struct {
     struct drv drv;
@@ -31,6 +48,12 @@ static struct {
     struct nodetree *tree;
     struct nodeserve serve;
     struct dispatcher loop;
+    struct port_server port;
+    struct slot slot[SLOTS];
+    struct drv_page slots;
+    struct port_io *waiting[SLOTS]; // for room in the queue, oldest first
+    unsigned first, waits;
+    int kick[PORT_CLIENTS];
 } blk;
 
 static uint32_t config_read(void *ctx, uint32_t offset, unsigned width)
@@ -217,6 +240,148 @@ static const char *probe(void)
     return nullptr;
 }
 
+// ---- port sessions ----
+
+static void port_info_of(void *ctx, uint64_t *a, uint64_t *b, uint64_t *c)
+{
+    (void)ctx;
+    *a = blk.sectors;
+    *b = 512;
+    *c = (blk.features & F_RO ? 1u : 0u) | (blk.features & F_FLUSH ? 2u : 0u);
+}
+
+static int32_t port_allocate_of(void *ctx, uint32_t pages, struct handle *memory,
+                                struct vx_segment *segment, unsigned *segments)
+{
+    (void)ctx;
+    uint64_t count = 0;
+    static struct vx_segment found[PORT_PAGES];
+    if (vx_mem_create(pages, VX_MEM_EAGER, 0, memory) != VX_OK)
+        return PORT_ERROR_BUDGET;
+    if (vx_stream_attach(blk.drv.stream, *memory, 0, pages, VX_MAP_READ | VX_MAP_WRITE, found,
+                         &count) != VX_OK ||
+        !count || count > PORT_PAGES) {
+        vx_close(memory);
+        return PORT_ERROR_BUDGET;
+    }
+    memcpy(segment, found, count * sizeof *found);
+    *segments = (unsigned)count;
+    return 0;
+}
+
+static void port_release_of(void *ctx, struct handle memory, const struct vx_segment *segment,
+                            unsigned segments, uint32_t pages)
+{
+    (void)ctx;
+    (void)segments;
+    (void)vx_stream_detach(blk.drv.stream, segment[0].address, pages);
+    vx_close(&memory);
+}
+
+// False: no room in the queue yet.
+static bool submit(struct port_io *io)
+{
+    unsigned n = 0;
+    while (n < SLOTS && blk.slot[n].io)
+        n++;
+    if (n == SLOTS || blk.queue.free_count < io->segments + 2u)
+        return false;
+    struct request *r = (struct request *)(void *)(blk.slots.at + n * SLOT_BYTES);
+    uint64_t at = blk.slots.address + n * SLOT_BYTES;
+    *r = (struct request){.type = io->op == OP_READ    ? REQUEST_IN
+                                  : io->op == OP_WRITE ? REQUEST_OUT
+                                                       : REQUEST_FLUSH,
+                          .sector = io->op == OP_FLUSH ? 0 : io->offset,
+                          .status = 0xff};
+    struct virtq_segment segment[PORT_PAGES + 2];
+    unsigned count = 0;
+    segment[count++] = (struct virtq_segment){at, 16, false};
+    for (unsigned i = 0; i < io->segments; i++)
+        segment[count++] = (struct virtq_segment){
+            io->segment[i].address, (uint32_t)io->segment[i].length, io->op == OP_READ};
+    segment[count++] = (struct virtq_segment){at + offsetof(struct request, status), 1, true};
+    blk.slot[n].io = io;
+    if (!virtq_add(&blk.queue, segment, count, &blk.slot[n])) {
+        blk.slot[n].io = nullptr;
+        return false;
+    }
+    virtq_kick(&blk.hw, &blk.queue);
+    return true;
+}
+
+static void port_issue_of(void *ctx, struct port_io *io)
+{
+    (void)ctx;
+    uint64_t sectors = io->length / 512;
+    bool data = io->op == OP_READ || io->op == OP_WRITE;
+    enum port_error error = 0;
+    if (!data && io->op != OP_FLUSH)
+        error = PORT_ERROR_UNSUPPORTED;
+    else if (data && (!io->length || io->length % 512 || io->offset > blk.sectors ||
+                      sectors > blk.sectors - io->offset))
+        error = PORT_ERROR_INVALID;
+    else if (!data && io->length)
+        error = PORT_ERROR_INVALID;
+    else if (io->op == OP_WRITE && blk.features & F_RO)
+        error = PORT_ERROR_UNSUPPORTED;
+    // A disk with no write cache has nothing to flush.
+    if (error || (io->op == OP_FLUSH && !(blk.features & F_FLUSH))) {
+        port_complete(&blk.port, io, (int32_t)error, 0);
+        return;
+    }
+    if (blk.waits || !submit(io))
+        blk.waiting[(blk.first + blk.waits++) % SLOTS] = io;
+}
+
+static const struct port_host_ops host = {port_info_of, port_allocate_of, port_release_of,
+                                          port_issue_of, nullptr};
+
+static void interrupted(void *ctx, uint64_t bits)
+{
+    (void)ctx;
+    (void)bits;
+    // Ack before the ring is read: a vector is never masked (drivers §3.5).
+    (void)vx_line_ack(blk.drv.line, 1);
+    uint32_t written;
+    struct slot *done;
+    while ((done = virtq_done(&blk.queue, &written)) && done->io) {
+        unsigned n = (unsigned)(done - blk.slot);
+        const struct request *r = (const struct request *)(void *)(blk.slots.at + n * SLOT_BYTES);
+        struct port_io *io = done->io;
+        done->io = nullptr;
+        bool good = !r->status;
+        port_complete(&blk.port, io, good ? 0 : PORT_ERROR_IO, good ? io->length : 0);
+    }
+    // A device that gives back what it was not given is not one to go on with:
+    // the next instance resets it.
+    if (blk.queue.broken || virtio_needs_reset(&blk.hw))
+        vx_exits(1, "virtio-blk: the device has failed");
+    while (blk.waits && submit(blk.waiting[blk.first])) {
+        blk.first = (blk.first + 1) % SLOTS;
+        blk.waits--;
+    }
+}
+
+static void kicked(void *ctx, uint64_t bits)
+{
+    (void)bits;
+    port_poll(&blk.port, (unsigned)(uintptr_t)ctx);
+}
+
+static void watch(void *ctx, unsigned client, struct handle kick)
+{
+    (void)ctx;
+    // Level-watched: port_poll takes the bits.
+    blk.kick[client] = dispatch_add(&blk.loop, kick, PORT_DONE, kicked, (void *)(uintptr_t)client);
+}
+
+static void unwatch(void *ctx, unsigned client)
+{
+    (void)ctx;
+    if (blk.kick[client] >= 0)
+        dispatch_remove(&blk.loop, blk.kick[client]);
+}
+
 static void status(void *ctx, struct nodetree_text *out)
 {
     (void)ctx;
@@ -241,15 +406,29 @@ int vx_main(void)
             provoke();
     }
 
+    if (dispatch_init(&blk.loop, &(struct dispatch_config){}) != VX_OK)
+        vx_exits(1, "virtio-blk: no dispatcher");
     blk.tree = nodetree_new(&(struct nodetree_config){.heap = nodeserve_heap});
     if (!endpoint.value || !blk.tree ||
         !nodetree_add_text(nodetree_root(blk.tree), "status", status, nullptr, nullptr) ||
-        dispatch_init(&blk.loop, &(struct dispatch_config){}) != VX_OK ||
         nodeserve_start(&blk.serve, &(struct nodeserve_config){.self = vx_self(),
                                                                .endpoint = endpoint,
                                                                .tree = blk.tree,
                                                                .dispatcher = &blk.loop}) != VX_OK)
         vx_exits(1, "virtio-blk: cannot serve");
+    if (blk.drv.port.value) {
+        if (drv_page(&blk.drv, VX_MAP_READ | VX_MAP_WRITE, &blk.slots) != VX_OK)
+            vx_exits(1, "virtio-blk: no memory for requests");
+        port_server_init(&blk.port, vx_self(), blk.drv.port, &host);
+        blk.port.watch = watch;
+        blk.port.unwatch = unwatch;
+        vx_close(&blk.wait);
+        if (dispatch_server(&blk.loop, &blk.port.carriage) < 0 ||
+            dispatch_add(&blk.loop, blk.drv.line, 1, interrupted, nullptr) < 0)
+            vx_exits(1, "virtio-blk: cannot serve its class");
+    }
+    if (blk.drv.ready.value)
+        (void)vx_signal_raise(blk.drv.ready, 1);
     dispatch_run(&blk.loop);
     vx_exits(1, "virtio-blk: the loop ended");
 }

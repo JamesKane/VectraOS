@@ -25,7 +25,11 @@ struct bound {
     const struct devrec *record;
     struct devrec_grant grant;
     struct handle lease, window[DEVREC_WINDOWS_MAX], line, stream, endpoint, domain, status;
-    int unit;
+    struct handle port, ready; // the class's endpoint, and the driver's word
+    int unit, watching;
+    unsigned ordinal;      // of its class, in bus-path order
+    struct treenode *node; // dev/<class>/<name>, while the device is ready
+    uint64_t connections;
 };
 
 static struct {
@@ -40,7 +44,37 @@ static struct {
     struct dispatch_timer timer;
     struct ns *ns;
     struct vx_images images;
+    struct nodetree *tree;
 } drivers;
+
+// ---- the tree (§3.8) ----
+
+// A connection to the class's sessions: a badge of the instance's endpoint, so
+// that it ends with the instance.
+static enum vx_status connect(void *ctx, uint32_t rights, uint64_t ticket, struct handle *out)
+{
+    (void)rights;
+    (void)ticket;
+    struct bound *b = ctx;
+    return b->port.value ? vx_badge_create(b->port, ++b->connections, out) : VX_REVOKED;
+}
+
+static void ready(void *ctx, uint64_t bits)
+{
+    (void)bits;
+    struct bound *b = ctx;
+    if (b->node)
+        return;
+    struct treenode *dev = nodetree_at(drivers.tree, "/dev");
+    static char path[64], name[48];
+    vx_snprintf(path, sizeof path, "/dev/%s", b->record->cls);
+    struct treenode *dir = nodetree_at(drivers.tree, path);
+    if (!dir)
+        dir = nodetree_add_dir(dev, b->record->cls);
+    vx_snprintf(name, sizeof name, "%s%u", b->record->cls, b->ordinal);
+    if (dir)
+        b->node = nodetree_add_service(dir, name, connect, b);
+}
 
 // ---- the records ----
 
@@ -205,7 +239,7 @@ static enum vx_status launch(void *ctx)
     static const char *name_of[VX_LAUNCH_GRANTS];
     struct vx_grant_spec grant[VX_LAUNCH_GRANTS];
     unsigned n = 0;
-    for (unsigned i = 0; i < b->grant.windows && n < VX_LAUNCH_GRANTS - 2; i++) {
+    for (unsigned i = 0; i < b->grant.windows && n < VX_LAUNCH_GRANTS - 4; i++) {
         const struct devrec_window *w = &b->grant.window[i];
         vx_snprintf(names[n], sizeof names[n], "mmio %s %u %llu", w->name, w->index,
                     (unsigned long long)w->length);
@@ -217,6 +251,18 @@ static enum vx_status launch(void *ctx)
     grant[n++] = (struct vx_grant_spec){VX_START_DEVICE, b->line, VX_R_INSPECT | VX_R_MANAGE};
     vx_snprintf(names[n], sizeof names[n], "stream dma 0 0");
     grant[n++] = (struct vx_grant_spec){VX_START_DEVICE, b->stream, VX_R_INSPECT | VX_R_MANAGE};
+    // The class's endpoint and the word that it is ready, new for this instance.
+    if (vx_endpoint_create(&b->port) != VX_OK || vx_signal_create(&b->ready) != VX_OK)
+        return VX_NO_MEMORY;
+    vx_snprintf(names[n], sizeof names[n], "port class 0 0");
+    grant[n++] =
+        (struct vx_grant_spec){VX_START_DEVICE, b->port, VX_R_INSPECT | VX_R_ENDPOINT_REPLY};
+    vx_snprintf(names[n], sizeof names[n], "ready signal 0 0");
+    grant[n++] =
+        (struct vx_grant_spec){VX_START_DEVICE, b->ready, VX_R_INSPECT | VX_R_SIGNAL_RAISE};
+    b->watching = dispatch_signal(drivers.loop, b->ready, 1, ready, b);
+    if (b->watching < 0)
+        return VX_LIMIT;
     for (unsigned i = 0; i < n; i++)
         name_of[i] = names[i];
 
@@ -262,7 +308,17 @@ static void sever(void *ctx)
     for (unsigned i = 0; i < DEVREC_WINDOWS_MAX; i++)
         if (b->window[i].value)
             vx_close(&b->window[i]);
-    struct handle *const rest[] = {&b->line, &b->lease, &b->endpoint, &b->domain, &b->status};
+    // The name goes with the instance; its connections with its endpoint.
+    if (b->node) {
+        nodetree_remove(b->node);
+        b->node = nullptr;
+    }
+    if (b->watching >= 0) {
+        dispatch_remove(drivers.loop, b->watching);
+        b->watching = -1;
+    }
+    struct handle *const rest[] = {&b->line,   &b->lease, &b->endpoint, &b->domain,
+                                   &b->status, &b->port,  &b->ready};
     for (unsigned i = 0; i < sizeof rest / sizeof *rest; i++)
         if (rest[i]->value)
             vx_close(rest[i]);
@@ -359,9 +415,28 @@ void drivers_describe(size_t i, char *out, size_t size)
     }
 }
 
-bool drivers_start(struct machine *m, struct dispatcher *loop)
+bool drivers_restart(const char *name)
+{
+    for (unsigned i = 0; i < drivers.count; i++) {
+        const struct bound *b = &drivers.bound[i];
+        char full[48];
+        vx_snprintf(full, sizeof full, "%s%u", b->record->cls, b->ordinal);
+        if (strcmp(full, name))
+            continue;
+        bool did =
+            super_command(&drivers.super, devmgr_now(), (int)i, SUPER_CMD_RESTART) == SUPER_OK;
+        drain();
+        return did;
+    }
+    return false;
+}
+
+bool drivers_start(struct machine *m, struct dispatcher *loop, struct nodetree *tree)
 {
     drivers.loop = loop;
+    drivers.tree = tree;
+    if (!nodetree_add_dir(nodetree_root(tree), "dev"))
+        return false;
     drivers.ns = ns_from_startup();
     if (!drivers.ns || vx_endpoint_create(&drivers.deaths) != VX_OK ||
         dispatch_add(loop, drivers.deaths, 1, died, nullptr) < 0)
@@ -377,7 +452,10 @@ bool drivers_start(struct machine *m, struct dispatcher *loop)
         if (match.kind != DEVREC_BOUND)
             continue;
         struct bound *b = &drivers.bound[drivers.count];
-        *b = (struct bound){.machine = m, .function = i, .record = &drivers.record[match.record]};
+        *b = (struct bound){
+            .machine = m, .function = i, .record = &drivers.record[match.record], .watching = -1};
+        for (unsigned k = 0; k < drivers.count; k++)
+            b->ordinal += !strcmp(drivers.bound[k].record->cls, b->record->cls);
         b->effects = (struct devrec_effects){make_lease,   make_windows, make_stream,
                                              make_vectors, launch,       sever,
                                              stop,         stream_end,   b};
