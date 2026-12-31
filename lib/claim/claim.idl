@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// A claim on one thing a provider owns (drivers §3.6). Which calls it takes is
+// its kind's; the others answer unsupported.
+library claim;
+
+enum Error : i32 {
+    unsupported = 1,
+    unavailable = 2,
+    busy = 3,
+    range = 4,
+}
+
+protocol Claim {
+    // A power domain, supply or clock gate: on while any claim has enabled it.
+    call enable() error Error;
+    call disable() error Error;
+    // A clock. set_rate only by its only claim.
+    call rate() -> (hz: u64) error Error;
+    call set_rate(hz: u64) error Error;
+    // A reset line. pulse: assert, wait, deassert.
+    call assert_line() error Error;
+    call deassert_line() error Error;
+    call pulse(us: u32) error Error;
+}

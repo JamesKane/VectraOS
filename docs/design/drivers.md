@@ -184,6 +184,7 @@ A link yields a **claim capability** for exactly one thing (one clock, one reset
 
 - Claims are held by the consumer's channel: they are released when the consumer dies (the provider restores counts). A provider restart is visible to consumers as `gone`; the framework reopens and re-asserts the claim set, or the consumer exits [changed: F-drivers-47].
 - A provider restart must not glitch outputs: it reads hardware state and rebuilds its counts from devmgr's claim table, not from zero [changed: F-drivers-47].
+- In M4 (`lib/claim`) there are power, clock and reset claims: a session on a badge of the provider's endpoint whose cookie names the kind and the thing. No provider is built yet, so devmgr mints none and grants carry no `provider` entry; the first provider adds both. Pins, buses and PHYs get their operations with their providers.
 - Power-up of a device is data: `[domain…, clock…, supply…, reset…]` from links plus the platform record's order, filter and pulse width, run by devmgr before the driver starts. Power-down is the reverse, after supplies end.
 
 ### 3.7 Driver lifecycle contract

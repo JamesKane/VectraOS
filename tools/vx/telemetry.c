@@ -24,6 +24,7 @@ static const struct rule {
     {"lib/drv/*", TM_DRIVERS},
     {"lib/drvvirtio/*", TM_DRIVERS},
     {"lib/drvhost/*", TM_DRIVERS},
+    {"lib/claim/*", TM_DRIVERS},
     {"lib/virtio/*", TM_DRIVERS},
 
     {"sys/*", TM_USERLAND},

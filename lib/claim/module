@@ -1,0 +1,8 @@
+# Provider claims (drivers §3.6): the provider's side. A claim is a session on a
+# badge that names one thing; it is let go when the session ends.
+name claim
+kind lib
+targets user
+src server.c
+interface claim.idl
+deps session wire queue ring sys abi rt

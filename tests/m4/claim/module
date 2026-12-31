@@ -1,0 +1,6 @@
+# Host tests of provider claims (drivers §3.6) against a model provider.
+name claimtest
+kind lib
+targets host
+deps claim session wire queue ring sysfake sys abi rt
+test test_claim.c
