@@ -934,7 +934,7 @@ static uint64_t leaf(uint64_t pa, unsigned access, enum pt_type type)
     if (!(access & PT_EXEC))
         e |= E_NO_EXECUTE;
     // Uncached memory is mapped cached here: DMA is coherent (kernel §3.5).
-    if (type == PT_DEVICE)
+    if (type == PT_DEVICE || type == PT_COMBINE) // no PAT entry for combining yet
         e |= E_WRITE_THROUGH | E_NO_CACHE;
     return e;
 }

@@ -9,6 +9,7 @@
 #include <kbase/signal.h>
 #include <kbase/syscall.h>
 #include <kbase/waitset.h>
+#include <kbase/window.h>
 #include <rt/test.h>
 
 #include "host/kbase/machine.inc"
@@ -87,6 +88,7 @@ static void boot(unsigned cores)
     thread_register();
     waitset_reset();
     lease_reset();
+    window_reset();
     bindings_reset();
     sync_register();
     sched_init(cores);
@@ -270,9 +272,13 @@ static void test_end(void)
     CHECK(CALL(lease_done, a) == VX_INVALID); // nothing asked it to
     CHECK(CALL(lease_end, a, 2) == VX_INVALID);
 
+    uint64_t below = new_signal();
+    CHECK(CALL(lease_notify, b, below, 32, 0) == VX_OK);
     CHECK(CALL(lease_end, a, 0) == VX_BUSY);
-    CHECK(state(a) == 1 && state(b) == 0);
-    CHECK(taken(quiesce) == 1 && taken(clear) == 0);
+    CHECK(derive(b, &base) == VX_REVOKED); // before it has even been told
+    settle();
+    CHECK(state(a) == 1 && state(b) == 1);
+    CHECK(taken(quiesce) == 1 && taken(clear) == 0 && taken(below) == 32);
     CHECK(derive(a, &base) == VX_REVOKED);
 
     CHECK(CALL(lease_done, a) == VX_OK);

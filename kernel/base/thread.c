@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include <abi/abi.h>
+#include <kbase/window.h>
 #include <kbase/donate.h>
 #include <kbase/ipc.h>
 #include <kbase/sched.h>
@@ -204,6 +205,8 @@ void thread_release_op(struct thread *t)
     addr_walk_abort(&op->walk);
     ipc_release_op(t);
     pager_abandon(t);
+    if (op->window)
+        object_drop(&op->window->object);
     if (op->memory) {
         // At most one of these has anything of its own.
         space_resize_abort(op->memory, &op->resize);

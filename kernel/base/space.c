@@ -215,6 +215,10 @@ static uint64_t lowest_free(const struct space *s, uint64_t pages)
 
 static enum pt_type type_of(const struct memory *m)
 {
+    if (m->flags & MEMORY_DEVICE)
+        return PT_DEVICE;
+    if (m->flags & MEMORY_COMBINE)
+        return PT_COMBINE;
     return m->flags & VX_MEM_UNCACHED ? PT_UNCACHED : PT_NORMAL;
 }
 
@@ -515,7 +519,8 @@ static struct mapping *buffer_at(const struct space *s, uint64_t va, unsigned ac
 {
     struct mapping *r = va >= USER_BASE && va < USER_END ? at(s, va) : nullptr;
     // Uncached, contiguous and window mappings are no call buffers.
-    if (!r || access & ~r->access || r->memory->flags & (VX_MEM_UNCACHED | VX_MEM_CONTIGUOUS))
+    if (!r || access & ~r->access ||
+        r->memory->flags & (VX_MEM_UNCACHED | VX_MEM_CONTIGUOUS | MEMORY_WINDOW))
         return nullptr;
     return r;
 }

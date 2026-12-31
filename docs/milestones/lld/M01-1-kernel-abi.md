@@ -304,7 +304,7 @@ All are M4.
 | 70 | `lease_done` | lease | MANAGE. `INVALID` while held |
 | 71 | `lease_state` | lease → state | INSPECT |
 | 72 | `lease_notify` | lease, signal, quiesce bits, clear bits | INSPECT; RAISE. One binding per signal, at most 16; both zero unbinds it |
-| 73 | `window_create` | parent, base, length, type (1 device, 2 write-combine, 3 cached) → handle | lease MANAGE, or window MANAGE to divide it (the child has the same type and at most the parent handle's MAP rights) |
+| 73 | `window_create` | parent, base, length, type (1 device, 2 write-combine, 3 cached) → handle | lease MANAGE, or window MANAGE to divide it (the child has the same type and at most the parent handle's MAP rights). `NO_RIGHTS` outside the lease or parent; `INVALID` over anything the memory map lists but MMIO (the framebuffer excepted) or a device the kernel keeps; `BUSY` over a live window of another type; `LIMIT` past 512 |
 | 74 | `line_wired` | lease, number, flags → handle | MANAGE. flags: LEVEL 1, ACTIVE_LOW 2, SHARED 4 |
 | 75 | `line_message` | lease, requester, msix, count, `vx_vector[count]` out → handle | MANAGE |
 | 76 | `line_ack` | line, bits | MANAGE |
@@ -462,6 +462,7 @@ are copied once into the kernel, validated there, and not read again
 | mappings per domain | 8,192 |
 | sources per Wait_Set, Wait_Sets per source | 63, 8 |
 | port ranges per domain | 16 |
+| live windows (machine) | 512 |
 | lease nesting | 8 |
 | signal bindings per source | 16 |
 | quiesce sets, interrupt line vectors (machine) | 128, 252 |

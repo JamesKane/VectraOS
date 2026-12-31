@@ -59,6 +59,10 @@ static void clean_if_uncached(const struct memory *m, uint64_t pa)
 uint32_t memory_page(struct memory *m, uint64_t n, bool alloc, uint64_t *pa)
 {
     uint64_t *slot;
+    if (m->flags & MEMORY_WINDOW) {
+        *pa = n < m->pages ? m->base + n * PAGE_SIZE : 0;
+        return VX_OK;
+    }
     alloc = alloc && !(m->flags & VX_MEM_PAGED);
     uint32_t status = memory_slot(m, n, alloc, &slot);
     if (status != VX_OK)
@@ -260,6 +264,23 @@ uint32_t memory_fixed(struct account *payer, uint64_t pa, uint64_t pages, struct
         object_drop(o);
         return status;
     }
+    *out = m;
+    return VX_OK;
+}
+
+uint32_t memory_window(struct account *payer, uint64_t pa, uint64_t pages, uint32_t type,
+                       struct memory **out)
+{
+    struct object *o;
+    uint32_t status = object_new(VX_KIND_MEMORY, payer, &o);
+    if (status != VX_OK)
+        return status;
+    struct memory *m = (struct memory *)o;
+    m->lock.rank = RANK_MEMORY;
+    m->flags = MEMORY_FIXED | MEMORY_WINDOW | type;
+    m->pages = m->trim_from = m->max_pages = pages;
+    m->base = pa;
+    pager_init(m);
     *out = m;
     return VX_OK;
 }

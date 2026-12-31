@@ -48,6 +48,7 @@ struct op {
     struct weak receiving; // an endpoint this thread waited on to receive
     bool replied;          // reply_recv: the reply half is done
     struct pager_op page;  // mem_supply, mem_dirty, mem_evict, mem_fail
+    struct window *window; // destroy waiting for it to be unmapped, held
 };
 
 struct thread {

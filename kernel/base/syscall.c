@@ -13,6 +13,7 @@
 #include <kbase/syscall.h>
 #include <kbase/trace.h>
 #include <kbase/waitset.h>
+#include <kbase/window.h>
 #include <rt/string.h>
 
 void (*fault_report)(uint64_t thread, uint32_t kind, uint64_t va, uint64_t pc);
@@ -247,12 +248,9 @@ static uint32_t op_mem_resize(struct call *c)
     return status;
 }
 
-static uint32_t op_map(struct call *c)
+static uint32_t map_memory(struct call *c, struct memory *m)
 {
     uint64_t offset = c->a[2], length = c->a[3], hint = c->a[4], access = c->a[5];
-    struct memory *m = (struct memory *)c->handle[1].object;
-    if (m->object.kind != VX_KIND_MEMORY)
-        return VX_UNSUPPORTED; // windows are M4
     if (!(access & VX_MAP_READ) || access & ~UINT64_C(7) ||
         (access & VX_MAP_WRITE && access & VX_MAP_EXEC))
         return VX_INVALID;
@@ -266,6 +264,20 @@ static uint32_t op_map(struct call *c)
         return VX_INVALID;
     return space_map(&domain_of(c, 0)->space, m, offset / PAGE_SIZE, length / PAGE_SIZE, hint,
                      (unsigned)access, ceiling, &c->result[0]);
+}
+
+// A window maps through its memory, which is held over the call: the walk that
+// empties it may run meanwhile.
+static uint32_t op_map(struct call *c)
+{
+    if (c->handle[1].kind != VX_KIND_WINDOW)
+        return map_memory(c, (struct memory *)c->handle[1].object);
+    struct memory *m = window_memory((struct window *)c->handle[1].object);
+    if (!m)
+        return VX_REVOKED;
+    uint32_t status = map_memory(c, m);
+    object_drop(&m->object);
+    return status;
 }
 
 // unmap and protect: one step, then the call again with what is left.
@@ -850,10 +862,33 @@ static uint32_t op_badge_create(struct call *c)
                        VX_R_GRANT | VX_R_INSPECT | VX_R_DESTROY | VX_R_BADGE_CALL, &c->result[0]);
 }
 
+// A window is ended at once; the call waits until no space has an entry of it.
+static uint32_t destroy_window(struct call *c)
+{
+    struct op *op = &c->thread->op;
+    struct window *w = op->window;
+    if (!w) {
+        w = (struct window *)c->handle[0].object;
+        if (!object_hold(&w->object))
+            return VX_REVOKED;
+        keep(c);
+        op->window = w;
+        object_end(&w->object);
+    }
+    (void)object_work(8, 0);
+    if (atomic_load(&w->unmapped))
+        thread_release_op(c->thread);
+    else
+        c->again = true;
+    return VX_OK;
+}
+
 static uint32_t op_destroy(struct call *c)
 {
+    if (c->thread->op.window || c->handle[0].object->kind == VX_KIND_WINDOW)
+        return destroy_window(c);
     if (c->handle[0].object->kind != VX_KIND_BADGE)
-        return VX_UNSUPPORTED; // windows, lines and streams are M4
+        return VX_UNSUPPORTED; // lines and streams are M4
     badge_revoke((struct badge *)c->handle[0].object);
     return VX_OK;
 }
@@ -930,6 +965,14 @@ static uint32_t op_lease_derive(struct call *c)
     return give(c, &l->object, LEASE_RIGHTS | VX_R_DESTROY);
 }
 
+// A call that waits for windows to be unmapped does that work itself, holding
+// no lock: it does not wait for the next time this core schedules.
+static void wait_for_work(struct call *c)
+{
+    (void)object_work(8, 0);
+    c->again = true;
+}
+
 // Restarts until the subtree is clear.
 static uint32_t op_lease_end(struct call *c)
 {
@@ -946,7 +989,7 @@ static uint32_t op_lease_end(struct call *c)
     }
     if (more) {
         keep(c);
-        c->again = true;
+        wait_for_work(c);
     } else {
         thread_release_op(c->thread);
     }
@@ -963,7 +1006,7 @@ static uint32_t op_lease_done(struct call *c)
     }
     if (lease_sever_step(lease_of(c))) {
         keep(c);
-        c->again = true;
+        wait_for_work(c);
     } else {
         thread_release_op(c->thread);
     }
@@ -974,6 +1017,28 @@ static uint32_t op_lease_state(struct call *c)
 {
     c->result[0] = lease_state_of(lease_of(c));
     return VX_OK;
+}
+
+static uint32_t op_window_create(struct call *c)
+{
+    uint64_t base = c->a[1], length = c->a[2], type = c->a[3];
+    if (type > 3)
+        return VX_INVALID;
+    struct window *w;
+    uint32_t rights = VX_R_GRANT | VX_R_INSPECT | VX_R_DESTROY | VX_R_MANAGE |
+                      VX_R_WINDOW_MAP_READ | VX_R_WINDOW_MAP_WRITE;
+    uint32_t status;
+    if (c->handle[0].kind == VX_KIND_LEASE) {
+        status = window_new(c->domain->account, lease_of(c), base, length, (uint32_t)type, &w);
+    } else {
+        // A part has at most what its parent's handle had.
+        rights &= c->handle[0].rights | ~(VX_R_WINDOW_MAP_READ | VX_R_WINDOW_MAP_WRITE);
+        status = window_divide(c->domain->account, (struct window *)c->handle[0].object, base,
+                               length, (uint32_t)type, &w);
+    }
+    if (status != VX_OK)
+        return status;
+    return give(c, &w->object, rights);
 }
 
 static uint32_t op_lease_notify(struct call *c)
@@ -1183,6 +1248,7 @@ static uint32_t op_heartbeat(struct call *c)
 
 static uint32_t (*const operation[VX_OP_END])(struct call *) = {
     [VX_OP_close] = op_close,
+    [VX_OP_window_create] = op_window_create,
     [VX_OP_lease_root] = op_lease_root,
     [VX_OP_lease_derive] = op_lease_derive,
     [VX_OP_lease_end] = op_lease_end,
@@ -1301,6 +1367,7 @@ void sync_register(void)
     debug_register();
     waitset_register();
     lease_register();
+    window_register();
     addr_init();
 }
 
@@ -1340,6 +1407,8 @@ void syscall(void)
         status = VX_UNSUPPORTED;
     } else if (number == VX_OP_close) {
         status = op_close(&c); // an ended object's handle must be closable
+    } else if (number == VX_OP_destroy && t->op.window) {
+        status = op_destroy(&c); // its handle answers revoked by now
     } else {
         status = check(&c, (unsigned)number);
         if (status == VX_OK)

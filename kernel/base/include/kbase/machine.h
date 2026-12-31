@@ -16,6 +16,7 @@ enum pt_type : uint8_t {
     PT_NORMAL,
     PT_UNCACHED,
     PT_DEVICE,
+    PT_COMBINE, // write-combining: read back as PT_UNCACHED or PT_DEVICE
 };
 
 // Where the kernel sees a physical address that is memory.

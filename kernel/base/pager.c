@@ -208,6 +208,8 @@ static uint32_t request(struct memory *m, uint64_t n, bool write, struct page_re
 uint32_t memory_resolve(struct memory *m, uint64_t n, bool write, enum page_wait how, uint64_t *pa)
 {
     uint64_t *slot;
+    if (m->flags & MEMORY_WINDOW)
+        return n < m->pages ? memory_page(m, n, false, pa) : (uint32_t)VX_INVALID;
     memory_slot(m, n, false, &slot);
     if (slot && *slot & SLOT_PRESENT) {
         if (*slot & SLOT_BUSY) {

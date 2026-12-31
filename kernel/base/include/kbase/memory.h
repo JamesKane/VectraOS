@@ -32,6 +32,7 @@ struct memory {
     uint64_t reap;             // how far the destructor has come
     struct list_node mappings; // mapping records
     uint32_t writers;          // mappings with write access
+    uint64_t base;             // a window's first address
     // The one that is changing the memory, from its first step to its last
     // (M01-3 §2.2): VX_OP_mem_resize, supply, dirty, evict or fail; 0 for none.
     uint32_t operation;
@@ -93,6 +94,12 @@ uint32_t memory_new(struct account *payer, uint64_t pages, uint32_t flags, uint6
 // Not a flag of the interface: the pages are a range the kernel owns.
 #define MEMORY_FIXED (1u << 31)
 uint32_t memory_fixed(struct account *payer, uint64_t pa, uint64_t pages, struct memory **out);
+// A window's pages: fixed, no tree, mapped by type and never a call buffer.
+#define MEMORY_WINDOW (1u << 30)
+#define MEMORY_DEVICE (1u << 29)  // mapped Device
+#define MEMORY_COMBINE (1u << 28) // mapped write-combining
+uint32_t memory_window(struct account *payer, uint64_t pa, uint64_t pages, uint32_t type,
+                       struct memory **out);
 
 // Fills up to `step` pages from *next. *done when the memory is whole.
 uint32_t memory_fill(struct memory *m, uint64_t *next, unsigned step, bool *done);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include <abi/abi.h>
 #include <kbase/lease.h>
+#include <kbase/window.h>
 #include <kbase/domain.h>
 #include <kbase/asid.h>
 #include <kbase/frame.h>
@@ -332,6 +333,28 @@ static void provoke(const char *line, size_t size, struct domain *first)
     klog("vectra: user memory was not protected from the kernel\n");
 }
 
+// The kernel's own devices, which no lease gives: interrupt controllers, the
+// console, the watchdog, and configuration space of a bus no MCFG entry
+// decodes. IOMMU units join with the IORT reader (M4 step 2).
+static void forbid_windows(const struct bootinfo *info)
+{
+    window_forbid(info->gicd, 0x10000);
+    window_forbid(info->gicr, info->gicr_length);
+    window_forbid(info->its, 0x20000);
+    window_forbid(info->lapic, PAGE_SIZE);
+    window_forbid(info->ioapic, PAGE_SIZE);
+    window_forbid(info->watchdog_control, PAGE_SIZE);
+    window_forbid(info->watchdog_refresh, PAGE_SIZE);
+    if (info->console.kind == CONSOLE_PL011 || info->console.kind == CONSOLE_16550_MMIO)
+        window_forbid(info->console.base / PAGE_SIZE * PAGE_SIZE, PAGE_SIZE);
+    for (uint32_t i = 0; i < info->ecams; i++) {
+        uint64_t base = info->ecam[i].base; // of bus 0, decoded or not
+        window_forbid(base, (uint64_t)info->ecam[i].first_bus << 20);
+        window_forbid(base + ((uint64_t)(info->ecam[i].last_bus + 1) << 20),
+                      (uint64_t)(255 - info->ecam[i].last_bus) << 20);
+    }
+}
+
 void kernel_main(const struct bootinfo *info)
 {
     machine_cpu_init(0);
@@ -361,6 +384,8 @@ void kernel_main(const struct bootinfo *info)
     thread_register();
     sync_register();
     lease_platform(info->rsdp);
+    window_platform(ranges, info->range_count, info->framebuffer.base, info->framebuffer.size);
+    forbid_windows(info);
     sched_init(1);
     asid_init(machine_asids());
     if (info->entropy_bytes)

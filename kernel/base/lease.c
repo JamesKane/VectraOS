@@ -4,6 +4,7 @@
 #include <kbase/lease.h>
 #include <kbase/machine.h>
 #include <kbase/slab.h>
+#include <kbase/window.h>
 #include <rt/string.h>
 
 // One lock for the tree and every lease's notices: a leaf, under which nothing
@@ -33,6 +34,7 @@ uint32_t lease_new(struct account *payer, struct lease **out)
         return status;
     struct lease *l = (struct lease *)o;
     leasenode_init(&l->node, 0);
+    list_init(&l->windows);
     *out = l;
     return VX_OK;
 }
@@ -165,14 +167,85 @@ static void fire(struct bindings *t)
             binding_fire(&t->slot[i]);
 }
 
+// The leases whose children are still to hear of a quiesce, and the job that
+// tells them, one a step, so that it finishes whoever asked.
+static struct list_node telling = {&telling, &telling};
+static struct work_node tell_job;
+static bool tell_queued;
+
+static enum job_result tell(struct work_node *)
+{
+    LOCKED(&tree);
+    struct leasenode *told;
+    if (!leasenode_tell(&telling, &told)) {
+        tell_queued = false;
+        return JOB_PARKED;
+    }
+    if (told)
+        fire(CONTAINER_OF(told, struct lease, node)->quiesce);
+    return JOB_AGAIN;
+}
+
+// Under the tree lock: l has just begun to quiesce.
+static void quiesce(struct lease *l)
+{
+    fire(l->quiesce);
+    leasenode_queue(&telling, &l->node);
+    if (!tell_queued) {
+        tell_queued = true;
+        tell_job.step = tell;
+        work_queue(&tell_job, QUEUE_NOTIFY);
+    }
+}
+
 // Under the tree lock: one step, and the notices of what it cleared.
 static bool sever(struct lease *l)
 {
     struct leasenode *cleared;
     enum lease_step step = leasenode_sever(&l->node, &cleared);
-    if (cleared)
+    if (step == LEASE_STEP_HELD) {
+        // Its windows end; each leaves when no space has an entry of it.
+        struct lease *d = CONTAINER_OF(cleared, struct lease, node);
+        for (struct list_node *n = d->windows.next; n != &d->windows; n = n->next)
+            object_end(&CONTAINER_OF(n, struct window, sibling)->object);
+    } else if (cleared) {
         fire(CONTAINER_OF(cleared, struct lease, node)->clear);
-    return step == LEASE_STEP_MORE;
+    }
+    return step == LEASE_STEP_MORE || step == LEASE_STEP_HELD;
+}
+
+bool lease_holds_range(const struct lease *l, uint64_t base, uint64_t length)
+{
+    struct vx_range r = {base, length};
+    return range_within(&r, l);
+}
+
+uint32_t lease_attach(struct lease *l, struct window *w)
+{
+    LOCKED(&tree);
+    if (!leasenode_live(&l->node))
+        return VX_REVOKED;
+    l->node.holds++;
+    w->lease = l;
+    list_insert_before(&l->windows, &w->sibling);
+    return VX_OK;
+}
+
+void lease_detach(struct window *w)
+{
+    LOCKED(&tree);
+    if (!w->lease)
+        return;
+    list_remove(&w->sibling);
+    w->lease->node.holds--;
+    w->lease = nullptr;
+}
+
+struct lease *lease_of_window(struct window *w)
+{
+    LOCKED(&tree);
+    // A lease with a window linked has not been destroyed, but its refs may be gone.
+    return w->lease && object_hold(&w->lease->object) ? w->lease : nullptr;
 }
 
 bool lease_sever_step(struct lease *l)
@@ -187,7 +260,7 @@ uint32_t lease_end_step(struct lease *l, bool gone, bool *first, bool *more)
     *first = *more = false;
     if (l->node.state == LEASE_HELD && !gone) {
         l->node.state = LEASE_QUIESCING;
-        fire(l->quiesce);
+        quiesce(l);
         *first = true;
         return VX_BUSY;
     }
@@ -325,4 +398,6 @@ void lease_reset(void)
     slab_reset(&lists);
     slab_reset(&identities);
     root = nullptr;
+    list_init(&telling);
+    tell_queued = false;
 }

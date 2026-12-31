@@ -23,6 +23,7 @@ struct lease {
     uint32_t traps, flags;
     struct lease_lists *lists;        // null with all three lists empty
     struct vx_dma_identity *identity; // null with none
+    struct list_node windows;
     struct bindings *quiesce, *clear; // made at the first lease_notify
 };
 
@@ -51,4 +52,13 @@ uint32_t lease_state_of(struct lease *l); // 0 held, 1 quiescing, 2 clear
 // VX_OK, VX_LIMIT, VX_BUDGET or VX_NO_MEMORY. Both zero unbinds.
 uint32_t lease_notify(struct lease *l, struct weak signal, uint64_t quiesce, uint64_t clear,
                       struct account *payer);
+// ---- what hangs from a lease ----
+
+struct window;
+bool lease_holds_range(const struct lease *l, uint64_t base, uint64_t length);
+// VX_REVOKED unless it and all above are held.
+uint32_t lease_attach(struct lease *l, struct window *w);
+void lease_detach(struct window *w); // nothing for one never attached
+// The window's lease, held for the caller, or null.
+struct lease *lease_of_window(struct window *w);
 void lease_reset(void); // tests

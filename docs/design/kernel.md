@@ -410,7 +410,7 @@ CPU time: one word per thread (time run, minus start while running), moved to th
 
 held → quiescing → severing → clear; state only rises. Observers see 0 held, 1 quiescing, 2 clear (severing shows as quiescing).
 
-- First end: quiescing; answers Busy; raises the quiesce bits. Holders keep what they have to stop their devices; nothing new is made or mapped (Revoked).
+- First end: quiescing; answers Busy; raises the quiesce bits, and those of every lease derived from it, which go to quiescing too. Holders keep what they have to stop their devices; nothing new is made or mapped (Revoked).
 - done, a second end, the gone flag, the parent's severing, or the last handle closing: severing.
 - One core severs, others wait. The state rises before anything is taken apart, and every maker re-checks it after making (mappings and ports under the domain lock). Windows are unmapped everywhere, ports removed on every core, lines and streams end as their last in-flight call returns, derived leases at any depth; the parent gets its vectors back.
 - clear is reported, and its bits raised, only when no domain has a mapping or port range of it or a descendant. notify on a lease already past held raises at once. The signal is not held.
