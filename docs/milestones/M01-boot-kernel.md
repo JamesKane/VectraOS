@@ -172,8 +172,10 @@ operations that will use them.
 
 ### Not shown
 
-- The hardware watchdog is armed and refreshed where the tables name one; neither
-  QEMU machine has one. UEFI's own watchdog is what ends the hung boot stage.
+- The hardware watchdog is refreshed where the tables name one, and nothing
+  enables it (found by reading, 2026-12-31): neither the boot stage nor the
+  kernel writes its control register. Neither QEMU machine has one. UEFI's own
+  watchdog is what ends the hung boot stage.
 - `paged` memory (M2), `contiguous` memory and window mappings (M4) return
   "unsupported". Trace has switch, interrupt and fault events; call, reply and
   wake come with IPC, and the hand-out to user space with leases (M4).
