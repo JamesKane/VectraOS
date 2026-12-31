@@ -2,6 +2,7 @@
 #include <kbase/lock.h>
 #include <kbase/machine.h>
 #include <kbase/quiesce.h>
+#include <kbase/window.h>
 #include <rt/string.h>
 #include <stdatomic.h>
 
@@ -51,6 +52,9 @@ uint32_t quiesce_register(struct window *w, const struct vx_quiesce_op *ops, uin
         made.op[i].width = o->width;
     }
     LOCKED(&lock);
+    // Ended since the caller's check: its quiesce_remove may have run already.
+    if (life_dead(&w->object.life))
+        return VX_REVOKED;
     struct set *to = nullptr;
     for (unsigned i = 0; i < QUIESCE_SETS; i++) {
         if (sets[i].window == w) {
@@ -62,7 +66,8 @@ uint32_t quiesce_register(struct window *w, const struct vx_quiesce_op *ops, uin
     }
     if (!to)
         return count ? VX_LIMIT : VX_OK;
-    atomic_store_explicit(&to->count, 0, memory_order_release);
+    atomic_store_explicit(&to->count, 0, memory_order_relaxed);
+    atomic_thread_fence(memory_order_release); // before the set changes
     to->window = count ? w : nullptr;
     memcpy(to->op, made.op, sizeof to->op);
     atomic_store_explicit(&to->count, count, memory_order_release);
@@ -104,7 +109,10 @@ uint32_t quiesce_replay(void)
     for (unsigned i = 0; i < QUIESCE_SETS; i++) {
         struct set *s = &sets[i];
         uint32_t count = atomic_load_explicit(&s->count, memory_order_acquire);
-        ran += count != 0;
+        // The mappings are the kernel's own root's: a space made before them
+        // may not hold them.
+        if (count && !ran++)
+            machine_space_switch(nullptr);
         for (uint32_t k = 0; k < count && k < VX_QUIESCE_OPS_MAX; k++) {
             volatile void *at = s->op[k].at;
             uint32_t width = s->op[k].width, value = (uint32_t)s->op[k].value,

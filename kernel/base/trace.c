@@ -63,25 +63,40 @@ size_t trace_read(unsigned core, struct trace_record *out, size_t max)
     return n;
 }
 
-uint32_t trace_share(struct account *payer, unsigned cores, struct memory **out)
+// One maker at a time; outermost, since frames are taken under it.
+static struct lock making = LOCK_INIT(RANK_LINES);
+// Each made ring's frame: written once, before trace_ensure returns it.
+static uint64_t ring_at[VX_CORES_MAX];
+
+static unsigned ring_order(void)
 {
-    // One maker at a time; outermost, since frames are taken under it.
-    static struct lock lock = LOCK_INIT(RANK_LINES);
-    static uint64_t pa[VX_CORES_MAX];
     unsigned order = 0;
     while ((PAGE_SIZE << order) < trace_bytes())
         order++;
-    LOCKED(&lock);
+    return order;
+}
+
+uint32_t trace_ensure(unsigned cores)
+{
+    LOCKED(&making);
     for (unsigned i = 0; i < cores; i++) {
         void *ring = atomic_load_explicit(&at[i], memory_order_acquire);
         if (ring) {
-            pa[i] = machine_pa(ring);
+            ring_at[i] = machine_pa(ring);
             continue;
         }
-        uint64_t frame = frame_alloc(order);
+        uint64_t frame = frame_alloc(ring_order());
         if (!frame || !trace_init(i, machine_phys(frame)))
             return VX_NO_MEMORY;
-        pa[i] = frame;
+        ring_at[i] = frame;
     }
-    return memory_runs(payer, pa, cores, UINT64_C(1) << order, out);
+    return VX_OK;
+}
+
+uint32_t trace_share(struct account *payer, unsigned cores, struct memory **out)
+{
+    uint32_t status = trace_ensure(cores);
+    if (status != VX_OK)
+        return status;
+    return memory_runs(payer, ring_at, cores, UINT64_C(1) << ring_order(), out);
 }

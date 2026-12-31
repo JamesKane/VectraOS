@@ -264,6 +264,12 @@ void lease_give_vectors(struct lease *l, uint32_t n)
     l->node.vectors += n;
 }
 
+bool lease_live(struct lease *l)
+{
+    LOCKED(&tree);
+    return leasenode_live(&l->node);
+}
+
 uint32_t lease_attach(struct lease *l, struct holding *h, struct object *o)
 {
     LOCKED(&tree);

@@ -280,6 +280,11 @@ void machine_reg_set_pc(struct user_regs *regs, uint64_t pc)
     regs->r[13] = pc;
 }
 
+uint64_t machine_reg_pc(const struct user_regs *regs)
+{
+    return regs->r[13];
+}
+
 uint64_t machine_reg_sp(const struct user_regs *regs)
 {
     return regs->r[14];

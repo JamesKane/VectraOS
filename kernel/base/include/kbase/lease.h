@@ -61,6 +61,9 @@ struct holding {
     struct list_node sibling; // in the lease's held, under the lease lock
 };
 
+// False once it is quiescing or ended: nothing new is made under it.
+bool lease_live(struct lease *l);
+
 bool lease_holds_range(const struct lease *l, uint64_t base, uint64_t length);
 bool lease_holds_identity(const struct lease *l, const struct vx_dma_identity *d);
 // The one object lease_root answers.

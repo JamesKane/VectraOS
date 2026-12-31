@@ -18,6 +18,8 @@ enum trace_kind : uint16_t {
     TRACE_WAKE,
     TRACE_IRQ,   // a: interrupt number
     TRACE_FAULT, // a: address, b: instruction
+    // The sampler's (system §13), whatever the mask: a: pc, b: 0.
+    TRACE_SAMPLE = 64,
 };
 
 // The payload of a slot, after its sequence (system §13).
@@ -31,6 +33,9 @@ static_assert(sizeof(struct trace_record) == 32);
 
 extern _Atomic uint32_t trace_mask; // bit per kind
 
+// Makes the rings of `cores` cores that are not yet made. VX_OK or
+// VX_NO_MEMORY.
+uint32_t trace_ensure(unsigned cores);
 // The rings of `cores` cores as one read-only memory, core after core, each the
 // same size; those not yet made are made now. VX_OK, VX_NO_MEMORY or
 // VX_BUDGET.

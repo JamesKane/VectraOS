@@ -200,6 +200,6 @@ void claim_server_init(struct claim_server *s, struct handle self, struct handle
                                                         .ctx = s,
                                                         .on_attach = on_attach,
                                                         .on_end = on_end,
-                                                        .per_grant = CLAIM_SESSIONS},
+                                                        .per_grant = 2},
                         s->session, CLAIM_SESSIONS);
 }

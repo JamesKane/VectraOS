@@ -267,10 +267,14 @@ void machine_halt(void)
         __asm__ volatile("cli\n\thlt");
 }
 
+static _Atomic unsigned parked; // cores halted for a stop
+
 void machine_park_if_stopped(void)
 {
-    if (atomic_load(&stopping))
+    if (atomic_load(&stopping)) {
+        atomic_fetch_add(&parked, 1);
         machine_halt();
+    }
 }
 
 void machine_reset(void)
@@ -506,6 +510,12 @@ void machine_stop_others(void)
     for (unsigned i = 0; i < running; i++) {
         if (i != machine_core())
             apic_send(cpus[i].apic, 1u << 14 | 4u << 8); // NMI
+    }
+    // Waited for, so that no driver writes its device after the quiesce list;
+    // bounded, for a core that cannot answer.
+    uint64_t until = machine_now() + 10'000'000;
+    for (uint32_t turn = 0;
+         turn < 1u << 26 && atomic_load(&parked) + 1 < running && machine_now() < until; turn++) {
     }
 }
 
@@ -797,6 +807,11 @@ void machine_reg_init(struct user_regs *regs, uint64_t entry, uint64_t sp, uint6
 void machine_reg_set_pc(struct user_regs *regs, uint64_t pc)
 {
     regs->r[R_IP] = pc;
+}
+
+uint64_t machine_reg_pc(const struct user_regs *regs)
+{
+    return regs->r[R_IP];
 }
 
 uint64_t machine_reg_sp(const struct user_regs *regs)

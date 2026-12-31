@@ -114,6 +114,11 @@ uint32_t machine_trap_functions(void)
 // An orderly end: devices stopped as at a panic, with no record.
 void machine_power_down(bool off)
 {
+    // One core ends the machine; a panic elsewhere halts, and this one too if
+    // a panic got there first.
+    unsigned none = 0;
+    if (!atomic_compare_exchange_strong(&owner, &none, machine_core() + 1))
+        machine_halt();
     machine_stop_others();
     quiesce_replay();
     if (off)

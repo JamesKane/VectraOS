@@ -857,13 +857,14 @@ static uint32_t op_counter_page(struct call *c)
 
 // ---- bindings ----
 
-static struct lease *lease_of(struct call *c);
+static uint32_t lease_allows(struct call *c, uint32_t flag);
 
 static uint32_t op_pressure_bind(struct call *c)
 {
     if (c->handle[0].object) {
-        if (!(lease_of(c)->flags & VX_LEASE_PRESSURE))
-            return VX_NO_RIGHTS;
+        uint32_t may = lease_allows(c, VX_LEASE_PRESSURE);
+        if (may != VX_OK)
+            return may;
         return pressure_machine_bind(object_weak(c->handle[1].object), c->a[2], c->a[3]);
     }
     return account_pressure_bind(c->domain->account, object_weak(c->handle[1].object), c->a[2],
@@ -955,6 +956,15 @@ static uint32_t op_destroy(struct call *c)
 }
 
 // ---- leases ----
+
+// Whether the lease of a call's first handle gives this right still.
+static uint32_t lease_allows(struct call *c, uint32_t flag)
+{
+    struct lease *l = (struct lease *)c->handle[0].object;
+    if (!lease_live(l))
+        return VX_REVOKED;
+    return l->flags & flag ? VX_OK : VX_NO_RIGHTS;
+}
 
 #define LEASE_RIGHTS (VX_R_GRANT | VX_R_INSPECT | VX_R_MANAGE)
 
@@ -1131,7 +1141,7 @@ static uint32_t op_trap_call(struct call *c)
     uint64_t function = c->a[1], va = c->a[2], length = c->a[3];
     if (function >= 32 || !(t->mask & 1u << function))
         return VX_NO_RIGHTS;
-    uint32_t has = machine_trap_functions() | 1u << VX_TRAP_PROBE;
+    uint32_t has = machine_trap_functions() | 1u << VX_TRAP_PROBE | 1u << VX_TRAP_SAMPLER;
     if (!(has & 1u << function))
         return VX_UNSUPPORTED;
     if (function == VX_TRAP_PROBE) {
@@ -1145,13 +1155,27 @@ static uint32_t op_trap_call(struct call *c)
         machine_power_down(function == VX_TRAP_POWER_OFF);
         return VX_OK; // a host's: a machine does not come back
     }
+    if (function == VX_TRAP_SAMPLER) {
+        uint32_t hz = 0;
+        if (length != sizeof hz)
+            return VX_INVALID;
+        uint32_t status = space_copy_in(&c->domain->space, &hz, va, sizeof hz);
+        if (status == VX_OK && hz > 20000)
+            status = VX_INVALID;
+        if (status == VX_OK && hz)
+            status = trace_ensure(sched_cores());
+        if (status == VX_OK)
+            sched_sample(hz);
+        return status;
+    }
     return VX_UNSUPPORTED;
 }
 
 static uint32_t op_trace_rings(struct call *c)
 {
-    if (!(lease_of(c)->flags & VX_LEASE_TRACE))
-        return VX_NO_RIGHTS;
+    uint32_t may = lease_allows(c, VX_LEASE_TRACE);
+    if (may != VX_OK)
+        return may;
     struct memory *m;
     uint32_t status = trace_share(c->domain->account, sched_cores(), &m);
     if (status != VX_OK)
@@ -1161,8 +1185,9 @@ static uint32_t op_trace_rings(struct call *c)
 
 static uint32_t op_trace_mask(struct call *c)
 {
-    if (!(lease_of(c)->flags & VX_LEASE_TRACE))
-        return VX_NO_RIGHTS;
+    uint32_t may = lease_allows(c, VX_LEASE_TRACE);
+    if (may != VX_OK)
+        return may;
     uint32_t known = 0;
     for (unsigned k = TRACE_SWITCH; k <= TRACE_FAULT; k++)
         known |= 1u << k;

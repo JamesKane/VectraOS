@@ -8,6 +8,9 @@
 // Forgets every core and makes `cores` of them.
 void sched_init(unsigned cores);
 unsigned sched_cores(void);
+// Samples of each core's running user thread, hz a second, into its trace ring;
+// 0 stops them. A core takes it up at its next look, within a slice.
+void sched_sample(uint32_t hz);
 // Where each core's load is published: the support page's entries (kernel §3.9).
 void sched_report(struct vx_support_core *entries);
 // This core is entered at least this often, whether or not it has work.

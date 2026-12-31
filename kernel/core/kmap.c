@@ -63,8 +63,15 @@ static bool map_device(uint64_t pa, uint64_t size)
 // Outermost: mapping may need a frame for a table, under the frames' own lock.
 static struct lock device_lock = LOCK_INIT(RANK_LINES);
 
+// Above this a page is not mapped here: arm64's direct map is 512 GiB of
+// addresses with the kernel's own near its end, and an address past it would
+// wrap onto another page's entry.
+#define DEVICE_LIMIT (UINT64_C(1) << 38)
+
 void *machine_device_page(uint64_t pa)
 {
+    if (pa >= DEVICE_LIMIT)
+        return nullptr;
     LOCKED(&device_lock);
     return kmap_device(pa, PAGE_SIZE) ? machine_phys(pa) : nullptr;
 }

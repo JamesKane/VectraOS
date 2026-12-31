@@ -89,6 +89,7 @@ void machine_reg_rewind(struct user_regs *regs);
 // A fault call's verdict and its message.
 void machine_reg_set_pc(struct user_regs *regs, uint64_t pc);
 uint64_t machine_reg_sp(const struct user_regs *regs);
+uint64_t machine_reg_pc(const struct user_regs *regs);
 // A debugger's view: struct vx_regs_arm64 or _amd64, of machine_regs_size bytes,
 // at most VX_REGS_MAX. Setting never yields privileged state: status bits are
 // forced, and a program counter, stack or thread pointer outside the user window

@@ -38,15 +38,33 @@ struct core {
     uint64_t work_due; // when the next step of reclaim is run
     uint64_t tick_ns;  // the longest this core stays without a tick, 0 for any
     uint64_t busy_from;
+    uint64_t sample_due;
 };
 
 static struct core core[VX_CORES_MAX];
+static _Atomic uint64_t sample_ns; // between samples; 0: none are taken
 static unsigned cores = 1;
 static struct vx_support_core *report;
 
 static struct core *here(void)
 {
     return &core[machine_core()];
+}
+
+void sched_sample(uint32_t hz)
+{
+    atomic_store(&sample_ns, hz ? UINT64_C(1000000000) / hz : 0);
+}
+
+// The sampler (system §13): the user thread a timer interrupt found running,
+// if a sample is due.
+static void sample(struct core *c, uint64_t now)
+{
+    uint64_t every = atomic_load(&sample_ns);
+    if (!every || !c->current || now < c->sample_due)
+        return;
+    c->sample_due = now + every;
+    trace_write(TRACE_SAMPLE, c->current->id, machine_reg_pc(&c->current->regs), 0);
 }
 
 void sched_report(struct vx_support_core *entries)
@@ -699,6 +717,13 @@ static void arm(struct core *c, uint64_t now, uint64_t left)
         at = c->work_due > now ? c->work_due : now;
     if (c->tick_ns && now + c->tick_ns < at)
         at = now + c->tick_ns;
+    uint64_t every = atomic_load(&sample_ns);
+    if (every && c->current) {
+        uint64_t due = c->sample_due > now ? c->sample_due : now + every;
+        c->sample_due = due;
+        if (due < at)
+            at = due;
+    }
     // Work run since the pick may have made a thread ready here, and no core
     // interrupts itself for that: without this an idle core sleeps on it.
     {
@@ -800,6 +825,7 @@ void sched_timer(void)
 {
     struct core *c = here();
     uint64_t now = machine_now();
+    sample(c, now);
     struct {
         struct timer *timer;
         bool refill;

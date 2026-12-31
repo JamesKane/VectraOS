@@ -368,7 +368,7 @@ static void test_trap(void)
     CHECK(CALL(trap_call, t, VX_TRAP_PROBE, OUT(2), 4) == VX_OK);
     uint32_t has = 0;
     CHECK(space_copy_in(&first->space, &has, OUT(2), 4) == VX_OK);
-    CHECK(has == (1u << VX_TRAP_PROBE | 1u << VX_TRAP_RESET));
+    CHECK(has == (1u << VX_TRAP_PROBE | 1u << VX_TRAP_RESET | 1u << VX_TRAP_SAMPLER));
     host_powered = 0;
     CHECK(CALL(trap_call, t, VX_TRAP_POWER_OFF, 0, 0) == VX_UNSUPPORTED && !host_powered);
     CHECK(CALL(trap_call, t, VX_TRAP_SAMPLER, 0, 0) == VX_NO_RIGHTS);
@@ -412,8 +412,38 @@ static void test_trace_and_pressure(void)
     CHECK(CALL(pressure_bind, top, signal, 0, 0) == VX_OK);
 }
 
+// Samples of what runs, at the rate asked, until stopped.
+static void test_sampler(void)
+{
+    start();
+    CHECK(CALL(trap_create, top, 1u << VX_TRAP_SAMPLER) == VX_OK);
+    uint64_t t = RESULT;
+    uint32_t hz = 20001;
+    CHECK(space_copy_out(&first->space, OUT(2), &hz, 4) == VX_OK);
+    CHECK(CALL(trap_call, t, VX_TRAP_SAMPLER, OUT(2), 4) == VX_INVALID);
+    hz = 1000;
+    CHECK(space_copy_out(&first->space, OUT(2), &hz, 4) == VX_OK);
+    CHECK(CALL(trap_call, t, VX_TRAP_SAMPLER, OUT(2), 4) == VX_OK);
+    static struct trace_record r[8];
+    size_t before = trace_read(0, r, 8);
+    host_now += 2 * MS;
+    sched_timer();
+    size_t after = trace_read(0, r, 8);
+    CHECK(after == before + 1 && r[after - 1].kind == TRACE_SAMPLE);
+    // Not again before its time, and not once stopped.
+    sched_timer();
+    CHECK(trace_read(0, r, 8) == after);
+    hz = 0;
+    CHECK(space_copy_out(&first->space, OUT(2), &hz, 4) == VX_OK);
+    CHECK(CALL(trap_call, t, VX_TRAP_SAMPLER, OUT(2), 4) == VX_OK);
+    host_now += 2 * MS;
+    sched_timer();
+    CHECK(trace_read(0, r, 8) == after);
+}
+
 int main(void)
 {
+    test_sampler();
     test_trace_and_pressure();
     test_trap();
     test_quiesce();
