@@ -144,7 +144,7 @@ fails changes nothing, except where its row says it stops partway.
 | 1 | `close` | h | any current handle, no right; the object need not be live | 1 |
 | 2 | `attenuate` | h, rights | none; a subset (`INVALID`) | 1 |
 | 3 | `copy` | h, rights, domain or 0 → handle | GRANT; domain MANAGE. 0 is the caller's. The handle returned is in the target's table | 1 |
-| 4 | `info` | h → kind, rights, a, b | INSPECT (every kind that has it). memory: a size in pages, b flags; domain: a id; thread: a id | 1 |
+| 4 | `info` | h → kind, rights, a, b | INSPECT (every kind that has it). memory: a size in pages, b flags; domain: a id; thread: a id; stream: a flags (1 confined, 2 coherent), b unit or all ones | 1 |
 
 #### Memory and mappings
 
@@ -311,8 +311,8 @@ All are M4.
 | 77 | `line_info` | line, info out | INSPECT |
 | 78 | `line_steer` | line, vector, core, vector out | MANAGE |
 | 79 | `stream_create` | lease, `vx_dma_identity` → handle | MANAGE |
-| 80 | `stream_attach` | stream, memory, offset, pages (≤ 512), direction (1 device reads, 2 writes, 3 both), `vx_segment[pages]` out → count | MANAGE; MAP_READ for the device to read, MAP_WRITE to write |
-| 81 | `stream_detach` | stream, memory, offset, pages | MANAGE |
+| 80 | `stream_attach` | stream, memory, offset, pages (≤ 512), direction (1 device reads, 2 writes, 3 both), `vx_segment[pages]` out → count | MANAGE; MAP_READ for the device to read, MAP_READ and MAP_WRITE to write; the segments are undefined unless `OK` |
+| 81 | `stream_detach` | stream, address, pages | MANAGE |
 | 82 | `stream_reach` | stream, base, length | MANAGE |
 | 83 | `stream_notify` | stream, signal, bits | MANAGE; RAISE. One binding per signal, at most 16; bits 0 unbinds it |
 | 84 | `stream_faults` | stream, faults out, max → count | MANAGE |
@@ -322,6 +322,7 @@ All are M4.
 | 88 | `trap_create` | lease, mask → handle | MANAGE; mask within the lease's |
 | 89 | `trap_call` | trap, function, argument pointer, length | INVOKE; function in the trap's mask |
 | 90 | `quiesce_register` | window, `vx_quiesce_op[count]`, count (≤ 8; 0 removes the window's set) | MANAGE |
+| 92 | `stream_exclude` | lease (the root), segment, `vx_range[count]`, count (≤ 32) | MANAGE |
 
 ### 3.5 Layouts
 
@@ -437,6 +438,9 @@ Blocking operations: 32, 36, 41, 45, 48, 52, 54, and 60 before the seed. Each
 takes a deadline and leeway, except 60. A wait ends exactly one way: the event,
 `TIMED_OUT`, `CANCELED` (by `thread_cancel`), or the thread's end. A poll
 (deadline 1) never sleeps and answers `WOULD_BLOCK`.
+
+`stream_create`, `stream_attach`, `stream_detach` and `destroy` of a Stream may
+wait, without a deadline argument, for an IOMMU unit ([M04-2](M04-2-streams-smmu.md) §4.5).
 
 A thread killed while in a call never returns to user space: nothing is written.
 

@@ -105,7 +105,7 @@ The only definition of the record the boot stage gives the kernel ([kernel §3.1
 | memory | sorted, non-overlapping ranges `{base, size, kind}`; kinds: free, reserved, acpiReclaim, acpiNvs, firmwareRuntime, mmio, persistent, unusable, kernel, bootfs. Boot-services, loader and boot-stage memory are reported free. Adjacent same kind merged |
 | images | bootfs address and size; command line (NUL-terminated, trailing blanks dropped); the node files from `\vectra\node\`, packed, address and size. They include the GUID and type of the volume partition (decisions 37, 38) |
 | firmware | ACPI RSDP; ECAM allocations (MCFG); framebuffer {base, size, width, height, stride, format RGBX/BGRX} |
-| IOMMU | the IORT table; SMMU unit bases; firmware reserved memory ranges (RMR). SMMUv3 is required ([kernel §3.7](kernel.md)) |
+| IOMMU | the IORT table; SMMU unit bases; firmware reserved memory ranges (RMR). SMMUv3 is required ([kernel §3.7](kernel.md)); ranges of memory the last kernel kept for a unit, never allocated (M04-2 §4.8) |
 | console | {kind: ns16550Pio, ns16550Mmio, pl011, none; base; stride; access width} from DBG2 then SPCR on every arch [changed: F-platform-13] |
 | time | counter frequency; firmware UTC seconds and the counter at that read |
 | entropy | 0 or 32 bytes from `EFI_RNG_PROTOCOL`; kernel wipes after use |

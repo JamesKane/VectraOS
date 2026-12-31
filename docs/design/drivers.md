@@ -136,7 +136,7 @@ inside the reach.
 |---|---|
 | Device address is whatever attach returns; no driver computes an offset (D182, keep) | |
 | Behind a unit the stream is an address space: unattached addresses fault. A driver is not trusted with memory it was not given | [changed: F-drivers-01] |
-| `direction` is read, write or both; scan-out and sampling are attached read-only, so granting them needs only read rights | |
+| `direction` is read, write or both; scan-out and sampling are attached read-only, so granting them needs only read rights; a write attach needs read and write rights | |
 | Buffers are scatter/gather lists by default. A contiguous request is explicit, sized at bind, and only for hardware that needs it | [changed: F-drivers-16] |
 | Coherence is a property of the stream; the allocator returns memory that suits it (cached, or uncached + barrier rules). Uncached memory needs no stream. No lock or atomic may live in uncached memory; no syscall buffer either | |
 | Coherence source: platform record over `_CCA` over default; `status` names the source (`_CCA` alone is wrong on the Sky1) | [changed: F-drivers-17] |
