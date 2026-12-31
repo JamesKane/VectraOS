@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// A class device's session (drivers §3.9). What an op and an offset mean is the
+// class's; the rest is the same for all.
+library port;
+
+enum Error : i32 {
+    invalid = 1,
+    unsupported = 2,
+    io = 3,
+    timed_out = 4,
+    aborted = 5,
+    gone = 6,
+    lost = 7,
+    budget = 8,
+}
+
+protocol Port {
+    // The class's own three numbers about the device.
+    call describe() -> (a: u64, b: u64, c: u64) error Error;
+    // A buffer the device reaches, for the life of the session.
+    call allocate(pages: u32) -> (memory: handle, id: u32) error Error;
+    // Once. done is a Signal raised when completions are there; kick is raised
+    // by the client when submissions are.
+    call start(done: handle) -> (rings: handle, kick: handle) error Error;
+}

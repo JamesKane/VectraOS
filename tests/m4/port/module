@@ -1,0 +1,7 @@
+# Host tests of the port kit (drivers §3.9) over the fake kernel: a host whose
+# device is the test, and a hostile client.
+name porttest
+kind lib
+targets host
+deps port session wire queue ring sysfake sys abi rt
+test test_port.c

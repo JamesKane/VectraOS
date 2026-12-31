@@ -1,0 +1,8 @@
+# The port kit (drivers §3.9): sessions with a class device. Buffers the host
+# allocates and its device reaches, and a submission and completion ring.
+name port
+kind lib
+targets user
+src server.c client.c
+interface port.idl
+deps session wire queue ring sys abi rt

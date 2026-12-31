@@ -42,6 +42,7 @@ static const struct rule {
     {"lib/queue/*", TM_USERLAND},
     {"lib/session/*", TM_USERLAND},
     {"lib/node/*", TM_USERLAND},
+    {"lib/port/*", TM_USERLAND},
     {"lib/ringbell/*", TM_USERLAND},
     {"lib/super/*", TM_USERLAND},
     {"lib/sys/*", TM_USERLAND},
