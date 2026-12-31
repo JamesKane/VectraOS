@@ -317,6 +317,55 @@ static void check_disk(struct ns *ns)
     verdict("port.restart");
 }
 
+// An ARP request to the user network's gateway, and its answer.
+static void check_net(struct ns *ns)
+{
+    static struct port p;
+    struct handle service = {};
+    unsigned buffer = 0;
+    uint8_t *at = nullptr;
+    uint64_t mac = 0, mtu = 0, link = 0;
+    bool open = false;
+    for (unsigned tries = 0; !open && tries < 100; tries++, nap(50))
+        open = !ns_connect(ns, "/svc/devmgr/dev/net/net0", &service) &&
+               !port_open(&p, vx_self(), service);
+    EXPECT(open);
+    if (!open)
+        return;
+    EXPECT(port_info(&p, &mac, &mtu, &link) == 0 && mac && mtu == 1514 && link == 1);
+    EXPECT(port_buffer(&p, 2, &buffer, &at) == 0);
+    // Receives first: three places of 2 KiB; the frame goes from the fourth.
+    for (unsigned i = 0; i < 3; i++)
+        EXPECT(port_submit(&p, 1, 0, buffer, i * 2048, 2048, i));
+    uint8_t *f = at + 3 * 2048;
+    static const uint8_t arp[] = {0x08, 0x06, 0, 1, 0x08, 0, 6, 4, 0, 1};
+    memset(f, 0, 60);
+    memset(f, 0xff, 6);
+    for (unsigned i = 0; i < 6; i++)
+        f[6 + i] = f[22 + i] = (uint8_t)(mac >> (8 * i));
+    memcpy(f + 12, arp, sizeof arp);
+    memcpy(f + 28, (const uint8_t[]){10, 0, 2, 15}, 4);
+    memcpy(f + 38, (const uint8_t[]){10, 0, 2, 2}, 4);
+    EXPECT(port_submit(&p, 2, 0, buffer, 3 * 2048, 60, 10));
+    bool sent = false, answered = false;
+    uint64_t until = now() + 5 * SECOND_NS;
+    struct queue_cqe done = {};
+    while (!(sent && answered) && port_wait(&p, &done, until)) {
+        if (done.tag == 10) {
+            sent = !done.status && done.count == 60;
+        } else if (!done.status && done.count >= 42 && done.tag < 3) {
+            const uint8_t *r = at + done.tag * 2048;
+            // A reply, from the address asked for.
+            answered |=
+                r[12] == 0x08 && r[13] == 0x06 && r[21] == 2 && r[31] == 2 && !memcmp(r, f + 6, 6);
+        }
+    }
+    EXPECT(sent && answered);
+    port_close(&p); // with receives still posted
+    vx_close(&service);
+    verdict("port.net");
+}
+
 static int up(void)
 {
     struct ns *ns = ns_from_startup();
@@ -342,6 +391,7 @@ static int up(void)
         EXPECT(log_comes_to_hold(ns, "iommu.recovered "));
     verdict("devmgr.driver");
     check_disk(ns);
+    check_net(ns);
     // Without `loads` a server's files are read, never run (§11.7).
     struct handle memory = {};
     uint64_t size;

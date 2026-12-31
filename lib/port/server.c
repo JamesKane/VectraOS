@@ -28,7 +28,7 @@ static void retire(struct port_server *s, struct port_client *c)
     for (unsigned i = 0; i < PORT_BUFFERS; i++) {
         struct port_buffer *b = &c->buffer[i];
         if (b->memory.value)
-            s->host->release(s->host->ctx, b->memory, b->segment, b->segments, b->pages);
+            s->host->release(s->host->ctx, b->memory, b->segment, b->segments, b->pages, b->at);
     }
     if (c->mapped)
         (void)vx_unmap(s->self, (uint64_t)(uintptr_t)c->mapped, PORT_RING_BYTES);
@@ -66,8 +66,8 @@ static void allocate(void *ctx, const struct port_allocate_request *request,
         return;
     }
     struct port_buffer *b = &c->buffer[id];
-    int32_t error =
-        s->host->allocate(s->host->ctx, request->pages, &b->memory, b->segment, &b->segments);
+    int32_t error = s->host->allocate(s->host->ctx, request->pages, &b->memory, b->segment,
+                                      &b->segments, &b->at);
     if (error) {
         *b = (struct port_buffer){};
         port_allocate_fail(responder, (enum port_error)error);
@@ -155,6 +155,8 @@ static void on_end(void *ctx, struct session *session)
     c->session = nullptr;
     if (s->unwatch && c->started)
         s->unwatch(s->host->ctx, (unsigned)(c - s->client));
+    if (s->host->cancel)
+        s->host->cancel(s->host->ctx, (unsigned)(c - s->client));
     retire(s, c);
 }
 
@@ -245,6 +247,8 @@ void port_poll(struct port_server *s, unsigned client)
                                                                             : nullptr;
             if (b && (uint64_t)e.buffer_offset + e.length <= (uint64_t)b->pages * VX_PAGE_SIZE)
                 io->segments = cut(b, e.buffer_offset, e.length, io->segment);
+            if (io->segments && b->at)
+                io->at = b->at + e.buffer_offset;
             if (!io->segments) {
                 io->used = false;
                 answer(c, e.head.tag, PORT_ERROR_INVALID, 0);

@@ -5,7 +5,7 @@
 // sector of 512 bytes. info: sectors, sector size, flags (1 read-only, 2 flush).
 //
 //   status  sectors=N readonly=0|1 confined=0|1
-#include <drv/drv.h>
+#include <drvvirtio/drvvirtio.h>
 #include <nodeserve/nodeserve.h>
 #include <port/kit.h>
 #include <rt/format.h>
@@ -39,8 +39,7 @@ static_assert(SLOT_BYTES >= sizeof(struct request));
 
 static struct {
     struct drv drv;
-    struct virtio_layout layout;
-    struct virtio_hw hw;
+    struct drv_virtio dev;
     struct virtq queue;
     struct drv_page rings, request, data;
     struct handle wait;
@@ -56,72 +55,6 @@ static struct {
     int kick[PORT_CLIENTS];
 } blk;
 
-static uint32_t config_read(void *ctx, uint32_t offset, unsigned width)
-{
-    (void)ctx;
-    volatile uint8_t *p = blk.drv.config + offset;
-    if (offset > VX_PAGE_SIZE - width || offset % width)
-        return 0;
-    return width == 1 ? *p : width == 2 ? *(volatile uint16_t *)p : *(volatile uint32_t *)p;
-}
-
-static volatile void *reg(enum virtio_region r, uint32_t offset, unsigned width)
-{
-    const struct virtio_place *p = &blk.layout.region[r];
-    if (offset > p->length || width > p->length - offset)
-        return nullptr;
-    return drv_bar(&blk.drv, p->bar, (uint64_t)p->offset + offset, width);
-}
-
-static uint32_t reg_read(void *ctx, enum virtio_region r, uint32_t offset, unsigned width)
-{
-    (void)ctx;
-    volatile void *p = reg(r, offset, width);
-    if (!p)
-        return 0;
-    return width == 1   ? *(volatile uint8_t *)p
-           : width == 2 ? *(volatile uint16_t *)p
-                        : *(volatile uint32_t *)p;
-}
-
-static void reg_write(void *ctx, enum virtio_region r, uint32_t offset, unsigned width, uint32_t v)
-{
-    (void)ctx;
-    volatile void *p = reg(r, offset, width);
-    if (!p)
-        return;
-    if (width == 1)
-        *(volatile uint8_t *)p = (uint8_t)v;
-    else if (width == 2)
-        *(volatile uint16_t *)p = (uint16_t)v;
-    else
-        *(volatile uint32_t *)p = v;
-}
-
-static uint64_t now(void)
-{
-    const volatile struct vx_support *support = (const void *)VX_SUPPORT_PAGE;
-    uint64_t ticks, hz = support->counter_hz;
-#if defined(__aarch64__)
-    __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(ticks));
-#else
-    uint32_t low, high;
-    __asm__ volatile("lfence; rdtsc" : "=a"(low), "=d"(high));
-    ticks = (uint64_t)high << 32 | low;
-#endif
-    return ticks / hz * SECOND + ticks % hz * SECOND / hz;
-}
-
-static void sleep_us(void *ctx, uint32_t us)
-{
-    (void)ctx;
-    struct handle never = {};
-    uint64_t bits;
-    if (vx_signal_create(&never) == VX_OK)
-        (void)vx_signal_wait(never, 1, now() + us * UINT64_C(1000), 0, &bits);
-    vx_close(&never);
-}
-
 // Reads one sector to where the device is told, and waits for it until end.
 static bool read_to(uint64_t sector, uint64_t address, uint64_t status, uint64_t end)
 {
@@ -131,7 +64,7 @@ static bool read_to(uint64_t sector, uint64_t address, uint64_t status, uint64_t
         {blk.request.address, 16, false}, {address, 512, true}, {status, 1, true}};
     if (!virtq_add(&blk.queue, segments, 3, r))
         return false;
-    virtq_kick(&blk.hw, &blk.queue);
+    virtq_kick(&blk.dev.hw, &blk.queue);
     for (;;) {
         struct vx_event event;
         uint64_t count = 0;
@@ -150,7 +83,7 @@ static bool read_to(uint64_t sector, uint64_t address, uint64_t status, uint64_t
 static bool read_sector(uint64_t sector)
 {
     return read_to(sector, blk.data.address, blk.request.address + offsetof(struct request, status),
-                   now() + 5 * SECOND);
+                   drv_now() + 5 * SECOND);
 }
 
 // From reset to DRIVER_OK: also how a device that has failed is taken back.
@@ -159,14 +92,14 @@ static const char *bring_up(void)
     // Behind a unit the device must translate: one that goes around it would
     // be given addresses that are not memory's.
     uint64_t required = VIRTIO_F_VERSION_1 | (blk.drv.confined ? VIRTIO_F_ACCESS_PLATFORM : 0);
-    if (virtio_negotiate(&blk.hw, required, F_RO | F_FLUSH | VIRTIO_F_ACCESS_PLATFORM,
+    if (virtio_negotiate(&blk.dev.hw, required, F_RO | F_FLUSH | VIRTIO_F_ACCESS_PLATFORM,
                          &blk.features) != VIRTIO_OK)
         return "it offers no features this driver can use";
     // Reset, it holds no address of the queue: the memory may be used again.
     memset(blk.rings.at, 0, VIRTQ_BYTES);
-    if (virtq_setup(&blk.hw, &blk.queue, 0, blk.rings.at, blk.rings.address, 0) != VIRTIO_OK)
+    if (virtq_setup(&blk.dev.hw, &blk.queue, 0, blk.rings.at, blk.rings.address, 0) != VIRTIO_OK)
         return "no request queue";
-    virtio_ready(&blk.hw);
+    virtio_ready(&blk.dev.hw);
     return nullptr;
 }
 
@@ -176,7 +109,7 @@ static const char *bring_up(void)
 static bool faulted(uint64_t address)
 {
     bool found = false;
-    for (uint64_t end = now() + SECOND / 10; !found && now() < end; sleep_us(nullptr, 1000)) {
+    for (uint64_t end = drv_now() + SECOND / 10; !found && drv_now() < end; drv_sleep_us(1000)) {
         struct vx_stream_fault fault[8];
         uint64_t n = 0;
         do {
@@ -205,7 +138,7 @@ static void provoke(void)
         // failed (§3.4), and the driver takes the device back.
         // The one byte of status, so that the unit is not flooded: a stream that
         // faults hundreds of times is quenched for good (M04-2 §4.7).
-        (void)read_to(0, blk.data.address, at[i], now() + SECOND / 2);
+        (void)read_to(0, blk.data.address, at[i], drv_now() + SECOND / 2);
         bool untouched = !i || !readonly.at[0];
         bool stopped = faulted(at[i]);
         vx_print("vx-check: iommu.%s %s", name[i],
@@ -220,10 +153,8 @@ static const char *probe(void)
 {
     if (!drv_start(&blk.drv))
         return "the grant is not whole";
-    if (!virtio_layout(config_read, nullptr, &blk.layout))
+    if (!drv_virtio_start(&blk.dev, &blk.drv))
         return "no modern virtio registers";
-    blk.hw =
-        (struct virtio_hw){reg_read, reg_write, sleep_us, nullptr, blk.layout.notify_multiplier};
     if (drv_page(&blk.drv, VX_MAP_READ | VX_MAP_WRITE, &blk.rings) != VX_OK ||
         drv_page(&blk.drv, VX_MAP_READ | VX_MAP_WRITE, &blk.request) != VX_OK ||
         drv_page(&blk.drv, VX_MAP_READ | VX_MAP_WRITE, &blk.data) != VX_OK)
@@ -234,7 +165,7 @@ static const char *probe(void)
     const char *why = bring_up();
     if (why)
         return why;
-    blk.sectors = virtio_config64(&blk.hw, 0);
+    blk.sectors = virtio_config64(&blk.dev.hw, 0);
     if (!read_sector(0))
         return "its first sector cannot be read";
     return nullptr;
@@ -251,9 +182,10 @@ static void port_info_of(void *ctx, uint64_t *a, uint64_t *b, uint64_t *c)
 }
 
 static int32_t port_allocate_of(void *ctx, uint32_t pages, struct handle *memory,
-                                struct vx_segment *segment, unsigned *segments)
+                                struct vx_segment *segment, unsigned *segments, uint8_t **at)
 {
     (void)ctx;
+    (void)at; // the device alone reads and writes a disk's buffers
     uint64_t count = 0;
     static struct vx_segment found[PORT_PAGES];
     if (vx_mem_create(pages, VX_MEM_EAGER, 0, memory) != VX_OK)
@@ -270,10 +202,11 @@ static int32_t port_allocate_of(void *ctx, uint32_t pages, struct handle *memory
 }
 
 static void port_release_of(void *ctx, struct handle memory, const struct vx_segment *segment,
-                            unsigned segments, uint32_t pages)
+                            unsigned segments, uint32_t pages, uint8_t *at)
 {
     (void)ctx;
     (void)segments;
+    (void)at;
     (void)vx_stream_detach(blk.drv.stream, segment[0].address, pages);
     vx_close(&memory);
 }
@@ -305,7 +238,7 @@ static bool submit(struct port_io *io)
         blk.slot[n].io = nullptr;
         return false;
     }
-    virtq_kick(&blk.hw, &blk.queue);
+    virtq_kick(&blk.dev.hw, &blk.queue);
     return true;
 }
 
@@ -333,8 +266,8 @@ static void port_issue_of(void *ctx, struct port_io *io)
         blk.waiting[(blk.first + blk.waits++) % SLOTS] = io;
 }
 
-static const struct port_host_ops host = {port_info_of, port_allocate_of, port_release_of,
-                                          port_issue_of, nullptr};
+static const struct port_host_ops host = {port_info_of,  port_allocate_of, port_release_of,
+                                          port_issue_of, nullptr,          nullptr};
 
 static void interrupted(void *ctx, uint64_t bits)
 {
@@ -354,7 +287,7 @@ static void interrupted(void *ctx, uint64_t bits)
     }
     // A device that gives back what it was not given is not one to go on with:
     // the next instance resets it.
-    if (blk.queue.broken || virtio_needs_reset(&blk.hw))
+    if (blk.queue.broken || virtio_needs_reset(&blk.dev.hw))
         vx_exits(1, "virtio-blk: the device has failed");
     while (blk.waits && submit(blk.waiting[blk.first])) {
         blk.first = (blk.first + 1) % SLOTS;

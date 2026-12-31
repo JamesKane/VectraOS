@@ -23,7 +23,7 @@ static void host_info(void *, uint64_t *a, uint64_t *b, uint64_t *c)
 
 // Device addresses that are not the memory's: two pieces, to see them cut.
 static int32_t host_allocate(void *, uint32_t pages, struct handle *memory,
-                             struct vx_segment *segment, unsigned *segments)
+                             struct vx_segment *segment, unsigned *segments, uint8_t **)
 {
     if (device.refuse || vx_mem_create(pages, VX_MEM_EAGER, 0, memory) != VX_OK)
         return PORT_ERROR_BUDGET;
@@ -35,7 +35,7 @@ static int32_t host_allocate(void *, uint32_t pages, struct handle *memory,
 }
 
 static void host_release(void *, struct handle memory, const struct vx_segment *, unsigned,
-                         uint32_t)
+                         uint32_t, uint8_t *)
 {
     device.released++;
     CHECK(vx_close(&memory) == VX_OK);
@@ -46,8 +46,19 @@ static void host_issue(void *, struct port_io *io)
     device.held[device.holding++] = io;
 }
 
-static const struct port_host_ops host = {host_info, host_allocate, host_release, host_issue,
-                                          nullptr};
+// What a host holds itself is completed when the client goes.
+static void host_cancel(void *, unsigned of)
+{
+    for (unsigned i = device.holding; i-- > 0;) {
+        if (device.held[i]->op == 9 && device.held[i]->client == of) {
+            port_complete(&server, device.held[i], PORT_ERROR_ABORTED, 0);
+            device.held[i] = device.held[--device.holding];
+        }
+    }
+}
+
+static const struct port_host_ops host = {host_info,  host_allocate, host_release,
+                                          host_issue, host_cancel,   nullptr};
 
 static void pump(void)
 {
@@ -151,8 +162,23 @@ static void test_depth_and_death(void)
     CHECK(port_open(&client, self, service) == 0);
 }
 
+static void test_cancel(void)
+{
+    world();
+    unsigned n;
+    uint8_t *at;
+    CHECK(port_buffer(&client, 1, &n, &at) == 0);
+    CHECK(port_submit(&client, 9, 0, n, 0, 512, 1) && port_submit(&client, 9, 0, n, 512, 512, 2));
+    port_poll(&server, 0);
+    CHECK(device.holding == 2);
+    port_close(&client);
+    pump();
+    CHECK(!device.holding && device.released == 1 && !server.client[0].open);
+}
+
 int main(void)
 {
+    test_cancel();
     test_transfers();
     test_depth_and_death();
     return TEST_RESULT();

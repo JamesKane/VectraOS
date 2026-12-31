@@ -77,6 +77,8 @@ static const char *missing_test(struct config *c, const char *arch, const char *
     if (!strstr(log, "vx-check: m3.port.disk pass") ||
         !strstr(log, "vx-check: m3.port.restart pass"))
         return "the disk's port did not serve, or did not come back";
+    if (!strstr(log, "vx-check: m3.port.net pass"))
+        return "no frame went out and came back by the network card's port";
     if (strcmp(arch, "arm64") == 0 && (!strstr(log, "vx-check: iommu.outside pass") ||
                                        !strstr(log, "vx-check: iommu.readonly pass") ||
                                        !strstr(log, "vx-check: iommu.recovered pass")))
@@ -515,6 +517,13 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     push(&a, fmt("file=%s,format=raw,if=none,id=scratch", scratch));
     push(&a, "-device");
     push(&a, "virtio-blk-pci,drive=scratch,bus=rp0,disable-legacy=on,iommu_platform=on");
+    // A network card for the system's own driver, on QEMU's user network.
+    push(&a, "-device");
+    push(&a, "pcie-root-port,id=rp1,chassis=2");
+    push(&a, "-netdev");
+    push(&a, "user,id=net0");
+    push(&a, "-device");
+    push(&a, "virtio-net-pci,netdev=net0,bus=rp1,disable-legacy=on,iommu_platform=on");
     if (sc && sc->masked_limit_ns) {
         push(&a, "-icount");
         push(&a, "shift=0,sleep=off");

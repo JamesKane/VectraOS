@@ -1,0 +1,6 @@
+# A virtio device in a driver's grant: its registers, for lib/virtio.
+name drvvirtio
+kind lib
+targets user
+src drvvirtio.c
+deps drv virtio pci sys urt abi rt

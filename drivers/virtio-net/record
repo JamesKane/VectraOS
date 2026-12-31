@@ -1,0 +1,6 @@
+# The virtio network card, modern or transitional (both have the modern registers).
+driver virtio-net
+class net
+describe 'a virtio network card'
+match pci 1af4:1041
+match pci 1af4:1000

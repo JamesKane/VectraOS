@@ -39,6 +39,8 @@ struct port_io {
     // Where the device finds it: the buffer's pieces cut to the range.
     struct vx_segment segment[PORT_PAGES];
     unsigned segments;
+    // The same range in the host's memory, where the host maps its buffers.
+    uint8_t *at;
 
     // the kit's
     uint64_t tag;
@@ -48,14 +50,18 @@ struct port_io {
 
 struct port_host_ops {
     void (*info)(void *ctx, uint64_t *a, uint64_t *b, uint64_t *c);
-    // Makes memory of pages the device reaches and says where. 0 or an error.
+    // Makes memory of pages the device reaches and says where. A host that
+    // reads or writes it itself maps it and says where in *at. 0 or an error.
     int32_t (*allocate)(void *ctx, uint32_t pages, struct handle *memory,
-                        struct vx_segment *segment, unsigned *segments);
+                        struct vx_segment *segment, unsigned *segments, uint8_t **at);
     // The device is done with it: take it from the device and close it.
     void (*release)(void *ctx, struct handle memory, const struct vx_segment *segment,
-                    unsigned segments, uint32_t pages);
+                    unsigned segments, uint32_t pages, uint8_t *at);
     // Gives io to the device, to end with port_complete, now or later.
     void (*issue)(void *ctx, struct port_io *io);
+    // The client has gone: complete what the host holds and has not given to
+    // the device. Null if it holds nothing so.
+    void (*cancel)(void *ctx, unsigned client);
     void *ctx;
 };
 
@@ -64,6 +70,7 @@ struct port_buffer {
     uint32_t pages;
     struct vx_segment segment[PORT_PAGES];
     unsigned segments;
+    uint8_t *at;
 };
 
 struct port_client {

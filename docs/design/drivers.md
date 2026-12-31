@@ -238,6 +238,8 @@ One "port kit": `open -> Session` (channel), `buffer(size) -> (Memory, id)` (hos
 #### Net
 `NIC { mac, link{up,mbps}+events, setFilter(promiscuous, multicast list), rxBuffers/txBuffers, start, stop }` [changed: F-drivers-29]. Frames 60..1514 (jumbo out). Transmit has completion and backpressure; a drop is counted and documented, not reported as sent [changed: F-drivers-30]. Link watching and fallback MAC (random, locally administered) live in the class, not the driver. One receive queue per vector. The stack above owns conversations (ether files).
 
+A posted receive cannot always be withdrawn from a device (virtio's cannot without resetting the queue), and a session that ends must not wait for a frame. Such a driver gives the device its own buffers and copies each frame to the sessions waiting for one; a frame nobody waits for is dropped and counted. In M4 the contract is receive and transmit on a port session, with the MAC address, longest frame and link state read once; link events and filters come with the network stack.
+
 #### USB
 `xhci` host + one bus library (hubs, enumeration, HID, mass storage), in the host's process.
 - Transfers are asynchronous (submit/complete) for control, interrupt, bulk; control OUT data stages supported [changed: F-drivers-31].
