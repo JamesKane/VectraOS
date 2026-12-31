@@ -1,0 +1,9 @@
+# The network stack (services §3.1), as a library with no I/O: frames and the
+# time in, frames and deliveries out. `net` runs it. So far Ethernet, ARP, IPv4
+# and ICMP; UDP, DHCP, TCP and IPv6 follow.
+name inet
+kind lib
+targets user
+src inet.c
+deps rt
+test test_inet.c
