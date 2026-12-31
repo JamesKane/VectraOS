@@ -8,7 +8,7 @@
 //   stream dma 0 0         the device's DMA stream
 //   port class 0 0         the endpoint the driver serves its class's sessions on
 //   ready signal 0 0       the driver's word to devmgr: DRV_READY, DRV_PONG, DRV_STOPPED
-//   ping signal 0 0        devmgr's to the driver: DRV_PING, DRV_QUIESCE, DRV_HANG
+//   ping signal 0 0        devmgr's to the driver: DRV_PING, DRV_QUIESCE, and a test's two
 #pragma once
 #include <urt/runtime.h>
 
@@ -25,7 +25,8 @@
 // Bits of the ping signal.
 #define DRV_PING UINT64_C(1)
 #define DRV_QUIESCE UINT64_C(2)
-#define DRV_HANG UINT64_C(4) // a debug build falls silent, to be ended for it
+#define DRV_HANG UINT64_C(4)  // a debug build falls silent, to be ended for it
+#define DRV_STALL UINT64_C(8) // a debug build loses completions, to be reset for it
 
 struct drv_piece {
     uint8_t bar;

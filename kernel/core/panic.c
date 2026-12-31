@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include <kbase/klogring.h>
 #include <kbase/panicrec.h>
+#include <kbase/quiesce.h>
 #include <kbase/sched.h>
 #include <kbase/trace.h>
 #include <kernel/log.h>
@@ -92,6 +93,13 @@ void panic_halt(void)
     } else {
         machine_stop_others();
         write_record();
+        // After the record, which a device that hangs the bus must not lose.
+        uint32_t sets = quiesce_replay();
+        char said[] = "vectra: quiesce: 000 sets\n";
+        said[17] = (char)('0' + sets / 100 % 10);
+        said[18] = (char)('0' + sets / 10 % 10);
+        said[19] = (char)('0' + sets % 10);
+        machine_console_write(said, sizeof said - 1);
     }
     if (reset)
         machine_reset();

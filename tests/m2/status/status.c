@@ -273,8 +273,9 @@ static void check_numbers(void)
     EXPECT_STATUS(VX_INVALID, raw(VX_OP_END + 100, 0, 0, 0, 0));
     for (uint32_t op = VX_OP_trace_rings; op <= VX_OP_trace_mask; op++)
         EXPECT_STATUS(VX_UNSUPPORTED, raw(op, 0, 0, 0, 0));
-    for (uint32_t op = VX_OP_platform_framebuffer; op <= VX_OP_quiesce_register; op++)
+    for (uint32_t op = VX_OP_platform_framebuffer; op < VX_OP_quiesce_register; op++)
         EXPECT_STATUS(VX_UNSUPPORTED, raw(op, 0, 0, 0, 0));
+    EXPECT_STATUS(VX_BAD_HANDLE, raw(VX_OP_quiesce_register, 0, 0, 0, 0));
     for (uint32_t op = VX_OP_stream_create; op <= VX_OP_stream_faults; op++)
         EXPECT_STATUS(VX_BAD_HANDLE, raw(op, 0, 0, 0, 0));
     EXPECT_STATUS(VX_BAD_HANDLE, raw(VX_OP_stream_exclude, 0, 0, 0, 0));

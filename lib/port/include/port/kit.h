@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // The two ends of a port (drivers §3.9). Every submission completes exactly
-// once, with a status of port.idl's or 0; a buffer is the device's from submit
+// once, with a status of port.idl's or 0, `gone` if the host ends first; a
+// buffer is the device's from submit
 // to completion, and is let go only when the engine has said it is done with it.
 #pragma once
 #include <port/port.h>
@@ -11,6 +12,9 @@
 #define PORT_PAGES 32u  // of a buffer
 #define PORT_CLIENTS 4u
 #define PORT_DONE UINT64_C(1) // the bit of done and of kick
+// Bits of the client's done that the session raises.
+#define PORT_RING UINT64_C(2)
+#define PORT_GONE UINT64_C(4) // the host has ended the session, or died
 
 #define PORT_SQ_FORMAT (UINT64_C(0x51535450) | UINT64_C(1) << 32) // "PTSQ" v1
 #define PORT_CQ_FORMAT (UINT64_C(0x51435450) | UINT64_C(1) << 32) // "PTCQ" v1
@@ -113,6 +117,12 @@ struct port {
     uint8_t *mapped;
     struct ring sq, cq;
     unsigned outstanding;
+    // What is owed a completion: how a host that ends is made to have answered.
+    struct {
+        uint64_t tag;
+        bool owed;
+    } owed[PORT_DEPTH];
+    bool gone;
     struct {
         struct handle memory;
         uint8_t *at;

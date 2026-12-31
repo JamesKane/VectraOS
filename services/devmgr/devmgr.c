@@ -8,6 +8,7 @@
 // Started with the lease on all hardware (VX_START_LEASE), where the firmware's
 // tables start ("rsdp N") and the endpoint to serve. Each other argument is one
 // grant command.
+#include <drv/drv.h>
 #include "devmgr.h"
 #include <nodeserve/nodeserve.h>
 #include <rt/format.h>
@@ -61,11 +62,13 @@ static enum node_error control(void *ctx, const char *text, size_t n)
         return drivers_restart(name) ? NODE_OK : NODE_ERROR_NOT_FOUND;
     }
 #if VX_DEBUG
-    if (n > 5 && n - 5 < sizeof name && !memcmp(text, "hang ", 5)) {
-        size_t length = text[n - 1] == '\n' ? n - 6 : n - 5;
-        memcpy(name, text + 5, length);
+    bool hang = n > 5 && !memcmp(text, "hang ", 5), stall = n > 6 && !memcmp(text, "stall ", 6);
+    size_t skip = hang ? 5 : 6;
+    if ((hang || stall) && n - skip < sizeof name) {
+        size_t length = text[n - 1] == '\n' ? n - skip - 1 : n - skip;
+        memcpy(name, text + skip, length);
         name[length] = 0;
-        return drivers_hang(name) ? NODE_OK : NODE_ERROR_NOT_FOUND;
+        return drivers_fault(name, hang ? DRV_HANG : DRV_STALL) ? NODE_OK : NODE_ERROR_NOT_FOUND;
     }
 #endif
     // The grants are the launcher's alone.

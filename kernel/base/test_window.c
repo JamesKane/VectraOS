@@ -5,6 +5,7 @@
 #include <kbase/frame.h>
 #include <kbase/ipc.h>
 #include <kbase/lease.h>
+#include <kbase/quiesce.h>
 #include <kbase/random.h>
 #include <kbase/signal.h>
 #include <kbase/syscall.h>
@@ -304,8 +305,60 @@ static void test_decoded(void)
     CHECK(CALL(window_create, top, at + 0x3000, 2 * PAGE_SIZE, 1) == VX_INVALID);
 }
 
+static uint32_t reg(uint64_t pa)
+{
+    uint32_t v;
+    memcpy(&v, (uint8_t *)machine_device_page(pa & ~(uint64_t)(PAGE_SIZE - 1)) + pa % PAGE_SIZE,
+           sizeof v);
+    return v;
+}
+
+static uint32_t quiesce(uint64_t w, const struct vx_quiesce_op *ops, uint32_t count)
+{
+    CHECK(space_copy_out(&first->space, OUT(2), ops, count * sizeof *ops) == VX_OK);
+    return CALL(quiesce_register, w, OUT(2), count);
+}
+
+static void test_quiesce(void)
+{
+    start();
+    quiesce_reset();
+    uint64_t a = lease_of_range(DEV, 0x10000), w = window(a, DEV, 2, 1);
+    // A write, an update of some bits, and a poll that is already true.
+    struct vx_quiesce_op ops[] = {
+        {.kind = 1, .width = 4, .offset = 8, .value = 0x1234},
+        {.kind = 1, .width = 2, .offset = PAGE_SIZE + 4, .value = 7},
+        {.kind = 2, .width = 2, .offset = PAGE_SIZE + 4, .value = 0, .mask = 4},
+        {.kind = 3, .width = 4, .offset = 8, .value = 0x34, .mask = 0xff},
+    };
+    CHECK(quiesce(w, ops, 4) == VX_OK);
+    CHECK(quiesce_replay() == 1 && reg(DEV + 8) == 0x1234 && reg(DEV + PAGE_SIZE + 4) == 3);
+    // Outside the window, askew, too wide a value, no such kind, too many, no right.
+    struct vx_quiesce_op bad = {.kind = 1, .width = 4, .offset = 2 * PAGE_SIZE};
+    CHECK(quiesce(w, &bad, 1) == VX_INVALID);
+    bad.offset = 2;
+    CHECK(quiesce(w, &bad, 1) == VX_INVALID);
+    bad = (struct vx_quiesce_op){.kind = 1, .width = 2, .value = 0x10000};
+    CHECK(quiesce(w, &bad, 1) == VX_INVALID);
+    bad = (struct vx_quiesce_op){.kind = 4, .width = 4};
+    CHECK(quiesce(w, &bad, 1) == VX_INVALID);
+    CHECK(CALL(quiesce_register, w, OUT(2), VX_QUIESCE_OPS_MAX + 1) == VX_LIMIT);
+    CHECK(quiesce(weaker(w, VX_R_INSPECT), ops, 1) == VX_NO_RIGHTS);
+    // A refusal leaves the set as it was; a new one replaces it; none removes.
+    CHECK(quiesce_replay() == 1);
+    CHECK(quiesce(w, ops, 0) == VX_OK && quiesce_replay() == 0);
+    // A poll that never comes true ends at its bound.
+    struct vx_quiesce_op stuck = {.kind = 3, .width = 4, .offset = 8, .value = 1, .mask = 1};
+    CHECK(quiesce(w, &stuck, 1) == VX_OK && quiesce_replay() == 1);
+    // Gone with its window.
+    CHECK(CALL(destroy, w) == VX_OK);
+    settle();
+    CHECK(quiesce_replay() == 0);
+}
+
 int main(void)
 {
+    test_quiesce();
     test_decoded();
     test_tables();
     test_create();

@@ -176,8 +176,42 @@ static void test_cancel(void)
     CHECK(!device.holding && device.released == 1 && !server.client[0].open);
 }
 
+static void test_places_and_gone(void)
+{
+    world();
+    unsigned n;
+    uint8_t *at;
+    CHECK(port_buffer(&client, 1, &n, &at) == 0);
+    CHECK(port_submit(&client, 1, 0, n, 0, 512, 7));
+    port_poll(&server, 0);
+    port_close(&client);
+    pump();
+    // The place draining is not in the way of the others.
+    struct handle other = {};
+    CHECK(vx_badge_create(endpoint, 8, &other) == VX_OK);
+    CHECK(port_open(&client, self, other) == 0);
+    CHECK(port_buffer(&client, 1, &n, &at) == 0);
+    finish(0, 0, 512);
+    CHECK(device.released == 1);
+
+    // The host ends the session with work owed: each completes, once, gone.
+    CHECK(port_submit(&client, 1, 0, n, 0, 512, 1) && port_submit(&client, 1, 1, n, 0, 512, 2));
+    for (unsigned i = 0; i < PORT_CLIENTS; i++)
+        if (server.session[i].cookie)
+            session_end(&server.session[i]);
+    struct queue_cqe done;
+    unsigned seen = 0;
+    while (port_wait(&client, &done, 1)) {
+        CHECK(done.status == PORT_ERROR_GONE && !(seen & 1u << done.tag));
+        seen |= 1u << done.tag;
+    }
+    CHECK(seen == 6 && !client.outstanding && !port_submit(&client, 1, 0, n, 0, 512, 3));
+    port_close(&client);
+}
+
 int main(void)
 {
+    test_places_and_gone();
     test_cancel();
     test_transfers();
     test_depth_and_death();

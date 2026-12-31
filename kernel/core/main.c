@@ -326,6 +326,13 @@ static void support_init(const struct bootinfo *info)
     sched_report(support->core);
 }
 
+// A panic when a program says so, with its devices at work.
+static void driven(const char *text, size_t length)
+{
+    if (length == 15 && !memcmp(text, "test: panic.now", 15))
+        panic("test.panic: driven");
+}
+
 // The kernel touches the first program's memory, which its protections forbid
 // (F-kernel-23): the panic shows that they are on.
 static void provoke(const char *line, size_t size, struct domain *first)
@@ -454,8 +461,11 @@ void kernel_main(const struct bootinfo *info)
     domain_first_ended = first_ended;
     if (!userboot_start(info, first, died_before))
         panic("userboot cannot be started");
-    if (!died_before)
+    if (!died_before) {
         provoke(line, line_size, first);
+        if (has_argument(line, line_size, "test.panic=driven"))
+            syscall_logged = driven;
+    }
     object_drop(&first->object); // it holds itself until it ends
     // Once, with the other cores running: they have to be stopped.
     if (!died_before && has_argument(line, line_size, "test.panic=once"))

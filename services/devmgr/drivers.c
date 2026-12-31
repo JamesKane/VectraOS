@@ -134,6 +134,26 @@ static void ready(void *ctx, uint64_t bits)
         b->node = nodetree_add_service(dir, name, connect, b);
 }
 
+// ---- a dying kernel (kernel §3.7) ----
+
+// Bus mastering off, which a panic does so that a device a driver was given
+// writes nothing into the next boot's memory. The window on the function's
+// config space is kept for as long as the function is bound: the set goes with
+// it.
+static void quiesce_at_panic(struct machine *m, const struct pci_function *f)
+{
+    const struct segment *s = segment_of(m, f->segment);
+    static const struct vx_quiesce_op off = {
+        .kind = 2, .width = 2, .offset = 4, .value = 0, .mask = 4}; // command: bus master
+    struct handle window = {};
+    enum vx_status status = vx_window_create(m->lease, s->base + ((uint64_t)pci_bdf(f) << 12),
+                                             VX_PAGE_SIZE, 1, &window);
+    if (status == VX_OK)
+        status = vx_quiesce_register(window, &off, 1);
+    if (status != VX_OK)
+        vx_print("devmgr: no quiesce at panic for %u: %d", pci_bdf(f), status);
+}
+
 // ---- the records ----
 
 static void record_add(void *ctx, const char *name, enum node_kind kind)
@@ -515,10 +535,10 @@ bool drivers_restart(const char *name)
 }
 
 #if VX_DEBUG
-bool drivers_hang(const char *name)
+bool drivers_fault(const char *name, uint64_t bit)
 {
     const struct bound *b = named(name);
-    return b && b->ready && vx_signal_raise(b->ping, DRV_HANG) == VX_OK;
+    return b && b->ready && vx_signal_raise(b->ping, bit) == VX_OK;
 }
 #endif
 
@@ -547,6 +567,7 @@ bool drivers_start(struct machine *m, struct dispatcher *loop, struct nodetree *
             .machine = m, .function = i, .record = &drivers.record[match.record], .watching = -1};
         for (unsigned k = 0; k < drivers.count; k++)
             b->ordinal += !strcmp(drivers.bound[k].record->cls, b->record->cls);
+        quiesce_at_panic(m, &m->function[i]);
         b->effects = (struct devrec_effects){make_lease,   make_windows, make_stream,
                                              make_vectors, launch,       sever,
                                              stop,         stream_end,   b};

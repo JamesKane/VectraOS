@@ -307,10 +307,32 @@ static void check_disk(struct ns *ns)
            done.status == PORT_ERROR_INVALID);
     verdict("port.disk");
 
+    // With writes at the device: what a boot that provokes a panic does it on.
+    for (unsigned i = 0; i < PORT_DEPTH; i++)
+        EXPECT(port_submit(&p, 2, 16 + i, 0, 0, 512, i));
+    (void)vx_log_write(1, "test: panic.now", 15);
+    for (unsigned i = 0; i < PORT_DEPTH; i++)
+        EXPECT(port_wait(&p, &done, now() + 5 * SECOND_NS) && !done.status);
+
+#if VX_DEBUG
+    // A device that does not answer: the request fails at its deadline, the
+    // device is reset and works again.
+    vx_snprintf(line, sizeof line, "stall %s", name);
+    EXPECT(tell(ns, "/svc/devmgr/ctl", line) == 0);
+    nap(100);
+    EXPECT(port_submit(&p, 1, 8, 0, 0, 512, 6) && port_wait(&p, &done, now() + 10 * SECOND_NS) &&
+           done.tag == 6 && done.status == PORT_ERROR_TIMED_OUT);
+    EXPECT(transfer(&p, 1, 8, 0, 0, 512) && at[0] == 1);
+    verdict("port.deadline");
+#endif
+
     // The driver is ended and started again; the client comes back to it and
     // finds what it wrote.
     vx_snprintf(line, sizeof line, "restart %s", name);
     EXPECT(tell(ns, "/svc/devmgr/ctl", line) == 0);
+    // With a session open on it: what is owed comes back, gone or done.
+    EXPECT(port_submit(&p, 1, 8, 0, 0, 512, 7) && port_wait(&p, &done, now() + 10 * SECOND_NS) &&
+           done.tag == 7 && (!done.status || done.status == PORT_ERROR_GONE));
     port_close(&p);
     EXPECT(open_disk(ns, &p, name, &at) && transfer(&p, 1, 8, 0, 0, 1024) && at[0] == 1);
     port_close(&p);

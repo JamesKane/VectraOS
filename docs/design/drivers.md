@@ -200,7 +200,11 @@ Every driver implements, by the framework (not by opting in) [changed: F-drivers
 
 Stop steps run last-added first and have their own deadlines; they must not call back into devmgr (keep, `drivers/host/HostShutdown.swift`).
 
-In M4 the framework (`lib/drvhost`) gives a driver these: its probe, its class's operations and its `quiesce`. devmgr pings a ready driver every 2 s and ends one that leaves three unanswered, or is not ready in 10 s. `quiesce` is asked before a restart, with 2 s to answer. A driver reports failure by ending; the pushed `health` value and `removed()` come with the first bus that can use them (§4.4).
+In M4 the framework (`lib/drvhost`) gives a driver these: its probe, its class's operations, its `quiesce`, and a deadline for what is at the device. A request overdue (block: 30 s + 1 s/MiB; a frame to send: 5 s) or a stream fault resets the device and fails what it had (`timed_out`, `io`); the third reset in 60 s ends the driver. devmgr pings a ready driver every 2 s and ends one that leaves three unanswered, or is not ready in 10 s. `quiesce` is asked before a restart, with 2 s to answer. A driver reports failure by ending; the pushed `health` value and `removed()` come with the first bus that can use them (§4.4).
+
+devmgr registers for each bound function, in the kernel's panic list, clearing its bus-master bit (kernel §3.7).
+
+Not yet bounded in M4: a client may ask devmgr for any number of connections to a device, each a badge charged to devmgr, and its sessions share the 4 places of a driver. A limit per opener comes with the namespace's knowledge of who opens.
 
 **Device failure** (hang, controller error, all-ones reads): the class framework moves to `resetting`: fail or hold outstanding requests, reset the device (queue, function-level, provider reset), re-initialise, resume. Three resets in 60 s (proposed) → `failed`, everything `io`, stream frozen until I3 [changed: F-drivers-23].
 

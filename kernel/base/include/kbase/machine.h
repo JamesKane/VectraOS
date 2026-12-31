@@ -19,6 +19,8 @@ enum pt_type : uint8_t {
     PT_COMBINE, // write-combining: read back as PT_UNCACHED or PT_DEVICE
 };
 
+// A page of device registers, mapped for the kernel from now on, or null.
+void *machine_device_page(uint64_t pa);
 // Where the kernel sees a physical address that is memory.
 void *machine_phys(uint64_t pa);
 // The physical address behind a pointer that machine_phys gave.

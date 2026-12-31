@@ -14,10 +14,11 @@ static struct port_server *server_of(struct session *s)
     return s->server->config.ctx;
 }
 
+// Not the session's place: one that is draining keeps its client, and the
+// session's place is used again.
 static struct port_client *client_of(struct session *s)
 {
-    struct port_server *p = server_of(s);
-    return &p->client[s - p->session];
+    return s->ctx;
 }
 
 // Everything a client had, once nothing of it is with the device.
@@ -78,6 +79,8 @@ static void allocate(void *ctx, const struct port_allocate_request *request,
     if (vx_duplicate(b->memory,
                      VX_R_GRANT | VX_R_INSPECT | VX_R_MEMORY_MAP_READ | VX_R_MEMORY_MAP_WRITE,
                      &theirs) != VX_OK) {
+        s->host->release(s->host->ctx, b->memory, b->segment, b->segments, b->pages, b->at);
+        *b = (struct port_buffer){};
         port_allocate_fail(responder, PORT_ERROR_BUDGET);
         return;
     }
@@ -103,10 +106,26 @@ static bool start_rings(struct port_server *s, struct port_client *c, struct han
         return false;
     // Asleep until the first kick: the client is told to raise it.
     (void)ring_wait_begin(&c->sq);
-    return vx_duplicate(c->rings,
-                        VX_R_GRANT | VX_R_INSPECT | VX_R_MEMORY_MAP_READ | VX_R_MEMORY_MAP_WRITE,
-                        memory) == VX_OK &&
-           vx_duplicate(c->kick, VX_R_GRANT | VX_R_INSPECT | VX_R_SIGNAL_RAISE, kick) == VX_OK;
+    if (vx_duplicate(c->rings,
+                     VX_R_GRANT | VX_R_INSPECT | VX_R_MEMORY_MAP_READ | VX_R_MEMORY_MAP_WRITE,
+                     memory) != VX_OK)
+        return false;
+    if (vx_duplicate(c->kick, VX_R_GRANT | VX_R_INSPECT | VX_R_SIGNAL_RAISE, kick) == VX_OK)
+        return true;
+    vx_close(memory);
+    return false;
+}
+
+// What a start that failed had made: the client may try again.
+static void drop_rings(struct port_server *s, struct port_client *c)
+{
+    if (c->mapped)
+        (void)vx_unmap(s->self, (uint64_t)(uintptr_t)c->mapped, PORT_RING_BYTES);
+    c->mapped = nullptr;
+    struct handle *const made[] = {&c->rings, &c->kick, &c->done};
+    for (unsigned i = 0; i < 3; i++)
+        if (made[i]->value)
+            vx_close(made[i]);
 }
 
 static void start(void *ctx, const struct port_start_request *request, struct wire_handles *handles,
@@ -121,6 +140,7 @@ static void start(void *ctx, const struct port_start_request *request, struct wi
     }
     c->done = wire_take(handles, request->done);
     if (!c->done.value || !start_rings(s, c, &memory, &kick)) {
+        drop_rings(s, c);
         port_start_fail(responder, PORT_ERROR_BUDGET);
         return;
     }
@@ -138,20 +158,23 @@ static const struct port_server_ops ops = {
 static enum session_refusal on_attach(void *ctx, struct session *session)
 {
     struct port_server *s = ctx;
-    struct port_client *c = &s->client[session - s->session];
-    // An earlier session of this place may still have work with the device.
-    if (c->open)
-        return SESSION_NO_ROOM;
-    *c = (struct port_client){.session = session, .open = true};
-    return 0;
+    for (unsigned i = 0; i < PORT_CLIENTS; i++) {
+        if (s->client[i].open)
+            continue;
+        s->client[i] = (struct port_client){.session = session, .open = true};
+        session->ctx = &s->client[i];
+        return 0;
+    }
+    return SESSION_NO_ROOM;
 }
 
 static void on_end(void *ctx, struct session *session)
 {
     struct port_server *s = ctx;
-    struct port_client *c = &s->client[session - s->session];
-    if (c->session != session)
+    struct port_client *c = session->ctx;
+    if (!c || c->session != session)
         return;
+    session->ctx = nullptr;
     c->session = nullptr;
     if (s->unwatch && c->started)
         s->unwatch(s->host->ctx, (unsigned)(c - s->client));
@@ -172,7 +195,7 @@ void port_server_init(struct port_server *s, struct handle self, struct handle e
                                                         .ctx = s,
                                                         .on_attach = on_attach,
                                                         .on_end = on_end,
-                                                        .per_grant = PORT_CLIENTS},
+                                                        .per_grant = 1},
                         s->session, PORT_CLIENTS);
 }
 

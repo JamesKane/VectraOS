@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
+#include <kbase/lock.h>
 #include <kbase/frame.h>
 #include <kernel/cpu.h>
 #include <kernel/kmap.h>
@@ -57,6 +58,15 @@ static bool direct(uint64_t from, uint64_t to, uint64_t low, uint64_t high, unsi
 static bool map_device(uint64_t pa, uint64_t size)
 {
     return !size || map(machine_direct_base() + pa, pa, size, PT_READ | PT_WRITE, PT_DEVICE);
+}
+
+// Outermost: mapping may need a frame for a table, under the frames' own lock.
+static struct lock device_lock = LOCK_INIT(RANK_LINES);
+
+void *machine_device_page(uint64_t pa)
+{
+    LOCKED(&device_lock);
+    return kmap_device(pa, PAGE_SIZE) ? machine_phys(pa) : nullptr;
 }
 
 bool kmap_device(uint64_t pa, uint64_t size)

@@ -11,6 +11,7 @@
 #include <kbase/ports.h>
 #include <kbase/iommu.h>
 #include <kbase/pager.h>
+#include <kbase/quiesce.h>
 #include <kbase/random.h>
 #include <kbase/signal.h>
 #include <kbase/syscall.h>
@@ -1062,6 +1063,17 @@ static uint32_t op_window_create(struct call *c)
     return give(c, &w->object, rights);
 }
 
+static uint32_t op_quiesce_register(struct call *c)
+{
+    struct vx_quiesce_op ops[VX_QUIESCE_OPS_MAX];
+    if (c->a[2] > VX_QUIESCE_OPS_MAX)
+        return VX_LIMIT;
+    uint32_t status = space_copy_in(&c->domain->space, ops, c->a[1], c->a[2] * sizeof ops[0]);
+    if (status != VX_OK)
+        return status;
+    return quiesce_register((struct window *)c->handle[0].object, ops, (uint32_t)c->a[2]);
+}
+
 static struct line *line_of(struct call *c)
 {
     return (struct line *)c->handle[0].object;
@@ -1460,6 +1472,8 @@ static uint32_t op_debug_write(struct call *c)
 
 // ---- log and randomness ----
 
+void (*syscall_logged)(const char *text, size_t length);
+
 static uint32_t op_log_write(struct call *c)
 {
     uint64_t severity = c->a[0], va = c->a[1], length = c->a[2];
@@ -1469,8 +1483,11 @@ static uint32_t op_log_write(struct call *c)
         return VX_INVALID;
     char text[VX_LOG_TEXT];
     uint32_t status = space_copy_in(&c->domain->space, text, va, length);
-    if (status == VX_OK)
+    if (status == VX_OK) {
         log_write((uint8_t)severity, (uint32_t)c->domain->id, text, length);
+        if (syscall_logged)
+            syscall_logged(text, length);
+    }
     return status;
 }
 
@@ -1513,6 +1530,7 @@ static uint32_t op_heartbeat(struct call *c)
 static uint32_t (*const operation[VX_OP_END])(struct call *) = {
     [VX_OP_close] = op_close,
     [VX_OP_window_create] = op_window_create,
+    [VX_OP_quiesce_register] = op_quiesce_register,
     [VX_OP_line_wired] = op_line_wired,
     [VX_OP_line_message] = op_line_message,
     [VX_OP_line_ack] = op_line_ack,

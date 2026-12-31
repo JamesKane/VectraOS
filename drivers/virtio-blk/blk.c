@@ -32,6 +32,7 @@ struct request {
 // part of the request page.
 struct slot {
     struct port_io *io;
+    uint64_t deadline;
 };
 #define SLOT_BYTES (VX_PAGE_SIZE / SLOTS)
 static_assert(SLOT_BYTES >= sizeof(struct request));
@@ -51,6 +52,10 @@ static struct {
     struct drv_page slots;
     struct port_io *waiting[SLOTS]; // for room in the queue, oldest first
     unsigned first, waits;
+    // Resets, and when the first of those counted was.
+    unsigned resets;
+    uint64_t reset_since;
+    bool stalled;
     int kick[PORT_CLIENTS];
 } blk;
 
@@ -164,6 +169,9 @@ static const char *probe(struct drv *d)
     const char *why = bring_up();
     if (why)
         return why;
+    // A request of the most pieces, its header and its status.
+    if (blk.queue.size < PORT_PAGES + 2)
+        return "its queue is too small";
     blk.sectors = virtio_config64(&blk.dev.hw, 0);
     if (!read_sector(0))
         return "its first sector cannot be read";
@@ -242,6 +250,12 @@ static bool submit(struct port_io *io)
         segment[count++] = (struct virtq_segment){
             io->segment[i].address, (uint32_t)io->segment[i].length, io->op == OP_READ};
     segment[count++] = (struct virtq_segment){at + offsetof(struct request, status), 1, true};
+    uint64_t outstanding = io->length;
+    for (unsigned i = 0; i < SLOTS; i++)
+        outstanding += blk.slot[i].io ? blk.slot[i].io->length : 0;
+    // 30 s and a second for each MiB at the device (drivers §3.10).
+    uint64_t allowed = 30 * SECOND + (outstanding >> 20) * SECOND;
+    blk.slot[n].deadline = drv_now() + (blk.stalled ? SECOND : allowed);
     blk.slot[n].io = io;
     if (!virtq_add(&blk.queue, segment, count, &blk.slot[n])) {
         blk.slot[n].io = nullptr;
@@ -275,13 +289,97 @@ static void port_issue_of(void *ctx, struct port_io *io)
         blk.waiting[(blk.first + blk.waits++) % SLOTS] = io;
 }
 
+// What waits of a client that has gone never reaches the device.
+static void port_cancel_of(void *ctx, unsigned client)
+{
+    (void)ctx;
+    unsigned kept = 0, waits = blk.waits;
+    static struct port_io *left[SLOTS];
+    for (unsigned i = 0; i < waits; i++) {
+        struct port_io *io = blk.waiting[(blk.first + i) % SLOTS];
+        if (io->client == client)
+            port_complete(&blk.port, io, PORT_ERROR_ABORTED, 0);
+        else
+            left[kept++] = io;
+    }
+    memcpy(blk.waiting, left, kept * sizeof left[0]);
+    blk.first = 0;
+    blk.waits = kept;
+}
+
 static const struct port_host_ops host = {port_info_of,  port_allocate_of, port_release_of,
-                                          port_issue_of, nullptr,          nullptr};
+                                          port_issue_of, port_cancel_of,   nullptr};
+
+static void feed(void)
+{
+    while (blk.waits && submit(blk.waiting[blk.first])) {
+        blk.first = (blk.first + 1) % SLOTS;
+        blk.waits--;
+    }
+}
+
+// The device failed or did not answer (drivers §3.7): stopped, what it had
+// fails with why, and it is brought up again. The third in a minute ends the
+// driver instead.
+static void reset_device(enum port_error why)
+{
+    uint64_t now = drv_now();
+    if (now - blk.reset_since > 60 * SECOND) {
+        blk.reset_since = now;
+        blk.resets = 0;
+    }
+    // A device that will not stop still has the buffers: only devmgr's reset of
+    // the function may take them back.
+    if (++blk.resets >= 3 || virtio_reset(&blk.dev.hw) != VIRTIO_OK)
+        vx_exits(1, "virtio-blk: the device keeps failing");
+    for (unsigned n = 0; n < SLOTS; n++) {
+        struct port_io *io = blk.slot[n].io;
+        blk.slot[n].io = nullptr;
+        if (io)
+            port_complete(&blk.port, io, why, 0);
+    }
+    blk.stalled = false;
+    if (bring_up())
+        vx_exits(1, "virtio-blk: the device does not come back");
+    vx_print("virtio-blk: reset after %s", why == PORT_ERROR_TIMED_OUT ? "no answer" : "a fault");
+    feed();
+}
+
+static uint64_t deadline(void)
+{
+    uint64_t first = 0;
+    for (unsigned n = 0; n < SLOTS; n++)
+        if (blk.slot[n].io && (!first || blk.slot[n].deadline < first))
+            first = blk.slot[n].deadline;
+    return first;
+}
+
+static void expired(void)
+{
+    uint64_t at = deadline();
+    if (at && at <= drv_now())
+        reset_device(PORT_ERROR_TIMED_OUT);
+}
+
+static void stall(void)
+{
+    blk.stalled = true;
+}
 
 static void interrupted(void)
 {
     // Ack before the ring is read: a vector is never masked (drivers §3.5).
     (void)vx_line_ack(blk.drv->line, 1);
+    if (blk.stalled)
+        return;
+    // A DMA the unit stopped is the device's failure, whatever it says of the
+    // request (§3.4).
+    struct vx_stream_fault fault[4];
+    uint64_t faults = 0;
+    if (vx_stream_faults(blk.drv->stream, fault, 4, &faults) == VX_OK && faults) {
+        reset_device(PORT_ERROR_IO);
+        return;
+    }
     uint32_t written;
     struct slot *done;
     while ((done = virtq_done(&blk.queue, &written)) && done->io) {
@@ -296,10 +394,7 @@ static void interrupted(void)
     // the next instance resets it.
     if (blk.queue.broken || virtio_needs_reset(&blk.dev.hw))
         vx_exits(1, "virtio-blk: the device has failed");
-    while (blk.waits && submit(blk.waiting[blk.first])) {
-        blk.first = (blk.first + 1) % SLOTS;
-        blk.waits--;
-    }
+    feed();
 }
 
 static void status(void *ctx, struct nodetree_text *out)
@@ -321,6 +416,9 @@ int vx_main(void)
                                          .status = status,
                                          .interrupted = interrupted,
                                          .quiesce = quiesce,
+                                         .deadline = deadline,
+                                         .expired = expired,
+                                         .stall = stall,
                                          .port = &blk.port,
                                          .host = &host};
     drv_run(&driver);

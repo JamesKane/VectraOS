@@ -15,8 +15,15 @@ struct driver {
     void (*status)(void *ctx, struct nodetree_text *out);
     // The device's line was raised. Ack before reading what it says.
     void (*interrupted)(void);
+    // A debug build's test: completions are not looked at, and deadlines are
+    // short, so that the reset is seen to work. May be null.
+    void (*stall)(void);
     // Stops the device's DMA and interrupts. True: it is stopped.
     bool (*quiesce)(void);
+    // When what is at the device is overdue, on the counter clock; 0: nothing
+    // is. And what to do then: reset the device, and fail what it had.
+    uint64_t (*deadline)(void);
+    void (*expired)(void);
     struct port_server *port; // the framework starts it
     const struct port_host_ops *host;
 };

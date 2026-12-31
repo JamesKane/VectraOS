@@ -2,6 +2,7 @@
 #include <abi/abi.h>
 #include <kbase/lease.h>
 #include <kbase/space.h>
+#include <kbase/quiesce.h>
 #include <kbase/window.h>
 #include <rt/panic.h>
 #include <rt/string.h>
@@ -201,6 +202,7 @@ struct memory *window_memory(struct window *w)
 static enum job_result destroy_window(struct object *o)
 {
     struct window *w = (struct window *)o;
+    quiesce_remove(w);
     if (w->memory) {
         if (!w->shut) {
             LOCKED(&w->memory->lock);

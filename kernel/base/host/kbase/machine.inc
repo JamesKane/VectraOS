@@ -35,6 +35,23 @@ void panic_halt(void)
     abort();
 }
 
+// Device registers: pages of their own, made as they are asked for.
+static struct {
+    uint64_t pa;
+    _Alignas(PAGE_SIZE) uint8_t bytes[PAGE_SIZE];
+} device_pages[8];
+
+void *machine_device_page(uint64_t pa)
+{
+    for (unsigned i = 0; i < 8; i++) {
+        if (!device_pages[i].pa || device_pages[i].pa == pa) {
+            device_pages[i].pa = pa;
+            return device_pages[i].bytes;
+        }
+    }
+    return nullptr;
+}
+
 void *machine_phys(uint64_t pa)
 {
     if (pa >= HOST_MEMORY) {

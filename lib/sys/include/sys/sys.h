@@ -589,6 +589,14 @@ static inline enum vx_status vx_window_create(struct handle from, uint64_t base,
     return vx_to_handle(VX_SYS(window_create, from.value, base, length, type, 0, 0), out);
 }
 
+// The writes a dying kernel makes to stop a device (kernel §3.7); count 0
+// removes the window's.
+static inline enum vx_status vx_quiesce_register(struct handle window,
+                                                 const struct vx_quiesce_op *ops, uint32_t count)
+{
+    return vx_status_of(VX_SYS(quiesce_register, window.value, (uintptr_t)ops, count, 0, 0, 0));
+}
+
 static inline enum vx_status vx_line_wired(struct handle lease, uint32_t number, uint32_t flags,
                                            struct handle *out)
 {

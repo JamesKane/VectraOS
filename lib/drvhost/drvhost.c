@@ -9,19 +9,40 @@ static struct {
     struct nodetree *tree;
     struct nodeserve serve;
     int kick[PORT_CLIENTS];
+    struct dispatch_timer overdue;
 } host;
+
+static void expired(struct dispatch_timer *t);
+
+static void arm(void)
+{
+    uint64_t at = host.driver->deadline ? host.driver->deadline() : 0;
+    if (!at)
+        dispatch_timer_cancel(&host.loop, &host.overdue);
+    else if (!host.overdue.armed || host.overdue.deadline != at)
+        dispatch_timer_arm(&host.loop, &host.overdue, at, 0, expired);
+}
+
+static void expired(struct dispatch_timer *t)
+{
+    (void)t;
+    host.driver->expired();
+    arm();
+}
 
 static void interrupted(void *ctx, uint64_t bits)
 {
     (void)ctx;
     (void)bits;
     host.driver->interrupted();
+    arm();
 }
 
 static void kicked(void *ctx, uint64_t bits)
 {
     (void)bits;
     port_poll(host.driver->port, (unsigned)(uintptr_t)ctx);
+    arm();
 }
 
 // Level-watched: port_poll takes the bits.
@@ -44,6 +65,8 @@ static void asked(void *ctx, uint64_t bits)
 {
     (void)ctx;
 #if VX_DEBUG
+    if (bits & DRV_STALL && host.driver->stall)
+        host.driver->stall();
     if (bits & DRV_HANG) {
         struct handle never = {};
         uint64_t seen;
@@ -87,8 +110,8 @@ void drv_run(const struct driver *driver)
     driver->port->unwatch = unwatch;
     if (dispatch_server(&host.loop, &driver->port->carriage) < 0 ||
         dispatch_add(&host.loop, host.drv.line, 1, interrupted, nullptr) < 0 ||
-        dispatch_signal(&host.loop, host.drv.ping, DRV_PING | DRV_QUIESCE | DRV_HANG, asked,
-                        nullptr) < 0)
+        dispatch_signal(&host.loop, host.drv.ping, DRV_PING | DRV_QUIESCE | DRV_HANG | DRV_STALL,
+                        asked, nullptr) < 0)
         cannot("cannot serve its class", 1);
     (void)vx_signal_raise(host.drv.ready, DRV_READY);
     dispatch_run(&host.loop);

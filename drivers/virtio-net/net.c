@@ -24,6 +24,7 @@
 #define RECEIVES 16u // the driver's own, two to a page
 #define RECEIVE_BYTES 2048u
 #define SENDS 32u
+#define SEND_NS UINT64_C(5000000000) // a frame not taken in this: the device is reset
 #define SLOTS (PORT_CLIENTS * PORT_DEPTH)
 
 static struct {
@@ -35,6 +36,9 @@ static struct {
     uint8_t mac[6];
     struct port_server port;
     struct port_io *sending[SENDS]; // at the device
+    uint64_t sent_by[SENDS];        // when each is overdue
+    unsigned resets;
+    uint64_t reset_since;
     struct port_io *waiting[SLOTS]; // to send, oldest first
     unsigned first, waits;
     struct port_io *posted[SLOTS]; // receives, waiting for a frame
@@ -121,6 +125,7 @@ static bool transmit(struct port_io *io)
     for (unsigned i = 0; i < io->segments; i++)
         s[i + 1] =
             (struct virtq_segment){io->segment[i].address, (uint32_t)io->segment[i].length, false};
+    net.sent_by[n] = drv_now() + SEND_NS;
     net.sending[n] = io;
     if (!virtq_add(&net.tx, s, io->segments + 1, &net.sending[n])) {
         net.sending[n] = nullptr;
@@ -185,10 +190,63 @@ static void deliver(const uint8_t *frame, uint32_t length)
         net.dropped++;
 }
 
+static void feed(void)
+{
+    while (net.waits && transmit(net.waiting[net.first])) {
+        net.first = (net.first + 1) % SLOTS;
+        net.waits--;
+    }
+}
+
+static const char *bring_up(void);
+
+static void reset_device(void)
+{
+    uint64_t now = drv_now();
+    if (now - net.reset_since > 60 * UINT64_C(1000000000)) {
+        net.reset_since = now;
+        net.resets = 0;
+    }
+    if (++net.resets >= 3 || virtio_reset(&net.dev.hw) != VIRTIO_OK)
+        vx_exits(1, "virtio-net: the device keeps failing");
+    for (unsigned n = 0; n < SENDS; n++) {
+        struct port_io *io = net.sending[n];
+        net.sending[n] = nullptr;
+        if (io)
+            port_complete(&net.port, io, PORT_ERROR_TIMED_OUT, 0);
+    }
+    if (bring_up())
+        vx_exits(1, "virtio-net: the device does not come back");
+    vx_print("virtio-net: reset");
+    feed();
+}
+
+static uint64_t deadline(void)
+{
+    uint64_t first = 0;
+    for (unsigned n = 0; n < SENDS; n++)
+        if (net.sending[n] && (!first || net.sent_by[n] < first))
+            first = net.sent_by[n];
+    return first;
+}
+
+static void expired(void)
+{
+    uint64_t at = deadline();
+    if (at && at <= drv_now())
+        reset_device();
+}
+
 static void interrupted(void)
 {
     // Ack before the rings are read: a vector is never masked (drivers §3.5).
     (void)vx_line_ack(net.drv->line, 1);
+    struct vx_stream_fault fault[4];
+    uint64_t faults = 0;
+    if (vx_stream_faults(net.drv->stream, fault, 4, &faults) == VX_OK && faults) {
+        reset_device();
+        return;
+    }
     uint32_t written;
     void *done;
     for (unsigned turn = 0; turn < 4 * RECEIVES && (done = virtq_done(&net.rx, &written)); turn++) {
@@ -207,10 +265,7 @@ static void interrupted(void)
     }
     if (net.rx.broken || net.tx.broken || virtio_needs_reset(&net.dev.hw))
         vx_exits(1, "virtio-net: the device has failed");
-    while (net.waits && transmit(net.waiting[net.first])) {
-        net.first = (net.first + 1) % SLOTS;
-        net.waits--;
-    }
+    feed();
 }
 
 // ---- the device ----
@@ -219,9 +274,12 @@ static const char *bring_up(void)
 {
     uint64_t required =
         VIRTIO_F_VERSION_1 | F_MAC | (net.drv->confined ? VIRTIO_F_ACCESS_PLATFORM : 0);
+    // Also how a device is taken back: reset, it holds no address of a queue.
     if (virtio_negotiate(&net.dev.hw, required, F_STATUS | VIRTIO_F_ACCESS_PLATFORM,
                          &net.features) != VIRTIO_OK)
         return "it offers no features this driver can use";
+    for (unsigned i = 0; i < 2; i++)
+        memset(net.rings[i].at, 0, VIRTQ_BYTES);
     if (virtq_setup(&net.dev.hw, &net.rx, QUEUE_RX, net.rings[0].at, net.rings[0].address, 0) !=
             VIRTIO_OK ||
         virtq_setup(&net.dev.hw, &net.tx, QUEUE_TX, net.rings[1].at, net.rings[1].address, 0) !=
@@ -230,6 +288,8 @@ static const char *bring_up(void)
     uint32_t low = virtio_config32(&net.dev.hw, 0), high = virtio_config32(&net.dev.hw, 4);
     for (unsigned i = 0; i < 6; i++)
         net.mac[i] = (uint8_t)(i < 4 ? low >> (8 * i) : high >> (8 * (i - 4)));
+    if (net.tx.size < PORT_PAGES + 1)
+        return "its queue is too small";
     virtio_ready(&net.dev.hw);
     for (unsigned i = 0; i < RECEIVES; i++)
         give(i);
@@ -283,6 +343,8 @@ int vx_main(void)
                                          .status = status,
                                          .interrupted = interrupted,
                                          .quiesce = quiesce,
+                                         .deadline = deadline,
+                                         .expired = expired,
                                          .port = &net.port,
                                          .host = &host};
     drv_run(&driver);

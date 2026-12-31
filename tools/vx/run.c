@@ -81,6 +81,8 @@ static const char *missing_test(struct config *c, const char *arch, const char *
         return "no frame went out and came back by the network card's port";
     if (strcmp(c->variant, "release") && !strstr(log, "vx-check: m3.port.hang pass"))
         return "a silent driver was not ended and started again";
+    if (strcmp(c->variant, "release") && !strstr(log, "vx-check: m3.port.deadline pass"))
+        return "a request a device never answered did not end at its deadline";
     if (strcmp(arch, "arm64") == 0 && (!strstr(log, "vx-check: iommu.outside pass") ||
                                        !strstr(log, "vx-check: iommu.readonly pass") ||
                                        !strstr(log, "vx-check: iommu.recovered pass")))
@@ -164,6 +166,15 @@ static const struct scenario scenarios[] = {
      .panics = true,
      .expect = {"the last boot died on core", "vx-check: panic.record-handed-on pass",
                 "trace events"}},
+    // A panic with the disk being written: the quiesce list runs, and the boot
+    // after it is whole (M4).
+    {.name = "panic with traffic",
+     .record = {ON_A},
+     .cmdline = {"panic.reset=1 test.panic=driven\n"},
+     .slot = 'a',
+     .panics = true,
+     .expect = {"vectra: quiesce: 003 sets", "the last boot died on core",
+                "vx-check: m3.port.disk pass", "vx-check: m3.port.net pass"}},
     // The kernel reaching into the first program: PAN, PXN and SMEP stop it.
     {.name = "kernel reads user memory",
      .record = {ON_A},

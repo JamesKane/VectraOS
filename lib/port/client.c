@@ -10,8 +10,7 @@ static const struct ring_shape cq_shape = {
 static int32_t start(struct port *p)
 {
     struct handle theirs = {};
-    if (vx_signal_create(&p->done) != VX_OK ||
-        vx_duplicate(p->done, VX_R_GRANT | VX_R_INSPECT | VX_R_SIGNAL_RAISE, &theirs) != VX_OK)
+    if (vx_duplicate(p->done, VX_R_GRANT | VX_R_INSPECT | VX_R_SIGNAL_RAISE, &theirs) != VX_OK)
         return -(int32_t)VX_NO_MEMORY;
     struct wire_handles send = {};
     struct wire_message reply = {.data = p->session.tx, .capacity = sizeof p->session.tx};
@@ -39,9 +38,15 @@ int32_t port_open(struct port *p, struct handle self, struct handle service)
 {
     memset(p, 0, sizeof *p);
     p->self = self;
+    if (vx_signal_create(&p->done) != VX_OK)
+        return -(int32_t)VX_NO_MEMORY;
+    // The session rings the same Signal, so that one wait sees the host end.
     session_client_init(&p->session, &(struct session_client_config){.self = self,
                                                                      .service = service,
-                                                                     .protocol = &port_protocol});
+                                                                     .protocol = &port_protocol,
+                                                                     .signal = p->done,
+                                                                     .ring_bits = PORT_RING,
+                                                                     .gone_bits = PORT_GONE});
     int32_t result = start(p);
     if (result)
         port_close(p);
@@ -66,6 +71,7 @@ void port_close(struct port *p)
     p->mapped = nullptr;
     p->buffers = 0;
     p->outstanding = 0;
+    memset(p->owed, 0, sizeof p->owed);
 }
 
 int32_t port_info(struct port *p, uint64_t *a, uint64_t *b, uint64_t *c)
@@ -115,7 +121,7 @@ int32_t port_buffer(struct port *p, uint32_t pages, unsigned *number, uint8_t **
 bool port_submit(struct port *p, uint32_t op, uint64_t offset, unsigned number,
                  uint32_t buffer_offset, uint32_t length, uint64_t tag)
 {
-    if (!p->mapped || p->outstanding == PORT_DEPTH || (length && number >= p->buffers))
+    if (!p->mapped || p->gone || p->outstanding == PORT_DEPTH || (length && number >= p->buffers))
         return false;
     struct port_sqe *e = ring_produce(&p->sq);
     if (!e)
@@ -128,24 +134,62 @@ bool port_submit(struct port *p, uint32_t op, uint64_t offset, unsigned number,
     bool peer = false;
     ring_publish(&p->sq, &peer);
     p->outstanding++;
+    unsigned n = 0;
+    while (p->owed[n].owed)
+        n++;
+    p->owed[n].tag = tag;
+    p->owed[n].owed = true;
     if (peer)
         (void)vx_signal_raise(p->kick, PORT_DONE);
     return true;
+}
+
+// True if a completion was owed under tag, which now is not.
+static bool settle(struct port *p, uint64_t tag)
+{
+    for (unsigned i = 0; i < PORT_DEPTH; i++) {
+        if (p->owed[i].owed && p->owed[i].tag == tag) {
+            p->owed[i].owed = false;
+            p->outstanding--;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool take(struct port *p, struct queue_cqe *out)
+{
+    const struct queue_cqe *e;
+    // What the host says of a submission it does not owe is dropped.
+    for (unsigned turn = 0; turn < PORT_DEPTH && (e = ring_consume(&p->cq)); turn++) {
+        *out = *e;
+        bool peer = false;
+        ring_release(&p->cq, &peer);
+        if (settle(p, out->tag))
+            return true;
+    }
+    return false;
 }
 
 bool port_reap(struct port *p, struct queue_cqe *out)
 {
     if (!p->mapped)
         return false;
-    const struct queue_cqe *e = ring_consume(&p->cq);
-    if (!e)
+    if (take(p, out))
+        return true;
+    if (!p->gone && !session_client_gone(&p->session))
         return false;
-    *out = *e;
-    bool peer = false;
-    ring_release(&p->cq, &peer);
-    if (p->outstanding)
-        p->outstanding--;
-    return true;
+    p->gone = true;
+    // What it answered before it ended, then the rest.
+    if (take(p, out))
+        return true;
+    for (unsigned i = 0; i < PORT_DEPTH; i++) {
+        if (p->owed[i].owed) {
+            *out = (struct queue_cqe){p->owed[i].tag, PORT_ERROR_GONE, 0};
+            return settle(p, out->tag);
+        }
+    }
+    return false;
 }
 
 bool port_wait(struct port *p, struct queue_cqe *out, uint64_t deadline)
@@ -154,7 +198,10 @@ bool port_wait(struct port *p, struct queue_cqe *out, uint64_t deadline)
         uint64_t bits;
         if (port_reap(p, out))
             return true;
-        if (vx_signal_wait(p->done, PORT_DONE, deadline, 0, &bits) != VX_OK)
+        // A wait takes the bits it finds: an end seen here is kept.
+        if (vx_signal_wait(p->done, PORT_DONE | PORT_GONE, deadline, 0, &bits) != VX_OK)
             return port_reap(p, out);
+        if (bits & PORT_GONE)
+            p->gone = true;
     }
 }
