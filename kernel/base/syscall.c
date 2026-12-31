@@ -1057,6 +1057,8 @@ static uint32_t op_window_create(struct call *c)
     }
     if (status != VX_OK)
         return status;
+    if (w->read_only)
+        rights &= ~(uint64_t)VX_R_WINDOW_MAP_WRITE;
     return give(c, &w->object, rights);
 }
 

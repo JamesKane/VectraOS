@@ -44,6 +44,19 @@ static bool overlaps(uint64_t base, uint64_t end, uint64_t at, uint64_t length)
     return base < at + length && at < end;
 }
 
+static bool acpi(uint32_t kind)
+{
+    return kind == MEMORY_ACPI_RECLAIM || kind == MEMORY_ACPI_NVS;
+}
+
+static bool firmware_tables(uint64_t base, uint64_t end)
+{
+    for (uint32_t i = 0; i < map_count; i++)
+        if (acpi(map[i].kind) && overlaps(base, end, map[i].base, map[i].size))
+            return true;
+    return false;
+}
+
 static bool allowed(uint64_t base, uint64_t end)
 {
     for (uint32_t i = 0; i < forbidden_count; i++)
@@ -55,7 +68,8 @@ static bool allowed(uint64_t base, uint64_t end)
             (framebuffer_at.base + framebuffer_at.length + PAGE_SIZE - 1) / PAGE_SIZE * PAGE_SIZE)
         return true;
     for (uint32_t i = 0; i < map_count; i++)
-        if (map[i].kind != MEMORY_MMIO && overlaps(base, end, map[i].base, map[i].size))
+        if (map[i].kind != MEMORY_MMIO && !acpi(map[i].kind) &&
+            overlaps(base, end, map[i].base, map[i].size))
             return false;
     return true;
 }
@@ -88,7 +102,8 @@ static void give_back(uint32_t slot)
 static uint32_t checked(uint64_t base, uint64_t length, uint32_t type)
 {
     if (type < 1 || type > 3 || base % PAGE_SIZE || length % PAGE_SIZE || !length ||
-        base >= ADDRESS_END || length > ADDRESS_END - base || !allowed(base, base + length))
+        base >= ADDRESS_END || length > ADDRESS_END - base || !allowed(base, base + length) ||
+        (type != 3 && firmware_tables(base, base + length)))
         return VX_INVALID;
     return VX_OK;
 }
@@ -112,6 +127,7 @@ static uint32_t make(struct account *payer, struct lease *l, uint64_t base, uint
     w->slot = slot;
     w->base = base;
     w->end = base + length;
+    w->read_only = firmware_tables(base, base + length);
     uint32_t flags = type == 1 ? MEMORY_DEVICE : type == 2 ? MEMORY_COMBINE : 0;
     status = memory_window(payer, base, length / PAGE_SIZE, flags, &w->memory);
     if (status == VX_OK)

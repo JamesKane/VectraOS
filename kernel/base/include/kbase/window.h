@@ -18,12 +18,15 @@ struct window {
     uint32_t type, slot;   // slot: in the table of live ranges
     struct walk walk;      // the destructor's
     bool shut;             // the memory has no pages
+    bool read_only;        // firmware's tables: never written through it
     _Atomic bool unmapped; // no space has an entry of it
 };
 
 void window_register(void);
-// What no window may cover: every range of the memory map but MMIO, the
-// framebuffer excepted, and each range then forbidden.
+// What no window may cover: every range of the memory map but MMIO and ACPI's
+// memory, the framebuffer excepted, and each range then forbidden. A window
+// that touches ACPI's memory is cached and read-only: how firmware's tables
+// reach the device manager.
 void window_platform(const struct memory_range *ranges, uint32_t count, uint64_t framebuffer,
                      uint64_t framebuffer_size);
 void window_forbid(uint64_t base, uint64_t length); // at boot only

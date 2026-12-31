@@ -126,6 +126,7 @@ static const struct memory_range machine_map[] = {
     {RAM, 0x10000000, MEMORY_FREE, 0},
     {DEV + 0x100000, 0x10000, MEMORY_RESERVED, 0},
     {DEV + 0x200000, 0x10000, MEMORY_MMIO, 0},
+    {DEV + 0x400000, 0x10000, MEMORY_ACPI_RECLAIM, 0},
 };
 
 static uint64_t top;
@@ -133,7 +134,7 @@ static uint64_t top;
 static void start(void)
 {
     boot(1);
-    window_platform(machine_map, 3, DEV + 0x100000, 0x2000);
+    window_platform(machine_map, 4, DEV + 0x100000, 0x2000);
     window_forbid(DEV + 0x300000, PAGE_SIZE);
     CHECK(CALL(lease_root, 0) == VX_OK);
     top = RESULT;
@@ -274,8 +275,25 @@ static void test_last_handle(void)
     CHECK(CALL(info, w) == VX_REVOKED);
 }
 
+// Firmware's tables: a cached window, and no way to write through it.
+static void test_tables(void)
+{
+    start();
+    uint64_t at = DEV + 0x400000;
+    CHECK(CALL(window_create, top, at, PAGE_SIZE, 1) == VX_INVALID);
+    CHECK(CALL(window_create, top, at, PAGE_SIZE, 2) == VX_INVALID);
+    uint64_t w = window(top, at, 2, 3);
+    CHECK(CALL(map, own_domain, w, 0, PAGE_SIZE, 0, VX_MAP_READ | VX_MAP_WRITE) == VX_NO_RIGHTS);
+    CHECK(CALL(map, own_domain, w, 0, PAGE_SIZE, 0, VX_MAP_READ) == VX_OK);
+    CHECK(CALL(protect, own_domain, RESULT, PAGE_SIZE, VX_MAP_READ | VX_MAP_WRITE) != VX_OK);
+    CHECK(CALL(window_create, w, at + PAGE_SIZE, PAGE_SIZE, 3) == VX_OK);
+    CHECK(CALL(map, own_domain, RESULT, 0, PAGE_SIZE, 0, VX_MAP_READ | VX_MAP_WRITE) ==
+          VX_NO_RIGHTS);
+}
+
 int main(void)
 {
+    test_tables();
     test_create();
     test_divide();
     test_map_and_destroy();
