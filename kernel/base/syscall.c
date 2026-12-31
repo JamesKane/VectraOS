@@ -6,6 +6,7 @@
 #include <kbase/fault.h>
 #include <kbase/ipc.h>
 #include <kbase/klogring.h>
+#include <kbase/lease.h>
 #include <kbase/pager.h>
 #include <kbase/random.h>
 #include <kbase/signal.h>
@@ -857,6 +858,130 @@ static uint32_t op_destroy(struct call *c)
     return VX_OK;
 }
 
+// ---- leases ----
+
+#define LEASE_RIGHTS (VX_R_GRANT | VX_R_INSPECT | VX_R_MANAGE)
+
+static struct lease *lease_of(struct call *c)
+{
+    return (struct lease *)c->handle[0].object;
+}
+
+static uint32_t op_lease_root(struct call *c)
+{
+    if (!(c->domain->authorities & VX_AUTH_HARDWARE))
+        return VX_NO_RIGHTS;
+    struct lease *l;
+    uint32_t status = lease_root(c->domain->account, &l);
+    if (status != VX_OK)
+        return status;
+    c->result[1] = lease_rsdp();
+    // Without DESTROY: the root is not ended.
+    return give(c, &l->object, LEASE_RIGHTS);
+}
+
+// Fills the child's lists from user memory, each copied once.
+static uint32_t lease_read(struct call *c, struct lease *l, const struct vx_lease_spec *spec)
+{
+    struct space *s = &c->domain->space;
+    uint32_t status = lease_room(l);
+    if (status == VX_OK && l->mmio_count)
+        status =
+            space_copy_in(s, l->lists->mmio, spec->mmio, l->mmio_count * sizeof l->lists->mmio[0]);
+    if (status == VX_OK && l->port_count)
+        status = space_copy_in(s, l->lists->ports, spec->ports,
+                               l->port_count * sizeof l->lists->ports[0]);
+    if (status == VX_OK && l->line_count)
+        status = space_copy_in(s, l->lists->lines, spec->lines,
+                               l->line_count * sizeof l->lists->lines[0]);
+    if (status == VX_OK && l->identity_count)
+        status = space_copy_in(s, l->identity, spec->identities,
+                               l->identity_count * sizeof l->identity[0]);
+    return status;
+}
+
+static uint32_t op_lease_derive(struct call *c)
+{
+    struct vx_lease_spec spec;
+    uint32_t status = space_copy_in(&c->domain->space, &spec, c->a[1], sizeof spec);
+    if (status != VX_OK)
+        return status;
+    if (spec.mmio_count > VX_LEASE_LIST_MAX || spec.port_count > VX_LEASE_LIST_MAX ||
+        spec.line_count > VX_LEASE_LIST_MAX || spec.identity_count > VX_LEASE_LIST_MAX ||
+        spec.reserved || spec.flags & ~(VX_LEASE_PRESSURE | VX_LEASE_TRACE))
+        return VX_INVALID;
+    struct lease *l;
+    status = lease_new(c->domain->account, &l);
+    if (status != VX_OK)
+        return status;
+    l->mmio_count = spec.mmio_count;
+    l->port_count = spec.port_count;
+    l->line_count = spec.line_count;
+    l->identity_count = spec.identity_count;
+    l->traps = spec.traps;
+    l->flags = spec.flags;
+    status = lease_read(c, l, &spec);
+    if (status == VX_OK)
+        status = lease_link(lease_of(c), l, spec.vectors);
+    if (status != VX_OK) {
+        object_drop(&l->object); // never linked: its destructor frees the lists
+        return status;
+    }
+    return give(c, &l->object, LEASE_RIGHTS | VX_R_DESTROY);
+}
+
+// Restarts until the subtree is clear.
+static uint32_t op_lease_end(struct call *c)
+{
+    struct op *op = &c->thread->op;
+    bool first = false, more = false;
+    if (op->number) {
+        more = lease_sever_step(lease_of(c));
+    } else {
+        if (c->a[1] > 1)
+            return VX_INVALID;
+        uint32_t status = lease_end_step(lease_of(c), c->a[1], &first, &more);
+        if (status != VX_OK)
+            return status;
+    }
+    if (more) {
+        keep(c);
+        c->again = true;
+    } else {
+        thread_release_op(c->thread);
+    }
+    return VX_OK;
+}
+
+static uint32_t op_lease_done(struct call *c)
+{
+    struct op *op = &c->thread->op;
+    if (!op->number) {
+        uint32_t status = lease_done(lease_of(c));
+        if (status != VX_OK)
+            return status;
+    }
+    if (lease_sever_step(lease_of(c))) {
+        keep(c);
+        c->again = true;
+    } else {
+        thread_release_op(c->thread);
+    }
+    return VX_OK;
+}
+
+static uint32_t op_lease_state(struct call *c)
+{
+    c->result[0] = lease_state_of(lease_of(c));
+    return VX_OK;
+}
+
+static uint32_t op_lease_notify(struct call *c)
+{
+    return lease_notify(lease_of(c), object_weak(c->handle[1].object), c->a[2], c->a[3],
+                        c->domain->account);
+}
+
 // A call in flight keeps its place in thread->op: it is never sent twice.
 static uint32_t op_call(struct call *c)
 {
@@ -1058,6 +1183,12 @@ static uint32_t op_heartbeat(struct call *c)
 
 static uint32_t (*const operation[VX_OP_END])(struct call *) = {
     [VX_OP_close] = op_close,
+    [VX_OP_lease_root] = op_lease_root,
+    [VX_OP_lease_derive] = op_lease_derive,
+    [VX_OP_lease_end] = op_lease_end,
+    [VX_OP_lease_done] = op_lease_done,
+    [VX_OP_lease_state] = op_lease_state,
+    [VX_OP_lease_notify] = op_lease_notify,
     [VX_OP_attenuate] = op_attenuate,
     [VX_OP_copy] = op_copy,
     [VX_OP_info] = op_info,
@@ -1169,6 +1300,7 @@ void sync_register(void)
     ipc_register();
     debug_register();
     waitset_register();
+    lease_register();
     addr_init();
 }
 

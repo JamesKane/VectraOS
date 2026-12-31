@@ -298,10 +298,10 @@ All are M4.
 
 | # | Operation | Arguments → results | Needs |
 |---|---|---|---|
-| 67 | `lease_root` | → handle, RSDP address | the HARDWARE authority. There is one root lease; each call returns a handle to it |
-| 68 | `lease_derive` | lease, `vx_lease_spec` → handle | MANAGE; a subset |
-| 69 | `lease_end` | lease, gone | DESTROY |
-| 70 | `lease_done` | lease | MANAGE |
+| 67 | `lease_root` | → handle, RSDP address | the HARDWARE authority. There is one root lease; each call returns a handle to it, without DESTROY: it is not ended |
+| 68 | `lease_derive` | lease, `vx_lease_spec` → handle | MANAGE; a subset (else `INVALID`). `REVOKED` from a lease past held, `LIMIT` past its vectors or 8 deep |
+| 69 | `lease_end` | lease, gone | DESTROY. A held lease without `gone` starts quiescing and answers `BUSY` |
+| 70 | `lease_done` | lease | MANAGE. `INVALID` while held |
 | 71 | `lease_state` | lease → state | INSPECT |
 | 72 | `lease_notify` | lease, signal, quiesce bits, clear bits | INSPECT; RAISE. One binding per signal, at most 16; both zero unbinds it |
 | 73 | `window_create` | parent, base, length, type (1 device, 2 write-combine, 3 cached) → handle | lease MANAGE, or window MANAGE to divide it (the child has the same type and at most the parent handle's MAP rights) |
@@ -462,6 +462,7 @@ are copied once into the kernel, validated there, and not read again
 | mappings per domain | 8,192 |
 | sources per Wait_Set, Wait_Sets per source | 63, 8 |
 | port ranges per domain | 16 |
+| lease nesting | 8 |
 | signal bindings per source | 16 |
 | quiesce sets, interrupt line vectors (machine) | 128, 252 |
 

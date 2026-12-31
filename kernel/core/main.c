@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include <abi/abi.h>
+#include <kbase/lease.h>
 #include <kbase/domain.h>
 #include <kbase/asid.h>
 #include <kbase/frame.h>
@@ -359,6 +360,7 @@ void kernel_main(const struct bootinfo *info)
     domain_register();
     thread_register();
     sync_register();
+    lease_platform(info->rsdp);
     sched_init(1);
     asid_init(machine_asids());
     if (info->entropy_bytes)
