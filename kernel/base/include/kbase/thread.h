@@ -48,7 +48,12 @@ struct op {
     struct weak receiving; // an endpoint this thread waited on to receive
     bool replied;          // reply_recv: the reply half is done
     struct pager_op page;  // mem_supply, mem_dirty, mem_evict, mem_fail
-    struct object *doomed; // destroy waiting for a window or line to be gone, held
+    struct object *doomed; // destroy waiting for a window, line or stream to be gone, held
+    // stream_attach's and stream_detach's record, the caller's to let go.
+    struct attachment *attach, *detach;
+    struct user_pins out; // attach's part of its output
+    uint64_t segments;    // written so far
+    struct vx_segment last;
 };
 
 struct thread {

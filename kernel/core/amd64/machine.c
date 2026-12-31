@@ -371,6 +371,11 @@ bool machine_line_valid(uint32_t number)
     return number >= ioapic_base && number - ioapic_base < ioapic_inputs;
 }
 
+bool machine_dma_coherent(void)
+{
+    return true;
+}
+
 bool machine_has_ports(void)
 {
     return true;

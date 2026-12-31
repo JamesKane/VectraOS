@@ -17,7 +17,7 @@ change costs no host-OS boot.
 |---|---|
 | kernel on Sky1: PL011 from DBG2, 12 mixed cores, GIC-700 and ITS, SBSA watchdog | cpufreq, thermal, idle states (M12) |
 | ACPI tables and namespace, PCIe enumeration (MCFG) in devmgr | power, clock and reset providers, unless the NIC path needs one (written here, on M4's claim mechanism) |
-| SMMUv3 on the PCIe unit (`0x0B010000`), taken over from firmware if on | display unit (M10), NPU (after RC1) |
+| SMMUv3 on the PCIe unit (`0x0B010000`), taken over from firmware if on; reserved streams (RMR), moved here from M4 ([M04-2](lld/M04-2-streams-smmu.md) §1) | display unit (M10), NPU (after RC1) |
 | RTL8126 driver with its microcode | NVMe (M7), USB (M10) |
 | the M5 remote set and warm boot on real devices; base image; default boot entry | writing any disk from VectraOS (M7) |
 

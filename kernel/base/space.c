@@ -812,6 +812,10 @@ uint32_t space_resize(struct memory *m, uint64_t pages, struct resize *rs, bool 
         if (status != VX_OK)
             return status;
         LOCKED(&m->lock);
+        if (pages < m->pages && m->attached) {
+            memory_unclaim(m);
+            return VX_BUSY;
+        }
         rs->started = true;
         rs->pages = pages;
         rs->at = pages < m->pages ? pages : MEMORY_PAGES_MAX; // a grow frees nothing
@@ -827,8 +831,11 @@ uint32_t space_resize(struct memory *m, uint64_t pages, struct resize *rs, bool 
     {
         LOCKED(&m->lock);
         more = m->trim_from == m->pages && m->tree && !memory_trim(m, &rs->at, SPACE_STEP, false);
-        if (!more)
+        if (!more) {
             memory_unclaim(m);
+            // Nothing is left for a release of the call to hand on.
+            rs->started = false;
+        }
     }
     pager_reap(m);
     *done = !more;

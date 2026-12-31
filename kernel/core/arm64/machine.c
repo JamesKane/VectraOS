@@ -261,6 +261,11 @@ static void gic_wait(void)
     }
 }
 
+bool machine_dma_coherent(void)
+{
+    return false;
+}
+
 bool machine_has_ports(void)
 {
     return false;

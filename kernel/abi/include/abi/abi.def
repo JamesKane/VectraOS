@@ -137,7 +137,7 @@ VX_OP(77, line_info, 4, H1(LINE, INSPECT), NONE, NONE)
 VX_OP(78, line_steer, 4, H1(LINE, MANAGE), NONE, NONE)
 VX_OP(79, stream_create, 4, H1(LEASE, MANAGE), NONE, NONE)
 VX_OP(80, stream_attach, 4, H1(STREAM, MANAGE), H1(MEMORY, 0), NONE)
-VX_OP(81, stream_detach, 4, H1(STREAM, MANAGE), H1(MEMORY, 0), NONE)
+VX_OP(81, stream_detach, 4, H1(STREAM, MANAGE), NONE, NONE)
 VX_OP(82, stream_reach, 4, H1(STREAM, MANAGE), NONE, NONE)
 VX_OP(83, stream_notify, 4, H1(STREAM, MANAGE), H1(SIGNAL, SIGNAL_RAISE), NONE)
 VX_OP(84, stream_faults, 4, H1(STREAM, MANAGE), NONE, NONE)
@@ -149,4 +149,6 @@ VX_OP(89, trap_call, 4, H1(TRAP, TRAP_INVOKE), NONE, NONE)
 VX_OP(90, quiesce_register, 4, H1(WINDOW, MANAGE), NONE, NONE)
 // Watchdog.
 VX_OP(91, heartbeat, 3, NONE, NONE, NONE)
+// DMA: a PCI segment's bridge windows.
+VX_OP(92, stream_exclude, 4, H1(LEASE, MANAGE), NONE, NONE)
 #endif

@@ -9,6 +9,7 @@
 #include <kbase/lease.h>
 #include <kbase/line.h>
 #include <kbase/ports.h>
+#include <kbase/iommu.h>
 #include <kbase/pager.h>
 #include <kbase/random.h>
 #include <kbase/signal.h>
@@ -144,6 +145,8 @@ static uint32_t op_info(struct call *c)
         LOCKED(&m->lock);
         c->result[2] = m->pages;
         c->result[3] = m->flags;
+    } else if (o->kind == VX_KIND_STREAM) {
+        stream_info((struct stream *)o, &c->result[2], &c->result[3]);
     } else if (o->kind == VX_KIND_DOMAIN) {
         c->result[2] = ((struct domain *)o)->id;
     } else if (o->kind == VX_KIND_THREAD) {
@@ -866,6 +869,8 @@ static uint32_t op_badge_create(struct call *c)
 
 static bool taken_apart(struct object *o)
 {
+    if (o->kind == VX_KIND_STREAM)
+        return stream_gone((struct stream *)o);
     if (o->kind == VX_KIND_LINE)
         return atomic_load(&((struct line *)o)->detached);
     return atomic_load(&((struct window *)o)->unmapped);
@@ -883,7 +888,10 @@ static uint32_t destroy_held(struct call *c)
             return VX_REVOKED;
         keep(c);
         op->doomed = o;
-        object_end(o);
+        if (o->kind == VX_KIND_STREAM)
+            stream_destroy((struct stream *)o); // its holder's word for the device
+        else
+            object_end(o);
     }
     (void)object_work(8, 0);
     if (taken_apart(o))
@@ -896,10 +904,10 @@ static uint32_t destroy_held(struct call *c)
 static uint32_t op_destroy(struct call *c)
 {
     if (c->thread->op.doomed || c->handle[0].object->kind == VX_KIND_WINDOW ||
-        c->handle[0].object->kind == VX_KIND_LINE)
+        c->handle[0].object->kind == VX_KIND_LINE || c->handle[0].object->kind == VX_KIND_STREAM)
         return destroy_held(c);
     if (c->handle[0].object->kind != VX_KIND_BADGE)
-        return VX_UNSUPPORTED; // streams are M4
+        return VX_UNSUPPORTED;
     badge_revoke((struct badge *)c->handle[0].object);
     return VX_OK;
 }
@@ -1090,6 +1098,182 @@ static uint32_t op_line_steer(struct call *c)
     if (status != VX_OK)
         return status;
     return space_copy_out(&c->domain->space, c->a[3], &v, sizeof v);
+}
+
+static struct stream *stream_of(struct call *c)
+{
+    return (struct stream *)c->handle[0].object;
+}
+
+static uint32_t op_stream_create(struct call *c)
+{
+    struct vx_dma_identity id;
+    uint32_t status = space_copy_in(&c->domain->space, &id, c->a[1], sizeof id);
+    if (status != VX_OK)
+        return status;
+    struct stream *s;
+    status = stream_new(c->domain->account, lease_of(c), &id, &s);
+    if (status == STREAM_WAIT) { // the unit's command queue is full
+        c->again = true;
+        return VX_OK;
+    }
+    if (status != VX_OK)
+        return status;
+    return give(c, (struct object *)s, VX_R_GRANT | VX_R_INSPECT | VX_R_DESTROY | VX_R_MANAGE);
+}
+
+// A canceled attach detaches what it did, and a canceled detach goes on.
+static bool canceled(struct call *c)
+{
+    return atomic_exchange(&c->thread->cancel, 0);
+}
+
+static uint32_t op_stream_attach(struct call *c)
+{
+    struct op *op = &c->thread->op;
+    uint64_t offset = c->a[2], pages = c->a[3], direction = c->a[4], out = c->a[5];
+    if (!op->attach) {
+        if (direction < 1 || direction > 3)
+            return VX_INVALID;
+        uint32_t need = (direction & 1 ? VX_R_MEMORY_MAP_READ : 0) |
+                        (direction & 2 ? VX_R_MEMORY_MAP_READ | VX_R_MEMORY_MAP_WRITE : 0);
+        if (need & ~c->handle[1].rights)
+            return VX_NO_RIGHTS;
+        struct attachment *r;
+        uint32_t status =
+            stream_attach_begin(stream_of(c), (struct memory *)c->handle[1].object, offset, pages,
+                                (uint32_t)direction, c->domain->account, &r);
+        if (status != VX_OK)
+            return status;
+        keep(c);
+        op->attach = r;
+        op->next = 0;
+        op->segments = 0;
+    } else if (canceled(c)) {
+        thread_release_op(c->thread);
+        return VX_CANCELED;
+    }
+    struct attachment *r = op->attach;
+    uint64_t upto = op->next + STREAM_STEP < pages ? op->next + STREAM_STEP : pages;
+    uint32_t status = VX_OK;
+    // A step's part of the output, before anything is mapped: unconfined, a
+    // segment a page at most; behind a unit, the one, written at the end.
+    bool confined = stream_confined(r);
+    size_t first = op->segments && !confined ? op->segments - 1 : 0;
+    size_t count = confined ? 1 : upto - op->next + (op->segments ? 1 : 0);
+    status = space_pin(&c->domain->space, out + first * sizeof(struct vx_segment),
+                       count * sizeof(struct vx_segment), &op->out);
+    if (status == WAIT_BLOCKED)
+        return status;
+    if (status == VX_OK)
+        status = stream_attach_take(r, upto);
+    if (status == WAIT_BLOCKED) {
+        space_unpin(&op->out);
+        return status;
+    }
+    if (status == VX_OK)
+        status = stream_attach_map(r);
+    if (status != VX_OK) {
+        thread_release_op(c->thread);
+        return status;
+    }
+    if (!confined) {
+        // Frames that follow one another are one segment: the last is written
+        // again as it grows.
+        for (uint64_t i = op->next; i < upto; i++) {
+            uint64_t pa = stream_attach_address(r, i);
+            if (op->segments && op->last.address + op->last.length == pa) {
+                op->last.length += PAGE_SIZE;
+            } else {
+                op->last = (struct vx_segment){pa, PAGE_SIZE};
+                op->segments++;
+            }
+            space_pins_write(&op->out, (op->segments - 1 - first) * sizeof op->last, &op->last,
+                             sizeof op->last);
+        }
+    }
+    op->next = upto;
+    if (upto < pages) {
+        space_unpin(&op->out);
+        c->again = true;
+        return VX_OK;
+    }
+    if (confined) {
+        struct vx_segment g = {stream_attach_address(r, 0), pages * PAGE_SIZE};
+        space_pins_write(&op->out, 0, &g, sizeof g);
+        op->segments = 1;
+    }
+    c->result[0] = op->segments;
+    stream_attach_commit(r);
+    op->attach = nullptr;
+    thread_release_op(c->thread);
+    return VX_OK;
+}
+
+// Restarts until the unit can no longer reach the pages.
+static uint32_t op_stream_detach(struct call *c)
+{
+    struct op *op = &c->thread->op;
+    if (!op->detach) {
+        struct attachment *r;
+        uint32_t status = stream_detach_begin(stream_of(c), c->a[1], c->a[2], &r);
+        if (status != VX_OK)
+            return status;
+        keep(c);
+        op->detach = r;
+    } else if (canceled(c)) {
+        thread_release_op(c->thread);
+        return VX_CANCELED;
+    }
+    (void)object_work(8, 0);
+    uint32_t status = stream_detach_wait(op->detach);
+    if (status == STREAM_WAIT) {
+        c->again = true;
+        return VX_OK;
+    }
+    op->detach = nullptr; // let go by the wait
+    thread_release_op(c->thread);
+    return status;
+}
+
+static uint32_t op_stream_reach(struct call *c)
+{
+    return stream_reach(stream_of(c), c->a[1], c->a[2]);
+}
+
+static uint32_t op_stream_notify(struct call *c)
+{
+    return stream_notify(stream_of(c), object_weak(c->handle[1].object), c->a[2]);
+}
+
+static uint32_t op_stream_faults(struct call *c)
+{
+    uint64_t max = c->a[2] < STREAM_FAULTS ? c->a[2] : STREAM_FAULTS;
+    struct user_pins out;
+    // Before anything is taken off the ring.
+    uint32_t status =
+        space_pin(&c->domain->space, c->a[1], max * sizeof(struct vx_stream_fault), &out);
+    if (status != VX_OK)
+        return status;
+    struct vx_stream_fault found[STREAM_FAULTS];
+    uint32_t n = stream_faults(stream_of(c), found, (uint32_t)max);
+    space_pins_write(&out, 0, found, n * sizeof found[0]);
+    space_unpin(&out);
+    c->result[0] = n;
+    return VX_OK;
+}
+
+static uint32_t op_stream_exclude(struct call *c)
+{
+    if (!lease_is_root(lease_of(c)))
+        return VX_NO_RIGHTS;
+    if (c->a[1] > UINT32_MAX || c->a[3] > IOMMU_EXCLUDED)
+        return VX_INVALID;
+    struct vx_range ranges[IOMMU_EXCLUDED];
+    uint32_t status = space_copy_in(&c->domain->space, ranges, c->a[2], c->a[3] * sizeof ranges[0]);
+    if (status != VX_OK)
+        return status;
+    return stream_exclude((uint32_t)c->a[1], ranges, (uint32_t)c->a[3]);
 }
 
 static uint32_t op_ports_grant(struct call *c)
@@ -1310,6 +1494,13 @@ static uint32_t (*const operation[VX_OP_END])(struct call *) = {
     [VX_OP_line_info] = op_line_info,
     [VX_OP_line_steer] = op_line_steer,
     [VX_OP_ports_grant] = op_ports_grant,
+    [VX_OP_stream_create] = op_stream_create,
+    [VX_OP_stream_attach] = op_stream_attach,
+    [VX_OP_stream_detach] = op_stream_detach,
+    [VX_OP_stream_reach] = op_stream_reach,
+    [VX_OP_stream_notify] = op_stream_notify,
+    [VX_OP_stream_faults] = op_stream_faults,
+    [VX_OP_stream_exclude] = op_stream_exclude,
     [VX_OP_lease_root] = op_lease_root,
     [VX_OP_lease_derive] = op_lease_derive,
     [VX_OP_lease_end] = op_lease_end,
@@ -1431,6 +1622,7 @@ void sync_register(void)
     window_register();
     line_register();
     ports_register();
+    stream_register();
     addr_init();
 }
 

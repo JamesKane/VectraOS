@@ -14,7 +14,7 @@ int main(void)
     // Dense from 1, in order.
     for (unsigned i = 0; i < sizeof numbers / sizeof numbers[0]; i++)
         CHECK(numbers[i] == i + 1);
-    CHECK(VX_OP_END == 92);
+    CHECK(VX_OP_END == 93);
     CHECK(VX_OP_addr_wait == 32 && VX_OP_call == 48 && VX_OP_debug_stop == 62);
     CHECK(offsetof(struct vx_received, msg) == 32);
     CHECK(offsetof(struct vx_support, frames_total) == 8 * 8);

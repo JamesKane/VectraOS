@@ -24,6 +24,10 @@ of a refused unit.
 |---|---|
 | adopt, kept memory, BootInfo's kept ranges, the warm-boot rows of §4.8 (D2, D3, D8) | M5, with warm boot |
 | take over (§4.1) | M6, with the board |
+| reserved streams and ranges: IORT RMR, reserved domains, claim and release, quench to reserved, `R` = 0 | M6, with the board: QEMU has no such range |
+
+Until then a unit the IORT gives a reserved range is not touched: its devices
+keep what firmware set up, and streams behind it are Unsupported.
 
 ### 1.1 Changes to the design pages
 
@@ -355,6 +359,13 @@ A command error (`GERROR.CMDQ_ERR`): replace the command at `CONS` with a
 until this one has**: the command replaced may have been an invalidation.
 `EVENTQ_ABT_ERR` and MSI abort bits are acknowledged and counted. `SFM_ERR`
 wedges the unit.
+
+**As built (M4):** a waiting call is reissued at once, without the 100 µs
+sleep: the kernel has no sleep that resumes a call. The thread is preemptible
+between tries, and only a wedging unit keeps it trying for long.
+A destructor returns `JOB_AGAIN` only for the unit. Waiting for an attach in
+flight or for the stream job it parks, and the last of them queues it again:
+the work queues are per core, and what it waits for may be behind it.
 
 ### 4.6 End, freeze and release
 

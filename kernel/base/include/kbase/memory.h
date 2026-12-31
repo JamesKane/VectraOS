@@ -33,6 +33,7 @@ struct memory {
     struct list_node mappings; // mapping records
     uint32_t writers;          // mappings with write access
     uint64_t base;             // a window's first address
+    uint32_t attached;         // DMA attachments: no shrink while any
     // The one that is changing the memory, from its first step to its last
     // (M01-3 §2.2): VX_OP_mem_resize, supply, dirty, evict or fail; 0 for none.
     uint32_t operation;

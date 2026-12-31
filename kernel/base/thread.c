@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include <abi/abi.h>
+#include <kbase/iommu.h>
 #include <kbase/donate.h>
 #include <kbase/ipc.h>
 #include <kbase/sched.h>
@@ -206,6 +207,12 @@ void thread_release_op(struct thread *t)
     pager_abandon(t);
     if (op->doomed)
         object_drop(op->doomed);
+    // Neither waits nor unpins: the stream's job does.
+    if (op->attach)
+        stream_attach_abort(op->attach);
+    if (op->detach)
+        stream_detach_abort(op->detach);
+    space_unpin(&op->out);
     if (op->memory) {
         // At most one of these has anything of its own.
         space_resize_abort(op->memory, &op->resize);

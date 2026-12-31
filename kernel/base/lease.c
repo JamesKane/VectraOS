@@ -100,6 +100,13 @@ static bool identity_within(const struct vx_dma_identity *d, const struct lease 
         (d->type == 1 && (d->requester > UINT32_C(0xFFFFFF) || d->name[0])) ||
         d->name[sizeof d->name - 1])
         return false;
+    // Zero after the name: one spelling for one device.
+    bool ended = false;
+    for (size_t i = 0; i < sizeof d->name; i++) {
+        if (ended && d->name[i])
+            return false;
+        ended = ended || !d->name[i];
+    }
     for (uint32_t i = 0; !p->all && i < p->identity_count; i++)
         if (memcmp(&p->identity[i], d, sizeof *d) == 0)
             return true;
@@ -225,6 +232,16 @@ bool lease_holds_ports(const struct lease *l, uint16_t base, uint32_t count)
     if (count > UINT16_MAX) // every port: more than one entry can name
         return l->all;
     return ports_within(&r, l);
+}
+
+bool lease_holds_identity(const struct lease *l, const struct vx_dma_identity *d)
+{
+    return identity_within(d, l);
+}
+
+bool lease_is_root(const struct lease *l)
+{
+    return l == root;
 }
 
 bool lease_holds_line(const struct lease *l, uint32_t number)

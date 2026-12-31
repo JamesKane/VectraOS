@@ -380,3 +380,8 @@ bool machine_ports_kernel(uint32_t base, uint32_t count)
 {
     return base < 0x3f9 && base + count > 0x3f8;
 }
+
+bool machine_dma_coherent(void)
+{
+    return true;
+}

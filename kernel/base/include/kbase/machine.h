@@ -125,6 +125,9 @@ void machine_line_close(uint32_t number);
 // VX_OK, or VX_BUSY while it cannot be moved.
 uint32_t machine_line_steer(uint32_t number, unsigned core);
 
+// Whether a device with no IOMMU in front sees the caches.
+bool machine_dma_coherent(void);
+
 // ---- I/O ports ----
 // An arch with them gives each thread its domain's bitmap (ports.h) before it
 // runs, anew when the generation has changed.
