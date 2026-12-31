@@ -295,3 +295,158 @@ enum acpi_error acpi_parse(const struct acpi_memory *m, uint64_t rsdp, enum acpi
         console_from_gas(&spcr, 40, (uint32_t)field(&spcr, 36, 1), &out->console);
     return madt && out->cpus ? ACPI_OK : ACPI_NO_MADT;
 }
+
+// ---- IORT (Arm DEN 0049) ----
+
+#define IORT_NODES_MAX 128
+#define IORT_MAPPINGS_MAX 64
+#define NODE_NAMED 1
+#define NODE_ROOT_COMPLEX 2
+#define NODE_SMMU 3
+#define NODE_SMMUV3 4
+#define NODE_RMR 6
+
+struct iort_walk {
+    struct table t;
+    uint32_t smmu_at[IORT_SMMUS]; // node offsets, as mappings name them
+};
+
+// The node at offset `at`, if it lies inside the table.
+static bool iort_node(const struct table *t, uint32_t at, struct table *node)
+{
+    if (at < HEADER || at > t->length || t->length - at < 16)
+        return false;
+    uint32_t length = (uint32_t)le(t->data + at + 1, 2);
+    if (length < 16 || length > t->length - at)
+        return false;
+    *node = (struct table){.data = t->data + at, .length = length};
+    return true;
+}
+
+static int iort_smmu_of(const struct iort_walk *w, const struct iort *out, uint32_t reference)
+{
+    for (uint32_t i = 0; i < out->smmus; i++) {
+        if (w->smmu_at[i] == reference)
+            return (int)i;
+    }
+    return -1;
+}
+
+static struct iort_named *iort_named_new(const struct table *node, uint32_t smmu, struct iort *out)
+{
+    if (out->nameds == IORT_NAMED)
+        return nullptr;
+    struct iort_named *d = &out->named[out->nameds];
+    uint32_t i = 0;
+    while (i + 1 < sizeof d->name && 29 + i < node->length && node->data[29 + i]) {
+        d->name[i] = (char)node->data[29 + i];
+        i++;
+    }
+    if (!i)
+        return nullptr;
+    d->smmu = smmu;
+    out->nameds++;
+    return d;
+}
+
+// The mappings of a root complex, a named component or a reserved range.
+static void iort_mappings(const struct iort_walk *w, const struct table *node, struct iort *out)
+{
+    uint8_t type = node->data[0];
+    uint32_t count = (uint32_t)field(node, 8, 4), at = (uint32_t)field(node, 12, 4);
+    if (count > IORT_MAPPINGS_MAX) {
+        out->incomplete = true;
+        count = IORT_MAPPINGS_MAX;
+    }
+    struct iort_named *named = nullptr;
+    for (uint32_t i = 0; i < count; i++, at += 20) {
+        if (at < 16 || at > node->length || node->length - at < 20) {
+            out->incomplete = true;
+            return;
+        }
+        uint32_t input = (uint32_t)field(node, at, 4), more = (uint32_t)field(node, at + 4, 4);
+        uint32_t output = (uint32_t)field(node, at + 8, 4);
+        bool single = field(node, at + 16, 4) & 1;
+        int n = iort_smmu_of(w, out, (uint32_t)field(node, at + 12, 4));
+        if (n < 0)
+            continue; // straight to an ITS
+        struct iort_smmu *u = &out->smmu[n];
+        uint32_t last, ids = single ? 0 : more;
+        if (ckd_add(&last, output, ids)) {
+            out->incomplete = true;
+            continue;
+        }
+        if (type == NODE_RMR) {
+            u->reserved = true;
+        } else if (type == NODE_ROOT_COMPLEX) {
+            uint32_t segment = (uint32_t)field(node, 28, 4);
+            if (single || out->maps == IORT_MAPS || segment > 0xffff || input > 0xffff ||
+                more > 0xffff - input) {
+                out->incomplete = true;
+                continue;
+            }
+            out->map[out->maps++] =
+                (struct iort_map){segment << 16 | input, more + 1, output, (uint32_t)n};
+        } else {
+            // A named component's ids, one at a time.
+            if (!named)
+                named = iort_named_new(node, (uint32_t)n, out);
+            for (uint32_t k = 0; k <= ids && k <= IORT_SIDS; k++) {
+                if (!named || named->smmu != (uint32_t)n || named->sids == IORT_SIDS) {
+                    out->incomplete = true;
+                    break;
+                }
+                named->sid[named->sids++] = output + k;
+            }
+        }
+        if (last > u->max_sid)
+            u->max_sid = last;
+    }
+}
+
+bool acpi_parse_iort(const void *table, size_t length, struct iort *out)
+{
+    memset(out, 0, sizeof *out);
+    const uint8_t *p = table;
+    if (!p || length < HEADER + 12 || length > TABLE_MAX || memcmp(p, "IORT", 4) != 0 ||
+        le(p + 4, 4) != length || !sums_to_zero(p, length))
+        return false;
+    struct iort_walk w = {.t = {.data = p, .length = (uint32_t)length}};
+    uint32_t nodes = (uint32_t)field(&w.t, 36, 4), first = (uint32_t)field(&w.t, 40, 4);
+    if (nodes > IORT_NODES_MAX) {
+        out->incomplete = true;
+        nodes = IORT_NODES_MAX;
+    }
+    // The units first: mappings point at them from anywhere in the table.
+    for (unsigned pass = 0; pass < 2; pass++) {
+        uint32_t at = first;
+        for (uint32_t i = 0; i < nodes; i++) {
+            struct table node;
+            if (!iort_node(&w.t, at, &node)) {
+                out->incomplete = true;
+                break;
+            }
+            uint8_t type = node.data[0];
+            if (pass == 0 && (type == NODE_SMMUV3 || type == NODE_SMMU)) {
+                bool older = type == NODE_SMMU;
+                if (out->smmus == IORT_SMMUS || node.length < (older ? 32 : 60) ||
+                    !field(&node, 16, 8)) {
+                    out->incomplete = true;
+                } else {
+                    w.smmu_at[out->smmus] = at;
+                    out->smmu[out->smmus++] = (struct iort_smmu){
+                        .base = field(&node, 16, 8),
+                        .span = older ? field(&node, 24, 8) : 0x20000,
+                        .older = older,
+                        .event_gsiv = older ? 0 : (uint32_t)field(&node, 44, 4),
+                        .gerror_gsiv = older ? 0 : (uint32_t)field(&node, 52, 4),
+                    };
+                }
+            }
+            if (pass == 1 && (type == NODE_ROOT_COMPLEX || type == NODE_NAMED || type == NODE_RMR))
+                iort_mappings(&w, &node, out);
+            at += node.length;
+        }
+    }
+    return true;
+}

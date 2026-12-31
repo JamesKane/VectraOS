@@ -376,6 +376,17 @@ bool machine_dma_coherent(void)
     return true;
 }
 
+// No IOMMU is driven here yet: streams are unconfined, and say so.
+bool machine_iommu(const struct bootinfo *, uint64_t)
+{
+    return true;
+}
+
+void machine_dma_barrier(void)
+{
+    __asm__ volatile("mfence" ::: "memory");
+}
+
 bool machine_has_ports(void)
 {
     return true;

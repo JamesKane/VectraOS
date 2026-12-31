@@ -385,3 +385,8 @@ bool machine_dma_coherent(void)
 {
     return true;
 }
+
+void machine_dma_barrier(void)
+{
+    atomic_thread_fence(memory_order_seq_cst);
+}

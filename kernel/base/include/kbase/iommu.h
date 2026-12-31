@@ -8,7 +8,8 @@
 #include <kbase/memory.h>
 #include <stdatomic.h>
 
-#define IOMMU_UNITS 8
+// An IORT's, and one for what it failed to say.
+#define IOMMU_UNITS 9
 #define IOMMU_CLAIMS 128 // live and orphaned streams
 #define STREAM_SIDS 8
 #define STREAM_PAGES 512 // an attach
@@ -29,6 +30,10 @@ struct iommu_unit;
 
 // Called with no lock of the core's held but the ones named.
 struct iommu_ops {
+    // With none, before a stream id is first set: whatever the unit's table
+    // needs for it. VX_OK, VX_UNSUPPORTED, VX_LIMIT or VX_NO_MEMORY. May be
+    // null.
+    uint32_t (*prepare)(void *self, uint32_t sid);
     // Under the stream's lock. A translation of its own: VX_OK, VX_LIMIT,
     // VX_BUDGET or VX_NO_MEMORY. Its tables are charged to payer.
     uint32_t (*domain_new)(void *self, struct account *payer, void **domain);
@@ -72,6 +77,8 @@ uint32_t iommu_add_unit(const struct iommu_ops *ops, void *self, bool up, bool c
 // PCI requesters [first, first + count) of a segment (segment<<16 | bdf) reach
 // the unit as sid_base onwards.
 uint32_t iommu_route_pci(uint32_t first, uint32_t count, struct iommu_unit *u, uint32_t sid_base);
+// Every identity nothing else routes is behind u.
+void iommu_route_rest(struct iommu_unit *u);
 uint32_t iommu_route_named(const char *name, struct iommu_unit *u, const uint32_t *sids,
                            uint32_t n);
 

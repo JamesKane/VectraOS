@@ -76,3 +76,43 @@ enum acpi_error {
 // errors are for what nothing can run without.
 enum acpi_error acpi_parse(const struct acpi_memory *m, uint64_t rsdp, enum acpi_arch arch,
                            struct acpi_platform *out);
+
+// ---- IORT: what is behind which SMMUv3 (platform §3.8; M04-2 §4.1) ----
+
+#define IORT_SMMUS 8
+#define IORT_MAPS 32
+#define IORT_NAMED 8
+#define IORT_SIDS 8
+
+struct iort_smmu {
+    uint64_t base, span;              // of its registers
+    bool older;                       // an SMMUv1 or v2: nothing here drives it
+    uint32_t event_gsiv, gerror_gsiv; // 0: none wired
+    uint32_t max_sid;                 // the highest routed here
+    bool reserved;                    // an RMR node names a range behind it
+};
+
+// PCI requesters [first, first + count) (segment<<16 | bdf) reach smmu as
+// stream ids from sid.
+struct iort_map {
+    uint32_t first, count, sid, smmu;
+};
+
+struct iort_named {
+    char name[64];
+    uint32_t sid[IORT_SIDS];
+    uint32_t sids, smmu;
+};
+
+struct iort {
+    struct iort_smmu smmu[IORT_SMMUS];
+    struct iort_map map[IORT_MAPS];
+    struct iort_named named[IORT_NAMED];
+    uint32_t smmus, maps, nameds;
+    // Something did not fit or did not parse: what is missing here may be
+    // behind a unit, so no device can be called unconfined.
+    bool incomplete;
+};
+
+// table: the whole IORT, length bytes. False if it is not one.
+bool acpi_parse_iort(const void *table, size_t length, struct iort *out);

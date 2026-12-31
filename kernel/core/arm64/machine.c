@@ -266,6 +266,11 @@ bool machine_dma_coherent(void)
     return false;
 }
 
+void machine_dma_barrier(void)
+{
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+
 bool machine_has_ports(void)
 {
     return false;
@@ -276,9 +281,18 @@ bool machine_ports_kernel(uint32_t, uint32_t)
     return true;
 }
 
+// The kernel's own inputs, and the period it polls at.
+static uint64_t kernel_lines[1024 / 64];
+static uint64_t poll_ns;
+
+static bool kernel_line(uint32_t number)
+{
+    return number < 1024 && kernel_lines[number / 64] >> number % 64 & 1;
+}
+
 bool machine_line_valid(uint32_t number)
 {
-    return number >= FIRST_SPI && number < gic_inputs;
+    return number >= FIRST_SPI && number < gic_inputs && !kernel_line(number);
 }
 
 void machine_line_mask(uint32_t number, bool masked)
@@ -312,6 +326,24 @@ uint32_t machine_line_open(uint32_t number, uint32_t flags, unsigned core)
 void machine_line_close(uint32_t number)
 {
     machine_line_mask(number, true);
+}
+
+bool machine_kernel_line(uint32_t number)
+{
+    if (kernel_line(number))
+        return true; // one input serves two causes
+    if (!machine_line_valid(number))
+        return false;
+    (void)machine_line_open(number, 0, 0);
+    kernel_lines[number / 64] |= UINT64_C(1) << number % 64;
+    machine_line_mask(number, false);
+    return true;
+}
+
+void machine_poll_every(uint64_t ns)
+{
+    poll_ns = ns;
+    sched_keep_ticking(ns);
 }
 
 static void gic_start(const struct bootinfo *info, struct cpu *c)
@@ -638,6 +670,8 @@ static void interrupt(void)
     if (id == TIMER_PPI) {
         SYSREG_WRITE("cntv_ctl_el0", 0);
         sched_timer();
+        if (poll_ns && !machine_core())
+            machine_iommu_interrupt(0);
     } else if (id == SGI_STOP) {
         SYSREG_WRITE("icc_eoir1_el1", id);
         machine_park_if_stopped();
@@ -645,7 +679,10 @@ static void interrupt(void)
     } else if (id == SGI_FLUSH) {
         serve(here());
     } else if (id >= FIRST_SPI) {
-        line_arrived((uint32_t)id);
+        if (kernel_line((uint32_t)id))
+            machine_iommu_interrupt((uint32_t)id);
+        else
+            line_arrived((uint32_t)id);
     }
     SYSREG_WRITE("icc_eoir1_el1", id);
 }

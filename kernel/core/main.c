@@ -289,6 +289,19 @@ static bool trace_start(unsigned cores)
     return true;
 }
 
+// The end of the highest RAM, which bounds what a device may be given.
+static uint64_t ram_top(const struct memory_range *ranges, uint32_t count)
+{
+    uint64_t top = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t kind = ranges[i].kind;
+        if ((kind == MEMORY_FREE || kind == MEMORY_KERNEL || kind == MEMORY_BOOTFS) &&
+            ranges[i].base + ranges[i].size > top)
+            top = ranges[i].base + ranges[i].size;
+    }
+    return top;
+}
+
 static void support_init(const struct bootinfo *info)
 {
     // As many pages as the cores' entries need (F-kernel-21).
@@ -335,7 +348,7 @@ static void provoke(const char *line, size_t size, struct domain *first)
 
 // The kernel's own devices, which no lease gives: interrupt controllers, the
 // console, the watchdog, and configuration space of a bus no MCFG entry
-// decodes. IOMMU units join with the IORT reader (M4 step 2).
+// decodes. IOMMU units are added as machine_iommu finds them.
 static void forbid_windows(const struct bootinfo *info)
 {
     window_forbid(info->gicd, 0x10000);
@@ -411,6 +424,10 @@ void kernel_main(const struct bootinfo *info)
     if (!stack)
         panic("no kernel stack");
     machine_core_start(info, 0, stack);
+    // Before the first program: a stream's claim looks for its unit.
+    bool confined = machine_iommu(info, ram_top(ranges, info->range_count));
+    if (info->iort.address)
+        verdict("hardware.iommu", confined);
     start_cores(info);
     support->cores = sched_cores();
     if (info->cpus_left_out)

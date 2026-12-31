@@ -100,6 +100,7 @@ static struct named_route {
     uint32_t sids[STREAM_SIDS], n;
 } named_routes[ROUTES];
 static uint32_t pci_route_count, named_route_count;
+static struct iommu_unit *rest;
 static struct segment {
     uint32_t number, n;
     struct vx_range excluded[IOMMU_EXCLUDED];
@@ -179,6 +180,11 @@ uint32_t stream_exclude(uint32_t segment, const struct vx_range *ranges, uint32_
     return VX_OK;
 }
 
+void iommu_route_rest(struct iommu_unit *u)
+{
+    rest = u;
+}
+
 // Under the registry lock: the unit and sids of an identity, none for one with
 // no unit in front.
 static void route(const struct vx_dma_identity *id, struct claim *c)
@@ -206,6 +212,7 @@ static void route(const struct vx_dma_identity *id, struct claim *c)
             }
         }
     }
+    c->unit = rest;
 }
 
 // Under the registry lock: taken by the identity itself, or one of its sids.
@@ -472,7 +479,9 @@ uint32_t stream_new(struct account *payer, struct lease *l, const struct vx_dma_
         s->end = u ? UINT64_C(1) << 39 : UINT64_MAX;
         s->coherent = u ? u->coherent : machine_dma_coherent();
         if (u) {
-            {
+            for (uint32_t i = 0; status == VX_OK && u->ops->prepare && i < s->sid_count; i++)
+                status = u->ops->prepare(u->self, s->sids[i]);
+            if (status == VX_OK) {
                 LOCKED(&s->lock);
                 status = u->ops->domain_new(u->self, payer, &s->domain);
             }
@@ -1056,5 +1065,6 @@ void iommu_reset(void)
     memset(claims, 0, sizeof claims);
     memset(units, 0, sizeof units);
     unit_count = pci_route_count = named_route_count = segment_count = 0;
+    rest = nullptr;
     slab_reset(&records);
 }

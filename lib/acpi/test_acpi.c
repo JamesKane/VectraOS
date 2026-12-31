@@ -218,8 +218,92 @@ static void test_fuzz(void)
     }
 }
 
+static void mapping(uint8_t *m, uint32_t input, uint32_t more, uint32_t output, uint32_t to,
+                    uint32_t flags)
+{
+    set(m, input, 4);
+    set(m + 4, more, 4);
+    set(m + 8, output, 4);
+    set(m + 12, to, 4);
+    set(m + 16, flags, 4);
+}
+
+static void test_iort(void)
+{
+    reset();
+    // A header, the root complex, the unit it maps to, a named component and a
+    // reserved range.
+    uint32_t rc = 48, smmu = rc + 56, named = smmu + 68, rmr = named + 52, length = rmr + 48;
+    uint8_t *t = table("IORT", length, false);
+    set(t + 36, 4, 4);
+    set(t + 40, rc, 4);
+    uint8_t *n = t + rc;
+    n[0] = 2;
+    set(n + 1, 56, 2);
+    set(n + 8, 1, 4);
+    set(n + 12, 36, 4);
+    set(n + 28, 1, 4); // segment 1
+    mapping(n + 36, 0x100, 0xff, 0x2000, smmu, 0);
+    n = t + smmu;
+    n[0] = 4;
+    set(n + 1, 68, 2);
+    set(n + 16, 0x09050000, 8);
+    set(n + 44, 106, 4);
+    set(n + 52, 109, 4);
+    n = t + named;
+    n[0] = 1;
+    set(n + 1, 52, 2);
+    set(n + 8, 1, 4);
+    set(n + 12, 32, 4);
+    memcpy(n + 29, "\\D0", 4);
+    mapping(n + 32, 0, 0, 0x3000, smmu, 1);
+    n = t + rmr;
+    n[0] = 6;
+    set(n + 1, 48, 2);
+    set(n + 8, 1, 4);
+    set(n + 12, 28, 4);
+    mapping(n + 28, 0, 0, 7, smmu, 1);
+    seal(t, length, 9);
+
+    static struct iort out;
+    CHECK(acpi_parse_iort(t, length, &out) && !out.incomplete);
+    CHECK(out.smmus == 1 && out.smmu[0].base == 0x09050000 && out.smmu[0].reserved);
+    CHECK(!out.smmu[0].older && out.smmu[0].span == 0x20000);
+    CHECK(out.smmu[0].event_gsiv == 106 && out.smmu[0].gerror_gsiv == 109);
+    CHECK(out.smmu[0].max_sid == 0x3000);
+    CHECK(out.maps == 1 && out.map[0].first == 0x10100 && out.map[0].count == 0x100);
+    CHECK(out.map[0].sid == 0x2000 && out.map[0].smmu == 0);
+    CHECK(out.nameds == 1 && strcmp(out.named[0].name, "\\D0") == 0);
+    CHECK(out.named[0].sids == 1 && out.named[0].sid[0] == 0x3000);
+    CHECK(!acpi_parse_iort(t, length - 1, &out));
+
+    // An older unit is one still: what is behind it is not unconfined.
+    t[smmu] = 3;
+    set(t + smmu + 24, 0x10000, 8);
+    seal(t, length, 9);
+    CHECK(acpi_parse_iort(t, length, &out) && out.smmus == 1 && out.smmu[0].older);
+    CHECK(out.smmu[0].span == 0x10000 && out.maps == 1);
+    t[smmu] = 4;
+    seal(t, length, 9);
+
+    // Damaged: nothing outside the table is read, and the walk ends.
+    uint8_t *clean = malloc(length), *exact = malloc(length);
+    memcpy(clean, t, length);
+    srand(2);
+    for (int round = 0; round < 20000; round++) {
+        memcpy(exact, clean, length);
+        for (int k = 0; k < 4; k++)
+            exact[36 + (size_t)rand() % (length - 36)] = (uint8_t)rand();
+        seal(exact, length, 9);
+        (void)acpi_parse_iort(exact, length, &out);
+    }
+    free(clean);
+    free(exact);
+}
+
 int main(void)
 {
+    test_iort();
     test_arm64();
     test_amd64();
     test_fuzz();

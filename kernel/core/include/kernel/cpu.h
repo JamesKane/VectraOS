@@ -17,6 +17,16 @@ void machine_core_start(const struct bootinfo *info, unsigned index, uint64_t st
 bool machine_core_boot(const struct bootinfo *info, unsigned index, uint64_t stack);
 // Device pages the interrupt controller needs mapped.
 bool machine_map_devices(const struct bootinfo *info, bool (*map)(uint64_t pa, uint64_t size));
+// Brings up the IOMMU units, on the boot core once its interrupt controller is
+// started. top is the end of RAM. False if a unit described is not driven.
+bool machine_iommu(const struct bootinfo *info, uint64_t top);
+// An interrupt the kernel takes for itself, which no lease gives: edge
+// triggered, to the boot core. False if the controller has no such input.
+bool machine_kernel_line(uint32_t number);
+// The boot core polls this often.
+void machine_poll_every(uint64_t ns);
+// From a kernel line, or with number 0 from the poll.
+void machine_iommu_interrupt(uint32_t number);
 // Leaves the current stack for this core's and calls kernel_run.
 [[noreturn]] void machine_start_running(uint64_t stack);
 // Enters user mode with the thread's registers.

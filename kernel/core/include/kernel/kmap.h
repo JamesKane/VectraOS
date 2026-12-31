@@ -7,6 +7,9 @@
 // read-only, read-only in the direct map's view too; the console.
 bool kmap_init(const struct bootinfo *info, const struct memory_range *ranges);
 
+// Maps device pages into the direct map after the tables are in use.
+bool kmap_device(uint64_t pa, uint64_t size);
+
 // Walks every table of the kernel half: no entry is writable and executable,
 // and the image's text and constants are writable nowhere.
 bool kmap_check(const struct bootinfo *info);

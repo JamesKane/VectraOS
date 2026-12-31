@@ -550,7 +550,10 @@ static void stop_clock(struct core *c, struct thread *t, uint64_t now)
 
 void sched_keep_ticking(uint64_t ns)
 {
-    here()->tick_ns = ns;
+    // The shortest asked for holds: several things ask.
+    struct core *c = here();
+    if (!c->tick_ns || (ns && ns < c->tick_ns))
+        c->tick_ns = ns;
 }
 
 void sched_give_way(void)

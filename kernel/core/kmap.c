@@ -59,6 +59,13 @@ static bool map_device(uint64_t pa, uint64_t size)
     return !size || map(machine_direct_base() + pa, pa, size, PT_READ | PT_WRITE, PT_DEVICE);
 }
 
+bool kmap_device(uint64_t pa, uint64_t size)
+{
+    bool ok = map_device(pa, size);
+    machine_pt_commit();
+    return ok;
+}
+
 bool kmap_init(const struct bootinfo *info, const struct memory_range *ranges)
 {
     root = frame_alloc(0);

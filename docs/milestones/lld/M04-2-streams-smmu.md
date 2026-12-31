@@ -24,6 +24,7 @@ of a refused unit.
 |---|---|
 | adopt, kept memory, BootInfo's kept ranges, the warm-boot rows of §4.8 (D2, D3, D8) | M5, with warm boot |
 | take over (§4.1) | M6, with the board |
+| masking an event interrupt that storms with an empty queue (§4.7) | M6: only the board is reported to |
 | reserved streams and ranges: IORT RMR, reserved domains, claim and release, quench to reserved, `R` = 0 | M6, with the board: QEMU has no such range |
 
 Until then a unit the IORT gives a reserved range is not touched: its devices
@@ -129,6 +130,16 @@ compile the code that ships.
 | `flush(unit) → seq`, `flushed(unit, seq)` | queue a sync; has it completed | no |
 | `drain(unit, max)` | fault events | no |
 | `stop(unit)` | §4.8, no locks, no memory allocated | bounded polls |
+
+**As built (M4):** the seam has `prepare(unit, sid)`, called with no lock
+before a sid is first set, so that a second-level stream table is allocated
+outside the unit lock. `drain` is the backend's interrupt entry, which the
+kernel calls from the unit's wired lines, or every 10 ms for a unit with none.
+`stop` comes with the panic path. A unit described but not driven is kept as
+down, so that nothing behind it is called unconfined; an IORT not read in full
+does the same for every identity not otherwise routed. `CR2.RECINVSID` stays
+clear: an id nobody claims aborts in silence, as its entry would, since nothing
+could quench it. An SMMUv1 or v2 node is a unit that is not driven.
 
 VT-d and AMD-Vi fit: a per-device table (`set`), domain page tables (`map`), an
 invalidation queue with a completion wait (`flush`), a fault log (`drain`).

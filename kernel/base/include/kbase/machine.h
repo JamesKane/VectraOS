@@ -127,6 +127,9 @@ uint32_t machine_line_steer(uint32_t number, unsigned core);
 
 // Whether a device with no IOMMU in front sees the caches.
 bool machine_dma_coherent(void);
+// Orders writes to memory before what follows is seen by a device, and reads of
+// a device's indices before the memory they cover.
+void machine_dma_barrier(void);
 
 // ---- I/O ports ----
 // An arch with them gives each thread its domain's bitmap (ports.h) before it

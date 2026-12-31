@@ -66,6 +66,8 @@ static const char *missing_test(struct config *c, const char *arch, const char *
         return "no wired interrupt was taken";
     if (!strstr(log, "vx-check: hardware.ports pass"))
         return "no I/O ports were checked";
+    if (strcmp(arch, "arm64") == 0 && !strstr(log, "vx-check: hardware.iommu pass"))
+        return "the SMMU did not come up";
     return nullptr;
 }
 
@@ -477,7 +479,7 @@ static const char *run(struct config *c, const char *arch, const struct scenario
     push(&a, "-smp");
     push(&a, fmt("%d", CORES));
     push(&a, "-M");
-    push(&a, arm ? "virt,gic-version=3" : "q35");
+    push(&a, arm ? "virt,gic-version=3,iommu=smmuv3" : "q35");
     push(&a, "-cpu");
     push(&a, sc && sc->cpu ? sc->cpu : arm ? "cortex-a76" : "IvyBridge");
 
