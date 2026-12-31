@@ -2,5 +2,5 @@ name image
 kind lib
 targets host
 src image.c
-deps rt
+deps rt slot
 test test_image.c

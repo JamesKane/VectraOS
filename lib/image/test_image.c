@@ -110,8 +110,10 @@ int main(void)
         {"vectra/a/a-long-name.two.text", big + 1, 4},
         {"vectra/empty", big, 0},
     };
-    CHECK(!image_write(image, files, 5));
-    CHECK(!image_write(again, files, 5));
+    static uint8_t record[2][512] = {{"first"}, {"second"}};
+    const uint8_t *const records[2] = {record[0], record[1]};
+    CHECK(!image_write(image, files, 5, records));
+    CHECK(!image_write(again, files, 5, records));
     CHECK(!memcmp(image, again, IMAGE_SIZE));
 
     CHECK(image[510] == 0x55 && image[511] == 0xaa && image[450] == 0xee);
@@ -124,6 +126,14 @@ int main(void)
         CHECK(crc32(image + (size_t)get32(h + 72) * 512, 128 * 128) == get32(h + 88));
     }
 
+    // The second entry is the record's partition, after the first one's end; its
+    // copies are at its start and its middle.
+    const uint8_t *entries = image + (size_t)get32(image + 512 + 72) * 512;
+    uint32_t at = get32(entries + 128 + 32);
+    CHECK(at == get32(entries + 40) + 1 && get32(entries + 128 + 40) == at + 2047);
+    CHECK(!memcmp(image + (size_t)at * 512, record[0], 512));
+    CHECK(!memcmp(image + (size_t)(at + 1024) * 512, record[1], 512));
+
     const uint8_t *part = image + 2048 * 512;
     uint32_t reserved = get16(part + 14), fat_sectors = get32(part + 36);
     struct volume v = {part + reserved * 512, part + (reserved + 2 * fat_sectors) * 512};
@@ -135,10 +145,10 @@ int main(void)
     const struct image_file twice[] = {{"x/y", big, 1}, {"X/Y", big, 1}};
     const struct image_file through[] = {{"x", big, 1}, {"x/y", big, 1}};
     const struct image_file huge[] = {{"h", big, IMAGE_SIZE}};
-    CHECK(image_write(again, bad, 1));
-    CHECK(image_write(again, twice, 2));
-    CHECK(image_write(again, through, 2));
-    CHECK(image_write(again, huge, 1));
+    CHECK(image_write(again, bad, 1, records));
+    CHECK(image_write(again, twice, 2, records));
+    CHECK(image_write(again, through, 2, records));
+    CHECK(image_write(again, huge, 1, records));
     CHECK(again[0] == 0x5a && again[IMAGE_SIZE - 1] == 0x5a); // nothing written
     free(image);
     free(again);

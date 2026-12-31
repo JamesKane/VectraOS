@@ -71,11 +71,15 @@ struct efi_boot_services {
     void *create_event, *set_timer, *wait_for_event, *signal_event, *close_event, *check_event;
     void *install_protocol, *reinstall_protocol, *uninstall_protocol;
     efi_status (*handle_protocol)(efi_handle, const struct efi_guid *, void **);
-    void *reserved, *register_notify, *locate_handle, *locate_device_path, *install_table;
+    void *reserved, *register_notify, *locate_handle;
+    efi_status (*locate_device_path)(const struct efi_guid *, const void **path,
+                                     efi_handle *device);
+    void *install_table;
     efi_status (*load_image)(uint8_t boot_policy, efi_handle parent, void *device_path,
                              void *source, size_t size, efi_handle *image);
     efi_status (*start_image)(efi_handle image, size_t *exit_size, char16 **exit_data);
-    void *exit, *unload_image;
+    efi_status (*exit)(efi_handle image, efi_status status, size_t size, char16 *data);
+    void *unload_image;
     efi_status (*exit_boot_services)(efi_handle image, size_t key);
     void *next_monotonic;
     efi_status (*stall)(size_t microseconds);
@@ -87,7 +91,9 @@ struct efi_boot_services {
 
 static_assert(offsetof(struct efi_boot_services, allocate_pages) == 40);
 static_assert(offsetof(struct efi_boot_services, handle_protocol) == 152);
+static_assert(offsetof(struct efi_boot_services, locate_device_path) == 184);
 static_assert(offsetof(struct efi_boot_services, load_image) == 200);
+static_assert(offsetof(struct efi_boot_services, exit) == 216);
 static_assert(offsetof(struct efi_boot_services, exit_boot_services) == 232);
 static_assert(offsetof(struct efi_boot_services, set_watchdog_timer) == 256);
 static_assert(offsetof(struct efi_boot_services, locate_protocol) == 320);
@@ -183,6 +189,27 @@ struct efi_file_system {
     efi_status (*open_volume)(struct efi_file_system *, struct efi_file **root);
 };
 
+struct efi_block_media {
+    uint32_t media_id;
+    uint8_t removable, present, logical_partition, read_only, write_caching;
+    uint32_t block_size, io_align;
+    uint64_t last_block;
+};
+
+static_assert(offsetof(struct efi_block_media, block_size) == 12);
+static_assert(offsetof(struct efi_block_media, last_block) == 24);
+
+struct efi_block_io {
+    uint64_t revision;
+    struct efi_block_media *media;
+    void *reset;
+    efi_status (*read_blocks)(struct efi_block_io *, uint32_t media_id, uint64_t lba, size_t bytes,
+                              void *buffer);
+    efi_status (*write_blocks)(struct efi_block_io *, uint32_t media_id, uint64_t lba, size_t bytes,
+                               const void *buffer);
+    efi_status (*flush_blocks)(struct efi_block_io *);
+};
+
 struct efi_graphics_info {
     uint32_t version, width, height, pixel_format;
     uint32_t mask[4];
@@ -214,6 +241,8 @@ struct efi_rng {
     {0x964e5b22, 0x6459, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}}
 #define EFI_DEVICE_PATH_GUID                                                                       \
     {0x09576e91, 0x6d3f, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}}
+#define EFI_BLOCK_IO_GUID                                                                          \
+    {0x964e5b21, 0x6459, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}}
 #define EFI_GRAPHICS_GUID                                                                          \
     {0x9042a9de, 0x23dc, 0x4a38, {0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a}}
 #define EFI_RNG_GUID {0x3152bca5, 0xeade, 0x433d, {0x86, 0x2e, 0xc0, 0x1c, 0xdc, 0x29, 0x1f, 0x44}}

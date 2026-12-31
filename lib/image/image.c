@@ -2,12 +2,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <image/image.h>
+#include <slot/slot.h>
 
 enum {
     SECTOR = 512,
     SECTORS = IMAGE_SIZE / SECTOR,
     PART_START = 2048,
-    PART_SECTORS = SECTORS - PART_START - 2048,
+    RECORD_SECTORS = SLOT_PART_BYTES / SECTOR,
+    PART_SECTORS = SECTORS - PART_START - RECORD_SECTORS - 2048,
+    RECORD_START = PART_START + PART_SECTORS,
     RESERVED = 32,
     FATS = 2,
     // Enough 4-byte entries for every sector of the partition.
@@ -315,6 +318,15 @@ static void write_gpt(uint8_t *image)
     for (const char *s = "ESP", *at = s; *at; at++)
         put16(entries + 56 + 2 * (at - s), (uint8_t)*at);
 
+    static const uint8_t record_type[16] = SLOT_PART_TYPE;
+    uint8_t *record = entries + 128;
+    memcpy(record, record_type, 16);
+    memcpy(record + 16, "VectraOS REC 001", 16);
+    put64(record + 32, RECORD_START);
+    put64(record + 40, RECORD_START + RECORD_SECTORS - 1);
+    for (const char *s = "record", *at = s; *at; at++)
+        put16(record + 56 + 2 * (at - s), (uint8_t)*at);
+
     for (int copy = 0; copy < 2; copy++) {
         uint64_t self = copy ? SECTORS - 1 : 1;
         uint64_t table = copy ? SECTORS - 33 : 2;
@@ -336,7 +348,8 @@ static void write_gpt(uint8_t *image)
     }
 }
 
-const char *image_write(uint8_t *image, const struct image_file *files, size_t n)
+const char *image_write(uint8_t *image, const struct image_file *files, size_t n,
+                        const uint8_t *const record[2])
 {
     if (n > IMAGE_FILES)
         return "too many files";
@@ -373,5 +386,10 @@ const char *image_write(uint8_t *image, const struct image_file *files, size_t n
     memset(image, 0, IMAGE_SIZE);
     write_gpt(image);
     write_fat32(image, nodes, count);
+    for (int i = 0; i < 2; i++) {
+        if (record[i])
+            memcpy(image + (RECORD_START + (size_t)i * RECORD_SECTORS / 2) * SECTOR, record[i],
+                   SECTOR);
+    }
     return nullptr;
 }

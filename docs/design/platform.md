@@ -62,8 +62,9 @@ Limits (proposed unless noted):
 \EFI\BOOT\BOOT<ARCH>.EFI       same, only on an ESP the installer or vx created
 \vectra\a\{boot.efi,kernel.elf,bootfs.img,cmdline,manifest}
 \vectra\b\{boot.efi,kernel.elf,bootfs.img,cmdline,manifest}
-\vectra\record.0  \vectra\record.1
 ```
+
+The slot record is not on the ESP: it has a partition of its own on the same disk (§3.2).
 
 `vectra`, port numbers and magic numbers are listed in [names](../architecture/names.md). Original: slot A at `\croi\`, slot B at `\croi\b\`, one `\croi\slot` (`boot/Loader/Slots.swift`). Symmetric directories and two records are [changed: F-platform-04, -29].
 
@@ -78,6 +79,8 @@ Limits (proposed unless noted):
 | end | CRC-32 (IEEE) of everything before it |
 
 ### 3.2 Slot record
+
+The two copies are the first block of a GPT partition of type `00CFD01E-5B09-4E7E-B234-E29CF89B1319` (at least 1 MiB) and the block 512 KiB into it, on the disk the ESP is on. They are read and written by block, not through a filesystem, so writing one touches nothing else: a record kept as a FAT file had the firmware rewrite the `\vectra` and root directories, which every boot needs ([decision](boot-layout-options.md)). A disk without the partition has no record (§4.2).
 
 Little-endian, fixed size, one sector write. 32 bytes at the start of a zeroed 512-byte sector: magic `VXSL`, version u16 = 1, size u16 = 32, `seq` u64, then one byte each of `active`, `good`, `state` (0 committed, 1 trial, 2 failed), `tries`, `spare`, `mode` (0 confirmed, 1 auto, 2 manual), `other` u16 (0xFFFF none), u32 zero, CRC-32 (IEEE) of the 28 bytes before it. Fields kept from `lib/bootslot/BootSlot/BootSlot.swift`: magic `VXSL`, version, `active`, `good`, `state` (`committed` | `trial` | `failed`), `tries`, `spare` (the non-good slot holds the previous system, whole), CRC-32. Added: `seq: u64`, `mode` (`confirmed` | `auto` | `manual`, §4.2), `other` (a UEFI `Boot####` number to start once, or none, §4.1). Removed: `booted` (BootInfo carries it) [changed: F-platform-07].
 
@@ -135,7 +138,7 @@ Over a remote session ([services §3.3](services.md)): `vx update NODE` builds, 
 
 ### 3.6 Install
 
-`vx disk` on the host writes a GPT image or removable disk: the ESP (sized for two slots + loader + 16 MiB) and the encrypted system volume. The ESP also holds, outside that volume, the small trusted store (grants, the lock flag, install records; writable only by the launcher) and the node files, the node key among them (§3.1). Booting it is the installation; only first install and recovery need a host OS. [changed: F-platform-08]
+`vx disk` on the host writes a GPT image or removable disk: the ESP (sized for two slots + loader + 16 MiB) and the encrypted system volume. The ESP also holds, outside that volume, the small trusted store (grants, the lock flag, install records; writable only by the launcher) and the node files, the node key among them (§3.1). The image also holds the record partition (§3.2), which any installer creates. Booting it is the installation; only first install and recovery need a host OS. [changed: F-platform-08]
 
 Kept rules for a later on-device installer (`system/install/lib/Plan.swift`, D185, D192): works only in free space; never moves, resizes or reads another system's partition; writes the backup GPT first and keeps foreign entries byte for byte; plan is a pure function of (partition table, answers), host-tested; zeroes first and last MiB of a new volume partition; asks before writing unless `--yes`; refuses an ESP without room for two slots. A UEFI boot entry can only be made by the loader or a host OS (the OS has no variable services, D187): reuse an existing entry for the same path, never reorder others.
 
@@ -168,10 +171,10 @@ Kept rules for a later on-device installer (`system/install/lib/Plan.swift`, D18
 **The loader** is small, rarely replaced, and knows only the record (§3.2), the manifest (§3.1) and the handover below. It parses no ACPI and no ELF and knows nothing of BootInfo.
 
 1. Disable the UEFI boot watchdog (5 min default).
-2. Open the boot volume; read the record. If `other` is set: write the record with it cleared, set `BootNext` to that entry, reset. If the record cannot be written, ignore the request.
+2. Open the boot volume; find the record partition in the disk's GPT (the backup only if the primary is damaged, and only a table that lists the partition the loader was started from); read the record. If `other` is set: write the record with it cleared, set `BootNext` to that entry, reset. If the record cannot be written, ignore the request.
 3. Choose the slot and count the try (§4.2).
 4. Read every file the manifest lists into memory and check size and SHA-256; read `\vectra\node\`. Buffers come from the high end of the largest free range, so they are not where the placement rule looks first. A slot that fails is handled as in §4.2.
-5. Set the UEFI watchdog (60 s, proposed), load `boot.efi` from the buffer (`LoadImage`) and start it, passing the handover as its load options. If it returns, a trial is marked `failed` and the good slot is started; if it hangs, the watchdog resets and the try is already counted. Whether the Sky1 firmware honours this watchdog is unverified.
+5. Set the UEFI watchdog (60 s, proposed), load `boot.efi` from the buffer (`LoadImage`) and start it, passing the handover as its load options. If it returns, the loader starts the other slot (a trial is marked `failed` and the good one is started); if it hangs, the watchdog resets and the try is already counted. Whether the Sky1 firmware honours this watchdog is unverified.
 
 **Handover** (loader to boot stage): magic, byte size, arch, slot, trial flag, boot partition GUID, loader build id, and a table of `{name, address, size}` for the verified slot files and the node files. A slot can add a file without a new loader. The bytes verified are the bytes used: the boot stage reads no files.
 
@@ -184,7 +187,7 @@ Kept rules for a later on-device installer (`system/install/lib/Plan.swift`, D18
 5. Arm the hardware watchdog if present; `GetMemoryMap`, `ExitBootServices`; on `EFI_INVALID_PARAMETER` refresh and retry once.
 6. Write ranges; clean data cache for image, BootInfo, bootfs; jump.
 
-Before `ExitBootServices`, any failure returns to the loader (or, from the loader, to firmware) with a message. After it there is only the raw UART.
+Before `ExitBootServices`, any failure returns to the loader (or, from the loader, to firmware) with a message: the boot stage's own panics included, which free the kernel region and end the stage. After it there is only the raw UART.
 
 Replacing the loader (`update-loader`) is needed only to change the record, the manifest or the handover, or to fix the loader itself.
 
@@ -193,10 +196,12 @@ Replacing the loader (`update-loader`) is needed only to change the record, the 
 | State at start | The loader does |
 |---|---|
 | no valid record | boot the valid slot with the higher build number, not a trial |
-| committed / failed | boot `active`; if its manifest fails, boot the other if valid, mark `failed` |
+| committed / failed | boot `active`; if its manifest fails or its boot stage returns, boot the other if valid, mark `failed` |
 | trial, tries > 0, slot valid | `tries -= 1`, write, boot `active` as trial |
 | trial, tries > 0, record unwritable | boot `good` |
 | trial, tries = 0 or slot invalid | `active = good`, `failed`, `spare = false`, boot `good` |
+
+The fallback is taken even where the record does not call the other slot good (`spare = false`: a rejected trial, or a slot being written that still verifies), because it is better than not starting; the loader says so. It is recorded, so one failure demotes a committed slot until `update` or a rollback. A kernel that fails after `ExitBootServices` does not return: a committed slot is tried again at every reset.
 
 A trial is committed only by proof that it can be reached [changed: F-platform-01]. Its mode is in the slot record:
 
@@ -219,7 +224,7 @@ A warm boot is never committed: it is gone at the next reset. To keep what it pr
 | Cut during | Result |
 |---|---|
 | writing inactive slot | record unchanged; `spare=false`; running system boots |
-| writing record | older copy still valid |
+| writing record | older copy still valid; nothing else is written |
 | loader replacement (`update-loader` only) | the one unprotected window; fallback path copy where present |
 
 Data on the system volume is not part of rollback.

@@ -3,6 +3,7 @@
 #include <rt/test.h>
 #include <sha256/sha256.h>
 #include <slot/slot.h>
+#include "le.h"
 
 static struct slot_record committed(enum slot_id s)
 {
@@ -219,6 +220,68 @@ static void test_manifest(void)
     CHECK(manifest_encode(&m, bytes, n - 1) == 0);
 }
 
+// A GPT of 512-byte blocks: a header at block 1 and entries at block 2.
+static void make_gpt(uint8_t header[SLOT_SECTOR], uint8_t table[4 * 128], uint64_t first,
+                     uint64_t last)
+{
+    static const uint8_t type[16] = SLOT_PART_TYPE;
+    memset(header, 0, SLOT_SECTOR);
+    memset(table, 0, 4 * 128);
+    table[0] = 0x28; // the ESP first
+    put64(table + 32, 40);
+    memcpy(table + 128, type, 16);
+    put64(table + 128 + 32, first);
+    put64(table + 128 + 40, last);
+    memcpy(header, "EFI PART", 8);
+    put32(header + 12, 92);
+    put64(header + 24, 1);
+    put64(header + 40, 34);
+    put64(header + 48, 100000);
+    put64(header + 72, 2);
+    put32(header + 80, 4);
+    put32(header + 84, 128);
+    put32(header + 88, slot_crc32(table, 4 * 128));
+    put32(header + 16, slot_crc32(header, 92));
+}
+
+static void test_record_partition(void)
+{
+    uint8_t header[SLOT_SECTOR], table[4 * 128];
+    struct slot_gpt g;
+    uint64_t copy[2];
+    make_gpt(header, table, 2048, 4095);
+    CHECK(slot_gpt_header(header, 512, 1, 100033, &g) && slot_gpt_blocks(&g, 512) == 1);
+    CHECK(slot_gpt_find(&g, table, 512, 40, copy) == SLOT_GPT_FOUND);
+    CHECK(copy[0] == 2048 && copy[1] == 2048 + 1024);
+    // Another disk's table, left behind: the loader's partition is not in it.
+    CHECK(slot_gpt_find(&g, table, 512, 2048 + 1, copy) == SLOT_GPT_NONE);
+    CHECK(!slot_gpt_header(header, 512, 2, 100033, &g)); // not where it says it is
+    CHECK(!slot_gpt_header(header, 512, 1, 99999, &g));  // usable past the disk
+    for (size_t i = 0; i < 92; i++) {
+        header[i] ^= 1;
+        CHECK(!slot_gpt_header(header, 512, 1, 100033, &g));
+        header[i] ^= 1;
+    }
+    CHECK(slot_gpt_header(header, 512, 1, 100033, &g));
+    table[200] ^= 1;
+    CHECK(slot_gpt_find(&g, table, 512, 40, copy) == SLOT_GPT_DAMAGED);
+
+    // Too small, reversed, or outside the usable blocks.
+    static const uint64_t bad[][2] = {{2048, 4094}, {4095, 2048}, {33, 4095}, {99000, 100001}};
+    for (size_t i = 0; i < 4; i++) {
+        make_gpt(header, table, bad[i][0], bad[i][1]);
+        CHECK(slot_gpt_header(header, 512, 1, 100033, &g));
+        CHECK(slot_gpt_find(&g, table, 512, 40, copy) == SLOT_GPT_NONE);
+    }
+
+    // Usable blocks that take in the header or the array.
+    make_gpt(header, table, 2048, 4095);
+    put64(header + 40, 2);
+    memset(header + 16, 0, 4);
+    put32(header + 16, slot_crc32(header, 92));
+    CHECK(!slot_gpt_header(header, 512, 1, 100033, &g));
+}
+
 int main(void)
 {
     test_record_bytes();
@@ -227,5 +290,6 @@ int main(void)
     test_trial();
     test_operations();
     test_manifest();
+    test_record_partition();
     return TEST_RESULT();
 }

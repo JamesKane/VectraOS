@@ -1,6 +1,7 @@
 # Boot layout: two decisions before boards are installed
 
-Open, for the owner. Both concern [platform §3 and §4](platform.md). The loader
+Decided 2026-12-31: A2 and B1, both implemented (decision 56). The text below is
+as it was put to the owner. Both concern [platform §3 and §4](platform.md). The loader
 and the on-disk layout are cheap to change now and expensive once a machine is
 installed. Reported by the Vestra line from reading the code; checked here on
 2026-12-31.

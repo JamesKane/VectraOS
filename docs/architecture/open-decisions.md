@@ -72,6 +72,7 @@ No numbered question is open.
 | 53 | 2026-12-27 | Is priority donated? | Through calls and through lock waits that name the owner; each domain has a ceiling. | kernel §3.4, §3.6 |
 | 54 | 2026-12-27 | Which sleeps besides Wait_Set and Counter? | Address wait keyed across domains, and signal wait. | kernel §3.6 |
 | 55 | 2026-12-27 | Breakpoints or an interposed fault endpoint in RC1? | Neither. | kernel §3.3 |
+| 56 | 2026-12-31 | Where is the slot record kept, and what happens when a boot stage fails? | A raw partition of its own, and the stage returns to the loader so that the other slot is tried. | [options](../design/boot-layout-options.md), platform §3.2, §4.2 |
 
 **Note on 33 (2026-12-27), history: see 46 and 47.** The question did not say that, under Vestra's
 rules, a library loaded with a program (toolkit, text, theme, ipc, std) would

@@ -119,6 +119,7 @@ struct scenario {
     const char *cmdline[2]; // null for the usual one
     char slot;              // that must come up in the end
     bool panics;            // a boot before the last one panics
+    bool one_sector;        // the run writes the older record copy and no more
     const char *expect[5];  // more that the log must hold
     const char *arch;       // the one it is for, null for both
     const char *cpu;        // null for the usual processor
@@ -156,6 +157,17 @@ static const struct scenario scenarios[] = {
      .slot = 'b',
      .expect = {"the boot stage returned"}},
     {.name = "boot stage hangs", .record = {TRIAL_A(1)}, .damage = {STAGE_HANGS}, .slot = 'b'},
+    // The stage's own failures return to the loader too.
+    {.name = "boot stage panics",
+     .record = {ON_A},
+     .cmdline = {"test.stage=panic\n"},
+     .slot = 'b',
+     .panics = true,
+     .expect = {"panic: boot: asked to by test.stage", "the boot stage returned",
+                "slot b is not known to work"}},
+    // Counting a try writes one sector of the record's partition and, where the
+    // firmware keeps no variables on the disk, nothing else.
+    {.name = "a try is one sector", .record = {TRIAL_A(3)}, .slot = 'a', .one_sector = true},
     {.name = "no kernel",
      .record = {TRIAL_A(2)},
      .damage = {BAD_KERNEL},
@@ -418,6 +430,8 @@ static void fill_slot(struct config *c, const char *arch, const struct scenario 
         out->manifest[out->manifest_size / 2] ^= 1;
 }
 
+static uint8_t *image_made; // the last image, as it was before its boot
+
 // The loader, the record and both slots (platform §3): the same system, but
 // for what a scenario does to them.
 static const char *make_image(struct config *c, const char *arch, const struct scenario *sc)
@@ -443,8 +457,6 @@ static const char *make_image(struct config *c, const char *arch, const struct s
         slot_record_encode(&r, record[i]);
         if (i && sc && sc->torn)
             record[i][SLOT_RECORD_SIZE - 1] ^= 1; // its checksum
-        files[count++] = (struct image_file){
-            .path = fmt("vectra/record.%d", i), .data = record[i], .size = SLOT_SECTOR};
     }
     static struct slot_data slot[2];
     for (int s = 0; s < 2; s++) {
@@ -459,12 +471,13 @@ static const char *make_image(struct config *c, const char *arch, const struct s
     }
 
     uint8_t *image = xalloc(IMAGE_SIZE);
-    const char *error = image_write(image, files, count);
+    const char *error = image_write(image, files, count, (const uint8_t *[]){record[0], record[1]});
     if (error)
         die("image: %s", error);
     const char *path = fmt("%s/%s/%s-esp.img", c->build_dir, c->variant, arch);
     write_file(path, image, IMAGE_SIZE);
-    free(image);
+    free(image_made);
+    image_made = image;
     return path;
 }
 
@@ -686,6 +699,33 @@ static uint64_t kernel_size(struct config *c, const char *arch)
     return end;
 }
 
+// What the run did to its disk (platform §3.2): the older record copy holds the
+// counted try. On arm64 no other sector differs; on amd64 the firmware keeps its
+// variables in a file there.
+static const char *wrote_one_sector(struct config *c, const char *arch)
+{
+    size_t size;
+    const uint8_t *now = load(fmt("%s/%s/%s-esp.img", c->build_dir, c->variant, arch), &size);
+    struct slot_gpt gpt;
+    uint64_t copy[2];
+    if (size != IMAGE_SIZE ||
+        !slot_gpt_header(now + SLOT_SECTOR, SLOT_SECTOR, 1, IMAGE_SIZE / SLOT_SECTOR - 1, &gpt) ||
+        slot_gpt_find(&gpt, now + gpt.table * SLOT_SECTOR, SLOT_SECTOR, 2048, copy) !=
+            SLOT_GPT_FOUND)
+        return "no record partition in the image";
+    struct slot_record r;
+    unsigned older;
+    if (!slot_record_read(now + copy[0] * SLOT_SECTOR, SLOT_SECTOR, now + copy[1] * SLOT_SECTOR,
+                          SLOT_SECTOR, &r, &older) ||
+        r.seq != 3 || r.tries != 2 || older != 0)
+        return "the try was not counted in the second copy";
+    for (size_t at = 0; !strcmp(arch, "arm64") && at < IMAGE_SIZE; at += SLOT_SECTOR) {
+        if (at != copy[1] * SLOT_SECTOR && memcmp(now + at, image_made + at, SLOT_SECTOR) != 0)
+            return fmt("sector %llu was written too", (unsigned long long)(at / SLOT_SECTOR));
+    }
+    return nullptr;
+}
+
 static int scenario_run(struct config *c, const char *arch, const struct scenario *sc)
 {
     const char *why;
@@ -707,6 +747,8 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
         failure = "the wrong slot came up";
     if (!failure && sc->panics && !strstr(log, "panic:"))
         failure = "nothing panicked";
+    if (!failure && sc->one_sector)
+        failure = wrote_one_sector(c, arch);
     if (!failure && sc->masked_limit_ns) {
         static const char name[] = "vx-bench: kernel.masked_max ";
         const char *at = strstr(log, name);

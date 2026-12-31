@@ -127,32 +127,113 @@ static void release(void *at, uint64_t size)
 
 // ---- the record ----
 
+// The disk the loader was started from, and the blocks of the record's two
+// copies on it. Null if there is no record partition: then there is no record.
+static struct efi_block_io *disk;
+static uint64_t record_block[2];
 static struct slot_record record;
 static unsigned older; // the copy to write next
 
-static const char *const record_path[2] = {"\\vectra\\record.0", "\\vectra\\record.1"};
+static bool read_blocks(uint64_t lba, void *buffer, size_t bytes)
+{
+    return !disk->read_blocks(disk, disk->media->media_id, lba, bytes, buffer);
+}
+
+// The whole disk under a GPT partition, and the partition's first block: the
+// device path up to the partition's node, and that node.
+static struct efi_block_io *disk_of(efi_handle device, uint64_t *start)
+{
+    static const struct efi_guid path_guid = EFI_DEVICE_PATH_GUID, block_guid = EFI_BLOCK_IO_GUID;
+    const uint8_t *path;
+    if (bs->handle_protocol(device, &path_guid, (void **)&path))
+        return nullptr;
+    static uint8_t parent[512];
+    size_t length = 0;
+    for (;;) {
+        const uint8_t *node = path + length;
+        unsigned n = node[2] | node[3] << 8;
+        if (node[0] == 0x7F || n < 4 || length + n + 4 > sizeof parent)
+            return nullptr;
+        if (node[0] == 4 && node[1] == 1) // media, hard drive
+            break;
+        length += n;
+    }
+    const uint8_t *partition = path + length;
+    if ((partition[2] | partition[3] << 8) < 42 || partition[40] != 2) // not GPT
+        return nullptr;
+    memcpy(start, partition + 8, sizeof *start);
+    memcpy(parent, path, length);
+    static const uint8_t end[4] = {0x7F, 0xFF, 4, 0};
+    memcpy(parent + length, end, sizeof end);
+    const void *rest = parent;
+    efi_handle handle;
+    struct efi_block_io *io;
+    if (bs->locate_device_path(&block_guid, &rest, &handle) || ((const uint8_t *)rest)[0] != 0x7F ||
+        bs->handle_protocol(handle, &block_guid, (void **)&io))
+        return nullptr;
+    const struct efi_block_media *m = io->media;
+    bool usable = m->present && !m->logical_partition && m->block_size >= SLOT_SECTOR &&
+                  m->block_size <= PAGE && !(m->block_size & (m->block_size - 1)) &&
+                  m->io_align <= PAGE;
+    return usable ? io : nullptr;
+}
+
+// Reads the GPT whose header is at `at` and finds the record partition in it.
+static enum slot_gpt_result find_in_gpt(uint64_t at, uint64_t esp, uint8_t *buffer)
+{
+    uint32_t block = disk->media->block_size;
+    struct slot_gpt gpt;
+    if (!read_blocks(at, buffer, block) ||
+        !slot_gpt_header(buffer, block, at, disk->media->last_block, &gpt))
+        return SLOT_GPT_DAMAGED;
+    size_t bytes = (size_t)slot_gpt_blocks(&gpt, block) * block;
+    if (!read_blocks(gpt.table, buffer, bytes))
+        return SLOT_GPT_DAMAGED;
+    return slot_gpt_find(&gpt, buffer, block, esp, record_block);
+}
+
+static void find_record(efi_handle device)
+{
+    uint64_t esp;
+    disk = disk_of(device, &esp);
+    if (!disk)
+        return;
+    uint8_t *buffer = allocate(SLOT_GPT_TABLE_MAX + PAGE);
+    // The second header, at the end of the disk, is only for a damaged first
+    // one: after a disk is written over, it may describe what was there before.
+    enum slot_gpt_result found = buffer ? find_in_gpt(1, esp, buffer) : SLOT_GPT_NONE;
+    if (found == SLOT_GPT_DAMAGED)
+        found = find_in_gpt(disk->media->last_block, esp, buffer);
+    if (found != SLOT_GPT_FOUND)
+        disk = nullptr;
+    release(buffer, SLOT_GPT_TABLE_MAX + PAGE);
+}
+
+alignas(PAGE) static uint8_t sector[2][PAGE];
 
 static bool read_record(void)
 {
-    static uint8_t copy[2][SLOT_SECTOR];
-    size_t n0 = read_path(record_path[0], copy[0], SLOT_SECTOR);
-    size_t n1 = read_path(record_path[1], copy[1], SLOT_SECTOR);
-    return slot_record_read(copy[0], n0 > SLOT_SECTOR ? SLOT_SECTOR : n0, copy[1],
-                            n1 > SLOT_SECTOR ? SLOT_SECTOR : n1, &record, &older);
+    if (!disk) {
+        say("no record partition");
+        return false;
+    }
+    size_t n[2];
+    for (int i = 0; i < 2; i++)
+        n[i] = read_blocks(record_block[i], sector[i], disk->media->block_size) ? SLOT_SECTOR : 0;
+    return slot_record_read(sector[0], n[0], sector[1], n[1], &record, &older);
 }
 
 // Writes `next` over the older copy and flushes. On success it is the record.
 static bool write_record(struct slot_record next)
 {
-    static uint8_t sector[SLOT_SECTOR];
-    next.seq = record.seq + 1;
-    slot_record_encode(&next, sector);
-    struct efi_file *file = open_path(record_path[older], EFI_FILE_READ | EFI_FILE_WRITE);
-    if (!file)
+    if (!disk || disk->media->read_only)
         return false;
-    size_t n = SLOT_SECTOR;
-    bool ok = !file->write(file, &n, sector) && n == SLOT_SECTOR && !file->flush(file);
-    file->close(file);
+    next.seq = record.seq + 1;
+    memset(sector[0], 0, PAGE);
+    slot_record_encode(&next, sector[0]);
+    bool ok = !disk->write_blocks(disk, disk->media->media_id, record_block[older],
+                                  disk->media->block_size, sector[0]) &&
+              !disk->flush_blocks(disk);
     if (ok) {
         record = next;
         older ^= 1;
@@ -331,6 +412,7 @@ efi_status efi_main(efi_handle self, struct efi_system_table *system)
         return EFI_LOAD_ERROR;
     }
 
+    find_record(image->device);
     struct slot_world world = {0};
     world.have_record = read_record();
     if (world.have_record && record.other != SLOT_NO_OTHER)
@@ -354,6 +436,10 @@ efi_status efi_main(efi_handle self, struct efi_system_table *system)
         struct slot_plan plan = slot_choose(&world);
         if (plan.slot == SLOT_NONE)
             break;
+        // A fallback to a slot the record does not call good: better than none.
+        if (world.have_record && world.broken && world.record.state != SLOT_TRIAL &&
+            !world.record.spare)
+            say("slot %c is not known to work", 'a' + plan.slot);
         if (plan.write && !write_record(plan.record)) {
             say("the record cannot be written");
             world.unwritable = true;

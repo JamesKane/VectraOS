@@ -1,5 +1,5 @@
 name slot
 kind lib
-src record.c manifest.c
+src record.c manifest.c disk.c
 deps rt sha256
 test test_slot.c

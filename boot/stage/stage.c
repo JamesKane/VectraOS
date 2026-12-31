@@ -31,13 +31,17 @@
 
 static struct efi_system_table *st;
 static struct efi_boot_services *bs;
+static efi_handle self_image;
+static uint64_t claimed; // the kernel region, 0 before it is claimed
+static bool leaving;     // ExitBootServices was called: only the memory map is left
+static bool left;        // it succeeded, and the console is gone too
 
 // ---- messages ----
 
 static void out(void *ctx, const char *text, size_t n)
 {
     (void)ctx;
-    for (size_t i = 0; i < n; i++) {
+    for (size_t i = 0; !left && i < n; i++) {
         char16 wide[3] = {(uint8_t)text[i], 0, 0};
         if (text[i] == '\n') {
             wide[0] = '\r';
@@ -62,8 +66,15 @@ void panic_write(const char *text, size_t n)
     out(nullptr, text, n);
 }
 
+// A panic while firmware is there ends the boot stage, so that the loader can go
+// on to the other slot (platform §4.1).
 void panic_halt(void)
 {
+    if (!leaving && self_image) {
+        if (claimed)
+            bs->free_pages(claimed, KERNEL_REGION_SIZE / PAGE);
+        bs->exit(self_image, EFI_LOAD_ERROR, 0, nullptr);
+    }
     for (;;) {
     }
 }
@@ -345,6 +356,16 @@ static const struct handover_file *file_named(const struct handover *h, const ch
     return nullptr;
 }
 
+static bool contains(const struct handover_file *f, const char *word)
+{
+    size_t n = strlen(word);
+    for (size_t at = 0; at + n <= f->size; at++) {
+        if (memcmp((const char *)f->address + at, word, n) == 0)
+            return true;
+    }
+    return false;
+}
+
 static void *pages(uint64_t size)
 {
     uint64_t at = 0;
@@ -457,6 +478,7 @@ efi_status efi_main(efi_handle self, struct efi_system_table *system)
 {
     st = system;
     bs = st->boot;
+    self_image = self;
 
     static const struct efi_guid loaded = EFI_LOADED_IMAGE_GUID;
     struct efi_loaded_image *image;
@@ -481,6 +503,9 @@ efi_status efi_main(efi_handle self, struct efi_system_table *system)
     }
 
     uint64_t region = claim_region();
+    claimed = region;
+    if (contains(cmdline, "test.stage=panic"))
+        panic("boot: asked to by test.stage");
     struct elf elf;
     enum elf_error e = elf_open(&elf, (const void *)kernel->address, kernel->size, MACHINE,
                                 KERNEL_REGION_SIZE - KERNEL_REGION_IMAGE - (1u << 20));
@@ -534,8 +559,10 @@ efi_status efi_main(efi_handle self, struct efi_system_table *system)
     bool gone = false;
     for (int attempt = 0; attempt < 2 && !gone; attempt++) {
         m = get_map();
+        leaving = true;
         gone = bs->exit_boot_services(self, m.key) == EFI_SUCCESS;
     }
+    left = gone;
     if (!gone) {
         say("cannot leave boot services");
         return EFI_LOAD_ERROR;

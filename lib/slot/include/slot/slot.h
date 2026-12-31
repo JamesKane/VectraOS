@@ -51,6 +51,41 @@ void slot_record_encode(const struct slot_record *r, uint8_t out[SLOT_SECTOR]);
 bool slot_record_read(const uint8_t *copy0, size_t n0, const uint8_t *copy1, size_t n1,
                       struct slot_record *out, unsigned *older);
 
+// ---- where the record is kept ----
+
+// The record's two copies are two sectors of a partition of their own type on
+// the ESP's disk, written by block, so that writing one touches nothing else
+// (platform §3.2). The type is 00CFD01E-5B09-4E7E-B234-E29CF89B1319, here as a
+// GPT holds it.
+#define SLOT_PART_TYPE                                                                             \
+    {0x1e, 0xd0, 0xcf, 0x00, 0x09, 0x5b, 0x7e, 0x4e, 0xb2, 0x34, 0xe2, 0x9c, 0xf8, 0x9b, 0x13, 0x19}
+#define SLOT_PART_BYTES (UINT64_C(1) << 20) // at least; the copies are half of it apart
+#define SLOT_GPT_TABLE_MAX (32 * 1024)      // the entries of a longer table are not read
+
+struct slot_gpt {
+    uint64_t table; // first block of the entry array
+    uint32_t count, entry_size, table_crc;
+    uint64_t first_usable, last_usable;
+};
+
+// The GPT header in `block`, which was read from block `at`. The disk is not
+// trusted: false unless the table it describes can be read and lies on the disk.
+bool slot_gpt_header(const uint8_t *block, uint32_t block_size, uint64_t at, uint64_t last_block,
+                     struct slot_gpt *out);
+// The blocks the entry array fills.
+uint32_t slot_gpt_blocks(const struct slot_gpt *g, uint32_t block_size);
+enum slot_gpt_result {
+    SLOT_GPT_DAMAGED, // the array is not what the header says: try the other header
+    SLOT_GPT_NONE,    // whole, and it has no record partition to use
+    SLOT_GPT_FOUND,
+};
+
+// Looks in the entry array for the record partition. copy[i] is the block that
+// holds record copy i. `esp` is the first block of the partition the loader was
+// started from: a table that has no partition there is not the disk's.
+enum slot_gpt_result slot_gpt_find(const struct slot_gpt *g, const uint8_t *table,
+                                   uint32_t block_size, uint64_t esp, uint64_t copy[2]);
+
 // ---- the loader's decisions ----
 
 struct slot_world {
