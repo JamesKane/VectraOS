@@ -1,0 +1,8 @@
+# X25519, ChaCha20-Poly1305, HMAC and HKDF for the remote loop (M05-1 §2): our
+# own, from the RFCs, with no secret-dependent branch or index.
+name crypto
+kind lib
+targets user
+src util.c x25519.c chacha.c hkdf.c
+deps rt sha256
+test test_crypto.c
