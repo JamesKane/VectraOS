@@ -1,0 +1,8 @@
+# What `gate` and the host say to each other (M05-1 §3): framing, records, the
+# request and reply bodies, and the trust list's text. No I/O.
+name gatewire
+kind lib
+targets user
+src frame.c record.c trust.c
+deps rt sha256 crypto noise
+test test_gatewire.c
