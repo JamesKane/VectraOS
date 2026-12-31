@@ -9,7 +9,8 @@
 #define GIB (UINT64_C(1) << 30)
 #define PRESENT_WRITE UINT64_C(3)
 #define LARGE UINT64_C(0x80)
-#define DIRECTORIES 64
+// Without 1 GiB pages, a directory each GiB: 4 below 4 GiB and 124 of memory.
+#define DIRECTORIES 128
 
 static alignas(4096) uint64_t root[512], low[512], top[512], blocks[DIRECTORIES][512],
     kernel_blocks[512];
@@ -41,12 +42,30 @@ uint64_t early_root(void)
     return (uint64_t)root;
 }
 
+static bool gib_pages(void)
+{
+    uint32_t a = 0x80000001, b, c = 0, d;
+    __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    return d >> 26 & 1;
+}
+
 uint64_t early_tables(const struct bootinfo *info)
 {
     unsigned used = 0;
-    for (uint64_t gib = 0; gib < 512 && used < DIRECTORIES; gib++) {
-        if (gib < 4 || has_memory(info, gib))
+    bool large = gib_pages();
+    for (uint64_t gib = 0; gib < 512; gib++) {
+        if (gib >= 4 && !has_memory(info, gib))
+            continue;
+        if (large) {
+            low[gib] = gib * GIB | PRESENT_WRITE | LARGE;
+        } else if (used < DIRECTORIES) {
             fill(blocks[used++], gib);
+        } else {
+            // Nothing can say so yet, and going on would write through no
+            // mapping. The firmware's watchdog ends it.
+            for (;;)
+                __asm__ volatile("cli; hlt");
+        }
     }
     for (uint64_t i = 0; i < KERNEL_REGION_SIZE >> 21; i++)
         kernel_blocks[i] = (info->kernel_region + (i << 21)) | PRESENT_WRITE | LARGE;

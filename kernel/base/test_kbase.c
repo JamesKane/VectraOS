@@ -72,8 +72,10 @@ static void test_accounts(void)
     CHECK(account_charge(grand, 51) == VX_BUDGET);
     // The child ends: what it did not use goes back; the grandchild's stays.
     account_end(child);
+    account_release(child);
     CHECK(account_used(root) == 200);
     account_end(grand);
+    account_release(grand);
     CHECK(account_used(root) == 150 && account_count() == 3);
     account_uncharge(grand, 150);
     CHECK(account_used(root) == 0 && account_count() == 1);
@@ -376,6 +378,17 @@ static void one_life(struct domain *parent)
     uint32_t slot;
     CHECK(handle_reserve(&c->handles, 1, &slot) == VX_REVOKED);
     CHECK(space_map(&c->space, m, 0, 1, 0, 3, 3, &va) == VX_REVOKED);
+    // Still held: its account refuses, and is nobody else's meanwhile.
+    struct domain *other;
+    CHECK(domain_new(parent, 0, 10, 1 * MIB, &other) == VX_OK);
+    CHECK(other->account != c->account && account_charge(c->account, 1) == VX_BUDGET);
+    CHECK(object_hold(&other->object));
+    uint64_t nh;
+    CHECK(handle_install(&parent->handles, &other->object, VX_R_MANAGE, &nh) == VX_OK);
+    domain_kill(other, VX_CAUSE_KILLED, 0);
+    drain();
+    CHECK(handle_close(&parent->handles, nh) == VX_OK);
+    object_drop(&other->object);
     CHECK(handle_close(&parent->handles, handle) == VX_OK);
     object_drop(&c->object); // the creator's own
     drain();

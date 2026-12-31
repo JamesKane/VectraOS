@@ -13,6 +13,9 @@ struct account {
     uint64_t limit, used;
     uint32_t children, depth;
     bool dead;
+    // Its domain still exists and may be asked to charge it: a dead record is
+    // refused, a freed one would be somebody else's.
+    bool kept;
     struct bindings *pressure; // made by the first pressure_bind
 };
 
@@ -27,6 +30,7 @@ struct account *account_root(uint64_t limit)
         return nullptr;
     a->limit = limit;
     a->depth = 0;
+    a->kept = true;
     LOCKED(&lock);
     count++;
     return a;
@@ -100,7 +104,8 @@ uint32_t account_child(struct account *parent, uint64_t limit, struct account **
             parent->used += limit;
             pressed(parent, parent->used - limit);
             parent->children++;
-            *a = (struct account){.parent = parent, .limit = limit, .depth = parent->depth + 1};
+            *a = (struct account){
+                .parent = parent, .limit = limit, .depth = parent->depth + 1, .kept = true};
             count++;
         }
     }
@@ -127,7 +132,7 @@ uint32_t account_charge(struct account *a, uint64_t bytes)
 static unsigned settle(struct account *a, struct account *out[VX_DOMAIN_DEPTH_MAX])
 {
     unsigned n = 0;
-    while (a && a->dead && !a->used && !a->children) {
+    while (a && a->dead && !a->used && !a->children && !a->kept) {
         struct account *parent = a->parent;
         if (parent)
             parent->children--;
@@ -188,6 +193,19 @@ void account_end(struct account *a)
         slab_free(&slab, gone[i]);
     if (last)
         bindings_free(pressure);
+}
+
+void account_release(struct account *a)
+{
+    struct account *gone[VX_DOMAIN_DEPTH_MAX];
+    unsigned n;
+    {
+        LOCKED(&lock);
+        a->kept = false;
+        n = settle(a, gone);
+    }
+    for (unsigned i = 0; i < n; i++)
+        slab_free(&slab, gone[i]);
 }
 
 uint32_t account_pressure_bind(struct account *a, struct weak signal, uint64_t bits,

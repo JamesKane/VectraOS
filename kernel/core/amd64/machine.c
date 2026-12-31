@@ -72,6 +72,9 @@ struct cpu {
     // The TSS's I/O bitmap, right after it, with the byte of ones that ends it.
     uint8_t io[PORTS_BYTES + 1];
     uint64_t io_generation; // of what io holds
+    // NMI, debug, double fault and machine check. Each core's own: two can be
+    // in them at once.
+    alignas(16) uint8_t fatal_stack[4096];
 };
 static_assert(offsetof(struct cpu, self) == CPU_SELF && offsetof(struct cpu, regs) == CPU_REGS &&
               offsetof(struct cpu, stack) == CPU_STACK &&
@@ -81,7 +84,6 @@ static struct cpu cpus[VX_CORES_MAX];
 static unsigned running = 1;
 static uint64_t kernel_region, kernel_root, counter_hz, apic_hz;
 static volatile uint32_t *apic;
-static alignas(16) uint8_t fatal_stack[8192]; // NMI, machine check, double fault
 
 static void wrmsr(uint32_t msr, uint64_t value)
 {
@@ -344,7 +346,7 @@ bool machine_map_devices(const struct bootinfo *info, bool (*map)(uint64_t pa, u
 {
     // The start page too, to write a starting core's code there.
     return map(info->lapic, PAGE_SIZE) && (!info->ioapic || map(info->ioapic, PAGE_SIZE)) &&
-           (!info->start_page || map(info->start_page, PAGE_SIZE));
+           (!info->start_page || map(info->start_page, 2 * PAGE_SIZE));
 }
 
 static void apic_send(uint32_t id, uint32_t command)
@@ -963,8 +965,9 @@ void machine_core_start(const struct bootinfo *info, unsigned index, uint64_t st
     uint64_t tss = (uintptr_t)&c->tss;
     c->stack = stack;
     c->apic = (uint32_t)info->cpu[index];
-    c->tss = (struct tss){
-        .rsp = {stack}, .ist = {(uintptr_t)fatal_stack + sizeof fatal_stack}, .io_map = IO_CLOSED};
+    c->tss = (struct tss){.rsp = {stack},
+                          .ist = {(uintptr_t)c->fatal_stack + sizeof c->fatal_stack},
+                          .io_map = IO_CLOSED};
     c->io[PORTS_BYTES] = 0xff;
     c->gdt[1] = GDT_CODE;
     c->gdt[2] = GDT_DATA;
@@ -1048,8 +1051,12 @@ static bool counters_agree(void)
 bool machine_core_boot(const struct bootinfo *info, unsigned index, uint64_t stack)
 {
     uint64_t page = info->start_page, root = region_address((void *)early_root());
-    if (!page || index >= VX_CORES_MAX || info->cpu[index] > 0xfe || root > UINT32_MAX)
+    if (!page || index >= VX_CORES_MAX || info->cpu[index] > 0xfe)
         return false;
+    // Loaded from 32-bit code, so below 4 GiB, which the image may not be: a
+    // copy of the root in the second start page.
+    memcpy(machine_phys(page + PAGE_SIZE), machine_phys(root), PAGE_SIZE);
+    root = page + PAGE_SIZE;
     uint8_t *at = machine_phys(page);
     memcpy(at, trampoline_start, (size_t)(trampoline_end - trampoline_start));
     uint64_t parameters[] = {root, kernel_root, stack, index, (uintptr_t)secondary_entry};

@@ -21,6 +21,9 @@ void account_uncharge(struct account *a, uint64_t bytes);
 // Its domain has been reaped: the unused part goes back up. The record goes
 // when nothing is charged to it and it has no children.
 void account_end(struct account *a);
+// Its domain is gone: an ended record with nothing charged may go. Once, after
+// account_end.
+void account_release(struct account *a);
 
 // pressure_bind on this budget: the signal's bits are raised, deferred, when
 // the free part falls under low_pages, and at once if it already is. bits 0

@@ -134,6 +134,11 @@ static void clean(const void *at, size_t size)
                      "bic x2, x2, #(1 << 19)\n\t"
                      "msr sctlr_el2, x2\n"
                      "3: isb\n\t"
+                     // The kernel was written as data: no older instructions.
+                     "dsb ish\n\t"
+                     "ic iallu\n\t"
+                     "dsb ish\n\t"
+                     "isb\n\t"
                      "br x1"
                      :
                      : "r"(x0), "r"(x1)
@@ -518,7 +523,7 @@ efi_status efi_main(efi_handle self, struct efi_system_table *system)
     read_firmware_facts(info);
 #if !defined(__aarch64__)
     uint64_t low = 0xFFFFF;
-    if (!bs->allocate_pages(EFI_ALLOCATE_MAX, EFI_LOADER_DATA, 1, &low))
+    if (!bs->allocate_pages(EFI_ALLOCATE_MAX, EFI_LOADER_DATA, 2, &low))
         info->start_page = low;
 #endif
     say("kernel at %llx, %u cpus", (unsigned long long)region, info->cpus);
@@ -544,7 +549,7 @@ efi_status efi_main(efi_handle self, struct efi_system_table *system)
     memmap_set(&map, info->node_files.address,
                info->node_files.size + PAGE - 1 & ~(uint64_t)(PAGE - 1), MEMORY_BOOTFS);
     if (info->start_page)
-        memmap_set(&map, info->start_page, PAGE, MEMORY_RESERVED);
+        memmap_set(&map, info->start_page, 2 * PAGE, MEMORY_RESERVED);
     info->ranges = (uint64_t)map.range;
     info->range_count = map.count;
 

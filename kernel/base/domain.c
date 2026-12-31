@@ -251,6 +251,7 @@ static enum job_result step(struct object *o)
     struct domain *d = (struct domain *)o;
     if (life_dead(&o->life)) {
         source_end(o);
+        account_release(d->account);
         if (d->parent)
             object_drop(&d->parent->object);
         return JOB_DESTROYED;
@@ -380,8 +381,10 @@ uint32_t domain_first(uint64_t budget, struct domain **out)
     if (!account)
         return VX_NO_MEMORY;
     uint32_t status = make(nullptr, account, account, VX_AUTH_ALL, VX_PRIORITIES - 1, out);
-    if (status != VX_OK)
+    if (status != VX_OK) {
         account_end(account);
+        account_release(account);
+    }
     return status;
 }
 
@@ -393,7 +396,9 @@ uint32_t domain_new(struct domain *parent, uint32_t authorities, uint32_t max_pr
     if (status != VX_OK)
         return status;
     status = make(parent, parent->account, account, authorities, max_priority, out);
-    if (status != VX_OK)
+    if (status != VX_OK) {
         account_end(account);
+        account_release(account);
+    }
     return status;
 }

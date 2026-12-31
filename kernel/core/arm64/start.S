@@ -126,17 +126,35 @@ kernel_tables_switch:
     isb
     ret
 
-.macro fatal n
-    .balign 0x80
-    msr spsel, #1
-    adrp x0, panic_stack_top
-    add x0, x0, :lo12:panic_stack_top
-    mov sp, x0
-    mov x0, #\n
+// There is one panic stack: the first core to need it has it, again if it faults
+// while panicking, and any other stops here. MPIDR's bit 31 reads as one, so it
+// is never the zero of an unowned stack.
+fatal_entry:
+    mrs x1, mpidr_el1
+    adrp x2, panic_owner
+    add x2, x2, :lo12:panic_owner
+1:  ldaxr x3, [x2]
+    cbz x3, 2f
+    cmp x3, x1
+    b.eq 3f
+    clrex
+    wfe
+    b 1b
+2:  stxr w4, x1, [x2]
+    cbnz w4, 1b
+3:  adrp x1, panic_stack_top
+    add x1, x1, :lo12:panic_stack_top
+    mov sp, x1
     mrs x1, esr_el1
     mrs x2, elr_el1
     mrs x3, far_el1
     b kernel_exception
+
+.macro fatal n
+    .balign 0x80
+    msr spsel, #1
+    mov x0, #\n
+    b fatal_entry
 .endm
 
 // An entry from user mode: every register into the current thread's frame.
@@ -323,3 +341,6 @@ secondary_entry:
 boot_stack_top:
     .space 4096
 panic_stack_top:
+    .balign 8
+panic_owner:
+    .space 8
