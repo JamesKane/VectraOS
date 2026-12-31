@@ -24,3 +24,8 @@ unsigned vx_fake_handles(void);
 
 // Where panic goes instead of ending the test; it must not return.
 void vx_fake_on_panic(void (*hook)(void));
+
+// First refusal of every operation: what a test stands in for that the fake
+// does not have (windows, lines, streams). True: *r is the result.
+typedef bool vx_fake_op(enum vx_op op, const uint64_t a[6], struct vx_result *r);
+void vx_fake_on_op(vx_fake_op *hook); // cleared by vx_fake_reset

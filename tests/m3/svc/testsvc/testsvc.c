@@ -326,6 +326,24 @@ static void check_disk(struct ns *ns)
     verdict("port.deadline");
 #endif
 
+#if VX_DEBUG
+    // A running driver's DMA goes astray, behind a unit: the request fails, the
+    // device is reset and works again.
+    static char trusted[512];
+    EXPECT(text_of(ns, "/svc/devmgr/trust", trusted, sizeof trusted));
+    vx_snprintf(line, sizeof line, "%s unconfined", name);
+    if (!contains(trusted, line)) {
+        vx_snprintf(line, sizeof line, "stray %s", name);
+        EXPECT(tell(ns, "/svc/devmgr/ctl", line) == 0);
+        nap(100);
+        EXPECT(port_submit(&p, 1, 8, 0, 0, 512, 8) &&
+               port_wait(&p, &done, now() + 10 * SECOND_NS) && done.tag == 8 &&
+               done.status == PORT_ERROR_IO);
+        EXPECT(transfer(&p, 1, 8, 0, 0, 512) && at[0] == 1);
+        verdict("port.stray");
+    }
+#endif
+
     // The driver is ended and started again; the client comes back to it and
     // finds what it wrote.
     vx_snprintf(line, sizeof line, "restart %s", name);

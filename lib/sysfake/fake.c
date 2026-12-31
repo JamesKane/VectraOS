@@ -62,6 +62,7 @@ static struct set sets[SETS];
 static unsigned set_count;
 static struct entry entries[HANDLES];
 static void (*panic_hook)(void);
+static vx_fake_op *op_hook;
 
 void panic_write(const char *text, size_t n)
 {
@@ -87,6 +88,7 @@ void vx_fake_reset(void)
     memset(objects, 0, sizeof objects);
     memset(sets, 0, sizeof sets);
     object_count = set_count = 0;
+    op_hook = nullptr;
     for (unsigned i = 0; i < HANDLES; i++)
         entries[i].object = nullptr; // generations go on
 }
@@ -675,8 +677,15 @@ struct vx_result vx_call(enum vx_op op, uint64_t a0, uint64_t a1, uint64_t a2, u
 {
     const uint64_t a[6] = {a0, a1, a2, a3, a4, a5};
     struct vx_result r = {};
+    if (op_hook && op_hook(op, a, &r))
+        return r;
     r.status = operate(op, a, &r);
     return r;
+}
+
+void vx_fake_on_op(vx_fake_op *hook)
+{
+    op_hook = hook;
 }
 
 void vx_fake_serve(struct handle endpoint, vx_fake_server *server, void *ctx)

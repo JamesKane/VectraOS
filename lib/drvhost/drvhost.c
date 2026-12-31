@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include <drvhost/drvhost.h>
+#include <rt/string.h>
 #include <urt/startup.h>
 
 static struct {
@@ -67,6 +68,8 @@ static void asked(void *ctx, uint64_t bits)
 #if VX_DEBUG
     if (bits & DRV_STALL && host.driver->stall)
         host.driver->stall();
+    if (bits & DRV_STRAY && host.driver->stray)
+        host.driver->stray();
     if (bits & DRV_HANG) {
         struct handle never = {};
         uint64_t seen;
@@ -87,11 +90,18 @@ static void asked(void *ctx, uint64_t bits)
     vx_exits(code, why);
 }
 
-void drv_run(const struct driver *driver)
+static uint64_t clock_now(void *ctx)
 {
+    (void)ctx;
+    return drv_now();
+}
+
+struct dispatcher *drv_begin(const struct driver *driver)
+{
+    memset(&host, 0, sizeof host);
     host.driver = driver;
     struct handle endpoint = vx_startup_handle(VX_START_EXPORT);
-    if (dispatch_init(&host.loop, &(struct dispatch_config){}) != VX_OK)
+    if (dispatch_init(&host.loop, &(struct dispatch_config){.now = clock_now}) != VX_OK)
         cannot("no dispatcher", 1);
     if (!drv_start(&host.drv))
         cannot("the grant is not whole", DRV_EXIT_CANNOT);
@@ -114,8 +124,9 @@ void drv_run(const struct driver *driver)
     driver->port->unwatch = unwatch;
     if (dispatch_server(&host.loop, &driver->port->carriage) < 0 ||
         dispatch_add(&host.loop, host.drv.line, 1, interrupted, nullptr) < 0 ||
-        dispatch_signal(&host.loop, host.drv.ping, DRV_PING | DRV_QUIESCE | DRV_HANG | DRV_STALL,
-                        asked, nullptr) < 0)
+        dispatch_signal(&host.loop, host.drv.ping,
+                        DRV_PING | DRV_QUIESCE | DRV_HANG | DRV_STALL | DRV_STRAY, asked,
+                        nullptr) < 0)
         cannot("cannot serve its class", 1);
     // A DMA the unit stops may have no interrupt after it: it is told too.
     struct handle fault = {};
@@ -123,6 +134,11 @@ void drv_run(const struct driver *driver)
         dispatch_signal(&host.loop, fault, 1, interrupted, nullptr) < 0)
         cannot("cannot hear of a fault", 1);
     (void)vx_signal_raise(host.drv.ready, DRV_READY);
-    dispatch_run(&host.loop);
+    return &host.loop;
+}
+
+[[noreturn]] void drv_run(const struct driver *driver)
+{
+    dispatch_run(drv_begin(driver));
     cannot("the loop ended", 1);
 }

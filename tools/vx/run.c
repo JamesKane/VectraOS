@@ -95,6 +95,9 @@ static const char *missing_test(struct config *c, const char *arch, const char *
                                        !strstr(log, "vx-check: iommu.readonly pass") ||
                                        !strstr(log, "vx-check: iommu.recovered pass")))
         return "a DMA fault was not stopped and reported";
+    if (strcmp(arch, "arm64") == 0 && strcmp(c->variant, "release") &&
+        !strstr(log, "vx-check: m3.port.stray pass"))
+        return "a running driver's stray DMA did not fail its request and reset the device";
     return nullptr;
 }
 

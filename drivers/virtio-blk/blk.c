@@ -44,7 +44,7 @@ static struct {
     struct port_server port;
     struct drvq q;
     struct drv_page slots;
-    bool stalled;
+    bool stalled, stray;
     int kick[PORT_CLIENTS];
 } blk;
 
@@ -241,7 +241,12 @@ static bool submit(void *ctx, unsigned n, struct port_io *io)
     for (unsigned i = 0; i < io->segments; i++)
         segment[count++] = (struct virtq_segment){
             io->segment[i].address, (uint32_t)io->segment[i].length, io->op == BLOCK_OP_READ};
-    segment[count++] = (struct virtq_segment){at + offsetof(struct request, status), 1, true};
+    uint64_t status = at + offsetof(struct request, status);
+    // A test: the one byte of status, a gigabyte outside every attach.
+    if (blk.stray)
+        status += UINT64_C(1) << 30;
+    blk.stray = false;
+    segment[count++] = (struct virtq_segment){status, 1, true};
     // The cookie is the slot's number, from 1.
     if (!virtq_add(&blk.queue, segment, count, (void *)(uintptr_t)(n + 1)))
         return false;
@@ -377,6 +382,11 @@ static bool quiesce(void)
     return virtio_reset(&blk.dev.hw) == VIRTIO_OK;
 }
 
+static void stray(void)
+{
+    blk.stray = true;
+}
+
 int vx_main(void)
 {
     static const struct driver driver = {.name = "virtio-blk",
@@ -387,6 +397,7 @@ int vx_main(void)
                                          .deadline = deadline,
                                          .expired = expired,
                                          .stall = stall,
+                                         .stray = stray,
                                          .port = &blk.port,
                                          .host = &host};
     drv_run(&driver);

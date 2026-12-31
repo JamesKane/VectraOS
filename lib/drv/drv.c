@@ -92,22 +92,35 @@ static bool closed(struct handle window, uint64_t length)
            vx_quiesce_register(window, nullptr, 0) != VX_OK;
 }
 
+// Only a lease makes a window, a line or a stream (kernel §3.7): h is none, and
+// serves as none.
+static bool no_lease(struct handle h)
+{
+    struct vx_info_result info;
+    if (vx_info(h, &info) == VX_OK && info.kind == VX_KIND_LEASE)
+        return false;
+    struct handle out = {};
+    const struct vx_dma_identity other = {};
+    struct vx_vector vector;
+    return vx_stream_create(h, &other, &out) != VX_OK && vx_line_wired(h, 1, 0, &out) != VX_OK &&
+           vx_line_message(h, 0, false, 1, &vector, &out) != VX_OK &&
+           vx_stream_exclude(h, 0, nullptr, 0) != VX_OK;
+}
+
 bool drv_confined(const struct drv *d)
 {
     uint64_t at = 0;
-    struct handle other = {};
     // Config space is read-only: a driver does not move its own BARs.
     bool ok = closed(d->config_window, VX_PAGE_SIZE) &&
               vx_map(vx_self(), d->config_window, 0, VX_PAGE_SIZE, 0, VX_MAP_READ | VX_MAP_WRITE,
                      &at) != VX_OK;
     for (unsigned i = 0; i < d->pieces; i++)
         ok = ok && closed(d->piece[i].window, d->piece[i].length);
-    // No vector past its own; and no hardware lease, so no other line, window
-    // or requester can be made from anything it holds.
-    return ok && vx_line_ack(d->line, UINT64_C(1) << d->vectors) != VX_OK &&
-           vx_line_wired(d->line, 1, 0, &other) != VX_OK &&
-           vx_window_create(d->stream, 0, VX_PAGE_SIZE, 1, &other) != VX_OK &&
-           vx_stream_exclude(d->stream, 0, nullptr, 0) != VX_OK;
+    struct vx_startup_entry e;
+    for (unsigned i = 0; vx_startup_entry(i, &e); i++)
+        ok = ok && (!e.handle.value || no_lease(e.handle));
+    // No vector past its own.
+    return ok && vx_line_ack(d->line, UINT64_C(1) << d->vectors) != VX_OK;
 }
 
 volatile void *drv_bar(const struct drv *d, unsigned bar, uint64_t offset, uint64_t length)

@@ -1,0 +1,8 @@
+# Host tests of the shipping framework and class drivers over a model virtio
+# device (drivers §5): the kernel is the fake, the device and the grant are the
+# test's (world.h).
+name drivertest
+kind lib
+targets host
+deps drvhost drvclass drvvirtio drv virtio pci port nodeserve node dispatch session wire queue ring textrec sysfake sys abi rt
+test test_blk.c test_net.c

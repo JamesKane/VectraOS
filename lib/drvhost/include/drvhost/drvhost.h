@@ -18,6 +18,8 @@ struct driver {
     // A debug build's test: completions are not looked at, and deadlines are
     // short, so that the reset is seen to work. May be null.
     void (*stall)(void);
+    // And: the next request's DMA goes where the device may not. May be null.
+    void (*stray)(void);
     // Stops the device's DMA and interrupts. True: it is stopped.
     bool (*quiesce)(void);
     // When what is at the device is overdue, on the counter clock; 0: nothing
@@ -28,6 +30,9 @@ struct driver {
     const struct port_host_ops *host;
 };
 
+// Everything up to the loop, which a host test steps itself: probes, serves and
+// says ready. A device that cannot be driven ends the program.
+struct dispatcher *drv_begin(const struct driver *driver);
 // Runs the driver for this instance. It does not return: a device that cannot
 // be driven ends with DRV_EXIT_CANNOT.
 [[noreturn]] void drv_run(const struct driver *driver);

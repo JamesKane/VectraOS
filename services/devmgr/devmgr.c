@@ -74,13 +74,18 @@ static enum node_error control(void *ctx, const char *text, size_t n)
         name[length] = 0;
         return drivers_kill(name) ? NODE_OK : NODE_ERROR_NOT_FOUND;
     }
-    bool hang = n > 5 && !memcmp(text, "hang ", 5), stall = n > 6 && !memcmp(text, "stall ", 6);
+    bool hang = n > 5 && !memcmp(text, "hang ", 5), stall = n > 6 && !memcmp(text, "stall ", 6),
+         stray = n > 6 && !memcmp(text, "stray ", 6);
     size_t skip = hang ? 5 : 6;
-    if ((hang || stall) && n - skip < sizeof name) {
+    if ((hang || stall || stray) && n - skip < sizeof name) {
         size_t length = text[n - 1] == '\n' ? n - skip - 1 : n - skip;
         memcpy(name, text + skip, length);
         name[length] = 0;
-        return drivers_fault(name, hang ? DRV_HANG : DRV_STALL) ? NODE_OK : NODE_ERROR_NOT_FOUND;
+        return drivers_fault(name, hang    ? DRV_HANG
+                                   : stall ? DRV_STALL
+                                           : DRV_STRAY)
+                   ? NODE_OK
+                   : NODE_ERROR_NOT_FOUND;
     }
 #endif
     // The grants are the launcher's alone.

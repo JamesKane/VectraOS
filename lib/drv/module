@@ -3,5 +3,5 @@
 name drv
 kind lib
 targets user
-src drv.c
+src drv.c clock.c
 deps sys urt abi rt

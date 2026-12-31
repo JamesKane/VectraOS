@@ -12,6 +12,10 @@
 #pragma once
 #include <urt/runtime.h>
 
+// Nanoseconds of the counter clock.
+uint64_t drv_now(void);
+void drv_sleep_us(uint32_t us);
+
 // What a driver ends with when this device is not one it can drive: it is not
 // started again.
 #define DRV_EXIT_CANNOT 3
@@ -25,8 +29,9 @@
 // Bits of the ping signal.
 #define DRV_PING UINT64_C(1)
 #define DRV_QUIESCE UINT64_C(2)
-#define DRV_HANG UINT64_C(4)  // a debug build falls silent, to be ended for it
-#define DRV_STALL UINT64_C(8) // a debug build loses completions, to be reset for it
+#define DRV_HANG UINT64_C(4)   // a debug build falls silent, to be ended for it
+#define DRV_STALL UINT64_C(8)  // a debug build loses completions, to be reset for it
+#define DRV_STRAY UINT64_C(16) // a debug build aims its next DMA where it may not
 
 struct drv_piece {
     uint8_t bar;
@@ -52,8 +57,9 @@ bool drv_start(struct drv *d);
 volatile void *drv_bar(const struct drv *d, unsigned bar, uint64_t offset, uint64_t length);
 
 // Tries what the grant does not give (drivers I1): registers past a window or
-// writes to config space, another window, line vector or requester. True: each
-// was refused.
+// writes to config space, another line vector, and making a window, line or
+// requester from each handle it holds. True: each was refused, and no handle it
+// was given is a lease.
 bool drv_confined(const struct drv *d);
 
 // A page the device may read and write. address: as the device sees it.
