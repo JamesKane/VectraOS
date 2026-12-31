@@ -99,19 +99,16 @@ static void sleep_us(void *ctx, uint32_t us)
     vx_close(&never);
 }
 
-// Reads one sector into the data page and waits for it, five seconds at most.
-static bool read_sector(uint64_t sector)
+// Reads one sector to where the device is told, and waits for it until end.
+static bool read_to(uint64_t sector, uint64_t address, uint64_t status, uint64_t end)
 {
     struct request *r = (struct request *)(void *)blk.request.at;
     *r = (struct request){.type = REQUEST_IN, .sector = sector, .status = 0xff};
     const struct virtq_segment segments[3] = {
-        {blk.request.address, 16, false},
-        {blk.data.address, 512, true},
-        {blk.request.address + offsetof(struct request, status), 1, true}};
+        {blk.request.address, 16, false}, {address, 512, true}, {status, 1, true}};
     if (!virtq_add(&blk.queue, segments, 3, r))
         return false;
     virtq_kick(&blk.hw, &blk.queue);
-    uint64_t end = now() + 5 * SECOND;
     for (;;) {
         struct vx_event event;
         uint64_t count = 0;
@@ -127,6 +124,75 @@ static bool read_sector(uint64_t sector)
     }
 }
 
+static bool read_sector(uint64_t sector)
+{
+    return read_to(sector, blk.data.address, blk.request.address + offsetof(struct request, status),
+                   now() + 5 * SECOND);
+}
+
+// From reset to DRIVER_OK: also how a device that has failed is taken back.
+static const char *bring_up(void)
+{
+    // Behind a unit the device must translate: one that goes around it would
+    // be given addresses that are not memory's.
+    uint64_t required = VIRTIO_F_VERSION_1 | (blk.drv.confined ? VIRTIO_F_ACCESS_PLATFORM : 0);
+    if (virtio_negotiate(&blk.hw, required, F_RO | F_FLUSH | VIRTIO_F_ACCESS_PLATFORM,
+                         &blk.features) != VIRTIO_OK)
+        return "it offers no features this driver can use";
+    // Reset, it holds no address of the queue: the memory may be used again.
+    memset(blk.rings.at, 0, VIRTQ_BYTES);
+    if (virtq_setup(&blk.hw, &blk.queue, 0, blk.rings.at, blk.rings.address, 0) != VIRTIO_OK)
+        return "no request queue";
+    virtio_ready(&blk.hw);
+    return nullptr;
+}
+
+// Whether a write was stopped in address's page. Records arrive after the
+// completion may have, and a burst leaves older ones first: all are taken, for
+// a tenth of a second.
+static bool faulted(uint64_t address)
+{
+    bool found = false;
+    for (uint64_t end = now() + SECOND / 10; !found && now() < end; sleep_us(nullptr, 1000)) {
+        struct vx_stream_fault fault[8];
+        uint64_t n = 0;
+        do {
+            if (vx_stream_faults(blk.drv.stream, fault, 8, &n) != VX_OK)
+                return false;
+            for (uint64_t i = 0; i < n; i++)
+                found |= fault[i].address / VX_PAGE_SIZE == address / VX_PAGE_SIZE &&
+                         fault[i].direction & VX_MAP_WRITE;
+        } while (n);
+    }
+    return found;
+}
+
+// On the test disk, behind a unit: a write outside every attach and a write to
+// a read-only one are both stopped and reported, and the device works after.
+static void provoke(void)
+{
+    struct drv_page readonly;
+    if (drv_page(&blk.drv, VX_MAP_READ, &readonly) != VX_OK)
+        return;
+    uint64_t outside = blk.data.address + (UINT64_C(1) << 30);
+    const uint64_t at[2] = {outside, readonly.address};
+    static const char *const name[2] = {"outside", "readonly"};
+    for (unsigned i = 0; i < 2; i++) {
+        // The device may well call this a success: the fault is what says it
+        // failed (§3.4), and the driver takes the device back.
+        // The one byte of status, so that the unit is not flooded: a stream that
+        // faults hundreds of times is quenched for good (M04-2 §4.7).
+        (void)read_to(0, blk.data.address, at[i], now() + SECOND / 2);
+        bool untouched = !i || !readonly.at[0];
+        bool stopped = faulted(at[i]);
+        vx_print("vx-check: iommu.%s %s", name[i],
+                 stopped && untouched && !bring_up() ? "pass" : "fail");
+    }
+    memset(blk.data.at, 0, 512);
+    vx_print("vx-check: iommu.recovered %s",
+             read_sector(0) && !memcmp(blk.data.at, "VECTRA-DISK", 11) ? "pass" : "fail");
+}
+
 static const char *probe(void)
 {
     if (!drv_start(&blk.drv))
@@ -135,21 +201,16 @@ static const char *probe(void)
         return "no modern virtio registers";
     blk.hw =
         (struct virtio_hw){reg_read, reg_write, sleep_us, nullptr, blk.layout.notify_multiplier};
-    // Behind a unit the device must translate: one that goes around it would
-    // be given addresses that are not memory's.
-    uint64_t required = VIRTIO_F_VERSION_1 | (blk.drv.confined ? VIRTIO_F_ACCESS_PLATFORM : 0);
-    if (virtio_negotiate(&blk.hw, required, F_RO | F_FLUSH | VIRTIO_F_ACCESS_PLATFORM,
-                         &blk.features) != VIRTIO_OK)
-        return "it offers no features this driver can use";
-    if (drv_page(&blk.drv, &blk.rings) != VX_OK || drv_page(&blk.drv, &blk.request) != VX_OK ||
-        drv_page(&blk.drv, &blk.data) != VX_OK)
+    if (drv_page(&blk.drv, VX_MAP_READ | VX_MAP_WRITE, &blk.rings) != VX_OK ||
+        drv_page(&blk.drv, VX_MAP_READ | VX_MAP_WRITE, &blk.request) != VX_OK ||
+        drv_page(&blk.drv, VX_MAP_READ | VX_MAP_WRITE, &blk.data) != VX_OK)
         return "no memory for the device";
-    if (virtq_setup(&blk.hw, &blk.queue, 0, blk.rings.at, blk.rings.address, 0) != VIRTIO_OK)
-        return "no request queue";
     if (vx_waitset_create(&blk.wait) != VX_OK ||
         vx_waitset_watch(blk.wait, blk.drv.line, 1, 0, 0) != VX_OK)
         return "no way to wait";
-    virtio_ready(&blk.hw);
+    const char *why = bring_up();
+    if (why)
+        return why;
     blk.sectors = virtio_config64(&blk.hw, 0);
     if (!read_sector(0))
         return "its first sector cannot be read";
@@ -174,8 +235,11 @@ int vx_main(void)
     vx_print("virtio-blk: %llu sectors%s", (unsigned long long)blk.sectors,
              blk.drv.confined ? ", confined" : "");
     // The test disk says what it is in its first bytes.
-    if (!memcmp(blk.data.at, "VECTRA-DISK", 11))
+    if (!memcmp(blk.data.at, "VECTRA-DISK", 11)) {
         vx_print("vx-check: virtio-blk.read pass");
+        if (blk.drv.confined)
+            provoke();
+    }
 
     blk.tree = nodetree_new(&(struct nodetree_config){.heap = nodeserve_heap});
     if (!endpoint.value || !blk.tree ||

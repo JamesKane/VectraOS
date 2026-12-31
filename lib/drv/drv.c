@@ -84,7 +84,7 @@ volatile void *drv_bar(const struct drv *d, unsigned bar, uint64_t offset, uint6
     return nullptr;
 }
 
-enum vx_status drv_page(struct drv *d, struct drv_page *out)
+enum vx_status drv_page(struct drv *d, uint32_t access, struct drv_page *out)
 {
     *out = (struct drv_page){};
     uint64_t at = 0, count = 0;
@@ -94,8 +94,7 @@ enum vx_status drv_page(struct drv *d, struct drv_page *out)
         status =
             vx_map(vx_self(), out->memory, 0, VX_PAGE_SIZE, 0, VX_MAP_READ | VX_MAP_WRITE, &at);
     if (status == VX_OK)
-        status = vx_stream_attach(d->stream, out->memory, 0, 1, VX_MAP_READ | VX_MAP_WRITE,
-                                  &segment, &count);
+        status = vx_stream_attach(d->stream, out->memory, 0, 1, access, &segment, &count);
     out->at = (uint8_t *)(uintptr_t)at;
     out->address = segment.address;
     return status;

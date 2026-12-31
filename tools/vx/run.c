@@ -74,6 +74,10 @@ static const char *missing_test(struct config *c, const char *arch, const char *
         return "the device manager found no devices";
     if (!strstr(log, "vx-check: virtio-blk.read pass"))
         return "the virtio disk was not read";
+    if (strcmp(arch, "arm64") == 0 && (!strstr(log, "vx-check: iommu.outside pass") ||
+                                       !strstr(log, "vx-check: iommu.readonly pass") ||
+                                       !strstr(log, "vx-check: iommu.recovered pass")))
+        return "a DMA fault was not stopped and reported";
     return nullptr;
 }
 

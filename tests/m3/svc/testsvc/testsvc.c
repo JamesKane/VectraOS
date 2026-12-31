@@ -191,19 +191,13 @@ static bool log_holds(struct ns *ns, const char *want)
     size_t kept = 0;
     uint32_t got = 0;
     bool found = false;
-    int32_t result = 0;
-    size_t total = 0;
-    while (!found && !(result = ns_read(f, 0, text + kept, sizeof text - kept - 1, 0, &got)) &&
-           got) {
-        total += got;
+    while (!found && !ns_read(f, 0, text + kept, sizeof text - kept - 1, 0, &got) && got) {
         text[kept + got] = '\0';
         found = contains(text, want);
         size_t all = kept + got;
         kept = all < 128 ? all : 128;
         memmove(text, text + all - kept, kept);
     }
-    if (!found)
-        vx_print("testsvc: not in %llu bytes of log, then %d", (unsigned long long)total, result);
     ns_close(f);
     return found;
 }
@@ -228,6 +222,15 @@ static void see_process(void *ctx, const char *name, enum node_kind kind)
     }
 }
 
+// For what another program has yet to say.
+static bool log_comes_to_hold(struct ns *ns, const char *want)
+{
+    for (unsigned tries = 0; tries < 100; tries++, nap(50))
+        if (log_holds(ns, want))
+            return true;
+    return false;
+}
+
 static int up(void)
 {
     struct ns *ns = ns_from_startup();
@@ -246,7 +249,11 @@ static int up(void)
            contains(devices, "ids=1af4:"));
     verdict("devmgr.listed");
     // The test disk's driver, started by devmgr, has read it.
-    EXPECT(log_holds(ns, "virtio-blk.read pass"));
+    EXPECT(log_comes_to_hold(ns, "virtio-blk.read pass"));
+    // Behind a unit the driver then provokes its faults: wait for the last.
+    if (text_of(ns, "/svc/devmgr/status", devices, sizeof devices) &&
+        contains(devices, "dma=confined"))
+        EXPECT(log_comes_to_hold(ns, "iommu.recovered "));
     verdict("devmgr.driver");
     // Without `loads` a server's files are read, never run (§11.7).
     struct handle memory = {};

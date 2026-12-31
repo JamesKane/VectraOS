@@ -42,4 +42,5 @@ struct drv_page {
     uint8_t *at;
     uint64_t address;
 };
-enum vx_status drv_page(struct drv *d, struct drv_page *out);
+// access: what the device may do with it, VX_MAP_READ and VX_MAP_WRITE.
+enum vx_status drv_page(struct drv *d, uint32_t access, struct drv_page *out);
