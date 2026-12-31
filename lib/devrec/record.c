@@ -90,15 +90,19 @@ static const char *directive(struct devrec *d, struct textrec *r, const struct t
 {
     struct textrec_word v = {}, w = {}, extra;
     bool has_v = textrec_next(r, &v) == TEXTREC_OK;
-    if (is(word, "fallback") || is(word, "own-mmu")) {
+    // Refused until something acts on it: a record that asks and is not heeded
+    // would bind a device its writer meant to be held back.
+    if (is(word, "needs") || is(word, "own-mmu"))
+        return "not supported yet";
+    if (is(word, "fallback")) {
         if (has_v)
             return "it takes no word";
-        *(is(word, "fallback") ? &d->fallback : &d->own_mmu) = true;
+        d->fallback = true;
         return nullptr;
     }
     if (!has_v || !v.length)
         return "a word is missing";
-    bool has_w = is(word, "match") || is(word, "needs");
+    bool has_w = is(word, "match");
     if (has_w && textrec_next(r, &w) != TEXTREC_OK)
         return "a word is missing";
     if (textrec_next(r, &extra) != TEXTREC_END)
@@ -121,12 +125,13 @@ static const char *directive(struct devrec *d, struct textrec *r, const struct t
             return "too many match lines";
         return parse_rule(&d->rule[d->rules++], &v, &w);
     } else if (is(word, "dma-bits")) {
-        if (!number(&v, 64, &d->dma_bits))
-            return "dma-bits wants 1 to 64";
+        // A narrower reach is not applied to the stream yet.
+        if (!number(&v, 64, &d->dma_bits) || d->dma_bits != 64)
+            return "only dma-bits 64 is supported yet";
     } else if (is(word, "priority")) {
         if (!number(&v, 63, &d->priority))
             return "a bad priority";
-    } else if (!is(word, "firmware") && !is(word, "needs")) { // read by their steps
+    } else if (!is(word, "firmware")) { // read by its step
         return "an unknown directive";
     }
     return nullptr;

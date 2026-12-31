@@ -80,9 +80,11 @@ static void act(const struct super_action *a)
             L.unit[u].shutdown_due = true;
         break;
     case SUPER_ACT_RESET:
-        // Nothing here may reset the machine yet: that is a lease (M4). The
-        // launcher's end ends the system.
+        // The reset runs the quiesce list, which stops what its driver left
+        // running. With no reset to ask for, the launcher's end ends the system.
         vx_print("launcher: reset: %s cannot go on", name_of(u));
+        if (L.reset.value)
+            (void)vx_trap_call(L.reset, VX_TRAP_RESET, nullptr, 0);
         vx_exits(2, "a reset is due");
     case SUPER_ACT_LAUNCH_DONE:
         L.exit_code = a->code;

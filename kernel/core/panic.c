@@ -83,6 +83,16 @@ static void write_record(void)
     machine_clean(record, w.used);
 }
 
+static void replay(void)
+{
+    uint32_t sets = quiesce_replay();
+    char said[] = "vectra: quiesce: 000 sets\n";
+    said[17] = (char)('0' + sets / 100 % 10);
+    said[18] = (char)('0' + sets / 10 % 10);
+    said[19] = (char)('0' + sets % 10);
+    machine_console_write(said, sizeof said - 1);
+}
+
 void panic_halt(void)
 {
     unsigned none = 0, me = machine_core() + 1;
@@ -94,12 +104,7 @@ void panic_halt(void)
         machine_stop_others();
         write_record();
         // After the record, which a device that hangs the bus must not lose.
-        uint32_t sets = quiesce_replay();
-        char said[] = "vectra: quiesce: 000 sets\n";
-        said[17] = (char)('0' + sets / 100 % 10);
-        said[18] = (char)('0' + sets / 10 % 10);
-        said[19] = (char)('0' + sets % 10);
-        machine_console_write(said, sizeof said - 1);
+        replay();
     }
     if (reset)
         machine_reset();
@@ -120,7 +125,7 @@ void machine_power_down(bool off)
     if (!atomic_compare_exchange_strong(&owner, &none, machine_core() + 1))
         machine_halt();
     machine_stop_others();
-    quiesce_replay();
+    replay();
     if (off)
         machine_off();
     machine_reset();

@@ -337,6 +337,23 @@ static void check_disk(struct ns *ns)
     EXPECT(open_disk(ns, &p, name, &at) && transfer(&p, 1, 8, 0, 0, 1024) && at[0] == 1);
     port_close(&p);
     verdict("port.restart");
+
+#if VX_DEBUG
+    // Killed with writes at its device, not asked to stop: each comes back, and
+    // the next instance has the disk (drivers §5).
+    EXPECT(open_disk(ns, &p, name, &at));
+    for (unsigned i = 0; i < PORT_DEPTH; i++)
+        EXPECT(port_submit(&p, 2, 32 + i, 0, 0, 512, i));
+    vx_snprintf(line, sizeof line, "kill %s", name);
+    EXPECT(tell(ns, "/svc/devmgr/ctl", line) == 0);
+    for (unsigned i = 0; i < PORT_DEPTH; i++)
+        EXPECT(port_wait(&p, &done, now() + 10 * SECOND_NS) &&
+               (!done.status || done.status == PORT_ERROR_GONE));
+    port_close(&p);
+    EXPECT(open_disk(ns, &p, name, &at) && transfer(&p, 1, 8, 0, 0, 1024) && at[0] == 1);
+    port_close(&p);
+    verdict("port.kill");
+#endif
 }
 
 // An ARP request to the user network's gateway, and its answer.
@@ -383,13 +400,31 @@ static void check_net(struct ns *ns)
         }
     }
     EXPECT(sent && answered);
+    // A machine with no unit in front lists what is not confined (§3.8).
+    static char trust[512];
+    EXPECT(text_of(ns, "/svc/devmgr/trust", trust, sizeof trust));
+#if defined(__x86_64__)
+    EXPECT(contains(trust, "net0 unconfined"));
+#else
+    EXPECT(!contains(trust, "unconfined"));
+#endif
     port_close(&p); // with receives still posted
     vx_close(&service);
     verdict("port.net");
 
 #if VX_DEBUG
-    // A driver that falls silent is ended and started again (drivers §5).
+    // A driver that falls silent is ended and started again (drivers §5), and
+    // what was at its device comes back.
+    open =
+        !ns_connect(ns, "/svc/devmgr/dev/net/net0", &service) && !port_open(&p, vx_self(), service);
+    EXPECT(open);
+    if (!open)
+        return;
+    EXPECT(port_buffer(&p, 1, &buffer, &at) == 0 && port_submit(&p, 1, 0, buffer, 0, 2048, 1));
     EXPECT(tell(ns, "/svc/devmgr/ctl", "hang net0") == 0);
+    EXPECT(port_wait(&p, &done, now() + 30 * SECOND_NS) && done.status == PORT_ERROR_GONE);
+    port_close(&p);
+    vx_close(&service);
     bool gone = false, back = false;
     for (unsigned tries = 0; !gone && tries < 200; tries++, nap(100)) {
         struct handle h = {};

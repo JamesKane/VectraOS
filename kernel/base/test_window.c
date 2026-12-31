@@ -355,6 +355,17 @@ static void test_quiesce(void)
     CHECK(CALL(destroy, w) == VX_OK);
     settle();
     CHECK(quiesce_replay() == 0);
+    // Only let go of, as by a holder that died: the set stays, and the same
+    // registers registered again take its place.
+    w = window(a, DEV, 2, 1);
+    CHECK(quiesce(w, ops, 1) == VX_OK && CALL(close, w) == VX_OK);
+    settle();
+    CHECK(quiesce_replay() == 1);
+    w = window(a, DEV, 2, 1);
+    CHECK(quiesce(w, ops, 1) == VX_OK && quiesce_replay() == 1);
+    CHECK(CALL(destroy, w) == VX_OK);
+    settle();
+    CHECK(quiesce_replay() == 0);
 }
 
 // A Trap does what its mask says, on a machine that can, while its lease lasts.

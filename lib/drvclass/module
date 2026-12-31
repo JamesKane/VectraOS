@@ -1,0 +1,8 @@
+# What a class driver shares (drivers §3.9, §3.10): requests in slots at a
+# device, their deadlines, and the reset when one is overdue or the device
+# fails. No system calls, so that it is tested over a model device.
+name drvclass
+kind lib
+targets user
+src queue.c
+deps port session wire queue ring rt abi

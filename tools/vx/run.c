@@ -81,6 +81,8 @@ static const char *missing_test(struct config *c, const char *arch, const char *
         return "no frame went out and came back by the network card's port";
     if (strcmp(c->variant, "release") && !strstr(log, "vx-check: m3.port.hang pass"))
         return "a silent driver was not ended and started again";
+    if (strcmp(c->variant, "release") && !strstr(log, "vx-check: m3.port.kill pass"))
+        return "a killed driver's requests did not come back, or it did not";
     if (strcmp(c->variant, "release") && !strstr(log, "vx-check: m3.port.unplug pass"))
         return "an unplugged device's client was not told, or its name stayed";
     if (strcmp(c->variant, "release") && !strstr(log, "vx-check: trace.clock pass"))
@@ -127,7 +129,8 @@ struct scenario {
     // A boot of the system's own userboot, with the manifests of services/ and
     // of tests/m3/scenarios/<this>.
     const char *system;
-    bool fails; // the system is to stop with an error: expect says which
+    bool fails;  // the system is to stop with an error: expect says which
+    bool resets; // it is to reset the machine, which ends the run
 };
 
 #define RECORD(n, a, g, s, t)                                                                      \
@@ -250,6 +253,15 @@ static const struct scenario launcher_scenarios[] = {
      .fails = true,
      .expect = {"launcher: manifests/broken:3: unknown directive 'frobnicate'",
                 "vx-check: userboot.exit fail"}},
+    // devmgr ends with its drivers at their devices: the launcher resets, and
+    // the quiesce list it left runs first (drivers §4.6).
+    {.name = "launcher: hardware service dies",
+     .record = {ON_A},
+     .cmdline = {"\n"},
+     .slot = 'a',
+     .system = "hwdies",
+     .resets = true,
+     .expect = {"launcher: reset: devmgr cannot go on", "vectra: quiesce: 003 sets"}},
 };
 
 struct slot_data {
@@ -683,6 +695,8 @@ static int scenario_run(struct config *c, const char *arch, const struct scenari
     const char *failure = last ? judge(last) : "no kernel came up";
     // One that is to stop with an error fails its userboot.exit check.
     if (sc->fails && last && !strstr(log, "panic:") && strstr(last, "vx-check: end"))
+        failure = nullptr;
+    if (sc->resets && last && !strstr(log, "panic:") && !strstr(last, "vx-check: end"))
         failure = nullptr;
     if (!failure && !sc->masked_limit_ns && !sc->system)
         failure = missing_test(c, arch, last);

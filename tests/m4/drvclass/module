@@ -1,0 +1,6 @@
+# Host tests of the class drivers' shared queue over a model device (drivers §5).
+name drvclasstest
+kind lib
+targets host
+deps drvclass port session wire queue ring sysfake sys abi rt
+test test_queue.c

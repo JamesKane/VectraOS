@@ -17,6 +17,8 @@
 uint32_t quiesce_register(struct window *w, const struct vx_quiesce_op *ops, uint32_t count);
 // The window is going.
 void quiesce_remove(const struct window *w);
+// The window's last handle has gone but not its lease: the set is kept.
+void quiesce_orphan(const struct window *w);
 // At panic, the other cores stopped. How many sets ran.
 uint32_t quiesce_replay(void);
 void quiesce_reset(void); // tests

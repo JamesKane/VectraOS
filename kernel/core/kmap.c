@@ -63,17 +63,32 @@ static bool map_device(uint64_t pa, uint64_t size)
 // Outermost: mapping may need a frame for a table, under the frames' own lock.
 static struct lock device_lock = LOCK_INIT(RANK_LINES);
 
-// Above this a page is not mapped here: arm64's direct map is 512 GiB of
-// addresses with the kernel's own near its end, and an address past it would
-// wrap onto another page's entry.
-#define DEVICE_LIMIT (UINT64_C(1) << 38)
+// A window of its own for device pages, above the stacks and under the same
+// top-level entry, which every root made later shares. The direct map is not
+// used: arm64's is too short for a board's high devices, and has the kernel's
+// own addresses in it.
+#define DEVICES_AT (UINT64_C(1) << 29) // above the stacks
+#define DEVICE_PAGES 1024              // 128 quiesce sets of 8 operations
+
+static uint64_t device_pa[DEVICE_PAGES];
+static unsigned device_count;
 
 void *machine_device_page(uint64_t pa)
 {
-    if (pa >= DEVICE_LIMIT)
-        return nullptr;
     LOCKED(&device_lock);
-    return kmap_device(pa, PAGE_SIZE) ? machine_phys(pa) : nullptr;
+    uint64_t at = stacks + DEVICES_AT;
+    unsigned n = 0;
+    while (n < device_count && device_pa[n] != pa)
+        n++;
+    if (n == device_count) {
+        if (n == DEVICE_PAGES ||
+            !map(at + n * (uint64_t)PAGE_SIZE, pa, PAGE_SIZE, PT_READ | PT_WRITE, PT_DEVICE))
+            return nullptr;
+        machine_pt_commit();
+        device_pa[n] = pa;
+        device_count++;
+    }
+    return (void *)(uintptr_t)(at + n * (uint64_t)PAGE_SIZE);
 }
 
 bool kmap_device(uint64_t pa, uint64_t size)

@@ -74,7 +74,8 @@ static void asked(void *ctx, uint64_t bits)
             (void)vx_signal_wait(never, 1, UINT64_MAX, 0, &seen);
     }
 #endif
-    if (bits & DRV_QUIESCE && host.driver->quiesce())
+    // A driver that says nothing is taken to be running (§3.7).
+    if (bits & DRV_QUIESCE && host.driver->quiesce && host.driver->quiesce())
         (void)vx_signal_raise(host.drv.ready, DRV_STOPPED);
     if (bits & DRV_PING)
         (void)vx_signal_raise(host.drv.ready, DRV_PONG);
@@ -116,6 +117,11 @@ void drv_run(const struct driver *driver)
         dispatch_signal(&host.loop, host.drv.ping, DRV_PING | DRV_QUIESCE | DRV_HANG | DRV_STALL,
                         asked, nullptr) < 0)
         cannot("cannot serve its class", 1);
+    // A DMA the unit stops may have no interrupt after it: it is told too.
+    struct handle fault = {};
+    if (vx_signal_create(&fault) != VX_OK || vx_stream_notify(host.drv.stream, fault, 1) != VX_OK ||
+        dispatch_signal(&host.loop, fault, 1, interrupted, nullptr) < 0)
+        cannot("cannot hear of a fault", 1);
     (void)vx_signal_raise(host.drv.ready, DRV_READY);
     dispatch_run(&host.loop);
     cannot("the loop ended", 1);

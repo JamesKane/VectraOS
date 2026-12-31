@@ -202,7 +202,15 @@ struct memory *window_memory(struct window *w)
 static enum job_result destroy_window(struct object *o)
 {
     struct window *w = (struct window *)o;
-    quiesce_remove(w);
+    // Destroyed or revoked, its set goes; only let go of, as by a holder that
+    // died, it stays (kernel §3.7). A destroy has removed it already.
+    struct lease *l = lease_of_holding(&w->held);
+    if (l && lease_live(l))
+        quiesce_orphan(w);
+    else
+        quiesce_remove(w);
+    if (l)
+        object_drop(&l->object);
     if (w->memory) {
         if (!w->shut) {
             LOCKED(&w->memory->lock);

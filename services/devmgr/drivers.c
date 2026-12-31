@@ -579,6 +579,18 @@ bool drivers_restart(const char *name)
 }
 
 #if VX_DEBUG
+// Ended at once, as a fault would end it: not asked to stop.
+bool drivers_kill(const char *name)
+{
+    struct bound *b = named(name);
+    if (!b)
+        return false;
+    bool did = super_command(&drivers.super, devmgr_now(), (int)(b - drivers.bound),
+                             SUPER_CMD_KILL) == SUPER_OK;
+    drain();
+    return did;
+}
+
 // As a bus that reports removal would: no bus here does (§4.4).
 bool drivers_unplug(const char *name)
 {

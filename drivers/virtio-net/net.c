@@ -6,25 +6,21 @@
 //
 // A receive posted to a virtio queue cannot be withdrawn, so the device is
 // given the driver's own buffers and a frame is copied to who waits for one.
-#include <drvvirtio/drvvirtio.h>
+#include <drvclass/net.h>
+#include <drvclass/queue.h>
 #include <drvhost/drvhost.h>
+#include <drvvirtio/drvvirtio.h>
 #include <rt/string.h>
 
 #define F_MAC (UINT64_C(1) << 5)
 #define F_STATUS (UINT64_C(1) << 16)
 
-#define OP_RECEIVE 1u
-#define OP_TRANSMIT 2u
-
 #define QUEUE_RX 0u
 #define QUEUE_TX 1u
-#define HEADER 12u // struct virtio_net_hdr with VERSION_1: all zero, both ways
-#define FRAME_MIN 60u
-#define FRAME_MAX 1514u
+#define HEADER 12u   // struct virtio_net_hdr with VERSION_1: all zero, both ways
 #define RECEIVES 16u // the driver's own, two to a page
 #define RECEIVE_BYTES 2048u
 #define SENDS 32u
-#define SEND_NS UINT64_C(5000000000) // a frame not taken in this: the device is reset
 #define SLOTS (PORT_CLIENTS * PORT_DEPTH)
 
 static struct {
@@ -35,12 +31,7 @@ static struct {
     uint64_t features;
     uint8_t mac[6];
     struct port_server port;
-    struct port_io *sending[SENDS]; // at the device
-    uint64_t sent_by[SENDS];        // when each is overdue
-    unsigned resets;
-    uint64_t reset_since;
-    struct port_io *waiting[SLOTS]; // to send, oldest first
-    unsigned first, waits;
+    struct drvq q;                 // frames to send
     struct port_io *posted[SLOTS]; // receives, waiting for a frame
     uint64_t received, sent, dropped;
 } net;
@@ -53,7 +44,7 @@ static uint8_t *receive_at(unsigned i)
 static void give(unsigned i)
 {
     uint64_t at = net.receive[i / 2].address + (i % 2) * RECEIVE_BYTES;
-    struct virtq_segment s = {at, HEADER + FRAME_MAX, true};
+    struct virtq_segment s = {at, HEADER + NET_FRAME_MAX, true};
     // The cookie is the buffer's number, from 1.
     (void)virtq_add(&net.rx, &s, 1, (void *)(uintptr_t)(i + 1));
     virtq_kick(&net.dev.hw, &net.rx);
@@ -73,7 +64,7 @@ static void port_info_of(void *ctx, uint64_t *a, uint64_t *b, uint64_t *c)
     *a = 0;
     for (unsigned i = 0; i < 6; i++)
         *a |= (uint64_t)net.mac[i] << (8 * i);
-    *b = FRAME_MAX;
+    *b = NET_FRAME_MAX;
     *c = link_up();
 }
 
@@ -113,41 +104,64 @@ static void port_release_of(void *ctx, struct handle memory, const struct vx_seg
 }
 
 // False: no room in the queue yet.
-static bool transmit(struct port_io *io)
+static bool transmit(void *ctx, unsigned n, struct port_io *io)
 {
-    unsigned n = 0;
-    while (n < SENDS && net.sending[n])
-        n++;
-    if (n == SENDS || net.tx.free_count < io->segments + 1u)
+    (void)ctx;
+    if (net.tx.free_count < io->segments + 1u)
         return false;
     struct virtq_segment s[PORT_PAGES + 1];
     s[0] = (struct virtq_segment){net.header.address, HEADER, false};
     for (unsigned i = 0; i < io->segments; i++)
         s[i + 1] =
             (struct virtq_segment){io->segment[i].address, (uint32_t)io->segment[i].length, false};
-    net.sent_by[n] = drv_now() + SEND_NS;
-    net.sending[n] = io;
-    if (!virtq_add(&net.tx, s, io->segments + 1, &net.sending[n])) {
-        net.sending[n] = nullptr;
+    // The cookie is the slot's number, from 1.
+    if (!virtq_add(&net.tx, s, io->segments + 1, (void *)(uintptr_t)(n + 1)))
         return false;
-    }
     virtq_kick(&net.dev.hw, &net.tx);
     return true;
 }
 
+static void complete(void *ctx, struct port_io *io, int32_t status, uint32_t count)
+{
+    (void)ctx;
+    port_complete(&net.port, io, status, count);
+}
+
+static const char *bring_up(void);
+
+static bool stop(void *ctx)
+{
+    (void)ctx;
+    return virtio_reset(&net.dev.hw) == VIRTIO_OK;
+}
+
+static bool start(void *ctx)
+{
+    (void)ctx;
+    return !bring_up();
+}
+
+static uint64_t now(void *ctx)
+{
+    (void)ctx;
+    return drv_now();
+}
+
+static const struct drvq_ops queue_ops = {transmit, complete, stop, start, now, nullptr};
+
 static void port_issue_of(void *ctx, struct port_io *io)
 {
     (void)ctx;
-    if (io->op == OP_RECEIVE && io->length >= FRAME_MAX) {
+    if (io->op == NET_OP_RECEIVE && io->length >= NET_FRAME_MAX) {
         unsigned n = 0;
         while (net.posted[n])
             n++;
         net.posted[n] = io;
-    } else if (io->op == OP_TRANSMIT && io->length >= FRAME_MIN && io->length <= FRAME_MAX) {
-        if (net.waits || !transmit(io))
-            net.waiting[(net.first + net.waits++) % SLOTS] = io;
+    } else if (io->op == NET_OP_TRANSMIT && io->length >= NET_FRAME_MIN &&
+               io->length <= NET_FRAME_MAX) {
+        drvq_give(&net.q, io);
     } else {
-        bool known = io->op == OP_RECEIVE || io->op == OP_TRANSMIT;
+        bool known = io->op == NET_OP_RECEIVE || io->op == NET_OP_TRANSMIT;
         port_complete(&net.port, io, known ? PORT_ERROR_INVALID : PORT_ERROR_UNSUPPORTED, 0);
     }
 }
@@ -190,51 +204,24 @@ static void deliver(const uint8_t *frame, uint32_t length)
         net.dropped++;
 }
 
-static void feed(void)
+static void after_reset(bool going)
 {
-    while (net.waits && transmit(net.waiting[net.first])) {
-        net.first = (net.first + 1) % SLOTS;
-        net.waits--;
-    }
-}
-
-static const char *bring_up(void);
-
-static void reset_device(void)
-{
-    uint64_t now = drv_now();
-    if (now - net.reset_since > 60 * UINT64_C(1000000000)) {
-        net.reset_since = now;
-        net.resets = 0;
-    }
-    if (++net.resets >= 3 || virtio_reset(&net.dev.hw) != VIRTIO_OK)
+    if (!going)
         vx_exits(1, "virtio-net: the device keeps failing");
-    for (unsigned n = 0; n < SENDS; n++) {
-        struct port_io *io = net.sending[n];
-        net.sending[n] = nullptr;
-        if (io)
-            port_complete(&net.port, io, PORT_ERROR_TIMED_OUT, 0);
-    }
-    if (bring_up())
-        vx_exits(1, "virtio-net: the device does not come back");
     vx_print("virtio-net: reset");
-    feed();
 }
 
 static uint64_t deadline(void)
 {
-    uint64_t first = 0;
-    for (unsigned n = 0; n < SENDS; n++)
-        if (net.sending[n] && (!first || net.sent_by[n] < first))
-            first = net.sent_by[n];
-    return first;
+    return drvq_deadline(&net.q);
 }
 
 static void expired(void)
 {
-    uint64_t at = deadline();
-    if (at && at <= drv_now())
-        reset_device();
+    bool reset;
+    bool going = drvq_expire(&net.q, &reset);
+    if (reset)
+        after_reset(going);
 }
 
 static void interrupted(void)
@@ -244,7 +231,7 @@ static void interrupted(void)
     struct vx_stream_fault fault[4];
     uint64_t faults = 0;
     if (vx_stream_faults(net.drv->stream, fault, 4, &faults) == VX_OK && faults) {
-        reset_device();
+        after_reset(drvq_reset(&net.q, PORT_ERROR_IO));
         return;
     }
     uint32_t written;
@@ -256,16 +243,16 @@ static void interrupted(void)
             deliver(receive_at(i) + HEADER, written - HEADER);
         give(i);
     }
-    struct port_io **sent;
-    while ((sent = virtq_done(&net.tx, &written)) && *sent) {
-        struct port_io *io = *sent;
-        *sent = nullptr;
+    while ((done = virtq_done(&net.tx, &written))) {
+        struct port_io *io = drvq_take(&net.q, (unsigned)(uintptr_t)done - 1);
+        if (!io)
+            break;
         net.sent++;
         port_complete(&net.port, io, 0, io->length);
     }
     if (net.rx.broken || net.tx.broken || virtio_needs_reset(&net.dev.hw))
         vx_exits(1, "virtio-net: the device has failed");
-    feed();
+    drvq_feed(&net.q);
 }
 
 // ---- the device ----
@@ -312,6 +299,7 @@ static const char *probe(struct drv *d)
     // Never written: the header of every frame sent.
     if (drv_page(net.drv, VX_MAP_READ, &net.header) != VX_OK)
         return "no memory for a header";
+    drvq_init(&net.q, &queue_ops, SENDS, NET_SEND_NS, 0);
     const char *why = bring_up();
     if (!why)
         vx_print("virtio-net: link %s%s", link_up() ? "up" : "down",

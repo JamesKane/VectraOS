@@ -589,6 +589,12 @@ static inline enum vx_status vx_window_create(struct handle from, uint64_t base,
     return vx_to_handle(VX_SYS(window_create, from.value, base, length, type, 0, 0), out);
 }
 
+static inline enum vx_status vx_stream_notify(struct handle stream, struct handle signal,
+                                              uint64_t bits)
+{
+    return vx_status_of(VX_SYS(stream_notify, stream.value, signal.value, bits, 0, 0, 0));
+}
+
 static inline enum vx_status vx_trace_rings(struct handle lease, struct handle *out)
 {
     return vx_to_handle(VX_SYS(trace_rings, lease.value, 0, 0, 0, 0, 0), out);

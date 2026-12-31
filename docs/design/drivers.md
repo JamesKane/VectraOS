@@ -313,6 +313,19 @@ Thermal, RTC, PMIC, Type-C: typed interfaces (`temperature`, `time get/set`, `re
 | Firmware reserved regions (IORT RMR) identity-mapped before a unit is enabled; never an invalid stream entry while claiming | scanout survives |
 | Counter as the timeline (GPU, audio, display) | I5 |
 
+**What M4 built, and what waits.**
+
+| Piece | State |
+|---|---|
+| block helper (slots, waiting, deadline, reset, cap) | `lib/drvclass`, used by virtio-blk and virtio-net; class constants in `drvclass/block.h` and `net.h` |
+| stream faults | the framework binds a Signal with `stream_notify`, as well as looking at each interrupt; no boot test makes a fault with no interrupt |
+| vectors | one MSI-X vector a device; more, plain MSI and wired lines come with the first device that needs them (M6, M7) |
+| ordered shutdown (§4.5) | M5, with warm boot, its first caller |
+| `needs`, `own-mmu`, `dma-bits` below 64 | a record that has one is refused until something acts on it |
+| `waiting(provider)` | with the first provider (M6) |
+| coherence | the Stream's `coherent` bit; no source, override or `status` field until a board needs one (M6) |
+| devmgr's death | the launcher resets the machine by a Trap it keeps; the quiesce list runs first |
+
 ## 4. Behaviour
 
 ### 4.1 Boot

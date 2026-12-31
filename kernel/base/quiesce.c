@@ -20,6 +20,10 @@ struct set {
 
 static struct set sets[QUIESCE_SETS];
 static struct lock lock = LOCK_INIT(RANK_LEAF);
+// Stands for a window whose holder died with the lease still live: the set
+// stays, since the device is still as that holder left it.
+static const char orphaned;
+#define ORPHAN ((const struct window *)(const void *)&orphaned)
 
 static bool fits(uint64_t x, uint32_t width)
 {
@@ -57,7 +61,9 @@ uint32_t quiesce_register(struct window *w, const struct vx_quiesce_op *ops, uin
         return VX_REVOKED;
     struct set *to = nullptr;
     for (unsigned i = 0; i < QUIESCE_SETS; i++) {
-        if (sets[i].window == w) {
+        // The same registers registered again take an orphan's place.
+        if (sets[i].window == w ||
+            (count && sets[i].window == ORPHAN && sets[i].op[0].at == made.op[0].at)) {
             to = &sets[i];
             break;
         }
@@ -85,6 +91,14 @@ void quiesce_remove(const struct window *w)
     }
 }
 
+void quiesce_orphan(const struct window *w)
+{
+    LOCKED(&lock);
+    for (unsigned i = 0; i < QUIESCE_SETS; i++)
+        if (sets[i].window == w)
+            sets[i].window = ORPHAN;
+}
+
 static uint32_t load(volatile void *at, uint32_t width)
 {
     return width == 1   ? *(volatile uint8_t *)at
@@ -109,10 +123,7 @@ uint32_t quiesce_replay(void)
     for (unsigned i = 0; i < QUIESCE_SETS; i++) {
         struct set *s = &sets[i];
         uint32_t count = atomic_load_explicit(&s->count, memory_order_acquire);
-        // The mappings are the kernel's own root's: a space made before them
-        // may not hold them.
-        if (count && !ran++)
-            machine_space_switch(nullptr);
+        ran += count != 0;
         for (uint32_t k = 0; k < count && k < VX_QUIESCE_OPS_MAX; k++) {
             volatile void *at = s->op[k].at;
             uint32_t width = s->op[k].width, value = (uint32_t)s->op[k].value,

@@ -68,6 +68,12 @@ static enum node_error control(void *ctx, const char *text, size_t n)
         name[length] = 0;
         return drivers_unplug(name) ? NODE_OK : NODE_ERROR_NOT_FOUND;
     }
+    if (n > 5 && n - 5 < sizeof name && !memcmp(text, "kill ", 5)) {
+        size_t length = text[n - 1] == '\n' ? n - 6 : n - 5;
+        memcpy(name, text + 5, length);
+        name[length] = 0;
+        return drivers_kill(name) ? NODE_OK : NODE_ERROR_NOT_FOUND;
+    }
     bool hang = n > 5 && !memcmp(text, "hang ", 5), stall = n > 6 && !memcmp(text, "stall ", 6);
     size_t skip = hang ? 5 : 6;
     if ((hang || stall) && n - skip < sizeof name) {
@@ -96,6 +102,14 @@ static bool number(const char *s, uint64_t *out)
     *out = v;
     return true;
 }
+
+#if VX_DEBUG
+static void die(struct dispatch_timer *t)
+{
+    (void)t;
+    vx_exits(1, "devmgr: told to die");
+}
+#endif
 
 int vx_main(void)
 {
@@ -130,6 +144,14 @@ int vx_main(void)
             VX_OK)
         vx_exits(2, "devmgr: cannot serve");
     for (unsigned i = 1; vx_arg(i); i++) {
+#if VX_DEBUG
+        // The boot scenario of its own death: once its drivers have started.
+        if (!strcmp(vx_arg(i), "die")) {
+            static struct dispatch_timer death;
+            dispatch_timer_arm(&devmgr.loop, &death, devmgr_now() + UINT64_C(3000000000), 0, die);
+            continue;
+        }
+#endif
         if (strncmp(vx_arg(i), "rsdp ", 5) &&
             nodeserve_command(&devmgr.serve, vx_arg(i), strlen(vx_arg(i))) != NODE_OK)
             vx_print("devmgr: refused '%s'", vx_arg(i));

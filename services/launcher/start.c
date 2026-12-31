@@ -322,7 +322,7 @@ void unit_launch(int u)
     }
 
     // The hardware service is given the lease on all hardware, and told where
-    // the firmware's tables start (§7.3). The launcher keeps neither.
+    // the firmware's tables start (§7.3). Of the lease the launcher keeps only a reset.
     struct handle lease = {};
     static char rsdp_line[32];
     uint64_t rsdp = 0;
@@ -332,6 +332,9 @@ void unit_launch(int u)
             args[count++] = rsdp_line;
         grants[granted++] =
             (struct vx_grant_spec){VX_START_LEASE, lease, VX_R_GRANT | VX_R_INSPECT | VX_R_MANAGE};
+        // What it keeps: to reset the machine if the hardware service ends.
+        if (!L.reset.value)
+            (void)vx_trap_create(lease, UINT64_C(1) << VX_TRAP_RESET, &L.reset);
     }
 
     char name[VX_IMAGE_PATH_MAX];

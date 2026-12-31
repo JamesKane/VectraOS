@@ -121,6 +121,7 @@ struct launcher {
     struct dispatcher loop;
     struct dispatch_timer deadline, soon;
     struct handle boot_image, log;
+    struct handle reset; // a Trap, once the lease on all hardware has been granted
     const uint8_t *image;
     size_t image_size;
     struct handle kernel; // faults and ends arrive here

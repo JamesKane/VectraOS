@@ -59,6 +59,8 @@ bool drivers_restart(const char *name);
 bool drivers_fault(const char *name, uint64_t bit);
 // The device is removed, as its bus would report it (debug).
 bool drivers_unplug(const char *name);
+// The driver is ended without being asked to stop (debug).
+bool drivers_kill(const char *name);
 #endif
 // What status says of function i: " service=NAME state=STATE", or "".
 void drivers_describe(size_t i, char *out, size_t size);

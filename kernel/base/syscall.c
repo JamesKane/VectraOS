@@ -930,6 +930,8 @@ static uint32_t destroy_held(struct call *c)
             return VX_REVOKED;
         keep(c);
         op->doomed = o;
+        if (o->kind == VX_KIND_WINDOW)
+            quiesce_remove((struct window *)o);
         if (o->kind == VX_KIND_STREAM)
             stream_destroy((struct stream *)o); // its holder's word for the device
         else

@@ -1,0 +1,9 @@
+# devmgr, told to end once its drivers have started (drivers §4.6).
+service devmgr
+program devmgr
+arg die
+export
+resource mmio
+loads
+mount /bin bootfs/bin
+mount /boot/drivers bootfs/drivers
