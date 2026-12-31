@@ -24,6 +24,9 @@ struct space {
     _Atomic uint64_t asid;     // the arch's tag for it, 0 for none yet
     _Atomic uint64_t cores[4]; // running it, where the arch needs to know
     struct object *owner;      // the domain
+    // I/O ports (ports.c), under the lock.
+    struct ioports *io;           // null with none yet
+    struct list_node port_grants; // struct grant
 };
 
 uint32_t space_init(struct space *s, struct object *owner, struct account *payer);

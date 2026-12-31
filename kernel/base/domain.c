@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include <abi/abi.h>
+#include <kbase/ports.h>
 #include <kbase/ipc.h>
 #include <kbase/slab.h>
 #include <kbase/thread.h>
@@ -280,6 +281,7 @@ static enum job_result step(struct object *o)
             d->reap_step = REAP_TABLES;
         return JOB_AGAIN;
     default:
+        ports_close(d);
         if (d->space.pt.root) {
             space_destroy(&d->space);
             return JOB_AGAIN;

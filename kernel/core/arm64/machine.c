@@ -261,6 +261,16 @@ static void gic_wait(void)
     }
 }
 
+bool machine_has_ports(void)
+{
+    return false;
+}
+
+bool machine_ports_kernel(uint32_t, uint32_t)
+{
+    return true;
+}
+
 bool machine_line_valid(uint32_t number)
 {
     return number >= FIRST_SPI && number < gic_inputs;

@@ -193,6 +193,7 @@ static uint32_t split_at_edges(struct space *s, uint64_t va, uint64_t end)
 uint32_t space_init(struct space *s, struct object *owner, struct account *payer)
 {
     *s = (struct space){.lock = LOCK_INIT(RANK_DOMAIN), .owner = owner};
+    list_init(&s->port_grants);
     return pt_init(&s->pt, payer);
 }
 

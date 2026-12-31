@@ -124,3 +124,12 @@ void machine_line_mask(uint32_t number, bool masked);
 void machine_line_close(uint32_t number);
 // VX_OK, or VX_BUSY while it cannot be moved.
 uint32_t machine_line_steer(uint32_t number, unsigned core);
+
+// ---- I/O ports ----
+// An arch with them gives each thread its domain's bitmap (ports.h) before it
+// runs, anew when the generation has changed.
+
+bool machine_has_ports(void);
+// Some of the range is the kernel's: the console, power, reset, PCI
+// configuration or the interrupt controllers it has masked.
+bool machine_ports_kernel(uint32_t base, uint32_t count);

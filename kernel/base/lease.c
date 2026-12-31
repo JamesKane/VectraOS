@@ -219,6 +219,14 @@ bool lease_holds_range(const struct lease *l, uint64_t base, uint64_t length)
     return range_within(&r, l);
 }
 
+bool lease_holds_ports(const struct lease *l, uint16_t base, uint32_t count)
+{
+    struct vx_ports r = {.base = base, .count = (uint16_t)count};
+    if (count > UINT16_MAX) // every port: more than one entry can name
+        return l->all;
+    return ports_within(&r, l);
+}
+
 bool lease_holds_line(const struct lease *l, uint32_t number)
 {
     return line_within(number, l);

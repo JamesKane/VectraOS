@@ -9,6 +9,12 @@
 
 enum job_result : uint8_t;
 
+// Kinds with objects of their own that no handle names, after the ABI's.
+enum {
+    KIND_PORTS = VX_KIND_COUNT, // a grant of I/O ports
+    KIND_COUNT,
+};
+
 // What the work queues link (M02-1 §2.1): on one queue at a time.
 struct work_node {
     struct work_node *next;

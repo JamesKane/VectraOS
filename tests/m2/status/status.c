@@ -274,10 +274,11 @@ static void check_numbers(void)
     for (uint32_t op = VX_OP_trace_rings; op <= VX_OP_trace_mask; op++)
         EXPECT_STATUS(VX_UNSUPPORTED, raw(op, 0, 0, 0, 0));
     for (uint32_t op = VX_OP_stream_create; op <= VX_OP_quiesce_register; op++) {
-        if (op != VX_OP_destroy)
+        if (op != VX_OP_destroy && op != VX_OP_ports_grant)
             EXPECT_STATUS(VX_UNSUPPORTED, raw(op, 0, 0, 0, 0));
     }
     EXPECT_STATUS(VX_UNSUPPORTED, raw(VX_OP_line_message, 0, 0, 0, 0));
+    EXPECT_STATUS(VX_BAD_HANDLE, raw(VX_OP_ports_grant, 0, 0, 0, 0));
     EXPECT_STATUS(VX_BAD_HANDLE, raw(VX_OP_line_wired, 0, 0, 0, 0));
     EXPECT_STATUS(VX_BAD_HANDLE, raw(VX_OP_line_ack, 0, 0, 0, 0));
     EXPECT_STATUS(VX_BAD_HANDLE, raw(VX_OP_line_info, 0, 0, 0, 0));

@@ -8,6 +8,7 @@
 #include <kbase/klogring.h>
 #include <kbase/lease.h>
 #include <kbase/line.h>
+#include <kbase/ports.h>
 #include <kbase/pager.h>
 #include <kbase/random.h>
 #include <kbase/signal.h>
@@ -1091,6 +1092,11 @@ static uint32_t op_line_steer(struct call *c)
     return space_copy_out(&c->domain->space, c->a[3], &v, sizeof v);
 }
 
+static uint32_t op_ports_grant(struct call *c)
+{
+    return ports_grant(c->domain->account, lease_of(c), domain_of(c, 1), c->a[2], c->a[3]);
+}
+
 static uint32_t op_lease_notify(struct call *c)
 {
     return lease_notify(lease_of(c), object_weak(c->handle[1].object), c->a[2], c->a[3],
@@ -1303,6 +1309,7 @@ static uint32_t (*const operation[VX_OP_END])(struct call *) = {
     [VX_OP_line_ack] = op_line_ack,
     [VX_OP_line_info] = op_line_info,
     [VX_OP_line_steer] = op_line_steer,
+    [VX_OP_ports_grant] = op_ports_grant,
     [VX_OP_lease_root] = op_lease_root,
     [VX_OP_lease_derive] = op_lease_derive,
     [VX_OP_lease_end] = op_lease_end,
@@ -1423,6 +1430,7 @@ void sync_register(void)
     lease_register();
     window_register();
     line_register();
+    ports_register();
     addr_init();
 }
 

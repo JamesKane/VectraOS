@@ -1107,6 +1107,68 @@ static void check_line(void)
     verdict("hardware.wired-line");
 }
 
+// ---- I/O ports, amd64's (M4) ----
+
+#if defined(__x86_64__)
+// Reads the clock chip's port, says so, and reads it again once told to.
+static void child_reads_port(uint64_t)
+{
+    volatile uint64_t *cell = (volatile uint64_t *)CHILD_REPORT;
+    uint8_t value;
+    __asm__ volatile("inb $0x71, %0" : "=a"(value));
+    cell[0] = 1;
+    while (!cell[1])
+        yield();
+    __asm__ volatile("inb $0x71, %0" : "=a"(value));
+    cell[0] = 2;
+    CALL(domain_exit, value, 0, 0, 0, 0, 0);
+}
+#endif
+
+static void check_ports(void)
+{
+    struct vx_result r = CALL(lease_root, 0, 0, 0, 0, 0, 0);
+    EXPECT(r.status == VX_OK);
+    uint64_t root = r.r1;
+#if defined(__x86_64__)
+    uint64_t shared = memory(1, 0);
+    volatile uint64_t *cell = (void *)map(self, shared, 1, 0, RW);
+    uint64_t child = child_new(512, shared);
+    r = CALL(ports_grant, root, child, 0x70, 2, 0, 0);
+    EXPECT(r.status == VX_OK);
+    // The kernel's own are nobody's to have.
+    EXPECT(CALL(ports_grant, root, child, 0xcf9, 1, 0, 0).status == VX_NO_RIGHTS);
+    static struct vx_ports range = {.base = 0x70, .count = 2};
+    static struct vx_lease_spec spec;
+    spec = (struct vx_lease_spec){.ports = (uintptr_t)&range, .port_count = 1};
+    r = CALL(lease_derive, root, (uintptr_t)&spec, 0, 0, 0, 0);
+    EXPECT(r.status == VX_OK);
+    uint64_t lease = r.r1;
+    // A second child has them by a lease that ends under it.
+    uint64_t revoked = child_new(512, shared);
+    EXPECT(CALL(ports_grant, lease, revoked, 0x70, 2, 0, 0).status == VX_OK);
+    child_run(revoked, child_reads_port, 0);
+    for (uint64_t end = counter() + ticks(5000); cell[0] != 1 && counter() < end;)
+        yield();
+    EXPECT(cell[0] == 1); // it read the port
+    EXPECT(CALL(lease_end, lease, 1, 0, 0, 0, 0).status == VX_OK);
+    cell[1] = 1;
+    r = wait_dead(revoked);
+    EXPECT(r.r2 == VX_CAUSE_FAULT && cell[0] == 1);
+    EXPECT(CALL(domain_kill, child, 1, 0, 0, 0, 0).status == VX_OK);
+    wait_dead(child);
+    close(revoked);
+    close(child);
+    close(lease);
+    unmap((uintptr_t)cell, 1);
+    close(shared);
+#else
+    EXPECT(CALL(ports_grant, root, self, 0x70, 2, 0, 0).status == VX_UNSUPPORTED);
+#endif
+    close(root);
+    verdict("hardware.ports");
+}
+
 // ---- the test programs in the boot image (tests/m2) ----
 
 // Launches one and waits for it to end: it passes by exiting with 0.
@@ -1248,6 +1310,7 @@ void _start(const struct vx_start *start)
 #endif
     check_reap(report_memory, report);
     check_line();
+    check_ports();
     run_programs((struct handle){start->boot_image}, (struct handle){start->log});
     bench_idle();
 

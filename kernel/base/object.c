@@ -18,8 +18,8 @@ struct pool {
     struct object *free;
 };
 
-static struct pool pool[VX_KIND_COUNT];
-static struct kind_ops kinds[VX_KIND_COUNT];
+static struct pool pool[KIND_COUNT];
+static struct kind_ops kinds[KIND_COUNT];
 
 static struct queue {
     struct work_node *head, *tail;
@@ -27,8 +27,7 @@ static struct queue {
 
 void object_register(uint16_t kind, const struct kind_ops *ops)
 {
-    if (!kind || kind >= VX_KIND_COUNT || ops->size < sizeof(struct object) ||
-        ops->size > PAGE_SIZE)
+    if (!kind || kind >= KIND_COUNT || ops->size < sizeof(struct object) || ops->size > PAGE_SIZE)
         panic("object: bad kind %u", (unsigned)kind);
     kinds[kind] = *ops;
     pool[kind].lock.rank = RANK_LEAF;
@@ -273,6 +272,6 @@ void object_reset(void)
 {
     memset(pool, 0, sizeof pool);
     memset(queues, 0, sizeof queues);
-    for (unsigned k = 0; k < VX_KIND_COUNT; k++)
+    for (unsigned k = 0; k < KIND_COUNT; k++)
         pool[k].lock.rank = RANK_LEAF;
 }

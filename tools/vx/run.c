@@ -64,6 +64,8 @@ static const char *missing_test(struct config *c, const char *arch, const char *
     // The first program's own check of real hardware, likewise.
     if (!strstr(log, "vx-check: hardware.wired-line pass"))
         return "no wired interrupt was taken";
+    if (!strstr(log, "vx-check: hardware.ports pass"))
+        return "no I/O ports were checked";
     return nullptr;
 }
 

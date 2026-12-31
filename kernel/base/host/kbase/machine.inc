@@ -366,3 +366,17 @@ uint32_t machine_line_steer(uint32_t number, unsigned core)
     host_lines[number].core = core;
     return VX_OK;
 }
+
+// ---- I/O ports ----
+
+static bool host_ports = true;
+
+bool machine_has_ports(void)
+{
+    return host_ports;
+}
+
+bool machine_ports_kernel(uint32_t base, uint32_t count)
+{
+    return base < 0x3f9 && base + count > 0x3f8;
+}

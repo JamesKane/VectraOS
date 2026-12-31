@@ -263,7 +263,7 @@ A lease is a set: MMIO ranges, I/O port ranges, wired interrupt numbers, DMA ide
 | stream_exclude(segment, ranges) | the root lease, MANAGE | a PCI segment's host bridge windows, never handed out as device addresses; required, once, before its first stream |
 | stream_reach(base, length) | stream MANAGE | narrows the device addresses; Busy while attached |
 | stream_notify(signal) / stream_faults | stream MANAGE | fault reports |
-| ports_grant(lease, domain, base, count) | lease MANAGE, domain MANAGE | amd64. Kernel ports (console, PM1a, 0xCF9) NoRights. Others fault as #GP |
+| ports_grant(lease, domain, base, count) | lease MANAGE, domain MANAGE | amd64; no handle: a domain keeps them until the lease is severed or it dies, and has each port once (else Busy). Kernel ports (console, PM1a, 0xCF8-0xCFF, the 8259s) NoRights. Others fault as #GP |
 | destroy(window, line, stream) | DESTROY | handles become Revoked; unmapped everywhere before return |
 | lease_end(gone) / done / state / notify(signal, quiesce bits, clear bits) | DESTROY / MANAGE / INSPECT / INSPECT | §4.4 |
 | platform_framebuffer(lease) | INSPECT | base, size, width, height, stride, format |

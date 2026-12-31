@@ -3,6 +3,7 @@
 // starting cores.
 #include <abi/abi.h>
 #include <kbase/line.h>
+#include <kbase/ports.h>
 #include <kbase/space.h>
 #include <kbase/syscall.h>
 #include <kbase/trace.h>
@@ -24,6 +25,7 @@ enum {
     MSR_FS_BASE = 0xc0000100,
     MSR_GS_BASE = 0xc0000101,
     MSR_KERNEL_GS_BASE = 0xc0000102,
+    IO_CLOSED = 0xffff, // an I/O map base past the TSS denies every port
     VECTOR_LINE = 0x30, // the IOAPIC's input n has vector VECTOR_LINE + n
     VECTOR_TIMER = 0xf0,
     VECTOR_KICK = 0xf1,
@@ -67,6 +69,9 @@ struct cpu {
     _Atomic uint64_t done;
     uint64_t gdt[7];
     struct tss tss;
+    // The TSS's I/O bitmap, right after it, with the byte of ones that ends it.
+    uint8_t io[PORTS_BYTES + 1];
+    uint64_t io_generation; // of what io holds
 };
 static_assert(offsetof(struct cpu, self) == CPU_SELF && offsetof(struct cpu, regs) == CPU_REGS &&
               offsetof(struct cpu, stack) == CPU_STACK &&
@@ -364,6 +369,25 @@ static uint32_t entry_of(uint32_t number)
 bool machine_line_valid(uint32_t number)
 {
     return number >= ioapic_base && number - ioapic_base < ioapic_inputs;
+}
+
+bool machine_has_ports(void)
+{
+    return true;
+}
+
+static bool overlaps(uint32_t base, uint32_t count, uint32_t at, uint32_t n)
+{
+    return n && base < at + n && at < base + count;
+}
+
+bool machine_ports_kernel(uint32_t base, uint32_t count)
+{
+    return (console == CONSOLE_16550_PIO &&
+            overlaps(base, count, (uint32_t)console_base, 8 * console_stride)) ||
+           overlaps(base, count, pm1a_control, pm1a_control ? 2 : 0) ||
+           overlaps(base, count, 0xcf8, 8) ||                                // PCI, and reset
+           overlaps(base, count, 0x20, 2) || overlaps(base, count, 0xa0, 2); // the 8259s
 }
 
 uint32_t machine_line_open(uint32_t number, uint32_t flags, unsigned core)
@@ -759,6 +783,23 @@ void machine_regs_set(struct user_regs *regs, uint64_t *tls, const void *in)
     *tls = user_or_zero(r->fs_base);
 }
 
+// The domain's ports, if it has any. A change flushes every core, so that it
+// comes back through here.
+static void load_ports(struct cpu *c, const struct ioports *io)
+{
+    if (!io) {
+        c->tss.io_map = IO_CLOSED;
+        return;
+    }
+    uint64_t generation = atomic_load_explicit(&io->generation, memory_order_acquire);
+    if (generation != c->io_generation) {
+        memcpy(c->io, machine_phys(io->page[0]), PAGE_SIZE);
+        memcpy(c->io + PAGE_SIZE, machine_phys(io->page[1]), PAGE_SIZE);
+        c->io_generation = generation;
+    }
+    c->tss.io_map = sizeof(struct tss);
+}
+
 void machine_enter(struct thread *t)
 {
     struct cpu *c = here();
@@ -768,6 +809,7 @@ void machine_enter(struct thread *t)
         machine_space_switch(&t->domain->space);
     t->regs.r[R_FLAGS] = (t->regs.r[R_FLAGS] & FLAGS_USER) | 0x202;
     t->regs.r[R_IP] = canonical_or_zero(t->regs.r[R_IP]);
+    load_ports(c, t->domain->space.io);
     c->regs = &t->regs;
     machine_return(&t->regs, c->stack);
     __builtin_unreachable();
@@ -845,15 +887,15 @@ void machine_core_start(const struct bootinfo *info, unsigned index, uint64_t st
     uint64_t tss = (uintptr_t)&c->tss;
     c->stack = stack;
     c->apic = (uint32_t)info->cpu[index];
-    c->tss = (struct tss){.rsp = {stack},
-                          .ist = {(uintptr_t)fatal_stack + sizeof fatal_stack},
-                          .io_map = sizeof(struct tss)};
+    c->tss = (struct tss){
+        .rsp = {stack}, .ist = {(uintptr_t)fatal_stack + sizeof fatal_stack}, .io_map = IO_CLOSED};
+    c->io[PORTS_BYTES] = 0xff;
     c->gdt[1] = GDT_CODE;
     c->gdt[2] = GDT_DATA;
     c->gdt[3] = GDT_USER_DATA;
     c->gdt[4] = GDT_USER_CODE;
-    c->gdt[5] = (sizeof(struct tss) - 1) | (tss & 0xffffff) << 16 | UINT64_C(0x89) << 40 |
-                (tss >> 24 & 0xff) << 56;
+    c->gdt[5] = (sizeof(struct tss) + sizeof c->io - 1) | (tss & 0xffffff) << 16 |
+                UINT64_C(0x89) << 40 | (tss >> 24 & 0xff) << 56;
     c->gdt[6] = tss >> 32;
     load(c->gdt, sizeof c->gdt);
     machine_cpu_init(index); // loading GS cleared its base

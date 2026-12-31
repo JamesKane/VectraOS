@@ -62,6 +62,7 @@ struct holding {
 };
 
 bool lease_holds_range(const struct lease *l, uint64_t base, uint64_t length);
+bool lease_holds_ports(const struct lease *l, uint16_t base, uint32_t count);
 bool lease_holds_line(const struct lease *l, uint32_t number);
 // VX_REVOKED unless it and all above are held.
 uint32_t lease_attach(struct lease *l, struct holding *h, struct object *o);
