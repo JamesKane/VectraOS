@@ -2,6 +2,8 @@
 #include <inet/inet.h>
 #include <rt/string.h>
 
+#include "bytes.h"
+
 #define ETHER 14
 #define ETHER_IPV4 0x0800
 #define ETHER_ARP 0x0806
@@ -16,28 +18,6 @@
 #define TTL 64
 
 static const uint8_t everyone[INET_MAC] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
-
-static uint16_t be16(const uint8_t *p)
-{
-    return (uint16_t)(p[0] << 8 | p[1]);
-}
-
-static uint32_t be32(const uint8_t *p)
-{
-    return (uint32_t)be16(p) << 16 | be16(p + 2);
-}
-
-static void put_be16(uint8_t *p, uint16_t v)
-{
-    p[0] = (uint8_t)(v >> 8);
-    p[1] = (uint8_t)v;
-}
-
-static void put_be32(uint8_t *p, uint32_t v)
-{
-    put_be16(p, (uint16_t)(v >> 16));
-    put_be16(p + 2, (uint16_t)v);
-}
 
 uint32_t inet_checksum(const void *data, size_t length, uint32_t sum)
 {
