@@ -3,4 +3,4 @@ name devmgr
 kind static
 targets user
 src devmgr.c discover.c drivers.c
-deps devrec pci acpi super launch ns nodeserve node dispatch session wire queue ring textrec urt sys abi elf rt sha256
+deps drv devrec pci acpi super launch ns nodeserve node dispatch session wire queue ring textrec urt sys abi elf rt sha256

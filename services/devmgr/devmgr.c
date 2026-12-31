@@ -60,6 +60,14 @@ static enum node_error control(void *ctx, const char *text, size_t n)
         name[length] = 0;
         return drivers_restart(name) ? NODE_OK : NODE_ERROR_NOT_FOUND;
     }
+#if VX_DEBUG
+    if (n > 5 && n - 5 < sizeof name && !memcmp(text, "hang ", 5)) {
+        size_t length = text[n - 1] == '\n' ? n - 6 : n - 5;
+        memcpy(name, text + 5, length);
+        name[length] = 0;
+        return drivers_hang(name) ? NODE_OK : NODE_ERROR_NOT_FOUND;
+    }
+#endif
     // The grants are the launcher's alone.
     if (nodetree_session_grant(nodetree_caller(devmgr.tree)))
         return NODE_ERROR_DENIED;

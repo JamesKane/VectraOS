@@ -37,6 +37,8 @@ static bool take(struct drv *d, const char *text, struct handle h)
     (void)word(text, length, sizeof length);
     if (!strcmp(kind, "port")) {
         d->port = h;
+    } else if (!strcmp(kind, "ping")) {
+        d->ping = h;
     } else if (!strcmp(kind, "ready")) {
         d->ready = h;
     } else if (!strcmp(kind, "stream")) {

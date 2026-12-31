@@ -2,6 +2,7 @@
 // Binding (drivers §4.2, §4.3): the records, who drives what, and the instances.
 // The restart policy is the supervision library's; the order an instance is made
 // and ended in is <devrec/instance.h>'s; here are the calls.
+#include <drv/drv.h>
 #include "devmgr.h"
 #include <devrec/instance.h>
 #include <launch/launch.h>
@@ -25,10 +26,15 @@ struct bound {
     const struct devrec *record;
     struct devrec_grant grant;
     struct handle lease, window[DEVREC_WINDOWS_MAX], line, stream, endpoint, domain, status;
-    struct handle port, ready; // the class's endpoint, and the driver's word
+    struct handle port, ready_word; // the class's endpoint, and the driver's word
     int unit, watching;
     unsigned ordinal;      // of its class, in bus-path order
     struct treenode *node; // dev/<class>/<name>, while the device is ready
+    // The driver's health: a ping each period, and how many went unanswered.
+    struct handle ping;
+    struct dispatch_timer beat, stopping;
+    bool ready, ponged;
+    unsigned missed;
     uint64_t connections;
 };
 
@@ -59,12 +65,64 @@ static enum vx_status connect(void *ctx, uint32_t rights, uint64_t ticket, struc
     return b->port.value ? vx_badge_create(b->port, ++b->connections, out) : VX_REVOKED;
 }
 
+// ---- health (§3.7, §4.3) ----
+
+#define BEAT_NS UINT64_C(2000000000)
+#define BEATS_MISSED 3 // a driver silent this long is ended
+#define BEATS_PROBE 5  // and one that is not ready in this
+#define STOP_NS UINT64_C(2000000000)
+
+static void drain(void);
+
+static struct bound *bound_of(struct dispatch_timer *t, size_t at)
+{
+    return (struct bound *)(void *)((uint8_t *)t - at);
+}
+
+static void beat(struct dispatch_timer *t)
+{
+    struct bound *b = bound_of(t, offsetof(struct bound, beat));
+    b->missed = b->ready && b->ponged ? 0 : b->missed + 1;
+    b->ponged = false;
+    if (b->missed >= (b->ready ? BEATS_MISSED : BEATS_PROBE)) {
+        vx_print("devmgr: %s is silent: ended", b->record->name);
+        (void)super_command(&drivers.super, devmgr_now(), (int)(b - drivers.bound), SUPER_CMD_KILL);
+        drain();
+        return;
+    }
+    if (b->ready)
+        (void)vx_signal_raise(b->ping, DRV_PING);
+    dispatch_timer_arm(drivers.loop, t, devmgr_now() + BEAT_NS, BEAT_NS / 4, beat);
+}
+
+// It has been asked to stop and has, or its time is up.
+static void restart_now(struct bound *b)
+{
+    dispatch_timer_cancel(drivers.loop, &b->stopping);
+    (void)super_command(&drivers.super, devmgr_now(), (int)(b - drivers.bound), SUPER_CMD_RESTART);
+    drain();
+}
+
+static void stop_overdue(struct dispatch_timer *t)
+{
+    struct bound *b = bound_of(t, offsetof(struct bound, stopping));
+    vx_print("devmgr: %s did not stop: ended", b->record->name);
+    restart_now(b);
+}
+
 static void ready(void *ctx, uint64_t bits)
 {
-    (void)bits;
     struct bound *b = ctx;
-    if (b->node)
+    if (bits & DRV_PONG)
+        b->ponged = true;
+    if (bits & DRV_STOPPED && b->stopping.armed) {
+        restart_now(b);
         return;
+    }
+    if (!(bits & DRV_READY) || b->node)
+        return;
+    b->ready = b->ponged = true;
+    b->missed = 0;
     struct treenode *dev = nodetree_at(drivers.tree, "/dev");
     static char path[64], name[48];
     vx_snprintf(path, sizeof path, "/dev/%s", b->record->cls);
@@ -239,7 +297,7 @@ static enum vx_status launch(void *ctx)
     static const char *name_of[VX_LAUNCH_GRANTS];
     struct vx_grant_spec grant[VX_LAUNCH_GRANTS];
     unsigned n = 0;
-    for (unsigned i = 0; i < b->grant.windows && n < VX_LAUNCH_GRANTS - 4; i++) {
+    for (unsigned i = 0; i < b->grant.windows && n < VX_LAUNCH_GRANTS - 5; i++) {
         const struct devrec_window *w = &b->grant.window[i];
         vx_snprintf(names[n], sizeof names[n], "mmio %s %u %llu", w->name, w->index,
                     (unsigned long long)w->length);
@@ -252,17 +310,25 @@ static enum vx_status launch(void *ctx)
     vx_snprintf(names[n], sizeof names[n], "stream dma 0 0");
     grant[n++] = (struct vx_grant_spec){VX_START_DEVICE, b->stream, VX_R_INSPECT | VX_R_MANAGE};
     // The class's endpoint and the word that it is ready, new for this instance.
-    if (vx_endpoint_create(&b->port) != VX_OK || vx_signal_create(&b->ready) != VX_OK)
+    if (vx_endpoint_create(&b->port) != VX_OK || vx_signal_create(&b->ready_word) != VX_OK)
         return VX_NO_MEMORY;
     vx_snprintf(names[n], sizeof names[n], "port class 0 0");
     grant[n++] =
         (struct vx_grant_spec){VX_START_DEVICE, b->port, VX_R_INSPECT | VX_R_ENDPOINT_REPLY};
     vx_snprintf(names[n], sizeof names[n], "ready signal 0 0");
     grant[n++] =
-        (struct vx_grant_spec){VX_START_DEVICE, b->ready, VX_R_INSPECT | VX_R_SIGNAL_RAISE};
-    b->watching = dispatch_signal(drivers.loop, b->ready, 1, ready, b);
+        (struct vx_grant_spec){VX_START_DEVICE, b->ready_word, VX_R_INSPECT | VX_R_SIGNAL_RAISE};
+    if (vx_signal_create(&b->ping) != VX_OK)
+        return VX_NO_MEMORY;
+    vx_snprintf(names[n], sizeof names[n], "ping signal 0 0");
+    grant[n++] = (struct vx_grant_spec){VX_START_DEVICE, b->ping, VX_R_INSPECT | VX_R_SIGNAL_WAIT};
+    b->watching =
+        dispatch_signal(drivers.loop, b->ready_word, DRV_READY | DRV_PONG | DRV_STOPPED, ready, b);
     if (b->watching < 0)
         return VX_LIMIT;
+    b->ready = b->ponged = false;
+    b->missed = 0;
+    dispatch_timer_arm(drivers.loop, &b->beat, devmgr_now() + BEAT_NS, BEAT_NS / 4, beat);
     for (unsigned i = 0; i < n; i++)
         name_of[i] = names[i];
 
@@ -313,12 +379,15 @@ static void sever(void *ctx)
         nodetree_remove(b->node);
         b->node = nullptr;
     }
+    dispatch_timer_cancel(drivers.loop, &b->beat);
+    dispatch_timer_cancel(drivers.loop, &b->stopping);
+    b->ready = false;
     if (b->watching >= 0) {
         dispatch_remove(drivers.loop, b->watching);
         b->watching = -1;
     }
-    struct handle *const rest[] = {&b->line,   &b->lease, &b->endpoint, &b->domain,
-                                   &b->status, &b->port,  &b->ready};
+    struct handle *const rest[] = {&b->line,   &b->lease, &b->endpoint,   &b->domain,
+                                   &b->status, &b->port,  &b->ready_word, &b->ping};
     for (unsigned i = 0; i < sizeof rest / sizeof *rest; i++)
         if (rest[i]->value)
             vx_close(rest[i]);
@@ -415,21 +484,43 @@ void drivers_describe(size_t i, char *out, size_t size)
     }
 }
 
-bool drivers_restart(const char *name)
+static struct bound *named(const char *name)
 {
     for (unsigned i = 0; i < drivers.count; i++) {
-        const struct bound *b = &drivers.bound[i];
+        struct bound *b = &drivers.bound[i];
         char full[48];
         vx_snprintf(full, sizeof full, "%s%u", b->record->cls, b->ordinal);
-        if (strcmp(full, name))
-            continue;
-        bool did =
-            super_command(&drivers.super, devmgr_now(), (int)i, SUPER_CMD_RESTART) == SUPER_OK;
-        drain();
-        return did;
+        if (!strcmp(full, name))
+            return b;
     }
-    return false;
+    return nullptr;
 }
+
+// A ready driver is asked to stop first, and restarted when it has or when its
+// time is up (§4.3).
+bool drivers_restart(const char *name)
+{
+    struct bound *b = named(name);
+    if (!b)
+        return false;
+    if (b->ready && !b->stopping.armed) {
+        dispatch_timer_arm(drivers.loop, &b->stopping, devmgr_now() + STOP_NS, 0, stop_overdue);
+        (void)vx_signal_raise(b->ping, DRV_QUIESCE);
+        return true;
+    }
+    bool did = super_command(&drivers.super, devmgr_now(), (int)(b - drivers.bound),
+                             SUPER_CMD_RESTART) == SUPER_OK;
+    drain();
+    return did;
+}
+
+#if VX_DEBUG
+bool drivers_hang(const char *name)
+{
+    const struct bound *b = named(name);
+    return b && b->ready && vx_signal_raise(b->ping, DRV_HANG) == VX_OK;
+}
+#endif
 
 bool drivers_start(struct machine *m, struct dispatcher *loop, struct nodetree *tree)
 {

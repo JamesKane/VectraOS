@@ -3,4 +3,4 @@ name virtio-net
 kind static
 targets user
 src net.c
-deps drvvirtio drv virtio pci port nodeserve node dispatch session wire queue ring textrec urt sys abi elf rt
+deps drvvirtio drvhost drv virtio pci port nodeserve node dispatch session wire queue ring textrec urt sys abi elf rt

@@ -6,12 +6,9 @@
 //
 // A receive posted to a virtio queue cannot be withdrawn, so the device is
 // given the driver's own buffers and a frame is copied to who waits for one.
-#include <dispatch/dispatch.h>
 #include <drvvirtio/drvvirtio.h>
-#include <nodeserve/nodeserve.h>
-#include <port/kit.h>
+#include <drvhost/drvhost.h>
 #include <rt/string.h>
-#include <urt/startup.h>
 
 #define F_MAC (UINT64_C(1) << 5)
 #define F_STATUS (UINT64_C(1) << 16)
@@ -30,7 +27,7 @@
 #define SLOTS (PORT_CLIENTS * PORT_DEPTH)
 
 static struct {
-    struct drv drv;
+    struct drv *drv;
     struct drv_virtio dev;
     struct virtq rx, tx;
     struct drv_page rings[2], receive[RECEIVES / 2], header;
@@ -42,10 +39,6 @@ static struct {
     unsigned first, waits;
     struct port_io *posted[SLOTS]; // receives, waiting for a frame
     uint64_t received, sent, dropped;
-    struct nodetree *tree;
-    struct nodeserve serve;
-    struct dispatcher loop;
-    int kick[PORT_CLIENTS];
 } net;
 
 static uint8_t *receive_at(unsigned i)
@@ -92,7 +85,7 @@ static int32_t port_allocate_of(void *ctx, uint32_t pages, struct handle *memory
         vx_close(memory);
         return PORT_ERROR_BUDGET;
     }
-    if (vx_stream_attach(net.drv.stream, *memory, 0, pages, VX_MAP_READ | VX_MAP_WRITE, found,
+    if (vx_stream_attach(net.drv->stream, *memory, 0, pages, VX_MAP_READ | VX_MAP_WRITE, found,
                          &count) != VX_OK ||
         !count || count > PORT_PAGES) {
         (void)vx_unmap(vx_self(), address, bytes);
@@ -110,7 +103,7 @@ static void port_release_of(void *ctx, struct handle memory, const struct vx_seg
 {
     (void)ctx;
     (void)segments;
-    (void)vx_stream_detach(net.drv.stream, segment[0].address, pages);
+    (void)vx_stream_detach(net.drv->stream, segment[0].address, pages);
     (void)vx_unmap(vx_self(), (uint64_t)(uintptr_t)at, (uint64_t)pages * VX_PAGE_SIZE);
     vx_close(&memory);
 }
@@ -192,12 +185,10 @@ static void deliver(const uint8_t *frame, uint32_t length)
         net.dropped++;
 }
 
-static void interrupted(void *ctx, uint64_t bits)
+static void interrupted(void)
 {
-    (void)ctx;
-    (void)bits;
     // Ack before the rings are read: a vector is never masked (drivers §3.5).
-    (void)vx_line_ack(net.drv.line, 1);
+    (void)vx_line_ack(net.drv->line, 1);
     uint32_t written;
     void *done;
     for (unsigned turn = 0; turn < 4 * RECEIVES && (done = virtq_done(&net.rx, &written)); turn++) {
@@ -222,31 +213,12 @@ static void interrupted(void *ctx, uint64_t bits)
     }
 }
 
-static void kicked(void *ctx, uint64_t bits)
-{
-    (void)bits;
-    port_poll(&net.port, (unsigned)(uintptr_t)ctx);
-}
-
-static void watch(void *ctx, unsigned client, struct handle kick)
-{
-    (void)ctx;
-    net.kick[client] = dispatch_add(&net.loop, kick, PORT_DONE, kicked, (void *)(uintptr_t)client);
-}
-
-static void unwatch(void *ctx, unsigned client)
-{
-    (void)ctx;
-    if (net.kick[client] >= 0)
-        dispatch_remove(&net.loop, net.kick[client]);
-}
-
 // ---- the device ----
 
 static const char *bring_up(void)
 {
     uint64_t required =
-        VIRTIO_F_VERSION_1 | F_MAC | (net.drv.confined ? VIRTIO_F_ACCESS_PLATFORM : 0);
+        VIRTIO_F_VERSION_1 | F_MAC | (net.drv->confined ? VIRTIO_F_ACCESS_PLATFORM : 0);
     if (virtio_negotiate(&net.dev.hw, required, F_STATUS | VIRTIO_F_ACCESS_PLATFORM,
                          &net.features) != VIRTIO_OK)
         return "it offers no features this driver can use";
@@ -264,24 +236,27 @@ static const char *bring_up(void)
     return nullptr;
 }
 
-static const char *probe(void)
+static const char *probe(struct drv *d)
 {
-    if (!drv_start(&net.drv))
-        return "the grant is not whole";
-    if (!drv_virtio_start(&net.dev, &net.drv))
+    net.drv = d;
+    if (!drv_virtio_start(&net.dev, net.drv))
         return "no modern virtio registers";
     for (unsigned i = 0; i < 2; i++) {
-        if (drv_page(&net.drv, VX_MAP_READ | VX_MAP_WRITE, &net.rings[i]) != VX_OK)
+        if (drv_page(net.drv, VX_MAP_READ | VX_MAP_WRITE, &net.rings[i]) != VX_OK)
             return "no memory for its queues";
     }
     for (unsigned i = 0; i < RECEIVES / 2; i++) {
-        if (drv_page(&net.drv, VX_MAP_READ | VX_MAP_WRITE, &net.receive[i]) != VX_OK)
+        if (drv_page(net.drv, VX_MAP_READ | VX_MAP_WRITE, &net.receive[i]) != VX_OK)
             return "no memory to receive in";
     }
     // Never written: the header of every frame sent.
-    if (drv_page(&net.drv, VX_MAP_READ, &net.header) != VX_OK)
+    if (drv_page(net.drv, VX_MAP_READ, &net.header) != VX_OK)
         return "no memory for a header";
-    return bring_up();
+    const char *why = bring_up();
+    if (!why)
+        vx_print("virtio-net: link %s%s", link_up() ? "up" : "down",
+                 d->confined ? ", confined" : "");
+    return why;
 }
 
 static void status(void *ctx, struct nodetree_text *out)
@@ -293,39 +268,22 @@ static void status(void *ctx, struct nodetree_text *out)
                     net.mac[0], net.mac[1], net.mac[2], net.mac[3], net.mac[4], net.mac[5],
                     link_up() ? 1u : 0u, (unsigned long long)net.received,
                     (unsigned long long)net.sent, (unsigned long long)net.dropped,
-                    net.drv.confined ? 1u : 0u);
+                    net.drv->confined ? 1u : 0u);
+}
+
+static bool quiesce(void)
+{
+    return virtio_reset(&net.dev.hw) == VIRTIO_OK;
 }
 
 int vx_main(void)
 {
-    struct handle endpoint = vx_startup_handle(VX_START_EXPORT);
-    if (dispatch_init(&net.loop, &(struct dispatch_config){}) != VX_OK)
-        vx_exits(1, "virtio-net: no dispatcher");
-    const char *why = probe();
-    if (why) {
-        vx_print("virtio-net: %s", why);
-        vx_exits(DRV_EXIT_CANNOT, why);
-    }
-    vx_print("virtio-net: link %s%s", link_up() ? "up" : "down",
-             net.drv.confined ? ", confined" : "");
-    net.tree = nodetree_new(&(struct nodetree_config){.heap = nodeserve_heap});
-    if (!endpoint.value || !net.tree ||
-        !nodetree_add_text(nodetree_root(net.tree), "status", status, nullptr, nullptr) ||
-        nodeserve_start(&net.serve, &(struct nodeserve_config){.self = vx_self(),
-                                                               .endpoint = endpoint,
-                                                               .tree = net.tree,
-                                                               .dispatcher = &net.loop}) != VX_OK)
-        vx_exits(1, "virtio-net: cannot serve");
-    if (!net.drv.port.value)
-        vx_exits(DRV_EXIT_CANNOT, "virtio-net: no endpoint for its class");
-    port_server_init(&net.port, vx_self(), net.drv.port, &host);
-    net.port.watch = watch;
-    net.port.unwatch = unwatch;
-    if (dispatch_server(&net.loop, &net.port.carriage) < 0 ||
-        dispatch_add(&net.loop, net.drv.line, 1, interrupted, nullptr) < 0)
-        vx_exits(1, "virtio-net: cannot serve its class");
-    if (net.drv.ready.value)
-        (void)vx_signal_raise(net.drv.ready, 1);
-    dispatch_run(&net.loop);
-    vx_exits(1, "virtio-net: the loop ended");
+    static const struct driver driver = {.name = "virtio-net",
+                                         .probe = probe,
+                                         .status = status,
+                                         .interrupted = interrupted,
+                                         .quiesce = quiesce,
+                                         .port = &net.port,
+                                         .host = &host};
+    drv_run(&driver);
 }

@@ -364,6 +364,27 @@ static void check_net(struct ns *ns)
     port_close(&p); // with receives still posted
     vx_close(&service);
     verdict("port.net");
+
+#if VX_DEBUG
+    // A driver that falls silent is ended and started again (drivers §5).
+    EXPECT(tell(ns, "/svc/devmgr/ctl", "hang net0") == 0);
+    bool gone = false, back = false;
+    for (unsigned tries = 0; !gone && tries < 200; tries++, nap(100)) {
+        struct handle h = {};
+        gone = ns_connect(ns, "/svc/devmgr/dev/net/net0", &h) != 0;
+        vx_close(&h);
+    }
+    for (unsigned tries = 0; gone && !back && tries < 100; tries++, nap(100)) {
+        if (!ns_connect(ns, "/svc/devmgr/dev/net/net0", &service) &&
+            !port_open(&p, vx_self(), service)) {
+            back = true;
+            port_close(&p);
+        }
+        vx_close(&service);
+    }
+    EXPECT(gone && back);
+    verdict("port.hang");
+#endif
 }
 
 static int up(void)

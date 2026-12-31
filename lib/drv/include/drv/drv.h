@@ -7,7 +7,8 @@
 //   irq vec 0 COUNT        a line of COUNT message vectors
 //   stream dma 0 0         the device's DMA stream
 //   port class 0 0         the endpoint the driver serves its class's sessions on
-//   ready signal 0 0       raised (bit 1) when the device can be used
+//   ready signal 0 0       the driver's word to devmgr: DRV_READY, DRV_PONG, DRV_STOPPED
+//   ping signal 0 0        devmgr's to the driver: DRV_PING, DRV_QUIESCE, DRV_HANG
 #pragma once
 #include <urt/runtime.h>
 
@@ -16,6 +17,15 @@
 #define DRV_EXIT_CANNOT 3
 
 #define DRV_PIECES 8
+
+// Bits of the ready signal.
+#define DRV_READY UINT64_C(1)
+#define DRV_PONG UINT64_C(2)    // answers a ping
+#define DRV_STOPPED UINT64_C(4) // answers a quiesce: DMA and interrupts are stopped
+// Bits of the ping signal.
+#define DRV_PING UINT64_C(1)
+#define DRV_QUIESCE UINT64_C(2)
+#define DRV_HANG UINT64_C(4) // a debug build falls silent, to be ended for it
 
 struct drv_piece {
     uint8_t bar;
@@ -28,7 +38,7 @@ struct drv {
     volatile uint8_t *config;
     struct drv_piece piece[DRV_PIECES];
     unsigned pieces;
-    struct handle line, stream, port, ready;
+    struct handle line, stream, port, ready, ping;
     unsigned vectors;
     bool confined; // a unit is in front: the device reaches only what is attached
 };

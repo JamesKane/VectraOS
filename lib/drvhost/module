@@ -1,0 +1,8 @@
+# The driver framework (drivers §3.7): a driver is its probe, its class's
+# operations and how it stops; the loop, the tree, the sessions, the health
+# answer and the stop are here.
+name drvhost
+kind lib
+targets user
+src drvhost.c
+deps drv port nodeserve node dispatch session wire queue ring textrec urt sys abi rt

@@ -54,5 +54,9 @@ struct segment *segment_of(struct machine *m, uint16_t number);
 bool drivers_start(struct machine *m, struct dispatcher *loop, struct nodetree *tree);
 // ctl "restart NAME", NAME as under dev/<class>/.
 bool drivers_restart(const char *name);
+#if VX_DEBUG
+// ctl "hang NAME": the driver falls silent, and is ended for it (§5).
+bool drivers_hang(const char *name);
+#endif
 // What status says of function i: " service=NAME state=STATE", or "".
 void drivers_describe(size_t i, char *out, size_t size);

@@ -6,8 +6,7 @@
 //
 //   status  sectors=N readonly=0|1 confined=0|1
 #include <drvvirtio/drvvirtio.h>
-#include <nodeserve/nodeserve.h>
-#include <port/kit.h>
+#include <drvhost/drvhost.h>
 #include <rt/format.h>
 #include <rt/string.h>
 #include <virtio/virtio.h>
@@ -38,7 +37,7 @@ struct slot {
 static_assert(SLOT_BYTES >= sizeof(struct request));
 
 static struct {
-    struct drv drv;
+    struct drv *drv;
     struct drv_virtio dev;
     struct virtq queue;
     struct drv_page rings, request, data;
@@ -71,7 +70,7 @@ static bool read_to(uint64_t sector, uint64_t address, uint64_t status, uint64_t
         if (vx_waitset_wait(blk.wait, &event, 1, end, 0, &count) != VX_OK || !count)
             return false;
         // Ack before the ring is read: a vector is never masked (drivers §3.5).
-        (void)vx_line_ack(blk.drv.line, 1);
+        (void)vx_line_ack(blk.drv->line, 1);
         uint32_t written;
         if (virtq_done(&blk.queue, &written) == r)
             return !r->status && written == 513;
@@ -91,7 +90,7 @@ static const char *bring_up(void)
 {
     // Behind a unit the device must translate: one that goes around it would
     // be given addresses that are not memory's.
-    uint64_t required = VIRTIO_F_VERSION_1 | (blk.drv.confined ? VIRTIO_F_ACCESS_PLATFORM : 0);
+    uint64_t required = VIRTIO_F_VERSION_1 | (blk.drv->confined ? VIRTIO_F_ACCESS_PLATFORM : 0);
     if (virtio_negotiate(&blk.dev.hw, required, F_RO | F_FLUSH | VIRTIO_F_ACCESS_PLATFORM,
                          &blk.features) != VIRTIO_OK)
         return "it offers no features this driver can use";
@@ -113,7 +112,7 @@ static bool faulted(uint64_t address)
         struct vx_stream_fault fault[8];
         uint64_t n = 0;
         do {
-            if (vx_stream_faults(blk.drv.stream, fault, 8, &n) != VX_OK)
+            if (vx_stream_faults(blk.drv->stream, fault, 8, &n) != VX_OK)
                 return false;
             for (uint64_t i = 0; i < n; i++)
                 found |= fault[i].address / VX_PAGE_SIZE == address / VX_PAGE_SIZE &&
@@ -128,7 +127,7 @@ static bool faulted(uint64_t address)
 static void provoke(void)
 {
     struct drv_page readonly;
-    if (drv_page(&blk.drv, VX_MAP_READ, &readonly) != VX_OK)
+    if (drv_page(blk.drv, VX_MAP_READ, &readonly) != VX_OK)
         return;
     uint64_t outside = blk.data.address + (UINT64_C(1) << 30);
     const uint64_t at[2] = {outside, readonly.address};
@@ -149,18 +148,18 @@ static void provoke(void)
              read_sector(0) && !memcmp(blk.data.at, "VECTRA-DISK", 11) ? "pass" : "fail");
 }
 
-static const char *probe(void)
+static const char *probe(struct drv *d)
 {
-    if (!drv_start(&blk.drv))
-        return "the grant is not whole";
-    if (!drv_virtio_start(&blk.dev, &blk.drv))
+    blk.drv = d;
+    if (!drv_virtio_start(&blk.dev, blk.drv))
         return "no modern virtio registers";
-    if (drv_page(&blk.drv, VX_MAP_READ | VX_MAP_WRITE, &blk.rings) != VX_OK ||
-        drv_page(&blk.drv, VX_MAP_READ | VX_MAP_WRITE, &blk.request) != VX_OK ||
-        drv_page(&blk.drv, VX_MAP_READ | VX_MAP_WRITE, &blk.data) != VX_OK)
+    if (drv_page(blk.drv, VX_MAP_READ | VX_MAP_WRITE, &blk.rings) != VX_OK ||
+        drv_page(blk.drv, VX_MAP_READ | VX_MAP_WRITE, &blk.request) != VX_OK ||
+        drv_page(blk.drv, VX_MAP_READ | VX_MAP_WRITE, &blk.data) != VX_OK ||
+        drv_page(blk.drv, VX_MAP_READ | VX_MAP_WRITE, &blk.slots) != VX_OK)
         return "no memory for the device";
     if (vx_waitset_create(&blk.wait) != VX_OK ||
-        vx_waitset_watch(blk.wait, blk.drv.line, 1, 0, 0) != VX_OK)
+        vx_waitset_watch(blk.wait, blk.drv->line, 1, 0, 0) != VX_OK)
         return "no way to wait";
     const char *why = bring_up();
     if (why)
@@ -168,6 +167,16 @@ static const char *probe(void)
     blk.sectors = virtio_config64(&blk.dev.hw, 0);
     if (!read_sector(0))
         return "its first sector cannot be read";
+    vx_print("virtio-blk: %llu sectors%s", (unsigned long long)blk.sectors,
+             d->confined ? ", confined" : "");
+    // The test disk says what it is in its first bytes.
+    if (!memcmp(blk.data.at, "VECTRA-DISK", 11)) {
+        vx_print("vx-check: virtio-blk.read pass");
+        if (d->confined)
+            provoke();
+    }
+    // From here the framework's dispatcher waits on the line.
+    vx_close(&blk.wait);
     return nullptr;
 }
 
@@ -190,7 +199,7 @@ static int32_t port_allocate_of(void *ctx, uint32_t pages, struct handle *memory
     static struct vx_segment found[PORT_PAGES];
     if (vx_mem_create(pages, VX_MEM_EAGER, 0, memory) != VX_OK)
         return PORT_ERROR_BUDGET;
-    if (vx_stream_attach(blk.drv.stream, *memory, 0, pages, VX_MAP_READ | VX_MAP_WRITE, found,
+    if (vx_stream_attach(blk.drv->stream, *memory, 0, pages, VX_MAP_READ | VX_MAP_WRITE, found,
                          &count) != VX_OK ||
         !count || count > PORT_PAGES) {
         vx_close(memory);
@@ -207,7 +216,7 @@ static void port_release_of(void *ctx, struct handle memory, const struct vx_seg
     (void)ctx;
     (void)segments;
     (void)at;
-    (void)vx_stream_detach(blk.drv.stream, segment[0].address, pages);
+    (void)vx_stream_detach(blk.drv->stream, segment[0].address, pages);
     vx_close(&memory);
 }
 
@@ -269,12 +278,10 @@ static void port_issue_of(void *ctx, struct port_io *io)
 static const struct port_host_ops host = {port_info_of,  port_allocate_of, port_release_of,
                                           port_issue_of, nullptr,          nullptr};
 
-static void interrupted(void *ctx, uint64_t bits)
+static void interrupted(void)
 {
-    (void)ctx;
-    (void)bits;
     // Ack before the ring is read: a vector is never masked (drivers §3.5).
-    (void)vx_line_ack(blk.drv.line, 1);
+    (void)vx_line_ack(blk.drv->line, 1);
     uint32_t written;
     struct slot *done;
     while ((done = virtq_done(&blk.queue, &written)) && done->io) {
@@ -295,73 +302,26 @@ static void interrupted(void *ctx, uint64_t bits)
     }
 }
 
-static void kicked(void *ctx, uint64_t bits)
-{
-    (void)bits;
-    port_poll(&blk.port, (unsigned)(uintptr_t)ctx);
-}
-
-static void watch(void *ctx, unsigned client, struct handle kick)
-{
-    (void)ctx;
-    // Level-watched: port_poll takes the bits.
-    blk.kick[client] = dispatch_add(&blk.loop, kick, PORT_DONE, kicked, (void *)(uintptr_t)client);
-}
-
-static void unwatch(void *ctx, unsigned client)
-{
-    (void)ctx;
-    if (blk.kick[client] >= 0)
-        dispatch_remove(&blk.loop, blk.kick[client]);
-}
-
 static void status(void *ctx, struct nodetree_text *out)
 {
     (void)ctx;
     nodetree_printf(out, "sectors=%llu readonly=%u confined=%u\n", (unsigned long long)blk.sectors,
-                    blk.features & F_RO ? 1u : 0u, blk.drv.confined ? 1u : 0u);
+                    blk.features & F_RO ? 1u : 0u, blk.drv->confined ? 1u : 0u);
+}
+
+static bool quiesce(void)
+{
+    return virtio_reset(&blk.dev.hw) == VIRTIO_OK;
 }
 
 int vx_main(void)
 {
-    struct handle endpoint = vx_startup_handle(VX_START_EXPORT);
-    const char *why = probe();
-    if (why) {
-        vx_print("virtio-blk: %s", why);
-        vx_exits(DRV_EXIT_CANNOT, why);
-    }
-    vx_print("virtio-blk: %llu sectors%s", (unsigned long long)blk.sectors,
-             blk.drv.confined ? ", confined" : "");
-    // The test disk says what it is in its first bytes.
-    if (!memcmp(blk.data.at, "VECTRA-DISK", 11)) {
-        vx_print("vx-check: virtio-blk.read pass");
-        if (blk.drv.confined)
-            provoke();
-    }
-
-    if (dispatch_init(&blk.loop, &(struct dispatch_config){}) != VX_OK)
-        vx_exits(1, "virtio-blk: no dispatcher");
-    blk.tree = nodetree_new(&(struct nodetree_config){.heap = nodeserve_heap});
-    if (!endpoint.value || !blk.tree ||
-        !nodetree_add_text(nodetree_root(blk.tree), "status", status, nullptr, nullptr) ||
-        nodeserve_start(&blk.serve, &(struct nodeserve_config){.self = vx_self(),
-                                                               .endpoint = endpoint,
-                                                               .tree = blk.tree,
-                                                               .dispatcher = &blk.loop}) != VX_OK)
-        vx_exits(1, "virtio-blk: cannot serve");
-    if (blk.drv.port.value) {
-        if (drv_page(&blk.drv, VX_MAP_READ | VX_MAP_WRITE, &blk.slots) != VX_OK)
-            vx_exits(1, "virtio-blk: no memory for requests");
-        port_server_init(&blk.port, vx_self(), blk.drv.port, &host);
-        blk.port.watch = watch;
-        blk.port.unwatch = unwatch;
-        vx_close(&blk.wait);
-        if (dispatch_server(&blk.loop, &blk.port.carriage) < 0 ||
-            dispatch_add(&blk.loop, blk.drv.line, 1, interrupted, nullptr) < 0)
-            vx_exits(1, "virtio-blk: cannot serve its class");
-    }
-    if (blk.drv.ready.value)
-        (void)vx_signal_raise(blk.drv.ready, 1);
-    dispatch_run(&blk.loop);
-    vx_exits(1, "virtio-blk: the loop ended");
+    static const struct driver driver = {.name = "virtio-blk",
+                                         .probe = probe,
+                                         .status = status,
+                                         .interrupted = interrupted,
+                                         .quiesce = quiesce,
+                                         .port = &blk.port,
+                                         .host = &host};
+    drv_run(&driver);
 }

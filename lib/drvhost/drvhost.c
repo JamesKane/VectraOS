@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: BSD-2-Clause
+#include <drvhost/drvhost.h>
+#include <urt/startup.h>
+
+static struct {
+    const struct driver *driver;
+    struct drv drv;
+    struct dispatcher loop;
+    struct nodetree *tree;
+    struct nodeserve serve;
+    int kick[PORT_CLIENTS];
+} host;
+
+static void interrupted(void *ctx, uint64_t bits)
+{
+    (void)ctx;
+    (void)bits;
+    host.driver->interrupted();
+}
+
+static void kicked(void *ctx, uint64_t bits)
+{
+    (void)bits;
+    port_poll(host.driver->port, (unsigned)(uintptr_t)ctx);
+}
+
+// Level-watched: port_poll takes the bits.
+static void watch(void *ctx, unsigned client, struct handle kick)
+{
+    (void)ctx;
+    host.kick[client] =
+        dispatch_add(&host.loop, kick, PORT_DONE, kicked, (void *)(uintptr_t)client);
+}
+
+static void unwatch(void *ctx, unsigned client)
+{
+    (void)ctx;
+    if (host.kick[client] >= 0)
+        dispatch_remove(&host.loop, host.kick[client]);
+}
+
+// What devmgr asks: to answer, to stop, and in a debug build to fall silent.
+static void asked(void *ctx, uint64_t bits)
+{
+    (void)ctx;
+#if VX_DEBUG
+    if (bits & DRV_HANG) {
+        struct handle never = {};
+        uint64_t seen;
+        if (vx_signal_create(&never) == VX_OK)
+            (void)vx_signal_wait(never, 1, UINT64_MAX, 0, &seen);
+    }
+#endif
+    if (bits & DRV_QUIESCE && host.driver->quiesce())
+        (void)vx_signal_raise(host.drv.ready, DRV_STOPPED);
+    if (bits & DRV_PING)
+        (void)vx_signal_raise(host.drv.ready, DRV_PONG);
+}
+
+[[noreturn]] static void cannot(const char *why, uint64_t code)
+{
+    vx_print("%s: %s", host.driver->name, why);
+    vx_exits(code, why);
+}
+
+void drv_run(const struct driver *driver)
+{
+    host.driver = driver;
+    struct handle endpoint = vx_startup_handle(VX_START_EXPORT);
+    if (dispatch_init(&host.loop, &(struct dispatch_config){}) != VX_OK)
+        cannot("no dispatcher", 1);
+    if (!drv_start(&host.drv))
+        cannot("the grant is not whole", DRV_EXIT_CANNOT);
+    const char *why = driver->probe(&host.drv);
+    if (why)
+        cannot(why, DRV_EXIT_CANNOT);
+    host.tree = nodetree_new(&(struct nodetree_config){.heap = nodeserve_heap});
+    if (!endpoint.value || !host.tree ||
+        !nodetree_add_text(nodetree_root(host.tree), "status", driver->status, nullptr, nullptr) ||
+        nodeserve_start(&host.serve, &(struct nodeserve_config){.self = vx_self(),
+                                                                .endpoint = endpoint,
+                                                                .tree = host.tree,
+                                                                .dispatcher = &host.loop}) != VX_OK)
+        cannot("cannot serve", 1);
+    port_server_init(driver->port, vx_self(), host.drv.port, driver->host);
+    driver->port->watch = watch;
+    driver->port->unwatch = unwatch;
+    if (dispatch_server(&host.loop, &driver->port->carriage) < 0 ||
+        dispatch_add(&host.loop, host.drv.line, 1, interrupted, nullptr) < 0 ||
+        dispatch_signal(&host.loop, host.drv.ping, DRV_PING | DRV_QUIESCE | DRV_HANG, asked,
+                        nullptr) < 0)
+        cannot("cannot serve its class", 1);
+    (void)vx_signal_raise(host.drv.ready, DRV_READY);
+    dispatch_run(&host.loop);
+    cannot("the loop ended", 1);
+}

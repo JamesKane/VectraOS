@@ -79,6 +79,8 @@ static const char *missing_test(struct config *c, const char *arch, const char *
         return "the disk's port did not serve, or did not come back";
     if (!strstr(log, "vx-check: m3.port.net pass"))
         return "no frame went out and came back by the network card's port";
+    if (strcmp(c->variant, "release") && !strstr(log, "vx-check: m3.port.hang pass"))
+        return "a silent driver was not ended and started again";
     if (strcmp(arch, "arm64") == 0 && (!strstr(log, "vx-check: iommu.outside pass") ||
                                        !strstr(log, "vx-check: iommu.readonly pass") ||
                                        !strstr(log, "vx-check: iommu.recovered pass")))
