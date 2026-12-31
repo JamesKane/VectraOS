@@ -60,3 +60,8 @@ bool drivers_fault(const char *name, uint64_t bit);
 #endif
 // What status says of function i: " service=NAME state=STATE", or "".
 void drivers_describe(size_t i, char *out, size_t size);
+
+#if VX_DEBUG
+// The trace clock self-test (tracecheck.c).
+bool trace_clock_check(struct handle lease);
+#endif

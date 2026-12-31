@@ -76,6 +76,8 @@ static unsigned ring_order(void)
     return order;
 }
 
+static_assert(TRACE_KERNEL_STRIDE == PAGE_SIZE << 4);
+
 uint32_t trace_ensure(unsigned cores)
 {
     LOCKED(&making);

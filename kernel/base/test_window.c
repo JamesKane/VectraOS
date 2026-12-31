@@ -430,6 +430,7 @@ static void test_sampler(void)
     sched_timer();
     size_t after = trace_read(0, r, 8);
     CHECK(after == before + 1 && r[after - 1].kind == TRACE_SAMPLE);
+    CHECK(r[after - 1].b == sched_current()->id);
     // Not again before its time, and not once stopped.
     sched_timer();
     CHECK(trace_read(0, r, 8) == after);

@@ -1066,6 +1066,8 @@ Decided (18): user-built (pushed) images may load into the compositor and other 
 
 **Thread ids** are the kernel's (process, thread) pair in every ring, wide enough not to wrap (not 12 bits) [changed: F-system-112].
 
+**Built in M4** (`lib/trace`): the region, the writer and the reader; a ring is taken and given back by a thread's whole 64-bit id, and a thread that finds none is counted (`refused`, header). A record's `tid` is the id's low half, the thread's slot; the whole id is in its ring's header, and in the kernel's switch and sample records (`b`). Kernel rings have no process id and no frames yet. Not built: the recording service, its files, and the runtime taking a ring at a thread's start and end.
+
 **Flow ids for IPC:** computed by both ends, nothing extra on the wire: splitmix64 finalizer over channel_id*0x9E3779B97F4A7C15 + txid. The kernel emits matching write/read records, or the flow is documented as user-only. Define against the new wire format.
 
 **Control.** One service owns recording (the one that holds process maps): `ctl` takes `start [hz N] [pages N] [category...]` and `stop`; files `kernel.trace`, `procs`, one trace per process. Every program it starts while recording gets a region [changed: F-system-113]. Export is file copy only; no base64-over-console path [changed: F-system-114].

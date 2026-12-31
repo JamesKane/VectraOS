@@ -1,0 +1,6 @@
+# Trace regions (system §13): the format, the writer a program's threads use,
+# and a reader that trusts nothing in a region.
+name trace
+kind lib
+src trace.c
+deps ring rt check

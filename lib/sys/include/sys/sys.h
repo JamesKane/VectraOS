@@ -589,6 +589,16 @@ static inline enum vx_status vx_window_create(struct handle from, uint64_t base,
     return vx_to_handle(VX_SYS(window_create, from.value, base, length, type, 0, 0), out);
 }
 
+static inline enum vx_status vx_trace_rings(struct handle lease, struct handle *out)
+{
+    return vx_to_handle(VX_SYS(trace_rings, lease.value, 0, 0, 0, 0, 0), out);
+}
+
+static inline enum vx_status vx_trace_mask(struct handle lease, uint32_t mask)
+{
+    return vx_status_of(VX_SYS(trace_mask, lease.value, mask, 0, 0, 0, 0));
+}
+
 static inline enum vx_status vx_trap_create(struct handle lease, uint64_t mask, struct handle *out)
 {
     return vx_to_handle(VX_SYS(trap_create, lease.value, mask, 0, 0, 0, 0), out);

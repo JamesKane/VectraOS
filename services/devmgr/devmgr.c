@@ -105,6 +105,9 @@ int vx_main(void)
     vx_print("devmgr: %llu functions on %u segments", (unsigned long long)devmgr.machine.functions,
              devmgr.machine.segments);
     vx_print("vx-check: devmgr.discovery %s", found && devmgr.machine.functions ? "pass" : "fail");
+#if VX_DEBUG
+    vx_print("vx-check: trace.clock %s", trace_clock_check(devmgr.machine.lease) ? "pass" : "fail");
+#endif
 
     devmgr.tree = nodetree_new(&(struct nodetree_config){.heap = nodeserve_heap});
     if (!devmgr.tree)

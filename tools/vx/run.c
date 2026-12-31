@@ -81,6 +81,8 @@ static const char *missing_test(struct config *c, const char *arch, const char *
         return "no frame went out and came back by the network card's port";
     if (strcmp(c->variant, "release") && !strstr(log, "vx-check: m3.port.hang pass"))
         return "a silent driver was not ended and started again";
+    if (strcmp(c->variant, "release") && !strstr(log, "vx-check: trace.clock pass"))
+        return "no kernel sample fell between a program's two marks";
     if (strcmp(c->variant, "release") && !strstr(log, "vx-check: driver.confined pass"))
         return "no driver found itself confined to its grant";
     if (strcmp(c->variant, "release") && !strstr(log, "vx-check: m3.port.deadline pass"))

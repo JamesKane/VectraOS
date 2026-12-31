@@ -64,7 +64,7 @@ static void sample(struct core *c, uint64_t now)
     if (!every || !c->current || now < c->sample_due)
         return;
     c->sample_due = now + every;
-    trace_write(TRACE_SAMPLE, c->current->id, machine_reg_pc(&c->current->regs), 0);
+    trace_write(TRACE_SAMPLE, c->current->id, machine_reg_pc(&c->current->regs), c->current->id);
 }
 
 void sched_report(struct vx_support_core *entries)

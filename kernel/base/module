@@ -1,7 +1,7 @@
 name kbase
 kind lib
 targets kernel host
-deps abi handoff check ring rt
+deps abi handoff check ring trace rt
 src lock.c frame.c slab.c account.c object.c handle.c pt.c memory.c pager.c space.c domain.c asid.c panicrec.c trace.c thread.c sched.c timer.c wait.c signal.c waitset.c counter.c binding.c lease.c window.c quiesce.c trap.c line.c ports.c iommu.c smmu3.c addr.c donate.c ipc.c random.c klogring.c heartbeat.c debug.c fault.c syscall.c
 test test_kbase.c
 test test_sched.c

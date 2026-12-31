@@ -1,0 +1,6 @@
+# Host tests of trace regions (system §13).
+name tracetest
+kind lib
+targets host
+deps trace ring check rt
+test test_trace.c

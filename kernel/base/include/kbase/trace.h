@@ -4,32 +4,10 @@
 #pragma once
 #include <ring/ring.h>
 #include <stdatomic.h>
+#include <trace/record.h>
 
 struct account;
 struct memory;
-
-#define TRACE_FORMAT UINT64_C(0x32435254) // "TRC2"
-#define TRACE_SLOTS 1024
-
-enum trace_kind : uint16_t {
-    TRACE_SWITCH = 1, // a: thread switched to, 0 for idle
-    TRACE_CALL,
-    TRACE_REPLY,
-    TRACE_WAKE,
-    TRACE_IRQ,   // a: interrupt number
-    TRACE_FAULT, // a: address, b: instruction
-    // The sampler's (system §13), whatever the mask: a: pc, b: 0.
-    TRACE_SAMPLE = 64,
-};
-
-// The payload of a slot, after its sequence (system §13).
-struct trace_record {
-    uint64_t time; // raw counter ticks
-    uint16_t kind, cpu;
-    uint32_t tid;
-    uint64_t a, b;
-};
-static_assert(sizeof(struct trace_record) == 32);
 
 extern _Atomic uint32_t trace_mask; // bit per kind
 
