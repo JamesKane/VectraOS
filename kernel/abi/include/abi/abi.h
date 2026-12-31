@@ -196,6 +196,11 @@ static_assert(sizeof(struct vx_dma_identity) == 64);
 #define VX_LEASE_PRESSURE 1u
 #define VX_LEASE_TRACE 2u
 
+// line_wired's flags.
+#define VX_LINE_LEVEL 1u
+#define VX_LINE_ACTIVE_LOW 2u
+#define VX_LINE_SHARED 4u
+
 struct vx_lease_spec {
     uint64_t mmio, ports, lines, identities;
     uint32_t mmio_count, port_count, line_count, identity_count;

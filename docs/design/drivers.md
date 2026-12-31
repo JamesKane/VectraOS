@@ -199,7 +199,7 @@ Stop steps run last-added first and have their own deadlines; they must not call
 | `dev/<class>/<name>`, `drivers/<service>/` | class devices; each host's own tree |
 | `trust` | devices whose DMA nothing confines (D168) |
 
-Device names: class + stable identity (bus path) with a small persistent ordinal; consumers that care which disk or NIC use GUID/label/MAC, never the ordinal. A name appears when the device is ready; clients wait on the directory [changed: F-drivers-09, -10].
+Device names: class + stable identity (bus path) with a small ordinal, assigned in bus-path order at each boot (§7); consumers that care which disk or NIC use GUID/label/MAC, never the ordinal. A name appears when the device is ready; clients wait on the directory [changed: F-drivers-09, -10].
 
 ### 3.9 Class sessions (common to all classes)
 
@@ -461,7 +461,9 @@ DMA not coherent; DMA 31-bit on PCIe, storage/USB below 2 GiB; touching a block 
 ## 7. Open questions for the owner
 
 1. NVMe writes on a disk shared with another OS: keep the partition whitelist, from where is it configured? Decided (37, 38): keep it; the ESP comes from BootInfo, the volume from the node files (§3.10).
-2. Persistent device ordinals: where stored, or pure bus-path names?
+2. Persistent device ordinals: where stored, or pure bus-path names? Decided
+   for now: not stored; devmgr numbers each class in bus-path order at boot
+   (M9 may make them persistent).
 
 Settled: supply leases (decision 21); masters with no IOMMU in front (27); GPU
 fault scope ([graphics §4.2](graphics.md): a group fault loses the group, an MMU

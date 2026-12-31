@@ -4,24 +4,21 @@
 // lease's severing, and gone from every space before that is over.
 #pragma once
 #include <handoff/bootinfo.h>
-#include <kbase/list.h>
+#include <kbase/lease.h>
 #include <kbase/memory.h>
 #include <stdatomic.h>
 
 #define WINDOWS_MAX 512
 
-struct lease;
-
 struct window {
     struct object object;
-    struct memory *memory;    // held until the walk is over
-    struct lease *lease;      // while linked, under the lease lock
-    struct list_node sibling; // in the lease's windows, under the lease lock
-    uint64_t base, end;       // fixed for the object's life
-    uint32_t type, slot;      // slot: in the table of live ranges
-    struct walk walk;         // the destructor's
-    bool shut;                // the memory has no pages
-    _Atomic bool unmapped;    // no space has an entry of it
+    struct memory *memory; // held until the walk is over
+    struct holding held;   // under its lease
+    uint64_t base, end;    // fixed for the object's life
+    uint32_t type, slot;   // slot: in the table of live ranges
+    struct walk walk;      // the destructor's
+    bool shut;             // the memory has no pages
+    _Atomic bool unmapped; // no space has an entry of it
 };
 
 void window_register(void);

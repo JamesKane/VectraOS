@@ -7,6 +7,7 @@
 #include <kbase/ipc.h>
 #include <kbase/klogring.h>
 #include <kbase/lease.h>
+#include <kbase/line.h>
 #include <kbase/pager.h>
 #include <kbase/random.h>
 #include <kbase/signal.h>
@@ -862,21 +863,29 @@ static uint32_t op_badge_create(struct call *c)
                        VX_R_GRANT | VX_R_INSPECT | VX_R_DESTROY | VX_R_BADGE_CALL, &c->result[0]);
 }
 
-// A window is ended at once; the call waits until no space has an entry of it.
-static uint32_t destroy_window(struct call *c)
+static bool taken_apart(struct object *o)
+{
+    if (o->kind == VX_KIND_LINE)
+        return atomic_load(&((struct line *)o)->detached);
+    return atomic_load(&((struct window *)o)->unmapped);
+}
+
+// A window or a line is ended at once; the call waits until no space has an
+// entry of the window, or the line is off its wire.
+static uint32_t destroy_held(struct call *c)
 {
     struct op *op = &c->thread->op;
-    struct window *w = op->window;
-    if (!w) {
-        w = (struct window *)c->handle[0].object;
-        if (!object_hold(&w->object))
+    struct object *o = op->doomed;
+    if (!o) {
+        o = c->handle[0].object;
+        if (!object_hold(o))
             return VX_REVOKED;
         keep(c);
-        op->window = w;
-        object_end(&w->object);
+        op->doomed = o;
+        object_end(o);
     }
     (void)object_work(8, 0);
-    if (atomic_load(&w->unmapped))
+    if (taken_apart(o))
         thread_release_op(c->thread);
     else
         c->again = true;
@@ -885,10 +894,11 @@ static uint32_t destroy_window(struct call *c)
 
 static uint32_t op_destroy(struct call *c)
 {
-    if (c->thread->op.window || c->handle[0].object->kind == VX_KIND_WINDOW)
-        return destroy_window(c);
+    if (c->thread->op.doomed || c->handle[0].object->kind == VX_KIND_WINDOW ||
+        c->handle[0].object->kind == VX_KIND_LINE)
+        return destroy_held(c);
     if (c->handle[0].object->kind != VX_KIND_BADGE)
-        return VX_UNSUPPORTED; // lines and streams are M4
+        return VX_UNSUPPORTED; // streams are M4
     badge_revoke((struct badge *)c->handle[0].object);
     return VX_OK;
 }
@@ -1039,6 +1049,46 @@ static uint32_t op_window_create(struct call *c)
     if (status != VX_OK)
         return status;
     return give(c, &w->object, rights);
+}
+
+static struct line *line_of(struct call *c)
+{
+    return (struct line *)c->handle[0].object;
+}
+
+static uint32_t op_line_wired(struct call *c)
+{
+    if (c->a[1] >= LINE_NUMBERS || c->a[2] > UINT32_MAX)
+        return VX_INVALID;
+    struct line *n;
+    uint32_t status =
+        line_new(c->domain->account, lease_of(c), (uint32_t)c->a[1], (uint32_t)c->a[2], &n);
+    if (status != VX_OK)
+        return status;
+    return give(c, &n->object, VX_R_GRANT | VX_R_INSPECT | VX_R_DESTROY | VX_R_MANAGE);
+}
+
+static uint32_t op_line_ack(struct call *c)
+{
+    return line_ack(line_of(c), c->a[1]);
+}
+
+static uint32_t op_line_info(struct call *c)
+{
+    struct vx_line_info info;
+    line_info(line_of(c), &info);
+    return space_copy_out(&c->domain->space, c->a[1], &info, sizeof info);
+}
+
+static uint32_t op_line_steer(struct call *c)
+{
+    if (c->a[1] > UINT32_MAX || c->a[2] > UINT32_MAX)
+        return VX_INVALID;
+    struct vx_vector v;
+    uint32_t status = line_steer(line_of(c), (uint32_t)c->a[1], (uint32_t)c->a[2], &v);
+    if (status != VX_OK)
+        return status;
+    return space_copy_out(&c->domain->space, c->a[3], &v, sizeof v);
 }
 
 static uint32_t op_lease_notify(struct call *c)
@@ -1249,6 +1299,10 @@ static uint32_t op_heartbeat(struct call *c)
 static uint32_t (*const operation[VX_OP_END])(struct call *) = {
     [VX_OP_close] = op_close,
     [VX_OP_window_create] = op_window_create,
+    [VX_OP_line_wired] = op_line_wired,
+    [VX_OP_line_ack] = op_line_ack,
+    [VX_OP_line_info] = op_line_info,
+    [VX_OP_line_steer] = op_line_steer,
     [VX_OP_lease_root] = op_lease_root,
     [VX_OP_lease_derive] = op_lease_derive,
     [VX_OP_lease_end] = op_lease_end,
@@ -1368,6 +1422,7 @@ void sync_register(void)
     waitset_register();
     lease_register();
     window_register();
+    line_register();
     addr_init();
 }
 
@@ -1407,7 +1462,7 @@ void syscall(void)
         status = VX_UNSUPPORTED;
     } else if (number == VX_OP_close) {
         status = op_close(&c); // an ended object's handle must be closable
-    } else if (number == VX_OP_destroy && t->op.window) {
+    } else if (number == VX_OP_destroy && t->op.doomed) {
         status = op_destroy(&c); // its handle answers revoked by now
     } else {
         status = check(&c, (unsigned)number);

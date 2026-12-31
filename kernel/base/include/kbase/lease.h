@@ -23,7 +23,7 @@ struct lease {
     uint32_t traps, flags;
     struct lease_lists *lists;        // null with all three lists empty
     struct vx_dma_identity *identity; // null with none
-    struct list_node windows;
+    struct list_node held;            // struct holding: its windows and lines
     struct bindings *quiesce, *clear; // made at the first lease_notify
 };
 
@@ -54,11 +54,20 @@ uint32_t lease_notify(struct lease *l, struct weak signal, uint64_t quiesce, uin
                       struct account *payer);
 // ---- what hangs from a lease ----
 
-struct window;
+// A window's or a line's place under its lease.
+struct holding {
+    struct object *object;    // ended when the lease is severed
+    struct lease *lease;      // while linked, under the lease lock
+    struct list_node sibling; // in the lease's held, under the lease lock
+};
+
 bool lease_holds_range(const struct lease *l, uint64_t base, uint64_t length);
+bool lease_holds_line(const struct lease *l, uint32_t number);
 // VX_REVOKED unless it and all above are held.
-uint32_t lease_attach(struct lease *l, struct window *w);
-void lease_detach(struct window *w); // nothing for one never attached
-// The window's lease, held for the caller, or null.
-struct lease *lease_of_window(struct window *w);
+uint32_t lease_attach(struct lease *l, struct holding *h, struct object *o);
+// Once it is taken apart: the lease no longer waits for it. Nothing for one
+// never attached.
+void lease_detach(struct holding *h);
+// The holding's lease, held for the caller, or null.
+struct lease *lease_of_holding(struct holding *h);
 void lease_reset(void); // tests

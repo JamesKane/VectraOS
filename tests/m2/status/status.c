@@ -273,10 +273,15 @@ static void check_numbers(void)
     EXPECT_STATUS(VX_INVALID, raw(VX_OP_END + 100, 0, 0, 0, 0));
     for (uint32_t op = VX_OP_trace_rings; op <= VX_OP_trace_mask; op++)
         EXPECT_STATUS(VX_UNSUPPORTED, raw(op, 0, 0, 0, 0));
-    for (uint32_t op = VX_OP_line_wired; op <= VX_OP_quiesce_register; op++) {
+    for (uint32_t op = VX_OP_stream_create; op <= VX_OP_quiesce_register; op++) {
         if (op != VX_OP_destroy)
             EXPECT_STATUS(VX_UNSUPPORTED, raw(op, 0, 0, 0, 0));
     }
+    EXPECT_STATUS(VX_UNSUPPORTED, raw(VX_OP_line_message, 0, 0, 0, 0));
+    EXPECT_STATUS(VX_BAD_HANDLE, raw(VX_OP_line_wired, 0, 0, 0, 0));
+    EXPECT_STATUS(VX_BAD_HANDLE, raw(VX_OP_line_ack, 0, 0, 0, 0));
+    EXPECT_STATUS(VX_BAD_HANDLE, raw(VX_OP_line_info, 0, 0, 0, 0));
+    EXPECT_STATUS(VX_BAD_HANDLE, raw(VX_OP_line_steer, 0, 0, 0, 0));
     // The hardware is the device manager's: this program has no authority for it.
     EXPECT_STATUS(VX_NO_RIGHTS, raw(VX_OP_lease_root, 0, 0, 0, 0));
     for (uint32_t op = VX_OP_lease_derive; op <= VX_OP_lease_notify; op++)

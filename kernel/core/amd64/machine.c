@@ -2,6 +2,7 @@
 // amd64: the 16550, SYSCALL and interrupts, the local APIC, page tables, and
 // starting cores.
 #include <abi/abi.h>
+#include <kbase/line.h>
 #include <kbase/space.h>
 #include <kbase/syscall.h>
 #include <kbase/trace.h>
@@ -23,6 +24,7 @@ enum {
     MSR_FS_BASE = 0xc0000100,
     MSR_GS_BASE = 0xc0000101,
     MSR_KERNEL_GS_BASE = 0xc0000102,
+    VECTOR_LINE = 0x30, // the IOAPIC's input n has vector VECTOR_LINE + n
     VECTOR_TIMER = 0xf0,
     VECTOR_KICK = 0xf1,
     VECTOR_FLUSH = 0xf2,
@@ -38,6 +40,14 @@ enum {
     APIC_COUNT = 0x380 / 4,
     APIC_CURRENT = 0x390 / 4,
     APIC_DIVIDE = 0x3e0 / 4,
+    // The IOAPIC: an index register, a window, and two words an input.
+    IOAPIC_WINDOW = 0x10 / 4,
+    IOAPIC_VERSION = 1,
+    IOAPIC_ENTRIES = 0x10,
+    ENTRY_ACTIVE_LOW = 1u << 13,
+    ENTRY_REMOTE_IRR = 1u << 14,
+    ENTRY_LEVEL = 1u << 15,
+    ENTRY_MASKED = 1u << 16,
 };
 
 struct [[gnu::packed]] tss {
@@ -319,7 +329,8 @@ void machine_timer_set(uint64_t ns)
 bool machine_map_devices(const struct bootinfo *info, bool (*map)(uint64_t pa, uint64_t size))
 {
     // The start page too, to write a starting core's code there.
-    return map(info->lapic, PAGE_SIZE) && (!info->start_page || map(info->start_page, PAGE_SIZE));
+    return map(info->lapic, PAGE_SIZE) && (!info->ioapic || map(info->ioapic, PAGE_SIZE)) &&
+           (!info->start_page || map(info->start_page, PAGE_SIZE));
 }
 
 static void apic_send(uint32_t id, uint32_t command)
@@ -328,6 +339,77 @@ static void apic_send(uint32_t id, uint32_t command)
     apic[APIC_ICR] = command;
     while (apic[APIC_ICR] & 1u << 12) {
     }
+}
+
+static volatile uint32_t *ioapic;
+static uint32_t ioapic_base, ioapic_inputs; // the first GSI and how many
+
+static uint32_t ioapic_read(uint32_t at)
+{
+    ioapic[0] = at;
+    return ioapic[IOAPIC_WINDOW];
+}
+
+static void ioapic_write(uint32_t at, uint32_t value)
+{
+    ioapic[0] = at;
+    ioapic[IOAPIC_WINDOW] = value;
+}
+
+static uint32_t entry_of(uint32_t number)
+{
+    return IOAPIC_ENTRIES + 2 * (number - ioapic_base);
+}
+
+bool machine_line_valid(uint32_t number)
+{
+    return number >= ioapic_base && number - ioapic_base < ioapic_inputs;
+}
+
+uint32_t machine_line_open(uint32_t number, uint32_t flags, unsigned core)
+{
+    uint32_t low = (VECTOR_LINE + number - ioapic_base) | ENTRY_MASKED |
+                   (flags & VX_LINE_LEVEL ? ENTRY_LEVEL : 0) |
+                   (flags & VX_LINE_ACTIVE_LOW ? ENTRY_ACTIVE_LOW : 0);
+    ioapic_write(entry_of(number), low);
+    ioapic_write(entry_of(number) + 1, cpus[core].apic << 24);
+    return VX_OK;
+}
+
+void machine_line_mask(uint32_t number, bool masked)
+{
+    if (!machine_line_valid(number))
+        return;
+    uint32_t low = ioapic_read(entry_of(number));
+    ioapic_write(entry_of(number), masked ? low | ENTRY_MASKED : low & ~(uint32_t)ENTRY_MASKED);
+}
+
+void machine_line_close(uint32_t number)
+{
+    ioapic_write(entry_of(number), ENTRY_MASKED);
+}
+
+uint32_t machine_line_steer(uint32_t number, unsigned core)
+{
+    uint32_t low = ioapic_read(entry_of(number));
+    if (low & ENTRY_LEVEL && low & ENTRY_REMOTE_IRR)
+        return VX_BUSY;
+    // One word, and no masking: a masked input drops an edge.
+    ioapic_write(entry_of(number) + 1, cpus[core].apic << 24);
+    return VX_OK;
+}
+
+// What firmware left unmasked is nobody's.
+static void ioapic_start(const struct bootinfo *info)
+{
+    if (!info->ioapic)
+        return;
+    ioapic = (volatile uint32_t *)(DIRECT_BASE + info->ioapic);
+    ioapic_base = info->ioapic_gsi_base;
+    uint32_t inputs = (ioapic_read(IOAPIC_VERSION) >> 16 & 0xff) + 1;
+    ioapic_inputs = inputs < VECTOR_TIMER - VECTOR_LINE ? inputs : VECTOR_TIMER - VECTOR_LINE;
+    for (uint32_t i = 0; i < ioapic_inputs; i++)
+        machine_line_close(ioapic_base + i);
 }
 
 static void send(unsigned core, unsigned vector)
@@ -376,6 +458,7 @@ static void apic_start(const struct bootinfo *info, struct cpu *c)
         wait_ns(10000000);
         apic_hz = (uint64_t)(UINT32_MAX - apic[APIC_CURRENT]) * 100;
         apic[APIC_COUNT] = 0;
+        ioapic_start(info);
     }
     apic[APIC_TIMER] = VECTOR_TIMER; // one shot
 }
@@ -699,6 +782,8 @@ static void interrupt(uint64_t vector)
         sched_timer();
     else if (vector == VECTOR_FLUSH)
         serve(here());
+    else if (vector >= VECTOR_LINE && vector < VECTOR_TIMER)
+        line_arrived(ioapic_base + (uint32_t)vector - VECTOR_LINE);
     apic[APIC_EOI] = 0;
 }
 

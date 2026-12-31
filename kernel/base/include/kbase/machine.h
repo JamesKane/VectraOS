@@ -111,3 +111,16 @@ void machine_kick(unsigned core);
 void machine_space_switch(struct space *space);
 // No core runs it and it is about to be freed: its translations go.
 void machine_space_retire(struct space *space);
+
+// ---- wired interrupt lines ----
+// Called under one lock (line.c); the arch calls line_arrived for each it takes.
+
+bool machine_line_valid(uint32_t number);
+// Routes it to the core with the trigger and polarity of VX_LINE_*, masked.
+// VX_OK or VX_LIMIT.
+uint32_t machine_line_open(uint32_t number, uint32_t flags, unsigned core);
+void machine_line_mask(uint32_t number, bool masked);
+// Masked for good, until opened again.
+void machine_line_close(uint32_t number);
+// VX_OK, or VX_BUSY while it cannot be moved.
+uint32_t machine_line_steer(uint32_t number, unsigned core);

@@ -115,7 +115,7 @@ static uint32_t make(struct account *payer, struct lease *l, uint64_t base, uint
     uint32_t flags = type == 1 ? MEMORY_DEVICE : type == 2 ? MEMORY_COMBINE : 0;
     status = memory_window(payer, base, length / PAGE_SIZE, flags, &w->memory);
     if (status == VX_OK)
-        status = lease_attach(l, w);
+        status = lease_attach(l, &w->held, o);
     if (status != VX_OK) {
         object_drop(o); // its destructor gives back the rest
         return status;
@@ -145,7 +145,7 @@ uint32_t window_divide(struct account *payer, struct window *parent, uint64_t ba
         return VX_INVALID;
     if (base < parent->base || base + length > parent->end)
         return VX_NO_RIGHTS;
-    struct lease *l = lease_of_window(parent);
+    struct lease *l = lease_of_holding(&parent->held);
     if (!l)
         return VX_REVOKED;
     status = make(payer, l, base, length, type, out);
@@ -180,7 +180,7 @@ static enum job_result destroy_window(struct object *o)
     }
     give_back(w->slot);
     atomic_store(&w->unmapped, true);
-    lease_detach(w);
+    lease_detach(&w->held);
     return JOB_DESTROYED;
 }
 

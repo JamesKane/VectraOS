@@ -326,3 +326,43 @@ void machine_fp_load(const void *area)
 {
     (void)area;
 }
+
+// ---- wired lines ----
+
+#define HOST_LINES 64 // of LINE_NUMBERS, so that there are numbers it has not
+
+struct host_line {
+    bool open, masked, in_service;
+    uint32_t flags, core;
+};
+static struct host_line host_lines[HOST_LINES];
+
+bool machine_line_valid(uint32_t number)
+{
+    return number >= 16 && number < HOST_LINES;
+}
+
+uint32_t machine_line_open(uint32_t number, uint32_t flags, unsigned core)
+{
+    host_lines[number] =
+        (struct host_line){.open = true, .masked = true, .flags = flags, .core = core};
+    return VX_OK;
+}
+
+void machine_line_mask(uint32_t number, bool masked)
+{
+    host_lines[number].masked = masked;
+}
+
+void machine_line_close(uint32_t number)
+{
+    host_lines[number] = (struct host_line){.masked = true};
+}
+
+uint32_t machine_line_steer(uint32_t number, unsigned core)
+{
+    if (host_lines[number].in_service)
+        return VX_BUSY;
+    host_lines[number].core = core;
+    return VX_OK;
+}

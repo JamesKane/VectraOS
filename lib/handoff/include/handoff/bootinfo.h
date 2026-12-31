@@ -103,6 +103,7 @@ struct bootinfo {
     uint64_t lapic, ioapic;
     uint32_t pm1a_control, s5_type;
     uint64_t start_page; // below 1 MiB, for starting cores
+    uint32_t ioapic_gsi_base, reserved4;
 };
 static_assert(sizeof(struct bootinfo) < KERNEL_REGION_RANGES - KERNEL_REGION_BOOTINFO);
 static_assert(offsetof(struct bootinfo, ranges) == 24);

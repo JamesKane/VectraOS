@@ -4,7 +4,6 @@
 #include <kbase/lease.h>
 #include <kbase/machine.h>
 #include <kbase/slab.h>
-#include <kbase/window.h>
 #include <rt/string.h>
 
 // One lock for the tree and every lease's notices: a leaf, under which nothing
@@ -34,7 +33,7 @@ uint32_t lease_new(struct account *payer, struct lease **out)
         return status;
     struct lease *l = (struct lease *)o;
     leasenode_init(&l->node, 0);
-    list_init(&l->windows);
+    list_init(&l->held);
     *out = l;
     return VX_OK;
 }
@@ -204,10 +203,10 @@ static bool sever(struct lease *l)
     struct leasenode *cleared;
     enum lease_step step = leasenode_sever(&l->node, &cleared);
     if (step == LEASE_STEP_HELD) {
-        // Its windows end; each leaves when no space has an entry of it.
+        // Its windows and lines end; each leaves when it has been taken apart.
         struct lease *d = CONTAINER_OF(cleared, struct lease, node);
-        for (struct list_node *n = d->windows.next; n != &d->windows; n = n->next)
-            object_end(&CONTAINER_OF(n, struct window, sibling)->object);
+        for (struct list_node *n = d->held.next; n != &d->held; n = n->next)
+            object_end(CONTAINER_OF(n, struct holding, sibling)->object);
     } else if (cleared) {
         fire(CONTAINER_OF(cleared, struct lease, node)->clear);
     }
@@ -220,32 +219,38 @@ bool lease_holds_range(const struct lease *l, uint64_t base, uint64_t length)
     return range_within(&r, l);
 }
 
-uint32_t lease_attach(struct lease *l, struct window *w)
+bool lease_holds_line(const struct lease *l, uint32_t number)
+{
+    return line_within(number, l);
+}
+
+uint32_t lease_attach(struct lease *l, struct holding *h, struct object *o)
 {
     LOCKED(&tree);
     if (!leasenode_live(&l->node))
         return VX_REVOKED;
     l->node.holds++;
-    w->lease = l;
-    list_insert_before(&l->windows, &w->sibling);
+    h->object = o;
+    h->lease = l;
+    list_insert_before(&l->held, &h->sibling);
     return VX_OK;
 }
 
-void lease_detach(struct window *w)
+void lease_detach(struct holding *h)
 {
     LOCKED(&tree);
-    if (!w->lease)
+    if (!h->lease)
         return;
-    list_remove(&w->sibling);
-    w->lease->node.holds--;
-    w->lease = nullptr;
+    list_remove(&h->sibling);
+    h->lease->node.holds--;
+    h->lease = nullptr;
 }
 
-struct lease *lease_of_window(struct window *w)
+struct lease *lease_of_holding(struct holding *h)
 {
     LOCKED(&tree);
-    // A lease with a window linked has not been destroyed, but its refs may be gone.
-    return w->lease && object_hold(&w->lease->object) ? w->lease : nullptr;
+    // A lease with something linked has not been destroyed, but its refs may be gone.
+    return h->lease && object_hold(&h->lease->object) ? h->lease : nullptr;
 }
 
 bool lease_sever_step(struct lease *l)

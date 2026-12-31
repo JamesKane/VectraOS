@@ -316,6 +316,7 @@ static void read_acpi(struct bootinfo *info)
     info->psci_hvc = p.psci_hvc;
     info->lapic = p.lapic;
     info->ioapic = p.ioapic;
+    info->ioapic_gsi_base = p.ioapic_gsi_base;
     info->pm1a_control = p.has_s5 ? p.pm1a_control : 0;
     info->s5_type = p.s5_type;
     // A PC that describes no console still has the first serial port.

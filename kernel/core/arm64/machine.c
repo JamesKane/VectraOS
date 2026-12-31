@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // arm64 at EL1: PL011, GICv3, the virtual timer, translation tables, PSCI.
 #include <abi/abi.h>
+#include <kbase/line.h>
 #include <kbase/asid.h>
 #include <kbase/frame.h>
 #include <kbase/space.h>
@@ -49,6 +50,7 @@ static volatile uint32_t *uart;
 static bool psci_hvc, has_psci;
 static uint64_t kernel_region, kernel_root, counter_hz;
 static volatile uint32_t *gicd;
+static uint32_t gic_inputs; // INTIDs below this exist
 static alignas(4096) uint64_t empty_root[512];
 // SBSA generic watchdog: the control frame. Writing the offset restarts it, which
 // also serves where the refresh frame does not (CIX Sky1).
@@ -216,7 +218,17 @@ void machine_timer_set(uint64_t ns)
 // ---- the interrupt controller ----
 
 enum {
+    // The distributor's registers, as 32-bit words; the shared inputs from 32 up.
     GICD_CTLR = 0,
+    GICD_TYPER = 0x4 / 4,
+    GICD_IGROUPR = 0x80 / 4,
+    GICD_ISENABLER = 0x100 / 4,
+    GICD_ICENABLER = 0x180 / 4,
+    GICD_ICPENDR = 0x280 / 4,
+    GICD_IPRIORITYR = 0x400, // bytes
+    GICD_ICFGR = 0xc00 / 4,
+    GICD_IROUTER = 0x6000 / 4, // two words an input
+    FIRST_SPI = 32,
     GICR_TYPER = 0x8 / 4,
     GICR_WAKER = 0x14 / 4,
     SGI_FRAME = 0x10000 / 4, // in the redistributor
@@ -242,12 +254,63 @@ bool machine_map_devices(const struct bootinfo *info, bool (*map)(uint64_t pa, u
     return map(info->gicd, 0x10000) && map(info->gicr, info->gicr_length);
 }
 
+// Returns when what was disabled can no longer arrive.
+static void gic_wait(void)
+{
+    while (gicd[GICD_CTLR] & 1u << 31) {
+    }
+}
+
+bool machine_line_valid(uint32_t number)
+{
+    return number >= FIRST_SPI && number < gic_inputs;
+}
+
+void machine_line_mask(uint32_t number, bool masked)
+{
+    gicd[(masked ? GICD_ICENABLER : GICD_ISENABLER) + number / 32] = 1u << number % 32;
+    if (masked)
+        gic_wait();
+}
+
+uint32_t machine_line_steer(uint32_t number, unsigned core)
+{
+    uint64_t a = cpus[core].affinity;
+    gicd[GICD_IROUTER + 2 * number] = (uint32_t)(a & 0xFFFFFF);
+    gicd[GICD_IROUTER + 2 * number + 1] = (uint32_t)(a >> 32 & 0xFF);
+    return VX_OK;
+}
+
+// The controller has no polarity: the wiring to it has inverted a low line.
+uint32_t machine_line_open(uint32_t number, uint32_t flags, unsigned core)
+{
+    machine_line_mask(number, true);
+    gicd[GICD_IGROUPR + number / 32] |= 1u << number % 32;
+    ((volatile uint8_t *)gicd)[GICD_IPRIORITYR + number] = 0x80;
+    uint32_t edge = 2u << number % 16 * 2, config = gicd[GICD_ICFGR + number / 16];
+    gicd[GICD_ICFGR + number / 16] = flags & VX_LINE_LEVEL ? config & ~edge : config | edge;
+    (void)machine_line_steer(number, core);
+    gicd[GICD_ICPENDR + number / 32] = 1u << number % 32;
+    return VX_OK;
+}
+
+void machine_line_close(uint32_t number)
+{
+    machine_line_mask(number, true);
+}
+
 static void gic_start(const struct bootinfo *info, struct cpu *c)
 {
     gicd = (volatile uint32_t *)(DIRECT_BASE + info->gicd);
     if (c->index == 0) {
         gicd[GICD_CTLR] |= 1u << 4; // affinity routing
         gicd[GICD_CTLR] |= 1u << 1; // group 1
+        uint32_t inputs = ((gicd[GICD_TYPER] & 31) + 1) * 32;
+        gic_inputs = inputs < 1020 ? inputs : 1020;
+        // What firmware left enabled is nobody's.
+        for (uint32_t i = FIRST_SPI; i < inputs; i += 32)
+            gicd[GICD_ICENABLER + i / 32] = UINT32_MAX;
+        gic_wait();
     }
     uint64_t want = (c->affinity & 0xFFFFFF) | (c->affinity >> 8 & UINT64_C(0xFF000000));
     for (uint64_t at = 0; at + GICR_STRIDE <= info->gicr_length; at += GICR_STRIDE) {
@@ -566,6 +629,8 @@ static void interrupt(void)
         return;
     } else if (id == SGI_FLUSH) {
         serve(here());
+    } else if (id >= FIRST_SPI) {
+        line_arrived((uint32_t)id);
     }
     SYSREG_WRITE("icc_eoir1_el1", id);
 }

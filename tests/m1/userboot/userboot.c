@@ -1029,6 +1029,84 @@ static void check_misc(void)
     verdict("abi.support-and-random");
 }
 
+// ---- hardware: a window over a timer, and its wired line (M4) ----
+
+static void check_line(void)
+{
+#if defined(__aarch64__)
+    enum { AT = 0x09010000, NUMBER = 34 }; // QEMU virt's PL031
+#else
+    enum { AT = 0xfed00000 }; // the HPET
+#endif
+    struct vx_result r = CALL(lease_root, 0, 0, 0, 0, 0, 0);
+    EXPECT(r.status == VX_OK);
+    uint64_t lease = r.r1;
+    r = CALL(window_create, lease, AT, PAGE, 1, 0, 0); // device registers
+    EXPECT(r.status == VX_OK);
+    uint64_t window = r.r1;
+    volatile uint32_t *reg = (void *)map(self, window, 1, 0, RW);
+
+#if defined(__aarch64__)
+    uint32_t number = NUMBER;
+    reg[0x1c / 4] = 1; // nothing left over
+    reg[0x0c / 4] = 1; // the clock runs
+#else
+    // Timer 0, level, to the highest input below 24 it can reach.
+    uint32_t inputs = reg[0x104 / 4] & 0xffffff, number = 23;
+    while (number && !(inputs & 1u << number))
+        number--;
+    EXPECT(inputs);
+    uint32_t period_fs = reg[1];
+    reg[0x100 / 4] = 1u << 1 | number << 9; // level, not enabled yet
+    reg[0x20 / 4] = 1;
+    reg[0x10 / 4] |= 1;
+#endif
+    r = CALL(line_wired, lease, number, VX_LINE_LEVEL, 0, 0, 0);
+    EXPECT(r.status == VX_OK);
+    uint64_t wired = r.r1;
+    r = CALL(waitset_create, 0, 0, 0, 0, 0, 0);
+    EXPECT(r.status == VX_OK);
+    uint64_t set = r.r1;
+    EXPECT(CALL(waitset_watch, set, wired, 1, 7, 0, 0).status == VX_OK);
+    EXPECT(CALL(line_ack, wired, 1, 0, 0, 0, 0).status == VX_OK); // arms it
+
+    static uint64_t event[4];
+    // Twice: the second needs the acknowledgement to have unmasked it.
+    for (int round = 0; round < 2; round++) {
+#if defined(__aarch64__)
+        reg[0x04 / 4] = reg[0] + 1; // the alarm, in at most a second
+        reg[0x10 / 4] = 1;
+#else
+        reg[0x108 / 4] = reg[0xf0 / 4] + (uint32_t)(UINT64_C(10000000000000) / period_fs);
+        reg[0x100 / 4] |= 1u << 2;
+#endif
+        uint64_t deadline = counter() / support->counter_hz * 1000000000 +
+                            counter() % support->counter_hz * 1000000000 / support->counter_hz +
+                            5000000000;
+        r = CALL(waitset_wait, set, (uintptr_t)event, 1, deadline, 0, 0);
+        EXPECT(r.status == VX_OK && r.r1 == 1 && event[0] == 7 && event[1] == 1);
+#if defined(__aarch64__)
+        reg[0x1c / 4] = 1; // the cause, then the line
+#else
+        reg[0x100 / 4] &= ~(1u << 2);
+        reg[0x20 / 4] = 1;
+#endif
+        EXPECT(CALL(line_ack, wired, 1, 0, 0, 0, 0).status == VX_OK);
+        r = CALL(waitset_wait, set, (uintptr_t)event, 1, 1, 0, 0);
+        EXPECT(r.status != VX_OK);
+    }
+
+    EXPECT(CALL(destroy, wired, 0, 0, 0, 0, 0).status == VX_OK);
+    EXPECT(CALL(line_ack, wired, 1, 0, 0, 0, 0).status == VX_REVOKED);
+    EXPECT(CALL(destroy, window, 0, 0, 0, 0, 0).status == VX_OK);
+    unmap((uintptr_t)reg, 1);
+    close(set);
+    close(wired);
+    close(window);
+    close(lease);
+    verdict("hardware.wired-line");
+}
+
 // ---- the test programs in the boot image (tests/m2) ----
 
 // Launches one and waits for it to end: it passes by exiting with 0.
@@ -1169,6 +1247,7 @@ void _start(const struct vx_start *start)
     check_umip(report_memory);
 #endif
     check_reap(report_memory, report);
+    check_line();
     run_programs((struct handle){start->boot_image}, (struct handle){start->log});
     bench_idle();
 

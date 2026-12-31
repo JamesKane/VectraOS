@@ -61,6 +61,9 @@ static const char *missing_test(struct config *c, const char *arch, const char *
         if (is_launched(m, arch) && !strstr(log, fmt("vx-check: test.%s pass", m->mod.name)))
             return fmt("test program %s did not report a pass", m->mod.name);
     }
+    // The first program's own check of real hardware, likewise.
+    if (!strstr(log, "vx-check: hardware.wired-line pass"))
+        return "no wired interrupt was taken";
     return nullptr;
 }
 
