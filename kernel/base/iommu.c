@@ -547,6 +547,15 @@ void stream_info(struct stream *s, uint64_t *a, uint64_t *b)
     *b = s->unit ? s->unit->index : UINT64_MAX;
 }
 
+bool stream_reaches(struct stream *s, uint64_t base, uint64_t length)
+{
+    // Behind a unit the device is given addresses within its reach.
+    if (s->unit)
+        return true;
+    LOCKED(&s->lock);
+    return base >= s->base && base + length <= s->end;
+}
+
 uint32_t stream_reach(struct stream *s, uint64_t base, uint64_t length)
 {
     if (!length || base + length < base || base % PAGE_SIZE || length % PAGE_SIZE)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include <abi/abi.h>
+#include <kbase/frame.h>
 #include <kbase/heartbeat.h>
 #include <kbase/counter.h>
 #include <kbase/debug.h>
@@ -194,6 +195,37 @@ static uint32_t fill(struct call *c)
     return status;
 }
 
+// One physical run a Stream's device can use (kernel §3.5). extra: the log2 of
+// its alignment in bytes.
+static uint32_t contiguous(struct call *c)
+{
+    uint64_t align = c->a[1], pages = c->a[2], flags = c->a[3], max = c->a[4];
+    struct object *o = c->handle[0].object;
+    if (!o || o->kind != VX_KIND_STREAM || align > 12 + FRAME_ORDER_MAX || max ||
+        flags & ~(uint64_t)(VX_MEM_CONTIGUOUS | VX_MEM_EAGER | VX_MEM_UNCACHED))
+        return VX_INVALID;
+    struct stream *s = (struct stream *)o;
+    if (stream_gone(s))
+        return VX_REVOKED;
+    struct memory *m;
+    uint32_t status = memory_contiguous(c->domain->account, pages, (uint32_t)flags,
+                                        align > 12 ? (unsigned)align - 12 : 0, &m);
+    if (status != VX_OK)
+        return status;
+    uint64_t pa = 0;
+    {
+        LOCKED(&m->lock);
+        status = memory_page(m, 0, false, &pa);
+    }
+    if (status == VX_OK && !stream_reaches(s, pa, pages * PAGE_SIZE))
+        status = VX_NO_MEMORY;
+    if (status != VX_OK) {
+        object_drop(&m->object);
+        return status;
+    }
+    return give(c, &m->object, memory_rights(m->flags));
+}
+
 static uint32_t op_mem_create(struct call *c)
 {
     uint64_t extra = c->a[1], pages = c->a[2], flags = c->a[3], max = c->a[4];
@@ -202,7 +234,7 @@ static uint32_t op_mem_create(struct call *c)
     if (flags > UINT32_MAX)
         return VX_INVALID;
     if (flags & VX_MEM_CONTIGUOUS)
-        return VX_UNSUPPORTED; // needs a stream: M4
+        return contiguous(c);
     // A paged memory names its pager's endpoint and cookie; nothing else takes
     // either.
     bool paged = flags & VX_MEM_PAGED;

@@ -101,6 +101,8 @@ uint32_t stream_new(struct account *payer, struct lease *l, const struct vx_dma_
 // VX_BUSY (declared, or a stream on it exists), VX_INVALID or VX_LIMIT.
 uint32_t stream_exclude(uint32_t segment, const struct vx_range *ranges, uint32_t n);
 // VX_OK, VX_BUSY (something attached) or VX_INVALID (nothing left).
+// Whether a device of s that no unit is in front of can use the physical range.
+bool stream_reaches(struct stream *s, uint64_t base, uint64_t length);
 uint32_t stream_reach(struct stream *s, uint64_t base, uint64_t length);
 // info: a = flags (1 confined, 2 coherent), b = the unit's number or all ones.
 void stream_info(struct stream *s, uint64_t *a, uint64_t *b);

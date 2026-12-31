@@ -92,6 +92,10 @@ enum job_result space_resize_rest(struct memory *m);
 uint32_t memory_new(struct account *payer, uint64_t pages, uint32_t flags, uint64_t max,
                     struct memory **out);
 
+// A contiguous memory whose run is of 2^order frames at least, and so aligned.
+uint32_t memory_contiguous(struct account *payer, uint64_t pages, uint32_t flags, unsigned order,
+                           struct memory **out);
+
 // Not a flag of the interface: the pages are a range the kernel owns.
 #define MEMORY_FIXED (1u << 31)
 uint32_t memory_fixed(struct account *payer, uint64_t pa, uint64_t pages, struct memory **out);

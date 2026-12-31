@@ -168,10 +168,10 @@ uint32_t memory_fill(struct memory *m, uint64_t *next, unsigned step, bool *done
     return VX_OK;
 }
 
-// One physical run, taken at once.
-static uint32_t fill_contiguous(struct memory *m)
+// One physical run, taken at once, of 2^order frames at least, which is also
+// its alignment.
+static uint32_t fill_contiguous(struct memory *m, unsigned order)
 {
-    unsigned order = 0;
     while (order <= FRAME_ORDER_MAX && (UINT64_C(1) << order) < m->pages)
         order++;
     if (order > FRAME_ORDER_MAX)
@@ -206,8 +206,8 @@ static uint32_t fill_contiguous(struct memory *m)
     return VX_OK;
 }
 
-uint32_t memory_new(struct account *payer, uint64_t pages, uint32_t flags, uint64_t max,
-                    struct memory **out)
+static uint32_t make(struct account *payer, uint64_t pages, uint32_t flags, uint64_t max,
+                     unsigned order, struct memory **out)
 {
     const uint32_t known = VX_MEM_EAGER | VX_MEM_EXEC | VX_MEM_RESIZABLE | VX_MEM_PAGED |
                            VX_MEM_UNCACHED | VX_MEM_CONTIGUOUS;
@@ -230,7 +230,7 @@ uint32_t memory_new(struct account *payer, uint64_t pages, uint32_t flags, uint6
     m->max_pages = resizable ? max : pages;
     pager_init(m);
     if (flags & VX_MEM_CONTIGUOUS) {
-        status = fill_contiguous(m);
+        status = fill_contiguous(m, order);
         if (status != VX_OK) {
             object_drop(o);
             return status;
@@ -238,6 +238,18 @@ uint32_t memory_new(struct account *payer, uint64_t pages, uint32_t flags, uint6
     }
     *out = m;
     return VX_OK;
+}
+
+uint32_t memory_new(struct account *payer, uint64_t pages, uint32_t flags, uint64_t max,
+                    struct memory **out)
+{
+    return make(payer, pages, flags, max, 0, out);
+}
+
+uint32_t memory_contiguous(struct account *payer, uint64_t pages, uint32_t flags, unsigned order,
+                           struct memory **out)
+{
+    return make(payer, pages, flags | VX_MEM_CONTIGUOUS, 0, order, out);
 }
 
 uint32_t memory_fixed(struct account *payer, uint64_t pa, uint64_t pages, struct memory **out)

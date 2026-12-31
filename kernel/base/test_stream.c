@@ -450,6 +450,25 @@ static void test_end(void)
     stream(top, 1);
 }
 
+// One run, aligned as asked, for the stream that is named (kernel §3.5).
+static void test_contiguous(void)
+{
+    start();
+    CHECK(exclude(0x10, 0x10, 0) == VX_OK);
+    uint64_t u = stream(top, 100), d = stream(top, 1);
+    CHECK(CALL(mem_create, u, 16, 5, VX_MEM_CONTIGUOUS, 0) == VX_OK);
+    uint64_t m = RESULT;
+    CHECK(attach(u, m, 5, 3) == VX_OK && RESULT == 1);
+    CHECK(segment(0).length == 5 * PAGE_SIZE && !(segment(0).address % 0x10000));
+    CHECK(CALL(stream_detach, u, segment(0).address, 5) == VX_OK);
+    CHECK(CALL(mem_create, d, 0, 5, VX_MEM_CONTIGUOUS | VX_MEM_UNCACHED, 0) == VX_OK);
+    // No stream, too much alignment, past the largest run, or not to be resized.
+    CHECK(CALL(mem_create, 0, 0, 1, VX_MEM_CONTIGUOUS, 0) == VX_INVALID);
+    CHECK(CALL(mem_create, u, 40, 1, VX_MEM_CONTIGUOUS, 0) == VX_INVALID);
+    CHECK(CALL(mem_create, u, 0, 4096, VX_MEM_CONTIGUOUS, 0) == VX_NO_MEMORY);
+    CHECK(CALL(mem_create, u, 0, 1, VX_MEM_CONTIGUOUS | VX_MEM_RESIZABLE, 4) == VX_INVALID);
+}
+
 static void test_unconfined(void)
 {
     start();
@@ -594,6 +613,7 @@ int main(void)
     test_wedged();
     test_memory();
     test_end();
+    test_contiguous();
     test_unconfined();
     test_faults();
     return TEST_RESULT();

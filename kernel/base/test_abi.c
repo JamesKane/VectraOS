@@ -364,8 +364,8 @@ static void test_statuses(void)
     EXPECT_STATUS(VX_OK, thread_self, 0);
     EXPECT_STATUS(VX_BAD_HANDLE, info, 999);
     EXPECT_STATUS(VX_INVALID, mem_create, 0, 1, 1, 0);
-    EXPECT_STATUS(VX_UNSUPPORTED, mem_create, 0, 0, 1, VX_MEM_CONTIGUOUS);
-    EXPECT_STATUS(VX_UNSUPPORTED, trap_create, 0); // not yet made
+    EXPECT_STATUS(VX_INVALID, mem_create, 0, 0, 1, VX_MEM_CONTIGUOUS); // no stream
+    EXPECT_STATUS(VX_UNSUPPORTED, trap_create, 0);                     // not yet made
     // The heartbeat is an authority, and opens the watchdog's gate.
     heartbeat_init(true, host_now);
     first->authorities &= ~VX_AUTH_HEARTBEAT;
